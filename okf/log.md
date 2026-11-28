@@ -12,6 +12,10 @@
 * Updated Migration to a newer OKF version is a report on validate, with two safe fixes
 * Updated MCP
 * Updated okfit-mcp — MCP tool and resource contract
+* Updated AI Plugins
+* Updated The MCP server is Effect-native and lists the stateless 2026-07-28 adapter first
+* Added The MCP server writes through one tool, and only the two safe migration fixes
+* Updated The language and MCP servers survive a stray crash once serving, and exit on one before
 
 ## 2026-11-27
 

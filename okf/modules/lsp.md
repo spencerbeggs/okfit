@@ -10,10 +10,10 @@ tags:
   - dx
 generated:
   by: okfit/claude-code
-  at: 2026-11-28T04:33:58Z
+  at: 2026-11-28T04:43:17Z
 x-okfit-integrity:
   generated:
-    body: 9eb023c5ebce1764
+    body: 15d28de0056fe506
 ---
 
 # LSP
@@ -29,8 +29,7 @@ any document under a discovered bundle root. It discovers a bundle per
 workspace folder the same way the CLI and MCP server do, and republishes
 diagnostics as
 documents open, change, save, or close. It
-writes nothing to the bundle, ever — the same promise [MCP](mcp.md) makes,
-carried to a second front end. Phase 4 (2026-09-23) added precise
+writes nothing to the bundle, ever — the promise [MCP](mcp.md)'s read tools make; the server's one write tool has no editor counterpart, since the client applies the editor's edits. Phase 4 (2026-09-23) added precise
 diagnostic ranges, config reload, and navigation (hover, document links,
 definition, references, workspace symbols); phase 5 (2026-09-23) added
 code actions, commands, and inlay hints -- every edit they offer is

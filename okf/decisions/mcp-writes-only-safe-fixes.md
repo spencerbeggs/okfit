@@ -1,0 +1,107 @@
+---
+type: Decision
+title: The MCP server writes through one tool, and only the two safe migration fixes
+description: "okfit-mcp keeps six read-only tools and adds apply_migration_fixes, a separate write tool for the two safe OKF 0.3 fixes; it never writes generated.at, verified, x-okfit-integrity.verified or the config, and a link swapped in between its last check and the rename can still race."
+tags:
+  - architecture
+  - security
+status: draft
+generated:
+  by: okfit/claude-code
+  at: 2026-11-28T04:43:17Z
+sources:
+  - resource: ../../packages/mcp/src/tools/applyMigrationFixes.ts
+    title: The tool, its annotations, the semaphore and the refusals.
+  - resource: ../../packages/mcp/src/server.ts
+    title: SERVER_INSTRUCTIONS, the text served to clients.
+  - resource: ../../packages/engine/src/migrate/fix.ts
+    title: The two fixes, the refusals and the body-digest re-record.
+  - resource: https://github.com/spencerbeggs/effected/issues/1452
+    title: The kit gap that leaves the check-to-rename window open.
+x-okfit-integrity:
+  generated:
+    body: c392d111c6863866
+---
+
+# The MCP server writes through one tool, and only the two safe migration fixes
+
+## Context
+
+The MCP server used to promise that every tool was read-only. An agent
+without a shell (a hosted agent, an editor that only speaks MCP) could read
+the OKF 0.3 migration report through `validate_bundle`, but could not apply
+the two edits that [the migration report](migration-is-a-report.md) treats
+as safe: declaring `okf_version` and rooting a path that resolves only from
+the bundle root. The owner ruled that the server gains a write tool for
+exactly those two, which ends the "every tool is read-only" promise.
+
+## Decision
+
+**A separate tool, `apply_migration_fixes`, not a `fix` flag on
+`validate_bundle`.** A tool that only reads keeps its read-only annotation, so
+a client can allow it without asking. `validate_bundle` gains an optional
+`target` (only `"0.3"`) that adds the `migrate` diagnostics and never moves
+`exit_code`; the write tool is the only one that can change a file. The
+intended order is `validate_bundle` with `target`, then
+`apply_migration_fixes` with `dry_run: true`, then the real call.
+
+**What the tool takes.** `target` (required, only `"0.3"`), `files` (concept
+ids or project-relative paths, default the whole bundle), `only` (a subset of
+`okf-version` and `root-relative-path`, default both) and `dry_run` (default
+`false`). It has no `documents` overlay and no `now` input: the fixes are
+planned over disk only, as the CLI refuses `--fix` with `--document`.
+
+**What it answers.** The CLI's `fixes` object in `structuredContent`:
+`applied`, `refused`, `drifts` and `dry_run`, beside `root` and `target`. A
+fix the engine refuses (the version hold while a root-only reference
+remains, a concept whose computation would be lost, a file that links out of
+the bundle, a file changed while it was loaded) is data in `refused`, never
+an `isError`, so an agent can branch on it. A target that names no file, or a
+write that fails partway, is a declared refusal with a remediation hint; the
+message says some files may already be written.
+
+**Guards.**
+
+- It writes only the two fixes, and only inside the bundle root.
+- With `dry_run: true` it writes nothing and returns the same plan.
+- It never writes `generated.at`, `verified`, `x-okfit-integrity.verified` or
+  the config. It re-records only `x-okfit-integrity.generated.body`, a derived
+  value, so a link repair does not leave the concept looking edited. A fixed
+  concept that a human had verified is listed in `drifts`, for the human to
+  re-verify.
+- Annotations say what it is: not read-only, not destructive (both fixes add
+  text and change no meaning under the target), idempotent (a second call
+  plans no edits) and closed-world.
+- Calls run under one semaphore, so two calls never interleave their plans and
+  writes. It carries no replay key: a replayed first result would be wrong
+  once the bundle changed.
+
+**The residual race.** The engine checks each file just before its atomic
+write and refuses one that links out of the bundle, but a link swapped in
+between that check and the rename can still win. The kit's atomic write does
+not yet confine its target (spencerbeggs/effected#1452). The tool description
+and the server instructions say so, and so does this record; the same window
+is documented for reads in spencerbeggs/okfit#524.
+
+**The language server stays write-free.** It computes edits and sends them to
+the client as versioned `workspace/applyEdit` requests, so the client applies
+them to its own buffers; the server never writes a file.
+
+## Alternatives rejected
+
+A `fix: true` argument on `validate_bundle` would turn a read tool into one
+that sometimes writes, and a client could no longer allow it unattended. A
+general converter would write cases that need a human's judgement. Leaving
+the server read-only would leave an agent with no shell unable to finish a
+migration the report starts.
+
+## Consequences
+
+- The server instructions say every tool but `apply_migration_fixes` is
+  read-only, and the interface concept lists seven tools.
+- The server still has no state to corrupt: every tool reloads the bundle per
+  call, and the write tool writes each file atomically.
+- Only the `okf-upgrade` skill names the write tool; the `okf-docs` and
+  `okf-publisher` agents keep the read tools only.
+- A human still re-verifies every concept the tool lists in `drifts`; the
+  server never attests anything.

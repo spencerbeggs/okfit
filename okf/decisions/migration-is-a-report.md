@@ -16,11 +16,11 @@ sources:
     title: The exit-code tally that skips migrate entries.
 generated:
   by: okfit/claude-code
-  at: 2026-11-28T03:55:24Z
+  at: 2026-11-28T04:43:17Z
 status: draft
 x-okfit-integrity:
   generated:
-    body: 2fbc590e38d5c3e9
+    body: 55b80ab090949270
 ---
 
 # Migration to a newer OKF version is a report on validate, with two safe fixes
@@ -147,5 +147,6 @@ Migrating a bundle is: run the report, `--fix` the two safe kinds, work
 through what is listed, then re-verify the concepts reported as drifted,
 which is a human act. okfit writes one digest outside `sync`, the generated
 body digest (`x-okfit-integrity.generated.body`), a derived value and never an
-attestation. The editor does not run `--target`, and there is no language
-server action or MCP input for it yet.
+attestation. MCP `validate_bundle` takes `target` for the report, and
+the write tool `apply_migration_fixes` makes the same two fixes (see
+[the write tool's Decision](mcp-writes-only-safe-fixes.md)). The editor does not run `--target` yet.
