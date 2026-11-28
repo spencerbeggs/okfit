@@ -68,7 +68,10 @@ src/
   session/
     BundleSession.ts        -- BundleSession (Context.Service): overlay + whole-bundle revalidate
                                 with per-file diagnostic diffs (`changed`) and every file's current
-                                list (`current`); no debounce (the LSP server schedules)
+                                list (`current`); no debounce (the LSP server schedules). The fixed
+                                `migrationTarget` option adds `migrate` findings on each revalidate only while the
+                                loaded bundle reads as older than it; `planMigration` plans the safe fixes over the
+                                open buffers and writes nothing
     concept.ts                -- conceptFor: the loaded concept at an absolute path under bundle.root
     diff.ts                  -- groupByFile, diffDiagnostics (pure, engine-internal)
     range.ts                  -- withFallbackRange: range-less finding -> frontmatter block
@@ -78,7 +81,10 @@ src/
   migrate/
     findings.ts             -- MigrationCode, MigrationFixKind, MigrationFinding, migrationFindings: what reads
                                 differently under a target OKF version (pure); `validate --target` tags them
-                                `source: "migrate"`, and they never count toward an exit code (R50)
+                                `source: "migrate"`, and they never count toward an exit code (R50);
+                                `readsOlderThan` (`@internal`, not in the barrel): whether a bundle reads as older
+                                than a target (equals `OkfVersion.legacyFallbacks` for 0.3; an unparsable declaration
+                                reads as current)
     fix.ts                  -- MigrationFixOptions, MigrationFixPlan, planMigrationFixes, applyMigrationFixes: the two safe
                                 fixes (declare `okf_version`, root a root-fallback-only reference); plan reads the root
                                 `index.md` itself and the non-concept Markdown (`readMarkdownSources`), writes nothing; apply writes atomically after the whole plan; the version

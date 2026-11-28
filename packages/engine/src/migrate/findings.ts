@@ -212,6 +212,21 @@ const computationFinding = (concept: LoadedConcept, target: string): MigrationFi
 	};
 };
 
+/**
+ * Whether `bundle` reads as older than `target`: the root index declares nothing (or there is no root index), or
+ * declares a `<major>.<minor>` version below it. An unparsable declaration reads as current. For target `0.3` this
+ * equals `OkfVersion.legacyFallbacks`.
+ *
+ * @internal
+ */
+export const readsOlderThan = (bundle: LoadedBundle, target: string): boolean => {
+	const declared = OkfVersion.declared(bundle);
+	if (Option.isNone(declared)) return true;
+	const version = OkfVersion.parse(declared.value);
+	const wanted = OkfVersion.parse(target);
+	return Option.isSome(version) && Option.isSome(wanted) && OkfVersion.compare(version.value, wanted.value) < 0;
+};
+
 const compare = (a: MigrationFinding, b: MigrationFinding): number => {
 	if (a.file !== b.file) return a.file < b.file ? -1 : 1;
 	if (a.range !== undefined || b.range !== undefined) {

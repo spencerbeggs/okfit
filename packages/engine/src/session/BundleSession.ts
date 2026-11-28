@@ -12,6 +12,11 @@ import type { DateTime, PlatformError } from "effect";
 import { Context, Effect, FileSystem, Option, Path, Ref, Semaphore } from "effect";
 import type { Digest } from "effect/crypto";
 import { PROJECT_CONFIG_NAMES } from "../init/scaffold.js";
+import type { MigrationFixKind } from "../migrate/findings.js";
+import { migrationFindings, readsOlderThan } from "../migrate/findings.js";
+import type { MigrationFixPlan } from "../migrate/fix.js";
+import { planMigrationFixes } from "../migrate/fix.js";
+import { readMarkdownSources } from "../move/sources.js";
 import { OverlayDocuments, makeOverlayFileSystem } from "../overlay/layer.js";
 import type { RenderedDiagnostic } from "../render/sort.js";
 import { collect, sort } from "../render/sort.js";
@@ -34,6 +39,14 @@ export interface BundleSessionOptions {
 	readonly profile: Option.Option<Profile>;
 	/** The config file the project resolved, named in messages about it; omit when none was found (`undefined` is the same as absent). */
 	readonly configPath?: string | undefined;
+	/**
+	 * The OKF version whose migration report the session adds (`"0.3"`), fixed for the session's life; omit it (or
+	 * pass `undefined`) for no migration findings, ever. Each revalidate adds the `migrate` findings only while the
+	 * bundle it just loaded reads as older than this version, so declaring the version in the root `index.md`
+	 * buffer clears them on the next revalidate and removing it brings them back. A bundle that does not read as
+	 * older does not have its non-concept Markdown read for them.
+	 */
+	readonly migrationTarget?: string | undefined;
 }
 
 /**
@@ -111,6 +124,16 @@ export interface BundleSessionShape {
 	/** Every concept's trust signal from the last revalidate, keyed by concept id. */
 	readonly signals: () => Effect.Effect<Option.Option<ReadonlyMap<string, ConceptSignal>>>;
 	readonly config: () => OkfitConfig;
+	/**
+	 * Plan the safe migration fixes (`planMigrationFixes`) toward `migrationTarget` over the last loaded bundle, reading
+	 * the open buffers rather than disk. Writes nothing. `None` when no `migrationTarget` is set, nothing has been
+	 * loaded, or the loaded bundle does not read as older than the target.
+	 */
+	readonly planMigration: (options: {
+		readonly files?: ReadonlyArray<string>;
+		readonly only?: ReadonlyArray<MigrationFixKind>;
+		readonly now: DateTime.Utc;
+	}) => Effect.Effect<Option.Option<MigrationFixPlan>, PlatformError.PlatformError>;
 }
 
 interface Loaded {
@@ -147,6 +170,7 @@ export class BundleSession extends Context.Service<BundleSession, BundleSessionS
 			const semaphore = yield* Semaphore.make(1);
 			const published = yield* Ref.make<DiagnosticsByFile>(new Map());
 			const loaded = yield* Ref.make<Option.Option<Loaded>>(Option.none());
+			const target = options.migrationTarget;
 
 			const revalidateNow = Effect.fn("BundleSession.revalidate")(function* (revalidate: RevalidateOptions) {
 				const result = yield* run({
@@ -159,9 +183,22 @@ export class BundleSession extends Context.Service<BundleSession, BundleSessionS
 					skipProvenance: revalidate.tier === "edit",
 					skipUntracked: true,
 				}).pipe(Effect.provideService(FileSystem.FileSystem, fileSystem), Effect.provideContext(context));
+				// Recomputed from the bundle just loaded, so a buffer edit to the root index flips the report on or off.
+				const migration =
+					target !== undefined && readsOlderThan(result.bundle, target)
+						? migrationFindings(
+								result.bundle,
+								options.config,
+								target,
+								(yield* readMarkdownSources(result.bundle, { reserved: true }).pipe(
+									Effect.provideService(FileSystem.FileSystem, fileSystem),
+									Effect.provideContext(context),
+								)).sources,
+							)
+						: [];
 				const rendered = sort(
-					collect(result.report.conformance, result.report.lint, result.profileDiagnostics).map((diagnostic) =>
-						withFallbackRange(result.bundle, diagnostic),
+					collect(result.report.conformance, result.report.lint, result.profileDiagnostics, migration).map(
+						(diagnostic) => withFallbackRange(result.bundle, diagnostic),
 					),
 				);
 				const next = groupByFile(rendered);
@@ -199,6 +236,25 @@ export class BundleSession extends Context.Service<BundleSession, BundleSessionS
 						Option.map((state) => state.signals),
 					),
 				config: () => options.config,
+				planMigration: (plan) =>
+					semaphore.withPermit(
+						Effect.gen(function* () {
+							const state = yield* Ref.get(loaded);
+							if (target === undefined || Option.isNone(state) || !readsOlderThan(state.value.bundle, target)) {
+								return Option.none<MigrationFixPlan>();
+							}
+							return Option.some(
+								yield* planMigrationFixes({
+									bundle: state.value.bundle,
+									config: options.config,
+									target,
+									now: plan.now,
+									...(plan.files === undefined ? {} : { files: plan.files }),
+									...(plan.only === undefined ? {} : { only: plan.only }),
+								}).pipe(Effect.provideService(FileSystem.FileSystem, fileSystem), Effect.provideContext(context)),
+							);
+						}),
+					),
 			});
 		});
 }

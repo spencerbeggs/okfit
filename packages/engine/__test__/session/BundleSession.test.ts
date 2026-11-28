@@ -1,10 +1,13 @@
 import { assert, describe, it } from "@effect/vitest";
 import type { MemoryFileSystemFaults } from "@effected/memfs";
+import { OkfitConfig } from "@okfit/core";
 import { DateTime, Deferred, Effect, Exit, Fiber, FileSystem, Option } from "effect";
 import { TestClock } from "effect/testing";
+import type { RenderedDiagnostic } from "../../src/render/sort.js";
 import type { RevalidateOptions } from "../../src/session/BundleSession.js";
 import { BundleSession } from "../../src/session/BundleSession.js";
-import { ROOT, SEED, moduleConcept, sessionConfig, sessionPlatform, sourceOf } from "../utils/bundle.js";
+import { UNDECLARED_PROJECT, V02_PROJECT, V03_PROJECT } from "../fixtures/bundles.js";
+import { ROOT, SEED, moduleConcept, mountProject, sessionConfig, sessionPlatform, sourceOf } from "../utils/bundle.js";
 
 const now = DateTime.makeUnsafe("2026-09-22T00:00:00Z");
 const edit: RevalidateOptions = { now, tier: "edit" };
@@ -206,5 +209,190 @@ describe("BundleSession configPath (#499)", () => {
 			});
 			assert.include(yield* staleMessage(session), 'okf_version in the config is "0.2"');
 		}).pipe(Effect.provide(sessionPlatform(staleSeed))),
+	);
+});
+
+describe("BundleSession migration report (#489)", () => {
+	const migrating = (...target: readonly [] | readonly [undefined]) =>
+		BundleSession.make({
+			root: ROOT,
+			projectRoot: "/repo",
+			config: OkfitConfig.DEFAULTS,
+			profile: Option.none(),
+			...(target.length === 0 ? { migrationTarget: "0.3" } : {}),
+		});
+	type Entries = ReadonlyMap<string, ReadonlyArray<RenderedDiagnostic>>;
+	const migrateOf = (current: Entries, file: string) => (current.get(file) ?? []).filter((d) => d.source === "migrate");
+	const anyMigrate = (current: Entries) => [...current.keys()].filter((file) => migrateOf(current, file).length > 0);
+	const FIXTURE = mountProject(V02_PROJECT);
+	const WIDGET = `${ROOT}/modules/widget.md`;
+	const V03_INDEX = '---\nokf_version: "0.3"\ntitle: Acme\ndescription: Acme.\nlicense: CC-BY-4.0\n---\n\n# Acme\n';
+	const V02_INDEX = V03_INDEX.replace('"0.3"', '"0.2"');
+
+	it.effect("a session with a migrationTarget reports migrate findings for an older bundle (#489)", () =>
+		Effect.gen(function* () {
+			const session = yield* migrating();
+			const { current } = yield* session.revalidate(edit);
+			const version = migrateOf(current, "index.md");
+			assert.deepStrictEqual(
+				version.map((d) => d.code),
+				["okf-version-older"],
+			);
+			assert.strictEqual(version[0]?.fix, "okf-version");
+			const paths = migrateOf(current, "computations/revenue-ytd.md").filter((d) => d.code === "root-relative-path");
+			assert.isAbove(paths.length, 0);
+			assert.isTrue(paths.every((d) => d.fix === "root-relative-path"));
+		}).pipe(Effect.provide(sessionPlatform(FIXTURE))),
+	);
+
+	it.effect("never for a current bundle", () =>
+		Effect.gen(function* () {
+			const session = yield* migrating();
+			const { current } = yield* session.revalidate(edit);
+			assert.deepStrictEqual(anyMigrate(current), []);
+		}).pipe(Effect.provide(sessionPlatform(mountProject(V03_PROJECT)))),
+	);
+
+	it.effect("a root-only link in a current bundle shows as broken-links, never as migrate", () =>
+		Effect.gen(function* () {
+			const session = yield* migrating();
+			const { current } = yield* session.revalidate(edit);
+			assert.deepStrictEqual(anyMigrate(current), []);
+			assert.isTrue((current.get("modules/widget.md") ?? []).some((d) => d.code === "broken-links"));
+		}).pipe(
+			Effect.provide(
+				sessionPlatform(
+					mountProject({
+						...V03_PROJECT,
+						"okf/modules/widget.md": (V03_PROJECT["okf/modules/widget.md"] as string).replace(
+							"# Widget\n\nThe widget package.\n",
+							"# Widget\n\nThe widget package. See [revenue](metrics/revenue.md).\n",
+						),
+					}),
+				),
+			),
+		),
+	);
+
+	it.effect("an unparsable okf_version reads as current: no migrate entry, but core flags it", () =>
+		Effect.gen(function* () {
+			const session = yield* migrating();
+			const { current } = yield* session.revalidate(edit);
+			assert.deepStrictEqual(anyMigrate(current), []);
+			assert.isTrue((current.get("index.md") ?? []).some((d) => d.code === "index-metadata-invalid"));
+		}).pipe(
+			Effect.provide(
+				sessionPlatform(
+					mountProject({
+						...V03_PROJECT,
+						"okf/index.md": V03_PROJECT["okf/index.md"]?.replace('"0.3"', '"x.y"') as string,
+					}),
+				),
+			),
+		),
+	);
+
+	it.effect("an older bundle with nothing else to fix still shows the version finding", () =>
+		Effect.gen(function* () {
+			const session = yield* migrating();
+			const { current } = yield* session.revalidate(edit);
+			const all = [...current.values()].flat().filter((d) => d.source === "migrate");
+			assert.deepStrictEqual(
+				all.map((d) => [d.code, d.file, d.fix]),
+				[["okf-version-undeclared", "index.md", "okf-version"]],
+			);
+		}).pipe(
+			Effect.provide(
+				sessionPlatform(
+					mountProject(
+						Object.fromEntries(
+							Object.entries(UNDECLARED_PROJECT).filter(([file]) => file !== "okf/computations/revenue-ytd.md"),
+						),
+					),
+				),
+			),
+		),
+	);
+
+	it.effect("declaring 0.3 in the index.md buffer clears every migrate finding, and removing it brings them back", () =>
+		Effect.gen(function* () {
+			const session = yield* migrating();
+			const first = yield* session.revalidate(edit);
+			const before = anyMigrate(first.current);
+			assert.deepStrictEqual(before, ["computations/revenue-ytd.md", "index.md"]);
+			yield* session.open(`${ROOT}/index.md`, V03_INDEX);
+			const cleared = yield* session.revalidate(edit);
+			for (const file of before) {
+				const entry = cleared.changed.get(file);
+				assert.isDefined(entry, file);
+				assert.deepStrictEqual(
+					(entry ?? []).filter((d) => d.source === "migrate"),
+					[],
+				);
+			}
+			assert.deepStrictEqual(cleared.changed.get("index.md"), []);
+			assert.deepStrictEqual(anyMigrate(cleared.current), []);
+			yield* session.change(`${ROOT}/index.md`, V02_INDEX);
+			const back = yield* session.revalidate(edit);
+			assert.deepStrictEqual(anyMigrate(back.current), before);
+		}).pipe(Effect.provide(sessionPlatform(FIXTURE))),
+	);
+
+	it.effect("without migrationTarget the session reports no migrate findings and reads no extra Markdown", () => {
+		const readme = `${ROOT}/README.md`;
+		const reads = { count: 0 };
+		const faults: MemoryFileSystemFaults = {
+			readFileString: (file) => {
+				if (file === readme) reads.count++;
+				return undefined;
+			},
+			readFile: (file) => {
+				if (file === readme) reads.count++;
+				return undefined;
+			},
+		};
+		return Effect.gen(function* () {
+			const plain = yield* migrating(undefined);
+			const none = yield* plain.revalidate(edit);
+			assert.deepStrictEqual(anyMigrate(none.current), []);
+			const loadReads = reads.count;
+			const on = yield* migrating();
+			const some = yield* on.revalidate(edit);
+			assert.isAbove(anyMigrate(some.current).length, 0);
+			// The older bundle's report reads the typeless README; the plain session's load did not (or read it fewer times).
+			assert.isAbove(reads.count - loadReads, loadReads);
+		}).pipe(Effect.provide(sessionPlatform(FIXTURE, faults)));
+	});
+
+	it.effect("planMigration plans over the editor's buffer, not disk", () =>
+		Effect.gen(function* () {
+			const session = yield* migrating();
+			const fs = yield* FileSystem.FileSystem;
+			const disk = yield* fs.readFileString(WIDGET);
+			yield* session.revalidate(edit);
+			yield* session.open(WIDGET, `${disk.trimEnd()}\n\nSee [revenue](metrics/revenue.md).\n`);
+			yield* session.revalidate(edit);
+			const plan = Option.getOrThrow(
+				yield* session.planMigration({ files: ["modules/widget.md"], only: ["root-relative-path"], now }),
+			);
+			assert.strictEqual(plan.edits.length, 1);
+			assert.isTrue(plan.edits[0]?.text.includes("](/metrics/revenue.md)"));
+			assert.strictEqual(yield* fs.readFileString(WIDGET), disk);
+		}).pipe(Effect.provide(sessionPlatform(FIXTURE))),
+	);
+
+	it.effect("planMigration is None with no migrationTarget, nothing loaded, or a current bundle", () =>
+		Effect.gen(function* () {
+			const without = yield* migrating(undefined);
+			yield* without.revalidate(edit);
+			assert.isTrue(Option.isNone(yield* without.planMigration({ now })));
+			const fresh = yield* migrating();
+			assert.isTrue(Option.isNone(yield* fresh.planMigration({ now })));
+			yield* fresh.revalidate(edit);
+			assert.isTrue(Option.isSome(yield* fresh.planMigration({ now })));
+			yield* fresh.open(`${ROOT}/index.md`, V03_INDEX);
+			yield* fresh.revalidate(edit);
+			assert.isTrue(Option.isNone(yield* fresh.planMigration({ now })));
+		}).pipe(Effect.provide(sessionPlatform(FIXTURE))),
 	);
 });

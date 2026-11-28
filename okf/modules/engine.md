@@ -9,10 +9,10 @@ tags:
   - architecture
 generated:
   by: okfit/claude-code
-  at: 2026-11-28T00:31:36Z
+  at: 2026-11-28T03:09:24Z
 x-okfit-integrity:
   generated:
-    body: 14c2c99d7dbadfb7
+    body: b70afbaf8d424b56
 ---
 
 # Engine
@@ -410,7 +410,15 @@ graph and per-file diagnostics, and its `revalidate({ now, tier })`
 re-runs `validate/run.ts#run` under the overlay and returns only the
 files whose diagnostics changed, including files not open, and `RevalidateResult.current`, every file's current set, so a publisher can resend a URI's whole set when two keys share it; `tier: "edit"`
 skips the git tier. Debounce is the caller's: the language server
-schedules, the session serializes overlapping calls. A range-less
+schedules, the session serializes overlapping calls. The session's
+fixed `migrationTarget` option (the language server passes `"0.3"`) adds
+the `migrate` findings (`migrationFindings`) to each revalidate only while
+the bundle it just loaded reads as older than the target, recomputed every
+time, so declaring the version in the root `index.md` buffer clears them and
+removing it brings them back; with the option absent, or for a current
+bundle, the non-concept Markdown is not read. `planMigration` plans the safe
+fixes over the open buffers (`None` without a target, a loaded bundle, or an
+older reading) and writes nothing. A range-less
 finding is anchored on the concept's frontmatter block
 (`session/range.ts#withFallbackRange`), which now calls the public
 `session/concept.ts#conceptFor(bundle, absolutePath)` helper to resolve
