@@ -1,9 +1,10 @@
+import { AtomicFile } from "@effected/files";
 import { FrontmatterSource, MarkdownEdit } from "@effected/markdown";
 import type { LoadedBundle, LoadedConcept, OkfitConfig } from "@okfit/core";
 import { OkfVersion, readConfinedBytes } from "@okfit/core";
 import { Trust } from "@okfit/profiles";
 import type { DateTime, PlatformError } from "effect";
-import { Effect, FileSystem, Option, Path } from "effect";
+import { Effect, FileSystem, Option, Path, Result } from "effect";
 import type { Digest } from "effect/crypto";
 import { changedFiles } from "../changedDuringLoad.js";
 import { escapesBundle } from "../confinement.js";
@@ -12,7 +13,6 @@ import { MigrationWriteError } from "../errors.js";
 import type { ReferenceSource } from "../move/references.js";
 import { readMarkdownSources } from "../move/sources.js";
 import { keyRenamesFor, legacyIntegrity } from "../sync/legacyKeys.js";
-import { writeAtomic } from "../sync/write.js";
 import { detectNewline, documentNewline, locateTopLevelScalar, stripBom } from "../verify/locate.js";
 import { quoteLike } from "../verify/splice.js";
 import type { MigrationCode, MigrationFinding, MigrationFixKind } from "./findings.js";
@@ -171,9 +171,9 @@ const declareVersion = Effect.fn("okfit/migrate/declareVersion")(function* (sour
  * unfixed reference. A file that leaves the bundle through a symbolic link (at the file or at a directory above it, including a link
  * added after the load) is refused with `"<file> links out of the bundle, so it is not written"` and never planned,
  * so a dry run reports it (OKF 0.3 section 3.2). Every Markdown file is read confined, so a link out is never
- * followed. Writes are checked again right before each one (see `writeMigrationPlan`); that narrows the window
- * for a link swapped in after the plan to the check-to-rename gap but does not close it, and a confined
- * `AtomicFile.write` upstream (spencerbeggs/effected#1452) is the fix that would.
+ * followed. Writes are checked again right before each one, and each write is confined to the bundle root (see
+ * `writeMigrationPlan`); that narrows the window for a link swapped in after the plan to the instant between the
+ * write's last check and its rename, and does not close it.
  *
  * A refusal for lost computations also names the way out that is the author's: setting `okf_version` in `index.md` by
  * hand, after which the lint `computation-missing` reports each prose-only section. This plan never makes that edit.
@@ -382,12 +382,15 @@ export const planMigrationFixes = Effect.fn("okfit/migrate/plan")(function* (
 });
 
 /**
- * Write a plan: each edit is checked again right before its atomic write (which follows a link at its target). A file
+ * Write a plan: each edit is checked again right before its atomic write, which is confined to the bundle root
+ * (`AtomicFile.write` with `confineTo`: a link at the file or at a directory below the root is refused, checked again
+ * before the temp is opened and just before the rename; a refusal there joins `refused` like the check's). A file
  * that is now a link or under one (`"<file> is a link to <target>, so it is not written; ..."`), that now leaves the bundle through a link, or whose text is no longer the text the edit was built from (it was edited
  * since the bundle loaded: writing would silently discard that edit), is not written, joins `refused`
  * (`"<file> links out of the bundle, so it is not written"`, or a changed-since reason) and drops out of `edits` and
- * `drifts`. The checks narrow the window to the check-to-rename gap; they do not close it (a confined `AtomicFile.write`
- * is spencerbeggs/effected#1452). `dryRun` returns the plan unchanged and writes nothing.
+ * `drifts`. Together they close a link present at the check or swapped in before the write's last check; they do not
+ * close a link swapped in between that last check and the rename call itself, because the file system names files by
+ * path with no directory handle. `dryRun` returns the plan unchanged and writes nothing.
  *
  * A file-system failure during the write phase fails with {@link MigrationWriteError}, naming the files already
  * written: nothing is rolled back, so the caller must be able to say what landed.
@@ -426,11 +429,29 @@ export const writeMigrationPlan = Effect.fn("okfit/migrate/writePlan")(function*
 				? undefined
 				: `${edit.path} changed after the plan was made, so it is not written; run it again`;
 		}).pipe(Effect.mapError(failed(edit.path)));
+	/**
+	 * Write one edit confined to the bundle root. A confinement refusal (a link at the file or above it, found by the
+	 * kit's own checks) is an answer: it comes back as the reason the edit was not written, never a failure. Any other
+	 * failure is a {@link MigrationWriteError}.
+	 */
 	const write = (edit: MigrationFixPlan["edits"][number]) =>
-		writeAtomic(path.join(bundle.root, edit.path), edit.text).pipe(
-			Effect.mapError(failed(edit.path)),
-			Effect.tap(() => Effect.sync(() => written.push(edit))),
-		);
+		Effect.gen(function* () {
+			const outcome = yield* AtomicFile.write(path.join(bundle.root, edit.path), edit.text, {
+				confineTo: bundle.root,
+			}).pipe(Effect.result);
+			if (Result.isSuccess(outcome)) {
+				written.push(edit);
+				return undefined;
+			}
+			const { reason } = outcome.failure;
+			if (reason._tag === "PermissionDenied" && reason.module === "AtomicFile") {
+				// The same answers the check before the write gives; when the link is already gone again, say so.
+				return (
+					(yield* withheld(edit)) ?? `${edit.path} was a link while it was written, so it is not written; run it again`
+				);
+			}
+			return yield* Effect.fail(failed(edit.path)(outcome.failure));
+		});
 	const refuse = (edit: MigrationFixPlan["edits"][number], reason: string) => {
 		refused.push({ file: edit.path, code: codeOf(edit), reason });
 		unwritten.add(edit.path.slice(0, -3));
@@ -447,7 +468,11 @@ export const writeMigrationPlan = Effect.fn("okfit/migrate/writePlan")(function*
 			refusedAtWrite += 1;
 			continue;
 		}
-		yield* write(edit);
+		const refusedWrite = yield* write(edit);
+		if (refusedWrite !== undefined) {
+			refuse(edit, refusedWrite);
+			refusedAtWrite += 1;
+		}
 	}
 	for (const edit of versionEdits) {
 		if (refusedAtWrite > 0) {
@@ -463,7 +488,8 @@ export const writeMigrationPlan = Effect.fn("okfit/migrate/writePlan")(function*
 			refuse(edit, reason);
 			continue;
 		}
-		yield* write(edit);
+		const refusedWrite = yield* write(edit);
+		if (refusedWrite !== undefined) refuse(edit, refusedWrite);
 	}
 	written.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
 	return { edits: written, refused, drifts: plan.drifts.filter((id) => !unwritten.has(id)) };

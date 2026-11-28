@@ -17,7 +17,8 @@ A new tool that plans and, unless `dry_run` is set, writes the two safe OKF 0.3 
 * Nothing is written through a link, even one that stays in the bundle; the fix is made on the file the link points to
 * A failed call's message ends with a period, so the remediation that follows reads as its own sentence
 * It never writes `generated.at`, `verified`, `x-okfit-integrity.verified` or the config, and writes only inside the bundle
-* Calls run one at a time. A link swapped in between the last check and the rename can still race (effected#1452)
+* Each write is confined to the bundle root (`AtomicFile.write` with `confineTo`), so a link at the file or at a directory below the root is refused, checked again before the temp file opens and just before the rename. A link swapped in between that last check and the rename call can still redirect the rename, because the file system names files by path (effected#1452)
+* Calls run one at a time
 
 ### `validate_bundle`
 

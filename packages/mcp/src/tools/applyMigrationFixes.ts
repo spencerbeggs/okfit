@@ -10,7 +10,7 @@ import type { ApplyMigrationFixesParams } from "../schema/tools.js";
 import { ApplyMigrationFixesSuccess, ApplyMigrationFixesParams as Params } from "../schema/tools.js";
 
 const DESCRIPTION =
-	"Writes the two safe fixes `okfit validate --target 0.3 --fix` makes: references that resolve only from the bundle root, and the okf_version declaration. Call validate_bundle with target first, then this with dry_run: true. Refused fixes come back with reasons; drifts lists concepts to re-verify. Writes only inside the bundle; a link swapped in just before a write can still race.";
+	"Writes the two safe fixes `okfit validate --target 0.3 --fix` makes: references that resolve only from the bundle root, and the okf_version declaration. Call validate_bundle with target first, then this with dry_run: true. Refusals come back with reasons; drifts lists concepts to re-verify. Writes are confined to the bundle root; a link swapped in at the last instant can still redirect one.";
 
 /**
  * The one tool that writes. Annotated `Destructive` false explicitly (it defaults to true unless `Readonly`):

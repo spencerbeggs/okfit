@@ -71,7 +71,7 @@ export const SERVER_INSTRUCTIONS: string = [
 	"Every tool but apply_migration_fixes is read-only and answers from the bundle as it is on disk at call time.",
 	"apply_migration_fixes writes the two safe OKF migration fixes into the bundle (call validate_bundle with target first,",
 	"then apply_migration_fixes with dry_run: true); it never writes generated.at, verified or the config, and each file is",
-	"checked just before its atomic write (refused as data when it is a link, links out or changed since the plan; nothing is written through a link), though a link swapped in between the check and the rename can still race.",
+	"checked just before its atomic write (refused as data when it is a link, links out or changed since the plan; nothing is written through a link) and the write is confined to the bundle root, which refuses a link that appears before the write's last check, though a link swapped in between that last check and the rename call can still redirect the rename.",
 	"A failed write is isError and names the files already written; nothing is rolled back.",
 	"Start with describe_vocabulary to learn the concept types and tags this project's config declares, then",
 	"list_concepts to find ids; get_concept, concept_neighbors, stale_report and validate_bundle take those ids.",

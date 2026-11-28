@@ -8,7 +8,7 @@ tags:
 status: stable
 generated:
   by: okfit/claude-code
-  at: 2026-11-28T19:15:04Z
+  at: 2026-11-28T19:42:29Z
 sources:
   - resource: ../../packages/mcp/src/tools/applyMigrationFixes.ts
     title: The tool, its annotations, the semaphore and the refusals.
@@ -20,7 +20,7 @@ sources:
     title: The kit gap that leaves the check-to-rename window open.
 x-okfit-integrity:
   generated:
-    body: 196c18c169da789a
+    body: 655e0fe82a35ca56
   verified:
     by: human:spencer
     at: 2026-11-28T19:32:11Z
@@ -101,10 +101,15 @@ sentence.
   once the bundle changed.
 
 **The residual race.** The engine checks each file just before its atomic
-write and refuses one that links out of the bundle, but a link swapped in
-between that check and the rename can still win. The kit's atomic write does
-not yet confine its target (spencerbeggs/effected#1452). The tool description
-and the server instructions say so, and so does this record; the same window
+write and refuses one that links out of the bundle, and the write itself is
+confined to the bundle root (`AtomicFile.write` with `confineTo`,
+spencerbeggs/effected#1452): a link at the file or at a directory below the
+root is refused, and the kit checks again before it opens the temp file and
+just before the rename. That closes a link present at the check or swapped in
+before the last of those checks. It does not close the instant between the last
+check and the rename call: core `FileSystem` names files by path with no
+directory handle, so a link swapped in then can still redirect the rename. The
+tool description and the server instructions say so, and so does this record; the same window
 is documented for reads in spencerbeggs/okfit#524.
 
 **The language server stays write-free.** It computes edits and sends them to
