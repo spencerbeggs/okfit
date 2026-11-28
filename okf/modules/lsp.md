@@ -10,10 +10,10 @@ tags:
   - dx
 generated:
   by: okfit/claude-code
-  at: 2026-11-28T04:43:17Z
+  at: 2026-11-28T04:50:02Z
 x-okfit-integrity:
   generated:
-    body: 15d28de0056fe506
+    body: 52f0ebba60ab1f73
 ---
 
 # LSP
@@ -250,6 +250,15 @@ seam](../decisions/lsp-reference-transport.md).
 - A bundle-level diagnostic (engine file `""`) publishes against the
   bundle root's `index.md`, together with that file's own diagnostics in one
   notification: either changing resends both.
+- The OKF 0.3 migration report is part of the diagnostics. Every session is
+  built with `migrationTarget: OKF_SPEC_VERSION` (a rebuilt one after a config
+  reload included), and the engine decides on each revalidate: a bundle that
+  reads as older than 0.3 carries `migrate` diagnostics (always at least the
+  `okf-version-older` finding on the root `index.md`), a current one carries
+  none. There is no toggle and no source action. An edit to the open
+  `index.md`'s `okf_version` clears or restores the report from every file on
+  the next revalidate. A fixable finding's diagnostic carries `data: { source:
+  "migrate", fix }` with the fix kind, for a client to act on.
 - A revalidate that fails logs one warning naming the bundle root and
   publishes nothing.
 - A non-`file:` URI, and any document outside every discovered bundle

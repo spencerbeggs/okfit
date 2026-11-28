@@ -51,7 +51,7 @@ const published = (notifications: ReadonlyArray<RecordedNotification>): Readonly
  */
 const setup = (foldersOf: (root: string) => ReadonlyArray<string> = (root) => [root]) =>
 	Effect.gen(function* () {
-		const { root } = yield* copyFixtureProject();
+		const { root } = yield* copyFixtureProject({ okfVersion: "0.3" });
 		const { transport, notifications } = makeRecordingTransport();
 		const publisher = yield* makeRevalidatePublisher(transport, yield* makeDocumentMemory());
 		const disposed: Array<string> = [];
@@ -284,7 +284,7 @@ describe("config reload and dropped-session cleanup", () => {
 		"(f) an interrupt landing mid-send never desyncs `remember` from what the client received (discriminating: an interrupt that could land right after `remember` but before the send completes would drop the URI silently)",
 		() =>
 			Effect.gen(function* () {
-				const { root } = yield* copyFixtureProject();
+				const { root } = yield* copyFixtureProject({ okfVersion: "0.3" });
 				const alphaPath = join(root, "okf", "modules", "alpha.md");
 				const alphaUri = LspUri.fromPath(alphaPath, URI_OPTIONS);
 				const armed = yield* Ref.make(false);
@@ -351,7 +351,7 @@ describe("config reload and dropped-session cleanup", () => {
 		"(g) the same setup without an interrupt also yields exactly one [] for the cleared URI (positive control for (f))",
 		() =>
 			Effect.gen(function* () {
-				const { root } = yield* copyFixtureProject();
+				const { root } = yield* copyFixtureProject({ okfVersion: "0.3" });
 				const alphaPath = join(root, "okf", "modules", "alpha.md");
 				const alphaUri = LspUri.fromPath(alphaPath, URI_OPTIONS);
 				const armed = yield* Ref.make(false);

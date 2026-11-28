@@ -50,7 +50,8 @@ export const toLspDiagnostic = (diagnostic: RenderedDiagnostic, text: string | u
 		code: diagnostic.code,
 		source: "okfit",
 		message: diagnostic.message,
-		data: { source: diagnostic.source },
+		data:
+			diagnostic.fix === undefined ? { source: diagnostic.source } : { source: diagnostic.source, fix: diagnostic.fix },
 	};
 };
 

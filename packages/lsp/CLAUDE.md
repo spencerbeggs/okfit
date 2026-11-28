@@ -39,7 +39,8 @@ src/
                       `@effected/lsp`'s `LspUri`; None for a non-file or
                       malformed URI); @internal, not in the barrel
     diagnostic.ts  -- SEVERITY, toLspDiagnostic: RenderedDiagnostic (engine) ->
-                      LSP Diagnostic; sourceTextOf: a bundle concept's source text
+                      LSP Diagnostic (data: source, plus fix on a fixable
+                      migrate finding); sourceTextOf: a bundle concept's source text
     range.ts       -- toLspRange, toLspLocation: DiagnosticRange (core) -> LSP
                       Range/Location, end position re-mapped through the file
                       text the same way toLspDiagnostic's does
@@ -248,6 +249,15 @@ Tests live in `__test__/`, never in `src/`; see `__test__/CLAUDE.md`.
   root's `index.md`, together with that file's own diagnostics in one
   notification: either key changing resends both, and a revalidate that
   changes both sends the URI once. Dropping the session clears that URI once.
+- The OKF 0.3 migration report is part of the diagnostics. Every session is
+  built with `migrationTarget: OKF_SPEC_VERSION` (a rebuilt one after a config
+  reload included), and the engine decides on each revalidate: a bundle that
+  reads as older than 0.3 carries `migrate` diagnostics (always at least the
+  `okf-version-older` finding on the root `index.md`), a current one carries
+  none. There is no toggle and no source action. An edit to the open
+  `index.md`'s `okf_version` clears or restores the report from every file on
+  the next revalidate. A fixable finding's diagnostic carries `data: { source:
+  "migrate", fix }` with the fix kind, for a client to act on.
 - A revalidate that fails logs one warning naming the bundle root and
   publishes nothing.
 - A non-`file:` URI (`untitled:`, ...) is ignored. So is a document outside

@@ -201,12 +201,14 @@ export interface ServeHarnessOptions {
 	readonly platform?: Layer.Layer<ServeServices>;
 	/** The client capabilities `initialize` sends; defaults to `{}` (a client that supports nothing optional). */
 	readonly clientCapabilities?: ClientCapabilities;
+	/** The `okf_version` the copied fixture's `index.md` declares; defaults to `"0.3"` so a harness test sees no migration report unless it asks for the older fixture (#489). */
+	readonly okfVersion?: "0.2" | "0.3";
 }
 
 /** Copies the fixture, builds a transport pair, and forks `serve` with `delay` (10 ms by default) under `options.platform` (`testPlatform()` by default). */
 export const makeServeHarness = (options: ServeHarnessOptions = {}): Effect.Effect<ServeHarness, never, Scope.Scope> =>
 	Effect.gen(function* () {
-		const { root } = yield* copyFixtureProject();
+		const { root } = yield* copyFixtureProject({ okfVersion: options.okfVersion ?? "0.3" });
 		const harness = yield* makeHarness;
 		const listening = yield* Effect.forkScoped(
 			serve(harness.transport, { delay: options.delay ?? "10 millis" }).pipe(
