@@ -18,6 +18,10 @@
  * named bundle root or, with no argument, every live session, and answers
  * with the root URIs it revalidated.
  *
+ * `okfit.lsp.applyMigrationFix` runs one at a time per server, from its revalidate through the client's
+ * `workspace/applyEdit` answer, so two fixes on an unopened file (which carries no version for the client to check)
+ * never insert the same `/` twice.
+ *
  * Every command's arguments are decoded through a small `Schema.Tuple`; a
  * decode failure fails as an `LspError` naming the expected shape. An
  * `EditFailure` from `edits.ts` fails as an `LspError` whose message is
@@ -31,7 +35,7 @@ import type { Git } from "@effected/git";
 import { LspUri } from "@effected/lsp";
 import { ConfinementError, Status, readConfinedString } from "@okfit/core";
 import type { FileSystem, Path } from "effect";
-import { DateTime, Effect, Option, Result, Schema } from "effect";
+import { DateTime, Effect, Option, Result, Schema, Semaphore } from "effect";
 import type { Digest } from "effect/crypto";
 import { hasBom, withoutBom } from "../convert/bom.js";
 import { URI_OPTIONS } from "../convert/platform.js";
@@ -285,6 +289,7 @@ const unknownCommand = (command: string): LspError =>
 	new LspError({ code: -32601, message: `Unknown command ${command}` });
 
 const dispatch = (
+	migrationLock: Semaphore.Semaphore,
 	registry: SessionRegistryShape,
 	documents: OpenDocuments,
 	transport: LspTransportShape,
@@ -300,7 +305,9 @@ const dispatch = (
 		case "okfit.lsp.revalidate":
 			return handleRevalidate(registry, params.arguments);
 		case "okfit.lsp.applyMigrationFix":
-			return handleApplyMigrationFix(registry, documents, transport, params.arguments);
+			// One at a time, from the revalidate through the client's applyEdit answer: a second fix on an unopened file
+			// (no version to check) would otherwise be planned from the same text and insert its `/` again.
+			return migrationLock.withPermits(1)(handleApplyMigrationFix(registry, documents, transport, params.arguments));
 		default:
 			return Effect.fail(unknownCommand(params.command));
 	}
@@ -320,7 +327,8 @@ export const registerCommands = (
 ): Effect.Effect<void, never, Git | Digest.Digest | FileSystem.FileSystem | Path.Path> =>
 	Effect.gen(function* () {
 		const context = yield* Effect.context<Git | Digest.Digest | FileSystem.FileSystem | Path.Path>();
+		const migrationLock = yield* Semaphore.make(1);
 		yield* transport.onRequest<ExecuteCommandParams, unknown>("workspace/executeCommand", (params) =>
-			dispatch(registry, documents, transport, params).pipe(Effect.provideContext(context)),
+			dispatch(migrationLock, registry, documents, transport, params).pipe(Effect.provideContext(context)),
 		);
 	});

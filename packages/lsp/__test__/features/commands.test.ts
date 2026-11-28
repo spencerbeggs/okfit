@@ -644,6 +644,35 @@ describe("okfit.lsp.applyMigrationFix (#489)", () => {
 		}).pipe(Effect.scoped),
 	);
 
+	it.live("two concurrent fixes on an unopened file send one edit; the second finds nothing left to fix", () =>
+		Effect.gen(function* () {
+			const h = yield* makeServeHarness({ okfVersion: "0.2" });
+			const disk = yield* seedAlpha(h);
+			yield* h.initialize;
+			yield* h.open(ALPHA);
+			yield* h.nextPublish();
+			yield* h.close(ALPHA);
+			yield* executeCommand(h.client, "okfit.lsp.revalidate", []);
+			const uri = h.uriOf(ALPHA);
+			// The client answers slowly and saves the edit to disk, as a real client applying it would.
+			h.onServerRequest<ApplyWorkspaceEditParams, ApplyWorkspaceEditResult>("workspace/applyEdit", async (params) => {
+				await new Promise((resolve) => setTimeout(resolve, 300));
+				await writeFile(join(h.root, ALPHA), applyDocumentEdits(disk, params.edit, uri), "utf8");
+				return { applied: true };
+			});
+			const first = yield* Effect.forkChild(
+				executeCommand<ApplyWorkspaceEditResult>(h.client, COMMAND, [uri, "root-relative-path"]),
+			);
+			yield* Effect.sleep("50 millis");
+			const second = yield* Effect.forkChild(executeCommandFailure(h.client, COMMAND, [uri, "root-relative-path"]));
+			assert.deepStrictEqual(yield* Fiber.join(first), { applied: true });
+			assert.include((yield* Fiber.join(second)).message, "nothing left to fix");
+			assert.strictEqual(h.serverRequests.length, 1);
+			assert.include(yield* Effect.promise(() => readFile(join(h.root, ALPHA), "utf8")), "](/project.md)");
+			assert.notInclude(yield* Effect.promise(() => readFile(join(h.root, ALPHA), "utf8")), "//project.md");
+		}).pipe(Effect.scoped),
+	);
+
 	it.live("a symlink inside the bundle is refused with the engine's text and nothing is sent", () =>
 		Effect.gen(function* () {
 			const h = yield* makeServeHarness({ okfVersion: "0.2" });
