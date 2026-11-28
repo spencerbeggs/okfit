@@ -100,6 +100,8 @@ describe("a BOM buffer is a concept: diagnostics in editor coordinates", () => {
 	);
 });
 
+// A position on the BOM itself maps to the source's start (floored at 0): pinned in convert/bom.test.ts, since line 0 is the
+// opening fence and nothing is hoverable there to tell the mapping from the identity.
 describe("a BOM buffer: inlay hints, hover and links answer at the editor's position", () => {
 	for (const [name, eol] of EOLS) {
 		it.live(`${name}: the trust hint is where the BOM-less file's is, and it exists`, () =>
@@ -169,21 +171,6 @@ describe("a BOM buffer: inlay hints, hover and links answer at the editor's posi
 			}).pipe(Effect.scoped),
 		);
 	}
-
-	it.live("a position on the BOM itself maps to the source's start, not before it", () =>
-		Effect.gen(function* () {
-			const h = yield* makeServeHarness();
-			yield* writeConcept(h, "okf/modules/bom.md", PLAIN_LF);
-			yield* h.initialize;
-			yield* h.open("okf/modules/bom.md", withBom(PLAIN_LF));
-			yield* publishFor(h, "okf/modules/bom.md");
-			const hover = yield* request<Hover | null>(h.client, "textDocument/hover", {
-				textDocument: { uri: h.uriOf("okf/modules/bom.md") },
-				position: { line: 0, character: 0 },
-			} satisfies HoverParams);
-			assert.isNull(hover);
-		}).pipe(Effect.scoped),
-	);
 });
 
 describe("a BOM target: definition, references and symbols answer in the target file's coordinates", () => {

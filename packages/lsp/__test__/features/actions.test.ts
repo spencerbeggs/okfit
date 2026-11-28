@@ -540,6 +540,9 @@ describe("registerCodeActions", () => {
 						range: { start: { line: 0, character: 0 }, end: { line: 0, character: 1 } },
 					});
 					assert.strictEqual(onBom.length, actions.length);
+					// a collapsed request at 0:0, the cursor at the very start of a raw-text BOM file, is inside the block too.
+					const collapsed = yield* requestCodeAction(h.client, uri, { range: FRONTMATTER });
+					assert.deepStrictEqual(collapsed.map(titleOf), actions.map(titleOf));
 				}).pipe(Effect.scoped),
 		);
 	}

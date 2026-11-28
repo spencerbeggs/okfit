@@ -10,10 +10,10 @@ tags:
   - dx
 generated:
   by: okfit/claude-code
-  at: 2026-11-28T04:26:48Z
+  at: 2026-11-28T04:33:58Z
 x-okfit-integrity:
   generated:
-    body: f5a8f3234449dc27
+    body: 9eb023c5ebce1764
 ---
 
 # LSP
@@ -95,7 +95,7 @@ the disabled action; what a client then shows for it is the client's choice
 `Verification.List`, which accepts a bare mapping. A buffer that starts with a
 BOM decodes as a concept (the engine's overlay reads it as its file on disk
 would); the server maps every range it sends, and every position it receives,
-by one character on line 0 (`convert/bom.ts`), and no edit covers the BOM (#532). `registerCommands` (`src/features/commands.ts`) answers
+by one character on line 0 (`convert/bom.ts`), and no edit covers the BOM (#532); a location into a closed on-disk BOM file is in BOM-less coordinates, as VS Code strips the BOM. `registerCommands` (`src/features/commands.ts`) answers
 `workspace/executeCommand` for the four `OKFIT_COMMANDS`:
 `okfit.lsp.setStatus [uri, status]`, `okfit.lsp.markVerified [uri]` and
 `okfit.lsp.verifyAndMarkStable [uri]` compute a `TextEdit` and send it to

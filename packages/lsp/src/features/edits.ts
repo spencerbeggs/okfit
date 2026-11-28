@@ -131,7 +131,7 @@ export interface EditTarget {
 	readonly generated: { readonly by: Actor; readonly at: DateTime.Utc } | undefined;
 	/** Whether `text` starts with a BOM (the editor's buffer keeps it; the loaded source does not). Every offset in `text` counts it. */
 	readonly bom: boolean;
-	/** The frontmatter block, opening fence through closing fence, as an LSP range over `text` (after the BOM, when there is one). */
+	/** The frontmatter block, opening fence through closing fence, as an LSP range over `text`; a hit-test only, never an edit range. A BOM buffer's block starts at 0:0 (the BOM included), so a cursor at the file's very start is inside it. */
 	readonly frontmatter: Range;
 }
 
@@ -225,7 +225,8 @@ export const editTarget = (
 			status,
 			verified: verifiedEntries,
 			bom,
-			frontmatter: toLspRange(text, DiagnosticRange.fromOffset(text, bomLength, split.bodyOffset)),
+			// A hit-test only (never an edit range): a BOM buffer's block starts at 0:0, so a cursor at the very start of the file is inside it.
+			frontmatter: toLspRange(text, DiagnosticRange.fromOffset(text, 0, bomLength + split.bodyOffset)),
 		});
 	});
 

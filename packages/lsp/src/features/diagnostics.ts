@@ -172,6 +172,11 @@ export const makeRevalidatePublisher = (
 			const uris = remembered.get(root);
 			remembered.delete(root);
 			for (const uri of uris ?? []) sentWithBom.delete(uri);
+			// URIs last sent as [] are not in `remembered`; drop every entry under the root so none leak.
+			for (const uri of [...sentWithBom.keys()]) {
+				const path = LspUri.toPath(uri, URI_OPTIONS);
+				if (Option.isSome(path) && (path.value === root || path.value.startsWith(`${root}/`))) sentWithBom.delete(uri);
+			}
 			if (uris === undefined || uris.size === 0) return Effect.void;
 			return Effect.forEach(
 				[...uris],
