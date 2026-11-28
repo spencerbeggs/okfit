@@ -40,7 +40,7 @@ import { loadToolContext } from "../internal/toolContext.js";
  *
  * If the bundle fails to load at boot (bad config, missing bundle root),
  * one line is logged and this layer contributes no resources — the
- * six tools stay usable; only `okf://index` remains, since it is
+ * tools stay usable; only `okf://index` remains, since it is
  * registered independently and re-resolves the bundle on every read.
  *
  * `content` builds the full `ReadResourceResult` itself, `mimeType`

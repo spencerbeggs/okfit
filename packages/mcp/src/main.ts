@@ -29,9 +29,9 @@ export interface MainOptions {
  * is type-only). The guard launches the server with `McpStdio.launch` and
  * `McpStdio.teardown` (stdin EOF exits `0`, not `130`).
  *
- * Policy is `exitBeforeConnect` for both events. Every tool is read-only and
- * reloads the bundle per call, so a stray error while serving has no state to
- * corrupt, and dying mid-session would only deregister the tools from the
+ * Policy is `exitBeforeConnect` for both events. Every tool reloads the
+ * bundle per call and the one write tool writes each file atomically, so a stray
+ * error while serving has no state to corrupt, and dying mid-session would only deregister the tools from the
  * client: the guard logs and keeps serving. Before serving the same error means
  * a broken boot, so it exits `1`. A `load()` that rejects is `startup failed`,
  * exit `1`, whatever the policy.

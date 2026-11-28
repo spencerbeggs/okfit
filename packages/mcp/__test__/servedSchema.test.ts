@@ -12,6 +12,7 @@ const open = () =>
 	});
 
 const TOOL_NAMES = [
+	"apply_migration_fixes",
 	"concept_neighbors",
 	"describe_vocabulary",
 	"get_concept",
@@ -58,7 +59,7 @@ const walkClosed = (node: unknown, path: string, seen: Set<unknown>): void => {
 };
 
 describe("served schema", () => {
-	it.effect("serves exactly the six okfit tools", () =>
+	it.effect("serves exactly the seven okfit tools", () =>
 		Effect.gen(function* () {
 			const tools = yield* (yield* open()).listTools;
 			assert.deepStrictEqual(tools.map((tool) => tool.name).toSorted(), [...TOOL_NAMES]);
@@ -116,15 +117,29 @@ describe("served schema", () => {
 		}).pipe(Effect.scoped),
 	);
 
-	it.effect("every tool is annotated readOnly, idempotent, and closed-world", () =>
+	it.effect("every tool but apply_migration_fixes is annotated readOnly, idempotent, and closed-world", () =>
 		Effect.gen(function* () {
 			const tools = yield* (yield* open()).listTools;
-			for (const tool of tools) {
+			for (const tool of tools.filter((t) => t.name !== "apply_migration_fixes")) {
 				const annotations = (tool.annotations ?? {}) as Record<string, unknown>;
 				assert.strictEqual(annotations.readOnlyHint, true, `${tool.name} readOnlyHint`);
 				assert.strictEqual(annotations.idempotentHint, true, `${tool.name} idempotentHint`);
 				assert.strictEqual(annotations.openWorldHint, false, `${tool.name} openWorldHint`);
 			}
+		}).pipe(Effect.scoped),
+	);
+
+	it.effect("apply_migration_fixes is a non-read-only, non-destructive, idempotent, closed-world tool", () =>
+		Effect.gen(function* () {
+			const tools = yield* (yield* open()).listTools;
+			const annotations = (tools.find((t) => t.name === "apply_migration_fixes")?.annotations ?? {}) as Record<
+				string,
+				unknown
+			>;
+			assert.strictEqual(annotations.readOnlyHint, false);
+			assert.strictEqual(annotations.destructiveHint, false);
+			assert.strictEqual(annotations.idempotentHint, true);
+			assert.strictEqual(annotations.openWorldHint, false);
 		}).pipe(Effect.scoped),
 	);
 

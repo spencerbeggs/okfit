@@ -1,5 +1,6 @@
 /**
- * Model Context Protocol server for okfit: six read-only tools and the
+ * Model Context Protocol server for okfit: seven tools (six read-only, one that
+ * writes the safe migration fixes) and the
  * bundle index plus one resource per concept, over an OKF bundle, spoken
  * over stdio.
  *
@@ -11,6 +12,8 @@ export { ConceptResources } from "./resources/conceptResource.js";
 export { IndexResource } from "./resources/indexResource.js";
 export { ConceptSummary, toConceptSummary } from "./schema/ConceptSummary.js";
 export {
+	ApplyMigrationFixesParams,
+	ApplyMigrationFixesSuccess,
 	ConceptNeighborsFound,
 	ConceptNeighborsSuccess,
 	ConceptNotFound,
@@ -30,4 +33,5 @@ export type { PlatformServices, ServerOptions } from "./server.js";
 export { SERVER_INSTRUCTIONS, ServerLayer } from "./server.js";
 export type { ToolServices } from "./toolkit.js";
 export { OkfitToolkit, ToolsLayer } from "./toolkit.js";
+export { applyMigrationFixesTool, handleApplyMigrationFixes } from "./tools/applyMigrationFixes.js";
 export { MCP_VERSION } from "./version.js";

@@ -1,6 +1,6 @@
 import { ToolOutcome } from "@effected/mcp-kit";
 import { DerivedStatus, GraphNodeKind, OKF_SPEC_VERSION, Staleness } from "@okfit/core";
-import { ContextTag, ContextType, TrustDrift } from "@okfit/engine";
+import { ContextTag, ContextType, JsonFixes, TrustDrift } from "@okfit/engine";
 import { DriftReason, ProfileKeys } from "@okfit/profiles";
 import { Schema } from "effect";
 import { ConceptSummary } from "./ConceptSummary.js";
@@ -216,3 +216,37 @@ export const ValidateBundleParams = Schema.Struct({
 });
 /** @public */
 export type ValidateBundleParams = typeof ValidateBundleParams.Type;
+
+/**
+ * `apply_migration_fixes`' arguments. No `documents` and no `now`: the fixes are planned over disk only, and the
+ * clock is the Effect clock.
+ *
+ * @public
+ */
+export const ApplyMigrationFixesParams = Schema.Struct({
+	target: Schema.Literal(OKF_SPEC_VERSION).annotate({ description: 'The OKF version to migrate to; only "0.3"' }),
+	files: Schema.optionalKey(
+		Schema.Array(Schema.String).annotate({
+			description: "Concept ids or project-relative paths to fix; default the whole bundle",
+		}),
+	),
+	only: Schema.optionalKey(
+		Schema.Array(Schema.Literals(["okf-version", "root-relative-path"])).annotate({
+			description: "Fix kinds to apply; default both",
+		}),
+	),
+	dry_run: Schema.optionalKey(
+		Schema.Boolean.annotate({ description: "Plan and report without writing anything; default false" }),
+	),
+});
+/** @public */
+export type ApplyMigrationFixesParams = typeof ApplyMigrationFixesParams.Type;
+
+/** `apply_migration_fixes`' result: the CLI's `fixes` object (applied, refused, drifts, dry_run), flattened. @public */
+export const ApplyMigrationFixesSuccess = Schema.Struct({
+	root: Schema.String,
+	target: Schema.String,
+	...JsonFixes.fields,
+});
+/** @public */
+export type ApplyMigrationFixesSuccess = typeof ApplyMigrationFixesSuccess.Type;

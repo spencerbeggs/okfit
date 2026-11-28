@@ -68,7 +68,10 @@ export interface ServerOptions {
  */
 export const SERVER_INSTRUCTIONS: string = [
 	"okfit-mcp serves one Open Knowledge Format (OKF) bundle: the okf/ directory of the project it was launched in.",
-	"Every tool is read-only and answers from the bundle as it is on disk at call time.",
+	"Every tool but apply_migration_fixes is read-only and answers from the bundle as it is on disk at call time.",
+	"apply_migration_fixes writes the two safe OKF migration fixes into the bundle (call validate_bundle with target first,",
+	"then apply_migration_fixes with dry_run: true); it never writes generated.at, verified or the config, and each file is",
+	"checked just before its atomic write, though a link swapped in between the check and the rename can still race.",
 	"Start with describe_vocabulary to learn the concept types and tags this project's config declares, then",
 	"list_concepts to find ids; get_concept, concept_neighbors, stale_report and validate_bundle take those ids.",
 	"Concept ids are bundle-relative paths without the .md extension (for example decisions/cli-exit-codes).",

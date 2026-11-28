@@ -3,9 +3,10 @@ import type { AppDirs, Xdg } from "@effected/xdg";
 import type { Distribution } from "@okfit/engine";
 import type { GitHistory } from "@okfit/profiles";
 import type { FileSystem, Path } from "effect";
-import { Effect } from "effect";
+import { Effect, Semaphore } from "effect";
 import { Toolkit } from "effect/ai";
 import type { Digest } from "effect/crypto";
+import { applyMigrationFixesTool, handleApplyMigrationFixes } from "./tools/applyMigrationFixes.js";
 import { conceptNeighbors, handleConceptNeighbors } from "./tools/conceptNeighbors.js";
 import { describeVocabulary, handleDescribeVocabulary } from "./tools/describeVocabulary.js";
 import { getConcept, handleGetConcept } from "./tools/getConcept.js";
@@ -14,9 +15,10 @@ import { handleStaleReport, staleReport } from "./tools/staleReport.js";
 import { handleValidateBundle, validateBundle } from "./tools/validateBundle.js";
 
 /**
- * The six read-only tools (N-10). Tasks C1, C2 and C3 each add two; the
- * order here is the tool set's own order and is what
- * `agents/okf-docs.md`'s `tools:` allowlist mirrors.
+ * The seven tools: six read-only (N-10) and `apply_migration_fixes`, which
+ * writes the two safe OKF migration fixes. The order here is the tool set's
+ * own order; `agents/okf-docs.md`'s `tools:` allowlist mirrors the six read
+ * tools.
  *
  * @public
  */
@@ -27,10 +29,11 @@ export const OkfitToolkit = Toolkit.make(
 	conceptNeighbors,
 	staleReport,
 	validateBundle,
+	applyMigrationFixesTool,
 );
 
 /**
- * The platform services the six handlers run on: config and bundle loading
+ * The platform services the handlers run on: config and bundle loading
  * (`FileSystem`, `Path`, `AppDirs`, `Xdg`), the body and content digests
  * (`Digest`), and `validate_bundle`'s `generated-at-drift` lint (`Git`,
  * `GitHistory`).
@@ -58,6 +61,8 @@ export const ToolsLayer = (projectRoot: string, distribution?: Distribution) =>
 	OkfitToolkit.toLayer(
 		Effect.gen(function* () {
 			const services = yield* Effect.context<ToolServices>();
+			// One writer at a time: two apply_migration_fixes calls never interleave their plans and writes.
+			const lock = yield* Semaphore.make(1);
 			const provide = <A, E>(effect: Effect.Effect<A, E, ToolServices>): Effect.Effect<A, E> =>
 				Effect.provide(effect, services);
 			return {
@@ -67,6 +72,7 @@ export const ToolsLayer = (projectRoot: string, distribution?: Distribution) =>
 				concept_neighbors: (params) => provide(handleConceptNeighbors(projectRoot, params)),
 				stale_report: (params) => provide(handleStaleReport(projectRoot, params)),
 				validate_bundle: (params) => provide(handleValidateBundle(projectRoot, params, distribution)),
+				apply_migration_fixes: (params) => provide(handleApplyMigrationFixes(projectRoot, params, lock)),
 			};
 		}),
 	);
