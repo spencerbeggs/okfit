@@ -182,11 +182,10 @@ export const editTarget = (
 		const open = yield* documents.get(path);
 		const text = Option.isSome(open) ? open.value.text : concept.value.document.source;
 		const version = Option.isSome(open) ? open.value.version : null;
-		// Core's fence detection reads a leading BOM as no fence (effected#1451), so split the text without it; the
-		// offsets are shifted back by the BOM's length where they land in `text`.
+		// A leading BOM reads as no fence by default (effected#1451); `bom: "skip"` steps over it and keeps every offset
+		// relative to `text` as passed, BOM included.
 		const bom = hasBom(text);
-		const bomLength = bom ? 1 : 0;
-		const split = FrontmatterSource.split(text.slice(bomLength));
+		const split = FrontmatterSource.split(text, { bom: "skip" });
 		if (split.frontmatter === undefined) return Option.none();
 		const parsed = yield* Effect.option(YamlDocument.parse(split.frontmatter.value));
 		if (Option.isNone(parsed)) return Option.none();
@@ -226,7 +225,7 @@ export const editTarget = (
 			verified: verifiedEntries,
 			bom,
 			// A hit-test only (never an edit range): a BOM buffer's block starts at 0:0, so a cursor at the very start of the file is inside it.
-			frontmatter: toLspRange(text, DiagnosticRange.fromOffset(text, 0, bomLength + split.bodyOffset)),
+			frontmatter: toLspRange(text, DiagnosticRange.fromOffset(text, 0, split.bodyOffset)),
 		});
 	});
 
