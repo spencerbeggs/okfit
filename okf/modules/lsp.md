@@ -10,10 +10,10 @@ tags:
   - dx
 generated:
   by: okfit/claude-code
-  at: 2026-11-28T02:53:41Z
+  at: 2026-11-28T02:59:36Z
 x-okfit-integrity:
   generated:
-    body: b15845f90063d23d
+    body: 05021e5c8e722d47
 ---
 
 # LSP
@@ -119,14 +119,15 @@ buffer at request time. `registerInlayHints` (`src/features/inlayHints.ts`)
 answers `textDocument/inlayHint` with up to two hints per concept, computed
 by the pure `hintsFor(concept, now)`: a trust/staleness hint (`unverified`,
 `machine-confirmed`, or `human-reviewed by <by>` for the newest current human
-entry, `· stale` appended when
-stale, `· drifted` when drifted) anchored after the `status:` value when present, else after
-`type:` (a `status` outside the vocabulary anchors on `status` and its label
-opens `not a recognised status ·`; `null`, empty or absent stays on `type:`); and, only when `generated.at` is set, an age hint (`today`, `1 day
-ago`, `N days ago`) after its value. All three features answer `[]`/fail
-closed the same way navigation does: a missing session, an unloaded
-bundle, a non-`file:` URI, or a path outside every bundle root, never a
-hang.
+entry, `· stale` appended when stale, `· drifted` when drifted) anchored
+after the `status:` value when present, else after `type:` (a `status`
+outside the vocabulary anchors on `status` and its label opens `not a
+recognised status ·`; `null`, `""`, `[]` (an empty list) or absent stays on
+`type:`); and, only when `generated.at` is set, an age hint (`today`,
+`1 day ago`, `N days ago`) after its value. All three features answer
+`[]`/fail closed the same way navigation does: a missing session, an
+unloaded bundle, a non-`file:` URI, or a path outside every bundle root,
+never a hang.
 
 ## Navigation
 

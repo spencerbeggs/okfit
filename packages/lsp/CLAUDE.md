@@ -559,8 +559,8 @@ either is positioned against a document:
   default when `status` is absent leaves nothing else to anchor on). A
   `status` outside the vocabulary (`Derive.status` is `unknown`) still
   anchors on `status`, and its label opens `not a recognised status ·`
-  before the trust parts; a `null`, empty or absent `status` is not unknown
-  and stays on `type`.
+  before the trust parts; a `null`, `""`, `[]` (an empty list) or absent `status` is not
+  unknown and stays on `type`.
 - A `generated.at` age hint, only when `generated.at` is set: `today` under
   one whole day old, `1 day ago`, else `N days ago` -- whole days between
   `generated.at` and `now`, floored (the same `DateTime.toEpochMillis`
