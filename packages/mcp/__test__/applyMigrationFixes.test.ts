@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, symlinkSync } from "node:fs";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import { Effect, FileSystem, PlatformError } from "effect";
@@ -160,6 +160,22 @@ describe("apply_migration_fixes", () => {
 			assert.include(text, `could not write ${order[2]}`);
 			assert.notInclude(text, "no file was written");
 			assert.strictEqual(read(`${root}/bundle/index.md`), index);
+		}).pipe(Effect.scoped),
+	);
+
+	it.effect("a symlink inside the bundle is refused as data and nothing is written through it", () =>
+		Effect.gen(function* () {
+			const { root, harness } = yield* setup;
+			mkdirSync(`${root}/bundle/alias`, { recursive: true });
+			symlinkSync(`../${ROOTED}`, `${root}/bundle/alias/rooted.md`);
+			const result = yield* harness.callTool("apply_migration_fixes", { target: "0.3", files: ["alias/rooted"] });
+			assert.notOk(result.isError);
+			const data = result.structuredContent as Fixes;
+			assert.deepStrictEqual(data.applied, []);
+			assert.isTrue(
+				data.refused.some((r) => r.file === "alias/rooted.md" && r.reason.includes(`is a link to ${ROOTED}`)),
+			);
+			assert.notInclude(read(`${root}/bundle/${ROOTED}`), "](/");
 		}).pipe(Effect.scoped),
 	);
 

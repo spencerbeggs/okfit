@@ -644,6 +644,29 @@ describe("okfit.lsp.applyMigrationFix (#489)", () => {
 		}).pipe(Effect.scoped),
 	);
 
+	it.live("a symlink inside the bundle is refused with the engine's text and nothing is sent", () =>
+		Effect.gen(function* () {
+			const h = yield* makeServeHarness({ okfVersion: "0.2" });
+			yield* seedAlpha(h);
+			yield* Effect.promise(async () => symlinkSync("alpha.md", join(h.root, "okf/modules/alias.md")));
+			yield* h.initialize;
+			yield* h.open(ALPHA);
+			yield* h.nextPublish();
+			const failure = yield* executeCommandFailure(h.client, COMMAND, [
+				h.uriOf("okf/modules/alias.md"),
+				"root-relative-path",
+			]);
+			assert.include(failure.message, "okf/modules/alias.md".replace("okf/", "") + " is a link to modules/alpha.md");
+			assert.strictEqual(h.serverRequests.length, 0);
+			// Control: the real file is still fixable.
+			const ok = yield* executeCommand<ApplyWorkspaceEditResult>(h.client, COMMAND, [
+				h.uriOf(ALPHA),
+				"root-relative-path",
+			]);
+			assert.deepStrictEqual(ok, { applied: true });
+		}).pipe(Effect.scoped),
+	);
+
 	it.live("a file that links out of the bundle by the plan is refused with the engine's text and nothing is sent", () =>
 		Effect.gen(function* () {
 			const state = { path: "", outside: "", opens: 0, armed: false };

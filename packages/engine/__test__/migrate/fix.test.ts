@@ -767,16 +767,77 @@ describe("migration fixes", () => {
 			}).pipe(Effect.scoped, Effect.provide(TestPlatform)),
 		);
 
-		it.effect("a symlink that stays inside the bundle is still fixed (control)", () =>
+		it.effect("a symlink that stays inside the bundle is refused, never written through, and holds the version", () =>
 			Effect.gen(function* () {
 				const dir = yield* onDisk(seed);
 				yield* Effect.promise(() => symlink(join(dir, "okf", "sub", "README.md"), join(dir, "okf", "sub", "alias.md")));
 				const bundle = yield* Bundle.load({ root: join(dir, "okf") });
 				const plan = yield* applyMigrationFixes({ ...optionsFor(bundle), dryRun: false });
-				assert.deepStrictEqual(plan.refused, []);
+				assert.isTrue(
+					plan.refused.some(
+						(r) =>
+							r.file === "sub/alias.md" &&
+							r.reason === "sub/alias.md is a link to sub/README.md, so it is not written; fix the file it points to",
+					),
+				);
+				assert.isFalse(plan.edits.some((e) => e.path === "sub/alias.md"));
+				// The target is fixed through its own path, and the alias's unfixed reference holds the version.
 				assert.isTrue(plan.edits.some((e) => e.path === "sub/README.md"));
-				assert.include(yield* text(dir, "okf/sub/README.md"), "(/a.md)");
+				assert.isFalse(plan.edits.some((e) => e.path === "index.md"));
 				assert.strictEqual(yield* text(dir, "outside/x.md"), OUTSIDE);
+			}).pipe(Effect.scoped, Effect.provide(TestPlatform)),
+		);
+
+		const ALIAS_SEED: ProjectSeed = {
+			...V03_PROJECT,
+			"okf/index.md": '---\nokf_version: "0.2"\n---\n\n# Root\n',
+			"okf/x.md": "---\ntype: note\n---\n\nRoot x\n",
+			"okf/a/x.md": "---\ntype: note\n---\n\nA x\n",
+			"okf/a/one.md": "---\ntype: note\n---\n\nSee [x](x.md).\n",
+		};
+		const aliasDir = () =>
+			Effect.gen(function* () {
+				const dir = yield* onDisk(ALIAS_SEED);
+				yield* Effect.promise(async () => {
+					await mkdir(join(dir, "okf", "c"), { recursive: true });
+					await symlink(join("..", "a", "one.md"), join(dir, "okf", "c", "alias.md"));
+				});
+				return dir;
+			});
+
+		it.effect("a link to a concept never rewrites the target's meaning (alias refused, target kept relative)", () =>
+			Effect.gen(function* () {
+				const dir = yield* aliasDir();
+				const bundle = yield* Bundle.load({ root: join(dir, "okf") });
+				for (const dryRun of [true, false]) {
+					const plan = yield* applyMigrationFixes({ ...optionsFor(bundle), dryRun });
+					assert.isTrue(
+						plan.refused.some((r) => r.file === "c/alias.md" && r.reason.includes("is a link to a/one.md")),
+					);
+					assert.isFalse(plan.edits.some((e) => e.path === "c/alias.md" || e.path === "a/one.md"));
+					assert.isFalse(plan.edits.some((e) => e.path === "index.md"));
+				}
+				assert.include(yield* text(dir, "okf/a/one.md"), "[x](x.md)");
+				assert.notInclude(yield* text(dir, "okf/a/one.md"), "(/x.md)");
+				assert.include(yield* text(dir, "okf/index.md"), '"0.2"');
+			}).pipe(Effect.scoped, Effect.provide(TestPlatform)),
+		);
+
+		it.effect("a link made after the plan is refused at write time", () =>
+			Effect.gen(function* () {
+				const dir = yield* onDisk(seed);
+				const bundle = yield* Bundle.load({ root: join(dir, "okf") });
+				const plan = yield* planMigrationFixes(optionsFor(bundle));
+				yield* Effect.promise(async () => {
+					await rename(join(dir, "okf", "sub", "b.md"), join(dir, "okf", "sub", "b2.md"));
+					await symlink("b2.md", join(dir, "okf", "sub", "b.md"));
+				});
+				const written = yield* writeMigrationPlan(bundle, plan, false);
+				assert.isFalse(written.edits.some((e) => e.path === "sub/b.md"));
+				assert.isTrue(
+					written.refused.some((r) => r.file === "sub/b.md" && r.reason.includes("is a link to sub/b2.md")),
+				);
+				assert.notInclude(yield* text(dir, "okf/sub/b2.md"), "(/");
 			}).pipe(Effect.scoped, Effect.provide(TestPlatform)),
 		);
 
@@ -937,6 +998,10 @@ describe("migration fixes", () => {
 				assert.deepStrictEqual(
 					refusals.map((r) => r.reason),
 					[`sub/README.md ${LINKS_OUT}, and any reference in it is unchecked`],
+				);
+				assert.deepStrictEqual(
+					refusals.map((r) => r.code),
+					["markdown-links-out"],
 				);
 				assert.isFalse(plan.edits.some((e) => e.path === "sub/README.md"));
 				// Control: with the link gone the file is planned and nothing is refused for it.

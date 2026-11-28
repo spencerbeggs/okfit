@@ -2,8 +2,8 @@ import { FrontmatterSource, MarkdownEdit } from "@effected/markdown";
 import type { LoadedBundle, LoadedConcept, OkfitConfig } from "@okfit/core";
 import { OkfVersion, readConfinedBytes } from "@okfit/core";
 import { Trust } from "@okfit/profiles";
-import type { DateTime, FileSystem, PlatformError } from "effect";
-import { Effect, Option, Path } from "effect";
+import type { DateTime, PlatformError } from "effect";
+import { Effect, FileSystem, Option, Path } from "effect";
 import type { Digest } from "effect/crypto";
 import { changedFiles } from "../changedDuringLoad.js";
 import { escapesBundle } from "../confinement.js";
@@ -83,6 +83,26 @@ const readKeepingBom = (root: string, file: string) =>
 		),
 	);
 
+/**
+ * The reason a file is not written because it is, or sits under, a link: its real path is not `join(root, file)`.
+ * Nothing is ever written through a link, even one that stays in the bundle: a link loads as its own concept and its
+ * links resolve from the link's directory, so a rewrite through it would change what the target's links mean. A path
+ * that cannot be resolved is not a link here (the read that follows reports it).
+ */
+const linkedReason = (root: string, file: string) =>
+	Effect.gen(function* () {
+		const fs = yield* FileSystem.FileSystem;
+		const path = yield* Path.Path;
+		const real = yield* fs.realPath(path.join(root, file));
+		const expected = path.join(yield* fs.realPath(root), file);
+		if (real === expected) return undefined;
+		const realRoot = yield* fs.realPath(root);
+		const inside = path.relative(realRoot, real);
+		// A link that leaves the bundle has its own refusal (`linksOut`), reported by the confined read and `escapesBundle`.
+		if (inside.startsWith("..") || path.isAbsolute(inside)) return undefined;
+		return `${file} is a link to ${inside}, so it is not written; fix the file it points to`;
+	}).pipe(Effect.orElseSucceed(() => undefined));
+
 interface Refusal {
 	file: string;
 	code: MigrationCode;
@@ -144,7 +164,11 @@ const declareVersion = Effect.fn("okfit/migrate/declareVersion")(function* (sour
  * YAML error found when the version is spliced in) is refused with a reason of its own; both are fixed by hand. The version finding carries its `okf-version` fix for an unclosed root index so this refusal
  * is reachable (#482); with no root `index.md` at all it carries none (R42).
  *
- * A file that leaves the bundle through a symbolic link (at the file or at a directory above it, including a link
+ * A file that is itself a symbolic link, or sits under a linked directory, even one that stays inside the bundle, is
+ * refused with `"<file> is a link to <target>, so it is not written; fix the file it points to"`: nothing is ever
+ * written through a link, so a rewrite never changes what the target's links mean (a link loads as its own concept and
+ * its links resolve from the link's directory). A refused link with a root-only reference holds the version fix like any
+ * unfixed reference. A file that leaves the bundle through a symbolic link (at the file or at a directory above it, including a link
  * added after the load) is refused with `"<file> links out of the bundle, so it is not written"` and never planned,
  * so a dry run reports it (OKF 0.3 section 3.2). Every Markdown file is read confined, so a link out is never
  * followed. Writes are checked again right before each one (see `writeMigrationPlan`); that narrows the window
@@ -221,6 +245,13 @@ export const planMigrationFixes = Effect.fn("okfit/migrate/plan")(function* (
 					"the concept still uses okfit's old key names, so its recorded digest cannot be kept current; run `okfit sync` first, then fix again",
 				);
 			}
+			continue;
+		}
+		// Nothing is written through a link, even one that stays in the bundle (it loads as its own concept, and its
+		// links resolve from the link's directory); the finding stays unfixed, so it holds the version fix too.
+		const linked = yield* linkedReason(bundle.root, file);
+		if (linked !== undefined) {
+			for (const finding of found) refuse(finding, linked);
 			continue;
 		}
 		const document = (concept ?? (other as ReferenceSource)).document;
@@ -306,6 +337,7 @@ export const planMigrationFixes = Effect.fn("okfit/migrate/plan")(function* (
 		].filter((cause) => cause !== undefined);
 		for (const cause of causes) refuseVersion(cause);
 		if (causes.length === 0) {
+			const rootLinked = yield* linkedReason(bundle.root, ROOT_INDEX);
 			// A frontmatter the loader already could not read (malformed YAML, a duplicate key) is never edited: a splice
 			// would leave a file that still does not parse.
 			const loadError = bundle.diagnostics.find((d) => d.file === ROOT_INDEX && d.code === "frontmatter-unparseable");
@@ -313,6 +345,8 @@ export const planMigrationFixes = Effect.fn("okfit/migrate/plan")(function* (
 				`the root index frontmatter does not parse (${shortDetail(detail)}); fix it by hand`;
 			if (loadError !== undefined) {
 				refuseVersion(unparseable(loadError.message));
+			} else if (rootLinked !== undefined) {
+				refuseVersion(rootLinked);
 			} else {
 				// Read confined and keep the BOM: `readFileString` may drop it, and the write must give it back.
 				const root = yield* readKeepingBom(bundle.root, ROOT_INDEX);
@@ -337,7 +371,7 @@ export const planMigrationFixes = Effect.fn("okfit/migrate/plan")(function* (
 			if (refused.some((entry) => entry.file === file)) continue;
 			refused.push({
 				file,
-				code: "root-relative-path",
+				code: "markdown-links-out",
 				reason: `${linksOut(file)}, and any reference in it is unchecked`,
 			});
 		}
@@ -349,7 +383,7 @@ export const planMigrationFixes = Effect.fn("okfit/migrate/plan")(function* (
 
 /**
  * Write a plan: each edit is checked again right before its atomic write (which follows a link at its target). A file
- * that now leaves the bundle through a link, or whose text is no longer the text the edit was built from (it was edited
+ * that is now a link or under one (`"<file> is a link to <target>, so it is not written; ..."`), that now leaves the bundle through a link, or whose text is no longer the text the edit was built from (it was edited
  * since the bundle loaded: writing would silently discard that edit), is not written, joins `refused`
  * (`"<file> links out of the bundle, so it is not written"`, or a changed-since reason) and drops out of `edits` and
  * `drifts`. The checks narrow the window to the check-to-rename gap; they do not close it (a confined `AtomicFile.write`
@@ -382,6 +416,8 @@ export const writeMigrationPlan = Effect.fn("okfit/migrate/writePlan")(function*
 	const withheld = (edit: MigrationFixPlan["edits"][number]) =>
 		Effect.gen(function* () {
 			if (yield* escapesBundle(bundle, edit.path)) return linksOut(edit.path);
+			const linked = yield* linkedReason(bundle.root, edit.path);
+			if (linked !== undefined) return linked;
 			const current = yield* readKeepingBom(bundle.root, edit.path);
 			if ("reason" in current) return current.reason;
 			// A file already holding the intended text (a link inside the bundle names it twice) is not a lost update.

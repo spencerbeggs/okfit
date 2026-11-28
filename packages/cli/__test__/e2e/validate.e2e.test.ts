@@ -1130,6 +1130,28 @@ describe("okfit validate: --target, --fix, --only, --dry-run", () => {
 		}).pipe(Effect.provide(TestPlatform)),
 	);
 
+	it.effect(
+		"--fix never writes through an in-bundle symlink: the alias is refused and its target keeps its links",
+		() =>
+			Effect.gen(function* () {
+				const sandbox = yield* seed("okfit-validate-fix-alias-", {
+					...V03_PROJECT,
+					"okf/index.md": '---\nokf_version: "0.2"\n---\n\n# Root\n',
+					"okf/x.md": "---\ntype: note\n---\n\nRoot x\n",
+					"okf/a/x.md": "---\ntype: note\n---\n\nA x\n",
+					"okf/a/one.md": "---\ntype: note\n---\n\nSee [x](x.md).\n",
+				});
+				yield* Effect.promise(async () => {
+					await mkdir(join(sandbox.cwd, "okf", "c"), { recursive: true });
+					await symlink(join("..", "a", "one.md"), join(sandbox.cwd, "okf", "c", "alias.md"));
+				});
+				const run = yield* runOkfit(["validate", "--target", "0.3", "--fix"], sandbox);
+				assert.include(run.stdout + run.stderr, "c/alias.md is a link to a/one.md, so it is not written");
+				assert.include(yield* read(sandbox, "okf/a/one.md"), "[x](x.md)");
+				assert.include(yield* read(sandbox, "okf/index.md"), '"0.2"');
+			}).pipe(Effect.provide(TestPlatform)),
+	);
+
 	const PROSE = "okf/computations/prose.md";
 	const proseOnly = (V03_PROJECT[COMPUTATION] as string)
 		.replace(/```sql\n[^`]*```\n/, "Run the query.\n")
