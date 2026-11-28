@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { assert, describe, it } from "@effect/vitest";
 import { Effect } from "effect";
 import type { ApplyWorkspaceEditParams, ApplyWorkspaceEditResult } from "../../src/protocol/types.js";
-import { withBinding } from "../utils/digest.js";
+import { loadedContentDigest, withBinding } from "../utils/digest.js";
 import type { ServeHarness } from "../utils/harness.js";
 import { makeServeHarness, request } from "../utils/harness.js";
 import { testPlatform, testPlatformWithIdentity } from "../utils/platform.js";
@@ -192,6 +192,39 @@ describe("registerCommands", () => {
 				assert.include(applyTextEdit(STABLE_SOURCE, change.edit), "human:");
 			}).pipe(Effect.scoped),
 	);
+
+	for (const [eolName, eol] of [
+		["LF", "\n"],
+		["CRLF", "\r\n"],
+	] as const) {
+		it.live(
+			`setStatus and markVerified on a BOM buffer send buffer-coordinate edits that keep the BOM (${eolName})`,
+			() =>
+				Effect.gen(function* () {
+					const h = yield* makeServeHarness({ platform: identityPlatform });
+					const plain = STABLE_SOURCE.replaceAll("\n", eol);
+					const source = `\uFEFF${plain}`;
+					yield* Effect.promise(() => writeFile(join(h.root, "okf", "modules", "bom.md"), source, "utf8"));
+					yield* h.initialize;
+					yield* h.open("okf/modules/bom.md", source);
+					yield* h.nextPublish();
+					const uri = h.uriOf("okf/modules/bom.md");
+
+					yield* executeCommand<ApplyWorkspaceEditResult>(h.client, "okfit.lsp.setStatus", [uri, "deprecated"]);
+					const statusEdit = singleDocumentEdit(appliedEdit(h, 0), uri);
+					const withStatus = applyTextEdit(source, statusEdit.edit);
+					assert.isTrue(withStatus.startsWith("\uFEFF"));
+					assert.include(withStatus, `status: deprecated${eol}`);
+
+					yield* executeCommand<ApplyWorkspaceEditResult>(h.client, "okfit.lsp.markVerified", [uri]);
+					const verified = applyDocumentEdits(source, appliedEdit(h, 1), uri);
+					assert.isTrue(verified.startsWith("\uFEFF"));
+					// the loader hashes the text without the BOM, so the binding is the BOM-less file's digest.
+					const bound = /content: ([0-9a-f]+)/.exec(verified)?.[1];
+					assert.strictEqual(bound, yield* loadedContentDigest(plain));
+				}).pipe(Effect.scoped),
+		);
+	}
 
 	it.live("okfit.lsp.verifyAndMarkStable on a draft sends one applyEdit setting status: stable and the actor", () =>
 		Effect.gen(function* () {

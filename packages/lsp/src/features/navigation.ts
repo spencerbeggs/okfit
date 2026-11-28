@@ -13,6 +13,7 @@ import { LspUri } from "@effected/lsp";
 import type { ConceptId, LinkGraph, LoadedBundle } from "@okfit/core";
 import { DiagnosticRange } from "@okfit/core";
 import { Effect, Option } from "effect";
+import { bomAt, fromBufferPosition, toBufferLocation, toBufferRange } from "../convert/bom.js";
 import { URI_OPTIONS } from "../convert/platform.js";
 import { toLspRange } from "../convert/range.js";
 import type { LspTransportShape } from "../protocol/LspTransport.js";
@@ -23,6 +24,7 @@ import type {
 	Location,
 	ReferenceParams,
 } from "../protocol/types.js";
+import type { OpenDocuments } from "../session/documents.js";
 import type { SessionRegistryShape } from "../session/registry.js";
 import { absolutePathOf, conceptAtPath, definitionOf, edgeAt, offsetOf } from "./locate.js";
 
@@ -47,7 +49,12 @@ const snapshotFor = (registry: SessionRegistryShape, path: string): Effect.Effec
 	});
 
 /** Every document link in the concept at `path`: graph edges to a `concept`/`file` target, plus raw body links whose URL is a URL (never a graph edge -- `Graph.fromBundle` drops URL, self, external and descriptor links before building edges). */
-const documentLinksOf = (bundle: LoadedBundle, graph: LinkGraph, path: string): ReadonlyArray<DocumentLink> => {
+const documentLinksOf = (
+	bundle: LoadedBundle,
+	graph: LinkGraph,
+	path: string,
+	bom: boolean,
+): ReadonlyArray<DocumentLink> => {
 	const concept = conceptAtPath(bundle, path);
 	if (Option.isNone(concept)) return [];
 	const { id, document } = concept.value;
@@ -75,7 +82,7 @@ const documentLinksOf = (bundle: LoadedBundle, graph: LinkGraph, path: string): 
 		});
 	}
 
-	return links.map(({ range, target }) => ({ range: toLspRange(text, range), target }));
+	return links.map(({ range, target }) => ({ range: toBufferRange(toLspRange(text, range), bom), target }));
 };
 
 /**
@@ -85,11 +92,17 @@ const documentLinksOf = (bundle: LoadedBundle, graph: LinkGraph, path: string): 
  * `session.bundle()`/`session.graph()`. A missing session, an unloaded
  * bundle or graph, a non-`file:` URI, or a path outside every bundle root
  * all answer `null`/`[]` -- none of them ever schedules or waits on a
- * revalidate.
+ * revalidate. Ranges are the editor's and incoming positions are mapped back
+ * from it: a file whose open buffer (`documents`) starts with a BOM has its
+ * line-0 positions one character further right.
  *
  * @public
  */
-export const registerNavigation = (transport: LspTransportShape, registry: SessionRegistryShape): Effect.Effect<void> =>
+export const registerNavigation = (
+	transport: LspTransportShape,
+	registry: SessionRegistryShape,
+	documents: OpenDocuments,
+): Effect.Effect<void> =>
 	Effect.gen(function* () {
 		yield* transport.onRequest<DocumentLinkParams, ReadonlyArray<DocumentLink>>("textDocument/documentLink", (params) =>
 			Effect.gen(function* () {
@@ -97,7 +110,8 @@ export const registerNavigation = (transport: LspTransportShape, registry: Sessi
 				if (Option.isNone(path)) return [];
 				const snapshot = yield* snapshotFor(registry, path.value);
 				if (Option.isNone(snapshot)) return [];
-				return documentLinksOf(snapshot.value.bundle, snapshot.value.graph, path.value);
+				const bom = yield* bomAt(documents, path.value);
+				return documentLinksOf(snapshot.value.bundle, snapshot.value.graph, path.value, bom);
 			}),
 		);
 
@@ -111,17 +125,21 @@ export const registerNavigation = (transport: LspTransportShape, registry: Sessi
 				const concept = conceptAtPath(bundle, path.value);
 				if (Option.isNone(concept)) return null;
 				const text = concept.value.document.source;
-				const offset = offsetOf(text, params.position);
+				const position = fromBufferPosition(params.position, yield* bomAt(documents, path.value));
+				const offset = offsetOf(text, position);
 				const edge = edgeAt(graph, concept.value.path, offset);
 				if (Option.isNone(edge)) return null;
 				const targetNode = graph.node(edge.value.to);
 				if (Option.isNone(targetNode) || targetNode.value.kind === "missing") return null;
 				if (targetNode.value.kind === "concept") {
 					const location = definitionOf(bundle, targetNode.value.id as ConceptId);
-					return Option.isNone(location) ? null : location.value;
+					return Option.isNone(location) ? null : yield* toBufferLocation(documents, location.value);
 				}
 				const uri = LspUri.fromPath(absolutePathOf(bundle.root, targetNode.value.id), URI_OPTIONS);
-				return { uri, range: { start: { line: 0, character: 0 }, end: { line: 0, character: 0 } } };
+				return yield* toBufferLocation(documents, {
+					uri,
+					range: { start: { line: 0, character: 0 }, end: { line: 0, character: 0 } },
+				});
 			}),
 		);
 
@@ -142,14 +160,16 @@ export const registerNavigation = (transport: LspTransportShape, registry: Sessi
 					if (position === undefined) continue;
 					const referrer = bundle.concepts.get(edge.from as ConceptId);
 					if (referrer === undefined) continue;
-					locations.push({
-						uri: LspUri.fromPath(absolutePathOf(bundle.root, `${edge.from}.md`), URI_OPTIONS),
-						range: toLspRange(referrer.document.source, position),
-					});
+					locations.push(
+						yield* toBufferLocation(documents, {
+							uri: LspUri.fromPath(absolutePathOf(bundle.root, `${edge.from}.md`), URI_OPTIONS),
+							range: toLspRange(referrer.document.source, position),
+						}),
+					);
 				}
 				if (params.context.includeDeclaration) {
 					const declaration = definitionOf(bundle, id);
-					if (Option.isSome(declaration)) locations.push(declaration.value);
+					if (Option.isSome(declaration)) locations.push(yield* toBufferLocation(documents, declaration.value));
 				}
 				return locations;
 			}),

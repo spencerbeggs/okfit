@@ -44,6 +44,7 @@ import { Derivation, Trust } from "@okfit/profiles";
 import type { DateTime } from "effect";
 import { Effect, Option, Result, Schema } from "effect";
 import type { Digest } from "effect/crypto";
+import { hasBom } from "../convert/bom.js";
 import { toLspRange } from "../convert/range.js";
 import type { Range, TextEdit, WorkspaceEdit } from "../protocol/types.js";
 import type { OpenDocuments } from "../session/documents.js";
@@ -113,7 +114,7 @@ export const conceptSnapshot = (
 export interface EditTarget {
 	/** The owning session: its `folder` is the actor-resolution cwd, and its identity keys a per-session cache. */
 	readonly handle: SessionHandle;
-	/** The open editor buffer's text, else the file as the last revalidate loaded it. */
+	/** The open editor buffer's text, BOM included, else the file as the last revalidate loaded it. */
 	readonly text: string;
 	/** The open editor buffer's version, else `null` (the document is not open). */
 	readonly version: number | null;
@@ -128,7 +129,9 @@ export interface EditTarget {
 	 * malformed, or has no `at`; with no `generated` at all, a legacy top-level `timestamp` stands in, as core folds it (D-15). A verification before it would not be current (5.3), so no verify edit is offered.
 	 */
 	readonly generated: { readonly by: Actor; readonly at: DateTime.Utc } | undefined;
-	/** The frontmatter block, opening fence through closing fence, as an LSP range over `text`. */
+	/** Whether `text` starts with a BOM (the editor's buffer keeps it; the loaded source does not). Every offset in `text` counts it. */
+	readonly bom: boolean;
+	/** The frontmatter block, opening fence through closing fence, as an LSP range over `text` (after the BOM, when there is one). */
 	readonly frontmatter: Range;
 }
 
@@ -179,7 +182,11 @@ export const editTarget = (
 		const open = yield* documents.get(path);
 		const text = Option.isSome(open) ? open.value.text : concept.value.document.source;
 		const version = Option.isSome(open) ? open.value.version : null;
-		const split = FrontmatterSource.split(text);
+		// Core's fence detection reads a leading BOM as no fence (effected#1451), so split the text without it; the
+		// offsets are shifted back by the BOM's length where they land in `text`.
+		const bom = hasBom(text);
+		const bomLength = bom ? 1 : 0;
+		const split = FrontmatterSource.split(text.slice(bomLength));
 		if (split.frontmatter === undefined) return Option.none();
 		const parsed = yield* Effect.option(YamlDocument.parse(split.frontmatter.value));
 		if (Option.isNone(parsed)) return Option.none();
@@ -217,7 +224,8 @@ export const editTarget = (
 			version,
 			status,
 			verified: verifiedEntries,
-			frontmatter: toLspRange(text, DiagnosticRange.fromOffset(text, 0, split.bodyOffset)),
+			bom,
+			frontmatter: toLspRange(text, DiagnosticRange.fromOffset(text, bomLength, split.bodyOffset)),
 		});
 	});
 
@@ -250,13 +258,15 @@ export const statusTextEdits = (
 	);
 
 /**
- * The content digest of `text` as the editor holds it: the parsed frontmatter
+ * The content digest of `buffer` as the editor holds it, without its BOM: the parsed frontmatter
  * and body hashed exactly as `Bundle.load` + `Derivation.contentDigest` do for
  * a file. `Unsupported` (`yaml-parse-error`) when the frontmatter does not parse;
  * `Unhashable` when a value cannot be canonicalized (an unpaired surrogate, okfit#327).
  */
-const contentDigestOf = (text: string): Effect.Effect<string, EditFailure, Digest.Digest> =>
+const contentDigestOf = (buffer: string): Effect.Effect<string, EditFailure, Digest.Digest> =>
 	Effect.gen(function* () {
+		// The loader decodes a file without its BOM, so that is the text it hashes.
+		const text = hasBom(buffer) ? buffer.slice(1) : buffer;
 		const unparseable = (): EditFailure => ({ _tag: "Unsupported", key: "verified", shape: "yaml-parse-error" });
 		const parsed = MarkdownDocument.parseResult(text, MarkdownParseOptions.make({ frontmatter: true }));
 		if (Result.isFailure(parsed)) return yield* Effect.fail(unparseable());

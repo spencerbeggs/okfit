@@ -7,6 +7,7 @@ import { Deferred, Effect, Fiber, Option, Ref } from "effect";
 import { TestClock } from "effect/testing";
 import { URI_OPTIONS } from "../../src/convert/platform.js";
 import { makeDiagnosticsFeature, makeRevalidatePublisher } from "../../src/features/diagnostics.js";
+import { makeDocumentMemory } from "../../src/session/documents.js";
 import { makeSessionRegistry } from "../../src/session/registry.js";
 import type { RecordedNotification } from "../utils/fakeTransport.js";
 import { makeBlockingTransport, makeRecordingTransport } from "../utils/fakeTransport.js";
@@ -52,7 +53,7 @@ const setup = (foldersOf: (root: string) => ReadonlyArray<string> = (root) => [r
 	Effect.gen(function* () {
 		const { root } = yield* copyFixtureProject();
 		const { transport, notifications } = makeRecordingTransport();
-		const publisher = yield* makeRevalidatePublisher(transport);
+		const publisher = yield* makeRevalidatePublisher(transport, yield* makeDocumentMemory());
 		const disposed: Array<string> = [];
 		const registry = yield* makeSessionRegistry({
 			delay: "10 millis",
@@ -290,7 +291,7 @@ describe("config reload and dropped-session cleanup", () => {
 				const started = yield* Deferred.make<void>();
 				const gate = yield* Deferred.make<void>();
 				const { transport, notifications } = makeBlockingTransport(alphaUri, armed, started, gate);
-				const publisher = yield* makeRevalidatePublisher(transport);
+				const publisher = yield* makeRevalidatePublisher(transport, yield* makeDocumentMemory());
 				const registry = yield* makeSessionRegistry({
 					delay: "10 millis",
 					maxWait: "10 seconds",
@@ -358,7 +359,7 @@ describe("config reload and dropped-session cleanup", () => {
 				const gate = yield* Deferred.make<void>();
 				// Never armed, so `sendNotification` never blocks: the same wiring as (f), minus the interrupt.
 				const { transport, notifications } = makeBlockingTransport(alphaUri, armed, started, gate);
-				const publisher = yield* makeRevalidatePublisher(transport);
+				const publisher = yield* makeRevalidatePublisher(transport, yield* makeDocumentMemory());
 				const registry = yield* makeSessionRegistry({
 					delay: "10 millis",
 					maxWait: "10 seconds",

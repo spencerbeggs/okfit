@@ -4,6 +4,7 @@ import type { ConceptsFeature } from "../../src/features/concepts.js";
 import { notifyBundleChanged } from "../../src/features/concepts.js";
 import { makeRevalidatePublisher } from "../../src/features/diagnostics.js";
 import type { LspTransportShape } from "../../src/protocol/LspTransport.js";
+import { makeDocumentMemory } from "../../src/session/documents.js";
 import type { SessionRegistryShape } from "../../src/session/registry.js";
 import { makeSessionRegistry } from "../../src/session/registry.js";
 import { makeCapturingRecordingTransport, makeCapturingTransport } from "./fakeTransport.js";
@@ -107,7 +108,7 @@ export const setupWarmupRegistry = (
 	Effect.gen(function* () {
 		const wireForgetWarmup = options.wireForgetWarmup ?? true;
 		const { transport, call, notifications } = makeCapturingRecordingTransport();
-		const publisher = yield* makeRevalidatePublisher(transport);
+		const publisher = yield* makeRevalidatePublisher(transport, yield* makeDocumentMemory());
 		const conceptsBox: { forgetWarmup: ((root: string) => Effect.Effect<void>) | undefined } = {
 			forgetWarmup: undefined,
 		};

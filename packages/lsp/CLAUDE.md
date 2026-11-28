@@ -43,6 +43,11 @@ src/
     range.ts       -- toLspRange, toLspLocation: DiagnosticRange (core) -> LSP
                       Range/Location, end position re-mapped through the file
                       text the same way toLspDiagnostic's does
+    bom.ts         -- hasBom, toBufferPosition/fromBufferPosition/toBufferRange/
+                      toBufferLocation, bomAt: loaded-bundle ranges (BOM-less)
+                      to the editor's coordinates (line 0 one character
+                      right for a buffer that starts with a BOM) and incoming
+                      positions back; @internal, not in the barrel
   protocol/
     LspTransport.ts -- the seam: LspTransportShape, ListenOutcome, the
                        LspTransport service tag
@@ -159,13 +164,13 @@ src/
                        recorded position contains offset, ties broken by the
                        shorter span), definitionOf(bundle, conceptId) (see
                        Navigation below)
-    navigation.ts   -- registerNavigation(transport, registry): textDocument/
+    navigation.ts   -- registerNavigation(transport, registry, documents): textDocument/
                        documentLink, textDocument/definition,
                        textDocument/references (see Navigation below)
-    hover.ts        -- registerHover(transport, registry): textDocument/hover;
+    hover.ts        -- registerHover(transport, registry, documents): textDocument/hover;
                        renderHover (@internal, not in the barrel) is the
                        pure markdown renderer, tested directly (see Navigation below)
-    symbols.ts      -- registerWorkspaceSymbols(transport, registry):
+    symbols.ts      -- registerWorkspaceSymbols(transport, registry, documents):
                        workspace/symbol across every live session (see
                        Navigation below)
     concepts.ts     -- registerConcepts(transport, registry) and
@@ -193,7 +198,7 @@ src/
                        { disabledSupport? } (see Code actions below)
     commands.ts     -- registerCommands(transport, registry, documents): workspace/
                        executeCommand, RevalidateResult (see Commands below)
-    inlayHints.ts   -- registerInlayHints(transport, registry):
+    inlayHints.ts   -- registerInlayHints(transport, registry, documents):
                        textDocument/inlayHint; the pure hintsFor(concept, now)
                        (@public, tested without a harness) (see Inlay hints
                        below)
@@ -324,6 +329,17 @@ Bundle-relative and absolute paths round-trip through `LspUri` (`@effected/lsp`,
 range conversion goes through `convert/range.ts`'s `toLspRange`/
 `toLspLocation`, which re-map a `DiagnosticRange`'s end position through the
 file text the same way `convert/diagnostic.ts`'s `toLspDiagnostic` does.
+Those ranges are computed over the loaded source, which never has a BOM (the
+engine's overlay reads an open document as its file on disk would), but the
+editor's buffer keeps it as one character on line 0. So every range sent
+(diagnostics, inlay hints, document links, definition, references, workspace
+symbols) goes through `convert/bom.ts` for the URI it names, and every
+incoming position (hover, definition) maps back, from the open-document
+memory (`documents`, a required parameter of each `register*` feature that
+maps ranges, shared with the diagnostics publisher). The publisher also
+remembers each URI's BOM state and resends it when that changes, even with
+the engine's set unchanged. VS Code strips the BOM before sending a
+document; a client that sends the file's raw text does not.
 
 ## Custom methods
 
@@ -410,10 +426,14 @@ below) also shares:
 - `statusTextEdits(target, status)` and `verifiedTextEdits(target, actor,
   now)` wrap `@okfit/engine`'s `FrontmatterEdits.status`/`.verified`: each
   `MarkdownEdit`'s whole-file offset into `target.text` becomes an LSP range
-  with `DiagnosticRange.fromOffset` then `toLspRange` over that same text --
-  no BOM adjustment, because a file whose bytes open with a BOM never
-  decodes as a concept at all (`frontmatter-missing`), which
-  `__test__/features/actions.test.ts`'s BOM case proves. `verifiedTextEdits`
+  with `DiagnosticRange.fromOffset` then `toLspRange` over that same text.
+  `FrontmatterEdits` keeps a BOM in its offsets, so these are the editor's
+  offsets already and need no shift; `editTarget` splits the buffer after its
+  BOM (`EditTarget.bom`, core's fence detection reads a leading BOM as no
+  fence) and `contentDigestOf` hashes the text the loader reads, without it.
+  A buffer that starts with a BOM is a concept like any other, and no edit
+  covers the BOM (#532; `__test__/features/actions.test.ts`'s BOM case).
+  `verifiedTextEdits`
   fails `DraftCannotBeVerified` for a draft, `DeprecatedCannotBeVerified` for a
   deprecated concept, `NotCurrent` when `now` is before `generated.at` (OKF 0.3 5.3, R33: the entry would not count; the engine's
   `VerifyNotCurrentError` is the CLI's side of the same rule), and `AlreadyVerified` when

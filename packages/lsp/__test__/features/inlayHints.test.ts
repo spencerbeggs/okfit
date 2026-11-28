@@ -10,6 +10,7 @@ import { URI_OPTIONS } from "../../src/convert/platform.js";
 import { toLspRange } from "../../src/convert/range.js";
 import { hintsFor, registerInlayHints } from "../../src/features/inlayHints.js";
 import type { InlayHint, InlayHintParams } from "../../src/protocol/types.js";
+import { makeDocumentMemory } from "../../src/session/documents.js";
 import { makeSessionRegistry } from "../../src/session/registry.js";
 import { withBinding } from "../utils/digest.js";
 import { makeCapturingTransport } from "../utils/fakeTransport.js";
@@ -306,7 +307,7 @@ describe("registerInlayHints", () => {
 				onRevalidate: () => Effect.void,
 				onDispose: () => Effect.void,
 			});
-			yield* registerInlayHints(transport, registry);
+			yield* registerInlayHints(transport, registry, yield* makeDocumentMemory());
 			yield* registry.setFolders([root]);
 
 			const handle = Option.getOrThrow(yield* registry.sessionFor(conceptPath));
@@ -353,7 +354,7 @@ describe("registerInlayHints", () => {
 					onRevalidate: () => Effect.void,
 					onDispose: () => Effect.void,
 				});
-				yield* registerInlayHints(transport, registry);
+				yield* registerInlayHints(transport, registry, yield* makeDocumentMemory());
 				yield* registry.setFolders([root]);
 
 				const handle = Option.getOrThrow(yield* registry.sessionFor(conceptPath));
@@ -398,7 +399,7 @@ describe("registerInlayHints", () => {
 					onRevalidate: () => Effect.void,
 					onDispose: () => Effect.void,
 				});
-				yield* registerInlayHints(transport, registry);
+				yield* registerInlayHints(transport, registry, yield* makeDocumentMemory());
 				yield* registry.setFolders([root]);
 
 				const handle = Option.getOrThrow(yield* registry.sessionFor(conceptPath));
@@ -449,7 +450,7 @@ describe("registerInlayHints", () => {
 				onRevalidate: () => Effect.void,
 				onDispose: () => Effect.void,
 			});
-			yield* registerInlayHints(transport, registry);
+			yield* registerInlayHints(transport, registry, yield* makeDocumentMemory());
 			yield* registry.setFolders([root]);
 			const handle = Option.getOrThrow(yield* registry.sessionFor(conceptPath));
 			const params: InlayHintParams = {
@@ -487,7 +488,7 @@ describe("registerInlayHints", () => {
 				onRevalidate: () => Effect.void,
 				onDispose: () => Effect.void,
 			});
-			yield* registerInlayHints(transport, registry);
+			yield* registerInlayHints(transport, registry, yield* makeDocumentMemory());
 			yield* registry.setFolders([root]);
 
 			const handle = Option.getOrThrow(yield* registry.sessionFor(conceptPath));
@@ -528,7 +529,7 @@ describe("registerInlayHints", () => {
 				onRevalidate: () => Effect.void,
 				onDispose: () => Effect.void,
 			});
-			yield* registerInlayHints(transport, registry);
+			yield* registerInlayHints(transport, registry, yield* makeDocumentMemory());
 			yield* registry.setFolders([root]);
 
 			const handle = Option.getOrThrow(yield* registry.sessionFor(conceptPath));

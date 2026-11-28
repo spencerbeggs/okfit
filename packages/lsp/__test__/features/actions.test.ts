@@ -82,7 +82,7 @@ const FLOW_SOURCE = `---
 # Flow Concept
 `;
 
-/** A leading BOM, so every offset `FrontmatterEdits` returns must be a whole-file offset into the BOM'd source. */
+/** A leading BOM: every offset `FrontmatterEdits` returns is a whole-file offset into the BOM'd source, which is the editor's buffer. */
 const BOM_SOURCE = `﻿---
 type: Module
 title: Bom Concept
@@ -506,22 +506,43 @@ describe("registerCodeActions", () => {
 			}).pipe(Effect.scoped),
 	);
 
-	it.live(
-		"a leading BOM: core never decodes the file as a concept at all (`frontmatter-missing`), so no offset ever needs BOM adjustment -- same as a non-concept file (positive control above)",
-		() =>
-			Effect.gen(function* () {
-				const h = yield* makeServeHarness({ platform: noIdentityPlatform });
-				yield* Effect.promise(() => writeFile(join(h.root, "okf", "modules", "bom.md"), BOM_SOURCE, "utf8"));
-				yield* h.initialize;
-				yield* h.open("okf/modules/bom.md");
-				const published = yield* h.nextPublish();
-				assert.isTrue(published.diagnostics.some((entry) => entry.code === "frontmatter-missing"));
-
-				const uri = h.uriOf("okf/modules/bom.md");
-				const actions = yield* requestCodeAction(h.client, uri);
-				assert.deepStrictEqual(actions, []);
-			}).pipe(Effect.scoped),
-	);
+	for (const [eolName, eol] of [
+		["LF", "\n"],
+		["CRLF", "\r\n"],
+	] as const) {
+		it.live(
+			`a leading BOM (${eolName}): the buffer is a concept, every status action is offered, and applying one keeps the BOM`,
+			() =>
+				Effect.gen(function* () {
+					const h = yield* makeServeHarness({ platform: noIdentityPlatform });
+					const source = BOM_SOURCE.replaceAll("\n", eol);
+					const uri = yield* openConcept(h, "okf/modules/bom.md", source);
+					// Line 0, character 1: just after the BOM, where the opening fence starts in the editor.
+					const actions = yield* requestCodeAction(h.client, uri, {
+						range: { start: { line: 0, character: 1 }, end: { line: 0, character: 1 } },
+					});
+					assert.deepStrictEqual(actions.map(titleOf), [
+						"Set status: draft",
+						"Set status: stable",
+						"Set status: deprecated",
+					]);
+					const draft = changeOf(actions[0] as CodeAction, uri);
+					const applied = applyTextEdit(source, draft.edit);
+					assert.isTrue(applied.startsWith("\uFEFF"));
+					assert.include(applied, `status: draft${eol}`);
+					// no edit the server sends covers the BOM.
+					for (const action of actions) {
+						const { edit } = changeOf(action, uri);
+						assert.isTrue(edit.range.start.line > 0 || edit.range.start.character >= 1);
+					}
+					// a request range on the BOM itself still intersects the frontmatter block.
+					const onBom = yield* requestCodeAction(h.client, uri, {
+						range: { start: { line: 0, character: 0 }, end: { line: 0, character: 1 } },
+					});
+					assert.strictEqual(onBom.length, actions.length);
+				}).pipe(Effect.scoped),
+		);
+	}
 
 	it.live(
 		"a `verified-drift` diagnostic: a preferred `Re-verify as <actor>` quick fix, and applying it clears the drift",

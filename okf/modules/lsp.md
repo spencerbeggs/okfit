@@ -10,10 +10,10 @@ tags:
   - dx
 generated:
   by: okfit/claude-code
-  at: 2026-11-28T02:59:36Z
+  at: 2026-11-28T04:26:48Z
 x-okfit-integrity:
   generated:
-    body: 05021e5c8e722d47
+    body: f5a8f3234449dc27
 ---
 
 # LSP
@@ -92,7 +92,10 @@ stable` action). Every other failure still omits the action, and a client
 without `disabledSupport` gets the set above unchanged. The server only sends
 the disabled action; what a client then shows for it is the client's choice
 (`CodeActionOptions`; `serve` reads the capability once, in `onInitialize`). The buffer's `verified` is decoded through core's
-`Verification.List`, which accepts a bare mapping. `registerCommands` (`src/features/commands.ts`) answers
+`Verification.List`, which accepts a bare mapping. A buffer that starts with a
+BOM decodes as a concept (the engine's overlay reads it as its file on disk
+would); the server maps every range it sends, and every position it receives,
+by one character on line 0 (`convert/bom.ts`), and no edit covers the BOM (#532). `registerCommands` (`src/features/commands.ts`) answers
 `workspace/executeCommand` for the four `OKFIT_COMMANDS`:
 `okfit.lsp.setStatus [uri, status]`, `okfit.lsp.markVerified [uri]` and
 `okfit.lsp.verifyAndMarkStable [uri]` compute a `TextEdit` and send it to

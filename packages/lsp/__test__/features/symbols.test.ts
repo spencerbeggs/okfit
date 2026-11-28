@@ -3,8 +3,11 @@ import { LspUri } from "@effected/lsp";
 import { Effect } from "effect";
 import { URI_OPTIONS } from "../../src/convert/platform.js";
 import { registerWorkspaceSymbols } from "../../src/features/symbols.js";
+import type { LspTransportShape } from "../../src/protocol/LspTransport.js";
 import type { SymbolInformation, WorkspaceSymbolParams } from "../../src/protocol/types.js";
 import { SYMBOL_KIND_OBJECT } from "../../src/protocol/types.js";
+import { makeDocumentMemory } from "../../src/session/documents.js";
+import type { SessionRegistryShape } from "../../src/session/registry.js";
 import { testPlatform } from "../utils/platform.js";
 import { setupRegistry, setupTwoFoldersRegistry } from "../utils/registryFixture.js";
 
@@ -38,17 +41,16 @@ generated_at_drift = "off"
 status_missing = "off"
 `;
 
+/** `registerWorkspaceSymbols` over a fresh open-document memory (nothing open: disk coordinates). */
+const register = (transport: LspTransportShape, registry: SessionRegistryShape) =>
+	Effect.flatMap(makeDocumentMemory(), (documents) => registerWorkspaceSymbols(transport, registry, documents));
+
 /** Builds a registry over a temp bundle, revalidates every live session, and returns a `call` bound to `registerWorkspaceSymbols`. */
-const setup = (files: Readonly<Record<string, string>>) =>
-	setupRegistry(registerWorkspaceSymbols, { ...files, ".okfit.toml": CONFIG });
+const setup = (files: Readonly<Record<string, string>>) => setupRegistry(register, { ...files, ".okfit.toml": CONFIG });
 
 /** Two independent temp bundles, each its own workspace folder, both revalidated; returns a `call` bound across both live sessions. */
 const setupTwoFolders = (filesA: Readonly<Record<string, string>>, filesB: Readonly<Record<string, string>>) =>
-	setupTwoFoldersRegistry(
-		registerWorkspaceSymbols,
-		{ ...filesA, ".okfit.toml": CONFIG },
-		{ ...filesB, ".okfit.toml": CONFIG },
-	);
+	setupTwoFoldersRegistry(register, { ...filesA, ".okfit.toml": CONFIG }, { ...filesB, ".okfit.toml": CONFIG });
 
 describe("registerWorkspaceSymbols", () => {
 	it.effect("an empty query returns every concept, sorted by id", () =>

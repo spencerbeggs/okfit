@@ -28,11 +28,13 @@ import { Actor, Derive, DiagnosticRange } from "@okfit/core";
 import type { IntegrityState } from "@okfit/profiles";
 import type { DateTime } from "effect";
 import { DateTime as DateTimeService, Effect, Option } from "effect";
+import { bomAt, toBufferPosition } from "../convert/bom.js";
 import { URI_OPTIONS } from "../convert/platform.js";
 import { toLspRange } from "../convert/range.js";
 import type { LspTransportShape } from "../protocol/LspTransport.js";
 import type { InlayHint, InlayHintParams } from "../protocol/types.js";
 import { INLAY_HINT_KIND_TYPE } from "../protocol/types.js";
+import type { OpenDocuments } from "../session/documents.js";
 import type { SessionRegistryShape } from "../session/registry.js";
 import { conceptSnapshot } from "./edits.js";
 
@@ -124,11 +126,16 @@ const isFallback = (range: DiagnosticRange, whole: DiagnosticRange | undefined):
  * missing session, an unloaded bundle, a non-`file:` URI, or a path outside
  * every bundle root all answer `[]` -- never a hang, same posture as hover,
  * navigation and code actions. See the file header for the hint set and
- * anchoring.
+ * anchoring. A position is the editor's: one character right on line 0 when
+ * the open buffer starts with a BOM (`documents`).
  *
  * @public
  */
-export const registerInlayHints = (transport: LspTransportShape, registry: SessionRegistryShape): Effect.Effect<void> =>
+export const registerInlayHints = (
+	transport: LspTransportShape,
+	registry: SessionRegistryShape,
+	documents: OpenDocuments,
+): Effect.Effect<void> =>
 	transport.onRequest<InlayHintParams, ReadonlyArray<InlayHint>>("textDocument/inlayHint", (params) =>
 		Effect.gen(function* () {
 			const path = LspUri.toPath(params.textDocument.uri, URI_OPTIONS);
@@ -141,6 +148,7 @@ export const registerInlayHints = (transport: LspTransportShape, registry: Sessi
 			const integrity = signals?.get(concept.id)?.integrity;
 			const now = yield* DateTimeService.now;
 			const source = concept.document.source;
+			const bom = yield* bomAt(documents, path.value);
 			const whole = DiagnosticRange.forFrontmatterPath(concept.document, []);
 
 			const hints: Array<InlayHint> = [];
@@ -148,7 +156,7 @@ export const registerInlayHints = (transport: LspTransportShape, registry: Sessi
 				const range = DiagnosticRange.forFrontmatterPath(concept.document, spec.path);
 				if (range === undefined || isFallback(range, whole)) continue;
 				hints.push({
-					position: toLspRange(source, range).end,
+					position: toBufferPosition(toLspRange(source, range).end, bom),
 					label: spec.label,
 					kind: INLAY_HINT_KIND_TYPE,
 					paddingLeft: true,

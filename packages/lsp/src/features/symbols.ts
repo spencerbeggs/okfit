@@ -9,9 +9,11 @@
 import type { ConceptId, LoadedBundle } from "@okfit/core";
 import { Derive } from "@okfit/core";
 import { Effect, Option } from "effect";
+import { toBufferLocation } from "../convert/bom.js";
 import type { LspTransportShape } from "../protocol/LspTransport.js";
 import type { SymbolInformation, WorkspaceSymbolParams } from "../protocol/types.js";
 import { SYMBOL_KIND_OBJECT } from "../protocol/types.js";
+import type { OpenDocuments } from "../session/documents.js";
 import type { SessionRegistryShape } from "../session/registry.js";
 import { definitionOf } from "./locate.js";
 
@@ -50,13 +52,16 @@ const symbolsOf = (bundle: LoadedBundle, query: string): ReadonlyArray<readonly 
  * substring over id and title, an empty query matches every concept, capped
  * at 200 results (`WORKSPACE_SYMBOL_LIMIT`) sorted by id (decision 7), then by
  * URI. One symbol per definition URI: the same id in two bundles is two
- * symbols.
+ * symbols. A symbol's location is the editor's: a concept whose open buffer
+ * (`documents`) starts with a BOM has its line-0 positions one character
+ * further right.
  *
  * @public
  */
 export const registerWorkspaceSymbols = (
 	transport: LspTransportShape,
 	registry: SessionRegistryShape,
+	documents: OpenDocuments,
 ): Effect.Effect<void> =>
 	transport.onRequest<WorkspaceSymbolParams, ReadonlyArray<SymbolInformation>>("workspace/symbol", (params) =>
 		Effect.gen(function* () {
@@ -68,9 +73,10 @@ export const registerWorkspaceSymbols = (
 			const byUri = new Map<string, readonly [ConceptId, SymbolInformation]>();
 			for (const bundle of bundles) {
 				if (Option.isNone(bundle)) continue;
-				for (const entry of symbolsOf(bundle.value, params.query)) {
-					const uri = entry[1].location.uri;
-					if (!byUri.has(uri)) byUri.set(uri, entry);
+				for (const [id, symbol] of symbolsOf(bundle.value, params.query)) {
+					const uri = symbol.location.uri;
+					if (byUri.has(uri)) continue;
+					byUri.set(uri, [id, { ...symbol, location: yield* toBufferLocation(documents, symbol.location) }]);
 				}
 			}
 			return [...byUri.values()]
