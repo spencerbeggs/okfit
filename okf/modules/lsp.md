@@ -10,10 +10,10 @@ tags:
   - dx
 generated:
   by: okfit/claude-code
-  at: 2026-11-27T20:43:45Z
+  at: 2026-11-28T02:53:41Z
 x-okfit-integrity:
   generated:
-    body: 51a3aa9872fd4557
+    body: b15845f90063d23d
 ---
 
 # LSP
@@ -121,7 +121,8 @@ by the pure `hintsFor(concept, now)`: a trust/staleness hint (`unverified`,
 `machine-confirmed`, or `human-reviewed by <by>` for the newest current human
 entry, `· stale` appended when
 stale, `· drifted` when drifted) anchored after the `status:` value when present, else after
-`type:`; and, only when `generated.at` is set, an age hint (`today`, `1 day
+`type:` (a `status` outside the vocabulary anchors on `status` and its label
+opens `not a recognised status ·`; `null`, empty or absent stays on `type:`); and, only when `generated.at` is set, an age hint (`today`, `1 day
 ago`, `N days ago`) after its value. All three features answer `[]`/fail
 closed the same way navigation does: a missing session, an unloaded
 bundle, a non-`file:` URI, or a path outside every bundle root, never a

@@ -6,9 +6,10 @@
  *
  * Two inlay hints per concept, computed by the pure {@link hintsFor}: a
  * trust/staleness hint anchored on the `status` field's own value when the
- * frontmatter carries an explicit `status` key, else on `type`'s (every
- * concept has a `type`, so an absent `status` -- which `Derive.status`
- * silently defaults to `"stable"` -- still gets an anchor); and, only when
+ * frontmatter carries an explicit `status` key (a value outside the
+ * vocabulary included, whose label then opens `not a recognised status · `),
+ * else on `type`'s (every concept has a `type`, so an absent `status` -- which
+ * `Derive.status` silently defaults to `"stable"` -- still gets an anchor); and, only when
  * `generated.at` is present, a second hint giving its age in whole days.
  * Each hint's position is the *end* of its field's own value range
  * (`toLspRange(...).end`), so the label reads immediately after the value.
@@ -86,7 +87,9 @@ const ageLabel = (at: DateTime.Utc, now: DateTime.Utc): string => {
 /**
  * The inlay hints for `concept`'s frontmatter against `now`: the trust/
  * staleness hint (anchored on `status` when the frontmatter carries an
- * explicit `status` key, else on `type`), and, only when `generated.at` is
+ * explicit `status` key, else on `type`; a `status` outside the vocabulary,
+ * where `Derive.status` is `unknown`, prefixes the label with `not a
+ * recognised status · `), and, only when `generated.at` is
  * set, a second hint giving its age. Pure -- no session or document needed,
  * tested directly.
  *
@@ -97,8 +100,13 @@ export const hintsFor = (
 	now: DateTime.Utc,
 	integrity?: IntegrityState,
 ): ReadonlyArray<InlayHintSpec> => {
+	const unknownStatus = Derive.status(concept) === "unknown";
+	const trust = trustLabel(concept, now, integrity);
 	const hints: Array<InlayHintSpec> = [
-		{ path: concept.status === undefined ? TYPE_PATH : STATUS_PATH, label: trustLabel(concept, now, integrity) },
+		{
+			path: concept.status === undefined && !unknownStatus ? TYPE_PATH : STATUS_PATH,
+			label: unknownStatus ? `not a recognised status · ${trust}` : trust,
+		},
 	];
 	if (concept.generated?.at !== undefined) {
 		hints.push({ path: GENERATED_AT_PATH, label: ageLabel(concept.generated.at, now) });
