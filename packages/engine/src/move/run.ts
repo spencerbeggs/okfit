@@ -178,8 +178,10 @@ export const planMove = Effect.fn("okfit/move/plan")(function* (
 
 	// Markdown the bundle holds but did not load as a concept: scanned like a concept body, unless the file cannot
 	// be read at all (unclosed or unparseable frontmatter), which refuses the move.
-	const { sources: nonConcepts, unreadable } = yield* readMarkdownSources(bundle, { reserved: false });
-	if (unreadable.length > 0) return yield* new MoveError({ reason: "unloaded-files", detail: unreadable.join("\n") });
+	const { sources: nonConcepts, unreadable, escaped } = yield* readMarkdownSources(bundle, { reserved: false });
+	// A file that links out of the bundle is never read, so its links to the moved file cannot be rewritten either.
+	const unloaded = [...unreadable, ...escaped].toSorted();
+	if (unloaded.length > 0) return yield* new MoveError({ reason: "unloaded-files", detail: unloaded.join("\n") });
 
 	const found = [
 		...[...bundle.concepts.values()].map((concept) => ({

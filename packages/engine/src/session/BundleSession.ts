@@ -185,17 +185,16 @@ export class BundleSession extends Context.Service<BundleSession, BundleSessionS
 					skipUntracked: true,
 				}).pipe(Effect.provideService(FileSystem.FileSystem, fileSystem), Effect.provideContext(context));
 				// Recomputed from the bundle just loaded, so a buffer edit to the root index flips the report on or off.
-				const migration =
+				const markdown =
 					target !== undefined && readsOlderThan(result.bundle, target)
-						? migrationFindings(
-								result.bundle,
-								options.config,
-								target,
-								(yield* readMarkdownSources(result.bundle, { reserved: true }).pipe(
-									Effect.provideService(FileSystem.FileSystem, fileSystem),
-									Effect.provideContext(context),
-								)).sources,
+						? yield* readMarkdownSources(result.bundle, { reserved: true }).pipe(
+								Effect.provideService(FileSystem.FileSystem, fileSystem),
+								Effect.provideContext(context),
 							)
+						: undefined;
+				const migration =
+					target !== undefined && markdown !== undefined
+						? migrationFindings(result.bundle, options.config, target, markdown.sources, markdown.escaped)
 						: [];
 				const rendered = sort(
 					collect(result.report.conformance, result.report.lint, result.profileDiagnostics, migration).map(

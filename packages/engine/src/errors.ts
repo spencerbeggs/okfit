@@ -442,7 +442,7 @@ export class TargetResolutionError extends Schema.TaggedError<TargetResolutionEr
  * (`file: url`, one per line) whose URL text could not be located; `project-file` refuses to move the
  * bundle's root project file (`detail` is its path), which must stay at the bundle root;
  * `unloaded-files` lists (one per line) the bundle's Markdown files okfit could not read (unclosed or
- * unparseable frontmatter), whose links to the moved file could not be rewritten; a file that is merely not a
+ * unparseable frontmatter, or a link out of the bundle), whose links to the moved file could not be rewritten; a file that is merely not a
  * concept (no frontmatter, or no `type`) is scanned and never listed.
  *
  * @public

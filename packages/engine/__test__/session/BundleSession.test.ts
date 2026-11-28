@@ -8,7 +8,16 @@ import type { RenderedDiagnostic } from "../../src/render/sort.js";
 import type { RevalidateOptions } from "../../src/session/BundleSession.js";
 import { BundleSession } from "../../src/session/BundleSession.js";
 import { UNDECLARED_PROJECT, V02_PROJECT, V03_PROJECT } from "../fixtures/bundles.js";
-import { ROOT, SEED, moduleConcept, mountProject, sessionConfig, sessionPlatform, sourceOf } from "../utils/bundle.js";
+import {
+	ROOT,
+	SEED,
+	linkOutOnSecondOpen,
+	moduleConcept,
+	mountProject,
+	sessionConfig,
+	sessionPlatform,
+	sourceOf,
+} from "../utils/bundle.js";
 
 const now = DateTime.makeUnsafe("2026-09-22T00:00:00Z");
 const edit: RevalidateOptions = { now, tier: "edit" };
@@ -244,6 +253,22 @@ describe("BundleSession migration report (#489)", () => {
 			assert.isAbove(paths.length, 0);
 			assert.isTrue(paths.every((d) => d.fix === "root-relative-path"));
 		}).pipe(Effect.provide(sessionPlatform(FIXTURE))),
+	);
+
+	it.effect("a Markdown file that links out after the load is reported, not skipped", () =>
+		Effect.gen(function* () {
+			const seed = { ...mountProject(V02_PROJECT), "/outside/x.md": "# Outside\n" };
+			const swap = linkOutOnSecondOpen("/repo/okf/README.md");
+			const out = (faults: Parameters<typeof sessionPlatform>[1]) =>
+				Effect.gen(function* () {
+					swap.arm(yield* FileSystem.FileSystem);
+					const session = yield* migrating();
+					const { current } = yield* session.revalidate(edit);
+					return migrateOf(current, "README.md").map((d) => d.code);
+				}).pipe(Effect.provide(sessionPlatform(seed, faults)));
+			assert.deepStrictEqual(yield* out(swap.faults), ["markdown-links-out"]);
+			assert.deepStrictEqual(yield* out(undefined), []);
+		}),
 	);
 
 	it.effect("never for a current bundle", () =>

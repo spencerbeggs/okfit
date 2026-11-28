@@ -163,3 +163,30 @@ export const recordCalls = (calls: Array<string>): MemoryFileSystemFaults =>
 			},
 		]),
 	) as MemoryFileSystemFaults;
+
+/**
+ * A memfs fault map that swaps `file` for a link to `/outside/x.md` just before its second `open`, so the loader reads
+ * the real file and a later confined read finds a link out of the bundle (the race `readMarkdownSources` reports as
+ * `escaped`). Call `arm` with the file system the program runs on before running it; nothing swaps until then.
+ */
+export const linkOutOnSecondOpen = (file: string) => {
+	const state: { fs: FileSystem.FileSystem | undefined; opens: number } = { fs: undefined, opens: 0 };
+	const faults = {
+		open: (path: unknown) => {
+			if (path !== file) return undefined;
+			state.opens += 1;
+			if (state.opens === 2 && state.fs !== undefined) {
+				const fs = state.fs;
+				Effect.runSync(fs.remove(file));
+				Effect.runSync(fs.symlink("/outside/x.md", file));
+			}
+			return undefined;
+		},
+	} as MemoryFileSystemFaults;
+	return {
+		faults,
+		arm: (fs: FileSystem.FileSystem) => {
+			state.fs = fs;
+		},
+	};
+};

@@ -14,7 +14,8 @@ export type MigrationCode =
 	| "okf-version-older"
 	| "okf-version-unparsable"
 	| "root-relative-path"
-	| "computation-locator";
+	| "computation-locator"
+	| "markdown-links-out";
 
 /**
  * Which of the two safe fixes would apply to a finding: declaring `okf_version`, or rooting a reference that
@@ -244,7 +245,8 @@ const compare = (a: MigrationFinding, b: MigrationFinding): number => {
  * declares), so a value that misses under both rules is not reported; the Computation locator is reported only
  * while the bundle still reads with the legacy locator, since raising the version would change nothing else.
  * `others` are Markdown files that are not concepts (see `readMarkdownSources`); each is scanned like a concept for
- * `root-relative-path`.
+ * `root-relative-path`. `escaped` are bundle-relative `.md` files that link out of the bundle and were therefore not
+ * read (`MarkdownSources.escaped`); each is a `markdown-links-out` warning, since a reference in it is unchecked.
  *
  * @public
  */
@@ -253,6 +255,7 @@ export const migrationFindings = (
 	config: OkfitConfig,
 	target: string,
 	others: ReadonlyArray<ReferenceSource> = [],
+	escaped: ReadonlyArray<string> = [],
 ): ReadonlyArray<MigrationFinding> => {
 	const legacy = OkfVersion.legacyFallbacks(bundle);
 	const computations = legacy
@@ -262,5 +265,13 @@ export const migrationFindings = (
 		...versionFindings(bundle, target),
 		...rootRelativeFindings(bundle, config, target, others),
 		...computations,
+		...escaped.map(
+			(file): MigrationFinding => ({
+				file,
+				code: "markdown-links-out",
+				severity: "warning",
+				message: `${file} links out of the bundle, so it is not read and any reference in it is unchecked`,
+			}),
+		),
 	].toSorted(compare);
 };

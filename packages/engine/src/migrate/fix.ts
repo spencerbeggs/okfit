@@ -61,7 +61,9 @@ const linksOut = (file: string) => `${file} links out of the bundle, so it is no
 
 /**
  * Read a bundle file confined (never through a link out of the bundle), keeping a leading BOM. A refusal is an answer:
- * `escaped` for a link that leaves the bundle or dangles, otherwise the file changed under the read.
+ * `escaped` for a link that leaves the bundle or dangles, otherwise the file changed under the read. For the root
+ * index and the BOM probe on a file already loaded, those answers are defensive guards: a check just before this read
+ * passed, so they are reachable only through a race (a link or an edit landing between the check and the read).
  */
 const readKeepingBom = (root: string, file: string) =>
 	Effect.gen(function* () {
@@ -161,7 +163,7 @@ export const planMigrationFixes = Effect.fn("okfit/migrate/plan")(function* (
 ): Effect.fn.Return<MigrationFixPlan, PlatformError.PlatformError, FileSystem.FileSystem | Path.Path | Digest.Digest> {
 	const { bundle, config, target, files, only, now } = options;
 	const { sources, unreadable, escaped } = yield* readMarkdownSources(bundle, { reserved: true });
-	const all = migrationFindings(bundle, config, target, sources);
+	const all = migrationFindings(bundle, config, target, sources, escaped);
 	const selected = all.filter(
 		(finding): finding is MigrationFinding & { readonly fix: MigrationFixKind } =>
 			finding.fix !== undefined &&
@@ -235,7 +237,8 @@ export const planMigrationFixes = Effect.fn("okfit/migrate/plan")(function* (
 		}
 		if (inserts.length === 0) continue;
 		// The loader reads through `readFileString`, which drops a leading BOM; give it back on write. The read is
-		// confined, so a link swapped in since the check is refused rather than followed.
+		// confined, so a link swapped in since the check is refused rather than followed. The refusal below is a defensive
+		// guard only: this file was just read confined as a source, so it is reachable only through a race.
 		const onDisk = yield* readKeepingBom(bundle.root, file);
 		if ("reason" in onDisk) {
 			if (onDisk.escaped) escapedFiles.add(file);
@@ -322,6 +325,20 @@ export const planMigrationFixes = Effect.fn("okfit/migrate/plan")(function* (
 		}
 	}
 
+	// A narrowed run (no version fix selected) has no aggregated cause to name an escaped file, so report each one: it
+	// is neither read nor written, and a reference in it is unchecked.
+	if (version === undefined) {
+		for (const file of [...escapedFiles].sort()) {
+			if (files !== undefined && !files.includes(file)) continue;
+			if (refused.some((entry) => entry.file === file)) continue;
+			refused.push({
+				file,
+				code: "root-relative-path",
+				reason: `${linksOut(file)}, and any reference in it is unchecked`,
+			});
+		}
+	}
+
 	edits.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
 	return { edits, refused, drifts: [...drifts].sort() };
 });
@@ -345,20 +362,45 @@ export const writeMigrationPlan = Effect.fn("okfit/migrate/writePlan")(function*
 	const written: Array<MigrationFixPlan["edits"][number]> = [];
 	const refused = [...plan.refused];
 	const unwritten = new Set<string>();
-	for (const edit of plan.edits) {
+	const codeOf = (edit: MigrationFixPlan["edits"][number]): MigrationCode =>
+		edit.fixes.includes("okf-version")
+			? Option.isNone(OkfVersion.declared(bundle))
+				? "okf-version-undeclared"
+				: "okf-version-older"
+			: "root-relative-path";
+	// The version edit goes last and only if every other edit was written: a refused path fix leaves a root-relative
+	// reference unfixed, and the plan-time rule is that the version waits while one stands.
+	const versionEdits = plan.edits.filter((edit) => edit.fixes.includes("okf-version"));
+	const pathEdits = plan.edits.filter((edit) => !edit.fixes.includes("okf-version"));
+	let refusedAtWrite = 0;
+	for (const edit of pathEdits) {
 		if (yield* escapesBundle(bundle, edit.path)) {
-			const code: MigrationCode = edit.fixes.includes("okf-version")
-				? Option.isNone(OkfVersion.declared(bundle))
-					? "okf-version-undeclared"
-					: "okf-version-older"
-				: "root-relative-path";
-			refused.push({ file: edit.path, code, reason: linksOut(edit.path) });
+			refused.push({ file: edit.path, code: codeOf(edit), reason: linksOut(edit.path) });
+			unwritten.add(edit.path.slice(0, -3));
+			refusedAtWrite += 1;
+			continue;
+		}
+		yield* writeAtomic(path.join(bundle.root, edit.path), edit.text);
+		written.push(edit);
+	}
+	for (const edit of versionEdits) {
+		if (refusedAtWrite > 0) {
+			refused.push({
+				file: edit.path,
+				code: codeOf(edit),
+				reason: `${refusedAtWrite} fix(es) were refused when they were written, so references may still resolve only from the bundle root; the version is not declared; fix them first`,
+			});
+			continue;
+		}
+		if (yield* escapesBundle(bundle, edit.path)) {
+			refused.push({ file: edit.path, code: codeOf(edit), reason: linksOut(edit.path) });
 			unwritten.add(edit.path.slice(0, -3));
 			continue;
 		}
 		yield* writeAtomic(path.join(bundle.root, edit.path), edit.text);
 		written.push(edit);
 	}
+	written.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
 	return { edits: written, refused, drifts: plan.drifts.filter((id) => !unwritten.has(id)) };
 });
 

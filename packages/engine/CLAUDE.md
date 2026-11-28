@@ -102,7 +102,7 @@ src/
                                 digest is not re-recorded (`sync` then re-stamps it, or reports a concept it cannot edit)
     sources.ts               -- MarkdownSources, readMarkdownSources: the `.md` files that are not loaded concepts,
                                 parsed for scanning (`reserved: true` adds each index.md and log.md with `raw: {}`),
-                                plus the ones that cannot be read; shared by `okfit mv` and the migration report/fix
+                                plus the ones that cannot be read (`unreadable`) and the ones that link out after the load (`escaped`); shared by `okfit mv` and the migration report/fix
   verify/
     locate.ts               -- Located, locate, stripBom, documentNewline, TopLevelScalarLocated,
                                 locateTopLevelScalar (pure)

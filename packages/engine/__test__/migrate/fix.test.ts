@@ -800,8 +800,18 @@ describe("migration fixes", () => {
 						.filter((e) => e.path.startsWith("sub/"))
 						.map((e) => [e.path, "root-relative-path", `${e.path} ${LINKS_OUT}`]),
 				);
-				// A file that still stays inside the bundle is written.
-				assert.include(yield* text(dir, "okf/index.md"), 'okf_version: "0.3"');
+				// The version waits while a path fix was refused at write time, so index.md keeps its old declaration.
+				assert.include(yield* text(dir, "okf/index.md"), 'okf_version: "0.2"');
+				assert.isFalse(written.edits.some((e) => e.path === "index.md" && e.fixes.includes("okf-version")));
+				const version = written.refused.find((r) => r.file === "index.md" && r.code === "okf-version-older");
+				assert.include(version?.reason ?? "", "refused when they were written");
+				// Control: nothing was refused at write time, so the same plan writes the version.
+				const clean = yield* onDisk(seed);
+				const cleanBundle = yield* Bundle.load({ root: join(clean, "okf") });
+				const cleanPlan = yield* planMigrationFixes(optionsFor(cleanBundle));
+				const cleanWritten = yield* writeMigrationPlan(cleanBundle, cleanPlan, false);
+				assert.deepStrictEqual(cleanWritten.refused, []);
+				assert.include(yield* text(clean, "okf/index.md"), 'okf_version: "0.3"');
 			}).pipe(Effect.scoped, Effect.provide(TestPlatform)),
 		);
 
@@ -817,6 +827,29 @@ describe("migration fixes", () => {
 				assert.isFalse(plan.edits.some((e) => e.path === "sub/README.md"));
 				assert.include(versionRefusal(plan)?.reason ?? "", "sub/README.md");
 				assert.strictEqual(yield* text(dir, "outside/x.md"), OUTSIDE);
+			}).pipe(Effect.scoped, Effect.provide(TestPlatform)),
+		);
+
+		it.effect("a narrowed run reports a file linked out after the load instead of dropping it", () =>
+			Effect.gen(function* () {
+				const dir = yield* onDisk(seed);
+				const bundle = yield* Bundle.load({ root: join(dir, "okf") });
+				yield* Effect.promise(async () => {
+					await rm(join(dir, "okf", "sub", "README.md"));
+					await symlink(join(dir, "outside", "x.md"), join(dir, "okf", "sub", "README.md"));
+				});
+				const plan = yield* planMigrationFixes(optionsFor(bundle, { only: ["root-relative-path"] }));
+				const refusals = plan.refused.filter((r) => r.file === "sub/README.md");
+				assert.deepStrictEqual(
+					refusals.map((r) => r.reason),
+					[`sub/README.md ${LINKS_OUT}, and any reference in it is unchecked`],
+				);
+				assert.isFalse(plan.edits.some((e) => e.path === "sub/README.md"));
+				// Control: with the link gone the file is planned and nothing is refused for it.
+				const fine = yield* onDisk(seed);
+				const fineBundle = yield* Bundle.load({ root: join(fine, "okf") });
+				const finePlan = yield* planMigrationFixes(optionsFor(fineBundle, { only: ["root-relative-path"] }));
+				assert.isFalse(finePlan.refused.some((r) => r.file === "sub/README.md"));
 			}).pipe(Effect.scoped, Effect.provide(TestPlatform)),
 		);
 
