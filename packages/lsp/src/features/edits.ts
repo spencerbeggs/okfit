@@ -44,7 +44,7 @@ import { Derivation, Trust } from "@okfit/profiles";
 import type { DateTime } from "effect";
 import { Effect, Option, Result, Schema } from "effect";
 import type { Digest } from "effect/crypto";
-import { hasBom } from "../convert/bom.js";
+import { hasBom, withoutBom } from "../convert/bom.js";
 import { toLspRange } from "../convert/range.js";
 import type { Range, TextEdit, WorkspaceEdit } from "../protocol/types.js";
 import type { OpenDocuments } from "../session/documents.js";
@@ -267,7 +267,7 @@ export const statusTextEdits = (
 const contentDigestOf = (buffer: string): Effect.Effect<string, EditFailure, Digest.Digest> =>
 	Effect.gen(function* () {
 		// The loader decodes a file without its BOM, so that is the text it hashes.
-		const text = hasBom(buffer) ? buffer.slice(1) : buffer;
+		const text = withoutBom(buffer);
 		const unparseable = (): EditFailure => ({ _tag: "Unsupported", key: "verified", shape: "yaml-parse-error" });
 		const parsed = MarkdownDocument.parseResult(text, MarkdownParseOptions.make({ frontmatter: true }));
 		if (Result.isFailure(parsed)) return yield* Effect.fail(unparseable());

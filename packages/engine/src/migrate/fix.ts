@@ -390,6 +390,11 @@ export const writeMigrationPlan = Effect.fn("okfit/migrate/writePlan")(function*
 				? undefined
 				: `${edit.path} changed after the plan was made, so it is not written; run it again`;
 		}).pipe(Effect.mapError(failed(edit.path)));
+	const write = (edit: MigrationFixPlan["edits"][number]) =>
+		writeAtomic(path.join(bundle.root, edit.path), edit.text).pipe(
+			Effect.mapError(failed(edit.path)),
+			Effect.tap(() => Effect.sync(() => written.push(edit))),
+		);
 	const refuse = (edit: MigrationFixPlan["edits"][number], reason: string) => {
 		refused.push({ file: edit.path, code: codeOf(edit), reason });
 		unwritten.add(edit.path.slice(0, -3));
@@ -406,8 +411,7 @@ export const writeMigrationPlan = Effect.fn("okfit/migrate/writePlan")(function*
 			refusedAtWrite += 1;
 			continue;
 		}
-		yield* writeAtomic(path.join(bundle.root, edit.path), edit.text).pipe(Effect.mapError(failed(edit.path)));
-		written.push(edit);
+		yield* write(edit);
 	}
 	for (const edit of versionEdits) {
 		if (refusedAtWrite > 0) {
@@ -423,8 +427,7 @@ export const writeMigrationPlan = Effect.fn("okfit/migrate/writePlan")(function*
 			refuse(edit, reason);
 			continue;
 		}
-		yield* writeAtomic(path.join(bundle.root, edit.path), edit.text).pipe(Effect.mapError(failed(edit.path)));
-		written.push(edit);
+		yield* write(edit);
 	}
 	written.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
 	return { edits: written, refused, drifts: plan.drifts.filter((id) => !unwritten.has(id)) };

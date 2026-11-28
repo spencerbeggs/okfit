@@ -33,7 +33,7 @@ import { ConfinementError, Status, readConfinedString } from "@okfit/core";
 import type { FileSystem, Path } from "effect";
 import { DateTime, Effect, Option, Result, Schema } from "effect";
 import type { Digest } from "effect/crypto";
-import { hasBom } from "../convert/bom.js";
+import { hasBom, withoutBom } from "../convert/bom.js";
 import { URI_OPTIONS } from "../convert/platform.js";
 import { LspError } from "../errors.js";
 import type { LspTransportShape } from "../protocol/LspTransport.js";
@@ -204,9 +204,6 @@ const handleRevalidate = (
 		);
 		return { roots: targets.map((handle) => LspUri.fromPath(handle.bundleRoot, URI_OPTIONS)) };
 	});
-
-/** `text` with one leading BOM removed. */
-const withoutBom = (text: string): string => (hasBom(text) ? text.slice(1) : text);
 
 /**
  * `okfit.lsp.applyMigrationFix [uri, kind]`: plan one fix kind for one file over the editor's buffers and send it as

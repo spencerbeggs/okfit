@@ -28,6 +28,13 @@ import { URI_OPTIONS } from "./platform.js";
 export const hasBom = (text: string): boolean => text.startsWith("﻿");
 
 /**
+ * `text` with one leading BOM removed.
+ *
+ * @internal
+ */
+export const withoutBom = (text: string): string => (hasBom(text) ? text.slice(1) : text);
+
+/**
  * `position`, computed over BOM-less source, as the editor's position: one character right on line 0 when `bom`.
  *
  * @internal
