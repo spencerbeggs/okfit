@@ -19,6 +19,8 @@ A bundle that reads as older than OKF 0.3 now shows the migration report as diag
 
 ## Bug Fixes
 
+* `okfit.lsp.applyMigrationFix` runs one at a time, so two quick fixes on an unopened file no longer both insert a `/` and produce `//`; the second finds nothing left to fix
+* A quick fix on a file that is a symbolic link is refused, with the engine's wording, rather than rewriting the file it points to
 * A buffer that starts with a BOM is a concept: diagnostics, hints, hover, navigation, code actions and commands work on it, with ranges in the editor's coordinates and edits that never cover or double the BOM (#532)
 
 ## Breaking Changes

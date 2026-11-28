@@ -13,7 +13,9 @@ The server is no longer read-only as a whole. Until now every tool only read the
 A new tool that plans and, unless `dry_run` is set, writes the two safe OKF 0.3 fixes (declaring `okf_version` and rewriting root-only links), for an agent without a shell (#489).
 
 * `dry_run` defaults to `false`; run it with `dry_run: true` first to see the plan
-* A fix the engine declines, such as a file that links out of the bundle or changed since the plan, comes back as data in `refused`, not as a failure
+* A fix the engine declines, such as a file that is a symbolic link, links out of the bundle or changed since the plan, comes back as data in `refused`, not as a failure
+* Nothing is written through a link, even one that stays in the bundle; the fix is made on the file the link points to
+* A failed call's message ends with a period, so the remediation that follows reads as its own sentence
 * It never writes `generated.at`, `verified`, `x-okfit-integrity.verified` or the config, and writes only inside the bundle
 * Calls run one at a time. A link swapped in between the last check and the rename can still race (effected#1452)
 

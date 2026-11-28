@@ -8,7 +8,7 @@ tags:
 status: draft
 generated:
   by: okfit/claude-code
-  at: 2026-11-28T05:02:00Z
+  at: 2026-11-28T19:15:04Z
 sources:
   - resource: ../../packages/mcp/src/tools/applyMigrationFixes.ts
     title: The tool, its annotations, the semaphore and the refusals.
@@ -20,7 +20,7 @@ sources:
     title: The kit gap that leaves the check-to-rename window open.
 x-okfit-integrity:
   generated:
-    body: 1a82ea5bedd7876f
+    body: 196c18c169da789a
 ---
 
 # The MCP server writes through one tool, and only the two safe migration fixes
@@ -55,15 +55,25 @@ planned over disk only, as the CLI refuses `--fix` with `--document`.
 `applied`, `refused`, `drifts` and `dry_run`, beside `root` and `target`. A
 fix the engine refuses (the version hold while a root-only reference
 remains, a concept whose computation would be lost, a file that links out of
-the bundle, a file changed while it was loaded or since the plan was made) is data in `refused`, never
+the bundle, a file that is itself a link, a file changed while it was loaded or since the plan was made) is data in `refused`, never
 an `isError`, so an agent can branch on it. A target that names no file, a
 failure while planning (nothing was written) and a write that fails partway
 are declared refusals with a remediation hint; the write failure's message
-names the files already written, because nothing is rolled back.
+names the files already written, because nothing is rolled back. The message
+ends with a period, so the remediation hint that follows reads as its own
+sentence.
 
 **Guards.**
 
 - It writes only the two fixes, and only inside the bundle root.
+- Nothing is ever written through a link, even one that stays inside the bundle.
+  A link loads as its own concept, and its links resolve from the link's
+  directory, so it can carry findings its target does not have; rewriting
+  through it would change what the target's links mean. A file whose real path
+  is not its bundle path is refused (as data, with the file it points to) at
+  plan time and again just before its write, and the link's unfixed
+  reference still holds the version fix. The fix belongs to the file the link
+  points to, which is planned under its own path.
 - With `dry_run: true` it writes nothing and returns the same plan.
 - It will not overwrite an edit made since the bundle loaded: just before each
   write it re-reads the file, confined, and refuses the fix (as data) when the
@@ -76,7 +86,8 @@ names the files already written, because nothing is rolled back.
   longer matches what was attested); such a concept is listed in `drifts`, for
   the human to re-verify. The server never re-attests.
 - Annotations say what it is: not read-only, not destructive (both fixes add
-  text and change no meaning under the target), idempotent (a second call
+  text and change no meaning under the target, because nothing is written
+  through a link, so no link's meaning is changed by a rewrite made elsewhere), idempotent (a second call
   plans no edits) and closed-world.
 - Calls run under one semaphore, so two calls never interleave their plans and
   writes. It carries no replay key: a replayed first result would be wrong

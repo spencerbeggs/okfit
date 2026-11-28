@@ -159,6 +159,7 @@ describe("apply_migration_fixes", () => {
 			assert.include(text, `already written: ${order[0]}, ${order[1]}`);
 			assert.include(text, `could not write ${order[2]}`);
 			assert.notInclude(text, "no file was written");
+			assert.match(text, /already written: [^\n]*\. Fix the cause/);
 			assert.strictEqual(read(`${root}/bundle/index.md`), index);
 		}).pipe(Effect.scoped),
 	);
