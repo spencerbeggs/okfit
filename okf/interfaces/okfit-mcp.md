@@ -7,7 +7,7 @@ resource: ../../packages/mcp/src
 status: stable
 generated:
   by: okfit/claude-code
-  at: 2026-11-26T16:32:37Z
+  at: 2026-11-28T04:31:31Z
 tags:
   - architecture
 verified:
@@ -35,7 +35,7 @@ verified:
     at: 2026-11-27T22:16:13Z
 x-okfit-integrity:
   generated:
-    body: e62232b828ef42f3
+    body: 97abc66017f8e13a
   verified:
     by: human:spencer
     at: 2026-11-27T22:16:13Z
@@ -53,7 +53,7 @@ x-okfit-integrity:
 | `get_concept` | One concept's whole decoded frontmatter, raw markdown, bundle-relative path, trust `tier`, `integrity`, `stale`, `staleness`, `raw_status`, `drift` (`reason`, one of `content-changed`, `unbound`, `entry-superseded`, `actor-not-allowed`, `content-unhashable` or `verified-before-change`; `edited_by` and `edited_at` name the editor for `verified-before-change` and are `null` otherwise) when drifted, every outgoing link, and `replacement`: for a deprecated concept, the id of the current concept its `superseded_by` chain ends at, otherwise `null`. | `id` (tolerant: with or without a leading slash or trailing `.md`) | a refusal for an unknown or empty id |
 | `concept_neighbors` | A concept's graph neighbours — everything it links to and everything that links to it — each with node kind and, for a concept target, its full summary. | `id` | a refusal for an unknown or empty id |
 | `stale_report` | Every concept whose `stale_after` instant has passed, each with its summary and days past, plus a `malformed` list (`{ id, stale_after }`, the value as written) of concepts whose `stale_after` cannot be read, which are never stale and never offered for re-verification, and a `drifted` list of the concepts edited since their verification. | optional `now` (ISO-8601, explicit offset) | a refusal for an unparseable `now`, or when the config or bundle fails to load |
-| `validate_bundle` | The same conformance and lint report `okfit validate --format json` produces, unchanged (including the `verified-drift` lint at its configured severity): `engine_version` and `okf_version` match the CLI's over one bundle (`okf_version` is the version the bundle's root index declares, `null` when it declares none), while `okfit_version` is this package's own version, `producer` is `@okfit/mcp`, and `distribution` names the meta-package the server was launched through or is `null`. | optional `now`; optional `documents: [{ path, text }]` (bundle-relative posix `.md` paths) validated in place of disk, a not-yet-written file under an existing directory included, nothing written | `BundleNotFound`; `InvalidArgument` for a document path that is absolute, escapes the bundle, is not `.md`, repeats, or sits under a directory that does not exist |
+| `validate_bundle` | The same conformance and lint report `okfit validate --format json` produces, unchanged (including the `verified-drift` lint at its configured severity): `engine_version` and `okf_version` match the CLI's over one bundle (`okf_version` is the version the bundle's root index declares, `null` when it declares none), while `okfit_version` is this package's own version, `producer` is `@okfit/mcp`, and `distribution` names the meta-package the server was launched through or is `null`. | optional `now`; optional `target` (only `"0.3"`: adds `source: "migrate"` diagnostics, counted in `summary.migration_findings` and never in `exit_code`, and the envelope carries `target`); optional `documents: [{ path, text }]` (bundle-relative posix `.md` paths) validated in place of disk, a not-yet-written file under an existing directory included, nothing written | `BundleNotFound`; `InvalidArgument` for a document path that is absolute, escapes the bundle, is not `.md`, repeats, or sits under a directory that does not exist |
 
 Every concept summary carries `tier`, `integrity`, `stale` and `staleness` (`fresh`, `stale`, `unknown` or `malformed`), computed from the profile's `Trust.evaluate` whether or not the `verified-drift` lint is on, and `raw_status`: the `status` value as written when it is outside the vocabulary (so `status` is `unknown`), otherwise `null`. A `status` filter value of `unknown` selects those concepts.
 

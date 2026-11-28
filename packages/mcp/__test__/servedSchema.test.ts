@@ -108,6 +108,9 @@ describe("served schema", () => {
 			for (const tool of ["list_concepts", "stale_report", "validate_bundle"]) {
 				assert.include(propertyOf(tool, "now")?.description, "date", tool);
 			}
+			const target = propertyOf("validate_bundle", "target") as { description?: string; enum?: unknown } | undefined;
+			assert.deepStrictEqual(target?.enum, ["0.3"], JSON.stringify(target));
+			assert.ok((target?.description?.length ?? 0) > 0);
 			// Control: a parameter without an annotation serves no description.
 			assert.isUndefined(propertyOf("list_concepts", "offset")?.description);
 		}).pipe(Effect.scoped),

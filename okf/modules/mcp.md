@@ -7,10 +7,10 @@ resource: ../../packages/mcp
 x-okfit-kind: package
 generated:
   by: okfit/claude-code
-  at: 2026-11-26T06:24:20Z
+  at: 2026-11-28T04:31:31Z
 x-okfit-integrity:
   generated:
-    body: 629d0795a5628468
+    body: 8b31db062cd0cedd
 ---
 
 # MCP
@@ -31,7 +31,8 @@ migrated concept the same lint now runs as pure content comparison
 through `Digest.Digest`, also part of `validate_bundle`'s platform services,
 with no git call at all — see [Every okfit digest lives in one integrity
 family](../decisions/integrity-family.md). `validate_bundle` also reports
-the `verified-drift` lint, since it runs the same engine validation; the
+the `verified-drift` lint, since it runs the same engine validation, and an optional
+`target` (`"0.3"`) adds `migrate` diagnostics that never change `exit_code`; the
 tools stay read-only and never write `x-okfit-integrity` (see [okfit's keys carry the x-okfit- prefix](../decisions/okfit-keys-carry-x-okfit-prefix.md)). `list_concepts` filters by
 `verified` (`true` keeps a current, bound human verification; `false` keeps
 concepts with no current verification), `drifted`, `stale` and `current`, `get_concept` reports tier,

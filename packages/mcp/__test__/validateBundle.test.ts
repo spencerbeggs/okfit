@@ -18,7 +18,9 @@ interface Envelope {
 	readonly root: string;
 	readonly profile: string | null;
 	readonly exit_code: 0 | 1 | 2;
+	readonly target?: string;
 	readonly summary: {
+		readonly migration_findings?: number;
 		readonly conformance_errors: number;
 		readonly lint_errors: number;
 		readonly lint_warnings: number;
@@ -26,7 +28,13 @@ interface Envelope {
 		readonly profile_errors: number;
 		readonly concepts: number;
 	};
-	readonly diagnostics: ReadonlyArray<{ readonly code: string; readonly file: string; readonly severity: string }>;
+	readonly diagnostics: ReadonlyArray<{
+		readonly code: string;
+		readonly file: string;
+		readonly severity: string;
+		readonly source?: string;
+		readonly fix?: string;
+	}>;
 }
 
 const validate = (
@@ -47,6 +55,33 @@ const validate = (
 	});
 
 describe("validate_bundle", () => {
+	it.effect("target 0.3 adds migrate diagnostics and the target, and leaves exit_code alone (#489)", () =>
+		Effect.gen(function* () {
+			const now = "2026-10-01T00:00:00Z";
+			const plain = yield* validate({ now });
+			const read = yield* validate({ now, target: "0.3" });
+			assert.notOk(read.isError);
+			const data = read.structuredContent as Envelope;
+			const migrate = data.diagnostics.find((d) => d.source === "migrate" && d.code === "okf-version-undeclared");
+			assert.isDefined(migrate);
+			assert.strictEqual(migrate?.fix, "okf-version");
+			assert.strictEqual(data.target, "0.3");
+			assert.isAtLeast(data.summary.migration_findings ?? 0, 1);
+			const control = plain.structuredContent as Envelope;
+			assert.strictEqual(data.exit_code, control.exit_code);
+			assert.notOk(control.diagnostics.some((d) => d.source === "migrate"));
+			assert.notProperty(control, "target");
+		}).pipe(Effect.scoped),
+	);
+
+	it.effect("a target other than 0.3 is invalid params", () =>
+		Effect.gen(function* () {
+			const result = yield* validate({ target: "0.2" });
+			assert.ok(result.isError);
+			assert.include(result.content[0]?.text ?? "", "target");
+		}).pipe(Effect.scoped),
+	);
+
 	it.effect("returns exit_code 0 and the fixture's known diagnostics for the clean bundle", () =>
 		Effect.gen(function* () {
 			// A fixed now: the harness clock is the TestClock (1970), which would make every stamp read as later than now.

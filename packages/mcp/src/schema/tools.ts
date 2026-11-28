@@ -1,5 +1,5 @@
 import { ToolOutcome } from "@effected/mcp-kit";
-import { DerivedStatus, GraphNodeKind, Staleness } from "@okfit/core";
+import { DerivedStatus, GraphNodeKind, OKF_SPEC_VERSION, Staleness } from "@okfit/core";
 import { ContextTag, ContextType, TrustDrift } from "@okfit/engine";
 import { DriftReason, ProfileKeys } from "@okfit/profiles";
 import { Schema } from "effect";
@@ -198,9 +198,20 @@ export const ValidateBundleDocument = Schema.Struct({ path: Schema.String, text:
 /** @public */
 export type ValidateBundleDocument = typeof ValidateBundleDocument.Type;
 
-/** `validate_bundle`'s arguments: stale_report's `now`, plus optional unsaved `documents` (spec 4.5). @public */
+/**
+ * `validate_bundle`'s arguments: stale_report's `now`, an optional `target` OKF version, plus optional unsaved
+ * `documents` (spec 4.5).
+ *
+ * @public
+ */
 export const ValidateBundleParams = Schema.Struct({
 	now: NowParam,
+	target: Schema.optionalKey(
+		Schema.Literal(OKF_SPEC_VERSION).annotate({
+			description:
+				'An OKF version to read the bundle against; only "0.3". Adds migrate diagnostics and never changes exit_code',
+		}),
+	),
 	documents: Schema.optionalKey(Schema.Array(ValidateBundleDocument)),
 });
 /** @public */

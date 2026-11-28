@@ -10,6 +10,8 @@
 * Updated A verification is bound to the content it covered
 * Updated LSP
 * Updated Migration to a newer OKF version is a report on validate, with two safe fixes
+* Updated MCP
+* Updated okfit-mcp — MCP tool and resource contract
 
 ## 2026-11-27
 
