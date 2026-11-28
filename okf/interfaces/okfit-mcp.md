@@ -33,13 +33,15 @@ verified:
     at: 2026-11-26T06:31:53Z
   - by: human:spencer
     at: 2026-11-27T22:16:13Z
+  - by: human:spencer
+    at: 2026-11-28T19:32:10Z
 x-okfit-integrity:
   generated:
     body: 89ee595a8ccef689
   verified:
     by: human:spencer
-    at: 2026-11-27T22:16:13Z
-    content: 709ca67a56917f0a
+    at: 2026-11-28T19:32:10Z
+    content: 17fc908f64a9f145
 ---
 
 # okfit-mcp — MCP tool and resource contract

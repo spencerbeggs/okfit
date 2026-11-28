@@ -25,13 +25,15 @@ verified:
     at: 2026-11-02T19:15:49Z
   - by: human:spencer
     at: 2026-11-24T06:53:02Z
+  - by: human:spencer
+    at: 2026-11-28T19:32:10Z
 x-okfit-integrity:
   generated:
     body: ae6c05bfa49ae730
   verified:
     by: human:spencer
-    at: 2026-11-24T06:53:02Z
-    content: 480d34de53c00d24
+    at: 2026-11-28T19:32:10Z
+    content: 4b54491e1a299fe2
 ---
 
 # The language and MCP servers survive a stray crash once serving, and exit on one before

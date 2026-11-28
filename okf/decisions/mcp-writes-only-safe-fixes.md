@@ -5,7 +5,7 @@ description: "okfit-mcp keeps six read-only tools and adds apply_migration_fixes
 tags:
   - architecture
   - security
-status: draft
+status: stable
 generated:
   by: okfit/claude-code
   at: 2026-11-28T19:15:04Z
@@ -21,6 +21,13 @@ sources:
 x-okfit-integrity:
   generated:
     body: 196c18c169da789a
+  verified:
+    by: human:spencer
+    at: 2026-11-28T19:32:11Z
+    content: 2dfb48f188171a1e
+verified:
+  - by: human:spencer
+    at: 2026-11-28T19:32:11Z
 ---
 
 # The MCP server writes through one tool, and only the two safe migration fixes
