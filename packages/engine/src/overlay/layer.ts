@@ -183,14 +183,14 @@ const documentAtRealPath = (
 	});
 
 /**
- * An open document's bytes. A decoder that drops a leading BOM (the loader's, as Effect's
- * `FileSystem.readFileString` does, a `TextDecoder`; Node's `fs.readFileSync` keeps it) would also drop one the
- * editor's buffer carries, which the overlay has always kept: a buffer that starts with a BOM is encoded with a
- * second one, so exactly the buffer's own text survives the decode. So the bytes `open` serves carry one more BOM
- * than `readFile`'s for such a buffer: a byte consumer of `open` sees a phantom BOM. Only `validate` and the LSP
- * use the overlay, and both decode.
+ * An open document reads as the same file on disk would. A decoder that drops a leading BOM (the loader's, as
+ * Effect's `FileSystem.readFileString` does, a `TextDecoder`) drops one from a file, so `readFileString` of an open
+ * buffer drops one too, and `open` serves the plain encoding for the loader's decoder to drop. `readFile` keeps the
+ * raw bytes, BOM included: bytes are bytes, and the writers that restore a file's BOM read them. Core's fence
+ * detection treats a leading BOM as "no fence", so keeping the buffer's BOM here made an open BOM buffer
+ * `frontmatter-missing` (#532). The editor's own coordinates are the LSP's to map.
  */
-const overlayBytes = (text: string): Uint8Array => encoder.encode(text.startsWith("\uFEFF") ? `\uFEFF${text}` : text);
+const withoutBom = (text: string): string => (text.startsWith("\uFEFF") ? text.slice(1) : text);
 
 /** A read-only `File` over `bytes`, whose `stat` is `info`. Every write fails `BadArgument`. */
 const overlayFile = (
@@ -266,7 +266,7 @@ export const makeOverlayFileSystem = (
 				documents.get(path),
 				Option.match({
 					onNone: () => underlying.readFileString(path, encoding),
-					onSome: (document) => Effect.succeed(document.text),
+					onSome: (document) => Effect.succeed(withoutBom(document.text)),
 				}),
 			),
 		// A read-only open of an open document serves its text, so a confined read (`readConfinedBytes`, which reads
@@ -280,7 +280,7 @@ export const makeOverlayFileSystem = (
 							onNone: () => underlying.open(path, options),
 							onSome: (document) =>
 								Effect.succeed(
-									overlayFile(path, overlayBytes(document.text), shadowInfo(documents, path, underlying.stat)),
+									overlayFile(path, encoder.encode(document.text), shadowInfo(documents, path, underlying.stat)),
 								),
 						}),
 					),

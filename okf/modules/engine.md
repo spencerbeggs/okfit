@@ -9,10 +9,10 @@ tags:
   - architecture
 generated:
   by: okfit/claude-code
-  at: 2026-11-28T03:44:55Z
+  at: 2026-11-28T04:07:10Z
 x-okfit-integrity:
   generated:
-    body: d85c058a0aeecc20
+    body: fc65877babd72a50
 ---
 
 # Engine
@@ -399,7 +399,10 @@ concept is walked. It also serves an open document's text through a
 read-only `open` and a `realPath` (its real parent directory plus its name),
 and answers a not-found `stat`/`lstat` of that real path, so a confined read
 sees the buffer; an overlay-only document, which has no inode, reports an
-`ino` derived from its path so the identity compare holds. It answers
+`ino` derived from its path so the identity compare holds. An open document
+reads as its file on disk would: `readFileString` and a decoded `open` drop one
+leading BOM, and `readFile` keeps the raw bytes, so a BOM buffer decodes as a
+concept (#532). It answers
 `lstat` as well as `stat` for them: `@effected/walker` `lstat`s every
 entry it descends into, and drops one whose `lstat` is not found.
 `overlay/documents.ts#provideDocuments` is the one entry point the CLI's

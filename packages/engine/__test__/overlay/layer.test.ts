@@ -78,6 +78,60 @@ describe("layerOverlayFileSystem", () => {
 		}).pipe(Effect.provide(overlayPlatform(SEED, documents)));
 	});
 
+	it.effect(
+		"an open document reads as the same file on disk would: readFileString and a decoded open drop one leading BOM, readFile keeps the bytes",
+		() => {
+			const documents = OverlayDocuments.make();
+			const key = `${ROOT}/a.md`;
+			const plain = moduleConcept("A", "Bom body.");
+			const decodeOpen = Effect.gen(function* () {
+				const fs = yield* FileSystem.FileSystem;
+				const file = yield* fs.open(key, { flag: "r" });
+				const chunk = Option.getOrThrow(yield* file.readAlloc(1 << 16));
+				return new TextDecoder().decode(chunk);
+			}).pipe(Effect.scoped);
+			return Effect.gen(function* () {
+				const fs = yield* FileSystem.FileSystem;
+				for (const eol of ["\n", "\r\n"]) {
+					const body = plain.replaceAll("\n", eol);
+					yield* documents.open(key, `﻿${body}`);
+					assert.strictEqual(yield* fs.readFileString(key), body);
+					assert.strictEqual(yield* decodeOpen, body);
+					const bytes = yield* fs.readFile(key);
+					assert.deepStrictEqual([...bytes.subarray(0, 3)], [0xef, 0xbb, 0xbf]);
+					// Control: no BOM, all three agree byte for byte.
+					yield* documents.change(key, body);
+					assert.strictEqual(yield* fs.readFileString(key), body);
+					assert.strictEqual(yield* decodeOpen, body);
+					assert.strictEqual(new TextDecoder("utf-8", { ignoreBOM: true }).decode(yield* fs.readFile(key)), body);
+				}
+			}).pipe(Effect.provide(overlayPlatform(SEED, documents)));
+		},
+	);
+
+	it.effect("a buffer that starts with two BOMs loses exactly one, as the disk read does", () => {
+		const documents = OverlayDocuments.make();
+		const key = `${ROOT}/a.md`;
+		const text = `﻿﻿${moduleConcept("A")}`;
+		return Effect.gen(function* () {
+			const fs = yield* FileSystem.FileSystem;
+			const onDisk = yield* fs.readFileString(`${ROOT}/disk.md`);
+			assert.isTrue(onDisk.startsWith("﻿") && !onDisk.startsWith("﻿﻿"));
+			yield* documents.open(key, text);
+			assert.strictEqual(yield* fs.readFileString(key), text.slice(1));
+		}).pipe(Effect.provide(overlayPlatform({ ...SEED, [`${ROOT}/disk.md`]: text }, documents)));
+	});
+
+	it.effect("Bundle.load reads an open BOM buffer as a concept", () => {
+		const documents = OverlayDocuments.make();
+		return Effect.gen(function* () {
+			yield* documents.open(`${ROOT}/a.md`, `﻿${moduleConcept("A", "Open with a BOM.")}`);
+			const bundle = yield* Bundle.load({ root: ROOT });
+			assert.include(sourceOf(bundle, "a.md") ?? "", "Open with a BOM.");
+			assert.isFalse((sourceOf(bundle, "a.md") ?? "").startsWith("﻿"));
+		}).pipe(Effect.provide(overlayPlatform(SEED, documents)));
+	});
+
 	it.effect("open starts at version 0, change bumps it, an explicit version wins", () =>
 		Effect.gen(function* () {
 			const documents = OverlayDocuments.make();

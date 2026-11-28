@@ -62,7 +62,9 @@ src/
                                 (read-only bundle queries; the MCP tools and `okfit query` share them)
   overlay/
     layer.ts               -- OverlayDocuments (Context.Service), makeOverlayFileSystem,
-                               layerOverlayFileSystem: editor buffers shadowing the ambient FileSystem
+                               layerOverlayFileSystem: editor buffers shadowing the ambient FileSystem; an open
+                               document reads as its file on disk would (readFileString and open drop one leading
+                               BOM, readFile keeps the raw bytes)
     documents.ts           -- DocumentInput, resolveDocumentPath, provideDocuments: the one
                                combinator the CLI --document flag and MCP documents input share
   session/

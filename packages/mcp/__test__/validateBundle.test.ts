@@ -216,6 +216,24 @@ describe("validate_bundle documents", () => {
 		}).pipe(Effect.scoped),
 	);
 
+	it.effect("a documents entry that starts with a BOM is validated as a concept (#532)", () =>
+		Effect.gen(function* () {
+			for (const eol of ["\n", "\r\n"]) {
+				const text = CHURN_FIXED.replaceAll("\n", eol);
+				const plain = (yield* validate({ documents: [{ path: "metrics/churn.md", text }] }))
+					.structuredContent as Envelope;
+				const bom = (yield* validate({ documents: [{ path: "metrics/churn.md", text: `\uFEFF${text}` }] }))
+					.structuredContent as Envelope;
+				assert.isFalse(bom.diagnostics.some((d) => d.code === "frontmatter-missing"));
+				assert.strictEqual(bom.summary.concepts, plain.summary.concepts);
+				assert.deepStrictEqual(
+					bom.diagnostics.map((d) => `${d.file}:${d.code}`),
+					plain.diagnostics.map((d) => `${d.file}:${d.code}`),
+				);
+			}
+		}).pipe(Effect.scoped),
+	);
+
 	it.effect("a path outside the bundle fails InvalidArgument naming the path and the fix", () =>
 		Effect.gen(function* () {
 			const result = yield* validate({ documents: [{ path: "../outside.md", text: "x" }] });
