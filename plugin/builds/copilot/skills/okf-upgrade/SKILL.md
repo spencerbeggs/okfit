@@ -6,6 +6,8 @@ allowed-tools:
   - grep
   - edit
   - execute
+  - mcp/validate_bundle
+  - mcp/apply_migration_fixes
 ---
 
 # okf-upgrade
@@ -74,6 +76,16 @@ Fix the whole bundle. After the count line (`Would fix`/`Fixed <n> finding(s) in
 If the project config sets `okf_version`, the version fix leaves it as it was, and the next `okfit validate` reports it as `config-okf-version-stale`: remove `okf_version` from the config or set it to the target, by hand or by asking the human. okfit never edits the config.
 
 Read the output: `Fixed <n> finding(s) in <m> file(s)`, any `refused:` lines, and `Integrity drifted (re-verify with okfit verify): <ids>`. JSON carries `fixes: { applied, refused, drifts, dry_run }`. The fix never writes `verified`, `x-okfit-integrity.verified` or `generated.at`. When a concept's recorded `x-okfit-integrity.generated.body` matched its body before the edit, the fix re-records that digest. Otherwise the concept's body digest no longer matches, and the next `okfit sync` stamps a new `generated.at`, so an earlier human verification stops counting. Review the git diff.
+
+## Without a shell
+
+When no shell is available, the MCP server does steps 2 and 4. If the server does not list `mcp-apply_migration_fixes` (an older `@okfit/mcp`), use the CLI.
+
+1. Step 2: call `mcp-validate_bundle` with `target: "0.3"`. The migration findings come back as `migrate` diagnostics and are counted in `summary.migration_findings`; they never change `exit_code`.
+2. Step 4: call `mcp-apply_migration_fixes` with `target: "0.3"` and `dry_run: true`, and read the result. Optional `files` (concept ids or project-relative paths) and `only` (`okf-version`, `root-relative-path`) narrow it, with the same effect as `--only` and a file target. Then call it again without `dry_run` (it defaults to false) to write.
+3. The result carries `applied`, `refused`, `drifts` and `dry_run`. A refusal is data in `refused`, not an error: it has the same causes and the same remedies as the CLI's `refused:` lines (run the legacy-key rename first, stand down on a `warning` `computation-locator`, repair unparsable frontmatter by hand), and you do not retry it unchanged. A call that fails outright (`isError`) carries its message and a remediation in its text; read that before trying again. Report `drifts` as in step 6.
+4. The tool writes only `okf_version` in the root `index.md` and the bare references it roots with `/`, inside the bundle. It never writes `generated.at`, `verified`, `x-okfit-integrity.verified`, a concept's `status` or the config, and it does not run `okfit sync`, so the stamps in step 6 wait for the human's sync. Each file is checked just before its atomic write; a link swapped in between the check and the rename can still race, so review the changes afterwards (`git diff` where a shell exists, or read the files).
+5. Re-verifying is the human's alone: there is no MCP tool for it, and you never run `okfit verify`.
 
 ## 5. Work through what is left
 
