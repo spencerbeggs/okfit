@@ -1,8 +1,8 @@
 import { YamlFrontmatter } from "@effected/markdown";
 import type { LoadedBundle } from "@okfit/core";
-import { Bundle, ConceptId } from "@okfit/core";
-import type { PlatformError } from "effect";
-import { Effect, FileSystem, Option, Path, Result } from "effect";
+import { Bundle, ConceptId, readConfinedString } from "@okfit/core";
+import type { FileSystem, PlatformError } from "effect";
+import { Effect, Option, Path, Result } from "effect";
 import type { ReferenceSource } from "./references.js";
 
 /**
@@ -15,6 +15,11 @@ export interface MarkdownSources {
 	readonly sources: ReadonlyArray<ReferenceSource>;
 	/** Bundle-relative paths of `.md` files that could not be read (unclosed or unparseable frontmatter), sorted. */
 	readonly unreadable: ReadonlyArray<string>;
+	/**
+	 * Bundle-relative paths of `.md` files that left the bundle through a link after the load (or dangle), sorted. Each
+	 * is read confined, so it is never read, and it is neither a source nor `unreadable`.
+	 */
+	readonly escaped: ReadonlyArray<string>;
 }
 
 /**
@@ -23,7 +28,9 @@ export interface MarkdownSources {
  * (unclosed or unparseable frontmatter, or no diagnostic saying why) is listed in `unreadable` instead. With
  * `reserved: true` every `index.md` and `log.md` the loader read is a source too, its frontmatter passed as `raw: {}`
  * so index metadata is never read as a path field; a reserved file the loader could not read is `unreadable`. A
- * symbolic link that escapes the bundle is not in `bundle.files`, so it is neither.
+ * symbolic link that escapes the bundle is not in `bundle.files`, so it is neither. A file that became a link out of
+ * the bundle after the load is read confined (`readConfinedString`), never followed, and listed in `escaped`; one that
+ * changed under the read is `unreadable`.
  *
  * @public
  */
@@ -31,7 +38,6 @@ export const readMarkdownSources = Effect.fn("okfit/move/sources")(function* (
 	bundle: LoadedBundle,
 	options: { readonly reserved: boolean },
 ): Effect.fn.Return<MarkdownSources, PlatformError.PlatformError, FileSystem.FileSystem | Path.Path> {
-	const fs = yield* FileSystem.FileSystem;
 	const path = yield* Path.Path;
 	const codesByFile = new Map<string, Set<string>>();
 	for (const { file, code } of bundle.diagnostics) {
@@ -41,6 +47,7 @@ export const readMarkdownSources = Effect.fn("okfit/move/sources")(function* (
 	}
 	const sources: Array<ReferenceSource> = [];
 	const unreadable: Array<string> = [];
+	const escaped: Array<string> = [];
 	const dirOf = (file: string) => (file.includes("/") ? file.slice(0, file.lastIndexOf("/")) : "");
 	for (const file of bundle.files) {
 		if (!file.endsWith(".md")) continue;
@@ -61,7 +68,15 @@ export const readMarkdownSources = Effect.fn("okfit/move/sources")(function* (
 				continue;
 			}
 		}
-		const text = yield* fs.readFileString(path.join(bundle.root, file));
+		const confined = yield* readConfinedString(bundle.root, path.join(bundle.root, file)).pipe(
+			Effect.map((text) => ({ text })),
+			Effect.catchTag("ConfinementError", (error) => Effect.succeed({ error })),
+		);
+		if ("error" in confined) {
+			(confined.error.reason === "changed" ? unreadable : escaped).push(file);
+			continue;
+		}
+		const text = confined.text;
 		const parsed = Bundle.parseDocument(text);
 		if (!Result.isSuccess(parsed)) {
 			unreadable.push(file);
@@ -90,5 +105,5 @@ export const readMarkdownSources = Effect.fn("okfit/move/sources")(function* (
 		}
 		sources.push({ path: file, document: parsed.success, frontmatter: { raw } });
 	}
-	return { sources, unreadable: unreadable.toSorted() };
+	return { sources, unreadable: unreadable.toSorted(), escaped: escaped.toSorted() };
 });

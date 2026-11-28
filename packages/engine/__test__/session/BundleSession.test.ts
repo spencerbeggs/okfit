@@ -350,6 +350,11 @@ describe("BundleSession migration report (#489)", () => {
 				if (file === readme) reads.count++;
 				return undefined;
 			},
+			// The confined reads (`readConfinedBytes`) open the file.
+			open: (file) => {
+				if (file === readme) reads.count++;
+				return undefined;
+			},
 		};
 		return Effect.gen(function* () {
 			const plain = yield* migrating(undefined);
