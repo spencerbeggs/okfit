@@ -127,7 +127,8 @@ export interface BundleSessionShape {
 	/**
 	 * Plan the safe migration fixes (`planMigrationFixes`) toward `migrationTarget` over the last loaded bundle, reading
 	 * the open buffers rather than disk. Writes nothing. `None` when no `migrationTarget` is set, nothing has been
-	 * loaded, or the loaded bundle does not read as older than the target.
+	 * loaded, or the loaded bundle does not read as older than the target. It plans against the bundle of the last
+	 * revalidate, not the buffers' current text, so a caller must revalidate (and let it settle) first.
 	 */
 	readonly planMigration: (options: {
 		readonly files?: ReadonlyArray<string>;

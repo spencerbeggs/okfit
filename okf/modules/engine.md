@@ -9,10 +9,10 @@ tags:
   - architecture
 generated:
   by: okfit/claude-code
-  at: 2026-11-28T03:09:24Z
+  at: 2026-11-28T03:44:55Z
 x-okfit-integrity:
   generated:
-    body: b70afbaf8d424b56
+    body: d85c058a0aeecc20
 ---
 
 # Engine
@@ -411,7 +411,7 @@ re-runs `validate/run.ts#run` under the overlay and returns only the
 files whose diagnostics changed, including files not open, and `RevalidateResult.current`, every file's current set, so a publisher can resend a URI's whole set when two keys share it; `tier: "edit"`
 skips the git tier. Debounce is the caller's: the language server
 schedules, the session serializes overlapping calls. The session's
-fixed `migrationTarget` option (the language server passes `"0.3"`) adds
+fixed `migrationTarget` option (`"0.3"` is the version the OKF 0.3 report targets) adds
 the `migrate` findings (`migrationFindings`) to each revalidate only while
 the bundle it just loaded reads as older than the target, recomputed every
 time, so declaring the version in the root `index.md` buffer clears them and

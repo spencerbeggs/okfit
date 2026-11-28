@@ -1,6 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
 import type { MemoryFileSystemFaults } from "@effected/memfs";
-import { OkfitConfig } from "@okfit/core";
+import { MemoryFileSystem } from "@effected/memfs";
+import { Bundle, OkfitConfig } from "@okfit/core";
 import { DateTime, Deferred, Effect, Exit, Fiber, FileSystem, Option } from "effect";
 import { TestClock } from "effect/testing";
 import type { RenderedDiagnostic } from "../../src/render/sort.js";
@@ -338,36 +339,121 @@ describe("BundleSession migration report (#489)", () => {
 		}).pipe(Effect.provide(sessionPlatform(FIXTURE))),
 	);
 
-	it.effect("without migrationTarget the session reports no migrate findings and reads no extra Markdown", () => {
+	/** README reads (the typeless non-concept file) one run of `program` makes over `seed`. */
+	const readmeReads = <A, E, R>(seed: typeof V02_PROJECT, program: Effect.Effect<A, E, R>) => {
 		const readme = `${ROOT}/README.md`;
 		const reads = { count: 0 };
-		const faults: MemoryFileSystemFaults = {
-			readFileString: (file) => {
-				if (file === readme) reads.count++;
-				return undefined;
-			},
-			readFile: (file) => {
-				if (file === readme) reads.count++;
-				return undefined;
-			},
-			// The confined reads (`readConfinedBytes`) open the file.
-			open: (file) => {
-				if (file === readme) reads.count++;
-				return undefined;
-			},
+		const count = (file: string) => {
+			if (file === readme) reads.count++;
+			return undefined;
 		};
-		return Effect.gen(function* () {
-			const plain = yield* migrating(undefined);
-			const none = yield* plain.revalidate(edit);
-			assert.deepStrictEqual(anyMigrate(none.current), []);
-			const loadReads = reads.count;
-			const on = yield* migrating();
-			const some = yield* on.revalidate(edit);
-			assert.isAbove(anyMigrate(some.current).length, 0);
-			// The older bundle's report reads the typeless README; the plain session's load did not (or read it fewer times).
-			assert.isAbove(reads.count - loadReads, loadReads);
-		}).pipe(Effect.provide(sessionPlatform(FIXTURE, faults)));
-	});
+		// The confined reads (`readConfinedBytes`) open the file.
+		const faults: MemoryFileSystemFaults = { readFileString: count, readFile: count, open: count };
+		return program.pipe(
+			Effect.provide(sessionPlatform(mountProject(seed), faults)),
+			Effect.map((value) => ({ value, count: reads.count })),
+		);
+	};
+
+	it.effect("without migrationTarget, or for a current bundle, the session reads no extra Markdown", () =>
+		Effect.gen(function* () {
+			const load = yield* readmeReads(V02_PROJECT, Bundle.load({ root: ROOT }).pipe(Effect.flatMap(() => Effect.void)));
+			const plain = yield* readmeReads(
+				V02_PROJECT,
+				Effect.gen(function* () {
+					const session = yield* migrating(undefined);
+					return anyMigrate((yield* session.revalidate(edit)).current);
+				}),
+			);
+			assert.deepStrictEqual(plain.value, []);
+			assert.strictEqual(plain.count, load.count);
+			const current = yield* readmeReads(
+				V03_PROJECT,
+				Effect.gen(function* () {
+					const session = yield* migrating();
+					return anyMigrate((yield* session.revalidate(edit)).current);
+				}),
+			);
+			assert.deepStrictEqual(current.value, []);
+			assert.strictEqual(current.count, load.count);
+			// Control: an older bundle with a target does read it again.
+			const older = yield* readmeReads(
+				V02_PROJECT,
+				Effect.gen(function* () {
+					const session = yield* migrating();
+					return anyMigrate((yield* session.revalidate(edit)).current);
+				}),
+			);
+			assert.isAbove(older.count, load.count);
+		}),
+	);
+
+	it.effect("a root index that appears or goes changes the version finding's fix, and the diff republishes it", () =>
+		Effect.gen(function* () {
+			// missing-index off, so the version finding is the only entry on index.md and only its fix differs.
+			const session = yield* BundleSession.make({
+				root: ROOT,
+				projectRoot: "/repo",
+				config: sessionConfig(),
+				profile: Option.none(),
+				migrationTarget: "0.3",
+			});
+			const first = yield* session.revalidate(edit);
+			assert.strictEqual(migrateOf(first.current, "index.md")[0]?.fix, undefined);
+			yield* session.open(`${ROOT}/index.md`, "# Acme\n");
+			const withIndex = yield* session.revalidate(edit);
+			assert.strictEqual(migrateOf(withIndex.changed, "index.md")[0]?.fix, "okf-version");
+			yield* session.close(`${ROOT}/index.md`);
+			const back = yield* session.revalidate(edit);
+			assert.strictEqual(migrateOf(back.changed, "index.md")[0]?.fix, undefined);
+			assert.strictEqual(migrateOf(back.changed, "index.md")[0]?.code, "okf-version-undeclared");
+		}).pipe(
+			Effect.provide(
+				sessionPlatform(
+					mountProject(Object.fromEntries(Object.entries(UNDECLARED_PROJECT).filter(([f]) => f !== "okf/index.md"))),
+				),
+			),
+		),
+	);
+
+	it.effect(
+		"a non-string okf_version is declared as its JSON text, which is unparsable: no report, core flags it",
+		() =>
+			Effect.gen(function* () {
+				const session = yield* migrating();
+				const { current } = yield* session.revalidate(edit);
+				assert.deepStrictEqual(anyMigrate(current), []);
+				assert.isTrue((current.get("index.md") ?? []).some((d) => d.code === "index-metadata-invalid"));
+			}).pipe(
+				Effect.provide(
+					sessionPlatform(
+						mountProject({
+							...UNDECLARED_PROJECT,
+							"okf/index.md": "---\nokf_version: [0, 3]\ntitle: Acme\n---\n\n# Acme\n",
+						}),
+					),
+				),
+			),
+	);
+
+	it.effect("a root index symlinked out of the bundle is not read: the version finding has no usable index", () =>
+		Effect.gen(function* () {
+			const session = yield* migrating();
+			const { current } = yield* session.revalidate(edit);
+			assert.deepStrictEqual(
+				migrateOf(current, "index.md").map((d) => [d.code, d.fix]),
+				[["okf-version-undeclared", undefined]],
+			);
+		}).pipe(
+			Effect.provide(
+				sessionPlatform({
+					...mountProject(Object.fromEntries(Object.entries(UNDECLARED_PROJECT).filter(([f]) => f !== "okf/index.md"))),
+					"/elsewhere/index.md": '---\nokf_version: "0.2"\n---\n\n# Out\n',
+					[`${ROOT}/index.md`]: MemoryFileSystem.symlink("/elsewhere/index.md"),
+				}),
+			),
+		),
+	);
 
 	it.effect("planMigration plans over the editor's buffer, not disk", () =>
 		Effect.gen(function* () {

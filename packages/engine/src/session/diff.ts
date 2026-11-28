@@ -35,6 +35,7 @@ const fingerprint = (list: ReadonlyArray<RenderedDiagnostic>): string =>
 				d.range?.length ?? null,
 				d.range?.line ?? null,
 				d.range?.character ?? null,
+				d.fix ?? null,
 			]),
 		)
 		.join("\n");
@@ -43,7 +44,7 @@ const fingerprint = (list: ReadonlyArray<RenderedDiagnostic>): string =>
  * The files whose diagnostic list differs between `previous` and `next`,
  * structurally and in order, mapped to their `next` list; a file present only in
  * `previous` maps to `[]` (its set became empty). Each diagnostic compares by
- * source, code, severity, message and its range's offset, length, line and
+ * source, code, severity, message, fix and its range's offset, length, line and
  * character: across an edit the text changes, so an unchanged offset can still
  * sit on a different line.
  *
