@@ -11,6 +11,7 @@ import {
 	browserStep,
 	detailHeader,
 	groupByType,
+	markers,
 	neighbourEntries,
 	visibleRows,
 	wrapBody,
@@ -63,17 +64,6 @@ const GAP = 2;
 const CHROME = 2;
 
 const ellipsisOf = (glyph: string) => ({ ellipsis: glyph });
-
-const markers = (summary: {
-	readonly integrity: string;
-	readonly stale: boolean;
-	readonly staleness: string;
-}): string =>
-	[
-		...(summary.integrity === "drifted" ? ["drifted"] : []),
-		...(summary.stale ? ["stale"] : []),
-		...(summary.staleness === "malformed" ? ["malformed stale_after"] : []),
-	].join("  ");
 
 /** The browser screen: concept list, filters, and a detail / neighbours pane for the selected concept. */
 export const QueryBrowserScreen = (props: {

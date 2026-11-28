@@ -72,7 +72,7 @@ describe("humanQueryList", () => {
 	it("appends ,stale to the cell when stale", () => {
 		assert.deepStrictEqual(
 			humanQueryList([
-				summary("a", { tier: "human-reviewed", stale: true }),
+				summary("a", { tier: "human-reviewed", stale: true, staleness: "stale" }),
 				summary("b", { tier: "human-reviewed", integrity: "drifted", stale: true, staleness: "stale" }),
 			]),
 			["a  draft  human-reviewed,stale  Decision  Title of a", "b  draft  drifted,stale  Decision  Title of b"],

@@ -366,16 +366,18 @@ layer (the same one the MCP `list_concepts`, `get_concept` and
 `concept_neighbors` tools use). Bare `okfit query` prints help.
 
 - `okfit query list [--root <dir>]` lists concepts as summaries (id, type, title,
-  description, status, tags, path, tier, integrity, stale). Filters: `--type <Type>` and
+  description, status, tags, path, tier, integrity, stale, staleness). Filters: `--type <Type>` and
   `--tag <tag>` (repeatable, each must be declared in the config),
   `--status draft|stable|deprecated` (repeatable), `--verified` (a human's
   verification is current), `--unverified` (no current verification, tier `unverified`), `--drifted`
   (edited since a human verified it) and `--stale` (`stale_after` passed).
   Each line reads `id  status  trust  type  title`, where `trust` is
-  `drifted` or the concept's trust tier, followed by `,stale` when stale.
+  `drifted` or the concept's trust tier, followed by `,stale` when stale or
+  `,malformed-stale_after` when `stale_after` cannot be read.
 - `okfit query get <id> [--root <dir>]` prints one concept: the summary fields, plus
   `tier:`, `integrity:` (`current`, `none`, or `drifted (<reason>[; edited by
-  X at T])`) and `stale:` lines, and its outgoing links. `--format json` also
+  X at T])`) and `staleness:` (`fresh`, `stale`, `unknown` or `malformed`) lines, and its
+  outgoing links. `--format json` also
   includes the raw frontmatter.
 - `okfit query neighbors <id> [--root <dir>]` prints a concept's outgoing and
   incoming links.
