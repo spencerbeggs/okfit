@@ -1,5 +1,70 @@
 # @okfit/lsp
 
+## 0.8.0
+
+### Breaking Changes
+
+- An embedder that calls the feature registrars directly must pass the open-document memory, so ranges can be mapped for a BOM buffer. `registerConcepts` is unchanged.
+
+- `registerNavigation`, `registerHover`, `registerInlayHints` and `registerWorkspaceSymbols` take a required `documents` parameter
+
+- `makeRevalidatePublisher` takes a required second parameter, `documents: OpenDocuments`
+
+- `registerCommands` now needs `FileSystem` and `Path` in its environment
+
+```ts
+registerHover(transport, registry, documents)
+```
+
+### Features
+
+#### OKF 0.3 migration report
+
+- A bundle that reads as older than OKF 0.3 now shows the migration report as diagnostics, with no setting to turn on and none to turn off; a current bundle never shows it. An existing v0.2 or undeclared bundle therefore shows warnings as soon as it is opened in the editor (a version finding on `index.md` plus one per root-only link), and VS Code's OKF language status item turns to a warning for it, until the bundle declares `okf_version: "0.3"` (#489).
+
+#### Quick fixes
+
+- A diagnostic for a fixable finding carries `data.fix`, the fix kind
+- Each fixable finding gets a quick fix that runs the new command `okfit.lsp.applyMigrationFix`, which plans the fix over the open buffers and sends one versioned `workspace/applyEdit`. It refuses with the engine's own wording rather than apply a link out of the bundle, a file changed since load, or a version fix while a root-only link remains
+
+#### Inlay hints
+
+- The inlay hint for a concept whose `status` is not in the vocabulary sits on the `status` line and says the value is not recognised (#465)
+
+### Bug Fixes
+
+- `okfit.lsp.applyMigrationFix` runs one at a time, so two quick fixes on an unopened file no longer both insert a `/` and produce `//`; the second finds nothing left to fix
+- A quick fix on a file that is a symbolic link is refused, with the engine's wording, rather than rewriting the file it points to
+- A buffer that starts with a BOM is a concept: diagnostics, hints, hover, navigation, code actions and commands work on it, with ranges in the editor's coordinates and edits that never cover or double the BOM (#532)
+
+* The reason text for a `future` not-current stamp now says to run `okfit sync`, which re-stamps it to now (commit any edits to it first)
+
+### Refactoring
+
+- The config path and the `generated.at` tolerance text now come from the engine and core. No behaviour change (#506)
+
+### Dependencies
+
+| Dependency | Type | Action | From | To |
+| --- | --- | --- | --- | --- |
+| @effect/platform-node | dependency | updated | 4.1.5 | 4.1.7 |
+| @effected/config-file | dependency | updated | 0.29.0 | 0.31.1 |
+| @effected/lsp | dependency | updated | 0.9.0 | 0.9.1 |
+| @effected/markdown | dependency | updated | 0.30.0 | 0.32.0 |
+| @effected/schemastore | dependency | updated | 0.33.1 | 0.33.2 |
+| @effected/walker | dependency | updated | 0.30.0 | 0.32.0 |
+| @effected/xdg | dependency | updated | 0.22.0 | 0.24.0 |
+| @effected/yaml | dependency | updated | 0.30.0 | 0.31.0 |
+| @okfit/core | dependency | updated | 0.15.0 | 0.16.0 |
+| @okfit/engine | dependency | updated | 0.22.0 | 0.23.0 |
+| @okfit/profiles | dependency | updated | 0.16.0 | 0.16.1 |
+| effect | dependency | updated | 4.1.5 | 4.1.7 |
+
+### Maintenance
+
+- The editor's absent-value test for the legacy `timestamp` and the derived status now uses `Concept.isAbsent` from `@okfit/core`, with no change in behaviour (#466)
+- The editor reads a concept's frontmatter fence with `FrontmatterSource.split(text, { bom: "skip" })` instead of slicing off a leading BOM and shifting offsets back, with every range unchanged
+
 ## 0.7.0
 
 ### Breaking Changes

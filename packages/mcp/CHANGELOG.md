@@ -1,5 +1,63 @@
 # @okfit/mcp
 
+## 0.14.0
+
+### Breaking Changes
+
+- The server is no longer read-only as a whole. Until now every tool only read the bundle, and a client or permission allowlist may have relied on that. The server instructions now say that every tool but `apply_migration_fixes` is read-only. A client that auto-approves the server's tools on the strength of "read-only" should review the new tool first.
+
+### Features
+
+#### `apply_migration_fixes`
+
+- A new tool that plans and, unless `dry_run` is set, writes the two safe OKF 0.3 fixes (declaring `okf_version` and rewriting root-only links), for an agent without a shell (#489).
+
+- `dry_run` defaults to `false`; run it with `dry_run: true` first to see the plan
+
+- A fix the engine declines, such as a file that is a symbolic link, links out of the bundle or changed since the plan, comes back as data in `refused`, not as a failure
+
+- Nothing is written through a link, even one that stays in the bundle; the fix is made on the file the link points to
+
+- A failed call's message ends with a period, so the remediation that follows reads as its own sentence
+
+- It never writes `generated.at`, `verified`, `x-okfit-integrity.verified` or the config, and writes only inside the bundle
+
+- Each write is confined to the bundle root (`AtomicFile.write` with `confineTo`), so a link at the file or at a directory below the root is refused, checked again before the temp file opens and just before the rename. A link swapped in between that last check and the rename call can still redirect the rename, because the file system names files by path (effected#1452)
+
+- Calls run one at a time
+
+#### `validate_bundle`
+
+- Takes an optional `target` (`"0.3"`) that adds the migration findings to its report
+
+### Bug Fixes
+
+- Concept resources re-check containment on every read and read the file confined, so a link swapped in after the bundle loaded cannot serve outside content (#460)
+- Resource errors name the bundle-relative path instead of the absolute path
+- A file that changed during a read is reported as transient: `"<path>" changed while it was read; try again`, quoting the path as the CLI does
+- `get_concept` and `concept_neighbors` answer a concept that changed during the read with reason `changed-during-read` and "changed while it was read; try again", not "no concept"
+
+### Refactoring
+
+- `validate_bundle` and `describe_vocabulary` take the config path from the engine's resolved config. No behaviour change (#506)
+
+### Dependencies
+
+| Dependency | Type | Action | From | To |
+| --- | --- | --- | --- | --- |
+| @effect/platform-node | dependency | updated | 4.1.5 | 4.1.7 |
+| @effected/config-file | dependency | updated | 0.29.0 | 0.31.1 |
+| @effected/markdown | dependency | updated | 0.30.0 | 0.32.0 |
+| @effected/mcp-kit | dependency | updated | 0.15.1 | 0.15.2 |
+| @effected/schemastore | dependency | updated | 0.33.1 | 0.33.2 |
+| @effected/walker | dependency | updated | 0.30.0 | 0.32.0 |
+| @effected/xdg | dependency | updated | 0.22.0 | 0.24.0 |
+| @effected/yaml | dependency | updated | 0.30.0 | 0.31.0 |
+| @okfit/core | dependency | updated | 0.15.0 | 0.16.0 |
+| @okfit/engine | dependency | updated | 0.22.0 | 0.23.0 |
+| @okfit/profiles | dependency | updated | 0.16.0 | 0.16.1 |
+| effect | dependency | updated | 4.1.5 | 4.1.7 |
+
 ## 0.13.0
 
 ### Breaking Changes
