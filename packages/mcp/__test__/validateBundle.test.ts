@@ -69,8 +69,28 @@ describe("validate_bundle", () => {
 			assert.isAtLeast(data.summary.migration_findings ?? 0, 1);
 			const control = plain.structuredContent as Envelope;
 			assert.strictEqual(data.exit_code, control.exit_code);
+			assert.strictEqual(control.summary.migration_findings, 0);
+			const { migration_findings: counted, ...tally } = data.summary;
+			const { migration_findings: _none, ...controlTally } = control.summary;
+			assert.deepStrictEqual(tally, controlTally);
+			assert.strictEqual(counted, data.diagnostics.filter((d) => d.source === "migrate").length);
 			assert.notOk(control.diagnostics.some((d) => d.source === "migrate"));
 			assert.notProperty(control, "target");
+		}).pipe(Effect.scoped),
+	);
+
+	it.effect("target 0.3 over documents reports a root-only link as migrate and leaves exit_code alone (#489)", () =>
+		Effect.gen(function* () {
+			const now = "2026-10-01T00:00:00Z";
+			const documents = [{ path: "metrics/rooted.md", text: "# Rooted\n\nSee [tables](tables/index.md).\n" }];
+			const plain = (yield* validate({ now, documents })).structuredContent as Envelope;
+			const read = yield* validate({ now, documents, target: "0.3" });
+			assert.notOk(read.isError);
+			const data = read.structuredContent as Envelope;
+			const codes = data.diagnostics.filter((d) => d.source === "migrate").map((d) => `${d.file}:${d.code}`);
+			assert.include(codes, "metrics/rooted.md:root-relative-path");
+			assert.strictEqual(data.exit_code, plain.exit_code);
+			assert.notOk(plain.diagnostics.some((d) => d.source === "migrate"));
 		}).pipe(Effect.scoped),
 	);
 
