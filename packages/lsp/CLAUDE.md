@@ -252,12 +252,13 @@ Tests live in `__test__/`, never in `src/`; see `__test__/CLAUDE.md`.
 - The OKF 0.3 migration report is part of the diagnostics. Every session is
   built with `migrationTarget: OKF_SPEC_VERSION` (a rebuilt one after a config
   reload included), and the engine decides on each revalidate: a bundle that
-  reads as older than 0.3 carries `migrate` diagnostics (always at least the
-  `okf-version-older` finding on the root `index.md`), a current one carries
-  none. There is no toggle and no source action. An edit to the open
+  reads as older than 0.3 carries `migrate` diagnostics (at least one version
+  finding: `okf-version-older`, or `okf-version-undeclared` when none is
+  declared), a current one carries none. There is no toggle and no source action. An edit to the open
   `index.md`'s `okf_version` clears or restores the report from every file on
   the next revalidate. A fixable finding's diagnostic carries `data: { source:
-  "migrate", fix }` with the fix kind, for a client to act on.
+  "migrate", fix }` with the fix kind, for a client to act on; a finding with
+  nothing to fix (an undeclared bundle with no root index, say) carries no `fix`.
 - A revalidate that fails logs one warning naming the bundle root and
   publishes nothing.
 - A non-`file:` URI (`untitled:`, ...) is ignored. So is a document outside

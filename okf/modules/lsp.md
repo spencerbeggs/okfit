@@ -10,10 +10,10 @@ tags:
   - dx
 generated:
   by: okfit/claude-code
-  at: 2026-11-28T04:50:02Z
+  at: 2026-11-28T05:04:22Z
 x-okfit-integrity:
   generated:
-    body: 52f0ebba60ab1f73
+    body: 931a9774edec93af
 ---
 
 # LSP
@@ -253,12 +253,17 @@ seam](../decisions/lsp-reference-transport.md).
 - The OKF 0.3 migration report is part of the diagnostics. Every session is
   built with `migrationTarget: OKF_SPEC_VERSION` (a rebuilt one after a config
   reload included), and the engine decides on each revalidate: a bundle that
-  reads as older than 0.3 carries `migrate` diagnostics (always at least the
-  `okf-version-older` finding on the root `index.md`), a current one carries
-  none. There is no toggle and no source action. An edit to the open
+  reads as older than 0.3 carries `migrate` diagnostics (at least one version
+  finding: `okf-version-older`, or `okf-version-undeclared` when none is
+  declared), a current one carries none. There is no toggle and no source action. An edit to the open
   `index.md`'s `okf_version` clears or restores the report from every file on
   the next revalidate. A fixable finding's diagnostic carries `data: { source:
-  "migrate", fix }` with the fix kind, for a client to act on.
+  "migrate", fix }` with the fix kind, for a client to act on; a finding with
+  nothing to fix (an undeclared bundle with no root index, say) carries no `fix`.
+  An existing v0.2 or undeclared bundle therefore shows warnings as soon as
+  it is opened (a version finding plus one per root-only link), and VS Code's
+  language status item turns to a warning for it until it declares
+  `okf_version: "0.3"`.
 - A revalidate that fails logs one warning naming the bundle root and
   publishes nothing.
 - A non-`file:` URI, and any document outside every discovered bundle

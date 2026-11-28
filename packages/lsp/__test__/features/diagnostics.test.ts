@@ -45,10 +45,17 @@ describe("makeDiagnosticsFeature: document events", () => {
 describe("the OKF 0.3 migration report in the editor (#489)", () => {
 	const INDEX = "okf/index.md";
 	const ALPHA = "okf/modules/alpha.md";
+	const GAMMA = "okf/modules/gamma.md";
 
 	/** The fixture declares 0.2; `project.md` sits at the bundle root, so a bare link to it from `alpha.md` resolves only from the root. */
 	const seed = (h: ServeHarness, indexText?: string) =>
 		Effect.promise(async () => {
+			// a concept that is never opened, with its own root-only link
+			await writeFile(
+				join(h.root, GAMMA),
+				"---\ntype: Module\ntitle: Gamma\ndescription: Never opened.\n---\n\n# Gamma\n\nSee [Project](project.md).\n",
+				"utf8",
+			);
 			const alpha = join(h.root, ALPHA);
 			await writeFile(alpha, `${await readFile(alpha, "utf8")}\nSee [Project](project.md).\n`, "utf8");
 			if (indexText !== undefined) await writeFile(join(h.root, INDEX), indexText, "utf8");
@@ -102,30 +109,35 @@ describe("the OKF 0.3 migration report in the editor (#489)", () => {
 			yield* h.open(INDEX);
 			yield* h.open(ALPHA);
 			yield* publishWhere(h, ALPHA, (p) => migrate(p).length > 0);
+			yield* publishWhere(h, GAMMA, (p) => migrate(p).length > 0);
 			yield* h.change(INDEX, indexText("0.3"), 2);
 			yield* publishWhere(h, ALPHA, (p) => migrate(p).length === 0);
+			yield* publishWhere(h, GAMMA, (p) => migrate(p).length === 0);
 			yield* publishWhere(h, INDEX, (p) => migrate(p).length === 0);
 			yield* h.change(INDEX, indexText("0.2"), 3);
 			yield* publishWhere(h, INDEX, (p) => migrate(p).length > 0);
 			yield* publishWhere(h, ALPHA, (p) => migrate(p).length > 0);
+			yield* publishWhere(h, GAMMA, (p) => migrate(p).length > 0);
 		}).pipe(Effect.scoped),
 	);
 
-	it.live("a migrate diagnostic on a BOM buffer maps to editor coordinates like the BOM-less file's", () =>
+	it.live("a migrate diagnostic on line 0 of a BOM buffer maps to editor coordinates", () =>
 		Effect.gen(function* () {
 			const h = yield* makeServeHarness({ okfVersion: "0.2" });
+			// no okf_version: `okf-version-undeclared` has no range, so it falls back to the frontmatter block at line 0.
+			const undeclared = "---\ndescription: Fixture\n---\n\n# LSP Fixture\n\n- [Modules](modules/index.md)\n";
+			yield* seed(h, undeclared);
 			yield* h.initialize;
 			yield* h.open(INDEX);
-			const plain = yield* publishWhere(h, INDEX, (p) => migrate(p).length > 0);
-			const before = plain.diagnostics.find((entry) => entry.code === "okf-version-older")?.range;
-			const text = yield* Effect.promise(() => readFile(join(h.root, INDEX), "utf8"));
-			yield* h.change(INDEX, `\uFEFF${text}`, 2);
-			const bom = yield* publishWhere(h, INDEX, (p) => migrate(p).length > 0 && p !== plain);
-			const after = bom.diagnostics.find((entry) => entry.code === "okf-version-older")?.range;
-			assert.isDefined(before);
-			// the finding is on the `okf_version` line (not line 0), so a BOM moves nothing on it.
-			assert.deepStrictEqual(after, before);
-			assert.isAbove(before?.start.line ?? 0, 0);
+			const undeclaredAt = (p: Published) =>
+				p.diagnostics.find((entry) => entry.code === "okf-version-undeclared")?.range;
+			const plain = yield* publishWhere(h, INDEX, (p) => undeclaredAt(p) !== undefined);
+			assert.deepStrictEqual(undeclaredAt(plain)?.start, { line: 0, character: 0 });
+			yield* h.change(INDEX, `\uFEFF${undeclared}`, 2);
+			const bom = yield* publishWhere(h, INDEX, (p) => undeclaredAt(p)?.start.character === 1);
+			assert.deepStrictEqual(undeclaredAt(bom)?.start, { line: 0, character: 1 });
+			// a zero-width range at line 0 moves as a whole.
+			assert.deepStrictEqual(undeclaredAt(bom)?.end, { line: 0, character: 1 });
 		}).pipe(Effect.scoped),
 	);
 });
