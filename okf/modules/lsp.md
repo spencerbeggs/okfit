@@ -10,10 +10,10 @@ tags:
   - dx
 generated:
   by: okfit/claude-code
-  at: 2026-11-28T05:11:06Z
+  at: 2026-11-28T05:20:30Z
 x-okfit-integrity:
   generated:
-    body: 820f89fc234042a6
+    body: 649ff8004413a461
 ---
 
 # LSP
@@ -116,7 +116,11 @@ built by `replacementEdit`, which never covers or doubles a BOM. It is a command
 because a code action's edit carries no version on the client side; the quick fix
 carries the command and no edit, one per fix kind, in any bundle file, and a
 concept whose integrity is current gets "(then re-verify)" in the title. The
-server still writes nothing: the client applies the edit. Both features share
+server still writes nothing: the client applies the edit, so only the plan-time
+guards run (the engine's write-time recheck does not): an open buffer is protected
+by the versioned edit, an unopened file by a re-read after planning that refuses
+a file changed on disk, and the version fix is refused at plan time until every
+path fix has landed. Both features share
 `features/edits.ts`: `editTarget` reads the document's current text and
 version from the diagnostics feature's open-document memory (else the file
 as loaded, version `null`), `statusTextEdits`/`verifiedTextEdits`/`verifiedStableTextEdits` wrap

@@ -7,8 +7,8 @@ import { Git } from "@effected/git";
 import type { AppDirs as AppDirsType, Xdg as XdgType } from "@effected/xdg";
 import { AppDirs, Xdg, XdgPaths } from "@effected/xdg";
 import { GitHistory } from "@okfit/profiles";
-import type { FileSystem, Path } from "effect";
-import { Effect, Layer, Option } from "effect";
+import type { Path } from "effect";
+import { Effect, FileSystem, Layer, Option } from "effect";
 import type { Digest } from "effect/crypto";
 import type { SessionRegistryServices } from "../../src/session/registry.js";
 
@@ -127,3 +127,25 @@ export const testPlatformCountingIdentity = (counter: { email: number }): Layer.
 		}),
 		gitHistoryTest,
 	);
+
+/**
+ * As {@link testPlatform}, but every `open` of a path for which `before(path)` answers true first runs `before`'s
+ * side effect (a test changing the file on disk at a chosen read). Test-only.
+ */
+export const testPlatformWithOpenHook = (before: (path: string) => void): Layer.Layer<SessionRegistryServices> => {
+	const base = testPlatform();
+	const hooked = Layer.effect(
+		FileSystem.FileSystem,
+		Effect.map(
+			FileSystem.FileSystem,
+			(fs): FileSystem.FileSystem => ({
+				...fs,
+				open: (path, options) => {
+					before(path);
+					return fs.open(path, options);
+				},
+			}),
+		),
+	);
+	return Layer.provideMerge(hooked, base);
+};

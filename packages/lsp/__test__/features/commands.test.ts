@@ -1,3 +1,4 @@
+import { symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { assert, describe, it } from "@effect/vitest";
@@ -6,7 +7,7 @@ import type { ApplyWorkspaceEditParams, ApplyWorkspaceEditResult } from "../../s
 import { loadedContentDigest, withBinding } from "../utils/digest.js";
 import type { ServeHarness } from "../utils/harness.js";
 import { makeServeHarness, request } from "../utils/harness.js";
-import { testPlatform, testPlatformWithIdentity } from "../utils/platform.js";
+import { testPlatform, testPlatformWithIdentity, testPlatformWithOpenHook } from "../utils/platform.js";
 import { applyDocumentEdits, applyTextEdit, documentVersion, singleDocumentEdit } from "../utils/textEdits.js";
 
 /**
@@ -453,6 +454,9 @@ describe("registerCommands", () => {
 	);
 });
 
+/** The 1-based `open` of the file after the command starts that is its own re-read: the load, the plan's read, then this. */
+const FIRE_AT_REREAD = 3;
+
 describe("okfit.lsp.applyMigrationFix (#489)", () => {
 	const COMMAND = "okfit.lsp.applyMigrationFix";
 	const ALPHA = "okf/modules/alpha.md";
@@ -609,6 +613,62 @@ describe("okfit.lsp.applyMigrationFix (#489)", () => {
 			yield* h.change(ALPHA, `${disk}\nMore.\n`, 5);
 			const failure = yield* Fiber.join(pending);
 			assert.include(failure.message, "the document changed while the fix was planned");
+			assert.strictEqual(h.serverRequests.length, 0);
+		}).pipe(Effect.scoped),
+	);
+
+	it.live("an unopened file that changes on disk after the plan is refused, not edited at stale offsets", () =>
+		Effect.gen(function* () {
+			const counter = { opens: 0, fire: 0, disk: "" };
+			const file = { path: "" };
+			const platform = testPlatformWithOpenHook((path) => {
+				if (path !== file.path) return;
+				counter.opens++;
+				if (counter.opens === counter.fire) writeFileSync(path, counter.disk, "utf8");
+			});
+			const h = yield* makeServeHarness({ okfVersion: "0.2", platform });
+			const disk = yield* seedAlpha(h);
+			file.path = join(h.root, ALPHA);
+			yield* h.initialize;
+			yield* h.open(ALPHA);
+			yield* h.nextPublish();
+			yield* h.close(ALPHA);
+			yield* executeCommand(h.client, "okfit.lsp.revalidate", []);
+			// the command's own re-read is the last confined open of the file: change it just before that one.
+			counter.disk = `${disk}\nChanged behind the editor.\n`;
+			counter.opens = 0;
+			counter.fire = FIRE_AT_REREAD;
+			const failure = yield* executeCommandFailure(h.client, COMMAND, [h.uriOf(ALPHA), "root-relative-path"]);
+			assert.include(failure.message, "the file changed on disk while the fix was planned; try again");
+			assert.strictEqual(h.serverRequests.length, 0);
+		}).pipe(Effect.scoped),
+	);
+
+	it.live("a file that links out of the bundle by the plan is refused with the engine's text and nothing is sent", () =>
+		Effect.gen(function* () {
+			const state = { path: "", outside: "", opens: 0, armed: false };
+			const platform = testPlatformWithOpenHook((path) => {
+				if (!state.armed || path !== state.path) return;
+				state.opens++;
+				// the plan's own confined read is the second open after the command starts (the load is the first): make the file a link out just before it.
+				if (state.opens === 2) {
+					unlinkSync(path);
+					symlinkSync(state.outside, path);
+				}
+			});
+			const h = yield* makeServeHarness({ okfVersion: "0.2", platform });
+			const disk = yield* seedAlpha(h);
+			state.path = join(h.root, ALPHA);
+			state.outside = join(h.root, "outside.md");
+			yield* Effect.promise(() => writeFile(state.outside, disk, "utf8"));
+			yield* h.initialize;
+			yield* h.open(ALPHA);
+			yield* h.nextPublish();
+			yield* h.close(ALPHA);
+			yield* executeCommand(h.client, "okfit.lsp.revalidate", []);
+			state.armed = true;
+			const failure = yield* executeCommandFailure(h.client, COMMAND, [h.uriOf(ALPHA), "root-relative-path"]);
+			assert.include(failure.message, "links out of the bundle");
 			assert.strictEqual(h.serverRequests.length, 0);
 		}).pipe(Effect.scoped),
 	);

@@ -68,6 +68,7 @@ import {
 	verifiedTextEdits,
 	versionedEdit,
 } from "./edits.js";
+import { MIGRATION_TITLES } from "./names.js";
 
 /** `Status`'s own literal order: `draft`, `stable`, `deprecated` (D-28's `Schema.Literals` declaration order). */
 const STATUSES: ReadonlyArray<Status> = Status.literals;
@@ -85,12 +86,6 @@ const diagnosticWith = (
 			diagnostic.code === code &&
 			(diagnostic.data === undefined || (diagnostic.data as { readonly source?: unknown }).source === "core.lint"),
 	);
-
-/** The two fix kinds a `migrate` diagnostic's `data.fix` can name, with the quick fix's title. */
-const MIGRATION_TITLES = {
-	"okf-version": 'Declare okf_version "0.3"',
-	"root-relative-path": "Root the references in this file that resolve only from the bundle root",
-} as const;
 
 /** Whether `kind` is one of `only`'s kinds or nested under one (LSP code action kinds are dot-hierarchical). */
 const named = (only: ReadonlyArray<string>, kind: string): boolean =>

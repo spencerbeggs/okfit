@@ -568,6 +568,13 @@ naming it (`-32601`).
   any bundle file, a concept or not, and a concept whose integrity is `current`
   gets `(then re-verify)` in the title, since rooting a link changes content a
   human verified. There is no bundle-wide action: it is per file.
+  The editor applies only the plan-time guards: the client performs the write,
+  so the engine's write-time recheck does not run. An open buffer is protected
+  by the versioned edit (a stale version is refused by the client). An unopened
+  file has no version, so the command re-reads it (confined, BOM dropped) after
+  planning and refuses with "the file changed on disk while the fix was planned;
+  try again" if it differs from the text the plan used. The version fix is
+  refused at plan time until every path fix has landed.
 - **`okfit.lsp.revalidate`** -- args `[rootUri?]`, an optional single-string
   tuple (`Schema.Tuple([Schema.optionalKey(Schema.String)])`) so the client
   may send `[]` or omit `arguments` entirely. `rootUri` present: schedules a

@@ -29,7 +29,8 @@
 
 import type { Git } from "@effected/git";
 import { LspUri } from "@effected/lsp";
-import { Status } from "@okfit/core";
+import { ConfinementError, Status, readConfinedString } from "@okfit/core";
+import type { FileSystem, Path } from "effect";
 import { DateTime, Effect, Option, Result, Schema } from "effect";
 import type { Digest } from "effect/crypto";
 import { hasBom } from "../convert/bom.js";
@@ -58,6 +59,7 @@ import {
 	verifiedTextEdits,
 	versionedEdit,
 } from "./edits.js";
+import { MIGRATION_TITLES } from "./names.js";
 
 /** `[uri, status]` for `okfit.lsp.setStatus`. */
 const SetStatusArgs = Schema.Tuple([Schema.String, Status]);
@@ -203,11 +205,6 @@ const handleRevalidate = (
 		return { roots: targets.map((handle) => LspUri.fromPath(handle.bundleRoot, URI_OPTIONS)) };
 	});
 
-const MIGRATION_LABELS = {
-	"okf-version": 'Declare okf_version "0.3"',
-	"root-relative-path": "Root the references in this file that resolve only from the bundle root",
-} as const;
-
 /** `text` with one leading BOM removed. */
 const withoutBom = (text: string): string => (hasBom(text) ? text.slice(1) : text);
 
@@ -222,7 +219,7 @@ const handleApplyMigrationFix = (
 	documents: OpenDocuments,
 	transport: LspTransportShape,
 	args: ReadonlyArray<unknown> | undefined,
-): Effect.Effect<ApplyWorkspaceEditResult, LspError> =>
+): Effect.Effect<ApplyWorkspaceEditResult, LspError, FileSystem.FileSystem | Path.Path> =>
 	Effect.gen(function* () {
 		const [uri, kind] = yield* decodeArgs(
 			ApplyMigrationFixArgs,
@@ -252,11 +249,31 @@ const handleApplyMigrationFix = (
 		if (version !== startVersion || Option.isSome(current) !== Option.isSome(opened)) {
 			return yield* failWith("the document changed while the fix was planned; try again");
 		}
+		// An unopened file carries no version for the client to check, so re-read it now: a disk change since the
+		// revalidate would land the range on different text. The engine's write-time recheck does not run here, because
+		// the client performs the write.
+		if (Option.isNone(current)) {
+			const onDisk = yield* readConfinedString(handle.bundleRoot, path.value).pipe(
+				Effect.mapError(
+					(error) =>
+						new LspError({
+							code: -32803,
+							message:
+								error instanceof ConfinementError
+									? `${relative} links out of the bundle or changed while it was read; it is not edited`
+									: error.message,
+						}),
+				),
+			);
+			if (onDisk !== edit.before) {
+				return yield* failWith("the file changed on disk while the fix was planned; try again");
+			}
+		}
 		// The buffer as the client holds it, else the file as the plan read it (no BOM). The plan's text restores a file's
 		// BOM from its raw bytes, so both texts are put on the same BOM footing and the edit never covers it.
 		const before = Option.isSome(current) ? current.value.text : edit.before;
 		const after = `${hasBom(before) ? "\uFEFF" : ""}${withoutBom(edit.text)}`;
-		const title = MIGRATION_LABELS[kind];
+		const title = MIGRATION_TITLES[kind];
 		const workspaceEdit: WorkspaceEdit = {
 			documentChanges: [{ textDocument: { uri, version }, edits: [replacementEdit(before, after)] }],
 		};
@@ -275,7 +292,7 @@ const dispatch = (
 	documents: OpenDocuments,
 	transport: LspTransportShape,
 	params: ExecuteCommandParams,
-): Effect.Effect<unknown, LspError, Git | Digest.Digest> => {
+): Effect.Effect<unknown, LspError, Git | Digest.Digest | FileSystem.FileSystem | Path.Path> => {
 	switch (params.command) {
 		case "okfit.lsp.setStatus":
 			return handleSetStatus(registry, documents, transport, params.arguments);
@@ -303,9 +320,9 @@ export const registerCommands = (
 	transport: LspTransportShape,
 	registry: SessionRegistryShape,
 	documents: OpenDocuments,
-): Effect.Effect<void, never, Git | Digest.Digest> =>
+): Effect.Effect<void, never, Git | Digest.Digest | FileSystem.FileSystem | Path.Path> =>
 	Effect.gen(function* () {
-		const context = yield* Effect.context<Git | Digest.Digest>();
+		const context = yield* Effect.context<Git | Digest.Digest | FileSystem.FileSystem | Path.Path>();
 		yield* transport.onRequest<ExecuteCommandParams, unknown>("workspace/executeCommand", (params) =>
 			dispatch(registry, documents, transport, params).pipe(Effect.provideContext(context)),
 		);

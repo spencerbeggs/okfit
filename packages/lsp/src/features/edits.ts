@@ -452,7 +452,7 @@ export const replacementEdit = (before: string, after: string): TextEdit => {
 	let prefix = 0;
 	while (prefix < limit && before.charCodeAt(prefix) === after.charCodeAt(prefix)) prefix++;
 	// A high surrogate shared by both would leave the low half on the edit's side of the split.
-	if (prefix > 0 && prefix < limit + 1 && isHighSurrogate(before.charCodeAt(prefix - 1))) prefix--;
+	if (prefix > 0 && isHighSurrogate(before.charCodeAt(prefix - 1))) prefix--;
 	let suffix = 0;
 	while (
 		suffix < limit - prefix &&

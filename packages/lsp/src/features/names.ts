@@ -19,3 +19,9 @@ export const OKFIT_COMMANDS = [
 
 /** Code action kinds the server advertises in `codeActionProvider.codeActionKinds`. @public */
 export const OKFIT_CODE_ACTION_KINDS = ["quickfix", "okfit.status", "okfit.verify"] as const;
+
+/** The quick fix title and `workspace/applyEdit` label for each migration fix kind, shared by the code action and the command. @internal */
+export const MIGRATION_TITLES = {
+	"okf-version": 'Declare okf_version "0.3"',
+	"root-relative-path": "Root the references in this file that resolve only from the bundle root",
+} as const;

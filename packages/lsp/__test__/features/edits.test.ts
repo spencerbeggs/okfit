@@ -622,4 +622,17 @@ describe("replacementEdit (#489)", () => {
 		for (const [before, after] of pairs)
 			assert.strictEqual(applyTextEdit(before, replacementEdit(before, after)), after);
 	});
+	it("a change at the very end, an empty before and a multi-line change all reproduce after", () => {
+		const end = replacementEdit("abc\nxyz", "abc\nxyzQ");
+		assert.deepStrictEqual(end.range, { start: { line: 1, character: 3 }, end: { line: 1, character: 3 } });
+		assert.strictEqual(end.newText, "Q");
+		const empty = replacementEdit("", "abc\n");
+		assert.deepStrictEqual(empty.range, { start: { line: 0, character: 0 }, end: { line: 0, character: 0 } });
+		assert.strictEqual(empty.newText, "abc\n");
+		const before = "one\ntwo\nthree\nfour\n";
+		const after = "one\n2\n3\nfour\n";
+		const multi = replacementEdit(before, after);
+		assert.deepStrictEqual(multi.range, { start: { line: 1, character: 0 }, end: { line: 2, character: 5 } });
+		assert.strictEqual(applyTextEdit(before, multi), after);
+	});
 });
