@@ -241,6 +241,22 @@ export const bodyOf = (source: string): string => {
 
 const MAX_VERIFIED = 3;
 
+/**
+ * The list row's trailing markers: `drifted`, `stale` and `malformed stale_after`, two spaces apart.
+ *
+ * @internal
+ */
+export const markers = (summary: {
+	readonly integrity: string;
+	readonly stale: boolean;
+	readonly staleness: string;
+}): string =>
+	[
+		...(summary.integrity === "drifted" ? ["drifted"] : []),
+		...(summary.stale ? ["stale"] : []),
+		...(summary.staleness === "malformed" ? ["malformed stale_after"] : []),
+	].join("  ");
+
 /** The detail pane's header lines (sanitised): title, id and type, description, trust, tags, verified entries. */
 export const detailHeader = (detail: BrowserDetail): ReadonlyArray<string> => {
 	const { summary } = detail;
@@ -251,7 +267,7 @@ export const detailHeader = (detail: BrowserDetail): ReadonlyArray<string> => {
 		oneLine(`${summary.id}  (${summary.type})`),
 		...(summary.description === null ? [] : [oneLine(summary.description)]),
 		oneLine(
-			`status: ${statusText(summary)}  tier: ${summary.tier}  integrity: ${summary.integrity}  stale: ${summary.stale ? "yes" : "no"}`,
+			`status: ${statusText(summary)}  tier: ${summary.tier}  integrity: ${summary.integrity}  staleness: ${summary.staleness}`,
 		),
 		oneLine(`tags: ${summary.tags.length === 0 ? "(none)" : summary.tags.join(", ")}`),
 		...shown.map((entry) => oneLine(`verified: ${entry.by} at ${entry.at}`)),

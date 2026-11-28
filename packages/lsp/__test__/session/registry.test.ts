@@ -2,6 +2,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { assert, describe, it } from "@effect/vitest";
 import { DateTime, Effect, Logger, Option } from "effect";
+import type { SessionHandle } from "../../src/session/registry.js";
 import { makeSessionRegistry } from "../../src/session/registry.js";
 import { copyFixtureProject } from "../utils/fixture.js";
 import { testPlatform } from "../utils/platform.js";
@@ -126,6 +127,24 @@ describe("SessionRegistry", () => {
 			assert.strictEqual(rebuilt.length, 1);
 			assert.notStrictEqual(rebuilt[0]?.session, before.session);
 			assert.strictEqual(Option.getOrThrow(yield* registry.sessionFor(file)).session, rebuilt[0]?.session);
+		}).pipe(Effect.scoped, Effect.provide(platform)),
+	);
+
+	it.effect("every session, rebuilt ones included, is built with the migration target (#489)", () =>
+		Effect.gen(function* () {
+			const { root } = yield* copyFixtureProject();
+			const registry = yield* make();
+			yield* registry.setFolders([root]);
+			const file = join(root, "okf", "modules", "alpha.md");
+			const versionFinding = (handle: SessionHandle) =>
+				Effect.gen(function* () {
+					const now = yield* DateTime.now;
+					const { current } = yield* handle.session.revalidate({ now, tier: "full" });
+					return (current.get("index.md") ?? []).some((entry) => entry.code === "okf-version-older");
+				});
+			assert.isTrue(yield* versionFinding(Option.getOrThrow(yield* registry.sessionFor(file))));
+			yield* registry.rebuild(join(root, "okf"));
+			assert.isTrue(yield* versionFinding(Option.getOrThrow(yield* registry.sessionFor(file))));
 		}).pipe(Effect.scoped, Effect.provide(platform)),
 	);
 

@@ -6,6 +6,7 @@ import { DateTime, Effect, Option } from "effect";
 import { URI_OPTIONS } from "../../src/convert/platform.js";
 import { registerHover } from "../../src/features/hover.js";
 import type { Hover, HoverParams } from "../../src/protocol/types.js";
+import { makeDocumentMemory } from "../../src/session/documents.js";
 import type { SessionRegistryShape } from "../../src/session/registry.js";
 import { makeSessionRegistry } from "../../src/session/registry.js";
 import { makeCapturingTransport } from "../utils/fakeTransport.js";
@@ -50,7 +51,7 @@ const setup = () =>
 			onRevalidate: () => Effect.void,
 			onDispose: () => Effect.void,
 		});
-		yield* registerHover(transport, registry);
+		yield* registerHover(transport, registry, yield* makeDocumentMemory());
 		yield* registry.setFolders([root]);
 		return {
 			root,

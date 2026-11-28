@@ -10,6 +10,7 @@ import { URI_OPTIONS } from "../../src/convert/platform.js";
 import { toLspRange } from "../../src/convert/range.js";
 import { hintsFor, registerInlayHints } from "../../src/features/inlayHints.js";
 import type { InlayHint, InlayHintParams } from "../../src/protocol/types.js";
+import { makeDocumentMemory } from "../../src/session/documents.js";
 import { makeSessionRegistry } from "../../src/session/registry.js";
 import { withBinding } from "../utils/digest.js";
 import { makeCapturingTransport } from "../utils/fakeTransport.js";
@@ -25,8 +26,9 @@ import { testPlatform } from "../utils/platform.js";
 
 type ConceptInput = Parameters<typeof Concept.make>[0];
 const decodeActor = Schema.decodeUnknownSync(Actor);
-const concept = (fields: Omit<ConceptInput, "type" | "extensions" | "raw">): Concept =>
-	Concept.make({ type: "Module", extensions: {}, raw: {}, ...fields });
+const concept = (
+	fields: Omit<ConceptInput, "type" | "extensions" | "raw"> & Partial<Pick<ConceptInput, "raw">>,
+): Concept => Concept.make({ type: "Module", extensions: {}, raw: {}, ...fields });
 const verifiedBy = (by: string, at: string): Verification =>
 	Verification.make({ by: decodeActor(by), at: DateTime.makeUnsafe(at) });
 
@@ -121,6 +123,57 @@ describe("hintsFor", () => {
 		Effect.sync(() => {
 			const hints = hintsFor(concept({}), NOW);
 			assert.deepStrictEqual(hints, [{ path: ["type"], label: "unverified" }]);
+		}),
+	);
+
+	it.effect("an unknown status anchors on status and says it is not recognised (#465)", () =>
+		Effect.sync(() => {
+			assert.deepStrictEqual(hintsFor(concept({ raw: { status: "frozen" } }), NOW), [
+				{ path: ["status"], label: "not a recognised status · unverified" },
+			]);
+		}),
+	);
+
+	it.effect("no status line: the hint stays on type and says nothing about status (#465)", () =>
+		Effect.sync(() => {
+			assert.deepStrictEqual(hintsFor(concept({}), NOW), [{ path: ["type"], label: "unverified" }]);
+			assert.deepStrictEqual(hintsFor(concept({ raw: { status: null } }), NOW), [
+				{ path: ["type"], label: "unverified" },
+			]);
+		}),
+	);
+
+	it.effect("a non-string status (a number, a list) is unknown: status anchor and the prefix (#465)", () =>
+		Effect.sync(() => {
+			for (const status of [5, ["a"]]) {
+				assert.deepStrictEqual(hintsFor(concept({ raw: { status } }), NOW), [
+					{ path: ["status"], label: "not a recognised status · unverified" },
+				]);
+			}
+		}),
+	);
+
+	it.effect('an empty status (`""` or `[]`) counts as absent: type anchor, no prefix (#465)', () =>
+		Effect.sync(() => {
+			for (const status of ["", []]) {
+				assert.deepStrictEqual(hintsFor(concept({ raw: { status } }), NOW), [{ path: ["type"], label: "unverified" }]);
+			}
+		}),
+	);
+
+	it.effect("an unknown status keeps the order of the existing label parts (#465)", () =>
+		Effect.sync(() => {
+			const hints = hintsFor(
+				concept({
+					raw: { status: "frozen" },
+					verified: [verifiedBy("human:bob", "2026-06-01T00:00:00Z")],
+					stale_after: DateTime.makeUnsafe("2026-07-01T00:00:00Z"),
+				}),
+				NOW,
+			);
+			assert.deepStrictEqual(hints, [
+				{ path: ["status"], label: "not a recognised status · human-reviewed by human:bob · stale" },
+			]);
 		}),
 	);
 
@@ -254,7 +307,7 @@ describe("registerInlayHints", () => {
 				onRevalidate: () => Effect.void,
 				onDispose: () => Effect.void,
 			});
-			yield* registerInlayHints(transport, registry);
+			yield* registerInlayHints(transport, registry, yield* makeDocumentMemory());
 			yield* registry.setFolders([root]);
 
 			const handle = Option.getOrThrow(yield* registry.sessionFor(conceptPath));
@@ -301,7 +354,7 @@ describe("registerInlayHints", () => {
 					onRevalidate: () => Effect.void,
 					onDispose: () => Effect.void,
 				});
-				yield* registerInlayHints(transport, registry);
+				yield* registerInlayHints(transport, registry, yield* makeDocumentMemory());
 				yield* registry.setFolders([root]);
 
 				const handle = Option.getOrThrow(yield* registry.sessionFor(conceptPath));
@@ -346,7 +399,7 @@ describe("registerInlayHints", () => {
 					onRevalidate: () => Effect.void,
 					onDispose: () => Effect.void,
 				});
-				yield* registerInlayHints(transport, registry);
+				yield* registerInlayHints(transport, registry, yield* makeDocumentMemory());
 				yield* registry.setFolders([root]);
 
 				const handle = Option.getOrThrow(yield* registry.sessionFor(conceptPath));
@@ -397,7 +450,7 @@ describe("registerInlayHints", () => {
 				onRevalidate: () => Effect.void,
 				onDispose: () => Effect.void,
 			});
-			yield* registerInlayHints(transport, registry);
+			yield* registerInlayHints(transport, registry, yield* makeDocumentMemory());
 			yield* registry.setFolders([root]);
 			const handle = Option.getOrThrow(yield* registry.sessionFor(conceptPath));
 			const params: InlayHintParams = {
@@ -418,6 +471,88 @@ describe("registerInlayHints", () => {
 			yield* handle.session.revalidate({ now, tier: "full" });
 			const after = labels(yield* call<InlayHintParams, ReadonlyArray<InlayHint>>("textDocument/inlayHint", params));
 			assert.isTrue(after.some((label) => label.endsWith(" · drifted")));
+		}).pipe(Effect.provide(platform), Effect.scoped),
+	);
+
+	it.effect("textDocument/inlayHint puts the unknown-status hint at the end of the status value", () =>
+		Effect.gen(function* () {
+			const { root } = yield* copyFixtureProject();
+			const conceptPath = join(root, "okf", "modules", "status.md");
+			const source = STATUS_SOURCE.replace("status: stable", "status: frozen");
+			yield* Effect.promise(() => writeFile(conceptPath, source, "utf8"));
+
+			const { transport, call } = makeCapturingTransport();
+			const registry = yield* makeSessionRegistry({
+				delay: "10 millis",
+				maxWait: "10 seconds",
+				onRevalidate: () => Effect.void,
+				onDispose: () => Effect.void,
+			});
+			yield* registerInlayHints(transport, registry, yield* makeDocumentMemory());
+			yield* registry.setFolders([root]);
+
+			const handle = Option.getOrThrow(yield* registry.sessionFor(conceptPath));
+			yield* handle.session.open(conceptPath, source, 1);
+			const now = yield* DateTime.now;
+			yield* handle.session.revalidate({ now, tier: "full" });
+
+			const hints = yield* call<InlayHintParams, ReadonlyArray<InlayHint>>("textDocument/inlayHint", {
+				textDocument: { uri: LspUri.fromPath(conceptPath, URI_OPTIONS) },
+				range: { start: { line: 0, character: 0 }, end: { line: 0, character: 0 } },
+			});
+
+			const document = Result.getOrThrow(MarkdownDocument.parseResult(source, { frontmatter: true }));
+			const expectedRange = DiagnosticRange.forFrontmatterPath(document, ["status"]);
+			if (expectedRange === undefined) throw new Error("expected a `status` range in the source");
+			const expectedPosition = toLspRange(source, expectedRange).end;
+
+			const statusHint = hints.find(
+				(hint) =>
+					hint.position.line === expectedPosition.line && hint.position.character === expectedPosition.character,
+			);
+			assert.isDefined(statusHint);
+			assert.isTrue(String(statusHint?.label).startsWith("not a recognised status"));
+		}).pipe(Effect.provide(platform), Effect.scoped),
+	);
+
+	it.effect("textDocument/inlayHint puts the unknown-status hint after the status value under CRLF", () =>
+		Effect.gen(function* () {
+			const { root } = yield* copyFixtureProject();
+			const conceptPath = join(root, "okf", "modules", "status.md");
+			const source = STATUS_SOURCE.replace("status: stable", "status: frozen").replaceAll("\n", "\r\n");
+			yield* Effect.promise(() => writeFile(conceptPath, source, "utf8"));
+
+			const { transport, call } = makeCapturingTransport();
+			const registry = yield* makeSessionRegistry({
+				delay: "10 millis",
+				maxWait: "10 seconds",
+				onRevalidate: () => Effect.void,
+				onDispose: () => Effect.void,
+			});
+			yield* registerInlayHints(transport, registry, yield* makeDocumentMemory());
+			yield* registry.setFolders([root]);
+
+			const handle = Option.getOrThrow(yield* registry.sessionFor(conceptPath));
+			yield* handle.session.open(conceptPath, source, 1);
+			const now = yield* DateTime.now;
+			yield* handle.session.revalidate({ now, tier: "full" });
+
+			const hints = yield* call<InlayHintParams, ReadonlyArray<InlayHint>>("textDocument/inlayHint", {
+				textDocument: { uri: LspUri.fromPath(conceptPath, URI_OPTIONS) },
+				range: { start: { line: 0, character: 0 }, end: { line: 0, character: 0 } },
+			});
+
+			const document = Result.getOrThrow(MarkdownDocument.parseResult(source, { frontmatter: true }));
+			const expectedRange = DiagnosticRange.forFrontmatterPath(document, ["status"]);
+			if (expectedRange === undefined) throw new Error("expected a `status` range in the source");
+			const expectedPosition = toLspRange(source, expectedRange).end;
+
+			const statusHint = hints.find(
+				(hint) =>
+					hint.position.line === expectedPosition.line && hint.position.character === expectedPosition.character,
+			);
+			assert.isDefined(statusHint);
+			assert.isTrue(String(statusHint?.label).startsWith("not a recognised status"));
 		}).pipe(Effect.provide(platform), Effect.scoped),
 	);
 });

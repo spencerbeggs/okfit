@@ -230,6 +230,7 @@ describe("okfit query (e2e)", () => {
 			await write(cwd, "trust/drifted.md", concept("Drifted"));
 			await write(cwd, "trust/unverified.md", concept("Unverified"));
 			await write(cwd, "trust/stale.md", concept("Stale", "stale_after: 2020-01-01T00:00:00Z\n"));
+			await write(cwd, "trust/malformed.md", concept("Malformed", "stale_after: not-a-date\n"));
 			for (const id of ["trust/current", "trust/drifted"]) {
 				const verify = await run(["verify", id, "--format", "json"], cwd, env);
 				assert.strictEqual(verify.exitCode, 0, verify.stderr);
@@ -251,7 +252,11 @@ describe("okfit query (e2e)", () => {
 			try {
 				assert.deepStrictEqual(await idsOf(["--verified"], cwd, env), ["trust/current"]);
 				assert.deepStrictEqual(await idsOf(["--drifted"], cwd, env), ["trust/drifted"]);
-				assert.deepStrictEqual(await idsOf(["--unverified"], cwd, env), ["trust/stale", "trust/unverified"]);
+				assert.deepStrictEqual(await idsOf(["--unverified"], cwd, env), [
+					"trust/malformed",
+					"trust/stale",
+					"trust/unverified",
+				]);
 				assert.deepStrictEqual(await idsOf(["--stale"], cwd, env), ["trust/stale"]);
 				assert.deepStrictEqual(await idsOf(["--drifted", "--status", "stable"], cwd, env), ["trust/drifted"]);
 				assert.deepStrictEqual(await idsOf(["--drifted", "--status", "draft"], cwd, env), []);
@@ -260,7 +265,7 @@ describe("okfit query (e2e)", () => {
 			}
 		});
 
-		it("list shows the trust column; get shows tier, integrity and stale", async () => {
+		it("list shows the trust column; get shows tier, integrity and staleness", async () => {
 			const { sandbox, cwd, env } = await trustSandbox();
 			try {
 				const list = await run(["query", "list"], cwd, env);
@@ -271,7 +276,11 @@ describe("okfit query (e2e)", () => {
 				const get = await run(["query", "get", "trust/drifted"], cwd, env);
 				assert.include(get.stdout, "tier: human-reviewed\n");
 				assert.match(get.stdout, /integrity: drifted \(content-changed/);
-				assert.include(get.stdout, "stale: no\n");
+				assert.include(get.stdout, "staleness: unknown\n");
+				assert.notInclude(get.stdout, "stale: ");
+				assert.include(lines, "trust/malformed  stable  unverified,malformed-stale_after  Glossary  malformed");
+				const malformed = await run(["query", "get", "trust/malformed"], cwd, env);
+				assert.include(malformed.stdout, "staleness: malformed\n");
 				const json = await run(["query", "get", "trust/drifted", "--format", "json"], cwd, env);
 				const body = JSON.parse(json.stdout) as { concept: { integrity: string; drift: { reason: string } | null } };
 				assert.strictEqual(body.concept.integrity, "drifted");

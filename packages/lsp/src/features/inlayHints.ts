@@ -6,9 +6,10 @@
  *
  * Two inlay hints per concept, computed by the pure {@link hintsFor}: a
  * trust/staleness hint anchored on the `status` field's own value when the
- * frontmatter carries an explicit `status` key, else on `type`'s (every
- * concept has a `type`, so an absent `status` -- which `Derive.status`
- * silently defaults to `"stable"` -- still gets an anchor); and, only when
+ * frontmatter carries an explicit `status` key (a value outside the
+ * vocabulary included, whose label then opens `not a recognised status · `),
+ * else on `type`'s (every concept has a `type`, so an absent `status` -- which
+ * `Derive.status` silently defaults to `"stable"` -- still gets an anchor); and, only when
  * `generated.at` is present, a second hint giving its age in whole days.
  * Each hint's position is the *end* of its field's own value range
  * (`toLspRange(...).end`), so the label reads immediately after the value.
@@ -27,11 +28,13 @@ import { Actor, Derive, DiagnosticRange } from "@okfit/core";
 import type { IntegrityState } from "@okfit/profiles";
 import type { DateTime } from "effect";
 import { DateTime as DateTimeService, Effect, Option } from "effect";
+import { bomAt, toBufferPosition } from "../convert/bom.js";
 import { URI_OPTIONS } from "../convert/platform.js";
 import { toLspRange } from "../convert/range.js";
 import type { LspTransportShape } from "../protocol/LspTransport.js";
 import type { InlayHint, InlayHintParams } from "../protocol/types.js";
 import { INLAY_HINT_KIND_TYPE } from "../protocol/types.js";
+import type { OpenDocuments } from "../session/documents.js";
 import type { SessionRegistryShape } from "../session/registry.js";
 import { conceptSnapshot } from "./edits.js";
 
@@ -86,7 +89,9 @@ const ageLabel = (at: DateTime.Utc, now: DateTime.Utc): string => {
 /**
  * The inlay hints for `concept`'s frontmatter against `now`: the trust/
  * staleness hint (anchored on `status` when the frontmatter carries an
- * explicit `status` key, else on `type`), and, only when `generated.at` is
+ * explicit `status` key, else on `type`; a `status` outside the vocabulary,
+ * where `Derive.status` is `unknown`, prefixes the label with "not a
+ * recognised status"), and, only when `generated.at` is
  * set, a second hint giving its age. Pure -- no session or document needed,
  * tested directly.
  *
@@ -97,8 +102,13 @@ export const hintsFor = (
 	now: DateTime.Utc,
 	integrity?: IntegrityState,
 ): ReadonlyArray<InlayHintSpec> => {
+	const unknownStatus = Derive.status(concept) === "unknown";
+	const trust = trustLabel(concept, now, integrity);
 	const hints: Array<InlayHintSpec> = [
-		{ path: concept.status === undefined ? TYPE_PATH : STATUS_PATH, label: trustLabel(concept, now, integrity) },
+		{
+			path: concept.status === undefined && !unknownStatus ? TYPE_PATH : STATUS_PATH,
+			label: unknownStatus ? `not a recognised status · ${trust}` : trust,
+		},
 	];
 	if (concept.generated?.at !== undefined) {
 		hints.push({ path: GENERATED_AT_PATH, label: ageLabel(concept.generated.at, now) });
@@ -116,11 +126,16 @@ const isFallback = (range: DiagnosticRange, whole: DiagnosticRange | undefined):
  * missing session, an unloaded bundle, a non-`file:` URI, or a path outside
  * every bundle root all answer `[]` -- never a hang, same posture as hover,
  * navigation and code actions. See the file header for the hint set and
- * anchoring.
+ * anchoring. A position is the editor's: one character right on line 0 when
+ * the open buffer starts with a BOM (`documents`).
  *
  * @public
  */
-export const registerInlayHints = (transport: LspTransportShape, registry: SessionRegistryShape): Effect.Effect<void> =>
+export const registerInlayHints = (
+	transport: LspTransportShape,
+	registry: SessionRegistryShape,
+	documents: OpenDocuments,
+): Effect.Effect<void> =>
 	transport.onRequest<InlayHintParams, ReadonlyArray<InlayHint>>("textDocument/inlayHint", (params) =>
 		Effect.gen(function* () {
 			const path = LspUri.toPath(params.textDocument.uri, URI_OPTIONS);
@@ -133,6 +148,7 @@ export const registerInlayHints = (transport: LspTransportShape, registry: Sessi
 			const integrity = signals?.get(concept.id)?.integrity;
 			const now = yield* DateTimeService.now;
 			const source = concept.document.source;
+			const bom = yield* bomAt(documents, path.value);
 			const whole = DiagnosticRange.forFrontmatterPath(concept.document, []);
 
 			const hints: Array<InlayHint> = [];
@@ -140,7 +156,7 @@ export const registerInlayHints = (transport: LspTransportShape, registry: Sessi
 				const range = DiagnosticRange.forFrontmatterPath(concept.document, spec.path);
 				if (range === undefined || isFallback(range, whole)) continue;
 				hints.push({
-					position: toLspRange(source, range).end,
+					position: toBufferPosition(toLspRange(source, range).end, bom),
 					label: spec.label,
 					kind: INLAY_HINT_KIND_TYPE,
 					paddingLeft: true,

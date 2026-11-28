@@ -172,7 +172,10 @@ export const run = (
 			? yield* Publications.lint(bundle, options.config)
 			: [];
 		const surfaces = yield* lintSurfaces(bundle, options.config, options.projectRoot);
-		const others = options.target === undefined ? [] : (yield* readMarkdownSources(bundle, { reserved: true })).sources;
+		const markdown =
+			options.target === undefined
+				? { sources: [], escaped: [] }
+				: yield* readMarkdownSources(bundle, { reserved: true });
 		const renames = keyRenamesFor(options.config);
 		const legacyKeys = [...bundle.concepts]
 			.filter(([, concept]) => hasLegacyKeyNames(concept, renames))
@@ -187,6 +190,9 @@ export const run = (
 			},
 			profileDiagnostics,
 			signals,
-			migration: options.target === undefined ? [] : migrationFindings(bundle, options.config, options.target, others),
+			migration:
+				options.target === undefined
+					? []
+					: migrationFindings(bundle, options.config, options.target, markdown.sources, markdown.escaped),
 		};
 	});

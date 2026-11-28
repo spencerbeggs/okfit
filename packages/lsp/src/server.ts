@@ -26,6 +26,7 @@ import type {
 	InitializeParams,
 	InitializeResult,
 } from "./protocol/types.js";
+import type { OpenDocuments } from "./session/documents.js";
 import type { SessionRegistryServices } from "./session/registry.js";
 import { makeSessionRegistry } from "./session/registry.js";
 import { LSP_VERSION } from "./version.js";
@@ -108,7 +109,13 @@ export const serve = (
 		const maxWait = options?.maxWait ?? "1 second";
 		const distribution = options?.distribution;
 
-		const publisher = yield* makeRevalidatePublisher(transport);
+		// The publisher reads each URI's BOM state from the open-document memory `makeDiagnosticsFeature` builds below,
+		// after the registry the publisher is a constructor option of (the same forward reference as `conceptsBox`).
+		// Until it is set nothing is open, so no URI has a BOM.
+		const memoryBox: { documents: OpenDocuments | undefined } = { documents: undefined };
+		const publisher = yield* makeRevalidatePublisher(transport, {
+			get: (path) => memoryBox.documents?.get(path) ?? Effect.succeed(Option.none()),
+		});
 		// `registerConcepts` (built below, after `registry`) needs `registry`
 		// to exist first, but `onDispose` here needs `registerConcepts`'s
 		// `forgetWarmup` -- the same box-a-forward-reference pattern
@@ -136,6 +143,7 @@ export const serve = (
 				),
 		});
 		const feature = yield* makeDiagnosticsFeature(registry);
+		memoryBox.documents = feature.documents;
 
 		const work = yield* Queue.unbounded<Effect.Effect<void>>();
 		yield* Effect.forkScoped(
@@ -180,16 +188,16 @@ export const serve = (
 			enqueue(feature.onWatchedFiles(pathsOf(changes.map((change) => change.uri)))),
 		);
 		yield* registerDocumentSync(transport, (event) => enqueue(feature.onDocumentEvent(event)));
-		yield* registerNavigation(transport, registry);
-		yield* registerHover(transport, registry);
-		yield* registerWorkspaceSymbols(transport, registry);
+		yield* registerNavigation(transport, registry, feature.documents);
+		yield* registerHover(transport, registry, feature.documents);
+		yield* registerWorkspaceSymbols(transport, registry, feature.documents);
 		const conceptsFeature = yield* registerConcepts(transport, registry);
 		conceptsBox.forgetWarmup = conceptsFeature.forgetWarmup;
 		yield* registerCodeActions(transport, registry, feature.documents, {
 			disabledSupport: () => capabilityBox.disabledSupport,
 		});
 		yield* registerCommands(transport, registry, feature.documents);
-		yield* registerInlayHints(transport, registry);
+		yield* registerInlayHints(transport, registry, feature.documents);
 		yield* transport.onShutdown(() =>
 			Effect.gen(function* () {
 				// A marker unit: once it runs, every unit queued before shutdown has run and scheduled its revalidate.

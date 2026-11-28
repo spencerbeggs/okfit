@@ -22,6 +22,7 @@ export {
 	ConfigPathNotFoundError,
 	DocumentPathError,
 	InitOverwriteError,
+	MigrationWriteError,
 	MoveError,
 	QueryConceptNotFoundError,
 	QuerySelectionError,

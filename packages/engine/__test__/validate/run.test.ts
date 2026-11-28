@@ -6,11 +6,19 @@ import { assert, describe, it } from "@effect/vitest";
 import { Git } from "@effected/git";
 import { ActorPattern, BundleRootNotFoundError, OkfitConfig } from "@okfit/core";
 import { GitHistory, PathHistoryEntry, Profiles } from "@okfit/profiles";
-import { DateTime, Effect, Layer, Option, Schema } from "effect";
+import { DateTime, Effect, FileSystem, Layer, Option, Schema } from "effect";
 import { Now, run } from "../../src/validate/run.js";
 import { V03_PROJECT } from "../fixtures/bundles.js";
 import { DIGEST, bindFixtures } from "../utils/binding.js";
-import { ROOT, SEED, mountProject, recordCalls, sessionConfig, sessionPlatform } from "../utils/bundle.js";
+import {
+	ROOT,
+	SEED,
+	linkOutOnSecondOpen,
+	mountProject,
+	recordCalls,
+	sessionConfig,
+	sessionPlatform,
+} from "../utils/bundle.js";
 import { TestPlatform } from "../utils/platform.js";
 
 // K-44: no CLI-owned fixtures. Profiles' clean bundle is read IN PLACE, by
@@ -519,6 +527,32 @@ describe("run — verified-drift lint (integrity)", () => {
 			// The loader reads the README once (an `open`, since its reads are confined); --target reads it a second time for its links (positive control).
 			assert.strictEqual(yield* reads(undefined), 1);
 			assert.strictEqual(yield* reads("0.3"), 2);
+		}),
+	);
+});
+
+describe("run — a Markdown file that links out after the load (#489)", () => {
+	it.effect("--target reports it as a markdown-links-out finding instead of skipping it", () =>
+		Effect.gen(function* () {
+			const seed = { ...mountProject(V03_PROJECT), "/outside/x.md": "# Outside\n" };
+			const swap = linkOutOnSecondOpen("/repo/okf/README.md");
+			const migration = (faults: Parameters<typeof sessionPlatform>[1], target: string | undefined) =>
+				Effect.gen(function* () {
+					swap.arm(yield* FileSystem.FileSystem);
+					const result = yield* run({
+						root: ROOT,
+						projectRoot: "/repo",
+						config: OkfitConfig.DEFAULTS,
+						profile: Option.none(),
+						now,
+						skipProvenance: true,
+						...(target === undefined ? {} : { target }),
+					});
+					return result.migration.map((finding) => [finding.file, finding.code]);
+				}).pipe(Effect.provide(sessionPlatform(seed, faults)));
+			assert.deepStrictEqual(yield* migration(swap.faults, "0.3"), [["README.md", "markdown-links-out"]]);
+			// Control: nothing swapped, nothing reported.
+			assert.deepStrictEqual(yield* migration(undefined, "0.3"), []);
 		}),
 	);
 });

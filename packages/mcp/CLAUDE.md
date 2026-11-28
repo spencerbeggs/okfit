@@ -2,11 +2,12 @@
 
 The `okfit-mcp` bin: an MCP server over stdio, built on `@effected/mcp-kit`'s
 `McpStdio`/`McpToolkit` (themselves built on `effect/ai`'s
-`McpServer`), exposing six read-only tools and the bundle index plus one
-resource per concept against an OKF bundle. The server writes nothing,
-ever, to the bundle, the config, or anywhere else — `validate_bundle` now
-spawns read-only `git log`/`git show` for one lint, but a read is not a
-write, and that promise stands (S-16). See [okfit's front ends build on
+`McpServer`), exposing seven tools (six read-only, plus `apply_migration_fixes`) and the
+bundle index plus one resource per concept against an OKF bundle. Only
+`apply_migration_fixes` writes: the two safe OKF 0.3 migration fixes, inside the
+bundle, never `generated.at`, `verified` or the config. Every other tool and
+resource only reads — `validate_bundle` spawns read-only `git log`/`git show` for
+one lint, but a read is not a write (S-16). See [okfit's front ends build on
 @effected/{engine,cli,mcp} rather than hand-rolled
 equivalents](../../okf/decisions/effected-kit-adoption.md)
 for what moved from a hand-rolled equivalent to the kit.
@@ -34,8 +35,8 @@ src/
                                    distribution (okf/decisions/comparable-version.md)
   server.ts                    -- ServerLayer: McpToolkit.layer + resource layers passed as
                                    McpStdio.layer's `registrations` (both @effected/mcp-kit)
-  toolkit.ts                   -- OkfitToolkit = Toolkit.make(...six tools); ToolsLayer captures
-                                   ToolServices once at build and provides them per call
+  toolkit.ts                   -- OkfitToolkit = Toolkit.make(...seven tools); ToolsLayer captures
+                                   ToolServices and the write tool's Semaphore once at build
   errors.ts                    -- McpToolError = @effected/mcp-kit's ToolRefusal, plus
                                    @effected/kit's Remediation
   schema/
@@ -43,6 +44,7 @@ src/
     tools.ts                   -- per-tool Parameters/Success structs
   tools/
     describeVocabulary.ts      -- Tool.make + handler, one file per tool
+    applyMigrationFixes.ts     -- the one write tool: plans and writes the two safe fixes
     listConcepts.ts
     getConcept.ts
     conceptNeighbors.ts
@@ -76,8 +78,12 @@ time, not a runtime environment read, the same distinction `@okfit/cli`'s
 boundary-test allowlist comment draws for its own copy of that pattern.
 This package has no boundary test of its own (no scanner, no
 `boundaries.test.ts` under `packages/mcp/__test__`), so this rule lives
-only in prose here and nothing enforces it. **The server writes nothing,
-ever** — every tool and resource only reads the bundle and the config.
+only in prose here and nothing enforces it. **Only `apply_migration_fixes`
+writes**, and only the two safe fixes through the engine's `applyMigrationFixes`: the
+engine re-checks each file with `escapesBundle` just before its atomic write, which
+narrows the plan-to-write window to check-to-rename without closing it (upstream
+spencerbeggs/effected#1452). Every other tool and resource only reads the bundle
+and the config.
 
 ## Resources are static, not templated
 
@@ -132,9 +138,9 @@ the agent branches on.
 
 `main.ts` runs under `McpGuard.run` with `exitBeforeConnect` for both
 `uncaughtException` and `unhandledRejection`: exit `1` until the server is
-serving, then log to stderr and keep serving (every tool is read-only and
-reloads from disk per call, so there is nothing to corrupt, and a dead
-server deregisters all six tools). `OKFIT_MCP_TEST_INJECT_CRASH=<load|connected>:<kind>`
+serving, then log to stderr and keep serving (every tool reloads from disk per call and the one write tool writes each file
+atomically, so there is nothing to corrupt, and a dead
+server deregisters all seven tools). `OKFIT_MCP_TEST_INJECT_CRASH=<load|connected>:<kind>`
 feeds the guard's `injectCrash`; only `__test__/e2e/crash-guards.e2e.test.ts`
 sets it.
 

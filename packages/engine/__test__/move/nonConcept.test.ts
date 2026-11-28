@@ -7,7 +7,7 @@ import { MoveError } from "../../src/errors.js";
 import { planMove, runMove } from "../../src/move/run.js";
 import type { ProjectSeed } from "../fixtures/bundles.js";
 import { V03_PROJECT } from "../fixtures/bundles.js";
-import { denyAccess, mountProject, seedPlatform } from "../utils/bundle.js";
+import { denyAccess, linkOutOnSecondOpen, mountProject, seedPlatform } from "../utils/bundle.js";
 
 const AT = DateTime.makeUnsafe("2026-09-16T12:00:00Z");
 const config: OkfitConfig = { ...OkfitConfig.DEFAULTS, types: { Metric: {}, "Attested Computation": {} } };
@@ -112,6 +112,24 @@ describe("mv over a non-concept file agrees with the same body in a concept", ()
 			}),
 		);
 	}
+
+	it.effect("a Markdown file that links out of the bundle after the load refuses the move (unloaded-files)", () =>
+		Effect.gen(function* () {
+			const seed = { ...mountProject(V03_PROJECT), "/outside/x.md": "# Outside\n" };
+			const swap = linkOutOnSecondOpen("/repo/okf/README.md");
+			const attempt = (faults: Parameters<typeof seedPlatform>[1]) =>
+				Effect.gen(function* () {
+					swap.arm(yield* FileSystem.FileSystem);
+					return yield* planMove(move());
+				}).pipe(Effect.provide(platformFor(seed, faults)));
+			const error = yield* Effect.flip(attempt(swap.faults));
+			assert.isTrue(error instanceof MoveError && error.reason === "unloaded-files");
+			assert.include((error as MoveError).detail ?? "", "README.md");
+			// Control: with nothing swapped the same move plans.
+			const fine = yield* attempt(undefined);
+			assert.isAbove(fine.edits.length, 0);
+		}),
+	);
 
 	it.effect("an empty frontmatter block is a non-concept: the move runs and the link is rewritten", () =>
 		Effect.gen(function* () {

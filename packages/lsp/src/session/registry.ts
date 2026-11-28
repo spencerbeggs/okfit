@@ -1,6 +1,7 @@
 import type { Git } from "@effected/git";
 import { ErrorText } from "@effected/kit";
 import type { AppDirs, Xdg } from "@effected/xdg";
+import { OKF_SPEC_VERSION } from "@okfit/core";
 import type { BundleSessionShape, ResolvedProjectConfig, RevalidateTier } from "@okfit/engine";
 import { BundleSession, provideConfig, resolveProjectConfig } from "@okfit/engine";
 import type { GitHistory } from "@okfit/profiles";
@@ -285,6 +286,8 @@ export const makeSessionRegistry = (
 					config: config.config,
 					profile: config.profile,
 					configPath: config.configPath,
+					// Every session, a rebuilt one included, asks for the report; the engine shows it only for a bundle that reads as older.
+					migrationTarget: OKF_SPEC_VERSION,
 				});
 				// `handleBox` breaks the circular reference between the scheduler's
 				// `run` callback (needs the handle it is part of) and the handle

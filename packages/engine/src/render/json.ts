@@ -59,6 +59,7 @@ export const JsonFixes = Schema.Struct({
 				"okf-version-unparsable",
 				"root-relative-path",
 				"computation-locator",
+				"markdown-links-out",
 			] satisfies ReadonlyArray<MigrationCode>),
 			reason: Schema.String,
 		}),

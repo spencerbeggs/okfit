@@ -39,10 +39,16 @@ src/
                       `@effected/lsp`'s `LspUri`; None for a non-file or
                       malformed URI); @internal, not in the barrel
     diagnostic.ts  -- SEVERITY, toLspDiagnostic: RenderedDiagnostic (engine) ->
-                      LSP Diagnostic; sourceTextOf: a bundle concept's source text
+                      LSP Diagnostic (data: source, plus fix on a fixable
+                      migrate finding); sourceTextOf: a bundle concept's source text
     range.ts       -- toLspRange, toLspLocation: DiagnosticRange (core) -> LSP
                       Range/Location, end position re-mapped through the file
                       text the same way toLspDiagnostic's does
+    bom.ts         -- hasBom, toBufferPosition/fromBufferPosition/toBufferRange/
+                      toBufferLocation, bomAt: loaded-bundle ranges (BOM-less)
+                      to the editor's coordinates (line 0 one character
+                      right for a buffer that starts with a BOM) and incoming
+                      positions back; @internal, not in the barrel
   protocol/
     LspTransport.ts -- the seam: LspTransportShape, ListenOutcome, the
                        LspTransport service tag
@@ -159,13 +165,13 @@ src/
                        recorded position contains offset, ties broken by the
                        shorter span), definitionOf(bundle, conceptId) (see
                        Navigation below)
-    navigation.ts   -- registerNavigation(transport, registry): textDocument/
+    navigation.ts   -- registerNavigation(transport, registry, documents): textDocument/
                        documentLink, textDocument/definition,
                        textDocument/references (see Navigation below)
-    hover.ts        -- registerHover(transport, registry): textDocument/hover;
+    hover.ts        -- registerHover(transport, registry, documents): textDocument/hover;
                        renderHover (@internal, not in the barrel) is the
                        pure markdown renderer, tested directly (see Navigation below)
-    symbols.ts      -- registerWorkspaceSymbols(transport, registry):
+    symbols.ts      -- registerWorkspaceSymbols(transport, registry, documents):
                        workspace/symbol across every live session (see
                        Navigation below)
     concepts.ts     -- registerConcepts(transport, registry) and
@@ -193,7 +199,7 @@ src/
                        { disabledSupport? } (see Code actions below)
     commands.ts     -- registerCommands(transport, registry, documents): workspace/
                        executeCommand, RevalidateResult (see Commands below)
-    inlayHints.ts   -- registerInlayHints(transport, registry):
+    inlayHints.ts   -- registerInlayHints(transport, registry, documents):
                        textDocument/inlayHint; the pure hintsFor(concept, now)
                        (@public, tested without a harness) (see Inlay hints
                        below)
@@ -243,6 +249,16 @@ Tests live in `__test__/`, never in `src/`; see `__test__/CLAUDE.md`.
   root's `index.md`, together with that file's own diagnostics in one
   notification: either key changing resends both, and a revalidate that
   changes both sends the URI once. Dropping the session clears that URI once.
+- The OKF 0.3 migration report is part of the diagnostics. Every session is
+  built with `migrationTarget: OKF_SPEC_VERSION` (a rebuilt one after a config
+  reload included), and the engine decides on each revalidate: a bundle that
+  reads as older than 0.3 carries `migrate` diagnostics (at least one version
+  finding: `okf-version-older`, or `okf-version-undeclared` when none is
+  declared), a current one carries none. There is no toggle and no source action. An edit to the open
+  `index.md`'s `okf_version` clears or restores the report from every file on
+  the next revalidate. A fixable finding's diagnostic carries `data: { source:
+  "migrate", fix }` with the fix kind, for a client to act on; a finding with
+  nothing to fix (an undeclared bundle with no root index, say) carries no `fix`.
 - A revalidate that fails logs one warning naming the bundle root and
   publishes nothing.
 - A non-`file:` URI (`untitled:`, ...) is ignored. So is a document outside
@@ -324,6 +340,17 @@ Bundle-relative and absolute paths round-trip through `LspUri` (`@effected/lsp`,
 range conversion goes through `convert/range.ts`'s `toLspRange`/
 `toLspLocation`, which re-map a `DiagnosticRange`'s end position through the
 file text the same way `convert/diagnostic.ts`'s `toLspDiagnostic` does.
+Those ranges are computed over the loaded source, which never has a BOM (the
+engine's overlay reads an open document as its file on disk would), but the
+editor's buffer keeps it as one character on line 0. So every range sent
+(diagnostics, inlay hints, document links, definition, references, workspace
+symbols) goes through `convert/bom.ts` for the URI it names, and every
+incoming position (hover, definition) maps back, from the open-document
+memory (`documents`, a required parameter of each `register*` feature that
+maps ranges, shared with the diagnostics publisher). The publisher also
+remembers each URI's BOM state and resends it when that changes, even with
+the engine's set unchanged. VS Code strips the BOM before sending a
+document; a client that sends the file's raw text does not.
 
 ## Custom methods
 
@@ -410,10 +437,14 @@ below) also shares:
 - `statusTextEdits(target, status)` and `verifiedTextEdits(target, actor,
   now)` wrap `@okfit/engine`'s `FrontmatterEdits.status`/`.verified`: each
   `MarkdownEdit`'s whole-file offset into `target.text` becomes an LSP range
-  with `DiagnosticRange.fromOffset` then `toLspRange` over that same text --
-  no BOM adjustment, because a file whose bytes open with a BOM never
-  decodes as a concept at all (`frontmatter-missing`), which
-  `__test__/features/actions.test.ts`'s BOM case proves. `verifiedTextEdits`
+  with `DiagnosticRange.fromOffset` then `toLspRange` over that same text.
+  `FrontmatterEdits` keeps a BOM in its offsets, so these are the editor's
+  offsets already and need no shift; `editTarget` splits the buffer after its
+  BOM (`EditTarget.bom`, core's fence detection reads a leading BOM as no
+  fence) and `contentDigestOf` hashes the text the loader reads, without it.
+  A buffer that starts with a BOM is a concept like any other, and no edit
+  covers the BOM (#532; `__test__/features/actions.test.ts`'s BOM case).
+  `verifiedTextEdits`
   fails `DraftCannotBeVerified` for a draft, `DeprecatedCannotBeVerified` for a
   deprecated concept, `NotCurrent` when `now` is before `generated.at` (OKF 0.3 5.3, R33: the entry would not count; the engine's
   `VerifyNotCurrentError` is the CLI's side of the same rule), and `AlreadyVerified` when
@@ -478,7 +509,7 @@ itself needs none.
 ## Commands
 
 `registerCommands` (`src/features/commands.ts`) wires `workspace/
-executeCommand` onto the transport for the four ids `features/names.ts`'s
+executeCommand` onto the transport for the five ids `features/names.ts`'s
 `OKFIT_COMMANDS` advertises. The ids live under `okfit.lsp.` on purpose:
 `vscode-languageclient` registers every advertised id as a VS Code command,
 so an id a client extension also contributes (the okfit extension's own
@@ -516,6 +547,35 @@ naming it (`-32601`).
   `NotCurrent` when `now` is before `generated.at`, and `AlreadyVerified` when the actor has already attested. The matching code
   action (`Mark verified by <actor> and set status: stable`, kind
   `okfit.verify`) is offered only on a draft.
+- **`okfit.lsp.applyMigrationFix`** -- args `[uri, kind]` (`kind` is
+  `okf-version` or `root-relative-path`). The quick fix for a fixable
+  `migrate` diagnostic: one `quickfix` per fix kind, carrying this command and
+  no edit, because a command's `workspace/applyEdit` is versioned and a code
+  action's edit is not (so the server still writes nothing: the client applies
+  every edit). It records the open buffer's version, schedules an `edit`
+  revalidate and settles it (`BundleSession.planMigration` loads its own bundle
+  afresh through the overlay, so it does not depend on that revalidate), then
+  plans that one file and kind over the open buffers. The command runs one at a
+  time per server, from that revalidate through the client's applyEdit answer. A refusal for the file fails with the engine's own text (a link out
+  of the bundle, a file changed since the load, the version fix withheld while a
+  root-only reference remains), "nothing left to fix" fails when the plan has no
+  edit, and a bundle that already reads as OKF 0.3 fails "the bundle already
+  reads as OKF 0.3; nothing to migrate". A buffer version that moved while the
+  fix was planned fails "the document changed while the fix was planned"
+  instead of overwriting it. The edit is one `replacementEdit(before, after)`
+  (the first to the last differing UTF-16 unit, never splitting a surrogate pair), with `before` the open
+  buffer or the plan's own text of the file, and `after` put on the same BOM
+  footing, so a BOM is neither covered nor doubled. The quick fix is offered in
+  any bundle file, a concept or not, and a concept whose integrity is `current`
+  gets `(then re-verify)` in the title, since rooting a link changes content a
+  human verified. There is no bundle-wide action: it is per file.
+  The editor applies only the plan-time guards: the client performs the write,
+  so the engine's write-time recheck does not run. An open buffer is protected
+  by the versioned edit (a stale version is refused by the client). An unopened
+  file has no version, so the command re-reads it (confined, BOM dropped) after
+  planning and refuses with "the file changed on disk while the fix was planned;
+  try again" if it differs from the text the plan used. The version fix is
+  refused at plan time until every path fix has landed.
 - **`okfit.lsp.revalidate`** -- args `[rootUri?]`, an optional single-string
   tuple (`Schema.Tuple([Schema.optionalKey(Schema.String)])`) so the client
   may send `[]` or omit `arguments` entirely. `rootUri` present: schedules a
@@ -556,7 +616,11 @@ either is positioned against a document:
   concept's integrity is `drifted` (a human verified it and the content changed since). Anchored on the `status`
   field's own value when the frontmatter carries an explicit `status` key,
   else on `type`'s (every concept has one, and `Derive.status`'s `"stable"`
-  default when `status` is absent leaves nothing else to anchor on).
+  default when `status` is absent leaves nothing else to anchor on). A
+  `status` outside the vocabulary (`Derive.status` is `unknown`) still
+  anchors on `status`, and its label opens `not a recognised status ·`
+  before the trust parts; a `null`, `""`, `[]` (an empty list) or absent `status` is not
+  unknown and stays on `type`.
 - A `generated.at` age hint, only when `generated.at` is set: `today` under
   one whole day old, `1 day ago`, else `N days ago` -- whole days between
   `generated.at` and `now`, floored (the same `DateTime.toEpochMillis`

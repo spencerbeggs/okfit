@@ -9,10 +9,10 @@ tags:
   - architecture
 generated:
   by: okfit/claude-code
-  at: 2026-11-28T00:31:36Z
+  at: 2026-11-28T19:09:45Z
 x-okfit-integrity:
   generated:
-    body: 14c2c99d7dbadfb7
+    body: ef5a301239eaa0bb
 ---
 
 # Engine
@@ -399,7 +399,10 @@ concept is walked. It also serves an open document's text through a
 read-only `open` and a `realPath` (its real parent directory plus its name),
 and answers a not-found `stat`/`lstat` of that real path, so a confined read
 sees the buffer; an overlay-only document, which has no inode, reports an
-`ino` derived from its path so the identity compare holds. It answers
+`ino` derived from its path so the identity compare holds. An open document
+reads as its file on disk would: `readFileString` and a decoded `open` drop one
+leading BOM, and `readFile` keeps the raw bytes, so a BOM buffer decodes as a
+concept (#532). It answers
 `lstat` as well as `stat` for them: `@effected/walker` `lstat`s every
 entry it descends into, and drops one whose `lstat` is not found.
 `overlay/documents.ts#provideDocuments` is the one entry point the CLI's
@@ -410,7 +413,17 @@ graph and per-file diagnostics, and its `revalidate({ now, tier })`
 re-runs `validate/run.ts#run` under the overlay and returns only the
 files whose diagnostics changed, including files not open, and `RevalidateResult.current`, every file's current set, so a publisher can resend a URI's whole set when two keys share it; `tier: "edit"`
 skips the git tier. Debounce is the caller's: the language server
-schedules, the session serializes overlapping calls. A range-less
+schedules, the session serializes overlapping calls. The session's
+fixed `migrationTarget` option (`"0.3"` is the version the OKF 0.3 report targets) adds
+the `migrate` findings (`migrationFindings`) to each revalidate only while
+the bundle it just loaded reads as older than the target, recomputed every
+time, so declaring the version in the root `index.md` buffer clears them and
+removing it brings them back; with the option absent, or for a current
+bundle, the non-concept Markdown is not read. `planMigration` plans the safe
+fixes over the open buffers (`None` without a target or an older reading) and
+writes nothing; it loads its bundle afresh through the overlay under the
+session's semaphore, so the bundle and the sources it reads come from the same
+moment and a link typed since the last revalidate still holds the version fix. A range-less
 finding is anchored on the concept's frontmatter block
 (`session/range.ts#withFallbackRange`), which now calls the public
 `session/concept.ts#conceptFor(bundle, absolutePath)` helper to resolve

@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { assert, describe, it } from "@effect/vitest";
@@ -7,10 +7,12 @@ import { Bundle, ConceptId, OkfitConfig } from "@okfit/core";
 import { Derivation, Trust } from "@okfit/profiles";
 import type { PlatformError } from "effect";
 import { DateTime, Effect, FileSystem, Option } from "effect";
+import * as PlatformErrorMod from "effect/PlatformError";
+import type { MigrationWriteError } from "../../src/errors.js";
 import type { MigrationFixKind } from "../../src/migrate/findings.js";
 import { migrationFindings } from "../../src/migrate/findings.js";
 import type { MigrationFixOptions } from "../../src/migrate/fix.js";
-import { applyMigrationFixes, planMigrationFixes } from "../../src/migrate/fix.js";
+import { applyMigrationFixes, planMigrationFixes, writeMigrationPlan } from "../../src/migrate/fix.js";
 import { readMarkdownSources } from "../../src/move/sources.js";
 import { tally } from "../../src/render/exit.js";
 import { collect } from "../../src/render/sort.js";
@@ -29,9 +31,12 @@ import { ROOT, mountProject, sessionPlatform } from "../utils/bundle.js";
 import { TestPlatform } from "../utils/platform.js";
 
 type Exactly<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
-// #516: the plan and the apply can fail only on the file system.
+// #516: the plan and the apply can fail only on the file system; a failed write also names what landed.
 const planErrors: Exactly<Effect.Error<ReturnType<typeof planMigrationFixes>>, PlatformError.PlatformError> = true;
-const applyErrors: Exactly<Effect.Error<ReturnType<typeof applyMigrationFixes>>, PlatformError.PlatformError> = true;
+const applyErrors: Exactly<
+	Effect.Error<ReturnType<typeof applyMigrationFixes>>,
+	PlatformError.PlatformError | MigrationWriteError
+> = true;
 
 const CONFIG = OkfitConfig.DEFAULTS;
 const RENAMES = keyRenamesFor(CONFIG);
@@ -80,7 +85,7 @@ const counts = Effect.gen(function* () {
 });
 
 describe("migration fixes", () => {
-	it("the migration fixes declare only PlatformError (#516)", () => {
+	it("the migration fixes declare only PlatformError, and MigrationWriteError for a failed write (#516)", () => {
 		assert.isTrue(planErrors && applyErrors);
 	});
 
@@ -690,6 +695,351 @@ describe("migration fixes", () => {
 					);
 				}).pipe(Effect.provide(on(seed)));
 			}).pipe(Effect.provide(on(V02_PROJECT))),
+		);
+	});
+
+	describe("a root index with a link and a version fix (one edit per file)", () => {
+		const INDEX_REL = "index.md";
+		const BOTH: ProjectSeed = {
+			...NON_CONCEPT_LINKS_PROJECT,
+			[INDEX]: '---\nokf_version: "0.2"\n---\n\n# Root\n\n* [A](a.md)\n',
+		};
+		it.effect("plans exactly one edit for index.md, dry run included, and keeps its link as written", () =>
+			Effect.gen(function* () {
+				const bundle = yield* load;
+				const planned = yield* planMigrationFixes(optionsFor(bundle));
+				// A link in a root-level file resolves the same under both rules, so index.md is never a root-only source.
+				assert.isFalse(
+					migrationFindings(bundle, CONFIG, "0.3").some((f) => f.file === INDEX_REL && f.code === "root-relative-path"),
+				);
+				const forIndex = planned.edits.filter((e) => e.path === "index.md");
+				assert.strictEqual(forIndex.length, 1);
+				assert.deepStrictEqual(forIndex[0]?.fixes, ["okf-version"]);
+				const dry = yield* applyMigrationFixes({ ...optionsFor(bundle), dryRun: true });
+				assert.strictEqual(dry.edits.filter((e) => e.path === "index.md").length, 1);
+				yield* apply(bundle);
+				assert.strictEqual(yield* read(INDEX), '---\nokf_version: "0.3"\n---\n\n# Root\n\n* [A](a.md)\n');
+			}).pipe(Effect.provide(on(BOTH))),
+		);
+	});
+
+	describe("a link out of the bundle (#489)", () => {
+		const OUTSIDE = "# Outside\n\nSee [a](a.md).\n";
+		const LINKS_OUT = "links out of the bundle, so it is not written";
+		/** A bundle on the real disk beside an `outside/` directory; the bundle is `dir/okf`. */
+		const onDisk = (seed: ProjectSeed) =>
+			Effect.gen(function* () {
+				const dir = yield* Effect.promise(() => mkdtemp(join(tmpdir(), "okfit-fix-")));
+				yield* Effect.addFinalizer(() => Effect.promise(() => rm(dir, { recursive: true, force: true })));
+				for (const [file, text] of Object.entries(seed)) {
+					yield* Effect.promise(async () => {
+						await mkdir(dirname(join(dir, file)), { recursive: true });
+						await writeFile(join(dir, file), text);
+					});
+				}
+				yield* Effect.promise(() => mkdir(join(dir, "outside"), { recursive: true }));
+				yield* Effect.promise(() => writeFile(join(dir, "outside", "x.md"), OUTSIDE));
+				return dir;
+			});
+		const text = (dir: string, file: string) => Effect.promise(() => readFile(join(dir, file), "utf8"));
+		const seed: ProjectSeed = {
+			...NON_CONCEPT_LINKS_PROJECT,
+			"okf/index.md": '---\nokf_version: "0.2"\n---\n\n# Root\n\n* [A](a.md)\n',
+		};
+		/** Swap `okf/sub` for a link to a directory outside holding the same files (`dir/moved`). */
+		const swapSubForLink = (dir: string) =>
+			Effect.promise(async () => {
+				await rename(join(dir, "okf", "sub"), join(dir, "moved"));
+				await symlink(join(dir, "moved"), join(dir, "okf", "sub"));
+			});
+		const versionRefusal = (plan: { refused: ReadonlyArray<{ file: string; reason: string }> }) =>
+			plan.refused.find((r) => r.file === "index.md" && r.reason.includes("link out of the bundle"));
+
+		it.effect("a file under a directory that links out of the bundle is never fixed", () =>
+			Effect.gen(function* () {
+				const dir = yield* onDisk(seed);
+				yield* Effect.promise(() => symlink(join(dir, "outside"), join(dir, "okf", "notes")));
+				const bundle = yield* Bundle.load({ root: join(dir, "okf") });
+				const plan = yield* applyMigrationFixes({ ...optionsFor(bundle), dryRun: false });
+				assert.isFalse(plan.edits.some((e) => e.path.startsWith("notes/")));
+				assert.isTrue(plan.edits.some((e) => e.path === "sub/README.md"));
+				assert.strictEqual(yield* text(dir, "outside/x.md"), OUTSIDE);
+			}).pipe(Effect.scoped, Effect.provide(TestPlatform)),
+		);
+
+		it.effect("a symlink that stays inside the bundle is refused, never written through, and holds the version", () =>
+			Effect.gen(function* () {
+				const dir = yield* onDisk(seed);
+				yield* Effect.promise(() => symlink(join(dir, "okf", "sub", "README.md"), join(dir, "okf", "sub", "alias.md")));
+				const bundle = yield* Bundle.load({ root: join(dir, "okf") });
+				const plan = yield* applyMigrationFixes({ ...optionsFor(bundle), dryRun: false });
+				assert.isTrue(
+					plan.refused.some(
+						(r) =>
+							r.file === "sub/alias.md" &&
+							r.reason === "sub/alias.md is a link to sub/README.md, so it is not written; fix the file it points to",
+					),
+				);
+				assert.isFalse(plan.edits.some((e) => e.path === "sub/alias.md"));
+				// The target is fixed through its own path, and the alias's unfixed reference holds the version.
+				assert.isTrue(plan.edits.some((e) => e.path === "sub/README.md"));
+				assert.isFalse(plan.edits.some((e) => e.path === "index.md"));
+				assert.strictEqual(yield* text(dir, "outside/x.md"), OUTSIDE);
+			}).pipe(Effect.scoped, Effect.provide(TestPlatform)),
+		);
+
+		const ALIAS_SEED: ProjectSeed = {
+			...V03_PROJECT,
+			"okf/index.md": '---\nokf_version: "0.2"\n---\n\n# Root\n',
+			"okf/x.md": "---\ntype: note\n---\n\nRoot x\n",
+			"okf/a/x.md": "---\ntype: note\n---\n\nA x\n",
+			"okf/a/one.md": "---\ntype: note\n---\n\nSee [x](x.md).\n",
+		};
+		const aliasDir = () =>
+			Effect.gen(function* () {
+				const dir = yield* onDisk(ALIAS_SEED);
+				yield* Effect.promise(async () => {
+					await mkdir(join(dir, "okf", "c"), { recursive: true });
+					await symlink(join("..", "a", "one.md"), join(dir, "okf", "c", "alias.md"));
+				});
+				return dir;
+			});
+
+		it.effect("a link to a concept never rewrites the target's meaning (alias refused, target kept relative)", () =>
+			Effect.gen(function* () {
+				const dir = yield* aliasDir();
+				const bundle = yield* Bundle.load({ root: join(dir, "okf") });
+				for (const dryRun of [true, false]) {
+					const plan = yield* applyMigrationFixes({ ...optionsFor(bundle), dryRun });
+					assert.isTrue(
+						plan.refused.some((r) => r.file === "c/alias.md" && r.reason.includes("is a link to a/one.md")),
+					);
+					assert.isFalse(plan.edits.some((e) => e.path === "c/alias.md" || e.path === "a/one.md"));
+					assert.isFalse(plan.edits.some((e) => e.path === "index.md"));
+				}
+				assert.include(yield* text(dir, "okf/a/one.md"), "[x](x.md)");
+				assert.notInclude(yield* text(dir, "okf/a/one.md"), "(/x.md)");
+				assert.include(yield* text(dir, "okf/index.md"), '"0.2"');
+			}).pipe(Effect.scoped, Effect.provide(TestPlatform)),
+		);
+
+		it.effect("a link made after the plan is refused at write time", () =>
+			Effect.gen(function* () {
+				const dir = yield* onDisk(seed);
+				const bundle = yield* Bundle.load({ root: join(dir, "okf") });
+				const plan = yield* planMigrationFixes(optionsFor(bundle));
+				yield* Effect.promise(async () => {
+					await rename(join(dir, "okf", "sub", "b.md"), join(dir, "okf", "sub", "b2.md"));
+					await symlink("b2.md", join(dir, "okf", "sub", "b.md"));
+				});
+				const written = yield* writeMigrationPlan(bundle, plan, false);
+				assert.isFalse(written.edits.some((e) => e.path === "sub/b.md"));
+				assert.isTrue(
+					written.refused.some((r) => r.file === "sub/b.md" && r.reason.includes("is a link to sub/b2.md")),
+				);
+				assert.notInclude(yield* text(dir, "okf/sub/b2.md"), "(/");
+			}).pipe(Effect.scoped, Effect.provide(TestPlatform)),
+		);
+
+		it.effect(
+			"a directory linked out after the load is refused, a dry run reports it, and nothing outside is written",
+			() =>
+				Effect.gen(function* () {
+					const dir = yield* onDisk(seed);
+					const bundle = yield* Bundle.load({ root: join(dir, "okf") });
+					yield* swapSubForLink(dir);
+					const before = yield* Effect.promise(() =>
+						Promise.all(
+							["b.md", "README.md", "index.md", "log.md"].map((f) => readFile(join(dir, "moved", f), "utf8")),
+						),
+					);
+					for (const dryRun of [true, false]) {
+						const plan = yield* applyMigrationFixes({ ...optionsFor(bundle), dryRun });
+						assert.isFalse(plan.edits.some((e) => e.path.startsWith("sub/")));
+						assert.isTrue(plan.refused.some((r) => r.file === "sub/b.md" && r.reason === `sub/b.md ${LINKS_OUT}`));
+						// The version fix is refused with its own coherent reason, naming the files that link out.
+						const version = versionRefusal(plan);
+						assert.isDefined(version);
+						assert.include(version?.reason ?? "", "sub/README.md");
+						assert.isFalse(plan.edits.some((e) => e.path === "index.md"));
+					}
+					const after = yield* Effect.promise(() =>
+						Promise.all(
+							["b.md", "README.md", "index.md", "log.md"].map((f) => readFile(join(dir, "moved", f), "utf8")),
+						),
+					);
+					assert.deepStrictEqual(after, before);
+				}).pipe(Effect.scoped, Effect.provide(TestPlatform)),
+		);
+
+		it.effect(
+			"a file edited between the plan and the write is refused, keeps the edit, and withholds the version",
+			() =>
+				Effect.gen(function* () {
+					const dir = yield* onDisk(seed);
+					const bundle = yield* Bundle.load({ root: join(dir, "okf") });
+					const plan = yield* planMigrationFixes(optionsFor(bundle));
+					assert.isTrue(plan.edits.some((e) => e.path === "sub/b.md"));
+					const edited = `${yield* text(dir, "okf/sub/b.md")}\nAn edit made after the load.\n`;
+					yield* Effect.promise(() => writeFile(join(dir, "okf", "sub", "b.md"), edited));
+					const written = yield* writeMigrationPlan(bundle, plan, false);
+					assert.strictEqual(yield* text(dir, "okf/sub/b.md"), edited);
+					assert.isFalse(written.edits.some((e) => e.path === "sub/b.md"));
+					const refusal = written.refused.find((r) => r.file === "sub/b.md");
+					assert.include(refusal?.reason ?? "", "changed after the plan was made");
+					assert.include(yield* text(dir, "okf/index.md"), 'okf_version: "0.2"');
+					assert.isTrue(written.edits.some((e) => e.path === "sub/README.md"));
+					// Control: an untouched file is written.
+					const clean = yield* onDisk(seed);
+					const cleanBundle = yield* Bundle.load({ root: join(clean, "okf") });
+					const cleanWritten = yield* writeMigrationPlan(
+						cleanBundle,
+						yield* planMigrationFixes(optionsFor(cleanBundle)),
+						false,
+					);
+					assert.deepStrictEqual(cleanWritten.refused, []);
+				}).pipe(Effect.scoped, Effect.provide(TestPlatform)),
+		);
+
+		it.effect("a rename that fails on the second file fails with the files already written named", () =>
+			Effect.gen(function* () {
+				const dir = yield* onDisk(seed);
+				const bundle = yield* Bundle.load({ root: join(dir, "okf") });
+				const plan = yield* planMigrationFixes(optionsFor(bundle));
+				const order = plan.edits.filter((e) => !e.fixes.includes("okf-version")).map((e) => e.path);
+				assert.isAtLeast(order.length, 2);
+				const fs = yield* FileSystem.FileSystem;
+				let renames = 0;
+				const faulty: FileSystem.FileSystem = {
+					...fs,
+					rename: (from, to) =>
+						++renames >= 2
+							? Effect.fail(
+									PlatformErrorMod.systemError({
+										_tag: "PermissionDenied",
+										module: "FileSystem",
+										method: "rename",
+										pathOrDescriptor: String(to),
+									}),
+								)
+							: fs.rename(from, to),
+				};
+				const error = yield* writeMigrationPlan(bundle, plan, false).pipe(
+					Effect.provideService(FileSystem.FileSystem, faulty),
+					Effect.flip,
+				);
+				assert.strictEqual(error._tag, "MigrationWriteError");
+				assert.deepStrictEqual(error.written, [order[0]]);
+				assert.strictEqual(error.file, order[1]);
+				assert.include(error.message, `already written: ${order[0]}`);
+				assert.include(yield* text(dir, "okf/index.md"), 'okf_version: "0.2"');
+			}).pipe(Effect.scoped, Effect.provide(TestPlatform)),
+		);
+
+		it.effect("a link swapped in between the plan and the write is refused before the write", () =>
+			Effect.gen(function* () {
+				const dir = yield* onDisk(seed);
+				const bundle = yield* Bundle.load({ root: join(dir, "okf") });
+				const plan = yield* planMigrationFixes(optionsFor(bundle));
+				assert.isTrue(plan.edits.some((e) => e.path === "sub/b.md"));
+				yield* swapSubForLink(dir);
+				const before = yield* text(dir, "moved/b.md");
+				const dry = yield* writeMigrationPlan(bundle, plan, true);
+				assert.strictEqual(dry, plan);
+				const written = yield* writeMigrationPlan(bundle, plan, false);
+				assert.strictEqual(yield* text(dir, "moved/b.md"), before);
+				assert.isFalse(written.edits.some((e) => e.path.startsWith("sub/")));
+				assert.deepStrictEqual(
+					written.refused.filter((r) => r.file.startsWith("sub/")).map((r) => [r.file, r.code, r.reason]),
+					plan.edits
+						.filter((e) => e.path.startsWith("sub/"))
+						.map((e) => [e.path, "root-relative-path", `${e.path} ${LINKS_OUT}`]),
+				);
+				// The version waits while a path fix was refused at write time, so index.md keeps its old declaration.
+				assert.include(yield* text(dir, "okf/index.md"), 'okf_version: "0.2"');
+				assert.isFalse(written.edits.some((e) => e.path === "index.md" && e.fixes.includes("okf-version")));
+				const version = written.refused.find((r) => r.file === "index.md" && r.code === "okf-version-older");
+				assert.include(version?.reason ?? "", "refused when they were written");
+				// Control: nothing was refused at write time, so the same plan writes the version.
+				const clean = yield* onDisk(seed);
+				const cleanBundle = yield* Bundle.load({ root: join(clean, "okf") });
+				const cleanPlan = yield* planMigrationFixes(optionsFor(cleanBundle));
+				const cleanWritten = yield* writeMigrationPlan(cleanBundle, cleanPlan, false);
+				assert.deepStrictEqual(cleanWritten.refused, []);
+				assert.include(yield* text(clean, "okf/index.md"), 'okf_version: "0.3"');
+			}).pipe(Effect.scoped, Effect.provide(TestPlatform)),
+		);
+
+		it.effect("a file linked out after the load is neither read nor written, and the version waits", () =>
+			Effect.gen(function* () {
+				const dir = yield* onDisk(seed);
+				const bundle = yield* Bundle.load({ root: join(dir, "okf") });
+				yield* Effect.promise(async () => {
+					await rm(join(dir, "okf", "sub", "README.md"));
+					await symlink(join(dir, "outside", "x.md"), join(dir, "okf", "sub", "README.md"));
+				});
+				const plan = yield* applyMigrationFixes({ ...optionsFor(bundle), dryRun: false });
+				assert.isFalse(plan.edits.some((e) => e.path === "sub/README.md"));
+				assert.include(versionRefusal(plan)?.reason ?? "", "sub/README.md");
+				assert.strictEqual(yield* text(dir, "outside/x.md"), OUTSIDE);
+			}).pipe(Effect.scoped, Effect.provide(TestPlatform)),
+		);
+
+		it.effect("a narrowed run reports a file linked out after the load instead of dropping it", () =>
+			Effect.gen(function* () {
+				const dir = yield* onDisk(seed);
+				const bundle = yield* Bundle.load({ root: join(dir, "okf") });
+				yield* Effect.promise(async () => {
+					await rm(join(dir, "okf", "sub", "README.md"));
+					await symlink(join(dir, "outside", "x.md"), join(dir, "okf", "sub", "README.md"));
+				});
+				const plan = yield* planMigrationFixes(optionsFor(bundle, { only: ["root-relative-path"] }));
+				const refusals = plan.refused.filter((r) => r.file === "sub/README.md");
+				assert.deepStrictEqual(
+					refusals.map((r) => r.reason),
+					[`sub/README.md ${LINKS_OUT}, and any reference in it is unchecked`],
+				);
+				assert.deepStrictEqual(
+					refusals.map((r) => r.code),
+					["markdown-links-out"],
+				);
+				assert.isFalse(plan.edits.some((e) => e.path === "sub/README.md"));
+				// Control: with the link gone the file is planned and nothing is refused for it.
+				const fine = yield* onDisk(seed);
+				const fineBundle = yield* Bundle.load({ root: join(fine, "okf") });
+				const finePlan = yield* planMigrationFixes(optionsFor(fineBundle, { only: ["root-relative-path"] }));
+				assert.isFalse(finePlan.refused.some((r) => r.file === "sub/README.md"));
+			}).pipe(Effect.scoped, Effect.provide(TestPlatform)),
+		);
+
+		it.effect("a subdirectory index linked out after the load is neither read nor written, and the version waits", () =>
+			Effect.gen(function* () {
+				const dir = yield* onDisk(seed);
+				const bundle = yield* Bundle.load({ root: join(dir, "okf") });
+				yield* Effect.promise(async () => {
+					await rm(join(dir, "okf", "sub", "index.md"));
+					await symlink(join(dir, "outside", "x.md"), join(dir, "okf", "sub", "index.md"));
+				});
+				const plan = yield* applyMigrationFixes({ ...optionsFor(bundle), dryRun: false });
+				assert.isFalse(plan.edits.some((e) => e.path === "sub/index.md"));
+				assert.include(versionRefusal(plan)?.reason ?? "", "sub/index.md");
+				assert.strictEqual(yield* text(dir, "outside/x.md"), OUTSIDE);
+			}).pipe(Effect.scoped, Effect.provide(TestPlatform)),
+		);
+
+		it.effect("a root index linked out after the load is refused and the version is not declared outside", () =>
+			Effect.gen(function* () {
+				const dir = yield* onDisk({ ...V03_PROJECT, [INDEX]: V02_PROJECT[INDEX] as string });
+				const bundle = yield* Bundle.load({ root: join(dir, "okf") });
+				yield* Effect.promise(async () => {
+					await rm(join(dir, "okf", "index.md"));
+					await symlink(join(dir, "outside", "x.md"), join(dir, "okf", "index.md"));
+				});
+				const plan = yield* applyMigrationFixes({ ...optionsFor(bundle), dryRun: false });
+				assert.isFalse(plan.edits.some((e) => e.path === "index.md"));
+				assert.include(versionRefusal(plan)?.reason ?? "", "index.md");
+				assert.strictEqual(yield* text(dir, "outside/x.md"), OUTSIDE);
+			}).pipe(Effect.scoped, Effect.provide(TestPlatform)),
 		);
 	});
 

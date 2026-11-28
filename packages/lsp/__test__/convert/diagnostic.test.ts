@@ -46,4 +46,14 @@ describe("toLspDiagnostic", () => {
 		assert.strictEqual(toLspDiagnostic({ ...base, severity: "error" }, text).severity, 1);
 		assert.strictEqual(toLspDiagnostic({ ...base, severity: "info" }, text).severity, 3);
 	});
+	it("a migrate diagnostic carries its fix kind in data (#489); a lint one carries no fix key", () => {
+		const migrate = toLspDiagnostic(
+			{ ...base, source: "migrate", code: "root-relative-path", fix: "root-relative-path" },
+			text,
+		);
+		assert.deepStrictEqual(migrate.data, { source: "migrate", fix: "root-relative-path" });
+		const lint = toLspDiagnostic(base, text);
+		assert.deepStrictEqual(lint.data, { source: "core.lint" });
+		assert.isFalse(Object.hasOwn(lint.data as object, "fix"));
+	});
 });

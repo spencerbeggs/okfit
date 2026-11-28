@@ -436,13 +436,33 @@ export class TargetResolutionError extends Schema.TaggedError<TargetResolutionEr
 }
 
 /**
+ * A migration fix failed on the file system while its plan was being written. `written` lists the bundle-relative
+ * files already replaced (empty when nothing landed), `file` the one that failed, `reason` the underlying message.
+ * Exit 3: an infrastructure failure, like any other file-system error, but one that names what was already done.
+ *
+ * @public
+ */
+export class MigrationWriteError extends Schema.TaggedError<MigrationWriteError>()("MigrationWriteError", {
+	written: Schema.Array(Schema.String),
+	file: Schema.String,
+	reason: Schema.String,
+}) {
+	override readonly [Runtime.errorExitCode] = 3;
+	override get message(): string {
+		const done =
+			this.written.length === 0 ? "no file was written before it" : `already written: ${this.written.join(", ")}`;
+		return `could not write ${this.file}: ${this.reason}; ${done}`;
+	}
+}
+
+/**
  * `okfit mv` refused before writing anything. `outside-bundle`, `destination-exists`, `reserved`,
  * `same-path` and `invalid-name` (whitespace in a destination path segment) name a bad destination
  * (`detail` is the destination); `unrewritable` lists every link that needs rewriting for this move
  * (`file: url`, one per line) whose URL text could not be located; `project-file` refuses to move the
  * bundle's root project file (`detail` is its path), which must stay at the bundle root;
  * `unloaded-files` lists (one per line) the bundle's Markdown files okfit could not read (unclosed or
- * unparseable frontmatter), whose links to the moved file could not be rewritten; a file that is merely not a
+ * unparseable frontmatter, or a link out of the bundle), whose links to the moved file could not be rewritten; a file that is merely not a
  * concept (no frontmatter, or no `type`) is scanned and never listed.
  *
  * @public

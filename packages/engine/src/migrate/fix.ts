@@ -1,15 +1,18 @@
+import { AtomicFile } from "@effected/files";
 import { FrontmatterSource, MarkdownEdit } from "@effected/markdown";
 import type { LoadedBundle, LoadedConcept, OkfitConfig } from "@okfit/core";
+import { OkfVersion, readConfinedBytes } from "@okfit/core";
 import { Trust } from "@okfit/profiles";
 import type { DateTime, PlatformError } from "effect";
-import { Effect, FileSystem, Path } from "effect";
+import { Effect, FileSystem, Option, Path, Result } from "effect";
 import type { Digest } from "effect/crypto";
 import { changedFiles } from "../changedDuringLoad.js";
+import { escapesBundle } from "../confinement.js";
 import { rerecordBodyDigest } from "../edits/bodyDigest.js";
+import { MigrationWriteError } from "../errors.js";
 import type { ReferenceSource } from "../move/references.js";
 import { readMarkdownSources } from "../move/sources.js";
 import { keyRenamesFor, legacyIntegrity } from "../sync/legacyKeys.js";
-import { bomOf, writeAtomic } from "../sync/write.js";
 import { detectNewline, documentNewline, locateTopLevelScalar, stripBom } from "../verify/locate.js";
 import { quoteLike } from "../verify/splice.js";
 import type { MigrationCode, MigrationFinding, MigrationFixKind } from "./findings.js";
@@ -44,6 +47,8 @@ export interface MigrationFixPlan {
 	readonly edits: ReadonlyArray<{
 		readonly path: string;
 		readonly text: string;
+		/** The file's text, a leading BOM dropped, that `text` was built from; the write refuses a file that differs. */
+		readonly before: string;
 		readonly fixes: ReadonlyArray<MigrationFixKind>;
 	}>;
 	readonly refused: ReadonlyArray<{
@@ -53,6 +58,50 @@ export interface MigrationFixPlan {
 	}>;
 	readonly drifts: ReadonlyArray<string>;
 }
+
+/** The reason a file's links-out refusal carries. */
+const linksOut = (file: string) => `${file} links out of the bundle, so it is not written`;
+
+/**
+ * Read a bundle file confined (never through a link out of the bundle), keeping a leading BOM. A refusal is an answer:
+ * `escaped` for a link that leaves the bundle or dangles, otherwise the file changed under the read. For the root
+ * index and the BOM probe on a file already loaded, those answers are defensive guards: a check just before this read
+ * passed, so they are reachable only through a race (a link or an edit landing between the check and the read).
+ */
+const readKeepingBom = (root: string, file: string) =>
+	Effect.gen(function* () {
+		const path = yield* Path.Path;
+		const bytes = yield* readConfinedBytes(root, path.join(root, file));
+		return { text: new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes) } as const;
+	}).pipe(
+		Effect.catchTag("ConfinementError", (error) =>
+			Effect.succeed(
+				error.reason === "changed"
+					? ({ reason: `${file} changed while it was read; try again`, escaped: false } as const)
+					: ({ reason: linksOut(file), escaped: true } as const),
+			),
+		),
+	);
+
+/**
+ * The reason a file is not written because it is, or sits under, a link: its real path is not `join(root, file)`.
+ * Nothing is ever written through a link, even one that stays in the bundle: a link loads as its own concept and its
+ * links resolve from the link's directory, so a rewrite through it would change what the target's links mean. A path
+ * that cannot be resolved is not a link here (the read that follows reports it).
+ */
+const linkedReason = (root: string, file: string) =>
+	Effect.gen(function* () {
+		const fs = yield* FileSystem.FileSystem;
+		const path = yield* Path.Path;
+		const real = yield* fs.realPath(path.join(root, file));
+		const expected = path.join(yield* fs.realPath(root), file);
+		if (real === expected) return undefined;
+		const realRoot = yield* fs.realPath(root);
+		const inside = path.relative(realRoot, real);
+		// A link that leaves the bundle has its own refusal (`linksOut`), reported by the confined read and `escapesBundle`.
+		if (inside.startsWith("..") || path.isAbsolute(inside)) return undefined;
+		return `${file} is a link to ${inside}, so it is not written; fix the file it points to`;
+	}).pipe(Effect.orElseSucceed(() => undefined));
 
 interface Refusal {
 	file: string;
@@ -115,6 +164,17 @@ const declareVersion = Effect.fn("okfit/migrate/declareVersion")(function* (sour
  * YAML error found when the version is spliced in) is refused with a reason of its own; both are fixed by hand. The version finding carries its `okf-version` fix for an unclosed root index so this refusal
  * is reachable (#482); with no root `index.md` at all it carries none (R42).
  *
+ * A file that is itself a symbolic link, or sits under a linked directory, even one that stays inside the bundle, is
+ * refused with `"<file> is a link to <target>, so it is not written; fix the file it points to"`: nothing is ever
+ * written through a link, so a rewrite never changes what the target's links mean (a link loads as its own concept and
+ * its links resolve from the link's directory). A refused link with a root-only reference holds the version fix like any
+ * unfixed reference. A file that leaves the bundle through a symbolic link (at the file or at a directory above it, including a link
+ * added after the load) is refused with `"<file> links out of the bundle, so it is not written"` and never planned,
+ * so a dry run reports it (OKF 0.3 section 3.2). Every Markdown file is read confined, so a link out is never
+ * followed. Writes are checked again right before each one, and each write is confined to the bundle root (see
+ * `writeMigrationPlan`); that narrows the window for a link swapped in after the plan to the instant between the
+ * write's last check and its rename, and does not close it.
+ *
  * A refusal for lost computations also names the way out that is the author's: setting `okf_version` in `index.md` by
  * hand, after which the lint `computation-missing` reports each prose-only section. This plan never makes that edit.
  *
@@ -129,10 +189,8 @@ export const planMigrationFixes = Effect.fn("okfit/migrate/plan")(function* (
 	options: MigrationFixOptions,
 ): Effect.fn.Return<MigrationFixPlan, PlatformError.PlatformError, FileSystem.FileSystem | Path.Path | Digest.Digest> {
 	const { bundle, config, target, files, only, now } = options;
-	const fs = yield* FileSystem.FileSystem;
-	const path = yield* Path.Path;
-	const { sources, unreadable } = yield* readMarkdownSources(bundle, { reserved: true });
-	const all = migrationFindings(bundle, config, target, sources);
+	const { sources, unreadable, escaped } = yield* readMarkdownSources(bundle, { reserved: true });
+	const all = migrationFindings(bundle, config, target, sources, escaped);
 	const selected = all.filter(
 		(finding): finding is MigrationFinding & { readonly fix: MigrationFixKind } =>
 			finding.fix !== undefined &&
@@ -156,8 +214,10 @@ export const planMigrationFixes = Effect.fn("okfit/migrate/plan")(function* (
 	const pathFixes = selected.filter((finding) => finding.fix === "root-relative-path");
 	const allPathFindings = all.filter((finding) => finding.code === "root-relative-path").length;
 
-	const edits: Array<{ path: string; text: string; fixes: Array<MigrationFixKind> }> = [];
+	const edits: Array<{ path: string; text: string; before: string; fixes: Array<MigrationFixKind> }> = [];
 	const refused: Array<Refusal> = [];
+	// Files that leave the bundle through a link: never read as sources, never written.
+	const escapedFiles = new Set<string>(escaped);
 	const drifts = new Set<string>();
 	// Findings this plan actually turns into an insert; a selected finding it cannot locate is refused, never counted.
 	let fixed = 0;
@@ -187,6 +247,13 @@ export const planMigrationFixes = Effect.fn("okfit/migrate/plan")(function* (
 			}
 			continue;
 		}
+		// Nothing is written through a link, even one that stays in the bundle (it loads as its own concept, and its
+		// links resolve from the link's directory); the finding stays unfixed, so it holds the version fix too.
+		const linked = yield* linkedReason(bundle.root, file);
+		if (linked !== undefined) {
+			for (const finding of found) refuse(finding, linked);
+			continue;
+		}
 		const document = (concept ?? (other as ReferenceSource)).document;
 		const source = document.source;
 		const inserts: Array<MarkdownEdit> = [];
@@ -203,6 +270,16 @@ export const planMigrationFixes = Effect.fn("okfit/migrate/plan")(function* (
 			applied.push(finding.fix);
 		}
 		if (inserts.length === 0) continue;
+		// The loader reads through `readFileString`, which drops a leading BOM; give it back on write. The read is
+		// confined, so a link swapped in since the check is refused rather than followed. The refusal below is a defensive
+		// guard only: this file was just read confined as a source, so it is reachable only through a race.
+		const onDisk = yield* readKeepingBom(bundle.root, file);
+		if ("reason" in onDisk) {
+			if (onDisk.escaped) escapedFiles.add(file);
+			for (const finding of found) refuse(finding, onDisk.reason);
+			continue;
+		}
+		const bom = onDisk.text.startsWith("\uFEFF") ? "\uFEFF" : "";
 		fixed += inserts.length;
 		let text = MarkdownEdit.applyAll(source, inserts);
 		if (concept !== undefined) {
@@ -215,10 +292,8 @@ export const planMigrationFixes = Effect.fn("okfit/migrate/plan")(function* (
 			// Never forge a digest: the body changed and the record is left stale, so list the concept.
 			if (kept.outcome === "unrecordable") drifts.add(concept.path.slice(0, -3));
 		}
-		// The loader reads through `readFileString`, which drops a leading BOM; give it back on write.
-		const bom = yield* bomOf(fs, path.join(bundle.root, file));
 		if (!text.startsWith("\uFEFF")) text = bom + text;
-		edits.push({ path: file, text, fixes: applied });
+		edits.push({ path: file, text, before: source, fixes: applied });
 		if (concept !== undefined) {
 			const signal = yield* Trust.signal(concept, config, now);
 			if (signal.integrity === "current") drifts.add(concept.path.slice(0, -3));
@@ -253,12 +328,16 @@ export const planMigrationFixes = Effect.fn("okfit/migrate/plan")(function* (
 			unreadableHere.length > 0
 				? `${unreadableHere.length} Markdown file(s) could not be read to check their links (unclosed or unparseable frontmatter): ${unreadableHere.join(", ")}; fix them first`
 				: undefined,
+			escapedFiles.size > 0
+				? `${escapedFiles.size} Markdown file(s) link out of the bundle, so they are neither read nor written, and any reference in them is unchecked: ${[...escapedFiles].sort().join(", ")}; the version is not declared while a link leaves the bundle`
+				: undefined,
 			unclosedRoot
 				? "the root index frontmatter opens with --- but never closes; add the closing --- by hand, then fix again"
 				: undefined,
 		].filter((cause) => cause !== undefined);
 		for (const cause of causes) refuseVersion(cause);
 		if (causes.length === 0) {
+			const rootLinked = yield* linkedReason(bundle.root, ROOT_INDEX);
 			// A frontmatter the loader already could not read (malformed YAML, a duplicate key) is never edited: a splice
 			// would leave a file that still does not parse.
 			const loadError = bundle.diagnostics.find((d) => d.file === ROOT_INDEX && d.code === "frontmatter-unparseable");
@@ -266,16 +345,35 @@ export const planMigrationFixes = Effect.fn("okfit/migrate/plan")(function* (
 				`the root index frontmatter does not parse (${shortDetail(detail)}); fix it by hand`;
 			if (loadError !== undefined) {
 				refuseVersion(unparseable(loadError.message));
+			} else if (rootLinked !== undefined) {
+				refuseVersion(rootLinked);
 			} else {
-				// Decode the bytes myself: `readFileString` may drop a leading BOM, and the write must give it back.
-				const bytes = yield* fs.readFile(path.join(bundle.root, ROOT_INDEX));
-				const source = new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes);
-				const declared = yield* declareVersion(source, target).pipe(
-					Effect.catchTag("YamlParseError", (error) => Effect.succeed({ reason: unparseable(error.message) })),
-				);
+				// Read confined and keep the BOM: `readFileString` may drop it, and the write must give it back.
+				const root = yield* readKeepingBom(bundle.root, ROOT_INDEX);
+				const declared =
+					"reason" in root
+						? root
+						: yield* declareVersion(root.text, target).pipe(
+								Effect.map((made) => ({ ...made, before: stripBom(root.text).text })),
+								Effect.catchTag("YamlParseError", (error) => Effect.succeed({ reason: unparseable(error.message) })),
+							);
 				if ("reason" in declared) refuseVersion(declared.reason);
-				else edits.push({ path: ROOT_INDEX, text: declared.text, fixes: ["okf-version"] });
+				else edits.push({ path: ROOT_INDEX, text: declared.text, before: declared.before, fixes: ["okf-version"] });
 			}
+		}
+	}
+
+	// A narrowed run (no version fix selected) has no aggregated cause to name an escaped file, so report each one: it
+	// is neither read nor written, and a reference in it is unchecked.
+	if (version === undefined) {
+		for (const file of [...escapedFiles].sort()) {
+			if (files !== undefined && !files.includes(file)) continue;
+			if (refused.some((entry) => entry.file === file)) continue;
+			refused.push({
+				file,
+				code: "markdown-links-out",
+				reason: `${linksOut(file)}, and any reference in it is unchecked`,
+			});
 		}
 	}
 
@@ -284,18 +382,135 @@ export const planMigrationFixes = Effect.fn("okfit/migrate/plan")(function* (
 });
 
 /**
+ * Write a plan: each edit is checked again right before its atomic write, which is confined to the bundle root
+ * (`AtomicFile.write` with `confineTo`: a link at the file or at a directory below the root is refused, checked again
+ * before the temp is opened and just before the rename; a refusal there joins `refused` like the check's). A file
+ * that is now a link or under one (`"<file> is a link to <target>, so it is not written; ..."`), that now leaves the bundle through a link, or whose text is no longer the text the edit was built from (it was edited
+ * since the bundle loaded: writing would silently discard that edit), is not written, joins `refused`
+ * (`"<file> links out of the bundle, so it is not written"`, or a changed-since reason) and drops out of `edits` and
+ * `drifts`. Together they close a link present at the check or swapped in before the write's last check; they do not
+ * close a link swapped in between that last check and the rename call itself, because the file system names files by
+ * path with no directory handle. `dryRun` returns the plan unchanged and writes nothing.
+ *
+ * A file-system failure during the write phase fails with {@link MigrationWriteError}, naming the files already
+ * written: nothing is rolled back, so the caller must be able to say what landed.
+ *
+ * @internal
+ */
+export const writeMigrationPlan = Effect.fn("okfit/migrate/writePlan")(function* (
+	bundle: LoadedBundle,
+	plan: MigrationFixPlan,
+	dryRun: boolean,
+): Effect.fn.Return<MigrationFixPlan, MigrationWriteError, FileSystem.FileSystem | Path.Path> {
+	if (dryRun) return plan;
+	const path = yield* Path.Path;
+	const written: Array<MigrationFixPlan["edits"][number]> = [];
+	const refused = [...plan.refused];
+	const unwritten = new Set<string>();
+	const failed = (file: string) => (cause: PlatformError.PlatformError) =>
+		new MigrationWriteError({ written: written.map((edit) => edit.path).sort(), file, reason: cause.message });
+	const codeOf = (edit: MigrationFixPlan["edits"][number]): MigrationCode =>
+		edit.fixes.includes("okf-version")
+			? Option.isNone(OkfVersion.declared(bundle))
+				? "okf-version-undeclared"
+				: "okf-version-older"
+			: "root-relative-path";
+	/** Why this edit must not be written now, or `undefined` when it may be. */
+	const withheld = (edit: MigrationFixPlan["edits"][number]) =>
+		Effect.gen(function* () {
+			if (yield* escapesBundle(bundle, edit.path)) return linksOut(edit.path);
+			const linked = yield* linkedReason(bundle.root, edit.path);
+			if (linked !== undefined) return linked;
+			const current = yield* readKeepingBom(bundle.root, edit.path);
+			if ("reason" in current) return current.reason;
+			// A file already holding the intended text (a link inside the bundle names it twice) is not a lost update.
+			const now = stripBom(current.text).text;
+			return now === edit.before || now === stripBom(edit.text).text
+				? undefined
+				: `${edit.path} changed after the plan was made, so it is not written; run it again`;
+		}).pipe(Effect.mapError(failed(edit.path)));
+	/**
+	 * Write one edit confined to the bundle root. A confinement refusal (a link at the file or above it, found by the
+	 * kit's own checks) is an answer: it comes back as the reason the edit was not written, never a failure. Any other
+	 * failure is a {@link MigrationWriteError}.
+	 */
+	const write = (edit: MigrationFixPlan["edits"][number]) =>
+		Effect.gen(function* () {
+			const outcome = yield* AtomicFile.write(path.join(bundle.root, edit.path), edit.text, {
+				confineTo: bundle.root,
+			}).pipe(Effect.result);
+			if (Result.isSuccess(outcome)) {
+				written.push(edit);
+				return undefined;
+			}
+			const { reason } = outcome.failure;
+			if (reason._tag === "PermissionDenied" && reason.module === "AtomicFile") {
+				// The same answers the check before the write gives; when the link is already gone again, say so.
+				return (
+					(yield* withheld(edit)) ?? `${edit.path} was a link while it was written, so it is not written; run it again`
+				);
+			}
+			return yield* Effect.fail(failed(edit.path)(outcome.failure));
+		});
+	const refuse = (edit: MigrationFixPlan["edits"][number], reason: string) => {
+		refused.push({ file: edit.path, code: codeOf(edit), reason });
+		unwritten.add(edit.path.slice(0, -3));
+	};
+	// The version edit goes last and only if every other edit was written: a refused path fix leaves a root-relative
+	// reference unfixed, and the plan-time rule is that the version waits while one stands.
+	const versionEdits = plan.edits.filter((edit) => edit.fixes.includes("okf-version"));
+	const pathEdits = plan.edits.filter((edit) => !edit.fixes.includes("okf-version"));
+	let refusedAtWrite = 0;
+	for (const edit of pathEdits) {
+		const reason = yield* withheld(edit);
+		if (reason !== undefined) {
+			refuse(edit, reason);
+			refusedAtWrite += 1;
+			continue;
+		}
+		const refusedWrite = yield* write(edit);
+		if (refusedWrite !== undefined) {
+			refuse(edit, refusedWrite);
+			refusedAtWrite += 1;
+		}
+	}
+	for (const edit of versionEdits) {
+		if (refusedAtWrite > 0) {
+			refused.push({
+				file: edit.path,
+				code: codeOf(edit),
+				reason: `${refusedAtWrite} fix(es) were refused when they were written, so references may still resolve only from the bundle root; the version is not declared; fix them first`,
+			});
+			continue;
+		}
+		const reason = yield* withheld(edit);
+		if (reason !== undefined) {
+			refuse(edit, reason);
+			continue;
+		}
+		const refusedWrite = yield* write(edit);
+		if (refusedWrite !== undefined) refuse(edit, refusedWrite);
+	}
+	written.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+	return { edits: written, refused, drifts: plan.drifts.filter((id) => !unwritten.has(id)) };
+});
+
+/**
  * Plan the fixes, then (unless `dryRun`) write every edit with an atomic write, only after the whole plan is built.
- * `dryRun` returns the same plan and touches nothing.
+ * Each write is preceded by a fresh link check (`writeMigrationPlan`), so the returned plan lists only what was
+ * written and puts a file that turned into a link out of the bundle, or changed since the plan, in `refused`. A
+ * failure while writing is a {@link MigrationWriteError} naming the files already written. `dryRun` returns the same plan and
+ * touches nothing.
  *
  * @public
  */
 export const applyMigrationFixes = Effect.fn("okfit/migrate/apply")(function* (
 	options: MigrationFixOptions & { readonly dryRun: boolean },
-): Effect.fn.Return<MigrationFixPlan, PlatformError.PlatformError, FileSystem.FileSystem | Path.Path | Digest.Digest> {
-	const path = yield* Path.Path;
+): Effect.fn.Return<
+	MigrationFixPlan,
+	PlatformError.PlatformError | MigrationWriteError,
+	FileSystem.FileSystem | Path.Path | Digest.Digest
+> {
 	const plan = yield* planMigrationFixes(options);
-	if (!options.dryRun) {
-		for (const edit of plan.edits) yield* writeAtomic(path.join(options.bundle.root, edit.path), edit.text);
-	}
-	return plan;
+	return yield* writeMigrationPlan(options.bundle, plan, options.dryRun);
 });

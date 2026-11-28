@@ -11,6 +11,7 @@ import type {
 	Location,
 	ReferenceParams,
 } from "../../src/protocol/types.js";
+import { makeDocumentMemory } from "../../src/session/documents.js";
 import type { SessionRegistryShape } from "../../src/session/registry.js";
 import { makeSessionRegistry } from "../../src/session/registry.js";
 import { makeCapturingTransport } from "../utils/fakeTransport.js";
@@ -39,7 +40,7 @@ const setup = () =>
 			onRevalidate: () => Effect.void,
 			onDispose: () => Effect.void,
 		});
-		yield* registerNavigation(transport, registry);
+		yield* registerNavigation(transport, registry, yield* makeDocumentMemory());
 		yield* registry.setFolders([root]);
 		return {
 			root,

@@ -12,7 +12,7 @@ import { ValidateBundleParams as Params } from "../schema/tools.js";
 import { MCP_VERSION } from "../version.js";
 
 const DESCRIPTION =
-	"Returns the report `okfit validate --format json` prints, unchanged: each diagnostic's file, code, severity, message and range, the summary counts and the CLI's exit code. Call it after editing any concept file. Optional documents: [{ path, text }] (bundle-relative, e.g. metrics/churn.md) stand in for disk, a file not yet written under an existing directory included; nothing is written.";
+	"Returns the report `okfit validate --format json` prints, unchanged: each diagnostic's file, code, severity, message and range, the summary counts and the CLI's exit code. Call it after editing any concept file. Optional target \"0.3\" adds migrate diagnostics (never in exit_code). Optional documents: [{ path, text }] (bundle-relative) stand in for disk, a new file included; nothing is written.";
 
 /**
  * No `dependencies`: since Effect 4.1 a declared dependency becomes a
@@ -71,6 +71,8 @@ export const handleValidateBundle = (projectRoot: string, params: ValidateBundle
 			profile: resolved.profile,
 			now,
 			configPath: resolved.configPath,
+			// exactOptionalPropertyTypes: omit the key rather than set it to undefined.
+			...(params.target === undefined ? {} : { target: params.target }),
 		}).pipe(
 			provideDocuments(resolved.bundleRoot, params.documents ?? []),
 			Effect.mapError((cause) => {
@@ -86,7 +88,12 @@ export const handleValidateBundle = (projectRoot: string, params: ValidateBundle
 				return ToolRefusal.refuse(cause.message, remediation);
 			}),
 		);
-		const diagnostics = collect(result.report.conformance, result.report.lint, result.profileDiagnostics);
+		const diagnostics = collect(
+			result.report.conformance,
+			result.report.lint,
+			result.profileDiagnostics,
+			result.migration,
+		);
 		const code = forDiagnostics(diagnostics);
 		return json({
 			okfitVersion: MCP_VERSION,
@@ -98,6 +105,7 @@ export const handleValidateBundle = (projectRoot: string, params: ValidateBundle
 			concepts: result.bundle.concepts.size,
 			diagnostics,
 			// exactOptionalPropertyTypes: omit the key rather than set it to undefined.
+			...(params.target === undefined ? {} : { target: params.target }),
 			...(distribution === undefined ? {} : { distribution }),
 		});
 	});

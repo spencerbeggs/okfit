@@ -1,12 +1,13 @@
-import { writeFile } from "node:fs/promises";
+import { symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { assert, describe, it } from "@effect/vitest";
-import { Effect } from "effect";
+import { Effect, Fiber } from "effect";
 import type { ApplyWorkspaceEditParams, ApplyWorkspaceEditResult } from "../../src/protocol/types.js";
-import { withBinding } from "../utils/digest.js";
+import { loadedContentDigest, withBinding } from "../utils/digest.js";
 import type { ServeHarness } from "../utils/harness.js";
 import { makeServeHarness, request } from "../utils/harness.js";
-import { testPlatform, testPlatformWithIdentity } from "../utils/platform.js";
+import { testPlatform, testPlatformWithIdentity, testPlatformWithOpenHook } from "../utils/platform.js";
 import { applyDocumentEdits, applyTextEdit, documentVersion, singleDocumentEdit } from "../utils/textEdits.js";
 
 /**
@@ -192,6 +193,39 @@ describe("registerCommands", () => {
 				assert.include(applyTextEdit(STABLE_SOURCE, change.edit), "human:");
 			}).pipe(Effect.scoped),
 	);
+
+	for (const [eolName, eol] of [
+		["LF", "\n"],
+		["CRLF", "\r\n"],
+	] as const) {
+		it.live(
+			`setStatus and markVerified on a BOM buffer send buffer-coordinate edits that keep the BOM (${eolName})`,
+			() =>
+				Effect.gen(function* () {
+					const h = yield* makeServeHarness({ platform: identityPlatform });
+					const plain = STABLE_SOURCE.replaceAll("\n", eol);
+					const source = `\uFEFF${plain}`;
+					yield* Effect.promise(() => writeFile(join(h.root, "okf", "modules", "bom.md"), source, "utf8"));
+					yield* h.initialize;
+					yield* h.open("okf/modules/bom.md", source);
+					yield* h.nextPublish();
+					const uri = h.uriOf("okf/modules/bom.md");
+
+					yield* executeCommand<ApplyWorkspaceEditResult>(h.client, "okfit.lsp.setStatus", [uri, "deprecated"]);
+					const statusEdit = singleDocumentEdit(appliedEdit(h, 0), uri);
+					const withStatus = applyTextEdit(source, statusEdit.edit);
+					assert.isTrue(withStatus.startsWith("\uFEFF"));
+					assert.include(withStatus, `status: deprecated${eol}`);
+
+					yield* executeCommand<ApplyWorkspaceEditResult>(h.client, "okfit.lsp.markVerified", [uri]);
+					const verified = applyDocumentEdits(source, appliedEdit(h, 1), uri);
+					assert.isTrue(verified.startsWith("\uFEFF"));
+					// the loader hashes the text without the BOM, so the binding is the BOM-less file's digest.
+					const bound = /content: ([0-9a-f]+)/.exec(verified)?.[1];
+					assert.strictEqual(bound, yield* loadedContentDigest(plain));
+				}).pipe(Effect.scoped),
+		);
+	}
 
 	it.live("okfit.lsp.verifyAndMarkStable on a draft sends one applyEdit setting status: stable and the actor", () =>
 		Effect.gen(function* () {
@@ -416,6 +450,279 @@ describe("registerCommands", () => {
 			);
 
 			assert.deepStrictEqual(result.roots, []);
+		}).pipe(Effect.scoped),
+	);
+});
+
+/** The 1-based `open` of the file after the command starts that is its own re-read: the load, the plan's read, then this. */
+const FIRE_AT_REREAD = 3;
+
+describe("okfit.lsp.applyMigrationFix (#489)", () => {
+	const COMMAND = "okfit.lsp.applyMigrationFix";
+	const ALPHA = "okf/modules/alpha.md";
+	const INDEX = "okf/index.md";
+	/** `project.md` sits at the bundle root, so this bare link resolves only through the v0.2 root fallback. */
+	const LINK = "See [Project](project.md).\n";
+
+	const rootedAlpha = (disk: string): string => `${disk}\n${LINK}`;
+
+	/** Appends a root-only link to alpha on disk and returns its text. */
+	const seedAlpha = (h: ServeHarness, eol: "\n" | "\r\n" = "\n", bom = false) =>
+		Effect.promise(async () => {
+			const file = join(h.root, ALPHA);
+			const text = rootedAlpha(await readFile(file, "utf8"))
+				.replaceAll("\r\n", "\n")
+				.replaceAll("\n", eol);
+			const withBom = bom ? `\uFEFF${text}` : text;
+			await writeFile(file, withBom, "utf8");
+			return withBom;
+		});
+
+	it.live("rooting the references edits the open buffer with one versioned applyEdit, and disk is unchanged", () =>
+		Effect.gen(function* () {
+			const h = yield* makeServeHarness({ okfVersion: "0.2" });
+			const disk = yield* seedAlpha(h);
+			yield* h.initialize;
+			yield* h.open(ALPHA);
+			yield* h.nextPublish();
+			const buffer = `${disk}\nA later line.\n`;
+			yield* h.change(ALPHA, buffer, 3);
+			const uri = h.uriOf(ALPHA);
+			const result = yield* executeCommand<ApplyWorkspaceEditResult>(h.client, COMMAND, [uri, "root-relative-path"]);
+			assert.deepStrictEqual(result, { applied: true });
+			assert.strictEqual(h.serverRequests.length, 1);
+			assert.strictEqual(h.serverRequests[0]?.method, "workspace/applyEdit");
+			const edit = appliedEdit(h, 0);
+			assert.strictEqual(documentVersion(edit), 3);
+			assert.strictEqual(applyDocumentEdits(buffer, edit, uri), buffer.replace("](project.md)", "](/project.md)"));
+			assert.strictEqual(yield* Effect.promise(() => readFile(join(h.root, ALPHA), "utf8")), disk);
+		}).pipe(Effect.scoped),
+	);
+
+	for (const [name, eol] of [
+		["LF", "\n"],
+		["CRLF", "\r\n"],
+	] as const) {
+		it.live(`${name}: an open BOM buffer keeps its BOM and the edit has no extra shift`, () =>
+			Effect.gen(function* () {
+				const h = yield* makeServeHarness({ okfVersion: "0.2" });
+				const disk = yield* seedAlpha(h, eol, true);
+				yield* h.initialize;
+				yield* h.open(ALPHA, disk);
+				yield* h.nextPublish();
+				const uri = h.uriOf(ALPHA);
+				yield* executeCommand<ApplyWorkspaceEditResult>(h.client, COMMAND, [uri, "root-relative-path"]);
+				const after = applyDocumentEdits(disk, appliedEdit(h, 0), uri);
+				assert.isTrue(after.startsWith("\uFEFF---"));
+				assert.strictEqual(after, disk.replace("](project.md)", "](/project.md)"));
+				assert.isAbove(singleDocumentEdit(appliedEdit(h, 0), uri).edit.range.start.line, 0);
+			}).pipe(Effect.scoped),
+		);
+	}
+
+	it.live("a BOM'd index.md that is not open gets the version edit without touching or doubling the BOM", () =>
+		Effect.gen(function* () {
+			const h = yield* makeServeHarness({ okfVersion: "0.2" });
+			const index = join(h.root, INDEX);
+			const text = yield* Effect.promise(() => readFile(index, "utf8"));
+			yield* Effect.promise(() => writeFile(index, `\uFEFF${text}`, "utf8"));
+			yield* h.initialize;
+			yield* h.open(ALPHA);
+			yield* h.nextPublish();
+			const uri = h.uriOf(INDEX);
+			yield* executeCommand<ApplyWorkspaceEditResult>(h.client, COMMAND, [uri, "okf-version"]);
+			const edit = appliedEdit(h, 0);
+			assert.strictEqual(documentVersion(edit), null);
+			// the client's buffer for the file has no BOM (VS Code drops it); the edit must apply cleanly to that text.
+			assert.strictEqual(applyDocumentEdits(text, edit, uri), text.replace('"0.2"', '"0.3"'));
+			const change = singleDocumentEdit(edit, uri);
+			assert.isFalse(change.edit.newText.includes("\uFEFF"));
+		}).pipe(Effect.scoped),
+	);
+
+	it.live(
+		"the version fix is refused while a root-only reference remains; after the path fix it succeeds and clears the report",
+		() =>
+			Effect.gen(function* () {
+				const h = yield* makeServeHarness({ okfVersion: "0.2" });
+				const disk = yield* seedAlpha(h);
+				yield* h.initialize;
+				yield* h.open(ALPHA);
+				yield* h.open(INDEX);
+				yield* h.nextPublish();
+				const indexUri = h.uriOf(INDEX);
+				const refused = yield* executeCommandFailure(h.client, COMMAND, [indexUri, "okf-version"]);
+				assert.include(refused.message, "still resolve only from the bundle root");
+				assert.strictEqual(h.serverRequests.length, 0);
+				yield* executeCommand(h.client, COMMAND, [h.uriOf(ALPHA), "root-relative-path"]);
+				const rooted = applyDocumentEdits(disk, appliedEdit(h, 0), h.uriOf(ALPHA));
+				yield* h.change(ALPHA, rooted, 2);
+				const result = yield* executeCommand<ApplyWorkspaceEditResult>(h.client, COMMAND, [indexUri, "okf-version"]);
+				assert.deepStrictEqual(result, { applied: true });
+				const indexText = yield* Effect.promise(() => readFile(join(h.root, INDEX), "utf8"));
+				const declared = applyDocumentEdits(indexText, appliedEdit(h, 1), indexUri);
+				assert.include(declared, 'okf_version: "0.3"');
+				yield* h.change(INDEX, declared, 2);
+				const cleared = yield* h
+					.drainUntil(
+						(p) =>
+							p.uri === indexUri && !p.diagnostics.some((d) => (d.data as { source?: string })?.source === "migrate"),
+					)
+					.pipe(Effect.orDie);
+				assert.isDefined(cleared);
+			}).pipe(Effect.scoped),
+	);
+
+	it.live("a bundle that already reads as 0.3 refuses with 'nothing to migrate'", () =>
+		Effect.gen(function* () {
+			const h = yield* makeServeHarness();
+			yield* h.initialize;
+			yield* h.open(ALPHA);
+			yield* executeCommand(h.client, "okfit.lsp.revalidate", []);
+			const failure = yield* executeCommandFailure(h.client, COMMAND, [h.uriOf(ALPHA), "root-relative-path"]);
+			assert.include(failure.message, "the bundle already reads as OKF 0.3; nothing to migrate");
+		}).pipe(Effect.scoped),
+	);
+
+	it.live("a file with nothing left to fix says so, and a file outside every bundle says it is not in one", () =>
+		Effect.gen(function* () {
+			const h = yield* makeServeHarness({ okfVersion: "0.2" });
+			yield* h.initialize;
+			yield* h.open(ALPHA);
+			yield* h.nextPublish();
+			const none = yield* executeCommandFailure(h.client, COMMAND, [h.uriOf(ALPHA), "root-relative-path"]);
+			assert.include(none.message, "nothing left to fix");
+			const outside = yield* executeCommandFailure(h.client, COMMAND, ["file:///elsewhere/a.md", "root-relative-path"]);
+			assert.include(outside.message, "not in a bundle");
+			const bad = yield* executeCommandFailure(h.client, COMMAND, [h.uriOf(ALPHA), "nope"]);
+			assert.strictEqual(bad.code, -32602);
+		}).pipe(Effect.scoped),
+	);
+
+	it.live("a buffer edit while the fix is planned is refused instead of overwritten", () =>
+		Effect.gen(function* () {
+			const h = yield* makeServeHarness({ okfVersion: "0.2", delay: "400 millis" });
+			const disk = yield* seedAlpha(h);
+			yield* h.initialize;
+			yield* h.open(ALPHA);
+			yield* h.nextPublish();
+			const pending = yield* Effect.forkChild(
+				executeCommandFailure(h.client, COMMAND, [h.uriOf(ALPHA), "root-relative-path"]),
+			);
+			yield* Effect.sleep("100 millis");
+			yield* h.change(ALPHA, `${disk}\nMore.\n`, 5);
+			const failure = yield* Fiber.join(pending);
+			assert.include(failure.message, "the document changed while the fix was planned");
+			assert.strictEqual(h.serverRequests.length, 0);
+		}).pipe(Effect.scoped),
+	);
+
+	it.live("an unopened file that changes on disk after the plan is refused, not edited at stale offsets", () =>
+		Effect.gen(function* () {
+			const counter = { opens: 0, fire: 0, disk: "" };
+			const file = { path: "" };
+			const platform = testPlatformWithOpenHook((path) => {
+				if (path !== file.path) return;
+				counter.opens++;
+				if (counter.opens === counter.fire) writeFileSync(path, counter.disk, "utf8");
+			});
+			const h = yield* makeServeHarness({ okfVersion: "0.2", platform });
+			const disk = yield* seedAlpha(h);
+			file.path = join(h.root, ALPHA);
+			yield* h.initialize;
+			yield* h.open(ALPHA);
+			yield* h.nextPublish();
+			yield* h.close(ALPHA);
+			yield* executeCommand(h.client, "okfit.lsp.revalidate", []);
+			// the command's own re-read is the last confined open of the file: change it just before that one.
+			counter.disk = `${disk}\nChanged behind the editor.\n`;
+			counter.opens = 0;
+			counter.fire = FIRE_AT_REREAD;
+			const failure = yield* executeCommandFailure(h.client, COMMAND, [h.uriOf(ALPHA), "root-relative-path"]);
+			assert.include(failure.message, "the file changed on disk while the fix was planned; try again");
+			assert.strictEqual(h.serverRequests.length, 0);
+		}).pipe(Effect.scoped),
+	);
+
+	it.live("two concurrent fixes on an unopened file send one edit; the second finds nothing left to fix", () =>
+		Effect.gen(function* () {
+			const h = yield* makeServeHarness({ okfVersion: "0.2" });
+			const disk = yield* seedAlpha(h);
+			yield* h.initialize;
+			yield* h.open(ALPHA);
+			yield* h.nextPublish();
+			yield* h.close(ALPHA);
+			yield* executeCommand(h.client, "okfit.lsp.revalidate", []);
+			const uri = h.uriOf(ALPHA);
+			// The client answers slowly and saves the edit to disk, as a real client applying it would.
+			h.onServerRequest<ApplyWorkspaceEditParams, ApplyWorkspaceEditResult>("workspace/applyEdit", async (params) => {
+				await new Promise((resolve) => setTimeout(resolve, 300));
+				await writeFile(join(h.root, ALPHA), applyDocumentEdits(disk, params.edit, uri), "utf8");
+				return { applied: true };
+			});
+			const first = yield* Effect.forkChild(
+				executeCommand<ApplyWorkspaceEditResult>(h.client, COMMAND, [uri, "root-relative-path"]),
+			);
+			yield* Effect.sleep("50 millis");
+			const second = yield* Effect.forkChild(executeCommandFailure(h.client, COMMAND, [uri, "root-relative-path"]));
+			assert.deepStrictEqual(yield* Fiber.join(first), { applied: true });
+			assert.include((yield* Fiber.join(second)).message, "nothing left to fix");
+			assert.strictEqual(h.serverRequests.length, 1);
+			assert.include(yield* Effect.promise(() => readFile(join(h.root, ALPHA), "utf8")), "](/project.md)");
+			assert.notInclude(yield* Effect.promise(() => readFile(join(h.root, ALPHA), "utf8")), "//project.md");
+		}).pipe(Effect.scoped),
+	);
+
+	it.live("a symlink inside the bundle is refused with the engine's text and nothing is sent", () =>
+		Effect.gen(function* () {
+			const h = yield* makeServeHarness({ okfVersion: "0.2" });
+			yield* seedAlpha(h);
+			yield* Effect.promise(async () => symlinkSync("alpha.md", join(h.root, "okf/modules/alias.md")));
+			yield* h.initialize;
+			yield* h.open(ALPHA);
+			yield* h.nextPublish();
+			const failure = yield* executeCommandFailure(h.client, COMMAND, [
+				h.uriOf("okf/modules/alias.md"),
+				"root-relative-path",
+			]);
+			assert.include(failure.message, "okf/modules/alias.md".replace("okf/", "") + " is a link to modules/alpha.md");
+			assert.strictEqual(h.serverRequests.length, 0);
+			// Control: the real file is still fixable.
+			const ok = yield* executeCommand<ApplyWorkspaceEditResult>(h.client, COMMAND, [
+				h.uriOf(ALPHA),
+				"root-relative-path",
+			]);
+			assert.deepStrictEqual(ok, { applied: true });
+		}).pipe(Effect.scoped),
+	);
+
+	it.live("a file that links out of the bundle by the plan is refused with the engine's text and nothing is sent", () =>
+		Effect.gen(function* () {
+			const state = { path: "", outside: "", opens: 0, armed: false };
+			const platform = testPlatformWithOpenHook((path) => {
+				if (!state.armed || path !== state.path) return;
+				state.opens++;
+				// the plan's own confined read is the third open after the command starts (the revalidate's load and the
+				// plan's own fresh load come first): make the file a link out just before it.
+				if (state.opens === 3) {
+					unlinkSync(path);
+					symlinkSync(state.outside, path);
+				}
+			});
+			const h = yield* makeServeHarness({ okfVersion: "0.2", platform });
+			const disk = yield* seedAlpha(h);
+			state.path = join(h.root, ALPHA);
+			state.outside = join(h.root, "outside.md");
+			yield* Effect.promise(() => writeFile(state.outside, disk, "utf8"));
+			yield* h.initialize;
+			yield* h.open(ALPHA);
+			yield* h.nextPublish();
+			yield* h.close(ALPHA);
+			yield* executeCommand(h.client, "okfit.lsp.revalidate", []);
+			state.armed = true;
+			const failure = yield* executeCommandFailure(h.client, COMMAND, [h.uriOf(ALPHA), "root-relative-path"]);
+			assert.include(failure.message, "links out of the bundle");
+			assert.strictEqual(h.serverRequests.length, 0);
 		}).pipe(Effect.scoped),
 	);
 });

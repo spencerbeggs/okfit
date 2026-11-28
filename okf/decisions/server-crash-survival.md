@@ -15,7 +15,7 @@ sources:
     resource: https://github.com/spencerbeggs/okfit/issues/191
 generated:
   by: okfit/claude-code
-  at: 2026-11-02T19:16:31Z
+  at: 2026-11-28T04:43:17Z
 verified:
   - by: human:spencer
     at: 2026-10-05T23:03:56Z
@@ -25,13 +25,15 @@ verified:
     at: 2026-11-02T19:15:49Z
   - by: human:spencer
     at: 2026-11-24T06:53:02Z
+  - by: human:spencer
+    at: 2026-11-28T19:32:10Z
 x-okfit-integrity:
   generated:
-    body: 3bae55e87511ab51
+    body: ae6c05bfa49ae730
   verified:
     by: human:spencer
-    at: 2026-11-24T06:53:02Z
-    content: 480d34de53c00d24
+    at: 2026-11-28T19:32:10Z
+    content: 4b54491e1a299fe2
 ---
 
 # The language and MCP servers survive a stray crash once serving, and exit on one before
@@ -66,7 +68,7 @@ rejections:
 ## Alternatives rejected
 
 - **Always exit.** A server that dies mid-session costs the client
-  everything. The MCP client deregisters all six tools. Claude Code does not
+  everything. The MCP client deregisters all its tools. Claude Code does not
   reliably respawn a language server that exits, so okfit-lsp would go
   silent until the session restarts. VS Code restarts a crashed server, but
   gives up for the window after five crashes in three minutes.
@@ -76,8 +78,9 @@ rejections:
 
 ## Consequences
 
-- **The MCP server has no state to corrupt.** Every tool is read-only and
-  reloads the bundle from disk on each call.
+- **The MCP server has no state to corrupt.** Every tool reloads the bundle from disk on
+  each call, and the one write tool writes each file atomically after planning the whole change (see
+  [the write tool's Decision](mcp-writes-only-safe-fixes.md)).
 - **The language server does hold state.** Open documents, the loaded config
   and bundle, and its published diagnostics live in memory, and a stray error
   could interrupt an update partway through. The accepted worst case is stale

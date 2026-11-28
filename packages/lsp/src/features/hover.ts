@@ -31,9 +31,11 @@ import { Derive, DiagnosticRange } from "@okfit/core";
 import type { ConceptSignal } from "@okfit/profiles";
 import type { DateTime } from "effect";
 import { DateTime as DateTimeService, Effect, Option } from "effect";
+import { bomAt, fromBufferPosition } from "../convert/bom.js";
 import { URI_OPTIONS } from "../convert/platform.js";
 import type { LspTransportShape } from "../protocol/LspTransport.js";
 import type { Hover, HoverParams, MarkupContent } from "../protocol/types.js";
+import type { OpenDocuments } from "../session/documents.js";
 import type { SessionRegistryShape } from "../session/registry.js";
 import { conceptAtPath, edgeAt, offsetOf } from "./locate.js";
 
@@ -154,11 +156,16 @@ const toHover = (value: string | undefined): Hover | null =>
  * Wires `textDocument/hover` onto `transport`, answering from `registry`'s
  * last-loaded snapshot. A missing session, an unloaded bundle or graph, a
  * non-`file:` URI, or a path outside every bundle root all answer `null` --
- * never a hang. See the file header for the three hover kinds.
+ * never a hang. See the file header for the three hover kinds. The request position is the editor's: one
+ * character right on line 0 when the open buffer starts with a BOM (`documents`).
  *
  * @public
  */
-export const registerHover = (transport: LspTransportShape, registry: SessionRegistryShape): Effect.Effect<void> =>
+export const registerHover = (
+	transport: LspTransportShape,
+	registry: SessionRegistryShape,
+	documents: OpenDocuments,
+): Effect.Effect<void> =>
 	transport.onRequest<HoverParams, Hover | null>("textDocument/hover", (params) =>
 		Effect.gen(function* () {
 			const path = LspUri.toPath(params.textDocument.uri, URI_OPTIONS);
@@ -170,7 +177,9 @@ export const registerHover = (transport: LspTransportShape, registry: SessionReg
 			if (Option.isNone(concept)) return null;
 
 			const text = concept.value.document.source;
-			const offset = offsetOf(text, params.position);
+			// The request position is the editor's; the loaded source has no BOM.
+			const position = fromBufferPosition(params.position, yield* bomAt(documents, path.value));
+			const offset = offsetOf(text, position);
 
 			const edge = edgeAt(graph, concept.value.path, offset);
 			if (Option.isSome(edge)) {
@@ -185,14 +194,14 @@ export const registerHover = (transport: LspTransportShape, registry: SessionReg
 				);
 			}
 
-			if (onTypeValue(concept.value, params.position)) {
+			if (onTypeValue(concept.value, position)) {
 				const typeName = concept.value.frontmatter.type;
 				const declaration = config.types?.[typeName];
 				if (declaration === undefined) return null;
 				return toHover(renderHover({ type: { name: typeName, declaration } }));
 			}
 
-			const key = fieldKeyAt(concept.value, params.position);
+			const key = fieldKeyAt(concept.value, position);
 			if (key !== undefined) {
 				const typeName = concept.value.frontmatter.type;
 				const description = config.types?.[typeName]?.fields?.[key]?.description;

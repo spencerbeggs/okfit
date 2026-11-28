@@ -6,12 +6,15 @@ Model Context Protocol server for [okfit](https://github.com/spencerbeggs/okfit)
 
 ## What it is
 
-`@okfit/mcp` speaks MCP over stdio for one OKF bundle. It is read-only: no
-tool or resource ever writes to the bundle, the config, or anywhere else.
+`@okfit/mcp` speaks MCP over stdio for one OKF bundle. Six tools and every resource
+are read-only; the seventh, `apply_migration_fixes`, writes the two safe OKF 0.3
+migration fixes inside the bundle and never `generated.at`, `verified` or the
+config. Each file is checked just before its atomic write; a link swapped in
+between the check and the rename can still race.
 `validate_bundle` spawns read-only `git log`/`git show` calls for one lint
 (`generated-at-drift`), and only for a concept that records no
 `x-okfit-integrity.generated.body` — a bundle stamped with digests needs no git at
-all; a read is not a write, and the promise stands. Six
+all; a read is not a write. Seven
 tools cover orientation, discovery, and validation; the bundle index plus
 one resource per concept expose the bundle's own markdown to a client's
 @-mention UI.
@@ -41,7 +44,8 @@ or `.config/okfit.toml`.
 | `get_concept` | One concept by id: its whole decoded frontmatter, the file's raw markdown text, its bundle-relative path, every outgoing link, and the trust signal: `tier`, `integrity`, `stale` and `drift` (reason and who edited it, or null). |
 | `concept_neighbors` | A concept's graph neighbours — everything it links to and everything that links to it — each with its node kind and, for a concept target, its full summary. |
 | `stale_report` | Every concept whose `stale_after` instant has passed, each with its summary and how many whole days past it, as of now or an explicit instant, plus a `drifted` array of concepts edited since a human verified them. |
-| `validate_bundle` | The same conformance and lint report `okfit validate --format json` produces, unchanged. Its `engine_version` and `okf_version` match the CLI's over one bundle; `okfit_version` is this package's own version and `producer` is `@okfit/mcp`. Optional `documents: [{ path, text }]` validates unsaved text (bundle-relative paths, a new file only under an existing directory) without writing it. |
+| `validate_bundle` | The same conformance and lint report `okfit validate --format json` produces, unchanged. Its `engine_version` and `okf_version` match the CLI's over one bundle; `okfit_version` is this package's own version and `producer` is `@okfit/mcp`. Optional `target: "0.3"` adds the migration findings as `migrate` diagnostics (counted in `summary.migration_findings`, never in `exit_code`). Optional `documents: [{ path, text }]` validates unsaved text (bundle-relative paths, a new file only under an existing directory) without writing it. |
+| `apply_migration_fixes` | Plans and writes the two safe fixes `okfit validate --target 0.3 --fix` makes (`target: "0.3"`; optional `files`, `only`, `dry_run`, default false). Returns `applied`, `refused` (with reasons, as data), `drifts` and `dry_run`. Call `validate_bundle` with `target` first, then this with `dry_run: true`. |
 
 ## Resources
 

@@ -1,0 +1,95 @@
+import { ToolRefusal } from "@effected/mcp-kit";
+import { TargetResolutionError, Targets, applyMigrationFixes } from "@okfit/engine";
+import type { Semaphore } from "effect";
+import { Effect } from "effect";
+import { Tool } from "effect/ai";
+import { McpToolError } from "../errors.js";
+import { resolveNow } from "../internal/resolveNow.js";
+import { loadToolContext } from "../internal/toolContext.js";
+import type { ApplyMigrationFixesParams } from "../schema/tools.js";
+import { ApplyMigrationFixesSuccess, ApplyMigrationFixesParams as Params } from "../schema/tools.js";
+
+const DESCRIPTION =
+	"Writes the two safe fixes `okfit validate --target 0.3 --fix` makes: references that resolve only from the bundle root, and the okf_version declaration. Call validate_bundle with target first, then this with dry_run: true. Refusals come back with reasons; drifts lists concepts to re-verify. Writes are confined to the bundle root; a link swapped in at the last instant can still redirect one.";
+
+/**
+ * The one tool that writes. Annotated `Destructive` false explicitly (it defaults to true unless `Readonly`):
+ * both fixes only add text and change no meaning under the target. `Idempotent`: a second call plans no edits.
+ * No `ToolReplay`: a replayed first result would be wrong once the bundle changed.
+ *
+ * @public
+ */
+export const applyMigrationFixesTool = Tool.make("apply_migration_fixes", {
+	description: DESCRIPTION,
+	parameters: Params,
+	success: ApplyMigrationFixesSuccess,
+	failure: McpToolError,
+})
+	.annotate(Tool.Title, "Apply the OKF migration fixes")
+	.annotate(Tool.Readonly, false)
+	.annotate(Tool.Destructive, false)
+	.annotate(Tool.Idempotent, true)
+	.annotate(Tool.OpenWorld, false);
+
+/**
+ * Plans the fixes over disk and, unless `dry_run`, writes them through the engine's `applyMigrationFixes`, inside
+ * `lock` so two calls never interleave. A refusal (the version hold, a lost computation, a file that links out, a
+ * file changed since the plan, a file changed during the load) is data in `refused`, never an `isError`. A bad
+ * `files` entry, a failure while planning, and a failure while writing are `isError` failures: a write failure
+ * names the files already written (nothing is rolled back), a planning failure says nothing was written.
+ *
+ * @public
+ */
+export const handleApplyMigrationFixes = (
+	projectRoot: string,
+	params: ApplyMigrationFixesParams,
+	lock: Semaphore.Semaphore,
+) =>
+	lock.withPermit(
+		Effect.gen(function* () {
+			const ctx = yield* loadToolContext(projectRoot);
+			const now = yield* resolveNow(undefined);
+			const dryRun = params.dry_run ?? false;
+			const files =
+				params.files === undefined
+					? undefined
+					: (yield* Targets.resolve(params.files, ctx.bundle, projectRoot, { files: true }).pipe(
+							Effect.mapError((cause) =>
+								cause instanceof TargetResolutionError
+									? ToolRefusal.refuse(cause.message, {
+											hint: "Give concept ids or project-relative paths of files in the bundle.",
+											suggestedTool: "list_concepts",
+										})
+									: ToolRefusal.refuse(String(cause), { hint: "The targets could not be resolved." }),
+							),
+						)).map((target) => target.path);
+			const plan = yield* applyMigrationFixes({
+				bundle: ctx.bundle,
+				config: ctx.config,
+				target: params.target,
+				now,
+				dryRun,
+				...(files === undefined ? {} : { files }),
+				...(params.only === undefined ? {} : { only: params.only }),
+			}).pipe(
+				Effect.mapError((cause) =>
+					ToolRefusal.refuse(
+						// End the reason with a period: the client joins the hint straight after it.
+						`${(cause._tag === "MigrationWriteError" ? cause.message : `${cause.message}; no file was written`).replace(/[.;\s]+$/, "")}.`,
+						{
+							hint: "Fix the cause, then call apply_migration_fixes again: it plans only what remains.",
+							suggestedTool: "validate_bundle",
+						},
+					),
+				),
+			);
+			return {
+				root: ctx.bundleRoot,
+				target: params.target,
+				applied: plan.edits.map((edit) => ({ path: edit.path, fixes: edit.fixes })),
+				refused: plan.refused,
+				drifts: plan.drifts,
+				dry_run: dryRun,
+			};
+		}),
+	);

@@ -1,16 +1,16 @@
 ---
 type: Module
 title: MCP
-description: The okfit-mcp Model Context Protocol server, exposing six read-only tools and static concept resources over stdio.
+description: The okfit-mcp Model Context Protocol server, exposing six read-only tools, one that writes the safe OKF migration fixes, and static concept resources over stdio.
 status: stable
 resource: ../../packages/mcp
 x-okfit-kind: package
 generated:
   by: okfit/claude-code
-  at: 2026-11-26T06:24:20Z
+  at: 2026-11-28T04:43:17Z
 x-okfit-integrity:
   generated:
-    body: 629d0795a5628468
+    body: 59d2290f26206e30
 ---
 
 # MCP
@@ -19,20 +19,21 @@ x-okfit-integrity:
 
 `@okfit/mcp` is the `okfit-mcp` bin. It implements MCP tools over
 `@okfit/core`: `list_concepts`, `get_concept`, `concept_neighbors`,
-`stale_report`, `validate_bundle`, and `describe_vocabulary` — see
+`stale_report`, `validate_bundle`, `describe_vocabulary` and the write tool `apply_migration_fixes` — see
 `okf/interfaces/okfit-mcp.md` for the exact contract. It gives agents
 structured access to an OKF bundle (`packages/mcp/README.md:3`). `describe_vocabulary` also returns the
 resolved profile's `docs_presets`. For the
 `generated-at-drift` lint's fallback tier (a concept with no recorded
 `x-okfit-integrity.generated.body` or a legacy `generated.body_sha256`), `validate_bundle` still spawns read-only `git
 log`/`git show` through its `Git`/`GitHistory` dependencies — the server's
-"writes nothing, ever" promise stands, since a read is not a write. For a
+read-only promise of the six read tools stands, since a read is not a write. For a
 migrated concept the same lint now runs as pure content comparison
 through `Digest.Digest`, also part of `validate_bundle`'s platform services,
 with no git call at all — see [Every okfit digest lives in one integrity
 family](../decisions/integrity-family.md). `validate_bundle` also reports
-the `verified-drift` lint, since it runs the same engine validation; the
-tools stay read-only and never write `x-okfit-integrity` (see [okfit's keys carry the x-okfit- prefix](../decisions/okfit-keys-carry-x-okfit-prefix.md)). `list_concepts` filters by
+the `verified-drift` lint, since it runs the same engine validation, and an optional
+`target` (`"0.3"`) adds `migrate` diagnostics that never change `exit_code`; the
+read tools stay read-only, and no tool writes `x-okfit-integrity.verified` (see [okfit's keys carry the x-okfit- prefix](../decisions/okfit-keys-carry-x-okfit-prefix.md)). `list_concepts` filters by
 `verified` (`true` keeps a current, bound human verification; `false` keeps
 concepts with no current verification), `drifted`, `stale` and `current`, `get_concept` reports tier,
 integrity, stale, drift, `raw_status` and the `replacement` of a deprecated
@@ -42,6 +43,8 @@ trust signals come from [Profiles](profiles.md)' `Trust.evaluate` and are
 computed even when the `verified-drift` lint is off. The server
 instructions carry a trust paragraph, while the resource descriptions stay
 unchanged because they are fixed at boot.
+
+`apply_migration_fixes` is the one tool that writes: the two safe OKF 0.3 fixes, inside the bundle, with refused fixes returned as data, calls serialised by one semaphore, and `generated.at`, `verified` and the config never touched. See [The MCP server writes through one tool, and only the two safe migration fixes](../decisions/mcp-writes-only-safe-fixes.md).
 
 This package depends on [Engine](engine.md) directly -- for the platform
 layer (`OkfitPlatform`), the config/bundle loading `validate_bundle`
@@ -61,7 +64,7 @@ equivalents](../decisions/effected-kit-adoption.md).
 
 The server implements MCP over stdio, on `@effected/mcp-kit`'s
 `McpStdio`/`McpToolkit` (themselves built on `effect/ai/McpServer`):
-six read-only tools and static concept resources; the resources read
+six read-only tools, one write tool and static concept resources; the resources read
 confined to the bundle at the moment of reading (core's `readConfinedString`: open, resolve, compare identity); see
 `okf/interfaces/okfit-mcp.md`. `list_concepts`, `get_concept` and
 `concept_neighbors` delegate to [Engine](engine.md)'s `ConceptQuery`; the
@@ -79,8 +82,8 @@ on](../decisions/comparable-version.md)),
 request with their build logs on stderr; its three-adapter `protocols` list and the exported
 `SERVER_INSTRUCTIONS` string -- see [The MCP server is Effect-native and
 lists the stateless 2026-07-28 adapter
-first](../decisions/mcp-protocol-versions.md)), `toolkit.ts` (`OkfitToolkit`, the six tools plus
-handler wiring; tools declare no `dependencies`, because in Effect 4.1 a
+first](../decisions/mcp-protocol-versions.md)), `toolkit.ts` (`OkfitToolkit`, the seven tools plus
+handler wiring and the write tool's semaphore; tools declare no `dependencies`, because in Effect 4.1 a
 declared dependency becomes a per-request `McpRequest` requirement --
 `ToolsLayer` instead captures the platform services (the exported
 `ToolServices`: FileSystem, Path, AppDirs, Xdg, Digest, Git, GitHistory)

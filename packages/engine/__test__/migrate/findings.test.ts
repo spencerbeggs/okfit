@@ -1,9 +1,9 @@
 import { assert, describe, it } from "@effect/vitest";
 import type { LoadedBundle } from "@okfit/core";
-import { Bundle, OkfitConfig } from "@okfit/core";
+import { Bundle, OkfVersion, OkfitConfig } from "@okfit/core";
 import { DateTime, Effect, Option } from "effect";
 import type { MigrationFinding } from "../../src/migrate/findings.js";
-import { migrationFindings } from "../../src/migrate/findings.js";
+import { migrationFindings, readsOlderThan } from "../../src/migrate/findings.js";
 import { readMarkdownSources } from "../../src/move/sources.js";
 import { collect, sort } from "../../src/render/sort.js";
 import { run } from "../../src/validate/run.js";
@@ -551,4 +551,41 @@ describe("run with a target", () => {
 			}),
 		);
 	});
+});
+
+describe("readsOlderThan", () => {
+	const declaring = (version: string | undefined): ProjectSeed => {
+		const { "okf/index.md": _index, ...rest } = V03_PROJECT;
+		return {
+			...rest,
+			"okf/index.md":
+				version === undefined
+					? "# Acme\n"
+					: `---\nokf_version: ${version}\ntitle: Acme\ndescription: Acme.\nlicense: CC-BY-4.0\n---\n\n# Acme\n`,
+		};
+	};
+	const noIndex = (): ProjectSeed => {
+		const { "okf/index.md": _index, ...rest } = V03_PROJECT;
+		return rest;
+	};
+	const cases: ReadonlyArray<readonly [string, ProjectSeed, boolean]> = [
+		["undeclared", declaring(undefined), true],
+		["0.1", declaring('"0.1"'), true],
+		["0.2", declaring('"0.2"'), true],
+		["0.3", declaring('"0.3"'), false],
+		["0.4", declaring('"0.4"'), false],
+		["0.10", declaring("0.10"), false],
+		["x.y", declaring('"x.y"'), false],
+		["no root index", noIndex(), true],
+	];
+
+	it.effect("matches the legacy reading for 0.3", () =>
+		Effect.gen(function* () {
+			for (const [label, seed, expected] of cases) {
+				const bundle = yield* Bundle.load({ root: ROOT }).pipe(Effect.provide(projectPlatform(seed)));
+				assert.strictEqual(readsOlderThan(bundle, "0.3"), expected, label);
+				assert.strictEqual(readsOlderThan(bundle, "0.3"), OkfVersion.legacyFallbacks(bundle), label);
+			}
+		}),
+	);
 });

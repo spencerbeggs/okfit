@@ -44,6 +44,7 @@ import { Derivation, Trust } from "@okfit/profiles";
 import type { DateTime } from "effect";
 import { Effect, Option, Result, Schema } from "effect";
 import type { Digest } from "effect/crypto";
+import { hasBom, withoutBom } from "../convert/bom.js";
 import { toLspRange } from "../convert/range.js";
 import type { Range, TextEdit, WorkspaceEdit } from "../protocol/types.js";
 import type { OpenDocuments } from "../session/documents.js";
@@ -113,7 +114,7 @@ export const conceptSnapshot = (
 export interface EditTarget {
 	/** The owning session: its `folder` is the actor-resolution cwd, and its identity keys a per-session cache. */
 	readonly handle: SessionHandle;
-	/** The open editor buffer's text, else the file as the last revalidate loaded it. */
+	/** The open editor buffer's text, BOM included, else the file as the last revalidate loaded it. */
 	readonly text: string;
 	/** The open editor buffer's version, else `null` (the document is not open). */
 	readonly version: number | null;
@@ -128,7 +129,9 @@ export interface EditTarget {
 	 * malformed, or has no `at`; with no `generated` at all, a legacy top-level `timestamp` stands in, as core folds it (D-15). A verification before it would not be current (5.3), so no verify edit is offered.
 	 */
 	readonly generated: { readonly by: Actor; readonly at: DateTime.Utc } | undefined;
-	/** The frontmatter block, opening fence through closing fence, as an LSP range over `text`. */
+	/** Whether `text` starts with a BOM (the editor's buffer keeps it; the loaded source does not). Every offset in `text` counts it. */
+	readonly bom: boolean;
+	/** The frontmatter block, opening fence through closing fence, as an LSP range over `text`; a hit-test only, never an edit range. A BOM buffer's block starts at 0:0 (the BOM included), so a cursor at the file's very start is inside it. */
 	readonly frontmatter: Range;
 }
 
@@ -179,7 +182,10 @@ export const editTarget = (
 		const open = yield* documents.get(path);
 		const text = Option.isSome(open) ? open.value.text : concept.value.document.source;
 		const version = Option.isSome(open) ? open.value.version : null;
-		const split = FrontmatterSource.split(text);
+		// A leading BOM reads as no fence by default (effected#1451); `bom: "skip"` steps over it and keeps every offset
+		// relative to `text` as passed, BOM included.
+		const bom = hasBom(text);
+		const split = FrontmatterSource.split(text, { bom: "skip" });
 		if (split.frontmatter === undefined) return Option.none();
 		const parsed = yield* Effect.option(YamlDocument.parse(split.frontmatter.value));
 		if (Option.isNone(parsed)) return Option.none();
@@ -217,6 +223,8 @@ export const editTarget = (
 			version,
 			status,
 			verified: verifiedEntries,
+			bom,
+			// A hit-test only (never an edit range): a BOM buffer's block starts at 0:0, so a cursor at the very start of the file is inside it.
 			frontmatter: toLspRange(text, DiagnosticRange.fromOffset(text, 0, split.bodyOffset)),
 		});
 	});
@@ -250,13 +258,15 @@ export const statusTextEdits = (
 	);
 
 /**
- * The content digest of `text` as the editor holds it: the parsed frontmatter
+ * The content digest of `buffer` as the editor holds it, without its BOM: the parsed frontmatter
  * and body hashed exactly as `Bundle.load` + `Derivation.contentDigest` do for
  * a file. `Unsupported` (`yaml-parse-error`) when the frontmatter does not parse;
  * `Unhashable` when a value cannot be canonicalized (an unpaired surrogate, okfit#327).
  */
-const contentDigestOf = (text: string): Effect.Effect<string, EditFailure, Digest.Digest> =>
+const contentDigestOf = (buffer: string): Effect.Effect<string, EditFailure, Digest.Digest> =>
 	Effect.gen(function* () {
+		// The loader decodes a file without its BOM, so that is the text it hashes.
+		const text = withoutBom(buffer);
 		const unparseable = (): EditFailure => ({ _tag: "Unsupported", key: "verified", shape: "yaml-parse-error" });
 		const parsed = MarkdownDocument.parseResult(text, MarkdownParseOptions.make({ frontmatter: true }));
 		if (Result.isFailure(parsed)) return yield* Effect.fail(unparseable());
@@ -421,6 +431,42 @@ export const resolveActor = (handle: SessionHandle): Effect.Effect<string, EditF
 export const versionedEdit = (uri: string, target: EditTarget, edits: ReadonlyArray<TextEdit>): WorkspaceEdit => ({
 	documentChanges: [{ textDocument: { uri, version: target.version }, edits: [...edits] }],
 });
+
+/** Whether `code` is the first unit of a surrogate pair. */
+const isHighSurrogate = (code: number): boolean => code >= 0xd800 && code <= 0xdbff;
+/** Whether `code` is the second unit of a surrogate pair. */
+const isLowSurrogate = (code: number): boolean => code >= 0xdc00 && code <= 0xdfff;
+
+/**
+ * The one `TextEdit` that turns `before` into `after`: it spans the first to the last differing UTF-16 unit, with
+ * positions computed over `before` the way {@link statusTextEdits} does. Identical texts give an empty edit at `0:0`.
+ * A shared BOM is part of the common prefix and is never covered, and a surrogate pair is never split.
+ *
+ * @internal
+ */
+export const replacementEdit = (before: string, after: string): TextEdit => {
+	if (before === after)
+		return { range: { start: { line: 0, character: 0 }, end: { line: 0, character: 0 } }, newText: "" };
+	const limit = Math.min(before.length, after.length);
+	let prefix = 0;
+	while (prefix < limit && before.charCodeAt(prefix) === after.charCodeAt(prefix)) prefix++;
+	// A high surrogate shared by both would leave the low half on the edit's side of the split.
+	if (prefix > 0 && isHighSurrogate(before.charCodeAt(prefix - 1))) prefix--;
+	let suffix = 0;
+	while (
+		suffix < limit - prefix &&
+		before.charCodeAt(before.length - 1 - suffix) === after.charCodeAt(after.length - 1 - suffix)
+	) {
+		suffix++;
+	}
+	// A low surrogate shared at the start of the suffix would leave its high half on the edit's side.
+	if (suffix > 0 && isLowSurrogate(before.charCodeAt(before.length - suffix))) suffix--;
+	const length = before.length - prefix - suffix;
+	return {
+		range: toLspRange(before, DiagnosticRange.fromOffset(before, prefix, length)),
+		newText: after.slice(prefix, after.length - suffix),
+	};
+};
 
 /** The `NotCurrent` message for each `kind`: blocked, future and near-future each name a different next step. */
 const describeNotCurrent = (failure: Extract<EditFailure, { readonly _tag: "NotCurrent" }>): string => {

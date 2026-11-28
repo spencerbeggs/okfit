@@ -6,6 +6,7 @@ import {
 	derivedStatusOf,
 	describeFailure,
 	editTarget,
+	replacementEdit,
 	resolveActor,
 	statusTextEdits,
 	verifiedStableTextEdits,
@@ -17,6 +18,7 @@ import { makeSessionRegistry } from "../../src/session/registry.js";
 import { withBinding } from "../utils/digest.js";
 import { copyFixtureProject } from "../utils/fixture.js";
 import { testPlatform, testPlatformWithGitDefect, testPlatformWithIdentity } from "../utils/platform.js";
+import { applyTextEdit } from "../utils/textEdits.js";
 
 /**
  * `features/edits.ts` wired against `makeSessionRegistry` and a bare
@@ -576,4 +578,61 @@ describe("describeFailure for NotCurrent (#470)", () => {
 			assert.strictEqual(yield* kindAt("2026-01-31T23:54:59Z"), "future");
 		}).pipe(Effect.provide(testPlatform())),
 	);
+});
+
+describe("replacementEdit (#489)", () => {
+	it("an insert mid-line is a zero-width range at that position", () => {
+		const edit = replacementEdit("a [P](p.md) b\n", "a [P](/p.md) b\n");
+		assert.deepStrictEqual(edit.range, { start: { line: 0, character: 6 }, end: { line: 0, character: 6 } });
+		assert.strictEqual(edit.newText, "/");
+	});
+	it("identical texts give an empty edit at 0:0", () => {
+		const edit = replacementEdit("same\n", "same\n");
+		assert.deepStrictEqual(edit.range, { start: { line: 0, character: 0 }, end: { line: 0, character: 0 } });
+		assert.strictEqual(edit.newText, "");
+	});
+	it("a change on line 3 after a CRLF prefix has the right line and character", () => {
+		const before = "one\r\ntwo\r\nsee [P](p.md)\r\n";
+		const edit = replacementEdit(before, before.replace("(p.md)", "(/p.md)"));
+		assert.deepStrictEqual(edit.range.start, { line: 2, character: 8 });
+		assert.strictEqual(applyTextEdit(before, edit), before.replace("(p.md)", "(/p.md)"));
+	});
+	it("a BOM on both texts is kept: the edit never reaches it", () => {
+		const before = '\uFEFF---\nokf_version: "0.2"\n---\n';
+		const after = before.replace("0.2", "0.3");
+		const edit = replacementEdit(before, after);
+		assert.strictEqual(applyTextEdit(before, edit), after);
+		assert.isTrue(edit.range.start.line > 0 || edit.range.start.character >= 1);
+	});
+	it("does not split a surrogate pair", () => {
+		const before = "x \u{1F600} y";
+		const after = "x \u{1F601} y";
+		const edit = replacementEdit(before, after);
+		assert.strictEqual(applyTextEdit(before, edit), after);
+		assert.isTrue(edit.newText.length % 2 === 0);
+	});
+	it("applying the edit reproduces after, for assorted pairs", () => {
+		const pairs: ReadonlyArray<readonly [string, string]> = [
+			["", "abc"],
+			["abc", ""],
+			["aXa", "aa"],
+			["aa", "aXXa"],
+			["line\nline\n", "line\nnew\nline\n"],
+		];
+		for (const [before, after] of pairs)
+			assert.strictEqual(applyTextEdit(before, replacementEdit(before, after)), after);
+	});
+	it("a change at the very end, an empty before and a multi-line change all reproduce after", () => {
+		const end = replacementEdit("abc\nxyz", "abc\nxyzQ");
+		assert.deepStrictEqual(end.range, { start: { line: 1, character: 3 }, end: { line: 1, character: 3 } });
+		assert.strictEqual(end.newText, "Q");
+		const empty = replacementEdit("", "abc\n");
+		assert.deepStrictEqual(empty.range, { start: { line: 0, character: 0 }, end: { line: 0, character: 0 } });
+		assert.strictEqual(empty.newText, "abc\n");
+		const before = "one\ntwo\nthree\nfour\n";
+		const after = "one\n2\n3\nfour\n";
+		const multi = replacementEdit(before, after);
+		assert.deepStrictEqual(multi.range, { start: { line: 1, character: 0 }, end: { line: 2, character: 5 } });
+		assert.strictEqual(applyTextEdit(before, multi), after);
+	});
 });

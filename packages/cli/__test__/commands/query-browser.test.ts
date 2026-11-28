@@ -12,6 +12,7 @@ import {
 	detailHeader,
 	filterRows,
 	groupByType,
+	markers,
 	visibleRows,
 	wrapBody,
 } from "../../src/commands/query-browser-state.js";
@@ -300,5 +301,22 @@ describe("detailHeader status (OKF 0.3 5.4)", () => {
 	it("shows unknown(<raw>) for a status outside the vocabulary, the plain status otherwise", () => {
 		assert.include(header({ status: "unknown", raw_status: "archived" }), "status: unknown(archived)  tier:");
 		assert.include(header({ status: "draft" }), "status: draft  tier:");
+	});
+
+	it("names the staleness, telling a malformed stale_after from a fresh one (#464)", () => {
+		assert.include(header({ staleness: "malformed" }), "staleness: malformed");
+		assert.include(header({ staleness: "fresh" }), "staleness: fresh");
+		assert.notInclude(header({ staleness: "fresh" }), "stale: ");
+	});
+});
+
+describe("markers (#464)", () => {
+	it("marks drifted, stale and a malformed stale_after, each only when it applies", () => {
+		const of = (integrity: string, stale: boolean, staleness: string) => markers({ integrity, stale, staleness });
+		assert.strictEqual(of("current", false, "fresh"), "");
+		assert.strictEqual(of("none", false, "unknown"), "");
+		assert.strictEqual(of("current", true, "stale"), "stale");
+		assert.strictEqual(of("current", false, "malformed"), "malformed stale_after");
+		assert.strictEqual(of("drifted", true, "stale"), "drifted  stale");
 	});
 });

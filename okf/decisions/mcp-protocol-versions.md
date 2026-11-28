@@ -6,7 +6,7 @@ tags:
   - architecture
 generated:
   by: okfit/claude-code
-  at: 2026-11-02T19:16:31Z
+  at: 2026-11-28T04:43:17Z
 status: stable
 x-okfit-supersedes: mcp-effect-native-legacy-era.md
 sources:
@@ -37,13 +37,15 @@ verified:
     at: 2026-11-24T06:53:02Z
   - by: human:spencer
     at: 2026-11-24T22:21:07Z
+  - by: human:spencer
+    at: 2026-11-28T19:32:10Z
 x-okfit-integrity:
   generated:
-    body: 2c321e613b67747f
+    body: 047ccb8186953e4f
   verified:
     by: human:spencer
-    at: 2026-11-24T22:21:07Z
-    content: 2db20460ccec0fa5
+    at: 2026-11-28T19:32:10Z
+    content: 461a18daf583ffd0
 ---
 
 # The MCP server is Effect-native and lists the stateless 2026-07-28 adapter first
@@ -93,7 +95,7 @@ routes to that adapter; a sessionless request with no `_meta` falls to
 `initialize` result (`2025-11-25` / `2025-06-18`) and the
 `server/discover` result (`2026-07-28`); the e2e tests assert identity,
 not a substring. It is the agent-facing orientation, distinct from the
-one-line `description`: the tools are read-only; start with
+one-line `description`: every tool but `apply_migration_fixes` is read-only, and that tool writes the two safe migration fixes (dry run first; see [the write tool's Decision](mcp-writes-only-safe-fixes.md)); start with
 `describe_vocabulary`, then `list_concepts`; ids are bundle-relative paths
 without `.md`; every successful `tools/call` carries `structuredContent`
 plus a JSON rendering in `content[0].text`; an id that names no concept is

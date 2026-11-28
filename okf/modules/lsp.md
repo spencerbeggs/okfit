@@ -10,10 +10,10 @@ tags:
   - dx
 generated:
   by: okfit/claude-code
-  at: 2026-11-27T20:43:45Z
+  at: 2026-11-28T19:09:45Z
 x-okfit-integrity:
   generated:
-    body: 51a3aa9872fd4557
+    body: 6e7eaea30ddacc9b
 ---
 
 # LSP
@@ -29,8 +29,7 @@ any document under a discovered bundle root. It discovers a bundle per
 workspace folder the same way the CLI and MCP server do, and republishes
 diagnostics as
 documents open, change, save, or close. It
-writes nothing to the bundle, ever — the same promise [MCP](mcp.md) makes,
-carried to a second front end. Phase 4 (2026-09-23) added precise
+writes nothing to the bundle, ever — the promise [MCP](mcp.md)'s read tools make; the server's one write tool has no editor counterpart, since the client applies the editor's edits. Phase 4 (2026-09-23) added precise
 diagnostic ranges, config reload, and navigation (hover, document links,
 definition, references, workspace symbols); phase 5 (2026-09-23) added
 code actions, commands, and inlay hints -- every edit they offer is
@@ -92,8 +91,11 @@ stable` action). Every other failure still omits the action, and a client
 without `disabledSupport` gets the set above unchanged. The server only sends
 the disabled action; what a client then shows for it is the client's choice
 (`CodeActionOptions`; `serve` reads the capability once, in `onInitialize`). The buffer's `verified` is decoded through core's
-`Verification.List`, which accepts a bare mapping. `registerCommands` (`src/features/commands.ts`) answers
-`workspace/executeCommand` for the four `OKFIT_COMMANDS`:
+`Verification.List`, which accepts a bare mapping. A buffer that starts with a
+BOM decodes as a concept (the engine's overlay reads it as its file on disk
+would); the server maps every range it sends, and every position it receives,
+by one character on line 0 (`convert/bom.ts`), and no edit covers the BOM (#532); a location into a closed on-disk BOM file is in BOM-less coordinates, as VS Code strips the BOM. `registerCommands` (`src/features/commands.ts`) answers
+`workspace/executeCommand` for the five `OKFIT_COMMANDS`:
 `okfit.lsp.setStatus [uri, status]`, `okfit.lsp.markVerified [uri]` and
 `okfit.lsp.verifyAndMarkStable [uri]` compute a `TextEdit` and send it to
 the client with `workspace/applyEdit`, answering the client's own result
@@ -103,7 +105,22 @@ status is not `draft`, plus `AlreadyVerified`, `ActorUnresolved` and
 both fail `UnknownStatusCannotBeVerified` on a concept whose status is outside
 the vocabulary, and the editor has no exception like the CLI's `--stable`); `okfit.lsp.revalidate
 [rootUri?]` schedules a `full` revalidate on one named bundle root or every
-live session and answers the root URIs revalidated. Both features share
+live session and answers the root URIs revalidated. `okfit.lsp.applyMigrationFix
+[uri, kind]` is the command behind the migration quick fixes: it revalidates
+and settles, plans one fix kind for that one file over the open buffers
+(`BundleSession.planMigration`, one at a time per server), refuses with the engine's own text rather than
+apply (a link out of the bundle, a file changed since load, the version fix
+while a root-only reference remains, a bundle already at 0.3), refuses a buffer
+whose version moved meanwhile, and sends one versioned `workspace/applyEdit`
+built by `replacementEdit`, which never covers or doubles a BOM. It is a command
+because a code action's edit carries no version on the client side; the quick fix
+carries the command and no edit, one per fix kind, in any bundle file, and a
+concept whose integrity is current gets "(then re-verify)" in the title. The
+server still writes nothing: the client applies the edit, so only the plan-time
+guards run (the engine's write-time recheck does not): an open buffer is protected
+by the versioned edit, an unopened file by a re-read after planning that refuses
+a file changed on disk, and the version fix is refused at plan time until every
+path fix has landed. Both features share
 `features/edits.ts`: `editTarget` reads the document's current text and
 version from the diagnostics feature's open-document memory (else the file
 as loaded, version `null`), `statusTextEdits`/`verifiedTextEdits`/`verifiedStableTextEdits` wrap
@@ -119,13 +136,15 @@ buffer at request time. `registerInlayHints` (`src/features/inlayHints.ts`)
 answers `textDocument/inlayHint` with up to two hints per concept, computed
 by the pure `hintsFor(concept, now)`: a trust/staleness hint (`unverified`,
 `machine-confirmed`, or `human-reviewed by <by>` for the newest current human
-entry, `· stale` appended when
-stale, `· drifted` when drifted) anchored after the `status:` value when present, else after
-`type:`; and, only when `generated.at` is set, an age hint (`today`, `1 day
-ago`, `N days ago`) after its value. All three features answer `[]`/fail
-closed the same way navigation does: a missing session, an unloaded
-bundle, a non-`file:` URI, or a path outside every bundle root, never a
-hang.
+entry, `· stale` appended when stale, `· drifted` when drifted) anchored
+after the `status:` value when present, else after `type:` (a `status`
+outside the vocabulary anchors on `status` and its label opens `not a
+recognised status ·`; `null`, `""`, `[]` (an empty list) or absent stays on
+`type:`); and, only when `generated.at` is set, an age hint (`today`,
+`1 day ago`, `N days ago`) after its value. All three features answer
+`[]`/fail closed the same way navigation does: a missing session, an
+unloaded bundle, a non-`file:` URI, or a path outside every bundle root,
+never a hang.
 
 ## Navigation
 
@@ -246,6 +265,20 @@ seam](../decisions/lsp-reference-transport.md).
 - A bundle-level diagnostic (engine file `""`) publishes against the
   bundle root's `index.md`, together with that file's own diagnostics in one
   notification: either changing resends both.
+- The OKF 0.3 migration report is part of the diagnostics. Every session is
+  built with `migrationTarget: OKF_SPEC_VERSION` (a rebuilt one after a config
+  reload included), and the engine decides on each revalidate: a bundle that
+  reads as older than 0.3 carries `migrate` diagnostics (at least one version
+  finding: `okf-version-older`, or `okf-version-undeclared` when none is
+  declared), a current one carries none. There is no toggle and no source action. An edit to the open
+  `index.md`'s `okf_version` clears or restores the report from every file on
+  the next revalidate. A fixable finding's diagnostic carries `data: { source:
+  "migrate", fix }` with the fix kind, for a client to act on; a finding with
+  nothing to fix (an undeclared bundle with no root index, say) carries no `fix`.
+  An existing v0.2 or undeclared bundle therefore shows warnings as soon as
+  it is opened (a version finding plus one per root-only link), and VS Code's
+  language status item turns to a warning for it until it declares
+  `okf_version: "0.3"`.
 - A revalidate that fails logs one warning naming the bundle root and
   publishes nothing.
 - A non-`file:` URI, and any document outside every discovered bundle

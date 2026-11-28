@@ -56,7 +56,7 @@ describe("crash guards", () => {
 				yield* server.send({ jsonrpc: "2.0", id: 2, method: "tools/list" });
 				const { response } = yield* server.readUntilResponse(2);
 				const tools = (response as { readonly result: { readonly tools: ReadonlyArray<unknown> } }).result.tools;
-				assert.strictEqual(tools.length, 6);
+				assert.strictEqual(tools.length, 7);
 				// The report is raised one tick after the first connect, so it can land
 				// after the responses above: wait on stderr (real clock) rather than read it once.
 				const stderr = yield* server.stderrUntil((text) => text.includes("[injected]"), { timeout: "5 seconds" });

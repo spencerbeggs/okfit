@@ -82,7 +82,7 @@ const FLOW_SOURCE = `---
 # Flow Concept
 `;
 
-/** A leading BOM, so every offset `FrontmatterEdits` returns must be a whole-file offset into the BOM'd source. */
+/** A leading BOM: every offset `FrontmatterEdits` returns is a whole-file offset into the BOM'd source, which is the editor's buffer. */
 const BOM_SOURCE = `﻿---
 type: Module
 title: Bom Concept
@@ -506,22 +506,46 @@ describe("registerCodeActions", () => {
 			}).pipe(Effect.scoped),
 	);
 
-	it.live(
-		"a leading BOM: core never decodes the file as a concept at all (`frontmatter-missing`), so no offset ever needs BOM adjustment -- same as a non-concept file (positive control above)",
-		() =>
-			Effect.gen(function* () {
-				const h = yield* makeServeHarness({ platform: noIdentityPlatform });
-				yield* Effect.promise(() => writeFile(join(h.root, "okf", "modules", "bom.md"), BOM_SOURCE, "utf8"));
-				yield* h.initialize;
-				yield* h.open("okf/modules/bom.md");
-				const published = yield* h.nextPublish();
-				assert.isTrue(published.diagnostics.some((entry) => entry.code === "frontmatter-missing"));
-
-				const uri = h.uriOf("okf/modules/bom.md");
-				const actions = yield* requestCodeAction(h.client, uri);
-				assert.deepStrictEqual(actions, []);
-			}).pipe(Effect.scoped),
-	);
+	for (const [eolName, eol] of [
+		["LF", "\n"],
+		["CRLF", "\r\n"],
+	] as const) {
+		it.live(
+			`a leading BOM (${eolName}): the buffer is a concept, every status action is offered, and applying one keeps the BOM`,
+			() =>
+				Effect.gen(function* () {
+					const h = yield* makeServeHarness({ platform: noIdentityPlatform });
+					const source = BOM_SOURCE.replaceAll("\n", eol);
+					const uri = yield* openConcept(h, "okf/modules/bom.md", source);
+					// Line 0, character 1: just after the BOM, where the opening fence starts in the editor.
+					const actions = yield* requestCodeAction(h.client, uri, {
+						range: { start: { line: 0, character: 1 }, end: { line: 0, character: 1 } },
+					});
+					assert.deepStrictEqual(actions.map(titleOf), [
+						"Set status: draft",
+						"Set status: stable",
+						"Set status: deprecated",
+					]);
+					const draft = changeOf(actions[0] as CodeAction, uri);
+					const applied = applyTextEdit(source, draft.edit);
+					assert.isTrue(applied.startsWith("\uFEFF"));
+					assert.include(applied, `status: draft${eol}`);
+					// no edit the server sends covers the BOM.
+					for (const action of actions) {
+						const { edit } = changeOf(action, uri);
+						assert.isTrue(edit.range.start.line > 0 || edit.range.start.character >= 1);
+					}
+					// a request range on the BOM itself still intersects the frontmatter block.
+					const onBom = yield* requestCodeAction(h.client, uri, {
+						range: { start: { line: 0, character: 0 }, end: { line: 0, character: 1 } },
+					});
+					assert.strictEqual(onBom.length, actions.length);
+					// a collapsed request at 0:0, the cursor at the very start of a raw-text BOM file, is inside the block too.
+					const collapsed = yield* requestCodeAction(h.client, uri, { range: FRONTMATTER });
+					assert.deepStrictEqual(collapsed.map(titleOf), actions.map(titleOf));
+				}).pipe(Effect.scoped),
+		);
+	}
 
 	it.live(
 		"a `verified-drift` diagnostic: a preferred `Re-verify as <actor>` quick fix, and applying it clears the drift",
@@ -771,6 +795,101 @@ describe("registerCodeActions says why it offers no verify action (#473)", () =>
 				assert.isFalse(actions.some((action) => action.kind === "okfit.verify"));
 				assert.isTrue(actions.every((action) => action.disabled === undefined));
 			}
+		}).pipe(Effect.scoped),
+	);
+});
+
+describe("registerCodeActions: the migrate quick fixes (#489)", () => {
+	const migrateDiagnostic = (fix: string | undefined, code = "root-relative-path"): LspDiagnostic => ({
+		range: { start: { line: 9, character: 0 }, end: { line: 9, character: 4 } },
+		severity: 2,
+		code,
+		source: "okfit",
+		message: "resolves only from the bundle root",
+		data: fix === undefined ? { source: "migrate" } : { source: "migrate", fix },
+	});
+	const COMMAND = "okfit.lsp.applyMigrationFix";
+
+	it.live(
+		"a fixable migrate diagnostic gets one quick fix per kind, carrying a command and no edit, in a non-concept file too",
+		() =>
+			Effect.gen(function* () {
+				const h = yield* makeServeHarness({ platform: noIdentityPlatform, okfVersion: "0.2" });
+				yield* Effect.promise(() => writeFile(join(h.root, "okf", "log.md"), "# Log\n\nNothing yet.\n", "utf8"));
+				yield* h.initialize;
+				yield* h.open("okf/modules/alpha.md");
+				yield* h.nextPublish();
+				const alpha = h.uriOf("okf/modules/alpha.md");
+				const two = [migrateDiagnostic("root-relative-path"), migrateDiagnostic("root-relative-path")];
+				const alphaActions = yield* requestCodeAction(h.client, alpha, { diagnostics: two, only: ["quickfix"] });
+				assert.strictEqual(alphaActions.length, 1);
+				const [fix] = alphaActions;
+				assert.strictEqual(fix?.kind, "quickfix");
+				assert.strictEqual(fix?.title, "Root the references in this file that resolve only from the bundle root");
+				assert.deepStrictEqual(fix?.diagnostics, two);
+				assert.deepStrictEqual(fix?.command, {
+					title: fix?.title,
+					command: COMMAND,
+					arguments: [alpha, "root-relative-path"],
+				});
+				assert.isUndefined(fix?.edit);
+				const log = h.uriOf("okf/log.md");
+				yield* h.open("okf/log.md");
+				const logActions = yield* requestCodeAction(h.client, log, { diagnostics: two });
+				assert.deepStrictEqual(
+					logActions.map((action) => action.command?.arguments),
+					[[log, "root-relative-path"]],
+				);
+				const both = yield* requestCodeAction(h.client, alpha, {
+					diagnostics: [migrateDiagnostic("okf-version", "okf-version-older"), ...two],
+					only: ["quickfix"],
+				});
+				assert.deepStrictEqual(both.map((action) => action.command?.arguments?.[1]).toSorted(), [
+					"okf-version",
+					"root-relative-path",
+				]);
+				const version = both.find((action) => action.command?.arguments?.[1] === "okf-version");
+				assert.strictEqual(version?.title, 'Declare okf_version "0.3"');
+			}).pipe(Effect.scoped),
+	);
+
+	it.live("a concept whose integrity is current gets ' (then re-verify)'", () =>
+		Effect.gen(function* () {
+			const h = yield* makeServeHarness({ platform: identityPlatform, okfVersion: "0.2" });
+			const uri = yield* openConcept(h, "okf/modules/verified.md", ALREADY_VERIFIED_SOURCE);
+			const actions = yield* requestCodeAction(h.client, uri, {
+				diagnostics: [migrateDiagnostic("root-relative-path")],
+				only: ["quickfix"],
+			});
+			assert.strictEqual(
+				actions[0]?.title,
+				"Root the references in this file that resolve only from the bundle root (then re-verify)",
+			);
+			const plain = yield* requestCodeAction(h.client, h.uriOf("okf/modules/alpha.md"), {
+				diagnostics: [migrateDiagnostic("root-relative-path")],
+				only: ["quickfix"],
+			});
+			assert.isFalse(plain[0]?.title.includes("re-verify"));
+		}).pipe(Effect.scoped),
+	);
+
+	it.live("a migrate diagnostic without fix gets no quick fix, and only okfit.status gets none", () =>
+		Effect.gen(function* () {
+			const h = yield* makeServeHarness({ platform: noIdentityPlatform, okfVersion: "0.2" });
+			yield* h.initialize;
+			yield* h.open("okf/modules/alpha.md");
+			yield* h.nextPublish();
+			const alpha = h.uriOf("okf/modules/alpha.md");
+			const without = yield* requestCodeAction(h.client, alpha, {
+				diagnostics: [migrateDiagnostic(undefined, "computation-locator")],
+				only: ["quickfix"],
+			});
+			assert.deepStrictEqual(without, []);
+			const narrowed = yield* requestCodeAction(h.client, alpha, {
+				diagnostics: [migrateDiagnostic("root-relative-path")],
+				only: ["okfit.status"],
+			});
+			assert.isFalse(narrowed.some((action) => action.command?.command === COMMAND));
 		}).pipe(Effect.scoped),
 	);
 });

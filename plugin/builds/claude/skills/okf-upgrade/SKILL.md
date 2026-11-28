@@ -1,7 +1,7 @@
 ---
 name: okf-upgrade
 description: "Upgrade an OKF bundle to v0.3 with okfit: run the report, apply the safe fixes, and work through what is left. Use when a bundle declares an older okf_version or none, or `okfit validate --target 0.3` reports findings. Trigger phrases -- \"upgrade the bundle to OKF 0.3\", \"move okf to v0.3\", \"okf_version 0.3\", \"what changed in OKF 0.3\"."
-allowed-tools: Read, Grep, Edit, Bash(okfit validate:*), Bash(okfit sync:*), Bash(pnpm exec okfit validate:*), Bash(pnpm exec okfit sync:*), Bash(npx okfit validate:*), Bash(npx okfit sync:*), Bash(node_modules/.bin/okfit validate:*), Bash(node_modules/.bin/okfit sync:*), Bash(git status:*), Bash(git diff:*)
+allowed-tools: Read, Grep, Edit, Bash(okfit validate:*), Bash(okfit sync:*), Bash(pnpm exec okfit validate:*), Bash(pnpm exec okfit sync:*), Bash(npx okfit validate:*), Bash(npx okfit sync:*), Bash(node_modules/.bin/okfit validate:*), Bash(node_modules/.bin/okfit sync:*), Bash(git status:*), Bash(git diff:*), mcp__plugin_okfit_mcp__validate_bundle, mcp__plugin_okfit_mcp__apply_migration_fixes
 ---
 
 # okf-upgrade
@@ -70,6 +70,16 @@ Fix the whole bundle. After the count line (`Would fix`/`Fixed <n> finding(s) in
 If the project config sets `okf_version`, the version fix leaves it as it was, and the next `okfit validate` reports it as `config-okf-version-stale`: remove `okf_version` from the config or set it to the target, by hand or by asking the human. okfit never edits the config.
 
 Read the output: `Fixed <n> finding(s) in <m> file(s)`, any `refused:` lines, and `Integrity drifted (re-verify with okfit verify): <ids>`. JSON carries `fixes: { applied, refused, drifts, dry_run }`. The fix never writes `verified`, `x-okfit-integrity.verified` or `generated.at`. When a concept's recorded `x-okfit-integrity.generated.body` matched its body before the edit, the fix re-records that digest. Otherwise the concept's body digest no longer matches, and the next `okfit sync` stamps a new `generated.at`, so an earlier human verification stops counting. Review the git diff.
+
+## Without a shell
+
+When no shell is available, the MCP server does steps 2 and 4. If the server does not list `mcp__plugin_okfit_mcp__apply_migration_fixes` (an older `@okfit/mcp`), use the CLI.
+
+1. Step 2: call `mcp__plugin_okfit_mcp__validate_bundle` with `target: "0.3"`. The migration findings come back as `migrate` diagnostics and are counted in `summary.migration_findings`; they never change `exit_code`.
+2. Step 4: call `mcp__plugin_okfit_mcp__apply_migration_fixes` with `target: "0.3"` and `dry_run: true`, and read the result. Optional `files` (concept ids or project-relative paths) and `only` (`okf-version`, `root-relative-path`) narrow it, with the same effect as `--only` and a file target. Then call it again without `dry_run` (it defaults to false) to write.
+3. The result carries `applied`, `refused`, `drifts` and `dry_run`. A refusal is data in `refused`, not an error: it has the same causes and the same remedies as the CLI's `refused:` lines (run the legacy-key rename first, stand down on a `warning` `computation-locator`, repair unparsable frontmatter by hand), and you do not retry it unchanged. A call that fails outright (`isError`) carries its message and a remediation in its text; read that before trying again. Report `drifts` as in step 6.
+4. The tool writes only `okf_version` in the root `index.md` and the bare references it roots with `/`, inside the bundle. It also re-records `x-okfit-integrity.generated.body` for a concept it edits whose recorded digest matched before the edit (a derived value, never forged), and never writes through a symbolic link (a file that is a link is refused in `refused`; fix the file it points to). It never writes `generated.at`, `verified`, `x-okfit-integrity.verified`, a concept's `status` or the config, and it does not run `okfit sync`, so the stamps in step 6 wait for the human's sync. Each file is checked just before its atomic write; a link swapped in between the check and the rename can still race, so review the changes afterwards (`git diff` where a shell exists, or read the files).
+5. Re-verifying is the human's alone: there is no MCP tool for it, and you never run `okfit verify`.
 
 ## 5. Work through what is left
 

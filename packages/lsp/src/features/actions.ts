@@ -4,7 +4,7 @@
  * file as last loaded), resolved once per request and never a trigger or a
  * wait.
  *
- * Three groups of actions, each computed by `features/edits.ts` and sent as a
+ * Three groups of actions (plus the migration quick fixes below, offered before the editTarget lookup so a non-concept file gets them), each computed by `features/edits.ts` and sent as a
  * versioned `WorkspaceEdit` (`versionedEdit`):
  *
  * - **Quick fixes.** When `context.diagnostics` carries a `status-missing`
@@ -48,7 +48,7 @@
 
 import type { Git } from "@effected/git";
 import { LspUri } from "@effected/lsp";
-import { Status } from "@okfit/core";
+import { ConceptId, Status } from "@okfit/core";
 import { DateTime, Effect, Option, Result } from "effect";
 import type { Digest } from "effect/crypto";
 import { URI_OPTIONS } from "../convert/platform.js";
@@ -68,6 +68,7 @@ import {
 	verifiedTextEdits,
 	versionedEdit,
 } from "./edits.js";
+import { MIGRATION_TITLES } from "./names.js";
 
 /** `Status`'s own literal order: `draft`, `stable`, `deprecated` (D-28's `Schema.Literals` declaration order). */
 const STATUSES: ReadonlyArray<Status> = Status.literals;
@@ -185,13 +186,55 @@ export const registerCodeActions = (
 					: Option.none();
 			});
 
+		/**
+		 * One `quickfix` per fix kind among the request's `migrate` diagnostics, each carrying a command (never an edit:
+		 * a command's `workspace/applyEdit` is versioned, a code action's edit is not). Offered in any bundle file, a
+		 * concept or not; a concept whose integrity is `current` has ` (then re-verify)` appended to the title.
+		 */
+		const migrationActions = (
+			params: CodeActionParams,
+			uri: string,
+			path: string,
+		): Effect.Effect<ReadonlyArray<CodeAction>> =>
+			Effect.gen(function* () {
+				const only = params.context.only;
+				if (only !== undefined && !named(only, CODE_ACTION_KIND_QUICKFIX)) return [];
+				const byKind = new Map<
+					keyof typeof MIGRATION_TITLES,
+					Array<CodeActionParams["context"]["diagnostics"][number]>
+				>();
+				for (const diagnostic of params.context.diagnostics) {
+					const data = diagnostic.data as { readonly source?: unknown; readonly fix?: unknown } | undefined;
+					if (data?.source !== "migrate" || typeof data.fix !== "string" || !(data.fix in MIGRATION_TITLES)) continue;
+					const kind = data.fix as keyof typeof MIGRATION_TITLES;
+					byKind.set(kind, [...(byKind.get(kind) ?? []), diagnostic]);
+				}
+				if (byKind.size === 0) return [];
+				const owner = yield* registry.sessionFor(path);
+				if (Option.isNone(owner)) return [];
+				const signals = Option.getOrUndefined(yield* owner.value.session.signals());
+				const relative = path.slice(owner.value.bundleRoot.length + 1);
+				const id = ConceptId.fromPath(relative);
+				const current = Option.isSome(id) && signals?.get(id.value)?.integrity === "current";
+				return [...byKind].map(([kind, diagnostics]): CodeAction => {
+					const title = `${MIGRATION_TITLES[kind]}${current ? " (then re-verify)" : ""}`;
+					return {
+						title,
+						kind: CODE_ACTION_KIND_QUICKFIX,
+						diagnostics,
+						command: { title, command: "okfit.lsp.applyMigrationFix", arguments: [uri, kind] },
+					};
+				});
+			});
+
 		yield* transport.onRequest<CodeActionParams, ReadonlyArray<CodeAction>>("textDocument/codeAction", (params) =>
 			Effect.gen(function* () {
 				const uri = params.textDocument.uri;
 				const path = LspUri.toPath(uri, URI_OPTIONS);
 				if (Option.isNone(path)) return [];
+				const migration = yield* migrationActions(params, uri, path.value);
 				const found = yield* editTarget(registry, documents, path.value);
-				if (Option.isNone(found)) return [];
+				if (Option.isNone(found)) return migration;
 				const target = found.value;
 				// The derived status: an unknown one offers every Set status (choosing one fixes it) and no enabled verify action
 				// (only a disabled one, when the client supports it).
@@ -201,7 +244,7 @@ export const registerCodeActions = (
 				const offer = (kind: string): boolean => (only === undefined ? inFrontmatter : named(only, kind));
 
 				const disabledSupport = options?.disabledSupport?.() === true;
-				const actions: Array<CodeAction> = [];
+				const actions: Array<CodeAction> = [...migration];
 				const statusMissing = diagnosticWith(params.context.diagnostics, "status-missing");
 				const quickFixes =
 					statusMissing !== undefined && (only === undefined || named(only, CODE_ACTION_KIND_QUICKFIX))

@@ -939,6 +939,37 @@ describe("okfit validate --document", () => {
 				assert.include(escaping.stderr, 'error: document path "../escape.md" resolves outside the bundle root');
 			}).pipe(Effect.provide(TestPlatform)),
 	);
+
+	it.effect("validate --document reads a BOM buffer on stdin as a concept (#532)", () =>
+		Effect.gen(function* () {
+			const sandbox = yield* Effect.promise(() => makeSandbox());
+			yield* Effect.promise(() => copyFixtureInto(CLEAN_FIXTURE, sandbox.cwd));
+			const target = join(sandbox.cwd, "okf", "glossary", "bundle.md");
+			const original = yield* Effect.promise(() => readFile(target, "utf8"));
+			// stdin is decoded by Stream.decodeText, which already drops a BOM, so this guards the whole path rather than the overlay alone.
+			interface Envelope {
+				readonly summary: { readonly concepts: number };
+				readonly diagnostics: ReadonlyArray<{ readonly code: string; readonly file: string }>;
+			}
+			const envelopeOf = (stdout: string) => JSON.parse(stdout) as Envelope;
+			const codes = (e: Envelope) => e.diagnostics.map((d) => `${d.file}:${d.code}`);
+			for (const eol of ["\n", "\r\n"]) {
+				const text = `\uFEFF${original.replaceAll("\r\n", "\n").replaceAll("\n", eol)}`;
+				// Control: the same BOM file on disk, no --document.
+				yield* Effect.promise(() => writeFile(target, text, "utf8"));
+				const fromDisk = yield* runOkfit(["validate", "--format", "json"], sandbox);
+				yield* Effect.promise(() => writeFile(target, original, "utf8"));
+				const fromStdin = yield* runOkfit(["validate", "--format", "json", "--document", "glossary/bundle.md"], {
+					...sandbox,
+					stdin: text,
+				});
+				const buffer = envelopeOf(fromStdin.stdout);
+				assert.notInclude(codes(buffer), "glossary/bundle.md:frontmatter-missing");
+				assert.deepStrictEqual(codes(buffer), codes(envelopeOf(fromDisk.stdout)));
+				assert.strictEqual(buffer.summary.concepts, envelopeOf(fromDisk.stdout).summary.concepts);
+			}
+		}).pipe(Effect.provide(TestPlatform)),
+	);
 });
 
 describe("okfit --root", () => {
@@ -1097,6 +1128,28 @@ describe("okfit validate: --target, --fix, --only, --dry-run", () => {
 			assert.include(run.stdout, "root-relative-path");
 			assert.include(run.stderr, "OKF 0.3: 4 finding(s), 3 fixable with --fix");
 		}).pipe(Effect.provide(TestPlatform)),
+	);
+
+	it.effect(
+		"--fix never writes through an in-bundle symlink: the alias is refused and its target keeps its links",
+		() =>
+			Effect.gen(function* () {
+				const sandbox = yield* seed("okfit-validate-fix-alias-", {
+					...V03_PROJECT,
+					"okf/index.md": '---\nokf_version: "0.2"\n---\n\n# Root\n',
+					"okf/x.md": "---\ntype: note\n---\n\nRoot x\n",
+					"okf/a/x.md": "---\ntype: note\n---\n\nA x\n",
+					"okf/a/one.md": "---\ntype: note\n---\n\nSee [x](x.md).\n",
+				});
+				yield* Effect.promise(async () => {
+					await mkdir(join(sandbox.cwd, "okf", "c"), { recursive: true });
+					await symlink(join("..", "a", "one.md"), join(sandbox.cwd, "okf", "c", "alias.md"));
+				});
+				const run = yield* runOkfit(["validate", "--target", "0.3", "--fix"], sandbox);
+				assert.include(run.stdout + run.stderr, "c/alias.md is a link to a/one.md, so it is not written");
+				assert.include(yield* read(sandbox, "okf/a/one.md"), "[x](x.md)");
+				assert.include(yield* read(sandbox, "okf/index.md"), '"0.2"');
+			}).pipe(Effect.provide(TestPlatform)),
 	);
 
 	const PROSE = "okf/computations/prose.md";

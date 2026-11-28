@@ -62,13 +62,18 @@ src/
                                 (read-only bundle queries; the MCP tools and `okfit query` share them)
   overlay/
     layer.ts               -- OverlayDocuments (Context.Service), makeOverlayFileSystem,
-                               layerOverlayFileSystem: editor buffers shadowing the ambient FileSystem
+                               layerOverlayFileSystem: editor buffers shadowing the ambient FileSystem; an open
+                               document reads as its file on disk would (readFileString and open drop one leading
+                               BOM, readFile keeps the raw bytes)
     documents.ts           -- DocumentInput, resolveDocumentPath, provideDocuments: the one
                                combinator the CLI --document flag and MCP documents input share
   session/
     BundleSession.ts        -- BundleSession (Context.Service): overlay + whole-bundle revalidate
                                 with per-file diagnostic diffs (`changed`) and every file's current
-                                list (`current`); no debounce (the LSP server schedules)
+                                list (`current`); no debounce (the LSP server schedules). The fixed
+                                `migrationTarget` option adds `migrate` findings on each revalidate only while the
+                                loaded bundle reads as older than it; `planMigration` plans the safe fixes over the
+                                open buffers and writes nothing
     concept.ts                -- conceptFor: the loaded concept at an absolute path under bundle.root
     diff.ts                  -- groupByFile, diffDiagnostics (pure, engine-internal)
     range.ts                  -- withFallbackRange: range-less finding -> frontmatter block
@@ -78,7 +83,10 @@ src/
   migrate/
     findings.ts             -- MigrationCode, MigrationFixKind, MigrationFinding, migrationFindings: what reads
                                 differently under a target OKF version (pure); `validate --target` tags them
-                                `source: "migrate"`, and they never count toward an exit code (R50)
+                                `source: "migrate"`, and they never count toward an exit code (R50);
+                                `readsOlderThan` (`@internal`, not in the barrel): whether a bundle reads as older
+                                than a target (equals `OkfVersion.legacyFallbacks` for 0.3; an unparsable declaration
+                                reads as current)
     fix.ts                  -- MigrationFixOptions, MigrationFixPlan, planMigrationFixes, applyMigrationFixes: the two safe
                                 fixes (declare `okf_version`, root a root-fallback-only reference); plan reads the root
                                 `index.md` itself and the non-concept Markdown (`readMarkdownSources`), writes nothing; apply writes atomically after the whole plan; the version
@@ -96,7 +104,7 @@ src/
                                 digest is not re-recorded (`sync` then re-stamps it, or reports a concept it cannot edit)
     sources.ts               -- MarkdownSources, readMarkdownSources: the `.md` files that are not loaded concepts,
                                 parsed for scanning (`reserved: true` adds each index.md and log.md with `raw: {}`),
-                                plus the ones that cannot be read; shared by `okfit mv` and the migration report/fix
+                                plus the ones that cannot be read (`unreadable`) and the ones that link out after the load (`escaped`); shared by `okfit mv` and the migration report/fix
   verify/
     locate.ts               -- Located, locate, stripBom, documentNewline, TopLevelScalarLocated,
                                 locateTopLevelScalar (pure)

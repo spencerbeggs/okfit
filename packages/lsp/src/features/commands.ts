@@ -1,8 +1,8 @@
 /**
- * `registerCommands`: `workspace/executeCommand` for the four okfit commands
+ * `registerCommands`: `workspace/executeCommand` for the five okfit commands
  * `features/names.ts`'s `OKFIT_COMMANDS` advertises -- `okfit.lsp.setStatus`,
  * `okfit.lsp.markVerified`, `okfit.lsp.verifyAndMarkStable`,
- * `okfit.lsp.revalidate`.
+ * `okfit.lsp.revalidate`, `okfit.lsp.applyMigrationFix`.
  *
  * `okfit.lsp.setStatus`, `okfit.lsp.markVerified` and `okfit.lsp.verifyAndMarkStable`
  * (a draft's verify-and-promote, one edit) compute a `TextEdit` with
@@ -18,6 +18,10 @@
  * named bundle root or, with no argument, every live session, and answers
  * with the root URIs it revalidated.
  *
+ * `okfit.lsp.applyMigrationFix` runs one at a time per server, from its revalidate through the client's
+ * `workspace/applyEdit` answer, so two fixes on an unopened file (which carries no version for the client to check)
+ * never insert the same `/` twice.
+ *
  * Every command's arguments are decoded through a small `Schema.Tuple`; a
  * decode failure fails as an `LspError` naming the expected shape. An
  * `EditFailure` from `edits.ts` fails as an `LspError` whose message is
@@ -29,9 +33,11 @@
 
 import type { Git } from "@effected/git";
 import { LspUri } from "@effected/lsp";
-import { Status } from "@okfit/core";
-import { DateTime, Effect, Option, Result, Schema } from "effect";
+import { ConfinementError, Status, readConfinedString } from "@okfit/core";
+import type { FileSystem, Path } from "effect";
+import { DateTime, Effect, Option, Result, Schema, Semaphore } from "effect";
 import type { Digest } from "effect/crypto";
+import { hasBom, withoutBom } from "../convert/bom.js";
 import { URI_OPTIONS } from "../convert/platform.js";
 import { LspError } from "../errors.js";
 import type { LspTransportShape } from "../protocol/LspTransport.js";
@@ -40,6 +46,7 @@ import type {
 	ApplyWorkspaceEditResult,
 	ExecuteCommandParams,
 	TextEdit,
+	WorkspaceEdit,
 } from "../protocol/types.js";
 import type { OpenDocuments } from "../session/documents.js";
 import type { SessionRegistryShape } from "../session/registry.js";
@@ -49,12 +56,14 @@ import {
 	describeFailure,
 	editTarget,
 	rawStatusText,
+	replacementEdit,
 	resolveActor,
 	statusTextEdits,
 	verifiedStableTextEdits,
 	verifiedTextEdits,
 	versionedEdit,
 } from "./edits.js";
+import { MIGRATION_TITLES } from "./names.js";
 
 /** `[uri, status]` for `okfit.lsp.setStatus`. */
 const SetStatusArgs = Schema.Tuple([Schema.String, Status]);
@@ -62,6 +71,8 @@ const SetStatusArgs = Schema.Tuple([Schema.String, Status]);
 const MarkVerifiedArgs = Schema.Tuple([Schema.String]);
 /** `[uri]` for `okfit.lsp.verifyAndMarkStable`. */
 const VerifyAndMarkStableArgs = Schema.Tuple([Schema.String]);
+/** `[uri, kind]` for `okfit.lsp.applyMigrationFix`. */
+const ApplyMigrationFixArgs = Schema.Tuple([Schema.String, Schema.Literals(["okf-version", "root-relative-path"])]);
 /** `[rootUri?]` for `okfit.lsp.revalidate`: the array may be empty. */
 const RevalidateArgs = Schema.Tuple([Schema.optionalKey(Schema.String)]);
 
@@ -198,16 +209,92 @@ const handleRevalidate = (
 		return { roots: targets.map((handle) => LspUri.fromPath(handle.bundleRoot, URI_OPTIONS)) };
 	});
 
+/**
+ * `okfit.lsp.applyMigrationFix [uri, kind]`: plan one fix kind for one file over the editor's buffers and send it as
+ * one versioned `workspace/applyEdit`. The session revalidates and settles first (the plan runs against the last
+ * revalidated bundle), a refusal is surfaced as the engine's own text, and a buffer that moved meanwhile is refused
+ * rather than overwritten. Nothing is written by the server.
+ */
+const handleApplyMigrationFix = (
+	registry: SessionRegistryShape,
+	documents: OpenDocuments,
+	transport: LspTransportShape,
+	args: ReadonlyArray<unknown> | undefined,
+): Effect.Effect<ApplyWorkspaceEditResult, LspError, FileSystem.FileSystem | Path.Path> =>
+	Effect.gen(function* () {
+		const [uri, kind] = yield* decodeArgs(
+			ApplyMigrationFixArgs,
+			args,
+			"okfit.lsp.applyMigrationFix expects [uri, kind]",
+		);
+		const failWith = (message: string) => Effect.fail(new LspError({ code: -32803, message }));
+		const path = LspUri.toPath(uri, URI_OPTIONS);
+		const owner = Option.isSome(path) ? yield* registry.sessionFor(path.value) : Option.none();
+		if (Option.isNone(path) || Option.isNone(owner)) return yield* failWith("the file is not in a bundle");
+		const handle = owner.value;
+		const relative = path.value.slice(handle.bundleRoot.length + 1);
+		const opened = yield* documents.get(path.value);
+		const startVersion = Option.isSome(opened) ? opened.value.version : null;
+		yield* Effect.andThen(handle.scheduler.schedule("edit"), handle.scheduler.settle);
+		const now = yield* DateTime.now;
+		const planned = yield* handle.session
+			.planMigration({ files: [relative], only: [kind], now })
+			.pipe(Effect.mapError((error) => new LspError({ code: -32803, message: error.message })));
+		if (Option.isNone(planned)) return yield* failWith("the bundle already reads as OKF 0.3; nothing to migrate");
+		const refusals = planned.value.refused.filter((entry) => entry.file === relative);
+		if (refusals.length > 0) return yield* failWith(refusals.map((entry) => entry.reason).join("; "));
+		const edit = planned.value.edits.find((entry) => entry.path === relative);
+		if (edit === undefined) return yield* failWith("nothing left to fix");
+		const current = yield* documents.get(path.value);
+		const version = Option.isSome(current) ? current.value.version : null;
+		if (version !== startVersion || Option.isSome(current) !== Option.isSome(opened)) {
+			return yield* failWith("the document changed while the fix was planned; try again");
+		}
+		// An unopened file carries no version for the client to check, so re-read it now: a disk change since the
+		// revalidate would land the range on different text. The engine's write-time recheck does not run here, because
+		// the client performs the write.
+		if (Option.isNone(current)) {
+			const onDisk = yield* readConfinedString(handle.bundleRoot, path.value).pipe(
+				Effect.mapError(
+					(error) =>
+						new LspError({
+							code: -32803,
+							message:
+								error instanceof ConfinementError
+									? `${relative} links out of the bundle or changed while it was read; it is not edited`
+									: error.message,
+						}),
+				),
+			);
+			if (onDisk !== edit.before) {
+				return yield* failWith("the file changed on disk while the fix was planned; try again");
+			}
+		}
+		// The buffer as the client holds it, else the file as the plan read it (no BOM). The plan's text restores a file's
+		// BOM from its raw bytes, so both texts are put on the same BOM footing and the edit never covers it.
+		const before = Option.isSome(current) ? current.value.text : edit.before;
+		const after = `${hasBom(before) ? "\uFEFF" : ""}${withoutBom(edit.text)}`;
+		const title = MIGRATION_TITLES[kind];
+		const workspaceEdit: WorkspaceEdit = {
+			documentChanges: [{ textDocument: { uri, version }, edits: [replacementEdit(before, after)] }],
+		};
+		return yield* transport.sendRequest<ApplyWorkspaceEditParams, ApplyWorkspaceEditResult>("workspace/applyEdit", {
+			label: title,
+			edit: workspaceEdit,
+		});
+	});
+
 /** `LspError` naming an unrecognized command id. */
 const unknownCommand = (command: string): LspError =>
 	new LspError({ code: -32601, message: `Unknown command ${command}` });
 
 const dispatch = (
+	migrationLock: Semaphore.Semaphore,
 	registry: SessionRegistryShape,
 	documents: OpenDocuments,
 	transport: LspTransportShape,
 	params: ExecuteCommandParams,
-): Effect.Effect<unknown, LspError, Git | Digest.Digest> => {
+): Effect.Effect<unknown, LspError, Git | Digest.Digest | FileSystem.FileSystem | Path.Path> => {
 	switch (params.command) {
 		case "okfit.lsp.setStatus":
 			return handleSetStatus(registry, documents, transport, params.arguments);
@@ -217,13 +304,17 @@ const dispatch = (
 			return handleVerifyAndMarkStable(registry, documents, transport, params.arguments);
 		case "okfit.lsp.revalidate":
 			return handleRevalidate(registry, params.arguments);
+		case "okfit.lsp.applyMigrationFix":
+			// One at a time, from the revalidate through the client's applyEdit answer: a second fix on an unopened file
+			// (no version to check) would otherwise be planned from the same text and insert its `/` again.
+			return migrationLock.withPermits(1)(handleApplyMigrationFix(registry, documents, transport, params.arguments));
 		default:
 			return Effect.fail(unknownCommand(params.command));
 	}
 };
 
 /**
- * Wires `workspace/executeCommand` onto `transport` for the four okfit
+ * Wires `workspace/executeCommand` onto `transport` for the five okfit
  * commands, computing edits against `documents`' open buffers. See the file
  * header for each command's argument shape, result and failure mapping.
  *
@@ -233,10 +324,11 @@ export const registerCommands = (
 	transport: LspTransportShape,
 	registry: SessionRegistryShape,
 	documents: OpenDocuments,
-): Effect.Effect<void, never, Git | Digest.Digest> =>
+): Effect.Effect<void, never, Git | Digest.Digest | FileSystem.FileSystem | Path.Path> =>
 	Effect.gen(function* () {
-		const context = yield* Effect.context<Git | Digest.Digest>();
+		const context = yield* Effect.context<Git | Digest.Digest | FileSystem.FileSystem | Path.Path>();
+		const migrationLock = yield* Semaphore.make(1);
 		yield* transport.onRequest<ExecuteCommandParams, unknown>("workspace/executeCommand", (params) =>
-			dispatch(registry, documents, transport, params).pipe(Effect.provideContext(context)),
+			dispatch(migrationLock, registry, documents, transport, params).pipe(Effect.provideContext(context)),
 		);
 	});

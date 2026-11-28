@@ -10,6 +10,7 @@ import { ErrorText } from "@effected/kit";
 import { LspUri } from "@effected/lsp";
 import type { RevalidateTier } from "@okfit/engine";
 import { DateTime, Effect, Option, Path, Result } from "effect";
+import { bomAt, toBufferRange } from "../convert/bom.js";
 import { sourceTextOf, toLspDiagnostic } from "../convert/diagnostic.js";
 import { URI_OPTIONS } from "../convert/platform.js";
 import type { LspTransportShape } from "../protocol/LspTransport.js";
@@ -77,16 +78,24 @@ export interface DiagnosticsPublisher {
  * registry needs `publish`/`clear` as constructor options and `clear` must
  * already exist for the registry's `onDispose` to close over.
  *
+ * Ranges are the editor's: a URI whose open buffer starts with a BOM has its line-0 positions one character
+ * further right (`convert/bom.ts`), `documents` being where that is read. The publisher remembers the BOM state
+ * each URI was last sent with and resends a URI whose state changed (a file opened with a BOM, or closed), even
+ * when the engine's diagnostics for it did not.
+ *
  * @public
  */
 export const makeRevalidatePublisher = (
 	transport: LspTransportShape,
+	documents: OpenDocuments,
 ): Effect.Effect<DiagnosticsPublisher, never, Path.Path> =>
 	Effect.gen(function* () {
 		const path = yield* Path.Path;
 		// Mutated only from synchronous, no-yield-point blocks (`remember`, `clear`'s read), so concurrent
 		// publishes for different bundle roots never interleave a read with a write.
 		const remembered = new Map<string, Set<string>>();
+		// The BOM state each URI was last published with (absent: no BOM); read and written on the same terms.
+		const sentWithBom = new Map<string, boolean>();
 
 		const remember = (root: string, uri: string, isEmpty: boolean): void => {
 			const current = remembered.get(root) ?? new Set<string>();
@@ -112,34 +121,49 @@ export const makeRevalidatePublisher = (
 				// index.md's URI with that file's own, and either one changing must resend both.
 				const rootIndex = path.join(handle.bundleRoot, "index.md");
 				const targets = new Map<string, { readonly uri: string; readonly keys: ReadonlyArray<string> }>();
-				for (const file of changed.keys()) {
+				const addTarget = (file: string): void => {
 					const target = file === "" ? rootIndex : path.join(handle.bundleRoot, file);
 					targets.set(target, {
 						uri: LspUri.fromPath(target, URI_OPTIONS),
 						keys: target === rootIndex ? ["index.md", ""] : [file],
 					});
+				};
+				for (const file of changed.keys()) addTarget(file);
+				// A file whose buffer gained or lost a BOM since it was last sent: its ranges moved though its set did not.
+				for (const [file, entries] of current) {
+					if (entries.length === 0) continue;
+					const target = file === "" ? rootIndex : path.join(handle.bundleRoot, file);
+					if (targets.has(target)) continue;
+					const uri = LspUri.fromPath(target, URI_OPTIONS);
+					if ((yield* bomAt(documents, target)) !== (sentWithBom.get(uri) ?? false)) addTarget(file);
 				}
 				yield* Effect.forEach(
-					targets.values(),
-					({ uri, keys }) => {
-						const diagnostics = keys.flatMap((key) => {
-							const text = sourceTextOf(bundle, key);
-							return (current.get(key) ?? []).map((diagnostic) => toLspDiagnostic(diagnostic, text));
-						});
-						const isEmpty = diagnostics.length === 0;
-						// Uninterruptible as one unit: the send must land before `remember` is updated, or a
-						// `Scope.close` (a rebuild/dispose) interrupting this fiber between the two could delete a
-						// URI from the remembered set without the client ever having received the `[]` that
-						// justified the deletion -- `clear` would then never re-send it, leaving the client with a
-						// stale diagnostic forever. `Effect.uninterruptible` defers that interrupt until this
-						// per-URI step (send, then remember) has completed.
-						return Effect.uninterruptible(
-							Effect.gen(function* () {
-								yield* transport.sendNotification("textDocument/publishDiagnostics", { uri, diagnostics });
-								remember(handle.bundleRoot, uri, isEmpty);
-							}),
-						);
-					},
+					targets.entries(),
+					([target, { uri, keys }]) =>
+						Effect.gen(function* () {
+							const bom = yield* bomAt(documents, target);
+							const diagnostics = keys.flatMap((key) => {
+								const text = sourceTextOf(bundle, key);
+								return (current.get(key) ?? []).map((diagnostic) => {
+									const lsp = toLspDiagnostic(diagnostic, text);
+									return bom ? { ...lsp, range: toBufferRange(lsp.range, bom) } : lsp;
+								});
+							});
+							const isEmpty = diagnostics.length === 0;
+							// Uninterruptible as one unit: the send must land before `remember` is updated, or a
+							// `Scope.close` (a rebuild/dispose) interrupting this fiber between the two could delete a
+							// URI from the remembered set without the client ever having received the `[]` that
+							// justified the deletion -- `clear` would then never re-send it, leaving the client with a
+							// stale diagnostic forever. `Effect.uninterruptible` defers that interrupt until this
+							// per-URI step (send, then remember) has completed.
+							yield* Effect.uninterruptible(
+								Effect.gen(function* () {
+									yield* transport.sendNotification("textDocument/publishDiagnostics", { uri, diagnostics });
+									remember(handle.bundleRoot, uri, isEmpty);
+									sentWithBom.set(uri, bom);
+								}),
+							);
+						}),
 					{ discard: true },
 				);
 			});
@@ -147,6 +171,12 @@ export const makeRevalidatePublisher = (
 		const clear = (root: string): Effect.Effect<void> => {
 			const uris = remembered.get(root);
 			remembered.delete(root);
+			for (const uri of uris ?? []) sentWithBom.delete(uri);
+			// URIs last sent as [] are not in `remembered`; drop every entry under the root so none leak.
+			for (const uri of [...sentWithBom.keys()]) {
+				const path = LspUri.toPath(uri, URI_OPTIONS);
+				if (Option.isSome(path) && (path.value === root || path.value.startsWith(`${root}/`))) sentWithBom.delete(uri);
+			}
 			if (uris === undefined || uris.size === 0) return Effect.void;
 			return Effect.forEach(
 				[...uris],

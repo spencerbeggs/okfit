@@ -59,10 +59,20 @@ describe("humanQueryList", () => {
 			"a  draft  drifted  Decision  Title of a",
 		]);
 	});
+	it("list marks a malformed stale_after in the trust cell (#464)", () => {
+		assert.deepStrictEqual(humanQueryList([summary("a", { staleness: "malformed", stale: false })]), [
+			"a  draft  unverified,malformed-stale_after  Decision  Title of a",
+		]);
+		for (const staleness of ["fresh", "unknown"] as const) {
+			assert.deepStrictEqual(humanQueryList([summary("a", { staleness, stale: false })]), [
+				"a  draft  unverified  Decision  Title of a",
+			]);
+		}
+	});
 	it("appends ,stale to the cell when stale", () => {
 		assert.deepStrictEqual(
 			humanQueryList([
-				summary("a", { tier: "human-reviewed", stale: true }),
+				summary("a", { tier: "human-reviewed", stale: true, staleness: "stale" }),
 				summary("b", { tier: "human-reviewed", integrity: "drifted", stale: true, staleness: "stale" }),
 			]),
 			["a  draft  human-reviewed,stale  Decision  Title of a", "b  draft  drifted,stale  Decision  Title of b"],
@@ -98,7 +108,7 @@ describe("humanQueryGet", () => {
 				"status: draft",
 				"tier: unverified",
 				"integrity: none",
-				"stale: no",
+				"staleness: fresh",
 				"tags: a, b",
 				"path: decisions/x.md",
 				"verified: human:ada at 2026-09-07T00:00:00Z",
@@ -107,6 +117,18 @@ describe("humanQueryGet", () => {
 				"  -> gone (missing, frontmatter, supersedes)",
 			],
 		);
+	});
+	it("get names the staleness, telling a malformed stale_after from a fresh one (#464)", () => {
+		for (const staleness of ["fresh", "stale", "unknown", "malformed"] as const) {
+			const lines = humanQueryGet({
+				summary: summary("a", { staleness, stale: staleness === "stale" }),
+				drift: null,
+				verified: [],
+				links: [],
+			});
+			assert.include(lines, `staleness: ${staleness}`);
+			assert.isFalse(lines.some((l) => l.startsWith("stale:")));
+		}
 	});
 	it("prints status: unknown(<raw>) for a status outside the vocabulary", () => {
 		const lines = humanQueryGet({
@@ -145,13 +167,13 @@ describe("humanQueryGet replacement", () => {
 describe("humanQueryGet trust lines", () => {
 	const lines = (over: Partial<ConceptSummary>, drift: TrustDrift | null = null) =>
 		humanQueryGet({ summary: summary("p", over), drift, verified: [], links: [] }).filter((l) =>
-			/^(tier|integrity|stale):/.test(l),
+			/^(tier|integrity|staleness):/.test(l),
 		);
 	it("reports a current binding", () => {
 		assert.deepStrictEqual(lines({ tier: "human-reviewed", integrity: "current" }), [
 			"tier: human-reviewed",
 			"integrity: current",
-			"stale: no",
+			"staleness: fresh",
 		]);
 	});
 	it("reports drift with its reason", () => {
@@ -160,7 +182,7 @@ describe("humanQueryGet trust lines", () => {
 				{ tier: "human-reviewed", integrity: "drifted", stale: true, staleness: "stale" },
 				{ reason: "unbound", edited_by: null, edited_at: null },
 			),
-			["tier: human-reviewed", "integrity: drifted (unbound)", "stale: yes"],
+			["tier: human-reviewed", "integrity: drifted (unbound)", "staleness: stale"],
 		);
 	});
 	it("names who edited and when for content-changed", () => {
