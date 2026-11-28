@@ -9,6 +9,7 @@
 * Updated Every okfit digest lives in one integrity family, outside the spec's families
 * Updated A verification is bound to the content it covered
 * Updated LSP
+* Updated Migration to a newer OKF version is a report on validate, with two safe fixes
 
 ## 2026-11-27
 

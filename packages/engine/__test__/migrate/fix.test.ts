@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { assert, describe, it } from "@effect/vitest";
@@ -690,6 +690,96 @@ describe("migration fixes", () => {
 					);
 				}).pipe(Effect.provide(on(seed)));
 			}).pipe(Effect.provide(on(V02_PROJECT))),
+		);
+	});
+
+	describe("a link out of the bundle (#489)", () => {
+		const OUTSIDE = "# Outside\n\nSee [a](a.md).\n";
+		/** A bundle on the real disk beside an `outside/` directory; the bundle is `dir/okf`. */
+		const onDisk = (seed: ProjectSeed) =>
+			Effect.gen(function* () {
+				const dir = yield* Effect.promise(() => mkdtemp(join(tmpdir(), "okfit-fix-")));
+				yield* Effect.addFinalizer(() => Effect.promise(() => rm(dir, { recursive: true, force: true })));
+				for (const [file, text] of Object.entries(seed)) {
+					yield* Effect.promise(async () => {
+						await mkdir(dirname(join(dir, file)), { recursive: true });
+						await writeFile(join(dir, file), text);
+					});
+				}
+				yield* Effect.promise(() => mkdir(join(dir, "outside"), { recursive: true }));
+				yield* Effect.promise(() => writeFile(join(dir, "outside", "x.md"), OUTSIDE));
+				return dir;
+			});
+		const outsideText = (dir: string) => Effect.promise(() => readFile(join(dir, "outside", "x.md"), "utf8"));
+		const seed: ProjectSeed = {
+			...NON_CONCEPT_LINKS_PROJECT,
+			"okf/index.md": '---\nokf_version: "0.2"\n---\n\n# Root\n\n* [A](a.md)\n',
+		};
+
+		it.effect("a file under a directory that links out of the bundle is never fixed", () =>
+			Effect.gen(function* () {
+				const dir = yield* onDisk(seed);
+				yield* Effect.promise(() => symlink(join(dir, "outside"), join(dir, "okf", "notes")));
+				const bundle = yield* Bundle.load({ root: join(dir, "okf") });
+				const plan = yield* applyMigrationFixes({ ...optionsFor(bundle), dryRun: false });
+				assert.isFalse(plan.edits.some((e) => e.path.startsWith("notes/")));
+				assert.isTrue(plan.edits.some((e) => e.path === "sub/README.md"));
+				assert.strictEqual(yield* outsideText(dir), OUTSIDE);
+			}).pipe(Effect.scoped, Effect.provide(TestPlatform)),
+		);
+
+		it.effect("a directory linked out after the load is refused at plan time and nothing outside is written", () =>
+			Effect.gen(function* () {
+				const dir = yield* onDisk(seed);
+				const bundle = yield* Bundle.load({ root: join(dir, "okf") });
+				// Swap `sub/` for a link to a directory outside, holding the same files, after the load.
+				yield* Effect.promise(async () => {
+					await rename(join(dir, "okf", "sub"), join(dir, "moved"));
+					await symlink(join(dir, "moved"), join(dir, "okf", "sub"));
+				});
+				const before = yield* Effect.promise(() => readFile(join(dir, "moved", "README.md"), "utf8"));
+				const plan = yield* applyMigrationFixes({ ...optionsFor(bundle), dryRun: false });
+				assert.isFalse(plan.edits.some((e) => e.path.startsWith("sub/")));
+				assert.isTrue(
+					plan.refused.some((r) => r.file === "sub/README.md" && r.reason.includes("links out of the bundle")),
+				);
+				assert.strictEqual(yield* Effect.promise(() => readFile(join(dir, "moved", "README.md"), "utf8")), before);
+			}).pipe(Effect.scoped, Effect.provide(TestPlatform)),
+		);
+
+		it.effect("a file linked out after the load is refused at plan time and the target is untouched", () =>
+			Effect.gen(function* () {
+				const dir = yield* onDisk(seed);
+				const bundle = yield* Bundle.load({ root: join(dir, "okf") });
+				yield* Effect.promise(async () => {
+					await rm(join(dir, "okf", "sub", "README.md"));
+					await symlink(join(dir, "outside", "x.md"), join(dir, "okf", "sub", "README.md"));
+				});
+				const plan = yield* applyMigrationFixes({ ...optionsFor(bundle), dryRun: false });
+				assert.isFalse(plan.edits.some((e) => e.path === "sub/README.md"));
+				assert.isTrue(
+					plan.refused.some((r) => r.file === "sub/README.md" && r.reason.includes("links out of the bundle")),
+				);
+				assert.strictEqual(yield* outsideText(dir), OUTSIDE);
+			}).pipe(Effect.scoped, Effect.provide(TestPlatform)),
+		);
+
+		it.effect("a root index linked out after the load is refused and the version is not declared outside", () =>
+			Effect.gen(function* () {
+				const dir = yield* onDisk({ ...V03_PROJECT, [INDEX]: V02_PROJECT[INDEX] as string });
+				const bundle = yield* Bundle.load({ root: join(dir, "okf") });
+				yield* Effect.promise(async () => {
+					await rm(join(dir, "okf", "index.md"));
+					await symlink(join(dir, "outside", "x.md"), join(dir, "okf", "index.md"));
+				});
+				const plan = yield* applyMigrationFixes({ ...optionsFor(bundle), dryRun: false });
+				assert.isFalse(plan.edits.some((e) => e.path === "index.md"));
+				assert.deepStrictEqual(
+					plan.refused.map((r) => [r.file, r.reason]),
+					[["index.md", "index.md links out of the bundle, so it is not written"]],
+				);
+				assert.strictEqual(yield* outsideText(dir), OUTSIDE);
+			}).pipe(Effect.scoped, Effect.provide(TestPlatform)),
 		);
 	});
 

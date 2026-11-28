@@ -5,6 +5,7 @@ import type { DateTime, PlatformError } from "effect";
 import { Effect, FileSystem, Path } from "effect";
 import type { Digest } from "effect/crypto";
 import { changedFiles } from "../changedDuringLoad.js";
+import { escapesBundle } from "../confinement.js";
 import { rerecordBodyDigest } from "../edits/bodyDigest.js";
 import type { ReferenceSource } from "../move/references.js";
 import { readMarkdownSources } from "../move/sources.js";
@@ -115,6 +116,11 @@ const declareVersion = Effect.fn("okfit/migrate/declareVersion")(function* (sour
  * YAML error found when the version is spliced in) is refused with a reason of its own; both are fixed by hand. The version finding carries its `okf-version` fix for an unclosed root index so this refusal
  * is reachable (#482); with no root `index.md` at all it carries none (R42).
  *
+ * A file that leaves the bundle through a symbolic link (at the file or at a directory above it, including a link
+ * added after the load) is refused with `"<file> links out of the bundle, so it is not written"` and never planned,
+ * so a dry run reports it and the write never follows the link (OKF 0.3 section 3.2). A link swapped in between this
+ * plan and the write is the residual race the read confinement documents.
+ *
  * A refusal for lost computations also names the way out that is the author's: setting `okf_version` in `index.md` by
  * hand, after which the lint `computation-missing` reports each prose-only section. This plan never makes that edit.
  *
@@ -172,6 +178,11 @@ export const planMigrationFixes = Effect.fn("okfit/migrate/plan")(function* (
 		const other = concept === undefined ? sources.find((candidate) => candidate.path === file) : undefined;
 		const refuse = (finding: MigrationFinding, reason: string) =>
 			refused.push({ file: finding.file, code: finding.code, reason });
+		// A link added after the load, at the file or at a directory above it, would send the write outside the bundle.
+		if (yield* escapesBundle(bundle, file)) {
+			for (const finding of found) refuse(finding, `${file} links out of the bundle, so it is not written`);
+			continue;
+		}
 		if (concept === undefined && other === undefined) {
 			for (const finding of found) refuse(finding, "the concept is not loaded, so the reference cannot be rewritten");
 			continue;
@@ -266,6 +277,8 @@ export const planMigrationFixes = Effect.fn("okfit/migrate/plan")(function* (
 				`the root index frontmatter does not parse (${shortDetail(detail)}); fix it by hand`;
 			if (loadError !== undefined) {
 				refuseVersion(unparseable(loadError.message));
+			} else if (yield* escapesBundle(bundle, ROOT_INDEX)) {
+				refuseVersion(`${ROOT_INDEX} links out of the bundle, so it is not written`);
 			} else {
 				// Decode the bytes myself: `readFileString` may drop a leading BOM, and the write must give it back.
 				const bytes = yield* fs.readFile(path.join(bundle.root, ROOT_INDEX));

@@ -16,11 +16,11 @@ sources:
     title: The exit-code tally that skips migrate entries.
 generated:
   by: okfit/claude-code
-  at: 2026-11-26T04:29:55Z
+  at: 2026-11-28T03:03:00Z
 status: draft
 x-okfit-integrity:
   generated:
-    body: 18749b0579994b2a
+    body: 1d1c11d280997108
 ---
 
 # Migration to a newer OKF version is a report on validate, with two safe fixes
@@ -89,7 +89,7 @@ refused while an Attested Computation would lose its computation, while a
 Markdown file could not be read to check its links, when `okf_version` cannot be edited in place, and when the root
 index's opening fence is not exactly `---`, and when the root index frontmatter
 does not parse (malformed YAML, a duplicate key) or never closes, each with its reason; the rest
-of the plan still applies. Refusals are listed, not errors, and the lost-computation refusal says that the human who wants to keep a prose-only section can set `okf_version` in the root index by hand; the human run's summary counts a finding whose fix would be refused apart (`<r> refused by --fix`) and leaves it out of `fixable`, and the exit code does not change. One cost is known:
+of the plan still applies. A file that leaves the bundle through a symbolic link, at the file or at a directory above it (including a link added after the load), is refused at plan time with `<file> links out of the bundle, so it is not written`, so a dry run reports it and a write never follows the link; a link swapped in between the plan and the write is the same residual race as a read. Refusals are listed, not errors, and the lost-computation refusal says that the human who wants to keep a prose-only section can set `okf_version` in the root index by hand; the human run's summary counts a finding whose fix would be refused apart (`<r> refused by --fix`) and leaves it out of `fixable`, and the exit code does not change. One cost is known:
 a `warning` `computation-locator` finding (a computation that 0.3 would not
 find) stops being reported once the bundle declares 0.3, so the version fix
 is refused while one exists, and `okf-upgrade` reports it to the human. The
