@@ -497,6 +497,32 @@ describe("BundleSession migration report (#489)", () => {
 		}).pipe(Effect.provide(sessionPlatform(FIXTURE))),
 	);
 
+	it.effect("a root-only link typed into another open buffer after the settle holds the version fix", () =>
+		Effect.gen(function* () {
+			const session = yield* migrating();
+			const fs = yield* FileSystem.FileSystem;
+			yield* fs.writeFileString(`${ROOT}/modules/notes.md`, "# Notes\n");
+			const widget = yield* fs.readFileString(WIDGET);
+			const version = { files: ["index.md"], only: ["okf-version" as const], now };
+			yield* session.revalidate(edit);
+			// Control: nothing root-only anywhere, so the narrowed plan declares the version.
+			const before = Option.getOrThrow(yield* session.planMigration(version));
+			assert.deepStrictEqual(
+				before.edits.map((e) => e.path),
+				["index.md"],
+			);
+			// Two other open buffers gain a root-only link after the revalidate has settled: a concept and a non-concept.
+			yield* session.open(WIDGET, `${widget.trimEnd()}\n\nSee [revenue](metrics/revenue.md).\n`);
+			const concept = Option.getOrThrow(yield* session.planMigration(version));
+			assert.deepStrictEqual(concept.edits, []);
+			yield* session.close(WIDGET);
+			yield* session.open(`${ROOT}/modules/notes.md`, "# Notes\n\nSee [revenue](metrics/revenue.md).\n");
+			const plan = Option.getOrThrow(yield* session.planMigration(version));
+			assert.deepStrictEqual(plan.edits, []);
+			assert.isTrue(plan.refused.some((r) => r.file === "index.md" && r.reason.includes("still resolve only")));
+		}).pipe(Effect.provide(sessionPlatform(mountProject({ ...V03_PROJECT, "okf/index.md": V02_INDEX })))),
+	);
+
 	it.effect("planMigration gives one edit for the root index even when it holds a link", () =>
 		Effect.gen(function* () {
 			const session = yield* migrating();
@@ -509,13 +535,13 @@ describe("BundleSession migration report (#489)", () => {
 		}).pipe(Effect.provide(sessionPlatform(FIXTURE))),
 	);
 
-	it.effect("planMigration is None with no migrationTarget, nothing loaded, or a current bundle", () =>
+	it.effect("planMigration is None with no migrationTarget or a current bundle, and needs no revalidate first", () =>
 		Effect.gen(function* () {
 			const without = yield* migrating(undefined);
 			yield* without.revalidate(edit);
 			assert.isTrue(Option.isNone(yield* without.planMigration({ now })));
 			const fresh = yield* migrating();
-			assert.isTrue(Option.isNone(yield* fresh.planMigration({ now })));
+			assert.isTrue(Option.isSome(yield* fresh.planMigration({ now })));
 			yield* fresh.revalidate(edit);
 			assert.isTrue(Option.isSome(yield* fresh.planMigration({ now })));
 			yield* fresh.open(`${ROOT}/index.md`, V03_INDEX);

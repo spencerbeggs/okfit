@@ -9,10 +9,10 @@ tags:
   - architecture
 generated:
   by: okfit/claude-code
-  at: 2026-11-28T04:07:10Z
+  at: 2026-11-28T19:09:45Z
 x-okfit-integrity:
   generated:
-    body: fc65877babd72a50
+    body: ef5a301239eaa0bb
 ---
 
 # Engine
@@ -420,8 +420,10 @@ the bundle it just loaded reads as older than the target, recomputed every
 time, so declaring the version in the root `index.md` buffer clears them and
 removing it brings them back; with the option absent, or for a current
 bundle, the non-concept Markdown is not read. `planMigration` plans the safe
-fixes over the open buffers (`None` without a target, a loaded bundle, or an
-older reading) and writes nothing. A range-less
+fixes over the open buffers (`None` without a target or an older reading) and
+writes nothing; it loads its bundle afresh through the overlay under the
+session's semaphore, so the bundle and the sources it reads come from the same
+moment and a link typed since the last revalidate still holds the version fix. A range-less
 finding is anchored on the concept's frontmatter block
 (`session/range.ts#withFallbackRange`), which now calls the public
 `session/concept.ts#conceptFor(bundle, absolutePath)` helper to resolve

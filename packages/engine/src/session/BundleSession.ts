@@ -1,6 +1,6 @@
 import type { Git, GitCommandError, UnknownRefError } from "@effected/git";
 import type { BundleLoadError, LinkGraph, LoadedBundle, OkfitConfig } from "@okfit/core";
-import { Graph } from "@okfit/core";
+import { Bundle, Graph } from "@okfit/core";
 import type {
 	ConceptOutsideRepositoryError,
 	ConceptSignal,
@@ -125,16 +125,17 @@ export interface BundleSessionShape {
 	readonly signals: () => Effect.Effect<Option.Option<ReadonlyMap<string, ConceptSignal>>>;
 	readonly config: () => OkfitConfig;
 	/**
-	 * Plan the safe migration fixes (`planMigrationFixes`) toward `migrationTarget` over the last loaded bundle, reading
-	 * the open buffers rather than disk. Writes nothing. `None` when no `migrationTarget` is set, nothing has been
-	 * loaded, or the loaded bundle does not read as older than the target. It plans against the bundle of the last
-	 * revalidate, not the buffers' current text, so a caller must revalidate (and let it settle) first.
+	 * Plan the safe migration fixes (`planMigrationFixes`) toward `migrationTarget`, reading the open buffers rather than
+	 * disk. Writes nothing. It loads the bundle afresh through the overlay, under the session's semaphore, so the bundle
+	 * and every source the plan reads (non-concept Markdown, the root index) come from the same moment: a buffer typed
+	 * since the last revalidate is planned, never half-seen. `None` when no `migrationTarget` is set or the bundle so
+	 * loaded does not read as older than the target. It does not publish or store that load, and needs no revalidate first.
 	 */
 	readonly planMigration: (options: {
 		readonly files?: ReadonlyArray<string>;
 		readonly only?: ReadonlyArray<MigrationFixKind>;
 		readonly now: DateTime.Utc;
-	}) => Effect.Effect<Option.Option<MigrationFixPlan>, PlatformError.PlatformError>;
+	}) => Effect.Effect<Option.Option<MigrationFixPlan>, PlatformError.PlatformError | BundleLoadError>;
 }
 
 interface Loaded {
@@ -239,13 +240,16 @@ export class BundleSession extends Context.Service<BundleSession, BundleSessionS
 				planMigration: (plan) =>
 					semaphore.withPermit(
 						Effect.gen(function* () {
-							const state = yield* Ref.get(loaded);
-							if (target === undefined || Option.isNone(state) || !readsOlderThan(state.value.bundle, target)) {
-								return Option.none<MigrationFixPlan>();
-							}
+							if (target === undefined) return Option.none<MigrationFixPlan>();
+							// Loaded here, not taken from the last revalidate: the sources the plan reads come from the live overlay.
+							const bundle = yield* Bundle.load({ root }).pipe(
+								Effect.provideService(FileSystem.FileSystem, fileSystem),
+								Effect.provideContext(context),
+							);
+							if (!readsOlderThan(bundle, target)) return Option.none<MigrationFixPlan>();
 							return Option.some(
 								yield* planMigrationFixes({
-									bundle: state.value.bundle,
+									bundle,
 									config: options.config,
 									target,
 									now: plan.now,

@@ -702,8 +702,9 @@ describe("okfit.lsp.applyMigrationFix (#489)", () => {
 			const platform = testPlatformWithOpenHook((path) => {
 				if (!state.armed || path !== state.path) return;
 				state.opens++;
-				// the plan's own confined read is the second open after the command starts (the load is the first): make the file a link out just before it.
-				if (state.opens === 2) {
+				// the plan's own confined read is the third open after the command starts (the revalidate's load and the
+				// plan's own fresh load come first): make the file a link out just before it.
+				if (state.opens === 3) {
 					unlinkSync(path);
 					symlinkSync(state.outside, path);
 				}

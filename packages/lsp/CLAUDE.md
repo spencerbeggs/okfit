@@ -553,9 +553,10 @@ naming it (`-32601`).
   no edit, because a command's `workspace/applyEdit` is versioned and a code
   action's edit is not (so the server still writes nothing: the client applies
   every edit). It records the open buffer's version, schedules an `edit`
-  revalidate and settles it (`BundleSession.planMigration` plans against the
-  last revalidated bundle), then plans that one file and kind over the open
-  buffers. A refusal for the file fails with the engine's own text (a link out
+  revalidate and settles it (`BundleSession.planMigration` loads its own bundle
+  afresh through the overlay, so it does not depend on that revalidate), then
+  plans that one file and kind over the open buffers. The command runs one at a
+  time per server, from that revalidate through the client's applyEdit answer. A refusal for the file fails with the engine's own text (a link out
   of the bundle, a file changed since the load, the version fix withheld while a
   root-only reference remains), "nothing left to fix" fails when the plan has no
   edit, and a bundle that already reads as OKF 0.3 fails "the bundle already

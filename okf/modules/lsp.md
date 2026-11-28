@@ -10,10 +10,10 @@ tags:
   - dx
 generated:
   by: okfit/claude-code
-  at: 2026-11-28T05:20:30Z
+  at: 2026-11-28T19:09:45Z
 x-okfit-integrity:
   generated:
-    body: 649ff8004413a461
+    body: 6e7eaea30ddacc9b
 ---
 
 # LSP
@@ -108,7 +108,7 @@ the vocabulary, and the editor has no exception like the CLI's `--stable`); `okf
 live session and answers the root URIs revalidated. `okfit.lsp.applyMigrationFix
 [uri, kind]` is the command behind the migration quick fixes: it revalidates
 and settles, plans one fix kind for that one file over the open buffers
-(`BundleSession.planMigration`), refuses with the engine's own text rather than
+(`BundleSession.planMigration`, one at a time per server), refuses with the engine's own text rather than
 apply (a link out of the bundle, a file changed since load, the version fix
 while a root-only reference remains, a bundle already at 0.3), refuses a buffer
 whose version moved meanwhile, and sends one versioned `workspace/applyEdit`
