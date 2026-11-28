@@ -142,7 +142,7 @@ const declareVersion = Effect.fn("okfit/migrate/declareVersion")(function* (sour
  * A file that leaves the bundle through a symbolic link (at the file or at a directory above it, including a link
  * added after the load) is refused with `"<file> links out of the bundle, so it is not written"` and never planned,
  * so a dry run reports it (OKF 0.3 section 3.2). Every Markdown file is read confined, so a link out is never
- * followed. Writes are checked again right before each one (see {@link writeMigrationPlan}); that narrows the window
+ * followed. Writes are checked again right before each one (see `writeMigrationPlan`); that narrows the window
  * for a link swapped in after the plan to the check-to-rename gap but does not close it, and a confined
  * `AtomicFile.write` upstream (spencerbeggs/effected#1452) is the fix that would.
  *
@@ -364,7 +364,7 @@ export const writeMigrationPlan = Effect.fn("okfit/migrate/writePlan")(function*
 
 /**
  * Plan the fixes, then (unless `dryRun`) write every edit with an atomic write, only after the whole plan is built.
- * Each write is preceded by a fresh link check ({@link writeMigrationPlan}), so the returned plan lists only what was
+ * Each write is preceded by a fresh link check (`writeMigrationPlan`), so the returned plan lists only what was
  * written and puts a file that turned into a link out of the bundle in `refused`. `dryRun` returns the same plan and
  * touches nothing.
  *
