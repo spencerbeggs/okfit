@@ -509,7 +509,7 @@ itself needs none.
 ## Commands
 
 `registerCommands` (`src/features/commands.ts`) wires `workspace/
-executeCommand` onto the transport for the four ids `features/names.ts`'s
+executeCommand` onto the transport for the five ids `features/names.ts`'s
 `OKFIT_COMMANDS` advertises. The ids live under `okfit.lsp.` on purpose:
 `vscode-languageclient` registers every advertised id as a VS Code command,
 so an id a client extension also contributes (the okfit extension's own
@@ -547,6 +547,27 @@ naming it (`-32601`).
   `NotCurrent` when `now` is before `generated.at`, and `AlreadyVerified` when the actor has already attested. The matching code
   action (`Mark verified by <actor> and set status: stable`, kind
   `okfit.verify`) is offered only on a draft.
+- **`okfit.lsp.applyMigrationFix`** -- args `[uri, kind]` (`kind` is
+  `okf-version` or `root-relative-path`). The quick fix for a fixable
+  `migrate` diagnostic: one `quickfix` per fix kind, carrying this command and
+  no edit, because a command's `workspace/applyEdit` is versioned and a code
+  action's edit is not (so the server still writes nothing: the client applies
+  every edit). It records the open buffer's version, schedules an `edit`
+  revalidate and settles it (`BundleSession.planMigration` plans against the
+  last revalidated bundle), then plans that one file and kind over the open
+  buffers. A refusal for the file fails with the engine's own text (a link out
+  of the bundle, a file changed since the load, the version fix withheld while a
+  root-only reference remains), "nothing left to fix" fails when the plan has no
+  edit, and a bundle that already reads as OKF 0.3 fails "the bundle already
+  reads as OKF 0.3; nothing to migrate". A buffer version that moved while the
+  fix was planned fails "the document changed while the fix was planned"
+  instead of overwriting it. The edit is one `replacementEdit(before, after)`
+  (the first to the last differing UTF-16 unit, never splitting a surrogate pair), with `before` the open
+  buffer or the plan's own text of the file, and `after` put on the same BOM
+  footing, so a BOM is neither covered nor doubled. The quick fix is offered in
+  any bundle file, a concept or not, and a concept whose integrity is `current`
+  gets `(then re-verify)` in the title, since rooting a link changes content a
+  human verified. There is no bundle-wide action: it is per file.
 - **`okfit.lsp.revalidate`** -- args `[rootUri?]`, an optional single-string
   tuple (`Schema.Tuple([Schema.optionalKey(Schema.String)])`) so the client
   may send `[]` or omit `arguments` entirely. `rootUri` present: schedules a

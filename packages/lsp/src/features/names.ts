@@ -14,6 +14,7 @@ export const OKFIT_COMMANDS = [
 	"okfit.lsp.markVerified",
 	"okfit.lsp.verifyAndMarkStable",
 	"okfit.lsp.revalidate",
+	"okfit.lsp.applyMigrationFix",
 ] as const;
 
 /** Code action kinds the server advertises in `codeActionProvider.codeActionKinds`. @public */

@@ -433,6 +433,42 @@ export const versionedEdit = (uri: string, target: EditTarget, edits: ReadonlyAr
 	documentChanges: [{ textDocument: { uri, version: target.version }, edits: [...edits] }],
 });
 
+/** Whether `code` is the first unit of a surrogate pair. */
+const isHighSurrogate = (code: number): boolean => code >= 0xd800 && code <= 0xdbff;
+/** Whether `code` is the second unit of a surrogate pair. */
+const isLowSurrogate = (code: number): boolean => code >= 0xdc00 && code <= 0xdfff;
+
+/**
+ * The one `TextEdit` that turns `before` into `after`: it spans the first to the last differing UTF-16 unit, with
+ * positions computed over `before` the way {@link statusTextEdits} does. Identical texts give an empty edit at `0:0`.
+ * A shared BOM is part of the common prefix and is never covered, and a surrogate pair is never split.
+ *
+ * @internal
+ */
+export const replacementEdit = (before: string, after: string): TextEdit => {
+	if (before === after)
+		return { range: { start: { line: 0, character: 0 }, end: { line: 0, character: 0 } }, newText: "" };
+	const limit = Math.min(before.length, after.length);
+	let prefix = 0;
+	while (prefix < limit && before.charCodeAt(prefix) === after.charCodeAt(prefix)) prefix++;
+	// A high surrogate shared by both would leave the low half on the edit's side of the split.
+	if (prefix > 0 && prefix < limit + 1 && isHighSurrogate(before.charCodeAt(prefix - 1))) prefix--;
+	let suffix = 0;
+	while (
+		suffix < limit - prefix &&
+		before.charCodeAt(before.length - 1 - suffix) === after.charCodeAt(after.length - 1 - suffix)
+	) {
+		suffix++;
+	}
+	// A low surrogate shared at the start of the suffix would leave its high half on the edit's side.
+	if (suffix > 0 && isLowSurrogate(before.charCodeAt(before.length - suffix))) suffix--;
+	const length = before.length - prefix - suffix;
+	return {
+		range: toLspRange(before, DiagnosticRange.fromOffset(before, prefix, length)),
+		newText: after.slice(prefix, after.length - suffix),
+	};
+};
+
 /** The `NotCurrent` message for each `kind`: blocked, future and near-future each name a different next step. */
 const describeNotCurrent = (failure: Extract<EditFailure, { readonly _tag: "NotCurrent" }>): string => {
 	switch (failure.kind) {

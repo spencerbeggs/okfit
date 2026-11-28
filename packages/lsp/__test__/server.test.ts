@@ -28,6 +28,7 @@ describe("serve", () => {
 					"okfit.lsp.markVerified",
 					"okfit.lsp.verifyAndMarkStable",
 					"okfit.lsp.revalidate",
+					"okfit.lsp.applyMigrationFix",
 				],
 			});
 			assert.strictEqual(result.capabilities.inlayHintProvider, true);

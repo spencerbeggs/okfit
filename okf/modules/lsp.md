@@ -10,10 +10,10 @@ tags:
   - dx
 generated:
   by: okfit/claude-code
-  at: 2026-11-28T05:04:22Z
+  at: 2026-11-28T05:11:06Z
 x-okfit-integrity:
   generated:
-    body: 931a9774edec93af
+    body: 820f89fc234042a6
 ---
 
 # LSP
@@ -95,7 +95,7 @@ the disabled action; what a client then shows for it is the client's choice
 BOM decodes as a concept (the engine's overlay reads it as its file on disk
 would); the server maps every range it sends, and every position it receives,
 by one character on line 0 (`convert/bom.ts`), and no edit covers the BOM (#532); a location into a closed on-disk BOM file is in BOM-less coordinates, as VS Code strips the BOM. `registerCommands` (`src/features/commands.ts`) answers
-`workspace/executeCommand` for the four `OKFIT_COMMANDS`:
+`workspace/executeCommand` for the five `OKFIT_COMMANDS`:
 `okfit.lsp.setStatus [uri, status]`, `okfit.lsp.markVerified [uri]` and
 `okfit.lsp.verifyAndMarkStable [uri]` compute a `TextEdit` and send it to
 the client with `workspace/applyEdit`, answering the client's own result
@@ -105,7 +105,18 @@ status is not `draft`, plus `AlreadyVerified`, `ActorUnresolved` and
 both fail `UnknownStatusCannotBeVerified` on a concept whose status is outside
 the vocabulary, and the editor has no exception like the CLI's `--stable`); `okfit.lsp.revalidate
 [rootUri?]` schedules a `full` revalidate on one named bundle root or every
-live session and answers the root URIs revalidated. Both features share
+live session and answers the root URIs revalidated. `okfit.lsp.applyMigrationFix
+[uri, kind]` is the command behind the migration quick fixes: it revalidates
+and settles, plans one fix kind for that one file over the open buffers
+(`BundleSession.planMigration`), refuses with the engine's own text rather than
+apply (a link out of the bundle, a file changed since load, the version fix
+while a root-only reference remains, a bundle already at 0.3), refuses a buffer
+whose version moved meanwhile, and sends one versioned `workspace/applyEdit`
+built by `replacementEdit`, which never covers or doubles a BOM. It is a command
+because a code action's edit carries no version on the client side; the quick fix
+carries the command and no edit, one per fix kind, in any bundle file, and a
+concept whose integrity is current gets "(then re-verify)" in the title. The
+server still writes nothing: the client applies the edit. Both features share
 `features/edits.ts`: `editTarget` reads the document's current text and
 version from the diagnostics feature's open-document memory (else the file
 as loaded, version `null`), `statusTextEdits`/`verifiedTextEdits`/`verifiedStableTextEdits` wrap

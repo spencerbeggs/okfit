@@ -798,3 +798,98 @@ describe("registerCodeActions says why it offers no verify action (#473)", () =>
 		}).pipe(Effect.scoped),
 	);
 });
+
+describe("registerCodeActions: the migrate quick fixes (#489)", () => {
+	const migrateDiagnostic = (fix: string | undefined, code = "root-relative-path"): LspDiagnostic => ({
+		range: { start: { line: 9, character: 0 }, end: { line: 9, character: 4 } },
+		severity: 2,
+		code,
+		source: "okfit",
+		message: "resolves only from the bundle root",
+		data: fix === undefined ? { source: "migrate" } : { source: "migrate", fix },
+	});
+	const COMMAND = "okfit.lsp.applyMigrationFix";
+
+	it.live(
+		"a fixable migrate diagnostic gets one quick fix per kind, carrying a command and no edit, in a non-concept file too",
+		() =>
+			Effect.gen(function* () {
+				const h = yield* makeServeHarness({ platform: noIdentityPlatform, okfVersion: "0.2" });
+				yield* Effect.promise(() => writeFile(join(h.root, "okf", "log.md"), "# Log\n\nNothing yet.\n", "utf8"));
+				yield* h.initialize;
+				yield* h.open("okf/modules/alpha.md");
+				yield* h.nextPublish();
+				const alpha = h.uriOf("okf/modules/alpha.md");
+				const two = [migrateDiagnostic("root-relative-path"), migrateDiagnostic("root-relative-path")];
+				const alphaActions = yield* requestCodeAction(h.client, alpha, { diagnostics: two, only: ["quickfix"] });
+				assert.strictEqual(alphaActions.length, 1);
+				const [fix] = alphaActions;
+				assert.strictEqual(fix?.kind, "quickfix");
+				assert.strictEqual(fix?.title, "Root the references in this file that resolve only from the bundle root");
+				assert.deepStrictEqual(fix?.diagnostics, two);
+				assert.deepStrictEqual(fix?.command, {
+					title: fix?.title,
+					command: COMMAND,
+					arguments: [alpha, "root-relative-path"],
+				});
+				assert.isUndefined(fix?.edit);
+				const log = h.uriOf("okf/log.md");
+				yield* h.open("okf/log.md");
+				const logActions = yield* requestCodeAction(h.client, log, { diagnostics: two });
+				assert.deepStrictEqual(
+					logActions.map((action) => action.command?.arguments),
+					[[log, "root-relative-path"]],
+				);
+				const both = yield* requestCodeAction(h.client, alpha, {
+					diagnostics: [migrateDiagnostic("okf-version", "okf-version-older"), ...two],
+					only: ["quickfix"],
+				});
+				assert.deepStrictEqual(both.map((action) => action.command?.arguments?.[1]).toSorted(), [
+					"okf-version",
+					"root-relative-path",
+				]);
+				const version = both.find((action) => action.command?.arguments?.[1] === "okf-version");
+				assert.strictEqual(version?.title, 'Declare okf_version "0.3"');
+			}).pipe(Effect.scoped),
+	);
+
+	it.live("a concept whose integrity is current gets ' (then re-verify)'", () =>
+		Effect.gen(function* () {
+			const h = yield* makeServeHarness({ platform: identityPlatform, okfVersion: "0.2" });
+			const uri = yield* openConcept(h, "okf/modules/verified.md", ALREADY_VERIFIED_SOURCE);
+			const actions = yield* requestCodeAction(h.client, uri, {
+				diagnostics: [migrateDiagnostic("root-relative-path")],
+				only: ["quickfix"],
+			});
+			assert.strictEqual(
+				actions[0]?.title,
+				"Root the references in this file that resolve only from the bundle root (then re-verify)",
+			);
+			const plain = yield* requestCodeAction(h.client, h.uriOf("okf/modules/alpha.md"), {
+				diagnostics: [migrateDiagnostic("root-relative-path")],
+				only: ["quickfix"],
+			});
+			assert.isFalse(plain[0]?.title.includes("re-verify"));
+		}).pipe(Effect.scoped),
+	);
+
+	it.live("a migrate diagnostic without fix gets no quick fix, and only okfit.status gets none", () =>
+		Effect.gen(function* () {
+			const h = yield* makeServeHarness({ platform: noIdentityPlatform, okfVersion: "0.2" });
+			yield* h.initialize;
+			yield* h.open("okf/modules/alpha.md");
+			yield* h.nextPublish();
+			const alpha = h.uriOf("okf/modules/alpha.md");
+			const without = yield* requestCodeAction(h.client, alpha, {
+				diagnostics: [migrateDiagnostic(undefined, "computation-locator")],
+				only: ["quickfix"],
+			});
+			assert.deepStrictEqual(without, []);
+			const narrowed = yield* requestCodeAction(h.client, alpha, {
+				diagnostics: [migrateDiagnostic("root-relative-path")],
+				only: ["okfit.status"],
+			});
+			assert.isFalse(narrowed.some((action) => action.command?.command === COMMAND));
+		}).pipe(Effect.scoped),
+	);
+});
