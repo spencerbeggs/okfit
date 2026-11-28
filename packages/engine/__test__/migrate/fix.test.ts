@@ -7,6 +7,8 @@ import { Bundle, ConceptId, OkfitConfig } from "@okfit/core";
 import { Derivation, Trust } from "@okfit/profiles";
 import type { PlatformError } from "effect";
 import { DateTime, Effect, FileSystem, Option } from "effect";
+import * as PlatformErrorMod from "effect/PlatformError";
+import type { MigrationWriteError } from "../../src/errors.js";
 import type { MigrationFixKind } from "../../src/migrate/findings.js";
 import { migrationFindings } from "../../src/migrate/findings.js";
 import type { MigrationFixOptions } from "../../src/migrate/fix.js";
@@ -29,9 +31,12 @@ import { ROOT, mountProject, sessionPlatform } from "../utils/bundle.js";
 import { TestPlatform } from "../utils/platform.js";
 
 type Exactly<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
-// #516: the plan and the apply can fail only on the file system.
+// #516: the plan and the apply can fail only on the file system; a failed write also names what landed.
 const planErrors: Exactly<Effect.Error<ReturnType<typeof planMigrationFixes>>, PlatformError.PlatformError> = true;
-const applyErrors: Exactly<Effect.Error<ReturnType<typeof applyMigrationFixes>>, PlatformError.PlatformError> = true;
+const applyErrors: Exactly<
+	Effect.Error<ReturnType<typeof applyMigrationFixes>>,
+	PlatformError.PlatformError | MigrationWriteError
+> = true;
 
 const CONFIG = OkfitConfig.DEFAULTS;
 const RENAMES = keyRenamesFor(CONFIG);
@@ -80,7 +85,7 @@ const counts = Effect.gen(function* () {
 });
 
 describe("migration fixes", () => {
-	it("the migration fixes declare only PlatformError (#516)", () => {
+	it("the migration fixes declare only PlatformError, and MigrationWriteError for a failed write (#516)", () => {
 		assert.isTrue(planErrors && applyErrors);
 	});
 
@@ -804,6 +809,70 @@ describe("migration fixes", () => {
 					);
 					assert.deepStrictEqual(after, before);
 				}).pipe(Effect.scoped, Effect.provide(TestPlatform)),
+		);
+
+		it.effect(
+			"a file edited between the plan and the write is refused, keeps the edit, and withholds the version",
+			() =>
+				Effect.gen(function* () {
+					const dir = yield* onDisk(seed);
+					const bundle = yield* Bundle.load({ root: join(dir, "okf") });
+					const plan = yield* planMigrationFixes(optionsFor(bundle));
+					assert.isTrue(plan.edits.some((e) => e.path === "sub/b.md"));
+					const edited = `${yield* text(dir, "okf/sub/b.md")}\nAn edit made after the load.\n`;
+					yield* Effect.promise(() => writeFile(join(dir, "okf", "sub", "b.md"), edited));
+					const written = yield* writeMigrationPlan(bundle, plan, false);
+					assert.strictEqual(yield* text(dir, "okf/sub/b.md"), edited);
+					assert.isFalse(written.edits.some((e) => e.path === "sub/b.md"));
+					const refusal = written.refused.find((r) => r.file === "sub/b.md");
+					assert.include(refusal?.reason ?? "", "changed after the plan was made");
+					assert.include(yield* text(dir, "okf/index.md"), 'okf_version: "0.2"');
+					assert.isTrue(written.edits.some((e) => e.path === "sub/README.md"));
+					// Control: an untouched file is written.
+					const clean = yield* onDisk(seed);
+					const cleanBundle = yield* Bundle.load({ root: join(clean, "okf") });
+					const cleanWritten = yield* writeMigrationPlan(
+						cleanBundle,
+						yield* planMigrationFixes(optionsFor(cleanBundle)),
+						false,
+					);
+					assert.deepStrictEqual(cleanWritten.refused, []);
+				}).pipe(Effect.scoped, Effect.provide(TestPlatform)),
+		);
+
+		it.effect("a rename that fails on the second file fails with the files already written named", () =>
+			Effect.gen(function* () {
+				const dir = yield* onDisk(seed);
+				const bundle = yield* Bundle.load({ root: join(dir, "okf") });
+				const plan = yield* planMigrationFixes(optionsFor(bundle));
+				const order = plan.edits.filter((e) => !e.fixes.includes("okf-version")).map((e) => e.path);
+				assert.isAtLeast(order.length, 2);
+				const fs = yield* FileSystem.FileSystem;
+				let renames = 0;
+				const faulty: FileSystem.FileSystem = {
+					...fs,
+					rename: (from, to) =>
+						++renames >= 2
+							? Effect.fail(
+									PlatformErrorMod.systemError({
+										_tag: "PermissionDenied",
+										module: "FileSystem",
+										method: "rename",
+										pathOrDescriptor: String(to),
+									}),
+								)
+							: fs.rename(from, to),
+				};
+				const error = yield* writeMigrationPlan(bundle, plan, false).pipe(
+					Effect.provideService(FileSystem.FileSystem, faulty),
+					Effect.flip,
+				);
+				assert.strictEqual(error._tag, "MigrationWriteError");
+				assert.deepStrictEqual(error.written, [order[0]]);
+				assert.strictEqual(error.file, order[1]);
+				assert.include(error.message, `already written: ${order[0]}`);
+				assert.include(yield* text(dir, "okf/index.md"), 'okf_version: "0.2"');
+			}).pipe(Effect.scoped, Effect.provide(TestPlatform)),
 		);
 
 		it.effect("a link swapped in between the plan and the write is refused before the write", () =>

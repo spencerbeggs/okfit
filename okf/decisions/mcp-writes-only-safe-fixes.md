@@ -8,7 +8,7 @@ tags:
 status: draft
 generated:
   by: okfit/claude-code
-  at: 2026-11-28T04:43:17Z
+  at: 2026-11-28T05:02:00Z
 sources:
   - resource: ../../packages/mcp/src/tools/applyMigrationFixes.ts
     title: The tool, its annotations, the semaphore and the refusals.
@@ -20,7 +20,7 @@ sources:
     title: The kit gap that leaves the check-to-rename window open.
 x-okfit-integrity:
   generated:
-    body: c392d111c6863866
+    body: 1a82ea5bedd7876f
 ---
 
 # The MCP server writes through one tool, and only the two safe migration fixes
@@ -55,20 +55,26 @@ planned over disk only, as the CLI refuses `--fix` with `--document`.
 `applied`, `refused`, `drifts` and `dry_run`, beside `root` and `target`. A
 fix the engine refuses (the version hold while a root-only reference
 remains, a concept whose computation would be lost, a file that links out of
-the bundle, a file changed while it was loaded) is data in `refused`, never
-an `isError`, so an agent can branch on it. A target that names no file, or a
-write that fails partway, is a declared refusal with a remediation hint; the
-message says some files may already be written.
+the bundle, a file changed while it was loaded or since the plan was made) is data in `refused`, never
+an `isError`, so an agent can branch on it. A target that names no file, a
+failure while planning (nothing was written) and a write that fails partway
+are declared refusals with a remediation hint; the write failure's message
+names the files already written, because nothing is rolled back.
 
 **Guards.**
 
 - It writes only the two fixes, and only inside the bundle root.
 - With `dry_run: true` it writes nothing and returns the same plan.
+- It will not overwrite an edit made since the bundle loaded: just before each
+  write it re-reads the file, confined, and refuses the fix (as data) when the
+  file no longer holds the text the fix was built from. A refusal there also
+  withholds the version fix, which is always written last.
 - It never writes `generated.at`, `verified`, `x-okfit-integrity.verified` or
   the config. It re-records only `x-okfit-integrity.generated.body`, a derived
-  value, so a link repair does not leave the concept looking edited. A fixed
-  concept that a human had verified is listed in `drifts`, for the human to
-  re-verify.
+  value, so a link repair does not leave the concept looking edited. Editing a
+  concept a human had verified makes its verification drift (the content no
+  longer matches what was attested); such a concept is listed in `drifts`, for
+  the human to re-verify. The server never re-attests.
 - Annotations say what it is: not read-only, not destructive (both fixes add
   text and change no meaning under the target), idempotent (a second call
   plans no edits) and closed-world.

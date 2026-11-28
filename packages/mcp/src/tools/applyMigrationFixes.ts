@@ -34,8 +34,9 @@ export const applyMigrationFixesTool = Tool.make("apply_migration_fixes", {
 /**
  * Plans the fixes over disk and, unless `dry_run`, writes them through the engine's `applyMigrationFixes`, inside
  * `lock` so two calls never interleave. A refusal (the version hold, a lost computation, a file that links out, a
- * file changed during the load) is data in `refused`, never an `isError`. A bad `files` entry and a failed write
- * are refusals.
+ * file changed since the plan, a file changed during the load) is data in `refused`, never an `isError`. A bad
+ * `files` entry, a failure while planning, and a failure while writing are `isError` failures: a write failure
+ * names the files already written (nothing is rolled back), a planning failure says nothing was written.
  *
  * @public
  */
@@ -72,10 +73,13 @@ export const handleApplyMigrationFixes = (
 				...(params.only === undefined ? {} : { only: params.only }),
 			}).pipe(
 				Effect.mapError((cause) =>
-					ToolRefusal.refuse(`${cause.message}. Some files may already be written.`, {
-						hint: "Call validate_bundle with target to see what remains, then retry.",
-						suggestedTool: "validate_bundle",
-					}),
+					ToolRefusal.refuse(
+						cause._tag === "MigrationWriteError" ? cause.message : `${cause.message}; no file was written`,
+						{
+							hint: "Fix the cause, then call apply_migration_fixes again: it plans only what remains.",
+							suggestedTool: "validate_bundle",
+						},
+					),
 				),
 			);
 			return {

@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import { Effect, FileSystem } from "effect";
+import { Effect, FileSystem, PlatformError } from "effect";
 import { makeHarness } from "./utils/harness.js";
 import { ROOTED, copyRootOnlyProject } from "./utils/migrationProject.js";
 
@@ -124,6 +124,43 @@ describe("apply_migration_fixes", () => {
 			for (const [file, lines] of before) assert.deepStrictEqual(trust(file), lines, file);
 			assert.strictEqual(read(config), configBefore);
 		}).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+	);
+
+	it.effect("a write that fails on the third file is an error naming the files already written", () =>
+		Effect.gen(function* () {
+			const root = yield* copyRootOnlyProject;
+			let renames = 0;
+			const harness = yield* makeHarness(root, {
+				wrapFileSystem: (fs) => ({
+					...fs,
+					rename: (from, to) =>
+						++renames >= 3
+							? Effect.fail(
+									PlatformError.systemError({
+										_tag: "PermissionDenied",
+										module: "FileSystem",
+										method: "rename",
+										pathOrDescriptor: String(to),
+									}),
+								)
+							: fs.rename(from, to),
+				}),
+			});
+			yield* harness.initialize;
+			const preview = yield* harness.callTool("apply_migration_fixes", { target: "0.3", dry_run: true });
+			const order = (preview.structuredContent as Fixes).applied
+				.map((a) => a.path)
+				.filter((path) => path !== "index.md");
+			assert.isAtLeast(order.length, 3);
+			const index = read(`${root}/bundle/index.md`);
+			const result = yield* harness.callTool("apply_migration_fixes", { target: "0.3" });
+			assert.ok(result.isError);
+			const text = result.content[0]?.text ?? "";
+			assert.include(text, `already written: ${order[0]}, ${order[1]}`);
+			assert.include(text, `could not write ${order[2]}`);
+			assert.notInclude(text, "no file was written");
+			assert.strictEqual(read(`${root}/bundle/index.md`), index);
+		}).pipe(Effect.scoped),
 	);
 
 	it.effect("documents is not an input", () =>

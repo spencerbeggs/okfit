@@ -7,7 +7,7 @@ resource: ../../packages/mcp/src
 status: stable
 generated:
   by: okfit/claude-code
-  at: 2026-11-28T04:43:17Z
+  at: 2026-11-28T05:02:00Z
 tags:
   - architecture
 verified:
@@ -35,7 +35,7 @@ verified:
     at: 2026-11-27T22:16:13Z
 x-okfit-integrity:
   generated:
-    body: 995e089cea92bb68
+    body: cb42151d37435029
   verified:
     by: human:spencer
     at: 2026-11-27T22:16:13Z
@@ -54,7 +54,7 @@ x-okfit-integrity:
 | `concept_neighbors` | A concept's graph neighbours — everything it links to and everything that links to it — each with node kind and, for a concept target, its full summary. | `id` | a refusal for an unknown or empty id |
 | `stale_report` | Every concept whose `stale_after` instant has passed, each with its summary and days past, plus a `malformed` list (`{ id, stale_after }`, the value as written) of concepts whose `stale_after` cannot be read, which are never stale and never offered for re-verification, and a `drifted` list of the concepts edited since their verification. | optional `now` (ISO-8601, explicit offset) | a refusal for an unparseable `now`, or when the config or bundle fails to load |
 | `validate_bundle` | The same conformance and lint report `okfit validate --format json` produces, unchanged (including the `verified-drift` lint at its configured severity): `engine_version` and `okf_version` match the CLI's over one bundle (`okf_version` is the version the bundle's root index declares, `null` when it declares none), while `okfit_version` is this package's own version, `producer` is `@okfit/mcp`, and `distribution` names the meta-package the server was launched through or is `null`. | optional `now`; optional `target` (only `"0.3"`: adds `source: "migrate"` diagnostics, counted in `summary.migration_findings` and never in `exit_code`, and the envelope carries `target`); optional `documents: [{ path, text }]` (bundle-relative posix `.md` paths) validated in place of disk, a not-yet-written file under an existing directory included, nothing written | `BundleNotFound`; `InvalidArgument` for a document path that is absolute, escapes the bundle, is not `.md`, repeats, or sits under a directory that does not exist |
-| `apply_migration_fixes` | The two safe `okfit validate --target 0.3 --fix` edits, planned and (unless `dry_run`) written: `root`, `target`, `applied` (`{ path, fixes }`), `refused` (each fix the engine declines, with its reason), `drifts` (concepts a human must re-verify) and `dry_run`. Never writes `generated.at`, `verified`, `x-okfit-integrity.verified` or the config; writes only inside the bundle. Annotated not read-only, not destructive, idempotent, closed-world; calls run one at a time. | required `target` (only `"0.3"`); optional `files` (concept ids or project-relative paths, default the whole bundle), `only` (`okf-version`, `root-relative-path`; default both), `dry_run` (default `false`) | a refusal for a `files` entry that names no bundle file, or a write that fails (some files may already be written); a refused fix is data in `refused`, not a failure |
+| `apply_migration_fixes` | The two safe `okfit validate --target 0.3 --fix` edits, planned and (unless `dry_run`) written: `root`, `target`, `applied` (`{ path, fixes }`), `refused` (each fix the engine declines, with its reason), `drifts` (concepts a human must re-verify) and `dry_run`. Never writes `generated.at`, `verified`, `x-okfit-integrity.verified` or the config; writes only inside the bundle. Annotated not read-only, not destructive, idempotent, closed-world; calls run one at a time. | required `target` (only `"0.3"`); optional `files` (concept ids or project-relative paths, default the whole bundle), `only` (`okf-version`, `root-relative-path`; default both), `dry_run` (default `false`) | a refusal for a `files` entry that names no bundle file, or a failure while planning (nothing was written) or writing (the message names the files already written; nothing is rolled back); a refused fix, including a file that links out or changed since the plan, is data in `refused`, not a failure |
 
 Why the write tool is separate from `validate_bundle`, and what it never writes: [The MCP server writes through one tool, and only the two safe migration fixes](../decisions/mcp-writes-only-safe-fixes.md). The check before each atomic write narrows a link swap to the window between the check and the rename; it does not close it (spencerbeggs/effected#1452).
 
