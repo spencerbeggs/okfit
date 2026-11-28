@@ -693,6 +693,31 @@ describe("migration fixes", () => {
 		);
 	});
 
+	describe("a root index with a link and a version fix (one edit per file)", () => {
+		const INDEX_REL = "index.md";
+		const BOTH: ProjectSeed = {
+			...NON_CONCEPT_LINKS_PROJECT,
+			[INDEX]: '---\nokf_version: "0.2"\n---\n\n# Root\n\n* [A](a.md)\n',
+		};
+		it.effect("plans exactly one edit for index.md, dry run included, and keeps its link as written", () =>
+			Effect.gen(function* () {
+				const bundle = yield* load;
+				const planned = yield* planMigrationFixes(optionsFor(bundle));
+				// A link in a root-level file resolves the same under both rules, so index.md is never a root-only source.
+				assert.isFalse(
+					migrationFindings(bundle, CONFIG, "0.3").some((f) => f.file === INDEX_REL && f.code === "root-relative-path"),
+				);
+				const forIndex = planned.edits.filter((e) => e.path === "index.md");
+				assert.strictEqual(forIndex.length, 1);
+				assert.deepStrictEqual(forIndex[0]?.fixes, ["okf-version"]);
+				const dry = yield* applyMigrationFixes({ ...optionsFor(bundle), dryRun: true });
+				assert.strictEqual(dry.edits.filter((e) => e.path === "index.md").length, 1);
+				yield* apply(bundle);
+				assert.strictEqual(yield* read(INDEX), '---\nokf_version: "0.3"\n---\n\n# Root\n\n* [A](a.md)\n');
+			}).pipe(Effect.provide(on(BOTH))),
+		);
+	});
+
 	describe("a link out of the bundle (#489)", () => {
 		const OUTSIDE = "# Outside\n\nSee [a](a.md).\n";
 		const LINKS_OUT = "links out of the bundle, so it is not written";

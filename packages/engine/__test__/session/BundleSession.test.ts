@@ -497,6 +497,18 @@ describe("BundleSession migration report (#489)", () => {
 		}).pipe(Effect.provide(sessionPlatform(FIXTURE))),
 	);
 
+	it.effect("planMigration gives one edit for the root index even when it holds a link", () =>
+		Effect.gen(function* () {
+			const session = yield* migrating();
+			yield* session.revalidate(edit);
+			const plan = Option.getOrThrow(yield* session.planMigration({ now }));
+			const forIndex = plan.edits.filter((e) => e.path === "index.md");
+			assert.strictEqual(forIndex.length, 1);
+			assert.include(forIndex[0]?.text ?? "", "okf_version: '0.3'");
+			assert.include(forIndex[0]?.text ?? "", "* [Revenue](metrics/revenue.md)");
+		}).pipe(Effect.provide(sessionPlatform(FIXTURE))),
+	);
+
 	it.effect("planMigration is None with no migrationTarget, nothing loaded, or a current bundle", () =>
 		Effect.gen(function* () {
 			const without = yield* migrating(undefined);
