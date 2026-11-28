@@ -1,0 +1,22 @@
+---
+"@okfit/mcp": minor
+---
+
+## Breaking Changes
+
+The server is no longer read-only as a whole. Until now every tool only read the bundle, and a client or permission allowlist may have relied on that. The server instructions now say that every tool but `apply_migration_fixes` is read-only. A client that auto-approves the server's tools on the strength of "read-only" should review the new tool first.
+
+## Features
+
+### `apply_migration_fixes`
+
+A new tool that plans and, unless `dry_run` is set, writes the two safe OKF 0.3 fixes (declaring `okf_version` and rewriting root-only links), for an agent without a shell (#489).
+
+* `dry_run` defaults to `false`; run it with `dry_run: true` first to see the plan
+* A fix the engine declines, such as a file that links out of the bundle or changed since the plan, comes back as data in `refused`, not as a failure
+* It never writes `generated.at`, `verified`, `x-okfit-integrity.verified` or the config, and writes only inside the bundle
+* Calls run one at a time. A link swapped in between the last check and the rename can still race (effected#1452)
+
+### `validate_bundle`
+
+* Takes an optional `target` (`"0.3"`) that adds the migration findings to its report
