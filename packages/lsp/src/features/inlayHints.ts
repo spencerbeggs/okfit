@@ -88,8 +88,8 @@ const ageLabel = (at: DateTime.Utc, now: DateTime.Utc): string => {
  * The inlay hints for `concept`'s frontmatter against `now`: the trust/
  * staleness hint (anchored on `status` when the frontmatter carries an
  * explicit `status` key, else on `type`; a `status` outside the vocabulary,
- * where `Derive.status` is `unknown`, prefixes the label with `not a
- * recognised status · `), and, only when `generated.at` is
+ * where `Derive.status` is `unknown`, prefixes the label with "not a
+ * recognised status"), and, only when `generated.at` is
  * set, a second hint giving its age. Pure -- no session or document needed,
  * tested directly.
  *
