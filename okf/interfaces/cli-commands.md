@@ -7,7 +7,7 @@ resource: ../../packages/cli/README.md
 status: stable
 generated:
   by: okfit/claude-code
-  at: 2026-11-28T01:51:50Z
+  at: 2026-11-28T02:50:23Z
 tags:
   - architecture
 verified:
@@ -55,7 +55,7 @@ verified:
     at: 2026-11-28T01:57:32Z
 x-okfit-integrity:
   generated:
-    body: 838a33c4a95b79c1
+    body: 515ff29373fcb2da
   verified:
     by: human:spencer
     at: 2026-11-28T01:57:32Z
@@ -297,8 +297,10 @@ verification was bound or verified before their last change, and `--stale` keeps
 filters combine with AND. `--current` keeps draft and stable concepts and
 drops deprecated and unknown-status ones; it is intersected with `--status`, so
 `--current --status deprecated` lists nothing. A list line reads `id  status  trust  type
-title`, and `query get` adds tier, integrity and stale lines (and a `drift`
-object with `reason`, `edited_by` and `edited_at` in JSON), plus a
+title`; the trust cell ends `,stale` past `stale_after`, or `,malformed-stale_after`
+when it cannot be read. `query get` adds tier, integrity and `staleness:` lines
+(`fresh`, `stale`, `unknown` or `malformed`, as in the JSON) and, in JSON, a `drift`
+object with `reason`, `edited_by` and `edited_at`, plus a
 `replacement: <id>` line when the concept is deprecated and its `superseded_by`
 chain ends at a current concept (the JSON `replacement` is that id or `null`).
 A concept with no `status` reads as `stable`, so `query list --status stable`

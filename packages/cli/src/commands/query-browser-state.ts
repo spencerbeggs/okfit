@@ -251,7 +251,7 @@ export const detailHeader = (detail: BrowserDetail): ReadonlyArray<string> => {
 		oneLine(`${summary.id}  (${summary.type})`),
 		...(summary.description === null ? [] : [oneLine(summary.description)]),
 		oneLine(
-			`status: ${statusText(summary)}  tier: ${summary.tier}  integrity: ${summary.integrity}  stale: ${summary.stale ? "yes" : "no"}`,
+			`status: ${statusText(summary)}  tier: ${summary.tier}  integrity: ${summary.integrity}  staleness: ${summary.staleness}`,
 		),
 		oneLine(`tags: ${summary.tags.length === 0 ? "(none)" : summary.tags.join(", ")}`),
 		...shown.map((entry) => oneLine(`verified: ${entry.by} at ${entry.at}`)),

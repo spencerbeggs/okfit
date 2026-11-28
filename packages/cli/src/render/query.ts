@@ -5,15 +5,17 @@ import { Schema } from "effect";
 /**
  * One line per concept: `<id>  <status>  <trust>  <type>  <title>`. The trust
  * cell is `drifted` when the concept's human verification no longer binds,
- * otherwise its tier, with `,stale` appended once `stale_after` has passed.
- * `items` arrive
- * already sorted by id (`ConceptQuery.list`), so this never re-sorts.
+ * otherwise its tier, with `,stale` appended once `stale_after` has passed, or
+ * `,malformed-stale_after` (one token) when `stale_after` cannot be read. A
+ * `fresh` or `unknown` staleness appends nothing. `items` arrive already sorted
+ * by id (`ConceptQuery.list`), so this never re-sorts.
  *
  * @public
  */
 export const humanQueryList = (items: ReadonlyArray<ConceptSummary>): ReadonlyArray<string> =>
 	items.map((item) => {
-		const trust = `${item.integrity === "drifted" ? "drifted" : item.tier}${item.stale ? ",stale" : ""}`;
+		const mark = item.stale ? ",stale" : item.staleness === "malformed" ? ",malformed-stale_after" : "";
+		const trust = `${item.integrity === "drifted" ? "drifted" : item.tier}${mark}`;
 		return `${item.id}  ${statusText(item)}  ${trust}  ${item.type}  ${item.title}`;
 	});
 
@@ -38,8 +40,9 @@ export const queryListSummary = (total: number, root: string): string =>
 	`${total} ${total === 1 ? "concept" : "concepts"} in ${root}`;
 
 /**
- * The bare id, then `key: value` lines, one `verified:` line per attestation,
- * then the outgoing links.
+ * The bare id, then `key: value` lines (including `staleness:`, the same word
+ * the JSON carries: `fresh`, `stale`, `unknown` or `malformed`), one `verified:`
+ * line per attestation, then the outgoing links.
  *
  * @public
  */
@@ -60,7 +63,7 @@ export const humanQueryGet = (input: {
 		...(input.replacement === undefined || input.replacement === null ? [] : [`replacement: ${input.replacement}`]),
 		`tier: ${summary.tier}`,
 		integrityLine(summary, input.drift),
-		`stale: ${summary.stale ? "yes" : "no"}`,
+		`staleness: ${summary.staleness}`,
 		`tags: ${summary.tags.length === 0 ? "(none)" : summary.tags.join(", ")}`,
 		`path: ${summary.path}`,
 		...input.verified.map((entry) => `verified: ${entry.by} at ${Schema.encodeSync(Timestamp)(entry.at)}`),

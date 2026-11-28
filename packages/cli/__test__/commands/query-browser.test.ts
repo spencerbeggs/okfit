@@ -301,4 +301,10 @@ describe("detailHeader status (OKF 0.3 5.4)", () => {
 		assert.include(header({ status: "unknown", raw_status: "archived" }), "status: unknown(archived)  tier:");
 		assert.include(header({ status: "draft" }), "status: draft  tier:");
 	});
+
+	it("names the staleness, telling a malformed stale_after from a fresh one (#464)", () => {
+		assert.include(header({ staleness: "malformed" }), "staleness: malformed");
+		assert.include(header({ staleness: "fresh" }), "staleness: fresh");
+		assert.notInclude(header({ staleness: "fresh" }), "stale: ");
+	});
 });
