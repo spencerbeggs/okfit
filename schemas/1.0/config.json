@@ -264,7 +264,7 @@
 					"path": {
 						"type": "string",
 						"title": "Reference path",
-						"description": "A directory inside that repository the name is rooted at.",
+						"description": "A relative directory inside that repository the name is rooted at: no leading \"/\", drive letter, backslash, \".\" or \"..\" segment.",
 						"examples": [
 							"kit"
 						]

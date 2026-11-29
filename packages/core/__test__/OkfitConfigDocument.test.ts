@@ -75,6 +75,7 @@ describe("okfitConfigDocumentFields", () => {
 		const entry = (key: string) => entryProps(key).repo;
 		described(entry("checkouts"), "checkouts.*.repo");
 		described(entry("references"), "references.*.repo");
+		described(entryProps("references").path, "references.*.path");
 		for (const key of ["bundles", "checkouts", "references"]) {
 			const names = props[key]?.propertyNames as Record<string, unknown>;
 			described(names, `${key} propertyNames`);

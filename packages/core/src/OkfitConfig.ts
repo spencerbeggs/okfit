@@ -693,6 +693,16 @@ const repoField = (title: string, description: string) =>
 		),
 	);
 
+/** Why `value` is not a directory inside a repository, or `undefined` when it is one. */
+const repositoryPathProblem = (value: string): string | undefined => {
+	if (value.trim() === "") return "is empty";
+	if (value.includes("\0")) return "contains a NUL character";
+	if (value.includes("\\")) return "contains a backslash";
+	if (value.startsWith("/") || /^[A-Za-z]:/.test(value)) return "is absolute";
+	if (value.split("/").some((segment) => segment === ".." || segment === ".")) return 'has a "." or ".." segment';
+	return undefined;
+};
+
 type LintTableKey = keyof typeof LintTable.fields;
 
 /**
@@ -922,9 +932,17 @@ export const okfitConfigFields = Schema.Struct({
 				path: Schema.optionalKey(
 					Schema.String.annotate({
 						title: "Reference path",
-						description: "A directory inside that repository the name is rooted at.",
+						description:
+							'A relative directory inside that repository the name is rooted at: no leading "/", drive letter, backslash, "." or ".." segment.',
 						examples: ["kit"],
-					}),
+					}).check(
+						Schema.makeFilter((value: string) => {
+							const problem = repositoryPathProblem(value);
+							return problem === undefined
+								? true
+								: `Expected a relative directory inside the repository, but ${JSON.stringify(value)} ${problem}`;
+						}),
+					),
 				),
 			}).annotate({ title: "Reference", description: "What a name: prefix means in this bundle." }),
 		)

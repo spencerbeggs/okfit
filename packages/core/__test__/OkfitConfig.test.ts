@@ -378,6 +378,21 @@ path = "kit"
 		});
 	});
 
+	it("rejects a reference path that is not a relative directory inside the repository, naming it", () => {
+		for (const path of ["../x", "/abs", "/", "a/../b", "a/./b", ".", "..", "a\\b", "C:/x", "c:x", "a\u0000b", "  "]) {
+			assert.throws(
+				() => decodeConfig({ references: { kit: { repo: "a/b", path } } }),
+				/relative directory inside the repository/,
+				JSON.stringify(path),
+			);
+		}
+		for (const path of ["kit", "packages/api", "a.b/c-d", ".hidden/x"]) {
+			assert.strictEqual(decodeConfig({ references: { kit: { repo: "a/b", path } } }).references?.kit?.path, path);
+		}
+		// path stays optional
+		assert.deepStrictEqual(decodeConfig({ references: { kit: { repo: "a/b" } } }).references, { kit: { repo: "a/b" } });
+	});
+
 	it("applies the name pattern to bundle and checkout names too", () => {
 		assert.throws(() => decodeConfig({ bundles: { Bad_Name: { path: "x" } } }), /Bad_Name/);
 		assert.throws(() => decodeConfig({ checkouts: { git: { repo: "a/b", path: "x" } } }), /git/);
