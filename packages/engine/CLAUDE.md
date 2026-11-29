@@ -154,7 +154,8 @@ src/
     index.ts                   -- syncIndex
     staged.ts                   -- committedView (--staged index mode lists the git index, #142)
     log.ts                      -- mergeLog, syncLog
-    write.ts                     -- writeAtomic, bomOf (the BOM a file carries, for writers that edit loader-read text),
+    write.ts                     -- writeAtomic (a writer that edits loader-read text reads the BOM it must give back with
+                                  `AtomicFile.readText`),
                                   readOptionalSplittingBom (confined read; BOM and the file's first newline),
                                   readOptionalOrSkip (the same read where a refused one is a `skip` answer: symlink-escape or
                                   changed-during-read), Newline, withNewline, toLf
