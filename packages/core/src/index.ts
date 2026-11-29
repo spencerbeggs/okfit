@@ -56,6 +56,7 @@ export {
 export { LogDocument, LogGroup, LogItem } from "./LogDocument.js";
 export type { OkfitConfigFields } from "./OkfitConfig.js";
 export {
+	Access,
 	CONFIG_SCHEMA_VERSION,
 	FieldDeclaration,
 	LintLevel,

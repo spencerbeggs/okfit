@@ -9,6 +9,8 @@ import { Actor, ActorPattern } from "./Actor.js";
 import type { DiagnosticSeverity, LintCode } from "./Diagnostic.js";
 import { GENERATED_AT_TOLERANCE_TEXT } from "./GeneratedAtFuture.js";
 import { INTEGRITY_KEY, OKFIT_KEY_PREFIX } from "./Integrity.js";
+import { Reference } from "./Reference.js";
+import { RepoIdentity } from "./RepoIdentity.js";
 
 /**
  * Severity a lint rule is configured to. `"info"` extends spec 4.2's
@@ -467,6 +469,62 @@ export const LintTable = Schema.Struct({
 			default: "warn",
 		}),
 	),
+	reference_not_mounted: Schema.optionalKey(
+		LintLevel.annotate({
+			title: "reference-not-mounted",
+			description:
+				'A named reference resolves to a declared repository, but no checkout of it is present here, so the target is not checked. Default "info".',
+			default: "info",
+		}),
+	),
+	reference_missing: Schema.optionalKey(
+		LintLevel.annotate({
+			title: "reference-missing",
+			description:
+				'A named reference resolves to a mounted checkout or the consumer\'s own repository, but the path it names does not exist there. Default "warn".',
+			default: "warn",
+		}),
+	),
+	reference_undeclared: Schema.optionalKey(
+		LintLevel.annotate({
+			title: "reference-undeclared",
+			description:
+				'A link uses a name:path form whose name no [references.<name>] declares, so it is read as an ordinary external link. Default "warn".',
+			default: "warn",
+		}),
+	),
+	reference_local_only: Schema.optionalKey(
+		LintLevel.annotate({
+			title: "reference-local-only",
+			description:
+				'A named reference resolves only through a checkout declared in the ignored local config file, so a clean clone cannot check it. Default "info".',
+			default: "info",
+		}),
+	),
+	config_misplaced_key: Schema.optionalKey(
+		LintLevel.annotate({
+			title: "config-misplaced-key",
+			description:
+				"A config key sits in the wrong file: a consumer-only table such as [checkouts] in a mounted bundle's own okfit.toml, or a bundle-only table in the consumer's. The key is ignored and the message names the right file. Default \"warn\".",
+			default: "warn",
+		}),
+	),
+	config_local_tracked: Schema.optionalKey(
+		LintLevel.annotate({
+			title: "config-local-tracked",
+			description:
+				'The local config file (okfit.local.toml and its two other spellings) is tracked by git, so it is no longer private to one checkout. Default "warn".',
+			default: "warn",
+		}),
+	),
+	bundle_config_invalid: Schema.optionalKey(
+		LintLevel.annotate({
+			title: "bundle-config-invalid",
+			description:
+				'A mounted bundle\'s own okfit.toml is missing or fails to decode, so the bundle cannot be validated. Default "error".',
+			default: "error",
+		}),
+	),
 	publication_drift: Schema.optionalKey(
 		LintLevel.annotate({
 			title: "publication-drift",
@@ -577,6 +635,57 @@ const unclosedGlobMessage = (glob: string): string | undefined => {
 		: undefined;
 };
 
+const RESERVED_NAME_RE = /^[a-z][a-z0-9-]{1,31}$/u;
+
+// A bundle, checkout or reference name: the `Reference.isValidName` pattern, and never a reserved URL scheme.
+const ReferenceName = Schema.String.check(Schema.isPattern(RESERVED_NAME_RE))
+	.check(
+		Schema.makeFilter(
+			(value: string) =>
+				Reference.isValidName(value) ||
+				`Expected a name that is not a reserved URL scheme, got ${JSON.stringify(value)}`,
+		),
+	)
+	.annotate({
+		title: "Name",
+		description:
+			"A bundle, checkout or reference name: a lower-case letter, then lower-case letters, digits or hyphens, two to 32 characters in all. A URL scheme such as http, https, git or file is reserved.",
+		examples: ["company", "kit"],
+	});
+
+/**
+ * What an agent may do with a bundle or checkout.
+ *
+ * @public
+ */
+export const Access = Schema.Literals(["read", "read-write"]).annotate({
+	title: "Access",
+	description:
+		'"read" lets an agent read the bundle; "read-write" also lets it write. A checkout may narrow what the repository allows, never widen it.',
+	examples: ["read", "read-write"],
+});
+
+/**
+ * The type of `Access`.
+ * @public
+ */
+export type Access = typeof Access.Type;
+
+const RepoString = Schema.String.check(
+	Schema.makeFilter(
+		(value: string) =>
+			Option.isSome(RepoIdentity.normalize(value)) ||
+			`Expected a repository as "owner/name" or a GitHub URL, got ${JSON.stringify(value)}`,
+	),
+);
+
+const repoField = (title: string, description: string) =>
+	RepoString.annotate({
+		title,
+		description,
+		examples: ["savvy-web/okf-sandbox", "https://github.com/savvy-web/company.git"],
+	});
+
 type LintTableKey = keyof typeof LintTable.fields;
 
 /**
@@ -594,8 +703,20 @@ export const okfitConfigFields = Schema.Struct({
 			examples: ["0.3"],
 		}),
 	),
+	repo: Schema.optionalKey(
+		repoField(
+			"This repository",
+			'The consumer\'s own repository as "owner/name" (GitHub) or a git URL. Falls back to the origin remote of the project root. Lets a reference to this repository resolve to the project root.',
+		),
+	),
 	bundle: Schema.optionalKey(
 		Schema.Struct({
+			name: Schema.optionalKey(
+				ReferenceName.annotate({
+					title: "Bundle name",
+					description: "The bundle's name. Defaults to the base name of the bundle directory.",
+				}),
+			),
 			path: Schema.optionalKey(
 				Schema.String.annotate({
 					title: "Bundle directory",
@@ -703,6 +824,149 @@ export const okfitConfigFields = Schema.Struct({
 			description: "One entry per tag, keyed by tag name.",
 		}),
 	),
+	bundle_set: Schema.optionalKey(
+		Schema.Struct({
+			discover: Schema.Array(Schema.String).annotate({
+				title: "Discovery globs",
+				description:
+					"Globs, relative to this config file's directory, that name the okfit.toml of each bundle the repository holds.",
+				examples: [["*/okfit.toml"]],
+			}),
+		}).annotate({
+			title: "Bundle set",
+			description: "How a knowledge repository finds the bundles it holds.",
+		}),
+	),
+	bundles: Schema.optionalKey(
+		Schema.Record(
+			Schema.String,
+			Schema.Struct({
+				path: Schema.String.annotate({
+					title: "Bundle path",
+					description: "The bundle's root directory, relative to this config file's directory.",
+					examples: ["../shared/okf"],
+				}),
+				access: Schema.optionalKey(Access),
+			}).annotate({ title: "Bundle", description: "A bundle declared directly, with no checkout." }),
+		)
+			.check(Schema.isPropertyNames(ReferenceName))
+			.annotate({
+				title: "Bundles",
+				description: "Bundles declared directly, keyed by bundle name. Each carries its own okfit.toml.",
+			}),
+	),
+	checkouts: Schema.optionalKey(
+		Schema.Record(
+			Schema.String,
+			Schema.Struct({
+				repo: repoField("Checkout repository", "The repository this checkout holds."),
+				path: Schema.String.annotate({
+					title: "Checkout path",
+					description: "Where the checkout sits, relative to this config file's directory.",
+					examples: [".repos/company"],
+				}),
+				kind: Schema.optionalKey(
+					Schema.Literals(["submodule", "clone", "path"]).annotate({
+						title: "Checkout kind",
+						description: "How the checkout is present: a git submodule, a separate clone, or a plain path.",
+						examples: ["submodule"],
+					}),
+				),
+				bundles: Schema.optionalKey(
+					Schema.Array(ReferenceName).annotate({
+						title: "Selected bundles",
+						description: "Which of the repository's bundles to take. Absent: every bundle its root config discovers.",
+						examples: [["patterns", "kit"]],
+					}),
+				),
+				access: Schema.optionalKey(Access),
+				purpose: Schema.optionalKey(
+					Schema.String.annotate({
+						title: "Purpose",
+						description: "What this checkout is for, told to an agent at session start.",
+					}),
+				),
+				layout: Schema.optionalKey(
+					Schema.String.annotate({
+						title: "Layout",
+						description: "How the checkout is organised, told to an agent at session start.",
+					}),
+				),
+				start_here: Schema.optionalKey(
+					Schema.String.annotate({
+						title: "Start here",
+						description: "The first path an agent should read in this checkout.",
+					}),
+				),
+			}).annotate({ title: "Checkout", description: "A repository checkout that is present here." }),
+		)
+			.check(Schema.isPropertyNames(ReferenceName))
+			.annotate({
+				title: "Checkouts",
+				description: "Repository checkouts present here, keyed by name. A checkout states where a repository is.",
+			}),
+	),
+	references: Schema.optionalKey(
+		Schema.Record(
+			Schema.String,
+			Schema.Struct({
+				repo: repoField("Reference repository", "The repository the name stands for."),
+				path: Schema.optionalKey(
+					Schema.String.annotate({
+						title: "Reference path",
+						description: "A directory inside that repository the name is rooted at.",
+						examples: ["kit"],
+					}),
+				),
+			}).annotate({ title: "Reference", description: "What a name: prefix means in this bundle." }),
+		)
+			.check(Schema.isPropertyNames(ReferenceName))
+			.annotate({
+				title: "Named references",
+				description: "Names a link or resource may use as name:path, keyed by name.",
+			}),
+	),
+	contribute: Schema.optionalKey(
+		Schema.Struct({
+			flow: Schema.optionalKey(
+				Schema.Literals(["pull-request", "push"]).annotate({
+					title: "Contribution flow",
+					description: "How a change reaches this repository.",
+					examples: ["pull-request"],
+				}),
+			),
+			branch: Schema.optionalKey(
+				Schema.String.annotate({
+					title: "Branch pattern",
+					description: "The branch a change is made on; {topic} stands for the change's topic.",
+					examples: ["okf/{topic}"],
+				}),
+			),
+			merge: Schema.optionalKey(
+				Schema.Literals(["auto-squash", "squash", "none"]).annotate({
+					title: "Merge policy",
+					description: "How an accepted change is merged.",
+					examples: ["auto-squash"],
+				}),
+			),
+			signed: Schema.optionalKey(
+				Schema.Boolean.annotate({
+					title: "Signed commits",
+					description: "Whether commits must be signed.",
+				}),
+			),
+			needs_approval: Schema.optionalKey(
+				Schema.Array(Schema.String).annotate({
+					title: "Approval globs",
+					description: "Globs of paths whose change needs human approval.",
+					examples: [[".github/**", "**/okfit.toml"]],
+				}),
+			),
+		}).annotate({
+			title: "Contribution policy",
+			description: "How to contribute to this knowledge repository.",
+		}),
+	),
 	extensions: Schema.Record(Schema.String, Schema.Unknown),
 });
 
@@ -761,7 +1025,13 @@ export const SCHEMA_DIRECTIVE = `#:schema ${okfitConfigSchemaHost.$id}\n\n`;
 export const okfitConfigDocumentFields = Schema.StructWithRest(
 	Schema.Struct({
 		okf_version: okfitConfigFields.fields.okf_version,
+		repo: okfitConfigFields.fields.repo,
 		bundle: okfitConfigFields.fields.bundle,
+		bundle_set: okfitConfigFields.fields.bundle_set,
+		bundles: okfitConfigFields.fields.bundles,
+		checkouts: okfitConfigFields.fields.checkouts,
+		references: okfitConfigFields.fields.references,
+		contribute: okfitConfigFields.fields.contribute,
 		concepts: okfitConfigFields.fields.concepts,
 		lifecycle: okfitConfigFields.fields.lifecycle,
 		actors: okfitConfigFields.fields.actors,
@@ -875,6 +1145,13 @@ const LINT_KEY: Record<LintCode, LintTableKey> = {
 	"type-missing": "type_missing",
 	"symlink-escape": "symlink_escape",
 	"non-concept-unlisted": "non_concept_unlisted",
+	"reference-not-mounted": "reference_not_mounted",
+	"reference-missing": "reference_missing",
+	"reference-undeclared": "reference_undeclared",
+	"reference-local-only": "reference_local_only",
+	"config-misplaced-key": "config_misplaced_key",
+	"config-local-tracked": "config_local_tracked",
+	"bundle-config-invalid": "bundle_config_invalid",
 };
 
 // D-34 defaults, keyed by the [lint] table spelling.
@@ -923,6 +1200,13 @@ const DEFAULT_LINT: Required<typeof LintTable.Type> = {
 	type_missing: "warn",
 	symlink_escape: "warn",
 	non_concept_unlisted: "warn",
+	reference_not_mounted: "info",
+	reference_missing: "warn",
+	reference_undeclared: "warn",
+	reference_local_only: "info",
+	config_misplaced_key: "warn",
+	config_local_tracked: "warn",
+	bundle_config_invalid: "error",
 };
 
 const toSeverity = (level: LintLevel): DiagnosticSeverity | "off" => (level === "warn" ? "warning" : level);

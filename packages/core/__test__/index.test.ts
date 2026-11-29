@@ -61,6 +61,7 @@ const VALUES = [
 	"Staleness",
 	"TrustTier",
 	"Validate",
+	"Access",
 	"FieldDeclaration",
 	"LintLevel",
 	"LintTable",
