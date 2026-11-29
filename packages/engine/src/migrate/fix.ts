@@ -1,11 +1,10 @@
 import { AtomicFile } from "@effected/files";
 import { FrontmatterSource, MarkdownEdit } from "@effected/markdown";
-import { relativeWithin } from "@effected/walker";
 import type { LoadedBundle, LoadedConcept, OkfitConfig } from "@okfit/core";
 import { OkfVersion } from "@okfit/core";
 import { Trust } from "@okfit/profiles";
-import type { DateTime, FileSystem, PlatformError } from "effect";
-import { Effect, Option, Path, Result } from "effect";
+import type { DateTime, PlatformError } from "effect";
+import { Effect, FileSystem, Option, Path, Result } from "effect";
 import type { Digest } from "effect/crypto";
 import { changedFiles } from "../changedDuringLoad.js";
 import { guardWrite } from "../config/access.js";
@@ -103,20 +102,33 @@ const readKeepingBom = (root: string, file: string) =>
 /**
  * What the kit's write rule says about `file` under `root`, asked as data before the write (`AtomicFile.checkConfined`:
  * a link at the file or at any directory below the root is refused, exactly as the write that follows). `undefined`
- * when the write would be confined. A refusal says a link refused it, not where it leads, so this names the target:
- * `{ escapes: true }` for a link that leaves the root or dangles, otherwise `{ escapes: false, inside }` with the
- * root-relative real path.
+ * when the write would be confined. A refusal carries where the refusing entry leads (`target`, its real path), so
+ * this words it without resolving the file again: `{ escapes: true }` for a link that leaves the root or dangles (no
+ * `target`, or one outside the root's real path), otherwise `{ escapes: false, inside }` with the root-relative real
+ * path of the file. The one `realPath` that stays is the root's own: `target` is compared against it, and the kit
+ * does not report it on a refusal.
  */
 const linkVerdict = (root: string, file: string) =>
 	Effect.gen(function* () {
+		const fs = yield* FileSystem.FileSystem;
 		const path = yield* Path.Path;
-		const target = path.join(root, file);
-		const confinement = yield* AtomicFile.checkConfined(target, { confineTo: root });
+		const absolute = path.join(root, file);
+		const confinement = yield* AtomicFile.checkConfined(absolute, { confineTo: root });
 		if (confinement._tag === "Confined") return undefined;
-		// `relativeWithin` places the real location under the root, links resolved; `None` is a location outside it or
-		// one that cannot be verified (a dangling link), which is an escape.
-		const inside = yield* relativeWithin(root, target);
-		return Option.isNone(inside) ? ({ escapes: true } as const) : ({ escapes: false, inside: inside.value } as const);
+		// Absent for `outside` and for a link that does not resolve: both are a link out.
+		if (confinement.target === undefined) return { escapes: true } as const;
+		// `target` is where the refusing entry (the file, or a directory above it) leads; the rest of the path follows
+		// it. The entry is reported under the root's real path, so the rest is taken against that.
+		const realRoot = yield* fs.realPath(root);
+		const rest = path.relative(confinement.path, path.join(realRoot, file));
+		const real =
+			rest === "" || rest === ".." || rest.startsWith(`..${path.sep}`)
+				? confinement.target
+				: path.join(confinement.target, rest);
+		const inside = path.relative(realRoot, real);
+		return inside === ".." || inside.startsWith(`..${path.sep}`) || path.isAbsolute(inside)
+			? ({ escapes: true } as const)
+			: ({ escapes: false, inside } as const);
 	});
 
 /** The reason a file that is, or sits under, a link to `inside` (root-relative, in the bundle) is not written. */

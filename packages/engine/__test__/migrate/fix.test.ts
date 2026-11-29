@@ -844,6 +844,29 @@ describe("migration fixes", () => {
 			}).pipe(Effect.scoped, Effect.provide(TestPlatform)),
 		);
 
+		it.effect("a directory swapped for a link that stays inside is named by the file's real path and not written", () =>
+			Effect.gen(function* () {
+				const dir = yield* onDisk(seed);
+				const bundle = yield* Bundle.load({ root: join(dir, "okf") });
+				const plan = yield* planMigrationFixes(optionsFor(bundle));
+				assert.isTrue(plan.edits.some((e) => e.path === "sub/b.md"));
+				yield* Effect.promise(async () => {
+					await rename(join(dir, "okf", "sub"), join(dir, "okf", "sub-real"));
+					await symlink("sub-real", join(dir, "okf", "sub"));
+				});
+				const written = yield* writeMigrationPlan(bundle, plan, false);
+				assert.isFalse(written.edits.some((e) => e.path === "sub/b.md"));
+				assert.isTrue(
+					written.refused.some(
+						(r) =>
+							r.file === "sub/b.md" &&
+							r.reason === "sub/b.md is a link to sub-real/b.md, so it is not written; fix the file it points to",
+					),
+				);
+				assert.notInclude(yield* text(dir, "okf/sub-real/b.md"), "(/");
+			}).pipe(Effect.scoped, Effect.provide(TestPlatform)),
+		);
+
 		it.effect(
 			"a directory linked out after the load is refused, a dry run reports it, and nothing outside is written",
 			() =>
