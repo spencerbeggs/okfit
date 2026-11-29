@@ -22,6 +22,27 @@ describe("RepoIdentity", () => {
 		}
 	});
 
+	it("is idempotent: normalizing a normalized identity returns it unchanged", () => {
+		for (const input of [
+			"savvy-web/okf",
+			"https://github.com/Savvy-Web/okf.git",
+			"git@github.com:savvy-web/okf.git",
+			"ssh://git@github.com/savvy-web/okf",
+			"https://gitlab.com/a/b/",
+			"https://gitlab.com/group/sub/repo.git",
+			"ssh://git@host.example:2222/a/b.git",
+			"ssh://git@[::1]/a/b",
+			"git@[::1]:a/b.git",
+			"https://github.com/a/b.git/",
+			"git@github.com:/a/b",
+		]) {
+			const once = RepoIdentity.normalize(input);
+			assert.isTrue(Option.isSome(once), input);
+			if (Option.isSome(once)) assert.deepStrictEqual(RepoIdentity.normalize(once.value), once, input);
+		}
+		assert.deepStrictEqual(RepoIdentity.normalize("GitHub.com/A/B.git/"), Option.some("github.com/a/b"));
+	});
+
 	it("rejects empty, whitespace-bearing and too-short values", () => {
 		for (const input of [
 			"",
@@ -38,6 +59,9 @@ describe("RepoIdentity", () => {
 			"a/..",
 			"https://github.com/a/../b",
 			"/abs/path",
+			"./a/b",
+			"../a/b",
+			"a/b/c",
 			"file:///srv/repo.git",
 			"https://github.com/a/b?x=1",
 			"https://github.com/a/b#frag",
@@ -49,6 +73,7 @@ describe("RepoIdentity", () => {
 
 	it("equals compares normalized forms and is false when either side does not normalize", () => {
 		assert.isTrue(RepoIdentity.equals("savvy-web/okf", "git@github.com:Savvy-Web/okf.git"));
+		assert.isTrue(RepoIdentity.equals("github.com/a/b", "a/b"));
 		assert.isFalse(RepoIdentity.equals("savvy-web/okf", "savvy-web/other"));
 		assert.isFalse(RepoIdentity.equals("", ""));
 		assert.isFalse(RepoIdentity.equals("not a repo", "not a repo"));
