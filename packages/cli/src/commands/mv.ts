@@ -1,17 +1,11 @@
 import { CliFormat, Doc } from "@effected/cli-kit";
 import { CurrentDistribution } from "@effected/kit";
-import {
-	MoveEnvelope,
-	Now,
-	jsonError,
-	moveEnvelope,
-	provideConfig,
-	resolveProjectConfig,
-	runMove,
-} from "@okfit/engine";
+import { MoveEnvelope, Now, jsonError, moveEnvelope, provideConfig, runMove } from "@okfit/engine";
 import { ProfileKeys } from "@okfit/profiles";
 import { Effect, Option, Path, Schema } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
+import { bundleFlag, noLocalFlag } from "../internal/bundle-flag.js";
+import { holdingBundle, resolveSet } from "../internal/bundle-set.js";
 import { Format, withFormat } from "../internal/format.js";
 import { rootFlag } from "../internal/root.js";
 import { displayRoot } from "../render/human.js";
@@ -42,7 +36,15 @@ const dryRunFlag = Flag.Boolean("dry-run").pipe(
  */
 export const mvCommand = Command.make(
 	"mv",
-	{ from: fromArg, to: toArg, root: rootFlag, config: configFlag, dryRun: dryRunFlag },
+	{
+		from: fromArg,
+		to: toArg,
+		root: rootFlag,
+		config: configFlag,
+		bundle: bundleFlag,
+		noLocal: noLocalFlag,
+		dryRun: dryRunFlag,
+	},
 	withFormat((input) =>
 		Effect.gen(function* () {
 			const cwd = process.cwd();
@@ -51,20 +53,25 @@ export const mvCommand = Command.make(
 
 			const body = Effect.gen(function* () {
 				const path = yield* Path.Path;
-				const resolved = yield* resolveProjectConfig({
-					pathArg: input.root,
-					explicitConfigPath: input.config,
+				const project = yield* resolveSet({
+					root: input.root,
+					config: input.config,
+					bundle: input.bundle,
+					noLocal: input.noLocal,
 					cwd,
 				});
+				// A move rewrites one bundle: the one that holds `from`. The engine refuses a read-only one.
+				const entry = yield* holdingBundle(project, [input.from], cwd);
 				const now = yield* Now;
 				const result = yield* runMove({
 					from: input.from,
 					to: input.to,
 					cwd,
-					bundleRoot: resolved.bundleRoot,
-					config: resolved.config,
+					bundleRoot: entry.root,
+					config: entry.config,
 					now,
 					dryRun: input.dryRun,
+					entry,
 				});
 				const { plan } = result;
 				const from = plan.from.slice(0, -3);

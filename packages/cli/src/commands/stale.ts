@@ -8,12 +8,13 @@ import {
 	VerifySelectionError,
 	jsonError,
 	provideConfig,
-	resolveProjectConfig,
 	runStale,
 	staleEnvelope,
 } from "@okfit/engine";
 import { Console, DateTime, Effect, Option, Path, Schema } from "effect";
 import { Command, Flag } from "effect/cli";
+import { bundleFlag, noLocalFlag } from "../internal/bundle-flag.js";
+import { resolveSet, soleBundle } from "../internal/bundle-set.js";
 import { Format, withFormat } from "../internal/format.js";
 import { rootFlag } from "../internal/root.js";
 import { displayRoot } from "../render/human.js";
@@ -52,7 +53,14 @@ const dryRunFlag = Flag.Boolean("dry-run").pipe(
  */
 export const staleCommand = Command.make(
 	"stale",
-	{ root: rootFlag, config: configFlag, verify: verifyFlag, dryRun: dryRunFlag },
+	{
+		root: rootFlag,
+		config: configFlag,
+		bundle: bundleFlag,
+		noLocal: noLocalFlag,
+		verify: verifyFlag,
+		dryRun: dryRunFlag,
+	},
 	withFormat((input) =>
 		Effect.gen(function* () {
 			const cwd = process.cwd();
@@ -69,12 +77,16 @@ export const staleCommand = Command.make(
 				if (input.verify && !(yield* CliInteractive)) {
 					return yield* new VerifySelectionError({ reason: "no-selection" });
 				}
-				const resolved = yield* resolveProjectConfig({
-					pathArg: input.root,
-					explicitConfigPath: input.config,
+				const project = yield* resolveSet({
+					root: input.root,
+					config: input.config,
+					bundle: input.bundle,
+					noLocal: input.noLocal,
 					cwd,
 				});
-				const { bundleRoot, profile } = resolved;
+				// A stale report is one bundle's: the one named, or the only one present.
+				const entry = yield* soleBundle(project, "stale");
+				const { root: bundleRoot, profile } = entry;
 
 				const result = yield* runStale({ root: bundleRoot, now });
 				const envelope = staleEnvelope({
@@ -107,8 +119,9 @@ export const staleCommand = Command.make(
 					if (input.verify) {
 						yield* reverifyStale({
 							bundleRoot,
-							projectRoot: resolved.projectRoot,
-							config: resolved.config,
+							projectRoot: entry.projectRoot,
+							config: entry.config,
+							entry,
 							now,
 							// Whole seconds: the attestation `at` is written without fractional digits, like every other `at`.
 							at: DateTime.startOf(now, "second"),

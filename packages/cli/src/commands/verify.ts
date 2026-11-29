@@ -12,7 +12,6 @@ import {
 	futureAtRefusal,
 	jsonError,
 	provideConfig,
-	resolveProjectConfig,
 	revokeEnvelope,
 	runRevoke,
 	runRevokeIds,
@@ -24,6 +23,8 @@ import {
 } from "@okfit/engine";
 import { Console, DateTime, Effect, Option, Path, Schema } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
+import { bundleFlag, noLocalFlag } from "../internal/bundle-flag.js";
+import { holdingBundle, resolveSet, soleBundle } from "../internal/bundle-set.js";
 import { Format, withFormat } from "../internal/format.js";
 import { rootFlag } from "../internal/root.js";
 import { displayRoot } from "../render/human.js";
@@ -131,6 +132,8 @@ export const verifyCommand = Command.make(
 		targets: targetsArg,
 		root: rootFlag,
 		config: configFlag,
+		bundle: bundleFlag,
+		noLocal: noLocalFlag,
 		all: allFlag,
 		type: typeFlag,
 		stable: stableFlag,
@@ -199,11 +202,19 @@ export const verifyCommand = Command.make(
 				}
 
 				const path = yield* Path.Path;
-				const resolved = yield* resolveProjectConfig({
-					pathArg: input.root,
-					explicitConfigPath: input.config,
+				const project = yield* resolveSet({
+					root: input.root,
+					config: input.config,
+					bundle: input.bundle,
+					noLocal: input.noLocal,
 					cwd,
 				});
+				// The bundle that holds the targets (or, with none, the one `--bundle` names or the only one present).
+				// Every write below hands its entry to the engine, which refuses a read-only bundle before any file changes.
+				const entry = yield* input.targets.length > 0
+					? holdingBundle(project, input.targets, cwd)
+					: soleBundle(project, "verify");
+				const resolved = { bundleRoot: entry.root, projectRoot: entry.projectRoot, config: entry.config };
 
 				// Every target resolves before anything runs; any bad one fails them all (exit 64).
 				let ids: ReadonlyArray<string> = [];
@@ -220,6 +231,7 @@ export const verifyCommand = Command.make(
 
 				if (input.revoke) {
 					const revokeOptions = {
+						entry,
 						bundleRoot: resolved.bundleRoot,
 						projectRoot: resolved.projectRoot,
 						config: resolved.config,
@@ -283,6 +295,7 @@ export const verifyCommand = Command.make(
 					);
 					if (picked === undefined) return;
 					const result = yield* runVerifyIds({
+						entry,
 						bundleRoot: resolved.bundleRoot,
 						projectRoot: resolved.projectRoot,
 						config: resolved.config,
@@ -309,6 +322,7 @@ export const verifyCommand = Command.make(
 					const result =
 						ids.length > 1
 							? yield* runVerifyIds({
+									entry,
 									bundleRoot: resolved.bundleRoot,
 									projectRoot: resolved.projectRoot,
 									config: resolved.config,
@@ -318,6 +332,7 @@ export const verifyCommand = Command.make(
 									ids,
 								})
 							: yield* runVerifyBatch({
+									entry,
 									bundleRoot: resolved.bundleRoot,
 									projectRoot: resolved.projectRoot,
 									config: resolved.config,
@@ -376,6 +391,7 @@ export const verifyCommand = Command.make(
 				}
 
 				const result = yield* runVerify({
+					entry,
 					id: singleId,
 					bundleRoot: resolved.bundleRoot,
 					projectRoot: resolved.projectRoot,

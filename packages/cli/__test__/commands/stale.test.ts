@@ -26,7 +26,7 @@ describe("staleCommand", () => {
 		);
 		assert.deepStrictEqual(
 			config.flags.map((flag) => nameOf(flag)),
-			["root", "config", "verify", "dry-run"],
+			["root", "config", "bundle", "no-local", "verify", "dry-run"],
 		);
 	});
 
