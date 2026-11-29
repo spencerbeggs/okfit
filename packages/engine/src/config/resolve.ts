@@ -69,6 +69,33 @@ export interface ResolveProjectConfigInput {
 }
 
 /**
+ * `DEFAULTS < the file's profile < the file`: resolves the profile the file names (`bundle.profile`, else the
+ * default; `"none"` skips it), warns about an unknown name and continues with defaults (K-4), and merges. The one
+ * step `resolveProjectConfig` and a mounted bundle's governing config share.
+ *
+ * @internal
+ */
+export const mergeWithProfile = (
+	file: OkfitConfig,
+): Effect.Effect<{
+	readonly config: OkfitConfig;
+	readonly profile: Option.Option<Profile>;
+	readonly profileName: string;
+}> =>
+	Effect.gen(function* () {
+		const profileName = file.bundle?.profile ?? DEFAULT_PROFILE_NAME;
+		const profile = profileName === "none" ? Option.none() : Profiles.get(profileName);
+		if (profileName !== "none" && Option.isNone(profile)) {
+			yield* Console.error(`warning: unknown profile "${profileName}"; continuing with defaults`);
+		}
+		const base = Option.match(profile, {
+			onNone: () => OkfitConfig.DEFAULTS,
+			onSome: (p) => OkfitConfig.merge(OkfitConfig.DEFAULTS, p.config),
+		});
+		return { config: OkfitConfig.merge(base, file), profile, profileName };
+	});
+
+/**
  * The config-resolution step byte-identical between `validate` and
  * `context`'s handlers (A2 review finding): discover, pick `sources[0]`,
  * default `{ extensions: {} }`, resolve the profile name and the K-4
@@ -132,17 +159,7 @@ export const resolveProjectConfig = (
 			onSome: (local) => OkfitConfig.merge(fileConfig, local),
 		});
 
-		const profileName = effectiveFile.bundle?.profile ?? DEFAULT_PROFILE_NAME;
-		const profile = profileName === "none" ? Option.none() : Profiles.get(profileName);
-		if (profileName !== "none" && Option.isNone(profile)) {
-			yield* Console.error(`warning: unknown profile "${profileName}"; continuing with defaults`);
-		}
-
-		const base = Option.match(profile, {
-			onNone: () => OkfitConfig.DEFAULTS,
-			onSome: (p) => OkfitConfig.merge(OkfitConfig.DEFAULTS, p.config),
-		});
-		const merged = OkfitConfig.merge(base, effectiveFile);
+		const { config: merged, profile, profileName } = yield* mergeWithProfile(effectiveFile);
 
 		const discovered: Option.Option<DiscoveredConfig> =
 			discoveredSource === undefined

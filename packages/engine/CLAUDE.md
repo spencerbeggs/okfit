@@ -28,6 +28,11 @@ src/
                               so ConfigMalformedError.message names the failing key; effect/SchemaIssue only
     layer.ts              -- buildConfigLayer, provideConfig (the K-1 stat-before-layer)
     resolve.ts             -- resolveProjectConfig, DEFAULT_PROFILE_NAME
+                              (and mergeWithProfile, `@internal`: DEFAULTS < profile < file, shared with set.ts)
+    set.ts                 -- resolveBundleSet, selectBundles, BundleSet/BundleEntry/CheckoutEntry/ReferenceRoot,
+                              BundleSetConfigError, UnknownBundleError: one resolved config as the bundles and checkouts it
+                              describes, each bundle with its own governing okfit.toml (profile, lint, references), project
+                              root, access and state; asks `Git` for the origin remote (never an error)
   changedDuringLoad.ts     -- changedFiles, changedConceptIds, changedDirectories (internal): the files `Bundle.load` left out
                                as `read-changed`, so sync, mv, the migration fix and the verify batch refuse or skip
                                instead of writing something silently incomplete

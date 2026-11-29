@@ -1,0 +1,595 @@
+import { symlink } from "node:fs/promises";
+import { join } from "node:path";
+import { assert, describe, it } from "@effect/vitest";
+import { Git } from "@effected/git";
+import { Effect, Layer, Option } from "effect";
+import { resolveBundleSet, selectBundles } from "../../src/config/set.js";
+import { commit, git, initRepo, withDir } from "../utils/git.js";
+import { TestPlatform } from "../utils/platform.js";
+import { entryNamed, gitAnswering, makeDirs, resolvedAt, setAt, writeTree } from "../utils/set.js";
+
+const OWN = '[bundle]\npath = "."\n';
+
+describe("resolveBundleSet: the [bundle] entry", () => {
+	it.effect("this repository's own shape yields exactly one entry named okf, present and read-write", () =>
+		withDir("okfit-set-", (dir) =>
+			Effect.gen(function* () {
+				yield* writeTree(dir, { "okfit.toml": '[bundle]\npath = "okf"\n', "okf/index.md": "# x\n" });
+				const set = yield* setAt(dir);
+				assert.strictEqual(set.bundles.length, 1);
+				const [entry] = set.bundles;
+				assert.strictEqual(entry?.name, "okf");
+				assert.strictEqual(entry?.state, "present");
+				assert.strictEqual(entry?.access, "read-write");
+				assert.strictEqual(entry?.declaredIn, "project");
+				assert.strictEqual(entry?.root, join(dir, "okf"));
+				assert.strictEqual(entry?.projectRoot, dir);
+				assert.strictEqual(entry?.configPath, join(dir, "okfit.toml"));
+				assert.deepStrictEqual(set.checkouts, []);
+				assert.strictEqual(set.projectRoot, dir);
+				assert.deepStrictEqual(
+					set.sources.map((s) => s.path),
+					[join(dir, "okfit.toml")],
+				);
+			}),
+		),
+	);
+
+	it.effect("its name is bundle.name, else the base name of its path", () =>
+		withDir("okfit-set-", (dir) =>
+			Effect.gen(function* () {
+				yield* writeTree(dir, {
+					"okfit.toml": '[bundle]\npath = "docs/kb"\nname = "kb-main"\n',
+					"docs/kb/index.md": "x",
+				});
+				assert.strictEqual((yield* setAt(dir)).bundles[0]?.name, "kb-main");
+				yield* writeTree(dir, { "okfit.toml": '[bundle]\npath = "docs/kb"\n' });
+				assert.strictEqual((yield* setAt(dir)).bundles[0]?.name, "kb");
+			}),
+		),
+	);
+
+	it.effect("is absent when bundles, checkouts or bundle_set is declared without a [bundle] table", () =>
+		withDir("okfit-set-", (dir) =>
+			Effect.gen(function* () {
+				for (const toml of [
+					'[checkouts.cc]\nrepo = "o/n"\npath = "cc"\n',
+					'[bundles.bb]\npath = "bb"\n',
+					'[bundle_set]\ndiscover = ["*/okfit.toml"]\n',
+				]) {
+					yield* writeTree(dir, { "okfit.toml": toml });
+					assert.deepStrictEqual(
+						(yield* setAt(dir)).bundles.map((b) => b.name).filter((n) => n === "okf"),
+						[],
+					);
+				}
+				// with a [bundle] table beside them it stays
+				yield* writeTree(dir, { "okfit.toml": '[bundle]\npath = "okf"\n[bundles.bb]\npath = "bb"\n' });
+				assert.deepStrictEqual(
+					(yield* setAt(dir)).bundles.map((b) => b.name),
+					["okf", "bb"],
+				);
+			}),
+		),
+	);
+
+	it.effect("is not-mounted when its directory does not exist", () =>
+		withDir("okfit-set-", (dir) =>
+			Effect.gen(function* () {
+				yield* writeTree(dir, { "okfit.toml": '[bundle]\npath = "okf"\n' });
+				const set = yield* setAt(dir);
+				assert.strictEqual(set.bundles[0]?.state, "not-mounted");
+			}),
+		),
+	);
+});
+
+describe("resolveBundleSet: declared bundles and discovery", () => {
+	it.effect("[bundles.<n>] roots against the project root, with its own project root and governing config", () =>
+		withDir("okfit-set-", (dir) =>
+			Effect.gen(function* () {
+				yield* writeTree(dir, {
+					"okfit.toml": '[bundles.shared]\npath = "../x/shared"\n[bundles.local]\npath = "loc"\n',
+					"loc/okfit.toml": '[bundle]\npath = "."\nprofile = "none"\n[lint]\nmissing_index = "off"\n',
+					"loc/index.md": "x",
+				});
+				const set = yield* setAt(dir);
+				const loc = entryNamed(set, "local");
+				assert.strictEqual(loc.root, join(dir, "loc"));
+				assert.strictEqual(loc.projectRoot, join(dir, "loc"));
+				assert.strictEqual(loc.state, "present");
+				assert.strictEqual(loc.access, "read-write");
+				assert.strictEqual(loc.profileName, "none");
+				assert.strictEqual(loc.config.lint?.missing_index, "off");
+				assert.strictEqual(loc.configPath, join(dir, "loc", "okfit.toml"));
+				assert.strictEqual(entryNamed(set, "shared").root, join(dir, "..", "x", "shared").replace(/[^/]+\/\.\.\//, ""));
+			}),
+		),
+	);
+
+	it.effect(
+		"bundle_set.discover yields one entry per matching okfit.toml named for its directory, skipping links",
+		() =>
+			withDir("okfit-set-", (dir) =>
+				Effect.gen(function* () {
+					yield* writeTree(dir, {
+						"okfit.toml": '[bundle_set]\ndiscover = ["*/okfit.toml"]\n',
+						"patterns/okfit.toml": OWN,
+						"kit/okfit.toml": OWN,
+						"elsewhere/okfit.toml": OWN,
+					});
+					yield* Effect.promise(() => symlink(join(dir, "elsewhere"), join(dir, "linked")));
+					const set = yield* setAt(dir);
+					assert.deepStrictEqual(
+						set.bundles.map((b) => b.name),
+						["elsewhere", "kit", "patterns"],
+					);
+					assert.strictEqual(entryNamed(set, "kit").root, join(dir, "kit"));
+					assert.strictEqual(entryNamed(set, "kit").state, "present");
+				}),
+			),
+	);
+});
+
+describe("resolveBundleSet: checkouts", () => {
+	const consumer = (extra: string) =>
+		`[checkouts.shared]\nrepo = "savvy-web/okf-sandbox"\npath = "bundles/shared"\n${extra}`;
+
+	it.effect(
+		"a root config with bundle_set.discover supplies the candidates and bundles = [...] selects among them",
+		() =>
+			withDir("okfit-set-", (dir) =>
+				Effect.gen(function* () {
+					yield* writeTree(dir, {
+						"okfit.toml": consumer('bundles = ["kit", "missing"]\n'),
+						"bundles/shared/okfit.toml": '[bundle_set]\ndiscover = ["*/okfit.toml"]\n',
+						"bundles/shared/patterns/okfit.toml": OWN,
+						"bundles/shared/kit/okfit.toml": OWN,
+					});
+					const set = yield* setAt(dir);
+					assert.deepStrictEqual(
+						set.bundles.map((b) => [b.name, b.state]),
+						[
+							["kit", "present"],
+							["missing", "not-mounted"],
+						],
+					);
+					assert.strictEqual(entryNamed(set, "kit").root, join(dir, "bundles/shared/kit"));
+					assert.strictEqual(entryNamed(set, "missing").root, join(dir, "bundles/shared/missing"));
+					assert.deepStrictEqual(entryNamed(set, "kit").checkout, Option.some("shared"));
+					assert.strictEqual(set.checkouts[0]?.state, "present");
+				}),
+			),
+	);
+
+	it.effect("omitting bundles takes every discovered bundle", () =>
+		withDir("okfit-set-", (dir) =>
+			Effect.gen(function* () {
+				yield* writeTree(dir, {
+					"okfit.toml": consumer(""),
+					"bundles/shared/okfit.toml": '[bundle_set]\ndiscover = ["*/okfit.toml"]\n',
+					"bundles/shared/patterns/okfit.toml": OWN,
+					"bundles/shared/kit/okfit.toml": OWN,
+				});
+				assert.deepStrictEqual(
+					(yield* setAt(dir)).bundles.map((b) => b.name),
+					["kit", "patterns"],
+				);
+			}),
+		),
+	);
+
+	it.effect("with no root config, bundles = [...] names directories directly", () =>
+		withDir("okfit-set-", (dir) =>
+			Effect.gen(function* () {
+				yield* writeTree(dir, {
+					"okfit.toml": consumer('bundles = ["aa", "bb"]\n'),
+					"bundles/shared/aa/okfit.toml": OWN,
+					"bundles/shared/bb/index.md": "no config here",
+				});
+				const set = yield* setAt(dir);
+				assert.deepStrictEqual(
+					set.bundles.map((b) => [b.name, b.state]),
+					[
+						["aa", "present"],
+						["bb", "not-mounted"],
+					],
+				);
+			}),
+		),
+	);
+
+	it.effect("an empty directory makes the checkout and its listed bundles not-mounted", () =>
+		withDir("okfit-set-", (dir) =>
+			Effect.gen(function* () {
+				yield* writeTree(dir, { "okfit.toml": consumer('bundles = ["patterns", "kit"]\n') });
+				yield* makeDirs(dir, ["bundles/shared"]);
+				const set = yield* setAt(dir);
+				assert.strictEqual(set.checkouts[0]?.state, "not-mounted");
+				assert.deepStrictEqual(
+					set.bundles.map((b) => [b.name, b.state]),
+					[
+						["patterns", "not-mounted"],
+						["kit", "not-mounted"],
+					],
+				);
+			}),
+		),
+	);
+
+	it.effect("a checkout path that does not exist yields the same", () =>
+		withDir("okfit-set-", (dir) =>
+			Effect.gen(function* () {
+				yield* writeTree(dir, { "okfit.toml": consumer('bundles = ["patterns"]\n') });
+				const set = yield* setAt(dir);
+				assert.strictEqual(set.checkouts[0]?.state, "not-mounted");
+				assert.strictEqual(set.bundles[0]?.state, "not-mounted");
+			}),
+		),
+	);
+
+	it.effect("a directory with entries but no okfit.toml is not-mounted", () =>
+		withDir("okfit-set-", (dir) =>
+			Effect.gen(function* () {
+				yield* writeTree(dir, { "okfit.toml": consumer('bundles = ["aa"]\n'), "bundles/shared/aa/notes.md": "x" });
+				const set = yield* setAt(dir);
+				assert.strictEqual(set.bundles[0]?.state, "not-mounted");
+				assert.strictEqual(set.bundles[0]?.configPath, undefined);
+				assert.deepStrictEqual(set.bundles[0]?.issues, []);
+			}),
+		),
+	);
+
+	it.effect("carries kind (default path), access (default read), purpose and declaredIn on the checkout entry", () =>
+		withDir("okfit-set-", (dir) =>
+			Effect.gen(function* () {
+				yield* writeTree(dir, {
+					"okfit.toml": `${consumer("")}[checkouts.company]\nrepo = "savvy-web/company"\npath = ".repos/company"\nkind = "submodule"\naccess = "read-write"\npurpose = "Company docs."\n`,
+				});
+				yield* writeTree(dir, {
+					"okfit.local.toml": '[checkouts.private]\nrepo = "o/private"\npath = "../p"\nkind = "clone"\n',
+				});
+				const set = yield* setAt(dir);
+				const byName = new Map(set.checkouts.map((c) => [c.name, c]));
+				assert.strictEqual(byName.get("shared")?.kind, "path");
+				assert.strictEqual(byName.get("shared")?.access, "read");
+				assert.strictEqual(byName.get("shared")?.declaredIn, "project");
+				assert.strictEqual(byName.get("shared")?.repo, "github.com/savvy-web/okf-sandbox");
+				assert.strictEqual(byName.get("company")?.kind, "submodule");
+				assert.strictEqual(byName.get("company")?.access, "read-write");
+				assert.deepStrictEqual(byName.get("company")?.purpose, Option.some("Company docs."));
+				assert.strictEqual(byName.get("private")?.declaredIn, "local");
+			}),
+		),
+	);
+});
+
+describe("resolveBundleSet: governing config", () => {
+	const mounted = (bundleToml: string) => ({
+		"okfit.toml": '[bundles.mm]\npath = "mm"\n',
+		"mm/okfit.toml": bundleToml,
+	});
+
+	it.effect("a config that fails to parse is invalid with one bundle-config-invalid issue naming the file", () =>
+		withDir("okfit-set-", (dir) =>
+			Effect.gen(function* () {
+				yield* writeTree(dir, mounted("this is = = not toml\n"));
+				const entry = entryNamed(yield* setAt(dir), "mm");
+				assert.strictEqual(entry.state, "invalid");
+				assert.strictEqual(entry.issues.length, 1);
+				assert.strictEqual(entry.issues[0]?.code, "bundle-config-invalid");
+				assert.strictEqual(entry.issues[0]?.severity, "error");
+				assert.strictEqual(entry.issues[0]?.file, join(dir, "mm", "okfit.toml"));
+				assert.include(entry.issues[0]?.message ?? "", join(dir, "mm", "okfit.toml"));
+			}),
+		),
+	);
+
+	it.effect("an invalid config's issue takes its severity from defaults, never from the consumer's lint table", () =>
+		withDir("okfit-set-", (dir) =>
+			Effect.gen(function* () {
+				// the consumer's own lint table does not govern a mounted bundle; an invalid file has no lint table of its own,
+				// so the default severity (error) applies and the issue stays.
+				yield* writeTree(dir, {
+					...mounted("[bundle\n"),
+					"okfit.toml": '[bundles.mm]\npath = "mm"\n[lint]\nbundle_config_invalid = "off"\n',
+				});
+				assert.strictEqual(entryNamed(yield* setAt(dir), "mm").issues.length, 1);
+			}),
+		),
+	);
+
+	it.effect(
+		"bundles, checkouts, bundle_set, repo and contribute are ignored, one config-misplaced-key issue each",
+		() =>
+			withDir("okfit-set-", (dir) =>
+				Effect.gen(function* () {
+					yield* writeTree(
+						dir,
+						mounted(
+							[
+								'repo = "o/n"',
+								'[bundle]\npath = "."',
+								'[bundles.xx]\npath = "xx"',
+								'[checkouts.yy]\nrepo = "o/yy"\npath = "yy"',
+								'[bundle_set]\ndiscover = ["*/okfit.toml"]',
+								'[contribute]\nflow = "push"',
+								"",
+							].join("\n"),
+						),
+					);
+					const entry = entryNamed(yield* setAt(dir), "mm");
+					assert.strictEqual(entry.state, "present");
+					assert.deepStrictEqual(
+						entry.issues.map((i) => i.code),
+						Array(5).fill("config-misplaced-key"),
+					);
+					assert.deepStrictEqual(
+						entry.issues.every((i) => i.severity === "warning" && i.file === join(dir, "mm", "okfit.toml")),
+						true,
+					);
+					const text = entry.issues.map((i) => i.message).join("\n");
+					for (const key of ["bundles", "checkouts", "bundle_set", "repo", "contribute"]) assert.include(text, key);
+					assert.include(entry.issues.find((i) => i.message.includes("checkouts"))?.message ?? "", "consumer");
+					assert.include(
+						entry.issues.find((i) => i.message.includes("contribute"))?.message ?? "",
+						"knowledge repository",
+					);
+					assert.isUndefined(entry.config.checkouts);
+					assert.isUndefined(entry.config.bundles);
+					assert.isUndefined(entry.config.bundle_set);
+					assert.isUndefined(entry.config.repo);
+					assert.isUndefined(entry.config.contribute);
+				}),
+			),
+	);
+
+	it.effect("misplaced-key severity follows the bundle's own lint table, and off omits the issue", () =>
+		withDir("okfit-set-", (dir) =>
+			Effect.gen(function* () {
+				yield* writeTree(dir, mounted('repo = "o/n"\n[lint]\nconfig_misplaced_key = "error"\n'));
+				assert.strictEqual(entryNamed(yield* setAt(dir), "mm").issues[0]?.severity, "error");
+				yield* writeTree(dir, mounted('repo = "o/n"\n[lint]\nconfig_misplaced_key = "off"\n'));
+				assert.deepStrictEqual(entryNamed(yield* setAt(dir), "mm").issues, []);
+			}),
+		),
+	);
+
+	it.effect(
+		"merges DEFAULTS < the bundle's profile < the bundle's file, and an unknown profile continues with defaults",
+		() =>
+			withDir("okfit-set-", (dir) =>
+				Effect.gen(function* () {
+					yield* writeTree(
+						dir,
+						mounted('[bundle]\npath = "."\nprofile = "no-such-profile"\n[lint]\nmissing_index = "info"\n'),
+					);
+					const entry = entryNamed(yield* setAt(dir), "mm");
+					assert.strictEqual(entry.state, "present");
+					assert.strictEqual(entry.profileName, "no-such-profile");
+					assert.isTrue(Option.isNone(entry.profile));
+					assert.strictEqual(entry.config.lint?.missing_index, "info");
+					yield* writeTree(dir, mounted('[lint]\nmissing_index = "info"\n'));
+					const withProfile = entryNamed(yield* setAt(dir), "mm");
+					assert.strictEqual(withProfile.profileName, "software-project");
+					assert.isTrue(Option.isSome(withProfile.profile));
+				}),
+			),
+	);
+});
+
+describe("resolveBundleSet: access, declaredIn", () => {
+	it.effect("a checkout's access defaults to read and [bundles.<n>].access narrows it, never widens it", () =>
+		withDir("okfit-set-", (dir) =>
+			Effect.gen(function* () {
+				const toml = (checkoutAccess: string, bundleAccess: string) =>
+					`[checkouts.ss]\nrepo = "o/n"\npath = "ss"\nbundles = ["aa", "bb"]\n${checkoutAccess}[bundles.aa]\npath = "ss/aa"\n${bundleAccess}`;
+				const tree = { "ss/aa/okfit.toml": OWN, "ss/bb/okfit.toml": OWN };
+				yield* writeTree(dir, { ...tree, "okfit.toml": toml("", "") });
+				let set = yield* setAt(dir);
+				assert.deepStrictEqual(
+					set.bundles.map((b) => [b.name, b.access]),
+					[
+						["aa", "read"],
+						["bb", "read"],
+					],
+				);
+				yield* writeTree(dir, { "okfit.toml": toml('access = "read-write"\n', 'access = "read"\n') });
+				set = yield* setAt(dir);
+				assert.strictEqual(entryNamed(set, "aa").access, "read");
+				assert.strictEqual(entryNamed(set, "bb").access, "read-write");
+				assert.strictEqual(set.bundles.length, 2);
+				yield* writeTree(dir, { "okfit.toml": toml('access = "read"\n', 'access = "read-write"\n') });
+				assert.strictEqual(entryNamed(yield* setAt(dir), "aa").access, "read");
+			}),
+		),
+	);
+
+	it.effect("a direct [bundles.<n>] defaults to read-write and may be declared read", () =>
+		withDir("okfit-set-", (dir) =>
+			Effect.gen(function* () {
+				yield* writeTree(dir, {
+					"okfit.toml": '[bundles.rw]\npath = "rw"\n[bundles.ro]\npath = "ro"\naccess = "read"\n',
+				});
+				const set = yield* setAt(dir);
+				assert.strictEqual(entryNamed(set, "rw").access, "read-write");
+				assert.strictEqual(entryNamed(set, "ro").access, "read");
+			}),
+		),
+	);
+
+	it.effect("declaredIn is local when the entry's key is absent from the project file", () =>
+		withDir("okfit-set-", (dir) =>
+			Effect.gen(function* () {
+				yield* writeTree(dir, {
+					"okfit.toml": '[bundle]\npath = "okf"\n[bundles.shared]\npath = "shared"\n',
+					"okfit.local.toml":
+						'[bundles.mine]\npath = "mine"\n[checkouts.cc]\nrepo = "o/cc"\npath = "cc"\nbundles = ["zz"]\n',
+				});
+				const set = yield* setAt(dir);
+				assert.strictEqual(entryNamed(set, "okf").declaredIn, "project");
+				assert.strictEqual(entryNamed(set, "shared").declaredIn, "project");
+				assert.strictEqual(entryNamed(set, "mine").declaredIn, "local");
+				assert.strictEqual(entryNamed(set, "zz").declaredIn, "local");
+				assert.deepStrictEqual(
+					set.sources.map((s) => s.tier),
+					["project", "local"],
+				);
+			}),
+		),
+	);
+});
+
+describe("resolveBundleSet: references and repo", () => {
+	const referencing =
+		'[references.kit]\nrepo = "o/sandbox"\npath = "kit"\n[references.self]\nrepo = "o/me"\n[references.far]\nrepo = "o/far"\n';
+
+	it.effect(
+		"a reference is local under a present checkout of its repository, or under the project root for set.repo",
+		() =>
+			withDir("okfit-set-", (dir) =>
+				Effect.gen(function* () {
+					yield* writeTree(dir, {
+						"okfit.toml":
+							'repo = "https://github.com/o/me.git"\n[bundles.mm]\npath = "mm"\n[checkouts.sb]\nrepo = "o/sandbox"\npath = "sb"\n[checkouts.gone]\nrepo = "o/far"\npath = "gone"\n',
+						"mm/okfit.toml": referencing,
+						"sb/index.md": "x",
+					});
+					const set = yield* setAt(dir);
+					assert.strictEqual(Option.getOrUndefined(set.repo), "github.com/o/me");
+					const refs = entryNamed(set, "mm").references;
+					assert.deepStrictEqual(refs.get("kit"), {
+						name: "kit",
+						repo: "github.com/o/sandbox",
+						path: "kit",
+						local: Option.some(join(dir, "sb", "kit")),
+					});
+					assert.deepStrictEqual(Option.getOrUndefined(refs.get("self")?.local ?? Option.none()), dir);
+					assert.strictEqual(refs.get("self")?.path, "");
+					assert.isTrue(Option.isNone(refs.get("far")?.local ?? Option.some("wrong")));
+				}),
+			),
+	);
+
+	it.effect("the [bundle] entry's references come from the consumer config", () =>
+		withDir("okfit-set-", (dir) =>
+			Effect.gen(function* () {
+				yield* writeTree(dir, { "okfit.toml": '[bundle]\npath = "okf"\n[references.xx]\nrepo = "o/xx"\n' });
+				assert.deepStrictEqual([...(yield* setAt(dir)).bundles[0]!.references.keys()], ["xx"]);
+			}),
+		),
+	);
+
+	it.effect("set.repo is the repo key, else the origin remote normalised", () =>
+		withDir("okfit-set-", (dir) =>
+			Effect.gen(function* () {
+				yield* writeTree(dir, { "okfit.toml": 'repo = "o/declared"\n[bundle]\npath = "okf"\n' });
+				assert.deepStrictEqual(
+					(yield* setAt(dir, gitAnswering("https://github.com/o/other.git"))).repo,
+					Option.some("github.com/o/declared"),
+				);
+				yield* writeTree(dir, { "okfit.toml": '[bundle]\npath = "okf"\n' });
+				assert.deepStrictEqual(
+					(yield* setAt(dir, gitAnswering("git@github.com:o/other.git"))).repo,
+					Option.some("github.com/o/other"),
+				);
+				assert.isTrue(Option.isNone((yield* setAt(dir, gitAnswering(undefined))).repo));
+			}),
+		),
+	);
+
+	it.effect("set.repo reads a real repository's origin, and is None outside a repository or when git fails", () =>
+		withDir("okfit-set-", (dir) =>
+			Effect.gen(function* () {
+				yield* writeTree(dir, { "okfit.toml": '[bundle]\npath = "okf"\n' });
+				const live = Layer.provide(Git.layer, TestPlatform);
+				assert.isTrue(Option.isNone((yield* setAt(dir, live)).repo));
+				initRepo(dir);
+				git(dir, ["remote", "add", "origin", "https://github.com/o/real.git"]);
+				commit(dir, "init", "2026-01-01T00:00:00Z");
+				assert.deepStrictEqual((yield* setAt(dir, live)).repo, Option.some("github.com/o/real"));
+				const failing = Git.layerTest({ remoteUrl: () => Effect.die("git is missing") });
+				assert.isTrue(Option.isNone((yield* setAt(dir, failing)).repo));
+			}),
+		),
+	);
+});
+
+describe("resolveBundleSet: duplicates", () => {
+	const fails = (dir: string) =>
+		Effect.gen(function* () {
+			const resolved = yield* resolvedAt(dir);
+			return yield* Effect.flip(resolveBundleSet(resolved)).pipe(
+				Effect.provide(Layer.merge(TestPlatform, gitAnswering(undefined))),
+			);
+		});
+
+	it.effect("two entries with one name fail, listing both declarations", () =>
+		withDir("okfit-set-", (dir) =>
+			Effect.gen(function* () {
+				yield* writeTree(dir, {
+					"okfit.toml": '[bundle]\npath = "okf"\nname = "dup"\n[bundles.dup]\npath = "other"\n',
+					"okf/index.md": "x",
+					"other/okfit.toml": OWN,
+				});
+				const error = yield* fails(dir);
+				assert.strictEqual(error._tag, "BundleSetConfigError");
+				if (error._tag !== "BundleSetConfigError") return;
+				assert.include(error.reason, "dup");
+				assert.strictEqual(error.declarations.length, 2);
+				assert.isTrue(error.declarations.some((d) => d.includes("[bundle]")));
+				assert.isTrue(error.declarations.some((d) => d.includes("[bundles.dup]")));
+			}),
+		),
+	);
+
+	it.effect("two entries with one real path fail, listing both declarations", () =>
+		withDir("okfit-set-", (dir) =>
+			Effect.gen(function* () {
+				yield* writeTree(dir, {
+					"okfit.toml": '[bundles.aa]\npath = "real"\n[bundles.bb]\npath = "alias"\n',
+					"real/okfit.toml": OWN,
+				});
+				yield* Effect.promise(() => symlink(join(dir, "real"), join(dir, "alias")));
+				const error = yield* fails(dir);
+				assert.strictEqual(error._tag, "BundleSetConfigError");
+				if (error._tag !== "BundleSetConfigError") return;
+				assert.deepStrictEqual(error.declarations.length, 2);
+				assert.isTrue(error.declarations.some((d) => d.includes("[bundles.aa]")));
+				assert.isTrue(error.declarations.some((d) => d.includes("[bundles.bb]")));
+			}),
+		),
+	);
+
+	it.effect("entries whose roots do not exist never collide on real path", () =>
+		withDir("okfit-set-", (dir) =>
+			Effect.gen(function* () {
+				yield* writeTree(dir, { "okfit.toml": '[bundles.aa]\npath = "nope1"\n[bundles.bb]\npath = "nope2"\n' });
+				assert.strictEqual((yield* setAt(dir)).bundles.length, 2);
+			}),
+		),
+	);
+});
+
+describe("selectBundles", () => {
+	it.effect("none selects every bundle, a name selects one, an unknown name fails listing the declared ones", () =>
+		withDir("okfit-set-", (dir) =>
+			Effect.gen(function* () {
+				yield* writeTree(dir, { "okfit.toml": '[bundles.aa]\npath = "aa"\n[bundles.bb]\npath = "bb"\n' });
+				const set = yield* setAt(dir);
+				assert.deepStrictEqual(
+					(yield* selectBundles(set, Option.none())).map((b) => b.name),
+					["aa", "bb"],
+				);
+				assert.deepStrictEqual(
+					(yield* selectBundles(set, Option.some("bb"))).map((b) => b.name),
+					["bb"],
+				);
+				const error = yield* Effect.flip(selectBundles(set, Option.some("zzz")));
+				assert.strictEqual(error._tag, "UnknownBundleError");
+				assert.strictEqual(error.name, "zzz");
+				assert.deepStrictEqual(error.declared, ["aa", "bb"]);
+			}),
+		),
+	);
+});
