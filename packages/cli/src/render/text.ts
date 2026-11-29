@@ -7,7 +7,7 @@ import { Fmt } from "@effected/cli-kit";
  */
 const INVISIBLE =
 	// biome-ignore lint/suspicious/noMisleadingCharacterClass: the class lists combining and joining characters on purpose, to remove them
-	/[\p{Cf}\p{Co}\p{Cs}\p{Cn}\u{E0000}-\u{E007F}\u{FE00}-\u{FE0F}\u{E0100}-\u{E01EF}\u034F\u115F\u1160\u17B4\u17B5\u3164\uFFA0]/gu;
+	/[\p{Cf}\p{Co}\p{Cs}\p{Cn}\u{E0000}-\u{E007F}\u{FE00}-\u{FE0F}\u{E0100}-\u{E01EF}\u034F\u115F\u1160\u17B4\u17B5\u180B-\u180F\u2800\u3164\uFFA0\uFFFC]/gu;
 
 /**
  * Text drawn on one terminal line: `Fmt.sanitize` removes escape sequences and

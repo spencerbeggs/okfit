@@ -33,8 +33,10 @@ const trustLines = (envelope: ContextEnvelope): ReadonlyArray<string> =>
 		: [
 				`trust: ${envelope.trust.drifted} drifted, ${envelope.trust.stale} stale, ${envelope.trust.unverified} unverified (of ${envelope.trust.concepts})`,
 				...(envelope.trust.drifted > 0 ? [DRIFT_LEGEND] : []),
-				...(envelope.trust.drifted_ids.length > 0 ? [`drifted: ${envelope.trust.drifted_ids.join(", ")}`] : []),
-				...(envelope.trust.stale_ids.length > 0 ? [`stale: ${envelope.trust.stale_ids.join(", ")}`] : []),
+				...(envelope.trust.drifted_ids.length > 0
+					? [`drifted: ${envelope.trust.drifted_ids.map(oneLine).join(", ")}`]
+					: []),
+				...(envelope.trust.stale_ids.length > 0 ? [`stale: ${envelope.trust.stale_ids.map(oneLine).join(", ")}`] : []),
 			];
 
 /**
@@ -113,7 +115,7 @@ const humanBundleSet = (envelope: ContextEnvelope, unloadable?: string, noBundle
 	unloadable ?? "this project declares a bundle set with no bundle of its own",
 	...(noBundles === undefined ? [] : [noBundles]),
 	`config: ${envelope.config_path ?? "(none)"}`,
-	`agent: ${envelope.actors.agent ?? "(unset)"}`,
+	`agent: ${oneLine(envelope.actors.agent ?? "(unset)")}`,
 	// An empty list is the `no bundles` line above; a heading over nothing says the same twice.
 	...((envelope.bundles ?? []).length === 0 ? [] : bundleListLines(envelope)),
 	...checkoutLines(envelope),
@@ -125,10 +127,10 @@ const humanBundle = (envelope: ContextEnvelope, bundleRoot: string, notMounted?:
 	`bundle root: ${bundleRoot}`,
 	`config: ${envelope.config_path ?? "(none)"}`,
 	envelope.profile === null && envelope.profile_requested !== null && envelope.profile_requested !== "none"
-		? `profile: (none) (requested ${envelope.profile_requested}, unknown)`
+		? `profile: (none) (requested ${oneLine(envelope.profile_requested)}, unknown)`
 		: `profile: ${envelope.profile ?? "(none)"}`,
 	`index.md: ${envelope.index_path ?? "(none)"} (${envelope.index_exists ? "exists" : "missing"})`,
-	`agent: ${envelope.actors.agent ?? "(unset)"}`,
+	`agent: ${oneLine(envelope.actors.agent ?? "(unset)")}`,
 	...trustLines(envelope),
 	...bundleLines(envelope),
 	...checkoutLines(envelope),
