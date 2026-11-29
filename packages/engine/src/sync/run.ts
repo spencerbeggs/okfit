@@ -138,12 +138,12 @@ export interface SyncResult {
 	readonly clockBehind?: SyncClockBehind;
 }
 
-/** A selected-`false` placeholder for a mode `--only` excluded from (contract §5). */
 // The staged-mode reads run inside the bundle's repository, which can be a declared checkout whose own `.git` is not
 // trusted: untrusted mode keeps its configured commands (fsmonitor, filters, hooks) from running. The restage `add` is
 // a write into the user's own repository and runs under that repository's config, so it is not wrapped.
 const untrustedGit = Git.withRunOptions({ untrusted: true });
 
+/** A selected-`false` placeholder for a mode `--only` excluded from (contract §5). */
 const UNSELECTED: SyncModeResult = { selected: false, written: [], unchanged: [], migrated: [], skipped: [] };
 
 /**

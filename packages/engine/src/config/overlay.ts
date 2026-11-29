@@ -89,7 +89,8 @@ export const readLocalOverlay = (
 		const file = yield* OverlayConfigFile;
 		const sources = yield* file.discover;
 		const merged = sources[0]?.value;
-		if (merged === undefined) return { extensions: {} } as OkfitConfig;
+		// Only when both files vanished between the caller's existence check and this read: nothing was written locally.
+		if (merged === undefined) return { extensions: {} };
 		const local = yield* ConfigFile.read(localPath, { schema: RawDocument, codec: TomlCodec });
 		return project(local, merged as unknown as Raw, true) as unknown as OkfitConfig;
 	}).pipe(

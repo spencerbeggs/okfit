@@ -498,7 +498,7 @@ export const okfitConfigFields = Schema.Struct({
 					Schema.String.annotate({
 						title: "Checkout branch",
 						description:
-							'The remote branch a managed checkout follows. Absent: the remote\'s default branch. A git branch name: no whitespace or control characters, no "..", no leading "-", none of ~ ^ : ? * [ \\, no leading or trailing "/", no trailing "." or ".lock", no "@{".',
+							'The remote branch a managed checkout follows. Absent: the remote\'s default branch. A git branch name, as `git check-ref-format --branch` accepts it: no ASCII space or control characters, no "..", no leading "-", none of ~ ^ : ? * [ \\, no leading or trailing "/", no trailing "." or ".lock", no "@{"; "HEAD" is refused.',
 						examples: ["main", "release/1.x"],
 					}).check(
 						Schema.makeFilter((value: string) =>

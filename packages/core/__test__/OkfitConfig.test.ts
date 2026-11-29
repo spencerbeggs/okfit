@@ -434,7 +434,7 @@ path = "kit"
 		assert.strictEqual(decodeConfig({ repo: "gitlab.com/my.group/proj" }).repo, "gitlab.com/my.group/proj");
 	});
 
-	it("accepts valid checkout branch names and refuses each rule's violation, naming the value", () => {
+	it("accepts valid checkout branch names and refuses each rule's violation, naming the rule", () => {
 		const branch = (value: string) => decodeConfig({ checkouts: { kit: { repo: "a/b", path: "x", branch: value } } });
 		for (const ok of ["main", "release/1.x", "feature/a-b_c", "@", "HEAD/x", "head", "a\u00a0b"]) {
 			assert.strictEqual(branch(ok).checkouts?.kit?.branch, ok);
