@@ -1,6 +1,7 @@
 import { ErrorText } from "@effected/kit";
-import { DiagnosticRange, DiagnosticSeverity } from "@okfit/core";
+import { Access, DiagnosticRange, DiagnosticSeverity } from "@okfit/core";
 import { Runtime, Schema } from "effect";
+import type { BundleState } from "../config/set.js";
 import type { MigrationCode, MigrationFixKind } from "../migrate/findings.js";
 import { ENGINE_VERSION } from "../version.js";
 import type { Distribution } from "./distribution.js";
@@ -20,9 +21,42 @@ export const JsonDiagnostic = Schema.Struct({
 	message: Schema.String,
 	range: Schema.optionalKey(DiagnosticRange),
 	fix: Schema.optionalKey(FixKind),
+	/** The bundle the finding is in; absent for a finding that belongs to no bundle (a set-level one). */
+	bundle: Schema.optionalKey(Schema.String),
 });
 /** @public */
 export type JsonDiagnostic = typeof JsonDiagnostic.Type;
+
+/**
+ * One entry of the `bundles` array: a bundle of the run and what is known of it. `path` is the bundle root relative to
+ * the project root, with forward slashes. `state` is `present`, `not-mounted` (declared, nothing there) or `invalid`
+ * (its own config does not parse); for the last two `concepts` is `0` and `okf_version` and `profile` are `null`.
+ * `declared_in` is `project` for the project's `okfit.toml` and `local` for the git-ignored `okfit.local.toml`.
+ *
+ * @public
+ */
+export const JsonBundle = Schema.Struct({
+	name: Schema.String,
+	path: Schema.String,
+	access: Access,
+	state: Schema.Literals(["present", "not-mounted", "invalid"] satisfies ReadonlyArray<BundleState>),
+	declared_in: Schema.Literals(["project", "local"]),
+	concepts: Schema.Number,
+	okf_version: Schema.NullOr(Schema.String),
+	profile: Schema.NullOr(Schema.String),
+});
+/** @public */
+export type JsonBundle = typeof JsonBundle.Type;
+
+/**
+ * One entry of the `config_sources` array: a config file that was loaded, and its tier (`project`, `local`, `user` or
+ * `system`), so a result that differs from CI can be explained.
+ *
+ * @public
+ */
+export const JsonConfigSource = Schema.Struct({ path: Schema.String, tier: Schema.String });
+/** @public */
+export type JsonConfigSource = typeof JsonConfigSource.Type;
 
 /** @public */
 export const JsonSummary = Schema.Struct({
@@ -94,6 +128,10 @@ export const JsonEnvelope = Schema.Struct({
 	okf_version: Schema.NullOr(Schema.String),
 	root: Schema.String,
 	profile: Schema.NullOr(Schema.String),
+	/** Every bundle of the run, in order. Absent from an envelope built without a bundle set. */
+	bundles: Schema.optionalKey(Schema.Array(JsonBundle)),
+	/** The config files that were loaded. Absent from an envelope built without a bundle set. */
+	config_sources: Schema.optionalKey(Schema.Array(JsonConfigSource)),
 	exit_code: Schema.Literals([0, 1, 2]),
 	target: Schema.optionalKey(Schema.String),
 	fixes: Schema.optionalKey(JsonFixes),
@@ -131,6 +169,7 @@ const toJsonDiagnostic = (d: RenderedDiagnostic): JsonDiagnostic => ({
 	// exactOptionalPropertyTypes: omit the key rather than set it to undefined (CORE/internal/lintRules.ts:40).
 	...(d.range === undefined ? {} : { range: d.range }),
 	...(d.fix === undefined ? {} : { fix: d.fix }),
+	...(d.bundle === undefined ? {} : { bundle: d.bundle }),
 });
 
 /**
@@ -150,6 +189,10 @@ export const json = (input: {
 	readonly okfVersion: string | null;
 	readonly root: string;
 	readonly profile: string | null;
+	/** The bundles of the run (`collectSet`'s); omitted from the envelope when absent. */
+	readonly bundles?: ReadonlyArray<JsonBundle>;
+	/** The config files that were loaded (`BundleSet.sources`); omitted from the envelope when absent. */
+	readonly configSources?: ReadonlyArray<JsonConfigSource>;
 	readonly exitCode: 0 | 1 | 2;
 	readonly concepts: number;
 	readonly diagnostics: ReadonlyArray<RenderedDiagnostic>;
@@ -169,6 +212,10 @@ export const json = (input: {
 		okf_version: input.okfVersion,
 		root: input.root,
 		profile: input.profile,
+		...(input.bundles === undefined ? {} : { bundles: input.bundles }),
+		...(input.configSources === undefined
+			? {}
+			: { config_sources: input.configSources.map(({ path, tier }) => ({ path, tier })) }),
 		exit_code: input.exitCode,
 		...(input.target === undefined ? {} : { target: input.target }),
 		...(input.fixes === undefined ? {} : { fixes: input.fixes }),

@@ -270,8 +270,8 @@ export const ConceptQuery = {
 
 	/**
 	 * {@link ConceptQuery.neighbors} over a set graph: the concept's neighbours in its own bundle, then those across
-	 * bundles (`reference` and `sibling` edges), each with the bundle its node is in. A neighbour in a bundle that was not
-	 * selected has `concept: null`, and an incoming edge from an unselected bundle is not seen: `cross` holds only edges
+	 * bundles (`reference` and `sibling` edges), each with the bundle its node is in. A neighbour in a bundle that was loaded but
+	 * not selected carries its concept too (`null` still means a node that is not a concept), and an incoming edge from an unselected bundle is not seen: `cross` holds only edges
 	 * whose source is selected. A bundle that is not in the result, or an id that names no concept of it, fails as `neighbors` does.
 	 */
 	neighborsInSet: (result: SetGraphResult, ref: ConceptRef): Effect.Effect<SetNeighbors, QueryConceptNotFoundError> =>
@@ -286,10 +286,7 @@ export const ConceptQuery = {
 				id: other.id,
 				bundle: other.bundle,
 				kind: "concept",
-				concept:
-					result.loaded
-						.find((member) => member.entry.name === other.bundle)
-						?.bundle.concepts.get(other.id as ConceptId) ?? null,
+				concept: result.present.get(other.bundle)?.concepts.get(other.id as ConceptId) ?? null,
 			});
 			const unique = (neighbors: ReadonlyArray<SetConceptNeighbor>): ReadonlyArray<SetConceptNeighbor> => {
 				const seen = new Set<string>();

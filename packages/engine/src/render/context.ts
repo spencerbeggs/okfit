@@ -1,6 +1,8 @@
 import type { OkfitConfig } from "@okfit/core";
 import { CONFIG_SCHEMA_VERSION } from "@okfit/core";
 import { Schema } from "effect";
+import type { ContextBundle } from "../config/contextBundles.js";
+import { JsonConfigSource } from "./json.js";
 
 /** One enumerated value of a `fields[]` entry. @public */
 export const ContextFieldValue = Schema.Struct({
@@ -73,6 +75,25 @@ export const ContextTrust = Schema.Struct({
 export type ContextTrust = typeof ContextTrust.Type;
 
 /**
+ * One declared bundle of a run over a bundle set, as `context` lists it: where it is, its access and state, where it was
+ * declared, and what it is for. `description` is the root `index.md`'s, `purpose` the checkout's it sits in; each is
+ * `null` when there is none (and always for a bundle that is not mounted).
+ *
+ * @public
+ */
+export const ContextBundleEnvelope = Schema.Struct({
+	name: Schema.String,
+	path: Schema.String,
+	access: Schema.Literals(["read", "read-write"]),
+	state: Schema.Literals(["present", "not-mounted", "invalid"]),
+	declared_in: Schema.Literals(["project", "local"]),
+	description: Schema.NullOr(Schema.String),
+	purpose: Schema.NullOr(Schema.String),
+});
+/** @public */
+export type ContextBundleEnvelope = typeof ContextBundleEnvelope.Type;
+
+/**
  * M-15's envelope: schema 1, snake_case, orientation data only. Distinct
  * from `JsonEnvelope` (`render/json.ts`) — `context` never runs conformance
  * or lint checks, so there is no `diagnostics` array and no `exit_code`
@@ -122,6 +143,10 @@ export const ContextEnvelope = Schema.Struct({
 	types: Schema.Array(ContextType),
 	tags: Schema.Array(ContextTag),
 	trust: Schema.NullOr(ContextTrust),
+	/** Every declared bundle, in declaration order. Present only when the caller read a bundle set. */
+	bundles: Schema.optionalKey(Schema.Array(ContextBundleEnvelope)),
+	/** The config files that were loaded. Present only when the caller read a bundle set. */
+	config_sources: Schema.optionalKey(Schema.Array(JsonConfigSource)),
 });
 /** @public */
 export type ContextEnvelope = typeof ContextEnvelope.Type;
@@ -147,6 +172,10 @@ export const contextEnvelope = (input: {
 	readonly cliVersion?: string;
 	/** Present only under `--trust`; absent becomes `null` on the wire. */
 	readonly trust?: ContextTrust;
+	/** `runContextSet`'s bundles; omitted from the envelope when absent. */
+	readonly bundles?: ReadonlyArray<ContextBundle>;
+	/** `BundleSet.sources`; omitted from the envelope when absent. */
+	readonly configSources?: ReadonlyArray<JsonConfigSource>;
 }): ContextEnvelope => ({
 	schema: 1,
 	config_schema_version: CONFIG_SCHEMA_VERSION,
@@ -183,4 +212,20 @@ export const contextEnvelope = (input: {
 		.map(([name, decl]) => ({ name, description: decl.description ?? null }))
 		.toSorted((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)),
 	trust: input.trust ?? null,
+	...(input.bundles === undefined
+		? {}
+		: {
+				bundles: input.bundles.map((bundle) => ({
+					name: bundle.name,
+					path: bundle.path,
+					access: bundle.access,
+					state: bundle.state,
+					declared_in: bundle.declaredIn,
+					description: bundle.description ?? null,
+					purpose: bundle.purpose ?? null,
+				})),
+			}),
+	...(input.configSources === undefined
+		? {}
+		: { config_sources: input.configSources.map(({ path, tier }) => ({ path, tier })) }),
 });

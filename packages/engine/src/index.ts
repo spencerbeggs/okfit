@@ -81,6 +81,7 @@ export type {
 } from "./query/ConceptQuery.js";
 export { ConceptQuery } from "./query/ConceptQuery.js";
 export {
+	ContextBundleEnvelope,
 	ContextEnvelope,
 	ContextField,
 	ContextFieldValue,
@@ -94,13 +95,17 @@ export { DistributionField } from "./render/distribution.js";
 export type { Tally } from "./render/exit.js";
 export { forDiagnostics, tally } from "./render/exit.js";
 export {
+	GraphCrossEdgeEnvelope,
 	GraphEdgeEnvelope,
 	GraphEnvelope,
 	GraphNodeEnvelope,
 	GraphSummary,
 	graphEnvelope,
+	graphSetEnvelope,
 } from "./render/graph.js";
 export {
+	JsonBundle,
+	JsonConfigSource,
 	JsonDiagnostic,
 	JsonEnvelope,
 	JsonErrorEnvelope,
@@ -126,10 +131,18 @@ export {
 	toConceptSummary,
 	toTrustDrift,
 } from "./render/query.js";
+export type { CollectedSet } from "./render/set.js";
+export { collectSet } from "./render/set.js";
 export type { DiagnosticSource, RenderedDiagnostic } from "./render/sort.js";
 export { collect, sort } from "./render/sort.js";
 export { MalformedStaleItem, StaleEnvelope, StaleItem, StaleSummary, staleEnvelope } from "./render/stale.js";
-export { PublicationEnvelope, SyncEnvelope, SyncModeEnvelope, syncEnvelope } from "./render/sync.js";
+export {
+	PublicationEnvelope,
+	SyncBundleEnvelope,
+	SyncEnvelope,
+	SyncModeEnvelope,
+	syncEnvelope,
+} from "./render/sync.js";
 export {
 	RevokeEnvelope,
 	VerifyBatchEnvelope,

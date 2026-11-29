@@ -143,3 +143,64 @@ describe("sort", () => {
 		}),
 	);
 });
+
+describe("collect with a bundle", () => {
+	const finding = (file: string) => Diagnostic.make({ file, code: "type-missing", severity: "error", message: "m" });
+
+	it.effect("stamps the bundle on every producer's entries", () =>
+		Effect.sync(() => {
+			const profile: ReadonlyArray<ProfileDiagnostic> = [
+				{ file: "", code: "project-missing", severity: "error", message: "p" },
+			];
+			const migration = [
+				{ file: "index.md", code: "okf-version-older", severity: "info", message: "m", fix: "okf-version" },
+			] as const;
+			const result = collect([finding("a.md")], [finding("b.md")], profile, migration, "aa");
+			assert.deepStrictEqual(
+				result.map((d) => [d.source, d.bundle]),
+				[
+					["core.conformance", "aa"],
+					["core.lint", "aa"],
+					["profile", "aa"],
+					["migrate", "aa"],
+				],
+			);
+			// the other fields are untouched
+			assert.strictEqual(result[3]?.fix, "okf-version");
+		}),
+	);
+
+	it.effect("leaves the key out entirely when no bundle is given", () =>
+		Effect.sync(() => {
+			const [rendered] = collect([finding("a.md")], [], []);
+			assert.isFalse(Object.hasOwn(rendered ?? {}, "bundle"));
+		}),
+	);
+});
+
+describe("sort across bundles", () => {
+	const at = (file: string, bundle?: string): RenderedDiagnostic => ({
+		source: "core.lint",
+		file,
+		code: "c",
+		severity: "error",
+		message: "m",
+		...(bundle === undefined ? {} : { bundle }),
+	});
+
+	it.effect("puts findings of no bundle first, then groups by bundle name, then orders by K-17 within one", () =>
+		Effect.sync(() => {
+			const result = sort([at("a.md", "bb"), at("z.md", "aa"), at("zz.md"), at("a.md", "aa"), at("", "bb")]);
+			assert.deepStrictEqual(
+				result.map((d) => [d.bundle ?? null, d.file]),
+				[
+					[null, "zz.md"],
+					["aa", "a.md"],
+					["aa", "z.md"],
+					["bb", ""],
+					["bb", "a.md"],
+				],
+			);
+		}),
+	);
+});

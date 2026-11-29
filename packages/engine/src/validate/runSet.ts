@@ -39,6 +39,8 @@ export interface BundleRun {
  * @public
  */
 export interface SetRunResult {
+	/** `set.projectRoot`: what a bundle's path is reported relative to. */
+	readonly projectRoot: string;
 	readonly runs: ReadonlyArray<BundleRun>;
 	/** `set.issues` unchanged: findings that belong to no bundle. */
 	readonly issues: ReadonlyArray<Diagnostic>;
@@ -109,5 +111,5 @@ export const runSet = (
 				}),
 			});
 		}
-		return { runs, issues: options.set.issues };
+		return { projectRoot: options.set.projectRoot, runs, issues: options.set.issues };
 	});

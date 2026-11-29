@@ -54,7 +54,7 @@ describe("ConceptQuery over a set", () => {
 		),
 	);
 
-	it.effect("a neighbour in a bundle that was not selected has a bundle and no concept", () =>
+	it.effect("a neighbour in a loaded bundle that was not selected carries its concept", () =>
 		withDir("okfit-setquery-", (dir) =>
 			Effect.gen(function* () {
 				yield* writeTree(dir, FILES);
@@ -62,7 +62,33 @@ describe("ConceptQuery over a set", () => {
 				const out = yield* ConceptQuery.neighborsInSet(result, { bundle: "aa", id: "idea" });
 				const foreign = out.outgoing.find((n) => n.bundle === "pv");
 				assert.strictEqual(foreign?.id, "decisions/x");
-				assert.strictEqual(foreign?.concept, null);
+				assert.strictEqual(foreign?.kind, "concept");
+				// the concept itself, read from the bundle the run loaded but did not select
+				assert.strictEqual(foreign?.concept?.id, "decisions/x");
+				assert.strictEqual(foreign?.concept?.frontmatter.title, "Idea");
+				// the selection really left pv out, so the concept came from the loaded set and not the selected members
+				assert.deepStrictEqual(
+					result.loaded.map((l) => l.entry.name),
+					["aa"],
+				);
+			}),
+		),
+	);
+
+	it.effect("null still means a node that is not a concept", () =>
+		withDir("okfit-setquery-", (dir) =>
+			Effect.gen(function* () {
+				yield* writeTree(dir, {
+					...FILES,
+					"aa/idea.md": concept("See [data](data.csv) and [theirs](../pv/decisions/x.md).\n"),
+					"aa/data.csv": "a,b\n",
+				});
+				const result = yield* graphAt(dir, Option.some("aa"));
+				const out = yield* ConceptQuery.neighborsInSet(result, { bundle: "aa", id: "idea" });
+				const file = out.outgoing.find((n) => n.id === "data.csv");
+				assert.strictEqual(file?.kind, "file");
+				assert.strictEqual(file?.concept, null);
+				assert.isNotNull(out.outgoing.find((n) => n.bundle === "pv")?.concept);
 			}),
 		),
 	);

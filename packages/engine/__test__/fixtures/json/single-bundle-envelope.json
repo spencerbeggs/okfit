@@ -1,0 +1,80 @@
+{
+	"schema": 1,
+	"okfit_version": "0.1.0",
+	"engine_version": "0.0.0",
+	"producer": "okfit",
+	"distribution": null,
+	"okf_version": "0.3",
+	"root": "/repo/okf",
+	"profile": "software-project",
+	"exit_code": 2,
+	"target": "0.3",
+	"fixes": {
+		"applied": [
+			{
+				"path": "index.md",
+				"fixes": [
+					"okf-version"
+				]
+			}
+		],
+		"refused": [],
+		"drifts": [
+			"a"
+		],
+		"dry_run": false
+	},
+	"summary": {
+		"conformance_errors": 1,
+		"lint_errors": 0,
+		"lint_warnings": 1,
+		"lint_info": 1,
+		"profile_errors": 1,
+		"migration_findings": 1,
+		"concepts": 4
+	},
+	"diagnostics": [
+		{
+			"source": "core.lint",
+			"file": "",
+			"code": "config-unknown-key",
+			"severity": "warning",
+			"message": "unknown key"
+		},
+		{
+			"source": "profile",
+			"file": "",
+			"code": "project-missing",
+			"severity": "error",
+			"message": "no project"
+		},
+		{
+			"source": "core.conformance",
+			"file": "a.md",
+			"code": "type-missing",
+			"severity": "error",
+			"message": "missing type",
+			"range": {
+				"offset": 12,
+				"length": 4,
+				"line": 2,
+				"character": 3
+			}
+		},
+		{
+			"source": "core.lint",
+			"file": "b.md",
+			"code": "broken-links",
+			"severity": "info",
+			"message": "broken link"
+		},
+		{
+			"source": "migrate",
+			"file": "index.md",
+			"code": "okf-version-older",
+			"severity": "info",
+			"message": "older version",
+			"fix": "okf-version"
+		}
+	]
+}

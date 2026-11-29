@@ -4,7 +4,6 @@ import { Bundle, readConfinedString } from "@okfit/core";
 import type { FileSystem } from "effect";
 import { Effect, Option, Path, Result } from "effect";
 import { escapesRoot } from "../confinement.js";
-import { withinRoot } from "../validate/repository.js";
 import type { BundleSet, BundleState } from "./set.js";
 
 /**
@@ -14,7 +13,7 @@ import type { BundleSet, BundleState } from "./set.js";
  */
 export interface ContextBundle {
 	readonly name: string;
-	/** Relative to the project root where the bundle is inside it, else absolute. */
+	/** The bundle root relative to the project root, with forward slashes (`../private-okf/planning` for one outside it). */
 	readonly path: string;
 	readonly access: Access;
 	readonly state: BundleState;
@@ -74,11 +73,10 @@ export const runContextSet = (
 		const bundles: Array<ContextBundle> = [];
 		for (const entry of options.set.bundles) {
 			const relative = path.relative(options.set.projectRoot, entry.root);
-			const inside = withinRoot(options.set.projectRoot, entry.root, path);
 			const description = entry.state === "present" ? yield* indexDescription(entry.root) : undefined;
 			bundles.push({
 				name: entry.name,
-				path: inside ? (relative === "" ? "." : relative.split(path.sep).join("/")) : entry.root,
+				path: relative === "" ? "." : relative.split(path.sep).join("/"),
 				access: entry.access,
 				state: entry.state,
 				declaredIn: entry.declaredIn,

@@ -50,6 +50,8 @@ export interface SetGraph {
  */
 export interface SetGraphResult {
 	readonly loaded: ReadonlyArray<{ readonly entry: BundleEntry; readonly bundle: LoadedBundle }>;
+	/** Every present bundle of the set by name, selected or not: what a cross edge's far end is read from. */
+	readonly present: ReadonlyMap<string, LoadedBundle>;
 	readonly graph: SetGraph;
 }
 
@@ -165,5 +167,7 @@ export const runSetGraph = (
 				}
 			}
 		}
-		return { loaded, graph: { graphs, cross: cross.toSorted(ordered) } };
+		const present = new Map<string, LoadedBundle>();
+		for (const { name, bundle } of loadedSet.loaded.values()) present.set(name, bundle);
+		return { loaded, present, graph: { graphs, cross: cross.toSorted(ordered) } };
 	});

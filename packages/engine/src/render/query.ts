@@ -6,6 +6,24 @@ import { Schema } from "effect";
 import { ENGINE_VERSION } from "../version.js";
 import type { Distribution } from "./distribution.js";
 import { DistributionField } from "./distribution.js";
+import { JsonBundle, JsonConfigSource } from "./json.js";
+
+/** The two keys every query envelope gains for a run over a bundle set; both are omitted otherwise. */
+const SET_FIELDS = {
+	bundles: Schema.optionalKey(Schema.Array(JsonBundle)),
+	config_sources: Schema.optionalKey(Schema.Array(JsonConfigSource)),
+} as const;
+
+/** The envelope's optional set keys from a builder's input. */
+const setKeys = (input: {
+	readonly bundles?: ReadonlyArray<JsonBundle>;
+	readonly configSources?: ReadonlyArray<JsonConfigSource>;
+}) => ({
+	...(input.bundles === undefined ? {} : { bundles: input.bundles }),
+	...(input.configSources === undefined
+		? {}
+		: { config_sources: input.configSources.map(({ path, tier }) => ({ path, tier })) }),
+});
 
 /**
  * Why a human verification no longer binds, as the wire reports it. `edited_by`
@@ -38,6 +56,8 @@ export const ConceptSummary = Schema.Struct({
 	stale: Schema.Boolean,
 	/** `Derive.staleness`: `malformed` is an unreadable `stale_after`, never fresh and never stale (OKF 0.3 section 5.5). */
 	staleness: Staleness,
+	/** The bundle the concept is in; present on every concept of a run over a bundle set. */
+	bundle: Schema.optionalKey(Schema.String),
 });
 /** @public */
 export type ConceptSummary = typeof ConceptSummary.Type;
@@ -46,8 +66,8 @@ export type ConceptSummary = typeof ConceptSummary.Type;
 export const rawStatusOf = (concept: LoadedConcept): string | null =>
 	Derive.status(concept.frontmatter) === "unknown" ? (Derive.rawStatus(concept.frontmatter) ?? null) : null;
 
-/** Project one loaded concept and its trust signal into its summary. @public */
-export const toConceptSummary = (concept: LoadedConcept, signal: ConceptSignal): ConceptSummary => ({
+/** Project one loaded concept and its trust signal into its summary; `bundle` names the bundle it is in. @public */
+export const toConceptSummary = (concept: LoadedConcept, signal: ConceptSignal, bundle?: string): ConceptSummary => ({
 	id: concept.id,
 	type: concept.frontmatter.type,
 	title: Derive.title(concept),
@@ -60,6 +80,7 @@ export const toConceptSummary = (concept: LoadedConcept, signal: ConceptSignal):
 	integrity: signal.integrity,
 	stale: signal.stale,
 	staleness: signal.staleness,
+	...(bundle === undefined ? {} : { bundle }),
 });
 
 /**
@@ -93,6 +114,7 @@ export const QueryListEnvelope = Schema.Struct({
 	distribution: DistributionField,
 	total: Schema.Int,
 	items: Schema.Array(ConceptSummary),
+	...SET_FIELDS,
 });
 /** @public */
 export type QueryListEnvelope = typeof QueryListEnvelope.Type;
@@ -121,15 +143,22 @@ export const QueryGetEnvelope = Schema.Struct({
 		frontmatter: Schema.Record(Schema.String, Schema.Unknown),
 		links: Schema.Array(QueryLink),
 	}),
+	...SET_FIELDS,
 });
 /** @public */
 export type QueryGetEnvelope = typeof QueryGetEnvelope.Type;
 
-/** One neighbour of a concept; `summary` is `null` for a non-concept node. @public */
+/**
+ * One neighbour of a concept; `summary` is `null` for a non-concept node. `bundle` is the bundle the node is in, present
+ * on every neighbour of a run over a bundle set.
+ *
+ * @public
+ */
 export const QueryNeighbor = Schema.Struct({
 	id: Schema.String,
 	kind: GraphNodeKind,
 	summary: Schema.NullOr(ConceptSummary),
+	bundle: Schema.optionalKey(Schema.String),
 });
 /** @public */
 export type QueryNeighbor = typeof QueryNeighbor.Type;
@@ -141,8 +170,11 @@ export const QueryNeighborsEnvelope = Schema.Struct({
 	engine_version: Schema.String,
 	distribution: DistributionField,
 	id: Schema.String,
+	/** The bundle `id` is in; present for a run over a bundle set. */
+	bundle: Schema.optionalKey(Schema.String),
 	outgoing: Schema.Array(QueryNeighbor),
 	incoming: Schema.Array(QueryNeighbor),
+	...SET_FIELDS,
 });
 /** @public */
 export type QueryNeighborsEnvelope = typeof QueryNeighborsEnvelope.Type;
@@ -153,6 +185,8 @@ export const queryListEnvelope = (input: {
 	readonly total: number;
 	readonly items: ReadonlyArray<ConceptSummary>;
 	readonly distribution?: Distribution;
+	readonly bundles?: ReadonlyArray<JsonBundle>;
+	readonly configSources?: ReadonlyArray<JsonConfigSource>;
 }): QueryListEnvelope => ({
 	schema: 1,
 	okfit_version: input.okfitVersion,
@@ -160,6 +194,7 @@ export const queryListEnvelope = (input: {
 	distribution: input.distribution ?? null,
 	total: input.total,
 	items: input.items,
+	...setKeys(input),
 });
 
 /** Build the get envelope from a summary, the raw frontmatter and the outgoing links. @public */
@@ -172,6 +207,8 @@ export const queryGetEnvelope = (input: {
 	readonly frontmatter: Readonly<Record<string, unknown>>;
 	readonly links: ReadonlyArray<QueryLink>;
 	readonly distribution?: Distribution;
+	readonly bundles?: ReadonlyArray<JsonBundle>;
+	readonly configSources?: ReadonlyArray<JsonConfigSource>;
 }): QueryGetEnvelope => ({
 	schema: 1,
 	okfit_version: input.okfitVersion,
@@ -184,21 +221,28 @@ export const queryGetEnvelope = (input: {
 		frontmatter: input.frontmatter,
 		links: input.links,
 	},
+	...setKeys(input),
 });
 
 /** Build the neighbors envelope. @public */
 export const queryNeighborsEnvelope = (input: {
 	readonly okfitVersion: string;
 	readonly id: string;
+	/** The bundle `id` is in, for a run over a bundle set. */
+	readonly bundle?: string;
 	readonly outgoing: ReadonlyArray<QueryNeighbor>;
 	readonly incoming: ReadonlyArray<QueryNeighbor>;
 	readonly distribution?: Distribution;
+	readonly bundles?: ReadonlyArray<JsonBundle>;
+	readonly configSources?: ReadonlyArray<JsonConfigSource>;
 }): QueryNeighborsEnvelope => ({
 	schema: 1,
 	okfit_version: input.okfitVersion,
 	engine_version: ENGINE_VERSION,
 	distribution: input.distribution ?? null,
 	id: input.id,
+	...(input.bundle === undefined ? {} : { bundle: input.bundle }),
 	outgoing: input.outgoing,
 	incoming: input.incoming,
+	...setKeys(input),
 });
