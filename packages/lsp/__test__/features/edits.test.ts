@@ -1,12 +1,12 @@
 import { readFileSync } from "node:fs";
 import { assert, describe, it } from "@effect/vitest";
+import { LspEdit } from "@effected/lsp";
 import { Concept, Derive, Status } from "@okfit/core";
 import { Cause, DateTime, Effect, Exit, Option, Schema } from "effect";
 import {
 	derivedStatusOf,
 	describeFailure,
 	editTarget,
-	replacementEdit,
 	resolveActor,
 	statusTextEdits,
 	verifiedStableTextEdits,
@@ -580,16 +580,23 @@ describe("describeFailure for NotCurrent (#470)", () => {
 	);
 });
 
-describe("replacementEdit (#489)", () => {
+/** The one minimal edit `LspEdit.replacement` answers, for texts known to differ. */
+const replacementEdit = (before: string, after: string) => Option.getOrThrow(LspEdit.replacement(before, after));
+
+describe("the migration fix edit, LspEdit.replacement (#489)", () => {
 	it("an insert mid-line is a zero-width range at that position", () => {
 		const edit = replacementEdit("a [P](p.md) b\n", "a [P](/p.md) b\n");
 		assert.deepStrictEqual(edit.range, { start: { line: 0, character: 6 }, end: { line: 0, character: 6 } });
 		assert.strictEqual(edit.newText, "/");
 	});
-	it("identical texts give an empty edit at 0:0", () => {
-		const edit = replacementEdit("same\n", "same\n");
+	it("identical texts give no edit, so the command sends an empty edit list", () => {
+		assert.isTrue(Option.isNone(LspEdit.replacement("same\n", "same\n")));
+	});
+	it("an insert at a CR is minimal: \\r to \\r\\n\\r inserts the line break instead of replacing the whole text", () => {
+		const edit = replacementEdit("\r", "\r\n\r");
 		assert.deepStrictEqual(edit.range, { start: { line: 0, character: 0 }, end: { line: 0, character: 0 } });
-		assert.strictEqual(edit.newText, "");
+		assert.strictEqual(edit.newText, "\r\n");
+		assert.strictEqual(applyTextEdit("\r", edit), "\r\n\r");
 	});
 	it("a change on line 3 after a CRLF prefix has the right line and character", () => {
 		const before = "one\r\ntwo\r\nsee [P](p.md)\r\n";

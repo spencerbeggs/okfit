@@ -33,7 +33,7 @@
 
 import { AtomicFile } from "@effected/files";
 import type { Git } from "@effected/git";
-import { LspUri } from "@effected/lsp";
+import { LspEdit, LspUri } from "@effected/lsp";
 import { Status } from "@okfit/core";
 import type { FileSystem, Path } from "effect";
 import { DateTime, Effect, Option, Result, Schema, Semaphore } from "effect";
@@ -57,7 +57,6 @@ import {
 	describeFailure,
 	editTarget,
 	rawStatusText,
-	replacementEdit,
 	resolveActor,
 	statusTextEdits,
 	verifiedStableTextEdits,
@@ -277,9 +276,12 @@ const handleApplyMigrationFix = (
 		const before = Option.isSome(current) ? current.value.text : edit.before;
 		const after = `${hasBom(before) ? "\uFEFF" : ""}${withoutBom(edit.text)}`;
 		const title = MIGRATION_TITLES[kind];
-		const workspaceEdit: WorkspaceEdit = {
-			documentChanges: [{ textDocument: { uri, version }, edits: [replacementEdit(before, after)] }],
-		};
+		// One minimal edit; identical texts give none, and an empty edit list changes nothing.
+		const workspaceEdit: WorkspaceEdit = LspEdit.workspace(
+			uri,
+			version,
+			Option.toArray(LspEdit.replacement(before, after)),
+		);
 		return yield* transport.sendRequest<ApplyWorkspaceEditParams, ApplyWorkspaceEditResult>("workspace/applyEdit", {
 			label: title,
 			edit: workspaceEdit,
