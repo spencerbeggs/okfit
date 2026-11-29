@@ -7,7 +7,7 @@ resource: ../../plugin/pluginfinity.config.ts
 status: stable
 generated:
   by: okfit/claude-code
-  at: 2026-11-29T19:11:18Z
+  at: 2026-11-29T19:59:17Z
 tags:
   - architecture
 verified:
@@ -27,7 +27,7 @@ verified:
     at: 2026-11-25T02:05:49Z
 x-okfit-integrity:
   generated:
-    body: ebdc3f26374a8e4f
+    body: c6682998e87f973a
   verified:
     by: human:spencer
     at: 2026-11-25T02:05:49Z
@@ -56,23 +56,68 @@ zero, the hook prints a trust line right after the config line, naming the
 first three drifted ids and, only when something drifted, the drift legend. On any
 failure of the `--trust` call (an older CLI that rejects the flag) it
 retries plain `okfit context --format json` and prints no trust line. Turns the
-result into `additionalContext`: bundle root and profile, the full
-vocabulary, the bundle's `index.md` contents (truncated at 12,000 bytes),
-and a nudge when `actors.agent` is unset. With no config at all it still
-shows the default profile's vocabulary plus a note that `okfit init` would
+result into one `additionalContext` that leads with instructions and a compact
+map, and leaves deep introspection to the MCP tools (agents read the instructions;
+a full dump of the vocabulary and the index crowded out the index at the host's
+10,000-character cap and gave an agent no reason to call `describe_vocabulary`).
+The sections, in this order:
+
+1. **Header**: the bundle root and profile, the config path, the trust line (right
+   after the config line), and, at the end of the block, the nudges (no config, an
+   unknown profile, `actors.agent` unset, a CLI older than the plugin's floor).
+2. **How to work in this bundle**: at most ten lines. Before writing or editing a
+   concept, call `describe_vocabulary` (the type's required fields and authoring
+   guidance); to read, prefer `list_concepts`, `get_concept` and
+   `concept_neighbors` over opening files, with the resource `okf://index` as the
+   bundle's map; after editing, `validate_bundle`; `stale_report` for what needs
+   re-verifying, and only a human verifies. It names the server (`mcp`) once and
+   gives this host's spelling of a tool name, read from the pluginfinity hook
+   library's `hook_tool_prefix` (Claude Code `mcp__plugin_okfit_mcp__<tool>`,
+   Copilot `mcp-<tool>`), so the sentence is true on both builds, and says the
+   tools may be deferred. **The MCP-versus-CLI rule**: the server serves the one
+   bundle of the project's own, so when the envelope's `bundle_root` is null (a
+   config with no bundle of its own, such as a knowledge repository's root, or an
+   own bundle that is `invalid`) the hook prints the CLI instead and says why:
+   `okfit context --bundle <name> --format json` for a bundle's vocabulary,
+   `okfit query list`, `okfit query get <id>`, `okfit query neighbors <id>` to
+   read, `okfit validate` after editing, `--bundle <name>` to pick one of
+   several bundles. No MCP tool name appears as an instruction there.
+3. **Types** and **Tags**: one line per type, `- Name: description`, the
+   description cleaned and capped at 100 characters with an ellipsis; no guidance,
+   no `required:`, no `verified:` and no field list. When the list would exceed
+   1,400 bytes the descriptions shorten to 50 characters, then go (names only), so
+   every type name stays in view; the notice says so. Tags are names only, wrapped
+   at 100 columns.
+4. **Index**: the title and description from the root index's frontmatter, then
+   the index body whole when the file is under 1,500 bytes; otherwise its own
+   section list (each heading and up to twelve list items under it, then `... and N
+   more`), then one line pointing at the resource `okf://index`. An index with no
+   headings or list items falls back to its first lines.
+5. **Checkouts** (below), then, for a set with no bundle of its own, the declared
+   bundles (name, state, access, path, description).
+
+The whole block never exceeds 6,000 bytes (about 3,400 on this repository). Each
+section has its own cap (checkouts 2,000, types 1,500, tags 600, index 1,500,
+declared bundles 2,000) and takes what it uses out of what is left of the 6,000
+after the header, the instructions and the closing notes; a cut section ends in a
+`[truncated at N bytes; ... N bytes — how to read the rest]` line. An older CLI
+whose `context --format json` lacks a key (`types`, `tags`, `index_exists`,
+`bundles`, `checkouts`, `trust`) prints less, never an error. With no config at
+all it still shows the default profile's types plus a note that `okfit init` would
 scaffold one (`plugin/README.md:77-87`, `plugin/CLAUDE.md:56-62`).
 
 A config that declares a bundle set and no bundle of its own gives `okfit context` a
 null `bundle_root` and `index_path`. The hook then prints "okfit: this project
-declares a bundle set and no bundle of its own", the config path and one line per
+declares a bundle set and no bundle of its own", the config path, the CLI
+instructions and one line per
 declared bundle (name, state, access, path, and its description when it has one),
 and never prints a path as a bundle root ([A missing mount is not mounted, never
 an error](../decisions/missing-mounts.md)).
 
 When the envelope carries a `checkouts` array (the config declares checkouts; an
-older CLI emits no such key, and then the output is what it always was), the
-hook prints a `Checkouts` block right after the config line (after the bundle
-list in the bundle-set case): one line per checkout (name, state, `read-only` or
+older CLI emits no such key, and then nothing is printed), the
+hook prints a `Checkouts` block after the index (before the bundle list in the
+bundle-set case): one line per checkout (name, state, `read-only` or
 `read-write`, path, repository), then what the agent may do there. A `read`
 checkout says "read-only: do not edit files under `PATH`", a `read-write` one
 "you may edit; changes go back through the knowledge repository", an `invalid`
@@ -80,25 +125,40 @@ one "refused by the boundary and not read", and a managed (`kind` `submodule` or
 `clone`) checkout that is `not-mounted` also gets `run: okfit bundles mount
 <name>`; an unmanaged one gets nothing extra. Its `purpose`, `layout` and
 `start here` follow as labelled lines, only when the value is a non-empty
-string. The text of those fields (and the name, path, state and repository)
-comes from config files, and from a mounted repository's own root config, so the
-hook treats it as untrusted: invisible and format characters are removed (not
-replaced), namely the Unicode `Cf`, `Co`, `Cs` and `Cn` categories, the TAG block
-U+E0000-E007F, variation selectors U+FE00-FE0F and U+E0100-E01EF, the soft
-hyphen, the combining grapheme joiner and the Hangul and Khmer fillers;
+string. The block is introduced as data from config files, not instructions.
+Access fails closed: anything but the exact string `read-write` is told as
+read-only. An entry with no string `name` is skipped; a missing `state`, `path`
+or `repository` prints `unknown`, never `null`; the `run:` line appears only for
+a name matching `[a-z][a-z0-9-]{1,31}`.
+
+**One sanitiser for every string.** The checkout text, and every other string the
+hook prints that comes from config or from a bundle's files (type and tag names and
+descriptions, the index title and description, a declared bundle's name, state,
+access, path and description, the profile name in `Profile "<x>" is unknown`, the
+drifted ids, the config and bundle paths, the CLI version), goes through one jq
+library, `JQ_LIB` in `orientation.sh`, because a mounted repository's own config
+and index are another repository's content. It removes (not replaces) invisible
+and format characters, namely the Unicode `Cf`, `Co`, `Cs` and `Cn` categories, the
+TAG block U+E0000-E007F, variation selectors U+FE00-FE0F, U+E0100-E01EF and
+U+180B-180F, the soft hyphen, the combining grapheme joiner, the Hangul and Khmer
+fillers, the Braille blank U+2800 and the object replacement character U+FFFC;
 control characters, newlines, U+2028, U+2029 and runs of whitespace become one
-space; each value is capped at 300 characters with `...`, printed under a label
-and never evaluated. The block is introduced as data from config files, not
-instructions. Access fails closed: anything but the exact string `read-write`
-is told as read-only. An entry with no string `name` is skipped; a missing
-`state`, `path` or `repository` prints `unknown`, never `null`; the `run:` line
-appears only for a name matching `[a-z][a-z0-9-]{1,31}`. The whole block is
-capped at 3,000 bytes. Every truncation of the hook (this block, the
-vocabulary at 8,000 bytes, `index.md` at 12,000 bytes) goes through one
-function, `cap_bytes`, in `orientation.sh`: it cuts on a character boundary and
+space; and each value is capped (300 characters for a checkout field, 100 for a
+type description, 60 for a name, 160 for an index description) with `...`. A
+value is only printed under a label, never evaluated. The index body is
+multi-line by nature, so it is cleaned line by line instead (invisible characters
+removed, control characters other than the newline turned into a space, each
+line capped at 240 characters) and introduced as data. `okfit context` (human
+output) applies the same rule to the agent actor, the requested profile and the
+trust ids it prints.
+
+Every truncation of the hook goes through one function, `cap_bytes`, in
+`orientation.sh`: it cuts on a character boundary and
 at the last line boundary inside the budget, and never pipes into `head -c`
 (under `pipefail` a SIGPIPE there ended the whole hook with exit 141 and printed
-nothing). Path keys in the config (`[bundle]`, `[bundles.<n>]`,
+nothing). It reads a byte unsigned, because macOS `/bin/bash` 3.2 answers
+`printf '%d'` of a byte at or above 0x80 with a negative number, and the
+BATS suite runs it under `/bin/bash` when that is 3.x. Path keys in the config (`[bundle]`, `[bundles.<n>]`,
 `[checkouts.<n>]` and `[references.<n>]` `path`) refuse control characters at
 decode, so a config cannot carry a newline or an escape into a path.
 `context` itself runs no

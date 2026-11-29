@@ -9,10 +9,10 @@ tags:
   - architecture
 generated:
   by: okfit/claude-code
-  at: 2026-11-29T07:00:19Z
+  at: 2026-11-29T19:59:17Z
 x-okfit-integrity:
   generated:
-    body: e724a41b5a062d44
+    body: 231dd4d27221a78b
 ---
 
 # AI Plugins
@@ -67,7 +67,11 @@ in `plugin/__test__/` (`pnpm test:bats`) and runs the built scripts under
 `SessionStart` runs on every session source (no matcher) and calls
 `okfit context --format json` once, never `okfit validate` (which would
 load the whole bundle just to learn where it is), turning the result into
-`additionalContext` (`plugin/README.md:77-87`). `PostToolUse`
+a compact `additionalContext` of at most 6,000 bytes: instructions that name
+the MCP tools (or the CLI commands where the server cannot serve the
+project), one line per type, tag names, the index's section list and the
+checkouts; the deep detail is the MCP tools' job (`plugin/README.md:77-87`,
+[the hooks contract](../interfaces/plugin-hooks-contract.md)). `PostToolUse`
 fires on `Write|Edit|Bash`, **not** `PreToolUse`: `PreToolUse` fires before the
 edited file exists on disk, and `okfit validate` has nothing to read at
 that point, so a block from `PostToolUse` is a stop-and-fix signal, not a
