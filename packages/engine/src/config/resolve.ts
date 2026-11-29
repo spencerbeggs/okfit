@@ -1,15 +1,15 @@
 import type { ConfigReadError } from "@effected/config-file";
-import { ConfigCodecError, ConfigValidationError } from "@effected/config-file";
 import { OkfitConfig, OkfitConfigFile } from "@okfit/core";
 import type { Profile } from "@okfit/profiles";
 import { Profiles } from "@okfit/profiles";
 import type { PlatformError } from "effect";
 import { Console, Effect, FileSystem, Option, Path } from "effect";
-import { ConfigMalformedError } from "../errors.js";
+import type { ConfigMalformedError } from "../errors.js";
 import type { DiscoveredConfig } from "./anchor.js";
 import { resolveBundleRoot, resolveProjectRoot } from "./anchor.js";
 import type { ConfigSourceInfo } from "./local.js";
 import { localConfigPath, tierOfResolver } from "./local.js";
+import { readLocalOverlay } from "./overlay.js";
 
 /**
  * `OkfitConfig.DEFAULTS.bundle.profile` is `"software-project"` at runtime
@@ -140,13 +140,7 @@ export const resolveProjectConfig = (
 			// reason (a PlatformError), and a read failure (a directory, no permission) stays a read error
 			// naming the path, never "malformed".
 			if (yield* fs.exists(candidate)) {
-				const read = yield* OkfitConfig.read(candidate).pipe(
-					Effect.catchIf(
-						(e): e is ConfigCodecError | ConfigValidationError =>
-							e instanceof ConfigCodecError || e instanceof ConfigValidationError,
-						(cause) => Effect.fail(new ConfigMalformedError({ path: candidate, cause })),
-					),
-				);
+				const read = yield* readLocalOverlay(projectFilePath, candidate);
 				localConfig = Option.some(read);
 				localPath = candidate;
 			}

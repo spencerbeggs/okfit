@@ -7,7 +7,7 @@ resource: ../../packages/core/src/OkfitConfig.ts
 status: stable
 generated:
   by: okfit/claude-code
-  at: 2026-11-29T08:28:43Z
+  at: 2026-11-29T17:23:52Z
 tags:
   - architecture
 verified:
@@ -41,7 +41,7 @@ verified:
     at: 2026-11-27T22:16:13Z
 x-okfit-integrity:
   generated:
-    body: e226c7ec62e003a3
+    body: 0fba7043a88d5ce2
   verified:
     by: human:spencer
     at: 2026-11-27T22:16:13Z
@@ -87,11 +87,16 @@ file as a project-tier overlay: `.okfit.toml` gives `.okfit.local.toml`,
 `.config/okfit.local.toml`, and `--config custom.toml` gives
 `custom.local.toml`. Only that one file is read. Tables merge by key and arrays
 and scalars replace; no key is closed to it, and the profile applies to the
-merged result. A user, XDG, native or system winner has no local file, the
+merged result. The local file may be partial: an entry may override only some
+keys of a project entry (`[checkouts.x] access = "read"`), because the two
+documents are merged first and the merged document is what the schema checks.
+An entry only the local file declares must be complete. The project file must
+still be valid on its own. A user, XDG, native or system winner has no local file, the
 local names are never part of the upward walk, and a mounted bundle's own config
 has none. `--no-local` (every command that reads config) skips it. A local file
-that cannot be read fails the run naming the path; one that does not decode is a
-malformed config. The JSON `config_sources` array and `--verbose` list every
+that cannot be read fails the run naming the path; one that does not decode (or
+whose merge with the project file does not) is a malformed config naming the
+local file. The JSON `config_sources` array and `--verbose` list every
 loaded file with its tier (`project`, `local`, `user`, `system`). `okfit init`
 adds the three names to `.gitignore`, and `config-local-tracked` warns when git
 tracks the file. See [The local config file is a project-tier

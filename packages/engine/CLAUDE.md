@@ -30,6 +30,8 @@ src/
     issues.ts             -- describeConfigCause (internal): a ConfigValidationError reads `<key>: <reason>` (D8),
                               so ConfigMalformedError.message names the failing key; effect/SchemaIssue only
     layer.ts              -- buildConfigLayer, provideConfig (the K-1 stat-before-layer)
+    overlay.ts            -- readLocalOverlay (internal): merges the raw project and local TOML tables, validates the merged
+                              document, returns the local file's own decoded content (partial entries allowed)
     resolve.ts             -- resolveProjectConfig, DEFAULT_PROFILE_NAME
                               (and mergeWithProfile, `@internal`: DEFAULTS < profile < file, shared with set.ts)
     set.ts                 -- resolveBundleSet, selectBundles, describesOwnBundle (pure: does the config, local overlay
