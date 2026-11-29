@@ -1,6 +1,6 @@
 import { Git } from "@effected/git";
 import type { LoadedBundle } from "@okfit/core";
-import { Bundle, Diagnostic, OkfVersion, OkfitConfig } from "@okfit/core";
+import { Bundle, OkfVersion } from "@okfit/core";
 import type {
 	BundleEntry,
 	BundleSet,
@@ -135,6 +135,10 @@ export const writablePresent = (entries: ReadonlyArray<BundleEntry>) => {
 
 const usage = (reason: string) => new ValidateUsageError({ reason });
 
+/** `--bundle X` was given and a target lies in bundle `owner`: names the flag, the target and the bundle it is in. */
+const disagreement = (named: BundleEntry, target: string, owner: BundleEntry) =>
+	usage(`--bundle ${named.name} disagrees with ${target}, which lies in bundle ${owner.name}`);
+
 /** The longest-rooted present bundle that holds the existing file `arg` names (absolute, or relative to `cwd`). */
 const ownerByPath = (entries: ReadonlyArray<BundleEntry>, arg: string, cwd: string) =>
 	Effect.gen(function* () {
@@ -181,9 +185,7 @@ export const holdingBundle = (project: ProjectSet, args: ReadonlyArray<string>, 
 		const named = project.named ? project.selected[0] : undefined;
 		if (named !== undefined) {
 			if (byPath !== undefined && byPath.entry.name !== named.name) {
-				return yield* usage(
-					`--bundle ${named.name} disagrees with ${byPath.arg}, which lies in bundle ${byPath.entry.name}`,
-				);
+				return yield* disagreement(named, byPath.arg, byPath.entry);
 			}
 			if (named.state !== "present") return yield* usage(`bundle "${named.name}" is not mounted here (${named.state})`);
 			return named;
@@ -196,18 +198,30 @@ export const holdingBundle = (project: ProjectSet, args: ReadonlyArray<string>, 
 		const loaded = yield* loadSet(project.set);
 		const holders: Array<BundleEntry> = [];
 		let failure: TargetResolutionError | PlatformError.PlatformError | undefined;
+		// Which bundles hold each argument, to tell "no bundle holds them all" from "no bundle holds one of them".
+		const heldBy = new Map<string, Array<string>>(args.map((arg) => [arg, []]));
 		for (const entry of candidates) {
 			const own = loaded.loaded.get(entry.root);
 			if (own === undefined) continue;
 			const found = yield* Effect.result(Targets.resolve(args, own.bundle, cwd));
 			if (found._tag === "Success") holders.push(entry);
 			else failure ??= found.failure;
+			for (const arg of args) {
+				if ((yield* Effect.result(Targets.resolve([arg], own.bundle, cwd)))._tag === "Success") {
+					heldBy.get(arg)?.push(entry.name);
+				}
+			}
 		}
 		const [holder] = holders;
 		if (holder !== undefined && holders.length === 1) return holder;
 		if (holders.length > 1) {
 			return yield* usage(
 				`${args.join(", ")} is held by bundles ${holders.map((h) => h.name).join(", ")}; name one with --bundle`,
+			);
+		}
+		if (args.length > 1 && [...heldBy.values()].every((names) => names.length > 0)) {
+			return yield* usage(
+				`${args.join(", ")} lie in different bundles (${[...heldBy].map(([arg, names]) => `${arg}: ${names.join(", ")}`).join("; ")}); run one bundle at a time`,
 			);
 		}
 		if (failure !== undefined) return yield* failure;
@@ -273,33 +287,65 @@ export const scopeSet = (
 		);
 	});
 
-/**
- * `config-local-tracked`: git lists the local config file in its index, so the bundles private to this machine are
- * on their way into the repository. Asks through the kit's `Git` from the file's own directory; an unanswerable
- * question (not a repository, git missing) is no finding. Nothing when the run loaded no local file or the lint is `off`.
- */
-export const localTrackedFindings = (set: BundleSet, config: OkfitConfig) =>
-	Effect.gen(function* () {
-		const local = set.sources.find((source) => source.tier === "local");
-		const severity = OkfitConfig.severityFor(config, "config-local-tracked");
-		if (local === undefined || severity === "off") return [] as ReadonlyArray<Diagnostic>;
-		const path = yield* Path.Path;
-		const git = yield* Git;
-		const entries = yield* git
-			.lsFiles(path.dirname(local.path), { pathspec: [path.basename(local.path)] })
-			.pipe(Effect.orElseSucceed(() => []));
-		if (entries.length === 0) return [] as ReadonlyArray<Diagnostic>;
-		const file = path.relative(set.projectRoot, local.path);
-		return [
-			Diagnostic.make({
-				file,
-				code: "config-local-tracked",
-				severity,
-				message: `${file} is tracked by git, but it names bundles private to this machine; untrack it (git rm --cached ${file}) and add it to .gitignore`,
-			}),
-		];
-	});
-
 /** Every present bundle of the set, loaded, by name: what a JSON envelope's `bundles` counts concepts from. */
 export const loadedByName = (set: BundleSet) =>
 	Effect.map(loadSet(set), (loaded) => new Map([...loaded.loaded.values()].map(({ name, bundle }) => [name, bundle])));
+
+/**
+ * With `--bundle X`, every positional target must be X's: a target that lies in another declared bundle (a path inside
+ * it, or an id only it holds) is a usage error naming the target, that bundle and X, not a bare "not found".
+ */
+export const targetsAgree = (project: ProjectSet, targets: ReadonlyArray<string>, cwd: string) =>
+	Effect.gen(function* () {
+		const named = project.named ? project.selected[0] : undefined;
+		if (named === undefined || named.state !== "present" || targets.length === 0) return;
+		const others = project.set.bundles.filter((entry) => entry.state === "present" && entry.name !== named.name);
+		const everyone = project.set.bundles.filter((entry) => entry.state === "present");
+		const loaded = yield* loadSet(project.set);
+		const own = loaded.loaded.get(named.root)?.bundle;
+		for (const target of targets) {
+			const owner = yield* ownerByPath(everyone, target, cwd);
+			if (owner !== undefined && owner.name !== named.name) return yield* disagreement(named, target, owner);
+			if (owner !== undefined || own === undefined) continue;
+			if ((yield* Effect.result(Targets.resolve([target], own, cwd, { files: true })))._tag === "Success") continue;
+			for (const other of others) {
+				const bundle = loaded.loaded.get(other.root)?.bundle;
+				if (bundle === undefined) continue;
+				if ((yield* Effect.result(Targets.resolve([target], bundle, cwd, { files: true })))._tag === "Success") {
+					return yield* disagreement(named, target, other);
+				}
+			}
+		}
+	});
+
+/**
+ * A move stays inside the bundle that holds the concept. A destination written as a path (absolute, or relative to
+ * `cwd`) that lies in another declared bundle is a usage error naming it, rather than an id that lands in a nested
+ * directory of this bundle by accident. The path need not exist yet.
+ */
+export const destinationStays = (project: ProjectSet, entry: BundleEntry, to: string, cwd: string) =>
+	Effect.gen(function* () {
+		const fs = yield* FileSystem.FileSystem;
+		const path = yield* Path.Path;
+		const absolute = path.isAbsolute(to) ? to : path.resolve(cwd, to);
+		const within = (root: string) => {
+			const relative = path.relative(root, absolute);
+			return (
+				relative !== "" && relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative)
+			);
+		};
+		const inside = (candidate: BundleEntry) =>
+			Effect.gen(function* () {
+				const real = yield* fs.realPath(candidate.root).pipe(Effect.orElseSucceed(() => candidate.root));
+				return within(candidate.root) || within(real);
+			});
+		if (yield* inside(entry)) return;
+		for (const other of project.set.bundles) {
+			if (other.name === entry.name || other.state !== "present") continue;
+			if (yield* inside(other)) {
+				return yield* usage(
+					`${to} lies in bundle ${other.name}; a move stays inside bundle ${entry.name}, which holds the concept`,
+				);
+			}
+		}
+	});

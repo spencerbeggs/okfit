@@ -1,15 +1,15 @@
 import { CliExit, CliFormat } from "@effected/cli-kit";
 import { Git } from "@effected/git";
 import { CurrentDistribution } from "@effected/kit";
-import { OkfVersion } from "@okfit/core";
-import { JsonEnvelope, Now, collectSet, forDiagnostics, json, jsonError, provideConfig, runSet } from "@okfit/engine";
+import { JsonEnvelope, Now, jsonError, provideConfig, runSet } from "@okfit/engine";
 import { GitHistory } from "@okfit/profiles";
 import { Effect, Layer, Option, Path, Schema } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
 import { bundleFlag, noLocalFlag, verboseFlag } from "../internal/bundle-flag.js";
-import { localTrackedFindings, printSources, resolveSet, scopeSet } from "../internal/bundle-set.js";
+import { printSources, resolveSet, targetsAgree } from "../internal/bundle-set.js";
 import { Format, withFormat } from "../internal/format.js";
 import { printSetText } from "../internal/print-set.js";
+import { reportEnvelope, reportOf } from "../internal/report-set.js";
 import { rootFlag } from "../internal/root.js";
 import { CLI_VERSION } from "../version.js";
 
@@ -77,7 +77,7 @@ export const lintCommand = Command.make(
 					noLocal: input.noLocal,
 					cwd,
 				});
-				const { resolved, set, selected } = project;
+				const { set, selected } = project;
 				if (input.verbose) yield* printSources(set);
 
 				const result = yield* runSet({
@@ -86,49 +86,30 @@ export const lintCommand = Command.make(
 					now,
 					skipProvenance: input.skipProvenance,
 				}).pipe(Effect.provide(Layer.mergeAll(Git.layer, GitHistory.layer)));
-				const tracked =
-					input.skipProvenance || project.named
-						? []
-						: yield* localTrackedFindings(set, resolved.config).pipe(Effect.provide(Git.layer));
-				const collected = collectSet({ ...result, issues: project.named ? [] : [...result.issues, ...tracked] });
-				// lint reports the lint and profile tiers only, never conformance.
-				const ran = result.runs.flatMap((run) =>
-					Option.isSome(run.result) ? [{ name: run.entry.name, bundle: run.result.value.bundle }] : [],
-				);
-				const diagnostics = yield* scopeSet(
-					collected.diagnostics.filter((d) => d.source !== "core.conformance"),
-					input.targets,
-					ran,
+				yield* targetsAgree(project, input.targets, cwd);
+				const report = yield* reportOf({
+					result,
+					named: project.named,
+					targets: input.targets,
 					cwd,
-				);
-				const code = forDiagnostics(diagnostics);
+					withoutConformance: true,
+				});
 
 				if (input.format === "json") {
-					const sole = result.runs.length === 1 ? result.runs[0] : undefined;
-					const soleResult = sole === undefined ? undefined : Option.getOrUndefined(sole.result);
-					const envelope = json({
-						okfitVersion: CLI_VERSION,
-						producer: "okfit",
-						okfVersion: soleResult === undefined ? null : Option.getOrNull(OkfVersion.declared(soleResult.bundle)),
-						root: sole === undefined ? set.projectRoot : sole.entry.root,
-						profile:
-							soleResult === undefined || sole === undefined
-								? null
-								: Option.match(sole.entry.profile, { onNone: () => null, onSome: (p) => p.name }),
-						exitCode: code,
-						concepts: collected.concepts,
-						diagnostics,
-						bundles: collected.bundles,
-						configSources: set.sources,
-						// exactOptionalPropertyTypes: omit the key rather than set it to undefined.
-						...(Option.isSome(distribution) ? { distribution: distribution.value } : {}),
-					});
+					const envelope = reportEnvelope({ set, result, report, distribution });
 					yield* CliFormat.printJson(Schema.encodeSync(JsonEnvelope)(envelope), { indent: 0 });
 				} else {
-					yield* printSetText({ set, runs: result.runs, diagnostics, named: project.named, cwd, path });
+					yield* printSetText({
+						set,
+						runs: result.runs,
+						diagnostics: report.diagnostics,
+						named: project.named,
+						cwd,
+						path,
+					});
 				}
 
-				yield* CliExit.set(code);
+				yield* CliExit.set(report.code);
 			}).pipe(provideConfig({ explicitConfigPath: input.config, discoveryCwd }));
 
 			// K-22: under --format json, an infrastructure failure ALSO gets a stdout

@@ -36,8 +36,10 @@ skips it), on every present bundle by default and on one with `--bundle <name>`.
 it always printed (pinned by `__test__/e2e/single-bundle-output.snapshot.json`); the JSON envelopes only gain keys
 (`bundles`, `config_sources`, `bundle`, `cross_edges`, `by_bundle`). Writes go through the engine's access guard: a run
 over every bundle skips a read-only one with a note on stderr, a run that names one (or a file in it) is refused, exit
-`64`, as are an unknown `--bundle` and a bundle set that cannot exist. `verify`, `mv`, `stale` and `validate --fix`
-act on one bundle and need `--bundle` when several are present and the target does not name one.
+`64`, as are an unknown `--bundle` and a bundle set that cannot exist. `verify`, `mv`, `validate --fix`, `stale --verify`,
+batch `verify` and `sync --publication` act on one bundle and need `--bundle` when several are present and the target
+does not name one; `stale` alone reports over every present bundle. Every helper here that leads to a write takes a
+required `entry` (the engine's own options leave it optional). `config-local-tracked` comes from the engine's `runSet`.
 
 Exit codes: `0` clean, `1` lint/profile errors, `2` conformance errors, `3`
 infrastructure failure, `64` usage error, `130` interrupt. See `README.md`
@@ -113,12 +115,13 @@ src/
                                       the verify-family refusals in errors.ts, the query browser and the verify preview
   internal/
     bundle-flag.ts                -- bundleFlag (--bundle), noLocalFlag (--no-local), verboseFlag (--verbose): on every command
-                                      that reads config (verify, mv and stale take the first two only)
+                                      that reads config
     bundle-set.ts                 -- the ONE path from flags to bundles: resolveSet (config with --no-local, the engine's
                                       bundle set, --bundle selection), holdingBundle / soleBundle (the one bundle a write
                                       acts on; --bundle must agree with a path argument), scopeSet (positional targets over
-                                      several bundles), jsonBundles, localTrackedFindings (config-local-tracked, asked
-                                      through Git), printSkipped / printSources. Commands never re-derive any of it
+                                      several bundles), targetsAgree (--bundle X vs a target in another bundle),
+                                      destinationStays (mv), jsonBundles, printSkipped / printSources. Commands never re-derive any of it
+    report-set.ts                 -- reportOf / reportEnvelope: the findings, exit code and JSON envelope validate and lint share
     print-set.ts                  -- printSetText: validate/lint text over a set (a heading per bundle, the set's own
                                       findings under `project`, one line per not-mounted bundle); one bundle prints as before
     format.ts                     -- Format: the --format human|json GlobalFlag.Setting, attached with

@@ -1,16 +1,13 @@
 import { CliExit, CliFormat } from "@effected/cli-kit";
 import { Git } from "@effected/git";
 import { CurrentDistribution } from "@effected/kit";
-import { OKF_SPEC_VERSION, OkfVersion } from "@okfit/core";
+import { OKF_SPEC_VERSION } from "@okfit/core";
 import type { JsonFixes, MigrationFixKind } from "@okfit/engine";
 import {
 	JsonEnvelope,
 	Now,
 	Targets,
 	applyMigrationFixes,
-	collectSet,
-	forDiagnostics,
-	json,
 	jsonError,
 	planMigrationFixes,
 	provideConfig,
@@ -21,10 +18,11 @@ import { GitHistory } from "@okfit/profiles";
 import { Console, Effect, Layer, Option, Path, Schema } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
 import { bundleFlag, noLocalFlag, verboseFlag } from "../internal/bundle-flag.js";
-import { localTrackedFindings, printSources, resolveSet, scopeSet } from "../internal/bundle-set.js";
+import { printSources, resolveSet, soleBundle, targetsAgree } from "../internal/bundle-set.js";
 import { Format, withFormat } from "../internal/format.js";
 import { summaryRefusals } from "../internal/migrationSummary.js";
 import { printSetText } from "../internal/print-set.js";
+import { reportEnvelope, reportOf } from "../internal/report-set.js";
 import { rootFlag } from "../internal/root.js";
 import { readDocumentText } from "../internal/stdin.js";
 import { ValidateUsageError } from "../internal/validate-usage.js";
@@ -150,14 +148,12 @@ export const validateCommand = Command.make(
 					noLocal: input.noLocal,
 					cwd,
 				});
-				const { resolved, set, selected } = project;
+				const { set, selected } = project;
 				// A bundle is rewritten or overlaid one at a time: with several present, the caller names it.
-				const present = set.bundles.filter((entry) => entry.state === "present");
-				if ((input.fix || Option.isSome(input.document)) && !project.named && present.length > 1) {
-					return yield* new ValidateUsageError({
-						reason: `--fix and --document act on one bundle; name it with --bundle (${present.map((entry) => entry.name).join(", ")})`,
-					});
+				if (!project.named && (input.fix || Option.isSome(input.document))) {
+					yield* soleBundle(project, "--fix and --document");
 				}
+				yield* targetsAgree(project, input.targets, cwd);
 				if (input.verbose) yield* printSources(set);
 
 				const documentEntry = selected.find((entry) => entry.state === "present");
@@ -206,41 +202,22 @@ export const validateCommand = Command.make(
 					if (!input.dryRun && plan.edits.length > 0) result = yield* runOnce;
 				}
 
-				// `config-local-tracked` belongs to the set, not to a bundle; the git tier is skipped with the others.
-				const tracked =
-					input.skipProvenance || project.named
-						? []
-						: yield* localTrackedFindings(set, resolved.config).pipe(Effect.provide(Git.layer));
-				const withSetIssues = { ...result, issues: project.named ? [] : [...result.issues, ...tracked] };
-				const collected = collectSet(withSetIssues);
-				const ran = result.runs.flatMap((run) =>
-					Option.isSome(run.result) ? [{ name: run.entry.name, bundle: run.result.value.bundle }] : [],
-				);
-				const diagnostics = yield* scopeSet(collected.diagnostics, input.targets, ran, cwd);
-				const code = forDiagnostics(diagnostics);
+				const report = yield* reportOf({
+					result,
+					named: project.named,
+					targets: input.targets,
+					cwd,
+				});
+				const { diagnostics, code } = report;
 
 				if (input.format === "json") {
-					// One bundle in the run: its root, profile and OKF version, as for a single-bundle project.
-					const sole = result.runs.length === 1 ? result.runs[0] : undefined;
-					const soleResult = sole === undefined ? undefined : Option.getOrUndefined(sole.result);
-					const envelope = json({
-						okfitVersion: CLI_VERSION,
-						producer: "okfit",
-						okfVersion: soleResult === undefined ? null : Option.getOrNull(OkfVersion.declared(soleResult.bundle)),
-						root: sole === undefined ? set.projectRoot : sole.entry.root,
-						profile:
-							soleResult === undefined || sole === undefined
-								? null
-								: Option.match(sole.entry.profile, { onNone: () => null, onSome: (p) => p.name }),
-						exitCode: code,
-						concepts: collected.concepts,
-						diagnostics,
-						bundles: collected.bundles,
-						configSources: set.sources,
-						// exactOptionalPropertyTypes: omit the key rather than set it to undefined.
+					const envelope = reportEnvelope({
+						set,
+						result,
+						report,
+						distribution,
 						...(target === undefined ? {} : { target }),
 						...(fixes === undefined ? {} : { fixes }),
-						...(Option.isSome(distribution) ? { distribution: distribution.value } : {}),
 					});
 					yield* CliFormat.printJson(Schema.encodeSync(JsonEnvelope)(envelope), { indent: 0 });
 				} else {

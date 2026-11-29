@@ -1,15 +1,15 @@
 import { Doc } from "@effected/cli-kit";
 import type { RenderedDiagnostic } from "@okfit/engine";
 import type { Path } from "effect";
-import { Config, Console, Effect, Option } from "effect";
+import { Console, Effect } from "effect";
 import type { Counts } from "../render/human.js";
 import { annotationDir, displayRoot, humanDoc, summary } from "../render/human.js";
 
 /**
  * The human half of `validate` and `lint`: the diagnostics `Doc` on stdout,
  * then the `Counts` summary on stderr. GitHub resolves an annotation `file`
- * against `GITHUB_WORKSPACE` (an empty value counts as unset); it is read
- * through `Config`, never `process.env`.
+ * against `GITHUB_WORKSPACE`, which the caller reads once through `Config`
+ * (never `process.env`).
  *
  * @internal
  */
@@ -18,6 +18,8 @@ export const printDiagnostics = Effect.fn("okfit/cli/printDiagnostics")(function
 	readonly cwd: string;
 	readonly bundleRoot: string;
 	readonly path: Path.Path;
+	/** `GITHUB_WORKSPACE` as the run read it (once): the base annotation files resolve against, else `cwd`. */
+	readonly workspace: string | undefined;
 	readonly concepts: number;
 	/** The `--target` version: migrate findings then get their own summary line and stay out of the counts. */
 	readonly target?: string;
@@ -29,13 +31,10 @@ export const printDiagnostics = Effect.fn("okfit/cli/printDiagnostics")(function
 	const { diagnostics, cwd, bundleRoot, path } = options;
 	const migrate = diagnostics.filter((d) => d.source === "migrate");
 	const checked = diagnostics.filter((d) => d.source !== "migrate");
-	const workspace = (yield* Config.String("GITHUB_WORKSPACE").pipe(Config.option)).pipe(
-		Option.filter((value) => value !== ""),
-	);
 	yield* Doc.print(
 		humanDoc(diagnostics, {
 			root: bundleRoot,
-			annotationDir: annotationDir(cwd, bundleRoot, Option.getOrUndefined(workspace), path),
+			annotationDir: annotationDir(cwd, bundleRoot, options.workspace, path),
 		}),
 	);
 	const counts: Counts = {

@@ -31,6 +31,10 @@ export const printSetText = Effect.fn("okfit/cli/printSetText")(function* (optio
 	readonly refused?: ReadonlyMap<string, ReadonlyArray<{ readonly file: string; readonly code: string }>>;
 }) {
 	const { set, runs, diagnostics, cwd, path } = options;
+	// An empty value counts as unset; read once for the whole run.
+	const workspace = Option.getOrUndefined(
+		(yield* Config.String("GITHUB_WORKSPACE").pipe(Config.option)).pipe(Option.filter((value) => value !== "")),
+	);
 	const setLevel = diagnostics.filter((d) => d.bundle === undefined);
 	const grouped = runs.length > 1 || (!options.named && setLevel.length > 0);
 
@@ -43,13 +47,10 @@ export const printSetText = Effect.fn("okfit/cli/printSetText")(function* (optio
 					return;
 				}
 				if (grouped) yield* Console.log(bundleHeading(set, entry, path));
-				const workspace = (yield* Config.String("GITHUB_WORKSPACE").pipe(Config.option)).pipe(
-					Option.filter((value) => value !== ""),
-				);
 				yield* Doc.print(
 					humanDoc(mine, {
 						root: entry.root,
-						annotationDir: annotationDir(cwd, entry.root, Option.getOrUndefined(workspace), path),
+						annotationDir: annotationDir(cwd, entry.root, workspace, path),
 					}),
 				);
 				return;
@@ -61,6 +62,7 @@ export const printSetText = Effect.fn("okfit/cli/printSetText")(function* (optio
 				cwd,
 				bundleRoot: entry.root,
 				path,
+				workspace,
 				concepts: run.result.value.bundle.concepts.size,
 				refused,
 				fix: options.fix === true,

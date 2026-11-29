@@ -304,4 +304,62 @@ describe("okfit validate over a bundle set", () => {
 			);
 		}),
 	);
+	it.effect("--bundle X with a target that lies in another declared bundle is a usage error naming all three", () =>
+		Effect.gen(function* () {
+			for (const args of [
+				["validate", "--bundle", "patterns", "bundles/shared/kit/x.md"],
+				["validate", "--bundle", "patterns", "x"],
+				["lint", "--bundle", "patterns", "bundles/shared/kit/x.md"],
+				["validate", "--bundle", "patterns", "--target", "0.3", "--fix", "bundles/shared/kit/x.md"],
+			]) {
+				const { result } = yield* inSandbox(setProject(), args);
+				assert.strictEqual(result.exitCode, 64, `${args.join(" ")}: ${result.stderr}`);
+				const target = args.at(-1) ?? "";
+				assert.include(result.stderr, `--bundle patterns disagrees with ${target}, which lies in bundle kit`);
+			}
+			// control: the same target under the bundle that holds it is accepted
+			const { result } = yield* inSandbox(setProject(), ["validate", "--bundle", "kit", "bundles/shared/kit/x.md"]);
+			assert.strictEqual(result.exitCode, 0, result.stderr);
+			// and a target no bundle holds is still today's error
+			const missing = yield* inSandbox(setProject(), ["validate", "--bundle", "patterns", "nothing-here.md"]);
+			assert.strictEqual(missing.result.exitCode, 64);
+			assert.notInclude(missing.result.stderr, "disagrees");
+		}),
+	);
+
+	it.effect(
+		"a not-mounted bundle never reaches stdout in --format json, for every command that reports (sync has its own test)",
+		() =>
+			Effect.gen(function* () {
+				const sandbox = yield* Effect.promise(() => makeSandbox());
+				yield* Effect.promise(() => writeSeedInto(sandbox.cwd, setProject()));
+				yield* Effect.promise(() => rm(join(sandbox.cwd, "private"), { recursive: true }));
+				for (const args of [["validate"], ["lint"], ["graph"], ["query", "list"], ["context"], ["stale"]]) {
+					const result = yield* runOkfit([...args, "--format", "json"], sandbox).pipe(Effect.provide(TestPlatform));
+					assert.strictEqual(result.exitCode, 0, `${args.join(" ")}: ${result.stderr}`);
+					// one document: parsing the whole of stdout is the assertion
+					const parsed = JSON.parse(result.stdout) as {
+						readonly bundles?: ReadonlyArray<{ readonly name: string; readonly state: string }>;
+					};
+					const listed = parsed.bundles?.find((b) => b.name === "private");
+					assert.strictEqual(listed?.state, "not-mounted", `${args.join(" ")} lists it as not mounted`);
+				}
+			}),
+	);
+
+	it.effect("a bundle with only info findings beside an unmounted one exits 0", () =>
+		Effect.gen(function* () {
+			const sandbox = yield* Effect.promise(() => makeSandbox());
+			yield* Effect.promise(() => writeSeedInto(sandbox.cwd, setProject()));
+			yield* Effect.promise(async () => {
+				await rm(join(sandbox.cwd, "private"), { recursive: true });
+				await rm(join(sandbox.cwd, "bundles", "shared"), { recursive: true });
+			});
+			const result = yield* runOkfit(["validate"], sandbox).pipe(Effect.provide(TestPlatform));
+			assert.strictEqual(result.exitCode, 0, result.stderr);
+			assert.include(result.stdout, "reference-not-mounted");
+			assert.include(result.stdout, "info");
+			assert.include(result.stdout, "bundle private (private): not mounted");
+		}),
+	);
 });
