@@ -47,7 +47,8 @@ src/
                                 no bundles or config; reads run in the kit's untrusted mode, a skip is an outcome never an error,
                                 an access refusal is `unavailable` on the success channel; in-checkout writes run with core.fsmonitor and
                                 core.hooksPath off, fetch names the spec URL (never `origin`), and a sparse change that would delete
-                                ignored files, an operation in progress or a checkout wired to another remote is a skip
+                                ignored files, an operation in progress, a checkout wired to another remote or one whose own
+                                git config sets a rewrite, proxy, credential helper or filter is a skip
   changedDuringLoad.ts     -- changedFiles, changedConceptIds, changedDirectories (internal): the files `Bundle.load` left out
                                as `read-changed`, so sync, mv, the migration fix and the verify batch refuse or skip
                                instead of writing something silently incomplete

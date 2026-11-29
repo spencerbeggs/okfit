@@ -1,9 +1,9 @@
 // What the plumbing refuses to do to a checkout it did not make: ignored files, an operation in progress, a checkout
 // wired to another remote, and the programs a checkout's own config or hooks could run. Every closed vector has a
-// control (raw git, same marker) proving the marker appears without the protection; the vectors the kit's untrusted
-// mode does not yet close on a write are pinned as KNOWN LIMITS and will fail when it is adopted.
+// control (raw git, same marker) proving the marker appears without the protection.
 
-import { chmodSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { createServer as createHttpServer } from "node:http";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import { assert, layer, it as plainIt } from "@effect/vitest";
@@ -14,6 +14,7 @@ import type { World } from "../utils/mounts.js";
 import {
 	PlumbingLive,
 	cloneSpec,
+	countingPlumbing,
 	fingerprint,
 	makeWorld,
 	recordingPlumbing,
@@ -21,7 +22,7 @@ import {
 	treeBytes,
 	writeMarkerScript,
 } from "../utils/mounts.js";
-import { gitOut, gitRun, makeRemote } from "../utils/remotes.js";
+import { gitOut, gitRun, gitRunAsync, makeRemote } from "../utils/remotes.js";
 
 type RepoState = Extract<MountState, { _tag: "Repository" }>;
 const repo = (state: MountState): RepoState => {
@@ -86,8 +87,8 @@ layer(PlumbingLive)("MountPlumbing: ignored files are never lost to a sparse cha
 				yield* fs.writeFileString(join(spec.path, "b", `x${String(index)}.log`), "x");
 			const out = yield* plumbing.mount({ ...spec, sparse: some(["a"]) });
 			assert.strictEqual(reasonOf(out), "ignored-files");
-			assert.include(detailOf(out), "7 ignored file(s)");
-			assert.include(detailOf(out), "and 2 more");
+			assert.include(detailOf(out), "at least 6 ignored file(s)", "the walk stops once it knows there are more");
+			assert.include(detailOf(out), ", and more");
 		}),
 	);
 
@@ -347,16 +348,13 @@ layer(PlumbingLive)("MountPlumbing: programs a checkout's own config or hooks na
 			gitRun(spec.path, [...ALLOW, "fetch", "-q", "origin"]);
 			assert.isTrue(ran(viaRewrite), "control: insteadOf rewrites the URL to the command");
 			rmPath(viaRewrite);
-			assert.strictEqual(reasonOf(yield* untouched(spec.path, plumbing.update(spec))), "url-mismatch");
+			assert.strictEqual(reasonOf(yield* untouched(spec.path, plumbing.update(spec))), "local-config");
 			yield* plumbing.inspect(spec, { fetch: true });
 			assert.isFalse(ran(viaRewrite));
 		}),
 	);
 
-	// KNOWN LIMIT. The kit's untrusted mode covers reads only. A write in a checkout someone else populated still runs
-	// the git proxy that checkout configured. When the kit's write-safe untrusted mode is adopted this test must be
-	// inverted (assert the marker is absent).
-	it.effect("KNOWN LIMIT: core.gitProxy configured in an existing checkout still runs on update", () =>
+	it.effect("core.gitProxy in the checkout's own config: update is skipped as local-config, the proxy never runs", () =>
 		Effect.gen(function* () {
 			const plumbing = yield* MountPlumbing;
 			const w = yield* makeWorld;
@@ -366,13 +364,19 @@ layer(PlumbingLive)("MountPlumbing: programs a checkout's own config or hooks na
 			gitOut(spec.path, ["remote", "set-url", "origin", url]);
 			const marker = join(w.dir, "proxy.marker");
 			gitOut(spec.path, ["config", "core.gitProxy", writeMarkerScript(join(w.dir, "proxy.sh"), marker, "exit 1")]);
-			yield* Effect.exit(plumbing.update(spec));
-			assert.isTrue(ran(marker), "the proxy ran: a known limit, see the service TSDoc");
+			for (const run of [plumbing.update(spec), plumbing.mount(spec)]) {
+				const out = yield* untouched(spec.path, run);
+				assert.strictEqual(reasonOf(out), "local-config");
+				assert.include(detailOf(out), "core.gitproxy");
+			}
+			yield* plumbing.inspect(spec, { fetch: true });
+			assert.isFalse(ran(marker));
+			gitRun(spec.path, ["fetch", "origin"]);
+			assert.isTrue(ran(marker), "control: raw git runs the proxy");
 		}),
 	);
 
-	// KNOWN LIMIT, as above, for a smudge filter named by an incoming .gitattributes.
-	it.effect("KNOWN LIMIT: a smudge filter configured in an existing checkout still runs on a fast-forward", () =>
+	it.effect("a smudge filter in the checkout's own config: a fast-forward is skipped, the filter never runs", () =>
 		Effect.gen(function* () {
 			const plumbing = yield* MountPlumbing;
 			const w = yield* makeWorld;
@@ -383,12 +387,85 @@ layer(PlumbingLive)("MountPlumbing: programs a checkout's own config or hooks na
 			gitOut(spec.path, ["config", "filter.x.smudge", script]);
 			gitOut(spec.path, ["config", "filter.x.clean", "cat"]);
 			yield* w.remote.push({ ".gitattributes": "new.txt filter=x\n", "new.txt": "n\n" }, "attributes");
-			const out = yield* plumbing.update(spec);
-			assert.strictEqual(out.action, "fast-forwarded");
-			assert.isTrue(ran(marker), "the smudge filter ran: a known limit, see the service TSDoc");
+			const out = yield* untouched(spec.path, plumbing.update(spec));
+			assert.strictEqual(reasonOf(out), "local-config");
+			assert.include(detailOf(out), "filter.x.smudge");
+			assert.notInclude(detailOf(out), script, "values are never printed");
+			assert.isFalse(ran(marker));
+			gitOut(spec.path, ["fetch", "-q", "origin"]);
+			gitOut(spec.path, ["merge", "-q", "--ff-only", "origin/main"]);
+			assert.isTrue(ran(marker), "control: raw git runs the smudge filter on the merge");
 		}),
 	);
+
+	it.effect(
+		"credential.helper in the checkout's own config never sees a 401 from update or inspect({ fetch: true })",
+		() =>
+			Effect.gen(function* () {
+				const plumbing = yield* MountPlumbing;
+				const w = yield* makeWorld;
+				const server = yield* Effect.acquireRelease(
+					Effect.promise(
+						() =>
+							new Promise<{ readonly close: () => void; readonly port: number }>((resolve) => {
+								const http = createHttpServer((_request, response) => {
+									response.writeHead(401, { "WWW-Authenticate": 'Basic realm="x"' });
+									response.end();
+								});
+								http.listen(0, "127.0.0.1", () => {
+									const address = http.address();
+									resolve({
+										close: () => http.close(),
+										port: typeof address === "object" && address !== null ? address.port : 0,
+									});
+								});
+							}),
+					),
+					(started) => Effect.sync(() => started.close()),
+				);
+				const url = `http://127.0.0.1:${String(server.port)}/x/y.git`;
+				const spec = cloneSpec(w, { url });
+				gitOut(w.dir, ["clone", "-q", w.remote.url, spec.path]);
+				gitOut(spec.path, ["remote", "set-url", "origin", url]);
+				const marker = join(w.dir, "credential.marker");
+				gitOut(spec.path, ["config", "credential.helper", writeMarkerScript(join(w.dir, "credential.sh"), marker)]);
+				assert.strictEqual(reasonOf(yield* untouched(spec.path, plumbing.update(spec))), "local-config");
+				yield* plumbing.inspect(spec, { fetch: true });
+				assert.isFalse(ran(marker));
+				// The control, with git run asynchronously so this process can answer it.
+				yield* Effect.promise(() => gitRunAsync(spec.path, ["fetch", "origin"]));
+				assert.isTrue(ran(marker), "control: raw git hands the helper the 401");
+			}).pipe(Effect.scoped),
+	);
+
+	it.effect(
+		"url.<fork>.insteadOf keyed on the spec's spelling cannot redirect a fetch that the origin check passes",
+		() =>
+			Effect.gen(function* () {
+				const plumbing = yield* MountPlumbing;
+				const w = yield* makeWorld;
+				const fork = yield* makeRemote(w.dir, { "fork.md": "fork\n", "root.md": "root\n" }, { name: "fork" });
+				// The spec spells the remote as a path, the checkout's origin as a file:// URL: judged the same repository.
+				const spec = cloneSpec(w, { url: w.remote.path });
+				gitOut(w.dir, ["clone", "-q", w.remote.url, spec.path]);
+				assert.deepStrictEqual(repo(yield* plumbing.inspect(spec, { fetch: false })).urlMismatch, Option.none());
+				gitOut(spec.path, ["config", `url.${fork.url}.insteadOf`, w.remote.path]);
+				const refs = () => gitOut(spec.path, ["for-each-ref", "refs/remotes"]);
+				const before = refs();
+				const out = yield* untouched(spec.path, plumbing.update(spec));
+				assert.strictEqual(out.action, "skipped");
+				assert.strictEqual(reasonOf(out), "local-config");
+				await_(yield* plumbing.inspect(spec, { fetch: true }));
+				assert.strictEqual(refs(), before, "remote-tracking refs did not move");
+				assert.isFalse(files(spec.path).includes("fork.md"));
+				// The control: the explicit-URL fetch is rewritten to the fork.
+				gitOut(spec.path, ["fetch", "-q", w.remote.path, "+refs/heads/main:refs/remotes/origin/main"]);
+				assert.notStrictEqual(refs(), before, "control: git followed the rewrite");
+			}),
+	);
 });
+
+const await_ = (state: MountState) => assert.strictEqual(state._tag, "Repository");
 
 const rmPath = (target: string) => rmSync(target, { recursive: true, force: true });
 
@@ -650,6 +727,212 @@ plainIt.describe("MountPlumbing: a sparse list is compared as git reads it", () 
 				yield* plumbing.mount({ ...spec, sparse: some(["b/c/", "a"]) });
 				assert.strictEqual(calls.length, 1, "no repeat set");
 			}).pipe(Effect.provide(recordingPlumbing(calls)));
+		}),
+	);
+});
+
+/** Every key family okfit cannot neutralise on a write, one test each so a removed family shows as its own red test. */
+const OFFENDING: ReadonlyArray<readonly [string, string]> = [
+	["url.https://fork.invalid/.insteadOf", "https://example.invalid/"],
+	["url.https://fork.invalid/.pushInsteadOf", "https://example.invalid/"],
+	["core.gitProxy", "SECRETVALUE-program"],
+	["credential.helper", "SECRETVALUE-program"],
+	["credential.https://example.invalid.helper", "SECRETVALUE-program"],
+	["filter.x.clean", "cat"],
+	["filter.x.smudge", "cat"],
+	["filter.x.process", "cat"],
+	["remote.origin.proxy", "http://proxy.invalid"],
+	["http.proxy", "http://proxy.invalid"],
+	["http.https://example.invalid/.proxy", "http://proxy.invalid"],
+	["include.path", "inc.cfg"],
+	["includeIf.gitdir:/.path", "inc.cfg"],
+];
+
+layer(PlumbingLive)("MountPlumbing: a checkout's own config is read before any write", (it) => {
+	for (const [key, value] of OFFENDING) {
+		it.effect(`${key} is refused: inspect reports it, mount and update skip as local-config`, () =>
+			Effect.gen(function* () {
+				const plumbing = yield* MountPlumbing;
+				const w = yield* makeWorld;
+				const spec = cloneSpec(w);
+				yield* plumbing.mount(spec);
+				assert.deepStrictEqual(repo(yield* plumbing.inspect(spec, { fetch: false })).localConfig, [], "clean first");
+				gitOut(spec.path, ["config", key, value]);
+				yield* w.remote.push({ "a/new.md": "n\n" }, "more");
+				const state = repo(yield* plumbing.inspect(spec, { fetch: true }));
+				assert.isTrue(
+					state.localConfig.some((name) => name.toLowerCase() === key.toLowerCase()),
+					key,
+				);
+				assert.strictEqual(state.behind, 0, "inspect did not fetch");
+				for (const run of [plumbing.update(spec), plumbing.mount(spec)]) {
+					const out = yield* untouched(spec.path, run);
+					assert.strictEqual(out.action, "skipped");
+					assert.strictEqual(reasonOf(out), "local-config");
+					assert.include(detailOf(out).toLowerCase(), key.toLowerCase());
+					assert.notInclude(detailOf(out), value, "values are never printed");
+				}
+			}),
+		);
+	}
+
+	it.effect("what the kit neutralises elsewhere is not a reason to skip: sshCommand, uploadpack, receivepack", () =>
+		Effect.gen(function* () {
+			const plumbing = yield* MountPlumbing;
+			const w = yield* makeWorld;
+			const spec = cloneSpec(w);
+			yield* plumbing.mount(spec);
+			gitOut(spec.path, ["config", "core.sshCommand", "ssh"]);
+			gitOut(spec.path, ["config", "remote.origin.uploadpack", "git-upload-pack"]);
+			gitOut(spec.path, ["config", "remote.origin.receivepack", "git-receive-pack"]);
+			assert.deepStrictEqual(repo(yield* plumbing.inspect(spec, { fetch: false })).localConfig, []);
+			yield* w.remote.push({ "a/new.md": "n\n" }, "more");
+			assert.strictEqual((yield* plumbing.update(spec)).action, "fast-forwarded");
+		}),
+	);
+
+	it.effect("a credential in a key is redacted, and a submodule's own config (under the superproject) is read", () =>
+		Effect.gen(function* () {
+			const plumbing = yield* MountPlumbing;
+			const w = yield* makeWorld;
+			const spec = submoduleSpec(w);
+			yield* plumbing.mount(spec);
+			gitOut(spec.path, ["config", "url.https://alice:SECRETTOKEN@fork.invalid/.insteadOf", "https://x/"]);
+			const state = repo(yield* plumbing.inspect(spec, { fetch: false }));
+			assert.deepStrictEqual(state.localConfig, ["url.https://<redacted>@fork.invalid/.insteadof"]);
+			const out = yield* untouched(spec.path, plumbing.update(spec));
+			assert.strictEqual(reasonOf(out), "local-config");
+			assert.notInclude(JSON.stringify(out), "SECRETTOKEN");
+		}),
+	);
+
+	it.effect("a worktree-scope key counts when worktree config is enabled", () =>
+		Effect.gen(function* () {
+			const plumbing = yield* MountPlumbing;
+			const w = yield* makeWorld;
+			const spec = cloneSpec(w);
+			yield* plumbing.mount(spec);
+			gitOut(spec.path, ["config", "extensions.worktreeConfig", "true"]);
+			gitOut(spec.path, ["config", "--worktree", "core.gitProxy", "proxy"]);
+			const state = repo(yield* plumbing.inspect(spec, { fetch: false }));
+			assert.isTrue(state.localConfig.includes("core.gitproxy"));
+		}),
+	);
+});
+
+layer(PlumbingLive)("MountPlumbing: local remotes compare as paths", (it) => {
+	it.effect("/x.git and /x are different repositories; a symlink spelling of one directory is the same", () =>
+		Effect.gen(function* () {
+			const plumbing = yield* MountPlumbing;
+			const w = yield* makeWorld;
+			const spec = cloneSpec(w, { url: w.remote.path });
+			gitOut(w.dir, ["clone", "-q", w.remote.url, spec.path]);
+			const sibling = join(w.dir, "remote");
+			gitOut(w.dir, ["clone", "-q", "--bare", w.remote.url, sibling]);
+			gitOut(spec.path, ["remote", "set-url", "origin", sibling]);
+			assert.deepStrictEqual(repo(yield* plumbing.inspect(spec, { fetch: false })).urlMismatch, some(sibling));
+			assert.strictEqual(reasonOf(yield* untouched(spec.path, plumbing.update(spec))), "url-mismatch");
+			symlinkSync(w.remote.path, join(w.dir, "alias.git"));
+			gitOut(spec.path, ["remote", "set-url", "origin", join(w.dir, "alias.git")]);
+			assert.deepStrictEqual(repo(yield* plumbing.inspect(spec, { fetch: false })).urlMismatch, Option.none());
+		}),
+	);
+});
+
+layer(PlumbingLive)("MountPlumbing: a skipped clone writes nothing anywhere", (it) => {
+	const exclude = (w: World) => join(w.superRoot, ".git", "info", "exclude");
+	const setups: ReadonlyArray<readonly [string, (w: World, path: string) => Effect.Effect<void, unknown, never>]> = [
+		["local-config", (_w, path) => Effect.sync(() => void gitOut(path, ["config", "core.gitProxy", "p"]))],
+		[
+			"url-mismatch",
+			(_w, path) =>
+				Effect.sync(() => void gitOut(path, ["remote", "set-url", "origin", "https://other.invalid/x.git"])),
+		],
+		[
+			"in-progress",
+			(_w, path) =>
+				Effect.sync(() => writeFileSync(join(path, ".git", "REVERT_HEAD"), `${gitOut(path, ["rev-parse", "HEAD"])}\n`)),
+		],
+		["dirty", (_w, path) => Effect.sync(() => writeFileSync(join(path, "root.md"), "edited\n"))],
+		["detached", (_w, path) => Effect.sync(() => void gitOut(path, ["checkout", "-q", "--detach"]))],
+		["other-branch", (_w, path) => Effect.sync(() => void gitOut(path, ["checkout", "-q", "-b", "topic"]))],
+		[
+			"diverged",
+			(w, path) =>
+				Effect.gen(function* () {
+					gitOut(path, ["commit", "-q", "--allow-empty", "-m", "local"]);
+					yield* w.remote.push({ "a/new.md": "n\n" }, "remote");
+				}).pipe(Effect.asVoid, Effect.orDie),
+		],
+	];
+	for (const [reason, setup] of setups) {
+		it.effect(`${reason}: the superproject's exclude file stays byte-identical`, () =>
+			Effect.gen(function* () {
+				const plumbing = yield* MountPlumbing;
+				const w = yield* makeWorld;
+				const spec = cloneSpec(w);
+				yield* plumbing.mount(spec);
+				yield* setup(w, spec.path);
+				// The entry the first mount wrote is removed, so a skipped mount that writes one again shows.
+				writeFileSync(exclude(w), "");
+				const out = yield* plumbing.mount(spec);
+				assert.strictEqual(reasonOf(out), reason);
+				assert.strictEqual(readFileSync(exclude(w), "utf8"), "");
+			}),
+		);
+	}
+});
+
+// The counters, not the clock, prove the walk stops: a counted `readDirectory` is the cost.
+plainIt.describe("MountPlumbing: the ignored-file walk is bounded", () => {
+	plainIt.effect("it stops after six paths and says at least", () =>
+		Effect.gen(function* () {
+			const counter = { reads: 0 };
+			yield* Effect.gen(function* () {
+				const plumbing = yield* MountPlumbing;
+				const w = yield* makeWorld;
+				const spec = cloneSpec(w);
+				yield* plumbing.mount(spec);
+				addExcludePattern(spec.path, "*.log");
+				for (let index = 0; index < 40; index++) {
+					mkdirSync(join(spec.path, "c", `d${String(index)}`), { recursive: true });
+					writeFileSync(join(spec.path, "c", `d${String(index)}`, "x.log"), "x");
+				}
+				counter.reads = 0;
+				const out = yield* plumbing.mount({ ...spec, sparse: some(["a"]) });
+				assert.strictEqual(reasonOf(out), "ignored-files");
+				assert.include(detailOf(out), "at least 6 ignored file(s)");
+				assert.include(detailOf(out), ", and more");
+				// readState's own listings (two) plus the root, b, c and six of the forty directories.
+				assert.isBelow(counter.reads, 16, `read ${String(counter.reads)} directories`);
+			}).pipe(Effect.provide(countingPlumbing(counter)));
+		}),
+	);
+
+	plainIt.effect("a nested repository is one path and is never entered", () =>
+		Effect.gen(function* () {
+			const counter = { reads: 0 };
+			yield* Effect.gen(function* () {
+				const plumbing = yield* MountPlumbing;
+				const w = yield* makeWorld;
+				const spec = cloneSpec(w);
+				yield* plumbing.mount(spec);
+				addExcludePattern(spec.path, "c/inner/");
+				const inner = join(spec.path, "c", "inner");
+				mkdirSync(join(inner, "deep"), { recursive: true });
+				gitOut(inner, ["init", "-q"]);
+				for (let index = 0; index < 30; index++) writeFileSync(join(inner, "deep", `f${String(index)}.txt`), "x");
+				assert.strictEqual(gitOut(spec.path, ["status", "--porcelain"]), "", "ignored, so not dirty");
+				counter.reads = 0;
+				const out = yield* plumbing.mount({ ...spec, sparse: some(["a"]) });
+				assert.strictEqual(reasonOf(out), "ignored-files");
+				assert.include(detailOf(out), "1 ignored file(s)");
+				assert.notInclude(detailOf(out), "at least");
+				assert.include(detailOf(out), "c/inner/");
+				assert.notInclude(detailOf(out), "deep");
+				assert.isBelow(counter.reads, 8, `read ${String(counter.reads)} directories: inner was entered`);
+				assert.isTrue(existsSync(join(inner, "deep", "f29.txt")));
+			}).pipe(Effect.provide(countingPlumbing(counter)));
 		}),
 	);
 });

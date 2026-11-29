@@ -59,6 +59,12 @@ export type MountState =
 			 * checkout has no `origin` remote at all.
 			 */
 			readonly urlMismatch: Option.Option<string>;
+			/**
+			 * Keys the checkout's OWN git config (local and worktree scope) sets that okfit cannot neutralise on a write: a
+			 * rewrite (`url.*.insteadOf`), proxy, credential helper, filter, or an `include` that could pull any of them in.
+			 * Names only, credentials in a key redacted, never values. Empty when clean; a checkout with any is left alone.
+			 */
+			readonly localConfig: ReadonlyArray<string>;
 			/** The operation in progress (`merge`, `rebase`, `cherry-pick`, `revert`, `bisect`), when the git directory says so. */
 			readonly operation: Option.Option<string>;
 	  };
@@ -95,6 +101,8 @@ export type MountSkipReason =
 	| "in-progress"
 	/** The sparse change would remove ignored files from the working tree; `detail` names some. */
 	| "ignored-files"
+	/** The checkout's own git config sets a rewrite, proxy, credential helper, filter or include; `detail` names the keys. */
+	| "local-config"
 	/** HEAD has no commit yet, so there is nothing to compare or fast-forward. */
 	| "unborn"
 	/** Neither `spec.branch` nor the remote's default branch could be named. */
@@ -187,11 +195,18 @@ const sameSet = (a: ReadonlyArray<string>, b: ReadonlyArray<string>): boolean =>
 	return left.length === right.length && left.every((entry, index) => entry === right[index]);
 };
 
-const sameRemote = (a: string, b: string): boolean => {
+/** The path a local remote names (`/srv/x.git`, `file:///srv/x.git`), or none for a network remote. */
+const localPathOf = (url: string): Option.Option<string> => {
+	const text = url.trim();
+	if (text.startsWith("file://")) return Option.some(text.slice("file://".length));
+	return text.startsWith("/") ? Option.some(text) : Option.none();
+};
+
+/** Two network remotes name one repository: a trailing `/` and `.git` do not matter, case and scheme spelling are the kit's. */
+const sameNetworkRemote = (a: string, b: string): boolean => {
 	const strip = (url: string) =>
 		url
 			.trim()
-			.replace(/^file:\/\//, "")
 			.replace(/\/+$/, "")
 			.replace(/\.git$/, "");
 	if (strip(a) === strip(b)) return true;
@@ -200,6 +215,21 @@ const sameRemote = (a: string, b: string): boolean => {
 		() => false,
 	);
 };
+
+/** The keys of a checkout's own git config that okfit cannot neutralise on a write (matched on git's lower-cased names). */
+const OFFENDING_KEYS: ReadonlyArray<RegExp> = [
+	/^url\..+\.(insteadof|pushinsteadof)$/is,
+	/^core\.gitproxy$/i,
+	/^credential\.helper$/i,
+	/^credential\..+\.helper$/is,
+	/^filter\..+\.(clean|smudge|process)$/is,
+	/^remote\..+\.proxy$/is,
+	/^http\.proxy$/i,
+	/^http\..+\.proxy$/is,
+	// `git config --local --list` does not expand includes, so an include is itself the key to refuse.
+	/^include\.path$/i,
+	/^includeif\..+\.path$/is,
+];
 
 const escapePattern = (text: string): string => text.replace(/[\\*?[\]]/g, "\\$&");
 
@@ -308,6 +338,38 @@ const make = Effect.gen(function* () {
 
 	const exists = (spec: MountSpec, target: string) => fs.exists(target).pipe(Effect.mapError(fail(spec, "exists")));
 
+	/** Whether two remotes name one repository. Local paths compare by real path; `.git` is never stripped from one. */
+	const sameRemote = (a: string, b: string): Effect.Effect<boolean> =>
+		Effect.gen(function* () {
+			const left = localPathOf(a);
+			const right = localPathOf(b);
+			if (Option.isNone(left) && Option.isNone(right)) return sameNetworkRemote(a, b);
+			if (Option.isNone(left) || Option.isNone(right)) return false;
+			const trim = (text: string) => (text.length > 1 ? text.replace(/\/+$/, "") : text);
+			if (trim(left.value) === trim(right.value)) return true;
+			const real = (target: string) => fs.realPath(target).pipe(Effect.option);
+			const [x, y] = yield* Effect.all([real(trim(left.value)), real(trim(right.value))]);
+			return Option.isSome(x) && Option.isSome(y) && x.value === y.value;
+		});
+
+	/** What the checkout's own config (local, and worktree when it is enabled) sets that a write cannot neutralise. */
+	const localConfigKeys = (spec: MountSpec): Effect.Effect<ReadonlyArray<string>, MountGitError> =>
+		Effect.gen(function* () {
+			const local = yield* git
+				.configList(spec.path, { scope: "local" })
+				.pipe(untrusted, Effect.mapError(fail(spec, "config-list")));
+			const keys = local.map((entry) => entry.key);
+			if (keys.some((key) => key.toLowerCase() === "extensions.worktreeconfig")) {
+				const worktree = yield* git
+					.configList(spec.path, { scope: "worktree" })
+					.pipe(untrusted, Effect.mapError(fail(spec, "config-list")));
+				keys.push(...worktree.map((entry) => entry.key));
+			}
+			return [
+				...new Set(keys.filter((key) => OFFENDING_KEYS.some((pattern) => pattern.test(key))).map(redactUrl)),
+			].sort();
+		});
+
 	const submoduleOf = (spec: MountSpec): Effect.Effect<Option.Option<SubmoduleState>, MountGitError> =>
 		Option.match(relativeInside(spec), {
 			onNone: () => Effect.succeed(Option.none<SubmoduleState>()),
@@ -382,17 +444,16 @@ const make = Effect.gen(function* () {
 			const origin = yield* git
 				.remoteUrl(spec.path, { remote: "origin" })
 				.pipe(untrusted, Effect.mapError(fail(spec, "remote-url")));
-			let urlMismatch: Option.Option<string> = Option.match(origin, {
-				onNone: () => Option.some(""),
-				onSome: (url) => (sameRemote(url, spec.url) ? Option.none() : Option.some(redactUrl(url))),
-			});
+			let urlMismatch: Option.Option<string> = Option.none();
+			if (Option.isNone(origin)) urlMismatch = Option.some("");
+			else if (!(yield* sameRemote(origin.value, spec.url))) urlMismatch = Option.some(redactUrl(origin.value));
 			let pin: Option.Option<{ readonly commit: string; readonly moved: boolean }> = Option.none();
 			if (spec.kind === "submodule") {
 				const sub = yield* submoduleOf(spec);
 				if (Option.isSome(sub)) {
 					if (sub.value.recorded !== undefined)
 						pin = Option.some({ commit: sub.value.recorded, moved: sub.value.differs });
-					if (Option.isNone(urlMismatch) && !sameRemote(sub.value.entry.url, spec.url))
+					if (Option.isNone(urlMismatch) && !(yield* sameRemote(sub.value.entry.url, spec.url)))
 						urlMismatch = Option.some(redactUrl(sub.value.entry.url));
 				}
 			}
@@ -406,6 +467,7 @@ const make = Effect.gen(function* () {
 				dirty: work.staged || work.unstaged || work.conflicted || work.untracked,
 				pin,
 				urlMismatch,
+				localConfig: yield* localConfigKeys(spec),
 				operation,
 			} as const;
 		});
@@ -434,10 +496,19 @@ const make = Effect.gen(function* () {
 				.pipe(network, inCheckout),
 		).pipe(Effect.mapError(fail(spec, "fetch")));
 
+	/** How many ignored paths the message needs: five to name, one more to know there are more. */
+	const IGNORED_LIMIT = 6;
+
 	/**
 	 * Ignored files git would delete when a sparse change drops their directory: every file in the working tree that is
 	 * outside the new cone and not tracked. Untracked files that are not ignored are caught earlier as `dirty`, so what is
-	 * left is ignored. Symbolic links are listed, never followed.
+	 * left is ignored. Symbolic links are listed, never followed; a nested repository (a directory with its own `.git`) is
+	 * one path and is never entered. The walk stops at {@link IGNORED_LIMIT} paths: `complete` is false then, and the
+	 * count is a lower bound.
+	 *
+	 * Limit: a tracked file with the skip-worktree or assume-unchanged bit and a local edit, in a directory the change
+	 * drops, is not seen. The kit's `lsFiles` carries no index flags. TODO(effected): `git ls-files -v -z` (tags `S` and
+	 * `h`/`s`) would close it.
 	 */
 	const ignoredOutsideCone = (spec: MountSpec, wanted: ReadonlyArray<string>) =>
 		Effect.gen(function* () {
@@ -452,12 +523,14 @@ const make = Effect.gen(function* () {
 			const filesKept = (dir: string) =>
 				dir === "" || wholly(dir) || wanted.some((entry) => entry.startsWith(`${dir}/`));
 			const found: Array<string> = [];
+			const full = () => found.length >= IGNORED_LIMIT;
 			const walk = (dir: string): Effect.Effect<void, MountGitError> =>
 				Effect.gen(function* () {
 					const names = yield* fs
 						.readDirectory(dir === "" ? spec.path : path.join(spec.path, dir))
 						.pipe(Effect.mapError(fail(spec, "read-directory")));
 					for (const name of names) {
+						if (full()) return;
 						if (dir === "" && name === ".git") continue;
 						const child = dir === "" ? name : `${dir}/${name}`;
 						if (trackedFiles.has(child)) continue;
@@ -474,14 +547,17 @@ const make = Effect.gen(function* () {
 									Effect.orElseSucceed(() => false),
 								)));
 						if (isDirectory) {
-							if (!wholly(child)) yield* walk(child);
+							if (wholly(child)) continue;
+							const nested = !trackedDirs.has(child) && (yield* exists(spec, path.join(absolute, ".git")));
+							if (nested) found.push(`${child}/`);
+							else yield* walk(child);
 						} else if (!filesKept(dir)) {
 							found.push(child);
 						}
 					}
 				});
 			yield* walk("");
-			return found;
+			return { paths: found, complete: !full() };
 		});
 
 	/** What a sparse change did: skipped (dirty, or it would delete ignored files), and what git left behind. */
@@ -512,14 +588,13 @@ const make = Effect.gen(function* () {
 				);
 			if (removes) {
 				const ignored = yield* ignoredOutsideCone(spec, wanted);
-				if (ignored.length > 0) {
-					const shown = ignored.slice(0, 5).join(", ");
-					const more = ignored.length > 5 ? `, and ${String(ignored.length - 5)} more` : "";
+				if (ignored.paths.length > 0) {
+					const shown = ignored.paths.slice(0, 5).join(", ");
+					const count = ignored.complete ? String(ignored.paths.length) : `at least ${String(ignored.paths.length)}`;
+					const more = ignored.paths.length > 5 ? ", and more" : "";
 					return skipFor(
 						"ignored-files",
-						Option.some(
-							`${String(ignored.length)} ignored file(s) would be removed from the working tree: ${shown}${more}`,
-						),
+						Option.some(`${count} ignored file(s) would be removed from the working tree: ${shown}${more}`),
 					);
 				}
 			}
@@ -554,7 +629,13 @@ const make = Effect.gen(function* () {
 			yield* validate(spec);
 			const before = yield* readState(spec);
 			// `fetch: true` is a write path: it never runs against a checkout wired to some other remote.
-			if (!options.fetch || before._tag !== "Repository" || Option.isSome(before.urlMismatch)) return before;
+			if (
+				!options.fetch ||
+				before._tag !== "Repository" ||
+				Option.isSome(before.urlMismatch) ||
+				before.localConfig.length > 0
+			)
+				return before;
 			const following = yield* followedOnline(spec, before);
 			if (Result.isFailure(following) || following.success === "") return before;
 			const fetched = yield* fetchBranch(spec, following.success);
@@ -592,6 +673,14 @@ const make = Effect.gen(function* () {
 		pre: Repository,
 	): Option.Option<{ readonly reason: MountSkipReason; readonly detail?: Option.Option<string> }> => {
 		if (Option.isSome(pre.operation)) return Option.some({ reason: "in-progress", detail: pre.operation });
+		if (pre.localConfig.length > 0) {
+			const shown = pre.localConfig.slice(0, 5).join(", ");
+			const more = pre.localConfig.length > 5 ? `, and ${String(pre.localConfig.length - 5)} more` : "";
+			return Option.some({
+				reason: "local-config",
+				detail: Option.some(`the checkout's own git config sets ${shown}${more}`),
+			});
+		}
 		if (Option.isSome(pre.urlMismatch)) return Option.some({ reason: "url-mismatch" });
 		return Option.none();
 	};
@@ -647,8 +736,10 @@ const make = Effect.gen(function* () {
 	const mountClone = (spec: MountSpec, state: MountState) =>
 		Effect.gen(function* () {
 			if (state._tag === "Repository") {
-				yield* addExclude(spec);
-				return yield* advance(spec, state);
+				const outcome = yield* advance(spec, state);
+				// A skipped or unavailable outcome writes nothing anywhere, the superproject's exclude file included.
+				if (outcome.action === "unchanged" || outcome.action === "fast-forwarded") yield* addExclude(spec);
+				return outcome;
 			}
 			if (state._tag === "Directory") {
 				const info = yield* statOption(spec, spec.path);
@@ -695,7 +786,7 @@ const make = Effect.gen(function* () {
 				onSome: (value) => Effect.succeed(value),
 			});
 			const registered = yield* submoduleOf(spec);
-			if (Option.isSome(registered) && !sameRemote(registered.value.entry.url, spec.url)) {
+			if (Option.isSome(registered) && !(yield* sameRemote(registered.value.entry.url, spec.url))) {
 				return yield* finish(spec, "skipped", { reason: "url-mismatch" });
 			}
 			if (Option.isSome(registered) && registered.value.initialized && state._tag === "Repository") {
@@ -790,11 +881,18 @@ const make = Effect.gen(function* () {
  * `origin` is not the spec's URL is skipped as `url-mismatch`. Network calls also close the `ext::` and `fd::`
  * transports.
  *
- * **Known limits.** A checkout at a consumer-declared path that someone else populated can still run a git proxy
- * (`core.gitProxy`) or a filter (`filter.<name>.smudge`) it configured: neither is closed on a write, and content
- * arriving from a remote cannot plant them. TODO(effected): close both with the kit's coming write-safe untrusted mode.
- * A fast-forward that overwrites an ignored file the remote now tracks is git's own contract and is not guarded
- * (a sparse change that would delete ignored files, in contrast, is skipped as `ignored-files`).
+ * **A checkout whose own git config sets a rewrite, proxy, credential helper or filter is left alone; update it by
+ * hand.** The local and worktree config is read before any fetch or write on a present checkout (and `inspect`
+ * reports the keys as `localConfig`): `url.*.insteadOf`, `core.gitProxy`, `credential.helper`, `filter.*.clean`,
+ * `filter.*.smudge`, `filter.*.process`, `remote.*.proxy`, `http.proxy` and any `include`. `mount` and `update` skip it as `local-config` and
+ * `inspect({ fetch: true })` does not fetch. A checkout okfit made itself has none of these. Programs configured in the
+ * USER's global or system git config (their own credential helper, their own git-lfs filter) run as usual: they are
+ * the user's own. TODO(effected): the kit's write-safe untrusted mode would be defence in depth here.
+ *
+ * **Limits.** A fast-forward that overwrites an ignored file the remote now tracks is git's own contract and is not
+ * guarded (a sparse change that would delete ignored files, in contrast, is skipped as `ignored-files`). A tracked
+ * file with the skip-worktree or assume-unchanged bit and a local edit, in a directory a sparse change drops, is not
+ * seen (the kit's `lsFiles` reports no index flags).
  *
  * @public
  */
