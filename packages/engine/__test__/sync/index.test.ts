@@ -255,16 +255,27 @@ describe("syncIndex: an index.md swapped after the check (OKF 0.3 section 3.2, #
 		[target]: "# Stale\n",
 		"/outside/index.md": OUTSIDE,
 	};
+	/** Swapped for a link to another file INSIDE the bundle: the read resolves somewhere else, and nothing leaves. */
+	const toInsideLink = (fs: FileSystem.FileSystem) =>
+		Effect.gen(function* () {
+			yield* fs.remove(target);
+			yield* fs.symlink(`${ROOT}/index.md`, target);
+		});
 	const outcomes = [
-		["open", "symlink-escape", "a link out is in place when the file is opened"],
-		["lstat", "changed-during-read", "the path is swapped between its resolution and the identity compare"],
+		["before", "symlink-escape", toLinkOut, "a link out is in place when the read starts, after its path was judged"],
+		[
+			"after",
+			"changed-during-read",
+			toInsideLink,
+			"the path resolves elsewhere between the read and its second resolution",
+		],
 	] as const;
-	for (const [method, reason, when] of outcomes) {
+	for (const [when_, reason, swap, when] of outcomes) {
 		for (const dryRun of [false, true]) {
 			it.effect(
 				`skips it as ${reason} (${when}), and never reads or writes the file it was swapped for (dryRun ${dryRun})`,
 				() => {
-					const [layer, trap] = swapOn(seed, method, target, toLinkOut);
+					const [layer, trap] = swapOn(seed, "readFile", target, swap, when_);
 					return Effect.gen(function* () {
 						const fs = yield* FileSystem.FileSystem;
 						const bundle = yield* Bundle.load({ root: ROOT });

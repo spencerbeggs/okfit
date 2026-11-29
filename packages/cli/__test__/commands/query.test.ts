@@ -30,7 +30,7 @@ describe("queryCommand", () => {
 	it("takes the root and config flags itself, so bare `query` can open the browser", () => {
 		assert.deepStrictEqual(
 			configOf(queryCommand).flags.map((f) => nameOf(f)),
-			["root", "config"],
+			["root", "config", "bundle", "no-local"],
 		);
 	});
 
@@ -39,7 +39,7 @@ describe("queryCommand", () => {
 		assert.deepStrictEqual(config.arguments, []);
 		assert.deepStrictEqual(
 			config.flags.map((f) => nameOf(f)),
-			["root", "config"],
+			["root", "config", "bundle", "no-local"],
 		);
 	});
 
@@ -51,7 +51,20 @@ describe("queryCommand", () => {
 		);
 		assert.deepStrictEqual(
 			config.flags.map((f) => nameOf(f)),
-			["root", "config", "type", "tag", "status", "verified", "unverified", "drifted", "stale", "current"],
+			[
+				"root",
+				"config",
+				"bundle",
+				"no-local",
+				"type",
+				"tag",
+				"status",
+				"verified",
+				"unverified",
+				"drifted",
+				"stale",
+				"current",
+			],
 		);
 	});
 
@@ -66,7 +79,7 @@ describe("queryCommand", () => {
 		);
 		assert.deepStrictEqual(
 			config.flags.map((f) => nameOf(f)),
-			["root", "config"],
+			["root", "config", "bundle", "no-local"],
 		);
 	});
 });

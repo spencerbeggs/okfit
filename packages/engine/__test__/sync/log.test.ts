@@ -489,14 +489,20 @@ describe("syncLog: a log.md swapped after the check (OKF 0.3 section 3.2, #460)"
 			yield* fs.remove(target);
 			yield* fs.symlink("/outside/log.md", target);
 		});
+	/** Swapped for a link to another file INSIDE the bundle: the read resolves somewhere else, and nothing leaves. */
+	const toInsideLink = (fs: FileSystem.FileSystem) =>
+		Effect.gen(function* () {
+			yield* fs.remove(target);
+			yield* fs.symlink(`${ROOT}/index.md`, target);
+		});
 	const outcomes = [
-		["open", "symlink-escape"],
-		["lstat", "changed-during-read"],
+		["before", "symlink-escape", toLinkOut],
+		["after", "changed-during-read", toInsideLink],
 	] as const;
-	for (const [method, reason] of outcomes) {
+	for (const [when, reason, swap] of outcomes) {
 		for (const dryRun of [false, true]) {
-			it.effect(`skips it as ${reason} when swapped at ${method}, writing nothing (dryRun ${dryRun})`, () => {
-				const [layer, trap] = swapOn(seed, method, target, toLinkOut);
+			it.effect(`skips it as ${reason} when swapped ${when} the read, writing nothing (dryRun ${dryRun})`, () => {
+				const [layer, trap] = swapOn(seed, "readFile", target, swap, when);
 				return Effect.gen(function* () {
 					const fs = yield* FileSystem.FileSystem;
 					const bundle = yield* Bundle.load({ root: ROOT });

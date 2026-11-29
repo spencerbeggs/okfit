@@ -1,0 +1,428 @@
+import { CliExit } from "@effected/cli-kit";
+import { Git } from "@effected/git";
+import type { LoadedBundle } from "@okfit/core";
+import { Bundle, OkfVersion } from "@okfit/core";
+import type {
+	BundleEntry,
+	BundleSet,
+	JsonBundle,
+	RenderedDiagnostic,
+	ResolvedProjectConfig,
+	TargetResolutionError,
+} from "@okfit/engine";
+import {
+	Targets,
+	collect,
+	forDiagnostics,
+	loadSet,
+	readOnlySource,
+	resolveBundleSet,
+	resolveProjectConfig,
+	selectBundles,
+	setDiagnostics,
+	writableOf,
+} from "@okfit/engine";
+import type { PlatformError } from "effect";
+import { Console, Effect, FileSystem, Option, Path } from "effect";
+import { displayRoot, line } from "../render/human.js";
+import { scopeTo } from "./scope.js";
+import { ValidateUsageError } from "./validate-usage.js";
+
+/**
+ * What every command that reads config needs, resolved once: the merged config, the bundle set it describes and
+ * the bundles `--bundle` selects.
+ *
+ * @internal
+ */
+export interface ProjectSet {
+	readonly resolved: ResolvedProjectConfig;
+	readonly set: BundleSet;
+	/** Every bundle of the set, or the one `--bundle` names. */
+	readonly selected: ReadonlyArray<BundleEntry>;
+	/** `--bundle` was given. */
+	readonly named: boolean;
+	/** The project's own `[bundle]` bundle, when it declares one. */
+	readonly own: Option.Option<BundleEntry>;
+}
+
+/**
+ * The one path every command takes to its bundles: resolve the config (`--no-local` skips the local file), resolve the
+ * bundle set it describes, and select with `--bundle`.
+ *
+ * @remarks
+ * A project whose only bundle is its own `[bundle]` and whose root is missing keeps today's failure (the load error
+ * naming the root) instead of becoming a "not mounted" note: nothing declared a set, so nothing is optional.
+ *
+ * @internal
+ */
+export const resolveSet = (input: {
+	readonly root: Option.Option<string>;
+	readonly config: Option.Option<string>;
+	readonly bundle: Option.Option<string>;
+	readonly noLocal: boolean;
+	readonly cwd: string;
+	/** Fail as a single-bundle project always did when its only bundle's root is missing (default). `context` reads no bundle and passes `false`. */
+	readonly requireRoot?: boolean;
+}) =>
+	Effect.gen(function* () {
+		const resolved = yield* resolveProjectConfig({
+			pathArg: input.root,
+			explicitConfigPath: input.config,
+			cwd: input.cwd,
+			noLocal: input.noLocal,
+		});
+		const set = yield* resolveBundleSet(resolved).pipe(Effect.provide(Git.layer));
+		const selected = yield* selectBundles(set, input.bundle);
+		const own = set.own;
+		const only = selected[0];
+		if (
+			input.requireRoot !== false &&
+			set.bundles.length === 1 &&
+			only !== undefined &&
+			only.state === "not-mounted" &&
+			Option.isSome(own)
+		) {
+			yield* Bundle.load({ root: only.root });
+		}
+		return { resolved, set, selected, named: Option.isSome(input.bundle), own } satisfies ProjectSet;
+	});
+
+/** The path of `entry` relative to the project root, with forward slashes (`.` for the root itself). */
+export const relativeBundlePath = (set: BundleSet, entry: BundleEntry, path: Path.Path): string => {
+	const relative = path.relative(set.projectRoot, entry.root);
+	return relative === "" ? "." : relative.split(path.sep).join("/");
+};
+
+/** `bundle <name> (<path>)`: the heading of a bundle's group in text output. */
+export const bundleHeading = (set: BundleSet, entry: BundleEntry, path: Path.Path): string =>
+	`bundle ${entry.name} (${relativeBundlePath(set, entry, path)})`;
+
+/** The one line a bundle that is not mounted gets in text output. */
+export const notMountedLine = (set: BundleSet, entry: BundleEntry, path: Path.Path): string =>
+	`${bundleHeading(set, entry, path)}: not mounted`;
+
+/**
+ * What a bundle that cannot be read prints in text output, one string per line: `not mounted`, or `invalid` followed by
+ * its findings, as `validate` prints them. Nothing about the bundle is read.
+ */
+export const unavailableLines = (set: BundleSet, entry: BundleEntry, path: Path.Path): ReadonlyArray<string> =>
+	entry.state === "invalid"
+		? [
+				`${bundleHeading(set, entry, path)}: invalid`,
+				...collect([], entry.issues, [], [], entry.name).map((finding) => line(finding)),
+			]
+		: [notMountedLine(set, entry, path)];
+
+/**
+ * The findings of the set itself (`set.issues`: a checkout whose root config does not parse or cannot be read, a
+ * hostile nested checkout, a rejected discovered name), for every command that runs over the set: none when
+ * `--bundle` names one bundle, as `validate` does. `lines` is the `project (<root>)` heading and one line per finding,
+ * as `validate`'s text prints them; `json` is the envelope's `diagnostics` key; `code` is what they contribute to an
+ * exit code (`sync` and `stale` count it; the listings `graph`, `query list` and `context` only print).
+ *
+ * @internal
+ */
+export const setLevel = (project: ProjectSet, cwd: string, path: Path.Path) => {
+	const findings = project.named ? [] : collect([], project.set.issues, []);
+	return {
+		findings,
+		lines:
+			findings.length === 0
+				? []
+				: [`project (${displayRoot(cwd, project.set.projectRoot, path)})`, ...findings.map((finding) => line(finding))],
+		json: setDiagnostics(findings),
+		code: forDiagnostics(findings),
+	};
+};
+
+/**
+ * A report command that names one bundle with `--bundle` and finds it `invalid` exits with the code its findings'
+ * severity gives, as `validate` and `sync` do; `printFindings` also writes each finding to stderr, for an output that
+ * does not carry them itself (JSON, or `context`). A named bundle that is merely not mounted, and a run over every
+ * bundle, keep exit 0: an absent bundle never changes an exit code.
+ */
+export const exitForNamedInvalid = (project: ProjectSet, options: { readonly printFindings: boolean }) =>
+	Effect.gen(function* () {
+		const named = project.named ? project.selected[0] : undefined;
+		if (named === undefined || named.state !== "invalid") return;
+		const findings = collect([], named.issues, [], [], named.name);
+		if (options.printFindings) for (const finding of findings) yield* Console.error(line(finding));
+		const code = forDiagnostics(findings);
+		if (code > 0) yield* CliExit.set(code);
+	});
+
+/** The `bundles` array of a JSON envelope for `entries`, with each bundle's concept count and OKF version from `loaded`. */
+export const jsonBundles = (
+	set: BundleSet,
+	entries: ReadonlyArray<BundleEntry>,
+	loaded: ReadonlyMap<string, LoadedBundle>,
+	path: Path.Path,
+): ReadonlyArray<JsonBundle> =>
+	entries.map((entry) => {
+		const bundle = entry.state === "present" ? loaded.get(entry.name) : undefined;
+		return {
+			name: entry.name,
+			path: relativeBundlePath(set, entry, path),
+			access: entry.access,
+			state: entry.state,
+			declared_in: entry.declaredIn,
+			concepts: bundle === undefined ? 0 : bundle.concepts.size,
+			okf_version: bundle === undefined ? null : Option.getOrNull(OkfVersion.declared(bundle)),
+			profile: bundle === undefined ? null : Option.match(entry.profile, { onNone: () => null, onSome: (p) => p.name }),
+		};
+	});
+
+/** `--verbose`: each loaded config file and its tier, one line each, on stderr. */
+export const printSources = (set: BundleSet) =>
+	Effect.forEach(set.sources, (source) => Console.error(`config ${source.tier} ${source.path}`), { discard: true });
+
+/** One note per read-only bundle a run over every bundle skipped, on stderr. */
+export const printSkipped = (skipped: ReadonlyArray<BundleEntry>) =>
+	Effect.forEach(
+		skipped,
+		(entry) => {
+			const source = readOnlySource(entry);
+			const where =
+				source.checkouts !== undefined
+					? ` (checkouts ${source.checkouts.map((name) => `"${name}"`).join(", ")})`
+					: source.checkout !== undefined
+						? ` (checkout "${source.checkout}")`
+						: "";
+			return Console.error(`note: skipped bundle "${entry.name}": read-only${where}`);
+		},
+		{ discard: true },
+	);
+
+/**
+ * Splits `entries` for a command that writes: the present ones it may change and the read-only ones it skips (each
+ * of which gets a note). A bundle that is not mounted is neither: the caller reports it.
+ */
+export const writablePresent = (entries: ReadonlyArray<BundleEntry>) => {
+	const present = presentOf(entries);
+	return writableOf(present);
+};
+
+/**
+ * The entries a front end may load, stat or read: the `present` ones. A bundle that is `invalid` or `not-mounted` may
+ * lead out of its checkout, so no loader, stat or read is ever handed one; every path from entries to the disk goes
+ * through here (or an explicit `state === "present"` test on one entry).
+ */
+export const presentOf = (entries: ReadonlyArray<BundleEntry>): ReadonlyArray<BundleEntry> =>
+	entries.filter((entry) => entry.state === "present");
+
+const usage = (reason: string) => new ValidateUsageError({ reason });
+
+/** `--bundle X` was given and a target lies in bundle `owner`: names the flag, the target and the bundle it is in. */
+const disagreement = (named: BundleEntry, target: string, owner: BundleEntry) =>
+	usage(`--bundle ${named.name} disagrees with ${target}, which lies in bundle ${owner.name}`);
+
+/** The longest-rooted present bundle that holds the existing file `arg` names (absolute, or relative to `cwd`). */
+const ownerByPath = (entries: ReadonlyArray<BundleEntry>, arg: string, cwd: string) =>
+	Effect.gen(function* () {
+		const fs = yield* FileSystem.FileSystem;
+		const path = yield* Path.Path;
+		const absolute = path.isAbsolute(arg) ? arg : path.resolve(cwd, arg);
+		if (!(yield* fs.exists(absolute).pipe(Effect.orElseSucceed(() => false)))) return undefined;
+		const real = yield* fs.realPath(absolute).pipe(Effect.orElseSucceed(() => absolute));
+		let best: { readonly entry: BundleEntry; readonly length: number } | undefined;
+		for (const entry of entries) {
+			const root = yield* fs.realPath(entry.root).pipe(Effect.orElseSucceed(() => entry.root));
+			const relative = path.relative(root, real);
+			if (relative === "" || relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
+				continue;
+			}
+			if (best === undefined || root.length > best.length) best = { entry, length: root.length };
+		}
+		return best?.entry;
+	});
+
+/**
+ * The bundle that holds the concepts `args` name: the one `--bundle` names, else the one a path argument lies in,
+ * else the only present one, else the one that resolves every argument as an id.
+ *
+ * @remarks
+ * `--bundle` must agree with a path argument that lies in another bundle (a usage error). Arguments that lie in
+ * different bundles are a usage error: a command acts on one bundle at a time. An id several bundles hold is
+ * ambiguous and names the bundles. An id none holds fails with the target error of the first bundle.
+ */
+export const holdingBundle = (project: ProjectSet, args: ReadonlyArray<string>, cwd: string) =>
+	Effect.gen(function* () {
+		const present = presentOf(project.set.bundles);
+		const owners = new Map<string, { readonly entry: BundleEntry; readonly arg: string }>();
+		for (const arg of args) {
+			const owner = yield* ownerByPath(present, arg, cwd);
+			if (owner !== undefined && !owners.has(owner.name)) owners.set(owner.name, { entry: owner, arg });
+		}
+		if (owners.size > 1) {
+			return yield* usage(
+				`${[...owners.values()].map((o) => o.arg).join(", ")} lie in different bundles (${[...owners.keys()].join(", ")}); run one bundle at a time`,
+			);
+		}
+		const byPath = [...owners.values()][0];
+		const named = project.named ? project.selected[0] : undefined;
+		if (named !== undefined) {
+			if (byPath !== undefined && byPath.entry.name !== named.name) {
+				return yield* disagreement(named, byPath.arg, byPath.entry);
+			}
+			if (named.state !== "present") return yield* usage(`bundle "${named.name}" is not mounted here (${named.state})`);
+			return named;
+		}
+		if (byPath !== undefined) return byPath.entry;
+		const candidates = presentOf(project.selected);
+		const first = candidates[0];
+		if (first === undefined) return yield* usage("no bundle of this project is mounted");
+		if (candidates.length === 1) return first;
+		const loaded = yield* loadSet(project.set);
+		const holders: Array<BundleEntry> = [];
+		let failure: TargetResolutionError | PlatformError.PlatformError | undefined;
+		// Which bundles hold each argument, to tell "no bundle holds them all" from "no bundle holds one of them".
+		const heldBy = new Map<string, Array<string>>(args.map((arg) => [arg, []]));
+		for (const entry of candidates) {
+			const own = loaded.loaded.get(entry.root);
+			if (own === undefined) continue;
+			const found = yield* Effect.result(Targets.resolve(args, own.bundle, cwd));
+			if (found._tag === "Success") holders.push(entry);
+			else failure ??= found.failure;
+			for (const arg of args) {
+				if ((yield* Effect.result(Targets.resolve([arg], own.bundle, cwd)))._tag === "Success") {
+					heldBy.get(arg)?.push(entry.name);
+				}
+			}
+		}
+		const [holder] = holders;
+		if (holder !== undefined && holders.length === 1) return holder;
+		if (holders.length > 1) {
+			return yield* usage(
+				`${args.join(", ")} is held by bundles ${holders.map((h) => h.name).join(", ")}; name one with --bundle`,
+			);
+		}
+		if (args.length > 1 && [...heldBy.values()].every((names) => names.length > 0)) {
+			return yield* usage(
+				`${args.join(", ")} lie in different bundles (${[...heldBy].map(([arg, names]) => `${arg}: ${names.join(", ")}`).join("; ")}); run one bundle at a time`,
+			);
+		}
+		if (failure !== undefined) return yield* failure;
+		return yield* usage(`${args.join(", ")} is held by no bundle`);
+	});
+
+/**
+ * The one bundle a command with no target writes to: the one `--bundle` names, or the only present one. More than one
+ * present bundle and no `--bundle` is a usage error naming `what`.
+ */
+export const soleBundle = (project: ProjectSet, what: string) =>
+	Effect.gen(function* () {
+		const named = project.named ? project.selected[0] : undefined;
+		if (named !== undefined) {
+			if (named.state !== "present") return yield* usage(`bundle "${named.name}" is not mounted here (${named.state})`);
+			return named;
+		}
+		const candidates = presentOf(project.selected);
+		const [only] = candidates;
+		if (only === undefined) return yield* usage("no bundle of this project is mounted");
+		if (candidates.length > 1) {
+			return yield* usage(
+				`${what} acts on one bundle; name it with --bundle (${candidates.map((entry) => entry.name).join(", ")})`,
+			);
+		}
+		return only;
+	});
+
+/**
+ * Narrows `diagnostics` to the named targets, each resolved in the bundles that ran.
+ *
+ * @remarks
+ * With one bundle this is the single-bundle narrowing unchanged. With several, a finding survives when its bundle
+ * resolved a target to its file; a target no bundle holds fails with the error the first bundle gives for it, as
+ * the single-bundle run does.
+ */
+export const scopeSet = (
+	diagnostics: ReadonlyArray<RenderedDiagnostic>,
+	targets: ReadonlyArray<string>,
+	ran: ReadonlyArray<{ readonly name: string; readonly bundle: LoadedBundle }>,
+	cwd: string,
+) =>
+	Effect.gen(function* () {
+		const [only] = ran;
+		if (targets.length === 0 || only === undefined) return targets.length === 0 ? diagnostics : [];
+		if (ran.length === 1) return yield* scopeTo(diagnostics, targets, only.bundle, cwd);
+		const scopes = new Map<string, Set<string>>();
+		for (const target of targets) {
+			let held = false;
+			for (const { name, bundle } of ran) {
+				const found = yield* Effect.result(Targets.resolve([target], bundle, cwd, { files: true }));
+				if (found._tag !== "Success") continue;
+				held = true;
+				const scope = scopes.get(name) ?? new Set<string>();
+				for (const resolved of found.success) scope.add(resolved.path);
+				scopes.set(name, scope);
+			}
+			// A target none holds is the single-bundle error, from the first bundle.
+			if (!held) yield* Targets.resolve([target], only.bundle, cwd, { files: true });
+		}
+		return diagnostics.filter(
+			(diagnostic) => diagnostic.bundle !== undefined && scopes.get(diagnostic.bundle)?.has(diagnostic.file) === true,
+		);
+	});
+
+/** Every present bundle of the set, loaded, by name: what a JSON envelope's `bundles` counts concepts from. */
+export const loadedByName = (set: BundleSet) =>
+	Effect.map(loadSet(set), (loaded) => new Map([...loaded.loaded.values()].map(({ name, bundle }) => [name, bundle])));
+
+/**
+ * With `--bundle X`, every positional target must be X's: a target that lies in another declared bundle (a path inside
+ * it, or an id only it holds) is a usage error naming the target, that bundle and X, not a bare "not found".
+ */
+export const targetsAgree = (project: ProjectSet, targets: ReadonlyArray<string>, cwd: string) =>
+	Effect.gen(function* () {
+		const named = project.named ? project.selected[0] : undefined;
+		if (named === undefined || named.state !== "present" || targets.length === 0) return;
+		const others = presentOf(project.set.bundles).filter((entry) => entry.name !== named.name);
+		const everyone = presentOf(project.set.bundles);
+		const loaded = yield* loadSet(project.set);
+		const own = loaded.loaded.get(named.root)?.bundle;
+		for (const target of targets) {
+			const owner = yield* ownerByPath(everyone, target, cwd);
+			if (owner !== undefined && owner.name !== named.name) return yield* disagreement(named, target, owner);
+			if (owner !== undefined || own === undefined) continue;
+			if ((yield* Effect.result(Targets.resolve([target], own, cwd, { files: true })))._tag === "Success") continue;
+			for (const other of others) {
+				const bundle = loaded.loaded.get(other.root)?.bundle;
+				if (bundle === undefined) continue;
+				if ((yield* Effect.result(Targets.resolve([target], bundle, cwd, { files: true })))._tag === "Success") {
+					return yield* disagreement(named, target, other);
+				}
+			}
+		}
+	});
+
+/**
+ * A move stays inside the bundle that holds the concept. A destination written as a path (absolute, or relative to
+ * `cwd`) that lies in another declared bundle is a usage error naming it, rather than an id that lands in a nested
+ * directory of this bundle by accident. The path need not exist yet.
+ */
+export const destinationStays = (project: ProjectSet, entry: BundleEntry, to: string, cwd: string) =>
+	Effect.gen(function* () {
+		const fs = yield* FileSystem.FileSystem;
+		const path = yield* Path.Path;
+		const absolute = path.isAbsolute(to) ? to : path.resolve(cwd, to);
+		const within = (root: string) => {
+			const relative = path.relative(root, absolute);
+			return (
+				relative !== "" && relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative)
+			);
+		};
+		const inside = (candidate: BundleEntry) =>
+			Effect.gen(function* () {
+				const real = yield* fs.realPath(candidate.root).pipe(Effect.orElseSucceed(() => candidate.root));
+				return within(candidate.root) || within(real);
+			});
+		if (yield* inside(entry)) return;
+		for (const other of project.set.bundles) {
+			if (other.name === entry.name || other.state !== "present") continue;
+			if (yield* inside(other)) {
+				return yield* usage(
+					`${to} lies in bundle ${other.name}; a move stays inside bundle ${entry.name}, which holds the concept`,
+				);
+			}
+		}
+	});

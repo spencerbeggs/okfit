@@ -1,0 +1,426 @@
+import { Schema } from "effect";
+import { GENERATED_AT_TOLERANCE_TEXT } from "./GeneratedAtFuture.js";
+import { INTEGRITY_KEY, OKFIT_KEY_PREFIX } from "./Integrity.js";
+
+/**
+ * Severity a lint rule is configured to. `"info"` extends spec 4.2's
+ * `off | warn | error` so the D-34 `info` defaults are expressible.
+ *
+ * @public
+ */
+export const LintLevel = Schema.Literals(["off", "info", "warn", "error"]).annotate({
+	title: "Lint severity",
+	description: "off — never reported; info, warn, error — the diagnostic's rendered severity.",
+	"x-taplo": {
+		docs: {
+			enumValues: ["Never reported.", "Reported as information.", "Reported as a warning.", "Reported as an error."],
+		},
+	},
+});
+
+/**
+ * The type of `LintLevel`.
+ * @public
+ */
+export type LintLevel = typeof LintLevel.Type;
+
+/**
+ * The `[lint]` table: one optional `LintLevel` per lint code, snake_case (D-34).
+ * @public
+ */
+export const LintTable = Schema.Struct({
+	broken_links: Schema.optionalKey(
+		LintLevel.annotate({
+			title: "broken-links",
+			description:
+				'A link in a concept\'s body or a path field in its frontmatter does not resolve, or names a #heading its target concept does not have. Default "warn".',
+			default: "warn",
+		}),
+	),
+	missing_index: Schema.optionalKey(
+		LintLevel.annotate({
+			title: "missing-index",
+			description:
+				'A concept-holding directory has no index.md file in the bundle (an index.md that exists but fails to load is reported by its own error instead). Default "warn".',
+			default: "warn",
+		}),
+	),
+	unknown_type: Schema.optionalKey(
+		LintLevel.annotate({
+			title: "unknown-type",
+			description:
+				"A concept's type is not one of the config's declared [types.<Name>]. Default \"error\", off when no types are declared.",
+			default: "error",
+		}),
+	),
+	required_key_missing: Schema.optionalKey(
+		LintLevel.annotate({
+			title: "required-key-missing",
+			description: 'A concept is missing a frontmatter key its type or concepts.required requires. Default "error".',
+			default: "error",
+		}),
+	),
+	field_value_unknown: Schema.optionalKey(
+		LintLevel.annotate({
+			title: "field-value-unknown",
+			description: 'A frontmatter field\'s value is not one of its declared values. Default "error".',
+			default: "error",
+		}),
+	),
+	require_verified_unmet: Schema.optionalKey(
+		LintLevel.annotate({
+			title: "require-verified-unmet",
+			description:
+				'A concept whose type sets require_verified = true carries no verified entry and is not a draft. Default "error".',
+			default: "error",
+		}),
+	),
+	verified_before_change: Schema.optionalKey(
+		LintLevel.annotate({
+			title: "verified-before-change",
+			description:
+				'A concept has verification events, but the ones at or after generated.at give a lower trust tier than all of them would: the content changed after it was verified (OKF 0.3 §5.3, "verified before the last change"). Draft, deprecated and unknown-status concepts are exempt. Default "warn".',
+			default: "warn",
+		}),
+	),
+	family_invalid: Schema.optionalKey(
+		LintLevel.annotate({
+			title: "family-invalid",
+			description: `okfit's own ${INTEGRITY_KEY} family does not match its shape. Default "error".`,
+			default: "error",
+		}),
+	),
+	computation_runtime_missing: Schema.optionalKey(
+		LintLevel.annotate({
+			title: "computation-runtime-missing",
+			description: 'A referenced computation\'s runtime is not available. Default "error".',
+			default: "error",
+		}),
+	),
+	footnote_source_unknown: Schema.optionalKey(
+		LintLevel.annotate({
+			title: "footnote-source-unknown",
+			description: 'A footnote\'s source does not resolve. Default "warn".',
+			default: "warn",
+		}),
+	),
+	footnote_undefined: Schema.optionalKey(
+		LintLevel.annotate({
+			title: "footnote-undefined",
+			description: 'A footnote reference has no matching definition line in the body. Default "warn".',
+			default: "warn",
+		}),
+	),
+	log_frontmatter: Schema.optionalKey(
+		LintLevel.annotate({
+			title: "log-frontmatter",
+			description: 'log.md carries frontmatter, which the spec reserves against. Default "warn".',
+			default: "warn",
+		}),
+	),
+	actor_prefix_unknown: Schema.optionalKey(
+		LintLevel.annotate({
+			title: "actor-prefix-unknown",
+			description:
+				'An actor in generated.by, verified[].by or sources[].author uses a scheme other than human, team, process or a producer shape; it is accepted and read as non-human. Default "info".',
+			default: "info",
+		}),
+	),
+	actor_email: Schema.optionalKey(
+		LintLevel.annotate({
+			title: "actor-email",
+			description: `An actor in generated.by, verified[].by, ${INTEGRITY_KEY}.verified.by or [actors].humans contains "@", so an email address or domain is stored in the bundle or its config. Use a human:<id> without the domain. Default "warn".`,
+			default: "warn",
+		}),
+	),
+	verified_actor_unknown: Schema.optionalKey(
+		LintLevel.annotate({
+			title: "verified-actor-unknown",
+			description: `A human verified[].by or ${INTEGRITY_KEY}.verified.by matches no entry of a non-empty [actors].humans. Silent when the list is empty. Default "warn".`,
+			default: "warn",
+		}),
+	),
+	legacy_timestamp: Schema.optionalKey(
+		LintLevel.annotate({
+			title: "legacy-timestamp",
+			description: 'A concept uses the legacy timestamp field instead of generated.at. Default "info".',
+			default: "info",
+		}),
+	),
+	config_unknown_key: Schema.optionalKey(
+		LintLevel.annotate({
+			title: "config-unknown-key",
+			description: 'The config file declares a top-level key the schema does not recognize. Default "warn".',
+			default: "warn",
+		}),
+	),
+	config_okf_version_stale: Schema.optionalKey(
+		LintLevel.annotate({
+			title: "config-okf-version-stale",
+			description:
+				'The config sets okf_version and the bundle-root index.md declares a different one; the index decides how the bundle reads, so the config value is stale. Default "warn".',
+			default: "warn",
+		}),
+	),
+	stale: Schema.optionalKey(
+		LintLevel.annotate({
+			title: "stale",
+			description: 'A concept is past its stale_after instant. Default "info".',
+			default: "info",
+		}),
+	),
+	walk_unreadable: Schema.optionalKey(
+		LintLevel.annotate({
+			title: "walk-unreadable",
+			description: 'A directory in the bundle could not be read while walking. Default "warn".',
+			default: "warn",
+		}),
+	),
+	read_changed: Schema.optionalKey(
+		LintLevel.annotate({
+			title: "read-changed",
+			description:
+				'A file in the bundle was replaced while it was being read, so it was left out of this load; reading again may succeed. Output derived from the changed file is held back: its own stamp, and the indexes and log that would list it. Default "warn".',
+			default: "warn",
+		}),
+	),
+	frontmatter_missing: Schema.optionalKey(
+		LintLevel.annotate({
+			title: "frontmatter-missing",
+			description:
+				'A .md file other than index.md or log.md has no frontmatter, so it is not a concept and is skipped (OKF 0.3 §3.2). Default "warn".',
+			default: "warn",
+		}),
+	),
+	type_missing: Schema.optionalKey(
+		LintLevel.annotate({
+			title: "type-missing",
+			description:
+				'A .md file\'s frontmatter has no non-empty string type, so it is not a concept and is skipped (OKF 0.3 §3.2). Default "warn".',
+			default: "warn",
+		}),
+	),
+	symlink_escape: Schema.optionalKey(
+		LintLevel.annotate({
+			title: "symlink-escape",
+			description:
+				'A file or directory in the bundle is a symbolic link whose target lies outside the bundle root or cannot be resolved (a missing target, a link loop, an unreadable target); it is not read, nothing under it is walked, and it is not part of the bundle. Pruned directory names such as node_modules are not checked, and hidden ones only when hidden files are included (OKF 0.3 §3.2). Default "warn".',
+			default: "warn",
+		}),
+	),
+	generated_at_drift: Schema.optionalKey(
+		LintLevel.annotate({
+			title: "generated-at-drift",
+			description:
+				'A committed concept\'s generated.at is missing or does not match its last body-changing commit, and is not otherwise authoritative (issue #19: a stamp recorded during the unchanged-body run survives a squash/rebase merge). Default "warn".',
+			default: "warn",
+		}),
+	),
+	verified_drift: Schema.optionalKey(
+		LintLevel.annotate({
+			title: "verified-drift",
+			description: `A concept's latest human verification no longer covers its current content: the body or authored frontmatter changed since, the binding (${INTEGRITY_KEY}.verified) is missing, a later human entry is unbound, or the bound verifier is not in a non-empty [actors].humans. Draft and deprecated concepts are exempt, since okfit verify refuses them. A signal to re-verify, not a gate. Default "warn".`,
+			default: "warn",
+		}),
+	),
+	status_missing: Schema.optionalKey(
+		LintLevel.annotate({
+			title: "status-missing",
+			description:
+				'A concept carries neither status nor verified, so it silently reads as stable (issue #110). Off by default because the spec reads an absent status as stable; the software-project profile raises it to "warn".',
+			default: "off",
+		}),
+	),
+	source_resource_missing: Schema.optionalKey(
+		LintLevel.annotate({
+			title: "source-resource-missing",
+			description:
+				'A resource or sources[].resource path resolves neither in the bundle nor on disk relative to the concept (issue #106). Default "warn".',
+			default: "warn",
+		}),
+	),
+	resource_ignored: Schema.optionalKey(
+		LintLevel.annotate({
+			title: "resource-ignored",
+			description:
+				'A resource or sources[].resource path names a file that exists locally but is gitignored, so every other checkout sees it missing (issue #279). Skipped outside a git repository and under --skip-provenance. Default "error".',
+			default: "error",
+		}),
+	),
+	resource_untracked: Schema.optionalKey(
+		LintLevel.annotate({
+			title: "resource-untracked",
+			description:
+				'A resource or sources[].resource path names a file that exists locally but git does not track yet; not raised once the file is staged (issue #279). Skipped outside a git repository and under --skip-provenance. Default "warn".',
+			default: "warn",
+		}),
+	),
+	resource_outside_project: Schema.optionalKey(
+		LintLevel.annotate({
+			title: "resource-outside-project",
+			description:
+				'A resource value resolves outside the project root, directly or through a symlink, so okfit never reads, stats or asks git about the target (okfit\'s repository check, not OKF). Default "info".',
+			default: "info",
+		}),
+	),
+	superseded_by_orphan: Schema.optionalKey(
+		LintLevel.annotate({
+			title: "superseded-by-orphan",
+			description:
+				'A concept carries superseded_by but its status is not deprecated; superseded_by has a meaning only with status: deprecated (OKF 0.3 §5.4). Default "warn".',
+			default: "warn",
+		}),
+	),
+	superseded_by_unresolved: Schema.optionalKey(
+		LintLevel.annotate({
+			title: "superseded-by-unresolved",
+			description:
+				'A deprecated concept\'s superseded_by resolves to an asset, an external value or the concept itself rather than a replacement concept (OKF 0.3 §5.4). A missing target is reported by broken-links. Default "warn".',
+			default: "warn",
+		}),
+	),
+	generated_missing: Schema.optionalKey(
+		LintLevel.annotate({
+			title: "generated-missing",
+			description:
+				'A concept has no readable generated block (none, one written without a readable generated.by, or only a legacy timestamp) while actors.agent is configured; okfit sync creates one that is unwritten or a plain null, and the others need a hand edit (issue #73). Default "warn"; silent when actors.agent is unset.',
+			default: "warn",
+		}),
+	),
+	computation_missing: Schema.optionalKey(
+		LintLevel.annotate({
+			title: "computation-missing",
+			description:
+				'An Attested Computation has no computation: no computation key, and nothing in its Computation section that the bundle\'s OKF version reads as one (under 0.3 the first fenced block, §10.3; under 0.2 the text of a top-level section), so it is not attestable. Default "warn".',
+			default: "warn",
+		}),
+	),
+	generated_at_future: Schema.optionalKey(
+		LintLevel.annotate({
+			title: "generated-at-future",
+			description: `A concept's generated.at is more than ${GENERATED_AT_TOLERANCE_TEXT} later than now, so no verification can count yet (OKF 0.3 §5.3) and okfit verify refuses it; run okfit sync, which re-stamps it to now (commit any edits to it first). Default "warn".`,
+			default: "warn",
+		}),
+	),
+	reference_not_mounted: Schema.optionalKey(
+		LintLevel.annotate({
+			title: "reference-not-mounted",
+			description:
+				'A named reference resolves to a declared repository, but no checkout of it is present here, so the target is not checked. Default "info".',
+			default: "info",
+		}),
+	),
+	reference_missing: Schema.optionalKey(
+		LintLevel.annotate({
+			title: "reference-missing",
+			description:
+				'A named reference resolves to a mounted checkout or the consumer\'s own repository, but the path it names does not exist there. Default "warn".',
+			default: "warn",
+		}),
+	),
+	reference_undeclared: Schema.optionalKey(
+		LintLevel.annotate({
+			title: "reference-undeclared",
+			description:
+				'A link uses a name:path form whose name no [references.<name>] declares, so it is read as an ordinary external link. Default "warn".',
+			default: "warn",
+		}),
+	),
+	reference_local_only: Schema.optionalKey(
+		LintLevel.annotate({
+			title: "reference-local-only",
+			description:
+				'A named reference resolves only through a checkout declared in the ignored local config file, so a clean clone cannot check it. Default "info".',
+			default: "info",
+		}),
+	),
+	config_misplaced_key: Schema.optionalKey(
+		LintLevel.annotate({
+			title: "config-misplaced-key",
+			description:
+				'A config key sits in the wrong file: a consumer-only table such as [checkouts] in a mounted bundle\'s own okfit.toml. The key is ignored and the message names the right file. Default "warn".',
+			default: "warn",
+		}),
+	),
+	config_local_tracked: Schema.optionalKey(
+		LintLevel.annotate({
+			title: "config-local-tracked",
+			description:
+				'The local config file (okfit.local.toml and its two other spellings) is tracked by git, so it is no longer private to one checkout. Default "warn".',
+			default: "warn",
+		}),
+	),
+	bundle_config_invalid: Schema.optionalKey(
+		LintLevel.annotate({
+			title: "bundle-config-invalid",
+			description:
+				"A mounted bundle's own okfit.toml is missing or fails to decode, or a checkout's bundle (or its okfit.toml) is a link that leaves the checkout, so the bundle cannot be validated. Default \"error\".",
+			default: "error",
+		}),
+	),
+	publication_drift: Schema.optionalKey(
+		LintLevel.annotate({
+			title: "publication-drift",
+			description: `A Publication's ${OKFIT_KEY_PREFIX}renders[].body is missing or no longer matches the current body of the concept it names, so the published page may restate stale facts. Default "warn".`,
+			default: "warn",
+		}),
+	),
+	publication_orphan: Schema.optionalKey(
+		LintLevel.annotate({
+			title: "publication-orphan",
+			description: `A Publication's ${OKFIT_KEY_PREFIX}surface or ${OKFIT_KEY_PREFIX}renders[].path does not resolve to a concept, or ${OKFIT_KEY_PREFIX}renders is not a list of { path, body } entries. Default "error".`,
+			default: "error",
+		}),
+	),
+	surface_unmatched: Schema.optionalKey(
+		LintLevel.annotate({
+			title: "surface-unmatched",
+			description:
+				'A Surface\'s resource glob matches no file or directory; legitimate in a brand-new monorepo, so it only warns. Default "warn".',
+			default: "warn",
+		}),
+	),
+	index_metadata_invalid: Schema.optionalKey(
+		LintLevel.annotate({
+			title: "index-metadata-invalid",
+			description:
+				'The bundle-root index.md frontmatter carries an okf_version that is not a quoted <major>.<minor> string, or a title, description or license that is not a string; the value is read best-effort. Default "warn".',
+			default: "warn",
+		}),
+	),
+	entry_ignored: Schema.optionalKey(
+		LintLevel.annotate({
+			title: "entry-ignored",
+			description:
+				'An entry or mapping the spec defines (a sources, verified or parameters entry, generated) lacks a REQUIRED key or has one okfit cannot read, so it is ignored (OKF 0.3 §11.2 rule 3). Default "warn".',
+			default: "warn",
+		}),
+	),
+	value_malformed: Schema.optionalKey(
+		LintLevel.annotate({
+			title: "value-malformed",
+			description:
+				'A defined value okfit cannot read in its defined shape (wrong type, unparsable timestamp, malformed optional key) is read as absent; a malformed stale_after reads as malformed, never fresh (OKF 0.3 §5.5, §11.2). Default "warn".',
+			default: "warn",
+		}),
+	),
+	value_unknown: Schema.optionalKey(
+		LintLevel.annotate({
+			title: "value-unknown",
+			description:
+				'A defined key carries a value outside its vocabulary (today: status); the value is kept and the concept is not read as current knowledge (OKF 0.3 §5.4, §11.2 rule 4). Default "warn".',
+			default: "warn",
+		}),
+	),
+	non_concept_unlisted: Schema.optionalKey(
+		LintLevel.annotate({
+			title: "non-concept-unlisted",
+			description:
+				'A .md file is not a concept (no frontmatter, or no type) and matches no glob in [bundle] non_concepts. An okfit opinion, not OKF conformance (§3.2 allows such files). Silent when non_concepts is absent. Default "warn".',
+			default: "warn",
+		}),
+	),
+}).annotate({
+	title: "Lint severities",
+	description: "Per-code severity overrides. Any key omitted keeps its default.",
+});

@@ -1,5 +1,6 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
+import * as Path_ from "node:path";
 import { join } from "node:path";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
@@ -162,4 +163,277 @@ describe("resolveProjectConfig", () => {
 			yield* Effect.promise(() => rm(dir, { recursive: true, force: true }));
 		}),
 	);
+
+	describe("the local overlay", () => {
+		const withDir = <A, E, R>(body: (dir: string) => Effect.Effect<A, E, R>) =>
+			Effect.acquireUseRelease(Effect.promise(makeTempDir), body, (dir) =>
+				Effect.promise(() => rm(dir, { recursive: true, force: true })),
+			);
+		const write = (path: string, text: string) =>
+			Effect.promise(async () => {
+				await mkdir(join(path, ".."), { recursive: true });
+				await writeFile(path, text, "utf8");
+			});
+		const resolveIn = (
+			dir: string,
+			options: {
+				readonly explicit?: string;
+				readonly noLocal?: boolean;
+				readonly env?: typeof testEnv;
+				readonly systemConfigDir?: string;
+				readonly cwd?: string;
+			} = {},
+		) => {
+			const explicitConfigPath = options.explicit === undefined ? Option.none() : Option.some(options.explicit);
+			return resolveProjectConfig({
+				pathArg: Option.none(),
+				explicitConfigPath,
+				cwd: options.cwd ?? dir,
+				...(options.noLocal === undefined ? {} : { noLocal: options.noLocal }),
+			}).pipe(
+				Effect.provide(
+					buildConfigLayer({
+						explicitConfigPath,
+						discoveryCwd: dir,
+						...(options.systemConfigDir === undefined ? {} : { systemConfigDir: options.systemConfigDir }),
+					}),
+				),
+				Effect.provide(options.env ?? testEnv),
+			);
+		};
+
+		it.effect("merges the local file over the project file, tables by key", () =>
+			withDir((dir) =>
+				Effect.gen(function* () {
+					yield* write(join(dir, "okfit.toml"), '[lint]\nbroken_links = "warn"\n');
+					yield* write(
+						join(dir, "okfit.local.toml"),
+						'[lint]\nunknown_type = "error"\n\n[bundles.private]\npath = "private"\n',
+					);
+					const resolved = yield* resolveIn(dir);
+					assert.strictEqual(resolved.config.lint?.broken_links, "warn");
+					assert.strictEqual(resolved.config.lint?.unknown_type, "error");
+					assert.deepStrictEqual(resolved.config.bundles?.private, { path: "private" });
+					assert.isUndefined(resolved.fileConfig.bundles);
+					assert.isTrue(Option.isSome(resolved.localConfig));
+				}),
+			),
+		);
+
+		it.effect("replaces arrays from the local file", () =>
+			withDir((dir) =>
+				Effect.gen(function* () {
+					yield* write(join(dir, "okfit.toml"), '[actors]\nhumans = ["human:a", "human:b"]\n');
+					yield* write(join(dir, "okfit.local.toml"), '[actors]\nhumans = ["human:c"]\n');
+					const resolved = yield* resolveIn(dir);
+					assert.deepStrictEqual<unknown>(resolved.config.actors?.humans, ["human:c"]);
+				}),
+			),
+		);
+
+		it.effect("the profile comes from the merged bundle.profile", () =>
+			withDir((dir) =>
+				Effect.gen(function* () {
+					yield* write(join(dir, "okfit.toml"), 'bundle.profile = "software-project"\n');
+					yield* write(join(dir, "okfit.local.toml"), 'bundle.profile = "none"\n');
+					const resolved = yield* resolveIn(dir);
+					assert.strictEqual(resolved.profileName, "none");
+					assert.isTrue(Option.isNone(resolved.profile));
+				}),
+			),
+		);
+
+		it.effect("ignores a local file when the winning source is not a project file", () =>
+			withDir((dir) =>
+				Effect.gen(function* () {
+					const cfgHome = join(dir, "xdg");
+					yield* write(join(cfgHome, "okfit", "config.toml"), 'bundle.path = "xdgdocs"\n');
+					const project = join(dir, "work");
+					yield* write(join(project, "okfit.local.toml"), 'bundle.path = "local"\n');
+					// the decoy that would be probed if the gate were dropped: beside the winning (xdg) file
+					const decoy = join(cfgHome, "okfit", "config.local.toml");
+					yield* write(decoy, 'bundle.path = "xdg-local"\n');
+					const env = AppDirs.layer({ namespace: "okfit" }).pipe(
+						Layer.provideMerge(
+							Xdg.layerFrom(
+								XdgPaths.make({
+									home: join(dir, "home"),
+									configHome: cfgHome,
+									dataHome: join(dir, "data"),
+									cacheHome: join(dir, "cache"),
+									stateHome: join(dir, "state"),
+									configDirs: [],
+									dataDirs: [],
+								}),
+							),
+						),
+						Layer.provideMerge(NodeServices.layer),
+					);
+					const resolved = yield* resolveIn(project, { env });
+					assert.deepStrictEqual(resolved.sources, [{ path: join(cfgHome, "okfit", "config.toml"), tier: "user" }]);
+					assert.strictEqual(resolved.config.bundle?.path, "xdgdocs");
+					assert.isTrue(Option.isNone(resolved.localConfig));
+					assert.notInclude(
+						resolved.sources.map((s) => s.path),
+						decoy,
+					);
+				}),
+			),
+		);
+
+		it.effect("ignores a local file beside a system-tier config", () =>
+			withDir((dir) =>
+				Effect.gen(function* () {
+					const etc = join(dir, "etc");
+					yield* write(join(etc, "okfit", "config.toml"), 'bundle.path = "sysdocs"\n');
+					const decoy = join(etc, "okfit", "config.local.toml");
+					yield* write(decoy, 'bundle.path = "sys-local"\n');
+					const project = join(dir, "work");
+					yield* write(join(project, "keep"), "");
+					const resolved = yield* resolveIn(project, { systemConfigDir: etc });
+					assert.deepStrictEqual(resolved.sources, [{ path: join(etc, "okfit", "config.toml"), tier: "system" }]);
+					assert.strictEqual(resolved.config.bundle?.path, "sysdocs");
+					assert.isTrue(Option.isNone(resolved.localConfig));
+				}),
+			),
+		);
+
+		it.effect("ignores a local file with no project file at all", () =>
+			withDir((dir) =>
+				Effect.gen(function* () {
+					yield* write(join(dir, "okfit.local.toml"), 'bundle.path = "local"\n');
+					const resolved = yield* resolveIn(dir);
+					assert.deepStrictEqual(resolved.sources, []);
+					assert.strictEqual(resolved.config.bundle?.path, "okf");
+					assert.isTrue(Option.isNone(resolved.localConfig));
+				}),
+			),
+		);
+
+		it.effect("loads the local file beside an explicit --config", () =>
+			withDir((dir) =>
+				Effect.gen(function* () {
+					const explicit = join(dir, "custom.toml");
+					yield* write(explicit, 'bundle.path = "one"\n');
+					yield* write(join(dir, "custom.local.toml"), 'bundle.path = "two"\n');
+					const resolved = yield* resolveIn(dir, { explicit });
+					assert.strictEqual(resolved.config.bundle?.path, "two");
+					assert.deepStrictEqual(
+						resolved.sources.map((s) => s.tier),
+						["project", "local"],
+					);
+				}),
+			),
+		);
+
+		it.effect("noLocal skips it", () =>
+			withDir((dir) =>
+				Effect.gen(function* () {
+					yield* write(join(dir, "okfit.toml"), 'bundle.path = "one"\n');
+					yield* write(join(dir, "okfit.local.toml"), 'bundle.path = "two"\n');
+					const resolved = yield* resolveIn(dir, { noLocal: true });
+					assert.strictEqual(resolved.config.bundle?.path, "one");
+					assert.lengthOf(resolved.sources, 1);
+					assert.isTrue(Option.isNone(resolved.localConfig));
+					// control: without the flag the overlay wins
+					assert.strictEqual((yield* resolveIn(dir)).config.bundle?.path, "two");
+				}),
+			),
+		);
+
+		it.effect("lists sources in load order with tiers", () =>
+			withDir((dir) =>
+				Effect.gen(function* () {
+					yield* write(join(dir, ".config", "okfit.toml"), 'bundle.path = "one"\n');
+					yield* write(join(dir, ".config", "okfit.local.toml"), 'bundle.path = "two"\n');
+					const resolved = yield* resolveIn(dir);
+					assert.deepStrictEqual(resolved.sources, [
+						{ path: join(dir, ".config", "okfit.toml"), tier: "project" },
+						{ path: join(dir, ".config", "okfit.local.toml"), tier: "local" },
+					]);
+					assert.strictEqual(resolved.projectRoot, dir);
+				}),
+			),
+		);
+
+		it.effect("a malformed local file fails naming the local path", () =>
+			withDir((dir) =>
+				Effect.gen(function* () {
+					yield* write(join(dir, "okfit.toml"), 'bundle.path = "one"\n');
+					const local = join(dir, "okfit.local.toml");
+					yield* write(local, "this is = = not toml\n");
+					const error = yield* Effect.flip(resolveIn(dir));
+					assert.strictEqual(error._tag, "ConfigMalformedError");
+					assert.include(error.message, local);
+					yield* write(local, "[lint]\nbroken_links = 5\n");
+					const invalid = yield* Effect.flip(resolveIn(dir));
+					assert.strictEqual(invalid._tag, "ConfigMalformedError");
+					assert.include(invalid.message, local);
+				}),
+			),
+		);
+
+		it.effect("with no local file, the result equals today's", () =>
+			withDir((dir) =>
+				Effect.gen(function* () {
+					yield* write(join(dir, "okfit.toml"), 'bundle.path = "docs"\n');
+					const resolved = yield* resolveIn(dir);
+					assert.deepStrictEqual<unknown>(resolved.fileConfig, { bundle: { path: "docs" }, extensions: {} });
+					assert.strictEqual(resolved.config.bundle?.path, "docs");
+					assert.strictEqual(resolved.config.bundle?.profile, "software-project");
+					const expected = OkfitConfig.merge(
+						OkfitConfig.merge(OkfitConfig.DEFAULTS, Option.getOrThrow(resolved.profile).config),
+						{ bundle: { path: "docs" }, extensions: {} },
+					);
+					assert.deepStrictEqual(resolved.config, expected);
+					assert.deepStrictEqual(resolved.sources, [{ path: join(dir, "okfit.toml"), tier: "project" }]);
+					assert.isTrue(Option.isNone(resolved.localConfig));
+				}),
+			),
+		);
+
+		it.effect("a directory at the local path fails as a read error naming it, not as malformed", () =>
+			withDir((dir) =>
+				Effect.gen(function* () {
+					yield* write(join(dir, "okfit.toml"), 'bundle.path = "one"\n');
+					const local = join(dir, "okfit.local.toml");
+					yield* Effect.promise(() => mkdir(local));
+					const error = yield* Effect.flip(resolveIn(dir));
+					assert.notStrictEqual(error._tag, "ConfigMalformedError");
+					assert.include(error.message, local);
+				}),
+			),
+		);
+
+		it.effect.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+			"an unreadable local file fails as a read error naming it",
+			() =>
+				withDir((dir) =>
+					Effect.gen(function* () {
+						yield* write(join(dir, "okfit.toml"), 'bundle.path = "one"\n');
+						const local = join(dir, "okfit.local.toml");
+						yield* write(local, 'bundle.path = "two"\n');
+						yield* Effect.promise(() => chmod(local, 0o000));
+						yield* Effect.addFinalizer(() => Effect.promise(() => chmod(local, 0o600)));
+						const error = yield* Effect.flip(resolveIn(dir));
+						assert.notStrictEqual(error._tag, "ConfigMalformedError");
+						assert.include(error.message, local);
+					}).pipe(Effect.scoped),
+				),
+		);
+
+		it.effect("a relative --config still lists absolute paths for both entries", () =>
+			withDir((dir) =>
+				Effect.gen(function* () {
+					yield* write(join(dir, "custom.toml"), 'bundle.path = "one"\n');
+					yield* write(join(dir, "custom.local.toml"), 'bundle.path = "two"\n');
+					const relative = Path_.relative(process.cwd(), join(dir, "custom.toml"));
+					const resolved = yield* resolveIn(dir, { explicit: relative, cwd: process.cwd() });
+					assert.lengthOf(resolved.sources, 2);
+					for (const source of resolved.sources) assert.isTrue(Path_.isAbsolute(source.path));
+					assert.strictEqual(resolved.sources[1]?.tier, "local");
+				}),
+			),
+		);
+	});
 });

@@ -562,8 +562,8 @@ naming it (`-32601`).
   edit, and a bundle that already reads as OKF 0.3 fails "the bundle already
   reads as OKF 0.3; nothing to migrate". A buffer version that moved while the
   fix was planned fails "the document changed while the fix was planned"
-  instead of overwriting it. The edit is one `replacementEdit(before, after)`
-  (the first to the last differing UTF-16 unit, never splitting a surrogate pair), with `before` the open
+  instead of overwriting it. The edit is one `LspEdit.replacement(before, after)`
+  (`@effected/lsp`: the minimal range, never splitting a surrogate pair or a `\r\n`; none for identical texts), with `before` the open
   buffer or the plan's own text of the file, and `after` put on the same BOM
   footing, so a BOM is neither covered nor doubled. The quick fix is offered in
   any bundle file, a concept or not, and a concept whose integrity is `current`

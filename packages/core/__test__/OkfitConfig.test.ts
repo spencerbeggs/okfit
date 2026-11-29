@@ -1,7 +1,9 @@
 import { assert, describe, it } from "@effect/vitest";
 import { Toml } from "@effected/toml";
 import { Duration, Effect, Schema, SchemaIssue } from "effect";
-import { LintLevel, OkfitConfig, StaleAfterDuration } from "../src/OkfitConfig.js";
+import type { LintCode } from "../src/Diagnostic.js";
+import { LintCode as LintCodeSchema } from "../src/Diagnostic.js";
+import { Access, LintLevel, OkfitConfig, StaleAfterDuration } from "../src/OkfitConfig.js";
 import { specExampleToml } from "./utils/configFixtures.js";
 
 const decodeDuration = Schema.decodeUnknownSync(StaleAfterDuration);
@@ -111,7 +113,7 @@ describe("OkfitConfig", () => {
 		assert.deepStrictEqual([d.actors, d.types, d.tags, d.extensions], [{ humans: [] }, {}, {}, {}]);
 		assert.deepStrictEqual(
 			[d.lint!.broken_links, d.lint!.unknown_type, d.lint!.legacy_timestamp, Object.keys(d.lint!).length],
-			["warn", "error", "info", 44],
+			["warn", "error", "info", 51],
 		);
 		assert.strictEqual(d.lint!.computation_missing, "warn");
 		assert.strictEqual(d.lint!.generated_at_future, "warn");
@@ -271,5 +273,243 @@ describe("[bundle] non_concepts glob strictness (#485)", () => {
 	});
 	it("a trailing backslash compiles, so it decodes", () => {
 		assert.deepStrictEqual(globsOf("a\\"), ["a\\"]);
+	});
+});
+
+describe("multi-bundle config keys", () => {
+	const consumerToml = `
+[bundle]
+path = "okf"
+profile = "software-project"
+
+[checkouts.shared]
+repo = "savvy-web/okf-sandbox"
+path = "bundles/shared"
+kind = "submodule"
+bundles = ["patterns", "kit"]
+access = "read-write"
+purpose = "Patterns shared across repositories."
+
+[checkouts.company]
+repo = "savvy-web/company"
+path = ".repos/company"
+kind = "submodule"
+access = "read"
+`;
+	const rootToml = `
+[contribute]
+flow = "pull-request"
+branch = "okf/{topic}"
+merge = "auto-squash"
+signed = true
+needs_approval = [".github/**", "**/okfit.toml"]
+
+[bundle_set]
+discover = ["*/okfit.toml"]
+`;
+
+	it.effect("decodes the spec's consumer example", () =>
+		Effect.gen(function* () {
+			const config = decodeConfig(yield* Toml.parse(consumerToml));
+			assert.deepStrictEqual(config.bundle, { path: "okf", profile: "software-project" });
+			assert.deepStrictEqual(config.checkouts?.shared?.bundles, ["patterns", "kit"]);
+			assert.strictEqual(config.checkouts?.shared?.access, "read-write");
+			assert.strictEqual(config.checkouts?.shared?.kind, "submodule");
+			assert.strictEqual(config.checkouts?.shared?.purpose, "Patterns shared across repositories.");
+			assert.strictEqual(config.checkouts?.company?.access, "read");
+			assert.strictEqual(config.checkouts?.company?.bundles, undefined);
+			assert.deepStrictEqual(Object.keys(config.checkouts ?? {}), ["shared", "company"]);
+		}),
+	);
+
+	it.effect("decodes a bundle's own references, a name, bundles and a repo", () =>
+		Effect.gen(function* () {
+			const config = decodeConfig(
+				yield* Toml.parse(`
+repo = "https://github.com/savvy-web/okf-sandbox.git"
+
+[bundle]
+path = "."
+name = "patterns"
+
+[bundles.extra]
+path = "../extra"
+access = "read"
+
+[references.company]
+repo = "savvy-web/company"
+
+[references.kit]
+repo = "savvy-web/okf-sandbox"
+path = "kit"
+`),
+			);
+			assert.strictEqual(config.repo, "https://github.com/savvy-web/okf-sandbox.git");
+			assert.strictEqual(config.bundle?.name, "patterns");
+			assert.deepStrictEqual(config.bundles, { extra: { path: "../extra", access: "read" } });
+			assert.deepStrictEqual(config.references, {
+				company: { repo: "savvy-web/company" },
+				kit: { repo: "savvy-web/okf-sandbox", path: "kit" },
+			});
+		}),
+	);
+
+	it.effect("decodes a knowledge repository root config", () =>
+		Effect.gen(function* () {
+			const config = decodeConfig(yield* Toml.parse(rootToml));
+			assert.deepStrictEqual(config.contribute, {
+				flow: "pull-request",
+				branch: "okf/{topic}",
+				merge: "auto-squash",
+				signed: true,
+				needs_approval: [".github/**", "**/okfit.toml"],
+			});
+			assert.deepStrictEqual(config.bundle_set, { discover: ["*/okfit.toml"] });
+			assert.strictEqual(config.bundle, undefined);
+		}),
+	);
+
+	it("rejects a reference named for a real scheme, naming it", () => {
+		assert.throws(() => decodeConfig({ references: { http: { repo: "a/b" } } }), /http/);
+		assert.throws(() => decodeConfig({ references: { Company: { repo: "a/b" } } }), /Company/);
+		assert.throws(() => decodeConfig({ references: { c: { repo: "a/b" } } }));
+		assert.deepStrictEqual(decodeConfig({ references: { company: { repo: "a/b" } } }).references, {
+			company: { repo: "a/b" },
+		});
+	});
+
+	it("rejects a reference path that is not a relative directory inside the repository, naming it", () => {
+		for (const path of ["../x", "/abs", "/", "a/../b", "a/./b", ".", "..", "a\\b", "C:/x", "c:x", "a\u0000b", "  "]) {
+			assert.throws(
+				() => decodeConfig({ references: { kit: { repo: "a/b", path } } }),
+				/relative directory inside the repository/,
+				JSON.stringify(path),
+			);
+		}
+		for (const path of ["kit", "packages/api", "a.b/c-d", ".hidden/x"]) {
+			assert.strictEqual(decodeConfig({ references: { kit: { repo: "a/b", path } } }).references?.kit?.path, path);
+		}
+		// path stays optional
+		assert.deepStrictEqual(decodeConfig({ references: { kit: { repo: "a/b" } } }).references, { kit: { repo: "a/b" } });
+	});
+
+	it("applies the name pattern to bundle and checkout names too", () => {
+		assert.throws(() => decodeConfig({ bundles: { Bad_Name: { path: "x" } } }), /Bad_Name/);
+		assert.throws(() => decodeConfig({ checkouts: { git: { repo: "a/b", path: "x" } } }), /git/);
+		assert.throws(() => decodeConfig({ bundle: { name: "Not Valid" } }), /name/);
+		assert.strictEqual(decodeConfig({ bundle: { name: "patterns" } }).bundle?.name, "patterns");
+	});
+
+	it("rejects access outside read and read-write", () => {
+		assert.throws(() => decodeConfig({ bundles: { kit: { path: "x", access: "write" } } }), /access/);
+		assert.throws(() => decodeConfig({ checkouts: { kit: { repo: "a/b", path: "x", access: "rw" } } }), /access/);
+		assert.strictEqual(Schema.decodeUnknownSync(Access)("read"), "read");
+		assert.strictEqual(Schema.decodeUnknownSync(Access)("read-write"), "read-write");
+	});
+
+	it("rejects an unknown checkout kind, contribute flow and merge", () => {
+		assert.throws(() => decodeConfig({ checkouts: { kit: { repo: "a/b", path: "x", kind: "worktree" } } }), /kind/);
+		assert.throws(() => decodeConfig({ contribute: { flow: "fork" } }), /flow/);
+		assert.throws(() => decodeConfig({ contribute: { merge: "rebase" } }), /merge/);
+	});
+
+	it("rejects a repo that does not normalise, at the top level, in a checkout and in a reference", () => {
+		assert.throws(() => decodeConfig({ repo: "not a repo" }), /not a repo/);
+		assert.throws(() => decodeConfig({ checkouts: { kit: { repo: "nonsense", path: "x" } } }), /nonsense/);
+		assert.throws(() => decodeConfig({ references: { kit: { repo: "???" } } }), /\?\?\?/);
+		assert.strictEqual(decodeConfig({ repo: "savvy-web/okf-sandbox" }).repo, "savvy-web/okf-sandbox");
+	});
+
+	it("requires path on a checkout and a bundle, and repo on a checkout and a reference", () => {
+		assert.throws(() => decodeConfig({ checkouts: { kit: { repo: "a/b" } } }), /path/);
+		assert.throws(() => decodeConfig({ checkouts: { kit: { path: "x" } } }), /repo/);
+		assert.throws(() => decodeConfig({ bundles: { kit: {} } }), /path/);
+		assert.throws(() => decodeConfig({ references: { kit: {} } }), /repo/);
+		assert.throws(() => decodeConfig({ bundle_set: {} }), /discover/);
+	});
+
+	it.effect("none of the new keys land in extensions (so none produce config-unknown-key)", () =>
+		Effect.gen(function* () {
+			const config = decodeConfig({
+				...(yield* Toml.parse(consumerToml) as Effect.Effect<Record<string, unknown>>),
+				...(yield* Toml.parse(rootToml) as Effect.Effect<Record<string, unknown>>),
+				repo: "savvy-web/x",
+				bundles: { extra: { path: "e" } },
+				references: { company: { repo: "a/b" } },
+			});
+			assert.deepStrictEqual(config.extensions, {});
+			for (const key of ["repo", "bundles", "bundle_set", "checkouts", "references", "contribute"]) {
+				assert.isTrue(key in config, key);
+			}
+			assert.deepStrictEqual(Object.keys(encodeConfig(config)).sort(), [
+				"bundle",
+				"bundle_set",
+				"bundles",
+				"checkouts",
+				"contribute",
+				"references",
+				"repo",
+			]);
+		}),
+	);
+
+	it.effect("an existing config decodes to the same value as before", () =>
+		Effect.gen(function* () {
+			const existing = `
+[bundle]
+path = "okf"
+profile = "software-project"
+
+[actors]
+agent = "okfit/claude-code"
+humans = ["human:spencer"]
+
+[lint]
+# A new concept-holding directory with no index.md must fail CI, not warn.
+missing_index = "error"
+`;
+			const config = decodeConfig(yield* Toml.parse(existing));
+			assert.deepStrictEqual<unknown>(config, {
+				bundle: { path: "okf", profile: "software-project" },
+				actors: { agent: "okfit/claude-code", humans: ["human:spencer"] },
+				lint: { missing_index: "error" },
+				extensions: {},
+			});
+		}),
+	);
+	it("the new lint codes have the stated default severities", () => {
+		const expected = {
+			"reference-not-mounted": "info",
+			"reference-missing": "warning",
+			"reference-undeclared": "warning",
+			"reference-local-only": "info",
+			"config-misplaced-key": "warning",
+			"config-local-tracked": "warning",
+			"bundle-config-invalid": "error",
+		} as const;
+		for (const [code, severity] of Object.entries(expected)) {
+			assert.strictEqual(OkfitConfig.severityFor(OkfitConfig.DEFAULTS, code as LintCode), severity, code);
+			assert.isTrue(LintCodeSchema.literals.includes(code as LintCode), code);
+		}
+		assert.strictEqual(
+			OkfitConfig.severityFor({ lint: { reference_missing: "error" }, extensions: {} }, "reference-missing"),
+			"error",
+		);
+	});
+
+	it("merge: bundles and checkouts merge by key; a checkout's bundles array is replaced", () => {
+		const base = decodeConfig({
+			bundles: { a1: { path: "a" } },
+			checkouts: { shared: { repo: "o/r", path: "p", bundles: ["xx", "yy"], access: "read-write" } },
+		});
+		const over = decodeConfig({
+			bundles: { b1: { path: "b" } },
+			checkouts: { shared: { repo: "o/r", path: "p", bundles: ["zz"] }, other: { repo: "o/s", path: "q" } },
+		});
+		const merged = OkfitConfig.merge(base, over);
+		assert.deepStrictEqual(Object.keys(merged.bundles ?? {}).sort(), ["a1", "b1"]);
+		assert.deepStrictEqual(merged.checkouts?.shared?.bundles, ["zz"]);
+		assert.strictEqual(merged.checkouts?.shared?.access, "read-write");
+		assert.deepStrictEqual(Object.keys(merged.checkouts ?? {}).sort(), ["other", "shared"]);
 	});
 });

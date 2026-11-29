@@ -8,16 +8,43 @@
 // OkfitPlatform's services, re-exported so a front end's inferred command types
 // can name them through this package (TS 7.1 TS2883).
 export type { AppDirs, Xdg, XdgEnvError } from "@effected/xdg";
+export { assertWritable, readOnlySource, writableOf } from "./config/access.js";
 export type { DiscoveredConfig } from "./config/anchor.js";
 export { resolveBundleRoot, resolveProjectRoot } from "./config/anchor.js";
+export { escapeText } from "./config/boundary.js";
+export type { ContextBundle, ContextSetOptions, ContextSetResult } from "./config/contextBundles.js";
+export { runContextSet } from "./config/contextBundles.js";
 export { buildConfigLayer, provideConfig } from "./config/layer.js";
+export type { ConfigSourceInfo } from "./config/local.js";
+export { localConfigPath } from "./config/local.js";
+export { localTrackedFindings } from "./config/localTracked.js";
 export type { ResolveProjectConfigInput, ResolvedProjectConfig } from "./config/resolve.js";
 export { DEFAULT_PROFILE_NAME, resolveProjectConfig } from "./config/resolve.js";
-export { escapesBundle, escapesRoot } from "./confinement.js";
+export type {
+	BundleEntry,
+	BundleSet,
+	BundleState,
+	CheckoutEntry,
+	OwnBundlePlacement,
+	PathPlacement,
+	ReferenceRoot,
+} from "./config/set.js";
+export {
+	BundleSetConfigError,
+	UnknownBundleError,
+	describesOwnBundle,
+	placeOwnBundle,
+	placePaths,
+	resolveBundleSet,
+	selectBundles,
+} from "./config/set.js";
+export type { LinkClassification } from "./confinement.js";
+export { classifyLink, escapesBundle, escapesRoot } from "./confinement.js";
 export type { ContextResult, ContextRunOptions } from "./context/run.js";
 export { runContext } from "./context/run.js";
 export { FrontmatterEdits, UnsupportedFrontmatterError } from "./edits/FrontmatterEdits.js";
 export {
+	BundleReadOnlyError,
 	ConfigMalformedError,
 	ConfigPathNotFoundError,
 	DocumentPathError,
@@ -43,6 +70,14 @@ export type { ExternalReferencesShape } from "./external/ExternalReferences.js";
 export { ExternalReferences, ReferenceCheck, ReferenceState } from "./external/ExternalReferences.js";
 export type { GraphRunOptions, GraphRunResult } from "./graph/run.js";
 export { runGraph } from "./graph/run.js";
+export type { ConceptRef, SetGraph, SetGraphEdge, SetGraphOptions, SetGraphResult } from "./graph/runSet.js";
+export { runSetGraph } from "./graph/runSet.js";
+export type { GitignoreStep } from "./init/gitignore.js";
+export {
+	LOCAL_CONFIG_IGNORE_COMMENT,
+	LOCAL_CONFIG_IGNORE_PATTERNS,
+	ensureLocalConfigIgnored,
+} from "./init/gitignore.js";
 export type { ScaffoldFile, ScaffoldOptions } from "./init/scaffold.js";
 export { CONFIG_RELATIVE_PATH, configValue, files, targetPaths } from "./init/scaffold.js";
 export type { MigrationCode, MigrationFinding, MigrationFixKind } from "./migrate/findings.js";
@@ -60,9 +95,18 @@ export { provideDocuments, resolveDocumentPath } from "./overlay/documents.js";
 export type { OverlayDocument, OverlayDocumentsShape } from "./overlay/layer.js";
 export { OverlayDocuments, layerOverlayFileSystem, makeOverlayFileSystem } from "./overlay/layer.js";
 export { OkfitPlatform } from "./platform.js";
-export type { ConceptFilter, ConceptLink, ConceptNeighbor } from "./query/ConceptQuery.js";
+export type {
+	BundleConcept,
+	ConceptFilter,
+	ConceptLink,
+	ConceptNeighbor,
+	SetConceptMember,
+	SetConceptNeighbor,
+	SetNeighbors,
+} from "./query/ConceptQuery.js";
 export { ConceptQuery } from "./query/ConceptQuery.js";
 export {
+	ContextBundleEnvelope,
 	ContextEnvelope,
 	ContextField,
 	ContextFieldValue,
@@ -76,20 +120,26 @@ export { DistributionField } from "./render/distribution.js";
 export type { Tally } from "./render/exit.js";
 export { forDiagnostics, tally } from "./render/exit.js";
 export {
+	GraphCrossEdgeEnvelope,
 	GraphEdgeEnvelope,
 	GraphEnvelope,
 	GraphNodeEnvelope,
 	GraphSummary,
 	graphEnvelope,
+	graphSetEnvelope,
 } from "./render/graph.js";
 export {
+	JsonBundle,
+	JsonConfigSource,
 	JsonDiagnostic,
 	JsonEnvelope,
 	JsonErrorEnvelope,
 	JsonFixes,
 	JsonSummary,
+	SetDiagnosticsField,
 	json,
 	jsonError,
+	setDiagnostics,
 } from "./render/json.js";
 export { MoveEnvelope, moveEnvelope } from "./render/move.js";
 export {
@@ -108,10 +158,25 @@ export {
 	toConceptSummary,
 	toTrustDrift,
 } from "./render/query.js";
+export type { CollectedSet } from "./render/set.js";
+export { collectSet } from "./render/set.js";
 export type { DiagnosticSource, RenderedDiagnostic } from "./render/sort.js";
 export { collect, sort } from "./render/sort.js";
-export { MalformedStaleItem, StaleEnvelope, StaleItem, StaleSummary, staleEnvelope } from "./render/stale.js";
-export { PublicationEnvelope, SyncEnvelope, SyncModeEnvelope, syncEnvelope } from "./render/sync.js";
+export {
+	MalformedStaleItem,
+	StaleEnvelope,
+	StaleItem,
+	StaleSummary,
+	staleEnvelope,
+	staleSetEnvelope,
+} from "./render/stale.js";
+export {
+	PublicationEnvelope,
+	SyncBundleEnvelope,
+	SyncEnvelope,
+	SyncModeEnvelope,
+	syncEnvelope,
+} from "./render/sync.js";
 export {
 	RevokeEnvelope,
 	VerifyBatchEnvelope,
@@ -152,8 +217,18 @@ export type { ResolvedTarget } from "./targets/resolve.js";
 export { Targets } from "./targets/resolve.js";
 export type { ContextTrustOptions } from "./trust/run.js";
 export { runContextTrust } from "./trust/run.js";
+export type { LoadedSet, ReferenceContext, ReferenceResolution, ReferenceValue } from "./validate/references.js";
+export {
+	lintReferences,
+	loadSet,
+	referenceContextFor,
+	referenceValues,
+	resolveReference,
+} from "./validate/references.js";
 export type { RunOptions, RunResult } from "./validate/run.js";
 export { Now, run } from "./validate/run.js";
+export type { BundleRun, SetRunOptions, SetRunResult } from "./validate/runSet.js";
+export { diagnosticsOf, runSet } from "./validate/runSet.js";
 export type { ChangeSince } from "./verify/diff.js";
 export { changeSince } from "./verify/diff.js";
 export type {

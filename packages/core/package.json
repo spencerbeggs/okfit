@@ -34,8 +34,10 @@
 	"devDependencies": {
 		"@effect/vitest": "catalog:effected",
 		"@effected/config-file": "catalog:effected",
+		"@effected/git": "catalog:effected",
 		"@effected/glob": "catalog:effected",
 		"@effected/jsonc": "catalog:effected",
+		"@effected/kit": "catalog:effected",
 		"@effected/markdown": "catalog:effected",
 		"@effected/memfs": "catalog:effected",
 		"@effected/plugin": "catalog:effected",
@@ -52,8 +54,10 @@
 	},
 	"peerDependencies": {
 		"@effected/config-file": "catalog:effected:peers",
+		"@effected/git": "catalog:effected:peers",
 		"@effected/glob": "catalog:effected:peers",
 		"@effected/jsonc": "catalog:effected:peers",
+		"@effected/kit": "catalog:effected:peers",
 		"@effected/markdown": "catalog:effected:peers",
 		"@effected/schemastore": "catalog:effected:peers",
 		"@effected/source": "catalog:effected:peers",

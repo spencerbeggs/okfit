@@ -39,17 +39,50 @@ const document = () =>
 const properties = () => document().properties as Record<string, Record<string, unknown>>;
 
 describe("okfitConfigDocumentFields", () => {
-	it("drops extensions and keeps the other eight top-level keys", () => {
+	it("drops extensions and keeps the other thirteen top-level keys", () => {
 		assert.deepStrictEqual(Object.keys(properties()).sort(), [
 			"actors",
 			"bundle",
+			"bundle_set",
+			"bundles",
+			"checkouts",
 			"concepts",
+			"contribute",
 			"lifecycle",
 			"lint",
 			"okf_version",
+			"references",
+			"repo",
 			"tags",
 			"types",
 		]);
+	});
+
+	it("keeps title and description on the checked name and repo strings", () => {
+		const props = properties();
+		const described = (node: Record<string, unknown> | undefined, label: string) => {
+			assert.isString(node?.title, `${label} title`);
+			assert.isString(node?.description, `${label} description`);
+		};
+		described(props.repo, "repo");
+		const bundleProps = props.bundle?.properties as Record<string, Record<string, unknown>>;
+		described(bundleProps.name, "bundle.name");
+		assert.isString(bundleProps.name?.pattern);
+		const entryProps = (key: string): Record<string, Record<string, unknown>> => {
+			const extra = props[key]?.additionalProperties as Record<string, unknown>;
+			return extra.properties as Record<string, Record<string, unknown>>;
+		};
+		const entry = (key: string) => entryProps(key).repo;
+		described(entry("checkouts"), "checkouts.*.repo");
+		described(entry("references"), "references.*.repo");
+		described(entryProps("references").path, "references.*.path");
+		for (const key of ["bundles", "checkouts", "references"]) {
+			const names = props[key]?.propertyNames as Record<string, unknown>;
+			described(names, `${key} propertyNames`);
+			assert.isString(names.pattern);
+		}
+		const selected = entryProps("checkouts").bundles?.items as Record<string, unknown>;
+		described(selected, "checkouts.*.bundles items");
 	});
 
 	it("leaves the root open and every declared table closed", () => {
@@ -137,6 +170,13 @@ describe("okfitConfigDocumentFields", () => {
 				["generated_missing", "generated-missing"],
 				["computation_missing", "computation-missing"],
 				["generated_at_future", "generated-at-future"],
+				["reference_not_mounted", "reference-not-mounted"],
+				["reference_missing", "reference-missing"],
+				["reference_undeclared", "reference-undeclared"],
+				["reference_local_only", "reference-local-only"],
+				["config_misplaced_key", "config-misplaced-key"],
+				["config_local_tracked", "config-local-tracked"],
+				["bundle_config_invalid", "bundle-config-invalid"],
 				["publication_drift", "publication-drift"],
 				["publication_orphan", "publication-orphan"],
 				["surface_unmatched", "surface-unmatched"],

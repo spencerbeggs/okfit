@@ -1,4 +1,5 @@
 import { posix } from "node:path";
+import { AtomicFile } from "@effected/files";
 import { MarkdownEdit } from "@effected/markdown";
 import { relativeWithin } from "@effected/walker";
 import type { BundleLoadError, LoadedBundle, OkfitConfig } from "@okfit/core";
@@ -8,11 +9,13 @@ import type { DateTime, PlatformError } from "effect";
 import { Effect, FileSystem, Option, Path } from "effect";
 import type { Digest } from "effect/crypto";
 import { changedFiles } from "../changedDuringLoad.js";
+import { guardWrite } from "../config/access.js";
+import type { BundleEntry } from "../config/set.js";
 import { rerecordBodyDigest } from "../edits/bodyDigest.js";
-import type { TargetResolutionError } from "../errors.js";
+import type { BundleReadOnlyError, TargetResolutionError } from "../errors.js";
 import { MoveError } from "../errors.js";
 import { keyRenamesFor, legacyIntegrity } from "../sync/legacyKeys.js";
-import { bomOf, writeAtomic } from "../sync/write.js";
+import { writeAtomic } from "../sync/write.js";
 import { Targets } from "../targets/resolve.js";
 import { referencesOf, rewriteReference } from "./references.js";
 import { readMarkdownSources } from "./sources.js";
@@ -58,6 +61,8 @@ export interface PlanMoveOptions {
 /** @public */
 export interface RunMoveOptions extends PlanMoveOptions {
 	readonly dryRun: boolean;
+	/** The bundle this writes into: a `read` one is refused ({@link BundleReadOnlyError}) before any file changes, a dry run never. Absent: no access check. */
+	readonly entry?: BundleEntry;
 }
 
 /** Every failure {@link planMove} and {@link runMove} can raise. @public */
@@ -264,8 +269,8 @@ export const planMove = Effect.fn("okfit/move/plan")(function* (
 			if (kept.outcome === "unrecordable") drifts.add(id);
 		}
 		// The loader reads through `readFileString`, which drops a leading BOM; give back the one the file had.
-		const bom = yield* bomOf(fs, path.join(bundle.root, concept.path));
-		edits.push({ path: fromNew, count: pending.length, text: bom + text });
+		const { bom } = yield* AtomicFile.readText(path.join(bundle.root, concept.path));
+		edits.push({ path: fromNew, count: pending.length, text: (bom ? "\uFEFF" : "") + text });
 		if (isConcept && pending.length > 0 && signals.get(id)?.integrity === "current") drifts.add(id);
 	}
 	edits.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
@@ -290,11 +295,12 @@ export const runMove = Effect.fn("okfit/move/run")(function* (
 	options: RunMoveOptions,
 ): Effect.fn.Return<
 	{ readonly plan: MovePlan; readonly bundleRoot: string; readonly dryRun: boolean },
-	PlanError,
+	PlanError | BundleReadOnlyError,
 	FileSystem.FileSystem | Path.Path | Digest.Digest
 > {
 	const fs = yield* FileSystem.FileSystem;
 	const path = yield* Path.Path;
+	yield* guardWrite(options.entry, options.dryRun);
 	const plan = yield* planMove(options);
 	if (!options.dryRun) {
 		// Create the destination directory first: if it cannot be made, nothing has been written yet.

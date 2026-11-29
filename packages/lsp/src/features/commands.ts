@@ -31,9 +31,11 @@
  * @packageDocumentation
  */
 
+import { AtomicFile } from "@effected/files";
 import type { Git } from "@effected/git";
-import { LspUri } from "@effected/lsp";
-import { ConfinementError, Status, readConfinedString } from "@okfit/core";
+import { LspEdit, LspUri } from "@effected/lsp";
+import { Status } from "@okfit/core";
+import { classifyLink } from "@okfit/engine";
 import type { FileSystem, Path } from "effect";
 import { DateTime, Effect, Option, Result, Schema, Semaphore } from "effect";
 import type { Digest } from "effect/crypto";
@@ -56,7 +58,6 @@ import {
 	describeFailure,
 	editTarget,
 	rawStatusText,
-	replacementEdit,
 	resolveActor,
 	statusTextEdits,
 	verifiedStableTextEdits,
@@ -210,6 +211,23 @@ const handleRevalidate = (
 	});
 
 /**
+ * Why a confined re-read of `relative` was refused, by asking the engine's `classifyLink` (the write's own rule, sorted by the file's full real path) what stands there now: a
+ * link that leaves the bundle (or dangles), a link that stays inside it, or no link at all (the file changed under the
+ * read, or vanished).
+ */
+const refusedReadReason = (root: string, relative: string) =>
+	classifyLink(root, relative).pipe(
+		Effect.map((classified) =>
+			classified._tag === "Confined"
+				? `${relative} changed while it was read; try again`
+				: classified._tag === "Outside"
+					? `${relative} links out of the bundle, so it is not edited`
+					: `${relative} is a link to ${classified.inside}, so it is not edited`,
+		),
+		Effect.orElseSucceed(() => `${relative} changed while it was read; try again`),
+	);
+
+/**
  * `okfit.lsp.applyMigrationFix [uri, kind]`: plan one fix kind for one file over the editor's buffers and send it as
  * one versioned `workspace/applyEdit`. The session revalidates and settles first (the plan runs against the last
  * revalidated bundle), a refusal is surfaced as the engine's own text, and a buffer that moved meanwhile is refused
@@ -252,21 +270,18 @@ const handleApplyMigrationFix = (
 		}
 		// An unopened file carries no version for the client to check, so re-read it now: a disk change since the
 		// revalidate would land the range on different text. The engine's write-time recheck does not run here, because
-		// the client performs the write.
+		// the client performs the write, so the read asks the write's own rule: `AtomicFile.readText` with `confineTo`
+		// refuses a link at the file or above it (the plan never edits one) and checks again after the read. A refusal
+		// is sorted by what stands at the path now.
 		if (Option.isNone(current)) {
-			const onDisk = yield* readConfinedString(handle.bundleRoot, path.value).pipe(
-				Effect.mapError(
-					(error) =>
-						new LspError({
-							code: -32803,
-							message:
-								error instanceof ConfinementError
-									? `${relative} links out of the bundle or changed while it was read; it is not edited`
-									: error.message,
-						}),
+			const onDisk = yield* AtomicFile.readText(path.value, { confineTo: handle.bundleRoot }).pipe(
+				Effect.catchTag("PlatformError", (error) =>
+					error.reason._tag === "PermissionDenied" && error.reason.module === "AtomicFile"
+						? refusedReadReason(handle.bundleRoot, relative).pipe(Effect.flatMap((message) => failWith(message)))
+						: failWith(error.message),
 				),
 			);
-			if (onDisk !== edit.before) {
+			if (withoutBom(onDisk.text) !== edit.before) {
 				return yield* failWith("the file changed on disk while the fix was planned; try again");
 			}
 		}
@@ -275,9 +290,12 @@ const handleApplyMigrationFix = (
 		const before = Option.isSome(current) ? current.value.text : edit.before;
 		const after = `${hasBom(before) ? "\uFEFF" : ""}${withoutBom(edit.text)}`;
 		const title = MIGRATION_TITLES[kind];
-		const workspaceEdit: WorkspaceEdit = {
-			documentChanges: [{ textDocument: { uri, version }, edits: [replacementEdit(before, after)] }],
-		};
+		// One minimal edit; identical texts give none, and an empty edit list changes nothing.
+		const workspaceEdit: WorkspaceEdit = LspEdit.workspace(
+			uri,
+			version,
+			Option.toArray(LspEdit.replacement(before, after)),
+		);
 		return yield* transport.sendRequest<ApplyWorkspaceEditParams, ApplyWorkspaceEditResult>("workspace/applyEdit", {
 			label: title,
 			edit: workspaceEdit,

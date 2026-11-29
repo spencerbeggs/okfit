@@ -70,6 +70,13 @@ describe("Diagnostic", () => {
 				"computation-missing",
 				"generated-at-future",
 				"config-okf-version-stale",
+				"reference-not-mounted",
+				"reference-missing",
+				"reference-undeclared",
+				"reference-local-only",
+				"config-misplaced-key",
+				"config-local-tracked",
+				"bundle-config-invalid",
 			];
 			assert.deepStrictEqual([...codes].sort(), [...LintCode.literals].sort());
 			for (const code of codes) {

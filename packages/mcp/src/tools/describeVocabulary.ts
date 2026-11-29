@@ -52,7 +52,7 @@ export const handleDescribeVocabulary = (projectRoot: string) =>
 		const docsPresets = Option.match(resolved.profile, { onNone: () => [], onSome: (p) => p.docsPresets });
 		return {
 			project_root: envelope.project_root,
-			bundle_root: envelope.bundle_root,
+			bundle_root: resolved.bundleRoot,
 			config_path: envelope.config_path,
 			profile: envelope.profile,
 			profile_requested: envelope.profile_requested,

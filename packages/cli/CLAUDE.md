@@ -8,6 +8,8 @@ The `okfit` bin: `okfit validate`, `okfit init`, `okfit context`,
 presentation shell over `@okfit/engine`: config discovery and the
 validate/verify/sync/init/context programs live there, not here -- see
 `okf/decisions/engine-front-end-split.md`.
+`--bundle`, `--no-local` and the per-command behaviour over several bundles are in
+`okf/interfaces/cli-commands.md`.
 
 `okfit context` prints the same orientation data (project root, bundle
 root, config path, profile, vocabulary) without loading the bundle — cheap
@@ -30,6 +32,16 @@ resolver chain:
   `/etc/okfit/config.toml`, Linux and macOS only) and its default `xdg`/
   `native` tiers (C-4) — personal defaults at
   `$XDG_CONFIG_HOME/okfit/config.toml`, then the native probe.
+
+Every command runs over the project's bundle set (`okfit.local.toml` merged over the project config; `--no-local`
+skips it), on every present bundle by default and on one with `--bundle <name>`. A project with one bundle prints what
+it always printed (pinned by `__test__/e2e/single-bundle-output.snapshot.json`); the JSON envelopes only gain keys
+(`bundles`, `config_sources`, `bundle`, `cross_edges`, `by_bundle`). Writes go through the engine's access guard: a run
+over every bundle skips a read-only one with a note on stderr, a run that names one (or a file in it) is refused, exit
+`64`, as are an unknown `--bundle` and a bundle set that cannot exist. `verify`, `mv`, `validate --fix`, `stale --verify`,
+batch `verify` and `sync --publication` act on one bundle and need `--bundle` when several are present and the target
+does not name one; `stale` alone reports over every present bundle. Every helper here that leads to a write takes a
+required `entry` (the engine's own options leave it optional). `config-local-tracked` comes from the engine's `runSet`.
 
 Exit codes: `0` clean, `1` lint/profile errors, `2` conformance errors, `3`
 infrastructure failure, `64` usage error, `130` interrupt. See `README.md`
@@ -104,6 +116,16 @@ src/
     text.ts                        -- oneLine: text on one terminal line (Fmt.sanitize, then line breaks as spaces);
                                       the verify-family refusals in errors.ts, the query browser and the verify preview
   internal/
+    bundle-flag.ts                -- bundleFlag (--bundle), noLocalFlag (--no-local), verboseFlag (--verbose): on every command
+                                      that reads config
+    bundle-set.ts                 -- the ONE path from flags to bundles: resolveSet (config with --no-local, the engine's
+                                      bundle set, --bundle selection), holdingBundle / soleBundle (the one bundle a write
+                                      acts on; --bundle must agree with a path argument), scopeSet (positional targets over
+                                      several bundles), targetsAgree (--bundle X vs a target in another bundle),
+                                      destinationStays (mv), jsonBundles, printSkipped / printSources. Commands never re-derive any of it
+    report-set.ts                 -- reportOf / reportEnvelope: the findings, exit code and JSON envelope validate and lint share
+    print-set.ts                  -- printSetText: validate/lint text over a set (a heading per bundle, the set's own
+                                      findings under `project`, one line per not-mounted bundle); one bundle prints as before
     format.ts                     -- Format: the --format human|json GlobalFlag.Setting, attached with
                                       Command.withGlobalFlags to the eight commands that have it (validate, context,
                                       lint, stale, mv, sync, verify, query list/get/neighbors), and withFormat, which

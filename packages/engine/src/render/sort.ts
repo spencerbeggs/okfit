@@ -25,10 +25,12 @@ export interface RenderedDiagnostic {
 	readonly message: string;
 	/** Set on a `migrate` entry a safe fix would apply to. */
 	readonly fix?: MigrationFixKind;
+	/** The bundle the finding is in; absent for a finding that belongs to no bundle. */
+	readonly bundle?: string;
 }
 
 const toRendered =
-	(source: DiagnosticSource) =>
+	(source: DiagnosticSource, bundle?: string) =>
 	(entry: {
 		readonly file: string;
 		readonly range?: DiagnosticRange;
@@ -45,11 +47,12 @@ const toRendered =
 		// exactOptionalPropertyTypes: omit the key rather than set it to undefined (CORE/internal/lintRules.ts:40).
 		...(entry.range === undefined ? {} : { range: entry.range }),
 		...(entry.fix === undefined ? {} : { fix: entry.fix }),
+		...(bundle === undefined ? {} : { bundle }),
 	});
 
 /**
- * Tag core's two arrays, profiles' one and, when given, the migration findings, in producer order. Not named
- * `merge`: `OkfitConfig.merge` already owns that word in this codebase.
+ * Tag core's two arrays, profiles' one and, when given, the migration findings, in producer order. With `bundle`, each
+ * entry names the bundle it came from. Not named `merge`: `OkfitConfig.merge` already owns that word in this codebase.
  *
  * @public
  */
@@ -58,11 +61,12 @@ export const collect = (
 	lint: ReadonlyArray<Diagnostic>,
 	profile: ReadonlyArray<ProfileDiagnostic>,
 	migration: ReadonlyArray<MigrationFinding> = [],
+	bundle?: string,
 ): ReadonlyArray<RenderedDiagnostic> => [
-	...conformance.map(toRendered("core.conformance")),
-	...lint.map(toRendered("core.lint")),
-	...profile.map(toRendered("profile")),
-	...migration.map(toRendered("migrate")),
+	...conformance.map(toRendered("core.conformance", bundle)),
+	...lint.map(toRendered("core.lint", bundle)),
+	...profile.map(toRendered("profile", bundle)),
+	...migration.map(toRendered("migrate", bundle)),
 ];
 
 /** Range-less entries sort before ranged ones within the same file; ranged entries by `offset`. */
@@ -74,7 +78,7 @@ const compareRange = (a: RenderedDiagnostic, b: RenderedDiagnostic): number => {
 };
 
 /**
- * K-17: `file` ascending (so `""` — the bundle-level finding — leads), then
+ * Findings of no bundle lead, then each bundle by name, and within one K-17: `file` ascending (so `""` — the bundle-level finding — leads), then
  * range-less before ranged within a file, then `range.offset` ascending, then
  * `code`. Plain code-unit comparison, never locale-dependent (the same rule
  * profiles' own `check` sorts by, `PROFILES/SoftwareProject.ts:119`). Stable:
@@ -84,6 +88,11 @@ const compareRange = (a: RenderedDiagnostic, b: RenderedDiagnostic): number => {
  */
 export const sort = (diagnostics: ReadonlyArray<RenderedDiagnostic>): ReadonlyArray<RenderedDiagnostic> =>
 	diagnostics.toSorted((a, b) => {
+		if (a.bundle !== b.bundle) {
+			if (a.bundle === undefined) return -1;
+			if (b.bundle === undefined) return 1;
+			return a.bundle < b.bundle ? -1 : 1;
+		}
 		if (a.file !== b.file) return a.file < b.file ? -1 : 1;
 		const byRange = compareRange(a, b);
 		if (byRange !== 0) return byRange;

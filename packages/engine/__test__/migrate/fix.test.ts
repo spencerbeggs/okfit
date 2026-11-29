@@ -1,3 +1,4 @@
+import { realpathSync, renameSync, rmSync, symlinkSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -8,7 +9,7 @@ import { Derivation, Trust } from "@okfit/profiles";
 import type { PlatformError } from "effect";
 import { DateTime, Effect, FileSystem, Option } from "effect";
 import * as PlatformErrorMod from "effect/PlatformError";
-import type { MigrationWriteError } from "../../src/errors.js";
+import type { BundleReadOnlyError, MigrationWriteError } from "../../src/errors.js";
 import type { MigrationFixKind } from "../../src/migrate/findings.js";
 import { migrationFindings } from "../../src/migrate/findings.js";
 import type { MigrationFixOptions } from "../../src/migrate/fix.js";
@@ -28,14 +29,16 @@ import {
 	V03_PROJECT,
 } from "../fixtures/bundles.js";
 import { ROOT, mountProject, sessionPlatform } from "../utils/bundle.js";
+import { callHook } from "../utils/callHook.js";
 import { TestPlatform } from "../utils/platform.js";
 
 type Exactly<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
-// #516: the plan and the apply can fail only on the file system; a failed write also names what landed.
+// #516: the plan and the apply can fail only on the file system; a failed write also names what landed. An apply given
+// a bundle `entry` can also be refused as read-only.
 const planErrors: Exactly<Effect.Error<ReturnType<typeof planMigrationFixes>>, PlatformError.PlatformError> = true;
 const applyErrors: Exactly<
 	Effect.Error<ReturnType<typeof applyMigrationFixes>>,
-	PlatformError.PlatformError | MigrationWriteError
+	PlatformError.PlatformError | MigrationWriteError | BundleReadOnlyError
 > = true;
 
 const CONFIG = OkfitConfig.DEFAULTS;
@@ -841,6 +844,29 @@ describe("migration fixes", () => {
 			}).pipe(Effect.scoped, Effect.provide(TestPlatform)),
 		);
 
+		it.effect("a directory swapped for a link that stays inside is named by the file's real path and not written", () =>
+			Effect.gen(function* () {
+				const dir = yield* onDisk(seed);
+				const bundle = yield* Bundle.load({ root: join(dir, "okf") });
+				const plan = yield* planMigrationFixes(optionsFor(bundle));
+				assert.isTrue(plan.edits.some((e) => e.path === "sub/b.md"));
+				yield* Effect.promise(async () => {
+					await rename(join(dir, "okf", "sub"), join(dir, "okf", "sub-real"));
+					await symlink("sub-real", join(dir, "okf", "sub"));
+				});
+				const written = yield* writeMigrationPlan(bundle, plan, false);
+				assert.isFalse(written.edits.some((e) => e.path === "sub/b.md"));
+				assert.isTrue(
+					written.refused.some(
+						(r) =>
+							r.file === "sub/b.md" &&
+							r.reason === "sub/b.md is a link to sub-real/b.md, so it is not written; fix the file it points to",
+					),
+				);
+				assert.notInclude(yield* text(dir, "okf/sub-real/b.md"), "(/");
+			}).pipe(Effect.scoped, Effect.provide(TestPlatform)),
+		);
+
 		it.effect(
 			"a directory linked out after the load is refused, a dry run reports it, and nothing outside is written",
 			() =>
@@ -967,6 +993,160 @@ describe("migration fixes", () => {
 				const cleanWritten = yield* writeMigrationPlan(cleanBundle, cleanPlan, false);
 				assert.deepStrictEqual(cleanWritten.refused, []);
 				assert.include(yield* text(clean, "okf/index.md"), 'okf_version: "0.3"');
+			}).pipe(Effect.scoped, Effect.provide(TestPlatform)),
+		);
+
+		/**
+		 * A plan whose read of `sub/b.md` runs `swap` the instant before it reads (after the plan's own link check passed),
+		 * and, when given, `undo` at the verdict's first look at the root. Both points are fixed by the kit's documented call
+		 * order, not by counting: a confined `readText` is `realPath(root)`, the check, `readFile(real)`, the check (it never
+		 * resolves the root again), so the only `readFile` of the file is the read, and the next `realPath` of the root is
+		 * the first call of the `checkConfined` that classifies the refusal. `state` says whether each ran, so a hook that
+		 * never fired fails loudly instead of leaving a vacuous test.
+		 */
+		const raceAtPlanRead = (dir: string, swap: (target: string) => void, undo?: (target: string) => void) => {
+			const target = realpathSync(join(dir, "okf", "sub", "b.md"));
+			const root = join(dir, "okf");
+			const state = { fired: false, undone: false };
+			const platform = callHook((method, path) => {
+				if (!state.fired) {
+					if (method === "readFile" && path === target) {
+						state.fired = true;
+						swap(target);
+					}
+					return;
+				}
+				if (undo !== undefined && !state.undone && method === "realPath" && path === root) {
+					state.undone = true;
+					undo(target);
+				}
+			});
+			return { platform, state, target };
+		};
+		const planUnderRace = (dir: string, race: ReturnType<typeof raceAtPlanRead>) =>
+			Effect.gen(function* () {
+				const bundle = yield* Bundle.load({ root: join(dir, "okf") });
+				return yield* planMigrationFixes(optionsFor(bundle)).pipe(Effect.provide(race.platform));
+			});
+		const swapForInBundleLink = (target: string) => {
+			renameSync(target, join(dirname(target), "b2.md"));
+			symlinkSync("b2.md", target);
+		};
+
+		it.effect(
+			"a link that stays inside, swapped in during the plan's read, is named and does not block the version",
+			() =>
+				Effect.gen(function* () {
+					const dir = yield* onDisk(seed);
+					const race = raceAtPlanRead(dir, swapForInBundleLink);
+					const plan = yield* planUnderRace(dir, race);
+					assert.isTrue(race.state.fired, "the swap must land at the plan's read of sub/b.md");
+					assert.deepStrictEqual(
+						plan.refused.filter((r) => r.file === "sub/b.md").map((r) => r.reason),
+						["sub/b.md is a link to sub/b2.md, so it is not written; fix the file it points to"],
+					);
+					assert.isUndefined(versionRefusal(plan), "an alias is not a link out of the bundle");
+					assert.isFalse(plan.edits.some((e) => e.path === "sub/b.md"));
+				}).pipe(Effect.scoped, Effect.provide(TestPlatform)),
+		);
+
+		it.effect("a link out of the bundle swapped in during the plan's read is links-out and holds the version", () =>
+			Effect.gen(function* () {
+				const dir = yield* onDisk(seed);
+				const race = raceAtPlanRead(dir, (target) => {
+					rmSync(target);
+					symlinkSync(join(dir, "outside", "x.md"), target);
+				});
+				const plan = yield* planUnderRace(dir, race);
+				assert.isTrue(race.state.fired, "the swap must land at the plan's read of sub/b.md");
+				assert.isTrue(plan.refused.some((r) => r.file === "sub/b.md" && r.reason === `sub/b.md ${LINKS_OUT}`));
+				assert.include(versionRefusal(plan)?.reason ?? "", "sub/b.md");
+				assert.strictEqual(yield* text(dir, "outside/x.md"), OUTSIDE);
+			}).pipe(Effect.scoped, Effect.provide(TestPlatform)),
+		);
+
+		it.effect("a swap undone before the verdict reads as changed while it was read, not as a link", () =>
+			Effect.gen(function* () {
+				const dir = yield* onDisk(seed);
+				const race = raceAtPlanRead(dir, swapForInBundleLink, (target) => {
+					rmSync(target);
+					renameSync(join(dirname(target), "b2.md"), target);
+				});
+				const plan = yield* planUnderRace(dir, race);
+				assert.isTrue(race.state.fired, "the swap must land at the plan's read of sub/b.md");
+				assert.isTrue(race.state.undone, "the swap must be undone at the verdict's first look at the root");
+				assert.deepStrictEqual(
+					plan.refused.filter((r) => r.file === "sub/b.md").map((r) => r.reason),
+					["sub/b.md changed while it was read; try again"],
+				);
+				assert.isUndefined(versionRefusal(plan), "a changed file is not a link out of the bundle");
+			}).pipe(Effect.scoped, Effect.provide(TestPlatform)),
+		);
+
+		/**
+		 * After the load, `okf/sub` becomes a link to `okf/X`, which is inside the bundle, and `okf/X/b.md` becomes a link to
+		 * `to`: the check refuses at the FIRST link (`sub`, whose target is inside), while the file's whole real path is `to`.
+		 * Lexical arithmetic on the first link's target (`X` plus the rest of the path) reads this as an inside alias even
+		 * when `to` is outside the bundle.
+		 */
+		const nestUnderInsideLink = (dir: string, to: string) =>
+			Effect.promise(async () => {
+				await mkdir(join(dir, "okf", "Y"), { recursive: true });
+				await writeFile(join(dir, "okf", "Y", "real.md"), "---\ntype: note\n---\n\nInside\n");
+				await rename(join(dir, "okf", "sub"), join(dir, "okf", "X"));
+				await rm(join(dir, "okf", "X", "b.md"));
+				await symlink(to, join(dir, "okf", "X", "b.md"));
+				await symlink(join(dir, "okf", "X"), join(dir, "okf", "sub"));
+			});
+
+		it.effect("a link under a link, the lower one leaving the bundle, is a link out and holds the version", () =>
+			Effect.gen(function* () {
+				const dir = yield* onDisk(seed);
+				const bundle = yield* Bundle.load({ root: join(dir, "okf") });
+				yield* nestUnderInsideLink(dir, join(dir, "outside", "x.md"));
+				const plan = yield* planMigrationFixes(optionsFor(bundle));
+				assert.deepStrictEqual(
+					plan.refused.filter((r) => r.file === "sub/b.md").map((r) => r.reason),
+					[`sub/b.md ${LINKS_OUT}`],
+				);
+				assert.include(versionRefusal(plan)?.reason ?? "", "sub/b.md");
+				assert.isFalse(plan.edits.some((e) => e.path === "index.md"));
+				assert.strictEqual(yield* text(dir, "outside/x.md"), OUTSIDE);
+			}).pipe(Effect.scoped, Effect.provide(TestPlatform)),
+		);
+
+		it.effect("a link under a link, both staying inside, names the true final location and is not a link out", () =>
+			Effect.gen(function* () {
+				const dir = yield* onDisk(seed);
+				const bundle = yield* Bundle.load({ root: join(dir, "okf") });
+				yield* nestUnderInsideLink(dir, join(dir, "okf", "Y", "real.md"));
+				const plan = yield* planMigrationFixes(optionsFor(bundle));
+				assert.deepStrictEqual(
+					plan.refused.filter((r) => r.file === "sub/b.md").map((r) => r.reason),
+					["sub/b.md is a link to Y/real.md, so it is not written; fix the file it points to"],
+				);
+				assert.isUndefined(versionRefusal(plan), "an alias is not a link out of the bundle");
+			}).pipe(Effect.scoped, Effect.provide(TestPlatform)),
+		);
+
+		it.effect("a link to a root file whose name begins with two dots is an inside link, not a link out", () =>
+			Effect.gen(function* () {
+				const dir = yield* onDisk({
+					...V03_PROJECT,
+					"okf/index.md": '---\nokf_version: "0.2"\n---\n\n# Root\n',
+					"okf/x.md": "---\ntype: note\n---\n\nRoot x\n",
+					"okf/..foo.md": "---\ntype: note\n---\n\nSee [x](x.md).\n",
+				});
+				yield* Effect.promise(async () => {
+					await mkdir(join(dir, "okf", "a"), { recursive: true });
+					await symlink(join("..", "..foo.md"), join(dir, "okf", "a", "alias.md"));
+				});
+				const bundle = yield* Bundle.load({ root: join(dir, "okf") });
+				const plan = yield* planMigrationFixes(optionsFor(bundle));
+				assert.deepStrictEqual(
+					plan.refused.filter((r) => r.file === "a/alias.md").map((r) => r.reason),
+					["a/alias.md is a link to ..foo.md, so it is not written; fix the file it points to"],
+				);
 			}).pipe(Effect.scoped, Effect.provide(TestPlatform)),
 		);
 

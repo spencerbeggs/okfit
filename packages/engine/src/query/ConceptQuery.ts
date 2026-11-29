@@ -1,9 +1,10 @@
 import type { DerivedStatus, GraphNodeKind, LoadedBundle, LoadedConcept, OkfitConfig } from "@okfit/core";
 import { ConceptId, Derive, Graph } from "@okfit/core";
 import type { ConceptSignal } from "@okfit/profiles";
-import { Effect, Option } from "effect";
+import { Effect, Option, Result } from "effect";
 import { changedConceptIds } from "../changedDuringLoad.js";
 import { QueryConceptNotFoundError, QueryUnknownVocabularyError } from "../errors.js";
+import type { ConceptRef, SetGraphResult } from "../graph/runSet.js";
 
 /**
  * Filter for {@link ConceptQuery.list}. Every field is optional; an absent
@@ -48,6 +49,32 @@ export interface ConceptNeighbor {
 	readonly id: string;
 	readonly kind: GraphNodeKind;
 	readonly concept: LoadedConcept | null;
+}
+
+/** A concept of a set with the bundle it is in. @public */
+export interface BundleConcept {
+	readonly bundle: string;
+	readonly concept: LoadedConcept;
+}
+
+/** A graph neighbour in a set: {@link ConceptNeighbor} with the bundle its node is in. @public */
+export interface SetConceptNeighbor extends ConceptNeighbor {
+	readonly bundle: string;
+}
+
+/** One bundle's input to {@link ConceptQuery.listInSet}: what `list` takes for a single bundle, with the bundle's name. @public */
+export interface SetConceptMember {
+	readonly name: string;
+	readonly bundle: LoadedBundle;
+	readonly config: OkfitConfig;
+	readonly signals: ReadonlyMap<string, ConceptSignal>;
+}
+
+/** The neighbours of one concept of a set. @public */
+export interface SetNeighbors {
+	readonly ref: ConceptRef;
+	readonly outgoing: ReadonlyArray<SetConceptNeighbor>;
+	readonly incoming: ReadonlyArray<SetConceptNeighbor>;
 }
 
 const byId = (a: LoadedConcept, b: LoadedConcept): number => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
@@ -213,6 +240,74 @@ export const ConceptQuery = {
 				id: resolved.id,
 				outgoing: graph.successors(resolved.id).map(project),
 				incoming: graph.predecessors(resolved.id).map(project),
+			};
+		}),
+	/**
+	 * {@link ConceptQuery.list} over several bundles: each concept comes with its bundle, bundles in the order given and
+	 * concepts by id within one. A type or tag is judged against each bundle's own vocabulary, so a bundle that does not
+	 * declare it contributes nothing; a value that no bundle declares fails as `list` does (the first bundle's error).
+	 */
+	listInSet: (
+		members: ReadonlyArray<SetConceptMember>,
+		filter: ConceptFilter,
+	): Effect.Effect<ReadonlyArray<BundleConcept>, QueryUnknownVocabularyError> =>
+		Effect.gen(function* () {
+			const found: Array<BundleConcept> = [];
+			let firstFailure: QueryUnknownVocabularyError | undefined;
+			let succeeded = 0;
+			for (const member of members) {
+				const listed = yield* Effect.result(ConceptQuery.list(member.bundle, member.config, filter, member.signals));
+				if (Result.isFailure(listed)) {
+					firstFailure ??= listed.failure;
+					continue;
+				}
+				succeeded += 1;
+				for (const concept of listed.success) found.push({ bundle: member.name, concept });
+			}
+			if (succeeded === 0 && firstFailure !== undefined) return yield* Effect.fail(firstFailure);
+			return found;
+		}),
+
+	/**
+	 * {@link ConceptQuery.neighbors} over a set graph: the concept's neighbours in its own bundle, then those across
+	 * bundles (`reference` and `sibling` edges), each with the bundle its node is in. A neighbour in a bundle that was loaded but
+	 * not selected carries its concept too (`null` still means a node that is not a concept), and an incoming edge from an unselected bundle is not seen: `cross` holds only edges
+	 * whose source is selected. A bundle that is not in the result, or an id that names no concept of it, fails as `neighbors` does.
+	 */
+	neighborsInSet: (result: SetGraphResult, ref: ConceptRef): Effect.Effect<SetNeighbors, QueryConceptNotFoundError> =>
+		Effect.gen(function* () {
+			const home = result.loaded.find((member) => member.entry.name === ref.bundle);
+			if (home === undefined) {
+				return yield* Effect.fail(new QueryConceptNotFoundError({ id: ref.id, reason: "not-a-concept" }));
+			}
+			const own = yield* ConceptQuery.neighbors(home.bundle, ref.id);
+			const here = (neighbor: ConceptNeighbor): SetConceptNeighbor => ({ ...neighbor, bundle: ref.bundle });
+			const across = (other: ConceptRef): SetConceptNeighbor => ({
+				id: other.id,
+				bundle: other.bundle,
+				kind: "concept",
+				concept: result.present.get(other.bundle)?.concepts.get(other.id as ConceptId) ?? null,
+			});
+			const unique = (neighbors: ReadonlyArray<SetConceptNeighbor>): ReadonlyArray<SetConceptNeighbor> => {
+				const seen = new Set<string>();
+				return neighbors.filter((n) => {
+					const key = JSON.stringify([n.bundle, n.id]);
+					if (seen.has(key)) return false;
+					seen.add(key);
+					return true;
+				});
+			};
+			const is = (a: ConceptRef) => a.bundle === ref.bundle && a.id === own.id;
+			return {
+				ref: { bundle: ref.bundle, id: own.id },
+				outgoing: unique([
+					...own.outgoing.map(here),
+					...result.graph.cross.filter((edge) => is(edge.from)).map((edge) => across(edge.to)),
+				]),
+				incoming: unique([
+					...own.incoming.map(here),
+					...result.graph.cross.filter((edge) => is(edge.to)).map((edge) => across(edge.from)),
+				]),
 			};
 		}),
 } as const;

@@ -16,6 +16,7 @@ import { Effect } from "effect";
 import { ERROR_PROJECTS, V03_PROJECT } from "../../../engine/__test__/fixtures/bundles.js";
 import { copyFixtureInto, makeSandbox, writeSeedInto } from "./utils/fixtures.js";
 import { runOkfit } from "./utils/okfit.js";
+import { withoutSetKeys } from "./utils/set.js";
 
 const PROFILES_FIXTURES = resolve(import.meta.dirname, "..", "..", "..", "profiles", "__test__", "fixtures");
 const CLEAN_FIXTURE = join(PROFILES_FIXTURES, "software-project");
@@ -82,7 +83,7 @@ describe("okfit stale --format json", () => {
 			} = JSON.parse(result.stdout) as Record<string, unknown>;
 			assert.match(String(reportedVersion), /^\d+\.\d+\.\d+/);
 			assert.match(String(engineVersion), /^\d+\.\d+\.\d+/);
-			assert.deepStrictEqual(envelope, {
+			assert.deepStrictEqual(withoutSetKeys(envelope), {
 				schema: 1,
 				producer: "okfit",
 				distribution: null,
@@ -175,7 +176,7 @@ describe("okfit stale: malformed stale_after (OKF 0.3 section 5.5)", () => {
 				readonly items: ReadonlyArray<unknown>;
 				readonly malformed: ReadonlyArray<unknown>;
 			};
-			assert.deepStrictEqual(envelope.malformed, [{ id: "metrics/margin", stale_after: "not-a-date" }]);
+			assert.deepStrictEqual(withoutSetKeys(envelope.malformed), [{ id: "metrics/margin", stale_after: "not-a-date" }]);
 			assert.strictEqual(envelope.summary.malformed, 1);
 			// the malformed one is never listed as stale
 			assert.strictEqual(envelope.summary.stale, envelope.items.length);

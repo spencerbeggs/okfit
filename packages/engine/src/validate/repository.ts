@@ -1,6 +1,8 @@
+import { confineReal } from "@effected/walker";
 import type { DiagnosticSeverity, LoadedBundle, LoadedConcept } from "@okfit/core";
 import { Diagnostic, DiagnosticRange, OkfVersion } from "@okfit/core";
-import { Effect, FileSystem, Path } from "effect";
+import type { PlatformError } from "effect";
+import { Effect, FileSystem, Option, Path } from "effect";
 
 /**
  * Where a resource candidate lies: inside the bundle (OKF's own resolution) or
@@ -175,3 +177,47 @@ export const outsideProjectDiagnostic = (
 		...(range === undefined ? {} : { range }),
 	});
 };
+
+/** A failure that means "there is nothing there" rather than "the disk could not be read". */
+const isAbsence = (error: PlatformError.PlatformError): boolean =>
+	error.reason._tag === "NotFound" || error.reason._tag === "BadResource";
+
+/**
+ * The real path of `candidate` when it stays inside `base`'s real path, else `None`: outside, a NUL byte, or
+ * anything that stops the candidate's real path from being resolved (a dangling link, a link loop, a link into an
+ * unreadable directory). A candidate that does not exist yet is not one of those: the kit resolves an absent tail
+ * lexically from its real existing ancestor and answers contained, and callers (`readGoverning`, the bundle roots)
+ * rely on that. A failure to resolve the candidate otherwise means containment cannot be proved, so the answer is
+ * "not contained" whatever the reason and its text is never surfaced. Only the BASE (the trusted checkout
+ * or project root) propagates a failure other than absence. Built on the kit's `confineReal`, the one real-path
+ * resolution that decides containment; `candidate` is never read or listed.
+ *
+ * @internal
+ */
+export const confinedReal = (
+	base: string,
+	candidate: string,
+): Effect.Effect<Option.Option<string>, PlatformError.PlatformError, FileSystem.FileSystem | Path.Path> =>
+	Effect.flatMap(realOrAbsent(base), (realBase) =>
+		Option.isNone(realBase)
+			? Effect.succeed(Option.none<string>())
+			: confineReal(base, candidate).pipe(
+					Effect.map(Option.some),
+					Effect.catchTag("PathEscapeError", () => Effect.succeed(Option.none<string>())),
+				),
+	);
+
+/**
+ * `FileSystem.realPath`, or `None` when the path is absent; any other failure propagates.
+ *
+ * @internal
+ */
+export const realOrAbsent = (
+	target: string,
+): Effect.Effect<Option.Option<string>, PlatformError.PlatformError, FileSystem.FileSystem> =>
+	Effect.flatMap(FileSystem.FileSystem, (fs) =>
+		fs.realPath(target).pipe(
+			Effect.map(Option.some),
+			Effect.catchIf(isAbsence, () => Effect.succeed(Option.none<string>())),
+		),
+	);

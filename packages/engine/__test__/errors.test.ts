@@ -2,6 +2,7 @@ import { assert, describe, it } from "@effect/vitest";
 import { ConfigValidationError } from "@effected/config-file";
 import { OkfitConfig } from "@okfit/core";
 import { Effect, Option, Runtime, Schema } from "effect";
+import { BundleSetConfigError, UnknownBundleError } from "../src/config/set.js";
 import {
 	ConfigMalformedError,
 	ConfigPathNotFoundError,
@@ -262,5 +263,16 @@ describe("VerifyNotCurrentError", () => {
 			error.message,
 			'"metrics/margin" was last changed at 2026-09-16T12:00:00Z, after the verification time 2026-09-16T11:59:59Z; a verification before the last change does not count (OKF 0.3 §5.3). Verify at or after 2026-09-16T12:00:00Z, or omit --at to verify now',
 		);
+	});
+});
+
+describe("the refused requests about a bundle set", () => {
+	it("UnknownBundleError and BundleSetConfigError carry exit code 64, a refused request", () => {
+		const unknown = new UnknownBundleError({ name: "nope", declared: ["okf", "kit"] });
+		assert.strictEqual(unknown[Runtime.errorExitCode], 64);
+		assert.strictEqual(unknown.message, 'unknown bundle "nope"; declared: okf, kit');
+		const clash = new BundleSetConfigError({ reason: "bundles share one directory", declarations: ["a", "b"] });
+		assert.strictEqual(clash[Runtime.errorExitCode], 64);
+		assert.strictEqual(clash.message, "bundles share one directory: a; b");
 	});
 });

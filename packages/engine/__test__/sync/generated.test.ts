@@ -514,6 +514,43 @@ describe("syncGenerated: body-digest design (issue #19)", () => {
 	);
 
 	it.effect(
+		"a file that is not valid UTF-8 is refused by name and left byte-identical (the loader read it leniently)",
+		() =>
+			Effect.gen(function* () {
+				const dir = yield* Effect.promise(() => mkdtemp(join(tmpdir(), "okfit-sync-utf8-")));
+				try {
+					const staleDigest = yield* digestOf(SOURCE);
+					const text = SOURCE.replace(
+						"title: Digested",
+						`title: Digested\ngenerated:\n  by: human:okfit-test\n  at: 2020-01-01T00:00:00Z\n  body_sha256: ${staleDigest}`,
+					);
+					const file = join(dir, "module.md");
+					const bytes = Buffer.concat([Buffer.from(text, "utf8"), Buffer.from([0xff, 0xfe, 0x20, 0x62, 0x61, 0x64])]);
+					yield* Effect.promise(() => writeFile(file, bytes));
+					const concept = conceptWith(
+						OTHER_SOURCE,
+						Generated.make({ by: "human:okfit-test", body_sha256: staleDigest }),
+					);
+					const error = (yield* Effect.flip(
+						syncGenerated(bundleWith(concept, dir), {
+							provenance: new Map([[concept.id, committed]]),
+							renames: RENAMES,
+							dryRun: false,
+						}).pipe(Effect.provide(TestPlatform)),
+					)) as { readonly _tag: string; readonly message: string; readonly reason: { readonly _tag: string } };
+					assert.strictEqual(error._tag, "PlatformError");
+					assert.strictEqual(error.reason._tag, "InvalidData");
+					assert.include(error.message, file);
+					assert.include(error.message, "not valid UTF-8");
+					const after = yield* Effect.promise(() => readFile(file));
+					assert.isTrue(Buffer.compare(after, bytes) === 0, "the file must be byte-identical");
+				} finally {
+					yield* Effect.promise(() => rm(dir, { recursive: true, force: true }));
+				}
+			}),
+	);
+
+	it.effect(
 		"drift on a legacy concept: re-stamps at, moves the digest to integrity, and reports written and migrated",
 		() =>
 			Effect.gen(function* () {

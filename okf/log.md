@@ -1,5 +1,46 @@
 # Log
 
+## 2026-11-29
+
+* Added A bundle is a path, and a mount is how it gets there
+* Added A bundle's own config governs validation and the consumer's governs presence, location, access and context
+* Added A bundle's project root is its own, and a reference root widens what okfit may read
+* Added A file that is not valid UTF-8 is refused by name, never rewritten
+* Added A knowledge repository is flat, one directory per bundle, and one or several repositories are both supported
+* Added A missing mount is not mounted, never an error, and a set with no bundle of its own has no bundle to serve
+* Added A reference to another bundle or to code is name:path, declared per bundle, with four outcomes
+* Added A refused link is classified by the file's whole real path
+* Added A shell write into a bundle of a set with no bundle of its own is not validated
+* Added Access is read or read-write, and okfit's own writers refuse a read-only bundle
+* Added Agents submit per task and generated files are regenerated, not merged
+* Added Bundle set
+* Added Checkout
+* Added Each bundle picks its own profile, and one Project at the bundle root is a per-bundle rule
+* Added Knowledge repository
+* Added Reference root
+* Added Several bundles, mounted bundles and visibility
+* Added Some commands act on one bundle and need --bundle when several are present
+* Added The MCP server, the language server and the VS Code extension serve one bundle
+* Added The local config file is a project-tier overlay, never part of discovery
+* Added The terms are bundle set, checkout, knowledge repository and reference root, and a name is two to 32 characters
+* Added okfit mv does not rewrite references held by other bundles
+* Updated AI Plugins
+* Updated Agent plugin hooks contract
+* Updated CLI
+* Updated Config discovery is assembled through AppConfig.layer, not a hand-rolled resolver chain
+* Updated Core
+* Updated Engine
+* Updated Exit codes are a fixed six-value total order
+* Updated LSP
+* Updated MCP
+* Updated Repository resources are classified by where they resolve
+* Updated The validate hook fires PostToolUse, not PreToolUse
+* Updated VS Code Extension
+* Updated okfit
+* Updated okfit CLI — validate, init, context, verify, query, sync, lint, graph, stale
+* Updated okfit config file schema
+* Updated okfit-mcp — MCP tool and resource contract
+
 ## 2026-11-28
 
 * Updated CLI

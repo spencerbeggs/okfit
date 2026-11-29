@@ -1,9 +1,10 @@
+import { AtomicFile } from "@effected/files";
 import { MarkdownEdit } from "@effected/markdown";
 import type { Actor, ConceptId, Integrity, LoadedBundle, LoadedConcept } from "@okfit/core";
 import { Timestamp, generatedAtIsFuture, verificationBlockingRestamp } from "@okfit/core";
 import type { UncommittedReason } from "@okfit/profiles";
 import { Derivation, PUBLICATION_TYPE, Trust } from "@okfit/profiles";
-import { DateTime, Effect, FileSystem, Option, Path, Result, Schema } from "effect";
+import { DateTime, Effect, Option, Path, Result, Schema } from "effect";
 import { FrontmatterEdits } from "../edits/FrontmatterEdits.js";
 import {
 	locateIntegrity,
@@ -24,7 +25,7 @@ import {
 	rendersKeyFor,
 } from "./legacyKeys.js";
 import type { PendingWrite } from "./write.js";
-import { readSourceKeepingBom, writeAtomic } from "./write.js";
+import { writeAtomic } from "./write.js";
 
 /**
  * The `SkipReason` members contract §6.2's algorithm can actually produce — a
@@ -271,7 +272,6 @@ export const syncGenerated = Effect.fn("okfit/sync/syncGenerated")(function* (
 	bundle: LoadedBundle,
 	options: SyncGeneratedOptions,
 ) {
-	const fs = yield* FileSystem.FileSystem;
 	const path = yield* Path.Path;
 	const { provenance, dryRun, agent, scope, pending, renames } = options;
 	const nowStamp = options.now === undefined ? undefined : DateTime.startOf(options.now, "second");
@@ -335,7 +335,7 @@ export const syncGenerated = Effect.fn("okfit/sync/syncGenerated")(function* (
 		// The key rename is a pure token edit: it needs no provenance, no `generated` block and no body check.
 		// So it is planned first, and a concept that cannot be stamped still gets the rename-only write below.
 		const absolutePath = path.join(bundle.root, concept.path);
-		const source = keyCandidate ? yield* readSourceKeepingBom(fs, absolutePath) : undefined;
+		const source = keyCandidate ? (yield* AtomicFile.readText(absolutePath)).text : undefined;
 		const keyPlan =
 			source === undefined
 				? NO_KEY_PLAN
@@ -451,7 +451,7 @@ export const syncGenerated = Effect.fn("okfit/sync/syncGenerated")(function* (
 			encodedAt = encodeAt(settled._tag === "restamp" && nowStamp !== undefined ? nowStamp : final);
 		}
 
-		const fileSource = source ?? (yield* readSourceKeepingBom(fs, absolutePath));
+		const fileSource = source ?? (yield* AtomicFile.readText(absolutePath)).text;
 		const { text, bom } = stripBom(fileSource);
 		const newline = detectNewline(text);
 

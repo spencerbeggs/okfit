@@ -1,31 +1,29 @@
 import { CliExit, CliFormat } from "@effected/cli-kit";
 import { Git } from "@effected/git";
 import { CurrentDistribution } from "@effected/kit";
-import { OKF_SPEC_VERSION, OkfVersion } from "@okfit/core";
+import { OKF_SPEC_VERSION } from "@okfit/core";
 import type { JsonFixes, MigrationFixKind } from "@okfit/engine";
 import {
 	JsonEnvelope,
 	Now,
 	Targets,
 	applyMigrationFixes,
-	collect,
-	forDiagnostics,
-	json,
 	jsonError,
 	planMigrationFixes,
 	provideConfig,
 	provideDocuments,
-	resolveProjectConfig,
-	run,
+	runSet,
 } from "@okfit/engine";
 import { GitHistory } from "@okfit/profiles";
 import { Console, Effect, Layer, Option, Path, Schema } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
+import { bundleFlag, noLocalFlag, verboseFlag } from "../internal/bundle-flag.js";
+import { presentOf, printSources, resolveSet, soleBundle, targetsAgree } from "../internal/bundle-set.js";
 import { Format, withFormat } from "../internal/format.js";
 import { summaryRefusals } from "../internal/migrationSummary.js";
-import { printDiagnostics } from "../internal/print-diagnostics.js";
+import { printSetText } from "../internal/print-set.js";
+import { reportEnvelope, reportOf } from "../internal/report-set.js";
 import { rootFlag } from "../internal/root.js";
-import { scopeTo } from "../internal/scope.js";
 import { readDocumentText } from "../internal/stdin.js";
 import { ValidateUsageError } from "../internal/validate-usage.js";
 import { CLI_VERSION } from "../version.js";
@@ -122,7 +120,9 @@ export const validateCommand = Command.make(
 		targets: targetsArg,
 		root: rootFlag,
 		config: configFlag,
-
+		bundle: bundleFlag,
+		noLocal: noLocalFlag,
+		verbose: verboseFlag,
 		skipProvenance: skipProvenanceFlag,
 		document: documentFlag,
 		target: targetFlag,
@@ -141,43 +141,55 @@ export const validateCommand = Command.make(
 			const body = Effect.gen(function* () {
 				// Inside the wrapped body so a refusal under --format json also prints the K-22 error envelope.
 				yield* checkUsage(input);
-				const resolved = yield* resolveProjectConfig({
-					pathArg: input.root,
-					explicitConfigPath: input.config,
+				const project = yield* resolveSet({
+					root: input.root,
+					config: input.config,
+					bundle: input.bundle,
+					noLocal: input.noLocal,
 					cwd,
 				});
-				const { bundleRoot, config: merged, profile } = resolved;
+				const { set, selected } = project;
+				// A bundle is rewritten or overlaid one at a time: with several present, the caller names it.
+				if (!project.named && (input.fix || Option.isSome(input.document))) {
+					yield* soleBundle(project, "--fix and --document");
+				}
+				yield* targetsAgree(project, input.targets, cwd);
+				if (input.verbose) yield* printSources(set);
 
+				const documentEntry = presentOf(selected)[0];
 				const documents = Option.isSome(input.document)
 					? [{ path: input.document.value, text: yield* readDocumentText(input.document.value) }]
 					: [];
 				const target = Option.getOrUndefined(input.target);
-				const runOnce = run({
-					root: bundleRoot,
-					projectRoot: resolved.projectRoot,
-					config: merged,
-					profile,
+				const runOnce = runSet({
+					set,
+					bundles: selected,
 					now,
-					configPath: resolved.configPath,
 					skipProvenance: input.skipProvenance,
 					// exactOptionalPropertyTypes: omit the key rather than set it to undefined.
 					...(target === undefined ? {} : { target }),
-				}).pipe(provideDocuments(bundleRoot, documents), Effect.provide(Layer.mergeAll(Git.layer, GitHistory.layer)));
+				}).pipe(
+					provideDocuments(documentEntry?.root ?? set.projectRoot, documents),
+					Effect.provide(Layer.mergeAll(Git.layer, GitHistory.layer)),
+				);
 				let result = yield* runOnce;
 
 				// R38: plan and apply, then reload and report what remains. Positional targets narrow the fixes too.
 				let fixes: JsonFixes | undefined;
-				if (input.fix && target !== undefined) {
+				const fixRun = result.runs.find((run) => Option.isSome(run.result));
+				if (input.fix && target !== undefined && fixRun !== undefined && Option.isSome(fixRun.result)) {
+					const fixBundle = fixRun.result.value.bundle;
 					const files =
 						input.targets.length === 0
 							? undefined
-							: (yield* Targets.resolve(input.targets, result.bundle, cwd, { files: true })).map((t) => t.path);
+							: (yield* Targets.resolve(input.targets, fixBundle, cwd, { files: true })).map((t) => t.path);
 					const plan = yield* applyMigrationFixes({
-						bundle: result.bundle,
-						config: merged,
+						bundle: fixBundle,
+						config: fixRun.entry.config,
 						target,
 						now,
 						dryRun: input.dryRun,
+						entry: fixRun.entry,
 						...(files === undefined ? {} : { files }),
 						...(input.only.length === 0 ? {} : { only: input.only }),
 					});
@@ -190,24 +202,22 @@ export const validateCommand = Command.make(
 					if (!input.dryRun && plan.edits.length > 0) result = yield* runOnce;
 				}
 
-				const all = collect(result.report.conformance, result.report.lint, result.profileDiagnostics, result.migration);
-				const diagnostics = yield* scopeTo(all, input.targets, result.bundle, cwd);
-				const code = forDiagnostics(diagnostics);
+				const report = yield* reportOf({
+					result,
+					named: project.named,
+					targets: input.targets,
+					cwd,
+				});
+				const { diagnostics, code } = report;
 
 				if (input.format === "json") {
-					const envelope = json({
-						okfitVersion: CLI_VERSION,
-						producer: "okfit",
-						okfVersion: Option.getOrNull(OkfVersion.declared(result.bundle)),
-						root: bundleRoot,
-						profile: Option.match(profile, { onNone: () => null, onSome: (p) => p.name }),
-						exitCode: code,
-						concepts: result.bundle.concepts.size,
-						diagnostics,
-						// exactOptionalPropertyTypes: omit the key rather than set it to undefined.
+					const envelope = reportEnvelope({
+						set,
+						result,
+						report,
+						distribution,
 						...(target === undefined ? {} : { target }),
 						...(fixes === undefined ? {} : { fixes }),
-						...(Option.isSome(distribution) ? { distribution: distribution.value } : {}),
 					});
 					yield* CliFormat.printJson(Schema.encodeSync(JsonEnvelope)(envelope), { indent: 0 });
 				} else {
@@ -232,28 +242,35 @@ export const validateCommand = Command.make(
 					// overlay the findings came from (#498). A report never fails because this plan did: it falls back to no refusals.
 					const refused =
 						target === undefined
-							? []
-							: yield* summaryRefusals(
-									planMigrationFixes({ bundle: result.bundle, config: merged, target, now }).pipe(
-										provideDocuments(bundleRoot, documents),
+							? undefined
+							: new Map(
+									yield* Effect.forEach(result.runs, (run) =>
+										Option.isNone(run.result)
+											? Effect.succeed([run.entry.name, []] as const)
+											: Effect.map(
+													summaryRefusals(
+														planMigrationFixes({
+															bundle: run.result.value.bundle,
+															config: run.entry.config,
+															target,
+															now,
+														}).pipe(provideDocuments(run.entry.root, documents)),
+													),
+													(refusals) => [run.entry.name, refusals] as const,
+												),
 									),
 								);
-					yield* printDiagnostics({
+					yield* printSetText({
+						set,
+						runs: result.runs,
 						diagnostics,
+						named: project.named,
 						cwd,
-						bundleRoot,
 						path,
-						concepts: result.bundle.concepts.size,
-						refused,
 						fix: input.fix,
 						...(target === undefined ? {} : { target }),
+						...(refused === undefined ? {} : { refused }),
 					});
-					// #493: a hint, once per run, on stderr; not a finding, so it never changes the exit code.
-					if (result.legacyKeys.length > 0) {
-						yield* Console.error(
-							`hint: ${result.legacyKeys.length} concept(s) still use okfit's old frontmatter key names; run okfit sync to rename them`,
-						);
-					}
 				}
 
 				yield* CliExit.set(code);

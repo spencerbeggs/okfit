@@ -1,12 +1,12 @@
 ---
 type: Decision
 title: Config discovery is assembled through AppConfig.layer, not a hand-rolled resolver chain
-description: The CLI resolves project config through @effected/app's AppConfig.layer, varying only its resolvers/xdg/systemEtc options per branch, rather than building ConfigFile.layer directly with a hand-rolled projectResolver.
+description: okfit resolves project config through @effected/app's AppConfig.layer, varying only its resolvers/xdg/systemEtc options per branch, rather than building ConfigFile.layer directly with a hand-rolled projectResolver.
 tags:
   - architecture
 generated:
   by: okfit/claude-code
-  at: 2026-10-11T14:44:29Z
+  at: 2026-11-29T06:13:47Z
 status: stable
 verified:
   - by: human:spencer
@@ -17,7 +17,7 @@ verified:
     at: 2026-10-11T15:55:11Z
 x-okfit-integrity:
   generated:
-    body: 31be4989b93de26a
+    body: b93d7096c512be64
   verified:
     by: human:spencer
     at: 2026-10-11T15:55:11Z
@@ -52,7 +52,7 @@ pair, so the earlier objection no longer holds.
 
 ## Decision
 
-`buildConfigLayer` (`packages/cli/src/config/layer.ts:50-82`) is ONE
+`buildConfigLayer` (`packages/engine/src/config/layer.ts`) is ONE
 `AppConfig.layer(OkfitConfigFile, ...)` call in both branches; only the
 chain options vary:
 
@@ -65,7 +65,7 @@ chain options vary:
   `$XDG_CONFIG_HOME/okfit/config.toml` and the native probe behind it.
 
 The `upwardWalk` resolver is named `"project"` so
-`resolveProjectRoot` (`packages/cli/src/config/anchor.ts:63-79`) can read
+`resolveProjectRoot` (`packages/engine/src/config/anchor.ts`) can read
 the winning source's `match.dir` directly for the anchor, instead of
 re-deriving it from the discovered path's tail. The anchor each winning source yields:
 
@@ -82,6 +82,16 @@ An explicit `--config` short-circuits to exactly one resolver, so an
 unrelated ambient config file can never merge into the one the caller
 named; a single chain that always included the upward walk and XDG would
 contradict what "explicit" means.
+
+**The local overlay.** After discovery picks the winner,
+`resolveProjectConfig` (`packages/engine/src/config/resolve.ts`) reads the
+git-ignored `.local.toml` sibling of the winning file, when the winner is a
+project file or the `--config` file, and folds it over the file with the config
+merge before the profile merge. The chain's strategy stays first-match, so the XDG, native and
+system tiers never merge into a project; the local names are never added to
+`upwardWalk`, so a local file cannot win discovery; `--no-local` skips the step.
+Every loaded file is returned as a source with its tier. See [The local config
+file is a project-tier overlay](local-config-file.md).
 
 ## Alternatives rejected
 

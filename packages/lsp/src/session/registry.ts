@@ -3,7 +3,7 @@ import { ErrorText } from "@effected/kit";
 import type { AppDirs, Xdg } from "@effected/xdg";
 import { OKF_SPEC_VERSION } from "@okfit/core";
 import type { BundleSessionShape, ResolvedProjectConfig, RevalidateTier } from "@okfit/engine";
-import { BundleSession, provideConfig, resolveProjectConfig } from "@okfit/engine";
+import { BundleSession, describesOwnBundle, placeOwnBundle, provideConfig, resolveProjectConfig } from "@okfit/engine";
 import type { GitHistory } from "@okfit/profiles";
 import type { Duration, FileSystem, Path } from "effect";
 import { Context, Deferred, Effect, Exit, Option, Ref, Result, Scope } from "effect";
@@ -160,6 +160,9 @@ interface State {
 }
 
 const UNBUILT: FolderSlot = { _tag: "Unbuilt" };
+const NO_OWN_BUNDLE =
+	"this project's config describes a bundle set with no bundle of its own, and this server serves one bundle; open a bundle's own project, or use the okfit CLI";
+
 const FAILED: FolderSlot = { _tag: "Failed" };
 
 /** The longest folder in `folders` that `path` is under (`path === folder` or `path.startsWith(folder + "/")`), else `None`. */
@@ -263,17 +266,36 @@ export const makeSessionRegistry = (
 						cwd: folder,
 					}).pipe(provideConfig({ explicitConfigPath: Option.none(), discoveryCwd: folder })),
 				);
-				if (Result.isFailure(resolved)) {
-					const message = ErrorText.describe(resolved.failure);
-					const previous = (yield* Ref.get(lastLogged)).get(folder);
-					if (previous !== message) {
-						yield* Effect.logWarning(`okfit-lsp: no bundle for ${folder}: ${message}`);
-						yield* Ref.update(lastLogged, (map) => new Map(map).set(folder, message));
-					}
-					return Option.none();
+				// A config that describes a set and no [bundle] table has no bundle for this one-bundle server to serve; it is
+				// reported like any other folder with no bundle (logged once, no session, no diagnostics).
+				// The same boundary rule as the CLI's bundle set: a [bundle] path that a declared checkout's link leads out of
+				// is never served (nothing of it is stat'ed or loaded), and is reported like a folder with no bundle.
+				const placement =
+					Result.isSuccess(resolved) && describesOwnBundle(resolved.success)
+						? yield* Effect.result(placeOwnBundle(resolved.success))
+						: undefined;
+				if (
+					Result.isSuccess(resolved) &&
+					placement !== undefined &&
+					Result.isSuccess(placement) &&
+					placement.success.state !== "invalid"
+				) {
+					yield* forgetLogged(folder);
+					return Option.some(resolved.success);
 				}
-				yield* forgetLogged(folder);
-				return Option.some(resolved.success);
+				const message = Result.isFailure(resolved)
+					? ErrorText.describe(resolved.failure)
+					: placement === undefined
+						? NO_OWN_BUNDLE
+						: Result.isFailure(placement)
+							? ErrorText.describe(placement.failure)
+							: (placement.success.issues[0]?.message ?? NO_OWN_BUNDLE);
+				const previous = (yield* Ref.get(lastLogged)).get(folder);
+				if (previous !== message) {
+					yield* Effect.logWarning(`okfit-lsp: no bundle for ${folder}: ${message}`);
+					yield* Ref.update(lastLogged, (map) => new Map(map).set(folder, message));
+				}
+				return Option.none();
 			}).pipe(Effect.provideContext(context));
 
 		/** Builds a session and its scheduler for a resolved config; `folder` is recorded on the handle. */

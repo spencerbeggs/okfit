@@ -7,7 +7,7 @@ resource: ../../plugin/pluginfinity.config.ts
 status: stable
 generated:
   by: okfit/claude-code
-  at: 2026-11-25T01:33:06Z
+  at: 2026-11-29T07:00:19Z
 tags:
   - architecture
 verified:
@@ -27,7 +27,7 @@ verified:
     at: 2026-11-25T02:05:49Z
 x-okfit-integrity:
   generated:
-    body: e418bac69ee91347
+    body: 30c276b6a799c7b0
   verified:
     by: human:spencer
     at: 2026-11-25T02:05:49Z
@@ -61,6 +61,13 @@ vocabulary, the bundle's `index.md` contents (truncated at 12,000 bytes),
 and a nudge when `actors.agent` is unset. With no config at all it still
 shows the default profile's vocabulary plus a note that `okfit init` would
 scaffold one (`plugin/README.md:77-87`, `plugin/CLAUDE.md:56-62`).
+
+A config that declares a bundle set and no bundle of its own gives `okfit context` a
+null `bundle_root` and `index_path`. The hook then prints "okfit: this project
+declares a bundle set and no bundle of its own", the config path and one line per
+declared bundle (name, state, access, path, and its description when it has one),
+and never prints a path as a bundle root ([A missing mount is not mounted, never
+an error](../decisions/missing-mounts.md)).
 
 ## PostToolUse contract
 
@@ -115,6 +122,20 @@ through the MCP `validate_bundle` tool. The hook never blocks on
 `verified-drift`: an agent may edit a verified concept, the edit shows as
 drift, and re-verifying stays a human act (see [Verification drift is a
 signal to weigh, never a gate](../decisions/drift-is-a-signal.md)).
+
+**Over a bundle set** (no bundle of its own, `bundle_root` null; or a project with a
+bundle of its own, for a file outside it), a `Write` or
+`Edit` of an absolute path is validated when it lies inside any present declared
+bundle in the context envelope's `bundles` list: the deepest holder wins, and
+`okfit validate <file>` resolves the holding bundle itself. A file in no present
+bundle, a relative path, an envelope with no `bundles` key (an older CLI) and any
+`Bash` write outside the own bundle (or with no own bundle) are a silent no-op; a file inside the own bundle takes the one-bundle path unchanged ([a shell write is not
+validated](../limitations/hook-shell-writes-in-sets.md)). A file in a bundle whose
+`access` is `read` gets one more line on every message the hook sends for it:
+"This bundle is read-only here (access = read): this edit should not have been
+made in this repository"; a clean edit to such a file is still reported. The note
+is advice after the write, not a control (see [Access is read or
+read-write](../decisions/bundle-access.md)).
 
 ## Kill switches and CLI resolution
 

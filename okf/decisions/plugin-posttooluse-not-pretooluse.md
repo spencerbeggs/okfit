@@ -6,7 +6,7 @@ tags:
   - architecture
 generated:
   by: human:spencer
-  at: 2026-10-11T19:34:18Z
+  at: 2026-11-29T06:13:47Z
 status: deprecated
 superseded_by: /decisions/posttooluse-hook-scope.md
 verified:
@@ -18,7 +18,7 @@ verified:
     at: 2026-11-24T17:12:02Z
 x-okfit-integrity:
   generated:
-    body: d1b14b950933fa4d
+    body: a9195e70dcc205fd
   verified:
     by: human:spencer
     at: 2026-11-24T17:12:02Z
@@ -63,3 +63,10 @@ a full bundle re-validate after the fact, once the local plugin is loaded
 via `pnpm claude`, rather than a block before the write happens; Task V3's
 hook smoke test exercises exactly this path against one real concept write,
 recording the `emit_block`/`emit_context`/`emit_noop` outcome.
+
+Read-only bundles raise the question again: a write into a bundle whose access is
+`read` lands before the hook can say so, so the hook only notes it afterwards.
+Stopping such a write needs a `PreToolUse` hook. That enforcement is deferred to a
+later slice of [the multi-bundle roadmap](../roadmaps/multi-bundle-sets.md) and
+will revisit this choice then; for now the choice stands (see [Access is read or
+read-write](bundle-access.md)).

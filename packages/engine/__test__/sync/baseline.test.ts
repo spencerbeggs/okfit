@@ -27,20 +27,25 @@ describe("planSync: the baseline is what the load read", () => {
 		[`${ROOT}/log.md`]: "# Log\n\n## 2026-05-01\n\n* Added Old\n",
 	});
 
-	/** memfs whose `open` of `path` edits the file first on its `nth` call (1 is the load's own read). */
-	const editedOnOpen = (seed: MemoryFileSystemSeed, path: string, nth: number) => {
+	/**
+	 * memfs whose `readFile` of `path` edits the file first on its `nth` call. The load reads through `open`; the plan-time
+	 * read (`AtomicFile.readText` with `links: "resolve"`) is `realPath(root)`, `realPath(path)`, `readFile(real)`,
+	 * `realPath(path)`, so its `readFile` is the first one: the edit lands after the read is judged inside the root and
+	 * before it returns the bytes.
+	 */
+	const editedOnRead = (seed: MemoryFileSystemSeed, path: string, nth: number) => {
 		let calls = 0;
 		return Layer.effect(FileSystem.FileSystem)(
 			Effect.map(
 				FileSystem.FileSystem,
 				(fs): FileSystem.FileSystem => ({
 					...fs,
-					open: (target, options) =>
+					readFile: (target) =>
 						target === path && ++calls === nth
 							? Effect.gen(function* () {
 									yield* fs.writeFileString(path, (yield* fs.readFileString(path)) + EDIT);
-								}).pipe(Effect.orDie, Effect.andThen(fs.open(target, options)))
-							: fs.open(target, options),
+								}).pipe(Effect.orDie, Effect.andThen(fs.readFile(target)))
+							: fs.readFile(target),
 				}),
 			),
 		).pipe(Layer.provide(MemoryFileSystem.layerWith(seed)));
@@ -93,13 +98,13 @@ describe("planSync: the baseline is what the load read", () => {
 	const digestOf = Derivation.bodyDigest(stampedBody).pipe(Effect.provide(NodeCrypto.layerDigest));
 
 	for (const [mode, file, nth] of [
-		["index", "index.md", 2],
-		["log", "log.md", 2],
+		["index", "index.md", 1],
+		["log", "log.md", 1],
 	] as const) {
 		it.effect(`${mode}: an edit between the load and the plan-time read is refused at apply`, () =>
 			Effect.gen(function* () {
 				const seed = baseSeed(yield* digestOf);
-				const layer = platform(editedOnOpen(seed, `${ROOT}/${file}`, nth));
+				const layer = platform(editedOnRead(seed, `${ROOT}/${file}`, nth));
 				yield* Effect.gen(function* () {
 					const fs = yield* FileSystem.FileSystem;
 					const plan = yield* planSync(options([mode]));
@@ -137,7 +142,7 @@ describe("planSync: the baseline is what the load read", () => {
 		Object.fromEntries(Object.entries(seed).filter(([key]) => key !== `${ROOT}/${file}`));
 
 	/** memfs where `method` of `path` creates the file with `HAND` first, once, if it is absent: a person making it. */
-	const createdOn = (seed: MemoryFileSystemSeed, method: "open" | "readFileString", path: string) => {
+	const createdOn = (seed: MemoryFileSystemSeed, method: "realPath" | "readFileString", path: string) => {
 		let done = false;
 		return Layer.effect(FileSystem.FileSystem)(
 			Effect.map(FileSystem.FileSystem, (fs): FileSystem.FileSystem => {
@@ -146,11 +151,11 @@ describe("planSync: the baseline is what the load read", () => {
 					done = true;
 					return fs.writeFileString(path, HAND);
 				}).pipe(Effect.orDie);
-				return method === "open"
+				return method === "realPath"
 					? {
 							...fs,
-							open: (target, opts) =>
-								target === path ? create.pipe(Effect.andThen(fs.open(target, opts))) : fs.open(target, opts),
+							realPath: (target) =>
+								target === path ? create.pipe(Effect.andThen(fs.realPath(target))) : fs.realPath(target),
 						}
 					: {
 							...fs,
@@ -168,7 +173,7 @@ describe("planSync: the baseline is what the load read", () => {
 		() =>
 			Effect.gen(function* () {
 				const seed = without(baseSeed(yield* digestOf), "index.md");
-				const layer = platform(createdOn(seed, "open", `${ROOT}/index.md`));
+				const layer = platform(createdOn(seed, "realPath", `${ROOT}/index.md`));
 				yield* Effect.gen(function* () {
 					const fs = yield* FileSystem.FileSystem;
 					const plan = yield* planSync(options(["index"]));
@@ -201,7 +206,7 @@ describe("planSync: the baseline is what the load read", () => {
 	it.effect("log: a log.md created after the load is not read as unparseable and not rewritten: sync again", () =>
 		Effect.gen(function* () {
 			const seed = without(baseSeed(yield* digestOf), "log.md");
-			const layer = platform(createdOn(seed, "open", `${ROOT}/log.md`));
+			const layer = platform(createdOn(seed, "realPath", `${ROOT}/log.md`));
 			yield* Effect.gen(function* () {
 				const fs = yield* FileSystem.FileSystem;
 				const plan = yield* planSync(options(["log"]));

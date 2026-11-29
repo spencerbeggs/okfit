@@ -99,6 +99,33 @@ _default_context() {
 	done
 }
 
+@test "a bundle set with no bundle of its own (bundle_root null): no path is printed as a root, the bundles are listed" {
+	_stub_cli "{\"schema\":1,\"cli_version\":\"99.0.0\",\"project_root\":\"$PROJECT_DIR\",\"bundle_root\":null,\"config_path\":\"$PROJECT_DIR/okfit.toml\",\"profile\":null,\"profile_requested\":null,\"index_path\":null,\"index_exists\":false,\"actors\":{\"agent\":\"agent:claude\"},\"types\":[],\"tags\":[],\"trust\":null,\"bundles\":[{\"name\":\"kit\",\"path\":\"bundles/shared/kit\",\"access\":\"read\",\"state\":\"present\",\"declared_in\":\"project\",\"description\":\"The shared kit.\",\"purpose\":null},{\"name\":\"private\",\"path\":\"private\",\"access\":\"read-write\",\"state\":\"not-mounted\",\"declared_in\":\"local\",\"description\":null,\"purpose\":null}]}"
+	for target in $TARGETS; do
+		_run "$target"
+		assert_hook_exit 0
+		one_object
+		local ctx
+		ctx="$(context_text)"
+		[[ "$ctx" == *"declares a bundle set and no bundle of its own"* ]]
+		[[ "$ctx" == *"- kit (present, read): bundles/shared/kit — The shared kit."* ]]
+		[[ "$ctx" == *"- private (not-mounted, read-write): private"* ]]
+		# neither the literal null nor an index message names a path as the bundle root
+		[[ "$ctx" != *"okfit bundle:"* ]]
+		[[ "$ctx" != *"null"* ]]
+		[[ "$ctx" != *"No index.md yet"* ]]
+	done
+}
+
+@test "a bundle set with no bundle of its own does not stop the post-tool-use hook from allowing" {
+	_stub_cli "{\"schema\":1,\"project_root\":\"$PROJECT_DIR\",\"bundle_root\":null,\"config_path\":null,\"profile\":null,\"profile_requested\":null,\"index_path\":null,\"index_exists\":false,\"actors\":{\"agent\":null},\"types\":[],\"tags\":[],\"trust\":null,\"bundles\":[]}"
+	for target in $TARGETS; do
+		HOOK_PROJECT_DIR="$PROJECT_DIR" run_hook "$target" hooks/post-tool-use/validate.sh "$(render posttooluse.edit-clean.json)" OKFIT_CLI_CMD="$OKFIT_CLI_CMD"
+		assert_hook_exit 0
+		[ "$(printf '%s' "$output" | jq -r '.decision // "none"')" = none ]
+	done
+}
+
 @test "runs okfit context from the project directory on both hosts" {
 	_default_context
 	local real
@@ -468,5 +495,19 @@ _cli_version_stub() {
 		_run "$target"
 		assert_hook_exit 0
 		[[ "$(context_text)" == *"expects CLI >= $(sed -n 's/.*MIN_CLI_VERSION = "\(.*\)";/\1/p' "$PLUGIN_DIR/min-cli.ts");"* ]]
+	done
+}
+
+# A project whose config also describes a bundle set: the context envelope gained optional keys only
+# (`bundles`, `config_sources`); the hook reads the same fields and renders the same orientation.
+@test "renders the orientation of a bundle-set project from an envelope that carries bundles and config_sources" {
+	_stub_context "$PROJECT_DIR/okf" "$PROJECT_DIR/okf/index.md" false "" software-project ""
+	local extended
+	extended=$(jq -c '. + {bundles:[{name:"okf",root:$r,access:"read-write",state:"present"},{name:"shared",root:"/elsewhere/okf",access:"read",state:"not-mounted"}], config_sources:[{path:"okfit.toml",tier:"project"},{path:"okfit.local.toml",tier:"local"}]}' --arg r "$PROJECT_DIR/okf" < <("$STUB_DIR/okfit"))
+	_stub_cli "$extended"
+	for target in $TARGETS; do
+		_run "$target"
+		assert_hook_exit 0
+		[[ "$(context_text)" == *"okfit bundle: $PROJECT_DIR/okf (profile: software-project)"* ]]
 	done
 }

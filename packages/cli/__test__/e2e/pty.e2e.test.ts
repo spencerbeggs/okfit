@@ -9,10 +9,11 @@ import { dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { assert, beforeEach, describe, it } from "@effect/vitest";
 import type { Sandbox } from "./utils/fixtures.js";
-import { copyFixtureInto, makeSandbox, removeSandbox } from "./utils/fixtures.js";
+import { copyFixtureInto, makeSandbox, removeSandbox, writeSeedInto } from "./utils/fixtures.js";
 import { BIN, TSX_IMPORT } from "./utils/okfit.js";
 import { KEYS, limitPtyWaits, ptyAvailable, runPty } from "./utils/pty.js";
 import { commit, initRepo } from "./utils/repo.js";
+import { OWN_CONFIG, note, setProject } from "./utils/set.js";
 
 const execFileAsync = promisify(execFile);
 const TRACER = resolve(import.meta.dirname, "utils", "resolve-tracer.mjs");
@@ -195,6 +196,40 @@ describe.skipIf(!ptyAvailable)("interactive screens under a pty (#231)", () => {
 				});
 				assert.strictEqual(cancelled.exitCode, 130, cancelled.output);
 				assert.match(cancelled.output, /cancelled; nothing written/);
+				assert.deepStrictEqual(await Promise.all(files.map((f) => readFile(f, "utf8"))), before);
+			} finally {
+				await removeSandbox(sandbox);
+			}
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"verify picker on a read-only bundle: a confirmed pick ends in the read-only refusal and writes nothing",
+		async () => {
+			const sandbox = await makeSandbox("okfit-pty-");
+			try {
+				await writeIdentity(sandbox);
+				const env = ptyEnv(sandbox);
+				// kit needs verifying (Note requires it) and sits in a read-only checkout
+				await writeSeedInto(sandbox.cwd, {
+					...setProject({ sharedAccess: "read" }),
+					"bundles/shared/kit/okfit.toml": `${OWN_CONFIG}\n[types.Note]\nrequire_verified = true\n`,
+					"bundles/shared/kit/y.md": note(),
+				});
+				const files = ["x.md", "y.md", "index.md"].map((f) => join(sandbox.cwd, "bundles/shared/kit", f));
+				const before = await Promise.all(files.map((f) => readFile(f, "utf8")));
+				const run = await runPty(["verify", "--human", "--bundle", "kit"], {
+					cwd: sandbox.cwd,
+					env,
+					steps: [
+						{ waitFor: "Attest which concepts?", send: KEYS.space },
+						{ waitFor: /◉ /, send: KEYS.enter },
+						{ waitFor: /Attest 1 concept\(s\) as human:ada\?/, send: KEYS.enter },
+					],
+				});
+				assert.strictEqual(run.exitCode, 64, run.output);
+				assert.include(run.output, 'Bundle "kit" is read-only');
 				assert.deepStrictEqual(await Promise.all(files.map((f) => readFile(f, "utf8"))), before);
 			} finally {
 				await removeSandbox(sandbox);

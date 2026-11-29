@@ -56,6 +56,7 @@ export {
 export { LogDocument, LogGroup, LogItem } from "./LogDocument.js";
 export type { OkfitConfigFields } from "./OkfitConfig.js";
 export {
+	Access,
 	CONFIG_SCHEMA_VERSION,
 	FieldDeclaration,
 	LintLevel,
@@ -71,6 +72,9 @@ export {
 } from "./OkfitConfig.js";
 export type { OkfVersionNumber } from "./OkfVersion.js";
 export { OkfVersion } from "./OkfVersion.js";
+export type { NamedReference } from "./Reference.js";
+export { Reference } from "./Reference.js";
+export { RepoIdentity } from "./RepoIdentity.js";
 export { Source, UsageWindow } from "./Source.js";
 export { DerivedStatus, Status } from "./Status.js";
 export { Timestamp } from "./Timestamp.js";

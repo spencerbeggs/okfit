@@ -1,9 +1,19 @@
 import { CliFormat } from "@effected/cli-kit";
 import { CurrentDistribution } from "@effected/kit";
 import { OkfVersion } from "@okfit/core";
-import { GraphEnvelope, graphEnvelope, jsonError, provideConfig, resolveProjectConfig, runGraph } from "@okfit/engine";
-import { Console, Effect, Option, Schema } from "effect";
+import { GraphEnvelope, graphSetEnvelope, jsonError, provideConfig, runSetGraph } from "@okfit/engine";
+import { Console, Effect, Option, Path, Schema } from "effect";
 import { Command, Flag } from "effect/cli";
+import { bundleFlag, noLocalFlag, verboseFlag } from "../internal/bundle-flag.js";
+import {
+	bundleHeading,
+	exitForNamedInvalid,
+	jsonBundles,
+	printSources,
+	resolveSet,
+	setLevel,
+	unavailableLines,
+} from "../internal/bundle-set.js";
 import { rootFlag } from "../internal/root.js";
 import { CLI_VERSION } from "../version.js";
 
@@ -36,53 +46,101 @@ const formatFlag = CliFormat.flag<"json", Record<never, never>, "mermaid" | "dot
  *
  * @public
  */
-export const graphCommand = Command.make("graph", { root: rootFlag, config: configFlag, format: formatFlag }, (input) =>
-	Effect.gen(function* () {
-		const cwd = process.cwd();
-		const discoveryCwd = Option.getOrElse(input.root, () => cwd);
-		const distribution = yield* CurrentDistribution;
+export const graphCommand = Command.make(
+	"graph",
+	{
+		root: rootFlag,
+		config: configFlag,
+		bundle: bundleFlag,
+		noLocal: noLocalFlag,
+		verbose: verboseFlag,
+		format: formatFlag,
+	},
+	(input) =>
+		Effect.gen(function* () {
+			const cwd = process.cwd();
+			const discoveryCwd = Option.getOrElse(input.root, () => cwd);
+			const distribution = yield* CurrentDistribution;
 
-		const body = Effect.gen(function* () {
-			const resolved = yield* resolveProjectConfig({
-				pathArg: input.root,
-				explicitConfigPath: input.config,
-				cwd,
-			});
-			const { bundleRoot, profile } = resolved;
-
-			const result = yield* runGraph({ root: bundleRoot });
-
-			if (input.format === "json") {
-				const envelope = graphEnvelope({
-					okfitVersion: CLI_VERSION,
-					producer: "okfit",
-					okfVersion: Option.getOrNull(OkfVersion.declared(result.bundle)),
-					root: bundleRoot,
-					profile: Option.match(profile, { onNone: () => null, onSome: (p) => p.name }),
-					nodes: result.graph.nodes,
-					edges: result.graph.edges,
-					// exactOptionalPropertyTypes: omit the key rather than set it to undefined.
-					...(Option.isSome(distribution) ? { distribution: distribution.value } : {}),
+			const body = Effect.gen(function* () {
+				const path = yield* Path.Path;
+				const project = yield* resolveSet({
+					root: input.root,
+					config: input.config,
+					bundle: input.bundle,
+					noLocal: input.noLocal,
+					cwd,
 				});
-				yield* CliFormat.printJson(Schema.encodeSync(GraphEnvelope)(envelope), { indent: 0 });
-			} else if (input.format === "dot") {
-				yield* Console.log(result.graph.toGraphViz());
-			} else {
-				yield* Console.log(result.graph.toMermaid());
-			}
-		}).pipe(provideConfig({ explicitConfigPath: input.config, discoveryCwd }));
+				const { set, selected } = project;
+				if (input.verbose) yield* printSources(set);
+				yield* exitForNamedInvalid(project, { printFindings: input.format === "json" });
 
-		// K-22: under --format json, an infrastructure failure ALSO gets a stdout
-		// envelope; mermaid/dot failures do not — they render the usual way only.
-		if (input.format === "json") {
-			return yield* body.pipe(
-				Effect.tapError((error) =>
-					CliFormat.printJson(jsonError(error, CLI_VERSION, Option.getOrUndefined(distribution)), { indent: 0 }),
-				),
-			);
-		}
-		return yield* body;
-	}),
+				// A listing: the set's own findings are shown and leave the exit code alone.
+				const setFindings = setLevel(project, cwd, path);
+				const result = yield* runSetGraph({ set, bundles: selected });
+				const loaded = new Map(result.loaded.map(({ entry, bundle }) => [entry.name, bundle]));
+
+				if (input.format === "json") {
+					// One bundle in the run: its root, profile and OKF version, as for a single-bundle project.
+					const [sole] = selected.length === 1 ? selected : [];
+					const soleBundle = sole === undefined ? undefined : loaded.get(sole.name);
+					const envelope = graphSetEnvelope({
+						okfitVersion: CLI_VERSION,
+						producer: "okfit",
+						okfVersion: soleBundle === undefined ? null : Option.getOrNull(OkfVersion.declared(soleBundle)),
+						root: sole === undefined ? set.projectRoot : sole.root,
+						profile:
+							sole === undefined || soleBundle === undefined
+								? null
+								: Option.match(sole.profile, { onNone: () => null, onSome: (p) => p.name }),
+						graph: result.graph,
+						bundles: jsonBundles(set, selected, loaded, path),
+						configSources: set.sources,
+						// exactOptionalPropertyTypes: omit the key rather than set it to undefined.
+						...(Option.isSome(distribution) ? { distribution: distribution.value } : {}),
+					});
+					yield* CliFormat.printJson(Schema.encodeSync(GraphEnvelope)({ ...envelope, ...setFindings.json }), {
+						indent: 0,
+					});
+					return;
+				}
+
+				// The graph text is meant to be piped into a renderer: with several bundles each is introduced by a comment
+				// line, and the edges that cross bundles follow in a section of their own, also as comments.
+				const comment = input.format === "dot" ? "//" : "%%";
+				for (const text of setFindings.lines) yield* Console.log(`${comment} ${text}`);
+				const grouped = selected.length > 1;
+				for (const entry of selected) {
+					if (entry.state !== "present") {
+						for (const text of unavailableLines(set, entry, path)) yield* Console.log(`${comment} ${text}`);
+						continue;
+					}
+					const graph = result.graph.graphs.get(entry.name);
+					if (graph === undefined) continue;
+					if (grouped) yield* Console.log(`${comment} ${bundleHeading(set, entry, path)}`);
+					yield* Console.log(input.format === "dot" ? graph.toGraphViz() : graph.toMermaid());
+				}
+				if (result.graph.cross.length > 0) {
+					yield* Console.log(`${comment} cross-bundle edges`);
+					for (const edge of result.graph.cross) {
+						yield* Console.log(
+							`${comment} ${edge.from.bundle}:${edge.from.id} -> ${edge.to.bundle}:${edge.to.id} (${edge.via})`,
+						);
+					}
+				}
+			}).pipe(provideConfig({ explicitConfigPath: input.config, discoveryCwd }));
+
+			// K-22: under --format json, an infrastructure failure ALSO gets a stdout
+			// envelope; mermaid/dot failures do not — they render the usual way only.
+			if (input.format === "json") {
+				return yield* body.pipe(
+					Effect.tapError((error) =>
+						CliFormat.printJson(jsonError(error, CLI_VERSION, Option.getOrUndefined(distribution)), { indent: 0 }),
+					),
+				);
+			}
+			return yield* body;
+		}),
 ).pipe(
 	Command.withDescription(
 		"Render the bundle's link graph: frontmatter path fields and body links, as Mermaid, DOT, or JSON.",

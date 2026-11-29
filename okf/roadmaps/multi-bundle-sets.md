@@ -1,0 +1,116 @@
+---
+type: Roadmap
+title: Several bundles, mounted bundles and visibility
+description: "The epic that lets okfit work on more than one bundle and on a bundle in another repository: slice 1 (the bundle set, the local config and named references) is built; mounts, submit and settle, front ends and plugin routers, the separate action repository, and code in another repository remain."
+status: draft
+x-okfit-gate: A code repository mounts two bundles from a private knowledge repository, an agent reads both and writes to the one it is allowed to, okfit validate reports on each bundle and on the references between them, and the same repository checked out without the mounts still works.
+stale_after: 2027-02-27T00:00:00Z
+tags:
+  - architecture
+  - config
+sources:
+  - resource: https://github.com/spencerbeggs/okfit/issues/443
+    title: "The epic: multiple bundles, mounted bundles and visibility."
+  - resource: https://github.com/spencerbeggs/okfit/issues/444
+    title: The design questions, answered by the Decisions this roadmap links.
+  - resource: ../../packages/engine/src/config/set.ts
+    title: The bundle set model slice 1 built.
+generated:
+  by: okfit/claude-code
+  at: 2026-11-29T06:10:17Z
+x-okfit-integrity:
+  generated:
+    body: b52871da8a6dfbe2
+---
+
+# Several bundles, mounted bundles and visibility
+
+## Gate
+
+The roadmap closes when a code repository mounts two bundles from a private
+knowledge repository, an agent reads both and writes to the one it is allowed to,
+`okfit validate` reports on each bundle and on the references between them, and
+the same repository checked out without the mounts still works. The epic is
+issue 443 and its design questions were issue 444. The answers are recorded as
+Decisions: [a bundle is a path](../decisions/bundle-mounts.md), [a knowledge
+repository is flat](../decisions/knowledge-repository-layout.md), [the
+terms](../decisions/bundle-set-terms.md), [named
+references](../decisions/named-references.md), [which config
+governs](../decisions/config-authority.md), [the per-bundle project
+root](../decisions/per-bundle-project-root.md), [profiles per
+bundle](../decisions/per-bundle-profiles.md), [the local config
+file](../decisions/local-config-file.md), [access](../decisions/bundle-access.md),
+[a missing mount](../decisions/missing-mounts.md) and [concurrent
+writers](../decisions/concurrent-writers.md). A repository with one bundle at
+`okf/` keeps working with no change throughout.
+
+## Slice 1: the bundle set, local config and references (built)
+
+Paths only; nothing is fetched. Delivered on `feat/multi-bundle-set`:
+
+- The config keys `repo`, `bundle.name`, `bundle_set`, `bundles`, `checkouts`,
+  `references` and `contribute`, and seven lint codes, in the `1.0` schema.
+- The local config overlay and `--no-local` (see [okfit config file
+  schema](../interfaces/okfit-config-schema.md)).
+- The engine's `BundleSet`, per-bundle validation by each bundle's own config, the
+  reference resolver and its outcomes, the widened resource boundary, one graph
+  across bundles, and access honoured by okfit's own writers.
+- The CLI: `--bundle`, `--no-local` and `--verbose`, a run over every present
+  bundle by default, and additive JSON (see [okfit CLI](../interfaces/cli-commands.md)).
+- MCP and the language server refuse a set with no bundle of its own and reload on
+  the local file; the plugin hooks handle a set.
+
+Still open from slice 1: the dogfood step, adding the sandbox knowledge repository
+as a hand-made submodule of this repository and validating it from its root config,
+waits on the repository being created.
+
+## Slice 2: mounts
+
+`okfit bundles` lists state (present, missing, behind, ahead, dirty) and makes
+declared checkouts present and current: submodule add, sparse selection reapplied
+from config, fast-forward only, never discarding work, and the same for an ignored
+clone kept out of history through `.git/info/exclude`. Authentication is the
+user's git setup; a fetch that fails for lack of access reports "unavailable" and
+exits clean. Orientation fields (`purpose`, `layout`, `start_here`) reach the agent
+at session start. `okfit init` can start a knowledge repository and add a mount.
+
+## Slice 3: submit, settle and access enforcement
+
+`okfit bundles submit` and `settle`, the `[contribute]` flows, the
+generated-file auto-resolution, the monitor that runs `settle`, and the
+`PreToolUse` decision that revisits [The validate hook fires PostToolUse, not
+PreToolUse](../decisions/plugin-posttooluse-not-pretooluse.md) so a write into a
+read-only bundle is stopped before it lands.
+
+## Slice 4: front ends and plugin routers
+
+MCP tools take a bundle; the language server answers for every bundle, with a
+rename that does not edit a read-only one; the VS Code extension shows bundles,
+access and state; routers, authoring skills and publications learn about bundles.
+A multi-bundle picker for `verify` and `stale --verify` belongs here.
+
+## Slice 5: the okfit-action repository
+
+A separate repository, `spencerbeggs/okfit-action`, built with the effected kit's
+action tooling. It runs on `pull_request` and `merge_group`, validates from a
+knowledge repository's root config and annotates the pull request.
+
+## Slice 6: code in another repository
+
+Recording the subject's commit at verify time, drift across repositories,
+`sync --staged` when code and knowledge land in two repositories, and what a code
+pull request shows about its knowledge change. Slice 1 already delivers the
+written form and the present or absent checks.
+
+## Known gaps
+
+- `okfit mv` does not rewrite a reference held by another bundle ([limitation](../limitations/mv-cross-bundle-references.md)).
+- MCP, the language server and the VS Code extension serve one bundle ([limitation](../limitations/single-bundle-front-ends.md)).
+- `stale --verify`, batch `verify`, the interactive picker and `sync --publication`
+  act on one bundle and need `--bundle` when several are present ([limitation](../limitations/one-bundle-commands.md)).
+- A shell write into a bundle of a set with no bundle of its own is not validated
+  by the hook ([limitation](../limitations/hook-shell-writes-in-sets.md)).
+- `[contribute]` and a checkout's `kind` are parsed and not acted on, and the
+  knowledge repository's `[contribute]` does not narrow a bundle's access.
+- The engine's writers keep `entry` optional, so a direct engine caller that omits
+  it is not guarded; every CLI path passes it.

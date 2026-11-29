@@ -206,3 +206,31 @@ describe("contextEnvelope", () => {
 		}),
 	);
 });
+
+describe("contextEnvelope for a config with no bundle of its own", () => {
+	it.effect("carries null for the bundle root and index path, and both forms survive the wire", () =>
+		Effect.sync(() => {
+			const build = (bundleRoot: string | null, indexPath: string | null) =>
+				contextEnvelope({
+					projectRoot: "/repo",
+					bundleRoot,
+					configPath: "/repo/okfit.toml",
+					profile: null,
+					profileRequested: null,
+					indexPath,
+					indexExists: false,
+					config: { extensions: {} },
+				});
+			const none = build(null, null);
+			assert.deepStrictEqual([none.bundle_root, none.index_path, none.index_exists], [null, null, false]);
+			const roundTrip = (e: typeof none) =>
+				Schema.decodeUnknownSync(ContextEnvelope)(Schema.encodeSync(ContextEnvelope)(e));
+			assert.deepStrictEqual(roundTrip(none), none);
+			// with a bundle of its own both are strings, as ever
+			const own = build("/repo/okf", "/repo/okf/index.md");
+			assert.strictEqual(typeof own.bundle_root, "string");
+			assert.strictEqual(typeof own.index_path, "string");
+			assert.deepStrictEqual(roundTrip(own), own);
+		}),
+	);
+});

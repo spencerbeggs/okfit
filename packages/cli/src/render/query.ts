@@ -85,9 +85,15 @@ export const humanQueryGet = (input: {
 export const humanQueryNeighbors = (input: {
 	readonly outgoing: ReadonlyArray<QueryNeighbor>;
 	readonly incoming: ReadonlyArray<QueryNeighbor>;
-}): ReadonlyArray<string> => [
-	"outgoing:",
-	...(input.outgoing.length === 0 ? ["  (none)"] : input.outgoing.map((n) => `  -> ${n.id} (${n.kind})`)),
-	"incoming:",
-	...(input.incoming.length === 0 ? ["  (none)"] : input.incoming.map((n) => `  <- ${n.id} (${n.kind})`)),
-];
+	/** The bundle the concept is in: a neighbour in another bundle is written `<bundle>:<id>`, the form a reference takes. */
+	readonly bundle?: string;
+}): ReadonlyArray<string> => {
+	const name = (n: QueryNeighbor): string =>
+		n.bundle === undefined || n.bundle === input.bundle ? n.id : `${n.bundle}:${n.id}`;
+	return [
+		"outgoing:",
+		...(input.outgoing.length === 0 ? ["  (none)"] : input.outgoing.map((n) => `  -> ${name(n)} (${n.kind})`)),
+		"incoming:",
+		...(input.incoming.length === 0 ? ["  (none)"] : input.incoming.map((n) => `  <- ${name(n)} (${n.kind})`)),
+	];
+};

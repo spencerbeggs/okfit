@@ -4,8 +4,10 @@ import type { Actor, LoadedBundle, LoadedConcept, OkfitConfig } from "@okfit/cor
 import { Bundle, ConceptId, Derive, INTEGRITY_KEY, Timestamp, generatedAtIsFuture } from "@okfit/core";
 import type { DriftReason } from "@okfit/profiles";
 import { Derivation, Trust } from "@okfit/profiles";
-import { DateTime, Effect, FileSystem, Option, Path, Schema } from "effect";
+import { DateTime, Effect, Option, Path, Schema } from "effect";
 import { changedConceptIds } from "../changedDuringLoad.js";
+import { guardWrite } from "../config/access.js";
+import type { BundleEntry } from "../config/set.js";
 import {
 	VerifyConceptNotFoundError,
 	VerifyContentUnhashableError,
@@ -15,7 +17,6 @@ import {
 	VerifyStatusUnknownError,
 	VerifyUnsupportedFrontmatterError,
 } from "../errors.js";
-import { readSourceKeepingBom } from "../sync/write.js";
 import type { ChangeSince } from "./diff.js";
 import { changeSince } from "./diff.js";
 import { locateIntegrity, removeIntegrityVerified, spliceIntegrityVerified } from "./integrity.js";
@@ -58,6 +59,8 @@ export interface VerifyOptions {
 	readonly projectRoot: string;
 	/** Already merged `DEFAULTS < profile < file` by the caller (D-28). */
 	readonly config: OkfitConfig;
+	/** The bundle this writes into: a `read` one is refused ({@link BundleReadOnlyError}) before any file changes, a dry run never. Absent: no access check. */
+	readonly entry?: BundleEntry;
 	/** `--at` when given, else the `Now` service (K-47/K-49). */
 	readonly at: DateTime.Utc;
 	/** The clock, to tell a `generated.at` later than now from one later than `--at`; absent: no refusal says "later than now". */
@@ -104,6 +107,8 @@ export interface VerifyBatchOptions {
 	readonly bundleRoot: string;
 	readonly projectRoot: string;
 	readonly config: OkfitConfig;
+	/** The bundle this writes into: a `read` one is refused ({@link BundleReadOnlyError}) before any file changes, a dry run never. Absent: no access check. */
+	readonly entry?: BundleEntry;
 	readonly at: DateTime.Utc;
 	/** The clock; absent: no refusal says "later than now". */
 	readonly now?: DateTime.Utc;
@@ -209,12 +214,11 @@ const prepareVerify = Effect.fn("okfit/verify/prepareVerify")(function* (
 			Effect.fail(new VerifyContentUnhashableError({ id: concept.id, path: error.path, detail: error.detail })),
 		),
 	);
-	const fs = yield* FileSystem.FileSystem;
 	const path = yield* Path.Path;
 	const absolutePath = path.join(bundle.root, concept.path);
-	// `readFileString` decodes with a BOM-stripping `TextDecoder`, which would
-	// make `stripBom` a no-op and silently drop the BOM on write-back.
-	const source = yield* readSourceKeepingBom(fs, absolutePath);
+	// `readFileString` decodes without the BOM, which would make `stripBom` a no-op and silently drop it on write-back;
+	// `AtomicFile.readText` keeps it in `text`.
+	const { text: source } = yield* AtomicFile.readText(absolutePath);
 	const { text, bom } = stripBom(source);
 	const located = yield* locate(text);
 	if (located._tag === "unsupported") {
@@ -336,6 +340,7 @@ const resolveConcept = (bundle: LoadedBundle, rawId: string) =>
  * @internal
  */
 export const runVerify = Effect.fn("okfit/verify/runVerify")(function* (options: VerifyOptions) {
+	yield* guardWrite(options.entry, options.dryRun);
 	yield* failIfAtFuture(options.at, options.now);
 	// Step 6 (V-10): Bundle.load only — no validate pass, no single-concept
 	// core path. Its diagnostics feed the `undecodable` reason below.
@@ -440,6 +445,8 @@ export interface RevokeOptions {
 	readonly bundleRoot: string;
 	readonly projectRoot: string;
 	readonly config: OkfitConfig;
+	/** The bundle this writes into: a `read` one is refused ({@link BundleReadOnlyError}) before any file changes, a dry run never. Absent: no access check. */
+	readonly entry?: BundleEntry;
 	readonly dryRun: boolean;
 }
 
@@ -468,10 +475,9 @@ const prepareRevoke = Effect.fn("okfit/verify/prepareRevoke")(function* (
 ) {
 	const { id, concept } = yield* resolveConcept(bundle, rawId);
 
-	const fs = yield* FileSystem.FileSystem;
 	const path = yield* Path.Path;
 	const absolutePath = path.join(bundle.root, concept.path);
-	const source = yield* readSourceKeepingBom(fs, absolutePath);
+	const { text: source } = yield* AtomicFile.readText(absolutePath);
 	const { text, bom } = stripBom(source);
 
 	const entries = yield* locateVerifiedEntries(text, actor);
@@ -530,6 +536,7 @@ const prepareRevoke = Effect.fn("okfit/verify/prepareRevoke")(function* (
  * @internal
  */
 export const runRevoke = Effect.fn("okfit/verify/runRevoke")(function* (options: RevokeOptions) {
+	yield* guardWrite(options.entry, options.dryRun);
 	const bundle = yield* Bundle.load({ root: options.bundleRoot });
 	const actor = yield* Derivation.verifier({ cwd: options.projectRoot, config: options.config });
 	const prepared = yield* prepareRevoke(bundle, options.id, actor);
@@ -547,6 +554,8 @@ export interface RevokeIdsOptions {
 	readonly bundleRoot: string;
 	readonly projectRoot: string;
 	readonly config: OkfitConfig;
+	/** The bundle this writes into: a `read` one is refused ({@link BundleReadOnlyError}) before any file changes, a dry run never. Absent: no access check. */
+	readonly entry?: BundleEntry;
 	readonly dryRun: boolean;
 }
 
@@ -559,6 +568,7 @@ export interface RevokeIdsOptions {
  * @internal
  */
 export const runRevokeIds = Effect.fn("okfit/verify/runRevokeIds")(function* (options: RevokeIdsOptions) {
+	yield* guardWrite(options.entry, options.dryRun);
 	const bundle = yield* Bundle.load({ root: options.bundleRoot });
 	const actor = yield* Derivation.verifier({ cwd: options.projectRoot, config: options.config });
 	const prepared = new Map<string, Effect.Success<ReturnType<typeof prepareRevoke>>>();
@@ -584,6 +594,7 @@ export const runRevokeIds = Effect.fn("okfit/verify/runRevokeIds")(function* (op
  * @public
  */
 export const runVerifyBatch = Effect.fn("okfit/verify/runVerifyBatch")(function* (options: VerifyBatchOptions) {
+	yield* guardWrite(options.entry, options.dryRun);
 	yield* failIfAtFuture(options.at, options.now);
 	const bundle = yield* Bundle.load({ root: options.bundleRoot });
 	const types = yield* resolveBatchTypes(options.config, options.types);
@@ -637,6 +648,8 @@ export interface VerifyIdsOptions {
 	readonly bundleRoot: string;
 	readonly projectRoot: string;
 	readonly config: OkfitConfig;
+	/** The bundle this writes into: a `read` one is refused ({@link BundleReadOnlyError}) before any file changes, a dry run never. Absent: no access check. */
+	readonly entry?: BundleEntry;
 	readonly at: DateTime.Utc;
 	/** The clock; absent: no refusal says "later than now". */
 	readonly now?: DateTime.Utc;
@@ -673,6 +686,7 @@ export interface VerifyIdsOptions {
  * @public
  */
 export const runVerifyIds = Effect.fn("okfit/verify/runVerifyIds")(function* (options: VerifyIdsOptions) {
+	yield* guardWrite(options.entry, options.dryRun);
 	yield* failIfAtFuture(options.at, options.now);
 	const bundle = yield* Bundle.load({ root: options.bundleRoot });
 	const actor = yield* Derivation.verifier({ cwd: options.projectRoot, config: options.config });

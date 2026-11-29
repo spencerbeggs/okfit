@@ -1,6 +1,6 @@
 import { Cancelled, CliInteractive } from "@effected/cli-kit";
 import { CliUi } from "@effected/cli-kit/ui";
-import type { SyncOptions, SyncResult } from "@okfit/engine";
+import type { BundleEntry, SyncOptions, SyncResult } from "@okfit/engine";
 import { applySyncPlan, planSync, runSync } from "@okfit/engine";
 import { Effect } from "effect";
 import { humanClockWarning, humanSync } from "../render/sync.js";
@@ -41,7 +41,8 @@ const planPrompt = (lines: ReadonlyArray<string>, message: string) =>
 	);
 
 export const syncWithConfirm = (
-	options: SyncOptions,
+	// `entry` is required here although the engine's options leave it out: no route of this package writes unguarded.
+	options: SyncOptions & { readonly entry: BundleEntry },
 	yes: boolean,
 	confirm: (lines: ReadonlyArray<string>, message: string) => ReturnType<typeof planPrompt> = planPrompt,
 	shown?: { clockWarning: boolean },

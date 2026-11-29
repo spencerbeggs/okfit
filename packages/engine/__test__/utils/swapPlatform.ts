@@ -14,11 +14,14 @@ export interface SwapTrap {
  * count, so it holds when the walker's own lstat pattern changes. `open` `"before"` lands the swap after the caller's
  * own check and before the confined read opens the file (the read then sees a link); `open` `"after"` lands it between
  * the open and the read's identity compare (the read holds the old file); `lstat` `"before"` lands it before the
- * first `lstat` of `path` after arming. Everything else delegates untouched.
+ * first `lstat` of `path` after arming. `readFile` is the one read of `AtomicFile.readText` with `links: "resolve"`
+ * (`realPath(root)`, `realPath(path)`, `readFile(real)`, `realPath(path)`, as the kit pins): `"before"` lands the swap
+ * after the read was judged inside the root and before it reads, `"after"` lands it between the read and the second
+ * `realPath(path)`, so the read is refused. Everything else delegates untouched.
  */
 export const swapOn = (
 	seed: MemoryFileSystemSeed,
-	method: "open" | "lstat",
+	method: "open" | "lstat" | "readFile",
 	path: string,
 	swap: (fs: FileSystem.FileSystem) => Effect.Effect<void, unknown>,
 	when: "before" | "after" = "before",
@@ -45,7 +48,11 @@ export const swapOn = (
 		Effect.map(
 			FileSystem.FileSystem,
 			(fs): FileSystem.FileSystem =>
-				method === "lstat" ? { ...fs, lstat: trap(fs, fs.lstat) } : { ...fs, open: trap(fs, fs.open) },
+				method === "lstat"
+					? { ...fs, lstat: trap(fs, fs.lstat) }
+					: method === "readFile"
+						? { ...fs, readFile: trap(fs, fs.readFile) }
+						: { ...fs, open: trap(fs, fs.open) },
 		),
 	).pipe(Layer.provide(MemoryFileSystem.layerWith(seed)));
 	return [Layer.mergeAll(wrapped, Path.layer), { arm: () => (armed = true), fired: () => fired }];

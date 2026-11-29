@@ -141,6 +141,11 @@ const NOT_A_KEY: ReadonlyArray<Allowed> = [
 	{ file: "packages/core/src/Graph.ts", line: /_tag: "url"/, reason: "link-resolution tag" },
 	{ file: "packages/core/src/internal/links.ts", line: /_tag: "url"/, reason: "link-classification tag" },
 	{
+		file: "packages/engine/src/validate/references.ts",
+		line: /kind !== "url" && kind !== "external"/,
+		reason: "link-resolution tag",
+	},
+	{
 		file: "packages/engine/src/validate/repository.ts",
 		line: /^export type ResourceScope = /,
 		reason: "ResourceScope member",

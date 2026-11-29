@@ -1,25 +1,16 @@
 import { CliExit, CliFormat } from "@effected/cli-kit";
 import { Git } from "@effected/git";
 import { CurrentDistribution } from "@effected/kit";
-import { OkfVersion } from "@okfit/core";
-import {
-	JsonEnvelope,
-	Now,
-	collect,
-	forDiagnostics,
-	json,
-	jsonError,
-	provideConfig,
-	resolveProjectConfig,
-	run,
-} from "@okfit/engine";
+import { JsonEnvelope, Now, jsonError, provideConfig, runSet } from "@okfit/engine";
 import { GitHistory } from "@okfit/profiles";
 import { Effect, Layer, Option, Path, Schema } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
+import { bundleFlag, noLocalFlag, verboseFlag } from "../internal/bundle-flag.js";
+import { printSources, resolveSet, targetsAgree } from "../internal/bundle-set.js";
 import { Format, withFormat } from "../internal/format.js";
-import { printDiagnostics } from "../internal/print-diagnostics.js";
+import { printSetText } from "../internal/print-set.js";
+import { reportEnvelope, reportOf } from "../internal/report-set.js";
 import { rootFlag } from "../internal/root.js";
-import { scopeTo } from "../internal/scope.js";
 import { CLI_VERSION } from "../version.js";
 
 /** K-1: no `mustExist` — the handler stats the path itself, before building any layer. */
@@ -61,7 +52,15 @@ const skipProvenanceFlag = Flag.Boolean("skip-provenance").pipe(
  */
 export const lintCommand = Command.make(
 	"lint",
-	{ targets: targetsArg, root: rootFlag, config: configFlag, skipProvenance: skipProvenanceFlag },
+	{
+		targets: targetsArg,
+		root: rootFlag,
+		config: configFlag,
+		bundle: bundleFlag,
+		noLocal: noLocalFlag,
+		verbose: verboseFlag,
+		skipProvenance: skipProvenanceFlag,
+	},
 	withFormat((input) =>
 		Effect.gen(function* () {
 			const cwd = process.cwd();
@@ -71,45 +70,46 @@ export const lintCommand = Command.make(
 			const distribution = yield* CurrentDistribution;
 
 			const body = Effect.gen(function* () {
-				const resolved = yield* resolveProjectConfig({
-					pathArg: input.root,
-					explicitConfigPath: input.config,
+				const project = yield* resolveSet({
+					root: input.root,
+					config: input.config,
+					bundle: input.bundle,
+					noLocal: input.noLocal,
 					cwd,
 				});
-				const { bundleRoot, config: merged, profile } = resolved;
+				const { set, selected } = project;
+				if (input.verbose) yield* printSources(set);
 
-				const result = yield* run({
-					root: bundleRoot,
-					projectRoot: resolved.projectRoot,
-					config: merged,
-					profile,
+				const result = yield* runSet({
+					set,
+					bundles: selected,
 					now,
-					configPath: resolved.configPath,
 					skipProvenance: input.skipProvenance,
 				}).pipe(Effect.provide(Layer.mergeAll(Git.layer, GitHistory.layer)));
-				const all = collect([], result.report.lint, result.profileDiagnostics);
-				const diagnostics = yield* scopeTo(all, input.targets, result.bundle, cwd);
-				const code = forDiagnostics(diagnostics);
+				yield* targetsAgree(project, input.targets, cwd);
+				const report = yield* reportOf({
+					result,
+					named: project.named,
+					targets: input.targets,
+					cwd,
+					withoutConformance: true,
+				});
 
 				if (input.format === "json") {
-					const envelope = json({
-						okfitVersion: CLI_VERSION,
-						producer: "okfit",
-						okfVersion: Option.getOrNull(OkfVersion.declared(result.bundle)),
-						root: bundleRoot,
-						profile: Option.match(profile, { onNone: () => null, onSome: (p) => p.name }),
-						exitCode: code,
-						concepts: result.bundle.concepts.size,
-						diagnostics,
-						// exactOptionalPropertyTypes: omit the key rather than set it to undefined.
-						...(Option.isSome(distribution) ? { distribution: distribution.value } : {}),
-					});
+					const envelope = reportEnvelope({ set, result, report, distribution });
 					yield* CliFormat.printJson(Schema.encodeSync(JsonEnvelope)(envelope), { indent: 0 });
 				} else {
-					yield* printDiagnostics({ diagnostics, cwd, bundleRoot, path, concepts: result.bundle.concepts.size });
+					yield* printSetText({
+						set,
+						runs: result.runs,
+						diagnostics: report.diagnostics,
+						named: project.named,
+						cwd,
+						path,
+					});
 				}
 
-				yield* CliExit.set(code);
+				yield* CliExit.set(report.code);
 			}).pipe(provideConfig({ explicitConfigPath: input.config, discoveryCwd }));
 
 			// K-22: under --format json, an infrastructure failure ALSO gets a stdout

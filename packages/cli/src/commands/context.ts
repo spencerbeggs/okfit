@@ -3,15 +3,27 @@ import { CurrentDistribution } from "@effected/kit";
 import {
 	ContextEnvelope,
 	Now,
+	collect,
 	contextEnvelope,
+	describesOwnBundle,
 	jsonError,
 	provideConfig,
-	resolveProjectConfig,
 	runContext,
+	runContextSet,
 	runContextTrust,
+	setDiagnostics,
 } from "@okfit/engine";
-import { Console, Effect, Option, Schema } from "effect";
+import { Console, Effect, Option, Path, Schema } from "effect";
 import { Command, Flag } from "effect/cli";
+import { bundleFlag, noLocalFlag, verboseFlag } from "../internal/bundle-flag.js";
+import {
+	exitForNamedInvalid,
+	presentOf,
+	printSources,
+	resolveSet,
+	setLevel,
+	unavailableLines,
+} from "../internal/bundle-set.js";
 import { Format, withFormat } from "../internal/format.js";
 import { rootFlag } from "../internal/root.js";
 import { humanContext } from "../render/context.js";
@@ -46,7 +58,14 @@ const trustFlag = Flag.Boolean("trust").pipe(
  */
 export const contextCommand = Command.make(
 	"context",
-	{ root: rootFlag, config: configFlag, trust: trustFlag },
+	{
+		root: rootFlag,
+		config: configFlag,
+		bundle: bundleFlag,
+		noLocal: noLocalFlag,
+		verbose: verboseFlag,
+		trust: trustFlag,
+	},
 	withFormat((input) =>
 		Effect.gen(function* () {
 			const cwd = process.cwd();
@@ -54,60 +73,122 @@ export const contextCommand = Command.make(
 			const distribution = yield* CurrentDistribution;
 
 			const body = Effect.gen(function* () {
-				const resolved = yield* resolveProjectConfig({
-					pathArg: input.root,
-					explicitConfigPath: input.config,
+				const project = yield* resolveSet({
+					root: input.root,
+					config: input.config,
+					bundle: input.bundle,
+					noLocal: input.noLocal,
 					cwd,
+					// context reads no bundle: a project that has not made one yet is a valid answer (index_exists: false).
+					requireRoot: false,
 				});
-				const { projectRoot, bundleRoot, config: merged, profile, profileName, discovered } = resolved;
+				const { resolved, set, selected } = project;
+				yield* exitForNamedInvalid(project, { printFindings: true });
+				const { projectRoot, discovered } = resolved;
+				const path = yield* Path.Path;
+				if (input.verbose) yield* printSources(set);
 
-				const { indexPath, indexExists } = yield* runContext({ bundleRoot });
+				// The bundle the envelope's own fields describe: the one named, else the project's own `[bundle]`, else the
+				// first present one. It is the own bundle for any project that has one, so those fields read as they always did.
+				// A fallback picks only a present entry: an `invalid` or `not-mounted` bundle may lead out of its checkout, so
+				// nothing here stats or loads one (a named one is still shown, with its state, and describes nothing loadable).
+				const primary = project.named ? selected[0] : (Option.getOrUndefined(project.own) ?? presentOf(selected)[0]);
+				const isOwn = primary === undefined || (Option.isSome(project.own) && primary.name === project.own.value.name);
+				const bundleRoot = primary?.root ?? resolved.bundleRoot;
+				// An invalid bundle's config was never legitimately read (a link out, or a config that does not parse): empty.
+				const merged = primary?.state === "invalid" ? { extensions: {} } : (primary?.config ?? resolved.config);
+				const profile =
+					primary === undefined ? resolved.profile : primary.state === "invalid" ? Option.none() : primary.profile;
+
+				const ownless = !project.named && !describesOwnBundle(resolved);
+				// An `invalid` bundle (its path leaves a checkout, or its config does not parse) is reported as no loadable
+				// bundle: no root, no index, so a caller such as the validate hook never enters its directory.
+				const unloadable = ownless || primary?.state === "invalid";
+				// Only a present bundle is statted. Any other has no index to report: `index_exists: false`, no trust.
+				const loadable = !ownless && (primary === undefined || primary.state === "present");
+				const { indexPath, indexExists } = loadable
+					? yield* runContext({ bundleRoot })
+					: { indexPath: path.join(bundleRoot, "index.md"), indexExists: false };
 
 				// Decision 4: discoveredSource.path when discovery found something
 				// (this also covers the --config branch: the explicit-path resolver
 				// makes discover() return exactly one source whose path already
 				// equals input.config's value); otherwise the --config value itself
-				// when given, else null.
-				const configPath = Option.match(discovered, {
-					onNone: () => (Option.isSome(input.config) ? input.config.value : null),
-					onSome: (source) => source.path,
-				});
+				// when given, else null. A bundle with its own config reports that file.
+				// A config that declares only a set (no `[bundle]`) has no bundle of its own: the single-bundle fields
+				// describe none, and `config_path` is the project's file, not the first bundle's.
+				const configPath =
+					isOwn || ownless
+						? Option.match(discovered, {
+								onNone: () => (Option.isSome(input.config) ? input.config.value : null),
+								onSome: (source) => source.path,
+							})
+						: (primary?.configPath ?? null);
 
 				// Important 1 (final review): profile_requested is null only when
 				// no config file was found at all (configPath null); otherwise it is
 				// resolveProjectConfig's own profileName, after the K-4 default
 				// rule, regardless of whether that name resolved to a known profile.
-				const profileRequested = configPath === null ? null : profileName;
+				const profileRequested =
+					configPath === null ? null : isOwn ? resolved.profileName : (primary?.profileName ?? null);
 
 				// Opt-in: only `--trust` loads the bundle; the default path stays a single stat.
 				// A project with no bundle yet (index.md missing) has nothing to summarize:
 				// trust stays null, as plain `context` succeeds with index_exists: false.
 				const trust =
-					input.trust && indexExists
+					input.trust && indexExists && !ownless
 						? yield* Effect.gen(function* () {
 								const now = yield* Now;
 								return yield* runContextTrust({ bundleRoot, config: merged, now });
 							})
 						: undefined;
 
+				const declared = yield* runContextSet({ set });
+
 				const envelope = contextEnvelope({
 					cliVersion: CLI_VERSION,
 					projectRoot,
-					bundleRoot,
+					bundleRoot: unloadable ? null : bundleRoot,
 					configPath,
-					profile: Option.match(profile, { onNone: () => null, onSome: (p) => p.name }),
-					profileRequested,
-					indexPath,
-					indexExists,
-					config: merged,
+					profile: ownless ? null : Option.match(profile, { onNone: () => null, onSome: (p) => p.name }),
+					profileRequested: ownless ? null : profileRequested,
+					indexPath: unloadable ? null : indexPath,
+					indexExists: unloadable ? false : indexExists,
+					// No bundle, no vocabulary: only the project-level actors survive.
+					config: ownless
+						? { extensions: {}, ...(resolved.config.actors === undefined ? {} : { actors: resolved.config.actors }) }
+						: merged,
+					bundles: declared.bundles,
+					configSources: set.sources,
 					...(trust === undefined ? {} : { trust }),
 				});
 
+				// A listing: the set's own findings are shown and leave the exit code alone.
+				const setFindings = setLevel(project, cwd, path);
+				// The own bundle's own finding when it is invalid and not named (a named one is printed on stderr above).
+				const ownFindings =
+					!project.named && primary !== undefined && primary.state === "invalid"
+						? collect([], primary.issues, [], [], primary.name)
+						: [];
 				if (input.format === "json") {
-					yield* CliFormat.printJson(Schema.encodeSync(ContextEnvelope)(envelope), { indent: 0 });
+					const diagnostics = setDiagnostics([...setFindings.findings, ...ownFindings]);
+					yield* CliFormat.printJson(Schema.encodeSync(ContextEnvelope)({ ...envelope, ...diagnostics }), {
+						indent: 0,
+					});
 				} else {
-					for (const contextLine of humanContext(envelope)) {
+					const unloadableLine =
+						primary !== undefined && primary.state === "invalid" && !ownless
+							? `bundle "${primary.name}" is invalid and was not loaded`
+							: undefined;
+					for (const contextLine of humanContext(
+						envelope,
+						unloadableLine === undefined ? undefined : { unloadable: unloadableLine },
+					)) {
 						yield* Console.log(contextLine);
+					}
+					for (const text of setFindings.lines) yield* Console.log(text);
+					if (ownFindings.length > 0 && primary !== undefined) {
+						for (const text of unavailableLines(set, primary, path)) yield* Console.log(text);
 					}
 				}
 			}).pipe(provideConfig({ explicitConfigPath: input.config, discoveryCwd }));

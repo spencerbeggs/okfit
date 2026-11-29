@@ -8,6 +8,7 @@ import {
 	Now,
 	collect,
 	configValue,
+	ensureLocalConfigIgnored,
 	files,
 	forDiagnostics,
 	provideConfig,
@@ -19,6 +20,7 @@ import {
 import { GitHistory, Profiles } from "@okfit/profiles";
 import { Console, DateTime, Effect, FileSystem, Layer, Option, Path } from "effect";
 import { Command, Flag } from "effect/cli";
+import { placeInitTargets } from "../internal/initBoundary.js";
 import type { InitConfigLocation } from "../internal/initWizard.js";
 import { INIT_CONFIG_LOCATIONS, initWizard } from "../internal/initWizard.js";
 import { rootFlag } from "../internal/root.js";
@@ -121,7 +123,8 @@ const countsOf = (diagnostics: ReadonlyArray<RenderedDiagnostic>, concepts: numb
  *     `fs.writeFileString` — `OkfitConfigFile.write` deliberately does not
  *     create its parent (`CF/index.d.ts:517-521`), and `save` is unusable
  *     here since it targets the XDG `defaultPath`, which K-14 forbids.
- *  9. `Console.log` the K-51 success line.
+ *  9. `Console.log` the K-51 success line, then make the project's `.gitignore` ignore the local config files
+ *     (`ensureLocalConfigIgnored`; a skipped step is a stderr warning).
  * 10. self-validate (K-29): `run({ root: bundleRoot, projectRoot, config: merged,
  *     profile, now })` over the bundle just written, rendered exactly as
  *     `validate --format human` does, `CliExit.set` to its
@@ -200,6 +203,23 @@ export const initProgram = (input: InitInput, cwd: string) =>
 				};
 
 				const paths = targetPaths(scaffoldOptions);
+				// `targetPaths` names all three config locations so the overwrite
+				// check sees any of them; only the chosen one is written, so only
+				// its parent is created (no stray `.config/` beside `okfit.toml`).
+				const configTargets = new Set(INIT_CONFIG_LOCATIONS.map((location) => `${projectRoot}/${location}`));
+				const written = [...paths.filter((target) => !configTargets.has(target)), `${projectRoot}/${answers.location}`];
+
+				// The checkout boundary, before anything below is stat'ed or written: a target that a declared checkout's
+				// link leads out of, or that a read checkout contains, is refused (exit 64) and nothing is written.
+				yield* placeInitTargets({
+					projectRoot,
+					bundleName: merged.bundle?.name ?? path.basename(bundleRoot),
+					bundleRoot,
+					written: [...written, path.join(projectRoot, ".gitignore")],
+					statted: paths.filter((target) => !written.includes(target)),
+					resolve: { pathArg: input.root, explicitConfigPath: input.config, cwd },
+				});
+
 				const existing: Array<string> = [];
 				for (const target of paths) {
 					if (yield* fs.exists(target)) {
@@ -210,11 +230,6 @@ export const initProgram = (input: InitInput, cwd: string) =>
 					return yield* new InitOverwriteError({ paths: existing, cwd });
 				}
 
-				// `targetPaths` names all three config locations so the overwrite
-				// check sees any of them; only the chosen one is written, so only
-				// its parent is created (no stray `.config/` beside `okfit.toml`).
-				const configTargets = new Set(INIT_CONFIG_LOCATIONS.map((location) => `${projectRoot}/${location}`));
-				const written = [...paths.filter((target) => !configTargets.has(target)), `${projectRoot}/${answers.location}`];
 				for (const target of written) {
 					yield* fs.makeDirectory(path.dirname(target), { recursive: true });
 				}
@@ -234,6 +249,17 @@ export const initProgram = (input: InitInput, cwd: string) =>
 				}
 
 				yield* Console.log(`Initialized ${displayRoot(cwd, bundleRoot, path)} with the ${profileName} profile`);
+
+				// The local config override is personal to one checkout: keep it out of git. A skipped step
+				// (a linked or non-file `.gitignore`) warns and init carries on, like an unknown profile.
+				const ignored = yield* ensureLocalConfigIgnored(projectRoot);
+				if (ignored.outcome === "created" || ignored.outcome === "updated") {
+					yield* Console.log(
+						`${ignored.outcome === "created" ? "Created" : "Updated"} ${displayRoot(cwd, ignored.path, path)} to ignore the local config files`,
+					);
+				} else if (ignored.outcome === "skipped") {
+					yield* Console.error(`warning: skipped ${displayRoot(cwd, ignored.path, path)}: ${ignored.reason}`);
+				}
 
 				const result = yield* run({ root: bundleRoot, projectRoot, config: merged, profile, now }).pipe(
 					Effect.provide(Layer.mergeAll(Git.layer, GitHistory.layer)),

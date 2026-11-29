@@ -7,10 +7,10 @@ resource: ../../packages/mcp
 x-okfit-kind: package
 generated:
   by: okfit/claude-code
-  at: 2026-11-28T04:43:17Z
+  at: 2026-11-29T06:13:47Z
 x-okfit-integrity:
   generated:
-    body: 59d2290f26206e30
+    body: fb0347ed3f59ea7d
 ---
 
 # MCP
@@ -69,6 +69,16 @@ confined to the bundle at the moment of reading (core's `readConfinedString`: op
 `okf/interfaces/okfit-mcp.md`. `list_concepts`, `get_concept` and
 `concept_neighbors` delegate to [Engine](engine.md)'s `ConceptQuery`; the
 wire contract is unchanged.
+
+The server serves the project's own `[bundle]` bundle and nothing else. A config
+that carries `[bundles]`, `[checkouts]`, `[references]` or `[bundle_set]` loads and
+those tables are ignored; one that describes a set with no `[bundle]` table
+(`describesOwnBundle` is false) makes every tool refuse in `internal/toolContext.ts`
+with a message pointing at the CLI ([The MCP server, the language server and the VS
+Code extension serve one bundle](../limitations/single-bundle-front-ends.md)).
+`describe_vocabulary` reports the resolved bundle root. A write that reads a file
+that is not valid UTF-8 fails naming it, and `ToolFailure` now ends a migration
+refusal's reason with its own period.
 
 Layout, `packages/mcp/src`: `bin.ts` (shebang entry point), `main.ts`
 (`McpGuard.run` crash guards with an `exitBeforeConnect` policy, `OkfitPlatform`, `McpStdio.launch`/`.teardown`), `index.ts`

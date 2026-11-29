@@ -1,19 +1,31 @@
-import { CliFormat, CliInteractive, Doc } from "@effected/cli-kit";
+import { CliExit, CliFormat, CliInteractive, Doc } from "@effected/cli-kit";
 import { Git } from "@effected/git";
 import { CurrentDistribution } from "@effected/kit";
 import { OkfVersion } from "@okfit/core";
+import type { BundleEntry, StaleRunResult } from "@okfit/engine";
 import {
 	Now,
 	StaleEnvelope,
 	VerifySelectionError,
 	jsonError,
 	provideConfig,
-	resolveProjectConfig,
 	runStale,
 	staleEnvelope,
+	staleSetEnvelope,
 } from "@okfit/engine";
 import { Console, DateTime, Effect, Option, Path, Schema } from "effect";
 import { Command, Flag } from "effect/cli";
+import { bundleFlag, noLocalFlag, verboseFlag } from "../internal/bundle-flag.js";
+import {
+	bundleHeading,
+	exitForNamedInvalid,
+	jsonBundles,
+	printSources,
+	resolveSet,
+	setLevel,
+	soleBundle,
+	unavailableLines,
+} from "../internal/bundle-set.js";
 import { Format, withFormat } from "../internal/format.js";
 import { rootFlag } from "../internal/root.js";
 import { displayRoot } from "../render/human.js";
@@ -52,7 +64,15 @@ const dryRunFlag = Flag.Boolean("dry-run").pipe(
  */
 export const staleCommand = Command.make(
 	"stale",
-	{ root: rootFlag, config: configFlag, verify: verifyFlag, dryRun: dryRunFlag },
+	{
+		root: rootFlag,
+		config: configFlag,
+		bundle: bundleFlag,
+		noLocal: noLocalFlag,
+		verbose: verboseFlag,
+		verify: verifyFlag,
+		dryRun: dryRunFlag,
+	},
 	withFormat((input) =>
 		Effect.gen(function* () {
 			const cwd = process.cwd();
@@ -69,56 +89,104 @@ export const staleCommand = Command.make(
 				if (input.verify && !(yield* CliInteractive)) {
 					return yield* new VerifySelectionError({ reason: "no-selection" });
 				}
-				const resolved = yield* resolveProjectConfig({
-					pathArg: input.root,
-					explicitConfigPath: input.config,
+				const project = yield* resolveSet({
+					root: input.root,
+					config: input.config,
+					bundle: input.bundle,
+					noLocal: input.noLocal,
 					cwd,
 				});
-				const { bundleRoot, profile } = resolved;
+				if (input.verbose) yield* printSources(project.set);
+				yield* exitForNamedInvalid(project, { printFindings: input.format === "json" });
+				// The set's own findings (a checkout whose bundles could not be resolved) count toward stale's exit.
+				const setFindings = setLevel(project, cwd, yield* Path.Path);
+				if (setFindings.code > 0) yield* CliExit.set(setFindings.code);
+				// `--verify` writes, so it acts on one bundle; the report alone runs over every present bundle selected.
+				const verifyEntry = input.verify ? yield* soleBundle(project, "stale --verify") : undefined;
+				const { set } = project;
+				const entries = verifyEntry === undefined ? project.selected : [verifyEntry];
 
-				const result = yield* runStale({ root: bundleRoot, now });
-				const envelope = staleEnvelope({
-					okfitVersion: CLI_VERSION,
-					producer: "okfit",
-					okfVersion: Option.getOrNull(OkfVersion.declared(result.bundle)),
-					root: bundleRoot,
-					profile: Option.match(profile, { onNone: () => null, onSome: (p) => p.name }),
-					now,
-					concepts: result.bundle.concepts.size,
-					items: result.items,
-					malformed: result.malformed,
-					// exactOptionalPropertyTypes: omit the key rather than set it to undefined.
-					...(Option.isSome(distribution) ? { distribution: distribution.value } : {}),
-				});
+				const ran: Array<{ readonly entry: BundleEntry; readonly result: StaleRunResult }> = [];
+				for (const entry of entries) {
+					if (entry.state === "present") ran.push({ entry, result: yield* runStale({ root: entry.root, now }) });
+				}
+				const loaded = new Map(ran.map(({ entry, result }) => [entry.name, result.bundle]));
 
 				if (input.format === "json") {
-					yield* CliFormat.printJson(Schema.encodeSync(StaleEnvelope)(envelope), { indent: 0 });
-				} else {
-					yield* Doc.print(humanStaleDoc(envelope.items, { root: bundleRoot }));
+					// One bundle in the run: its root, profile and OKF version, as for a single-bundle project.
+					const [sole] = entries.length === 1 ? entries : [];
+					const soleLoaded = sole === undefined ? undefined : loaded.get(sole.name);
+					const envelope = staleSetEnvelope({
+						okfitVersion: CLI_VERSION,
+						producer: "okfit",
+						okfVersion: soleLoaded === undefined ? null : Option.getOrNull(OkfVersion.declared(soleLoaded)),
+						root: sole === undefined ? set.projectRoot : sole.root,
+						profile:
+							sole === undefined || soleLoaded === undefined
+								? null
+								: Option.match(sole.profile, { onNone: () => null, onSome: (p) => p.name }),
+						now,
+						perBundle: ran.map(({ entry, result }) => ({
+							bundle: entry.name,
+							concepts: result.bundle.concepts.size,
+							items: result.items,
+							malformed: result.malformed,
+						})),
+						bundles: jsonBundles(set, entries, loaded, path),
+						configSources: set.sources,
+						// exactOptionalPropertyTypes: omit the key rather than set it to undefined.
+						...(Option.isSome(distribution) ? { distribution: distribution.value } : {}),
+					});
+					yield* CliFormat.printJson(Schema.encodeSync(StaleEnvelope)({ ...envelope, ...setFindings.json }), {
+						indent: 0,
+					});
+					return;
+				}
+
+				for (const text of setFindings.lines) yield* Console.log(text);
+				const grouped = entries.length > 1;
+				for (const entry of entries) {
+					const found = ran.find((r) => r.entry === entry);
+					if (found === undefined) {
+						for (const text of unavailableLines(set, entry, path)) yield* Console.log(text);
+						continue;
+					}
+					if (grouped) yield* Console.log(bundleHeading(set, entry, path));
+					const envelope = staleEnvelope({
+						okfitVersion: CLI_VERSION,
+						producer: "okfit",
+						okfVersion: null,
+						root: entry.root,
+						profile: null,
+						now,
+						concepts: found.result.bundle.concepts.size,
+						items: found.result.items,
+						malformed: found.result.malformed,
+					});
+					yield* Doc.print(humanStaleDoc(envelope.items, { root: entry.root }));
 					for (const line of humanMalformed(envelope.malformed)) yield* Console.log(line);
 					yield* Console.error(
 						staleSummary(
 							envelope.summary.stale,
 							envelope.summary.concepts,
-							displayRoot(cwd, bundleRoot, path),
+							displayRoot(cwd, entry.root, path),
 							envelope.summary.malformed,
 						),
 					);
-					if (input.verify) {
-						yield* reverifyStale({
-							bundleRoot,
-							projectRoot: resolved.projectRoot,
-							config: resolved.config,
-							now,
-							// Whole seconds: the attestation `at` is written without fractional digits, like every other `at`.
-							at: DateTime.startOf(now, "second"),
-							dryRun: input.dryRun,
-						}).pipe(
-							Effect.catchTag("NotInteractive", () =>
-								Effect.fail(new VerifySelectionError({ reason: "no-selection" })),
-							),
-						);
-					}
+				}
+				if (verifyEntry !== undefined) {
+					yield* reverifyStale({
+						bundleRoot: verifyEntry.root,
+						projectRoot: verifyEntry.projectRoot,
+						config: verifyEntry.config,
+						entry: verifyEntry,
+						now,
+						// Whole seconds: the attestation `at` is written without fractional digits, like every other `at`.
+						at: DateTime.startOf(now, "second"),
+						dryRun: input.dryRun,
+					}).pipe(
+						Effect.catchTag("NotInteractive", () => Effect.fail(new VerifySelectionError({ reason: "no-selection" }))),
+					);
 				}
 			}).pipe(
 				Effect.provide(Git.layer),

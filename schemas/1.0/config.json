@@ -11,9 +11,27 @@
 				"0.3"
 			]
 		},
+		"repo": {
+			"type": "string",
+			"title": "This repository",
+			"description": "The consumer's own repository as \"owner/name\" (GitHub) or a git URL. Falls back to the origin remote of the project root. Lets a reference to this repository resolve to the project root.",
+			"examples": [
+				"savvy-web/okf-sandbox",
+				"https://github.com/savvy-web/company.git"
+			]
+		},
 		"bundle": {
 			"type": "object",
 			"properties": {
+				"name": {
+					"type": "string",
+					"title": "Bundle name",
+					"description": "The bundle's name, defaulting to the base name of the bundle directory: a lower-case letter, then lower-case letters, digits or hyphens, two to 32 characters in all. A URL scheme such as http, https, git or file is reserved.",
+					"examples": [
+						"patterns"
+					],
+					"pattern": "^[a-z][a-z0-9-]{1,31}$"
+				},
 				"path": {
 					"type": "string",
 					"title": "Bundle directory",
@@ -51,6 +69,286 @@
 			"additionalProperties": false,
 			"title": "Bundle location and profile",
 			"description": "Where the OKF bundle lives and which profile merges under it."
+		},
+		"bundle_set": {
+			"type": "object",
+			"properties": {
+				"discover": {
+					"type": "array",
+					"title": "Discovery globs",
+					"description": "Globs, relative to the project root (the directory of this config file, or for a config at .config/okfit.toml the directory that holds .config, not .config itself), that name the okfit.toml of each bundle the repository holds.",
+					"examples": [
+						[
+							"*/okfit.toml"
+						]
+					],
+					"items": {
+						"type": "string"
+					}
+				}
+			},
+			"required": [
+				"discover"
+			],
+			"additionalProperties": false,
+			"title": "Bundle set",
+			"description": "How a knowledge repository finds the bundles it holds."
+		},
+		"bundles": {
+			"type": "object",
+			"additionalProperties": {
+				"type": "object",
+				"properties": {
+					"path": {
+						"type": "string",
+						"title": "Bundle path",
+						"description": "The bundle's root directory, relative to this config file's directory.",
+						"examples": [
+							"../shared/okf"
+						]
+					},
+					"access": {
+						"type": "string",
+						"enum": [
+							"read",
+							"read-write"
+						],
+						"title": "Access",
+						"description": "\"read\" lets an agent read the bundle; \"read-write\" also lets it write. A checkout may narrow what the repository allows, never widen it.",
+						"examples": [
+							"read",
+							"read-write"
+						]
+					}
+				},
+				"required": [
+					"path"
+				],
+				"additionalProperties": false,
+				"title": "Bundle",
+				"description": "A bundle declared directly, with no checkout."
+			},
+			"propertyNames": {
+				"type": "string",
+				"title": "Name",
+				"description": "A bundle, checkout or reference name: a lower-case letter, then lower-case letters, digits or hyphens, two to 32 characters in all. A URL scheme such as http, https, git or file is reserved.",
+				"examples": [
+					"company",
+					"kit"
+				],
+				"pattern": "^[a-z][a-z0-9-]{1,31}$"
+			},
+			"title": "Bundles",
+			"description": "Bundles declared directly, keyed by bundle name. Each carries its own okfit.toml."
+		},
+		"checkouts": {
+			"type": "object",
+			"additionalProperties": {
+				"type": "object",
+				"properties": {
+					"repo": {
+						"type": "string",
+						"title": "Checkout repository",
+						"description": "The repository this checkout holds.",
+						"examples": [
+							"savvy-web/okf-sandbox",
+							"https://github.com/savvy-web/company.git"
+						]
+					},
+					"path": {
+						"type": "string",
+						"title": "Checkout path",
+						"description": "Where the checkout sits, relative to this config file's directory.",
+						"examples": [
+							".repos/company"
+						]
+					},
+					"kind": {
+						"type": "string",
+						"enum": [
+							"submodule",
+							"clone",
+							"path"
+						],
+						"title": "Checkout kind",
+						"description": "How the checkout is present: a git submodule, a separate clone, or a plain path.",
+						"examples": [
+							"submodule"
+						]
+					},
+					"bundles": {
+						"type": "array",
+						"title": "Selected bundles",
+						"description": "Which of the repository's bundles to take. Absent: every bundle its root config discovers.",
+						"examples": [
+							[
+								"patterns",
+								"kit"
+							]
+						],
+						"items": {
+							"type": "string",
+							"title": "Name",
+							"description": "A bundle, checkout or reference name: a lower-case letter, then lower-case letters, digits or hyphens, two to 32 characters in all. A URL scheme such as http, https, git or file is reserved.",
+							"examples": [
+								"company",
+								"kit"
+							],
+							"pattern": "^[a-z][a-z0-9-]{1,31}$"
+						}
+					},
+					"access": {
+						"type": "string",
+						"enum": [
+							"read",
+							"read-write"
+						],
+						"title": "Access",
+						"description": "\"read\" lets an agent read the bundle; \"read-write\" also lets it write. A checkout may narrow what the repository allows, never widen it.",
+						"examples": [
+							"read",
+							"read-write"
+						]
+					},
+					"purpose": {
+						"type": "string",
+						"title": "Purpose",
+						"description": "What this checkout is for, told to an agent at session start."
+					},
+					"layout": {
+						"type": "string",
+						"title": "Layout",
+						"description": "How the checkout is organised, told to an agent at session start."
+					},
+					"start_here": {
+						"type": "string",
+						"title": "Start here",
+						"description": "The first path an agent should read in this checkout."
+					}
+				},
+				"required": [
+					"repo",
+					"path"
+				],
+				"additionalProperties": false,
+				"title": "Checkout",
+				"description": "A repository checkout that is present here."
+			},
+			"propertyNames": {
+				"type": "string",
+				"title": "Name",
+				"description": "A bundle, checkout or reference name: a lower-case letter, then lower-case letters, digits or hyphens, two to 32 characters in all. A URL scheme such as http, https, git or file is reserved.",
+				"examples": [
+					"company",
+					"kit"
+				],
+				"pattern": "^[a-z][a-z0-9-]{1,31}$"
+			},
+			"title": "Checkouts",
+			"description": "Repository checkouts present here, keyed by name. A checkout states where a repository is."
+		},
+		"references": {
+			"type": "object",
+			"additionalProperties": {
+				"type": "object",
+				"properties": {
+					"repo": {
+						"type": "string",
+						"title": "Reference repository",
+						"description": "The repository the name stands for.",
+						"examples": [
+							"savvy-web/okf-sandbox",
+							"https://github.com/savvy-web/company.git"
+						]
+					},
+					"path": {
+						"type": "string",
+						"title": "Reference path",
+						"description": "A relative directory inside that repository the name is rooted at: no leading \"/\", drive letter, backslash, \".\" or \"..\" segment.",
+						"examples": [
+							"kit"
+						]
+					}
+				},
+				"required": [
+					"repo"
+				],
+				"additionalProperties": false,
+				"title": "Reference",
+				"description": "What a name: prefix means in this bundle."
+			},
+			"propertyNames": {
+				"type": "string",
+				"title": "Name",
+				"description": "A bundle, checkout or reference name: a lower-case letter, then lower-case letters, digits or hyphens, two to 32 characters in all. A URL scheme such as http, https, git or file is reserved.",
+				"examples": [
+					"company",
+					"kit"
+				],
+				"pattern": "^[a-z][a-z0-9-]{1,31}$"
+			},
+			"title": "Named references",
+			"description": "Names a link or resource may use as name:path, keyed by name."
+		},
+		"contribute": {
+			"type": "object",
+			"properties": {
+				"flow": {
+					"type": "string",
+					"enum": [
+						"pull-request",
+						"push"
+					],
+					"title": "Contribution flow",
+					"description": "How a change reaches this repository.",
+					"examples": [
+						"pull-request"
+					]
+				},
+				"branch": {
+					"type": "string",
+					"title": "Branch pattern",
+					"description": "The branch a change is made on; {topic} stands for the change's topic.",
+					"examples": [
+						"okf/{topic}"
+					]
+				},
+				"merge": {
+					"type": "string",
+					"enum": [
+						"auto-squash",
+						"squash",
+						"none"
+					],
+					"title": "Merge policy",
+					"description": "How an accepted change is merged.",
+					"examples": [
+						"auto-squash"
+					]
+				},
+				"signed": {
+					"type": "boolean",
+					"title": "Signed commits",
+					"description": "Whether commits must be signed."
+				},
+				"needs_approval": {
+					"type": "array",
+					"title": "Approval globs",
+					"description": "Globs of paths whose change needs human approval.",
+					"examples": [
+						[
+							".github/**",
+							"**/okfit.toml"
+						]
+					],
+					"items": {
+						"type": "string"
+					}
+				}
+			},
+			"additionalProperties": false,
+			"title": "Contribution policy",
+			"description": "How to contribute to this knowledge repository."
 		},
 		"concepts": {
 			"type": "object",
@@ -932,6 +1230,160 @@
 					"title": "generated-at-future",
 					"description": "A concept's generated.at is more than 5 minutes later than now, so no verification can count yet (OKF 0.3 §5.3) and okfit verify refuses it; run okfit sync, which re-stamps it to now (commit any edits to it first). Default \"warn\".",
 					"default": "warn",
+					"x-taplo": {
+						"docs": {
+							"enumValues": [
+								"Never reported.",
+								"Reported as information.",
+								"Reported as a warning.",
+								"Reported as an error."
+							]
+						}
+					}
+				},
+				"reference_not_mounted": {
+					"type": "string",
+					"enum": [
+						"off",
+						"info",
+						"warn",
+						"error"
+					],
+					"title": "reference-not-mounted",
+					"description": "A named reference resolves to a declared repository, but no checkout of it is present here, so the target is not checked. Default \"info\".",
+					"default": "info",
+					"x-taplo": {
+						"docs": {
+							"enumValues": [
+								"Never reported.",
+								"Reported as information.",
+								"Reported as a warning.",
+								"Reported as an error."
+							]
+						}
+					}
+				},
+				"reference_missing": {
+					"type": "string",
+					"enum": [
+						"off",
+						"info",
+						"warn",
+						"error"
+					],
+					"title": "reference-missing",
+					"description": "A named reference resolves to a mounted checkout or the consumer's own repository, but the path it names does not exist there. Default \"warn\".",
+					"default": "warn",
+					"x-taplo": {
+						"docs": {
+							"enumValues": [
+								"Never reported.",
+								"Reported as information.",
+								"Reported as a warning.",
+								"Reported as an error."
+							]
+						}
+					}
+				},
+				"reference_undeclared": {
+					"type": "string",
+					"enum": [
+						"off",
+						"info",
+						"warn",
+						"error"
+					],
+					"title": "reference-undeclared",
+					"description": "A link uses a name:path form whose name no [references.<name>] declares, so it is read as an ordinary external link. Default \"warn\".",
+					"default": "warn",
+					"x-taplo": {
+						"docs": {
+							"enumValues": [
+								"Never reported.",
+								"Reported as information.",
+								"Reported as a warning.",
+								"Reported as an error."
+							]
+						}
+					}
+				},
+				"reference_local_only": {
+					"type": "string",
+					"enum": [
+						"off",
+						"info",
+						"warn",
+						"error"
+					],
+					"title": "reference-local-only",
+					"description": "A named reference resolves only through a checkout declared in the ignored local config file, so a clean clone cannot check it. Default \"info\".",
+					"default": "info",
+					"x-taplo": {
+						"docs": {
+							"enumValues": [
+								"Never reported.",
+								"Reported as information.",
+								"Reported as a warning.",
+								"Reported as an error."
+							]
+						}
+					}
+				},
+				"config_misplaced_key": {
+					"type": "string",
+					"enum": [
+						"off",
+						"info",
+						"warn",
+						"error"
+					],
+					"title": "config-misplaced-key",
+					"description": "A config key sits in the wrong file: a consumer-only table such as [checkouts] in a mounted bundle's own okfit.toml. The key is ignored and the message names the right file. Default \"warn\".",
+					"default": "warn",
+					"x-taplo": {
+						"docs": {
+							"enumValues": [
+								"Never reported.",
+								"Reported as information.",
+								"Reported as a warning.",
+								"Reported as an error."
+							]
+						}
+					}
+				},
+				"config_local_tracked": {
+					"type": "string",
+					"enum": [
+						"off",
+						"info",
+						"warn",
+						"error"
+					],
+					"title": "config-local-tracked",
+					"description": "The local config file (okfit.local.toml and its two other spellings) is tracked by git, so it is no longer private to one checkout. Default \"warn\".",
+					"default": "warn",
+					"x-taplo": {
+						"docs": {
+							"enumValues": [
+								"Never reported.",
+								"Reported as information.",
+								"Reported as a warning.",
+								"Reported as an error."
+							]
+						}
+					}
+				},
+				"bundle_config_invalid": {
+					"type": "string",
+					"enum": [
+						"off",
+						"info",
+						"warn",
+						"error"
+					],
+					"title": "bundle-config-invalid",
+					"description": "A mounted bundle's own okfit.toml is missing or fails to decode, or a checkout's bundle (or its okfit.toml) is a link that leaves the checkout, so the bundle cannot be validated. Default \"error\".",
+					"default": "error",
 					"x-taplo": {
 						"docs": {
 							"enumValues": [

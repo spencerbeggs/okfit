@@ -27,7 +27,19 @@ describe("validateCommand", () => {
 		);
 		assert.deepStrictEqual(
 			config.flags.map((flag) => nameOf(flag)),
-			["root", "config", "skip-provenance", "document", "target", "fix", "only", "dry-run"],
+			[
+				"root",
+				"config",
+				"bundle",
+				"no-local",
+				"verbose",
+				"skip-provenance",
+				"document",
+				"target",
+				"fix",
+				"only",
+				"dry-run",
+			],
 		);
 	});
 

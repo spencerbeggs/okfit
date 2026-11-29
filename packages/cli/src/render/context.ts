@@ -35,6 +35,27 @@ const trustLines = (envelope: ContextEnvelope): ReadonlyArray<string> =>
 			];
 
 /**
+ * The `bundles:` block of a project with more than one bundle: one line per declared bundle with its state, access
+ * and where it sits, then its description (from its index) and its purpose (from its checkout) when it has them. A
+ * project with one bundle prints nothing here, so its output is what it always was.
+ */
+const bundleLines = (envelope: ContextEnvelope): ReadonlyArray<string> =>
+	(envelope.bundles ?? []).length < 2 ? [] : bundleListLines(envelope);
+
+/** The `bundles:` block, whatever the count. */
+const bundleListLines = (envelope: ContextEnvelope): ReadonlyArray<string> => {
+	const bundles = envelope.bundles ?? [];
+	return [
+		"bundles:",
+		...bundles.flatMap((b) => [
+			`  ${b.name}  ${b.state}  ${b.access}  ${b.path}${b.declared_in === "local" ? "  (local)" : ""}`,
+			...(b.description === null ? [] : [`    description: ${b.description}`]),
+			...(b.purpose === null ? [] : [`    purpose: ${b.purpose}`]),
+		]),
+	];
+};
+
+/**
  * The `human` format: a short header block, then one line per type (plus
  * its constraint lines, when it has any) and one per tag. Pure; the caller
  * pipes each line through `Console.log`.
@@ -46,16 +67,40 @@ const trustLines = (envelope: ContextEnvelope): ReadonlyArray<string> =>
  *
  * @public
  */
-export const humanContext = (envelope: ContextEnvelope): ReadonlyArray<string> => [
+export const humanContext = (
+	envelope: ContextEnvelope,
+	options?: {
+		/** Why `bundle_root` is null when the project does have a bundle (it is `invalid`): replaces the "no bundle of its own" line. */
+		readonly unloadable?: string;
+	},
+): ReadonlyArray<string> =>
+	envelope.bundle_root === null
+		? humanBundleSet(envelope, options?.unloadable)
+		: humanBundle(envelope, envelope.bundle_root);
+
+/**
+ * A config that declares a bundle set and no bundle of its own: the project root, one line saying so, the config, the
+ * agent actor, then the declared bundles. There is no profile, index or vocabulary to describe.
+ */
+const humanBundleSet = (envelope: ContextEnvelope, unloadable?: string): ReadonlyArray<string> => [
 	`project root: ${envelope.project_root}`,
-	`bundle root: ${envelope.bundle_root}`,
+	unloadable ?? "this project declares a bundle set with no bundle of its own",
+	`config: ${envelope.config_path ?? "(none)"}`,
+	`agent: ${envelope.actors.agent ?? "(unset)"}`,
+	...bundleListLines(envelope),
+];
+
+const humanBundle = (envelope: ContextEnvelope, bundleRoot: string): ReadonlyArray<string> => [
+	`project root: ${envelope.project_root}`,
+	`bundle root: ${bundleRoot}`,
 	`config: ${envelope.config_path ?? "(none)"}`,
 	envelope.profile === null && envelope.profile_requested !== null && envelope.profile_requested !== "none"
 		? `profile: (none) (requested ${envelope.profile_requested}, unknown)`
 		: `profile: ${envelope.profile ?? "(none)"}`,
-	`index.md: ${envelope.index_path} (${envelope.index_exists ? "exists" : "missing"})`,
+	`index.md: ${envelope.index_path ?? "(none)"} (${envelope.index_exists ? "exists" : "missing"})`,
 	`agent: ${envelope.actors.agent ?? "(unset)"}`,
 	...trustLines(envelope),
+	...bundleLines(envelope),
 	"",
 	"types:",
 	...envelope.types.flatMap((t) => [`  ${t.name}  ${t.description ?? ""}`, ...constraintLines(t)]),

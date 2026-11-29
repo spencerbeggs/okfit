@@ -1,6 +1,9 @@
-import type { OkfitConfig } from "@okfit/core";
+import type { Access, OkfitConfig } from "@okfit/core";
 import { CONFIG_SCHEMA_VERSION } from "@okfit/core";
 import { Schema } from "effect";
+import type { ContextBundle } from "../config/contextBundles.js";
+import type { BundleState } from "../config/set.js";
+import { JsonConfigSource, SetDiagnosticsField, copyConfigSources } from "./json.js";
 
 /** One enumerated value of a `fields[]` entry. @public */
 export const ContextFieldValue = Schema.Struct({
@@ -73,6 +76,25 @@ export const ContextTrust = Schema.Struct({
 export type ContextTrust = typeof ContextTrust.Type;
 
 /**
+ * One declared bundle of a run over a bundle set, as `context` lists it: where it is, its access and state, where it was
+ * declared, and what it is for. `description` is the root `index.md`'s, `purpose` the checkout's it sits in; each is
+ * `null` when there is none (and always for a bundle that is not mounted).
+ *
+ * @public
+ */
+export const ContextBundleEnvelope = Schema.Struct({
+	name: Schema.String,
+	path: Schema.String,
+	access: Schema.Literals(["read", "read-write"] satisfies ReadonlyArray<Access>),
+	state: Schema.Literals(["present", "not-mounted", "invalid"] satisfies ReadonlyArray<BundleState>),
+	declared_in: Schema.Literals(["project", "local"]),
+	description: Schema.NullOr(Schema.String),
+	purpose: Schema.NullOr(Schema.String),
+});
+/** @public */
+export type ContextBundleEnvelope = typeof ContextBundleEnvelope.Type;
+
+/**
  * M-15's envelope: schema 1, snake_case, orientation data only. Distinct
  * from `JsonEnvelope` (`render/json.ts`) — `context` never runs conformance
  * or lint checks, so there is no `diagnostics` array and no `exit_code`
@@ -99,6 +121,12 @@ export type ContextTrust = typeof ContextTrust.Type;
  * stamped by {@link contextEnvelope} itself -- callers cannot pass or fake
  * it (okfit #137).
  *
+ * `bundle_root` and `index_path` are `null`, and `index_exists` is `false`, when the config describes a bundle set with
+ * no bundle of its own (no `[bundle]` table beside `[bundles.*]`, `[checkouts.*]` or `[bundle_set]`): the fields
+ * describe the project's own bundle, and there is none. Then `profile`, `profile_requested` and `trust` are `null` and
+ * `types` and `tags` are empty too; `bundles` lists the declared bundles. Every config with a bundle of its own has
+ * strings in both fields, as always.
+ *
  * `cli_version` is the `@okfit/cli` version that printed the envelope
  * (`CLI_VERSION`), `null` when the envelope was built outside the CLI (the
  * MCP `describe_vocabulary` tool). The agent plugin's SessionStart hook
@@ -109,19 +137,25 @@ export type ContextTrust = typeof ContextTrust.Type;
  */
 export const ContextEnvelope = Schema.Struct({
 	schema: Schema.Literal(1),
+	/** The findings of the set itself, when it has some (see `SetDiagnosticsField`). */
+	diagnostics: SetDiagnosticsField,
 	config_schema_version: Schema.String,
 	cli_version: Schema.NullOr(Schema.String),
 	project_root: Schema.String,
-	bundle_root: Schema.String,
+	bundle_root: Schema.NullOr(Schema.String),
 	config_path: Schema.NullOr(Schema.String),
 	profile: Schema.NullOr(Schema.String),
 	profile_requested: Schema.NullOr(Schema.String),
-	index_path: Schema.String,
+	index_path: Schema.NullOr(Schema.String),
 	index_exists: Schema.Boolean,
 	actors: Schema.Struct({ agent: Schema.NullOr(Schema.String) }),
 	types: Schema.Array(ContextType),
 	tags: Schema.Array(ContextTag),
 	trust: Schema.NullOr(ContextTrust),
+	/** Every declared bundle, in declaration order. Present only when the caller read a bundle set. */
+	bundles: Schema.optionalKey(Schema.Array(ContextBundleEnvelope)),
+	/** The config files that were loaded. Present only when the caller read a bundle set. */
+	config_sources: Schema.optionalKey(Schema.Array(JsonConfigSource)),
 });
 /** @public */
 export type ContextEnvelope = typeof ContextEnvelope.Type;
@@ -136,17 +170,23 @@ export type ContextEnvelope = typeof ContextEnvelope.Type;
  */
 export const contextEnvelope = (input: {
 	readonly projectRoot: string;
-	readonly bundleRoot: string;
+	/** `null` for a config with no bundle of its own. */
+	readonly bundleRoot: string | null;
 	readonly configPath: string | null;
 	readonly profile: string | null;
 	readonly profileRequested: string | null;
-	readonly indexPath: string;
+	/** `null` for a config with no bundle of its own. */
+	readonly indexPath: string | null;
 	readonly indexExists: boolean;
 	readonly config: OkfitConfig;
 	/** The running `@okfit/cli` version; absent (an MCP caller) becomes `null` on the wire. */
 	readonly cliVersion?: string;
 	/** Present only under `--trust`; absent becomes `null` on the wire. */
 	readonly trust?: ContextTrust;
+	/** `runContextSet`'s bundles; omitted from the envelope when absent. */
+	readonly bundles?: ReadonlyArray<ContextBundle>;
+	/** `BundleSet.sources`; omitted from the envelope when absent. */
+	readonly configSources?: ReadonlyArray<JsonConfigSource>;
 }): ContextEnvelope => ({
 	schema: 1,
 	config_schema_version: CONFIG_SCHEMA_VERSION,
@@ -183,4 +223,18 @@ export const contextEnvelope = (input: {
 		.map(([name, decl]) => ({ name, description: decl.description ?? null }))
 		.toSorted((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)),
 	trust: input.trust ?? null,
+	...(input.bundles === undefined
+		? {}
+		: {
+				bundles: input.bundles.map((bundle) => ({
+					name: bundle.name,
+					path: bundle.path,
+					access: bundle.access,
+					state: bundle.state,
+					declared_in: bundle.declaredIn,
+					description: bundle.description ?? null,
+					purpose: bundle.purpose ?? null,
+				})),
+			}),
+	...(input.configSources === undefined ? {} : { config_sources: copyConfigSources(input.configSources) }),
 });

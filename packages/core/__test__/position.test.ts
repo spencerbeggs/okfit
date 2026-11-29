@@ -37,4 +37,14 @@ describe("internal/position", () => {
 		const crOffset = toFileOffset(CR, crYaml.indexOf("Note"));
 		assert.strictEqual(CR.slice(crOffset, crOffset + 4), "Note");
 	});
+
+	it("toFileOffset counts a leading BOM, so the offset lands on the same text in a BOM source", () => {
+		// A BOM source reads as no fence by default, which dropped the shift to 0; the offset must count the mark.
+		const bom = `\uFEFF${LF}`;
+		const yaml = "type: Note\ntitle: Widget";
+		const fileOffset = toFileOffset(bom, yaml.indexOf("Widget"));
+		assert.strictEqual(bom.slice(fileOffset, fileOffset + 6), "Widget");
+		assert.strictEqual(fileOffset, toFileOffset(LF, yaml.indexOf("Widget")) + 1);
+		assert.deepStrictEqual(lineCharacter(bom, fileOffset), { line: 2, character: 7 });
+	});
 });

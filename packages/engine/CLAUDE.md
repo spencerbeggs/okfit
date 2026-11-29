@@ -7,6 +7,9 @@ Neither front end duplicates this logic; `@okfit/cli` renders it as a
 human/JSON CLI, `@okfit/mcp` serves it as MCP tools, and `@okfit/mcp`
 depends on this package directly rather than on `@okfit/cli` -- see
 `okf/decisions/engine-front-end-split.md` for why.
+The bundle set, the local config overlay, access and named references live in
+`src/config/`, `src/validate/` and `src/graph/`; see
+`okf/roadmaps/multi-bundle-sets.md` and `okf/modules/engine.md`.
 
 ## Layout
 
@@ -28,6 +31,12 @@ src/
                               so ConfigMalformedError.message names the failing key; effect/SchemaIssue only
     layer.ts              -- buildConfigLayer, provideConfig (the K-1 stat-before-layer)
     resolve.ts             -- resolveProjectConfig, DEFAULT_PROFILE_NAME
+                              (and mergeWithProfile, `@internal`: DEFAULTS < profile < file, shared with set.ts)
+    set.ts                 -- resolveBundleSet, selectBundles, describesOwnBundle (pure: does the config, local overlay
+                              included, describe a `[bundle]` bundle of its own; the one-bundle front ends gate on it), BundleSet/BundleEntry/CheckoutEntry/ReferenceRoot,
+                              BundleSetConfigError, UnknownBundleError: one resolved config as the bundles and checkouts it
+                              describes, each bundle with its own governing okfit.toml (profile, lint, references), project
+                              root, access and state; asks `Git` for the origin remote (never an error)
   changedDuringLoad.ts     -- changedFiles, changedConceptIds, changedDirectories (internal): the files `Bundle.load` left out
                                as `read-changed`, so sync, mv, the migration fix and the verify batch refuse or skip
                                instead of writing something silently incomplete
@@ -55,6 +64,10 @@ src/
                                 RunResult (`migration`), run
     repository.ts           -- withinRoot, resourceCandidates, locateResource: a repository `resource` is
                                 checked only inside the project root (R1); resource-outside-project
+    references.ts           -- ReferenceContext, ReferenceResolution, resolveReference, lintReferences: a named reference
+                                `<name>:<path>` resolved under a reference root (concept in a loaded bundle, file, not-mounted,
+                                missing, undeclared); the path is confined to the root (lexical, then confineReal); runSet
+                                builds each bundle's context, `RunOptions.references`/`bundle` carry it into `run`
     resources.ts / untracked.ts / surfaces.ts -- lintResources, lintUntrackedResources, lintSurfaces
                                 (each takes projectRoot)
   query/
@@ -144,10 +157,11 @@ src/
     index.ts                   -- syncIndex
     staged.ts                   -- committedView (--staged index mode lists the git index, #142)
     log.ts                      -- mergeLog, syncLog
-    write.ts                     -- writeAtomic, bomOf (the BOM a file carries, for writers that edit loader-read text),
-                                  readOptionalSplittingBom (confined read; BOM and the file's first newline),
-                                  readOptionalOrSkip (the same read where a refused one is a `skip` answer: symlink-escape or
-                                  changed-during-read), Newline, withNewline, toLf
+    write.ts                     -- writeAtomic (a writer that edits loader-read text reads the BOM it must give back with
+                                  `AtomicFile.readText`),
+                                  readOptionalOrSkip (`AtomicFile.readText` with `links: "resolve"`: contained by real path,
+                                  strict UTF-8; BOM and the file's first newline; a refused read is a `skip` answer,
+                                  symlink-escape or changed-during-read), Newline, withNewline, toLf
     run.ts                        -- SkipReason, SyncMode/Options/Result, runSync
   init/
     scaffold.ts                   -- CONFIG_RELATIVE_PATH, ScaffoldOptions, ScaffoldFile,

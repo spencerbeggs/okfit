@@ -1,0 +1,75 @@
+---
+type: Decision
+title: A bundle's own config governs validation and the consumer's governs presence, location, access and context
+description: A bundle with its own okfit.toml validates by that file wherever it is mounted; the consumer's config says which bundles and checkouts are present, where, and what may be done with them, and cannot change how a mounted bundle validates. A key in the wrong file warns and is ignored, and a mounted bundle with a malformed config is one error finding while the rest still validate.
+tags:
+  - architecture
+  - config
+sources:
+  - resource: ../../packages/engine/src/config/set.ts
+    title: readGoverning reads and merges a bundle's own config and strips the misplaced keys.
+  - resource: ../../packages/core/src/LintTable.ts
+    title: The config-misplaced-key and bundle-config-invalid codes.
+  - resource: https://github.com/spencerbeggs/okfit/issues/444
+    title: The design questions this Decision answers.
+generated:
+  by: okfit/claude-code
+  at: 2026-11-29T06:10:17Z
+status: draft
+x-okfit-integrity:
+  generated:
+    body: 24de3a0e02fe11bc
+---
+
+# A bundle's own config governs validation and the consumer's governs presence, location, access and context
+
+## Context
+
+A bundle mounted in several repositories must validate the same way in each, or
+a finding depends on who looks. A repository that mounts a bundle still has to
+say where it is and what agents here may do with it. Two files can say both, so
+the split has to be one rule.
+
+## Decision
+
+- **A bundle's own config governs validation.** Every bundle other than the
+  project's own `[bundle]` bundle is governed by `<bundle root>/okfit.toml`:
+  the file is read, merged `DEFAULTS < profile < file`, and supplies the
+  profile, lint table, types, tags, actors, staleness and `[references]`. It
+  travels with the bundle.
+- **The consumer's config governs presence, location, access and context.** It
+  says which bundles and checkouts exist, where, with what `access`, and what
+  `purpose` an agent is told. It cannot change a validation key of a mounted
+  bundle. The project's own `[bundle]` bundle is governed by the consumer's config, as before.
+- **A key in the wrong file is ignored with a warning.** In a mounted bundle's
+  own config, `bundles`, `checkouts` and `repo` belong in the consumer's config,
+  and `bundle_set` and `contribute` in the knowledge repository's root config.
+  Each is dropped before the merge and reported as `config-misplaced-key`
+  (`warn`, at the severity of that bundle's own lint table) naming the file and
+  the right place, as an unknown key is reported today. The check lives in the
+  engine, above the codec, since core does not know which file a key came from.
+- **A mounted bundle with a missing or malformed config is one finding.** Its
+  `okfit.toml` is absent from a directory that has files, or fails to decode:
+  the bundle's state is `invalid` for a malformed file, it is listed, and one
+  `bundle-config-invalid` finding (`error`) names the file. A directory that is
+  absent or empty, or has no `okfit.toml`, is `not-mounted` (see [A missing
+  mount is not mounted, never an error](missing-mounts.md)). The other bundles
+  still validate.
+- **A checkout's own root config** is the only way to know which bundles it
+  holds. One that cannot be parsed resolves none of its bundles and is reported
+  as one `bundle-config-invalid` finding on the set.
+
+## Alternatives rejected
+
+Letting the consumer tighten or relax a mounted bundle's lints would make one
+bundle validate two ways and would defeat the point of a shared bundle. A
+config key in the bundle's frontmatter instead of a file would not exist before
+the bundle loads. Failing the whole run on one malformed config was rejected
+because one broken mount should not hide every other bundle's findings.
+
+## Consequences
+
+A consumer that wants a stricter check on a mounted bundle must change the
+bundle, not its own config. A key that is correct but in the wrong file does
+nothing and warns, which is the signal to move it. `okfit.toml` at a bundle root
+is an asset of the bundle (a `.md`-less file), not a concept.

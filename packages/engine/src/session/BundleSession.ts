@@ -11,6 +11,7 @@ import type {
 import type { DateTime, PlatformError } from "effect";
 import { Context, Effect, FileSystem, Option, Path, Ref, Semaphore } from "effect";
 import type { Digest } from "effect/crypto";
+import { localConfigPath } from "../config/local.js";
 import { PROJECT_CONFIG_NAMES } from "../init/scaffold.js";
 import type { MigrationFixKind } from "../migrate/findings.js";
 import { migrationFindings, readsOlderThan } from "../migrate/findings.js";
@@ -145,7 +146,9 @@ interface Loaded {
 }
 
 const CONFIG_BASENAMES: ReadonlySet<string> = new Set(
-	PROJECT_CONFIG_NAMES.map((name) => name.slice(name.lastIndexOf("/") + 1)),
+	PROJECT_CONFIG_NAMES.flatMap((name) => [name, localConfigPath(name)]).map((name) =>
+		name.slice(name.lastIndexOf("/") + 1),
+	),
 );
 
 /**

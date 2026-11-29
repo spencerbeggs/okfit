@@ -128,6 +128,10 @@ describe("BundleSession", () => {
 			assert.isTrue((yield* session.watchedFilesChanged(["/repo/.okfit.toml"])).configChanged);
 			assert.isTrue((yield* session.watchedFilesChanged(["/repo/okfit.toml"])).configChanged);
 			assert.isFalse((yield* session.watchedFilesChanged([`${ROOT}/a.md`, "/repo/okfit.toml.bak"])).configChanged);
+			// the git-ignored local overlay beside each name reloads the config too
+			assert.isTrue((yield* session.watchedFilesChanged(["/repo/.okfit.local.toml"])).configChanged);
+			assert.isTrue((yield* session.watchedFilesChanged(["/repo/okfit.local.toml"])).configChanged);
+			assert.isTrue((yield* session.watchedFilesChanged(["/repo/.config/okfit.local.toml"])).configChanged);
 		}).pipe(Effect.provide(sessionPlatform(SEED))),
 	);
 

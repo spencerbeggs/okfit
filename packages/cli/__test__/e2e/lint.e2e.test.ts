@@ -15,6 +15,7 @@ import { V02_PROJECT } from "../../../engine/__test__/fixtures/bundles.js";
 import type { Sandbox } from "./utils/fixtures.js";
 import { copyFixtureInto, makeSandbox, writeSeedInto } from "./utils/fixtures.js";
 import { runOkfit } from "./utils/okfit.js";
+import { withoutSetKeys } from "./utils/set.js";
 
 const CORE_FIXTURES = resolve(import.meta.dirname, "..", "..", "..", "core", "__test__", "fixtures");
 const PROFILES_FIXTURES = resolve(import.meta.dirname, "..", "..", "..", "profiles", "__test__", "fixtures");
@@ -139,7 +140,7 @@ describe("okfit lint --format json", () => {
 			} = JSON.parse(result.stdout) as Record<string, unknown>;
 			assert.match(String(reportedVersion), /^\d+\.\d+\.\d+/);
 			assert.match(String(engineVersion), /^\d+\.\d+\.\d+/);
-			assert.deepStrictEqual(envelope, {
+			assert.deepStrictEqual(withoutSetKeys(envelope), {
 				schema: 1,
 				producer: "okfit",
 				distribution: null,

@@ -2,6 +2,8 @@ import type { FailureDetails } from "@effected/cli-kit";
 import { ConfigIssueRenderer } from "@effected/cli-kit";
 import type { ConfigValidationError } from "@effected/config-file";
 import {
+	BundleReadOnlyError,
+	BundleSetConfigError,
 	ConfigMalformedError,
 	ConfigPathNotFoundError,
 	DocumentPathError,
@@ -13,6 +15,7 @@ import {
 	QueryUnknownVocabularyError,
 	SyncPlanStaleError,
 	SyncPublicationConflictError,
+	UnknownBundleError,
 	VerifyConceptNotFoundError,
 	VerifyContentUnhashableError,
 	VerifyNotCurrentError,
@@ -21,6 +24,7 @@ import {
 	VerifyStatusUnknownError,
 	VerifyUnsupportedFrontmatterError,
 } from "@okfit/engine";
+import { InitBoundaryError } from "./internal/initBoundary.js";
 import { InitBundleDirError } from "./internal/initWizard.js";
 import { DocumentStdinIsTerminalError } from "./internal/stdin.js";
 import { ValidateUsageError } from "./internal/validate-usage.js";
@@ -28,6 +32,30 @@ import { oneLine } from "./render/text.js";
 
 const hasTag = (error: unknown, tag: string): boolean =>
 	typeof error === "object" && error !== null && "_tag" in error && (error as { readonly _tag: unknown })._tag === tag;
+
+/**
+ * The path of a `PlatformError` that is `AtomicFile.readText`'s `InvalidData` (a file that is not valid UTF-8), else
+ * `undefined`: any other `InvalidData` failure is not claimed.
+ */
+const invalidDataPath = (error: unknown): string | undefined => {
+	if (!hasTag(error, "PlatformError")) return undefined;
+	const reason = (
+		error as {
+			readonly reason?: {
+				readonly _tag?: unknown;
+				readonly module?: unknown;
+				readonly method?: unknown;
+				readonly pathOrDescriptor?: unknown;
+			};
+		}
+	).reason;
+	return reason?._tag === "InvalidData" &&
+		reason.module === "AtomicFile" &&
+		reason.method === "readText" &&
+		typeof reason.pathOrDescriptor === "string"
+		? reason.pathOrDescriptor
+		: undefined;
+};
 
 /** Where a defect's report sends the reader. */
 const ISSUE_URL = "https://github.com/spencerbeggs/okfit/issues";
@@ -59,6 +87,8 @@ const relativeToCwd = (path: string, cwd: string): string => {
  *    carries the offending path (`config/layer.ts#provideConfig` wraps a
  *    `ConfigCodecError`/`ConfigValidationError` into this the moment the
  *    path is known).
+ * 3a. `UnknownBundleError`, `BundleReadOnlyError` and `BundleSetConfigError` (exit 64, a refused request) each render
+ *    as one `error: <message>` line naming the declared bundles, the read-only bundle or the clashing declarations.
  * 4. A `ConfigValidationError` NOT already wrapped above (detected by
  *    `_tag`, since the peer is optional and this module keeps it a
  *    type-only import — this is the "path unknown" case, K-46) renders as
@@ -86,6 +116,10 @@ const relativeToCwd = (path: string, cwd: string): string => {
  * 5d. `QueryUnknownVocabularyError`, `QueryConceptNotFoundError` and
  *    `QuerySelectionError` (`okfit query`) each render as one
  *    `error: <message>` line.
+ * 5e. `AtomicFile.readText`'s `PlatformError` of reason `InvalidData` (module `AtomicFile`, method `readText`; a file a writer must read as text is not valid UTF-8, a UTF-16 file
+ *    included; the loader read it leniently, so the writer's strict read is the first to refuse it) renders as one
+ *    `error: <path> is not valid UTF-8, so it was not read as text and was not changed` line naming the file (exit 3:
+ *    an infrastructure failure, as for an unreadable bundle file).
  * 6. A defect (`details.isDefect`: a `die`, a thrown exception, a bug) that no
  *    rule above claimed renders as `error: ` plus the kit's report for the
  *    run without its status marker, then `Please report at <issues URL>`.
@@ -107,6 +141,11 @@ export const renderFailure = (error: unknown, details: FailureDetails): Readonly
 	if (details.isCancelled || details.isNotInteractive) return details.defaultLines;
 	if (error instanceof ConfigPathNotFoundError) return [`error: ${error.message}`];
 	if (error instanceof ConfigMalformedError) return [`error: ${error.message}`];
+	// A refused request (exit 64): the caller named a bundle that is unknown or read-only, or the config describes
+	// a bundle set that cannot exist. Each message already names the bundles or declarations involved.
+	if (error instanceof UnknownBundleError) return [`error: ${error.message}`];
+	if (error instanceof BundleReadOnlyError) return [`error: ${error.message}`];
+	if (error instanceof BundleSetConfigError) return [`error: ${error.message}`];
 	if (error instanceof InitOverwriteError) {
 		return [
 			"error: refusing to overwrite existing files:",
@@ -115,6 +154,7 @@ export const renderFailure = (error: unknown, details: FailureDetails): Readonly
 		];
 	}
 	if (error instanceof InitBundleDirError) return [`error: ${error.message}`];
+	if (error instanceof InitBoundaryError) return [`error: ${error.message}`];
 	if (error instanceof ValidateUsageError) return [`error: ${error.message}`];
 	if (error instanceof VerifyConceptNotFoundError) return [`error: ${oneLine(error.message)}`];
 	if (error instanceof VerifyUnsupportedFrontmatterError) return [`error: ${oneLine(error.message)}`];
@@ -141,6 +181,10 @@ export const renderFailure = (error: unknown, details: FailureDetails): Readonly
 	if (error instanceof QuerySelectionError) return [`error: ${error.message}`];
 	if (error instanceof DocumentPathError) return [`error: ${error.message}`];
 	if (error instanceof DocumentStdinIsTerminalError) return [`error: ${error.message}`];
+	const invalidData = invalidDataPath(error);
+	if (invalidData !== undefined) {
+		return [`error: ${oneLine(invalidData)} is not valid UTF-8, so it was not read as text and was not changed`];
+	}
 	if (hasTag(error, "ConfigValidationError")) {
 		const validationError = error as ConfigValidationError;
 		return [
