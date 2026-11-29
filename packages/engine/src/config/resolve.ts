@@ -1,8 +1,9 @@
 import type { ConfigReadError } from "@effected/config-file";
-import { ConfigCodecError, ConfigFileReadError, ConfigValidationError } from "@effected/config-file";
+import { ConfigCodecError, ConfigValidationError } from "@effected/config-file";
 import { OkfitConfig, OkfitConfigFile } from "@okfit/core";
 import type { Profile } from "@okfit/profiles";
 import { Profiles } from "@okfit/profiles";
+import type { PlatformError } from "effect";
 import { Console, Effect, FileSystem, Option, Path } from "effect";
 import { ConfigMalformedError } from "../errors.js";
 import type { DiscoveredConfig } from "./anchor.js";
@@ -109,7 +110,7 @@ export const resolveProjectConfig = (
 	input: ResolveProjectConfigInput,
 ): Effect.Effect<
 	ResolvedProjectConfig,
-	ConfigReadError | ConfigMalformedError,
+	ConfigReadError | ConfigMalformedError | PlatformError.PlatformError,
 	OkfitConfigFile | Path.Path | FileSystem.FileSystem
 > =>
 	Effect.gen(function* () {
@@ -122,20 +123,27 @@ export const resolveProjectConfig = (
 
 		// The overlay applies only when the winning source is a project file (discovered by the
 		// "project" resolver, or named with --config), and sits beside that file.
-		const projectFilePath: string | undefined = Option.isSome(input.explicitConfigPath)
-			? input.explicitConfigPath.value
-			: discoveredSource !== undefined && discoveredSource.resolver === "project"
-				? discoveredSource.path
+		// The path comes from the discovered source (absolute) rather than the raw `--config` value.
+		// `--config` may be relative (the explicit resolver reports it as given), so `sources` is made absolute
+		// against the caller's cwd.
+		const discoveredPath = discoveredSource === undefined ? undefined : path.resolve(input.cwd, discoveredSource.path);
+		const projectFilePath: string | undefined =
+			discoveredSource !== undefined &&
+			(Option.isSome(input.explicitConfigPath) || discoveredSource.resolver === "project")
+				? discoveredPath
 				: undefined;
 		let localConfig: Option.Option<OkfitConfig> = Option.none();
 		let localPath: string | undefined;
 		if (projectFilePath !== undefined && input.noLocal !== true) {
 			const candidate = localConfigPath(projectFilePath);
-			if (yield* fs.exists(candidate).pipe(Effect.orElseSucceed(() => false))) {
+			// Only "the file is not there" is silent: `exists` maps NotFound to false and re-fails every other
+			// reason (a PlatformError), and a read failure (a directory, no permission) stays a read error
+			// naming the path, never "malformed".
+			if (yield* fs.exists(candidate)) {
 				const read = yield* OkfitConfig.read(candidate).pipe(
 					Effect.catchIf(
-						(e): e is ConfigCodecError | ConfigValidationError | ConfigFileReadError =>
-							e instanceof ConfigCodecError || e instanceof ConfigValidationError || e instanceof ConfigFileReadError,
+						(e): e is ConfigCodecError | ConfigValidationError =>
+							e instanceof ConfigCodecError || e instanceof ConfigValidationError,
 						(cause) => Effect.fail(new ConfigMalformedError({ path: candidate, cause })),
 					),
 				);
@@ -148,7 +156,7 @@ export const resolveProjectConfig = (
 				? []
 				: [
 						{
-							path: discoveredSource.path,
+							path: discoveredPath ?? discoveredSource.path,
 							tier: Option.isSome(input.explicitConfigPath) ? "project" : tierOfResolver(discoveredSource.resolver),
 						} as const,
 					]),

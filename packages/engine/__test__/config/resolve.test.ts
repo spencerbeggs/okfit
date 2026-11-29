@@ -1,5 +1,6 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
+import * as Path_ from "node:path";
 import { join } from "node:path";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
@@ -175,16 +176,28 @@ describe("resolveProjectConfig", () => {
 			});
 		const resolveIn = (
 			dir: string,
-			options: { readonly explicit?: string; readonly noLocal?: boolean; readonly env?: typeof testEnv } = {},
+			options: {
+				readonly explicit?: string;
+				readonly noLocal?: boolean;
+				readonly env?: typeof testEnv;
+				readonly systemConfigDir?: string;
+				readonly cwd?: string;
+			} = {},
 		) => {
 			const explicitConfigPath = options.explicit === undefined ? Option.none() : Option.some(options.explicit);
 			return resolveProjectConfig({
 				pathArg: Option.none(),
 				explicitConfigPath,
-				cwd: dir,
+				cwd: options.cwd ?? dir,
 				...(options.noLocal === undefined ? {} : { noLocal: options.noLocal }),
 			}).pipe(
-				Effect.provide(buildConfigLayer({ explicitConfigPath, discoveryCwd: dir })),
+				Effect.provide(
+					buildConfigLayer({
+						explicitConfigPath,
+						discoveryCwd: dir,
+						...(options.systemConfigDir === undefined ? {} : { systemConfigDir: options.systemConfigDir }),
+					}),
+				),
 				Effect.provide(options.env ?? testEnv),
 			);
 		};
@@ -237,6 +250,9 @@ describe("resolveProjectConfig", () => {
 					yield* write(join(cfgHome, "okfit", "config.toml"), 'bundle.path = "xdgdocs"\n');
 					const project = join(dir, "work");
 					yield* write(join(project, "okfit.local.toml"), 'bundle.path = "local"\n');
+					// the decoy that would be probed if the gate were dropped: beside the winning (xdg) file
+					const decoy = join(cfgHome, "okfit", "config.local.toml");
+					yield* write(decoy, 'bundle.path = "xdg-local"\n');
 					const env = AppDirs.layer({ namespace: "okfit" }).pipe(
 						Layer.provideMerge(
 							Xdg.layerFrom(
@@ -256,6 +272,27 @@ describe("resolveProjectConfig", () => {
 					const resolved = yield* resolveIn(project, { env });
 					assert.deepStrictEqual(resolved.sources, [{ path: join(cfgHome, "okfit", "config.toml"), tier: "user" }]);
 					assert.strictEqual(resolved.config.bundle?.path, "xdgdocs");
+					assert.isTrue(Option.isNone(resolved.localConfig));
+					assert.notInclude(
+						resolved.sources.map((s) => s.path),
+						decoy,
+					);
+				}),
+			),
+		);
+
+		it.effect("ignores a local file beside a system-tier config", () =>
+			withDir((dir) =>
+				Effect.gen(function* () {
+					const etc = join(dir, "etc");
+					yield* write(join(etc, "okfit", "config.toml"), 'bundle.path = "sysdocs"\n');
+					const decoy = join(etc, "okfit", "config.local.toml");
+					yield* write(decoy, 'bundle.path = "sys-local"\n');
+					const project = join(dir, "work");
+					yield* write(join(project, "keep"), "");
+					const resolved = yield* resolveIn(project, { systemConfigDir: etc });
+					assert.deepStrictEqual(resolved.sources, [{ path: join(etc, "okfit", "config.toml"), tier: "system" }]);
+					assert.strictEqual(resolved.config.bundle?.path, "sysdocs");
 					assert.isTrue(Option.isNone(resolved.localConfig));
 				}),
 			),
@@ -341,13 +378,60 @@ describe("resolveProjectConfig", () => {
 				Effect.gen(function* () {
 					yield* write(join(dir, "okfit.toml"), 'bundle.path = "docs"\n');
 					const resolved = yield* resolveIn(dir);
+					assert.deepStrictEqual<unknown>(resolved.fileConfig, { bundle: { path: "docs" }, extensions: {} });
+					assert.strictEqual(resolved.config.bundle?.path, "docs");
+					assert.strictEqual(resolved.config.bundle?.profile, "software-project");
 					const expected = OkfitConfig.merge(
 						OkfitConfig.merge(OkfitConfig.DEFAULTS, Option.getOrThrow(resolved.profile).config),
-						resolved.fileConfig,
+						{ bundle: { path: "docs" }, extensions: {} },
 					);
 					assert.deepStrictEqual(resolved.config, expected);
 					assert.deepStrictEqual(resolved.sources, [{ path: join(dir, "okfit.toml"), tier: "project" }]);
 					assert.isTrue(Option.isNone(resolved.localConfig));
+				}),
+			),
+		);
+
+		it.effect("a directory at the local path fails as a read error naming it, not as malformed", () =>
+			withDir((dir) =>
+				Effect.gen(function* () {
+					yield* write(join(dir, "okfit.toml"), 'bundle.path = "one"\n');
+					const local = join(dir, "okfit.local.toml");
+					yield* Effect.promise(() => mkdir(local));
+					const error = yield* Effect.flip(resolveIn(dir));
+					assert.notStrictEqual(error._tag, "ConfigMalformedError");
+					assert.include(error.message, local);
+				}),
+			),
+		);
+
+		it.effect.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+			"an unreadable local file fails as a read error naming it",
+			() =>
+				withDir((dir) =>
+					Effect.gen(function* () {
+						yield* write(join(dir, "okfit.toml"), 'bundle.path = "one"\n');
+						const local = join(dir, "okfit.local.toml");
+						yield* write(local, 'bundle.path = "two"\n');
+						yield* Effect.promise(() => chmod(local, 0o000));
+						yield* Effect.addFinalizer(() => Effect.promise(() => chmod(local, 0o600)));
+						const error = yield* Effect.flip(resolveIn(dir));
+						assert.notStrictEqual(error._tag, "ConfigMalformedError");
+						assert.include(error.message, local);
+					}).pipe(Effect.scoped),
+				),
+		);
+
+		it.effect("a relative --config still lists absolute paths for both entries", () =>
+			withDir((dir) =>
+				Effect.gen(function* () {
+					yield* write(join(dir, "custom.toml"), 'bundle.path = "one"\n');
+					yield* write(join(dir, "custom.local.toml"), 'bundle.path = "two"\n');
+					const relative = Path_.relative(process.cwd(), join(dir, "custom.toml"));
+					const resolved = yield* resolveIn(dir, { explicit: relative, cwd: process.cwd() });
+					assert.lengthOf(resolved.sources, 2);
+					for (const source of resolved.sources) assert.isTrue(Path_.isAbsolute(source.path));
+					assert.strictEqual(resolved.sources[1]?.tier, "local");
 				}),
 			),
 		);
