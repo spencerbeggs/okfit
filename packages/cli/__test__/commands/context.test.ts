@@ -31,7 +31,7 @@ describe("contextCommand", () => {
 		);
 		assert.deepStrictEqual(
 			config.flags.map((flag) => nameOf(flag)),
-			["root", "config", "trust"],
+			["root", "config", "bundle", "no-local", "verbose", "trust"],
 		);
 	});
 

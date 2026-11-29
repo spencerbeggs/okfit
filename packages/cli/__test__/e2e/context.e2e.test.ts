@@ -18,6 +18,7 @@ import { Effect } from "effect";
 import { humanContext } from "../../src/render/context.js";
 import { copyFixtureInto, makeSandbox } from "./utils/fixtures.js";
 import { runOkfit } from "./utils/okfit.js";
+import { withoutSetKeys } from "./utils/set.js";
 
 const PROFILES_FIXTURES = resolve(import.meta.dirname, "..", "..", "..", "profiles", "__test__", "fixtures");
 const CLEAN_FIXTURE = join(PROFILES_FIXTURES, "software-project");
@@ -97,7 +98,7 @@ describe("okfit context --format json", () => {
 				const { cli_version: cliVersion, ...envelope } = JSON.parse(result.stdout) as { cli_version: unknown };
 				// The CLI stamps its own version (okfit #221); the plugin's SessionStart hook compares it to its floor.
 				assert.match(String(cliVersion), /^\d+\.\d+\.\d+/);
-				assert.deepStrictEqual(envelope, {
+				assert.deepStrictEqual(withoutSetKeys(envelope), {
 					schema: 1,
 					config_schema_version: CONFIG_SCHEMA_VERSION,
 					project_root: sandbox.cwd,

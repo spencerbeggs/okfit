@@ -26,7 +26,7 @@ describe("graphCommand", () => {
 		);
 		assert.deepStrictEqual(
 			config.flags.map((flag) => nameOf(flag)),
-			["root", "config", "format"],
+			["root", "config", "bundle", "no-local", "verbose", "format"],
 		);
 	});
 

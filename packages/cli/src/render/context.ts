@@ -35,6 +35,25 @@ const trustLines = (envelope: ContextEnvelope): ReadonlyArray<string> =>
 			];
 
 /**
+ * The `bundles:` block of a project with more than one bundle: one line per declared bundle with its state, access
+ * and where it sits, then its description (from its index) and its purpose (from its checkout) when it has them. A
+ * project with one bundle prints nothing here, so its output is what it always was.
+ */
+const bundleLines = (envelope: ContextEnvelope): ReadonlyArray<string> => {
+	const bundles = envelope.bundles ?? [];
+	return bundles.length < 2
+		? []
+		: [
+				"bundles:",
+				...bundles.flatMap((b) => [
+					`  ${b.name}  ${b.state}  ${b.access}  ${b.path}${b.declared_in === "local" ? "  (local)" : ""}`,
+					...(b.description === null ? [] : [`    description: ${b.description}`]),
+					...(b.purpose === null ? [] : [`    purpose: ${b.purpose}`]),
+				]),
+			];
+};
+
+/**
  * The `human` format: a short header block, then one line per type (plus
  * its constraint lines, when it has any) and one per tag. Pure; the caller
  * pipes each line through `Console.log`.
@@ -56,6 +75,7 @@ export const humanContext = (envelope: ContextEnvelope): ReadonlyArray<string> =
 	`index.md: ${envelope.index_path} (${envelope.index_exists ? "exists" : "missing"})`,
 	`agent: ${envelope.actors.agent ?? "(unset)"}`,
 	...trustLines(envelope),
+	...bundleLines(envelope),
 	"",
 	"types:",
 	...envelope.types.flatMap((t) => [`  ${t.name}  ${t.description ?? ""}`, ...constraintLines(t)]),

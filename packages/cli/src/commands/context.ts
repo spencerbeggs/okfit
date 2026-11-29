@@ -6,12 +6,14 @@ import {
 	contextEnvelope,
 	jsonError,
 	provideConfig,
-	resolveProjectConfig,
 	runContext,
+	runContextSet,
 	runContextTrust,
 } from "@okfit/engine";
 import { Console, Effect, Option, Schema } from "effect";
 import { Command, Flag } from "effect/cli";
+import { bundleFlag, noLocalFlag, verboseFlag } from "../internal/bundle-flag.js";
+import { printSources, resolveSet } from "../internal/bundle-set.js";
 import { Format, withFormat } from "../internal/format.js";
 import { rootFlag } from "../internal/root.js";
 import { humanContext } from "../render/context.js";
@@ -46,7 +48,14 @@ const trustFlag = Flag.Boolean("trust").pipe(
  */
 export const contextCommand = Command.make(
 	"context",
-	{ root: rootFlag, config: configFlag, trust: trustFlag },
+	{
+		root: rootFlag,
+		config: configFlag,
+		bundle: bundleFlag,
+		noLocal: noLocalFlag,
+		verbose: verboseFlag,
+		trust: trustFlag,
+	},
 	withFormat((input) =>
 		Effect.gen(function* () {
 			const cwd = process.cwd();
@@ -54,12 +63,28 @@ export const contextCommand = Command.make(
 			const distribution = yield* CurrentDistribution;
 
 			const body = Effect.gen(function* () {
-				const resolved = yield* resolveProjectConfig({
-					pathArg: input.root,
-					explicitConfigPath: input.config,
+				const project = yield* resolveSet({
+					root: input.root,
+					config: input.config,
+					bundle: input.bundle,
+					noLocal: input.noLocal,
 					cwd,
+					// context reads no bundle: a project that has not made one yet is a valid answer (index_exists: false).
+					requireRoot: false,
 				});
-				const { projectRoot, bundleRoot, config: merged, profile, profileName, discovered } = resolved;
+				const { resolved, set, selected } = project;
+				const { projectRoot, discovered } = resolved;
+				if (input.verbose) yield* printSources(set);
+
+				// The bundle the envelope's own fields describe: the one named, else the project's own `[bundle]`, else the
+				// first present one. It is the own bundle for any project that has one, so those fields read as they always did.
+				const primary = project.named
+					? selected[0]
+					: (Option.getOrUndefined(project.own) ?? selected.find((entry) => entry.state === "present") ?? selected[0]);
+				const isOwn = primary === undefined || (Option.isSome(project.own) && primary.name === project.own.value.name);
+				const bundleRoot = primary?.root ?? resolved.bundleRoot;
+				const merged = primary?.config ?? resolved.config;
+				const profile = primary === undefined ? resolved.profile : primary.profile;
 
 				const { indexPath, indexExists } = yield* runContext({ bundleRoot });
 
@@ -67,17 +92,20 @@ export const contextCommand = Command.make(
 				// (this also covers the --config branch: the explicit-path resolver
 				// makes discover() return exactly one source whose path already
 				// equals input.config's value); otherwise the --config value itself
-				// when given, else null.
-				const configPath = Option.match(discovered, {
-					onNone: () => (Option.isSome(input.config) ? input.config.value : null),
-					onSome: (source) => source.path,
-				});
+				// when given, else null. A bundle with its own config reports that file.
+				const configPath = isOwn
+					? Option.match(discovered, {
+							onNone: () => (Option.isSome(input.config) ? input.config.value : null),
+							onSome: (source) => source.path,
+						})
+					: (primary?.configPath ?? null);
 
 				// Important 1 (final review): profile_requested is null only when
 				// no config file was found at all (configPath null); otherwise it is
 				// resolveProjectConfig's own profileName, after the K-4 default
 				// rule, regardless of whether that name resolved to a known profile.
-				const profileRequested = configPath === null ? null : profileName;
+				const profileRequested =
+					configPath === null ? null : isOwn ? resolved.profileName : (primary?.profileName ?? null);
 
 				// Opt-in: only `--trust` loads the bundle; the default path stays a single stat.
 				// A project with no bundle yet (index.md missing) has nothing to summarize:
@@ -90,6 +118,8 @@ export const contextCommand = Command.make(
 							})
 						: undefined;
 
+				const declared = yield* runContextSet({ set });
+
 				const envelope = contextEnvelope({
 					cliVersion: CLI_VERSION,
 					projectRoot,
@@ -100,6 +130,8 @@ export const contextCommand = Command.make(
 					indexPath,
 					indexExists,
 					config: merged,
+					bundles: declared.bundles,
+					configSources: set.sources,
 					...(trust === undefined ? {} : { trust }),
 				});
 

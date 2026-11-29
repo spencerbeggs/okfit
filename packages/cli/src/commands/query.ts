@@ -1,12 +1,12 @@
 import { CliFormat, CliInteractive } from "@effected/cli-kit";
 import { CliUi } from "@effected/cli-kit/ui";
 import { CurrentDistribution } from "@effected/kit";
-import type { LoadedBundle, OkfitConfig } from "@okfit/core";
 import { Bundle, Timestamp } from "@okfit/core";
-import type { ConceptFilter, Distribution } from "@okfit/engine";
+import type { ConceptFilter, Distribution, SetConceptMember } from "@okfit/engine";
 import {
 	ConceptQuery,
 	Now,
+	QueryConceptNotFoundError,
 	QueryGetEnvelope,
 	QueryListEnvelope,
 	QueryNeighborsEnvelope,
@@ -17,15 +17,27 @@ import {
 	queryGetEnvelope,
 	queryListEnvelope,
 	queryNeighborsEnvelope,
-	resolveProjectConfig,
+	runSetGraph,
 	signalFor,
 	toConceptSummary,
 	toTrustDrift,
 } from "@okfit/engine";
 import type { ConceptSignal } from "@okfit/profiles";
 import { Trust } from "@okfit/profiles";
+import type { DateTime } from "effect";
 import { Console, Effect, Option, Path, Schema } from "effect";
 import { Argument, CliError, Command, Flag } from "effect/cli";
+import { bundleFlag, noLocalFlag } from "../internal/bundle-flag.js";
+import type { ProjectSet } from "../internal/bundle-set.js";
+import {
+	bundleHeading,
+	holdingBundle,
+	jsonBundles,
+	loadedByName,
+	notMountedLine,
+	resolveSet,
+	soleBundle,
+} from "../internal/bundle-set.js";
 import { Format, withFormat } from "../internal/format.js";
 import { rootFlag } from "../internal/root.js";
 import { displayRoot } from "../render/human.js";
@@ -91,23 +103,27 @@ const currentFlag = Flag.Boolean("current").pipe(
 	),
 );
 
+/** The bundle flags every query subcommand takes beside `--root` and `--config`. */
+interface QueryInput {
+	readonly root: Option.Option<string>;
+	readonly config: Option.Option<string>;
+	readonly bundle: Option.Option<string>;
+	readonly noLocal: boolean;
+	readonly format: "auto" | "json";
+}
+
 /**
- * Shared skeleton: discover config, load the bundle, run `use`, and — under
- * `--format json` — apply the K-22 stdout error envelope. `precheck` runs
- * first, before any config discovery, so an invalid flag combination fails fast.
+ * Shared skeleton: resolve the config and the bundle set, run `use`, and, under `--format json`, apply the K-22
+ * stdout error envelope. `precheck` runs first, before any config discovery, so an invalid flag combination fails fast.
  */
 const run = <A, E, R>(
-	input: {
-		readonly root: Option.Option<string>;
-		readonly config: Option.Option<string>;
-		readonly format: "auto" | "json";
-	},
+	input: QueryInput,
 	use: (ctx: {
-		readonly bundle: LoadedBundle;
-		readonly config: OkfitConfig;
-		readonly root: string;
+		readonly project: ProjectSet;
+		readonly now: DateTime.Utc;
+		readonly cwd: string;
+		readonly path: Path.Path;
 		readonly distribution: Option.Option<Distribution>;
-		readonly signals: ReadonlyMap<string, ConceptSignal>;
 	}) => Effect.Effect<A, E, R>,
 	precheck?: Effect.Effect<void, QuerySelectionError>,
 ) =>
@@ -119,21 +135,15 @@ const run = <A, E, R>(
 
 		const body = Effect.gen(function* () {
 			if (precheck !== undefined) yield* precheck;
-			const resolved = yield* resolveProjectConfig({
-				pathArg: input.root,
-				explicitConfigPath: input.config,
+			const project = yield* resolveSet({
+				root: input.root,
+				config: input.config,
+				bundle: input.bundle,
+				noLocal: input.noLocal,
 				cwd,
 			});
-			const bundle = yield* Bundle.load({ root: resolved.bundleRoot });
 			const now = yield* Now;
-			const signals = yield* Trust.signals(bundle, resolved.config, now);
-			yield* use({
-				signals,
-				bundle,
-				config: resolved.config,
-				root: displayRoot(cwd, resolved.bundleRoot, path),
-				distribution,
-			});
+			yield* use({ project, now, cwd, path, distribution });
 		}).pipe(provideConfig({ explicitConfigPath: input.config, discoveryCwd }));
 
 		// K-22: under --format json, an infrastructure failure ALSO gets a stdout envelope.
@@ -145,6 +155,24 @@ const run = <A, E, R>(
 			);
 		}
 		return yield* body;
+	});
+
+/** The present bundles of the run, each loaded, with its trust signals: what `listInSet` takes. */
+const membersOf = (project: ProjectSet, now: DateTime.Utc) =>
+	Effect.gen(function* () {
+		const loaded = yield* loadedByName(project.set);
+		const members: Array<SetConceptMember> = [];
+		for (const entry of project.selected) {
+			const bundle = loaded.get(entry.name);
+			if (entry.state !== "present" || bundle === undefined) continue;
+			members.push({
+				name: entry.name,
+				bundle,
+				config: entry.config,
+				signals: yield* Trust.signals(bundle, entry.config, now),
+			});
+		}
+		return { members, loaded };
 	});
 
 const distributionOf = (distribution: Option.Option<Distribution>) =>
@@ -161,6 +189,8 @@ export const queryListCommand = Command.make(
 	{
 		root: rootFlag,
 		config: configFlag,
+		bundle: bundleFlag,
+		noLocal: noLocalFlag,
 		type: typeFlag,
 		tag: tagFlag,
 		status: statusFlag,
@@ -183,22 +213,44 @@ export const queryListCommand = Command.make(
 		};
 		return run(
 			input,
-			({ bundle, config, root, distribution, signals }) =>
+			({ project, now, cwd, path, distribution }) =>
 				Effect.gen(function* () {
-					const concepts = yield* ConceptQuery.list(bundle, config, filter, signals);
-					const items = concepts.map((c) => toConceptSummary(c, signalFor(signals, c.id)));
+					const { set, selected } = project;
+					const { members, loaded } = yield* membersOf(project, now);
+					const found = yield* ConceptQuery.listInSet(members, filter);
+					const signals = new Map(members.map((member) => [member.name, member.signals]));
+					const items = found.map(({ bundle, concept }) =>
+						toConceptSummary(concept, signalFor(signals.get(bundle) ?? new Map(), concept.id), bundle),
+					);
 					if (input.format === "json") {
 						const envelope = queryListEnvelope({
 							okfitVersion: CLI_VERSION,
 							total: items.length,
 							items,
+							bundles: jsonBundles(set, selected, loaded, path),
+							configSources: set.sources,
 							...distributionOf(distribution),
 						});
 						yield* CliFormat.printJson(Schema.encodeSync(QueryListEnvelope)(envelope), { indent: 0 });
-					} else {
-						for (const line of humanQueryList(items)) yield* Console.log(line);
-						yield* Console.error(queryListSummary(items.length, root));
+						return;
 					}
+					const grouped = selected.length > 1;
+					for (const entry of selected) {
+						if (entry.state === "not-mounted") {
+							yield* Console.log(notMountedLine(set, entry, path));
+							continue;
+						}
+						if (grouped) yield* Console.log(bundleHeading(set, entry, path));
+						for (const line of humanQueryList(items.filter((item) => item.bundle === entry.name))) {
+							yield* Console.log(line);
+						}
+					}
+					const [only] = selected;
+					yield* Console.error(
+						grouped || only === undefined
+							? `${items.length} ${items.length === 1 ? "concept" : "concepts"} in ${members.length} bundles`
+							: queryListSummary(items.length, displayRoot(cwd, only.root, path)),
+					);
 				}),
 			input.verified && input.unverified
 				? Effect.fail(new QuerySelectionError({ reason: "verified-conflict" }))
@@ -217,18 +269,22 @@ export const queryListCommand = Command.make(
  */
 export const queryGetCommand = Command.make(
 	"get",
-	{ targets: targetsArg, root: rootFlag, config: configFlag },
+	{ targets: targetsArg, root: rootFlag, config: configFlag, bundle: bundleFlag, noLocal: noLocalFlag },
 	withFormat((input) =>
-		run(input, ({ bundle, distribution, signals }) =>
+		run(input, ({ project, now, cwd, path, distribution }) =>
 			Effect.gen(function* () {
-				const resolved = yield* Targets.resolve(input.targets, bundle, process.cwd());
+				const entry = yield* holdingBundle(project, input.targets, cwd);
+				const bundle = yield* Bundle.load({ root: entry.root });
+				const signals = yield* Trust.signals(bundle, entry.config, now);
+				const resolved = yield* Targets.resolve(input.targets, bundle, cwd);
 				const found = [];
 				for (const target of resolved) found.push(yield* ConceptQuery.get(bundle, target.id as string));
 				const views = found.map(({ concept, links, replacement }) => {
 					const signal = signalFor(signals, concept.id);
-					return { concept, links, replacement, signal, summary: toConceptSummary(concept, signal) };
+					return { concept, links, replacement, signal, summary: toConceptSummary(concept, signal, entry.name) };
 				});
 				if (input.format === "json") {
+					const bundles = jsonBundles(project.set, [entry], new Map([[entry.name, bundle]]), path);
 					const encoded = views.map(({ concept, links, replacement, signal, summary }) =>
 						Schema.encodeSync(QueryGetEnvelope)(
 							queryGetEnvelope({
@@ -238,6 +294,8 @@ export const queryGetCommand = Command.make(
 								replacement,
 								frontmatter: concept.frontmatter.raw,
 								links,
+								bundles,
+								configSources: project.set.sources,
 								...distributionOf(distribution),
 							}),
 						),
@@ -274,30 +332,65 @@ export const queryGetCommand = Command.make(
  */
 export const queryNeighborsCommand = Command.make(
 	"neighbors",
-	{ id: idArg, root: rootFlag, config: configFlag },
+	{ id: idArg, root: rootFlag, config: configFlag, bundle: bundleFlag, noLocal: noLocalFlag },
 	withFormat((input) =>
-		run(input, ({ bundle, distribution, signals }) =>
+		run(input, ({ project, now, cwd, path, distribution }) =>
 			Effect.gen(function* () {
-				const [target] = yield* Targets.resolve([input.id], bundle, process.cwd());
-				const result = yield* ConceptQuery.neighbors(bundle, (target as { id: string }).id);
-				const project = (n: (typeof result.outgoing)[number]) => ({
-					id: n.id,
-					kind: n.kind,
-					summary: n.concept === null ? null : toConceptSummary(n.concept, signalFor(signals, n.concept.id)),
+				const { set } = project;
+				const entry = yield* holdingBundle(project, [input.id], cwd);
+				// Every present bundle is in the graph, so a concept in another bundle that points here is an incoming edge.
+				const graph = yield* runSetGraph({ set, bundles: set.bundles });
+				const home = graph.present.get(entry.name);
+				if (home === undefined) return yield* new QueryConceptNotFoundError({ id: input.id, reason: "not-a-concept" });
+				const [target] = yield* Targets.resolve([input.id], home, cwd);
+				const result = yield* ConceptQuery.neighborsInSet(graph, {
+					bundle: entry.name,
+					id: (target as { id: string }).id,
 				});
-				const outgoing = result.outgoing.map(project);
-				const incoming = result.incoming.map(project);
+				// Trust signals per bundle, computed once for the bundles a neighbour sits in.
+				const signals = new Map<string, ReadonlyMap<string, ConceptSignal>>();
+				const signalsIn = (name: string) =>
+					Effect.gen(function* () {
+						const cached = signals.get(name);
+						if (cached !== undefined) return cached;
+						const bundle = graph.present.get(name);
+						const config = set.bundles.find((candidate) => candidate.name === name)?.config;
+						if (bundle === undefined || config === undefined) return new Map<string, ConceptSignal>();
+						const computed = yield* Trust.signals(bundle, config, now);
+						signals.set(name, computed);
+						return computed;
+					});
+				const project_ = (neighbors: typeof result.outgoing) =>
+					Effect.forEach(neighbors, (n) =>
+						Effect.gen(function* () {
+							const concept = n.concept;
+							return {
+								id: n.id,
+								kind: n.kind,
+								summary:
+									concept === null
+										? null
+										: toConceptSummary(concept, signalFor(yield* signalsIn(n.bundle), concept.id), n.bundle),
+								bundle: n.bundle,
+							};
+						}),
+					);
+				const outgoing = yield* project_(result.outgoing);
+				const incoming = yield* project_(result.incoming);
 				if (input.format === "json") {
 					const envelope = queryNeighborsEnvelope({
 						okfitVersion: CLI_VERSION,
-						id: result.id,
+						id: result.ref.id,
+						bundle: entry.name,
 						outgoing,
 						incoming,
+						bundles: jsonBundles(set, [entry], graph.present, path),
+						configSources: set.sources,
 						...distributionOf(distribution),
 					});
 					yield* CliFormat.printJson(Schema.encodeSync(QueryNeighborsEnvelope)(envelope), { indent: 0 });
 				} else {
-					for (const line of humanQueryNeighbors({ outgoing, incoming })) yield* Console.log(line);
+					for (const line of humanQueryNeighbors({ outgoing, incoming, bundle: entry.name })) yield* Console.log(line);
 				}
 			}),
 		),
@@ -316,11 +409,16 @@ const browseNeedsTerminal = () => new QuerySelectionError({ reason: "browse-need
  * mounts, so no Effect runs while a frame is drawn. The screen resolves on Esc
  * or `q` (exit 0); Ctrl-C keeps the kit's 130.
  */
-const browse = (input: { readonly root: Option.Option<string>; readonly config: Option.Option<string> }) =>
+const browse = (input: Omit<QueryInput, "format">) =>
 	Effect.gen(function* () {
 		if (!(yield* CliInteractive)) return yield* browseNeedsTerminal();
-		yield* run({ ...input, format: "auto" }, ({ bundle, config, root, signals }) =>
+		yield* run({ ...input, format: "auto" }, ({ project, now, cwd, path }) =>
 			Effect.gen(function* () {
+				const entry = yield* soleBundle(project, "query browse");
+				const bundle = yield* Bundle.load({ root: entry.root });
+				const { config } = entry;
+				const signals = yield* Trust.signals(bundle, config, now);
+				const root = displayRoot(cwd, entry.root, path);
 				const concepts = yield* ConceptQuery.list(bundle, config, {}, signals);
 				if (concepts.length === 0) {
 					yield* Console.log(`no concepts in ${root}`);
@@ -362,7 +460,11 @@ const browse = (input: { readonly root: Option.Option<string>; readonly config: 
  *
  * @public
  */
-export const queryBrowseCommand = Command.make("browse", { root: rootFlag, config: configFlag }, browse).pipe(
+export const queryBrowseCommand = Command.make(
+	"browse",
+	{ root: rootFlag, config: configFlag, bundle: bundleFlag, noLocal: noLocalFlag },
+	browse,
+).pipe(
 	Command.withDescription("Browse the bundle interactively (terminal only): concepts by type, detail, neighbours."),
 );
 
@@ -374,11 +476,14 @@ export const queryBrowseCommand = Command.make("browse", { root: rootFlag, confi
  *
  * @public
  */
-export const queryCommand = Command.make("query", { root: rootFlag, config: configFlag }, (input) =>
-	Effect.gen(function* () {
-		if (yield* CliInteractive) return yield* browse(input);
-		return yield* new CliError.ShowHelp({ commandPath: ["okfit", "query"], errors: [] });
-	}),
+export const queryCommand = Command.make(
+	"query",
+	{ root: rootFlag, config: configFlag, bundle: bundleFlag, noLocal: noLocalFlag },
+	(input) =>
+		Effect.gen(function* () {
+			if (yield* CliInteractive) return yield* browse(input);
+			return yield* new CliError.ShowHelp({ commandPath: ["okfit", "query"], errors: [] });
+		}),
 ).pipe(
 	Command.withDescription("Read-only queries over the bundle: list, get, neighbors, browse."),
 	Command.withSubcommands([queryListCommand, queryGetCommand, queryNeighborsCommand, queryBrowseCommand]),
