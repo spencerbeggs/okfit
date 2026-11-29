@@ -41,7 +41,3 @@ New codes for the `[lint]` table, with their defaults:
 ## Bug Fixes
 
 * File offsets for frontmatter now count a leading byte order mark, so a diagnostic range in a file that starts with one lands on the right character.
-
-## Maintenance
-
-* `@effected/git` and `@effected/kit` are new peer dependencies of `@okfit/core`. Install them next to the peers you already have.
