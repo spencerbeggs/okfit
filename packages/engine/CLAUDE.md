@@ -165,7 +165,8 @@ src/
     run.ts                        -- SkipReason, SyncMode/Options/Result, runSync
   init/
     scaffold.ts                   -- CONFIG_RELATIVE_PATH, ScaffoldOptions, ScaffoldFile,
-                                      configValue, targetPaths, files (pure/Effect-typed, no process)
+                                      configValue, targetPaths, files (pure/Effect-typed, no process);
+                                      KNOWLEDGE_REPO_CONFIG, knowledgeRepoTargets (`init --knowledge-repo`)
   render/
     context.ts                     -- ContextEnvelope/ContextType/ContextTag, contextEnvelope (envelope half)
     verify.ts                       -- VerifyEnvelope, verifyEnvelope (envelope half)

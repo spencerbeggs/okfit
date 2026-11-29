@@ -30,6 +30,8 @@ export const runInit = (
 		readonly profile?: string;
 		readonly bundle?: string;
 		readonly configLocation?: InitConfigLocation;
+		readonly knowledgeRepo?: boolean;
+		readonly bundleDir?: string;
 	} = {},
 ) => {
 	const env = {
@@ -47,6 +49,8 @@ export const runInit = (
 			profile: Option.fromUndefinedOr(input.profile),
 			bundle: Option.fromUndefinedOr(input.bundle),
 			configLocation: Option.fromUndefinedOr(input.configLocation),
+			knowledgeRepo: input.knowledgeRepo ?? false,
+			bundleDir: Option.fromUndefinedOr(input.bundleDir),
 		},
 		project.cwd,
 	).pipe(

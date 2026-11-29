@@ -7,7 +7,7 @@ resource: ../../packages/cli/README.md
 status: stable
 generated:
   by: okfit/claude-code
-  at: 2026-11-29T10:04:50Z
+  at: 2026-11-29T16:59:48Z
 tags:
   - architecture
 verified:
@@ -57,7 +57,7 @@ verified:
     at: 2026-11-28T19:32:10Z
 x-okfit-integrity:
   generated:
-    body: 74ed6330b2c9f101
+    body: fbe8f80f5264bd20
   verified:
     by: human:spencer
     at: 2026-11-28T19:32:10Z
@@ -284,6 +284,9 @@ local config files` when it wrote, prints nothing when every name was already
 ignored, and warns on stderr (`warning: skipped <path>: <reason>`) when the
 `.gitignore` is a link, a directory or cannot be read or written; the step never
 fails `init`.
+
+`okfit init --knowledge-repo` scaffolds the root config of a knowledge repository (a repository that holds several bundles, one top-level directory each, and none of its own; see [A knowledge repository is flat](../decisions/knowledge-repository-layout.md)): it writes `okfit.toml` at the project root, with the `#:schema` directive, `[bundle_set] discover = ["*/okfit.toml"]`, no `[bundle]` table and a commented `[contribute]` block (`flow`, `branch`, `merge`, `signed`, `needs_approval`, one realistic value each, so uncommenting it decodes). It creates no bundle directory, `index.md` or `log.md`, never prompts, refuses to overwrite as `init` does (exit `3`, naming each existing config), still keeps `.gitignore` ignoring the local config names, and does not self-validate (there is no bundle). It is exclusive with `--profile`, `--bundle`, `--config-location` and `--bundle-dir`: the combination is exit `64`, naming both flags.
+`okfit init --bundle-dir <name>` adds a bundle to a knowledge repository: the bundle is its own project in the top-level directory `<name>` (the project root's child), with `<name>/okfit.toml` (`[bundle] path = "."`), `<name>/index.md`, `log.md`, `project.md` and the profile's directories, so the root's `bundle_set.discover` finds it. `--profile` still applies (and is prompted for when interactive and more than one profile exists); `--bundle` and `--config-location` are fixed by the flag, so combining them is exit `64`, naming both flags; a `<name>` that is not one top-level directory name is exit `64` like a bad `--bundle`. The `.gitignore` step runs in `<name>`.
 
 ## okfit context
 

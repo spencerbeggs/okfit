@@ -24,6 +24,7 @@ import {
 	VerifyStatusUnknownError,
 	VerifyUnsupportedFrontmatterError,
 } from "@okfit/engine";
+import { InitUsageError } from "./internal/init-usage.js";
 import { InitBoundaryError } from "./internal/initBoundary.js";
 import { InitBundleDirError } from "./internal/initWizard.js";
 import { DocumentStdinIsTerminalError } from "./internal/stdin.js";
@@ -154,6 +155,7 @@ export const renderFailure = (error: unknown, details: FailureDetails): Readonly
 		];
 	}
 	if (error instanceof InitBundleDirError) return [`error: ${error.message}`];
+	if (error instanceof InitUsageError) return [`error: ${error.message}`];
 	if (error instanceof InitBoundaryError) return [`error: ${error.message}`];
 	if (error instanceof ValidateUsageError) return [`error: ${error.message}`];
 	if (error instanceof VerifyConceptNotFoundError) return [`error: ${oneLine(error.message)}`];

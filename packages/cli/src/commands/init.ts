@@ -11,6 +11,7 @@ import {
 	ensureLocalConfigIgnored,
 	files,
 	forDiagnostics,
+	knowledgeRepoTargets,
 	provideConfig,
 	resolveBundleRoot,
 	resolveProjectRoot,
@@ -20,9 +21,10 @@ import {
 import { GitHistory, Profiles } from "@okfit/profiles";
 import { Console, DateTime, Effect, FileSystem, Layer, Option, Path } from "effect";
 import { Command, Flag } from "effect/cli";
+import { InitUsageError } from "../internal/init-usage.js";
 import { placeInitTargets } from "../internal/initBoundary.js";
 import type { InitConfigLocation } from "../internal/initWizard.js";
-import { INIT_CONFIG_LOCATIONS, initWizard } from "../internal/initWizard.js";
+import { INIT_CONFIG_LOCATIONS, InitBundleDirError, checkBundleDir, initWizard } from "../internal/initWizard.js";
 import { rootFlag } from "../internal/root.js";
 import type { Counts } from "../render/human.js";
 import { displayRoot, human, summary } from "../render/human.js";
@@ -60,6 +62,43 @@ const configLocationFlag = Flag.Literals("config-location", INIT_CONFIG_LOCATION
 	Flag.withDescription("where to write the config file (default: .config/okfit.toml; prompted for when interactive)"),
 );
 
+/** `--knowledge-repo`: scaffold the root config of a repository that holds bundles and none of its own. */
+const knowledgeRepoFlag = Flag.Boolean("knowledge-repo").pipe(
+	Flag.withDefault(false),
+	Flag.withDescription(
+		"scaffold a knowledge repository: a root okfit.toml that discovers the bundle in each top-level directory, and no bundle",
+	),
+);
+
+/** `--bundle-dir`: add a bundle to a knowledge repository, rooted at its own `<name>/okfit.toml`. */
+const bundleDirFlag = Flag.String("bundle-dir").pipe(
+	Flag.optional,
+	Flag.withDescription(
+		"scaffold a bundle that is its own project in the top-level directory <name>, with <name>/okfit.toml (for a knowledge repository)",
+	),
+);
+
+/**
+ * Refuses flags that cannot be combined, before anything is read or written: `--knowledge-repo` describes no bundle,
+ * and `--bundle-dir` fixes the bundle directory and its config location itself.
+ */
+const checkFlags = (input: InitInput): Effect.Effect<void, InitUsageError> => {
+	const given: ReadonlyArray<readonly [string, boolean]> = [
+		["--profile", Option.isSome(input.profile)],
+		["--bundle", Option.isSome(input.bundle)],
+		["--config-location", Option.isSome(input.configLocation)],
+	];
+	if (input.knowledgeRepo) {
+		const clash = [...given, ["--bundle-dir", Option.isSome(input.bundleDir)] as const].find(([, present]) => present);
+		if (clash !== undefined) return Effect.fail(new InitUsageError({ flag: "--knowledge-repo", other: clash[0] }));
+	}
+	if (Option.isSome(input.bundleDir)) {
+		const clash = given.slice(1).find(([, present]) => present);
+		if (clash !== undefined) return Effect.fail(new InitUsageError({ flag: "--bundle-dir", other: clash[0] }));
+	}
+	return Effect.void;
+};
+
 /**
  * Stands in for `profile.config` when `Profiles.get` returns `None`.
  * `OkfitConfig.merge` only visits `Object.keys(override)`
@@ -89,7 +128,7 @@ const countsOf = (diagnostics: ReadonlyArray<RenderedDiagnostic>, concepts: numb
 
 /**
  * `okfit init [--root <dir>] [--profile <name>] [--bundle <dir>] [--config-location <name>]
- * [--config <file>]` (K-2, K-3; no `--format`, human output only, K-6).
+ * [--knowledge-repo | --bundle-dir <name>] [--config <file>]` (K-2, K-3; no `--format`, human output only, K-6).
  *
  * Interactive runs prompt (the kit's Ink screens, `initWizard`) for each of
  * profile, bundle directory and config location whose flag was not given;
@@ -137,6 +176,7 @@ const countsOf = (diagnostics: ReadonlyArray<RenderedDiagnostic>, concepts: numb
 /** The `init` handler body, parameterised on `cwd` so tests can drive it against a temp project. */
 export const initProgram = (input: InitInput, cwd: string) =>
 	Effect.gen(function* () {
+		yield* checkFlags(input);
 		const discoveryCwd = Option.getOrElse(input.root, () => cwd);
 
 		yield* provideConfig({ explicitConfigPath: input.config, discoveryCwd })(
@@ -146,12 +186,51 @@ export const initProgram = (input: InitInput, cwd: string) =>
 				const winner = sources[0];
 				const fileConfig: OkfitConfig = winner === undefined ? { extensions: {} } : winner.value;
 
+				if (input.knowledgeRepo) {
+					const path = yield* Path.Path;
+					const fs = yield* FileSystem.FileSystem;
+					const projectRoot = resolveProjectRoot({
+						pathArg: input.root,
+						explicitConfigPath: input.config,
+						discovered:
+							winner === undefined ? Option.none() : Option.some({ path: winner.path, resolver: winner.resolver }),
+						cwd,
+						path,
+					});
+					const { file, paths } = knowledgeRepoTargets(projectRoot);
+					// The repository holds no bundle: its root stands in for the bundle root the boundary rule places.
+					yield* placeInitTargets({
+						projectRoot,
+						bundleName: path.basename(projectRoot),
+						bundleRoot: projectRoot,
+						written: [file.path, path.join(projectRoot, ".gitignore")],
+						statted: paths.filter((target) => target !== file.path),
+						resolve: { pathArg: input.root, explicitConfigPath: input.config, cwd },
+					});
+					const existing: Array<string> = [];
+					for (const target of paths) {
+						if (yield* fs.exists(target)) existing.push(target);
+					}
+					if (existing.length > 0) return yield* new InitOverwriteError({ paths: existing, cwd });
+					yield* fs.makeDirectory(projectRoot, { recursive: true });
+					yield* fs.writeFileString(file.path, file.contents);
+					yield* Console.log(`Initialized a knowledge repository at ${displayRoot(cwd, projectRoot, path)}`);
+					yield* reportGitignore(cwd, projectRoot);
+					return;
+				}
+
 				// Every prompt happens here, before any write: a cancel (exit 130)
 				// leaves the disk untouched. A setting given as a flag is never
 				// prompted for; a non-interactive run takes the defaults.
+				const bundleDirName = Option.isSome(input.bundleDir) ? yield* bundleDirOf(input.bundleDir.value) : "";
 				const defaultBundle = fileConfig.bundle?.path ?? DEFAULT_BUNDLE_PATH;
 				const answers = yield* initWizard(
-					{ profile: input.profile, bundle: input.bundle, location: input.configLocation },
+					{
+						profile: input.profile,
+						// `--bundle-dir` roots the bundle at its own directory: `.` in `<name>/okfit.toml`, never prompted for.
+						bundle: Option.isSome(input.bundleDir) ? Option.some(bundleDirName) : input.bundle,
+						location: Option.isSome(input.bundleDir) ? Option.some("okfit.toml" as const) : input.configLocation,
+					},
 					{
 						profile: fileConfig.bundle?.profile ?? DEFAULT_PROFILE_NAME,
 						bundle: defaultBundle,
@@ -171,12 +250,13 @@ export const initProgram = (input: InitInput, cwd: string) =>
 				const mergedBase = OkfitConfig.merge(OkfitConfig.merge(OkfitConfig.DEFAULTS, profileConfig), fileConfig);
 				// The chosen bundle directory wins over every layer: it flows into the
 				// bundle root, the written config's `bundle.path`, and the self-validate.
-				const merged: OkfitConfig = { ...mergedBase, bundle: { ...mergedBase.bundle, path: answers.bundle } };
+				const bundlePath = Option.isSome(input.bundleDir) ? "." : answers.bundle;
+				const merged: OkfitConfig = { ...mergedBase, bundle: { ...mergedBase.bundle, path: bundlePath } };
 
 				const path = yield* Path.Path;
 				const fs = yield* FileSystem.FileSystem;
 
-				const projectRoot = resolveProjectRoot({
+				const repositoryRoot = resolveProjectRoot({
 					pathArg: input.root,
 					explicitConfigPath: input.config,
 					discovered:
@@ -184,6 +264,8 @@ export const initProgram = (input: InitInput, cwd: string) =>
 					cwd,
 					path,
 				});
+				// A bundle added with `--bundle-dir` is its own project, one directory below the repository's root.
+				const projectRoot = Option.isSome(input.bundleDir) ? path.join(repositoryRoot, bundleDirName) : repositoryRoot;
 				const bundleRoot = resolveBundleRoot(projectRoot, merged, path);
 				const now = yield* Now;
 
@@ -234,7 +316,6 @@ export const initProgram = (input: InitInput, cwd: string) =>
 					yield* fs.makeDirectory(path.dirname(target), { recursive: true });
 				}
 
-				const bundlePath = answers.bundle;
 				// The `#:schema` directive rides `write`'s `header` option (C-10, C-22;
 				// effected#650): the service emits it verbatim ahead of the document,
 				// and because SCHEMA_DIRECTIVE already ends in a newline nothing is
@@ -250,16 +331,7 @@ export const initProgram = (input: InitInput, cwd: string) =>
 
 				yield* Console.log(`Initialized ${displayRoot(cwd, bundleRoot, path)} with the ${profileName} profile`);
 
-				// The local config override is personal to one checkout: keep it out of git. A skipped step
-				// (a linked or non-file `.gitignore`) warns and init carries on, like an unknown profile.
-				const ignored = yield* ensureLocalConfigIgnored(projectRoot);
-				if (ignored.outcome === "created" || ignored.outcome === "updated") {
-					yield* Console.log(
-						`${ignored.outcome === "created" ? "Created" : "Updated"} ${displayRoot(cwd, ignored.path, path)} to ignore the local config files`,
-					);
-				} else if (ignored.outcome === "skipped") {
-					yield* Console.error(`warning: skipped ${displayRoot(cwd, ignored.path, path)}: ${ignored.reason}`);
-				}
+				yield* reportGitignore(cwd, projectRoot);
 
 				const result = yield* run({ root: bundleRoot, projectRoot, config: merged, profile, now }).pipe(
 					Effect.provide(Layer.mergeAll(Git.layer, GitHistory.layer)),
@@ -277,6 +349,30 @@ export const initProgram = (input: InitInput, cwd: string) =>
 		);
 	});
 
+/** The local config override is personal to one checkout: keep it out of git. A skipped step warns and init carries on. */
+const reportGitignore = (cwd: string, projectRoot: string) =>
+	Effect.gen(function* () {
+		const path = yield* Path.Path;
+		const ignored = yield* ensureLocalConfigIgnored(projectRoot);
+		if (ignored.outcome === "created" || ignored.outcome === "updated") {
+			yield* Console.log(
+				`${ignored.outcome === "created" ? "Created" : "Updated"} ${displayRoot(cwd, ignored.path, path)} to ignore the local config files`,
+			);
+		} else if (ignored.outcome === "skipped") {
+			yield* Console.error(`warning: skipped ${displayRoot(cwd, ignored.path, path)}: ${ignored.reason}`);
+		}
+	});
+
+/** `--bundle-dir`'s value: one top-level directory name, validated like `--bundle`. */
+const bundleDirOf = (value: string): Effect.Effect<string, InitBundleDirError> => {
+	const checked = checkBundleDir(value);
+	if (!checked.ok) return Effect.fail(new InitBundleDirError({ value, reason: checked.reason }));
+	if (checked.dir.includes("/")) {
+		return Effect.fail(new InitBundleDirError({ value, reason: "must be one top-level directory name" }));
+	}
+	return Effect.succeed(checked.dir);
+};
+
 /** `okfit init`'s parsed flags and argument. */
 interface InitInput {
 	readonly root: Option.Option<string>;
@@ -284,12 +380,22 @@ interface InitInput {
 	readonly profile: Option.Option<string>;
 	readonly bundle: Option.Option<string>;
 	readonly configLocation: Option.Option<InitConfigLocation>;
+	readonly knowledgeRepo: boolean;
+	readonly bundleDir: Option.Option<string>;
 }
 
 /** @public */
 export const initCommand = Command.make(
 	"init",
-	{ root: rootFlag, config: configFlag, profile: profileFlag, bundle: bundleFlag, configLocation: configLocationFlag },
+	{
+		root: rootFlag,
+		config: configFlag,
+		profile: profileFlag,
+		bundle: bundleFlag,
+		configLocation: configLocationFlag,
+		knowledgeRepo: knowledgeRepoFlag,
+		bundleDir: bundleDirFlag,
+	},
 	(input) => initProgram(input, process.cwd()),
 ).pipe(
 	Command.withDescription(

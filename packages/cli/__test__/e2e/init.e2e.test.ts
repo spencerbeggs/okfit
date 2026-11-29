@@ -380,3 +380,88 @@ describe("okfit init", () => {
 		);
 	});
 });
+
+describe("okfit init --knowledge-repo and --bundle-dir", () => {
+	const KR_FILE = [
+		"#:schema https://raw.githubusercontent.com/spencerbeggs/okfit/main/schemas/1.0/config.json",
+		"",
+		"[bundle_set]",
+		'discover = ["*/okfit.toml"]',
+		"",
+		"# How to contribute to this knowledge repository. Uncomment to set a policy.",
+		"# [contribute]",
+		'# flow = "pull-request"',
+		'# branch = "okf/{topic}"',
+		'# merge = "auto-squash"',
+		"# signed = true",
+		'# needs_approval = [".github/**", "**/okfit.toml"]',
+		"",
+	].join("\n");
+
+	it("writes the root okfit.toml and nothing else but the .gitignore, and validate then finds no bundle", async () => {
+		const { cwd, env } = await makeSandbox();
+		const result = await withServices(runOkfit(["init", "--knowledge-repo"], { cwd, env: baseEnv(env) }));
+		assert.strictEqual(result.exitCode, 0);
+		assert.strictEqual(
+			result.stdout,
+			"Initialized a knowledge repository at .\nCreated .gitignore to ignore the local config files\n",
+		);
+		assert.strictEqual(await readFile(`${cwd}/okfit.toml`, "utf8"), KR_FILE);
+		assert.deepStrictEqual((await readdir(cwd)).sort(), [".gitignore", "okfit.toml"]);
+	});
+
+	it("refuses to overwrite an existing config, naming it, and writes nothing", async () => {
+		const { cwd, env } = await makeSandbox();
+		await writeFile(`${cwd}/.okfit.toml`, "# mine\n");
+		const result = await withServices(runOkfit(["init", "--knowledge-repo"], { cwd, env: baseEnv(env) }));
+		assert.strictEqual(result.exitCode, 3);
+		assert.include(result.stderr, ".okfit.toml");
+		assert.deepStrictEqual((await readdir(cwd)).sort(), [".okfit.toml"]);
+	});
+
+	it.each([
+		["--profile", "none"],
+		["--bundle", "docs"],
+		["--config-location", "okfit.toml"],
+		["--bundle-dir", "patterns"],
+	])("--knowledge-repo with %s is a usage error naming both flags (64), writing nothing", async (flag, value) => {
+		const { cwd, env } = await makeSandbox();
+		const result = await withServices(runOkfit(["init", "--knowledge-repo", flag, value], { cwd, env: baseEnv(env) }));
+		assert.strictEqual(result.exitCode, 64);
+		assert.include(result.stderr, `--knowledge-repo cannot be combined with ${flag}`);
+		assert.deepStrictEqual(await readdir(cwd), []);
+	});
+
+	it.each([
+		["--bundle", "docs"],
+		["--config-location", "okfit.toml"],
+	])("--bundle-dir with %s is a usage error naming both flags (64)", async (flag, value) => {
+		const { cwd, env } = await makeSandbox();
+		const result = await withServices(
+			runOkfit(["init", "--bundle-dir", "patterns", flag, value], { cwd, env: baseEnv(env) }),
+		);
+		assert.strictEqual(result.exitCode, 64);
+		assert.include(result.stderr, `--bundle-dir cannot be combined with ${flag}`);
+		assert.deepStrictEqual(await readdir(cwd), []);
+	});
+
+	it("--bundle-dir adds a self-rooted bundle that the repository's set discovers", async () => {
+		const { cwd, env } = await makeSandbox();
+		assert.strictEqual(
+			(await withServices(runOkfit(["init", "--knowledge-repo"], { cwd, env: baseEnv(env) }))).exitCode,
+			0,
+		);
+		const added = await withServices(runOkfit(["init", "--bundle-dir", "patterns"], { cwd, env: baseEnv(env) }));
+		assert.strictEqual(added.exitCode, 0);
+		assert.include(await readFile(`${cwd}/patterns/okfit.toml`, "utf8"), 'path = "."');
+		assert.include(await readFile(`${cwd}/patterns/project.md`, "utf8"), "type: Project");
+		assert.notInclude(await readdir(cwd), "okf");
+		const validate = await withServices(runOkfit(["validate", "--format", "json"], { cwd, env: baseEnv(env) }));
+		assert.strictEqual(validate.exitCode, 0);
+		const envelope = JSON.parse(validate.stdout) as { readonly bundles: ReadonlyArray<{ readonly name: string }> };
+		assert.deepStrictEqual(
+			envelope.bundles.map((bundle) => bundle.name),
+			["patterns"],
+		);
+	});
+});

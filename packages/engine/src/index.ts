@@ -79,7 +79,14 @@ export {
 	ensureLocalConfigIgnored,
 } from "./init/gitignore.js";
 export type { ScaffoldFile, ScaffoldOptions } from "./init/scaffold.js";
-export { CONFIG_RELATIVE_PATH, configValue, files, targetPaths } from "./init/scaffold.js";
+export {
+	CONFIG_RELATIVE_PATH,
+	KNOWLEDGE_REPO_CONFIG,
+	configValue,
+	files,
+	knowledgeRepoTargets,
+	targetPaths,
+} from "./init/scaffold.js";
 export type { MigrationCode, MigrationFinding, MigrationFixKind } from "./migrate/findings.js";
 export { migrationFindings } from "./migrate/findings.js";
 export type { MigrationFixOptions, MigrationFixPlan } from "./migrate/fix.js";

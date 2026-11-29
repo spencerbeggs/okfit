@@ -10,7 +10,7 @@ The `okfit` command line for [Open Knowledge Format (OKF)](https://github.com/op
 okfit [--help] [--version]
 okfit validate [targets...] [--root <dir>] [--config <file>] [--format human|json] [--skip-provenance] [--document <bundle-path>] [--target 0.3 [--fix [--only okf-version|root-relative-path]... [--dry-run]]] [--help]
 okfit lint [targets...] [--root <dir>] [--config <file>] [--format human|json] [--skip-provenance] [--help]
-okfit init [--root <dir>] [--profile <name>] [--bundle <dir>] [--config-location <name>] [--config <file>] [--help]
+okfit init [--root <dir>] [--profile <name>] [--bundle <dir>] [--config-location <name>] [--knowledge-repo | --bundle-dir <name>] [--config <file>] [--help]
 okfit context [--root <dir>] [--trust] [--config <file>] [--format human|json] [--help]
 okfit verify [<target>...] [--root <dir>] [--all] [--type <Type>]... [--stable|--draft] [--revoke] [--no-diff] [--config <file>] [--at <iso>] [--dry-run] [--format human|json] [--help]
 okfit query list [--root <dir>] [--type <Type>]... [--tag <tag>]... [--status draft|stable|deprecated]... [--verified|--unverified] [--drifted] [--stale] [--config <file>] [--format human|json]
@@ -168,6 +168,13 @@ $ echo $?
 `.okfit.toml` or `okfit.toml` -- already exists in the target directory,
 and names every colliding file in one error. An ancestor directory's config
 is a legitimate discovery hit, not a collision, and is never probed.
+
+For a repository that holds several bundles and none of its own,
+`okfit init --knowledge-repo` writes only a root `okfit.toml`
+(`[bundle_set] discover = ["*/okfit.toml"]` and a commented `[contribute]`
+block), and `okfit init --bundle-dir <name>` then adds a bundle in the
+top-level directory `<name>` with its own `<name>/okfit.toml`. Both are
+exclusive with `--bundle` and `--config-location` (exit 64).
 
 If the repository lints markdown, the bundle needs two exemptions from
 markdownlint's defaults, and neither can be satisfied at the source: MD025
