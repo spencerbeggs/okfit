@@ -3,7 +3,7 @@ allowBuilds:
   keytar: false
 autoInstallPeers: true
 configDependencies:
-  "@effected/pnpm-plugin-effected": 0.27.8
+  "@effected/pnpm-plugin-effected": 0.27.9
   "@savvy-web/pnpm-plugin-silk": 0.55.0
 minimumReleaseAgeExclude:
   - "@effected/pnpm-plugin-effected"
@@ -26,15 +26,6 @@ minimumReleaseAgeExclude:
   - "@pnpm/exe.win32-x64@12.23.0"
   - pnpm@12.23.0
 nodeOptions: --import=tsx
-overrides:
-  "@effected/cli-kit": file:../effected/packages/cli-kit/dist/prod/npm/pkg
-  "@effected/config-file": file:../effected/packages/config-file/dist/prod/npm/pkg
-  "@effected/files": file:../effected/packages/files/dist/prod/npm/pkg
-  "@effected/kit": file:../effected/packages/kit/dist/prod/npm/pkg
-  "@effected/lsp": file:../effected/packages/lsp/dist/prod/npm/pkg
-  "@effected/markdown": file:../effected/packages/markdown/dist/prod/npm/pkg
-  "@effected/mcp-kit": file:../effected/packages/mcp-kit/dist/prod/npm/pkg
-  "@effected/schemastore": file:../effected/packages/schemastore/dist/prod/npm/pkg
 packages:
   - packages/*
   - plugin
