@@ -29,6 +29,10 @@ This repository dogfoods its own OKF bundle at `okf/`. Start at
 - **The documentation website** (RSPress, `okfit.dev`) --
   `website/CLAUDE.md`, `okf/modules/website.md`,
   `okf/roadmaps/documentation-site.md`.
+- **Several bundles, mounted bundles and references between them** (the bundle
+  set, the local config file, `--bundle`, named references, access) --
+  `okf/roadmaps/multi-bundle-sets.md` for the state of the epic and the
+  Decisions it links; terms in `okf/glossary/bundle-set.md`.
 - **Durable architectural choices** (why something is built the way it
   is, not just what it does) -- `okf/decisions/*.md`.
 - **Documentation surfaces and published pages** (where each kind of docs

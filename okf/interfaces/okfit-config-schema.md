@@ -1,13 +1,13 @@
 ---
 type: Interface
 title: okfit config file schema
-description: The .config/okfit.toml schema, its discovery order, and the defaults every key falls back to when unset.
+description: The .config/okfit.toml schema, its discovery order, the local override file, the keys that describe a bundle set, and the defaults every key falls back to when unset.
 x-okfit-kind: config
 resource: ../../packages/core/src/OkfitConfig.ts
 status: stable
 generated:
   by: okfit/claude-code
-  at: 2026-11-27T20:54:29Z
+  at: 2026-11-29T06:13:47Z
 tags:
   - architecture
 verified:
@@ -41,7 +41,7 @@ verified:
     at: 2026-11-27T22:16:13Z
 x-okfit-integrity:
   generated:
-    body: 8d492f39a593d514
+    body: 0948df7cd059e0be
   verified:
     by: human:spencer
     at: 2026-11-27T22:16:13Z
@@ -78,11 +78,68 @@ discovery proceeds tier by tier:
 | resolver `"xdg"`, `"native"`, `"system"` | `cwd` |
 | nothing found | `cwd` |
 
+## The local config file
+
+When the winning source is a project file, or the file `--config` names, okfit
+also reads its git-ignored `.local.toml` sibling and folds it over the project
+file as a project-tier overlay: `.okfit.toml` gives `.okfit.local.toml`,
+`okfit.toml` gives `okfit.local.toml`, `.config/okfit.toml` gives
+`.config/okfit.local.toml`, and `--config custom.toml` gives
+`custom.local.toml`. Only that one file is read. Tables merge by key and arrays
+and scalars replace; no key is closed to it, and the profile applies to the
+merged result. A user, XDG, native or system winner has no local file, the
+local names are never part of the upward walk, and a mounted bundle's own config
+has none. `--no-local` (every command that reads config) skips it. A local file
+that cannot be read fails the run naming the path; one that does not decode is a
+malformed config. The JSON `config_sources` array and `--verbose` list every
+loaded file with its tier (`project`, `local`, `user`, `system`). `okfit init`
+adds the three names to `.gitignore`, and `config-local-tracked` warns when git
+tracks the file. See [The local config file is a project-tier
+overlay](../decisions/local-config-file.md).
+
 ## Schema shape
 
 `OkfitConfig` is a `Schema.Struct` with every key `Schema.optionalKey`
 except `extensions`; config can only tighten what the spec requires, never
 loosen it (`packages/core/CLAUDE.md:32`).
+
+## Keys that describe a bundle set
+
+Every key below is optional, so an existing config loads unchanged and the
+schema label stays `1.0`. A name (the key of `bundles`, `checkouts` or
+`references`, and `[bundle] name`) is a lower-case letter then lower-case
+letters, digits or hyphens, two to 32 characters, and not a reserved URL scheme
+([the terms](../decisions/bundle-set-terms.md)). A `repo` is `owner/name`
+(GitHub) or a git URL, compared after normalising. Every path in a config
+resolves against that config's project root.
+
+| Key | Meaning |
+| --- | --- |
+| `repo` | The consumer's own repository; falls back to the `origin` remote of the project root. A reference to it resolves to the project root. |
+| `[bundle] name` | The `[bundle]` bundle's name; default the base name of its directory. |
+| `[bundle_set] discover` | Globs, relative to this config file's directory, naming the `okfit.toml` of each bundle the repository holds. |
+| `[bundles.<name>]` | A bundle declared directly: `path`, optional `access`. Every bundle other than `[bundle]` carries its own `okfit.toml`. |
+| `[checkouts.<name>]` | A repository present here: `repo`, `path`, optional `kind` (`submodule`, `clone` or `path`; default `path`; not acted on), `bundles` (which of its bundles to take; default every one its root config discovers), `access` (default `read`), `purpose`, `layout`, `start_here`. |
+| `[references.<name>]` | What `<name>:` means in this bundle: `repo`, and an optional `path`, a relative directory inside that repository (no leading `/`, drive letter, backslash, `.` or `..` segment). |
+| `[contribute]` | How to contribute to a knowledge repository: `flow` (`pull-request` or `push`), `branch`, `merge` (`auto-squash`, `squash` or `none`), `signed`, `needs_approval`. Parsed and not acted on. |
+
+Which file each belongs in:
+
+| File | Keys |
+| --- | --- |
+| The consumer's config (committed) | `repo`, `[bundle]`, `[bundles]`, `[checkouts]`, `[bundle_set]` (a knowledge repository also keeps it in its root config) |
+| The local file (ignored) | any key; typically a checkout or bundle private to one machine |
+| A mounted bundle's own `okfit.toml` | `[bundle]` (`path = "."`, `profile`, `non_concepts`), `[lint]`, `[types]`, `[tags]`, `[actors]`, `[lifecycle]`, `[concepts]`, `[references]` |
+| A knowledge repository's root `okfit.toml` | `[bundle_set]`, `[contribute]` |
+
+`bundles`, `checkouts` and `repo` in a mounted bundle's own config, and
+`bundle_set` and `contribute` outside a knowledge repository's root config, are
+ignored with `config-misplaced-key` ([which config
+governs](../decisions/config-authority.md)). The default `bundle.path` of `okf`
+applies only when the config declares no `[bundles]`, no `[checkouts]` and no
+`[bundle_set]`, so a knowledge repository's root config has no bundle of its own.
+A bundle's access is described in [Access is read or
+read-write](../decisions/bundle-access.md).
 
 ## Defaults
 
@@ -116,7 +173,7 @@ A config that fails decode is reported as `malformed config <path>: <key>:
 
 ## Lint severities
 
-The forty-four default lint codes (the thirty below, the ten that OKF v0.3 support added, listed after them, `non_concept_unlisted`, and the three described after it): `broken_links`, `missing_index`,
+The fifty-one default lint codes (the thirty below, the ten that OKF v0.3 support added, listed after them, `non_concept_unlisted`, the three described after it, and the seven bundle-set codes in the last paragraph of this section): `broken_links`, `missing_index`,
 `footnote_source_unknown`, `footnote_undefined`, `log_frontmatter`, `config_unknown_key`,
 `walk_unreadable` (a directory could not be read while walking), `read_changed` (a file was replaced while it was being read, so it is left out of that load: try again; output derived from the changed file is held back), `generated_at_drift`, `source_resource_missing`, `generated_missing`,
 `publication_drift`, `surface_unmatched`, `verified_before_change` and `verified_drift` default `warn`;
@@ -170,6 +227,7 @@ concept with no `generated` block would otherwise only surface as a skip in
 for an unwritten key or an untagged plain null. A `generated` it skips (`""`, `[]`, a
 tagged or anchored null, `{}`, or no readable `by`) and a legacy `timestamp` alone
 draw a message that says to set `generated.by` by hand.
+The seven bundle-set codes ([named references](../decisions/named-references.md), [which config governs](../decisions/config-authority.md), [the local file](../decisions/local-config-file.md)) are `reference_not_mounted` (the repository a name stands for is not present here, so the target is not checked; default `info`), `reference_missing` (the root is present and the target is not; `warn`), `reference_undeclared` (a `name:path` whose name no `[references]` table declares; `warn`), `reference_local_only` (a committed bundle references a bundle only the local file declares; `info`), `config_misplaced_key` (a key in the wrong file, ignored; `warn`), `config_local_tracked` (git tracks the local file; `warn`) and `bundle_config_invalid` (a mounted bundle's own `okfit.toml` or a checkout's root config does not decode; `error`).
 The three docs-surface lints are named in core but run in `@okfit/profiles` (`publication_*`) and `@okfit/engine` (`surface_unmatched`). The `publication_*` severities only take effect under the `software-project` profile; under any other profile those lints do not run.
 
 ## Unknown keys go to extensions

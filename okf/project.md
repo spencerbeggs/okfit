@@ -7,10 +7,10 @@ tags:
   - architecture
 generated:
   by: okfit/claude-code
-  at: 2026-11-24T16:18:39Z
+  at: 2026-11-29T06:13:47Z
 x-okfit-integrity:
   generated:
-    body: a09a2c61dbc9efdc
+    body: 68991f450b1b6dfb
 ---
 
 # okfit
@@ -51,6 +51,17 @@ M-20) refer to design records kept outside this repository, local and
 gitignored; the bundle text itself is self-contained and never depends on
 resolving one of those ids to read.
 
+## Scope: several bundles
+
+okfit still assumes the common case of one bundle committed at `okf/` and works on
+it with no configuration change. It also works on a bundle set: several bundles
+described by one config, each validated by its own config, wherever it sits, with
+named references between them and into the code they describe, and a bundle that
+lives in another repository (a submodule, an ignored clone or a plain directory,
+used as found). See [Several bundles, mounted bundles and
+visibility](roadmaps/multi-bundle-sets.md) for what is built and what is not, and
+the [bundle set](glossary/bundle-set.md) glossary term.
+
 ## Non-goals
 
 Phase 1 deliberately excludes:
@@ -58,7 +69,11 @@ Phase 1 deliberately excludes:
 - Listing the Claude Code plugin in the `spencerbeggs/bot` marketplace
   (`plugin/CLAUDE.md:3-10`) -- deferred until phase 1 is dogfooded,
   which is what this bundle is for.
-- A GitHub Action -- later.
+- A GitHub Action -- later; it becomes its own repository.
+- Fetching or updating a mounted bundle, writing to one through a pull request,
+  and finer access rules than read and read-write -- later slices of the
+  multi-bundle roadmap; today okfit reads the paths it is given.
+- A general git-submodule manager.
 - A VS Code extension -- later.
 - Executing or attesting computations -- `@okfit/core` only models the
   Attested Computation frontmatter; it never executes or attests one itself.

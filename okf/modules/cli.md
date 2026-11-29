@@ -9,10 +9,10 @@ tags:
   - architecture
 generated:
   by: okfit/claude-code
-  at: 2026-11-28T01:48:16Z
+  at: 2026-11-29T06:13:47Z
 x-okfit-integrity:
   generated:
-    body: 929b203c2354bcde
+    body: ecade6dce3fdb4aa
 ---
 
 # CLI
@@ -46,6 +46,20 @@ at once instead of one id at a time (and `--stable`/`--draft` to set `status` in
 shape: stamps only the git index with `now` and re-adds what it writes)
 -- see [Engine](engine.md) for what each does; this package only threads
 the flags through.
+
+Every command that reads config also takes `--bundle <name>`, `--no-local` and
+(all but `query`) `--verbose`, and acts on every present bundle of the project's
+bundle set by default. `internal/bundle-flag.ts` declares the three flags;
+`internal/bundle-set.ts` is the one path to the bundles (`resolveSet`: resolve the
+config, resolve the set, select with `--bundle`) and holds `holdingBundle` and
+`soleBundle`, the two ways a command that acts on one bundle finds it;
+`internal/report-set.ts` and `internal/print-set.ts` build the `validate` and `lint`
+report and its grouped text; `errors.ts` renders `UnknownBundleError`,
+`BundleReadOnlyError` and `BundleSetConfigError` (exit 64) and a file that is not
+valid UTF-8 (exit 3). `init` also makes `.gitignore` ignore the local config files.
+Behaviour per command, the exit-64 cases and the JSON additions are in
+`okf/interfaces/cli-commands.md`; the CLI never writes into a bundle the engine's
+guard refuses, and every helper that leads to a write takes a required bundle entry.
 
 ## Verify, revoke and drift
 

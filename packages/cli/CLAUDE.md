@@ -8,6 +8,8 @@ The `okfit` bin: `okfit validate`, `okfit init`, `okfit context`,
 presentation shell over `@okfit/engine`: config discovery and the
 validate/verify/sync/init/context programs live there, not here -- see
 `okf/decisions/engine-front-end-split.md`.
+`--bundle`, `--no-local` and the per-command behaviour over several bundles are in
+`okf/interfaces/cli-commands.md`.
 
 `okfit context` prints the same orientation data (project root, bundle
 root, config path, profile, vocabulary) without loading the bundle — cheap

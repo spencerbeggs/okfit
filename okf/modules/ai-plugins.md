@@ -9,10 +9,10 @@ tags:
   - architecture
 generated:
   by: okfit/claude-code
-  at: 2026-11-28T04:43:17Z
+  at: 2026-11-29T06:13:47Z
 x-okfit-integrity:
   generated:
-    body: 746777bb7e8ebbed
+    body: 463016f08b3cc181
 ---
 
 # AI Plugins
@@ -104,7 +104,13 @@ re-verify; agents still never write `verified` or `x-okfit-integrity`, and never
 `okfit verify` (see [Verification drift is a signal to weigh, never a
 gate](../decisions/drift-is-a-signal.md)). The key's prefix is explained in
 [okfit's keys carry the x-okfit- prefix](../decisions/okfit-keys-carry-x-okfit-prefix.md).
-On Copilot, which honours no `PostToolUse` block, the same reason arrives as
+For a config that declares a bundle set and no bundle of its own, `SessionStart`
+lists the declared bundles instead of a bundle root, and `PostToolUse` validates a
+`Write` or `Edit` of a file in any present declared bundle (through `okfit context`'s
+`bundles` list and `okfit validate <file>`), adds a note to anything it says about a
+file in a read-only bundle, and does nothing for a shell write or a file in no
+bundle ([Agent plugin hooks contract](../interfaces/plugin-hooks-contract.md); [a
+shell write is not validated](../limitations/hook-shell-writes-in-sets.md)). On Copilot, which honours no `PostToolUse` block, the same reason arrives as
 `additionalContext` instead (`plugin/CLAUDE.md:72-74`). Kill switches: `OKFIT_HOOKS=off`
 disables both; `OKFIT_SESSION_HOOK=off` and `OKFIT_VALIDATE_HOOK=off`
 disable one each; comparison is exact-string `off` only

@@ -24,6 +24,22 @@
 * Added The local config file is a project-tier overlay, never part of discovery
 * Added The terms are bundle set, checkout, knowledge repository and reference root, and a name is two to 32 characters
 * Added okfit mv does not rewrite references held by other bundles
+* Updated AI Plugins
+* Updated Agent plugin hooks contract
+* Updated CLI
+* Updated Config discovery is assembled through AppConfig.layer, not a hand-rolled resolver chain
+* Updated Core
+* Updated Engine
+* Updated Exit codes are a fixed six-value total order
+* Updated LSP
+* Updated MCP
+* Updated Repository resources are classified by where they resolve
+* Updated The validate hook fires PostToolUse, not PreToolUse
+* Updated VS Code Extension
+* Updated okfit
+* Updated okfit CLI — validate, init, context, verify, query, sync, lint, graph, stale
+* Updated okfit config file schema
+* Updated okfit-mcp — MCP tool and resource contract
 
 ## 2026-11-28
 

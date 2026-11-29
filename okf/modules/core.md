@@ -9,10 +9,10 @@ tags:
   - architecture
 generated:
   by: okfit/claude-code
-  at: 2026-11-27T23:18:06Z
+  at: 2026-11-29T06:13:47Z
 x-okfit-integrity:
   generated:
-    body: b9b6c0d447159298
+    body: f9de780e12678dac
 ---
 
 # Core
@@ -48,6 +48,19 @@ which `lib/configs/schemastore.config.ts` publishes to the repo-root
 `schemas/` tree via `pnpm schema:build` / `schema:check` (see [The engine
 version, not the producer version, is what a report is compared
 on](../decisions/comparable-version.md)).
+`LintTable.ts` holds the `[lint]` table and `DEFAULT_LINT`, split out of
+`OkfitConfig.ts`; `RepoIdentity.ts` normalises a repository to `host/owner/name`
+(idempotent, built on `GitRemote.parse`); `Reference.ts` is the `name:path` parser
+with the name pattern and reserved schemes. The config struct also carries the
+bundle-set keys `repo`, `bundle.name`, `bundle_set`, `bundles`, `checkouts`,
+`references` and `contribute`, a reference's `path` that is rejected at
+decode unless it is a relative directory inside its repository, and `Diagnostic.ts`
+the seven bundle-set lint codes ([okfit config file
+schema](../interfaces/okfit-config-schema.md)). Core reads no disk and no git for
+any of it: resolving a reference and asking `origin` live in
+[Engine](engine.md). `@effected/git` (for `GitRemote`) and `@effected/kit` (for
+`DurationWords`, which words the `generated.at` tolerance) are peers of this package
+and dev dependencies; a frontmatter offset counts a leading BOM.
 `internal/` is the engine: `position`, `fence`, `walk`, `frontmatter`,
 `reserved`, `links`, `lintRules`, `templates`
 (`packages/core/CLAUDE.md:17-26`). Posix path arithmetic is `@effected/walker`'s

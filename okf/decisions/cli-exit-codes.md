@@ -6,7 +6,7 @@ tags:
   - architecture
 generated:
   by: human:spencer
-  at: 2026-09-06T11:25:53Z
+  at: 2026-11-29T06:13:47Z
 status: stable
 verified:
   - by: human:spencer
@@ -15,7 +15,7 @@ verified:
     at: 2026-10-11T14:21:44Z
 x-okfit-integrity:
   generated:
-    body: f6e2824bcccf7903
+    body: cba33d543867bdea
   verified:
     by: human:spencer
     at: 2026-10-11T14:21:44Z
@@ -39,6 +39,14 @@ wins when several tiers apply; warnings and info never change the exit code;
 profile diagnostics fold into tier 1
 (ruling K-7).
 
+A request okfit refuses because of what the caller asked is `64`, not `3`: an
+unknown `--bundle` name, a write that names a read-only bundle, and a config
+that describes a bundle set that cannot exist (two bundles with one name or one
+real directory) each carry exit `64` on their own error. An unreadable local
+config file and a file that is not valid UTF-8 where a command must read it as
+text are infrastructure failures, `3`. A bundle that is not mounted never moves
+the code.
+
 ## Alternatives rejected
 
 A bitmask or a distinct code per diagnostic category would let a caller
@@ -52,4 +60,6 @@ already answers.
 Task V2's CI step can rely on a plain non-zero exit failing the job with no
 wrapper or `echo $?`; Task V3's verification gate additionally distinguishes
 the ten `require-verified-unmet` lint warnings from a lint error precisely
-because warnings are defined to never move the exit code off `0`.
+because warnings are defined to never move the exit code off `0`. Over several
+bundles the code is the worst across them ([the CLI's bundle
+sets](../interfaces/cli-commands.md)).

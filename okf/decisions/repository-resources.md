@@ -13,11 +13,11 @@ sources:
     title: The git-backed lints that judge only a located file.
 generated:
   by: okfit/claude-code
-  at: 2026-11-25T04:35:04Z
+  at: 2026-11-29T06:13:47Z
 status: stable
 x-okfit-integrity:
   generated:
-    body: 4b5a18f74a362c17
+    body: ac9284b5e0dfeef7
   verified:
     by: human:spencer
     at: 2026-11-25T13:30:00Z
@@ -73,6 +73,15 @@ link's real path is the one permitted disk access that decides containment;
 nothing else may reach the target. A path whose real path cannot be resolved
 at all, including a dangling link, counts as missing, so it keeps
 `source-resource-missing` even when the link points outside the project (#462).
+
+**A bundle with several roots.** The project root is per bundle: a bundle with
+its own `okfit.toml` has its own project root, the directory of that file, and
+the boundary above widens, for that bundle, by exactly the reference roots that
+resolved to a declared checkout or to the consumer's own repository. Under such a
+root okfit may stat, list and ask git about a file, with real-path containment per
+root; everything else outside the bundle's project root is still never touched.
+See [A bundle's project root is its own, and a reference root widens what okfit
+may read](per-bundle-project-root.md).
 
 `resource-outside-project` is an `info` lint because a path outside the
 project is not an error in the bundle: the author may mean it, and other

@@ -10,10 +10,10 @@ tags:
   - dx
 generated:
   by: okfit/claude-code
-  at: 2026-11-28T19:09:45Z
+  at: 2026-11-29T06:13:47Z
 x-okfit-integrity:
   generated:
-    body: 6e7eaea30ddacc9b
+    body: 5fe0e03ca41a57a9
 ---
 
 # LSP
@@ -112,7 +112,7 @@ and settles, plans one fix kind for that one file over the open buffers
 apply (a link out of the bundle, a file changed since load, the version fix
 while a root-only reference remains, a bundle already at 0.3), refuses a buffer
 whose version moved meanwhile, and sends one versioned `workspace/applyEdit`
-built by `replacementEdit`, which never covers or doubles a BOM. It is a command
+built with the kit's `LspEdit`: one minimal replacement that never covers or doubles a BOM, and an empty edit list when the two texts are identical. The command re-reads the file through `AtomicFile.readText` confined to the bundle root, and a refused read has three texts (a link that stays inside the bundle, a link out, and a file that changed since). It is a command
 because a code action's edit carries no version on the client side; the quick fix
 carries the command and no edit, one per fix kind, in any bundle file, and a
 concept whose integrity is current gets "(then re-verify)" in the title. The
@@ -238,7 +238,9 @@ seam](../decisions/lsp-reference-transport.md).
   two folders resolving to the same `okf/` share one session rather than
   each building its own. The server registers no file watchers. When a
   client sends `workspace/didChangeWatchedFiles`, a change schedules
-  `full` on every live session. A config discovery file rebuilds that
+  `full` on every live session. A config discovery file (a project config name or its
+  `.local.toml` sibling, matched by base name, so a change to the local override
+  reloads too) rebuilds that
   root's session instead, once, however many folders share it: the old
   session is disposed (its open document overlays carried into the fresh
   one, re-resolving every attached folder), a full revalidate is
@@ -249,7 +251,7 @@ seam](../decisions/lsp-reference-transport.md).
   that shares a root with another live folder clears nothing. `rebuild`
   is keyed by bundle root, not folder, and a lookup for a folder whose
   root is mid-build waits on that build, never on a lock.
-- A folder whose config fails to load logs one warning per distinct
+- A config that describes a bundle set and no `[bundle]` table has no bundle for this one-bundle server: the folder is logged once with that reason and gets no session ([The MCP server, the language server and the VS Code extension serve one bundle](../limitations/single-bundle-front-ends.md)). A folder whose config fails to load logs one warning per distinct
   error and is retried on `didOpen`, `didSave` and any watched-file
   change under it, so fixing the config and saving recovers it; its
   diagnostics have already been cleared by the dispose above.

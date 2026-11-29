@@ -7,7 +7,7 @@ resource: ../../packages/cli/README.md
 status: stable
 generated:
   by: okfit/claude-code
-  at: 2026-11-28T02:50:23Z
+  at: 2026-11-29T06:13:47Z
 tags:
   - architecture
 verified:
@@ -57,7 +57,7 @@ verified:
     at: 2026-11-28T19:32:10Z
 x-okfit-integrity:
   generated:
-    body: 515ff29373fcb2da
+    body: c8e415088ff843dd
   verified:
     by: human:spencer
     at: 2026-11-28T19:32:10Z
@@ -78,6 +78,74 @@ section of `packages/cli/README.md`). `verify` additionally takes any number of
 concept targets, required unless `--all` and/or `--type` is given instead. `query` takes
 its own subcommand (`list`, `get`, `neighbors`), then `<id>` where it needs
 one.
+
+## Bundle sets
+
+A project's config can describe several bundles (a bundle set; see [the
+terms](../decisions/bundle-set-terms.md) and [okfit config file
+schema](okfit-config-schema.md)). Every command that reads config
+(`validate`, `lint`, `graph`, `context`, `query`, `stale`, `sync`, `verify`,
+`mv`) takes two flags, and `--verbose` joins them on every one but `query`:
+
+- `--bundle <name>` runs on that one bundle instead of every present one. An
+  unknown name is exit `64` and lists the declared bundles.
+- `--no-local` ignores the git-ignored local config file for the run, so the
+  result is what CI sees ([the local file](../decisions/local-config-file.md)).
+- `--verbose` prints each loaded config file with its tier on stderr
+  (`config <tier> <path>`).
+
+(`okfit init --bundle <dir>` is a different flag: the bundle directory to
+scaffold.) A project with one bundle at `okf/` behaves as before: with one bundle
+in the run the output is what a single-bundle project always printed.
+
+Per command, over several bundles:
+
+- **`validate` and `lint`** validate every present selected bundle by its own
+  config, profile and project root and print each under a `bundle <name>
+  (<path>)` heading with its own summary; the findings of the set itself
+  (`config-local-tracked`, a checkout's `bundle-config-invalid`) come first under
+  a `project` heading. A bundle that is not mounted is the line `bundle <name>
+  (<path>): not mounted`. Positional targets narrow the findings to the bundle
+  that holds them. The exit code is the worst across bundles, and a not-mounted
+  bundle never changes it. `--fix` and `--document` act on one bundle, so with
+  several present they need `--bundle`.
+- **`graph`** draws each bundle's graph and then the edges that cross bundles
+  (named references and relative sibling links), as comments in Mermaid and DOT
+  output; with several bundles each is introduced by a comment heading.
+- **`query list|get|neighbors`** read every present bundle; `get` and `neighbors`
+  find the bundle that holds the id or path and name the bundles when several
+  hold an id (use `--bundle`). `query browse` opens one bundle and needs
+  `--bundle` when several are present.
+- **`stale`** reports every present selected bundle. `stale --verify` acts on
+  one bundle and needs `--bundle` with several. A single not-mounted bundle exits
+  `0` with a note.
+- **`sync`** regenerates each writable bundle and prints each under its heading;
+  a read-only bundle is skipped with a stderr note (`note: skipped bundle "<name>":
+  read-only (checkout "<checkout>")`) and does not fail the run. `--publication`
+  needs one bundle.
+- **`verify <target>`** and **`mv <from>`** write to the bundle that holds the
+  target. Batch `verify` (`--all`, `--type`) and the interactive picker need
+  `--bundle` with several present. A `mv` destination that lies in another bundle
+  is a usage error. See [Some commands act on one
+  bundle](../limitations/one-bundle-commands.md) and [okfit mv does not rewrite
+  references held by other bundles](../limitations/mv-cross-bundle-references.md).
+- **`context`** lists the declared bundles with their `description` (the root
+  `index.md`'s) and `purpose` (the checkout's). The single-bundle fields
+  (`bundle_root`, `profile`, the vocabulary) describe the project's own bundle,
+  or the one `--bundle` names.
+
+Exit `64` (a refused request, [Exit codes are a fixed six-value total
+order](../decisions/cli-exit-codes.md)): an unknown `--bundle`; a write (`sync`
+naming it, `verify`, `mv`, `validate --fix`) that names a read-only bundle or a
+file in it, refused before any file changes ([access](../decisions/bundle-access.md));
+a bundle set that cannot exist (two bundles with one name or one real directory,
+or an unusable discovery glob), which names the clashing declarations; `--bundle`
+disagreeing with a target that lies in another bundle; and a command that acts on
+one bundle when several are present and `--bundle` was not given. An unreadable
+local config file is exit `3`, and so is a file that is not valid UTF-8 where a
+command must read it as text (`error: <path> is not valid UTF-8, so it was not
+read as text and was not changed`; see [A file that is not valid UTF-8 is refused
+by name](../decisions/invalid-utf8-files.md)).
 
 ## okfit validate
 
@@ -182,7 +250,14 @@ interactive, `init` prompts for whichever of profile, bundle directory and
 config location was not given as a flag, in that order (the profile is not
 asked while only one profile is registered); Esc or Ctrl-C exits
 `130` with nothing written, and a non-interactive run takes the defaults
-unchanged.
+unchanged. After the success line, `init` makes the project's `.gitignore` ignore
+the local config files (`/.okfit.local.toml`, `/okfit.local.toml` and
+`/.config/okfit.local.toml`, under one comment line): it prints `Created
+.gitignore to ignore the local config files` or `Updated .gitignore to ignore the
+local config files` when it wrote, prints nothing when every name was already
+ignored, and warns on stderr (`warning: skipped <path>: <reason>`) when the
+`.gitignore` is a link, a directory or cannot be read or written; the step never
+fails `init`.
 
 ## okfit context
 
@@ -205,6 +280,12 @@ session-start hook is the caller that passes it. In a project with no
 bundle (`index_exists: false`) `--trust` still exits `0` with `trust: null`,
 as plain `context` does. The human output adds a one-line drift legend when
 anything drifted.
+
+For a config that describes a bundle set and no bundle of its own, `bundle_root`
+and `index_path` are `null`, `index_exists` is `false`, and `profile`,
+`profile_requested` and `trust` are `null`; the text output says the project
+declares a bundle set with no bundle of its own and lists the bundles ([A missing
+mount is not mounted](../decisions/missing-mounts.md)).
 
 ## okfit verify
 
@@ -608,7 +689,23 @@ exit is always `0`, `1`, or one of the process-level codes above.
 
 `okfit validate --format json` prints `JsonEnvelope` (schema 1): `schema`,
 `okfit_version`, `engine_version`, `producer`, `distribution`,
-`okf_version`, `root`, `profile`, `exit_code`, `summary`, `diagnostics`.
+`okf_version`, `root`, `profile`, `exit_code`, `summary`, `diagnostics`. Every
+run adds, as optional keys, `bundles` (one entry per bundle of the run: `name`,
+`path` relative to the project root, `access`, `state` of `present`, `not-mounted`
+or `invalid`, `declared_in` of `project` or `local`, `concepts`, `okf_version`,
+`profile`) and `config_sources` (`{ path, tier }` for each loaded config file),
+and each diagnostic gains `bundle`, absent for a finding of the set itself. With
+one bundle in the run, `root`, `profile` and `okf_version` are that bundle's; with
+several they are the project root and `null`, and `summary` counts add up. The
+same additive keys appear on `lint`, `stale` (each item and malformed value also
+carries `bundle`), `query` (each concept summary and neighbour carries `bundle`)
+and `graph` envelopes. `graph` adds `cross_edges` (`{ from, to, via }`, each end
+`{ bundle, id }`, `via` of `reference` or `sibling`) and a `bundle` on each node
+and edge. `sync` adds `by_bundle` (each bundle's own `generated`, `index` and
+`log` blocks); its top-level `generated`, `index` and `log` are that of the one
+bundle when the run holds one, else the project's own `[bundle]` bundle's when it
+is in the run, and the "not selected" value when it is not, so a reader of the
+single-bundle shape keeps reading the project's own bundle.
 `summary` gains `migration_findings` (the count of `migrate` diagnostics, whether or not `--target` was given: 0 without it), and the envelope gains `target` when `--target` is given and `fixes` (`applied`, `refused`, `drifts`, `dry_run`) after `--fix`.
 
 Four of those fields are about versions, and only two of them are worth
@@ -640,7 +737,9 @@ line when there is one (appended by `@effected/cli-kit`'s `CliRuntime.main`
 never an omitted key (`packages/cli/README.md:188-277`) — and which
 carries a `trust` field (`null` unless `--trust` was given: `concepts`,
 `drifted`, `stale`, `unverified`, `drifted_ids`, `stale_ids`) and
-`config_schema_version`, core's `CONFIG_SCHEMA_VERSION`, the
+`bundles` and `config_sources` (the declared bundles with `description` and
+`purpose`, and the loaded config files), `bundle_root` and `index_path` that are
+`null` for a set with no bundle of its own, and `config_schema_version`, core's `CONFIG_SCHEMA_VERSION`, the
 `major.minor` label of the schema the loaded config was checked against
 (`okf/interfaces/okfit-config-schema.md`). It also carries `cli_version`, the
 running `@okfit/cli` version (`null` only when the envelope is built outside
@@ -673,7 +772,7 @@ with `schema`, `okfit_version`, `engine_version`, `producer`,
 `engine_version`, `distribution`, `exit_code`, `error` — and nothing
 else on stdout. `exit_code` is `3` for most errors, or `64` when the
 underlying typed error is one of the usage-tier errors that carries its
-own `[Runtime.errorExitCode]` (`SyncStagedLogError`, `VerifySelectionError`); a usage error the argument
+own `[Runtime.errorExitCode]` (`SyncStagedLogError`, `VerifySelectionError`, `UnknownBundleError`, `BundleReadOnlyError`, `BundleSetConfigError`); a usage error the argument
 parser raises prints the same envelope with `exit_code` `64` and the parser's
 error tag — it always matches the process's own exit code.
 

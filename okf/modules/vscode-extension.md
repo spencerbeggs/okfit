@@ -10,10 +10,10 @@ tags:
   - release
 generated:
   by: okfit/claude-code
-  at: 2026-11-24T02:05:35Z
+  at: 2026-11-29T06:13:47Z
 x-okfit-integrity:
   generated:
-    body: 6c431162122183d3
+    body: 031ba5682d496779
 ---
 
 # VS Code Extension
@@ -82,6 +82,13 @@ methods).
   the okfit config-file glob shared by `client.ts`'s file-system watcher
   and the extension manifest's `activationEvents`, pinned together by
   `__test__/manifest.test.ts` so the two can never drift apart silently.
+  `LOCAL_CONFIG_GLOB` is the git-ignored override beside each config file
+  (`okfit.local.toml` and its two other spellings): `client.ts` watches it too, so
+  the language server reloads when it changes, but it is not an activation event,
+  since a project with only a local file has no config to activate on. The
+  extension serves one bundle, as the language server does ([The MCP server, the
+  language server and the VS Code extension serve one
+  bundle](../limitations/single-bundle-front-ends.md)).
 - `src/resolve-server.ts` -- `resolveServer`: the pure, priority-ordered
   candidate-list builder plus the bundled launch's own host-Node check
   (Server resolution below).

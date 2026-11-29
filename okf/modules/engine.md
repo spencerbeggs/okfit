@@ -9,10 +9,10 @@ tags:
   - architecture
 generated:
   by: okfit/claude-code
-  at: 2026-11-28T19:09:45Z
+  at: 2026-11-29T06:13:47Z
 x-okfit-integrity:
   generated:
-    body: ef5a301239eaa0bb
+    body: 94de7d28bd8e097c
 ---
 
 # Engine
@@ -309,14 +309,21 @@ the file or at any directory above it that leads out, or dangles, counts (a
 missing file resolves from its real ancestor, so it is an escape only under
 a link that leaves). That check decides a skip and gates a write: a write is
 checked before it happens, then made atomically. The reads are confined at the moment of reading instead: sync reads
-`index.md` and `log.md` through core's `readConfinedBytes`, which opens the
-file, resolves its path and compares the open file's `dev` and `ino` with
-`lstat` of the real path. A link at the file itself is refused even when it is
-swapped in during the read (skipped as `symlink-escape`, or as
-`changed-during-read` when it landed between the resolution and the compare),
-and never read. A race through a directory above the file can still win,
-because the open and the resolution are separate steps on the path (see
-spencerbeggs/okfit#524, which also lists the reads that are still
+`index.md` and `log.md` through `readOptionalOrSkip` (`sync/write.ts`), the kit's
+`AtomicFile.readText` with `confineTo` the bundle root and `links: "resolve"`. It
+follows a link that stays inside the bundle (sync writes through one), resolves
+the target before the read and again after it, and decodes strictly (a file that
+is not valid UTF-8 fails with an `InvalidData` `PlatformError` naming it, and
+nothing is written; see [A file that is not valid UTF-8 is refused by
+name](../decisions/invalid-utf8-files.md)). A link out at the file or above it is
+skipped as `symlink-escape`, including one swapped in during the read; a file
+that is refused but whose real path still lies inside the root is skipped as
+`changed-during-read`; neither file is read. Bundle loading and the MCP resources
+still read through core's `readConfinedBytes` and `readConfinedString`, which
+open the file and compare its `dev` and `ino` with `lstat` of the real path; a
+race through a directory above the file can still win there, because the open and
+the resolution are separate steps on the path (see spencerbeggs/okfit#524, which
+also lists the reads that are still
 unconfined). A hard link to a file under the root is a file under the
 root (OKF 0.3 section 3.2) and is read. `okfit context` uses `escapesRoot`,
 and the MCP `okf://index` and `okf://concept/<id>` resources read confined,
@@ -381,12 +388,50 @@ the loader uses) and scanned like a concept body, its links and its core path
 fields rewritten, and it appears in the plan's edits only when it changes. A
 file with an unclosed or unparseable frontmatter block still refuses with
 `MoveError` `unloaded-files`. `mv` writes a rewritten file back with the
-leading UTF-8 byte-order mark it had (`bomOf`), and re-records a concept's body
+leading UTF-8 byte-order mark it had (read back with `AtomicFile.readText`, which keeps the mark and decodes strictly, so a file that is not valid UTF-8 is refused by name), and re-records a concept's body
 digest (`rerecordBodyDigest`) only when it matched the body before the move, so the next `sync` keeps
 `generated.at`; a stale or absent digest and a concept on old key names are not re-recorded (once the move is
 committed, the next `sync` re-stamps them, or reports a concept it cannot edit: both key spellings, an old key it cannot rename in place, or an
 uneditable integrity layout; `mv` also lists a concept whose `x-okfit-integrity` block has such a layout in `drifts`
 when its digest matched before the move).
+
+## Bundle sets
+
+The engine models a project as a set of bundles (the decisions are indexed in [the
+multi-bundle roadmap](../roadmaps/multi-bundle-sets.md)). `resolveProjectConfig`
+returns the merged config, the winning file's own `fileConfig`, the local overlay's
+`localConfig` and the loaded `sources` with their tier; `--no-local` is its
+`noLocal` input, and the overlay step is in `config/resolve.ts` with the name rule
+(`localConfigPath`) in `config/local.ts`. `config/set.ts#resolveBundleSet` turns
+that into a `BundleSet`: the project root, its own repository (`repo`, else the
+`origin` remote, asked through the kit's `Git`), the `BundleEntry` list (name,
+root, per-bundle `projectRoot`, governing config, profile, `access`, `state` of
+`present`, `not-mounted` or `invalid`, `declaredIn`, checkout, purpose, reference
+roots, own findings), the `CheckoutEntry` list and the set's own findings.
+`describesOwnBundle` is the one test of whether a config has a bundle of its own.
+`selectBundles` applies `--bundle` and fails `UnknownBundleError`; a duplicate name or
+real directory fails `BundleSetConfigError` (both exit 64). `config/access.ts`
+holds `assertWritable`, `writableOf` and the `guardWrite` each writer (`sync`,
+`verify`, `migrate/fix.ts`, `move/run.ts`) runs on its optional `entry`, failing
+`BundleReadOnlyError` (exit 64) before any write. `config/localTracked.ts` produces
+`config-local-tracked`, and `config/contextBundles.ts#runContextSet` lists the bundles
+for `context`.
+
+`validate/runSet.ts#runSet` loads every present bundle once (`validate/references.ts#loadSet`,
+so a reference can land in any bundle even when `--bundle` selected one), then calls
+`run` once per selected present bundle with that bundle's own config, profile and
+project root, appends its own findings, and adds the set-level findings.
+`validate/references.ts` holds `resolveReference` (the four outcomes, with the
+lexical check before any disk access and `confinedReal` after), `referenceValues` (the
+one enumeration of values that may be references) and `lintReferences`.
+`graph/runSet.ts#runSetGraph` builds each bundle's graph and the cross-bundle edges
+(`reference` and `sibling`). `render/set.ts#collectSet` flattens a set run into
+findings that name their bundle, the `bundles` array and the concept total, and the
+envelope builders in `render/` take the optional `bundles`, `config_sources`,
+`cross_edges` and `by_bundle` keys. `init/gitignore.ts#ensureLocalConfigIgnored` is
+`init`'s `.gitignore` step. `confinement.ts#classifyLink` words a refused link ([A
+refused link is classified by the file's whole real
+path](../decisions/refused-link-classes.md)).
 
 ## Editor seams
 

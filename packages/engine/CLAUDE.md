@@ -7,6 +7,9 @@ Neither front end duplicates this logic; `@okfit/cli` renders it as a
 human/JSON CLI, `@okfit/mcp` serves it as MCP tools, and `@okfit/mcp`
 depends on this package directly rather than on `@okfit/cli` -- see
 `okf/decisions/engine-front-end-split.md` for why.
+The bundle set, the local config overlay, access and named references live in
+`src/config/`, `src/validate/` and `src/graph/`; see
+`okf/roadmaps/multi-bundle-sets.md` and `okf/modules/engine.md`.
 
 ## Layout
 
