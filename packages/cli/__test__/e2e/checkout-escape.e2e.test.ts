@@ -2,35 +2,16 @@
 // checkout must not be read, listed, queried, validated, graphed, summarised or written by any command. The built bin
 // runs the reviewer's reproduction and the outside directory is compared byte for byte before and after.
 
-import { lstat, readFile, readdir, symlink } from "node:fs/promises";
+import { symlink } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { assert, describe, it } from "@effect/vitest";
 import { Effect } from "effect";
+import { LEAK, battery, escapeScenario, snapshot } from "./utils/escape.js";
 import { makeSandbox, writeSeedInto } from "./utils/fixtures.js";
 import { runOkfit } from "./utils/okfit.js";
 import { TestPlatform } from "./utils/platform.js";
 import { commit, initRepo } from "./utils/repo.js";
 import { OWN_CONFIG, note } from "./utils/set.js";
-
-const LEAK = "SECRET-DESCRIPTION-DO-NOT-PRINT";
-
-/** Every entry under `dir` with its kind and, for a file, its bytes: what "nothing changed" means. */
-const snapshot = async (dir: string): Promise<Record<string, string>> => {
-	const out: Record<string, string> = {};
-	const walk = async (current: string, prefix: string): Promise<void> => {
-		for (const name of (await readdir(current)).sort()) {
-			const full = join(current, name);
-			const info = await lstat(full);
-			const key = `${prefix}${name}`;
-			if (info.isDirectory()) {
-				out[`${key}/`] = "dir";
-				await walk(full, `${key}/`);
-			} else out[key] = `${info.size}:${await readFile(full, "utf8")}`;
-		}
-	};
-	await walk(dir, "");
-	return out;
-};
 
 /**
  * The reviewer's reproduction: the checkout's `kit` is a link to a directory beside the project, read-write. With
@@ -265,5 +246,216 @@ describe("a checkout's bundle directory that links out of the checkout", () => {
 				assert.strictEqual(runs[1]?.exitCode, 1);
 				assert.deepStrictEqual(yield* Effect.promise(() => snapshot(outside)), before);
 			}),
+	);
+});
+
+// The one rule (boundary-rule.md): a link stored inside a declared checkout may not lead out of it, whoever names the
+// path and however it is spelled. Each shape below reaches a git repository beside the project through such a link;
+// every command, in text and JSON, prints nothing from it, runs no git there and leaves it byte-identical.
+describe("the checkout boundary over every path shape", () => {
+	const OWN = ["[bundle]", 'path = "okf"', 'profile = "none"', ""];
+	const OWN_FILES = {
+		"okf/index.md": "# Index\n",
+		"okf/idea.md": note(),
+		"bundles/shared/README.md": "# A checkout\n",
+	};
+	const checkout = (name: string, path: string, access: "read" | "read-write", extra: ReadonlyArray<string> = []) => [
+		`[checkouts.${name}]`,
+		`repo = "acme/${name}"`,
+		`path = "${path}"`,
+		`access = "${access}"`,
+		...extra,
+		"",
+	];
+	const shapes = {
+		// 1: a consumer link to the checkout, then the checkout's own link out
+		alias: {
+			name: "kit",
+			config: [...OWN, ...checkout("shared", "bundles/shared", "read"), "[bundles.kit]", 'path = "alias/kit"', ""],
+			links: [
+				["alias", "bundles/shared"],
+				["bundles/shared/kit", "../../../outside"],
+			],
+		},
+		// 3: an inner checkout whose path is a link stored in the outer checkout
+		nested: {
+			name: "team",
+			config: [
+				...OWN,
+				...checkout("shared", "bundles/shared", "read"),
+				...checkout("inner", "bundles/shared/inner", "read-write", ['bundles = ["team"]']),
+			],
+			links: [["bundles/shared/inner", "../../../outside"]],
+			bundleAt: "team",
+		},
+		// 5: the consumer's own [bundle] at a checkout's link out
+		own: {
+			name: "kit",
+			config: [
+				"[bundle]",
+				'path = "bundles/shared/kit"',
+				'profile = "none"',
+				"",
+				...checkout("shared", "bundles/shared", "read-write"),
+			],
+			links: [["bundles/shared/kit", "../../../outside"]],
+		},
+		// 9: the consumer's own discovery walk across a checkout's link out
+		discover: {
+			name: "kit",
+			config: [
+				...OWN,
+				"[bundle_set]",
+				'discover = ["bundles/shared/*/okfit.toml"]',
+				"",
+				...checkout("shared", "bundles/shared", "read-write"),
+			],
+			links: [["bundles/shared/kit", "../../../outside"]],
+		},
+	} as const;
+
+	for (const [label, shape] of Object.entries(shapes)) {
+		it.effect(
+			`${label}: no command reads, prints, runs git in or writes the outside repository`,
+			() =>
+				Effect.gen(function* () {
+					const { outside, run } = yield* escapeScenario({
+						config: shape.config.join("\n"),
+						files: label === "own" ? { "bundles/shared/README.md": "# A checkout\n" } : OWN_FILES,
+						links: shape.links,
+						...("bundleAt" in shape ? { bundleAt: shape.bundleAt } : {}),
+					});
+					const before = yield* Effect.promise(() => snapshot(outside));
+					for (const args of battery(shape.name)) {
+						const result = yield* run(args);
+						const what = `${label}: okfit ${args.join(" ")}`;
+						assert.notInclude(result.stdout, LEAK, what);
+						assert.notInclude(result.stderr, LEAK, what);
+						assert.notInclude(result.stdout, "leak.md", what);
+						assert.notInclude(result.stdout, outside, what);
+						assert.notStrictEqual(result.exitCode, 3, `${what}: ${result.stderr}`);
+					}
+					assert.deepStrictEqual(yield* Effect.promise(() => snapshot(outside)), before);
+				}),
+			120_000,
+		);
+	}
+
+	it.effect(
+		"alias and own: the bundle shows invalid with the one finding, and naming it exits with that finding's code",
+		() =>
+			Effect.gen(function* () {
+				for (const label of ["alias", "own"] as const) {
+					const shape = shapes[label];
+					const { run } = yield* escapeScenario({
+						config: shape.config.join("\n"),
+						files: label === "own" ? { "bundles/shared/README.md": "# A checkout\n" } : OWN_FILES,
+						links: shape.links,
+					});
+					const validate = yield* run(["validate", "--format", "json"]);
+					const envelope = JSON.parse(validate.stdout) as {
+						readonly bundles: ReadonlyArray<{ readonly name: string; readonly state: string }>;
+						readonly diagnostics: ReadonlyArray<{ readonly code: string; readonly message: string }>;
+					};
+					assert.strictEqual(envelope.bundles.find((b) => b.name === "kit")?.state, "invalid", label);
+					const findings = envelope.diagnostics.filter((d) => d.code === "bundle-config-invalid");
+					assert.strictEqual(findings.length, 1, label);
+					assert.include(findings[0]?.message ?? "", 'checkout "shared"', label);
+					assert.include(findings[0]?.message ?? "", "leaves the checkout", label);
+					assert.strictEqual(validate.exitCode, 1, label);
+					for (const args of [
+						["stale", "--bundle", "kit"],
+						["graph", "--bundle", "kit"],
+						["query", "list", "--bundle", "kit"],
+						["context", "--bundle", "kit"],
+						["sync", "--bundle", "kit"],
+					]) {
+						const result = yield* run(args);
+						assert.strictEqual(result.exitCode, 1, `${label}: okfit ${args.join(" ")}: ${result.stderr}`);
+						assert.include(`${result.stdout}${result.stderr}`, "leaves the checkout", `${label}: ${args.join(" ")}`);
+					}
+					const syncJson = yield* run(["sync", "--bundle", "kit", "--format", "json"]);
+					assert.strictEqual(syncJson.exitCode, 1);
+					assert.strictEqual((JSON.parse(syncJson.stdout) as { readonly exit_code: number }).exit_code, 1, label);
+				}
+			}),
+		120_000,
+	);
+
+	it.effect(
+		"nested: the inner checkout contributes no bundle and the set carries one finding naming both checkouts",
+		() =>
+			Effect.gen(function* () {
+				const shape = shapes.nested;
+				const { run } = yield* escapeScenario({
+					config: shape.config.join("\n"),
+					files: OWN_FILES,
+					links: shape.links,
+					bundleAt: shape.bundleAt,
+				});
+				const validate = yield* run(["validate", "--format", "json"]);
+				const envelope = JSON.parse(validate.stdout) as {
+					readonly bundles: ReadonlyArray<{ readonly name: string }>;
+					readonly diagnostics: ReadonlyArray<{ readonly code: string; readonly message: string }>;
+				};
+				assert.deepStrictEqual(
+					envelope.bundles.map((b) => b.name),
+					["okf"],
+				);
+				const findings = envelope.diagnostics.filter((d) => d.code === "bundle-config-invalid");
+				assert.strictEqual(findings.length, 1);
+				assert.include(findings[0]?.message ?? "", 'checkout "inner"');
+				assert.include(findings[0]?.message ?? "", 'checkout "shared"');
+				assert.strictEqual(validate.exitCode, 1);
+			}),
+		120_000,
+	);
+
+	it.effect(
+		"a real bundle reached through the alias, or as the own [bundle], in a read checkout is present and never written",
+		() =>
+			Effect.gen(function* () {
+				for (const config of [
+					[...OWN, ...checkout("shared", "bundles/shared", "read"), "[bundles.kit]", 'path = "alias/kit"', ""],
+					[
+						"[bundle]",
+						'path = "bundles/shared/kit"',
+						'profile = "none"',
+						"",
+						...checkout("shared", "bundles/shared", "read"),
+					],
+				]) {
+					const sandbox = yield* Effect.promise(() => makeSandbox("okfit-escape-"));
+					const kit = join(sandbox.cwd, "bundles", "shared", "kit");
+					yield* Effect.promise(async () => {
+						await writeSeedInto(sandbox.cwd, {
+							"okfit.toml": config.join("\n"),
+							...OWN_FILES,
+							"bundles/shared/kit/okfit.toml": OWN_CONFIG,
+							"bundles/shared/kit/idea.md": note(),
+						});
+						await symlink("bundles/shared", join(sandbox.cwd, "alias"));
+						await initRepo(sandbox.cwd, sandbox.env);
+						await commit(sandbox.cwd, { message: "seed", authoredAt: "2026-09-02T00:00:00+00:00" }, sandbox.env);
+					});
+					const run = (args: ReadonlyArray<string>) => runOkfit(args, sandbox).pipe(Effect.provide(TestPlatform));
+					const before = yield* Effect.promise(() => snapshot(kit));
+					const context = JSON.parse((yield* run(["context", "--format", "json"])).stdout) as {
+						readonly bundles: ReadonlyArray<{ readonly name: string; readonly state: string; readonly access: string }>;
+					};
+					assert.deepStrictEqual(
+						context.bundles.find((b) => b.name === "kit"),
+						{ ...context.bundles.find((b) => b.name === "kit"), state: "present", access: "read" },
+					);
+					const named = yield* run(["sync", "--bundle", "kit"]);
+					assert.strictEqual(named.exitCode, 64, named.stderr);
+					assert.include(named.stderr, "read-only");
+					const all = yield* run(["sync"]);
+					assert.strictEqual(all.exitCode, 0, all.stderr);
+					assert.include(all.stderr, 'note: skipped bundle "kit": read-only (checkout "shared")');
+					assert.deepStrictEqual(yield* Effect.promise(() => snapshot(kit)), before);
+				}
+			}),
+		120_000,
 	);
 });
