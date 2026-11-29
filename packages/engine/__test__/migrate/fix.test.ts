@@ -8,7 +8,7 @@ import { Derivation, Trust } from "@okfit/profiles";
 import type { PlatformError } from "effect";
 import { DateTime, Effect, FileSystem, Option } from "effect";
 import * as PlatformErrorMod from "effect/PlatformError";
-import type { MigrationWriteError } from "../../src/errors.js";
+import type { BundleReadOnlyError, MigrationWriteError } from "../../src/errors.js";
 import type { MigrationFixKind } from "../../src/migrate/findings.js";
 import { migrationFindings } from "../../src/migrate/findings.js";
 import type { MigrationFixOptions } from "../../src/migrate/fix.js";
@@ -31,11 +31,12 @@ import { ROOT, mountProject, sessionPlatform } from "../utils/bundle.js";
 import { TestPlatform } from "../utils/platform.js";
 
 type Exactly<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
-// #516: the plan and the apply can fail only on the file system; a failed write also names what landed.
+// #516: the plan and the apply can fail only on the file system; a failed write also names what landed. An apply given
+// a bundle `entry` can also be refused as read-only.
 const planErrors: Exactly<Effect.Error<ReturnType<typeof planMigrationFixes>>, PlatformError.PlatformError> = true;
 const applyErrors: Exactly<
 	Effect.Error<ReturnType<typeof applyMigrationFixes>>,
-	PlatformError.PlatformError | MigrationWriteError
+	PlatformError.PlatformError | MigrationWriteError | BundleReadOnlyError
 > = true;
 
 const CONFIG = OkfitConfig.DEFAULTS;

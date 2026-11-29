@@ -7,7 +7,10 @@ import type { PlatformError } from "effect";
 import { Effect, FileSystem, Option, Path, Runtime, Schema } from "effect";
 import type { Digest } from "effect/crypto";
 import { changedConceptIds } from "../changedDuringLoad.js";
+import { guardWrite } from "../config/access.js";
+import type { BundleEntry } from "../config/set.js";
 import { FrontmatterEdits, UnsupportedFrontmatterError } from "../edits/FrontmatterEdits.js";
+import type { BundleReadOnlyError } from "../errors.js";
 import type { PublicationEnvelope } from "../render/sync.js";
 import { bomOf, writeAtomic } from "./write.js";
 
@@ -64,6 +67,8 @@ export const stampPublication = (options: {
 	readonly bundleRoot: string;
 	readonly id: string;
 	readonly dryRun: boolean;
+	/** The bundle this writes into: a `read` one is refused ({@link BundleReadOnlyError}) before any file changes, a dry run never. Absent: no access check. */
+	readonly entry?: BundleEntry;
 }): Effect.Effect<
 	PublicationEnvelope,
 	| PublicationNotFoundError
@@ -71,10 +76,12 @@ export const stampPublication = (options: {
 	| BundleLoadError
 	| YamlParseError
 	| UnsupportedFrontmatterError
+	| BundleReadOnlyError
 	| PlatformError.PlatformError,
 	FileSystem.FileSystem | Path.Path | Digest.Digest
 > =>
 	Effect.gen(function* () {
+		yield* guardWrite(options.entry, options.dryRun);
 		const bundle = yield* Bundle.load({ root: options.bundleRoot });
 		// A concept the load dropped because it changed under the read is not missing; say so (transient).
 		const changed = new Set(changedConceptIds(bundle));

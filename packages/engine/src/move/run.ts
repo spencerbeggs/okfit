@@ -8,8 +8,10 @@ import type { DateTime, PlatformError } from "effect";
 import { Effect, FileSystem, Option, Path } from "effect";
 import type { Digest } from "effect/crypto";
 import { changedFiles } from "../changedDuringLoad.js";
+import { guardWrite } from "../config/access.js";
+import type { BundleEntry } from "../config/set.js";
 import { rerecordBodyDigest } from "../edits/bodyDigest.js";
-import type { TargetResolutionError } from "../errors.js";
+import type { BundleReadOnlyError, TargetResolutionError } from "../errors.js";
 import { MoveError } from "../errors.js";
 import { keyRenamesFor, legacyIntegrity } from "../sync/legacyKeys.js";
 import { bomOf, writeAtomic } from "../sync/write.js";
@@ -58,6 +60,8 @@ export interface PlanMoveOptions {
 /** @public */
 export interface RunMoveOptions extends PlanMoveOptions {
 	readonly dryRun: boolean;
+	/** The bundle this writes into: a `read` one is refused ({@link BundleReadOnlyError}) before any file changes, a dry run never. Absent: no access check. */
+	readonly entry?: BundleEntry;
 }
 
 /** Every failure {@link planMove} and {@link runMove} can raise. @public */
@@ -290,11 +294,12 @@ export const runMove = Effect.fn("okfit/move/run")(function* (
 	options: RunMoveOptions,
 ): Effect.fn.Return<
 	{ readonly plan: MovePlan; readonly bundleRoot: string; readonly dryRun: boolean },
-	PlanError,
+	PlanError | BundleReadOnlyError,
 	FileSystem.FileSystem | Path.Path | Digest.Digest
 > {
 	const fs = yield* FileSystem.FileSystem;
 	const path = yield* Path.Path;
+	yield* guardWrite(options.entry, options.dryRun);
 	const plan = yield* planMove(options);
 	if (!options.dryRun) {
 		// Create the destination directory first: if it cannot be made, nothing has been written yet.

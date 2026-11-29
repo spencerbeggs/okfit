@@ -7,8 +7,11 @@ import type { DateTime, PlatformError } from "effect";
 import { Effect, FileSystem, Option, Path, Result } from "effect";
 import type { Digest } from "effect/crypto";
 import { changedFiles } from "../changedDuringLoad.js";
+import { guardWrite } from "../config/access.js";
+import type { BundleEntry } from "../config/set.js";
 import { escapesBundle } from "../confinement.js";
 import { rerecordBodyDigest } from "../edits/bodyDigest.js";
+import type { BundleReadOnlyError } from "../errors.js";
 import { MigrationWriteError } from "../errors.js";
 import type { ReferenceSource } from "../move/references.js";
 import { readMarkdownSources } from "../move/sources.js";
@@ -31,6 +34,8 @@ export interface MigrationFixOptions {
 	readonly files?: ReadonlyArray<string>;
 	readonly only?: ReadonlyArray<MigrationFixKind>;
 	readonly now: DateTime.Utc;
+	/** The bundle this writes into: a `read` one is refused ({@link BundleReadOnlyError}) before any file changes, a dry run never. Absent: no access check. */
+	readonly entry?: BundleEntry;
 }
 
 /**
@@ -508,9 +513,10 @@ export const applyMigrationFixes = Effect.fn("okfit/migrate/apply")(function* (
 	options: MigrationFixOptions & { readonly dryRun: boolean },
 ): Effect.fn.Return<
 	MigrationFixPlan,
-	PlatformError.PlatformError | MigrationWriteError,
+	PlatformError.PlatformError | MigrationWriteError | BundleReadOnlyError,
 	FileSystem.FileSystem | Path.Path | Digest.Digest
 > {
+	yield* guardWrite(options.entry, options.dryRun);
 	const plan = yield* planMigrationFixes(options);
 	return yield* writeMigrationPlan(options.bundle, plan, options.dryRun);
 });

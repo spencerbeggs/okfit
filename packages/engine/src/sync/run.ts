@@ -7,6 +7,9 @@ import { ConceptOutsideRepositoryError, Derivation } from "@okfit/profiles";
 import { DateTime, Effect, FileSystem, Option, Path, Schema } from "effect";
 import type { Digest } from "effect/crypto";
 import { changedConceptIds, changedDirectories, changedFiles } from "../changedDuringLoad.js";
+import { guardWrite } from "../config/access.js";
+import type { BundleEntry } from "../config/set.js";
+import type { BundleReadOnlyError } from "../errors.js";
 import { SyncPlanStaleError } from "../errors.js";
 import type { GeneratedProvenance, GeneratedSyncResult } from "./generated.js";
 import { syncGenerated } from "./generated.js";
@@ -73,6 +76,11 @@ export interface SyncOptions {
 	 * verification is dated between now and it, in which case it moves to now. Absent: none of this applies.
 	 */
 	readonly now?: DateTime.Utc;
+	/**
+	 * The bundle this writes into. When given, a `read` bundle is refused ({@link BundleReadOnlyError}) before any file
+	 * changes; a dry run is never refused. Absent: no access check, as before the bundle set existed.
+	 */
+	readonly entry?: BundleEntry;
 }
 
 /**
@@ -145,6 +153,8 @@ export interface SyncPlan {
 	readonly result: SyncResult;
 	readonly pending: ReadonlyArray<PendingWrite>;
 	readonly restage?: { readonly repoRoot: string; readonly files: ReadonlyArray<string> };
+	/** The `entry` the plan was computed for: {@link applySyncPlan} refuses a `read` one before it writes or stages anything. */
+	readonly entry?: BundleEntry;
 }
 
 /**
@@ -400,6 +410,7 @@ export const planSync: (
 		},
 		pending: snapshotted,
 		...(restage === undefined ? {} : { restage }),
+		...(options.entry === undefined ? {} : { entry: options.entry }),
 	} satisfies SyncPlan;
 });
 
@@ -414,6 +425,7 @@ export const planSync: (
  * @public
  */
 export const applySyncPlan = Effect.fn("okfit/sync/applySyncPlan")(function* (plan: SyncPlan) {
+	yield* guardWrite(plan.entry, false);
 	const fs = yield* FileSystem.FileSystem;
 	const changed: Array<string> = [];
 	for (const write of plan.pending) {
@@ -438,9 +450,10 @@ export const runSync: (
 	options: SyncOptions,
 ) => Effect.Effect<
 	SyncResult,
-	BundleLoadError | GeneratedAtError | SyncPlanStaleError,
+	BundleLoadError | GeneratedAtError | SyncPlanStaleError | BundleReadOnlyError,
 	Git | GitHistory | FileSystem.FileSystem | Path.Path | Digest.Digest
 > = Effect.fn("okfit/sync/runSync")(function* (options: SyncOptions) {
+	yield* guardWrite(options.entry, options.dryRun);
 	const plan = yield* planSync(options);
 	if (options.dryRun) return { ...plan.result, dryRun: true } satisfies SyncResult;
 	return yield* applySyncPlan(plan);
