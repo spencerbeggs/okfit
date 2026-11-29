@@ -74,8 +74,8 @@ export const handleApplyMigrationFixes = (
 			}).pipe(
 				Effect.mapError((cause) =>
 					ToolRefusal.refuse(
-						// End the reason with a period: the client joins the hint straight after it.
-						`${(cause._tag === "MigrationWriteError" ? cause.message : `${cause.message}; no file was written`).replace(/[.;\s]+$/, "")}.`,
+						// `ToolFailure` ends the reason with a period where the hint follows it.
+						cause._tag === "MigrationWriteError" ? cause.message : `${cause.message}; no file was written`,
 						{
 							hint: "Fix the cause, then call apply_migration_fixes again: it plans only what remains.",
 							suggestedTool: "validate_bundle",
