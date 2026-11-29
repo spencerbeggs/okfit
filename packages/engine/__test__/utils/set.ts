@@ -7,6 +7,7 @@ import type { ResolvedProjectConfig } from "../../src/config/resolve.js";
 import { resolveProjectConfig } from "../../src/config/resolve.js";
 import type { BundleSet } from "../../src/config/set.js";
 import { resolveBundleSet } from "../../src/config/set.js";
+import type { BundleRun } from "../../src/validate/runSet.js";
 import { testEnv } from "./configEnv.js";
 import { TestPlatform } from "./platform.js";
 
@@ -58,4 +59,19 @@ export const entryNamed = (set: BundleSet, name: string) => {
 	if (found === undefined)
 		throw new Error(`no bundle named ${name}; have ${set.bundles.map((b) => b.name).join(", ")}`);
 	return found;
+};
+
+/** The run of the bundle named `name`, failing the test when absent. */
+export const getEntry = (runs: ReadonlyArray<BundleRun>, name: string): BundleRun => {
+	const found = runs.find((r) => r.entry.name === name);
+	if (found === undefined)
+		throw new Error(`no run for bundle ${name}; have ${runs.map((r) => r.entry.name).join(", ")}`);
+	return found;
+};
+
+/** The `RunResult` of the bundle named `name`, failing the test when it has none. */
+export const resultOf = (runs: ReadonlyArray<BundleRun>, name: string) => {
+	const result = getEntry(runs, name).result;
+	if (Option.isNone(result)) throw new Error(`bundle ${name} has no result`);
+	return result.value;
 };
