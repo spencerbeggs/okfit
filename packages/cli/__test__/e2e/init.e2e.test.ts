@@ -1,4 +1,4 @@
-import { readFile, readdir, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, readdir, symlink, writeFile } from "node:fs/promises";
 import { basename } from "node:path";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
@@ -329,6 +329,41 @@ describe("okfit init", () => {
 		assert.notInclude(result.stdout, "gitignore");
 		assert.include(result.stderr, "warning: skipped .gitignore: .gitignore is a symbolic link, not written through\n");
 		assert.strictEqual(await readFile(`${cwd}/shared-ignore`, "utf8"), "dist\n");
+	});
+
+	it("warns and carries on when .gitignore is a directory (exit 0, nothing written into it)", async () => {
+		const { cwd, env } = await makeSandbox();
+		await mkdir(`${cwd}/.gitignore`);
+		const result = await withServices(runOkfit(["init"], { cwd, env: baseEnv(env) }));
+		assert.strictEqual(result.exitCode, 0);
+		assert.strictEqual(result.stdout, "Initialized okf with the software-project profile\n");
+		assert.include(result.stderr, "warning: skipped .gitignore: .gitignore is a directory\n");
+		assert.deepStrictEqual(await readdir(`${cwd}/.gitignore`), []);
+	});
+
+	it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+		"a .gitignore that cannot be written warns, and init still validates and exits 0",
+		async () => {
+			const { cwd, env } = await makeSandbox();
+			await writeFile(`${cwd}/.gitignore`, "dist\n", "utf8");
+			await chmod(`${cwd}/.gitignore`, 0o444);
+			const result = await withServices(runOkfit(["init"], { cwd, env: baseEnv(env) }));
+			assert.strictEqual(result.exitCode, 0);
+			assert.include(result.stderr, "warning: skipped .gitignore: .gitignore could not be written\n");
+			assert.include(result.stderr, "0 errors, 0 warnings, 0 info in 1 concepts (okf)");
+			assert.strictEqual(await readFile(`${cwd}/.gitignore`, "utf8"), "dist\n");
+		},
+	);
+
+	it("prints no .gitignore line when every local name is already ignored", async () => {
+		const { cwd, env } = await makeSandbox();
+		const before = "/.okfit.local.toml\nokfit.local.toml\n.config/okfit.local.toml\n";
+		await writeFile(`${cwd}/.gitignore`, before, "utf8");
+		const result = await withServices(runOkfit(["init"], { cwd, env: baseEnv(env) }));
+		assert.strictEqual(result.exitCode, 0);
+		assert.strictEqual(result.stdout, "Initialized okf with the software-project profile\n");
+		assert.notInclude(result.stderr, "gitignore");
+		assert.strictEqual(await readFile(`${cwd}/.gitignore`, "utf8"), before);
 	});
 
 	it("names every colliding project-level config in one InitOverwriteError", async () => {
