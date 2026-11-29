@@ -50,6 +50,13 @@ export const handleApplyMigrationFixes = (
 			const ctx = yield* loadToolContext(projectRoot);
 			const now = yield* resolveNow(undefined);
 			const dryRun = params.dry_run ?? false;
+			// A bundle a read checkout contains is never written, whoever named it (the CLI's sync refuses the same way).
+			if (!dryRun && ctx.access === "read") {
+				return yield* ToolRefusal.refuse(
+					`the bundle at ${ctx.bundleRoot} is read-only: a declared checkout with access = "read" contains it; no file was written`,
+					{ hint: "Run apply_migration_fixes with dry_run: true to see the plan, or change the checkout's access." },
+				);
+			}
 			const files =
 				params.files === undefined
 					? undefined

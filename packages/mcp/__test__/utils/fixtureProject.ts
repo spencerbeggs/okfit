@@ -125,3 +125,45 @@ export const copySetOnlyProject = Effect.gen(function* () {
 	);
 	return root;
 }).pipe(Effect.provide(NodeServices.layer), Effect.orDie);
+
+/**
+ * `copyFixtureProject("project")` with its `[bundle]` moved into a declared checkout `shared` at `bundles/shared`:
+ * `leaves` makes `bundles/shared/kit` a link stored in the checkout that leads to `outside` (beside the project, the
+ * bundle moved there, read-write checkout); `read` puts the bundle at `bundles/shared/kit` itself in a `read` checkout.
+ */
+export const copyCheckoutBundleProject = (shape: "leaves" | "read") =>
+	Effect.gen(function* () {
+		const fs = yield* FileSystem.FileSystem;
+		const path = yield* Path.Path;
+		const root = yield* copyFixtureProject("project");
+		const outside = path.join(path.dirname(root), "outside");
+		const config = `${root}/.config/okfit.toml`;
+		const text = yield* fs.readFileString(config);
+		const access = shape === "read" ? "read" : "read-write";
+		yield* fs.writeFileString(
+			config,
+			`${text.replace('path = "bundle"', 'path = "bundles/shared/kit"')}\n[checkouts.shared]\nrepo = "acme/shared"\npath = "bundles/shared"\naccess = "${access}"\n`,
+		);
+		yield* fs.makeDirectory(`${root}/bundles/shared`, { recursive: true });
+		yield* fs.writeFileString(`${root}/bundles/shared/README.md`, "# A checkout\n");
+		if (shape === "read") yield* fs.rename(`${root}/bundle`, `${root}/bundles/shared/kit`);
+		else {
+			yield* fs.rename(`${root}/bundle`, outside);
+			yield* fs.symlink("../../../outside", `${root}/bundles/shared/kit`);
+		}
+		return { root, outside };
+	}).pipe(Effect.provide(NodeServices.layer), Effect.orDie);
+
+/** Every file under `dir` with its bytes: what "nothing changed" means for a directory a tool must not touch. */
+export const listTree = (dir: string) =>
+	Effect.gen(function* () {
+		const fs = yield* FileSystem.FileSystem;
+		const path = yield* Path.Path;
+		const out: Record<string, string> = {};
+		for (const rel of (yield* fs.readDirectory(dir, { recursive: true })).sort()) {
+			const full = path.join(dir, rel);
+			const info = yield* fs.stat(full);
+			out[rel] = info.type === "File" ? yield* fs.readFileString(full) : info.type;
+		}
+		return out;
+	}).pipe(Effect.provide(NodeServices.layer), Effect.orDie);

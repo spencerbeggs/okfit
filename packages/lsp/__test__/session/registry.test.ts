@@ -4,7 +4,7 @@ import { assert, describe, it } from "@effect/vitest";
 import { DateTime, Effect, Logger, Option } from "effect";
 import type { SessionHandle } from "../../src/session/registry.js";
 import { makeSessionRegistry } from "../../src/session/registry.js";
-import { addSetTables, copyFixtureProject } from "../utils/fixture.js";
+import { addSetTables, copyFixtureProject, linkBundleOutOfCheckout } from "../utils/fixture.js";
 import { testPlatform } from "../utils/platform.js";
 
 interface CapturedLog {
@@ -378,6 +378,29 @@ describe("SessionRegistry config details (#499, #501)", () => {
 			);
 			assert.strictEqual(warnings.length, 1);
 			assert.include(warnings.flatMap((w) => w.message.map(String)).join(" "), "bundle set with no bundle of its own");
+		}).pipe(Effect.scoped, Effect.provide(platform), Effect.provide(Logger.layer([capturingLogger])));
+	});
+});
+
+describe("the checkout boundary", () => {
+	it.effect("a [bundle] path through a checkout's link out builds no session and logs why", () => {
+		const entries: Array<CapturedLog> = [];
+		const capturingLogger = Logger.make<unknown, void>((options) => {
+			entries.push({ level: options.logLevel, message: options.message as ReadonlyArray<unknown> });
+		});
+		return Effect.gen(function* () {
+			const { root } = yield* copyFixtureProject();
+			const outside = yield* linkBundleOutOfCheckout(root);
+			const registry = yield* make();
+			yield* registry.setFolders([root]);
+			assert.isTrue(
+				Option.isNone(yield* registry.sessionFor(join(root, "bundles", "shared", "kit", "modules", "alpha.md"))),
+			);
+			assert.isTrue(Option.isNone(yield* registry.sessionFor(join(outside, "modules", "alpha.md"))));
+			assert.strictEqual((yield* registry.sessions).length, 0);
+			const logged = entries.flatMap((entry) => entry.message.map(String)).join(" ");
+			assert.include(logged, "leaves the checkout");
+			assert.include(logged, 'checkout "shared"');
 		}).pipe(Effect.scoped, Effect.provide(platform), Effect.provide(Logger.layer([capturingLogger])));
 	});
 });

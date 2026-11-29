@@ -1,4 +1,4 @@
-import { cp, readFile, writeFile } from "node:fs/promises";
+import { cp, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Scope } from "effect";
@@ -59,4 +59,30 @@ export const addSetTables = (root: string, options: { readonly own: boolean }): 
 			'[checkouts.scratch]\nrepo = "acme/scratch"\npath = ".repos/scratch"\nkind = "path"\n',
 			"utf8",
 		);
+	});
+
+/**
+ * Moves the project's `okf` bundle out to a second scoped temp directory and points `[bundle] path` at
+ * `bundles/shared/kit`, a link stored in the declared checkout `shared` that leads there: a path the boundary rule
+ * never serves. Answers the outside directory.
+ */
+export const linkBundleOutOfCheckout = (root: string): Effect.Effect<string, never, Scope.Scope> =>
+	Effect.gen(function* () {
+		const holder = yield* acquireTempDir("okfit-lsp-outside-");
+		const outside = join(holder, "okf");
+		yield* Effect.promise(async () => {
+			const config = join(root, ".okfit.toml");
+			const base = await readFile(config, "utf8");
+			await writeFile(
+				config,
+				`[bundle]\npath = "bundles/shared/kit"\n\n${base}\n[checkouts.shared]\nrepo = "acme/shared"\npath = "bundles/shared"\naccess = "read-write"\n`,
+				"utf8",
+			);
+			await mkdir(join(root, "bundles", "shared"), { recursive: true });
+			await writeFile(join(root, "bundles", "shared", "README.md"), "# A checkout\n", "utf8");
+			await cp(join(root, "okf"), outside, { recursive: true });
+			await rm(join(root, "okf"), { recursive: true, force: true });
+			await symlink(outside, join(root, "bundles", "shared", "kit"));
+		});
+		return outside;
 	});

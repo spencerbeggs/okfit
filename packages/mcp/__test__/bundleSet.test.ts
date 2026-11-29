@@ -1,6 +1,12 @@
 import { assert, describe, it } from "@effect/vitest";
 import { Effect } from "effect";
-import { copyFixtureProject, copyProjectWithSet, copySetOnlyProject } from "./utils/fixtureProject.js";
+import {
+	copyCheckoutBundleProject,
+	copyFixtureProject,
+	copyProjectWithSet,
+	copySetOnlyProject,
+	listTree,
+} from "./utils/fixtureProject.js";
 import { makeHarness } from "./utils/harness.js";
 
 /** Replaces every occurrence of a temp project root, so two copies of one fixture compare equal. */
@@ -78,6 +84,44 @@ describe("a project whose config describes a bundle set with no bundle of its ow
 			);
 			const read = yield* harness.sendRequest("resources/read", { uri: "okf://index" });
 			assert.include(JSON.stringify(read), "bundle set with no bundle of its own");
+		}).pipe(Effect.scoped),
+	);
+});
+
+describe("the [bundle] bundle is held to the checkout boundary like the CLI's set", () => {
+	it.effect("a [bundle] path through a checkout's link out is refused by every tool and nothing outside is read", () =>
+		Effect.gen(function* () {
+			const { root, outside } = yield* copyCheckoutBundleProject("leaves");
+			const before = yield* listTree(outside);
+			const harness = yield* makeHarness(root);
+			yield* harness.initialize;
+			for (const [name, args] of [...TOOL_CALLS, ["apply_migration_fixes", { target: "0.3" }] as const]) {
+				const result = yield* harness.callTool(name, args);
+				assert.isTrue(result.isError, `${name} must refuse`);
+				const text = result.content[0]?.text ?? "";
+				assert.include(text, "leaves the checkout", name);
+				assert.include(text, 'checkout "shared"', name);
+				assert.notInclude(text, "churn", name);
+			}
+			const read = yield* harness.sendRequest("resources/read", { uri: "okf://index" });
+			assert.include(JSON.stringify(read), "leaves the checkout");
+			assert.deepStrictEqual(yield* listTree(outside), before);
+		}).pipe(Effect.scoped),
+	);
+
+	it.effect("a [bundle] in a read checkout is served, and the write tool refuses it unless it is a dry run", () =>
+		Effect.gen(function* () {
+			const { root } = yield* copyCheckoutBundleProject("read");
+			const harness = yield* makeHarness(root);
+			yield* harness.initialize;
+			const listed = yield* harness.callTool("list_concepts", {});
+			assert.notOk(listed.isError, listed.content[0]?.text);
+			const dry = yield* harness.callTool("apply_migration_fixes", { target: "0.3", dry_run: true });
+			assert.notOk(dry.isError, dry.content[0]?.text);
+			const write = yield* harness.callTool("apply_migration_fixes", { target: "0.3" });
+			assert.isTrue(write.isError);
+			assert.include(write.content[0]?.text ?? "", "read-only");
+			assert.include(write.content[0]?.text ?? "", "no file was written");
 		}).pipe(Effect.scoped),
 	);
 });

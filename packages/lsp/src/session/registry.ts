@@ -3,7 +3,7 @@ import { ErrorText } from "@effected/kit";
 import type { AppDirs, Xdg } from "@effected/xdg";
 import { OKF_SPEC_VERSION } from "@okfit/core";
 import type { BundleSessionShape, ResolvedProjectConfig, RevalidateTier } from "@okfit/engine";
-import { BundleSession, describesOwnBundle, provideConfig, resolveProjectConfig } from "@okfit/engine";
+import { BundleSession, describesOwnBundle, placeOwnBundle, provideConfig, resolveProjectConfig } from "@okfit/engine";
 import type { GitHistory } from "@okfit/profiles";
 import type { Duration, FileSystem, Path } from "effect";
 import { Context, Deferred, Effect, Exit, Option, Ref, Result, Scope } from "effect";
@@ -268,11 +268,28 @@ export const makeSessionRegistry = (
 				);
 				// A config that describes a set and no [bundle] table has no bundle for this one-bundle server to serve; it is
 				// reported like any other folder with no bundle (logged once, no session, no diagnostics).
-				if (Result.isSuccess(resolved) && describesOwnBundle(resolved.success)) {
+				// The same boundary rule as the CLI's bundle set: a [bundle] path that a declared checkout's link leads out of
+				// is never served (nothing of it is stat'ed or loaded), and is reported like a folder with no bundle.
+				const placement =
+					Result.isSuccess(resolved) && describesOwnBundle(resolved.success)
+						? yield* Effect.result(placeOwnBundle(resolved.success))
+						: undefined;
+				if (
+					Result.isSuccess(resolved) &&
+					placement !== undefined &&
+					Result.isSuccess(placement) &&
+					placement.success.state !== "invalid"
+				) {
 					yield* forgetLogged(folder);
 					return Option.some(resolved.success);
 				}
-				const message = Result.isFailure(resolved) ? ErrorText.describe(resolved.failure) : NO_OWN_BUNDLE;
+				const message = Result.isFailure(resolved)
+					? ErrorText.describe(resolved.failure)
+					: placement === undefined
+						? NO_OWN_BUNDLE
+						: Result.isFailure(placement)
+							? ErrorText.describe(placement.failure)
+							: (placement.success.issues[0]?.message ?? NO_OWN_BUNDLE);
 				const previous = (yield* Ref.get(lastLogged)).get(folder);
 				if (previous !== message) {
 					yield* Effect.logWarning(`okfit-lsp: no bundle for ${folder}: ${message}`);
