@@ -1,6 +1,5 @@
 import { AtomicFile } from "@effected/files";
 import { readConfinedBytes } from "@okfit/core";
-import type { FileSystem } from "effect";
 import { Effect } from "effect";
 import { detectNewline, stripBom } from "../verify/locate.js";
 
@@ -19,32 +18,6 @@ export const writeAtomic = Effect.fn("okfit/sync/writeAtomic")(function* (target
 });
 
 /**
- * Read a concept file as text with a leading UTF-8 BOM kept. `readFileString` decodes with a BOM-stripping
- * `TextDecoder`, so a writer that re-prepends `stripBom(...).bom` would otherwise always see an empty one and
- * drop the BOM on write-back.
- *
- * @internal
- */
-export const readSourceKeepingBom = (fs: FileSystem.FileSystem, target: string) =>
-	fs.readFile(target).pipe(Effect.map((bytes) => new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes)));
-
-/**
- * The leading UTF-8 BOM an existing file carries: `"\uFEFF"` when its first three bytes are `EF BB BF`, otherwise
- * `""`. A writer that edits a loader-read (BOM-stripped) text prepends this to what it writes, once, so a BOM that was
- * there is kept and one that was not is never added.
- *
- * @internal
- */
-export const bomOf = (fs: FileSystem.FileSystem, absolutePath: string) =>
-	fs
-		.readFile(absolutePath)
-		.pipe(
-			Effect.map((bytes): "" | "\uFEFF" =>
-				bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf ? "\uFEFF" : "",
-			),
-		);
-
-/**
  * A line ending sync can keep: LF or CRLF. A lone CR is not one; a file whose only line breaks are lone CRs counts as
  * LF.
  *
@@ -53,7 +26,7 @@ export const bomOf = (fs: FileSystem.FileSystem, absolutePath: string) =>
 export type Newline = "\n" | "\r\n";
 
 /**
- * {@link readSourceKeepingBom} for a file that may not exist yet, read confined to `root` (OKF 0.3 section 3.2): the
+ * Read a file that may not exist yet, read confined to `root` (OKF 0.3 section 3.2): the
  * file is opened and its path resolved and compared with `readConfinedBytes`, so a file swapped for a link out of the
  * bundle after the caller's `escapesBundle` check is refused, never read. `text` is the content without its leading BOM
  * (`undefined` when the file is absent), `bom` the BOM that was stripped (`""` when none) and `newline` the file's

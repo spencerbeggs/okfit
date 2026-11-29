@@ -7,7 +7,7 @@ import type { ApplyWorkspaceEditParams, ApplyWorkspaceEditResult } from "../../s
 import { loadedContentDigest, withBinding } from "../utils/digest.js";
 import type { ServeHarness } from "../utils/harness.js";
 import { makeServeHarness, request } from "../utils/harness.js";
-import { testPlatform, testPlatformWithIdentity, testPlatformWithOpenHook } from "../utils/platform.js";
+import { testPlatform, testPlatformWithIdentity, testPlatformWithReadHook } from "../utils/platform.js";
 import { applyDocumentEdits, applyTextEdit, documentVersion, singleDocumentEdit } from "../utils/textEdits.js";
 
 /**
@@ -454,8 +454,8 @@ describe("registerCommands", () => {
 	);
 });
 
-/** The 1-based `open` of the file after the command starts that is its own re-read: the load, the plan's read, then this. */
-const FIRE_AT_REREAD = 3;
+/** The 1-based `readFile` of the file after the command starts that is its own re-read: the plan's confined read (through the overlay), then this. */
+const FIRE_AT_REREAD = 2;
 
 describe("okfit.lsp.applyMigrationFix (#489)", () => {
 	const COMMAND = "okfit.lsp.applyMigrationFix";
@@ -621,8 +621,8 @@ describe("okfit.lsp.applyMigrationFix (#489)", () => {
 		Effect.gen(function* () {
 			const counter = { opens: 0, fire: 0, disk: "" };
 			const file = { path: "" };
-			const platform = testPlatformWithOpenHook((path) => {
-				if (path !== file.path) return;
+			const platform = testPlatformWithReadHook((path, operation) => {
+				if (path !== file.path || operation !== "readFile") return;
 				counter.opens++;
 				if (counter.opens === counter.fire) writeFileSync(path, counter.disk, "utf8");
 			});
@@ -634,7 +634,7 @@ describe("okfit.lsp.applyMigrationFix (#489)", () => {
 			yield* h.nextPublish();
 			yield* h.close(ALPHA);
 			yield* executeCommand(h.client, "okfit.lsp.revalidate", []);
-			// the command's own re-read is the last confined open of the file: change it just before that one.
+			// the command's own re-read is the last read of the file: change it just before that one.
 			counter.disk = `${disk}\nChanged behind the editor.\n`;
 			counter.opens = 0;
 			counter.fire = FIRE_AT_REREAD;
@@ -699,12 +699,12 @@ describe("okfit.lsp.applyMigrationFix (#489)", () => {
 	it.live("a file that links out of the bundle by the plan is refused with the engine's text and nothing is sent", () =>
 		Effect.gen(function* () {
 			const state = { path: "", outside: "", opens: 0, armed: false };
-			const platform = testPlatformWithOpenHook((path) => {
-				if (!state.armed || path !== state.path) return;
+			const platform = testPlatformWithReadHook((path, operation) => {
+				if (!state.armed || path !== state.path || operation !== "readFile") return;
 				state.opens++;
-				// the plan's own confined read is the third open after the command starts (the revalidate's load and the
-				// plan's own fresh load come first): make the file a link out just before it.
-				if (state.opens === 3) {
+				// the plan's own confined read is the first `readFile` of the file after the command starts (the loads
+				// `open` it): make the file a link out just before it, after the plan's own link check passed.
+				if (state.opens === 1) {
 					unlinkSync(path);
 					symlinkSync(state.outside, path);
 				}

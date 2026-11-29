@@ -129,10 +129,13 @@ export const testPlatformCountingIdentity = (counter: { email: number }): Layer.
 	);
 
 /**
- * As {@link testPlatform}, but every `open` of a path for which `before(path)` answers true first runs `before`'s
- * side effect (a test changing the file on disk at a chosen read). Test-only.
+ * As {@link testPlatform}, but every `open` and `readFile` of a path runs `before(path, operation)` first (a test
+ * changing the file on disk at a chosen read). The loader and the core confined read `open` a file; `AtomicFile.readText`
+ * reads through `readFile`. Test-only.
  */
-export const testPlatformWithOpenHook = (before: (path: string) => void): Layer.Layer<SessionRegistryServices> => {
+export const testPlatformWithReadHook = (
+	before: (path: string, operation: "open" | "readFile") => void,
+): Layer.Layer<SessionRegistryServices> => {
 	const base = testPlatform();
 	const hooked = Layer.effect(
 		FileSystem.FileSystem,
@@ -141,8 +144,12 @@ export const testPlatformWithOpenHook = (before: (path: string) => void): Layer.
 			(fs): FileSystem.FileSystem => ({
 				...fs,
 				open: (path, options) => {
-					before(path);
+					before(path, "open");
 					return fs.open(path, options);
+				},
+				readFile: (path) => {
+					before(path, "readFile");
+					return fs.readFile(path);
 				},
 			}),
 		),

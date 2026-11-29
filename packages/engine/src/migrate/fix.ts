@@ -1,7 +1,7 @@
 import { AtomicFile } from "@effected/files";
 import { FrontmatterSource, MarkdownEdit } from "@effected/markdown";
 import type { LoadedBundle, LoadedConcept, OkfitConfig } from "@okfit/core";
-import { OkfVersion, readConfinedBytes } from "@okfit/core";
+import { OkfVersion } from "@okfit/core";
 import { Trust } from "@okfit/profiles";
 import type { DateTime, PlatformError } from "effect";
 import { Effect, FileSystem, Option, Path, Result } from "effect";
@@ -67,23 +67,21 @@ export interface MigrationFixPlan {
 const linksOut = (file: string) => `${file} links out of the bundle, so it is not written`;
 
 /**
- * Read a bundle file confined (never through a link out of the bundle), keeping a leading BOM. A refusal is an answer:
- * `escaped` for a link that leaves the bundle or dangles, otherwise the file changed under the read. For the root
- * index and the BOM probe on a file already loaded, those answers are defensive guards: a check just before this read
- * passed, so they are reachable only through a race (a link or an edit landing between the check and the read).
+ * Read a bundle file under the write's own confinement (`AtomicFile.readText` with `confineTo`: a link at the file or
+ * above it is refused, checked again after the read), keeping a leading BOM in `text`. A refusal is an answer:
+ * `escaped`, so the file is neither read nor written. For the root index and the BOM probe on a file already loaded,
+ * that answer is a defensive guard: a check just before this read passed, so it is reachable only through a race (a
+ * link landing between the check and the read).
  */
 const readKeepingBom = (root: string, file: string) =>
 	Effect.gen(function* () {
 		const path = yield* Path.Path;
-		const bytes = yield* readConfinedBytes(root, path.join(root, file));
-		return { text: new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes) } as const;
+		return yield* AtomicFile.readText(path.join(root, file), { confineTo: root });
 	}).pipe(
-		Effect.catchTag("ConfinementError", (error) =>
-			Effect.succeed(
-				error.reason === "changed"
-					? ({ reason: `${file} changed while it was read; try again`, escaped: false } as const)
-					: ({ reason: linksOut(file), escaped: true } as const),
-			),
+		Effect.catchTag("PlatformError", (error) =>
+			error.reason._tag === "PermissionDenied" && error.reason.module === "AtomicFile"
+				? Effect.succeed({ reason: linksOut(file), escaped: true } as const)
+				: Effect.fail(error),
 		),
 	);
 
@@ -300,7 +298,7 @@ export const planMigrationFixes = Effect.fn("okfit/migrate/plan")(function* (
 			for (const finding of found) refuse(finding, onDisk.reason);
 			continue;
 		}
-		const bom = onDisk.text.startsWith("\uFEFF") ? "\uFEFF" : "";
+		const bom = onDisk.bom ? "\uFEFF" : "";
 		fixed += inserts.length;
 		let text = MarkdownEdit.applyAll(source, inserts);
 		if (concept !== undefined) {

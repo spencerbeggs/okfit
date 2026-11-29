@@ -1,10 +1,11 @@
+import { AtomicFile } from "@effected/files";
 import { MarkdownEdit } from "@effected/markdown";
 import type { YamlParseError } from "@effected/yaml";
 import type { BundleLoadError } from "@okfit/core";
 import { Bundle, ConceptId, changedWhileRead } from "@okfit/core";
 import { Derivation, PUBLICATION_TYPE, ProfileKeys, Publications } from "@okfit/profiles";
-import type { PlatformError } from "effect";
-import { Effect, FileSystem, Option, Path, Runtime, Schema } from "effect";
+import type { FileSystem, PlatformError } from "effect";
+import { Effect, Option, Path, Runtime, Schema } from "effect";
 import type { Digest } from "effect/crypto";
 import { changedConceptIds } from "../changedDuringLoad.js";
 import { guardWrite } from "../config/access.js";
@@ -12,7 +13,7 @@ import type { BundleEntry } from "../config/set.js";
 import { FrontmatterEdits, UnsupportedFrontmatterError } from "../edits/FrontmatterEdits.js";
 import type { BundleReadOnlyError } from "../errors.js";
 import type { PublicationEnvelope } from "../render/sync.js";
-import { bomOf, writeAtomic } from "./write.js";
+import { writeAtomic } from "./write.js";
 
 /**
  * No concept answers to `id` -- or one of a Publication's `renders` paths
@@ -128,11 +129,10 @@ export const stampPublication = (options: {
 		if (next === original) return { id, written: false, digests };
 		if (!options.dryRun) {
 			const path = yield* Path.Path;
-			const fs = yield* FileSystem.FileSystem;
 			const target = path.join(bundle.root, concept.path);
-			// The loader's source has no BOM (`readFileString` drops it); give it back on write.
-			const bom = yield* bomOf(fs, target);
-			yield* writeAtomic(target, bom + next);
+			// The loader's source has no BOM (`readFileString` drops it); give back the one the file had.
+			const { bom } = yield* AtomicFile.readText(target);
+			yield* writeAtomic(target, (bom ? "\uFEFF" : "") + next);
 		}
 		return { id, written: true, digests };
 	});
