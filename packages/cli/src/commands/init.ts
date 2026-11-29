@@ -233,9 +233,10 @@ export const initProgram = (input: InitInput, cwd: string) =>
 				// Every prompt happens here, before any write: a cancel (exit 130)
 				// leaves the disk untouched. A setting given as a flag is never
 				// prompted for; a non-interactive run takes the defaults.
-				if (Option.isSome(input.addBundle)) {
-					yield* requireKnowledgeRepository({ input, name: addBundleName, winner, cwd });
-				}
+				// `--add-bundle` places the bundle under the root the winning config anchors, wherever the run started.
+				const knowledgeRoot = Option.isSome(input.addBundle)
+					? yield* requireKnowledgeRepository({ input, name: addBundleName, winner, cwd })
+					: undefined;
 				const defaultBundle = fileConfig.bundle?.path ?? DEFAULT_BUNDLE_PATH;
 				const answers = yield* initWizard(
 					{
@@ -269,14 +270,16 @@ export const initProgram = (input: InitInput, cwd: string) =>
 				const path = yield* Path.Path;
 				const fs = yield* FileSystem.FileSystem;
 
-				const repositoryRoot = resolveProjectRoot({
-					pathArg: input.root,
-					explicitConfigPath: input.config,
-					discovered:
-						winner === undefined ? Option.none() : Option.some({ path: winner.path, resolver: winner.resolver }),
-					cwd,
-					path,
-				});
+				const repositoryRoot =
+					knowledgeRoot ??
+					resolveProjectRoot({
+						pathArg: input.root,
+						explicitConfigPath: input.config,
+						discovered:
+							winner === undefined ? Option.none() : Option.some({ path: winner.path, resolver: winner.resolver }),
+						cwd,
+						path,
+					});
 				// A bundle added with `--add-bundle` is its own project, one directory below the repository's root.
 				const projectRoot = Option.isSome(input.addBundle) ? path.join(repositoryRoot, addBundleName) : repositoryRoot;
 				const bundleRoot = resolveBundleRoot(projectRoot, merged, path);
@@ -396,13 +399,17 @@ const requireKnowledgeRepository = (options: {
 			return yield* refuse("no root config was found; run `okfit init --knowledge-repo` first");
 		}
 		const resolved = yield* resolveProjectConfig({ pathArg: input.root, explicitConfigPath: input.config, cwd });
-		if (describesOwnBundle(resolved)) {
-			return yield* refuse(`${winner.path} describes a bundle of its own, so this is not a knowledge repository`);
-		}
 		const declared = Option.match(resolved.localConfig, {
 			onNone: () => resolved.fileConfig,
 			onSome: (local) => OkfitConfig.merge(resolved.fileConfig, local),
 		});
+		if (describesOwnBundle(resolved)) {
+			return yield* refuse(
+				declared.bundle !== undefined
+					? `${winner.path} has a [bundle] table, so it describes a bundle of its own and is not a knowledge repository`
+					: `${winner.path} declares no [bundle_set] discover, so okfit reads it as an ordinary project whose bundle defaults to okf; add [bundle_set] discover, or run \`okfit init --knowledge-repo\` in an empty repository`,
+			);
+		}
 		const patterns = declared.bundle_set?.discover ?? [];
 		const target = `${name}/okfit.toml`;
 		const matched = patterns.some((pattern) => {
@@ -413,18 +420,14 @@ const requireKnowledgeRepository = (options: {
 			return yield* refuse(
 				patterns.length === 0
 					? `${winner.path} has no bundle_set.discover pattern, so it would not discover ${target}`
-					: `no bundle_set.discover pattern in ${winner.path} (${patterns.map((pattern) => JSON.stringify(pattern)).join(", ")}) matches ${target}`,
+					: `no bundle_set.discover pattern in ${winner.path} (${patterns.map((pattern) => JSON.stringify(pattern)).join(", ")}) matches ${target}${nestedLayoutHint(patterns, name)}`,
 			);
 		}
 		const fs = yield* FileSystem.FileSystem;
 		const path = yield* Path.Path;
-		const root = resolveProjectRoot({
-			pathArg: input.root,
-			explicitConfigPath: input.config,
-			discovered: Option.some({ path: winner.path, resolver: winner.resolver }),
-			cwd,
-			path,
-		});
+		// The repository root is what the winning config anchors (its directory, or the parent of `.config/`), which
+		// `resolveProjectConfig` already computed: never the working directory.
+		const root = resolved.projectRoot;
 		const entry = path.join(root, name);
 		const lstat = yield* Effect.option(fs.lstat(entry));
 		if (Option.isSome(lstat)) {
@@ -433,7 +436,31 @@ const requireKnowledgeRepository = (options: {
 				return yield* refuse(`${entry} exists and is not a directory`);
 			}
 		}
+		return root;
 	});
+
+/**
+ * The sentence added to a refusal when every discovery pattern is deeper than `<dir>/okfit.toml`: a nested layout,
+ * which `--add-bundle` never writes. Names the concrete path when replacing each `*` segment with the name gives one
+ * a pattern matches.
+ */
+const nestedLayoutHint = (patterns: ReadonlyArray<string>, name: string): string => {
+	if (!patterns.every((pattern) => pattern.split("/").length > 2)) return "";
+	const concrete = patterns
+		.map((pattern) =>
+			pattern
+				.split("/")
+				.map((segment) => (segment === "*" ? name : segment))
+				.join("/"),
+		)
+		.find((candidate) =>
+			patterns.some((pattern) => {
+				const compiled = GlobPattern.compileResult(pattern);
+				return Result.isSuccess(compiled) && compiled.success.matches(candidate);
+			}),
+		);
+	return `. --add-bundle adds a bundle as a direct child of the repository root; for this layout create the directory by hand${concrete === undefined ? "" : ` (for example ${concrete})`}`;
+};
 
 /** `--add-bundle`'s value: one top-level directory name, validated like `--bundle`, never starting with a dot. */
 const bundleDirOf = (value: string): Effect.Effect<string, InitBundleDirError> => {

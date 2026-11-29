@@ -1,4 +1,4 @@
-import { chmod, mkdir, readFile, readdir, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, readdir, realpath, symlink, writeFile } from "node:fs/promises";
 import { basename } from "node:path";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
@@ -500,7 +500,7 @@ describe("okfit init --knowledge-repo and --add-bundle", () => {
 		await refused(
 			{ "okfit.toml": '[bundle]\npath = "okf"\n' },
 			["--add-bundle", "patterns"],
-			"okfit.toml describes a bundle of its own",
+			"has a [bundle] table, so it describes a bundle of its own",
 		);
 	});
 
@@ -555,5 +555,52 @@ describe("okfit init --knowledge-repo and --add-bundle", () => {
 		const added = await withServices(runOkfit(["init", "--add-bundle", "patterns"], { cwd, env: baseEnv(env) }));
 		assert.strictEqual(added.exitCode, 0);
 		assert.include(await readFile(`${cwd}/real/okfit.toml`, "utf8"), 'path = "."');
+	});
+
+	it("--add-bundle from a root config with only [contribute] names the real cause and what to do", async () => {
+		await refused(
+			{ "okfit.toml": '[contribute]\nflow = "push"\n' },
+			["--add-bundle", "patterns"],
+			"declares no [bundle_set] discover, so okfit reads it as an ordinary project whose bundle defaults to okf; add [bundle_set] discover, or run `okfit init --knowledge-repo` in an empty repository",
+		);
+	});
+
+	it("--add-bundle on a nested discovery layout says to create the directory by hand, naming the path", async () => {
+		await refused(
+			{ "okfit.toml": '[bundle_set]\ndiscover = ["bundles/*/okfit.toml"]\n' },
+			["--add-bundle", "patterns"],
+			"matches patterns/okfit.toml. --add-bundle adds a bundle as a direct child of the repository root; for this layout create the directory by hand (for example bundles/patterns/okfit.toml)",
+		);
+	});
+
+	it("--add-bundle on a nested layout whose path cannot be derived gives the sentence alone", async () => {
+		await refused(
+			{ "okfit.toml": '[bundle_set]\ndiscover = ["bundles/team-*/okfit.toml"]\n' },
+			["--add-bundle", "patterns"],
+			"create the directory by hand",
+		);
+	});
+
+	it.each([
+		["okfit.toml", "."],
+		[".config/okfit.toml", ".config"],
+	])("--add-bundle from a subdirectory writes the bundle at the root the %s anchors", async (location, dir) => {
+		const { cwd, env } = await makeSandbox();
+		await mkdir(`${cwd}/${dir}`, { recursive: true });
+		await writeFile(`${cwd}/${location}`, KR_FILE);
+		await mkdir(`${cwd}/sub/deep`, { recursive: true });
+		const deep = `${cwd}/sub/deep`;
+		const added = await withServices(runOkfit(["init", "--add-bundle", "patterns"], { cwd: deep, env: baseEnv(env) }));
+		assert.strictEqual(added.exitCode, 0, added.stderr);
+		assert.include(added.stdout, `Initialized ${await realpath(cwd)}/patterns with`);
+		assert.include(await readFile(`${cwd}/patterns/okfit.toml`, "utf8"), 'path = "."');
+		assert.deepStrictEqual(await readdir(deep), []);
+		const validate = await withServices(runOkfit(["validate", "--format", "json"], { cwd, env: baseEnv(env) }));
+		assert.strictEqual(validate.exitCode, 0, validate.stderr);
+		const envelope = JSON.parse(validate.stdout) as { readonly bundles: ReadonlyArray<{ readonly name: string }> };
+		assert.deepStrictEqual(
+			envelope.bundles.map((bundle) => bundle.name),
+			["patterns"],
+		);
 	});
 });
