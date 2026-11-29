@@ -20,11 +20,11 @@ sources:
     title: The validate hook over a set.
 generated:
   by: okfit/claude-code
-  at: 2026-11-29T08:28:43Z
+  at: 2026-11-29T10:04:50Z
 status: draft
 x-okfit-integrity:
   generated:
-    body: 053312308add4b46
+    body: 25458cf5181c3920
 ---
 
 # A missing mount is not mounted, never an error, and a set with no bundle of its own has no bundle to serve
@@ -56,7 +56,9 @@ bundle whose path goes through such a link is `invalid` with one
 `bundle-config-invalid` finding, and a checkout whose own path does is
 `invalid`, contributes no bundles and carries one set-level finding (see
 [per-bundle-project-root](per-bundle-project-root.md)). A run over every bundle
-reports it and keeps the report commands' exit 0; a command that names it with
+reports it and keeps the report commands' exit 0 (a finding of the set itself,
+such as a checkout whose bundles could not be resolved, is printed by every set
+command and counts toward `sync` and `stale`'s exit, as `validate`'s); a command that names it with
 `--bundle` (`stale`, `graph`, `query list`, `context`, as `validate` and `sync`
 already did) prints its finding and exits with the code that finding's severity
 gives. A named bundle that is merely not mounted keeps exit 0 with its note.

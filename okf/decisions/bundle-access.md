@@ -18,11 +18,11 @@ sources:
     title: The design questions this Decision answers.
 generated:
   by: okfit/claude-code
-  at: 2026-11-29T09:16:56Z
+  at: 2026-11-29T10:04:50Z
 status: draft
 x-okfit-integrity:
   generated:
-    body: b6f963d9558d8344
+    body: e31d121eede61a00
 ---
 
 # Access is read or read-write, and okfit's own writers refuse a read-only bundle
@@ -43,8 +43,8 @@ Access is `read` or `read-write`.
   `[bundles.<name>]` is read-write unless its table says `access`) and the
   `access` of **every** declared checkout whose real directory contains the
   bundle's real root. A checkout's `access` **defaults to `read`** when omitted.
-  So an entry may narrow a checkout's access and never widen it, and okfit's
-  writers (`sync`, `verify`, `mv`, `validate --fix`, `okfit init` and the MCP
+  So an entry may narrow a checkout's access and never widen it, and, relative
+  to the project root in use, okfit's writers (`sync`, `verify`, `mv`, `validate --fix`, `okfit init` and the MCP
   server's `apply_migration_fixes`) never write into a `read` checkout through an
   alias, a nested checkout, a `[bundles.<name>]` entry or the own `[bundle]`. The
   own `[bundle]` is read-write only when no checkout contains it. A read-only
@@ -61,6 +61,10 @@ Access is `read` or `read-write`.
   refuses a bundle directory a `read` checkout contains (exit 64) before it
   creates anything; into a `read-write` checkout's bundle directory it writes,
   since the consumer asked and access permits.
+- **The boundary and access are judged from the project root okfit is run
+  against.** Running okfit with a root inside a checkout (`--root`, `--config`
+  or the working directory) treats that directory as the project: its files are
+  then the consumer's, and the checkout that holds them is not consulted.
 - **One limit remains by design.** The language server offers edits (code
   actions, quick fixes) on the project's own bundle even when a `read` checkout
   contains it, because the editor, not okfit, applies those edits; access is not

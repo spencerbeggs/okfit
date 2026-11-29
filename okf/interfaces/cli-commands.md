@@ -7,7 +7,7 @@ resource: ../../packages/cli/README.md
 status: stable
 generated:
   by: okfit/claude-code
-  at: 2026-11-29T09:16:56Z
+  at: 2026-11-29T10:04:50Z
 tags:
   - architecture
 verified:
@@ -57,7 +57,7 @@ verified:
     at: 2026-11-28T19:32:10Z
 x-okfit-integrity:
   generated:
-    body: 8bd331568176bd54
+    body: 74ed6330b2c9f101
   verified:
     by: human:spencer
     at: 2026-11-28T19:32:10Z
@@ -107,7 +107,7 @@ Per command, over several bundles:
   a `project` heading. A bundle that is not mounted is the line `bundle <name>
   (<path>): not mounted`. Positional targets narrow the findings to the bundle
   that holds them. The exit code is the worst across bundles, and a not-mounted
-  bundle never changes it. One rule holds every checkout: a symbolic link that physically lives inside a declared checkout may not lead outside that checkout, and a symbolic link that lives anywhere else belongs to the consumer and is followed. A bundle whose path (from any table, the own `[bundle]` included, through any alias) or `okfit.toml` goes through a link that leaves its checkout is `invalid`: it is not loaded, and it carries one `bundle-config-invalid` finding (default `error`, so exit `1`) that names the checkout and the link. A checkout whose own path goes through another checkout's link out contributes no bundles and puts one such finding under `project`. A path inside a checkout that cannot be read (a permission failure on a directory the checkout controls) makes that bundle, or that checkout, `invalid` the same way, never a failed command; the same failure in the consumer's own files is still exit `3`. A checkout whose directory is the project root or contains it (`path = "."`) is a config error, exit `64`, naming the checkout. `--fix` and `--document` act on one bundle, so with
+  bundle never changes it. One rule holds every checkout: a symbolic link that physically lives inside a declared checkout may not lead outside that checkout, and a symbolic link that lives anywhere else belongs to the consumer and is followed. A bundle whose path (from any table, the own `[bundle]` included, through any alias) or `okfit.toml` goes through a link that leaves its checkout is `invalid`: it is not loaded, and it carries one `bundle-config-invalid` finding (default `error`, so exit `1`) that names the checkout and the link. A checkout whose own path goes through another checkout's link out contributes no bundles and puts one such finding under `project`. A path inside a checkout that cannot be read (a permission failure on a directory the checkout controls) makes that bundle, or that checkout, `invalid` the same way, never a failed command; the same failure in the consumer's own files is still exit `3`. A checkout whose directory is the project root or contains it (`path = "."`) is a config error, exit `64`, naming the checkout. The boundary and access are judged from the project root okfit is run against; running okfit with a root inside a checkout treats that directory as the project. `--fix` and `--document` act on one bundle, so with
   several present they need `--bundle`.
 - **`graph`** draws each bundle's graph and then the edges that cross bundles
   (named references and relative sibling links), as comments in Mermaid and DOT
@@ -123,6 +123,17 @@ Per command, over several bundles:
   `context`) and exit with the code that finding's severity gives, as `validate`
   and `sync` do. A named bundle that is merely not mounted keeps exit `0` with
   its note, and over every bundle these report commands exit `0`.
+- **The findings of the set itself** (a checkout whose root config does not
+  parse or cannot be read, a discovery pattern that does not compile, a nested
+  checkout whose path leaves its outer one) are printed by every command that
+  runs over the set under a `project (<root>)` heading (on stderr for `sync`, as
+  a comment for `graph`), and its JSON envelope carries them as `diagnostics`
+  with no `bundle` field. `sync` and `stale` exit by their severity, as
+  `validate` does; `graph`, `query list` and `context` are listings and keep
+  their exit code. A command that names one present bundle prints none of them.
+  `context` reports an `invalid` own bundle like no loadable bundle:
+  `bundle_root`, `index_path` null and `index_exists` false, with its state in
+  `bundles` and its finding shown.
 - **`init`** builds no bundle set, so before it stats or writes anything it
   places every target (the bundle directory and each scaffold file, the config
   file, `.gitignore`) by the same rule against the checkouts the config declares.
@@ -130,7 +141,8 @@ Per command, over several bundles:
   finding text, and a bundle directory inside a `read` checkout with the
   read-only refusal; both exit `64` and write nothing. A bundle directory in a
   `read-write` checkout is initialised; one outside every checkout is
-  initialised exactly as before.
+  initialised exactly as before. A config or local file `init` cannot read
+  fails it exactly as `validate` fails on it, before anything is written.
 - **`sync`** regenerates each writable bundle and prints each under its heading;
   a read-only bundle is skipped with a stderr note (`note: skipped bundle "<name>":
   read-only (checkout "<checkout>")`) and does not fail the run. An `invalid` bundle is never written: its findings are printed on stderr and `sync` exits with the code they give (`1` for the default `error`). `--publication`
