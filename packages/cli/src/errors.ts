@@ -2,6 +2,8 @@ import type { FailureDetails } from "@effected/cli-kit";
 import { ConfigIssueRenderer } from "@effected/cli-kit";
 import type { ConfigValidationError } from "@effected/config-file";
 import {
+	BundleReadOnlyError,
+	BundleSetConfigError,
 	ConfigMalformedError,
 	ConfigPathNotFoundError,
 	DocumentPathError,
@@ -13,6 +15,7 @@ import {
 	QueryUnknownVocabularyError,
 	SyncPlanStaleError,
 	SyncPublicationConflictError,
+	UnknownBundleError,
 	VerifyConceptNotFoundError,
 	VerifyContentUnhashableError,
 	VerifyNotCurrentError,
@@ -59,6 +62,8 @@ const relativeToCwd = (path: string, cwd: string): string => {
  *    carries the offending path (`config/layer.ts#provideConfig` wraps a
  *    `ConfigCodecError`/`ConfigValidationError` into this the moment the
  *    path is known).
+ * 3a. `UnknownBundleError`, `BundleReadOnlyError` and `BundleSetConfigError` (exit 64, a refused request) each render
+ *    as one `error: <message>` line naming the declared bundles, the read-only bundle or the clashing declarations.
  * 4. A `ConfigValidationError` NOT already wrapped above (detected by
  *    `_tag`, since the peer is optional and this module keeps it a
  *    type-only import — this is the "path unknown" case, K-46) renders as
@@ -107,6 +112,11 @@ export const renderFailure = (error: unknown, details: FailureDetails): Readonly
 	if (details.isCancelled || details.isNotInteractive) return details.defaultLines;
 	if (error instanceof ConfigPathNotFoundError) return [`error: ${error.message}`];
 	if (error instanceof ConfigMalformedError) return [`error: ${error.message}`];
+	// A refused request (exit 64): the caller named a bundle that is unknown or read-only, or the config describes
+	// a bundle set that cannot exist. Each message already names the bundles or declarations involved.
+	if (error instanceof UnknownBundleError) return [`error: ${error.message}`];
+	if (error instanceof BundleReadOnlyError) return [`error: ${error.message}`];
+	if (error instanceof BundleSetConfigError) return [`error: ${error.message}`];
 	if (error instanceof InitOverwriteError) {
 		return [
 			"error: refusing to overwrite existing files:",

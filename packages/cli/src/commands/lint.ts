@@ -2,24 +2,15 @@ import { CliExit, CliFormat } from "@effected/cli-kit";
 import { Git } from "@effected/git";
 import { CurrentDistribution } from "@effected/kit";
 import { OkfVersion } from "@okfit/core";
-import {
-	JsonEnvelope,
-	Now,
-	collect,
-	forDiagnostics,
-	json,
-	jsonError,
-	provideConfig,
-	resolveProjectConfig,
-	run,
-} from "@okfit/engine";
+import { JsonEnvelope, Now, collectSet, forDiagnostics, json, jsonError, provideConfig, runSet } from "@okfit/engine";
 import { GitHistory } from "@okfit/profiles";
 import { Effect, Layer, Option, Path, Schema } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
+import { bundleFlag, noLocalFlag, verboseFlag } from "../internal/bundle-flag.js";
+import { localTrackedFindings, printSources, resolveSet, scopeSet } from "../internal/bundle-set.js";
 import { Format, withFormat } from "../internal/format.js";
-import { printDiagnostics } from "../internal/print-diagnostics.js";
+import { printSetText } from "../internal/print-set.js";
 import { rootFlag } from "../internal/root.js";
-import { scopeTo } from "../internal/scope.js";
 import { CLI_VERSION } from "../version.js";
 
 /** K-1: no `mustExist` — the handler stats the path itself, before building any layer. */
@@ -61,7 +52,15 @@ const skipProvenanceFlag = Flag.Boolean("skip-provenance").pipe(
  */
 export const lintCommand = Command.make(
 	"lint",
-	{ targets: targetsArg, root: rootFlag, config: configFlag, skipProvenance: skipProvenanceFlag },
+	{
+		targets: targetsArg,
+		root: rootFlag,
+		config: configFlag,
+		bundle: bundleFlag,
+		noLocal: noLocalFlag,
+		verbose: verboseFlag,
+		skipProvenance: skipProvenanceFlag,
+	},
 	withFormat((input) =>
 		Effect.gen(function* () {
 			const cwd = process.cwd();
@@ -71,42 +70,62 @@ export const lintCommand = Command.make(
 			const distribution = yield* CurrentDistribution;
 
 			const body = Effect.gen(function* () {
-				const resolved = yield* resolveProjectConfig({
-					pathArg: input.root,
-					explicitConfigPath: input.config,
+				const project = yield* resolveSet({
+					root: input.root,
+					config: input.config,
+					bundle: input.bundle,
+					noLocal: input.noLocal,
 					cwd,
 				});
-				const { bundleRoot, config: merged, profile } = resolved;
+				const { resolved, set, selected } = project;
+				if (input.verbose) yield* printSources(set);
 
-				const result = yield* run({
-					root: bundleRoot,
-					projectRoot: resolved.projectRoot,
-					config: merged,
-					profile,
+				const result = yield* runSet({
+					set,
+					bundles: selected,
 					now,
-					configPath: resolved.configPath,
 					skipProvenance: input.skipProvenance,
 				}).pipe(Effect.provide(Layer.mergeAll(Git.layer, GitHistory.layer)));
-				const all = collect([], result.report.lint, result.profileDiagnostics);
-				const diagnostics = yield* scopeTo(all, input.targets, result.bundle, cwd);
+				const tracked =
+					input.skipProvenance || project.named
+						? []
+						: yield* localTrackedFindings(set, resolved.config).pipe(Effect.provide(Git.layer));
+				const collected = collectSet({ ...result, issues: project.named ? [] : [...result.issues, ...tracked] });
+				// lint reports the lint and profile tiers only, never conformance.
+				const ran = result.runs.flatMap((run) =>
+					Option.isSome(run.result) ? [{ name: run.entry.name, bundle: run.result.value.bundle }] : [],
+				);
+				const diagnostics = yield* scopeSet(
+					collected.diagnostics.filter((d) => d.source !== "core.conformance"),
+					input.targets,
+					ran,
+					cwd,
+				);
 				const code = forDiagnostics(diagnostics);
 
 				if (input.format === "json") {
+					const sole = result.runs.length === 1 ? result.runs[0] : undefined;
+					const soleResult = sole === undefined ? undefined : Option.getOrUndefined(sole.result);
 					const envelope = json({
 						okfitVersion: CLI_VERSION,
 						producer: "okfit",
-						okfVersion: Option.getOrNull(OkfVersion.declared(result.bundle)),
-						root: bundleRoot,
-						profile: Option.match(profile, { onNone: () => null, onSome: (p) => p.name }),
+						okfVersion: soleResult === undefined ? null : Option.getOrNull(OkfVersion.declared(soleResult.bundle)),
+						root: sole === undefined ? set.projectRoot : sole.entry.root,
+						profile:
+							soleResult === undefined || sole === undefined
+								? null
+								: Option.match(sole.entry.profile, { onNone: () => null, onSome: (p) => p.name }),
 						exitCode: code,
-						concepts: result.bundle.concepts.size,
+						concepts: collected.concepts,
 						diagnostics,
+						bundles: collected.bundles,
+						configSources: set.sources,
 						// exactOptionalPropertyTypes: omit the key rather than set it to undefined.
 						...(Option.isSome(distribution) ? { distribution: distribution.value } : {}),
 					});
 					yield* CliFormat.printJson(Schema.encodeSync(JsonEnvelope)(envelope), { indent: 0 });
 				} else {
-					yield* printDiagnostics({ diagnostics, cwd, bundleRoot, path, concepts: result.bundle.concepts.size });
+					yield* printSetText({ set, runs: result.runs, diagnostics, named: project.named, cwd, path });
 				}
 
 				yield* CliExit.set(code);

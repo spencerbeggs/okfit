@@ -31,6 +31,14 @@ resolver chain:
   `native` tiers (C-4) — personal defaults at
   `$XDG_CONFIG_HOME/okfit/config.toml`, then the native probe.
 
+Every command runs over the project's bundle set (`okfit.local.toml` merged over the project config; `--no-local`
+skips it), on every present bundle by default and on one with `--bundle <name>`. A project with one bundle prints what
+it always printed (pinned by `__test__/e2e/single-bundle-output.snapshot.json`); the JSON envelopes only gain keys
+(`bundles`, `config_sources`, `bundle`, `cross_edges`, `by_bundle`). Writes go through the engine's access guard: a run
+over every bundle skips a read-only one with a note on stderr, a run that names one (or a file in it) is refused, exit
+`64`, as are an unknown `--bundle` and a bundle set that cannot exist. `verify`, `mv`, `stale` and `validate --fix`
+act on one bundle and need `--bundle` when several are present and the target does not name one.
+
 Exit codes: `0` clean, `1` lint/profile errors, `2` conformance errors, `3`
 infrastructure failure, `64` usage error, `130` interrupt. See `README.md`
 for the full table and the JSON envelope.
@@ -104,6 +112,15 @@ src/
     text.ts                        -- oneLine: text on one terminal line (Fmt.sanitize, then line breaks as spaces);
                                       the verify-family refusals in errors.ts, the query browser and the verify preview
   internal/
+    bundle-flag.ts                -- bundleFlag (--bundle), noLocalFlag (--no-local), verboseFlag (--verbose): on every command
+                                      that reads config (verify, mv and stale take the first two only)
+    bundle-set.ts                 -- the ONE path from flags to bundles: resolveSet (config with --no-local, the engine's
+                                      bundle set, --bundle selection), holdingBundle / soleBundle (the one bundle a write
+                                      acts on; --bundle must agree with a path argument), scopeSet (positional targets over
+                                      several bundles), jsonBundles, localTrackedFindings (config-local-tracked, asked
+                                      through Git), printSkipped / printSources. Commands never re-derive any of it
+    print-set.ts                  -- printSetText: validate/lint text over a set (a heading per bundle, the set's own
+                                      findings under `project`, one line per not-mounted bundle); one bundle prints as before
     format.ts                     -- Format: the --format human|json GlobalFlag.Setting, attached with
                                       Command.withGlobalFlags to the eight commands that have it (validate, context,
                                       lint, stale, mv, sync, verify, query list/get/neighbors), and withFormat, which

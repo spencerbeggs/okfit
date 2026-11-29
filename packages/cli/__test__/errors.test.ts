@@ -2,6 +2,8 @@ import { assert, describe, it } from "@effect/vitest";
 import { Cancelled, ConfigIssueRenderer, NotInteractive } from "@effected/cli-kit";
 import { ConfigValidationError } from "@effected/config-file";
 import {
+	BundleReadOnlyError,
+	BundleSetConfigError,
 	ConfigMalformedError,
 	ConfigPathNotFoundError,
 	DocumentPathError,
@@ -10,6 +12,7 @@ import {
 	QueryConceptNotFoundError,
 	QuerySelectionError,
 	QueryUnknownVocabularyError,
+	UnknownBundleError,
 	VerifyConceptNotFoundError,
 	VerifyContentUnhashableError,
 	VerifyNotCurrentError,
@@ -18,7 +21,7 @@ import {
 	VerifyStatusUnknownError,
 	VerifyUnsupportedFrontmatterError,
 } from "@okfit/engine";
-import { Cause, Option, Result, Schema, SchemaIssue } from "effect";
+import { Cause, Option, Result, Runtime, Schema, SchemaIssue } from "effect";
 import { renderFailure } from "../src/errors.js";
 import { detailsOf, renderDefect, renderTyped } from "./utils/failureDetails.js";
 
@@ -45,6 +48,28 @@ describe("renderFailure", () => {
 			renderTyped(new PublicationNotFoundError({ id: "publications/x", reason: "changed-during-read" })),
 			['error: "publications/x.md" changed while it was read; try again'],
 		);
+	});
+
+	it("renders a refused request about the bundle set as one error line, and each exits 64", () => {
+		const unknown = new UnknownBundleError({ name: "nope", declared: ["okf", "kit"] });
+		assert.deepStrictEqual(renderTyped(unknown), ['error: unknown bundle "nope"; declared: okf, kit']);
+		assert.deepStrictEqual(renderTyped(new UnknownBundleError({ name: "nope", declared: [] })), [
+			'error: unknown bundle "nope"; declared: none',
+		]);
+		const readOnly = new BundleReadOnlyError({ bundle: "kit", root: "/p/kit", checkout: "shared" });
+		assert.deepStrictEqual(renderTyped(readOnly), [
+			'error: Bundle "kit" is read-only in this repository. It comes from checkout "shared".',
+		]);
+		const duplicate = new BundleSetConfigError({
+			reason: 'bundle name "aa" is declared more than once',
+			declarations: ["[bundle]", "[bundles.aa]"],
+		});
+		assert.deepStrictEqual(renderTyped(duplicate), [
+			'error: bundle name "aa" is declared more than once: [bundle]; [bundles.aa]',
+		]);
+		for (const error of [unknown, readOnly, duplicate]) {
+			assert.strictEqual(error[Runtime.errorExitCode], 64, error._tag);
+		}
 	});
 
 	it("renders ConfigPathNotFoundError as one error line", () => {

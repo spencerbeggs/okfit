@@ -1,0 +1,307 @@
+// `okfit validate` over a bundle set (multi-bundle slice 1, task 10). Spawns the built bin over the shared
+// scenario of `utils/set.ts`: the project's own `okf`, a checkout `shared` holding `kit` and `patterns`, and
+// `private`, declared only in `okfit.local.toml`.
+
+import { rm } from "node:fs/promises";
+import { join } from "node:path";
+import { assert, describe, it } from "@effect/vitest";
+import { Effect } from "effect";
+import { makeSandbox, writeSeedInto } from "./utils/fixtures.js";
+import { runOkfit } from "./utils/okfit.js";
+import { TestPlatform } from "./utils/platform.js";
+import { commit, initRepo, stage } from "./utils/repo.js";
+import { OWN_CONFIG, note, setProject } from "./utils/set.js";
+
+interface Envelope {
+	readonly exit_code: number;
+	readonly root: string;
+	readonly bundles: ReadonlyArray<{
+		readonly name: string;
+		readonly path: string;
+		readonly access: string;
+		readonly state: string;
+		readonly declared_in: string;
+		readonly concepts: number;
+	}>;
+	readonly config_sources: ReadonlyArray<{ readonly path: string; readonly tier: string }>;
+	readonly diagnostics: ReadonlyArray<{ readonly code: string; readonly bundle?: string; readonly file: string }>;
+	readonly summary: { readonly concepts: number };
+}
+
+/** The scenario with a lint error in `patterns` (a broken link at error severity) and a conformance error in `kit`. */
+const failing = {
+	...setProject(),
+	"bundles/shared/patterns/okfit.toml": `${OWN_CONFIG}\n[lint]\nbroken_links = "error"\n`,
+	"bundles/shared/patterns/a.md": note("", "See [nothing](./missing.md).\n"),
+};
+
+const inSandbox = (seed: Record<string, string>, args: ReadonlyArray<string>) =>
+	Effect.gen(function* () {
+		const sandbox = yield* Effect.promise(() => makeSandbox());
+		yield* Effect.promise(() => writeSeedInto(sandbox.cwd, seed));
+		const result = yield* runOkfit(args, sandbox);
+		return { sandbox, result };
+	}).pipe(Effect.provide(TestPlatform));
+
+describe("okfit validate over a bundle set", () => {
+	it.effect("prints a heading per bundle and exits with the worst code", () =>
+		Effect.gen(function* () {
+			// control: the patterns bundle alone fails with the lint tier
+			const alone = yield* inSandbox(failing, ["validate", "--bundle", "patterns"]);
+			assert.strictEqual(alone.result.exitCode, 1, alone.result.stderr);
+
+			// a conformance error in kit makes the worst code 2
+			const seed = { ...failing, "bundles/shared/kit/x.md": "---\ntype: Note\n" };
+			const { result } = yield* inSandbox(seed, ["validate"]);
+			assert.strictEqual(result.exitCode, 2, result.stderr);
+			for (const heading of [
+				"bundle okf (okf)",
+				"bundle private (private)",
+				"bundle kit (bundles/shared/kit)",
+				"bundle patterns (bundles/shared/patterns)",
+			]) {
+				assert.include(result.stdout, heading);
+			}
+			// each bundle's findings sit under its own heading, in the run's order
+			const kit = result.stdout.indexOf("bundle kit");
+			const patterns = result.stdout.indexOf("bundle patterns");
+			assert.isAbove(patterns, kit);
+			assert.include(result.stdout.slice(kit, patterns), "x.md");
+			assert.include(result.stdout.slice(patterns), "broken-link");
+			// one summary line per bundle that ran
+			assert.strictEqual(result.stderr.split("\n").filter((l) => l.includes("concepts (")).length, 4);
+		}),
+	);
+
+	it.effect("--format json names the bundle on every diagnostic and lists bundles and config_sources", () =>
+		Effect.gen(function* () {
+			const { sandbox, result } = yield* inSandbox(failing, ["validate", "--format", "json"]);
+			assert.strictEqual(result.exitCode, 1, result.stderr);
+			const envelope = JSON.parse(result.stdout) as Envelope;
+			assert.deepStrictEqual(
+				envelope.bundles.map((b) => [b.name, b.path, b.state, b.declared_in, b.access]),
+				[
+					["okf", "okf", "present", "project", "read-write"],
+					["private", "private", "present", "local", "read-write"],
+					["kit", "bundles/shared/kit", "present", "project", "read-write"],
+					["patterns", "bundles/shared/patterns", "present", "project", "read-write"],
+				],
+			);
+			assert.deepStrictEqual(
+				envelope.config_sources.map((s) => [s.path, s.tier]),
+				[
+					[join(sandbox.cwd, "okfit.toml"), "project"],
+					[join(sandbox.cwd, "okfit.local.toml"), "local"],
+				],
+			);
+			assert.isAbove(envelope.diagnostics.length, 0);
+			for (const d of envelope.diagnostics) assert.isString(d.bundle, `${d.code} names its bundle`);
+			assert.deepStrictEqual([...new Set(envelope.diagnostics.map((d) => d.bundle))], ["patterns"]);
+			assert.strictEqual(
+				envelope.summary.concepts,
+				envelope.bundles.reduce((n, b) => n + b.concepts, 0),
+			);
+		}),
+	);
+
+	it.effect("--bundle kit reports only kit", () =>
+		Effect.gen(function* () {
+			const { sandbox, result } = yield* inSandbox(failing, ["validate", "--bundle", "kit", "--format", "json"]);
+			const envelope = JSON.parse(result.stdout) as Envelope;
+			assert.deepStrictEqual(
+				envelope.bundles.map((b) => b.name),
+				["kit"],
+			);
+			// patterns' lint error is not in the run, so kit's run is clean
+			assert.strictEqual(result.exitCode, 0);
+			assert.deepStrictEqual(envelope.diagnostics, []);
+			// one bundle in the run: the envelope's root is that bundle's, as for a single-bundle project
+			assert.strictEqual(envelope.root, join(sandbox.cwd, "bundles", "shared", "kit"));
+		}),
+	);
+
+	it.effect("--bundle nope is a refused request naming the declared bundles, in text and in json", () =>
+		Effect.gen(function* () {
+			const text = yield* inSandbox(setProject(), ["validate", "--bundle", "nope"]);
+			assert.strictEqual(text.result.exitCode, 64);
+			assert.include(text.result.stderr, 'unknown bundle "nope"; declared: okf, private, kit, patterns');
+			assert.strictEqual(text.result.stdout, "");
+
+			const json = yield* inSandbox(setProject(), ["validate", "--bundle", "nope", "--format", "json"]);
+			assert.strictEqual(json.result.exitCode, 64);
+			const envelope = JSON.parse(json.result.stdout) as {
+				readonly exit_code: number;
+				readonly error: { readonly tag: string; readonly message: string };
+			};
+			assert.strictEqual(envelope.exit_code, 64);
+			assert.strictEqual(envelope.error.tag, "UnknownBundleError");
+			assert.include(envelope.error.message, "declared: okf, private, kit, patterns");
+		}),
+	);
+
+	it.effect("a not-mounted bundle is one line and exit 0", () =>
+		Effect.gen(function* () {
+			const sandbox = yield* Effect.promise(() => makeSandbox());
+			yield* Effect.promise(() => writeSeedInto(sandbox.cwd, setProject()));
+			yield* Effect.promise(() => rm(join(sandbox.cwd, "private"), { recursive: true }));
+			const result = yield* runOkfit(["validate"], sandbox);
+			assert.strictEqual(result.exitCode, 0, result.stderr);
+			const lines = result.stdout.split("\n").filter((l) => l.includes("private"));
+			assert.deepStrictEqual(lines, ["bundle private (private): not mounted"]);
+			// nothing else is reported about it, and the others still ran
+			assert.include(result.stdout, "bundle kit (bundles/shared/kit)");
+
+			const named = yield* runOkfit(["validate", "--bundle", "private"], sandbox);
+			assert.strictEqual(named.exitCode, 0);
+			assert.strictEqual(named.stdout, "bundle private (private): not mounted\n");
+
+			const json = yield* runOkfit(["validate", "--bundle", "private", "--format", "json"], sandbox);
+			const envelope = JSON.parse(json.stdout) as Envelope;
+			assert.deepStrictEqual(
+				envelope.bundles.map((b) => [b.name, b.state, b.concepts]),
+				[["private", "not-mounted", 0]],
+			);
+		}).pipe(Effect.provide(TestPlatform)),
+	);
+
+	it.effect("--fix and --document without --bundle in a multi-bundle project are a usage error", () =>
+		Effect.gen(function* () {
+			const fix = yield* inSandbox(setProject(), ["validate", "--target", "0.3", "--fix"]);
+			assert.strictEqual(fix.result.exitCode, 64);
+			assert.include(fix.result.stderr, "--bundle");
+			const doc = yield* inSandbox(setProject(), ["validate", "--document", "idea.md"]);
+			assert.strictEqual(doc.result.exitCode, 64);
+			assert.include(doc.result.stderr, "--bundle");
+			// control: the same --fix naming a bundle is accepted
+			const named = yield* inSandbox(setProject(), [
+				"validate",
+				"--bundle",
+				"okf",
+				"--target",
+				"0.3",
+				"--fix",
+				"--dry-run",
+			]);
+			assert.notStrictEqual(named.result.exitCode, 64, named.result.stderr);
+		}),
+	);
+
+	it.effect("--no-local drops a bundle declared only in the local file", () =>
+		Effect.gen(function* () {
+			const withLocal = yield* inSandbox(setProject(), ["validate", "--format", "json"]);
+			const kept = JSON.parse(withLocal.result.stdout) as Envelope;
+			assert.include(
+				kept.bundles.map((b) => b.name),
+				"private",
+			);
+			const without = yield* inSandbox(setProject(), ["validate", "--no-local", "--format", "json"]);
+			const dropped = JSON.parse(without.result.stdout) as Envelope;
+			assert.deepStrictEqual(
+				dropped.bundles.map((b) => b.name),
+				["okf", "kit", "patterns"],
+			);
+			assert.deepStrictEqual(
+				dropped.config_sources.map((s) => s.tier),
+				["project"],
+			);
+		}),
+	);
+
+	it.effect("--verbose names every config source and its tier on stderr", () =>
+		Effect.gen(function* () {
+			const { sandbox, result } = yield* inSandbox(setProject(), ["validate", "--verbose"]);
+			assert.include(result.stderr, `config project ${join(sandbox.cwd, "okfit.toml")}`);
+			assert.include(result.stderr, `config local ${join(sandbox.cwd, "okfit.local.toml")}`);
+			const quiet = yield* inSandbox(setProject(), ["validate"]);
+			assert.notInclude(quiet.result.stderr, "config project");
+		}),
+	);
+
+	it.effect("a tracked local file warns config-local-tracked, and --skip-provenance skips the check", () =>
+		Effect.gen(function* () {
+			const sandbox = yield* Effect.promise(() => makeSandbox());
+			const { "okfit.local.toml": local = "", ...committed } = setProject();
+			yield* Effect.promise(() => writeSeedInto(sandbox.cwd, committed));
+			yield* Effect.promise(async () => {
+				await initRepo(sandbox.cwd, sandbox.env);
+				await commit(sandbox.cwd, { message: "seed", authoredAt: "2026-09-02T00:00:00+00:00" }, sandbox.env);
+			});
+			yield* Effect.promise(() => writeSeedInto(sandbox.cwd, { "okfit.local.toml": local }));
+			// control: committed without the local file, nothing is flagged
+			const untracked = yield* runOkfit(["validate", "--format", "json"], sandbox);
+			assert.notInclude(
+				(JSON.parse(untracked.stdout) as Envelope).diagnostics.map((d) => d.code),
+				"config-local-tracked",
+			);
+			yield* Effect.promise(async () => {
+				await stage(sandbox.cwd, ["okfit.local.toml"], sandbox.env);
+			});
+			const tracked = yield* runOkfit(["validate", "--format", "json"], sandbox);
+			const found = (JSON.parse(tracked.stdout) as Envelope).diagnostics.filter(
+				(d) => d.code === "config-local-tracked",
+			);
+			assert.strictEqual(found.length, 1);
+			assert.isUndefined(found[0]?.bundle);
+			assert.include(found[0]?.file ?? "", "okfit.local.toml");
+			assert.strictEqual(tracked.exitCode, 0, "a warning never changes the exit code");
+			const text = yield* runOkfit(["validate"], sandbox);
+			assert.include(text.stdout, "config-local-tracked");
+			const skipped = yield* runOkfit(["validate", "--skip-provenance", "--format", "json"], sandbox);
+			assert.notInclude(
+				(JSON.parse(skipped.stdout) as Envelope).diagnostics.map((d) => d.code),
+				"config-local-tracked",
+			);
+		}).pipe(Effect.provide(TestPlatform)),
+	);
+
+	it.effect("a positional target no bundle holds is today's error; one a bundle holds scopes the run", () =>
+		Effect.gen(function* () {
+			const missing = yield* inSandbox(failing, ["validate", "nothing-here.md"]);
+			assert.strictEqual(missing.result.exitCode, 64);
+			const scoped = yield* inSandbox(failing, ["validate", "--format", "json", "a.md"]);
+			const envelope = JSON.parse(scoped.result.stdout) as Envelope;
+			assert.isAbove(envelope.diagnostics.length, 0);
+			for (const d of envelope.diagnostics) {
+				assert.strictEqual(d.bundle, "patterns");
+				assert.strictEqual(d.file, "a.md");
+			}
+		}),
+	);
+	it.effect(
+		"a finding of the set itself prints under a project heading before the bundles and counts toward the exit code",
+		() =>
+			Effect.gen(function* () {
+				const seed = { ...setProject(), "bundles/shared/Bad/okfit.toml": OWN_CONFIG };
+				const { result } = yield* inSandbox(seed, ["validate"]);
+				assert.strictEqual(result.exitCode, 1, result.stderr);
+				assert.isTrue(result.stdout.startsWith("project (.)\n"), result.stdout);
+				assert.isBelow(result.stdout.indexOf("bundle-config-invalid"), result.stdout.indexOf("bundle okf (okf)"));
+				const json = yield* inSandbox(seed, ["validate", "--format", "json"]);
+				const found = (JSON.parse(json.result.stdout) as Envelope).diagnostics.filter(
+					(d) => d.code === "bundle-config-invalid",
+				);
+				assert.strictEqual(found.length, 1);
+				assert.isUndefined(found[0]?.bundle);
+				// naming a bundle asks about that bundle only, so the set's own finding is not part of it
+				const named = yield* inSandbox(seed, ["validate", "--bundle", "kit"]);
+				assert.strictEqual(named.result.exitCode, 0, named.result.stderr);
+			}),
+	);
+
+	it.effect("lint runs the same set but never reports conformance", () =>
+		Effect.gen(function* () {
+			const seed = { ...failing, "bundles/shared/kit/x.md": "---\ntype: Note\n" };
+			const validate = yield* inSandbox(seed, ["validate"]);
+			assert.strictEqual(validate.result.exitCode, 2);
+			const lint = yield* inSandbox(seed, ["lint", "--format", "json"]);
+			// patterns' lint error remains (1); kit's conformance error is not lint's to report
+			assert.strictEqual(lint.result.exitCode, 1, lint.result.stderr);
+			const envelope = JSON.parse(lint.result.stdout) as Envelope;
+			assert.deepStrictEqual([...new Set(envelope.diagnostics.map((d) => d.bundle))], ["patterns"]);
+			assert.deepStrictEqual(
+				envelope.bundles.map((b) => b.name),
+				["okf", "private", "kit", "patterns"],
+			);
+		}),
+	);
+});
