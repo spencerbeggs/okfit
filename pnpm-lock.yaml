@@ -475,6 +475,9 @@ importers:
       '@effected/jsonc':
         specifier: catalog:effected
         version: 0.25.0(effect@4.1.7)
+      '@effected/kit':
+        specifier: file:../../../effected/packages/kit/dist/prod/npm/pkg
+        version: file:../effected/packages/kit/dist/prod/npm/pkg(effect@4.1.7)
       '@effected/markdown':
         specifier: file:../../../effected/packages/markdown/dist/prod/npm/pkg
         version: file:../effected/packages/markdown/dist/prod/npm/pkg(@effected/jsonc@0.25.0(effect@4.1.7))(@effected/toml@0.20.0(effect@4.1.7))(@effected/yaml@0.31.0(effect@4.1.7))(effect@4.1.7)

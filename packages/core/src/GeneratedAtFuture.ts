@@ -1,3 +1,4 @@
+import { DurationWords } from "@effected/kit";
 import { DateTime, Duration, Option } from "effect";
 
 /**
@@ -10,15 +11,12 @@ import { DateTime, Duration, Option } from "effect";
 export const GENERATED_AT_TOLERANCE: Duration.Duration = Duration.minutes(5);
 
 /**
- * {@link GENERATED_AT_TOLERANCE} in words ("5 minutes"), for messages. Derived from the constant, so changing the
- * tolerance changes every message that names it. The tolerance is a whole number of minutes.
+ * {@link GENERATED_AT_TOLERANCE} in words ("5 minutes"), for messages. Derived from the constant with
+ * `DurationWords.format`, so changing the tolerance changes every message that names it.
  *
  * @public
  */
-export const GENERATED_AT_TOLERANCE_TEXT: string = (() => {
-	const minutes = Duration.toMinutes(GENERATED_AT_TOLERANCE);
-	return `${minutes} minute${minutes === 1 ? "" : "s"}`;
-})();
+export const GENERATED_AT_TOLERANCE_TEXT: string = DurationWords.format(GENERATED_AT_TOLERANCE);
 
 /**
  * Whether `generatedAt` is more than {@link GENERATED_AT_TOLERANCE} later than `now`. Exactly the tolerance is not
