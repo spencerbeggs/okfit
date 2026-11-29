@@ -95,4 +95,56 @@ describe("RepoIdentity", () => {
 		assert.isFalse(RepoIdentity.equals("", ""));
 		assert.isFalse(RepoIdentity.equals("not a repo", "not a repo"));
 	});
+
+	// Pinned when the hand-built normalisation was replaced by `GitRemote.parseIdentity`: the kit reads these
+	// differently by default, and okfit's own rules around it keep the results below.
+	describe("results held across the kit adoption", () => {
+		const none = [
+			"https://example.com/a",
+			"owner/name/",
+			"a",
+			"a/b/c",
+			"localhost/o/n",
+			"https://./x",
+			"a.b/c/",
+			"git@example.com:a",
+			"a/.git",
+			"https://e.com/a/.git",
+			"https://example.com//a/b",
+			"owner/",
+		];
+		for (const input of none) {
+			it(`${JSON.stringify(input)} does not normalize`, () => {
+				assert.isTrue(Option.isNone(RepoIdentity.normalize(input)));
+			});
+		}
+		const some: ReadonlyArray<readonly [string, string]> = [
+			["x.y/a", "github.com/x.y/a"],
+			["a.b/c", "github.com/a.b/c"],
+			["a/b.git.git", "github.com/a/b.git"],
+		];
+		for (const [input, expected] of some) {
+			it(`${JSON.stringify(input)} is ${expected}`, () => {
+				assert.deepStrictEqual(RepoIdentity.normalize(input), Option.some(expected));
+			});
+		}
+	});
+
+	// These were accepted by the hand-built normalisation and are refused since the kit took over the address: none is a
+	// real remote, and the kit's host and path rules reject them. A deliberate tightening, pinned so it is not silent.
+	describe("tightened by the kit adoption", () => {
+		const refused: ReadonlyArray<readonly [string, string]> = [
+			["a host with a leading dot", ".git/b/o"],
+			["a host with a trailing dot", "localhost../a/8080"],
+			["an @ in a shorthand owner", "n@n/B"],
+			["an @ in a shorthand name", "8080/@"],
+			["a name that is only repeated .git", "B/.GIT.GIT"],
+			["a name that starts with two dots", "a/..git.git"],
+		];
+		for (const [name, input] of refused) {
+			it(`${name} (${JSON.stringify(input)}) does not normalize`, () => {
+				assert.isTrue(Option.isNone(RepoIdentity.normalize(input)));
+			});
+		}
+	});
 });

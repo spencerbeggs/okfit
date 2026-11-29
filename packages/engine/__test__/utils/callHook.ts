@@ -1,4 +1,3 @@
-import type { MemoryFileSystemSpies } from "@effected/memfs";
 import { MemoryFileSystem } from "@effected/memfs";
 import { Layer } from "effect";
 import type { TestServices } from "./platform.js";
@@ -11,13 +10,9 @@ import { TestPlatform } from "./platform.js";
  * another (`readFile` sees `readFileString`). Test-only.
  */
 export const callHook = (onCall: (method: string, path: string) => void): Layer.Layer<TestServices> => {
-	const spies = Object.fromEntries(
-		Object.keys(MemoryFileSystem.recorder().spies).map((method) => [
-			method,
-			(first: unknown) => {
-				if (typeof first === "string") onCall(method, first);
-			},
-		]),
-	) as MemoryFileSystemSpies;
+	const spies = MemoryFileSystem.spiesWith((method, paths) => {
+		const [first] = paths;
+		if (first !== undefined) onCall(method, first);
+	});
 	return Layer.provideMerge(MemoryFileSystem.layerSpied(spies), TestPlatform);
 };

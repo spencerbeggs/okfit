@@ -1,4 +1,3 @@
-import type { MemoryFileSystemSpies } from "@effected/memfs";
 import { MemoryFileSystem } from "@effected/memfs";
 import type { LoadedBundle } from "@okfit/core";
 import { Layer, Option } from "effect";
@@ -43,16 +42,10 @@ export const contextOf = (
  * then `readFile`).
  */
 export const recordingPlatform = (calls: Array<string>) => {
-	const recorder = MemoryFileSystem.recorder();
-	const spies = Object.fromEntries(
-		Object.entries(recorder.spies).map(([method, spy]) => [
-			method,
-			(...args: ReadonlyArray<unknown>) => {
-				(spy as (...a: ReadonlyArray<unknown>) => void)(...args);
-				const last = recorder.calls.at(-1);
-				for (const path of last?.paths ?? []) calls.push(`${method} ${path}`);
-			},
-		]),
-	) as MemoryFileSystemSpies;
-	return Layer.provideMerge(MemoryFileSystem.layerSpied(spies), TestPlatform);
+	const recorder = MemoryFileSystem.recorder({
+		onCall: (method, paths) => {
+			for (const path of paths) calls.push(`${method} ${path}`);
+		},
+	});
+	return Layer.provideMerge(MemoryFileSystem.layerSpied(recorder.spies), TestPlatform);
 };

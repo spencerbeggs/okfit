@@ -14,11 +14,11 @@ sources:
     title: The language server's re-read refusal texts.
 generated:
   by: okfit/claude-code
-  at: 2026-11-29T06:10:17Z
+  at: 2026-11-29T16:33:22Z
 status: draft
 x-okfit-integrity:
   generated:
-    body: 49aadd9a4a6a8899
+    body: c33bcd64f7fd2601
 ---
 
 # A refused link is classified by the file's whole real path
@@ -37,8 +37,8 @@ really leaves the bundle.
 ## Decision
 
 `classifyLink(root, file)` asks the kit whether a write is confined, and when it
-is refused classifies by **the file's full real path** (`relativeWithin`, links
-resolved at every level):
+is refused classifies by **the file's full real path** (`AtomicFile.checkReadable` with
+`links: "resolve"`: its `resolved`, else `wouldResolve`, links resolved at every level):
 
 - **Confined**: no link at the file or below the root, so the write is not
   refused (the file may have changed since, or vanished).
@@ -63,7 +63,7 @@ refusals into one text would lose the one the user can fix by trying again.
 ## Consequences
 
 A directory whose name merely starts with `..` is no longer read as a link out.
-The language server's refusal still decides containment with `relativeWithin`
+The language server's refusal still decides containment with `classifyLink`
 rather than the refusal's own target. A race between the check and the rename
 remains, because the file system names files by path (see [The MCP server writes
 through one tool, and only the two safe migration
