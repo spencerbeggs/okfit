@@ -1,4 +1,4 @@
-import { lstatSync, readFileSync, readdirSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { NodeServices } from "@effect/platform-node";
 import { Git } from "@effected/git";
@@ -94,9 +94,29 @@ export const treeBytes = (dir: string, base = dir): Record<string, string> => {
 	return out;
 };
 
-/** The working tree, HEAD and status of a checkout: what a skip must leave exactly as it was. */
-export const fingerprint = (dir: string) => ({
-	tree: treeBytes(dir),
-	head: gitOut(dir, ["rev-parse", "HEAD"]),
-	status: gitOut(dir, ["status", "--porcelain"]),
-});
+const IN_PROGRESS = ["MERGE_HEAD", "rebase-merge", "rebase-apply", "CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_LOG"];
+
+/**
+ * Everything a skip must leave exactly as it was: the working tree bytes, HEAD, status, the index, local branches and
+ * tags and stashes, and which in-progress state files exist. Remote-tracking refs are deliberately NOT in it: a fetch
+ * (which a skip after the cheap checks may have run) refreshes them, and they hold no local work.
+ */
+export const fingerprint = (dir: string) => {
+	const gitDir = gitOut(dir, ["rev-parse", "--absolute-git-dir"]);
+	return {
+		tree: treeBytes(dir),
+		head: gitOut(dir, ["rev-parse", "HEAD"]),
+		status: gitOut(dir, ["status", "--porcelain"]),
+		index: gitOut(dir, ["ls-files", "-s"]),
+		refs: gitOut(dir, ["for-each-ref", "refs/heads", "refs/tags", "refs/stash"]),
+		stash: gitOut(dir, ["stash", "list"]),
+		operations: IN_PROGRESS.filter((name) => existsSync(join(gitDir, name))),
+	};
+};
+
+/** An executable shell script that appends `ran` to `marker`, then runs `after` (default nothing). */
+export const writeMarkerScript = (script: string, marker: string, after = ""): string => {
+	writeFileSync(script, `#!/bin/sh\nprintf ran >> '${marker}'\n${after}\n`);
+	chmodSync(script, 0o755);
+	return script;
+};

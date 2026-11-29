@@ -94,9 +94,9 @@ export { applyMigrationFixes, planMigrationFixes } from "./migrate/fix.js";
 export type {
 	MountAction,
 	MountOutcome,
+	MountSkipReason,
 	MountSpec,
 	MountState,
-	SkipReason as MountSkipReason,
 } from "./mounts/plumbing.js";
 export { MountGitError, MountPlumbing } from "./mounts/plumbing.js";
 export type { Reference, ReferenceSource, UnlocatableReference } from "./move/references.js";
