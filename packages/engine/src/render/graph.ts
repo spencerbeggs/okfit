@@ -4,7 +4,7 @@ import type { ConceptRef, SetGraph } from "../graph/runSet.js";
 import { ENGINE_VERSION } from "../version.js";
 import type { Distribution } from "./distribution.js";
 import { DistributionField } from "./distribution.js";
-import { JsonBundle, JsonConfigSource, copyConfigSources } from "./json.js";
+import { JsonBundle, JsonConfigSource, SetDiagnosticsField, copyConfigSources } from "./json.js";
 
 /** One entry of the `nodes` array. @public */
 export const GraphNodeEnvelope = Schema.Struct({
@@ -60,6 +60,8 @@ export type GraphSummary = typeof GraphSummary.Type;
  */
 export const GraphEnvelope = Schema.Struct({
 	schema: Schema.Literal(1),
+	/** The findings of the set itself, when it has some (see `SetDiagnosticsField`). */
+	diagnostics: SetDiagnosticsField,
 	okfit_version: Schema.String,
 	engine_version: Schema.String,
 	producer: Schema.String,

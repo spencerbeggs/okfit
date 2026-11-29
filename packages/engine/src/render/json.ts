@@ -168,6 +168,25 @@ export const JsonErrorEnvelope = Schema.Struct({
 /** @public */
 export type JsonErrorEnvelope = typeof JsonErrorEnvelope.Type;
 
+/**
+ * A set command's envelope key for the findings of the set itself (a checkout whose root config does not parse, a
+ * hostile nested checkout): `diagnostics` with no `bundle` field, present only when the set has some, so a
+ * single-bundle envelope is unchanged.
+ *
+ * @public
+ */
+export const SetDiagnosticsField = Schema.optionalKey(Schema.Array(JsonDiagnostic));
+
+/**
+ * The `diagnostics` key for `findings`, sorted as `validate` sorts them, or nothing when there are none.
+ *
+ * @public
+ */
+export const setDiagnostics = (
+	findings: ReadonlyArray<RenderedDiagnostic>,
+): { readonly diagnostics?: ReadonlyArray<JsonDiagnostic> } =>
+	findings.length === 0 ? {} : { diagnostics: sort(findings).map(toJsonDiagnostic) };
+
 const toJsonDiagnostic = (d: RenderedDiagnostic): JsonDiagnostic => ({
 	source: d.source,
 	file: d.file,

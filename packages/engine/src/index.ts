@@ -136,8 +136,10 @@ export {
 	JsonErrorEnvelope,
 	JsonFixes,
 	JsonSummary,
+	SetDiagnosticsField,
 	json,
 	jsonError,
+	setDiagnostics,
 } from "./render/json.js";
 export { MoveEnvelope, moveEnvelope } from "./render/move.js";
 export {

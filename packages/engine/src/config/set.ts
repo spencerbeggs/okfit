@@ -47,6 +47,11 @@ export interface ReferenceRoot {
 	 * the checkout, or through a link out of the repository. Such a root is not mounted; absent when it does not leave.
 	 */
 	readonly escapes?: true;
+	/**
+	 * The repository is present here but a path inside a declared checkout on the way to the root cannot be read, so
+	 * containment cannot be proved and the root is treated as not mounted; absent otherwise.
+	 */
+	readonly unreadable?: true;
 }
 
 /**
@@ -467,8 +472,20 @@ const readGoverning = (
 		const file = path.join(root, GOVERNING_FILE);
 		const defaults = yield* mergeWithProfile({ extensions: {} });
 		const absent: Governing = { state: "not-mounted", ...defaults, configPath: undefined, issues: [] };
-		if (!(yield* hasEntries(fs, real))) return absent;
 		const { untrusted } = options;
+		// Under a checkout, a read the checkout makes fail is that bundle's finding, named for what failed.
+		const unreadable = (what: "directory" | "okfit.toml", target: string): Governing => ({
+			...absent,
+			state: "invalid",
+			issues:
+				untrusted === undefined ? [] : escapeIssue(options.issueConfig, untrusted, target, what, target, "unreadable"),
+		});
+		const listed = yield* Effect.result(hasEntries(fs, real));
+		if (listed._tag === "Failure") {
+			if (untrusted === undefined) return yield* Effect.fail(listed.failure);
+			return unreadable("directory", root);
+		}
+		if (!listed.success) return absent;
 		if (untrusted !== undefined) {
 			const placed = yield* resolveBoundary({
 				target: file,
@@ -491,9 +508,17 @@ const readGoverning = (
 				};
 			}
 		}
-		if (!(yield* fileExists(fs, file))) return absent;
-
-		const read = yield* readConfigFile(file);
+		const fetched = yield* Effect.result(
+			Effect.flatMap(fileExists(fs, file), (exists) =>
+				exists ? Effect.map(readConfigFile(file), Option.some) : Effect.succeed(Option.none<ConfigRead>()),
+			),
+		);
+		if (fetched._tag === "Failure") {
+			if (untrusted === undefined) return yield* Effect.fail(fetched.failure);
+			return unreadable("okfit.toml", file);
+		}
+		if (Option.isNone(fetched.success)) return absent;
+		const read = fetched.success.value;
 		if (!read.ok) {
 			return {
 				...absent,
@@ -547,7 +572,8 @@ const rejectedIssues = (
 type RootState =
 	| { readonly _tag: "found"; readonly dir: string }
 	| { readonly _tag: "missing" }
-	| { readonly _tag: "escapes" };
+	| { readonly _tag: "escapes" }
+	| { readonly _tag: "unreadable" };
 
 /**
  * Classifies the directory a reference root names under `dir` (a present checkout, or the consumer's own repository),
@@ -567,7 +593,9 @@ const classifyRoot = (
 		const absolute = path.resolve(holder.path, sub);
 		if (sub !== "" && !withinRoot(holder.path, absolute, path)) return { _tag: "escapes" } as const;
 		const placed = yield* resolveBoundary({ target: absolute, anchors: [holder], checkouts });
-		if (placed._tag === "leaves") return { _tag: "escapes" } as const;
+		if (placed._tag === "leaves") {
+			return placed.reason === "unreadable" ? ({ _tag: "unreadable" } as const) : ({ _tag: "escapes" } as const);
+		}
 		if (placed._tag === "absent") return { _tag: "missing" } as const;
 		if (!withinRoot(holder.real, placed.real, path)) return { _tag: "escapes" } as const;
 		return (yield* isDirectory(fs, placed.real))
@@ -639,7 +667,7 @@ const referencesOf = (
 					: repository === project
 						? yield* classifyRoot(fs, path, repository, sub, checkouts)
 						: yield* classifyRoot(fs, path, repository, sub, checkouts).pipe(
-								Effect.orElseSucceed((): RootState => ({ _tag: "escapes" })),
+								Effect.orElseSucceed((): RootState => ({ _tag: "unreadable" })),
 							);
 			roots.set(name, {
 				name,
@@ -648,6 +676,7 @@ const referencesOf = (
 				local: state?._tag === "found" ? Option.some(state.dir) : Option.none<string>(),
 				missing: state?._tag === "missing",
 				...(state?._tag === "escapes" ? { escapes: true as const } : {}),
+				...(state?._tag === "unreadable" ? { unreadable: true as const } : {}),
 			});
 		}
 		return roots;
@@ -1081,11 +1110,26 @@ export const resolveBundleSet = (
 				} else if (rootConfig.config.bundle_set !== undefined) {
 					// The checkout's own globs and tree drive its walk: a glob that does not compile or a walk that fails is
 					// that checkout's finding, not a set that cannot exist.
-					const walked = yield* Effect.result(
-						discover(dir, rootConfig.config.bundle_set.discover, { anchors, checkouts: known }),
+					const globs = rootConfig.config.bundle_set.discover;
+					const broken = yield* Effect.findFirst(globs, (glob) =>
+						Effect.map(Effect.result(GlobPattern.compile(glob)), (compiled) => compiled._tag === "Failure"),
 					);
-					const discovered = walked._tag === "Success" ? walked.success : { bundles: [], rejected: [] };
-					if (walked._tag === "Failure") issues.push(...unreadableIssue(name, rootConfigFile, walked.failure));
+					const walked = Option.isSome(broken)
+						? undefined
+						: yield* Effect.result(discover(dir, globs, { anchors, checkouts: known }));
+					const discovered = walked?._tag === "Success" ? walked.success : { bundles: [], rejected: [] };
+					if (Option.isSome(broken)) {
+						issues.push(
+							...severityIssue(
+								consumerConfig,
+								"bundle-config-invalid",
+								rootConfigFile,
+								`checkout "${name}": the discovery pattern ${JSON.stringify(broken.value)} in its root config ${rootConfigFile} does not compile, so the bundles of checkout "${name}" were not resolved`,
+							),
+						);
+					} else if (walked?._tag === "Failure") {
+						issues.push(...unreadableIssue(name, dir, walked.failure));
+					}
 					issues.push(...rejectedIssues(consumerConfig, discovered.rejected));
 					const wanted = checkout.bundles;
 					// A listed name discovery did not find is not mounted: the direct-naming fallback is for a checkout

@@ -502,3 +502,142 @@ describe("the read-only refusal names the checkout whose access made it read (Y5
 		),
 	);
 });
+
+describe("the branches a checkout controls, each named for what failed", () => {
+	const unreadable = describe.skipIf(process.platform === "win32" || process.getuid?.() === 0);
+
+	unreadable("unreadable files and directories", () => {
+		it.effect("a checkout root config that cannot be read is one set finding; no bundle of the checkout resolves", () =>
+			withDir("okfit-minor-", (dir) =>
+				Effect.gen(function* () {
+					yield* writeTree(dir, {
+						"okfit.toml": `[bundle]\npath = "okf"\n${shared("read-write", 'bundles = ["kit"]\n')}`,
+						"okf/index.md": "# own\n",
+						"bundles/shared/okfit.toml": '[bundle_set]\ndiscover = ["*/okfit.toml"]\n',
+						"bundles/shared/kit/okfit.toml": OWN,
+					});
+					const file = join(dir, "bundles", "shared", "okfit.toml");
+					yield* Effect.promise(() => chmod(file, 0));
+					const set = yield* setAt(dir).pipe(Effect.ensuring(Effect.promise(() => chmod(file, 0o644))));
+					assert.deepStrictEqual(
+						set.bundles.map((b) => b.name),
+						["okf"],
+					);
+					assert.strictEqual(set.issues.length, 1);
+					assert.include(set.issues[0]?.message ?? "", `${file} could not be read`);
+				}),
+			),
+		);
+
+		it.effect("a bundle okfit.toml that cannot be read says so, not that its directory goes through anything", () =>
+			withDir("okfit-minor-", (dir) =>
+				Effect.gen(function* () {
+					yield* writeTree(dir, {
+						"okfit.toml": `${shared("read-write", 'bundles = ["kit"]\n')}`,
+						"bundles/shared/kit/okfit.toml": OWN,
+						"bundles/shared/kit/index.md": "# kit\n",
+					});
+					const file = join(dir, "bundles", "shared", "kit", "okfit.toml");
+					yield* Effect.promise(() => chmod(file, 0));
+					const kit = entryNamed(
+						yield* setAt(dir).pipe(Effect.ensuring(Effect.promise(() => chmod(file, 0o644)))),
+						"kit",
+					);
+					assert.strictEqual(kit.state, "invalid");
+					assert.strictEqual(kit.issues.length, 1);
+					assert.include(kit.issues[0]?.message ?? "", `its okfit.toml cannot be read (${file})`);
+					assert.notInclude(kit.issues[0]?.message ?? "", "its directory");
+				}),
+			),
+		);
+
+		it.effect(
+			"a reference root under an unreadable checkout directory is not mounted and says it cannot be read (Z3)",
+			() =>
+				withDir("okfit-minor-", (dir) =>
+					Effect.gen(function* () {
+						yield* writeTree(dir, {
+							"okfit.toml": `[bundle]\npath = "okf"\n[references.kit]\nrepo = "acme/shared"\npath = "locked/kit"\n${shared("read-write")}`,
+							"okf/index.md": "# own\n",
+							"bundles/shared/README.md": "x\n",
+							"bundles/shared/locked/kit/x.md": "x\n",
+						});
+						const locked = join(dir, "bundles", "shared", "locked");
+						yield* Effect.promise(() => chmod(locked, 0));
+						const set = yield* setAt(dir).pipe(Effect.ensuring(Effect.promise(() => chmod(locked, 0o755))));
+						const root = entryNamed(set, "okf").references.get("kit");
+						assert.isTrue(Option.isNone(root?.local ?? Option.some("wrong")));
+						assert.strictEqual(root?.unreadable, true);
+						assert.isUndefined(root?.escapes);
+						assert.strictEqual(root?.missing, false);
+					}),
+				),
+		);
+	});
+
+	it.effect(
+		"a discovery pattern that does not compile is quoted as a pattern; one that compiles oddly is not a finding",
+		() =>
+			withDir("okfit-minor-", (dir) =>
+				Effect.gen(function* () {
+					const deep = `${"{a,".repeat(300)}b${"}".repeat(300)}/okfit.toml`;
+					yield* writeTree(dir, {
+						"okfit.toml": `[bundle]\npath = "okf"\n${shared("read-write")}`,
+						"okf/index.md": "# own\n",
+						"bundles/shared/okfit.toml": `[bundle_set]\ndiscover = [${JSON.stringify(deep)}]\n`,
+						"bundles/shared/kit/okfit.toml": OWN,
+					});
+					const set = yield* setAt(dir);
+					assert.deepStrictEqual(
+						set.bundles.map((b) => b.name),
+						["okf"],
+					);
+					assert.strictEqual(set.issues.length, 1);
+					assert.include(set.issues[0]?.message ?? "", "the discovery pattern");
+					assert.include(set.issues[0]?.message ?? "", JSON.stringify(deep));
+					assert.include(set.issues[0]?.message ?? "", "does not compile");
+					assert.notInclude(set.issues[0]?.message ?? "", "could not be read");
+
+					// the control: `[unclosed` compiles (as a literal), so it is not a finding
+					yield* writeTree(dir, { "bundles/shared/okfit.toml": '[bundle_set]\ndiscover = ["[unclosed/okfit.toml"]\n' });
+					assert.deepStrictEqual((yield* setAt(dir)).issues, []);
+				}),
+			),
+	);
+
+	it.effect("a parent link out with the bundle directory absent is still refused, and nothing outside is touched", () =>
+		withDir("okfit-minor-", (dir) =>
+			Effect.gen(function* () {
+				yield* writeTree(dir, {
+					"okfit.toml": `${shared("read-write")}[bundles.kit]\npath = "bundles/shared/groups/kit"\n`,
+					"bundles/shared/README.md": "x\n",
+					"outside/README.md": "x\n",
+				});
+				yield* Effect.promise(() => symlink("../../outside", join(dir, "bundles", "shared", "groups")));
+				const { set, calls } = yield* recordedSetAt(dir);
+				const kit = entryNamed(set, "kit");
+				assert.strictEqual(kit.state, "invalid");
+				assertLeaves(kit.issues, "shared", join(dir, "bundles", "shared", "groups"));
+				assert.deepStrictEqual(touching(calls, join(dir, "outside"), join(dir, "bundles", "shared", "groups")), []);
+			}),
+		),
+	);
+
+	it.effect("a checkout declared only in the local file is held to the rule like any other", () =>
+		withDir("okfit-minor-", (dir) =>
+			Effect.gen(function* () {
+				yield* writeTree(dir, {
+					"okfit.toml": '[bundle]\npath = "bundles/shared/kit"\n',
+					"okfit.local.toml": shared("read"),
+					"bundles/shared/README.md": "x\n",
+					...SECRET("outside"),
+				});
+				yield* Effect.promise(() => symlink("../../outside", join(dir, "bundles", "shared", "kit")));
+				const { set, calls } = yield* recordedSetAt(dir);
+				assert.strictEqual(set.checkouts[0]?.declaredIn, "local");
+				assertLeaves(entryNamed(set, "kit").issues, "shared", join(dir, "bundles", "shared", "kit"));
+				assert.deepStrictEqual(touching(calls, join(dir, "outside"), join(dir, "bundles", "shared", "kit")), []);
+			}),
+		),
+	);
+});

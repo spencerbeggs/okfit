@@ -3,7 +3,7 @@ import { DateTime, Schema } from "effect";
 import { ENGINE_VERSION } from "../version.js";
 import type { Distribution } from "./distribution.js";
 import { DistributionField } from "./distribution.js";
-import { JsonBundle, JsonConfigSource, copyConfigSources } from "./json.js";
+import { JsonBundle, JsonConfigSource, SetDiagnosticsField, copyConfigSources } from "./json.js";
 
 /** One entry of the `items` array. @public */
 export const StaleItem = Schema.Struct({
@@ -47,6 +47,8 @@ export type StaleSummary = typeof StaleSummary.Type;
  */
 export const StaleEnvelope = Schema.Struct({
 	schema: Schema.Literal(1),
+	/** The findings of the set itself, when it has some (see `SetDiagnosticsField`). */
+	diagnostics: SetDiagnosticsField,
 	okfit_version: Schema.String,
 	engine_version: Schema.String,
 	producer: Schema.String,

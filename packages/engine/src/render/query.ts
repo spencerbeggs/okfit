@@ -6,7 +6,7 @@ import { Schema } from "effect";
 import { ENGINE_VERSION } from "../version.js";
 import type { Distribution } from "./distribution.js";
 import { DistributionField } from "./distribution.js";
-import { JsonBundle, JsonConfigSource, copyConfigSources } from "./json.js";
+import { JsonBundle, JsonConfigSource, SetDiagnosticsField, copyConfigSources } from "./json.js";
 
 /** The two keys every query envelope gains for a run over a bundle set; both are omitted otherwise. */
 const SET_FIELDS = {
@@ -107,6 +107,8 @@ export const toTrustDrift = (signal: ConceptSignal): TrustDrift | null =>
 /** `okfit query list --format json`'s envelope, schema 1, snake_case. @public */
 export const QueryListEnvelope = Schema.Struct({
 	schema: Schema.Literal(1),
+	/** The findings of the set itself, when it has some (see `SetDiagnosticsField`). */
+	diagnostics: SetDiagnosticsField,
 	okfit_version: Schema.String,
 	engine_version: Schema.String,
 	distribution: DistributionField,

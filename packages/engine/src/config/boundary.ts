@@ -170,18 +170,23 @@ export const escapeText = (input: {
 	readonly checkout: string;
 	readonly link: string;
 	readonly reason: "link" | "unreadable";
+	/** What the refusal means for the caller: a reader did not load it (default); a writer wrote nothing. */
+	readonly outcome?: "not-loaded" | "not-written";
 }): string => {
 	const { subject, what, checkout, link, reason } = input;
+	const outcome = input.outcome === "not-written" ? "nothing was written" : "it was not loaded";
 	if (what === "path") {
 		return reason === "link"
-			? `${subject} goes through a link stored in checkout "${checkout}" that leaves the checkout (${link}), or one that cannot be resolved`
-			: `${subject} goes through a path inside checkout "${checkout}" that cannot be read (${link}), so containment cannot be proved`;
+			? `${subject} goes through a link stored in checkout "${checkout}" that leaves the checkout (${link}), or one that cannot be resolved, so ${outcome}`
+			: `${subject} goes through a path inside checkout "${checkout}" that cannot be read (${link}), so containment cannot be proved and ${outcome}`;
 	}
 	const head = `bundle "${subject}" of checkout "${checkout}"`;
 	if (reason === "unreadable") {
-		return `${head}: its ${what} goes through a path inside the checkout that cannot be read (${link}), so containment cannot be proved and it was not loaded`;
+		return what === "directory"
+			? `${head}: its directory goes through a path inside the checkout that cannot be read (${link}), so containment cannot be proved and ${outcome}`
+			: `${head}: its okfit.toml cannot be read (${link}), so ${outcome}`;
 	}
 	return what === "directory"
-		? `${head}: its directory goes through a link that leaves the checkout (${link}), or one that cannot be resolved, so it was not loaded`
-		: `${head}: its okfit.toml is a link that leaves the checkout or the bundle's directory (${link}), so it was not loaded`;
+		? `${head}: its directory goes through a link that leaves the checkout (${link}), or one that cannot be resolved, so ${outcome}`
+		: `${head}: its okfit.toml is a link that leaves the checkout or the bundle's directory (${link}), so ${outcome}`;
 };

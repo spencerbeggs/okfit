@@ -3,7 +3,7 @@ import { CONFIG_SCHEMA_VERSION } from "@okfit/core";
 import { Schema } from "effect";
 import type { ContextBundle } from "../config/contextBundles.js";
 import type { BundleState } from "../config/set.js";
-import { JsonConfigSource, copyConfigSources } from "./json.js";
+import { JsonConfigSource, SetDiagnosticsField, copyConfigSources } from "./json.js";
 
 /** One enumerated value of a `fields[]` entry. @public */
 export const ContextFieldValue = Schema.Struct({
@@ -137,6 +137,8 @@ export type ContextBundleEnvelope = typeof ContextBundleEnvelope.Type;
  */
 export const ContextEnvelope = Schema.Struct({
 	schema: Schema.Literal(1),
+	/** The findings of the set itself, when it has some (see `SetDiagnosticsField`). */
+	diagnostics: SetDiagnosticsField,
 	config_schema_version: Schema.String,
 	cli_version: Schema.NullOr(Schema.String),
 	project_root: Schema.String,

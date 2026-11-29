@@ -4,7 +4,7 @@ import { SkipReason } from "../sync/run.js";
 import { ENGINE_VERSION } from "../version.js";
 import type { Distribution } from "./distribution.js";
 import { DistributionField } from "./distribution.js";
-import { JsonBundle, JsonConfigSource, copyConfigSources } from "./json.js";
+import { JsonBundle, JsonConfigSource, SetDiagnosticsField, copyConfigSources } from "./json.js";
 
 /** @public */
 export const SyncModeEnvelope = Schema.Struct({
@@ -71,6 +71,8 @@ export type SyncBundleEnvelope = typeof SyncBundleEnvelope.Type;
  */
 export const SyncEnvelope = Schema.Struct({
 	schema: Schema.Literal(1),
+	/** The findings of the set itself, when it has some (see `SetDiagnosticsField`). */
+	diagnostics: SetDiagnosticsField,
 	okfit_version: Schema.String,
 	engine_version: Schema.String,
 	distribution: DistributionField,
