@@ -100,6 +100,30 @@ describe("a bundle set that cannot exist is a refused request", () => {
 		}),
 	);
 
+	it.effect("a bundle inside another exits 64 and names both declarations, whatever the access", () =>
+		Effect.gen(function* () {
+			const nested = {
+				"okfit.toml":
+					'[bundle]\npath = "."\nprofile = "none"\n\n[checkouts.shared]\nrepo = "acme/shared"\npath = "bundles/shared"\naccess = "read"\nbundles = ["kit"]\n',
+				"index.md": "# Index\n",
+				"bundles/shared/kit/okfit.toml": OWN_CONFIG,
+				"bundles/shared/kit/index.md": "# Index\n",
+			};
+			for (const args of [["validate"], ["sync"], ["validate", "--format", "json"]]) {
+				const { result } = yield* inSandbox(nested, args);
+				assert.strictEqual(result.exitCode, 64, `${args.join(" ")}: ${result.stderr}`);
+				if (!args.includes("json")) {
+					assert.include(result.stderr, "bundles may not be nested");
+					assert.include(result.stderr, "move one of them");
+					assert.include(result.stderr, "[bundle]");
+					assert.include(result.stderr, "[checkouts.shared]");
+				} else {
+					assert.strictEqual((JSON.parse(result.stdout) as ErrorEnvelope).error.tag, "BundleSetConfigError");
+				}
+			}
+		}),
+	);
+
 	it.effect("one name declared twice exits 64 for every command that reads config", () =>
 		Effect.gen(function* () {
 			const seed = {

@@ -247,4 +247,19 @@ describe("okfit sync over a bundle set", () => {
 			assert.include(refused.stderr, 'Bundle "kit" is read-only');
 		}).pipe(Effect.provide(TestPlatform)),
 	);
+
+	it.effect("names an invalid bundle on stderr and exits with its finding's code instead of doing nothing", () =>
+		Effect.gen(function* () {
+			const sandbox = yield* repoWith({
+				"okfit.toml": '[bundles.mm]\npath = "mm"\n',
+				"mm/okfit.toml": "this is = = not toml\n",
+				"mm/index.md": "# Index\n",
+			});
+			const result = yield* runOkfit(["sync", "--bundle", "mm"], sandbox);
+			assert.strictEqual(result.exitCode, 1, result.stderr);
+			assert.include(result.stderr, "bundle-config-invalid");
+			assert.include(result.stderr, "mm/okfit.toml");
+			assert.strictEqual(yield* read(sandbox, "mm/index.md"), "# Index\n");
+		}).pipe(Effect.provide(TestPlatform)),
+	);
 });

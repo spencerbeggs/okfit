@@ -1,4 +1,4 @@
-import { CliFormat, CliInteractive } from "@effected/cli-kit";
+import { CliExit, CliFormat, CliInteractive } from "@effected/cli-kit";
 import { Git } from "@effected/git";
 import { CurrentDistribution } from "@effected/kit";
 import { Timestamp } from "@okfit/core";
@@ -8,6 +8,8 @@ import {
 	SyncEnvelope,
 	SyncPublicationConflictError,
 	assertWritable,
+	collect,
+	forDiagnostics,
 	jsonError,
 	provideConfig,
 	stampPublication,
@@ -30,7 +32,7 @@ import {
 } from "../internal/bundle-set.js";
 import { Format, withFormat } from "../internal/format.js";
 import { rootFlag } from "../internal/root.js";
-import { displayRoot } from "../render/human.js";
+import { displayRoot, line } from "../render/human.js";
 import { humanClockWarning, humanPublication, humanSync } from "../render/sync.js";
 import { CLI_VERSION } from "../version.js";
 import { syncWithConfirm } from "./sync-confirm.js";
@@ -215,12 +217,20 @@ export const syncCommand = Command.make(
 					? { writable: selected.filter((entry) => entry.state === "present"), skipped: [] }
 					: writablePresent(selected);
 				const results: Array<{ readonly entry: BundleEntry; readonly result: SyncResult }> = [];
+				// An invalid bundle is never written: say why on stderr, as validate does, and exit with its finding's code.
+				let invalidCode = 0;
 				// A bundle skipped as read-only is a note, not part of the run: headings only when more than one bundle is.
 				const grouped = selected.length - skipped.length > 1;
 				for (const entry of selected) {
 					if (entry.state === "not-mounted") {
 						// A note, like the skipped one: on stderr in every format, so a JSON document is all of stdout.
 						yield* Console.error(notMountedLine(set, entry, path));
+						continue;
+					}
+					if (entry.state === "invalid") {
+						const findings = collect([], entry.issues, [], [], entry.name);
+						for (const finding of findings) yield* Console.error(line(finding));
+						invalidCode = Math.max(invalidCode, forDiagnostics(findings));
 						continue;
 					}
 					if (!writable.includes(entry)) continue;
@@ -255,6 +265,7 @@ export const syncCommand = Command.make(
 					}
 				}
 				yield* printSkipped(skipped);
+				if (invalidCode > 0) yield* CliExit.set(invalidCode);
 
 				if (input.format === "json") {
 					// The top-level modes are the one bundle's when the run holds one, else the project's own `[bundle]`'s;

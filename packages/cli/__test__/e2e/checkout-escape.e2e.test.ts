@@ -9,6 +9,7 @@ import { Effect } from "effect";
 import { makeSandbox, writeSeedInto } from "./utils/fixtures.js";
 import { runOkfit } from "./utils/okfit.js";
 import { TestPlatform } from "./utils/platform.js";
+import { commit, initRepo } from "./utils/repo.js";
 import { OWN_CONFIG, note } from "./utils/set.js";
 
 const LEAK = "SECRET-DESCRIPTION-DO-NOT-PRINT";
@@ -61,6 +62,8 @@ const scenario = () =>
 				"leak.md": note(`description: ${LEAK}\n`),
 			});
 			await symlink("../../../secret", join(sandbox.cwd, "bundles", "shared", "kit"));
+			await initRepo(sandbox.cwd, sandbox.env);
+			await commit(sandbox.cwd, { message: "seed", authoredAt: "2026-09-02T00:00:00+00:00" }, sandbox.env);
 		});
 		return {
 			sandbox,
@@ -120,6 +123,14 @@ describe("a checkout's bundle directory that links out of the checkout", () => {
 			assert.strictEqual(runs.validateJson.exitCode, 1, runs.validateJson.stderr);
 			assert.strictEqual(runs.validate.exitCode, 1, runs.validate.stderr);
 			assert.include(runs.validate.stdout, "leaves the checkout");
+
+			// sync says why it skipped the invalid bundle, on stderr, and exits with the finding's code (error: 1)
+			for (const name of ["syncKit", "sync", "syncJson"] as const) {
+				assert.strictEqual(runs[name].exitCode, 1, `${name}: ${runs[name].stderr}`);
+				assert.include(runs[name].stderr, "bundle-config-invalid", name);
+				assert.include(runs[name].stderr, 'bundle "kit" of checkout "shared"', name);
+			}
+			assert.doesNotThrow(() => JSON.parse(runs.syncJson.stdout));
 
 			// the own bundle still answers, and the invalid one lists no concepts
 			const list = JSON.parse(runs.list.stdout) as { readonly items: ReadonlyArray<{ readonly id: string }> };
