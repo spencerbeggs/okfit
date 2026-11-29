@@ -1,0 +1,89 @@
+---
+type: Decision
+title: A missing mount is not mounted, never an error, and a set with no bundle of its own has no bundle to serve
+description: A declared bundle that is absent, empty or has no okfit.toml is not mounted, listed with that state, and never changes an exit code; a config that describes a set with no bundle of its own makes okfit context report null bundle fields, makes the MCP server and the language server refuse to serve, and the plugin hooks list the bundles.
+tags:
+  - architecture
+  - compat
+sources:
+  - resource: ../../packages/engine/src/config/set.ts
+    title: describesOwnBundle and the not-mounted state.
+  - resource: ../../packages/engine/src/render/context.ts
+    title: The nullable bundle_root and index_path of the context envelope.
+  - resource: ../../packages/mcp/src/internal/toolContext.ts
+    title: The MCP server's refusal.
+  - resource: ../../packages/lsp/src/session/registry.ts
+    title: The language server's no-own-bundle handling.
+  - resource: ../../plugin/hooks/session-start/orientation.sh
+    title: The session hook for a set with no bundle of its own.
+  - resource: ../../plugin/hooks/post-tool-use/validate.sh
+    title: The validate hook over a set.
+generated:
+  by: okfit/claude-code
+  at: 2026-11-29T06:10:17Z
+status: draft
+x-okfit-integrity:
+  generated:
+    body: 56cbb24bfeb72094
+---
+
+# A missing mount is not mounted, never an error, and a set with no bundle of its own has no bundle to serve
+
+## Context
+
+A repository checked out without its mounts must still work: a private bundle is
+absent in a public clone, a submodule is not initialised in CI. A knowledge
+repository's own root config describes bundles and has no bundle of its own, so
+every front end that assumed "the `[bundle]` bundle" needs an answer.
+
+## Decision
+
+**A bundle that is not there is "not mounted".** A declared bundle whose
+directory is absent or empty, or that holds files but has no `okfit.toml`, has
+state `not-mounted`. It is listed with that state (a `bundles` entry, a `bundle
+<name> (<path>): not mounted` line) and nothing else is reported about it. It
+never changes an exit code. A plain `stale` on a single not-mounted bundle exits
+`0` with a note. A project that declares only its own
+`[bundle]` and whose root is missing keeps today's failure naming the root,
+because nothing declared a set, so nothing is optional. A named reference whose
+root is absent is `reference-not-mounted` (see [A reference to another bundle or
+to code is name:path](named-references.md)).
+
+**A set with no bundle of its own.** A config has a bundle of its own when it
+has a `[bundle]` table, or declares no `[bundles]`, `[checkouts]` or
+`[bundle_set]` at all (the default `okf` path then applies). One that declares a
+set and no `[bundle]` has none. For it:
+
+- `okfit context` reports `bundle_root: null`, `index_path: null` and
+  `index_exists: false`, with `profile`, `profile_requested` and `trust` null and
+  `types` and `tags` empty, never the first declared bundle; `bundles` lists
+  them. Text output says the project declares a bundle set with no bundle of its
+  own and lists the bundles. The two fields widen from string to string or null,
+  a value existing projects never see.
+- **The MCP server** refuses every tool call with a message that says the server
+  serves one bundle and points to the CLI, rather than falling back to the
+  default `okf/` the config no longer implies.
+- **The language server** logs the same reason once per folder and serves no
+  session and no diagnostics for it.
+- **The session hook** prints "this project declares a bundle set and no bundle
+  of its own", the config path and the declared bundles by name, state, access
+  and path, never a path as a bundle root.
+- **The validate hook** validates an edited file that lies inside any present
+  declared bundle (it reads the list from `okfit context` and lets `okfit
+  validate <file>` resolve the holder), notes a read-only bundle, and is a no-op
+  for a file in no present bundle and for a shell write.
+
+## Alternatives rejected
+
+Failing when a mount is absent would break every checkout without the mounts and
+the public-repository case. Pointing `bundle_root` at the first declared bundle
+would orient an agent on someone else's bundle. Serving the first bundle from MCP
+and the language server was rejected for the same reason; serving every bundle is
+slice 4.
+
+## Consequences
+
+A typed consumer of the context envelope must accept null in two fields. An agent
+that edits a bundle of a set from a front end that serves one bundle gets no
+language-server diagnostics (see [The MCP server, the language server and the VS
+Code extension serve one bundle](../limitations/single-bundle-front-ends.md)).

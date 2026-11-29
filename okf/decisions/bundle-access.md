@@ -1,0 +1,78 @@
+---
+type: Decision
+title: Access is read or read-write, and okfit's own writers refuse a read-only bundle
+description: A bundle's access is read or read-write; a checkout's access narrows what its bundles may do and never widens it; sync, verify, the migration fixes and mv refuse a read-only bundle before any write, skipping it with a note in a run over every bundle and refusing it with exit 64 when it is named. Enforcement against an agent's own edits is deferred, and a hook is a guard, not a control.
+tags:
+  - architecture
+  - security
+sources:
+  - resource: ../../packages/engine/src/config/access.ts
+    title: assertWritable, writableOf and the guardWrite each writer runs.
+  - resource: ../../packages/engine/src/config/set.ts
+    title: How a bundle's access is derived from its checkout and its own table.
+  - resource: ../../packages/engine/src/errors.ts
+    title: BundleReadOnlyError, a refused request with exit 64.
+  - resource: ../../packages/cli/src/internal/bundle-set.ts
+    title: writablePresent and printSkipped.
+  - resource: https://github.com/spencerbeggs/okfit/issues/444
+    title: The design questions this Decision answers.
+generated:
+  by: okfit/claude-code
+  at: 2026-11-29T06:10:17Z
+status: draft
+x-okfit-integrity:
+  generated:
+    body: 95facf08d92f2182
+---
+
+# Access is read or read-write, and okfit's own writers refuse a read-only bundle
+
+## Context
+
+A code repository mounts bundles it may read and bundles it may also write to.
+okfit's writers (`sync`, `verify`, the migration fixes, `mv`) must not change
+a bundle the repository was meant only to read. Finer rules than read and
+read-write are out of scope.
+
+## Decision
+
+Access is `read` or `read-write`.
+
+- The project's own `[bundle]` bundle is always read-write. A bundle declared
+  with `[bundles.<name>]` or discovered by `bundle_set` is read-write unless its
+  table says `access`.
+- A bundle that comes from `[checkouts.<name>]` takes the checkout's `access`,
+  which **defaults to `read`** when omitted. A `[bundles.<name>]` table that
+  points at the checkout's bundle may narrow it, never widen it: the result is
+  the narrower of the two. The design says the knowledge repository's
+  `[contribute]` combines too; in slice 1 `[contribute]` is parsed and not
+  consulted, so only the checkout and the bundle's own table decide.
+- **okfit's own writers refuse a read-only bundle before any write.** `sync`,
+  `verify` (and `--revoke`), the migration fixes (`validate --fix`) and `mv` call
+  one guard on the bundle's entry. A run over every bundle **skips** a
+  read-only bundle with a note on stderr (`note: skipped bundle "<name>":
+  read-only (checkout "<checkout>")`) and does not fail; a run that **names**
+  the bundle, or a file in it, is refused with `BundleReadOnlyError`, exit `64`.
+  A dry run writes nothing and is not refused.
+- **Enforcement against an agent's own edits is deferred.** The plugin's
+  `PostToolUse` hook only notes that an edited file lies in a read-only bundle,
+  after the write has landed; it is a guard for agents that run the plugin, not
+  a control. The real control is the permissions of the repository that holds
+  the bundle. Stopping a write before it lands needs a `PreToolUse` hook, which
+  revisits [The validate hook fires PostToolUse, not
+  PreToolUse](plugin-posttooluse-not-pretooluse.md); that is slice 3.
+
+## Alternatives rejected
+
+Refusing the whole run when any bundle is read-only would make `sync` unusable in
+a repository that mounts a shared bundle. Silently skipping a named bundle would
+let a user believe a write happened. Letting a consumer widen a checkout's access
+would let one repository grant itself rights the knowledge repository withheld.
+
+## Consequences
+
+The engine's `entry` option on each writer stays optional until the front ends
+that call single-bundle writers (MCP, the language server) carry a set, so a
+direct engine caller that omits it is unguarded; every CLI path passes it. A
+mounted bundle with a default checkout access is read-only until the consumer
+writes `access = "read-write"`.

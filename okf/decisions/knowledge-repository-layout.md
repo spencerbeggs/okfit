@@ -1,0 +1,87 @@
+---
+type: Decision
+title: A knowledge repository is flat, one directory per bundle, and one or several repositories are both supported
+description: okfit supports several bundles from one knowledge repository and one bundle per repository; a knowledge repository holds one directory per bundle, each with its own okfit.toml, and an optional root okfit.toml with bundle_set and contribute.
+tags:
+  - architecture
+  - config
+sources:
+  - resource: ../../packages/engine/src/config/set.ts
+    title: "discover and resolveBundleSet: bundle_set.discover globs name the okfit.toml of each bundle; a checkout's root config is read for them."
+  - resource: ../../packages/core/src/OkfitConfig.ts
+    title: The bundle_set, checkouts and contribute tables.
+  - resource: https://github.com/spencerbeggs/okfit/issues/444
+    title: The design questions this Decision answers.
+generated:
+  by: okfit/claude-code
+  at: 2026-11-29T06:10:17Z
+status: draft
+x-okfit-integrity:
+  generated:
+    body: 483df539fba5d92f
+---
+
+# A knowledge repository is flat, one directory per bundle, and one or several repositories are both supported
+
+## Context
+
+Git hosts grant access per repository. A bundle that must be hidden from the
+readers of another needs its own repository; bundles that share readers are
+easier to keep in one. Selecting directories from one repository saves reading,
+not access.
+
+## Decision
+
+okfit supports both: **several bundles from one knowledge repository**, and
+**one bundle per repository**. A repository that holds one bundle is a
+knowledge repository of one.
+
+A **knowledge repository** holds bundles and config only. Its layout is flat:
+
+```text
+okf-sandbox
+  okfit.toml          optional root config: bundle_set and contribute
+  patterns/okfit.toml
+  kit/okfit.toml
+```
+
+- Each bundle is one directory at the top level and carries its own
+  `okfit.toml` with `[bundle] path = "."`. That file says what the bundle is
+  and how it validates, and travels with it.
+- The optional root `okfit.toml` carries `[bundle_set] discover = ["*/okfit.toml"]`
+  (globs relative to the config file's directory, naming the `okfit.toml` of each bundle) and `[contribute]`. With
+  `discover`, `okfit validate` at the repository root validates every bundle
+  without listing each one. The root config has no `[bundle]` table, so it has no bundle of its own.
+- A consumer's `[checkouts.<name>]` takes the bundles a checkout's root config
+  discovers, or a subset named in `bundles = [...]`. A listed name the checkout
+  does not hold is not mounted. Each selected bundle sits at
+  `<checkout path>/<name>`.
+- A bundle can also be declared directly with `[bundles.<name>] path = "..."`,
+  with no checkout. A `[bundles.<name>]` that points at a checkout's bundle
+  narrows its access instead of declaring a second bundle.
+- Two bundles with the same name, or the same real directory, are a config
+  error that names both declarations (exit 64).
+- Every path in a config, `bundle_set.discover` included, resolves against that
+  config's project root, as `bundle.path` does, not against a `.config/`
+  directory.
+
+## Alternatives rejected
+
+One repository per bundle only would force a repository for every bundle that
+shares readers, which is cost with no access benefit. One repository only would
+make a hidden bundle impossible. A nested layout (bundles under a `bundles/`
+directory of the knowledge repository) adds a path segment every consumer would
+repeat; a flat layout lets the repository root be the bundle set. Requiring each
+bundle to be listed in the root config was rejected for the discovery glob,
+which is how the sandbox replaces its hand-written validate script.
+
+## Consequences
+
+A directory the discovery glob matches whose name is not a valid bundle name is
+skipped with a `bundle-config-invalid` finding that names the rule (see
+[The terms bundle set, checkout, knowledge repository and reference
+root](bundle-set-terms.md)). A checkout whose root config cannot be parsed
+resolves none of its bundles and reports one `bundle-config-invalid` finding on
+the set; the run continues. `[contribute]` is parsed and not acted on in slice 1
+(see [Agents submit per task and generated files are regenerated, not
+merged](concurrent-writers.md)).
