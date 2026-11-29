@@ -72,12 +72,11 @@ export const scanLinks = (
 				});
 				continue;
 			}
-			const reason = yield* confineReal(root, path.join(root, link.path)).pipe(
+			// `allowBase`: a link that resolves to the bundle root itself is inside the bundle (and never walked).
+			const reason = yield* confineReal(root, path.join(root, link.path), { allowBase: true }).pipe(
 				Effect.match({ onFailure: (error) => error.reason, onSuccess: () => undefined }),
 			);
-			// `empty`: the link resolves to the bundle root itself, which is inside the bundle (and never walked).
-
-			if (reason === undefined || reason === "empty") continue;
+			if (reason === undefined) continue;
 			directories.push({
 				file: link.path,
 				message: `symbolic link to a directory ${reason === "outside" ? RESOLVES_OUTSIDE : COULD_NOT_RESOLVE}; nothing under it is read or part of the bundle`,

@@ -1,5 +1,7 @@
+import type { MemoryFileSystemSpies } from "@effected/memfs";
+import { MemoryFileSystem } from "@effected/memfs";
 import type { LoadedBundle } from "@okfit/core";
-import { Effect, FileSystem, Layer, Option } from "effect";
+import { Layer, Option } from "effect";
 import type { ReferenceRoot } from "../../src/config/set.js";
 import type { ReferenceContext } from "../../src/validate/references.js";
 import { TestPlatform } from "./platform.js";
@@ -35,47 +37,22 @@ export const contextOf = (
 });
 
 /**
- * The live test platform with its `FileSystem` replaced by one that appends `<method> <path>` to `calls` before
- * delegating, for the methods that read the disk: a test asserts that no call names a path that must never be touched.
+ * The live test platform with its `FileSystem` observed by the kit's recorder, mirrored into `calls` as
+ * `<method> <path>` (one entry per path argument, in call order) for every member that is called: a test asserts that
+ * no call names a path that must never be touched. A member core derives from another records both (`readFileString`,
+ * then `readFile`).
  */
-export const recordingPlatform = (calls: Array<string>) =>
-	Layer.merge(
-		TestPlatform,
-		Layer.effect(
-			FileSystem.FileSystem,
-			Effect.gen(function* () {
-				const base = yield* FileSystem.FileSystem;
-				const noted =
-					<A, B>(method: string, call: (path: string) => Effect.Effect<A, B>) =>
-					(path: string) =>
-						Effect.suspend(() => {
-							calls.push(`${method} ${path}`);
-							return call(path);
-						});
-				return {
-					...base,
-					exists: noted("exists", (p) => base.exists(p)),
-					stat: noted("stat", (p) => base.stat(p)),
-					lstat: noted("lstat", (p) => base.lstat(p)),
-					realPath: noted("realPath", (p) => base.realPath(p)),
-					readFile: noted("readFile", (p) => base.readFile(p)),
-					readFileString: (p: string, encoding?: string) =>
-						Effect.suspend(() => {
-							calls.push(`readFileString ${p}`);
-							return base.readFileString(p, encoding);
-						}),
-					readDirectory: (p: string, options?: { readonly recursive?: boolean }) =>
-						Effect.suspend(() => {
-							calls.push(`readDirectory ${p}`);
-							return base.readDirectory(p, options);
-						}),
-					readLink: noted("readLink", (p) => base.readLink(p)),
-					open: (p: string, options?: { readonly flag?: FileSystem.OpenFlag; readonly mode?: number }) =>
-						Effect.suspend(() => {
-							calls.push(`open ${p}`);
-							return base.open(p, options);
-						}),
-				} as FileSystem.FileSystem;
-			}),
-		).pipe(Layer.provide(TestPlatform)),
-	);
+export const recordingPlatform = (calls: Array<string>) => {
+	const recorder = MemoryFileSystem.recorder();
+	const spies = Object.fromEntries(
+		Object.entries(recorder.spies).map(([method, spy]) => [
+			method,
+			(...args: ReadonlyArray<unknown>) => {
+				(spy as (...a: ReadonlyArray<unknown>) => void)(...args);
+				const last = recorder.calls.at(-1);
+				for (const path of last?.paths ?? []) calls.push(`${method} ${path}`);
+			},
+		]),
+	) as MemoryFileSystemSpies;
+	return Layer.provideMerge(MemoryFileSystem.layerSpied(spies), TestPlatform);
+};

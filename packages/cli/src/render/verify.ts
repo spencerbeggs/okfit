@@ -153,18 +153,17 @@ const paragraphs = (lines: ReadonlyArray<string>): Document => lines.map(fact);
  *
  * @public
  */
-export const humanVerifyDoc = (input: VerifyLines): Document => [
-	...priorLines(input).map(fact),
-	fact(
-		input.dryRun
-			? `would verify ${input.id} by ${input.by} at ${input.at}${statusSuffixOf(input.status)} (dry run, nothing written)`
-			: `verified ${input.id} by ${input.by} at ${input.at}${statusSuffixOf(input.status)}`,
-	),
-	...(input.dryRun ? [fact("would write:"), fragmentBlock(input.fragment)] : []),
-	...(input.dryRun && input.statusFragment !== null
-		? [fact("would set status:"), fragmentBlock(input.statusFragment)]
-		: []),
-];
+export const humanVerifyDoc = (input: VerifyLines): Document =>
+	Doc.concat(
+		priorLines(input).map(fact),
+		fact(
+			input.dryRun
+				? `would verify ${input.id} by ${input.by} at ${input.at}${statusSuffixOf(input.status)} (dry run, nothing written)`
+				: `verified ${input.id} by ${input.by} at ${input.at}${statusSuffixOf(input.status)}`,
+		),
+		input.dryRun && [fact("would write:"), fragmentBlock(input.fragment)],
+		input.dryRun && input.statusFragment !== null && [fact("would set status:"), fragmentBlock(input.statusFragment)],
+	);
 
 /**
  * The `Doc` form of `humanVerifyBatch`; plain output is byte-identical
@@ -172,23 +171,24 @@ export const humanVerifyDoc = (input: VerifyLines): Document => [
  *
  * @public
  */
-export const humanVerifyBatchDoc = (input: VerifyBatchLines): Document => [
-	...paragraphs(input.skipped.map((entry) => skippedLine(entry, input))),
-	...input.verified.flatMap((entry) =>
-		input.dryRun
-			? [
-					fact(`would verify ${entry.id} by ${input.by} at ${input.at}`),
-					fact("would write:"),
-					fragmentBlock(entry.fragment),
-				]
-			: [fact(`verified ${entry.id} by ${input.by} at ${input.at}`)],
-	),
-	fact(
-		input.dryRun
-			? `would verify ${input.verified.length}, skipped ${input.skipped.length} (dry run, nothing written)`
-			: `verified ${input.verified.length}, skipped ${input.skipped.length}`,
-	),
-];
+export const humanVerifyBatchDoc = (input: VerifyBatchLines): Document =>
+	Doc.concat(
+		paragraphs(input.skipped.map((entry) => skippedLine(entry, input))),
+		input.verified.flatMap((entry) =>
+			input.dryRun
+				? [
+						fact(`would verify ${entry.id} by ${input.by} at ${input.at}`),
+						fact("would write:"),
+						fragmentBlock(entry.fragment),
+					]
+				: [fact(`verified ${entry.id} by ${input.by} at ${input.at}`)],
+		),
+		fact(
+			input.dryRun
+				? `would verify ${input.verified.length}, skipped ${input.skipped.length} (dry run, nothing written)`
+				: `verified ${input.verified.length}, skipped ${input.skipped.length}`,
+		),
+	);
 
 /** `humanRevoke`'s input shape. @public */
 export interface RevokeLines {
