@@ -1,6 +1,5 @@
 import { AtomicFile } from "@effected/files";
 import { Effect } from "effect";
-import { dangles } from "../confinement.js";
 import { detectNewline, stripBom } from "../verify/locate.js";
 
 /**
@@ -61,15 +60,11 @@ export const readOptionalOrSkip = (root: string, target: string) =>
 			// the real root (`Absent`, or `Confined` once the file appeared) is absent or changed; a location outside it,
 			// or one that cannot be resolved, is a link out.
 			return AtomicFile.checkReadable(target, { confineTo: root, links: "resolve" }).pipe(
-				// `Absent` is also what the kit answers for a dangling link that points inside the root; sync skips it.
-				Effect.flatMap((now) =>
-					(now._tag === "Absent" ? dangles(root, target) : Effect.succeed(false)).pipe(
-						Effect.map((dangling) => [now, dangling] as const),
-					),
-				),
+				// `Absent` is also what the kit answers for a dangling link that points inside the root; it names that link in
+				// `danglingLink`, and sync skips it.
 				Effect.map(
-					([now, dangling]) =>
-						(now._tag === "Refused" || dangling
+					(now) =>
+						(now._tag === "Refused" || (now._tag === "Absent" && now.danglingLink !== undefined)
 							? { skip: "symlink-escape" as const }
 							: absent
 								? { text: undefined, bom: "", newline: "\n" as const }

@@ -1,7 +1,7 @@
 import { AtomicFile } from "@effected/files";
 import { confineReal } from "@effected/walker";
 import type { LoadedBundle } from "@okfit/core";
-import { Effect, FileSystem, Path } from "effect";
+import { Effect, Path } from "effect";
 
 /**
  * OKF 0.3 section 3.2: a consumer does not follow a symbolic link out of the bundle. Whether the file `relative`
@@ -37,19 +37,6 @@ export const escapesBundle = Effect.fn("okfit/confinement/escapesBundle")(functi
 	if (bundle.diagnostics.some((entry) => entry.code === "symlink-escape" && entry.file === relative)) return true;
 	return yield* escapesRoot(bundle.root, relative);
 });
-
-/**
- * Whether `target` is, or lies under, a dangling link that points inside `root`: `AtomicFile.checkReadable` with
- * `links: "resolve"` answers `Absent` for it, as for a missing file, while the write refuses it at the link, and a refusing entry that does not resolve
- * has no `target`. A link that dangles is not a place a read or a write can reach, so sync skips it as a link out.
- *
- * @internal
- */
-export const dangles = (root: string, target: string) =>
-	Effect.map(
-		AtomicFile.checkConfined(target, { confineTo: root }),
-		(confinement) => confinement._tag === "Refused" && confinement.target === undefined,
-	);
 
 /**
  * What stands at `file` under `root` when a write to it is checked with the kit's own rule: the answer of
@@ -92,21 +79,19 @@ export const classifyLink = Effect.fn("okfit/confinement/classifyLink")(function
 	// The kit's read rule with links resolved answers where the file really is (`resolved`), or where it would land when
 	// it does not resolve (`wouldResolve`); both are compared against the root's real path.
 	const read = yield* AtomicFile.checkReadable(absolute, { confineTo: root, links: "resolve" });
-	// The kit reads a dangling link that stays inside the root as an absent file; the write refused it at the link
-	// (`target` is absent when the refusing entry does not resolve), and a link that dangles is a link out here.
-	if (read._tag === "Absent" && confinement.target === undefined) {
+	// The kit reads a dangling link that stays inside the root as an absent file (`Absent`), and names the first dangling
+	// link the walk followed in `danglingLink`; a link that dangles is a link out here.
+	if (read._tag !== "Confined" && read.danglingLink !== undefined) {
 		const dangling: LinkClassification = { _tag: "Outside" };
 		return dangling;
 	}
-	const realRoot =
-		read._tag === "Confined" ? yield* Effect.flatMap(FileSystem.FileSystem, (fs) => fs.realPath(root)) : read.root;
 	const location =
 		read._tag === "Refused"
 			? (read.resolved ?? read.wouldResolve)
 			: read._tag === "Absent"
 				? read.wouldResolve
 				: read.path;
-	const relative = location === undefined ? undefined : path.relative(realRoot, location);
+	const relative = location === undefined ? undefined : path.relative(read.root, location);
 	const classified: LinkClassification =
 		relative === undefined || relative === "" || relative.split(path.sep)[0] === ".." || path.isAbsolute(relative)
 			? { _tag: "Outside" }
