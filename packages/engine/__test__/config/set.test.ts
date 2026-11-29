@@ -299,6 +299,36 @@ describe("resolveBundleSet: checkouts", () => {
 			}),
 		),
 	);
+
+	it.effect("carries branch, managed, bundles, layout, startHere and repoRaw", () =>
+		withDir("okfit-set-", (dir) =>
+			Effect.gen(function* () {
+				yield* writeTree(dir, {
+					"okfit.toml": `${consumer("")}[checkouts.sub]\nrepo = "o/sub"\npath = ".repos/sub"\nkind = "submodule"\nbranch = "release/1.x"\nbundles = ["aa", "bb"]\nlayout = "Flat."\nstart_here = "docs/index.md"\n[checkouts.cl]\nrepo = "https://github.com/o/cl.git"\npath = ".repos/cl"\nkind = "clone"\n[checkouts.pa]\nrepo = "o/pa"\npath = ".repos/pa"\nkind = "path"\n`,
+				});
+				const set = yield* setAt(dir);
+				const byName = new Map(set.checkouts.map((c) => [c.name, c]));
+				const sub = byName.get("sub");
+				assert.strictEqual(sub?.managed, true);
+				assert.deepStrictEqual(sub?.branch, Option.some("release/1.x"));
+				assert.deepStrictEqual(sub?.bundles, Option.some(["aa", "bb"]));
+				assert.deepStrictEqual(sub?.layout, Option.some("Flat."));
+				assert.deepStrictEqual(sub?.startHere, Option.some("docs/index.md"));
+				assert.strictEqual(sub?.repoRaw, "o/sub");
+				const cl = byName.get("cl");
+				assert.strictEqual(cl?.managed, true);
+				assert.strictEqual(cl?.repoRaw, "https://github.com/o/cl.git");
+				assert.notStrictEqual(cl?.repo, cl?.repoRaw);
+				assert.deepStrictEqual(cl?.branch, Option.none());
+				assert.deepStrictEqual(cl?.bundles, Option.none());
+				assert.deepStrictEqual(cl?.layout, Option.none());
+				assert.deepStrictEqual(cl?.startHere, Option.none());
+				assert.strictEqual(byName.get("pa")?.managed, false);
+				assert.strictEqual(byName.get("shared")?.managed, false);
+				assert.strictEqual(byName.get("shared")?.kind, "path");
+			}),
+		),
+	);
 });
 
 describe("resolveBundleSet: governing config", () => {

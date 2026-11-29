@@ -282,6 +282,21 @@ const repositoryPathProblem = (value: string): string | undefined => {
 	return undefined;
 };
 
+/** Why `value` is not a branch name git accepts on a command line, or `undefined` when it is one. */
+const branchNameProblem = (value: string): string | undefined => {
+	if (value === "") return "is empty";
+	// biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are exactly what this refuses
+	if (/[\s\u0000-\u001f\u007f]/u.test(value)) return "contains whitespace or a control character";
+	if (value.includes("..")) return 'contains ".."';
+	if (value.startsWith("-")) return 'starts with "-"';
+	const forbidden = ["~", "^", ":", "?", "*", "[", "\\"].find((character) => value.includes(character));
+	if (forbidden !== undefined) return `contains ${JSON.stringify(forbidden)}`;
+	if (value.startsWith("/") || value.endsWith("/")) return 'starts or ends with "/"';
+	if (value.endsWith(".") || value.endsWith(".lock")) return 'ends with "." or ".lock"';
+	if (value.includes("@{")) return 'contains "@{"';
+	return undefined;
+};
+
 type LintTableKey = keyof typeof LintTable.fields;
 
 /**
@@ -468,6 +483,21 @@ export const okfitConfigFields = Schema.Struct({
 						description: "How the checkout is present: a git submodule, a separate clone, or a plain path.",
 						examples: ["submodule"],
 					}),
+				),
+				branch: Schema.optionalKey(
+					Schema.String.annotate({
+						title: "Checkout branch",
+						description:
+							'The remote branch a managed checkout follows. Absent: the remote\'s default branch. A git branch name: no whitespace or control characters, no "..", no leading "-", none of ~ ^ : ? * [ \\, no leading or trailing "/", no trailing "." or ".lock", no "@{".',
+						examples: ["main", "release/1.x"],
+					}).check(
+						Schema.makeFilter((value: string) => {
+							const problem = branchNameProblem(value);
+							return problem === undefined
+								? true
+								: `Expected a git branch name, but ${JSON.stringify(value)} ${problem}`;
+						}),
+					),
 				),
 				bundles: Schema.optionalKey(
 					Schema.Array(ReferenceName).annotate({

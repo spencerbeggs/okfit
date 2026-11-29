@@ -407,6 +407,39 @@ path = "kit"
 		assert.strictEqual(Schema.decodeUnknownSync(Access)("read-write"), "read-write");
 	});
 
+	it("accepts valid checkout branch names and refuses each rule's violation, naming the value", () => {
+		const branch = (value: string) => decodeConfig({ checkouts: { kit: { repo: "a/b", path: "x", branch: value } } });
+		for (const ok of ["main", "release/1.x", "feature/a-b_c"]) {
+			assert.strictEqual(branch(ok).checkouts?.kit?.branch, ok);
+		}
+		const refused: ReadonlyArray<readonly [string, RegExp]> = [
+			["", /is empty/],
+			["a b", /whitespace/],
+			["a\u0001b", /control/],
+			["a..b", /\.\./],
+			["-x", /starts with "-"/],
+			["a~b", /"~"/],
+			["a^b", /"\^"/],
+			["a:b", /":"/],
+			["a?b", /"\?"/],
+			["a*b", /"\*"/],
+			["a[b", /"\["/],
+			["a\\b", /backslash|\\\\/],
+			["/a", /"\/"/],
+			["a/", /"\/"/],
+			["a.", /"\."/],
+			["a.lock", /\.lock/],
+			["a@{b", /@\{/],
+		];
+		for (const [value, message] of refused) {
+			assert.throws(() => branch(value), message, `branch ${JSON.stringify(value)}`);
+		}
+		assert.strictEqual(
+			decodeConfig({ checkouts: { kit: { repo: "a/b", path: "x" } } }).checkouts?.kit?.branch,
+			undefined,
+		);
+	});
+
 	it("rejects an unknown checkout kind, contribute flow and merge", () => {
 		assert.throws(() => decodeConfig({ checkouts: { kit: { repo: "a/b", path: "x", kind: "worktree" } } }), /kind/);
 		assert.throws(() => decodeConfig({ contribute: { flow: "fork" } }), /flow/);

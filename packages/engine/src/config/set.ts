@@ -106,6 +106,18 @@ export interface CheckoutEntry {
 	readonly state: "present" | "not-mounted" | "invalid";
 	readonly declaredIn: "project" | "local";
 	readonly purpose: Option.Option<string>;
+	/** The `repo` value exactly as the consumer wrote it (`owner/name` or a full URL); `repo` is its normalised identity. */
+	readonly repoRaw: string;
+	/** The remote branch to follow (`branch`); `None` means the remote's default branch. */
+	readonly branch: Option.Option<string>;
+	/** Whether okfit manages this checkout's git state: `kind` is `submodule` or `clone`, never `path`. */
+	readonly managed: boolean;
+	/** The consumer's `bundles = [...]` as written; `None` when the key is omitted. */
+	readonly bundles: Option.Option<ReadonlyArray<string>>;
+	/** How the checkout is organised (`layout`), told to an agent at session start. */
+	readonly layout: Option.Option<string>;
+	/** The first path an agent should read in this checkout (`start_here`). */
+	readonly startHere: Option.Option<string>;
 }
 
 /**
@@ -1042,6 +1054,12 @@ export const resolveBundleSet = (
 				state: placed._tag === "leaves" ? "invalid" : present ? "present" : "not-mounted",
 				declaredIn,
 				purpose,
+				repoRaw: checkout.repo,
+				branch: Option.fromNullishOr(checkout.branch),
+				managed: (checkout.kind ?? "path") !== "path",
+				bundles: Option.fromNullishOr(checkout.bundles),
+				layout: Option.fromNullishOr(checkout.layout),
+				startHere: Option.fromNullishOr(checkout.start_here),
 			});
 			if (placed._tag === "leaves") {
 				issues.push(
