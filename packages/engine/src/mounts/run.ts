@@ -123,6 +123,9 @@ type Mode =
 	| { readonly _tag: "mount" }
 	| { readonly _tag: "update" };
 
+/** What a local config file may not write on a submodule checkout. */
+const SUBMODULE_FIXED_KEYS = ["kind", "path", "repo", "url", "branch"] as const;
+
 const refuse = (reason: string, entry: CheckoutEntry): BundleSetConfigError =>
 	new BundleSetConfigError({ reason, declarations: [`[checkouts.${entry.name}] (${entry.declaredIn} config)`] });
 
@@ -157,40 +160,36 @@ const run = (set: BundleSet, names: ReadonlyArray<string>, mode: Mode) =>
 						}),
 					);
 
-		// Config errors, all before the first plumbing call.
-		for (const entry of selected) {
-			if (!entry.managed) continue;
+		// Config errors, all before the first plumbing call. Only the SELECTION is judged: a misconfigured checkout the
+		// caller did not name does not block the one they did.
+		const localFile = set.sources.find((source) => source.tier === "local")?.path ?? "the local config";
+		const isGitSegment = (target: string) => target.split(/[\\/]+/).some((segment) => segment.toLowerCase() === ".git");
+		const problemOf = (entry: CheckoutEntry): BundleSetConfigError | undefined => {
+			if (!entry.managed) return undefined;
 			if (entry.declaredIn === "local" && entry.kind === "submodule") {
-				return yield* refuse(
+				return refuse(
 					`checkout "${entry.name}" is declared in the local config with kind = "submodule"; a submodule changes committed files (.gitmodules and the gitlink), so declare it with kind = "clone" there`,
 					entry,
 				);
 			}
-			if (entry.state === "invalid" || Option.isNone(project)) continue;
+			// The git-ignored local file may not change committed files: on a submodule it may not move or retarget it.
+			if (entry.kind === "submodule") {
+				const written = SUBMODULE_FIXED_KEYS.find((key) => entry.localKeys?.includes(key));
+				if (written !== undefined) {
+					return refuse(
+						`the local config (${localFile}) sets "${written}" on submodule checkout "${entry.name}"; a submodule changes committed files (.gitmodules and the gitlink), so only access, bundles, purpose, layout and start_here may be set there; put "${written}" in the project config or declare a clone`,
+						entry,
+					);
+				}
+			}
+			if (entry.state === "invalid" || Option.isNone(project)) return undefined;
 			const root = project.value;
 			const real = entry.real ?? entry.path;
-			const insideGit = path.relative(root.superproject, real).split(path.sep)[0] === ".git";
-			if (insideGit) {
-				return yield* refuse(`checkout "${entry.name}" is inside the repository's .git directory`, entry);
+			// Case-insensitive, any segment, written form or real path: a case-folding filesystem reads `.GIT` as `.git`.
+			if (isGitSegment(entry.path) || isGitSegment(real)) {
+				return refuse(`checkout "${entry.name}" is inside a .git directory (${entry.path})`, entry);
 			}
-			if (entry.kind === "clone") {
-				if (withinRoot(real, root.real, path)) {
-					return yield* refuse(`checkout "${entry.name}" may not be the project root or contain it`, entry);
-				}
-				continue;
-			}
-			if (!root.repository) {
-				return yield* refuse(
-					`checkout "${entry.name}" has kind = "submodule" but the project root ${set.projectRoot} is not inside a git work tree, so there is no repository to hold the submodule; use kind = "clone"`,
-					entry,
-				);
-			}
-			if (!withinRoot(set.projectRoot, entry.path, path) || !withinRoot(root.real, real, path) || real === root.real) {
-				return yield* refuse(
-					`checkout "${entry.name}" has kind = "submodule" but its path is outside the project root (${set.projectRoot}), or leaves it through a link; a submodule belongs to the project's own repository, so move it inside or use kind = "clone"`,
-					entry,
-				);
-			}
+			// A managed checkout may not sit inside another declared checkout (managed or not): by real path.
 			const holder = set.checkouts.find(
 				(other) =>
 					other.name !== entry.name &&
@@ -199,11 +198,36 @@ const run = (set: BundleSet, names: ReadonlyArray<string>, mode: Mode) =>
 					withinRoot(other.real, real, path),
 			);
 			if (holder !== undefined) {
-				return yield* refuse(
-					`checkout "${entry.name}" has kind = "submodule" but lies inside checkout "${holder.name}", which is another repository; use kind = "clone"`,
+				return new BundleSetConfigError({
+					reason: `checkout "${entry.name}" lies inside checkout "${holder.name}", which is another repository; move one of them`,
+					declarations: [
+						`[checkouts.${entry.name}] (${entry.declaredIn} config)`,
+						`[checkouts.${holder.name}] (${holder.declaredIn} config)`,
+					],
+				});
+			}
+			if (entry.kind === "clone") {
+				return withinRoot(real, root.real, path)
+					? refuse(`checkout "${entry.name}" may not be the project root or contain it`, entry)
+					: undefined;
+			}
+			if (!root.repository) {
+				return refuse(
+					`checkout "${entry.name}" has kind = "submodule" but the project root ${set.projectRoot} is not inside a git work tree, so there is no repository to hold the submodule; use kind = "clone"`,
 					entry,
 				);
 			}
+			if (!withinRoot(set.projectRoot, entry.path, path) || !withinRoot(root.real, real, path) || real === root.real) {
+				return refuse(
+					`checkout "${entry.name}" has kind = "submodule" but its path is outside the project root (${set.projectRoot}), or leaves it through a link; a submodule belongs to the project's own repository, so move it inside or use kind = "clone"`,
+					entry,
+				);
+			}
+			return undefined;
+		};
+		for (const entry of selected) {
+			const problem = problemOf(entry);
+			if (problem !== undefined) return yield* problem;
 		}
 
 		const displayPath = (target: string): string => {
@@ -315,15 +339,20 @@ export const inspectCheckouts = Effect.fn("Checkouts.inspect")(function* (
  *
  * **Boundary.** A checkout whose state is `invalid` gets no plumbing call of any kind (reports `invalid`). The plumbing
  * is handed the real path slice 1's resolver placed (`CheckoutEntry.real`), so it never follows a link again. A
- * `kind = "submodule"` must lie inside the project root (lexically and by real path), outside `.git`, and not inside
- * another declared checkout; the project must be inside a git work tree. A `kind = "clone"` may be outside the project
- * (the consumer's own links are followed) but may not be or contain the project root. A `submodule` declared in the
- * local config is a config error (it would change committed files). Each failure is a {@link BundleSetConfigError}
- * before any call.
+ * managed checkout may not have a `.git` segment (any case, written or real path), and may not sit inside another
+ * declared checkout, managed or not (compared by real path). A `kind = "submodule"` must lie inside the project root
+ * (lexically and by real path) and the project must be inside a git work tree. A `kind = "clone"` may be outside the
+ * project (the consumer's own links are followed) but may not be or contain the project root.
  *
- * **Superproject.** Every checkout, nested ones included, is given the project's own git work tree as `superproject`
- * (the work tree containing the project root; the project root itself when it is no repository, where a clone works and
- * no exclude is written): the outer checkout's git is never run with an inner path.
+ * **The local file.** `okfit.local.toml` is git-ignored, so it may not change committed files: a checkout declared
+ * there with `kind = "submodule"` is refused, and on a checkout whose effective kind is `submodule` the local file may
+ * set only `access`, `bundles`, `purpose`, `layout` and `start_here` (never `kind`, `path`, `repo`, `url` or `branch`).
+ * It may take over a path or clone checkout as a clone, and move a clone. Each failure is a {@link BundleSetConfigError}
+ * naming the key and the checkout, raised before any call and only for checkouts in the selection.
+ *
+ * **Superproject.** Every checkout is given the project's own git work tree as `superproject` (the work tree
+ * containing the project root; the project root itself when it is no repository, where a clone works and no exclude is
+ * written).
  *
  * **Staleness.** The `set` passed in is not re-resolved: `bundles[].state` in the reports is what it said before the
  * write, and the front end resolves again. Checkouts run one after another (two submodule operations in one

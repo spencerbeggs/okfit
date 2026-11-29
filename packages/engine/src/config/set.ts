@@ -104,6 +104,12 @@ export interface CheckoutEntry {
 	 */
 	readonly real?: string;
 	readonly kind: "submodule" | "clone" | "path";
+	/**
+	 * The keys the git-ignored local config file itself wrote on this checkout (`kind`, `path`, `repo`, `branch`, ...);
+	 * absent when it wrote none. A checkout whose effective `kind` is `submodule` changes committed files, so a key
+	 * here that moves or retargets it is refused before any git runs.
+	 */
+	readonly localKeys?: ReadonlyArray<string>;
 	readonly access: Access;
 	/**
 	 * `invalid`: its path goes through a link stored in another declared checkout that leaves that checkout. It is there,
@@ -1054,12 +1060,14 @@ export const resolveBundleSet = (
 			const access = accessOf(name);
 			const declaredIn = origin("checkouts", name);
 			const purpose = purposeOf(name);
+			const localKeys = Object.keys(Option.getOrUndefined(resolved.localConfig)?.checkouts?.[name] ?? {});
 			checkouts.push({
 				name,
 				repo: normalised(checkout.repo),
 				path: dir,
 				...(placed._tag === "leaves" ? {} : { real: placed.real }),
 				kind: checkout.kind ?? "path",
+				...(localKeys.length > 0 ? { localKeys } : {}),
 				access,
 				state: placed._tag === "leaves" ? "invalid" : present ? "present" : "not-mounted",
 				declaredIn,

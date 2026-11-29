@@ -18,7 +18,7 @@ import type { FileSystem, Path } from "effect";
 import { Effect, Layer, Option } from "effect";
 import { commit, git, initRepo, withDir } from "../utils/git.js";
 import { GitAndPlatform, gitFailure, outcome, recordingMounts, repositoryState } from "../utils/mountRun.js";
-import { setAt, writeTree } from "../utils/set.js";
+import { makeDirs, setAt, writeTree } from "../utils/set.js";
 
 type Recording = ReturnType<typeof recordingMounts>;
 
@@ -388,20 +388,190 @@ describe("the boundary of a clone", () => {
 				}),
 			),
 	);
+});
 
-	it.effect("nested in another checkout gets the project (never the outer checkout) as superproject", () =>
+describe("a checkout may not sit inside another declared checkout", () => {
+	const refusedBoth = (error: BundleSetConfigError, inner: string, outer: string) => {
+		assert.strictEqual(error._tag, "BundleSetConfigError");
+		assert.include(error.message, inner);
+		assert.include(error.message, outer);
+	};
+
+	it.effect("a clone inside an unmanaged path checkout is refused naming both", () =>
+		withDir("okfit-run-", (dir) =>
+			Effect.gen(function* () {
+				const set = yield* project(
+					dir,
+					checkout("plain", 'kind = "path"') + checkout("inner", 'kind = "clone"', "plain/inner"),
+					{ "plain/readme.md": "r" },
+				);
+				const rec = recordingMounts();
+				const error = yield* failureOf(over(rec, mountCheckouts(set, { names: ["inner"] })));
+				refusedBoth(error as BundleSetConfigError, "inner", "plain");
+				assert.deepStrictEqual(rec.calls, []);
+			}),
+		),
+	);
+
+	it.effect("a clone inside a managed clone, the inner declared first, is refused naming both", () =>
+		withDir("okfit-run-", (dir) =>
+			Effect.gen(function* () {
+				const set = yield* project(
+					dir,
+					checkout("inner", 'kind = "clone"', "outer/inner") + checkout("outer", 'kind = "clone"'),
+					{ "outer/readme.md": "r" },
+				);
+				const rec = recordingMounts();
+				const error = yield* failureOf(over(rec, mountCheckouts(set, { names: [] })));
+				refusedBoth(error as BundleSetConfigError, "inner", "outer");
+				assert.deepStrictEqual(rec.calls, []);
+				// The outer one alone is fine.
+				yield* over(rec, mountCheckouts(set, { names: ["outer"] }));
+				assert.deepStrictEqual(
+					rec.calls.map((c) => c.spec.name),
+					["outer"],
+				);
+			}),
+		),
+	);
+});
+
+describe("a path under .git is refused, whatever its case", () => {
+	const gitDirCases: ReadonlyArray<readonly [string, string]> = [
+		["upper case", ".GIT/foo"],
+		["mixed case", ".Git/foo"],
+		["a nested segment", "vendor/.git/x"],
+	];
+	for (const kind of ["clone", "submodule"] as const) {
+		for (const [label, written] of gitDirCases) {
+			it.effect(`${kind}: ${label} (${written})`, () =>
+				withDir("okfit-run-", (dir) =>
+					Effect.gen(function* () {
+						initRepo(dir);
+						const set = yield* project(dir, checkout("gitty", `kind = "${kind}"`, written));
+						const rec = recordingMounts();
+						const error = yield* failureOf(over(rec, mountCheckouts(set, { names: [] })));
+						assert.strictEqual((error as BundleSetConfigError)._tag, "BundleSetConfigError");
+						assert.include(error.message, ".git");
+						assert.deepStrictEqual(rec.calls, []);
+					}),
+				),
+			);
+		}
+	}
+
+	it.effect("a consumer link whose target is inside .git is refused by the real path", () =>
+		withDir("okfit-run-", (dir) =>
+			Effect.gen(function* () {
+				initRepo(dir);
+				yield* makeDirs(dir, [".git/hooks-x"]);
+				yield* Effect.promise(() => symlink(join(dir, ".git", "hooks-x"), join(dir, "link")));
+				const set = yield* project(dir, checkout("viagit", 'kind = "clone"', "link/foo"));
+				const rec = recordingMounts();
+				const error = yield* failureOf(over(rec, mountCheckouts(set, { names: [] })));
+				assert.strictEqual((error as BundleSetConfigError)._tag, "BundleSetConfigError");
+				assert.include(error.message, ".git");
+				assert.deepStrictEqual(rec.calls, []);
+			}),
+		),
+	);
+});
+
+describe("what the local config may change on a submodule", () => {
+	const SUB = checkout("docsub", 'kind = "submodule"');
+	const localSets = (extra: string) => `[checkouts.docsub]\n${extra}\n`;
+	const refused = [
+		["kind", 'kind = "clone"'],
+		["path", 'path = "elsewhere/docs2"'],
+		["repo", 'repo = "o/other"'],
+		["branch", 'branch = "dev"'],
+	] as const;
+
+	for (const [key, line] of refused) {
+		// `kind = "clone"` leaves the checkout a clone (allowed, below); the other keys keep the submodule.
+		if (key === "kind") continue;
+		it.effect(`refuses ${key}, naming the key, the checkout and the local file`, () =>
+			withDir("okfit-run-", (dir) =>
+				Effect.gen(function* () {
+					initRepo(dir);
+					const set = yield* project(dir, SUB, {}, localSets(line));
+					assert.strictEqual(set.checkouts[0]?.kind, "submodule");
+					const rec = recordingMounts();
+					const error = yield* failureOf(over(rec, mountCheckouts(set, { names: [] })));
+					assert.strictEqual((error as BundleSetConfigError)._tag, "BundleSetConfigError");
+					assert.include(error.message, `"${key}"`);
+					assert.include(error.message, "docsub");
+					assert.include(error.message, "okfit.local.toml");
+					assert.deepStrictEqual(rec.calls, []);
+				}),
+			),
+		);
+	}
+
+	it.effect("refuses a local file that turns a clone or a path checkout into a submodule (kind)", () =>
+		withDir("okfit-run-", (dir) =>
+			Effect.gen(function* () {
+				initRepo(dir);
+				for (const declared of ['kind = "clone"', 'kind = "path"', ""]) {
+					const set = yield* project(
+						dir,
+						checkout("docsub", declared),
+						{ "docsub/x": "x" },
+						localSets('kind = "submodule"'),
+					);
+					assert.strictEqual(set.checkouts[0]?.kind, "submodule");
+					assert.strictEqual(set.checkouts[0]?.declaredIn, "project");
+					const rec = recordingMounts();
+					const error = yield* failureOf(over(rec, mountCheckouts(set, { names: [] })));
+					assert.strictEqual((error as BundleSetConfigError)._tag, "BundleSetConfigError");
+					assert.include(error.message, '"kind"');
+					assert.include(error.message, "docsub");
+					assert.deepStrictEqual(rec.calls, []);
+				}
+			}),
+		),
+	);
+
+	it.effect("allows access, bundles, purpose, layout and start_here", () =>
 		withDir("okfit-run-", (dir) =>
 			Effect.gen(function* () {
 				initRepo(dir);
 				const set = yield* project(
 					dir,
-					checkout("outer", 'kind = "clone"') + checkout("inner", 'kind = "clone"', "outer/inner"),
-					{ "outer/readme.md": "r" },
+					SUB,
+					{},
+					localSets('access = "read-write"\nbundles = ["kb"]\npurpose = "p"\nlayout = "l"\nstart_here = "s"'),
 				);
 				const rec = recordingMounts();
-				yield* over(rec, mountCheckouts(set, { names: ["inner"] }));
-				assert.strictEqual(rec.calls[0]?.spec.superproject, dir);
-				assert.strictEqual(rec.calls[0]?.spec.path, join(dir, "outer", "inner"));
+				yield* over(rec, mountCheckouts(set, { names: [] }));
+				assert.strictEqual(rec.calls.length, 1);
+				assert.strictEqual(rec.calls[0]?.spec.kind, "submodule");
+			}),
+		),
+	);
+
+	it.effect("allows a local file to take over a path or clone checkout as a clone, and to move a clone", () =>
+		withDir("okfit-run-", (dir) =>
+			Effect.gen(function* () {
+				const takeover = yield* project(
+					dir,
+					checkout("docsub", 'kind = "path"'),
+					{ "docsub/x": "x" },
+					localSets('kind = "clone"'),
+				);
+				assert.strictEqual(takeover.checkouts[0]?.kind, "clone");
+				const rec = recordingMounts();
+				yield* over(rec, mountCheckouts(takeover, { names: [] }));
+				assert.strictEqual(rec.calls.length, 1);
+				const moved = yield* project(
+					dir,
+					checkout("docsub", 'kind = "clone"'),
+					{},
+					localSets('path = "elsewhere/docs2"'),
+				);
+				const rec2 = recordingMounts();
+				yield* over(rec2, mountCheckouts(moved, { names: [] }));
+				assert.strictEqual(rec2.calls[0]?.spec.path, join(dir, "elsewhere", "docs2"));
 			}),
 		),
 	);
