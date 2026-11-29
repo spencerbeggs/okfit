@@ -1,0 +1,37 @@
+import { assert, describe, it } from "@effect/vitest";
+import { Option } from "effect";
+import { Reference } from "../src/Reference.js";
+
+const names = new Set(["kit", "company"]);
+
+describe("Reference", () => {
+	it("parses name:path when the name is declared", () => {
+		assert.deepStrictEqual(
+			Reference.parse("kit:decisions/x.md", names),
+			Option.some({ name: "kit", path: "decisions/x.md" }),
+		);
+		assert.deepStrictEqual(Reference.parse("company:a:b.md", names), Option.some({ name: "company", path: "a:b.md" }));
+	});
+
+	it("leaves URLs, drive paths, undeclared names, authority forms and plain paths alone", () => {
+		for (const v of ["https://x.dev/a", "C:\\notes\\x.md", "mailto:a@b.c", "foo:bar", "kit://x", "decisions/x.md"]) {
+			assert.isTrue(Option.isNone(Reference.parse(v, names)), v);
+		}
+	});
+
+	it("validates names: pattern and reserved schemes", () => {
+		assert.isFalse(Reference.isValidName("http"));
+		assert.isFalse(Reference.isValidName("c"));
+		assert.isFalse(Reference.isValidName("Kit"));
+		assert.isFalse(Reference.isValidName("1kit"));
+		assert.isFalse(Reference.isValidName("a".repeat(33)));
+		assert.isTrue(Reference.isValidName("kit"));
+		assert.isTrue(Reference.isValidName("a".repeat(32)));
+	});
+
+	it("reserves the URL schemes", () => {
+		for (const s of ["http", "https", "ftp", "file", "mailto", "git", "ssh", "data", "urn", "tel", "ws", "wss"]) {
+			assert.isTrue(Reference.RESERVED_SCHEMES.has(s), s);
+		}
+	});
+});

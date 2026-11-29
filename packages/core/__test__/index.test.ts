@@ -56,6 +56,8 @@ const VALUES = [
 	"Derive",
 	"DerivedStatus",
 	"OkfVersion",
+	"Reference",
+	"RepoIdentity",
 	"Staleness",
 	"TrustTier",
 	"Validate",
