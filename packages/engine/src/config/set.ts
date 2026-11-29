@@ -268,14 +268,22 @@ interface Discovered {
  * reachable from a walk.
  */
 const guardedWalk = (fs: FileSystem.FileSystem, path: Path.Path, guard: Guard): FileSystem.FileSystem => {
+	// One answer per path for the walk's lifetime: every entry of a directory shares its parent, so without this each
+	// call would re-walk the same prefixes from the anchor.
+	const answers = new Map<string, boolean>();
 	const leaves = (target: string): Effect.Effect<boolean> =>
-		resolveBoundary({ target, ...guard }).pipe(
-			Effect.map((boundary) => boundary._tag === "leaves"),
-			Effect.provideService(FileSystem.FileSystem, fs),
-			Effect.provideService(Path.Path, path),
-			// A walk that cannot resolve a prefix cannot prove it stays: refuse it.
-			Effect.orElseSucceed(() => true),
-		);
+		Effect.suspend(() => {
+			const known = answers.get(target);
+			if (known !== undefined) return Effect.succeed(known);
+			return resolveBoundary({ target, ...guard }).pipe(
+				Effect.map((boundary) => boundary._tag === "leaves"),
+				Effect.provideService(FileSystem.FileSystem, fs),
+				Effect.provideService(Path.Path, path),
+				// A walk that cannot resolve a prefix cannot prove it stays: refuse it.
+				Effect.orElseSucceed(() => true),
+				Effect.tap((answer) => Effect.sync(() => answers.set(target, answer))),
+			);
+		});
 	const notFound = (method: string, target: string) =>
 		PlatformError.systemError({ _tag: "NotFound", module: "FileSystem", method, pathOrDescriptor: target });
 	const guarded =
@@ -770,6 +778,17 @@ const placeDraft = (
 		} satisfies Draft;
 	});
 
+/** A placed draft's state when no governing config decides it (the own `[bundle]`): blocked, else a directory or not. */
+const placedState = (
+	fs: FileSystem.FileSystem,
+	draft: Draft,
+): Effect.Effect<BundleState, PlatformError.PlatformError> =>
+	Option.isSome(draft.blocked)
+		? Effect.succeed(draft.blocked.value.state)
+		: Option.isNone(draft.real)
+			? Effect.succeed("not-mounted")
+			: Effect.map(isDirectory(fs, draft.real.value), (dir) => (dir ? "present" : "not-mounted"));
+
 /** The own `[bundle]` bundle's draft, before it is placed. */
 const ownDraft = (resolved: ResolvedProjectConfig, path: Path.Path): Draft =>
 	draftOf({
@@ -817,11 +836,7 @@ export const placeOwnBundle = (
 		const placement = yield* placeCheckouts(resolved);
 		const draft = yield* placeDraft(placement, resolved.config, ownDraft(resolved, path));
 		return {
-			state: Option.isSome(draft.blocked)
-				? draft.blocked.value.state
-				: Option.isSome(draft.real) && (yield* isDirectory(fs, draft.real.value))
-					? "present"
-					: "not-mounted",
+			state: yield* placedState(fs, draft),
 			access: draft.access,
 			checkout: draft.checkout,
 			issues: Option.isSome(draft.blocked) ? draft.blocked.value.issues : [],
@@ -1119,11 +1134,7 @@ export const resolveBundleSet = (
 		let ownEntry: BundleEntry | undefined;
 		for (const draft of drafts) {
 			if (draft === own) {
-				const ownState: BundleState = Option.isSome(draft.blocked)
-					? draft.blocked.value.state
-					: Option.isSome(draft.real) && (yield* isDirectory(fs, draft.real.value))
-						? "present"
-						: "not-mounted";
+				const ownState = yield* placedState(fs, draft);
 				ownEntry = {
 					name: draft.name,
 					root: draft.root,
