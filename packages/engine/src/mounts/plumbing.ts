@@ -166,18 +166,10 @@ export class MountGitError extends Schema.TaggedError<MountGitError>()("MountGit
  * any mutating member run inside clears it, so a write never trusts a stale read. A segment is wrapped once and never
  * nested: a nested `reuse` scope starts its own empty cache.
  *
- * It also pins no recursion into the mounted repository's OWN submodules: a fetch or a merge that recursed would run
- * the programs of a config okfit never inspected (`fetch.recurseSubmodules` defaults to `on-demand`).
+ * The mode also gives every `fetch` and `pull` no recursion into the mounted repository's OWN submodules (whose config okfit
+ * never inspected); the fetch below states it explicitly too.
  */
-const NO_RECURSION = { "fetch.recurseSubmodules": "false", "submodule.recurse": "false" } as const;
-const inCheckout = Git.withRunOptions({ untrusted: { reuse: "scope" }, config: NO_RECURSION });
-/**
- * `clone` and `submoduleAdd` of a MISSING checkout run in the consumer's own superproject (trusted: it is theirs) and
- * create the checkout, so there is no config of its own to distrust yet; the mode would only re-read the superproject.
- * The kit closes `ext::` and `fd::` for both by default. `submoduleUpdate --init` of a registered but uninitialised
- * path runs in the superproject the same way. Only no-recursion is pinned here.
- */
-const inSuperproject = Git.withRunOptions({ config: NO_RECURSION });
+const inCheckout = Git.withRunOptions({ untrusted: { reuse: "scope" } });
 
 const GLOB = /[*?[\]{}\\!]/;
 // biome-ignore lint/suspicious/noControlCharactersInRegex: refusing control characters is the point
@@ -281,9 +273,6 @@ const make = Effect.gen(function* () {
 	const git = yield* Git;
 	const fs = yield* FileSystem.FileSystem;
 	const path = yield* Path.Path;
-	// Only the two services the kit members need, never the whole captured context: that one also holds the layer's own
-	// `Git` run options, and providing it INSIDE a `Git.withRunOptions` scope silently replaces the scope's options.
-	const services = Context.make(FileSystem.FileSystem, fs).pipe(Context.add(Path.Path, path));
 
 	/** Strips credentials and the checkout's own absolute paths from text a caller will read. */
 	const scrubber = (spec: MountSpec) => (text: string) =>
@@ -389,13 +378,9 @@ const make = Effect.gen(function* () {
 				.pipe(Effect.mapError(fail(spec, "config-list")));
 			const keys = local.map((entry) => entry.key);
 			if (keys.some((key) => key.toLowerCase() === "extensions.worktreeconfig")) {
-				const worktree = yield* git.configList(spec.path, { scope: "worktree" }).pipe(
-					// With the extension on and no `config.worktree` yet, git exits 128 ("unable to read config file"): nothing set.
-					Effect.catchTag("GitCommandError", (error) =>
-						/No such file or directory/.test(error.stderr) ? Effect.succeed([]) : Effect.fail(error),
-					),
-					Effect.mapError(fail(spec, "config-list")),
-				);
+				const worktree = yield* git
+					.configList(spec.path, { scope: "worktree" })
+					.pipe(Effect.mapError(fail(spec, "config-list")));
 				keys.push(...worktree.map((entry) => entry.key));
 			}
 			return [
@@ -408,17 +393,8 @@ const make = Effect.gen(function* () {
 		Option.match(relativeInside(spec), {
 			onNone: () => Effect.succeed(Option.none<SubmoduleState>()),
 			onSome: (relative) =>
-				git
-					.submoduleState(spec.superproject, relative)
-					.pipe(Effect.provide(services), Effect.mapError(fail(spec, "submodule-state"))),
+				git.submoduleState(spec.superproject, relative).pipe(Effect.mapError(fail(spec, "submodule-state"))),
 		});
-
-	/** The branch on `origin` named by the kit's `UnknownRefError` label (`HEAD...refs/remotes/origin/<branch>`). */
-	const branchOfLabel = (label: string): string => {
-		const marker = "refs/remotes/origin/";
-		const at = label.indexOf(marker);
-		return at < 0 ? "" : label.slice(at + marker.length);
-	};
 
 	/**
 	 * What the checkout follows and how far it is, offline. `branch` (the spec's, or the one just fetched) wins; with
@@ -429,12 +405,12 @@ const make = Effect.gen(function* () {
 			Effect.map(
 				Option.match({
 					onNone: () => ({ following: "", ahead: 0, behind: 0, fetched: true }),
-					onSome: (found) => ({ following: found.following, ahead: found.ahead, behind: found.behind, fetched: true }),
+					// A branch named whose `origin/<it>` was never fetched: nothing was compared.
+					onSome: (found) =>
+						found.fetched
+							? { following: found.following, ahead: found.ahead, behind: found.behind, fetched: true }
+							: { following: found.following, ahead: 0, behind: 0, fetched: false },
 				}),
-			),
-			// A branch was named but `origin/<it>` was never fetched: nothing was compared.
-			Effect.catchTag("UnknownRefError", (error) =>
-				Effect.succeed({ following: branchOfLabel(error.ref), ahead: 0, behind: 0, fetched: false }),
 			),
 			Effect.mapError(fail(spec, "follow-state")),
 		);
@@ -490,9 +466,7 @@ const make = Effect.gen(function* () {
 				));
 			if (!own) return Option.none();
 
-			const work = yield* git
-				.workTreeState(spec.path)
-				.pipe(Effect.provide(services), Effect.mapError(fail(spec, "work-tree-state")));
+			const work = yield* git.workTreeState(spec.path).pipe(Effect.mapError(fail(spec, "work-tree-state")));
 			const branch = Option.fromNullishOr(work.branch);
 			const changes = yield* localChanges(spec, work);
 			const counts =
@@ -550,10 +524,35 @@ const make = Effect.gen(function* () {
 		});
 
 	/**
-	 * The git directory of a registered submodule whose path is empty, relative to the superproject, when one is already
-	 * there: `git submodule deinit` keeps `<common git dir>/modules/<name>` with its config and hooks, and `submodule update
-	 * --init` would reuse it. The name comes from `.gitmodules` (it can differ from the path, and may hold slashes); a
-	 * worktree superproject keeps its modules under the common directory. Superproject reads, so not under the mode.
+	 * Where git keeps (or would keep) the git directory of the submodule named `name`: `<git dir>/modules/<name>` AND
+	 * `<common git dir>/modules/<name>`. They are one directory in a main work tree; in a LINKED worktree git keeps the
+	 * module under that worktree's own git directory (`<common>/worktrees/<wt>/modules/<name>`), so the common one alone
+	 * misses it. The name can differ from the path and may hold slashes. Superproject reads, so not under the mode.
+	 */
+	const moduleDirs = (spec: MountSpec, name: string): Effect.Effect<ReadonlyArray<string>> =>
+		Effect.gen(function* () {
+			const own = yield* git.gitDir(spec.superproject).pipe(Effect.option);
+			const common = yield* git.commonDir(spec.superproject).pipe(Effect.option);
+			const roots = [...Option.toArray(own), ...Option.toArray(common)];
+			return [...new Set(roots)].map((root) => path.join(root, "modules", ...name.split("/")));
+		});
+
+	/** A module directory as a caller may read it: relative to the superproject, else to the common git dir, never absolute. */
+	const describeModule = (spec: MountSpec, dir: string): Effect.Effect<string> =>
+		Effect.gen(function* () {
+			const inside = path.relative(spec.superproject, dir);
+			if (inside !== "" && inside.split(path.sep)[0] !== ".." && !path.isAbsolute(inside)) return inside;
+			const common = yield* git.commonDir(spec.superproject).pipe(Effect.option);
+			if (Option.isSome(common)) {
+				const under = path.relative(common.value, dir);
+				if (under.split(path.sep)[0] !== ".." && !path.isAbsolute(under)) return `<common git dir>/${under}`;
+			}
+			return "<git directory>/modules";
+		});
+
+	/**
+	 * The git directory of a registered submodule whose path is empty, when one is already there: `git submodule deinit`
+	 * keeps it with its config and hooks, and `submodule update --init` would reuse it. See {@link moduleDirs} for where.
 	 */
 	const leftoverOf = (spec: MountSpec): Effect.Effect<Option.Option<string>, MountGitError> =>
 		spec.kind !== "submodule"
@@ -561,12 +560,10 @@ const make = Effect.gen(function* () {
 			: Effect.gen(function* () {
 					const registered = yield* submoduleOf(spec);
 					if (Option.isNone(registered)) return Option.none<string>();
-					const common = yield* git.commonDir(spec.superproject).pipe(Effect.option);
-					if (Option.isNone(common)) return Option.none<string>();
-					const modules = path.join(common.value, "modules", registered.value.entry.name);
-					return (yield* exists(spec, modules))
-						? Option.some(path.relative(spec.superproject, modules))
-						: Option.none<string>();
+					for (const dir of yield* moduleDirs(spec, registered.value.entry.name)) {
+						if (yield* exists(spec, dir)) return Option.some(yield* describeModule(spec, dir));
+					}
+					return Option.none<string>();
 				});
 
 	const readState = (spec: MountSpec, following?: string): Effect.Effect<MountState, MountGitError> =>
@@ -598,15 +595,19 @@ const make = Effect.gen(function* () {
 	const fetchBranch = (spec: MountSpec, branch: string) =>
 		refusable(
 			spec,
-			git.fetch(spec.path, { remote: spec.url, ref: `+refs/heads/${branch}:refs/remotes/origin/${branch}` }).pipe(
-				Effect.map(() => "fetched" as "fetched" | "missing"),
-				// The remote has no such branch (`origin/HEAD` names one that was deleted): a state, not a failure.
-				Effect.catchTag("UnknownRefError", () => Effect.succeed("missing" as const)),
-				Effect.catchTag("GitCommandError", (error) =>
-					/couldn't find remote ref/.test(error.stderr) ? Effect.succeed("missing" as const) : Effect.fail(error),
+			git
+				.fetch(spec.path, {
+					remote: spec.url,
+					ref: `+refs/heads/${branch}:refs/remotes/origin/${branch}`,
+					// The mode already says so; a mounted repository's own submodules are never fetched into.
+					recurseSubmodules: false,
+				})
+				.pipe(
+					Effect.map(() => "fetched" as "fetched" | "missing"),
+					// The remote has no such branch (`origin/HEAD` names one that was deleted): a state, not a failure.
+					Effect.catchTag("UnknownRefError", () => Effect.succeed("missing" as const)),
+					inCheckout,
 				),
-				inCheckout,
-			),
 		).pipe(Effect.mapError(fail(spec, "fetch")));
 
 	const missingBranch = (branch: string) => `the branch "${branch}" no longer exists on the remote`;
@@ -729,7 +730,6 @@ const make = Effect.gen(function* () {
 			onNone: () => Effect.void,
 			onSome: (relative) =>
 				git.infoExcludeAdd(spec.superproject, `/${escapePattern(relative)}/`).pipe(
-					Effect.provide(services),
 					// A superproject that is not a repository has no exclude file to write.
 					Effect.catchTag("NotARepositoryError", () => Effect.succeed(false)),
 					Effect.mapError(fail(spec, "exclude")),
@@ -845,7 +845,6 @@ const make = Effect.gen(function* () {
 			const moves = now.behind > 0;
 			if (moves) {
 				const merged = yield* git.mergeFastForward(spec.path, `origin/${following.success}`).pipe(
-					Effect.provide(services),
 					inCheckout,
 					Effect.map(() => ({ stop: false }) as const),
 					Effect.catchTag("FastForwardRefusedError", () =>
@@ -894,14 +893,12 @@ const make = Effect.gen(function* () {
 			}
 			const cloned = yield* refusable(
 				spec,
-				git
-					.clone(spec.superproject, {
-						url: spec.url,
-						directory: spec.path,
-						...(Option.isSome(spec.branch) ? { branch: spec.branch.value } : {}),
-						...(Option.isSome(spec.sparse) ? { sparse: true } : {}),
-					})
-					.pipe(inSuperproject),
+				git.clone(spec.superproject, {
+					url: spec.url,
+					directory: spec.path,
+					...(Option.isSome(spec.branch) ? { branch: spec.branch.value } : {}),
+					...(Option.isSome(spec.sparse) ? { sparse: true } : {}),
+				}),
 			).pipe(Effect.mapError(fail(spec, "clone")));
 			if (Result.isFailure(cloned)) return yield* finish(spec, "unavailable", { detail: Option.some(cloned.failure) });
 			const sparse = yield* applySparse(spec, false);
@@ -910,15 +907,13 @@ const make = Effect.gen(function* () {
 		});
 
 	/** What a failed `submodule add` left, named relative to the superproject. Nothing is ever removed here. */
-	const leftBehind = (spec: MountSpec, relative: string, pathExisted: boolean, modulesExisted: boolean) =>
+	const leftBehind = (spec: MountSpec, relative: string, pathExisted: boolean, modulesBefore: ReadonlySet<string>) =>
 		Effect.gen(function* () {
-			const common = yield* git.commonDir(spec.superproject).pipe(Effect.option);
 			const left: Array<string> = [];
 			if (!pathExisted && (yield* fs.exists(spec.path).pipe(Effect.orElseSucceed(() => false)))) left.push(relative);
-			if (Option.isSome(common) && !modulesExisted) {
-				const modules = path.join(common.value, "modules", spec.name);
-				if (yield* fs.exists(modules).pipe(Effect.orElseSucceed(() => false)))
-					left.push(path.relative(spec.superproject, modules));
+			for (const dir of yield* moduleDirs(spec, spec.name)) {
+				if (!modulesBefore.has(dir) && (yield* fs.exists(dir).pipe(Effect.orElseSucceed(() => false))))
+					left.push(yield* describeModule(spec, dir));
 			}
 			return left;
 		});
@@ -965,30 +960,26 @@ const make = Effect.gen(function* () {
 			if (Option.isSome(registered)) {
 				const updated = yield* refusable(
 					spec,
-					git.submoduleUpdate(spec.superproject, { init: true, paths: [relative] }).pipe(inSuperproject),
+					git.submoduleUpdate(spec.superproject, { init: true, paths: [relative] }),
 				).pipe(Effect.mapError(fail(spec, "submodule-update")));
 				if (Result.isFailure(updated))
 					return yield* finish(spec, "unavailable", { detail: Option.some(updated.failure) });
 				return yield* withSparse(spec, "initialized", false);
 			}
 			const pathExisted = yield* exists(spec, spec.path);
-			const common = yield* git.commonDir(spec.superproject).pipe(Effect.option);
-			const modulesExisted = Option.isSome(common)
-				? yield* exists(spec, path.join(common.value, "modules", spec.name))
-				: false;
+			const modulesBefore = new Set<string>();
+			for (const dir of yield* moduleDirs(spec, spec.name)) if (yield* exists(spec, dir)) modulesBefore.add(dir);
 			const added = yield* refusable(
 				spec,
-				git
-					.submoduleAdd(spec.superproject, {
-						url: spec.url,
-						path: relative,
-						name: spec.name,
-						...(Option.isSome(spec.branch) ? { branch: spec.branch.value } : {}),
-					})
-					.pipe(inSuperproject),
+				git.submoduleAdd(spec.superproject, {
+					url: spec.url,
+					path: relative,
+					name: spec.name,
+					...(Option.isSome(spec.branch) ? { branch: spec.branch.value } : {}),
+				}),
 			).pipe(
 				Effect.catch((error) =>
-					leftBehind(spec, relative, pathExisted, modulesExisted).pipe(
+					leftBehind(spec, relative, pathExisted, modulesBefore).pipe(
 						Effect.flatMap((left) =>
 							Effect.fail(
 								new MountGitError({

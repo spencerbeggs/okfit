@@ -374,9 +374,9 @@ plainIt.describe("MountPlumbing: an operation that begins mid-update", () => {
 });
 
 layer(PlumbingLive)("MountPlumbing: the untrusted mode is on every spawn inside a checkout", (it) => {
-	const WATCHED = ["core.fsmonitor", "core.hookspath", "fetch.recursesubmodules", "submodule.recurse"];
+	const WATCHED = ["core.fsmonitor", "core.hookspath"];
 
-	it.effect("update of a clone: every spawn carries fsmonitor off, hooks off and no recursion", () =>
+	it.effect("update of a clone: every spawn carries fsmonitor off and hooks off, and a fetch never recurses", () =>
 		Effect.gen(function* () {
 			const plumbing = yield* MountPlumbing;
 			const w = yield* makeWorld;
@@ -395,32 +395,29 @@ layer(PlumbingLive)("MountPlumbing: the untrusted mode is on every spawn inside 
 				const label = spawn.argv.join(" ");
 				assert.strictEqual(effective(spawn, "core.fsmonitor"), "false", label);
 				assert.strictEqual(effective(spawn, "core.hookspath"), "/dev/null", label);
-				assert.strictEqual(effective(spawn, "fetch.recursesubmodules"), "false", label);
-				assert.strictEqual(effective(spawn, "submodule.recurse"), "false", label);
+				// A fetch never recurses into the mounted repository's own submodules.
+				if (spawn.argv.includes("fetch")) assert.include(spawn.argv, "--no-recurse-submodules", label);
 			}
 		}),
 	);
 
-	it.effect(
-		"clone of a missing checkout is not under the mode, carries the kit's transport pins and no recursion",
-		() =>
-			Effect.gen(function* () {
-				const plumbing = yield* MountPlumbing;
-				const w = yield* makeWorld;
-				const [, spawns] = yield* GitFixture.recordSpawns(plumbing.mount(cloneSpec(w)), {
-					config: [...WATCHED, "protocol.ext.allow", "protocol.fd.allow"],
-				});
-				const clone = spawns.find((spawn) => !spawn.child && spawn.argv.includes("clone"));
-				if (clone === undefined) return assert.fail("no clone spawn was recorded");
-				assert.strictEqual(effective(clone, "protocol.ext.allow"), "never");
-				assert.strictEqual(effective(clone, "protocol.fd.allow"), "never");
-				assert.strictEqual(effective(clone, "fetch.recursesubmodules"), "false");
-				assert.notStrictEqual(
-					effective(clone, "core.hookspath"),
-					"/dev/null",
-					"the superproject's clone is not under the mode",
-				);
-			}),
+	it.effect("clone of a missing checkout is not under the mode and carries the kit's transport pins", () =>
+		Effect.gen(function* () {
+			const plumbing = yield* MountPlumbing;
+			const w = yield* makeWorld;
+			const [, spawns] = yield* GitFixture.recordSpawns(plumbing.mount(cloneSpec(w)), {
+				config: [...WATCHED, "protocol.ext.allow", "protocol.fd.allow"],
+			});
+			const clone = spawns.find((spawn) => !spawn.child && spawn.argv.includes("clone"));
+			if (clone === undefined) return assert.fail("no clone spawn was recorded");
+			assert.strictEqual(effective(clone, "protocol.ext.allow"), "never");
+			assert.strictEqual(effective(clone, "protocol.fd.allow"), "never");
+			assert.notStrictEqual(
+				effective(clone, "core.hookspath"),
+				"/dev/null",
+				"the superproject's clone is not under the mode",
+			);
+		}),
 	);
 
 	it.effect("the superproject's own operations (stage the gitlink, read the submodule) are not under the mode", () =>
