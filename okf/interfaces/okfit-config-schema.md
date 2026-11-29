@@ -7,7 +7,7 @@ resource: ../../packages/core/src/OkfitConfig.ts
 status: stable
 generated:
   by: okfit/claude-code
-  at: 2026-11-29T17:23:52Z
+  at: 2026-11-29T22:45:28Z
 tags:
   - architecture
 verified:
@@ -41,7 +41,7 @@ verified:
     at: 2026-11-27T22:16:13Z
 x-okfit-integrity:
   generated:
-    body: 0fba7043a88d5ce2
+    body: f808acb4449b41cc
   verified:
     by: human:spencer
     at: 2026-11-27T22:16:13Z
@@ -264,10 +264,18 @@ prints it as `config-schema <label>` ([The engine version, not the
 producer version, is what a report is compared
 on](../decisions/comparable-version.md)). Versions
 are `major.minor` — an additive optional key is a minor bump, a removed or
-retyped key a major one: this document is
-`published: false` (not yet catalogued with SchemaStore), so a contract
-change still rewrites `1.0` in place; once catalogued, changing the contract
-appends a new label (`1.1`) instead of editing `1.0`, which then freezes.
+retyped key a major one. The build's drift rules are
+`drift: { annotations: { removed: "refuse" } }` (`schemastore.config.ts`):
+an added or changed annotation (title, description) is written in place, a
+lost one is refused, and a change to the contract (a keyword, `examples`
+included) is refused until `CONFIG_SCHEMA_VERSION` moves to a new label
+(`1.1`), which then appends beside `1.0` instead of editing it. A refused
+change writes nothing and `effected schema build` exits 1 with a `DRIFT` line
+naming each keyword that changed (`removed description (annotation) at
+/properties/…`); the report lines end `[rules …]`. `pnpm build` runs
+`schema:build` as a dependency of core's build with its logs always shown
+(`outputLogs: "full"` in the root and in `packages/core/turbo.json`, whose own entry overrides the root's), so a refusal fails the build and a write
+is never silent.
 SchemaStore would catalogue it under the name `config`, matching
 `okfit.toml`, `.okfit.toml` and `**/.config/okfit.toml`; user- and
 system-level files are not catalogued and should carry a `#:schema`

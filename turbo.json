@@ -55,7 +55,7 @@
 				"!CHANGELOG.md",
 				"!CLAUDE.md"
 			],
-			"outputLogs": "errors-only"
+			"outputLogs": "full"
 		},
 		"schema:check": {
 			"cache": false
