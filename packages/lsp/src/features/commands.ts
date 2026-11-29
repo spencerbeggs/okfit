@@ -34,8 +34,8 @@
 import { AtomicFile } from "@effected/files";
 import type { Git } from "@effected/git";
 import { LspEdit, LspUri } from "@effected/lsp";
-import { relativeWithin } from "@effected/walker";
 import { Status } from "@okfit/core";
+import { classifyLink } from "@okfit/engine";
 import type { FileSystem, Path } from "effect";
 import { DateTime, Effect, Option, Result, Schema, Semaphore } from "effect";
 import type { Digest } from "effect/crypto";
@@ -211,19 +211,21 @@ const handleRevalidate = (
 	});
 
 /**
- * Why a confined re-read of `relative` was refused, by asking the write's own rule what stands at `absolute` now: a
+ * Why a confined re-read of `relative` was refused, by asking the engine's `classifyLink` (the write's own rule, sorted by the file's full real path) what stands there now: a
  * link that leaves the bundle (or dangles), a link that stays inside it, or no link at all (the file changed under the
  * read, or vanished).
  */
-const refusedReadReason = (root: string, absolute: string, relative: string) =>
-	Effect.gen(function* () {
-		const confinement = yield* AtomicFile.checkConfined(absolute, { confineTo: root });
-		if (confinement._tag === "Confined") return `${relative} changed while it was read; try again`;
-		const inside = yield* relativeWithin(root, absolute);
-		return Option.isNone(inside)
-			? `${relative} links out of the bundle, so it is not edited`
-			: `${relative} is a link to ${inside.value}, so it is not edited`;
-	}).pipe(Effect.orElseSucceed(() => `${relative} changed while it was read; try again`));
+const refusedReadReason = (root: string, relative: string) =>
+	classifyLink(root, relative).pipe(
+		Effect.map((classified) =>
+			classified._tag === "Confined"
+				? `${relative} changed while it was read; try again`
+				: classified._tag === "Outside"
+					? `${relative} links out of the bundle, so it is not edited`
+					: `${relative} is a link to ${classified.inside}, so it is not edited`,
+		),
+		Effect.orElseSucceed(() => `${relative} changed while it was read; try again`),
+	);
 
 /**
  * `okfit.lsp.applyMigrationFix [uri, kind]`: plan one fix kind for one file over the editor's buffers and send it as
@@ -275,9 +277,7 @@ const handleApplyMigrationFix = (
 			const onDisk = yield* AtomicFile.readText(path.value, { confineTo: handle.bundleRoot }).pipe(
 				Effect.catchTag("PlatformError", (error) =>
 					error.reason._tag === "PermissionDenied" && error.reason.module === "AtomicFile"
-						? refusedReadReason(handle.bundleRoot, path.value, relative).pipe(
-								Effect.flatMap((message) => failWith(message)),
-							)
+						? refusedReadReason(handle.bundleRoot, relative).pipe(Effect.flatMap((message) => failWith(message)))
 						: failWith(error.message),
 				),
 			);

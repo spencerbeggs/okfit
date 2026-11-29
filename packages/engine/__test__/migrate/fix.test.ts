@@ -1083,6 +1083,52 @@ describe("migration fixes", () => {
 			}).pipe(Effect.scoped, Effect.provide(TestPlatform)),
 		);
 
+		/**
+		 * After the load, `okf/sub` becomes a link to `okf/X`, which is inside the bundle, and `okf/X/b.md` becomes a link to
+		 * `to`: the check refuses at the FIRST link (`sub`, whose target is inside), while the file's whole real path is `to`.
+		 * Lexical arithmetic on the first link's target (`X` plus the rest of the path) reads this as an inside alias even
+		 * when `to` is outside the bundle.
+		 */
+		const nestUnderInsideLink = (dir: string, to: string) =>
+			Effect.promise(async () => {
+				await mkdir(join(dir, "okf", "Y"), { recursive: true });
+				await writeFile(join(dir, "okf", "Y", "real.md"), "---\ntype: note\n---\n\nInside\n");
+				await rename(join(dir, "okf", "sub"), join(dir, "okf", "X"));
+				await rm(join(dir, "okf", "X", "b.md"));
+				await symlink(to, join(dir, "okf", "X", "b.md"));
+				await symlink(join(dir, "okf", "X"), join(dir, "okf", "sub"));
+			});
+
+		it.effect("a link under a link, the lower one leaving the bundle, is a link out and holds the version", () =>
+			Effect.gen(function* () {
+				const dir = yield* onDisk(seed);
+				const bundle = yield* Bundle.load({ root: join(dir, "okf") });
+				yield* nestUnderInsideLink(dir, join(dir, "outside", "x.md"));
+				const plan = yield* planMigrationFixes(optionsFor(bundle));
+				assert.deepStrictEqual(
+					plan.refused.filter((r) => r.file === "sub/b.md").map((r) => r.reason),
+					[`sub/b.md ${LINKS_OUT}`],
+				);
+				assert.include(versionRefusal(plan)?.reason ?? "", "sub/b.md");
+				assert.isFalse(plan.edits.some((e) => e.path === "index.md"));
+				assert.strictEqual(yield* text(dir, "outside/x.md"), OUTSIDE);
+			}).pipe(Effect.scoped, Effect.provide(TestPlatform)),
+		);
+
+		it.effect("a link under a link, both staying inside, names the true final location and is not a link out", () =>
+			Effect.gen(function* () {
+				const dir = yield* onDisk(seed);
+				const bundle = yield* Bundle.load({ root: join(dir, "okf") });
+				yield* nestUnderInsideLink(dir, join(dir, "okf", "Y", "real.md"));
+				const plan = yield* planMigrationFixes(optionsFor(bundle));
+				assert.deepStrictEqual(
+					plan.refused.filter((r) => r.file === "sub/b.md").map((r) => r.reason),
+					["sub/b.md is a link to Y/real.md, so it is not written; fix the file it points to"],
+				);
+				assert.isUndefined(versionRefusal(plan), "an alias is not a link out of the bundle");
+			}).pipe(Effect.scoped, Effect.provide(TestPlatform)),
+		);
+
 		it.effect("a link to a root file whose name begins with two dots is an inside link, not a link out", () =>
 			Effect.gen(function* () {
 				const dir = yield* onDisk({

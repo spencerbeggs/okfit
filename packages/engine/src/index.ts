@@ -27,7 +27,8 @@ export {
 	resolveBundleSet,
 	selectBundles,
 } from "./config/set.js";
-export { escapesBundle, escapesRoot } from "./confinement.js";
+export type { LinkClassification } from "./confinement.js";
+export { classifyLink, escapesBundle, escapesRoot } from "./confinement.js";
 export type { ContextResult, ContextRunOptions } from "./context/run.js";
 export { runContext } from "./context/run.js";
 export { FrontmatterEdits, UnsupportedFrontmatterError } from "./edits/FrontmatterEdits.js";

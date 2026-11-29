@@ -1,4 +1,4 @@
-import { realpathSync, renameSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, realpathSync, renameSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { assert, describe, it } from "@effect/vitest";
@@ -479,8 +479,19 @@ const makeReadRace = () => {
 		fireAt: 0,
 		fired: false,
 		swap: (_path: string): void => {},
+		/** When set: runs once, at the first `realPath` of `root` after the swap (the verdict's first look at the root). */
+		undo: undefined as (() => void) | undefined,
+		undone: false,
+		root: "",
 	};
 	const platform = testPlatformWithReadHook((path, operation) => {
+		if (race.fired && operation === "realPath") {
+			if (race.undo !== undefined && !race.undone && realOf(path) === race.root) {
+				race.undone = true;
+				race.undo();
+			}
+			return;
+		}
 		if (!race.armed || operation !== "readFile" || realOf(path) !== race.target) return;
 		race.reads++;
 		if (race.reads === race.fireAt) {
@@ -772,6 +783,93 @@ describe("okfit.lsp.applyMigrationFix (#489)", () => {
 				"root-relative-path",
 			]);
 			assert.deepStrictEqual(ok, { applied: true });
+		}).pipe(Effect.scoped),
+	);
+
+	/** A re-read refused after: `modules` becomes a link to `okf/X` (inside), and `X/alpha.md` leads to `to`. */
+	const nestedAtReread = (h: ServeHarness, to: string, original: string) => () => {
+		const okf = join(h.root, "okf");
+		mkdirSync(join(okf, "X"), { recursive: true });
+		mkdirSync(join(okf, "Y"), { recursive: true });
+		renameSync(join(okf, "modules"), join(okf, "Y", "modules"));
+		renameSync(join(okf, "Y", "modules", "alpha.md"), original);
+		symlinkSync(to, join(okf, "X", "alpha.md"));
+		symlinkSync(join(okf, "X"), join(okf, "modules"));
+	};
+
+	it.live("a link under a link at the command's own re-read, the lower one leaving the bundle, is a link out", () =>
+		Effect.gen(function* () {
+			const { race, platform } = makeReadRace();
+			const h = yield* makeServeHarness({ okfVersion: "0.2", platform });
+			const disk = yield* seedAlpha(h);
+			race.target = realOf(join(h.root, ALPHA));
+			const outside = join(h.root, "outside.md");
+			yield* Effect.promise(() => writeFile(outside, disk, "utf8"));
+			yield* h.initialize;
+			yield* h.open(ALPHA);
+			yield* h.nextPublish();
+			yield* h.close(ALPHA);
+			yield* executeCommand(h.client, "okfit.lsp.revalidate", []);
+			race.swap = nestedAtReread(h, outside, join(h.root, "okf", "Y", "alpha-real.md"));
+			race.fireAt = FIRE_AT_REREAD;
+			race.armed = true;
+			const failure = yield* executeCommandFailure(h.client, COMMAND, [h.uriOf(ALPHA), "root-relative-path"]);
+			assert.isTrue(race.fired, "the swap must land at the command's own re-read");
+			assert.strictEqual(failure.message, "modules/alpha.md links out of the bundle, so it is not edited");
+			assert.strictEqual(h.serverRequests.length, 0);
+		}).pipe(Effect.scoped),
+	);
+
+	it.live("a link under a link at the command's own re-read, both staying inside, names the final location", () =>
+		Effect.gen(function* () {
+			const { race, platform } = makeReadRace();
+			const h = yield* makeServeHarness({ okfVersion: "0.2", platform });
+			yield* seedAlpha(h);
+			race.target = realOf(join(h.root, ALPHA));
+			yield* h.initialize;
+			yield* h.open(ALPHA);
+			yield* h.nextPublish();
+			yield* h.close(ALPHA);
+			yield* executeCommand(h.client, "okfit.lsp.revalidate", []);
+			const real = join(h.root, "okf", "Y", "alpha-real.md");
+			race.swap = nestedAtReread(h, real, real);
+			race.fireAt = FIRE_AT_REREAD;
+			race.armed = true;
+			const failure = yield* executeCommandFailure(h.client, COMMAND, [h.uriOf(ALPHA), "root-relative-path"]);
+			assert.isTrue(race.fired, "the swap must land at the command's own re-read");
+			assert.strictEqual(failure.message, "modules/alpha.md is a link to Y/alpha-real.md, so it is not edited");
+			assert.strictEqual(h.serverRequests.length, 0);
+		}).pipe(Effect.scoped),
+	);
+
+	it.live("a swap undone before the verdict at the command's own re-read reads as changed while it was read", () =>
+		Effect.gen(function* () {
+			const { race, platform } = makeReadRace();
+			const h = yield* makeServeHarness({ okfVersion: "0.2", platform });
+			yield* seedAlpha(h);
+			race.target = realOf(join(h.root, ALPHA));
+			race.root = realOf(join(h.root, "okf"));
+			yield* h.initialize;
+			yield* h.open(ALPHA);
+			yield* h.nextPublish();
+			yield* h.close(ALPHA);
+			yield* executeCommand(h.client, "okfit.lsp.revalidate", []);
+			const moved = join(h.root, "okf/modules/alpha2.md");
+			race.swap = (path) => {
+				renameSync(path, moved);
+				symlinkSync("alpha2.md", path);
+			};
+			race.undo = () => {
+				unlinkSync(race.target);
+				renameSync(moved, race.target);
+			};
+			race.fireAt = FIRE_AT_REREAD;
+			race.armed = true;
+			const failure = yield* executeCommandFailure(h.client, COMMAND, [h.uriOf(ALPHA), "root-relative-path"]);
+			assert.isTrue(race.fired, "the swap must land at the command's own re-read");
+			assert.isTrue(race.undone, "the swap must be undone at the verdict's first look at the root");
+			assert.strictEqual(failure.message, "modules/alpha.md changed while it was read; try again");
+			assert.strictEqual(h.serverRequests.length, 0);
 		}).pipe(Effect.scoped),
 	);
 
