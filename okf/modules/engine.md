@@ -9,10 +9,10 @@ tags:
   - architecture
 generated:
   by: okfit/claude-code
-  at: 2026-11-29T06:13:47Z
+  at: 2026-11-29T07:00:19Z
 x-okfit-integrity:
   generated:
-    body: 94de7d28bd8e097c
+    body: 13b6827ddfeb2cdf
 ---
 
 # Engine
@@ -408,9 +408,8 @@ that into a `BundleSet`: the project root, its own repository (`repo`, else the
 root, per-bundle `projectRoot`, governing config, profile, `access`, `state` of
 `present`, `not-mounted` or `invalid`, `declaredIn`, checkout, purpose, reference
 roots, own findings), the `CheckoutEntry` list and the set's own findings.
-`describesOwnBundle` is the one test of whether a config has a bundle of its own.
-`selectBundles` applies `--bundle` and fails `UnknownBundleError`; a duplicate name or
-real directory fails `BundleSetConfigError` (both exit 64). `config/access.ts`
+`describesOwnBundle` is the one test of whether a config has a bundle of its own; `BundleSet.own` is that bundle's entry and `BundleSet.config` the consumer's effective config, whose `[lint]` sets the severity of every finding of the set itself. The origin remote is asked only when a bundle references a repository no present checkout holds. A checkout is untrusted: each of its bundles, their `okfit.toml` and its root `okfit.toml` are resolved by real path (`confinedReal`) and must stay inside the checkout, else the bundle is `invalid` with one `bundle-config-invalid` finding and nothing under the link is touched; a listed name that discovery missed is `not-mounted` when the checkout declares `bundle_set`.
+`selectBundles` applies `--bundle` and fails `UnknownBundleError`; a duplicate name, a shared real directory or one bundle inside another fails `BundleSetConfigError` (both exit 64). `config/access.ts`
 holds `assertWritable`, `writableOf` and the `guardWrite` each writer (`sync`,
 `verify`, `migrate/fix.ts`, `move/run.ts`) runs on its optional `entry`, failing
 `BundleReadOnlyError` (exit 64) before any write. `config/localTracked.ts` produces

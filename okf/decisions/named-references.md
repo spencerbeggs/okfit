@@ -20,11 +20,11 @@ sources:
     title: The design questions this Decision answers.
 generated:
   by: okfit/claude-code
-  at: 2026-11-29T06:10:17Z
+  at: 2026-11-29T07:00:19Z
 status: draft
 x-okfit-integrity:
   generated:
-    body: d877714596fe87c2
+    body: 843fcc976996b95b
 ---
 
 # A reference to another bundle or to code is name:path, declared per bundle, with four outcomes
@@ -79,10 +79,12 @@ the project root. So a bundle mounted in its subject repository resolves
 - **Resolved.** The root is present and the target exists: a graph edge when it
   is a concept of a loaded bundle, a checked citation when it is a file.
 - **Not mounted** (`reference-not-mounted`, `info`). The repository is not
-  present here, or its root directory is not: the reference is not checked. A
-  typo in a root's `path` reads this way, not as missing.
+  present here, or its root leaves the repository through a link: the reference
+  is not checked.
 - **Missing** (`reference-missing`, `warn`). The root is present and the target
-  is absent, or leads out of the root.
+  is absent, or leads out of the root. A root whose own `path` names no
+  directory in a repository that is present (a typo) is missing too, with a
+  message that names the root's `path` and the repository.
 - **Undeclared** (`reference-undeclared`, `warn`). A value shaped
   `<valid-name>:<path>` in a bundle that declares at least one reference, whose
   name no `[references]` table declares. URLs, `mailto:` addresses and drive

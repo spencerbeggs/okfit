@@ -15,11 +15,11 @@ sources:
     title: describesOwnBundle.
 generated:
   by: okfit/claude-code
-  at: 2026-11-29T06:10:17Z
+  at: 2026-11-29T07:00:19Z
 status: draft
 x-okfit-integrity:
   generated:
-    body: 17b7de71cc494896
+    body: 15fe7f3a6b8f0b86
 ---
 
 # The MCP server, the language server and the VS Code extension serve one bundle
@@ -48,7 +48,7 @@ local config file changes.
 ## Why it is acceptable, and what would fix it
 
 The CLI acts on every bundle of the set, and the plugin's `PostToolUse` hook
-validates an edited file in any present bundle through it. Serving several bundles
+validates an edited file in any present bundle through it, a mounted one beside the project's own bundle included. Serving several bundles
 needs MCP tools that take a bundle and a language server that holds a session per
 bundle, which is slice 4 of [the multi-bundle
 roadmap](../roadmaps/multi-bundle-sets.md). See [A missing mount is not mounted,

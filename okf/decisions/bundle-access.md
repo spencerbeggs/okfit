@@ -18,11 +18,11 @@ sources:
     title: The design questions this Decision answers.
 generated:
   by: okfit/claude-code
-  at: 2026-11-29T06:10:17Z
+  at: 2026-11-29T07:00:19Z
 status: draft
 x-okfit-integrity:
   generated:
-    body: 95facf08d92f2182
+    body: fc2aec41e442c08d
 ---
 
 # Access is read or read-write, and okfit's own writers refuse a read-only bundle
@@ -54,6 +54,11 @@ Access is `read` or `read-write`.
   read-only (checkout "<checkout>")`) and does not fail; a run that **names**
   the bundle, or a file in it, is refused with `BundleReadOnlyError`, exit `64`.
   A dry run writes nothing and is not refused.
+- **Bundles may not be nested.** A bundle whose real path lies inside another
+  bundle's is a config error (exit `64`) whatever the access: the outer bundle
+  loads the inner one's files as its own concepts, so a read-only inner bundle
+  would be written through the outer one. Sibling bundles of one checkout are
+  not nested.
 - **Enforcement against an agent's own edits is deferred.** The plugin's
   `PostToolUse` hook only notes that an edited file lies in a read-only bundle,
   after the write has landed; it is a guard for agents that run the plugin, not

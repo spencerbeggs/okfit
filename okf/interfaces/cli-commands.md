@@ -7,7 +7,7 @@ resource: ../../packages/cli/README.md
 status: stable
 generated:
   by: okfit/claude-code
-  at: 2026-11-29T06:13:47Z
+  at: 2026-11-29T07:00:19Z
 tags:
   - architecture
 verified:
@@ -57,7 +57,7 @@ verified:
     at: 2026-11-28T19:32:10Z
 x-okfit-integrity:
   generated:
-    body: c8e415088ff843dd
+    body: fcc9fc3513f50769
   verified:
     by: human:spencer
     at: 2026-11-28T19:32:10Z
@@ -107,7 +107,7 @@ Per command, over several bundles:
   a `project` heading. A bundle that is not mounted is the line `bundle <name>
   (<path>): not mounted`. Positional targets narrow the findings to the bundle
   that holds them. The exit code is the worst across bundles, and a not-mounted
-  bundle never changes it. `--fix` and `--document` act on one bundle, so with
+  bundle never changes it. A bundle of a checkout whose directory or `okfit.toml` is a link that leaves the checkout is `invalid`: it is not loaded, and it carries one `bundle-config-invalid` finding (default `error`, so exit `1`) that names the checkout and the bundle. `--fix` and `--document` act on one bundle, so with
   several present they need `--bundle`.
 - **`graph`** draws each bundle's graph and then the edges that cross bundles
   (named references and relative sibling links), as comments in Mermaid and DOT
@@ -117,11 +117,10 @@ Per command, over several bundles:
   hold an id (use `--bundle`). `query browse` opens one bundle and needs
   `--bundle` when several are present.
 - **`stale`** reports every present selected bundle. `stale --verify` acts on
-  one bundle and needs `--bundle` with several. A single not-mounted bundle exits
-  `0` with a note.
+  one bundle and needs `--bundle` with several.
 - **`sync`** regenerates each writable bundle and prints each under its heading;
   a read-only bundle is skipped with a stderr note (`note: skipped bundle "<name>":
-  read-only (checkout "<checkout>")`) and does not fail the run. `--publication`
+  read-only (checkout "<checkout>")`) and does not fail the run. An `invalid` bundle is never written: its findings are printed on stderr and `sync` exits with the code they give (`1` for the default `error`). `--publication`
   needs one bundle.
 - **`verify <target>`** and **`mv <from>`** write to the bundle that holds the
   target. Batch `verify` (`--all`, `--type`) and the interactive picker need
@@ -139,7 +138,8 @@ order](../decisions/cli-exit-codes.md)): an unknown `--bundle`; a write (`sync`
 naming it, `verify`, `mv`, `validate --fix`) that names a read-only bundle or a
 file in it, refused before any file changes ([access](../decisions/bundle-access.md));
 a bundle set that cannot exist (two bundles with one name or one real directory,
-or an unusable discovery glob), which names the clashing declarations; `--bundle`
+one bundle inside another, whatever its access, or an unusable discovery glob),
+which names the clashing declarations and says which to move; `--bundle`
 disagreeing with a target that lies in another bundle; and a command that acts on
 one bundle when several are present and `--bundle` was not given. An unreadable
 local config file is exit `3`, and so is a file that is not valid UTF-8 where a

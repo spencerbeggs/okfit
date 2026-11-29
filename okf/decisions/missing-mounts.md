@@ -20,11 +20,11 @@ sources:
     title: The validate hook over a set.
 generated:
   by: okfit/claude-code
-  at: 2026-11-29T06:10:17Z
+  at: 2026-11-29T07:00:19Z
 status: draft
 x-okfit-integrity:
   generated:
-    body: 56cbb24bfeb72094
+    body: 5b833271b1cf91a4
 ---
 
 # A missing mount is not mounted, never an error, and a set with no bundle of its own has no bundle to serve
@@ -42,8 +42,7 @@ every front end that assumed "the `[bundle]` bundle" needs an answer.
 directory is absent or empty, or that holds files but has no `okfit.toml`, has
 state `not-mounted`. It is listed with that state (a `bundles` entry, a `bundle
 <name> (<path>): not mounted` line) and nothing else is reported about it. It
-never changes an exit code. A plain `stale` on a single not-mounted bundle exits
-`0` with a note. A project that declares only its own
+never changes an exit code. A project that declares only its own
 `[bundle]` and whose root is missing keeps today's failure naming the root,
 because nothing declared a set, so nothing is optional. A named reference whose
 root is absent is `reference-not-mounted` (see [A reference to another bundle or
@@ -71,7 +70,9 @@ set and no `[bundle]` has none. For it:
 - **The validate hook** validates an edited file that lies inside any present
   declared bundle (it reads the list from `okfit context` and lets `okfit
   validate <file>` resolve the holder), notes a read-only bundle, and is a no-op
-  for a file in no present bundle and for a shell write.
+  for a file in no present bundle and for a shell write. A project that has a
+  bundle of its own gets the same for an edit outside it, in a mounted bundle;
+  an edit inside the own bundle takes the one-bundle path unchanged.
 
 ## Alternatives rejected
 

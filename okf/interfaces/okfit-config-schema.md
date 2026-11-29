@@ -7,7 +7,7 @@ resource: ../../packages/core/src/OkfitConfig.ts
 status: stable
 generated:
   by: okfit/claude-code
-  at: 2026-11-29T06:13:47Z
+  at: 2026-11-29T07:00:19Z
 tags:
   - architecture
 verified:
@@ -41,7 +41,7 @@ verified:
     at: 2026-11-27T22:16:13Z
 x-okfit-integrity:
   generated:
-    body: 0948df7cd059e0be
+    body: 1d9b0ec8fbf6d285
   verified:
     by: human:spencer
     at: 2026-11-27T22:16:13Z
@@ -117,7 +117,7 @@ resolves against that config's project root.
 | --- | --- |
 | `repo` | The consumer's own repository; falls back to the `origin` remote of the project root. A reference to it resolves to the project root. |
 | `[bundle] name` | The `[bundle]` bundle's name; default the base name of its directory. |
-| `[bundle_set] discover` | Globs, relative to this config file's directory, naming the `okfit.toml` of each bundle the repository holds. |
+| `[bundle_set] discover` | Globs, relative to the project root (for a config at `.config/okfit.toml`, the directory that holds `.config`, not `.config` itself), naming the `okfit.toml` of each bundle the repository holds. |
 | `[bundles.<name>]` | A bundle declared directly: `path`, optional `access`. Every bundle other than `[bundle]` carries its own `okfit.toml`. |
 | `[checkouts.<name>]` | A repository present here: `repo`, `path`, optional `kind` (`submodule`, `clone` or `path`; default `path`; not acted on), `bundles` (which of its bundles to take; default every one its root config discovers), `access` (default `read`), `purpose`, `layout`, `start_here`. |
 | `[references.<name>]` | What `<name>:` means in this bundle: `repo`, and an optional `path`, a relative directory inside that repository (no leading `/`, drive letter, backslash, `.` or `..` segment). |
@@ -140,6 +140,8 @@ applies only when the config declares no `[bundles]`, no `[checkouts]` and no
 `[bundle_set]`, so a knowledge repository's root config has no bundle of its own.
 A bundle's access is described in [Access is read or
 read-write](../decisions/bundle-access.md).
+
+A checkout's root config is read only as `okfit.toml` at the checkout's top level, and a mounted bundle's governing config only as `<bundle>/okfit.toml`; the other spellings (`.okfit.toml`, `.config/okfit.toml`) are not looked for there. A checkout is another repository's content, so a bundle directory or an `okfit.toml` that is a link leaving the checkout is not read, and the bundle is `invalid` ([a bundle's project root is its own](../decisions/per-bundle-project-root.md)).
 
 ## Defaults
 
@@ -227,7 +229,7 @@ concept with no `generated` block would otherwise only surface as a skip in
 for an unwritten key or an untagged plain null. A `generated` it skips (`""`, `[]`, a
 tagged or anchored null, `{}`, or no readable `by`) and a legacy `timestamp` alone
 draw a message that says to set `generated.by` by hand.
-The seven bundle-set codes ([named references](../decisions/named-references.md), [which config governs](../decisions/config-authority.md), [the local file](../decisions/local-config-file.md)) are `reference_not_mounted` (the repository a name stands for is not present here, so the target is not checked; default `info`), `reference_missing` (the root is present and the target is not; `warn`), `reference_undeclared` (a `name:path` whose name no `[references]` table declares; `warn`), `reference_local_only` (a committed bundle references a bundle only the local file declares; `info`), `config_misplaced_key` (a key in the wrong file, ignored; `warn`), `config_local_tracked` (git tracks the local file; `warn`) and `bundle_config_invalid` (a mounted bundle's own `okfit.toml` or a checkout's root config does not decode; `error`).
+The seven bundle-set codes ([named references](../decisions/named-references.md), [which config governs](../decisions/config-authority.md), [the local file](../decisions/local-config-file.md)) are `reference_not_mounted` (the repository a name stands for is not present here, so the target is not checked; default `info`), `reference_missing` (the root is present and the target is not, or the root's own `path` names no directory in a repository that is present; `warn`), `reference_undeclared` (a `name:path` whose name no `[references]` table declares; `warn`), `reference_local_only` (a committed bundle references a bundle only the local file declares; `info`), `config_misplaced_key` (a key in the wrong file, ignored; `warn`), `config_local_tracked` (git tracks the local file; `warn`) and `bundle_config_invalid` (a mounted bundle's own `okfit.toml` or a checkout's root config does not decode, or a checkout's bundle or config is a link that leaves the checkout; `error`).
 The three docs-surface lints are named in core but run in `@okfit/profiles` (`publication_*`) and `@okfit/engine` (`surface_unmatched`). The `publication_*` severities only take effect under the `software-project` profile; under any other profile those lints do not run.
 
 ## Unknown keys go to extensions

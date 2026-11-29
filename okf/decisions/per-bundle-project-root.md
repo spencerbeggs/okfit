@@ -18,11 +18,11 @@ sources:
     title: The design questions this Decision answers.
 generated:
   by: okfit/claude-code
-  at: 2026-11-29T06:10:17Z
+  at: 2026-11-29T07:00:19Z
 status: draft
 x-okfit-integrity:
   generated:
-    body: 0e861521e62f0fef
+    body: 451f1fdf7f12d621
 ---
 
 # A bundle's project root is its own, and a reference root widens what okfit may read
@@ -58,10 +58,23 @@ own. Anything else outside the project root is still never touched.
   value that fails rejects the config naming the key, so the bundle is `invalid`.
 - At resolution, the real path of the root must stay inside the real path of the
   checkout directory (or the project root) and be an existing directory;
-  otherwise the root is not local. A written reference is checked lexically
+  otherwise the root is not local. When the repository is present and the root's
+  directory is absent or not a directory inside it, the reference is `missing`
+  (a typo in `path`); a root that leaves the repository through a link stays not
+  mounted. A written reference is checked lexically
   first and then by `confinedReal`; a target that climbs out of its root, or
   whose real path leaves it through a link, is `missing` and is never stat'ed,
   read or passed to git.
+
+**A checkout's content is untrusted.** A checkout is another repository, so the
+bundles it holds are found and read under the same rule: a bundle directory, its
+`okfit.toml` and the checkout's root `okfit.toml` are resolved by real path and
+must stay inside the checkout (the config inside its bundle). One that does not
+makes the bundle `invalid` with a `bundle-config-invalid` finding, and nothing
+under the link's target is stat'ed, read, listed, passed to git or written. The
+consumer's own `[bundle]` and `[bundles.<n>]` paths are trusted and may point
+anywhere. Bundles may not be nested, whatever their access, so one bundle never
+loads another's files as its own.
 
 **Containment that cannot be proved is a negative answer, not an error.** A
 failed resolution of the candidate's real path (absent, a dangling link, a

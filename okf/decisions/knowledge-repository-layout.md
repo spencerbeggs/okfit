@@ -14,11 +14,11 @@ sources:
     title: The design questions this Decision answers.
 generated:
   by: okfit/claude-code
-  at: 2026-11-29T06:10:17Z
+  at: 2026-11-29T07:00:19Z
 status: draft
 x-okfit-integrity:
   generated:
-    body: 483df539fba5d92f
+    body: 95760ed3b5f6d811
 ---
 
 # A knowledge repository is flat, one directory per bundle, and one or several repositories are both supported
@@ -49,18 +49,25 @@ okf-sandbox
   `okfit.toml` with `[bundle] path = "."`. That file says what the bundle is
   and how it validates, and travels with it.
 - The optional root `okfit.toml` carries `[bundle_set] discover = ["*/okfit.toml"]`
-  (globs relative to the config file's directory, naming the `okfit.toml` of each bundle) and `[contribute]`. With
+  (globs relative to the project root, naming the `okfit.toml` of each bundle) and `[contribute]`. With
   `discover`, `okfit validate` at the repository root validates every bundle
   without listing each one. The root config has no `[bundle]` table, so it has no bundle of its own.
 - A consumer's `[checkouts.<name>]` takes the bundles a checkout's root config
   discovers, or a subset named in `bundles = [...]`. A listed name the checkout
-  does not hold is not mounted. Each selected bundle sits at
+  does not hold is not mounted: when the checkout's root config declares
+  `bundle_set`, a name its discovery did not find is not mounted; direct naming
+  (`<checkout path>/<name>`) applies only to a checkout with no root config or
+  none with a `bundle_set`. Each selected bundle sits at
   `<checkout path>/<name>`.
 - A bundle can also be declared directly with `[bundles.<name>] path = "..."`,
   with no checkout. A `[bundles.<name>]` that points at a checkout's bundle
   narrows its access instead of declaring a second bundle.
-- Two bundles with the same name, or the same real directory, are a config
-  error that names both declarations (exit 64).
+- Two bundles with the same name, or the same real directory, or one bundle
+  inside another (whatever their access), are a config error that names both
+  declarations (exit 64). Sibling bundles of one checkout are not nested.
+- A checkout's root config is read only as `okfit.toml` at the checkout's top
+  level, and a bundle's governing config only as `<bundle>/okfit.toml`. A bundle
+  directory or config that is a link leaving the checkout is not read.
 - Every path in a config, `bundle_set.discover` included, resolves against that
   config's project root, as `bundle.path` does, not against a `.config/`
   directory.

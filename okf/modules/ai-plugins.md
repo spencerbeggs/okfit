@@ -9,10 +9,10 @@ tags:
   - architecture
 generated:
   by: okfit/claude-code
-  at: 2026-11-29T06:13:47Z
+  at: 2026-11-29T07:00:19Z
 x-okfit-integrity:
   generated:
-    body: 463016f08b3cc181
+    body: e724a41b5a062d44
 ---
 
 # AI Plugins
@@ -106,7 +106,7 @@ gate](../decisions/drift-is-a-signal.md)). The key's prefix is explained in
 [okfit's keys carry the x-okfit- prefix](../decisions/okfit-keys-carry-x-okfit-prefix.md).
 For a config that declares a bundle set and no bundle of its own, `SessionStart`
 lists the declared bundles instead of a bundle root, and `PostToolUse` validates a
-`Write` or `Edit` of a file in any present declared bundle (through `okfit context`'s
+`Write` or `Edit` of a file in any present declared bundle (for a project with a bundle of its own, one outside it) (through `okfit context`'s
 `bundles` list and `okfit validate <file>`), adds a note to anything it says about a
 file in a read-only bundle, and does nothing for a shell write or a file in no
 bundle ([Agent plugin hooks contract](../interfaces/plugin-hooks-contract.md); [a
