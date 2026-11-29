@@ -57,12 +57,15 @@ BATS stubbing seam) → `<project_dir>/node_modules/.bin/okfit` → `okfit` on
 never fall back to `npx`.
 
 `orientation.sh` prints instructions and a compact map, never a dump: the
-header, a "how to work" block naming the MCP tools (or, when the server cannot
-serve the project because `bundle_root` is null, the `okfit` CLI commands), one
-line per type (name and a description capped at 100 characters, shortened to 50 and
-then dropped when the list is long), tag names, the root index's title,
-description and section list (the whole file under 1,500 bytes), the checkouts
-and the declared bundles. A type's required fields and guidance are
+header, a "how to work" block naming the MCP tools (or the `okfit` CLI commands
+when the server cannot serve the project: `bundle_root` null, or an own bundle
+whose directory is missing), one line per type (name and a one-line description
+of at most 100 characters cut at a word boundary, shortened to 60 and then dropped
+when the list passes 2,000 bytes), tag names, the root index's title, description
+and body (whole under 1,500 bytes, else all its headings and then its links), the
+checkouts and the declared bundles. The index body is fenced: every line carries
+a `|` prefix and the section ends with `[end of index.md]`, so a bundle's file
+cannot forge the hook's own blocks. A type's required fields and guidance are
 `describe_vocabulary`'s job. The whole block is at most 6,000 bytes, and every
 section is capped and says so when cut: each cut goes through `cap_bytes`, a
 character-boundary, line-boundary cut that never pipes into `head -c` (a SIGPIPE

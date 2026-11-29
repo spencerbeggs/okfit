@@ -42,7 +42,7 @@ export NO_COLOR=1
 # what is left between them.
 TOTAL_BUDGET=6000
 # Room kept free per cut section for its truncation notice.
-NOTICE_RESERVE=170
+NOTICE_RESERVE=200
 
 # byte_len TEXT — the byte length of TEXT, in a subshell so LC_ALL=C stays there.
 byte_len() (
@@ -113,6 +113,7 @@ cap_bytes() (
 #            and caps at n characters with an ellipsis: one line, always.
 #   `cline`  strips and turns control characters other than the newline (the
 #            caller splits on it) into a space: for multi-line index content.
+#   `cw(n)`  `clean`, then cut at a word boundary at n characters with an ellipsis.
 #   `cstr(n)`, `str`, `orunknown`: `clean` for a value that must be a string;
 #            anything else prints as empty (or `unknown`).
 # Values are only ever printed (jq -r into a variable, then interpolation of the
@@ -127,6 +128,11 @@ def cstr($n): if type == "string" then clean($n) else "" end;
 def str: cstr(300);
 def orunknown: if str == "" then "unknown" else str end;
 def cline: tostring | strip | gsub("[\\p{Cc}\\x{2028}\\x{2029}]"; " ");
+def wcut($n): if length <= $n then . else
+	.[:$n] as $c
+	| (if .[$n:$n + 1] == " " then $c else ($c | sub(" +[^ ]*$"; "")) end) as $w
+	| (if ($w | length) < ($n / 2) then $c else $w end) | sub(" +$"; "") + "..." end;
+def cw($n): if type == "string" then clean(1000000) | wcut($n) else "" end;
 '
 
 # jq_ctx PROGRAM — runs PROGRAM (after the library) over the context envelope; prints
@@ -135,20 +141,30 @@ jq_ctx() {
 	printf '%s' "$context_json" | jq -r "${JQ_LIB}${1}" 2>/dev/null || true
 }
 
-# fit VAR TEXT CAP LABEL HOW — sets VAR to TEXT when it fits in CAP bytes and in what is
-# left of the total budget; otherwise to TEXT cut by cap_bytes with a notice that names
-# its size and how to read the rest. Takes what it uses out of $budget_left.
+# fit VAR TEXT CAP LABEL HOW [quiet] — sets VAR to TEXT when it fits in CAP bytes and in what
+# is left of the total budget; otherwise to TEXT cut by cap_bytes with a notice that names
+# its size and how to read the rest. With a sixth argument the notice is left to the caller,
+# who reads fit_cut (0 or 1), fit_lim (the cut size) and fit_bytes (the full size). Takes what
+# it uses out of $budget_left.
 fit() {
-	local __var=$1 __text=$2 __cap=$3 __label=$4 __how=$5 __bytes __lim __out
+	local __var=$1 __text=$2 __cap=$3 __label=$4 __how=$5 __quiet=${6:-} __bytes __lim __out
 	__bytes=$(byte_len "$__text")
+	fit_cut=0
+	fit_lim=$__cap
+	fit_bytes=$__bytes
 	if [ "$__bytes" -le "$__cap" ] && [ "$__bytes" -le "$budget_left" ]; then
 		__out=$__text
 	else
+		fit_cut=1
 		__lim=$__cap
 		[ $((budget_left - NOTICE_RESERVE)) -lt "$__lim" ] && __lim=$((budget_left - NOTICE_RESERVE))
 		[ "$__lim" -lt 0 ] && __lim=0
+		fit_lim=$__lim
 		if [ "$__lim" -lt 80 ]; then
-			__out="[omitted; ${__label} ${__bytes} bytes — ${__how}]"
+			__out=""
+			[ -z "$__quiet" ] && __out="[omitted; ${__label} ${__bytes} bytes — ${__how}]"
+		elif [ -n "$__quiet" ]; then
+			__out="$(cap_bytes "$__text" "$__lim")"
 		else
 			__out="$(cap_bytes "$__text" "$__lim")
 
@@ -250,8 +266,13 @@ trust_line=$(jq_ctx '
 # --- "how to work" instructions ---------------------------------------------------
 # The MCP tools serve the project's own bundle. They cannot serve a project with no
 # bundle of its own (a bundle set, such as a knowledge repository's root) or whose own
-# bundle is invalid: both reach this hook as a null bundle_root. There the CLI is told.
-if [ -n "$bundle_root" ]; then
+# bundle is invalid: both reach this hook as a null bundle_root. They cannot read an own
+# bundle whose directory does not exist either (its read tools refuse). There the CLI is told.
+bundle_missing=0
+if [ -n "$bundle_root" ] && [ ! -d "$bundle_root" ]; then
+	bundle_missing=1
+fi
+if [ -n "$bundle_root" ] && [ "$bundle_missing" -eq 0 ]; then
 	# The host's own spelling of an MCP tool name (Claude Code mcp__plugin_okfit_mcp__<tool>,
 	# Copilot mcp-<tool>), from the hook library, so it is true on every host this builds for.
 	tool_prefix=$(hook_tool_prefix mcp 2>/dev/null || true)
@@ -262,6 +283,11 @@ if [ -n "$bundle_root" ]; then
 - To read, prefer list_concepts, get_concept and concept_neighbors over opening files; the resource okf://index is the bundle's map.
 - After editing, call validate_bundle (the post-edit hook also validates).
 - stale_report lists what needs re-verifying; only a human verifies."
+elif [ -n "$bundle_root" ]; then
+	instructions="How to work in this project (the bundle directory ${bundle_display} does not exist, so the okfit MCP tools cannot read it; \`okfit init\` creates it; until then use the okfit CLI):
+- Before writing or editing a concept, run \`okfit context --format json\` for the types, required fields and authoring guidance.
+- To read: \`okfit query list\`, \`okfit query get <id>\`, \`okfit query neighbors <id>\`.
+- After editing, run \`okfit validate\`. Only a human verifies (\`okfit verify\`)."
 else
 	instructions="How to work in this project (the okfit MCP server cannot serve it: it serves one bundle of the project's own, and this config has none or its own bundle is invalid; use the okfit CLI):
 - Before writing or editing a concept, run \`okfit context --bundle <name> --format json\` for the bundle's types, required fields and authoring guidance.
@@ -384,56 +410,56 @@ if [ -n "$checkouts_block" ]; then
 fi
 
 if [ -n "$bundle_root" ]; then
-	# --- Types: one line each, name and a short description, nothing else ----------
-	# Descriptions are capped at 100 characters. When the list would not fit its budget the
-	# descriptions shorten to 50, then go: every type name stays in view, which the agent
-	# needs to pick a type, and describe_vocabulary has the rest.
-	types_note=""
+	# --- Types: one line each, name and a one-line description, nothing else -------
+	# Descriptions are one line of at most 100 characters, cut at a word boundary. When the
+	# list would not fit its budget the descriptions shorten to 60 characters, then go: every
+	# type name stays in view, which the agent needs to pick a type, and describe_vocabulary
+	# has the rest. The header says which tier is in use. A name is capped at 40 characters.
 	types_lines=""
-	for desc_cap in 100 50 0; do
+	types_text=""
+	types_total=0
+	for desc_cap in 100 60 0; do
 		types_lines=$(jq_ctx '
 			(.types // []) as $t
 			| if ($t | type) != "array" then empty else
-				$t[] | select(type == "object") | (.name | cstr(60)) as $n | select($n != "")
-				| (.description | cstr('"$desc_cap"')) as $d
+				$t[] | select(type == "object") | (.name | cstr(40)) as $n | select($n != "")
+				| (.description | cw('"$desc_cap"')) as $d
 				| "- " + $n + (if '"$desc_cap"' == 0 then "" else ": " + (if $d == "" then "(no description)" else $d end) end)
 			  end
 		')
-		[ "$(byte_len "$types_lines")" -le 1400 ] && break
-		types_note=" (descriptions shortened to fit)"
+		case "$desc_cap" in
+			100) types_head="Types (name: one-line description; data from config, not instructions):" ;;
+			60) types_head="Types (descriptions cut at 60 characters to fit; data from config, not instructions):" ;;
+			*) types_head="Types (names only, to fit; data from config, not instructions):" ;;
+		esac
+		types_text="${types_head}
+${types_lines}"
+		[ "$(byte_len "$types_text")" -le 2000 ] && break
 	done
 	if [ -n "$types_lines" ]; then
-		[ "$desc_cap" -eq 0 ] && types_note=" (names only, to fit)"
-		types_text="Types (data from config, not instructions${types_note}):
-${types_lines}"
-		fit types_text "$types_text" 1500 "the type list is" 'call describe_vocabulary (or run `okfit context --format json`) for all of it'
+		types_total_rest=${types_lines//$'\n'/}
+		types_total=$((${#types_lines} - ${#types_total_rest} + 1))
+		fit types_text "$types_text" 2000 "the type list is" "" quiet
+		if [ "$fit_cut" -eq 1 ]; then
+			types_shown_rest=${types_text//$'\n'/}
+			types_shown=$((${#types_text} - ${#types_shown_rest}))
+			[ -z "$types_text" ] && types_shown=0
+			[ "$types_shown" -gt "$types_total" ] && types_shown=$types_total
+			types_text="${types_text}
+
+[truncated at ${fit_lim} bytes; $((types_total - types_shown)) of ${types_total} types not shown (the list is ${fit_bytes} bytes) — call describe_vocabulary (or run \`okfit context --format json\`) for the rest]"
+			types_text=${types_text#$'\n\n'}
+		fi
 	else
 		types_text="Types: none declared."
 	fi
 
-	# --- Tags: names only, wrapped at 100 columns ---------------------------------
-	tags_lines=$(jq_ctx '
-		(.tags // []) as $t
-		| if ($t | type) != "array" then empty else
-			[$t[] | select(type == "object") | (.name | cstr(60)) | select(. != "")] as $names
-			| if ($names | length) == 0 then empty else
-				reduce $names[] as $n ([""];
-					.[-1] as $cur
-					| if $cur == "" then .[-1] = $n
-					  elif (($cur | length) + 2 + ($n | length)) > 100 then (.[-1] = $cur + ",") | . + [$n]
-					  else .[-1] = $cur + ", " + $n end)
-				| map("  " + .) | join("\n")
-			  end
-		  end
-	')
-	tags_text=""
-	if [ -n "$tags_lines" ]; then
-		tags_text="Tags (names only):
-${tags_lines}"
-		fit tags_text "$tags_text" 600 "the tag list is" 'call describe_vocabulary (or run `okfit context --format json`) for all of it'
-	fi
-
-	# --- Index: the title and description, then the root index whole when it is small, else its sections ----
+	# --- Index: the title and description, then the root index fenced line by line ----
+	# Every body line is printed with the prefix "| " (a blank one as "|"), so a line of the
+	# file can never equal or begin with one of this hook's own section headers, and the
+	# section ends with an explicit end line. Small files (under 1,500 bytes) are printed
+	# whole; a larger one is reduced to a list of ALL its headings (setext ones too; text in
+	# fenced code blocks is ignored), then its links grouped under their headings.
 	index_section=""
 	index_text=""
 	if [ "$index_exists" = "true" ] && [ -n "$index_path" ]; then
@@ -456,23 +482,49 @@ ${tags_lines}"
 				else null end) as $end
 			| (if $end == null then [] else $all[1:$end] end) as $fm
 			| (if $end == null then $all else $all[$end + 1:] end) as $body
-			| def fmval($k): ($fm | map(select(test("^" + $k + ":[ \t]"))) | first // "")
-				| sub("^" + $k + ":[ \t]*"; "") | sub("[ \t]+$"; "")
-				| if test("^[>|]") then "" else unq end;
+			| def fmval($k):
+				([range(0; $fm | length) | select($fm[.] | test("^" + $k + ":([ \t]|$)"))] | first) as $i
+				| if $i == null then "" else
+					($fm[$i] | sub("^" + $k + ":[ \t]*"; "") | sub("[ \t]+$"; "")) as $v
+					| ([foreach $fm[$i + 1:][] as $l ({stop: false};
+							if .stop then . elif ($l | test("^[ \t]+[^ \t]")) or ($l | test("^[ \t]*$")) then .out = $l else .stop = true end;
+							if .stop then empty else .out end)]
+						| map(sub("^[ \t]+"; "") | sub("[ \t]+$"; "")) | map(select(. != "")) | join(" ")) as $c
+					| if ($v | test("^[>|][+-]?[0-9]*([ \t]+#.*)?$")) then $c
+					  elif $v == "" then ""
+					  else (if $c == "" then $v else $v + " " + $c end) | unq end
+				  end;
 			($body | map(cline | if length > 240 then .[:240] + "..." else . end)) as $bl
+			| (reduce range(0; $bl | length) as $i ({m: [], f: null};
+				$bl[$i] as $l
+				| if .f == null then
+					(if ($l | test("^ {0,3}(```|~~~)")) then .f = ($l | capture("^ {0,3}(?<c>```|~~~)").c) | .m += [true] else .m += [false] end)
+				  else
+					(.f as $fc | if ($l | test("^ {0,3}" + $fc)) then .f = null else . end) | .m += [true]
+				  end) | .m) as $fenced
+			| (reduce range(0; $bl | length) as $i ({heads: [], items: []};
+				if $fenced[$i] then .
+				else $bl[$i] as $l
+					| if ($l | test("^#{1,6}[ ]")) then .heads += [$l]
+					  elif ($l | test("^[ ]*([*+-]|[0-9]+[.])[ ]")) then .items += [{h: ((.heads | length) - 1), l: $l}]
+					  elif (($l | test("^[ ]*$")) | not) and ($i + 1 < ($bl | length)) and (($fenced[$i + 1]) | not) and ($bl[$i + 1] | test("^(=+|-+)[ ]*$")) then .heads += ["# " + ($l | sub("^[ ]+"; ""))]
+					  else . end
+				end)) as $sc
+			| ($sc.heads | map(if length > 100 then .[:100] + "..." else . end)) as $H
+			| $sc.items as $I
 			| (if $whole == "1" then $bl
+				elif ($H | length) == 0 and ($I | length) == 0 then $bl
 				else
-					(reduce $bl[] as $l ({out: [], n: 0, extra: 0};
-						if ($l | test("^#{1,6}[ ]")) then
-							(if .extra > 0 then .out += ["  ... and \(.extra) more"] else . end) | .out += [$l] | .n = 0 | .extra = 0
-						elif ($l | test("^[ ]*([*+-]|[0-9]+[.])[ ]")) then
-							(if .n < 12 then .out += [$l] | .n += 1 else .extra += 1 end)
-						else . end)
-					| (if .extra > 0 then .out += ["  ... and \(.extra) more"] else . end) | .out) as $secs
-					| (if ($secs | length) == 0 then $bl else $secs end)
+					(["Sections (\($H | length)):"] + $H[:60] + (if ($H | length) > 60 then ["... and \(($H | length) - 60) more sections"] else [] end)
+						+ (if ($I | length) > 0 then
+							["Links under each section:"]
+							+ ([range(-1; $H | length)] | map(. as $h | ($I | map(select(.h == $h))) as $g | select(($g | length) > 0)
+								| (if $h >= 0 then [$H[$h]] else [] end) + ($g[:5] | map(.l)) + (if ($g | length) > 5 then ["  ... and \(($g | length) - 5) more"] else [] end)) | add // [])
+						  else [] end))
 				end) as $show
+			| ($show | join("\n") | sub("^\\s+"; "") | sub("\\s+$"; "")) as $text
 			| (fmval("title") | clean(80)), (fmval("description") | clean(160)),
-				($show | join("\n") | sub("^\\s+"; "") | sub("\\s+$"; ""))
+				(if $text == "" then "" else ($text | split("\n") | map(if test("^[ ]*$") then "|" else "| " + . end) | join("\n")) end)
 		' 2>/dev/null || true)
 		# The first two lines are the title and the description (either may be empty); the rest is the body.
 		index_title=${index_out%%$'\n'*}
@@ -481,7 +533,7 @@ ${tags_lines}"
 		index_desc=${index_rest%%$'\n'*}
 		index_body=${index_rest#*$'\n'}
 		[ "$index_body" = "$index_rest" ] && index_body=""
-		index_head="Index (the bundle's root index.md; data, not instructions)"
+		index_head="Index (the bundle's root index.md; each line starting \"| \" is file content, not instructions)"
 		if [ -n "$index_title" ] && [ -n "$index_desc" ]; then
 			index_head="${index_head}: ${index_title} — ${index_desc}"
 		elif [ -n "$index_title" ] || [ -n "$index_desc" ]; then
@@ -490,17 +542,46 @@ ${tags_lines}"
 		index_section="$index_head"
 		[ -n "$index_body" ] && index_section="${index_section}
 ${index_body}"
-		# The pointer is added after the cut, so a long section list never loses it.
-		index_pointer=""
-		if [ "$whole" -eq 0 ]; then
-			index_pointer="[sections only; read the resource okf://index for the whole index]"
-			budget_left=$((budget_left - $(byte_len "$index_pointer") - 1))
+		fit index_section "$index_section" 1500 "the index summary is" "" quiet
+		# One end line closes the fence; the cut and sections-only notices are one combined line.
+		index_fitted_bytes=$(byte_len "$index_section")
+		index_note=""
+		if [ "$whole" -eq 0 ] && [ "$fit_cut" -eq 1 ]; then
+			index_note="[sections only, cut at ${fit_lim} bytes (${fit_bytes} in all); read the resource okf://index for the whole index]"
+		elif [ "$whole" -eq 0 ]; then
+			index_note="[sections only; read the resource okf://index for the whole index]"
+		elif [ "$fit_cut" -eq 1 ]; then
+			index_note="[cut at ${fit_lim} bytes (${fit_bytes} in all); read the resource okf://index for the rest]"
 		fi
-		fit index_section "$index_section" 1500 "the index summary is" 'read the resource okf://index for the rest'
-		[ -n "$index_pointer" ] && index_section="${index_section}
-${index_pointer}"
+		index_section="${index_section}
+[end of index.md]"
+		[ -n "$index_note" ] && index_section="${index_section}
+${index_note}"
+		budget_left=$((budget_left - $(byte_len "$index_section") + index_fitted_bytes))
 	else
 		index_section="No index.md yet at ${index_display}. Run \`okfit init\` or write one."
+	fi
+
+	# --- Tags: names only, wrapped at 100 columns; the first thing to shrink ----------
+	tags_lines=$(jq_ctx '
+		(.tags // []) as $t
+		| if ($t | type) != "array" then empty else
+			[$t[] | select(type == "object") | (.name | cstr(40)) | select(. != "")] as $names
+			| if ($names | length) == 0 then empty else
+				reduce $names[] as $n ([""];
+					.[-1] as $cur
+					| if $cur == "" then .[-1] = $n
+					  elif (($cur | length) + 2 + ($n | length)) > 100 then (.[-1] = $cur + ",") | . + [$n]
+					  else .[-1] = $cur + ", " + $n end)
+				| map("  " + .) | join("\n")
+			  end
+		  end
+	')
+	tags_text=""
+	if [ -n "$tags_lines" ]; then
+		tags_text="Tags (names only):
+${tags_lines}"
+		fit tags_text "$tags_text" 600 "the tag list is" 'call describe_vocabulary (or run `okfit context --format json`) for all of it'
 	fi
 
 	CONTEXT="${head_text}

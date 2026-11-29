@@ -85,9 +85,10 @@ block that names the MCP tools (`describe_vocabulary` before writing a
 concept, `list_concepts`, `get_concept` and `concept_neighbors` to read,
 `validate_bundle` after editing, `stale_report`), or the equivalent `okfit`
 CLI commands when the MCP server cannot serve the project (a config with no
-bundle of its own, or an invalid one); one line per type (name and a short
+bundle of its own, or an invalid one); one line per type (name and a one-line
 description) and the tag names; the root index's title and description with
-its section list (the whole file when it is small); the declared checkouts;
+its body fenced line by line (the whole file when it is small, else all its
+headings and their links); the declared checkouts;
 and a nudge to set `actors.agent` when it is unset. A type's required fields
 and authoring guidance are not in it: that is `describe_vocabulary`'s job.
 With no project config at all it still shows the `software-project` profile's

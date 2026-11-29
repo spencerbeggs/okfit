@@ -7,7 +7,7 @@ resource: ../../plugin/pluginfinity.config.ts
 status: stable
 generated:
   by: okfit/claude-code
-  at: 2026-11-29T19:59:17Z
+  at: 2026-11-29T20:33:22Z
 tags:
   - architecture
 verified:
@@ -27,7 +27,7 @@ verified:
     at: 2026-11-25T02:05:49Z
 x-okfit-integrity:
   generated:
-    body: c6682998e87f973a
+    body: a196afd770c4d784
   verified:
     by: human:spencer
     at: 2026-11-25T02:05:49Z
@@ -83,23 +83,42 @@ The sections, in this order:
    read, `okfit validate` after editing, `--bundle <name>` to pick one of
    several bundles. No MCP tool name appears as an instruction there.
 3. **Types** and **Tags**: one line per type, `- Name: description`, the
-   description cleaned and capped at 100 characters with an ellipsis; no guidance,
-   no `required:`, no `verified:` and no field list. When the list would exceed
-   1,400 bytes the descriptions shorten to 50 characters, then go (names only), so
-   every type name stays in view; the notice says so. Tags are names only, wrapped
-   at 100 columns.
-4. **Index**: the title and description from the root index's frontmatter, then
-   the index body whole when the file is under 1,500 bytes; otherwise its own
-   section list (each heading and up to twelve list items under it, then `... and N
-   more`), then one line pointing at the resource `okf://index`. An index with no
-   headings or list items falls back to its first lines.
+   description a one-line cleaned string of at most 100 characters, cut at a word
+   boundary with an ellipsis; no guidance, no `required:`, no `verified:` and no
+   field list. A type name is capped at 40 characters. When the list would exceed
+   2,000 bytes the descriptions shorten to 60 characters (still at a word
+   boundary), then go (names only); the section header says which tier is in use,
+   and a list still too long ends in a notice that counts the types not shown and
+   points at `describe_vocabulary`. Tags are names only, wrapped at 100 columns.
+4. **Index**: the title and description from the root index's frontmatter (a block
+   scalar `>` or `|`, a plain scalar continued on indented lines and a quoted one
+   are folded to one line; anything stranger prints empty), then the body **fenced**:
+   every body line is printed with the prefix `|` (a blank line as `|`), so a line
+   of the file can never equal or begin with one of the hook's own section headers
+   (`How to work in this bundle`, `Checkouts`, `Types`, `Tags`, `Index`, `Bundles`,
+   a `run:` line), and the section ends with `[end of index.md]`. The body is whole
+   when the file is under 1,500 bytes. A larger file is reduced to a section list of
+   ALL its headings (ATX and setext; list items and headings inside fenced code are
+   ignored; at most 60 are listed, with a count of the rest), then its links grouped
+   under their headings (the first five per heading), as the budget allows. After
+   the end line, one combined line says the index was reduced to sections and/or cut
+   at N bytes, and points at the resource `okf://index`. An index with no headings
+   or list items falls back to its first lines.
 5. **Checkouts** (below), then, for a set with no bundle of its own, the declared
    bundles (name, state, access, path, description).
 
-The whole block never exceeds 6,000 bytes (about 3,400 on this repository). Each
-section has its own cap (checkouts 2,000, types 1,500, tags 600, index 1,500,
+**Fallback when the MCP tools cannot read the bundle.** The CLI block is printed in
+place of the MCP block when `bundle_root` is null (above) and also when the project
+has a bundle of its own whose directory does not exist (the hook tests the path: the
+read tools refuse it): the block says the directory is missing and that `okfit
+init` creates it, and the types still print (they come from config).
+
+The whole block never exceeds 6,000 bytes (about 4,000 on this repository). Each
+section has its own cap (checkouts 2,000, types 2,000, index 1,500, tags 600,
 declared bundles 2,000) and takes what it uses out of what is left of the 6,000
-after the header, the instructions and the closing notes; a cut section ends in a
+after the header, the instructions and the closing notes, in this priority:
+checkouts, types, index, tags (the tags are the first to shrink; their names are
+one `describe_vocabulary` call away); a cut section ends in a
 `[truncated at N bytes; ... N bytes — how to read the rest]` line. An older CLI
 whose `context --format json` lacks a key (`types`, `tags`, `index_exists`,
 `bundles`, `checkouts`, `trust`) prints less, never an error. With no config at
