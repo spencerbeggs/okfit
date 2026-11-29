@@ -684,6 +684,31 @@ describe("okfit.lsp.applyMigrationFix (#489)", () => {
 		}).pipe(Effect.scoped),
 	);
 
+	it.live(
+		"an unopened file that is not valid UTF-8 at the command's own re-read is refused by name, not read leniently",
+		() =>
+			Effect.gen(function* () {
+				const { race, platform } = makeReadRace();
+				const h = yield* makeServeHarness({ okfVersion: "0.2", platform });
+				yield* seedAlpha(h);
+				race.target = realOf(join(h.root, ALPHA));
+				yield* h.initialize;
+				yield* h.open(ALPHA);
+				yield* h.nextPublish();
+				yield* h.close(ALPHA);
+				yield* executeCommand(h.client, "okfit.lsp.revalidate", []);
+				// a lone 0xFF byte can never be UTF-8; a lenient read would turn it into U+FFFD and go on
+				race.swap = (path) => writeFileSync(path, Buffer.from([0x2d, 0x2d, 0x2d, 0x0a, 0xff, 0x0a]));
+				race.fireAt = FIRE_AT_REREAD;
+				race.armed = true;
+				const failure = yield* executeCommandFailure(h.client, COMMAND, [h.uriOf(ALPHA), "root-relative-path"]);
+				assert.isTrue(race.fired, "the swap must land at the command's own re-read");
+				assert.include(failure.message, "alpha.md");
+				assert.include(failure.message, "UTF-8");
+				assert.strictEqual(h.serverRequests.length, 0);
+			}).pipe(Effect.scoped),
+	);
+
 	it.live("a link that leaves the bundle, swapped in at the command's own re-read, is refused as a link out", () =>
 		Effect.gen(function* () {
 			const { race, platform } = makeReadRace();
