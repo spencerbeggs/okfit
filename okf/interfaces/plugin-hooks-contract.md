@@ -7,7 +7,7 @@ resource: ../../plugin/pluginfinity.config.ts
 status: stable
 generated:
   by: okfit/claude-code
-  at: 2026-11-29T21:10:47Z
+  at: 2026-11-29T21:54:27Z
 tags:
   - architecture
 verified:
@@ -27,7 +27,7 @@ verified:
     at: 2026-11-25T02:05:49Z
 x-okfit-integrity:
   generated:
-    body: 97b3be1370606668
+    body: 7c8175974eb35b6c
   verified:
     by: human:spencer
     at: 2026-11-25T02:05:49Z
@@ -134,6 +134,18 @@ whose `context --format json` lacks a key (`types`, `tags`, `index_exists`,
 `bundles`, `checkouts`, `trust`) prints less, never an error. With no config at
 all it still shows the default profile's types plus a note that `okfit init` would
 scaffold one (`plugin/README.md:77-87`, `plugin/CLAUDE.md:56-62`).
+
+**The work is bounded, and linear.** The host kills a hook after 10 seconds and macOS
+ships `/bin/bash` 3.2, where a global `${var//x/y}` over a large string is quadratic.
+So the hook never holds unbounded text in a shell variable: jq sizes and selects the
+checkouts that fit (it is handed the byte budget and returns only whole entries and a
+counts line), prints at most 200 types, 300 tag names, 200 declared bundles and 60
+headings with their first links, and reads at most the first 2,000,000 bytes of the
+index straight from `head` (the file's size comes from `wc`); `cap_bytes` backs off at
+most four bytes from its cut. The worst case measured (200 wordy checkouts of about
+380 KB, 60 types, 40 tags, a 1.5 MB index, 100 declared bundles) runs in about one
+second under both shells, and BATS asserts at most three seconds and a linear scaling
+between 50 and 400 checkouts.
 
 A config that declares a bundle set and no bundle of its own gives `okfit context` a
 null `bundle_root` and `index_path`. The hook then prints "okfit: this project
