@@ -497,6 +497,9 @@ importers:
       '@effected/config-file':
         specifier: catalog:effected
         version: 0.31.1(@effected/glob@0.23.1(effect@4.1.7))(@effected/jsonc@0.25.0(effect@4.1.7))(@effected/toml@0.20.0(effect@4.1.7))(@effected/walker@0.32.0(@effected/glob@0.23.1(effect@4.1.7))(effect@4.1.7))(@effected/yaml@0.31.0(effect@4.1.7))(effect@4.1.7)
+      '@effected/git':
+        specifier: catalog:effected
+        version: 0.34.0(effect@4.1.7)
       '@effected/glob':
         specifier: catalog:effected
         version: 0.23.1(effect@4.1.7)

@@ -12,6 +12,10 @@ describe("RepoIdentity", () => {
 			["https://gitlab.com/a/b/", "gitlab.com/a/b"],
 			["https://gitlab.com/group/sub/repo.git", "gitlab.com/group/sub/repo"],
 			["ssh://git@host.example:2222/a/b.git", "host.example/a/b"],
+			["ssh://git@[::1]/a/b", "[::1]/a/b"],
+			["git@[::1]:a/b.git", "[::1]/a/b"],
+			["https://github.com/a/b.git/", "github.com/a/b"],
+			["git@github.com:/a/b", "github.com/a/b"],
 		];
 		for (const [input, expected] of cases) {
 			assert.deepStrictEqual(RepoIdentity.normalize(input), Option.some(expected), input);
@@ -27,6 +31,17 @@ describe("RepoIdentity", () => {
 			"https://github.com/onlyowner",
 			"https://github.com/",
 			"a//b",
+			"git@host:",
+			"git@host:onlyowner",
+			"./foo",
+			"../x",
+			"a/..",
+			"https://github.com/a/../b",
+			"/abs/path",
+			"file:///srv/repo.git",
+			"https://github.com/a/b?x=1",
+			"https://github.com/a/b#frag",
+			"a/b?x=1",
 		]) {
 			assert.isTrue(Option.isNone(RepoIdentity.normalize(input)), input);
 		}
