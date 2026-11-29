@@ -36,6 +36,7 @@ import {
 	jsonBundles,
 	loadedByName,
 	resolveSet,
+	setLevel,
 	soleBundle,
 	unavailableLines,
 } from "../internal/bundle-set.js";
@@ -220,6 +221,8 @@ export const queryListCommand = Command.make(
 					const { members, loaded } = yield* membersOf(project, now);
 					const found = yield* ConceptQuery.listInSet(members, filter);
 					yield* exitForNamedInvalid(project, { printFindings: input.format === "json" });
+					// A listing: the set's own findings are shown and leave the exit code alone.
+					const setFindings = setLevel(project, cwd, path);
 					const signals = new Map(members.map((member) => [member.name, member.signals]));
 					const items = found.map(({ bundle, concept }) =>
 						toConceptSummary(concept, signalFor(signals.get(bundle) ?? new Map(), concept.id), bundle),
@@ -233,9 +236,12 @@ export const queryListCommand = Command.make(
 							configSources: set.sources,
 							...distributionOf(distribution),
 						});
-						yield* CliFormat.printJson(Schema.encodeSync(QueryListEnvelope)(envelope), { indent: 0 });
+						yield* CliFormat.printJson(Schema.encodeSync(QueryListEnvelope)({ ...envelope, ...setFindings.json }), {
+							indent: 0,
+						});
 						return;
 					}
+					for (const text of setFindings.lines) yield* Console.log(text);
 					const grouped = selected.length > 1;
 					for (const entry of selected) {
 						if (entry.state !== "present") {

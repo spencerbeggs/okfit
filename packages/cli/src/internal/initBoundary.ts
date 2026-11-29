@@ -20,17 +20,16 @@ export class InitBoundaryError extends Schema.TaggedError<InitBoundaryError>()("
 }) {
 	override readonly [Runtime.errorExitCode] = 64;
 	override get message(): string {
-		const text =
-			this.reason === "read-only"
-				? `${this.subject} lies inside checkout "${this.checkout}", whose access is read`
-				: escapeText({
-						subject: this.subject,
-						what: this.what,
-						checkout: this.checkout,
-						link: this.link,
-						reason: this.reason,
-					});
-		return `${text}; okfit init wrote nothing`;
+		return this.reason === "read-only"
+			? `${this.subject} lies inside checkout "${this.checkout}", whose access is read, so nothing was written`
+			: escapeText({
+					subject: this.subject,
+					what: this.what,
+					checkout: this.checkout,
+					link: this.link,
+					reason: this.reason,
+					outcome: "not-written",
+				});
 	}
 }
 
@@ -46,7 +45,6 @@ export class InitBoundaryError extends Schema.TaggedError<InitBoundaryError>()("
  */
 export const placeInitTargets = (input: {
 	readonly projectRoot: string;
-	readonly fileConfig: OkfitConfig;
 	readonly bundleName: string;
 	readonly bundleRoot: string;
 	readonly written: ReadonlyArray<string>;
@@ -55,16 +53,13 @@ export const placeInitTargets = (input: {
 }) =>
 	Effect.gen(function* () {
 		const path = yield* Path.Path;
-		// The checkouts the config declares, the local overlay included. A local file that cannot be read leaves only the
-		// project file's checkouts: it is the consumer's own file, which no checkout can control.
-		const resolved = yield* Effect.result(resolveProjectConfig(input.resolve));
-		const declared: OkfitConfig =
-			resolved._tag === "Success"
-				? Option.match(resolved.success.localConfig, {
-						onNone: () => resolved.success.fileConfig,
-						onSome: (local) => OkfitConfigNS.merge(resolved.success.fileConfig, local),
-					})
-				: input.fileConfig;
+		// The checkouts the config declares, the local overlay included. A config that cannot be read fails here exactly
+		// as `validate` fails on it, before anything is written: guessing at the checkouts would fail open.
+		const resolved = yield* resolveProjectConfig(input.resolve);
+		const declared: OkfitConfig = Option.match(resolved.localConfig, {
+			onNone: () => resolved.fileConfig,
+			onSome: (local) => OkfitConfigNS.merge(resolved.fileConfig, local),
+		});
 		if (declared.checkouts === undefined) return;
 		const targets = [input.bundleRoot, ...input.written, ...input.statted];
 		const placed = yield* placePaths({ projectRoot: input.projectRoot, declared, paths: targets });

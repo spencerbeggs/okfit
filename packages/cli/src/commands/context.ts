@@ -3,6 +3,7 @@ import { CurrentDistribution } from "@effected/kit";
 import {
 	ContextEnvelope,
 	Now,
+	collect,
 	contextEnvelope,
 	describesOwnBundle,
 	jsonError,
@@ -10,11 +11,19 @@ import {
 	runContext,
 	runContextSet,
 	runContextTrust,
+	setDiagnostics,
 } from "@okfit/engine";
 import { Console, Effect, Option, Path, Schema } from "effect";
 import { Command, Flag } from "effect/cli";
 import { bundleFlag, noLocalFlag, verboseFlag } from "../internal/bundle-flag.js";
-import { exitForNamedInvalid, presentOf, printSources, resolveSet } from "../internal/bundle-set.js";
+import {
+	exitForNamedInvalid,
+	presentOf,
+	printSources,
+	resolveSet,
+	setLevel,
+	unavailableLines,
+} from "../internal/bundle-set.js";
 import { Format, withFormat } from "../internal/format.js";
 import { rootFlag } from "../internal/root.js";
 import { humanContext } from "../render/context.js";
@@ -92,6 +101,9 @@ export const contextCommand = Command.make(
 					primary === undefined ? resolved.profile : primary.state === "invalid" ? Option.none() : primary.profile;
 
 				const ownless = !project.named && !describesOwnBundle(resolved);
+				// An `invalid` bundle (its path leaves a checkout, or its config does not parse) is reported as no loadable
+				// bundle: no root, no index, so a caller such as the validate hook never enters its directory.
+				const unloadable = ownless || primary?.state === "invalid";
 				// Only a present bundle is statted. Any other has no index to report: `index_exists: false`, no trust.
 				const loadable = !ownless && (primary === undefined || primary.state === "present");
 				const { indexPath, indexExists } = loadable
@@ -136,12 +148,12 @@ export const contextCommand = Command.make(
 				const envelope = contextEnvelope({
 					cliVersion: CLI_VERSION,
 					projectRoot,
-					bundleRoot: ownless ? null : bundleRoot,
+					bundleRoot: unloadable ? null : bundleRoot,
 					configPath,
 					profile: ownless ? null : Option.match(profile, { onNone: () => null, onSome: (p) => p.name }),
 					profileRequested: ownless ? null : profileRequested,
-					indexPath: ownless ? null : indexPath,
-					indexExists: ownless ? false : indexExists,
+					indexPath: unloadable ? null : indexPath,
+					indexExists: unloadable ? false : indexExists,
 					// No bundle, no vocabulary: only the project-level actors survive.
 					config: ownless
 						? { extensions: {}, ...(resolved.config.actors === undefined ? {} : { actors: resolved.config.actors }) }
@@ -151,11 +163,32 @@ export const contextCommand = Command.make(
 					...(trust === undefined ? {} : { trust }),
 				});
 
+				// A listing: the set's own findings are shown and leave the exit code alone.
+				const setFindings = setLevel(project, cwd, path);
+				// The own bundle's own finding when it is invalid and not named (a named one is printed on stderr above).
+				const ownFindings =
+					!project.named && primary !== undefined && primary.state === "invalid"
+						? collect([], primary.issues, [], [], primary.name)
+						: [];
 				if (input.format === "json") {
-					yield* CliFormat.printJson(Schema.encodeSync(ContextEnvelope)(envelope), { indent: 0 });
+					const diagnostics = setDiagnostics([...setFindings.findings, ...ownFindings]);
+					yield* CliFormat.printJson(Schema.encodeSync(ContextEnvelope)({ ...envelope, ...diagnostics }), {
+						indent: 0,
+					});
 				} else {
-					for (const contextLine of humanContext(envelope)) {
+					const unloadableLine =
+						primary !== undefined && primary.state === "invalid" && !ownless
+							? `bundle "${primary.name}" is invalid and was not loaded`
+							: undefined;
+					for (const contextLine of humanContext(
+						envelope,
+						unloadableLine === undefined ? undefined : { unloadable: unloadableLine },
+					)) {
 						yield* Console.log(contextLine);
+					}
+					for (const text of setFindings.lines) yield* Console.log(text);
+					if (ownFindings.length > 0 && primary !== undefined) {
+						for (const text of unavailableLines(set, primary, path)) yield* Console.log(text);
 					}
 				}
 			}).pipe(provideConfig({ explicitConfigPath: input.config, discoveryCwd }));

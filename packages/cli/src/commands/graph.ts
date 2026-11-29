@@ -11,6 +11,7 @@ import {
 	jsonBundles,
 	printSources,
 	resolveSet,
+	setLevel,
 	unavailableLines,
 } from "../internal/bundle-set.js";
 import { rootFlag } from "../internal/root.js";
@@ -74,6 +75,8 @@ export const graphCommand = Command.make(
 				if (input.verbose) yield* printSources(set);
 				yield* exitForNamedInvalid(project, { printFindings: input.format === "json" });
 
+				// A listing: the set's own findings are shown and leave the exit code alone.
+				const setFindings = setLevel(project, cwd, path);
 				const result = yield* runSetGraph({ set, bundles: selected });
 				const loaded = new Map(result.loaded.map(({ entry, bundle }) => [entry.name, bundle]));
 
@@ -96,13 +99,16 @@ export const graphCommand = Command.make(
 						// exactOptionalPropertyTypes: omit the key rather than set it to undefined.
 						...(Option.isSome(distribution) ? { distribution: distribution.value } : {}),
 					});
-					yield* CliFormat.printJson(Schema.encodeSync(GraphEnvelope)(envelope), { indent: 0 });
+					yield* CliFormat.printJson(Schema.encodeSync(GraphEnvelope)({ ...envelope, ...setFindings.json }), {
+						indent: 0,
+					});
 					return;
 				}
 
 				// The graph text is meant to be piped into a renderer: with several bundles each is introduced by a comment
 				// line, and the edges that cross bundles follow in a section of their own, also as comments.
 				const comment = input.format === "dot" ? "//" : "%%";
+				for (const text of setFindings.lines) yield* Console.log(`${comment} ${text}`);
 				const grouped = selected.length > 1;
 				for (const entry of selected) {
 					if (entry.state !== "present") {

@@ -19,11 +19,12 @@ import {
 	resolveBundleSet,
 	resolveProjectConfig,
 	selectBundles,
+	setDiagnostics,
 	writableOf,
 } from "@okfit/engine";
 import type { PlatformError } from "effect";
 import { Console, Effect, FileSystem, Option, Path } from "effect";
-import { line } from "../render/human.js";
+import { displayRoot, line } from "../render/human.js";
 import { scopeTo } from "./scope.js";
 import { ValidateUsageError } from "./validate-usage.js";
 
@@ -111,6 +112,28 @@ export const unavailableLines = (set: BundleSet, entry: BundleEntry, path: Path.
 				...collect([], entry.issues, [], [], entry.name).map((finding) => line(finding)),
 			]
 		: [notMountedLine(set, entry, path)];
+
+/**
+ * The findings of the set itself (`set.issues`: a checkout whose root config does not parse or cannot be read, a
+ * hostile nested checkout, a rejected discovered name), for every command that runs over the set: none when
+ * `--bundle` names one bundle, as `validate` does. `lines` is the `project (<root>)` heading and one line per finding,
+ * as `validate`'s text prints them; `json` is the envelope's `diagnostics` key; `code` is what they contribute to an
+ * exit code (`sync` and `stale` count it; the listings `graph`, `query list` and `context` only print).
+ *
+ * @internal
+ */
+export const setLevel = (project: ProjectSet, cwd: string, path: Path.Path) => {
+	const findings = project.named ? [] : collect([], project.set.issues, []);
+	return {
+		findings,
+		lines:
+			findings.length === 0
+				? []
+				: [`project (${displayRoot(cwd, project.set.projectRoot, path)})`, ...findings.map((finding) => line(finding))],
+		json: setDiagnostics(findings),
+		code: forDiagnostics(findings),
+	};
+};
 
 /**
  * A report command that names one bundle with `--bundle` and finds it `invalid` exits with the code its findings'

@@ -67,16 +67,24 @@ const bundleListLines = (envelope: ContextEnvelope): ReadonlyArray<string> => {
  *
  * @public
  */
-export const humanContext = (envelope: ContextEnvelope): ReadonlyArray<string> =>
-	envelope.bundle_root === null ? humanBundleSet(envelope) : humanBundle(envelope, envelope.bundle_root);
+export const humanContext = (
+	envelope: ContextEnvelope,
+	options?: {
+		/** Why `bundle_root` is null when the project does have a bundle (it is `invalid`): replaces the "no bundle of its own" line. */
+		readonly unloadable?: string;
+	},
+): ReadonlyArray<string> =>
+	envelope.bundle_root === null
+		? humanBundleSet(envelope, options?.unloadable)
+		: humanBundle(envelope, envelope.bundle_root);
 
 /**
  * A config that declares a bundle set and no bundle of its own: the project root, one line saying so, the config, the
  * agent actor, then the declared bundles. There is no profile, index or vocabulary to describe.
  */
-const humanBundleSet = (envelope: ContextEnvelope): ReadonlyArray<string> => [
+const humanBundleSet = (envelope: ContextEnvelope, unloadable?: string): ReadonlyArray<string> => [
 	`project root: ${envelope.project_root}`,
-	"this project declares a bundle set with no bundle of its own",
+	unloadable ?? "this project declares a bundle set with no bundle of its own",
 	`config: ${envelope.config_path ?? "(none)"}`,
 	`agent: ${envelope.actors.agent ?? "(unset)"}`,
 	...bundleListLines(envelope),

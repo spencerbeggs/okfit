@@ -213,7 +213,6 @@ export const initProgram = (input: InitInput, cwd: string) =>
 				// link leads out of, or that a read checkout contains, is refused (exit 64) and nothing is written.
 				yield* placeInitTargets({
 					projectRoot,
-					fileConfig,
 					bundleName: merged.bundle?.name ?? path.basename(bundleRoot),
 					bundleRoot,
 					written: [...written, path.join(projectRoot, ".gitignore")],

@@ -1035,6 +1035,17 @@ FAILING='{"schema":1,"exit_code":2,"diagnostics":[{"bundle":"okf","source":"core
 	done
 }
 
+@test "an own [bundle] that is invalid (a checkout's link out): bundle_root is null, the hook no-ops and never enters it" {
+	# okfit context reports an invalid own bundle like no loadable bundle: bundle_root null, its state in bundles.
+	_stub_cli "$(_ctx_set "$REPO_ROOT" '[{"name":"kit","path":"okf","access":"read-write","state":"invalid","declared_in":"project"}]')" "$FAILING" 2
+	for target in $TARGETS; do
+		rm -f "$STUB_DIR/validate-invoked"
+		_run "$target" "$(render posttooluse.write-clean.json)"
+		assert_hook_noop
+		[ ! -f "$STUB_DIR/validate-invoked" ]
+	done
+}
+
 @test "no bundle_root and no bundles key (an older CLI) is a silent no-op without an error" {
 	_stub_cli '{"schema":1,"project_root":"'"$REPO_ROOT"'","bundle_root":null,"actors":{"agent":null},"types":[],"tags":[]}' "$FAILING" 2
 	for target in $TARGETS; do

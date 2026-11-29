@@ -28,6 +28,7 @@ import {
 	printSkipped,
 	printSources,
 	resolveSet,
+	setLevel,
 	soleBundle,
 	writablePresent,
 } from "../internal/bundle-set.js";
@@ -219,7 +220,11 @@ export const syncCommand = Command.make(
 					: writablePresent(selected);
 				const results: Array<{ readonly entry: BundleEntry; readonly result: SyncResult }> = [];
 				// An invalid bundle is never written: say why on stderr, as validate does, and exit with its finding's code.
-				let invalidCode: 0 | 1 | 2 = 0;
+				// The set's own findings (a checkout whose bundles could not be resolved) are reported the same way and
+				// count toward the exit, so a run that silently lost a checkout's bundles does not read as clean.
+				const setFindings = setLevel(project, cwd, path);
+				for (const text of setFindings.lines) yield* Console.error(text);
+				let invalidCode: 0 | 1 | 2 = setFindings.code;
 				// A bundle skipped as read-only is a note, not part of the run: headings only when more than one bundle is.
 				const grouped = selected.length - skipped.length > 1;
 				for (const entry of selected) {
@@ -294,7 +299,9 @@ export const syncCommand = Command.make(
 						// The envelope carries the code the process exits with, never a literal 0.
 						exitCode: invalidCode,
 					});
-					yield* CliFormat.printJson(Schema.encodeSync(SyncEnvelope)(envelope), { indent: 0 });
+					yield* CliFormat.printJson(Schema.encodeSync(SyncEnvelope)({ ...envelope, ...setFindings.json }), {
+						indent: 0,
+					});
 				}
 			}).pipe(
 				provideConfig({ explicitConfigPath: input.config, discoveryCwd }),

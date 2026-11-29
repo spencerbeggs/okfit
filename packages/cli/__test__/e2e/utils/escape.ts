@@ -96,3 +96,48 @@ export const battery = (name: string): ReadonlyArray<ReadonlyArray<string>> => [
 	["sync", "--bundle", name],
 	["sync", "--bundle", name, "--format", "json"],
 ];
+
+/**
+ * A committed project whose own bundle `okf` is healthy (one concept the index does not list yet, so `sync` has work)
+ * and whose set carries one set-level finding: `malformed`, a checkout whose root config does not parse; `nested`, an
+ * inner checkout whose path is a link stored in the outer one that leaves it. `lint` is the consumer's `[lint]` body.
+ */
+export const setFindingScenario = (shape: "malformed" | "nested", lint = "") =>
+	Effect.gen(function* () {
+		const sandbox = yield* Effect.promise(() => makeSandbox("okfit-setfind-"));
+		const outside = join(dirname(sandbox.cwd), "outside");
+		yield* Effect.promise(async () => {
+			await writeSeedInto(sandbox.cwd, {
+				"okfit.toml": [
+					"[bundle]",
+					'path = "okf"',
+					'profile = "none"',
+					"",
+					"[checkouts.shared]",
+					'repo = "acme/shared"',
+					'path = "bundles/shared"',
+					'access = "read-write"',
+					"",
+					...(shape === "nested"
+						? ["[checkouts.inner]", 'repo = "acme/inner"', 'path = "bundles/shared/inner"', 'bundles = ["team"]', ""]
+						: []),
+					...(lint === "" ? [] : ["[lint]", lint, ""]),
+				].join("\n"),
+				"okf/index.md": "# Index\n",
+				"okf/idea.md": note(),
+				"bundles/shared/README.md": "# A checkout\n",
+				...(shape === "malformed" ? { "bundles/shared/okfit.toml": "[bundle_set\n" } : {}),
+			});
+			if (shape === "nested") {
+				await writeSeedInto(join(outside, "team"), { "okfit.toml": OWN_CONFIG, "index.md": "# Index\n" });
+				await symlink("../../../outside", join(sandbox.cwd, "bundles", "shared", "inner"));
+			}
+			await initRepo(sandbox.cwd, sandbox.env);
+			await commit(sandbox.cwd, { message: "seed", authoredAt: "2026-09-02T00:00:00+00:00" }, sandbox.env);
+		});
+		return {
+			sandbox,
+			run: (args: ReadonlyArray<string>): Effect.Effect<OkfitRun, unknown> =>
+				runOkfit(args, sandbox).pipe(Effect.provide(TestPlatform)),
+		};
+	}).pipe(Effect.provide(TestPlatform));

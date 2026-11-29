@@ -1,4 +1,4 @@
-import { CliFormat, CliInteractive, Doc } from "@effected/cli-kit";
+import { CliExit, CliFormat, CliInteractive, Doc } from "@effected/cli-kit";
 import { Git } from "@effected/git";
 import { CurrentDistribution } from "@effected/kit";
 import { OkfVersion } from "@okfit/core";
@@ -22,6 +22,7 @@ import {
 	jsonBundles,
 	printSources,
 	resolveSet,
+	setLevel,
 	soleBundle,
 	unavailableLines,
 } from "../internal/bundle-set.js";
@@ -97,6 +98,9 @@ export const staleCommand = Command.make(
 				});
 				if (input.verbose) yield* printSources(project.set);
 				yield* exitForNamedInvalid(project, { printFindings: input.format === "json" });
+				// The set's own findings (a checkout whose bundles could not be resolved) count toward stale's exit.
+				const setFindings = setLevel(project, cwd, yield* Path.Path);
+				if (setFindings.code > 0) yield* CliExit.set(setFindings.code);
 				// `--verify` writes, so it acts on one bundle; the report alone runs over every present bundle selected.
 				const verifyEntry = input.verify ? yield* soleBundle(project, "stale --verify") : undefined;
 				const { set } = project;
@@ -133,10 +137,13 @@ export const staleCommand = Command.make(
 						// exactOptionalPropertyTypes: omit the key rather than set it to undefined.
 						...(Option.isSome(distribution) ? { distribution: distribution.value } : {}),
 					});
-					yield* CliFormat.printJson(Schema.encodeSync(StaleEnvelope)(envelope), { indent: 0 });
+					yield* CliFormat.printJson(Schema.encodeSync(StaleEnvelope)({ ...envelope, ...setFindings.json }), {
+						indent: 0,
+					});
 					return;
 				}
 
+				for (const text of setFindings.lines) yield* Console.log(text);
 				const grouped = entries.length > 1;
 				for (const entry of entries) {
 					const found = ran.find((r) => r.entry === entry);
