@@ -152,7 +152,7 @@ const countsOf = (diagnostics: ReadonlyArray<RenderedDiagnostic>, concepts: numb
  *     (K-57).
  *  3. `sources = yield* (yield* OkfitConfigFile).discover`; the winner is
  *     `sources[0]`. A winner that is a project config anchored above the directory being initialised refuses the run
- *     (exit 64) unless `--root`/`--config` was given (see `nestedProject`); under `--root` it is noted on stderr.
+ *     (exit 64) unless `--root`/`--config` was given (see `nestedProject`); any shadowing is noted on stderr after the success lines.
  *  4. `profileName = Option.getOrElse(input.profile, () =>
  *     fileConfig.bundle?.profile ?? DEFAULTS.bundle.profile)` (K-3, the one
  *     difference from `validate`'s step 4), then `--bundle`/`--config-location`
@@ -198,7 +198,7 @@ export const initProgram = (input: InitInput, cwd: string) =>
 				const winner = sources[0];
 				const fileConfig: OkfitConfig = winner === undefined ? { extensions: {} } : winner.value;
 				// Before any prompt or write: a run below an existing project is refused unless `--root`/`--config` chose it.
-				const shadowed = yield* nestedProject({ input, winner, directory: discoveryCwd });
+				const shadowed = yield* nestedProject({ input, winner, directory: discoveryCwd, cwd });
 
 				if (input.knowledgeRepo) {
 					const path = yield* Path.Path;
@@ -228,9 +228,9 @@ export const initProgram = (input: InitInput, cwd: string) =>
 					if (existing.length > 0) return yield* new InitOverwriteError({ paths: existing, cwd });
 					yield* fs.makeDirectory(projectRoot, { recursive: true });
 					yield* fs.writeFileString(file.path, file.contents);
-					yield* reportShadow(shadowed, projectRoot);
 					yield* Console.log(`Initialized a knowledge repository at ${displayRoot(cwd, projectRoot, path)}`);
 					yield* reportGitignore(cwd, projectRoot);
+					yield* reportShadow(shadowed);
 					return;
 				}
 
@@ -349,10 +349,10 @@ export const initProgram = (input: InitInput, cwd: string) =>
 					yield* fs.writeFileString(file.path, file.contents);
 				}
 
-				yield* reportShadow(shadowed, projectRoot);
 				yield* Console.log(`Initialized ${displayRoot(cwd, bundleRoot, path)} with the ${profileName} profile`);
 
 				yield* reportGitignore(cwd, projectRoot);
+				yield* reportShadow(shadowed);
 
 				const result = yield* run({ root: bundleRoot, projectRoot, config: merged, profile, now }).pipe(
 					Effect.provide(Layer.mergeAll(Git.layer, GitHistory.layer)),
@@ -371,37 +371,100 @@ export const initProgram = (input: InitInput, cwd: string) =>
 	});
 
 /**
- * The project config an `init` run starts below, found by the discovery that ran for it: a PROJECT-tier config (never a
- * user or system one) anchored at a directory other than the one being initialised. Without `--root` that run is
- * refused, since the new config would silently shadow it; with `--root` the user chose the directory and the config it
- * would shadow comes back for the caller to note. `--config` and `--add-bundle` name where they work, so neither looks.
+ * What a new project config shadows, when it is written below an existing PROJECT-tier config (never a user or system
+ * one), as `{ config, root }` with real paths; `undefined` when it shadows nothing. Without `--root` and `--config`, a
+ * run whose discovery finds a project config anchored above the directory being initialised is refused (exit 64),
+ * unless a `.git` entry sits at that directory or between it and the existing project's root (exclusive): a directory
+ * that is its own repository is a separate project. `--root` and `--config` name where they work, so they never
+ * refuse; `--config` runs no upward discovery of its own, so what the config it implies shadows is looked up from
+ * that directory. `--add-bundle` writes a bundle's own config inside a knowledge repository by design and is exempt.
  * A config in the directory itself is not nesting: the overwrite refusal owns that case.
  */
 const nestedProject = (options: {
 	readonly input: InitInput;
 	readonly winner:
-		| { readonly path: string; readonly resolver: string; readonly match?: { readonly dir?: string } | undefined }
+		| {
+				readonly path: string;
+				readonly resolver: string;
+				readonly value: OkfitConfig;
+				readonly match?: { readonly dir?: string } | undefined;
+		  }
 		| undefined;
 	readonly directory: string;
+	readonly cwd: string;
 }) =>
 	Effect.gen(function* () {
-		const { input, winner, directory } = options;
-		if (winner === undefined || winner.resolver !== "project") return undefined;
-		if (Option.isSome(input.config) || Option.isSome(input.addBundle)) return undefined;
+		const { input, winner, directory, cwd } = options;
+		if (Option.isSome(input.addBundle)) return undefined;
 		const path = yield* Path.Path;
+		if (Option.isSome(input.config)) {
+			const target = resolveProjectRoot({
+				pathArg: input.root,
+				explicitConfigPath: input.config,
+				discovered: Option.none(),
+				cwd,
+				path,
+			});
+			const above = yield* projectConfigAbove(target, path);
+			return above === undefined ? undefined : { config: yield* realPathOf(above), root: yield* realPathOf(target) };
+		}
+		if (winner === undefined || winner.resolver !== "project") return undefined;
 		const projectRoot = winner.match?.dir;
 		if (projectRoot === undefined || path.resolve(projectRoot) === path.resolve(directory)) return undefined;
-		if (Option.isNone(input.root)) {
-			return yield* new InitNestedError({ config: winner.path, projectRoot, directory });
+		const config = yield* realPathOf(winner.path);
+		const root = yield* realPathOf(directory);
+		if (Option.isNone(input.root) && !(yield* gitEntryBetween(directory, projectRoot, path))) {
+			return yield* new InitNestedError({
+				config,
+				projectRoot: yield* realPathOf(projectRoot),
+				directory: root,
+				knowledgeRepository: winner.value.bundle === undefined && winner.value.bundle_set !== undefined,
+			});
 		}
-		return winner.path;
+		return { config, root };
 	});
 
-/** `--root` placed a new project below an existing one: say which config the new one shadows (stderr, after the writes). */
-const reportShadow = (shadowed: string | undefined, root: string) =>
+/** The path with links resolved, or as given when it cannot be (so every printed path has one form). */
+const realPathOf = (target: string) =>
+	Effect.gen(function* () {
+		const fs = yield* FileSystem.FileSystem;
+		return yield* fs.realPath(target).pipe(Effect.orElseSucceed(() => target));
+	});
+
+/** The project config an upward discovery from `dir`'s parent finds, if it is a project-tier one: what a config in `dir` shadows. */
+const projectConfigAbove = (dir: string, path: Path.Path) =>
+	Effect.gen(function* () {
+		const parent = path.dirname(dir);
+		if (parent === dir) return undefined;
+		const found = yield* provideConfig({ explicitConfigPath: Option.none(), discoveryCwd: parent })(
+			Effect.gen(function* () {
+				const sources = yield* (yield* OkfitConfigFile).discover;
+				return sources[0];
+			}),
+		).pipe(Effect.orElseSucceed(() => undefined));
+		return found?.resolver === "project" ? found.path : undefined;
+	});
+
+/** Whether a `.git` entry (a directory, or a file as a submodule or worktree has) exists at `from` or any directory above it up to `root`, exclusive. Existence only: nothing is read. */
+const gitEntryBetween = (from: string, root: string, path: Path.Path) =>
+	Effect.gen(function* () {
+		const fs = yield* FileSystem.FileSystem;
+		const stop = path.resolve(root);
+		let dir = path.resolve(from);
+		while (dir !== stop) {
+			if (Option.isSome(yield* Effect.option(fs.lstat(path.join(dir, ".git"))))) return true;
+			const up = path.dirname(dir);
+			if (up === dir) return false;
+			dir = up;
+		}
+		return false;
+	});
+
+/** A new config now shadows an existing one: say which (stderr, once, after the success lines). */
+const reportShadow = (shadowed: { readonly config: string; readonly root: string } | undefined) =>
 	shadowed === undefined
 		? Effect.void
-		: Console.error(`note: the new config in ${root} shadows ${shadowed} for commands run under it`);
+		: Console.error(`note: the new config in ${shadowed.root} shadows ${shadowed.config} for commands run under it`);
 
 /** The local config override is personal to one checkout: keep it out of git. A skipped step warns and init carries on. */
 const reportGitignore = (cwd: string, projectRoot: string) =>
@@ -477,25 +540,25 @@ const requireKnowledgeRepository = (options: {
 		return root;
 	});
 
-/**
- * The sentence added to a refusal when every discovery pattern is deeper than `<dir>/okfit.toml`: a nested layout,
- * which `--add-bundle` never writes. Names the concrete path when replacing each `*` segment with the name gives one
- * a pattern matches and that holds no glob metacharacter (a path with `**` or `?` left in it is still a glob).
- */
 /** Characters that make a string a glob rather than a path: wildcards, classes, braces and extglob groups. */
 const GLOB_METACHARACTER = /[*?[\]{}()!]/;
 
+/**
+ * The sentence added to a refusal when every discovery pattern is deeper than `<dir>/okfit.toml`: a nested layout,
+ * which `--add-bundle` never writes. Names the concrete path when replacing each `*` segment with the name gives one
+ * a pattern matches. Only a pattern whose other segments are plain (no glob metacharacter) yields an example, tested
+ * on the pattern, so a name that itself holds `!` or `(` still gets one.
+ */
 const nestedLayoutHint = (patterns: ReadonlyArray<string>, name: string): string => {
 	if (!patterns.every((pattern) => pattern.split("/").length > 2)) return "";
 	const concrete = patterns
+		.filter((pattern) => pattern.split("/").every((segment) => segment === "*" || !GLOB_METACHARACTER.test(segment)))
 		.map((pattern) =>
 			pattern
 				.split("/")
 				.map((segment) => (segment === "*" ? name : segment))
 				.join("/"),
 		)
-		// An example is a path, so a candidate that still holds a glob metacharacter is no example.
-		.filter((candidate) => !GLOB_METACHARACTER.test(candidate))
 		.find((candidate) =>
 			patterns.some((pattern) => {
 				const compiled = GlobPattern.compileResult(pattern);

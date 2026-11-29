@@ -47,9 +47,14 @@ export class InitNestedError extends Schema.TaggedError<InitNestedError>()("Init
 	projectRoot: Schema.String,
 	/** The directory `init` was asked to initialise (absolute). */
 	directory: Schema.String,
+	/** `config` describes no bundle of its own and sets a `bundle_set`: a knowledge repository, which `--add-bundle` extends. */
+	knowledgeRepository: Schema.Boolean,
 }) {
 	override readonly [Runtime.errorExitCode] = 64;
 	override get message(): string {
-		return `${this.directory} is inside an existing project: ${this.config} configures it, so a config written here would shadow that one. Run okfit init from the project's root (${this.projectRoot}), or pass --root <dir> to create a separate nested project deliberately`;
+		const shadow = `${this.directory} is inside an existing ${this.knowledgeRepository ? "knowledge repository" : "project"}: ${this.config} configures it, so a config written here would shadow that one.`;
+		return this.knowledgeRepository
+			? `${shadow} To add a bundle to it, run okfit init --add-bundle <name>; to create a separate nested project deliberately, pass --root <dir>`
+			: `${shadow} Run okfit init from the project's root (${this.projectRoot}), or pass --root <dir> to create a separate nested project deliberately`;
 	}
 }

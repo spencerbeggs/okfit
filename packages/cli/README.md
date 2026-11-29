@@ -174,10 +174,12 @@ personal or system config does not count -- `init` and `init --knowledge-repo`
 refuse (exit 64, nothing written, before any prompt), naming that config:
 the config they would write would shadow it for every command run there. Run
 `init` from that project's root, or pass `--root <dir>` to create a separate
-nested project deliberately; it then proceeds and prints one line on stderr
-naming the config the new one shadows. `--config` is as deliberate as `--root`
-(it does no upward discovery), so it neither refuses nor notes, and
-`--add-bundle` is unaffected.
+nested project deliberately; it then proceeds. A directory that is its own git
+repository (a `.git` directory or file at it, or between it and the project's
+root) is not refused either. Whenever the config `init` writes shadows a
+project config above it, a line on stderr after the success lines names that
+config. `--config` is as deliberate as `--root`, so it never refuses but still
+notes what it shadows; `--add-bundle` is unaffected.
 
 For a repository that holds several bundles and none of its own,
 `okfit init --knowledge-repo` writes only a root `okfit.toml`
