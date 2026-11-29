@@ -160,7 +160,7 @@ interface Draft {
 	readonly purpose: Option.Option<string>;
 	/** Where the config declared it, for a duplicate report. */
 	readonly declaration: string;
-	/** A checkout's bundle that must not be read: nothing under its root is touched, and it joins no path check. */
+	/** A checkout's bundle that must not be read: nothing beyond its root link is touched, and it joins no path check. */
 	readonly blocked: Option.Option<{ readonly state: BundleState; readonly issues: ReadonlyArray<Diagnostic> }>;
 }
 

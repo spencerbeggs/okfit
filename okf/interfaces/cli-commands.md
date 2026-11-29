@@ -7,7 +7,7 @@ resource: ../../packages/cli/README.md
 status: stable
 generated:
   by: okfit/claude-code
-  at: 2026-11-29T07:00:19Z
+  at: 2026-11-29T07:31:14Z
 tags:
   - architecture
 verified:
@@ -57,7 +57,7 @@ verified:
     at: 2026-11-28T19:32:10Z
 x-okfit-integrity:
   generated:
-    body: fcc9fc3513f50769
+    body: cafaddd78cfa4b70
   verified:
     by: human:spencer
     at: 2026-11-28T19:32:10Z
@@ -128,6 +128,7 @@ Per command, over several bundles:
   is a usage error. See [Some commands act on one
   bundle](../limitations/one-bundle-commands.md) and [okfit mv does not rewrite
   references held by other bundles](../limitations/mv-cross-bundle-references.md).
+- **Text output for a bundle that cannot be read** is `bundle <name> (<path>): not mounted`, or for an `invalid` one `bundle <name> (<path>): invalid` followed by its findings, in `validate`, `lint`, `stale`, `graph` and `query list` alike. `context` never stats or loads such a bundle: named, it reports `index_exists: false`, no trust and no vocabulary, with its state in `bundles`.
 - **`context`** lists the declared bundles with their `description` (the root
   `index.md`'s) and `purpose` (the checkout's). The single-bundle fields
   (`bundle_root`, `profile`, the vocabulary) describe the project's own bundle,

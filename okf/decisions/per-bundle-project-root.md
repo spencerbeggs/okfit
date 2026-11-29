@@ -18,11 +18,11 @@ sources:
     title: The design questions this Decision answers.
 generated:
   by: okfit/claude-code
-  at: 2026-11-29T07:00:19Z
+  at: 2026-11-29T07:31:14Z
 status: draft
 x-okfit-integrity:
   generated:
-    body: 451f1fdf7f12d621
+    body: edf39f0f317e4b1e
 ---
 
 # A bundle's project root is its own, and a reference root widens what okfit may read
@@ -70,11 +70,20 @@ own. Anything else outside the project root is still never touched.
 bundles it holds are found and read under the same rule: a bundle directory, its
 `okfit.toml` and the checkout's root `okfit.toml` are resolved by real path and
 must stay inside the checkout (the config inside its bundle). One that does not
-makes the bundle `invalid` with a `bundle-config-invalid` finding, and nothing
-under the link's target is stat'ed, read, listed, passed to git or written. The
-consumer's own `[bundle]` and `[bundles.<n>]` paths are trusted and may point
-anywhere. Bundles may not be nested, whatever their access, so one bundle never
-loads another's files as its own.
+makes the bundle `invalid` with a `bundle-config-invalid` finding. Nothing beyond
+the link itself is stat'ed, read, listed, passed to git or written: deciding that
+a link leaves the checkout consults the link (its `lstat` and real path) and
+nothing past it, and the discovery walk refuses every path whose parent leaves
+the checkout. No front end hands an `invalid` bundle, or a checkout's `not-mounted` one,
+to a loader, a stat or a read. A root swapped for a link while a
+command runs is the exposure a single bundle has always had. A bundle whose
+lexical root lies inside a declared checkout, whoever named it
+(`[bundles.<n>]` included), is the checkout's content and held to this boundary
+and to the checkout's access. These protections apply to declared checkouts: a
+submodule should be declared as one, not reached only through `[bundles.<n>]`.
+The consumer's own `[bundle]` path, and a `[bundles.<n>]` outside every declared
+checkout, are trusted and may point anywhere. Bundles may not be nested,
+whatever their access, so one bundle never loads another's files as its own.
 
 **Containment that cannot be proved is a negative answer, not an error.** A
 failed resolution of the candidate's real path (absent, a dangling link, a

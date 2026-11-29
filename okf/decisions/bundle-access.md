@@ -18,11 +18,11 @@ sources:
     title: The design questions this Decision answers.
 generated:
   by: okfit/claude-code
-  at: 2026-11-29T07:00:19Z
+  at: 2026-11-29T07:31:14Z
 status: draft
 x-okfit-integrity:
   generated:
-    body: fc2aec41e442c08d
+    body: 674cd7b4a07e14e5
 ---
 
 # Access is read or read-write, and okfit's own writers refuse a read-only bundle
@@ -44,7 +44,12 @@ Access is `read` or `read-write`.
 - A bundle that comes from `[checkouts.<name>]` takes the checkout's `access`,
   which **defaults to `read`** when omitted. A `[bundles.<name>]` table that
   points at the checkout's bundle may narrow it, never widen it: the result is
-  the narrower of the two. The design says the knowledge repository's
+  the narrower of the two. The same holds for any `[bundles.<name>]` (or
+  discovered bundle) whose path lies inside a declared checkout, whether or not
+  the checkout's own config lists it: it is the checkout's content, held to the
+  checkout's boundary and access, and without an `access` of its own it takes
+  the checkout's. A bundle outside every declared checkout is the consumer's own
+  and read-write unless it says otherwise. The design says the knowledge repository's
   `[contribute]` combines too; in slice 1 `[contribute]` is parsed and not
   consulted, so only the checkout and the bundle's own table decide.
 - **okfit's own writers refuse a read-only bundle before any write.** `sync`,

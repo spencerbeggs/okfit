@@ -14,11 +14,11 @@ sources:
     title: The design questions this Decision answers.
 generated:
   by: okfit/claude-code
-  at: 2026-11-29T07:00:19Z
+  at: 2026-11-29T07:31:14Z
 status: draft
 x-okfit-integrity:
   generated:
-    body: 95760ed3b5f6d811
+    body: 17661fd8d0545db9
 ---
 
 # A knowledge repository is flat, one directory per bundle, and one or several repositories are both supported
@@ -61,7 +61,11 @@ okf-sandbox
   `<checkout path>/<name>`.
 - A bundle can also be declared directly with `[bundles.<name>] path = "..."`,
   with no checkout. A `[bundles.<name>]` that points at a checkout's bundle
-  narrows its access instead of declaring a second bundle.
+  narrows its access instead of declaring a second bundle. A `[bundles.<name>]`
+  whose path lies inside a declared checkout is held to that checkout's
+  boundary and access even when the checkout's config does not list it (it can
+  narrow the access, never widen it), so a submodule should be declared as a
+  checkout rather than reached only through `[bundles.<name>]`.
 - Two bundles with the same name, or the same real directory, or one bundle
   inside another (whatever their access), are a config error that names both
   declarations (exit 64). Sibling bundles of one checkout are not nested.
