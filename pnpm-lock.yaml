@@ -224,12 +224,6 @@ catalogs:
     '@effected/mcp-kit':
       specifier: ^0.16.0
       version: 0.16.0
-    '@effected/plugin':
-      specifier: ^0.6.14
-      version: 0.6.14
-    '@effected/schemastore':
-      specifier: ^0.34.1
-      version: 0.34.1
     '@effected/source':
       specifier: ^0.5.0
       version: 0.5.0
@@ -298,9 +292,6 @@ catalogs:
     '@effected/mcp-kit':
       specifier: 0.16.0
       version: 0.16.0
-    '@effected/schemastore':
-      specifier: 0.34.1
-      version: 0.34.1
     '@effected/source':
       specifier: 0.5.0
       version: 0.5.0
@@ -360,6 +351,8 @@ overrides:
   '@effected/files': file:../effected/packages/files/dist/prod/npm/pkg
   '@effected/git': file:../effected/packages/git/dist/prod/npm/pkg
   '@effected/memfs': file:../effected/packages/memfs/dist/prod/npm/pkg
+  '@effected/plugin': file:../effected/packages/plugin/dist/prod/npm/pkg
+  '@effected/schemastore': file:../effected/packages/schemastore/dist/prod/npm/pkg
 
 pnpmfileChecksum: sha256-ibd3HJHmAJ2uslw6Wlh2Glg3HodOpwpBFiO3ewEmZCU=
 
@@ -368,8 +361,8 @@ importers:
   .:
     devDependencies:
       '@effected/plugin':
-        specifier: catalog:effected
-        version: 0.6.14(@types/node@26.6.11)(@types/react@19.3.3)(effect@4.1.7)(tsx@4.23.15)(typescript@7.1.0-beta)
+        specifier: file:../effected/packages/plugin/dist/prod/npm/pkg
+        version: file:../effected/packages/plugin/dist/prod/npm/pkg(@types/node@26.6.11)(@types/react@19.3.3)(effect@4.1.7)(tsx@4.23.15)(typescript@7.1.0-beta)
       '@okfit/cli':
         specifier: workspace:*
         version: link:packages/cli
@@ -419,8 +412,8 @@ importers:
         specifier: catalog:effected:exact
         version: 0.33.0(@effected/jsonc@0.25.0(effect@4.1.7))(@effected/toml@0.20.0(effect@4.1.7))(@effected/yaml@0.31.0(effect@4.1.7))(effect@4.1.7)
       '@effected/schemastore':
-        specifier: catalog:effected:exact
-        version: 0.34.1(effect@4.1.7)
+        specifier: file:../../../effected/packages/schemastore/dist/prod/npm/pkg
+        version: file:../effected/packages/schemastore/dist/prod/npm/pkg(effect@4.1.7)
       '@effected/source':
         specifier: catalog:effected:exact
         version: 0.5.0
@@ -501,11 +494,11 @@ importers:
         specifier: file:../../../effected/packages/memfs/dist/prod/npm/pkg
         version: file:../effected/packages/memfs/dist/prod/npm/pkg(effect@4.1.7)
       '@effected/plugin':
-        specifier: catalog:effected
-        version: 0.6.14(@types/node@26.6.11)(@types/react@19.3.3)(effect@4.1.7)(tsx@4.23.15)(typescript@7.1.0-beta)
+        specifier: file:../../../effected/packages/plugin/dist/prod/npm/pkg
+        version: file:../effected/packages/plugin/dist/prod/npm/pkg(@types/node@26.6.11)(@types/react@19.3.3)(effect@4.1.7)(tsx@4.23.15)(typescript@7.1.0-beta)
       '@effected/schemastore':
-        specifier: catalog:effected
-        version: 0.34.1(effect@4.1.7)
+        specifier: file:../../../effected/packages/schemastore/dist/prod/npm/pkg
+        version: file:../effected/packages/schemastore/dist/prod/npm/pkg(effect@4.1.7)
       '@effected/source':
         specifier: catalog:effected
         version: 0.5.0
@@ -564,8 +557,8 @@ importers:
         specifier: catalog:effected:exact
         version: 0.33.0(@effected/jsonc@0.25.0(effect@4.1.7))(@effected/toml@0.20.0(effect@4.1.7))(@effected/yaml@0.31.0(effect@4.1.7))(effect@4.1.7)
       '@effected/schemastore':
-        specifier: catalog:effected:exact
-        version: 0.34.1(effect@4.1.7)
+        specifier: file:../../../effected/packages/schemastore/dist/prod/npm/pkg
+        version: file:../effected/packages/schemastore/dist/prod/npm/pkg(effect@4.1.7)
       '@effected/source':
         specifier: catalog:effected:exact
         version: 0.5.0
@@ -643,8 +636,8 @@ importers:
         specifier: catalog:effected:exact
         version: 0.33.0(@effected/jsonc@0.25.0(effect@4.1.7))(@effected/toml@0.20.0(effect@4.1.7))(@effected/yaml@0.31.0(effect@4.1.7))(effect@4.1.7)
       '@effected/schemastore':
-        specifier: catalog:effected:exact
-        version: 0.34.1(effect@4.1.7)
+        specifier: file:../../../effected/packages/schemastore/dist/prod/npm/pkg
+        version: file:../effected/packages/schemastore/dist/prod/npm/pkg(effect@4.1.7)
       '@effected/source':
         specifier: catalog:effected:exact
         version: 0.5.0
@@ -722,8 +715,8 @@ importers:
         specifier: catalog:effected:exact
         version: 0.16.0(@effected/kit@0.15.0(effect@4.1.7))(effect@4.1.7)
       '@effected/schemastore':
-        specifier: catalog:effected:exact
-        version: 0.34.1(effect@4.1.7)
+        specifier: file:../../../effected/packages/schemastore/dist/prod/npm/pkg
+        version: file:../effected/packages/schemastore/dist/prod/npm/pkg(effect@4.1.7)
       '@effected/source':
         specifier: catalog:effected:exact
         version: 0.5.0
@@ -835,8 +828,8 @@ importers:
         specifier: catalog:effected
         version: 0.33.0(@effected/jsonc@0.25.0(effect@4.1.7))(@effected/toml@0.20.0(effect@4.1.7))(@effected/yaml@0.31.0(effect@4.1.7))(effect@4.1.7)
       '@effected/schemastore':
-        specifier: catalog:effected
-        version: 0.34.1(effect@4.1.7)
+        specifier: file:../../../effected/packages/schemastore/dist/prod/npm/pkg
+        version: file:../effected/packages/schemastore/dist/prod/npm/pkg(effect@4.1.7)
       '@effected/source':
         specifier: catalog:effected
         version: 0.5.0
@@ -888,8 +881,8 @@ importers:
         specifier: file:../../effected/packages/memfs/dist/prod/npm/pkg
         version: file:../effected/packages/memfs/dist/prod/npm/pkg(effect@4.1.7)
       '@effected/schemastore':
-        specifier: catalog:effected
-        version: 0.34.1(effect@4.1.7)
+        specifier: file:../../effected/packages/schemastore/dist/prod/npm/pkg
+        version: file:../effected/packages/schemastore/dist/prod/npm/pkg(effect@4.1.7)
       '@effected/source':
         specifier: catalog:effected
         version: 0.5.0
@@ -1559,8 +1552,8 @@ packages:
     peerDependencies:
       effect: 4.1.7
 
-  '@effected/plugin@0.6.14':
-    resolution: {integrity: sha512-S3MKWq1+saPoWJnyKUJvLHe1DGve4bKdqiG4OX79nTnTm07M0TyHtAajHCsMO/2r9s0xs51GqAvQDQufHOcoJA==}
+  '@effected/plugin@file:../effected/packages/plugin/dist/prod/npm/pkg':
+    resolution: {directory: ../effected/packages/plugin/dist/prod/npm/pkg, type: directory}
     engines: {node: '>=24.11.0'}
     hasBin: true
     peerDependencies:
@@ -1591,8 +1584,8 @@ packages:
     peerDependencies:
       effect: 4.1.7
 
-  '@effected/schemastore@0.34.1':
-    resolution: {integrity: sha512-DFxInxIEacHRJwLWNjGf+t3vPXvCQXPfgta5a116wJQl/sFt4fk7HWcw9HX38YRsQ0OKEjGZswL3UIh1Fm464A==}
+  '@effected/schemastore@file:../effected/packages/schemastore/dist/prod/npm/pkg':
+    resolution: {directory: ../effected/packages/schemastore/dist/prod/npm/pkg, type: directory}
     engines: {node: '>=24.11.0'}
     peerDependencies:
       effect: 4.1.7
@@ -6069,7 +6062,7 @@ snapshots:
     transitivePeerDependencies:
       - '@effect/platform-node'
 
-  '@effected/plugin@0.6.14(@types/node@26.6.11)(@types/react@19.3.3)(effect@4.1.7)(tsx@4.23.15)(typescript@7.1.0-beta)':
+  '@effected/plugin@file:../effected/packages/plugin/dist/prod/npm/pkg(@types/node@26.6.11)(@types/react@19.3.3)(effect@4.1.7)(tsx@4.23.15)(typescript@7.1.0-beta)':
     dependencies:
       '@microsoft/api-extractor': 7.60.2(@types/node@26.6.11)
       '@microsoft/tsdoc': 0.17.1
@@ -6115,7 +6108,7 @@ snapshots:
     dependencies:
       effect: 4.1.7
 
-  '@effected/schemastore@0.34.1(effect@4.1.7)':
+  '@effected/schemastore@file:../effected/packages/schemastore/dist/prod/npm/pkg(effect@4.1.7)':
     dependencies:
       '@effected/files': file:../effected/packages/files/dist/prod/npm/pkg(effect@4.1.7)
       '@effected/semver': 0.24.0(effect@4.1.7)

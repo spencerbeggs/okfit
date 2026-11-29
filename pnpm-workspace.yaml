@@ -31,6 +31,8 @@ overrides:
   "@effected/files": file:../effected/packages/files/dist/prod/npm/pkg
   "@effected/git": file:../effected/packages/git/dist/prod/npm/pkg
   "@effected/memfs": file:../effected/packages/memfs/dist/prod/npm/pkg
+  "@effected/plugin": file:../effected/packages/plugin/dist/prod/npm/pkg
+  "@effected/schemastore": file:../effected/packages/schemastore/dist/prod/npm/pkg
 packages:
   - packages/*
   - plugin
