@@ -286,7 +286,7 @@ const repositoryPathProblem = (value: string): string | undefined => {
 const branchNameProblem = (value: string): string | undefined => {
 	if (value === "") return "is empty";
 	// git refuses a branch named HEAD (`git check-ref-format --branch HEAD`), though `HEAD/x` and `head` are fine
-	if (value === "HEAD") return 'is "HEAD", which git refuses as a branch name';
+	if (value === "HEAD") return "is a name git refuses for a branch";
 	// biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are exactly what this refuses
 	if (/[\s\u0000-\u001f\u007f]/u.test(value)) return "contains whitespace or a control character";
 	if (value.includes("..")) return 'contains ".."';

@@ -1,9 +1,9 @@
 import { join } from "node:path";
 import { assert, describe, it } from "@effect/vitest";
-import { Effect, Layer, Option } from "effect";
+import { Cause, Effect, Exit, Layer, Option } from "effect";
 import { buildConfigLayer } from "../../src/config/layer.js";
 import { resolveProjectConfig } from "../../src/config/resolve.js";
-import { resolveBundleSet } from "../../src/config/set.js";
+import { describesOwnBundle, resolveBundleSet } from "../../src/config/set.js";
 import { testEnv } from "../utils/configEnv.js";
 import { withDir } from "../utils/git.js";
 import { TestPlatform } from "../utils/platform.js";
@@ -200,5 +200,122 @@ describe("a local config entry may override part of a project entry", () => {
 				assert.deepStrictEqual(resolved.config.extensions, { mystery: { key: "v" } });
 			}),
 		),
+	);
+});
+
+/** What resolving the config and its bundle set did: `ok`, a typed error's tag, or `DEFECT` for a crash. */
+const outcomeAt = (dir: string, noLocal = false) =>
+	Effect.gen(function* () {
+		const exit = yield* Effect.exit(
+			Effect.gen(function* () {
+				const resolved = yield* resolveAt(dir, noLocal);
+				yield* resolveBundleSet(resolved).pipe(Effect.provide(Layer.merge(TestPlatform, gitAnswering(undefined))));
+				return resolved;
+			}),
+		);
+		if (Exit.isSuccess(exit)) return { tag: "ok", resolved: exit.value } as const;
+		const reason = exit.cause.reasons.find(Cause.isFailReason);
+		const tag = reason === undefined ? "DEFECT" : (reason.error as { readonly _tag?: string })._tag;
+		return { tag: tag ?? "DEFECT", resolved: undefined } as const;
+	});
+
+describe("hostile table names in the local file", () => {
+	const ENTRY = 'repo = "o/n"\npath = "p"\n';
+	const NAMES = ["__proto__", "constructor", "toString", "hasOwnProperty"];
+	const documents: ReadonlyArray<readonly [string, (name: string) => string]> = [
+		["a top-level table", (n) => `["${n}"]\nk = "v"\n`],
+		["a checkouts entry", (n) => `[checkouts."${n}"]\n${ENTRY}`],
+		["a bundles entry", (n) => `[bundles."${n}"]\npath = "p"\n`],
+		["a references entry", (n) => `[references."${n}"]\nrepo = "o/n"\n`],
+		["a table inside a valid entry", (n) => `[checkouts.shared."${n}"]\nk = "v"\n`],
+	];
+
+	it.effect("never crashes, never touches a prototype, and treats the project file the same way", () =>
+		withDir("okfit-partial-", (dir) =>
+			Effect.gen(function* () {
+				for (const name of NAMES) {
+					for (const [label, build] of documents) {
+						const where = `${label} named ${name}`;
+						yield* writeTree(dir, { "okfit.toml": PROJECT, "okfit.local.toml": build(name) });
+						const local = yield* outcomeAt(dir);
+						assert.notStrictEqual(local.tag, "DEFECT", `local: ${where}`);
+						assert.isUndefined(({} as Record<string, unknown>).k, where);
+						assert.isUndefined(({} as Record<string, unknown>).repo, where);
+						if (local.resolved !== undefined && Option.isSome(local.resolved.localConfig)) {
+							const overlay = Option.getOrThrow(local.resolved.localConfig);
+							assert.strictEqual(Object.getPrototypeOf(overlay), Object.prototype, where);
+							assert.isFalse(Object.hasOwn(overlay, "__proto__"), where);
+							for (const table of [overlay.checkouts, overlay.bundles, overlay.references, overlay.extensions]) {
+								if (table !== undefined) assert.strictEqual(Object.getPrototypeOf(table), Object.prototype, where);
+							}
+							assert.strictEqual(typeof (overlay as Record<string, unknown>).constructor, "function", where);
+							assert.isFalse(Object.hasOwn(overlay, "constructor"), where);
+							assert.isFalse(Object.hasOwn(overlay, "toString"), where);
+						}
+						// parity: the same text in the PROJECT file is no crash either
+						yield* writeTree(dir, { "okfit.toml": `${PROJECT}\n${build(name)}`, "okfit.local.toml": "" });
+						const project = yield* outcomeAt(dir);
+						assert.notStrictEqual(project.tag, "DEFECT", `project: ${where}`);
+						assert.isUndefined(({} as Record<string, unknown>).k, where);
+					}
+				}
+			}),
+		),
+	);
+});
+
+describe("the local overlay, further", () => {
+	it.effect("a local file that does not parse is not read under --no-local", () =>
+		withDir("okfit-partial-", (dir) =>
+			Effect.gen(function* () {
+				yield* writeTree(dir, { "okfit.toml": PROJECT, "okfit.local.toml": "this is = = not toml\n" });
+				const skipped = yield* outcomeAt(dir, true);
+				assert.strictEqual(skipped.tag, "ok");
+			}),
+		),
+	);
+
+	it.effect("an entry only the local file declares is declaredIn local", () =>
+		withDir("okfit-partial-", (dir) =>
+			Effect.gen(function* () {
+				yield* writeTree(dir, {
+					"okfit.toml": PROJECT,
+					"okfit.local.toml": '[checkouts.mine]\nrepo = "o/mine"\npath = "mine"\n',
+				});
+				const resolved = yield* resolveAt(dir);
+				const set = yield* resolveBundleSet(resolved).pipe(
+					Effect.provide(Layer.merge(TestPlatform, gitAnswering(undefined))),
+				);
+				assert.strictEqual(set.checkouts.find((c) => c.name === "mine")?.declaredIn, "local");
+				assert.strictEqual(set.checkouts.find((c) => c.name === "shared")?.declaredIn, "project");
+			}),
+		),
+	);
+
+	it.effect(
+		"describesOwnBundle reads a partial local file: a lone [bundle] name counts, a lone [bundle_set] does not",
+		() =>
+			withDir("okfit-partial-", (dir) =>
+				Effect.gen(function* () {
+					// a partial [bundle] over the project's own [bundle]
+					yield* writeTree(dir, {
+						"okfit.toml": '[bundle]\npath = "okf"\nprofile = "none"\n',
+						"okfit.local.toml": '[bundle]\nname = "xx"\n',
+					});
+					const named = yield* resolveAt(dir);
+					assert.isTrue(describesOwnBundle(named));
+					assert.strictEqual(named.config.bundle?.name, "xx");
+					assert.strictEqual(named.config.bundle?.path, "okf");
+					// a [bundle] only the local file declares, holding just a name, is complete (path has a default)
+					yield* writeTree(dir, { "okfit.toml": 'profile = "none"\n', "okfit.local.toml": '[bundle]\nname = "xx"\n' });
+					assert.isTrue(describesOwnBundle(yield* resolveAt(dir)));
+					// a lone [bundle_set] describes no bundle of its own
+					yield* writeTree(dir, {
+						"okfit.toml": 'profile = "none"\n',
+						"okfit.local.toml": '[bundle_set]\ndiscover = ["*/okfit.toml"]\n',
+					});
+					assert.isFalse(describesOwnBundle(yield* resolveAt(dir)));
+				}),
+			),
 	);
 });

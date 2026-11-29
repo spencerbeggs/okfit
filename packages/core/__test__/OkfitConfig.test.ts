@@ -437,7 +437,7 @@ path = "kit"
 			["a\u007fb", /control/],
 			["a\u00a0b", /whitespace/],
 			["a@{b", /@\{/],
-			["HEAD", /HEAD/],
+			["HEAD", /"HEAD" is a name git refuses for a branch/],
 		];
 		for (const [value, message] of refused) {
 			assert.throws(() => branch(value), message, `branch ${JSON.stringify(value)}`);

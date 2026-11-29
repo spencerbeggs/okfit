@@ -25,20 +25,36 @@ const readRaw = (path: string) =>
 		),
 	);
 
+/** Sets `key` as an own data property, so a key named `__proto__` can never replace a prototype. */
+const put = (target: Raw, key: string, value: unknown): void => {
+	Object.defineProperty(target, key, { value, enumerable: true, writable: true, configurable: true });
+};
+
+/** `table[key]` only when `key` is an own property (never a prototype member such as `constructor` or `__proto__`). */
+const own = (table: Raw, key: string): unknown => (Object.hasOwn(table, key) ? table[key] : undefined);
+
 /**
  * The part of `decoded` (the whole merged document, decoded) that `raw` (the local file as written) names: the same
  * walk the merge makes, so a table recurses and an array or a scalar is taken whole. An unknown top-level key lives in
- * `extensions`, as it does in a decoded file. A key the decode dropped is left out.
+ * `extensions`, as it does in a decoded file. A key the decode dropped is left out. Every membership test and read is
+ * an own-property one and every write defines an own property, so a key such as `__proto__` or `constructor` is
+ * ordinary data: the merge drops `__proto__` before the decode, so it is simply absent here.
  */
 const project = (raw: Raw, decoded: Raw, topLevel: boolean): Raw => {
 	const out: Raw = {};
 	for (const [key, written] of Object.entries(raw)) {
-		const known = !topLevel || (key !== "extensions" && key in OkfitConfig.fields);
-		const source = known ? decoded[key] : (decoded.extensions as Raw | undefined)?.[key];
+		const known = !topLevel || (key !== "extensions" && Object.hasOwn(OkfitConfig.fields, key));
+		const extensions = own(decoded, "extensions");
+		const source = known ? own(decoded, key) : isTable(extensions) ? own(extensions, key) : undefined;
 		if (source === undefined) continue;
 		const value = isTable(written) && isTable(source) ? project(written, source, false) : source;
-		if (known) out[key] = value;
-		else out.extensions = { ...(out.extensions as Raw | undefined), [key]: value };
+		if (known) put(out, key, value);
+		else {
+			const current = own(out, "extensions");
+			const into: Raw = isTable(current) ? current : {};
+			put(into, key, value);
+			put(out, "extensions", into);
+		}
 	}
 	return out;
 };
@@ -52,6 +68,9 @@ const project = (raw: Raw, decoded: Raw, topLevel: boolean): Raw => {
  * a local value or a local-only entry and is attributed to the local file; a failure in a rule that spans both files
  * is named local too. The returned config holds only what the local file wrote, so `merge(file, local)` is the
  * merged document, and an entry it adds alone is complete (the merged decode demands it).
+ *
+ * The project file is read a second time here, after discovery decoded it: a project file edited between the two
+ * reads is validated as the newer text while `fileConfig` holds the older, and the next run corrects it.
  *
  * TODO(effected): partial overlay source. `MergeStrategy.layeredMerge` decodes each source before it merges; a
  * strategy that merges the raw documents and validates the result would replace this file.
