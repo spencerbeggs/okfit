@@ -112,20 +112,15 @@ describe("RepoIdentity", () => {
 			"https://e.com/a/.git",
 			"https://example.com//a/b",
 			"owner/",
+			// Followed from the kit by agreement: shorthand is exactly `owner/name`, so an owner holding a dot is not one, and
+			// a name ending in more than one `.git` has no identity under `strict`.
+			"x.y/a",
+			"a.b/c",
+			"a/b.git.git",
 		];
 		for (const input of none) {
 			it(`${JSON.stringify(input)} does not normalize`, () => {
 				assert.isTrue(Option.isNone(RepoIdentity.normalize(input)));
-			});
-		}
-		const some: ReadonlyArray<readonly [string, string]> = [
-			["x.y/a", "github.com/x.y/a"],
-			["a.b/c", "github.com/a.b/c"],
-			["a/b.git.git", "github.com/a/b.git"],
-		];
-		for (const [input, expected] of some) {
-			it(`${JSON.stringify(input)} is ${expected}`, () => {
-				assert.deepStrictEqual(RepoIdentity.normalize(input), Option.some(expected));
 			});
 		}
 	});
