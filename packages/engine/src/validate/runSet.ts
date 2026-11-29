@@ -1,0 +1,104 @@
+import type { Git, GitCommandError, UnknownRefError } from "@effected/git";
+import type { BundleLoadError, Diagnostic } from "@okfit/core";
+import type { ConceptOutsideRepositoryError, GitHistory, GitHistoryError } from "@okfit/profiles";
+import type { DateTime, FileSystem, Path, PlatformError } from "effect";
+import { Effect, Option } from "effect";
+import type { Digest } from "effect/crypto";
+import type { BundleEntry, BundleSet } from "../config/set.js";
+import type { RunResult } from "./run.js";
+import { run } from "./run.js";
+
+/**
+ * What to validate: the bundles of `set` that `bundles` names (from `selectBundles`), each by its own rules.
+ *
+ * @public
+ */
+export interface SetRunOptions {
+	readonly set: BundleSet;
+	readonly bundles: ReadonlyArray<BundleEntry>;
+	readonly now: DateTime.Utc;
+	readonly skipProvenance?: boolean;
+	readonly skipUntracked?: boolean;
+	readonly target?: string;
+}
+
+/**
+ * One bundle's run. `result` is `None` for a bundle that is `not-mounted` or `invalid`: it has nothing to validate.
+ *
+ * @public
+ */
+export interface BundleRun {
+	readonly entry: BundleEntry;
+	readonly result: Option.Option<RunResult>;
+}
+
+/**
+ * The outcome of {@link runSet}: one {@link BundleRun} per requested bundle, in order, and the set's own findings.
+ *
+ * @public
+ */
+export interface SetRunResult {
+	readonly runs: ReadonlyArray<BundleRun>;
+	/** `set.issues` unchanged: findings that belong to no bundle. */
+	readonly issues: ReadonlyArray<Diagnostic>;
+}
+
+/**
+ * The findings a bundle's run does not already carry: `entry.issues` for an entry with no result (an `invalid` config,
+ * which has nothing to validate), and none otherwise, because `runSet` appends them to `report.lint` of a bundle that ran.
+ *
+ * @public
+ */
+export const diagnosticsOf = (bundleRun: BundleRun): ReadonlyArray<Diagnostic> =>
+	Option.isSome(bundleRun.result) ? [] : bundleRun.entry.issues;
+
+/**
+ * Validates every present bundle of a set by its own config, profile and project root, one after another.
+ *
+ * @remarks
+ * Calls {@link run} once per present entry and appends the entry's own findings (`config-misplaced-key`) to its
+ * `report.lint`. A `not-mounted` or `invalid` entry is not run and has no result. A bundle that fails to load fails
+ * the whole run, as a single bundle does today.
+ *
+ * @public
+ */
+export const runSet = (
+	options: SetRunOptions,
+): Effect.Effect<
+	SetRunResult,
+	| BundleLoadError
+	| GitHistoryError
+	| GitCommandError
+	| UnknownRefError
+	| ConceptOutsideRepositoryError
+	| PlatformError.PlatformError,
+	FileSystem.FileSystem | Path.Path | Git | GitHistory | Digest.Digest
+> =>
+	Effect.gen(function* () {
+		const runs: Array<BundleRun> = [];
+		for (const entry of options.bundles) {
+			if (entry.state !== "present") {
+				runs.push({ entry, result: Option.none() });
+				continue;
+			}
+			const result = yield* run({
+				root: entry.root,
+				projectRoot: entry.projectRoot,
+				config: entry.config,
+				profile: entry.profile,
+				now: options.now,
+				configPath: entry.configPath,
+				...(options.skipProvenance === undefined ? {} : { skipProvenance: options.skipProvenance }),
+				...(options.skipUntracked === undefined ? {} : { skipUntracked: options.skipUntracked }),
+				...(options.target === undefined ? {} : { target: options.target }),
+			});
+			runs.push({
+				entry,
+				result: Option.some({
+					...result,
+					report: { ...result.report, lint: [...result.report.lint, ...entry.issues] },
+				}),
+			});
+		}
+		return { runs, issues: options.set.issues };
+	});
