@@ -31,6 +31,7 @@ import { bundleFlag, noLocalFlag } from "../internal/bundle-flag.js";
 import type { ProjectSet } from "../internal/bundle-set.js";
 import {
 	bundleHeading,
+	exitForNamedInvalid,
 	holdingBundle,
 	jsonBundles,
 	loadedByName,
@@ -218,6 +219,7 @@ export const queryListCommand = Command.make(
 					const { set, selected } = project;
 					const { members, loaded } = yield* membersOf(project, now);
 					const found = yield* ConceptQuery.listInSet(members, filter);
+					yield* exitForNamedInvalid(project, { printFindings: input.format === "json" });
 					const signals = new Map(members.map((member) => [member.name, member.signals]));
 					const items = found.map(({ bundle, concept }) =>
 						toConceptSummary(concept, signalFor(signals.get(bundle) ?? new Map(), concept.id), bundle),

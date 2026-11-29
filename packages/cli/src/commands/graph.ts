@@ -5,7 +5,14 @@ import { GraphEnvelope, graphSetEnvelope, jsonError, provideConfig, runSetGraph 
 import { Console, Effect, Option, Path, Schema } from "effect";
 import { Command, Flag } from "effect/cli";
 import { bundleFlag, noLocalFlag, verboseFlag } from "../internal/bundle-flag.js";
-import { bundleHeading, jsonBundles, printSources, resolveSet, unavailableLines } from "../internal/bundle-set.js";
+import {
+	bundleHeading,
+	exitForNamedInvalid,
+	jsonBundles,
+	printSources,
+	resolveSet,
+	unavailableLines,
+} from "../internal/bundle-set.js";
 import { rootFlag } from "../internal/root.js";
 import { CLI_VERSION } from "../version.js";
 
@@ -65,6 +72,7 @@ export const graphCommand = Command.make(
 				});
 				const { set, selected } = project;
 				if (input.verbose) yield* printSources(set);
+				yield* exitForNamedInvalid(project, { printFindings: input.format === "json" });
 
 				const result = yield* runSetGraph({ set, bundles: selected });
 				const loaded = new Map(result.loaded.map(({ entry, bundle }) => [entry.name, bundle]));

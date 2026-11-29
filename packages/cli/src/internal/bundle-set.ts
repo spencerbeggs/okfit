@@ -1,3 +1,4 @@
+import { CliExit } from "@effected/cli-kit";
 import { Git } from "@effected/git";
 import type { LoadedBundle } from "@okfit/core";
 import { Bundle, OkfVersion } from "@okfit/core";
@@ -12,6 +13,7 @@ import type {
 import {
 	Targets,
 	collect,
+	forDiagnostics,
 	loadSet,
 	resolveBundleSet,
 	resolveProjectConfig,
@@ -108,6 +110,22 @@ export const unavailableLines = (set: BundleSet, entry: BundleEntry, path: Path.
 				...collect([], entry.issues, [], [], entry.name).map((finding) => line(finding)),
 			]
 		: [notMountedLine(set, entry, path)];
+
+/**
+ * A report command that names one bundle with `--bundle` and finds it `invalid` exits with the code its findings'
+ * severity gives, as `validate` and `sync` do; `printFindings` also writes each finding to stderr, for an output that
+ * does not carry them itself (JSON, or `context`). A named bundle that is merely not mounted, and a run over every
+ * bundle, keep exit 0: an absent bundle never changes an exit code.
+ */
+export const exitForNamedInvalid = (project: ProjectSet, options: { readonly printFindings: boolean }) =>
+	Effect.gen(function* () {
+		const named = project.named ? project.selected[0] : undefined;
+		if (named === undefined || named.state !== "invalid") return;
+		const findings = collect([], named.issues, [], [], named.name);
+		if (options.printFindings) for (const finding of findings) yield* Console.error(line(finding));
+		const code = forDiagnostics(findings);
+		if (code > 0) yield* CliExit.set(code);
+	});
 
 /** The `bundles` array of a JSON envelope for `entries`, with each bundle's concept count and OKF version from `loaded`. */
 export const jsonBundles = (

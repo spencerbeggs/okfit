@@ -62,10 +62,10 @@ export type SyncBundleEnvelope = typeof SyncBundleEnvelope.Type;
  * Contract §14 note 5: `schema: 1` is INFERRED, not in the design's own
  * §2 JSON example — every other envelope in this codebase
  * (`JsonEnvelope`, `VerifyEnvelope`, `ContextEnvelope`) opens with it, so
- * this one does too. `exit_code` is the literal `0`: `sync` has no
- * content tier (unlike `validate`'s `0 | 1 | 2`) and this envelope only
- * exists on the success path — a failure produces `JsonErrorEnvelope`
- * (K-22) instead, unchanged.
+ * this one does too. `exit_code` is the process's own exit code: `0`, or the code
+ * the severity of an invalid bundle's finding gives (`1` or `2`, as `validate`
+ * gives it) when the run met one; the bundle is never written. A failure produces
+ * `JsonErrorEnvelope` (K-22) instead, unchanged.
  *
  * @public
  */
@@ -76,7 +76,7 @@ export const SyncEnvelope = Schema.Struct({
 	distribution: DistributionField,
 	root: Schema.String,
 	dry_run: Schema.Boolean,
-	exit_code: Schema.Literal(0),
+	exit_code: Schema.Literals([0, 1, 2]),
 	generated: SyncModeEnvelope,
 	index: SyncModeEnvelope,
 	log: SyncModeEnvelope,
@@ -136,6 +136,8 @@ export const syncEnvelope = (input: {
 	readonly configSources?: ReadonlyArray<JsonConfigSource>;
 	/** Each bundle's own result; `result` stays what the caller reports at the top level. */
 	readonly perBundle?: ReadonlyArray<{ readonly bundle: string; readonly result: SyncResult }>;
+	/** The code the process exits with: an invalid bundle's finding gives it; `0` when absent. */
+	readonly exitCode?: 0 | 1 | 2;
 }): SyncEnvelope => ({
 	schema: 1,
 	okfit_version: input.okfitVersion,
@@ -143,7 +145,7 @@ export const syncEnvelope = (input: {
 	distribution: input.distribution ?? null,
 	root: input.root,
 	dry_run: input.dryRun,
-	exit_code: 0,
+	exit_code: input.exitCode ?? 0,
 	generated: input.result === undefined ? NOT_SELECTED : toModeEnvelope(input.result.generated),
 	index: input.result === undefined ? NOT_SELECTED : toModeEnvelope(input.result.index),
 	log: input.result === undefined ? NOT_SELECTED : toModeEnvelope(input.result.log),

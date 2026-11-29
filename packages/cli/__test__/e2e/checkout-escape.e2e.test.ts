@@ -141,7 +141,9 @@ describe("a checkout's bundle directory that links out of the checkout", () => {
 				["context", "--bundle", "kit", "--trust"],
 			]) {
 				const json = yield* run([...args, "--format", "json"]);
-				assert.strictEqual(json.exitCode, 0, `${args.join(" ")}: ${json.stderr}`);
+				// named, the invalid bundle exits with its finding's code (error: 1), and says why on stderr
+				assert.strictEqual(json.exitCode, 1, `${args.join(" ")}: ${json.stderr}`);
+				assert.include(json.stderr, "leaves the checkout");
 				const envelope = JSON.parse(json.stdout) as {
 					readonly index_exists: boolean;
 					readonly trust?: unknown;
@@ -153,7 +155,7 @@ describe("a checkout's bundle directory that links out of the checkout", () => {
 				assert.deepStrictEqual(envelope.types, []);
 				assert.strictEqual(envelope.bundles.find((b) => b.name === "kit")?.state, "invalid");
 				const text = yield* run(args);
-				assert.strictEqual(text.exitCode, 0, `${args.join(" ")}: ${text.stderr}`);
+				assert.strictEqual(text.exitCode, 1, `${args.join(" ")}: ${text.stderr}`);
 				assert.include(text.stdout, "invalid");
 				for (const out of [json, text]) {
 					assert.notInclude(out.stdout, LEAK);
@@ -204,7 +206,8 @@ describe("a checkout's bundle directory that links out of the checkout", () => {
 				listText: yield* run(["query", "list"]),
 			};
 			for (const name of ["stale", "graph", "listText"] as const) {
-				assert.strictEqual(reports[name].exitCode, 0, `${name}: ${reports[name].stderr}`);
+				// named, the invalid bundle exits with its finding's code (error: 1); over every bundle the report exits 0
+				assert.strictEqual(reports[name].exitCode, name === "listText" ? 0 : 1, `${name}: ${reports[name].stderr}`);
 				assert.include(reports[name].stdout, "invalid", name);
 				assert.include(reports[name].stdout, "leaves the checkout", name);
 			}
@@ -454,6 +457,36 @@ describe("the checkout boundary over every path shape", () => {
 					assert.strictEqual(all.exitCode, 0, all.stderr);
 					assert.include(all.stderr, 'note: skipped bundle "kit": read-only (checkout "shared")');
 					assert.deepStrictEqual(yield* Effect.promise(() => snapshot(kit)), before);
+				}
+			}),
+		120_000,
+	);
+});
+
+describe("a named bundle that is merely not mounted", () => {
+	it.effect(
+		"keeps exit 0 with its note on every report command: an absent bundle never changes an exit code",
+		() =>
+			Effect.gen(function* () {
+				const sandbox = yield* Effect.promise(() => makeSandbox("okfit-escape-"));
+				yield* Effect.promise(() =>
+					writeSeedInto(sandbox.cwd, {
+						"okfit.toml": '[bundle]\npath = "okf"\nprofile = "none"\n\n[bundles.gone]\npath = "gone"\n',
+						"okf/index.md": "# Index\n",
+						"okf/idea.md": note(),
+					}),
+				);
+				for (const args of [
+					["stale", "--bundle", "gone"],
+					["graph", "--bundle", "gone"],
+					["query", "list", "--bundle", "gone"],
+					["context", "--bundle", "gone"],
+					["stale", "--bundle", "gone", "--format", "json"],
+					["query", "list", "--bundle", "gone", "--format", "json"],
+					["context", "--bundle", "gone", "--format", "json"],
+				]) {
+					const result = yield* runOkfit(args, sandbox).pipe(Effect.provide(TestPlatform));
+					assert.strictEqual(result.exitCode, 0, `${args.join(" ")}: ${result.stderr}`);
 				}
 			}),
 		120_000,

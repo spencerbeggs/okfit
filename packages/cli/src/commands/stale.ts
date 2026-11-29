@@ -18,6 +18,7 @@ import { Command, Flag } from "effect/cli";
 import { bundleFlag, noLocalFlag, verboseFlag } from "../internal/bundle-flag.js";
 import {
 	bundleHeading,
+	exitForNamedInvalid,
 	jsonBundles,
 	printSources,
 	resolveSet,
@@ -95,6 +96,7 @@ export const staleCommand = Command.make(
 					cwd,
 				});
 				if (input.verbose) yield* printSources(project.set);
+				yield* exitForNamedInvalid(project, { printFindings: input.format === "json" });
 				// `--verify` writes, so it acts on one bundle; the report alone runs over every present bundle selected.
 				const verifyEntry = input.verify ? yield* soleBundle(project, "stale --verify") : undefined;
 				const { set } = project;

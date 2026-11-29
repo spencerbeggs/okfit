@@ -219,7 +219,7 @@ export const syncCommand = Command.make(
 					: writablePresent(selected);
 				const results: Array<{ readonly entry: BundleEntry; readonly result: SyncResult }> = [];
 				// An invalid bundle is never written: say why on stderr, as validate does, and exit with its finding's code.
-				let invalidCode = 0;
+				let invalidCode: 0 | 1 | 2 = 0;
 				// A bundle skipped as read-only is a note, not part of the run: headings only when more than one bundle is.
 				const grouped = selected.length - skipped.length > 1;
 				for (const entry of selected) {
@@ -231,7 +231,7 @@ export const syncCommand = Command.make(
 					if (entry.state === "invalid") {
 						const findings = collect([], entry.issues, [], [], entry.name);
 						for (const finding of findings) yield* Console.error(line(finding));
-						invalidCode = Math.max(invalidCode, forDiagnostics(findings));
+						invalidCode = Math.max(invalidCode, forDiagnostics(findings)) as 0 | 1 | 2;
 						continue;
 					}
 					if (!writable.includes(entry)) continue;
@@ -291,6 +291,8 @@ export const syncCommand = Command.make(
 						// exactOptionalPropertyTypes: omit the key rather than set it to undefined.
 						...(primary === undefined ? {} : { result: primary.result }),
 						...(Option.isSome(distribution) ? { distribution: distribution.value } : {}),
+						// The envelope carries the code the process exits with, never a literal 0.
+						exitCode: invalidCode,
 					});
 					yield* CliFormat.printJson(Schema.encodeSync(SyncEnvelope)(envelope), { indent: 0 });
 				}

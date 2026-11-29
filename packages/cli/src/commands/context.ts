@@ -14,7 +14,7 @@ import {
 import { Console, Effect, Option, Path, Schema } from "effect";
 import { Command, Flag } from "effect/cli";
 import { bundleFlag, noLocalFlag, verboseFlag } from "../internal/bundle-flag.js";
-import { presentOf, printSources, resolveSet } from "../internal/bundle-set.js";
+import { exitForNamedInvalid, presentOf, printSources, resolveSet } from "../internal/bundle-set.js";
 import { Format, withFormat } from "../internal/format.js";
 import { rootFlag } from "../internal/root.js";
 import { humanContext } from "../render/context.js";
@@ -74,6 +74,7 @@ export const contextCommand = Command.make(
 					requireRoot: false,
 				});
 				const { resolved, set, selected } = project;
+				yield* exitForNamedInvalid(project, { printFindings: true });
 				const { projectRoot, discovered } = resolved;
 				const path = yield* Path.Path;
 				if (input.verbose) yield* printSources(set);
