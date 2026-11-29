@@ -167,7 +167,9 @@ const diagnosticFor = (
 			return make(
 				CODES["not-mounted"],
 				severities["not-mounted"],
-				`Reference "${value}" was not checked: "${resolution.root.name}" (${resolution.root.repo}) is not present here`,
+				resolution.root.escapes === true
+					? `Reference "${value}" was not checked: the path "${resolution.root.path}" of "${resolution.root.name}" is a link that leaves ${resolution.root.repo}, so nothing under it is read`
+					: `Reference "${value}" was not checked: "${resolution.root.name}" (${resolution.root.repo}) is not present here`,
 			);
 		case "missing":
 			if (resolution.rootMissing === true) {

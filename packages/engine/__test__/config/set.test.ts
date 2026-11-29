@@ -1173,14 +1173,18 @@ describe("resolveBundleSet: a checkout's own content cannot move a bundle root o
 			withDir("okfit-r2-", (dir) =>
 				Effect.gen(function* () {
 					yield* writeTree(dir, {
-						"okfit.toml": `[checkouts.shared]\nrepo = "o/n"\npath = "bundles/shared"\n[bundles.kit]\npath = "bundles/shared/kit"\naccess = "read-write"\n[bundles.free]\npath = "free"\n`,
+						"okfit.toml": `[checkouts.shared]\nrepo = "o/n"\npath = "bundles/shared"\n[bundles.kit]\npath = "bundles/shared/kit"\naccess = "read-write"\n[bundles.omit]\npath = "bundles/shared/omit"\n[bundles.free]\npath = "free"\n`,
 						"bundles/shared/kit/okfit.toml": OWN,
 						"bundles/shared/kit/index.md": "# kit\n",
+						"bundles/shared/omit/okfit.toml": OWN,
 						"free/okfit.toml": OWN,
 					});
 					const set = yield* setAt(dir);
 					// the checkout defaults to read, so a bundle inside it cannot widen to read-write
 					assert.strictEqual(entryNamed(set, "kit").access, "read");
+					// with no access of its own, the entry takes the checkout's
+					assert.strictEqual(entryNamed(set, "omit").access, "read");
+					assert.deepStrictEqual(entryNamed(set, "omit").checkout, Option.some("shared"));
 					// outside every declared checkout the entry stays the consumer's own: read-write by default
 					assert.strictEqual(entryNamed(set, "free").access, "read-write");
 				}),

@@ -973,7 +973,9 @@ describe("a hostile reference root cannot abort the set", () => {
 						calls.filter(
 							(call) =>
 								(call.includes(join(dir, "outside")) || call.includes(join(dir, "sb", "evil"))) &&
-								!call.startsWith("realPath "),
+								!call.startsWith("realPath ") &&
+								// the boundary walk lstats each prefix: the link itself, never its target
+								call !== `lstat ${join(dir, "sb", "evil")}`,
 						),
 						[],
 					);

@@ -19,11 +19,19 @@ export { localConfigPath } from "./config/local.js";
 export { localTrackedFindings } from "./config/localTracked.js";
 export type { ResolveProjectConfigInput, ResolvedProjectConfig } from "./config/resolve.js";
 export { DEFAULT_PROFILE_NAME, resolveProjectConfig } from "./config/resolve.js";
-export type { BundleEntry, BundleSet, BundleState, CheckoutEntry, ReferenceRoot } from "./config/set.js";
+export type {
+	BundleEntry,
+	BundleSet,
+	BundleState,
+	CheckoutEntry,
+	OwnBundlePlacement,
+	ReferenceRoot,
+} from "./config/set.js";
 export {
 	BundleSetConfigError,
 	UnknownBundleError,
 	describesOwnBundle,
+	placeOwnBundle,
 	resolveBundleSet,
 	selectBundles,
 } from "./config/set.js";
