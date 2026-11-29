@@ -1,8 +1,14 @@
 import type { ConfigFileReadError } from "@effected/config-file";
-import { ConfigCodecError, ConfigFile, ConfigMerge, ConfigValidationError } from "@effected/config-file";
+import {
+	ConfigCodecError,
+	ConfigFile,
+	ConfigResolver,
+	ConfigValidationError,
+	MergeStrategy,
+} from "@effected/config-file";
 import { TomlCodec } from "@effected/config-file/toml";
 import { OkfitConfig } from "@okfit/core";
-import type { FileSystem } from "effect";
+import type { FileSystem, Path } from "effect";
 import { Effect, Option, Schema } from "effect";
 import { ConfigMalformedError } from "../errors.js";
 
@@ -14,16 +20,6 @@ const isTable = (value: unknown): value is Raw =>
 	typeof value === "object" &&
 	value !== null &&
 	(Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null);
-
-/** Reads one TOML file as a raw table, a parse failure naming `path` as malformed. */
-const readRaw = (path: string) =>
-	ConfigFile.read(path, { schema: RawDocument, codec: TomlCodec }).pipe(
-		Effect.catchIf(
-			(e): e is ConfigCodecError | ConfigValidationError =>
-				e instanceof ConfigCodecError || e instanceof ConfigValidationError,
-			(cause) => Effect.fail(new ConfigMalformedError({ path, cause })),
-		),
-	);
 
 /** Sets `key` as an own data property, so a key named `__proto__` can never replace a prototype. */
 const put = (target: Raw, key: string, value: unknown): void => {
@@ -60,38 +56,62 @@ const project = (raw: Raw, decoded: Raw, topLevel: boolean): Raw => {
 };
 
 /**
+ * The overlay read of one project file and its local sibling, as a `ConfigFile` over `MergeStrategy.overlay`: the kit
+ * parses both documents, merges the raw tables (tables by key at every depth, arrays and scalars replace) and decodes the
+ * merged document once. Both paths are given explicitly: the local path is okfit's own `localConfigPath` rule, which
+ * discovery, the lints and `config set` share, so the kit's `ConfigResolver.localOverlay` (a second naming rule) is not
+ * used.
+ */
+class OverlayConfigFile extends ConfigFile.Service<OverlayConfigFile, OkfitConfig>()("okfit/OverlayConfigFile") {}
+
+/**
  * Validates the project file merged with its local overlay and returns the overlay's own content, decoded.
  *
- * The local file may be partial: an entry may override only some keys of a project entry. So the two raw tables are
- * merged first (the config merge: tables by key at every depth, arrays and scalars replace) and the MERGED document
- * must satisfy the schema. The project file was already decoded alone by discovery, so every merged failure involves
- * a local value or a local-only entry and is attributed to the local file; a failure in a rule that spans both files
- * is named local too. The returned config holds only what the local file wrote, so `merge(file, local)` is the
- * merged document, and an entry it adds alone is complete (the merged decode demands it).
+ * The local file may be partial: an entry may override only some keys of a project entry, so the MERGED document must
+ * satisfy the schema (the kit's `MergeStrategy.overlay`). The project file was already decoded alone by discovery, so
+ * every merged failure involves a local value or a local-only entry; `ConfigValidationError.path` names the file of the
+ * failure's first issue (a key missing from every file is attributed to the local file, the highest priority). The
+ * returned config holds only what the local file wrote, so `merge(file, local)` is the merged document, and an entry it
+ * adds alone is complete (the merged decode demands it).
  *
  * The project file is read a second time here, after discovery decoded it: a project file edited between the two
  * reads is validated as the newer text while `fileConfig` holds the older, and the next run corrects it.
  *
- * TODO(effected): partial overlay source. `MergeStrategy.layeredMerge` decodes each source before it merges; a
- * strategy that merges the raw documents and validates the result would replace this file.
+ * @remarks
+ * The kit hands back the merged value only, not the local file's own contribution, so `project` (the walk of the
+ * merged decode along the keys the local file wrote) stays local.
  */
 export const readLocalOverlay = (
 	projectPath: string,
 	localPath: string,
-): Effect.Effect<OkfitConfig, ConfigMalformedError | ConfigFileReadError, FileSystem.FileSystem> =>
+): Effect.Effect<OkfitConfig, ConfigMalformedError | ConfigFileReadError, FileSystem.FileSystem | Path.Path> =>
 	Effect.gen(function* () {
-		const local = yield* readRaw(localPath);
-		const project_ = yield* readRaw(projectPath);
-		const merged = ConfigMerge.deep(project_, local) as Raw;
-		const decoded = yield* Schema.decodeUnknownEffect(OkfitConfig)(merged, { errors: "all" }).pipe(
-			Effect.catchTag("SchemaError", (error) =>
+		const file = yield* OverlayConfigFile;
+		const sources = yield* file.discover;
+		const merged = sources[0]?.value;
+		if (merged === undefined) return { extensions: {} } as OkfitConfig;
+		const local = yield* ConfigFile.read(localPath, { schema: RawDocument, codec: TomlCodec });
+		return project(local, merged as unknown as Raw, true) as unknown as OkfitConfig;
+	}).pipe(
+		Effect.catchIf(
+			(e): e is ConfigCodecError | ConfigValidationError =>
+				e instanceof ConfigCodecError || e instanceof ConfigValidationError,
+			(cause) =>
 				Effect.fail(
 					new ConfigMalformedError({
-						path: localPath,
-						cause: new ConfigValidationError({ path: Option.some(localPath), issue: error.issue }),
+						path:
+							(cause instanceof ConfigValidationError ? Option.getOrUndefined(cause.path) : cause.path) ?? localPath,
+						cause,
 					}),
 				),
-			),
-		);
-		return project(local, decoded as unknown as Raw, true) as unknown as OkfitConfig;
-	});
+		),
+		Effect.provide(
+			ConfigFile.layer(OverlayConfigFile, {
+				schema: OkfitConfig,
+				codec: TomlCodec,
+				strategy: MergeStrategy.overlay(),
+				parseOptions: { errors: "all" },
+				resolvers: [ConfigResolver.explicitPath(localPath), ConfigResolver.explicitPath(projectPath)],
+			}),
+		),
+	);
