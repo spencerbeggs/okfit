@@ -265,13 +265,13 @@ const usage = (reason: string) => new ValidateUsageError({ reason });
 
 /**
  * A command that needs one bundle found none: a set that holds no bundle says so and why (there is no bundle to
- * resolve the target in; the config is shown relative to the project root), where a set whose bundles are all not
+ * resolve the target in; the config is shown as `displayRoot` shows it from `cwd`), where a set whose bundles are all not
  * mounted keeps its own wording.
  */
-const noneAvailable = (project: ProjectSet, purpose: string) =>
+const noneAvailable = (project: ProjectSet, cwd: string, purpose: string) =>
 	Effect.gen(function* () {
 		const path = yield* Path.Path;
-		const none = noBundlesLine(project, project.set.projectRoot, path);
+		const none = noBundlesLine(project, cwd, path);
 		return yield* usage(
 			none === undefined ? "no bundle of this project is mounted" : `there is no bundle ${purpose} (${none})`,
 		);
@@ -335,7 +335,7 @@ export const holdingBundle = (project: ProjectSet, args: ReadonlyArray<string>, 
 		if (byPath !== undefined) return byPath.entry;
 		const candidates = presentOf(project.selected);
 		const first = candidates[0];
-		if (first === undefined) return yield* noneAvailable(project, "to resolve the target in");
+		if (first === undefined) return yield* noneAvailable(project, cwd, "to resolve the target in");
 		if (candidates.length === 1) return first;
 		const loaded = yield* loadSet(project.set);
 		const holders: Array<BundleEntry> = [];
@@ -374,7 +374,7 @@ export const holdingBundle = (project: ProjectSet, args: ReadonlyArray<string>, 
  * The one bundle a command with no target writes to: the one `--bundle` names, or the only present one. More than one
  * present bundle and no `--bundle` is a usage error naming `what`.
  */
-export const soleBundle = (project: ProjectSet, what: string) =>
+export const soleBundle = (project: ProjectSet, what: string, cwd: string) =>
 	Effect.gen(function* () {
 		const named = project.named ? project.selected[0] : undefined;
 		if (named !== undefined) {
@@ -383,7 +383,7 @@ export const soleBundle = (project: ProjectSet, what: string) =>
 		}
 		const candidates = presentOf(project.selected);
 		const [only] = candidates;
-		if (only === undefined) return yield* noneAvailable(project, "to act on");
+		if (only === undefined) return yield* noneAvailable(project, cwd, "to act on");
 		if (candidates.length > 1) {
 			return yield* usage(
 				`${what} acts on one bundle; name it with --bundle (${candidates.map((entry) => entry.name).join(", ")})`,

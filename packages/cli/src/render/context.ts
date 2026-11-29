@@ -72,26 +72,33 @@ export const humanContext = (
 	options?: {
 		/** Why `bundle_root` is null when the project does have a bundle (it is `invalid`): replaces the "no bundle of its own" line. */
 		readonly unloadable?: string;
+		/** The `no bundles: ...` line of a set that holds none: printed under the "no bundle of its own" sentence. */
+		readonly noBundles?: string;
+		/** The `bundle <name> (<path>): not mounted` line of a named bundle that is not mounted: printed right under the first line. */
+		readonly notMounted?: string;
 	},
 ): ReadonlyArray<string> =>
 	envelope.bundle_root === null
-		? humanBundleSet(envelope, options?.unloadable)
-		: humanBundle(envelope, envelope.bundle_root);
+		? humanBundleSet(envelope, options?.unloadable, options?.noBundles)
+		: humanBundle(envelope, envelope.bundle_root, options?.notMounted);
 
 /**
  * A config that declares a bundle set and no bundle of its own: the project root, one line saying so, the config, the
  * agent actor, then the declared bundles. There is no profile, index or vocabulary to describe.
  */
-const humanBundleSet = (envelope: ContextEnvelope, unloadable?: string): ReadonlyArray<string> => [
+const humanBundleSet = (envelope: ContextEnvelope, unloadable?: string, noBundles?: string): ReadonlyArray<string> => [
 	`project root: ${envelope.project_root}`,
 	unloadable ?? "this project declares a bundle set with no bundle of its own",
+	...(noBundles === undefined ? [] : [noBundles]),
 	`config: ${envelope.config_path ?? "(none)"}`,
 	`agent: ${envelope.actors.agent ?? "(unset)"}`,
-	...bundleListLines(envelope),
+	// An empty list is the `no bundles` line above; a heading over nothing says the same twice.
+	...((envelope.bundles ?? []).length === 0 ? [] : bundleListLines(envelope)),
 ];
 
-const humanBundle = (envelope: ContextEnvelope, bundleRoot: string): ReadonlyArray<string> => [
+const humanBundle = (envelope: ContextEnvelope, bundleRoot: string, notMounted?: string): ReadonlyArray<string> => [
 	`project root: ${envelope.project_root}`,
+	...(notMounted === undefined ? [] : [notMounted]),
 	`bundle root: ${bundleRoot}`,
 	`config: ${envelope.config_path ?? "(none)"}`,
 	envelope.profile === null && envelope.profile_requested !== null && envelope.profile_requested !== "none"

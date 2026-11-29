@@ -423,7 +423,7 @@ const browse = (input: Omit<QueryInput, "format">) =>
 		if (!(yield* CliInteractive)) return yield* browseNeedsTerminal();
 		yield* run({ ...input, format: "auto" }, ({ project, now, cwd, path }) =>
 			Effect.gen(function* () {
-				const entry = yield* soleBundle(project, "query browse");
+				const entry = yield* soleBundle(project, "query browse", cwd);
 				const bundle = yield* Bundle.load({ root: entry.root });
 				const { config } = entry;
 				const signals = yield* Trust.signals(bundle, config, now);

@@ -7,7 +7,7 @@ resource: ../../packages/cli/README.md
 status: stable
 generated:
   by: okfit/claude-code
-  at: 2026-11-29T17:55:02Z
+  at: 2026-11-29T18:03:38Z
 tags:
   - architecture
 verified:
@@ -57,7 +57,7 @@ verified:
     at: 2026-11-28T19:32:10Z
 x-okfit-integrity:
   generated:
-    body: 64e7b0b2553cc33d
+    body: 408b65ac5d1f27a1
   verified:
     by: human:spencer
     at: 2026-11-28T19:32:10Z
@@ -155,7 +155,7 @@ Per command, over several bundles:
   references held by other bundles](../limitations/mv-cross-bundle-references.md).
 - **Text output for a bundle that cannot be read** is `bundle <name> (<path>): not mounted`, or for an `invalid` one `bundle <name> (<path>): invalid` followed by its findings, in `validate`, `lint`, `stale`, `graph` and `query list` alike. `context` never stats or loads such a bundle: named, it reports `index_exists: false`, no trust and no vocabulary, with its state in `bundles`.
 
-- **A set that holds no bundle at all** (a knowledge repository whose root config declares or discovers none, as right after `init --knowledge-repo`) says so, in the one line `no bundles: <config> declares none and its discovery patterns "<glob>" match nothing`. The tail follows the cause: `sets no discovery patterns` when the config names none, `its checkouts hold none` when it declares checkouts that hold no bundle. The line is built in one place (`describeNoBundles`, `noBundlesLine` in `internal/bundle-set.ts`) and goes to stdout in human output of `validate`, `lint`, `sync`, `stale`, `query list` and `context`, and as a `%%` (mermaid) or `//` (dot) comment in `graph`; it is not a finding and the exit code stays `0`. A JSON envelope carries `bundles: []` and no note. A command that needs one bundle (`verify <path>`, `mv`, `query get`, `query neighbors`, `sync --publication`) is a usage error, exit `64`, saying there is no bundle to resolve the target in (or act on) and why. A set whose bundles are all declared and not mounted is not this case: each keeps its `not mounted` line.
+- **A set that holds no bundle at all** (a knowledge repository whose root config declares or discovers none, as right after `init --knowledge-repo`) says so, in the one line `no bundles: <config> declares none and its discovery patterns "<glob>" match nothing`. The tail follows the cause: `sets no discovery patterns` when the config names none, `its checkouts hold none` when it declares checkouts that hold no bundle. The line is built in one place (`describeNoBundles`, `noBundlesLine` in `internal/bundle-set.ts`) and goes to stdout in human output of `validate`, `lint`, `sync`, `stale`, `query list` and `context`, as a comment inside an otherwise empty graph in `graph` (`flowchart TD` then `%% no bundles: ...`, or `digraph "G" {`, `// no bundles: ...`, `}`), and in `context` directly under the "no bundle of its own" sentence; it is not a finding and the exit code stays `0`. A JSON envelope carries `bundles: []` and no note. A command that needs one bundle (`verify <path>`, `mv`, `query get`, `query neighbors`, `sync --publication`) is a usage error, exit `64`, saying there is no bundle to resolve the target in (or act on) and why. A set whose bundles are all declared and not mounted is not this case: each keeps its `not mounted` line.
 - **`context`** lists the declared bundles with their `description` (the root
   `index.md`'s) and `purpose` (the checkout's). The single-bundle fields
   (`bundle_root`, `profile`, the vocabulary) describe the project's own bundle,

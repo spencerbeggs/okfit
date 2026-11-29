@@ -158,7 +158,7 @@ export const validateCommand = Command.make(
 				const { set, selected } = project;
 				// A bundle is rewritten or overlaid one at a time: with several present, the caller names it.
 				if (!project.named && (input.fix || Option.isSome(input.document))) {
-					yield* soleBundle(project, "--fix and --document");
+					yield* soleBundle(project, "--fix and --document", cwd);
 				}
 				yield* targetsAgree(project, input.targets, cwd);
 				if (input.verbose) yield* printSources(set);

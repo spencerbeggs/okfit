@@ -1,21 +1,44 @@
 // A bundle set that holds no bundle says so (multi-bundle slice 2, P1), and one whose every bundle is not mounted
 // keeps its `not mounted` lines. Spawns the built bin over knowledge repositories in temp directories.
 
-import { rm } from "node:fs/promises";
+import { mkdir, readFile, readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { assert, describe, it } from "@effect/vitest";
 import { Effect } from "effect";
 import { makeSandbox, writeSeedInto } from "./utils/fixtures.js";
 import { runOkfit } from "./utils/okfit.js";
 import { TestPlatform } from "./utils/platform.js";
+import { note } from "./utils/set.js";
 
-const inSandbox = (seed: Record<string, string>, args: ReadonlyArray<string>) =>
+/** Every file under `dir` with its bytes, by relative path: what "nothing was written" compares. */
+const snapshot = async (dir: string): Promise<Record<string, string>> => {
+	const files = await readdir(dir, { recursive: true, withFileTypes: true });
+	const entries = await Promise.all(
+		files
+			.filter((entry) => entry.isFile())
+			.map(async (entry) => {
+				const full = join(entry.parentPath, entry.name);
+				return [full.slice(dir.length), await readFile(full, "utf8")] as const;
+			}),
+	);
+	return Object.fromEntries(entries.toSorted(([a], [b]) => a.localeCompare(b)));
+};
+
+/**
+ * Runs the built bin in a sandbox seeded with `seed`; `from` is a subdirectory of the project to run in. `root` is the
+ * sandbox's project root, `before` and `after` snapshot the whole tree around the run.
+ */
+const inSandbox = (seed: Record<string, string>, args: ReadonlyArray<string>, from?: string) =>
 	Effect.gen(function* () {
 		const sandbox = yield* Effect.promise(() => makeSandbox());
 		yield* Effect.promise(() => writeSeedInto(sandbox.cwd, seed));
-		const result = yield* runOkfit(args, sandbox);
+		const cwd = from === undefined ? sandbox.cwd : join(sandbox.cwd, from);
+		yield* Effect.promise(() => mkdir(cwd, { recursive: true }));
+		const before = yield* Effect.promise(() => snapshot(sandbox.cwd));
+		const result = yield* runOkfit(args, { ...sandbox, cwd });
+		const after = yield* Effect.promise(() => snapshot(sandbox.cwd));
 		yield* Effect.promise(() => rm(join(sandbox.cwd, ".."), { recursive: true, force: true }));
-		return result;
+		return { ...result, root: sandbox.cwd, before, after };
 	}).pipe(Effect.provide(TestPlatform));
 
 /** `okfit init --knowledge-repo`'s root config, and nothing else: no `[bundle]`, no bundle directory. */
@@ -33,24 +56,87 @@ interface Envelope {
 }
 
 describe("a bundle set with no bundle at all", () => {
-	for (const args of [["validate"], ["lint"], ["sync", "--dry-run"], ["stale"], ["query", "list"], ["context"]]) {
-		it.effect(`okfit ${args.join(" ")} prints the line on stdout and exits 0`, () =>
+	for (const args of [["validate"], ["lint"], ["sync", "--dry-run"], ["stale"], ["query", "list"]]) {
+		it.effect(`okfit ${args.join(" ")} prints the line, and only the line, on stdout and exits 0`, () =>
 			Effect.gen(function* () {
 				const result = yield* inSandbox(EMPTY_KNOWLEDGE_REPO, args);
 				assert.strictEqual(result.exitCode, 0, result.stderr);
-				assert.include(result.stdout.split("\n"), NO_BUNDLES);
+				assert.strictEqual(result.stdout.trim(), NO_BUNDLES);
 			}),
 		);
 	}
 
-	it.effect("okfit graph prints it as a comment, so the output stays a graph", () =>
+	it.effect("okfit context reads once: the sentence, the line under it, no empty bundles heading", () =>
+		Effect.gen(function* () {
+			const result = yield* inSandbox(EMPTY_KNOWLEDGE_REPO, ["context"]);
+			assert.strictEqual(result.exitCode, 0, result.stderr);
+			assert.strictEqual(
+				result.stdout,
+				[
+					`project root: ${result.root}`,
+					"this project declares a bundle set with no bundle of its own",
+					NO_BUNDLES,
+					`config: ${result.root}/okfit.toml`,
+					"agent: (unset)",
+					"",
+				].join("\n"),
+			);
+		}),
+	);
+
+	it.effect("okfit graph is still a graph, with the note as a comment inside it", () =>
 		Effect.gen(function* () {
 			const mermaid = yield* inSandbox(EMPTY_KNOWLEDGE_REPO, ["graph"]);
 			assert.strictEqual(mermaid.exitCode, 0, mermaid.stderr);
-			assert.strictEqual(mermaid.stdout.trim(), `%% ${NO_BUNDLES}`);
+			assert.strictEqual(mermaid.stdout, `flowchart TD\n  %% ${NO_BUNDLES}\n`);
 			const dot = yield* inSandbox(EMPTY_KNOWLEDGE_REPO, ["graph", "--format", "dot"]);
 			assert.strictEqual(dot.exitCode, 0, dot.stderr);
-			assert.strictEqual(dot.stdout.trim(), `// ${NO_BUNDLES}`);
+			assert.strictEqual(dot.stdout, `digraph "G" {\n  // ${NO_BUNDLES}\n}\n`);
+		}),
+	);
+
+	it.effect("okfit sync without --dry-run prints the line, writes nothing and exits 0", () =>
+		Effect.gen(function* () {
+			const result = yield* inSandbox(EMPTY_KNOWLEDGE_REPO, ["sync"]);
+			assert.strictEqual(result.exitCode, 0, result.stderr);
+			assert.strictEqual(result.stdout.trim(), NO_BUNDLES);
+			assert.isAbove(Object.keys(result.before).length, 0);
+			assert.deepStrictEqual(result.after, result.before);
+		}),
+	);
+
+	it.effect("okfit sync --format json has an empty bundles array and no human line on stdout", () =>
+		Effect.gen(function* () {
+			const result = yield* inSandbox(EMPTY_KNOWLEDGE_REPO, ["sync", "--format", "json"]);
+			assert.strictEqual(result.exitCode, 0, result.stderr);
+			assert.deepStrictEqual((JSON.parse(result.stdout) as Envelope).bundles, []);
+			assert.notInclude(result.stdout, "no bundles");
+			assert.deepStrictEqual(result.after, result.before);
+		}),
+	);
+
+	it.effect("--bundle zz over an empty set is still the unknown-bundle usage error", () =>
+		Effect.gen(function* () {
+			const result = yield* inSandbox(EMPTY_KNOWLEDGE_REPO, ["validate", "--bundle", "zz"]);
+			assert.strictEqual(result.exitCode, 64);
+			assert.include(result.stderr, "zz");
+			assert.notInclude(result.stdout, "no bundles");
+		}),
+	);
+
+	it.effect("from a subdirectory the note and the exit-64 error show the config path the same way", () =>
+		Effect.gen(function* () {
+			const shownIn = (root: string) =>
+				`no bundles: ${root}/okfit.toml declares none and its discovery patterns "*/okfit.toml" match nothing`;
+			const listed = yield* inSandbox(EMPTY_KNOWLEDGE_REPO, ["validate"], "sub");
+			assert.strictEqual(listed.exitCode, 0, listed.stderr);
+			assert.strictEqual(listed.stdout.trim(), shownIn(listed.root));
+			const error = yield* inSandbox(EMPTY_KNOWLEDGE_REPO, ["query", "get", "x"], "sub");
+			assert.strictEqual(error.exitCode, 64);
+			assert.strictEqual(
+				error.stderr.trim(),
+				`error: there is no bundle to resolve the target in (${shownIn(error.root)})`,
+			);
 		}),
 	);
 
@@ -99,6 +185,36 @@ describe("a bundle set with no bundle at all", () => {
 	}
 });
 
+describe("a project with one bundle", () => {
+	const ONE_BUNDLE = {
+		"okfit.toml": '[bundle]\npath = "."\nprofile = "none"\n',
+		"index.md": "# Index\n",
+		"a.md": note(),
+	};
+
+	for (const [args, json] of [
+		[["validate"], false],
+		[["stale"], false],
+		[["graph"], false],
+		[["context"], false],
+		[["validate", "--format", "json"], true],
+		[["stale", "--format", "json"], true],
+		[["graph", "--format", "json"], true],
+		[["context", "--format", "json"], true],
+	] as const) {
+		it.effect(`okfit ${args.join(" ")} never says no bundles`, () =>
+			Effect.gen(function* () {
+				const result = yield* inSandbox(ONE_BUNDLE, [...args]);
+				assert.strictEqual(result.exitCode, 0, result.stderr);
+				// A clean human validate or stale prints nothing; the other outputs are never empty.
+				if (json || args[0] === "graph" || args[0] === "context") assert.isAbove(result.stdout.length, 0);
+				assert.notInclude(result.stdout, "no bundles");
+				assert.notInclude(result.stderr, "no bundles");
+			}),
+		);
+	}
+});
+
 describe("a bundle set whose every bundle is not mounted", () => {
 	for (const args of [["validate"], ["lint"], ["stale"], ["graph"], ["query", "list"], ["context"]]) {
 		for (const named of [[], ["--bundle", "aa"]]) {
@@ -113,6 +229,17 @@ describe("a bundle set whose every bundle is not mounted", () => {
 			);
 		}
 	}
+
+	it.effect("okfit context --bundle aa tells it right under the first line, before the vocabulary", () =>
+		Effect.gen(function* () {
+			const result = yield* inSandbox(NOT_MOUNTED_ONLY, ["context", "--bundle", "aa"]);
+			assert.strictEqual(result.exitCode, 0, result.stderr);
+			const lines = result.stdout.split("\n");
+			assert.strictEqual(lines[0], `project root: ${result.root}`);
+			assert.strictEqual(lines[1], NOT_MOUNTED);
+			assert.strictEqual(lines.filter((l) => l === NOT_MOUNTED).length, 1);
+		}),
+	);
 
 	it.effect("okfit sync --dry-run notes it on stderr, as it always has, and exits 0", () =>
 		Effect.gen(function* () {

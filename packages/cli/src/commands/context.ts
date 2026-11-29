@@ -181,18 +181,19 @@ export const contextCommand = Command.make(
 						primary !== undefined && primary.state === "invalid" && !ownless
 							? `bundle "${primary.name}" is invalid and was not loaded`
 							: undefined;
-					for (const contextLine of humanContext(
-						envelope,
-						unloadableLine === undefined ? undefined : { unloadable: unloadableLine },
-					)) {
+					// One bundle's context prints no `bundles:` list, so a named bundle that is not mounted is told at the top.
+					const notMounted =
+						project.named && !isOwn && primary !== undefined && primary.state === "not-mounted"
+							? notMountedLine(set, primary, path)
+							: undefined;
+					for (const contextLine of humanContext(envelope, {
+						...(unloadableLine === undefined ? {} : { unloadable: unloadableLine }),
+						...(setFindings.noBundles === undefined ? {} : { noBundles: setFindings.noBundles }),
+						...(notMounted === undefined ? {} : { notMounted }),
+					})) {
 						yield* Console.log(contextLine);
 					}
 					for (const text of setFindings.lines) yield* Console.log(text);
-					if (setFindings.noBundles !== undefined) yield* Console.log(setFindings.noBundles);
-					// One bundle's context prints no `bundles:` list, so a named bundle that is not mounted gets its line here.
-					if (project.named && !isOwn && primary !== undefined && primary.state === "not-mounted") {
-						yield* Console.log(notMountedLine(set, primary, path));
-					}
 					if (ownFindings.length > 0 && primary !== undefined) {
 						for (const text of unavailableLines(set, primary, path)) yield* Console.log(text);
 					}
