@@ -4,12 +4,17 @@ import type { AppDirs, Xdg } from "@effected/xdg";
 import type { LoadedBundle, OkfitConfig } from "@okfit/core";
 import { Bundle } from "@okfit/core";
 import type { ResolvedProjectConfig } from "@okfit/engine";
-import { provideConfig, resolveProjectConfig } from "@okfit/engine";
+import { describesOwnBundle, provideConfig, resolveProjectConfig } from "@okfit/engine";
 import type { FileSystem, Path } from "effect";
 import { Effect, Option } from "effect";
 
 const CONFIG_HINT =
 	"Check the project's .okfit.toml, okfit.toml, or .config/okfit.toml for a syntax or schema error; remove it to fall back to defaults.";
+
+const NO_OWN_BUNDLE =
+	"This project's config describes a bundle set with no bundle of its own (no [bundle] table), and this server serves one bundle.";
+const NO_OWN_BUNDLE_HINT =
+	"Run okfit-mcp from inside a bundle's own project, or use the okfit CLI (okfit validate, okfit graph, okfit context), which acts on a bundle set.";
 
 /**
  * Config resolution alone, with every failure collapsed to a `ToolRefusal`.
@@ -37,6 +42,9 @@ export const resolveConfigOnly = (
 			const remediation = { hint: CONFIG_HINT, suggestedTool: "describe_vocabulary" };
 			return ToolRefusal.refuse(ErrorText.describe(cause), remediation);
 		}),
+		// A set with no [bundle] table has no bundle for this server to serve: refuse as every other "no bundle here"
+		// does, rather than fall back to the default `okf/` the config no longer implies.
+		Effect.filterOrFail(describesOwnBundle, () => ToolRefusal.refuse(NO_OWN_BUNDLE, { hint: NO_OWN_BUNDLE_HINT })),
 	);
 
 /** Everything a tool needs about the project, reloaded on every call (N-9). @internal */

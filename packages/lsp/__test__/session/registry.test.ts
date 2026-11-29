@@ -4,7 +4,7 @@ import { assert, describe, it } from "@effect/vitest";
 import { DateTime, Effect, Logger, Option } from "effect";
 import type { SessionHandle } from "../../src/session/registry.js";
 import { makeSessionRegistry } from "../../src/session/registry.js";
-import { copyFixtureProject } from "../utils/fixture.js";
+import { addSetTables, copyFixtureProject } from "../utils/fixture.js";
 import { testPlatform } from "../utils/platform.js";
 
 interface CapturedLog {
@@ -336,6 +336,48 @@ describe("SessionRegistry config details (#499, #501)", () => {
 			for (const key of ["lint.missing_index", "bundle.path", "lifecycle.default_stale_after"]) {
 				assert.include(warnings[0], key);
 			}
+		}).pipe(Effect.scoped, Effect.provide(platform), Effect.provide(Logger.layer([capturingLogger])));
+	});
+
+	it.effect("a config that adds the set tables and a local file still serves the [bundle] bundle, as before", () =>
+		Effect.gen(function* () {
+			const { root } = yield* copyFixtureProject();
+			const plain = yield* make();
+			yield* plain.setFolders([root]);
+			const before = Option.getOrThrow(yield* plain.sessionFor(join(root, "okf", "modules", "alpha.md")));
+
+			yield* addSetTables(root, { own: true });
+			const registry = yield* make();
+			yield* registry.setFolders([root]);
+			const after = Option.getOrThrow(yield* registry.sessionFor(join(root, "okf", "modules", "alpha.md")));
+			assert.strictEqual(after.bundleRoot, before.bundleRoot);
+			assert.strictEqual(after.bundleRoot, join(root, "okf"));
+		}).pipe(Effect.scoped, Effect.provide(platform)),
+	);
+
+	it.effect("a set with no [bundle] table builds no session and logs the explanation exactly once", () => {
+		const entries: Array<CapturedLog> = [];
+		const capturingLogger = Logger.make<unknown, void>((options) => {
+			entries.push({ level: options.logLevel, message: options.message as ReadonlyArray<unknown> });
+		});
+
+		return Effect.gen(function* () {
+			const { root } = yield* copyFixtureProject();
+			yield* addSetTables(root, { own: false });
+			const registry = yield* make();
+			yield* registry.setFolders([root]);
+			// the default okf/ directory exists on disk, and still must not be served
+			const file = join(root, "okf", "modules", "alpha.md");
+			assert.isTrue(Option.isNone(yield* registry.sessionFor(file)));
+			assert.isTrue(Option.isNone(yield* registry.sessionFor(file, { retryFailed: true })));
+			yield* registry.retryFailed([join(root, ".okfit.toml")]);
+			assert.strictEqual((yield* registry.sessions).length, 0);
+
+			const warnings = entries.filter(
+				(entry) => entry.level === "Warn" && entry.message.some((part) => String(part).includes(root)),
+			);
+			assert.strictEqual(warnings.length, 1);
+			assert.include(warnings.flatMap((w) => w.message.map(String)).join(" "), "bundle set with no bundle of its own");
 		}).pipe(Effect.scoped, Effect.provide(platform), Effect.provide(Logger.layer([capturingLogger])));
 	});
 });

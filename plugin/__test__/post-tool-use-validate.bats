@@ -949,3 +949,26 @@ UNLISTED_REASON="notes.md: not a concept: it has no frontmatter type, and this b
 		[[ "$text" != *"generated.by"* ]]
 	done
 }
+
+# A project whose config also describes a bundle set: the envelope gained optional keys only (`bundles`,
+# `config_sources`, a `bundle` on each diagnostic), and the scoped call reports the one bundle that holds the file.
+@test "still blocks on the edited file when the envelope carries the bundle-set keys" {
+	_stub_cli "$(_ctx "$REPO_ROOT/okf" "$REPO_ROOT")" \
+		'{"schema":1,"exit_code":2,"root":"'"$REPO_ROOT"'/okf","bundles":[{"name":"okf","root":"'"$REPO_ROOT"'/okf","access":"read-write","state":"present"}],"config_sources":[{"path":"'"$REPO_ROOT"'/okfit.toml","tier":"project"},{"path":"'"$REPO_ROOT"'/okfit.local.toml","tier":"local"}],"diagnostics":[{"bundle":"okf","source":"core.conformance","file":"modules/example.md","code":"frontmatter-unclosed","severity":"error","message":"type is required"}]}' 2
+	for target in $TARGETS; do
+		_run "$target" "$(render posttooluse.write-clean.json)"
+		assert_hook_exit 0
+		assert_stop "$target" "frontmatter-unclosed: type is required"
+	done
+}
+
+@test "reads the context of a bundle-set project: bundles and config_sources are ignored, the bundle_root is the file's" {
+	local ctx
+	ctx=$(_ctx "$REPO_ROOT/okf" "$REPO_ROOT" | jq -c '. + {bundles:[{name:"okf"},{name:"shared"}], config_sources:[{path:"okfit.toml",tier:"project"}]}')
+	_stub_cli "$ctx" '{"schema":1,"exit_code":2,"diagnostics":[{"bundle":"okf","source":"core.conformance","file":"modules/example.md","code":"frontmatter-unclosed","severity":"error","message":"m"}]}' 2
+	for target in $TARGETS; do
+		_run "$target" "$(render posttooluse.write-clean.json)"
+		assert_stop "$target" "frontmatter-unclosed: m"
+		[ "$(cat "$STUB_DIR/validate-arg")" = "$REPO_ROOT" ]
+	done
+}

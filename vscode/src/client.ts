@@ -2,7 +2,7 @@ import { existsSync, readFileSync, realpathSync } from "node:fs";
 import * as vscode from "vscode";
 import type { LanguageClientOptions, ServerOptions } from "vscode-languageclient/node";
 import { LanguageClient, TransportKind } from "vscode-languageclient/node";
-import { CONFIG_GLOB } from "./config-glob.js";
+import { CONFIG_GLOB, LOCAL_CONFIG_GLOB } from "./config-glob.js";
 import { nextCandidate } from "./next-candidate.js";
 import type { ServerLaunch } from "./resolve-server.js";
 import { resolveServer } from "./resolve-server.js";
@@ -23,7 +23,7 @@ const serverOptions = (launch: ServerLaunch): ServerOptions =>
 		: { module: launch.module, transport: TransportKind.stdio };
 
 /**
- * Two watchers: the config glob (for the server's own config-driven session
+ * Three watchers: the config glob and its local-override glob (for the server's own config-driven session
  * rebuild) and every markdown file (so a concept file created, deleted or
  * renamed outside an open editor -- Explorer, `git checkout`/`pull`, a
  * codegen run -- still reaches the server as a `didChangeWatchedFiles`
@@ -42,6 +42,7 @@ const serverOptions = (launch: ServerLaunch): ServerOptions =>
  */
 const createWatchers = (): ReadonlyArray<vscode.FileSystemWatcher> => [
 	vscode.workspace.createFileSystemWatcher(CONFIG_GLOB),
+	vscode.workspace.createFileSystemWatcher(LOCAL_CONFIG_GLOB),
 	vscode.workspace.createFileSystemWatcher("**/*.md"),
 ];
 

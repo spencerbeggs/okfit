@@ -470,3 +470,17 @@ _cli_version_stub() {
 		[[ "$(context_text)" == *"expects CLI >= $(sed -n 's/.*MIN_CLI_VERSION = "\(.*\)";/\1/p' "$PLUGIN_DIR/min-cli.ts");"* ]]
 	done
 }
+
+# A project whose config also describes a bundle set: the context envelope gained optional keys only
+# (`bundles`, `config_sources`); the hook reads the same fields and renders the same orientation.
+@test "renders the orientation of a bundle-set project from an envelope that carries bundles and config_sources" {
+	_stub_context "$PROJECT_DIR/okf" "$PROJECT_DIR/okf/index.md" false "" software-project ""
+	local extended
+	extended=$(jq -c '. + {bundles:[{name:"okf",root:$r,access:"read-write",state:"present"},{name:"shared",root:"/elsewhere/okf",access:"read",state:"not-mounted"}], config_sources:[{path:"okfit.toml",tier:"project"},{path:"okfit.local.toml",tier:"local"}]}' --arg r "$PROJECT_DIR/okf" < <("$STUB_DIR/okfit"))
+	_stub_cli "$extended"
+	for target in $TARGETS; do
+		_run "$target"
+		assert_hook_exit 0
+		[[ "$(context_text)" == *"okfit bundle: $PROJECT_DIR/okf (profile: software-project)"* ]]
+	done
+}

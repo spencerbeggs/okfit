@@ -5,3 +5,10 @@
  * manifest's copy to this one so the two can never drift apart silently.
  */
 export const CONFIG_GLOB = "**/{.okfit.toml,okfit.toml,.config/okfit.toml}";
+
+/**
+ * The git-ignored local override beside each config file (`okfit.local.toml` and its two siblings). The language
+ * server reloads on a change to one, so the client's watcher forwards it; it is not an activation event, since a
+ * project with only a local file has no config to activate on.
+ */
+export const LOCAL_CONFIG_GLOB = "**/{.okfit.local.toml,okfit.local.toml,.config/okfit.local.toml}";

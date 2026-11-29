@@ -234,11 +234,26 @@ const discover = (
 	});
 
 /** The project file with the local overlay folded over it: what the consumer's config declares. */
-const effectiveFileOf = (resolved: ResolvedProjectConfig): OkfitConfig =>
+const effectiveFileOf = (resolved: Pick<ResolvedProjectConfig, "fileConfig" | "localConfig">): OkfitConfig =>
 	Option.match(resolved.localConfig, {
 		onNone: () => resolved.fileConfig,
 		onSome: (local) => OkfitConfig.merge(resolved.fileConfig, local),
 	});
+
+/**
+ * Whether the consumer's config describes a bundle of its own: it has a `[bundle]` table, or declares no set at all
+ * (no `bundles`, `checkouts` or `bundle_set`), so the default `okf` path applies. Pure: reads the file and its local
+ * overlay, never the disk. A front end that serves one bundle uses it to tell "nothing to serve here" from "serve the
+ * `[bundle]` bundle".
+ *
+ * @public
+ */
+export const describesOwnBundle = (resolved: Pick<ResolvedProjectConfig, "fileConfig" | "localConfig">): boolean => {
+	const declared = effectiveFileOf(resolved);
+	const declaresSet =
+		declared.bundles !== undefined || declared.checkouts !== undefined || declared.bundle_set !== undefined;
+	return declared.bundle !== undefined || !declaresSet;
+};
 
 /** The consumer's own repository: the `repo` key, else the project root's `origin`; any failure to ask git is `None`. */
 const ownRepository = (resolved: ResolvedProjectConfig): Effect.Effect<Option.Option<string>, never, Git> =>
@@ -476,9 +491,7 @@ export const resolveBundleSet = (
 		}
 
 		const drafts: Array<Draft> = [];
-		const declaresSet =
-			declared.bundles !== undefined || declared.checkouts !== undefined || declared.bundle_set !== undefined;
-		const hasOwnBundle = declared.bundle !== undefined || !declaresSet;
+		const hasOwnBundle = describesOwnBundle(resolved);
 		const own: Draft | undefined = hasOwnBundle
 			? {
 					name: declared.bundle?.name ?? path.basename(resolved.bundleRoot),

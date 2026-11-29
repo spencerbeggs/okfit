@@ -19,7 +19,13 @@ export { localConfigPath } from "./config/local.js";
 export type { ResolveProjectConfigInput, ResolvedProjectConfig } from "./config/resolve.js";
 export { DEFAULT_PROFILE_NAME, resolveProjectConfig } from "./config/resolve.js";
 export type { BundleEntry, BundleSet, BundleState, CheckoutEntry, ReferenceRoot } from "./config/set.js";
-export { BundleSetConfigError, UnknownBundleError, resolveBundleSet, selectBundles } from "./config/set.js";
+export {
+	BundleSetConfigError,
+	UnknownBundleError,
+	describesOwnBundle,
+	resolveBundleSet,
+	selectBundles,
+} from "./config/set.js";
 export { escapesBundle, escapesRoot } from "./confinement.js";
 export type { ContextResult, ContextRunOptions } from "./context/run.js";
 export { runContext } from "./context/run.js";

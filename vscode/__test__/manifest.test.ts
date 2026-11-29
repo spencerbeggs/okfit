@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { CONFIG_GLOB } from "../src/config-glob.js";
+import { CONFIG_GLOB, LOCAL_CONFIG_GLOB } from "../src/config-glob.js";
 import { OKFIT_COMMANDS, VERIFY_AND_MARK_STABLE_COMMAND } from "../src/tree/wire.js";
 
 const root = join(import.meta.dirname, "..");
@@ -27,6 +27,12 @@ describe("extension manifest", () => {
 
 	it("activates on the same config-file glob the client watches", () => {
 		expect(manifest.activationEvents).toEqual([`workspaceContains:${CONFIG_GLOB}`]);
+	});
+
+	it("watches each config name's local override too, without activating on it", () => {
+		// the local file is the config name with `.local.toml` for `.toml`, beside it
+		expect(LOCAL_CONFIG_GLOB).toBe(CONFIG_GLOB.replaceAll(".toml", ".local.toml"));
+		expect(manifest.activationEvents).not.toContain(`workspaceContains:${LOCAL_CONFIG_GLOB}`);
 	});
 
 	it("ships a 256x256 PNG icon that exists", () => {

@@ -4,7 +4,7 @@ import { assert, describe, it } from "@effect/vitest";
 import { Git } from "@effected/git";
 import { Effect, Layer, Option } from "effect";
 import { describeConfigCause } from "../../src/config/issues.js";
-import { resolveBundleSet, selectBundles } from "../../src/config/set.js";
+import { describesOwnBundle, resolveBundleSet, selectBundles } from "../../src/config/set.js";
 import { commit, git, initRepo, withDir } from "../utils/git.js";
 import { TestPlatform } from "../utils/platform.js";
 import { entryNamed, gitAnswering, makeDirs, resolvedAt, setAt, tryResolvedAt, writeTree } from "../utils/set.js";
@@ -80,6 +80,31 @@ describe("resolveBundleSet: the [bundle] entry", () => {
 				yield* writeTree(dir, { "okfit.toml": '[bundle]\npath = "okf"\n' });
 				const set = yield* setAt(dir);
 				assert.strictEqual(set.bundles[0]?.state, "not-mounted");
+			}),
+		),
+	);
+});
+
+describe("describesOwnBundle", () => {
+	it.effect("agrees with resolveBundleSet on every shape, the local overlay included", () =>
+		withDir("okfit-set-", (dir) =>
+			Effect.gen(function* () {
+				const cases: ReadonlyArray<readonly [Readonly<Record<string, string>>, boolean]> = [
+					[{ "okfit.toml": '[bundle]\npath = "okf"\n' }, true],
+					[{ "okfit.toml": '[bundle]\npath = "okf"\n[bundles.bb]\npath = "bb"\n' }, true],
+					[{ "okfit.toml": '[bundles.bb]\npath = "bb"\n' }, false],
+					[{ "okfit.toml": '[checkouts.cc]\nrepo = "o/n"\npath = "cc"\n' }, false],
+					[{ "okfit.toml": '[bundle_set]\ndiscover = ["*/okfit.toml"]\n' }, false],
+					// a set declared only in the local overlay still describes no bundle of its own
+					[{ "okfit.toml": 'profile = "none"\n', "okfit.local.toml": '[bundles.bb]\npath = "bb"\n' }, false],
+					[{ "okfit.toml": '[bundles.bb]\npath = "bb"\n', "okfit.local.toml": '[bundle]\npath = "okf"\n' }, true],
+				];
+				for (const [tree, expected] of cases) {
+					yield* writeTree(dir, { "okfit.local.toml": "", ...tree });
+					assert.strictEqual(describesOwnBundle(yield* resolvedAt(dir)), expected, JSON.stringify(tree));
+					const names = (yield* setAt(dir)).bundles.map((b) => b.name);
+					assert.strictEqual(names.includes("okf"), expected, `set: ${JSON.stringify(tree)}`);
+				}
 			}),
 		),
 	);

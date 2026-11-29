@@ -483,4 +483,35 @@ describe("config reload and dropped-session cleanup", () => {
 				);
 			}).pipe(Effect.scoped, Effect.provide(platform)),
 	);
+
+	it.effect(
+		"(local) a change to the local config file rebuilds the session and applies the override, as a project config change does",
+		() =>
+			Effect.gen(function* () {
+				const { registry, feature, notifications, alphaPath, root } = yield* setup();
+				const alphaUri = LspUri.fromPath(alphaPath, URI_OPTIONS);
+				const localPath = join(root, ".okfit.local.toml");
+				const alphaText = yield* Effect.promise(() => readFile(alphaPath, "utf8"));
+
+				yield* feature.onDocumentEvent({ kind: "open", path: alphaPath, text: alphaText, version: 1 });
+				let handle = Option.getOrThrow(yield* registry.sessionFor(alphaPath));
+				yield* TestClock.adjust("20 millis");
+				yield* handle.scheduler.settle;
+				// the base fixture config turns status_missing off: nothing is published for alpha.md
+				assert.isFalse(published(notifications).some((p) => p.uri === alphaUri && p.diagnostics.length > 0));
+
+				const before = handle;
+				yield* Effect.promise(() => writeFile(localPath, '[lint]\nstatus_missing = "warn"\n', "utf8"));
+				yield* feature.onWatchedFiles([localPath]);
+				handle = Option.getOrThrow(yield* registry.sessionFor(alphaPath));
+				assert.notStrictEqual(handle, before, "the local file event must rebuild the session");
+				yield* TestClock.adjust("20 millis");
+				yield* handle.scheduler.settle;
+				assert.isTrue(
+					published(notifications).some(
+						(p) => p.uri === alphaUri && p.diagnostics.some((d) => d.code === "status-missing"),
+					),
+				);
+			}).pipe(Effect.scoped, Effect.provide(platform)),
+	);
 });

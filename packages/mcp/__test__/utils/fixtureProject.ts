@@ -70,3 +70,58 @@ export const copyMalformedStaleProject = Effect.gen(function* () {
 	yield* write("numbered", "90");
 	return root;
 }).pipe(Effect.provide(NodeServices.layer), Effect.orDie);
+
+/** The set tables a consumer config may carry beside `[bundle]`; every name is 2 to 32 lower-case characters. */
+const SET_TABLES = `
+repo = "acme/finance-kb"
+
+[checkouts.company]
+repo = "acme/company"
+path = ".repos/company"
+kind = "submodule"
+access = "read"
+
+[bundles.shared]
+path = "../shared/okf"
+
+[references.company]
+repo = "acme/company"
+path = "okf"
+
+[contribute]
+flow = "pull-request"
+`;
+
+const LOCAL_TABLES = `
+[checkouts.scratch]
+repo = "acme/scratch"
+path = ".repos/scratch"
+kind = "path"
+`;
+
+/**
+ * `copyFixtureProject("project")` whose config also carries `repo`, `[checkouts.*]`, `[bundles.*]`, `[references.*]`
+ * and `[contribute]`, with a git-ignored local file beside it adding a second checkout. `repo` is a top-level key, so
+ * it goes ahead of the first table.
+ */
+export const copyProjectWithSet = Effect.gen(function* () {
+	const fs = yield* FileSystem.FileSystem;
+	const root = yield* copyFixtureProject("project");
+	const config = `${root}/.config/okfit.toml`;
+	const text = yield* fs.readFileString(config);
+	const [repoLine = "", ...tables] = SET_TABLES.trim().split("\n\n");
+	yield* fs.writeFileString(config, `${repoLine}\n\n${text}\n${tables.join("\n\n")}\n`);
+	yield* fs.writeFileString(`${root}/.config/okfit.local.toml`, LOCAL_TABLES);
+	return root;
+}).pipe(Effect.provide(NodeServices.layer), Effect.orDie);
+
+/** A project whose config describes a bundle set and no `[bundle]` table: the default `okf` path must not apply. */
+export const copySetOnlyProject = Effect.gen(function* () {
+	const fs = yield* FileSystem.FileSystem;
+	const root = yield* copyFixtureProject("project");
+	yield* fs.writeFileString(
+		`${root}/.config/okfit.toml`,
+		'[checkouts.company]\nrepo = "acme/company"\npath = ".repos/company"\n\n[bundles.shared]\npath = "../shared/okf"\n',
+	);
+	return root;
+}).pipe(Effect.provide(NodeServices.layer), Effect.orDie);

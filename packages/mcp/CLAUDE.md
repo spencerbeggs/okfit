@@ -57,7 +57,9 @@ src/
     projectRoot.ts             -- resolveMcpProjectRoot(env, cwd): @effected/kit's
                                    LaunchContext.projectDir over the env precedence, called
                                    once from main.ts with process.env/process.cwd()
-    toolContext.ts             -- loadToolContext: config + bundle per call
+    toolContext.ts             -- loadToolContext: config + bundle per call; a config that describes a bundle set
+                                   with no `[bundle]` table is refused (`describesOwnBundle`) like any other
+                                   "no bundle here", never served from a default `okf/`
     resolveNow.ts              -- optional ISO `now` argument else the Effect clock
 ```
 
