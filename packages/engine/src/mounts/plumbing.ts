@@ -39,7 +39,14 @@ export interface MountSpec {
  * @public
  */
 export type MountState =
-	| { readonly _tag: "Missing" }
+	| {
+			readonly _tag: "Missing";
+			/**
+			 * Submodule only: the module's git directory, relative to the superproject, when one is already there although the
+			 * submodule is registered and its path is empty (left by `git submodule deinit`). `mount` never initialises over it.
+			 */
+			readonly leftoverModule?: string;
+	  }
 	| { readonly _tag: "Directory" }
 	| {
 			readonly _tag: "Repository";
@@ -54,6 +61,17 @@ export type MountState =
 			 * nothing was compared, not because the checkout is up to date.
 			 */
 			readonly fetched: boolean;
+			/**
+			 * Set with `fetched: false` when the followed branch no longer exists on the remote (`origin/HEAD` names a branch
+			 * that was deleted, or `spec.branch` names one that never existed): one line naming it.
+			 */
+			readonly followProblem?: string;
+			/**
+			 * The checkout's OWN nested submodules whose recorded commit differs from what is checked out in them (a
+			 * fast-forward moved the gitlink; okfit never runs git inside a nested repository, so it stays behind). They never
+			 * make the checkout `dirty`. Always present from `inspect`, `mount` and `update`.
+			 */
+			readonly nestedSubmodules?: ReadonlyArray<string>;
 			/** Anything staged, unstaged, conflicted or untracked. */
 			readonly dirty: boolean;
 			/** Submodule only: the superproject's recorded commit, and whether HEAD differs from it. */
@@ -111,8 +129,10 @@ export type MountSkipReason =
 	| "local-config"
 	/** HEAD has no commit yet, so there is nothing to compare or fast-forward. */
 	| "unborn"
-	/** Neither `spec.branch` nor the remote's default branch could be named. */
-	| "no-followed-branch";
+	/** Neither `spec.branch` nor the remote's default branch could be named, or the branch named no longer exists on the remote. */
+	| "no-followed-branch"
+	/** A registered submodule's path is empty but its git directory is still there (after `deinit`); `detail` names it. */
+	| "leftover-module";
 
 /**
  * The result of a `mount` or `update`: the action, why it was skipped, a one-line detail, and the state afterwards.
@@ -419,6 +439,45 @@ const make = Effect.gen(function* () {
 			Effect.mapError(fail(spec, "follow-state")),
 		);
 
+	/**
+	 * Whether the checkout has local changes, and which of its OWN nested submodules a fast-forward left behind. A path
+	 * that is a gitlink in the checkout's index and reads ` M` (the commit recorded there differs from the nested
+	 * checkout's HEAD) is not a local change: okfit never runs git inside a nested repository, so a fast-forward that moves
+	 * the gitlink would otherwise leave the checkout reading dirty for ever. Anything else about a gitlink path (staged,
+	 * deleted, replaced by a file or a directory that is not a repository) and everything outside gitlinks stays dirty.
+	 */
+	const localChanges = (
+		spec: MountSpec,
+		work: {
+			readonly staged: boolean;
+			readonly unstaged: boolean;
+			readonly conflicted: boolean;
+			readonly untracked: boolean;
+		},
+	) =>
+		Effect.gen(function* () {
+			if (work.conflicted) return { dirty: true, nested: [] as ReadonlyArray<string> };
+			if (!(work.staged || work.unstaged || work.untracked))
+				return { dirty: false, nested: [] as ReadonlyArray<string> };
+			const tracked = yield* git.lsFiles(spec.path).pipe(Effect.mapError(fail(spec, "ls-files")));
+			const gitlinks = new Set(
+				tracked.filter((entry) => entry.mode === "160000" && entry.stage === 0).map((e) => e.path),
+			);
+			if (gitlinks.size === 0) return { dirty: true, nested: [] as ReadonlyArray<string> };
+			const changes = yield* git
+				.status(spec.path, { untrackedFiles: "normal" })
+				.pipe(Effect.mapError(fail(spec, "status")));
+			const moved = (entry: { readonly x: string; readonly y: string; readonly path: string }) =>
+				entry.x === " " && entry.y === "M" && gitlinks.has(entry.path);
+			return {
+				dirty: changes.some((entry) => !moved(entry)),
+				nested: changes
+					.filter(moved)
+					.map((entry) => entry.path)
+					.sort(),
+			};
+		});
+
 	/** Everything read from inside the checkout, in one untrusted scope; `None` when the path is not the top of a work tree of its own. */
 	const readCheckout = (spec: MountSpec, following: string | undefined) =>
 		Effect.gen(function* () {
@@ -435,6 +494,7 @@ const make = Effect.gen(function* () {
 				.workTreeState(spec.path)
 				.pipe(Effect.provide(services), Effect.mapError(fail(spec, "work-tree-state")));
 			const branch = Option.fromNullishOr(work.branch);
+			const changes = yield* localChanges(spec, work);
 			const counts =
 				work.head === undefined
 					? { following: "", ahead: 0, behind: 0, fetched: true }
@@ -447,10 +507,10 @@ const make = Effect.gen(function* () {
 			let urlMismatch: Option.Option<string> = Option.none();
 			if (Option.isNone(origin)) urlMismatch = Option.some("");
 			else if (!(yield* sameRemote(origin.value, spec.url))) urlMismatch = Option.some(redactUrl(origin.value));
-			return Option.some({ work, branch, counts, urlMismatch, localConfig: yield* localConfigKeys(spec) });
+			return Option.some({ work, branch, counts, changes, urlMismatch, localConfig: yield* localConfigKeys(spec) });
 		}).pipe(inCheckout);
 
-	const readState = (spec: MountSpec, following?: string): Effect.Effect<MountState, MountGitError> =>
+	const readStateRaw = (spec: MountSpec, following?: string): Effect.Effect<MountState, MountGitError> =>
 		Effect.gen(function* () {
 			const info = yield* statOption(spec, spec.path);
 			if (Option.isNone(info)) return { _tag: "Missing" } as const;
@@ -459,7 +519,7 @@ const make = Effect.gen(function* () {
 			if (entries.length === 0) return { _tag: "Missing" } as const;
 			const checkout = yield* readCheckout(spec, following);
 			if (Option.isNone(checkout)) return { _tag: "Directory" } as const;
-			const { work, branch, counts } = checkout.value;
+			const { work, branch, counts, changes } = checkout.value;
 			let urlMismatch = checkout.value.urlMismatch;
 
 			let pin: Option.Option<{ readonly commit: string; readonly moved: boolean }> = Option.none();
@@ -480,13 +540,44 @@ const make = Effect.gen(function* () {
 				ahead: counts.ahead,
 				behind: counts.behind,
 				fetched: counts.fetched,
-				dirty: work.staged || work.unstaged || work.conflicted || work.untracked,
+				dirty: changes.dirty,
+				nestedSubmodules: changes.nested,
 				pin,
 				urlMismatch,
 				localConfig: checkout.value.localConfig,
 				operation: Option.fromNullishOr(work.operation),
 			} as const;
 		});
+
+	/**
+	 * The git directory of a registered submodule whose path is empty, relative to the superproject, when one is already
+	 * there: `git submodule deinit` keeps `<common git dir>/modules/<name>` with its config and hooks, and `submodule update
+	 * --init` would reuse it. The name comes from `.gitmodules` (it can differ from the path, and may hold slashes); a
+	 * worktree superproject keeps its modules under the common directory. Superproject reads, so not under the mode.
+	 */
+	const leftoverOf = (spec: MountSpec): Effect.Effect<Option.Option<string>, MountGitError> =>
+		spec.kind !== "submodule"
+			? Effect.succeed(Option.none())
+			: Effect.gen(function* () {
+					const registered = yield* submoduleOf(spec);
+					if (Option.isNone(registered)) return Option.none<string>();
+					const common = yield* git.commonDir(spec.superproject).pipe(Effect.option);
+					if (Option.isNone(common)) return Option.none<string>();
+					const modules = path.join(common.value, "modules", registered.value.entry.name);
+					return (yield* exists(spec, modules))
+						? Option.some(path.relative(spec.superproject, modules))
+						: Option.none<string>();
+				});
+
+	const readState = (spec: MountSpec, following?: string): Effect.Effect<MountState, MountGitError> =>
+		Effect.flatMap(readStateRaw(spec, following), (state) =>
+			state._tag !== "Missing" || spec.kind !== "submodule"
+				? Effect.succeed(state)
+				: Effect.map(
+						leftoverOf(spec),
+						(left): MountState => (Option.isSome(left) ? { _tag: "Missing", leftoverModule: left.value } : state),
+					),
+		);
 
 	// ---- writes (and the fetch: a write path, because it updates refs and runs what a checkout's config names) ----
 
@@ -507,10 +598,18 @@ const make = Effect.gen(function* () {
 	const fetchBranch = (spec: MountSpec, branch: string) =>
 		refusable(
 			spec,
-			git
-				.fetch(spec.path, { remote: spec.url, ref: `+refs/heads/${branch}:refs/remotes/origin/${branch}` })
-				.pipe(inCheckout),
+			git.fetch(spec.path, { remote: spec.url, ref: `+refs/heads/${branch}:refs/remotes/origin/${branch}` }).pipe(
+				Effect.map(() => "fetched" as "fetched" | "missing"),
+				// The remote has no such branch (`origin/HEAD` names one that was deleted): a state, not a failure.
+				Effect.catchTag("UnknownRefError", () => Effect.succeed("missing" as const)),
+				Effect.catchTag("GitCommandError", (error) =>
+					/couldn't find remote ref/.test(error.stderr) ? Effect.succeed("missing" as const) : Effect.fail(error),
+				),
+				inCheckout,
+			),
 		).pipe(Effect.mapError(fail(spec, "fetch")));
+
+	const missingBranch = (branch: string) => `the branch "${branch}" no longer exists on the remote`;
 
 	/** How many ignored paths the message needs: five to name, one more to know there are more. */
 	const IGNORED_LIMIT = 6;
@@ -654,7 +753,10 @@ const make = Effect.gen(function* () {
 			if (Result.isFailure(following) || following.success === "") return before;
 			const fetched = yield* fetchBranch(spec, following.success);
 			// An unreachable remote leaves the counts as last fetched.
-			return Result.isFailure(fetched) ? before : yield* readState(spec, following.success);
+			if (Result.isFailure(fetched)) return before;
+			if (fetched.success === "missing")
+				return { ...before, fetched: false, followProblem: missingBranch(following.success) };
+			return yield* readState(spec, following.success);
 		});
 
 	const finish = (
@@ -662,12 +764,26 @@ const make = Effect.gen(function* () {
 		action: MountAction,
 		extra: { readonly reason?: MountSkipReason; readonly detail?: Option.Option<string> } = {},
 	): Effect.Effect<MountOutcome, MountGitError> =>
-		Effect.map(readState(spec), (state) => ({
-			action,
-			reason: Option.fromNullishOr(extra.reason),
-			detail: extra.detail ?? Option.none(),
-			state,
-		}));
+		Effect.map(readState(spec), (state) => {
+			// A nested submodule a fast-forward left behind is worth a word on every outcome that did not skip.
+			const nested = state._tag === "Repository" ? (state.nestedSubmodules ?? []) : [];
+			const note =
+				nested.length > 0 && action !== "skipped" && action !== "unavailable"
+					? Option.some(
+							`${String(nested.length)} nested submodule(s) not updated: ${nested.slice(0, 3).join(", ")}${nested.length > 3 ? ", and more" : ""}`,
+						)
+					: Option.none<string>();
+			const own = extra.detail ?? Option.none<string>();
+			return {
+				action,
+				reason: Option.fromNullishOr(extra.reason),
+				detail:
+					Option.isSome(own) && Option.isSome(note)
+						? Option.some(`${own.value}; ${note.value}`)
+						: Option.orElse(own, () => note),
+				state,
+			};
+		});
 
 	/** Sparse reapplied after a step that left the checkout clean; folds the outcome. */
 	const withSparse = (
@@ -720,6 +836,8 @@ const make = Effect.gen(function* () {
 			const fetched = yield* fetchBranch(spec, following.success);
 			if (Result.isFailure(fetched))
 				return yield* finish(spec, "unavailable", { detail: Option.some(fetched.failure) });
+			if (fetched.success === "missing")
+				return yield* skip("no-followed-branch", Option.some(missingBranch(following.success)));
 			const now = yield* readState(spec, following.success);
 			if (now._tag !== "Repository") return yield* finish(spec, "skipped", { reason: "not-a-repository" });
 			if (now.ahead > 0 && now.behind > 0) return yield* skip("diverged");
@@ -805,6 +923,15 @@ const make = Effect.gen(function* () {
 			return left;
 		});
 
+	/** The skip for a leftover module directory: nothing is run and nothing is deleted. */
+	const leftoverSkip = (module: string, relative: string) =>
+		({
+			reason: "leftover-module",
+			detail: Option.some(
+				`a git directory already exists at ${module} and okfit never initialises over one it did not create: remove it, or run \`git submodule update --init -- ${relative}\` by hand`,
+			),
+		}) as const;
+
 	const mountSubmodule = (spec: MountSpec, state: MountState) =>
 		Effect.gen(function* () {
 			const relative = yield* Option.match(relativeInside(spec), {
@@ -832,6 +959,9 @@ const make = Effect.gen(function* () {
 				return yield* withSparse(spec, "unchanged", state.dirty);
 			}
 			if (state._tag === "Directory") return yield* finish(spec, "skipped", { reason: "not-a-repository" });
+			if (state._tag === "Missing" && state.leftoverModule !== undefined) {
+				return yield* finish(spec, "skipped", leftoverSkip(state.leftoverModule, relative));
+			}
 			if (Option.isSome(registered)) {
 				const updated = yield* refusable(
 					spec,
@@ -889,6 +1019,10 @@ const make = Effect.gen(function* () {
 	const update = Effect.fn("MountPlumbing.update")(function* (spec: MountSpec) {
 		yield* validate(spec);
 		const state = yield* readState(spec);
+		if (state._tag === "Missing" && state.leftoverModule !== undefined) {
+			const relative = Option.getOrElse(relativeInside(spec), () => spec.path);
+			return yield* finish(spec, "skipped", leftoverSkip(state.leftoverModule, relative));
+		}
 		if (state._tag !== "Repository") return yield* finish(spec, "skipped", { reason: "not-a-repository" });
 		return yield* advance(spec, state);
 	});
@@ -933,10 +1067,30 @@ const make = Effect.gen(function* () {
  * as untracked in the superproject until it is updated by hand. Programs configured in the USER's global or system git
  * config (their own credential helper, their own git-lfs filter) run as usual: they are the user's own.
  *
+ * **What a checkout follows.** `spec.branch`, else the remote default recorded as `origin/HEAD`, else the checked-out
+ * branch. A clone okfit created always has `origin/HEAD`; a clone someone else made that sits on its own branch with
+ * `origin/HEAD` unset follows THAT branch (set `origin/HEAD` with `git remote set-head origin <branch>` and it is skipped
+ * as `other-branch` instead). A followed branch that no longer exists on the remote is `no-followed-branch` (and
+ * `inspect({ fetch: true })` reports `fetched: false` with `followProblem`), never a failure.
+ *
+ * **A repository that uses submodules itself.** Nothing okfit runs recurses into the mounted repository's own nested
+ * submodules and okfit never runs git inside one, so a fast-forward that moves a nested gitlink leaves the nested
+ * checkout where it was. Those gitlinks are not local changes (they never make the checkout `dirty`); `nestedSubmodules`
+ * names the ones that now differ and every outcome that did not skip says so in `detail`.
+ *
+ * **A leftover module directory is never reused.** `git submodule deinit` keeps `<common git dir>/modules/<name>` with its
+ * config and hooks, and `submodule update --init` would run them: a registered submodule whose path is empty but whose
+ * module directory exists is `skipped` as `leftover-module` by `mount` and `update` (nothing is run, nothing deleted) and
+ * `inspect` reports the directory as `leftoverModule`. `submodule add` of an unregistered one is refused by git itself over
+ * an existing module directory.
+ *
  * **Limits.** A fast-forward that overwrites an ignored file the remote now tracks is git's own contract and is not
  * guarded (a sparse change that would delete ignored files, in contrast, is skipped as `ignored-files`). A tracked
  * file with the skip-worktree or assume-unchanged bit and a local edit, in a directory a sparse change drops, is not
  * seen (the kit's `lsFiles` reports no index flags).
+ *
+ * `core.ignorecase` (which git itself writes on macOS and Windows) makes git drop one of two incoming files whose names
+ * differ only by case, silently and with a clean status. That is git's own behaviour and is not guarded.
  *
  * @public
  */

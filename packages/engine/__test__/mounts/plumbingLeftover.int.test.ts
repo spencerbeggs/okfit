@@ -1,0 +1,301 @@
+// Three things the plumbing must not get wrong about repositories it did not create: a module directory left behind by
+// `git submodule deinit` (never initialised over), a checkout that uses submodules itself (their gitlinks are not local
+// changes, and nothing is ever run inside them), and a followed branch that is gone. Every closed vector has a raw-git
+// control proving the marker appears without the protection.
+
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { assert, layer } from "@effect/vitest";
+import { Git } from "@effected/git";
+import type { MountOutcome, MountState } from "@okfit/engine";
+import { MountGitError, MountPlumbing } from "@okfit/engine";
+import { Effect, FileSystem, Option } from "effect";
+import type { World } from "../utils/mounts.js";
+import { PlumbingLive, cloneSpec, makeWorld, submoduleSpec, treeBytes, writeMarkerScript } from "../utils/mounts.js";
+import { withNested } from "../utils/nested.js";
+import { gitOut, gitRun } from "../utils/remotes.js";
+
+type RepoState = Extract<MountState, { _tag: "Repository" }>;
+const repo = (state: MountState): RepoState => {
+	if (state._tag !== "Repository") throw new Error(`expected a Repository, got ${state._tag}`);
+	return state;
+};
+const reasonOf = (outcome: MountOutcome): string | undefined => Option.getOrUndefined(outcome.reason);
+const detailOf = (outcome: MountOutcome): string => Option.getOrElse(outcome.detail, () => "");
+const some = <A>(a: A) => Option.some(a);
+const ran = (marker: string) => existsSync(marker);
+
+/**
+ * The reviewer's setup. A submodule is mounted, committed in the superproject, `deinit -f`ed (git keeps
+ * `.git/modules/<name>`), and the kept git directory is armed: `core.fsmonitor`, `remote.origin.uploadpack`, a smudge
+ * filter and `post-checkout` / `reference-transaction` hooks. The recorded pin is then moved to a commit the old module
+ * lacks, so a raw `submodule update --init` has to fetch and check out.
+ */
+const leftoverWorld = (name: string) =>
+	Effect.gen(function* () {
+		const plumbing = yield* MountPlumbing;
+		const w = yield* makeWorld;
+		const spec = submoduleSpec(w, { name });
+		yield* plumbing.mount(spec);
+		gitOut(w.superRoot, ["commit", "-q", "-m", "add docs"]);
+		gitOut(w.superRoot, ["submodule", "deinit", "-q", "-f", "--", "vendor/docs"]);
+		const module = join(w.superRoot, ".git", "modules", ...name.split("/"));
+		const marks = {
+			fsmonitor: join(w.dir, "left-fsmonitor.marker"),
+			uploadpack: join(w.dir, "left-uploadpack.marker"),
+			smudge: join(w.dir, "left-smudge.marker"),
+			postCheckout: join(w.dir, "left-post-checkout.marker"),
+			transaction: join(w.dir, "left-reference-transaction.marker"),
+		};
+		const config = (key: string, value: string) =>
+			gitOut(w.superRoot, ["config", "-f", join(module, "config"), key, value]);
+		config("core.fsmonitor", writeMarkerScript(join(w.dir, "left-fsmonitor.sh"), marks.fsmonitor));
+		config(
+			"remote.origin.uploadpack",
+			writeMarkerScript(join(w.dir, "left-uploadpack.sh"), marks.uploadpack, 'exec git upload-pack "$@"'),
+		);
+		config("filter.x.smudge", writeMarkerScript(join(w.dir, "left-smudge.sh"), marks.smudge, "cat"));
+		mkdirSync(join(module, "hooks"), { recursive: true });
+		writeMarkerScript(join(module, "hooks", "post-checkout"), marks.postCheckout);
+		writeMarkerScript(join(module, "hooks", "reference-transaction"), marks.transaction);
+		const sha = yield* w.remote.push({ ".gitattributes": "*.md filter=x\n", "a/more.md": "more\n" }, "more");
+		gitOut(w.superRoot, ["update-index", "--add", "--cacheinfo", `160000,${sha},vendor/docs`]);
+		gitOut(w.superRoot, ["commit", "-q", "-m", "move the pin"]);
+		return { plumbing, w, spec, module, marks, anyRan: () => Object.values(marks).some(ran) };
+	});
+
+layer(PlumbingLive)("MountPlumbing: a leftover submodule directory is never initialised over", (it) => {
+	for (const name of ["docs", "group/docs"]) {
+		it.effect(
+			`${name}: mount and update skip as leftover-module, run nothing, and leave the directory byte-identical`,
+			() =>
+				Effect.gen(function* () {
+					const fs = yield* FileSystem.FileSystem;
+					const { plumbing, spec, module, marks, anyRan } = yield* leftoverWorld(name);
+					const before = treeBytes(module);
+					const inspected = yield* plumbing.inspect(spec, { fetch: false });
+					assert.strictEqual(inspected._tag, "Missing");
+					assert.deepStrictEqual(
+						inspected._tag === "Missing" ? inspected.leftoverModule : undefined,
+						`.git/modules/${name}`,
+					);
+					for (const run of [plumbing.mount(spec), plumbing.update(spec)]) {
+						const out = yield* run;
+						assert.strictEqual(out.action, "skipped");
+						assert.strictEqual(reasonOf(out), "leftover-module");
+						assert.include(detailOf(out), `.git/modules/${name}`);
+						assert.include(detailOf(out), "git submodule update --init -- vendor/docs");
+						assert.strictEqual(out.state._tag, "Missing");
+					}
+					assert.isFalse(anyRan(), "no program ran");
+					assert.deepStrictEqual(treeBytes(module), before, "the module directory was not touched");
+					assert.deepStrictEqual(yield* fs.readDirectory(spec.path), [], "no working tree was created");
+					// The control: raw git reuses the directory and runs what it holds.
+					gitRun(spec.superproject, ["submodule", "update", "--init", "--", "vendor/docs"]);
+					assert.isTrue(ran(marks.uploadpack), "control: the fetch runs the upload-pack");
+					assert.isTrue(ran(marks.transaction), "control: the fetch runs the reference-transaction hook");
+					assert.isTrue(ran(marks.postCheckout), "control: the checkout runs post-checkout");
+				}),
+		);
+	}
+
+	it.effect(
+		"a submodule that is not registered any more: git refuses over the directory, nothing runs, the message is scrubbed",
+		() =>
+			Effect.gen(function* () {
+				const { plumbing, w, spec, anyRan } = yield* leftoverWorld("docs");
+				// Unregister it: remove the gitlink and the .gitmodules entry; the module directory stays.
+				gitOut(w.superRoot, ["rm", "-q", "-f", "--", "vendor/docs"]);
+				gitOut(w.superRoot, ["commit", "-q", "-m", "drop docs"]);
+				assert.isTrue(existsSync(join(w.superRoot, ".git", "modules", "docs")));
+				const error = yield* Effect.flip(plumbing.mount(spec));
+				assert.instanceOf(error, MountGitError);
+				assert.strictEqual(error.operation, "submodule-add");
+				assert.include(error.message, "git directory");
+				assert.notInclude(error.message, w.superRoot, "the superproject's path is scrubbed");
+				assert.isFalse(anyRan(), "no program ran");
+			}),
+	);
+});
+
+layer(PlumbingLive)("MountPlumbing: a checkout that uses submodules itself is not dirty for them", (it) => {
+	for (const kind of ["clone", "submodule"] as const) {
+		it.effect(
+			`${kind}: three updates in a row fast-forward, the nested checkout never moves and nothing in it runs`,
+			() =>
+				Effect.gen(function* () {
+					const { plumbing, spec, markers, advance, nestedHead } = yield* withNested(kind);
+					const nestedAtStart = nestedHead();
+					const wanted = kind === "clone" ? "fast-forwarded" : "pinned";
+					for (const round of [1, 2, 3]) {
+						yield* advance;
+						const out = yield* plumbing.update(spec);
+						assert.strictEqual(out.action, wanted, `update ${String(round)}: ${reasonOf(out) ?? ""} ${detailOf(out)}`);
+						assert.include(detailOf(out), "1 nested submodule(s) not updated: sub");
+						assert.deepStrictEqual(repo(out.state).nestedSubmodules, ["sub"]);
+						assert.isFalse(repo(out.state).dirty, "the moved gitlink is not a local change");
+						assert.strictEqual(nestedHead(), nestedAtStart, "okfit never runs git inside the nested repository");
+						assert.isFalse(markers.some(ran), "nothing in the nested repository ran");
+					}
+					// inspect and mount agree.
+					const inspected = repo(yield* plumbing.inspect(spec, { fetch: false }));
+					assert.isFalse(inspected.dirty);
+					assert.deepStrictEqual(inspected.nestedSubmodules, ["sub"]);
+					const mounted = yield* plumbing.mount(spec);
+					assert.notStrictEqual(reasonOf(mounted), "dirty");
+				}),
+		);
+	}
+
+	it.effect("a real edit to a tracked file alongside the nested change is still dirty", () =>
+		Effect.gen(function* () {
+			const { plumbing, spec, advance } = yield* withNested("clone");
+			yield* advance;
+			const first = yield* plumbing.update(spec);
+			assert.strictEqual(first.action, "fast-forwarded");
+			yield* advance;
+			writeFileSync(join(spec.path, "root.md"), "edited by hand\n");
+			const head = gitOut(spec.path, ["rev-parse", "HEAD"]);
+			const out = yield* plumbing.update(spec);
+			assert.strictEqual(out.action, "skipped");
+			assert.strictEqual(reasonOf(out), "dirty");
+			assert.strictEqual(gitOut(spec.path, ["rev-parse", "HEAD"]), head, "nothing moved");
+		}),
+	);
+
+	it.effect("a nested submodule path replaced by a plain file is dirty, and so is a staged gitlink change", () =>
+		Effect.gen(function* () {
+			const fs = yield* FileSystem.FileSystem;
+			const { plumbing, spec, advance } = yield* withNested("clone");
+			yield* advance;
+			yield* plumbing.update(spec);
+			assert.isFalse(repo(yield* plumbing.inspect(spec, { fetch: false })).dirty);
+			// Staging the moved gitlink is a change the user made.
+			gitOut(spec.path, ["add", "sub"]);
+			assert.isTrue(repo(yield* plumbing.inspect(spec, { fetch: false })).dirty, "a staged gitlink change");
+			gitOut(spec.path, ["reset", "-q", "--", "sub"]);
+			assert.isFalse(repo(yield* plumbing.inspect(spec, { fetch: false })).dirty);
+			// Replacing the nested directory with a file is not a nested submodule any more.
+			yield* fs.remove(join(spec.path, "sub"), { recursive: true });
+			writeFileSync(join(spec.path, "sub"), "now a file\n");
+			assert.isTrue(repo(yield* plumbing.inspect(spec, { fetch: false })).dirty);
+		}),
+	);
+});
+
+/** A clone on its own branch `dev` (the remote's default stays `main`). */
+const onDev = (w: World) =>
+	Effect.gen(function* () {
+		const plumbing = yield* MountPlumbing;
+		const spec = cloneSpec(w);
+		yield* plumbing.mount(spec);
+		yield* w.remote.push({ "dev.md": "d\n" }, "on dev", { branch: "dev" });
+		gitOut(spec.path, ["fetch", "-q", "origin"]);
+		gitOut(spec.path, ["checkout", "-q", "-b", "dev", "origin/dev"]);
+		return { plumbing, spec };
+	});
+
+layer(PlumbingLive)("MountPlumbing: a followed branch that is gone, and a clone with no recorded default", (it) => {
+	it.effect("origin/HEAD naming a deleted branch: update and mount skip as no-followed-branch, inspect says why", () =>
+		Effect.gen(function* () {
+			const w = yield* makeWorld;
+			const { plumbing, spec } = yield* onDev(w);
+			gitOut(spec.path, ["remote", "set-head", "origin", "dev"]);
+			gitOut(w.remote.path, ["update-ref", "-d", "refs/heads/dev"]);
+			for (const run of [plumbing.update(spec), plumbing.mount(spec)]) {
+				const out = yield* run;
+				assert.strictEqual(out.action, "skipped");
+				assert.strictEqual(reasonOf(out), "no-followed-branch");
+				assert.include(detailOf(out), '"dev"');
+			}
+			const inspected = repo(yield* plumbing.inspect(spec, { fetch: true }));
+			assert.isFalse(inspected.fetched);
+			assert.include(inspected.followProblem ?? "", '"dev"');
+			assert.strictEqual(inspected.following, "dev");
+		}),
+	);
+
+	it.effect("a spec branch the remote lacks, on a detached submodule: skipped as no-followed-branch", () =>
+		Effect.gen(function* () {
+			const plumbing = yield* MountPlumbing;
+			const w = yield* makeWorld;
+			const spec = submoduleSpec(w);
+			yield* plumbing.mount(spec);
+			// A submodule sits detached at its pin once it has been updated; `submodule add` leaves it on a branch.
+			gitOut(spec.path, ["checkout", "-q", "--detach"]);
+			const gone = { ...spec, branch: some("gone") };
+			const out = yield* plumbing.update(gone);
+			assert.strictEqual(out.action, "skipped");
+			assert.strictEqual(reasonOf(out), "no-followed-branch");
+			assert.include(detailOf(out), '"gone"');
+		}),
+	);
+
+	it.effect(
+		"a clone on its own branch with origin/HEAD unset follows that branch; with origin/HEAD at main it is other-branch",
+		() =>
+			Effect.gen(function* () {
+				const w = yield* makeWorld;
+				const { plumbing, spec } = yield* onDev(w);
+				gitOut(spec.path, ["remote", "set-head", "origin", "-d"]);
+				const unset = yield* plumbing.update(spec);
+				assert.strictEqual(unset.action, "unchanged");
+				assert.strictEqual(repo(unset.state).following, "dev");
+				yield* w.remote.push({ "dev2.md": "d\n" }, "more dev", { branch: "dev" });
+				assert.strictEqual((yield* plumbing.update(spec)).action, "fast-forwarded");
+				gitOut(spec.path, ["remote", "set-head", "origin", "main"]);
+				const set = yield* plumbing.update(spec);
+				assert.strictEqual(set.action, "skipped");
+				assert.strictEqual(reasonOf(set), "other-branch");
+			}),
+	);
+});
+
+layer(PlumbingLive)("MountPlumbing: hook files alone, with no config key, never run", (it) => {
+	it.effect("reference-transaction, post-merge and post-checkout stay asleep through inspect, update and mount", () =>
+		Effect.gen(function* () {
+			const plumbing = yield* MountPlumbing;
+			const w = yield* makeWorld;
+			const spec = cloneSpec(w);
+			yield* plumbing.mount(spec);
+			const marks = ["reference-transaction", "post-merge", "post-checkout"].map((hook) => {
+				const marker = join(w.dir, `hook-${hook}.marker`);
+				writeMarkerScript(join(spec.path, ".git", "hooks", hook), marker);
+				return [hook, marker] as const;
+			});
+			assert.deepStrictEqual(repo(yield* plumbing.inspect(spec, { fetch: false })).localConfig, [], "no config key");
+			yield* w.remote.push({ "a/one.md": "1\n" }, "one");
+			yield* plumbing.inspect(spec, { fetch: true });
+			yield* w.remote.push({ "a/two.md": "2\n" }, "two");
+			assert.strictEqual((yield* plumbing.update(spec)).action, "fast-forwarded");
+			yield* plumbing.mount({ ...spec, sparse: some(["a"]) });
+			yield* plumbing.mount({ ...spec, sparse: some(["b"]) });
+			for (const [hook, marker] of marks) assert.isFalse(ran(marker), `${hook} ran`);
+			// The controls: raw git runs each of them.
+			yield* w.remote.push({ "a/three.md": "3\n" }, "three");
+			gitOut(spec.path, ["fetch", "-q", "origin"]);
+			gitOut(spec.path, ["merge", "-q", "--ff-only", "origin/main"]);
+			gitOut(spec.path, ["checkout", "-q", "--detach"]);
+			for (const [hook, marker] of marks) assert.isTrue(ran(marker), `control: raw git runs ${hook}`);
+		}),
+	);
+
+	it.effect(
+		"a filter driver in the user's own global config still runs on a fast-forward (their program, as expected)",
+		() =>
+			Effect.gen(function* () {
+				const plumbing = yield* MountPlumbing;
+				const w = yield* makeWorld;
+				const spec = cloneSpec(w);
+				yield* plumbing.mount(spec);
+				const marker = join(w.dir, "global-smudge.marker");
+				const script = writeMarkerScript(join(w.dir, "global-smudge.sh"), marker, "cat");
+				const globalConfig = join(w.dir, "user.gitconfig");
+				writeFileSync(globalConfig, `[filter "x"]\n\tsmudge = ${script}\n`);
+				yield* w.remote.push({ ".gitattributes": "new.txt filter=x\n", "new.txt": "n\n" }, "attributes");
+				const out = yield* plumbing.update(spec).pipe(Git.withRunOptions({ env: { GIT_CONFIG_GLOBAL: globalConfig } }));
+				assert.strictEqual(out.action, "fast-forwarded");
+				assert.isTrue(ran(marker), "the user's own smudge filter ran");
+			}),
+	);
+});

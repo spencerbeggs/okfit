@@ -15,6 +15,7 @@ import { MountPlumbing } from "@okfit/engine";
 import { Effect, FileSystem, Layer, Option } from "effect";
 import type { World } from "../utils/mounts.js";
 import { PlumbingLive, cloneSpec, makeWorld, submoduleSpec, writeMarkerScript } from "../utils/mounts.js";
+import { withNested } from "../utils/nested.js";
 import { gitOut, gitRun, makeRemote } from "../utils/remotes.js";
 
 type RepoState = Extract<MountState, { _tag: "Repository" }>;
@@ -198,48 +199,6 @@ layer(PlumbingLive)("MountPlumbing: the keys a person may set on a checkout do n
 });
 
 layer(PlumbingLive)("MountPlumbing: no recursion into a mounted repository's own submodules", (it) => {
-	/**
-	 * `docs` (the spec's remote) gains a submodule `sub` that points at `nested`; `spec` mounts it, `sub` is initialised
-	 * by hand, and `sub`'s own config names an upload-pack program that records a marker. `advance` moves `nested`, then
-	 * moves `sub`'s gitlink in `docs`.
-	 */
-	const withNested = (kind: "clone" | "submodule") =>
-		Effect.gen(function* () {
-			const plumbing = yield* MountPlumbing;
-			const w = yield* makeWorld;
-			const nested = yield* makeRemote(w.dir, { "n.md": "n\n" }, { name: "nested" });
-			const work = join(w.dir, "work");
-			gitOut(w.dir, ["clone", "-q", w.remote.url, work]);
-			gitOut(work, ["submodule", "add", "-q", nested.url, "sub"]);
-			gitOut(work, ["commit", "-q", "-m", "add sub"]);
-			gitOut(work, ["push", "-q", "origin", "main"]);
-			const spec = kind === "clone" ? cloneSpec(w) : submoduleSpec(w);
-			yield* plumbing.mount(spec);
-			gitOut(spec.path, ["submodule", "update", "--init", "-q", "sub"]);
-			const marker = join(w.dir, "nested-uploadpack.marker");
-			const script = writeMarkerScript(join(w.dir, "nested-uploadpack.sh"), marker, 'exec git upload-pack "$@"');
-			const modules = gitOut(spec.path, ["rev-parse", "--absolute-git-dir"]);
-			gitOut(spec.path, [
-				"config",
-				"-f",
-				join(modules, "modules", "sub", "config"),
-				"remote.origin.uploadpack",
-				script,
-			]);
-			const nestedHead = () => gitOut(join(spec.path, "sub"), ["rev-parse", "HEAD"]);
-			let round = 0;
-			const advance = Effect.gen(function* () {
-				round += 1;
-				yield* nested.push({ [`n${String(round)}.md`]: "n\n" }, `nested ${String(round)}`);
-				gitOut(join(work, "sub"), ["fetch", "-q", "origin"]);
-				gitOut(join(work, "sub"), ["checkout", "-q", "origin/main"]);
-				gitOut(work, ["add", "sub"]);
-				gitOut(work, ["commit", "-q", "-m", `move sub ${String(round)}`]);
-				gitOut(work, ["push", "-q", "origin", "main"]);
-			});
-			return { plumbing, w, spec, marker, advance, nestedHead };
-		});
-
 	for (const kind of ["clone", "submodule"] as const) {
 		it.effect(`${kind}: update does not run the nested submodule's program or move it; raw git does`, () =>
 			Effect.gen(function* () {

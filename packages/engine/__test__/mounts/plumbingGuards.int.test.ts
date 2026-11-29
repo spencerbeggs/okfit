@@ -691,16 +691,20 @@ layer(PlumbingLive)("MountPlumbing: skips over a present clone are byte-identica
 		}),
 	);
 
-	it.effect("inspect({ fetch: true }) with a branch the remote lacks is a MountGitError", () =>
-		Effect.gen(function* () {
-			const plumbing = yield* MountPlumbing;
-			const w = yield* makeWorld;
-			const spec = cloneSpec(w);
-			yield* plumbing.mount(spec);
-			const error = yield* Effect.flip(plumbing.inspect({ ...spec, branch: some("nope") }, { fetch: true }));
-			assert.strictEqual(error._tag, "MountGitError");
-			assert.strictEqual(error.operation, "fetch");
-		}),
+	it.effect(
+		"inspect({ fetch: true }) with a branch the remote lacks reports fetched: false and why, never a failure",
+		() =>
+			Effect.gen(function* () {
+				const plumbing = yield* MountPlumbing;
+				const w = yield* makeWorld;
+				const spec = cloneSpec(w);
+				yield* plumbing.mount(spec);
+				// Behaviour change (the followed branch is gone): a state with a reason, not a MountGitError("fetch").
+				const state = repo(yield* plumbing.inspect({ ...spec, branch: some("nope") }, { fetch: true }));
+				assert.isFalse(state.fetched);
+				assert.strictEqual(state.following, "nope");
+				assert.include(state.followProblem ?? "", '"nope"');
+			}),
 	);
 
 	it.effect("a superproject that is not a repository: cloned, nothing excluded, nothing failed", () =>

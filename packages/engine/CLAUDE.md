@@ -52,7 +52,10 @@ src/
                                 recurses into a mounted repository's own submodules, and a sparse change that would delete ignored
                                 files, an operation in progress (the kit's `workTreeState.operation`), a checkout wired to another
                                 remote (`.gitmodules` or the superproject's `submodule.<n>.url`) or one whose own git config holds a key
-                                outside the allow-list of what git writes for a checkout (`localConfig`) is a skip
+                                outside the allow-list of what git writes for a checkout (`localConfig`) is a skip; a registered submodule
+                                whose path is empty but whose `.git/modules/<name>` is still there is `leftover-module` (never initialised
+                                over); the checkout's own nested submodules never make it `dirty` (`nestedSubmodules`); a followed branch
+                                gone from the remote is `no-followed-branch`
     run.ts                  -- inspectCheckouts, mountCheckouts, updateCheckouts, mountUrl, CheckoutReport, UnknownCheckoutError: the
                                 declared checkouts of a BundleSet mapped onto the plumbing. An `invalid` checkout (slice 1) gets no
                                 call; an unmanaged one (`kind = "path"`) is inspected only (never fetched); a submodule must lie inside
