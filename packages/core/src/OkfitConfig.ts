@@ -426,7 +426,7 @@ export const okfitConfigFields = Schema.Struct({
 			discover: Schema.Array(Schema.String).annotate({
 				title: "Discovery globs",
 				description:
-					"Globs, relative to this config file's directory, that name the okfit.toml of each bundle the repository holds.",
+					"Globs, relative to the project root (the directory of this config file, or for a config at .config/okfit.toml the directory that holds .config, not .config itself), that name the okfit.toml of each bundle the repository holds.",
 				examples: [["*/okfit.toml"]],
 			}),
 		}).annotate({

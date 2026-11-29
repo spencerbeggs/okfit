@@ -338,7 +338,7 @@ export const LintTable = Schema.Struct({
 		LintLevel.annotate({
 			title: "config-misplaced-key",
 			description:
-				"A config key sits in the wrong file: a consumer-only table such as [checkouts] in a mounted bundle's own okfit.toml, or a bundle-only table in the consumer's. The key is ignored and the message names the right file. Default \"warn\".",
+				'A config key sits in the wrong file: a consumer-only table such as [checkouts] in a mounted bundle\'s own okfit.toml. The key is ignored and the message names the right file. Default "warn".',
 			default: "warn",
 		}),
 	),
@@ -354,7 +354,7 @@ export const LintTable = Schema.Struct({
 		LintLevel.annotate({
 			title: "bundle-config-invalid",
 			description:
-				'A mounted bundle\'s own okfit.toml is missing or fails to decode, so the bundle cannot be validated. Default "error".',
+				"A mounted bundle's own okfit.toml is missing or fails to decode, or a checkout's bundle (or its okfit.toml) is a link that leaves the checkout, so the bundle cannot be validated. Default \"error\".",
 			default: "error",
 		}),
 	),

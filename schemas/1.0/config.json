@@ -76,7 +76,7 @@
 				"discover": {
 					"type": "array",
 					"title": "Discovery globs",
-					"description": "Globs, relative to this config file's directory, that name the okfit.toml of each bundle the repository holds.",
+					"description": "Globs, relative to the project root (the directory of this config file, or for a config at .config/okfit.toml the directory that holds .config, not .config itself), that name the okfit.toml of each bundle the repository holds.",
 					"examples": [
 						[
 							"*/okfit.toml"
@@ -1338,7 +1338,7 @@
 						"error"
 					],
 					"title": "config-misplaced-key",
-					"description": "A config key sits in the wrong file: a consumer-only table such as [checkouts] in a mounted bundle's own okfit.toml, or a bundle-only table in the consumer's. The key is ignored and the message names the right file. Default \"warn\".",
+					"description": "A config key sits in the wrong file: a consumer-only table such as [checkouts] in a mounted bundle's own okfit.toml. The key is ignored and the message names the right file. Default \"warn\".",
 					"default": "warn",
 					"x-taplo": {
 						"docs": {
@@ -1382,7 +1382,7 @@
 						"error"
 					],
 					"title": "bundle-config-invalid",
-					"description": "A mounted bundle's own okfit.toml is missing or fails to decode, so the bundle cannot be validated. Default \"error\".",
+					"description": "A mounted bundle's own okfit.toml is missing or fails to decode, or a checkout's bundle (or its okfit.toml) is a link that leaves the checkout, so the bundle cannot be validated. Default \"error\".",
 					"default": "error",
 					"x-taplo": {
 						"docs": {

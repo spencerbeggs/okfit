@@ -12,7 +12,7 @@ Part of [#443](https://github.com/spencerbeggs/okfit/issues/443); delivers [#452
 
 * `repo`: this repository as `owner/name` or a git URL; it falls back to the origin remote.
 * `[bundle] name`: the bundle's name, defaulting to its directory's base name.
-* `[bundle_set] discover`: globs, relative to the config file, that find the `okfit.toml` of each bundle a knowledge repository holds.
+* `[bundle_set] discover`: globs, relative to the project root (for a config at `.config/okfit.toml`, the directory that holds `.config`, not `.config` itself), that find the `okfit.toml` of each bundle a knowledge repository holds.
 * `[bundles.<name>]` with `path` and `access`: bundles declared directly.
 * `[checkouts.<name>]` with `repo`, `path`, `kind` (`submodule`, `clone` or `path`), `bundles`, `access`, `purpose`, `layout` and `start_here`: repositories present here.
 * `[references.<name>]` with `repo` and an optional `path`: what a `name:path` link or resource means.
@@ -32,7 +32,7 @@ New codes for the `[lint]` table, with their defaults:
 | `reference-local-only` (`reference_local_only`) | `info` | a committed bundle references a bundle only the local file declares |
 | `config-misplaced-key` (`config_misplaced_key`) | `warn` | a key in the wrong file; it is ignored |
 | `config-local-tracked` (`config_local_tracked`) | `warn` | git tracks the local config file |
-| `bundle-config-invalid` (`bundle_config_invalid`) | `error` | a mounted bundle's own config, or a checkout's root config, does not decode |
+| `bundle-config-invalid` (`bundle_config_invalid`) | `error` | a mounted bundle's own config, or a checkout's root config, does not decode; or a checkout's bundle (or its config) is a link that leaves the checkout |
 
 ### New exports
 

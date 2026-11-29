@@ -35,6 +35,36 @@ describe("Reference", () => {
 		}
 	});
 
+	it("reserves the scheme-only forms that would otherwise read as undeclared references", () => {
+		const added = [
+			"about",
+			"javascript",
+			"magnet",
+			"sms",
+			"geo",
+			"npm",
+			"doi",
+			"blob",
+			"chrome",
+			"vscode",
+			"slack",
+			"irc",
+			"xmpp",
+			"sip",
+			"news",
+			"ldap",
+			"s3",
+			"gs",
+			"jar",
+			"view-source",
+		];
+		for (const s of added) {
+			assert.isTrue(Reference.RESERVED_SCHEMES.has(s), s);
+			assert.isTrue(Reference.NAME_PATTERN.test(s), `${s} has the shape of a name, so only the list keeps it out`);
+			assert.isFalse(Reference.isValidName(s), s);
+		}
+	});
+
 	it("exposes the name shape as a Unicode-mode pattern that isValidName agrees with", () => {
 		assert.isTrue(Reference.NAME_PATTERN.unicode);
 		for (const v of ["kit", "company", "a-b", "ab"]) {
