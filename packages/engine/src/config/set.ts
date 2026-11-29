@@ -5,7 +5,7 @@ import { descend } from "@effected/walker";
 import type { Access } from "@okfit/core";
 import { Diagnostic, OkfitConfig, Reference, RepoIdentity } from "@okfit/core";
 import type { Profile } from "@okfit/profiles";
-import { Effect, FileSystem, Option, Path, PlatformError, Schema, Struct } from "effect";
+import { Effect, FileSystem, Option, Path, PlatformError, Runtime, Schema, Struct } from "effect";
 import { ConfigMalformedError } from "../errors.js";
 import { confinedReal, realOrAbsent, withinRoot } from "../validate/repository.js";
 import type { ConfigSourceInfo } from "./local.js";
@@ -101,6 +101,8 @@ export class BundleSetConfigError extends Schema.TaggedError<BundleSetConfigErro
 	reason: Schema.String,
 	declarations: Schema.Array(Schema.String),
 }) {
+	/** A refused request: the config asks for something that cannot be, so the caller fixes the request (exit 64). */
+	override readonly [Runtime.errorExitCode] = 64;
 	override get message(): string {
 		return `${this.reason}: ${this.declarations.join("; ")}`;
 	}
@@ -115,6 +117,8 @@ export class UnknownBundleError extends Schema.TaggedError<UnknownBundleError>()
 	name: Schema.String,
 	declared: Schema.Array(Schema.String),
 }) {
+	/** A refused request: the caller named a bundle the set does not hold (exit 64). */
+	override readonly [Runtime.errorExitCode] = 64;
 	override get message(): string {
 		return `unknown bundle "${this.name}"; declared: ${this.declared.length === 0 ? "none" : this.declared.join(", ")}`;
 	}
