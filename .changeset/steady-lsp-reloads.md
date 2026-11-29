@@ -13,7 +13,7 @@ Part of [#443](https://github.com/spencerbeggs/okfit/issues/443); delivers [#452
 
 * A migration fix edit is now one minimal range replacement. Identical texts produce an empty edit list, and a surrogate pair or `\r\n` is never split.
 * A migration fix whose file cannot be re-read says why, in one of three texts: it links out of the bundle, it is a link to a file inside the bundle, or it changed while it was read.
-* A non-UTF-8 file is refused by name rather than read leniently.
+* The migration quick fix's re-read of a file that is not open refuses a non-UTF-8 file by name rather than reading it leniently.
 
 ## Maintenance
 
