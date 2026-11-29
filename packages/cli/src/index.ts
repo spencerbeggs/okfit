@@ -9,7 +9,7 @@
 
 export { rootCommand } from "./commands/root.js";
 export { renderFailure } from "./errors.js";
-export { InitUsageError } from "./internal/init-usage.js";
+export { InitAddBundleError, InitUsageError } from "./internal/init-usage.js";
 export { InitBoundaryError } from "./internal/initBoundary.js";
 export { InitBundleDirError } from "./internal/initWizard.js";
 export { DocumentStdinIsTerminalError } from "./internal/stdin.js";

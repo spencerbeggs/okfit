@@ -10,7 +10,7 @@ The `okfit` command line for [Open Knowledge Format (OKF)](https://github.com/op
 okfit [--help] [--version]
 okfit validate [targets...] [--root <dir>] [--config <file>] [--format human|json] [--skip-provenance] [--document <bundle-path>] [--target 0.3 [--fix [--only okf-version|root-relative-path]... [--dry-run]]] [--help]
 okfit lint [targets...] [--root <dir>] [--config <file>] [--format human|json] [--skip-provenance] [--help]
-okfit init [--root <dir>] [--profile <name>] [--bundle <dir>] [--config-location <name>] [--knowledge-repo | --bundle-dir <name>] [--config <file>] [--help]
+okfit init [--root <dir>] [--profile <name>] [--bundle <dir>] [--config-location <name>] [--knowledge-repo | --add-bundle <name>] [--config <file>] [--help]
 okfit context [--root <dir>] [--trust] [--config <file>] [--format human|json] [--help]
 okfit verify [<target>...] [--root <dir>] [--all] [--type <Type>]... [--stable|--draft] [--revoke] [--no-diff] [--config <file>] [--at <iso>] [--dry-run] [--format human|json] [--help]
 okfit query list [--root <dir>] [--type <Type>]... [--tag <tag>]... [--status draft|stable|deprecated]... [--verified|--unverified] [--drifted] [--stale] [--config <file>] [--format human|json]
@@ -172,9 +172,16 @@ is a legitimate discovery hit, not a collision, and is never probed.
 For a repository that holds several bundles and none of its own,
 `okfit init --knowledge-repo` writes only a root `okfit.toml`
 (`[bundle_set] discover = ["*/okfit.toml"]` and a commented `[contribute]`
-block), and `okfit init --bundle-dir <name>` then adds a bundle in the
-top-level directory `<name>` with its own `<name>/okfit.toml`. Both are
-exclusive with `--bundle` and `--config-location` (exit 64).
+block). It is exclusive with `--profile`, `--bundle`, `--config-location`,
+`--add-bundle` and `--config` (exit 64, naming both flags).
+`okfit init --add-bundle <name>` then adds a bundle in the top-level directory
+`<name>` with its own `<name>/okfit.toml`. It works only in a knowledge
+repository: it refuses (exit 64, nothing written) without a root config, with a
+root config that describes a bundle of its own, when no `bundle_set.discover`
+pattern matches `<name>/okfit.toml`, for a name that starts with a dot or is
+not one directory name, and when `<name>` exists and is not a directory. It is
+exclusive with `--bundle` and `--config-location`; `--config` may name the
+root config.
 
 If the repository lints markdown, the bundle needs two exemptions from
 markdownlint's defaults, and neither can be satisfied at the source: MD025

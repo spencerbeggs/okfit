@@ -381,7 +381,7 @@ describe("okfit init", () => {
 	});
 });
 
-describe("okfit init --knowledge-repo and --bundle-dir", () => {
+describe("okfit init --knowledge-repo and --add-bundle", () => {
 	const KR_FILE = [
 		"#:schema https://raw.githubusercontent.com/spencerbeggs/okfit/main/schemas/1.0/config.json",
 		"",
@@ -423,7 +423,8 @@ describe("okfit init --knowledge-repo and --bundle-dir", () => {
 		["--profile", "none"],
 		["--bundle", "docs"],
 		["--config-location", "okfit.toml"],
-		["--bundle-dir", "patterns"],
+		["--add-bundle", "patterns"],
+		["--config", "okfit.toml"],
 	])("--knowledge-repo with %s is a usage error naming both flags (64), writing nothing", async (flag, value) => {
 		const { cwd, env } = await makeSandbox();
 		const result = await withServices(runOkfit(["init", "--knowledge-repo", flag, value], { cwd, env: baseEnv(env) }));
@@ -435,23 +436,23 @@ describe("okfit init --knowledge-repo and --bundle-dir", () => {
 	it.each([
 		["--bundle", "docs"],
 		["--config-location", "okfit.toml"],
-	])("--bundle-dir with %s is a usage error naming both flags (64)", async (flag, value) => {
+	])("--add-bundle with %s is a usage error naming both flags (64)", async (flag, value) => {
 		const { cwd, env } = await makeSandbox();
 		const result = await withServices(
-			runOkfit(["init", "--bundle-dir", "patterns", flag, value], { cwd, env: baseEnv(env) }),
+			runOkfit(["init", "--add-bundle", "patterns", flag, value], { cwd, env: baseEnv(env) }),
 		);
 		assert.strictEqual(result.exitCode, 64);
-		assert.include(result.stderr, `--bundle-dir cannot be combined with ${flag}`);
+		assert.include(result.stderr, `--add-bundle cannot be combined with ${flag}`);
 		assert.deepStrictEqual(await readdir(cwd), []);
 	});
 
-	it("--bundle-dir adds a self-rooted bundle that the repository's set discovers", async () => {
+	it("--add-bundle adds a self-rooted bundle that the repository's set discovers", async () => {
 		const { cwd, env } = await makeSandbox();
 		assert.strictEqual(
 			(await withServices(runOkfit(["init", "--knowledge-repo"], { cwd, env: baseEnv(env) }))).exitCode,
 			0,
 		);
-		const added = await withServices(runOkfit(["init", "--bundle-dir", "patterns"], { cwd, env: baseEnv(env) }));
+		const added = await withServices(runOkfit(["init", "--add-bundle", "patterns"], { cwd, env: baseEnv(env) }));
 		assert.strictEqual(added.exitCode, 0);
 		assert.include(await readFile(`${cwd}/patterns/okfit.toml`, "utf8"), 'path = "."');
 		assert.include(await readFile(`${cwd}/patterns/project.md`, "utf8"), "type: Project");
@@ -463,5 +464,96 @@ describe("okfit init --knowledge-repo and --bundle-dir", () => {
 			envelope.bundles.map((bundle) => bundle.name),
 			["patterns"],
 		);
+	});
+
+	/** Every entry under `dir` with its bytes (files) or kind, to prove a refusal left the directory as it was. */
+	const snapshot = async (dir: string): Promise<Record<string, string>> => {
+		const out: Record<string, string> = {};
+		for (const entry of await readdir(dir, { recursive: true, withFileTypes: true })) {
+			const full = `${entry.parentPath}/${entry.name}`;
+			out[full] = entry.isFile() ? await readFile(full, "utf8") : "dir";
+		}
+		return out;
+	};
+
+	const refused = async (
+		seed: Readonly<Record<string, string>>,
+		args: ReadonlyArray<string>,
+		expected: string,
+		setup?: (cwd: string) => Promise<void>,
+	) => {
+		const { cwd, env } = await makeSandbox();
+		for (const [name, text] of Object.entries(seed)) await writeFile(`${cwd}/${name}`, text);
+		await setup?.(cwd);
+		const before = await snapshot(cwd);
+		const result = await withServices(runOkfit(["init", ...args], { cwd, env: baseEnv(env) }));
+		assert.strictEqual(result.exitCode, 64, result.stderr);
+		assert.include(result.stderr, expected);
+		assert.deepStrictEqual(await snapshot(cwd), before);
+	};
+
+	it("--add-bundle without a root config says to run --knowledge-repo first, writing nothing", async () => {
+		await refused({}, ["--add-bundle", "patterns"], "okfit init --knowledge-repo");
+	});
+
+	it("--add-bundle refuses a root config that describes a bundle of its own, naming the file", async () => {
+		await refused(
+			{ "okfit.toml": '[bundle]\npath = "okf"\n' },
+			["--add-bundle", "patterns"],
+			"okfit.toml describes a bundle of its own",
+		);
+	});
+
+	it("--add-bundle refuses a root config with no discovery pattern", async () => {
+		await refused(
+			{ "okfit.toml": '[bundles.other]\npath = "other"\n' },
+			["--add-bundle", "patterns"],
+			"has no bundle_set.discover pattern",
+		);
+	});
+
+	it("--add-bundle refuses a name no discovery pattern matches, naming the pattern", async () => {
+		await refused(
+			{ "okfit.toml": '[bundle_set]\ndiscover = ["packs/*/okfit.toml"]\n' },
+			["--add-bundle", "patterns"],
+			'("packs/*/okfit.toml") matches patterns/okfit.toml',
+		);
+	});
+
+	it.each([".git", ".hidden"])("--add-bundle refuses the dot name %s", async (name) => {
+		await refused({ "okfit.toml": KR_FILE }, ["--add-bundle", name], "must not start with a dot");
+	});
+
+	it("--add-bundle refuses a name that exists and is not a directory, naming it", async () => {
+		await refused(
+			{ "okfit.toml": KR_FILE, patterns: "a file\n" },
+			["--add-bundle", "patterns"],
+			"patterns exists and is not a directory",
+		);
+	});
+
+	it("--add-bundle accepts --config naming the root config, and refuses one naming a bundle's own config", async () => {
+		const { cwd, env } = await makeSandbox();
+		await writeFile(`${cwd}/okfit.toml`, KR_FILE);
+		const added = await withServices(
+			runOkfit(["init", "--add-bundle", "patterns", "--config", `${cwd}/okfit.toml`], { cwd, env: baseEnv(env) }),
+		);
+		assert.strictEqual(added.exitCode, 0);
+		assert.include(await readFile(`${cwd}/patterns/okfit.toml`, "utf8"), 'path = "."');
+		const own = await withServices(
+			runOkfit(["init", "--add-bundle", "kit", "--config", `${cwd}/patterns/okfit.toml`], { cwd, env: baseEnv(env) }),
+		);
+		assert.strictEqual(own.exitCode, 64);
+		assert.include(own.stderr, "describes a bundle of its own");
+	});
+
+	it("--add-bundle follows a name that is a link to a directory the repository holds", async () => {
+		const { cwd, env } = await makeSandbox();
+		await writeFile(`${cwd}/okfit.toml`, KR_FILE);
+		await mkdir(`${cwd}/real`);
+		await symlink(`${cwd}/real`, `${cwd}/patterns`);
+		const added = await withServices(runOkfit(["init", "--add-bundle", "patterns"], { cwd, env: baseEnv(env) }));
+		assert.strictEqual(added.exitCode, 0);
+		assert.include(await readFile(`${cwd}/real/okfit.toml`, "utf8"), 'path = "."');
 	});
 });

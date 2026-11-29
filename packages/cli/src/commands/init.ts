@@ -1,5 +1,6 @@
 import { CliExit, CliTheme } from "@effected/cli-kit";
 import { Git } from "@effected/git";
+import { GlobPattern } from "@effected/glob";
 import { OKF_SPEC_VERSION, OkfitConfig, OkfitConfigFile, SCHEMA_DIRECTIVE } from "@okfit/core";
 import type { RenderedDiagnostic, ScaffoldOptions } from "@okfit/engine";
 import {
@@ -8,20 +9,22 @@ import {
 	Now,
 	collect,
 	configValue,
+	describesOwnBundle,
 	ensureLocalConfigIgnored,
 	files,
 	forDiagnostics,
 	knowledgeRepoTargets,
 	provideConfig,
 	resolveBundleRoot,
+	resolveProjectConfig,
 	resolveProjectRoot,
 	run,
 	targetPaths,
 } from "@okfit/engine";
 import { GitHistory, Profiles } from "@okfit/profiles";
-import { Console, DateTime, Effect, FileSystem, Layer, Option, Path } from "effect";
+import { Console, DateTime, Effect, FileSystem, Layer, Option, Path, Result } from "effect";
 import { Command, Flag } from "effect/cli";
-import { InitUsageError } from "../internal/init-usage.js";
+import { InitAddBundleError, InitUsageError } from "../internal/init-usage.js";
 import { placeInitTargets } from "../internal/initBoundary.js";
 import type { InitConfigLocation } from "../internal/initWizard.js";
 import { INIT_CONFIG_LOCATIONS, InitBundleDirError, checkBundleDir, initWizard } from "../internal/initWizard.js";
@@ -70,33 +73,39 @@ const knowledgeRepoFlag = Flag.Boolean("knowledge-repo").pipe(
 	),
 );
 
-/** `--bundle-dir`: add a bundle to a knowledge repository, rooted at its own `<name>/okfit.toml`. */
-const bundleDirFlag = Flag.String("bundle-dir").pipe(
+/** `--add-bundle`: add a bundle to a knowledge repository, rooted at its own `<name>/okfit.toml`. */
+const addBundleFlag = Flag.String("add-bundle").pipe(
 	Flag.optional,
 	Flag.withDescription(
-		"scaffold a bundle that is its own project in the top-level directory <name>, with <name>/okfit.toml (for a knowledge repository)",
+		"add a bundle to a knowledge repository: scaffold <name>/ as its own project with <name>/okfit.toml (the root config must discover it)",
 	),
 );
 
 /**
- * Refuses flags that cannot be combined, before anything is read or written: `--knowledge-repo` describes no bundle,
- * and `--bundle-dir` fixes the bundle directory and its config location itself.
+ * Refuses flags that cannot be combined, before anything is read or written: `--knowledge-repo` describes no bundle
+ * and cannot be placed by `--config`, and `--add-bundle` fixes the bundle directory and its config location itself.
+ *
+ * @internal
  */
-const checkFlags = (input: InitInput): Effect.Effect<void, InitUsageError> => {
-	const given: ReadonlyArray<readonly [string, boolean]> = [
+export const checkFlags = (input: InitInput): Effect.Effect<void, InitUsageError> => {
+	const described: ReadonlyArray<readonly [string, boolean]> = [
 		["--profile", Option.isSome(input.profile)],
 		["--bundle", Option.isSome(input.bundle)],
 		["--config-location", Option.isSome(input.configLocation)],
 	];
+	const clash = (flag: string, others: ReadonlyArray<readonly [string, boolean]>) => {
+		const found = others.find(([, present]) => present);
+		return found === undefined ? Effect.void : Effect.fail(new InitUsageError({ flag, other: found[0] }));
+	};
 	if (input.knowledgeRepo) {
-		const clash = [...given, ["--bundle-dir", Option.isSome(input.bundleDir)] as const].find(([, present]) => present);
-		if (clash !== undefined) return Effect.fail(new InitUsageError({ flag: "--knowledge-repo", other: clash[0] }));
+		return clash("--knowledge-repo", [
+			...described,
+			["--add-bundle", Option.isSome(input.addBundle)],
+			["--config", Option.isSome(input.config)],
+		]);
 	}
-	if (Option.isSome(input.bundleDir)) {
-		const clash = given.slice(1).find(([, present]) => present);
-		if (clash !== undefined) return Effect.fail(new InitUsageError({ flag: "--bundle-dir", other: clash[0] }));
-	}
-	return Effect.void;
+	// `--config` is fine here: it names the knowledge repository's root config, which discovery would find anyway.
+	return Option.isSome(input.addBundle) ? clash("--add-bundle", described.slice(1)) : Effect.void;
 };
 
 /**
@@ -128,7 +137,7 @@ const countsOf = (diagnostics: ReadonlyArray<RenderedDiagnostic>, concepts: numb
 
 /**
  * `okfit init [--root <dir>] [--profile <name>] [--bundle <dir>] [--config-location <name>]
- * [--knowledge-repo | --bundle-dir <name>] [--config <file>]` (K-2, K-3; no `--format`, human output only, K-6).
+ * [--knowledge-repo | --add-bundle <name>] [--config <file>]` (K-2, K-3; no `--format`, human output only, K-6).
  *
  * Interactive runs prompt (the kit's Ink screens, `initWizard`) for each of
  * profile, bundle directory and config location whose flag was not given;
@@ -177,6 +186,8 @@ const countsOf = (diagnostics: ReadonlyArray<RenderedDiagnostic>, concepts: numb
 export const initProgram = (input: InitInput, cwd: string) =>
 	Effect.gen(function* () {
 		yield* checkFlags(input);
+		// A bad name is refused before any config or disk is read.
+		const addBundleName = Option.isSome(input.addBundle) ? yield* bundleDirOf(input.addBundle.value) : "";
 		const discoveryCwd = Option.getOrElse(input.root, () => cwd);
 
 		yield* provideConfig({ explicitConfigPath: input.config, discoveryCwd })(
@@ -222,14 +233,16 @@ export const initProgram = (input: InitInput, cwd: string) =>
 				// Every prompt happens here, before any write: a cancel (exit 130)
 				// leaves the disk untouched. A setting given as a flag is never
 				// prompted for; a non-interactive run takes the defaults.
-				const bundleDirName = Option.isSome(input.bundleDir) ? yield* bundleDirOf(input.bundleDir.value) : "";
+				if (Option.isSome(input.addBundle)) {
+					yield* requireKnowledgeRepository({ input, name: addBundleName, winner, cwd });
+				}
 				const defaultBundle = fileConfig.bundle?.path ?? DEFAULT_BUNDLE_PATH;
 				const answers = yield* initWizard(
 					{
 						profile: input.profile,
-						// `--bundle-dir` roots the bundle at its own directory: `.` in `<name>/okfit.toml`, never prompted for.
-						bundle: Option.isSome(input.bundleDir) ? Option.some(bundleDirName) : input.bundle,
-						location: Option.isSome(input.bundleDir) ? Option.some("okfit.toml" as const) : input.configLocation,
+						// `--add-bundle` roots the bundle at its own directory: `.` in `<name>/okfit.toml`, never prompted for.
+						bundle: Option.isSome(input.addBundle) ? Option.some(addBundleName) : input.bundle,
+						location: Option.isSome(input.addBundle) ? Option.some("okfit.toml" as const) : input.configLocation,
 					},
 					{
 						profile: fileConfig.bundle?.profile ?? DEFAULT_PROFILE_NAME,
@@ -250,7 +263,7 @@ export const initProgram = (input: InitInput, cwd: string) =>
 				const mergedBase = OkfitConfig.merge(OkfitConfig.merge(OkfitConfig.DEFAULTS, profileConfig), fileConfig);
 				// The chosen bundle directory wins over every layer: it flows into the
 				// bundle root, the written config's `bundle.path`, and the self-validate.
-				const bundlePath = Option.isSome(input.bundleDir) ? "." : answers.bundle;
+				const bundlePath = Option.isSome(input.addBundle) ? "." : answers.bundle;
 				const merged: OkfitConfig = { ...mergedBase, bundle: { ...mergedBase.bundle, path: bundlePath } };
 
 				const path = yield* Path.Path;
@@ -264,8 +277,8 @@ export const initProgram = (input: InitInput, cwd: string) =>
 					cwd,
 					path,
 				});
-				// A bundle added with `--bundle-dir` is its own project, one directory below the repository's root.
-				const projectRoot = Option.isSome(input.bundleDir) ? path.join(repositoryRoot, bundleDirName) : repositoryRoot;
+				// A bundle added with `--add-bundle` is its own project, one directory below the repository's root.
+				const projectRoot = Option.isSome(input.addBundle) ? path.join(repositoryRoot, addBundleName) : repositoryRoot;
 				const bundleRoot = resolveBundleRoot(projectRoot, merged, path);
 				const now = yield* Now;
 
@@ -363,25 +376,89 @@ const reportGitignore = (cwd: string, projectRoot: string) =>
 		}
 	});
 
-/** `--bundle-dir`'s value: one top-level directory name, validated like `--bundle`. */
+/**
+ * `--add-bundle` adds to a knowledge repository only. Before anything is written: the root config must exist, must not
+ * describe a bundle of its own (`describesOwnBundle`, the local overlay included), and must hold a `bundle_set.discover`
+ * pattern that matches `<name>/okfit.toml` (the resolver's own `GlobPattern` matcher), and `<name>` must be absent or a
+ * directory (a link the repository holds is followed, like `--bundle`). Each refusal is exit 64.
+ */
+const requireKnowledgeRepository = (options: {
+	readonly input: InitInput;
+	readonly name: string;
+	readonly winner: { readonly path: string; readonly resolver: string } | undefined;
+	readonly cwd: string;
+}) =>
+	Effect.gen(function* () {
+		const { input, name, winner, cwd } = options;
+		const refuse = (reason: string) => new InitAddBundleError({ name, reason });
+		// A personal (XDG or system) config is not the repository's root config.
+		if (winner === undefined || (Option.isNone(input.config) && winner.resolver !== "project")) {
+			return yield* refuse("no root config was found; run `okfit init --knowledge-repo` first");
+		}
+		const resolved = yield* resolveProjectConfig({ pathArg: input.root, explicitConfigPath: input.config, cwd });
+		if (describesOwnBundle(resolved)) {
+			return yield* refuse(`${winner.path} describes a bundle of its own, so this is not a knowledge repository`);
+		}
+		const declared = Option.match(resolved.localConfig, {
+			onNone: () => resolved.fileConfig,
+			onSome: (local) => OkfitConfig.merge(resolved.fileConfig, local),
+		});
+		const patterns = declared.bundle_set?.discover ?? [];
+		const target = `${name}/okfit.toml`;
+		const matched = patterns.some((pattern) => {
+			const compiled = GlobPattern.compileResult(pattern);
+			return Result.isSuccess(compiled) && compiled.success.matches(target);
+		});
+		if (!matched) {
+			return yield* refuse(
+				patterns.length === 0
+					? `${winner.path} has no bundle_set.discover pattern, so it would not discover ${target}`
+					: `no bundle_set.discover pattern in ${winner.path} (${patterns.map((pattern) => JSON.stringify(pattern)).join(", ")}) matches ${target}`,
+			);
+		}
+		const fs = yield* FileSystem.FileSystem;
+		const path = yield* Path.Path;
+		const root = resolveProjectRoot({
+			pathArg: input.root,
+			explicitConfigPath: input.config,
+			discovered: Option.some({ path: winner.path, resolver: winner.resolver }),
+			cwd,
+			path,
+		});
+		const entry = path.join(root, name);
+		const lstat = yield* Effect.option(fs.lstat(entry));
+		if (Option.isSome(lstat)) {
+			const stat = yield* Effect.option(fs.stat(entry));
+			if (Option.isNone(stat) || stat.value.type !== "Directory") {
+				return yield* refuse(`${entry} exists and is not a directory`);
+			}
+		}
+	});
+
+/** `--add-bundle`'s value: one top-level directory name, validated like `--bundle`, never starting with a dot. */
 const bundleDirOf = (value: string): Effect.Effect<string, InitBundleDirError> => {
 	const checked = checkBundleDir(value);
 	if (!checked.ok) return Effect.fail(new InitBundleDirError({ value, reason: checked.reason }));
 	if (checked.dir.includes("/")) {
 		return Effect.fail(new InitBundleDirError({ value, reason: "must be one top-level directory name" }));
 	}
+	if (checked.dir.startsWith(".")) {
+		return Effect.fail(
+			new InitBundleDirError({ value, reason: "must not start with a dot (a hidden directory is never discovered)" }),
+		);
+	}
 	return Effect.succeed(checked.dir);
 };
 
-/** `okfit init`'s parsed flags and argument. */
-interface InitInput {
+/** `okfit init`'s parsed flags and argument. @internal */
+export interface InitInput {
 	readonly root: Option.Option<string>;
 	readonly config: Option.Option<string>;
 	readonly profile: Option.Option<string>;
 	readonly bundle: Option.Option<string>;
 	readonly configLocation: Option.Option<InitConfigLocation>;
 	readonly knowledgeRepo: boolean;
-	readonly bundleDir: Option.Option<string>;
+	readonly addBundle: Option.Option<string>;
 }
 
 /** @public */
@@ -394,11 +471,11 @@ export const initCommand = Command.make(
 		bundle: bundleFlag,
 		configLocation: configLocationFlag,
 		knowledgeRepo: knowledgeRepoFlag,
-		bundleDir: bundleDirFlag,
+		addBundle: addBundleFlag,
 	},
 	(input) => initProgram(input, process.cwd()),
 ).pipe(
 	Command.withDescription(
-		"Scaffold a new OKF bundle: a config file, the bundle's root and per-directory index files, a project stub, and an initial log entry.",
+		"Scaffold a new OKF bundle: a config file, the bundle's root and per-directory index files, a project stub, and an initial log entry. --knowledge-repo scaffolds a knowledge repository's root config instead (no bundle); --add-bundle <name> adds a bundle to one.",
 	),
 );
