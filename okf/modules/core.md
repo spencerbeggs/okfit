@@ -9,10 +9,10 @@ tags:
   - architecture
 generated:
   by: okfit/claude-code
-  at: 2026-11-29T06:13:47Z
+  at: 2026-11-29T18:48:43Z
 x-okfit-integrity:
   generated:
-    body: f9de780e12678dac
+    body: af9a0e09f85f15b9
 ---
 
 # Core
@@ -50,7 +50,7 @@ version, not the producer version, is what a report is compared
 on](../decisions/comparable-version.md)).
 `LintTable.ts` holds the `[lint]` table and `DEFAULT_LINT`, split out of
 `OkfitConfig.ts`; `RepoIdentity.ts` normalises a repository to `host/owner/name`
-(idempotent, built on `GitRemote.parse`); `Reference.ts` is the `name:path` parser
+(idempotent, built on `GitRemote.parseIdentity` with `minSegments: 2` and `strict`); `Reference.ts` is the `name:path` parser
 with the name pattern and reserved schemes. The config struct also carries the
 bundle-set keys `repo`, `bundle.name`, `bundle_set`, `bundles`, `checkouts`,
 `references` and `contribute`, a reference's `path` that is rejected at

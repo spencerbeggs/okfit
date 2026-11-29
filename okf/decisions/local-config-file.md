@@ -18,11 +18,11 @@ sources:
     title: The --no-local and --verbose flags.
 generated:
   by: okfit/claude-code
-  at: 2026-11-29T17:23:52Z
+  at: 2026-11-29T18:48:43Z
 status: draft
 x-okfit-integrity:
   generated:
-    body: 3e0721ee092bbbab
+    body: 25268f9834ee7d36
 ---
 
 # The local config file is a project-tier overlay, never part of discovery
@@ -51,7 +51,8 @@ and it must not change how config discovery works for everyone else.
   override only some keys of a project entry (`[checkouts.shared]` with just
   `access = "read"`), while an entry only the local file declares has nothing to
   merge with and must be complete. The project file must be valid on its own, as
-  discovery already decodes it; a merge failure is attributed to the local file.
+  discovery already decodes it; a merge failure names the file the failing value came
+  from (a key missing from every file is attributed to the local file).
   The chain's strategy stays first-match, so user and system
   configs do not start merging into a project. No key is closed to it. The result
   lists every loaded file in `config_sources` with its tier (`project`, `local`,
@@ -61,7 +62,7 @@ and it must not change how config discovery works for everyone else.
 - **Unreadable fails; malformed is a config error.** A local file that exists but
   cannot be read (a directory, no permission) fails the run as a read error
   naming the path (exit 3); only "the file is not there" is silent. One that does
-  not parse, or whose merge with the project file fails the schema, raises a `ConfigMalformedError` naming it.
+  not parse, or whose merge with the project file fails the schema, raises a `ConfigMalformedError` naming the file the failing value came from.
 - **Kept out of git.** `okfit init` appends the three root-anchored names to the
   project's `.gitignore` (creating it when absent, appending only what is
   missing, never through a link or a directory; a `!` negation line does not
