@@ -2,20 +2,32 @@ import { CliFormat, CliInteractive } from "@effected/cli-kit";
 import { Git } from "@effected/git";
 import { CurrentDistribution } from "@effected/kit";
 import { Timestamp } from "@okfit/core";
-import type { SyncMode } from "@okfit/engine";
+import type { BundleEntry, SyncMode, SyncResult } from "@okfit/engine";
 import {
 	Now,
 	SyncEnvelope,
 	SyncPublicationConflictError,
+	assertWritable,
 	jsonError,
 	provideConfig,
-	resolveProjectConfig,
 	stampPublication,
 	syncEnvelope,
 } from "@okfit/engine";
 import { GitHistory, ProfileKeys } from "@okfit/profiles";
 import { Console, DateTime, Effect, Layer, Option, Path, Schema } from "effect";
 import { Command, Flag } from "effect/cli";
+import { bundleFlag, noLocalFlag, verboseFlag } from "../internal/bundle-flag.js";
+import {
+	bundleHeading,
+	jsonBundles,
+	loadedByName,
+	notMountedLine,
+	printSkipped,
+	printSources,
+	resolveSet,
+	soleBundle,
+	writablePresent,
+} from "../internal/bundle-set.js";
 import { Format, withFormat } from "../internal/format.js";
 import { rootFlag } from "../internal/root.js";
 import { displayRoot } from "../render/human.js";
@@ -129,6 +141,9 @@ export const syncCommand = Command.make(
 	{
 		root: rootFlag,
 		config: configFlag,
+		bundle: bundleFlag,
+		noLocal: noLocalFlag,
+		verbose: verboseFlag,
 		only: onlyFlag,
 		dryRun: dryRunFlag,
 
@@ -145,11 +160,15 @@ export const syncCommand = Command.make(
 
 			const body = Effect.gen(function* () {
 				const path = yield* Path.Path;
-				const resolved = yield* resolveProjectConfig({
-					pathArg: input.root,
-					explicitConfigPath: input.config,
+				const project = yield* resolveSet({
+					root: input.root,
+					config: input.config,
+					bundle: input.bundle,
+					noLocal: input.noLocal,
 					cwd,
 				});
+				const { set, selected } = project;
+				if (input.verbose) yield* printSources(set);
 
 				if (Option.isSome(input.publication)) {
 					const conflicts = [
@@ -158,15 +177,18 @@ export const syncCommand = Command.make(
 						...(Option.isSome(input.since) ? ["--since"] : []),
 					];
 					if (conflicts.length > 0) return yield* new SyncPublicationConflictError({ flags: conflicts });
+					const entry = yield* soleBundle(project, "--publication");
+					// A dry run writes nothing, so it is never refused; any other run needs a bundle that may be written.
+					if (!input.dryRun) yield* assertWritable(entry);
 					const stamped = yield* stampPublication({
-						bundleRoot: resolved.bundleRoot,
+						bundleRoot: entry.root,
 						id: input.publication.value,
 						dryRun: input.dryRun,
 					});
 					if (input.format === "json") {
 						const envelope = syncEnvelope({
 							okfitVersion: CLI_VERSION,
-							root: displayRoot(cwd, resolved.bundleRoot, path),
+							root: displayRoot(cwd, entry.root, path),
 							dryRun: input.dryRun,
 							publication: stamped,
 							// exactOptionalPropertyTypes: omit the key rather than set it to undefined.
@@ -187,43 +209,76 @@ export const syncCommand = Command.make(
 				const now = yield* Now;
 				const staged = input.staged ? { at: DateTime.startOf(now, "second") } : undefined;
 
-				// #509: set when the confirm screen already showed the clock warning, so it prints once.
-				const shown = { clockWarning: false };
-				const result = yield* syncWithConfirm(
-					{
-						bundleRoot: resolved.bundleRoot,
-						config: resolved.config,
-						modes,
-						dryRun: input.dryRun,
-						now,
-						// exactOptionalPropertyTypes: omit the key rather than set it to undefined.
-						...(Option.isSome(input.since) ? { logSince: input.since.value } : {}),
-						...(staged === undefined ? {} : { staged }),
-					},
-					input.yes,
-					undefined,
-					shown,
-				).pipe(Effect.provide(Layer.mergeAll(Git.layer, GitHistory.layer)));
+				// A run over every bundle writes the ones it may and notes the read-only ones; a run that names a bundle
+				// hands it to the engine's guard, which refuses a read-only one before any file changes.
+				const { writable, skipped } = project.named
+					? { writable: selected.filter((entry) => entry.state === "present"), skipped: [] }
+					: writablePresent(selected);
+				const results: Array<{ readonly entry: BundleEntry; readonly result: SyncResult }> = [];
+				const grouped = selected.length > 1;
+				for (const entry of selected) {
+					if (entry.state === "not-mounted") {
+						yield* Console.log(notMountedLine(set, entry, path));
+						continue;
+					}
+					if (!writable.includes(entry)) continue;
+					// #509: set when the confirm screen already showed the clock warning, so it prints once.
+					const shown = { clockWarning: false };
+					const result = yield* syncWithConfirm(
+						{
+							bundleRoot: entry.root,
+							config: entry.config,
+							modes,
+							dryRun: input.dryRun,
+							now,
+							entry,
+							// exactOptionalPropertyTypes: omit the key rather than set it to undefined.
+							...(Option.isSome(input.since) ? { logSince: input.since.value } : {}),
+							...(staged === undefined ? {} : { staged }),
+						},
+						input.yes,
+						undefined,
+						shown,
+					).pipe(Effect.provide(Layer.mergeAll(Git.layer, GitHistory.layer)));
+					results.push({ entry, result });
 
-				const displayPath = displayRoot(cwd, result.bundleRoot, path);
+					if (input.format !== "json") {
+						if (grouped) yield* Console.log(bundleHeading(set, entry, path));
+						for (const line of humanSync(result)) {
+							yield* Console.log(line);
+						}
+						// #509: once per run, on stderr, human output only (the envelope's clock_behind carries it for JSON).
+						const warning = humanClockWarning(result);
+						if (warning !== undefined && !shown.clockWarning) yield* Console.error(warning);
+					}
+				}
+				yield* printSkipped(skipped);
 
 				if (input.format === "json") {
+					// The top-level modes are the one bundle's when the run holds one, else the project's own `[bundle]`'s;
+					// `by_bundle` carries every bundle that ran.
+					const [only] = results;
+					const primary =
+						results.length === 1
+							? only
+							: results.find((entry) => Option.isSome(project.own) && entry.entry.name === project.own.value.name);
+					const loaded = yield* loadedByName(set);
 					const envelope = syncEnvelope({
 						okfitVersion: CLI_VERSION,
-						root: displayPath,
-						dryRun: result.dryRun,
-						result,
+						root: displayRoot(
+							cwd,
+							results.length === 1 && only !== undefined ? only.result.bundleRoot : set.projectRoot,
+							path,
+						),
+						dryRun: input.dryRun,
+						bundles: jsonBundles(set, selected, loaded, path),
+						configSources: set.sources,
+						perBundle: results.map(({ entry, result }) => ({ bundle: entry.name, result })),
 						// exactOptionalPropertyTypes: omit the key rather than set it to undefined.
+						...(primary === undefined ? {} : { result: primary.result }),
 						...(Option.isSome(distribution) ? { distribution: distribution.value } : {}),
 					});
 					yield* CliFormat.printJson(Schema.encodeSync(SyncEnvelope)(envelope), { indent: 0 });
-				} else {
-					for (const line of humanSync(result)) {
-						yield* Console.log(line);
-					}
-					// #509: once per run, on stderr, human output only (the envelope's clock_behind carries it for JSON).
-					const warning = humanClockWarning(result);
-					if (warning !== undefined && !shown.clockWarning) yield* Console.error(warning);
 				}
 			}).pipe(
 				provideConfig({ explicitConfigPath: input.config, discoveryCwd }),

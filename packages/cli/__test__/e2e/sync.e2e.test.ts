@@ -9,6 +9,7 @@ import { runOkfit } from "./utils/okfit.js";
 import type { TestServices } from "./utils/platform.js";
 import { TestPlatform } from "./utils/platform.js";
 import { commit, initRepo, stage, stagedContents, stagedStatus } from "./utils/repo.js";
+import { withoutSetKeys } from "./utils/set.js";
 
 const withServices = <A, E>(effect: Effect.Effect<A, E, TestServices>): Promise<A> =>
 	Effect.runPromise(effect.pipe(Effect.provide(TestPlatform)));
@@ -878,7 +879,7 @@ describe("okfit sync (e2e)", () => {
 			assert.match(String(reportedVersion), /^\d+\.\d+\.\d+/);
 			assert.match(String(engineVersion), /^\d+\.\d+\.\d+/);
 
-			assert.deepStrictEqual(envelope, {
+			assert.deepStrictEqual(withoutSetKeys(envelope), {
 				schema: 1,
 				distribution: null,
 				root: "okf",
