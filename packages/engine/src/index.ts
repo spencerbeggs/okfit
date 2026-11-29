@@ -100,7 +100,14 @@ export type {
 } from "./mounts/plumbing.js";
 export { MountGitError, MountPlumbing } from "./mounts/plumbing.js";
 export type { CheckoutGit, CheckoutReport, CheckoutReportState } from "./mounts/run.js";
-export { UnknownCheckoutError, inspectCheckouts, mountCheckouts, mountUrl, updateCheckouts } from "./mounts/run.js";
+export {
+	ProjectGitError,
+	UnknownCheckoutError,
+	inspectCheckouts,
+	mountCheckouts,
+	mountUrl,
+	updateCheckouts,
+} from "./mounts/run.js";
 export type { Reference, ReferenceSource, UnlocatableReference } from "./move/references.js";
 export { referencesOf, rewriteReference } from "./move/references.js";
 export type { MovePlan, PlanError, PlanMoveOptions, RunMoveOptions } from "./move/run.js";

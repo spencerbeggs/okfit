@@ -3,9 +3,10 @@
 // identity) and its local remote in the `url` key, exactly as a consumer would.
 
 import { existsSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
 import { join } from "node:path";
 import { assert, layer } from "@effect/vitest";
-import { inspectCheckouts, mountCheckouts, updateCheckouts } from "@okfit/engine";
+import { bundlesEnvelope, inspectCheckouts, mountCheckouts, updateCheckouts } from "@okfit/engine";
 import { Effect, FileSystem, Option } from "effect";
 import { PlumbingLive, fingerprint, makeWorld } from "../utils/mounts.js";
 import { gitOut, makeRemote } from "../utils/remotes.js";
@@ -177,6 +178,45 @@ layer(PlumbingLive)("checkouts over real git", (it) => {
 			assert.isTrue(Option.isSome(reports[0]?.error ?? Option.none()));
 			assert.deepStrictEqual(reports[1]?.action, Option.some("cloned"));
 			assert.isTrue(existsSync(join(w.superRoot, "vendor", "goodc", ".git")));
+		}),
+	);
+
+	it.effect("a credential in a url never reaches a report, whether the clone fails or is refused", () =>
+		Effect.gen(function* () {
+			const w = yield* makeWorld;
+			// A loopback port nothing listens on: the connection is refused, no network beyond this machine.
+			const port = yield* Effect.promise(
+				() =>
+					new Promise<number>((resolve, reject) => {
+						const server = createServer();
+						server.listen(0, "127.0.0.1", () => {
+							const address = server.address();
+							server.close(() => resolve(typeof address === "object" && address !== null ? address.port : 0));
+						});
+						server.on("error", reject);
+					}),
+			);
+			yield* writeTree(w.superRoot, {
+				"okfit.toml": checkoutToml(
+					"credc",
+					"vendor/credc",
+					`kind = "clone"\nurl = "http://user:s3cret-token@127.0.0.1:${port}/o/n.git"`,
+				),
+			});
+			const set = yield* setAt(w.superRoot);
+			const reports = yield* mountCheckouts(set, { names: [] });
+			const envelope = bundlesEnvelope({
+				okfitVersion: "0.0.0",
+				command: "bundles mount",
+				projectRoot: w.superRoot,
+				checkouts: reports,
+			});
+			const text = JSON.stringify(envelope);
+			assert.notInclude(text, "s3cret-token");
+			assert.strictEqual(reports.length, 1);
+			// Control: the run reported something about the failure (an error or an unavailable action), not silence.
+			assert.isTrue(Option.isSome(reports[0]?.error ?? Option.none()) || reports[0]?.state === "unavailable");
+			assert.strictEqual(reports[0]?.urlSet, true);
 		}),
 	);
 });

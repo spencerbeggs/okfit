@@ -25,6 +25,16 @@ export class UnknownCheckoutError extends Schema.TaggedError<UnknownCheckoutErro
 }
 
 /**
+ * Git could not be asked about the project root (git missing, a dubious-ownership refusal, an unreadable repository):
+ * not the same as "the project is no repository", so nothing was run. `message` is git's own.
+ *
+ * @public
+ */
+export class ProjectGitError extends Schema.TaggedError<ProjectGitError>()("ProjectGitError", {
+	message: Schema.String,
+}) {}
+
+/**
  * What git says about a present checkout: the plumbing's own `Repository` state, carried through whole.
  *
  * @public
@@ -70,13 +80,21 @@ export interface CheckoutReport {
 	readonly bundles: ReadonlyArray<{ readonly name: string; readonly state: BundleState }>;
 	/** `None` for the list. */
 	readonly action: Option.Option<MountAction>;
-	readonly reason: Option.Option<MountSkipReason | "unmanaged" | "invalid">;
+	/** `invalid`: slice 1 refused the path; `config`: the declaration cannot be managed here (list mode: `detail` says why). */
+	readonly reason: Option.Option<MountSkipReason | "unmanaged" | "invalid" | "config">;
 	readonly detail: Option.Option<string>;
 	/** A git failure on this checkout (message only, credentials already redacted); the other checkouts still ran. */
 	readonly error: Option.Option<string>;
 	readonly purpose: Option.Option<string>;
 	/** The checkout declares a `url`; the value is never reported (it may carry credentials). */
 	readonly urlSet: boolean;
+	/**
+	 * Where the checkout really is when that is not where it was written (a consumer link on the way): project-relative
+	 * with `/` when inside the project root, else absolute. `None` when the written path is the real one.
+	 */
+	readonly resolvedPath: Option.Option<string>;
+	/** A `missing` submodule checkout whose module directory is still there (the plumbing's `leftoverModule`), as a project-relative path when inside the project. */
+	readonly leftoverModule: Option.Option<string>;
 }
 
 /**
@@ -85,9 +103,10 @@ export interface CheckoutReport {
  * @remarks
  * `owner/name` is GitHub (`https://github.com/owner/name.git`), a scheme-less `host/owner/name` is
  * `https://host/owner/name.git`, and anything the kit's `GitRemote.parse` reads as a URL, an scp address or a transport
- * is used as written. A path form that is absolute, or starts with `./`, `../` or `~`, is a local repository: used as
- * written when absolute, else resolved by `resolveLocal` (the caller's base: the project root, since a checkout entry
- * does not carry the directory of the config file that declared it).
+ * is used as written. A path form that is absolute is a local repository used as written; one that starts with `./` or
+ * `../` is resolved by `resolveLocal` (the caller's base: the project root, since a checkout entry does not carry the
+ * directory of the config file that declared it). A `~` is NOT expanded: `~/x` is a relative path under that base
+ * (documented, not endorsed).
  *
  * @public
  */
@@ -121,10 +140,18 @@ const fetchUrl = (entry: CheckoutEntry, resolveLocal: (relative: string) => stri
 
 const stateOf = (
 	state: MountState,
-): { readonly state: CheckoutReportState; readonly git: Option.Option<CheckoutGit> } =>
+): {
+	readonly state: CheckoutReportState;
+	readonly git: Option.Option<CheckoutGit>;
+	readonly leftover: Option.Option<string>;
+} =>
 	state._tag === "Repository"
-		? { state: "present", git: Option.some(state) }
-		: { state: state._tag === "Missing" ? "missing" : "unmanaged-directory", git: Option.none() };
+		? { state: "present", git: Option.some(state), leftover: Option.none() }
+		: {
+				state: state._tag === "Missing" ? "missing" : "unmanaged-directory",
+				git: Option.none(),
+				leftover: Option.fromNullishOr(state._tag === "Missing" ? state.leftoverModule : undefined),
+			};
 
 /** The repository that owns `.gitmodules` and `.git/info/exclude` for a top-level checkout. */
 interface Project {
@@ -169,8 +196,10 @@ const run = (set: BundleSet, names: ReadonlyArray<string>, mode: Mode) =>
 				: Option.some(
 						yield* Effect.gen(function* () {
 							const real = yield* fs.realPath(set.projectRoot).pipe(Effect.orElseSucceed(() => set.projectRoot));
-							// A failure to ask git reads as "not a repository": a submodule is then refused with that reason.
-							const identity = yield* git.treeIdentity(real).pipe(Effect.orElseSucceed(() => Option.none()));
+							// `None` is "not a work tree" (a submodule is then refused with that reason); a failure to ask is not.
+							const identity = yield* git
+								.treeIdentity(real)
+								.pipe(Effect.mapError((error) => new ProjectGitError({ message: error.message })));
 							return Option.isSome(identity)
 								? ({ real, superproject: identity.value.toplevel, repository: true } as const)
 								: ({ real, superproject: real, repository: false } as const);
@@ -242,9 +271,13 @@ const run = (set: BundleSet, names: ReadonlyArray<string>, mode: Mode) =>
 			}
 			return undefined;
 		};
+		const problems = new Map<string, BundleSetConfigError>();
 		for (const entry of selected) {
 			const problem = problemOf(entry);
-			if (problem !== undefined) return yield* problem;
+			if (problem === undefined) continue;
+			// A run that writes fails whole, before any call; the list reports the checkout's own row and goes on.
+			if (mode._tag !== "list") return yield* problem;
+			problems.set(entry.name, problem);
 		}
 
 		const displayPath = (target: string): string => {
@@ -255,9 +288,35 @@ const run = (set: BundleSet, names: ReadonlyArray<string>, mode: Mode) =>
 			set.bundles
 				.filter((bundle) => Option.exists(bundle.checkout, (name) => name === entry.name))
 				.map((bundle) => ({ name: bundle.name, state: bundle.state }));
+		const displayReal = (target: string, base: string): string => {
+			const relative = PosixPath.relative(base, target);
+			return relative === ".." || relative.startsWith("../") || relative.startsWith("/") ? target : relative;
+		};
+		/** Where the checkout really is, when a consumer link moved it off the written path. */
+		const resolvedPathOf = (entry: CheckoutEntry): Option.Option<string> =>
+			Option.flatMap(project, (root) => {
+				if (entry.real === undefined) return Option.none();
+				const expected = withinRoot(set.projectRoot, entry.path, path)
+					? path.resolve(root.real, path.relative(set.projectRoot, entry.path))
+					: entry.path;
+				return entry.real === expected ? Option.none() : Option.some(displayReal(entry.real, root.real));
+			});
+		/** The report fields a plumbing state decides. */
+		const fromState = (state: MountState) => {
+			const found = stateOf(state);
+			return {
+				state: found.state,
+				git: found.git,
+				leftoverModule: Option.map(found.leftover, (module) =>
+					displayReal(module, Option.match(project, { onNone: () => set.projectRoot, onSome: (root) => root.real })),
+				),
+			};
+		};
 		const report = (
 			entry: CheckoutEntry,
-			fields: Partial<Pick<CheckoutReport, "state" | "git" | "action" | "reason" | "detail" | "error">>,
+			fields: Partial<
+				Pick<CheckoutReport, "state" | "git" | "action" | "reason" | "detail" | "error" | "leftoverModule">
+			>,
 		): CheckoutReport => ({
 			name: entry.name,
 			repo: entry.repo,
@@ -275,6 +334,8 @@ const run = (set: BundleSet, names: ReadonlyArray<string>, mode: Mode) =>
 			error: Option.none(),
 			purpose: entry.purpose,
 			urlSet: Option.isSome(entry.url),
+			resolvedPath: resolvedPathOf(entry),
+			leftoverModule: Option.none(),
 			...fields,
 		});
 
@@ -291,6 +352,12 @@ const run = (set: BundleSet, names: ReadonlyArray<string>, mode: Mode) =>
 		});
 
 		const one = (entry: CheckoutEntry): Effect.Effect<CheckoutReport> => {
+			const problem = problems.get(entry.name);
+			if (problem !== undefined) {
+				return Effect.succeed(
+					report(entry, { state: "invalid", reason: Option.some("config"), detail: Option.some(problem.message) }),
+				);
+			}
 			if (entry.state === "invalid" || Option.isNone(project)) {
 				return Effect.succeed(report(entry, { state: "invalid", reason: Option.some("invalid") }));
 			}
@@ -298,7 +365,7 @@ const run = (set: BundleSet, names: ReadonlyArray<string>, mode: Mode) =>
 			const inspected = (fetch: boolean): Effect.Effect<CheckoutReport, MountGitError> =>
 				entry.state === "not-mounted"
 					? Effect.succeed(report(entry, { state: "missing" }))
-					: Effect.map(plumbing.inspect(spec, { fetch }), (found) => report(entry, stateOf(found)));
+					: Effect.map(plumbing.inspect(spec, { fetch }), (found) => report(entry, fromState(found)));
 			const attempt: Effect.Effect<CheckoutReport, MountGitError> = (() => {
 				if (mode._tag === "list") return inspected(entry.managed && mode.fetch);
 				if (!entry.managed) {
@@ -307,7 +374,7 @@ const run = (set: BundleSet, names: ReadonlyArray<string>, mode: Mode) =>
 				const call = mode._tag === "mount" ? plumbing.mount(spec) : plumbing.update(spec);
 				return Effect.map(call, (outcome: MountOutcome) =>
 					report(entry, {
-						...stateOf(outcome.state),
+						...fromState(outcome.state),
 						...(outcome.action === "unavailable" ? { state: "unavailable" as const } : {}),
 						action: Option.some(outcome.action),
 						reason: outcome.reason,
@@ -376,6 +443,11 @@ export const inspectCheckouts = Effect.fn("Checkouts.inspect")(function* (
  * write, and the front end resolves again. Checkouts run one after another (two submodule operations in one
  * superproject contend for `.git/index.lock`), and a failure on one is its `error`, not the end of the run.
  * An unmanaged checkout reports `reason: "unmanaged"` and no action.
+ *
+ * **Limits.** Only typed git failures (`MountGitError`) are collected per checkout; a defect from the plumbing aborts
+ * the whole run. Between resolving the set and cloning there is a window, the whole command: a directory swapped for a
+ * symbolic link in it is followed, and the part of a path that does not exist yet can be created as a link by anyone
+ * who can write there. That is the plan's accepted limit.
  *
  * @public
  */
