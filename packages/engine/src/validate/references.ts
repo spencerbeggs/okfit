@@ -1,11 +1,10 @@
-import { confineReal } from "@effected/walker";
 import type { ConceptId, DiagnosticSeverity, LoadedBundle, OkfitConfig } from "@okfit/core";
 import { Diagnostic, DiagnosticRange, Graph, OkfitConfig as OkfitConfigNS, Reference } from "@okfit/core";
 import type { PlatformError } from "effect";
 import { Effect, FileSystem, Option, Path } from "effect";
 import type { ReferenceRoot } from "../config/set.js";
 import { fieldPaths, locateDestination } from "../move/references.js";
-import { stripSuffix, withinRoot } from "./repository.js";
+import { confinedReal, realOrAbsent, stripSuffix, withinRoot } from "./repository.js";
 
 /**
  * How one value resolved as a named reference (`<name>:<path>`): `none` (not a reference), `undeclared` (a
@@ -40,23 +39,41 @@ export interface ReferenceContext {
 	readonly declaredIn: "project" | "local";
 }
 
-/** The conceptId of the loaded bundle that holds `absolute` (or `real`), when it has that concept. */
+/**
+ * The concept a confined target is, in a loaded bundle: matched by the lexical path first, then by real path
+ * against the bundle root's own real path, so a bundle reached through a symlinked checkout path is still found.
+ * The loaded roots are bundle roots okfit already reads; resolving their real path touches nothing new.
+ */
 const conceptAt = (
 	context: ReferenceContext,
-	path: Path.Path,
 	absolute: string,
 	real: string,
-): Extract<ReferenceResolution, { _tag: "concept" }> | undefined => {
-	for (const [root, { name, bundle }] of context.loaded) {
-		const inside = withinRoot(root, absolute, path) ? absolute : withinRoot(root, real, path) ? real : undefined;
-		if (inside === undefined) continue;
-		const rel = path.relative(root, inside).split(path.sep).join("/");
-		if (!rel.endsWith(".md")) continue;
-		const id = rel.slice(0, -3);
-		if (bundle.concepts.has(id as ConceptId)) return { _tag: "concept", bundle: name, id, absolute };
-	}
-	return undefined;
-};
+): Effect.Effect<
+	Extract<ReferenceResolution, { _tag: "concept" }> | undefined,
+	PlatformError.PlatformError,
+	FileSystem.FileSystem | Path.Path
+> =>
+	Effect.gen(function* () {
+		const path = yield* Path.Path;
+		for (const [root, { name, bundle }] of context.loaded) {
+			let inside: string | undefined;
+			let from = root;
+			if (withinRoot(root, absolute, path)) inside = absolute;
+			else {
+				const realRoot = yield* realOrAbsent(root);
+				if (Option.isSome(realRoot) && withinRoot(realRoot.value, real, path)) {
+					inside = real;
+					from = realRoot.value;
+				}
+			}
+			if (inside === undefined) continue;
+			const rel = path.relative(from, inside).split(path.sep).join("/");
+			if (!rel.endsWith(".md")) continue;
+			const id = rel.slice(0, -3);
+			if (bundle.concepts.has(id as ConceptId)) return { _tag: "concept", bundle: name, id, absolute } as const;
+		}
+		return undefined;
+	});
 
 /**
  * Resolves one written value as a named reference.
@@ -95,17 +112,17 @@ export const resolveReference = (
 		const written = stripSuffix(parsed.value.path).replace(/^\/+/, "");
 		const missing = { _tag: "missing", root, path: written } as const;
 		// The root is the one directory this may stat, and it is where the references of this root start.
-		const realBase = yield* fs.realPath(base).pipe(Effect.orElseSucceed(() => undefined));
-		if (realBase === undefined) return { _tag: "not-mounted", root } as const;
+		if (Option.isNone(yield* realOrAbsent(base))) return { _tag: "not-mounted", root } as const;
 		const absolute = path.resolve(base, written);
 		if (absolute === base) return { _tag: "file", root, absolute: base } as const;
 		// Lexical first: a path that climbs out of the root never reaches the disk.
 		if (!withinRoot(base, absolute, path)) return missing;
 		// Then the real path decides containment; a link out of the root, or one that cannot be resolved, is missing.
-		const real = yield* confineReal(base, absolute).pipe(Effect.orElseSucceed(() => undefined));
-		if (real === undefined) return missing;
+		const confined = yield* confinedReal(base, absolute);
+		if (Option.isNone(confined)) return missing;
+		const real = confined.value;
 		if (!(yield* fs.exists(real))) return missing;
-		return conceptAt(context, path, absolute, real) ?? ({ _tag: "file", root, absolute } as const);
+		return (yield* conceptAt(context, absolute, real)) ?? ({ _tag: "file", root, absolute } as const);
 	});
 
 const CODES = {

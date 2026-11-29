@@ -455,6 +455,7 @@ describe("resolveBundleSet: references and repo", () => {
 							'repo = "https://github.com/o/me.git"\n[bundles.mm]\npath = "mm"\n[checkouts.sb]\nrepo = "o/sandbox"\npath = "sb"\n[checkouts.gone]\nrepo = "o/far"\npath = "gone"\n',
 						"mm/okfit.toml": referencing,
 						"sb/index.md": "x",
+						"sb/kit/x.md": "x",
 					});
 					const set = yield* setAt(dir);
 					assert.strictEqual(Option.getOrUndefined(set.repo), "github.com/o/me");
@@ -470,6 +471,79 @@ describe("resolveBundleSet: references and repo", () => {
 					assert.isTrue(Option.isNone(refs.get("far")?.local ?? Option.some("wrong")));
 				}),
 			),
+	);
+
+	it.effect("a bundle config whose reference path leaves its repository is invalid", () =>
+		withDir("okfit-set-", (dir) =>
+			Effect.gen(function* () {
+				for (const bad of ["../../..", "/", "a/../b", "C:/x"]) {
+					yield* writeTree(dir, {
+						"okfit.toml": '[bundles.mm]\npath = "mm"\n',
+						"mm/okfit.toml": `${OWN}[references.xx]\nrepo = "o/n"\npath = ${JSON.stringify(bad)}\n`,
+					});
+					const entry = entryNamed(yield* setAt(dir), "mm");
+					assert.strictEqual(entry.state, "invalid", bad);
+					assert.strictEqual(entry.issues[0]?.code, "bundle-config-invalid", bad);
+					assert.include(entry.issues[0]?.message ?? "", "relative directory inside the repository", bad);
+					assert.strictEqual(entry.references.size, 0, bad);
+				}
+			}),
+		),
+	);
+
+	it.effect("a reference root is local only when it is an existing directory that stays inside its repository", () =>
+		withDir("okfit-set-", (dir) =>
+			Effect.gen(function* () {
+				yield* writeTree(dir, {
+					"okfit.toml": '[bundles.mm]\npath = "mm"\n[checkouts.sb]\nrepo = "o/sb"\npath = "sb"\n',
+					"mm/okfit.toml": `${OWN}${["inside", "viadir", "out", "outdir", "afile", "absent", "inlink"]
+						.map((n) => `[references.${n}]\nrepo = "o/sb"\npath = "${n === "viadir" ? "link-in/deep" : n}"\n`)
+						.join("")}`,
+					"sb/index.md": "x",
+					"sb/inside/x.md": "x",
+					"sb/real/deep/x.md": "x",
+					"sb/outside-target/secret.md": "x",
+					"sb/afile": "just a file",
+					"outside/secret.md": "x",
+					"sb-sibling/x.md": "x",
+				});
+				yield* Effect.promise(async () => {
+					await symlink(join(dir, "outside"), join(dir, "sb", "out"));
+					await symlink(join(dir, "outside"), join(dir, "sb", "outdir"));
+					await symlink(join(dir, "sb", "real"), join(dir, "sb", "link-in"));
+					await symlink(join(dir, "sb", "inside"), join(dir, "sb", "inlink"));
+				});
+				const refs = entryNamed(yield* setAt(dir), "mm").references;
+				const local = (name: string) => Option.getOrUndefined(refs.get(name)?.local ?? Option.some("missing"));
+				assert.strictEqual(local("inside"), join(dir, "sb", "inside"));
+				// a link that stays inside the checkout still resolves, whether it is the root or a parent of it
+				assert.strictEqual(local("inlink"), join(dir, "sb", "inlink"));
+				assert.strictEqual(local("viadir"), join(dir, "sb", "link-in", "deep"));
+				// a link out of the checkout, a file and an absent directory are not mounted
+				assert.isUndefined(local("out"));
+				assert.isUndefined(local("outdir"));
+				assert.isUndefined(local("afile"));
+				assert.isUndefined(local("absent"));
+			}),
+		),
+	);
+
+	it.effect("a reference root that is a link out of the consumer's own repository is not mounted", () =>
+		withDir("okfit-set-", (dir) =>
+			Effect.gen(function* () {
+				yield* writeTree(dir, {
+					"repo/okfit.toml":
+						'repo = "o/me"\n[bundle]\npath = "okf"\n[references.self]\nrepo = "o/me"\npath = "link"\n[references.ok]\nrepo = "o/me"\npath = "docs"\n',
+					"repo/okf/index.md": "x",
+					"repo/docs/a.md": "x",
+					"elsewhere/a.md": "x",
+				});
+				yield* Effect.promise(() => symlink(join(dir, "elsewhere"), join(dir, "repo", "link")));
+				const refs = (yield* setAt(join(dir, "repo"))).bundles[0]!.references;
+				assert.isTrue(Option.isNone(refs.get("self")?.local ?? Option.some("wrong")));
+				assert.deepStrictEqual(refs.get("ok")?.local, Option.some(join(dir, "repo", "docs")));
+			}),
+		),
 	);
 
 	it.effect("the [bundle] entry's references come from the consumer config", () =>

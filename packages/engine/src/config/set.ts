@@ -7,6 +7,7 @@ import { Diagnostic, OkfitConfig, Reference, RepoIdentity } from "@okfit/core";
 import type { Profile } from "@okfit/profiles";
 import { Effect, FileSystem, Option, Path, PlatformError, Schema, Struct } from "effect";
 import { ConfigMalformedError } from "../errors.js";
+import { confinedReal, realOrAbsent, withinRoot } from "../validate/repository.js";
 import type { ConfigSourceInfo } from "./local.js";
 import type { ResolvedProjectConfig } from "./resolve.js";
 import { mergeWithProfile } from "./resolve.js";
@@ -319,28 +320,52 @@ const rejectedIssues = (
 		),
 	);
 
-/** One reference table as {@link ReferenceRoot}s, local where a present checkout or the consumer's own repository holds the repository. */
+/**
+ * The absolute directory a reference root names under `dir`, or `None` when it cannot be trusted: the real path of
+ * `dir/sub` must stay inside the real path of `dir` (the checkout, or the consumer's own repository) and be an
+ * existing directory. A root that is a link out of `dir`, a file, absent or written to climb out is not mounted, so
+ * nothing under it is ever stat'ed, read, listed or passed to git. An empty `sub` is `dir` itself.
+ */
+const rootWithin = (
+	fs: FileSystem.FileSystem,
+	path: Path.Path,
+	dir: string,
+	sub: string,
+): Effect.Effect<Option.Option<string>, PlatformError.PlatformError, FileSystem.FileSystem | Path.Path> =>
+	Effect.gen(function* () {
+		const absolute = path.resolve(dir, sub);
+		if (sub !== "" && !withinRoot(dir, absolute, path)) return Option.none();
+		const real = sub === "" ? yield* realOrAbsent(dir) : yield* confinedReal(dir, absolute);
+		if (Option.isNone(real)) return Option.none();
+		return (yield* isDirectory(fs, real.value)) ? Option.some(absolute) : Option.none();
+	});
+
+/** One reference table as {@link ReferenceRoot}s, local where a present checkout or the consumer's own repository holds the repository and the root stays inside it. */
 const referencesOf = (
 	config: OkfitConfig,
-	path: Path.Path,
 	projectRoot: string,
 	own: Option.Option<string>,
 	presentCheckouts: ReadonlyArray<{ readonly repo: string; readonly dir: string }>,
-): ReadonlyMap<string, ReferenceRoot> =>
-	new Map(
-		Object.entries(config.references ?? {}).map(([name, reference]) => {
+): Effect.Effect<ReadonlyMap<string, ReferenceRoot>, PlatformError.PlatformError, FileSystem.FileSystem | Path.Path> =>
+	Effect.gen(function* () {
+		const fs = yield* FileSystem.FileSystem;
+		const path = yield* Path.Path;
+		const roots = new Map<string, ReferenceRoot>();
+		for (const [name, reference] of Object.entries(config.references ?? {})) {
 			const repo = normalised(reference.repo);
 			const sub = reference.path ?? "";
 			const checkout = presentCheckouts.find((c) => RepoIdentity.equals(c.repo, repo));
-			const local: Option.Option<string> =
+			const dir =
 				checkout !== undefined
-					? Option.some(path.resolve(checkout.dir, sub))
+					? checkout.dir
 					: Option.isSome(own) && RepoIdentity.equals(own.value, repo)
-						? Option.some(path.resolve(projectRoot, sub))
-						: Option.none();
-			return [name, { name, repo, path: sub, local }] as const;
-		}),
-	);
+						? projectRoot
+						: undefined;
+			const local = dir === undefined ? Option.none<string>() : yield* rootWithin(fs, path, dir, sub);
+			roots.set(name, { name, repo, path: sub, local });
+		}
+		return roots;
+	});
 
 /**
  * Turns one resolved config into the bundles and checkouts it describes.
@@ -532,7 +557,7 @@ export const resolveBundleSet = (
 					declaredIn: "project",
 					checkout: Option.none(),
 					purpose: Option.none(),
-					references: referencesOf(resolved.config, path, projectRoot, repo, presentCheckouts),
+					references: yield* referencesOf(resolved.config, projectRoot, repo, presentCheckouts),
 					issues: [],
 				});
 				continue;
@@ -551,7 +576,7 @@ export const resolveBundleSet = (
 				declaredIn: draft.declaredIn,
 				checkout: draft.checkout,
 				purpose: draft.purpose,
-				references: referencesOf(governing.config, path, projectRoot, repo, presentCheckouts),
+				references: yield* referencesOf(governing.config, projectRoot, repo, presentCheckouts),
 				issues: governing.issues,
 			});
 		}

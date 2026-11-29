@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { symlink } from "node:fs/promises";
+import { chmod, symlink } from "node:fs/promises";
 import { join } from "node:path";
 import { assert, describe, it } from "@effect/vitest";
 import { Git } from "@effected/git";
@@ -7,9 +7,10 @@ import type { Diagnostic } from "@okfit/core";
 import { Bundle, OkfitConfig } from "@okfit/core";
 import { GitHistory } from "@okfit/profiles";
 import { DateTime, Effect, Layer, Option } from "effect";
-import { selectBundles } from "../../src/config/set.js";
+import { resolveBundleSet, selectBundles } from "../../src/config/set.js";
 import { forDiagnostics } from "../../src/render/exit.js";
 import { collect } from "../../src/render/sort.js";
+import type { ReferenceContext } from "../../src/validate/references.js";
 import { lintReferences, resolveReference } from "../../src/validate/references.js";
 import { lintResources } from "../../src/validate/resources.js";
 import { run } from "../../src/validate/run.js";
@@ -18,7 +19,7 @@ import { lintUntrackedResources } from "../../src/validate/untracked.js";
 import { withDir } from "../utils/git.js";
 import { TestPlatform } from "../utils/platform.js";
 import { contextOf, recordingPlatform, rootOf } from "../utils/references.js";
-import { resolvedAt, setAt, writeTree } from "../utils/set.js";
+import { gitAnswering, resolvedAt, setAt, writeTree } from "../utils/set.js";
 
 const platform = Layer.mergeAll(Git.layer, GitHistory.layer).pipe(Layer.provideMerge(TestPlatform));
 const now = DateTime.makeUnsafe("2026-09-05T00:00:00Z");
@@ -216,6 +217,94 @@ describe("resolveReference", () => {
 				assert.deepStrictEqual(yield* resolveReference(declares, value), { _tag: "none" }, value);
 			}
 		}).pipe(Effect.provide(platform)),
+	);
+	it.effect("a NUL in the path is missing and nothing is touched", () =>
+		withDir("okfit-ref-", (dir) =>
+			Effect.gen(function* () {
+				const { context } = yield* mount(dir, note()).pipe(Effect.provide(platform));
+				const calls: Array<string> = [];
+				for (const written of [
+					"kit:decisions/a\u0000b.md",
+					"kit:\u0000",
+					"kit:decisions/x.md\u0000../../outside/secrets.md",
+				]) {
+					const found = yield* resolveReference(context, written).pipe(Effect.provide(recordingPlatform(calls)));
+					assert.strictEqual(found._tag, "missing", JSON.stringify(written));
+				}
+				assert.isAbove(calls.length, 0);
+				assert.deepStrictEqual(
+					calls.filter((call) => call.includes("\u0000")),
+					[],
+				);
+			}),
+		),
+	);
+
+	it.effect("a dangling symlink inside the root is missing, not a failure", () =>
+		withDir("okfit-ref-", (dir) =>
+			Effect.gen(function* () {
+				const { context } = yield* mount(dir, note()).pipe(Effect.provide(platform));
+				yield* Effect.promise(() => symlink(join(dir, "nowhere.md"), join(dir, "kitb", "dangle.md")));
+				for (const written of ["kit:dangle.md", "kit:dangle.md/deeper.md", "kit:notes.txt/deeper.md"]) {
+					assert.strictEqual((yield* resolveReference(context, written))._tag, "missing", written);
+				}
+			}).pipe(Effect.provide(platform)),
+		),
+	);
+
+	it.effect("a root that no longer exists is not-mounted, never a failure", () =>
+		withDir("okfit-ref-", (dir) =>
+			Effect.gen(function* () {
+				const context = contextOf([rootOf("kit", join(dir, "vanished"))]);
+				assert.strictEqual((yield* resolveReference(context, "kit:a.md"))._tag, "not-mounted");
+				assert.strictEqual((yield* resolveReference(context, "kit:"))._tag, "not-mounted");
+			}).pipe(Effect.provide(platform)),
+		),
+	);
+
+	it.effect("a root reached through a symlinked checkout path still resolves, as a file and as a concept", () =>
+		withDir("okfit-ref-", (dir) =>
+			Effect.gen(function* () {
+				yield* writeTree(dir, {
+					"real/kitb/index.md": "# Index\n",
+					"real/kitb/decisions/x.md": note(),
+					"real/kitb/t.txt": "t\n",
+				});
+				yield* Effect.promise(() => symlink(join(dir, "real"), join(dir, "linked")));
+				// the bundle is loaded by its real path and referenced through the link, then the other way round
+				for (const [loadedAt, referencedAt] of [
+					[join(dir, "real", "kitb"), join(dir, "linked", "kitb")],
+					[join(dir, "linked", "kitb"), join(dir, "real", "kitb")],
+					[join(dir, "linked", "kitb"), join(dir, "linked", "kitb")],
+				] as const) {
+					const kit = yield* Bundle.load({ root: loadedAt });
+					const context = contextOf([rootOf("kit", referencedAt)], { loaded: [{ name: "kit", bundle: kit }] });
+					const concept = yield* resolveReference(context, "kit:decisions/x.md");
+					assert.strictEqual(concept._tag, "concept", `${loadedAt} via ${referencedAt}`);
+					assert.strictEqual((concept as { id: string }).id, "decisions/x");
+					assert.strictEqual((yield* resolveReference(context, "kit:t.txt"))._tag, "file");
+				}
+			}).pipe(Effect.provide(platform)),
+		),
+	);
+
+	it.effect.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+		"an unreadable directory inside the root fails the run instead of reading as missing",
+		() =>
+			withDir("okfit-ref-", (dir) =>
+				Effect.gen(function* () {
+					const { context } = yield* mount(dir, note()).pipe(Effect.provide(platform));
+					yield* writeTree(dir, { "kitb/locked/in.md": "x\n" });
+					yield* Effect.promise(() => chmod(join(dir, "kitb", "locked"), 0));
+					const failure = yield* Effect.flip(resolveReference(context, "kit:locked/in.md")).pipe(
+						Effect.ensuring(Effect.promise(() => chmod(join(dir, "kitb", "locked"), 0o755))),
+					);
+					assert.strictEqual(failure._tag, "PlatformError");
+					assert.strictEqual(failure.reason._tag, "PermissionDenied");
+					// the control: an absent file in a readable directory is still plain missing
+					assert.strictEqual((yield* resolveReference(context, "kit:decisions/none.md"))._tag, "missing");
+				}).pipe(Effect.provide(platform)),
+			),
 	);
 });
 
@@ -581,5 +670,139 @@ describe("run and runSet with references", () => {
 					]);
 				}).pipe(Effect.provide(platform)),
 			),
+	);
+});
+
+describe("a reference root that escapes its checkout", () => {
+	const OWN = (extra: string): string => `[bundle]\npath = "."\nprofile = "none"\n${extra}`;
+
+	it.effect("is not mounted, and nothing under the outside target is touched or passed to git", () =>
+		withDir("okfit-ref-", (dir) =>
+			Effect.gen(function* () {
+				yield* writeTree(dir, {
+					"okfit.toml": '[bundles.mm]\npath = "mm"\n[checkouts.sb]\nrepo = "o/sb"\npath = "sb"\n',
+					"mm/okfit.toml": OWN(
+						'[references.out]\nrepo = "o/sb"\npath = "out"\n[references.ok]\nrepo = "o/sb"\npath = "ok"\n',
+					),
+					"mm/index.md": "# Index\n",
+					"mm/idea.md": note(
+						"resource: out:secret.md\nsources:\n  - resource: out:secret.md\n  - resource: ok:a.md\n",
+						"See [it](out:secret.md).\n",
+					),
+					"sb/index.md": "x",
+					"sb/ok/a.md": "x",
+					"outside/secret.md": "x\n",
+				});
+				yield* Effect.promise(() => symlink(join(dir, "outside"), join(dir, "sb", "out")));
+				const fsCalls: Array<string> = [];
+				const gitCalls: Array<string> = [];
+				const note_ =
+					(name: string) =>
+					(...args: ReadonlyArray<unknown>) => {
+						gitCalls.push(`${name} ${String(args[0])}`);
+						return Effect.succeed([] as never);
+					};
+				const git = Git.layerTest({
+					remoteUrl: () => Effect.succeed(Option.none()),
+					repoRoot: ((p: string) => {
+						gitCalls.push(`repoRoot ${p}`);
+						return Effect.succeed(p);
+					}) as never,
+					submoduleStatus: note_("submoduleStatus") as never,
+					lsFiles: note_("lsFiles") as never,
+					checkIgnore: note_("checkIgnore") as never,
+				});
+				const resolved = yield* resolvedAt(dir);
+				const layer = Layer.merge(recordingPlatform(fsCalls), git);
+				const set = yield* resolveBundleSet(resolved).pipe(Effect.provide(layer));
+				const entry = set.bundles.find((b) => b.name === "mm");
+				assert.isDefined(entry);
+				assert.isTrue(Option.isNone(entry?.references.get("out")?.local ?? Option.some("wrong")));
+				assert.isTrue(Option.isSome(entry?.references.get("ok")?.local ?? Option.none()));
+				const bundle = yield* Bundle.load({ root: join(dir, "mm") }).pipe(Effect.provide(platform));
+				const context: ReferenceContext = {
+					references: entry?.references ?? new Map(),
+					loaded: new Map(),
+					localOnly: new Set(),
+					declaredIn: "project",
+				};
+				fsCalls.length = 0;
+				yield* resolveReference(context, "out:secret.md").pipe(Effect.provide(layer));
+				const lint = yield* lintReferences(bundle, config, context).pipe(Effect.provide(layer));
+				const untracked = yield* lintUntrackedResources(bundle, config, join(dir, "mm"), context).pipe(
+					Effect.provide(layer),
+				);
+				assert.deepStrictEqual(codesOf(lint), [
+					"reference-not-mounted",
+					"reference-not-mounted",
+					"reference-not-mounted",
+				]);
+				// the control: the in-checkout root is judged by the git double (it lists nothing, so the file is untracked);
+				// the escaping root is not
+				assert.deepStrictEqual(
+					untracked.map((d) => d.message.match(/"([^"]+)"/)?.[1]),
+					["ok:a.md"],
+				);
+				assert.isAbove(gitCalls.length, 0);
+				// the control: the recorder saw the run, including the one permitted resolution of the in-checkout root
+				assert.isAbove(fsCalls.length, 0);
+				const outside = join(dir, "outside");
+				assert.deepStrictEqual(
+					fsCalls.filter((call) => call.includes(outside)),
+					[],
+				);
+				// and no path through the link was statted, read or listed, only ever its real path resolved
+				assert.deepStrictEqual(
+					fsCalls.filter((call) => call.includes(join(dir, "sb", "out")) && !call.startsWith("realPath ")),
+					[],
+				);
+				assert.deepStrictEqual(
+					gitCalls.filter((call) => call.includes("sb/out") || call.includes(outside)),
+					[],
+				);
+			}),
+		),
+	);
+});
+
+describe("runSet loads the whole set for references", () => {
+	const OWN = (extra: string): string => `[bundle]\npath = "."\nprofile = "none"\n${extra}`;
+	const SKIP = { skipProvenance: true, skipUntracked: true } as const;
+
+	it.effect("a selected bundle's reference into an unselected bundle is a concept, and local-only is raised", () =>
+		withDir("okfit-ref-", (dir) =>
+			Effect.gen(function* () {
+				yield* writeTree(dir, {
+					"okfit.toml": '[bundle]\npath = "okf"\n[bundles.aa]\npath = "aa"\n',
+					"okfit.local.toml": '[bundles.pv]\npath = "pv"\n',
+					"okf/index.md": "# Index\n",
+					"aa/okfit.toml": OWN('[references.pvt]\nrepo = "o/n"\npath = "pv"\n'),
+					"aa/index.md": "# Index\n",
+					"aa/idea.md": note("resource: pvt:decisions/x.md\n"),
+					"pv/okfit.toml": OWN(""),
+					"pv/index.md": "# Index\n",
+					"pv/decisions/x.md": note(),
+				});
+				const set = yield* setAt(dir, gitAnswering("https://github.com/o/n.git"));
+				const only = yield* selectBundles(set, Option.some("aa"));
+				assert.deepStrictEqual(
+					only.map((b) => b.name),
+					["aa"],
+				);
+				const out = yield* runSet({ set, bundles: only, now, ...SKIP });
+				// only the selected bundle is validated
+				assert.deepStrictEqual(
+					out.runs.map((r) => r.entry.name),
+					["aa"],
+				);
+				const lint = Option.getOrThrow(out.runs[0]?.result ?? Option.none()).report.lint;
+				assert.deepStrictEqual(codesOf(lint.filter((d) => d.code.startsWith("reference-"))), ["reference-local-only"]);
+				// the selection does not change the answer
+				const all = yield* runSet({ set, bundles: set.bundles, now, ...SKIP });
+				const aaAll = Option.getOrThrow(all.runs.find((r) => r.entry.name === "aa")?.result ?? Option.none()).report
+					.lint;
+				assert.deepStrictEqual(aaAll, lint);
+			}).pipe(Effect.provide(platform)),
+		),
 	);
 });

@@ -55,10 +55,10 @@ export const diagnosticsOf = (bundleRun: BundleRun): ReadonlyArray<Diagnostic> =
 	Option.isSome(bundleRun.result) ? [] : bundleRun.entry.issues;
 
 /**
- * Validates every present bundle of a set by its own config, profile and project root, one after another.
+ * Validates the requested bundles of a set by their own config, profile and project root, one after another.
  *
  * @remarks
- * Calls {@link run} once per present entry and appends the entry's own findings (`config-misplaced-key`) to its
+ * Loads every present bundle of the set, selected or not, so references can land in any of them, then calls {@link run} once per requested present entry and appends the entry's own findings (`config-misplaced-key`) to its
  * `report.lint`. A `not-mounted` or `invalid` entry is not run and has no result. A bundle that fails to load fails
  * the whole run, as a single bundle does today.
  *
@@ -77,8 +77,9 @@ export const runSet = (
 	FileSystem.FileSystem | Path.Path | Git | GitHistory | Digest.Digest
 > =>
 	Effect.gen(function* () {
-		// Load every present bundle first: a reference may land in a bundle that has not been validated yet.
-		const present = options.bundles.filter((entry) => entry.state === "present");
+		// Load every present bundle of the set first, selected or not: a reference may land in a bundle that is not
+		// being validated, and it must still read as a concept (and as a local-only one).
+		const present = options.set.bundles.filter((entry) => entry.state === "present");
 		const loaded = new Map<string, { readonly name: string; readonly bundle: LoadedBundle }>();
 		for (const entry of present) {
 			loaded.set(entry.root, { name: entry.name, bundle: yield* Bundle.load({ root: entry.root }) });

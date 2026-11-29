@@ -1,6 +1,7 @@
+import { confineReal } from "@effected/walker";
 import type { DiagnosticSeverity, LoadedBundle, LoadedConcept } from "@okfit/core";
 import { Diagnostic, DiagnosticRange, OkfVersion } from "@okfit/core";
-import { Effect, FileSystem, Path } from "effect";
+import { Effect, FileSystem, Option, Path, PlatformError } from "effect";
 
 /**
  * Where a resource candidate lies: inside the bundle (OKF's own resolution) or
@@ -175,3 +176,43 @@ export const outsideProjectDiagnostic = (
 		...(range === undefined ? {} : { range }),
 	});
 };
+
+/** A failure that means "there is nothing there" rather than "the disk could not be read". */
+const isAbsence = (error: PlatformError.PlatformError): boolean =>
+	error.reason._tag === "NotFound" || error.reason._tag === "BadResource";
+
+/**
+ * The real path of `candidate` when it stays inside `base`'s real path, else `None`: outside, a NUL byte, or absent
+ * (a missing file, a dangling link, a file used as a directory). Only absence is silent; a permission or I/O failure
+ * propagates as a `PlatformError`, so an unreadable directory is never reported as a missing file. Built on the
+ * kit's `confineReal`, the one real-path resolution that decides containment. `candidate` is never read or listed.
+ *
+ * @internal
+ */
+export const confinedReal = (
+	base: string,
+	candidate: string,
+): Effect.Effect<Option.Option<string>, PlatformError.PlatformError, FileSystem.FileSystem | Path.Path> =>
+	confineReal(base, candidate).pipe(
+		Effect.map(Option.some),
+		Effect.catchTag("PathEscapeError", (error) =>
+			error.reason === "unresolvable" && error.cause instanceof PlatformError.PlatformError && !isAbsence(error.cause)
+				? Effect.fail(error.cause)
+				: Effect.succeed(Option.none<string>()),
+		),
+	);
+
+/**
+ * `FileSystem.realPath`, or `None` when the path is absent; any other failure propagates.
+ *
+ * @internal
+ */
+export const realOrAbsent = (
+	target: string,
+): Effect.Effect<Option.Option<string>, PlatformError.PlatformError, FileSystem.FileSystem> =>
+	Effect.flatMap(FileSystem.FileSystem, (fs) =>
+		fs.realPath(target).pipe(
+			Effect.map(Option.some),
+			Effect.catchIf(isAbsence, () => Effect.succeed(Option.none<string>())),
+		),
+	);
