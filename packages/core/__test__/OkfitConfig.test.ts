@@ -409,35 +409,34 @@ path = "kit"
 
 	it("accepts valid checkout branch names and refuses each rule's violation, naming the value", () => {
 		const branch = (value: string) => decodeConfig({ checkouts: { kit: { repo: "a/b", path: "x", branch: value } } });
-		for (const ok of ["main", "release/1.x", "feature/a-b_c", "@", "HEAD/x", "head"]) {
+		for (const ok of ["main", "release/1.x", "feature/a-b_c", "@", "HEAD/x", "head", "a\u00a0b"]) {
 			assert.strictEqual(branch(ok).checkouts?.kit?.branch, ok);
 		}
 		const refused: ReadonlyArray<readonly [string, RegExp]> = [
 			["", /is empty/],
-			["a b", /whitespace/],
-			["a\u0001b", /control/],
+			["a b", /space or an ASCII control character/],
+			["a\u0001b", /ASCII control character/],
 			["a..b", /\.\./],
-			["-x", /starts with "-"/],
-			["a~b", /"~"/],
-			["a^b", /"\^"/],
-			["a:b", /":"/],
-			["a?b", /"\?"/],
-			["a*b", /"\*"/],
-			["a[b", /"\["/],
-			["a\\b", /backslash|\\\\/],
+			["-x", /starts with `-`/],
+			["a~b", /one of `~ \^ : \? \* \[ \\`/],
+			["a^b", /one of `~ \^ : \? \* \[ \\`/],
+			["a:b", /one of `~ \^ : \? \* \[ \\`/],
+			["a?b", /one of `~ \^ : \? \* \[ \\`/],
+			["a*b", /one of `~ \^ : \? \* \[ \\`/],
+			["a[b", /one of `~ \^ : \? \* \[ \\`/],
+			["a\\b", /one of `~ \^ : \? \* \[ \\`/],
 			["/a", /empty/],
 			["a/", /empty/],
 			["a//b", /empty/],
-			[".a", /starts with "\."/],
-			["a/.b", /starts with "\."/],
-			["a/.b/c", /starts with "\."/],
-			["a.", /ends with "\."/],
+			[".a", /starting with `\.`/],
+			["a/.b", /starting with `\.`/],
+			["a/.b/c", /starting with `\.`/],
+			["a.", /ends with `\.`/],
 			["a.lock", /\.lock/],
 			["a.lock/b", /\.lock/],
 			["a\u007fb", /control/],
-			["a\u00a0b", /whitespace/],
 			["a@{b", /@\{/],
-			["HEAD", /"HEAD" is a name git refuses for a branch/],
+			["HEAD", /is `HEAD`/],
 		];
 		for (const [value, message] of refused) {
 			assert.throws(() => branch(value), message, `branch ${JSON.stringify(value)}`);

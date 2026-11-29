@@ -1,6 +1,7 @@
 import type { ConfigReadError } from "@effected/config-file";
 import { ConfigFile, ConfigMerge } from "@effected/config-file";
 import { TomlCodec } from "@effected/config-file/toml";
+import { GitRef } from "@effected/git";
 import { GlobPattern } from "@effected/glob";
 import { HostedSchema } from "@effected/schemastore";
 import type { FileSystem } from "effect";
@@ -282,26 +283,6 @@ const repositoryPathProblem = (value: string): string | undefined => {
 	return undefined;
 };
 
-/** Why `value` is not a branch name git accepts on a command line, or `undefined` when it is one. */
-const branchNameProblem = (value: string): string | undefined => {
-	if (value === "") return "is empty";
-	// git refuses a branch named HEAD (`git check-ref-format --branch HEAD`), though `HEAD/x` and `head` are fine
-	if (value === "HEAD") return "is a name git refuses for a branch";
-	// biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are exactly what this refuses
-	if (/[\s\u0000-\u001f\u007f]/u.test(value)) return "contains whitespace or a control character";
-	if (value.includes("..")) return 'contains ".."';
-	if (value.startsWith("-")) return 'starts with "-"';
-	const forbidden = ["~", "^", ":", "?", "*", "[", "\\"].find((character) => value.includes(character));
-	if (forbidden !== undefined) return `contains ${JSON.stringify(forbidden)}`;
-	const components = value.split("/");
-	if (components.some((component) => component === "")) return 'has an empty "/"-separated component';
-	if (components.some((component) => component.startsWith("."))) return 'has a component that starts with "."';
-	if (components.some((component) => component.endsWith(".lock"))) return 'has a component that ends with ".lock"';
-	if (value.endsWith(".")) return 'ends with "."';
-	if (value.includes("@{")) return 'contains "@{"';
-	return undefined;
-};
-
 type LintTableKey = keyof typeof LintTable.fields;
 
 /**
@@ -496,12 +477,12 @@ export const okfitConfigFields = Schema.Struct({
 							'The remote branch a managed checkout follows. Absent: the remote\'s default branch. A git branch name: no whitespace or control characters, no "..", no leading "-", none of ~ ^ : ? * [ \\, no leading or trailing "/", no trailing "." or ".lock", no "@{".',
 						examples: ["main", "release/1.x"],
 					}).check(
-						Schema.makeFilter((value: string) => {
-							const problem = branchNameProblem(value);
-							return problem === undefined
-								? true
-								: `Expected a git branch name, but ${JSON.stringify(value)} ${problem}`;
-						}),
+						Schema.makeFilter((value: string) =>
+							Option.match(GitRef.branchNameProblem(value), {
+								onNone: () => true,
+								onSome: (problem) => `not a valid branch name: ${GitRef.describe(problem)}`,
+							}),
+						),
 					),
 				),
 				bundles: Schema.optionalKey(
