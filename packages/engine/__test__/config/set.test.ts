@@ -1,12 +1,13 @@
-import { symlink } from "node:fs/promises";
-import { join } from "node:path";
+import { chmod, symlink } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { assert, describe, it } from "@effect/vitest";
 import { Git } from "@effected/git";
 import { Effect, Layer, Option } from "effect";
+import { describeConfigCause } from "../../src/config/issues.js";
 import { resolveBundleSet, selectBundles } from "../../src/config/set.js";
 import { commit, git, initRepo, withDir } from "../utils/git.js";
 import { TestPlatform } from "../utils/platform.js";
-import { entryNamed, gitAnswering, makeDirs, resolvedAt, setAt, writeTree } from "../utils/set.js";
+import { entryNamed, gitAnswering, makeDirs, resolvedAt, setAt, tryResolvedAt, writeTree } from "../utils/set.js";
 
 const OWN = '[bundle]\npath = "."\n';
 
@@ -102,7 +103,7 @@ describe("resolveBundleSet: declared bundles and discovery", () => {
 				assert.strictEqual(loc.profileName, "none");
 				assert.strictEqual(loc.config.lint?.missing_index, "off");
 				assert.strictEqual(loc.configPath, join(dir, "loc", "okfit.toml"));
-				assert.strictEqual(entryNamed(set, "shared").root, join(dir, "..", "x", "shared").replace(/[^/]+\/\.\.\//, ""));
+				assert.strictEqual(entryNamed(set, "shared").root, join(dirname(dir), "x", "shared"));
 			}),
 		),
 	);
@@ -566,6 +567,135 @@ describe("resolveBundleSet: duplicates", () => {
 			Effect.gen(function* () {
 				yield* writeTree(dir, { "okfit.toml": '[bundles.aa]\npath = "nope1"\n[bundles.bb]\npath = "nope2"\n' });
 				assert.strictEqual((yield* setAt(dir)).bundles.length, 2);
+			}),
+		),
+	);
+});
+
+describe("resolveBundleSet: robustness", () => {
+	const OWN_ROOT = '[bundle_set]\ndiscover = ["**/okfit.toml"]\n';
+	const consumer = '[checkouts.shared]\nrepo = "savvy-web/okf-sandbox"\npath = "bundles/shared"\n';
+
+	it.effect("a malformed checkout root config resolves no bundles and reports one issue (bundles omitted)", () =>
+		withDir("okfit-set-", (dir) =>
+			Effect.gen(function* () {
+				yield* writeTree(dir, {
+					"okfit.toml": `${consumer}[bundles.other]\npath = "other"\n`,
+					"bundles/shared/okfit.toml": "[bundle_set\n",
+					"bundles/shared/kit/okfit.toml": OWN,
+					"other/okfit.toml": OWN,
+				});
+				const set = yield* setAt(dir);
+				assert.deepStrictEqual(
+					set.bundles.map((b) => b.name),
+					["other"],
+				);
+				assert.strictEqual(set.checkouts[0]?.state, "present");
+				assert.strictEqual(set.issues.length, 1);
+				assert.strictEqual(set.issues[0]?.code, "bundle-config-invalid");
+				assert.strictEqual(set.issues[0]?.file, join(dir, "bundles/shared/okfit.toml"));
+				assert.include(set.issues[0]?.message ?? "", "were not resolved");
+			}),
+		),
+	);
+
+	it.effect("a malformed checkout root config resolves no bundles even when bundles = [...] names one", () =>
+		withDir("okfit-set-", (dir) =>
+			Effect.gen(function* () {
+				yield* writeTree(dir, {
+					"okfit.toml": `${consumer}bundles = ["kit"]\n[bundles.other]\npath = "other"\n`,
+					"bundles/shared/okfit.toml": "[bundle_set\n",
+					"bundles/shared/kit/okfit.toml": OWN,
+					"other/okfit.toml": OWN,
+				});
+				const set = yield* setAt(dir);
+				assert.deepStrictEqual(
+					set.bundles.map((b) => b.name),
+					["other"],
+				);
+				assert.strictEqual(set.issues.length, 1);
+				assert.strictEqual(set.issues[0]?.file, join(dir, "bundles/shared/okfit.toml"));
+			}),
+		),
+	);
+
+	it.effect("a syntactically valid but schema-invalid bundle okfit.toml is invalid", () =>
+		withDir("okfit-set-", (dir) =>
+			Effect.gen(function* () {
+				yield* writeTree(dir, {
+					"okfit.toml": '[bundles.mm]\npath = "mm"\n',
+					"mm/okfit.toml": '[lint]\nmissing_index = "loud"\n',
+				});
+				const entry = entryNamed(yield* setAt(dir), "mm");
+				assert.strictEqual(entry.state, "invalid");
+				assert.strictEqual(entry.issues[0]?.code, "bundle-config-invalid");
+			}),
+		),
+	);
+
+	it.effect.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+		"an unreadable bundle directory fails with a PlatformError instead of reading not-mounted",
+		() =>
+			withDir("okfit-set-", (dir) =>
+				Effect.gen(function* () {
+					yield* writeTree(dir, { "okfit.toml": '[bundles.mm]\npath = "mm"\n', "mm/okfit.toml": OWN });
+					yield* Effect.promise(() => chmod(join(dir, "mm"), 0o000));
+					const resolved = yield* resolvedAt(dir);
+					const error = yield* Effect.flip(resolveBundleSet(resolved)).pipe(
+						Effect.provide(Layer.merge(TestPlatform, gitAnswering(undefined))),
+						Effect.ensuring(Effect.promise(() => chmod(join(dir, "mm"), 0o755))),
+					);
+					assert.strictEqual(error._tag, "PlatformError");
+				}),
+			),
+	);
+
+	it.effect("the glob **/okfit.toml never turns the root's own okfit.toml into a bundle", () =>
+		withDir("okfit-set-", (dir) =>
+			Effect.gen(function* () {
+				yield* writeTree(dir, { "okfit.toml": OWN_ROOT, "kit/okfit.toml": OWN, "deep/er/okfit.toml": OWN });
+				const set = yield* setAt(dir);
+				assert.deepStrictEqual(
+					set.bundles.map((b) => b.name),
+					["er", "kit"],
+				);
+				assert.isFalse(set.bundles.some((b) => b.root === dir));
+			}),
+		),
+	);
+
+	it.effect("a checkout bundle name that is not a valid name is rejected when the config decodes", () =>
+		withDir("okfit-set-", (dir) =>
+			Effect.gen(function* () {
+				yield* writeTree(dir, { "okfit.toml": `${consumer}bundles = ["../x"]\n` });
+				const error = yield* Effect.flip(tryResolvedAt(dir));
+				assert.strictEqual(error._tag, "ConfigValidationError");
+				assert.include(describeConfigCause(error), "checkouts.shared.bundles");
+			}),
+		),
+	);
+
+	it.effect("discovered directories whose names are not bundle names are skipped with one issue each", () =>
+		withDir("okfit-set-", (dir) =>
+			Effect.gen(function* () {
+				yield* writeTree(dir, {
+					"okfit.toml": '[bundle_set]\ndiscover = ["*/okfit.toml"]\n',
+					"x/okfit.toml": OWN,
+					"My KB/okfit.toml": OWN,
+					"kit/okfit.toml": OWN,
+				});
+				const set = yield* setAt(dir);
+				assert.deepStrictEqual(
+					set.bundles.map((b) => b.name),
+					["kit"],
+				);
+				assert.strictEqual(set.issues.length, 2);
+				assert.deepStrictEqual(
+					set.issues.map((i) => i.code),
+					["bundle-config-invalid", "bundle-config-invalid"],
+				);
+				assert.isTrue(set.issues.some((i) => i.message.includes('"x"') && i.message.includes("2 to 32")));
+				assert.isTrue(set.issues.some((i) => i.message.includes('"My KB"')));
 			}),
 		),
 	);

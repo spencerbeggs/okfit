@@ -25,8 +25,8 @@ export const makeDirs = (dir: string, rels: ReadonlyArray<string>): Effect.Effec
 		for (const rel of rels) await mkdir(join(dir, rel), { recursive: true });
 	});
 
-/** `resolveProjectConfig` for the project at `projectRoot` whose config is `okfit.toml` there (the local overlay beside it applies). */
-export const resolvedAt = (projectRoot: string): Effect.Effect<ResolvedProjectConfig> => {
+/** `resolveProjectConfig` for the project at `projectRoot` whose config is `okfit.toml` there, keeping its failure typed. */
+export const tryResolvedAt = (projectRoot: string) => {
 	const explicit = Option.some(join(projectRoot, "okfit.toml"));
 	return resolveProjectConfig({
 		pathArg: Option.some(projectRoot),
@@ -35,9 +35,12 @@ export const resolvedAt = (projectRoot: string): Effect.Effect<ResolvedProjectCo
 	}).pipe(
 		Effect.provide(buildConfigLayer({ explicitConfigPath: explicit, discoveryCwd: projectRoot })),
 		Effect.provide(testEnv),
-		Effect.orDie,
 	);
 };
+
+/** {@link tryResolvedAt}, dying on failure (the local overlay beside the project file applies). */
+export const resolvedAt = (projectRoot: string): Effect.Effect<ResolvedProjectConfig> =>
+	Effect.orDie(tryResolvedAt(projectRoot));
 
 /** A `Git` double whose `remoteUrl` answers `url` (or none). */
 export const gitAnswering = (url: string | undefined): Layer.Layer<Git> =>

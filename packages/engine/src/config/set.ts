@@ -1,10 +1,11 @@
+import { ConfigFileReadError } from "@effected/config-file";
 import { Git } from "@effected/git";
 import { GlobPattern } from "@effected/glob";
 import { descend } from "@effected/walker";
-import { Diagnostic, OkfitConfig, RepoIdentity } from "@okfit/core";
+import type { Access } from "@okfit/core";
+import { Diagnostic, OkfitConfig, Reference, RepoIdentity } from "@okfit/core";
 import type { Profile } from "@okfit/profiles";
-import type { PlatformError } from "effect";
-import { Effect, FileSystem, Option, Path, Schema, Struct } from "effect";
+import { Effect, FileSystem, Option, Path, PlatformError, Schema, Struct } from "effect";
 import { ConfigMalformedError } from "../errors.js";
 import type { ConfigSourceInfo } from "./local.js";
 import type { ResolvedProjectConfig } from "./resolve.js";
@@ -12,9 +13,6 @@ import { mergeWithProfile } from "./resolve.js";
 
 /** Whether a bundle's root is there and readable: `invalid` is a governing config that fails to parse. @public */
 export type BundleState = "present" | "not-mounted" | "invalid";
-
-/** What an agent may do with a bundle or checkout. @public */
-type AccessLevel = "read" | "read-write";
 
 /**
  * A name a bundle declares for a repository (and optionally a directory in it) that its concepts refer into.
@@ -47,7 +45,7 @@ export interface BundleEntry {
 	readonly profile: Option.Option<Profile>;
 	readonly profileName: string;
 	readonly configPath: string | undefined;
-	readonly access: AccessLevel;
+	readonly access: Access;
 	readonly state: BundleState;
 	readonly declaredIn: "project" | "local";
 	/** The checkout the bundle sits in. */
@@ -70,7 +68,7 @@ export interface CheckoutEntry {
 	/** Absolute directory. */
 	readonly path: string;
 	readonly kind: "submodule" | "clone" | "path";
-	readonly access: AccessLevel;
+	readonly access: Access;
 	readonly state: "present" | "not-mounted";
 	readonly declaredIn: "project" | "local";
 	readonly purpose: Option.Option<string>;
@@ -88,6 +86,8 @@ export interface BundleSet {
 	readonly bundles: ReadonlyArray<BundleEntry>;
 	readonly checkouts: ReadonlyArray<CheckoutEntry>;
 	readonly sources: ReadonlyArray<ConfigSourceInfo>;
+	/** Findings that belong to no bundle: a checkout root config that does not parse, a discovered directory whose name is not a bundle name. */
+	readonly issues: ReadonlyArray<Diagnostic>;
 }
 
 /**
@@ -123,7 +123,7 @@ export class UnknownBundleError extends Schema.TaggedError<UnknownBundleError>()
 interface Draft {
 	readonly name: string;
 	readonly root: string;
-	readonly access: AccessLevel;
+	readonly access: Access;
 	readonly declaredIn: "project" | "local";
 	readonly checkout: Option.Option<string>;
 	readonly purpose: Option.Option<string>;
@@ -142,16 +142,18 @@ const MISPLACED_KEYS = [
 	["contribute", "knowledge repository's root okfit.toml"],
 ] as const;
 
-const narrower = (a: AccessLevel, b: AccessLevel): AccessLevel =>
-	a === "read" || b === "read" ? "read" : "read-write";
+const narrower = (a: Access, b: Access): Access => (a === "read" || b === "read" ? "read" : "read-write");
 
-/** A repository's normalised identity (the raw text when it does not normalise). Normalised values are compared as plain strings: a normalised identity does not normalise again. */
+/** A repository's normalised identity (the raw text when it does not normalise). */
 const normalised = (repo: string): string => Option.getOrElse(RepoIdentity.normalize(repo), () => repo);
 
+const isNotFound = (error: PlatformError.PlatformError): boolean => error.reason._tag === "NotFound";
+
+/** Whether `target` is a directory: an absent path is `false`; any other failure (permissions, I/O) propagates. */
 const isDirectory = (fs: FileSystem.FileSystem, target: string) =>
 	fs.stat(target).pipe(
 		Effect.map((info) => info.type === "Directory"),
-		Effect.orElseSucceed(() => false),
+		Effect.catchIf(isNotFound, () => Effect.succeed(false)),
 	);
 
 /** A directory with at least one entry. An absent path and an empty directory are both "nothing mounted here". */
@@ -160,21 +162,51 @@ const hasEntries = (fs: FileSystem.FileSystem, target: string) =>
 		dir ? Effect.map(fs.readDirectory(target), (entries) => entries.length > 0) : Effect.succeed(false),
 	);
 
-const fileExists = (fs: FileSystem.FileSystem, target: string) =>
-	fs.exists(target).pipe(Effect.orElseSucceed(() => false));
+/** `fs.exists` already answers `false` for NotFound only and fails every other reason. */
+const fileExists = (fs: FileSystem.FileSystem, target: string) => fs.exists(target);
+
+const NAME_RULE =
+	"a bundle name is a lower-case letter then lower-case letters, digits or hyphens, 2 to 32 characters, and not a URL scheme such as http or file";
+
+type ConfigRead =
+	| { readonly ok: true; readonly config: OkfitConfig }
+	| { readonly ok: false; readonly message: string };
+
+/**
+ * Reads a config file. A file that does not decode or validate is `ok: false` with the message naming it; a
+ * filesystem failure (not NotFound, which callers have excluded) propagates as a `PlatformError`.
+ */
+const readConfigFile = (file: string): Effect.Effect<ConfigRead, PlatformError.PlatformError, FileSystem.FileSystem> =>
+	OkfitConfig.read(file).pipe(
+		Effect.map((config): ConfigRead => ({ ok: true, config })),
+		Effect.catch((error) =>
+			error instanceof ConfigFileReadError && PlatformError.isPlatformError(error.cause)
+				? Effect.fail(error.cause)
+				: Effect.succeed<ConfigRead>({
+						ok: false,
+						message: new ConfigMalformedError({
+							path: file,
+							cause: error,
+						}).message,
+					}),
+		),
+	);
 
 /** Every `okfit.toml` the globs match under `cwd` (links never followed), as one bundle per directory, the root itself excluded. */
+interface Discovered {
+	readonly bundles: ReadonlyArray<{ readonly name: string; readonly root: string }>;
+	/** Directories that hold an okfit.toml but whose name is not a valid bundle name: skipped. */
+	readonly rejected: ReadonlyArray<{ readonly name: string; readonly file: string }>;
+}
+
 const discover = (
 	cwd: string,
 	globs: ReadonlyArray<string>,
-): Effect.Effect<
-	ReadonlyArray<{ readonly name: string; readonly root: string }>,
-	BundleSetConfigError,
-	FileSystem.FileSystem | Path.Path
-> =>
+): Effect.Effect<Discovered, BundleSetConfigError, FileSystem.FileSystem | Path.Path> =>
 	Effect.gen(function* () {
 		const path = yield* Path.Path;
 		const found = new Map<string, { readonly name: string; readonly root: string }>();
+		const rejected = new Map<string, { readonly name: string; readonly file: string }>();
 		for (const glob of globs) {
 			const failure = (reason: string) =>
 				new BundleSetConfigError({ reason, declarations: [`bundle_set.discover "${glob}" under ${cwd}`] });
@@ -188,10 +220,12 @@ const discover = (
 				const dir = path.dirname(match);
 				if (dir === "." || dir === "") continue;
 				const root = path.resolve(cwd, dir);
-				if (!found.has(root)) found.set(root, { name: path.basename(root), root });
+				const name = path.basename(root);
+				if (!Reference.isValidName(name)) rejected.set(root, { name, file: path.resolve(cwd, match) });
+				else if (!found.has(root)) found.set(root, { name, root });
 			}
 		}
-		return [...found.values()];
+		return { bundles: [...found.values()], rejected: [...rejected.values()] };
 	});
 
 /** The project file with the local overlay folded over it: what the consumer's config declares. */
@@ -235,39 +269,30 @@ const readGoverning = (
 		const absent: Governing = { state: "not-mounted", ...defaults, configPath: undefined, issues: [] };
 		if (!(yield* hasEntries(fs, root)) || !(yield* fileExists(fs, file))) return absent;
 
-		return yield* OkfitConfig.read(file).pipe(
-			Effect.matchEffect({
-				onFailure: (cause) =>
-					Effect.succeed<Governing>({
-						...absent,
-						state: "invalid",
-						configPath: file,
-						issues: severityIssue(
-							defaults.config,
-							"bundle-config-invalid",
-							file,
-							new ConfigMalformedError({ path: file, cause }).message,
-						),
-					}),
-				onSuccess: (parsed) =>
-					Effect.gen(function* () {
-						const own = Struct.omit(
-							parsed,
-							MISPLACED_KEYS.map(([key]) => key),
-						);
-						const merged = yield* mergeWithProfile(own);
-						const issues = MISPLACED_KEYS.filter(([key]) => parsed[key] !== undefined).flatMap(([key, where]) =>
-							severityIssue(
-								merged.config,
-								"config-misplaced-key",
-								file,
-								`"${key}" in ${file} is ignored; it belongs in the ${where}`,
-							),
-						);
-						return { state: "present", ...merged, configPath: file, issues } satisfies Governing;
-					}),
-			}),
+		const read = yield* readConfigFile(file);
+		if (!read.ok) {
+			return {
+				...absent,
+				state: "invalid",
+				configPath: file,
+				issues: severityIssue(defaults.config, "bundle-config-invalid", file, read.message),
+			};
+		}
+		const parsed = read.config;
+		const own = Struct.omit(
+			parsed,
+			MISPLACED_KEYS.map(([key]) => key),
 		);
+		const merged = yield* mergeWithProfile(own);
+		const issues = MISPLACED_KEYS.filter(([key]) => parsed[key] !== undefined).flatMap(([key, where]) =>
+			severityIssue(
+				merged.config,
+				"config-misplaced-key",
+				file,
+				`"${key}" in ${file} is ignored; it belongs in the ${where}`,
+			),
+		);
+		return { state: "present", ...merged, configPath: file, issues } satisfies Governing;
 	});
 
 /** One diagnostic at the severity the config gives `code`, or none when it is `off`. */
@@ -281,6 +306,19 @@ const severityIssue = (
 	return severity === "off" ? [] : [Diagnostic.make({ file, code, severity, message })];
 };
 
+const rejectedIssues = (
+	config: OkfitConfig,
+	rejected: ReadonlyArray<{ readonly name: string; readonly file: string }>,
+): ReadonlyArray<Diagnostic> =>
+	rejected.flatMap((r) =>
+		severityIssue(
+			config,
+			"bundle-config-invalid",
+			r.file,
+			`directory "${r.name}" is not a bundle name and was skipped: ${NAME_RULE}`,
+		),
+	);
+
 /** One reference table as {@link ReferenceRoot}s, local where a present checkout or the consumer's own repository holds the repository. */
 const referencesOf = (
 	config: OkfitConfig,
@@ -293,11 +331,11 @@ const referencesOf = (
 		Object.entries(config.references ?? {}).map(([name, reference]) => {
 			const repo = normalised(reference.repo);
 			const sub = reference.path ?? "";
-			const checkout = presentCheckouts.find((c) => c.repo === repo);
+			const checkout = presentCheckouts.find((c) => RepoIdentity.equals(c.repo, repo));
 			const local: Option.Option<string> =
 				checkout !== undefined
 					? Option.some(path.resolve(checkout.dir, sub))
-					: Option.isSome(own) && own.value === repo
+					: Option.isSome(own) && RepoIdentity.equals(own.value, repo)
 						? Option.some(path.resolve(projectRoot, sub))
 						: Option.none();
 			return [name, { name, repo, path: sub, local }] as const;
@@ -336,6 +374,8 @@ export const resolveBundleSet = (
 				: "local";
 
 		const repo = yield* ownRepository(resolved);
+		const defaultConfig = (yield* mergeWithProfile({ extensions: {} })).config;
+		const issues: Array<Diagnostic> = [];
 
 		// Checkouts first: a [bundles.<n>] that points at a checkout's bundle narrows its access instead of declaring a second bundle.
 		const checkouts: Array<CheckoutEntry> = [];
@@ -360,16 +400,28 @@ export const resolveBundleSet = (
 
 			const direct = (names: ReadonlyArray<string>) => names.map((n) => ({ name: n, root: path.join(dir, n) }));
 			let candidates: ReadonlyArray<{ readonly name: string; readonly root: string }> = direct(checkout.bundles ?? []);
-			if (present && (yield* fileExists(fs, path.join(dir, GOVERNING_FILE)))) {
-				const rootConfig = yield* OkfitConfig.read(path.join(dir, GOVERNING_FILE)).pipe(Effect.option);
-				const globs = Option.flatMapNullishOr(rootConfig, (c) => c.bundle_set?.discover);
-				if (Option.isSome(globs)) {
-					const discovered = yield* discover(dir, globs.value);
+			const rootConfigFile = path.join(dir, GOVERNING_FILE);
+			if (present && (yield* fileExists(fs, rootConfigFile))) {
+				const rootConfig = yield* readConfigFile(rootConfigFile);
+				if (!rootConfig.ok) {
+					// The checkout's own config is the only way to know which bundles it holds: resolve none of them.
+					candidates = [];
+					issues.push(
+						...severityIssue(
+							defaultConfig,
+							"bundle-config-invalid",
+							rootConfigFile,
+							`${rootConfig.message}; the bundles of checkout "${name}" were not resolved`,
+						),
+					);
+				} else if (rootConfig.config.bundle_set !== undefined) {
+					const discovered = yield* discover(dir, rootConfig.config.bundle_set.discover);
+					issues.push(...rejectedIssues(defaultConfig, discovered.rejected));
 					const wanted = checkout.bundles;
 					candidates =
 						wanted === undefined
-							? discovered
-							: wanted.map((n) => discovered.find((d) => d.name === n) ?? { name: n, root: path.join(dir, n) });
+							? discovered.bundles
+							: wanted.map((n) => discovered.bundles.find((d) => d.name === n) ?? { name: n, root: path.join(dir, n) });
 				}
 			}
 			for (const candidate of candidates) {
@@ -421,7 +473,9 @@ export const resolveBundleSet = (
 			});
 		}
 		if (declared.bundle_set !== undefined) {
-			for (const found of yield* discover(projectRoot, declared.bundle_set.discover)) {
+			const discovered = yield* discover(projectRoot, declared.bundle_set.discover);
+			issues.push(...rejectedIssues(defaultConfig, discovered.rejected));
+			for (const found of discovered.bundles) {
 				drafts.push({
 					name: found.name,
 					root: found.root,
@@ -502,7 +556,7 @@ export const resolveBundleSet = (
 			});
 		}
 
-		return { projectRoot, repo, bundles, checkouts, sources: resolved.sources };
+		return { projectRoot, repo, bundles, checkouts, sources: resolved.sources, issues };
 	});
 
 /**
