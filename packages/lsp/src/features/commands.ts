@@ -34,6 +34,7 @@
 import { AtomicFile } from "@effected/files";
 import type { Git } from "@effected/git";
 import { LspEdit, LspUri } from "@effected/lsp";
+import { relativeWithin } from "@effected/walker";
 import { Status } from "@okfit/core";
 import type { FileSystem, Path } from "effect";
 import { DateTime, Effect, Option, Result, Schema, Semaphore } from "effect";
@@ -210,6 +211,21 @@ const handleRevalidate = (
 	});
 
 /**
+ * Why a confined re-read of `relative` was refused, by asking the write's own rule what stands at `absolute` now: a
+ * link that leaves the bundle (or dangles), a link that stays inside it, or no link at all (the file changed under the
+ * read, or vanished).
+ */
+const refusedReadReason = (root: string, absolute: string, relative: string) =>
+	Effect.gen(function* () {
+		const confinement = yield* AtomicFile.checkConfined(absolute, { confineTo: root });
+		if (confinement._tag === "Confined") return `${relative} changed while it was read; try again`;
+		const inside = yield* relativeWithin(root, absolute);
+		return Option.isNone(inside)
+			? `${relative} links out of the bundle, so it is not edited`
+			: `${relative} is a link to ${inside.value}, so it is not edited`;
+	}).pipe(Effect.orElseSucceed(() => `${relative} changed while it was read; try again`));
+
+/**
  * `okfit.lsp.applyMigrationFix [uri, kind]`: plan one fix kind for one file over the editor's buffers and send it as
  * one versioned `workspace/applyEdit`. The session revalidates and settles first (the plan runs against the last
  * revalidated bundle), a refusal is surfaced as the engine's own text, and a buffer that moved meanwhile is refused
@@ -253,18 +269,16 @@ const handleApplyMigrationFix = (
 		// An unopened file carries no version for the client to check, so re-read it now: a disk change since the
 		// revalidate would land the range on different text. The engine's write-time recheck does not run here, because
 		// the client performs the write, so the read asks the write's own rule: `AtomicFile.readText` with `confineTo`
-		// refuses a link at the file or above it (the plan never edits one) and checks again after the read.
+		// refuses a link at the file or above it (the plan never edits one) and checks again after the read. A refusal
+		// is sorted by what stands at the path now.
 		if (Option.isNone(current)) {
 			const onDisk = yield* AtomicFile.readText(path.value, { confineTo: handle.bundleRoot }).pipe(
-				Effect.mapError(
-					(error) =>
-						new LspError({
-							code: -32803,
-							message:
-								error.reason._tag === "PermissionDenied" && error.reason.module === "AtomicFile"
-									? `${relative} links out of the bundle or changed while it was read; it is not edited`
-									: error.message,
-						}),
+				Effect.catchTag("PlatformError", (error) =>
+					error.reason._tag === "PermissionDenied" && error.reason.module === "AtomicFile"
+						? refusedReadReason(handle.bundleRoot, path.value, relative).pipe(
+								Effect.flatMap((message) => failWith(message)),
+							)
+						: failWith(error.message),
 				),
 			);
 			if (withoutBom(onDisk.text) !== edit.before) {
