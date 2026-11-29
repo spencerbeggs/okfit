@@ -18,6 +18,7 @@ import { Command, Flag } from "effect/cli";
 import { bundleFlag, noLocalFlag, verboseFlag } from "../internal/bundle-flag.js";
 import {
 	exitForNamedInvalid,
+	notMountedLine,
 	presentOf,
 	printSources,
 	resolveSet,
@@ -187,6 +188,11 @@ export const contextCommand = Command.make(
 						yield* Console.log(contextLine);
 					}
 					for (const text of setFindings.lines) yield* Console.log(text);
+					if (setFindings.noBundles !== undefined) yield* Console.log(setFindings.noBundles);
+					// One bundle's context prints no `bundles:` list, so a named bundle that is not mounted gets its line here.
+					if (project.named && !isOwn && primary !== undefined && primary.state === "not-mounted") {
+						yield* Console.log(notMountedLine(set, primary, path));
+					}
 					if (ownFindings.length > 0 && primary !== undefined) {
 						for (const text of unavailableLines(set, primary, path)) yield* Console.log(text);
 					}

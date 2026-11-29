@@ -144,6 +144,7 @@ export const staleCommand = Command.make(
 				}
 
 				for (const text of setFindings.lines) yield* Console.log(text);
+				if (setFindings.noBundles !== undefined) yield* Console.log(setFindings.noBundles);
 				const grouped = entries.length > 1;
 				for (const entry of entries) {
 					const found = ran.find((r) => r.entry === entry);

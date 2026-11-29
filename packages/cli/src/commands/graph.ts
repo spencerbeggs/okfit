@@ -109,6 +109,7 @@ export const graphCommand = Command.make(
 				// line, and the edges that cross bundles follow in a section of their own, also as comments.
 				const comment = input.format === "dot" ? "//" : "%%";
 				for (const text of setFindings.lines) yield* Console.log(`${comment} ${text}`);
+				if (setFindings.noBundles !== undefined) yield* Console.log(`${comment} ${setFindings.noBundles}`);
 				const grouped = selected.length > 1;
 				for (const entry of selected) {
 					if (entry.state !== "present") {

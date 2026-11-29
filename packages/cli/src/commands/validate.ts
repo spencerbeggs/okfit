@@ -18,7 +18,14 @@ import { GitHistory } from "@okfit/profiles";
 import { Console, Effect, Layer, Option, Path, Schema } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
 import { bundleFlag, noLocalFlag, verboseFlag } from "../internal/bundle-flag.js";
-import { presentOf, printSources, resolveSet, soleBundle, targetsAgree } from "../internal/bundle-set.js";
+import {
+	noBundlesLine,
+	presentOf,
+	printSources,
+	resolveSet,
+	soleBundle,
+	targetsAgree,
+} from "../internal/bundle-set.js";
 import { Format, withFormat } from "../internal/format.js";
 import { summaryRefusals } from "../internal/migrationSummary.js";
 import { printSetText } from "../internal/print-set.js";
@@ -267,6 +274,7 @@ export const validateCommand = Command.make(
 						named: project.named,
 						cwd,
 						path,
+						noBundles: noBundlesLine(project, cwd, path),
 						fix: input.fix,
 						...(target === undefined ? {} : { target }),
 						...(refused === undefined ? {} : { refused }),

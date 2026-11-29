@@ -242,6 +242,7 @@ export const queryListCommand = Command.make(
 						return;
 					}
 					for (const text of setFindings.lines) yield* Console.log(text);
+					if (setFindings.noBundles !== undefined) yield* Console.log(setFindings.noBundles);
 					const grouped = selected.length > 1;
 					for (const entry of selected) {
 						if (entry.state !== "present") {
