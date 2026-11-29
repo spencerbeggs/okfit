@@ -1444,4 +1444,30 @@ describe("okfit verify on a status outside the vocabulary (e2e, OKF 0.3 5.4, R7/
 			await removeSandbox(sandbox);
 		}
 	});
+
+	it("refuses a file that is not valid UTF-8 by name: exit 3, one error line, no stack, file byte-identical", async () => {
+		const { sandbox, cwd, env } = await seeded();
+		try {
+			await writeTwoDecisions(cwd);
+			const file = join(cwd, "okf", "decisions", "a.md");
+			const original = await readFile(file);
+			const bytes = Buffer.concat([original, Buffer.from([0xff, 0xfe, 0x20, 0x62, 0x61, 0x64])]);
+			await writeFile(file, bytes);
+
+			const run = await withServices(
+				runOkfit(["verify", "decisions/a"], { cwd, env: { ...env, OKFIT_NOW: "2026-09-07T00:00:00.000Z" } }),
+			);
+
+			assert.strictEqual(run.exitCode, 3);
+			assert.strictEqual(run.stdout, "");
+			const lines = run.stderr.trimEnd().split("\n");
+			assert.strictEqual(lines.length, 1, run.stderr);
+			assert.match(lines[0] ?? "", /^error: .*okf\/decisions\/a\.md.* is not valid UTF-8/);
+			assert.notInclude(run.stderr, "Please report");
+			assert.notInclude(run.stderr, "PlatformError");
+			assert.isTrue(Buffer.compare(await readFile(file), bytes) === 0, "the file must be byte-identical");
+		} finally {
+			await removeSandbox(sandbox);
+		}
+	});
 });
