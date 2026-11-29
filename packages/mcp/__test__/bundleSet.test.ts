@@ -6,6 +6,9 @@ import { makeHarness } from "./utils/harness.js";
 /** Replaces every occurrence of a temp project root, so two copies of one fixture compare equal. */
 const scrub = (value: unknown, root: string): unknown => JSON.parse(JSON.stringify(value).split(root).join("<root>"));
 
+/** Two harnesses and a dozen tool calls each: past vitest's 5 s default when the suite runs in parallel. */
+const TWO_SERVERS_TIMEOUT = 30_000;
+
 const TOOL_CALLS: ReadonlyArray<readonly [string, Record<string, unknown>]> = [
 	["describe_vocabulary", {}],
 	["list_concepts", {}],
@@ -17,29 +20,32 @@ const TOOL_CALLS: ReadonlyArray<readonly [string, Record<string, unknown>]> = [
 ];
 
 describe("a project whose config also describes a bundle set", () => {
-	it.effect("serves the [bundle] bundle exactly as the same project without the set tables", () =>
-		Effect.gen(function* () {
-			const plainRoot = yield* copyFixtureProject("project");
-			const setRoot = yield* copyProjectWithSet;
-			const plain = yield* makeHarness(plainRoot);
-			const withSet = yield* makeHarness(setRoot);
-			yield* plain.initialize;
-			yield* withSet.initialize;
-			for (const [name, args] of TOOL_CALLS) {
-				const expected = yield* plain.callTool(name, args);
-				const actual = yield* withSet.callTool(name, args);
-				assert.notOk(actual.isError, `${name} must not fail`);
-				assert.deepStrictEqual(
-					scrub(actual.structuredContent, setRoot),
-					scrub(expected.structuredContent, plainRoot),
-					name,
-				);
-			}
-			const plainResources = (yield* plain.listResources).map((r) => r.uri);
-			const setResources = (yield* withSet.listResources).map((r) => r.uri);
-			assert.isAbove(setResources.length, 1);
-			assert.deepStrictEqual(setResources, plainResources);
-		}).pipe(Effect.scoped),
+	it.effect(
+		"serves the [bundle] bundle exactly as the same project without the set tables",
+		() =>
+			Effect.gen(function* () {
+				const plainRoot = yield* copyFixtureProject("project");
+				const setRoot = yield* copyProjectWithSet;
+				const plain = yield* makeHarness(plainRoot);
+				const withSet = yield* makeHarness(setRoot);
+				yield* plain.initialize;
+				yield* withSet.initialize;
+				for (const [name, args] of TOOL_CALLS) {
+					const expected = yield* plain.callTool(name, args);
+					const actual = yield* withSet.callTool(name, args);
+					assert.notOk(actual.isError, `${name} must not fail`);
+					assert.deepStrictEqual(
+						scrub(actual.structuredContent, setRoot),
+						scrub(expected.structuredContent, plainRoot),
+						name,
+					);
+				}
+				const plainResources = (yield* plain.listResources).map((r) => r.uri);
+				const setResources = (yield* withSet.listResources).map((r) => r.uri);
+				assert.isAbove(setResources.length, 1);
+				assert.deepStrictEqual(setResources, plainResources);
+			}).pipe(Effect.scoped),
+		TWO_SERVERS_TIMEOUT,
 	);
 });
 
