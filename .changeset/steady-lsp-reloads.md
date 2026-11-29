@@ -8,6 +8,7 @@ Part of [#443](https://github.com/spencerbeggs/okfit/issues/443); delivers [#452
 
 * The language server reloads a bundle's session when `okfit.local.toml` (or its two other spellings) changes, the way it does for the project config.
 * A config that declares a bundle set and no bundle of its own gets no session. The server logs once that it serves one bundle, and publishes no diagnostics for that folder.
+* A `[bundle] path` that goes through a link stored in a declared checkout that leaves it gets no session either; the server logs the finding once.
 
 ## Bug Fixes
 

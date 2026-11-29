@@ -15,7 +15,9 @@ A config can now describe several bundles (see the new `bundle_set`, `bundles`, 
 * `--verbose` prints each loaded config file with its tier on stderr (`config <tier> <path>`). `verify`, `mv` and `stale` take it now, like the other config-reading commands.
 * `graph` adds the edges that cross bundles, as comments in Mermaid and DOT output.
 * `query get` and `query neighbors` find the bundle that holds an id or path.
-* `sync` skips a read-only bundle with a stderr note and does not fail the run. An `invalid` bundle (its config does not parse, or its directory or config is a link that leaves its checkout) is named on stderr with its finding, and `sync` exits with the code that finding gives.
+* `sync` skips a read-only bundle with a stderr note and does not fail the run. An `invalid` bundle (its config does not parse, or its path or config goes through a link stored in a declared checkout that leaves it) is named on stderr with its finding, and `sync` exits with the code that finding gives; `--format json` carries that code in `exit_code`.
+* One rule holds every checkout: a symbolic link that physically lives inside a declared checkout may not lead outside that checkout, and a symbolic link that lives anywhere else belongs to the consumer and is followed. It applies whichever table names the path and however it is spelled, the project's own `[bundle]` included, and a bundle inside a `read` checkout is read-only whoever names it.
+* `stale`, `graph`, `query list` and `context` with `--bundle` naming an `invalid` bundle print its finding and exit with the code its severity gives, as `validate` and `sync` do. A named bundle that is only not mounted keeps exit 0.
 * `context` lists the declared bundles with their `description` and `purpose`.
 * `init` adds the local config files to `.gitignore` and prints `Created .gitignore ...` or `Updated .gitignore ...`. It warns on stderr and goes on when the file is a link, a directory or cannot be written.
 
