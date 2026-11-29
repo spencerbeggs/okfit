@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -118,6 +119,95 @@ describe("runSync and applySyncPlan", () => {
 	);
 });
 
+describe("applySyncPlan: the guard is the plan's own entry", () => {
+	it.effect("applies a plan built with no entry, with no access check", () =>
+		withBundle((root) =>
+			Effect.gen(function* () {
+				const plan = yield* planSync(syncOptions(root));
+				assert.isUndefined(plan.entry);
+				assert.deepStrictEqual(plan.result.index.written, ["index.md"]);
+				const result = yield* applySyncPlan(plan);
+				assert.isFalse(result.dryRun);
+				assert.include(yield* Effect.promise(() => readFile(join(root, "index.md"), "utf8")), "a.md");
+			}),
+		),
+	);
+
+	it.effect("refuses a plan built with a read entry when it is applied later, and writes nothing", () =>
+		withBundle((root) =>
+			Effect.gen(function* () {
+				const plan = yield* planSync(syncOptions(root, { entry: readOnly(root) }));
+				assert.strictEqual(plan.entry?.access, "read");
+				yield* refusedLeaving(root, applySyncPlan(plan));
+			}),
+		),
+	);
+});
+
+describe("applySyncPlan: --staged", () => {
+	const gitEnv = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
+	const git = (cwd: string, args: ReadonlyArray<string>): string =>
+		execFileSync("git", [...args], { cwd, env: gitEnv, encoding: "utf8" });
+
+	/** The real `Git` with every `add` recorded in `calls`. */
+	const recordingGit = (calls: Array<ReadonlyArray<unknown>>) =>
+		Layer.effect(
+			Git,
+			Effect.gen(function* () {
+				const real = yield* Git;
+				return {
+					...real,
+					add: (...args: Parameters<typeof real.add>) => {
+						calls.push(args);
+						return real.add(...args);
+					},
+				};
+			}),
+		).pipe(Layer.provide(Git.layer));
+	const live = (calls: Array<ReadonlyArray<unknown>>) =>
+		Layer.mergeAll(recordingGit(calls), GitHistory.layer).pipe(Layer.provideMerge(TestPlatform));
+
+	it.effect("a read entry is refused before the restage: nothing is written and git is not asked to add", () =>
+		Effect.gen(function* () {
+			const root = yield* Effect.promise(async () => realpath(await mkdtemp(join(tmpdir(), "okfit-access-staged-"))));
+			try {
+				const bundle = join(root, "okf");
+				yield* Effect.promise(async () => {
+					git(root, ["init", "-q", "-b", "main"]);
+					git(root, ["config", "user.name", "Ada"]);
+					git(root, ["config", "user.email", "ada@example.com"]);
+					await mkdir(bundle);
+					await writeFile(
+						join(bundle, "new.md"),
+						"---\ntype: Module\ntitle: New\ngenerated:\n  by: human:ada\n---\n\n# New\n",
+					);
+					git(root, ["add", "okf/new.md"]);
+				});
+				const calls: Array<ReadonlyArray<unknown>> = [];
+				const staged = { at: AT };
+				const plan = yield* planSync(
+					syncOptions(bundle, { entry: readOnly(bundle), staged, modes: new Set(["generated", "index"]) }),
+				).pipe(Effect.provide(live(calls)));
+				// Positive control: the plan really does write and restage, so the refusal is what stops them.
+				assert.isAbove(plan.pending.length, 0);
+				assert.isDefined(plan.restage);
+				const before = yield* snapshotTree(bundle);
+				const error = yield* Effect.flip(applySyncPlan(plan).pipe(Effect.provide(live(calls))));
+				assert.strictEqual(error._tag, "BundleReadOnlyError");
+				// The restage first: git was never asked to add; then the tree.
+				assert.deepStrictEqual(calls, []);
+				assert.deepStrictEqual(yield* snapshotTree(bundle), before);
+				// And with the same plan minus the entry the restage does happen.
+				const { entry: _entry, ...unguarded } = plan;
+				yield* applySyncPlan(unguarded).pipe(Effect.provide(live(calls)));
+				assert.strictEqual(calls.length, 1);
+			} finally {
+				yield* Effect.promise(() => rm(root, { recursive: true, force: true }));
+			}
+		}).pipe(Effect.provide(TestPlatform)),
+	);
+});
+
 describe("stampPublication", () => {
 	const stamp = (root: string, over: Record<string, unknown> = {}) =>
 		stampPublication({ bundleRoot: root, id: "p", dryRun: false, ...over });
@@ -219,6 +309,10 @@ describe("runMove", () => {
 
 	it.effect("refuses a read bundle and writes nothing", () =>
 		withBundle((root) => refusedLeaving(root, move(root, { entry: readOnly(root) }))),
+	);
+
+	it.effect("refuses before creating the destination directory", () =>
+		withBundle((root) => refusedLeaving(root, move(root, { entry: readOnly(root), to: "newdir/alpha" }))),
 	);
 
 	it.effect("plans a dry run over a read bundle, and moves in a read-write one", () =>

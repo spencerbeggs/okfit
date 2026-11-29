@@ -8,7 +8,8 @@ export interface FileFingerprint {
 }
 
 /**
- * Every file under `root` (relative posix path to size and content hash), directories left out. Two snapshots of one
+ * Every file under `root` (relative posix path to size and content hash) and every directory (the path with a trailing
+ * `/`, size 0 and an empty hash), so a slip that only creates a directory shows. Two snapshots of one
  * tree are `deepStrictEqual` exactly when no file was added, removed, resized or rewritten between them. An absent
  * `root` is an empty snapshot.
  */
@@ -23,9 +24,13 @@ export const snapshotTree = (
 		const out: Record<string, FileFingerprint> = {};
 		for (const entry of [...entries].sort()) {
 			const full = path.join(root, entry);
-			if ((yield* fs.stat(full)).type !== "File") continue;
+			const key = entry.split(path.sep).join("/");
+			if ((yield* fs.stat(full)).type !== "File") {
+				out[`${key}/`] = { size: 0, hash: "" };
+				continue;
+			}
 			const bytes = yield* fs.readFile(full);
-			out[entry.split(path.sep).join("/")] = {
+			out[key] = {
 				size: bytes.byteLength,
 				hash: yield* digest.digestHex(Digest.sha256, bytes),
 			};

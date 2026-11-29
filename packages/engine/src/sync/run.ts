@@ -422,6 +422,12 @@ export const planSync: (
  * {@link SyncPlanStaleError} (writing nothing) if one differs from what
  * {@link planSync} saw, so the run writes exactly the plan it showed.
  *
+ * @remarks
+ * The access guard is the plan's own {@link SyncPlan.entry}, copied there by {@link planSync} from
+ * {@link SyncOptions.entry}. A plan built without an entry is applied with no access check (the behaviour before the
+ * bundle set existed), and so is a hand-built {@link SyncPlan}. A caller working over a bundle set must plan with the
+ * bundle's entry; the check then runs here before any write and before the `--staged` re-add.
+ *
  * @public
  */
 export const applySyncPlan = Effect.fn("okfit/sync/applySyncPlan")(function* (plan: SyncPlan) {
