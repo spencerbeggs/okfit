@@ -2,17 +2,16 @@ import type { ConfigFileReadError } from "@effected/config-file";
 import {
 	ConfigCodecError,
 	ConfigFile,
-	ConfigResolver,
+	ConfigFileNotFoundError,
+	ConfigMerge,
 	ConfigValidationError,
 	MergeStrategy,
 } from "@effected/config-file";
 import { TomlCodec } from "@effected/config-file/toml";
 import { OkfitConfig } from "@okfit/core";
 import type { FileSystem, Path } from "effect";
-import { Effect, Option, Schema } from "effect";
+import { Effect, Option } from "effect";
 import { ConfigMalformedError } from "../errors.js";
-
-const RawDocument = Schema.Record(Schema.String, Schema.Unknown);
 
 type Raw = Record<string, unknown>;
 
@@ -26,74 +25,100 @@ const put = (target: Raw, key: string, value: unknown): void => {
 	Object.defineProperty(target, key, { value, enumerable: true, writable: true, configurable: true });
 };
 
-/** `table[key]` only when `key` is an own property (never a prototype member such as `constructor` or `__proto__`). */
-const own = (table: Raw, key: string): unknown => (Object.hasOwn(table, key) ? table[key] : undefined);
-
 /**
- * The part of `decoded` (the whole merged document, decoded) that `raw` (the local file as written) names: the same
- * walk the merge makes, so a table recurses and an array or a scalar is taken whole. An unknown top-level key lives in
- * `extensions`, as it does in a decoded file. A key the decode dropped is left out. Every membership test and read is
- * an own-property one and every write defines an own property, so a key such as `__proto__` or `constructor` is
- * ordinary data: the merge drops `__proto__` before the decode, so it is simply absent here.
+ * What the file at `local` (an index into `documents`, highest priority first) contributed to `decoded`, the merged
+ * document decoded: every value whose origin is that file, kept in the shape a decoded file has. A table recurses and
+ * is kept when the file holds it (so an empty table the file wrote survives); an array or a scalar is kept whole when
+ * the file's value won. A top-level key the schema does not know lives in `extensions` in the decoded value and at the
+ * top level in the raw document, so that one level is translated. A key the decode dropped, or that no file holds, has
+ * no origin and is left out. The kit's `originOf` replays the merge's own rules, so it is prototype-safe: `__proto__`,
+ * `constructor` and `prototype` are dropped where files merge and read as own properties only, and every write here
+ * defines an own property.
  */
-const project = (raw: Raw, decoded: Raw, topLevel: boolean): Raw => {
+const contribution = (
+	decoded: Raw,
+	rawPath: ReadonlyArray<string>,
+	documents: ReadonlyArray<unknown>,
+	local: number,
+	topLevel: boolean,
+): Raw => {
 	const out: Raw = {};
-	for (const [key, written] of Object.entries(raw)) {
-		const known = !topLevel || (key !== "extensions" && Object.hasOwn(OkfitConfig.fields, key));
-		const extensions = own(decoded, "extensions");
-		const source = known ? own(decoded, key) : isTable(extensions) ? own(extensions, key) : undefined;
-		if (source === undefined) continue;
-		const value = isTable(written) && isTable(source) ? project(written, source, false) : source;
-		if (known) put(out, key, value);
-		else {
-			const current = own(out, "extensions");
-			const into: Raw = isTable(current) ? current : {};
-			put(into, key, value);
-			put(out, "extensions", into);
+	for (const key of Object.keys(decoded)) {
+		const value = decoded[key];
+		if (topLevel && key === "extensions" && isTable(value)) {
+			// Unknown top-level keys: `extensions.<k>` here is `<k>` in the file.
+			const into: Raw = {};
+			for (const name of Object.keys(value)) {
+				const kept = keep(value[name], [name], documents, local);
+				if (kept !== undefined) put(into, name, kept.value);
+			}
+			if (Object.keys(into).length > 0) put(out, "extensions", into);
+			continue;
 		}
+		const kept = keep(value, [...rawPath, key], documents, local);
+		if (kept !== undefined) put(out, key, kept.value);
 	}
 	return out;
 };
 
-/**
- * The overlay read of one project file and its local sibling, as a `ConfigFile` over `MergeStrategy.overlay`: the kit
- * parses both documents, merges the raw tables (tables by key at every depth, arrays and scalars replace) and decodes the
- * merged document once. Both paths are given explicitly: the local path is okfit's own `localConfigPath` rule, which
- * discovery, the lints and `config set` share, so the kit's `ConfigResolver.localOverlay` (a second naming rule) is not
- * used.
- */
-class OverlayConfigFile extends ConfigFile.Service<OverlayConfigFile, OkfitConfig>()("okfit/OverlayConfigFile") {}
+const keep = (
+	value: unknown,
+	path: ReadonlyArray<string>,
+	documents: ReadonlyArray<unknown>,
+	local: number,
+): { readonly value: unknown } | undefined => {
+	if (!Option.exists(ConfigMerge.originOf(documents, path), (origin) => origin === local)) {
+		// A table the file did not win may still hold keys it did (a table in both files), so recurse into it.
+		if (!isTable(value)) return undefined;
+		const inner = contribution(value, path, documents, local, false);
+		return Object.keys(inner).length === 0 ? undefined : { value: inner };
+	}
+	return { value: isTable(value) ? contribution(value, path, documents, local, false) : value };
+};
 
 /**
  * Validates the project file merged with its local overlay and returns the overlay's own content, decoded.
  *
  * The local file may be partial: an entry may override only some keys of a project entry, so the MERGED document must
- * satisfy the schema (the kit's `MergeStrategy.overlay`). The project file was already decoded alone by discovery, so
- * every merged failure involves a local value or a local-only entry; `ConfigValidationError.path` names the file of the
- * failure's first issue (a key missing from every file is attributed to the local file, the highest priority). The
- * returned config holds only what the local file wrote, so `merge(file, local)` is the merged document, and an entry it
- * adds alone is complete (the merged decode demands it).
+ * satisfy the schema (the kit's `MergeStrategy.overlay` over `ConfigFile.readAll`). The project file was already
+ * decoded alone by discovery, so every merged failure involves a local value or a local-only entry;
+ * `ConfigValidationError.path` names the file of the failure's first issue (a key missing from every file is attributed
+ * to the local file, the highest priority). The returned config holds only what the local file wrote, so
+ * `merge(file, local)` is the merged document, and an entry it adds alone is complete (the merged decode demands it).
  *
  * The project file is read a second time here, after discovery decoded it: a project file edited between the two
  * reads is validated as the newer text while `fileConfig` holds the older, and the next run corrects it.
  *
+ * Both paths are given explicitly: the local path is okfit's own `localConfigPath` rule, which discovery, the lints and
+ * `config set` share (and discovery applies the overlay only to a project-tier winner and honours `--no-local`), so the
+ * kit's `ConfigResolver.localOverlay` is not used.
+ *
  * @remarks
- * The kit hands back the merged value only, not the local file's own contribution, so `project` (the walk of the
- * merged decode along the keys the local file wrote) stays local.
+ * The kit decodes the merged document once and hands every source its own parsed `document`; the local file's share of
+ * the decoded value is the paths `ConfigMerge.originOf` attributes to that document.
  */
 export const readLocalOverlay = (
 	projectPath: string,
 	localPath: string,
 ): Effect.Effect<OkfitConfig, ConfigMalformedError | ConfigFileReadError, FileSystem.FileSystem | Path.Path> =>
 	Effect.gen(function* () {
-		const file = yield* OverlayConfigFile;
-		const sources = yield* file.discover;
-		const merged = sources[0]?.value;
-		// Only when both files vanished between the caller's existence check and this read: nothing was written locally.
-		if (merged === undefined) return { extensions: {} };
-		const local = yield* ConfigFile.read(localPath, { schema: RawDocument, codec: TomlCodec });
-		return project(local, merged as unknown as Raw, true) as unknown as OkfitConfig;
+		const { value, sources } = yield* ConfigFile.readAll([localPath, projectPath], {
+			schema: OkfitConfig,
+			codec: TomlCodec,
+			strategy: MergeStrategy.overlay<OkfitConfig>(),
+			parseOptions: { errors: "all" },
+		});
+		const local = sources.findIndex((source) => source.path === localPath);
+		// Nothing was written locally: the file vanished between the caller's existence check and this read.
+		if (local < 0) return { extensions: {} };
+		const documents = sources.map((source) => source.document);
+		return contribution(value as unknown as Raw, [], documents, local, true) as unknown as OkfitConfig;
 	}).pipe(
+		// Both files vanished between the caller's existence check and this read: nothing was written locally.
+		Effect.catchIf(
+			(e): e is ConfigFileNotFoundError => e instanceof ConfigFileNotFoundError,
+			() => Effect.succeed<OkfitConfig>({ extensions: {} }),
+		),
 		Effect.catchIf(
 			(e): e is ConfigCodecError | ConfigValidationError =>
 				e instanceof ConfigCodecError || e instanceof ConfigValidationError,
@@ -105,14 +130,5 @@ export const readLocalOverlay = (
 						cause,
 					}),
 				),
-		),
-		Effect.provide(
-			ConfigFile.layer(OverlayConfigFile, {
-				schema: OkfitConfig,
-				codec: TomlCodec,
-				strategy: MergeStrategy.overlay(),
-				parseOptions: { errors: "all" },
-				resolvers: [ConfigResolver.explicitPath(localPath), ConfigResolver.explicitPath(projectPath)],
-			}),
 		),
 	);

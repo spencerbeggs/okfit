@@ -188,6 +188,35 @@ describe("a local config entry may override part of a project entry", () => {
 		),
 	);
 
+	it.effect(
+		"the local file's own content is exactly what it wrote: tables in both files, an empty table, a new key",
+		() =>
+			withDir("okfit-partial-", (dir) =>
+				Effect.gen(function* () {
+					yield* writeTree(dir, {
+						"okfit.toml": [
+							'[actors]\nhumans = ["human:spencer"]',
+							'[checkouts.aa]\nrepo = "savvy-web/aa"\npath = "pa"\naccess = "read-write"',
+						].join("\n"),
+						"okfit.local.toml": [
+							"[actors]",
+							'[checkouts.aa]\naccess = "read"',
+							'[checkouts.bb]\nrepo = "savvy-web/bb"\npath = "pb"',
+							'[mystery]\nupper = "2"',
+						].join("\n"),
+					});
+					const local = Option.getOrThrow((yield* resolveAt(dir)).localConfig);
+					assert.deepStrictEqual<unknown>(local.checkouts, {
+						aa: { access: "read" },
+						bb: { repo: "savvy-web/bb", path: "pb" },
+					});
+					// A table the local file holds empty is still its own; the project's keys under it are not.
+					assert.deepStrictEqual<unknown>(local.actors, {});
+					assert.deepStrictEqual(local.extensions, { mystery: { upper: "2" } });
+				}),
+			),
+	);
+
 	it.effect("an unknown top-level key in the local file lands in extensions as it does in the project file", () =>
 		withDir("okfit-partial-", (dir) =>
 			Effect.gen(function* () {
