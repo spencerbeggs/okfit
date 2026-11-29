@@ -2,6 +2,7 @@ import { CliFormat, CliInteractive, Doc } from "@effected/cli-kit";
 import { Git } from "@effected/git";
 import { CurrentDistribution } from "@effected/kit";
 import { OkfVersion } from "@okfit/core";
+import type { BundleEntry, StaleRunResult } from "@okfit/engine";
 import {
 	Now,
 	StaleEnvelope,
@@ -10,11 +11,19 @@ import {
 	provideConfig,
 	runStale,
 	staleEnvelope,
+	staleSetEnvelope,
 } from "@okfit/engine";
 import { Console, DateTime, Effect, Option, Path, Schema } from "effect";
 import { Command, Flag } from "effect/cli";
-import { bundleFlag, noLocalFlag } from "../internal/bundle-flag.js";
-import { resolveSet, soleBundle } from "../internal/bundle-set.js";
+import { bundleFlag, noLocalFlag, verboseFlag } from "../internal/bundle-flag.js";
+import {
+	bundleHeading,
+	jsonBundles,
+	notMountedLine,
+	printSources,
+	resolveSet,
+	soleBundle,
+} from "../internal/bundle-set.js";
 import { Format, withFormat } from "../internal/format.js";
 import { rootFlag } from "../internal/root.js";
 import { displayRoot } from "../render/human.js";
@@ -58,6 +67,7 @@ export const staleCommand = Command.make(
 		config: configFlag,
 		bundle: bundleFlag,
 		noLocal: noLocalFlag,
+		verbose: verboseFlag,
 		verify: verifyFlag,
 		dryRun: dryRunFlag,
 	},
@@ -84,54 +94,90 @@ export const staleCommand = Command.make(
 					noLocal: input.noLocal,
 					cwd,
 				});
-				// A stale report is one bundle's: the one named, or the only one present.
-				const entry = yield* soleBundle(project, "stale");
-				const { root: bundleRoot, profile } = entry;
+				if (input.verbose) yield* printSources(project.set);
+				// `--verify` writes, so it acts on one bundle; the report alone runs over every present bundle selected.
+				const verifyEntry = input.verify ? yield* soleBundle(project, "stale --verify") : undefined;
+				const { set } = project;
+				const entries = verifyEntry === undefined ? project.selected : [verifyEntry];
 
-				const result = yield* runStale({ root: bundleRoot, now });
-				const envelope = staleEnvelope({
-					okfitVersion: CLI_VERSION,
-					producer: "okfit",
-					okfVersion: Option.getOrNull(OkfVersion.declared(result.bundle)),
-					root: bundleRoot,
-					profile: Option.match(profile, { onNone: () => null, onSome: (p) => p.name }),
-					now,
-					concepts: result.bundle.concepts.size,
-					items: result.items,
-					malformed: result.malformed,
-					// exactOptionalPropertyTypes: omit the key rather than set it to undefined.
-					...(Option.isSome(distribution) ? { distribution: distribution.value } : {}),
-				});
+				const ran: Array<{ readonly entry: BundleEntry; readonly result: StaleRunResult }> = [];
+				for (const entry of entries) {
+					if (entry.state === "present") ran.push({ entry, result: yield* runStale({ root: entry.root, now }) });
+				}
+				const loaded = new Map(ran.map(({ entry, result }) => [entry.name, result.bundle]));
 
 				if (input.format === "json") {
+					// One bundle in the run: its root, profile and OKF version, as for a single-bundle project.
+					const [sole] = entries.length === 1 ? entries : [];
+					const soleBundle_ = sole === undefined ? undefined : loaded.get(sole.name);
+					const envelope = staleSetEnvelope({
+						okfitVersion: CLI_VERSION,
+						producer: "okfit",
+						okfVersion: soleBundle_ === undefined ? null : Option.getOrNull(OkfVersion.declared(soleBundle_)),
+						root: sole === undefined ? set.projectRoot : sole.root,
+						profile:
+							sole === undefined || soleBundle_ === undefined
+								? null
+								: Option.match(sole.profile, { onNone: () => null, onSome: (p) => p.name }),
+						now,
+						perBundle: ran.map(({ entry, result }) => ({
+							bundle: entry.name,
+							concepts: result.bundle.concepts.size,
+							items: result.items,
+							malformed: result.malformed,
+						})),
+						bundles: jsonBundles(set, entries, loaded, path),
+						configSources: set.sources,
+						// exactOptionalPropertyTypes: omit the key rather than set it to undefined.
+						...(Option.isSome(distribution) ? { distribution: distribution.value } : {}),
+					});
 					yield* CliFormat.printJson(Schema.encodeSync(StaleEnvelope)(envelope), { indent: 0 });
-				} else {
-					yield* Doc.print(humanStaleDoc(envelope.items, { root: bundleRoot }));
+					return;
+				}
+
+				const grouped = entries.length > 1;
+				for (const entry of entries) {
+					const found = ran.find((r) => r.entry === entry);
+					if (found === undefined) {
+						yield* Console.log(notMountedLine(set, entry, path));
+						continue;
+					}
+					if (grouped) yield* Console.log(bundleHeading(set, entry, path));
+					const envelope = staleEnvelope({
+						okfitVersion: CLI_VERSION,
+						producer: "okfit",
+						okfVersion: null,
+						root: entry.root,
+						profile: null,
+						now,
+						concepts: found.result.bundle.concepts.size,
+						items: found.result.items,
+						malformed: found.result.malformed,
+					});
+					yield* Doc.print(humanStaleDoc(envelope.items, { root: entry.root }));
 					for (const line of humanMalformed(envelope.malformed)) yield* Console.log(line);
 					yield* Console.error(
 						staleSummary(
 							envelope.summary.stale,
 							envelope.summary.concepts,
-							displayRoot(cwd, bundleRoot, path),
+							displayRoot(cwd, entry.root, path),
 							envelope.summary.malformed,
 						),
 					);
-					if (input.verify) {
-						yield* reverifyStale({
-							bundleRoot,
-							projectRoot: entry.projectRoot,
-							config: entry.config,
-							entry,
-							now,
-							// Whole seconds: the attestation `at` is written without fractional digits, like every other `at`.
-							at: DateTime.startOf(now, "second"),
-							dryRun: input.dryRun,
-						}).pipe(
-							Effect.catchTag("NotInteractive", () =>
-								Effect.fail(new VerifySelectionError({ reason: "no-selection" })),
-							),
-						);
-					}
+				}
+				if (verifyEntry !== undefined) {
+					yield* reverifyStale({
+						bundleRoot: verifyEntry.root,
+						projectRoot: verifyEntry.projectRoot,
+						config: verifyEntry.config,
+						entry: verifyEntry,
+						now,
+						// Whole seconds: the attestation `at` is written without fractional digits, like every other `at`.
+						at: DateTime.startOf(now, "second"),
+						dryRun: input.dryRun,
+					}).pipe(
+						Effect.catchTag("NotInteractive", () => Effect.fail(new VerifySelectionError({ reason: "no-selection" }))),
+					);
 				}
 			}).pipe(
 				Effect.provide(Git.layer),

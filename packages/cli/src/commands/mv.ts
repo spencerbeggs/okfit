@@ -4,8 +4,8 @@ import { MoveEnvelope, Now, jsonError, moveEnvelope, provideConfig, runMove } fr
 import { ProfileKeys } from "@okfit/profiles";
 import { Effect, Option, Path, Schema } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
-import { bundleFlag, noLocalFlag } from "../internal/bundle-flag.js";
-import { holdingBundle, resolveSet } from "../internal/bundle-set.js";
+import { bundleFlag, noLocalFlag, verboseFlag } from "../internal/bundle-flag.js";
+import { destinationStays, holdingBundle, printSources, resolveSet } from "../internal/bundle-set.js";
 import { Format, withFormat } from "../internal/format.js";
 import { rootFlag } from "../internal/root.js";
 import { displayRoot } from "../render/human.js";
@@ -43,6 +43,7 @@ export const mvCommand = Command.make(
 		config: configFlag,
 		bundle: bundleFlag,
 		noLocal: noLocalFlag,
+		verbose: verboseFlag,
 		dryRun: dryRunFlag,
 	},
 	withFormat((input) =>
@@ -60,8 +61,10 @@ export const mvCommand = Command.make(
 					noLocal: input.noLocal,
 					cwd,
 				});
+				if (input.verbose) yield* printSources(project.set);
 				// A move rewrites one bundle: the one that holds `from`. The engine refuses a read-only one.
 				const entry = yield* holdingBundle(project, [input.from], cwd);
+				yield* destinationStays(project, entry, input.to, cwd);
 				const now = yield* Now;
 				const result = yield* runMove({
 					from: input.from,

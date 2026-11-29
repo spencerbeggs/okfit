@@ -1,13 +1,14 @@
 // `okfit graph`, `okfit query` and `okfit context` over a bundle set (multi-bundle slice 1, task 10). Spawns the
 // built bin over the scenario of `utils/set.ts`.
 
+import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { assert, describe, it } from "@effect/vitest";
 import { Effect } from "effect";
 import { makeSandbox, writeSeedInto } from "./utils/fixtures.js";
 import { runOkfit } from "./utils/okfit.js";
 import { TestPlatform } from "./utils/platform.js";
-import { setProject } from "./utils/set.js";
+import { note, setProject } from "./utils/set.js";
 
 const inSandbox = (seed: Record<string, string>, args: ReadonlyArray<string>) =>
 	Effect.gen(function* () {
@@ -230,6 +231,79 @@ describe("okfit context over a bundle set", () => {
 				JSON.parse(noLocal.result.stdout) as { readonly bundles: ReadonlyArray<{ readonly name: string }> }
 			).bundles.map((b) => b.name);
 			assert.deepStrictEqual(names, ["okf", "kit", "patterns"]);
+		}),
+	);
+});
+
+describe("okfit stale over a bundle set", () => {
+	const stale = (extra: Record<string, string> = {}) => ({
+		...setProject(),
+		"okf/idea.md": note("stale_after: 2026-01-01T00:00:00Z\n"),
+		"bundles/shared/kit/x.md": note("stale_after: 2026-02-01T00:00:00Z\n"),
+		...extra,
+	});
+	const run = (seed: Record<string, string>, args: ReadonlyArray<string>) =>
+		Effect.gen(function* () {
+			const sandbox = yield* Effect.promise(() => makeSandbox());
+			yield* Effect.promise(() => writeSeedInto(sandbox.cwd, seed));
+			return yield* runOkfit(["stale", ...args], {
+				cwd: sandbox.cwd,
+				env: { ...sandbox.env, OKFIT_NOW: "2026-10-01T00:00:00Z" },
+			});
+		}).pipe(Effect.provide(TestPlatform));
+
+	it.effect("runs over every present bundle: the bundle on each item, bundles and config_sources", () =>
+		Effect.gen(function* () {
+			const result = yield* run(stale(), ["--format", "json"]);
+			assert.strictEqual(result.exitCode, 0, result.stderr);
+			const envelope = JSON.parse(result.stdout) as {
+				readonly items: ReadonlyArray<{ readonly id: string; readonly bundle: string }>;
+				readonly bundles: ReadonlyArray<{ readonly name: string }>;
+				readonly config_sources: ReadonlyArray<unknown>;
+				readonly summary: { readonly stale: number; readonly concepts: number };
+			};
+			assert.deepStrictEqual(
+				envelope.items.map((i) => `${i.bundle}:${i.id}`),
+				["okf:idea", "kit:x"],
+			);
+			assert.strictEqual(envelope.bundles.length, 4);
+			assert.strictEqual(envelope.config_sources.length, 2);
+			assert.deepStrictEqual([envelope.summary.stale, envelope.summary.concepts], [2, 4]);
+			// --bundle narrows it
+			const one = yield* run(stale(), ["--bundle", "kit", "--format", "json"]);
+			assert.deepStrictEqual(
+				(JSON.parse(one.stdout) as { readonly items: ReadonlyArray<{ readonly bundle: string }> }).items.map(
+					(i) => i.bundle,
+				),
+				["kit"],
+			);
+		}),
+	);
+
+	it.effect("a not-mounted bundle is listed in json and never printed on stdout", () =>
+		Effect.gen(function* () {
+			const sandbox = yield* Effect.promise(() => makeSandbox());
+			yield* Effect.promise(() => writeSeedInto(sandbox.cwd, stale()));
+			yield* Effect.promise(() => rm(join(sandbox.cwd, "private"), { recursive: true }));
+			const result = yield* runOkfit(["stale", "--format", "json"], sandbox).pipe(Effect.provide(TestPlatform));
+			assert.strictEqual(result.exitCode, 0, result.stderr);
+			const parsed = JSON.parse(result.stdout) as {
+				readonly bundles: ReadonlyArray<{ readonly name: string; readonly state: string }>;
+			};
+			assert.strictEqual(parsed.bundles.find((b) => b.name === "private")?.state, "not-mounted");
+		}),
+	);
+
+	it.effect("text groups by bundle under headings, with one summary line per bundle", () =>
+		Effect.gen(function* () {
+			const result = yield* run(stale(), []);
+			assert.strictEqual(result.exitCode, 0, result.stderr);
+			assert.include(result.stdout, "bundle okf (okf)\nidea  ");
+			assert.include(result.stdout, "bundle kit (bundles/shared/kit)\nx  ");
+			assert.strictEqual(result.stderr.split("\n").filter((l) => l.includes("stale concepts of")).length, 4);
+			// a project reporting one bundle prints no heading
+			const alone = yield* run(stale(), ["--bundle", "kit"]);
+			assert.notInclude(alone.stdout, "bundle kit");
 		}),
 	);
 });

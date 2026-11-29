@@ -3,6 +3,7 @@ import { CliEnv, CliLinks } from "@effected/cli-kit";
 import { CliUiTest } from "@effected/cli-kit/ui/testing";
 import { DateTime, Effect, Exit, Fiber, Layer, Option } from "effect";
 import { reverifyStale } from "../../src/commands/stale-verify.js";
+import { entryOf } from "../utils/entry.js";
 import { config, platform, read, withBundle } from "../utils/picker.js";
 
 const NOW = DateTime.makeUnsafe("2026-10-09T00:00:00Z");
@@ -15,11 +16,19 @@ const FILES: ReadonlyArray<readonly [string, string]> = [
 	["decisions/fresh.md", "---\ntype: Decision\ntitle: Fresh\nstale_after: 2027-01-01T00:00:00Z\n---\n\n# Fresh\n"],
 ];
 
-const start = (root: string, dryRun = false) =>
+const start = (root: string, dryRun = false, access: "read" | "read-write" = "read-write") =>
 	Effect.gen(function* () {
 		const session = yield* CliUiTest.session({ interactive: true });
 		const fiber = yield* Effect.forkScoped(
-			reverifyStale({ bundleRoot: root, projectRoot: root, config, now: NOW, at: NOW, dryRun }).pipe(
+			reverifyStale({
+				bundleRoot: root,
+				projectRoot: root,
+				config,
+				entry: entryOf(root, access),
+				now: NOW,
+				at: NOW,
+				dryRun,
+			}).pipe(
 				Effect.provide(session.layer),
 				Effect.provide(platform),
 				Effect.provide(Layer.mergeAll(CliEnv.layerTest({ audience: "agent" }), CliLinks.layerTest("off"))),
@@ -79,6 +88,25 @@ describe("reverifyStale", () => {
 					const out = yield* session.stdout;
 					assert.include(out, "would verify decisions/old");
 					assert.include(out, "  stale_after: 2027-01-07T00:00:00Z");
+				}),
+			),
+		),
+	);
+
+	it.effect("a read-only bundle is refused after the pick: BundleReadOnlyError, the file byte-identical", () =>
+		withBundle(FILES, (root) =>
+			Effect.scoped(
+				Effect.gen(function* () {
+					const before = yield* read(root, "decisions/old.md");
+					const { session, fiber } = yield* start(root, false, "read");
+					const list = yield* session.next({ contains: "Re-verify which stale concepts?" });
+					yield* list.press("space", "enter");
+					const confirm = yield* session.next({ contains: "Attest 1 concept(s)" });
+					yield* confirm.press("enter");
+					const exit = yield* Fiber.await(fiber);
+					assert.isTrue(Exit.isFailure(exit));
+					assert.include(String(exit), "BundleReadOnlyError");
+					assert.strictEqual(yield* read(root, "decisions/old.md"), before);
 				}),
 			),
 		),

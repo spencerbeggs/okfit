@@ -23,8 +23,8 @@ export const reverifyStale = (options: {
 	readonly now: DateTime.Utc;
 	readonly at: DateTime.Utc;
 	readonly dryRun: boolean;
-	/** The bundle written into: a read-only one is refused by the engine. */
-	readonly entry?: BundleEntry;
+	/** The bundle written into: required, so no route can write without the engine's read-only guard. */
+	readonly entry: BundleEntry;
 }) =>
 	Effect.gen(function* () {
 		const { bundleRoot, projectRoot, config } = options;
@@ -47,8 +47,7 @@ export const reverifyStale = (options: {
 			ids: picked.ids,
 			promote: picked.promote,
 			refreshStaleAfter: true,
-			// exactOptionalPropertyTypes: omit the key rather than set it to undefined.
-			...(options.entry === undefined ? {} : { entry: options.entry }),
+			entry: options.entry,
 		});
 		yield* Doc.print(
 			humanVerifyBatchDoc({

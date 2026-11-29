@@ -23,8 +23,8 @@ import {
 } from "@okfit/engine";
 import { Console, DateTime, Effect, Option, Path, Schema } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
-import { bundleFlag, noLocalFlag } from "../internal/bundle-flag.js";
-import { holdingBundle, resolveSet, soleBundle } from "../internal/bundle-set.js";
+import { bundleFlag, noLocalFlag, verboseFlag } from "../internal/bundle-flag.js";
+import { holdingBundle, printSources, resolveSet, soleBundle } from "../internal/bundle-set.js";
 import { Format, withFormat } from "../internal/format.js";
 import { rootFlag } from "../internal/root.js";
 import { displayRoot } from "../render/human.js";
@@ -134,6 +134,7 @@ export const verifyCommand = Command.make(
 		config: configFlag,
 		bundle: bundleFlag,
 		noLocal: noLocalFlag,
+		verbose: verboseFlag,
 		all: allFlag,
 		type: typeFlag,
 		stable: stableFlag,
@@ -209,6 +210,7 @@ export const verifyCommand = Command.make(
 					noLocal: input.noLocal,
 					cwd,
 				});
+				if (input.verbose) yield* printSources(project.set);
 				// The bundle that holds the targets (or, with none, the one `--bundle` names or the only one present).
 				// Every write below hands its entry to the engine, which refuses a read-only bundle before any file changes.
 				const entry = yield* input.targets.length > 0
