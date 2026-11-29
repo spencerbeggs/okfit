@@ -9,7 +9,7 @@ import { Effect, FileSystem, Option, Path, PlatformError, Runtime, Schema, Struc
 import { ConfigMalformedError } from "../errors.js";
 import { realOrAbsent, withinRoot } from "../validate/repository.js";
 import type { Boundary, BoundaryAnchor, KnownCheckout } from "./boundary.js";
-import { resolveBoundary } from "./boundary.js";
+import { escapeText, resolveBoundary } from "./boundary.js";
 import type { ConfigSourceInfo } from "./local.js";
 import type { ResolvedProjectConfig } from "./resolve.js";
 import { mergeWithProfile } from "./resolve.js";
@@ -66,6 +66,11 @@ export interface BundleEntry {
 	readonly profileName: string;
 	readonly configPath: string | undefined;
 	readonly access: Access;
+	/**
+	 * The declared checkouts whose `access = "read"` made the bundle read-only, outermost first; absent when none did
+	 * (the bundle is read-write, or only its own entry's `access` narrowed it).
+	 */
+	readonly readOnlyBy?: ReadonlyArray<string>;
 	readonly state: BundleState;
 	readonly declaredIn: "project" | "local";
 	/** The checkout the bundle sits in. */
@@ -178,6 +183,8 @@ interface Draft {
 	readonly real: Option.Option<string>;
 	/** The declared checkouts whose real directory contains its root, outermost first: they govern its config read. */
 	readonly within: ReadonlyArray<string>;
+	/** Those of them whose `access = "read"` narrowed it: what a read-only refusal names. */
+	readonly readOnlyBy: ReadonlyArray<string>;
 }
 
 /** What a guarded walk or read holds every link to: where it may start, and the checkouts whose links are held. */
@@ -421,7 +428,8 @@ interface CheckoutOrigin {
 
 /**
  * The finding for a bundle (or its config file) reached through `link`, a link stored in the declared checkout
- * `origin.checkout` that leads out of it (or out of the bundle's own directory, for a config file).
+ * `origin.checkout` that leads out of it (or out of the bundle's own directory, for a config file), or a path inside
+ * the checkout that cannot be read (`reason` `unreadable`). The text is {@link escapeText}'s.
  */
 const escapeIssue = (
 	config: OkfitConfig,
@@ -429,14 +437,13 @@ const escapeIssue = (
 	file: string,
 	what: "directory" | "okfit.toml",
 	link: string,
+	reason: "link" | "unreadable" = "link",
 ): ReadonlyArray<Diagnostic> =>
 	severityIssue(
 		config,
 		"bundle-config-invalid",
 		file,
-		what === "directory"
-			? `bundle "${origin.bundle}" of checkout "${origin.checkout}": its directory goes through a link that leaves the checkout (${link}), or one that cannot be resolved, so it was not loaded`
-			: `bundle "${origin.bundle}" of checkout "${origin.checkout}": its okfit.toml is a link that leaves the checkout or the bundle's directory (${link}), so it was not loaded`,
+		escapeText({ subject: origin.bundle, what, checkout: origin.checkout, link, reason }),
 	);
 
 /**
@@ -479,6 +486,7 @@ const readGoverning = (
 						file,
 						"okfit.toml",
 						placed._tag === "leaves" ? placed.link : file,
+						placed._tag === "leaves" ? placed.reason : "link",
 					),
 				};
 			}
@@ -623,7 +631,16 @@ const referencesOf = (
 			const repo = normalised(reference.repo);
 			const sub = reference.path ?? "";
 			const repository = repositoryDir(repo, project, own, presentCheckouts);
-			const state = repository === undefined ? undefined : yield* classifyRoot(fs, path, repository, sub, checkouts);
+			// Under a checkout, a read the checkout makes fail cannot prove the root stays inside: not mounted. Under the
+			// consumer's own repository the failure propagates.
+			const state =
+				repository === undefined
+					? undefined
+					: repository === project
+						? yield* classifyRoot(fs, path, repository, sub, checkouts)
+						: yield* classifyRoot(fs, path, repository, sub, checkouts).pipe(
+								Effect.orElseSucceed((): RootState => ({ _tag: "escapes" })),
+							);
 			roots.set(name, {
 				name,
 				repo,
@@ -646,6 +663,7 @@ const draftOf = (
 	blocked: Option.none(),
 	real: Option.none(),
 	within: [],
+	readOnlyBy: [],
 	...fields,
 });
 
@@ -679,13 +697,12 @@ interface Placement {
  * Two checkouts with one real directory both stay known, so a link in that directory is held to both.
  */
 const placeCheckouts = (
-	resolved: ResolvedProjectConfig,
-): Effect.Effect<Placement, PlatformError.PlatformError, FileSystem.FileSystem | Path.Path> =>
+	projectRoot: string,
+	declared: OkfitConfig,
+): Effect.Effect<Placement, BundleSetConfigError | PlatformError.PlatformError, FileSystem.FileSystem | Path.Path> =>
 	Effect.gen(function* () {
 		const fs = yield* FileSystem.FileSystem;
 		const path = yield* Path.Path;
-		const { projectRoot } = resolved;
-		const declared = effectiveFileOf(resolved);
 		const project: BoundaryAnchor = { path: projectRoot, real: yield* fs.realPath(projectRoot) };
 		const declaredCheckouts = Object.entries(declared.checkouts ?? {}).map(([name, checkout]) => ({
 			name,
@@ -696,8 +713,15 @@ const placeCheckouts = (
 		const byDepth = [...declaredCheckouts].sort((a, b) => depth(a.dir) - depth(b.dir));
 		const firstPass = new Map<string, Boundary>();
 		const seen: Array<KnownCheckout> = [];
-		for (const { name, dir } of byDepth) {
+		for (const { name, checkout, dir } of byDepth) {
 			const placed = yield* resolveBoundary({ target: dir, anchors: [project], checkouts: seen });
+			// A checkout at or above the project root would make the consumer's own config and files checkout content.
+			if (placed._tag === "resolved" && withinRoot(placed.real, project.real, path)) {
+				return yield* new BundleSetConfigError({
+					reason: `checkout "${name}" may not be the project root or contain it (${placed.real}); declare the repository it holds, or move the project`,
+					declarations: [`[checkouts.${name}] path = ${JSON.stringify(checkout.path)}`],
+				});
+			}
 			firstPass.set(name, placed);
 			if (placed._tag === "resolved") seen.push({ name, real: placed.real });
 		}
@@ -762,8 +786,10 @@ const placeDraft = (
 						draft.root,
 						"directory",
 						placed.link,
+						placed.reason,
 					),
 				}),
+				readOnlyBy: accessOf(placed.checkout) === "read" ? [placed.checkout] : [],
 			} satisfies Draft;
 		}
 		const innermost = placed.within.at(-1);
@@ -773,6 +799,7 @@ const placeDraft = (
 			checkout: innermost === undefined ? draft.checkout : Option.some(innermost),
 			purpose: innermost === undefined ? draft.purpose : purposeOf(innermost),
 			within: placed.within,
+			readOnlyBy: placed.within.filter((name) => accessOf(name) === "read"),
 			real: placed._tag === "resolved" ? Option.some(placed.real) : Option.none(),
 			blocked: placed._tag === "absent" ? Option.some({ state: "not-mounted" as const, issues: [] }) : Option.none(),
 		} satisfies Draft;
@@ -812,6 +839,8 @@ export interface OwnBundlePlacement {
 	readonly access: Access;
 	/** The innermost declared checkout that contains it, or the one whose link refused it. */
 	readonly checkout: Option.Option<string>;
+	/** The declared checkouts whose `access = "read"` made it read-only. */
+	readonly readOnlyBy: ReadonlyArray<string>;
 	/** The one `bundle-config-invalid` finding when `invalid`, at the consumer's severity. */
 	readonly issues: ReadonlyArray<Diagnostic>;
 }
@@ -829,18 +858,77 @@ export interface OwnBundlePlacement {
  */
 export const placeOwnBundle = (
 	resolved: ResolvedProjectConfig,
-): Effect.Effect<OwnBundlePlacement, PlatformError.PlatformError, FileSystem.FileSystem | Path.Path> =>
+): Effect.Effect<
+	OwnBundlePlacement,
+	BundleSetConfigError | PlatformError.PlatformError,
+	FileSystem.FileSystem | Path.Path
+> =>
 	Effect.gen(function* () {
 		const fs = yield* FileSystem.FileSystem;
 		const path = yield* Path.Path;
-		const placement = yield* placeCheckouts(resolved);
+		const placement = yield* placeCheckouts(resolved.projectRoot, effectiveFileOf(resolved));
 		const draft = yield* placeDraft(placement, resolved.config, ownDraft(resolved, path));
 		return {
 			state: yield* placedState(fs, draft),
 			access: draft.access,
 			checkout: draft.checkout,
+			readOnlyBy: draft.readOnlyBy,
 			issues: Option.isSome(draft.blocked) ? draft.blocked.value.issues : [],
 		};
+	});
+
+/**
+ * Where the boundary rule places one path a writer is about to create or stat (`okfit init`'s targets).
+ *
+ * @public
+ */
+export interface PathPlacement {
+	readonly path: string;
+	/** The checkout whose stored link (or unreadable path) the path goes through, when it leaves one. */
+	readonly leaves: Option.Option<{
+		readonly checkout: string;
+		readonly link: string;
+		readonly reason: "link" | "unreadable";
+	}>;
+	/** The declared checkouts whose real directory contains the path, outermost first. */
+	readonly within: ReadonlyArray<string>;
+	/** Those of them whose `access = "read"` forbid a write there. */
+	readonly readOnlyBy: ReadonlyArray<string>;
+}
+
+/**
+ * Places `paths` by the one boundary rule against the checkouts `declared` (the consumer's config, local overlay
+ * included) states, from `projectRoot`, so a writer that never builds a bundle set (`okfit init`) asks the same
+ * question every reader does before it stats or writes anything there. Nothing beyond each path's prefixes is touched.
+ *
+ * @public
+ */
+export const placePaths = (input: {
+	readonly projectRoot: string;
+	readonly declared: OkfitConfig;
+	readonly paths: ReadonlyArray<string>;
+}): Effect.Effect<
+	ReadonlyArray<PathPlacement>,
+	BundleSetConfigError | PlatformError.PlatformError,
+	FileSystem.FileSystem | Path.Path
+> =>
+	Effect.gen(function* () {
+		const placement = yield* placeCheckouts(input.projectRoot, input.declared);
+		const out: Array<PathPlacement> = [];
+		for (const target of input.paths) {
+			const placed = yield* resolveBoundary({ target, anchors: placement.anchors, checkouts: placement.known });
+			const within = placed._tag === "leaves" ? [placed.checkout] : placed.within;
+			out.push({
+				path: target,
+				leaves:
+					placed._tag === "leaves"
+						? Option.some({ checkout: placed.checkout, link: placed.link, reason: placed.reason })
+						: Option.none(),
+				within,
+				readOnlyBy: within.filter((name) => placement.accessOf(name) === "read"),
+			});
+		}
+		return out;
 	});
 
 /**
@@ -888,7 +976,7 @@ export const resolveBundleSet = (
 		// outside that checkout; a link stored anywhere else belongs to the consumer and is followed. Every path this
 		// treats as a checkout directory, a bundle root, a bundle's or a checkout's okfit.toml, or a reference root is
 		// placed by `resolveBoundary`, whichever table named it and however it is spelled.
-		const placement = yield* placeCheckouts(resolved);
+		const placement = yield* placeCheckouts(projectRoot, declared);
 		const { project, placedCheckouts, known, anchors, declaredCheckouts, accessOf, purposeOf } = placement;
 		const place = (draft: Draft) => placeDraft(placement, consumerConfig, draft);
 
@@ -896,10 +984,23 @@ export const resolveBundleSet = (
 		const checkouts: Array<CheckoutEntry> = [];
 		const checkoutDrafts: Array<Draft> = [];
 		const consumed = new Set<string>();
+		// A failure to read what a checkout controls (its directory, its root config, its discovery walk) means its
+		// content cannot be judged: a finding, never a failed command (a checkout must not make every run exit 3).
+		const unreadableIssue = (name: string, file: string, error: unknown) =>
+			severityIssue(
+				consumerConfig,
+				"bundle-config-invalid",
+				file,
+				`checkout "${name}": ${file} could not be read (${error instanceof Error ? error.message : String(error)}), so the bundles of checkout "${name}" were not resolved`,
+			);
 		for (const { name, checkout, dir } of declaredCheckouts) {
-			const placed = placedCheckouts.get(name) as Boundary;
+			const placedFirst = placedCheckouts.get(name) as Boundary;
+			const listed =
+				placedFirst._tag === "resolved" ? yield* Effect.result(hasEntries(fs, placedFirst.real)) : undefined;
+			const placed: Boundary =
+				listed?._tag === "Failure" ? { _tag: "leaves", checkout: name, link: dir, reason: "unreadable" } : placedFirst;
 			const real = placed._tag === "resolved" ? placed.real : undefined;
-			const present = real !== undefined && (yield* hasEntries(fs, real));
+			const present = listed?._tag === "Success" && listed.success;
 			const access = accessOf(name);
 			const declaredIn = origin("checkouts", name);
 			const purpose = purposeOf(name);
@@ -919,7 +1020,9 @@ export const resolveBundleSet = (
 						consumerConfig,
 						"bundle-config-invalid",
 						dir,
-						`checkout "${name}": its path goes through a link stored in checkout "${placed.checkout}" that leaves the checkout (${placed.link}), or one that cannot be resolved, so checkout "${name}" was not used and none of its bundles were resolved`,
+						placed.reason === "link"
+							? `checkout "${name}": its path goes through a link stored in checkout "${placed.checkout}" that leaves the checkout (${placed.link}), or one that cannot be resolved, so checkout "${name}" was not used and none of its bundles were resolved`
+							: `checkout "${name}": its path goes through a path inside checkout "${placed.checkout}" that cannot be read (${placed.link}), so containment cannot be proved; checkout "${name}" was not used and none of its bundles were resolved`,
 					),
 				);
 				continue;
@@ -949,9 +1052,22 @@ export const resolveBundleSet = (
 						`checkout "${name}": its okfit.toml is a link that leaves the checkout (${rootPlaced._tag === "leaves" ? rootPlaced.link : rootConfigFile}), so it was not read; the bundles of checkout "${name}" were not resolved`,
 					),
 				);
-			} else if (rootPlaced?._tag === "resolved" && (yield* fileExists(fs, rootConfigFile))) {
-				const rootConfig = yield* readConfigFile(rootConfigFile);
-				if (!rootConfig.ok) {
+			} else if (rootPlaced?._tag === "resolved") {
+				const rootRead = yield* Effect.result(
+					Effect.flatMap(fileExists(fs, rootConfigFile), (exists) =>
+						exists
+							? Effect.map(readConfigFile(rootConfigFile), Option.some)
+							: Effect.succeed(Option.none<ConfigRead>()),
+					),
+				);
+				const rootConfig: ConfigRead | undefined =
+					rootRead._tag === "Success" ? Option.getOrUndefined(rootRead.success) : undefined;
+				if (rootRead._tag === "Failure") {
+					candidates = [];
+					issues.push(...unreadableIssue(name, rootConfigFile, rootRead.failure));
+				} else if (rootConfig === undefined) {
+					// no root config: `bundles = [...]` names directories directly
+				} else if (!rootConfig.ok) {
 					// The checkout's own config is the only way to know which bundles it holds: resolve none of them.
 					candidates = [];
 					issues.push(
@@ -963,7 +1079,13 @@ export const resolveBundleSet = (
 						),
 					);
 				} else if (rootConfig.config.bundle_set !== undefined) {
-					const discovered = yield* discover(dir, rootConfig.config.bundle_set.discover, { anchors, checkouts: known });
+					// The checkout's own globs and tree drive its walk: a glob that does not compile or a walk that fails is
+					// that checkout's finding, not a set that cannot exist.
+					const walked = yield* Effect.result(
+						discover(dir, rootConfig.config.bundle_set.discover, { anchors, checkouts: known }),
+					);
+					const discovered = walked._tag === "Success" ? walked.success : { bundles: [], rejected: [] };
+					if (walked._tag === "Failure") issues.push(...unreadableIssue(name, rootConfigFile, walked.failure));
 					issues.push(...rejectedIssues(consumerConfig, discovered.rejected));
 					const wanted = checkout.bundles;
 					// A listed name discovery did not find is not mounted: the direct-naming fallback is for a checkout
@@ -1114,12 +1236,30 @@ export const resolveBundleSet = (
 							configPath: undefined,
 							issues: Option.isSome(draft.blocked) ? draft.blocked.value.issues : [],
 						}
-					: yield* readGoverning(draft.root, draft.real.value, {
-							issueConfig: consumerConfig,
-							...(innermost === undefined
-								? {}
-								: { untrusted: { checkout: innermost, bundle: draft.name, checkouts: known } }),
-						}),
+					: innermost === undefined
+						? yield* readGoverning(draft.root, draft.real.value, { issueConfig: consumerConfig })
+						: // A read the checkout makes fail (an unreadable directory or config) cannot be judged: the bundle is
+							// invalid with the finding and the rest of the set goes on.
+							yield* readGoverning(draft.root, draft.real.value, {
+								issueConfig: consumerConfig,
+								untrusted: { checkout: innermost, bundle: draft.name, checkouts: known },
+							}).pipe(
+								Effect.catch(() =>
+									Effect.succeed<Governing>({
+										state: "invalid",
+										...defaultGoverning,
+										configPath: undefined,
+										issues: escapeIssue(
+											consumerConfig,
+											{ checkout: innermost, bundle: draft.name },
+											draft.root,
+											"directory",
+											draft.root,
+											"unreadable",
+										),
+									}),
+								),
+							),
 			);
 		}
 		const configs = [...(own === undefined ? [] : [resolved.config]), ...[...governings.values()].map((g) => g.config)];
@@ -1144,6 +1284,7 @@ export const resolveBundleSet = (
 					profileName: resolved.profileName,
 					configPath: resolved.configPath,
 					access: draft.access,
+					...(draft.readOnlyBy.length > 0 ? { readOnlyBy: draft.readOnlyBy } : {}),
 					state: ownState,
 					declaredIn: "project",
 					checkout: draft.checkout,
@@ -1165,6 +1306,7 @@ export const resolveBundleSet = (
 				profileName: governing.profileName,
 				configPath: governing.configPath,
 				access: draft.access,
+				...(draft.readOnlyBy.length > 0 ? { readOnlyBy: draft.readOnlyBy } : {}),
 				state: governing.state,
 				declaredIn: draft.declaredIn,
 				checkout: draft.checkout,

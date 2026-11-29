@@ -3,6 +3,24 @@ import { BundleReadOnlyError } from "../errors.js";
 import type { BundleEntry } from "./set.js";
 
 /**
+ * Which checkout a read-only refusal names: the checkouts whose `access = "read"` narrowed the bundle, else the checkout
+ * it sits in (its own entry's `access` narrowed it).
+ *
+ * @public
+ */
+export const readOnlySource = (
+	entry: BundleEntry,
+): { readonly checkout?: string; readonly checkouts?: ReadonlyArray<string> } => {
+	const [first] = entry.readOnlyBy ?? [];
+	if (first !== undefined) {
+		return entry.readOnlyBy !== undefined && entry.readOnlyBy.length > 1
+			? { checkout: first, checkouts: entry.readOnlyBy }
+			: { checkout: first };
+	}
+	return Option.isSome(entry.checkout) ? { checkout: entry.checkout.value } : {};
+};
+
+/**
  * Lets a write into `entry` proceed only when its access is `read-write`.
  *
  * @remarks
@@ -18,7 +36,7 @@ export const assertWritable = (entry: BundleEntry): Effect.Effect<void, BundleRe
 				new BundleReadOnlyError({
 					bundle: entry.name,
 					root: entry.root,
-					...(Option.isSome(entry.checkout) ? { checkout: entry.checkout.value } : {}),
+					...readOnlySource(entry),
 				}),
 			);
 

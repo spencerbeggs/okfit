@@ -501,8 +501,9 @@ export class MoveError extends Schema.TaggedError<MoveError>()("MoveError", {
 
 /**
  * okfit's own writers (`sync`, `verify`, the migration fixes, `mv`) were asked to write into a bundle whose access is
- * `read`. Raised before any file changes. `checkout` names the checkout the bundle came from, when it came from one;
- * `root` is the absolute bundle root. A refused request, so exit 64.
+ * `read`. Raised before any file changes. `checkout` names the checkout whose `access = "read"` made it read-only (the
+ * first of `checkouts` when several did), else the checkout it came from, when it came from one; `root` is the
+ * absolute bundle root. A refused request, so exit 64.
  *
  * @public
  */
@@ -510,13 +511,18 @@ export class BundleReadOnlyError extends Schema.TaggedError<BundleReadOnlyError>
 	bundle: Schema.String,
 	root: Schema.String,
 	checkout: Schema.optionalKey(Schema.String),
+	/** Every declared checkout whose `access = "read"` made the bundle read-only, when more than one did. */
+	checkouts: Schema.optionalKey(Schema.Array(Schema.String)),
 }) {
 	override readonly [Runtime.errorExitCode] = 64;
 	override get message(): string {
+		const several = this.checkouts !== undefined && this.checkouts.length > 1 ? this.checkouts : undefined;
 		const where =
-			this.checkout === undefined
-				? `Its access is set by "access" under [bundles.${this.bundle}] in the config.`
-				: `It comes from checkout "${this.checkout}".`;
+			several !== undefined
+				? `Its access comes from checkouts ${several.map((name) => `"${name}"`).join(", ")}.`
+				: this.checkout === undefined
+					? `Its access is set by "access" under [bundles.${this.bundle}] in the config.`
+					: `It comes from checkout "${this.checkout}".`;
 		return `Bundle "${this.bundle}" is read-only in this repository. ${where}`;
 	}
 }

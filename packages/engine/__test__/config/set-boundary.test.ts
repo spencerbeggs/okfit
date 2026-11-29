@@ -3,12 +3,24 @@
 // cases are the path shapes the per-route checks missed: whoever names the path, and however it is spelled, a link
 // stored in a checkout is held to it.
 
-import { mkdir, readFile, rm, symlink } from "node:fs/promises";
+import { chmod, mkdir, readFile, rm, symlink } from "node:fs/promises";
 import { join } from "node:path";
 import { assert, describe, it } from "@effect/vitest";
-import { Effect, Option } from "effect";
+import { Effect, Layer, Option } from "effect";
+import { assertWritable } from "../../src/config/access.js";
+import { resolveBundleSet } from "../../src/config/set.js";
 import { withDir } from "../utils/git.js";
-import { entryNamed, recordedSetAt, setAt, touching, writeTree } from "../utils/set.js";
+import { TestPlatform } from "../utils/platform.js";
+import {
+	entryNamed,
+	gitAnswering,
+	makeDirs,
+	recordedSetAt,
+	resolvedAt,
+	setAt,
+	touching,
+	writeTree,
+} from "../utils/set.js";
 
 const OWN = '[bundle]\npath = "."\n';
 const SECRET = (prefix: string) => ({
@@ -337,6 +349,155 @@ describe("a reference root through each shape (case 10)", () => {
 				assert.deepStrictEqual(viaAlias.get("viaaliasok")?.local, Option.some(join(dir, "alias", "real")));
 				assert.deepStrictEqual(touching(calls, join(dir, "outside"), join(dir, "bundles", "shared", "leaves")), []);
 				assert.deepStrictEqual(gitCalls, []);
+			}),
+		),
+	);
+});
+
+describe("a checkout may not be the project root or contain it (Y3)", () => {
+	for (const at of [".", ".."]) {
+		it.effect(`[checkouts.x] path = "${at}" is a BundleSetConfigError naming the checkout`, () =>
+			withDir("okfit-y3-", (dir) =>
+				Effect.gen(function* () {
+					const project = join(dir, "p");
+					yield* writeTree(dir, {
+						"p/okfit.toml": `[bundle]\npath = "okf"\n[checkouts.whole]\nrepo = "acme/whole"\npath = "${at}"\n`,
+						"p/okf/index.md": "# x\n",
+					});
+					const resolved = yield* resolvedAt(project);
+					const error = yield* Effect.flip(resolveBundleSet(resolved)).pipe(
+						Effect.provide(Layer.merge(TestPlatform, gitAnswering(undefined))),
+					);
+					assert.strictEqual(error._tag, "BundleSetConfigError");
+					assert.include(error.message, 'checkout "whole" may not be the project root or contain it');
+					assert.include(error.message, `[checkouts.whole] path = "${at}"`);
+				}),
+			),
+		);
+	}
+
+	it.effect("a checkout outside the project stays allowed", () =>
+		withDir("okfit-y3-", (dir) =>
+			Effect.gen(function* () {
+				yield* writeTree(dir, {
+					"p/okfit.toml": `[bundle]\npath = "okf"\n[checkouts.private]\nrepo = "acme/private"\npath = "../private-okf"\nbundles = ["planning"]\n`,
+					"p/okf/index.md": "# x\n",
+					"private-okf/planning/okfit.toml": OWN,
+					"private-okf/planning/index.md": "# planning\n",
+				});
+				const set = yield* setAt(join(dir, "p"));
+				assert.strictEqual(entryNamed(set, "planning").state, "present");
+				assert.strictEqual(entryNamed(set, "planning").access, "read");
+			}),
+		),
+	);
+});
+
+describe.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+	"an unreadable directory inside a checkout is that bundle's finding, never a failed set (Y4)",
+	() => {
+		it.effect(
+			"the bundle is invalid, the other bundles still load, and the consumer-territory control still fails",
+			() =>
+				withDir("okfit-y4-", (dir) =>
+					Effect.gen(function* () {
+						yield* writeTree(dir, {
+							"okfit.toml": `[bundle]\npath = "okf"\n${shared("read-write", 'bundles = ["good", "kit"]\n')}[bundles.deep]\npath = "bundles/shared/locked/deep"\n`,
+							"okf/index.md": "# own\n",
+							"bundles/shared/good/okfit.toml": OWN,
+							"bundles/shared/good/index.md": "# good\n",
+							"bundles/shared/kit/okfit.toml": OWN,
+							"bundles/shared/locked/deep/okfit.toml": OWN,
+						});
+						const locked = [join(dir, "bundles", "shared", "kit"), join(dir, "bundles", "shared", "locked")];
+						yield* Effect.promise(async () => {
+							for (const d of locked) await chmod(d, 0);
+						});
+						const set = yield* setAt(dir).pipe(
+							Effect.ensuring(
+								Effect.promise(async () => {
+									for (const d of locked) await chmod(d, 0o755);
+								}),
+							),
+						);
+						assert.strictEqual(entryNamed(set, "okf").state, "present");
+						assert.strictEqual(entryNamed(set, "good").state, "present");
+						for (const name of ["kit", "deep"]) {
+							const entry = entryNamed(set, name);
+							assert.strictEqual(entry.state, "invalid", name);
+							assert.strictEqual(entry.issues.length, 1, name);
+							assert.strictEqual(entry.issues[0]?.code, "bundle-config-invalid", name);
+							assert.include(entry.issues[0]?.message ?? "", "cannot be read", name);
+							assert.include(entry.issues[0]?.message ?? "", 'checkout "shared"', name);
+						}
+
+						// the same failure in the consumer's own territory still propagates
+						yield* writeTree(dir, {
+							"okfit.toml": '[bundle]\npath = "okf"\n[bundles.mine]\npath = "mine/locked/deep"\n',
+						});
+						yield* makeDirs(dir, ["mine/locked/deep"]);
+						yield* Effect.promise(() => chmod(join(dir, "mine", "locked"), 0));
+						const failure = yield* Effect.flip(setAt(dir)).pipe(
+							Effect.ensuring(Effect.promise(() => chmod(join(dir, "mine", "locked"), 0o755))),
+						);
+						assert.strictEqual((failure as { readonly _tag: string })._tag, "PlatformError");
+					}),
+				),
+		);
+
+		it.effect("a checkout directory that cannot be listed is invalid with one finding, and the set resolves", () =>
+			withDir("okfit-y4-", (dir) =>
+				Effect.gen(function* () {
+					yield* writeTree(dir, {
+						"okfit.toml": `[bundle]\npath = "okf"\n${shared("read-write", 'bundles = ["kit"]\n')}`,
+						"okf/index.md": "# own\n",
+						"bundles/shared/kit/okfit.toml": OWN,
+					});
+					yield* Effect.promise(() => chmod(join(dir, "bundles", "shared"), 0));
+					const set = yield* setAt(dir).pipe(
+						Effect.ensuring(Effect.promise(() => chmod(join(dir, "bundles", "shared"), 0o755))),
+					);
+					assert.strictEqual(entryNamed(set, "okf").state, "present");
+					assert.strictEqual(set.checkouts[0]?.state, "invalid");
+					assert.deepStrictEqual(
+						set.bundles.map((b) => b.name),
+						["okf"],
+					);
+					assert.strictEqual(set.issues.length, 1);
+					assert.include(set.issues[0]?.message ?? "", "cannot be read");
+				}),
+			),
+		);
+	},
+);
+
+describe("the read-only refusal names the checkout whose access made it read (Y5)", () => {
+	it.effect("outer read, inner read-write: the refusal names outer, not inner", () =>
+		withDir("okfit-y5-", (dir) =>
+			Effect.gen(function* () {
+				yield* writeTree(dir, {
+					"okfit.toml": `${shared("read")}[checkouts.inner]\nrepo = "acme/inner"\npath = "bundles/shared/inner"\naccess = "read-write"\nbundles = ["team"]\n`,
+					"bundles/shared/inner/team/okfit.toml": OWN,
+				});
+				const team = entryNamed(yield* setAt(dir), "team");
+				assert.deepStrictEqual(team.checkout, Option.some("inner"));
+				assert.deepStrictEqual(team.readOnlyBy, ["shared"]);
+				const error = yield* Effect.flip(assertWritable(team));
+				assert.strictEqual(error.checkout, "shared");
+				assert.include(error.message, 'It comes from checkout "shared".');
+			}),
+		),
+	);
+
+	it.effect("two read checkouts that both contain the bundle are both named", () =>
+		withDir("okfit-y5-", (dir) =>
+			Effect.gen(function* () {
+				yield* writeTree(dir, {
+					"okfit.toml": `${shared("read")}[checkouts.inner]\nrepo = "acme/inner"\npath = "bundles/shared/inner"\naccess = "read"\nbundles = ["team"]\n`,
+					"bundles/shared/inner/team/okfit.toml": OWN,
+				});
+				const error = yield* Effect.flip(assertWritable(entryNamed(yield* setAt(dir), "team")));
+				assert.include(error.message, 'Its access comes from checkouts "shared", "inner".');
 			}),
 		),
 	);

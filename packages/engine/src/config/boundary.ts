@@ -30,15 +30,21 @@ export interface BoundaryAnchor {
  *   it, outermost first.
  * - `absent`: a segment is missing (or a file is used as a directory, or a consumer link chain loops or dangles);
  *   `real` is the real path of the part that exists with the rest appended lexically, and `within` as above.
- * - `leaves`: the path goes through `link`, a link stored inside the declared checkout `checkout` that leads out of it
- *   or cannot be resolved; nothing under its target was touched.
+ * - `leaves`: containment in the declared checkout `checkout` cannot be shown, so nothing under `link` was touched.
+ *   `reason` `link`: `link` is a link stored inside the checkout that leads out of it or cannot be resolved;
+ *   `unreadable`: `link` is a path inside the checkout the walk could not `lstat` (a permission failure, say).
  *
  * @internal
  */
 export type Boundary =
 	| { readonly _tag: "resolved"; readonly real: string; readonly within: ReadonlyArray<string> }
 	| { readonly _tag: "absent"; readonly real: string; readonly within: ReadonlyArray<string> }
-	| { readonly _tag: "leaves"; readonly checkout: string; readonly link: string };
+	| {
+			readonly _tag: "leaves";
+			readonly checkout: string;
+			readonly link: string;
+			readonly reason: "link" | "unreadable";
+	  };
 
 /** The most links a consumer chain may expand before the path counts as absent (Linux's `MAXSYMLINKS`). */
 const MAX_LINKS = 40;
@@ -69,10 +75,13 @@ const isAbsence = (error: PlatformError.PlatformError): boolean =>
  *   (a `realPath` of the consumer link would resolve the checkout's link unseen). More than {@link MAX_LINKS} consumer
  *   expansions, or a link whose text cannot be read, is `absent`.
  *
- * A `..` segment steps to the parent of the real directory the walk has reached, as the operating system does.
+ * A `..` in a link's text steps to the parent of the real directory the walk has reached, as the operating system
+ * does; a `..` in `target` itself (a path written in config) was already folded lexically by whoever built `target`.
  * Two declared checkouts with one real directory both hold every link in it. A directory swapped for a link while a
  * command runs is the exposure a single bundle has always had: the answer describes the disk when it was walked.
- * A failure to `lstat` other than absence propagates.
+ * A failure to `lstat` other than absence is `leaves` (`unreadable`) when the directory being read lies inside a
+ * declared checkout, so a checkout cannot fail a whole command by making its own content unreadable; in the
+ * consumer's territory it propagates.
  *
  * @internal
  */
@@ -117,17 +126,19 @@ export const resolveBoundary = (input: {
 				continue;
 			}
 			const next = path.join(current, segment);
-			const info = yield* fs.lstat(next).pipe(
-				Effect.map(Option.some),
-				Effect.catchIf(isAbsence, () => Effect.succeed(Option.none<FileSystem.File.Info>())),
-			);
-			if (Option.isNone(info)) return landed("absent", path.join(next, ...pending));
-			if (info.value.type === "SymbolicLink") {
-				const innermost = holding(current).at(-1);
+			const innermost = holding(current).at(-1);
+			const read = yield* Effect.result(fs.lstat(next));
+			if (read._tag === "Failure" && !isAbsence(read.failure)) {
+				if (innermost === undefined) return yield* Effect.fail(read.failure);
+				return { _tag: "leaves", checkout: innermost.name, link: next, reason: "unreadable" } as const;
+			}
+			if (read._tag === "Failure") return landed("absent", path.join(next, ...pending));
+			const info = read.success;
+			if (info.type === "SymbolicLink") {
 				if (innermost !== undefined) {
 					const real = yield* Effect.option(fs.realPath(next));
 					if (Option.isNone(real) || !withinRoot(innermost.real, real.value, path)) {
-						return { _tag: "leaves", checkout: innermost.name, link: next } as const;
+						return { _tag: "leaves", checkout: innermost.name, link: next, reason: "link" } as const;
 					}
 					current = real.value;
 					continue;
@@ -139,10 +150,38 @@ export const resolveBoundary = (input: {
 				pending.unshift(...text.value.split(/[\\/]+/).filter((part) => part !== ""));
 				continue;
 			}
-			if (info.value.type !== "Directory" && pending.length > 0) {
+			if (info.type !== "Directory" && pending.length > 0) {
 				return landed("absent", path.join(next, ...pending));
 			}
 			current = next;
 		}
 		return landed("resolved", current);
 	});
+
+/**
+ * The one text for a path the boundary rule refused, shared by the set's `bundle-config-invalid` finding and every
+ * refusal that quotes it: `subject` is the bundle's name (for `directory` and `okfit.toml`) or the path (for `path`).
+ *
+ * @public
+ */
+export const escapeText = (input: {
+	readonly subject: string;
+	readonly what: "directory" | "okfit.toml" | "path";
+	readonly checkout: string;
+	readonly link: string;
+	readonly reason: "link" | "unreadable";
+}): string => {
+	const { subject, what, checkout, link, reason } = input;
+	if (what === "path") {
+		return reason === "link"
+			? `${subject} goes through a link stored in checkout "${checkout}" that leaves the checkout (${link}), or one that cannot be resolved`
+			: `${subject} goes through a path inside checkout "${checkout}" that cannot be read (${link}), so containment cannot be proved`;
+	}
+	const head = `bundle "${subject}" of checkout "${checkout}"`;
+	if (reason === "unreadable") {
+		return `${head}: its ${what} goes through a path inside the checkout that cannot be read (${link}), so containment cannot be proved and it was not loaded`;
+	}
+	return what === "directory"
+		? `${head}: its directory goes through a link that leaves the checkout (${link}), or one that cannot be resolved, so it was not loaded`
+		: `${head}: its okfit.toml is a link that leaves the checkout or the bundle's directory (${link}), so it was not loaded`;
+};

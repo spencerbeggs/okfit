@@ -8,9 +8,10 @@
 // OkfitPlatform's services, re-exported so a front end's inferred command types
 // can name them through this package (TS 7.1 TS2883).
 export type { AppDirs, Xdg, XdgEnvError } from "@effected/xdg";
-export { assertWritable, writableOf } from "./config/access.js";
+export { assertWritable, readOnlySource, writableOf } from "./config/access.js";
 export type { DiscoveredConfig } from "./config/anchor.js";
 export { resolveBundleRoot, resolveProjectRoot } from "./config/anchor.js";
+export { escapeText } from "./config/boundary.js";
 export type { ContextBundle, ContextSetOptions, ContextSetResult } from "./config/contextBundles.js";
 export { runContextSet } from "./config/contextBundles.js";
 export { buildConfigLayer, provideConfig } from "./config/layer.js";
@@ -25,6 +26,7 @@ export type {
 	BundleState,
 	CheckoutEntry,
 	OwnBundlePlacement,
+	PathPlacement,
 	ReferenceRoot,
 } from "./config/set.js";
 export {
@@ -32,6 +34,7 @@ export {
 	UnknownBundleError,
 	describesOwnBundle,
 	placeOwnBundle,
+	placePaths,
 	resolveBundleSet,
 	selectBundles,
 } from "./config/set.js";

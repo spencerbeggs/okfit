@@ -2,13 +2,14 @@
 // recording filesystem, which must show that the walk only `lstat`s prefixes, `realPath`s a link held by a checkout and
 // `readLink`s a consumer's link, and never touches anything under a refused link's target.
 
-import { mkdir, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { assert, describe, it } from "@effect/vitest";
 import { Effect } from "effect";
 import type { Boundary, KnownCheckout } from "../../src/config/boundary.js";
 import { resolveBoundary } from "../../src/config/boundary.js";
 import { withDir } from "../utils/git.js";
+import { TestPlatform } from "../utils/platform.js";
 import { recordingPlatform } from "../utils/references.js";
 import { touching } from "../utils/set.js";
 
@@ -63,7 +64,12 @@ const tree = (dir: string) =>
 
 type Expected =
 	| { readonly _tag: "resolved" | "absent"; readonly real: string; readonly within: ReadonlyArray<string> }
-	| { readonly _tag: "leaves"; readonly checkout: string; readonly link: string };
+	| {
+			readonly _tag: "leaves";
+			readonly checkout: string;
+			readonly link: string;
+			readonly reason: "link" | "unreadable";
+	  };
 
 describe("resolveBoundary", () => {
 	const cases: ReadonlyArray<readonly [string, string, (dir: string) => Expected]> = [
@@ -93,35 +99,35 @@ describe("resolveBoundary", () => {
 		[
 			"a checkout link that leaves",
 			"p/bundles/shared/out/secret",
-			(d) => ({ _tag: "leaves", checkout: "shared", link: join(d, "p/bundles/shared/out") }),
+			(d) => ({ _tag: "leaves", checkout: "shared", link: join(d, "p/bundles/shared/out"), reason: "link" }),
 		],
 		[
 			"the same link reached through a consumer alias",
 			"p/alias/out/secret",
-			(d) => ({ _tag: "leaves", checkout: "shared", link: join(d, "p/bundles/shared/out") }),
+			(d) => ({ _tag: "leaves", checkout: "shared", link: join(d, "p/bundles/shared/out"), reason: "link" }),
 		],
 		[
 			"a consumer link whose text runs through a checkout link that leaves",
 			"p/chain/secret",
-			(d) => ({ _tag: "leaves", checkout: "shared", link: join(d, "p/bundles/shared/out") }),
+			(d) => ({ _tag: "leaves", checkout: "shared", link: join(d, "p/bundles/shared/out"), reason: "link" }),
 		],
 		[
 			"a dangling checkout link",
 			"p/bundles/shared/dang",
-			(d) => ({ _tag: "leaves", checkout: "shared", link: join(d, "p/bundles/shared/dang") }),
+			(d) => ({ _tag: "leaves", checkout: "shared", link: join(d, "p/bundles/shared/dang"), reason: "link" }),
 		],
 		// the consumer's link is followed: the absent path is where it points
 		["a dangling consumer link", "p/cdang/x", (d) => ({ _tag: "absent", real: join(d, "p/nowhere/x"), within: [] })],
 		[
 			"a checkout link loop",
 			"p/bundles/shared/loop1",
-			(d) => ({ _tag: "leaves", checkout: "shared", link: join(d, "p/bundles/shared/loop1") }),
+			(d) => ({ _tag: "leaves", checkout: "shared", link: join(d, "p/bundles/shared/loop1"), reason: "link" }),
 		],
 		["a consumer link loop", "p/l1", (d) => ({ _tag: "absent", real: join(d, "p/l1"), within: [] })],
 		[
 			"a checkout link to another declared checkout",
 			"p/bundles/shared/tod",
-			(d) => ({ _tag: "leaves", checkout: "shared", link: join(d, "p/bundles/shared/tod") }),
+			(d) => ({ _tag: "leaves", checkout: "shared", link: join(d, "p/bundles/shared/tod"), reason: "link" }),
 		],
 		[
 			"a nested checkout's own content",
@@ -131,7 +137,7 @@ describe("resolveBoundary", () => {
 		[
 			"a nested checkout's link up into the outer one leaves the inner one",
 			"p/bundles/shared/inner/up/kit",
-			(d) => ({ _tag: "leaves", checkout: "inner", link: join(d, "p/bundles/shared/inner/up") }),
+			(d) => ({ _tag: "leaves", checkout: "inner", link: join(d, "p/bundles/shared/inner/up"), reason: "link" }),
 		],
 		[
 			"a checkout reached through a consumer link",
@@ -141,7 +147,7 @@ describe("resolveBoundary", () => {
 		[
 			"a link out stored in a checkout reached through a consumer link",
 			"p/linked/out/secret",
-			(d) => ({ _tag: "leaves", checkout: "realco", link: join(d, "realco/out") }),
+			(d) => ({ _tag: "leaves", checkout: "realco", link: join(d, "realco/out"), reason: "link" }),
 		],
 		[
 			"a consumer link's .. steps from the real directory it reached",
@@ -212,3 +218,41 @@ describe("resolveBoundary", () => {
 		),
 	);
 });
+
+describe.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+	"resolveBoundary and an unreadable directory",
+	() => {
+		it.effect("inside a checkout it is leaves (unreadable); in the consumer's territory the failure propagates", () =>
+			withDir("okfit-boundary-", (dir) =>
+				Effect.gen(function* () {
+					const p = join(dir, "p");
+					yield* Effect.promise(async () => {
+						await mkdir(join(p, "bundles", "shared", "locked", "kit"), { recursive: true });
+						await mkdir(join(p, "mine", "locked", "kit"), { recursive: true });
+						await chmod(join(p, "bundles", "shared", "locked"), 0);
+						await chmod(join(p, "mine", "locked"), 0);
+					});
+					const run = (target: string) =>
+						resolveBoundary({
+							target,
+							anchors: [{ path: p, real: p }],
+							checkouts: [{ name: "shared", real: join(p, "bundles", "shared") }],
+						}).pipe(Effect.provide(TestPlatform));
+					const inside = yield* run(join(p, "bundles", "shared", "locked", "kit")).pipe(
+						Effect.ensuring(Effect.promise(() => chmod(join(p, "bundles", "shared", "locked"), 0o755))),
+					);
+					assert.deepStrictEqual(inside, {
+						_tag: "leaves",
+						checkout: "shared",
+						link: join(p, "bundles", "shared", "locked", "kit"),
+						reason: "unreadable",
+					});
+					const consumer = yield* Effect.flip(run(join(p, "mine", "locked", "kit"))).pipe(
+						Effect.ensuring(Effect.promise(() => chmod(join(p, "mine", "locked"), 0o755))),
+					);
+					assert.strictEqual(consumer.reason._tag, "PermissionDenied");
+				}),
+			),
+		);
+	},
+);
