@@ -64,6 +64,11 @@ platform's own 10,000-character cap when both are near their own limit;
 that overflow is the platform's file-and-preview fallback to handle, not
 something these two caps guarantee against on their own.
 
+Every truncation (those two and the 3,000-byte `Checkouts` block) goes through `cap_bytes` in
+`orientation.sh`: a character-boundary, line-boundary cut that never pipes into `head -c` (a SIGPIPE there,
+under `pipefail`, ended the whole hook). Checkout text is untrusted; the contract is
+`okf/interfaces/plugin-hooks-contract.md`.
+
 `pluginfinity.config.ts` declares `SessionStart` orientation (no matcher)
 and `PostToolUse` validate on `Write|Edit|Bash` — **not** `PreToolUse`:
 `PreToolUse` fires before the edited file exists on disk, and `okfit

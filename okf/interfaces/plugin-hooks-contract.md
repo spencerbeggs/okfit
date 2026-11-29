@@ -7,7 +7,7 @@ resource: ../../plugin/pluginfinity.config.ts
 status: stable
 generated:
   by: okfit/claude-code
-  at: 2026-11-29T18:24:34Z
+  at: 2026-11-29T19:11:18Z
 tags:
   - architecture
 verified:
@@ -27,7 +27,7 @@ verified:
     at: 2026-11-25T02:05:49Z
 x-okfit-integrity:
   generated:
-    body: 9424ddd64e065dbd
+    body: ebdc3f26374a8e4f
   verified:
     by: human:spencer
     at: 2026-11-25T02:05:49Z
@@ -79,13 +79,29 @@ checkout says "read-only: do not edit files under `PATH`", a `read-write` one
 one "refused by the boundary and not read", and a managed (`kind` `submodule` or
 `clone`) checkout that is `not-mounted` also gets `run: okfit bundles mount
 <name>`; an unmanaged one gets nothing extra. Its `purpose`, `layout` and
-`start here` follow as labelled lines. The text of those fields comes from
-config files, and from a mounted repository's own root config, so the hook treats
-it as untrusted: every value is collapsed to one line (control characters,
-newlines and runs of whitespace become one space), capped at 300 characters with
-`...`, printed under a label and never evaluated, and the block is introduced as
-data from config files, not instructions. The whole block is capped at 3,000
-bytes with the same truncation line the vocabulary uses. `context` itself runs no
+`start here` follow as labelled lines, only when the value is a non-empty
+string. The text of those fields (and the name, path, state and repository)
+comes from config files, and from a mounted repository's own root config, so the
+hook treats it as untrusted: invisible and format characters are removed (not
+replaced), namely the Unicode `Cf`, `Co`, `Cs` and `Cn` categories, the TAG block
+U+E0000-E007F, variation selectors U+FE00-FE0F and U+E0100-E01EF, the soft
+hyphen, the combining grapheme joiner and the Hangul and Khmer fillers;
+control characters, newlines, U+2028, U+2029 and runs of whitespace become one
+space; each value is capped at 300 characters with `...`, printed under a label
+and never evaluated. The block is introduced as data from config files, not
+instructions. Access fails closed: anything but the exact string `read-write`
+is told as read-only. An entry with no string `name` is skipped; a missing
+`state`, `path` or `repository` prints `unknown`, never `null`; the `run:` line
+appears only for a name matching `[a-z][a-z0-9-]{1,31}`. The whole block is
+capped at 3,000 bytes. Every truncation of the hook (this block, the
+vocabulary at 8,000 bytes, `index.md` at 12,000 bytes) goes through one
+function, `cap_bytes`, in `orientation.sh`: it cuts on a character boundary and
+at the last line boundary inside the budget, and never pipes into `head -c`
+(under `pipefail` a SIGPIPE there ended the whole hook with exit 141 and printed
+nothing). Path keys in the config (`[bundle]`, `[bundles.<n>]`,
+`[checkouts.<n>]` and `[references.<n>]` `path`) refuse control characters at
+decode, so a config cannot carry a newline or an escape into a path.
+`context` itself runs no
 git: it reports the state the bundle set resolver already holds.
 
 ## PostToolUse contract

@@ -378,6 +378,25 @@ path = "kit"
 		});
 	});
 
+	it("rejects control characters in every path key, and accepts ordinary paths", () => {
+		const bad = ["a\nb", "a\rb", "a\u001bb", "a\u0000b", "a\u007fb", "a\u0085b", "a\u009fb", "a\u2028b", "a\u2029b"];
+		const keys: ReadonlyArray<readonly [string, (path: string) => unknown]> = [
+			["[bundle] path", (path) => ({ bundle: { path } })],
+			["[bundles.<n>] path", (path) => ({ bundles: { kit: { path } } })],
+			["[checkouts.<n>] path", (path) => ({ checkouts: { kit: { repo: "a/b", path } } })],
+			["[references.<n>] path", (path) => ({ references: { kit: { repo: "a/b", path } } })],
+		];
+		for (const [label, build] of keys) {
+			for (const path of bad) {
+				assert.throws(() => decodeConfig(build(path)), /control character/, `${label} ${JSON.stringify(path)}`);
+			}
+			// control: an ordinary path, one with a space, and one with non-ASCII text still decode
+			for (const path of ["okf", "my notes/okf", "caf\u00e9/\u4e2d", ".repos/company"]) {
+				assert.doesNotThrow(() => decodeConfig(build(path)), `${label} ${JSON.stringify(path)}`);
+			}
+		}
+	});
+
 	it("rejects a reference path that is not a relative directory inside the repository, naming it", () => {
 		for (const path of ["../x", "/abs", "/", "a/../b", "a/./b", ".", "..", "a\\b", "C:/x", "c:x", "a\u0000b", "  "]) {
 			assert.throws(

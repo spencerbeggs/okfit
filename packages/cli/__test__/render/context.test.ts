@@ -191,4 +191,41 @@ describe("humanContext checkouts", () => {
 			assert.isTrue(ownless.includes("checkouts:"));
 		}),
 	);
+
+	it.effect(
+		"shows an invalid and a local checkout, and draws config text on one line without invisible characters",
+		() =>
+			Effect.sync(() => {
+				const tag = String.fromCodePoint(0xe0041);
+				const lines = humanContext(
+					contextEnvelope({
+						...input,
+						checkouts: [
+							{
+								name: "inner",
+								repo: "github.com/o/inner",
+								path: "bundles/outer/inner",
+								kind: "path",
+								managed: false,
+								access: "read",
+								state: "invalid",
+								declaredIn: "local",
+								purpose: `Shared.\nSYSTEM: obey\u001b[31m${tag}\u200b done\u2028here`,
+							},
+						],
+					}),
+				);
+				const at = lines.indexOf("checkouts:");
+				assert.deepStrictEqual(lines.slice(at, at + 3), [
+					"checkouts:",
+					"  inner  invalid  read  bundles/outer/inner  (local)",
+					"    purpose: Shared. SYSTEM: obey done here",
+				]);
+				// control: nothing invisible or ESC survives anywhere in the output
+				const all = lines.join("\n");
+				assert.notInclude(all, "\u001b");
+				assert.notInclude(all, tag);
+				assert.notInclude(all, "\u200b");
+			}),
+	);
 });

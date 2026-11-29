@@ -1,3 +1,5 @@
+import { symlink } from "node:fs/promises";
+import { join } from "node:path";
 import { assert, describe, it } from "@effect/vitest";
 import { Effect } from "effect";
 import { runContextSet } from "../../src/config/contextBundles.js";
@@ -159,5 +161,34 @@ describe("runContextSet", () => {
 				assert.deepStrictEqual(out.checkouts, []);
 			}),
 		),
+	);
+
+	it.effect(
+		"an invalid checkout (its path leaves another checkout by a link) is listed with its state, and a local one says so",
+		() =>
+			withDir("okfit-setctx-", (dir) =>
+				Effect.gen(function* () {
+					yield* writeTree(dir, {
+						"okfit.toml":
+							'[bundle]\npath = "okf"\n[checkouts.outer]\nrepo = "o/outer"\npath = "bundles/outer"\n[checkouts.inner]\nrepo = "o/inner"\npath = "bundles/outer/inner"\naccess = "read"\n',
+						"okfit.local.toml": '[checkouts.mine]\nrepo = "o/mine"\npath = "mine"\nkind = "clone"\n',
+						"okf/index.md": "# Index\n",
+						"bundles/outer/README.md": "outer\n",
+						"outside/okfit.toml": own(),
+						"outside/index.md": "# Secret\n",
+					});
+					yield* Effect.promise(() => symlink("../../outside", join(dir, "bundles", "outer", "inner")));
+					const set = yield* setAt(dir);
+					const out = yield* runContextSet({ set }).pipe(Effect.provide(TestPlatform));
+					const byName = new Map(out.checkouts.map((c) => [c.name, c]));
+					assert.strictEqual(byName.get("inner")?.state, "invalid");
+					assert.strictEqual(byName.get("inner")?.access, "read");
+					assert.strictEqual(byName.get("outer")?.state, "present");
+					assert.strictEqual(byName.get("mine")?.declaredIn, "local");
+					assert.strictEqual(byName.get("mine")?.state, "not-mounted");
+					assert.strictEqual(byName.get("mine")?.managed, true);
+					assert.strictEqual(byName.get("outer")?.declaredIn, "project");
+				}),
+			),
 	);
 });

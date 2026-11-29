@@ -1,12 +1,13 @@
 import type { ContextEnvelope, ContextType } from "@okfit/engine";
+import { oneLine } from "./text.js";
 
 /** `kind (a | b)` for an enum field, `resource (path)` for a path field, bare `layer` for free text. */
 const renderField = (field: ContextType["fields"][number]): string =>
 	field.values !== null
-		? `${field.name} (${field.values.map((v) => v.name).join(" | ")})`
+		? `${oneLine(field.name)} (${field.values.map((v) => oneLine(v.name)).join(" | ")})`
 		: field.kind !== null
-			? `${field.name} (${field.kind})`
-			: field.name;
+			? `${oneLine(field.name)} (${field.kind})`
+			: oneLine(field.name);
 
 /**
  * The constraint lines under one type bullet (issue #33): what `validate`
@@ -14,7 +15,9 @@ const renderField = (field: ContextType["fields"][number]): string =>
  * not from a lint error. Empty for a type that declares none.
  */
 const constraintLines = (type: ContextType): ReadonlyArray<string> => [
-	...(type.required !== null && type.required.length > 0 ? [`    required: ${type.required.join(", ")}`] : []),
+	...(type.required !== null && type.required.length > 0
+		? [`    required: ${type.required.map(oneLine).join(", ")}`]
+		: []),
 	...(type.require_verified === true ? ["    verified: required"] : []),
 	...(type.fields.length > 0 ? [`    fields: ${type.fields.map(renderField).join(", ")}`] : []),
 ];
@@ -48,9 +51,9 @@ const bundleListLines = (envelope: ContextEnvelope): ReadonlyArray<string> => {
 	return [
 		"bundles:",
 		...bundles.flatMap((b) => [
-			`  ${b.name}  ${b.state}  ${b.access}  ${b.path}${b.declared_in === "local" ? "  (local)" : ""}`,
-			...(b.description === null ? [] : [`    description: ${b.description}`]),
-			...(b.purpose === null ? [] : [`    purpose: ${b.purpose}`]),
+			`  ${oneLine(b.name)}  ${b.state}  ${b.access}  ${oneLine(b.path)}${b.declared_in === "local" ? "  (local)" : ""}`,
+			...(b.description === null ? [] : [`    description: ${oneLine(b.description)}`]),
+			...(b.purpose === null ? [] : [`    purpose: ${oneLine(b.purpose)}`]),
 		]),
 	];
 };
@@ -66,10 +69,10 @@ const checkoutLines = (envelope: ContextEnvelope): ReadonlyArray<string> => {
 	return [
 		"checkouts:",
 		...checkouts.flatMap((c) => [
-			`  ${c.name}  ${c.state}  ${c.access}  ${c.path}${c.declared_in === "local" ? "  (local)" : ""}`,
-			...(c.purpose === undefined ? [] : [`    purpose: ${c.purpose}`]),
-			...(c.layout === undefined ? [] : [`    layout: ${c.layout}`]),
-			...(c.start_here === undefined ? [] : [`    start here: ${c.start_here}`]),
+			`  ${oneLine(c.name)}  ${c.state}  ${c.access}  ${oneLine(c.path)}${c.declared_in === "local" ? "  (local)" : ""}`,
+			...(c.purpose === undefined ? [] : [`    purpose: ${oneLine(c.purpose)}`]),
+			...(c.layout === undefined ? [] : [`    layout: ${oneLine(c.layout)}`]),
+			...(c.start_here === undefined ? [] : [`    start here: ${oneLine(c.start_here)}`]),
 		]),
 	];
 };
@@ -131,8 +134,8 @@ const humanBundle = (envelope: ContextEnvelope, bundleRoot: string, notMounted?:
 	...checkoutLines(envelope),
 	"",
 	"types:",
-	...envelope.types.flatMap((t) => [`  ${t.name}  ${t.description ?? ""}`, ...constraintLines(t)]),
+	...envelope.types.flatMap((t) => [`  ${oneLine(t.name)}  ${oneLine(t.description ?? "")}`, ...constraintLines(t)]),
 	"",
 	"tags:",
-	...envelope.tags.map((t) => `  ${t.name}  ${t.description ?? ""}`),
+	...envelope.tags.map((t) => `  ${oneLine(t.name)}  ${oneLine(t.description ?? "")}`),
 ];
