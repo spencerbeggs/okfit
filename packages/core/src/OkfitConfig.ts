@@ -269,7 +269,7 @@ const repoField = (title: string, description: string) =>
 		Schema.makeFilter(
 			(value: string) =>
 				Option.isSome(RepoIdentity.normalize(value)) ||
-				`Expected a repository as "owner/name" or a GitHub URL, got ${JSON.stringify(value)}`,
+				`Expected a repository as "owner/name" (GitHub), "host/owner/name", or an https, ssh or scp URL (an owner containing a dot needs its host, as in gitlab.com/my.group/proj), got ${JSON.stringify(value)}`,
 		),
 	);
 

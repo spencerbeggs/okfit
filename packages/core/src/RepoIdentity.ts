@@ -3,20 +3,15 @@ import { Option } from "effect";
 
 const WHITESPACE = /\s/;
 
-// The text without its trailing slashes. An index scan, not `/\/+$/`: the address is untrusted and a backtracking
-// pattern is quadratic on a long run of slashes that does not end the string. The kit's `strict` refuses a trailing
-// `/`, and okfit's identity has always dropped them.
-const withoutTrailingSlashes = (value: string): string => {
+// Drops trailing slashes before the kit reads the address (its `strict` refuses a trailing `/`, and okfit's identity has
+// always dropped them), except from the shorthand: `owner/name/` is a path of three segments the way git reads it, so
+// it has no identity. An index scan, not `/\/+$/`: the address is untrusted and a backtracking pattern is quadratic on a
+// long run of slashes that does not end the string.
+const dropTrailingSlashes = (value: string): Option.Option<string> => {
 	let end = value.length;
 	while (end > 0 && value.charCodeAt(end - 1) === 47) end--;
-	return value.slice(0, end);
-};
-
-// Trailing slashes are dropped before the kit reads the address (its `strict` refuses a trailing `/`), except from
-// the shorthand: `owner/name/` is a path of three segments the way git reads it, not `owner/name`.
-const withoutSlashes = (value: string): Option.Option<string> => {
-	const text = withoutTrailingSlashes(value);
-	if (text === value || text.split("/").length !== 2) return Option.some(text);
+	const text = value.slice(0, end);
+	if (end === value.length || text.split("/").length !== 2) return Option.some(text);
 	return Option.exists(GitRemote.parse(value), (form) => form._tag === "GitRemotePath")
 		? Option.none()
 		: Option.some(text);
@@ -32,8 +27,10 @@ const withoutSlashes = (value: string): Option.Option<string> => {
  * an IPv6 literal and the scp-versus-path ambiguity are decided there) with `defaultHost: "github.com"`,
  * `foldCase: "always"`, `minSegments: 2` and `strict: true`: a scheme-less path is exactly `owner/name` shorthand or
  * `host/owner/name`, and the path needs at least two segments after the host. okfit's own rule is the pre-check: a value
- * carrying whitespace, `?` or `#` does not normalise, and trailing slashes are dropped before the kit reads it (except from the shorthand: `owner/name/` has no identity). Under `strict` an empty, bare `.git` or doubled-`.git` name
- * has no identity either.
+ * carrying whitespace, `?` or `#` does not normalise, and trailing slashes are dropped before the kit reads it (except
+ * from the shorthand: `owner/name/` has no identity). Under `strict` an empty, bare `.git` or doubled-`.git` name has no
+ * identity either. An owner containing a dot is not shorthand (`my.group/proj`), because the kit reads a first segment
+ * holding a dot as a host; it needs its host spelled out, as in `gitlab.com/my.group/proj`.
  */
 export class RepoIdentity {
 	private constructor() {}
@@ -43,7 +40,7 @@ export class RepoIdentity {
 		if (value === "" || WHITESPACE.test(value) || value.includes("?") || value.includes("#")) {
 			return Option.none();
 		}
-		return Option.flatMap(withoutSlashes(value), (text) =>
+		return Option.flatMap(dropTrailingSlashes(value), (text) =>
 			Option.map(
 				GitRemote.parseIdentity(text, { defaultHost: "github.com", foldCase: "always", minSegments: 2, strict: true }),
 				String,

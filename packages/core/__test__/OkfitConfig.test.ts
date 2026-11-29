@@ -426,6 +426,14 @@ path = "kit"
 		assert.strictEqual(Schema.decodeUnknownSync(Access)("read-write"), "read-write");
 	});
 
+	it("a repo that does not normalise lists every accepted form and the dotted-owner rule", () => {
+		assert.throws(
+			() => decodeConfig({ repo: "my.group/proj" }),
+			/"owner\/name" \(GitHub\), "host\/owner\/name", or an https, ssh or scp URL.*an owner containing a dot needs its host, as in gitlab\.com\/my\.group\/proj/,
+		);
+		assert.strictEqual(decodeConfig({ repo: "gitlab.com/my.group/proj" }).repo, "gitlab.com/my.group/proj");
+	});
+
 	it("accepts valid checkout branch names and refuses each rule's violation, naming the value", () => {
 		const branch = (value: string) => decodeConfig({ checkouts: { kit: { repo: "a/b", path: "x", branch: value } } });
 		for (const ok of ["main", "release/1.x", "feature/a-b_c", "@", "HEAD/x", "head", "a\u00a0b"]) {

@@ -117,12 +117,29 @@ describe("RepoIdentity", () => {
 			"x.y/a",
 			"a.b/c",
 			"a/b.git.git",
+			"owner.name/repo",
+			"a.git/b",
+			"https://github.com/owner/name.git.git",
 		];
 		for (const input of none) {
 			it(`${JSON.stringify(input)} does not normalize`, () => {
 				assert.isTrue(Option.isNone(RepoIdentity.normalize(input)));
 			});
 		}
+	});
+
+	// An owner containing a dot is not shorthand (the kit reads a dotted first segment as a host), so it is named with its host.
+	it("an owner containing a dot is identified once its host is spelled out, in every address form", () => {
+		for (const input of [
+			"gitlab.com/my.group/proj",
+			"https://gitlab.com/my.group/proj",
+			"https://gitlab.com/My.Group/Proj.git",
+			"git@gitlab.com:my.group/proj",
+			"ssh://git@gitlab.com/my.group/proj.git",
+		]) {
+			assert.deepStrictEqual(RepoIdentity.normalize(input), Option.some("gitlab.com/my.group/proj"), input);
+		}
+		assert.isTrue(Option.isNone(RepoIdentity.normalize("my.group/proj")));
 	});
 
 	// These were accepted by the hand-built normalisation and are refused since the kit took over the address: none is a
