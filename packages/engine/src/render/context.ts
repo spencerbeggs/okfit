@@ -120,6 +120,12 @@ export type ContextBundleEnvelope = typeof ContextBundleEnvelope.Type;
  * stamped by {@link contextEnvelope} itself -- callers cannot pass or fake
  * it (okfit #137).
  *
+ * `bundle_root` and `index_path` are `null`, and `index_exists` is `false`, when the config describes a bundle set with
+ * no bundle of its own (no `[bundle]` table beside `[bundles.*]`, `[checkouts.*]` or `[bundle_set]`): the fields
+ * describe the project's own bundle, and there is none. Then `profile`, `profile_requested` and `trust` are `null` and
+ * `types` and `tags` are empty too; `bundles` lists the declared bundles. Every config with a bundle of its own has
+ * strings in both fields, as always.
+ *
  * `cli_version` is the `@okfit/cli` version that printed the envelope
  * (`CLI_VERSION`), `null` when the envelope was built outside the CLI (the
  * MCP `describe_vocabulary` tool). The agent plugin's SessionStart hook
@@ -133,11 +139,11 @@ export const ContextEnvelope = Schema.Struct({
 	config_schema_version: Schema.String,
 	cli_version: Schema.NullOr(Schema.String),
 	project_root: Schema.String,
-	bundle_root: Schema.String,
+	bundle_root: Schema.NullOr(Schema.String),
 	config_path: Schema.NullOr(Schema.String),
 	profile: Schema.NullOr(Schema.String),
 	profile_requested: Schema.NullOr(Schema.String),
-	index_path: Schema.String,
+	index_path: Schema.NullOr(Schema.String),
 	index_exists: Schema.Boolean,
 	actors: Schema.Struct({ agent: Schema.NullOr(Schema.String) }),
 	types: Schema.Array(ContextType),
@@ -161,11 +167,13 @@ export type ContextEnvelope = typeof ContextEnvelope.Type;
  */
 export const contextEnvelope = (input: {
 	readonly projectRoot: string;
-	readonly bundleRoot: string;
+	/** `null` for a config with no bundle of its own. */
+	readonly bundleRoot: string | null;
 	readonly configPath: string | null;
 	readonly profile: string | null;
 	readonly profileRequested: string | null;
-	readonly indexPath: string;
+	/** `null` for a config with no bundle of its own. */
+	readonly indexPath: string | null;
 	readonly indexExists: boolean;
 	readonly config: OkfitConfig;
 	/** The running `@okfit/cli` version; absent (an MCP caller) becomes `null` on the wire. */
