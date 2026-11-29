@@ -108,6 +108,26 @@ layer(SyncLayer)("untrusted mode on the engine's read-only git calls", (it) => {
 		}),
 	);
 
+	it.effect("runSync --staged reads the mode's discovery once per scope, not once per spawn", () =>
+		Effect.gen(function* () {
+			const path = yield* Path.Path;
+			const { repo } = yield* bundleRepo(true);
+			const { spawns } = yield* traced(
+				runSync({
+					bundleRoot: path.join(repo, "okf"),
+					config: OkfitConfig.DEFAULTS,
+					modes: new Set(["generated", "index", "log"]),
+					dryRun: true,
+					staged: { at: STAMP },
+				}),
+			);
+			const discoveries = spawns.filter((spawn) => spawn.argv.includes("--show-scope"));
+			// The run's own scope and committedView's: two repositories' worth of reads would be a third.
+			assert.isAtMost(discoveries.length, 2);
+			assert.isAbove(spawns.length, discoveries.length * 3, "every read ran without its own discovery");
+		}),
+	);
+
 	it.effect("the write path is not under the mode: the restage `git add` applies the repository's clean filter", () =>
 		Effect.gen(function* () {
 			const fs = yield* FileSystem.FileSystem;

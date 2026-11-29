@@ -345,9 +345,10 @@ export class Derivation {
 	 *     `Option.none` for an older entry counts as "differs", never a defect (decision 56).
 	 * `config` is reserved and ignored (P-48). Never writes, never reads `by` (P-40).
 	 *
-	 * Every git spawn here, `GitHistory.pathLog`'s included, runs in `@effected/git`'s untrusted mode: the file can sit in
-	 * a declared checkout whose own `.git/config` names programs git would run. The mode fails closed, so a repository
-	 * config the kit cannot neutralise (a key holding `=`) fails this with `GitCommandError`.
+	 * Every git spawn here, `GitHistory.pathLog`'s included, runs in `@effected/git`'s untrusted mode with
+	 * `reuse: "scope"` (discovery is read once for the whole derivation): the file can sit in a declared checkout whose
+	 * own `.git/config` names programs git would run. A config key the kit cannot pass as `-c` (one holding `=`) is
+	 * neutralised, not refused.
 	 */
 	static readonly generatedAt: (
 		options: GeneratedAtOptions,
@@ -401,7 +402,7 @@ export class Derivation {
 				}
 				return committed(entries[entries.length - 1] ?? newest, entries);
 			},
-			Git.withRunOptions({ untrusted: true }),
+			Git.withRunOptions({ untrusted: { reuse: "scope" } }),
 		);
 
 	/**

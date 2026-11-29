@@ -81,5 +81,5 @@ export const committedView = Effect.fn("okfit/sync/committedView")(
 		}
 		return LoadedBundle.make({ ...bundle, concepts: kept, directories: [...directories].sort() });
 	},
-	Git.withRunOptions({ untrusted: true }),
+	Git.withRunOptions({ untrusted: { reuse: "scope" } }),
 );

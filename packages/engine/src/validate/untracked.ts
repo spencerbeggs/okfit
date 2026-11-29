@@ -87,8 +87,8 @@ const classify = (
  * that is absent, missing or leads out of its root never reaches git.
  *
  * Every git query runs in `@effected/git`'s untrusted mode (the bundle, or a referenced file, can sit in a declared
- * checkout whose own `.git/config` is not trusted). The mode fails closed, and the lint stays silent for a repository
- * it cannot ask, so a config key the kit cannot neutralise (one holding `=`) skips the lint rather than failing it.
+ * checkout whose own `.git/config` is not trusted), with `reuse: "scope"`: the whole lint shares one discovery per
+ * repository. A config key the kit cannot pass as `-c` (one holding `=`) is neutralised, so the lint works there too.
  *
  * @public
  */
@@ -148,12 +148,7 @@ export const lintUntrackedResources = (
 		for (const anchor of new Set(targets.map((target) => target.anchor))) {
 			const top = yield* git
 				.repoRoot(yield* fs.realPath(anchor))
-				// Like every other query here, a repository that cannot be asked proves nothing, so the lint stays silent:
-				// not a repository, or untrusted mode failing closed (`GitCommandError`, e.g. a config key holding `=`).
-				.pipe(
-					Effect.catchTag("NotARepositoryError", () => Effect.succeed(undefined)),
-					Effect.catchTag("GitCommandError", () => Effect.succeed(undefined)),
-				);
+				.pipe(Effect.catchTag("NotARepositoryError", () => Effect.succeed(undefined)));
 			topOf.set(anchor, top === undefined ? undefined : yield* fs.realPath(top));
 		}
 
@@ -194,4 +189,4 @@ export const lintUntrackedResources = (
 			);
 		}
 		return diagnostics;
-	}).pipe(Git.withRunOptions({ untrusted: true }));
+	}).pipe(Git.withRunOptions({ untrusted: { reuse: "scope" } }));

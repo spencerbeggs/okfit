@@ -29,9 +29,9 @@ export type ChangeSince =
  * flags pinned, so user git config cannot change its bytes. Every diff
  * failure is reported as `GitCommandError`, the one error callers handle.
  *
- * Every spawn runs in `@effected/git`'s untrusted mode (`Git.withRunOptions({ untrusted: true })`): the file can sit in
- * a declared checkout whose own `.git/config` names programs git would run (`core.fsmonitor`, filters). The mode fails
- * closed, so a repository config the kit cannot neutralise (a key holding `=`) fails this with `GitCommandError`.
+ * Every spawn runs in `@effected/git`'s untrusted mode, with `reuse: "scope"` so its discovery reads happen once for
+ * the log and the diff: the file can sit in a declared checkout whose own `.git/config` names programs git would run
+ * (`core.fsmonitor`, filters). A config key the kit cannot pass as `-c` (one holding `=`) is neutralised, not refused.
  *
  * @param options - `file` is the absolute path of the concept file; `at` is the
  *   time the binding recorded.
@@ -58,7 +58,7 @@ export const changeSince = Effect.fn("okfit/verify/changeSince")(
 		);
 		return { _tag: "diff", baseline: baseline.sha.slice(0, 7), patch } satisfies ChangeSince;
 	},
-	Git.withRunOptions({ untrusted: true }),
+	Git.withRunOptions({ untrusted: { reuse: "scope" } }),
 );
 
 const asCommandError = (error: { readonly message: string }, ref: string, name: string, cwd: string): GitCommandError =>
