@@ -15,6 +15,9 @@ import { Effect, FileSystem, Option, Path } from "effect";
  * `stagedPaths` are concepts whose working tree is what gets committed (the
  * generated mode restages them whole), so they need no blob read.
  *
+ * Every read runs in `@effected/git`'s untrusted mode, since the bundle can sit in a declared checkout whose own
+ * `.git/config` is not trusted.
+ *
  * @internal
  */
 export const committedView = Effect.fn("okfit/sync/committedView")(

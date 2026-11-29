@@ -344,6 +344,10 @@ export class Derivation {
 	 *     re-fetched: `head.blob`, already confirmed equal to `worktree` by step 4, is reused (decision 56).
 	 *     `Option.none` for an older entry counts as "differs", never a defect (decision 56).
 	 * `config` is reserved and ignored (P-48). Never writes, never reads `by` (P-40).
+	 *
+	 * Every git spawn here, `GitHistory.pathLog`'s included, runs in `@effected/git`'s untrusted mode: the file can sit in
+	 * a declared checkout whose own `.git/config` names programs git would run. The mode fails closed, so a repository
+	 * config the kit cannot neutralise (a key holding `=`) fails this with `GitCommandError`.
 	 */
 	static readonly generatedAt: (
 		options: GeneratedAtOptions,

@@ -29,6 +29,10 @@ export type ChangeSince =
  * flags pinned, so user git config cannot change its bytes. Every diff
  * failure is reported as `GitCommandError`, the one error callers handle.
  *
+ * Every spawn runs in `@effected/git`'s untrusted mode (`Git.withRunOptions({ untrusted: true })`): the file can sit in
+ * a declared checkout whose own `.git/config` names programs git would run (`core.fsmonitor`, filters). The mode fails
+ * closed, so a repository config the kit cannot neutralise (a key holding `=`) fails this with `GitCommandError`.
+ *
  * @param options - `file` is the absolute path of the concept file; `at` is the
  *   time the binding recorded.
  * @public

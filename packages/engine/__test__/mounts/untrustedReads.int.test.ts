@@ -6,7 +6,7 @@
 // carries `-c core.fsmonitor=false`, and a control call without the mode does not. Real git in temp directories outside
 // the repository, under the kit's `GitFixture` environment.
 
-import { assert, layer } from "@effect/vitest";
+import { assert, describe, layer } from "@effect/vitest";
 import { Git } from "@effected/git";
 import { GitFixture } from "@effected/git/testing";
 import type { ConceptId } from "@okfit/core";
@@ -158,4 +158,49 @@ layer(SyncLayer)("untrusted mode on the engine's read-only git calls", (it) => {
 			);
 		}),
 	);
+
+	// A config section or key holding `=` (a filter named `a=b`) cannot be neutralised with `-c`, so the kit's mode fails
+	// closed with a `GitCommandError` on the discovery read, for every member. okfit keeps it failing where git is a
+	// requirement (running the read without the mode would hand a hostile checkout the way around it) and silent where
+	// the read is best-effort.
+	describe("a config key holding `=`", () => {
+		const armedWithEquals = Effect.gen(function* () {
+			const made = yield* bundleRepo(false);
+			yield* GitFixture.git(made.repo, ["config", "filter.a=b.clean", "cat"]);
+			return made;
+		});
+
+		it.effect("fails sync --staged closed, naming the key, rather than reading outside the mode", () =>
+			Effect.gen(function* () {
+				const path = yield* Path.Path;
+				const { repo } = yield* armedWithEquals;
+				const error = yield* Effect.flip(
+					runSync({
+						bundleRoot: path.join(repo, "okf"),
+						config: OkfitConfig.DEFAULTS,
+						modes: new Set(["index"]),
+						dryRun: true,
+						staged: { at: STAMP },
+					}),
+				);
+				assert.strictEqual(error._tag, "GitCommandError");
+				assert.include(error.message, 'untrusted mode: cannot override config key "filter.a=b.clean"');
+			}),
+		);
+
+		it.effect("the untracked-resource lint stays silent, as it does for every query it cannot make", () =>
+			Effect.gen(function* () {
+				const fs = yield* FileSystem.FileSystem;
+				const path = yield* Path.Path;
+				const { repo } = yield* armedWithEquals;
+				yield* fs.writeFileString(path.join(repo, "notes.txt"), "x\n");
+				yield* fs.writeFileString(
+					path.join(repo, "okf", "a.md"),
+					"---\ntype: Module\ntitle: A\nsources:\n  - resource: ../notes.txt\n---\n\n# A\n",
+				);
+				const bundle = yield* Bundle.load({ root: path.join(repo, "okf") });
+				assert.deepStrictEqual(yield* lintUntrackedResources(bundle, OkfitConfig.DEFAULTS, repo), []);
+			}),
+		);
+	});
 });

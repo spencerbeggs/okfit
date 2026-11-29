@@ -86,6 +86,10 @@ const classify = (
  * present root, asking git from the file's own directory because the root is usually another repository. A reference
  * that is absent, missing or leads out of its root never reaches git.
  *
+ * Every git query runs in `@effected/git`'s untrusted mode (the bundle, or a referenced file, can sit in a declared
+ * checkout whose own `.git/config` is not trusted). The mode fails closed, and the lint stays silent for a repository
+ * it cannot ask, so a config key the kit cannot neutralise (one holding `=`) skips the lint rather than failing it.
+ *
  * @public
  */
 export const lintUntrackedResources = (
@@ -144,7 +148,12 @@ export const lintUntrackedResources = (
 		for (const anchor of new Set(targets.map((target) => target.anchor))) {
 			const top = yield* git
 				.repoRoot(yield* fs.realPath(anchor))
-				.pipe(Effect.catchTag("NotARepositoryError", () => Effect.succeed(undefined)));
+				// Like every other query here, a repository that cannot be asked proves nothing, so the lint stays silent:
+				// not a repository, or untrusted mode failing closed (`GitCommandError`, e.g. a config key holding `=`).
+				.pipe(
+					Effect.catchTag("NotARepositoryError", () => Effect.succeed(undefined)),
+					Effect.catchTag("GitCommandError", () => Effect.succeed(undefined)),
+				);
 			topOf.set(anchor, top === undefined ? undefined : yield* fs.realPath(top));
 		}
 
