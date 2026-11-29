@@ -8,6 +8,7 @@ import {
 	Now,
 	collect,
 	configValue,
+	ensureLocalConfigIgnored,
 	files,
 	forDiagnostics,
 	provideConfig,
@@ -121,7 +122,8 @@ const countsOf = (diagnostics: ReadonlyArray<RenderedDiagnostic>, concepts: numb
  *     `fs.writeFileString` — `OkfitConfigFile.write` deliberately does not
  *     create its parent (`CF/index.d.ts:517-521`), and `save` is unusable
  *     here since it targets the XDG `defaultPath`, which K-14 forbids.
- *  9. `Console.log` the K-51 success line.
+ *  9. `Console.log` the K-51 success line, then make the project's `.gitignore` ignore the local config files
+ *     (`ensureLocalConfigIgnored`; a skipped step is a stderr warning).
  * 10. self-validate (K-29): `run({ root: bundleRoot, projectRoot, config: merged,
  *     profile, now })` over the bundle just written, rendered exactly as
  *     `validate --format human` does, `CliExit.set` to its
@@ -234,6 +236,17 @@ export const initProgram = (input: InitInput, cwd: string) =>
 				}
 
 				yield* Console.log(`Initialized ${displayRoot(cwd, bundleRoot, path)} with the ${profileName} profile`);
+
+				// The local config override is personal to one checkout: keep it out of git. A skipped step
+				// (a linked or non-file `.gitignore`) warns and init carries on, like an unknown profile.
+				const ignored = yield* ensureLocalConfigIgnored(projectRoot);
+				if (ignored.outcome === "created" || ignored.outcome === "updated") {
+					yield* Console.log(
+						`${ignored.outcome === "created" ? "Created" : "Updated"} ${displayRoot(cwd, ignored.path, path)} to ignore the local config files`,
+					);
+				} else if (ignored.outcome === "skipped") {
+					yield* Console.error(`warning: skipped ${displayRoot(cwd, ignored.path, path)}: ${ignored.reason}`);
+				}
 
 				const result = yield* run({ root: bundleRoot, projectRoot, config: merged, profile, now }).pipe(
 					Effect.provide(Layer.mergeAll(Git.layer, GitHistory.layer)),

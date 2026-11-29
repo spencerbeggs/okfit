@@ -1,4 +1,4 @@
-import { readFile, readdir, writeFile } from "node:fs/promises";
+import { readFile, readdir, symlink, writeFile } from "node:fs/promises";
 import { basename } from "node:path";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
@@ -46,7 +46,10 @@ describe("okfit init", () => {
 			runOkfit(["init"], { cwd, env: { ...baseEnv(env), OKFIT_NOW: "2026-09-05T00:00:00.000Z" } }),
 		);
 		assert.strictEqual(init.exitCode, 0);
-		assert.strictEqual(init.stdout, "Initialized okf with the software-project profile\n");
+		assert.strictEqual(
+			init.stdout,
+			"Initialized okf with the software-project profile\nCreated .gitignore to ignore the local config files\n",
+		);
 		assert.strictEqual(init.stderr, "0 errors, 0 warnings, 0 info in 1 concepts (okf)\n");
 
 		const project = await readFile(`${cwd}/okf/project.md`, "utf8");
@@ -184,7 +187,10 @@ describe("okfit init", () => {
 		const { cwd, env } = await makeSandbox();
 		const result = await withServices(runOkfit(["init", "--bundle", "docs/kb"], { cwd, env: baseEnv(env) }));
 		assert.strictEqual(result.exitCode, 0);
-		assert.strictEqual(result.stdout, "Initialized docs/kb with the software-project profile\n");
+		assert.strictEqual(
+			result.stdout,
+			"Initialized docs/kb with the software-project profile\nCreated .gitignore to ignore the local config files\n",
+		);
 		assert.include(await readFile(`${cwd}/.config/okfit.toml`, "utf8"), 'path = "docs/kb"');
 		assert.include(await readFile(`${cwd}/docs/kb/project.md`, "utf8"), "type: Project");
 		const validate = await withServices(runOkfit(["validate"], { cwd, env: baseEnv(env) }));
@@ -216,7 +222,10 @@ describe("okfit init", () => {
 		const { cwd, env } = await makeSandbox();
 		const result = await withServices(runOkfit(["init", "--profile", "none"], { cwd, env: baseEnv(env) }));
 		assert.strictEqual(result.exitCode, 0);
-		assert.strictEqual(result.stdout, "Initialized okf with the none profile\n");
+		assert.strictEqual(
+			result.stdout,
+			"Initialized okf with the none profile\nCreated .gitignore to ignore the local config files\n",
+		);
 		assert.strictEqual(result.stderr, "0 errors, 0 warnings, 0 info in 1 concepts (okf)\n");
 
 		for (const [directory] of DIRECTORIES) {
@@ -233,14 +242,20 @@ describe("okfit init", () => {
 		await writeFile(`${cwd}/ext.toml`, '[bundle]\nprofile = "none"\n');
 		const result = await withServices(runOkfit(["init", "--config", "ext.toml"], { cwd, env: baseEnv(env) }));
 		assert.strictEqual(result.exitCode, 0);
-		assert.strictEqual(result.stdout, "Initialized okf with the none profile\n");
+		assert.strictEqual(
+			result.stdout,
+			"Initialized okf with the none profile\nCreated .gitignore to ignore the local config files\n",
+		);
 	});
 
 	it("an unknown --profile name warns on stderr and still scaffolds and validates clean (K-4, decision 2, decision 3)", async () => {
 		const { cwd, env } = await makeSandbox();
 		const result = await withServices(runOkfit(["init", "--profile", "bogus"], { cwd, env: baseEnv(env) }));
 		assert.strictEqual(result.exitCode, 0);
-		assert.strictEqual(result.stdout, "Initialized okf with the bogus profile\n");
+		assert.strictEqual(
+			result.stdout,
+			"Initialized okf with the bogus profile\nCreated .gitignore to ignore the local config files\n",
+		);
 		assert.strictEqual(
 			result.stderr,
 			[
@@ -283,6 +298,37 @@ describe("okfit init", () => {
 			result.stderr,
 			`${["error: refusing to overwrite existing files:", "  .okfit.toml", "Nothing was written."].join("\n")}\n`,
 		);
+	});
+
+	it("creates a .gitignore that ignores the three local config names", async () => {
+		const { cwd, env } = await makeSandbox();
+		await withServices(runOkfit(["init"], { cwd, env: baseEnv(env) }));
+		assert.strictEqual(
+			await readFile(`${cwd}/.gitignore`, "utf8"),
+			"# okfit: local config overrides, never committed\n/.okfit.local.toml\n/okfit.local.toml\n/.config/okfit.local.toml\n",
+		);
+	});
+
+	it("appends only the missing names to an existing .gitignore and says it updated it", async () => {
+		const { cwd, env } = await makeSandbox();
+		await writeFile(`${cwd}/.gitignore`, "dist\nokfit.local.toml", "utf8");
+		const result = await withServices(runOkfit(["init"], { cwd, env: baseEnv(env) }));
+		assert.include(result.stdout, "Updated .gitignore to ignore the local config files\n");
+		assert.strictEqual(
+			await readFile(`${cwd}/.gitignore`, "utf8"),
+			"dist\nokfit.local.toml\n\n# okfit: local config overrides, never committed\n/.okfit.local.toml\n/.config/okfit.local.toml\n",
+		);
+	});
+
+	it("warns and carries on when .gitignore is a symbolic link, writing nothing through it", async () => {
+		const { cwd, env } = await makeSandbox();
+		await writeFile(`${cwd}/shared-ignore`, "dist\n", "utf8");
+		await symlink("shared-ignore", `${cwd}/.gitignore`);
+		const result = await withServices(runOkfit(["init"], { cwd, env: baseEnv(env) }));
+		assert.strictEqual(result.exitCode, 0);
+		assert.notInclude(result.stdout, "gitignore");
+		assert.include(result.stderr, "warning: skipped .gitignore: .gitignore is a symbolic link, not written through\n");
+		assert.strictEqual(await readFile(`${cwd}/shared-ignore`, "utf8"), "dist\n");
 	});
 
 	it("names every colliding project-level config in one InitOverwriteError", async () => {
