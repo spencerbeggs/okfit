@@ -4,6 +4,7 @@ import {
 	ContextEnvelope,
 	Now,
 	contextEnvelope,
+	describesOwnBundle,
 	jsonError,
 	provideConfig,
 	runContext,
@@ -93,12 +94,16 @@ export const contextCommand = Command.make(
 				// makes discover() return exactly one source whose path already
 				// equals input.config's value); otherwise the --config value itself
 				// when given, else null. A bundle with its own config reports that file.
-				const configPath = isOwn
-					? Option.match(discovered, {
-							onNone: () => (Option.isSome(input.config) ? input.config.value : null),
-							onSome: (source) => source.path,
-						})
-					: (primary?.configPath ?? null);
+				// A config that declares only a set (no `[bundle]`) has no bundle of its own: the single-bundle fields
+				// describe none, and `config_path` is the project's file, not the first bundle's.
+				const ownless = !project.named && !describesOwnBundle(resolved);
+				const configPath =
+					isOwn || ownless
+						? Option.match(discovered, {
+								onNone: () => (Option.isSome(input.config) ? input.config.value : null),
+								onSome: (source) => source.path,
+							})
+						: (primary?.configPath ?? null);
 
 				// Important 1 (final review): profile_requested is null only when
 				// no config file was found at all (configPath null); otherwise it is
@@ -111,7 +116,7 @@ export const contextCommand = Command.make(
 				// A project with no bundle yet (index.md missing) has nothing to summarize:
 				// trust stays null, as plain `context` succeeds with index_exists: false.
 				const trust =
-					input.trust && indexExists
+					input.trust && indexExists && !ownless
 						? yield* Effect.gen(function* () {
 								const now = yield* Now;
 								return yield* runContextTrust({ bundleRoot, config: merged, now });
@@ -123,13 +128,16 @@ export const contextCommand = Command.make(
 				const envelope = contextEnvelope({
 					cliVersion: CLI_VERSION,
 					projectRoot,
-					bundleRoot,
+					bundleRoot: ownless ? null : bundleRoot,
 					configPath,
-					profile: Option.match(profile, { onNone: () => null, onSome: (p) => p.name }),
-					profileRequested,
-					indexPath,
-					indexExists,
-					config: merged,
+					profile: ownless ? null : Option.match(profile, { onNone: () => null, onSome: (p) => p.name }),
+					profileRequested: ownless ? null : profileRequested,
+					indexPath: ownless ? null : indexPath,
+					indexExists: ownless ? false : indexExists,
+					// No bundle, no vocabulary: only the project-level actors survive.
+					config: ownless
+						? { extensions: {}, ...(resolved.config.actors === undefined ? {} : { actors: resolved.config.actors }) }
+						: merged,
 					bundles: declared.bundles,
 					configSources: set.sources,
 					...(trust === undefined ? {} : { trust }),

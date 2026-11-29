@@ -218,6 +218,69 @@ describe("okfit context over a bundle set", () => {
 		}),
 	);
 
+	// A config that declares a set and no `[bundle]` of its own.
+	const ownless = {
+		...described,
+		"okfit.toml": [
+			'repo = "acme/app"',
+			"[checkouts.shared]",
+			'repo = "acme/shared"',
+			'path = "bundles/shared"',
+			'access = "read-write"',
+			'purpose = "Patterns shared across repositories."',
+			"",
+		].join("\n"),
+	};
+
+	it.effect("a set with no bundle of its own reports no bundle: null root and index, empty vocabulary", () =>
+		Effect.gen(function* () {
+			const { sandbox, result } = yield* inSandbox(ownless, ["context", "--trust", "--format", "json"]);
+			assert.strictEqual(result.exitCode, 0, result.stderr);
+			const envelope = JSON.parse(result.stdout) as Record<string, unknown> & {
+				readonly bundles: ReadonlyArray<{ readonly name: string }>;
+			};
+			assert.strictEqual(envelope.bundle_root, null);
+			assert.strictEqual(envelope.index_path, null);
+			assert.strictEqual(envelope.index_exists, false);
+			assert.strictEqual(envelope.profile, null);
+			assert.strictEqual(envelope.profile_requested, null);
+			assert.deepStrictEqual([envelope.types, envelope.tags, envelope.trust], [[], [], null]);
+			assert.strictEqual(envelope.project_root, sandbox.cwd);
+			assert.strictEqual(envelope.config_path, join(sandbox.cwd, "okfit.toml"));
+			assert.deepStrictEqual(
+				envelope.bundles.map((b) => b.name),
+				["private", "kit", "patterns"],
+			);
+
+			const text = yield* inSandbox(ownless, ["context"]);
+			assert.include(text.result.stdout, "this project declares a bundle set with no bundle of its own\n");
+			assert.notInclude(text.result.stdout, "bundle root:");
+			assert.notInclude(text.result.stdout, "index.md:");
+			assert.include(text.result.stdout, "bundles:\n  private  present  read-write  private  (local)\n");
+			assert.isAbove(text.result.stdout.indexOf("bundles:"), text.result.stdout.indexOf("with no bundle of its own"));
+		}),
+	);
+
+	it.effect("every config with a bundle of its own has strings in both fields, with --bundle too", () =>
+		Effect.gen(function* () {
+			for (const args of [["context"], ["context", "--bundle", "kit"]]) {
+				const { result } = yield* inSandbox(described, [...args, "--format", "json"]);
+				const envelope = JSON.parse(result.stdout) as { readonly bundle_root: unknown; readonly index_path: unknown };
+				assert.isString(envelope.bundle_root, args.join(" "));
+				assert.isString(envelope.index_path, args.join(" "));
+			}
+			// a single-bundle project with no bundle on disk yet still reports both as strings
+			const { result } = yield* inSandbox({ "okfit.toml": '[bundle]\npath = "okf"\n' }, [
+				"context",
+				"--format",
+				"json",
+			]);
+			const empty = JSON.parse(result.stdout) as { readonly bundle_root: unknown; readonly index_exists: unknown };
+			assert.isString(empty.bundle_root);
+			assert.strictEqual(empty.index_exists, false);
+		}),
+	);
+
 	it.effect("--bundle makes that bundle the one the envelope describes; --no-local leaves the local bundle out", () =>
 		Effect.gen(function* () {
 			const { sandbox, result } = yield* inSandbox(described, ["context", "--bundle", "kit", "--format", "json"]);
