@@ -160,6 +160,7 @@ export const contextCommand = Command.make(
 						? { extensions: {}, ...(resolved.config.actors === undefined ? {} : { actors: resolved.config.actors }) }
 						: merged,
 					bundles: declared.bundles,
+					checkouts: declared.checkouts,
 					configSources: set.sources,
 					...(trust === undefined ? {} : { trust }),
 				});

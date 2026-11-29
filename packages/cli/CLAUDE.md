@@ -36,7 +36,7 @@ resolver chain:
 Every command runs over the project's bundle set (`okfit.local.toml` merged over the project config; `--no-local`
 skips it), on every present bundle by default and on one with `--bundle <name>`. A project with one bundle prints what
 it always printed (pinned by `__test__/e2e/single-bundle-output.snapshot.json`); the JSON envelopes only gain keys
-(`bundles`, `config_sources`, `bundle`, `cross_edges`, `by_bundle`). Writes go through the engine's access guard: a run
+(`bundles`, `config_sources`, `checkouts` on `context` only when the config declares some, `bundle`, `cross_edges`, `by_bundle`). Writes go through the engine's access guard: a run
 over every bundle skips a read-only one with a note on stderr, a run that names one (or a file in it) is refused, exit
 `64`, as are an unknown `--bundle` and a bundle set that cannot exist. `verify`, `mv`, `validate --fix`, `stale --verify`,
 batch `verify` and `sync --publication` act on one bundle and need `--bundle` when several are present and the target

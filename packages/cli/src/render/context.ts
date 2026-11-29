@@ -56,6 +56,25 @@ const bundleListLines = (envelope: ContextEnvelope): ReadonlyArray<string> => {
 };
 
 /**
+ * The `checkouts:` block: one line per declared checkout (name, state, access, path), then its purpose, layout and
+ * start-here lines when set. Nothing when the config declares none. It describes the project, so it is printed whether
+ * or not `--bundle` narrowed the run.
+ */
+const checkoutLines = (envelope: ContextEnvelope): ReadonlyArray<string> => {
+	const checkouts = envelope.checkouts ?? [];
+	if (checkouts.length === 0) return [];
+	return [
+		"checkouts:",
+		...checkouts.flatMap((c) => [
+			`  ${c.name}  ${c.state}  ${c.access}  ${c.path}${c.declared_in === "local" ? "  (local)" : ""}`,
+			...(c.purpose === undefined ? [] : [`    purpose: ${c.purpose}`]),
+			...(c.layout === undefined ? [] : [`    layout: ${c.layout}`]),
+			...(c.start_here === undefined ? [] : [`    start here: ${c.start_here}`]),
+		]),
+	];
+};
+
+/**
  * The `human` format: a short header block, then one line per type (plus
  * its constraint lines, when it has any) and one per tag. Pure; the caller
  * pipes each line through `Console.log`.
@@ -94,6 +113,7 @@ const humanBundleSet = (envelope: ContextEnvelope, unloadable?: string, noBundle
 	`agent: ${envelope.actors.agent ?? "(unset)"}`,
 	// An empty list is the `no bundles` line above; a heading over nothing says the same twice.
 	...((envelope.bundles ?? []).length === 0 ? [] : bundleListLines(envelope)),
+	...checkoutLines(envelope),
 ];
 
 const humanBundle = (envelope: ContextEnvelope, bundleRoot: string, notMounted?: string): ReadonlyArray<string> => [
@@ -108,6 +128,7 @@ const humanBundle = (envelope: ContextEnvelope, bundleRoot: string, notMounted?:
 	`agent: ${envelope.actors.agent ?? "(unset)"}`,
 	...trustLines(envelope),
 	...bundleLines(envelope),
+	...checkoutLines(envelope),
 	"",
 	"types:",
 	...envelope.types.flatMap((t) => [`  ${t.name}  ${t.description ?? ""}`, ...constraintLines(t)]),

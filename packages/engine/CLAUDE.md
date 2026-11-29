@@ -170,7 +170,8 @@ src/
                                       configValue, targetPaths, files (pure/Effect-typed, no process);
                                       KNOWLEDGE_REPO_CONFIG, knowledgeRepoTargets (`init --knowledge-repo`)
   render/
-    context.ts                     -- ContextEnvelope/ContextType/ContextTag, contextEnvelope (envelope half)
+    context.ts                     -- ContextEnvelope/ContextType/ContextTag/ContextCheckoutEnvelope, contextEnvelope (envelope half;
+                                    `checkouts` is omitted when none are declared)
     verify.ts                       -- VerifyEnvelope, verifyEnvelope (envelope half)
     query.ts                         -- ConceptSummary, toConceptSummary, Query{List,Get,Neighbors}Envelope + builders
     sort.ts                          -- RenderedDiagnostic, DiagnosticSource (incl. "migrate"), collect, sort (pure)

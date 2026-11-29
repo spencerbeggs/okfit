@@ -134,3 +134,61 @@ describe("humanContext", () => {
 		}),
 	);
 });
+
+describe("humanContext checkouts", () => {
+	const input = {
+		...baseInput,
+		config: fullConfig,
+		checkouts: [
+			{
+				name: "pat",
+				repo: "github.com/o/pat",
+				path: "pat",
+				kind: "path" as const,
+				managed: false,
+				access: "read" as const,
+				state: "present" as const,
+				declaredIn: "project" as const,
+				purpose: "Shared patterns.",
+				layout: "one dir per bundle",
+				startHere: "kit/index.md",
+			},
+			{
+				name: "gone",
+				repo: "github.com/o/gone",
+				path: "gone",
+				kind: "submodule" as const,
+				managed: true,
+				access: "read-write" as const,
+				state: "not-mounted" as const,
+				declaredIn: "local" as const,
+			},
+		],
+	};
+
+	it.effect("prints a checkouts: block after the bundle list, one line each, with the set fields indented", () =>
+		Effect.sync(() => {
+			const lines = humanContext(contextEnvelope(input));
+			const at = lines.indexOf("checkouts:");
+			assert.isAbove(at, -1);
+			assert.deepStrictEqual(lines.slice(at, at + 6), [
+				"checkouts:",
+				"  pat  present  read  pat",
+				"    purpose: Shared patterns.",
+				"    layout: one dir per bundle",
+				"    start here: kit/index.md",
+				"  gone  not-mounted  read-write  gone  (local)",
+			]);
+			assert.isBelow(at, lines.indexOf("types:"));
+		}),
+	);
+
+	it.effect("prints nothing when there are no checkouts, and the block also follows a set's bundle list", () =>
+		Effect.sync(() => {
+			const plain = humanContext(contextEnvelope({ ...input, checkouts: [] }));
+			assert.isFalse(plain.some((l) => l.startsWith("checkouts")));
+			const ownless = humanContext(contextEnvelope({ ...input, bundleRoot: null, indexPath: null, bundles: [] }));
+			assert.isTrue(ownless.includes("checkouts:"));
+		}),
+	);
+});

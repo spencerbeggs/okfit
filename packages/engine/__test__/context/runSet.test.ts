@@ -101,4 +101,63 @@ describe("runContextSet", () => {
 			}),
 		),
 	);
+	it.effect("lists declared checkouts in declaration order with the resolver's own facts and runs no git", () =>
+		withDir("okfit-setctx-", (dir) =>
+			Effect.gen(function* () {
+				yield* writeTree(dir, {
+					"okfit.toml": [
+						'[bundle]\npath = "okf"',
+						'[checkouts.pat]\nrepo = "https://github.com/o/pat.git"\npath = "pat"\naccess = "read"\npurpose = "Shared patterns."\nlayout = "one dir per bundle"\nstart_here = "kit/index.md"\nbundles = ["kit"]',
+						'[checkouts.gone]\nrepo = "o/gone"\npath = "gone"\nkind = "submodule"',
+						'[checkouts.far]\nrepo = "o/far"\npath = "../far"\nkind = "path"',
+						"",
+					].join("\n\n"),
+					"okf/index.md": "# Index\n",
+					"pat/kit/okfit.toml": own(),
+					"pat/kit/index.md": "# Index\n",
+					"far/README.md": "x",
+				});
+				const set = yield* setAt(dir);
+				const out = yield* runContextSet({ set }).pipe(Effect.provide(TestPlatform));
+				assert.deepStrictEqual(
+					out.checkouts.map((c) => c.name),
+					["pat", "gone", "far"],
+				);
+				const [pat, gone, far] = out.checkouts;
+				assert.deepStrictEqual(pat, {
+					name: "pat",
+					repo: set.checkouts[0]?.repo,
+					path: "pat",
+					kind: "path",
+					managed: false,
+					access: "read",
+					state: "present",
+					declaredIn: "project",
+					purpose: "Shared patterns.",
+					layout: "one dir per bundle",
+					startHere: "kit/index.md",
+					bundles: ["kit"],
+				});
+				assert.isTrue(set.checkouts[0]?.repo.includes("github.com"), "control: repo is the normalised identity");
+				assert.strictEqual(gone?.state, "not-mounted");
+				assert.isTrue(gone?.managed);
+				assert.notProperty(gone ?? {}, "purpose");
+				assert.notProperty(gone ?? {}, "bundles");
+				// outside the project root: absolute, never a ../ path
+				assert.strictEqual(far?.path, set.checkouts[2]?.path);
+				assert.isTrue((far?.path ?? "").startsWith("/"));
+			}),
+		),
+	);
+
+	it.effect("a config with no checkouts lists none", () =>
+		withDir("okfit-setctx-", (dir) =>
+			Effect.gen(function* () {
+				yield* writeTree(dir, { "okfit.toml": '[bundle]\npath = "okf"\n', "okf/index.md": "# Index\n" });
+				const set = yield* setAt(dir);
+				const out = yield* runContextSet({ set }).pipe(Effect.provide(TestPlatform));
+				assert.deepStrictEqual(out.checkouts, []);
+			}),
+		),
+	);
 });

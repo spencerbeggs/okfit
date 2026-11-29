@@ -7,7 +7,7 @@ resource: ../../packages/cli/README.md
 status: stable
 generated:
   by: okfit/claude-code
-  at: 2026-11-29T18:09:26Z
+  at: 2026-11-29T18:24:34Z
 tags:
   - architecture
 verified:
@@ -57,7 +57,7 @@ verified:
     at: 2026-11-28T19:32:10Z
 x-okfit-integrity:
   generated:
-    body: e64fc8058dd9fc96
+    body: 1227a5ff5a31f595
   verified:
     by: human:spencer
     at: 2026-11-28T19:32:10Z
@@ -160,6 +160,15 @@ Per command, over several bundles:
   `index.md`'s) and `purpose` (the checkout's). The single-bundle fields
   (`bundle_root`, `profile`, the vocabulary) describe the project's own bundle,
   or the one `--bundle` names.
+- **`context` also lists the declared checkouts** (`checkouts` in the JSON
+  envelope, a `checkouts:` block in human output, printed with `--bundle` too:
+  it describes the project). Each entry has `name`, `repo` (normalised),
+  `path` (relative to the project root with `/` separators, absolute when
+  outside it), `kind`, `managed`, `access`, `state` (`present`, `not-mounted`,
+  `invalid`), `declared_in`, and, when set, `purpose`, `layout`, `start_here`
+  and `bundles` (the declared selection). The key is omitted, never an empty
+  array, when the config declares no checkouts, so every other envelope is
+  unchanged. `context` runs no git; the state is the resolver's.
 
 Exit `64` (a refused request, [Exit codes are a fixed six-value total
 order](../decisions/cli-exit-codes.md)): an unknown `--bundle`; a write (`sync`

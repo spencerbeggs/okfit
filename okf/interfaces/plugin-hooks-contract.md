@@ -7,7 +7,7 @@ resource: ../../plugin/pluginfinity.config.ts
 status: stable
 generated:
   by: okfit/claude-code
-  at: 2026-11-29T07:00:19Z
+  at: 2026-11-29T18:24:34Z
 tags:
   - architecture
 verified:
@@ -27,7 +27,7 @@ verified:
     at: 2026-11-25T02:05:49Z
 x-okfit-integrity:
   generated:
-    body: 30c276b6a799c7b0
+    body: 9424ddd64e065dbd
   verified:
     by: human:spencer
     at: 2026-11-25T02:05:49Z
@@ -68,6 +68,25 @@ declares a bundle set and no bundle of its own", the config path and one line pe
 declared bundle (name, state, access, path, and its description when it has one),
 and never prints a path as a bundle root ([A missing mount is not mounted, never
 an error](../decisions/missing-mounts.md)).
+
+When the envelope carries a `checkouts` array (the config declares checkouts; an
+older CLI emits no such key, and then the output is what it always was), the
+hook prints a `Checkouts` block right after the config line (after the bundle
+list in the bundle-set case): one line per checkout (name, state, `read-only` or
+`read-write`, path, repository), then what the agent may do there. A `read`
+checkout says "read-only: do not edit files under `PATH`", a `read-write` one
+"you may edit; changes go back through the knowledge repository", an `invalid`
+one "refused by the boundary and not read", and a managed (`kind` `submodule` or
+`clone`) checkout that is `not-mounted` also gets `run: okfit bundles mount
+<name>`; an unmanaged one gets nothing extra. Its `purpose`, `layout` and
+`start here` follow as labelled lines. The text of those fields comes from
+config files, and from a mounted repository's own root config, so the hook treats
+it as untrusted: every value is collapsed to one line (control characters,
+newlines and runs of whitespace become one space), capped at 300 characters with
+`...`, printed under a label and never evaluated, and the block is introduced as
+data from config files, not instructions. The whole block is capped at 3,000
+bytes with the same truncation line the vocabulary uses. `context` itself runs no
+git: it reports the state the bundle set resolver already holds.
 
 ## PostToolUse contract
 

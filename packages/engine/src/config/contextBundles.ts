@@ -24,6 +24,31 @@ export interface ContextBundle {
 	readonly purpose?: string;
 }
 
+/**
+ * One declared checkout as `context` lists it: what the resolver already knows, with no git run. Optional fields are
+ * absent when the config did not set them.
+ *
+ * @public
+ */
+export interface ContextCheckout {
+	readonly name: string;
+	/** The repository, normalised. */
+	readonly repo: string;
+	/** Relative to the project root with forward slashes when inside it, else the absolute path. */
+	readonly path: string;
+	readonly kind: "submodule" | "clone" | "path";
+	/** Whether okfit manages the checkout's git state (`kind` is `submodule` or `clone`). */
+	readonly managed: boolean;
+	readonly access: Access;
+	readonly state: "present" | "not-mounted" | "invalid";
+	readonly declaredIn: "project" | "local";
+	readonly purpose?: string;
+	readonly layout?: string;
+	readonly startHere?: string;
+	/** The consumer's `bundles = [...]` as written, when it listed them. */
+	readonly bundles?: ReadonlyArray<string>;
+}
+
 /** @public */
 export interface ContextSetOptions {
 	readonly set: BundleSet;
@@ -33,6 +58,8 @@ export interface ContextSetOptions {
 export interface ContextSetResult {
 	/** Every declared bundle in declaration order: `not-mounted` and `invalid` ones included. */
 	readonly bundles: ReadonlyArray<ContextBundle>;
+	/** Every declared checkout in declaration order; empty when the config declares none. */
+	readonly checkouts: ReadonlyArray<ContextCheckout>;
 }
 
 /**
@@ -84,5 +111,23 @@ export const runContextSet = (
 				...(Option.isSome(entry.purpose) ? { purpose: entry.purpose.value } : {}),
 			});
 		}
-		return { bundles };
+		const checkouts: Array<ContextCheckout> = options.set.checkouts.map((entry) => {
+			const rel = path.relative(options.set.projectRoot, entry.path);
+			const inside = !path.isAbsolute(rel) && rel !== ".." && !rel.startsWith(`..${path.sep}`);
+			return {
+				name: entry.name,
+				repo: entry.repo,
+				path: inside ? (rel === "" ? "." : rel.split(path.sep).join("/")) : entry.path,
+				kind: entry.kind,
+				managed: entry.managed,
+				access: entry.access,
+				state: entry.state,
+				declaredIn: entry.declaredIn,
+				...(Option.isSome(entry.purpose) ? { purpose: entry.purpose.value } : {}),
+				...(Option.isSome(entry.layout) ? { layout: entry.layout.value } : {}),
+				...(Option.isSome(entry.startHere) ? { startHere: entry.startHere.value } : {}),
+				...(Option.isSome(entry.bundles) ? { bundles: entry.bundles.value } : {}),
+			};
+		});
+		return { bundles, checkouts };
 	});
