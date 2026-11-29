@@ -34,9 +34,9 @@ import {
 	holdingBundle,
 	jsonBundles,
 	loadedByName,
-	notMountedLine,
 	resolveSet,
 	soleBundle,
+	unavailableLines,
 } from "../internal/bundle-set.js";
 import { Format, withFormat } from "../internal/format.js";
 import { rootFlag } from "../internal/root.js";
@@ -236,8 +236,8 @@ export const queryListCommand = Command.make(
 					}
 					const grouped = selected.length > 1;
 					for (const entry of selected) {
-						if (entry.state === "not-mounted") {
-							yield* Console.log(notMountedLine(set, entry, path));
+						if (entry.state !== "present") {
+							for (const text of unavailableLines(set, entry, path)) yield* Console.log(text);
 							continue;
 						}
 						if (grouped) yield* Console.log(bundleHeading(set, entry, path));

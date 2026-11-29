@@ -11,10 +11,10 @@ import {
 	runContextSet,
 	runContextTrust,
 } from "@okfit/engine";
-import { Console, Effect, Option, Schema } from "effect";
+import { Console, Effect, Option, Path, Schema } from "effect";
 import { Command, Flag } from "effect/cli";
 import { bundleFlag, noLocalFlag, verboseFlag } from "../internal/bundle-flag.js";
-import { printSources, resolveSet } from "../internal/bundle-set.js";
+import { presentOf, printSources, resolveSet } from "../internal/bundle-set.js";
 import { Format, withFormat } from "../internal/format.js";
 import { rootFlag } from "../internal/root.js";
 import { humanContext } from "../render/context.js";
@@ -75,19 +75,27 @@ export const contextCommand = Command.make(
 				});
 				const { resolved, set, selected } = project;
 				const { projectRoot, discovered } = resolved;
+				const path = yield* Path.Path;
 				if (input.verbose) yield* printSources(set);
 
 				// The bundle the envelope's own fields describe: the one named, else the project's own `[bundle]`, else the
 				// first present one. It is the own bundle for any project that has one, so those fields read as they always did.
-				const primary = project.named
-					? selected[0]
-					: (Option.getOrUndefined(project.own) ?? selected.find((entry) => entry.state === "present") ?? selected[0]);
+				// A fallback picks only a present entry: an `invalid` or `not-mounted` bundle may lead out of its checkout, so
+				// nothing here stats or loads one (a named one is still shown, with its state, and describes nothing loadable).
+				const primary = project.named ? selected[0] : (Option.getOrUndefined(project.own) ?? presentOf(selected)[0]);
 				const isOwn = primary === undefined || (Option.isSome(project.own) && primary.name === project.own.value.name);
 				const bundleRoot = primary?.root ?? resolved.bundleRoot;
-				const merged = primary?.config ?? resolved.config;
-				const profile = primary === undefined ? resolved.profile : primary.profile;
+				// An invalid bundle's config was never legitimately read (a link out, or a config that does not parse): empty.
+				const merged = primary?.state === "invalid" ? { extensions: {} } : (primary?.config ?? resolved.config);
+				const profile =
+					primary === undefined ? resolved.profile : primary.state === "invalid" ? Option.none() : primary.profile;
 
-				const { indexPath, indexExists } = yield* runContext({ bundleRoot });
+				const ownless = !project.named && !describesOwnBundle(resolved);
+				// Only a present bundle is statted. Any other has no index to report: `index_exists: false`, no trust.
+				const loadable = !ownless && (primary === undefined || primary.state === "present");
+				const { indexPath, indexExists } = loadable
+					? yield* runContext({ bundleRoot })
+					: { indexPath: path.join(bundleRoot, "index.md"), indexExists: false };
 
 				// Decision 4: discoveredSource.path when discovery found something
 				// (this also covers the --config branch: the explicit-path resolver
@@ -96,7 +104,6 @@ export const contextCommand = Command.make(
 				// when given, else null. A bundle with its own config reports that file.
 				// A config that declares only a set (no `[bundle]`) has no bundle of its own: the single-bundle fields
 				// describe none, and `config_path` is the project's file, not the first bundle's.
-				const ownless = !project.named && !describesOwnBundle(resolved);
 				const configPath =
 					isOwn || ownless
 						? Option.match(discovered, {

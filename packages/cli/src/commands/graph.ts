@@ -5,7 +5,7 @@ import { GraphEnvelope, graphSetEnvelope, jsonError, provideConfig, runSetGraph 
 import { Console, Effect, Option, Path, Schema } from "effect";
 import { Command, Flag } from "effect/cli";
 import { bundleFlag, noLocalFlag, verboseFlag } from "../internal/bundle-flag.js";
-import { bundleHeading, jsonBundles, notMountedLine, printSources, resolveSet } from "../internal/bundle-set.js";
+import { bundleHeading, jsonBundles, printSources, resolveSet, unavailableLines } from "../internal/bundle-set.js";
 import { rootFlag } from "../internal/root.js";
 import { CLI_VERSION } from "../version.js";
 
@@ -97,8 +97,8 @@ export const graphCommand = Command.make(
 				const comment = input.format === "dot" ? "//" : "%%";
 				const grouped = selected.length > 1;
 				for (const entry of selected) {
-					if (entry.state === "not-mounted") {
-						yield* Console.log(`${comment} ${notMountedLine(set, entry, path)}`);
+					if (entry.state !== "present") {
+						for (const text of unavailableLines(set, entry, path)) yield* Console.log(`${comment} ${text}`);
 						continue;
 					}
 					const graph = result.graph.graphs.get(entry.name);

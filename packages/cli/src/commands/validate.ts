@@ -18,7 +18,7 @@ import { GitHistory } from "@okfit/profiles";
 import { Console, Effect, Layer, Option, Path, Schema } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
 import { bundleFlag, noLocalFlag, verboseFlag } from "../internal/bundle-flag.js";
-import { printSources, resolveSet, soleBundle, targetsAgree } from "../internal/bundle-set.js";
+import { presentOf, printSources, resolveSet, soleBundle, targetsAgree } from "../internal/bundle-set.js";
 import { Format, withFormat } from "../internal/format.js";
 import { summaryRefusals } from "../internal/migrationSummary.js";
 import { printSetText } from "../internal/print-set.js";
@@ -156,7 +156,7 @@ export const validateCommand = Command.make(
 				yield* targetsAgree(project, input.targets, cwd);
 				if (input.verbose) yield* printSources(set);
 
-				const documentEntry = selected.find((entry) => entry.state === "present");
+				const documentEntry = presentOf(selected)[0];
 				const documents = Option.isSome(input.document)
 					? [{ path: input.document.value, text: yield* readDocumentText(input.document.value) }]
 					: [];

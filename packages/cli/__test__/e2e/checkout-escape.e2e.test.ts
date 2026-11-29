@@ -32,8 +32,11 @@ const snapshot = async (dir: string): Promise<Record<string, string>> => {
 	return out;
 };
 
-/** The reviewer's reproduction: the checkout's `kit` is a link to a directory beside the project, read-write. */
-const scenario = () =>
+/**
+ * The reviewer's reproduction: the checkout's `kit` is a link to a directory beside the project, read-write. With
+ * `own: false` the project has no `[bundle]` of its own, so the escaping bundle is the only one it declares.
+ */
+const scenario = (options?: { readonly own?: boolean; readonly narrowing?: boolean }) =>
 	Effect.gen(function* () {
 		const sandbox = yield* Effect.promise(() => makeSandbox());
 		const outside = join(dirname(sandbox.cwd), "secret");
@@ -41,24 +44,25 @@ const scenario = () =>
 			await writeSeedInto(sandbox.cwd, {
 				"okfit.toml": [
 					'repo = "acme/app"',
-					"",
-					"[bundle]",
-					'path = "okf"',
-					'profile = "none"',
+					...(options?.own === false ? ['profile = "none"'] : ["", "[bundle]", 'path = "okf"', 'profile = "none"']),
 					"",
 					"[checkouts.shared]",
 					'repo = "acme/shared"',
 					'path = "bundles/shared"',
 					'access = "read-write"',
-					'bundles = ["kit"]',
+					...(options?.narrowing === true
+						? ["", "[bundles.kit]", 'path = "bundles/shared/kit"']
+						: ['bundles = ["kit"]']),
 					"",
 				].join("\n"),
-				"okf/index.md": "# Index\n",
-				"okf/idea.md": note(),
+				...(options?.own === false ? {} : { "okf/index.md": "# Index\n", "okf/idea.md": note() }),
 				"bundles/shared/README.md": "# A checkout\n",
+				// the narrowing entry's checkout has a root config that does not parse, so nothing consumes the entry
+				...(options?.narrowing === true ? { "bundles/shared/okfit.toml": "[bundle_set\n" } : {}),
 			});
 			await writeSeedInto(outside, {
 				"okfit.toml": OWN_CONFIG,
+				"index.md": "# Index\n",
 				"leak.md": note(`description: ${LEAK}\n`),
 			});
 			await symlink("../../../secret", join(sandbox.cwd, "bundles", "shared", "kit"));
@@ -97,7 +101,6 @@ describe("a checkout's bundle directory that links out of the checkout", () => {
 			}
 			// not one byte under the outside directory changed, and nothing was added to it
 			assert.deepStrictEqual(yield* Effect.promise(() => snapshot(outside)), before);
-			assert.notProperty(before, "index.md");
 
 			// the bundle is invalid and carries exactly one finding, whose severity (error) gives validate's exit code
 			const validate = JSON.parse(runs.validateJson.stdout) as {
@@ -146,5 +149,121 @@ describe("a checkout's bundle directory that links out of the checkout", () => {
 			};
 			assert.strictEqual(context.bundles.find((b) => b.name === "kit")?.state, "invalid");
 		}),
+	);
+
+	it.effect("context never stats or loads it: no index, no trust, nothing from the outside, named or not", () =>
+		Effect.gen(function* () {
+			const { outside, run } = yield* scenario();
+			const before = yield* Effect.promise(() => snapshot(outside));
+			for (const args of [
+				["context", "--bundle", "kit"],
+				["context", "--bundle", "kit", "--trust"],
+			]) {
+				const json = yield* run([...args, "--format", "json"]);
+				assert.strictEqual(json.exitCode, 0, `${args.join(" ")}: ${json.stderr}`);
+				const envelope = JSON.parse(json.stdout) as {
+					readonly index_exists: boolean;
+					readonly trust?: unknown;
+					readonly bundles: ReadonlyArray<{ readonly name: string; readonly state: string }>;
+					readonly types: ReadonlyArray<unknown>;
+				};
+				assert.isFalse(envelope.index_exists, args.join(" "));
+				assert.isTrue(envelope.trust === undefined || envelope.trust === null, args.join(" "));
+				assert.deepStrictEqual(envelope.types, []);
+				assert.strictEqual(envelope.bundles.find((b) => b.name === "kit")?.state, "invalid");
+				const text = yield* run(args);
+				assert.strictEqual(text.exitCode, 0, `${args.join(" ")}: ${text.stderr}`);
+				assert.include(text.stdout, "invalid");
+				for (const out of [json, text]) {
+					assert.notInclude(out.stdout, LEAK);
+					assert.notInclude(out.stdout, "leak");
+					assert.notInclude(out.stderr, LEAK);
+				}
+			}
+			assert.deepStrictEqual(yield* Effect.promise(() => snapshot(outside)), before);
+		}),
+	);
+
+	it.effect("context in a project whose only bundle is the escaping one reports no bundle and reads nothing", () =>
+		Effect.gen(function* () {
+			const { outside, run } = yield* scenario({ own: false });
+			const before = yield* Effect.promise(() => snapshot(outside));
+			for (const args of [
+				["context"],
+				["context", "--trust"],
+				["context", "--format", "json"],
+				["context", "--trust", "--format", "json"],
+			]) {
+				const result = yield* run(args);
+				assert.strictEqual(result.exitCode, 0, `${args.join(" ")}: ${result.stderr}`);
+				assert.notInclude(result.stdout, LEAK);
+				assert.notInclude(result.stdout, "leak");
+				if (args.includes("json")) {
+					const envelope = JSON.parse(result.stdout) as {
+						readonly index_exists: boolean;
+						readonly bundle_root: unknown;
+						readonly trust?: unknown;
+					};
+					assert.isFalse(envelope.index_exists);
+					assert.isNull(envelope.bundle_root);
+					assert.isTrue(envelope.trust === undefined || envelope.trust === null);
+				}
+			}
+			assert.deepStrictEqual(yield* Effect.promise(() => snapshot(outside)), before);
+		}),
+	);
+
+	it.effect("stale, graph, query get, verify and mv on it are a not-loaded report or a refusal, never a read", () =>
+		Effect.gen(function* () {
+			const { outside, run } = yield* scenario();
+			const before = yield* Effect.promise(() => snapshot(outside));
+			const reports = {
+				stale: yield* run(["stale", "--bundle", "kit"]),
+				graph: yield* run(["graph", "--bundle", "kit"]),
+				listText: yield* run(["query", "list"]),
+			};
+			for (const name of ["stale", "graph", "listText"] as const) {
+				assert.strictEqual(reports[name].exitCode, 0, `${name}: ${reports[name].stderr}`);
+				assert.include(reports[name].stdout, "invalid", name);
+				assert.include(reports[name].stdout, "leaves the checkout", name);
+			}
+			const refusals = {
+				get: yield* run(["query", "get", "leak", "--bundle", "kit"]),
+				verify: yield* run(["verify", "--bundle", "kit", "leak"]),
+				mv: yield* run(["mv", "--bundle", "kit", "leak", "moved"]),
+			};
+			for (const [name, result] of Object.entries(refusals)) {
+				assert.strictEqual(result.exitCode, 64, `${name}: ${result.stderr}`);
+				assert.include(result.stderr, 'bundle "kit" is not mounted here (invalid)', name);
+			}
+			for (const result of [...Object.values(reports), ...Object.values(refusals)]) {
+				assert.notInclude(result.stdout, LEAK);
+				assert.notInclude(result.stderr, LEAK);
+			}
+			assert.deepStrictEqual(yield* Effect.promise(() => snapshot(outside)), before);
+		}),
+	);
+
+	it.effect(
+		"a [bundles.<n>] naming it inside a read-write checkout, with no access, is not loaded or written either",
+		() =>
+			Effect.gen(function* () {
+				const { outside, run } = yield* scenario({ narrowing: true });
+				const before = yield* Effect.promise(() => snapshot(outside));
+				const runs = [
+					yield* run(["sync"]),
+					yield* run(["sync", "--bundle", "kit"]),
+					yield* run(["validate"]),
+					yield* run(["query", "list", "--format", "json"]),
+				];
+				for (const result of runs) {
+					assert.notInclude(result.stdout, LEAK);
+					assert.notInclude(result.stdout, "leak.md");
+					assert.notInclude(result.stderr, LEAK);
+				}
+				assert.include(runs[1]?.stderr ?? "", 'bundle "kit" of checkout "shared"');
+				assert.strictEqual(runs[1]?.exitCode, 1);
+				assert.deepStrictEqual(yield* Effect.promise(() => snapshot(outside)), before);
+			}),
 	);
 });

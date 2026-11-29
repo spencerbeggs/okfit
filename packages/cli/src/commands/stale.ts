@@ -19,10 +19,10 @@ import { bundleFlag, noLocalFlag, verboseFlag } from "../internal/bundle-flag.js
 import {
 	bundleHeading,
 	jsonBundles,
-	notMountedLine,
 	printSources,
 	resolveSet,
 	soleBundle,
+	unavailableLines,
 } from "../internal/bundle-set.js";
 import { Format, withFormat } from "../internal/format.js";
 import { rootFlag } from "../internal/root.js";
@@ -139,7 +139,7 @@ export const staleCommand = Command.make(
 				for (const entry of entries) {
 					const found = ran.find((r) => r.entry === entry);
 					if (found === undefined) {
-						yield* Console.log(notMountedLine(set, entry, path));
+						for (const text of unavailableLines(set, entry, path)) yield* Console.log(text);
 						continue;
 					}
 					if (grouped) yield* Console.log(bundleHeading(set, entry, path));

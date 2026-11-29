@@ -24,6 +24,7 @@ import {
 	jsonBundles,
 	loadedByName,
 	notMountedLine,
+	presentOf,
 	printSkipped,
 	printSources,
 	resolveSet,
@@ -214,7 +215,7 @@ export const syncCommand = Command.make(
 				// A run over every bundle writes the ones it may and notes the read-only ones; a run that names a bundle
 				// hands it to the engine's guard, which refuses a read-only one before any file changes.
 				const { writable, skipped } = project.named
-					? { writable: selected.filter((entry) => entry.state === "present"), skipped: [] }
+					? { writable: presentOf(selected), skipped: [] }
 					: writablePresent(selected);
 				const results: Array<{ readonly entry: BundleEntry; readonly result: SyncResult }> = [];
 				// An invalid bundle is never written: say why on stderr, as validate does, and exit with its finding's code.

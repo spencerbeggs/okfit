@@ -9,9 +9,18 @@ import type {
 	ResolvedProjectConfig,
 	TargetResolutionError,
 } from "@okfit/engine";
-import { Targets, loadSet, resolveBundleSet, resolveProjectConfig, selectBundles, writableOf } from "@okfit/engine";
+import {
+	Targets,
+	collect,
+	loadSet,
+	resolveBundleSet,
+	resolveProjectConfig,
+	selectBundles,
+	writableOf,
+} from "@okfit/engine";
 import type { PlatformError } from "effect";
 import { Console, Effect, FileSystem, Option, Path } from "effect";
+import { line } from "../render/human.js";
 import { scopeTo } from "./scope.js";
 import { ValidateUsageError } from "./validate-usage.js";
 
@@ -88,6 +97,18 @@ export const bundleHeading = (set: BundleSet, entry: BundleEntry, path: Path.Pat
 export const notMountedLine = (set: BundleSet, entry: BundleEntry, path: Path.Path): string =>
 	`${bundleHeading(set, entry, path)}: not mounted`;
 
+/**
+ * What a bundle that cannot be read prints in text output, one string per line: `not mounted`, or `invalid` followed by
+ * its findings, as `validate` prints them. Nothing about the bundle is read.
+ */
+export const unavailableLines = (set: BundleSet, entry: BundleEntry, path: Path.Path): ReadonlyArray<string> =>
+	entry.state === "invalid"
+		? [
+				`${bundleHeading(set, entry, path)}: invalid`,
+				...collect([], entry.issues, [], [], entry.name).map((finding) => line(finding)),
+			]
+		: [notMountedLine(set, entry, path)];
+
 /** The `bundles` array of a JSON envelope for `entries`, with each bundle's concept count and OKF version from `loaded`. */
 export const jsonBundles = (
 	set: BundleSet,
@@ -129,9 +150,17 @@ export const printSkipped = (skipped: ReadonlyArray<BundleEntry>) =>
  * of which gets a note). A bundle that is not mounted is neither: the caller reports it.
  */
 export const writablePresent = (entries: ReadonlyArray<BundleEntry>) => {
-	const present = entries.filter((entry) => entry.state === "present");
+	const present = presentOf(entries);
 	return writableOf(present);
 };
+
+/**
+ * The entries a front end may load, stat or read: the `present` ones. A bundle that is `invalid` or `not-mounted` may
+ * lead out of its checkout, so no loader, stat or read is ever handed one; every path from entries to the disk goes
+ * through here (or an explicit `state === "present"` test on one entry).
+ */
+export const presentOf = (entries: ReadonlyArray<BundleEntry>): ReadonlyArray<BundleEntry> =>
+	entries.filter((entry) => entry.state === "present");
 
 const usage = (reason: string) => new ValidateUsageError({ reason });
 
@@ -170,7 +199,7 @@ const ownerByPath = (entries: ReadonlyArray<BundleEntry>, arg: string, cwd: stri
  */
 export const holdingBundle = (project: ProjectSet, args: ReadonlyArray<string>, cwd: string) =>
 	Effect.gen(function* () {
-		const present = project.set.bundles.filter((entry) => entry.state === "present");
+		const present = presentOf(project.set.bundles);
 		const owners = new Map<string, { readonly entry: BundleEntry; readonly arg: string }>();
 		for (const arg of args) {
 			const owner = yield* ownerByPath(present, arg, cwd);
@@ -191,7 +220,7 @@ export const holdingBundle = (project: ProjectSet, args: ReadonlyArray<string>, 
 			return named;
 		}
 		if (byPath !== undefined) return byPath.entry;
-		const candidates = project.selected.filter((entry) => entry.state === "present");
+		const candidates = presentOf(project.selected);
 		const first = candidates[0];
 		if (first === undefined) return yield* usage("no bundle of this project is mounted");
 		if (candidates.length === 1) return first;
@@ -239,7 +268,7 @@ export const soleBundle = (project: ProjectSet, what: string) =>
 			if (named.state !== "present") return yield* usage(`bundle "${named.name}" is not mounted here (${named.state})`);
 			return named;
 		}
-		const candidates = project.selected.filter((entry) => entry.state === "present");
+		const candidates = presentOf(project.selected);
 		const [only] = candidates;
 		if (only === undefined) return yield* usage("no bundle of this project is mounted");
 		if (candidates.length > 1) {
@@ -299,8 +328,8 @@ export const targetsAgree = (project: ProjectSet, targets: ReadonlyArray<string>
 	Effect.gen(function* () {
 		const named = project.named ? project.selected[0] : undefined;
 		if (named === undefined || named.state !== "present" || targets.length === 0) return;
-		const others = project.set.bundles.filter((entry) => entry.state === "present" && entry.name !== named.name);
-		const everyone = project.set.bundles.filter((entry) => entry.state === "present");
+		const others = presentOf(project.set.bundles).filter((entry) => entry.name !== named.name);
+		const everyone = presentOf(project.set.bundles);
 		const loaded = yield* loadSet(project.set);
 		const own = loaded.loaded.get(named.root)?.bundle;
 		for (const target of targets) {
