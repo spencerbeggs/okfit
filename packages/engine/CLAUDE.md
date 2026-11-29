@@ -60,6 +60,10 @@ src/
                                 RunResult (`migration`), run
     repository.ts           -- withinRoot, resourceCandidates, locateResource: a repository `resource` is
                                 checked only inside the project root (R1); resource-outside-project
+    references.ts           -- ReferenceContext, ReferenceResolution, resolveReference, lintReferences: a named reference
+                                `<name>:<path>` resolved under a reference root (concept in a loaded bundle, file, not-mounted,
+                                missing, undeclared); the path is confined to the root (lexical, then confineReal); runSet
+                                builds each bundle's context, `RunOptions.references`/`bundle` carry it into `run`
     resources.ts / untracked.ts / surfaces.ts -- lintResources, lintUntrackedResources, lintSurfaces
                                 (each takes projectRoot)
   query/

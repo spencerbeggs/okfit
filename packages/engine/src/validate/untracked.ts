@@ -3,7 +3,9 @@ import { Git } from "@effected/git";
 import type { LoadedBundle, LoadedConcept, OkfitConfig } from "@okfit/core";
 import { Diagnostic, DiagnosticRange, OkfitConfig as OkfitConfigNS } from "@okfit/core";
 import type { PlatformError } from "effect";
-import { Effect, FileSystem, Path } from "effect";
+import { Effect, FileSystem, Option, Path } from "effect";
+import type { ReferenceContext } from "./references.js";
+import { resolveReference } from "./references.js";
 import { locateResource } from "./repository.js";
 import { isDescriptor, resourceValuesOf } from "./resources.js";
 
@@ -80,12 +82,17 @@ const classify = (
  * The git queries are batched: one `lsFiles` and at most one `checkIgnore` per
  * repository, with submodules resolved against their own index.
  *
+ * With a `references` context it also judges a named reference (`kit:src/a.ts`) that resolves to a file under a
+ * present root, asking git from the file's own directory because the root is usually another repository. A reference
+ * that is absent, missing or leads out of its root never reaches git.
+ *
  * @public
  */
 export const lintUntrackedResources = (
 	bundle: LoadedBundle,
 	config: OkfitConfig,
 	projectRoot: string,
+	references?: ReferenceContext,
 ): Effect.Effect<
 	ReadonlyArray<Diagnostic>,
 	PlatformError.PlatformError | GitCommandError | UnknownRefError,
@@ -105,36 +112,61 @@ export const lintUntrackedResources = (
 			readonly value: string;
 			readonly fieldPath: ReadonlyArray<string | number>;
 			readonly real: string;
+			/** The directory git is asked from: the bundle root, or a referenced file's own directory. */
+			readonly anchor: string;
 		}> = [];
 		for (const [, concept] of bundle.concepts) {
 			for (const { value, path: fieldPath } of resourceValuesOf(concept)) {
-				if (isDescriptor(value)) continue;
+				if (isDescriptor(value)) {
+					// A named reference to a file under a present root: judged where that file lives.
+					if (references === undefined) continue;
+					const resolution = yield* resolveReference(references, value);
+					if (
+						resolution._tag !== "file" ||
+						Option.exists(resolution.root.local, (root) => root === resolution.absolute)
+					)
+						continue;
+					const real = yield* fs.realPath(resolution.absolute).pipe(Effect.orElseSucceed(() => undefined));
+					if (real !== undefined) targets.push({ concept, value, fieldPath, real, anchor: path.dirname(real) });
+					continue;
+				}
 				// A value (or a symlink under it) leaving the project root is never stat'ed and never reaches git;
 				// `lintResources` reports it, so this lint stays silent and one value gets one report.
 				const location = yield* locateResource({ bundle, concept, value, projectRoot });
-				if (location._tag === "found") targets.push({ concept, value, fieldPath, real: location.real });
+				if (location._tag === "found")
+					targets.push({ concept, value, fieldPath, real: location.real, anchor: bundle.root });
 			}
 		}
 		if (targets.length === 0) return [];
 
-		const top = yield* git
-			.repoRoot(yield* fs.realPath(bundle.root))
-			.pipe(Effect.catchTag("NotARepositoryError", () => Effect.succeed(undefined)));
-		if (top === undefined) return [];
-		const topReal = yield* fs.realPath(top);
+		// One repository per anchor directory: the bundle's own, and each referenced checkout's.
+		const topOf = new Map<string, string | undefined>();
+		for (const anchor of new Set(targets.map((target) => target.anchor))) {
+			const top = yield* git
+				.repoRoot(yield* fs.realPath(anchor))
+				.pipe(Effect.catchTag("NotARepositoryError", () => Effect.succeed(undefined)));
+			topOf.set(anchor, top === undefined ? undefined : yield* fs.realPath(top));
+		}
 
-		const relOf = (real: string): string | undefined => {
+		const relOf = (topReal: string, real: string): string | undefined => {
 			const rel = path.relative(topReal, real);
 			return rel === "" || rel.startsWith("..") || path.isAbsolute(rel) ? undefined : rel.split(path.sep).join("/");
 		};
-		const rels = [...new Set(targets.flatMap((t) => relOf(t.real) ?? []))];
-		if (rels.length === 0) return [];
-		const states = yield* classify(git, topReal, rels, (...parts) => path.join(...parts));
+		const statesOf = new Map<string, Map<string, State>>();
+		for (const topReal of new Set([...topOf.values()].flatMap((top) => top ?? []))) {
+			const rels = [
+				...new Set(targets.flatMap((t) => (topOf.get(t.anchor) === topReal ? (relOf(topReal, t.real) ?? []) : []))),
+			];
+			if (rels.length > 0)
+				statesOf.set(topReal, yield* classify(git, topReal, rels, (...parts) => path.join(...parts)));
+		}
 
 		const diagnostics: Array<Diagnostic> = [];
 		for (const target of targets) {
-			const rel = relOf(target.real);
-			const state = rel === undefined ? "tracked" : (states.get(rel) ?? "tracked");
+			const topReal = topOf.get(target.anchor);
+			if (topReal === undefined) continue;
+			const rel = relOf(topReal, target.real);
+			const state = rel === undefined ? "tracked" : (statesOf.get(topReal)?.get(rel) ?? "tracked");
 			if (state === "tracked") continue;
 			const severity = state === "ignored" ? ignoredSeverity : untrackedSeverity;
 			if (severity === "off") continue;

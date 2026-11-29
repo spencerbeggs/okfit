@@ -156,6 +156,8 @@ export type { ResolvedTarget } from "./targets/resolve.js";
 export { Targets } from "./targets/resolve.js";
 export type { ContextTrustOptions } from "./trust/run.js";
 export { runContextTrust } from "./trust/run.js";
+export type { ReferenceContext, ReferenceResolution } from "./validate/references.js";
+export { lintReferences, resolveReference } from "./validate/references.js";
 export type { RunOptions, RunResult } from "./validate/run.js";
 export { Now, run } from "./validate/run.js";
 export type { BundleRun, SetRunOptions, SetRunResult } from "./validate/runSet.js";

@@ -41,7 +41,8 @@ const splitSuffix = (raw: string): readonly [string, string] => {
 };
 
 type Segment = string | number;
-interface FieldPath {
+/** One path-valued frontmatter field of a file. @internal */
+export interface FieldPath {
 	readonly path: ReadonlyArray<Segment>;
 	/** The decoded value: what the located text must spell for the reference to be rewritable. */
 	readonly value: string;
@@ -132,8 +133,13 @@ export interface ReferenceSource {
 	};
 }
 
-/** The frontmatter paths whose values are bundle paths, for this file. */
-const fieldPaths = (concept: ReferenceSource, config: OkfitConfig): ReadonlyArray<FieldPath> => {
+/**
+ * The frontmatter paths whose values are bundle paths, for this file: every core path field, every field the
+ * concept's type declares with `kind = "path"`, and `x-okfit-renders[].path`. Shared with the reference lint.
+ *
+ * @internal
+ */
+export const fieldPaths = (concept: ReferenceSource, config: OkfitConfig): ReadonlyArray<FieldPath> => {
 	const raw = concept.frontmatter.raw;
 	const out: Array<FieldPath> = [];
 	for (const [field, core] of Object.entries(CORE_FIELDS) as Array<[PathField, CoreField]>) {
@@ -166,9 +172,11 @@ const DESTINATION_AFTER = new Set([")", ">", " ", "\t", "\n"]);
 /**
  * The destination of a link, image or definition inside its node's source slice: the first
  * occurrence of `url` right after `](` / `](<` (inline) or after `]:` and whitespace (definition),
- * never the link text or a title.
+ * never the link text or a title. Shared with the reference lint.
+ *
+ * @internal
  */
-const locateDestination = (slice: string, url: string, type: "link" | "image" | "definition"): number => {
+export const locateDestination = (slice: string, url: string, type: "link" | "image" | "definition"): number => {
 	const opener = type === "definition" ? /\]:[ \t]*\n?[ \t]*<?/y : /\]\([ \t]*\n?[ \t]*<?/y;
 	for (let at = slice.indexOf(url); at >= 0; at = slice.indexOf(url, at + 1)) {
 		const after = at + url.length >= slice.length ? " " : (slice[at + url.length] as string);

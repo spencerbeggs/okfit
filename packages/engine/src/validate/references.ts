@@ -1,0 +1,215 @@
+import { confineReal } from "@effected/walker";
+import type { ConceptId, DiagnosticSeverity, LoadedBundle, OkfitConfig } from "@okfit/core";
+import { Diagnostic, DiagnosticRange, Graph, OkfitConfig as OkfitConfigNS, Reference } from "@okfit/core";
+import type { PlatformError } from "effect";
+import { Effect, FileSystem, Option, Path } from "effect";
+import type { ReferenceRoot } from "../config/set.js";
+import { fieldPaths, locateDestination } from "../move/references.js";
+import { stripSuffix, withinRoot } from "./repository.js";
+
+/**
+ * How one value resolved as a named reference (`<name>:<path>`): `none` (not a reference), `undeclared` (a
+ * well-formed name the bundle never declared), `not-mounted` (the root is not present here), `missing` (the root is
+ * present and the target is not there, or leads out of the root), `concept` (a concept of a loaded bundle) or `file`
+ * (a file, or the root directory itself, under the root).
+ *
+ * @public
+ */
+export type ReferenceResolution =
+	| { readonly _tag: "none" }
+	| { readonly _tag: "undeclared"; readonly name: string }
+	| { readonly _tag: "not-mounted"; readonly root: ReferenceRoot }
+	| { readonly _tag: "missing"; readonly root: ReferenceRoot; readonly path: string }
+	| { readonly _tag: "concept"; readonly bundle: string; readonly id: string; readonly absolute: string }
+	| { readonly _tag: "file"; readonly root: ReferenceRoot; readonly absolute: string };
+
+/**
+ * What a bundle's references can resolve against. Built by `runSet` for each bundle of a set; a standalone run
+ * passes the bundle's own reference roots and no loaded bundles.
+ *
+ * @public
+ */
+export interface ReferenceContext {
+	/** The roots the bundle's own config declares, by name. */
+	readonly references: ReadonlyMap<string, ReferenceRoot>;
+	/** Loaded bundles of the set, by absolute root; empty in a standalone run. */
+	readonly loaded: ReadonlyMap<string, { readonly name: string; readonly bundle: LoadedBundle }>;
+	/** Names of bundles declared only in the local config. */
+	readonly localOnly: ReadonlySet<string>;
+	/** Where the referencing bundle was declared; only a committed one is advised about a local-only target. */
+	readonly declaredIn: "project" | "local";
+}
+
+/** The conceptId of the loaded bundle that holds `absolute` (or `real`), when it has that concept. */
+const conceptAt = (
+	context: ReferenceContext,
+	path: Path.Path,
+	absolute: string,
+	real: string,
+): Extract<ReferenceResolution, { _tag: "concept" }> | undefined => {
+	for (const [root, { name, bundle }] of context.loaded) {
+		const inside = withinRoot(root, absolute, path) ? absolute : withinRoot(root, real, path) ? real : undefined;
+		if (inside === undefined) continue;
+		const rel = path.relative(root, inside).split(path.sep).join("/");
+		if (!rel.endsWith(".md")) continue;
+		const id = rel.slice(0, -3);
+		if (bundle.concepts.has(id as ConceptId)) return { _tag: "concept", bundle: name, id, absolute };
+	}
+	return undefined;
+};
+
+/**
+ * Resolves one written value as a named reference.
+ *
+ * @remarks
+ * A name is interpreted only when `context.references` declares it. The path is always relative to the root: a leading
+ * `/` is stripped, a `#fragment` or `?query` dropped, and the written `.md` extension is part of it. A path that
+ * climbs out of the root, or whose real path leaves it through a link, is `missing`, and the escaped target is never
+ * stat'ed, read or passed to git: the lexical check runs before any disk access, and `confineReal` is the one real-path
+ * resolution that decides containment. An empty path names the root directory itself (`file`, or `not-mounted` when
+ * the root is absent). `undeclared` needs at least one declared reference and the shape `<valid-name>:<path>`, so
+ * `C:\x`, URLs and `mailto:` addresses are `none`.
+ *
+ * @public
+ */
+export const resolveReference = (
+	context: ReferenceContext,
+	value: string,
+): Effect.Effect<ReferenceResolution, PlatformError.PlatformError, FileSystem.FileSystem | Path.Path> =>
+	Effect.gen(function* () {
+		const text = value.trim();
+		const parsed = Reference.parse(text, new Set(context.references.keys()));
+		if (Option.isNone(parsed)) {
+			const colon = text.indexOf(":");
+			const name = colon < 0 ? "" : text.slice(0, colon);
+			return context.references.size > 0 && Reference.isValidName(name) && !text.slice(colon + 1).startsWith("//")
+				? ({ _tag: "undeclared", name } as const)
+				: ({ _tag: "none" } as const);
+		}
+		const root = context.references.get(parsed.value.name);
+		if (root === undefined) return { _tag: "none" } as const;
+		if (Option.isNone(root.local)) return { _tag: "not-mounted", root } as const;
+		const fs = yield* FileSystem.FileSystem;
+		const path = yield* Path.Path;
+		const base = root.local.value;
+		const written = stripSuffix(parsed.value.path).replace(/^\/+/, "");
+		const missing = { _tag: "missing", root, path: written } as const;
+		// The root is the one directory this may stat, and it is where the references of this root start.
+		const realBase = yield* fs.realPath(base).pipe(Effect.orElseSucceed(() => undefined));
+		if (realBase === undefined) return { _tag: "not-mounted", root } as const;
+		const absolute = path.resolve(base, written);
+		if (absolute === base) return { _tag: "file", root, absolute: base } as const;
+		// Lexical first: a path that climbs out of the root never reaches the disk.
+		if (!withinRoot(base, absolute, path)) return missing;
+		// Then the real path decides containment; a link out of the root, or one that cannot be resolved, is missing.
+		const real = yield* confineReal(base, absolute).pipe(Effect.orElseSucceed(() => undefined));
+		if (real === undefined) return missing;
+		if (!(yield* fs.exists(real))) return missing;
+		return conceptAt(context, path, absolute, real) ?? ({ _tag: "file", root, absolute } as const);
+	});
+
+const CODES = {
+	undeclared: "reference-undeclared",
+	"not-mounted": "reference-not-mounted",
+	missing: "reference-missing",
+	"local-only": "reference-local-only",
+} as const;
+
+/** The diagnostic one resolution calls for, or `undefined` when it calls for none or its code is `off`. */
+const diagnosticFor = (
+	context: ReferenceContext,
+	severities: Readonly<Record<keyof typeof CODES, DiagnosticSeverity | "off">>,
+	file: string,
+	value: string,
+	resolution: ReferenceResolution,
+	range: DiagnosticRange | undefined,
+): Diagnostic | undefined => {
+	const make = (code: (typeof CODES)[keyof typeof CODES], severity: DiagnosticSeverity | "off", message: string) =>
+		severity === "off"
+			? undefined
+			: Diagnostic.make({ file, code, severity, message, ...(range === undefined ? {} : { range }) });
+	switch (resolution._tag) {
+		case "undeclared":
+			return make(
+				CODES.undeclared,
+				severities.undeclared,
+				`Reference "${value}" names "${resolution.name}", which is not declared under [references]; declare it or write the value as a plain path`,
+			);
+		case "not-mounted":
+			return make(
+				CODES["not-mounted"],
+				severities["not-mounted"],
+				`Reference "${value}" was not checked: "${resolution.root.name}" (${resolution.root.repo}) is not present here`,
+			);
+		case "missing":
+			return make(
+				CODES.missing,
+				severities.missing,
+				`Reference "${value}" does not exist under "${resolution.root.name}" (${resolution.root.repo}${resolution.root.path === "" ? "" : `, ${resolution.root.path}`})`,
+			);
+		case "concept":
+			return context.declaredIn === "project" && context.localOnly.has(resolution.bundle)
+				? make(
+						CODES["local-only"],
+						severities["local-only"],
+						`Reference "${value}" names bundle "${resolution.bundle}", which only your local config declares; a committed bundle that names it leaks it`,
+					)
+				: undefined;
+		default:
+			return undefined;
+	}
+};
+
+/**
+ * The named-reference lints of one bundle: `reference-undeclared`, `reference-not-mounted`, `reference-missing` and
+ * `reference-local-only`, each ranged at the value and gated on its own severity.
+ *
+ * @remarks
+ * Reads `resource`, `sources[].resource`, every path field the bundle's type declares (the same enumeration
+ * `okfit mv` rewrites) and the destination of every body link that is not a bundle path (a link the graph resolves as
+ * `url` or `external`; core classifies `kit:x` as a URL). A bundle that declares no references, or whose four codes
+ * are all `off`, is skipped without touching the filesystem.
+ *
+ * @public
+ */
+export const lintReferences = (
+	bundle: LoadedBundle,
+	config: OkfitConfig,
+	context: ReferenceContext,
+): Effect.Effect<ReadonlyArray<Diagnostic>, PlatformError.PlatformError, FileSystem.FileSystem | Path.Path> =>
+	Effect.gen(function* () {
+		const severities = {
+			undeclared: OkfitConfigNS.severityFor(config, CODES.undeclared),
+			"not-mounted": OkfitConfigNS.severityFor(config, CODES["not-mounted"]),
+			missing: OkfitConfigNS.severityFor(config, CODES.missing),
+			"local-only": OkfitConfigNS.severityFor(config, CODES["local-only"]),
+		};
+		if (context.references.size === 0 || Object.values(severities).every((severity) => severity === "off")) return [];
+		const diagnostics: Array<Diagnostic> = [];
+		const judge = (file: string, value: string, range: DiagnosticRange | undefined) =>
+			Effect.gen(function* () {
+				const resolution = yield* resolveReference(context, value);
+				const found = diagnosticFor(context, severities, file, value, resolution, range);
+				if (found !== undefined) diagnostics.push(found);
+			});
+		for (const [, concept] of bundle.concepts) {
+			for (const field of fieldPaths(concept, config)) {
+				yield* judge(concept.path, field.value, DiagnosticRange.forFrontmatterPath(concept.document, field.path));
+			}
+			const source = concept.document.source;
+			for (const link of concept.document.links) {
+				const type = link.node.type;
+				if (link.url === undefined || (type !== "link" && type !== "image" && type !== "definition")) continue;
+				const kind = Graph.resolve(bundle, concept.path, link.url)._tag;
+				if (kind !== "url" && kind !== "external") continue;
+				const { start, end } = link.node.position;
+				const at = locateDestination(source.slice(start.offset, end.offset), link.url, type);
+				const range =
+					at < 0
+						? DiagnosticRange.fromOffset(source, start.offset, end.offset - start.offset)
+						: DiagnosticRange.fromOffset(source, start.offset + at, link.url.length);
+				yield* judge(concept.path, link.url, range);
+			}
+		}
+		return diagnostics;
+	});

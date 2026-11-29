@@ -17,6 +17,8 @@ import type { MigrationFinding } from "../migrate/findings.js";
 import { migrationFindings } from "../migrate/findings.js";
 import { readMarkdownSources } from "../move/sources.js";
 import { hasLegacyKeyNames, keyRenamesFor } from "../sync/legacyKeys.js";
+import type { ReferenceContext } from "./references.js";
+import { lintReferences } from "./references.js";
 import { lintResources } from "./resources.js";
 import { lintSurfaces } from "./surfaces.js";
 import { lintUntrackedResources } from "./untracked.js";
@@ -81,6 +83,16 @@ export interface RunOptions {
 	 * reads differently under it. It adds findings and changes none of the conformance, lint or profile output.
 	 */
 	readonly target?: string;
+	/**
+	 * An already loaded bundle of `root`: `run` loads with `Bundle.load` only when this is absent, so a caller that
+	 * loaded every bundle of a set first (`runSet`) does not load one twice.
+	 */
+	readonly bundle?: LoadedBundle;
+	/**
+	 * What this bundle's named references (`<name>:<path>`) resolve against. Absent means no names are declared and
+	 * the run is exactly what it was before references existed.
+	 */
+	readonly references?: ReferenceContext;
 }
 
 /** @public */
@@ -120,7 +132,7 @@ export interface RunResult {
  *
  * It then appends `Trust.lint` (`verified-drift`, which gates itself on its own severity), `lintResources`, `Publications.lint` (`publication-drift`
  * and `publication-orphan`, only under the `software-project` profile) and `lintSurfaces` (`surface-unmatched`), each
- * of which gates itself on its own severity.
+ * of which gates itself on its own severity. With `options.references` it finishes with `lintReferences`.
  *
  * K-52 holds structurally: `Bundle.load`'s failure short-circuits the
  * generator, so `profile.check` never runs on a bundle that did not load.
@@ -144,7 +156,7 @@ export const run = (
 	FileSystem.FileSystem | Path.Path | Git | GitHistory | Digest.Digest
 > =>
 	Effect.gen(function* () {
-		const bundle = yield* Bundle.load({ root: options.root });
+		const bundle = options.bundle ?? (yield* Bundle.load({ root: options.root }));
 		const report = Validate.all(bundle, options.config, {
 			now: options.now,
 			...(options.configPath === undefined ? {} : { configPath: options.configPath }),
@@ -172,6 +184,8 @@ export const run = (
 			? yield* Publications.lint(bundle, options.config)
 			: [];
 		const surfaces = yield* lintSurfaces(bundle, options.config, options.projectRoot);
+		const references =
+			options.references === undefined ? [] : yield* lintReferences(bundle, options.config, options.references);
 		const markdown =
 			options.target === undefined
 				? { sources: [], escaped: [] }
@@ -186,7 +200,16 @@ export const run = (
 			legacyKeys,
 			report: {
 				...report,
-				lint: [...report.lint, ...provenance, ...drift, ...resources, ...untracked, ...publications, ...surfaces],
+				lint: [
+					...report.lint,
+					...provenance,
+					...drift,
+					...resources,
+					...untracked,
+					...publications,
+					...surfaces,
+					...references,
+				],
 			},
 			profileDiagnostics,
 			signals,
