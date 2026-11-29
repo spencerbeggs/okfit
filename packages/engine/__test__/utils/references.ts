@@ -5,11 +5,18 @@ import type { ReferenceContext } from "../../src/validate/references.js";
 import { TestPlatform } from "./platform.js";
 
 /** A reference root named `name`, local at `local` or absent when `local` is undefined. */
-export const rootOf = (name: string, local: string | undefined, repo = "o/n", path = ""): ReferenceRoot => ({
+export const rootOf = (
+	name: string,
+	local: string | undefined,
+	repo = "o/n",
+	path = "",
+	missing = false,
+): ReferenceRoot => ({
 	name,
 	repo,
 	path,
 	local: local === undefined ? Option.none() : Option.some(local),
+	missing,
 });
 
 /** A context declaring `roots`, with `loaded` bundles by their root. */

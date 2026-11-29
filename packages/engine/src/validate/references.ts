@@ -9,7 +9,8 @@ import { confinedReal, realOrAbsent, stripSuffix, withinRoot } from "./repositor
 /**
  * How one value resolved as a named reference (`<name>:<path>`): `none` (not a reference), `undeclared` (a
  * well-formed name the bundle never declared), `not-mounted` (the root is not present here), `missing` (the root is
- * present and the target is not there, or leads out of the root), `concept` (a concept of a loaded bundle) or `file`
+ * present and the target is not there, or leads out of the root; also the root's own directory absent from a
+ * repository that is present, `rootMissing`), `concept` (a concept of a loaded bundle) or `file`
  * (a file, or the root directory itself, under the root).
  *
  * @public
@@ -18,7 +19,13 @@ export type ReferenceResolution =
 	| { readonly _tag: "none" }
 	| { readonly _tag: "undeclared"; readonly name: string }
 	| { readonly _tag: "not-mounted"; readonly root: ReferenceRoot }
-	| { readonly _tag: "missing"; readonly root: ReferenceRoot; readonly path: string }
+	| {
+			readonly _tag: "missing";
+			readonly root: ReferenceRoot;
+			readonly path: string;
+			/** The root's own directory is absent from a repository that is present here (a typo in `[references.<n>] path`). */
+			readonly rootMissing?: true;
+	  }
 	| { readonly _tag: "concept"; readonly bundle: string; readonly id: string; readonly absolute: string }
 	| { readonly _tag: "file"; readonly root: ReferenceRoot; readonly absolute: string };
 
@@ -105,7 +112,11 @@ export const resolveReference = (
 		}
 		const root = context.references.get(parsed.value.name);
 		if (root === undefined) return { _tag: "none" } as const;
-		if (Option.isNone(root.local)) return { _tag: "not-mounted", root } as const;
+		if (Option.isNone(root.local)) {
+			return root.missing
+				? ({ _tag: "missing", root, path: stripSuffix(parsed.value.path), rootMissing: true } as const)
+				: ({ _tag: "not-mounted", root } as const);
+		}
 		const fs = yield* FileSystem.FileSystem;
 		const path = yield* Path.Path;
 		const base = root.local.value;
@@ -159,6 +170,13 @@ const diagnosticFor = (
 				`Reference "${value}" was not checked: "${resolution.root.name}" (${resolution.root.repo}) is not present here`,
 			);
 		case "missing":
+			if (resolution.rootMissing === true) {
+				return make(
+					CODES.missing,
+					severities.missing,
+					`Reference "${value}" was not checked: the directory "${resolution.root.path}" of "${resolution.root.name}" was not found in ${resolution.root.repo}`,
+				);
+			}
 			return make(
 				CODES.missing,
 				severities.missing,

@@ -60,7 +60,7 @@ export const resolveSet = (input: {
 		});
 		const set = yield* resolveBundleSet(resolved).pipe(Effect.provide(Git.layer));
 		const selected = yield* selectBundles(set, input.bundle);
-		const own = Option.fromNullishOr(set.bundles.find((entry) => entry.config === resolved.config));
+		const own = set.own;
 		const only = selected[0];
 		if (
 			input.requireRoot !== false &&

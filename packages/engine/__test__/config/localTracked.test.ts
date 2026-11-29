@@ -77,6 +77,25 @@ describe("localTrackedFindings", () => {
 		),
 	);
 
+	it.effect("a knowledge repository with no [bundle] of its own takes the severity from its own [lint]", () =>
+		withDir("okfit-lt-", (dir) =>
+			Effect.gen(function* () {
+				const keeper = (level: string) => ({
+					"okfit.toml": `profile = "none"\n[bundles.okf]\npath = "okf"\n[lint]\nconfig_local_tracked = "${level}"\n`,
+					"okf/index.md": "# Index\n",
+				});
+				yield* seeded(dir, keeper("error"));
+				git(dir, ["add", "okfit.local.toml"]);
+				assert.deepStrictEqual(
+					(yield* found(dir)).map((d) => d.severity),
+					["error"],
+				);
+				yield* writeTree(dir, keeper("off"));
+				assert.deepStrictEqual(yield* found(dir), []);
+			}),
+		),
+	);
+
 	it.effect("outside a repository nothing can be asked, so there is no finding", () =>
 		withDir("okfit-lt-", (dir) =>
 			Effect.gen(function* () {

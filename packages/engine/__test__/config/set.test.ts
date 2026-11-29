@@ -4,10 +4,21 @@ import { assert, describe, it } from "@effect/vitest";
 import { Git } from "@effected/git";
 import { Effect, Layer, Option } from "effect";
 import { describeConfigCause } from "../../src/config/issues.js";
+import type { BundleSetConfigError } from "../../src/config/set.js";
 import { describesOwnBundle, resolveBundleSet, selectBundles } from "../../src/config/set.js";
 import { commit, git, initRepo, withDir } from "../utils/git.js";
 import { TestPlatform } from "../utils/platform.js";
-import { entryNamed, gitAnswering, makeDirs, resolvedAt, setAt, tryResolvedAt, writeTree } from "../utils/set.js";
+import {
+	entryNamed,
+	gitAnswering,
+	makeDirs,
+	recordedSetAt,
+	resolvedAt,
+	setAt,
+	touching,
+	tryResolvedAt,
+	writeTree,
+} from "../utils/set.js";
 
 const OWN = '[bundle]\npath = "."\n';
 
@@ -490,6 +501,7 @@ describe("resolveBundleSet: references and repo", () => {
 						repo: "github.com/o/sandbox",
 						path: "kit",
 						local: Option.some(join(dir, "sb", "kit")),
+						missing: false,
 					});
 					assert.deepStrictEqual(Option.getOrUndefined(refs.get("self")?.local ?? Option.none()), dir);
 					assert.strictEqual(refs.get("self")?.path, "");
@@ -549,6 +561,13 @@ describe("resolveBundleSet: references and repo", () => {
 				assert.isUndefined(local("outdir"));
 				assert.isUndefined(local("afile"));
 				assert.isUndefined(local("absent"));
+				// a root the repository is present for but whose directory is absent or a file is `missing` (a typo in the
+				// path); one that leaves the repository through a link is not "missing from" it, just not mounted
+				const missing = (name: string) => refs.get(name)?.missing;
+				assert.strictEqual(missing("absent"), true);
+				assert.strictEqual(missing("afile"), true);
+				for (const found of ["inside", "inlink", "viadir", "out", "outdir"])
+					assert.strictEqual(missing(found), false, found);
 			}),
 		),
 	);
@@ -580,6 +599,49 @@ describe("resolveBundleSet: references and repo", () => {
 		),
 	);
 
+	// A reference to a repository no present checkout holds: the one thing that makes the set ask git for the origin.
+	const REFERRING = '[references.xx]\nrepo = "o/xx"\n';
+
+	it.effect("git is asked for the origin only when a bundle references a repository no present checkout holds", () =>
+		withDir("okfit-set-", (dir) =>
+			Effect.gen(function* () {
+				const gitCallsFor = (tree: Readonly<Record<string, string>>) =>
+					Effect.gen(function* () {
+						yield* writeTree(dir, tree);
+						return (yield* recordedSetAt(dir, "https://github.com/o/me.git")).gitCalls;
+					});
+				// no references anywhere: no call, repo None
+				assert.deepStrictEqual(yield* gitCallsFor({ "okfit.toml": '[bundle]\npath = "okf"\n' }), []);
+				assert.isTrue(Option.isNone((yield* recordedSetAt(dir, "https://github.com/o/me.git")).set.repo));
+				// a reference a present checkout holds: no call
+				assert.deepStrictEqual(
+					yield* gitCallsFor({
+						"okfit.toml": `[bundle]\npath = "okf"\n${REFERRING}[checkouts.cc]\nrepo = "o/xx"\npath = "cc"\n`,
+						"cc/index.md": "x",
+					}),
+					[],
+				);
+				// the repo key answers without asking
+				assert.deepStrictEqual(
+					yield* gitCallsFor({ "okfit.toml": `repo = "o/me"\n[bundle]\npath = "okf"\n${REFERRING}` }),
+					[],
+				);
+				// a mounted bundle's own references count too
+				assert.deepStrictEqual(
+					yield* gitCallsFor({
+						"okfit.toml": '[bundles.mm]\npath = "mm"\n',
+						"mm/okfit.toml": `${OWN}${REFERRING}`,
+					}),
+					["remoteUrl"],
+				);
+				// a reference no checkout holds: asked once, and the answer is the repo
+				const asked = yield* recordedSetAt(dir, "https://github.com/o/me.git");
+				assert.deepStrictEqual(asked.gitCalls, ["remoteUrl"]);
+				assert.deepStrictEqual(asked.set.repo, Option.some("github.com/o/me"));
+			}),
+		),
+	);
+
 	it.effect("set.repo is the repo key, else the origin remote normalised", () =>
 		withDir("okfit-set-", (dir) =>
 			Effect.gen(function* () {
@@ -588,7 +650,7 @@ describe("resolveBundleSet: references and repo", () => {
 					(yield* setAt(dir, gitAnswering("https://github.com/o/other.git"))).repo,
 					Option.some("github.com/o/declared"),
 				);
-				yield* writeTree(dir, { "okfit.toml": '[bundle]\npath = "okf"\n' });
+				yield* writeTree(dir, { "okfit.toml": `[bundle]\npath = "okf"\n${REFERRING}` });
 				assert.deepStrictEqual(
 					(yield* setAt(dir, gitAnswering("git@github.com:o/other.git"))).repo,
 					Option.some("github.com/o/other"),
@@ -601,7 +663,7 @@ describe("resolveBundleSet: references and repo", () => {
 	it.effect("set.repo reads a real repository's origin, and is None outside a repository or when git fails", () =>
 		withDir("okfit-set-", (dir) =>
 			Effect.gen(function* () {
-				yield* writeTree(dir, { "okfit.toml": '[bundle]\npath = "okf"\n' });
+				yield* writeTree(dir, { "okfit.toml": `[bundle]\npath = "okf"\n${REFERRING}` });
 				const live = Layer.provide(Git.layer, TestPlatform);
 				assert.isTrue(Option.isNone((yield* setAt(dir, live)).repo));
 				initRepo(dir);
@@ -818,6 +880,378 @@ describe("selectBundles", () => {
 				assert.strictEqual(error._tag, "UnknownBundleError");
 				assert.strictEqual(error.name, "zzz");
 				assert.deepStrictEqual(error.declared, ["aa", "bb"]);
+			}),
+		),
+	);
+});
+
+describe("resolveBundleSet: a checkout's own content cannot move a bundle root out of the checkout (C1)", () => {
+	const consumer = (extra: string) =>
+		`[checkouts.shared]\nrepo = "savvy-web/okf-sandbox"\npath = "bundles/shared"\naccess = "read-write"\n${extra}`;
+	const SECRET = { "secret/index.md": "# Secret\n", "secret/okfit.toml": OWN, "secret/leak.md": "leak\n" };
+	const root = join("bundles", "shared");
+
+	/** One finding, bundle-config-invalid, naming the checkout and the bundle and saying the link leaves it. */
+	const assertEscapeFinding = (
+		entry: {
+			readonly state: string;
+			readonly issues: ReadonlyArray<{ readonly code: string; readonly message: string }>;
+		},
+		bundle: string,
+		what: string,
+	) => {
+		assert.strictEqual(entry.state, "invalid");
+		assert.strictEqual(entry.issues.length, 1);
+		assert.strictEqual(entry.issues[0]?.code, "bundle-config-invalid");
+		assert.include(entry.issues[0]?.message ?? "", "shared");
+		assert.include(entry.issues[0]?.message ?? "", `"${bundle}"`);
+		assert.include(entry.issues[0]?.message ?? "", what);
+		assert.include(entry.issues[0]?.message ?? "", "leaves the checkout");
+		assert.include(entry.issues[0]?.message ?? "", "was not loaded");
+	};
+
+	it.effect(
+		"a listed bundle directory that is a link out of the checkout is invalid and nothing under it is touched",
+		() =>
+			withDir("okfit-c1-", (dir) =>
+				Effect.gen(function* () {
+					yield* writeTree(dir, {
+						"okfit.toml": consumer('bundles = ["kit"]\n'),
+						[join(root, "README.md")]: "checkout\n",
+						...SECRET,
+					});
+					yield* Effect.promise(() => symlink("../../secret", join(dir, root, "kit")));
+					const { set, calls, gitCalls } = yield* recordedSetAt(dir);
+					const kit = entryNamed(set, "kit");
+					assertEscapeFinding(kit, "kit", "directory");
+					assert.strictEqual(kit.configPath, undefined);
+					assert.strictEqual(kit.state, "invalid");
+					assert.isAbove(calls.length, 0);
+					assert.deepStrictEqual(touching(calls, join(dir, "secret"), join(dir, root, "kit")), []);
+					assert.deepStrictEqual(gitCalls, []);
+				}),
+			),
+	);
+
+	it.effect(
+		"a listed link to another directory inside the checkout is allowed, and collides with the bundle it aliases",
+		() =>
+			withDir("okfit-c1-", (dir) =>
+				Effect.gen(function* () {
+					yield* writeTree(dir, {
+						"okfit.toml": consumer('bundles = ["alias"]\n'),
+						[join(root, "real", "okfit.toml")]: OWN,
+						[join(root, "real", "index.md")]: "# x\n",
+					});
+					yield* Effect.promise(() => symlink("real", join(dir, root, "alias")));
+					const alias = entryNamed(yield* setAt(dir), "alias");
+					assert.strictEqual(alias.state, "present");
+
+					yield* writeTree(dir, { "okfit.toml": consumer('bundles = ["alias", "real"]\n') });
+					const resolved = yield* resolvedAt(dir);
+					const error = yield* Effect.flip(resolveBundleSet(resolved)).pipe(
+						Effect.provide(Layer.merge(TestPlatform, gitAnswering(undefined))),
+					);
+					assert.strictEqual(error._tag, "BundleSetConfigError");
+					if (error._tag !== "BundleSetConfigError") return;
+					assert.include(error.reason, "share one directory");
+					assert.strictEqual(error.declarations.length, 2);
+				}),
+			),
+	);
+
+	it.effect(
+		"a bundle under a parent that is a link out of the checkout is never discovered, and nothing under it is touched",
+		() =>
+			withDir("okfit-c1-", (dir) =>
+				Effect.gen(function* () {
+					yield* writeTree(dir, {
+						"okfit.toml": consumer(""),
+						[join(root, "okfit.toml")]: '[bundle_set]\ndiscover = ["groups/*/okfit.toml"]\n',
+						[join(root, "README.md")]: "checkout\n",
+						"secret/kit/okfit.toml": OWN,
+						"secret/kit/index.md": "# Secret\n",
+					});
+					yield* Effect.promise(() => symlink("../../secret", join(dir, root, "groups")));
+					const { set, calls, gitCalls } = yield* recordedSetAt(dir);
+					assert.deepStrictEqual(set.bundles, []);
+					assert.deepStrictEqual(touching(calls, join(dir, "secret"), join(dir, root, "groups")), []);
+					assert.deepStrictEqual(gitCalls, []);
+				}),
+			),
+	);
+
+	it.effect(
+		"a discovered directory whose okfit.toml is a link out of the bundle is invalid and the outside file is never read",
+		() =>
+			withDir("okfit-c1-", (dir) =>
+				Effect.gen(function* () {
+					yield* writeTree(dir, {
+						"okfit.toml": consumer(""),
+						[join(root, "okfit.toml")]: '[bundle_set]\ndiscover = ["*/okfit.toml"]\n',
+						[join(root, "kit", "index.md")]: "# kit\n",
+						"outside.toml": 'profile = "none"\n[lint]\nmissing_index = "off"\n',
+					});
+					yield* Effect.promise(() => symlink("../../../outside.toml", join(dir, root, "kit", "okfit.toml")));
+					const { set, calls } = yield* recordedSetAt(dir);
+					const kit = entryNamed(set, "kit");
+					assertEscapeFinding(kit, "kit", "okfit.toml");
+					assert.strictEqual(kit.configPath, undefined);
+					assert.notStrictEqual(kit.profileName, "none");
+					assert.deepStrictEqual(touching(calls, join(dir, "outside.toml"), join(dir, root, "kit", "okfit.toml")), []);
+				}),
+			),
+	);
+
+	it.effect("a config linked to another bundle's file inside the checkout is invalid too", () =>
+		withDir("okfit-c1-", (dir) =>
+			Effect.gen(function* () {
+				yield* writeTree(dir, {
+					"okfit.toml": consumer('bundles = ["aa", "bb"]\n'),
+					[join(root, "aa", "okfit.toml")]: OWN,
+					[join(root, "bb", "index.md")]: "# bb\n",
+				});
+				yield* Effect.promise(() => symlink("../aa/okfit.toml", join(dir, root, "bb", "okfit.toml")));
+				const set = yield* setAt(dir);
+				assert.strictEqual(entryNamed(set, "aa").state, "present");
+				assertEscapeFinding(entryNamed(set, "bb"), "bb", "okfit.toml");
+			}),
+		),
+	);
+
+	it.effect(
+		"a checkout root okfit.toml that is a link out is not read: no bundle of the checkout resolves, one finding",
+		() =>
+			withDir("okfit-c1-", (dir) =>
+				Effect.gen(function* () {
+					yield* writeTree(dir, {
+						"okfit.toml": consumer('bundles = ["kit"]\n'),
+						[join(root, "kit", "okfit.toml")]: OWN,
+						"outside-root.toml": '[bundle_set]\ndiscover = ["*/okfit.toml"]\n',
+					});
+					yield* Effect.promise(() => symlink("../../outside-root.toml", join(dir, root, "okfit.toml")));
+					const { set, calls } = yield* recordedSetAt(dir);
+					assert.deepStrictEqual(set.bundles, []);
+					assert.strictEqual(set.issues.length, 1);
+					assert.strictEqual(set.issues[0]?.code, "bundle-config-invalid");
+					assert.include(set.issues[0]?.message ?? "", "leaves the checkout");
+					assert.include(set.issues[0]?.message ?? "", "shared");
+					assert.deepStrictEqual(touching(calls, join(dir, "outside-root.toml"), join(dir, root, "okfit.toml")), []);
+				}),
+			),
+	);
+
+	it.effect("a link loop as a listed bundle directory is invalid and the set still resolves", () =>
+		withDir("okfit-c1-", (dir) =>
+			Effect.gen(function* () {
+				yield* writeTree(dir, {
+					"okfit.toml": consumer('bundles = ["kit", "ok"]\n'),
+					[join(root, "ok", "okfit.toml")]: OWN,
+				});
+				yield* Effect.promise(async () => {
+					await symlink("kit-b", join(dir, root, "kit"));
+					await symlink("kit", join(dir, root, "kit-b"));
+				});
+				const set = yield* setAt(dir);
+				assertEscapeFinding(entryNamed(set, "kit"), "kit", "directory");
+				assert.strictEqual(entryNamed(set, "ok").state, "present");
+			}),
+		),
+	);
+
+	it.effect(
+		"a listed name discovery did not find is not mounted when the checkout declares bundle_set, and is never touched",
+		() =>
+			withDir("okfit-c1-", (dir) =>
+				Effect.gen(function* () {
+					yield* writeTree(dir, {
+						"okfit.toml": consumer('bundles = ["kit", "hidden"]\n'),
+						[join(root, "okfit.toml")]: '[bundle_set]\ndiscover = ["*/okfit.toml"]\n',
+						[join(root, "kit", "okfit.toml")]: OWN,
+						"secret/okfit.toml": OWN,
+						"secret/index.md": "# Secret\n",
+					});
+					yield* Effect.promise(() => symlink("../../secret", join(dir, root, "hidden")));
+					const { set, calls } = yield* recordedSetAt(dir);
+					assert.deepStrictEqual(
+						set.bundles.map((b) => [b.name, b.state]),
+						[
+							["kit", "present"],
+							["hidden", "not-mounted"],
+						],
+					);
+					assert.strictEqual(entryNamed(set, "hidden").issues.length, 0);
+					assert.deepStrictEqual(touching(calls, join(dir, "secret"), join(dir, root, "hidden")), []);
+				}),
+			),
+	);
+
+	it.effect("a consumer's own [bundles.<n>] path may point anywhere, through links (trusted)", () =>
+		withDir("okfit-c1-", (dir) =>
+			Effect.gen(function* () {
+				yield* writeTree(dir, { "okfit.toml": '[bundles.out]\npath = "link"\n', ...SECRET });
+				yield* Effect.promise(() => symlink("secret", join(dir, "link")));
+				assert.strictEqual(entryNamed(yield* setAt(dir), "out").state, "present");
+			}),
+		),
+	);
+});
+
+describe("resolveBundleSet: bundles may not be nested (I1)", () => {
+	const fails = (dir: string) =>
+		Effect.gen(function* () {
+			const resolved = yield* resolvedAt(dir);
+			return yield* Effect.flip(resolveBundleSet(resolved)).pipe(
+				Effect.provide(Layer.merge(TestPlatform, gitAnswering(undefined))),
+			);
+		});
+
+	const assertNested = (failure: { readonly _tag: string }, inner: string, outer: string) => {
+		assert.strictEqual(failure._tag, "BundleSetConfigError");
+		const error = failure as BundleSetConfigError;
+		assert.include(error.reason, "nested");
+		assert.include(error.reason, `"${inner}"`);
+		assert.include(error.reason, `"${outer}"`);
+		assert.include(error.reason, "move one of them");
+		assert.strictEqual(error.declarations.length, 2);
+	};
+
+	it.effect("the project's own bundle at . with a checkout beneath it, whatever the checkout's access", () =>
+		withDir("okfit-nest-", (dir) =>
+			Effect.gen(function* () {
+				yield* writeTree(dir, {
+					"okfit.toml":
+						'[bundle]\npath = "."\nname = "own"\n[checkouts.shared]\nrepo = "o/n"\npath = "bundles/shared"\naccess = "read"\nbundles = ["kit"]\n',
+					"index.md": "# own\n",
+					"bundles/shared/kit/okfit.toml": OWN,
+					"bundles/shared/kit/index.md": "# kit\n",
+				});
+				const error = yield* fails(dir);
+				assertNested(error, "kit", "own");
+				if (error._tag !== "BundleSetConfigError") return;
+				assert.isTrue(error.declarations.some((d) => d.includes("[bundle]")));
+				assert.isTrue(error.declarations.some((d) => d.includes("[checkouts.shared]")));
+			}),
+		),
+	);
+
+	it.effect("one [bundles.a] inside [bundles.b]", () =>
+		withDir("okfit-nest-", (dir) =>
+			Effect.gen(function* () {
+				yield* writeTree(dir, {
+					"okfit.toml": '[bundles.aa]\npath = "bb/aa"\n[bundles.bb]\npath = "bb"\n',
+					"bb/okfit.toml": OWN,
+					"bb/aa/okfit.toml": OWN,
+				});
+				assertNested(yield* fails(dir), "aa", "bb");
+			}),
+		),
+	);
+
+	it.effect("a bundle nested through a link is nested by real path", () =>
+		withDir("okfit-nest-", (dir) =>
+			Effect.gen(function* () {
+				yield* writeTree(dir, {
+					"okfit.toml": '[bundles.aa]\npath = "elsewhere"\n[bundles.bb]\npath = "bb"\n',
+					"bb/okfit.toml": OWN,
+					"bb/inner/okfit.toml": OWN,
+				});
+				yield* Effect.promise(() => symlink(join(dir, "bb", "inner"), join(dir, "elsewhere")));
+				assertNested(yield* fails(dir), "aa", "bb");
+			}),
+		),
+	);
+
+	it.effect(
+		"sibling bundles of one checkout, and a directory whose name merely starts like another, are not nested",
+		() =>
+			withDir("okfit-nest-", (dir) =>
+				Effect.gen(function* () {
+					yield* writeTree(dir, {
+						"okfit.toml":
+							'[bundle]\npath = "okf"\n[bundles.okf2]\npath = "okf2"\n[checkouts.shared]\nrepo = "o/n"\npath = "bundles/shared"\nbundles = ["aa", "bb"]\n',
+						"okf/index.md": "# x\n",
+						"okf2/okfit.toml": OWN,
+						"bundles/shared/aa/okfit.toml": OWN,
+						"bundles/shared/bb/okfit.toml": OWN,
+					});
+					assert.deepStrictEqual(
+						(yield* setAt(dir)).bundles.map((b) => b.name),
+						["okf", "okf2", "aa", "bb"],
+					);
+				}),
+			),
+	);
+});
+
+describe("resolveBundleSet: findings of the set take the consumer's [lint] (I5)", () => {
+	const consumer = (lint: string) =>
+		`profile = "none"\n[checkouts.shared]\nrepo = "o/n"\npath = "bundles/shared"\n${lint}`;
+	const tree = {
+		"bundles/shared/okfit.toml": "[bundle_set\n",
+		"bundles/shared/kit/okfit.toml": OWN,
+		"bundles/shared/README.md": "x\n",
+	};
+
+	it.effect("a knowledge repository with no [bundle] omits and re-levels the set-level finding by its own table", () =>
+		withDir("okfit-i5-", (dir) =>
+			Effect.gen(function* () {
+				yield* writeTree(dir, { ...tree, "okfit.toml": consumer('[lint]\nbundle_config_invalid = "off"\n') });
+				assert.deepStrictEqual((yield* setAt(dir)).issues, []);
+				yield* writeTree(dir, { "okfit.toml": consumer('[lint]\nbundle_config_invalid = "warn"\n') });
+				assert.deepStrictEqual(
+					(yield* setAt(dir)).issues.map((d) => [d.code, d.severity]),
+					[["bundle-config-invalid", "warning"]],
+				);
+				yield* writeTree(dir, { "okfit.toml": consumer("") });
+				assert.strictEqual((yield* setAt(dir)).issues[0]?.severity, "error");
+			}),
+		),
+	);
+
+	it.effect("the rejected-name finding and the escape finding follow it too", () =>
+		withDir("okfit-i5-", (dir) =>
+			Effect.gen(function* () {
+				const second = '[checkouts.second]\nrepo = "o/two"\npath = "bundles/second"\nbundles = ["kit"]\n';
+				yield* writeTree(dir, {
+					"okfit.toml": `${second}${consumer('[lint]\nbundle_config_invalid = "off"\n')}`,
+					"bundles/shared/okfit.toml": '[bundle_set]\ndiscover = ["*/okfit.toml"]\n',
+					"bundles/shared/Bad_Name/okfit.toml": OWN,
+					"bundles/second/README.md": "x\n",
+					"secret/okfit.toml": OWN,
+				});
+				yield* Effect.promise(() => symlink("../../secret", join(dir, "bundles", "second", "kit")));
+				const off = yield* setAt(dir);
+				assert.deepStrictEqual(off.issues, []);
+				assert.deepStrictEqual(entryNamed(off, "kit").issues, []);
+				assert.strictEqual(entryNamed(off, "kit").state, "invalid");
+				yield* writeTree(dir, {
+					"okfit.toml": `${second}${consumer('[lint]\nbundle_config_invalid = "warn"\n')}`,
+				});
+				const warn = yield* setAt(dir);
+				assert.deepStrictEqual(
+					warn.issues.map((d) => d.severity),
+					["warning"],
+				);
+				assert.deepStrictEqual(
+					entryNamed(warn, "kit").issues.map((d) => d.severity),
+					["warning"],
+				);
+			}),
+		),
+	);
+});
+
+describe("BundleSet.own (M1)", () => {
+	it.effect("is the [bundle] entry when the config describes one, and none for a set without it", () =>
+		withDir("okfit-own-", (dir) =>
+			Effect.gen(function* () {
+				yield* writeTree(dir, { "okfit.toml": '[bundle]\npath = "okf"\n[bundles.bb]\npath = "bb"\n' });
+				const withOwn = yield* setAt(dir);
+				assert.strictEqual(Option.getOrUndefined(withOwn.own)?.name, "okf");
+				yield* writeTree(dir, { "okfit.toml": '[bundles.bb]\npath = "bb"\n' });
+				assert.isTrue(Option.isNone((yield* setAt(dir)).own));
+				assert.isFalse(describesOwnBundle(yield* resolvedAt(dir)));
 			}),
 		),
 	);

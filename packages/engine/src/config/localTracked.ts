@@ -1,6 +1,6 @@
 import { Git } from "@effected/git";
 import { Diagnostic, OkfitConfig } from "@okfit/core";
-import { Effect, Option, Path } from "effect";
+import { Effect, Path } from "effect";
 import type { BundleSet } from "./set.js";
 
 /**
@@ -10,8 +10,8 @@ import type { BundleSet } from "./set.js";
  * @remarks
  * Asks the kit's `Git` from the file's own directory whether the `local`-tier source of `set` is tracked. An
  * unanswerable question (not a repository, git missing) is no finding, and so is a run with no local file. The severity
- * comes from the lint table of the project's own bundle when it has one (the bundle at the project root, declared in
- * the project file), else from the defaults; `off` omits the finding.
+ * comes from the consumer's effective config (`set.config`, whose `[lint]` is the consumer's whether or not it has a
+ * `[bundle]` of its own); `off` omits the finding.
  *
  * @public
  */
@@ -21,11 +21,7 @@ export const localTrackedFindings = (
 	Effect.gen(function* () {
 		const local = set.sources.find((source) => source.tier === "local");
 		if (local === undefined) return [];
-		const own = set.bundles.find(
-			(entry) =>
-				entry.declaredIn === "project" && Option.isNone(entry.checkout) && entry.projectRoot === set.projectRoot,
-		);
-		const severity = OkfitConfig.severityFor(own?.config ?? OkfitConfig.DEFAULTS, "config-local-tracked");
+		const severity = OkfitConfig.severityFor(set.config, "config-local-tracked");
 		if (severity === "off") return [];
 		const path = yield* Path.Path;
 		const git = yield* Git;

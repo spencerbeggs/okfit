@@ -388,6 +388,29 @@ describe("resolveReference", () => {
 });
 
 describe("lintReferences", () => {
+	it.effect(
+		"a typo in a root's path, in a repository that is present, is reference-missing at warn naming the path and repository",
+		() =>
+			withDir("okfit-ref-", (dir) =>
+				Effect.gen(function* () {
+					const { bb, context } = yield* mount(dir, note("resource: kit:a.md\n"));
+					const typo = { ...context, references: new Map([["kit", rootOf("kit", undefined, "o/sb", "kitt", true)]]) };
+					const found = yield* lintReferences(bb, config, typo);
+					assert.deepStrictEqual(codesOf(found), ["reference-missing"]);
+					assert.strictEqual(found[0]?.severity, "warning");
+					assert.include(found[0]?.message ?? "", "kitt");
+					assert.include(found[0]?.message ?? "", "o/sb");
+					assert.include(found[0]?.message ?? "", "was not found");
+					// the same root with the repository absent stays "not present here"
+					const absent = {
+						...context,
+						references: new Map([["kit", rootOf("kit", undefined, "o/sb", "kitt", false)]]),
+					};
+					assert.deepStrictEqual(codesOf(yield* lintReferences(bb, config, absent)), ["reference-not-mounted"]);
+				}).pipe(Effect.provide(platform)),
+			),
+	);
+
 	it.effect("an absent root is reference-not-mounted at info and the exit code does not change", () =>
 		withDir("okfit-ref-", (dir) =>
 			Effect.gen(function* () {
