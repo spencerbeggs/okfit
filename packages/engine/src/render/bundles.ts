@@ -45,6 +45,8 @@ export const BundlesCheckout = Schema.Struct({
 	git: Schema.optionalKey(BundlesCheckoutGit),
 	bundles: Schema.Array(Schema.Struct({ name: Schema.String, state: Schema.String })),
 	purpose: Schema.optionalKey(Schema.String),
+	/** The checkout declares a `url` to fetch from; the URL itself is never printed, it may carry credentials. */
+	url_set: Schema.optionalKey(Schema.Literal(true)),
 });
 /** @public */
 export type BundlesCheckout = typeof BundlesCheckout.Type;
@@ -117,6 +119,7 @@ export const bundlesEnvelope = (input: {
 		...(Option.isSome(report.git) ? { git: gitOf(report.git.value) } : {}),
 		bundles: report.bundles.map(({ name, state }) => ({ name, state })),
 		...(Option.isSome(report.purpose) ? { purpose: report.purpose.value } : {}),
+		...(report.urlSet ? { url_set: true as const } : {}),
 	})),
 	exit_code: input.checkouts.some((report) => Option.isSome(report.error)) ? 1 : 0,
 });

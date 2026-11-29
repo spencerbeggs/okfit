@@ -185,6 +185,14 @@
 							"release/1.x"
 						]
 					},
+					"url": {
+						"type": "string",
+						"title": "Checkout URL",
+						"description": "Where to fetch the repository from, when that is not the https URL derived from `repo`: an ssh or scp address, a mirror, GitHub Enterprise, a local path or a file:// URL. `repo` stays the identity references resolve against. May not be empty, hold a control character, start with `-` or use the ext:: or fd:: transports. Not allowed on a submodule from the local config file.",
+						"examples": [
+							"git@github.com:owner/name.git"
+						]
+					},
 					"bundles": {
 						"type": "array",
 						"title": "Selected bundles",

@@ -75,6 +75,8 @@ export interface CheckoutReport {
 	/** A git failure on this checkout (message only, credentials already redacted); the other checkouts still ran. */
 	readonly error: Option.Option<string>;
 	readonly purpose: Option.Option<string>;
+	/** The checkout declares a `url`; the value is never reported (it may carry credentials). */
+	readonly urlSet: boolean;
 }
 
 /**
@@ -101,6 +103,21 @@ export const mountUrl = (repo: string, resolveLocal: (relative: string) => strin
 	const bare = written.replace(/\/+$/, "").replace(/\.git$/, "");
 	return bare.split("/").length >= 3 ? `https://${bare}.git` : `https://github.com/${bare}.git`;
 };
+
+/**
+ * Where a checkout is fetched from: the `url` key as written (a relative local path resolved against the project root;
+ * every other form untouched), else the URL derived from the repository as written.
+ */
+const fetchUrl = (entry: CheckoutEntry, resolveLocal: (relative: string) => string): string =>
+	Option.match(entry.url, {
+		onNone: () => mountUrl(entry.repoRaw, resolveLocal),
+		onSome: (url) => {
+			const parsed = GitRemote.parse(url.trim());
+			return Option.isSome(parsed) && parsed.value._tag === "GitRemotePath" && !parsed.value.path.startsWith("/")
+				? resolveLocal(parsed.value.path)
+				: url.trim();
+		},
+	});
 
 const stateOf = (
 	state: MountState,
@@ -257,12 +274,13 @@ const run = (set: BundleSet, names: ReadonlyArray<string>, mode: Mode) =>
 			detail: Option.none(),
 			error: Option.none(),
 			purpose: entry.purpose,
+			urlSet: Option.isSome(entry.url),
 			...fields,
 		});
 
 		const specOf = (entry: CheckoutEntry, root: Project): MountSpec => ({
 			name: entry.name,
-			url: mountUrl(entry.repoRaw, (relative) => path.resolve(set.projectRoot, relative)),
+			url: fetchUrl(entry, (relative) => path.resolve(set.projectRoot, relative)),
 			// The path the resolver placed: the plumbing trusts it and never follows a link again.
 			path: entry.real ?? entry.path,
 			// An unmanaged checkout is only ever inspected: the clone reads touch the least of the superproject.

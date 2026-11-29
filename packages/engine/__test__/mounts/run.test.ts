@@ -222,19 +222,46 @@ describe("the spec handed to the plumbing", () => {
 		),
 	);
 
-	it.effect("a repo written as a local file URL is cloned from that URL", () =>
+	it.effect("a url key is where the checkout is fetched from; without one the URL is derived from repo", () =>
 		withDir("okfit-run-", (dir) =>
 			Effect.gen(function* () {
-				const set = yield* project(dir, checkout("alpha", 'kind = "clone"'));
-				const first = set.checkouts[0];
-				assert.isDefined(first);
-				if (first === undefined) return;
+				const set = yield* project(
+					dir,
+					checkout("alpha", 'kind = "clone"\nurl = "file:///srv/a.git"') +
+						checkout("bravo", 'kind = "clone"\nurl = "../mirror/b.git"') +
+						checkout("charlie", 'kind = "clone"\nurl = "git@ghe.example.com:o/c.git"') +
+						checkout("delta", 'kind = "clone"'),
+				);
+				assert.deepStrictEqual(set.checkouts[0]?.url, Option.some("file:///srv/a.git"));
+				assert.deepStrictEqual(set.checkouts[3]?.url, Option.none());
 				const rec = recordingMounts();
-				yield* over(
+				yield* over(rec, mountCheckouts(set, { names: [] }));
+				assert.deepStrictEqual(
+					rec.calls.map((c) => c.spec.url),
+					[
+						"file:///srv/a.git",
+						join(dir, "../mirror/b.git"),
+						"git@ghe.example.com:o/c.git",
+						"https://github.com/o/delta.git",
+					],
+				);
+			}),
+		),
+	);
+
+	it.effect("a url wins over a repoRaw, and repo is still what the report shows", () =>
+		withDir("okfit-run-", (dir) =>
+			Effect.gen(function* () {
+				const set = yield* project(dir, checkout("alpha", 'kind = "clone"\nurl = "file:///srv/a.git"'));
+				const first = set.checkouts[0];
+				if (first === undefined) return assert.fail("no checkout");
+				const rec = recordingMounts();
+				const reports = yield* over(
 					rec,
-					mountCheckouts({ ...set, checkouts: [{ ...first, repoRaw: "file:///srv/a.git" }] }, { names: [] }),
+					mountCheckouts({ ...set, checkouts: [{ ...first, repoRaw: "https://elsewhere/o/x.git" }] }, { names: [] }),
 				);
 				assert.strictEqual(rec.calls[0]?.spec.url, "file:///srv/a.git");
+				assert.strictEqual(reports[0]?.repo, "github.com/o/alpha");
 			}),
 		),
 	);
@@ -532,6 +559,24 @@ describe("what the local config may change on a submodule", () => {
 		),
 	);
 
+	it.effect("a local file may set url on a clone, never on a submodule", () =>
+		withDir("okfit-run-", (dir) =>
+			Effect.gen(function* () {
+				initRepo(dir);
+				const clone = yield* project(dir, checkout("docsub", 'kind = "clone"'), {}, localSets('url = "git@h:o/n.git"'));
+				const rec = recordingMounts();
+				yield* over(rec, mountCheckouts(clone, { names: [] }));
+				assert.strictEqual(rec.calls[0]?.spec.url, "git@h:o/n.git");
+				const sub = yield* project(dir, SUB, {}, localSets('url = "git@h:o/n.git"'));
+				const rec2 = recordingMounts();
+				const error = yield* failureOf(over(rec2, mountCheckouts(sub, { names: [] })));
+				assert.strictEqual((error as BundleSetConfigError)._tag, "BundleSetConfigError");
+				assert.include(error.message, '"url"');
+				assert.deepStrictEqual(rec2.calls, []);
+			}),
+		),
+	);
+
 	it.effect("allows access, bundles, purpose, layout and start_here", () =>
 		withDir("okfit-run-", (dir) =>
 			Effect.gen(function* () {
@@ -769,7 +814,7 @@ describe("the bundles envelope", () => {
 					yield* Effect.promise(() => symlink(join(dir, "elsewhere"), join(dir, "outer", "out")));
 					const toml =
 						checkout("sub", 'kind = "submodule"\nbundles = ["docs"]\npurpose = "reference docs"', "docs/vendor") +
-						checkout("fresh", 'kind = "clone"', "fresh") +
+						checkout("fresh", 'kind = "clone"\nurl = "https://user:s3cret-token@example.com/o/fresh.git"', "fresh") +
 						checkout("plain", 'kind = "path"\naccess = "read"', "plain") +
 						checkout("outer", 'kind = "clone"', "outer") +
 						checkout("hostile", 'kind = "clone"', "outer/out/hostile") +
@@ -800,6 +845,11 @@ describe("the bundles envelope", () => {
 						projectRoot: "/project",
 						checkouts: reports,
 					});
+					assert.notInclude(
+						JSON.stringify(envelope),
+						"s3cret-token",
+						"a url is never printed, it may carry credentials",
+					);
 					// The absolute project root is the only path in the document; checkout paths are project-relative.
 					assert.strictEqual(
 						JSON.stringify(envelope, null, 2),
@@ -861,7 +911,8 @@ describe("the bundles envelope", () => {
         "dirty": false,
         "fetched": true
       },
-      "bundles": []
+      "bundles": [],
+      "url_set": true
     },
     {
       "name": "plain",

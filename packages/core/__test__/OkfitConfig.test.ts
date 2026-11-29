@@ -474,6 +474,36 @@ path = "kit"
 		);
 	});
 
+	it("accepts a checkout url that is any address git takes and refuses the unsafe ones, each with its own message", () => {
+		const url = (value: string) => decodeConfig({ checkouts: { kit: { repo: "a/b", path: "x", url: value } } });
+		for (const ok of [
+			"git@github.com:owner/name.git",
+			"ssh://git@ghe.example.com/o/n.git",
+			"https://mirror.example.com/o/n.git",
+			"file:///srv/repos/n.git",
+			"/srv/repos/n.git",
+			"../sibling.git",
+			"owner/name",
+			"persistent::https://h/o/n",
+		]) {
+			assert.strictEqual(url(ok).checkouts?.kit?.url, ok);
+		}
+		const refused: ReadonlyArray<readonly [string, RegExp]> = [
+			["", /is empty/],
+			["https://h/o\u0001n", /control character/],
+			["https://h/o\nn", /control character/],
+			["-oProxyCommand=x", /starts with "-"/],
+			["ext::sh -c x", /ext::/],
+			["EXT::sh -c x", /ext::/],
+			["fd::3", /fd::/],
+			["Fd::3", /fd::/],
+		];
+		for (const [value, message] of refused) {
+			assert.throws(() => url(value), message, `url ${JSON.stringify(value)}`);
+		}
+		assert.strictEqual(decodeConfig({ checkouts: { kit: { repo: "a/b", path: "x" } } }).checkouts?.kit?.url, undefined);
+	});
+
 	it("rejects an unknown checkout kind, contribute flow and merge", () => {
 		assert.throws(() => decodeConfig({ checkouts: { kit: { repo: "a/b", path: "x", kind: "worktree" } } }), /kind/);
 		assert.throws(() => decodeConfig({ contribute: { flow: "fork" } }), /flow/);

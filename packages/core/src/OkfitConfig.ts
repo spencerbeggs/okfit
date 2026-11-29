@@ -296,6 +296,14 @@ const noControlCharacters = Schema.makeFilter((value: string) => {
 		: `Expected a path with no control characters, but ${JSON.stringify(value)} ${problem}`;
 });
 
+/** Why `value` cannot be where git fetches a checkout from, or `undefined`: everything else git accepts is allowed. */
+const fetchUrlProblem = (value: string): string | undefined => {
+	if (value.trim() === "") return "is empty";
+	if (value.startsWith("-")) return 'starts with "-", which git would read as an option';
+	if (/^(ext|fd)::/i.test(value.trim())) return "uses a transport that runs a command (ext:: or fd::)";
+	return undefined;
+};
+
 /** Why `value` is not a directory inside a repository, or `undefined` when it is one. */
 const repositoryPathProblem = (value: string): string | undefined => {
 	if (value.trim() === "") return "is empty";
@@ -501,6 +509,21 @@ export const okfitConfigFields = Schema.Struct({
 							'The remote branch a managed checkout follows. Absent: the remote\'s default branch. A git branch name, as `git check-ref-format --branch` accepts it: no ASCII space or control characters, no "..", no leading "-", none of ~ ^ : ? * [ \\, no leading or trailing "/", no trailing "." or ".lock", no "@{"; "HEAD" is refused.',
 						examples: ["main", "release/1.x"],
 					}).check(GitRef.branchNameCheck),
+				),
+				url: Schema.optionalKey(
+					Schema.String.annotate({
+						title: "Checkout URL",
+						description:
+							"Where to fetch the repository from, when that is not the https URL derived from `repo`: an ssh or scp address, a mirror, GitHub Enterprise, a local path or a file:// URL. `repo` stays the identity references resolve against. May not be empty, hold a control character, start with `-` or use the ext:: or fd:: transports. Not allowed on a submodule from the local config file.",
+						examples: ["git@github.com:owner/name.git"],
+					})
+						.check(noControlCharacters)
+						.check(
+							Schema.makeFilter((value: string) => {
+								const problem = fetchUrlProblem(value);
+								return problem === undefined ? true : `Expected a fetch URL, but ${JSON.stringify(value)} ${problem}`;
+							}),
+						),
 				),
 				bundles: Schema.optionalKey(
 					Schema.Array(ReferenceName).annotate({

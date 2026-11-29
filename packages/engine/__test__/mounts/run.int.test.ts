@@ -1,12 +1,10 @@
 // The checkout programs over the REAL plumbing and real git: temp directories outside the repository, the kit's
-// `GitFixture` environment, local `file://` remotes, no network. A config cannot spell a `file://` repository, so each
-// test declares a normalisable `owner/name` and gives the entry its remote as written (`repoRaw`), exactly what a front
-// end that read a URL would carry.
+// `GitFixture` environment, local `file://` remotes, no network. Each checkout declares its `repo` as `owner/name` (the
+// identity) and its local remote in the `url` key, exactly as a consumer would.
 
 import { existsSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { assert, layer } from "@effect/vitest";
-import type { BundleSet, CheckoutEntry } from "@okfit/engine";
 import { inspectCheckouts, mountCheckouts, updateCheckouts } from "@okfit/engine";
 import { Effect, FileSystem, Option } from "effect";
 import { PlumbingLive, fingerprint, makeWorld } from "../utils/mounts.js";
@@ -21,15 +19,6 @@ const bundleFiles = (name: string) => ({
 const checkoutToml = (name: string, path: string, extra: string) =>
 	`[checkouts.${name}]\nrepo = "o/${name}"\npath = "${path}"\n${extra}\n`;
 
-/** The entry named `name`, pointed at `url` as the consumer wrote it. */
-const withRemote = (set: BundleSet, urls: Readonly<Record<string, string>>): BundleSet => ({
-	...set,
-	checkouts: set.checkouts.map((entry): CheckoutEntry => {
-		const url = urls[entry.name];
-		return url === undefined ? entry : { ...entry, repoRaw: url };
-	}),
-});
-
 const failure = <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.flip(effect);
 
 layer(PlumbingLive)("checkouts over real git", (it) => {
@@ -40,8 +29,12 @@ layer(PlumbingLive)("checkouts over real git", (it) => {
 			const cloneRemote = yield* makeRemote(w.dir, bundleFiles("clone-docs"), { name: "cloneremote" });
 			yield* writeTree(w.superRoot, {
 				"okfit.toml":
-					checkoutToml("subc", "vendor/subc", 'kind = "submodule"\nbundles = ["sub-docs"]') +
-					checkoutToml("clonec", "vendor/clonec", 'kind = "clone"\nbundles = ["clone-docs"]'),
+					checkoutToml("subc", "vendor/subc", `kind = "submodule"\nbundles = ["sub-docs"]\nurl = "${subRemote.url}"`) +
+					checkoutToml(
+						"clonec",
+						"vendor/clonec",
+						`kind = "clone"\nbundles = ["clone-docs"]\nurl = "${cloneRemote.url}"`,
+					),
 			});
 			const before = yield* setAt(w.superRoot);
 			assert.deepStrictEqual(
@@ -51,7 +44,7 @@ layer(PlumbingLive)("checkouts over real git", (it) => {
 					["clone-docs", "not-mounted"],
 				],
 			);
-			const set = withRemote(before, { subc: subRemote.url, clonec: cloneRemote.url });
+			const set = before;
 
 			const reports = yield* mountCheckouts(set, { names: [] });
 			assert.deepStrictEqual(
@@ -79,10 +72,7 @@ layer(PlumbingLive)("checkouts over real git", (it) => {
 					["clone-docs", "present"],
 				],
 			);
-			const listed = yield* inspectCheckouts(withRemote(after, { subc: subRemote.url, clonec: cloneRemote.url }), {
-				fetch: false,
-				names: [],
-			});
+			const listed = yield* inspectCheckouts(after, { fetch: false, names: [] });
 			assert.deepStrictEqual(
 				listed.map((r) => [r.name, r.state, r.bundles.map((b) => b.state)]),
 				[
@@ -91,7 +81,7 @@ layer(PlumbingLive)("checkouts over real git", (it) => {
 				],
 			);
 			// Nothing to move: update leaves both where they are.
-			const updated = yield* updateCheckouts(withRemote(after, { subc: subRemote.url, clonec: cloneRemote.url }), {
+			const updated = yield* updateCheckouts(after, {
 				names: [],
 			});
 			assert.deepStrictEqual(
@@ -114,8 +104,10 @@ layer(PlumbingLive)("checkouts over real git", (it) => {
 			const before = fingerprint(outside);
 			const headBefore = gitOut(w.superRoot, ["rev-parse", "HEAD"]);
 			for (const path of ["../outside/sub", "link/sub"]) {
-				yield* writeTree(w.superRoot, { "okfit.toml": checkoutToml("subc", path, 'kind = "submodule"') });
-				const set = withRemote(yield* setAt(w.superRoot), { subc: remote.url });
+				yield* writeTree(w.superRoot, {
+					"okfit.toml": checkoutToml("subc", path, `kind = "submodule"\nurl = "${remote.url}"`),
+				});
+				const set = yield* setAt(w.superRoot);
 				const error = yield* failure(mountCheckouts(set, { names: [] }));
 				assert.strictEqual((error as { _tag: string })._tag, "BundleSetConfigError");
 				assert.deepStrictEqual(fingerprint(outside), before, `${path}: the outside repository is byte-identical`);
@@ -130,8 +122,10 @@ layer(PlumbingLive)("checkouts over real git", (it) => {
 		Effect.gen(function* () {
 			const w = yield* makeWorld;
 			const remote = yield* makeRemote(w.dir, bundleFiles("clone-docs"), { name: "r" });
-			yield* writeTree(w.superRoot, { "okfit.toml": checkoutToml("clonec", "vendor/clonec", 'kind = "clone"') });
-			const set = withRemote(yield* setAt(w.superRoot), { clonec: remote.url });
+			yield* writeTree(w.superRoot, {
+				"okfit.toml": checkoutToml("clonec", "vendor/clonec", `kind = "clone"\nurl = "${remote.url}"`),
+			});
+			const set = yield* setAt(w.superRoot);
 			const entry = set.checkouts[0];
 			if (entry === undefined) return assert.fail("no checkout");
 			const projectBefore = fingerprint(w.superRoot);
@@ -156,8 +150,10 @@ layer(PlumbingLive)("checkouts over real git", (it) => {
 				mkdirSync(elsewhere);
 				symlinkSync(elsewhere, join(w.superRoot, "link"));
 				const remote = yield* makeRemote(w.dir, bundleFiles("clone-docs"), { name: "r" });
-				yield* writeTree(w.superRoot, { "okfit.toml": checkoutToml("clonec", "link/clonec", 'kind = "clone"') });
-				const set = withRemote(yield* setAt(w.superRoot), { clonec: remote.url });
+				yield* writeTree(w.superRoot, {
+					"okfit.toml": checkoutToml("clonec", "link/clonec", `kind = "clone"\nurl = "${remote.url}"`),
+				});
+				const set = yield* setAt(w.superRoot);
 				const [report] = yield* mountCheckouts(set, { names: [] });
 				assert.deepStrictEqual(report?.action, Option.some("cloned"));
 				assert.isTrue(yield* fs.exists(join(elsewhere, "clonec", ".git")));
@@ -170,17 +166,17 @@ layer(PlumbingLive)("checkouts over real git", (it) => {
 			const good = yield* makeRemote(w.dir, bundleFiles("clone-docs"), { name: "good" });
 			yield* writeTree(w.superRoot, {
 				"okfit.toml":
-					checkoutToml("badc", "vendor/badc", 'kind = "clone"') +
-					checkoutToml("goodc", "vendor/goodc", 'kind = "clone"'),
+					checkoutToml("badc", "vendor/badc", `kind = "clone"\nurl = "${good.url}"`) +
+					checkoutToml("goodc", "vendor/goodc", `kind = "clone"\nurl = "${good.url}"`),
+				// A regular file where the clone must go: git refuses, a typed failure that is not an access refusal.
+				"vendor/badc": "in the way\n",
 			});
-			// A control character in the URL: the plumbing refuses the spec before git runs.
-			const set = withRemote(yield* setAt(w.superRoot), { badc: "https://h/o/n\u0001", goodc: good.url });
+			const set = yield* setAt(w.superRoot);
 			const reports = yield* mountCheckouts(set, { names: [] });
 			assert.strictEqual(reports.length, 2);
 			assert.isTrue(Option.isSome(reports[0]?.error ?? Option.none()));
 			assert.deepStrictEqual(reports[1]?.action, Option.some("cloned"));
 			assert.isTrue(existsSync(join(w.superRoot, "vendor", "goodc", ".git")));
-			assert.isFalse(existsSync(join(w.superRoot, "vendor", "badc")));
 		}),
 	);
 });

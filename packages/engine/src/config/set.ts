@@ -120,6 +120,11 @@ export interface CheckoutEntry {
 	readonly purpose: Option.Option<string>;
 	/** The `repo` value exactly as the consumer wrote it (`owner/name` or a full URL); `repo` is its normalised identity. */
 	readonly repoRaw: string;
+	/**
+	 * Where to fetch the repository from when that is not the https URL derived from `repo` (`url`), exactly as written:
+	 * it may carry credentials, so a report says only that one is set.
+	 */
+	readonly url: Option.Option<string>;
 	/** The remote branch to follow (`branch`); `None` means the remote's default branch. */
 	readonly branch: Option.Option<string>;
 	/**
@@ -1073,6 +1078,7 @@ export const resolveBundleSet = (
 				declaredIn,
 				purpose,
 				repoRaw: checkout.repo,
+				url: Option.fromNullishOr(checkout.url),
 				branch: Option.fromNullishOr(checkout.branch),
 				managed: (checkout.kind ?? "path") !== "path",
 				bundles: Option.fromNullishOr(checkout.bundles),
