@@ -277,12 +277,47 @@ if [ "$context_rc" -ne 0 ] || ! printf '%s' "$context_json" | jq -e . >/dev/null
 fi
 
 bundle_root=$(printf '%s' "$context_json" | jq -r '.bundle_root // empty')
-# A set with no bundle of its own has no bundle to validate an edit against.
-if [ -z "$bundle_root" ]; then
-	hook_noop
-	exit 0
-fi
 project_root=$(printf '%s' "$context_json" | jq -r '.project_root')
+# A read-only bundle's note, appended to every message this hook sends for a file in it ("" otherwise).
+ro_suffix=""
+# A set with no bundle of its own: the edited file is validated against the declared, present bundle that holds it
+# (`okfit validate <file>` resolves the holder itself). A file in no present bundle, a Bash write, or an envelope
+# with no `bundles` key (an older CLI) is a silent no-op.
+if [ -z "$bundle_root" ]; then
+	[ -z "$bash_command" ] || { hook_noop; exit 0; }
+	case "$file_path" in
+		/*) set_file=$(physical_path "$file_path") ;;
+		*) hook_noop; exit 0 ;;
+	esac
+	set_bundle=""
+	set_access=""
+	while IFS=$'\t' read -r b_path b_access; do
+		[ -n "$b_path" ] || continue
+		case "$b_path" in
+			/*) b_dir="$b_path" ;;
+			.) b_dir="$project_root" ;;
+			*) b_dir="$project_root/$b_path" ;;
+		esac
+		b_dir=$(physical_dir "$b_dir")
+		case "$set_file" in
+			"$b_dir"/*)
+				# The deepest holder wins, so a bundle nested in another is judged by its own access.
+				if [ "${#b_dir}" -gt "${#set_bundle}" ]; then
+					set_bundle="$b_dir"
+					set_access="$b_access"
+				fi
+				;;
+		esac
+	done < <(printf '%s' "$context_json" | jq -r '(.bundles // [])[] | select(.state == "present") | [.path, .access] | @tsv')
+	if [ -z "$set_bundle" ]; then
+		hook_noop
+		exit 0
+	fi
+	bundle_root="$set_bundle"
+	if [ "$set_access" = "read" ]; then
+		ro_suffix=$'\n'"  This bundle is read-only here (access = read): this edit should not have been made in this repository."
+	fi
+fi
 # Compare physical forms: the host may pass a symlinked path form while the
 # context reports the other (okfit #486).
 bundle_root=$(physical_dir "$bundle_root")
@@ -461,7 +496,7 @@ if [ "$is_error_envelope" -eq 1 ] || [ "$validate_rc" -eq 3 ] || [ "$validate_rc
 	else
 		error_message="exited ${validate_rc} with no parseable output"
 	fi
-	hook_context "okfit validate could not run for ${bundle_relative}: ${error_message}. The file was not checked this time."
+	hook_context "okfit validate could not run for ${bundle_relative}: ${error_message}. The file was not checked this time.${ro_suffix}"
 	exit 0
 fi
 
@@ -531,7 +566,7 @@ ${lines}"
 		reason="${reason}
   ${unlisted_text}"
 	fi
-	okfit_stop "$reason"
+	okfit_stop "${reason}${ro_suffix}"
 	exit 0
 fi
 
@@ -539,9 +574,9 @@ fi
 # blocks; an Edit warns.
 if [ -n "$unlisted_text" ]; then
 	if [ "$tool_name" = "Write" ]; then
-		okfit_stop "$unlisted_text"
+		okfit_stop "${unlisted_text}${ro_suffix}"
 	else
-		hook_context "$unlisted_text"
+		hook_context "${unlisted_text}${ro_suffix}"
 	fi
 	exit 0
 fi
@@ -549,7 +584,7 @@ fi
 # Branch 9b (okfit #74): a Write that authored a whole concept without
 # generated.by blocks on its own, with the exact line to add as the reason.
 if [ "$missing_generated_by" -eq 1 ] && [ "$tool_name" = "Write" ]; then
-	okfit_stop "${bundle_relative}: ${generated_line}"
+	okfit_stop "${bundle_relative}: ${generated_line}${ro_suffix}"
 	exit 0
 fi
 
@@ -558,9 +593,13 @@ fi
 # the registered language server already delivered them with a precise
 # range (LSP phase 4, decision 8).
 if [ "$missing_generated_by" -eq 1 ]; then
-	hook_context "${bundle_relative}: ${generated_line}"
+	hook_context "${bundle_relative}: ${generated_line}${ro_suffix}"
 	exit 0
 fi
 
-# Branch 11: clean.
+# Branch 11: clean. A file in a read-only bundle still says so: the edit itself is the finding.
+if [ -n "$ro_suffix" ]; then
+	hook_context "${bundle_relative}:${ro_suffix}"
+	exit 0
+fi
 hook_noop

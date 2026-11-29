@@ -97,6 +97,7 @@ frontmatter like LF ([#483](https://github.com/spencerbeggs/okfit/issues/483)).
 It compares physical paths (`physical_path`: `cd … && pwd -P` of the directory,
 basename kept, a symlinked file left alone), so a symlinked path form does not
 skip its checks ([#486](https://github.com/spencerbeggs/okfit/issues/486)).
+For a set with no bundle of its own (`bundle_root` null) a `Write`/`Edit` of a file inside a present declared bundle (the envelope's `bundles`) is validated like the single-bundle case, and a read-only bundle adds a line saying so; a `Bash` write there, a file in no present bundle, or an envelope with no `bundles` key is a no-op.
 Exotic writes slip through; `okfit sync` backfills `generated` from
 `actors.agent`. Copilot's shell tool is `bash`, which the script accepts
 beside `Bash`. It no longer emits `additionalContext` for
