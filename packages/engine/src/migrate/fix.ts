@@ -1,10 +1,11 @@
 import { AtomicFile } from "@effected/files";
 import { FrontmatterSource, MarkdownEdit } from "@effected/markdown";
+import { relativeWithin } from "@effected/walker";
 import type { LoadedBundle, LoadedConcept, OkfitConfig } from "@okfit/core";
 import { OkfVersion } from "@okfit/core";
 import { Trust } from "@okfit/profiles";
-import type { DateTime, PlatformError } from "effect";
-import { Effect, FileSystem, Option, Path, Result } from "effect";
+import type { DateTime, FileSystem, PlatformError } from "effect";
+import { Effect, Option, Path, Result } from "effect";
 import type { Digest } from "effect/crypto";
 import { changedFiles } from "../changedDuringLoad.js";
 import { guardWrite } from "../config/access.js";
@@ -66,12 +67,17 @@ export interface MigrationFixPlan {
 /** The reason a file's links-out refusal carries. */
 const linksOut = (file: string) => `${file} links out of the bundle, so it is not written`;
 
+/** The reason a file that changed under a confined read is not read: it is neither a link now nor the file it was. */
+const changedWhileRead = (file: string) => `${file} changed while it was read; try again`;
+
 /**
  * Read a bundle file under the write's own confinement (`AtomicFile.readText` with `confineTo`: a link at the file or
- * above it is refused, checked again after the read), keeping a leading BOM in `text`. A refusal is an answer:
- * `escaped`, so the file is neither read nor written. For the root index and the BOM probe on a file already loaded,
- * that answer is a defensive guard: a check just before this read passed, so it is reachable only through a race (a
- * link landing between the check and the read).
+ * above it is refused, checked again after the read), keeping a leading BOM in `text`. A refusal is an answer, sorted
+ * by asking {@link linkVerdict} what stands at the path now: a link that leaves the bundle (or dangles) is `escaped`,
+ * so the file is neither read nor written; a link that stays inside is named as such and is not `escaped`; no link
+ * any more means the file changed under the read (a link swapped in and out again, or the file vanished), reported as
+ * such and not `escaped`. For the root index and the BOM probe on a file already loaded, these answers are defensive
+ * guards: a check just before this read passed, so they are reachable only through a race.
  */
 const readKeepingBom = (root: string, file: string) =>
 	Effect.gen(function* () {
@@ -80,7 +86,16 @@ const readKeepingBom = (root: string, file: string) =>
 	}).pipe(
 		Effect.catchTag("PlatformError", (error) =>
 			error.reason._tag === "PermissionDenied" && error.reason.module === "AtomicFile"
-				? Effect.succeed({ reason: linksOut(file), escaped: true } as const)
+				? linkVerdict(root, file).pipe(
+						Effect.map((verdict) =>
+							verdict === undefined
+								? ({ reason: changedWhileRead(file), escaped: false } as const)
+								: verdict.escapes
+									? ({ reason: linksOut(file), escaped: true } as const)
+									: ({ reason: aliasReason(file, verdict.inside), escaped: false } as const),
+						),
+						Effect.orElseSucceed(() => ({ reason: changedWhileRead(file), escaped: false }) as const),
+					)
 				: Effect.fail(error),
 		),
 	);
@@ -90,20 +105,18 @@ const readKeepingBom = (root: string, file: string) =>
  * a link at the file or at any directory below the root is refused, exactly as the write that follows). `undefined`
  * when the write would be confined. A refusal says a link refused it, not where it leads, so this names the target:
  * `{ escapes: true }` for a link that leaves the root or dangles, otherwise `{ escapes: false, inside }` with the
- * root-relative real path. A path that cannot be resolved is not a link here (the read that follows reports it).
+ * root-relative real path.
  */
 const linkVerdict = (root: string, file: string) =>
 	Effect.gen(function* () {
-		const fs = yield* FileSystem.FileSystem;
 		const path = yield* Path.Path;
-		const confinement = yield* AtomicFile.checkConfined(path.join(root, file), { confineTo: root });
+		const target = path.join(root, file);
+		const confinement = yield* AtomicFile.checkConfined(target, { confineTo: root });
 		if (confinement._tag === "Confined") return undefined;
-		const real = yield* fs.realPath(path.join(root, file)).pipe(Effect.option);
-		if (Option.isNone(real)) return { escapes: true } as const;
-		const inside = path.relative(yield* fs.realPath(root), real.value);
-		return inside.startsWith("..") || path.isAbsolute(inside)
-			? ({ escapes: true } as const)
-			: ({ escapes: false, inside } as const);
+		// `relativeWithin` places the real location under the root, links resolved; `None` is a location outside it or
+		// one that cannot be verified (a dangling link), which is an escape.
+		const inside = yield* relativeWithin(root, target);
+		return Option.isNone(inside) ? ({ escapes: true } as const) : ({ escapes: false, inside: inside.value } as const);
 	});
 
 /** The reason a file that is, or sits under, a link to `inside` (root-relative, in the bundle) is not written. */
