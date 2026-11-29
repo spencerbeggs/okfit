@@ -1,5 +1,5 @@
 import type { SparseCheckoutSetResult, SubmoduleState } from "@effected/git";
-import { Git, GitCommandError, GitFile, GitRef, GitRemote } from "@effected/git";
+import { Git, GitCommandError, GitRef, GitRemote } from "@effected/git";
 import { Context, Effect, FileSystem, Layer, Option, Path, Result, Schema } from "effect";
 
 /**
@@ -49,6 +49,11 @@ export type MountState =
 			readonly following: string;
 			readonly ahead: number;
 			readonly behind: number;
+			/**
+			 * `false` when a branch was named but `origin/<following>` was never fetched: `ahead` and `behind` are 0 because
+			 * nothing was compared, not because the checkout is up to date.
+			 */
+			readonly fetched: boolean;
 			/** Anything staged, unstaged, conflicted or untracked. */
 			readonly dirty: boolean;
 			/** Submodule only: the superproject's recorded commit, and whether HEAD differs from it. */
@@ -60,12 +65,13 @@ export type MountState =
 			 */
 			readonly urlMismatch: Option.Option<string>;
 			/**
-			 * Keys the checkout's OWN git config (local and worktree scope) sets that okfit cannot neutralise on a write: a
-			 * rewrite (`url.*.insteadOf`), proxy, credential helper, filter, or an `include` that could pull any of them in.
-			 * Names only, credentials in a key redacted, never values. Empty when clean; a checkout with any is left alone.
+			 * Keys the checkout's OWN git config (local and worktree scope) sets that are not on the list of what git writes
+			 * for a checkout (`ALLOWED_KEYS`): a rewrite, proxy, credential helper, filter, program, `include` or any other
+			 * setting okfit cannot vouch for. Names only, credentials in a key redacted, never values. Empty for a checkout
+			 * okfit made; a checkout with any is left alone.
 			 */
 			readonly localConfig: ReadonlyArray<string>;
-			/** The operation in progress (`merge`, `rebase`, `cherry-pick`, `revert`, `bisect`), when the git directory says so. */
+			/** The operation in progress (`merge`, `rebase`, `cherry-pick`, `revert`, `bisect`), from the kit's `workTreeState`. A `git am` reads as `rebase`. */
 			readonly operation: Option.Option<string>;
 	  };
 
@@ -101,7 +107,7 @@ export type MountSkipReason =
 	| "in-progress"
 	/** The sparse change would remove ignored files from the working tree; `detail` names some. */
 	| "ignored-files"
-	/** The checkout's own git config sets a rewrite, proxy, credential helper, filter or include; `detail` names the keys. */
+	/** The checkout's own git config holds a key git does not write for a checkout; `detail` names up to five and counts them. */
 	| "local-config"
 	/** HEAD has no commit yet, so there is nothing to compare or fast-forward. */
 	| "unborn"
@@ -133,21 +139,25 @@ export class MountGitError extends Schema.TaggedError<MountGitError>()("MountGit
 	message: Schema.String,
 }) {}
 
-type Services = FileSystem.FileSystem | Path.Path;
-
-const untrusted = Git.withRunOptions({ untrusted: true });
-/** `ext::` runs its URL as a command; the kit's untrusted mode closes it for reads only, so every network call closes it itself. */
-const HOOKS_OFF = { "core.hooksPath": "/dev/null" } as const;
-const network = Git.withRunOptions({
-	config: { "protocol.ext.allow": "never", "protocol.fd.allow": "never", ...HOOKS_OFF },
-});
 /**
- * `fetch` and `merge` inside a checkout refresh its index, which runs the program its `core.fsmonitor` names, and run
- * the hooks a checkout's own `.git/hooks` holds. The untrusted mode is for reads (it empties filters), so the writes
- * that run in a checkout close these two vectors, and nothing more.
- * TODO(effected): replace with the kit's write-safe untrusted mode when it ships.
+ * Everything the module runs INSIDE an existing checkout, read or write, runs in the kit's untrusted-repository mode:
+ * the checkout is another repository's content, so its config cannot start a program (fsmonitor, hooks, `uploadpack`,
+ * `core.gitProxy`, filters that only it defines). `reuse: "scope"` reads the mode's discovery once per wrapped segment;
+ * any mutating member run inside clears it, so a write never trusts a stale read. A segment is wrapped once and never
+ * nested: a nested `reuse` scope starts its own empty cache.
+ *
+ * It also pins no recursion into the mounted repository's OWN submodules: a fetch or a merge that recursed would run
+ * the programs of a config okfit never inspected (`fetch.recurseSubmodules` defaults to `on-demand`).
  */
-const inCheckout = Git.withRunOptions({ config: { "core.fsmonitor": "false", ...HOOKS_OFF } });
+const NO_RECURSION = { "fetch.recurseSubmodules": "false", "submodule.recurse": "false" } as const;
+const inCheckout = Git.withRunOptions({ untrusted: { reuse: "scope" }, config: NO_RECURSION });
+/**
+ * `clone` and `submoduleAdd` of a MISSING checkout run in the consumer's own superproject (trusted: it is theirs) and
+ * create the checkout, so there is no config of its own to distrust yet; the mode would only re-read the superproject.
+ * The kit closes `ext::` and `fd::` for both by default. `submoduleUpdate --init` of a registered but uninitialised
+ * path runs in the superproject the same way. Only no-recursion is pinned here.
+ */
+const inSuperproject = Git.withRunOptions({ config: NO_RECURSION });
 
 const GLOB = /[*?[\]{}\\!]/;
 // biome-ignore lint/suspicious/noControlCharactersInRegex: refusing control characters is the point
@@ -216,31 +226,28 @@ const sameNetworkRemote = (a: string, b: string): boolean => {
 	);
 };
 
-/** The keys of a checkout's own git config that okfit cannot neutralise on a write (matched on git's lower-cased names). */
-const OFFENDING_KEYS: ReadonlyArray<RegExp> = [
-	/^url\..+\.(insteadof|pushinsteadof)$/is,
-	/^core\.gitproxy$/i,
-	/^credential\.helper$/i,
-	/^credential\..+\.helper$/is,
-	/^filter\..+\.(clean|smudge|process)$/is,
-	/^remote\..+\.proxy$/is,
-	/^http\.proxy$/i,
-	/^http\..+\.proxy$/is,
-	// `git config --local --list` does not expand includes, so an include is itself the key to refuse.
-	/^include\.path$/i,
-	/^includeif\..+\.path$/is,
+/**
+ * The ONLY keys a present checkout's own git config (local and worktree scope) may hold, matched on git's lower-cased
+ * names: what `git clone`, `clone --sparse`, `sparse-checkout`, `submodule add` and `submodule update --init` write
+ * on any platform, plus the few settings a person puts on a checkout by hand. Any other key (a program, a path git
+ * executes or reads as config or credentials, a URL besides `remote.origin.url` and `submodule.<n>.url`, a network or
+ * TLS setting) means the checkout is not one okfit made and is left alone: an allow-list fails closed on the keys
+ * nobody has thought of.
+ */
+const ALLOWED_KEYS: ReadonlyArray<RegExp> = [
+	/^core\.(repositoryformatversion|filemode|bare|logallrefupdates|ignorecase|precomposeunicode|symlinks)$/i,
+	/^core\.(worktree|sparsecheckout|sparsecheckoutcone|autocrlf|eol|safecrlf)$/i,
+	/^extensions\.(worktreeconfig|objectformat|refstorage)$/i,
+	/^index\.(sparse|version)$/i,
+	/^remote\.origin\.(url|fetch)$/i,
+	/^branch\..+\.(remote|merge|rebase)$/is,
+	/^submodule\..+\.(url|active|update|branch)$/is,
+	/^user\.(name|email)$/i,
+	/^pull\.(rebase|ff)$/i,
+	/^init\.defaultbranch$/i,
 ];
 
 const escapePattern = (text: string): string => text.replace(/[\\*?[\]]/g, "\\$&");
-
-const OPERATIONS: ReadonlyArray<readonly [string, string]> = [
-	["MERGE_HEAD", "merge"],
-	["rebase-merge", "rebase"],
-	["rebase-apply", "rebase"],
-	["CHERRY_PICK_HEAD", "cherry-pick"],
-	["REVERT_HEAD", "revert"],
-	["BISECT_LOG", "bisect"],
-];
 
 type Repository = Extract<MountState, { _tag: "Repository" }>;
 
@@ -254,7 +261,9 @@ const make = Effect.gen(function* () {
 	const git = yield* Git;
 	const fs = yield* FileSystem.FileSystem;
 	const path = yield* Path.Path;
-	const services = yield* Effect.context<Services>();
+	// Only the two services the kit members need, never the whole captured context: that one also holds the layer's own
+	// `Git` run options, and providing it INSIDE a `Git.withRunOptions` scope silently replaces the scope's options.
+	const services = Context.make(FileSystem.FileSystem, fs).pipe(Context.add(Path.Path, path));
 
 	/** Strips credentials and the checkout's own absolute paths from text a caller will read. */
 	const scrubber = (spec: MountSpec) => (text: string) =>
@@ -352,63 +361,94 @@ const make = Effect.gen(function* () {
 			return Option.isSome(x) && Option.isSome(y) && x.value === y.value;
 		});
 
-	/** What the checkout's own config (local, and worktree when it is enabled) sets that a write cannot neutralise. */
+	/** What the checkout's own config (local, and worktree when it is enabled) sets beyond what git writes for a checkout. */
 	const localConfigKeys = (spec: MountSpec): Effect.Effect<ReadonlyArray<string>, MountGitError> =>
 		Effect.gen(function* () {
 			const local = yield* git
 				.configList(spec.path, { scope: "local" })
-				.pipe(untrusted, Effect.mapError(fail(spec, "config-list")));
+				.pipe(Effect.mapError(fail(spec, "config-list")));
 			const keys = local.map((entry) => entry.key);
 			if (keys.some((key) => key.toLowerCase() === "extensions.worktreeconfig")) {
-				const worktree = yield* git
-					.configList(spec.path, { scope: "worktree" })
-					.pipe(untrusted, Effect.mapError(fail(spec, "config-list")));
+				const worktree = yield* git.configList(spec.path, { scope: "worktree" }).pipe(
+					// With the extension on and no `config.worktree` yet, git exits 128 ("unable to read config file"): nothing set.
+					Effect.catchTag("GitCommandError", (error) =>
+						/No such file or directory/.test(error.stderr) ? Effect.succeed([]) : Effect.fail(error),
+					),
+					Effect.mapError(fail(spec, "config-list")),
+				);
 				keys.push(...worktree.map((entry) => entry.key));
 			}
 			return [
-				...new Set(keys.filter((key) => OFFENDING_KEYS.some((pattern) => pattern.test(key))).map(redactUrl)),
+				...new Set(keys.filter((key) => !ALLOWED_KEYS.some((pattern) => pattern.test(key))).map(redactUrl)),
 			].sort();
 		});
 
+	/** The superproject's side: it is the consumer's own repository, so these reads are not under the untrusted mode. */
 	const submoduleOf = (spec: MountSpec): Effect.Effect<Option.Option<SubmoduleState>, MountGitError> =>
 		Option.match(relativeInside(spec), {
 			onNone: () => Effect.succeed(Option.none<SubmoduleState>()),
 			onSome: (relative) =>
 				git
 					.submoduleState(spec.superproject, relative)
-					.pipe(untrusted, Effect.provide(services), Effect.mapError(fail(spec, "submodule-state"))),
+					.pipe(Effect.provide(services), Effect.mapError(fail(spec, "submodule-state"))),
 		});
 
-	/** The remote branch to compare against, or `""` when none can be named without the network. */
-	const followedOffline = (spec: MountSpec, current: Option.Option<string>) =>
-		Option.match(spec.branch, {
-			onSome: (branch) => Effect.succeed(branch),
-			onNone: () =>
-				git.defaultBranch(spec.path, { remote: "origin" }).pipe(
-					untrusted,
-					Effect.map((found) => Option.getOrElse(found, () => Option.getOrElse(current, () => ""))),
-					Effect.mapError(fail(spec, "default-branch")),
-				),
-		});
+	/** The branch on `origin` named by the kit's `UnknownRefError` label (`HEAD...refs/remotes/origin/<branch>`). */
+	const branchOfLabel = (label: string): string => {
+		const marker = "refs/remotes/origin/";
+		const at = label.indexOf(marker);
+		return at < 0 ? "" : label.slice(at + marker.length);
+	};
 
-	/** The operation a checkout is stopped in the middle of, read from its git directory (not assumed to be `<path>/.git`). */
-	const operationOf = (spec: MountSpec, commonDir: string): Effect.Effect<Option.Option<string>, MountGitError> =>
+	/**
+	 * What the checkout follows and how far it is, offline. `branch` (the spec's, or the one just fetched) wins; with
+	 * none the kit tries `origin/HEAD`, the checked-out branch, and gives up (`following: ""`) rather than ask the network.
+	 */
+	const followFacts = (spec: MountSpec, branch: Option.Option<string>) =>
+		git.followState(spec.path, { ...(Option.isSome(branch) ? { branch: branch.value } : {}), offline: true }).pipe(
+			Effect.map(
+				Option.match({
+					onNone: () => ({ following: "", ahead: 0, behind: 0, fetched: true }),
+					onSome: (found) => ({ following: found.following, ahead: found.ahead, behind: found.behind, fetched: true }),
+				}),
+			),
+			// A branch was named but `origin/<it>` was never fetched: nothing was compared.
+			Effect.catchTag("UnknownRefError", (error) =>
+				Effect.succeed({ following: branchOfLabel(error.ref), ahead: 0, behind: 0, fetched: false }),
+			),
+			Effect.mapError(fail(spec, "follow-state")),
+		);
+
+	/** Everything read from inside the checkout, in one untrusted scope; `None` when the path is not the top of a work tree of its own. */
+	const readCheckout = (spec: MountSpec, following: string | undefined) =>
 		Effect.gen(function* () {
-			const dirs = [commonDir];
-			const dotGit = path.join(spec.path, ".git");
-			const info = yield* statOption(spec, dotGit);
-			if (Option.exists(info, (found) => found.type === "File")) {
-				const text = yield* fs.readFileString(dotGit).pipe(Effect.mapError(fail(spec, "read-gitfile")));
-				const parsed = GitFile.parseResult(text);
-				if (Result.isSuccess(parsed)) dirs.push(path.resolve(spec.path, parsed.success.gitdir));
-			}
-			for (const dir of dirs) {
-				for (const [name, operation] of OPERATIONS) {
-					if (yield* exists(spec, path.join(dir, name))) return Option.some(operation);
-				}
-			}
-			return Option.none<string>();
-		});
+			// None for a directory outside any repository, and for a bare repository: neither is a work tree.
+			const identity = yield* git.treeIdentity(spec.path).pipe(Effect.mapError(fail(spec, "tree-identity")));
+			const own =
+				Option.isSome(identity) &&
+				(yield* Effect.zipWith(fs.realPath(spec.path), fs.realPath(identity.value.toplevel), (a, b) => a === b).pipe(
+					Effect.orElseSucceed(() => false),
+				));
+			if (!own) return Option.none();
+
+			const work = yield* git
+				.workTreeState(spec.path)
+				.pipe(Effect.provide(services), Effect.mapError(fail(spec, "work-tree-state")));
+			const branch = Option.fromNullishOr(work.branch);
+			const counts =
+				work.head === undefined
+					? { following: "", ahead: 0, behind: 0, fetched: true }
+					: yield* followFacts(spec, following === undefined ? spec.branch : Option.some(following));
+
+			// The checkout's own origin, never trusted to be what the spec says: update fetches from `spec.url` alone.
+			const origin = yield* git
+				.remoteUrl(spec.path, { remote: "origin" })
+				.pipe(Effect.mapError(fail(spec, "remote-url")));
+			let urlMismatch: Option.Option<string> = Option.none();
+			if (Option.isNone(origin)) urlMismatch = Option.some("");
+			else if (!(yield* sameRemote(origin.value, spec.url))) urlMismatch = Option.some(redactUrl(origin.value));
+			return Option.some({ work, branch, counts, urlMismatch, localConfig: yield* localConfigKeys(spec) });
+		}).pipe(inCheckout);
 
 	const readState = (spec: MountSpec, following?: string): Effect.Effect<MountState, MountGitError> =>
 		Effect.gen(function* () {
@@ -417,36 +457,11 @@ const make = Effect.gen(function* () {
 			if (info.value.type !== "Directory") return { _tag: "Directory" } as const;
 			const entries = yield* fs.readDirectory(spec.path).pipe(Effect.mapError(fail(spec, "read-directory")));
 			if (entries.length === 0) return { _tag: "Missing" } as const;
-			// None for a directory outside any repository, and for a bare repository: neither is a work tree.
-			const identity = yield* git.treeIdentity(spec.path).pipe(untrusted, Effect.mapError(fail(spec, "tree-identity")));
-			const own =
-				Option.isSome(identity) &&
-				(yield* Effect.zipWith(fs.realPath(spec.path), fs.realPath(identity.value.toplevel), (a, b) => a === b).pipe(
-					Effect.orElseSucceed(() => false),
-				));
-			if (!own || Option.isNone(identity)) return { _tag: "Directory" } as const;
+			const checkout = yield* readCheckout(spec, following);
+			if (Option.isNone(checkout)) return { _tag: "Directory" } as const;
+			const { work, branch, counts } = checkout.value;
+			let urlMismatch = checkout.value.urlMismatch;
 
-			const operation = yield* operationOf(spec, identity.value.commonDir);
-			const work = yield* git.workTreeState(spec.path).pipe(untrusted, Effect.mapError(fail(spec, "work-tree-state")));
-			const branch = Option.fromNullishOr(work.branch);
-			const followed = following ?? (yield* followedOffline(spec, branch));
-			const counts =
-				followed === "" || work.head === undefined
-					? { ahead: 0, behind: 0 }
-					: yield* git.aheadBehind(spec.path, "HEAD", `origin/${followed}`).pipe(
-							untrusted,
-							// Never fetched: nothing to compare against yet.
-							Effect.catchTag("UnknownRefError", () => Effect.succeed({ ahead: 0, behind: 0 })),
-							Effect.mapError(fail(spec, "ahead-behind")),
-						);
-
-			// The checkout's own origin, never trusted to be what the spec says: update fetches from `spec.url` alone.
-			const origin = yield* git
-				.remoteUrl(spec.path, { remote: "origin" })
-				.pipe(untrusted, Effect.mapError(fail(spec, "remote-url")));
-			let urlMismatch: Option.Option<string> = Option.none();
-			if (Option.isNone(origin)) urlMismatch = Option.some("");
-			else if (!(yield* sameRemote(origin.value, spec.url))) urlMismatch = Option.some(redactUrl(origin.value));
 			let pin: Option.Option<{ readonly commit: string; readonly moved: boolean }> = Option.none();
 			if (spec.kind === "submodule") {
 				const sub = yield* submoduleOf(spec);
@@ -461,14 +476,15 @@ const make = Effect.gen(function* () {
 				_tag: "Repository",
 				head: work.head ?? "",
 				branch,
-				following: followed,
+				following: counts.following,
 				ahead: counts.ahead,
 				behind: counts.behind,
+				fetched: counts.fetched,
 				dirty: work.staged || work.unstaged || work.conflicted || work.untracked,
 				pin,
 				urlMismatch,
-				localConfig: yield* localConfigKeys(spec),
-				operation,
+				localConfig: checkout.value.localConfig,
+				operation: Option.fromNullishOr(work.operation),
 			} as const;
 		});
 
@@ -478,7 +494,7 @@ const make = Effect.gen(function* () {
 	const followedOnline = (spec: MountSpec, state: Repository) =>
 		state.following !== ""
 			? Effect.succeed<Result.Result<string, string>>(Result.succeed(state.following))
-			: refusable(spec, git.remoteHead(spec.path, spec.url).pipe(network, inCheckout)).pipe(
+			: refusable(spec, git.remoteHead(spec.path, spec.url).pipe(inCheckout)).pipe(
 					Effect.map(
 						Result.map((head) =>
 							Option.match(head, { onNone: () => "", onSome: (ref) => ref.replace(/^refs\/heads\//, "") }),
@@ -493,7 +509,7 @@ const make = Effect.gen(function* () {
 			spec,
 			git
 				.fetch(spec.path, { remote: spec.url, ref: `+refs/heads/${branch}:refs/remotes/origin/${branch}` })
-				.pipe(network, inCheckout),
+				.pipe(inCheckout),
 		).pipe(Effect.mapError(fail(spec, "fetch")));
 
 	/** How many ignored paths the message needs: five to name, one more to know there are more. */
@@ -512,7 +528,7 @@ const make = Effect.gen(function* () {
 	 */
 	const ignoredOutsideCone = (spec: MountSpec, wanted: ReadonlyArray<string>) =>
 		Effect.gen(function* () {
-			const entries = yield* git.lsFiles(spec.path).pipe(untrusted, Effect.mapError(fail(spec, "ls-files")));
+			const entries = yield* git.lsFiles(spec.path).pipe(Effect.mapError(fail(spec, "ls-files")));
 			const trackedFiles = new Set(entries.map((entry) => entry.path));
 			const trackedDirs = new Set<string>();
 			for (const entry of entries) {
@@ -568,13 +584,11 @@ const make = Effect.gen(function* () {
 				skip: Option.some({ reason, detail }),
 				detail: Option.none(),
 			});
-			const current = yield* git
-				.sparseCheckoutList(spec.path)
-				.pipe(untrusted, Effect.mapError(fail(spec, "sparse-list")));
+			const current = yield* git.sparseCheckoutList(spec.path).pipe(Effect.mapError(fail(spec, "sparse-list")));
 			if (Option.isNone(spec.sparse)) {
 				if (!current.enabled) return nothing;
 				if (dirty) return skipFor("dirty");
-				yield* git.sparseCheckoutDisable(spec.path).pipe(inCheckout, Effect.mapError(fail(spec, "sparse-disable")));
+				yield* git.sparseCheckoutDisable(spec.path).pipe(Effect.mapError(fail(spec, "sparse-disable")));
 				return nothing;
 			}
 			if (current.enabled && current.cone && sameSet(current.patterns, spec.sparse.value)) return nothing;
@@ -600,7 +614,7 @@ const make = Effect.gen(function* () {
 			}
 			const result: SparseCheckoutSetResult = yield* git
 				.sparseCheckoutSet(spec.path, wanted, { cone: true })
-				.pipe(inCheckout, Effect.mapError(fail(spec, "sparse-set")));
+				.pipe(Effect.mapError(fail(spec, "sparse-set")));
 			const left = [...result.leftBehind, ...result.untrackedDirectories];
 			return {
 				skip: Option.none(),
@@ -609,7 +623,7 @@ const make = Effect.gen(function* () {
 						? Option.none<string>()
 						: Option.some(`left in place outside the sparse selection: ${left.join(", ")}`),
 			};
-		});
+		}).pipe(inCheckout);
 
 	const addExclude = (spec: MountSpec) =>
 		Option.match(relativeInside(spec), {
@@ -676,9 +690,12 @@ const make = Effect.gen(function* () {
 		if (pre.localConfig.length > 0) {
 			const shown = pre.localConfig.slice(0, 5).join(", ");
 			const more = pre.localConfig.length > 5 ? `, and ${String(pre.localConfig.length - 5)} more` : "";
+			const count = String(pre.localConfig.length);
 			return Option.some({
 				reason: "local-config",
-				detail: Option.some(`the checkout's own git config sets ${shown}${more}`),
+				detail: Option.some(
+					`the checkout's own git config sets ${count} key(s) git does not write for a checkout: ${shown}${more}`,
+				),
 			});
 		}
 		if (Option.isSome(pre.urlMismatch)) return Option.some({ reason: "url-mismatch" });
@@ -710,13 +727,22 @@ const make = Effect.gen(function* () {
 			const moves = now.behind > 0;
 			if (moves) {
 				const merged = yield* git.mergeFastForward(spec.path, `origin/${following.success}`).pipe(
+					Effect.provide(services),
 					inCheckout,
-					Effect.map(() => "done" as MountSkipReason | "done"),
-					Effect.catchTag("FastForwardRefusedError", () => Effect.succeed<MountSkipReason | "done">("diverged")),
-					Effect.catchTag("DirtyWorktreeError", () => Effect.succeed<MountSkipReason | "done">("dirty")),
+					Effect.map(() => ({ stop: false }) as const),
+					Effect.catchTag("FastForwardRefusedError", () =>
+						Effect.succeed({ stop: true, reason: "diverged" as MountSkipReason } as const),
+					),
+					Effect.catchTag("DirtyWorktreeError", () =>
+						Effect.succeed({ stop: true, reason: "dirty" as MountSkipReason } as const),
+					),
+					// The second line behind `guard`: an operation that began after the state was read.
+					Effect.catchTag("OperationInProgressError", (error) =>
+						Effect.succeed({ stop: true, reason: "in-progress" as MountSkipReason, detail: error.operation } as const),
+					),
 					Effect.mapError(fail(spec, "merge-fast-forward")),
 				);
-				if (merged !== "done") return yield* skip(merged);
+				if (merged.stop) return yield* skip(merged.reason, "detail" in merged ? Option.some(merged.detail) : undefined);
 			}
 			let action: MountAction = moves ? "fast-forwarded" : "unchanged";
 			if (spec.kind === "submodule") {
@@ -757,7 +783,7 @@ const make = Effect.gen(function* () {
 						...(Option.isSome(spec.branch) ? { branch: spec.branch.value } : {}),
 						...(Option.isSome(spec.sparse) ? { sparse: true } : {}),
 					})
-					.pipe(network),
+					.pipe(inSuperproject),
 			).pipe(Effect.mapError(fail(spec, "clone")));
 			if (Result.isFailure(cloned)) return yield* finish(spec, "unavailable", { detail: Option.some(cloned.failure) });
 			const sparse = yield* applySparse(spec, false);
@@ -768,7 +794,7 @@ const make = Effect.gen(function* () {
 	/** What a failed `submodule add` left, named relative to the superproject. Nothing is ever removed here. */
 	const leftBehind = (spec: MountSpec, relative: string, pathExisted: boolean, modulesExisted: boolean) =>
 		Effect.gen(function* () {
-			const common = yield* git.commonDir(spec.superproject).pipe(untrusted, Effect.option);
+			const common = yield* git.commonDir(spec.superproject).pipe(Effect.option);
 			const left: Array<string> = [];
 			if (!pathExisted && (yield* fs.exists(spec.path).pipe(Effect.orElseSucceed(() => false)))) left.push(relative);
 			if (Option.isSome(common) && !modulesExisted) {
@@ -789,6 +815,17 @@ const make = Effect.gen(function* () {
 			if (Option.isSome(registered) && !(yield* sameRemote(registered.value.entry.url, spec.url))) {
 				return yield* finish(spec, "skipped", { reason: "url-mismatch" });
 			}
+			// `submodule update --init` clones from the superproject's CONFIG url when it is set, not from `.gitmodules`: a
+			// rewritten `submodule.<name>.url` redirects the clone. A superproject-local `url.*.insteadOf` is the
+			// consumer's own choice and stays trusted (it is not compared here).
+			if (Option.isSome(registered)) {
+				const configured = yield* git
+					.configGet(spec.superproject, `submodule.${registered.value.entry.name}.url`)
+					.pipe(Effect.mapError(fail(spec, "config-get")));
+				if (Option.isSome(configured) && !(yield* sameRemote(configured.value, spec.url))) {
+					return yield* finish(spec, "skipped", { reason: "url-mismatch" });
+				}
+			}
 			if (Option.isSome(registered) && registered.value.initialized && state._tag === "Repository") {
 				const guarded = guard(state);
 				if (Option.isSome(guarded)) return yield* finish(spec, "skipped", guarded.value);
@@ -798,14 +835,14 @@ const make = Effect.gen(function* () {
 			if (Option.isSome(registered)) {
 				const updated = yield* refusable(
 					spec,
-					git.submoduleUpdate(spec.superproject, { init: true, paths: [relative] }).pipe(network),
+					git.submoduleUpdate(spec.superproject, { init: true, paths: [relative] }).pipe(inSuperproject),
 				).pipe(Effect.mapError(fail(spec, "submodule-update")));
 				if (Result.isFailure(updated))
 					return yield* finish(spec, "unavailable", { detail: Option.some(updated.failure) });
 				return yield* withSparse(spec, "initialized", false);
 			}
 			const pathExisted = yield* exists(spec, spec.path);
-			const common = yield* git.commonDir(spec.superproject).pipe(untrusted, Effect.option);
+			const common = yield* git.commonDir(spec.superproject).pipe(Effect.option);
 			const modulesExisted = Option.isSome(common)
 				? yield* exists(spec, path.join(common.value, "modules", spec.name))
 				: false;
@@ -818,7 +855,7 @@ const make = Effect.gen(function* () {
 						name: spec.name,
 						...(Option.isSome(spec.branch) ? { branch: spec.branch.value } : {}),
 					})
-					.pipe(network),
+					.pipe(inSuperproject),
 			).pipe(
 				Effect.catch((error) =>
 					leftBehind(spec, relative, pathExisted, modulesExisted).pipe(
@@ -868,26 +905,33 @@ const make = Effect.gen(function* () {
  * and the gitlink stage. Its input is plain plumbing (a {@link MountSpec}); a later task maps okfit's bundle set onto it.
  *
  * @remarks
- * Reads inside a checkout run in the kit's untrusted-repository mode (the checkout is another repository's content), so
- * a config it carries cannot run a program on a read; when the mode cannot be applied the call fails with
- * `MountGitError` before any write. A skip is a returned outcome, never an error, and leaves the checkout's working
- * tree untouched. An access refusal (no such repository, no credentials, unreachable) is the `unavailable` action on
- * the success channel; every other git failure is `MountGitError`.
+ * **Everything inside an existing checkout, read or write, runs in the kit's untrusted-repository mode** (the checkout
+ * is another repository's content): its config cannot start fsmonitor, a hook, `uploadpack`, `core.gitProxy` or a
+ * filter that only it defines, and a key whose name holds `=` is neutralised, not refused. `reuse: "scope"` reads the
+ * mode's discovery once per segment of work; any write clears it. A skip is a returned outcome, never an error, and
+ * leaves the checkout's working tree untouched. An access refusal (no such repository, no credentials, unreachable,
+ * HTTP 401 or 403) is the `unavailable` action on the success channel; every other git failure is `MountGitError`.
  *
- * **Writes are not read-only, and `inspect({ fetch: true })` is one of them.** Every fetch, merge and sparse change in
- * a checkout runs with `core.fsmonitor=false` and `core.hooksPath=/dev/null`: okfit's automated mount and update run
- * NO hooks in a mounted checkout, the user's own included. A fetch names the spec's URL and an explicit refspec, never
- * the remote `origin`, so `remote.origin.uploadpack` and `remote.origin.fetch` are not consulted, and a checkout whose
- * `origin` is not the spec's URL is skipped as `url-mismatch`. Network calls also close the `ext::` and `fd::`
- * transports.
+ * **The consumer's superproject is not under the mode.** The gitlink stage (`add`), `.git/info/exclude`,
+ * `submoduleState`, `.gitmodules` and `submodule.<name>.url` reads run in the consumer's own repository, which is theirs
+ * and trusted: a superproject-local `url.*.insteadOf` is the consumer's own choice and is honoured. `clone` and
+ * `submodule add` of a MISSING checkout run there too and create the checkout, so there is no config of its own to
+ * distrust yet; the kit closes `ext::` and `fd::` for them by default. A `submodule.<name>.url` in the superproject's
+ * config that names another repository than the spec (`submodule update --init` clones from it, not from
+ * `.gitmodules`) is a `url-mismatch` at `mount`.
  *
- * **A checkout whose own git config sets a rewrite, proxy, credential helper or filter is left alone; update it by
- * hand.** The local and worktree config is read before any fetch or write on a present checkout (and `inspect`
- * reports the keys as `localConfig`): `url.*.insteadOf`, `core.gitProxy`, `credential.helper`, `filter.*.clean`,
- * `filter.*.smudge`, `filter.*.process`, `remote.*.proxy`, `http.proxy` and any `include`. `mount` and `update` skip it as `local-config` and
- * `inspect({ fetch: true })` does not fetch. A checkout okfit made itself has none of these. Programs configured in the
- * USER's global or system git config (their own credential helper, their own git-lfs filter) run as usual: they are
- * the user's own. TODO(effected): the kit's write-safe untrusted mode would be defence in depth here.
+ * **Writes are not read-only, and `inspect({ fetch: true })` is one of them.** A fetch names the spec's URL and an
+ * explicit refspec, never the remote `origin`, and a checkout whose `origin` is not the spec's URL is skipped as
+ * `url-mismatch`. Nothing okfit runs recurses into the mounted repository's OWN submodules
+ * (`fetch.recurseSubmodules=false`, `submodule.recurse=false`, never `recursive`): their config was never inspected.
+ *
+ * **A checkout whose own git config holds a key git does not write for a checkout is left alone; update it by hand.**
+ * The local and worktree config is read before any fetch or write on a present checkout (and `inspect` reports the
+ * keys as `localConfig`) against an ALLOW-LIST (`ALLOWED_KEYS`), not a deny-list: a key nobody thought of is refused.
+ * `mount` and `update` skip it as `local-config` and `inspect({ fetch: true })` does not fetch. A checkout okfit made
+ * has none. A skipped present clone gets no `.git/info/exclude` entry (a skipped outcome writes nothing), so it shows
+ * as untracked in the superproject until it is updated by hand. Programs configured in the USER's global or system git
+ * config (their own credential helper, their own git-lfs filter) run as usual: they are the user's own.
  *
  * **Limits.** A fast-forward that overwrites an ignored file the remote now tracks is git's own contract and is not
  * guarded (a sparse change that would delete ignored files, in contrast, is skipped as `ignored-files`). A tracked

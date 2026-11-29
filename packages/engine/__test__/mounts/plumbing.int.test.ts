@@ -2,11 +2,13 @@
 // local `file://` remote, no network. Every skip is proven by a fingerprint (working tree bytes, HEAD, status) taken
 // before and after.
 
+import { existsSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { createServer as createNetServer } from "node:net";
 import { join } from "node:path";
 import { assert, layer, it as plainIt } from "@effect/vitest";
 import { Git } from "@effected/git";
+import { GitFixture } from "@effected/git/testing";
 import type { MountOutcome, MountSpec, MountState } from "@okfit/engine";
 import { MountGitError, MountPlumbing } from "@okfit/engine";
 import type { Scope } from "effect";
@@ -16,7 +18,7 @@ import {
 	cloneSpec,
 	fingerprint,
 	makeWorld,
-	recordingPlumbing,
+	recordedPlumbing,
 	submoduleSpec,
 	treeBytes,
 } from "../utils/mounts.js";
@@ -534,19 +536,21 @@ layer(PlumbingLive)("MountPlumbing: sparse selection", (it) => {
 plainIt.describe("MountPlumbing: the same list is not applied again", () => {
 	plainIt.effect("no sparseCheckoutSet call when the selection already equals the list (in any order)", () =>
 		Effect.gen(function* () {
-			const calls: Array<ReadonlyArray<string>> = [];
+			const recorder = GitFixture.recorder();
+			/** The selections `sparseCheckoutSet` was called with, oldest first. */
+			const sets = () => recorder.callsTo("sparseCheckoutSet").map((args) => args[1]);
 			yield* Effect.gen(function* () {
 				const w = yield* makeWorld;
 				const spec = cloneSpec(w, { sparse: some(["a", "b"]) });
 				const plumbing = yield* MountPlumbing;
 				yield* plumbing.mount(spec);
-				assert.deepStrictEqual(calls, [["a", "b"]], "the first mount sets it");
+				assert.deepStrictEqual(sets(), [["a", "b"]], "the first mount sets it");
 				yield* plumbing.mount(spec);
 				yield* plumbing.mount({ ...spec, sparse: some(["b", "a/"]) });
-				assert.strictEqual(calls.length, 1, "unchanged lists make no call");
+				assert.strictEqual(sets().length, 1, "unchanged lists make no call");
 				yield* plumbing.mount({ ...spec, sparse: some(["c"]) });
-				assert.deepStrictEqual(calls[1], ["c"]);
-			}).pipe(Effect.provide(recordingPlumbing(calls)));
+				assert.deepStrictEqual(sets()[1], ["c"]);
+			}).pipe(Effect.provide(recordedPlumbing(recorder)));
 		}),
 	);
 });
@@ -607,15 +611,15 @@ layer(PlumbingLive)("MountPlumbing: a remote that refuses", (it) => {
 		"unreachable ssh",
 		Effect.map(closedPort, (port) => `ssh://git@127.0.0.1:${port}/x/y.git`),
 	);
-	assertRefused(
-		"credentials demanded (HTTP 401)",
+	/** A loopback HTTP server that answers every request with `status`, for the life of the scope. */
+	const httpAnswering = (status: number) =>
 		Effect.map(
 			Effect.acquireRelease(
 				Effect.promise(
 					() =>
 						new Promise<{ readonly close: () => void; readonly port: number }>((resolve) => {
 							const server = createServer((_request, response) => {
-								response.writeHead(401, { "WWW-Authenticate": 'Basic realm="x"' });
+								response.writeHead(status, status === 401 ? { "WWW-Authenticate": 'Basic realm="x"' } : {});
 								response.end();
 							});
 							server.listen(0, "127.0.0.1", () => {
@@ -630,8 +634,11 @@ layer(PlumbingLive)("MountPlumbing: a remote that refuses", (it) => {
 				(server) => Effect.sync(() => server.close()),
 			),
 			(server) => `http://127.0.0.1:${server.port}/x/y.git`,
-		),
-	);
+		);
+
+	assertRefused("credentials demanded (HTTP 401)", httpAnswering(401));
+	// The kit reads a 403 as an authentication refusal too (`access: "authentication"`): unavailable, not a failure.
+	assertRefused("access forbidden (HTTP 403)", httpAnswering(403));
 
 	it.effect("a refused fetch on update is unavailable too, and the checkout is untouched", () =>
 		Effect.gen(function* () {
@@ -812,7 +819,7 @@ layer(PlumbingLive)("MountPlumbing: a checkout's own config is not trusted", (it
 			yield* fs.remove(mark);
 			const state = yield* plumbing.inspect(spec, { fetch: false });
 			assert.strictEqual(state._tag, "Repository");
-			assert.isFalse(yield* fs.exists(mark));
+			assert.isFalse(yield* fs.exists(mark), "inspect without a fetch runs no program");
 			yield* plumbing.inspect(spec, { fetch: true });
 			assert.isFalse(yield* fs.exists(mark), "fetch: true reads the same way, and its fetch closes the vector");
 			// The control: the kit's own fetch inside the checkout runs the program.
@@ -820,30 +827,43 @@ layer(PlumbingLive)("MountPlumbing: a checkout's own config is not trusted", (it
 			assert.isTrue(yield* fs.exists(mark), "an unguarded fetch runs core.fsmonitor");
 			yield* fs.remove(mark);
 			yield* w.remote.push({ "a/new.md": "n\n" }, "more");
-			assert.strictEqual((yield* plumbing.update(spec)).action, "fast-forwarded");
+			// Behaviour change: core.fsmonitor is not a key git writes for a checkout, so update is skipped before any write.
+			const updated = yield* plumbing.update(spec);
+			assert.strictEqual(updated.action, "skipped");
+			assert.strictEqual(reasonOf(updated), "local-config");
 			assert.isFalse(yield* fs.exists(mark), "update (fetch, merge) never runs it");
 		}),
 	);
 
-	it.effect("when the mode cannot be applied, inspect and mount fail with the kit's message and write nothing", () =>
-		Effect.gen(function* () {
-			const plumbing = yield* MountPlumbing;
-			const w = yield* makeWorld;
-			const spec = cloneSpec(w);
-			yield* plumbing.mount(spec);
-			yield* w.remote.push({ "a/new.md": "n\n" }, "more");
-			// A filter driver whose name holds `=` cannot be written as a `-c` override: the mode fails closed.
-			gitOut(spec.path, ["config", "filter.a=b.clean", "cat"]);
-			const before = fingerprint(spec.path);
-			const inspected = yield* Effect.flip(plumbing.inspect(spec, { fetch: false }));
-			assert.strictEqual(inspected._tag, "MountGitError");
-			assert.isAbove(inspected.message.length, 0);
-			const mounted = yield* Effect.flip(plumbing.mount(spec));
-			assert.strictEqual(mounted._tag, "MountGitError");
-			const updated = yield* Effect.flip(plumbing.update(spec));
-			assert.strictEqual(updated._tag, "MountGitError");
-			assert.deepStrictEqual(fingerprint(spec.path), before);
-			assert.strictEqual(gitOut(spec.path, ["rev-list", "--count", "origin/main"]), "1", "nothing was fetched");
-		}),
+	it.effect(
+		"a config key holding `=` is neutralised, not refused: the checkout reads, is skipped, and the filter never runs",
+		() =>
+			Effect.gen(function* () {
+				const fs = yield* FileSystem.FileSystem;
+				const plumbing = yield* MountPlumbing;
+				const w = yield* makeWorld;
+				const spec = cloneSpec(w);
+				yield* plumbing.mount(spec);
+				yield* w.remote.push({ "a/new.md": "n\n" }, "more");
+				const mark = join(w.dir, "equals.marker");
+				const script = join(w.dir, "equals.sh");
+				yield* fs.writeFileString(script, `#!/bin/sh\nprintf ran >> '${mark}'\ncat\n`);
+				yield* fs.chmod(script, 0o755);
+				// A filter driver whose name holds `=` cannot be written as a `-c` override; the kit now routes it by environment.
+				gitOut(spec.path, ["config", "filter.a=b.clean", script]);
+				writeFileSync(join(spec.path, ".gitattributes"), "root.md filter=a=b\n");
+				// Same size, so git must hash the file (and so run a clean filter) to know it changed.
+				writeFileSync(join(spec.path, "root.md"), "ROOT\n");
+				rmSync(mark, { force: true });
+				const inspected = repo(yield* plumbing.inspect(spec, { fetch: false }));
+				assert.deepStrictEqual(inspected.localConfig, ["filter.a=b.clean"]);
+				assert.isTrue(inspected.dirty);
+				const updated = yield* plumbing.update(spec);
+				assert.strictEqual(reasonOf(updated), "local-config");
+				assert.isFalse(existsSync(mark), "the filter program never ran");
+				assert.strictEqual(gitOut(spec.path, ["rev-list", "--count", "origin/main"]), "1", "nothing was fetched");
+				gitRun(spec.path, ["status", "--porcelain"]);
+				assert.isTrue(existsSync(mark), "control: raw git runs the clean filter");
+			}),
 	);
 });

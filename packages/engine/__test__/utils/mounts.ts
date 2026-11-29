@@ -12,27 +12,19 @@ import { gitOut, makeRemote } from "./remotes.js";
 export const GitLive = Layer.mergeAll(Git.layer, GitFixture.layer).pipe(Layer.provideMerge(NodeServices.layer));
 export const PlumbingLive = MountPlumbing.layer.pipe(Layer.provideMerge(GitLive));
 
-/** The same plumbing over a `Git` that records every `sparseCheckoutSet` call into `calls`. */
-export const recordingPlumbing = (calls: Array<ReadonlyArray<string>>) => {
-	const recording = Layer.effect(
-		Git,
-		Effect.gen(function* () {
-			const real = yield* Git;
-			return {
-				...real,
-				sparseCheckoutSet: (...args: Parameters<typeof real.sparseCheckoutSet>) =>
-					Effect.suspend(() => {
-						calls.push(args[1]);
-						return real.sparseCheckoutSet(...args);
-					}),
-			};
-		}),
-	).pipe(Layer.provide(Git.layer));
-	return MountPlumbing.layer.pipe(
-		Layer.provide(recording),
-		Layer.provideMerge(Layer.mergeAll(GitFixture.layer, NodeServices.layer)),
+/**
+ * The same plumbing over the kit's `GitFixture.recorder`: every `Git` member call lands in `recorder`. The recorder's
+ * layer sits at the outermost composition, beside the live `Git` it wraps; a nested provide would reuse the
+ * already-built unwrapped `Git` and record nothing.
+ */
+export const recordedPlumbing = (recorder: ReturnType<typeof GitFixture.recorder>) =>
+	MountPlumbing.layer.pipe(
+		Layer.provideMerge(
+			Layer.mergeAll(recorder.layer.pipe(Layer.provide(Git.layer)), GitFixture.layer).pipe(
+				Layer.provideMerge(NodeServices.layer),
+			),
+		),
 	);
-};
 
 export const REMOTE_FILES = {
 	"a/f.md": "a\n",

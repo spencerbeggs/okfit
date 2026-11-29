@@ -16,7 +16,14 @@ import { DateTime, Effect, FileSystem, Layer, Path } from "effect";
 import { runSync } from "../../src/sync/run.js";
 import { committedView } from "../../src/sync/staged.js";
 import { lintUntrackedResources } from "../../src/validate/untracked.js";
-import { GitFixtureLayer, hookedRepo, isUntrusted, subcommand, traced } from "../utils/gitTrace.js";
+import { GitFixtureLayer, MODE_KEYS, hookedRepo, isUntrusted, ownSpawns, subcommand } from "../utils/spawns.js";
+
+/** The program and the spawns of everything `Git` ran under it, git's own children left out. */
+const traced = <A, E, R>(program: Effect.Effect<A, E, R>) =>
+	Effect.map(GitFixture.recordSpawns(program, { config: MODE_KEYS }), ([result, spawns]) => ({
+		result,
+		spawns: ownSpawns(spawns),
+	}));
 
 const CONCEPT = "---\ntype: Module\ntitle: A\n---\n\n# A\n";
 const EDITED = CONCEPT.replace("# A", "# A2");
@@ -46,7 +53,7 @@ layer(SyncLayer)("untrusted mode on the engine's read-only git calls", (it) => {
 			const path = yield* Path.Path;
 			const git = yield* Git;
 			const made = yield* bundleRepo(false);
-			const { dir, marker, arm } = made;
+			const { marker, arm } = made;
 			// git answers physical paths (macOS /var is a link to /private/var), which is what the sync caller passes.
 			const repo = yield* fs.realPath(made.repo);
 			const bundle = yield* Bundle.load({ root: path.join(repo, "okf") });
@@ -57,13 +64,13 @@ layer(SyncLayer)("untrusted mode on the engine's read-only git calls", (it) => {
 			yield* git.unstagedChanges(repo);
 			assert.isTrue(yield* fs.exists(marker), "the control must run the fsmonitor program, or the test proves nothing");
 			yield* fs.remove(marker);
-			const { result, spawns } = yield* traced(dir, committedView(bundle, repo, rels, new Set()));
+			const { result, spawns } = yield* traced(committedView(bundle, repo, rels, new Set()));
 			assert.isFalse(yield* fs.exists(marker), "the fsmonitor program ran");
 			assert.isAbove(result.concepts.size, 0);
 			const subs = new Set(spawns.map(subcommand));
 			for (const expected of ["ls-files", "diff", "show"]) assert.isTrue(subs.has(expected), `no ${expected} spawn`);
 			assert.deepStrictEqual(
-				spawns.filter((argv) => !isUntrusted(argv)).map(subcommand),
+				spawns.filter((spawn) => !isUntrusted(spawn)).map(subcommand),
 				[],
 				"a read ran outside the mode",
 			);
@@ -75,13 +82,12 @@ layer(SyncLayer)("untrusted mode on the engine's read-only git calls", (it) => {
 			const fs = yield* FileSystem.FileSystem;
 			const path = yield* Path.Path;
 			const git = yield* Git;
-			const { dir, repo, marker, arm } = yield* bundleRepo(true);
+			const { repo, marker, arm } = yield* bundleRepo(true);
 			yield* arm;
 			yield* git.unstagedChanges(repo);
 			assert.isTrue(yield* fs.exists(marker), "the control must run the fsmonitor program, or the test proves nothing");
 			yield* fs.remove(marker);
 			const { spawns } = yield* traced(
-				dir,
 				runSync({
 					bundleRoot: path.join(repo, "okf"),
 					config: OkfitConfig.DEFAULTS,
@@ -95,7 +101,7 @@ layer(SyncLayer)("untrusted mode on the engine's read-only git calls", (it) => {
 			const subs = spawns.map(subcommand);
 			for (const expected of ["rev-parse", "diff", "show", "ls-files"]) assert.include(subs, expected);
 			assert.deepStrictEqual(
-				spawns.filter((argv) => !isUntrusted(argv)).map(subcommand),
+				spawns.filter((spawn) => !isUntrusted(spawn)).map(subcommand),
 				[],
 				"a read ran outside the mode",
 			);
@@ -106,12 +112,11 @@ layer(SyncLayer)("untrusted mode on the engine's read-only git calls", (it) => {
 		Effect.gen(function* () {
 			const fs = yield* FileSystem.FileSystem;
 			const path = yield* Path.Path;
-			const { dir, repo } = yield* bundleRepo(true);
+			const { repo } = yield* bundleRepo(true);
 			// `okf/index.md` is rewritten by the index mode and restaged; its clean filter upper-cases what is staged.
 			yield* fs.writeFileString(path.join(repo, ".gitattributes"), "okf/index.md filter=up\n");
 			yield* GitFixture.git(repo, ["config", "filter.up.clean", "tr a-z A-Z"]);
 			const { spawns } = yield* traced(
-				dir,
 				runSync({
 					bundleRoot: path.join(repo, "okf"),
 					config: OkfitConfig.DEFAULTS,
@@ -124,7 +129,7 @@ layer(SyncLayer)("untrusted mode on the engine's read-only git calls", (it) => {
 			assert.strictEqual(staged, staged.toUpperCase(), "the clean filter did not run on the restage");
 			assert.include(staged, "[A](A.MD)", "the index was not rewritten before it was restaged");
 			// Only the restage ran outside the mode, and it ran as a plain `add`.
-			const outside = spawns.filter((argv) => !isUntrusted(argv));
+			const outside = spawns.filter((spawn) => !isUntrusted(spawn));
 			assert.deepStrictEqual(outside.map(subcommand), ["add"]);
 		}),
 	);
@@ -134,7 +139,7 @@ layer(SyncLayer)("untrusted mode on the engine's read-only git calls", (it) => {
 			const fs = yield* FileSystem.FileSystem;
 			const path = yield* Path.Path;
 			const git = yield* Git;
-			const { dir, repo } = yield* bundleRepo(false);
+			const { repo } = yield* bundleRepo(false);
 			yield* fs.writeFileString(path.join(repo, "notes.txt"), "x\n");
 			yield* fs.writeFileString(
 				path.join(repo, "okf", "a.md"),
@@ -142,9 +147,9 @@ layer(SyncLayer)("untrusted mode on the engine's read-only git calls", (it) => {
 			);
 			const bundle = yield* Bundle.load({ root: path.join(repo, "okf") });
 			// The control: without the mode the same query carries no override, so the argv check can tell the two apart.
-			const control = yield* traced(dir, git.lsFiles(repo, { pathspec: ["notes.txt"] }));
+			const control = yield* traced(git.lsFiles(repo, { pathspec: ["notes.txt"] }));
 			assert.deepStrictEqual(control.spawns.filter(isUntrusted), []);
-			const { result, spawns } = yield* traced(dir, lintUntrackedResources(bundle, OkfitConfig.DEFAULTS, repo));
+			const { result, spawns } = yield* traced(lintUntrackedResources(bundle, OkfitConfig.DEFAULTS, repo));
 			assert.isTrue(
 				result.some((d) => d.code === "resource-untracked"),
 				"the lint did not reach git",
@@ -152,29 +157,37 @@ layer(SyncLayer)("untrusted mode on the engine's read-only git calls", (it) => {
 			const subs = spawns.map(subcommand);
 			for (const expected of ["ls-files", "check-ignore"]) assert.include(subs, expected);
 			assert.deepStrictEqual(
-				spawns.filter((argv) => !isUntrusted(argv)).map(subcommand),
+				spawns.filter((spawn) => !isUntrusted(spawn)).map(subcommand),
 				[],
 				"a query ran outside the mode",
 			);
 		}),
 	);
 
-	// A config section or key holding `=` (a filter named `a=b`) cannot be neutralised with `-c`, so the kit's mode fails
-	// closed with a `GitCommandError` on the discovery read, for every member. okfit keeps it failing where git is a
-	// requirement (running the read without the mode would hand a hostile checkout the way around it) and silent where
-	// the read is best-effort.
+	// A config key holding `=` (a filter named `a=b`) cannot be written as a `-c` override, so the kit's mode routes it by
+	// the environment instead of failing: the engine's reads work in such a repository, and the planted program stays
+	// asleep. (git runs the clean filter of such a section on `git add` and on a status that has to hash the file.)
 	describe("a config key holding `=`", () => {
+		/** A bundle repository whose own config defines `[filter "a=b"]` over a marker program, applied to `okf/a.md`. */
 		const armedWithEquals = Effect.gen(function* () {
-			const made = yield* bundleRepo(false);
-			yield* GitFixture.git(made.repo, ["config", "filter.a=b.clean", "cat"]);
-			return made;
+			const fs = yield* FileSystem.FileSystem;
+			const path = yield* Path.Path;
+			const made = yield* bundleRepo(true);
+			const script = path.join(made.dir, "equals.sh");
+			const marker = path.join(made.dir, "equals.marker");
+			yield* fs.writeFileString(script, `#!/bin/sh\nprintf ran >> '${marker}'\ncat\n`);
+			yield* fs.chmod(script, 0o755);
+			yield* GitFixture.git(made.repo, ["config", "filter.a=b.clean", script]);
+			yield* fs.writeFileString(path.join(made.repo, ".gitattributes"), "okf/a.md filter=a=b\n");
+			return { ...made, equalsMarker: marker };
 		});
 
-		it.effect("fails sync --staged closed, naming the key, rather than reading outside the mode", () =>
+		it.effect("sync --staged works, and the planted program never runs (with a raw control that does run it)", () =>
 			Effect.gen(function* () {
+				const fs = yield* FileSystem.FileSystem;
 				const path = yield* Path.Path;
-				const { repo } = yield* armedWithEquals;
-				const error = yield* Effect.flip(
+				const { repo, equalsMarker } = yield* armedWithEquals;
+				const { result, spawns } = yield* traced(
 					runSync({
 						bundleRoot: path.join(repo, "okf"),
 						config: OkfitConfig.DEFAULTS,
@@ -183,23 +196,36 @@ layer(SyncLayer)("untrusted mode on the engine's read-only git calls", (it) => {
 						staged: { at: STAMP },
 					}),
 				);
-				assert.strictEqual(error._tag, "GitCommandError");
-				assert.include(error.message, 'untrusted mode: cannot override config key "filter.a=b.clean"');
+				assert.isDefined(result, "the run answered instead of failing closed");
+				assert.isFalse(yield* fs.exists(equalsMarker), "the filter program ran");
+				assert.deepStrictEqual(
+					spawns.filter((spawn) => !isUntrusted(spawn)).map(subcommand),
+					[],
+					"a read ran outside the mode",
+				);
+				// The control: git itself runs that filter when the file is hashed.
+				yield* GitFixture.git(repo, ["add", "okf/a.md"]);
+				assert.isTrue(yield* fs.exists(equalsMarker), "the control must run the program, or the test proves nothing");
 			}),
 		);
 
-		it.effect("the untracked-resource lint stays silent, as it does for every query it cannot make", () =>
+		it.effect("the untracked-resource lint works too", () =>
 			Effect.gen(function* () {
 				const fs = yield* FileSystem.FileSystem;
 				const path = yield* Path.Path;
-				const { repo } = yield* armedWithEquals;
+				const { repo, equalsMarker } = yield* armedWithEquals;
 				yield* fs.writeFileString(path.join(repo, "notes.txt"), "x\n");
 				yield* fs.writeFileString(
 					path.join(repo, "okf", "a.md"),
 					"---\ntype: Module\ntitle: A\nsources:\n  - resource: ../notes.txt\n---\n\n# A\n",
 				);
 				const bundle = yield* Bundle.load({ root: path.join(repo, "okf") });
-				assert.deepStrictEqual(yield* lintUntrackedResources(bundle, OkfitConfig.DEFAULTS, repo), []);
+				const found = yield* lintUntrackedResources(bundle, OkfitConfig.DEFAULTS, repo);
+				assert.isTrue(
+					found.some((d) => d.code === "resource-untracked"),
+					"the lint reached git and answered",
+				);
+				assert.isFalse(yield* fs.exists(equalsMarker), "the filter program ran");
 			}),
 		);
 	});

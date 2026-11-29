@@ -44,11 +44,14 @@ src/
     plumbing.ts             -- MountPlumbing (Context.Service: inspect/mount/update), MountSpec, MountState, MountOutcome, MountGitError:
                                 the only code that runs git commands which change a checkout (clone, submodule add/update --init,
                                 fast-forward, cone sparse selection, gitlink stage, `.git/info/exclude`); input is plain plumbing,
-                                no bundles or config; reads run in the kit's untrusted mode, a skip is an outcome never an error,
-                                an access refusal is `unavailable` on the success channel; in-checkout writes run with core.fsmonitor and
-                                core.hooksPath off, fetch names the spec URL (never `origin`), and a sparse change that would delete
-                                ignored files, an operation in progress, a checkout wired to another remote or one whose own
-                                git config sets a rewrite, proxy, credential helper or filter is a skip
+                                no bundles or config; everything inside an existing checkout, read or write, runs in the kit's
+                                untrusted mode with `reuse: "scope"` (the superproject's own operations, and clone / submodule add of a
+                                missing checkout, do not), a skip is an outcome never an error, an access refusal (401 and 403
+                                included) is `unavailable` on the success channel; fetch names the spec URL (never `origin`), nothing
+                                recurses into a mounted repository's own submodules, and a sparse change that would delete ignored
+                                files, an operation in progress (the kit's `workTreeState.operation`), a checkout wired to another
+                                remote (`.gitmodules` or the superproject's `submodule.<n>.url`) or one whose own git config holds a key
+                                outside the allow-list of what git writes for a checkout (`localConfig`) is a skip
   changedDuringLoad.ts     -- changedFiles, changedConceptIds, changedDirectories (internal): the files `Bundle.load` left out
                                as `read-changed`, so sync, mv, the migration fix and the verify batch refuse or skip
                                instead of writing something silently incomplete

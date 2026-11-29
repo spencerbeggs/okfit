@@ -7,6 +7,7 @@ import { createServer as createHttpServer } from "node:http";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import { assert, layer, it as plainIt } from "@effect/vitest";
+import { GitFixture } from "@effected/git/testing";
 import type { MountGitError, MountOutcome, MountState } from "@okfit/engine";
 import { MountPlumbing } from "@okfit/engine";
 import { Effect, FileSystem, Option } from "effect";
@@ -17,7 +18,7 @@ import {
 	countingPlumbing,
 	fingerprint,
 	makeWorld,
-	recordingPlumbing,
+	recordedPlumbing,
 	submoduleSpec,
 	treeBytes,
 	writeMarkerScript,
@@ -267,22 +268,29 @@ layer(PlumbingLive)("MountPlumbing: programs a checkout's own config or hooks na
 
 	const ran = (marker: string) => existsSync(marker);
 
-	it.effect("remote.origin.uploadpack: a control runs it; update and inspect({ fetch: true }) do not", () =>
-		Effect.gen(function* () {
-			const w = yield* makeWorld;
-			const { plumbing, spec } = yield* behindClone(w);
-			const marker = join(w.dir, "uploadpack.marker");
-			const script = writeMarkerScript(join(w.dir, "uploadpack.sh"), marker, 'exec git upload-pack "$@"');
-			gitOut(spec.path, ["config", "remote.origin.uploadpack", script]);
-			gitOut(spec.path, ["fetch", "-q", "origin"]);
-			assert.isTrue(ran(marker), "the control: a fetch of `origin` runs the configured upload-pack");
-			rmPath(marker);
-			yield* w.remote.push({ "a/new2.md": "n\n" }, "more again");
-			assert.strictEqual(repo(yield* plumbing.inspect(spec, { fetch: true })).behind, 2);
-			assert.isFalse(ran(marker), "inspect({ fetch: true }) names the URL, not the remote");
-			assert.strictEqual((yield* plumbing.update(spec)).action, "fast-forwarded");
-			assert.isFalse(ran(marker), "update neither");
-		}),
+	it.effect(
+		"remote.origin.uploadpack: a control runs it; update, mount and inspect({ fetch: true }) skip, none run it",
+		() =>
+			Effect.gen(function* () {
+				const w = yield* makeWorld;
+				const { plumbing, spec } = yield* behindClone(w);
+				const marker = join(w.dir, "uploadpack.marker");
+				const script = writeMarkerScript(join(w.dir, "uploadpack.sh"), marker, 'exec git upload-pack "$@"');
+				gitOut(spec.path, ["config", "remote.origin.uploadpack", script]);
+				gitOut(spec.path, ["fetch", "-q", "origin"]);
+				assert.isTrue(ran(marker), "the control: a fetch of `origin` runs the configured upload-pack");
+				rmPath(marker);
+				yield* w.remote.push({ "a/new2.md": "n\n" }, "more again");
+				// Behaviour change (the allow-list): the key is not one git writes for a checkout, so nothing is fetched at all.
+				const inspected = repo(yield* plumbing.inspect(spec, { fetch: true }));
+				assert.deepStrictEqual(inspected.localConfig, ["remote.origin.uploadpack"]);
+				assert.strictEqual(inspected.behind, 1, "inspect did not fetch");
+				for (const run of [plumbing.update(spec), plumbing.mount(spec)]) {
+					const out = yield* untouched(spec.path, run);
+					assert.strictEqual(reasonOf(out), "local-config");
+				}
+				assert.isFalse(ran(marker), "no program ran");
+			}),
 	);
 
 	it.effect("reference-transaction and post-merge hooks: controls run them; update does not", () =>
@@ -310,7 +318,7 @@ layer(PlumbingLive)("MountPlumbing: programs a checkout's own config or hooks na
 		}),
 	);
 
-	it.effect("core.fsmonitor: update and inspect({ fetch: true }) never run it", () =>
+	it.effect("core.fsmonitor: raw git runs it; update, mount and inspect({ fetch: true }) skip and never run it", () =>
 		Effect.gen(function* () {
 			const w = yield* makeWorld;
 			const { plumbing, spec } = yield* behindClone(w);
@@ -320,7 +328,10 @@ layer(PlumbingLive)("MountPlumbing: programs a checkout's own config or hooks na
 			assert.isTrue(ran(marker), "control: raw git runs it");
 			rmPath(marker);
 			yield* plumbing.inspect(spec, { fetch: true });
-			assert.strictEqual((yield* plumbing.update(spec)).action, "fast-forwarded");
+			// No fingerprint here: it runs raw git, which would run the program itself.
+			for (const run of [plumbing.update(spec), plumbing.mount(spec)]) {
+				assert.strictEqual(reasonOf(yield* run), "local-config");
+			}
 			assert.isFalse(ran(marker));
 		}),
 	);
@@ -716,17 +727,19 @@ layer(PlumbingLive)("MountPlumbing: skips over a present clone are byte-identica
 plainIt.describe("MountPlumbing: a sparse list is compared as git reads it", () => {
 	plainIt.effect("an entry covered by an ancestor and a doubled slash are the same selection", () =>
 		Effect.gen(function* () {
-			const calls: Array<ReadonlyArray<string>> = [];
+			const recorder = GitFixture.recorder();
+			/** The selections `sparseCheckoutSet` was called with, oldest first. */
+			const sets = () => recorder.callsTo("sparseCheckoutSet").map((args) => args[1]);
 			yield* Effect.gen(function* () {
 				const w = yield* makeWorld;
 				const plumbing = yield* MountPlumbing;
 				const spec = cloneSpec(w, { sparse: some(["a", "a/x", "b//c"]) });
 				yield* plumbing.mount(spec);
-				assert.deepStrictEqual(calls, [["a", "b/c"]]);
+				assert.deepStrictEqual(sets(), [["a", "b/c"]]);
 				yield* plumbing.mount(spec);
 				yield* plumbing.mount({ ...spec, sparse: some(["b/c/", "a"]) });
-				assert.strictEqual(calls.length, 1, "no repeat set");
-			}).pipe(Effect.provide(recordingPlumbing(calls)));
+				assert.strictEqual(sets().length, 1, "no repeat set");
+			}).pipe(Effect.provide(recordedPlumbing(recorder)));
 		}),
 	);
 });
@@ -746,6 +759,26 @@ const OFFENDING: ReadonlyArray<readonly [string, string]> = [
 	["http.https://example.invalid/.proxy", "http://proxy.invalid"],
 	["include.path", "inc.cfg"],
 	["includeIf.gitdir:/.path", "inc.cfg"],
+	// What the last review found, and the families an allow-list closes without anyone having named them.
+	["core.alternateRefsCommand", "SECRETVALUE-program"],
+	["http.sslVerify", "false"],
+	["http.sslCAInfo", "/etc/ssl/other.pem"],
+	["http.extraHeader", "Authorization: SECRETVALUE"],
+	["http.cookieFile", "/tmp/cookies"],
+	["merge.verifySignatures", "true"],
+	["gpg.program", "SECRETVALUE-program"],
+	["core.sshCommand", "SECRETVALUE-program"],
+	["core.fsmonitor", "SECRETVALUE-program"],
+	["core.hooksPath", "/tmp/hooks"],
+	["core.pager", "SECRETVALUE-program"],
+	["core.editor", "SECRETVALUE-program"],
+	["diff.external", "SECRETVALUE-program"],
+	["remote.origin.uploadpack", "SECRETVALUE-program"],
+	["remote.origin.vcs", "SECRETVALUE-program"],
+	["remote.origin.pushurl", "https://other.invalid/x.git"],
+	["remote.fork.url", "https://other.invalid/x.git"],
+	["protocol.ext.allow", "always"],
+	["foo.bar", "baz"],
 ];
 
 layer(PlumbingLive)("MountPlumbing: a checkout's own config is read before any write", (it) => {
@@ -776,19 +809,27 @@ layer(PlumbingLive)("MountPlumbing: a checkout's own config is read before any w
 		);
 	}
 
-	it.effect("what the kit neutralises elsewhere is not a reason to skip: sshCommand, uploadpack, receivepack", () =>
-		Effect.gen(function* () {
-			const plumbing = yield* MountPlumbing;
-			const w = yield* makeWorld;
-			const spec = cloneSpec(w);
-			yield* plumbing.mount(spec);
-			gitOut(spec.path, ["config", "core.sshCommand", "ssh"]);
-			gitOut(spec.path, ["config", "remote.origin.uploadpack", "git-upload-pack"]);
-			gitOut(spec.path, ["config", "remote.origin.receivepack", "git-receive-pack"]);
-			assert.deepStrictEqual(repo(yield* plumbing.inspect(spec, { fetch: false })).localConfig, []);
-			yield* w.remote.push({ "a/new.md": "n\n" }, "more");
-			assert.strictEqual((yield* plumbing.update(spec)).action, "fast-forwarded");
-		}),
+	it.effect(
+		"what the kit neutralises elsewhere is no longer a way through: sshCommand, uploadpack, receivepack skip too",
+		() =>
+			Effect.gen(function* () {
+				const plumbing = yield* MountPlumbing;
+				const w = yield* makeWorld;
+				const spec = cloneSpec(w);
+				yield* plumbing.mount(spec);
+				gitOut(spec.path, ["config", "core.sshCommand", "ssh"]);
+				gitOut(spec.path, ["config", "remote.origin.uploadpack", "git-upload-pack"]);
+				gitOut(spec.path, ["config", "remote.origin.receivepack", "git-receive-pack"]);
+				// Behaviour change: an allow-list, not a deny-list. These were neutralised by the kit and were not refused before.
+				assert.deepStrictEqual(repo(yield* plumbing.inspect(spec, { fetch: false })).localConfig, [
+					"core.sshcommand",
+					"remote.origin.receivepack",
+					"remote.origin.uploadpack",
+				]);
+				yield* w.remote.push({ "a/new.md": "n\n" }, "more");
+				const out = yield* untouched(spec.path, plumbing.update(spec));
+				assert.strictEqual(reasonOf(out), "local-config");
+			}),
 	);
 
 	it.effect("a credential in a key is redacted, and a submodule's own config (under the superproject) is read", () =>

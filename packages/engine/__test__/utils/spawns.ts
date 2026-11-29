@@ -1,4 +1,5 @@
 import { Git } from "@effected/git";
+import type { GitSpawn } from "@effected/git/testing";
 import { GitFixture } from "@effected/git/testing";
 import { Effect, FileSystem, Layer, Path } from "effect";
 import { TestPlatform } from "./platform.js";
@@ -31,37 +32,23 @@ export const hookedRepo = (dir: string, name: string, files: Readonly<Record<str
 		return { repo, marker, hook, arm: GitFixture.git(repo, ["config", "core.fsmonitor", hook]) };
 	});
 
-/**
- * Runs `program` with git's trace2 event log on, and returns its result with the argv of every top-level git process
- * it spawned (git's own child processes carry a `/` in their session id and are left out). Untrusted mode puts
- * `-c core.fsmonitor=false` in front of the argv, so an argv without it ran under the repository's own config.
- */
-export const traced = <A, E, R>(dir: string, program: Effect.Effect<A, E, R>) =>
-	Effect.gen(function* () {
-		const fs = yield* FileSystem.FileSystem;
-		const path = yield* Path.Path;
-		const file = path.join(dir, `trace-${Math.random().toString(36).slice(2)}.json`);
-		const result = yield* program.pipe(Git.withRunOptions({ env: { GIT_TRACE2_EVENT: file } }));
-		const text = (yield* fs.exists(file)) ? yield* fs.readFileString(file) : "";
-		const spawns: Array<ReadonlyArray<string>> = [];
-		for (const line of text.split("\n")) {
-			if (line === "") continue;
-			const event = JSON.parse(line) as {
-				readonly event: string;
-				readonly sid: string;
-				readonly argv?: ReadonlyArray<string>;
-			};
-			if (event.event === "start" && !event.sid.includes("/") && event.argv !== undefined) spawns.push(event.argv);
-		}
-		return { result, spawns };
-	});
+/** The spawns the code under test made itself: git's own child processes (a submodule's status, a re-run builtin) left out. */
+export const ownSpawns = (spawns: ReadonlyArray<GitSpawn>): ReadonlyArray<GitSpawn> =>
+	spawns.filter((spawn) => !spawn.child);
 
-/** Whether a traced spawn ran in untrusted mode. */
-export const isUntrusted = (argv: ReadonlyArray<string>): boolean => argv.includes("core.fsmonitor=false");
+/** The value a spawn ran with for a config key `GitFixture.recordSpawns` was asked for (the last entry is the one in force). */
+export const effectiveConfig = (spawn: GitSpawn, key: string): string | undefined =>
+	spawn.config.filter((entry) => entry.key.toLowerCase() === key).at(-1)?.value;
 
-/** The git subcommand of a traced argv (the first word after `git` and any `-c key=value` pairs). */
-export const subcommand = (argv: ReadonlyArray<string>): string => {
+/** The config key `GitFixture.recordSpawns` must be asked for to tell a spawn in untrusted mode from one without. */
+export const MODE_KEYS: ReadonlyArray<string> = ["core.fsmonitor"];
+
+/** Whether a recorded spawn ran in untrusted mode: its effective `core.fsmonitor` is `false`, however the mode set it. */
+export const isUntrusted = (spawn: GitSpawn): boolean => effectiveConfig(spawn, "core.fsmonitor") === "false";
+
+/** The git subcommand of a recorded spawn (the first word after `git` and any `-c key=value` pairs). */
+export const subcommand = (spawn: GitSpawn): string => {
 	let index = 1;
-	while (argv[index] === "-c") index += 2;
-	return argv[index] ?? "";
+	while (spawn.argv[index] === "-c") index += 2;
+	return spawn.argv[index] ?? "";
 };
