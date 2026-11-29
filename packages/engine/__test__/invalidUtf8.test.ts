@@ -8,6 +8,7 @@ import { Bundle, OkfitConfig } from "@okfit/core";
 import { DateTime, Effect, Layer } from "effect";
 import { planMigrationFixes } from "../src/migrate/fix.js";
 import { runMove } from "../src/move/run.js";
+import { syncIndex } from "../src/sync/index.js";
 import { stampPublication } from "../src/sync/publication.js";
 import { runRevoke, runVerify } from "../src/verify/run.js";
 import { identityConfigGet } from "./utils/gitIdentity.js";
@@ -162,6 +163,24 @@ describe("a file that is not valid UTF-8 is refused by name and left byte-identi
 					Effect.gen(function* () {
 						const bundle = yield* Bundle.load({ root });
 						return yield* planMigrationFixes({ bundle, config: OkfitConfig.DEFAULTS, target: "0.3", now: AT });
+					}).pipe(Effect.provide(TestPlatform)),
+				),
+		),
+	);
+
+	it.effect("sync's reserved-file read: an index.md that is not valid UTF-8 is refused by name", () =>
+		withBundle(
+			{
+				"index.md": withBadBytes("# Index\n\n* [A](a.md)\n"),
+				"a.md": "---\ntype: Module\ntitle: A\n---\n\n# A\n",
+			},
+			(root) =>
+				assertRefusedUnchanged(
+					root,
+					"index.md",
+					Effect.gen(function* () {
+						const bundle = yield* Bundle.load({ root });
+						return yield* syncIndex(bundle, false);
 					}).pipe(Effect.provide(TestPlatform)),
 				),
 		),

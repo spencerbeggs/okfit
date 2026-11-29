@@ -156,9 +156,9 @@ src/
     log.ts                      -- mergeLog, syncLog
     write.ts                     -- writeAtomic (a writer that edits loader-read text reads the BOM it must give back with
                                   `AtomicFile.readText`),
-                                  readOptionalSplittingBom (confined read; BOM and the file's first newline),
-                                  readOptionalOrSkip (the same read where a refused one is a `skip` answer: symlink-escape or
-                                  changed-during-read), Newline, withNewline, toLf
+                                  readOptionalOrSkip (`AtomicFile.readText` with `links: "resolve"`: contained by real path,
+                                  strict UTF-8; BOM and the file's first newline; a refused read is a `skip` answer,
+                                  symlink-escape or changed-during-read), Newline, withNewline, toLf
     run.ts                        -- SkipReason, SyncMode/Options/Result, runSync
   init/
     scaffold.ts                   -- CONFIG_RELATIVE_PATH, ScaffoldOptions, ScaffoldFile,

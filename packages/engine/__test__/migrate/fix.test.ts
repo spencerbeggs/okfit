@@ -998,14 +998,16 @@ describe("migration fixes", () => {
 
 		/**
 		 * A plan whose read of `sub/b.md` runs `swap` the instant before it reads (after the plan's own link check passed),
-		 * and, when given, `undo` at the second link check of the directory after that read: the classification's own
-		 * question, asked once the read has been refused. `state` says whether each ran, so a hook that never fired fails
-		 * loudly instead of leaving a vacuous test.
+		 * and, when given, `undo` at the verdict's first look at the root. Both points are fixed by the kit's documented call
+		 * order, not by counting: a confined `readText` is `realPath(root)`, the check, `readFile(real)`, the check (it never
+		 * resolves the root again), so the only `readFile` of the file is the read, and the next `realPath` of the root is
+		 * the first call of the `checkConfined` that classifies the refusal. `state` says whether each ran, so a hook that
+		 * never fired fails loudly instead of leaving a vacuous test.
 		 */
 		const raceAtPlanRead = (dir: string, swap: (target: string) => void, undo?: (target: string) => void) => {
 			const target = realpathSync(join(dir, "okf", "sub", "b.md"));
-			const parent = dirname(target);
-			const state = { fired: false, undone: false, checks: 0 };
+			const root = join(dir, "okf");
+			const state = { fired: false, undone: false };
 			const platform = callHook((method, path) => {
 				if (!state.fired) {
 					if (method === "readFile" && path === target) {
@@ -1014,12 +1016,12 @@ describe("migration fixes", () => {
 					}
 					return;
 				}
-				if (undo !== undefined && !state.undone && method === "lstat" && path === parent && ++state.checks === 2) {
+				if (undo !== undefined && !state.undone && method === "realPath" && path === root) {
 					state.undone = true;
 					undo(target);
 				}
 			});
-			return { platform, state, target, parent };
+			return { platform, state, target };
 		};
 		const planUnderRace = (dir: string, race: ReturnType<typeof raceAtPlanRead>) =>
 			Effect.gen(function* () {
@@ -1072,7 +1074,7 @@ describe("migration fixes", () => {
 				});
 				const plan = yield* planUnderRace(dir, race);
 				assert.isTrue(race.state.fired, "the swap must land at the plan's read of sub/b.md");
-				assert.isTrue(race.state.undone, "the swap must be undone at the verdict's link check");
+				assert.isTrue(race.state.undone, "the swap must be undone at the verdict's first look at the root");
 				assert.deepStrictEqual(
 					plan.refused.filter((r) => r.file === "sub/b.md").map((r) => r.reason),
 					["sub/b.md changed while it was read; try again"],

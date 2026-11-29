@@ -1,6 +1,6 @@
 import { AtomicFile } from "@effected/files";
-import { readConfinedBytes } from "@okfit/core";
-import { Effect } from "effect";
+import { relativeWithin } from "@effected/walker";
+import { Effect, Option } from "effect";
 import { detectNewline, stripBom } from "../verify/locate.js";
 
 /**
@@ -26,43 +26,52 @@ export const writeAtomic = Effect.fn("okfit/sync/writeAtomic")(function* (target
 export type Newline = "\n" | "\r\n";
 
 /**
- * Read a file that may not exist yet, read confined to `root` (OKF 0.3 section 3.2): the
- * file is opened and its path resolved and compared with `readConfinedBytes`, so a file swapped for a link out of the
- * bundle after the caller's `escapesBundle` check is refused, never read. `text` is the content without its leading BOM
- * (`undefined` when the file is absent), `bom` the BOM that was stripped (`""` when none) and `newline` the file's
- * line ending (`detectNewline` of the text: CRLF when its first LF is preceded by CR, otherwise LF, so a file with no
- * LF, or an absent one, is LF), so a writer can work in LF, compare with {@link toLf}, and write
- * `bom + withNewline(contents, newline)`. Fails with `ConfinementError` when the file leaves `root`; the write that
- * follows stays a check then `writeAtomic`.
+ * Read a file that may not exist yet, confined to `root` by real path (OKF 0.3 section 3.2): `AtomicFile.readText` with
+ * `links: "resolve"` follows a link that stays inside the bundle (sync writes through one) and refuses one that leaves
+ * it, resolving the target before the read and again after it, so a file swapped for a link out after the caller's
+ * `escapesBundle` check is never read. Decoding is strict: a file that is not valid UTF-8 fails with a
+ * `PlatformError` of reason `InvalidData` naming it, and nothing is written.
  *
- * @internal
- */
-export const readOptionalSplittingBom = (root: string, target: string) =>
-	readConfinedBytes(root, target).pipe(
-		Effect.map((bytes) => new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes)),
-		Effect.map((raw): { readonly text: string | undefined; readonly bom: string; readonly newline: Newline } => {
-			const { text, bom } = stripBom(raw);
-			return { text, bom, newline: detectNewline(text) };
-		}),
-		Effect.catchReason("PlatformError", "NotFound", () =>
-			Effect.succeed({ text: undefined, bom: "", newline: "\n" as const }),
-		),
-	);
-
-/**
- * {@link readOptionalSplittingBom} where a refused read is an answer, not a failure: `{ skip }` carries the
- * `SkipReason` a sync mode records, `symlink-escape` for a file that leaves `root` (or dangles) and
- * `changed-during-read` for one that changed under the read (transient: sync again). Neither file is read.
+ * A refused read is an answer, not a failure: `{ skip }` carries the `SkipReason` a sync mode records, `symlink-escape`
+ * for a file that now leaves `root` (or dangles) and `changed-during-read` for one that changed under the read
+ * (transient: sync again). Neither file is read. An absent file is `text: undefined`, unless it is absent because it
+ * sits behind a dangling link or under a directory that links out, which is an escape. `text` is the content without
+ * its leading BOM, `bom` the BOM that was stripped (`""` when none) and `newline` the file's line ending
+ * (`detectNewline` of the text: CRLF when its first LF is preceded by CR, otherwise LF, so a file with no LF, or an
+ * absent one, is LF), so a writer can work in LF, compare with {@link toLf}, and write
+ * `bom + withNewline(contents, newline)`. The write that follows stays a check then `writeAtomic`.
  *
  * @internal
  */
 export const readOptionalOrSkip = (root: string, target: string) =>
-	readOptionalSplittingBom(root, target).pipe(
-		Effect.catchTag("ConfinementError", (error) =>
-			Effect.succeed({
-				skip: error.reason === "changed" ? ("changed-during-read" as const) : ("symlink-escape" as const),
-			}),
-		),
+	AtomicFile.readText(target, { confineTo: root, links: "resolve" }).pipe(
+		Effect.map(({ text: raw }) => {
+			const { text, bom } = stripBom(raw);
+			return { text, bom, newline: detectNewline(text) } as {
+				readonly text: string | undefined;
+				readonly bom: string;
+				readonly newline: Newline;
+			};
+		}),
+		Effect.catchTag("PlatformError", (error) => {
+			const absent = error.reason._tag === "NotFound";
+			const refused = error.reason._tag === "PermissionDenied" && error.reason.module === "AtomicFile";
+			if (!absent && !refused) return Effect.fail(error);
+			// Ask where the path stands now: a place under the real root (or one that may be created there) is absent
+			// or changed; a location outside it, or one that cannot be resolved, is a link out.
+			return relativeWithin(root, target).pipe(
+				Effect.map(
+					(placed) =>
+						(Option.isNone(placed)
+							? { skip: "symlink-escape" as const }
+							: absent
+								? { text: undefined, bom: "", newline: "\n" as const }
+								: { skip: "changed-during-read" as const }) as
+							| { readonly skip: "symlink-escape" | "changed-during-read" }
+							| { readonly text: string | undefined; readonly bom: string; readonly newline: Newline },
+				),
+			);
+		}),
 	);
 
 /**
