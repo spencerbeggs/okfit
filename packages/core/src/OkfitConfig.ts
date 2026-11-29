@@ -635,23 +635,32 @@ const unclosedGlobMessage = (glob: string): string | undefined => {
 		: undefined;
 };
 
-const RESERVED_NAME_RE = /^[a-z][a-z0-9-]{1,31}$/u;
+// Annotations go on the bare string BEFORE the checks: a check built with `makeFilter` has no JSON Schema
+// form, and a string whose last check is one drops its own annotations when lowered.
+const nameSchema = (annotations: {
+	readonly title: string;
+	readonly description: string;
+	readonly examples: ReadonlyArray<string>;
+}) =>
+	Schema.String.annotate(annotations)
+		.check(Schema.isPattern(Reference.NAME_PATTERN))
+		.check(
+			Schema.makeFilter(
+				(value: string) =>
+					Reference.isValidName(value) ||
+					`Expected a name that is not a reserved URL scheme, got ${JSON.stringify(value)}`,
+			),
+		);
 
-// A bundle, checkout or reference name: the `Reference.isValidName` pattern, and never a reserved URL scheme.
-const ReferenceName = Schema.String.check(Schema.isPattern(RESERVED_NAME_RE))
-	.check(
-		Schema.makeFilter(
-			(value: string) =>
-				Reference.isValidName(value) ||
-				`Expected a name that is not a reserved URL scheme, got ${JSON.stringify(value)}`,
-		),
-	)
-	.annotate({
-		title: "Name",
-		description:
-			"A bundle, checkout or reference name: a lower-case letter, then lower-case letters, digits or hyphens, two to 32 characters in all. A URL scheme such as http, https, git or file is reserved.",
-		examples: ["company", "kit"],
-	});
+const NAME_DESCRIPTION =
+	"a lower-case letter, then lower-case letters, digits or hyphens, two to 32 characters in all. A URL scheme such as http, https, git or file is reserved.";
+
+// A bundle, checkout or reference name, as a key (`isPropertyNames`) or an array member.
+const ReferenceName = nameSchema({
+	title: "Name",
+	description: `A bundle, checkout or reference name: ${NAME_DESCRIPTION}`,
+	examples: ["company", "kit"],
+});
 
 /**
  * What an agent may do with a bundle or checkout.
@@ -671,20 +680,18 @@ export const Access = Schema.Literals(["read", "read-write"]).annotate({
  */
 export type Access = typeof Access.Type;
 
-const RepoString = Schema.String.check(
-	Schema.makeFilter(
-		(value: string) =>
-			Option.isSome(RepoIdentity.normalize(value)) ||
-			`Expected a repository as "owner/name" or a GitHub URL, got ${JSON.stringify(value)}`,
-	),
-);
-
 const repoField = (title: string, description: string) =>
-	RepoString.annotate({
+	Schema.String.annotate({
 		title,
 		description,
 		examples: ["savvy-web/okf-sandbox", "https://github.com/savvy-web/company.git"],
-	});
+	}).check(
+		Schema.makeFilter(
+			(value: string) =>
+				Option.isSome(RepoIdentity.normalize(value)) ||
+				`Expected a repository as "owner/name" or a GitHub URL, got ${JSON.stringify(value)}`,
+		),
+	);
 
 type LintTableKey = keyof typeof LintTable.fields;
 
@@ -712,9 +719,10 @@ export const okfitConfigFields = Schema.Struct({
 	bundle: Schema.optionalKey(
 		Schema.Struct({
 			name: Schema.optionalKey(
-				ReferenceName.annotate({
+				nameSchema({
 					title: "Bundle name",
-					description: "The bundle's name. Defaults to the base name of the bundle directory.",
+					description: `The bundle's name, defaulting to the base name of the bundle directory: ${NAME_DESCRIPTION}`,
+					examples: ["patterns"],
 				}),
 			),
 			path: Schema.optionalKey(

@@ -6,8 +6,6 @@ export interface NamedReference {
 	readonly path: string;
 }
 
-const NAME = /^[a-z][a-z0-9-]{1,31}$/;
-
 /**
  * Named-reference parsing: `name:path` where `name` is a declared reference root.
  * URL schemes are reserved so a link such as `https://x.dev` is never read as a reference. @public
@@ -31,8 +29,15 @@ export class Reference {
 		"wss",
 	]);
 
+	/**
+	 * The shape of a valid name, as a Unicode-mode RegExp so a JSON Schema `pattern` can be derived from it.
+	 * The reserved schemes are excluded separately, by {@link Reference.isValidName}.
+	 */
+	static readonly NAME_PATTERN: RegExp = /^[a-z][a-z0-9-]{1,31}$/u;
+
 	/** Lower-case letter first, then letters, digits or hyphens, two to 32 characters, not reserved; two characters minimum so a drive letter is never a name. */
-	static readonly isValidName = (name: string): boolean => NAME.test(name) && !Reference.RESERVED_SCHEMES.has(name);
+	static readonly isValidName = (name: string): boolean =>
+		Reference.NAME_PATTERN.test(name) && !Reference.RESERVED_SCHEMES.has(name);
 
 	/** `Some` only when the text before the first `:` is a declared name and the rest does not start with `//`. */
 	static readonly parse = (value: string, names: ReadonlySet<string>): Option.Option<NamedReference> => {

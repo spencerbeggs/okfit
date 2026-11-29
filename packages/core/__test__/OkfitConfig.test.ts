@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs";
 import { assert, describe, it } from "@effect/vitest";
 import { Toml } from "@effected/toml";
 import { Duration, Effect, Schema, SchemaIssue } from "effect";
@@ -441,15 +440,26 @@ path = "kit"
 
 	it.effect("an existing config decodes to the same value as before", () =>
 		Effect.gen(function* () {
-			const text = readFileSync(new URL("../../../.config/okfit.toml", import.meta.url), "utf8");
-			const config = decodeConfig(yield* Toml.parse(text));
-			assert.deepStrictEqual(config.bundle, { path: "okf", profile: "software-project" });
-			assert.deepStrictEqual<unknown>(config.actors, { agent: "okfit/claude-code", humans: ["human:spencer"] });
-			assert.strictEqual(config.lint?.missing_index, "error");
-			assert.deepStrictEqual(config.extensions, {});
-			for (const key of ["repo", "bundles", "bundle_set", "checkouts", "references", "contribute"]) {
-				assert.isFalse(key in config, key);
-			}
+			const existing = `
+[bundle]
+path = "okf"
+profile = "software-project"
+
+[actors]
+agent = "okfit/claude-code"
+humans = ["human:spencer"]
+
+[lint]
+# A new concept-holding directory with no index.md must fail CI, not warn.
+missing_index = "error"
+`;
+			const config = decodeConfig(yield* Toml.parse(existing));
+			assert.deepStrictEqual<unknown>(config, {
+				bundle: { path: "okf", profile: "software-project" },
+				actors: { agent: "okfit/claude-code", humans: ["human:spencer"] },
+				lint: { missing_index: "error" },
+				extensions: {},
+			});
 		}),
 	);
 	it("the new lint codes have the stated default severities", () => {

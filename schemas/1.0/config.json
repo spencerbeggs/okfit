@@ -12,13 +12,24 @@
 			]
 		},
 		"repo": {
-			"type": "string"
+			"type": "string",
+			"title": "This repository",
+			"description": "The consumer's own repository as \"owner/name\" (GitHub) or a git URL. Falls back to the origin remote of the project root. Lets a reference to this repository resolve to the project root.",
+			"examples": [
+				"savvy-web/okf-sandbox",
+				"https://github.com/savvy-web/company.git"
+			]
 		},
 		"bundle": {
 			"type": "object",
 			"properties": {
 				"name": {
 					"type": "string",
+					"title": "Bundle name",
+					"description": "The bundle's name, defaulting to the base name of the bundle directory: a lower-case letter, then lower-case letters, digits or hyphens, two to 32 characters in all. A URL scheme such as http, https, git or file is reserved.",
+					"examples": [
+						"patterns"
+					],
 					"pattern": "^[a-z][a-z0-9-]{1,31}$"
 				},
 				"path": {
@@ -85,10 +96,6 @@
 		},
 		"bundles": {
 			"type": "object",
-			"propertyNames": {
-				"type": "string",
-				"pattern": "^[a-z][a-z0-9-]{1,31}$"
-			},
 			"additionalProperties": {
 				"type": "object",
 				"properties": {
@@ -121,20 +128,32 @@
 				"title": "Bundle",
 				"description": "A bundle declared directly, with no checkout."
 			},
+			"propertyNames": {
+				"type": "string",
+				"title": "Name",
+				"description": "A bundle, checkout or reference name: a lower-case letter, then lower-case letters, digits or hyphens, two to 32 characters in all. A URL scheme such as http, https, git or file is reserved.",
+				"examples": [
+					"company",
+					"kit"
+				],
+				"pattern": "^[a-z][a-z0-9-]{1,31}$"
+			},
 			"title": "Bundles",
 			"description": "Bundles declared directly, keyed by bundle name. Each carries its own okfit.toml."
 		},
 		"checkouts": {
 			"type": "object",
-			"propertyNames": {
-				"type": "string",
-				"pattern": "^[a-z][a-z0-9-]{1,31}$"
-			},
 			"additionalProperties": {
 				"type": "object",
 				"properties": {
 					"repo": {
-						"type": "string"
+						"type": "string",
+						"title": "Checkout repository",
+						"description": "The repository this checkout holds.",
+						"examples": [
+							"savvy-web/okf-sandbox",
+							"https://github.com/savvy-web/company.git"
+						]
 					},
 					"path": {
 						"type": "string",
@@ -169,6 +188,12 @@
 						],
 						"items": {
 							"type": "string",
+							"title": "Name",
+							"description": "A bundle, checkout or reference name: a lower-case letter, then lower-case letters, digits or hyphens, two to 32 characters in all. A URL scheme such as http, https, git or file is reserved.",
+							"examples": [
+								"company",
+								"kit"
+							],
 							"pattern": "^[a-z][a-z0-9-]{1,31}$"
 						}
 					},
@@ -209,20 +234,32 @@
 				"title": "Checkout",
 				"description": "A repository checkout that is present here."
 			},
+			"propertyNames": {
+				"type": "string",
+				"title": "Name",
+				"description": "A bundle, checkout or reference name: a lower-case letter, then lower-case letters, digits or hyphens, two to 32 characters in all. A URL scheme such as http, https, git or file is reserved.",
+				"examples": [
+					"company",
+					"kit"
+				],
+				"pattern": "^[a-z][a-z0-9-]{1,31}$"
+			},
 			"title": "Checkouts",
 			"description": "Repository checkouts present here, keyed by name. A checkout states where a repository is."
 		},
 		"references": {
 			"type": "object",
-			"propertyNames": {
-				"type": "string",
-				"pattern": "^[a-z][a-z0-9-]{1,31}$"
-			},
 			"additionalProperties": {
 				"type": "object",
 				"properties": {
 					"repo": {
-						"type": "string"
+						"type": "string",
+						"title": "Reference repository",
+						"description": "The repository the name stands for.",
+						"examples": [
+							"savvy-web/okf-sandbox",
+							"https://github.com/savvy-web/company.git"
+						]
 					},
 					"path": {
 						"type": "string",
@@ -239,6 +276,16 @@
 				"additionalProperties": false,
 				"title": "Reference",
 				"description": "What a name: prefix means in this bundle."
+			},
+			"propertyNames": {
+				"type": "string",
+				"title": "Name",
+				"description": "A bundle, checkout or reference name: a lower-case letter, then lower-case letters, digits or hyphens, two to 32 characters in all. A URL scheme such as http, https, git or file is reserved.",
+				"examples": [
+					"company",
+					"kit"
+				],
+				"pattern": "^[a-z][a-z0-9-]{1,31}$"
 			},
 			"title": "Named references",
 			"description": "Names a link or resource may use as name:path, keyed by name."

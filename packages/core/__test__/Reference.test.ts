@@ -34,4 +34,17 @@ describe("Reference", () => {
 			assert.isTrue(Reference.RESERVED_SCHEMES.has(s), s);
 		}
 	});
+
+	it("exposes the name shape as a Unicode-mode pattern that isValidName agrees with", () => {
+		assert.isTrue(Reference.NAME_PATTERN.unicode);
+		for (const v of ["kit", "company", "a-b", "ab"]) {
+			assert.isTrue(Reference.NAME_PATTERN.test(v) && Reference.isValidName(v), v);
+		}
+		for (const v of ["a", "Kit", "1kit", "k_t", "x".repeat(33)]) {
+			assert.isFalse(Reference.NAME_PATTERN.test(v) || Reference.isValidName(v), v);
+		}
+		// the shape admits a reserved scheme; isValidName is what rejects it
+		assert.isTrue(Reference.NAME_PATTERN.test("http"));
+		assert.isFalse(Reference.isValidName("http"));
+	});
 });

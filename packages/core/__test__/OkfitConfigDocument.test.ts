@@ -58,6 +58,32 @@ describe("okfitConfigDocumentFields", () => {
 		]);
 	});
 
+	it("keeps title and description on the checked name and repo strings", () => {
+		const props = properties();
+		const described = (node: Record<string, unknown> | undefined, label: string) => {
+			assert.isString(node?.title, `${label} title`);
+			assert.isString(node?.description, `${label} description`);
+		};
+		described(props.repo, "repo");
+		const bundleProps = props.bundle?.properties as Record<string, Record<string, unknown>>;
+		described(bundleProps.name, "bundle.name");
+		assert.isString(bundleProps.name?.pattern);
+		const entryProps = (key: string): Record<string, Record<string, unknown>> => {
+			const extra = props[key]?.additionalProperties as Record<string, unknown>;
+			return extra.properties as Record<string, Record<string, unknown>>;
+		};
+		const entry = (key: string) => entryProps(key).repo;
+		described(entry("checkouts"), "checkouts.*.repo");
+		described(entry("references"), "references.*.repo");
+		for (const key of ["bundles", "checkouts", "references"]) {
+			const names = props[key]?.propertyNames as Record<string, unknown>;
+			described(names, `${key} propertyNames`);
+			assert.isString(names.pattern);
+		}
+		const selected = entryProps("checkouts").bundles?.items as Record<string, unknown>;
+		described(selected, "checkouts.*.bundles items");
+	});
+
 	it("leaves the root open and every declared table closed", () => {
 		const root = document();
 		assert.strictEqual(root.additionalProperties, undefined);
