@@ -1,3 +1,4 @@
+import { chmod } from "node:fs/promises";
 import { assert, describe, it } from "@effect/vitest";
 import { MemoryFileSystem } from "@effected/memfs";
 import { Effect, FileSystem, Layer, Path } from "effect";
@@ -6,6 +7,7 @@ import {
 	LOCAL_CONFIG_IGNORE_PATTERNS,
 	ensureLocalConfigIgnored,
 } from "../../src/init/gitignore.js";
+import { TestPlatform } from "../utils/platform.js";
 
 const ROOT = "/repo";
 const IGNORE = `${ROOT}/.gitignore`;
@@ -19,7 +21,11 @@ const run = (seed: Record<string, string | ReturnType<typeof MemoryFileSystem.sy
 	Effect.gen(function* () {
 		const step = yield* ensureLocalConfigIgnored(ROOT);
 		const fs = yield* FileSystem.FileSystem;
-		const text = yield* fs.readFileString(IGNORE).pipe(Effect.orElseSucceed(() => undefined));
+		// Raw bytes: `readFileString` drops a leading BOM, and a test about bytes must see it.
+		const text = yield* fs.readFile(IGNORE).pipe(
+			Effect.map((bytes) => new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes)),
+			Effect.orElseSucceed(() => undefined),
+		);
 		return { step, text };
 	}).pipe(Effect.provide(platform(seed)));
 
@@ -162,5 +168,54 @@ describe("ensureLocalConfigIgnored", () => {
 			assert.strictEqual(step.outcome, "skipped");
 			assert.include(step.reason ?? "", "directory");
 		}),
+	);
+});
+
+describe("ensureLocalConfigIgnored: negation, BOM and file-system failures", () => {
+	it.effect("appends after a negation line, which does not count as ignoring", () =>
+		Effect.gen(function* () {
+			const before = "*.toml\n!okfit.local.toml\n";
+			const { step, text } = yield* run({ [IGNORE]: before });
+			assert.deepStrictEqual(step.added, LOCAL_CONFIG_IGNORE_PATTERNS);
+			assert.strictEqual(text, `${before}\n${BLOCK.join("\n")}\n`);
+		}),
+	);
+
+	it.effect("matches a name on the first line behind a BOM and keeps the BOM", () =>
+		Effect.gen(function* () {
+			const before = "\uFEFF/.okfit.local.toml\n";
+			const { step, text } = yield* run({ [IGNORE]: before });
+			assert.deepStrictEqual(step.added, ["/okfit.local.toml", "/.config/okfit.local.toml"]);
+			assert.isTrue((text ?? "").startsWith(before));
+		}),
+	);
+
+	const unprivileged = process.platform === "win32" || process.getuid?.() === 0;
+
+	it.effect.skipIf(unprivileged)("skips an unreadable .gitignore with a reason, writing nothing", () =>
+		Effect.gen(function* () {
+			const fs = yield* FileSystem.FileSystem;
+			const dir = yield* fs.makeTempDirectoryScoped({ prefix: "okfit-gi-" });
+			yield* fs.writeFileString(`${dir}/.gitignore`, "dist\n");
+			yield* Effect.promise(() => chmod(`${dir}/.gitignore`, 0));
+			const step = yield* ensureLocalConfigIgnored(dir).pipe(
+				Effect.ensuring(Effect.promise(() => chmod(`${dir}/.gitignore`, 0o644))),
+			);
+			assert.strictEqual(step.outcome, "skipped");
+			assert.strictEqual(step.reason, ".gitignore could not be read");
+			assert.strictEqual(yield* fs.readFileString(`${dir}/.gitignore`), "dist\n");
+		}).pipe(Effect.scoped, Effect.provide(TestPlatform)),
+	);
+
+	it.effect.skipIf(unprivileged)("skips when the project directory is read-only, with a reason", () =>
+		Effect.gen(function* () {
+			const fs = yield* FileSystem.FileSystem;
+			const dir = yield* fs.makeTempDirectoryScoped({ prefix: "okfit-gi-" });
+			yield* Effect.promise(() => chmod(dir, 0o555));
+			const step = yield* ensureLocalConfigIgnored(dir).pipe(Effect.ensuring(Effect.promise(() => chmod(dir, 0o755))));
+			assert.strictEqual(step.outcome, "skipped");
+			assert.strictEqual(step.reason, ".gitignore could not be written");
+			assert.isFalse(yield* fs.exists(`${dir}/.gitignore`));
+		}).pipe(Effect.scoped, Effect.provide(TestPlatform)),
 	);
 });
