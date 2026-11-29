@@ -90,11 +90,12 @@ fi
 # From here the envelope is known-good JSON (C-7): every field is read
 # straight off it, never re-derived.
 project_root=$(printf '%s' "$context_json" | jq -r '.project_root')
-bundle_root=$(printf '%s' "$context_json" | jq -r '.bundle_root')
+# null when the config declares a bundle set and no bundle of its own: no path to print then.
+bundle_root=$(printf '%s' "$context_json" | jq -r '.bundle_root // empty')
 profile=$(printf '%s' "$context_json" | jq -r '.profile // empty')
 profile_requested=$(printf '%s' "$context_json" | jq -r '.profile_requested // empty')
 config_path=$(printf '%s' "$context_json" | jq -r '.config_path // empty')
-index_path=$(printf '%s' "$context_json" | jq -r '.index_path')
+index_path=$(printf '%s' "$context_json" | jq -r '.index_path // empty')
 index_exists=$(printf '%s' "$context_json" | jq -r '.index_exists')
 actors_agent=$(printf '%s' "$context_json" | jq -r '.actors.agent // empty')
 
@@ -177,12 +178,26 @@ if [ -n "$trust_line" ]; then
 "
 fi
 
-CONTEXT="okfit bundle: ${bundle_root} (profile: ${profile_display})
+if [ -n "$bundle_root" ]; then
+	CONTEXT="okfit bundle: ${bundle_root} (profile: ${profile_display})
 config: ${config_display}
 ${trust_block}
 ${vocab_text}
 
 ${index_section}"
+else
+	# A set with no bundle of its own: say so and list the declared bundles by name, never a path as a bundle root.
+	bundles_block=$(printf '%s' "$context_json" | jq -r '
+		(.bundles // [])[]
+		| "- " + .name + " (" + .state + ", " + .access + "): " + .path
+			+ (if (.description // null) != null then " — " + .description else "" end)
+	' 2>/dev/null || true)
+	CONTEXT="okfit: this project declares a bundle set and no bundle of its own.
+config: ${config_display}
+
+Bundles:
+${bundles_block:-(none declared)}"
+fi
 
 # C-6.7/C-6.8: appended (not substituted — branch 5 still has a vocabulary,
 # since the software-project profile applies with no config file at all)

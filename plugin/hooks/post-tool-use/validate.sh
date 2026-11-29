@@ -276,7 +276,12 @@ if [ "$context_rc" -ne 0 ] || ! printf '%s' "$context_json" | jq -e . >/dev/null
 	exit 0
 fi
 
-bundle_root=$(printf '%s' "$context_json" | jq -r '.bundle_root')
+bundle_root=$(printf '%s' "$context_json" | jq -r '.bundle_root // empty')
+# A set with no bundle of its own has no bundle to validate an edit against.
+if [ -z "$bundle_root" ]; then
+	hook_noop
+	exit 0
+fi
 project_root=$(printf '%s' "$context_json" | jq -r '.project_root')
 # Compare physical forms: the host may pass a symlinked path form while the
 # context reports the other (okfit #486).
