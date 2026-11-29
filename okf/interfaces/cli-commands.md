@@ -7,7 +7,7 @@ resource: ../../packages/cli/README.md
 status: stable
 generated:
   by: okfit/claude-code
-  at: 2026-11-29T07:31:14Z
+  at: 2026-11-29T08:28:43Z
 tags:
   - architecture
 verified:
@@ -57,7 +57,7 @@ verified:
     at: 2026-11-28T19:32:10Z
 x-okfit-integrity:
   generated:
-    body: cafaddd78cfa4b70
+    body: 191f9ac2d187e28e
   verified:
     by: human:spencer
     at: 2026-11-28T19:32:10Z
@@ -107,7 +107,7 @@ Per command, over several bundles:
   a `project` heading. A bundle that is not mounted is the line `bundle <name>
   (<path>): not mounted`. Positional targets narrow the findings to the bundle
   that holds them. The exit code is the worst across bundles, and a not-mounted
-  bundle never changes it. A bundle of a checkout whose directory or `okfit.toml` is a link that leaves the checkout is `invalid`: it is not loaded, and it carries one `bundle-config-invalid` finding (default `error`, so exit `1`) that names the checkout and the bundle. `--fix` and `--document` act on one bundle, so with
+  bundle never changes it. One rule holds every checkout: a symbolic link that physically lives inside a declared checkout may not lead outside that checkout, and a symbolic link that lives anywhere else belongs to the consumer and is followed. A bundle whose path (from any table, the own `[bundle]` included, through any alias) or `okfit.toml` goes through a link that leaves its checkout is `invalid`: it is not loaded, and it carries one `bundle-config-invalid` finding (default `error`, so exit `1`) that names the checkout and the link. A checkout whose own path goes through another checkout's link out contributes no bundles and puts one such finding under `project`. `--fix` and `--document` act on one bundle, so with
   several present they need `--bundle`.
 - **`graph`** draws each bundle's graph and then the edges that cross bundles
   (named references and relative sibling links), as comments in Mermaid and DOT
@@ -118,6 +118,11 @@ Per command, over several bundles:
   `--bundle` when several are present.
 - **`stale`** reports every present selected bundle. `stale --verify` acts on
   one bundle and needs `--bundle` with several.
+- **A named `invalid` bundle** (`--bundle <name>`): `stale`, `graph`, `query
+  list` and `context` print its finding (on stderr for JSON output and for
+  `context`) and exit with the code that finding's severity gives, as `validate`
+  and `sync` do. A named bundle that is merely not mounted keeps exit `0` with
+  its note, and over every bundle these report commands exit `0`.
 - **`sync`** regenerates each writable bundle and prints each under its heading;
   a read-only bundle is skipped with a stderr note (`note: skipped bundle "<name>":
   read-only (checkout "<checkout>")`) and does not fail the run. An `invalid` bundle is never written: its findings are printed on stderr and `sync` exits with the code they give (`1` for the default `error`). `--publication`
@@ -472,7 +477,8 @@ listed until it is staged.
 
 `okfit sync --format json` prints a `SyncEnvelope` (schema 1): `schema`,
 `okfit_version`, `engine_version`, `distribution`, `root`, `dry_run`,
-`exit_code`, `generated`, `index`, `log` — each of the latter three an
+`exit_code` (the code the process exits with: `0`, or `1`/`2` when the run met an
+`invalid` bundle, whose finding's severity gives it), `generated`, `index`, `log` — each of the latter three an
 object with `selected`, `written`, `unchanged`, `skipped`; plus the optional `clock_behind` (`now`, `latest`, `concepts`), present only when the run saw a `generated.at` or (for a concept whose body changed) commit date more than five minutes ahead of its clock, in which case stderr stays empty. A root or
 subdirectory `index.md`, or the root `log.md`, that is a symbolic link out of the
 bundle (a dangling link included) is never read or written: it is listed in

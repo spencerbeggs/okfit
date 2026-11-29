@@ -14,11 +14,11 @@ sources:
     title: The design questions this Decision answers.
 generated:
   by: okfit/claude-code
-  at: 2026-11-29T07:31:14Z
+  at: 2026-11-29T08:28:43Z
 status: draft
 x-okfit-integrity:
   generated:
-    body: 17661fd8d0545db9
+    body: d700ed0ba8da01a8
 ---
 
 # A knowledge repository is flat, one directory per bundle, and one or several repositories are both supported
@@ -61,17 +61,21 @@ okf-sandbox
   `<checkout path>/<name>`.
 - A bundle can also be declared directly with `[bundles.<name>] path = "..."`,
   with no checkout. A `[bundles.<name>]` that points at a checkout's bundle
-  narrows its access instead of declaring a second bundle. A `[bundles.<name>]`
-  whose path lies inside a declared checkout is held to that checkout's
-  boundary and access even when the checkout's config does not list it (it can
-  narrow the access, never widen it), so a submodule should be declared as a
-  checkout rather than reached only through `[bundles.<name>]`.
+  narrows its access instead of declaring a second bundle. Any bundle root, by
+  whichever table and spelling, whose real path lies inside a declared checkout
+  is held to that checkout's boundary and access (it can narrow the access,
+  never widen it). The rule is one sentence: a symbolic link that physically
+  lives inside a declared checkout may not lead outside that checkout; a
+  symbolic link that lives anywhere else belongs to the consumer and is
+  followed. A checkout must be declared for its content to be held to it, so a
+  submodule should be declared as a checkout.
 - Two bundles with the same name, or the same real directory, or one bundle
   inside another (whatever their access), are a config error that names both
   declarations (exit 64). Sibling bundles of one checkout are not nested.
 - A checkout's root config is read only as `okfit.toml` at the checkout's top
   level, and a bundle's governing config only as `<bundle>/okfit.toml`. A bundle
-  directory or config that is a link leaving the checkout is not read.
+  directory, a config or a nested checkout's path that goes through a link
+  stored in a checkout that leaves it is not read.
 - Every path in a config, `bundle_set.discover` included, resolves against that
   config's project root, as `bundle.path` does, not against a `.config/`
   directory.

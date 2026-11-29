@@ -20,11 +20,11 @@ sources:
     title: The validate hook over a set.
 generated:
   by: okfit/claude-code
-  at: 2026-11-29T07:00:19Z
+  at: 2026-11-29T08:28:43Z
 status: draft
 x-okfit-integrity:
   generated:
-    body: 5b833271b1cf91a4
+    body: 053312308add4b46
 ---
 
 # A missing mount is not mounted, never an error, and a set with no bundle of its own has no bundle to serve
@@ -47,6 +47,19 @@ never changes an exit code. A project that declares only its own
 because nothing declared a set, so nothing is optional. A named reference whose
 root is absent is `reference-not-mounted` (see [A reference to another bundle or
 to code is name:path](named-references.md)).
+
+**A bundle a checkout's link leads out of is not "not mounted": it is there,
+and hostile.** Under the one boundary rule (a symbolic link that physically
+lives inside a declared checkout may not lead outside that checkout; a symbolic
+link that lives anywhere else belongs to the consumer and is followed), a
+bundle whose path goes through such a link is `invalid` with one
+`bundle-config-invalid` finding, and a checkout whose own path does is
+`invalid`, contributes no bundles and carries one set-level finding (see
+[per-bundle-project-root](per-bundle-project-root.md)). A run over every bundle
+reports it and keeps the report commands' exit 0; a command that names it with
+`--bundle` (`stale`, `graph`, `query list`, `context`, as `validate` and `sync`
+already did) prints its finding and exits with the code that finding's severity
+gives. A named bundle that is merely not mounted keeps exit 0 with its note.
 
 **A set with no bundle of its own.** A config has a bundle of its own when it
 has a `[bundle]` table, or declares no `[bundles]`, `[checkouts]` or

@@ -9,10 +9,10 @@ tags:
   - architecture
 generated:
   by: okfit/claude-code
-  at: 2026-11-29T07:31:14Z
+  at: 2026-11-29T08:28:43Z
 x-okfit-integrity:
   generated:
-    body: 1707f43aac471097
+    body: c92b2c272cfa8032
 ---
 
 # Engine
@@ -408,7 +408,7 @@ that into a `BundleSet`: the project root, its own repository (`repo`, else the
 root, per-bundle `projectRoot`, governing config, profile, `access`, `state` of
 `present`, `not-mounted` or `invalid`, `declaredIn`, checkout, purpose, reference
 roots, own findings), the `CheckoutEntry` list and the set's own findings.
-`describesOwnBundle` is the one test of whether a config has a bundle of its own; `BundleSet.own` is that bundle's entry and `BundleSet.config` the consumer's effective config, whose `[lint]` sets the severity of every finding of the set itself. The origin remote is asked only when a bundle references a repository no present checkout holds. A checkout is untrusted: each of its bundles, their `okfit.toml` and its root `okfit.toml` are resolved by real path (`confinedReal`) and must stay inside the checkout, else the bundle is `invalid` with one `bundle-config-invalid` finding, and nothing beyond the link itself is touched (deciding that a link leaves consults the link only; discovery runs over a `FileSystem` that refuses every path whose parent leaves the checkout). A `[bundles.<n>]` or discovered bundle whose lexical root is inside a declared checkout gets the same treatment and the checkout's access (narrowed, never widened). A listed name that discovery missed is `not-mounted` when the checkout declares `bundle_set`. Front ends never hand a non-present bundle to a loader, a stat or a read.
+`describesOwnBundle` is the one test of whether a config has a bundle of its own; `BundleSet.own` is that bundle's entry and `BundleSet.config` the consumer's effective config, whose `[lint]` sets the severity of every finding of the set itself. The origin remote is asked only when a bundle references a repository no present checkout holds. A checkout is untrusted, under one rule: a symbolic link that physically lives inside a declared checkout may not lead outside that checkout; a symbolic link that lives anywhere else belongs to the consumer and is followed. `config/boundary.ts#resolveBoundary` is the one resolver that applies it, to every checkout directory, bundle root (whichever table or discovery named it, the own `[bundle]` included), bundle or checkout `okfit.toml` and reference root: it walks from a trusted anchor one segment at a time, `lstat`s each prefix, resolves a link a checkout holds by its real path (which must stay inside the innermost checkout holding it) and follows a consumer's link by its text, answering `resolved` (with the checkouts that contain the result, outermost first), `absent` or `leaves` (naming the checkout and the link). Checkouts are placed outermost first with a confirming pass; one whose path leaves another checkout is `invalid` (`CheckoutEntry.state`), contributes no bundles and carries one set-level finding. A bundle that leaves is `invalid` with one `bundle-config-invalid` finding naming the checkout and the link, and nothing under the link's target is touched; one that resolves takes the narrowest access of its entry and every checkout containing it. Every discovery walk (a checkout's and the consumer's `bundle_set`) runs over a `FileSystem` that refuses a path whose parent leaves a checkout. A listed name that discovery missed is `not-mounted` when the checkout declares `bundle_set`. `placeOwnBundle` places the `[bundle]` bundle alone for the one-bundle front ends (the MCP server refuses it when `invalid` and refuses a write when it is `read`; the language server serves no session for it). Front ends never hand a non-present bundle to a loader, a stat or a read.
 `selectBundles` applies `--bundle` and fails `UnknownBundleError`; a duplicate name, a shared real directory or one bundle inside another fails `BundleSetConfigError` (both exit 64). `config/access.ts`
 holds `assertWritable`, `writableOf` and the `guardWrite` each writer (`sync`,
 `verify`, `migrate/fix.ts`, `move/run.ts`) runs on its optional `entry`, failing

@@ -836,6 +836,12 @@ export const placeOwnBundle = (
  * `okfit.toml` is governed by it (profile, lint, types, actors, references); the consumer's config only says where
  * it is and what may be done with it. An absent root is `not-mounted`, never an error.
  *
+ * Every checkout directory, bundle root, bundle or checkout `okfit.toml` and reference root is placed by one rule
+ * (`config/boundary.ts`): a symbolic link that physically lives inside a declared checkout may not lead outside that
+ * checkout; a symbolic link that lives anywhere else belongs to the consumer and is followed. A path through a link that
+ * leaves is `invalid` and nothing under its target is touched; a bundle's access is the narrowest of its entry's and
+ * every declared checkout containing it.
+ *
  * @public
  */
 export const resolveBundleSet = (

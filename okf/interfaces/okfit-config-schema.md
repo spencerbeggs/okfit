@@ -7,7 +7,7 @@ resource: ../../packages/core/src/OkfitConfig.ts
 status: stable
 generated:
   by: okfit/claude-code
-  at: 2026-11-29T07:00:19Z
+  at: 2026-11-29T08:28:43Z
 tags:
   - architecture
 verified:
@@ -41,7 +41,7 @@ verified:
     at: 2026-11-27T22:16:13Z
 x-okfit-integrity:
   generated:
-    body: 1d9b0ec8fbf6d285
+    body: e226c7ec62e003a3
   verified:
     by: human:spencer
     at: 2026-11-27T22:16:13Z
@@ -138,10 +138,13 @@ ignored with `config-misplaced-key` ([which config
 governs](../decisions/config-authority.md)). The default `bundle.path` of `okf`
 applies only when the config declares no `[bundles]`, no `[checkouts]` and no
 `[bundle_set]`, so a knowledge repository's root config has no bundle of its own.
-A bundle's access is described in [Access is read or
-read-write](../decisions/bundle-access.md).
+A bundle's access is the narrowest of its `[bundles.<name>]` `access` (default
+`read-write`) and the `access` of every `[checkouts.<name>]` (default `read`)
+whose real directory contains the bundle, however its path is spelled; the own
+`[bundle]` is read-write only when no checkout contains it ([Access is read or
+read-write](../decisions/bundle-access.md)).
 
-A checkout's root config is read only as `okfit.toml` at the checkout's top level, and a mounted bundle's governing config only as `<bundle>/okfit.toml`; the other spellings (`.okfit.toml`, `.config/okfit.toml`) are not looked for there. A checkout is another repository's content, so a bundle directory or an `okfit.toml` that is a link leaving the checkout is not read, and the bundle is `invalid` ([a bundle's project root is its own](../decisions/per-bundle-project-root.md)).
+A checkout's root config is read only as `okfit.toml` at the checkout's top level, and a mounted bundle's governing config only as `<bundle>/okfit.toml`; the other spellings (`.okfit.toml`, `.config/okfit.toml`) are not looked for there. A checkout is another repository's content, held by one rule: a symbolic link that physically lives inside a declared checkout may not lead outside that checkout, and a symbolic link that lives anywhere else belongs to the consumer and is followed. A bundle directory, an `okfit.toml` or a nested `[checkouts.<name>] path` that goes through such a link is not read, and the bundle (or the nested checkout) is `invalid` ([a bundle's project root is its own](../decisions/per-bundle-project-root.md)).
 
 ## Defaults
 
