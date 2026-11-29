@@ -4,6 +4,7 @@ import type { ConceptOutsideRepositoryError, GitHistory, GitHistoryError } from 
 import type { DateTime, FileSystem, Path, PlatformError } from "effect";
 import { Effect, Option } from "effect";
 import type { Digest } from "effect/crypto";
+import { localTrackedFindings } from "../config/localTracked.js";
 import type { BundleEntry, BundleSet } from "../config/set.js";
 import { loadSet, referenceContextFor } from "./references.js";
 import type { RunResult } from "./run.js";
@@ -42,7 +43,7 @@ export interface SetRunResult {
 	/** `set.projectRoot`: what a bundle's path is reported relative to. */
 	readonly projectRoot: string;
 	readonly runs: ReadonlyArray<BundleRun>;
-	/** `set.issues` unchanged: findings that belong to no bundle. */
+	/** `set.issues` plus the findings of the run itself that belong to no bundle (`config-local-tracked`). */
 	readonly issues: ReadonlyArray<Diagnostic>;
 }
 
@@ -111,5 +112,8 @@ export const runSet = (
 				}),
 			});
 		}
-		return { projectRoot: options.set.projectRoot, runs, issues: options.set.issues };
+		// The git tier: asking whether the local file is tracked is provenance, so both skips turn it off.
+		const tracked =
+			options.skipProvenance === true || options.skipUntracked === true ? [] : yield* localTrackedFindings(options.set);
+		return { projectRoot: options.set.projectRoot, runs, issues: [...options.set.issues, ...tracked] };
 	});

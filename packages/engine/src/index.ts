@@ -16,6 +16,7 @@ export { runContextSet } from "./config/contextBundles.js";
 export { buildConfigLayer, provideConfig } from "./config/layer.js";
 export type { ConfigSourceInfo } from "./config/local.js";
 export { localConfigPath } from "./config/local.js";
+export { localTrackedFindings } from "./config/localTracked.js";
 export type { ResolveProjectConfigInput, ResolvedProjectConfig } from "./config/resolve.js";
 export { DEFAULT_PROFILE_NAME, resolveProjectConfig } from "./config/resolve.js";
 export type { BundleEntry, BundleSet, BundleState, CheckoutEntry, ReferenceRoot } from "./config/set.js";
@@ -141,7 +142,14 @@ export type { CollectedSet } from "./render/set.js";
 export { collectSet } from "./render/set.js";
 export type { DiagnosticSource, RenderedDiagnostic } from "./render/sort.js";
 export { collect, sort } from "./render/sort.js";
-export { MalformedStaleItem, StaleEnvelope, StaleItem, StaleSummary, staleEnvelope } from "./render/stale.js";
+export {
+	MalformedStaleItem,
+	StaleEnvelope,
+	StaleItem,
+	StaleSummary,
+	staleEnvelope,
+	staleSetEnvelope,
+} from "./render/stale.js";
 export {
 	PublicationEnvelope,
 	SyncBundleEnvelope,

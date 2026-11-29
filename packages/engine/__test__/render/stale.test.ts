@@ -1,7 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
 import type { ConceptId, StaleConcept } from "@okfit/core";
 import { DateTime, Effect, Schema } from "effect";
-import { StaleEnvelope, staleEnvelope } from "../../src/render/stale.js";
+import { StaleEnvelope, staleEnvelope, staleSetEnvelope } from "../../src/render/stale.js";
 import { ENGINE_VERSION } from "../../src/version.js";
 
 const staleConcept = (id: string, staleAfter: string, daysPast: number): StaleConcept => ({
@@ -155,5 +155,57 @@ describe("staleEnvelope", () => {
 			assert.deepStrictEqual(none.malformed, []);
 			assert.strictEqual(none.summary.malformed, 0);
 		}),
+	);
+});
+
+describe("staleSetEnvelope", () => {
+	it.effect(
+		"names the bundle on every item and malformed value, adds bundles and config_sources, and sums the run",
+		() =>
+			Effect.sync(() => {
+				const now = DateTime.makeUnsafe("2026-09-13T00:00:00Z");
+				const bundle = (name: string) => ({
+					name,
+					path: name,
+					access: "read-write" as const,
+					state: "present" as const,
+					declared_in: "project" as const,
+					concepts: 0,
+					okf_version: null,
+					profile: null,
+				});
+				const built = staleSetEnvelope({
+					okfitVersion: "1.2.3",
+					producer: "okfit",
+					okfVersion: null,
+					root: "/repo",
+					profile: null,
+					now,
+					perBundle: [
+						{
+							bundle: "okf",
+							concepts: 3,
+							items: [staleConcept("a", "2026-08-01T00:00:00Z", 43)],
+							malformed: [{ id: "m" as ConceptId, raw: "soon" }],
+						},
+						{ bundle: "kit", concepts: 2, items: [staleConcept("b", "2026-09-01T00:00:00Z", 12)], malformed: [] },
+					],
+					bundles: [bundle("okf"), bundle("kit")],
+					configSources: [{ path: "/repo/okfit.toml", tier: "project" }],
+				});
+				assert.deepStrictEqual(
+					built.items.map((i) => [i.bundle, i.id]),
+					[
+						["okf", "a"],
+						["kit", "b"],
+					],
+				);
+				assert.deepStrictEqual(built.malformed, [{ id: "m", stale_after: "soon", bundle: "okf" }]);
+				assert.deepStrictEqual(built.summary, { concepts: 5, stale: 2, malformed: 1 });
+				assert.deepStrictEqual(built.config_sources, [{ path: "/repo/okfit.toml", tier: "project" }]);
+				assert.strictEqual(built.bundles?.length, 2);
+				// the envelope is a valid StaleEnvelope on the wire
+				assert.deepStrictEqual(Schema.decodeUnknownSync(StaleEnvelope)(Schema.encodeSync(StaleEnvelope)(built)), built);
+			}),
 	);
 });

@@ -216,7 +216,8 @@ describe("runSet", () => {
 				const set = yield* setAt(dir);
 				assert.isAbove(set.issues.length, 0);
 				const out = yield* runSet({ set, bundles: set.bundles, now, ...SKIP }).pipe(Effect.provide(platform));
-				assert.strictEqual(out.issues, set.issues);
+				// no local file, so nothing is added to them
+				assert.deepStrictEqual(out.issues, set.issues);
 			}),
 		),
 	);
