@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, symlinkSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, symlinkSync } from "node:fs";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import { Effect, FileSystem, PlatformError } from "effect";
@@ -178,6 +178,24 @@ describe("apply_migration_fixes", () => {
 			);
 			assert.notInclude(read(`${root}/bundle/${ROOTED}`), "](/");
 		}).pipe(Effect.scoped),
+	);
+
+	it.effect(
+		"a file that is not valid UTF-8 is refused in the tool's failure form, naming the file, and nothing is written",
+		() =>
+			Effect.gen(function* () {
+				const { root, harness } = yield* setup;
+				const file = `${root}/bundle/${ROOTED}`;
+				appendFileSync(file, Buffer.from([0xff, 0xfe, 0x20, 0x62, 0x61, 0x64]));
+				const before = [readFileSync(file), readFileSync(`${root}/bundle/index.md`)];
+				const result = yield* harness.callTool("apply_migration_fixes", { target: "0.3" });
+				assert.ok(result.isError);
+				const text = result.content[0]?.text ?? "";
+				assert.include(text, ROOTED);
+				assert.include(text, "not valid UTF-8");
+				assert.include(text, "no file was written");
+				assert.deepStrictEqual([readFileSync(file), readFileSync(`${root}/bundle/index.md`)], before);
+			}).pipe(Effect.scoped),
 	);
 
 	it.effect("documents is not an input", () =>
