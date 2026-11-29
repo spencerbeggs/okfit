@@ -551,17 +551,17 @@ type RootState =
 const classifyRoot = (
 	fs: FileSystem.FileSystem,
 	path: Path.Path,
-	repository: BoundaryAnchor,
+	holder: BoundaryAnchor,
 	sub: string,
 	checkouts: ReadonlyArray<KnownCheckout>,
 ): Effect.Effect<RootState, PlatformError.PlatformError, FileSystem.FileSystem | Path.Path> =>
 	Effect.gen(function* () {
-		const absolute = path.resolve(repository.path, sub);
-		if (sub !== "" && !withinRoot(repository.path, absolute, path)) return { _tag: "escapes" } as const;
-		const placed = yield* resolveBoundary({ target: absolute, anchors: [repository], checkouts });
+		const absolute = path.resolve(holder.path, sub);
+		if (sub !== "" && !withinRoot(holder.path, absolute, path)) return { _tag: "escapes" } as const;
+		const placed = yield* resolveBoundary({ target: absolute, anchors: [holder], checkouts });
 		if (placed._tag === "leaves") return { _tag: "escapes" } as const;
 		if (placed._tag === "absent") return { _tag: "missing" } as const;
-		if (!withinRoot(repository.real, placed.real, path)) return { _tag: "escapes" } as const;
+		if (!withinRoot(holder.real, placed.real, path)) return { _tag: "escapes" } as const;
 		return (yield* isDirectory(fs, placed.real))
 			? ({ _tag: "found", dir: absolute } as const)
 			: ({ _tag: "missing" } as const);
