@@ -1,10 +1,11 @@
 // The git behaviours the mount code relies on, pinned against real git (Task 1 of slice 2). Each
 // assertion IS the finding: it records what git actually does, whatever the plan assumed. Every test
 // runs real git in a temp directory outside the repository, under `gitEnv` (no host config, fixed
-// identity, no prompts, no network).
+// identity, no prompts, no network). Needs git >= 2.32 (GIT_CONFIG_GLOBAL).
 
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
+import { createServer as createTcpServer } from "node:net";
 import { join } from "node:path";
 import { assert, describe, it } from "@effect/vitest";
 import { Effect } from "effect";
@@ -48,9 +49,9 @@ describe("git behaviour the mounts rely on", () => {
 					const work = join(dir, "work");
 					gitOut(dir, ["clone", "-q", remote.url, work]);
 					assert.strictEqual(readFileSync(join(work, "a/f.md"), "utf8"), "a\n");
-					assert.strictEqual(gitOut(work, ["rev-parse", "HEAD"]), remote.head);
+					assert.strictEqual(gitOut(work, ["rev-parse", "HEAD"]), remote.seedHead);
 					const next = yield* remote.push({ "a/g.md": "g\n" }, "second");
-					assert.notStrictEqual(next, remote.head);
+					assert.notStrictEqual(next, remote.seedHead);
 					assert.strictEqual(gitOut(work, ["ls-remote", "origin", "main"]).split("\t")[0], next);
 				}),
 			),
@@ -155,6 +156,7 @@ describe("git behaviour the mounts rely on", () => {
 						"The following paths are not up to date and were left despite sparse patterns",
 					);
 					assert.include(tracked.stderr, "a/f.md");
+					assert.include(tracked.stderr, "git sparse-checkout reapply");
 					assert.strictEqual(readFileSync(join(sub, "a/f.md"), "utf8"), "edited\n");
 					assert.strictEqual(gitOut(sub, ["status", "--porcelain"]), " M a/f.md");
 					assert.deepStrictEqual(gitOut(sub, ["sparse-checkout", "list"]).split("\n"), ["b"]);
@@ -258,6 +260,7 @@ describe("git behaviour the mounts rely on", () => {
 					const fourth = yield* remote.push({ "a/i.md": "i\n" }, "fourth");
 					assert.strictEqual(gitRun(sub, ["pull", "--ff-only", "-q"]).status, 0);
 					assert.strictEqual(gitOut(sub, ["rev-parse", "HEAD"]), fourth);
+					assert.strictEqual(gitOut(sub, ["rev-parse", "--is-shallow-repository"]), "true");
 
 					// Re-shallowing with --depth 1 rewrites the shallow boundary: the new tip is unrelated.
 					yield* remote.push({ "a/j.md": "j\n" }, "fifth");
@@ -307,6 +310,7 @@ describe("git behaviour the mounts rely on", () => {
 
 					const update = gitRun(root, ["submodule", "update", "--init"]);
 					assert.strictEqual(update.status, 0);
+					assert.include(update.stdout, `Submodule path 'sub': checked out '${pin}'`);
 					assert.strictEqual(gitOut(sub, ["rev-parse", "HEAD"]), pin);
 					assert.strictEqual(gitOut(sub, ["rev-parse", "--abbrev-ref", "HEAD"]), "HEAD");
 					assert.strictEqual(gitOut(sub, ["rev-parse", "main"]), local);
@@ -337,7 +341,7 @@ describe("git behaviour the mounts rely on", () => {
 					gitOut(sub, ["checkout", "-q", "origin/main"]);
 					gitOut(root, ["add", "sub"]);
 					gitOut(root, ["commit", "-q", "-m", "bump sub"]);
-					gitOut(sub, ["checkout", "-q", "--detach", remote.head]);
+					gitOut(sub, ["checkout", "-q", "--detach", remote.seedHead]);
 					writeFileSync(join(sub, "root.md"), "edited\n");
 					const refused = gitRun(root, ["submodule", "update", "--init"]);
 					assert.strictEqual(refused.status, 1);
@@ -345,7 +349,7 @@ describe("git behaviour the mounts rely on", () => {
 					assert.include(refused.stderr, "root.md");
 					assert.include(refused.stderr, "Unable to checkout");
 					assert.strictEqual(readFileSync(join(sub, "root.md"), "utf8"), "edited\n");
-					assert.strictEqual(gitOut(sub, ["rev-parse", "HEAD"]), remote.head);
+					assert.strictEqual(gitOut(sub, ["rev-parse", "HEAD"]), remote.seedHead);
 				}),
 			),
 		TIMEOUT,
@@ -385,6 +389,96 @@ describe("git behaviour the mounts rely on", () => {
 			),
 		TIMEOUT,
 	);
+
+	it.effect(
+		"update --init moving to a commit that does not touch the edited file succeeds and keeps the edit",
+		() =>
+			withDir("okfit-git-", (dir) =>
+				Effect.gen(function* () {
+					const remote = yield* makeRemote(dir, SEED);
+					const root = superWithSub(dir, remote);
+					const sub = join(root, "sub");
+					const next = yield* remote.push({ "a/g.md": "g\n" }, "touches a/ only");
+					gitOut(sub, ["fetch", "-q"]);
+					gitOut(sub, ["checkout", "-q", next]);
+					gitOut(root, ["add", "sub"]);
+					gitOut(root, ["commit", "-q", "-m", "bump sub"]);
+					gitOut(sub, ["checkout", "-q", "--detach", remote.seedHead]);
+					writeFileSync(join(sub, "root.md"), "edited\n");
+					const moved = gitRun(root, ["submodule", "update", "--init"]);
+					assert.strictEqual(moved.status, 0);
+					assert.strictEqual(gitOut(sub, ["rev-parse", "HEAD"]), next);
+					assert.strictEqual(readFileSync(join(sub, "root.md"), "utf8"), "edited\n");
+					assert.strictEqual(gitOut(sub, ["status", "--porcelain"]), " M root.md");
+				}),
+			),
+		TIMEOUT,
+	);
+
+	it.effect(
+		"a fresh clone of the superproject lists the submodule with a '-' prefix until it is initialised",
+		() =>
+			withDir("okfit-git-", (dir) =>
+				Effect.gen(function* () {
+					const remote = yield* makeRemote(dir, SEED);
+					const root = superWithSub(dir, remote);
+					const pin = gitOut(root, ["rev-parse", "HEAD:sub"]);
+					const fresh = join(dir, "fresh");
+					gitOut(dir, ["clone", "-q", root, fresh]);
+					assert.strictEqual(gitOut(fresh, ["submodule", "status"]), `-${pin} sub`);
+					assert.deepStrictEqual(readdirSync(join(fresh, "sub")), []);
+					gitOut(fresh, ["submodule", "update", "--init", "-q"]);
+					assert.strictEqual(gitOut(fresh, ["submodule", "status"]), ` ${pin} sub (heads/main)`);
+				}),
+			),
+		TIMEOUT,
+	);
+
+	describe("the remote fixture", () => {
+		it.effect(
+			"holds several remotes in one directory, pushes to named branches, deletes files and reports tips",
+			() =>
+				withDir("okfit-git-", (dir) =>
+					Effect.gen(function* () {
+						const one = yield* makeRemote(dir, SEED);
+						const two = yield* makeRemote(dir, { "x.md": "x\n" }, { name: "second" });
+						assert.notStrictEqual(one.url, two.url);
+						assert.strictEqual(yield* one.head(), one.seedHead);
+						assert.strictEqual(yield* two.head(), two.seedHead);
+
+						const dev = yield* one.push({ "a/dev.md": "d\n" }, "on dev", { branch: "dev" });
+						assert.strictEqual(yield* one.head("dev"), dev);
+						assert.strictEqual(yield* one.head(), one.seedHead);
+						const work = join(dir, "work");
+						gitOut(dir, ["clone", "-q", "--branch", "dev", one.url, work]);
+						assert.isTrue(existsSync(join(work, "a/dev.md")));
+
+						const removed = yield* one.push({}, "drop c", { remove: ["c/f.md"] });
+						assert.strictEqual(yield* one.head(), removed);
+						assert.strictEqual(
+							gitOut(dir, ["--git-dir", join(dir, "remote.git"), "ls-tree", "-r", "--name-only", "main"]).includes(
+								"c/f.md",
+							),
+							false,
+						);
+					}),
+				),
+			TIMEOUT,
+		);
+
+		it.effect(
+			"a push that changes nothing fails with a message naming the branch",
+			() =>
+				withDir("okfit-git-", (dir) =>
+					Effect.gen(function* () {
+						const remote = yield* makeRemote(dir, SEED);
+						const error = yield* Effect.flip(remote.push({ "root.md": "root\n" }, "same"));
+						assert.include(error.message, "changes nothing on branch main");
+					}),
+				),
+			TIMEOUT,
+		);
+	});
 
 	describe("a remote that refuses", () => {
 		it.effect(
@@ -428,17 +522,23 @@ describe("git behaviour the mounts rely on", () => {
 		);
 
 		it.effect(
-			"an unreachable ssh host: exit 128, ssh's own 'Connection refused' then 'Could not read from remote repository'",
+			"an unreachable ssh host: exit 128, ssh's own 'Connection refused' then the shared 'correct access rights' text",
 			() =>
 				withDir("okfit-git-", (dir) =>
-					Effect.sync(() => {
-						const env = { GIT_SSH_COMMAND: "ssh -o BatchMode=yes -o ConnectTimeout=3" };
-						for (const url of ["ssh://git@127.0.0.1:1/x/y.git", "git@127.0.0.1:1/x/y.git"]) {
-							const result = gitRun(dir, ["ls-remote", url], { env, timeout: 15_000 });
-							assert.strictEqual(result.status, 128);
-							assert.match(result.stderr, /Connection refused|Could not resolve|Network is unreachable/);
-							assert.include(result.stderr, "Could not read from remote repository");
-						}
+					Effect.promise(async () => {
+						// A port that was just free and is closed again.
+						const probe = createTcpServer();
+						await new Promise<void>((resolve) => probe.listen(0, "127.0.0.1", resolve));
+						const address = probe.address();
+						const port = typeof address === "object" && address !== null ? address.port : 0;
+						await new Promise<void>((resolve) => probe.close(() => resolve()));
+						const result = await gitRunAsync(dir, ["ls-remote", `ssh://git@127.0.0.1:${port}/x/y.git`], {
+							timeout: 15_000,
+						});
+						assert.strictEqual(result.status, 128);
+						assert.include(result.stderr, `ssh: connect to host 127.0.0.1 port ${port}: Connection refused`);
+						assert.include(result.stderr, "Could not read from remote repository");
+						assert.include(result.stderr, "Please make sure you have the correct access rights");
 					}),
 				),
 			TIMEOUT,
@@ -463,6 +563,7 @@ describe("git behaviour the mounts rely on", () => {
 							assert.include(result.stderr, `could not read Username for 'http://127.0.0.1:${port}'`);
 							assert.include(result.stderr, "terminal prompts disabled");
 						} finally {
+							server.closeAllConnections();
 							await new Promise<void>((resolve) => server.close(() => resolve()));
 						}
 					}),
