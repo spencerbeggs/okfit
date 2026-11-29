@@ -20,6 +20,7 @@ import {
 import { GitHistory, Profiles } from "@okfit/profiles";
 import { Console, DateTime, Effect, FileSystem, Layer, Option, Path } from "effect";
 import { Command, Flag } from "effect/cli";
+import { placeInitTargets } from "../internal/initBoundary.js";
 import type { InitConfigLocation } from "../internal/initWizard.js";
 import { INIT_CONFIG_LOCATIONS, initWizard } from "../internal/initWizard.js";
 import { rootFlag } from "../internal/root.js";
@@ -202,6 +203,24 @@ export const initProgram = (input: InitInput, cwd: string) =>
 				};
 
 				const paths = targetPaths(scaffoldOptions);
+				// `targetPaths` names all three config locations so the overwrite
+				// check sees any of them; only the chosen one is written, so only
+				// its parent is created (no stray `.config/` beside `okfit.toml`).
+				const configTargets = new Set(INIT_CONFIG_LOCATIONS.map((location) => `${projectRoot}/${location}`));
+				const written = [...paths.filter((target) => !configTargets.has(target)), `${projectRoot}/${answers.location}`];
+
+				// The checkout boundary, before anything below is stat'ed or written: a target that a declared checkout's
+				// link leads out of, or that a read checkout contains, is refused (exit 64) and nothing is written.
+				yield* placeInitTargets({
+					projectRoot,
+					fileConfig,
+					bundleName: merged.bundle?.name ?? path.basename(bundleRoot),
+					bundleRoot,
+					written: [...written, path.join(projectRoot, ".gitignore")],
+					statted: paths.filter((target) => !written.includes(target)),
+					resolve: { pathArg: input.root, explicitConfigPath: input.config, cwd },
+				});
+
 				const existing: Array<string> = [];
 				for (const target of paths) {
 					if (yield* fs.exists(target)) {
@@ -212,11 +231,6 @@ export const initProgram = (input: InitInput, cwd: string) =>
 					return yield* new InitOverwriteError({ paths: existing, cwd });
 				}
 
-				// `targetPaths` names all three config locations so the overwrite
-				// check sees any of them; only the chosen one is written, so only
-				// its parent is created (no stray `.config/` beside `okfit.toml`).
-				const configTargets = new Set(INIT_CONFIG_LOCATIONS.map((location) => `${projectRoot}/${location}`));
-				const written = [...paths.filter((target) => !configTargets.has(target)), `${projectRoot}/${answers.location}`];
 				for (const target of written) {
 					yield* fs.makeDirectory(path.dirname(target), { recursive: true });
 				}

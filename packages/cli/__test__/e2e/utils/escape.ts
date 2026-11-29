@@ -1,4 +1,4 @@
-import { lstat, readFile, readdir, symlink } from "node:fs/promises";
+import { lstat, readFile, readdir, readlink, symlink } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { Effect } from "effect";
 import { makeSandbox, writeSeedInto } from "./fixtures.js";
@@ -19,7 +19,8 @@ export const snapshot = async (dir: string): Promise<Record<string, string>> => 
 			const full = join(current, name);
 			const info = await lstat(full);
 			const key = `${prefix}${name}`;
-			if (info.isDirectory()) {
+			if (info.isSymbolicLink()) out[key] = `link:${await readlink(full)}`;
+			else if (info.isDirectory()) {
 				out[`${key}/`] = "dir";
 				await walk(full, `${key}/`);
 			} else out[key] = `${info.size}:${await readFile(full, "utf8")}`;

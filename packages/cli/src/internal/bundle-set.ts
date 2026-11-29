@@ -15,6 +15,7 @@ import {
 	collect,
 	forDiagnostics,
 	loadSet,
+	readOnlySource,
 	resolveBundleSet,
 	resolveProjectConfig,
 	selectBundles,
@@ -156,10 +157,16 @@ export const printSources = (set: BundleSet) =>
 export const printSkipped = (skipped: ReadonlyArray<BundleEntry>) =>
 	Effect.forEach(
 		skipped,
-		(entry) =>
-			Console.error(
-				`note: skipped bundle "${entry.name}": read-only${Option.isSome(entry.checkout) ? ` (checkout "${entry.checkout.value}")` : ""}`,
-			),
+		(entry) => {
+			const source = readOnlySource(entry);
+			const where =
+				source.checkouts !== undefined
+					? ` (checkouts ${source.checkouts.map((name) => `"${name}"`).join(", ")})`
+					: source.checkout !== undefined
+						? ` (checkout "${source.checkout}")`
+						: "";
+			return Console.error(`note: skipped bundle "${entry.name}": read-only${where}`);
+		},
 		{ discard: true },
 	);
 

@@ -2,7 +2,7 @@
 // checkout must not be read, listed, queried, validated, graphed, summarised or written by any command. The built bin
 // runs the reviewer's reproduction and the outside directory is compared byte for byte before and after.
 
-import { symlink } from "node:fs/promises";
+import { chmod, mkdir, symlink } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { assert, describe, it } from "@effect/vitest";
 import { Effect } from "effect";
@@ -490,5 +490,193 @@ describe("a named bundle that is merely not mounted", () => {
 				}
 			}),
 		120_000,
+	);
+});
+
+// `okfit init` builds no bundle set, so it places every path it would stat or write by the same rule first (Y1).
+describe("okfit init and the checkout boundary", () => {
+	const consumer = (access: "read" | "read-write") =>
+		[
+			"[bundle]",
+			'path = "bundles/shared/kit"',
+			"",
+			"[checkouts.shared]",
+			'repo = "acme/shared"',
+			'path = "bundles/shared"',
+			`access = "${access}"`,
+			"",
+		].join("\n");
+	/** A project whose config sits at a non-standard `cfg/custom.toml` (so the overwrite guard does not see it). */
+	const initScenario = (access: "read" | "read-write", kit: "link" | "empty") =>
+		Effect.gen(function* () {
+			const sandbox = yield* Effect.promise(() => makeSandbox("okfit-init-"));
+			const outside = join(dirname(sandbox.cwd), "outside");
+			const project = join(sandbox.cwd, "cfg");
+			const checkout = join(project, "bundles", "shared");
+			yield* Effect.promise(async () => {
+				await writeSeedInto(sandbox.cwd, {
+					"cfg/custom.toml": consumer(access),
+					"cfg/bundles/shared/README.md": "# A checkout\n",
+				});
+				await writeSeedInto(outside, { "keep.md": "outside\n" });
+				if (kit === "link") await symlink("../../../../outside", join(checkout, "kit"));
+				else await mkdir(join(checkout, "kit"));
+			});
+			return {
+				sandbox,
+				outside,
+				project,
+				checkout,
+				run: (args: ReadonlyArray<string>) => runOkfit(args, sandbox).pipe(Effect.provide(TestPlatform)),
+			};
+		}).pipe(Effect.provide(TestPlatform));
+
+	for (const [label, args] of [
+		["the config's [bundle] path", ["init", "--config", "cfg/custom.toml"]],
+		["--bundle", ["init", "--config", "cfg/custom.toml", "--bundle", "bundles/shared/kit"]],
+	] as const) {
+		it.effect(`${label} through a checkout's link out is refused, exit 64, and nothing is created anywhere`, () =>
+			Effect.gen(function* () {
+				const { sandbox, outside, run } = yield* initScenario("read", "link");
+				const before = {
+					outside: yield* Effect.promise(() => snapshot(outside)),
+					project: yield* Effect.promise(() => snapshot(sandbox.cwd)),
+				};
+				const result = yield* run(args);
+				assert.strictEqual(result.exitCode, 64, result.stderr);
+				assert.include(result.stderr, 'bundle "kit" of checkout "shared"');
+				assert.include(result.stderr, "leaves the checkout");
+				assert.include(result.stderr, "okfit init wrote nothing");
+				assert.deepStrictEqual(yield* Effect.promise(() => snapshot(outside)), before.outside);
+				assert.deepStrictEqual(yield* Effect.promise(() => snapshot(sandbox.cwd)), before.project);
+			}),
+		);
+	}
+
+	it.effect("a real empty bundle directory in a read checkout is refused read-only, exit 64, nothing created", () =>
+		Effect.gen(function* () {
+			const { sandbox, outside, checkout, run } = yield* initScenario("read", "empty");
+			const before = {
+				outside: yield* Effect.promise(() => snapshot(outside)),
+				checkout: yield* Effect.promise(() => snapshot(checkout)),
+				project: yield* Effect.promise(() => snapshot(sandbox.cwd)),
+			};
+			const result = yield* run(["init", "--config", "cfg/custom.toml"]);
+			assert.strictEqual(result.exitCode, 64, result.stderr);
+			assert.include(result.stderr, 'Bundle "kit" is read-only in this repository. It comes from checkout "shared".');
+			assert.deepStrictEqual(yield* Effect.promise(() => snapshot(outside)), before.outside);
+			assert.deepStrictEqual(yield* Effect.promise(() => snapshot(checkout)), before.checkout);
+			assert.deepStrictEqual(yield* Effect.promise(() => snapshot(sandbox.cwd)), before.project);
+		}),
+	);
+
+	it.effect(
+		"a real empty bundle directory in a read-write checkout is initialised: the consumer asked and access permits",
+		() =>
+			Effect.gen(function* () {
+				const { outside, checkout, run } = yield* initScenario("read-write", "empty");
+				const before = yield* Effect.promise(() => snapshot(outside));
+				const result = yield* run(["init", "--config", "cfg/custom.toml"]);
+				assert.notStrictEqual(result.exitCode, 64, result.stderr);
+				assert.notStrictEqual(result.exitCode, 3, result.stderr);
+				assert.isDefined((yield* Effect.promise(() => snapshot(checkout)))["kit/index.md"]);
+				assert.deepStrictEqual(yield* Effect.promise(() => snapshot(outside)), before);
+			}),
+	);
+
+	it.effect("the control: a bundle directory outside every checkout initialises exactly as without the checkout", () =>
+		Effect.gen(function* () {
+			const outputs: Array<{ readonly stdout: string; readonly exitCode: number }> = [];
+			for (const withCheckout of [false, true]) {
+				const sandbox = yield* Effect.promise(() => makeSandbox("okfit-init-"));
+				yield* Effect.promise(() =>
+					writeSeedInto(sandbox.cwd, {
+						"cfg/custom.toml": [
+							"[bundle]",
+							'path = "okf"',
+							"",
+							...(withCheckout
+								? ["[checkouts.shared]", 'repo = "acme/shared"', 'path = "bundles/shared"', 'access = "read"', ""]
+								: []),
+						].join("\n"),
+						"cfg/bundles/shared/README.md": "# A checkout\n",
+					}),
+				);
+				const result = yield* runOkfit(["init", "--config", "cfg/custom.toml"], sandbox).pipe(
+					Effect.provide(TestPlatform),
+				);
+				assert.notStrictEqual(result.exitCode, 64, result.stderr);
+				assert.isDefined((yield* Effect.promise(() => snapshot(join(sandbox.cwd, "cfg", "okf"))))["index.md"]);
+				outputs.push({ stdout: result.stdout, exitCode: result.exitCode });
+			}
+			assert.deepStrictEqual(outputs[1], outputs[0]);
+		}),
+	);
+});
+
+describe("a checkout at or above the project root, and a checkout that makes its content unreadable", () => {
+	it.effect('[checkouts.x] path = "." is refused with exit 64 naming the checkout', () =>
+		Effect.gen(function* () {
+			const sandbox = yield* Effect.promise(() => makeSandbox("okfit-y3-"));
+			yield* Effect.promise(() =>
+				writeSeedInto(sandbox.cwd, {
+					"okfit.toml":
+						'[bundle]\npath = "okf"\nprofile = "none"\n\n[checkouts.whole]\nrepo = "acme/whole"\npath = "."\n',
+					"okf/index.md": "# Index\n",
+				}),
+			);
+			for (const args of [["validate"], ["context"], ["sync"]]) {
+				const result = yield* runOkfit(args, sandbox).pipe(Effect.provide(TestPlatform));
+				assert.strictEqual(result.exitCode, 64, `${args.join(" ")}: ${result.stderr}`);
+				assert.include(result.stderr, 'checkout "whole" may not be the project root or contain it');
+			}
+		}),
+	);
+
+	it.effect.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+		"an unreadable bundle directory inside a checkout is invalid: validate exits by its finding, the rest loads",
+		() =>
+			Effect.gen(function* () {
+				const sandbox = yield* Effect.promise(() => makeSandbox("okfit-y4-"));
+				const locked = join(sandbox.cwd, "bundles", "shared", "kit");
+				yield* Effect.promise(() =>
+					writeSeedInto(sandbox.cwd, {
+						"okfit.toml": [
+							"[bundle]",
+							'path = "okf"',
+							'profile = "none"',
+							"",
+							"[checkouts.shared]",
+							'repo = "acme/shared"',
+							'path = "bundles/shared"',
+							'access = "read-write"',
+							'bundles = ["kit", "good"]',
+							"",
+						].join("\n"),
+						"okf/index.md": "# Index\n",
+						"okf/idea.md": note(),
+						"bundles/shared/kit/okfit.toml": OWN_CONFIG,
+						"bundles/shared/good/okfit.toml": OWN_CONFIG,
+						"bundles/shared/good/index.md": "# Index\n",
+					}),
+				);
+				yield* Effect.promise(() => chmod(locked, 0));
+				const result = yield* runOkfit(["validate", "--format", "json"], sandbox).pipe(
+					Effect.provide(TestPlatform),
+					Effect.ensuring(Effect.promise(() => chmod(locked, 0o755))),
+				);
+				assert.strictEqual(result.exitCode, 1, result.stderr);
+				const envelope = JSON.parse(result.stdout) as {
+					readonly bundles: ReadonlyArray<{ readonly name: string; readonly state: string }>;
+				};
+				assert.deepStrictEqual(
+					envelope.bundles.map((b) => [b.name, b.state]),
+					[
+						["okf", "present"],
+						["kit", "invalid"],
+						["good", "present"],
+					],
+				);
+			}),
 	);
 });
