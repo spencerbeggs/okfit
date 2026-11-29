@@ -47,7 +47,7 @@ export const escapesBundle = Effect.fn("okfit/confinement/escapesBundle")(functi
  * - `Inside`: a link refuses the write, and the file's full real location stays under the root; `inside` is that
  *   location, root-relative with `/` separators, so a refusal can name where the link really leads.
  * - `Outside`: a link refuses the write and the file's full real location leaves the root, or cannot be resolved (a
- *   dangling link, a loop, a permission error): containment that cannot be proved is a link out.
+ *   dangling link anywhere on the way, a loop, a permission error): containment that cannot be proved is a link out.
  *
  * @public
  */
@@ -64,6 +64,10 @@ export type LinkClassification =
  * refuses at the first link, whose target is inside, while the file really leaves the bundle.
  *
  * @remarks
+ * The rule: any dangling link on the way to `file`, at the file or at a directory above it and wherever its text points
+ * (a directory link that stays inside the root included), makes the answer `Outside`, because nothing proves where a later
+ * write through it would land.
+ *
  * A filesystem failure of the check itself (an absent root) is on the error channel, as for `checkConfined`.
  *
  * @public

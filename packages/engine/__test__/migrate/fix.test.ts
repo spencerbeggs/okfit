@@ -844,6 +844,29 @@ describe("migration fixes", () => {
 			}).pipe(Effect.scoped, Effect.provide(TestPlatform)),
 		);
 
+		it.effect("a dangling link reached through a directory link that stays inside is a link out, not an alias", () =>
+			Effect.gen(function* () {
+				const dir = yield* onDisk(seed);
+				const bundle = yield* Bundle.load({ root: join(dir, "okf") });
+				const plan = yield* planMigrationFixes(optionsFor(bundle));
+				assert.isTrue(plan.edits.some((e) => e.path === "sub/b.md"));
+				// `sub` becomes a link to `sub-real`, where `b.md` is a link to a file that does not exist.
+				yield* Effect.promise(async () => {
+					await rename(join(dir, "okf", "sub"), join(dir, "okf", "sub-real"));
+					await symlink(join(dir, "okf", "sub-real", "nothere.md"), join(dir, "okf", "sub-real", "b.md.tmp"));
+					await rm(join(dir, "okf", "sub-real", "b.md"));
+					await rename(join(dir, "okf", "sub-real", "b.md.tmp"), join(dir, "okf", "sub-real", "b.md"));
+					await symlink("sub-real", join(dir, "okf", "sub"));
+				});
+				const written = yield* writeMigrationPlan(bundle, plan, false);
+				assert.isFalse(written.edits.some((e) => e.path === "sub/b.md"));
+				// The linking-out reason, not "is a link to sub-real/b.md": a dangling link on the way is an escape.
+				assert.isTrue(written.refused.some((r) => r.file === "sub/b.md" && r.reason.includes(LINKS_OUT)));
+				assert.isFalse(written.refused.some((r) => r.file === "sub/b.md" && r.reason.includes("is a link to")));
+				assert.strictEqual(yield* text(dir, "outside/x.md"), OUTSIDE);
+			}).pipe(Effect.scoped, Effect.provide(TestPlatform)),
+		);
+
 		it.effect("a directory swapped for a link that stays inside is named by the file's real path and not written", () =>
 			Effect.gen(function* () {
 				const dir = yield* onDisk(seed);

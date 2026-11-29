@@ -23,13 +23,19 @@ export const linkFixture = Effect.promise(async () => {
 	await symlink(join(root, "real"), join(root, "indir"));
 	await symlink(join(root, "real", "f.md"), join(root, "okIn.md"));
 	await symlink(join(out, "o.md"), join(root, "okOut.md"));
+	await symlink(join(root, "real", "nothere.md"), join(root, "real", "inner.md"));
+	await symlink("../../out/nothere.md", join(root, "real", "dangRelOut.md"));
+	await symlink("../out/nothere.md", join(root, "dangRelOutTop.md"));
+	await symlink("chain2.md", join(root, "chain1.md"));
+	await symlink("nothere.md", join(root, "chain2.md"));
+	await symlink("nothereDir", join(root, "dd"));
 	await symlink("loop2", join(root, "loop1"));
 	await symlink("loop1", join(root, "loop2"));
 	return { root };
 });
 
 /**
- * The thirteen shapes, each with what a confined sync read answers (`sync`) and how `classifyLink` words a refusal
+ * The shapes, each with what a confined sync read answers (`sync`) and how `classifyLink` words a refusal
  * there (`classify`): the answers the implementation built on `relativeWithin` gave, held when the kit's
  * `AtomicFile.checkReadable` replaced it.
  */
@@ -84,6 +90,36 @@ export const linkCases: ReadonlyArray<{
 	{
 		name: "a dangling link as a directory component",
 		relative: "dangIn.md/x",
+		sync: "symlink-escape",
+		classify: "Outside",
+	},
+	{
+		name: "a dangling link reached through a directory that links in",
+		relative: "indir/inner.md",
+		sync: "symlink-escape",
+		classify: "Outside",
+	},
+	{
+		name: "a dangling link with relative text pointing out, under a directory that links in",
+		relative: "indir/dangRelOut.md",
+		sync: "symlink-escape",
+		classify: "Outside",
+	},
+	{
+		name: "a dangling link with relative text pointing outside the root",
+		relative: "dangRelOutTop.md",
+		sync: "symlink-escape",
+		classify: "Outside",
+	},
+	{
+		name: "a chain of two links whose second dangles",
+		relative: "chain1.md",
+		sync: "symlink-escape",
+		classify: "Outside",
+	},
+	{
+		name: "a path below a dangling directory link, several levels deep",
+		relative: "dd/y/z.md",
 		sync: "symlink-escape",
 		classify: "Outside",
 	},
