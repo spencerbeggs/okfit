@@ -139,6 +139,11 @@ export interface SyncResult {
 }
 
 /** A selected-`false` placeholder for a mode `--only` excluded from (contract §5). */
+// The staged-mode reads run inside the bundle's repository, which can be a declared checkout whose own `.git` is not
+// trusted: untrusted mode keeps its configured commands (fsmonitor, filters, hooks) from running. The restage `add` is
+// a write into the user's own repository and runs under that repository's config, so it is not wrapped.
+const untrustedGit = Git.withRunOptions({ untrusted: true });
+
 const UNSELECTED: SyncModeResult = { selected: false, written: [], unchanged: [], migrated: [], skipped: [] };
 
 /**
@@ -228,10 +233,11 @@ export const planSync: (
 		// `ignoreRepositoryEnv` keeps a hook's exported GIT_DIR from naming the cwd the top level (#315); the
 		// answer is already physical (git resolves symlinks), so it needs no realPath. A repository defined only by
 		// that environment (GIT_DIR/GIT_WORK_TREE with no .git on disk) is found by the env-honouring retry.
-		repoRoot = yield* git
-			.repoRoot(bundle.root, { ignoreRepositoryEnv: true })
-			.pipe(Effect.catchTag("NotARepositoryError", () => git.repoRoot(bundle.root)));
-		const stagedPaths = new Set(yield* git.stagedChanges(repoRoot));
+		repoRoot = yield* git.repoRoot(bundle.root, { ignoreRepositoryEnv: true }).pipe(
+			Effect.catchTag("NotARepositoryError", () => git.repoRoot(bundle.root)),
+			untrustedGit,
+		);
+		const stagedPaths = new Set(yield* git.stagedChanges(repoRoot).pipe(untrustedGit));
 		const selected = new Set<ConceptId>();
 		const provenanceStaged = new Map<ConceptId, GeneratedProvenance>();
 		const resolvedPaths = new Map<ConceptId, string>();
@@ -251,9 +257,10 @@ export const planSync: (
 			resolvedPaths.set(id, real);
 			if (options.modes.has("log")) {
 				// An unborn HEAD has no tree to look in: every staged concept is new.
-				const inHead = yield* git
-					.show(root, "HEAD", rel)
-					.pipe(Effect.catchTag("UnknownRefError", () => Effect.succeed(Option.none<string>())));
+				const inHead = yield* git.show(root, "HEAD", rel).pipe(
+					Effect.catchTag("UnknownRefError", () => Effect.succeed(Option.none<string>())),
+					untrustedGit,
+				);
 				logProvenance.set(id, { _tag: "committed", at: options.staged.at, creating: Option.isNone(inHead) });
 			}
 		}
@@ -265,7 +272,7 @@ export const planSync: (
 			if (logReal !== undefined) {
 				const logRelOption = yield* relativeWithin(root, logReal, { missing: "refuse" });
 				if (Option.isNone(logRelOption)) return yield* new ConceptOutsideRepositoryError({ file: logReal, root });
-				logDirty = (yield* git.unstagedChanges(root)).includes(logRelOption.value);
+				logDirty = (yield* git.unstagedChanges(root).pipe(untrustedGit)).includes(logRelOption.value);
 			}
 		}
 		if (options.modes.has("index")) indexView = yield* committedView(bundle, root, conceptRels, stagedPaths);

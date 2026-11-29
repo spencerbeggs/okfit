@@ -185,4 +185,4 @@ export const lintUntrackedResources = (
 			);
 		}
 		return diagnostics;
-	});
+	}).pipe(Git.withRunOptions({ untrusted: true }));

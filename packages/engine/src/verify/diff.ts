@@ -33,29 +33,29 @@ export type ChangeSince =
  *   time the binding recorded.
  * @public
  */
-export const changeSince = Effect.fn("okfit/verify/changeSince")(function* (options: {
-	readonly file: string;
-	readonly at: DateTime.Utc;
-}) {
-	const git = yield* Git;
-	const path = yield* Path.Path;
-	const cwd = path.dirname(options.file);
-	const name = path.basename(options.file);
-	const log = yield* git
-		.log(cwd, { paths: [name] })
-		.pipe(Effect.catchTag("NotARepositoryError", () => Effect.succeed(undefined)));
-	if (log === undefined) return { _tag: "no-baseline", reason: "not-a-repository" } satisfies ChangeSince;
-	const baseline = log.find((entry) => DateTime.isLessThanOrEqualTo(entry.committedAt, options.at));
-	if (baseline === undefined) return { _tag: "no-baseline", reason: "no-commit-before" } satisfies ChangeSince;
-	const patch = yield* git.diffFile(cwd, baseline.sha, name, { allowMissing: true }).pipe(
-		Effect.catchTags({
-			NotARepositoryError: (error) => Effect.fail(asCommandError(error, baseline.sha, name, cwd)),
-			UnknownRefError: (error) => Effect.fail(asCommandError(error, baseline.sha, name, cwd)),
-			FileNotFoundError: (error) => Effect.fail(asCommandError(error, baseline.sha, name, cwd)),
-		}),
-	);
-	return { _tag: "diff", baseline: baseline.sha.slice(0, 7), patch } satisfies ChangeSince;
-});
+export const changeSince = Effect.fn("okfit/verify/changeSince")(
+	function* (options: { readonly file: string; readonly at: DateTime.Utc }) {
+		const git = yield* Git;
+		const path = yield* Path.Path;
+		const cwd = path.dirname(options.file);
+		const name = path.basename(options.file);
+		const log = yield* git
+			.log(cwd, { paths: [name] })
+			.pipe(Effect.catchTag("NotARepositoryError", () => Effect.succeed(undefined)));
+		if (log === undefined) return { _tag: "no-baseline", reason: "not-a-repository" } satisfies ChangeSince;
+		const baseline = log.find((entry) => DateTime.isLessThanOrEqualTo(entry.committedAt, options.at));
+		if (baseline === undefined) return { _tag: "no-baseline", reason: "no-commit-before" } satisfies ChangeSince;
+		const patch = yield* git.diffFile(cwd, baseline.sha, name, { allowMissing: true }).pipe(
+			Effect.catchTags({
+				NotARepositoryError: (error) => Effect.fail(asCommandError(error, baseline.sha, name, cwd)),
+				UnknownRefError: (error) => Effect.fail(asCommandError(error, baseline.sha, name, cwd)),
+				FileNotFoundError: (error) => Effect.fail(asCommandError(error, baseline.sha, name, cwd)),
+			}),
+		);
+		return { _tag: "diff", baseline: baseline.sha.slice(0, 7), patch } satisfies ChangeSince;
+	},
+	Git.withRunOptions({ untrusted: true }),
+);
 
 const asCommandError = (error: { readonly message: string }, ref: string, name: string, cwd: string): GitCommandError =>
 	new GitCommandError({ kind: "failed", args: ["diff", ref, "--", name], cwd, stderr: "", detail: error.message });
