@@ -32,12 +32,26 @@ import { oneLine } from "./render/text.js";
 const hasTag = (error: unknown, tag: string): boolean =>
 	typeof error === "object" && error !== null && "_tag" in error && (error as { readonly _tag: unknown })._tag === tag;
 
-/** The path of a `PlatformError` whose reason is `InvalidData` (a file that is not valid UTF-8), else `undefined`. */
+/**
+ * The path of a `PlatformError` that is `AtomicFile.readText`'s `InvalidData` (a file that is not valid UTF-8), else
+ * `undefined`: any other `InvalidData` failure is not claimed.
+ */
 const invalidDataPath = (error: unknown): string | undefined => {
 	if (!hasTag(error, "PlatformError")) return undefined;
-	const reason = (error as { readonly reason?: { readonly _tag?: unknown; readonly pathOrDescriptor?: unknown } })
-		.reason;
-	return reason?._tag === "InvalidData" && typeof reason.pathOrDescriptor === "string"
+	const reason = (
+		error as {
+			readonly reason?: {
+				readonly _tag?: unknown;
+				readonly module?: unknown;
+				readonly method?: unknown;
+				readonly pathOrDescriptor?: unknown;
+			};
+		}
+	).reason;
+	return reason?._tag === "InvalidData" &&
+		reason.module === "AtomicFile" &&
+		reason.method === "readText" &&
+		typeof reason.pathOrDescriptor === "string"
 		? reason.pathOrDescriptor
 		: undefined;
 };
@@ -101,9 +115,9 @@ const relativeToCwd = (path: string, cwd: string): string => {
  * 5d. `QueryUnknownVocabularyError`, `QueryConceptNotFoundError` and
  *    `QuerySelectionError` (`okfit query`) each render as one
  *    `error: <message>` line.
- * 5e. A `PlatformError` of reason `InvalidData` (a file a writer must read as text is not valid UTF-8, a UTF-16 file
+ * 5e. `AtomicFile.readText`'s `PlatformError` of reason `InvalidData` (module `AtomicFile`, method `readText`; a file a writer must read as text is not valid UTF-8, a UTF-16 file
  *    included; the loader read it leniently, so the writer's strict read is the first to refuse it) renders as one
- *    `error: <path> is not valid UTF-8, so it was not read as text and nothing was written` line naming the file (exit 3:
+ *    `error: <path> is not valid UTF-8, so it was not read as text and was not changed` line naming the file (exit 3:
  *    an infrastructure failure, as for an unreadable bundle file).
  * 6. A defect (`details.isDefect`: a `die`, a thrown exception, a bug) that no
  *    rule above claimed renders as `error: ` plus the kit's report for the
@@ -167,7 +181,7 @@ export const renderFailure = (error: unknown, details: FailureDetails): Readonly
 	if (error instanceof DocumentStdinIsTerminalError) return [`error: ${error.message}`];
 	const invalidData = invalidDataPath(error);
 	if (invalidData !== undefined) {
-		return [`error: ${oneLine(invalidData)} is not valid UTF-8, so it was not read as text and nothing was written`];
+		return [`error: ${oneLine(invalidData)} is not valid UTF-8, so it was not read as text and was not changed`];
 	}
 	if (hasTag(error, "ConfigValidationError")) {
 		const validationError = error as ConfigValidationError;

@@ -21,7 +21,7 @@ import {
 	VerifyStatusUnknownError,
 	VerifyUnsupportedFrontmatterError,
 } from "@okfit/engine";
-import { Cause, Option, Result, Runtime, Schema, SchemaIssue } from "effect";
+import { Cause, Option, PlatformError, Result, Runtime, Schema, SchemaIssue } from "effect";
 import { renderFailure } from "../src/errors.js";
 import { detailsOf, renderDefect, renderTyped } from "./utils/failureDetails.js";
 
@@ -32,6 +32,26 @@ describe("renderFailure", () => {
 		assert.deepStrictEqual(renderTyped(new NotInteractive({})), [
 			"not interactive: run in a terminal or pass the flag",
 		]);
+	});
+
+	it("renders AtomicFile.readText's InvalidData as a file that is not valid UTF-8, and no other InvalidData", () => {
+		const invalid = (module: string, method: string) =>
+			PlatformError.systemError({
+				_tag: "InvalidData",
+				module,
+				method,
+				pathOrDescriptor: "/p/okf/a.md",
+				description: "the file is not valid UTF-8",
+			});
+		assert.deepStrictEqual(renderTyped(invalid("AtomicFile", "readText")), [
+			"error: /p/okf/a.md is not valid UTF-8, so it was not read as text and was not changed",
+		]);
+		for (const other of [invalid("FileSystem", "readFile"), invalid("AtomicFile", "write")]) {
+			const lines = renderTyped(other);
+			assert.strictEqual(lines.length, 1);
+			assert.notInclude(lines[0] ?? "", "so it was not read as text");
+			assert.include(lines[0] ?? "", "InvalidData");
+		}
 	});
 
 	it("gives the publication-list hint only to an unknown sync --publication id", () => {

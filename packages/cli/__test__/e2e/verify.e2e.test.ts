@@ -1462,7 +1462,10 @@ describe("okfit verify on a status outside the vocabulary (e2e, OKF 0.3 5.4, R7/
 			assert.strictEqual(run.stdout, "");
 			const lines = run.stderr.trimEnd().split("\n");
 			assert.strictEqual(lines.length, 1, run.stderr);
-			assert.match(lines[0] ?? "", /^error: .*okf\/decisions\/a\.md.* is not valid UTF-8/);
+			assert.match(
+				lines[0] ?? "",
+				/^error: .*okf\/decisions\/a\.md is not valid UTF-8, so it was not read as text and was not changed$/,
+			);
 			assert.notInclude(run.stderr, "Please report");
 			assert.notInclude(run.stderr, "PlatformError");
 			assert.isTrue(Buffer.compare(await readFile(file), bytes) === 0, "the file must be byte-identical");
