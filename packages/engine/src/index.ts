@@ -99,6 +99,8 @@ export type {
 	MountState,
 } from "./mounts/plumbing.js";
 export { MountGitError, MountPlumbing } from "./mounts/plumbing.js";
+export type { CheckoutGit, CheckoutReport, CheckoutReportState } from "./mounts/run.js";
+export { UnknownCheckoutError, inspectCheckouts, mountCheckouts, mountUrl, updateCheckouts } from "./mounts/run.js";
 export type { Reference, ReferenceSource, UnlocatableReference } from "./move/references.js";
 export { referencesOf, rewriteReference } from "./move/references.js";
 export type { MovePlan, PlanError, PlanMoveOptions, RunMoveOptions } from "./move/run.js";
@@ -120,6 +122,8 @@ export type {
 	SetNeighbors,
 } from "./query/ConceptQuery.js";
 export { ConceptQuery } from "./query/ConceptQuery.js";
+export type { BundlesCheckout, BundlesCheckoutGit } from "./render/bundles.js";
+export { BundlesEnvelope, bundlesEnvelope } from "./render/bundles.js";
 export {
 	ContextBundleEnvelope,
 	ContextCheckoutEnvelope,

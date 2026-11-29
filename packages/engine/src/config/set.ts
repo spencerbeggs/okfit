@@ -95,8 +95,14 @@ export interface CheckoutEntry {
 	readonly name: string;
 	/** The repository, normalised. */
 	readonly repo: string;
-	/** Absolute directory. */
+	/** Absolute directory, lexical: `projectRoot` joined with the declared `path`. */
 	readonly path: string;
+	/**
+	 * Where the boundary rule placed `path`: its real path when it exists, else the real path of the part that does with
+	 * the rest appended. What a writer that must not re-follow a link uses. Absent for an `invalid` checkout (nothing past
+	 * the link that refused it was touched).
+	 */
+	readonly real?: string;
 	readonly kind: "submodule" | "clone" | "path";
 	readonly access: Access;
 	/**
@@ -1052,6 +1058,7 @@ export const resolveBundleSet = (
 				name,
 				repo: normalised(checkout.repo),
 				path: dir,
+				...(placed._tag === "leaves" ? {} : { real: placed.real }),
 				kind: checkout.kind ?? "path",
 				access,
 				state: placed._tag === "leaves" ? "invalid" : present ? "present" : "not-mounted",

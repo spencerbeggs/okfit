@@ -1,0 +1,782 @@
+// The mapping from the resolved bundle set onto the mount plumbing, over a recording `MountPlumbing` (no git writes) and
+// a real temp project directory. The real-git half is run.int.test.ts.
+
+import { mkdir, symlink, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { assert, describe, it } from "@effect/vitest";
+import type { Git } from "@effected/git";
+import type { BundleSetConfigError, MountPlumbing } from "@okfit/engine";
+import {
+	UnknownCheckoutError,
+	bundlesEnvelope,
+	inspectCheckouts,
+	mountCheckouts,
+	mountUrl,
+	updateCheckouts,
+} from "@okfit/engine";
+import type { FileSystem, Path } from "effect";
+import { Effect, Layer, Option } from "effect";
+import { commit, git, initRepo, withDir } from "../utils/git.js";
+import { GitAndPlatform, gitFailure, outcome, recordingMounts, repositoryState } from "../utils/mountRun.js";
+import { setAt, writeTree } from "../utils/set.js";
+
+type Recording = ReturnType<typeof recordingMounts>;
+
+/** Runs `program` over the recording plumbing and the real `Git` and platform. */
+const over = <A, E>(
+	rec: Recording,
+	program: Effect.Effect<A, E, MountPlumbing | Git | FileSystem.FileSystem | Path.Path>,
+) => program.pipe(Effect.provide(Layer.mergeAll(rec.layer, GitAndPlatform)));
+
+const checkout = (name: string, extra: string, path = name) =>
+	`[checkouts.${name}]\nrepo = "o/${name}"\npath = "${path}"\n${extra}\n`;
+
+/** Writes the project's configs and files, then resolves its bundle set. */
+const project = (dir: string, toml: string, files: Readonly<Record<string, string>> = {}, local?: string) =>
+	Effect.gen(function* () {
+		yield* writeTree(dir, {
+			"okfit.toml": toml,
+			...files,
+			...(local === undefined ? {} : { "okfit.local.toml": local }),
+		});
+		return yield* setAt(dir);
+	});
+
+const failureOf = <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.flip(effect);
+
+describe("mountUrl", () => {
+	it("reads the consumer's repo as written", () => {
+		assert.strictEqual(mountUrl("owner/name"), "https://github.com/owner/name.git");
+		assert.strictEqual(mountUrl("Owner/Name.git"), "https://github.com/Owner/Name.git");
+		assert.strictEqual(mountUrl("gitlab.com/my.group/proj"), "https://gitlab.com/my.group/proj.git");
+		assert.strictEqual(mountUrl("https://github.com/o/n.git"), "https://github.com/o/n.git");
+		assert.strictEqual(mountUrl("git@github.com:o/n.git"), "git@github.com:o/n.git");
+		assert.strictEqual(mountUrl("ssh://git@h/o/n.git"), "ssh://git@h/o/n.git");
+		assert.strictEqual(mountUrl("file:///srv/r.git"), "file:///srv/r.git");
+		assert.strictEqual(mountUrl("/srv/r.git"), "/srv/r.git");
+		assert.strictEqual(
+			mountUrl("../r.git", (p) => `/base/${p}`),
+			"/base/../r.git",
+		);
+		assert.strictEqual(
+			mountUrl("./r.git", (p) => `/base/${p}`),
+			"/base/./r.git",
+		);
+	});
+});
+
+describe("selection", () => {
+	it.effect(
+		"empty names is every checkout in declaration order; a name given twice runs once; an unknown name fails",
+		() =>
+			withDir("okfit-run-", (dir) =>
+				Effect.gen(function* () {
+					const set = yield* project(dir, checkout("zed", 'kind = "clone"') + checkout("alpha", 'kind = "clone"'));
+					const rec = recordingMounts();
+					const all = yield* over(rec, inspectCheckouts(set, { fetch: false, names: [] }));
+					assert.deepStrictEqual(
+						all.map((r) => r.name),
+						["zed", "alpha"],
+					);
+					const twice = yield* over(rec, mountCheckouts(set, { names: ["alpha", "zed", "alpha"] }));
+					assert.deepStrictEqual(
+						twice.map((r) => r.name),
+						["zed", "alpha"],
+					);
+					assert.strictEqual(rec.calls.filter((c) => c.op === "mount").length, 2);
+					const before = rec.calls.length;
+					const error = yield* failureOf(over(rec, updateCheckouts(set, { names: ["alpha", "nope"] })));
+					assert.instanceOf(error, UnknownCheckoutError);
+					if (error instanceof UnknownCheckoutError) {
+						assert.strictEqual(error.name, "nope");
+						assert.deepStrictEqual(error.declared, ["zed", "alpha"]);
+						assert.include(error.message, "zed, alpha");
+					}
+					assert.strictEqual(rec.calls.length, before, "an unknown name stops before any call");
+				}),
+			),
+	);
+});
+
+describe("invalid checkouts", () => {
+	it.effect("get no plumbing call of any kind, in the list, mount and update, and report invalid", () =>
+		withDir("okfit-run-", (dir) =>
+			Effect.gen(function* () {
+				const elsewhere = join(dir, "elsewhere");
+				yield* writeTree(dir, { "elsewhere/x.md": "x", "outer/readme.md": "r" });
+				yield* Effect.promise(() => symlink(elsewhere, join(dir, "outer", "out")));
+				const set = yield* project(
+					dir,
+					checkout("outer", 'kind = "clone"') + checkout("inner", 'kind = "clone"', "outer/out/inner"),
+				);
+				const inner = set.checkouts.find((c) => c.name === "inner");
+				assert.strictEqual(inner?.state, "invalid", "slice 1 refuses a path through a link that leaves its checkout");
+				const rec = recordingMounts();
+				for (const reports of [
+					yield* over(rec, inspectCheckouts(set, { fetch: true, names: ["inner"] })),
+					yield* over(rec, mountCheckouts(set, { names: ["inner"] })),
+					yield* over(rec, updateCheckouts(set, { names: ["inner"] })),
+				]) {
+					assert.strictEqual(reports[0]?.state, "invalid");
+					assert.deepStrictEqual(reports[0]?.reason, Option.some("invalid"));
+					assert.deepStrictEqual(reports[0]?.action, Option.none());
+				}
+				assert.deepStrictEqual(rec.calls, [], "zero plumbing calls for an invalid checkout");
+				// The valid sibling is still handed over.
+				yield* over(rec, mountCheckouts(set, { names: [] }));
+				assert.deepStrictEqual(
+					rec.calls.map((c) => c.spec.name),
+					["outer"],
+				);
+			}),
+		),
+	);
+});
+
+describe("unmanaged checkouts", () => {
+	it.effect("are inspected (never fetched, even under --fetch) and never mounted or updated", () =>
+		withDir("okfit-run-", (dir) =>
+			Effect.gen(function* () {
+				const set = yield* project(dir, checkout("ref", 'kind = "path"', "ref") + checkout("gone", "", "gone"), {
+					"ref/readme.md": "r",
+				});
+				const rec = recordingMounts({ inspect: () => Effect.succeed({ _tag: "Directory" }) });
+				const listed = yield* over(rec, inspectCheckouts(set, { fetch: true, names: [] }));
+				assert.deepStrictEqual(
+					rec.calls.map((c) => [c.op, c.spec.name, c.fetch]),
+					[["inspect", "ref", false]],
+				);
+				assert.deepStrictEqual(
+					listed.map((r) => [r.name, r.state, r.managed]),
+					[
+						["ref", "unmanaged-directory", false],
+						["gone", "missing", false],
+					],
+				);
+				for (const run of [mountCheckouts, updateCheckouts]) {
+					const reports = yield* over(rec, run(set, { names: [] }));
+					for (const report of reports) {
+						assert.deepStrictEqual(report.reason, Option.some("unmanaged"));
+						assert.deepStrictEqual(report.action, Option.none());
+					}
+				}
+				assert.isTrue(
+					rec.calls.every((c) => c.op === "inspect" && c.spec.name === "ref" && c.fetch === false),
+					"only read-only inspects, one checkout, no fetch",
+				);
+			}),
+		),
+	);
+});
+
+describe("access", () => {
+	it.effect("a read checkout is still mounted and updated", () =>
+		withDir("okfit-run-", (dir) =>
+			Effect.gen(function* () {
+				const set = yield* project(dir, checkout("refs", 'kind = "clone"\naccess = "read"'));
+				assert.strictEqual(set.checkouts[0]?.access, "read");
+				const rec = recordingMounts();
+				const mounted = yield* over(rec, mountCheckouts(set, { names: [] }));
+				const updated = yield* over(rec, updateCheckouts(set, { names: [] }));
+				assert.deepStrictEqual(
+					rec.calls.map((c) => c.op),
+					["mount", "update"],
+				);
+				assert.deepStrictEqual(mounted[0]?.action, Option.some("cloned"));
+				assert.deepStrictEqual(updated[0]?.action, Option.some("unchanged"));
+			}),
+		),
+	);
+});
+
+describe("the spec handed to the plumbing", () => {
+	it.effect("carries the URL as written, the branch, sparse = bundles (None when omitted) and the real path", () =>
+		withDir("okfit-run-", (dir) =>
+			Effect.gen(function* () {
+				const real = join(dir, "real-vendor");
+				yield* writeTree(dir, { "real-vendor/keep": "k" });
+				yield* Effect.promise(() => symlink(real, join(dir, "vendor")));
+				const set = yield* project(
+					dir,
+					checkout("alpha", 'kind = "clone"\nbundles = ["xx", "yy"]\nbranch = "dev"', "vendor/alpha") +
+						checkout("bravo", 'kind = "clone"', "bravo"),
+				);
+				const rec = recordingMounts();
+				yield* over(rec, mountCheckouts(set, { names: [] }));
+				const [a, b] = rec.calls.map((c) => c.spec);
+				assert.strictEqual(a?.url, "https://github.com/o/alpha.git");
+				assert.deepStrictEqual(a?.sparse, Option.some(["xx", "yy"]));
+				assert.deepStrictEqual(a?.branch, Option.some("dev"));
+				assert.strictEqual(
+					a?.path,
+					join(real, "alpha"),
+					"the path the resolver resolved: the link inside the project is followed once, here",
+				);
+				assert.deepStrictEqual(b?.sparse, Option.none());
+				assert.deepStrictEqual(b?.branch, Option.none());
+				assert.strictEqual(b?.path, join(dir, "bravo"));
+				// The report still shows the declared (lexical) path.
+				const reports = yield* over(rec, inspectCheckouts(set, { fetch: false, names: ["alpha"] }));
+				assert.strictEqual(reports[0]?.path, "vendor/alpha");
+			}),
+		),
+	);
+
+	it.effect("a repo written as a local file URL is cloned from that URL", () =>
+		withDir("okfit-run-", (dir) =>
+			Effect.gen(function* () {
+				const set = yield* project(dir, checkout("alpha", 'kind = "clone"'));
+				const first = set.checkouts[0];
+				assert.isDefined(first);
+				if (first === undefined) return;
+				const rec = recordingMounts();
+				yield* over(
+					rec,
+					mountCheckouts({ ...set, checkouts: [{ ...first, repoRaw: "file:///srv/a.git" }] }, { names: [] }),
+				);
+				assert.strictEqual(rec.calls[0]?.spec.url, "file:///srv/a.git");
+			}),
+		),
+	);
+});
+
+describe("the boundary of a submodule", () => {
+	const submodule = (name: string, path: string) => checkout(name, 'kind = "submodule"', path);
+
+	it.effect("outside the project root is a config error before any call", () =>
+		withDir("okfit-run-", (dir) =>
+			Effect.gen(function* () {
+				const root = join(dir, "project");
+				yield* Effect.promise(() => mkdir(root));
+				initRepo(root);
+				const set = yield* project(root, submodule("outside", "../outside-sub"));
+				const rec = recordingMounts();
+				const error = yield* failureOf(over(rec, mountCheckouts(set, { names: [] })));
+				assert.strictEqual((error as BundleSetConfigError)._tag, "BundleSetConfigError");
+				assert.include(error.message, "outside the project root");
+				assert.deepStrictEqual(rec.calls, []);
+				for (const run of [inspectCheckouts(set, { fetch: false, names: [] }), updateCheckouts(set, { names: [] })]) {
+					assert.strictEqual(((yield* failureOf(over(rec, run))) as BundleSetConfigError)._tag, "BundleSetConfigError");
+				}
+				assert.deepStrictEqual(rec.calls, []);
+			}),
+		),
+	);
+
+	it.effect("through a consumer link that leaves the project root is a config error before any call", () =>
+		withDir("okfit-run-", (dir) =>
+			Effect.gen(function* () {
+				const root = join(dir, "project");
+				yield* Effect.promise(() => mkdir(root));
+				yield* writeTree(dir, { "outside/x": "x" });
+				yield* Effect.promise(() => symlink(join(dir, "outside"), join(root, "link")));
+				initRepo(root);
+				const set = yield* project(root, submodule("vialink", "link/sub"));
+				const rec = recordingMounts();
+				const error = yield* failureOf(over(rec, mountCheckouts(set, { names: [] })));
+				assert.strictEqual((error as BundleSetConfigError)._tag, "BundleSetConfigError");
+				assert.include(error.message, "outside the project root");
+				assert.deepStrictEqual(rec.calls, []);
+			}),
+		),
+	);
+
+	it.effect("through a consumer link that stays inside the project is placed at its real path", () =>
+		withDir("okfit-run-", (dir) =>
+			Effect.gen(function* () {
+				yield* writeTree(dir, { "real/keep": "k" });
+				yield* Effect.promise(() => symlink(join(dir, "real"), join(dir, "link")));
+				initRepo(dir);
+				const set = yield* project(dir, submodule("subm", "link/sub"));
+				const rec = recordingMounts();
+				yield* over(rec, mountCheckouts(set, { names: [] }));
+				assert.strictEqual(rec.calls[0]?.spec.path, join(dir, "real", "sub"));
+				assert.strictEqual(rec.calls[0]?.spec.superproject, dir);
+				assert.strictEqual(rec.calls[0]?.spec.kind, "submodule");
+			}),
+		),
+	);
+
+	it.effect(
+		"in a project that is no git work tree cannot be managed; a clone works with the project as superproject",
+		() =>
+			withDir("okfit-run-", (dir) =>
+				Effect.gen(function* () {
+					const set = yield* project(dir, submodule("subm", "s"));
+					const rec = recordingMounts();
+					const error = yield* failureOf(over(rec, mountCheckouts(set, { names: [] })));
+					assert.strictEqual((error as BundleSetConfigError)._tag, "BundleSetConfigError");
+					assert.include(error.message, "not inside a git work tree");
+					assert.deepStrictEqual(rec.calls, []);
+					const cloneSet = yield* project(dir, checkout("charlie", 'kind = "clone"'));
+					yield* over(rec, mountCheckouts(cloneSet, { names: [] }));
+					assert.strictEqual(rec.calls[0]?.spec.superproject, dir);
+				}),
+			),
+	);
+
+	it.effect("inside another declared checkout is a config error", () =>
+		withDir("okfit-run-", (dir) =>
+			Effect.gen(function* () {
+				initRepo(dir);
+				const set = yield* project(dir, checkout("outer", 'kind = "clone"') + submodule("inner", "outer/inner"), {
+					"outer/readme.md": "r",
+				});
+				const rec = recordingMounts();
+				const error = yield* failureOf(over(rec, mountCheckouts(set, { names: ["inner"] })));
+				assert.strictEqual((error as BundleSetConfigError)._tag, "BundleSetConfigError");
+				assert.include(error.message, 'inside checkout "outer"');
+				assert.deepStrictEqual(rec.calls, []);
+			}),
+		),
+	);
+
+	it.effect("a project inside a larger work tree uses that work tree as the superproject", () =>
+		withDir("okfit-run-", (dir) =>
+			Effect.gen(function* () {
+				initRepo(dir);
+				const sub = join(dir, "packages", "app");
+				yield* writeTree(dir, { "packages/app/okfit.toml": submodule("subm", "vendor/s") });
+				yield* Effect.promise(() => writeFile(join(dir, "packages", "app", "okfit.local.toml"), ""));
+				const set = yield* setAt(sub);
+				const rec = recordingMounts();
+				yield* over(rec, mountCheckouts(set, { names: [] }));
+				assert.strictEqual(rec.calls[0]?.spec.superproject, dir);
+				assert.strictEqual(rec.calls[0]?.spec.path, join(sub, "vendor", "s"));
+			}),
+		),
+	);
+});
+
+describe("the boundary of a clone", () => {
+	it.effect("may sit outside the project (the consumer's own links are followed)", () =>
+		withDir("okfit-run-", (dir) =>
+			Effect.gen(function* () {
+				const root = join(dir, "project");
+				yield* Effect.promise(() => mkdir(root));
+				const set = yield* project(root, checkout("priv", 'kind = "clone"', "../private-okf"));
+				const rec = recordingMounts();
+				yield* over(rec, mountCheckouts(set, { names: [] }));
+				assert.strictEqual(rec.calls[0]?.spec.path, join(dir, "private-okf"));
+				assert.strictEqual(rec.calls[0]?.spec.superproject, root);
+				const [report] = yield* over(rec, inspectCheckouts(set, { fetch: false, names: [] }));
+				assert.strictEqual(report?.path, join(dir, "private-okf"), "outside the project: absolute");
+			}),
+		),
+	);
+
+	it.effect(
+		"may not be the project root or contain it: slice 1 refuses the set, and a hand-built entry is refused here too",
+		() =>
+			withDir("okfit-run-", (dir) =>
+				Effect.gen(function* () {
+					const root = join(dir, "project");
+					yield* Effect.promise(() => mkdir(root));
+					const refused = yield* failureOf(project(root, checkout("self", 'kind = "clone"', ".")));
+					assert.strictEqual((refused as BundleSetConfigError)._tag, "BundleSetConfigError");
+					const ok = yield* project(root, checkout("charlie", 'kind = "clone"', "charlie"));
+					const first = ok.checkouts[0];
+					if (first === undefined) return assert.fail("no checkout");
+					for (const real of [root, dir]) {
+						const rec = recordingMounts();
+						const error = yield* failureOf(
+							over(rec, mountCheckouts({ ...ok, checkouts: [{ ...first, real }] }, { names: [] })),
+						);
+						assert.strictEqual((error as BundleSetConfigError)._tag, "BundleSetConfigError");
+						assert.deepStrictEqual(rec.calls, []);
+					}
+				}),
+			),
+	);
+
+	it.effect("nested in another checkout gets the project (never the outer checkout) as superproject", () =>
+		withDir("okfit-run-", (dir) =>
+			Effect.gen(function* () {
+				initRepo(dir);
+				const set = yield* project(
+					dir,
+					checkout("outer", 'kind = "clone"') + checkout("inner", 'kind = "clone"', "outer/inner"),
+					{ "outer/readme.md": "r" },
+				);
+				const rec = recordingMounts();
+				yield* over(rec, mountCheckouts(set, { names: ["inner"] }));
+				assert.strictEqual(rec.calls[0]?.spec.superproject, dir);
+				assert.strictEqual(rec.calls[0]?.spec.path, join(dir, "outer", "inner"));
+			}),
+		),
+	);
+});
+
+describe("a submodule declared in the local config", () => {
+	it.effect("is a config error naming the checkout and saying to use kind = clone", () =>
+		withDir("okfit-run-", (dir) =>
+			Effect.gen(function* () {
+				initRepo(dir);
+				const set = yield* project(
+					dir,
+					'[bundle]\npath = "okf"\n',
+					{ "okf/index.md": "x" },
+					checkout("mine", 'kind = "submodule"'),
+				);
+				assert.strictEqual(set.checkouts[0]?.declaredIn, "local");
+				const rec = recordingMounts();
+				const error = yield* failureOf(over(rec, mountCheckouts(set, { names: [] })));
+				assert.strictEqual((error as BundleSetConfigError)._tag, "BundleSetConfigError");
+				assert.include(error.message, 'checkout "mine"');
+				assert.include(error.message, 'kind = "clone"');
+				assert.deepStrictEqual(rec.calls, []);
+			}),
+		),
+	);
+
+	it.effect("a local clone is fine", () =>
+		withDir("okfit-run-", (dir) =>
+			Effect.gen(function* () {
+				const set = yield* project(
+					dir,
+					'[bundle]\npath = "okf"\n',
+					{ "okf/index.md": "x" },
+					checkout("mine", 'kind = "clone"'),
+				);
+				const rec = recordingMounts();
+				yield* over(rec, mountCheckouts(set, { names: [] }));
+				assert.strictEqual(rec.calls.length, 1);
+			}),
+		),
+	);
+});
+
+describe("reports", () => {
+	it.effect("map the plumbing's state: present, unmanaged-directory, missing, and unavailable beside its action", () =>
+		withDir("okfit-run-", (dir) =>
+			Effect.gen(function* () {
+				const set = yield* project(
+					dir,
+					checkout("alpha", 'kind = "clone"') +
+						checkout("bravo", 'kind = "clone"') +
+						checkout("charlie", 'kind = "clone"'),
+					{ "alpha/x": "x", "bravo/x": "x" },
+				);
+				const states: Record<string, "Directory" | "Repository"> = { alpha: "Repository", bravo: "Directory" };
+				const rec = recordingMounts({
+					inspect: (spec) =>
+						Effect.succeed(states[spec.name] === "Repository" ? repositoryState() : { _tag: "Directory" as const }),
+					mount: (spec) =>
+						Effect.succeed(
+							spec.name === "charlie"
+								? outcome("unavailable", { state: { _tag: "Missing" }, detail: Option.some("remote refused") })
+								: spec.name === "alpha"
+									? outcome("skipped", { reason: Option.some("dirty") })
+									: outcome("unavailable", { state: repositoryState() }),
+						),
+				});
+				const listed = yield* over(rec, inspectCheckouts(set, { fetch: false, names: [] }));
+				assert.deepStrictEqual(
+					listed.map((r) => [r.state, Option.isSome(r.git), Option.isNone(r.action)]),
+					[
+						["present", true, true],
+						["unmanaged-directory", false, true],
+						["missing", false, true],
+					],
+				);
+				const mounted = yield* over(rec, mountCheckouts(set, { names: [] }));
+				assert.deepStrictEqual(
+					mounted.map((r) => [r.state, r.action, r.reason, Option.isSome(r.git)]),
+					[
+						["present", Option.some("skipped"), Option.some("dirty"), true],
+						["unavailable", Option.some("unavailable"), Option.none(), true],
+						["unavailable", Option.some("unavailable"), Option.none(), false],
+					],
+				);
+				assert.deepStrictEqual(mounted[2]?.detail, Option.some("remote refused"));
+				assert.deepStrictEqual(
+					mounted.map((r) => Option.isSome(r.error)),
+					[false, false, false],
+				);
+			}),
+		),
+	);
+
+	it.effect("list bundles with their state from the set passed in", () =>
+		withDir("okfit-run-", (dir) =>
+			Effect.gen(function* () {
+				const set = yield* project(dir, checkout("kb", 'kind = "clone"\nbundles = ["docs", "more"]'), {
+					"kb/docs/index.md": "# d\n",
+					"kb/docs/okfit.toml": "",
+				});
+				const rec = recordingMounts({ mount: () => Effect.succeed(outcome("fast-forwarded")) });
+				const [report] = yield* over(rec, mountCheckouts(set, { names: [] }));
+				assert.deepStrictEqual(report?.bundles, [
+					{ name: "docs", state: "present" },
+					{ name: "more", state: "not-mounted" },
+				]);
+			}),
+		),
+	);
+});
+
+describe("failures", () => {
+	it.effect("one checkout failing is its own error and the others still run; exit_code is 1", () =>
+		withDir("okfit-run-", (dir) =>
+			Effect.gen(function* () {
+				const set = yield* project(
+					dir,
+					["alpha", "bravo", "charlie"].map((n) => checkout(n, 'kind = "clone"')).join(""),
+				);
+				const rec = recordingMounts({
+					mount: (spec) =>
+						spec.name === "bravo"
+							? Effect.fail(gitFailure(spec.path, "network exploded"))
+							: Effect.succeed(outcome("cloned")),
+				});
+				const reports = yield* over(rec, mountCheckouts(set, { names: [] }));
+				assert.deepStrictEqual(
+					rec.calls.map((c) => c.spec.name),
+					["alpha", "bravo", "charlie"],
+					"c ran after b failed",
+				);
+				assert.deepStrictEqual(
+					reports.map((r) => Option.getOrUndefined(r.error)),
+					[undefined, "network exploded", undefined],
+				);
+				const envelope = bundlesEnvelope({
+					okfitVersion: "0.0.0",
+					command: "bundles mount",
+					projectRoot: dir,
+					checkouts: reports,
+				});
+				assert.strictEqual(envelope.exit_code, 1);
+				const clean = bundlesEnvelope({
+					okfitVersion: "0.0.0",
+					command: "bundles mount",
+					projectRoot: dir,
+					checkouts: reports.filter((r) => Option.isNone(r.error)),
+				});
+				assert.strictEqual(clean.exit_code, 0);
+			}),
+		),
+	);
+
+	it.effect("run one after another, never together", () =>
+		withDir("okfit-run-", (dir) =>
+			Effect.gen(function* () {
+				const set = yield* project(
+					dir,
+					["alpha", "bravo", "charlie"].map((n) => checkout(n, 'kind = "clone"')).join(""),
+				);
+				const rec = recordingMounts();
+				yield* over(rec, updateCheckouts(set, { names: [] }));
+				assert.deepStrictEqual(rec.events, [
+					"start update alpha",
+					"end update alpha",
+					"start update bravo",
+					"end update bravo",
+					"start update charlie",
+					"end update charlie",
+				]);
+			}),
+		),
+	);
+});
+
+describe("the bundles envelope", () => {
+	it.effect(
+		"renders one of each: managed present submodule, managed missing clone, unmanaged directory, invalid, skipped, failed",
+		() =>
+			withDir("okfit-run-", (dir) =>
+				Effect.gen(function* () {
+					initRepo(dir);
+					yield* writeTree(dir, { seed: "s" });
+					commit(dir, "init", "2026-01-01T00:00:00Z");
+					git(dir, ["config", "user.name", "Ada"]);
+					yield* writeTree(dir, {
+						"outer/readme.md": "r",
+						"elsewhere/x.md": "x",
+						"plain/readme.md": "p",
+						"docs/vendor/docs/okfit.toml": "",
+						"docs/vendor/docs/index.md": "# d\n",
+					});
+					yield* Effect.promise(() => symlink(join(dir, "elsewhere"), join(dir, "outer", "out")));
+					const toml =
+						checkout("sub", 'kind = "submodule"\nbundles = ["docs"]\npurpose = "reference docs"', "docs/vendor") +
+						checkout("fresh", 'kind = "clone"', "fresh") +
+						checkout("plain", 'kind = "path"\naccess = "read"', "plain") +
+						checkout("outer", 'kind = "clone"', "outer") +
+						checkout("hostile", 'kind = "clone"', "outer/out/hostile") +
+						checkout("dirty", 'kind = "clone"', "dirty") +
+						checkout("broken", 'kind = "clone"', "broken");
+					const set = yield* project(dir, toml, { "dirty/f": "f", "broken/f": "f" });
+					const rec = recordingMounts({
+						mount: (spec) => {
+							if (spec.name === "broken") return Effect.fail(gitFailure(spec.path, "fatal: unable to access"));
+							if (spec.name === "dirty")
+								return Effect.succeed(
+									outcome("skipped", { reason: Option.some("dirty"), state: repositoryState({ dirty: true }) }),
+								);
+							if (spec.name === "sub")
+								return Effect.succeed(
+									outcome("initialized", {
+										state: repositoryState({ pin: Option.some({ commit: "b".repeat(40), moved: false }) }),
+									}),
+								);
+							return Effect.succeed(outcome("cloned"));
+						},
+						inspect: () => Effect.succeed({ _tag: "Directory" }),
+					});
+					const reports = yield* over(rec, mountCheckouts(set, { names: [] }));
+					const envelope = bundlesEnvelope({
+						okfitVersion: "0.0.0",
+						command: "bundles mount",
+						projectRoot: "/project",
+						checkouts: reports,
+					});
+					// The absolute project root is the only path in the document; checkout paths are project-relative.
+					assert.strictEqual(
+						JSON.stringify(envelope, null, 2),
+						`{
+  "schema": 1,
+  "okfit_version": "0.0.0",
+  "engine_version": "0.0.0",
+  "distribution": null,
+  "command": "bundles mount",
+  "project_root": "/project",
+  "checkouts": [
+    {
+      "name": "sub",
+      "repo": "github.com/o/sub",
+      "path": "docs/vendor",
+      "kind": "submodule",
+      "managed": true,
+      "access": "read",
+      "declared_in": "project",
+      "state": "present",
+      "action": "initialized",
+      "git": {
+        "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "branch": "main",
+        "following": "main",
+        "ahead": 0,
+        "behind": 0,
+        "dirty": false,
+        "fetched": true,
+        "pin": {
+          "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "moved": false
+        }
+      },
+      "bundles": [
+        {
+          "name": "docs",
+          "state": "present"
+        }
+      ],
+      "purpose": "reference docs"
+    },
+    {
+      "name": "fresh",
+      "repo": "github.com/o/fresh",
+      "path": "fresh",
+      "kind": "clone",
+      "managed": true,
+      "access": "read",
+      "declared_in": "project",
+      "state": "present",
+      "action": "cloned",
+      "git": {
+        "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "branch": "main",
+        "following": "main",
+        "ahead": 0,
+        "behind": 0,
+        "dirty": false,
+        "fetched": true
+      },
+      "bundles": []
+    },
+    {
+      "name": "plain",
+      "repo": "github.com/o/plain",
+      "path": "plain",
+      "kind": "path",
+      "managed": false,
+      "access": "read",
+      "declared_in": "project",
+      "state": "unmanaged-directory",
+      "reason": "unmanaged",
+      "bundles": []
+    },
+    {
+      "name": "outer",
+      "repo": "github.com/o/outer",
+      "path": "outer",
+      "kind": "clone",
+      "managed": true,
+      "access": "read",
+      "declared_in": "project",
+      "state": "present",
+      "action": "cloned",
+      "git": {
+        "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "branch": "main",
+        "following": "main",
+        "ahead": 0,
+        "behind": 0,
+        "dirty": false,
+        "fetched": true
+      },
+      "bundles": []
+    },
+    {
+      "name": "hostile",
+      "repo": "github.com/o/hostile",
+      "path": "outer/out/hostile",
+      "kind": "clone",
+      "managed": true,
+      "access": "read",
+      "declared_in": "project",
+      "state": "invalid",
+      "reason": "invalid",
+      "bundles": []
+    },
+    {
+      "name": "dirty",
+      "repo": "github.com/o/dirty",
+      "path": "dirty",
+      "kind": "clone",
+      "managed": true,
+      "access": "read",
+      "declared_in": "project",
+      "state": "present",
+      "action": "skipped",
+      "reason": "dirty",
+      "git": {
+        "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "branch": "main",
+        "following": "main",
+        "ahead": 0,
+        "behind": 0,
+        "dirty": true,
+        "fetched": true
+      },
+      "bundles": []
+    },
+    {
+      "name": "broken",
+      "repo": "github.com/o/broken",
+      "path": "broken",
+      "kind": "clone",
+      "managed": true,
+      "access": "read",
+      "declared_in": "project",
+      "state": "present",
+      "error": "fatal: unable to access",
+      "bundles": []
+    }
+  ],
+  "exit_code": 1
+}`,
+					);
+				}),
+			),
+	);
+});

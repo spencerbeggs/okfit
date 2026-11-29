@@ -53,6 +53,12 @@ src/
                                 files, an operation in progress (the kit's `workTreeState.operation`), a checkout wired to another
                                 remote (`.gitmodules` or the superproject's `submodule.<n>.url`) or one whose own git config holds a key
                                 outside the allow-list of what git writes for a checkout (`localConfig`) is a skip
+    run.ts                  -- inspectCheckouts, mountCheckouts, updateCheckouts, mountUrl, CheckoutReport, UnknownCheckoutError: the
+                                declared checkouts of a BundleSet mapped onto the plumbing. An `invalid` checkout (slice 1) gets no
+                                call; an unmanaged one (`kind = "path"`) is inspected only (never fetched); a submodule must lie inside
+                                the project root and the project's git work tree (a config error otherwise, and for one declared in the
+                                local config); the plumbing gets `CheckoutEntry.real`, the path the resolver placed, and the project's
+                                work tree as superproject; sequential; one checkout's git failure is its report's `error`
   changedDuringLoad.ts     -- changedFiles, changedConceptIds, changedDirectories (internal): the files `Bundle.load` left out
                                as `read-changed`, so sync, mv, the migration fix and the verify batch refuse or skip
                                instead of writing something silently incomplete
@@ -192,6 +198,7 @@ src/
     json.ts                           -- JsonDiagnostic/Envelope/ErrorEnvelope/Summary (`fix`, `target`, `migration_findings`), json, jsonError (pure)
     exit.ts                           -- Tally, tally, forDiagnostics (pure)
     move.ts                            -- MoveEnvelope, moveEnvelope (envelope half)
+    bundles.ts                         -- BundlesEnvelope, bundlesEnvelope: `okfit bundles` / `bundles mount` / `bundles update` (exit_code 1 only when a checkout has an `error`)
     sync.ts                            -- SyncEnvelope (optional `clock_behind`, #509), SyncModeEnvelope, syncEnvelope (envelope half)
   index.ts                            -- public barrel; this is what @okfit/cli and @okfit/mcp import
 ```

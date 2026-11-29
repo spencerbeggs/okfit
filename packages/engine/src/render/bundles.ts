@@ -1,0 +1,122 @@
+import { Option, Schema } from "effect";
+import type { CheckoutGit, CheckoutReport } from "../mounts/run.js";
+import { ENGINE_VERSION } from "../version.js";
+import type { Distribution } from "./distribution.js";
+import { DistributionField } from "./distribution.js";
+
+/** What git reports about one present checkout; keys that are absent or empty are omitted. @public */
+export const BundlesCheckoutGit = Schema.Struct({
+	head: Schema.String,
+	/** Absent when HEAD is detached. */
+	branch: Schema.optionalKey(Schema.String),
+	following: Schema.String,
+	ahead: Schema.Number,
+	behind: Schema.Number,
+	dirty: Schema.Boolean,
+	/** `false`: `ahead` and `behind` are 0 because nothing was compared, not because the checkout is current. */
+	fetched: Schema.Boolean,
+	/** A submodule's recorded commit and whether HEAD moved off it. */
+	pin: Schema.optionalKey(Schema.Struct({ commit: Schema.String, moved: Schema.Boolean })),
+	/** The remote the checkout is wired to when it is not the declared one; `""` means it has no `origin` at all. */
+	url_mismatch: Schema.optionalKey(Schema.String),
+	/** The operation in progress (`merge`, `rebase`, ...). */
+	operation: Schema.optionalKey(Schema.String),
+	/** Keys of the checkout's own git config okfit cannot vouch for (names only). */
+	local_config: Schema.optionalKey(Schema.Array(Schema.String)),
+});
+/** @public */
+export type BundlesCheckoutGit = typeof BundlesCheckoutGit.Type;
+
+/** One checkout of the `bundles` envelope. @public */
+export const BundlesCheckout = Schema.Struct({
+	name: Schema.String,
+	repo: Schema.String,
+	/** Project-relative with `/` when inside the project root, else absolute. */
+	path: Schema.String,
+	kind: Schema.Literals(["submodule", "clone", "path"]),
+	managed: Schema.Boolean,
+	access: Schema.Literals(["read", "read-write"]),
+	declared_in: Schema.Literals(["project", "local"]),
+	state: Schema.Literals(["missing", "present", "unmanaged-directory", "invalid", "unavailable"]),
+	action: Schema.optionalKey(Schema.String),
+	reason: Schema.optionalKey(Schema.String),
+	detail: Schema.optionalKey(Schema.String),
+	error: Schema.optionalKey(Schema.String),
+	git: Schema.optionalKey(BundlesCheckoutGit),
+	bundles: Schema.Array(Schema.Struct({ name: Schema.String, state: Schema.String })),
+	purpose: Schema.optionalKey(Schema.String),
+});
+/** @public */
+export type BundlesCheckout = typeof BundlesCheckout.Type;
+
+/**
+ * `okfit bundles`, `bundles mount` and `bundles update`'s envelope, schema 1, snake_case. `exit_code` is 1 when any
+ * checkout has an `error` (a git failure), else 0: an `unavailable` or skipped checkout is 0.
+ *
+ * @public
+ */
+export const BundlesEnvelope = Schema.Struct({
+	schema: Schema.Literal(1),
+	okfit_version: Schema.String,
+	engine_version: Schema.String,
+	distribution: DistributionField,
+	command: Schema.Literals(["bundles", "bundles mount", "bundles update"]),
+	project_root: Schema.String,
+	checkouts: Schema.Array(BundlesCheckout),
+	exit_code: Schema.Literals([0, 1]),
+});
+/** @public */
+export type BundlesEnvelope = typeof BundlesEnvelope.Type;
+
+const gitOf = (git: CheckoutGit): BundlesCheckoutGit => ({
+	head: git.head,
+	...(Option.isSome(git.branch) ? { branch: git.branch.value } : {}),
+	following: git.following,
+	ahead: git.ahead,
+	behind: git.behind,
+	dirty: git.dirty,
+	fetched: git.fetched,
+	...(Option.isSome(git.pin) ? { pin: { commit: git.pin.value.commit, moved: git.pin.value.moved } } : {}),
+	...(Option.isSome(git.urlMismatch) ? { url_mismatch: git.urlMismatch.value } : {}),
+	...(Option.isSome(git.operation) ? { operation: git.operation.value } : {}),
+	...(git.localConfig.length > 0 ? { local_config: [...git.localConfig] } : {}),
+});
+
+/**
+ * Builds the envelope from the reports of `inspectCheckouts`, `mountCheckouts` or `updateCheckouts`. `projectRoot` is the
+ * absolute project root.
+ *
+ * @public
+ */
+export const bundlesEnvelope = (input: {
+	readonly okfitVersion: string;
+	readonly command: BundlesEnvelope["command"];
+	readonly projectRoot: string;
+	readonly checkouts: ReadonlyArray<CheckoutReport>;
+	readonly distribution?: Distribution;
+}): BundlesEnvelope => ({
+	schema: 1,
+	okfit_version: input.okfitVersion,
+	engine_version: ENGINE_VERSION,
+	distribution: input.distribution ?? null,
+	command: input.command,
+	project_root: input.projectRoot,
+	checkouts: input.checkouts.map((report) => ({
+		name: report.name,
+		repo: report.repo,
+		path: report.path,
+		kind: report.kind,
+		managed: report.managed,
+		access: report.access,
+		declared_in: report.declaredIn,
+		state: report.state,
+		...(Option.isSome(report.action) ? { action: report.action.value } : {}),
+		...(Option.isSome(report.reason) ? { reason: report.reason.value } : {}),
+		...(Option.isSome(report.detail) ? { detail: report.detail.value } : {}),
+		...(Option.isSome(report.error) ? { error: report.error.value } : {}),
+		...(Option.isSome(report.git) ? { git: gitOf(report.git.value) } : {}),
+		bundles: report.bundles.map(({ name, state }) => ({ name, state })),
+		...(Option.isSome(report.purpose) ? { purpose: report.purpose.value } : {}),
+	})),
+	exit_code: input.checkouts.some((report) => Option.isSome(report.error)) ? 1 : 0,
+});
