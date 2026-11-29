@@ -1,10 +1,14 @@
 import type { ConfigReadError } from "@effected/config-file";
+import { ConfigCodecError, ConfigFileReadError, ConfigValidationError } from "@effected/config-file";
 import { OkfitConfig, OkfitConfigFile } from "@okfit/core";
 import type { Profile } from "@okfit/profiles";
 import { Profiles } from "@okfit/profiles";
-import { Console, Effect, Option, Path } from "effect";
+import { Console, Effect, FileSystem, Option, Path } from "effect";
+import { ConfigMalformedError } from "../errors.js";
 import type { DiscoveredConfig } from "./anchor.js";
 import { resolveBundleRoot, resolveProjectRoot } from "./anchor.js";
+import type { ConfigSourceInfo } from "./local.js";
+import { localConfigPath, tierOfResolver } from "./local.js";
 
 /**
  * `OkfitConfig.DEFAULTS.bundle.profile` is `"software-project"` at runtime
@@ -40,6 +44,12 @@ export interface ResolvedProjectConfig {
 	 * `BundleSessionOptions.configPath` take.
 	 */
 	readonly configPath: string | undefined;
+	/** Every config file that was loaded, in load order (later overrides earlier). */
+	readonly sources: ReadonlyArray<ConfigSourceInfo>;
+	/** The winning file alone, before the profile and the local overlay (`{ extensions: {} }` when none). */
+	readonly fileConfig: OkfitConfig;
+	/** The local overlay file's own content, when it exists and was not skipped. */
+	readonly localConfig: Option.Option<OkfitConfig>;
 }
 
 /**
@@ -54,6 +64,8 @@ export interface ResolveProjectConfigInput {
 	readonly pathArg: Option.Option<string>;
 	readonly explicitConfigPath: Option.Option<string>;
 	readonly cwd: string;
+	/** Skip the local overlay file. */
+	readonly noLocal?: boolean;
 }
 
 /**
@@ -68,15 +80,59 @@ export interface ResolveProjectConfigInput {
  */
 export const resolveProjectConfig = (
 	input: ResolveProjectConfigInput,
-): Effect.Effect<ResolvedProjectConfig, ConfigReadError, OkfitConfigFile | Path.Path> =>
+): Effect.Effect<
+	ResolvedProjectConfig,
+	ConfigReadError | ConfigMalformedError,
+	OkfitConfigFile | Path.Path | FileSystem.FileSystem
+> =>
 	Effect.gen(function* () {
 		const path = yield* Path.Path;
+		const fs = yield* FileSystem.FileSystem;
 		const okfitConfigFile = yield* OkfitConfigFile;
 		const sources = yield* okfitConfigFile.discover;
 		const discoveredSource = sources[0];
 		const fileConfig: OkfitConfig = discoveredSource === undefined ? { extensions: {} } : discoveredSource.value;
 
-		const profileName = fileConfig.bundle?.profile ?? DEFAULT_PROFILE_NAME;
+		// The overlay applies only when the winning source is a project file (discovered by the
+		// "project" resolver, or named with --config), and sits beside that file.
+		const projectFilePath: string | undefined = Option.isSome(input.explicitConfigPath)
+			? input.explicitConfigPath.value
+			: discoveredSource !== undefined && discoveredSource.resolver === "project"
+				? discoveredSource.path
+				: undefined;
+		let localConfig: Option.Option<OkfitConfig> = Option.none();
+		let localPath: string | undefined;
+		if (projectFilePath !== undefined && input.noLocal !== true) {
+			const candidate = localConfigPath(projectFilePath);
+			if (yield* fs.exists(candidate).pipe(Effect.orElseSucceed(() => false))) {
+				const read = yield* OkfitConfig.read(candidate).pipe(
+					Effect.catchIf(
+						(e): e is ConfigCodecError | ConfigValidationError | ConfigFileReadError =>
+							e instanceof ConfigCodecError || e instanceof ConfigValidationError || e instanceof ConfigFileReadError,
+						(cause) => Effect.fail(new ConfigMalformedError({ path: candidate, cause })),
+					),
+				);
+				localConfig = Option.some(read);
+				localPath = candidate;
+			}
+		}
+		const loaded: ReadonlyArray<ConfigSourceInfo> = [
+			...(discoveredSource === undefined
+				? []
+				: [
+						{
+							path: discoveredSource.path,
+							tier: Option.isSome(input.explicitConfigPath) ? "project" : tierOfResolver(discoveredSource.resolver),
+						} as const,
+					]),
+			...(localPath === undefined ? [] : [{ path: localPath, tier: "local" } as const]),
+		];
+		const effectiveFile: OkfitConfig = Option.match(localConfig, {
+			onNone: () => fileConfig,
+			onSome: (local) => OkfitConfig.merge(fileConfig, local),
+		});
+
+		const profileName = effectiveFile.bundle?.profile ?? DEFAULT_PROFILE_NAME;
 		const profile = profileName === "none" ? Option.none() : Profiles.get(profileName);
 		if (profileName !== "none" && Option.isNone(profile)) {
 			yield* Console.error(`warning: unknown profile "${profileName}"; continuing with defaults`);
@@ -86,7 +142,7 @@ export const resolveProjectConfig = (
 			onNone: () => OkfitConfig.DEFAULTS,
 			onSome: (p) => OkfitConfig.merge(OkfitConfig.DEFAULTS, p.config),
 		});
-		const merged = OkfitConfig.merge(base, fileConfig);
+		const merged = OkfitConfig.merge(base, effectiveFile);
 
 		const discovered: Option.Option<DiscoveredConfig> =
 			discoveredSource === undefined
@@ -113,5 +169,8 @@ export const resolveProjectConfig = (
 			profileName,
 			discovered,
 			configPath: discoveredSource?.path,
+			sources: loaded,
+			fileConfig,
+			localConfig,
 		};
 	});

@@ -11,6 +11,8 @@ export type { AppDirs, Xdg, XdgEnvError } from "@effected/xdg";
 export type { DiscoveredConfig } from "./config/anchor.js";
 export { resolveBundleRoot, resolveProjectRoot } from "./config/anchor.js";
 export { buildConfigLayer, provideConfig } from "./config/layer.js";
+export type { ConfigSourceInfo } from "./config/local.js";
+export { localConfigPath } from "./config/local.js";
 export type { ResolveProjectConfigInput, ResolvedProjectConfig } from "./config/resolve.js";
 export { DEFAULT_PROFILE_NAME, resolveProjectConfig } from "./config/resolve.js";
 export { escapesBundle, escapesRoot } from "./confinement.js";
