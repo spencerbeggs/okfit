@@ -9,7 +9,6 @@ import type { Digest } from "effect/crypto";
 import { changedFiles } from "../changedDuringLoad.js";
 import { guardWrite } from "../config/access.js";
 import type { BundleEntry } from "../config/set.js";
-import { escapesBundle } from "../confinement.js";
 import { rerecordBodyDigest } from "../edits/bodyDigest.js";
 import type { BundleReadOnlyError } from "../errors.js";
 import { MigrationWriteError } from "../errors.js";
@@ -89,24 +88,41 @@ const readKeepingBom = (root: string, file: string) =>
 	);
 
 /**
- * The reason a file is not written because it is, or sits under, a link: its real path is not `join(root, file)`.
- * Nothing is ever written through a link, even one that stays in the bundle: a link loads as its own concept and its
- * links resolve from the link's directory, so a rewrite through it would change what the target's links mean. A path
- * that cannot be resolved is not a link here (the read that follows reports it).
+ * What the kit's write rule says about `file` under `root`, asked as data before the write (`AtomicFile.checkConfined`:
+ * a link at the file or at any directory below the root is refused, exactly as the write that follows). `undefined`
+ * when the write would be confined. A refusal says a link refused it, not where it leads, so this names the target:
+ * `{ escapes: true }` for a link that leaves the root or dangles, otherwise `{ escapes: false, inside }` with the
+ * root-relative real path. A path that cannot be resolved is not a link here (the read that follows reports it).
  */
-const linkedReason = (root: string, file: string) =>
+const linkVerdict = (root: string, file: string) =>
 	Effect.gen(function* () {
 		const fs = yield* FileSystem.FileSystem;
 		const path = yield* Path.Path;
-		const real = yield* fs.realPath(path.join(root, file));
-		const expected = path.join(yield* fs.realPath(root), file);
-		if (real === expected) return undefined;
-		const realRoot = yield* fs.realPath(root);
-		const inside = path.relative(realRoot, real);
-		// A link that leaves the bundle has its own refusal (`linksOut`), reported by the confined read and `escapesBundle`.
-		if (inside.startsWith("..") || path.isAbsolute(inside)) return undefined;
-		return `${file} is a link to ${inside}, so it is not written; fix the file it points to`;
-	}).pipe(Effect.orElseSucceed(() => undefined));
+		const confinement = yield* AtomicFile.checkConfined(path.join(root, file), { confineTo: root });
+		if (confinement._tag === "Confined") return undefined;
+		const real = yield* fs.realPath(path.join(root, file)).pipe(Effect.option);
+		if (Option.isNone(real)) return { escapes: true } as const;
+		const inside = path.relative(yield* fs.realPath(root), real.value);
+		return inside.startsWith("..") || path.isAbsolute(inside)
+			? ({ escapes: true } as const)
+			: ({ escapes: false, inside } as const);
+	});
+
+/** The reason a file that is, or sits under, a link to `inside` (root-relative, in the bundle) is not written. */
+const aliasReason = (file: string, inside: string) =>
+	`${file} is a link to ${inside}, so it is not written; fix the file it points to`;
+
+/**
+ * The reason a file is not written because it is, or sits under, a link that stays inside the bundle. Nothing is ever
+ * written through a link, even one that stays in the bundle: a link loads as its own concept and its links resolve from
+ * the link's directory, so a rewrite through it would change what the target's links mean. A link that leaves the
+ * bundle has its own refusal (`linksOut`), reported by the confined read, so it is `undefined` here.
+ */
+const linkedReason = (root: string, file: string) =>
+	linkVerdict(root, file).pipe(
+		Effect.map((verdict) => (verdict === undefined || verdict.escapes ? undefined : aliasReason(file, verdict.inside))),
+		Effect.orElseSucceed(() => undefined),
+	);
 
 interface Refusal {
 	file: string;
@@ -423,9 +439,14 @@ export const writeMigrationPlan = Effect.fn("okfit/migrate/writePlan")(function*
 	/** Why this edit must not be written now, or `undefined` when it may be. */
 	const withheld = (edit: MigrationFixPlan["edits"][number]) =>
 		Effect.gen(function* () {
-			if (yield* escapesBundle(bundle, edit.path)) return linksOut(edit.path);
-			const linked = yield* linkedReason(bundle.root, edit.path);
-			if (linked !== undefined) return linked;
+			// The load diagnostic answers first; the kit's write rule decides every other case, a link that appeared after
+			// the load included. A link that leaves the bundle, or dangles, is `linksOut`; one that stays is named.
+			if (bundle.diagnostics.some((entry) => entry.code === "symlink-escape" && entry.file === edit.path)) {
+				return linksOut(edit.path);
+			}
+			const verdict = yield* linkVerdict(bundle.root, edit.path);
+			if (verdict?.escapes === true) return linksOut(edit.path);
+			if (verdict !== undefined) return aliasReason(edit.path, verdict.inside);
 			const current = yield* readKeepingBom(bundle.root, edit.path);
 			if ("reason" in current) return current.reason;
 			// A file already holding the intended text (a link inside the bundle names it twice) is not a lost update.

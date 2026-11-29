@@ -31,9 +31,10 @@
  * @packageDocumentation
  */
 
+import { AtomicFile } from "@effected/files";
 import type { Git } from "@effected/git";
 import { LspUri } from "@effected/lsp";
-import { ConfinementError, Status, readConfinedString } from "@okfit/core";
+import { Status } from "@okfit/core";
 import type { FileSystem, Path } from "effect";
 import { DateTime, Effect, Option, Result, Schema, Semaphore } from "effect";
 import type { Digest } from "effect/crypto";
@@ -252,21 +253,22 @@ const handleApplyMigrationFix = (
 		}
 		// An unopened file carries no version for the client to check, so re-read it now: a disk change since the
 		// revalidate would land the range on different text. The engine's write-time recheck does not run here, because
-		// the client performs the write.
+		// the client performs the write, so the read asks the write's own rule: `AtomicFile.readText` with `confineTo`
+		// refuses a link at the file or above it (the plan never edits one) and checks again after the read.
 		if (Option.isNone(current)) {
-			const onDisk = yield* readConfinedString(handle.bundleRoot, path.value).pipe(
+			const onDisk = yield* AtomicFile.readText(path.value, { confineTo: handle.bundleRoot }).pipe(
 				Effect.mapError(
 					(error) =>
 						new LspError({
 							code: -32803,
 							message:
-								error instanceof ConfinementError
+								error.reason._tag === "PermissionDenied" && error.reason.module === "AtomicFile"
 									? `${relative} links out of the bundle or changed while it was read; it is not edited`
 									: error.message,
 						}),
 				),
 			);
-			if (onDisk !== edit.before) {
+			if (withoutBom(onDisk.text) !== edit.before) {
 				return yield* failWith("the file changed on disk while the fix was planned; try again");
 			}
 		}

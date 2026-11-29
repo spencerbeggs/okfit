@@ -602,6 +602,9 @@ importers:
       '@effected/config-file':
         specifier: file:../../../effected/packages/config-file/dist/prod/npm/pkg
         version: file:../effected/packages/config-file/dist/prod/npm/pkg(@effected/glob@0.23.1(effect@4.1.7))(@effected/jsonc@0.25.0(effect@4.1.7))(@effected/toml@0.20.0(effect@4.1.7))(@effected/walker@0.32.0(@effected/glob@0.23.1(effect@4.1.7))(effect@4.1.7))(@effected/yaml@0.31.0(effect@4.1.7))(effect@4.1.7)
+      '@effected/files':
+        specifier: file:../../../effected/packages/files/dist/prod/npm/pkg
+        version: file:../effected/packages/files/dist/prod/npm/pkg(effect@4.1.7)
       '@effected/git':
         specifier: catalog:effected:exact
         version: 0.34.0(effect@4.1.7)
