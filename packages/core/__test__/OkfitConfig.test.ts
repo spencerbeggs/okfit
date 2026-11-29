@@ -409,7 +409,7 @@ path = "kit"
 
 	it("accepts valid checkout branch names and refuses each rule's violation, naming the value", () => {
 		const branch = (value: string) => decodeConfig({ checkouts: { kit: { repo: "a/b", path: "x", branch: value } } });
-		for (const ok of ["main", "release/1.x", "feature/a-b_c"]) {
+		for (const ok of ["main", "release/1.x", "feature/a-b_c", "@", "HEAD"]) {
 			assert.strictEqual(branch(ok).checkouts?.kit?.branch, ok);
 		}
 		const refused: ReadonlyArray<readonly [string, RegExp]> = [
@@ -425,10 +425,17 @@ path = "kit"
 			["a*b", /"\*"/],
 			["a[b", /"\["/],
 			["a\\b", /backslash|\\\\/],
-			["/a", /"\/"/],
-			["a/", /"\/"/],
-			["a.", /"\."/],
+			["/a", /empty/],
+			["a/", /empty/],
+			["a//b", /empty/],
+			[".a", /starts with "\."/],
+			["a/.b", /starts with "\."/],
+			["a/.b/c", /starts with "\."/],
+			["a.", /ends with "\."/],
 			["a.lock", /\.lock/],
+			["a.lock/b", /\.lock/],
+			["a\u007fb", /control/],
+			["a\u00a0b", /whitespace/],
 			["a@{b", /@\{/],
 		];
 		for (const [value, message] of refused) {

@@ -485,6 +485,33 @@ describe("resolveBundleSet: access, declaredIn", () => {
 		),
 	);
 
+	it.effect("the new checkout fields follow the local overlay and a not-mounted state", () =>
+		withDir("okfit-set-", (dir) =>
+			Effect.gen(function* () {
+				yield* writeTree(dir, {
+					"okfit.toml": '[checkouts.proj]\nrepo = "o/proj"\npath = "proj"\nkind = "clone"\nbranch = "main"\n',
+					"okfit.local.toml":
+						'[checkouts.proj]\nrepo = "o/proj"\npath = "proj"\nkind = "clone"\nbranch = "dev"\n[checkouts.mine]\nrepo = "o/mine"\npath = "mine"\nkind = "submodule"\nbranch = "x"\nbundles = ["aa"]\nlayout = "L"\nstart_here = "s.md"\n',
+				});
+				const set = yield* setAt(dir);
+				const byName = new Map(set.checkouts.map((c) => [c.name, c]));
+				const mine = byName.get("mine");
+				assert.strictEqual(mine?.declaredIn, "local");
+				assert.strictEqual(mine?.state, "not-mounted");
+				assert.strictEqual(mine?.managed, true);
+				assert.deepStrictEqual(mine?.branch, Option.some("x"));
+				assert.deepStrictEqual(mine?.bundles, Option.some(["aa"]));
+				assert.deepStrictEqual(mine?.layout, Option.some("L"));
+				assert.deepStrictEqual(mine?.startHere, Option.some("s.md"));
+				const proj = byName.get("proj");
+				assert.strictEqual(proj?.declaredIn, "project");
+				assert.deepStrictEqual(proj?.branch, Option.some("dev"));
+				assert.strictEqual(proj?.managed, true);
+				assert.strictEqual(proj?.state, "not-mounted");
+			}),
+		),
+	);
+
 	it.effect("declaredIn is local when the entry's key is absent from the project file", () =>
 		withDir("okfit-set-", (dir) =>
 			Effect.gen(function* () {

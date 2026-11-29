@@ -291,8 +291,11 @@ const branchNameProblem = (value: string): string | undefined => {
 	if (value.startsWith("-")) return 'starts with "-"';
 	const forbidden = ["~", "^", ":", "?", "*", "[", "\\"].find((character) => value.includes(character));
 	if (forbidden !== undefined) return `contains ${JSON.stringify(forbidden)}`;
-	if (value.startsWith("/") || value.endsWith("/")) return 'starts or ends with "/"';
-	if (value.endsWith(".") || value.endsWith(".lock")) return 'ends with "." or ".lock"';
+	const components = value.split("/");
+	if (components.some((component) => component === "")) return 'has an empty "/"-separated component';
+	if (components.some((component) => component.startsWith("."))) return 'has a component that starts with "."';
+	if (components.some((component) => component.endsWith(".lock"))) return 'has a component that ends with ".lock"';
+	if (value.endsWith(".")) return 'ends with "."';
 	if (value.includes("@{")) return 'contains "@{"';
 	return undefined;
 };

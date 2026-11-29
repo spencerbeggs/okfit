@@ -110,7 +110,10 @@ export interface CheckoutEntry {
 	readonly repoRaw: string;
 	/** The remote branch to follow (`branch`); `None` means the remote's default branch. */
 	readonly branch: Option.Option<string>;
-	/** Whether okfit manages this checkout's git state: `kind` is `submodule` or `clone`, never `path`. */
+	/**
+	 * Whether okfit manages this checkout's git state: `kind` is `submodule` or `clone`, never `path`. This is the
+	 * declaration, not the state, so a caller checks `state` before running anything.
+	 */
 	readonly managed: boolean;
 	/** The consumer's `bundles = [...]` as written; `None` when the key is omitted. */
 	readonly bundles: Option.Option<ReadonlyArray<string>>;
