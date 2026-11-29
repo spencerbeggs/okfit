@@ -3,7 +3,7 @@ import { DateTime, Schema } from "effect";
 import { ENGINE_VERSION } from "../version.js";
 import type { Distribution } from "./distribution.js";
 import { DistributionField } from "./distribution.js";
-import { JsonBundle, JsonConfigSource } from "./json.js";
+import { JsonBundle, JsonConfigSource, copyConfigSources } from "./json.js";
 
 /** One entry of the `items` array. @public */
 export const StaleItem = Schema.Struct({
@@ -156,6 +156,6 @@ export const staleSetEnvelope = (input: {
 		items,
 		malformed,
 		bundles: input.bundles,
-		config_sources: input.configSources.map(({ path, tier }) => ({ path, tier })),
+		config_sources: copyConfigSources(input.configSources),
 	};
 };

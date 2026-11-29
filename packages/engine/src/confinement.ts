@@ -72,7 +72,13 @@ export const classifyLink = Effect.fn("okfit/confinement/classifyLink")(function
 	const path = yield* Path.Path;
 	const absolute = path.join(root, file);
 	const confinement = yield* AtomicFile.checkConfined(absolute, { confineTo: root });
-	if (confinement._tag === "Confined") return { _tag: "Confined" } as LinkClassification;
+	if (confinement._tag === "Confined") {
+		const confined: LinkClassification = { _tag: "Confined" };
+		return confined;
+	}
 	const placed = yield* relativeWithin(root, absolute);
-	return (Option.isNone(placed) ? { _tag: "Outside" } : { _tag: "Inside", inside: placed.value }) as LinkClassification;
+	const classified: LinkClassification = Option.isNone(placed)
+		? { _tag: "Outside" }
+		: { _tag: "Inside", inside: placed.value };
+	return classified;
 });

@@ -6,7 +6,7 @@ import { Schema } from "effect";
 import { ENGINE_VERSION } from "../version.js";
 import type { Distribution } from "./distribution.js";
 import { DistributionField } from "./distribution.js";
-import { JsonBundle, JsonConfigSource } from "./json.js";
+import { JsonBundle, JsonConfigSource, copyConfigSources } from "./json.js";
 
 /** The two keys every query envelope gains for a run over a bundle set; both are omitted otherwise. */
 const SET_FIELDS = {
@@ -20,9 +20,7 @@ const setKeys = (input: {
 	readonly configSources?: ReadonlyArray<JsonConfigSource>;
 }) => ({
 	...(input.bundles === undefined ? {} : { bundles: input.bundles }),
-	...(input.configSources === undefined
-		? {}
-		: { config_sources: input.configSources.map(({ path, tier }) => ({ path, tier })) }),
+	...(input.configSources === undefined ? {} : { config_sources: copyConfigSources(input.configSources) }),
 });
 
 /**

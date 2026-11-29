@@ -58,6 +58,14 @@ export const JsonConfigSource = Schema.Struct({ path: Schema.String, tier: Schem
 /** @public */
 export type JsonConfigSource = typeof JsonConfigSource.Type;
 
+/**
+ * The `config_sources` array of an envelope: a fresh copy of each entry carrying only `path` and `tier`.
+ *
+ * @internal
+ */
+export const copyConfigSources = (sources: ReadonlyArray<JsonConfigSource>): Array<JsonConfigSource> =>
+	sources.map(({ path, tier }) => ({ path, tier }));
+
 /** @public */
 export const JsonSummary = Schema.Struct({
 	conformance_errors: Schema.Number,
@@ -213,9 +221,7 @@ export const json = (input: {
 		root: input.root,
 		profile: input.profile,
 		...(input.bundles === undefined ? {} : { bundles: input.bundles }),
-		...(input.configSources === undefined
-			? {}
-			: { config_sources: input.configSources.map(({ path, tier }) => ({ path, tier })) }),
+		...(input.configSources === undefined ? {} : { config_sources: copyConfigSources(input.configSources) }),
 		exit_code: input.exitCode,
 		...(input.target === undefined ? {} : { target: input.target }),
 		...(input.fixes === undefined ? {} : { fixes: input.fixes }),

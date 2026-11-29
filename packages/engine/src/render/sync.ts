@@ -4,7 +4,7 @@ import { SkipReason } from "../sync/run.js";
 import { ENGINE_VERSION } from "../version.js";
 import type { Distribution } from "./distribution.js";
 import { DistributionField } from "./distribution.js";
-import { JsonBundle, JsonConfigSource } from "./json.js";
+import { JsonBundle, JsonConfigSource, copyConfigSources } from "./json.js";
 
 /** @public */
 export const SyncModeEnvelope = Schema.Struct({
@@ -150,9 +150,7 @@ export const syncEnvelope = (input: {
 	...(input.publication === undefined ? {} : { publication: input.publication }),
 	...(input.result?.clockBehind === undefined ? {} : { clock_behind: toClockBehind(input.result.clockBehind) }),
 	...(input.bundles === undefined ? {} : { bundles: input.bundles }),
-	...(input.configSources === undefined
-		? {}
-		: { config_sources: input.configSources.map(({ path, tier }) => ({ path, tier })) }),
+	...(input.configSources === undefined ? {} : { config_sources: copyConfigSources(input.configSources) }),
 	...(input.perBundle === undefined
 		? {}
 		: {

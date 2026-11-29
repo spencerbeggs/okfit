@@ -109,14 +109,14 @@ export const staleCommand = Command.make(
 				if (input.format === "json") {
 					// One bundle in the run: its root, profile and OKF version, as for a single-bundle project.
 					const [sole] = entries.length === 1 ? entries : [];
-					const soleBundle_ = sole === undefined ? undefined : loaded.get(sole.name);
+					const soleLoaded = sole === undefined ? undefined : loaded.get(sole.name);
 					const envelope = staleSetEnvelope({
 						okfitVersion: CLI_VERSION,
 						producer: "okfit",
-						okfVersion: soleBundle_ === undefined ? null : Option.getOrNull(OkfVersion.declared(soleBundle_)),
+						okfVersion: soleLoaded === undefined ? null : Option.getOrNull(OkfVersion.declared(soleLoaded)),
 						root: sole === undefined ? set.projectRoot : sole.root,
 						profile:
-							sole === undefined || soleBundle_ === undefined
+							sole === undefined || soleLoaded === undefined
 								? null
 								: Option.match(sole.profile, { onNone: () => null, onSome: (p) => p.name }),
 						now,

@@ -1,8 +1,9 @@
-import type { OkfitConfig } from "@okfit/core";
+import type { Access, OkfitConfig } from "@okfit/core";
 import { CONFIG_SCHEMA_VERSION } from "@okfit/core";
 import { Schema } from "effect";
 import type { ContextBundle } from "../config/contextBundles.js";
-import { JsonConfigSource } from "./json.js";
+import type { BundleState } from "../config/set.js";
+import { JsonConfigSource, copyConfigSources } from "./json.js";
 
 /** One enumerated value of a `fields[]` entry. @public */
 export const ContextFieldValue = Schema.Struct({
@@ -84,8 +85,8 @@ export type ContextTrust = typeof ContextTrust.Type;
 export const ContextBundleEnvelope = Schema.Struct({
 	name: Schema.String,
 	path: Schema.String,
-	access: Schema.Literals(["read", "read-write"]),
-	state: Schema.Literals(["present", "not-mounted", "invalid"]),
+	access: Schema.Literals(["read", "read-write"] satisfies ReadonlyArray<Access>),
+	state: Schema.Literals(["present", "not-mounted", "invalid"] satisfies ReadonlyArray<BundleState>),
 	declared_in: Schema.Literals(["project", "local"]),
 	description: Schema.NullOr(Schema.String),
 	purpose: Schema.NullOr(Schema.String),
@@ -233,7 +234,5 @@ export const contextEnvelope = (input: {
 					purpose: bundle.purpose ?? null,
 				})),
 			}),
-	...(input.configSources === undefined
-		? {}
-		: { config_sources: input.configSources.map(({ path, tier }) => ({ path, tier })) }),
+	...(input.configSources === undefined ? {} : { config_sources: copyConfigSources(input.configSources) }),
 });

@@ -4,7 +4,7 @@ import type { ConceptRef, SetGraph } from "../graph/runSet.js";
 import { ENGINE_VERSION } from "../version.js";
 import type { Distribution } from "./distribution.js";
 import { DistributionField } from "./distribution.js";
-import { JsonBundle, JsonConfigSource } from "./json.js";
+import { JsonBundle, JsonConfigSource, copyConfigSources } from "./json.js";
 
 /** One entry of the `nodes` array. @public */
 export const GraphNodeEnvelope = Schema.Struct({
@@ -160,6 +160,6 @@ export const graphSetEnvelope = (input: {
 		edges,
 		cross_edges: input.graph.cross.map((edge) => ({ from: ref(edge.from), to: ref(edge.to), via: edge.via })),
 		bundles: input.bundles,
-		config_sources: input.configSources.map(({ path, tier }) => ({ path, tier })),
+		config_sources: copyConfigSources(input.configSources),
 	};
 };
