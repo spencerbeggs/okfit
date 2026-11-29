@@ -5,10 +5,11 @@ import { NotInteractive } from "@effected/cli-kit";
 import { CliUiTest } from "@effected/cli-kit/ui/testing";
 import { Git } from "@effected/git";
 import { OkfitConfig } from "@okfit/core";
-import type { SyncOptions } from "@okfit/engine";
+import type { BundleEntry, SyncOptions } from "@okfit/engine";
 import { Derivation, GitHistory } from "@okfit/profiles";
 import { Console, DateTime, Effect, Exit, Fiber, Layer, Option } from "effect";
 import { syncWithConfirm, writeCount } from "../../src/commands/sync-confirm.js";
+import { entryOf } from "../utils/entry.js";
 import { FILES, withBundle } from "../utils/picker.js";
 import { TestPlatform } from "../utils/platform.js";
 
@@ -27,8 +28,9 @@ const fakes = (root: string) =>
 		TestPlatform,
 	);
 
-const options = (root: string, extra: Partial<SyncOptions> = {}): SyncOptions => ({
+const options = (root: string, extra: Partial<SyncOptions> = {}): SyncOptions & { readonly entry: BundleEntry } => ({
 	bundleRoot: root,
+	entry: entryOf(root),
 	config: OkfitConfig.DEFAULTS,
 	modes: new Set(["index"] as const),
 	dryRun: false,

@@ -1,7 +1,7 @@
 // `okfit sync` over a bundle set (multi-bundle slice 1, task 10): per-bundle runs, the read-only guard and the JSON
 // envelope's `by_bundle`. Spawns the built bin over the scenario of `utils/set.ts` in a git repository.
 
-import { readFile } from "node:fs/promises";
+import { readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { assert, describe, it } from "@effect/vitest";
 import { Effect } from "effect";
@@ -153,6 +153,98 @@ describe("okfit sync over a bundle set", () => {
 					["patterns", true],
 				],
 			);
+		}).pipe(Effect.provide(TestPlatform)),
+	);
+	it.effect("a declared bundle that is not mounted is a note on stderr, so --format json is one document", () =>
+		Effect.gen(function* () {
+			const sandbox = yield* repoWith(setProject());
+			yield* Effect.promise(() => rm(join(sandbox.cwd, "private"), { recursive: true }));
+			const result = yield* runOkfit(["sync", "--only", "index", "--dry-run", "--format", "json"], sandbox);
+			assert.strictEqual(result.exitCode, 0, result.stderr);
+			const envelope = JSON.parse(result.stdout) as SyncJson;
+			assert.deepStrictEqual(
+				envelope.by_bundle.map((b) => b.bundle),
+				["okf", "kit", "patterns"],
+			);
+			assert.include(result.stderr, "bundle private (private): not mounted");
+			// control: in text the same line is still there, on stderr
+			const text = yield* runOkfit(["sync", "--only", "index", "--dry-run"], sandbox);
+			assert.include(text.stderr, "bundle private (private): not mounted");
+			assert.notInclude(text.stdout, "not mounted");
+		}).pipe(Effect.provide(TestPlatform)),
+	);
+
+	it.effect("the top level is the own bundle's even when the other bundles were skipped as read-only", () =>
+		Effect.gen(function* () {
+			const sandbox = yield* repoWith({ ...setProject({ sharedAccess: "read" }), ...withOwnSubdir });
+			const result = yield* runOkfit(["sync", "--only", "index", "--dry-run", "--format", "json"], sandbox);
+			assert.strictEqual(result.exitCode, 0, result.stderr);
+			const envelope = JSON.parse(result.stdout) as SyncJson;
+			// okf and private ran; kit and patterns were skipped
+			assert.deepStrictEqual(
+				envelope.by_bundle.map((b) => b.bundle),
+				["okf", "private"],
+			);
+			assert.deepStrictEqual(envelope.index.written, ["index.md", "sub/index.md"]);
+		}).pipe(Effect.provide(TestPlatform)),
+	);
+
+	it.effect("with no own bundle all three top-level keys are the not-selected value, even with bundles skipped", () =>
+		Effect.gen(function* () {
+			const noOwn = {
+				...setProject({ sharedAccess: "read" }),
+				"okfit.toml": [
+					'repo = "acme/app"',
+					"[checkouts.shared]",
+					'repo = "acme/shared"',
+					'path = "bundles/shared"',
+					'access = "read"',
+					"",
+				].join("\n"),
+			};
+			const sandbox = yield* repoWith(noOwn);
+			const result = yield* runOkfit(["sync", "--dry-run", "--format", "json"], sandbox);
+			assert.strictEqual(result.exitCode, 0, result.stderr);
+			const envelope = JSON.parse(result.stdout) as SyncJson;
+			const notSelected = { selected: false, written: [], unchanged: [], migrated: [], skipped: [] };
+			for (const mode of [envelope.generated, envelope.index, (envelope as unknown as { log: Mode }).log]) {
+				assert.deepStrictEqual(mode, notSelected);
+			}
+			// only the local bundle ran, and it is not the project's own
+			assert.deepStrictEqual(
+				envelope.by_bundle.map((b) => b.bundle),
+				["private"],
+			);
+		}).pipe(Effect.provide(TestPlatform)),
+	);
+
+	it.effect("one writable bundle running beside skipped read-only ones prints no heading", () =>
+		Effect.gen(function* () {
+			const sandbox = yield* repoWith(setProject({ sharedAccess: "read" }));
+			const one = yield* runOkfit(["sync", "--only", "index", "--dry-run", "--no-local"], sandbox);
+			assert.strictEqual(one.exitCode, 0, one.stderr);
+			assert.notInclude(one.stdout, "bundle okf");
+			assert.include(one.stdout, "index:");
+			assert.include(one.stderr, 'note: skipped bundle "kit"');
+			// control: with two writable bundles the headings are there
+			const two = yield* runOkfit(["sync", "--only", "index", "--dry-run"], sandbox);
+			assert.include(two.stdout, "bundle okf (okf)");
+			assert.include(two.stdout, "bundle private (private)");
+		}).pipe(Effect.provide(TestPlatform)),
+	);
+	it.effect("--publication acts on one bundle: with several present it names them and asks for --bundle", () =>
+		Effect.gen(function* () {
+			const sandbox = yield* repoWith(setProject());
+			const result = yield* runOkfit(["sync", "--publication", "publications/p"], sandbox);
+			assert.strictEqual(result.exitCode, 64, result.stderr);
+			assert.include(
+				result.stderr,
+				"--publication acts on one bundle; name it with --bundle (okf, private, kit, patterns)",
+			);
+			const closed = yield* repoWith(setProject({ sharedAccess: "read" }));
+			const refused = yield* runOkfit(["sync", "--publication", "publications/p", "--bundle", "kit"], closed);
+			assert.strictEqual(refused.exitCode, 64, refused.stderr);
+			assert.include(refused.stderr, 'Bundle "kit" is read-only');
 		}).pipe(Effect.provide(TestPlatform)),
 	);
 });

@@ -215,10 +215,12 @@ export const syncCommand = Command.make(
 					? { writable: selected.filter((entry) => entry.state === "present"), skipped: [] }
 					: writablePresent(selected);
 				const results: Array<{ readonly entry: BundleEntry; readonly result: SyncResult }> = [];
-				const grouped = selected.length > 1;
+				// A bundle skipped as read-only is a note, not part of the run: headings only when more than one bundle is.
+				const grouped = selected.length - skipped.length > 1;
 				for (const entry of selected) {
 					if (entry.state === "not-mounted") {
-						yield* Console.log(notMountedLine(set, entry, path));
+						// A note, like the skipped one: on stderr in every format, so a JSON document is all of stdout.
+						yield* Console.error(notMountedLine(set, entry, path));
 						continue;
 					}
 					if (!writable.includes(entry)) continue;
@@ -259,7 +261,7 @@ export const syncCommand = Command.make(
 					// `by_bundle` carries every bundle that ran.
 					const [only] = results;
 					const primary =
-						results.length === 1
+						selected.length === 1
 							? only
 							: results.find((entry) => Option.isSome(project.own) && entry.entry.name === project.own.value.name);
 					const loaded = yield* loadedByName(set);
@@ -267,7 +269,7 @@ export const syncCommand = Command.make(
 						okfitVersion: CLI_VERSION,
 						root: displayRoot(
 							cwd,
-							results.length === 1 && only !== undefined ? only.result.bundleRoot : set.projectRoot,
+							selected.length === 1 && only !== undefined ? only.result.bundleRoot : set.projectRoot,
 							path,
 						),
 						dryRun: input.dryRun,
