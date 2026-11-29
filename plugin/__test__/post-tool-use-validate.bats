@@ -1044,3 +1044,72 @@ FAILING='{"schema":1,"exit_code":2,"diagnostics":[{"bundle":"okf","source":"core
 		[ ! -f "$STUB_DIR/validate-invoked" ]
 	done
 }
+
+# A set that has a bundle of its own AND mounted bundles: an edit outside the own bundle, inside a present mounted
+# one, is validated exactly as in a set with no own bundle. An edit inside the own bundle takes the one-bundle path.
+# _ctx_own_set own_root project_root bundles_json
+_ctx_own_set() {
+	_ctx "$1" "$2" | jq -c --argjson b "$3" '. + {bundles:$b}'
+}
+
+@test "own bundle plus a mounted read-write bundle: a failing concept in the mounted bundle is reported" {
+	_stub_cli "$(_ctx_own_set "$REPO_ROOT/own" "$REPO_ROOT" '[{"name":"own","path":"own","access":"read-write","state":"present"},{"name":"okf","path":"okf","access":"read-write","state":"present"}]')" "$FAILING" 2
+	for target in $TARGETS; do
+		rm -f "$STUB_DIR/validate-invoked"
+		_run "$target" "$(render posttooluse.write-clean.json)"
+		assert_stop "$target" "frontmatter-unclosed: type is required"
+		[ -f "$STUB_DIR/validate-invoked" ]
+		[ "$(cat "$STUB_DIR/validate-arg")" = "$REPO_ROOT" ]
+		grep -qx "$REPO_ROOT/okf/modules/example.md" "$STUB_DIR/validate-argv"
+		[[ "$(printf '%s' "$output" | jq -r '.reason // .additionalContext // .hookSpecificOutput.additionalContext')" != *"read-only here"* ]]
+	done
+}
+
+@test "own bundle plus a mounted read-only bundle: the read-only note is present" {
+	_stub_cli "$(_ctx_own_set "$REPO_ROOT/own" "$REPO_ROOT" '[{"name":"own","path":"own","access":"read-write","state":"present"},{"name":"okf","path":"okf","access":"read","state":"present"}]')" "$FAILING" 2
+	for target in $TARGETS; do
+		rm -f "$STUB_DIR/validate-invoked"
+		_run "$target" "$(render posttooluse.write-clean.json)"
+		assert_stop "$target" "frontmatter-unclosed: type is required"
+		assert_stop "$target" "read-only here"
+		[ -f "$STUB_DIR/validate-invoked" ]
+	done
+}
+
+@test "own bundle plus a clean file in a mounted read-only bundle: the note is still sent" {
+	_stub_cli "$(_ctx_own_set "$REPO_ROOT/own" "$REPO_ROOT" '[{"name":"own","path":"own","access":"read-write","state":"present"},{"name":"okf","path":"okf","access":"read","state":"present"}]')" "$CLEAN"
+	for target in $TARGETS; do
+		_run "$target" "$(render posttooluse.write-clean.json)"
+		assert_hook_json '.decision // "none"' none
+		[[ "$(context_text)" == *"read-only here"* ]]
+	done
+}
+
+@test "own bundle plus mounted bundles: a file in none of them is a silent no-op" {
+	_stub_cli "$(_ctx_own_set "$REPO_ROOT/own" "$REPO_ROOT" '[{"name":"own","path":"own","access":"read-write","state":"present"},{"name":"other","path":"other","access":"read-write","state":"present"}]')" "$FAILING" 2
+	for target in $TARGETS; do
+		rm -f "$STUB_DIR/validate-invoked"
+		_run "$target" "$(render posttooluse.write-clean.json)"
+		assert_hook_noop
+		[ ! -f "$STUB_DIR/validate-invoked" ]
+	done
+}
+
+@test "own bundle plus a not-mounted bundle: a file under its path is a silent no-op" {
+	_stub_cli "$(_ctx_own_set "$REPO_ROOT/own" "$REPO_ROOT" '[{"name":"own","path":"own","access":"read-write","state":"present"},{"name":"okf","path":"okf","access":"read-write","state":"not-mounted"}]')" "$FAILING" 2
+	for target in $TARGETS; do
+		rm -f "$STUB_DIR/validate-invoked"
+		_run "$target" "$(render posttooluse.write-clean.json)"
+		assert_hook_noop
+		[ ! -f "$STUB_DIR/validate-invoked" ]
+	done
+}
+
+@test "own bundle plus mounted bundles: a file inside the own bundle keeps the one-bundle path, with no read-only note" {
+	_stub_cli "$(_ctx_own_set "$REPO_ROOT/okf" "$REPO_ROOT" '[{"name":"okf","path":"okf","access":"read-write","state":"present"},{"name":"kit","path":"bundles/kit","access":"read","state":"present"}]')" "$FAILING" 2
+	for target in $TARGETS; do
+		_run "$target" "$(render posttooluse.write-clean.json)"
+		assert_stop "$target" "modules/example.md: 1 conformance error(s)"
+		[[ "$(printf '%s' "$output" | jq -r '.reason // .additionalContext // .hookSpecificOutput.additionalContext')" != *"read-only here"* ]]
+	done
+}

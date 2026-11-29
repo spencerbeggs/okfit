@@ -280,11 +280,27 @@ bundle_root=$(printf '%s' "$context_json" | jq -r '.bundle_root // empty')
 project_root=$(printf '%s' "$context_json" | jq -r '.project_root')
 # A read-only bundle's note, appended to every message this hook sends for a file in it ("" otherwise).
 ro_suffix=""
-# A set with no bundle of its own: the edited file is validated against the declared, present bundle that holds it
-# (`okfit validate <file>` resolves the holder itself). A file in no present bundle, a Bash write, or an envelope
-# with no `bundles` key (an older CLI) is a silent no-op.
+# A file outside the project's own bundle, or any file when the set has no bundle of its own: the edited file is
+# validated against the declared, present bundle that holds it (`okfit validate <file>` resolves the holder itself).
+# A file inside the own bundle takes the single-bundle path below untouched. A file in no present bundle, a Bash
+# write with no own bundle, or an envelope with no `bundles` key (an older CLI) is a silent no-op.
+in_set=0
 if [ -z "$bundle_root" ]; then
 	[ -z "$bash_command" ] || { hook_noop; exit 0; }
+	in_set=1
+elif [ -z "$bash_command" ]; then
+	case "$file_path" in
+		/*)
+			own_dir=$(physical_dir "$bundle_root")
+			own_file=$(physical_path "$file_path")
+			case "$own_file" in
+				"$own_dir"/*) ;;
+				*) in_set=1 ;;
+			esac
+			;;
+	esac
+fi
+if [ "$in_set" -eq 1 ]; then
 	case "$file_path" in
 		/*) set_file=$(physical_path "$file_path") ;;
 		*) hook_noop; exit 0 ;;
