@@ -10,6 +10,8 @@
 export type { AppDirs, Xdg, XdgEnvError } from "@effected/xdg";
 export type { DiscoveredConfig } from "./config/anchor.js";
 export { resolveBundleRoot, resolveProjectRoot } from "./config/anchor.js";
+export type { ContextBundle, ContextSetOptions, ContextSetResult } from "./config/contextBundles.js";
+export { runContextSet } from "./config/contextBundles.js";
 export { buildConfigLayer, provideConfig } from "./config/layer.js";
 export type { ConfigSourceInfo } from "./config/local.js";
 export { localConfigPath } from "./config/local.js";
@@ -47,6 +49,8 @@ export type { ExternalReferencesShape } from "./external/ExternalReferences.js";
 export { ExternalReferences, ReferenceCheck, ReferenceState } from "./external/ExternalReferences.js";
 export type { GraphRunOptions, GraphRunResult } from "./graph/run.js";
 export { runGraph } from "./graph/run.js";
+export type { ConceptRef, SetGraph, SetGraphEdge, SetGraphOptions, SetGraphResult } from "./graph/runSet.js";
+export { runSetGraph } from "./graph/runSet.js";
 export type { ScaffoldFile, ScaffoldOptions } from "./init/scaffold.js";
 export { CONFIG_RELATIVE_PATH, configValue, files, targetPaths } from "./init/scaffold.js";
 export type { MigrationCode, MigrationFinding, MigrationFixKind } from "./migrate/findings.js";
@@ -64,7 +68,15 @@ export { provideDocuments, resolveDocumentPath } from "./overlay/documents.js";
 export type { OverlayDocument, OverlayDocumentsShape } from "./overlay/layer.js";
 export { OverlayDocuments, layerOverlayFileSystem, makeOverlayFileSystem } from "./overlay/layer.js";
 export { OkfitPlatform } from "./platform.js";
-export type { ConceptFilter, ConceptLink, ConceptNeighbor } from "./query/ConceptQuery.js";
+export type {
+	BundleConcept,
+	ConceptFilter,
+	ConceptLink,
+	ConceptNeighbor,
+	SetConceptMember,
+	SetConceptNeighbor,
+	SetNeighbors,
+} from "./query/ConceptQuery.js";
 export { ConceptQuery } from "./query/ConceptQuery.js";
 export {
 	ContextEnvelope,
@@ -156,8 +168,14 @@ export type { ResolvedTarget } from "./targets/resolve.js";
 export { Targets } from "./targets/resolve.js";
 export type { ContextTrustOptions } from "./trust/run.js";
 export { runContextTrust } from "./trust/run.js";
-export type { ReferenceContext, ReferenceResolution } from "./validate/references.js";
-export { lintReferences, resolveReference } from "./validate/references.js";
+export type { LoadedSet, ReferenceContext, ReferenceResolution, ReferenceValue } from "./validate/references.js";
+export {
+	lintReferences,
+	loadSet,
+	referenceContextFor,
+	referenceValues,
+	resolveReference,
+} from "./validate/references.js";
 export type { RunOptions, RunResult } from "./validate/run.js";
 export { Now, run } from "./validate/run.js";
 export type { BundleRun, SetRunOptions, SetRunResult } from "./validate/runSet.js";

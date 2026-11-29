@@ -1,8 +1,8 @@
-import type { ConceptId, DiagnosticSeverity, LoadedBundle, OkfitConfig } from "@okfit/core";
-import { Diagnostic, DiagnosticRange, Graph, OkfitConfig as OkfitConfigNS, Reference } from "@okfit/core";
+import type { BundleLoadError, ConceptId, DiagnosticSeverity, LoadedBundle, OkfitConfig } from "@okfit/core";
+import { Bundle, Diagnostic, DiagnosticRange, Graph, OkfitConfig as OkfitConfigNS, Reference } from "@okfit/core";
 import type { PlatformError } from "effect";
 import { Effect, FileSystem, Option, Path } from "effect";
-import type { ReferenceRoot } from "../config/set.js";
+import type { BundleEntry, BundleSet, ReferenceRoot } from "../config/set.js";
 import { fieldPaths, locateDestination } from "../move/references.js";
 import { confinedReal, realOrAbsent, stripSuffix, withinRoot } from "./repository.js";
 
@@ -178,13 +178,101 @@ const diagnosticFor = (
 };
 
 /**
+ * One value of a bundle that may be a named reference: where it is written (`file`, a bundle-relative path), its text
+ * and its range.
+ *
+ * @public
+ */
+export interface ReferenceValue {
+	readonly file: string;
+	readonly value: string;
+	readonly range: DiagnosticRange | undefined;
+}
+
+/**
+ * Every value of `bundle` that may be a named reference, in file order: `resource`, `sources[].resource` and every path
+ * field the bundle's type declares (the same enumeration `okfit mv` rewrites), then the destination of each body link
+ * that is not a bundle path (a link the graph resolves as `url` or `external`; core classifies `kit:x` as a URL).
+ * The one enumeration behind {@link lintReferences} and the cross-bundle graph.
+ *
+ * @public
+ */
+export const referenceValues = (bundle: LoadedBundle, config: OkfitConfig): ReadonlyArray<ReferenceValue> => {
+	const values: Array<ReferenceValue> = [];
+	for (const [, concept] of bundle.concepts) {
+		for (const field of fieldPaths(concept, config)) {
+			values.push({
+				file: concept.path,
+				value: field.value,
+				range: DiagnosticRange.forFrontmatterPath(concept.document, field.path),
+			});
+		}
+		const source = concept.document.source;
+		for (const link of concept.document.links) {
+			const type = link.node.type;
+			if (link.url === undefined || (type !== "link" && type !== "image" && type !== "definition")) continue;
+			const kind = Graph.resolve(bundle, concept.path, link.url)._tag;
+			if (kind !== "url" && kind !== "external") continue;
+			const { start, end } = link.node.position;
+			const at = locateDestination(source.slice(start.offset, end.offset), link.url, type);
+			const range =
+				at < 0
+					? DiagnosticRange.fromOffset(source, start.offset, end.offset - start.offset)
+					: DiagnosticRange.fromOffset(source, start.offset + at, link.url.length);
+			values.push({ file: concept.path, value: link.url, range });
+		}
+	}
+	return values;
+};
+
+/**
+ * Every present bundle of a set, loaded: what a reference may land in, selected or not.
+ *
+ * @public
+ */
+export interface LoadedSet {
+	/** Loaded bundles by absolute root. */
+	readonly loaded: ReadonlyMap<string, { readonly name: string; readonly bundle: LoadedBundle }>;
+	/** Names of bundles declared only in the local config. */
+	readonly localOnly: ReadonlySet<string>;
+}
+
+/**
+ * Loads every present bundle of `set`, selected or not, so references can land in any of them. A bundle that fails to
+ * load fails the whole load, as a single bundle does today.
+ *
+ * @public
+ */
+export const loadSet = (set: BundleSet): Effect.Effect<LoadedSet, BundleLoadError, FileSystem.FileSystem | Path.Path> =>
+	Effect.gen(function* () {
+		const loaded = new Map<string, { readonly name: string; readonly bundle: LoadedBundle }>();
+		for (const entry of set.bundles) {
+			if (entry.state === "present")
+				loaded.set(entry.root, { name: entry.name, bundle: yield* Bundle.load({ root: entry.root }) });
+		}
+		const localOnly = new Set(set.bundles.filter((entry) => entry.declaredIn === "local").map((entry) => entry.name));
+		return { loaded, localOnly };
+	});
+
+/**
+ * What `entry`'s references resolve against in a set: its own declared roots and the loaded bundles of the whole set.
+ * The one construction behind `runSet` and `runSetGraph`.
+ *
+ * @public
+ */
+export const referenceContextFor = (entry: BundleEntry, set: LoadedSet): ReferenceContext => ({
+	references: entry.references,
+	loaded: set.loaded,
+	localOnly: set.localOnly,
+	declaredIn: entry.declaredIn,
+});
+
+/**
  * The named-reference lints of one bundle: `reference-undeclared`, `reference-not-mounted`, `reference-missing` and
  * `reference-local-only`, each ranged at the value and gated on its own severity.
  *
  * @remarks
- * Reads `resource`, `sources[].resource`, every path field the bundle's type declares (the same enumeration
- * `okfit mv` rewrites) and the destination of every body link that is not a bundle path (a link the graph resolves as
- * `url` or `external`; core classifies `kit:x` as a URL). A bundle that declares no references, or whose four codes
+ * Reads the values {@link referenceValues} enumerates. A bundle that declares no references, or whose four codes
  * are all `off`, is skipped without touching the filesystem.
  *
  * @public
@@ -209,24 +297,6 @@ export const lintReferences = (
 				const found = diagnosticFor(context, severities, file, value, resolution, range);
 				if (found !== undefined) diagnostics.push(found);
 			});
-		for (const [, concept] of bundle.concepts) {
-			for (const field of fieldPaths(concept, config)) {
-				yield* judge(concept.path, field.value, DiagnosticRange.forFrontmatterPath(concept.document, field.path));
-			}
-			const source = concept.document.source;
-			for (const link of concept.document.links) {
-				const type = link.node.type;
-				if (link.url === undefined || (type !== "link" && type !== "image" && type !== "definition")) continue;
-				const kind = Graph.resolve(bundle, concept.path, link.url)._tag;
-				if (kind !== "url" && kind !== "external") continue;
-				const { start, end } = link.node.position;
-				const at = locateDestination(source.slice(start.offset, end.offset), link.url, type);
-				const range =
-					at < 0
-						? DiagnosticRange.fromOffset(source, start.offset, end.offset - start.offset)
-						: DiagnosticRange.fromOffset(source, start.offset + at, link.url.length);
-				yield* judge(concept.path, link.url, range);
-			}
-		}
+		for (const found of referenceValues(bundle, config)) yield* judge(found.file, found.value, found.range);
 		return diagnostics;
 	});

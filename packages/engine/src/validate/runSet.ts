@@ -1,12 +1,11 @@
 import type { Git, GitCommandError, UnknownRefError } from "@effected/git";
-import type { BundleLoadError, Diagnostic, LoadedBundle } from "@okfit/core";
-import { Bundle } from "@okfit/core";
+import type { BundleLoadError, Diagnostic } from "@okfit/core";
 import type { ConceptOutsideRepositoryError, GitHistory, GitHistoryError } from "@okfit/profiles";
 import type { DateTime, FileSystem, Path, PlatformError } from "effect";
 import { Effect, Option } from "effect";
 import type { Digest } from "effect/crypto";
 import type { BundleEntry, BundleSet } from "../config/set.js";
-import type { ReferenceContext } from "./references.js";
+import { loadSet, referenceContextFor } from "./references.js";
 import type { RunResult } from "./run.js";
 import { run } from "./run.js";
 
@@ -79,14 +78,8 @@ export const runSet = (
 	Effect.gen(function* () {
 		// Load every present bundle of the set first, selected or not: a reference may land in a bundle that is not
 		// being validated, and it must still read as a concept (and as a local-only one).
-		const present = options.set.bundles.filter((entry) => entry.state === "present");
-		const loaded = new Map<string, { readonly name: string; readonly bundle: LoadedBundle }>();
-		for (const entry of present) {
-			loaded.set(entry.root, { name: entry.name, bundle: yield* Bundle.load({ root: entry.root }) });
-		}
-		const localOnly = new Set(
-			options.set.bundles.filter((entry) => entry.declaredIn === "local").map((entry) => entry.name),
-		);
+		const loadedSet = yield* loadSet(options.set);
+		const { loaded } = loadedSet;
 		const runs: Array<BundleRun> = [];
 		for (const entry of options.bundles) {
 			const own = loaded.get(entry.root);
@@ -94,12 +87,7 @@ export const runSet = (
 				runs.push({ entry, result: Option.none() });
 				continue;
 			}
-			const references: ReferenceContext = {
-				references: entry.references,
-				loaded,
-				localOnly,
-				declaredIn: entry.declaredIn,
-			};
+			const references = referenceContextFor(entry, loadedSet);
 			const result = yield* run({
 				root: entry.root,
 				bundle: own.bundle,
