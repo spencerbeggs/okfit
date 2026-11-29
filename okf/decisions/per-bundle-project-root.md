@@ -18,11 +18,11 @@ sources:
     title: The design questions this Decision answers.
 generated:
   by: okfit/claude-code
-  at: 2026-11-29T08:28:43Z
+  at: 2026-11-29T09:16:56Z
 status: draft
 x-okfit-integrity:
   generated:
-    body: dd46fe1d061bad43
+    body: ab1e586f187b58ba
 ---
 
 # A bundle's project root is its own, and a reference root widens what okfit may read
@@ -81,22 +81,44 @@ One resolver in the engine applies the rule to every path okfit treats as a
 checkout directory, a bundle root (a checkout's listed or discovered bundle, a
 `[bundles.<n>]` entry, a `bundle_set` discovery and the consumer's own
 `[bundle]`, with no exemption), a bundle's or a checkout's `okfit.toml`, or a
-reference root. It walks the path one segment at a time and only `lstat`s each
-prefix: a link held by a checkout is resolved by its real path and must land
-inside the innermost checkout that holds it (a link to another declared
-checkout's directory leaves too); a consumer's link is followed by its text, so
-a chain that passes through a checkout's link holds that link to its checkout.
-A path that goes through a link that leaves, or cannot be resolved, is refused
-and nothing under the link's target is stat'ed, read, listed, passed to git or
-written: the bundle is `invalid` with one `bundle-config-invalid` finding that
-names the checkout and the link, and a checkout whose own path leaves another
-checkout contributes no bundles and one set-level finding. Every discovery walk,
-the consumer's own included, refuses to traverse such a link. A bundle's config
-must also stay inside the bundle's directory when a checkout contains the
-bundle. No front end hands an `invalid` bundle, or a `not-mounted` one, to a
-loader, a stat or a read; the MCP server and the language server, which serve
-only the `[bundle]` bundle, place it by the same rule first. A directory swapped
-for a link while a command runs is the exposure a single bundle has always had.
+reference root, and `okfit init` places every path it would stat or write by it
+too. It walks the path one segment at a time and makes three kinds of call: an
+`lstat` of each prefix, the `realPath` of a link a checkout holds (which must
+land inside the innermost checkout that holds it; a link to another declared
+checkout's directory leaves too), and the `readLink` of a consumer's link, whose
+text it then walks, so a chain that passes through a checkout's link holds that
+link to its checkout. A `..` in a link's text steps from the real directory the
+walk reached; a `..` in a config path is folded lexically before the walk. A
+path that goes through a link that leaves, or cannot be resolved, is refused,
+and no path okfit derives from config (a bundle root, a config file, a reference
+root, a discovery walk, `init`'s targets) reaches anything under the link's
+target: nothing there is stat'ed, read, listed, passed to git or written. The
+bundle is `invalid` with one `bundle-config-invalid` finding that names the
+checkout and the link, and a checkout whose own path leaves another checkout
+contributes no bundles and one set-level finding. Every discovery walk, the
+consumer's own included, refuses to traverse such a link. A bundle's config must
+also stay inside the bundle's directory when a checkout contains the bundle. No
+front end hands an `invalid` bundle, or a `not-mounted` one, to a loader, a stat
+or a read; the MCP server and the language server, which serve only the
+`[bundle]` bundle, place it by the same rule first, and `okfit init` refuses
+such a target (exit 64) before it creates anything. A path a person types on the
+command line (a `verify` or `mv` target) is checked for existence and real path
+only to find the present bundle that holds it. A directory swapped for a link
+while a command runs is the exposure a single bundle has always had.
+
+**A checkout cannot fail a command by making its own content unreadable.** A
+filesystem failure while judging a path the walk has already entered a checkout
+for (a directory the checkout makes unreadable, a root config or discovery walk
+it makes fail) means containment cannot be proved: the bundle or checkout is
+`invalid` with the finding and the command carries on with the rest of the set.
+The same failure in the consumer's own territory, before the walk enters any
+checkout, propagates as before (exit 3).
+
+**A checkout may not be the project root or contain it.** A declared checkout
+whose real directory is the project root or an ancestor of it (`path = "."`,
+`path = ".."`) would make the consumer's own config and files checkout content;
+it is a `BundleSetConfigError` naming the checkout (exit 64). A checkout outside
+the project, such as `../private-okf`, is allowed.
 
 A checkout must be declared for its content to be treated as untrusted: an
 undeclared submodule is just the consumer's files. The consumer may point

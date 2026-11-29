@@ -18,11 +18,11 @@ sources:
     title: The design questions this Decision answers.
 generated:
   by: okfit/claude-code
-  at: 2026-11-29T08:28:43Z
+  at: 2026-11-29T09:16:56Z
 status: draft
 x-okfit-integrity:
   generated:
-    body: ec62e2c961414346
+    body: b6f963d9558d8344
 ---
 
 # Access is read or read-write, and okfit's own writers refuse a read-only bundle
@@ -43,10 +43,12 @@ Access is `read` or `read-write`.
   `[bundles.<name>]` is read-write unless its table says `access`) and the
   `access` of **every** declared checkout whose real directory contains the
   bundle's real root. A checkout's `access` **defaults to `read`** when omitted.
-  So an entry may narrow a checkout's access and never widen it, and a `read`
-  checkout is never written through an alias, a nested checkout, a
-  `[bundles.<name>]` entry or the own `[bundle]`. The own `[bundle]` is
-  read-write only when no checkout contains it. Containment is by real path
+  So an entry may narrow a checkout's access and never widen it, and okfit's
+  writers (`sync`, `verify`, `mv`, `validate --fix`, `okfit init` and the MCP
+  server's `apply_migration_fixes`) never write into a `read` checkout through an
+  alias, a nested checkout, a `[bundles.<name>]` entry or the own `[bundle]`. The
+  own `[bundle]` is read-write only when no checkout contains it. A read-only
+  refusal names the checkouts whose `access = "read"` made the bundle read-only. Containment is by real path
   under the one boundary rule of
   [per-bundle-project-root](per-bundle-project-root.md): a symbolic link that
   physically lives inside a declared checkout may not lead outside that
@@ -55,7 +57,14 @@ Access is `read` or `read-write`.
   combines too; in slice 1 `[contribute]` is parsed and not consulted, so only
   the checkouts and the bundle's own table decide.
 - The MCP server's write tool (`apply_migration_fixes`) refuses a `[bundle]`
-  bundle a `read` checkout contains, unless it is a dry run.
+  bundle a `read` checkout contains, unless it is a dry run. `okfit init`
+  refuses a bundle directory a `read` checkout contains (exit 64) before it
+  creates anything; into a `read-write` checkout's bundle directory it writes,
+  since the consumer asked and access permits.
+- **One limit remains by design.** The language server offers edits (code
+  actions, quick fixes) on the project's own bundle even when a `read` checkout
+  contains it, because the editor, not okfit, applies those edits; access is not
+  enforced in the editor yet.
 - **okfit's own writers refuse a read-only bundle before any write.** `sync`,
   `verify` (and `--revoke`), the migration fixes (`validate --fix`) and `mv` call
   one guard on the bundle's entry. A run over every bundle **skips** a

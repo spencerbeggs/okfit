@@ -14,11 +14,11 @@ sources:
     title: The design questions this Decision answers.
 generated:
   by: okfit/claude-code
-  at: 2026-11-29T08:28:43Z
+  at: 2026-11-29T09:16:56Z
 status: draft
 x-okfit-integrity:
   generated:
-    body: d700ed0ba8da01a8
+    body: 1a84848885ee492e
 ---
 
 # A knowledge repository is flat, one directory per bundle, and one or several repositories are both supported
@@ -67,7 +67,10 @@ okf-sandbox
   never widen it). The rule is one sentence: a symbolic link that physically
   lives inside a declared checkout may not lead outside that checkout; a
   symbolic link that lives anywhere else belongs to the consumer and is
-  followed. A checkout must be declared for its content to be held to it, so a
+  followed. A checkout may not be the project root or contain it (a config
+  error, exit 64); one outside the project is allowed. A checkout that makes
+  its own content unreadable makes only that bundle or checkout `invalid`.
+  A checkout must be declared for its content to be held to it, so a
   submodule should be declared as a checkout.
 - Two bundles with the same name, or the same real directory, or one bundle
   inside another (whatever their access), are a config error that names both
