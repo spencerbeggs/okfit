@@ -27,6 +27,7 @@ minimumReleaseAgeExclude:
   - pnpm@12.23.0
 nodeOptions: --import=tsx
 overrides:
+  "@effected/config-file": file:../effected/packages/config-file/dist/prod/npm/pkg
   "@effected/files": file:../effected/packages/files/dist/prod/npm/pkg
   "@effected/git": file:../effected/packages/git/dist/prod/npm/pkg
   "@effected/memfs": file:../effected/packages/memfs/dist/prod/npm/pkg
