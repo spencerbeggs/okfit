@@ -32,3 +32,24 @@ export class InitAddBundleError extends Schema.TaggedError<InitAddBundleError>()
 		return `cannot add bundle "${this.name}": ${this.reason}`;
 	}
 }
+
+/**
+ * `okfit init` was run, without `--root`, in a directory below an existing project's config: the working directory is
+ * already configured by `config`, which the new project's own config would shadow for every command run there. A
+ * refused request (exit 64); nothing was written. `--root <dir>` (or `--config`) says the nesting is deliberate.
+ *
+ * @public
+ */
+export class InitNestedError extends Schema.TaggedError<InitNestedError>()("InitNestedError", {
+	/** The existing project config the working directory sits under (absolute). */
+	config: Schema.String,
+	/** The directory `config` anchors: the existing project's root (absolute). */
+	projectRoot: Schema.String,
+	/** The directory `init` was asked to initialise (absolute). */
+	directory: Schema.String,
+}) {
+	override readonly [Runtime.errorExitCode] = 64;
+	override get message(): string {
+		return `${this.directory} is inside an existing project: ${this.config} configures it, so a config written here would shadow that one. Run okfit init from the project's root (${this.projectRoot}), or pass --root <dir> to create a separate nested project deliberately`;
+	}
+}

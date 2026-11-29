@@ -1,8 +1,9 @@
 import { chmod, mkdir, readFile, readdir, realpath, symlink, writeFile } from "node:fs/promises";
-import { basename } from "node:path";
+import { basename, dirname } from "node:path";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import { Effect } from "effect";
+import { snapshot as treeSnapshot } from "./utils/escape.js";
 import { makeSandbox } from "./utils/fixtures.js";
 import { runOkfit } from "./utils/okfit.js";
 
@@ -602,5 +603,188 @@ describe("okfit init --knowledge-repo and --add-bundle", () => {
 			envelope.bundles.map((bundle) => bundle.name),
 			["patterns"],
 		);
+	});
+});
+
+// P2: `init` run in a subdirectory of an existing project used to treat the working directory as the project root and
+// write a nested config that shadowed the parent's. It now refuses unless `--root` (or `--config`) says it is deliberate.
+describe("okfit init inside an existing project", () => {
+	const SINGLE = '[bundle]\npath = "okf"\n';
+	const KR = '[bundle_set]\ndiscover = ["*/okfit.toml"]\n';
+	const PARENTS = [
+		["a single-bundle .config/okfit.toml", ".config/okfit.toml", SINGLE],
+		["a single-bundle okfit.toml", "okfit.toml", SINGLE],
+		["a knowledge repository okfit.toml", "okfit.toml", KR],
+	] as const;
+	const MODES = [["init"], ["init", "--knowledge-repo"]] as const;
+
+	/** A sandbox whose `cwd` holds the parent config and an empty `sub` directory. */
+	const parentProject = async (location: string, text: string) => {
+		const sandbox = await makeSandbox();
+		await mkdir(`${sandbox.cwd}/sub`);
+		await mkdir(dirname(`${sandbox.cwd}/${location}`), { recursive: true });
+		await writeFile(`${sandbox.cwd}/${location}`, text);
+		return sandbox;
+	};
+
+	describe.each(PARENTS)("with %s in the parent", (_label, location, text) => {
+		it.each(MODES.map((args) => [args.join(" "), args] as const))(
+			"%s from the subdirectory is refused (64), naming the parent config, and writes nothing",
+			async (_name, args) => {
+				const { cwd, env } = await parentProject(location, text);
+				const before = await treeSnapshot(cwd);
+				const result = await withServices(runOkfit([...args], { cwd: `${cwd}/sub`, env: baseEnv(env) }));
+				assert.strictEqual(result.exitCode, 64, result.stderr);
+				assert.strictEqual(result.stdout, "");
+				assert.include(result.stderr, `${cwd}/${location}`);
+				assert.include(result.stderr, "--root");
+				assert.deepStrictEqual(await treeSnapshot(cwd), before);
+			},
+		);
+
+		it("init from a deeper subdirectory is refused the same way", async () => {
+			const { cwd, env } = await parentProject(location, text);
+			await mkdir(`${cwd}/sub/deep`);
+			const before = await treeSnapshot(cwd);
+			const result = await withServices(runOkfit(["init"], { cwd: `${cwd}/sub/deep`, env: baseEnv(env) }));
+			assert.strictEqual(result.exitCode, 64, result.stderr);
+			assert.include(result.stderr, `${cwd}/${location}`);
+			assert.deepStrictEqual(await treeSnapshot(cwd), before);
+		});
+
+		it("init --root <sub> from the project root proceeds and notes which config it shadows", async () => {
+			const { cwd, env } = await parentProject(location, text);
+			const result = await withServices(runOkfit(["init", "--root", "sub"], { cwd, env: baseEnv(env) }));
+			assert.strictEqual(result.exitCode, 0, result.stderr);
+			assert.strictEqual(
+				result.stdout,
+				"Initialized sub/okf with the software-project profile\nCreated sub/.gitignore to ignore the local config files\n",
+			);
+			assert.include(
+				result.stderr,
+				`note: the new config in ${cwd}/sub shadows ${cwd}/${location} for commands run under it`,
+			);
+			assert.include(result.stderr, "0 errors, 0 warnings, 0 info in 1 concepts (sub/okf)");
+			assert.include(await readFile(`${cwd}/sub/.config/okfit.toml`, "utf8"), "[bundle]");
+		});
+
+		it("init --root . from the subdirectory proceeds and notes the shadow", async () => {
+			const { cwd, env } = await parentProject(location, text);
+			const result = await withServices(runOkfit(["init", "--root", "."], { cwd: `${cwd}/sub`, env: baseEnv(env) }));
+			assert.strictEqual(result.exitCode, 0, result.stderr);
+			assert.strictEqual(
+				result.stdout,
+				"Initialized okf with the software-project profile\nCreated .gitignore to ignore the local config files\n",
+			);
+			assert.include(result.stderr, `shadows ${cwd}/${location}`);
+			assert.deepStrictEqual((await readdir(`${cwd}/sub`)).sort(), [".config", ".gitignore", "okf"]);
+		});
+
+		it("init --knowledge-repo --root <sub> proceeds with the shadow note and its usual stdout", async () => {
+			const { cwd, env } = await parentProject(location, text);
+			const result = await withServices(
+				runOkfit(["init", "--knowledge-repo", "--root", "sub"], { cwd, env: baseEnv(env) }),
+			);
+			assert.strictEqual(result.exitCode, 0, result.stderr);
+			assert.strictEqual(
+				result.stdout,
+				"Initialized a knowledge repository at sub\nCreated sub/.gitignore to ignore the local config files\n",
+			);
+			assert.strictEqual(
+				result.stderr,
+				`note: the new config in ${cwd}/sub shadows ${cwd}/${location} for commands run under it\n`,
+			);
+			assert.deepStrictEqual((await readdir(`${cwd}/sub`)).sort(), [".gitignore", "okfit.toml"]);
+		});
+
+		it("an existing config in the working directory is still the overwrite refusal (3), parent or not", async () => {
+			const { cwd, env } = await parentProject(location, text);
+			await writeFile(`${cwd}/sub/okfit.toml`, SINGLE);
+			const before = await treeSnapshot(cwd);
+			const result = await withServices(runOkfit(["init"], { cwd: `${cwd}/sub`, env: baseEnv(env) }));
+			assert.strictEqual(result.exitCode, 3, result.stderr);
+			assert.include(result.stderr, "refusing to overwrite");
+			assert.deepStrictEqual(await treeSnapshot(cwd), before);
+		});
+
+		// `--config` names a config deliberately, as `--root` does: no refusal and no note, since a run with `--config`
+		// does no upward discovery (and so neither does any command run with it).
+		it("--config naming a config in the subdirectory proceeds, with no refusal and no note", async () => {
+			const { cwd, env } = await parentProject(location, text);
+			await writeFile(`${cwd}/sub/custom.toml`, SINGLE);
+			const result = await withServices(
+				runOkfit(["init", "--config", `${cwd}/sub/custom.toml`], { cwd: `${cwd}/sub`, env: baseEnv(env) }),
+			);
+			assert.strictEqual(result.exitCode, 0, result.stderr);
+			assert.notInclude(result.stderr, "note:");
+			assert.strictEqual(await readFile(`${cwd}/sub/okf/project.md`, "utf8").then((text) => text.length > 0), true);
+		});
+	});
+
+	it.each(MODES.map((args) => [args.join(" "), args] as const))(
+		"%s with no project above it works as before, and a user-level config does not count",
+		async (_name, args) => {
+			const { cwd, env } = await makeSandbox();
+			await mkdir(`${env.XDG_CONFIG_HOME}/okfit`, { recursive: true });
+			await writeFile(`${env.XDG_CONFIG_HOME}/okfit/config.toml`, '[bundle]\nprofile = "software-project"\n');
+			await mkdir(`${cwd}/sub`);
+			const result = await withServices(runOkfit([...args], { cwd: `${cwd}/sub`, env: baseEnv(env) }));
+			assert.strictEqual(result.exitCode, 0, result.stderr);
+			assert.notInclude(result.stderr, "note:");
+			if (args.length === 1) {
+				assert.strictEqual(
+					result.stdout,
+					"Initialized okf with the software-project profile\nCreated .gitignore to ignore the local config files\n",
+				);
+				assert.strictEqual(result.stderr, "0 errors, 0 warnings, 0 info in 1 concepts (okf)\n");
+			} else {
+				assert.strictEqual(
+					result.stdout,
+					"Initialized a knowledge repository at .\nCreated .gitignore to ignore the local config files\n",
+				);
+				assert.strictEqual(result.stderr, "");
+			}
+		},
+	);
+
+	it("--add-bundle from a subdirectory of the knowledge repository is unaffected", async () => {
+		const { cwd, env } = await parentProject("okfit.toml", KR);
+		const result = await withServices(
+			runOkfit(["init", "--add-bundle", "patterns"], { cwd: `${cwd}/sub`, env: baseEnv(env) }),
+		);
+		assert.strictEqual(result.exitCode, 0, result.stderr);
+		assert.notInclude(result.stderr, "note:");
+		assert.include(await readFile(`${cwd}/patterns/okfit.toml`, "utf8"), 'path = "."');
+	});
+
+	it("a bundle directory of a knowledge repository (init there creates a nested project) is refused, not overwritten", async () => {
+		const { cwd, env } = await parentProject("okfit.toml", KR);
+		await mkdir(`${cwd}/patterns`);
+		const before = await treeSnapshot(cwd);
+		const result = await withServices(runOkfit(["init"], { cwd: `${cwd}/patterns`, env: baseEnv(env) }));
+		assert.strictEqual(result.exitCode, 64, result.stderr);
+		assert.include(result.stderr, `${cwd}/okfit.toml`);
+		assert.deepStrictEqual(await treeSnapshot(cwd), before);
+	});
+
+	it("a directory inside a declared checkout of the project is refused like any other subdirectory", async () => {
+		const { cwd, env } = await parentProject(
+			"okfit.toml",
+			`${SINGLE}\n[checkouts.shared]\nrepo = "acme/shared"\npath = "sub"\naccess = "read-write"\n`,
+		);
+		const before = await treeSnapshot(cwd);
+		const result = await withServices(runOkfit(["init"], { cwd: `${cwd}/sub`, env: baseEnv(env) }));
+		assert.strictEqual(result.exitCode, 64, result.stderr);
+		assert.include(result.stderr, `${cwd}/okfit.toml`);
+		assert.deepStrictEqual(await treeSnapshot(cwd), before);
+	});
+
+	it("--add-bundle's nested-layout hint prints no example when the pattern holds a glob metacharacter", async () => {
+		const { cwd, env } = await makeSandbox();
+		await writeFile(`${cwd}/okfit.toml`, '[bundle_set]\ndiscover = ["bundles/**/x/okfit.toml"]\n');
+		const result = await withServices(runOkfit(["init", "--add-bundle", "patterns"], { cwd, env: baseEnv(env) }));
+		assert.strictEqual(result.exitCode, 64, result.stderr);
+		assert.include(result.stderr, "create the directory by hand");
+		assert.notInclude(result.stderr, "for example");
 	});
 });

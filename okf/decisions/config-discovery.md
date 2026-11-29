@@ -6,7 +6,7 @@ tags:
   - architecture
 generated:
   by: okfit/claude-code
-  at: 2026-11-29T06:13:47Z
+  at: 2026-11-29T17:55:02Z
 status: stable
 verified:
   - by: human:spencer
@@ -17,7 +17,7 @@ verified:
     at: 2026-10-11T15:55:11Z
 x-okfit-integrity:
   generated:
-    body: b93d7096c512be64
+    body: 3b64505fc8b22ea3
   verified:
     by: human:spencer
     at: 2026-10-11T15:55:11Z
@@ -106,4 +106,7 @@ could have used `ConfigSource.match` and did not.
 
 This repo's own config lives at `.config/okfit.toml` and is found from any
 subdirectory with no flag; `init` refuses when any of the three
-project-level names already exists.
+project-level names already exists, and refuses (exit 64) to start in a
+subdirectory below an existing project's config unless `--root` says the
+nested project is deliberate, since the config it wrote would silently shadow
+the parent's for every command run there.

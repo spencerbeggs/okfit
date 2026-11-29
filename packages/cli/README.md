@@ -167,7 +167,17 @@ $ echo $?
 `init` also refuses when any of the other two project-level names --
 `.okfit.toml` or `okfit.toml` -- already exists in the target directory,
 and names every colliding file in one error. An ancestor directory's config
-is a legitimate discovery hit, not a collision, and is never probed.
+is not a collision, but it is not ignored either. Run without `--root` (and
+without `--config`) in a directory below an existing project's config -- a
+`okfit.toml`, `.okfit.toml` or `.config/okfit.toml` an upward walk finds; a
+personal or system config does not count -- `init` and `init --knowledge-repo`
+refuse (exit 64, nothing written, before any prompt), naming that config:
+the config they would write would shadow it for every command run there. Run
+`init` from that project's root, or pass `--root <dir>` to create a separate
+nested project deliberately; it then proceeds and prints one line on stderr
+naming the config the new one shadows. `--config` is as deliberate as `--root`
+(it does no upward discovery), so it neither refuses nor notes, and
+`--add-bundle` is unaffected.
 
 For a repository that holds several bundles and none of its own,
 `okfit init --knowledge-repo` writes only a root `okfit.toml`

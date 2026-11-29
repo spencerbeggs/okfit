@@ -24,7 +24,7 @@ import {
 import { GitHistory, Profiles } from "@okfit/profiles";
 import { Console, DateTime, Effect, FileSystem, Layer, Option, Path, Result } from "effect";
 import { Command, Flag } from "effect/cli";
-import { InitAddBundleError, InitUsageError } from "../internal/init-usage.js";
+import { InitAddBundleError, InitNestedError, InitUsageError } from "../internal/init-usage.js";
 import { placeInitTargets } from "../internal/initBoundary.js";
 import type { InitConfigLocation } from "../internal/initWizard.js";
 import { INIT_CONFIG_LOCATIONS, InitBundleDirError, checkBundleDir, initWizard } from "../internal/initWizard.js";
@@ -151,7 +151,8 @@ const countsOf = (diagnostics: ReadonlyArray<RenderedDiagnostic>, concepts: numb
  *     everything from step 3 on, identical to `validate`'s own pre-flight
  *     (K-57).
  *  3. `sources = yield* (yield* OkfitConfigFile).discover`; the winner is
- *     `sources[0]`.
+ *     `sources[0]`. A winner that is a project config anchored above the directory being initialised refuses the run
+ *     (exit 64) unless `--root`/`--config` was given (see `nestedProject`); under `--root` it is noted on stderr.
  *  4. `profileName = Option.getOrElse(input.profile, () =>
  *     fileConfig.bundle?.profile ?? DEFAULTS.bundle.profile)` (K-3, the one
  *     difference from `validate`'s step 4), then `--bundle`/`--config-location`
@@ -196,6 +197,8 @@ export const initProgram = (input: InitInput, cwd: string) =>
 				const sources = yield* configFile.discover;
 				const winner = sources[0];
 				const fileConfig: OkfitConfig = winner === undefined ? { extensions: {} } : winner.value;
+				// Before any prompt or write: a run below an existing project is refused unless `--root`/`--config` chose it.
+				const shadowed = yield* nestedProject({ input, winner, directory: discoveryCwd });
 
 				if (input.knowledgeRepo) {
 					const path = yield* Path.Path;
@@ -225,6 +228,7 @@ export const initProgram = (input: InitInput, cwd: string) =>
 					if (existing.length > 0) return yield* new InitOverwriteError({ paths: existing, cwd });
 					yield* fs.makeDirectory(projectRoot, { recursive: true });
 					yield* fs.writeFileString(file.path, file.contents);
+					yield* reportShadow(shadowed, projectRoot);
 					yield* Console.log(`Initialized a knowledge repository at ${displayRoot(cwd, projectRoot, path)}`);
 					yield* reportGitignore(cwd, projectRoot);
 					return;
@@ -345,6 +349,7 @@ export const initProgram = (input: InitInput, cwd: string) =>
 					yield* fs.writeFileString(file.path, file.contents);
 				}
 
+				yield* reportShadow(shadowed, projectRoot);
 				yield* Console.log(`Initialized ${displayRoot(cwd, bundleRoot, path)} with the ${profileName} profile`);
 
 				yield* reportGitignore(cwd, projectRoot);
@@ -364,6 +369,39 @@ export const initProgram = (input: InitInput, cwd: string) =>
 			}),
 		);
 	});
+
+/**
+ * The project config an `init` run starts below, found by the discovery that ran for it: a PROJECT-tier config (never a
+ * user or system one) anchored at a directory other than the one being initialised. Without `--root` that run is
+ * refused, since the new config would silently shadow it; with `--root` the user chose the directory and the config it
+ * would shadow comes back for the caller to note. `--config` and `--add-bundle` name where they work, so neither looks.
+ * A config in the directory itself is not nesting: the overwrite refusal owns that case.
+ */
+const nestedProject = (options: {
+	readonly input: InitInput;
+	readonly winner:
+		| { readonly path: string; readonly resolver: string; readonly match?: { readonly dir?: string } | undefined }
+		| undefined;
+	readonly directory: string;
+}) =>
+	Effect.gen(function* () {
+		const { input, winner, directory } = options;
+		if (winner === undefined || winner.resolver !== "project") return undefined;
+		if (Option.isSome(input.config) || Option.isSome(input.addBundle)) return undefined;
+		const path = yield* Path.Path;
+		const projectRoot = winner.match?.dir;
+		if (projectRoot === undefined || path.resolve(projectRoot) === path.resolve(directory)) return undefined;
+		if (Option.isNone(input.root)) {
+			return yield* new InitNestedError({ config: winner.path, projectRoot, directory });
+		}
+		return winner.path;
+	});
+
+/** `--root` placed a new project below an existing one: say which config the new one shadows (stderr, after the writes). */
+const reportShadow = (shadowed: string | undefined, root: string) =>
+	shadowed === undefined
+		? Effect.void
+		: Console.error(`note: the new config in ${root} shadows ${shadowed} for commands run under it`);
 
 /** The local config override is personal to one checkout: keep it out of git. A skipped step warns and init carries on. */
 const reportGitignore = (cwd: string, projectRoot: string) =>
@@ -442,8 +480,11 @@ const requireKnowledgeRepository = (options: {
 /**
  * The sentence added to a refusal when every discovery pattern is deeper than `<dir>/okfit.toml`: a nested layout,
  * which `--add-bundle` never writes. Names the concrete path when replacing each `*` segment with the name gives one
- * a pattern matches.
+ * a pattern matches and that holds no glob metacharacter (a path with `**` or `?` left in it is still a glob).
  */
+/** Characters that make a string a glob rather than a path: wildcards, classes, braces and extglob groups. */
+const GLOB_METACHARACTER = /[*?[\]{}()!]/;
+
 const nestedLayoutHint = (patterns: ReadonlyArray<string>, name: string): string => {
 	if (!patterns.every((pattern) => pattern.split("/").length > 2)) return "";
 	const concrete = patterns
@@ -453,6 +494,8 @@ const nestedLayoutHint = (patterns: ReadonlyArray<string>, name: string): string
 				.map((segment) => (segment === "*" ? name : segment))
 				.join("/"),
 		)
+		// An example is a path, so a candidate that still holds a glob metacharacter is no example.
+		.filter((candidate) => !GLOB_METACHARACTER.test(candidate))
 		.find((candidate) =>
 			patterns.some((pattern) => {
 				const compiled = GlobPattern.compileResult(pattern);
