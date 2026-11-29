@@ -184,9 +184,11 @@ const isAbsence = (error: PlatformError.PlatformError): boolean =>
 
 /**
  * The real path of `candidate` when it stays inside `base`'s real path, else `None`: outside, a NUL byte, or
- * anything that stops the candidate's real path from being resolved (a missing file, a dangling link, a link loop, a
- * link into an unreadable directory). A failure to resolve the candidate means containment cannot be proved, so the
- * answer is "not contained" whatever the reason and its text is never surfaced. Only the BASE (the trusted checkout
+ * anything that stops the candidate's real path from being resolved (a dangling link, a link loop, a link into an
+ * unreadable directory). A candidate that does not exist yet is not one of those: the kit resolves an absent tail
+ * lexically from its real existing ancestor and answers contained, and callers (`readGoverning`, the bundle roots)
+ * rely on that. A failure to resolve the candidate otherwise means containment cannot be proved, so the answer is
+ * "not contained" whatever the reason and its text is never surfaced. Only the BASE (the trusted checkout
  * or project root) propagates a failure other than absence. Built on the kit's `confineReal`, the one real-path
  * resolution that decides containment; `candidate` is never read or listed.
  *

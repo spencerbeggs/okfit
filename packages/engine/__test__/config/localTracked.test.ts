@@ -90,6 +90,11 @@ describe("localTrackedFindings", () => {
 					(yield* found(dir)).map((d) => d.severity),
 					["error"],
 				);
+				yield* writeTree(dir, keeper("warn"));
+				assert.deepStrictEqual(
+					(yield* found(dir)).map((d) => d.severity),
+					["warning"],
+				);
 				yield* writeTree(dir, keeper("off"));
 				assert.deepStrictEqual(yield* found(dir), []);
 			}),

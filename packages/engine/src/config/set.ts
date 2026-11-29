@@ -232,14 +232,49 @@ interface Discovered {
 }
 
 /**
- * A `FileSystem` that never `stat`s through a link leaving `base` (the walker `stat`s every link it passes over to tell
- * what it points at, and that would touch the target outside the checkout): such a link answers with its own `lstat`.
- * A link named like a governing config answers as a file, so the bundle it sits in is still discovered and the config
- * is then refused (and reported) by {@link readGoverning} rather than silently missed.
+ * A `FileSystem` for walking an untrusted checkout: nothing is stat'ed, listed, read or resolved through a link that
+ * leaves `base`. Every method first requires the target's parent directory to be confined inside `base` by real path
+ * (the checkout directory itself is allowed), and answers `NotFound` (`exists`: `false`) otherwise, so a root such as
+ * `groups/team` behind a `groups` link out is never reached. The one thing consulted about such a link is the link
+ * itself (its `lstat`, and the real-path resolution that decides it leaves). A link that does leave answers `stat` with
+ * its own `lstat` (the walker `stat`s every link it passes over); one named like a governing config answers as a file,
+ * so the bundle it sits in is still discovered and the config is then refused and reported by {@link readGoverning}.
+ *
+ * The walker calls only `exists`, `lstat`, `readDirectory`, `readLink`, `realPath` and `stat`; each is guarded here.
+ * `readFile` and `readFileString` are guarded too, though it never calls them. `open` and the write methods are not
+ * reachable from a walk.
  */
-const confinedWalk = (fs: FileSystem.FileSystem, path: Path.Path, base: string): FileSystem.FileSystem => ({
-	...fs,
-	stat: (target) =>
+const confinedWalk = (fs: FileSystem.FileSystem, path: Path.Path, base: string): FileSystem.FileSystem => {
+	// Walk the parent's segments from `base`, never past a link that leaves it: each segment is `lstat`ed only after
+	// every segment above it was shown to stay inside, and a link is resolved (its real path, not what lies beyond) to
+	// decide that. An absent segment ends the walk: nothing is there to reach.
+	const parentConfined = (target: string): Effect.Effect<boolean> =>
+		Effect.gen(function* () {
+			const parent = path.dirname(target);
+			if (target === base || parent === base) return true;
+			if (!withinRoot(base, parent, path)) return false;
+			let prefix = base;
+			for (const segment of path.relative(base, parent).split(path.sep)) {
+				prefix = path.join(prefix, segment);
+				const info = yield* fs.lstat(prefix).pipe(Effect.orElseSucceed(() => undefined));
+				if (info === undefined) return true;
+				if (info.type !== "SymbolicLink") continue;
+				const real = yield* confinedReal(base, prefix).pipe(
+					Effect.provideService(FileSystem.FileSystem, fs),
+					Effect.provideService(Path.Path, path),
+					Effect.orElseSucceed(() => Option.none<string>()),
+				);
+				if (Option.isNone(real)) return false;
+			}
+			return true;
+		});
+	const notFound = (method: string, target: string) =>
+		PlatformError.systemError({ _tag: "NotFound", module: "FileSystem", method, pathOrDescriptor: target });
+	const guard =
+		<A>(method: string, call: (target: string) => Effect.Effect<A, PlatformError.PlatformError>) =>
+		(target: string) =>
+			Effect.flatMap(parentConfined(target), (ok) => (ok ? call(target) : Effect.fail(notFound(method, target))));
+	const stat = guard("stat", (target) =>
 		fs.lstat(target).pipe(
 			Effect.flatMap((info) =>
 				info.type !== "SymbolicLink"
@@ -257,7 +292,22 @@ const confinedWalk = (fs: FileSystem.FileSystem, path: Path.Path, base: string):
 			Effect.provideService(FileSystem.FileSystem, fs),
 			Effect.provideService(Path.Path, path),
 		),
-});
+	);
+	return {
+		...fs,
+		stat,
+		lstat: guard("lstat", (target) => fs.lstat(target)),
+		readLink: guard("readLink", (target) => fs.readLink(target)),
+		realPath: guard("realPath", (target) => fs.realPath(target)),
+		readFile: guard("readFile", (target) => fs.readFile(target)),
+		readFileString: (target, encoding) =>
+			guard("readFileString", (confined) => fs.readFileString(confined, encoding))(target),
+		readDirectory: (target, options) =>
+			guard("readDirectory", (confined) => fs.readDirectory(confined, options))(target),
+		exists: (target) =>
+			Effect.flatMap(parentConfined(target), (ok) => (ok ? fs.exists(target) : Effect.succeed(false))),
+	};
+};
 
 /**
  * Every `okfit.toml` the globs match under `cwd` (links never followed), as one bundle per directory, the root itself
@@ -684,33 +734,74 @@ export const resolveBundleSet = (
 				}
 			: undefined;
 		if (own !== undefined) drafts.push(own);
+		// A bundle whose lexical root lies inside a DECLARED checkout is the checkout's content, whoever named it: it is
+		// held to the checkout's boundary (confined by real path, its config read untrusted) and to the checkout's
+		// access, which it may narrow and never widen. The test is lexical, consumer text against consumer text, so no
+		// link is resolved to decide it. A root outside every declared checkout stays the consumer's own, trusted.
+		const inDeclaredCheckout = (draft: Draft) =>
+			Effect.gen(function* () {
+				const holder = checkouts
+					.filter((c) => withinRoot(c.path, draft.root, path))
+					.reduce<CheckoutEntry | undefined>(
+						(deepest, c) => (deepest === undefined || c.path.length > deepest.path.length ? c : deepest),
+						undefined,
+					);
+				if (holder === undefined) return draft;
+				// The checkout directory itself is the consumer's own path; anything beneath it is the checkout's.
+				const escapes =
+					holder.state === "present" &&
+					draft.root !== holder.path &&
+					Option.isNone(yield* confinedReal(holder.path, draft.root));
+				return {
+					...draft,
+					access: narrower(holder.access, draft.access),
+					checkout: Option.some(holder.name),
+					purpose: holder.purpose,
+					blocked: escapes
+						? Option.some({
+								state: "invalid" as const,
+								issues: escapeIssue(
+									consumerConfig,
+									{ checkout: holder.name, bundle: draft.name },
+									draft.root,
+									"directory",
+								),
+							})
+						: draft.blocked,
+				} satisfies Draft;
+			});
 		for (const [name, direct] of Object.entries(declared.bundles ?? {})) {
 			if (consumed.has(name)) continue;
-			drafts.push({
-				name,
-				root: path.resolve(projectRoot, direct.path),
-				access: direct.access ?? "read-write",
-				declaredIn: origin("bundles", name),
-				checkout: Option.none(),
-				purpose: Option.none(),
-				declaration: `[bundles.${name}]`,
-				blocked: Option.none(),
-			});
+			// Without an `access` of its own, a bundle inside a checkout takes the checkout's.
+			drafts.push(
+				yield* inDeclaredCheckout({
+					name,
+					root: path.resolve(projectRoot, direct.path),
+					access: direct.access ?? "read-write",
+					declaredIn: origin("bundles", name),
+					checkout: Option.none(),
+					purpose: Option.none(),
+					declaration: `[bundles.${name}]`,
+					blocked: Option.none(),
+				}),
+			);
 		}
 		if (declared.bundle_set !== undefined) {
 			const discovered = yield* discover(projectRoot, declared.bundle_set.discover);
 			issues.push(...rejectedIssues(consumerConfig, discovered.rejected));
 			for (const found of discovered.bundles) {
-				drafts.push({
-					name: found.name,
-					root: found.root,
-					access: "read-write",
-					declaredIn: origin("bundle_set"),
-					checkout: Option.none(),
-					purpose: Option.none(),
-					declaration: `[bundle_set] discovered "${found.name}" at ${found.root}`,
-					blocked: Option.none(),
-				});
+				drafts.push(
+					yield* inDeclaredCheckout({
+						name: found.name,
+						root: found.root,
+						access: "read-write",
+						declaredIn: origin("bundle_set"),
+						checkout: Option.none(),
+						purpose: Option.none(),
+						declaration: `[bundle_set] discovered "${found.name}" at ${found.root}`,
+						blocked: Option.none(),
+					}),
+				);
 			}
 		}
 		drafts.push(...checkoutDrafts);

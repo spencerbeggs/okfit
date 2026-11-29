@@ -1,4 +1,4 @@
-import { chmod, symlink } from "node:fs/promises";
+import { chmod, rm, symlink } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { assert, describe, it } from "@effect/vitest";
 import { Git } from "@effected/git";
@@ -982,6 +982,37 @@ describe("resolveBundleSet: a checkout's own content cannot move a bundle root o
 	);
 
 	it.effect(
+		"a discovery root of several segments through a link out is never stat'ed beyond the link itself (R3)",
+		() =>
+			withDir("okfit-c1-", (dir) =>
+				Effect.gen(function* () {
+					for (const glob of [
+						"groups/team/*/okfit.toml",
+						"groups/team/deeper/**/okfit.toml",
+						"groups/*/*/okfit.toml",
+					]) {
+						yield* writeTree(dir, {
+							"okfit.toml": consumer(""),
+							[join(root, "okfit.toml")]: `[bundle_set]\ndiscover = [${JSON.stringify(glob)}]\n`,
+							[join(root, "README.md")]: "checkout\n",
+							"secret/team/kit/okfit.toml": OWN,
+							"secret/team/kit/index.md": "# Secret\n",
+							"secret/team/deeper/kit/okfit.toml": OWN,
+						});
+						yield* Effect.promise(async () => {
+							await rm(join(dir, root, "groups"), { force: true });
+							await symlink("../../secret", join(dir, root, "groups"));
+						});
+						const { set, calls, gitCalls } = yield* recordedSetAt(dir);
+						assert.deepStrictEqual(set.bundles, [], glob);
+						assert.deepStrictEqual(touching(calls, join(dir, "secret"), join(dir, root, "groups")), [], glob);
+						assert.deepStrictEqual(gitCalls, []);
+					}
+				}),
+			),
+	);
+
+	it.effect(
 		"a discovered directory whose okfit.toml is a link out of the bundle is invalid and the outside file is never read",
 		() =>
 			withDir("okfit-c1-", (dir) =>
@@ -1085,6 +1116,93 @@ describe("resolveBundleSet: a checkout's own content cannot move a bundle root o
 				}),
 			),
 	);
+
+	describe("a [bundles.<n>] inside a declared checkout is held to the checkout (R2)", () => {
+		const narrowing = '[bundles.kit]\npath = "bundles/shared/kit"\naccess = "read"\n';
+		const cases: ReadonlyArray<readonly [string, Readonly<Record<string, string>>, "link" | "none"]> = [
+			["the checkout's root config is malformed", { "bundles/shared/okfit.toml": "[bundle_set\n" }, "none"],
+			[
+				"the checkout's root config is a link out",
+				{ "outside-root.toml": '[bundle_set]\ndiscover = ["*/okfit.toml"]\n' },
+				"link",
+			],
+			[
+				"the checkout declares bundle_set and the consumer omits bundles (a linked directory is never discovered)",
+				{ "bundles/shared/okfit.toml": '[bundle_set]\ndiscover = ["*/okfit.toml"]\n' },
+				"none",
+			],
+			["the checkout has no root config", {}, "none"],
+		];
+		for (const [label, extra, rootLink] of cases) {
+			it.effect(`the narrowing entry over a linked-out directory is invalid, untouched and never wider: ${label}`, () =>
+				withDir("okfit-r2-", (dir) =>
+					Effect.gen(function* () {
+						yield* writeTree(dir, {
+							"okfit.toml": `${consumer("")}${narrowing}`,
+							[join(root, "README.md")]: "checkout\n",
+							...SECRET,
+							...extra,
+						});
+						yield* Effect.promise(async () => {
+							await symlink("../../secret", join(dir, root, "kit"));
+							if (rootLink === "link") await symlink("../../outside-root.toml", join(dir, root, "okfit.toml"));
+						});
+						const { set, calls, gitCalls } = yield* recordedSetAt(dir);
+						const kit = entryNamed(set, "kit");
+						assert.strictEqual(kit.state, "invalid");
+						assert.strictEqual(kit.configPath, undefined);
+						assert.strictEqual(kit.access, "read");
+						assert.deepStrictEqual(kit.checkout, Option.some("shared"));
+						assert.strictEqual(kit.issues.length, 1);
+						assert.strictEqual(kit.issues[0]?.code, "bundle-config-invalid");
+						assert.include(kit.issues[0]?.message ?? "", "leaves the checkout");
+						assert.deepStrictEqual(touching(calls, join(dir, "secret"), join(dir, root, "kit")), []);
+						if (rootLink === "link") {
+							assert.deepStrictEqual(
+								touching(calls, join(dir, "outside-root.toml"), join(dir, root, "okfit.toml")),
+								[],
+							);
+						}
+						assert.deepStrictEqual(gitCalls, []);
+					}),
+				),
+			);
+		}
+
+		it.effect("access is never wider than the checkout's, and omitted takes the checkout's", () =>
+			withDir("okfit-r2-", (dir) =>
+				Effect.gen(function* () {
+					yield* writeTree(dir, {
+						"okfit.toml": `[checkouts.shared]\nrepo = "o/n"\npath = "bundles/shared"\n[bundles.kit]\npath = "bundles/shared/kit"\naccess = "read-write"\n[bundles.free]\npath = "free"\n`,
+						"bundles/shared/kit/okfit.toml": OWN,
+						"bundles/shared/kit/index.md": "# kit\n",
+						"free/okfit.toml": OWN,
+					});
+					const set = yield* setAt(dir);
+					// the checkout defaults to read, so a bundle inside it cannot widen to read-write
+					assert.strictEqual(entryNamed(set, "kit").access, "read");
+					// outside every declared checkout the entry stays the consumer's own: read-write by default
+					assert.strictEqual(entryNamed(set, "free").access, "read-write");
+				}),
+			),
+		);
+
+		it.effect("the control: the same entry over a real directory is present, with the narrowed access", () =>
+			withDir("okfit-r2-", (dir) =>
+				Effect.gen(function* () {
+					yield* writeTree(dir, {
+						"okfit.toml": `${consumer("")}${narrowing}`,
+						[join(root, "kit", "okfit.toml")]: OWN,
+						[join(root, "kit", "index.md")]: "# kit\n",
+					});
+					const kit = entryNamed(yield* setAt(dir), "kit");
+					assert.strictEqual(kit.state, "present");
+					assert.strictEqual(kit.access, "read");
+					assert.deepStrictEqual(kit.issues, []);
+				}),
+			),
+		);
+	});
 
 	it.effect("a consumer's own [bundles.<n>] path may point anywhere, through links (trusted)", () =>
 		withDir("okfit-c1-", (dir) =>
