@@ -40,6 +40,12 @@ src/
                               BundleSetConfigError, UnknownBundleError: one resolved config as the bundles and checkouts it
                               describes, each bundle with its own governing okfit.toml (profile, lint, references), project
                               root, access and state; asks `Git` for the origin remote (never an error)
+  mounts/
+    plumbing.ts             -- MountPlumbing (Context.Service: inspect/mount/update), MountSpec, MountState, MountOutcome, MountGitError:
+                                the only code that runs git commands which change a checkout (clone, submodule add/update --init,
+                                fast-forward, cone sparse selection, gitlink stage, `.git/info/exclude`); input is plain plumbing,
+                                no bundles or config; reads run in the kit's untrusted mode, a skip is an outcome never an error,
+                                an access refusal is `unavailable` on the success channel
   changedDuringLoad.ts     -- changedFiles, changedConceptIds, changedDirectories (internal): the files `Bundle.load` left out
                                as `read-changed`, so sync, mv, the migration fix and the verify batch refuse or skip
                                instead of writing something silently incomplete

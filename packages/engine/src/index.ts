@@ -91,6 +91,14 @@ export type { MigrationCode, MigrationFinding, MigrationFixKind } from "./migrat
 export { migrationFindings } from "./migrate/findings.js";
 export type { MigrationFixOptions, MigrationFixPlan } from "./migrate/fix.js";
 export { applyMigrationFixes, planMigrationFixes } from "./migrate/fix.js";
+export type {
+	MountAction,
+	MountOutcome,
+	MountSpec,
+	MountState,
+	SkipReason as MountSkipReason,
+} from "./mounts/plumbing.js";
+export { MountGitError, MountPlumbing } from "./mounts/plumbing.js";
 export type { Reference, ReferenceSource, UnlocatableReference } from "./move/references.js";
 export { referencesOf, rewriteReference } from "./move/references.js";
 export type { MovePlan, PlanError, PlanMoveOptions, RunMoveOptions } from "./move/run.js";
