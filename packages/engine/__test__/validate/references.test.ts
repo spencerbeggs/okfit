@@ -6,8 +6,8 @@ import { Git } from "@effected/git";
 import type { Diagnostic } from "@okfit/core";
 import { Bundle, OkfitConfig } from "@okfit/core";
 import { GitHistory } from "@okfit/profiles";
-import { DateTime, Effect, Layer, Option } from "effect";
-import { resolveBundleSet, selectBundles } from "../../src/config/set.js";
+import { DateTime, Effect, FileSystem, Layer, Option, Path, PlatformError } from "effect";
+import { resolveBundleSet, rootWithin, selectBundles } from "../../src/config/set.js";
 import { forDiagnostics } from "../../src/render/exit.js";
 import { collect } from "../../src/render/sort.js";
 import type { ReferenceContext } from "../../src/validate/references.js";
@@ -289,20 +289,99 @@ describe("resolveReference", () => {
 	);
 
 	it.effect.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
-		"an unreadable directory inside the root fails the run instead of reading as missing",
+		"an unreadable directory inside the root reads as missing, not as a failure",
 		() =>
 			withDir("okfit-ref-", (dir) =>
 				Effect.gen(function* () {
 					const { context } = yield* mount(dir, note()).pipe(Effect.provide(platform));
 					yield* writeTree(dir, { "kitb/locked/in.md": "x\n" });
 					yield* Effect.promise(() => chmod(join(dir, "kitb", "locked"), 0));
-					const failure = yield* Effect.flip(resolveReference(context, "kit:locked/in.md")).pipe(
+					const found = yield* resolveReference(context, "kit:locked/in.md").pipe(
 						Effect.ensuring(Effect.promise(() => chmod(join(dir, "kitb", "locked"), 0o755))),
 					);
-					assert.strictEqual(failure._tag, "PlatformError");
-					assert.strictEqual(failure.reason._tag, "PermissionDenied");
-					// the control: an absent file in a readable directory is still plain missing
-					assert.strictEqual((yield* resolveReference(context, "kit:decisions/none.md"))._tag, "missing");
+					assert.strictEqual(found._tag, "missing");
+				}).pipe(Effect.provide(platform)),
+			),
+	);
+
+	it.effect("a failure after containment is proven (the existence check on the confined path) still propagates", () =>
+		withDir("okfit-ref-", (dir) =>
+			Effect.gen(function* () {
+				const { context } = yield* mount(dir, note()).pipe(Effect.provide(platform));
+				const faulty = Layer.merge(
+					TestPlatform,
+					Layer.effect(
+						FileSystem.FileSystem,
+						Effect.gen(function* () {
+							const base = yield* FileSystem.FileSystem;
+							return {
+								...base,
+								exists: (p: string) =>
+									p.endsWith("x.md")
+										? Effect.fail(
+												PlatformError.systemError({
+													_tag: "PermissionDenied",
+													module: "FileSystem",
+													method: "exists",
+													pathOrDescriptor: p,
+												}),
+											)
+										: base.exists(p),
+							} as FileSystem.FileSystem;
+						}),
+					).pipe(Layer.provide(TestPlatform)),
+				);
+				const failure = yield* Effect.flip(resolveReference(context, "kit:decisions/x.md")).pipe(
+					Effect.provide(faulty),
+				);
+				assert.strictEqual(failure.reason._tag, "PermissionDenied");
+				// the control: a path the fault does not name resolves normally under the same layer
+				const fine = yield* resolveReference(context, "kit:notes.txt").pipe(Effect.provide(faulty));
+				assert.strictEqual(fine._tag, "file");
+			}),
+		),
+	);
+
+	it.effect("a symlink loop met inside a mounted root is missing, and the run succeeds", () =>
+		withDir("okfit-ref-", (dir) =>
+			Effect.gen(function* () {
+				const { context } = yield* mount(dir, note()).pipe(Effect.provide(platform));
+				yield* Effect.promise(async () => {
+					await symlink(join(dir, "kitb", "loop-b"), join(dir, "kitb", "loop-a"));
+					await symlink(join(dir, "kitb", "loop-a"), join(dir, "kitb", "loop-b"));
+				});
+				for (const written of ["kit:loop-a", "kit:loop-a/x.md", "kit:loop-b/deeper/x.md"]) {
+					assert.strictEqual((yield* resolveReference(context, written))._tag, "missing", written);
+				}
+			}).pipe(Effect.provide(platform)),
+		),
+	);
+
+	it.effect.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+		"a link inside a mounted root to an unreadable outside directory is missing and only its real path is resolved",
+		() =>
+			withDir("okfit-ref-", (dir) =>
+				Effect.gen(function* () {
+					const { context } = yield* mount(dir, note()).pipe(Effect.provide(platform));
+					yield* writeTree(dir, { "outside/locked/file": "x\n" });
+					yield* Effect.promise(async () => {
+						await symlink(join(dir, "outside", "locked"), join(dir, "kitb", "evil"));
+						await chmod(join(dir, "outside", "locked"), 0);
+					});
+					const calls: Array<string> = [];
+					const found = yield* resolveReference(context, "kit:evil/file").pipe(
+						Effect.provide(recordingPlatform(calls)),
+						Effect.ensuring(Effect.promise(() => chmod(join(dir, "outside", "locked"), 0o755))),
+					);
+					assert.strictEqual(found._tag, "missing");
+					assert.isAbove(calls.length, 0);
+					const touching = calls.filter(
+						(call) => call.includes(join(dir, "kitb", "evil")) || call.includes(join(dir, "outside")),
+					);
+					assert.deepStrictEqual(
+						touching.filter((call) => !call.startsWith("realPath ")),
+						[],
+					);
 				}).pipe(Effect.provide(platform)),
 			),
 	);
@@ -803,6 +882,141 @@ describe("runSet loads the whole set for references", () => {
 					.lint;
 				assert.deepStrictEqual(aaAll, lint);
 			}).pipe(Effect.provide(platform)),
+		),
+	);
+});
+
+describe("a hostile reference root cannot abort the set", () => {
+	const OWN = (extra: string): string => `[bundle]\npath = "."\nprofile = "none"\n${extra}`;
+	const refs = (names: ReadonlyArray<string>): string =>
+		names.map((n) => `[references.${n}]\nrepo = "o/sb"\npath = "${n}"\n`).join("");
+	const gitDouble = (gitCalls: Array<string>) =>
+		Git.layerTest({
+			remoteUrl: () => Effect.succeed(Option.none()),
+			repoRoot: ((p: string) => {
+				gitCalls.push(`repoRoot ${p}`);
+				return Effect.succeed(p);
+			}) as never,
+		});
+
+	const mountedSet = (dir: string, names: ReadonlyArray<string>, calls: Array<string>, gitCalls: Array<string>) =>
+		Effect.gen(function* () {
+			yield* writeTree(dir, {
+				"okfit.toml": '[bundles.mm]\npath = "mm"\n[checkouts.sb]\nrepo = "o/sb"\npath = "sb"\n',
+				"mm/okfit.toml": OWN(refs(names)),
+				"mm/index.md": "# Index\n",
+				"mm/idea.md": note(
+					names
+						.map((n) => `resource: ${n}:file\n`)
+						.slice(0, 1)
+						.join(""),
+				),
+				"sb/index.md": "x",
+			});
+			const resolved = yield* resolvedAt(dir);
+			const layer = Layer.merge(recordingPlatform(calls), gitDouble(gitCalls));
+			const set = yield* resolveBundleSet(resolved).pipe(Effect.provide(layer));
+			return { set, layer, entry: set.bundles.find((b) => b.name === "mm") };
+		});
+
+	it.effect.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+		"a root that links to an unreadable outside directory is not mounted and the set still resolves",
+		() =>
+			withDir("okfit-ref-", (dir) =>
+				Effect.gen(function* () {
+					yield* writeTree(dir, { "outside/locked/file": "x\n", "sb/index.md": "x" });
+					yield* Effect.promise(async () => {
+						await symlink(join(dir, "outside", "locked"), join(dir, "sb", "evil"));
+						await chmod(join(dir, "outside", "locked"), 0);
+					});
+					const calls: Array<string> = [];
+					const gitCalls: Array<string> = [];
+					const { entry, layer } = yield* mountedSet(dir, ["evil"], calls, gitCalls).pipe(
+						Effect.ensuring(Effect.promise(() => chmod(join(dir, "outside", "locked"), 0o755))),
+					);
+					assert.isTrue(Option.isNone(entry?.references.get("evil")?.local ?? Option.some("wrong")));
+					const context: ReferenceContext = {
+						references: entry?.references ?? new Map(),
+						loaded: new Map(),
+						localOnly: new Set(),
+						declaredIn: "project",
+					};
+					assert.strictEqual(
+						(yield* resolveReference(context, "evil:file").pipe(Effect.provide(layer)))._tag,
+						"not-mounted",
+					);
+					assert.isAbove(calls.length, 0);
+					assert.deepStrictEqual(
+						calls.filter(
+							(call) =>
+								(call.includes(join(dir, "outside")) || call.includes(join(dir, "sb", "evil"))) &&
+								!call.startsWith("realPath "),
+						),
+						[],
+					);
+					assert.deepStrictEqual(gitCalls, []);
+				}),
+			),
+	);
+
+	it.effect("a symlink loop as a root is not mounted and the set still resolves", () =>
+		withDir("okfit-ref-", (dir) =>
+			Effect.gen(function* () {
+				yield* writeTree(dir, { "sb/index.md": "x" });
+				yield* Effect.promise(async () => {
+					await symlink(join(dir, "sb", "loop-b"), join(dir, "sb", "loop"));
+					await symlink(join(dir, "sb", "loop"), join(dir, "sb", "loop-b"));
+				});
+				const calls: Array<string> = [];
+				const gitCalls: Array<string> = [];
+				const { entry } = yield* mountedSet(dir, ["loop"], calls, gitCalls);
+				assert.isTrue(Option.isNone(entry?.references.get("loop")?.local ?? Option.some("wrong")));
+				assert.strictEqual(entry?.state, "present");
+				assert.deepStrictEqual(gitCalls, []);
+			}),
+		),
+	);
+
+	it.effect.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+		"a failure to resolve the trusted base itself still propagates",
+		() =>
+			withDir("okfit-ref-", (dir) =>
+				Effect.gen(function* () {
+					yield* writeTree(dir, { "holder/sb/inside/x": "x\n" });
+					const fs = yield* FileSystem.FileSystem;
+					const path = yield* Path.Path;
+					yield* Effect.promise(() => chmod(join(dir, "holder"), 0));
+					const failure = yield* Effect.flip(rootWithin(fs, path, join(dir, "holder", "sb"), "inside")).pipe(
+						Effect.ensuring(Effect.promise(() => chmod(join(dir, "holder"), 0o755))),
+					);
+					assert.strictEqual(failure.reason._tag, "PermissionDenied");
+				}).pipe(Effect.provide(platform)),
+			),
+	);
+
+	it.effect("rootWithin given a path that climbs out never touches the escaped target (bypassing the schema)", () =>
+		withDir("okfit-ref-", (dir) =>
+			Effect.gen(function* () {
+				yield* writeTree(dir, { "sb/index.md": "x", "outside/secret": "x\n" });
+				const calls: Array<string> = [];
+				const fs = yield* FileSystem.FileSystem.pipe(Effect.provide(recordingPlatform(calls)));
+				const path = yield* Path.Path.pipe(Effect.provide(TestPlatform));
+				for (const sub of ["../outside", "a/../../outside", "../sb/../outside/secret"]) {
+					const local = yield* rootWithin(fs, path, join(dir, "sb"), sub).pipe(
+						Effect.provide(recordingPlatform(calls)),
+					);
+					assert.isTrue(Option.isNone(local), sub);
+				}
+				// the control: an in-checkout directory goes through the same recorder and does record calls
+				assert.deepStrictEqual(calls, []);
+				const ok = yield* rootWithin(fs, path, dir, "sb").pipe(Effect.provide(recordingPlatform(calls)));
+				assert.isTrue(Option.isSome(ok));
+				assert.isAbove(calls.length, 0);
+				assert.deepStrictEqual(
+					calls.filter((call) => call.includes("outside")),
+					[],
+				);
+			}),
 		),
 	);
 });

@@ -325,8 +325,10 @@ const rejectedIssues = (
  * `dir/sub` must stay inside the real path of `dir` (the checkout, or the consumer's own repository) and be an
  * existing directory. A root that is a link out of `dir`, a file, absent or written to climb out is not mounted, so
  * nothing under it is ever stat'ed, read, listed or passed to git. An empty `sub` is `dir` itself.
+ *
+ * @internal
  */
-const rootWithin = (
+export const rootWithin = (
 	fs: FileSystem.FileSystem,
 	path: Path.Path,
 	dir: string,
