@@ -60,6 +60,12 @@ export type { GraphRunOptions, GraphRunResult } from "./graph/run.js";
 export { runGraph } from "./graph/run.js";
 export type { ConceptRef, SetGraph, SetGraphEdge, SetGraphOptions, SetGraphResult } from "./graph/runSet.js";
 export { runSetGraph } from "./graph/runSet.js";
+export type { GitignoreStep } from "./init/gitignore.js";
+export {
+	LOCAL_CONFIG_IGNORE_COMMENT,
+	LOCAL_CONFIG_IGNORE_PATTERNS,
+	ensureLocalConfigIgnored,
+} from "./init/gitignore.js";
 export type { ScaffoldFile, ScaffoldOptions } from "./init/scaffold.js";
 export { CONFIG_RELATIVE_PATH, configValue, files, targetPaths } from "./init/scaffold.js";
 export type { MigrationCode, MigrationFinding, MigrationFixKind } from "./migrate/findings.js";
