@@ -71,6 +71,23 @@ describe("RepoIdentity", () => {
 		}
 	});
 
+	it("drops every trailing slash, then one .git suffix", () => {
+		assert.deepStrictEqual(
+			RepoIdentity.normalize(`https://github.com/a/b${"/".repeat(50)}`),
+			Option.some("github.com/a/b"),
+		);
+		assert.deepStrictEqual(
+			RepoIdentity.normalize(`https://github.com/a/b.git${"/".repeat(50)}`),
+			Option.some("github.com/a/b"),
+		);
+	});
+
+	it("handles a very long run of slashes inside the address promptly", () => {
+		const run = "/".repeat(200000);
+		assert.isTrue(Option.isNone(RepoIdentity.normalize(`a/${run}b`)));
+		assert.isTrue(Option.isNone(RepoIdentity.normalize(`https://github.com/a/${run}b`)));
+	});
+
 	it("equals compares normalized forms and is false when either side does not normalize", () => {
 		assert.isTrue(RepoIdentity.equals("savvy-web/okf", "git@github.com:Savvy-Web/okf.git"));
 		assert.isTrue(RepoIdentity.equals("github.com/a/b", "a/b"));

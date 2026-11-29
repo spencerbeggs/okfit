@@ -6,10 +6,12 @@ const WHITESPACE = /\s/;
 // Canonicalises the path half: drops trailing slashes then a `.git` suffix, and requires at least `owner/name` with no
 // empty, `.` or `..` segment.
 const fromParts = (host: string, path: string): Option.Option<string> => {
-	const segments = path
-		.replace(/\/+$/, "")
-		.replace(/\.git$/i, "")
-		.split("/");
+	// An index scan, not `/\/+$/`: the address is untrusted and a backtracking pattern is quadratic on a long run of
+	// slashes that does not end the string.
+	let end = path.length;
+	while (end > 0 && path.charCodeAt(end - 1) === 47) end--;
+	const trimmed = path.slice(0, end);
+	const segments = (trimmed.toLowerCase().endsWith(".git") ? trimmed.slice(0, -4) : trimmed).split("/");
 	if (host === "" || segments.length < 2 || segments.some((s) => s === "" || s === "." || s === "..")) {
 		return Option.none();
 	}
