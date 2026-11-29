@@ -1069,10 +1069,11 @@ const make = Effect.gen(function* () {
  * checkout where it was. Those gitlinks are not local changes (they never make the checkout `dirty`); `nestedSubmodules`
  * names the ones that now differ and every outcome that did not skip says so in `detail`.
  *
- * **A leftover module directory is never reused.** `git submodule deinit` keeps `<common git dir>/modules/<name>` with its
- * config and hooks, and `submodule update --init` would run them: a registered submodule whose path is empty but whose
+ * **A leftover module directory is never reused.** `git submodule deinit` keeps the module's git directory
+ * (`<git dir>/modules/<name>`; a LINKED worktree superproject keeps it under its own git directory, so both that and the
+ * common one are checked) with its config and hooks, and `submodule update --init` would run them: a registered submodule whose path is empty but whose
  * module directory exists is `skipped` as `leftover-module` by `mount` and `update` (nothing is run, nothing deleted) and
- * `inspect` reports the directory as `leftoverModule`. `submodule add` of an unregistered one is refused by git itself over
+ * `inspect` reports the directory as `leftoverModule` (relative to the superproject, else to the common git directory). `submodule add` of an unregistered one is refused by git itself over
  * an existing module directory.
  *
  * **Limits.** A fast-forward that overwrites an ignored file the remote now tracks is git's own contract and is not

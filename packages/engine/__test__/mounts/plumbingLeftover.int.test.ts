@@ -31,15 +31,18 @@ const ran = (marker: string) => existsSync(marker);
  * filter and `post-checkout` / `reference-transaction` hooks. The recorded pin is then moved to a commit the old module
  * lacks, so a raw `submodule update --init` has to fetch and check out.
  */
-const leftoverWorld = (name: string) =>
+const leftoverWorld = (name: string, options: { readonly worktree?: boolean } = {}) =>
 	Effect.gen(function* () {
 		const plumbing = yield* MountPlumbing;
 		const w = yield* makeWorld;
-		const spec = submoduleSpec(w, { name });
+		// A linked worktree keeps its modules under its OWN git directory (`<common>/worktrees/<wt>/modules`).
+		const sup = options.worktree === true ? join(w.dir, "wt") : w.superRoot;
+		if (options.worktree === true) gitOut(w.superRoot, ["worktree", "add", "-q", "-b", "wt", sup]);
+		const spec = submoduleSpec(w, { name, superproject: sup, path: join(sup, "vendor", "docs") });
 		yield* plumbing.mount(spec);
-		gitOut(w.superRoot, ["commit", "-q", "-m", "add docs"]);
-		gitOut(w.superRoot, ["submodule", "deinit", "-q", "-f", "--", "vendor/docs"]);
-		const module = join(w.superRoot, ".git", "modules", ...name.split("/"));
+		gitOut(sup, ["commit", "-q", "-m", "add docs"]);
+		gitOut(sup, ["submodule", "deinit", "-q", "-f", "--", "vendor/docs"]);
+		const module = join(gitOut(sup, ["rev-parse", "--absolute-git-dir"]), "modules", ...name.split("/"));
 		const marks = {
 			fsmonitor: join(w.dir, "left-fsmonitor.marker"),
 			uploadpack: join(w.dir, "left-uploadpack.marker"),
@@ -47,8 +50,7 @@ const leftoverWorld = (name: string) =>
 			postCheckout: join(w.dir, "left-post-checkout.marker"),
 			transaction: join(w.dir, "left-reference-transaction.marker"),
 		};
-		const config = (key: string, value: string) =>
-			gitOut(w.superRoot, ["config", "-f", join(module, "config"), key, value]);
+		const config = (key: string, value: string) => gitOut(sup, ["config", "-f", join(module, "config"), key, value]);
 		config("core.fsmonitor", writeMarkerScript(join(w.dir, "left-fsmonitor.sh"), marks.fsmonitor));
 		config(
 			"remote.origin.uploadpack",
@@ -59,9 +61,9 @@ const leftoverWorld = (name: string) =>
 		writeMarkerScript(join(module, "hooks", "post-checkout"), marks.postCheckout);
 		writeMarkerScript(join(module, "hooks", "reference-transaction"), marks.transaction);
 		const sha = yield* w.remote.push({ ".gitattributes": "*.md filter=x\n", "a/more.md": "more\n" }, "more");
-		gitOut(w.superRoot, ["update-index", "--add", "--cacheinfo", `160000,${sha},vendor/docs`]);
-		gitOut(w.superRoot, ["commit", "-q", "-m", "move the pin"]);
-		return { plumbing, w, spec, module, marks, anyRan: () => Object.values(marks).some(ran) };
+		gitOut(sup, ["update-index", "--add", "--cacheinfo", `160000,${sha},vendor/docs`]);
+		gitOut(sup, ["commit", "-q", "-m", "move the pin"]);
+		return { plumbing, w, sup, spec, module, marks, anyRan: () => Object.values(marks).some(ran) };
 	});
 
 layer(PlumbingLive)("MountPlumbing: a leftover submodule directory is never initialised over", (it) => {
@@ -98,6 +100,56 @@ layer(PlumbingLive)("MountPlumbing: a leftover submodule directory is never init
 				}),
 		);
 	}
+
+	it.effect("a LINKED WORKTREE superproject: the module under its own git directory is found, nothing runs", () =>
+		Effect.gen(function* () {
+			const fs = yield* FileSystem.FileSystem;
+			const { plumbing, w, sup, spec, module, marks, anyRan } = yield* leftoverWorld("docs", { worktree: true });
+			assert.include(module, "/worktrees/wt/modules/docs", "the module really is under the worktree's git directory");
+			assert.isFalse(existsSync(join(w.superRoot, ".git", "modules", "docs")), "and not under the common one");
+			const before = treeBytes(module);
+			const inspected = yield* plumbing.inspect(spec, { fetch: false });
+			assert.strictEqual(inspected._tag, "Missing");
+			const reported = inspected._tag === "Missing" ? inspected.leftoverModule : undefined;
+			assert.strictEqual(reported, "<common git dir>/worktrees/wt/modules/docs");
+			for (const run of [plumbing.mount(spec), plumbing.update(spec)]) {
+				const out = yield* run;
+				assert.strictEqual(out.action, "skipped");
+				assert.strictEqual(reasonOf(out), "leftover-module");
+				assert.include(detailOf(out), "<common git dir>/worktrees/wt/modules/docs");
+				assert.notInclude(detailOf(out), w.dir, "no absolute local path");
+			}
+			assert.isFalse(anyRan(), "no program ran");
+			assert.deepStrictEqual(treeBytes(module), before, "the module directory was not touched");
+			assert.deepStrictEqual(yield* fs.readDirectory(spec.path), [], "no working tree was created");
+			gitRun(sup, ["submodule", "update", "--init", "--", "vendor/docs"]);
+			assert.isTrue(ran(marks.uploadpack), "control: the fetch runs the upload-pack");
+			assert.isTrue(ran(marks.transaction), "control: the fetch runs the reference-transaction hook");
+			assert.isTrue(ran(marks.postCheckout), "control: the checkout runs post-checkout");
+		}),
+	);
+
+	it.effect("a failed submodule add in a linked worktree names what it left behind without an absolute path", () =>
+		Effect.gen(function* () {
+			const plumbing = yield* MountPlumbing;
+			const w = yield* makeWorld;
+			const sup = join(w.dir, "wt");
+			gitOut(w.superRoot, ["worktree", "add", "-q", "-b", "wt", sup]);
+			const spec = submoduleSpec(w, { branch: some("nope"), superproject: sup, path: join(sup, "vendor", "docs") });
+			const error = yield* Effect.flip(plumbing.mount(spec));
+			assert.strictEqual(error._tag, "MountGitError");
+			assert.strictEqual(error.operation, "submodule-add");
+			assert.include(error.message, "nothing was removed");
+			assert.include(
+				error.message,
+				"<common git dir>/worktrees/wt/modules/docs",
+				"the module git left, named without its path",
+			);
+			// The remote's own file:// URL is the spec's, not a checkout path; the superproject and its git directory are.
+			assert.notInclude(error.message, sup, "no absolute local path");
+			assert.notInclude(error.message, w.superRoot, "no absolute local path");
+		}),
+	);
 
 	it.effect(
 		"a submodule that is not registered any more: git refuses over the directory, nothing runs, the message is scrubbed",
