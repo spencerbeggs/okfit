@@ -332,6 +332,29 @@ describe("humanBundles: the header and the lines after the state", () => {
 		);
 	});
 
+	it("words a repository at an unregistered path coherently: one reason, then only the command", () => {
+		const git = Option.some(gitState({ notInitialized: true, unregistered: true }));
+		assert.deepStrictEqual(humanBundles([checkoutReport({ git })], { mode: "list" }).slice(-1), [
+			"  mount will skip it: a repository is already at the path and the project does not register it as a submodule",
+		]);
+		assert.strictEqual(
+			humanBundles(
+				[
+					checkoutReport({
+						git,
+						action: Option.some("skipped"),
+						reason: Option.some("not-initialized"),
+						detail: Option.some(
+							"run `git submodule add https://h/o/x.git bundles/shared` yourself if it is the one you want",
+						),
+					}),
+				],
+				{ mode: "mount" },
+			)[0],
+			"skipped shared: a repository is already at the path and the project does not register it as a submodule (run `git submodule add https://h/o/x.git bundles/shared` yourself if it is the one you want)",
+		);
+	});
+
 	it("prints blocks in the order given, one after the other", () => {
 		assert.deepStrictEqual(
 			humanBundles(

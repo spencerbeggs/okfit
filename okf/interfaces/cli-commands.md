@@ -7,7 +7,7 @@ resource: ../../packages/cli/README.md
 status: stable
 generated:
   by: okfit/claude-code
-  at: 2026-11-30T06:57:03Z
+  at: 2026-11-30T07:30:05Z
 tags:
   - architecture
 verified:
@@ -57,7 +57,7 @@ verified:
     at: 2026-11-28T19:32:10Z
 x-okfit-integrity:
   generated:
-    body: b7fae2e3d5adef9e
+    body: 422c8676b8811f60
   verified:
     by: human:spencer
     at: 2026-11-28T19:32:10Z
@@ -713,7 +713,7 @@ and `update` always fetch what they need.
   init -- <path>` yourself); at a path the project does not register, `mount` and `update` never run
   `submodule add` over it (run `git submodule add <url> <path>` yourself). A submodule `update`, or a
   `mount` that would add or initialise one, also skips while the project's own repository is mid-merge,
-  mid-rebase or mid-cherry-pick, or the gitlink is in conflict (`in-progress`, before anything is fetched or
+  mid-rebase, mid-cherry-pick, mid-revert or mid-bisect (a paused multi-commit sequence included), or the gitlink is in conflict (`in-progress`, before anything is fetched or
   changed). okfit runs no `git status` (or anything else that descends into a nested repository) in the
   project's own repository. The origin is compared as written in the checkout's config, so a global
   `url.<base>.insteadOf` rewrite or a credential helper works for `mount` and `update`, and a relative

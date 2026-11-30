@@ -1996,14 +1996,14 @@ describe("okfit bundles: a repository at a submodule path the project does not r
 			const list = yield* run(sandbox, ["bundles"]);
 			assert.include(
 				linesOf(list.stdout),
-				"  mount will skip it: a repository is already at the path but the submodule is not initialised",
+				"  mount will skip it: a repository is already at the path and the project does not register it as a submodule",
 			);
 			for (const verb of ["mount", "update"] as const) {
 				const out = yield* run(sandbox, ["bundles", verb]);
 				assert.strictEqual(out.exitCode, 0, out.stderr);
 				assert.strictEqual(
 					linesOf(out.stdout)[0],
-					`skipped shared: a repository is already at the path but the submodule is not initialised (a repository is already at the path and the project does not register it as a submodule: run \`git submodule add ${shared.url} bundles/shared\` yourself if it is the one you want)`,
+					`skipped shared: a repository is already at the path and the project does not register it as a submodule (run \`git submodule add ${shared.url} bundles/shared\` yourself if it is the one you want)`,
 				);
 			}
 			assert.deepStrictEqual(

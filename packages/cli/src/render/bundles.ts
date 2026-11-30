@@ -167,8 +167,11 @@ const noteLines = (report: CheckoutReport, mode: BundlesMode): ReadonlyArray<str
 	if (Option.isSome(report.git)) {
 		const git = report.git.value;
 		// `mount` and `update` say it in their own outcome line; the list says it here.
-		if (mode === "list" && git.notInitialized === true)
-			lines.push(`mount will skip it: ${REASON_WORDS["not-initialized"]}`);
+		if (mode === "list" && git.notInitialized === true) {
+			lines.push(
+				`mount will skip it: ${git.unregistered === true ? UNREGISTERED_WORDS : REASON_WORDS["not-initialized"]}`,
+			);
+		}
 		if (git.fetchProblem !== undefined) {
 			lines.push(`could not reach the remote: ${oneLine(git.fetchProblem)} (counts are as last fetched)`);
 		}
@@ -207,17 +210,25 @@ const bundlesLine = (report: CheckoutReport): ReadonlyArray<string> =>
 					`bundles: ${report.bundles.map((bundle) => `${oneLine(bundle.name)} (${BUNDLE_STATE_WORDS[bundle.state]})`).join(", ")}`,
 				];
 
+/** The words for a repository at a submodule's path that the project does not register: said once, here. */
+const UNREGISTERED_WORDS = "a repository is already at the path and the project does not register it as a submodule";
+
+/** Whether the report's repository sits at a path the project does not register as a submodule. */
+const unregistered = (report: CheckoutReport): boolean => Option.exists(report.git, (git) => git.unregistered === true);
+
 /** A reason in words; a checkout that is not mounted is told what makes it. */
 const reasonWords = (reason: BundlesReason, name: string, report: CheckoutReport): string =>
-	reason === "not-mounted"
-		? `${REASON_WORDS[reason]} (run okfit bundles mount ${name})`
-		: reason === "not-a-repository" && report.fileInTheWay === true
-			? `a file is in the way at ${oneLine(report.path)}`
-			: reason === "not-a-repository" && report.worktreeElsewhere === true
-				? "its git directory points at a work tree elsewhere"
-				: reason === "not-a-repository" && report.unusableGit === true
-					? "it has a .git that git cannot use"
-					: REASON_WORDS[reason];
+	reason === "not-initialized" && unregistered(report)
+		? UNREGISTERED_WORDS
+		: reason === "not-mounted"
+			? `${REASON_WORDS[reason]} (run okfit bundles mount ${name})`
+			: reason === "not-a-repository" && report.fileInTheWay === true
+				? `a file is in the way at ${oneLine(report.path)}`
+				: reason === "not-a-repository" && report.worktreeElsewhere === true
+					? "its git directory points at a work tree elsewhere"
+					: reason === "not-a-repository" && report.unusableGit === true
+						? "it has a .git that git cannot use"
+						: REASON_WORDS[reason];
 
 /** The most code points of an error text with no git line in it that a human line carries. */
 const ERROR_WIDTH = 300;

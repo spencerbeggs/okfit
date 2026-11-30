@@ -81,6 +81,19 @@ layer(PlumbingLive)("MountPlumbing: a registered, uninitialised submodule over a
 		);
 	}
 
+	it.effect("a registered, uninitialised path whose origin is wrong is never told to `git submodule init`", () =>
+		Effect.gen(function* () {
+			const { plumbing, spec } = yield* strandedWorld({ armed: false });
+			gitOut(spec.path, ["remote", "set-url", "origin", "file:///nowhere/else.git"]);
+			for (const run of [plumbing.mount(spec), plumbing.update(spec)]) {
+				const out = yield* run;
+				assert.strictEqual(out.action, "skipped");
+				assert.notInclude(detailOf(out), "git submodule init");
+				assert.notInclude(detailOf(out), "git submodule add");
+			}
+		}),
+	);
+
 	it.effect(
 		"the list shows it truthfully and flags that mount skips it; inspect --fetch stays under the allow-list",
 		() =>
@@ -150,9 +163,17 @@ layer(PlumbingLive)("MountPlumbing: a repository at the path of a submodule that
 						assert.isFalse(existsSync(marker), "no program ran");
 						assert.strictEqual(out.action, "skipped", detailOf(out));
 						assert.strictEqual(reasonOf(out), "not-initialized");
-						assert.include(detailOf(out), "the project does not register it as a submodule");
-						assert.include(detailOf(out), "git submodule add");
-						assert.include(detailOf(out), "vendor/docs");
+						if (kind === "elsewhere") {
+							// a wrong origin is never invited to be added: its origin is named instead
+							assert.include(detailOf(out), "its origin is file:///nowhere/else.git, not the declared remote");
+							assert.include(detailOf(out), "it is not the repository this checkout declares");
+							assert.notInclude(detailOf(out), "git submodule add");
+						} else {
+							assert.strictEqual(
+								detailOf(out),
+								`run \`git submodule add ${spec.url} vendor/docs\` yourself if it is the one you want`,
+							);
+						}
 						assert.strictEqual(gitOut(w.superRoot, ["ls-files", "-s"]), before.index, "nothing staged");
 						assert.isFalse(existsSync(join(w.superRoot, ".gitmodules")), "nothing registered");
 						assert.deepStrictEqual(fingerprint(spec.path), before.checkout);

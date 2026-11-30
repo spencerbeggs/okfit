@@ -191,4 +191,40 @@ layer(PlumbingLive)("MountPlumbing: update while the project's own repository is
 			}),
 		);
 	});
+
+	for (const [verb, kind] of [
+		["cherry-pick", "cherry-pick"],
+		["revert", "revert"],
+	] as const) {
+		it.effect(`a multi-commit ${verb} paused between commits (sequencer/, no marker file): skipped as ${kind}`, () =>
+			Effect.gen(function* () {
+				const { plumbing, w, spec } = yield* mountedWorld;
+				gitOut(w.superRoot, ["checkout", "-q", "-b", "topic"]);
+				for (const text of ["one", "two"]) {
+					writeFileSync(join(w.superRoot, "f.txt"), `${text}\n`);
+					gitOut(w.superRoot, ["commit", "-q", "-am", text]);
+				}
+				gitOut(w.superRoot, ["checkout", "-q", "main"]);
+				writeFileSync(join(w.superRoot, "f.txt"), "main\n");
+				gitOut(w.superRoot, ["commit", "-q", "-am", "main"]);
+				const args =
+					verb === "cherry-pick" ? ["cherry-pick", "topic~1", "topic"] : ["revert", "--no-edit", "topic", "topic~1"];
+				assert.notStrictEqual(gitRun(w.superRoot, args).status, 0, "the sequence stops");
+				// Resolve the stopped commit by hand and commit it: the marker file goes, the sequence stays.
+				writeFileSync(join(w.superRoot, "f.txt"), "resolved\n");
+				gitOut(w.superRoot, ["add", "f.txt"]);
+				gitOut(w.superRoot, ["commit", "-q", "-m", "by hand"]);
+				const gitDir = gitOut(w.superRoot, ["rev-parse", "--absolute-git-dir"]);
+				assert.isTrue(existsSync(join(gitDir, "sequencer")), "the sequence is paused");
+				for (const marker of ["CHERRY_PICK_HEAD", "REVERT_HEAD", "MERGE_HEAD"]) {
+					assert.isFalse(existsSync(join(gitDir, marker)), `no ${marker}`);
+				}
+				const before = unchanged(spec);
+				const out = yield* plumbing.update(spec);
+				assert.strictEqual(reasonOf(out), "in-progress", detailOf(out));
+				assert.include(detailOf(out), kind);
+				assert.deepStrictEqual(unchanged(spec), before);
+			}),
+		);
+	}
 });

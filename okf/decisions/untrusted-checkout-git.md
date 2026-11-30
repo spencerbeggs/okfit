@@ -12,11 +12,11 @@ sources:
     title: How a checkout the boundary resolver refused gets no git command at all.
 generated:
   by: okfit/claude-code
-  at: 2026-11-30T07:12:08Z
+  at: 2026-11-30T07:30:05Z
 status: draft
 x-okfit-integrity:
   generated:
-    body: a167820214d08bd4
+    body: 3cdac157d42d2e02
 ---
 
 # Git inside a mounted checkout runs untrusted and acts only on a config it can vouch for
@@ -73,7 +73,7 @@ one resolver replaced them.
   not register as a submodule at all is never adopted either (`submodule add` would stage a gitlink at whatever
   it has checked out), also `not-initialized`. A submodule
   `update`, and a `mount` of a missing submodule, also skips as `in-progress`, before anything is fetched, when the
-  project's own repository is mid-merge, rebase or cherry-pick or the gitlink is
+  project's own repository is mid-merge, rebase, cherry-pick, revert or bisect (a multi-commit cherry-pick or revert paused between commits included) or the gitlink is
   in conflict: the new pin would land in the user's operation.
 - **No descent.** okfit passes no recursion to fetch or submodule update, so it
   never runs a mounted repository's own nested submodules, and a nested

@@ -951,6 +951,16 @@ const make = Effect.gen(function* () {
 				: yield* finish(spec, action, { detail: sparse.detail, fetched });
 		});
 
+	/** When the repository's origin is not the declared remote: what to say instead of suggesting it be adopted or initialised. */
+	const wrongOrigin = (pre: Repository): string | undefined =>
+		Option.match(pre.urlMismatch, {
+			onNone: () => undefined,
+			onSome: (origin) =>
+				origin === ""
+					? "it has no origin remote, so it is not the repository this checkout declares"
+					: `its origin is ${origin}, not the declared remote; it is not the repository this checkout declares`,
+		});
+
 	/** The skips every present checkout shares, in the order they are checked; `None` when the checkout may be touched. */
 	const guard = (
 		spec: MountSpec,
@@ -962,7 +972,8 @@ const make = Effect.gen(function* () {
 			return Option.some({
 				reason: "not-initialized",
 				detail: Option.some(
-					`a repository is already at the path and the project does not register it as a submodule: run \`git submodule add ${redactUrl(spec.url)} ${relative}\` yourself if it is the one you want`,
+					wrongOrigin(pre) ??
+						`run \`git submodule add ${redactUrl(spec.url)} ${relative}\` yourself if it is the one you want`,
 				),
 			});
 		}
@@ -984,7 +995,8 @@ const make = Effect.gen(function* () {
 			return Option.some({
 				reason: "not-initialized",
 				detail: Option.some(
-					`run \`git submodule init -- ${relative}\` yourself if this repository is the one you want`,
+					wrongOrigin(pre) ??
+						`run \`git submodule init -- ${relative}\` yourself if this repository is the one you want`,
 				),
 			});
 		}
@@ -1003,6 +1015,14 @@ const make = Effect.gen(function* () {
 				if (yield* fs.exists(path.join(gitDir, file)).pipe(Effect.orElseSucceed(() => false))) {
 					return Option.some(operation);
 				}
+			}
+			// A multi-commit cherry-pick or revert whose stopped commit was committed by hand leaves `sequencer/` and none of the
+			// markers above: the sequence is paused between commits, and its todo list says which kind it is.
+			if (yield* fs.exists(path.join(gitDir, "sequencer")).pipe(Effect.orElseSucceed(() => false))) {
+				const todo = yield* fs
+					.readFileString(path.join(gitDir, "sequencer", "todo"))
+					.pipe(Effect.orElseSucceed(() => ""));
+				return Option.some(/^\s*(revert|r)\s/.test(todo) ? "revert" : "cherry-pick");
 			}
 			return Option.none<string>();
 		});
