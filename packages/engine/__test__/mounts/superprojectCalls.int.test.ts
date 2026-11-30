@@ -15,6 +15,11 @@ const CALLS: ReadonlyArray<readonly [string, ReadonlyArray<string>, boolean]> = 
 	["diff --cached --name-only", ["diff", "--cached", "--name-only"], false],
 	["submodule status", ["submodule", "status"], false],
 	["ls-files -s", ["ls-files", "-s"], false],
+	[
+		"ls-files --others --ignored (init's gitignore check)",
+		["ls-files", "--others", "--ignored", "--exclude-standard", "--directory"],
+		false,
+	],
 	["ls-files -u", ["ls-files", "-u"], false],
 	["add <gitlink path>", ["add", "vendor/a"], true],
 	["rev-parse HEAD:<path>", ["rev-parse", "HEAD:vendor/a"], false],
