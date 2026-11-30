@@ -91,6 +91,17 @@ export type { MigrationCode, MigrationFinding, MigrationFixKind } from "./migrat
 export { migrationFindings } from "./migrate/findings.js";
 export type { MigrationFixOptions, MigrationFixPlan } from "./migrate/fix.js";
 export { applyMigrationFixes, planMigrationFixes } from "./migrate/fix.js";
+export type { CheckoutDeclaration } from "./mounts/declare.js";
+export {
+	CheckoutConfigChangedError,
+	DeclareCheckoutCode,
+	DeclareCheckoutError,
+	RESERVED_CHECKOUT_NAMES,
+	declareCheckoutText,
+	readDeclaringConfig,
+	validateDeclaration,
+	writeDeclaredConfig,
+} from "./mounts/declare.js";
 export type {
 	MountAction,
 	MountOutcome,

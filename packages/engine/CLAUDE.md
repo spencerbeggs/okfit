@@ -63,6 +63,12 @@ src/
                                 the project root and the project's git work tree (a config error otherwise, and for one declared in the
                                 local config); the plumbing gets `CheckoutEntry.real`, the path the resolver placed, and the project's
                                 work tree as superproject; sequential; one checkout's git failure is its report's `error`
+    declare.ts              -- declareCheckoutText (pure: splices a `[checkouts.<name>]` table into a config's text, keeping every other
+                                byte, newline and BOM, and proves the result parses to the declared values), validateDeclaration (name rule,
+                                schema checks on the values, and the per-checkout rules of run.ts over the candidate set; writes nothing),
+                                readDeclaringConfig / writeDeclaredConfig (confined atomic read and write, refusing a link; a file that
+                                changed since it was read is CheckoutConfigChangedError), DeclareCheckoutError, RESERVED_CHECKOUT_NAMES:
+                                `okfit bundles add`
   changedDuringLoad.ts     -- changedFiles, changedConceptIds, changedDirectories (internal): the files `Bundle.load` left out
                                as `read-changed`, so sync, mv, the migration fix and the verify batch refuse or skip
                                instead of writing something silently incomplete
