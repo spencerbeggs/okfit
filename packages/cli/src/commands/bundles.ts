@@ -128,6 +128,20 @@ const addedDocument = (added: Added, mount: BundlesEnvelope | null): BundlesAddE
 	exit_code: mount === null ? 0 : mount.exit_code,
 });
 
+/** Under `--format json` a failure also gets a stdout envelope (K-22). */
+const withJsonFailure = <A, E, R>(
+	body: Effect.Effect<A, E, R>,
+	json: boolean,
+	distribution: Option.Option<Distribution>,
+): Effect.Effect<A, E, R> =>
+	json
+		? body.pipe(
+				Effect.tapError((error) =>
+					CliFormat.printJson(jsonError(error, CLI_VERSION, Option.getOrUndefined(distribution)), { indent: 0 }),
+				),
+			)
+		: body;
+
 /** Whether a mount left the checkout where `add` wanted it: present, nothing refused, nothing skipped. */
 const completed = (reports: ReadonlyArray<CheckoutReport>): boolean =>
 	reports.every(
@@ -140,8 +154,9 @@ const completed = (reports: ReadonlyArray<CheckoutReport>): boolean =>
  * For two bundles of one name, who holds them and what to do about it. The engine's `BundleSetConfigError` carries the
  * clash in its fields: `reason` names the bundle and `holders` says who holds it (a holder with a `checkout` is that
  * declared checkout; one without is the project's own bundle). Nothing is parsed out of `declarations`.
+ *
+ * @internal
  */
-/** @internal */
 export const hintFor = (error: unknown): string | undefined => {
 	if (!Schema.is(BundleSetConfigError)(error)) return undefined;
 	const named = /^bundle name "(.*)" is declared more than once$/s.exec(error.reason);
@@ -271,15 +286,7 @@ const handle = (mode: BundlesMode, input: BundlesInput & { readonly fetch: boole
 			provideConfig({ explicitConfigPath: input.config, discoveryCwd }),
 		);
 
-		// K-22: under --format json a failure also gets a stdout envelope.
-		if (json) {
-			return yield* body.pipe(
-				Effect.tapError((error) =>
-					CliFormat.printJson(jsonError(error, CLI_VERSION, Option.getOrUndefined(distribution)), { indent: 0 }),
-				),
-			);
-		}
-		return yield* body;
+		return yield* withJsonFailure(body, json, distribution);
 	});
 
 const SHARED =
@@ -532,14 +539,7 @@ const handleAdd = (input: {
 			provideConfig({ explicitConfigPath: input.config, discoveryCwd }),
 		);
 
-		if (json) {
-			return yield* body.pipe(
-				Effect.tapError((error) =>
-					CliFormat.printJson(jsonError(error, CLI_VERSION, Option.getOrUndefined(distribution)), { indent: 0 }),
-				),
-			);
-		}
-		return yield* body;
+		return yield* withJsonFailure(body, json, distribution);
 	});
 
 /**

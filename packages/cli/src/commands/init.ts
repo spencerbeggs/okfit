@@ -181,9 +181,10 @@ const countsOf = (diagnostics: ReadonlyArray<RenderedDiagnostic>, concepts: numb
  *     is only `InitOverwriteError` at step 7, or an infrastructure error
  *     that already carries its own `[Runtime.errorExitCode]`.
  *
+ * The handler body is parameterised on `cwd` so tests can drive it against a temp project.
+ *
  * @public
  */
-/** The `init` handler body, parameterised on `cwd` so tests can drive it against a temp project. */
 export const initProgram = (input: InitInput, cwd: string) =>
 	Effect.gen(function* () {
 		yield* checkFlags(input);
@@ -200,10 +201,11 @@ export const initProgram = (input: InitInput, cwd: string) =>
 				// Before any prompt or write: a run below an existing project is refused unless `--root`/`--config` chose it.
 				const shadowed = yield* nestedProject({ input, winner, directory: discoveryCwd, cwd });
 
-				if (input.knowledgeRepo) {
-					const path = yield* Path.Path;
-					const fs = yield* FileSystem.FileSystem;
-					const projectRoot = resolveProjectRoot({
+				const path = yield* Path.Path;
+				const fs = yield* FileSystem.FileSystem;
+				/** The root the winning config anchors (or `--root`, `--config` name), wherever the run started. */
+				const anchoredRoot = () =>
+					resolveProjectRoot({
 						pathArg: input.root,
 						explicitConfigPath: input.config,
 						discovered:
@@ -211,6 +213,9 @@ export const initProgram = (input: InitInput, cwd: string) =>
 						cwd,
 						path,
 					});
+
+				if (input.knowledgeRepo) {
+					const projectRoot = anchoredRoot();
 					const { file, paths } = knowledgeRepoTargets(projectRoot);
 					// The repository holds no bundle: its root stands in for the bundle root the boundary rule places.
 					yield* placeInitTargets({
@@ -221,10 +226,7 @@ export const initProgram = (input: InitInput, cwd: string) =>
 						statted: paths.filter((target) => target !== file.path),
 						resolve: { pathArg: input.root, explicitConfigPath: input.config, cwd },
 					});
-					const existing: Array<string> = [];
-					for (const target of paths) {
-						if (yield* fs.exists(target)) existing.push(target);
-					}
+					const existing = yield* existingOf(paths);
 					if (existing.length > 0) return yield* new InitOverwriteError({ paths: existing, cwd });
 					yield* fs.makeDirectory(projectRoot, { recursive: true });
 					yield* fs.writeFileString(file.path, file.contents);
@@ -271,19 +273,7 @@ export const initProgram = (input: InitInput, cwd: string) =>
 				const bundlePath = Option.isSome(input.addBundle) ? "." : answers.bundle;
 				const merged: OkfitConfig = { ...mergedBase, bundle: { ...mergedBase.bundle, path: bundlePath } };
 
-				const path = yield* Path.Path;
-				const fs = yield* FileSystem.FileSystem;
-
-				const repositoryRoot =
-					knowledgeRoot ??
-					resolveProjectRoot({
-						pathArg: input.root,
-						explicitConfigPath: input.config,
-						discovered:
-							winner === undefined ? Option.none() : Option.some({ path: winner.path, resolver: winner.resolver }),
-						cwd,
-						path,
-					});
+				const repositoryRoot = knowledgeRoot ?? anchoredRoot();
 				// A bundle added with `--add-bundle` is its own project, one directory below the repository's root.
 				const projectRoot = Option.isSome(input.addBundle) ? path.join(repositoryRoot, addBundleName) : repositoryRoot;
 				const bundleRoot = resolveBundleRoot(projectRoot, merged, path);
@@ -322,12 +312,7 @@ export const initProgram = (input: InitInput, cwd: string) =>
 					resolve: { pathArg: input.root, explicitConfigPath: input.config, cwd },
 				});
 
-				const existing: Array<string> = [];
-				for (const target of paths) {
-					if (yield* fs.exists(target)) {
-						existing.push(target);
-					}
-				}
+				const existing = yield* existingOf(paths);
 				if (existing.length > 0) {
 					return yield* new InitOverwriteError({ paths: existing, cwd });
 				}
@@ -424,6 +409,17 @@ const nestedProject = (options: {
 		return { config, root };
 	});
 
+/** The targets that already exist: init writes nothing when any does. */
+const existingOf = (targets: ReadonlyArray<string>) =>
+	Effect.gen(function* () {
+		const fs = yield* FileSystem.FileSystem;
+		const existing: Array<string> = [];
+		for (const target of targets) {
+			if (yield* fs.exists(target)) existing.push(target);
+		}
+		return existing;
+	});
+
 /** The path with links resolved, or as given when it cannot be (so every printed path has one form). */
 const realPathOf = (target: string) =>
 	Effect.gen(function* () {
@@ -513,11 +509,7 @@ const requireKnowledgeRepository = (options: {
 		}
 		const patterns = declared.bundle_set?.discover ?? [];
 		const target = `${name}/okfit.toml`;
-		const matched = patterns.some((pattern) => {
-			const compiled = GlobPattern.compileResult(pattern);
-			return Result.isSuccess(compiled) && compiled.success.matches(target);
-		});
-		if (!matched) {
+		if (!patterns.some((pattern) => patternMatches(pattern, target))) {
 			return yield* refuse(
 				patterns.length === 0
 					? `${winner.path} has no bundle_set.discover pattern, so it would not discover ${target}`
@@ -540,6 +532,12 @@ const requireKnowledgeRepository = (options: {
 		return root;
 	});
 
+/** Whether `pattern` compiles and matches `target`; a pattern that does not compile matches nothing. */
+const patternMatches = (pattern: string, target: string): boolean => {
+	const compiled = GlobPattern.compileResult(pattern);
+	return Result.isSuccess(compiled) && compiled.success.matches(target);
+};
+
 /** Characters that make a string a glob rather than a path: wildcards, classes, braces and extglob groups. */
 const GLOB_METACHARACTER = /[*?[\]{}()!]/;
 
@@ -559,12 +557,7 @@ const nestedLayoutHint = (patterns: ReadonlyArray<string>, name: string): string
 				.map((segment) => (segment === "*" ? name : segment))
 				.join("/"),
 		)
-		.find((candidate) =>
-			patterns.some((pattern) => {
-				const compiled = GlobPattern.compileResult(pattern);
-				return Result.isSuccess(compiled) && compiled.success.matches(candidate);
-			}),
-		);
+		.find((candidate) => patterns.some((pattern) => patternMatches(pattern, candidate)));
 	return `. --add-bundle adds a bundle as a direct child of the repository root; for this layout create the directory by hand${concrete === undefined ? "" : ` (for example ${concrete})`}`;
 };
 

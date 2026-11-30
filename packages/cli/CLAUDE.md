@@ -105,8 +105,8 @@ src/
                                     bound once, provided to this group only); mergeFresh (after a write: the set is resolved again and
                                     each checkout re-read, no network, so state and bundles are what is on disk now); no --bundle;
                                     the envelope's exit_code is the process exit; bundlesAddCommand (`bundles add <repo>`) validates the
-                                    candidate set (engine's validateDeclaration, nothing written), writes the table (declareCheckoutText +
-                                    writeDeclaredConfig, confined and atomic), then runs the `mount` path for that one checkout with `added`
+                                    candidate set (engine's validateDeclaration, nothing written), writes the table (engine's declareCheckout:
+                                    one lock, confined, atomic), then runs the `mount` path for that one checkout with `added`
                                     set; BundlesAddEnvelope is the --format json wrapper (the engine's BundlesEnvelope is strict); a
                                     write whose re-resolve fails is still reported (set_error, exit 64); a BundleSetConfigError prints
                                     a hint naming the clashing declarations; ProjectGitError is the engine's, exit 1 (its own marker)
