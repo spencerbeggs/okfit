@@ -9,7 +9,7 @@ import { gitOut, makeRemote } from "./remotes.js";
  * A mounted checkout whose repository uses a submodule itself. The spec's remote gains a submodule `sub` that points at a
  * second remote; the checkout is mounted (a `clone` or a `submodule`), `sub` is initialised by hand, and everything a
  * nested repository could run is armed with a marker: `sub`'s own `remote.origin.uploadpack`, its `post-checkout` and
- * `reference-transaction` hooks, and a `submodule.sub.update = !<program>` in the checkout's own config (an allowed key).
+ * `reference-transaction` hooks.
  * `advance` moves the nested remote, moves `sub`'s gitlink in the spec's remote and adds a file there.
  */
 export const withNested = (kind: "clone" | "submodule") =>
@@ -35,10 +35,6 @@ export const withNested = (kind: "clone" | "submodule") =>
 			writeMarkerScript(join(modules, "hooks", hook), hookMarker);
 			markers.push(hookMarker);
 		}
-		const updateMarker = join(w.dir, "nested-update.marker");
-		const updateScript = writeMarkerScript(join(w.dir, "nested-update.sh"), updateMarker);
-		gitOut(spec.path, ["config", "submodule.sub.update", `!${updateScript}`]);
-		markers.push(updateMarker);
 		const nestedHead = () => gitOut(join(spec.path, "sub"), ["rev-parse", "HEAD"]);
 		let round = 0;
 		const advance = Effect.gen(function* () {

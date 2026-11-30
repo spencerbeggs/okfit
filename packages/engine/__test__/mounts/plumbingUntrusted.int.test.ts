@@ -134,6 +134,53 @@ layer(PlumbingLive)("MountPlumbing: the keys a person may set on a checkout do n
 		);
 	}
 
+	// Three allowed keys can carry a value that names a program or a refused transport: the KEY is then not allowed.
+	const REFUSED_VALUES: ReadonlyArray<readonly [string, string]> = [
+		["submodule.docs.update", "!SECRETVALUE-program"],
+		["submodule.docs.update", "  !SECRETVALUE-program"],
+		["submodule.docs.url", "ext::sh -c SECRETVALUE"],
+		["submodule.docs.url", "EXT::sh -c SECRETVALUE"],
+		["submodule.docs.url", "fd::17/SECRETVALUE"],
+		["remote.origin.url", "ext::sh -c SECRETVALUE"],
+		["remote.origin.url", "FD::3/SECRETVALUE"],
+	];
+	for (const [key, value] of REFUSED_VALUES) {
+		it.effect(
+			`${key} = ${JSON.stringify(value.slice(0, 12))} is refused by its value: skipped, key named, value never printed`,
+			() =>
+				Effect.gen(function* () {
+					const plumbing = yield* MountPlumbing;
+					const w = yield* makeWorld;
+					const spec = cloneSpec(w);
+					yield* plumbing.mount(spec);
+					gitOut(spec.path, ["config", "--local", key, value]);
+					yield* w.remote.push({ "a/new.md": "n\n" }, "more");
+					const state = repo(yield* plumbing.inspect(spec, { fetch: true }));
+					assert.deepStrictEqual(state.localConfig, [key.toLowerCase()]);
+					assert.strictEqual(state.behind, 0, "inspect did not fetch");
+					for (const run of [plumbing.update(spec), plumbing.mount(spec)]) {
+						const out = yield* run;
+						assert.strictEqual(reasonOf(out), "local-config");
+						assert.include(detailOf(out), key.toLowerCase());
+						assert.notInclude(detailOf(out), "SECRETVALUE");
+					}
+				}),
+		);
+	}
+
+	it.effect("ordinary values of those keys stay allowed: update = merge, an https url and a file:// url", () =>
+		Effect.gen(function* () {
+			const plumbing = yield* MountPlumbing;
+			const w = yield* makeWorld;
+			const spec = cloneSpec(w);
+			yield* plumbing.mount(spec);
+			gitOut(spec.path, ["config", "--local", "submodule.docs.update", "merge"]);
+			gitOut(spec.path, ["config", "--local", "submodule.docs.url", "https://example.invalid/o/r.git"]);
+			gitOut(spec.path, ["config", "--local", "submodule.other.url", `file://${w.remote.path}`]);
+			assert.deepStrictEqual(repo(yield* plumbing.inspect(spec, { fetch: false })).localConfig, []);
+		}),
+	);
+
 	it.effect("submodule.<n>.url and remote.origin.url are allowed, a second remote is not", () =>
 		Effect.gen(function* () {
 			const plumbing = yield* MountPlumbing;

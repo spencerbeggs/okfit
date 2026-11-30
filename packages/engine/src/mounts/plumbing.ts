@@ -259,6 +259,16 @@ const ALLOWED_KEYS: ReadonlyArray<RegExp> = [
 	/^init\.defaultbranch$/i,
 ];
 
+/**
+ * Three allowed keys can still carry a value that names a program or a refused transport: a submodule's `update = !cmd`
+ * (run by `git submodule update`) and an `ext::` or `fd::` address in `submodule.<n>.url` or `remote.origin.url`. The
+ * KEY then counts as not allowed (name only; the value is never printed). Defence in depth: nothing okfit runs reads them.
+ */
+const VALUE_RULES: ReadonlyArray<readonly [RegExp, RegExp]> = [
+	[/^submodule\..+\.update$/is, /^\s*!/],
+	[/^(submodule\..+\.url|remote\.origin\.url)$/is, /^\s*(ext|fd)::/i],
+];
+
 const escapePattern = (text: string): string => text.replace(/[\\*?[\]]/g, "\\$&");
 
 type Repository = Extract<MountState, { _tag: "Repository" }>;
@@ -376,16 +386,17 @@ const make = Effect.gen(function* () {
 			const local = yield* git
 				.configList(spec.path, { scope: "local" })
 				.pipe(Effect.mapError(fail(spec, "config-list")));
-			const keys = local.map((entry) => entry.key);
-			if (keys.some((key) => key.toLowerCase() === "extensions.worktreeconfig")) {
+			const entries = [...local];
+			if (entries.some((entry) => entry.key.toLowerCase() === "extensions.worktreeconfig")) {
 				const worktree = yield* git
 					.configList(spec.path, { scope: "worktree" })
 					.pipe(Effect.mapError(fail(spec, "config-list")));
-				keys.push(...worktree.map((entry) => entry.key));
+				entries.push(...worktree);
 			}
-			return [
-				...new Set(keys.filter((key) => !ALLOWED_KEYS.some((pattern) => pattern.test(key))).map(redactUrl)),
-			].sort();
+			const refused = (entry: { readonly key: string; readonly value: string }) =>
+				!ALLOWED_KEYS.some((pattern) => pattern.test(entry.key)) ||
+				VALUE_RULES.some(([key, value]) => key.test(entry.key) && value.test(entry.value));
+			return [...new Set(entries.filter(refused).map((entry) => redactUrl(entry.key)))].sort();
 		});
 
 	/** The superproject's side: it is the consumer's own repository, so these reads are not under the untrusted mode. */
