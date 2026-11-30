@@ -37,6 +37,28 @@ layer(PlumbingLive)("MountPlumbing: a clone whose git directory points at a work
 		}),
 	);
 
+	it.effect("a work tree set to a directory that contains the checkout is said to be elsewhere too", () =>
+		Effect.gen(function* () {
+			const plumbing = yield* MountPlumbing;
+			const w = yield* makeWorld;
+			const spec = cloneSpec(w);
+			yield* plumbing.mount(spec);
+			// Relative to the git directory: `../..` is the directory that holds the checkout.
+			gitOut(spec.path, ["config", "--local", "core.worktree", "../.."]);
+			const config = join(spec.path, ".git", "config");
+			const before = [readFileSync(config, "utf8"), readdirSync(spec.path)];
+			const inspected = yield* plumbing.inspect(spec, { fetch: false });
+			assert.isTrue(inspected._tag === "Directory" && inspected.worktreeElsewhere === true);
+			for (const run of [plumbing.mount(spec), plumbing.update(spec)]) {
+				const out = yield* run;
+				assert.strictEqual(out.action, "skipped");
+				assert.strictEqual(reasonOf(out), "not-a-repository");
+				assert.isTrue(out.state._tag === "Directory" && out.state.worktreeElsewhere === true);
+			}
+			assert.deepStrictEqual([readFileSync(config, "utf8"), readdirSync(spec.path)], before);
+		}),
+	);
+
 	it.effect("a directory of other things is a plain Directory, with no such word", () =>
 		Effect.gen(function* () {
 			const plumbing = yield* MountPlumbing;
