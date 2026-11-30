@@ -577,7 +577,12 @@ describe("okfit bundles: the checkout boundary", () => {
 				for (const args of commands) {
 					const { result, spawns } = yield* tracer.traced(sandbox, args);
 					const what = args.join(" ");
-					assert.strictEqual(result.exitCode, 0, `${what}: ${result.stderr}`);
+					// the list reports the invalid row (0); a write over it fails the run after the rest (64)
+					assert.strictEqual(
+						result.exitCode,
+						args[1] === "mount" || args[1] === "update" ? 64 : 0,
+						`${what}: ${result.stderr}`,
+					);
 					// the trace sees the project's own git (so the hook works), and none of it touches the link or the outside
 					assert.isTrue(spawns.length > 0, `${what}: the tracer saw no git at all`);
 					assert.isFalse(touches(spawns, outside), `${what}: git ran in or was handed the outside directory`);
@@ -590,9 +595,9 @@ describe("okfit bundles: the checkout boundary", () => {
 				}
 				assert.deepStrictEqual(yield* Effect.promise(() => snapshot(outside)), before);
 				assert.strictEqual(git(outside, ["rev-parse", "HEAD"]), beforeHead);
-				// naming the invalid checkout is exit 1 and still runs nothing there
+				// naming the invalid checkout to a write is a config error (64, was 1) and still runs nothing there
 				const { result, spawns } = yield* tracer.traced(sandbox, ["bundles", "mount", "inner"]);
-				assert.strictEqual(result.exitCode, 1, result.stderr);
+				assert.strictEqual(result.exitCode, 64, result.stderr);
 				assert.isFalse(touches(spawns, outside));
 				assert.isFalse(touches(spawns, innerPath));
 			}),
@@ -666,7 +671,12 @@ describe("okfit bundles: the checkout boundary", () => {
 					const before = yield* Effect.promise(() => snapshot(outside));
 					const { result, spawns } = yield* tracer.traced(sandbox, args);
 					const named = args.at(-1) === "inner";
-					assert.strictEqual(result.exitCode, named ? 1 : 0, `${what}: ${result.stderr}`);
+					// a write over the invalid row (named or not) is 64; the list reports it and stays 0
+					assert.strictEqual(
+						result.exitCode,
+						args[1] === "mount" || args[1] === "update" ? 64 : 0,
+						`${what}: ${result.stderr}`,
+					);
 					// naming only the invalid checkout asks git nothing at all; the others see the project's own git
 					if (!named) assert.isTrue(spawns.length > 0, `${what}: the tracer saw no git at all`);
 					assert.isFalse(touches(spawns, outside), `${what}: git ran in or was handed the outside directory`);
@@ -1482,6 +1492,153 @@ describe("okfit bundles: output that must not mislead", () => {
 			const update = yield* run(sandbox, ["bundles", "update"]);
 			assert.include(update.stdout, "skipped side: it is on a branch other than the one it follows");
 			assert.include(update.stdout, "skipped loose: HEAD is detached");
+		}),
+	);
+});
+
+describe("okfit bundles: a checkout that can never be mounted as declared (invalid) fails mount and update with 64", () => {
+	/**
+	 * `inner` is declared at `bundles/outer/inner`, a path through a link stored in the unmanaged checkout `outer`: its
+	 * row is `invalid`. `ok` is a valid clone; with `withBad`, `bad` is a mounted clone whose remote then advertises a ref
+	 * that names no object, so a fetch in it is a git failure row.
+	 */
+	const layout = (options: { readonly withBad: boolean; readonly mountOk: boolean }) =>
+		Effect.gen(function* () {
+			const sandbox = yield* sandboxOf();
+			const outside = join(dirname(sandbox.cwd), "outside");
+			const ok = yield* makeRemote(remotesDir(sandbox), remoteFiles("ok"), { name: "ok" });
+			const inner = yield* makeRemote(remotesDir(sandbox), remoteFiles("inner"), { name: "inner" });
+			const bad = yield* makeRemote(remotesDir(sandbox), remoteFiles("bad"), { name: "bad" });
+			yield* Effect.promise(async () => {
+				await mkdir(join(sandbox.cwd, "bundles", "outer"), { recursive: true });
+				await writeFile(join(sandbox.cwd, "bundles", "outer", "README.md"), "# outer\n");
+				git(dirname(sandbox.cwd), ["clone", "-q", inner.url, outside]);
+				await symlink("../../../outside", join(sandbox.cwd, "bundles", "outer", "inner"));
+			});
+			yield* Effect.promise(() =>
+				writeConsumer(sandbox, [
+					{ name: "outer", url: "file:///nowhere/outer.git", path: "bundles/outer", kind: "path" },
+					{ name: "inner", url: inner.url, path: "bundles/outer/inner", kind: "clone" },
+					{ name: "ok", url: ok.url, path: "co/ok", kind: "clone" },
+					...(options.withBad ? [{ name: "bad", url: bad.url, path: "co/bad", kind: "clone" as const }] : []),
+				]),
+			);
+			if (options.mountOk) assert.strictEqual((yield* run(sandbox, ["bundles", "mount", "ok"])).exitCode, 0);
+			if (options.withBad) {
+				assert.strictEqual((yield* run(sandbox, ["bundles", "mount", "bad"])).exitCode, 0);
+				yield* Effect.promise(() =>
+					writeFile(join(bad.path, "refs", "heads", "main"), "0000000000000000000000000000000000000001\n"),
+				);
+			}
+			return { sandbox, outside };
+		});
+
+	const CONFIG_LINE =
+		"error: 1 checkout(s) cannot be mounted as declared: inner; fix the config (see the invalid rows above)";
+
+	it.effect("mount, unnamed: the valid checkout is cloned, the invalid row prints, exit 64 and the stderr line", () =>
+		Effect.gen(function* () {
+			const { sandbox, outside } = yield* layout({ withBad: false, mountOk: false });
+			const before = yield* Effect.promise(() => snapshot(outside));
+			const text = yield* run(sandbox, ["bundles", "mount"]);
+			assert.strictEqual(text.exitCode, 64, text.stderr);
+			assert.include(linesOf(text.stdout), "cloned ok");
+			assert.isTrue(
+				linesOf(text.stdout).some((line) => line.startsWith("  invalid: ")),
+				text.stdout,
+			);
+			assert.include(linesOf(text.stderr), CONFIG_LINE);
+			assert.isTrue(existsSync(join(sandbox.cwd, "co", "ok", ".git")), "the valid checkout was mounted");
+			assert.deepStrictEqual(yield* Effect.promise(() => snapshot(outside)), before, "the outside is untouched");
+			// once more as JSON: one document, exit_code 64 equal to the process exit, the rows and the message
+			const json = yield* run(sandbox, ["bundles", "mount", "--format", "json"]);
+			assert.strictEqual(json.exitCode, 64);
+			assert.strictEqual(json.stdout.trimEnd().split("\n").length, 1);
+			const envelope = envelopeOf(json);
+			assert.strictEqual(envelope.exit_code, 64);
+			assert.strictEqual(envelope.config_error, CONFIG_LINE.slice("error: ".length));
+			assert.strictEqual(envelope.set_error, undefined);
+			assert.deepStrictEqual(
+				envelope.checkouts.filter((c) => c.state === "invalid").map((c) => c.name),
+				["inner"],
+			);
+			assert.include(linesOf(json.stderr), CONFIG_LINE);
+		}),
+	);
+
+	it.effect("mount, named invalid: 64 (it was 1); named valid while another is invalid: 0", () =>
+		Effect.gen(function* () {
+			const { sandbox } = yield* layout({ withBad: false, mountOk: false });
+			const named = yield* run(sandbox, ["bundles", "mount", "inner"]);
+			assert.strictEqual(named.exitCode, 64, named.stderr);
+			assert.include(linesOf(named.stderr), CONFIG_LINE);
+			assert.strictEqual(
+				envelopeOf(yield* run(sandbox, ["bundles", "mount", "inner", "--format", "json"])).exit_code,
+				64,
+			);
+			const valid = yield* run(sandbox, ["bundles", "mount", "ok"]);
+			assert.strictEqual(valid.exitCode, 0, valid.stderr);
+			assert.notInclude(valid.stderr, "cannot be mounted");
+			const validJson = envelopeOf(yield* run(sandbox, ["bundles", "mount", "ok", "--format", "json"]));
+			assert.strictEqual(validJson.exit_code, 0);
+			assert.strictEqual(validJson.config_error, undefined);
+		}),
+	);
+
+	it.effect("update: the same, unnamed 64, named invalid 64, named valid 0", () =>
+		Effect.gen(function* () {
+			const { sandbox } = yield* layout({ withBad: false, mountOk: true });
+			const all = yield* run(sandbox, ["bundles", "update"]);
+			assert.strictEqual(all.exitCode, 64, all.stderr);
+			assert.include(linesOf(all.stdout), "unchanged ok");
+			assert.include(linesOf(all.stderr), CONFIG_LINE);
+			const named = yield* run(sandbox, ["bundles", "update", "inner"]);
+			assert.strictEqual(named.exitCode, 64, named.stderr);
+			assert.strictEqual(envelopeOf(yield* run(sandbox, ["bundles", "update", "--format", "json"])).exit_code, 64);
+			const valid = yield* run(sandbox, ["bundles", "update", "ok"]);
+			assert.strictEqual(valid.exitCode, 0, valid.stderr);
+		}),
+	);
+
+	it.effect("the list is unchanged: 0 unnamed, with or without --fetch; 1 when the invalid row is named", () =>
+		Effect.gen(function* () {
+			const { sandbox } = yield* layout({ withBad: false, mountOk: true });
+			for (const args of [["bundles"], ["bundles", "--fetch"]]) {
+				const list = yield* run(sandbox, args);
+				assert.strictEqual(list.exitCode, 0, `${args.join(" ")}: ${list.stderr}`);
+				assert.notInclude(list.stderr, "cannot be mounted");
+				assert.isTrue(linesOf(list.stdout).some((line) => line.startsWith("  invalid: ")));
+			}
+			const named = yield* run(sandbox, ["bundles", "inner"]);
+			assert.strictEqual(named.exitCode, 1, named.stderr);
+			const json = envelopeOf(yield* run(sandbox, ["bundles", "--format", "json"]));
+			assert.strictEqual(json.exit_code, 0);
+			assert.strictEqual(json.config_error, undefined);
+		}),
+	);
+
+	it.effect("an invalid row beside a git failure row: 64 wins, both rows print", () =>
+		Effect.gen(function* () {
+			const { sandbox } = yield* layout({ withBad: true, mountOk: true });
+			for (const verb of ["mount", "update"] as const) {
+				const out = yield* run(sandbox, ["bundles", verb]);
+				assert.strictEqual(out.exitCode, 64, `${verb}: ${out.stderr}`);
+				assert.isTrue(
+					linesOf(out.stdout).some((line) => line.startsWith("failed bad: ")),
+					out.stdout,
+				);
+				assert.isTrue(
+					linesOf(out.stdout).some((line) => line.startsWith("  invalid: ")),
+					out.stdout,
+				);
+				assert.include(linesOf(out.stderr), CONFIG_LINE);
+				const json = envelopeOf(yield* run(sandbox, ["bundles", verb, "--format", "json"]));
+				assert.strictEqual(json.exit_code, 64);
+				assert.isDefined(json.checkouts.find((c) => c.name === "bad")?.error);
+			}
+			// the git failure alone (named) stays 1
+			const alone = yield* run(sandbox, ["bundles", "update", "bad"]);
+			assert.strictEqual(alone.exitCode, 1, alone.stderr);
 		}),
 	);
 });

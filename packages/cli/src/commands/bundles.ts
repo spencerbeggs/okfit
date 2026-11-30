@@ -261,6 +261,8 @@ const handle = (mode: BundlesMode, input: BundlesInput & { readonly fetch: boole
 					);
 				}
 			}
+			// Every other checkout was processed; the rows above say which one cannot be mounted as declared.
+			if (envelope.config_error !== undefined) yield* Console.error(`error: ${oneLine(envelope.config_error)}`);
 			if (setError !== undefined) {
 				yield* Console.error(`error: ${oneLine(setError.message)}`);
 				if (setError.hint !== undefined) yield* Console.error(setError.hint);

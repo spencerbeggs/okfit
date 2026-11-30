@@ -1602,7 +1602,8 @@ describe("the bundles envelope", () => {
       "bundles": []
     }
   ],
-  "exit_code": 1
+  "config_error": "1 checkout(s) cannot be mounted as declared: hostile; fix the config (see the invalid rows above)",
+  "exit_code": 64
 }`,
 					);
 				}),
