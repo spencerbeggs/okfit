@@ -140,7 +140,11 @@ const stateLines = (report: CheckoutReport): ReadonlyArray<string> => {
 				onSome: (git) => [presentWords(report, git)],
 			});
 		case "unmanaged-directory":
-			return ["not a repository of its own (plain directory)"];
+			return [
+				report.fileInTheWay === true
+					? `a file is in the way at ${oneLine(report.path)}`
+					: "not a repository of its own (plain directory)",
+			];
 		case "invalid":
 			return [`invalid: ${detail ?? REASON_WORDS.invalid}`];
 		case "unavailable":
@@ -193,8 +197,12 @@ const bundlesLine = (report: CheckoutReport): ReadonlyArray<string> =>
 			];
 
 /** A reason in words; a checkout that is not mounted is told what makes it. */
-const reasonWords = (reason: BundlesReason, name: string): string =>
-	reason === "not-mounted" ? `${REASON_WORDS[reason]} (run okfit bundles mount ${name})` : REASON_WORDS[reason];
+const reasonWords = (reason: BundlesReason, name: string, report: CheckoutReport): string =>
+	reason === "not-mounted"
+		? `${REASON_WORDS[reason]} (run okfit bundles mount ${name})`
+		: reason === "not-a-repository" && report.fileInTheWay === true
+			? `a file is in the way at ${oneLine(report.path)}`
+			: REASON_WORDS[reason];
 
 /** A git failure on one checkout (the others still ran): its text, on one line. */
 const failedLine = (report: CheckoutReport): string | undefined =>
@@ -222,7 +230,7 @@ const outcomeLine = (report: CheckoutReport): string | undefined => {
 			case "skipped": {
 				const why = Option.match(report.reason, {
 					onNone: () => "left alone",
-					onSome: (reason) => reasonWords(reason, name),
+					onSome: (reason) => reasonWords(reason, name, report),
 				});
 				return `skipped ${name}: ${why}${detail === undefined ? "" : ` (${detail})`}`;
 			}
@@ -233,7 +241,8 @@ const outcomeLine = (report: CheckoutReport): string | undefined => {
 	// No action: the engine never asked git to write (an unmanaged or invalid checkout).
 	return Option.match(report.reason, {
 		onNone: () => undefined,
-		onSome: (reason) => `skipped ${name}: ${reasonWords(reason, name)}${detail === undefined ? "" : ` (${detail})`}`,
+		onSome: (reason) =>
+			`skipped ${name}: ${reasonWords(reason, name, report)}${detail === undefined ? "" : ` (${detail})`}`,
 	});
 };
 

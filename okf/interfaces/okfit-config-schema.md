@@ -7,7 +7,7 @@ resource: ../../packages/core/src/OkfitConfig.ts
 status: stable
 generated:
   by: okfit/claude-code
-  at: 2026-11-30T02:27:08Z
+  at: 2026-11-30T03:23:47Z
 tags:
   - architecture
 verified:
@@ -41,7 +41,7 @@ verified:
     at: 2026-11-27T22:16:13Z
 x-okfit-integrity:
   generated:
-    body: 89d435fe911d9d64
+    body: aab48918a6aaa4c1
   verified:
     by: human:spencer
     at: 2026-11-27T22:16:13Z
@@ -132,7 +132,7 @@ Three names may not key an entry of any name-keyed table (`[checkouts]`, `[bundl
 `[tags]`, a type's `fields` and a field's `values`): `constructor`, `prototype` and `__proto__`. The config merge of a
 project file and its local file treats them as prototype keys and drops them, so an entry so named would vanish once a
 local file exists; okfit refuses them instead, in the project file and the local file, with or without the other:
-`<file>: the name "constructor" cannot be used for a checkout; rename it` (exit `64`). The TOML parser keeps `__proto__`
+`<file>: the name "constructor" cannot be used for a checkout (config merging drops keys with this name); rename it` (exit `64`). The TOML parser keeps `__proto__`
 as an ordinary key, so it is found; in `[checkouts]`, `[bundles]` and `[references]` the name rule already refuses it
 (the underscore) as a malformed config. `okfit bundles add` refuses `constructor` and `prototype` for the same reason.
 A checkout's own root config is read as a single file and is not checked.

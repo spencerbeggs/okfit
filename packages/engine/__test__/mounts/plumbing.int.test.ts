@@ -673,6 +673,26 @@ layer(PlumbingLive)("MountPlumbing: failures that are not refusals", (it) => {
 		}),
 	);
 
+	it.effect("a file at the path is a Directory state that says so; a directory of other things does not", () =>
+		Effect.gen(function* () {
+			const fs = yield* FileSystem.FileSystem;
+			const plumbing = yield* MountPlumbing;
+			const w = yield* makeWorld;
+			const spec = cloneSpec(w);
+			yield* fs.makeDirectory(join(w.superRoot, "vendor"));
+			yield* fs.writeFileString(spec.path, "in the way");
+			assert.deepStrictEqual(yield* plumbing.inspect(spec, { fetch: false }), { _tag: "Directory", file: true });
+			const updated = yield* plumbing.update(spec);
+			assert.strictEqual(reasonOf(updated), "not-a-repository");
+			assert.deepStrictEqual(updated.state, { _tag: "Directory", file: true });
+			assert.strictEqual(yield* fs.readFileString(spec.path), "in the way");
+			yield* fs.remove(spec.path);
+			yield* fs.makeDirectory(spec.path);
+			yield* fs.writeFileString(join(spec.path, "mine.md"), "mine");
+			assert.deepStrictEqual(yield* plumbing.inspect(spec, { fetch: false }), { _tag: "Directory" });
+		}),
+	);
+
 	it.effect("a branch the remote lacks: MountGitError", () =>
 		Effect.gen(function* () {
 			const fs = yield* FileSystem.FileSystem;

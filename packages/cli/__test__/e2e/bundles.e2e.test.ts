@@ -1800,7 +1800,11 @@ describe("okfit: a reserved name in the config", () => {
 						const result = yield* run(sandbox, args);
 						const what = `${args.join(" ")} (local file: ${String(withLocal)})`;
 						assert.strictEqual(result.exitCode, 64, `${what}: ${result.stderr}`);
-						assert.include(result.stderr, `the name "${name}" cannot be used for a ${kind}; rename it`, what);
+						assert.include(
+							result.stderr,
+							`the name "${name}" cannot be used for a ${kind} (config merging drops keys with this name); rename it`,
+							what,
+						);
 						if (args.includes("json")) {
 							const envelope = JSON.parse(result.stdout) as { exit_code: number; error: { tag: string } };
 							assert.strictEqual(envelope.exit_code, 64);

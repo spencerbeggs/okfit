@@ -95,6 +95,8 @@ export const BundlesCheckout = Schema.Struct({
 	resolved_path: Schema.optionalKey(Schema.String),
 	/** A `missing` submodule checkout whose module directory is still there (a leftover git refuses to initialise over). */
 	leftover_module: Schema.optionalKey(Schema.String),
+	/** The checkout's path holds a file, not a directory (state `unmanaged-directory`). */
+	file_in_the_way: Schema.optionalKey(Schema.Literal(true)),
 	purpose: Schema.optionalKey(Schema.String),
 	/** The checkout declares a `url` to fetch from; the URL itself is never printed, it may carry credentials. */
 	url_set: Schema.optionalKey(Schema.Literal(true)),
@@ -198,6 +200,7 @@ export const bundlesEnvelope = (input: {
 		...(report.urlSet ? { url_set: true as const } : {}),
 		...(Option.isSome(report.resolvedPath) ? { resolved_path: report.resolvedPath.value } : {}),
 		...(Option.isSome(report.leftoverModule) ? { leftover_module: report.leftoverModule.value } : {}),
+		...(report.fileInTheWay === true ? { file_in_the_way: true as const } : {}),
 	})),
 	...(input.setError === undefined ? {} : { set_error: input.setError }),
 	exit_code:

@@ -88,8 +88,9 @@ layer(PlumbingLive)("MountPlumbing: ignored files are never lost to a sparse cha
 				yield* fs.writeFileString(join(spec.path, "b", `x${String(index)}.log`), "x");
 			const out = yield* plumbing.mount({ ...spec, sparse: some(["a"]) });
 			assert.strictEqual(reasonOf(out), "ignored-files");
-			assert.include(detailOf(out), "at least 6 ignored file(s)", "the walk stops once it knows there are more");
-			assert.include(detailOf(out), ", and more");
+			assert.include(detailOf(out), "7 ignored file(s)", "the exact count, never a lower bound");
+			assert.notInclude(detailOf(out), "at least");
+			assert.include(detailOf(out), ", and 2 more");
 		}),
 	);
 
@@ -931,7 +932,7 @@ layer(PlumbingLive)("MountPlumbing: a skipped clone writes nothing anywhere", (i
 
 // The counters, not the clock, prove the walk stops: a counted `readDirectory` is the cost.
 plainIt.describe("MountPlumbing: the ignored-file walk is bounded", () => {
-	plainIt.effect("it stops after six paths and says at least", () =>
+	plainIt.effect("it counts every wholly ignored directory once, exactly", () =>
 		Effect.gen(function* () {
 			const counter = { reads: 0 };
 			yield* Effect.gen(function* () {
@@ -947,8 +948,10 @@ plainIt.describe("MountPlumbing: the ignored-file walk is bounded", () => {
 				counter.reads = 0;
 				const out = yield* plumbing.mount({ ...spec, sparse: some(["a"]) });
 				assert.strictEqual(reasonOf(out), "ignored-files");
-				assert.include(detailOf(out), "at least 6 ignored file(s)");
-				assert.include(detailOf(out), ", and more");
+				assert.include(detailOf(out), "40 wholly ignored director(y/ies)");
+				assert.notInclude(detailOf(out), "ignored file(s)", "a directory is not counted as a file");
+				assert.notInclude(detailOf(out), "at least");
+				assert.include(detailOf(out), ", and 35 more");
 				// readState's own listings (two) plus the root, b, c and six of the forty directories.
 				assert.isBelow(counter.reads, 16, `read ${String(counter.reads)} directories`);
 			}).pipe(Effect.provide(countingPlumbing(counter)));
@@ -972,8 +975,8 @@ plainIt.describe("MountPlumbing: the ignored-file walk is bounded", () => {
 				counter.reads = 0;
 				const out = yield* plumbing.mount({ ...spec, sparse: some(["a"]) });
 				assert.strictEqual(reasonOf(out), "ignored-files");
-				assert.include(detailOf(out), "1 ignored file(s)");
-				assert.notInclude(detailOf(out), "at least");
+				assert.include(detailOf(out), "1 wholly ignored director(y/ies)");
+				assert.notInclude(detailOf(out), "ignored file(s)");
 				assert.include(detailOf(out), "c/inner/");
 				assert.notInclude(detailOf(out), "deep");
 				assert.isBelow(counter.reads, 8, `read ${String(counter.reads)} directories: inner was entered`);

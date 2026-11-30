@@ -98,6 +98,8 @@ export interface CheckoutReport {
 	readonly resolvedPath: Option.Option<string>;
 	/** A `missing` submodule checkout whose module directory is still there (the plumbing's `leftoverModule`), as a project-relative path when inside the project. */
 	readonly leftoverModule: Option.Option<string>;
+	/** The checkout's path holds a file, not a directory (state `unmanaged-directory`): a file is in the way. */
+	readonly fileInTheWay?: true;
 }
 
 /**
@@ -147,13 +149,15 @@ const stateOf = (
 	readonly state: CheckoutReportState;
 	readonly git: Option.Option<CheckoutGit>;
 	readonly leftover: Option.Option<string>;
+	readonly file: boolean;
 } =>
 	state._tag === "Repository"
-		? { state: "present", git: Option.some(state), leftover: Option.none() }
+		? { state: "present", git: Option.some(state), leftover: Option.none(), file: false }
 		: {
 				state: state._tag === "Missing" ? "missing" : "unmanaged-directory",
 				git: Option.none(),
 				leftover: Option.fromNullishOr(state._tag === "Missing" ? state.leftoverModule : undefined),
+				file: state._tag === "Directory" && state.file === true,
 			};
 
 /** The repository that owns `.gitmodules` and `.git/info/exclude` for a top-level checkout. */
@@ -357,12 +361,16 @@ const run = (set: BundleSet, names: ReadonlyArray<string>, mode: Mode) =>
 				git: found.git,
 				// Display text from the plumbing (superproject-relative or a placeholder form): never path arithmetic on it.
 				leftoverModule: found.leftover,
+				...(found.file ? { fileInTheWay: true as const } : {}),
 			};
 		};
 		const report = (
 			entry: CheckoutEntry,
 			fields: Partial<
-				Pick<CheckoutReport, "state" | "git" | "action" | "reason" | "detail" | "error" | "leftoverModule">
+				Pick<
+					CheckoutReport,
+					"state" | "git" | "action" | "reason" | "detail" | "error" | "leftoverModule" | "fileInTheWay"
+				>
 			>,
 		): CheckoutReport => ({
 			name: entry.name,
@@ -436,10 +444,12 @@ const run = (set: BundleSet, names: ReadonlyArray<string>, mode: Mode) =>
 				Effect.catchTag("MountGitError", (error) =>
 					Effect.succeed(report(entry, { error: Option.some(error.message) })),
 				),
-				// A defect in the mapping of one checkout's answer is that row's error too, never the end of the run.
+				// A defect while handling one checkout (the plumbing's or the mapping's) is that row's error too, never the end of the run.
 				Effect.catchDefect((defect) =>
 					Effect.succeed(
-						report(entry, { error: Option.some(defect instanceof Error ? defect.message : String(defect)) }),
+						report(entry, {
+							error: Option.some(`internal error: ${defect instanceof Error ? defect.message : String(defect)}`),
+						}),
 					),
 				),
 			);
@@ -502,9 +512,9 @@ export const inspectCheckouts = Effect.fn("Checkouts.inspect")(function* (
  * superproject contend for `.git/index.lock`), and a failure on one is its `error`, not the end of the run.
  * An unmanaged checkout reports `reason: "unmanaged"` and no action.
  *
- * **Limits.** A typed git failure (`MountGitError`), and a defect in okfit's own mapping of one checkout's answer, is
- * that checkout's `error` (message only) and the run goes on; a defect thrown by the plumbing service itself may still
- * abort the run. Every string the plumbing returns (`detail`, `leftoverModule`, `urlMismatch`, `dirtyPaths`,
+ * **Limits.** A typed git failure (`MountGitError`) is that checkout's `error` (message only) and the run goes on. So
+ * is any defect met while handling one checkout, in okfit's own mapping of the answer or thrown by the plumbing service
+ * itself: its row's `error` reads `internal error: <message>`, and the other checkouts still run. Every string the plumbing returns (`detail`, `leftoverModule`, `urlMismatch`, `dirtyPaths`,
  * `followProblem`, `nestedSubmodules`) is display text or a checkout-relative path, carried through unchanged: it is
  * never resolved against the project. Between resolving the set and cloning there is a window, the whole command: a directory swapped for a
  * symbolic link in it is followed, and the part of a path that does not exist yet can be created as a link by anyone

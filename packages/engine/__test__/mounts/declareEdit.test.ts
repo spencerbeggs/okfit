@@ -402,7 +402,7 @@ describe("declareCheckout: one lock per project, validation under it", () => {
 
 describe("declareCheckout: a project config that is gone is never created", () => {
 	it.live(
-		"an absent project file with mayCreate false: exit-1 error, nothing created, no lock; the local one is created",
+		"an absent project file: exit-1 error for it and for a local edit under its lock, nothing created, no lock",
 		() =>
 			withDir("okfit-lock-", (dir) =>
 				Effect.gen(function* () {
@@ -415,6 +415,17 @@ describe("declareCheckout: a project config that is gone is never created", () =
 					assert.isFalse(existsSync(file));
 					assert.isFalse(existsSync(lockOf(file)));
 					const local = join(dir, "okfit.local.toml");
+					// the local file is edited under the project config's lock, and the project config is gone too: no edit
+					const localError = yield* Effect.flip(
+						provided(declareCheckout({ file: local, lockFile: file, declaration: declaration("ca"), mayCreate: true })),
+					);
+					assert.instanceOf(localError, CheckoutConfigGoneError);
+					assert.strictEqual(localError.message, `${file} no longer exists; nothing was written`);
+					assert.isFalse(existsSync(local));
+					assert.isFalse(existsSync(file));
+					assert.isFalse(existsSync(lockOf(file)));
+					// control: with the project config there, the local file is created
+					writeFileSync(file, "");
 					yield* provided(
 						declareCheckout({ file: local, lockFile: file, declaration: declaration("ca"), mayCreate: true }),
 					);
@@ -456,6 +467,8 @@ describe("declareCheckout: a leftover lock says what it records", () => {
 					"\u001b[31mhello\u001b[0m",
 					"x".repeat(100_000),
 					"4242 not-a-time\n",
+					"4242 2026-13-45T99:99:99.000Z\n",
+					"4242 2026-02-30T10:00:00.000Z\n",
 					"\u0000\u0001\u0002",
 				]) {
 					const { file, error } = yield* held(dir, content);

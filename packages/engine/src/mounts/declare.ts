@@ -473,7 +473,7 @@ const lockPathOf = (file: string): string => `${file}.okfit-lock`;
 
 class LockHeld extends Schema.TaggedError<LockHeld>()("LockHeld", {}) {}
 
-/** What okfit writes into a lock: `<pid> <ISO time>` and a newline. Anything else is not read as a holder. */
+/** What okfit writes into a lock: `<pid> <ISO time>` and a newline. Anything else (a time that is no real date included) is not read as a holder. */
 const LOCK_CONTENT = /^(\d{1,10}) (\d{4}-\d{2}-\d{2}T[\d:.]{8,16}Z)\n?$/;
 
 /**
@@ -494,7 +494,13 @@ const inspectLock = (lock: string) =>
 		if (Number(info.value.size) > 128) return undefined;
 		const text = yield* fs.readFileString(lock).pipe(Effect.orElseSucceed(() => ""));
 		const match = LOCK_CONTENT.exec(text);
-		return match === null ? undefined : `pid ${match[1]} at ${match[2]}`;
+		if (match === null) return undefined;
+		// The shape alone admits 2026-13-45T99:99:99Z: only a time that is a real date counts (JS rolls 02-30 over to
+		// 03-02, so the instant must read back as the same calendar second).
+		const when = new Date(match[2] ?? "");
+		if (Number.isNaN(when.getTime()) || when.toISOString().slice(0, 19) !== (match[2] ?? "").slice(0, 19))
+			return undefined;
+		return `pid ${match[1]} at ${match[2]}`;
 	});
 
 /**
@@ -588,7 +594,9 @@ const holdsTable = (text: string, name: string): boolean => {
  * that is a directory or a link is {@link CheckoutConfigLockInTheWayError}. The lock is not a config name, so discovery
  * and `okfit validate` ignore it. `options.owner` is written into the lock beside the time (the front end passes its
  * process id; the engine reads no process). A file that is absent is created unless `mayCreate` is `false`
- * ({@link CheckoutConfigGoneError}): the project config is never created, the local one is.
+ * ({@link CheckoutConfigGoneError}): the project config is never created, the local one is; and when `lockFile` names
+ * another file (the project config, while the local one is edited) that file must still exist under the lock, or the
+ * same error names it and nothing is created.
  *
  * @public
  */
@@ -615,6 +623,12 @@ export const declareCheckout = Effect.fn("Checkouts.declare")(function* <E = nev
 	yield* Effect.scoped(
 		Effect.gen(function* () {
 			yield* holdLock(input.lockFile ?? input.file, lock);
+			// The lock file is the project config. Editing another file (the local one) still needs it to be there: a
+			// project config deleted since it was found is as gone for the local edit as for its own.
+			if (input.lockFile !== undefined && input.lockFile !== input.file) {
+				const project = yield* readDeclaringConfig(input.lockFile);
+				if (Option.isNone(project)) return yield* new CheckoutConfigGoneError({ path: input.lockFile });
+			}
 			const current = yield* readDeclaringConfig(input.file);
 			if (Option.isNone(current) && input.mayCreate === false) {
 				return yield* new CheckoutConfigGoneError({ path: input.file });
@@ -741,7 +755,7 @@ export const validateDeclaration = (input: {
 			return yield* refused(
 				"credential",
 				name,
-				"the repository or --url holds a credential, and the project config is committed (for a submodule it is copied into .gitmodules); declare it with --local, use an ssh URL, or give git a credential helper instead",
+				"the repository or --url holds a credential, and the project config is committed (for a submodule it is copied into .gitmodules); a user name in an https URL counts: use a credential helper, an ssh URL, or --local",
 			);
 		}
 		for (const [file, config] of [

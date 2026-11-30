@@ -145,7 +145,10 @@ describe("checkout names that plain objects already answer to", () => {
 					yield* writeTree(dir, { "okfit.toml": `${PROJECT}${table("constructor")}` });
 					const alone = yield* Effect.flip(tryResolvedAt(dir));
 					assert.strictEqual((alone as { _tag: string })._tag, "BundleSetConfigError");
-					assert.include(alone.message, 'the name "constructor" cannot be used for a checkout; rename it');
+					assert.include(
+						alone.message,
+						'the name "constructor" cannot be used for a checkout (config merging drops keys with this name); rename it',
+					);
 					// beside a local file the answer is the same: it no longer depends on whether one exists
 					yield* writeTree(dir, { "okfit.local.toml": table("other") });
 					const beside = yield* Effect.flip(tryResolvedAt(dir));

@@ -175,6 +175,14 @@ export interface BundleSet {
 export class BundleSetConfigError extends Schema.TaggedError<BundleSetConfigError>()("BundleSetConfigError", {
 	reason: Schema.String,
 	declarations: Schema.Array(Schema.String),
+	/**
+	 * For a bundle name two holders share: who holds it, in declaration order. A `checkout` is the declared checkout's
+	 * name; a holder with none is the project's own bundle (`[bundle]`, `[bundles.<n>]` or a discovered one). Absent for
+	 * every other refusal.
+	 */
+	holders: Schema.optionalKey(
+		Schema.Array(Schema.Struct({ checkout: Schema.optionalKey(Schema.String), path: Schema.String })),
+	),
 }) {
 	/** A refused request: the config asks for something that cannot be, so the caller fixes the request (exit 64). */
 	override readonly [Runtime.errorExitCode] = 64;
@@ -782,7 +790,7 @@ const placeCheckouts = (
 			// A checkout at or above the project root would make the consumer's own config and files checkout content.
 			if (placed._tag === "resolved" && withinRoot(placed.real, project.real, path)) {
 				return yield* new BundleSetConfigError({
-					reason: `checkout "${name}" may not be the project root or contain it (${placed.real}); declare the repository it holds, or move the project`,
+					reason: `checkout "${name}" may not be the project root or contain it (path ${JSON.stringify(checkout.path)}); declare the repository it holds, or move the project`,
 					declarations: [`[checkouts.${name}] path = ${JSON.stringify(checkout.path)}`],
 				});
 			}
@@ -1270,6 +1278,10 @@ export const resolveBundleSet = (
 				return yield* new BundleSetConfigError({
 					reason: `bundle name "${name}" is declared more than once`,
 					declarations: group.map((d) => d.declaration),
+					holders: group.map((d) => ({
+						...(Option.isSome(d.checkout) ? { checkout: d.checkout.value } : {}),
+						path: d.root,
+					})),
 				});
 			}
 		}

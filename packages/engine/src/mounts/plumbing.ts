@@ -33,7 +33,7 @@ export interface MountSpec {
  * @remarks
  * `Missing` covers nothing at the path, an empty directory, and (for a submodule) one registered but not initialised.
  * `Directory` is anything else that is not the top of a work tree of its own (a file, a directory holding other
- * things). `following` is the remote branch the counts compare against (`""` when none can be named offline); `ahead`
+ * things); `file` is set when it is a file. `following` is the remote branch the counts compare against (`""` when none can be named offline); `ahead`
  * and `behind` are against `origin/<following>` as last fetched.
  *
  * @public
@@ -47,7 +47,11 @@ export type MountState =
 			 */
 			readonly leftoverModule?: string;
 	  }
-	| { readonly _tag: "Directory" }
+	| {
+			readonly _tag: "Directory";
+			/** The path holds a regular file (or another non-directory), not a directory: a file is in the way. */
+			readonly file?: true;
+	  }
 	| {
 			readonly _tag: "Repository";
 			readonly head: string;
@@ -529,7 +533,7 @@ const make = Effect.gen(function* () {
 		Effect.gen(function* () {
 			const info = yield* statOption(spec, spec.path);
 			if (Option.isNone(info)) return { _tag: "Missing" } as const;
-			if (info.value.type !== "Directory") return { _tag: "Directory" } as const;
+			if (info.value.type !== "Directory") return { _tag: "Directory", file: true } as const;
 			const entries = yield* fs.readDirectory(spec.path).pipe(Effect.mapError(fail(spec, "read-directory")));
 			if (entries.length === 0) return { _tag: "Missing" } as const;
 			const checkout = yield* readCheckout(spec, following);
@@ -679,15 +683,16 @@ const make = Effect.gen(function* () {
 
 	const missingBranch = (branch: string) => `the branch "${branch}" no longer exists on the remote`;
 
-	/** How many ignored paths the message needs: five to name, one more to know there are more. */
-	const IGNORED_LIMIT = 6;
+	/** How many skip-worktree paths the walk reads before it has enough to name. */
+	const FLAGGED_LIMIT = 6;
 
 	/**
 	 * Work a sparse change that drops a directory would delete without `status` ever showing it: ignored files (the
 	 * kit's `ignoredFiles`, a wholly ignored directory as one path) and tracked files flagged skip-worktree or
 	 * assume-unchanged that EXIST on disk (git hides their edits; files outside the current cone carry skip-worktree and
-	 * are absent, so they never count). Only paths outside the new cone count. Each list stops at {@link IGNORED_LIMIT}
-	 * paths: `complete` is false then, and the count is a lower bound.
+	 * are absent, so they never count). Only paths outside the new cone count. The flagged list stops at {@link FLAGGED_LIMIT}
+	 * paths. The ignored list is whole (git reports it in one call): each path once, a file under a listed directory
+	 * folded into it, a directory ending in a slash.
 	 */
 	const droppedWork = (spec: MountSpec, wanted: ReadonlyArray<string>) =>
 		Effect.gen(function* () {
@@ -698,23 +703,26 @@ const make = Effect.gen(function* () {
 
 			const flagged: Array<string> = [];
 			for (const entry of yield* git.lsFiles(spec.path).pipe(Effect.mapError(fail(spec, "ls-files")))) {
-				if (flagged.length >= IGNORED_LIMIT) break;
+				if (flagged.length >= FLAGGED_LIMIT) break;
 				if (!(entry.skipWorktree || entry.assumeUnchanged) || filesKept(dirOf(entry.path))) continue;
 				if (yield* fs.exists(path.join(spec.path, entry.path)).pipe(Effect.orElseSucceed(() => false)))
 					flagged.push(entry.path);
 			}
 
-			const ignored = (yield* git
-				.ignoredFiles(spec.path, { directory: true })
-				.pipe(Effect.mapError(fail(spec, "ignored-files")))).filter((entry) => {
-				if (!entry.endsWith("/")) return !filesKept(dirOf(entry));
+			const listed = [
+				...new Set(
+					yield* git.ignoredFiles(spec.path, { directory: true }).pipe(Effect.mapError(fail(spec, "ignored-files"))),
+				),
+			];
+			const directories = listed.filter((entry) => entry.endsWith("/"));
+			const ignored = listed.filter((entry) => {
+				if (!entry.endsWith("/")) {
+					return !filesKept(dirOf(entry)) && !directories.some((dir) => entry.startsWith(dir));
+				}
 				const dir = entry.slice(0, -1);
 				return !wholly(dir) && !wanted.some((keep) => keep.startsWith(`${dir}/`));
 			});
-			return {
-				flagged,
-				ignored: { paths: ignored.slice(0, IGNORED_LIMIT), complete: ignored.length < IGNORED_LIMIT },
-			};
+			return { flagged, ignored };
 		});
 
 	/** What a sparse change did: skipped (dirty, or it would delete ignored files), and what git left behind. */
@@ -757,13 +765,18 @@ const make = Effect.gen(function* () {
 					);
 				}
 				const ignored = dropped.ignored;
-				if (ignored.paths.length > 0) {
-					const shown = ignored.paths.slice(0, 5).join(", ");
-					const count = ignored.complete ? String(ignored.paths.length) : `at least ${String(ignored.paths.length)}`;
-					const more = ignored.paths.length > 5 ? ", and more" : "";
+				if (ignored.length > 0) {
+					const shown = ignored.slice(0, 5).join(", ");
+					const more = ignored.length > 5 ? `, and ${String(ignored.length - 5)} more` : "";
+					const dirs = ignored.filter((entry) => entry.endsWith("/")).length;
+					const files = ignored.length - dirs;
+					const counts = [
+						...(files > 0 ? [`${String(files)} ignored file(s)`] : []),
+						...(dirs > 0 ? [`${String(dirs)} wholly ignored director(y/ies)`] : []),
+					].join(" and ");
 					return skipFor(
 						"ignored-files",
-						Option.some(`${count} ignored file(s) would be removed from the working tree: ${shown}${more}`),
+						Option.some(`${counts} would be removed from the working tree: ${shown}${more}`),
 					);
 				}
 			}

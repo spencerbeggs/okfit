@@ -114,6 +114,11 @@ describe("humanBundles: the state of a checkout, as the list prints it", () => {
 			[HEADER, "  not a repository of its own (plain directory)"],
 		],
 		[
+			"a file in the way",
+			{ state: "unmanaged-directory", git: Option.none(), fileInTheWay: true },
+			[HEADER, "  a file is in the way at bundles/shared"],
+		],
+		[
 			"invalid with the engine's detail",
 			{
 				state: "invalid",
@@ -293,6 +298,26 @@ describe("humanBundles: the outcome line of mount and update", () => {
 				"  present, up to date with origin/main as last fetched, uncommitted changes: a.md",
 			],
 		);
+	});
+
+	it("a skip for not-a-repository with a file in the way says so instead of calling it a directory", () => {
+		const lines = humanBundles(
+			[
+				checkoutReport({
+					action: Option.some("skipped"),
+					reason: Option.some("not-a-repository"),
+					state: "unmanaged-directory",
+					git: Option.none(),
+					fileInTheWay: true,
+				}),
+			],
+			{ mode: "update" },
+		);
+		assert.deepStrictEqual(lines, [
+			"skipped shared: a file is in the way at bundles/shared",
+			HEADER,
+			"  a file is in the way at bundles/shared",
+		]);
 	});
 
 	for (const reason of Object.keys(EXPECTED_WORDS) as ReadonlyArray<BundlesReason>) {

@@ -188,34 +188,31 @@ describe("BundlesAddEnvelope", () => {
 });
 
 describe("hintFor: a bundle name two holders share", () => {
-	const clash = (declarations: ReadonlyArray<string>) =>
-		new BundleSetConfigError({ reason: 'bundle name "plan" is declared more than once', declarations });
+	const holder = (checkout?: string) => ({ ...(checkout === undefined ? {} : { checkout }), path: "/p/x" });
+	const clash = (holders: ReadonlyArray<{ checkout?: string; path: string }>) =>
+		new BundleSetConfigError({
+			reason: 'bundle name "plan" is declared more than once',
+			declarations: holders.map(() => "[declared somewhere] no checkout prefix to parse"),
+			holders,
+		});
 
 	it("names the two checkouts, not their paths", () => {
 		assert.strictEqual(
-			hintFor(
-				clash([
-					'[checkouts.alpha] bundle "plan" at /very/long/absolute/path/co/alpha/plan',
-					'[checkouts.beta] bundle "plan" at /very/long/absolute/path/co/beta/plan',
-				]),
-			),
+			hintFor(clash([holder("alpha"), holder("beta")])),
 			'hint: checkouts alpha and beta each hold a bundle named "plan"; set bundles = [...] on one of them to take only the bundles you want',
 		);
 	});
 
 	it("says this project's own bundle against one checkout, and names that checkout as the one to narrow", () => {
-		for (const own of ["[bundle]", "[bundles.notes]", '[bundle_set] discovered "plan" at /p/plan']) {
-			assert.strictEqual(
-				hintFor(clash([own, '[checkouts.beta] bundle "plan" at /p/co/beta/plan'])),
-				`hint: this project's own bundle and checkout beta each hold a bundle named "plan"; set bundles = [...] on checkout beta to take only the bundles you want`,
-				own,
-			);
-		}
+		assert.strictEqual(
+			hintFor(clash([holder(), holder("beta")])),
+			`hint: this project's own bundle and checkout beta each hold a bundle named "plan"; set bundles = [...] on checkout beta to take only the bundles you want`,
+		);
 	});
 
 	it("lists three checkouts with commas, draws a hostile name on one line, and says nothing for another error", () => {
 		assert.strictEqual(
-			hintFor(clash(["[checkouts.aa] bundle", "[checkouts.bb] bundle", "[checkouts.c\nc] bundle"])),
+			hintFor(clash([holder("aa"), holder("bb"), holder("c\nc")])),
 			'hint: checkouts aa, bb and c c each hold a bundle named "plan"; set bundles = [...] on one of them to take only the bundles you want',
 		);
 		assert.isUndefined(
@@ -227,7 +224,16 @@ describe("hintFor: a bundle name two holders share", () => {
 			),
 		);
 		assert.isUndefined(hintFor(new Error("x")));
-		// the hint is built from the fields, so a message that merely looks alike changes nothing
-		assert.isUndefined(hintFor(clash(["[bundle]", "[bundles.x]"])));
+		// no checkout among the holders, or no holders field at all: nothing to name
+		assert.isUndefined(hintFor(clash([holder(), holder()])));
+		assert.isUndefined(
+			hintFor(
+				new BundleSetConfigError({
+					reason: 'bundle name "plan" is declared more than once',
+					declarations: ["[checkouts.aa] bundle", "[checkouts.bb] bundle"],
+				}),
+			),
+			"declarations are never parsed",
+		);
 	});
 });

@@ -371,6 +371,8 @@ describe("a checkout may not be the project root or contain it (Y3)", () => {
 					assert.strictEqual(error._tag, "BundleSetConfigError");
 					assert.include(error.message, 'checkout "whole" may not be the project root or contain it');
 					assert.include(error.message, `[checkouts.whole] path = "${at}"`);
+					assert.include(error.message, `(path "${at}")`, "the path as the user wrote it");
+					assert.notInclude(error.message, dir, "no absolute project path");
 				}),
 			),
 		);

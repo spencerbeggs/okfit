@@ -99,25 +99,54 @@ describe("config loading refuses a reserved name", () => {
 						assert.strictEqual((alone as { _tag: string })._tag, "BundleSetConfigError");
 						assert.include(
 							alone.message,
-							`${join(dir, "okfit.toml")}: the name "${reserved}" cannot be used for a ${kind}; rename it`,
+							`${join(dir, "okfit.toml")}: the name "${reserved}" cannot be used for a ${kind} (config merging drops keys with this name); rename it`,
 						);
 						assert.strictEqual((alone as { [Runtime.errorExitCode]?: number })[Runtime.errorExitCode], 64);
 
 						// beside a local file
 						yield* writeTree(dir, { "okfit.local.toml": "" });
 						const beside = yield* Effect.flip(tryResolvedAt(dir));
-						assert.include(beside.message, `the name "${reserved}" cannot be used for a ${kind}; rename it`);
+						assert.include(
+							beside.message,
+							`the name "${reserved}" cannot be used for a ${kind} (config merging drops keys with this name); rename it`,
+						);
 
 						// in the local file, the project file clean
 						yield* writeTree(dir, { "okfit.toml": BASE + toml("fine"), "okfit.local.toml": toml(reserved) });
 						const local = yield* Effect.flip(tryResolvedAt(dir));
 						assert.include(
 							local.message,
-							`${join(dir, "okfit.local.toml")}: the name "${reserved}" cannot be used for a ${kind}; rename it`,
+							`${join(dir, "okfit.local.toml")}: the name "${reserved}" cannot be used for a ${kind} (config merging drops keys with this name); rename it`,
 						);
 					}),
 				),
 			);
 		}
 	}
+});
+
+describe("config loading names every reserved name in the file", () => {
+	it.effect("a checkout, a tag and a type so named are all reported in one error, with the reason", () =>
+		withDir("okfit-reserved-", (dir) =>
+			Effect.gen(function* () {
+				yield* writeTree(dir, {
+					"okfit.toml": `${BASE}[checkouts.constructor]\nrepo = "o/r"\npath = "x"\n[tags.prototype]\ndescription = "d"\n[types.__proto__]\ndescription = "d"\n`,
+				});
+				const error = yield* Effect.flip(tryResolvedAt(dir));
+				assert.strictEqual((error as { _tag: string })._tag, "BundleSetConfigError");
+				const { message } = error;
+				for (const part of [
+					'the name "constructor" cannot be used for a checkout',
+					'the name "prototype" cannot be used for a tag',
+					'the name "__proto__" cannot be used for a type',
+					"(config merging drops keys with this name); rename each",
+					"[checkouts.constructor]",
+					"[tags.prototype]",
+					"[types.__proto__]",
+				]) {
+					assert.include(message, part);
+				}
+			}),
+		),
+	);
 });

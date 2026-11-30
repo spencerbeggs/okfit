@@ -75,7 +75,7 @@ export const reservedNames = (document: unknown): ReadonlyArray<ReservedNameFind
 
 /**
  * Reads the config file at `file` as TOML and fails with a {@link BundleSetConfigError} (exit 64) when a name-keyed table
- * holds a reserved name. A file that cannot be read or parsed is left to the loader that reads it for real.
+ * holds a reserved name; the error names every one found. A file that cannot be read or parsed is left to the loader that reads it for real.
  *
  * @public
  */
@@ -86,10 +86,11 @@ export const refuseReservedNames = (file: string) =>
 		if (Option.isNone(text)) return;
 		const document = yield* TomlCodec.parse(text.value).pipe(Effect.option);
 		if (Option.isNone(document)) return;
-		const [first] = reservedNames(document.value);
-		if (first === undefined) return;
+		const found = reservedNames(document.value);
+		if (found.length === 0) return;
+		// Every reserved name in the file, once: fixing the first alone would only surface the next on the next run.
 		return yield* new BundleSetConfigError({
-			reason: `${file}: the name "${first.name}" cannot be used for a ${first.kind}; rename it`,
-			declarations: [`[${first.table}.${first.name}]`],
+			reason: `${file}: ${found.map((f) => `the name "${f.name}" cannot be used for a ${f.kind}`).join("; ")} (config merging drops keys with this name); rename ${found.length === 1 ? "it" : "each"}`,
+			declarations: found.map((f) => `[${f.table}.${f.name}]`),
 		});
 	});

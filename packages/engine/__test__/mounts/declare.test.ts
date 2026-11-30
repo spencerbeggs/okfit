@@ -388,6 +388,25 @@ describe("validateDeclaration: refusals leave a config the engine would accept u
 			),
 	);
 
+	it.effect("a user name alone in an https URL is refused for the project config, and the message says so", () =>
+		withDir("okfit-declare-", (dir) =>
+			Effect.gen(function* () {
+				initRepo(dir);
+				yield* writeTree(dir, { "okfit.toml": PROJECT });
+				const error = yield* refusalOf(dir, { url: Option.some("https://alice@example.invalid/a/b.git") });
+				assert.instanceOf(error, DeclareCheckoutError);
+				if (error instanceof DeclareCheckoutError) {
+					assert.strictEqual(error.code, "credential");
+					assert.include(
+						error.message,
+						"a user name in an https URL counts: use a credential helper, an ssh URL, or --local",
+					);
+					assert.notInclude(error.message, "alice");
+				}
+			}),
+		),
+	);
+
 	it.effect("a schema refusal names the flag, not a document path", () =>
 		withDir("okfit-declare-", (dir) =>
 			Effect.gen(function* () {

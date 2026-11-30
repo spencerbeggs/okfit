@@ -758,6 +758,9 @@ describe("resolveBundleSet: duplicates", () => {
 				assert.strictEqual(error.declarations.length, 2);
 				assert.isTrue(error.declarations.some((d) => d.includes("[bundle]")));
 				assert.isTrue(error.declarations.some((d) => d.includes("[bundles.dup]")));
+				// the structured holders: both are the project's own bundles, so neither names a checkout
+				assert.strictEqual(error.holders?.length, 2);
+				assert.isTrue(error.holders?.every((holder) => holder.checkout === undefined && holder.path !== ""));
 			}),
 		),
 	);
