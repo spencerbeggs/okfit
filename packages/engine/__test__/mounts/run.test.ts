@@ -457,11 +457,162 @@ describe("a checkout may not sit inside another declared checkout", () => {
 				const error = yield* failureOf(over(rec, mountCheckouts(set, { names: [] })));
 				refusedBoth(error as BundleSetConfigError, "inner", "outer");
 				assert.deepStrictEqual(rec.calls, []);
-				// The outer one alone is fine.
-				yield* over(rec, mountCheckouts(set, { names: ["outer"] }));
+				// The outer one alone is refused too: a managed checkout may not contain another declared checkout.
+				const outerAlone = yield* failureOf(over(rec, mountCheckouts(set, { names: ["outer"] })));
+				refusedBoth(outerAlone as BundleSetConfigError, "inner", "outer");
+				assert.deepStrictEqual(rec.calls, []);
+			}),
+		),
+	);
+});
+
+describe("a managed checkout may not contain another declared checkout either", () => {
+	const both = (error: BundleSetConfigError, a: string, b: string) => {
+		assert.strictEqual(error._tag, "BundleSetConfigError");
+		assert.include(error.message, a);
+		assert.include(error.message, b);
+	};
+	const nested = (extra = "") =>
+		checkout("parentx", 'kind = "clone"', "vendor") + checkout("childx", `kind = "clone"${extra}`, "vendor/x");
+
+	it.effect("the parent named alone, the child named alone and both are refused naming both checkouts", () =>
+		withDir("okfit-run-", (dir) =>
+			Effect.gen(function* () {
+				const set = yield* project(dir, nested(), { "vendor/readme.md": "r" });
+				const rec = recordingMounts();
+				for (const names of [["parentx"], ["childx"], ["parentx", "childx"], []]) {
+					const error = yield* failureOf(over(rec, mountCheckouts(set, { names })));
+					both(error as BundleSetConfigError, "parentx", "childx");
+				}
+				assert.deepStrictEqual(rec.calls, []);
+			}),
+		),
+	);
+
+	it.effect("two checkouts at one real path are refused too", () =>
+		withDir("okfit-run-", (dir) =>
+			Effect.gen(function* () {
+				const set = yield* project(
+					dir,
+					checkout("onex", 'kind = "clone"', "same") + checkout("twox", 'kind = "clone"', "same"),
+				);
+				const rec = recordingMounts();
+				const error = yield* failureOf(over(rec, mountCheckouts(set, { names: ["onex"] })));
+				both(error as BundleSetConfigError, "onex", "twox");
+				assert.deepStrictEqual(rec.calls, []);
+			}),
+		),
+	);
+
+	it.effect(
+		"an unmanaged checkout holding a managed one is refused; an unmanaged one holding an unmanaged one is fine",
+		() =>
+			withDir("okfit-run-", (dir) =>
+				Effect.gen(function* () {
+					const refused = yield* project(
+						dir,
+						checkout("plainx", 'kind = "path"', "vendor") + checkout("childx", 'kind = "clone"', "vendor/x"),
+						{ "vendor/readme.md": "r" },
+					);
+					const rec = recordingMounts();
+					const error = yield* failureOf(over(rec, mountCheckouts(refused, { names: ["childx"] })));
+					both(error as BundleSetConfigError, "plainx", "childx");
+					const fine = yield* project(
+						dir,
+						checkout("plainx", 'kind = "path"', "vendor") + checkout("plainy", 'kind = "path"', "vendor/x"),
+					);
+					const reports = yield* over(rec, mountCheckouts(fine, { names: [] }));
+					assert.deepStrictEqual(
+						reports.map((r) => r.reason),
+						[Option.some("unmanaged"), Option.some("unmanaged")],
+					);
+				}),
+			),
+	);
+
+	it.effect("an invalid holder is no holder: both rows are invalid and nothing reaches the plumbing", () =>
+		withDir("okfit-run-", (dir) =>
+			Effect.gen(function* () {
+				yield* writeTree(dir, { "elsewhere/x.md": "x", "base/readme.md": "r" });
+				yield* Effect.promise(() => symlink(join(dir, "elsewhere"), join(dir, "base", "out")));
+				const set = yield* project(
+					dir,
+					checkout("basex", 'kind = "clone"', "base") +
+						checkout("outerx", 'kind = "clone"', "base/out/outerx") +
+						checkout("innerx", 'kind = "clone"', "base/out/outerx/innerx"),
+				);
+				assert.deepStrictEqual(
+					set.checkouts.map((c) => c.state),
+					["present", "invalid", "invalid"],
+				);
+				const rec = recordingMounts();
+				const reports = yield* over(rec, mountCheckouts(set, { names: ["outerx", "innerx"] }));
+				assert.deepStrictEqual(
+					reports.map((r) => r.state),
+					["invalid", "invalid"],
+				);
+				assert.deepStrictEqual(rec.calls, []);
+			}),
+		),
+	);
+});
+
+describe("a managed checkout may not sit inside a bundle the consumer itself holds", () => {
+	const refusedInside = (toml: string, files: Record<string, string>, bundle: string, name: string) =>
+		withDir("okfit-run-", (dir) =>
+			Effect.gen(function* () {
+				const set = yield* project(dir, toml, files);
+				const rec = recordingMounts();
+				const error = yield* failureOf(over(rec, mountCheckouts(set, { names: [name] })));
+				assert.strictEqual((error as BundleSetConfigError)._tag, "BundleSetConfigError");
+				assert.include(error.message, name);
+				assert.include(error.message, `"${bundle}"`);
+				assert.deepStrictEqual(rec.calls, []);
+			}),
+		);
+
+	it.effect("a clone at okf/x inside the project's own [bundle] is refused", () =>
+		refusedInside(
+			[`[bundle]\npath = "okf"\n`, checkout("insidex", 'kind = "clone"', "okf/x")].join(""),
+			{ "okf/index.md": "i" },
+			"okf",
+			"insidex",
+		),
+	);
+
+	it.effect("the own bundle's directory not existing yet does not let a clone create it", () =>
+		refusedInside(
+			[`[bundle]\npath = "okf"\n`, checkout("insidex", 'kind = "clone"', "okf/x")].join(""),
+			{},
+			"okf",
+			"insidex",
+		),
+	);
+
+	it.effect("a clone inside a directly declared [bundles.<n>] is refused", () =>
+		refusedInside(
+			[
+				'[bundle]\npath = "okf"\n[bundles.direct]\npath = "direct"\n',
+				checkout("insidex", 'kind = "clone"', "direct/x"),
+			].join(""),
+			{ "okf/index.md": "i", "direct/okfit.toml": "" },
+			"direct",
+			"insidex",
+		),
+	);
+
+	it.effect("a checkout at a bundle's own root is legal: it contributes that bundle", () =>
+		withDir("okfit-run-", (dir) =>
+			Effect.gen(function* () {
+				const set = yield* project(
+					dir,
+					['[bundle]\npath = "kb"\n', checkout("kbclone", 'kind = "clone"', "kb")].join(""),
+				);
+				const rec = recordingMounts();
+				yield* over(rec, mountCheckouts(set, { names: [] }));
 				assert.deepStrictEqual(
 					rec.calls.map((c) => c.spec.name),
-					["outer"],
+					["kbclone"],
 				);
 			}),
 		),

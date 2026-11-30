@@ -252,6 +252,45 @@ const run = (set: BundleSet, names: ReadonlyArray<string>, mode: Mode) =>
 					],
 				});
 			}
+			// The other direction: it may not contain another declared checkout either, whether or not that one is selected.
+			const held = set.checkouts.find(
+				(other) =>
+					other.name !== entry.name &&
+					other.state !== "invalid" &&
+					other.real !== undefined &&
+					withinRoot(real, other.real, path),
+			);
+			if (held !== undefined) {
+				return new BundleSetConfigError({
+					reason: `checkout "${entry.name}" contains checkout "${held.name}", which is another repository; move one of them`,
+					declarations: [
+						`[checkouts.${entry.name}] (${entry.declaredIn} config)`,
+						`[checkouts.${held.name}] (${held.declaredIn} config)`,
+					],
+				});
+			}
+			// A bundle the consumer holds itself (not inside any declared checkout): a managed checkout may not sit strictly
+			// inside its root. Equal to the root is the "repository that is one bundle" case and stays legal. Compared by the
+			// real root when the bundle exists, and by the written root always (a bundle directory not created yet).
+			const ownBundle = set.bundles.find(
+				(bundle) =>
+					Option.isNone(bundle.checkout) &&
+					bundle.state !== "invalid" &&
+					[bundle.root, bundle.realRoot].some(
+						(root) =>
+							root !== undefined &&
+							[entry.path, real].some((target) => target !== root && withinRoot(root, target, path)),
+					),
+			);
+			if (ownBundle !== undefined) {
+				return new BundleSetConfigError({
+					reason: `checkout "${entry.name}" lies inside bundle "${ownBundle.name}", which the project itself holds; a checkout there would write into the bundle's own directory. Move the checkout or the bundle`,
+					declarations: [
+						`[checkouts.${entry.name}] (${entry.declaredIn} config)`,
+						`bundle "${ownBundle.name}" (${ownBundle.declaredIn} config)`,
+					],
+				});
+			}
 			if (entry.kind === "clone") {
 				return withinRoot(real, root.real, path)
 					? refuse(`checkout "${entry.name}" may not be the project root or contain it`, entry)

@@ -63,6 +63,8 @@ export interface BundleEntry {
 	readonly name: string;
 	/** Absolute bundle root. */
 	readonly root: string;
+	/** The root's real path as the boundary rule placed it; absent when the root does not exist or was refused. */
+	readonly realRoot?: string;
 	/** The consumer's root for the `[bundle]` bundle; the bundle's config directory otherwise. */
 	readonly projectRoot: string;
 	/** `DEFAULTS < profile < the bundle's governing file`. */
@@ -1364,6 +1366,7 @@ export const resolveBundleSet = (
 				ownEntry = {
 					name: draft.name,
 					root: draft.root,
+					...(Option.isSome(draft.real) ? { realRoot: draft.real.value } : {}),
 					projectRoot,
 					config: resolved.config,
 					profile: resolved.profile,
@@ -1386,6 +1389,7 @@ export const resolveBundleSet = (
 			bundles.push({
 				name: draft.name,
 				root: draft.root,
+				...(Option.isSome(draft.real) ? { realRoot: draft.real.value } : {}),
 				projectRoot: draft.root,
 				config: governing.config,
 				profile: governing.profile,
