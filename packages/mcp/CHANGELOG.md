@@ -1,5 +1,40 @@
 # @okfit/mcp
 
+## 0.14.1
+
+### Features
+
+- Part of [#443][#443]; delivers [#445][#445].
+
+- The server refuses a config that declares a bundle set with no bundle of its own, with a message that says to run it inside a bundle's own project or to use the okfit CLI. It serves one bundle.
+
+- The server places its `[bundle]` bundle by the engine's checkout boundary rule first: a `[bundle] path` that goes through a link stored in a declared checkout that leaves it is refused by every tool and resource, and `apply_migration_fixes` refuses to write a bundle a `read` checkout contains (a dry run still plans).
+
+### Bug Fixes
+
+- `apply_migration_fixes` failure text ends its reason with a single period before the hint, with no doubled punctuation.
+
+### Dependencies
+
+| Dependency | Type | Action | From | To |
+| --- | --- | --- | --- | --- |
+| @effected/config-file | dependency | updated | 0.31.1 | 0.34.0 |
+| @effected/git | dependency | updated | 0.34.0 | 0.36.0 |
+| @effected/kit | dependency | updated | 0.14.0 | 0.15.0 |
+| @effected/markdown | dependency | updated | 0.32.0 | 0.34.0 |
+| @effected/mcp-kit | dependency | updated | 0.15.2 | 0.16.0 |
+| @effected/schemastore | dependency | updated | 0.33.2 | 0.35.0 |
+| @effected/toml | dependency | updated | 0.20.0 | 0.21.0 |
+| @effected/walker | dependency | updated | 0.32.0 | 0.33.0 |
+| @effected/xdg | dependency | updated | 0.24.0 | 0.27.0 |
+| @okfit/core | dependency | updated | 0.16.0 | 0.17.0 |
+| @okfit/engine | dependency | updated | 0.23.0 | 0.24.0 |
+| @okfit/profiles | dependency | updated | 0.16.1 | 0.16.2 |
+
+[#443]: https://github.com/spencerbeggs/okfit/issues/443
+
+[#445]: https://github.com/spencerbeggs/okfit/issues/445
+
 ## 0.14.0
 
 ### Breaking Changes
