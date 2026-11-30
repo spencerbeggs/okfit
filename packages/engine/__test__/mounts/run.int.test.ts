@@ -167,10 +167,11 @@ layer(PlumbingLive)("checkouts over real git", (it) => {
 			const good = yield* makeRemote(w.dir, bundleFiles("clone-docs"), { name: "good" });
 			yield* writeTree(w.superRoot, {
 				"okfit.toml":
-					checkoutToml("badc", "vendor/badc", `kind = "clone"\nurl = "${good.url}"`) +
+					checkoutToml("badc", "vendor-file/badc", `kind = "clone"\nurl = "${good.url}"`) +
 					checkoutToml("goodc", "vendor/goodc", `kind = "clone"\nurl = "${good.url}"`),
-				// A regular file where the clone must go: git refuses, a typed failure that is not an access refusal.
-				"vendor/badc": "in the way\n",
+				// A regular file where the checkout's parent directory must go: git cannot create the path, a typed failure
+				// that is not an access refusal.
+				"vendor-file": "in the way\n",
 			});
 			const set = yield* setAt(w.superRoot);
 			const reports = yield* mountCheckouts(set, { names: [] });

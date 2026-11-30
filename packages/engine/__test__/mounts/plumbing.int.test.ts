@@ -660,18 +660,33 @@ layer(NetworkPlumbingLive)("MountPlumbing: a remote that refuses", (it) => {
 });
 
 layer(PlumbingLive)("MountPlumbing: failures that are not refusals", (it) => {
-	it.effect("the target path exists as a file: MountGitError", () =>
+	it.effect(
+		"the target path exists as a file: a skip, the file untouched (fileInTheWay.int.test.ts covers the rest)",
+		() =>
+			Effect.gen(function* () {
+				const fs = yield* FileSystem.FileSystem;
+				const plumbing = yield* MountPlumbing;
+				const w = yield* makeWorld;
+				const spec = cloneSpec(w);
+				yield* fs.makeDirectory(join(w.superRoot, "vendor"));
+				yield* fs.writeFileString(spec.path, "in the way");
+				const outcome = yield* plumbing.mount(spec);
+				assert.strictEqual(outcome.action, "skipped");
+				assert.deepStrictEqual(outcome.reason, Option.some("not-a-repository"));
+				assert.strictEqual(yield* fs.readFileString(spec.path), "in the way");
+			}),
+	);
+
+	it.effect("a file where the checkout's parent directory must go: MountGitError", () =>
 		Effect.gen(function* () {
 			const fs = yield* FileSystem.FileSystem;
 			const plumbing = yield* MountPlumbing;
 			const w = yield* makeWorld;
 			const spec = cloneSpec(w);
-			yield* fs.makeDirectory(join(w.superRoot, "vendor"));
-			yield* fs.writeFileString(spec.path, "in the way");
+			yield* fs.writeFileString(join(w.superRoot, "vendor"), "in the way");
 			const error = yield* Effect.flip(plumbing.mount(spec));
 			assert.instanceOf(error, MountGitError);
-			assert.strictEqual(error.operation, "clone");
-			assert.strictEqual(yield* fs.readFileString(spec.path), "in the way");
+			assert.strictEqual(error.operation, "stat");
 		}),
 	);
 

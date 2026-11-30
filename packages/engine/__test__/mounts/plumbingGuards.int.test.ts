@@ -610,9 +610,12 @@ layer(NetworkPlumbingLive)("MountPlumbing: messages carry no credentials and no 
 			assert.strictEqual(refused.action, "unavailable");
 			assert.notInclude(detailOf(refused), "SECRETTOKEN");
 
-			const spec = cloneSpec(w, { url: "https://alice:SECRETTOKEN@127.0.0.1:1/x.git" });
-			yield* fs.makeDirectory(join(w.superRoot, "vendor"), { recursive: true });
-			yield* fs.writeFileString(spec.path, "in the way");
+			const spec = cloneSpec(w, {
+				url: "https://alice:SECRETTOKEN@127.0.0.1:1/x.git",
+				path: join(w.superRoot, "blocker", "docs"),
+			});
+			// A file where the checkout's parent directory must go: the path cannot be read, a failure that is no refusal.
+			yield* fs.writeFileString(join(w.superRoot, "blocker"), "in the way");
 			const failed = yield* Effect.flip(plumbing.mount(spec));
 			assert.strictEqual(failed._tag, "MountGitError");
 			assert.notInclude(JSON.stringify(failed), "SECRETTOKEN");
