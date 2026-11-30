@@ -30,6 +30,10 @@ src/
     issues.ts             -- describeConfigCause (internal): a ConfigValidationError reads `<key>: <reason>` (D8),
                               so ConfigMalformedError.message names the failing key; effect/SchemaIssue only
     layer.ts              -- buildConfigLayer, provideConfig (the K-1 stat-before-layer)
+    overlay.ts            -- readLocalOverlay (internal): `ConfigFile.readAll([local, project])` over the kit's `MergeStrategy.overlay`
+                              merges the raw tables and decodes the merged document once; returns the local file's own decoded
+                              content (partial entries allowed): the paths of the merged value that `ConfigMerge.originOf`
+                              attributes to the local source's `document`
     resolve.ts             -- resolveProjectConfig, DEFAULT_PROFILE_NAME
                               (and mergeWithProfile, `@internal`: DEFAULTS < profile < file, shared with set.ts)
     set.ts                 -- resolveBundleSet, selectBundles, describesOwnBundle (pure: does the config, local overlay
@@ -37,6 +41,46 @@ src/
                               BundleSetConfigError, UnknownBundleError: one resolved config as the bundles and checkouts it
                               describes, each bundle with its own governing okfit.toml (profile, lint, references), project
                               root, access and state; asks `Git` for the origin remote (never an error)
+  mounts/
+    plumbing.ts             -- MountPlumbing (Context.Service: inspect/mount/update), MountSpec, MountState, MountOutcome, MountGitError:
+                                the only code that runs git commands which change a checkout (clone, submodule add/update --init,
+                                fast-forward, cone sparse selection, gitlink stage, `.git/info/exclude`); input is plain plumbing,
+                                no bundles or config; everything inside an existing checkout, read or write, runs in the kit's
+                                untrusted mode with `reuse: "scope"` (the superproject's own operations, and clone / submodule add of a
+                                missing checkout, do not), a skip is an outcome never an error, an access refusal (401 and 403
+                                included) is `unavailable` on the success channel; fetch names the spec URL (never `origin`), nothing
+                                recurses into a mounted repository's own submodules, and a sparse change that would delete ignored
+                                files, an operation in progress (the kit's `workTreeState.operation`), a checkout wired to another
+                                remote (`.gitmodules` or the superproject's `submodule.<n>.url`) or one whose own git config holds a key
+                                outside the allow-list of what git writes for a checkout, or an allowed key whose value names a program (`update = !cmd`) or `ext::`/`fd::`
+                                (`localConfig`), is a skip; a registered submodule
+                                whose path is empty but whose `.git/modules/<name>` is still there is `leftover-module` (never initialised
+                                over), and a repository at a registered path git reports not initialised is `not-initialized` (never
+                                initialised over; `relativeUrl.ts` resolves a relative `.gitmodules` url as git does; the origin is read
+                                as written, never through the user's `insteadOf`); a submodule `update` skips as `in-progress` when the
+                                project itself is mid-operation or the gitlink conflicts; the checkout's own nested submodules never make it `dirty` (`nestedSubmodules`); a followed branch
+                                gone from the remote is `no-followed-branch`; a state says how current its counts are: `fetchedNow` (this
+                                operation fetched or cloned), `fetchProblem` (an `inspect({ fetch: true })` the remote refused) and
+                                `pin.staged` (a new gitlink staged in the superproject and not committed)
+    run.ts                  -- inspectCheckouts, mountCheckouts, updateCheckouts, mountUrl, CheckoutReport, UnknownCheckoutError: the
+                                declared checkouts of a BundleSet mapped onto the plumbing. An `invalid` checkout (slice 1) gets no
+                                call; an unmanaged one (`kind = "path"`) is inspected only (never fetched); a submodule must lie inside
+                                the project root and the project's git work tree (a config error otherwise, and for one declared in the
+                                local config); the plumbing gets `CheckoutEntry.real`, the path the resolver placed, and the project's
+                                work tree as superproject; sequential; one checkout's git failure is its report's `error`
+    declare.ts              -- declareCheckout (the whole edit through the kit's `AtomicFile.update` under ONE lock file per project beside the
+                                project config, `<project file>.okfit-lock`, released on success, failure and interruption; the caller's
+                                `check` (validation) runs inside the transform; a leftover lock is reported, never removed; the kit's
+                                `AtomicFileLocked/Changed/GoneError` and `PlatformError` map to CheckoutConfig*Error at one place),
+                                declareCheckoutText (pure: the kit's `TomlFormat.insertTableResult` adds a `[checkouts.<name>]` table keeping
+                                every other byte, newline and BOM; one thin okfit rule keeps a comment that runs straight into the next
+                                header with the table above it; the kit's refusals map to DeclareCheckoutError codes),
+                                validateDeclaration (name rule, reserved names (`add`, `mount`, `update`), credential refusal for the project
+                                file (`GitRemote.credentials`), schema checks on the values (structured issues through
+                                `SchemaIssue.makeFormatterStandardSchemaV1`), and the per-checkout rules of run.ts over the candidate set;
+                                writes nothing), DeclareCheckoutError, CheckoutConfigLockedError, CheckoutConfigChangedError,
+                                CheckoutConfigGoneError, CheckoutConfigIoError, declarationHoldsCredential, RESERVED_CHECKOUT_NAMES:
+                                `okfit bundles add`; init/gitignore.ts's ensureConfigFileIgnored makes a written local file git-ignored
   changedDuringLoad.ts     -- changedFiles, changedConceptIds, changedDirectories (internal): the files `Bundle.load` left out
                                as `read-changed`, so sync, mv, the migration fix and the verify batch refuse or skip
                                instead of writing something silently incomplete
@@ -165,15 +209,18 @@ src/
     run.ts                        -- SkipReason, SyncMode/Options/Result, runSync
   init/
     scaffold.ts                   -- CONFIG_RELATIVE_PATH, ScaffoldOptions, ScaffoldFile,
-                                      configValue, targetPaths, files (pure/Effect-typed, no process)
+                                      configValue, targetPaths, files (pure/Effect-typed, no process);
+                                      KNOWLEDGE_REPO_CONFIG, knowledgeRepoTargets (`init --knowledge-repo`)
   render/
-    context.ts                     -- ContextEnvelope/ContextType/ContextTag, contextEnvelope (envelope half)
+    context.ts                     -- ContextEnvelope/ContextType/ContextTag/ContextCheckoutEnvelope, contextEnvelope (envelope half;
+                                    `checkouts` is omitted when none are declared)
     verify.ts                       -- VerifyEnvelope, verifyEnvelope (envelope half)
     query.ts                         -- ConceptSummary, toConceptSummary, Query{List,Get,Neighbors}Envelope + builders
     sort.ts                          -- RenderedDiagnostic, DiagnosticSource (incl. "migrate"), collect, sort (pure)
     json.ts                           -- JsonDiagnostic/Envelope/ErrorEnvelope/Summary (`fix`, `target`, `migration_findings`), json, jsonError (pure)
     exit.ts                           -- Tally, tally, forDiagnostics (pure)
     move.ts                            -- MoveEnvelope, moveEnvelope (envelope half)
+    bundles.ts                         -- BundlesEnvelope, bundlesEnvelope: `okfit bundles` / `bundles mount` / `bundles update` (exit_code 1 only when a checkout has an `error`)
     sync.ts                            -- SyncEnvelope (optional `clock_behind`, #509), SyncModeEnvelope, syncEnvelope (envelope half)
   index.ts                            -- public barrel; this is what @okfit/cli and @okfit/mcp import
 ```

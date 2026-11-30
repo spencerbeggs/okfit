@@ -3,8 +3,8 @@ allowBuilds:
   keytar: false
 autoInstallPeers: true
 configDependencies:
-  "@effected/pnpm-plugin-effected": 0.27.9
-  "@savvy-web/pnpm-plugin-silk": 0.55.0
+  "@effected/pnpm-plugin-effected": 0.27.11
+  "@savvy-web/pnpm-plugin-silk": 0.56.0
 minimumReleaseAgeExclude:
   - "@effected/pnpm-plugin-effected"
   - "@savvy-web/pnpm-plugin-silk"

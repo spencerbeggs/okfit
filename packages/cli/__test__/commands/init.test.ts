@@ -30,7 +30,7 @@ describe("initCommand", () => {
 		);
 		assert.deepStrictEqual(
 			config.flags.map((flag) => nameOf(flag)),
-			["root", "config", "profile", "bundle", "config-location"],
+			["root", "config", "profile", "bundle", "config-location", "knowledge-repo", "add-bundle"],
 		);
 	});
 

@@ -6,7 +6,7 @@ tags:
   - architecture
 generated:
   by: okfit/claude-code
-  at: 2026-11-29T06:13:47Z
+  at: 2026-11-29T18:09:26Z
 status: stable
 verified:
   - by: human:spencer
@@ -15,13 +15,15 @@ verified:
     at: 2026-10-11T14:21:44Z
   - by: human:spencer
     at: 2026-10-11T15:55:11Z
+  - by: human:spencer
+    at: 2026-11-30T20:00:57Z
 x-okfit-integrity:
   generated:
-    body: b93d7096c512be64
+    body: e4f0c93a71798e2f
   verified:
     by: human:spencer
-    at: 2026-10-11T15:55:11Z
-    content: f8b70ab501886181
+    at: 2026-11-30T20:00:57Z
+    content: f77c0dc773cb1a68
 ---
 
 # Config discovery is assembled through AppConfig.layer, not a hand-rolled resolver chain
@@ -106,4 +108,9 @@ could have used `ConfigSource.match` and did not.
 
 This repo's own config lives at `.config/okfit.toml` and is found from any
 subdirectory with no flag; `init` refuses when any of the three
-project-level names already exists.
+project-level names already exists, and refuses (exit 64) to start in a
+subdirectory below an existing project's config unless `--root` (or `--config`)
+says the nested project is deliberate or a `.git` entry makes the directory a
+repository of its own, since the config it wrote would silently shadow the
+parent's for every command run there. Whenever the new config shadows a
+project config above it, `init` prints one stderr note naming it.

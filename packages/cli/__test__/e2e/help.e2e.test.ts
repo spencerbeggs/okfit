@@ -30,6 +30,71 @@ describe("okfit --help", () => {
 			assert.isTrue(stdout.includes("verify"));
 			assert.isTrue(stdout.includes("sync"));
 			assert.isTrue(stdout.includes("query"));
+			assert.isTrue(stdout.includes("bundles"));
+		}),
+	);
+});
+
+describe("okfit bundles --help", () => {
+	it.effect("says the list changes nothing and runs no network command without --fetch", () =>
+		withSandbox(["bundles", "--help"], (stdout) => {
+			for (const text of ["--fetch", "--root", "--config", "--no-local", "--format", "mount", "update"]) {
+				assert.isTrue(stdout.includes(text), text);
+			}
+			assert.isTrue(stdout.includes("changes nothing"));
+			assert.isTrue(stdout.includes("no network command unless --fetch"));
+			assert.isFalse(stdout.includes("--bundle"));
+		}),
+	);
+
+	it.effect("mount: makes declared checkouts present, never moves a pin, never discards work", () =>
+		withSandbox(["bundles", "mount", "--help"], (stdout) => {
+			assert.isTrue(stdout.includes("never moves a pin"));
+			assert.isTrue(stdout.includes("never discarded"));
+			assert.isTrue(stdout.includes('kind = "submodule" or "clone"'));
+			assert.isFalse(stdout.includes("--fetch"));
+			assert.isFalse(stdout.includes("--bundle"));
+		}),
+	);
+
+	it.effect("update: fast-forwards, stages a submodule's new pin without committing, never discards work", () =>
+		withSandbox(["bundles", "update", "--help"], (stdout) => {
+			assert.isTrue(stdout.includes("Fast-forward"));
+			assert.isTrue(stdout.includes("staged"));
+			assert.isTrue(stdout.includes("never committed"));
+			assert.isTrue(stdout.includes("never discarded"));
+			assert.isTrue(stdout.includes('kind = "submodule" or "clone"'));
+			assert.isFalse(stdout.includes("--fetch"));
+		}),
+	);
+});
+
+describe("okfit bundles add --help", () => {
+	it.effect("says what it writes, the flags it takes, and that a refusal writes nothing", () =>
+		withSandbox(["bundles", "add", "--help"], (stdout) => {
+			for (const text of [
+				"<repo>",
+				"--name",
+				"--path",
+				"--kind",
+				"--url",
+				"--branch",
+				"--bundles",
+				"--access",
+				"--purpose",
+				"--local",
+				"--no-mount",
+				"--root",
+				"--config",
+				"--format",
+				"[checkouts.<name>]",
+				"every other byte",
+				"Nothing is written when",
+			]) {
+				assert.isTrue(stdout.includes(text), text);
+			}
+			assert.isFalse(stdout.includes("--no-local"), "add has no --no-local flag");
+			assert.isFalse(stdout.includes("--fetch"));
 		}),
 	);
 });

@@ -12,8 +12,8 @@ export { assertWritable, readOnlySource, writableOf } from "./config/access.js";
 export type { DiscoveredConfig } from "./config/anchor.js";
 export { resolveBundleRoot, resolveProjectRoot } from "./config/anchor.js";
 export { escapeText } from "./config/boundary.js";
-export type { ContextBundle, ContextSetOptions, ContextSetResult } from "./config/contextBundles.js";
-export { runContextSet } from "./config/contextBundles.js";
+export type { ContextBundle, ContextCheckout, ContextSetOptions, ContextSetResult } from "./config/contextBundles.js";
+export { applyCheckoutReports, runContextSet } from "./config/contextBundles.js";
 export { buildConfigLayer, provideConfig } from "./config/layer.js";
 export type { ConfigSourceInfo } from "./config/local.js";
 export { localConfigPath } from "./config/local.js";
@@ -76,14 +76,54 @@ export type { GitignoreStep } from "./init/gitignore.js";
 export {
 	LOCAL_CONFIG_IGNORE_COMMENT,
 	LOCAL_CONFIG_IGNORE_PATTERNS,
+	ensureConfigFileIgnored,
 	ensureLocalConfigIgnored,
 } from "./init/gitignore.js";
 export type { ScaffoldFile, ScaffoldOptions } from "./init/scaffold.js";
-export { CONFIG_RELATIVE_PATH, configValue, files, targetPaths } from "./init/scaffold.js";
+export {
+	CONFIG_RELATIVE_PATH,
+	KNOWLEDGE_REPO_CONFIG,
+	configValue,
+	files,
+	knowledgeRepoTargets,
+	targetPaths,
+} from "./init/scaffold.js";
 export type { MigrationCode, MigrationFinding, MigrationFixKind } from "./migrate/findings.js";
 export { migrationFindings } from "./migrate/findings.js";
 export type { MigrationFixOptions, MigrationFixPlan } from "./migrate/fix.js";
 export { applyMigrationFixes, planMigrationFixes } from "./migrate/fix.js";
+export type { CheckoutDeclaration } from "./mounts/declare.js";
+export {
+	CheckoutConfigChangedError,
+	CheckoutConfigGoneError,
+	CheckoutConfigIoError,
+	CheckoutConfigLockedError,
+	DeclareCheckoutCode,
+	DeclareCheckoutError,
+	RESERVED_CHECKOUT_NAMES,
+	declarationHoldsCredential,
+	declareCheckout,
+	declareCheckoutText,
+	validateDeclaration,
+} from "./mounts/declare.js";
+export type {
+	MountAction,
+	MountOutcome,
+	MountSkipReason,
+	MountSpec,
+	MountState,
+} from "./mounts/plumbing.js";
+export { MountGitError, MountPlumbing } from "./mounts/plumbing.js";
+export type { CheckoutGit, CheckoutReport, CheckoutReportState } from "./mounts/run.js";
+export {
+	ProjectGitError,
+	UnknownCheckoutError,
+	adviseCheckouts,
+	inspectCheckouts,
+	mountCheckouts,
+	mountUrl,
+	updateCheckouts,
+} from "./mounts/run.js";
 export type { Reference, ReferenceSource, UnlocatableReference } from "./move/references.js";
 export { referencesOf, rewriteReference } from "./move/references.js";
 export type { MovePlan, PlanError, PlanMoveOptions, RunMoveOptions } from "./move/run.js";
@@ -105,8 +145,11 @@ export type {
 	SetNeighbors,
 } from "./query/ConceptQuery.js";
 export { ConceptQuery } from "./query/ConceptQuery.js";
+export type { BundlesCheckout, BundlesCheckoutGit } from "./render/bundles.js";
+export { BundlesEnvelope, bundlesEnvelope } from "./render/bundles.js";
 export {
 	ContextBundleEnvelope,
+	ContextCheckoutEnvelope,
 	ContextEnvelope,
 	ContextField,
 	ContextFieldValue,

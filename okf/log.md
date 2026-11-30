@@ -1,5 +1,24 @@
 # Log
 
+## 2026-11-30
+
+* Updated okfit config file schema
+* Updated Exit codes are a fixed six-value total order
+* Updated okfit CLI — validate, init, context, verify, query, sync, lint, graph, stale
+* Updated A bundle is a path, and a mount is how it gets there
+* Updated A missing mount is not mounted, never an error, and a set with no bundle of its own has no bundle to serve
+* Updated CLI
+* Updated Engine
+* Added Git inside a mounted checkout runs untrusted and acts only on a config it can vouch for
+* Added Mount bundles in CI
+* Updated Several bundles, mounted bundles and visibility
+* Added mount holds a submodule's pin, update moves and stages it, and okfit never commits
+* Added okfit manages only the checkouts that declare a kind, and shares nothing with silk's .repos/
+* Updated Agent plugin hooks contract
+* Updated Config discovery is assembled through AppConfig.layer, not a hand-rolled resolver chain
+* Updated Repository resources are classified by where they resolve
+* Updated okfit-mcp — MCP tool and resource contract
+
 ## 2026-11-29
 
 * Added A bundle is a path, and a mount is how it gets there

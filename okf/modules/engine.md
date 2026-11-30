@@ -9,10 +9,10 @@ tags:
   - architecture
 generated:
   by: okfit/claude-code
-  at: 2026-11-29T09:16:56Z
+  at: 2026-11-30T04:34:44Z
 x-okfit-integrity:
   generated:
-    body: 53c527c7cdda8f89
+    body: 662e1229437ef6c7
 ---
 
 # Engine
@@ -409,6 +409,8 @@ root, per-bundle `projectRoot`, governing config, profile, `access`, `state` of
 `present`, `not-mounted` or `invalid`, `declaredIn`, checkout, purpose, reference
 roots, own findings), the `CheckoutEntry` list and the set's own findings.
 `describesOwnBundle` is the one test of whether a config has a bundle of its own; `BundleSet.own` is that bundle's entry and `BundleSet.config` the consumer's effective config, whose `[lint]` sets the severity of every finding of the set itself. The origin remote is asked only when a bundle references a repository no present checkout holds. A checkout is untrusted, under one rule: a symbolic link that physically lives inside a declared checkout may not lead outside that checkout; a symbolic link that lives anywhere else belongs to the consumer and is followed. `config/boundary.ts#resolveBoundary` is the one resolver that applies it, to every checkout directory, bundle root (whichever table or discovery named it, the own `[bundle]` included), bundle or checkout `okfit.toml` and reference root: it walks from a trusted anchor one segment at a time, `lstat`s each prefix, resolves a link a checkout holds by its real path (which must stay inside the innermost checkout holding it) and follows a consumer's link by its text, answering `resolved` (with the checkouts that contain the result, outermost first), `absent` or `leaves` (naming the checkout and the link). Checkouts are placed outermost first with a confirming pass; one whose path leaves another checkout is `invalid` (`CheckoutEntry.state`), contributes no bundles and carries one set-level finding. A bundle that leaves is `invalid` with one `bundle-config-invalid` finding naming the checkout and the link, and nothing under the link's target is touched; one that resolves takes the narrowest access of its entry and every checkout containing it. Every discovery walk (a checkout's and the consumer's `bundle_set`) runs over a `FileSystem` that refuses a path whose parent leaves a checkout. A listed name that discovery missed is `not-mounted` when the checkout declares `bundle_set`. `placeOwnBundle` places the `[bundle]` bundle alone for the one-bundle front ends (the MCP server refuses it when `invalid` and refuses a write when it is `read`; the language server serves no session for it). `placePaths` places any paths a writer that builds no set is about to touch (`okfit init`'s targets), and `escapeText` is the one finding text both quote. A checkout whose real directory is or contains the project root fails `BundleSetConfigError`. A filesystem failure on a path a checkout controls (an `lstat` inside it, its directory listing, its root config, its discovery walk, a bundle's config read) makes that bundle or checkout `invalid` with the finding instead of failing the set; in the consumer's own territory it propagates. `BundleEntry.readOnlyBy` records the checkouts whose `access = "read"` narrowed a bundle, and `config/access.ts#readOnlySource` turns it into what `BundleReadOnlyError` and `sync`'s skip note name. Front ends never hand a non-present bundle to a loader, a stat or a read.
+
+Read-only git inside a bundle's repository runs in `@effected/git`'s untrusted mode (`Git.withRunOptions({ untrusted: { reuse: "scope" } })`), because a bundle or a referenced file can sit in a declared checkout whose own `.git/config` is not trusted. The wrapped calls are `Derivation.generatedAt` (so provenance and `GitHistory.pathLog`), `changeSince` (the verify previews, which degrade to "could not read git history" or a no-baseline row when git cannot be read, and never fail the command), `lintUntrackedResources`, `committedView`, and the `repoRoot`, `stagedChanges`, `show` and `unstagedChanges` reads of `runSync --staged`; each is an integration test that arms a marker-writing `core.fsmonitor` program or reads the spawns' effective config through `GitFixture.recordSpawns`, with a control, and removing any single wrap turns one red. The mode puts `core.fsmonitor=false`, `core.hooksPath=/dev/null`, `protocol.ext.allow=never` and `log.showSignature=false` on each spawn, restores every repository-defined filter driver and `gpg.program` to the user's own value (or empties it), neutralises a repository-set `uploadpack` and `core.gitProxy`, and ignores submodules' dirty state. A config key holding `=` (such as `[filter "a=b"]`) is neutralised through the environment rather than refused, so `sync --staged` and the untracked-resource lint work in such a repository and the planted program does not run. It is not a sandbox: a filter in the user's own config still runs, and a config change between the discovery read and the command is a race. Writes are outside it: the restage `git add` of `sync --staged` runs under the repository's own config, so its clean filters apply. `reuse: "scope"` reads the mode's discovery once per wrapped scope and repository instead of before every spawn, and any mutating member clears it, so each wrap encloses reads only. `okfit sync --staged` over a clone of this repository with five concept files staged runs 18 git spawns (38 with the mode re-reading before every spawn, about 10 without it) and takes a median of about 1.0 s against 1.2 s on the same machine.
 `selectBundles` applies `--bundle` and fails `UnknownBundleError`; a duplicate name, a shared real directory or one bundle inside another fails `BundleSetConfigError` (both exit 64). `config/access.ts`
 holds `assertWritable`, `writableOf` and the `guardWrite` each writer (`sync`,
 `verify`, `migrate/fix.ts`, `move/run.ts`) runs on its optional `entry`, failing
@@ -431,6 +433,34 @@ envelope builders in `render/` take the optional `bundles`, `config_sources`,
 `init`'s `.gitignore` step. `confinement.ts#classifyLink` words a refused link ([A
 refused link is classified by the file's whole real
 path](../decisions/refused-link-classes.md)).
+
+## Mounts
+
+`mounts/` makes declared checkouts present and current. `plumbing.ts`
+(`MountPlumbing`: `inspect`, `mount`, `update`) is the only code that runs a git
+command which changes a checkout; its input is plain plumbing (`MountSpec`: URL,
+path, kind, cone sparse selection, branch) and it knows nothing of bundles or
+config. Inside an existing checkout every read and write runs in the kit's
+untrusted mode, a skip is an outcome (`dirty`, `ahead`, `diverged`,
+`other-branch`, `detached`, `url-mismatch`, `not-a-repository`, `not-mounted`,
+`ignored-files`, `in-progress`, `local-config`, `unborn`, `no-followed-branch`,
+`leftover-module`) and never an error, and a remote that refuses access is
+`unavailable` on the success channel (see [Git in a mounted checkout runs
+untrusted](../decisions/untrusted-checkout-git.md)). `run.ts`
+(`inspectCheckouts`, `mountCheckouts`, `updateCheckouts`) maps a `BundleSet`'s
+checkouts onto it: an `invalid` checkout gets no call, a `kind = "path"` one is
+inspected only, a submodule must lie in the project's work tree, and one
+checkout's git failure is its report's `error`. `declare.ts` (`declareCheckout`)
+is `okfit bundles add`'s edit: validation over the set it would make, a splice
+that keeps every other byte (the kit's `TomlFormat.insertTableToString`), and a
+confined atomic write through the kit's `AtomicFile.update` under one lock file per
+project (`<project config>.okfit-lock`). A config table
+key named `constructor`, `prototype` or `__proto__` is an ordinary own key: the
+kit's merge keeps it, and the engine reads name-keyed tables by own property
+only. `render/bundles.ts`
+holds `BundlesEnvelope`. See [managed
+checkouts](../decisions/managed-checkouts.md) and [mount
+pins](../decisions/mount-pins.md).
 
 ## Editor seams
 

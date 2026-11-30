@@ -21,7 +21,7 @@ export default defineSchemastore({
 		[okfitConfigSchemaHost.name]: {
 			schema: okfitConfigDocumentFields,
 			hosted: new HostedSchema({ ...okfitConfigSchemaHost }),
-			published: false,
+			drift: { annotations: { removed: "refuse" } },
 			catalog: {
 				description: "okfit config file for an Open Knowledge Format (OKF) bundle",
 				fileMatch: ["okfit.toml", ".okfit.toml", "**/.config/okfit.toml"],

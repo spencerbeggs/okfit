@@ -218,6 +218,39 @@ describe("okfit context over a bundle set", () => {
 		}),
 	);
 
+	it.effect("lists declared checkouts in the JSON envelope and a checkouts: block; none declared omits the key", () =>
+		Effect.gen(function* () {
+			const { result } = yield* inSandbox(described, ["context", "--format", "json"]);
+			const envelope = JSON.parse(result.stdout) as { readonly checkouts?: ReadonlyArray<Record<string, unknown>> };
+			assert.deepStrictEqual(envelope.checkouts, [
+				{
+					name: "shared",
+					repo: "github.com/acme/shared",
+					path: "bundles/shared",
+					kind: "path",
+					managed: false,
+					access: "read-write",
+					state: "present",
+					declared_in: "project",
+					purpose: "Patterns shared across repositories.",
+				},
+			]);
+			const text = yield* inSandbox(described, ["context"]);
+			assert.include(
+				text.result.stdout,
+				"checkouts:\n  shared  present  read-write  bundles/shared\n    purpose: Patterns shared across repositories.\n",
+			);
+			// the block describes the project, so it stays with --bundle
+			const named = yield* inSandbox(described, ["context", "--bundle", "kit"]);
+			assert.include(named.result.stdout, "checkouts:\n  shared  present");
+			// control: a project with no checkouts has no key at all (not an empty array) and no block
+			const none = yield* inSandbox({ "okfit.toml": '[bundle]\npath = "okf"\n' }, ["context", "--format", "json"]);
+			assert.notProperty(JSON.parse(none.result.stdout), "checkouts");
+			const noneText = yield* inSandbox({ "okfit.toml": '[bundle]\npath = "okf"\n' }, ["context"]);
+			assert.notInclude(noneText.result.stdout, "checkouts");
+		}),
+	);
+
 	// A config that declares a set and no `[bundle]` of its own.
 	const ownless = {
 		...described,

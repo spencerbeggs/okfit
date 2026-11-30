@@ -3,7 +3,7 @@
 // non-interactive path never resolves `ink` or `react`.
 
 import { execFile } from "node:child_process";
-import { access, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
@@ -499,6 +499,27 @@ describe.skipIf(!ptyAvailable)("interactive screens under a pty (#231)", () => {
 				assert.strictEqual(ok.exitCode, 0, ok.output);
 				assert.ok(await exists(join(sandbox.cwd, ".config", "okfit.toml")));
 				assert.ok(await exists(join(sandbox.cwd, "okf", "project.md")));
+			} finally {
+				await removeSandbox(sandbox);
+			}
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"init wizard: inside an existing project the refusal comes before any prompt (exit 64, nothing written)",
+		async () => {
+			const sandbox = await makeSandbox("okfit-pty-init-");
+			try {
+				const env = ptyEnv(sandbox);
+				await mkdir(join(sandbox.cwd, "sub"));
+				await writeFile(join(sandbox.cwd, "okfit.toml"), '[bundle]\npath = "okf"\n');
+				const refused = await runPty(["init", "--human"], { cwd: join(sandbox.cwd, "sub"), env });
+				assert.strictEqual(refused.exitCode, 64, refused.output);
+				assert.match(refused.output, /okfit\.toml/);
+				assert.notMatch(refused.output, /Bundle directory|Config file location/);
+				assert.ok(!(await exists(join(sandbox.cwd, "sub", ".config"))));
+				assert.ok(!(await exists(join(sandbox.cwd, "sub", "okf"))));
 			} finally {
 				await removeSandbox(sandbox);
 			}

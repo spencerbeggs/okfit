@@ -1,6 +1,6 @@
 # @okfit/cli
 
-The `okfit` command line for [Open Knowledge Format (OKF)](https://github.com/open-knowledge-format/open-knowledge-format/blob/main/SPEC.md) v0.3 bundles: `okfit validate`, `okfit init`, `okfit context`, `okfit verify`, `okfit query`, `okfit mv`, and `okfit sync`. The full subcommand list is `okf/interfaces/cli-commands.md`'s to keep, not this sentence's to count.
+The `okfit` command line for [Open Knowledge Format (OKF)](https://github.com/open-knowledge-format/open-knowledge-format/blob/main/SPEC.md) v0.3 bundles: `okfit validate`, `okfit init`, `okfit context`, `okfit verify`, `okfit query`, `okfit mv`, `okfit bundles`, and `okfit sync`. The full subcommand list is `okf/interfaces/cli-commands.md`'s to keep, not this sentence's to count.
 
 > **Part of the okfit kit.** Most users want **[@okfit/plugin](https://www.npmjs.com/package/@okfit/plugin)**, which pulls this package in automatically.
 
@@ -10,7 +10,7 @@ The `okfit` command line for [Open Knowledge Format (OKF)](https://github.com/op
 okfit [--help] [--version]
 okfit validate [targets...] [--root <dir>] [--config <file>] [--format human|json] [--skip-provenance] [--document <bundle-path>] [--target 0.3 [--fix [--only okf-version|root-relative-path]... [--dry-run]]] [--help]
 okfit lint [targets...] [--root <dir>] [--config <file>] [--format human|json] [--skip-provenance] [--help]
-okfit init [--root <dir>] [--profile <name>] [--bundle <dir>] [--config-location <name>] [--config <file>] [--help]
+okfit init [--root <dir>] [--profile <name>] [--bundle <dir>] [--config-location <name>] [--knowledge-repo | --add-bundle <name>] [--config <file>] [--help]
 okfit context [--root <dir>] [--trust] [--config <file>] [--format human|json] [--help]
 okfit verify [<target>...] [--root <dir>] [--all] [--type <Type>]... [--stable|--draft] [--revoke] [--no-diff] [--config <file>] [--at <iso>] [--dry-run] [--format human|json] [--help]
 okfit query list [--root <dir>] [--type <Type>]... [--tag <tag>]... [--status draft|stable|deprecated]... [--verified|--unverified] [--drifted] [--stale] [--config <file>] [--format human|json]
@@ -18,6 +18,9 @@ okfit query get <targets...> [--root <dir>] [--config <file>] [--format human|js
 okfit query neighbors <id> [--root <dir>] [--config <file>] [--format human|json]
 okfit sync [--root <dir>] [--config <file>] [--only generated|index|log]... [--since <YYYY-MM-DD>] [--staged] [--publication <id>] [--dry-run] [--yes] [--format human|json] [--help]
 okfit mv <from> <to> [--root <dir>] [--config <file>] [--dry-run] [--format human|json]
+okfit bundles [<name>...] [--fetch] [--root <dir>] [--config <file>] [--no-local] [--format human|json]
+okfit bundles mount [<name>...] [--root <dir>] [--config <file>] [--no-local] [--format human|json]
+okfit bundles update [<name>...] [--root <dir>] [--config <file>] [--no-local] [--format human|json]
 ```
 
 `okfit --version` prints `okfit <cli> (engine <engine>, okf <okf>,
@@ -167,7 +170,33 @@ $ echo $?
 `init` also refuses when any of the other two project-level names --
 `.okfit.toml` or `okfit.toml` -- already exists in the target directory,
 and names every colliding file in one error. An ancestor directory's config
-is a legitimate discovery hit, not a collision, and is never probed.
+is not a collision, but it is not ignored either. Run without `--root` (and
+without `--config`) in a directory below an existing project's config -- a
+`okfit.toml`, `.okfit.toml` or `.config/okfit.toml` an upward walk finds; a
+personal or system config does not count -- `init` and `init --knowledge-repo`
+refuse (exit 64, nothing written, before any prompt), naming that config:
+the config they would write would shadow it for every command run there. Run
+`init` from that project's root, or pass `--root <dir>` to create a separate
+nested project deliberately; it then proceeds. A directory that is its own git
+repository (a `.git` directory or file at it, or between it and the project's
+root) is not refused either. Whenever the config `init` writes shadows a
+project config above it, a line on stderr after the success lines names that
+config. `--config` is as deliberate as `--root`, so it never refuses but still
+notes what it shadows; `--add-bundle` is unaffected.
+
+For a repository that holds several bundles and none of its own,
+`okfit init --knowledge-repo` writes only a root `okfit.toml`
+(`[bundle_set] discover = ["*/okfit.toml"]` and a commented `[contribute]`
+block). It is exclusive with `--profile`, `--bundle`, `--config-location`,
+`--add-bundle` and `--config` (exit 64, naming both flags).
+`okfit init --add-bundle <name>` then adds a bundle in the top-level directory
+`<name>` with its own `<name>/okfit.toml`. It works only in a knowledge
+repository: it refuses (exit 64, nothing written) without a root config, with a
+root config that describes a bundle of its own, when no `bundle_set.discover`
+pattern matches `<name>/okfit.toml`, for a name that starts with a dot or is
+not one directory name, and when `<name>` exists and is not a directory. It is
+exclusive with `--bundle` and `--config-location`; `--config` may name the
+root config.
 
 If the repository lints markdown, the bundle needs two exemptions from
 markdownlint's defaults, and neither can be satisfied at the source: MD025
@@ -452,6 +481,18 @@ local clock may be behind. A human run prints one `warning:` line on stderr, onc
 per run (an interactive run shows it on the confirm screen, below the plan, instead), naming how many concepts and the latest time; sync keeps acting and the
 exit code is unchanged. Under `--format json` stderr stays empty and the envelope
 carries an optional `clock_behind` object (`now`, `latest`, `concepts`).
+
+### `okfit bundles`
+
+`okfit bundles` lists the checkouts the project declares and where each stands; it changes nothing and
+runs no network command unless `--fetch` is given. `okfit bundles mount` makes declared checkouts present
+(clones a missing clone, adds a missing submodule) and never moves a submodule off its pinned commit.
+`okfit bundles update` fast-forwards each checkout and, for a submodule, stages the new pin without
+committing it. Both skip a checkout with local work (uncommitted changes, local commits, another branch)
+and never discard anything; only checkouts declaring `kind = "submodule"` or `"clone"` are managed.
+Exit `0` includes a skipped or unavailable checkout; `64` is an unknown checkout name or a config error;
+`1` is a git failure on a checkout or a named checkout that is invalid. The full contract is
+`okf/interfaces/cli-commands.md`'s.
 
 ### `okfit mv`
 

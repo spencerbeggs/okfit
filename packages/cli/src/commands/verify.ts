@@ -215,7 +215,7 @@ export const verifyCommand = Command.make(
 				// Every write below hands its entry to the engine, which refuses a read-only bundle before any file changes.
 				const entry = yield* input.targets.length > 0
 					? holdingBundle(project, input.targets, cwd)
-					: soleBundle(project, "verify");
+					: soleBundle(project, "verify", cwd);
 				const resolved = { bundleRoot: entry.root, projectRoot: entry.projectRoot, config: entry.config };
 
 				// Every target resolves before anything runs; any bad one fails them all (exit 64).

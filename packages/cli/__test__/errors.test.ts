@@ -8,11 +8,13 @@ import {
 	ConfigPathNotFoundError,
 	DocumentPathError,
 	InitOverwriteError,
+	ProjectGitError,
 	PublicationNotFoundError,
 	QueryConceptNotFoundError,
 	QuerySelectionError,
 	QueryUnknownVocabularyError,
 	UnknownBundleError,
+	UnknownCheckoutError,
 	VerifyConceptNotFoundError,
 	VerifyContentUnhashableError,
 	VerifyNotCurrentError,
@@ -90,6 +92,29 @@ describe("renderFailure", () => {
 		for (const error of [unknown, readOnly, duplicate]) {
 			assert.strictEqual(error[Runtime.errorExitCode], 64, error._tag);
 		}
+	});
+
+	it("renders an unknown checkout name as one error line listing the declared ones, and exits 64", () => {
+		const unknown = new UnknownCheckoutError({ name: "nope", declared: ["shared", "private"] });
+		assert.deepStrictEqual(renderTyped(unknown), ['error: unknown checkout "nope"; declared: shared, private']);
+		assert.deepStrictEqual(renderTyped(new UnknownCheckoutError({ name: "nope\nfake", declared: [] })), [
+			'error: unknown checkout "nope fake"; declared: none',
+		]);
+		assert.strictEqual(unknown[Runtime.errorExitCode], 64);
+	});
+
+	it("renders a git failure on the project's own repository as one error line, and exits 1", () => {
+		const error = new ProjectGitError({ message: "fatal: not a git repository\nsecond line" });
+		assert.deepStrictEqual(renderTyped(error), ["error: fatal: not a git repository second line"]);
+		assert.strictEqual(error[Runtime.errorExitCode], 1);
+	});
+
+	it("draws a bundle-set config error on one line, whatever its declarations hold", () => {
+		const error = new BundleSetConfigError({
+			reason: "a clash",
+			declarations: ["[checkouts.a]\nforged", "[checkouts.b]"],
+		});
+		assert.deepStrictEqual(renderTyped(error), ["error: a clash: [checkouts.a] forged; [checkouts.b]"]);
 	});
 
 	it("renders ConfigPathNotFoundError as one error line", () => {

@@ -1,6 +1,5 @@
 import { AtomicFile } from "@effected/files";
-import { relativeWithin } from "@effected/walker";
-import { Effect, Option } from "effect";
+import { Effect } from "effect";
 import { detectNewline, stripBom } from "../verify/locate.js";
 
 /**
@@ -57,12 +56,15 @@ export const readOptionalOrSkip = (root: string, target: string) =>
 			const absent = error.reason._tag === "NotFound";
 			const refused = error.reason._tag === "PermissionDenied" && error.reason.module === "AtomicFile";
 			if (!absent && !refused) return Effect.fail(error);
-			// Ask where the path stands now: a place under the real root (or one that may be created there) is absent
-			// or changed; a location outside it, or one that cannot be resolved, is a link out.
-			return relativeWithin(root, target).pipe(
+			// Ask where the path stands now, after the failure so a swap during the read keeps its answer: a place under
+			// the real root (`Absent`, or `Confined` once the file appeared) is absent or changed; a location outside it,
+			// or one that cannot be resolved, is a link out.
+			return AtomicFile.checkReadable(target, { confineTo: root, links: "resolve" }).pipe(
+				// `Absent` is also what the kit answers for a dangling link that points inside the root; it names that link in
+				// `danglingLink`, and sync skips it.
 				Effect.map(
-					(placed) =>
-						(Option.isNone(placed)
+					(now) =>
+						(now._tag === "Refused" || (now._tag === "Absent" && now.danglingLink !== undefined)
 							? { skip: "symlink-escape" as const }
 							: absent
 								? { text: undefined, bom: "", newline: "\n" as const }

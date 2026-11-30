@@ -6,7 +6,7 @@ import { assert, describe, it } from "@effect/vitest";
 import { Git } from "@effected/git";
 import { OkfitConfig } from "@okfit/core";
 import { Derivation, GitHistory } from "@okfit/profiles";
-import { DateTime, Effect, FileSystem, Layer, Option } from "effect";
+import { ConfigProvider, DateTime, Effect, FileSystem, Layer, Option } from "effect";
 import { planSync, runSync } from "../../src/sync/run.js";
 import { TestPlatform } from "../utils/platform.js";
 
@@ -787,7 +787,13 @@ describe("runSync --staged (issue #140)", () => {
 					modes: new Set(["generated"]),
 					dryRun: true,
 					staged: { at: STAMP },
-				}).pipe(Effect.provide(live), Effect.ensuring(Effect.sync(restore)));
+				}).pipe(
+					Effect.provide(live),
+					// Effect's default provider snapshots the environment at its first lookup, in an earlier test: the kit's
+					// layer reads the two variables through `Config`, so it gets the environment as this process would start.
+					Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnvRecord({ ...process.env }))),
+					Effect.ensuring(Effect.sync(restore)),
+				);
 				assert.deepStrictEqual(result.generated.written, ["a"]);
 			} finally {
 				restore();

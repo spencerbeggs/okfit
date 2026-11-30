@@ -1,7 +1,7 @@
 import type { FrontmatterWriteError, MarkdownParseError } from "@effected/markdown";
 import { MarkdownDocument, MarkdownFrontmatter, MarkdownParseOptions, YamlFrontmatter } from "@effected/markdown";
 import type { OkfitConfig } from "@okfit/core";
-import { Concept, ConceptId, Derive, LoadedConcept, OkfVersion } from "@okfit/core";
+import { Concept, ConceptId, Derive, LoadedConcept, OkfVersion, SCHEMA_DIRECTIVE } from "@okfit/core";
 import type { Layout } from "@okfit/profiles";
 import { Effect, Option, Schema } from "effect";
 
@@ -79,6 +79,43 @@ export const targetPaths = (options: ScaffoldOptions): ReadonlyArray<string> => 
 		(directory) => `${options.bundleRoot}/${directory.directory}/${options.layout.root.index}`,
 	),
 ];
+
+/**
+ * The root config `okfit init --knowledge-repo` writes: `bundle_set.discover` names the `okfit.toml` of each
+ * top-level bundle directory, there is no `[bundle]` table (the repository holds no bundle of its own), and the
+ * `[contribute]` policy is a commented block with one realistic value per key, so uncommenting it decodes.
+ * Written verbatim, because a commented block cannot ride the config writer.
+ *
+ * @public
+ */
+export const KNOWLEDGE_REPO_CONFIG: string = [
+	SCHEMA_DIRECTIVE.trimEnd(),
+	"",
+	"[bundle_set]",
+	'discover = ["*/okfit.toml"]',
+	"",
+	"# How to contribute to this knowledge repository. Uncomment to set a policy.",
+	"# [contribute]",
+	'# flow = "pull-request"',
+	'# branch = "okf/{topic}"',
+	'# merge = "auto-squash"',
+	"# signed = true",
+	'# needs_approval = [".github/**", "**/okfit.toml"]',
+	"",
+].join("\n");
+
+/**
+ * `okfit init --knowledge-repo`'s one file, `okfit.toml` at the project root, plus the three config names the
+ * overwrite pre-flight must see (C-9), in `PROJECT_CONFIG_NAMES` order.
+ *
+ * @public
+ */
+export const knowledgeRepoTargets = (
+	projectRoot: string,
+): { readonly file: ScaffoldFile; readonly paths: ReadonlyArray<string> } => ({
+	file: { path: `${projectRoot}/okfit.toml`, contents: KNOWLEDGE_REPO_CONFIG },
+	paths: PROJECT_CONFIG_NAMES.map((name) => `${projectRoot}/${name}`),
+});
 
 /** Frontmatter capture on — the write seam's own precondition (`MD/index.d.ts:1907-1920`; `CORE/internal/reserved.ts:15` precedent). */
 const PARSE_OPTIONS = MarkdownParseOptions.make({ frontmatter: true });

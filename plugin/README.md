@@ -79,12 +79,20 @@ commits, pushes, or writes a changeset.
 session source (`startup`, `resume`, `clear`, `compact` — no matcher, so all
 four re-orient). It calls `okfit context --format json` once — never
 `okfit validate`, which would load the whole bundle just to learn where it
-is — and turns the result into `additionalContext`: the bundle root and
-profile, the full type and tag vocabulary, the bundle's `index.md` contents
-when one exists (truncated at 12,000 bytes), and a nudge to set
-`actors.agent` when it is unset. With no project config at all it still
-shows the `software-project` profile's default vocabulary, plus a note that
-running `okfit init` would scaffold a config.
+is — and turns the result into a compact `additionalContext` (never more than
+6,000 bytes): the bundle root, profile and trust line; a short "how to work"
+block that names the MCP tools (`describe_vocabulary` before writing a
+concept, `list_concepts`, `get_concept` and `concept_neighbors` to read,
+`validate_bundle` after editing, `stale_report`), or the equivalent `okfit`
+CLI commands when the MCP server cannot serve the project (a config with no
+bundle of its own, or an invalid one); one line per type (name and a one-line
+description) and the tag names; the root index's title and description with
+its body fenced line by line (the whole file when it is small, else all its
+headings and their links); the declared checkouts;
+and a nudge to set `actors.agent` when it is unset. A type's required fields
+and authoring guidance are not in it: that is `describe_vocabulary`'s job.
+With no project config at all it still shows the `software-project` profile's
+default types, plus a note that running `okfit init` would scaffold a config.
 
 **`PostToolUse` — `hooks/post-tool-use/validate.sh`.** Runs after a `Write`
 or `Edit` whose path falls under the bundle root, and keeps exactly two jobs

@@ -63,6 +63,8 @@ export interface BundleEntry {
 	readonly name: string;
 	/** Absolute bundle root. */
 	readonly root: string;
+	/** The root's real path as the boundary rule placed it; absent when the root does not exist or was refused. */
+	readonly realRoot?: string;
 	/** The consumer's root for the `[bundle]` bundle; the bundle's config directory otherwise. */
 	readonly projectRoot: string;
 	/** `DEFAULTS < profile < the bundle's governing file`. */
@@ -95,9 +97,21 @@ export interface CheckoutEntry {
 	readonly name: string;
 	/** The repository, normalised. */
 	readonly repo: string;
-	/** Absolute directory. */
+	/** Absolute directory, lexical: `projectRoot` joined with the declared `path`. */
 	readonly path: string;
+	/**
+	 * Where the boundary rule placed `path`: its real path when it exists, else the real path of the part that does with
+	 * the rest appended. What a writer that must not re-follow a link uses. Absent for an `invalid` checkout (nothing past
+	 * the link that refused it was touched).
+	 */
+	readonly real?: string;
 	readonly kind: "submodule" | "clone" | "path";
+	/**
+	 * The keys the git-ignored local config file itself wrote on this checkout (`kind`, `path`, `repo`, `branch`, ...);
+	 * absent when it wrote none. A checkout whose effective `kind` is `submodule` changes committed files, so a key
+	 * here that moves or retargets it is refused before any git runs.
+	 */
+	readonly localKeys?: ReadonlyArray<string>;
 	readonly access: Access;
 	/**
 	 * `invalid`: its path goes through a link stored in another declared checkout that leaves that checkout. It is there,
@@ -106,6 +120,33 @@ export interface CheckoutEntry {
 	readonly state: "present" | "not-mounted" | "invalid";
 	readonly declaredIn: "project" | "local";
 	readonly purpose: Option.Option<string>;
+	/** The `repo` value exactly as the consumer wrote it (`owner/name` or a full URL); `repo` is its normalised identity. */
+	readonly repoRaw: string;
+	/**
+	 * Where to fetch the repository from when that is not the https URL derived from `repo` (`url`), exactly as written:
+	 * it may carry credentials, so a report says only that one is set. On a submodule it is written verbatim into the
+	 * committed `.gitmodules`, so it must not carry credentials.
+	 */
+	readonly url: Option.Option<string>;
+	/** The remote branch to follow (`branch`); `None` means the remote's default branch. */
+	readonly branch: Option.Option<string>;
+	/**
+	 * Whether okfit manages this checkout's git state: `kind` is `submodule` or `clone`, never `path`. This is the
+	 * declaration, not the state, so a caller checks `state` before running anything.
+	 */
+	readonly managed: boolean;
+	/** The consumer's `bundles = [...]` as written; `None` when the key is omitted. */
+	readonly bundles: Option.Option<ReadonlyArray<string>>;
+	/** How the checkout is organised (`layout`), told to an agent at session start. */
+	readonly layout: Option.Option<string>;
+	/** The first path an agent should read in this checkout (`start_here`). */
+	readonly startHere: Option.Option<string>;
+	/**
+	 * Why the bundles of this checkout were not resolved when its content could not be read or understood (a root
+	 * `okfit.toml` that does not parse, a discovery pattern that does not compile, a link that leaves the checkout): the
+	 * same text as the set's `bundle-config-invalid` finding. Absent when nothing went wrong.
+	 */
+	readonly bundlesProblem?: string;
 }
 
 /**
@@ -140,6 +181,14 @@ export interface BundleSet {
 export class BundleSetConfigError extends Schema.TaggedError<BundleSetConfigError>()("BundleSetConfigError", {
 	reason: Schema.String,
 	declarations: Schema.Array(Schema.String),
+	/**
+	 * For a bundle name two holders share: who holds it, in declaration order. A `checkout` is the declared checkout's
+	 * name; a holder with none is the project's own bundle (`[bundle]`, `[bundles.<n>]` or a discovered one). Absent for
+	 * every other refusal.
+	 */
+	holders: Schema.optionalKey(
+		Schema.Array(Schema.Struct({ checkout: Schema.optionalKey(Schema.String), path: Schema.String })),
+	),
 }) {
 	/** A refused request: the config asks for something that cannot be, so the caller fixes the request (exit 64). */
 	override readonly [Runtime.errorExitCode] = 64;
@@ -747,7 +796,7 @@ const placeCheckouts = (
 			// A checkout at or above the project root would make the consumer's own config and files checkout content.
 			if (placed._tag === "resolved" && withinRoot(placed.real, project.real, path)) {
 				return yield* new BundleSetConfigError({
-					reason: `checkout "${name}" may not be the project root or contain it (${placed.real}); declare the repository it holds, or move the project`,
+					reason: `checkout "${name}" may not be the project root or contain it (path ${JSON.stringify(checkout.path)}); declare the repository it holds, or move the project`,
 					declarations: [`[checkouts.${name}] path = ${JSON.stringify(checkout.path)}`],
 				});
 			}
@@ -777,8 +826,8 @@ const placeCheckouts = (
 			placedCheckouts,
 			known,
 			anchors,
-			accessOf: (name) => declared.checkouts?.[name]?.access ?? "read",
-			purposeOf: (name) => Option.fromNullishOr(declared.checkouts?.[name]?.purpose),
+			accessOf: (name) => tableEntry(declared.checkouts, name)?.access ?? "read",
+			purposeOf: (name) => Option.fromNullishOr(tableEntry(declared.checkouts, name)?.purpose),
 		};
 	});
 
@@ -833,6 +882,13 @@ const placeDraft = (
 			blocked: placed._tag === "absent" ? Option.some({ state: "not-mounted" as const, issues: [] }) : Option.none(),
 		} satisfies Draft;
 	});
+
+/**
+ * The entry a name-keyed config table holds under `name`, as an own property only: a name such as `constructor` or
+ * `toString` reads as no entry unless the table declares it, never as a member of `Object.prototype`.
+ */
+const tableEntry = <T>(table: Readonly<Record<string, T>> | undefined, name: string): T | undefined =>
+	table !== undefined && Object.hasOwn(table, name) ? table[name] : undefined;
 
 /** A placed draft's state when no governing config decides it (the own `[bundle]`): blocked, else a directory or not. */
 const placedState = (
@@ -992,7 +1048,7 @@ export const resolveBundleSet = (
 			(
 				name === undefined
 					? resolved.fileConfig[key] !== undefined
-					: (resolved.fileConfig[key] as Record<string, unknown> | undefined)?.[name] !== undefined
+					: tableEntry(resolved.fileConfig[key] as Record<string, unknown> | undefined, name) !== undefined
 			)
 				? "project"
 				: "local";
@@ -1015,10 +1071,16 @@ export const resolveBundleSet = (
 		const consumed = new Set<string>();
 		// A failure to read what a checkout controls (its directory, its root config, its discovery walk) means its
 		// content cannot be judged: a finding, never a failed command (a checkout must not make every run exit 3).
+		// The same words reach the checkout's own entry (`bundlesProblem`), so a front end that lists checkouts can say why one
+		// contributes no bundles without reading the set's findings.
+		const problems = new Map<string, string>();
+		const problemIssue = (name: string, file: string, message: string) => {
+			problems.set(name, message);
+			return severityIssue(consumerConfig, "bundle-config-invalid", file, message);
+		};
 		const unreadableIssue = (name: string, file: string, error: unknown) =>
-			severityIssue(
-				consumerConfig,
-				"bundle-config-invalid",
+			problemIssue(
+				name,
 				file,
 				`checkout "${name}": ${file} could not be read (${error instanceof Error ? error.message : String(error)}), so the bundles of checkout "${name}" were not resolved`,
 			);
@@ -1033,15 +1095,25 @@ export const resolveBundleSet = (
 			const access = accessOf(name);
 			const declaredIn = origin("checkouts", name);
 			const purpose = purposeOf(name);
+			const localKeys = Object.keys(tableEntry(Option.getOrUndefined(resolved.localConfig)?.checkouts, name) ?? {});
 			checkouts.push({
 				name,
 				repo: normalised(checkout.repo),
 				path: dir,
+				...(placed._tag === "leaves" ? {} : { real: placed.real }),
 				kind: checkout.kind ?? "path",
+				...(localKeys.length > 0 ? { localKeys } : {}),
 				access,
 				state: placed._tag === "leaves" ? "invalid" : present ? "present" : "not-mounted",
 				declaredIn,
 				purpose,
+				repoRaw: checkout.repo,
+				url: Option.fromNullishOr(checkout.url),
+				branch: Option.fromNullishOr(checkout.branch),
+				managed: (checkout.kind ?? "path") !== "path",
+				bundles: Option.fromNullishOr(checkout.bundles),
+				layout: Option.fromNullishOr(checkout.layout),
+				startHere: Option.fromNullishOr(checkout.start_here),
 			});
 			if (placed._tag === "leaves") {
 				issues.push(
@@ -1074,9 +1146,8 @@ export const resolveBundleSet = (
 			) {
 				candidates = [];
 				issues.push(
-					...severityIssue(
-						consumerConfig,
-						"bundle-config-invalid",
+					...problemIssue(
+						name,
 						rootConfigFile,
 						`checkout "${name}": its okfit.toml is a link that leaves the checkout (${rootPlaced._tag === "leaves" ? rootPlaced.link : rootConfigFile}), so it was not read; the bundles of checkout "${name}" were not resolved`,
 					),
@@ -1100,9 +1171,8 @@ export const resolveBundleSet = (
 					// The checkout's own config is the only way to know which bundles it holds: resolve none of them.
 					candidates = [];
 					issues.push(
-						...severityIssue(
-							consumerConfig,
-							"bundle-config-invalid",
+						...problemIssue(
+							name,
 							rootConfigFile,
 							`${rootConfig.message}; the bundles of checkout "${name}" were not resolved`,
 						),
@@ -1120,9 +1190,8 @@ export const resolveBundleSet = (
 					const discovered = walked?._tag === "Success" ? walked.success : { bundles: [], rejected: [] };
 					if (Option.isSome(broken)) {
 						issues.push(
-							...severityIssue(
-								consumerConfig,
-								"bundle-config-invalid",
+							...problemIssue(
+								name,
 								rootConfigFile,
 								`checkout "${name}": the discovery pattern ${JSON.stringify(broken.value)} in its root config ${rootConfigFile} does not compile, so the bundles of checkout "${name}" were not resolved`,
 							),
@@ -1225,6 +1294,10 @@ export const resolveBundleSet = (
 				return yield* new BundleSetConfigError({
 					reason: `bundle name "${name}" is declared more than once`,
 					declarations: group.map((d) => d.declaration),
+					holders: group.map((d) => ({
+						...(Option.isSome(d.checkout) ? { checkout: d.checkout.value } : {}),
+						path: d.root,
+					})),
 				});
 			}
 		}
@@ -1322,6 +1395,7 @@ export const resolveBundleSet = (
 				ownEntry = {
 					name: draft.name,
 					root: draft.root,
+					...(Option.isSome(draft.real) ? { realRoot: draft.real.value } : {}),
 					projectRoot,
 					config: resolved.config,
 					profile: resolved.profile,
@@ -1344,6 +1418,7 @@ export const resolveBundleSet = (
 			bundles.push({
 				name: draft.name,
 				root: draft.root,
+				...(Option.isSome(draft.real) ? { realRoot: draft.real.value } : {}),
 				projectRoot: draft.root,
 				config: governing.config,
 				profile: governing.profile,
@@ -1365,7 +1440,10 @@ export const resolveBundleSet = (
 			repo,
 			bundles,
 			own: Option.fromNullishOr(ownEntry),
-			checkouts,
+			checkouts: checkouts.map((entry) => {
+				const problem = problems.get(entry.name);
+				return problem === undefined ? entry : { ...entry, bundlesProblem: problem };
+			}),
 			config: consumerConfig,
 			sources: resolved.sources,
 			issues,

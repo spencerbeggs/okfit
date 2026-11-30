@@ -1,3 +1,5 @@
+import { symlink } from "node:fs/promises";
+import { join } from "node:path";
 import { assert, describe, it } from "@effect/vitest";
 import { Effect } from "effect";
 import { runContextSet } from "../../src/config/contextBundles.js";
@@ -100,5 +102,96 @@ describe("runContextSet", () => {
 				assert.deepStrictEqual(pick(set.bundles[0]?.name ?? ""), ["read-write", "project", "present"]);
 			}),
 		),
+	);
+	it.effect("lists declared checkouts in declaration order with the resolver's own facts and runs no git", () =>
+		withDir("okfit-setctx-", (dir) =>
+			Effect.gen(function* () {
+				yield* writeTree(dir, {
+					"okfit.toml": [
+						'[bundle]\npath = "okf"',
+						'[checkouts.pat]\nrepo = "https://github.com/o/pat.git"\npath = "pat"\naccess = "read"\npurpose = "Shared patterns."\nlayout = "one dir per bundle"\nstart_here = "kit/index.md"\nbundles = ["kit"]',
+						'[checkouts.gone]\nrepo = "o/gone"\npath = "gone"\nkind = "submodule"',
+						'[checkouts.far]\nrepo = "o/far"\npath = "../far"\nkind = "path"',
+						"",
+					].join("\n\n"),
+					"okf/index.md": "# Index\n",
+					"pat/kit/okfit.toml": own(),
+					"pat/kit/index.md": "# Index\n",
+					"far/README.md": "x",
+				});
+				const set = yield* setAt(dir);
+				const out = yield* runContextSet({ set }).pipe(Effect.provide(TestPlatform));
+				assert.deepStrictEqual(
+					out.checkouts.map((c) => c.name),
+					["pat", "gone", "far"],
+				);
+				const [pat, gone, far] = out.checkouts;
+				assert.deepStrictEqual(pat, {
+					name: "pat",
+					repo: set.checkouts[0]?.repo,
+					path: "pat",
+					kind: "path",
+					managed: false,
+					access: "read",
+					state: "present",
+					declaredIn: "project",
+					purpose: "Shared patterns.",
+					layout: "one dir per bundle",
+					startHere: "kit/index.md",
+					bundles: ["kit"],
+				});
+				const repo = set.checkouts[0]?.repo;
+				assert.isDefined(repo, "control: repo is present");
+				const repoUrl = new URL(repo);
+				assert.strictEqual(repoUrl.hostname, "github.com", "control: repo is the normalised identity");
+				assert.strictEqual(gone?.state, "not-mounted");
+				assert.isTrue(gone?.managed);
+				assert.notProperty(gone ?? {}, "purpose");
+				assert.notProperty(gone ?? {}, "bundles");
+				// outside the project root: absolute, never a ../ path
+				assert.strictEqual(far?.path, set.checkouts[2]?.path);
+				assert.isTrue((far?.path ?? "").startsWith("/"));
+			}),
+		),
+	);
+
+	it.effect("a config with no checkouts lists none", () =>
+		withDir("okfit-setctx-", (dir) =>
+			Effect.gen(function* () {
+				yield* writeTree(dir, { "okfit.toml": '[bundle]\npath = "okf"\n', "okf/index.md": "# Index\n" });
+				const set = yield* setAt(dir);
+				const out = yield* runContextSet({ set }).pipe(Effect.provide(TestPlatform));
+				assert.deepStrictEqual(out.checkouts, []);
+			}),
+		),
+	);
+
+	it.effect(
+		"an invalid checkout (its path leaves another checkout by a link) is listed with its state, and a local one says so",
+		() =>
+			withDir("okfit-setctx-", (dir) =>
+				Effect.gen(function* () {
+					yield* writeTree(dir, {
+						"okfit.toml":
+							'[bundle]\npath = "okf"\n[checkouts.outer]\nrepo = "o/outer"\npath = "bundles/outer"\n[checkouts.inner]\nrepo = "o/inner"\npath = "bundles/outer/inner"\naccess = "read"\n',
+						"okfit.local.toml": '[checkouts.mine]\nrepo = "o/mine"\npath = "mine"\nkind = "clone"\n',
+						"okf/index.md": "# Index\n",
+						"bundles/outer/README.md": "outer\n",
+						"outside/okfit.toml": own(),
+						"outside/index.md": "# Secret\n",
+					});
+					yield* Effect.promise(() => symlink("../../outside", join(dir, "bundles", "outer", "inner")));
+					const set = yield* setAt(dir);
+					const out = yield* runContextSet({ set }).pipe(Effect.provide(TestPlatform));
+					const byName = new Map(out.checkouts.map((c) => [c.name, c]));
+					assert.strictEqual(byName.get("inner")?.state, "invalid");
+					assert.strictEqual(byName.get("inner")?.access, "read");
+					assert.strictEqual(byName.get("outer")?.state, "present");
+					assert.strictEqual(byName.get("mine")?.declaredIn, "local");
+					assert.strictEqual(byName.get("mine")?.state, "not-mounted");
+					assert.strictEqual(byName.get("mine")?.managed, true);
+					assert.strictEqual(byName.get("outer")?.declaredIn, "project");
+				}),
+			),
 	);
 });

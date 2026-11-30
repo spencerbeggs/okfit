@@ -27,6 +27,8 @@ export const printSetText = Effect.fn("okfit/cli/printSetText")(function* (optio
 	readonly path: Path.Path;
 	readonly target?: string;
 	readonly fix?: boolean;
+	/** The `no bundles: ...` line of a set that holds no bundle (see `noBundlesLine`), printed in place of the bundles. */
+	readonly noBundles?: string | undefined;
 	/** The refusals an un-narrowed `--fix` would report, by bundle name. */
 	readonly refused?: ReadonlyMap<string, ReadonlyArray<{ readonly file: string; readonly code: string }>>;
 }) {
@@ -75,6 +77,7 @@ export const printSetText = Effect.fn("okfit/cli/printSetText")(function* (optio
 		yield* Doc.print(humanDoc(setLevel));
 	}
 	for (const run of runs) yield* printRun(run.entry, run);
+	if (options.noBundles !== undefined) yield* Console.log(options.noBundles);
 
 	// #493: a hint, once per run, on stderr; not a finding, so it never changes the exit code.
 	const legacy = runs.reduce((n, run) => n + (Option.isSome(run.result) ? run.result.value.legacyKeys.length : 0), 0);

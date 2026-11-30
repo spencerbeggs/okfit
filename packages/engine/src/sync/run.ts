@@ -18,6 +18,7 @@ import { keyRenamesFor, recordedBodyForSync } from "./legacyKeys.js";
 import type { LogProvenance, SyncLogResult } from "./log.js";
 import { logWindow, syncLog, wantsLogEntry } from "./log.js";
 import { committedView } from "./staged.js";
+import { unstagedPaths } from "./unstaged.js";
 import type { PendingWrite } from "./write.js";
 import { writeAtomic } from "./write.js";
 
@@ -138,6 +139,12 @@ export interface SyncResult {
 	readonly clockBehind?: SyncClockBehind;
 }
 
+// The staged-mode reads run inside the bundle's repository, which can be a declared checkout whose own `.git` is not
+// trusted: untrusted mode keeps its configured commands (fsmonitor, filters, hooks) from running. The restage `add` is
+// a write into the user's own repository and runs under that repository's config, so it is not wrapped. The reads share
+// one `reuse: "scope"` discovery; none of them is a mutating member, so the cache is never cleared inside it.
+const readsInRepository = Git.withRunOptions({ untrusted: { reuse: "scope" } });
+
 /** A selected-`false` placeholder for a mode `--only` excluded from (contract §5). */
 const UNSELECTED: SyncModeResult = { selected: false, written: [], unchanged: [], migrated: [], skipped: [] };
 
@@ -218,61 +225,66 @@ export const planSync: (
 	const renames = keyRenamesFor(options.config);
 
 	if (options.staged !== undefined) {
-		// Issue #140: the pre-commit shape. Inside a hook, `now` is the commit's
-		// author date to within seconds -- the same value a post-commit walk
-		// would derive -- and the digest written beside it keeps every later
-		// run `unchanged`. No history is walked; only the index is consulted.
-		const git = yield* Git;
-		const fs = yield* FileSystem.FileSystem;
-		const path = yield* Path.Path;
-		// `ignoreRepositoryEnv` keeps a hook's exported GIT_DIR from naming the cwd the top level (#315); the
-		// answer is already physical (git resolves symlinks), so it needs no realPath. A repository defined only by
-		// that environment (GIT_DIR/GIT_WORK_TREE with no .git on disk) is found by the env-honouring retry.
-		repoRoot = yield* git
-			.repoRoot(bundle.root, { ignoreRepositoryEnv: true })
-			.pipe(Effect.catchTag("NotARepositoryError", () => git.repoRoot(bundle.root)));
-		const stagedPaths = new Set(yield* git.stagedChanges(repoRoot));
-		const selected = new Set<ConceptId>();
-		const provenanceStaged = new Map<ConceptId, GeneratedProvenance>();
-		const resolvedPaths = new Map<ConceptId, string>();
-		const logProvenance = new Map<ConceptId, LogProvenance>();
-		const root = repoRoot;
-		const conceptRels = new Map<ConceptId, string>();
-		for (const [id, concept] of bundle.concepts) {
-			const real = yield* fs.realPath(path.join(bundle.root, concept.path));
-			const relOption = yield* relativeWithin(root, real, { missing: "refuse" });
-			// #351: a concept that resolves outside the repository is a typed failure, not a silent skip.
-			if (Option.isNone(relOption)) return yield* new ConceptOutsideRepositoryError({ file: real, root });
-			const rel = relOption.value;
-			conceptRels.set(id, rel);
-			if (!stagedPaths.has(rel)) continue;
-			selected.add(id);
-			provenanceStaged.set(id, { _tag: "committed", at: options.staged.at });
-			resolvedPaths.set(id, real);
-			if (options.modes.has("log")) {
-				// An unborn HEAD has no tree to look in: every staged concept is new.
-				const inHead = yield* git
-					.show(root, "HEAD", rel)
-					.pipe(Effect.catchTag("UnknownRefError", () => Effect.succeed(Option.none<string>())));
-				logProvenance.set(id, { _tag: "committed", at: options.staged.at, creating: Option.isNone(inHead) });
+		const stagedAt = options.staged.at;
+		// Every read of the index and the work tree, in one scope: the kit reads its discovery once for all of them. No write
+		// (the restage `add` happens in applySyncPlan) runs inside, so nothing here clears the cache.
+		yield* Effect.gen(function* () {
+			// Issue #140: the pre-commit shape. Inside a hook, `now` is the commit's
+			// author date to within seconds -- the same value a post-commit walk
+			// would derive -- and the digest written beside it keeps every later
+			// run `unchanged`. No history is walked; only the index is consulted.
+			const git = yield* Git;
+			const fs = yield* FileSystem.FileSystem;
+			const path = yield* Path.Path;
+			// `ignoreRepositoryEnv` keeps a hook's exported GIT_DIR from naming the cwd the top level (#315); the
+			// answer is already physical (git resolves symlinks), so it needs no realPath. A repository defined only by
+			// that environment (GIT_DIR/GIT_WORK_TREE with no .git on disk) is found by the env-honouring retry.
+			repoRoot = yield* git
+				.repoRoot(bundle.root, { ignoreRepositoryEnv: true })
+				.pipe(Effect.catchTag("NotARepositoryError", () => git.repoRoot(bundle.root)));
+			const stagedPaths = new Set(yield* git.stagedChanges(repoRoot));
+			const selected = new Set<ConceptId>();
+			const provenanceStaged = new Map<ConceptId, GeneratedProvenance>();
+			const resolvedPaths = new Map<ConceptId, string>();
+			const logProvenance = new Map<ConceptId, LogProvenance>();
+			const root = repoRoot;
+			const conceptRels = new Map<ConceptId, string>();
+			for (const [id, concept] of bundle.concepts) {
+				const real = yield* fs.realPath(path.join(bundle.root, concept.path));
+				const relOption = yield* relativeWithin(root, real, { missing: "refuse" });
+				// #351: a concept that resolves outside the repository is a typed failure, not a silent skip.
+				if (Option.isNone(relOption)) return yield* new ConceptOutsideRepositoryError({ file: real, root });
+				const rel = relOption.value;
+				conceptRels.set(id, rel);
+				if (!stagedPaths.has(rel)) continue;
+				selected.add(id);
+				provenanceStaged.set(id, { _tag: "committed", at: stagedAt });
+				resolvedPaths.set(id, real);
+				if (options.modes.has("log")) {
+					// An unborn HEAD has no tree to look in: every staged concept is new.
+					const inHead = yield* git
+						.show(root, "HEAD", rel)
+						.pipe(Effect.catchTag("UnknownRefError", () => Effect.succeed(Option.none<string>())));
+					logProvenance.set(id, { _tag: "committed", at: stagedAt, creating: Option.isNone(inHead) });
+				}
 			}
-		}
-		if (options.modes.has("log") && !(yield* escapesBundle(bundle, "log.md"))) {
-			// Restaging log.md would sweep a human's unstaged edits into the commit.
-			const logReal = yield* fs
-				.realPath(path.join(bundle.root, "log.md"))
-				.pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(undefined)));
-			if (logReal !== undefined) {
-				const logRelOption = yield* relativeWithin(root, logReal, { missing: "refuse" });
-				if (Option.isNone(logRelOption)) return yield* new ConceptOutsideRepositoryError({ file: logReal, root });
-				logDirty = (yield* git.unstagedChanges(root)).includes(logRelOption.value);
+			if (options.modes.has("log") && !(yield* escapesBundle(bundle, "log.md"))) {
+				// Restaging log.md would sweep a human's unstaged edits into the commit.
+				const logReal = yield* fs
+					.realPath(path.join(bundle.root, "log.md"))
+					.pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(undefined)));
+				if (logReal !== undefined) {
+					const logRelOption = yield* relativeWithin(root, logReal, { missing: "refuse" });
+					if (Option.isNone(logRelOption)) return yield* new ConceptOutsideRepositoryError({ file: logReal, root });
+					logDirty = (yield* unstagedPaths(root)).includes(logRelOption.value);
+				}
 			}
-		}
-		if (options.modes.has("index")) indexView = yield* committedView(bundle, root, conceptRels, stagedPaths);
-		staged = provenanceStaged;
-		stagedLog = logProvenance;
-		scope = selected;
-		realPaths = resolvedPaths;
+			if (options.modes.has("index")) indexView = yield* committedView(bundle, root, conceptRels, stagedPaths);
+			staged = provenanceStaged;
+			stagedLog = logProvenance;
+			scope = selected;
+			realPaths = resolvedPaths;
+		}).pipe(readsInRepository);
 	} else if (options.modes.has("generated") || options.modes.has("log")) {
 		const window = logWindow(bundle.logs.get(""), options.logSince);
 		for (const [id, concept] of bundle.concepts) {

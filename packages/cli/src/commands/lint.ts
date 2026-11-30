@@ -6,7 +6,7 @@ import { GitHistory } from "@okfit/profiles";
 import { Effect, Layer, Option, Path, Schema } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
 import { bundleFlag, noLocalFlag, verboseFlag } from "../internal/bundle-flag.js";
-import { printSources, resolveSet, targetsAgree } from "../internal/bundle-set.js";
+import { noBundlesLine, printSources, resolveSet, targetsAgree } from "../internal/bundle-set.js";
 import { Format, withFormat } from "../internal/format.js";
 import { printSetText } from "../internal/print-set.js";
 import { reportEnvelope, reportOf } from "../internal/report-set.js";
@@ -106,6 +106,7 @@ export const lintCommand = Command.make(
 						named: project.named,
 						cwd,
 						path,
+						noBundles: noBundlesLine(project, cwd, path),
 					});
 				}
 

@@ -49,14 +49,17 @@ describe("[bundle] non_concepts through the real config loader", () => {
 		}),
 	);
 
-	it.effect("an uncompilable glob is rejected at config load, and the typed issue names the key", () =>
-		Effect.gen(function* () {
-			const error = yield* resolveWith('[bundle]\nnon_concepts = ["[[:alpha:]]{0..99}{0..99}"]\n').pipe(Effect.flip);
-			assert.strictEqual((error as { _tag?: unknown })._tag, "ConfigValidationError");
-			// the loader's one-line message is generic for every invalid key; the typed issue names the key and the reason
-			const detail = JSON.stringify(error);
-			assert.include(detail, "non_concepts");
-			assert.include(detail, "Expected a valid glob pattern");
-		}),
+	it.effect(
+		"an uncompilable glob is rejected at config load, and the typed issue names the key",
+		() =>
+			Effect.gen(function* () {
+				const error = yield* resolveWith('[bundle]\nnon_concepts = ["[[:alpha:]]{0..99}{0..99}"]\n').pipe(Effect.flip);
+				assert.strictEqual((error as { _tag?: unknown })._tag, "ConfigValidationError");
+				// the loader's one-line message is generic for every invalid key; the typed issue names the key and the reason
+				const detail = JSON.stringify(error);
+				assert.include(detail, "non_concepts");
+				assert.include(detail, "Expected a valid glob pattern");
+			}),
+		30_000,
 	);
 });

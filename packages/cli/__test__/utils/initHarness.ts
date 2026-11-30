@@ -30,6 +30,9 @@ export const runInit = (
 		readonly profile?: string;
 		readonly bundle?: string;
 		readonly configLocation?: InitConfigLocation;
+		readonly knowledgeRepo?: boolean;
+		readonly addBundle?: string;
+		readonly config?: string;
 	} = {},
 ) => {
 	const env = {
@@ -43,10 +46,12 @@ export const runInit = (
 	return initProgram(
 		{
 			root: Option.none(),
-			config: Option.none(),
+			config: Option.fromUndefinedOr(input.config),
 			profile: Option.fromUndefinedOr(input.profile),
 			bundle: Option.fromUndefinedOr(input.bundle),
 			configLocation: Option.fromUndefinedOr(input.configLocation),
+			knowledgeRepo: input.knowledgeRepo ?? false,
+			addBundle: Option.fromUndefinedOr(input.addBundle),
 		},
 		project.cwd,
 	).pipe(

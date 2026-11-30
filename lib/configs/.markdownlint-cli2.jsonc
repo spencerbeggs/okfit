@@ -92,7 +92,8 @@
 		"**/__test__/**/fixtures/**",
 		"**/__fixtures__/**",
 		"**/.repos",
-		"plugin/builds/**"
+		"plugin/builds/**",
+		"bundles/**"
 	],
 	"noBanner": true,
 	"overrides": [

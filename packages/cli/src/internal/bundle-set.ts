@@ -114,6 +114,55 @@ export const unavailableLines = (set: BundleSet, entry: BundleEntry, path: Path.
 		: [notMountedLine(set, entry, path)];
 
 /**
+ * What a set that holds no bundle at all says, as one line. Pure: the caller hands it the config path as it is to be
+ * shown and what the config says about discovery.
+ *
+ * @remarks
+ * The cause is named, never guessed: no discovery pattern at all, patterns that match nothing, or checkouts that hold
+ * none. A set whose every bundle is merely not mounted is not this case (each has its own `not mounted` line).
+ */
+export const describeNoBundles = (input: {
+	/** The config file as it is to be shown, or `undefined` when no file was found. */
+	readonly config: string | undefined;
+	readonly patterns: ReadonlyArray<string>;
+	/** How many checkouts the config declares. */
+	readonly checkouts: number;
+}): string => {
+	const reason =
+		input.patterns.length > 0
+			? `its discovery patterns ${input.patterns.map((pattern) => `"${pattern}"`).join(", ")} match nothing`
+			: input.checkouts > 0
+				? "its checkouts hold none"
+				: "sets no discovery patterns";
+	return `no bundles: ${input.config ?? "this project"} declares none and ${reason}`;
+};
+
+/**
+ * The one line every command that runs over the set prints when the set holds no bundle at all (a knowledge repository
+ * that has none yet), or `undefined` when it holds any, mounted or not. A command prefixes it as its own output needs
+ * (`graph` as a comment); none changes an exit code, as an absent bundle never does.
+ *
+ * @internal
+ */
+export const noBundlesLine = (
+	project: {
+		readonly set: Pick<BundleSet, "bundles" | "checkouts" | "config">;
+		readonly resolved: Pick<ResolvedProjectConfig, "configPath">;
+		readonly named: boolean;
+	},
+	cwd: string,
+	path: Path.Path,
+): string | undefined =>
+	project.named || project.set.bundles.length > 0
+		? undefined
+		: describeNoBundles({
+				config:
+					project.resolved.configPath === undefined ? undefined : displayRoot(cwd, project.resolved.configPath, path),
+				patterns: project.set.config.bundle_set?.discover ?? [],
+				checkouts: project.set.checkouts.length,
+			});
+
+/**
  * The findings of the set itself (`set.issues`: a checkout whose root config does not parse or cannot be read, a
  * hostile nested checkout, a rejected discovered name), for every command that runs over the set: none when
  * `--bundle` names one bundle, as `validate` does. `lines` is the `project (<root>)` heading and one line per finding,
@@ -132,6 +181,8 @@ export const setLevel = (project: ProjectSet, cwd: string, path: Path.Path) => {
 				: [`project (${displayRoot(cwd, project.set.projectRoot, path)})`, ...findings.map((finding) => line(finding))],
 		json: setDiagnostics(findings),
 		code: forDiagnostics(findings),
+		/** The `no bundles: ...` line when the set holds none (see {@link noBundlesLine}); a listing prints it. */
+		noBundles: noBundlesLine(project, cwd, path),
 	};
 };
 
@@ -212,6 +263,20 @@ export const presentOf = (entries: ReadonlyArray<BundleEntry>): ReadonlyArray<Bu
 
 const usage = (reason: string) => new ValidateUsageError({ reason });
 
+/**
+ * A command that needs one bundle found none: a set that holds no bundle says so and why (there is no bundle to
+ * resolve the target in; the config is shown as `displayRoot` shows it from `cwd`), where a set whose bundles are all not
+ * mounted keeps its own wording.
+ */
+const noneAvailable = (project: ProjectSet, cwd: string, purpose: string) =>
+	Effect.gen(function* () {
+		const path = yield* Path.Path;
+		const none = noBundlesLine(project, cwd, path);
+		return yield* usage(
+			none === undefined ? "no bundle of this project is mounted" : `there is no bundle ${purpose} (${none})`,
+		);
+	});
+
 /** `--bundle X` was given and a target lies in bundle `owner`: names the flag, the target and the bundle it is in. */
 const disagreement = (named: BundleEntry, target: string, owner: BundleEntry) =>
 	usage(`--bundle ${named.name} disagrees with ${target}, which lies in bundle ${owner.name}`);
@@ -270,7 +335,7 @@ export const holdingBundle = (project: ProjectSet, args: ReadonlyArray<string>, 
 		if (byPath !== undefined) return byPath.entry;
 		const candidates = presentOf(project.selected);
 		const first = candidates[0];
-		if (first === undefined) return yield* usage("no bundle of this project is mounted");
+		if (first === undefined) return yield* noneAvailable(project, cwd, "to resolve the target in");
 		if (candidates.length === 1) return first;
 		const loaded = yield* loadSet(project.set);
 		const holders: Array<BundleEntry> = [];
@@ -309,7 +374,7 @@ export const holdingBundle = (project: ProjectSet, args: ReadonlyArray<string>, 
  * The one bundle a command with no target writes to: the one `--bundle` names, or the only present one. More than one
  * present bundle and no `--bundle` is a usage error naming `what`.
  */
-export const soleBundle = (project: ProjectSet, what: string) =>
+export const soleBundle = (project: ProjectSet, what: string, cwd: string) =>
 	Effect.gen(function* () {
 		const named = project.named ? project.selected[0] : undefined;
 		if (named !== undefined) {
@@ -318,7 +383,7 @@ export const soleBundle = (project: ProjectSet, what: string) =>
 		}
 		const candidates = presentOf(project.selected);
 		const [only] = candidates;
-		if (only === undefined) return yield* usage("no bundle of this project is mounted");
+		if (only === undefined) return yield* noneAvailable(project, cwd, "to act on");
 		if (candidates.length > 1) {
 			return yield* usage(
 				`${what} acts on one bundle; name it with --bundle (${candidates.map((entry) => entry.name).join(", ")})`,

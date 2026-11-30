@@ -36,7 +36,7 @@ resolver chain:
 Every command runs over the project's bundle set (`okfit.local.toml` merged over the project config; `--no-local`
 skips it), on every present bundle by default and on one with `--bundle <name>`. A project with one bundle prints what
 it always printed (pinned by `__test__/e2e/single-bundle-output.snapshot.json`); the JSON envelopes only gain keys
-(`bundles`, `config_sources`, `bundle`, `cross_edges`, `by_bundle`). Writes go through the engine's access guard: a run
+(`bundles`, `config_sources`, `checkouts` on `context` only when the config declares some, `bundle`, `cross_edges`, `by_bundle`). Writes go through the engine's access guard: a run
 over every bundle skips a read-only one with a note on stderr, a run that names one (or a file in it) is refused, exit
 `64`, as are an unknown `--bundle` and a bundle set that cannot exist. `verify`, `mv`, `validate --fix`, `stale --verify`,
 batch `verify` and `sync --publication` act on one bundle and need `--bundle` when several are present and the target
@@ -100,6 +100,16 @@ src/
     sync-confirm.ts             -- syncWithConfirm: the interactive plan-and-confirm; carries the clock warning on the screen
     mv.ts                        -- mvCommand: moves a concept and rewrites every reference (engine's runMove)
     query.ts                     -- queryCommand (list/get/neighbors subcommands over @okfit/engine's ConceptQuery)
+    bundles.ts                    -- bundlesCommand (the list) with bundlesAddCommand / bundlesMountCommand / bundlesUpdateCommand beneath it, over the
+                                    engine's inspectCheckouts / mountCheckouts / updateCheckouts; MountLayer (MountPlumbing on Git,
+                                    bound once, provided to this group only); mergeFresh (after a write: the set is resolved again and
+                                    each checkout re-read, no network, so state and bundles are what is on disk now); no --bundle;
+                                    the envelope's exit_code is the process exit; bundlesAddCommand (`bundles add <repo>`) validates the
+                                    candidate set (engine's validateDeclaration, nothing written), writes the table (engine's declareCheckout:
+                                    one lock, confined, atomic), then runs the `mount` path for that one checkout with `added`
+                                    set; BundlesAddEnvelope is the --format json wrapper (the engine's BundlesEnvelope is strict); a
+                                    write whose re-resolve fails is still reported (set_error, exit 64); a BundleSetConfigError prints
+                                    a hint naming the clashing declarations; ProjectGitError is the engine's, exit 1 (its own marker)
   render/
     context.ts                  -- humanContext (human half; the envelope half is
                                     @okfit/engine's ContextEnvelope/contextEnvelope)
@@ -113,6 +123,8 @@ src/
                                       notCurrentReason (the next step a skip or left-out line names, per kind)
     move.ts                        -- MoveLines, humanMoveDoc (human half of @okfit/engine's MoveEnvelope)
     stale.ts                       -- humanStale / humanStaleDoc (ids link to their concept file), humanMalformed, staleSummary
+    bundles.ts                     -- humanBundles (human half of @okfit/engine's BundlesEnvelope: a block per checkout, outcome
+                                      line first after mount/update), REASON_WORDS (one phrase per reason, closed over the union)
     text.ts                        -- oneLine: text on one terminal line (Fmt.sanitize, then line breaks as spaces);
                                       the verify-family refusals in errors.ts, the query browser and the verify preview
   internal/
@@ -136,6 +148,9 @@ src/
                                       4.1.6's flag registry rejects two settings sharing a flag name)
     migrationSummary.ts           -- summaryRefusals: the summary's refusals, none when the plan fails (#498)
     validate-usage.ts             -- ValidateUsageError (exit 64): a refused --target or --fix/--only/--dry-run combination
+    init-usage.ts                 -- InitUsageError (64): --knowledge-repo / --add-bundle with a flag it cannot be combined with;
+                                      InitAddBundleError (64): --add-bundle outside a knowledge repository, or on a bad name;
+                                      InitNestedError (64): init below an existing project's config without --root
     initWizard.ts                 -- initWizard (profile/bundle/config-location prompts via CliUi.prompt, run from
                                       the init handler before any write), checkBundleDir, InitBundleDirError (64)
     versionFormatter.ts            -- versionFormatter: the env.formatter override passed to CliRuntime.main,

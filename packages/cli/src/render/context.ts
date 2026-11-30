@@ -1,12 +1,13 @@
 import type { ContextEnvelope, ContextType } from "@okfit/engine";
+import { oneLine } from "./text.js";
 
 /** `kind (a | b)` for an enum field, `resource (path)` for a path field, bare `layer` for free text. */
 const renderField = (field: ContextType["fields"][number]): string =>
 	field.values !== null
-		? `${field.name} (${field.values.map((v) => v.name).join(" | ")})`
+		? `${oneLine(field.name)} (${field.values.map((v) => oneLine(v.name)).join(" | ")})`
 		: field.kind !== null
-			? `${field.name} (${field.kind})`
-			: field.name;
+			? `${oneLine(field.name)} (${field.kind})`
+			: oneLine(field.name);
 
 /**
  * The constraint lines under one type bullet (issue #33): what `validate`
@@ -14,7 +15,9 @@ const renderField = (field: ContextType["fields"][number]): string =>
  * not from a lint error. Empty for a type that declares none.
  */
 const constraintLines = (type: ContextType): ReadonlyArray<string> => [
-	...(type.required !== null && type.required.length > 0 ? [`    required: ${type.required.join(", ")}`] : []),
+	...(type.required !== null && type.required.length > 0
+		? [`    required: ${type.required.map(oneLine).join(", ")}`]
+		: []),
 	...(type.require_verified === true ? ["    verified: required"] : []),
 	...(type.fields.length > 0 ? [`    fields: ${type.fields.map(renderField).join(", ")}`] : []),
 ];
@@ -30,8 +33,10 @@ const trustLines = (envelope: ContextEnvelope): ReadonlyArray<string> =>
 		: [
 				`trust: ${envelope.trust.drifted} drifted, ${envelope.trust.stale} stale, ${envelope.trust.unverified} unverified (of ${envelope.trust.concepts})`,
 				...(envelope.trust.drifted > 0 ? [DRIFT_LEGEND] : []),
-				...(envelope.trust.drifted_ids.length > 0 ? [`drifted: ${envelope.trust.drifted_ids.join(", ")}`] : []),
-				...(envelope.trust.stale_ids.length > 0 ? [`stale: ${envelope.trust.stale_ids.join(", ")}`] : []),
+				...(envelope.trust.drifted_ids.length > 0
+					? [`drifted: ${envelope.trust.drifted_ids.map(oneLine).join(", ")}`]
+					: []),
+				...(envelope.trust.stale_ids.length > 0 ? [`stale: ${envelope.trust.stale_ids.map(oneLine).join(", ")}`] : []),
 			];
 
 /**
@@ -48,9 +53,35 @@ const bundleListLines = (envelope: ContextEnvelope): ReadonlyArray<string> => {
 	return [
 		"bundles:",
 		...bundles.flatMap((b) => [
-			`  ${b.name}  ${b.state}  ${b.access}  ${b.path}${b.declared_in === "local" ? "  (local)" : ""}`,
-			...(b.description === null ? [] : [`    description: ${b.description}`]),
-			...(b.purpose === null ? [] : [`    purpose: ${b.purpose}`]),
+			`  ${oneLine(b.name)}  ${b.state}  ${b.access}  ${oneLine(b.path)}${b.declared_in === "local" ? "  (local)" : ""}`,
+			...(b.description === null ? [] : [`    description: ${oneLine(b.description)}`]),
+			...(b.purpose === null ? [] : [`    purpose: ${oneLine(b.purpose)}`]),
+		]),
+	];
+};
+
+/**
+ * The `checkouts:` block: one line per declared checkout (name, state, access, path), then its purpose, layout and
+ * start-here lines when set. Nothing when the config declares none. It describes the project, so it is printed whether
+ * or not `--bundle` narrowed the run.
+ */
+const checkoutLines = (envelope: ContextEnvelope): ReadonlyArray<string> => {
+	const checkouts = envelope.checkouts ?? [];
+	if (checkouts.length === 0) return [];
+	return [
+		"checkouts:",
+		...checkouts.flatMap((c) => [
+			`  ${oneLine(c.name)}  ${c.state}  ${c.access}  ${oneLine(c.path)}${c.declared_in === "local" ? "  (local)" : ""}`,
+			...(c.blocked === "leftover-module"
+				? ["    mount will skip it: a git directory is left over from an earlier submodule"]
+				: c.blocked === "not-initialized"
+					? ["    mount will skip it: a repository is already at the path but the submodule is not initialised"]
+					: c.blocked === "config"
+						? ["    cannot be managed as declared; okfit bundles says why"]
+						: []),
+			...(c.purpose === undefined ? [] : [`    purpose: ${oneLine(c.purpose)}`]),
+			...(c.layout === undefined ? [] : [`    layout: ${oneLine(c.layout)}`]),
+			...(c.start_here === undefined ? [] : [`    start here: ${oneLine(c.start_here)}`]),
 		]),
 	];
 };
@@ -72,39 +103,48 @@ export const humanContext = (
 	options?: {
 		/** Why `bundle_root` is null when the project does have a bundle (it is `invalid`): replaces the "no bundle of its own" line. */
 		readonly unloadable?: string;
+		/** The `no bundles: ...` line of a set that holds none: printed under the "no bundle of its own" sentence. */
+		readonly noBundles?: string;
+		/** The `bundle <name> (<path>): not mounted` line of a named bundle that is not mounted: printed right under the first line. */
+		readonly notMounted?: string;
 	},
 ): ReadonlyArray<string> =>
 	envelope.bundle_root === null
-		? humanBundleSet(envelope, options?.unloadable)
-		: humanBundle(envelope, envelope.bundle_root);
+		? humanBundleSet(envelope, options?.unloadable, options?.noBundles)
+		: humanBundle(envelope, envelope.bundle_root, options?.notMounted);
 
 /**
  * A config that declares a bundle set and no bundle of its own: the project root, one line saying so, the config, the
  * agent actor, then the declared bundles. There is no profile, index or vocabulary to describe.
  */
-const humanBundleSet = (envelope: ContextEnvelope, unloadable?: string): ReadonlyArray<string> => [
+const humanBundleSet = (envelope: ContextEnvelope, unloadable?: string, noBundles?: string): ReadonlyArray<string> => [
 	`project root: ${envelope.project_root}`,
 	unloadable ?? "this project declares a bundle set with no bundle of its own",
+	...(noBundles === undefined ? [] : [noBundles]),
 	`config: ${envelope.config_path ?? "(none)"}`,
-	`agent: ${envelope.actors.agent ?? "(unset)"}`,
-	...bundleListLines(envelope),
+	`agent: ${oneLine(envelope.actors.agent ?? "(unset)")}`,
+	// An empty list is the `no bundles` line above; a heading over nothing says the same twice.
+	...((envelope.bundles ?? []).length === 0 ? [] : bundleListLines(envelope)),
+	...checkoutLines(envelope),
 ];
 
-const humanBundle = (envelope: ContextEnvelope, bundleRoot: string): ReadonlyArray<string> => [
+const humanBundle = (envelope: ContextEnvelope, bundleRoot: string, notMounted?: string): ReadonlyArray<string> => [
 	`project root: ${envelope.project_root}`,
+	...(notMounted === undefined ? [] : [notMounted]),
 	`bundle root: ${bundleRoot}`,
 	`config: ${envelope.config_path ?? "(none)"}`,
 	envelope.profile === null && envelope.profile_requested !== null && envelope.profile_requested !== "none"
-		? `profile: (none) (requested ${envelope.profile_requested}, unknown)`
+		? `profile: (none) (requested ${oneLine(envelope.profile_requested)}, unknown)`
 		: `profile: ${envelope.profile ?? "(none)"}`,
 	`index.md: ${envelope.index_path ?? "(none)"} (${envelope.index_exists ? "exists" : "missing"})`,
-	`agent: ${envelope.actors.agent ?? "(unset)"}`,
+	`agent: ${oneLine(envelope.actors.agent ?? "(unset)")}`,
 	...trustLines(envelope),
 	...bundleLines(envelope),
+	...checkoutLines(envelope),
 	"",
 	"types:",
-	...envelope.types.flatMap((t) => [`  ${t.name}  ${t.description ?? ""}`, ...constraintLines(t)]),
+	...envelope.types.flatMap((t) => [`  ${oneLine(t.name)}  ${oneLine(t.description ?? "")}`, ...constraintLines(t)]),
 	"",
 	"tags:",
-	...envelope.tags.map((t) => `  ${t.name}  ${t.description ?? ""}`),
+	...envelope.tags.map((t) => `  ${oneLine(t.name)}  ${oneLine(t.description ?? "")}`),
 ];

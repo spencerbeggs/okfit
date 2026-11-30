@@ -7,7 +7,7 @@
 		},
 		"schema:build": {
 			"dependsOn": ["$TURBO_EXTENDS$"],
-			"outputLogs": "errors-only",
+			"outputLogs": "full",
 			"outputs": ["$TURBO_EXTENDS$", "$TURBO_ROOT$/schemas/*/config.json", "$TURBO_ROOT$/schemas/catalog.json"]
 		}
 	}

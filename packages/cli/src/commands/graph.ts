@@ -2,7 +2,7 @@ import { CliFormat } from "@effected/cli-kit";
 import { CurrentDistribution } from "@effected/kit";
 import { OkfVersion } from "@okfit/core";
 import { GraphEnvelope, graphSetEnvelope, jsonError, provideConfig, runSetGraph } from "@okfit/engine";
-import { Console, Effect, Option, Path, Schema } from "effect";
+import { Console, Effect, Graph as EffectGraph, Option, Path, Schema } from "effect";
 import { Command, Flag } from "effect/cli";
 import { bundleFlag, noLocalFlag, verboseFlag } from "../internal/bundle-flag.js";
 import {
@@ -16,6 +16,19 @@ import {
 } from "../internal/bundle-set.js";
 import { rootFlag } from "../internal/root.js";
 import { CLI_VERSION } from "../version.js";
+
+/**
+ * What a set that holds no bundle prints: the renderer's own empty graph with the `no bundles` note inside it as a
+ * comment, so the output is still a graph a renderer accepts.
+ */
+const emptyGraphText = (format: "dot" | "mermaid", note: string): string => {
+	const empty = EffectGraph.directed<never, never>(() => {});
+	if (format === "dot") {
+		const lines = EffectGraph.toGraphViz(empty).split("\n");
+		return [...lines.slice(0, -1), `  // ${note}`, ...lines.slice(-1)].join("\n");
+	}
+	return [EffectGraph.toMermaid(empty), `  %% ${note}`].join("\n");
+};
 
 /** K-1: no `mustExist` — the handler stats the path itself, before building any layer. */
 const configFlag = Flag.File("config").pipe(
@@ -109,6 +122,9 @@ export const graphCommand = Command.make(
 				// line, and the edges that cross bundles follow in a section of their own, also as comments.
 				const comment = input.format === "dot" ? "//" : "%%";
 				for (const text of setFindings.lines) yield* Console.log(`${comment} ${text}`);
+				if (setFindings.noBundles !== undefined) {
+					yield* Console.log(emptyGraphText(input.format === "dot" ? "dot" : "mermaid", setFindings.noBundles));
+				}
 				const grouped = selected.length > 1;
 				for (const entry of selected) {
 					if (entry.state !== "present") {

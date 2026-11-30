@@ -1,23 +1,30 @@
 ---
 type: Decision
 title: A bundle is a path, and a mount is how it gets there
-description: okfit's engine reads a bundle at a path and does not care how the files arrived; a git submodule is the mount okfit will create, an ignored clone serves a private bundle in a public repository, a plain directory works, and a copied snapshot is rejected. Slice 1 reads paths only and fetches nothing.
+description: okfit's engine reads a bundle at a path and does not care how the files arrived; a git submodule is the mount okfit creates, an ignored clone serves a private bundle in a public repository, a plain directory works, and a copied snapshot is rejected. Slice 1 reads paths only; slice 2 adds the commands that create and update the mounts.
 tags:
   - architecture
 sources:
   - resource: ../../packages/engine/src/config/set.ts
     title: resolveBundleSet reads each checkout and bundle as a directory; nothing in it fetches or creates one.
   - resource: ../../packages/core/src/OkfitConfig.ts
-    title: "The checkouts table: kind accepts submodule, clone or path and is not acted on."
+    title: "The checkouts table: kind accepts submodule, clone or path; submodule and clone are the ones okfit manages."
   - resource: https://github.com/spencerbeggs/okfit/issues/444
     title: The design questions this Decision answers.
 generated:
   by: okfit/claude-code
-  at: 2026-11-29T06:10:17Z
-status: draft
+  at: 2026-11-30T02:54:54Z
+status: stable
 x-okfit-integrity:
   generated:
-    body: 0b95f8cc05f17973
+    body: 7ca8493a025c324c
+  verified:
+    by: human:spencer
+    at: 2026-11-30T20:02:26Z
+    content: cc9734d09e1682bd
+verified:
+  - by: human:spencer
+    at: 2026-11-30T20:02:26Z
 ---
 
 # A bundle is a path, and a mount is how it gets there
@@ -36,7 +43,7 @@ a clone that git ignores, and a copied snapshot.
 The engine's model is a **bundle at a path**. How the files got there is not
 the engine's business, so every way of placing a directory works:
 
-- **A git submodule** is the mount okfit will create by default: plain git
+- **A git submodule** is the mount okfit creates by default: plain git
   that people, agents, GitHub and Renovate understand, a full repository at the
   mount so branch, commit and pull request work from inside it, and a pin that
   gives CI a reproducible read.
@@ -49,14 +56,16 @@ the engine's business, so every way of placing a directory works:
 
 A **copied snapshot** (subtree, vendoring) is rejected.
 
-Slice 1 reads paths only and fetches nothing. A `[checkouts.<name>]` table
-states where a repository is and what kind of mount it is; `kind` (`submodule`,
-`clone` or `path`, default `path`) is accepted and not acted on. A checkout
-another tool owns, such as a vendored `.repos/` directory, is used as found.
+The engine reads paths only. A `[checkouts.<name>]` table states where a
+repository is and what kind of mount it is: `kind` is `submodule`, `clone` or
+`path` (default `path`). `okfit bundles` (slice 2) lists the checkouts and
+`bundles mount`, `bundles update` and `bundles add` create and update the ones
+whose `kind` is `submodule` or `clone`; a `path` checkout, such as a vendored
+`.repos/` directory another tool owns, is used as found and never written (see
+[managed checkouts](managed-checkouts.md) and [mount pins](mount-pins.md)).
 Reading git (the `origin` remote of the project root, whether the local config
-file is tracked) is allowed; the network is not touched. Creating and updating
-mounts (`okfit bundles`, sparse selection, fast-forward pulls) is slice 2 in
-[the multi-bundle roadmap](../roadmaps/multi-bundle-sets.md).
+file is tracked) happens without the network; only `mount`, `update`, `add` and
+`bundles --fetch` reach it.
 
 ## Alternatives rejected
 
@@ -73,6 +82,5 @@ with any mount, so the mounting code can arrive later without changing it.
 
 A repository with the bundles absent still validates: an absent mount is a
 note, never an error (see [A missing mount is not mounted, never an
-error](missing-mounts.md)). Until slice 2 a person or a script creates the
-submodule or the clone. A submodule's pin drifts when someone writes to the
+error](missing-mounts.md)). `okfit bundles mount` creates the submodule or the clone, or a person or a script does. A submodule's pin drifts when someone writes to the
 mount; the code repository's pin moves only on a deliberate bump.

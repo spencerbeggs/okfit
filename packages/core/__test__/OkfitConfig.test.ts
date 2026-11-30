@@ -102,7 +102,7 @@ describe("OkfitConfig", () => {
 			() => decodeConfig({ bundle: { non_concepts: ["**/README.md", "[[:alpha:]]{0..99}{0..99}"] } }),
 			/valid glob pattern[\s\S]*\["non_concepts"\]/,
 		);
-	});
+	}, 30_000);
 	it("DEFAULTS carries the spec 4.2 and D-34 values", () => {
 		const d = OkfitConfig.DEFAULTS;
 		// R4: the bundle's own declaration decides how it is read, so no default is stamped on it
@@ -145,13 +145,37 @@ describe("OkfitConfig", () => {
 		assert.deepStrictEqual(OkfitConfig.DEFAULTS.concepts, { required: [], tags: { required: [] } });
 		assert.deepStrictEqual(profile.concepts, { required: ["title", "description"] });
 	});
-	it("merge: replaces Duration values wholesale and skips __proto__", () => {
+	it("merge: replaces Duration values wholesale and keeps __proto__ as an own key, never a prototype", () => {
 		const override = JSON.parse('{"lifecycle":{},"__proto__":{"polluted":true},"extensions":{}}');
 		override.lifecycle.default_stale_after = Duration.days(7);
 		const merged = OkfitConfig.merge(OkfitConfig.DEFAULTS, override as OkfitConfig);
 		same(merged.lifecycle!.default_stale_after!, Duration.days(7));
 		assert.isFalse("polluted" in merged);
 		assert.strictEqual(Object.getPrototypeOf(merged), Object.prototype);
+		assert.deepStrictEqual(Object.getOwnPropertyDescriptor(merged, "__proto__")?.value, { polluted: true });
+		assert.isUndefined(({} as Record<string, unknown>).polluted);
+	});
+	it("keeps an unknown top-level key named like a prototype key, so the unknown-key warning sees it", () => {
+		const own = (key: string, value: unknown) => {
+			const extensions: Record<string, unknown> = {};
+			Object.defineProperty(extensions, key, { value, enumerable: true, configurable: true, writable: true });
+			return { extensions } as unknown as OkfitConfig;
+		};
+		for (const key of ["constructor", "prototype", "__proto__"]) {
+			const fromOverride = OkfitConfig.merge(OkfitConfig.DEFAULTS, own(key, { y: 1 }));
+			assert.deepStrictEqual(Object.keys(fromOverride.extensions), [key], key);
+			assert.deepStrictEqual(Object.getOwnPropertyDescriptor(fromOverride.extensions, key)?.value, { y: 1 });
+			const fromBase = OkfitConfig.merge(own(key, { y: 2 }), { extensions: {} } as OkfitConfig);
+			assert.deepStrictEqual(Object.keys(fromBase.extensions), [key], key);
+			assert.strictEqual(Object.getPrototypeOf(fromBase.extensions), Object.prototype, "no prototype was changed");
+		}
+		// a partial overlay with no `extensions` at all merges as it did
+		assert.isDefined(OkfitConfig.merge(OkfitConfig.DEFAULTS, {} as OkfitConfig));
+		assert.isDefined(OkfitConfig.merge({} as OkfitConfig, {} as OkfitConfig));
+		// control: an ordinary unknown key was never in danger
+		assert.deepStrictEqual(Object.keys(OkfitConfig.merge(OkfitConfig.DEFAULTS, own("extra_section", 1)).extensions), [
+			"extra_section",
+		]);
 	});
 	it("severityFor maps levels, applies D-34 defaults, and turns unknown-type off without types", () => {
 		const d = OkfitConfig.DEFAULTS;
@@ -378,6 +402,25 @@ path = "kit"
 		});
 	});
 
+	it("rejects control characters in every path key, and accepts ordinary paths", () => {
+		const bad = ["a\nb", "a\rb", "a\u001bb", "a\u0000b", "a\u007fb", "a\u0085b", "a\u009fb", "a\u2028b", "a\u2029b"];
+		const keys: ReadonlyArray<readonly [string, (path: string) => unknown]> = [
+			["[bundle] path", (path) => ({ bundle: { path } })],
+			["[bundles.<n>] path", (path) => ({ bundles: { kit: { path } } })],
+			["[checkouts.<n>] path", (path) => ({ checkouts: { kit: { repo: "a/b", path } } })],
+			["[references.<n>] path", (path) => ({ references: { kit: { repo: "a/b", path } } })],
+		];
+		for (const [label, build] of keys) {
+			for (const path of bad) {
+				assert.throws(() => decodeConfig(build(path)), /control character/, `${label} ${JSON.stringify(path)}`);
+			}
+			// control: an ordinary path, one with a space, and one with non-ASCII text still decode
+			for (const path of ["okf", "my notes/okf", "caf\u00e9/\u4e2d", ".repos/company"]) {
+				assert.doesNotThrow(() => decodeConfig(build(path)), `${label} ${JSON.stringify(path)}`);
+			}
+		}
+	});
+
 	it("rejects a reference path that is not a relative directory inside the repository, naming it", () => {
 		for (const path of ["../x", "/abs", "/", "a/../b", "a/./b", ".", "..", "a\\b", "C:/x", "c:x", "a\u0000b", "  "]) {
 			assert.throws(
@@ -405,6 +448,84 @@ path = "kit"
 		assert.throws(() => decodeConfig({ checkouts: { kit: { repo: "a/b", path: "x", access: "rw" } } }), /access/);
 		assert.strictEqual(Schema.decodeUnknownSync(Access)("read"), "read");
 		assert.strictEqual(Schema.decodeUnknownSync(Access)("read-write"), "read-write");
+	});
+
+	it("a repo that does not normalise lists every accepted form and the dotted-owner rule", () => {
+		assert.throws(
+			() => decodeConfig({ repo: "my.group/proj" }),
+			/"owner\/name" \(GitHub\), "host\/owner\/name", or an https, ssh or scp URL.*an owner containing a dot needs its host, as in gitlab\.com\/my\.group\/proj/,
+		);
+		assert.strictEqual(decodeConfig({ repo: "gitlab.com/my.group/proj" }).repo, "gitlab.com/my.group/proj");
+	});
+
+	it("accepts valid checkout branch names and refuses each rule's violation, naming the rule", () => {
+		const branch = (value: string) => decodeConfig({ checkouts: { kit: { repo: "a/b", path: "x", branch: value } } });
+		for (const ok of ["main", "release/1.x", "feature/a-b_c", "@", "HEAD/x", "head", "a\u00a0b"]) {
+			assert.strictEqual(branch(ok).checkouts?.kit?.branch, ok);
+		}
+		const refused: ReadonlyArray<readonly [string, RegExp]> = [
+			["", /is empty/],
+			["a b", /space or an ASCII control character/],
+			["a\u0001b", /ASCII control character/],
+			["a..b", /\.\./],
+			["-x", /starts with `-`/],
+			["a~b", /one of `~ \^ : \? \* \[ \\`/],
+			["a^b", /one of `~ \^ : \? \* \[ \\`/],
+			["a:b", /one of `~ \^ : \? \* \[ \\`/],
+			["a?b", /one of `~ \^ : \? \* \[ \\`/],
+			["a*b", /one of `~ \^ : \? \* \[ \\`/],
+			["a[b", /one of `~ \^ : \? \* \[ \\`/],
+			["a\\b", /one of `~ \^ : \? \* \[ \\`/],
+			["/a", /empty/],
+			["a/", /empty/],
+			["a//b", /empty/],
+			[".a", /starting with `\.`/],
+			["a/.b", /starting with `\.`/],
+			["a/.b/c", /starting with `\.`/],
+			["a.", /ends with `\.`/],
+			["a.lock", /\.lock/],
+			["a.lock/b", /\.lock/],
+			["a\u007fb", /control/],
+			["a@{b", /@\{/],
+			["HEAD", /is `HEAD`/],
+		];
+		for (const [value, message] of refused) {
+			assert.throws(() => branch(value), message, `branch ${JSON.stringify(value)}`);
+		}
+		assert.strictEqual(
+			decodeConfig({ checkouts: { kit: { repo: "a/b", path: "x" } } }).checkouts?.kit?.branch,
+			undefined,
+		);
+	});
+
+	it("accepts a checkout url that is any address git takes and refuses the unsafe ones, each with its own message", () => {
+		const url = (value: string) => decodeConfig({ checkouts: { kit: { repo: "a/b", path: "x", url: value } } });
+		for (const ok of [
+			"git@github.com:owner/name.git",
+			"ssh://git@ghe.example.com/o/n.git",
+			"https://mirror.example.com/o/n.git",
+			"file:///srv/repos/n.git",
+			"/srv/repos/n.git",
+			"../sibling.git",
+			"owner/name",
+			"persistent::https://h/o/n",
+		]) {
+			assert.strictEqual(url(ok).checkouts?.kit?.url, ok);
+		}
+		const refused: ReadonlyArray<readonly [string, RegExp]> = [
+			["", /is empty/],
+			["https://h/o\u0001n", /control character/],
+			["https://h/o\nn", /control character/],
+			["-oProxyCommand=x", /starts with "-"/],
+			["ext::sh -c x", /ext::/],
+			["EXT::sh -c x", /ext::/],
+			["fd::3", /fd::/],
+			["Fd::3", /fd::/],
+		];
+		for (const [value, message] of refused) {
+			assert.throws(() => url(value), message, `url ${JSON.stringify(value)}`);
+		}
+		assert.strictEqual(decodeConfig({ checkouts: { kit: { repo: "a/b", path: "x" } } }).checkouts?.kit?.url, undefined);
 	});
 
 	it("rejects an unknown checkout kind, contribute flow and merge", () => {

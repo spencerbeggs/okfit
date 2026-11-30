@@ -1,7 +1,7 @@
 import { AtomicFile } from "@effected/files";
-import { confineReal, relativeWithin } from "@effected/walker";
+import { confineReal } from "@effected/walker";
 import type { LoadedBundle } from "@okfit/core";
-import { Effect, Option, Path } from "effect";
+import { Effect, Path } from "effect";
 
 /**
  * OKF 0.3 section 3.2: a consumer does not follow a symbolic link out of the bundle. Whether the file `relative`
@@ -47,7 +47,7 @@ export const escapesBundle = Effect.fn("okfit/confinement/escapesBundle")(functi
  * - `Inside`: a link refuses the write, and the file's full real location stays under the root; `inside` is that
  *   location, root-relative with `/` separators, so a refusal can name where the link really leads.
  * - `Outside`: a link refuses the write and the file's full real location leaves the root, or cannot be resolved (a
- *   dangling link, a loop, a permission error): containment that cannot be proved is a link out.
+ *   dangling link anywhere on the way, a loop, a permission error): containment that cannot be proved is a link out.
  *
  * @public
  */
@@ -59,11 +59,15 @@ export type LinkClassification =
 /**
  * Classify what stands at `file` (bundle-relative) under `root`, to word a refusal: `AtomicFile.checkConfined` decides
  * WHETHER a write is refused (a link at the file or at any directory below the root), and this only says what kind of
- * refusal it is. The kind comes from the file's FULL real path (`relativeWithin`, links resolved at every level), never
+ * refusal it is. The kind comes from the file's FULL real path (`AtomicFile.checkReadable` with `links: "resolve"`: `resolved`, else `wouldResolve`), never
  * from where the first refusing entry leads: a link to a directory inside the bundle that itself holds a link out
  * refuses at the first link, whose target is inside, while the file really leaves the bundle.
  *
  * @remarks
+ * The rule: any dangling link on the way to `file`, at the file or at a directory above it and wherever its text points
+ * (a directory link that stays inside the root included), makes the answer `Outside`, because nothing proves where a later
+ * write through it would land.
+ *
  * A filesystem failure of the check itself (an absent root) is on the error channel, as for `checkConfined`.
  *
  * @public
@@ -76,9 +80,25 @@ export const classifyLink = Effect.fn("okfit/confinement/classifyLink")(function
 		const confined: LinkClassification = { _tag: "Confined" };
 		return confined;
 	}
-	const placed = yield* relativeWithin(root, absolute);
-	const classified: LinkClassification = Option.isNone(placed)
-		? { _tag: "Outside" }
-		: { _tag: "Inside", inside: placed.value };
+	// The kit's read rule with links resolved answers where the file really is (`resolved`), or where it would land when
+	// it does not resolve (`wouldResolve`); both are compared against the root's real path.
+	const read = yield* AtomicFile.checkReadable(absolute, { confineTo: root, links: "resolve" });
+	// The kit reads a dangling link that stays inside the root as an absent file (`Absent`), and names the first dangling
+	// link the walk followed in `danglingLink`; a link that dangles is a link out here.
+	if (read._tag !== "Confined" && read.danglingLink !== undefined) {
+		const dangling: LinkClassification = { _tag: "Outside" };
+		return dangling;
+	}
+	const location =
+		read._tag === "Refused"
+			? (read.resolved ?? read.wouldResolve)
+			: read._tag === "Absent"
+				? read.wouldResolve
+				: read.path;
+	const relative = location === undefined ? undefined : path.relative(read.root, location);
+	const classified: LinkClassification =
+		relative === undefined || relative === "" || relative.split(path.sep)[0] === ".." || path.isAbsolute(relative)
+			? { _tag: "Outside" }
+			: { _tag: "Inside", inside: relative.split(path.sep).join("/") };
 	return classified;
 });

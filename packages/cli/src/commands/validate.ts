@@ -18,7 +18,14 @@ import { GitHistory } from "@okfit/profiles";
 import { Console, Effect, Layer, Option, Path, Schema } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
 import { bundleFlag, noLocalFlag, verboseFlag } from "../internal/bundle-flag.js";
-import { presentOf, printSources, resolveSet, soleBundle, targetsAgree } from "../internal/bundle-set.js";
+import {
+	noBundlesLine,
+	presentOf,
+	printSources,
+	resolveSet,
+	soleBundle,
+	targetsAgree,
+} from "../internal/bundle-set.js";
 import { Format, withFormat } from "../internal/format.js";
 import { summaryRefusals } from "../internal/migrationSummary.js";
 import { printSetText } from "../internal/print-set.js";
@@ -151,7 +158,7 @@ export const validateCommand = Command.make(
 				const { set, selected } = project;
 				// A bundle is rewritten or overlaid one at a time: with several present, the caller names it.
 				if (!project.named && (input.fix || Option.isSome(input.document))) {
-					yield* soleBundle(project, "--fix and --document");
+					yield* soleBundle(project, "--fix and --document", cwd);
 				}
 				yield* targetsAgree(project, input.targets, cwd);
 				if (input.verbose) yield* printSources(set);
@@ -267,6 +274,7 @@ export const validateCommand = Command.make(
 						named: project.named,
 						cwd,
 						path,
+						noBundles: noBundlesLine(project, cwd, path),
 						fix: input.fix,
 						...(target === undefined ? {} : { target }),
 						...(refused === undefined ? {} : { refused }),

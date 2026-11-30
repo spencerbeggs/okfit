@@ -1,0 +1,77 @@
+---
+type: Decision
+title: mount holds a submodule's pin, update moves and stages it, and okfit never commits
+description: "okfit bundles mount makes a checkout present at the commit its pin names and never moves a pin; okfit bundles update fast-forwards and, for a submodule, stages the new gitlink; neither command commits, pushes, resets, cleans or discards local work, and a checkout it cannot vouch for is skipped, not an error."
+tags:
+  - architecture
+  - security
+sources:
+  - resource: ../../packages/engine/src/mounts/plumbing.ts
+    title: mount, update, the skip reasons and the staged pin.
+  - resource: ../../packages/cli/src/commands/bundles.ts
+    title: The bundles, bundles mount, bundles update and bundles add commands.
+  - resource: https://github.com/spencerbeggs/okfit/issues/447
+    title: The mounts slice of the multi-bundle epic.
+generated:
+  by: okfit/claude-code
+  at: 2026-11-30T02:54:54Z
+status: stable
+x-okfit-integrity:
+  generated:
+    body: 49a9401709e0d9e5
+  verified:
+    by: human:spencer
+    at: 2026-11-30T20:02:32Z
+    content: 1fcc1815272772c8
+verified:
+  - by: human:spencer
+    at: 2026-11-30T20:02:32Z
+---
+
+# mount holds a submodule's pin, update moves and stages it, and okfit never commits
+
+## Context
+
+A submodule's pin is a commit the consumer repository recorded on purpose, so CI
+reads the same knowledge a reviewer saw. A clone has no pin. Two operations
+could be one: "make it present and current". They are two because a fresh
+checkout of a project must not silently change what the project's history says.
+
+## Decision
+
+- **`okfit bundles mount [name...]`** makes each managed checkout present: it
+  clones a missing `kind = "clone"` and adds or initialises a missing
+  `kind = "submodule"`. A submodule already there stays at its pinned commit;
+  `mount` never moves a pin. A clone gets a `.git/info/exclude` entry so git
+  ignores it. The new `.gitmodules` entry and gitlink are staged, never
+  committed.
+- **`okfit bundles update [name...]`** fast-forwards each managed checkout to the
+  remote branch it follows (the declared `branch`, else the remote's default).
+  For a submodule it stages the new commit as the new pin. The user commits.
+- **okfit never commits or pushes.** No command runs `reset`, `clean`, `stash`, a
+  forced checkout, `commit` or `push`. A checkout that is dirty, ahead,
+  diverged, on another branch, detached, wired to another remote, mid-operation,
+  has a leftover module directory, is unborn, has no followed branch, or whose
+  own git config okfit cannot vouch for (see [the untrusted-git
+  rules](untrusted-checkout-git.md)) is skipped with its reason. A skip is a note
+  and exit 0, because a developer's unfinished work is not a failure.
+- **A refusal by the remote is `unavailable`, exit 0.** A job without access to a
+  private bundle gets the same result as a public clone without the mount, and
+  `okfit validate` then reads what is present (see [A missing mount is not
+  mounted](missing-mounts.md)).
+
+## Alternatives rejected
+
+One `sync`-style command that mounts and moves the pin would change recorded
+history on a plain `git clone` plus `okfit bundles`. Letting okfit commit the
+new pin would take a decision away from review and put a commit in a repository
+whose hooks and signing okfit does not control. Resetting or cleaning a dirty
+checkout to make it current would discard a contributor's work in a mounted
+bundle, which is where people write.
+
+## Consequences
+
+Keeping a pin current is two steps: `update`, then commit the staged gitlink.
+Exit codes are in [CLI exit codes](cli-exit-codes.md): `1` is a git failure on
+one checkout or a named invalid checkout, never a skip.
+Related: [managed checkouts](managed-checkouts.md).

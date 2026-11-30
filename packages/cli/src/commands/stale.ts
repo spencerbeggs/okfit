@@ -102,7 +102,7 @@ export const staleCommand = Command.make(
 				const setFindings = setLevel(project, cwd, yield* Path.Path);
 				if (setFindings.code > 0) yield* CliExit.set(setFindings.code);
 				// `--verify` writes, so it acts on one bundle; the report alone runs over every present bundle selected.
-				const verifyEntry = input.verify ? yield* soleBundle(project, "stale --verify") : undefined;
+				const verifyEntry = input.verify ? yield* soleBundle(project, "stale --verify", cwd) : undefined;
 				const { set } = project;
 				const entries = verifyEntry === undefined ? project.selected : [verifyEntry];
 
@@ -144,6 +144,7 @@ export const staleCommand = Command.make(
 				}
 
 				for (const text of setFindings.lines) yield* Console.log(text);
+				if (setFindings.noBundles !== undefined) yield* Console.log(setFindings.noBundles);
 				const grouped = entries.length > 1;
 				for (const entry of entries) {
 					const found = ran.find((r) => r.entry === entry);

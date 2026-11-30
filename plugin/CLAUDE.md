@@ -56,13 +56,25 @@ BATS stubbing seam) → `<project_dir>/node_modules/.bin/okfit` → `okfit` on
 `PATH`. If none resolves, the function returns `1` and prints nothing; hooks
 never fall back to `npx`.
 
-`orientation.sh` bounds two blocks it injects into `additionalContext`,
-each with the same truncation-line pattern: the bundle's `index.md` at
-12,000 bytes, and the combined types+tags vocabulary block at 8,000 bytes
-(Minor 10, final review). Either can still push the whole field over the
-platform's own 10,000-character cap when both are near their own limit;
-that overflow is the platform's file-and-preview fallback to handle, not
-something these two caps guarantee against on their own.
+`orientation.sh` prints instructions and a compact map, never a dump: the
+header, a "how to work" block naming the MCP tools (or the `okfit` CLI commands
+when the server cannot serve the project: `bundle_root` null, or an own bundle
+whose directory is missing, not a directory or unreadable), the checkouts and
+declared bundles (printed first so a cut never drops their warnings), one line per type (name and a one-line description
+of at most 100 characters cut at a word boundary, shortened to 60 and then dropped
+when the list passes 2,000 bytes), the root index's title, description
+and body (whole under 1,500 bytes, else all its headings and then its links), then
+the tags and the closing notes. The index body is fenced: every line carries
+a `|` prefix and the section ends with `[end of index.md]`, so a bundle's file
+cannot forge the hook's own blocks. A type's required fields and guidance are
+`describe_vocabulary`'s job. The whole block is at most 6,000 bytes, and every
+section is capped and says so when cut: each cut goes through `cap_bytes`, a
+character-boundary, line-boundary cut that never pipes into `head -c` (a SIGPIPE
+there, under `pipefail`, ended the whole hook) and reads bytes unsigned for
+macOS `/bin/bash` 3.2. Every string printed from config or from a bundle's files
+is untrusted and goes through the one jq library `JQ_LIB` (`clean`, `cline`);
+the contract is `okf/interfaces/plugin-hooks-contract.md`. The tool spelling
+comes from the hook library's `hook_tool_prefix`, so it is right on both builds.
 
 `pluginfinity.config.ts` declares `SessionStart` orientation (no matcher)
 and `PostToolUse` validate on `Write|Edit|Bash` — **not** `PreToolUse`:

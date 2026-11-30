@@ -297,3 +297,58 @@ describe("sync envelope over a set", () => {
 		for (const key of ["bundles", "config_sources", "by_bundle"]) assert.isFalse(Object.hasOwn(plain, key));
 	});
 });
+
+describe("contextEnvelope checkouts", () => {
+	const base = {
+		projectRoot: "/repo",
+		bundleRoot: "/repo/okf",
+		configPath: "/repo/okfit.toml",
+		profile: null,
+		profileRequested: null,
+		indexPath: "/repo/okf/index.md",
+		indexExists: true,
+		config: { extensions: {} },
+	};
+
+	it("omits the key when none are declared, and for an empty list", () => {
+		assert.notProperty(contextEnvelope(base), "checkouts");
+		assert.notProperty(contextEnvelope({ ...base, checkouts: [] }), "checkouts");
+	});
+
+	it("emits snake_case entries, omitting absent optional fields", () => {
+		const built = contextEnvelope({
+			...base,
+			checkouts: [
+				{
+					name: "pat",
+					repo: "github.com/o/pat",
+					path: "pat",
+					kind: "submodule",
+					managed: true,
+					access: "read",
+					state: "not-mounted",
+					declaredIn: "local",
+					startHere: "kit/index.md",
+					bundles: ["kit"],
+				},
+			],
+		});
+		assert.deepStrictEqual(built.checkouts, [
+			{
+				name: "pat",
+				repo: "github.com/o/pat",
+				path: "pat",
+				kind: "submodule",
+				managed: true,
+				access: "read",
+				state: "not-mounted",
+				declared_in: "local",
+				start_here: "kit/index.md",
+				bundles: ["kit"],
+			},
+		]);
+		const wire = Schema.encodeSync(ContextEnvelope)(built);
+		assert.notProperty(wire.checkouts?.[0] ?? {}, "purpose");
+		assert.notProperty(wire.checkouts?.[0] ?? {}, "layout");
+	});
+});

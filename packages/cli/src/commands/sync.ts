@@ -181,7 +181,7 @@ export const syncCommand = Command.make(
 						...(Option.isSome(input.since) ? ["--since"] : []),
 					];
 					if (conflicts.length > 0) return yield* new SyncPublicationConflictError({ flags: conflicts });
-					const entry = yield* soleBundle(project, "--publication");
+					const entry = yield* soleBundle(project, "--publication", cwd);
 					// A dry run writes nothing, so it is never refused; any other run needs a bundle that may be written.
 					if (!input.dryRun) yield* assertWritable(entry);
 					const stamped = yield* stampPublication({
@@ -227,6 +227,8 @@ export const syncCommand = Command.make(
 				let invalidCode: 0 | 1 | 2 = setFindings.code;
 				// A bundle skipped as read-only is a note, not part of the run: headings only when more than one bundle is.
 				const grouped = selected.length - skipped.length > 1;
+				// A set that holds no bundle says so on stdout, in human output only: a JSON document is all of stdout.
+				if (input.format !== "json" && setFindings.noBundles !== undefined) yield* Console.log(setFindings.noBundles);
 				for (const entry of selected) {
 					if (entry.state === "not-mounted") {
 						// A note, like the skipped one: on stderr in every format, so a JSON document is all of stdout.

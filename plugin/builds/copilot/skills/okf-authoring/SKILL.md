@@ -43,7 +43,11 @@ for an agent, so suggest the human run it instead of attempting it.
 
 1. Only `type` is required; never invent required fields beyond what the
    active profile and config declare (`concepts.required` --
-   `PROFILES/SoftwareProject.ts:16` sets `["title", "description"]`).
+   `PROFILES/SoftwareProject.ts:16` sets `["title", "description"]`). The
+   session-start hook lists only type names and one-line descriptions: before
+   writing a concept, call `mcp-describe_vocabulary`
+   (or run `okfit context --format json`) for its type's required fields and
+   authoring guidance.
 2. Never add or edit `verified` or any `x-okfit-integrity` key; editing a verified
    concept is fine, and the edit surfaces as `verified-drift` for a human.
 3. Stamp `generated.by` on meaningful changes; never the legacy

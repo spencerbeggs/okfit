@@ -4,6 +4,7 @@ import { Bundle, readConfinedString } from "@okfit/core";
 import type { FileSystem } from "effect";
 import { Effect, Option, Path, Result } from "effect";
 import { escapesRoot } from "../confinement.js";
+import type { CheckoutReport } from "../mounts/run.js";
 import type { BundleSet, BundleState } from "./set.js";
 
 /**
@@ -24,6 +25,39 @@ export interface ContextBundle {
 	readonly purpose?: string;
 }
 
+/**
+ * One declared checkout as `context` lists it: what the resolver already knows, with no git run. Optional fields are
+ * absent when the config did not set them.
+ *
+ * @public
+ */
+export interface ContextCheckout {
+	readonly name: string;
+	/** The repository, normalised. */
+	readonly repo: string;
+	/** Relative to the project root with forward slashes when inside it, else the absolute path. */
+	readonly path: string;
+	readonly kind: "submodule" | "clone" | "path";
+	/** Whether okfit manages the checkout's git state (`kind` is `submodule` or `clone`). */
+	readonly managed: boolean;
+	readonly access: Access;
+	readonly state: "present" | "not-mounted" | "invalid";
+	readonly declaredIn: "project" | "local";
+	readonly purpose?: string;
+	readonly layout?: string;
+	readonly startHere?: string;
+	/** The consumer's `bundles = [...]` as written, when it listed them. */
+	readonly bundles?: ReadonlyArray<string>;
+	/**
+	 * Why `okfit bundles mount` would not act on this checkout although it is declared (what the list says): a git
+	 * directory left over from an earlier submodule (`leftover-module`, the state stays `not-mounted`), a declaration
+	 * that cannot be managed as written (`config`, the state is `invalid`), or a repository already at the path that the
+	 * project does not have initialised as a submodule (`not-initialized`, the state stays `present`). Absent otherwise; a front end then offers no
+	 * mount command.
+	 */
+	readonly blocked?: "leftover-module" | "config" | "not-initialized";
+}
+
 /** @public */
 export interface ContextSetOptions {
 	readonly set: BundleSet;
@@ -33,6 +67,8 @@ export interface ContextSetOptions {
 export interface ContextSetResult {
 	/** Every declared bundle in declaration order: `not-mounted` and `invalid` ones included. */
 	readonly bundles: ReadonlyArray<ContextBundle>;
+	/** Every declared checkout in declaration order; empty when the config declares none. */
+	readonly checkouts: ReadonlyArray<ContextCheckout>;
 }
 
 /**
@@ -84,5 +120,51 @@ export const runContextSet = (
 				...(Option.isSome(entry.purpose) ? { purpose: entry.purpose.value } : {}),
 			});
 		}
-		return { bundles };
+		const checkouts: Array<ContextCheckout> = options.set.checkouts.map((entry) => {
+			const rel = path.relative(options.set.projectRoot, entry.path);
+			const inside = !path.isAbsolute(rel) && rel !== ".." && !rel.startsWith(`..${path.sep}`);
+			return {
+				name: entry.name,
+				repo: entry.repo,
+				path: inside ? (rel === "" ? "." : rel.split(path.sep).join("/")) : entry.path,
+				kind: entry.kind,
+				managed: entry.managed,
+				access: entry.access,
+				state: entry.state,
+				declaredIn: entry.declaredIn,
+				...(Option.isSome(entry.purpose) ? { purpose: entry.purpose.value } : {}),
+				...(Option.isSome(entry.layout) ? { layout: entry.layout.value } : {}),
+				...(Option.isSome(entry.startHere) ? { startHere: entry.startHere.value } : {}),
+				...(Option.isSome(entry.bundles) ? { bundles: entry.bundles.value } : {}),
+			};
+		});
+		return { bundles, checkouts };
+	});
+
+/**
+ * Lays what the list says about each checkout (the reports of `adviseCheckouts`) over the resolver's own view, so
+ * `context` and `bundles` never disagree. A checkout the list reports `invalid` is `invalid`, and `blocked` is `config`
+ * when its declaration cannot be managed here. A missing one whose module directory is left over is `blocked` as
+ * `leftover-module`. A checkout no report names is returned as it was.
+ *
+ * @public
+ */
+export const applyCheckoutReports = (
+	checkouts: ReadonlyArray<ContextCheckout>,
+	reports: ReadonlyArray<CheckoutReport>,
+): ReadonlyArray<ContextCheckout> =>
+	checkouts.map((checkout) => {
+		const row = reports.find((candidate) => candidate.name === checkout.name);
+		if (row === undefined) return checkout;
+		if (row.state === "invalid") {
+			return {
+				...checkout,
+				state: "invalid",
+				...(Option.exists(row.reason, (reason) => reason === "config") ? { blocked: "config" as const } : {}),
+			};
+		}
+		if (Option.exists(row.reason, (reason) => reason === "not-initialized")) {
+			return { ...checkout, blocked: "not-initialized" as const };
+		}
+		return Option.isSome(row.leftoverModule) ? { ...checkout, blocked: "leftover-module" as const } : checkout;
 	});

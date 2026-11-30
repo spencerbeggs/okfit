@@ -177,27 +177,15 @@ describe("validate/surfaces lintSurfaces", () => {
 					.then(() => writeFile(join(repo, "packages", "a", "README.md"), "x")),
 			(root) =>
 				Effect.gen(function* () {
-					const calls: Array<string> = [];
-					const counting = Layer.effect(
-						FileSystem.FileSystem,
-						Effect.gen(function* () {
-							const real = yield* FileSystem.FileSystem;
-							return {
-								...real,
-								readDirectory: (path: string, options?: Parameters<FileSystem.FileSystem["readDirectory"]>[1]) => {
-									calls.push(path);
-									return real.readDirectory(path, options);
-								},
-							};
-						}),
-					).pipe(Layer.provide(NodeFileSystem.layer));
+					const recorder = MemoryFileSystem.recorder();
+					const counting = MemoryFileSystem.layerSpied(recorder.spies).pipe(Layer.provide(NodeFileSystem.layer));
 					const bundle = bundleOf(root, surfaceAt("surfaces/pkgs.md", "../../packages/*/README.md"));
 					const diagnostics = yield* lintSurfaces(bundle, OkfitConfig.DEFAULTS, dirname(bundle.root)).pipe(
 						Effect.provide(Layer.mergeAll(counting, NodePath.layer)),
 					);
 					assert.deepStrictEqual(diagnostics, []);
 					assert.deepStrictEqual(
-						calls.map((call) => call.slice(call.indexOf("packages"))),
+						recorder.paths("readDirectory").map((call) => call.slice(call.indexOf("packages"))),
 						["packages", join("packages", "a")],
 					);
 				}),

@@ -144,8 +144,12 @@ export const requiredKeyMissing: LintRule = perConcept("required-key-missing", (
 		}));
 });
 
+/** The declaration of concept type `type`, an own entry of `types` only (a type named `constructor` is not `Object`). */
+const typeSpec = (config: OkfitConfig, type: string) =>
+	config.types !== undefined && Object.hasOwn(config.types, type) ? config.types[type] : undefined;
+
 export const fieldValueUnknown: LintRule = perConcept("field-value-unknown", (concept, context) => {
-	const fields = context.config.types?.[concept.frontmatter.type]?.fields ?? {};
+	const fields = typeSpec(context.config, concept.frontmatter.type)?.fields ?? {};
 	const out: Array<RangedMessage> = [];
 	for (const [key, declaration] of Object.entries(fields)) {
 		if (declaration.values === undefined || !present(concept.frontmatter.raw, key)) {
@@ -165,7 +169,7 @@ export const fieldValueUnknown: LintRule = perConcept("field-value-unknown", (co
 // A draft is unsettled by definition, so it is exempt (issue #31): otherwise a
 // freshly authored bundle can never validate clean before a human verifies it.
 export const requireVerifiedUnmet: LintRule = perConcept("require-verified-unmet", (concept, context) =>
-	context.config.types?.[concept.frontmatter.type]?.require_verified === true &&
+	typeSpec(context.config, concept.frontmatter.type)?.require_verified === true &&
 	concept.frontmatter.status !== "draft" &&
 	(concept.frontmatter.verified ?? []).length === 0
 		? [

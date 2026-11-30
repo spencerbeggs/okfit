@@ -9,10 +9,10 @@ tags:
   - architecture
 generated:
   by: okfit/claude-code
-  at: 2026-11-29T06:13:47Z
+  at: 2026-11-30T02:54:54Z
 x-okfit-integrity:
   generated:
-    body: ecade6dce3fdb4aa
+    body: 43ccffb4dd6a86fc
 ---
 
 # CLI
@@ -21,7 +21,7 @@ x-okfit-integrity:
 
 `@okfit/cli` is the `okfit` bin: `okfit validate`, `okfit init`,
 `okfit context`, `okfit verify`, `okfit query`, `okfit sync`, `okfit lint`,
-`okfit graph` and `okfit stale`; built on
+`okfit graph`, `okfit stale`, `okfit mv` and `okfit bundles` (with `add`, `mount` and `update`); built on
 `effect/cli` for the command tree, flags, and help, and
 `@effected/cli-kit`'s `CliRuntime.main`/`CliTheme`/`CliExit` for assembly,
 failure rendering, colour, and exit codes. It
@@ -60,6 +60,23 @@ valid UTF-8 (exit 3). `init` also makes `.gitignore` ignore the local config fil
 Behaviour per command, the exit-64 cases and the JSON additions are in
 `okf/interfaces/cli-commands.md`; the CLI never writes into a bundle the engine's
 guard refuses, and every helper that leads to a write takes a required bundle entry.
+
+## Bundles
+
+`commands/bundles.ts` holds `bundlesCommand` (the list: `okfit bundles [--fetch]
+[name...]`, which changes nothing) with `bundlesAddCommand`, `bundlesMountCommand`
+and `bundlesUpdateCommand` beneath it. They resolve the bundle set, hand the
+declared checkouts to the engine's `mounts/` module and render its
+`BundlesEnvelope` (`render/bundles.ts` is the human half: one block per
+checkout, an outcome line after `mount` and `update`). They take no `--bundle`,
+since they act on checkouts. `bundles add` validates a declaration, writes the
+`[checkouts.<name>]` table under a lock file, then mounts it, and wraps the
+mount's envelope in `BundlesAddEnvelope`. A write whose set cannot be resolved
+again still prints the write's rows and exits `64`. `init` gains
+`--knowledge-repo` and `--add-bundle <name>`, and `context` lists `checkouts`.
+Behaviour, flags and the JSON shapes are in `okf/interfaces/cli-commands.md`; the
+reasons are in [managed checkouts](../decisions/managed-checkouts.md) and [mount
+pins](../decisions/mount-pins.md).
 
 ## Verify, revoke and drift
 

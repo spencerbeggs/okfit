@@ -6,8 +6,8 @@ describe("rootCommand", () => {
 		assert.strictEqual(rootCommand.name, "okfit");
 	});
 
-	it("registers mv last", () => {
+	it("registers bundles last, after mv", () => {
 		const names = rootCommand.subcommands.flatMap((group) => group.commands.map((command) => command.name));
-		assert.strictEqual(names.at(-1), "mv");
+		assert.deepStrictEqual(names.slice(-2), ["mv", "bundles"]);
 	});
 });

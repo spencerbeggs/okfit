@@ -7,7 +7,7 @@ resource: ../../packages/core/src/OkfitConfig.ts
 status: stable
 generated:
   by: okfit/claude-code
-  at: 2026-11-29T08:28:43Z
+  at: 2026-11-30T04:22:37Z
 tags:
   - architecture
 verified:
@@ -39,13 +39,15 @@ verified:
     at: 2026-11-26T06:31:52Z
   - by: human:spencer
     at: 2026-11-27T22:16:13Z
+  - by: human:spencer
+    at: 2026-11-30T20:00:57Z
 x-okfit-integrity:
   generated:
-    body: e226c7ec62e003a3
+    body: 6f9ebcf0cf1bbf64
   verified:
     by: human:spencer
-    at: 2026-11-27T22:16:13Z
-    content: c451c2bae4e8bb49
+    at: 2026-11-30T20:00:57Z
+    content: 8dc2b6671d7680ea
 ---
 
 # okfit config file schema
@@ -87,11 +89,16 @@ file as a project-tier overlay: `.okfit.toml` gives `.okfit.local.toml`,
 `.config/okfit.local.toml`, and `--config custom.toml` gives
 `custom.local.toml`. Only that one file is read. Tables merge by key and arrays
 and scalars replace; no key is closed to it, and the profile applies to the
-merged result. A user, XDG, native or system winner has no local file, the
+merged result. The local file may be partial: an entry may override only some
+keys of a project entry (`[checkouts.x] access = "read"`), because the two
+documents are merged first and the merged document is what the schema checks.
+An entry only the local file declares must be complete. The project file must
+still be valid on its own. A user, XDG, native or system winner has no local file, the
 local names are never part of the upward walk, and a mounted bundle's own config
 has none. `--no-local` (every command that reads config) skips it. A local file
-that cannot be read fails the run naming the path; one that does not decode is a
-malformed config. The JSON `config_sources` array and `--verbose` list every
+that cannot be read fails the run naming the path; one that does not decode (or
+whose merge with the project file does not) is a malformed config naming the
+local file. The JSON `config_sources` array and `--verbose` list every
 loaded file with its tier (`project`, `local`, `user`, `system`). `okfit init`
 adds the three names to `.gitignore`, and `config-local-tracked` warns when git
 tracks the file. See [The local config file is a project-tier
@@ -119,9 +126,17 @@ resolves against that config's project root.
 | `[bundle] name` | The `[bundle]` bundle's name; default the base name of its directory. |
 | `[bundle_set] discover` | Globs, relative to the project root (for a config at `.config/okfit.toml`, the directory that holds `.config`, not `.config` itself), naming the `okfit.toml` of each bundle the repository holds. |
 | `[bundles.<name>]` | A bundle declared directly: `path`, optional `access`. Every bundle other than `[bundle]` carries its own `okfit.toml`. |
-| `[checkouts.<name>]` | A repository present here: `repo`, `path`, optional `kind` (`submodule`, `clone` or `path`; default `path`; not acted on), `bundles` (which of its bundles to take; default every one its root config discovers), `access` (default `read`), `purpose`, `layout`, `start_here`. |
+| `[checkouts.<name>]` | A repository present here: `repo`, `path`, optional `kind` (`submodule`, `clone` or `path`; default `path`), `url` (where to fetch from), `bundles` (which of its bundles to take; default every one its root config discovers), `access` (default `read`), `purpose`, `layout`, `start_here`. |
 | `[references.<name>]` | What `<name>:` means in this bundle: `repo`, and an optional `path`, a relative directory inside that repository (no leading `/`, drive letter, backslash, `.` or `..` segment). |
 | `[contribute]` | How to contribute to a knowledge repository: `flow` (`pull-request` or `push`), `branch`, `merge` (`auto-squash`, `squash` or `none`), `signed`, `needs_approval`. Parsed and not acted on. |
+
+A key named `constructor`, `prototype` or `__proto__` is ordinary data: the config merge of a project file and its local
+file keeps it as an own key, and okfit reads name-keyed tables by own property, so `[checkouts.constructor]` or a type,
+tag, field or value named `prototype` behaves like any other name. A checkout, bundle or reference named `__proto__` is
+refused by the name rule (the underscore) as a malformed config, and a top-level `[__proto__]` table is an unknown key
+(a warning). A checkout's own root config is read as a single file.
+
+A checkout's optional `url` is where its repository is fetched from when that is not the https URL derived from `repo`: an ssh or scp address, a mirror, GitHub Enterprise, a local path (a relative one resolves against the project root) or a `file://` URL. `repo` stays the identity references resolve against and what reports show; reports say only that a `url` is set (`url_set`), never its value, because it may carry credentials. It may not be empty, hold a control character, start with `-` or use the `ext::` and `fd::` transports; nothing else is checked. The git-ignored local config may set it on a `clone` checkout (the clean way to say "I use ssh") but never on a `submodule`, whose URL is committed in `.gitmodules`; a `url` on a submodule in the project config is written verbatim into that committed file, so it must not carry credentials.
 
 Which file each belongs in:
 
@@ -259,10 +274,18 @@ prints it as `config-schema <label>` ([The engine version, not the
 producer version, is what a report is compared
 on](../decisions/comparable-version.md)). Versions
 are `major.minor` — an additive optional key is a minor bump, a removed or
-retyped key a major one: this document is
-`published: false` (not yet catalogued with SchemaStore), so a contract
-change still rewrites `1.0` in place; once catalogued, changing the contract
-appends a new label (`1.1`) instead of editing `1.0`, which then freezes.
+retyped key a major one. The build's drift rules are
+`drift: { annotations: { removed: "refuse" } }` (`schemastore.config.ts`):
+an added or changed annotation (title, description) is written in place, a
+lost one is refused, and a change to the contract (a keyword, `examples`
+included) is refused until `CONFIG_SCHEMA_VERSION` moves to a new label
+(`1.1`), which then appends beside `1.0` instead of editing it. A refused
+change writes nothing and `effected schema build` exits 1 with a `DRIFT` line
+naming each keyword that changed (`removed description (annotation) at
+/properties/…`); the report lines end `[rules …]`. `pnpm build` runs
+`schema:build` as a dependency of core's build with its logs always shown
+(`outputLogs: "full"` in the root and in `packages/core/turbo.json`, whose own entry overrides the root's), so a refusal fails the build and a write
+is never silent.
 SchemaStore would catalogue it under the name `config`, matching
 `okfit.toml`, `.okfit.toml` and `**/.config/okfit.toml`; user- and
 system-level files are not catalogued and should carry a `#:schema`

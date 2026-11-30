@@ -180,7 +180,7 @@
 		"reactive-vscode": "^1.0.2",
 		"tsdown": "^0.23.0",
 		"typescript": "catalog:effected:build",
-		"vitest": "catalog:test",
+		"vitest": "^5.1.1",
 		"vscode-languageclient": "^11.0.0"
 	},
 	"engines": {

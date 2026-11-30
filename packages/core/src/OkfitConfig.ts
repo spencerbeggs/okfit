@@ -1,6 +1,7 @@
 import type { ConfigReadError } from "@effected/config-file";
 import { ConfigFile, ConfigMerge } from "@effected/config-file";
 import { TomlCodec } from "@effected/config-file/toml";
+import { GitRef } from "@effected/git";
 import { GlobPattern } from "@effected/glob";
 import { HostedSchema } from "@effected/schemastore";
 import type { FileSystem } from "effect";
@@ -268,14 +269,46 @@ const repoField = (title: string, description: string) =>
 		Schema.makeFilter(
 			(value: string) =>
 				Option.isSome(RepoIdentity.normalize(value)) ||
-				`Expected a repository as "owner/name" or a GitHub URL, got ${JSON.stringify(value)}`,
+				`Expected a repository as "owner/name" (GitHub), "host/owner/name", or an https, ssh or scp URL (an owner containing a dot needs its host, as in gitlab.com/my.group/proj), got ${JSON.stringify(value)}`,
 		),
 	);
+
+/**
+ * Why `value` holds a control character, or `undefined` when it holds none: a C0 character (newline, ESC and NUL
+ * included), DEL, a C1 character, or the line and paragraph separators U+2028 and U+2029. A path with one is never a
+ * real directory name here, and the agent plugin tells paths to a model, so a config must not carry one.
+ */
+const controlCharacterProblem = (value: string): string | undefined => {
+	for (const char of value) {
+		const code = char.codePointAt(0) as number;
+		if (code < 0x20 || (code >= 0x7f && code <= 0x9f) || code === 0x2028 || code === 0x2029) {
+			return `contains a control character (U+${code.toString(16).toUpperCase().padStart(4, "0")})`;
+		}
+	}
+	return undefined;
+};
+
+/** A string check refusing control characters, for a path key. */
+const noControlCharacters = Schema.makeFilter((value: string) => {
+	const problem = controlCharacterProblem(value);
+	return problem === undefined
+		? true
+		: `Expected a path with no control characters, but ${JSON.stringify(value)} ${problem}`;
+});
+
+/** Why `value` cannot be where git fetches a checkout from, or `undefined`: everything else git accepts is allowed. */
+const fetchUrlProblem = (value: string): string | undefined => {
+	if (value.trim() === "") return "is empty";
+	if (value.startsWith("-")) return 'starts with "-", which git would read as an option';
+	if (/^(ext|fd)::/i.test(value.trim())) return "uses a transport that runs a command (ext:: or fd::)";
+	return undefined;
+};
 
 /** Why `value` is not a directory inside a repository, or `undefined` when it is one. */
 const repositoryPathProblem = (value: string): string | undefined => {
 	if (value.trim() === "") return "is empty";
-	if (value.includes("\0")) return "contains a NUL character";
+	const control = controlCharacterProblem(value);
+	if (control !== undefined) return control;
 	if (value.includes("\\")) return "contains a backslash";
 	if (value.startsWith("/") || /^[A-Za-z]:/.test(value)) return "is absolute";
 	if (value.split("/").some((segment) => segment === ".." || segment === ".")) return 'has a "." or ".." segment';
@@ -320,7 +353,7 @@ export const okfitConfigFields = Schema.Struct({
 					description: "The OKF bundle's root directory, relative to the project root.",
 					default: "okf",
 					examples: ["okf"],
-				}),
+				}).check(noControlCharacters),
 			),
 			profile: Schema.optionalKey(
 				Schema.String.annotate({
@@ -442,7 +475,7 @@ export const okfitConfigFields = Schema.Struct({
 					title: "Bundle path",
 					description: "The bundle's root directory, relative to this config file's directory.",
 					examples: ["../shared/okf"],
-				}),
+				}).check(noControlCharacters),
 				access: Schema.optionalKey(Access),
 			}).annotate({ title: "Bundle", description: "A bundle declared directly, with no checkout." }),
 		)
@@ -461,13 +494,36 @@ export const okfitConfigFields = Schema.Struct({
 					title: "Checkout path",
 					description: "Where the checkout sits, relative to this config file's directory.",
 					examples: [".repos/company"],
-				}),
+				}).check(noControlCharacters),
 				kind: Schema.optionalKey(
 					Schema.Literals(["submodule", "clone", "path"]).annotate({
 						title: "Checkout kind",
 						description: "How the checkout is present: a git submodule, a separate clone, or a plain path.",
 						examples: ["submodule"],
 					}),
+				),
+				branch: Schema.optionalKey(
+					Schema.String.annotate({
+						title: "Checkout branch",
+						description:
+							'The remote branch a managed checkout follows. Absent: the remote\'s default branch. A git branch name, as `git check-ref-format --branch` accepts it: no ASCII space or control characters, no "..", no leading "-", none of ~ ^ : ? * [ \\, no leading or trailing "/", no trailing "." or ".lock", no "@{"; "HEAD" is refused.',
+						examples: ["main", "release/1.x"],
+					}).check(GitRef.branchNameCheck),
+				),
+				url: Schema.optionalKey(
+					Schema.String.annotate({
+						title: "Checkout URL",
+						description:
+							"Where to fetch the repository from, when that is not the https URL derived from `repo`: an ssh or scp address, a mirror, GitHub Enterprise, a local path or a file:// URL. `repo` stays the identity references resolve against. May not be empty, hold a control character, start with `-` or use the ext:: or fd:: transports. Not allowed on a submodule from the local config file.",
+						examples: ["git@github.com:owner/name.git"],
+					})
+						.check(noControlCharacters)
+						.check(
+							Schema.makeFilter((value: string) => {
+								const problem = fetchUrlProblem(value);
+								return problem === undefined ? true : `Expected a fetch URL, but ${JSON.stringify(value)} ${problem}`;
+							}),
+						),
 				),
 				bundles: Schema.optionalKey(
 					Schema.Array(ReferenceName).annotate({
@@ -701,9 +757,10 @@ const OkfitConfigWire = RawTable.pipe(
 ) as unknown as Schema.Codec<OkfitConfig, Record<string, unknown>>;
 
 // `ConfigMerge.deep`: plain objects merge key-wise (null-prototype or not), arrays and everything
-// else are atomic, an own key on `override` wins even as `undefined`, prototype keys are dropped.
+// else are atomic, an own key on `override` wins even as `undefined`. It keeps own `__proto__`, `constructor` and
+// `prototype` keys as own data properties, so an unknown top-level table so named still reaches `extensions`.
 const merge = (base: OkfitConfig, override: OkfitConfig): OkfitConfig =>
-	ConfigMerge.deep(base as Record<string, unknown>, override as Record<string, unknown>) as OkfitConfig;
+	ConfigMerge.deep(base as Record<string, unknown>, override as Record<string, unknown>) as unknown as OkfitConfig;
 
 const LINT_KEY: Record<LintCode, LintTableKey> = {
 	"broken-links": "broken_links",

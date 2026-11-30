@@ -86,6 +86,10 @@ const classify = (
  * present root, asking git from the file's own directory because the root is usually another repository. A reference
  * that is absent, missing or leads out of its root never reaches git.
  *
+ * Every git query runs in `@effected/git`'s untrusted mode (the bundle, or a referenced file, can sit in a declared
+ * checkout whose own `.git/config` is not trusted), with `reuse: "scope"`: the whole lint shares one discovery per
+ * repository. A config key the kit cannot pass as `-c` (one holding `=`) is neutralised, so the lint works there too.
+ *
  * @public
  */
 export const lintUntrackedResources = (
@@ -185,4 +189,4 @@ export const lintUntrackedResources = (
 			);
 		}
 		return diagnostics;
-	});
+	}).pipe(Git.withRunOptions({ untrusted: { reuse: "scope" } }));

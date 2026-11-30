@@ -134,6 +134,21 @@ interface Allowed {
 }
 const NOT_A_KEY: ReadonlyArray<Allowed> = [
 	{
+		file: "packages/cli/src/commands/bundles.ts",
+		line: /Flag\.Literals\("kind"/,
+		reason: "the `--kind` flag of `okfit bundles add` (a checkout config key and flag name, not a frontmatter key)",
+	},
+	{
+		file: "packages/cli/src/commands/bundles.ts",
+		line: /Flag\.String\("url"\)/,
+		reason: "the `--url` flag of `okfit bundles add` (a checkout config key and flag name, not a frontmatter key)",
+	},
+	{
+		file: "packages/engine/src/mounts/run.ts",
+		line: /^const SUBMODULE_FIXED_KEYS = /,
+		reason: "the [checkouts.<n>] config keys a local file may not set on a submodule, not frontmatter keys",
+	},
+	{
 		file: "packages/cli/src/render/verify.ts",
 		line: /"entry" : "entries"/,
 		reason: "display word for one removed verification",

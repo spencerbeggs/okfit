@@ -2,9 +2,18 @@ import { assert, describe, it } from "@effect/vitest";
 import { MemoryFileSystem } from "@effected/memfs";
 import { Bundle } from "@okfit/core";
 import { Profiles } from "@okfit/profiles";
-import { Effect, Layer, Path } from "effect";
+import { Effect, Layer, Option, Path } from "effect";
 import type { ScaffoldOptions } from "../../src/init/scaffold.js";
-import { CONFIG_RELATIVE_PATH, configValue, files, targetPaths } from "../../src/init/scaffold.js";
+import {
+	CONFIG_RELATIVE_PATH,
+	KNOWLEDGE_REPO_CONFIG,
+	configValue,
+	files,
+	knowledgeRepoTargets,
+	targetPaths,
+} from "../../src/init/scaffold.js";
+import { withDir } from "../utils/git.js";
+import { setAt, tryResolvedAt, writeTree } from "../utils/set.js";
 
 const OPTIONS: ScaffoldOptions = {
 	projectRoot: "/tmp/my-repo",
@@ -249,5 +258,72 @@ describe("files", () => {
 			);
 			assert.strictEqual(other.indexes.get("")?.title, "Other");
 		}),
+	);
+});
+
+describe("KNOWLEDGE_REPO_CONFIG (okfit init --knowledge-repo)", () => {
+	it("is exactly this text: the schema directive, discovery, no [bundle], a commented [contribute]", () => {
+		assert.strictEqual(
+			KNOWLEDGE_REPO_CONFIG,
+			[
+				"#:schema https://raw.githubusercontent.com/spencerbeggs/okfit/main/schemas/1.0/config.json",
+				"",
+				"[bundle_set]",
+				'discover = ["*/okfit.toml"]',
+				"",
+				"# How to contribute to this knowledge repository. Uncomment to set a policy.",
+				"# [contribute]",
+				'# flow = "pull-request"',
+				'# branch = "okf/{topic}"',
+				'# merge = "auto-squash"',
+				"# signed = true",
+				'# needs_approval = [".github/**", "**/okfit.toml"]',
+				"",
+			].join("\n"),
+		);
+		assert.notInclude(KNOWLEDGE_REPO_CONFIG, "[bundle]");
+	});
+
+	it("targets okfit.toml at the project root and checks all three config names", () => {
+		const { file, paths } = knowledgeRepoTargets("/tmp/kr");
+		assert.strictEqual(file.path, "/tmp/kr/okfit.toml");
+		assert.deepStrictEqual(paths, ["/tmp/kr/.okfit.toml", "/tmp/kr/okfit.toml", "/tmp/kr/.config/okfit.toml"]);
+	});
+
+	it.effect("resolves through the real resolver as a set with no bundle of its own and no issues", () =>
+		withDir("okfit-kr-", (dir) =>
+			Effect.gen(function* () {
+				yield* writeTree(dir, { "okfit.toml": KNOWLEDGE_REPO_CONFIG, "patterns/okfit.toml": '[bundle]\npath = "."\n' });
+				const set = yield* setAt(dir);
+				assert.isTrue(Option.isNone(set.own));
+				assert.deepStrictEqual(set.issues, []);
+				assert.deepStrictEqual(
+					set.bundles.map((bundle) => bundle.name),
+					["patterns"],
+				);
+			}),
+		),
+	);
+
+	it.effect("decodes once the [contribute] block is uncommented", () =>
+		withDir("okfit-kr-", (dir) =>
+			Effect.gen(function* () {
+				const uncommented = KNOWLEDGE_REPO_CONFIG.split("\n")
+					.map((line) => (line.startsWith("# [") || /^# \w+ = /.test(line) ? line.slice(2) : line))
+					.join("\n");
+				assert.include(uncommented, "\n[contribute]\n");
+				yield* writeTree(dir, { "okfit.toml": uncommented });
+				const resolved = yield* tryResolvedAt(dir);
+				assert.deepStrictEqual(resolved.fileConfig.contribute, {
+					flow: "pull-request",
+					branch: "okf/{topic}",
+					merge: "auto-squash",
+					signed: true,
+					needs_approval: [".github/**", "**/okfit.toml"],
+				});
+				assert.deepStrictEqual(resolved.fileConfig.bundle_set, { discover: ["*/okfit.toml"] });
+				assert.isUndefined(resolved.fileConfig.bundle);
+			}),
+		),
 	);
 });

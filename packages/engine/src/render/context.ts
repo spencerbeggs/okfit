@@ -1,7 +1,7 @@
 import type { Access, OkfitConfig } from "@okfit/core";
 import { CONFIG_SCHEMA_VERSION } from "@okfit/core";
 import { Schema } from "effect";
-import type { ContextBundle } from "../config/contextBundles.js";
+import type { ContextBundle, ContextCheckout } from "../config/contextBundles.js";
 import type { BundleState } from "../config/set.js";
 import { JsonConfigSource, SetDiagnosticsField, copyConfigSources } from "./json.js";
 
@@ -95,6 +95,34 @@ export const ContextBundleEnvelope = Schema.Struct({
 export type ContextBundleEnvelope = typeof ContextBundleEnvelope.Type;
 
 /**
+ * One declared checkout of a run over a bundle set, as `context` lists it. `repo` is the normalised identity; `path`
+ * is relative to the project root with `/` separators when inside it, else absolute. `purpose`, `layout`,
+ * `start_here` and `bundles` (the consumer's declared selection) are omitted when the config did not set them.
+ * These text fields come from config files, and a mounted repository's own root config is another repository's content:
+ * a consumer that injects them into a model's context treats them as untrusted data.
+ *
+ * @public
+ */
+export const ContextCheckoutEnvelope = Schema.Struct({
+	name: Schema.String,
+	repo: Schema.String,
+	path: Schema.String,
+	kind: Schema.Literals(["submodule", "clone", "path"]),
+	managed: Schema.Boolean,
+	access: Schema.Literals(["read", "read-write"] satisfies ReadonlyArray<Access>),
+	state: Schema.Literals(["present", "not-mounted", "invalid"]),
+	declared_in: Schema.Literals(["project", "local"]),
+	purpose: Schema.optionalKey(Schema.String),
+	layout: Schema.optionalKey(Schema.String),
+	start_here: Schema.optionalKey(Schema.String),
+	bundles: Schema.optionalKey(Schema.Array(Schema.String)),
+	/** Why `okfit bundles mount` would not act on it although it is declared: a left-over git directory, or a declaration that cannot be managed as written. */
+	blocked: Schema.optionalKey(Schema.Literals(["leftover-module", "config", "not-initialized"])),
+});
+/** @public */
+export type ContextCheckoutEnvelope = typeof ContextCheckoutEnvelope.Type;
+
+/**
  * M-15's envelope: schema 1, snake_case, orientation data only. Distinct
  * from `JsonEnvelope` (`render/json.ts`) — `context` never runs conformance
  * or lint checks, so there is no `diagnostics` array and no `exit_code`
@@ -154,6 +182,8 @@ export const ContextEnvelope = Schema.Struct({
 	trust: Schema.NullOr(ContextTrust),
 	/** Every declared bundle, in declaration order. Present only when the caller read a bundle set. */
 	bundles: Schema.optionalKey(Schema.Array(ContextBundleEnvelope)),
+	/** Every declared checkout, in declaration order. Omitted (never an empty array) when the config declares none. */
+	checkouts: Schema.optionalKey(Schema.Array(ContextCheckoutEnvelope)),
 	/** The config files that were loaded. Present only when the caller read a bundle set. */
 	config_sources: Schema.optionalKey(Schema.Array(JsonConfigSource)),
 });
@@ -185,6 +215,8 @@ export const contextEnvelope = (input: {
 	readonly trust?: ContextTrust;
 	/** `runContextSet`'s bundles; omitted from the envelope when absent. */
 	readonly bundles?: ReadonlyArray<ContextBundle>;
+	/** `runContextSet`'s checkouts; the key is omitted when there are none. */
+	readonly checkouts?: ReadonlyArray<ContextCheckout>;
 	/** `BundleSet.sources`; omitted from the envelope when absent. */
 	readonly configSources?: ReadonlyArray<JsonConfigSource>;
 }): ContextEnvelope => ({
@@ -234,6 +266,25 @@ export const contextEnvelope = (input: {
 					declared_in: bundle.declaredIn,
 					description: bundle.description ?? null,
 					purpose: bundle.purpose ?? null,
+				})),
+			}),
+	...(input.checkouts === undefined || input.checkouts.length === 0
+		? {}
+		: {
+				checkouts: input.checkouts.map((checkout) => ({
+					name: checkout.name,
+					repo: checkout.repo,
+					path: checkout.path,
+					kind: checkout.kind,
+					managed: checkout.managed,
+					access: checkout.access,
+					state: checkout.state,
+					declared_in: checkout.declaredIn,
+					...(checkout.purpose === undefined ? {} : { purpose: checkout.purpose }),
+					...(checkout.layout === undefined ? {} : { layout: checkout.layout }),
+					...(checkout.startHere === undefined ? {} : { start_here: checkout.startHere }),
+					...(checkout.bundles === undefined ? {} : { bundles: [...checkout.bundles] }),
+					...(checkout.blocked === undefined ? {} : { blocked: checkout.blocked }),
 				})),
 			}),
 	...(input.configSources === undefined ? {} : { config_sources: copyConfigSources(input.configSources) }),

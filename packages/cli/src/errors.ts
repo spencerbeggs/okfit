@@ -6,9 +6,11 @@ import {
 	BundleSetConfigError,
 	ConfigMalformedError,
 	ConfigPathNotFoundError,
+	DeclareCheckoutError,
 	DocumentPathError,
 	InitOverwriteError,
 	NotAPublicationError,
+	ProjectGitError,
 	PublicationNotFoundError,
 	QueryConceptNotFoundError,
 	QuerySelectionError,
@@ -16,6 +18,7 @@ import {
 	SyncPlanStaleError,
 	SyncPublicationConflictError,
 	UnknownBundleError,
+	UnknownCheckoutError,
 	VerifyConceptNotFoundError,
 	VerifyContentUnhashableError,
 	VerifyNotCurrentError,
@@ -24,6 +27,7 @@ import {
 	VerifyStatusUnknownError,
 	VerifyUnsupportedFrontmatterError,
 } from "@okfit/engine";
+import { InitAddBundleError, InitNestedError, InitUsageError } from "./internal/init-usage.js";
 import { InitBoundaryError } from "./internal/initBoundary.js";
 import { InitBundleDirError } from "./internal/initWizard.js";
 import { DocumentStdinIsTerminalError } from "./internal/stdin.js";
@@ -145,7 +149,13 @@ export const renderFailure = (error: unknown, details: FailureDetails): Readonly
 	// a bundle set that cannot exist. Each message already names the bundles or declarations involved.
 	if (error instanceof UnknownBundleError) return [`error: ${error.message}`];
 	if (error instanceof BundleReadOnlyError) return [`error: ${error.message}`];
-	if (error instanceof BundleSetConfigError) return [`error: ${error.message}`];
+	if (error instanceof BundleSetConfigError) return [`error: ${oneLine(error.message)}`];
+	// `okfit bundles mount|update` named a checkout the set does not declare (exit 64): the message lists the declared ones.
+	// Git could not be asked about the project's own repository (exit 1): git's own message.
+	if (error instanceof ProjectGitError) return [`error: ${oneLine(error.message)}`];
+	if (error instanceof UnknownCheckoutError) return [`error: ${oneLine(error.message)}`];
+	// `okfit bundles add` refused a declaration (exit 64): the message says which rule and what to do instead.
+	if (error instanceof DeclareCheckoutError) return [`error: ${oneLine(error.message)}`];
 	if (error instanceof InitOverwriteError) {
 		return [
 			"error: refusing to overwrite existing files:",
@@ -154,6 +164,8 @@ export const renderFailure = (error: unknown, details: FailureDetails): Readonly
 		];
 	}
 	if (error instanceof InitBundleDirError) return [`error: ${error.message}`];
+	if (error instanceof InitUsageError || error instanceof InitAddBundleError || error instanceof InitNestedError)
+		return [`error: ${error.message}`];
 	if (error instanceof InitBoundaryError) return [`error: ${error.message}`];
 	if (error instanceof ValidateUsageError) return [`error: ${error.message}`];
 	if (error instanceof VerifyConceptNotFoundError) return [`error: ${oneLine(error.message)}`];

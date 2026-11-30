@@ -1,7 +1,7 @@
 ---
 type: Roadmap
 title: Several bundles, mounted bundles and visibility
-description: "The epic that lets okfit work on more than one bundle and on a bundle in another repository: slice 1 (the bundle set, the local config and named references) is built; mounts, submit and settle, front ends and plugin routers, the separate action repository, and code in another repository remain."
+description: "The epic that lets okfit work on more than one bundle and on a bundle in another repository: slice 1 (the bundle set, the local config and named references) and slice 2 (mounts) are built, unreleased; submit and settle, front ends and plugin routers, the separate action repository, and code in another repository remain."
 status: draft
 x-okfit-gate: A code repository mounts two bundles from a private knowledge repository, an agent reads both and writes to the one it is allowed to, okfit validate reports on each bundle and on the references between them, and the same repository checked out without the mounts still works.
 stale_after: 2027-02-27T00:00:00Z
@@ -17,10 +17,10 @@ sources:
     title: The bundle set model slice 1 built.
 generated:
   by: okfit/claude-code
-  at: 2026-11-29T06:10:17Z
+  at: 2026-11-30T02:54:54Z
 x-okfit-integrity:
   generated:
-    body: b52871da8a6dfbe2
+    body: 7edc83374fbc83dc
 ---
 
 # Several bundles, mounted bundles and visibility
@@ -40,8 +40,10 @@ governs](../decisions/config-authority.md), [the per-bundle project
 root](../decisions/per-bundle-project-root.md), [profiles per
 bundle](../decisions/per-bundle-profiles.md), [the local config
 file](../decisions/local-config-file.md), [access](../decisions/bundle-access.md),
-[a missing mount](../decisions/missing-mounts.md) and [concurrent
-writers](../decisions/concurrent-writers.md). A repository with one bundle at
+[a missing mount](../decisions/missing-mounts.md), [concurrent
+writers](../decisions/concurrent-writers.md), [managed
+checkouts](../decisions/managed-checkouts.md), [mount
+pins](../decisions/mount-pins.md) and [untrusted git](../decisions/untrusted-checkout-git.md). A repository with one bundle at
 `okf/` keeps working with no change throughout.
 
 ## Slice 1: the bundle set, local config and references (built)
@@ -64,15 +66,30 @@ Still open from slice 1: the dogfood step, adding the sandbox knowledge reposito
 as a hand-made submodule of this repository and validating it from its root config,
 waits on the repository being created.
 
-## Slice 2: mounts
+## Slice 2: mounts (built, not yet released)
 
-`okfit bundles` lists state (present, missing, behind, ahead, dirty) and makes
-declared checkouts present and current: submodule add, sparse selection reapplied
-from config, fast-forward only, never discarding work, and the same for an ignored
-clone kept out of history through `.git/info/exclude`. Authentication is the
-user's git setup; a fetch that fails for lack of access reports "unavailable" and
-exits clean. Orientation fields (`purpose`, `layout`, `start_here`) reach the agent
-at session start. `okfit init` can start a knowledge repository and add a mount.
+Delivered on `feat/bundle-mounts`; the release is held with slice 1 (issue 447).
+`okfit bundles` lists each declared checkout and where it stands and changes
+nothing (offline unless `--fetch`). `bundles mount` makes a managed checkout
+present (a submodule add or init, or a clone kept out of history through
+`.git/info/exclude`) at its pinned commit; `bundles update` fast-forwards and,
+for a submodule, stages the new pin; `bundles add <repo>` validates, writes the
+`[checkouts.<name>]` table (project config, or the local file with `--local`)
+and mounts it. okfit never commits, never discards work, and skips what it
+cannot vouch for; a remote that refuses access is `unavailable` and exit 0.
+Only `kind = "submodule"` or `"clone"` is managed. `okfit init
+--knowledge-repo` and `init --add-bundle <name>` start a knowledge repository and
+add a bundle to it, `okfit context` lists the checkouts, and the session-start
+hook names them. The config schema stays 1.0 with the optional `url` and
+`branch` keys of a checkout. Decisions: [managed
+checkouts](../decisions/managed-checkouts.md), [mount
+pins](../decisions/mount-pins.md), [untrusted git in a
+checkout](../decisions/untrusted-checkout-git.md); the CI procedure is
+[Mount bundles in CI](../runbooks/mount-bundles-in-ci.md).
+
+Not in this slice: authentication beyond the user's git setup, a manifest shared
+with silk's `.repos/`, and any descent into a mounted repository's own
+submodules.
 
 ## Slice 3: submit, settle and access enforcement
 

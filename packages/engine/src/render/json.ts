@@ -162,7 +162,7 @@ export const JsonErrorEnvelope = Schema.Struct({
 	okfit_version: Schema.String,
 	engine_version: Schema.String,
 	distribution: DistributionField,
-	exit_code: Schema.Literals([3, 64]),
+	exit_code: Schema.Literals([1, 3, 64]),
 	error: Schema.Struct({ tag: Schema.String, message: Schema.String }),
 });
 /** @public */
@@ -267,14 +267,15 @@ const tagOf = (error: unknown): string => {
 
 /**
  * The `[Runtime.errorExitCode]` marker's value when it is present and is one
- * of the two exit codes the JSON error envelope can carry; `3` otherwise
+ * of the three exit codes the JSON error envelope can carry (`1` for a git failure, `3`, `64`); `3` otherwise
  * (the envelope's own default, distinct from `Runtime.getErrorExitCode`'s
  * process-level default of `1`).
  */
-const exitCodeOf = (error: unknown): 3 | 64 => {
+const exitCodeOf = (error: unknown): 1 | 3 | 64 => {
 	if (typeof error === "object" && error !== null && Runtime.errorExitCode in error) {
 		const code = (error as Record<PropertyKey, unknown>)[Runtime.errorExitCode];
 		if (code === 64) return 64;
+		if (code === 1) return 1;
 	}
 	return 3;
 };

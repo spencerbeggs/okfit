@@ -299,6 +299,36 @@ describe("resolveBundleSet: checkouts", () => {
 			}),
 		),
 	);
+
+	it.effect("carries branch, managed, bundles, layout, startHere and repoRaw", () =>
+		withDir("okfit-set-", (dir) =>
+			Effect.gen(function* () {
+				yield* writeTree(dir, {
+					"okfit.toml": `${consumer("")}[checkouts.sub]\nrepo = "o/sub"\npath = ".repos/sub"\nkind = "submodule"\nbranch = "release/1.x"\nbundles = ["aa", "bb"]\nlayout = "Flat."\nstart_here = "docs/index.md"\n[checkouts.cl]\nrepo = "https://github.com/o/cl.git"\npath = ".repos/cl"\nkind = "clone"\n[checkouts.pa]\nrepo = "o/pa"\npath = ".repos/pa"\nkind = "path"\n`,
+				});
+				const set = yield* setAt(dir);
+				const byName = new Map(set.checkouts.map((c) => [c.name, c]));
+				const sub = byName.get("sub");
+				assert.strictEqual(sub?.managed, true);
+				assert.deepStrictEqual(sub?.branch, Option.some("release/1.x"));
+				assert.deepStrictEqual(sub?.bundles, Option.some(["aa", "bb"]));
+				assert.deepStrictEqual(sub?.layout, Option.some("Flat."));
+				assert.deepStrictEqual(sub?.startHere, Option.some("docs/index.md"));
+				assert.strictEqual(sub?.repoRaw, "o/sub");
+				const cl = byName.get("cl");
+				assert.strictEqual(cl?.managed, true);
+				assert.strictEqual(cl?.repoRaw, "https://github.com/o/cl.git");
+				assert.notStrictEqual(cl?.repo, cl?.repoRaw);
+				assert.deepStrictEqual(cl?.branch, Option.none());
+				assert.deepStrictEqual(cl?.bundles, Option.none());
+				assert.deepStrictEqual(cl?.layout, Option.none());
+				assert.deepStrictEqual(cl?.startHere, Option.none());
+				assert.strictEqual(byName.get("pa")?.managed, false);
+				assert.strictEqual(byName.get("shared")?.managed, false);
+				assert.strictEqual(byName.get("shared")?.kind, "path");
+			}),
+		),
+	);
 });
 
 describe("resolveBundleSet: governing config", () => {
@@ -451,6 +481,33 @@ describe("resolveBundleSet: access, declaredIn", () => {
 				const set = yield* setAt(dir);
 				assert.strictEqual(entryNamed(set, "rw").access, "read-write");
 				assert.strictEqual(entryNamed(set, "ro").access, "read");
+			}),
+		),
+	);
+
+	it.effect("the new checkout fields follow the local overlay and a not-mounted state", () =>
+		withDir("okfit-set-", (dir) =>
+			Effect.gen(function* () {
+				yield* writeTree(dir, {
+					"okfit.toml": '[checkouts.proj]\nrepo = "o/proj"\npath = "proj"\nkind = "clone"\nbranch = "main"\n',
+					"okfit.local.toml":
+						'[checkouts.proj]\nrepo = "o/proj"\npath = "proj"\nkind = "clone"\nbranch = "dev"\n[checkouts.mine]\nrepo = "o/mine"\npath = "mine"\nkind = "submodule"\nbranch = "x"\nbundles = ["aa"]\nlayout = "L"\nstart_here = "s.md"\n',
+				});
+				const set = yield* setAt(dir);
+				const byName = new Map(set.checkouts.map((c) => [c.name, c]));
+				const mine = byName.get("mine");
+				assert.strictEqual(mine?.declaredIn, "local");
+				assert.strictEqual(mine?.state, "not-mounted");
+				assert.strictEqual(mine?.managed, true);
+				assert.deepStrictEqual(mine?.branch, Option.some("x"));
+				assert.deepStrictEqual(mine?.bundles, Option.some(["aa"]));
+				assert.deepStrictEqual(mine?.layout, Option.some("L"));
+				assert.deepStrictEqual(mine?.startHere, Option.some("s.md"));
+				const proj = byName.get("proj");
+				assert.strictEqual(proj?.declaredIn, "project");
+				assert.deepStrictEqual(proj?.branch, Option.some("dev"));
+				assert.strictEqual(proj?.managed, true);
+				assert.strictEqual(proj?.state, "not-mounted");
 			}),
 		),
 	);
@@ -701,6 +758,9 @@ describe("resolveBundleSet: duplicates", () => {
 				assert.strictEqual(error.declarations.length, 2);
 				assert.isTrue(error.declarations.some((d) => d.includes("[bundle]")));
 				assert.isTrue(error.declarations.some((d) => d.includes("[bundles.dup]")));
+				// the structured holders: both are the project's own bundles, so neither names a checkout
+				assert.strictEqual(error.holders?.length, 2);
+				assert.isTrue(error.holders?.every((holder) => holder.checkout === undefined && holder.path !== ""));
 			}),
 		),
 	);
@@ -756,6 +816,23 @@ describe("resolveBundleSet: robustness", () => {
 				assert.strictEqual(set.issues[0]?.code, "bundle-config-invalid");
 				assert.strictEqual(set.issues[0]?.file, join(dir, "bundles/shared/okfit.toml"));
 				assert.include(set.issues[0]?.message ?? "", "were not resolved");
+				// the checkout's own entry says the same words, so a list can show why it contributes nothing
+				assert.strictEqual(set.checkouts[0]?.bundlesProblem, set.issues[0]?.message);
+			}),
+		),
+	);
+
+	it.effect("a checkout whose root config reads fine carries no bundlesProblem", () =>
+		withDir("okfit-set-", (dir) =>
+			Effect.gen(function* () {
+				yield* writeTree(dir, {
+					"okfit.toml": consumer,
+					"bundles/shared/okfit.toml": OWN_ROOT,
+					"bundles/shared/kit/okfit.toml": OWN,
+				});
+				const set = yield* setAt(dir);
+				assert.isUndefined(set.checkouts[0]?.bundlesProblem);
+				assert.isFalse("bundlesProblem" in (set.checkouts[0] ?? {}));
 			}),
 		),
 	);

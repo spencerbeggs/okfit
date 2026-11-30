@@ -1,6 +1,7 @@
 import type { GitCommandError, NotARepositoryError } from "@effected/git"; // GIT/index.d.ts:800, :778
 import { Git } from "@effected/git"; // GIT/index.d.ts:65, :2054; log :1700
 import { Timestamp } from "@okfit/core"; // CORE/Timestamp.ts:19
+import type { FileSystem, Path } from "effect";
 import { Context, Effect, Layer, Schema } from "effect"; // EF/index.ts:112, :147, :152, :292, :522
 import type { ChildProcessSpawner } from "effect/process"; // EF/process/index.ts:18
 
@@ -130,10 +131,15 @@ export class GitHistory extends Context.Service<GitHistory, GitHistoryShape>()("
 	 * an unmatched pathspec to the empty array and classifies `not a git repository` as `NotARepositoryError`
 	 * (both pass through unchanged); every other failure becomes `GitHistoryError`, including the one
 	 * `Git.log` itself produces when its own 30 s spawn timeout expires (`@effected/git`'s `GIT_TIMEOUT`
-	 * ceiling, not this adapter's) — `Git.log` never lets a bare `Cause.TimeoutError` escape. The CLI
-	 * provides `ChildProcessSpawner` through `NodeServices.layer` (P-30).
+	 * ceiling, not this adapter's) — `Git.log` never lets a bare `Cause.TimeoutError` escape. Like `Git.layer`, it asks for
+	 * `FileSystem` and `Path` beside `ChildProcessSpawner` when it is built; the CLI provides all three through
+	 * `NodeServices.layer` (P-30).
 	 */
-	static readonly layer: Layer.Layer<GitHistory, never, ChildProcessSpawner.ChildProcessSpawner> = Layer.effect(
+	static readonly layer: Layer.Layer<
+		GitHistory,
+		never,
+		ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem | Path.Path
+	> = Layer.effect(
 		// EF/Layer.ts:1014
 		GitHistory,
 		Effect.gen(function* () {

@@ -35,11 +35,17 @@ describe("okfit's own okf/ bundle declares OKF 0.3", () => {
 				okf_version: string | null;
 				summary: { migration_findings: number };
 			}
-			const targeted = yield* runOkfit(["validate", "--root", REPO_ROOT, "--target", "0.3", "--format", "json"], {
+			const targeted = yield* runOkfit(
+				["validate", "--root", REPO_ROOT, "--bundle", "okf", "--target", "0.3", "--format", "json"],
+				{
+					cwd: REPO_ROOT,
+					env,
+				},
+			);
+			const plain = yield* runOkfit(["validate", "--root", REPO_ROOT, "--bundle", "okf", "--format", "json"], {
 				cwd: REPO_ROOT,
 				env,
 			});
-			const plain = yield* runOkfit(["validate", "--root", REPO_ROOT, "--format", "json"], { cwd: REPO_ROOT, env });
 			assert.strictEqual(targeted.exitCode, 0);
 			const withTarget = JSON.parse(targeted.stdout) as Body;
 			const without = JSON.parse(plain.stdout) as Body;
@@ -65,7 +71,7 @@ describe("okfit's own okf/ bundle: okfit validate (F-13 case a)", () => {
 		"exits 0 with no errors over the real bundle (warnings are reported by `pnpm okf:check`, not asserted here)",
 		() =>
 			Effect.gen(function* () {
-				const result = yield* runOkfit(["validate", "--root", REPO_ROOT, "--format", "json"], {
+				const result = yield* runOkfit(["validate", "--root", REPO_ROOT, "--bundle", "okf", "--format", "json"], {
 					cwd: REPO_ROOT,
 					env: {
 						PATH: process.env.PATH ?? "",

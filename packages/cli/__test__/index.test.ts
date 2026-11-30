@@ -9,8 +9,11 @@ import * as Barrel from "../src/index.js";
 const VALUES = [
 	"CLI_VERSION",
 	"DocumentStdinIsTerminalError",
+	"InitAddBundleError",
 	"InitBoundaryError",
 	"InitBundleDirError",
+	"InitNestedError",
+	"InitUsageError",
 	"ValidateUsageError",
 	"annotationDir",
 	"human",

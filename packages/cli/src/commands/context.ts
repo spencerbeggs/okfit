@@ -3,6 +3,8 @@ import { CurrentDistribution } from "@effected/kit";
 import {
 	ContextEnvelope,
 	Now,
+	adviseCheckouts,
+	applyCheckoutReports,
 	collect,
 	contextEnvelope,
 	describesOwnBundle,
@@ -18,6 +20,7 @@ import { Command, Flag } from "effect/cli";
 import { bundleFlag, noLocalFlag, verboseFlag } from "../internal/bundle-flag.js";
 import {
 	exitForNamedInvalid,
+	notMountedLine,
 	presentOf,
 	printSources,
 	resolveSet,
@@ -25,6 +28,7 @@ import {
 	unavailableLines,
 } from "../internal/bundle-set.js";
 import { Format, withFormat } from "../internal/format.js";
+import { MountLayer } from "../internal/mount-layer.js";
 import { rootFlag } from "../internal/root.js";
 import { humanContext } from "../render/context.js";
 import { CLI_VERSION } from "../version.js";
@@ -117,20 +121,29 @@ export const contextCommand = Command.make(
 				// when given, else null. A bundle with its own config reports that file.
 				// A config that declares only a set (no `[bundle]`) has no bundle of its own: the single-bundle fields
 				// describe none, and `config_path` is the project's file, not the first bundle's.
-				const configPath =
-					isOwn || ownless
-						? Option.match(discovered, {
-								onNone: () => (Option.isSome(input.config) ? input.config.value : null),
-								onSome: (source) => source.path,
-							})
-						: (primary?.configPath ?? null);
+				const projectConfigPath = Option.match(discovered, {
+					onNone: () => (Option.isSome(input.config) ? input.config.value : null),
+					onSome: (source) => source.path,
+				});
+				// A bundle selected by name that has no config file of its own is still governed by the config that was
+				// resolved for the project: say that one, not `(none)`.
+				const configPath = isOwn || ownless ? projectConfigPath : (primary?.configPath ?? projectConfigPath);
 
 				// Important 1 (final review): profile_requested is null only when
 				// no config file was found at all (configPath null); otherwise it is
 				// resolveProjectConfig's own profileName, after the K-4 default
 				// rule, regardless of whether that name resolved to a known profile.
+				// A bundle with no config file of its own (reported with the project's file above) requested no profile
+				// either: its `profileName` is the default nobody asked for, so it stays null.
+				const requestedNone = !isOwn && configPath !== null && primary?.configPath === undefined;
 				const profileRequested =
-					configPath === null ? null : isOwn ? resolved.profileName : (primary?.profileName ?? null);
+					configPath === null
+						? null
+						: isOwn
+							? resolved.profileName
+							: primary?.configPath === undefined
+								? null
+								: (primary.profileName ?? null);
 
 				// Opt-in: only `--trust` loads the bundle; the default path stays a single stat.
 				// A project with no bundle yet (index.md missing) has nothing to summarize:
@@ -144,13 +157,22 @@ export const contextCommand = Command.make(
 						: undefined;
 
 				const declared = yield* runContextSet({ set });
+				// What `bundles` says about each checkout, read cheaply: an invalid declaration stays invalid and a leftover
+				// module directory is not offered a mount command. Orientation never fails on it.
+				const checkouts = yield* adviseCheckouts(set).pipe(
+					Effect.map((reports) => applyCheckoutReports(declared.checkouts, reports)),
+					Effect.provide(MountLayer),
+					Effect.catch(() => Effect.succeed(declared.checkouts)),
+					Effect.catchDefect(() => Effect.succeed(declared.checkouts)),
+				);
 
 				const envelope = contextEnvelope({
 					cliVersion: CLI_VERSION,
 					projectRoot,
 					bundleRoot: unloadable ? null : bundleRoot,
 					configPath,
-					profile: ownless ? null : Option.match(profile, { onNone: () => null, onSome: (p) => p.name }),
+					profile:
+						ownless || requestedNone ? null : Option.match(profile, { onNone: () => null, onSome: (p) => p.name }),
 					profileRequested: ownless ? null : profileRequested,
 					indexPath: unloadable ? null : indexPath,
 					indexExists: unloadable ? false : indexExists,
@@ -159,6 +181,7 @@ export const contextCommand = Command.make(
 						? { extensions: {}, ...(resolved.config.actors === undefined ? {} : { actors: resolved.config.actors }) }
 						: merged,
 					bundles: declared.bundles,
+					checkouts,
 					configSources: set.sources,
 					...(trust === undefined ? {} : { trust }),
 				});
@@ -180,10 +203,16 @@ export const contextCommand = Command.make(
 						primary !== undefined && primary.state === "invalid" && !ownless
 							? `bundle "${primary.name}" is invalid and was not loaded`
 							: undefined;
-					for (const contextLine of humanContext(
-						envelope,
-						unloadableLine === undefined ? undefined : { unloadable: unloadableLine },
-					)) {
+					// One bundle's context prints no `bundles:` list, so a named bundle that is not mounted is told at the top.
+					const notMounted =
+						project.named && !isOwn && primary !== undefined && primary.state === "not-mounted"
+							? notMountedLine(set, primary, path)
+							: undefined;
+					for (const contextLine of humanContext(envelope, {
+						...(unloadableLine === undefined ? {} : { unloadable: unloadableLine }),
+						...(setFindings.noBundles === undefined ? {} : { noBundles: setFindings.noBundles }),
+						...(notMounted === undefined ? {} : { notMounted }),
+					})) {
 						yield* Console.log(contextLine);
 					}
 					for (const text of setFindings.lines) yield* Console.log(text);
