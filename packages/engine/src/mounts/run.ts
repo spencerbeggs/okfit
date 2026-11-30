@@ -5,8 +5,8 @@ import { Effect, FileSystem, Option, Path, Runtime, Schema } from "effect";
 import type { BundleSet, BundleState, CheckoutEntry } from "../config/set.js";
 import { BundleSetConfigError } from "../config/set.js";
 import { withinRoot } from "../validate/repository.js";
-import type { MountAction, MountGitError, MountOutcome, MountSkipReason, MountSpec, MountState } from "./plumbing.js";
-import { MountPlumbing } from "./plumbing.js";
+import type { MountAction, MountOutcome, MountSkipReason, MountSpec, MountState } from "./plumbing.js";
+import { MountGitError, MountPlumbing } from "./plumbing.js";
 
 /**
  * `names` named a checkout the set does not declare.
@@ -102,6 +102,8 @@ export interface CheckoutReport {
 	readonly fileInTheWay?: true;
 	/** The path has a `.git` of its own whose config points the work tree at another directory (state `unmanaged-directory`): it is left alone. */
 	readonly worktreeElsewhere?: true;
+	/** The path has a `.git` of its own that git cannot use (a corrupt one; state `unmanaged-directory`): it is left alone. */
+	readonly unusableGit?: true;
 	/**
 	 * Why the checkout's bundles were not resolved (its root `okfit.toml` does not parse, a discovery pattern does not
 	 * compile, a link leaves it): the set's own words, as `validate` reports them. Absent when nothing went wrong; the
@@ -159,15 +161,24 @@ const stateOf = (
 	readonly leftover: Option.Option<string>;
 	readonly file: boolean;
 	readonly elsewhere: boolean;
+	readonly unusable: boolean;
 } =>
 	state._tag === "Repository"
-		? { state: "present", git: Option.some(state), leftover: Option.none(), file: false, elsewhere: false }
+		? {
+				state: "present",
+				git: Option.some(state),
+				leftover: Option.none(),
+				file: false,
+				elsewhere: false,
+				unusable: false,
+			}
 		: {
 				state: state._tag === "Missing" ? "missing" : "unmanaged-directory",
 				git: Option.none(),
 				leftover: Option.fromNullishOr(state._tag === "Missing" ? state.leftoverModule : undefined),
 				file: state._tag === "Directory" && state.file === true,
 				elsewhere: state._tag === "Directory" && state.worktreeElsewhere === true,
+				unusable: state._tag === "Directory" && state.unusableGit === true,
 			};
 
 /** The repository that owns `.gitmodules` and `.git/info/exclude` for a top-level checkout. */
@@ -364,6 +375,7 @@ const run = (set: BundleSet, names: ReadonlyArray<string>, mode: Mode) =>
 				leftoverModule: found.leftover,
 				...(found.file ? { fileInTheWay: true as const } : {}),
 				...(found.elsewhere ? { worktreeElsewhere: true as const } : {}),
+				...(found.unusable ? { unusableGit: true as const } : {}),
 			};
 		};
 		const report = (
@@ -417,6 +429,25 @@ const run = (set: BundleSet, names: ReadonlyArray<string>, mode: Mode) =>
 			branch: entry.branch,
 		});
 
+		/**
+		 * Whether a repository sits at a submodule's path although git does not have that submodule initialised (the project
+		 * registers none, or registers it uninitialised): `mount` would skip it. Reads only `.gitmodules` and `git submodule
+		 * status`, which run nothing in a nested repository.
+		 */
+		const strandedAt = (spec: MountSpec): Effect.Effect<boolean, MountGitError> =>
+			Effect.gen(function* () {
+				if (!(yield* fs.exists(path.join(spec.path, ".git")).pipe(Effect.orElseSucceed(() => false)))) return false;
+				const sub = yield* git
+					.submoduleState(spec.superproject, path.relative(spec.superproject, spec.path))
+					.pipe(
+						Effect.mapError(
+							(error) =>
+								new MountGitError({ checkout: spec.path, operation: "submodule-state", message: error.message }),
+						),
+					);
+				return Option.isNone(sub) || (!sub.value.initialized && !sub.value.conflicted);
+			});
+
 		const one = (entry: CheckoutEntry): Effect.Effect<CheckoutReport> => {
 			const problem = problems.get(entry.name);
 			if (problem !== undefined) {
@@ -433,7 +464,11 @@ const run = (set: BundleSet, names: ReadonlyArray<string>, mode: Mode) =>
 			const quick = mode._tag === "list" && mode.quick === true && entry.state !== "not-mounted";
 			const inspected = (fetch: boolean): Effect.Effect<CheckoutReport, MountGitError> =>
 				quick
-					? Effect.succeed(report(entry, {}))
+					? entry.managed && entry.kind === "submodule"
+						? Effect.map(strandedAt(spec), (stranded) =>
+								report(entry, stranded ? { reason: Option.some("not-initialized" as const) } : {}),
+							)
+						: Effect.succeed(report(entry, {}))
 					: // An unmanaged checkout that is not mounted is `missing` with no call. A managed one is asked (read-only, never
 						// fetched) so the report can say why a `mount` will skip it (a leftover module directory).
 						entry.state === "not-mounted" && !entry.managed

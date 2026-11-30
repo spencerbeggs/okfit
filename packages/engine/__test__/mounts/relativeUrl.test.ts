@@ -1,4 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
+import { GitRemote } from "@effected/git";
 import { Option } from "effect";
 import { resolveRelativeUrl } from "../../src/mounts/relativeUrl.js";
 
@@ -22,6 +23,13 @@ describe("resolveRelativeUrl: the way git submodule resolves it", () => {
 		["file:// url", "file:///tmp/rel/super.git", "../sub.git", "file:///tmp/rel/sub.git"],
 		["a local path base", "/tmp/rel/super", "../sub.git", "/tmp/rel/sub.git"],
 		["ssh url with a port", "ssh://git@h:2222/o/super.git", "../sub.git", "ssh://git@h:2222/o/sub.git"],
+		[
+			"a trailing slash on the relative part is dropped, as git does",
+			"https://github.com/o/super.git",
+			"../sub/",
+			"https://github.com/o/sub",
+		],
+		["a trailing slash on a scp result too", "git@h:o/super.git", "../x.git/", "git@h:o/x.git"],
 		["not relative: returned as it is", "https://h/o/super.git", "https://other/x.git", "https://other/x.git"],
 		["not relative: absolute path", "https://h/o/super.git", "/srv/sub.git", "/srv/sub.git"],
 		["too many ..: the host cannot be left", "https://h/o/super.git", "../../../sub.git", undefined],
@@ -33,4 +41,11 @@ describe("resolveRelativeUrl: the way git submodule resolves it", () => {
 			assert.strictEqual(resolved(base, relative), expected);
 		});
 	}
+});
+
+describe("the comparison the plumbing makes after resolving", () => {
+	it("treats a trailing slash as the same repository", () => {
+		assert.isTrue(GitRemote.sameRepository("https://h/o/x/", "https://h/o/x"));
+		assert.isTrue(GitRemote.sameRepository("https://h/o/x.git/", "https://h/o/x.git"));
+	});
 });

@@ -57,6 +57,8 @@ export type MountState =
 			 * another directory, so this is not the top of a work tree of its own: nothing is run in it.
 			 */
 			readonly worktreeElsewhere?: true;
+			/** The path has a `.git` of its own that git cannot use (a corrupt one), and no `core.worktree`: nothing is run in it. */
+			readonly unusableGit?: true;
 	  }
 	| {
 			readonly _tag: "Repository";
@@ -542,8 +544,14 @@ const make = Effect.gen(function* () {
 				));
 			if (!own) {
 				const hasGit = yield* fs.exists(path.join(spec.path, ".git")).pipe(Effect.orElseSucceed(() => false));
-				// A directory that is not a repository but sits inside one (the project's) has no `.git` of its own.
-				return { _tag: "Directory", worktreeElsewhere: hasGit && Option.isSome(identity) } as const;
+				// A directory that is not a repository but sits inside one (the project's) has no `.git` of its own. One that has
+				// a `.git` either names a work tree elsewhere (`core.worktree` is really set) or has a `.git` git cannot use.
+				const elsewhere =
+					hasGit &&
+					Option.isSome(
+						Option.flatten(yield* git.configGet(spec.path, "core.worktree", { scope: "local" }).pipe(Effect.option)),
+					);
+				return { _tag: "Directory", worktreeElsewhere: elsewhere, unusableGit: hasGit && !elsewhere } as const;
 			}
 
 			const work = yield* git.workTreeState(spec.path).pipe(Effect.mapError(fail(spec, "work-tree-state")));
@@ -586,7 +594,9 @@ const make = Effect.gen(function* () {
 			if (checkout._tag === "Directory") {
 				return checkout.worktreeElsewhere
 					? ({ _tag: "Directory", worktreeElsewhere: true } as const)
-					: ({ _tag: "Directory" } as const);
+					: checkout.unusableGit
+						? ({ _tag: "Directory", unusableGit: true } as const)
+						: ({ _tag: "Directory" } as const);
 			}
 			const { work, branch, counts, changes } = checkout;
 			let urlMismatch = checkout.urlMismatch;

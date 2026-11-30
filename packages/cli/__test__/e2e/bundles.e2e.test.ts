@@ -1833,6 +1833,18 @@ describe("okfit: no command runs a nested repository's programs through the proj
 					assert.strictEqual(out.exitCode, 0, `${args.join(" ")}: ${out.stderr}`);
 					assert.deepStrictEqual(fired(), [], args.join(" "));
 				}
+				// and context knows the hand clone is not initialised, from `submodule status` alone
+				const context = JSON.parse((yield* run(sandbox, ["context", "--format", "json"])).stdout) as {
+					checkouts: ReadonlyArray<{ name: string; state: string; blocked?: string }>;
+				};
+				assert.deepStrictEqual(
+					context.checkouts.map((c) => [c.name, c.state, c.blocked]),
+					[
+						["aa", "present", undefined],
+						["bb", "present", "not-initialized"],
+					],
+				);
+				assert.deepStrictEqual(fired(), []);
 			}),
 	);
 });

@@ -146,7 +146,9 @@ const stateLines = (report: CheckoutReport): ReadonlyArray<string> => {
 					? `a file is in the way at ${oneLine(report.path)}`
 					: report.worktreeElsewhere === true
 						? "not the top of a work tree of its own (its git directory points at a work tree elsewhere)"
-						: "not a repository of its own (plain directory)",
+						: report.unusableGit === true
+							? "not a repository git can use (it has a .git that git cannot use)"
+							: "not a repository of its own (plain directory)",
 			];
 		case "invalid":
 			return [`invalid: ${detail ?? REASON_WORDS.invalid}`];
@@ -213,7 +215,9 @@ const reasonWords = (reason: BundlesReason, name: string, report: CheckoutReport
 			? `a file is in the way at ${oneLine(report.path)}`
 			: reason === "not-a-repository" && report.worktreeElsewhere === true
 				? "its git directory points at a work tree elsewhere"
-				: REASON_WORDS[reason];
+				: reason === "not-a-repository" && report.unusableGit === true
+					? "it has a .git that git cannot use"
+					: REASON_WORDS[reason];
 
 /** The most code points of an error text with no git line in it that a human line carries. */
 const ERROR_WIDTH = 300;

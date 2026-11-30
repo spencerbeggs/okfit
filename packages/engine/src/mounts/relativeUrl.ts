@@ -38,6 +38,7 @@ export const resolveRelativeUrl = (base: string, relative: string): Option.Optio
 			remaining = remaining.slice(2);
 		} else break;
 	}
-	const joined = [...segments, remaining].join("/");
+	// git strips one trailing `/` from what it resolves (`../x/` names `.../o/x`).
+	const joined = [...segments, remaining.replace(/\/$/, "")].join("/");
 	return Option.some(`${prefix}${absolute || scheme !== null ? "/" : ""}${joined}`);
 };

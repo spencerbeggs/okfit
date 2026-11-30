@@ -49,4 +49,23 @@ layer(PlumbingLive)("MountPlumbing: a clone whose git directory points at a work
 			assert.isUndefined(state._tag === "Directory" ? state.worktreeElsewhere : true);
 		}),
 	);
+
+	it.effect("a corrupt .git (garbage HEAD) is NOT said to point elsewhere: it is a .git git cannot use", () =>
+		Effect.gen(function* () {
+			const plumbing = yield* MountPlumbing;
+			const w = yield* makeWorld;
+			const spec = cloneSpec(w);
+			yield* plumbing.mount(spec);
+			writeFileSync(join(spec.path, ".git", "HEAD"), "garbage\n");
+			const state = yield* plumbing.inspect(spec, { fetch: false });
+			assert.strictEqual(state._tag, "Directory");
+			assert.isTrue(state._tag === "Directory" && state.unusableGit === true);
+			assert.isUndefined(state._tag === "Directory" ? state.worktreeElsewhere : true);
+			for (const run of [plumbing.mount(spec), plumbing.update(spec)]) {
+				const out = yield* run;
+				assert.strictEqual(reasonOf(out), "not-a-repository");
+				assert.isTrue(out.state._tag === "Directory" && out.state.unusableGit === true);
+			}
+		}),
+	);
 });

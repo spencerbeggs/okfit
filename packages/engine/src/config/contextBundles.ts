@@ -50,11 +50,12 @@ export interface ContextCheckout {
 	readonly bundles?: ReadonlyArray<string>;
 	/**
 	 * Why `okfit bundles mount` would not act on this checkout although it is declared (what the list says): a git
-	 * directory left over from an earlier submodule (`leftover-module`, the state stays `not-mounted`), or a declaration
-	 * that cannot be managed as written (`config`, the state is `invalid`). Absent otherwise; a front end then offers no
+	 * directory left over from an earlier submodule (`leftover-module`, the state stays `not-mounted`), a declaration
+	 * that cannot be managed as written (`config`, the state is `invalid`), or a repository already at the path that the
+	 * project does not have initialised as a submodule (`not-initialized`, the state stays `present`). Absent otherwise; a front end then offers no
 	 * mount command.
 	 */
-	readonly blocked?: "leftover-module" | "config";
+	readonly blocked?: "leftover-module" | "config" | "not-initialized";
 }
 
 /** @public */
@@ -161,6 +162,9 @@ export const applyCheckoutReports = (
 				state: "invalid",
 				...(Option.exists(row.reason, (reason) => reason === "config") ? { blocked: "config" as const } : {}),
 			};
+		}
+		if (Option.exists(row.reason, (reason) => reason === "not-initialized")) {
+			return { ...checkout, blocked: "not-initialized" as const };
 		}
 		return Option.isSome(row.leftoverModule) ? { ...checkout, blocked: "leftover-module" as const } : checkout;
 	});

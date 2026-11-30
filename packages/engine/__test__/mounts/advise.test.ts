@@ -122,4 +122,15 @@ describe("applyCheckoutReports", () => {
 			],
 		);
 	});
+
+	it("a repository at a path the project does not have initialised is blocked as not-initialized, the state stays present", () => {
+		const out = applyCheckoutReports(
+			[{ ...base, state: "present" }],
+			[report({ name: "x", reason: Option.some("not-initialized") })],
+		);
+		assert.deepStrictEqual(
+			out.map((row) => [row.state, row.blocked]),
+			[["present", "not-initialized"]],
+		);
+	});
 });

@@ -74,9 +74,11 @@ const checkoutLines = (envelope: ContextEnvelope): ReadonlyArray<string> => {
 			`  ${oneLine(c.name)}  ${c.state}  ${c.access}  ${oneLine(c.path)}${c.declared_in === "local" ? "  (local)" : ""}`,
 			...(c.blocked === "leftover-module"
 				? ["    mount will skip it: a git directory is left over from an earlier submodule"]
-				: c.blocked === "config"
-					? ["    cannot be managed as declared; okfit bundles says why"]
-					: []),
+				: c.blocked === "not-initialized"
+					? ["    mount will skip it: a repository is already at the path but the submodule is not initialised"]
+					: c.blocked === "config"
+						? ["    cannot be managed as declared; okfit bundles says why"]
+						: []),
 			...(c.purpose === undefined ? [] : [`    purpose: ${oneLine(c.purpose)}`]),
 			...(c.layout === undefined ? [] : [`    layout: ${oneLine(c.layout)}`]),
 			...(c.start_here === undefined ? [] : [`    start here: ${oneLine(c.start_here)}`]),

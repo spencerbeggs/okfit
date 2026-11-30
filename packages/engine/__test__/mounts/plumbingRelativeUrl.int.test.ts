@@ -97,4 +97,14 @@ layer(PlumbingLive)("MountPlumbing: a relative url in .gitmodules", (it) => {
 			assert.strictEqual(out.action, "initialized", `${reasonOf(out) ?? ""} ${detailOf(out)}`);
 		}),
 	);
+
+	it.effect("a trailing slash on the registered relative url is the same repository", () =>
+		Effect.gen(function* () {
+			const plumbing = yield* MountPlumbing;
+			const { spec, consumer } = yield* relativeWorld();
+			gitOut(consumer, ["config", "-f", ".gitmodules", "submodule.vendor/docs.url", "../sub.git/"]);
+			const out = yield* plumbing.mount(spec);
+			assert.strictEqual(out.action, "initialized", `${reasonOf(out) ?? ""} ${detailOf(out)}`);
+		}),
+	);
 });

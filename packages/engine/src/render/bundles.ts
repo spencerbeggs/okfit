@@ -104,6 +104,8 @@ export const BundlesCheckout = Schema.Struct({
 	file_in_the_way: Schema.optionalKey(Schema.Literal(true)),
 	/** The path has a `.git` of its own whose config points the work tree at another directory (state `unmanaged-directory`). */
 	worktree_elsewhere: Schema.optionalKey(Schema.Literal(true)),
+	/** The path has a `.git` of its own that git cannot use, and no `core.worktree` (state `unmanaged-directory`). */
+	unusable_git: Schema.optionalKey(Schema.Literal(true)),
 	purpose: Schema.optionalKey(Schema.String),
 	/** The checkout declares a `url` to fetch from; the URL itself is never printed, it may carry credentials. */
 	url_set: Schema.optionalKey(Schema.Literal(true)),
@@ -224,6 +226,7 @@ export const bundlesEnvelope = (input: {
 			...(Option.isSome(report.leftoverModule) ? { leftover_module: report.leftoverModule.value } : {}),
 			...(report.fileInTheWay === true ? { file_in_the_way: true as const } : {}),
 			...(report.worktreeElsewhere === true ? { worktree_elsewhere: true as const } : {}),
+			...(report.unusableGit === true ? { unusable_git: true as const } : {}),
 			...(report.bundlesProblem === undefined ? {} : { bundles_problem: report.bundlesProblem }),
 		})),
 		...(input.setError === undefined ? {} : { set_error: input.setError }),

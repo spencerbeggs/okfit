@@ -318,6 +318,20 @@ describe("humanBundles: the header and the lines after the state", () => {
 		);
 	});
 
+	it("words a corrupt .git as one git cannot use, in the list and in a skip", () => {
+		const broken = checkoutReport({ state: "unmanaged-directory", git: Option.none(), unusableGit: true });
+		assert.deepStrictEqual(humanBundles([broken], { mode: "list" }), [
+			HEADER,
+			"  not a repository git can use (it has a .git that git cannot use)",
+		]);
+		assert.strictEqual(
+			humanBundles([{ ...broken, action: Option.some("skipped"), reason: Option.some("not-a-repository") }], {
+				mode: "mount",
+			})[0],
+			"skipped shared: it has a .git that git cannot use",
+		);
+	});
+
 	it("prints blocks in the order given, one after the other", () => {
 		assert.deepStrictEqual(
 			humanBundles(

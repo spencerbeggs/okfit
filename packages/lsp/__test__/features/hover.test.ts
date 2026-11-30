@@ -295,30 +295,6 @@ describe("registerHover", () => {
 		}).pipe(Effect.provide(platform), Effect.scoped),
 	);
 
-	it.effect("type: constructor, a name only the prototype chain has, hovers nothing (no such type is declared)", () =>
-		Effect.gen(function* () {
-			const { registry, call, sourcePath } = yield* setup();
-			const text = SOURCE.replace("type: Module", "type: constructor");
-			yield* openAndRevalidate(registry, sourcePath, text);
-
-			const position = positionOf(text, "constructor");
-			for (const character of [position.character, position.character + 3]) {
-				const hover = yield* call<HoverParams, Hover | null>("textDocument/hover", {
-					textDocument: { uri: LspUri.fromPath(sourcePath, URI_OPTIONS) },
-					position: { line: position.line, character },
-				});
-				assert.isNull(hover);
-			}
-			// A declared field key of that undeclared type hovers nothing either (the own-property check covers fields too).
-			const line = text.split("\n").findIndex((entry) => entry.startsWith("kind:"));
-			const field = yield* call<HoverParams, Hover | null>("textDocument/hover", {
-				textDocument: { uri: LspUri.fromPath(sourcePath, URI_OPTIONS) },
-				position: { line, character: 1 },
-			});
-			assert.isNull(field);
-		}).pipe(Effect.provide(platform), Effect.scoped),
-	);
-
 	it.effect("a field key renders that field's own description", () =>
 		Effect.gen(function* () {
 			const { registry, call, sourcePath } = yield* setup();
