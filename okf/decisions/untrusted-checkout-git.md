@@ -12,11 +12,11 @@ sources:
     title: How a checkout the boundary resolver refused gets no git command at all.
 generated:
   by: okfit/claude-code
-  at: 2026-11-30T06:11:57Z
+  at: 2026-11-30T06:57:03Z
 status: draft
 x-okfit-integrity:
   generated:
-    body: 2cfb7e70dd6abe40
+    body: 1d407d6cd0f2711a
 ---
 
 # Git inside a mounted checkout runs untrusted and acts only on a config it can vouch for
@@ -40,6 +40,13 @@ one resolver replaced them.
   fresh clone or submodule add runs before the checkout exists and does not need
   it. okfit also runs the consumer's own read-only git under it, because a cloned
   repository's config is as untrusted as a mounted one.
+- **No superproject command descends into a checkout.** `git status`, `git diff` of the work tree and
+  anything else that walks gitlinks run the nested repositories' own programs (`core.fsmonitor`, a
+  `post-index-change` hook), including a checkout this run skipped, and it happens in the consumer's
+  repository, outside the mode. okfit runs none of them. It reads the project's operation from the state
+  files in its git directory (`MERGE_HEAD`, `rebase-merge`, `CHERRY_PICK_HEAD` and the like), its branch with
+  `rev-parse`, a gitlink's state with `git submodule status` and `.gitmodules`, config with `git config`,
+  and stages a pin with `git add` run with hooks and fsmonitor switched off for that call.
 - **An allow-list, not a deny-list.** Before any write or fetch okfit reads the
   checkout's local- and worktree-scope git config. It may hold only keys git
   itself writes for a clone, submodule or sparse checkout, plus identity and
@@ -60,8 +67,10 @@ one resolver replaced them.
 - **A repository okfit did not initialise is left alone.** A repository at the
   path of a registered submodule that git reports not initialised (somebody cloned
   one by hand) is skipped `not-initialized`, in `mount` and `update`: initialising
-  would run `checkout <pin>` there with that repository's own config. A submodule
-  `update` also skips as `in-progress`, before anything is fetched, when the
+  would run `checkout <pin>` there with that repository's own config. A repository at a path the project does
+  not register as a submodule at all is never adopted either (`submodule add` would stage a gitlink at whatever
+  it has checked out), also `not-initialized`. A submodule
+  `update`, and a `mount` of a missing submodule, also skips as `in-progress`, before anything is fetched, when the
   project's own repository is mid-merge, rebase or cherry-pick or the gitlink is
   in conflict: the new pin would land in the user's operation.
 - **No descent.** okfit passes no recursion to fetch or submodule update, so it

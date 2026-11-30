@@ -7,7 +7,7 @@ resource: ../../packages/cli/README.md
 status: stable
 generated:
   by: okfit/claude-code
-  at: 2026-11-30T06:11:57Z
+  at: 2026-11-30T06:57:03Z
 tags:
   - architecture
 verified:
@@ -57,7 +57,7 @@ verified:
     at: 2026-11-28T19:32:10Z
 x-okfit-integrity:
   generated:
-    body: 5af407cfe051d902
+    body: b7fae2e3d5adef9e
   verified:
     by: human:spencer
     at: 2026-11-28T19:32:10Z
@@ -166,7 +166,7 @@ Per command, over several bundles:
   `path` (relative to the project root with `/` separators, absolute when
   outside it), `kind`, `managed`, `access`, `state` (`present`, `not-mounted`,
   `invalid`), `declared_in`, and, when set, `purpose`, `layout`, `start_here`
-  and `bundles` (the declared selection), and `blocked` (`leftover-module` or `config`: why `okfit bundles
+  and `bundles` (the declared selection), and `blocked` (`leftover-module`, `config` or `not-initialized`: why `okfit bundles
   mount` would not act on it). The key is omitted, never an empty
   array, when the config declares no checkouts, so every other envelope is
   unchanged. The state agrees with `okfit bundles`: a declaration the list reports as invalid is `invalid`
@@ -708,11 +708,14 @@ and `update` always fetch what they need.
 - **Local work is never discarded.** A checkout that is dirty, ahead, diverged, on another branch,
   detached, wired to another remote, in the middle of a git operation, or whose own git config okfit
   cannot vouch for is skipped with its reason; a skip is a note, never an error. So is a repository
-  that is already at the path of a registered submodule git reports not initialised (`not-initialized`:
-  `mount` never runs `submodule update --init` over it; run `git submodule init -- <path>` yourself if it
-  is the one you want), and, for a submodule `update`, a project whose own repository is mid-merge,
-  mid-rebase or mid-cherry-pick, or whose gitlink is in conflict (`in-progress`, before anything is
-  fetched or moved). The origin is compared as written in the checkout's config, so a global
+  that is already at a submodule's path and not initialised as one (`not-initialized`): a repository is never
+  adopted. At a registered path `mount` never runs `submodule update --init` over it (run `git submodule
+  init -- <path>` yourself); at a path the project does not register, `mount` and `update` never run
+  `submodule add` over it (run `git submodule add <url> <path>` yourself). A submodule `update`, or a
+  `mount` that would add or initialise one, also skips while the project's own repository is mid-merge,
+  mid-rebase or mid-cherry-pick, or the gitlink is in conflict (`in-progress`, before anything is fetched or
+  changed). okfit runs no `git status` (or anything else that descends into a nested repository) in the
+  project's own repository. The origin is compared as written in the checkout's config, so a global
   `url.<base>.insteadOf` rewrite or a credential helper works for `mount` and `update`, and a relative
   `.gitmodules` URL (`../sub.git`) is resolved as git does, against the project's default remote. No command runs
   `reset`, `clean`, `stash`, a forced checkout, `commit` or `push`.
@@ -725,7 +728,8 @@ and `update` always fetch what they need.
   or `update` that meets an `invalid` row in scope (named or not) still processes every other checkout,
   prints the row, then exits `64` with one stderr line, `error: <n> checkout(s) cannot be mounted as
   declared: <names>; fix the config (see the invalid rows above)`, and `config_error` in the JSON
-  envelope. The list is unchanged: `0`, and `1` when the named row is invalid.
+  envelope. The list is `0` with invalid rows, but a list that NAMES an invalid checkout exits `64` the same way
+  (`error: <n> checkout(s) cannot be used as declared: <names>; …`).
 
 Human output is one block per checkout, in declaration order: a line naming the checkout (name,
 repository, path, kind, access, `(local config)` when declared there, `(not managed by okfit)`), then
@@ -795,9 +799,8 @@ fetched the checkout (absent: the counts are as last fetched), `fetch_problem` i
 `--fetch`, and `pin.staged: true` a new pin staged and not committed. A project with no checkout prints
 `checkouts: []`. The exit code is the envelope's `exit_code`: `0`, including when a checkout is
 `unavailable` or skipped; `1` when any checkout has an `error` (a git failure on that checkout; the
-others still ran) or the list named checkouts and a named one is `invalid`; `64` for an unknown name, a
-config error, a `set_error`, or an `invalid` row in scope of `mount` or `update` (it wins over a `1`; every row
-still prints) (an error envelope under `--format json`, except for `set_error`, which keeps
+others still ran); `64` for an unknown name, a config error, a `set_error`, an `invalid` row in scope of
+`mount` or `update`, or an `invalid` row the list named (it wins over a `1`; every row still prints) (an error envelope under `--format json`, except for `set_error`, which keeps
 the envelope of the write); `1` also when git cannot be asked about the project's own repository at all
 (git missing, an unreadable repository): the engine's `ProjectGitError` carries exit code `1`, so it is
 reported on stderr as `error: <git's message>` and, under `--format json`, as an error envelope with
@@ -903,7 +906,7 @@ not exist is a hard failure, exit `3` (the Config discovery section of
 | `64` | Usage error |
 | `3` | Infrastructure failure |
 | `2` | One or more conformance errors |
-| `1` | One or more lint or profile errors; for `okfit bundles`, a git failure or a named invalid checkout in the list (`mount` and `update` exit `64` for an invalid checkout) |
+| `1` | One or more lint or profile errors; for `okfit bundles`, a git failure on a checkout (an invalid checkout is `64`) |
 | `0` | Otherwise |
 
 A usage error (`64`) prints its help and parse errors on stderr and leaves

@@ -62,6 +62,6 @@ okfit bundles mount
 okfit validate
 ```
 
-A job that has no access sees `unavailable` for that checkout, exits `0`, and validates the bundles that are present. The exit code is `1` for a git failure other than a refusal by the remote, and `64` when a checkout can never be mounted as declared (its path goes through a link that leaves another checkout); every other checkout is still processed.
+A job that has no access sees `unavailable` for that checkout, exits `0`, and validates the bundles that are present. The exit code is `1` for a git failure other than a refusal by the remote, and `64` when a checkout can never be mounted as declared (its path goes through a link that leaves another checkout), or when `okfit bundles <name>` names one; every other checkout is still processed. okfit never adopts a repository you already cloned at a submodule's path: it says how to add it yourself and skips it.
 
 See the [CLI reference](../cli) for every command and exit code, and the [config reference](../reference/config) for the checkout keys.
