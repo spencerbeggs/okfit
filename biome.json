@@ -21,6 +21,12 @@
 			"formatter": { "enabled": false },
 			"includes": ["plugin/builds/**"],
 			"linter": { "enabled": false }
+		},
+		{
+			"assist": { "enabled": false },
+			"formatter": { "enabled": false },
+			"includes": ["bundles/**"],
+			"linter": { "enabled": false }
 		}
 	],
 	"root": true
