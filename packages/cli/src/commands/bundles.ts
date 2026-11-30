@@ -1,10 +1,11 @@
 import { CliExit, CliFormat } from "@effected/cli-kit";
 import { Git } from "@effected/git";
 import type { Distribution } from "@effected/kit";
-import { CurrentDistribution } from "@effected/kit";
+import { CurrentDistribution, ErrorText } from "@effected/kit";
 import { RepoIdentity } from "@okfit/core";
 import type { CheckoutDeclaration, CheckoutReport } from "@okfit/engine";
 import {
+	BundleSetConfigError,
 	BundlesEnvelope,
 	DeclareCheckoutError,
 	MountPlumbing,
@@ -61,8 +62,8 @@ const MountLayer = MountPlumbing.layer.pipe(Layer.provideMerge(Git.layer));
 /**
  * Merges what a write reported with what the checkout looks like now. The write reports hold the `bundles` of the set
  * as it was before the write; a fresh inspection of a re-resolved set holds what is on disk now, so its `bundles`,
- * `state`, `git` and `leftoverModule` replace the report's. The outcome (`action`, `reason`, `detail`, `error`) stays
- * the write's own, and so does a row that is `unavailable` (the remote refused: what the inspection sees is only what
+ * `state`, `git` and `leftoverModule` replace the report's (the write's `fetchedNow` is carried over: the re-read fetches
+ * nothing). The outcome (`action`, `reason`, `detail`, `error`) stays the write's own, and so does a row that is `unavailable` (the remote refused: what the inspection sees is only what
  * was already there) or that carries an `error` (the inspection would repeat the failure).
  *
  * @internal
@@ -75,12 +76,19 @@ export const mergeFresh = (
 		const now = fresh.find((candidate) => candidate.name === report.name);
 		if (now === undefined) return report;
 		const keepState = report.state === "unavailable" || Option.isSome(report.error);
+		// The re-read runs no network command, so whether THIS command fetched the checkout is the write's to say.
+		const fetchedNow = Option.exists(report.git, (git) => git.fetchedNow === true);
 		return {
 			...report,
 			bundles: now.bundles,
 			...(keepState
 				? {}
-				: { state: now.state, git: now.git, leftoverModule: now.leftoverModule, resolvedPath: now.resolvedPath }),
+				: {
+						state: now.state,
+						git: fetchedNow ? Option.map(now.git, (git) => ({ ...git, fetchedNow: true })) : now.git,
+						leftoverModule: now.leftoverModule,
+						resolvedPath: now.resolvedPath,
+					}),
 		};
 	});
 
@@ -108,7 +116,7 @@ export const BundlesAddEnvelope = Schema.Struct({
 	command: Schema.Literal("bundles add"),
 	added: Schema.Struct({ name: Schema.String, config_path: Schema.String, local: Schema.Boolean }),
 	mount: Schema.NullOr(BundlesEnvelope),
-	exit_code: Schema.Literals([0, 1]),
+	exit_code: Schema.Literals([0, 1, 64]),
 });
 /** @public */
 export type BundlesAddEnvelope = typeof BundlesAddEnvelope.Type;
@@ -128,6 +136,16 @@ const completed = (reports: ReadonlyArray<CheckoutReport>): boolean =>
 			Option.isNone(report.error) &&
 			Option.exists(report.action, (action) => ["added", "initialized", "cloned", "unchanged"].includes(action)),
 	);
+
+/**
+ * For two bundles of one name, the declarations that each hold one and what to do about it. The engine's
+ * `BundleSetConfigError` carries them in `declarations`; nothing here parses its message.
+ */
+const hintFor = (error: unknown): string | undefined => {
+	if (!Schema.is(BundleSetConfigError)(error)) return undefined;
+	if (!error.reason.includes("is declared more than once") || error.declarations.length === 0) return undefined;
+	return `hint: ${error.declarations.map(oneLine).join(" and ")} each hold it; set bundles = [...] on one of the checkouts to take only the bundles you want, or rename the bundle there`;
+};
 
 interface BundlesInput {
 	readonly root: Option.Option<string>;
@@ -163,6 +181,7 @@ const handle = (mode: BundlesMode, input: BundlesInput & { readonly fetch: boole
 			const project = yield* resolve;
 			const names = input.names;
 			let reports: ReadonlyArray<CheckoutReport>;
+			let setError: { readonly message: string; readonly hint: string | undefined } | undefined;
 			if (mode === "list") {
 				reports = yield* inspectCheckouts(project.set, { fetch: input.fetch, names });
 			} else {
@@ -171,10 +190,19 @@ const handle = (mode: BundlesMode, input: BundlesInput & { readonly fetch: boole
 						? yield* mountCheckouts(project.set, { names })
 						: yield* updateCheckouts(project.set, { names });
 				// The write changed what is on disk: resolve again and read each checkout (no network) so the state, and the
-				// bundles it now contributes, are what is there now.
-				const again = yield* resolve;
-				const fresh = yield* inspectCheckouts(again.set, { fetch: false, names });
-				reports = mergeFresh(written, fresh);
+				// bundles it now contributes, are what is there now. When that fails (the new bundles make a set that cannot
+				// exist: two mounted repositories each hold a bundle of one name) the write is still reported, from its own
+				// reports, and the failure rides beside it: it never hides what was changed.
+				const again = yield* Effect.result(
+					Effect.flatMap(resolve, (next) => inspectCheckouts(next.set, { fetch: false, names })),
+				);
+				if (Result.isSuccess(again)) {
+					reports = mergeFresh(written, again.success);
+				} else {
+					// What the set now says is unknown, so no bundle is listed.
+					reports = written.map((report) => ({ ...report, bundles: [] }));
+					setError = { message: ErrorText.describe(again.failure), hint: hintFor(again.failure) };
+				}
 			}
 			const envelope = bundlesEnvelope({
 				okfitVersion: CLI_VERSION,
@@ -182,6 +210,7 @@ const handle = (mode: BundlesMode, input: BundlesInput & { readonly fetch: boole
 				projectRoot: project.set.projectRoot,
 				checkouts: reports,
 				named: names.length > 0,
+				...(setError === undefined ? {} : { setError: setError.message }),
 				...(Option.isSome(distribution) ? { distribution: distribution.value } : {}),
 			});
 			if (json) {
@@ -200,20 +229,25 @@ const handle = (mode: BundlesMode, input: BundlesInput & { readonly fetch: boole
 					);
 				}
 			}
+			if (setError !== undefined) {
+				yield* Console.error(`error: ${oneLine(setError.message)}`);
+				if (setError.hint !== undefined) yield* Console.error(setError.hint);
+				yield* Console.error("the checkouts above were changed on disk; fix the config and run okfit bundles again");
+			}
 			if (envelope.exit_code !== 0) yield* CliExit.set(envelope.exit_code);
 		}).pipe(
-			// The project's own repository could not be asked about: git failed, which is exit 1, not an infrastructure
-			// failure (3). The JSON error envelope's own type holds 3 and 64 only, so this one is written here.
-			Effect.catchTag("ProjectGitError", (error) =>
+			// A set that cannot exist is a refused request (64); say which declarations clash, when the error carries them.
+			Effect.catchTag("BundleSetConfigError", (error) =>
 				Effect.gen(function* () {
-					yield* Console.error(`error: ${oneLine(error.message)}`);
 					if (json) {
-						yield* CliFormat.printJson(
-							{ ...jsonError(error, CLI_VERSION, Option.getOrUndefined(distribution)), exit_code: 1 },
-							{ indent: 0 },
-						);
+						yield* CliFormat.printJson(jsonError(error, CLI_VERSION, Option.getOrUndefined(distribution)), {
+							indent: 0,
+						});
 					}
-					yield* CliExit.set(1);
+					yield* Console.error(`error: ${oneLine(error.message)}`);
+					const hint = hintFor(error);
+					if (hint !== undefined) yield* Console.error(hint);
+					yield* CliExit.set(64);
 				}),
 			),
 			Effect.provide(MountLayer),
@@ -326,7 +360,7 @@ const addFlags = {
  */
 const splitBundles = (value: string): ReadonlyArray<string> => value.split(",").map((name) => name.trim());
 
-/** A failure that exits 1: its text on stderr, and under `--format json` the error envelope with that code. */
+/** A failure that exits 1 and carries no exit code of its own: its text on stderr, and under `--format json` the error envelope with code 1. */
 const failure = (error: { readonly message: string }, json: boolean, distribution: Option.Option<Distribution>) =>
 	Effect.gen(function* () {
 		yield* Console.error(`error: ${oneLine(error.message)}`);
@@ -458,12 +492,8 @@ const handleAdd = (input: {
 				added,
 			});
 		}).pipe(
-			// The file changed between the read and the write (exit 1), or git could not be asked about the project (exit 1):
-			// the JSON error envelope's own type holds 3 and 64 only, so these are written here.
-			Effect.catchTags({
-				CheckoutConfigChangedError: (error) => failure(error, json, distribution),
-				ProjectGitError: (error) => failure(error, json, distribution),
-			}),
+			// The file changed between the read and the write: exit 1.
+			Effect.catchTag("CheckoutConfigChangedError", (error) => failure(error, json, distribution)),
 			Effect.provide(MountLayer),
 			provideConfig({ explicitConfigPath: input.config, discoveryCwd }),
 		);
@@ -507,7 +537,7 @@ export const bundlesCommand = Command.make(
 ).pipe(
 	Command.withGlobalFlags([Format]),
 	Command.withDescription(
-		"List the declared checkouts and where each stands (missing, present, behind, dirty). The list changes nothing and runs no network command unless --fetch is given. Subcommands: add, mount, update.",
+		"List the declared checkouts and where each stands (missing, present, behind, dirty): bare `okfit bundles [--fetch] [<name>...]` is the list, and the subcommands add, mount and update follow it. The list changes nothing and runs no network command unless --fetch is given. A checkout named like a subcommand is addressed as `okfit bundles -- <name>`.",
 	),
 	Command.withSubcommands([bundlesAddCommand, bundlesMountCommand, bundlesUpdateCommand]),
 );

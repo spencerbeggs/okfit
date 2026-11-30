@@ -49,17 +49,27 @@ export const REASON_WORDS: Readonly<Record<BundlesReason, string>> = {
 	config: "its declaration cannot be managed here",
 };
 
-/** At most three of `items`, each on one line, then `and N more`. */
+/** The widest a path, key or branch name is drawn: a hostile or merely long one is cut with an ellipsis (JSON carries it whole). */
+const WIDTH = 80;
+
+/** `text` on one line, at most {@link WIDTH} characters. */
+const short = (text: string): string => {
+	const line = oneLine(text);
+	return line.length > WIDTH ? `${line.slice(0, WIDTH - 1)}\u2026` : line;
+};
+
+/** At most three of `items`, each on one capped line, then `and N more`. */
 const listed = (items: ReadonlyArray<string>): string => {
-	const shown = items.slice(0, 3).map(oneLine).join(", ");
+	const shown = items.slice(0, 3).map(short).join(", ");
 	return items.length > 3 ? `${shown}, and ${String(items.length - 3)} more` : shown;
 };
 
 const BUNDLE_STATE_WORDS = { present: "present", "not-mounted": "not mounted", invalid: "invalid" } as const;
 
-/** How the checkout compares with the remote branch it follows: one clause. */
+/** How the checkout compares with the remote branch it follows: one clause. Counts say `as last fetched` unless this command fetched. */
 const comparison = (git: CheckoutGit, submodule: boolean): string => {
-	const remote = `origin/${oneLine(git.following)}`;
+	const remote = `origin/${short(git.following)}`;
+	const asOf = git.fetchedNow === true ? "" : " as last fetched";
 	if (git.following === "") return "no branch to compare with";
 	if (!git.fetched) {
 		return git.followProblem === undefined ? `${remote} not fetched yet` : `cannot compare with ${remote}`;
@@ -67,21 +77,43 @@ const comparison = (git: CheckoutGit, submodule: boolean): string => {
 	// A submodule that sits on its recorded commit is behind because the PIN is: HEAD is the pin.
 	const pinned = submodule && Option.exists(git.pin, (pin) => !pin.moved);
 	if (git.ahead > 0 && git.behind > 0) {
-		return `${String(git.ahead)} ahead, ${String(git.behind)} behind ${remote} (diverged)`;
+		return `${String(git.ahead)} ahead, ${String(git.behind)} behind ${remote} (diverged)${asOf}`;
 	}
-	if (git.ahead > 0) return `${String(git.ahead)} ahead of ${remote}`;
+	if (git.ahead > 0) return `${String(git.ahead)} ahead of ${remote}${asOf}`;
 	if (git.behind > 0) {
 		return pinned
-			? `pinned commit is behind ${remote} by ${String(git.behind)}`
-			: `${String(git.behind)} behind ${remote}`;
+			? `pinned commit is behind ${remote} by ${String(git.behind)}${asOf}`
+			: `${String(git.behind)} behind ${remote}${asOf}`;
 	}
-	return `up to date with ${remote}`;
+	return `up to date with ${remote}${asOf}`;
+};
+
+/**
+ * Where the checkout is when that is not simply "on the branch it follows": on another branch, or (a clone) detached. A
+ * submodule is normally detached at its pin, which says nothing; one off its pin is told by `HEAD is not on the pinned
+ * commit`.
+ */
+const position = (report: CheckoutReport, git: CheckoutGit): string | undefined => {
+	if (Option.isSome(git.branch)) {
+		return git.following !== "" && git.branch.value !== git.following
+			? `on branch ${short(git.branch.value)} (follows ${short(git.following)})`
+			: undefined;
+	}
+	return (report.kind !== "submodule" || Option.isNone(git.pin)) && git.head !== ""
+		? `detached at ${oneLine(git.head).slice(0, 7)}`
+		: undefined;
 };
 
 /** The state of a present checkout in words, from what git reported. */
 const presentWords = (report: CheckoutReport, git: CheckoutGit): string => {
-	const parts: Array<string> = ["present", comparison(git, report.kind === "submodule")];
+	const where = position(report, git);
+	const parts: Array<string> = [
+		"present",
+		...(where === undefined ? [] : [where]),
+		comparison(git, report.kind === "submodule"),
+	];
 	if (Option.exists(git.pin, (pin) => pin.moved)) parts.push("HEAD is not on the pinned commit");
+	if (Option.exists(git.pin, (pin) => pin.staged === true)) parts.push("new pin staged, not committed");
 	if (git.dirty) {
 		parts.push(
 			git.dirtyPaths !== undefined && git.dirtyPaths.length > 0
@@ -121,6 +153,9 @@ const noteLines = (report: CheckoutReport): ReadonlyArray<string> => {
 	const lines: Array<string> = [];
 	if (Option.isSome(report.git)) {
 		const git = report.git.value;
+		if (git.fetchProblem !== undefined) {
+			lines.push(`could not reach the remote: ${oneLine(git.fetchProblem)} (counts are as last fetched)`);
+		}
 		if (git.nestedSubmodules !== undefined && git.nestedSubmodules.length > 0) {
 			lines.push(
 				`nested submodules out of step with their recorded commit (never touched): ${listed(git.nestedSubmodules)}`,

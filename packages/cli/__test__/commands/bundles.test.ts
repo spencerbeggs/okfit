@@ -59,6 +59,9 @@ describe("bundlesCommand", () => {
 	it("each help says what the command changes and what it never does", () => {
 		assert.include(bundlesCommand.description ?? "", "changes nothing");
 		assert.include(bundlesCommand.description ?? "", "no network command unless --fetch");
+		// the bare command is the list, and a checkout named like a subcommand is reached after `--`
+		assert.include(bundlesCommand.description ?? "", "bare `okfit bundles [--fetch] [<name>...]` is the list");
+		assert.include(bundlesCommand.description ?? "", "`okfit bundles -- <name>`");
 		assert.include(bundlesMountCommand.description ?? "", "never moves a pin");
 		assert.include(bundlesMountCommand.description ?? "", "never discarded");
 		assert.include(bundlesUpdateCommand.description ?? "", "staged");
@@ -87,6 +90,14 @@ describe("mergeFresh", () => {
 		assert.deepStrictEqual(merged?.bundles, [{ name: "kit", state: "present" }]);
 		assert.deepStrictEqual(merged?.git, fresh.git);
 		assert.deepStrictEqual(merged?.action, Option.some("fast-forwarded"));
+	});
+
+	it("carries over that the write fetched: the re-read fetches nothing, so it cannot say", () => {
+		const fetched = { ...written, git: Option.some(gitState({ behind: 1, fetchedNow: true })) };
+		const [merged] = mergeFresh([fetched], [fresh]);
+		assert.strictEqual(Option.getOrThrow(merged?.git ?? Option.none()).fetchedNow, true);
+		const [skipped] = mergeFresh([written], [fresh]);
+		assert.isUndefined(Option.getOrThrow(skipped?.git ?? Option.none()).fetchedNow);
 	});
 
 	it("keeps an unavailable row's state and an errored row's state, taking only its bundles", () => {
@@ -134,7 +145,7 @@ describe("bundlesAddCommand", () => {
 	});
 
 	it("the bundles help names add among its subcommands", () => {
-		assert.include(bundlesCommand.description ?? "", "Subcommands: add, mount, update.");
+		assert.include(bundlesCommand.description ?? "", "the subcommands add, mount and update follow it");
 	});
 });
 

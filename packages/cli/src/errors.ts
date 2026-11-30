@@ -9,6 +9,7 @@ import {
 	DocumentPathError,
 	InitOverwriteError,
 	NotAPublicationError,
+	ProjectGitError,
 	PublicationNotFoundError,
 	QueryConceptNotFoundError,
 	QuerySelectionError,
@@ -147,8 +148,10 @@ export const renderFailure = (error: unknown, details: FailureDetails): Readonly
 	// a bundle set that cannot exist. Each message already names the bundles or declarations involved.
 	if (error instanceof UnknownBundleError) return [`error: ${error.message}`];
 	if (error instanceof BundleReadOnlyError) return [`error: ${error.message}`];
-	if (error instanceof BundleSetConfigError) return [`error: ${error.message}`];
+	if (error instanceof BundleSetConfigError) return [`error: ${oneLine(error.message)}`];
 	// `okfit bundles mount|update` named a checkout the set does not declare (exit 64): the message lists the declared ones.
+	// Git could not be asked about the project's own repository (exit 1): git's own message.
+	if (error instanceof ProjectGitError) return [`error: ${oneLine(error.message)}`];
 	if (error instanceof UnknownCheckoutError) return [`error: ${oneLine(error.message)}`];
 	if (error instanceof InitOverwriteError) {
 		return [

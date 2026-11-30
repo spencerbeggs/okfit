@@ -38,44 +38,54 @@ describe("humanBundles: no checkouts", () => {
 describe("humanBundles: the state of a checkout, as the list prints it", () => {
 	const cases: ReadonlyArray<readonly [string, Parameters<typeof checkoutReport>[0], ReadonlyArray<string>]> = [
 		["missing", { state: "missing", git: Option.none() }, [HEADER, "  missing"]],
-		["level with its remote", {}, [HEADER, "  present, up to date with origin/main"]],
+		["level with its remote", {}, [HEADER, "  present, up to date with origin/main as last fetched"]],
 		[
 			"a clone behind",
 			{ kind: "clone", git: Option.some(gitState({ behind: 3 })) },
-			["shared  savvy-web/okf-sandbox  bundles/shared  clone  read-write", "  present, 3 behind origin/main"],
+			[
+				"shared  savvy-web/okf-sandbox  bundles/shared  clone  read-write",
+				"  present, 3 behind origin/main as last fetched",
+			],
 		],
 		[
 			"a submodule whose pin is behind",
 			{ git: Option.some(gitState({ behind: 3, pin: Option.some({ commit: "c1", moved: false }) })) },
-			[HEADER, "  present, pinned commit is behind origin/main by 3"],
+			[HEADER, "  present, pinned commit is behind origin/main by 3 as last fetched"],
 		],
 		[
 			"a submodule whose HEAD left the pin",
 			{ git: Option.some(gitState({ pin: Option.some({ commit: "c1", moved: true }) })) },
-			[HEADER, "  present, up to date with origin/main, HEAD is not on the pinned commit"],
+			[HEADER, "  present, up to date with origin/main as last fetched, HEAD is not on the pinned commit"],
 		],
 		[
 			"a submodule off its pin and behind",
 			{ git: Option.some(gitState({ behind: 2, pin: Option.some({ commit: "c1", moved: true }) })) },
-			[HEADER, "  present, 2 behind origin/main, HEAD is not on the pinned commit"],
+			[HEADER, "  present, 2 behind origin/main as last fetched, HEAD is not on the pinned commit"],
 		],
-		["ahead", { git: Option.some(gitState({ ahead: 2 })) }, [HEADER, "  present, 2 ahead of origin/main"]],
+		[
+			"ahead",
+			{ git: Option.some(gitState({ ahead: 2 })) },
+			[HEADER, "  present, 2 ahead of origin/main as last fetched"],
+		],
 		[
 			"diverged",
 			{ git: Option.some(gitState({ ahead: 2, behind: 1 })) },
-			[HEADER, "  present, 2 ahead, 1 behind origin/main (diverged)"],
+			[HEADER, "  present, 2 ahead, 1 behind origin/main (diverged) as last fetched"],
 		],
 		[
 			"dirty, listing three paths and a count",
 			{
 				git: Option.some(gitState({ dirty: true, dirtyPaths: ["a.md", "b.md", "c.md", "d.md", "e.md"] })),
 			},
-			[HEADER, "  present, up to date with origin/main, uncommitted changes: a.md, b.md, c.md, and 2 more"],
+			[
+				HEADER,
+				"  present, up to date with origin/main as last fetched, uncommitted changes: a.md, b.md, c.md, and 2 more",
+			],
 		],
 		[
 			"dirty with no path named",
 			{ git: Option.some(gitState({ dirty: true })) },
-			[HEADER, "  present, up to date with origin/main, uncommitted changes"],
+			[HEADER, "  present, up to date with origin/main as last fetched, uncommitted changes"],
 		],
 		[
 			"the remote branch not fetched",
@@ -95,7 +105,7 @@ describe("humanBundles: the state of a checkout, as the list prints it", () => {
 		[
 			"a rebase in progress",
 			{ git: Option.some(gitState({ operation: Option.some("rebase") })) },
-			[HEADER, "  present, up to date with origin/main, rebase in progress"],
+			[HEADER, "  present, up to date with origin/main as last fetched, rebase in progress"],
 		],
 		[
 			"a plain directory",
@@ -125,7 +135,11 @@ describe("humanBundles: the state of a checkout, as the list prints it", () => {
 		[
 			"unavailable with a repository already on disk",
 			{ state: "unavailable", detail: Option.some("fatal: access denied") },
-			[HEADER, "  unavailable: fatal: access denied", "  on disk: present, up to date with origin/main"],
+			[
+				HEADER,
+				"  unavailable: fatal: access denied",
+				"  on disk: present, up to date with origin/main as last fetched",
+			],
 		],
 	];
 	for (const [label, overrides, expected] of cases) {
@@ -203,7 +217,7 @@ describe("humanBundles: the header and the lines after the state", () => {
 			humanBundles([checkoutReport({ git: Option.some(gitState({ urlMismatch: Option.some("") })) })], {
 				mode: "list",
 			}),
-			[HEADER, "  present, up to date with origin/main", "  no origin remote"],
+			[HEADER, "  present, up to date with origin/main as last fetched", "  no origin remote"],
 		);
 	});
 
@@ -233,14 +247,14 @@ describe("humanBundles: the header and the lines after the state", () => {
 				"a  savvy-web/okf-sandbox  bundles/shared  submodule  read-write",
 				"  missing",
 				"b  savvy-web/okf-sandbox  bundles/shared  submodule  read-write",
-				"  present, up to date with origin/main",
+				"  present, up to date with origin/main as last fetched",
 			],
 		);
 	});
 });
 
 describe("humanBundles: the outcome line of mount and update", () => {
-	const level = [HEADER, "  present, up to date with origin/main"];
+	const level = [HEADER, "  present, up to date with origin/main as last fetched"];
 	const actions: ReadonlyArray<readonly [BundlesAction, BundlesMode, string]> = [
 		["added", "mount", "mounted shared (added)"],
 		["initialized", "mount", "mounted shared (initialized)"],
@@ -275,7 +289,7 @@ describe("humanBundles: the outcome line of mount and update", () => {
 			[
 				"skipped shared: uncommitted changes (local changes: a.md)",
 				HEADER,
-				"  present, up to date with origin/main, uncommitted changes: a.md",
+				"  present, up to date with origin/main as last fetched, uncommitted changes: a.md",
 			],
 		);
 	});
@@ -413,11 +427,173 @@ describe("humanBundles: untrusted text", () => {
 		assert.deepStrictEqual(lines, [
 			"skipped na me: uncommitted changes (local changes: evil fake line)",
 			"na me  savvy-web/okf-sandbox  bundles/shared  submodule  read-write",
-			"  present, up to date with origin/main, uncommitted changes: evil fake line, red.md",
+			"  present, up to date with origin/main as last fetched, uncommitted changes: evil fake line, red.md",
 			"  nested submodules out of step with their recorded commit (never touched): nx",
 			"  git config okfit cannot vouch for: k ey",
 			"  bundles: b ad (present)",
 			"  purpose: purpose   forged: line",
 		]);
+	});
+});
+
+describe("humanBundles: how current the counts are", () => {
+	it("says `as last fetched` for every comparison unless this command fetched the checkout", () => {
+		const cases: ReadonlyArray<readonly [Parameters<typeof gitState>[0], string]> = [
+			[{}, "up to date with origin/main"],
+			[{ behind: 1 }, "1 behind origin/main"],
+			[{ ahead: 2 }, "2 ahead of origin/main"],
+			[{ ahead: 2, behind: 1 }, "2 ahead, 1 behind origin/main (diverged)"],
+		];
+		for (const [overrides, words] of cases) {
+			assert.deepStrictEqual(
+				humanBundles([checkoutReport({ git: Option.some(gitState(overrides)) })], { mode: "list" }),
+				[HEADER, `  present, ${words} as last fetched`],
+			);
+			assert.deepStrictEqual(
+				humanBundles([checkoutReport({ git: Option.some(gitState({ ...overrides, fetchedNow: true })) })], {
+					mode: "list",
+				}),
+				[HEADER, `  present, ${words}`],
+			);
+		}
+		// the pin wording too
+		const pinned = gitState({ behind: 1, pin: Option.some({ commit: "c1", moved: false }) });
+		assert.deepStrictEqual(humanBundles([checkoutReport({ git: Option.some(pinned) })], { mode: "list" }), [
+			HEADER,
+			"  present, pinned commit is behind origin/main by 1 as last fetched",
+		]);
+		assert.deepStrictEqual(
+			humanBundles([checkoutReport({ git: Option.some({ ...pinned, fetchedNow: true }) })], { mode: "list" }),
+			[HEADER, "  present, pinned commit is behind origin/main by 1"],
+		);
+	});
+
+	it("never says `as last fetched` of a comparison that was never made", () => {
+		assert.deepStrictEqual(
+			humanBundles([checkoutReport({ git: Option.some(gitState({ fetched: false })) })], { mode: "list" }),
+			[HEADER, "  present, origin/main not fetched yet"],
+		);
+	});
+
+	it("a refused fetch is a line of its own beside the as-last-fetched counts", () => {
+		assert.deepStrictEqual(
+			humanBundles(
+				[
+					checkoutReport({
+						git: Option.some(
+							gitState({ behind: 1, fetchProblem: "fatal: repository 'file:///gone.git' does not exist" }),
+						),
+					}),
+				],
+				{ mode: "list" },
+			),
+			[
+				HEADER,
+				"  present, 1 behind origin/main as last fetched",
+				"  could not reach the remote: fatal: repository 'file:///gone.git' does not exist (counts are as last fetched)",
+			],
+		);
+	});
+});
+
+describe("humanBundles: where the checkout is", () => {
+	it("names another branch and the one it follows", () => {
+		assert.deepStrictEqual(
+			humanBundles([checkoutReport({ kind: "clone", git: Option.some(gitState({ branch: Option.some("side") })) })], {
+				mode: "list",
+			}),
+			[
+				"shared  savvy-web/okf-sandbox  bundles/shared  clone  read-write",
+				"  present, on branch side (follows main), up to date with origin/main as last fetched",
+			],
+		);
+	});
+
+	it("names a detached clone by the first seven of its commit", () => {
+		assert.deepStrictEqual(
+			humanBundles(
+				[
+					checkoutReport({
+						kind: "clone",
+						git: Option.some(gitState({ branch: Option.none(), head: "0123456789abcdef" })),
+					}),
+				],
+				{ mode: "list" },
+			),
+			[
+				"shared  savvy-web/okf-sandbox  bundles/shared  clone  read-write",
+				"  present, detached at 0123456, up to date with origin/main as last fetched",
+			],
+		);
+	});
+
+	it("says nothing extra for a submodule detached at its pin, and keeps the off-the-pin words when it is not", () => {
+		const onPin = gitState({ branch: Option.none(), pin: Option.some({ commit: "c1", moved: false }) });
+		assert.deepStrictEqual(humanBundles([checkoutReport({ git: Option.some(onPin) })], { mode: "list" }), [
+			HEADER,
+			"  present, up to date with origin/main as last fetched",
+		]);
+		const offPin = gitState({ branch: Option.none(), pin: Option.some({ commit: "c1", moved: true }) });
+		assert.deepStrictEqual(humanBundles([checkoutReport({ git: Option.some(offPin) })], { mode: "list" }), [
+			HEADER,
+			"  present, up to date with origin/main as last fetched, HEAD is not on the pinned commit",
+		]);
+	});
+
+	it("names a detached submodule that has no pin to be detached at", () => {
+		assert.deepStrictEqual(
+			humanBundles([checkoutReport({ git: Option.some(gitState({ branch: Option.none(), head: "abcdef0123" })) })], {
+				mode: "list",
+			}),
+			[HEADER, "  present, detached at abcdef0, up to date with origin/main as last fetched"],
+		);
+	});
+});
+
+describe("humanBundles: a staged pin", () => {
+	it("says the new pin is staged and not committed", () => {
+		const staged = gitState({ pin: Option.some({ commit: "c1", moved: false, staged: true }), fetchedNow: true });
+		assert.deepStrictEqual(humanBundles([checkoutReport({ git: Option.some(staged) })], { mode: "list" }), [
+			HEADER,
+			"  present, up to date with origin/main, new pin staged, not committed",
+		]);
+	});
+});
+
+describe("humanBundles: long names", () => {
+	it("cuts a dirty path, a nested submodule and a config key at 80 characters with an ellipsis", () => {
+		const long = `${"d".repeat(120)}.md`;
+		const cut = `${"d".repeat(79)}…`;
+		assert.strictEqual(cut.length, 80);
+		const lines = humanBundles(
+			[
+				checkoutReport({
+					git: Option.some(
+						gitState({
+							dirty: true,
+							dirtyPaths: [long, "short.md"],
+							nestedSubmodules: [long],
+							localConfig: [long],
+							fetchedNow: true,
+						}),
+					),
+				}),
+			],
+			{ mode: "list" },
+		);
+		assert.deepStrictEqual(lines, [
+			HEADER,
+			`  present, up to date with origin/main, uncommitted changes: ${cut}, short.md`,
+			`  nested submodules out of step with their recorded commit (never touched): ${cut}`,
+			`  git config okfit cannot vouch for: ${cut}`,
+		]);
+		// a name of exactly 80 characters is whole
+		const exact = "e".repeat(80);
+		assert.include(
+			humanBundles([checkoutReport({ git: Option.some(gitState({ dirty: true, dirtyPaths: [exact] })) })], {
+				mode: "list",
+			}).join("\n"),
+			`changes: ${exact}\n`.trimEnd(),
+		);
 	});
 });

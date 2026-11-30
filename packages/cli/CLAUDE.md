@@ -108,8 +108,8 @@ src/
                                     candidate set (engine's validateDeclaration, nothing written), writes the table (declareCheckoutText +
                                     writeDeclaredConfig, confined and atomic), then runs the `mount` path for that one checkout with `added`
                                     set; BundlesAddEnvelope is the --format json wrapper (the engine's BundlesEnvelope is strict); a
-                                    ProjectGitError is exit 1 here (the engine class
-                                    carries no code, and the JSON error envelope type holds 3 and 64 only)
+                                    write whose re-resolve fails is still reported (set_error, exit 64); a BundleSetConfigError prints
+                                    a hint naming the clashing declarations; ProjectGitError is the engine's, exit 1 (its own marker)
   render/
     context.ts                  -- humanContext (human half; the envelope half is
                                     @okfit/engine's ContextEnvelope/contextEnvelope)

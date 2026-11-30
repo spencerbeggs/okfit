@@ -1,6 +1,7 @@
 // `okfit bundles`, `bundles mount` and `bundles update` against the built bin, real git and `file://` remotes in
 // temp directories outside the repository, under an isolated git environment: no network, no host git config.
 
+import { existsSync } from "node:fs";
 import { mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -110,12 +111,13 @@ describe("okfit bundles: a fresh consumer with a submodule and a local clone", (
 			assert.strictEqual(mount.exitCode, 0, mount.stderr);
 			assert.deepStrictEqual(linesOf(mount.stdout), [
 				"cloned private",
+				// a clone just made is current by construction, so no `as last fetched`
 				"private  github.com/acme/private  private  clone  read-write  (local config)",
 				"  present, up to date with origin/main",
 				"  bundles: plan (present)",
 				"mounted shared (added)",
 				"shared  github.com/acme/shared  bundles/shared  submodule  read-write",
-				"  present, up to date with origin/main",
+				"  present, up to date with origin/main, new pin staged, not committed",
 				"  bundles: patterns (present)",
 				"  purpose: Shared patterns",
 			]);
@@ -164,6 +166,10 @@ describe("okfit bundles: a fresh consumer with a submodule and a local clone", (
 				assert.strictEqual(git(join(sandbox.cwd, "bundles", "shared"), ["rev-parse", "HEAD"]), pin);
 				assert.strictEqual(git(sandbox.cwd, ["status", "--porcelain"]), "");
 
+				// nothing fetched the submodule since the remote moved: the plain list is as last fetched, and says so
+				const plain = yield* run(sandbox, ["bundles"]);
+				assert.include(linesOf(plain.stdout), "  present, up to date with origin/main as last fetched");
+
 				const fetched = yield* run(sandbox, ["bundles", "--fetch"]);
 				assert.strictEqual(fetched.exitCode, 0, fetched.stderr);
 				assert.include(linesOf(fetched.stdout), "  present, pinned commit is behind origin/main by 1");
@@ -174,6 +180,16 @@ describe("okfit bundles: a fresh consumer with a submodule and a local clone", (
 				const updated = yield* run(sandbox, ["bundles", "update"]);
 				assert.strictEqual(updated.exitCode, 0, updated.stderr);
 				assert.strictEqual(linesOf(updated.stdout)[0], "updated shared (pin moved; staged, not committed)");
+				assert.include(
+					linesOf(updated.stdout),
+					"  present, up to date with origin/main, new pin staged, not committed",
+				);
+				// the staged pin shows in the list afterwards, with the counts as last fetched
+				const after = yield* run(sandbox, ["bundles"]);
+				assert.include(
+					linesOf(after.stdout),
+					"  present, up to date with origin/main as last fetched, new pin staged, not committed",
+				);
 				assert.strictEqual(git(join(sandbox.cwd, "bundles", "shared"), ["rev-parse", "HEAD"]), next);
 				// the new gitlink is staged and nothing was committed
 				assert.strictEqual(git(sandbox.cwd, ["rev-parse", ":bundles/shared"]), next);
@@ -255,7 +271,9 @@ describe("okfit bundles update: local work is never discarded", () => {
 			assert.isDefined(skipDirty);
 			assert.include(skipDirty, "uncommitted changes");
 			assert.include(skipDirty, "dirty/a.md");
-			assert.include(lines, "  present, up to date with origin/main, uncommitted changes: dirty/a.md");
+			assert.include(lines, "  present, up to date with origin/main as last fetched, uncommitted changes: dirty/a.md");
+			// ahead is only known after the fetch `update` ran before it skipped, so its count is current; the dirty one was
+			// skipped before any fetch, so its count is as last fetched
 			assert.include(lines, "  present, 1 ahead of origin/main");
 
 			assert.deepStrictEqual(yield* Effect.promise(() => checkoutState(dirtyDir)), before.dirty);
@@ -387,6 +405,32 @@ describe("okfit bundles: names and exit codes", () => {
 				assert.strictEqual(envelope.checkouts[0]?.state, "invalid");
 				assert.strictEqual(envelope.checkouts[0]?.reason, "config");
 			}),
+	);
+});
+
+describe("okfit bundles: a checkout named like a subcommand", () => {
+	it.effect("is addressed after `--`; without it the word is the subcommand", () =>
+		Effect.gen(function* () {
+			const sandbox = yield* sandboxOf();
+			const remote = yield* makeRemote(remotesDir(sandbox), remoteFiles("mine"), { name: "mount" });
+			yield* Effect.promise(() =>
+				writeConsumer(sandbox, [{ name: "mount", url: remote.url, path: "co/mount", kind: "clone" }]),
+			);
+			const listed = yield* run(sandbox, ["bundles", "--", "mount"]);
+			assert.strictEqual(listed.exitCode, 0, listed.stderr);
+			assert.deepStrictEqual(linesOf(listed.stdout), [
+				"mount  github.com/acme/mount  co/mount  clone  read-write",
+				"  missing",
+			]);
+			// the subcommand: it mounts, and prints an outcome line the list never does
+			const mounted = yield* run(sandbox, ["bundles", "mount"]);
+			assert.strictEqual(mounted.exitCode, 0, mounted.stderr);
+			assert.strictEqual(linesOf(mounted.stdout)[0], "cloned mount");
+			// and after `--` the subcommand can still name it
+			const named = yield* run(sandbox, ["bundles", "update", "--", "mount"]);
+			assert.strictEqual(named.exitCode, 0, named.stderr);
+			assert.strictEqual(linesOf(named.stdout)[0], "unchanged mount");
+		}),
 	);
 });
 
@@ -551,6 +595,90 @@ describe("okfit bundles: the checkout boundary", () => {
 				assert.strictEqual(result.exitCode, 1, result.stderr);
 				assert.isFalse(touches(spawns, outside));
 				assert.isFalse(touches(spawns, innerPath));
+			}),
+	);
+	// The managed case: `inner` is a kind = "clone" checkout with a real, reachable remote, so a `mount` or an `update` that
+	// followed the link would clone, fetch or fast-forward INSIDE the outside repository. The PATH wrapper sees only the git
+	// processes okfit starts itself (not git's own helpers), so the byte-identical snapshot of the outside directory, taken
+	// before and after EACH command, is the stronger evidence; the trace says which process would have done it.
+	const managed = (kind: "link" | "directory") =>
+		Effect.gen(function* () {
+			const sandbox = yield* sandboxOf();
+			const remote = yield* makeRemote(remotesDir(sandbox), remoteFiles("inner"), { name: "inner" });
+			const outside = join(dirname(sandbox.cwd), "outside");
+			// a real directory cannot sit inside the unmanaged `outer` (a managed checkout inside another checkout is a
+			// config error), so the control declares the same managed clone at an ordinary path of its own
+			const innerPath = join(sandbox.cwd, "bundles", kind === "link" ? join("outer", "inner") : "inner");
+			yield* Effect.promise(async () => {
+				await mkdir(join(sandbox.cwd, "bundles", "outer"), { recursive: true });
+				await writeFile(join(sandbox.cwd, "bundles", "outer", "README.md"), "# outer\n");
+				// the repository the link reaches, or (control) the clone itself: a work tree with a `.git/config` of its own
+				git(dirname(sandbox.cwd), ["clone", "-q", remote.url, kind === "link" ? outside : innerPath]);
+				if (kind === "link") await symlink("../../../outside", innerPath);
+			});
+			yield* Effect.promise(() =>
+				writeConsumer(sandbox, [
+					{ name: "outer", url: "file:///nowhere/outer.git", path: "bundles/outer", kind: "path" },
+					{
+						name: "inner",
+						url: remote.url,
+						path: `bundles/${kind === "link" ? "outer/inner" : "inner"}`,
+						kind: "clone",
+					},
+				]),
+			);
+			return { sandbox, outside, innerPath, remote };
+		});
+
+	const managedCommands = [
+		["bundles"],
+		["bundles", "--fetch"],
+		["bundles", "mount"],
+		["bundles", "update"],
+		["bundles", "mount", "inner"],
+	] as const;
+
+	it.effect("positive control (managed clone): git runs in a real directory for every command", () =>
+		Effect.gen(function* () {
+			const { sandbox, innerPath, remote } = yield* managed("directory");
+			yield* remote.push({ "inner/b.md": note() }, "more");
+			const tracer = yield* Effect.promise(() => makeGitTracer(dirname(sandbox.cwd)));
+			for (const args of managedCommands) {
+				const { result, spawns } = yield* tracer.traced(sandbox, args);
+				assert.strictEqual(result.exitCode, 0, `${args.join(" ")}: ${result.stderr}`);
+				assert.isTrue(touches(spawns, innerPath), `${args.join(" ")}: git never ran in the inner clone`);
+			}
+			// and the writes really did happen there: mount and update fetched and fast-forwarded it
+			assert.strictEqual(git(innerPath, ["rev-parse", "HEAD"]), yield* remote.head());
+		}),
+	);
+
+	it.effect(
+		"a managed clone whose path goes through a link out of another checkout: nothing runs there, nothing changes",
+		() =>
+			Effect.gen(function* () {
+				const { sandbox, outside, innerPath, remote } = yield* managed("link");
+				// the remote has a commit the outside repository lacks, so a fetch or fast-forward there would change it
+				yield* remote.push({ "inner/b.md": note() }, "more");
+				const tracer = yield* Effect.promise(() => makeGitTracer(dirname(sandbox.cwd)));
+				for (const args of managedCommands) {
+					const what = args.join(" ");
+					const before = yield* Effect.promise(() => snapshot(outside));
+					const { result, spawns } = yield* tracer.traced(sandbox, args);
+					const named = args.at(-1) === "inner";
+					assert.strictEqual(result.exitCode, named ? 1 : 0, `${what}: ${result.stderr}`);
+					// naming only the invalid checkout asks git nothing at all; the others see the project's own git
+					if (!named) assert.isTrue(spawns.length > 0, `${what}: the tracer saw no git at all`);
+					assert.isFalse(touches(spawns, outside), `${what}: git ran in or was handed the outside directory`);
+					assert.isFalse(touches(spawns, innerPath), `${what}: git ran in or was handed the link`);
+					assert.isTrue(
+						linesOf(result.stdout).some((line) => line.startsWith("  invalid: ")),
+						`${what}: ${result.stdout}`,
+					);
+					// the outside directory, `.git/config` and all, is byte-identical after this command
+					assert.deepStrictEqual(yield* Effect.promise(() => snapshot(outside)), before, what);
+				}
+				assert.notStrictEqual(git(outside, ["rev-parse", "HEAD"]), yield* remote.head());
 			}),
 	);
 });
@@ -854,5 +982,278 @@ describe("okfit bundles add", () => {
 			assert.include(`${added.stdout}${added.stderr}`, "okfit init");
 			assert.deepStrictEqual(yield* Effect.promise(() => projectBytes(sandbox)), before);
 		}),
+	);
+});
+
+describe("okfit bundles: output that must not mislead", () => {
+	it.effect("--fetch against a remote that is gone says so, keeps exit 0 and reports the counts as last fetched", () =>
+		Effect.gen(function* () {
+			const sandbox = yield* sandboxOf();
+			const gone = yield* makeRemote(remotesDir(sandbox), remoteFiles("gone"), { name: "gone" });
+			const ok = yield* makeRemote(remotesDir(sandbox), remoteFiles("ok"), { name: "ok" });
+			yield* Effect.promise(() =>
+				writeConsumer(sandbox, [
+					{ name: "gone", url: gone.url, path: "co/gone", kind: "clone" },
+					{ name: "ok", url: ok.url, path: "co/ok", kind: "clone" },
+				]),
+			);
+			assert.strictEqual((yield* run(sandbox, ["bundles", "mount"])).exitCode, 0);
+			yield* Effect.promise(() => rm(gone.path, { recursive: true, force: true }));
+
+			// control: the reachable checkout fetches and is current
+			const text = yield* run(sandbox, ["bundles", "--fetch"]);
+			assert.strictEqual(text.exitCode, 0, text.stderr);
+			const lines = linesOf(text.stdout);
+			assert.isTrue(
+				lines.some(
+					(line) => line.startsWith("  could not reach the remote: ") && line.endsWith("(counts are as last fetched)"),
+				),
+				text.stdout,
+			);
+			assert.include(lines, "  present, up to date with origin/main as last fetched");
+			assert.include(lines, "  present, up to date with origin/main");
+
+			const json = envelopeOf(yield* run(sandbox, ["bundles", "--fetch", "--format", "json"]));
+			assert.strictEqual(json.exit_code, 0);
+			const [goneRow, okRow] = json.checkouts;
+			assert.isString(goneRow?.git?.fetch_problem);
+			assert.isUndefined(goneRow?.git?.fetched_now);
+			assert.isUndefined(okRow?.git?.fetch_problem);
+			assert.strictEqual(okRow?.git?.fetched_now, true);
+			// without --fetch nothing is attempted, so nothing is a problem
+			const plain = envelopeOf(yield* run(sandbox, ["bundles", "--format", "json"]));
+			assert.isUndefined(plain.checkouts[0]?.git?.fetch_problem);
+			assert.isUndefined(plain.checkouts[1]?.git?.fetched_now);
+		}),
+	);
+
+	it.effect("names a clone on another branch and a detached clone, which `update` will skip", () =>
+		Effect.gen(function* () {
+			const sandbox = yield* sandboxOf();
+			const a = yield* makeRemote(remotesDir(sandbox), remoteFiles("a"), { name: "a" });
+			const b = yield* makeRemote(remotesDir(sandbox), remoteFiles("b"), { name: "b" });
+			const c = yield* makeRemote(remotesDir(sandbox), remoteFiles("c"), { name: "c" });
+			yield* Effect.promise(() =>
+				writeConsumer(sandbox, [
+					{ name: "healthy", url: a.url, path: "co/healthy", kind: "clone" },
+					{ name: "side", url: b.url, path: "co/side", kind: "clone" },
+					{ name: "loose", url: c.url, path: "co/loose", kind: "clone" },
+				]),
+			);
+			assert.strictEqual((yield* run(sandbox, ["bundles", "mount"])).exitCode, 0);
+			git(join(sandbox.cwd, "co", "side"), ["checkout", "-q", "-b", "side"]);
+			const loose = join(sandbox.cwd, "co", "loose");
+			git(loose, ["checkout", "-q", "--detach"]);
+			const head7 = git(loose, ["rev-parse", "HEAD"]).slice(0, 7);
+
+			const list = yield* run(sandbox, ["bundles"]);
+			assert.strictEqual(list.exitCode, 0, list.stderr);
+			const lines = linesOf(list.stdout);
+			// the healthy clone reads as it always did; the other two say where they are
+			assert.include(lines, "  present, up to date with origin/main as last fetched");
+			assert.include(lines, "  present, on branch side (follows main), up to date with origin/main as last fetched");
+			assert.include(lines, `  present, detached at ${head7}, up to date with origin/main as last fetched`);
+			const update = yield* run(sandbox, ["bundles", "update"]);
+			assert.include(update.stdout, "skipped side: it is on a branch other than the one it follows");
+			assert.include(update.stdout, "skipped loose: HEAD is detached");
+		}),
+	);
+});
+
+describe("okfit bundles: a set that cannot exist after the write", () => {
+	/** Two remotes that each hold a bundle named `plan`: once both are mounted the set has a duplicate bundle name. */
+	const twoPlans = (sandbox: Sandbox, second: Record<string, string> = remoteFiles("plan")) =>
+		Effect.gen(function* () {
+			const a = yield* makeRemote(remotesDir(sandbox), remoteFiles("plan"), { name: "alpha" });
+			const b = yield* makeRemote(remotesDir(sandbox), second, { name: "beta" });
+			return { a, b };
+		});
+
+	const DUPLICATE = 'bundle name "plan" is declared more than once';
+	const TAIL = "the checkouts above were changed on disk; fix the config and run okfit bundles again";
+
+	/** Two clones declared, each remote holding `plan`: unmounted, the set resolves. */
+	const unmounted = () =>
+		Effect.gen(function* () {
+			const sandbox = yield* sandboxOf();
+			const { a, b } = yield* twoPlans(sandbox);
+			yield* Effect.promise(() =>
+				writeConsumer(sandbox, [
+					{ name: "alpha", url: a.url, path: "co/alpha", kind: "clone" },
+					{ name: "beta", url: b.url, path: "co/beta", kind: "clone" },
+				]),
+			);
+			return sandbox;
+		});
+
+	it.effect("mount: the write is reported, the resolve error follows on stderr, exit 64", () =>
+		Effect.gen(function* () {
+			const sandbox = yield* unmounted();
+			// control: before the write the set resolves, and the list works
+			const control = yield* run(sandbox, ["bundles"]);
+			assert.strictEqual(control.exitCode, 0, control.stderr);
+
+			const mount = yield* run(sandbox, ["bundles", "mount"]);
+			assert.strictEqual(mount.exitCode, 64, mount.stderr);
+			assert.deepStrictEqual(linesOf(mount.stdout), [
+				"cloned alpha",
+				"alpha  github.com/acme/alpha  co/alpha  clone  read-write",
+				"  present, up to date with origin/main",
+				"cloned beta",
+				"beta  github.com/acme/beta  co/beta  clone  read-write",
+				"  present, up to date with origin/main",
+			]);
+			const stderr = linesOf(mount.stderr);
+			assert.isTrue(stderr[0]?.startsWith(`error: ${DUPLICATE}`), mount.stderr);
+			assert.isTrue(
+				stderr.some((line) => line.startsWith("hint: ") && line.includes("each hold it")),
+				mount.stderr,
+			);
+			assert.strictEqual(stderr.at(-1), TAIL);
+			// the checkouts really are on disk
+			assert.strictEqual(git(join(sandbox.cwd, "co", "alpha"), ["rev-parse", "--is-inside-work-tree"]), "true");
+			assert.strictEqual(git(join(sandbox.cwd, "co", "beta"), ["rev-parse", "--is-inside-work-tree"]), "true");
+
+			// the list fails whole (slice 1's rule), with the same hint naming the two declarations
+			const list = yield* run(sandbox, ["bundles"]);
+			assert.strictEqual(list.exitCode, 64);
+			assert.strictEqual(list.stdout, "");
+			assert.isTrue(list.stderr.includes(DUPLICATE) && list.stderr.includes("hint: "), list.stderr);
+			const listJson = yield* run(sandbox, ["bundles", "--format", "json"]);
+			assert.strictEqual(listJson.exitCode, 64);
+			assert.strictEqual((JSON.parse(listJson.stdout) as { exit_code: number }).exit_code, 64);
+		}),
+	);
+
+	it.effect("mount --format json: the envelope of the write, with set_error and exit_code 64", () =>
+		Effect.gen(function* () {
+			const sandbox = yield* unmounted();
+			const json = yield* run(sandbox, ["bundles", "mount", "--format", "json"]);
+			assert.strictEqual(json.exitCode, 64, json.stderr);
+			assert.strictEqual(json.stdout.trimEnd().split("\n").length, 1);
+			const envelope = envelopeOf(json);
+			assert.strictEqual(envelope.exit_code, 64);
+			assert.include(envelope.set_error ?? "", DUPLICATE);
+			assert.deepStrictEqual(
+				envelope.checkouts.map((c) => [c.name, c.state, c.action, c.bundles.length]),
+				[
+					["alpha", "present", "cloned", 0],
+					["beta", "present", "cloned", 0],
+				],
+			);
+		}),
+	);
+
+	/** `alpha` mounted with `plan`; `beta` mounted with `other`, then its remote gains a `plan` bundle. */
+	const brewing = () =>
+		Effect.gen(function* () {
+			const sandbox = yield* sandboxOf();
+			const { a, b } = yield* twoPlans(sandbox, remoteFiles("other"));
+			yield* Effect.promise(() =>
+				writeConsumer(sandbox, [
+					{ name: "alpha", url: a.url, path: "co/alpha", kind: "clone" },
+					{ name: "beta", url: b.url, path: "co/beta", kind: "clone" },
+				]),
+			);
+			assert.strictEqual((yield* run(sandbox, ["bundles", "mount"])).exitCode, 0);
+			const next = yield* b.push(
+				{ "plan/okfit.toml": OWN_CONFIG, "plan/index.md": "# Index\n", "plan/a.md": note() },
+				"adds plan",
+			);
+			return { sandbox, next };
+		});
+
+	it.effect("update: a fast-forward that brings in the clashing bundle is still reported", () =>
+		Effect.gen(function* () {
+			const { sandbox, next } = yield* brewing();
+			const update = yield* run(sandbox, ["bundles", "update"]);
+			assert.strictEqual(update.exitCode, 64, update.stderr);
+			assert.include(linesOf(update.stdout), "updated beta (fast-forwarded)");
+			assert.include(linesOf(update.stdout), "unchanged alpha");
+			assert.strictEqual(git(join(sandbox.cwd, "co", "beta"), ["rev-parse", "HEAD"]), next);
+			const stderr = linesOf(update.stderr);
+			assert.isTrue(stderr[0]?.startsWith(`error: ${DUPLICATE}`), update.stderr);
+			assert.strictEqual(stderr.at(-1), TAIL);
+		}),
+	);
+
+	it.effect("update --format json: set_error and exit_code 64 beside the fast-forward", () =>
+		Effect.gen(function* () {
+			const { sandbox } = yield* brewing();
+			const json = yield* run(sandbox, ["bundles", "update", "--format", "json"]);
+			assert.strictEqual(json.exitCode, 64, json.stderr);
+			const envelope = envelopeOf(json);
+			assert.strictEqual(envelope.exit_code, 64);
+			assert.include(envelope.set_error ?? "", DUPLICATE);
+			assert.strictEqual(envelope.checkouts.find((c) => c.name === "beta")?.action, "fast-forwarded");
+		}),
+	);
+
+	it.effect("add: the `added` line, the mount's outcome and the error all print, exit 64", () =>
+		Effect.gen(function* () {
+			const sandbox = yield* sandboxOf();
+			const { a, b } = yield* twoPlans(sandbox);
+			yield* Effect.promise(() =>
+				writeConsumer(sandbox, [{ name: "alpha", url: a.url, path: "co/alpha", kind: "clone" }]),
+			);
+			assert.strictEqual((yield* run(sandbox, ["bundles", "mount"])).exitCode, 0);
+
+			const added = yield* run(sandbox, [
+				"bundles",
+				"add",
+				"acme/beta",
+				"--kind",
+				"clone",
+				"--path",
+				"co/beta",
+				"--url",
+				b.url,
+			]);
+			assert.strictEqual(added.exitCode, 64, added.stderr);
+			assert.deepStrictEqual(linesOf(added.stdout).slice(0, 2), ["added checkout beta to okfit.toml", "cloned beta"]);
+			assert.isTrue(linesOf(added.stderr)[0]?.startsWith(`error: ${DUPLICATE}`), added.stderr);
+			assert.strictEqual(linesOf(added.stderr).at(-1), TAIL);
+			assert.strictEqual(git(join(sandbox.cwd, "co", "beta"), ["rev-parse", "--is-inside-work-tree"]), "true");
+		}),
+	);
+});
+
+describe("okfit bundles: git cannot be asked about the project's own repository", () => {
+	it.effect(
+		"is exit 1 with git's message on stderr, and a JSON error envelope with exit_code 1, for every command",
+		() =>
+			Effect.gen(function* () {
+				const sandbox = yield* sandboxOf();
+				const a = yield* makeRemote(remotesDir(sandbox), remoteFiles("a"), { name: "alpha" });
+				yield* Effect.promise(() =>
+					writeConsumer(sandbox, [{ name: "alpha", url: a.url, path: "co/alpha", kind: "clone" }]),
+				);
+				// control: with the repository intact the same command works
+				assert.strictEqual((yield* run(sandbox, ["bundles"])).exitCode, 0);
+				// a `.git` file that points nowhere: git cannot tell whether this is a repository
+				yield* Effect.promise(async () => {
+					await rm(join(sandbox.cwd, ".git"), { recursive: true, force: true });
+					await writeFile(join(sandbox.cwd, ".git"), "gitdir: /nonexistent/okfit-no-such-repo\n");
+				});
+				for (const args of [["bundles"], ["bundles", "mount"], ["bundles", "update"]]) {
+					const text = yield* run(sandbox, args);
+					const what = args.join(" ");
+					assert.strictEqual(text.exitCode, 1, `${what}: ${text.stderr}`);
+					assert.strictEqual(text.stdout, "", what);
+					assert.isTrue(
+						linesOf(text.stderr).every((line) => line.startsWith("error: ")),
+						`${what}: ${text.stderr}`,
+					);
+					assert.include(text.stderr, "gitfile does not point to a valid repository", what);
+					const json = yield* run(sandbox, [...args, "--format", "json"]);
+					assert.strictEqual(json.exitCode, 1, `${what}: ${json.stderr}`);
+					const envelope = JSON.parse(json.stdout) as { exit_code: number; error: { tag: string; message: string } };
+					assert.strictEqual(envelope.exit_code, 1);
+					assert.strictEqual(envelope.error.tag, "ProjectGitError");
+					assert.include(envelope.error.message, "gitfile does not point to a valid repository");
+				}
+				// nothing was cloned
+				assert.isFalse(existsSync(join(sandbox.cwd, "co", "alpha")));
+			}),
 	);
 });

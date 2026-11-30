@@ -7,7 +7,7 @@ resource: ../../packages/cli/README.md
 status: stable
 generated:
   by: okfit/claude-code
-  at: 2026-11-30T01:17:07Z
+  at: 2026-11-30T01:39:58Z
 tags:
   - architecture
 verified:
@@ -57,7 +57,7 @@ verified:
     at: 2026-11-28T19:32:10Z
 x-okfit-integrity:
   generated:
-    body: 5cad0151c9014f07
+    body: c82228d22efaa27f
   verified:
     by: human:spencer
     at: 2026-11-28T19:32:10Z
@@ -710,32 +710,60 @@ and `update` always fetch what they need.
 
 Human output is one block per checkout, in declaration order: a line naming the checkout (name,
 repository, path, kind, access, `(local config)` when declared there, `(not managed by okfit)`), then
-indented lines for its state in words (`missing`; `present, 3 behind origin/main`; `present, pinned
-commit is behind origin/main by 1`; `present, uncommitted changes: a.md, b.md, and 2 more`; `invalid:
-...`; `unavailable: ...`), anything else git said (nested submodules, config keys okfit cannot vouch
-for, a remote that is not the declared one, a leftover module directory), the bundles the checkout
-contributes and its `purpose`. After `mount` and `update` each block starts with an outcome line
-(`mounted shared (added)`, `cloned private`, `updated shared (fast-forwarded)`, `updated shared (pin
-moved; staged, not committed)`, `unchanged shared`, `skipped private: <reason>`, `unavailable private:
-<git's line>`, `failed private: <error>`). A project that declares no checkout prints `no checkouts
-declared` and exits `0`. Text that came from config, git or the checkout (names, paths, `detail`,
-dirty paths) is drawn on one line with escape sequences removed.
+indented lines for its state in words, anything else git said, the bundles the checkout contributes and its
+`purpose`. After `mount` and `update` each block starts with an outcome line (`mounted shared (added)`,
+`cloned private`, `updated shared (fast-forwarded)`, `updated shared (pin moved; staged, not committed)`,
+`unchanged shared`, `skipped private: <reason>`, `unavailable private: <git's line>`, `failed private:
+<error>`). A project that declares no checkout prints `no checkouts declared` and exits `0`. Text that came
+from config, git or the checkout (names, paths, `detail`, dirty paths) is drawn on one line with escape
+sequences removed, and a dirty path, nested submodule path, config key or branch name is cut at 80
+characters with an ellipsis in text (JSON carries it whole).
+
+The state line, in the order its parts come: `present`; where the checkout is when that is not "on the
+branch it follows" (`on branch side (follows main)`; `detached at <first 7 of HEAD>` for a clone, and for a
+submodule only when it has no pin: a submodule detached at its pin says nothing, and one off it says `HEAD
+is not on the pinned commit`); how it compares with the remote branch (`up to date with origin/main`, `3
+behind origin/main`, `2 ahead of origin/main`, `2 ahead, 1 behind origin/main (diverged)`, `pinned commit is
+behind origin/main by 1` for a submodule on its pin, `origin/main not fetched yet`, `cannot compare with
+origin/main`); `new pin staged, not committed` when a submodule's new gitlink is staged in the project's
+repository and not committed; `uncommitted changes: a.md, b.md, and 2 more`; and `rebase in progress` (or
+another operation). **A comparison says `as last fetched` unless THIS command fetched the checkout**: the
+list with `--fetch` when the fetch worked, a checkout `mount` or `update` fast-forwarded, left unchanged or
+skipped after fetching (`ahead`, `diverged`), or one `mount` just cloned or added. `mount` of a submodule
+that is already initialised fetches nothing, and `update` skips a dirty, detached or other-branch checkout
+before it fetches, so their counts are as last fetched. A `--fetch` the remote refused adds the line `could
+not reach the remote: <git's line> (counts are as last fetched)` and never changes the exit code.
 
 After a `mount` or `update` the set is resolved again and each checkout is read again (no network), so
-the state and the `bundles` shown are what is on disk now; the outcome is the write's own. A row that
-is `unavailable` or failed keeps the state the write reported.
+the state and the `bundles` shown are what is on disk now; the outcome (and whether it fetched) is the
+write's own. A row that is `unavailable` or failed keeps the state the write reported. **When the set
+cannot be resolved again** (the new checkouts make a set that cannot exist, for example two mounted
+repositories that each hold a bundle named `plan`) the write is never hidden: the outcome and state of
+every checkout print from the write's own reports (no `bundles:` line, as it cannot be known), and stderr
+gets `error: <the set error>`, a `hint:` naming the declarations that each hold the clashing bundle, and
+`the checkouts above were changed on disk; fix the config and run okfit bundles again`; exit `64`. The
+list (and every later run) then fails with the same error and hint, as the bundle set always has for a
+duplicate name. `bundles add` prints its `added` line and the mount's outcome the same way.
+
+A checkout named like a subcommand (`add`, `mount`, `update`) is addressed after `--`: `okfit bundles --
+mount` lists the checkout `mount`, and `okfit bundles update -- mount` updates it.
 
 `--format json` prints `BundlesEnvelope` (schema 1; its fields are `BundlesCheckout` in
 `@okfit/engine`'s `render/bundles.ts`): `command` (`bundles`, `bundles mount` or `bundles update`),
 `project_root`, `checkouts` (`name`, `repo`, `path`, `kind`, `managed`, `access`, `declared_in`,
 `state`, and as optional keys `action`, `reason`, `detail`, `error`, `git`, `resolved_path`,
-`leftover_module`, `purpose`, `url_set`, plus `bundles`), `exit_code`. A project with no checkout prints
+`leftover_module`, `purpose`, `url_set`, plus `bundles`), `set_error` (only when the set could not be
+resolved again after the write: the message), `exit_code`. In `git`, `fetched_now: true` says this command
+fetched the checkout (absent: the counts are as last fetched), `fetch_problem` is the remote's refusal of a
+`--fetch`, and `pin.staged: true` a new pin staged and not committed. A project with no checkout prints
 `checkouts: []`. The exit code is the envelope's `exit_code`: `0`, including when a checkout is
 `unavailable` or skipped; `1` when any checkout has an `error` (a git failure on that checkout; the
-others still ran) or the caller named checkouts and a named one is `invalid`; `64` for an unknown name or
-a config error (an error envelope under `--format json`); `1` also when git cannot be asked about the
-project's own repository at all (git missing, an unreadable repository), reported on stderr as
-`error: <git's message>` and, under `--format json`, as an error envelope with `exit_code` `1`.
+others still ran) or the caller named checkouts and a named one is `invalid`; `64` for an unknown name, a
+config error or a `set_error` (an error envelope under `--format json`, except for `set_error`, which keeps
+the envelope of the write); `1` also when git cannot be asked about the project's own repository at all
+(git missing, an unreadable repository): the engine's `ProjectGitError` carries exit code `1`, so it is
+reported on stderr as `error: <git's message>` and, under `--format json`, as an error envelope with
+`exit_code` `1` (the JSON error envelope's `exit_code` is `1`, `3` or `64`).
 
 ### okfit bundles add
 
