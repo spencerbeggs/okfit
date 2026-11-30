@@ -127,6 +127,12 @@ export type MountState =
 			 * (`not-initialized`): initialising would run `checkout <pin>` in that repository with its own config.
 			 */
 			readonly notInitialized?: true;
+			/**
+			 * With `notInitialized`: the project does not register the path as a submodule at all. okfit never adopts a
+			 * repository there (`submodule add` would stage a gitlink at whatever it has checked out): it is left for the
+			 * person to add by hand.
+			 */
+			readonly unregistered?: true;
 	  };
 
 /**
@@ -588,8 +594,11 @@ const make = Effect.gen(function* () {
 			let pin: Option.Option<{ readonly commit: string; readonly moved: boolean; readonly staged?: boolean }> =
 				Option.none();
 			let notInitialized = false;
+			let unregistered = false;
 			if (spec.kind === "submodule") {
 				const sub = yield* submoduleOf(spec);
+				// A repository at a path the project does not register as a submodule is never adopted either.
+				if (Option.isNone(sub)) notInitialized = unregistered = true;
 				if (Option.isSome(sub)) {
 					// git reports a conflicted gitlink (`U`) as not initialised too: that is the project's own conflict, not this state.
 					notInitialized = !sub.value.initialized && !sub.value.conflicted;
@@ -634,6 +643,7 @@ const make = Effect.gen(function* () {
 				localConfig: checkout.localConfig,
 				operation: Option.fromNullishOr(work.operation),
 				...(notInitialized ? { notInitialized: true as const } : {}),
+				...(unregistered ? { unregistered: true as const } : {}),
 			} as const;
 		});
 
@@ -936,6 +946,16 @@ const make = Effect.gen(function* () {
 		spec: MountSpec,
 		pre: Repository,
 	): Option.Option<{ readonly reason: MountSkipReason; readonly detail?: Option.Option<string> }> => {
+		// Never adopted, whatever else is true of it: the reason that decides is the one the person can act on.
+		if (pre.unregistered === true) {
+			const relative = Option.getOrElse(relativeInside(spec), () => spec.path);
+			return Option.some({
+				reason: "not-initialized",
+				detail: Option.some(
+					`a repository is already at the path and the project does not register it as a submodule: run \`git submodule add ${redactUrl(spec.url)} ${relative}\` yourself if it is the one you want`,
+				),
+			});
+		}
 		if (Option.isSome(pre.operation)) return Option.some({ reason: "in-progress", detail: pre.operation });
 		if (pre.localConfig.length > 0) {
 			const count = String(pre.localConfig.length);
@@ -1135,8 +1155,8 @@ const make = Effect.gen(function* () {
 			// A repository at the path is never run over. `guard` skips one that is in the middle of an operation, holds config
 			// okfit cannot vouch for, is wired elsewhere, or sits at a registered path git reports not initialised (a hand-made
 			// clone: `submodule update --init` would run `checkout <pin>` in it with its own config). Only an initialised one is
-			// reconciled; an unregistered one is handed to `submodule add`, which adopts a repository already there without
-			// running anything in it.
+			// reconciled; one at an unregistered path is never adopted (`submodule add` would stage a gitlink at whatever it has
+			// checked out).
 			if (state._tag === "Repository") {
 				const guarded = guard(spec, state);
 				if (Option.isSome(guarded)) return yield* finish(spec, "skipped", guarded.value);

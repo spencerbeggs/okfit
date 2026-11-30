@@ -1930,6 +1930,53 @@ describe("okfit bundles: a repository at the path of a submodule that is not ini
 	);
 });
 
+describe("okfit bundles: a repository at a submodule path the project does not register", () => {
+	it.effect("mount and update never adopt it, whatever state it is in, and say how to add it by hand", () =>
+		Effect.gen(function* () {
+			const sandbox = yield* sandboxOf();
+			const shared = yield* makeRemote(remotesDir(sandbox), remoteFiles("patterns"), { name: "shared" });
+			yield* Effect.promise(() =>
+				writeConsumer(sandbox, [{ name: "shared", url: shared.url, path: "bundles/shared", kind: "submodule" }]),
+			);
+			const at = join(sandbox.cwd, "bundles", "shared");
+			yield* Effect.promise(() => mkdir(join(sandbox.cwd, "bundles"), { recursive: true }));
+			git(sandbox.cwd, ["clone", "-q", shared.url, at]);
+			git(at, ["checkout", "-q", "-b", "wip"]);
+			yield* Effect.promise(() => writeFile(join(at, "mine.md"), "mine\n"));
+			git(at, ["add", "mine.md"]);
+			git(at, ["commit", "-qm", "unpublished"]);
+			yield* Effect.promise(() => writeFile(join(at, "dirty.md"), "dirty\n"));
+			const before = {
+				checkout: yield* Effect.promise(() => checkoutState(at)),
+				index: git(sandbox.cwd, ["ls-files", "-s"]),
+				status: git(sandbox.cwd, ["status", "--porcelain"]),
+			};
+			const list = yield* run(sandbox, ["bundles"]);
+			assert.include(
+				linesOf(list.stdout),
+				"  mount will skip it: a repository is already at the path but the submodule is not initialised",
+			);
+			for (const verb of ["mount", "update"] as const) {
+				const out = yield* run(sandbox, ["bundles", verb]);
+				assert.strictEqual(out.exitCode, 0, out.stderr);
+				assert.strictEqual(
+					linesOf(out.stdout)[0],
+					`skipped shared: a repository is already at the path but the submodule is not initialised (a repository is already at the path and the project does not register it as a submodule: run \`git submodule add ${shared.url} bundles/shared\` yourself if it is the one you want)`,
+				);
+			}
+			assert.deepStrictEqual(
+				{
+					checkout: yield* Effect.promise(() => checkoutState(at)),
+					index: git(sandbox.cwd, ["ls-files", "-s"]),
+					status: git(sandbox.cwd, ["status", "--porcelain"]),
+				},
+				before,
+			);
+			assert.isFalse(existsSync(join(sandbox.cwd, ".gitmodules")));
+		}),
+	);
+});
+
 describe("okfit bundles: a set that cannot exist after the write", () => {
 	/** Two remotes that each hold a bundle named `plan`: once both are mounted the set has a duplicate bundle name. */
 	const twoPlans = (sandbox: Sandbox, second: Record<string, string> = remoteFiles("plan")) =>

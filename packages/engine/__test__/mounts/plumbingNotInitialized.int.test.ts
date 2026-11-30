@@ -114,41 +114,59 @@ layer(PlumbingLive)("MountPlumbing: a registered, uninitialised submodule over a
 });
 
 layer(PlumbingLive)("MountPlumbing: a repository at the path of a submodule that is not registered at all", (it) => {
-	const handMade = (armed: boolean) =>
+	/** A repository at the path, origin equal to the declared URL; `wip` adds a branch, an unpublished commit and a dirty file. */
+	const handMade = (kind: "clean" | "wip" | "armed" | "elsewhere") =>
 		Effect.gen(function* () {
 			const w = yield* makeWorld;
 			const spec = submoduleSpec(w);
 			mkdirSync(join(w.superRoot, "vendor"), { recursive: true });
 			gitOut(w.superRoot, ["clone", "-q", w.remote.url, spec.path]);
 			const marker = join(w.dir, "unregistered.marker");
-			if (armed) {
+			if (kind === "wip") {
+				gitOut(spec.path, ["checkout", "-q", "-b", "wip"]);
+				writeFileSync(join(spec.path, "mine.md"), "mine\n");
+				gitOut(spec.path, ["add", "mine.md"]);
+				gitOut(spec.path, ["commit", "-q", "-m", "unpublished"]);
+				writeFileSync(join(spec.path, "dirty.md"), "dirty\n");
+			}
+			if (kind === "armed") {
 				gitOut(spec.path, ["config", "core.fsmonitor", writeMarkerScript(join(w.dir, "unregistered.sh"), marker)]);
 			}
+			if (kind === "elsewhere") gitOut(spec.path, ["remote", "set-url", "origin", "file:///nowhere/else.git"]);
 			return { w, spec, marker };
 		});
 
-	it.effect("one that holds config okfit cannot vouch for is skipped: nothing is registered, nothing runs", () =>
-		Effect.gen(function* () {
-			const plumbing = yield* MountPlumbing;
-			const { w, spec, marker } = yield* handMade(true);
-			const before = fingerprint(w.superRoot);
-			const out = yield* plumbing.mount(spec);
-			assert.strictEqual(out.action, "skipped", detailOf(out));
-			assert.strictEqual(reasonOf(out), "local-config");
-			assert.isFalse(existsSync(marker), "the fsmonitor never ran");
-			assert.strictEqual(gitOut(w.superRoot, ["ls-files", "-s"]), before.index, "the superproject index is unchanged");
-			assert.isFalse(existsSync(join(w.superRoot, ".gitmodules")), "nothing was registered");
-		}),
-	);
+	for (const kind of ["clean", "wip", "armed", "elsewhere"] as const) {
+		for (const op of ["mount", "update"] as const) {
+			it.effect(
+				`${kind}: ${op} never adopts it: not-initialized, nothing staged, nothing registered, nothing changed`,
+				() =>
+					Effect.gen(function* () {
+						const plumbing = yield* MountPlumbing;
+						const { w, spec, marker } = yield* handMade(kind);
+						const before = { index: gitOut(w.superRoot, ["ls-files", "-s"]), checkout: fingerprint(spec.path) };
+						rmSync(marker, { force: true });
+						const out = yield* plumbing[op](spec);
+						assert.isFalse(existsSync(marker), "no program ran");
+						assert.strictEqual(out.action, "skipped", detailOf(out));
+						assert.strictEqual(reasonOf(out), "not-initialized");
+						assert.include(detailOf(out), "the project does not register it as a submodule");
+						assert.include(detailOf(out), "git submodule add");
+						assert.include(detailOf(out), "vendor/docs");
+						assert.strictEqual(gitOut(w.superRoot, ["ls-files", "-s"]), before.index, "nothing staged");
+						assert.isFalse(existsSync(join(w.superRoot, ".gitmodules")), "nothing registered");
+						assert.deepStrictEqual(fingerprint(spec.path), before.checkout);
+					}),
+			);
+		}
+	}
 
-	it.effect("one wired to another remote is skipped as url-mismatch and not registered", () =>
+	it.effect("the list flags it, so the report can say mount will skip it", () =>
 		Effect.gen(function* () {
 			const plumbing = yield* MountPlumbing;
-			const { w, spec } = yield* handMade(false);
-			gitOut(spec.path, ["remote", "set-url", "origin", "file:///nowhere/else.git"]);
-			const out = yield* plumbing.mount(spec);
-			assert.strictEqual(reasonOf(out), "url-mismatch");
-			assert.isFalse(existsSync(join(w.superRoot, ".gitmodules")), "nothing was registered");
+			const { spec } = yield* handMade("wip");
+			const state = repo(yield* plumbing.inspect(spec, { fetch: false }));
+			assert.isTrue(state.notInitialized === true);
 		}),
 	);
 });
