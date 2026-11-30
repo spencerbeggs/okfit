@@ -1029,7 +1029,7 @@ describe("list mode reports a config error as that checkout's row", () => {
 });
 
 describe("the exit code of an invalid row", () => {
-	it.effect("is 1 when the caller named the checkout, 0 when the run was over everything", () =>
+	it.effect("is 64 when the caller named the checkout, 0 when the run was over everything", () =>
 		withDir("okfit-run-", (dir) =>
 			Effect.gen(function* () {
 				yield* writeTree(dir, { "elsewhere/x.md": "x", "outer/readme.md": "r" });
@@ -1053,8 +1053,8 @@ describe("the exit code of an invalid row", () => {
 						}),
 					);
 				assert.strictEqual((yield* build([])).exit_code, 0, "no names: invalid rows stay 0");
-				assert.strictEqual((yield* build(["inner"])).exit_code, 1, "a named slice-1 invalid row");
-				assert.strictEqual((yield* build(["misc"])).exit_code, 1, "a named config row");
+				assert.strictEqual((yield* build(["inner"])).exit_code, 64, "a named slice-1 invalid row");
+				assert.strictEqual((yield* build(["misc"])).exit_code, 64, "a named config row");
 				assert.strictEqual((yield* build(["outer"])).exit_code, 0, "a named row that is fine");
 			}),
 		),
