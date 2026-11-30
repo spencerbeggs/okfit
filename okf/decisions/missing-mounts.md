@@ -20,11 +20,11 @@ sources:
     title: The validate hook over a set.
 generated:
   by: okfit/claude-code
-  at: 2026-11-29T10:04:50Z
+  at: 2026-11-30T02:54:54Z
 status: draft
 x-okfit-integrity:
   generated:
-    body: 25458cf5181c3920
+    body: 94330553f279c3c0
 ---
 
 # A missing mount is not mounted, never an error, and a set with no bundle of its own has no bundle to serve
@@ -42,7 +42,7 @@ every front end that assumed "the `[bundle]` bundle" needs an answer.
 directory is absent or empty, or that holds files but has no `okfit.toml`, has
 state `not-mounted`. It is listed with that state (a `bundles` entry, a `bundle
 <name> (<path>): not mounted` line) and nothing else is reported about it. It
-never changes an exit code. A project that declares only its own
+never changes an exit code. A managed checkout that `okfit bundles mount` cannot reach because the remote refuses access is `unavailable`, exit `0`, and leaves its bundles not mounted (see [mount pins](mount-pins.md)). A project that declares only its own
 `[bundle]` and whose root is missing keeps today's failure naming the root,
 because nothing declared a set, so nothing is optional. A named reference whose
 root is absent is `reference-not-mounted` (see [A reference to another bundle or
