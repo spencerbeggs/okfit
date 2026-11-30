@@ -13,6 +13,7 @@ import {
 	QuerySelectionError,
 	QueryUnknownVocabularyError,
 	UnknownBundleError,
+	UnknownCheckoutError,
 	VerifyConceptNotFoundError,
 	VerifyContentUnhashableError,
 	VerifyNotCurrentError,
@@ -90,6 +91,15 @@ describe("renderFailure", () => {
 		for (const error of [unknown, readOnly, duplicate]) {
 			assert.strictEqual(error[Runtime.errorExitCode], 64, error._tag);
 		}
+	});
+
+	it("renders an unknown checkout name as one error line listing the declared ones, and exits 64", () => {
+		const unknown = new UnknownCheckoutError({ name: "nope", declared: ["shared", "private"] });
+		assert.deepStrictEqual(renderTyped(unknown), ['error: unknown checkout "nope"; declared: shared, private']);
+		assert.deepStrictEqual(renderTyped(new UnknownCheckoutError({ name: "nope\nfake", declared: [] })), [
+			'error: unknown checkout "nope fake"; declared: none',
+		]);
+		assert.strictEqual(unknown[Runtime.errorExitCode], 64);
 	});
 
 	it("renders ConfigPathNotFoundError as one error line", () => {

@@ -16,6 +16,7 @@ import {
 	SyncPlanStaleError,
 	SyncPublicationConflictError,
 	UnknownBundleError,
+	UnknownCheckoutError,
 	VerifyConceptNotFoundError,
 	VerifyContentUnhashableError,
 	VerifyNotCurrentError,
@@ -147,6 +148,8 @@ export const renderFailure = (error: unknown, details: FailureDetails): Readonly
 	if (error instanceof UnknownBundleError) return [`error: ${error.message}`];
 	if (error instanceof BundleReadOnlyError) return [`error: ${error.message}`];
 	if (error instanceof BundleSetConfigError) return [`error: ${error.message}`];
+	// `okfit bundles mount|update` named a checkout the set does not declare (exit 64): the message lists the declared ones.
+	if (error instanceof UnknownCheckoutError) return [`error: ${oneLine(error.message)}`];
 	if (error instanceof InitOverwriteError) {
 		return [
 			"error: refusing to overwrite existing files:",

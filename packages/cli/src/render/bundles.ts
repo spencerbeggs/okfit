@@ -1,0 +1,234 @@
+import type { CheckoutGit, CheckoutReport } from "@okfit/engine";
+import { Option } from "effect";
+import { oneLine } from "./text.js";
+
+/**
+ * Which command a report came from: the list changes nothing, `mount` and `update` start each block with what they did.
+ *
+ * @public
+ */
+export type BundlesMode = "list" | "mount" | "update";
+
+/**
+ * Every value a report's `reason` can carry: the plumbing's skip reasons and the three the engine adds (`unmanaged`,
+ * `invalid`, `config`).
+ *
+ * @public
+ */
+export type BundlesReason = Option.Option.Value<CheckoutReport["reason"]>;
+
+/**
+ * What each action did, as it reads in an outcome line.
+ *
+ * @public
+ */
+export type BundlesAction = Option.Option.Value<CheckoutReport["action"]>;
+
+/**
+ * One phrase per `reason`, closed over {@link BundlesReason}: a reason added to the engine fails the build here until it
+ * is worded.
+ *
+ * @public
+ */
+export const REASON_WORDS: Readonly<Record<BundlesReason, string>> = {
+	dirty: "uncommitted changes",
+	ahead: "local commits the remote does not have",
+	diverged: "local and remote history have diverged",
+	"other-branch": "it is on a branch other than the one it follows",
+	detached: "HEAD is detached",
+	"url-mismatch": "it is wired to a different remote than the one declared",
+	"not-a-repository": "the directory exists but is not a git repository",
+	"in-progress": "a git operation is in progress",
+	"ignored-files": "the sparse change would delete ignored files",
+	"local-config": "its own git config sets keys okfit cannot vouch for",
+	unborn: "it has no commits yet",
+	"no-followed-branch": "there is no remote branch to follow",
+	"leftover-module": "a git directory is left over from an earlier submodule",
+	unmanaged: "not managed by okfit (its kind is neither submodule nor clone)",
+	invalid: "its path goes through a link stored in another checkout that leaves it",
+	config: "its declaration cannot be managed here",
+};
+
+/** At most three of `items`, each on one line, then `and N more`. */
+const listed = (items: ReadonlyArray<string>): string => {
+	const shown = items.slice(0, 3).map(oneLine).join(", ");
+	return items.length > 3 ? `${shown}, and ${String(items.length - 3)} more` : shown;
+};
+
+const BUNDLE_STATE_WORDS = { present: "present", "not-mounted": "not mounted", invalid: "invalid" } as const;
+
+/** How the checkout compares with the remote branch it follows: one clause. */
+const comparison = (git: CheckoutGit, submodule: boolean): string => {
+	const remote = `origin/${oneLine(git.following)}`;
+	if (git.following === "") return "no branch to compare with";
+	if (!git.fetched) {
+		return git.followProblem === undefined ? `${remote} not fetched yet` : `cannot compare with ${remote}`;
+	}
+	// A submodule that sits on its recorded commit is behind because the PIN is: HEAD is the pin.
+	const pinned = submodule && Option.exists(git.pin, (pin) => !pin.moved);
+	if (git.ahead > 0 && git.behind > 0) {
+		return `${String(git.ahead)} ahead, ${String(git.behind)} behind ${remote} (diverged)`;
+	}
+	if (git.ahead > 0) return `${String(git.ahead)} ahead of ${remote}`;
+	if (git.behind > 0) {
+		return pinned
+			? `pinned commit is behind ${remote} by ${String(git.behind)}`
+			: `${String(git.behind)} behind ${remote}`;
+	}
+	return `up to date with ${remote}`;
+};
+
+/** The state of a present checkout in words, from what git reported. */
+const presentWords = (report: CheckoutReport, git: CheckoutGit): string => {
+	const parts: Array<string> = ["present", comparison(git, report.kind === "submodule")];
+	if (Option.exists(git.pin, (pin) => pin.moved)) parts.push("HEAD is not on the pinned commit");
+	if (git.dirty) {
+		parts.push(
+			git.dirtyPaths !== undefined && git.dirtyPaths.length > 0
+				? `uncommitted changes: ${listed(git.dirtyPaths)}`
+				: "uncommitted changes",
+		);
+	}
+	if (Option.isSome(git.operation)) parts.push(`${oneLine(git.operation.value)} in progress`);
+	return parts.join(", ");
+};
+
+/** The indented state line (and, for an `unavailable` checkout, what is on disk) of one report. */
+const stateLines = (report: CheckoutReport): ReadonlyArray<string> => {
+	const detail = Option.match(report.detail, { onNone: () => undefined, onSome: oneLine });
+	switch (report.state) {
+		case "missing":
+			return ["missing"];
+		case "present":
+			return Option.match(report.git, {
+				onNone: () => ["present"],
+				onSome: (git) => [presentWords(report, git)],
+			});
+		case "unmanaged-directory":
+			return ["not a repository of its own (plain directory)"];
+		case "invalid":
+			return [`invalid: ${detail ?? REASON_WORDS.invalid}`];
+		case "unavailable":
+			return [
+				detail === undefined ? "unavailable" : `unavailable: ${detail}`,
+				...Option.match(report.git, { onNone: () => [], onSome: (git) => [`on disk: ${presentWords(report, git)}`] }),
+			];
+	}
+};
+
+/** Lines about the git checkout itself that are not part of its state: nested submodules, config, remote, follow. */
+const noteLines = (report: CheckoutReport): ReadonlyArray<string> => {
+	const lines: Array<string> = [];
+	if (Option.isSome(report.git)) {
+		const git = report.git.value;
+		if (git.nestedSubmodules !== undefined && git.nestedSubmodules.length > 0) {
+			lines.push(
+				`nested submodules out of step with their recorded commit (never touched): ${listed(git.nestedSubmodules)}`,
+			);
+		}
+		if (git.localConfig.length > 0) lines.push(`git config okfit cannot vouch for: ${listed(git.localConfig)}`);
+		if (Option.isSome(git.urlMismatch)) {
+			lines.push(
+				git.urlMismatch.value === ""
+					? "no origin remote"
+					: `wired to ${oneLine(git.urlMismatch.value)}, not the declared remote`,
+			);
+		}
+	}
+	if (Option.isSome(report.leftoverModule)) {
+		lines.push(
+			`leftover git directory: ${oneLine(report.leftoverModule.value)} (remove it, or run git submodule update --init by hand)`,
+		);
+	}
+	if (Option.isSome(report.git) && report.git.value.followProblem !== undefined) {
+		lines.push(`cannot follow: ${oneLine(report.git.value.followProblem)}`);
+	}
+	return lines;
+};
+
+/** The bundles line: each bundle the checkout contributes, as the set now says. */
+const bundlesLine = (report: CheckoutReport): ReadonlyArray<string> =>
+	report.bundles.length === 0
+		? []
+		: [
+				`bundles: ${report.bundles.map((bundle) => `${oneLine(bundle.name)} (${BUNDLE_STATE_WORDS[bundle.state]})`).join(", ")}`,
+			];
+
+/** What `mount` or `update` did to one checkout, or `undefined` when nothing was asked of it (the list). */
+const outcomeLine = (report: CheckoutReport): string | undefined => {
+	const name = oneLine(report.name);
+	const detail = Option.match(report.detail, { onNone: () => undefined, onSome: oneLine });
+	if (Option.isSome(report.error)) return `failed ${name}: ${oneLine(report.error.value)}`;
+	if (Option.isSome(report.action)) {
+		switch (report.action.value) {
+			case "added":
+				return `mounted ${name} (added)`;
+			case "initialized":
+				return `mounted ${name} (initialized)`;
+			case "cloned":
+				return `cloned ${name}`;
+			case "fast-forwarded":
+				return `updated ${name} (fast-forwarded)`;
+			case "pinned":
+				return `updated ${name} (pin moved; staged, not committed)`;
+			case "unchanged":
+				return `unchanged ${name}`;
+			case "skipped": {
+				const why = Option.match(report.reason, {
+					onNone: () => "left alone",
+					onSome: (reason) => REASON_WORDS[reason],
+				});
+				return `skipped ${name}: ${why}${detail === undefined ? "" : ` (${detail})`}`;
+			}
+			case "unavailable":
+				return detail === undefined ? `unavailable ${name}` : `unavailable ${name}: ${detail}`;
+		}
+	}
+	// No action: the engine never asked git to write (an unmanaged or invalid checkout).
+	return Option.match(report.reason, {
+		onNone: () => undefined,
+		onSome: (reason) => `skipped ${name}: ${REASON_WORDS[reason]}${detail === undefined ? "" : ` (${detail})`}`,
+	});
+};
+
+/** The first line of a block: who the checkout is and where it lives. */
+const headerLine = (report: CheckoutReport): string => {
+	const where = Option.match(report.resolvedPath, {
+		onNone: () => oneLine(report.path),
+		onSome: (resolved) => `${oneLine(report.path)} → ${oneLine(resolved)}`,
+	});
+	return [
+		oneLine(report.name),
+		oneLine(report.repo),
+		where,
+		report.kind,
+		report.access,
+		...(report.declaredIn === "local" ? ["(local config)"] : []),
+		...(report.managed ? [] : ["(not managed by okfit)"]),
+	].join("  ");
+};
+
+/**
+ * The human half of `okfit bundles`, `bundles mount` and `bundles update`: one block per checkout in the order given,
+ * each `mount` or `update` block starting with what was done, then who the checkout is, its state in words, anything
+ * else git said, the bundles it contributes and its purpose. Every string that came from config, git or the checkout is
+ * drawn on one line.
+ *
+ * @public
+ */
+export const humanBundles = (reports: ReadonlyArray<CheckoutReport>, options: { readonly mode: BundlesMode }) => {
+	if (reports.length === 0) return ["no checkouts declared"];
+	return reports.flatMap((report): ReadonlyArray<string> => {
+		const outcome = options.mode === "list" ? undefined : outcomeLine(report);
+		return [
+			...(outcome === undefined ? [] : [outcome]),
+			headerLine(report),
+			...[
+				...stateLines(report),
+				...noteLines(report),
+				...bundlesLine(report),
+				...Option.match(report.purpose, { onNone: () => [], onSome: (purpose) => [`purpose: ${oneLine(purpose)}`] }),
+			].map((text) => `  ${text}`),
+		];
+	});
+};

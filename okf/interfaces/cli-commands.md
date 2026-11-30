@@ -7,7 +7,7 @@ resource: ../../packages/cli/README.md
 status: stable
 generated:
   by: okfit/claude-code
-  at: 2026-11-29T18:24:34Z
+  at: 2026-11-30T00:54:21Z
 tags:
   - architecture
 verified:
@@ -57,19 +57,19 @@ verified:
     at: 2026-11-28T19:32:10Z
 x-okfit-integrity:
   generated:
-    body: 1227a5ff5a31f595
+    body: 06eec940776addfa
   verified:
     by: human:spencer
     at: 2026-11-28T19:32:10Z
     content: abc5c6243ecc1deb
 ---
 
-# okfit CLI — validate, init, context, verify, query, sync, lint, graph, stale, mv
+# okfit CLI — validate, init, context, verify, query, sync, lint, graph, stale, mv, bundles
 
 ## Subcommands and --root
 
-`okfit` has ten subcommands: `validate`, `init`, `context`, `verify`,
-`query`, `sync`, `lint`, `graph`, `stale`, `mv`. `--root <dir>` (every command): the
+`okfit` has eleven subcommands: `validate`, `init`, `context`, `verify`,
+`query`, `sync`, `lint`, `graph`, `stale`, `mv`, `bundles`. `--root <dir>` (every command): the
 project root config discovery starts from. It replaced the `[path]` positional
 in phase 4 so positionals are concept targets everywhere. The **project
 root** is never the bundle root (`<project root>/<bundle.path>`, `okf` by
@@ -678,6 +678,65 @@ concept's, and it is listed in `edits` only when it changes. `mv` rewrites
 byte-order mark it had and never gains one. Why files are named for topics:
 [concept files are named for their topic](../decisions/topical-concept-names.md).
 
+## okfit bundles
+
+`okfit bundles [--fetch] [<name>...]` lists the checkouts the project declares
+(`[checkouts.<name>]`, in the project config and in `okfit.local.toml`), and
+`okfit bundles mount [<name>...]` and `okfit bundles update [<name>...]` act on them. All three take
+`--root`, `--config`, `--no-local` and `--format human|json`; there is no `--bundle` (they act on
+checkouts, not bundles). Names filter the run to those checkouts; an unknown name is exit `64` and
+lists the declared ones, and a name given twice runs once. `--fetch` exists on the list only: `mount`
+and `update` always fetch what they need.
+
+- **The list** changes nothing and runs no network command unless `--fetch` is given (and then only
+  for a managed checkout that is present; a `kind = "path"` checkout is never fetched).
+- **`mount`** makes each declared, managed checkout present: it clones a missing `kind = "clone"` and
+  adds or initialises a missing `kind = "submodule"` (the new `.gitmodules` entry and gitlink are
+  staged, never committed). A submodule that is already there stays at its pinned commit: `mount`
+  never moves a pin. A clone gets a `.git/info/exclude` entry in the project's repository.
+- **`update`** fast-forwards each managed checkout to the remote branch it follows (the declared
+  `branch`, else the remote's default). For a submodule the new commit is staged as the new pin and
+  never committed.
+- **Local work is never discarded.** A checkout that is dirty, ahead, diverged, on another branch,
+  detached, wired to another remote, in the middle of a git operation, or whose own git config okfit
+  cannot vouch for is skipped with its reason; a skip is a note, never an error. No command runs
+  `reset`, `clean`, `stash`, a forced checkout, `commit` or `push`.
+- **Only `kind = "submodule"` or `"clone"` is managed.** A `kind = "path"` checkout (or none) is
+  reported and never written to, and `mount` and `update` say `not managed by okfit`.
+- **Every path is placed first** by the bundle set's resolver: a checkout whose path goes through a
+  link stored in another checkout that leaves it is `invalid` and gets no git command at all, read or
+  write. A `kind = "submodule"` declared in `okfit.local.toml`, or one outside the project root, is a
+  config error (exit `64`) for `mount` and `update`; the list reports it as an `invalid` row.
+
+Human output is one block per checkout, in declaration order: a line naming the checkout (name,
+repository, path, kind, access, `(local config)` when declared there, `(not managed by okfit)`), then
+indented lines for its state in words (`missing`; `present, 3 behind origin/main`; `present, pinned
+commit is behind origin/main by 1`; `present, uncommitted changes: a.md, b.md, and 2 more`; `invalid:
+...`; `unavailable: ...`), anything else git said (nested submodules, config keys okfit cannot vouch
+for, a remote that is not the declared one, a leftover module directory), the bundles the checkout
+contributes and its `purpose`. After `mount` and `update` each block starts with an outcome line
+(`mounted shared (added)`, `cloned private`, `updated shared (fast-forwarded)`, `updated shared (pin
+moved; staged, not committed)`, `unchanged shared`, `skipped private: <reason>`, `unavailable private:
+<git's line>`, `failed private: <error>`). A project that declares no checkout prints `no checkouts
+declared` and exits `0`. Text that came from config, git or the checkout (names, paths, `detail`,
+dirty paths) is drawn on one line with escape sequences removed.
+
+After a `mount` or `update` the set is resolved again and each checkout is read again (no network), so
+the state and the `bundles` shown are what is on disk now; the outcome is the write's own. A row that
+is `unavailable` or failed keeps the state the write reported.
+
+`--format json` prints `BundlesEnvelope` (schema 1; its fields are `BundlesCheckout` in
+`@okfit/engine`'s `render/bundles.ts`): `command` (`bundles`, `bundles mount` or `bundles update`),
+`project_root`, `checkouts` (`name`, `repo`, `path`, `kind`, `managed`, `access`, `declared_in`,
+`state`, and as optional keys `action`, `reason`, `detail`, `error`, `git`, `resolved_path`,
+`leftover_module`, `purpose`, `url_set`, plus `bundles`), `exit_code`. A project with no checkout prints
+`checkouts: []`. The exit code is the envelope's `exit_code`: `0`, including when a checkout is
+`unavailable` or skipped; `1` when any checkout has an `error` (a git failure on that checkout; the
+others still ran) or the caller named checkouts and a named one is `invalid`; `64` for an unknown name or
+a config error (an error envelope under `--format json`); `1` also when git cannot be asked about the
+project's own repository at all (git missing, an unreadable repository), reported on stderr as
+`error: <git's message>` and, under `--format json`, as an error envelope with `exit_code` `1`.
+
 ## Config discovery
 
 With no `--config` flag, `okfit` resolves config tier by tier: the project
@@ -699,7 +758,7 @@ not exist is a hard failure, exit `3` (the Config discovery section of
 | `64` | Usage error |
 | `3` | Infrastructure failure |
 | `2` | One or more conformance errors |
-| `1` | One or more lint or profile errors |
+| `1` | One or more lint or profile errors; for `okfit bundles`, a git failure or a named invalid checkout |
 | `0` | Otherwise |
 
 A usage error (`64`) prints its help and parse errors on stderr and leaves

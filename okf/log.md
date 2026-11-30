@@ -3,6 +3,8 @@
 ## 2026-11-30
 
 * Updated okfit config file schema
+* Updated Exit codes are a fixed six-value total order
+* Updated okfit CLI — validate, init, context, verify, query, sync, lint, graph, stale
 
 ## 2026-11-29
 

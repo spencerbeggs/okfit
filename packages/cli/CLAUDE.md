@@ -100,6 +100,12 @@ src/
     sync-confirm.ts             -- syncWithConfirm: the interactive plan-and-confirm; carries the clock warning on the screen
     mv.ts                        -- mvCommand: moves a concept and rewrites every reference (engine's runMove)
     query.ts                     -- queryCommand (list/get/neighbors subcommands over @okfit/engine's ConceptQuery)
+    bundles.ts                    -- bundlesCommand (the list) with bundlesMountCommand / bundlesUpdateCommand beneath it, over the
+                                    engine's inspectCheckouts / mountCheckouts / updateCheckouts; MountLayer (MountPlumbing on Git,
+                                    bound once, provided to this group only); mergeFresh (after a write: the set is resolved again and
+                                    each checkout re-read, no network, so state and bundles are what is on disk now); no --bundle;
+                                    the envelope's exit_code is the process exit; a ProjectGitError is exit 1 here (the engine class
+                                    carries no code, and the JSON error envelope type holds 3 and 64 only)
   render/
     context.ts                  -- humanContext (human half; the envelope half is
                                     @okfit/engine's ContextEnvelope/contextEnvelope)
@@ -113,6 +119,8 @@ src/
                                       notCurrentReason (the next step a skip or left-out line names, per kind)
     move.ts                        -- MoveLines, humanMoveDoc (human half of @okfit/engine's MoveEnvelope)
     stale.ts                       -- humanStale / humanStaleDoc (ids link to their concept file), humanMalformed, staleSummary
+    bundles.ts                     -- humanBundles (human half of @okfit/engine's BundlesEnvelope: a block per checkout, outcome
+                                      line first after mount/update), REASON_WORDS (one phrase per reason, closed over the union)
     text.ts                        -- oneLine: text on one terminal line (Fmt.sanitize, then line breaks as spaces);
                                       the verify-family refusals in errors.ts, the query browser and the verify preview
   internal/
