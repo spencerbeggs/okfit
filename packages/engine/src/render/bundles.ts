@@ -15,8 +15,14 @@ export const BundlesCheckoutGit = Schema.Struct({
 	dirty: Schema.Boolean,
 	/** `false`: `ahead` and `behind` are 0 because nothing was compared, not because the checkout is current. */
 	fetched: Schema.Boolean,
-	/** A submodule's recorded commit and whether HEAD moved off it. */
-	pin: Schema.optionalKey(Schema.Struct({ commit: Schema.String, moved: Schema.Boolean })),
+	/** Present (`true`) when this command fetched the followed branch successfully, so `ahead` and `behind` are against the remote as it is now; absent: they are as last fetched. */
+	fetched_now: Schema.optionalKey(Schema.Literal(true)),
+	/** `bundles --fetch` only: the remote refused the fetch (git's refusal, one scrubbed line); the counts are as last fetched. */
+	fetch_problem: Schema.optionalKey(Schema.String),
+	/** A submodule's recorded commit, whether HEAD moved off it, and (`true`, else absent) whether a new pin is staged in the project's repository and not committed yet. */
+	pin: Schema.optionalKey(
+		Schema.Struct({ commit: Schema.String, moved: Schema.Boolean, staged: Schema.optionalKey(Schema.Literal(true)) }),
+	),
 	/** The remote the checkout is wired to when it is not the declared one. */
 	url_mismatch: Schema.optionalKey(Schema.String),
 	/** The checkout has no `origin` remote at all. */
@@ -99,6 +105,7 @@ export type BundlesCheckout = typeof BundlesCheckout.Type;
  * `okfit bundles`, `bundles mount` and `bundles update`'s envelope, schema 1, snake_case. `exit_code` is 1 when any
  * checkout has an `error` (a git failure) or the caller named checkouts and a named one is `invalid` (slice 1, or a
  * `config` row); else 0. An `unavailable` or skipped checkout is 0, and so is an invalid row of a run over everything.
+ * With `set_error` (the write ran, the set could not be resolved again) it is 64.
  *
  * @public
  */
@@ -110,7 +117,9 @@ export const BundlesEnvelope = Schema.Struct({
 	command: Schema.Literals(["bundles", "bundles mount", "bundles update"]),
 	project_root: Schema.String,
 	checkouts: Schema.Array(BundlesCheckout),
-	exit_code: Schema.Literals([0, 1]),
+	/** Set when a `mount` or `update` changed the checkouts but the set could not be resolved again afterwards: the message; `exit_code` is then 64. */
+	set_error: Schema.optionalKey(Schema.String),
+	exit_code: Schema.Literals([0, 1, 64]),
 });
 /** @public */
 export type BundlesEnvelope = typeof BundlesEnvelope.Type;
@@ -123,7 +132,17 @@ const gitOf = (git: CheckoutGit): BundlesCheckoutGit => ({
 	behind: git.behind,
 	dirty: git.dirty,
 	fetched: git.fetched,
-	...(Option.isSome(git.pin) ? { pin: { commit: git.pin.value.commit, moved: git.pin.value.moved } } : {}),
+	...(git.fetchedNow === true ? { fetched_now: true as const } : {}),
+	...(git.fetchProblem === undefined ? {} : { fetch_problem: git.fetchProblem }),
+	...(Option.isSome(git.pin)
+		? {
+				pin: {
+					commit: git.pin.value.commit,
+					moved: git.pin.value.moved,
+					...(git.pin.value.staged === true ? { staged: true as const } : {}),
+				},
+			}
+		: {}),
 	...(Option.isSome(git.urlMismatch) && git.urlMismatch.value !== "" ? { url_mismatch: git.urlMismatch.value } : {}),
 	// The plumbing says "no origin" as `Some("")`.
 	...(Option.isSome(git.urlMismatch) && git.urlMismatch.value === "" ? { no_origin: true as const } : {}),
@@ -149,6 +168,8 @@ export const bundlesEnvelope = (input: {
 	readonly checkouts: ReadonlyArray<CheckoutReport>;
 	/** The caller named checkouts (`names` was not empty): an `invalid` row among them then makes `exit_code` 1. */
 	readonly named?: boolean;
+	/** The write ran but the set could not be resolved again: its message. Forces `exit_code` 64 and is carried as `set_error`. */
+	readonly setError?: string;
 	readonly distribution?: Distribution;
 }): BundlesEnvelope => ({
 	schema: 1,
@@ -177,9 +198,13 @@ export const bundlesEnvelope = (input: {
 		...(Option.isSome(report.resolvedPath) ? { resolved_path: report.resolvedPath.value } : {}),
 		...(Option.isSome(report.leftoverModule) ? { leftover_module: report.leftoverModule.value } : {}),
 	})),
-	exit_code: input.checkouts.some(
-		(report) => Option.isSome(report.error) || (input.named === true && report.state === "invalid"),
-	)
-		? 1
-		: 0,
+	...(input.setError === undefined ? {} : { set_error: input.setError }),
+	exit_code:
+		input.setError !== undefined
+			? 64
+			: input.checkouts.some(
+						(report) => Option.isSome(report.error) || (input.named === true && report.state === "invalid"),
+					)
+				? 1
+				: 0,
 });

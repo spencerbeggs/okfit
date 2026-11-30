@@ -32,7 +32,10 @@ export class UnknownCheckoutError extends Schema.TaggedError<UnknownCheckoutErro
  */
 export class ProjectGitError extends Schema.TaggedError<ProjectGitError>()("ProjectGitError", {
 	message: Schema.String,
-}) {}
+}) {
+	/** A git failure on the project's own repository: exit 1, as for any other git failure of the `bundles` commands. */
+	override readonly [Runtime.errorExitCode] = 1;
+}
 
 /**
  * What git says about a present checkout: the plumbing's own `Repository` state, carried through whole.

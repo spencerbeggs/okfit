@@ -1,0 +1,147 @@
+// What the plumbing says about how current its answer is: `fetchedNow` (this operation fetched, so the counts are current),
+// `fetchProblem` (a requested fetch the remote refused) and `pin.staged` (a new pin staged and not committed). Real git,
+// temp directories outside the repository, a local `file://` remote, no network.
+
+import { join } from "node:path";
+import { assert, layer } from "@effect/vitest";
+import type { MountState } from "@okfit/engine";
+import { MountPlumbing } from "@okfit/engine";
+import { Effect, FileSystem, Option } from "effect";
+import { PlumbingLive, cloneSpec, makeWorld, submoduleSpec } from "../utils/mounts.js";
+import { gitOut } from "../utils/remotes.js";
+
+type RepoState = Extract<MountState, { _tag: "Repository" }>;
+
+const repo = (state: MountState): RepoState => {
+	if (state._tag !== "Repository") throw new Error(`expected a Repository, got ${state._tag}`);
+	return state;
+};
+
+layer(PlumbingLive)("MountPlumbing: is the answer current", (it) => {
+	it.effect(
+		"inspect: fetchedNow only after a fetch that worked; a refused fetch is a fetchProblem, counts as last fetched",
+		() =>
+			Effect.gen(function* () {
+				const fs = yield* FileSystem.FileSystem;
+				const plumbing = yield* MountPlumbing;
+				const w = yield* makeWorld;
+				const spec = cloneSpec(w);
+				yield* plumbing.mount(spec);
+				yield* w.remote.push({ "a/new.md": "n\n" }, "more");
+
+				const offline = repo(yield* plumbing.inspect(spec, { fetch: false }));
+				assert.isUndefined(offline.fetchedNow);
+				assert.isUndefined(offline.fetchProblem);
+
+				const fetched = repo(yield* plumbing.inspect(spec, { fetch: true }));
+				assert.strictEqual(fetched.fetchedNow, true);
+				assert.strictEqual(fetched.behind, 1);
+				assert.isUndefined(fetched.fetchProblem);
+
+				// The remote is gone: control first (it was reachable above), then the refusal.
+				yield* fs.remove(w.remote.path, { recursive: true });
+				const refused = repo(yield* plumbing.inspect(spec, { fetch: true }));
+				assert.isUndefined(refused.fetchedNow);
+				assert.isString(refused.fetchProblem);
+				assert.isAbove((refused.fetchProblem ?? "").length, 0);
+				assert.notInclude(refused.fetchProblem ?? "", "\n");
+				assert.strictEqual(refused.behind, 1, "the counts stay as last fetched");
+			}),
+	);
+
+	it.effect("update and mount of a clone: fetchedNow after a fetch, not on a skip that came before it", () =>
+		Effect.gen(function* () {
+			const plumbing = yield* MountPlumbing;
+			const w = yield* makeWorld;
+			const spec = cloneSpec(w);
+
+			const cloned = yield* plumbing.mount(spec);
+			assert.strictEqual(cloned.action, "cloned");
+			assert.strictEqual(repo(cloned.state).fetchedNow, true, "a clone just made is current by construction");
+
+			const same = yield* plumbing.update(spec);
+			assert.strictEqual(same.action, "unchanged");
+			assert.strictEqual(repo(same.state).fetchedNow, true);
+
+			yield* w.remote.push({ "a/new.md": "n\n" }, "more");
+			const moved = yield* plumbing.update(spec);
+			assert.strictEqual(moved.action, "fast-forwarded");
+			assert.strictEqual(repo(moved.state).fetchedNow, true);
+
+			// Dirty: skipped before any fetch, so the counts are as last fetched.
+			yield* w.remote.push({ "a/newer.md": "n\n" }, "even more");
+			gitOut(spec.path, ["config", "user.name", "T"]);
+			gitOut(spec.path, ["-c", "core.hooksPath=/dev/null", "status", "--porcelain"]);
+			const fs = yield* FileSystem.FileSystem;
+			yield* fs.writeFileString(join(spec.path, "root.md"), "edited\n");
+			const dirty = yield* plumbing.update(spec);
+			assert.strictEqual(dirty.action, "skipped");
+			assert.isUndefined(repo(dirty.state).fetchedNow);
+
+			// Another branch: also skipped before the fetch.
+			yield* fs.writeFileString(join(spec.path, "root.md"), "root\n");
+			gitOut(spec.path, ["checkout", "-q", "-B", "side"]);
+			const other = yield* plumbing.update(spec);
+			assert.strictEqual(other.action, "skipped");
+			assert.isUndefined(repo(other.state).fetchedNow);
+		}),
+	);
+
+	it.effect("a skip after the fetch (ahead) has fetchedNow", () =>
+		Effect.gen(function* () {
+			const plumbing = yield* MountPlumbing;
+			const w = yield* makeWorld;
+			const clone = cloneSpec(w);
+			yield* plumbing.mount(clone);
+			gitOut(clone.path, ["commit", "-q", "--allow-empty", "-m", "local work"]);
+			const ahead = yield* plumbing.update(clone);
+			assert.strictEqual(ahead.action, "skipped");
+			assert.deepStrictEqual(ahead.reason, Option.some("ahead"));
+			assert.strictEqual(repo(ahead.state).fetchedNow, true);
+		}),
+	);
+
+	it.effect("mount of an initialised submodule runs no fetch; added and update do", () =>
+		Effect.gen(function* () {
+			const plumbing = yield* MountPlumbing;
+			const w = yield* makeWorld;
+			const sub = submoduleSpec(w);
+			const added = yield* plumbing.mount(sub);
+			assert.strictEqual(added.action, "added");
+			assert.strictEqual(repo(added.state).fetchedNow, true);
+			const again = yield* plumbing.mount(sub);
+			assert.strictEqual(again.action, "unchanged");
+			assert.isUndefined(repo(again.state).fetchedNow, "mount of an initialised submodule runs no fetch");
+			const updated = yield* plumbing.update(sub);
+			assert.strictEqual(repo(updated.state).fetchedNow, true);
+		}),
+	);
+});
+
+layer(PlumbingLive)("MountPlumbing: a new pin staged and not committed", (it) => {
+	it.effect("pin.staged: set while the gitlink is staged, gone once the superproject commits it", () =>
+		Effect.gen(function* () {
+			const plumbing = yield* MountPlumbing;
+			const w = yield* makeWorld;
+			const spec = submoduleSpec(w);
+
+			const added = repo((yield* plumbing.mount(spec)).state);
+			assert.strictEqual(Option.getOrThrow(added.pin).staged, true, "a gitlink HEAD does not record yet");
+
+			gitOut(w.superRoot, ["commit", "-q", "-m", "add docs"]);
+			const committed = repo(yield* plumbing.inspect(spec, { fetch: false }));
+			assert.isUndefined(Option.getOrThrow(committed.pin).staged);
+
+			const next = yield* w.remote.push({ "a/new.md": "n\n" }, "more");
+			const pinned = yield* plumbing.update(spec);
+			assert.strictEqual(pinned.action, "pinned");
+			const state = repo(pinned.state);
+			assert.deepStrictEqual(Option.getOrThrow(state.pin), { commit: next, moved: false, staged: true });
+			// And a plain read says the same, later.
+			assert.strictEqual(Option.getOrThrow(repo(yield* plumbing.inspect(spec, { fetch: false })).pin).staged, true);
+
+			gitOut(w.superRoot, ["commit", "-q", "-m", "move the pin"]);
+			assert.isUndefined(Option.getOrThrow(repo(yield* plumbing.inspect(spec, { fetch: false })).pin).staged);
+		}),
+	);
+});

@@ -125,7 +125,8 @@ layer(PlumbingLive)("MountPlumbing: mount a submodule", (it) => {
 			assert.strictEqual(out.action, "added");
 			assert.deepStrictEqual(out.reason, Option.none());
 			const state = repo(out.state);
-			assert.deepStrictEqual(state.pin, some({ commit: yield* w.remote.head(), moved: false }));
+			// A gitlink that is staged and not committed yet: `staged`.
+			assert.deepStrictEqual(state.pin, some({ commit: yield* w.remote.head(), moved: false, staged: true }));
 			assert.deepStrictEqual(dirs(spec.path), ["a/f.md", "b/f.md", "root.md"]);
 			const status = gitOut(w.superRoot, ["status", "--porcelain"]).split("\n").sort();
 			assert.deepStrictEqual(status, ["A  .gitmodules", "A  vendor/docs"]);
@@ -339,7 +340,7 @@ layer(PlumbingLive)("MountPlumbing: update a submodule", (it) => {
 				new RegExp(`^160000 ${next} 0\\tvendor/docs$`),
 			);
 			assert.strictEqual(gitOut(w.superRoot, ["rev-parse", "HEAD"]), headBefore);
-			assert.deepStrictEqual(repo(out.state).pin, some({ commit: next, moved: false }));
+			assert.deepStrictEqual(repo(out.state).pin, some({ commit: next, moved: false, staged: true }));
 			assert.strictEqual((yield* plumbing.update(spec)).action, "unchanged");
 		}),
 	);

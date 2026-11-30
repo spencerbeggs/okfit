@@ -62,6 +62,17 @@ export type MountState =
 			 */
 			readonly fetched: boolean;
 			/**
+			 * Set when this very read followed a fetch of the followed branch that succeeded (`inspect({ fetch: true })`, or a
+			 * `mount` / `update` that fetched or cloned it), so `ahead` and `behind` are against the remote as it is now. Absent
+			 * otherwise: the counts are then as last fetched.
+			 */
+			readonly fetchedNow?: boolean;
+			/**
+			 * Set by `inspect({ fetch: true })` when the remote refused the fetch (an unreachable or missing repository, or
+			 * refused credentials): git's refusal as one scrubbed, redacted line. The counts are then as last fetched.
+			 */
+			readonly fetchProblem?: string;
+			/**
 			 * Set with `fetched: false` when the followed branch no longer exists on the remote (`origin/HEAD` names a branch
 			 * that was deleted, or `spec.branch` names one that never existed): one line naming it.
 			 */
@@ -79,8 +90,12 @@ export type MountState =
 			readonly dirtyPaths?: ReadonlyArray<string>;
 			/** Anything staged, unstaged, conflicted or untracked. */
 			readonly dirty: boolean;
-			/** Submodule only: the superproject's recorded commit, and whether HEAD differs from it. */
-			readonly pin: Option.Option<{ readonly commit: string; readonly moved: boolean }>;
+			/**
+			 * Submodule only: the superproject's recorded commit, and whether HEAD differs from it. `staged` is set when the
+			 * recorded commit is staged in the superproject's index and differs from what its `HEAD` records (or `HEAD` records
+			 * none): a new pin that is not committed yet.
+			 */
+			readonly pin: Option.Option<{ readonly commit: string; readonly moved: boolean; readonly staged?: boolean }>;
 			/**
 			 * The URL the checkout is wired to when it names another repository than `spec.url`: its own `origin` (clone and
 			 * submodule) or, for a submodule, the `.gitmodules` entry. Credentials are redacted. `Some("")` means the
@@ -520,12 +535,29 @@ const make = Effect.gen(function* () {
 			const { work, branch, counts, changes } = checkout.value;
 			let urlMismatch = checkout.value.urlMismatch;
 
-			let pin: Option.Option<{ readonly commit: string; readonly moved: boolean }> = Option.none();
+			let pin: Option.Option<{ readonly commit: string; readonly moved: boolean; readonly staged?: boolean }> =
+				Option.none();
 			if (spec.kind === "submodule") {
 				const sub = yield* submoduleOf(spec);
 				if (Option.isSome(sub)) {
-					if (sub.value.recorded !== undefined)
-						pin = Option.some({ commit: sub.value.recorded, moved: sub.value.differs });
+					if (sub.value.recorded !== undefined) {
+						const recorded = sub.value.recorded;
+						// One read in the superproject (the consumer's own repository, so not under the untrusted mode): what its HEAD
+						// records for the path. A ref git cannot resolve (no such path in HEAD, or no commit yet) means nothing is committed.
+						const committed = yield* Option.match(relativeInside(spec), {
+							onNone: () => Effect.succeed(Option.none<string>()),
+							onSome: (relative) =>
+								git.revParse(spec.superproject, `HEAD:${relative}`).pipe(
+									Effect.map(Option.some),
+									Effect.catch(() => Effect.succeed(Option.none<string>())),
+								),
+						});
+						pin = Option.some({
+							commit: recorded,
+							moved: sub.value.differs,
+							...(Option.isNone(committed) || committed.value !== recorded ? { staged: true } : {}),
+						});
+					}
 					if (Option.isNone(urlMismatch) && !(yield* sameRemote(sub.value.entry.url, spec.url)))
 						urlMismatch = Option.some(redactUrl(sub.value.entry.url));
 				}
@@ -771,21 +803,30 @@ const make = Effect.gen(function* () {
 			)
 				return before;
 			const following = yield* followedOnline(spec, before);
-			if (Result.isFailure(following) || following.success === "") return before;
+			// An unreachable remote leaves the counts as last fetched, and says so.
+			if (Result.isFailure(following)) return { ...before, fetchProblem: following.failure };
+			if (following.success === "") return before;
 			const fetched = yield* fetchBranch(spec, following.success);
-			// An unreachable remote leaves the counts as last fetched.
-			if (Result.isFailure(fetched)) return before;
+			if (Result.isFailure(fetched)) return { ...before, fetchProblem: fetched.failure };
 			if (fetched.success === "missing")
 				return { ...before, fetched: false, followProblem: missingBranch(following.success) };
-			return yield* readState(spec, following.success);
+			const after = yield* readState(spec, following.success);
+			return after._tag === "Repository" ? { ...after, fetchedNow: true } : after;
 		});
 
 	const finish = (
 		spec: MountSpec,
 		action: MountAction,
-		extra: { readonly reason?: MountSkipReason; readonly detail?: Option.Option<string> } = {},
+		extra: {
+			readonly reason?: MountSkipReason;
+			readonly detail?: Option.Option<string>;
+			/** The followed branch was fetched (or cloned) successfully by this operation: the state's counts are current. */
+			readonly fetched?: boolean;
+		} = {},
 	): Effect.Effect<MountOutcome, MountGitError> =>
-		Effect.map(readState(spec), (state) => {
+		Effect.map(readState(spec), (read) => {
+			const state: MountState =
+				read._tag === "Repository" && extra.fetched === true ? { ...read, fetchedNow: true } : read;
 			// A nested submodule a fast-forward left behind is worth a word on every outcome that did not skip.
 			const nested = state._tag === "Repository" ? (state.nestedSubmodules ?? []) : [];
 			const note =
@@ -812,12 +853,13 @@ const make = Effect.gen(function* () {
 		action: MountAction,
 		dirty: boolean,
 		why: Option.Option<string> = Option.none(),
+		fetched = false,
 	): Effect.Effect<MountOutcome, MountGitError> =>
 		Effect.gen(function* () {
 			const sparse = yield* applySparse(spec, dirty, why);
 			return Option.isSome(sparse.skip)
-				? yield* finish(spec, "skipped", sparse.skip.value)
-				: yield* finish(spec, action, { detail: sparse.detail });
+				? yield* finish(spec, "skipped", { ...sparse.skip.value, fetched })
+				: yield* finish(spec, action, { detail: sparse.detail, fetched });
 		});
 
 	/** The skips every present checkout shares, in the order they are checked; `None` when the checkout may be touched. */
@@ -843,8 +885,10 @@ const make = Effect.gen(function* () {
 	/** `update`'s fast-forward flow, shared by `mount` of a present clone. */
 	const advance = (spec: MountSpec, pre: Repository): Effect.Effect<MountOutcome, MountGitError> =>
 		Effect.gen(function* () {
+			// A skip after the fetch has current counts; one before it (dirty, detached, another branch) has not.
+			let fetchedHere = false;
 			const skip = (reason: MountSkipReason, detail?: Option.Option<string>) =>
-				finish(spec, "skipped", detail === undefined ? { reason } : { reason, detail });
+				finish(spec, "skipped", { reason, fetched: fetchedHere, ...(detail === undefined ? {} : { detail }) });
 			const guarded = guard(pre);
 			if (Option.isSome(guarded)) return yield* skip(guarded.value.reason, guarded.value.detail);
 			if (pre.dirty) return yield* skip("dirty", dirtyDetail(pre));
@@ -860,6 +904,7 @@ const make = Effect.gen(function* () {
 				return yield* finish(spec, "unavailable", { detail: Option.some(fetched.failure) });
 			if (fetched.success === "missing")
 				return yield* skip("no-followed-branch", Option.some(missingBranch(following.success)));
+			fetchedHere = true;
 			const now = yield* readState(spec, following.success);
 			if (now._tag !== "Repository") return yield* finish(spec, "skipped", { reason: "not-a-repository" });
 			if (now.ahead > 0 && now.behind > 0) return yield* skip("diverged");
@@ -895,7 +940,7 @@ const make = Effect.gen(function* () {
 					action = "pinned";
 				}
 			}
-			return yield* withSparse(spec, action, false);
+			return yield* withSparse(spec, action, false, Option.none(), true);
 		});
 
 	const mountClone = (spec: MountSpec, state: MountState) =>
@@ -925,7 +970,7 @@ const make = Effect.gen(function* () {
 			if (Result.isFailure(cloned)) return yield* finish(spec, "unavailable", { detail: Option.some(cloned.failure) });
 			const sparse = yield* applySparse(spec, false);
 			yield* addExclude(spec);
-			return yield* finish(spec, "cloned", { detail: sparse.detail });
+			return yield* finish(spec, "cloned", { detail: sparse.detail, fetched: true });
 		});
 
 	/** What a failed `submodule add` left, named relative to the superproject. Nothing is ever removed here. */
@@ -986,7 +1031,7 @@ const make = Effect.gen(function* () {
 				).pipe(Effect.mapError(fail(spec, "submodule-update")));
 				if (Result.isFailure(updated))
 					return yield* finish(spec, "unavailable", { detail: Option.some(updated.failure) });
-				return yield* withSparse(spec, "initialized", false);
+				return yield* withSparse(spec, "initialized", false, Option.none(), true);
 			}
 			const pathExisted = yield* exists(spec, spec.path);
 			const modulesBefore = new Set<string>();
@@ -1019,7 +1064,7 @@ const make = Effect.gen(function* () {
 				),
 			);
 			if (Result.isFailure(added)) return yield* finish(spec, "unavailable", { detail: Option.some(added.failure) });
-			return yield* withSparse(spec, "added", false);
+			return yield* withSparse(spec, "added", false, Option.none(), true);
 		});
 
 	const mount = Effect.fn("MountPlumbing.mount")(function* (spec: MountSpec) {

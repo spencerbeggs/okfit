@@ -6,18 +6,19 @@ import { join } from "node:path";
 import { NodeServices } from "@effect/platform-node";
 import { assert, describe, it } from "@effect/vitest";
 import { Git, GitCommandError } from "@effected/git";
-import type { BundleSetConfigError, MountPlumbing } from "@okfit/engine";
+import type { BundleSetConfigError, MountPlumbing, MountState } from "@okfit/engine";
 import {
 	BundlesEnvelope,
 	UnknownCheckoutError,
 	bundlesEnvelope,
 	inspectCheckouts,
+	jsonError,
 	mountCheckouts,
 	mountUrl,
 	updateCheckouts,
 } from "@okfit/engine";
 import type { FileSystem, Path } from "effect";
-import { Effect, Layer, Option, Schema } from "effect";
+import { Effect, Layer, Option, Runtime, Schema } from "effect";
 import { commit, git, initRepo, withDir } from "../utils/git.js";
 import { GitAndPlatform, gitFailure, outcome, recordingMounts, repositoryState } from "../utils/mountRun.js";
 import { makeDirs, setAt, writeTree } from "../utils/set.js";
@@ -989,6 +990,9 @@ describe("a failure to ask git about the project root", () => {
 				assert.strictEqual((error as { _tag: string })._tag, "ProjectGitError");
 				assert.include(error.message, "dubious ownership");
 				assert.deepStrictEqual(rec.calls, []);
+				// A git failure of the `bundles` commands: exit 1, like a failure on one checkout.
+				assert.strictEqual((error as unknown as Record<PropertyKey, unknown>)[Runtime.errorExitCode], 1);
+				assert.strictEqual(jsonError(error, "0.0.0").exit_code, 1);
 			}),
 		),
 	);
@@ -1488,5 +1492,78 @@ describe("the bundles envelope", () => {
 					);
 				}),
 			),
+	);
+});
+
+describe("the envelope's account of how current the counts are", () => {
+	const report = (git: ReturnType<typeof repositoryState>) => ({
+		name: "a",
+		repo: "o/a",
+		path: "a",
+		kind: "clone" as const,
+		managed: true,
+		access: "read" as const,
+		declaredIn: "project" as const,
+		state: "present" as const,
+		git: Option.some(git as Extract<MountState, { _tag: "Repository" }>),
+		bundles: [],
+		action: Option.none(),
+		reason: Option.none(),
+		detail: Option.none(),
+		error: Option.none(),
+		purpose: Option.none(),
+		urlSet: false,
+		resolvedPath: Option.none(),
+		leftoverModule: Option.none(),
+	});
+	const build = (git: ReturnType<typeof repositoryState>, setError?: string) =>
+		bundlesEnvelope({
+			okfitVersion: "0.0.0",
+			command: "bundles mount",
+			projectRoot: "/p",
+			checkouts: [report(git)],
+			...(setError === undefined ? {} : { setError }),
+		});
+
+	it.effect("carries fetched_now, fetch_problem and pin.staged only when set, and round-trips the schema", () =>
+		Effect.sync(() => {
+			const plain = build(repositoryState());
+			assert.deepStrictEqual(plain.checkouts[0]?.git?.fetched_now, undefined);
+			assert.isFalse("fetched_now" in (plain.checkouts[0]?.git ?? {}));
+			assert.isFalse("fetch_problem" in (plain.checkouts[0]?.git ?? {}));
+			assert.isFalse("set_error" in plain);
+			const set = build(
+				repositoryState({
+					fetchedNow: true,
+					fetchProblem: "fatal: gone",
+					pin: Option.some({ commit: "c1", moved: false, staged: true }),
+				}),
+			);
+			assert.strictEqual(set.checkouts[0]?.git?.fetched_now, true);
+			assert.strictEqual(set.checkouts[0]?.git?.fetch_problem, "fatal: gone");
+			assert.deepStrictEqual(set.checkouts[0]?.git?.pin, { commit: "c1", moved: false, staged: true });
+			const unstaged = build(repositoryState({ pin: Option.some({ commit: "c1", moved: false }) }));
+			assert.deepStrictEqual(unstaged.checkouts[0]?.git?.pin, { commit: "c1", moved: false });
+			for (const envelope of [plain, set, unstaged]) {
+				assert.deepStrictEqual(
+					Schema.decodeUnknownSync(BundlesEnvelope)(Schema.encodeSync(BundlesEnvelope)(envelope)),
+					envelope,
+				);
+			}
+		}),
+	);
+
+	it.effect("set_error is carried and forces exit_code 64, over an otherwise clean run", () =>
+		Effect.sync(() => {
+			const clean = build(repositoryState());
+			assert.strictEqual(clean.exit_code, 0);
+			const failed = build(repositoryState(), 'bundle name "plan" is declared more than once');
+			assert.strictEqual(failed.set_error, 'bundle name "plan" is declared more than once');
+			assert.strictEqual(failed.exit_code, 64);
+			assert.deepStrictEqual(
+				Schema.decodeUnknownSync(BundlesEnvelope)(Schema.encodeSync(BundlesEnvelope)(failed)),
+				failed,
+			);
+		}),
 	);
 });

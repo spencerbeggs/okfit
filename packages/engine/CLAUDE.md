@@ -56,7 +56,9 @@ src/
                                 (`localConfig`), is a skip; a registered submodule
                                 whose path is empty but whose `.git/modules/<name>` is still there is `leftover-module` (never initialised
                                 over); the checkout's own nested submodules never make it `dirty` (`nestedSubmodules`); a followed branch
-                                gone from the remote is `no-followed-branch`
+                                gone from the remote is `no-followed-branch`; a state says how current its counts are: `fetchedNow` (this
+                                operation fetched or cloned), `fetchProblem` (an `inspect({ fetch: true })` the remote refused) and
+                                `pin.staged` (a new gitlink staged in the superproject and not committed)
     run.ts                  -- inspectCheckouts, mountCheckouts, updateCheckouts, mountUrl, CheckoutReport, UnknownCheckoutError: the
                                 declared checkouts of a BundleSet mapped onto the plumbing. An `invalid` checkout (slice 1) gets no
                                 call; an unmanaged one (`kind = "path"`) is inspected only (never fetched); a submodule must lie inside
