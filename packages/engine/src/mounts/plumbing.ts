@@ -1,7 +1,7 @@
 import type { SparseCheckoutSetResult, SubmoduleState } from "@effected/git";
 import { Git, GitCommandError, GitRef, GitRemote, SparseCheckoutState } from "@effected/git";
 import { Context, Effect, FileSystem, Layer, Option, Path, Result, Schema } from "effect";
-import { resolveRelativeUrl } from "./relativeUrl.js";
+import { isRelativeUrl, resolveRelativeUrl } from "./relativeUrl.js";
 
 /**
  * One checkout, described as plain git plumbing: where it comes from, where it lives, how it is placed and which part
@@ -387,7 +387,7 @@ const make = Effect.gen(function* () {
 	 * when it has none. One that cannot be resolved is returned as written, so it compares as a different remote.
 	 */
 	const registeredUrl = (spec: MountSpec, url: string): Effect.Effect<string, MountGitError> =>
-		!(url.startsWith("./") || url.startsWith("../"))
+		!isRelativeUrl(url)
 			? Effect.succeed(url)
 			: Effect.gen(function* () {
 					const work = yield* git.workTreeState(spec.superproject).pipe(Effect.mapError(fail(spec, "work-tree-state")));

@@ -1,7 +1,11 @@
 import { Option } from "effect";
 
-/** Whether git reads a `.gitmodules` URL as relative to the superproject's remote: it starts with `./` or `../`. */
-const isRelative = (url: string): boolean => url.startsWith("./") || url.startsWith("../");
+/**
+ * Whether git reads a `.gitmodules` URL as relative to the superproject's remote: it starts with `./` or `../`.
+ *
+ * @internal
+ */
+export const isRelativeUrl = (url: string): boolean => url.startsWith("./") || url.startsWith("../");
 
 /**
  * Resolves a relative submodule URL the way `git submodule` does: against the URL the superproject's default remote was
@@ -17,7 +21,7 @@ const isRelative = (url: string): boolean => url.startsWith("./") || url.startsW
  * @internal
  */
 export const resolveRelativeUrl = (base: string, relative: string): Option.Option<string> => {
-	if (!isRelative(relative)) return Option.some(relative);
+	if (!isRelativeUrl(relative)) return Option.some(relative);
 	const trimmed = base.replace(/\/+$/, "");
 	const scheme = /^([a-zA-Z][a-zA-Z0-9+.-]*:\/\/[^/]*)(\/.*)?$/.exec(trimmed);
 	const scp = scheme === null ? /^([^/:]*:)(.*)$/.exec(trimmed) : null;
