@@ -7,7 +7,7 @@ resource: ../../packages/cli/README.md
 status: stable
 generated:
   by: okfit/claude-code
-  at: 2026-11-30T02:27:23Z
+  at: 2026-11-30T02:49:16Z
 tags:
   - architecture
 verified:
@@ -57,7 +57,7 @@ verified:
     at: 2026-11-28T19:32:10Z
 x-okfit-integrity:
   generated:
-    body: 39bebff75d85a123
+    body: 078b9863198f857b
   verified:
     by: human:spencer
     at: 2026-11-28T19:32:10Z
@@ -791,7 +791,8 @@ meaningful `--no-local`: it is declared only to be refused (exit `64`), because 
   git-ignored `okfit.local.toml` beside it (`localConfigPath`), created when absent with only the new
   table, and that exact file is made git-ignored: when the repository does not already ignore it (a
   `--config x/custom.toml` puts it at `x/custom.local.toml`, which the standard names do not cover), its
-  project-relative path is added to the project's `.gitignore` as an anchored entry, once; outside a git
+  project-relative path is added to the project's `.gitignore` as an anchored entry, once (a standard name, `okfit.local.toml`,
+  `.okfit.local.toml` or `.config/okfit.local.toml`, gets the three standard entries as `okfit init` writes them); outside a git
   repository no `.gitignore` is created. If git already tracks the local file the
   table is still written and the `config-local-tracked` warning is printed on stderr. With no project
   config it is exit `64` (run `okfit init` first): `add` never creates a project config.
@@ -807,18 +808,27 @@ meaningful `--no-local`: it is declared only to be refused (exit `64`), because 
   the file is followed (a link the consumer holds is followed everywhere in okfit), so the table lands in
   the real file behind it. A file whose layout cannot take the table (an inline `checkouts = { ... }`) or
   that is not TOML is exit `64`.
-- **One edit at a time.** The read, the splice, the write and a read-back that confirms the table is
-  there run under a lock file beside the config, `<config file name>.okfit-lock` (exclusive create, holds
-  the pid and an ISO time, removed on success, failure and interruption). A held lock is retried for
-  about two seconds, then exit `1`: `another okfit process is editing <config> (lock <lock file>); if
-  none is running, delete the lock file`. Two simultaneous adds never lose a table: both are written, or
-  one fails with that message having written nothing. A leftover lock (a killed process) is not a config
-  name, so discovery and `okfit validate` ignore it. A file that changed between the read and the write,
-  or whose new table is missing on read-back, is exit `1`. A config that cannot be read or written (read-only,
-  an unwritable directory, a directory in the file's place) is exit `1` in one sentence (`cannot write
-  <config>: permission denied ...`), never a raw platform error.
-- **Credentials.** A `--url` (or `<repo>`) that carries a credential (a password, a token as the user of an
-  http(s) URL, a query) is refused for the PROJECT config (exit `64`; the value is committed, and for a
+- **One edit at a time, one lock per project.** The validation (the config read again under the lock, the
+  duplicate-name check over both files and the placement rules), the read, the splice, the write and a
+  read-back that confirms the table is there all run under ONE lock file beside the PROJECT config,
+  `<project config file name>.okfit-lock`, whichever of the two files is being written (exclusive create,
+  holds the pid and an ISO time, removed on success, failure and interruption). A held lock is retried for
+  about two seconds, then exit `1`: `another okfit process is editing <config> (lock <lock file>, written by
+  pid <pid> at <time>); if that process is no longer running, delete the lock file` (the parenthetical detail
+  appears only when the lock holds exactly what okfit writes). okfit never removes a lock itself: it cannot
+  tell a dead holder from a slow one, and a wrong guess loses a write. A lock path that is a directory or a
+  link is exit `1` with `<lock> is in the way and is not a lock file okfit wrote; remove it`. Two simultaneous
+  adds never lose a table, and the same name added to the project file and the local file at once lands in
+  exactly one of them (the other is refused as already declared). A leftover lock is not a config name, so
+  discovery and `okfit validate` ignore it. A file that changed between the read and the write, or whose new
+  table is missing on read-back, is exit `1`. A project config that was deleted after it was found is exit `1`
+  (`<config> no longer exists; nothing was written`) and is never created; the local file is created when
+  absent. A config that cannot be read or written (read-only, an unwritable directory, a directory in the
+  file's place) is exit `1` in one sentence (`cannot write <config>: permission denied ...`), never a raw
+  platform error; a config that cannot be read at all during config resolution is exit `3` with the same
+  one-line report `okfit validate` prints. A schema refusal of a value names its flag (`--branch: ...`).
+- **Credentials.** A `--url` (or `<repo>`) that carries a credential (a password, a query, a fragment, or a user
+  on any scheme but the ssh family `ssh`, `git+ssh`, `ssh+git`: there it is a login name) is refused for the PROJECT config (exit `64`; the value is committed, and for a
   submodule copied into `.gitmodules`; the message never echoes it): use `--local`, an ssh URL, or git's
   credential helper. With `--local` it is allowed and stderr says `the local config now holds a
   credential; keep <local file> out of version control`. An scp address and an ssh URL with a user and no

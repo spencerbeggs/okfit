@@ -473,10 +473,21 @@ const handleAdd = (input: {
 			}
 			const file = input.local ? localConfigPath(project.path) : project.path;
 
-			// Validate first: every refusal happens here, before any byte is written.
-			yield* validateDeclaration({ resolved, declaration, local: input.local });
-			// One serialised edit: the lock, the read, the splice, the confined write and the read-back.
-			yield* declareCheckout({ file, declaration, lock: { owner: String(process.pid) } });
+			// One serialised edit under ONE lock per project (beside the project config, whichever file is written): the
+			// validation (the config read again, the duplicate check and the placement rules, nothing written), the read,
+			// the splice, the confined write and the read-back. Every refusal happens before any byte is written.
+			yield* declareCheckout({
+				file,
+				lockFile: project.path,
+				declaration,
+				// The project config is never created here (it was found, so it must still be there); the local one is.
+				mayCreate: input.local,
+				lock: { owner: String(process.pid) },
+				check: Effect.flatMap(
+					resolveProjectConfig({ pathArg: input.root, explicitConfigPath: input.config, cwd, noLocal: false }),
+					(fresh) => validateDeclaration({ resolved: fresh, declaration, local: input.local }),
+				),
+			});
 
 			if (input.local) {
 				const ignored = yield* ensureConfigFileIgnored(resolved.projectRoot, file);
@@ -530,6 +541,8 @@ const handleAdd = (input: {
 			Effect.catchTags({
 				CheckoutConfigChangedError: (error) => failure(error, json, distribution),
 				CheckoutConfigLockedError: (error) => failure(error, json, distribution),
+				CheckoutConfigLockInTheWayError: (error) => failure(error, json, distribution),
+				CheckoutConfigGoneError: (error) => failure(error, json, distribution),
 				CheckoutConfigIoError: (error) => failure(error, json, distribution),
 			}),
 			Effect.provide(MountLayer),

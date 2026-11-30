@@ -1,7 +1,7 @@
 // `okfit bundles`, `bundles mount` and `bundles update` against the built bin, real git and `file://` remotes in
 // temp directories outside the repository, under an isolated git environment: no network, no host git config.
 
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { chmod, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -1146,7 +1146,7 @@ describe("okfit bundles add", () => {
 				assert.strictEqual(locked.exitCode, 1, `${locked.stdout}${locked.stderr}`);
 				assert.include(
 					locked.stderr,
-					`another okfit process is editing ${file} (lock ${file}.okfit-lock); if none is running, delete the lock file`,
+					`another okfit process is editing ${file} (lock ${file}.okfit-lock, written by pid 123 at 2026-01-01T00:00:00.000Z); if that process is no longer running, delete the lock file`,
 				);
 				assert.strictEqual(yield* Effect.promise(() => readFile(file, "utf8")), bytes);
 				// a leftover lock is not a config name: nothing else notices it
@@ -1248,6 +1248,147 @@ describe("okfit bundles add", () => {
 				"--no-mount",
 			]);
 			assert.strictEqual(outside.exitCode, 0, outside.stderr);
+		}),
+	);
+	it.effect(
+		"the same name added to the project file and the local file at once: never both exit 0, never in both files; different names still both land",
+		() =>
+			Effect.gen(function* () {
+				for (let round = 0; round < 10; round++) {
+					const sandbox = yield* sandboxOf();
+					yield* consumer(sandbox);
+					const project = join(sandbox.cwd, "okfit.toml");
+					const local = join(sandbox.cwd, "okfit.local.toml");
+					const args = (repo: string, extra: ReadonlyArray<string>) => [
+						"bundles",
+						"add",
+						repo,
+						"--url",
+						"file:///nowhere/dup",
+						"--kind",
+						"clone",
+						"--no-mount",
+						...extra,
+					];
+					const [first, second] = yield* Effect.all(
+						[run(sandbox, args("x/dup", [])), run(sandbox, args("y/dup", ["--local"]))],
+						{ concurrency: 2 },
+					);
+					const where = [project, local].filter(
+						(file) => existsSync(file) && readFileSync(file, "utf8").includes("[checkouts.dup]"),
+					);
+					assert.strictEqual(where.length, 1, `round ${String(round)}: in ${String(where.length)} files`);
+					assert.isFalse(
+						[first, second].every((result) => result.exitCode === 0),
+						`round ${String(round)}: both exited 0`,
+					);
+					for (const result of [first, second]) {
+						if (result.exitCode !== 0) {
+							assert.isTrue(
+								result.exitCode === 64 || result.exitCode === 1,
+								`round ${String(round)}: ${String(result.exitCode)} ${result.stderr}`,
+							);
+							assert.match(result.stderr, /already declared|another okfit process is editing/);
+						}
+					}
+					assert.isFalse(existsSync(`${project}.okfit-lock`));
+				}
+			}),
+		180_000,
+	);
+
+	it.effect("a credential in a fragment, or a user on git+https, is refused for the project config", () =>
+		Effect.gen(function* () {
+			const sandbox = yield* sandboxOf();
+			yield* consumer(sandbox);
+			const before = yield* Effect.promise(() => projectBytes(sandbox));
+			for (const url of ["https://example.invalid/a/b#TOKXYZ", "git+https://TOKXYZ@example.invalid/a/b"]) {
+				const refused = yield* run(sandbox, ["bundles", "add", "acme/shared", "--url", url, "--no-mount"]);
+				assert.strictEqual(refused.exitCode, 64, refused.stderr);
+				assert.notInclude(`${refused.stdout}${refused.stderr}`, "TOKXYZ");
+				assert.deepStrictEqual(yield* Effect.promise(() => projectBytes(sandbox)), before);
+			}
+		}),
+	);
+
+	it.effect("a schema refusal names the flag and carries no document pointer", () =>
+		Effect.gen(function* () {
+			const sandbox = yield* sandboxOf();
+			yield* consumer(sandbox);
+			const refused = yield* run(sandbox, [
+				"bundles",
+				"add",
+				"acme/shared",
+				"--branch",
+				"a b",
+				"--url",
+				"file:///x",
+				"--no-mount",
+			]);
+			assert.strictEqual(refused.exitCode, 64);
+			assert.strictEqual(refused.stderr.trim().split("\n").length, 1);
+			assert.match(refused.stderr, /^error: --branch: /);
+			assert.notInclude(refused.stderr, 'at ["checkouts"]');
+		}),
+	);
+
+	it.effect("--local with a standard name writes all three standard entries into .gitignore", () =>
+		Effect.gen(function* () {
+			const sandbox = yield* sandboxOf();
+			yield* consumer(sandbox);
+			git(sandbox.cwd, ["rm", "-q", ".gitignore"]);
+			git(sandbox.cwd, ["commit", "-qm", "no ignore"]);
+			const added = yield* run(sandbox, [
+				"bundles",
+				"add",
+				"acme/shared",
+				"--url",
+				"file:///x",
+				"--local",
+				"--no-mount",
+			]);
+			assert.strictEqual(added.exitCode, 0, added.stderr);
+			const ignore = yield* Effect.promise(() => readFile(join(sandbox.cwd, ".gitignore"), "utf8"));
+			for (const entry of ["/okfit.local.toml", "/.okfit.local.toml", "/.config/okfit.local.toml"]) {
+				assert.include(ignore, entry);
+			}
+		}),
+	);
+
+	it.effect("an unreadable config prints the same single line and exit 3 as validate (okfit's code for it)", () =>
+		Effect.gen(function* () {
+			const sandbox = yield* sandboxOf();
+			yield* consumer(sandbox);
+			const file = join(sandbox.cwd, "okfit.toml");
+			yield* Effect.promise(() => chmod(file, 0o000));
+			const added = yield* run(sandbox, ["bundles", "add", "acme/shared", "--url", "file:///x", "--no-mount"]);
+			const validate = yield* run(sandbox, ["validate"]);
+			yield* Effect.promise(() => chmod(file, 0o644));
+			assert.strictEqual(added.exitCode, 3, added.stderr);
+			assert.strictEqual(validate.exitCode, 3);
+			assert.strictEqual(added.stderr, validate.stderr);
+			assert.strictEqual(added.stderr.trim().split("\n").length, 1);
+		}),
+	);
+
+	it.effect("a leftover lock says who wrote it, and a directory in the lock's place gets its own message", () =>
+		Effect.gen(function* () {
+			const sandbox = yield* sandboxOf();
+			yield* consumer(sandbox);
+			const file = join(sandbox.cwd, "okfit.toml");
+			const lock = `${file}.okfit-lock`;
+			yield* Effect.promise(() => writeFile(lock, "4242 2026-01-01T00:00:00.000Z\n"));
+			const held = yield* run(sandbox, ["bundles", "add", "acme/shared", "--url", "file:///x", "--no-mount"]);
+			assert.strictEqual(held.exitCode, 1, held.stderr);
+			assert.include(
+				held.stderr,
+				`another okfit process is editing ${file} (lock ${lock}, written by pid 4242 at 2026-01-01T00:00:00.000Z); if that process is no longer running, delete the lock file`,
+			);
+			yield* Effect.promise(() => rm(lock));
+			yield* Effect.promise(() => mkdir(lock));
+			const inTheWay = yield* run(sandbox, ["bundles", "add", "acme/shared", "--url", "file:///x", "--no-mount"]);
+			assert.strictEqual(inTheWay.exitCode, 1, inTheWay.stderr);
+			assert.include(inTheWay.stderr, `${lock} is in the way and is not a lock file okfit wrote; remove it`);
 		}),
 	);
 });
