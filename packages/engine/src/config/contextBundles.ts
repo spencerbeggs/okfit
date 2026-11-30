@@ -141,10 +141,10 @@ export const runContextSet = (
 	});
 
 /**
- * Lays what the list says about each checkout ({@link adviseCheckouts}'s reports) over the resolver's own view, so
- * `context` and `bundles` never disagree: a checkout the list reports `invalid` is `invalid` (and `blocked: "config"` when
- * its declaration cannot be managed here), and a missing one whose module directory is left over is `blocked:
- * "leftover-module"`. A checkout no report names is returned as it was.
+ * Lays what the list says about each checkout (the reports of `adviseCheckouts`) over the resolver's own view, so
+ * `context` and `bundles` never disagree. A checkout the list reports `invalid` is `invalid`, and `blocked` is `config`
+ * when its declaration cannot be managed here. A missing one whose module directory is left over is `blocked` as
+ * `leftover-module`. A checkout no report names is returned as it was.
  *
  * @public
  */
