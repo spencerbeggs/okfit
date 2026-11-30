@@ -391,13 +391,11 @@ layer(PlumbingLive)("MountPlumbing: an operation in progress, read by the kit", 
 plainIt.describe("MountPlumbing: an operation that begins mid-update", () => {
 	plainIt.effect("between the state read and the merge it is skipped as in-progress", () =>
 		Effect.gen(function* () {
-			const Racy = Layer.effect(
-				Git,
-				Effect.map(Git, (real) => ({
-					...real,
-					mergeFastForward: (cwd: string) => Effect.fail(new OperationInProgressError({ cwd, operation: "rebase" })),
-				})),
-			).pipe(Layer.provide(Git.layer));
+			// The kit's fault layer: only `mergeFastForward` is replaced, every other member is the real one.
+			const faults = GitFixture.faults({
+				mergeFastForward: (_original, cwd) => Effect.fail(new OperationInProgressError({ cwd, operation: "rebase" })),
+			});
+			const Racy = faults.layer.pipe(Layer.provide(Git.layer));
 			yield* Effect.gen(function* () {
 				const w = yield* makeWorld;
 				const plumbing = yield* MountPlumbing;

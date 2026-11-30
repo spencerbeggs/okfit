@@ -181,22 +181,21 @@ const GLOB = /[*?[\]{}\\!]/;
 const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
 
 /** Credentials in a URL never reach a message or a detail. */
-const redactUrl = (text: string): string => text.replace(/(\/\/)[^/@\s]*@/g, "$1<redacted>@");
+const redactUrl = (text: string): string => GitRemote.redactText(text);
 
-/** git's own line for a refusal: the last `fatal:`/`ssh:` line that is not a wrapper, with no local path and no credential. */
+/**
+ * git's own line for a refusal, from the kit (`GitCommandError.refusal`, credentials already masked), then scrubbed of
+ * this checkout's paths. `submodule add` ends its stderr with `fatal: clone of '<url>' into submodule path '<path>'
+ * failed`, which the kit answers as the refusal; the line before it is the real one.
+ */
 const refusalDetail = (error: GitCommandError, scrub: (text: string) => string): string => {
+	const own = error.refusal;
+	if (own !== undefined && !/^fatal: clone of /.test(own)) return scrub(own);
 	const lines = error.stderr
 		.split("\n")
 		.map((line) => line.trim())
-		.filter(
-			(line) =>
-				line !== "" &&
-				!/^(Cloning into|remote:|fatal: Could not read from remote|fatal: clone of|Please make sure|and the repository exists)/.test(
-					line,
-				),
-		);
-	const picked = [...lines].reverse().find((line) => /^(fatal|ssh|error):/.test(line)) ?? lines[0];
-	return scrub(picked ?? error.access ?? "the remote refused access");
+		.filter((line) => /^(fatal|ssh|error):/.test(line) && !/^fatal: (clone of|Could not read from remote)/.test(line));
+	return scrub(lines.at(-1) ?? own ?? error.access ?? "the remote refused access");
 };
 
 /** Names git's list can spell several ways: collapse separators, drop duplicates and entries an ancestor already covers. */
@@ -216,18 +215,8 @@ const canonicalSparse = (list: ReadonlyArray<string>): ReadonlyArray<string> => 
 	return names.filter((entry) => !names.some((other) => other !== entry && entry.startsWith(`${other}/`)));
 };
 
-const sameSet = (a: ReadonlyArray<string>, b: ReadonlyArray<string>): boolean => {
-	const left = canonicalSparse(a);
-	const right = canonicalSparse(b);
-	return left.length === right.length && left.every((entry, index) => entry === right[index]);
-};
-
-/** The path a local remote names (`/srv/x.git`, `file:///srv/x.git`), or none for a network remote. */
-const localPathOf = (url: string): Option.Option<string> => {
-	const text = url.trim();
-	if (text.startsWith("file://")) return Option.some(text.slice("file://".length));
-	return text.startsWith("/") ? Option.some(text) : Option.none();
-};
+const sameList = (a: ReadonlyArray<string>, b: ReadonlyArray<string>): boolean =>
+	a.length === b.length && a.every((entry, index) => entry === b[index]);
 
 /** Two network remotes name one repository: a trailing `/` and `.git` do not matter, case and scheme spelling are the kit's. */
 const sameNetworkRemote = (a: string, b: string): boolean => {
@@ -371,18 +360,24 @@ const make = Effect.gen(function* () {
 
 	const exists = (spec: MountSpec, target: string) => fs.exists(target).pipe(Effect.mapError(fail(spec, "exists")));
 
-	/** Whether two remotes name one repository. Local paths compare by real path; `.git` is never stripped from one. */
+	/**
+	 * Whether two remotes name one repository. Local ones compare by real path through the kit (`/x.git` and `/x` are two
+	 * repositories: no `.git` probing); a local one never equals a network one; network ones compare as the kit parses them.
+	 */
 	const sameRemote = (a: string, b: string): Effect.Effect<boolean> =>
 		Effect.gen(function* () {
-			const left = localPathOf(a);
-			const right = localPathOf(b);
-			if (Option.isNone(left) && Option.isNone(right)) return sameNetworkRemote(a, b);
-			if (Option.isNone(left) || Option.isNone(right)) return false;
-			const trim = (text: string) => (text.length > 1 ? text.replace(/\/+$/, "") : text);
-			if (trim(left.value) === trim(right.value)) return true;
-			const real = (target: string) => fs.realPath(target).pipe(Effect.option);
-			const [x, y] = yield* Effect.all([real(trim(left.value)), real(trim(right.value))]);
-			return Option.isSome(x) && Option.isSome(y) && x.value === y.value;
+			const left = GitRemote.parse(a);
+			const right = GitRemote.parse(b);
+			const localLeft = Option.flatMap(left, GitRemote.localPath);
+			const localRight = Option.flatMap(right, GitRemote.localPath);
+			if (Option.isNone(localLeft) && Option.isNone(localRight)) return sameNetworkRemote(a, b);
+			if (Option.isNone(left) || Option.isNone(right) || Option.isNone(localLeft) || Option.isNone(localRight))
+				return false;
+			return yield* GitRemote.sameLocal(left.value, right.value).pipe(
+				Effect.provideService(FileSystem.FileSystem, fs),
+				Effect.provideService(Path.Path, path),
+				Effect.orElseSucceed(() => false),
+			);
 		});
 
 	/** What the checkout's own config (local, and worktree when it is enabled) sets beyond what git writes for a checkout. */
@@ -654,64 +649,38 @@ const make = Effect.gen(function* () {
 	const IGNORED_LIMIT = 6;
 
 	/**
-	 * Ignored files git would delete when a sparse change drops their directory: every file in the working tree that is
-	 * outside the new cone and not tracked. Untracked files that are not ignored are caught earlier as `dirty`, so what is
-	 * left is ignored. Symbolic links are listed, never followed; a nested repository (a directory with its own `.git`) is
-	 * one path and is never entered. The walk stops at {@link IGNORED_LIMIT} paths: `complete` is false then, and the
-	 * count is a lower bound.
-	 *
-	 * Limit: a tracked file with the skip-worktree or assume-unchanged bit and a local edit, in a directory the change
-	 * drops, is not seen. The kit's `lsFiles` carries no index flags. TODO(effected): `git ls-files -v -z` (tags `S` and
-	 * `h`/`s`) would close it.
+	 * Work a sparse change that drops a directory would delete without `status` ever showing it: ignored files (the
+	 * kit's `ignoredFiles`, a wholly ignored directory as one path) and tracked files flagged skip-worktree or
+	 * assume-unchanged that EXIST on disk (git hides their edits; files outside the current cone carry skip-worktree and
+	 * are absent, so they never count). Only paths outside the new cone count. Each list stops at {@link IGNORED_LIMIT}
+	 * paths: `complete` is false then, and the count is a lower bound.
 	 */
-	const ignoredOutsideCone = (spec: MountSpec, wanted: ReadonlyArray<string>) =>
+	const droppedWork = (spec: MountSpec, wanted: ReadonlyArray<string>) =>
 		Effect.gen(function* () {
-			const entries = yield* git.lsFiles(spec.path).pipe(Effect.mapError(fail(spec, "ls-files")));
-			const trackedFiles = new Set(entries.map((entry) => entry.path));
-			const trackedDirs = new Set<string>();
-			for (const entry of entries) {
-				const parts = entry.path.split("/");
-				for (let index = 1; index < parts.length; index++) trackedDirs.add(parts.slice(0, index).join("/"));
-			}
 			const wholly = (dir: string) => wanted.some((entry) => dir === entry || dir.startsWith(`${entry}/`));
 			const filesKept = (dir: string) =>
 				dir === "" || wholly(dir) || wanted.some((entry) => entry.startsWith(`${dir}/`));
-			const found: Array<string> = [];
-			const full = () => found.length >= IGNORED_LIMIT;
-			const walk = (dir: string): Effect.Effect<void, MountGitError> =>
-				Effect.gen(function* () {
-					const names = yield* fs
-						.readDirectory(dir === "" ? spec.path : path.join(spec.path, dir))
-						.pipe(Effect.mapError(fail(spec, "read-directory")));
-					for (const name of names) {
-						if (full()) return;
-						if (dir === "" && name === ".git") continue;
-						const child = dir === "" ? name : `${dir}/${name}`;
-						if (trackedFiles.has(child)) continue;
-						const absolute = path.join(spec.path, child);
-						const isLink = yield* fs.readLink(absolute).pipe(
-							Effect.map(() => true),
-							Effect.orElseSucceed(() => false),
-						);
-						const isDirectory =
-							!isLink &&
-							(trackedDirs.has(child) ||
-								(yield* fs.stat(absolute).pipe(
-									Effect.map((stat) => stat.type === "Directory"),
-									Effect.orElseSucceed(() => false),
-								)));
-						if (isDirectory) {
-							if (wholly(child)) continue;
-							const nested = !trackedDirs.has(child) && (yield* exists(spec, path.join(absolute, ".git")));
-							if (nested) found.push(`${child}/`);
-							else yield* walk(child);
-						} else if (!filesKept(dir)) {
-							found.push(child);
-						}
-					}
-				});
-			yield* walk("");
-			return { paths: found, complete: !full() };
+			const dirOf = (file: string) => (file.includes("/") ? file.slice(0, file.lastIndexOf("/")) : "");
+
+			const flagged: Array<string> = [];
+			for (const entry of yield* git.lsFiles(spec.path).pipe(Effect.mapError(fail(spec, "ls-files")))) {
+				if (flagged.length >= IGNORED_LIMIT) break;
+				if (!(entry.skipWorktree || entry.assumeUnchanged) || filesKept(dirOf(entry.path))) continue;
+				if (yield* fs.exists(path.join(spec.path, entry.path)).pipe(Effect.orElseSucceed(() => false)))
+					flagged.push(entry.path);
+			}
+
+			const ignored = (yield* git
+				.ignoredFiles(spec.path, { directory: true })
+				.pipe(Effect.mapError(fail(spec, "ignored-files")))).filter((entry) => {
+				if (!entry.endsWith("/")) return !filesKept(dirOf(entry));
+				const dir = entry.slice(0, -1);
+				return !wholly(dir) && !wanted.some((keep) => keep.startsWith(`${dir}/`));
+			});
+			return {
+				flagged,
+				ignored: { paths: ignored.slice(0, IGNORED_LIMIT), complete: ignored.length < IGNORED_LIMIT },
+			};
 		});
 
 	/** What a sparse change did: skipped (dirty, or it would delete ignored files), and what git left behind. */
@@ -733,17 +702,27 @@ const make = Effect.gen(function* () {
 				yield* git.sparseCheckoutDisable(spec.path).pipe(Effect.mapError(fail(spec, "sparse-disable")));
 				return nothing;
 			}
-			if (current.enabled && current.cone && sameSet(current.patterns, spec.sparse.value)) return nothing;
-			if (dirty) return skipFor("dirty", why);
 			const wanted = canonicalSparse(spec.sparse.value);
+			// In cone mode the kit lists the selection canonically (trailing slash stripped, deduplicated, sorted).
+			if (current.enabled && current.cone && sameList(current.patterns, wanted)) return nothing;
+			if (dirty) return skipFor("dirty", why);
 			const removes =
 				!current.enabled ||
 				!current.cone ||
-				canonicalSparse(current.patterns).some(
-					(entry) => !wanted.some((keep) => entry === keep || entry.startsWith(`${keep}/`)),
-				);
+				current.patterns.some((entry) => !wanted.some((keep) => entry === keep || entry.startsWith(`${keep}/`)));
 			if (removes) {
-				const ignored = yield* ignoredOutsideCone(spec, wanted);
+				const dropped = yield* droppedWork(spec, wanted);
+				if (dropped.flagged.length > 0) {
+					const shown = dropped.flagged.slice(0, 3).join(", ");
+					const more = dropped.flagged.length > 3 ? `, and ${String(dropped.flagged.length - 3)} more` : "";
+					return skipFor(
+						"dirty",
+						Option.some(
+							`tracked file(s) marked skip-worktree or assume-unchanged would be removed from the working tree: ${shown}${more}`,
+						),
+					);
+				}
+				const ignored = dropped.ignored;
 				if (ignored.paths.length > 0) {
 					const shown = ignored.paths.slice(0, 5).join(", ");
 					const count = ignored.complete ? String(ignored.paths.length) : `at least ${String(ignored.paths.length)}`;
@@ -1120,9 +1099,8 @@ const make = Effect.gen(function* () {
  * an existing module directory.
  *
  * **Limits.** A fast-forward that overwrites an ignored file the remote now tracks is git's own contract and is not
- * guarded (a sparse change that would delete ignored files, in contrast, is skipped as `ignored-files`). A tracked
- * file with the skip-worktree or assume-unchanged bit and a local edit, in a directory a sparse change drops, is not
- * seen (the kit's `lsFiles` reports no index flags).
+ * guarded (a sparse change that would delete ignored files, in contrast, is skipped as `ignored-files`, and one that would
+ * delete a tracked file flagged skip-worktree or assume-unchanged that exists on disk is skipped as `dirty`).
  *
  * `core.ignorecase` (which git itself writes on macOS and Windows) makes git drop one of two incoming files whose names
  * differ only by case, silently and with a clean status. That is git's own behaviour and is not guarded.
