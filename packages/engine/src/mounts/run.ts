@@ -162,7 +162,7 @@ interface Project {
 	readonly real: string;
 	/** The work tree the plumbing runs a checkout's superproject operations in; `real` when the project is no repository. */
 	readonly superproject: string;
-	readonly repository: boolean;
+	readonly inWorkTree: boolean;
 }
 
 type Mode =
@@ -204,8 +204,8 @@ const run = (set: BundleSet, names: ReadonlyArray<string>, mode: Mode) =>
 								.treeIdentity(real)
 								.pipe(Effect.mapError((error) => new ProjectGitError({ message: error.message.trimEnd() })));
 							return Option.isSome(identity)
-								? ({ real, superproject: identity.value.toplevel, repository: true } as const)
-								: ({ real, superproject: real, repository: false } as const);
+								? ({ real, superproject: identity.value.toplevel, inWorkTree: true } as const)
+								: ({ real, superproject: real, inWorkTree: false } as const);
 						}),
 					);
 
@@ -309,7 +309,7 @@ const run = (set: BundleSet, names: ReadonlyArray<string>, mode: Mode) =>
 					? refuse(`checkout "${entry.name}" may not be the project root or contain it`, entry)
 					: undefined;
 			}
-			if (!root.repository) {
+			if (!root.inWorkTree) {
 				return refuse(
 					`checkout "${entry.name}" has kind = "submodule" but the project root is not inside a git work tree, so there is no repository to hold the submodule; use kind = "clone"`,
 					entry,
