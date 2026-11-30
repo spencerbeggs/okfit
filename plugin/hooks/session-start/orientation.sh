@@ -436,10 +436,12 @@ co_out=$(printf '%s' "$context_json" | jq -r --argjson cap 2000 --argjson left "
 			| (if .access == "read-write" then "read-write" else "read-only" end) as $access
 			| [("- " + (.name | str) + " (" + (.state | orunknown) + ", " + $access + "): " + $path
 				+ " — repo " + (.repo | orunknown)),
-			(if .state == "invalid" then "  refused by the boundary and not read"
+			(if .state == "invalid" and .blocked == "config" then "  cannot be managed as declared; okfit bundles says why"
+			 elif .state == "invalid" then "  refused by the boundary and not read"
 			 elif $access == "read-only" then "  read-only: do not edit files under " + $path
 			 else "  you may edit; changes go back through the knowledge repository" end),
-			(if .state == "not-mounted" and .managed == true and (.name | type) == "string" and (.name | test("\\A[a-z][a-z0-9-]{1,31}\\z")) then "  run: okfit bundles mount " + .name else empty end),
+			(if .state == "not-mounted" and .blocked == "leftover-module" then "  mount will skip it: a git directory is left over from an earlier submodule" else empty end),
+			(if .state == "not-mounted" and .blocked == null and .managed == true and (.name | type) == "string" and (.name | test("\\A[a-z][a-z0-9-]{1,31}\\z")) then "  run: okfit bundles mount " + .name else empty end),
 			(if (.purpose | str) != "" then "  purpose: " + (.purpose | str) else empty end),
 			(if (.layout | str) != "" then "  layout: " + (.layout | str) else empty end),
 			(if (.start_here | str) != "" then "  start here: " + (.start_here | str) else empty end)]

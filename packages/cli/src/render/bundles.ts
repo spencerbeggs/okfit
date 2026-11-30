@@ -249,7 +249,8 @@ const failedLine = (report: CheckoutReport): string | undefined =>
 const outcomeLine = (report: CheckoutReport): string | undefined => {
 	const name = oneLine(report.name);
 	const detail = Option.match(report.detail, { onNone: () => undefined, onSome: oneLine });
-	if (Option.isSome(report.error)) return failedLine(report);
+	// A git failure with no action is the whole outcome; one beside an action (the re-read after the write failed) follows it.
+	if (Option.isSome(report.error) && Option.isNone(report.action)) return failedLine(report);
 	if (Option.isSome(report.action)) {
 		switch (report.action.value) {
 			case "added":
@@ -313,8 +314,10 @@ export const humanBundles = (reports: ReadonlyArray<CheckoutReport>, options: { 
 	return reports.flatMap((report): ReadonlyArray<string> => {
 		// The list asks nothing of a checkout, but a git failure on one (a fetch that failed) is still said above its row.
 		const outcome = options.mode === "list" ? failedLine(report) : outcomeLine(report);
+		const alongside = options.mode !== "list" && Option.isSome(report.action) ? failedLine(report) : undefined;
 		return [
 			...(outcome === undefined ? [] : [outcome]),
+			...(alongside === undefined ? [] : [alongside]),
 			headerLine(report),
 			...[
 				...stateLines(report),

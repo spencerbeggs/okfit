@@ -13,7 +13,7 @@ export type { DiscoveredConfig } from "./config/anchor.js";
 export { resolveBundleRoot, resolveProjectRoot } from "./config/anchor.js";
 export { escapeText } from "./config/boundary.js";
 export type { ContextBundle, ContextCheckout, ContextSetOptions, ContextSetResult } from "./config/contextBundles.js";
-export { runContextSet } from "./config/contextBundles.js";
+export { applyCheckoutReports, runContextSet } from "./config/contextBundles.js";
 export { buildConfigLayer, provideConfig } from "./config/layer.js";
 export type { ConfigSourceInfo } from "./config/local.js";
 export { localConfigPath } from "./config/local.js";
@@ -118,6 +118,7 @@ export type { CheckoutGit, CheckoutReport, CheckoutReportState } from "./mounts/
 export {
 	ProjectGitError,
 	UnknownCheckoutError,
+	adviseCheckouts,
 	inspectCheckouts,
 	mountCheckouts,
 	mountUrl,

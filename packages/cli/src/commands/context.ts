@@ -3,6 +3,8 @@ import { CurrentDistribution } from "@effected/kit";
 import {
 	ContextEnvelope,
 	Now,
+	adviseCheckouts,
+	applyCheckoutReports,
 	collect,
 	contextEnvelope,
 	describesOwnBundle,
@@ -26,6 +28,7 @@ import {
 	unavailableLines,
 } from "../internal/bundle-set.js";
 import { Format, withFormat } from "../internal/format.js";
+import { MountLayer } from "../internal/mount-layer.js";
 import { rootFlag } from "../internal/root.js";
 import { humanContext } from "../render/context.js";
 import { CLI_VERSION } from "../version.js";
@@ -154,6 +157,14 @@ export const contextCommand = Command.make(
 						: undefined;
 
 				const declared = yield* runContextSet({ set });
+				// What `bundles` says about each checkout, read cheaply: an invalid declaration stays invalid and a leftover
+				// module directory is not offered a mount command. Orientation never fails on it.
+				const checkouts = yield* adviseCheckouts(set).pipe(
+					Effect.map((reports) => applyCheckoutReports(declared.checkouts, reports)),
+					Effect.provide(MountLayer),
+					Effect.catch(() => Effect.succeed(declared.checkouts)),
+					Effect.catchDefect(() => Effect.succeed(declared.checkouts)),
+				);
 
 				const envelope = contextEnvelope({
 					cliVersion: CLI_VERSION,
@@ -170,7 +181,7 @@ export const contextCommand = Command.make(
 						? { extensions: {}, ...(resolved.config.actors === undefined ? {} : { actors: resolved.config.actors }) }
 						: merged,
 					bundles: declared.bundles,
-					checkouts: declared.checkouts,
+					checkouts,
 					configSources: set.sources,
 					...(trust === undefined ? {} : { trust }),
 				});

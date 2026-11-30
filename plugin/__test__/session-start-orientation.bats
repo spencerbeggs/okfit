@@ -549,6 +549,29 @@ _envelope_with_checkouts() {
 	done
 }
 
+@test "checkouts: a leftover module is not offered a mount command, and a config-invalid one is not called editable" {
+	_stub_json_file "$(_envelope_with_checkouts '[
+		{"name":"left","repo":"github.com/o/left","path":"left","kind":"submodule","managed":true,"access":"read-write","state":"not-mounted","declared_in":"project","blocked":"leftover-module"},
+		{"name":"moved","repo":"github.com/o/moved","path":"moved","kind":"submodule","managed":true,"access":"read-write","state":"invalid","declared_in":"project","blocked":"config"},
+		{"name":"fresh","repo":"github.com/o/fresh","path":"fresh","kind":"submodule","managed":true,"access":"read-write","state":"not-mounted","declared_in":"project"}]')"
+	for target in $TARGETS; do
+		_run "$target"
+		assert_hook_exit 0
+		local ctx
+		ctx="$(context_text)"
+		[[ "$ctx" == *"  mount will skip it: a git directory is left over from an earlier submodule"* ]]
+		[[ "$ctx" != *"okfit bundles mount left"* ]]
+		[[ "$ctx" == *"- moved (invalid, read-write): moved"* ]]
+		[[ "$ctx" == *"  cannot be managed as declared; okfit bundles says why"* ]]
+		local moved
+		moved="$(printf '%s\n' "$ctx" | sed -n '/^- moved /,/^- fresh /p')"
+		[[ "$moved" != *"you may edit"* ]]
+		[[ "$ctx" != *"okfit bundles mount moved"* ]]
+		# control: a plain not-mounted one still gets its mount line
+		[[ "$ctx" == *"  run: okfit bundles mount fresh"* ]]
+	done
+}
+
 @test "checkouts: an envelope with no checkouts key (an older CLI, or none declared) prints exactly today's output" {
 	_default_context
 	_run claude

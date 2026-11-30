@@ -1736,6 +1736,60 @@ describe("okfit bundles: a mounted repository whose root config cannot be read",
 	);
 });
 
+describe("okfit context: the checkouts agree with okfit bundles", () => {
+	const contextOf = (sandbox: Sandbox) =>
+		Effect.gen(function* () {
+			const out = yield* run(sandbox, ["context", "--format", "json"]);
+			assert.strictEqual(out.exitCode, 0, out.stderr);
+			return JSON.parse(out.stdout) as {
+				checkouts: ReadonlyArray<{ name: string; state: string; blocked?: string }>;
+			};
+		});
+
+	it.effect("a leftover module directory is not-mounted and blocked, as `bundles` skips it", () =>
+		Effect.gen(function* () {
+			const sandbox = yield* sandboxOf();
+			const shared = yield* makeRemote(remotesDir(sandbox), remoteFiles("patterns"), { name: "shared" });
+			yield* Effect.promise(() =>
+				writeConsumer(sandbox, [{ name: "shared", url: shared.url, path: "bundles/shared", kind: "submodule" }]),
+			);
+			assert.strictEqual((yield* run(sandbox, ["bundles", "mount"])).exitCode, 0);
+			git(sandbox.cwd, ["commit", "-qm", "mount shared"]);
+			git(sandbox.cwd, ["submodule", "deinit", "-q", "-f", "--", "bundles/shared"]);
+			const context = yield* contextOf(sandbox);
+			assert.deepStrictEqual(
+				context.checkouts.map((c) => [c.name, c.state, c.blocked]),
+				[["shared", "not-mounted", "leftover-module"]],
+			);
+			const mount = yield* run(sandbox, ["bundles", "mount"]);
+			assert.include(mount.stdout, "skipped shared: a git directory is left over");
+			const human = yield* run(sandbox, ["context"]);
+			assert.include(human.stdout, "mount will skip it: a git directory is left over");
+		}),
+	);
+
+	it.effect("a submodule the local file moves is invalid and blocked, not present", () =>
+		Effect.gen(function* () {
+			const sandbox = yield* sandboxOf();
+			const shared = yield* makeRemote(remotesDir(sandbox), remoteFiles("patterns"), { name: "shared" });
+			yield* Effect.promise(() =>
+				writeConsumer(sandbox, [{ name: "shared", url: shared.url, path: "bundles/shared", kind: "submodule" }]),
+			);
+			assert.strictEqual((yield* run(sandbox, ["bundles", "mount"])).exitCode, 0);
+			yield* Effect.promise(() =>
+				writeFile(join(sandbox.cwd, "okfit.local.toml"), '[checkouts.shared]\npath = "bundles/other"\n'),
+			);
+			const context = yield* contextOf(sandbox);
+			assert.deepStrictEqual(
+				context.checkouts.map((c) => [c.name, c.state, c.blocked]),
+				[["shared", "invalid", "config"]],
+			);
+			const list = envelopeOf(yield* run(sandbox, ["bundles", "--format", "json"]));
+			assert.strictEqual(list.checkouts[0]?.state, "invalid");
+		}),
+	);
+});
+
 describe("okfit bundles: a repository at the path of a submodule that is not initialised", () => {
 	it.effect("mount and update skip it, run no hook, change nothing and say how to initialise it by hand", () =>
 		Effect.gen(function* () {

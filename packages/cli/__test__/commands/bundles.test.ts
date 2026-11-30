@@ -115,6 +115,15 @@ describe("mergeFresh", () => {
 		}
 	});
 
+	it("keeps the fresh row's own error beside the write's outcome, and the write's state", () => {
+		const failedFresh = checkoutReport({ git: Option.none(), error: Option.some("fatal: re-read failed") });
+		const [merged] = mergeFresh([written], [failedFresh]);
+		assert.deepStrictEqual(merged?.error, Option.some("fatal: re-read failed"));
+		assert.deepStrictEqual(merged?.action, Option.some("fast-forwarded"));
+		assert.deepStrictEqual(merged?.state, "present");
+		assert.deepStrictEqual(merged?.git, written.git);
+	});
+
 	it("keeps a row the fresh inspection did not return, and the order of the written rows", () => {
 		const other = { ...written, name: "other" };
 		const merged = mergeFresh([other, written], [fresh]);

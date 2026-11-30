@@ -303,6 +303,21 @@ describe("humanBundles: the header and the lines after the state", () => {
 		);
 	});
 
+	it("says a re-read failure beside the write's outcome: the outcome line, then `failed <name>`", () => {
+		assert.deepStrictEqual(
+			humanBundles(
+				[
+					checkoutReport({
+						action: Option.some("fast-forwarded"),
+						error: Option.some("fatal: re-read failed"),
+					}),
+				],
+				{ mode: "update" },
+			).slice(0, 3),
+			["updated shared (fast-forwarded)", "failed shared: fatal: re-read failed", HEADER],
+		);
+	});
+
 	it("prints blocks in the order given, one after the other", () => {
 		assert.deepStrictEqual(
 			humanBundles(

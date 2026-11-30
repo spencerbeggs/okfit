@@ -180,7 +180,7 @@ interface Project {
 }
 
 type Mode =
-	| { readonly _tag: "list"; readonly fetch: boolean }
+	| { readonly _tag: "list"; readonly fetch: boolean; readonly quick?: true }
 	| { readonly _tag: "mount" }
 	| { readonly _tag: "update" };
 
@@ -428,12 +428,17 @@ const run = (set: BundleSet, names: ReadonlyArray<string>, mode: Mode) =>
 				return Effect.succeed(report(entry, { state: "invalid", reason: Option.some("invalid") }));
 			}
 			const spec = specOf(entry, project.value);
+			// `quick` (the advice `context` prints) asks git only about a managed checkout that is not mounted, where a leftover
+			// module directory decides whether a mount would be skipped: a present one keeps what the set already says.
+			const quick = mode._tag === "list" && mode.quick === true && entry.state !== "not-mounted";
 			const inspected = (fetch: boolean): Effect.Effect<CheckoutReport, MountGitError> =>
-				// An unmanaged checkout that is not mounted is `missing` with no call. A managed one is asked (read-only, never
-				// fetched) so the report can say why a `mount` will skip it (a leftover module directory).
-				entry.state === "not-mounted" && !entry.managed
-					? Effect.succeed(report(entry, { state: "missing" }))
-					: Effect.map(plumbing.inspect(spec, { fetch }), (found) => report(entry, fromState(found)));
+				quick
+					? Effect.succeed(report(entry, {}))
+					: // An unmanaged checkout that is not mounted is `missing` with no call. A managed one is asked (read-only, never
+						// fetched) so the report can say why a `mount` will skip it (a leftover module directory).
+						entry.state === "not-mounted" && !entry.managed
+						? Effect.succeed(report(entry, { state: "missing" }))
+						: Effect.map(plumbing.inspect(spec, { fetch }), (found) => report(entry, fromState(found)));
 			const attempt: Effect.Effect<CheckoutReport, MountGitError> = (() => {
 				if (mode._tag === "list") return inspected(entry.managed && mode.fetch && entry.state !== "not-mounted");
 				if (!entry.managed) {
@@ -488,6 +493,18 @@ export const inspectCheckouts = Effect.fn("Checkouts.inspect")(function* (
 	options: { readonly fetch: boolean; readonly names: ReadonlyArray<string> },
 ) {
 	return yield* run(set, options.names, { _tag: "list", fetch: options.fetch });
+});
+
+/**
+ * What the list would say about every checkout, read cheaply, for the orientation `context` prints: nothing is fetched
+ * and git is asked only about a managed checkout that is not mounted (a leftover module directory means `mount` will
+ * skip it). A checkout the list reports `invalid` (the boundary, or a declaration that cannot be managed here) comes back
+ * `invalid`; the rest keep what the set already says. One checkout's git failure is its row's `error`, never a failure.
+ *
+ * @public
+ */
+export const adviseCheckouts = Effect.fn("Checkouts.advise")(function* (set: BundleSet) {
+	return yield* run(set, [], { _tag: "list", fetch: false, quick: true });
 });
 
 /**

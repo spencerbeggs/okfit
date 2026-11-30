@@ -116,6 +116,8 @@ export const ContextCheckoutEnvelope = Schema.Struct({
 	layout: Schema.optionalKey(Schema.String),
 	start_here: Schema.optionalKey(Schema.String),
 	bundles: Schema.optionalKey(Schema.Array(Schema.String)),
+	/** Why `okfit bundles mount` would not act on it although it is declared: a left-over git directory, or a declaration that cannot be managed as written. */
+	blocked: Schema.optionalKey(Schema.Literals(["leftover-module", "config"])),
 });
 /** @public */
 export type ContextCheckoutEnvelope = typeof ContextCheckoutEnvelope.Type;
@@ -282,6 +284,7 @@ export const contextEnvelope = (input: {
 					...(checkout.layout === undefined ? {} : { layout: checkout.layout }),
 					...(checkout.startHere === undefined ? {} : { start_here: checkout.startHere }),
 					...(checkout.bundles === undefined ? {} : { bundles: [...checkout.bundles] }),
+					...(checkout.blocked === undefined ? {} : { blocked: checkout.blocked }),
 				})),
 			}),
 	...(input.configSources === undefined ? {} : { config_sources: copyConfigSources(input.configSources) }),

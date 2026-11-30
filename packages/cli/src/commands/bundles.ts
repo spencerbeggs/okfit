@@ -8,7 +8,6 @@ import {
 	BundleSetConfigError,
 	BundlesEnvelope,
 	DeclareCheckoutError,
-	MountPlumbing,
 	bundlesEnvelope,
 	declarationHoldsCredential,
 	declareCheckout,
@@ -23,11 +22,12 @@ import {
 	updateCheckouts,
 	validateDeclaration,
 } from "@okfit/engine";
-import { Console, Effect, Layer, Option, Path, Result, Schema } from "effect";
+import { Console, Effect, Option, Path, Result, Schema } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
 import { noLocalFlag } from "../internal/bundle-flag.js";
 import { resolveSet } from "../internal/bundle-set.js";
 import { Format, withFormat } from "../internal/format.js";
+import { MountLayer } from "../internal/mount-layer.js";
 import { rootFlag } from "../internal/root.js";
 import type { BundlesMode } from "../render/bundles.js";
 import { REASON_WORDS, humanBundles } from "../render/bundles.js";
@@ -53,12 +53,6 @@ const namesArg = Argument.String("name").pipe(
 );
 
 /**
- * The plumbing beside the `Git` it runs on. Bound once at module scope and provided to this command group only:
- * no other command builds it.
- */
-const MountLayer = MountPlumbing.layer.pipe(Layer.provideMerge(Git.layer));
-
-/**
  * Merges what a write reported with what the checkout looks like now. The write reports hold the `bundles` of the set
  * as it was before the write; a fresh inspection of a re-resolved set holds what is on disk now, so its `bundles`,
  * `state`, `git` and `leftoverModule` replace the report's (the write's `fetchedNow` is carried over: the re-read fetches
@@ -74,7 +68,9 @@ export const mergeFresh = (
 	written.map((report) => {
 		const now = fresh.find((candidate) => candidate.name === report.name);
 		if (now === undefined) return report;
-		const keepState = report.state === "unavailable" || Option.isSome(report.error);
+		// A re-read that itself failed (the write's outcome stands) keeps its error beside that outcome, and the row's state.
+		const freshError = Option.isNone(report.error) ? now.error : Option.none<string>();
+		const keepState = report.state === "unavailable" || Option.isSome(report.error) || Option.isSome(freshError);
 		// The re-read runs no network command, so whether THIS command fetched the checkout is the write's to say.
 		const fetchedNow = Option.exists(report.git, (git) => git.fetchedNow === true);
 		// What the checkout's content says now replaces what the set said before the write.
@@ -82,6 +78,7 @@ export const mergeFresh = (
 		return {
 			...rest,
 			bundles: now.bundles,
+			...(Option.isSome(freshError) ? { error: freshError } : {}),
 			...(now.bundlesProblem === undefined ? {} : { bundlesProblem: now.bundlesProblem }),
 			...(keepState
 				? {}

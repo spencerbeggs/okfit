@@ -4,6 +4,7 @@ import { Bundle, readConfinedString } from "@okfit/core";
 import type { FileSystem } from "effect";
 import { Effect, Option, Path, Result } from "effect";
 import { escapesRoot } from "../confinement.js";
+import type { CheckoutReport } from "../mounts/run.js";
 import type { BundleSet, BundleState } from "./set.js";
 
 /**
@@ -47,6 +48,13 @@ export interface ContextCheckout {
 	readonly startHere?: string;
 	/** The consumer's `bundles = [...]` as written, when it listed them. */
 	readonly bundles?: ReadonlyArray<string>;
+	/**
+	 * Why `okfit bundles mount` would not act on this checkout although it is declared (what the list says): a git
+	 * directory left over from an earlier submodule (`leftover-module`, the state stays `not-mounted`), or a declaration
+	 * that cannot be managed as written (`config`, the state is `invalid`). Absent otherwise; a front end then offers no
+	 * mount command.
+	 */
+	readonly blocked?: "leftover-module" | "config";
 }
 
 /** @public */
@@ -130,4 +138,29 @@ export const runContextSet = (
 			};
 		});
 		return { bundles, checkouts };
+	});
+
+/**
+ * Lays what the list says about each checkout ({@link adviseCheckouts}'s reports) over the resolver's own view, so
+ * `context` and `bundles` never disagree: a checkout the list reports `invalid` is `invalid` (and `blocked: "config"` when
+ * its declaration cannot be managed here), and a missing one whose module directory is left over is `blocked:
+ * "leftover-module"`. A checkout no report names is returned as it was.
+ *
+ * @public
+ */
+export const applyCheckoutReports = (
+	checkouts: ReadonlyArray<ContextCheckout>,
+	reports: ReadonlyArray<CheckoutReport>,
+): ReadonlyArray<ContextCheckout> =>
+	checkouts.map((checkout) => {
+		const row = reports.find((candidate) => candidate.name === checkout.name);
+		if (row === undefined) return checkout;
+		if (row.state === "invalid") {
+			return {
+				...checkout,
+				state: "invalid",
+				...(Option.exists(row.reason, (reason) => reason === "config") ? { blocked: "config" as const } : {}),
+			};
+		}
+		return Option.isSome(row.leftoverModule) ? { ...checkout, blocked: "leftover-module" as const } : checkout;
 	});
