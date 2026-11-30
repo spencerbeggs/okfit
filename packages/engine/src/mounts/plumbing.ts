@@ -211,6 +211,9 @@ export class MountGitError extends Schema.TaggedError<MountGitError>()("MountGit
  */
 const inCheckout = Git.withRunOptions({ untrusted: { reuse: "scope" } });
 
+/** The gitlink stage runs in the consumer's repository but touches the nested one: no hook and no fsmonitor of either. */
+const stagingOnly = Git.withRunOptions({ config: { "core.hooksPath": "/dev/null", "core.fsmonitor": "false" } });
+
 const GLOB = /[*?[\]{}\\!]/;
 // biome-ignore lint/suspicious/noControlCharactersInRegex: refusing control characters is the point
 const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
@@ -262,6 +265,16 @@ const VALUE_RULES: ReadonlyArray<readonly [RegExp, RegExp]> = [
 /** The first `limit` items joined, with a count of the rest: `a, b, c, and 2 more`. */
 const namedWithRest = (items: ReadonlyArray<string>, limit: number): string =>
 	`${items.slice(0, limit).join(", ")}${items.length > limit ? `, and ${String(items.length - limit)} more` : ""}`;
+
+/** The files of the superproject's git directory that say it is in the middle of an operation (the kit's `WorkTreeState.operation` reads the same ones). */
+const SUPERPROJECT_OPERATIONS: ReadonlyArray<readonly [string, string]> = [
+	["MERGE_HEAD", "merge"],
+	["rebase-merge", "rebase"],
+	["rebase-apply", "rebase"],
+	["CHERRY_PICK_HEAD", "cherry-pick"],
+	["REVERT_HEAD", "revert"],
+	["BISECT_LOG", "bisect"],
+];
 
 const escapePattern = (text: string): string => text.replace(/[\\*?[\]]/g, "\\$&");
 
@@ -390,13 +403,13 @@ const make = Effect.gen(function* () {
 		!isRelativeUrl(url)
 			? Effect.succeed(url)
 			: Effect.gen(function* () {
-					const work = yield* git.workTreeState(spec.superproject).pipe(Effect.mapError(fail(spec, "work-tree-state")));
-					const branchRemote =
-						work.branch === undefined
-							? Option.none<string>()
-							: yield* git
-									.configGet(spec.superproject, `branch.${work.branch}.remote`)
-									.pipe(Effect.mapError(fail(spec, "config-get")));
+					// `rev-parse --abbrev-ref`, never `status`: see {@link superprojectOperation}.
+					const branch = Option.flatten(yield* git.currentBranch(spec.superproject).pipe(Effect.option));
+					const branchRemote = Option.isNone(branch)
+						? Option.none<string>()
+						: yield* git
+								.configGet(spec.superproject, `branch.${branch.value}.remote`)
+								.pipe(Effect.mapError(fail(spec, "config-get")));
 					const remote = Option.getOrElse(branchRemote, () => "origin");
 					const base = yield* git
 						.configGet(spec.superproject, `remote.${remote}.url`)
@@ -948,12 +961,28 @@ const make = Effect.gen(function* () {
 		return Option.none();
 	};
 
+	/**
+	 * The operation the project's own repository is stopped in, from the state files git keeps in its git directory.
+	 * NEVER `workTreeState` (a `git status`): `status` in the consumer descends into every gitlink and runs those nested
+	 * repositories' own programs (`core.fsmonitor`, a `post-index-change` hook), including a checkout this run skipped.
+	 */
+	const superprojectOperation = (spec: MountSpec): Effect.Effect<Option.Option<string>, MountGitError> =>
+		Effect.gen(function* () {
+			const gitDir = yield* git.gitDir(spec.superproject).pipe(Effect.mapError(fail(spec, "git-dir")));
+			for (const [file, operation] of SUPERPROJECT_OPERATIONS) {
+				if (yield* fs.exists(path.join(gitDir, file)).pipe(Effect.orElseSucceed(() => false))) {
+					return Option.some(operation);
+				}
+			}
+			return Option.none<string>();
+		});
+
 	/** Why the project's own repository must not be given a new pin right now; `None` when it may. */
 	const projectBusy = (spec: MountSpec): Effect.Effect<Option.Option<string>, MountGitError> =>
 		Effect.gen(function* () {
-			const work = yield* git.workTreeState(spec.superproject).pipe(Effect.mapError(fail(spec, "work-tree-state")));
-			if (work.operation !== undefined) {
-				return Option.some(`the project itself is in the middle of a ${work.operation}`);
+			const operation = yield* superprojectOperation(spec);
+			if (Option.isSome(operation)) {
+				return Option.some(`the project itself is in the middle of a ${operation.value}`);
 			}
 			const registered = yield* submoduleOf(spec);
 			return Option.exists(registered, (sub) => sub.conflicted)
@@ -1021,7 +1050,10 @@ const make = Effect.gen(function* () {
 					yield* Option.match(relativeInside(spec), {
 						onNone: () => Effect.void,
 						onSome: (relative) =>
-							git.add(spec.superproject, [relative]).pipe(Effect.mapError(fail(spec, "stage-gitlink"))),
+							// `git add` of a gitlink asks the nested repository about itself, and its index refresh runs the hooks and
+							// fsmonitor of THAT repository: both are switched off for this one write (and only them: the
+							// consumer's own config is otherwise theirs and honoured).
+							git.add(spec.superproject, [relative]).pipe(stagingOnly, Effect.mapError(fail(spec, "stage-gitlink"))),
 					});
 					action = "pinned";
 				}

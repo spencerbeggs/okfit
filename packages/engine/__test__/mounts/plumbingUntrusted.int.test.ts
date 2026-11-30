@@ -490,11 +490,11 @@ layer(PlumbingLive)("MountPlumbing: the untrusted mode is on every spawn inside 
 			const own = spawns.filter((spawn) => !spawn.child);
 			const stage = own.find((spawn) => spawn.argv.includes("add"));
 			if (stage === undefined) return assert.fail("no `git add` was recorded");
-			assert.notStrictEqual(
-				effective(stage, "core.hookspath"),
-				"/dev/null",
-				"the gitlink stage is the consumer's own write",
-			);
+			// The consumer's own write, not under the untrusted mode: only the hooks and fsmonitor that the nested repository's
+			// index refresh would run are switched off for it (no `protocol.ext.allow` or filter neutralising).
+			assert.strictEqual(effective(stage, "core.hookspath"), "/dev/null");
+			assert.strictEqual(effective(stage, "core.fsmonitor"), "false");
+			assert.isUndefined(effective(stage, "protocol.ext.allow"), "not the untrusted mode");
 			const status = own.find((spawn) => spawn.argv.includes("submodule") && spawn.argv.includes("status"));
 			if (status === undefined) return assert.fail("no `git submodule status` was recorded");
 			assert.notStrictEqual(effective(status, "core.hookspath"), "/dev/null");

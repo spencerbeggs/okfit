@@ -1736,6 +1736,77 @@ describe("okfit bundles: a mounted repository whose root config cannot be read",
 	);
 });
 
+describe("okfit: no command runs a nested repository's programs through the project's own git", () => {
+	it.effect(
+		"bundles, --fetch, mount, update and context leave two armed nested repositories' hooks and fsmonitor alone",
+		() =>
+			Effect.gen(function* () {
+				const sandbox = yield* sandboxOf();
+				const remotes = remotesDir(sandbox);
+				const subA = yield* makeRemote(remotes, remoteFiles("alpha"), { name: "suba" });
+				const subB = yield* makeRemote(remotes, remoteFiles("beta"), { name: "subb" });
+				const sup = yield* makeRemote(remotes, { "readme.md": "super\n" }, { name: "super" });
+				yield* Effect.promise(() =>
+					writeConsumer(sandbox, [
+						{ name: "aa", url: subA.url, path: "vendor/a", kind: "submodule" },
+						{ name: "bb", url: subB.url, path: "vendor/b", kind: "submodule" },
+					]),
+				);
+				const first = yield* run(sandbox, ["bundles", "mount"]);
+				assert.strictEqual(first.exitCode, 0, first.stderr + first.stdout);
+				// a RELATIVE .gitmodules url, resolved against the project's own remote, and a hand clone where b was registered
+				git(sandbox.cwd, ["remote", "add", "origin", sup.url]);
+				yield* Effect.promise(async () => {
+					const file = join(sandbox.cwd, ".gitmodules");
+					const text = (await readFile(file, "utf8")).replace(subA.url, "../suba.git").replace(subB.url, "../subb.git");
+					await writeFile(file, text);
+				});
+				git(sandbox.cwd, ["submodule", "deinit", "-q", "-f", "--", "vendor/b"]);
+				yield* Effect.promise(async () => {
+					await rm(join(sandbox.cwd, ".git", "modules", "vendor", "b"), { recursive: true, force: true });
+					await rm(join(sandbox.cwd, "vendor", "b"), { recursive: true, force: true });
+				});
+				git(sandbox.cwd, ["clone", "-q", subB.url, join(sandbox.cwd, "vendor", "b")]);
+				const root = dirname(sandbox.cwd);
+				const marks = { a: join(root, "a.marker"), b: join(root, "b.marker"), fs: join(root, "fs.marker") };
+				const hook = async (dir: string, marker: string) => {
+					await mkdir(join(dir, "hooks"), { recursive: true });
+					await writeFile(join(dir, "hooks", "post-index-change"), `#!/bin/sh\nprintf ran >> '${marker}'\n`);
+					await chmod(join(dir, "hooks", "post-index-change"), 0o755);
+				};
+				yield* Effect.promise(async () => {
+					await hook(git(join(sandbox.cwd, "vendor", "a"), ["rev-parse", "--absolute-git-dir"]), marks.a);
+					await hook(join(sandbox.cwd, "vendor", "b", ".git"), marks.b);
+					const script = join(root, "fsmonitor.sh");
+					await writeFile(script, `#!/bin/sh\nprintf ran >> '${marks.fs}'\n`);
+					await chmod(script, 0o755);
+					git(join(sandbox.cwd, "vendor", "b"), ["config", "core.fsmonitor", script]);
+				});
+				const fired = () =>
+					Object.entries(marks)
+						.filter(([, file]) => existsSync(file))
+						.map(([name]) => name);
+				// control: the project's own `git status` runs them
+				yield* Effect.promise(async () => git(sandbox.cwd, ["status", "--porcelain"]));
+				assert.isAbove(fired().length, 0, "control: plain git status fired a nested program");
+				yield* Effect.promise(async () => {
+					for (const file of Object.values(marks)) await rm(file, { force: true });
+				});
+				for (const args of [
+					["bundles"],
+					["bundles", "--fetch"],
+					["bundles", "mount"],
+					["bundles", "update"],
+					["context", "--format", "json"],
+				]) {
+					const out = yield* run(sandbox, args);
+					assert.strictEqual(out.exitCode, 0, `${args.join(" ")}: ${out.stderr}`);
+					assert.deepStrictEqual(fired(), [], args.join(" "));
+				}
+			}),
+	);
+});
+
 describe("okfit context: the checkouts agree with okfit bundles", () => {
 	const contextOf = (sandbox: Sandbox) =>
 		Effect.gen(function* () {

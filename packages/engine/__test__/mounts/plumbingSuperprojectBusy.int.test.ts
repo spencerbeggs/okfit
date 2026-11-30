@@ -109,4 +109,22 @@ layer(PlumbingLive)("MountPlumbing: update while the project's own repository is
 			assert.deepStrictEqual(unchanged(spec), before);
 		}),
 	);
+
+	it.effect("a cherry-pick stopped in the project: skipped", () =>
+		Effect.gen(function* () {
+			const { plumbing, w, spec } = yield* mountedWorld;
+			gitOut(w.superRoot, ["checkout", "-q", "-b", "topic"]);
+			writeFileSync(join(w.superRoot, "f.txt"), "topic\n");
+			gitOut(w.superRoot, ["commit", "-q", "-am", "topic"]);
+			gitOut(w.superRoot, ["checkout", "-q", "main"]);
+			writeFileSync(join(w.superRoot, "f.txt"), "main\n");
+			gitOut(w.superRoot, ["commit", "-q", "-am", "main"]);
+			assert.notStrictEqual(gitRun(w.superRoot, ["cherry-pick", "topic"]).status, 0, "the cherry-pick stops");
+			const before = unchanged(spec);
+			const out = yield* plumbing.update(spec);
+			assert.strictEqual(reasonOf(out), "in-progress");
+			assert.include(detailOf(out), "cherry-pick");
+			assert.deepStrictEqual(unchanged(spec), before);
+		}),
+	);
 });
