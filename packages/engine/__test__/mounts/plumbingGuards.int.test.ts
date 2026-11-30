@@ -13,6 +13,8 @@ import { MountPlumbing } from "@okfit/engine";
 import { Effect, FileSystem, Option } from "effect";
 import type { World } from "../utils/mounts.js";
 import {
+	AnyProtocolPlumbingLive,
+	NetworkPlumbingLive,
 	PlumbingLive,
 	cloneSpec,
 	countingPlumbing,
@@ -23,7 +25,7 @@ import {
 	treeBytes,
 	writeMarkerScript,
 } from "../utils/mounts.js";
-import { gitOut, gitRun, gitRunAsync, makeRemote } from "../utils/remotes.js";
+import { extEnv, gitOut, gitRun, gitRunAsync, makeRemote, networkEnv } from "../utils/remotes.js";
 
 type RepoState = Extract<MountState, { _tag: "Repository" }>;
 const repo = (state: MountState): RepoState => {
@@ -256,7 +258,7 @@ layer(PlumbingLive)("MountPlumbing: a checkout wired to another remote", (it) =>
 	);
 });
 
-layer(PlumbingLive)("MountPlumbing: programs a checkout's own config or hooks name", (it) => {
+layer(AnyProtocolPlumbingLive)("MountPlumbing: programs a checkout's own config or hooks name", (it) => {
 	/** A checkout with one new remote commit waiting, so update and fetch have something to do. */
 	const behindClone = (w: World) =>
 		Effect.gen(function* () {
@@ -346,7 +348,7 @@ layer(PlumbingLive)("MountPlumbing: programs a checkout's own config or hooks na
 			const ALLOW = ["-c", "protocol.ext.allow=always"];
 
 			gitOut(spec.path, ["remote", "set-url", "origin", `ext::sh -c touch% ${viaUrl}`]);
-			gitRun(spec.path, [...ALLOW, "fetch", "-q", "origin"]);
+			gitRun(spec.path, [...ALLOW, "fetch", "-q", "origin"], { env: extEnv });
 			assert.isTrue(ran(viaUrl), "control: with ext allowed, git runs the URL as a command");
 			for (const run of [plumbing.update(spec), plumbing.mount(spec)]) {
 				// Behaviour change (value-level rule): an `ext::` origin URL is refused as a key before it is a mismatch.
@@ -358,7 +360,7 @@ layer(PlumbingLive)("MountPlumbing: programs a checkout's own config or hooks na
 
 			gitOut(spec.path, ["remote", "set-url", "origin", spec.url]);
 			gitOut(spec.path, ["config", `url.ext::sh -c touch% ${viaRewrite}.insteadOf`, spec.url]);
-			gitRun(spec.path, [...ALLOW, "fetch", "-q", "origin"]);
+			gitRun(spec.path, [...ALLOW, "fetch", "-q", "origin"], { env: extEnv });
 			assert.isTrue(ran(viaRewrite), "control: insteadOf rewrites the URL to the command");
 			rmPath(viaRewrite);
 			assert.strictEqual(reasonOf(yield* untouched(spec.path, plumbing.update(spec))), "local-config");
@@ -384,7 +386,7 @@ layer(PlumbingLive)("MountPlumbing: programs a checkout's own config or hooks na
 			}
 			yield* plumbing.inspect(spec, { fetch: true });
 			assert.isFalse(ran(marker));
-			gitRun(spec.path, ["fetch", "origin"]);
+			gitRun(spec.path, ["fetch", "origin"], { env: extEnv });
 			assert.isTrue(ran(marker), "control: raw git runs the proxy");
 		}),
 	);
@@ -446,7 +448,7 @@ layer(PlumbingLive)("MountPlumbing: programs a checkout's own config or hooks na
 				yield* plumbing.inspect(spec, { fetch: true });
 				assert.isFalse(ran(marker));
 				// The control, with git run asynchronously so this process can answer it.
-				yield* Effect.promise(() => gitRunAsync(spec.path, ["fetch", "origin"]));
+				yield* Effect.promise(() => gitRunAsync(spec.path, ["fetch", "origin"], { env: networkEnv }));
 				assert.isTrue(ran(marker), "control: raw git hands the helper the 401");
 			}).pipe(Effect.scoped),
 	);
@@ -575,7 +577,7 @@ layer(PlumbingLive)("MountPlumbing: a spec that is shaped wrongly", (it) => {
 	);
 });
 
-layer(PlumbingLive)("MountPlumbing: messages carry no credentials and no local path", (it) => {
+layer(NetworkPlumbingLive)("MountPlumbing: messages carry no credentials and no local path", (it) => {
 	const closedPort = Effect.promise(
 		() =>
 			new Promise<number>((resolve, reject) => {

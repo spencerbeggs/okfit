@@ -12,6 +12,25 @@ import { gitOut, makeRemote } from "./remotes.js";
 export const GitLive = Layer.mergeAll(Git.layer, GitFixture.layer).pipe(Layer.provideMerge(NodeServices.layer));
 export const PlumbingLive = MountPlumbing.layer.pipe(Layer.provideMerge(GitLive));
 
+/** The transports a loopback http or ssh server needs (the fixture allows `file` alone by default). */
+export const NETWORK_PROTOCOLS = ["file", "http", "https", "ssh"] as const;
+
+/** The plumbing under the fixture environment with `allowProtocol` widened: the narrowest opt-in for one suite. */
+const plumbingAllowing = (allowProtocol: ReadonlyArray<string> | "any") =>
+	MountPlumbing.layer.pipe(
+		Layer.provideMerge(
+			Layer.mergeAll(Git.layer, Git.layerRunOptions(GitFixture.runOptionsWith({ allowProtocol }))).pipe(
+				Layer.provideMerge(NodeServices.layer),
+			),
+		),
+	);
+
+/** The plumbing for a suite that speaks http, https or ssh to a loopback or closed port. */
+export const NetworkPlumbingLive = plumbingAllowing(NETWORK_PROTOCOLS);
+
+/** The plumbing for a suite whose control must run an `ext::` URL: the variable is dropped, config decides. */
+export const AnyProtocolPlumbingLive = plumbingAllowing("any");
+
 /**
  * The same plumbing over the kit's `GitFixture.recorder`: every `Git` member call lands in `recorder`. The recorder's
  * layer sits at the outermost composition, beside the live `Git` it wraps; a nested provide would reuse the

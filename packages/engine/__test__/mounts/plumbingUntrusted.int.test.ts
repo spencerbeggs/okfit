@@ -14,7 +14,14 @@ import type { MountOutcome, MountSpec, MountState } from "@okfit/engine";
 import { MountPlumbing } from "@okfit/engine";
 import { Effect, FileSystem, Layer, Option } from "effect";
 import type { World } from "../utils/mounts.js";
-import { PlumbingLive, cloneSpec, makeWorld, submoduleSpec, writeMarkerScript } from "../utils/mounts.js";
+import {
+	AnyProtocolPlumbingLive,
+	PlumbingLive,
+	cloneSpec,
+	makeWorld,
+	submoduleSpec,
+	writeMarkerScript,
+} from "../utils/mounts.js";
 import { withNested } from "../utils/nested.js";
 import { gitOut, gitRun, makeRemote } from "../utils/remotes.js";
 
@@ -492,37 +499,43 @@ layer(PlumbingLive)("MountPlumbing: the untrusted mode is on every spawn inside 
 	);
 });
 
-layer(PlumbingLive)("MountPlumbing: the kit closes ext:: and fd:: for its network members by default", (it) => {
-	it.effect("a user config that enables ext:: does not make clone, fetch or submoduleAdd run the command", () =>
-		Effect.gen(function* () {
-			const fs = yield* FileSystem.FileSystem;
-			const git = yield* Git;
-			const w = yield* makeWorld;
-			const userConfig = join(w.dir, "ext.gitconfig");
-			writeFileSync(userConfig, '[protocol "ext"]\n\tallow = always\n[protocol "fd"]\n\tallow = always\n');
-			const asUser = Git.withRunOptions({ env: { GIT_CONFIG_GLOBAL: userConfig } });
-			const url = (name: string) => `ext::sh -c "touch% ${join(w.dir, name)}"`;
-			// The control: with the user's config in force and the pins overridden, the command runs.
-			yield* Effect.ignore(
-				git
-					.clone(w.dir, { url: `ext::sh -c touch% ${join(w.dir, "control")}`, directory: join(w.dir, "ctl") })
-					.pipe(
-						Git.withRunOptions({ env: { GIT_CONFIG_GLOBAL: userConfig }, config: { "protocol.ext.allow": "always" } }),
-					),
-			);
-			assert.isTrue(yield* fs.exists(join(w.dir, "control")), "control: ext:: runs when it is enabled");
-			yield* Effect.ignore(
-				git
-					.clone(w.dir, { url: `ext::sh -c touch% ${join(w.dir, "cloned")}`, directory: join(w.dir, "x") })
-					.pipe(asUser),
-			);
-			yield* Effect.ignore(git.fetch(w.superRoot, { remote: url("fetched"), ref: "main" }).pipe(asUser));
-			yield* Effect.ignore(
-				git
-					.submoduleAdd(w.superRoot, { url: `ext::sh -c touch% ${join(w.dir, "added")}`, path: "vendor/x" })
-					.pipe(asUser),
-			);
-			for (const name of ["cloned", "fetched", "added"]) assert.isFalse(yield* fs.exists(join(w.dir, name)), name);
-		}),
-	);
-});
+layer(AnyProtocolPlumbingLive)(
+	"MountPlumbing: the kit closes ext:: and fd:: for its network members by default",
+	(it) => {
+		it.effect("a user config that enables ext:: does not make clone, fetch or submoduleAdd run the command", () =>
+			Effect.gen(function* () {
+				const fs = yield* FileSystem.FileSystem;
+				const git = yield* Git;
+				const w = yield* makeWorld;
+				const userConfig = join(w.dir, "ext.gitconfig");
+				writeFileSync(userConfig, '[protocol "ext"]\n\tallow = always\n[protocol "fd"]\n\tallow = always\n');
+				const asUser = Git.withRunOptions({ env: { GIT_CONFIG_GLOBAL: userConfig } });
+				const url = (name: string) => `ext::sh -c "touch% ${join(w.dir, name)}"`;
+				// The control: with the user's config in force and the pins overridden, the command runs.
+				yield* Effect.ignore(
+					git
+						.clone(w.dir, { url: `ext::sh -c touch% ${join(w.dir, "control")}`, directory: join(w.dir, "ctl") })
+						.pipe(
+							Git.withRunOptions({
+								env: { GIT_CONFIG_GLOBAL: userConfig },
+								config: { "protocol.ext.allow": "always" },
+							}),
+						),
+				);
+				assert.isTrue(yield* fs.exists(join(w.dir, "control")), "control: ext:: runs when it is enabled");
+				yield* Effect.ignore(
+					git
+						.clone(w.dir, { url: `ext::sh -c touch% ${join(w.dir, "cloned")}`, directory: join(w.dir, "x") })
+						.pipe(asUser),
+				);
+				yield* Effect.ignore(git.fetch(w.superRoot, { remote: url("fetched"), ref: "main" }).pipe(asUser));
+				yield* Effect.ignore(
+					git
+						.submoduleAdd(w.superRoot, { url: `ext::sh -c touch% ${join(w.dir, "added")}`, path: "vendor/x" })
+						.pipe(asUser),
+				);
+				for (const name of ["cloned", "fetched", "added"]) assert.isFalse(yield* fs.exists(join(w.dir, name)), name);
+			}),
+		);
+	},
+);

@@ -21,6 +21,16 @@ export const gitEnv: Record<string, string> = {
 	...GitFixture.env,
 };
 
+/** The environment of a raw git process that must speak http, https or ssh to a loopback or closed port. */
+export const networkEnv: Record<string, string> = {
+	...GitFixture.runOptionsWith({ allowProtocol: ["file", "http", "https", "ssh"] }).env,
+};
+
+/** The environment of a raw control process that must also run an `ext::` URL as a command. */
+export const extEnv: Record<string, string> = {
+	...GitFixture.runOptionsWith({ allowProtocol: ["file", "http", "https", "ssh", "git", "ext"] }).env,
+};
+
 /** What one git process did. */
 export interface GitResult {
 	readonly status: number | null;

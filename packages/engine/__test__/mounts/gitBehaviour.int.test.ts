@@ -11,7 +11,7 @@ import { assert, describe, it } from "@effect/vitest";
 import { Effect } from "effect";
 import { withDir } from "../utils/git.js";
 import type { Remote } from "../utils/remotes.js";
-import { gitOut, gitRun, gitRunAsync, makeRemote } from "../utils/remotes.js";
+import { gitOut, gitRun, gitRunAsync, makeRemote, networkEnv } from "../utils/remotes.js";
 
 const TIMEOUT = 30_000;
 
@@ -511,7 +511,7 @@ describe("git behaviour the mounts rely on", () => {
 				withDir("okfit-git-", (dir) =>
 					Effect.sync(() => {
 						for (const url of ["https://127.0.0.1:1/x.git", "http://127.0.0.1:1/x.git"]) {
-							const result = gitRun(dir, ["ls-remote", url], { timeout: 15_000 });
+							const result = gitRun(dir, ["ls-remote", url], { env: networkEnv, timeout: 15_000 });
 							assert.strictEqual(result.status, 128);
 							assert.include(result.stderr, `unable to access '${url}/'`);
 							assert.include(result.stderr, "Failed to connect to 127.0.0.1 port 1");
@@ -533,6 +533,7 @@ describe("git behaviour the mounts rely on", () => {
 						const port = typeof address === "object" && address !== null ? address.port : 0;
 						await new Promise<void>((resolve) => probe.close(() => resolve()));
 						const result = await gitRunAsync(dir, ["ls-remote", `ssh://git@127.0.0.1:${port}/x/y.git`], {
+							env: networkEnv,
 							timeout: 15_000,
 						});
 						assert.strictEqual(result.status, 128);
@@ -558,7 +559,7 @@ describe("git behaviour the mounts rely on", () => {
 							const address = server.address();
 							const port = typeof address === "object" && address !== null ? address.port : 0;
 							const url = `http://127.0.0.1:${port}/private.git`;
-							const result = await gitRunAsync(dir, ["ls-remote", url]);
+							const result = await gitRunAsync(dir, ["ls-remote", url], { env: networkEnv });
 							assert.strictEqual(result.status, 128);
 							assert.include(result.stderr, `could not read Username for 'http://127.0.0.1:${port}'`);
 							assert.include(result.stderr, "terminal prompts disabled");

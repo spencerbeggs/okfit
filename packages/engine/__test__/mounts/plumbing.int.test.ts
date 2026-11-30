@@ -14,6 +14,8 @@ import { MountGitError, MountPlumbing } from "@okfit/engine";
 import type { Scope } from "effect";
 import { Effect, FileSystem, Option } from "effect";
 import {
+	AnyProtocolPlumbingLive,
+	NetworkPlumbingLive,
 	PlumbingLive,
 	cloneSpec,
 	fingerprint,
@@ -556,7 +558,7 @@ plainIt.describe("MountPlumbing: the same list is not applied again", () => {
 	);
 });
 
-layer(PlumbingLive)("MountPlumbing: a remote that refuses", (it) => {
+layer(NetworkPlumbingLive)("MountPlumbing: a remote that refuses", (it) => {
 	const closedPort = Effect.promise(
 		() =>
 			new Promise<number>((resolve, reject) => {
@@ -720,7 +722,7 @@ layer(PlumbingLive)("MountPlumbing: failures that are not refusals", (it) => {
 	);
 });
 
-layer(PlumbingLive)("MountPlumbing: arguments are data", (it) => {
+layer(AnyProtocolPlumbingLive)("MountPlumbing: arguments are data", (it) => {
 	const marker = (w: { readonly dir: string }) => join(w.dir, "marker");
 
 	it.effect("a URL that reads as an option or a command is refused before git runs", () =>
