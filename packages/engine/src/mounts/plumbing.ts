@@ -115,6 +115,12 @@ export type MountState =
 			readonly localConfig: ReadonlyArray<string>;
 			/** The operation in progress (`merge`, `rebase`, `cherry-pick`, `revert`, `bisect`), from the kit's `workTreeState`. A `git am` reads as `rebase`. */
 			readonly operation: Option.Option<string>;
+			/**
+			 * Submodule only: the superproject registers this submodule but git reports it not initialised, and a repository
+			 * is nevertheless at its path (somebody cloned one by hand). `mount` and `update` leave it alone
+			 * (`not-initialized`): initialising would run `checkout <pin>` in that repository with its own config.
+			 */
+			readonly notInitialized?: true;
 	  };
 
 /**
@@ -158,7 +164,9 @@ export type MountSkipReason =
 	/** Neither `spec.branch` nor the remote's default branch could be named, or the branch named no longer exists on the remote. */
 	| "no-followed-branch"
 	/** A registered submodule's path is empty but its git directory is still there (after `deinit`); `detail` names it. */
-	| "leftover-module";
+	| "leftover-module"
+	/** A repository is at the path of a registered submodule that git reports not initialised; `detail` says how to initialise it by hand. */
+	| "not-initialized";
 
 /**
  * The result of a `mount` or `update`: the action, why it was skipped, a one-line detail, and the state afterwards.
@@ -509,9 +517,11 @@ const make = Effect.gen(function* () {
 
 			let pin: Option.Option<{ readonly commit: string; readonly moved: boolean; readonly staged?: boolean }> =
 				Option.none();
+			let notInitialized = false;
 			if (spec.kind === "submodule") {
 				const sub = yield* submoduleOf(spec);
 				if (Option.isSome(sub)) {
+					notInitialized = !sub.value.initialized;
 					if (sub.value.recorded !== undefined) {
 						const recorded = sub.value.recorded;
 						// One read in the superproject (the consumer's own repository, so not under the untrusted mode): what its HEAD
@@ -549,6 +559,7 @@ const make = Effect.gen(function* () {
 				urlMismatch,
 				localConfig: checkout.value.localConfig,
 				operation: Option.fromNullishOr(work.operation),
+				...(notInitialized ? { notInitialized: true as const } : {}),
 			} as const;
 		});
 
@@ -848,6 +859,7 @@ const make = Effect.gen(function* () {
 
 	/** The skips every present checkout shares, in the order they are checked; `None` when the checkout may be touched. */
 	const guard = (
+		spec: MountSpec,
 		pre: Repository,
 	): Option.Option<{ readonly reason: MountSkipReason; readonly detail?: Option.Option<string> }> => {
 		if (Option.isSome(pre.operation)) return Option.some({ reason: "in-progress", detail: pre.operation });
@@ -861,6 +873,17 @@ const make = Effect.gen(function* () {
 			});
 		}
 		if (Option.isSome(pre.urlMismatch)) return Option.some({ reason: "url-mismatch" });
+		// A repository somebody put at a registered submodule's path: `submodule update --init` would run `checkout <pin>` in
+		// it with its own config. Left for the person to initialise (or not) by hand.
+		if (pre.notInitialized === true) {
+			const relative = Option.getOrElse(relativeInside(spec), () => spec.path);
+			return Option.some({
+				reason: "not-initialized",
+				detail: Option.some(
+					`run \`git submodule init -- ${relative}\` yourself if this repository is the one you want`,
+				),
+			});
+		}
 		return Option.none();
 	};
 
@@ -871,7 +894,7 @@ const make = Effect.gen(function* () {
 			let fetchedHere = false;
 			const skip = (reason: MountSkipReason, detail?: Option.Option<string>) =>
 				finish(spec, "skipped", { reason, fetched: fetchedHere, ...(detail === undefined ? {} : { detail }) });
-			const guarded = guard(pre);
+			const guarded = guard(spec, pre);
 			if (Option.isSome(guarded)) return yield* skip(guarded.value.reason, guarded.value.detail);
 			if (pre.dirty) return yield* skip("dirty", dirtyDetail(pre));
 			if (Option.isNone(pre.branch) && spec.kind === "clone") return yield* skip("detached");
@@ -993,10 +1016,15 @@ const make = Effect.gen(function* () {
 					return yield* finish(spec, "skipped", { reason: "url-mismatch" });
 				}
 			}
-			if (Option.isSome(registered) && registered.value.initialized && state._tag === "Repository") {
-				const guarded = guard(state);
+			// A repository at the path is never run over. `guard` skips one that is in the middle of an operation, holds config
+			// okfit cannot vouch for, is wired elsewhere, or sits at a registered path git reports not initialised (a hand-made
+			// clone: `submodule update --init` would run `checkout <pin>` in it with its own config). Only an initialised one is
+			// reconciled; an unregistered one is handed to `submodule add`, which adopts a repository already there without
+			// running anything in it.
+			if (state._tag === "Repository") {
+				const guarded = guard(spec, state);
 				if (Option.isSome(guarded)) return yield* finish(spec, "skipped", guarded.value);
-				return yield* withSparse(spec, "unchanged", state.dirty, dirtyDetail(state));
+				if (Option.isSome(registered)) return yield* withSparse(spec, "unchanged", state.dirty, dirtyDetail(state));
 			}
 			if (state._tag === "Directory") return yield* finish(spec, "skipped", { reason: "not-a-repository" });
 			if (state._tag === "Missing" && state.leftoverModule !== undefined) {

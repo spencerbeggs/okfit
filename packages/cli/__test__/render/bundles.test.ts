@@ -23,6 +23,7 @@ const EXPECTED_WORDS: Record<BundlesReason, string> = {
 	unborn: "it has no commits yet",
 	"no-followed-branch": "there is no remote branch to follow",
 	"leftover-module": "a git directory is left over from an earlier submodule",
+	"not-initialized": "a repository is already at the path but the submodule is not initialised",
 	unmanaged: "not managed by okfit (its kind is neither submodule nor clone)",
 	invalid: "its path goes through a link stored in another checkout that leaves it",
 	config: "its declaration cannot be managed here",
@@ -237,6 +238,35 @@ describe("humanBundles: the header and the lines after the state", () => {
 				HEADER,
 				"  missing",
 				"  leftover git directory: .git/modules/shared (remove it, or run git submodule update --init by hand)",
+			],
+		);
+	});
+
+	it("says in the list that mount will skip a repository at an uninitialised submodule's path, and in mount says it once", () => {
+		const git = Option.some(gitState({ branch: Option.some("mywork"), notInitialized: true }));
+		assert.deepStrictEqual(humanBundles([checkoutReport({ git })], { mode: "list" }), [
+			HEADER,
+			"  present, on branch mywork (follows main), up to date with origin/main as last fetched",
+			"  mount will skip it: a repository is already at the path but the submodule is not initialised",
+		]);
+		assert.deepStrictEqual(
+			humanBundles(
+				[
+					checkoutReport({
+						git,
+						action: Option.some("skipped"),
+						reason: Option.some("not-initialized"),
+						detail: Option.some(
+							"run `git submodule init -- bundles/shared` yourself if this repository is the one you want",
+						),
+					}),
+				],
+				{ mode: "mount" },
+			),
+			[
+				"skipped shared: a repository is already at the path but the submodule is not initialised (run `git submodule init -- bundles/shared` yourself if this repository is the one you want)",
+				HEADER,
+				"  present, on branch mywork (follows main), up to date with origin/main as last fetched",
 			],
 		);
 	});

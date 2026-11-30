@@ -1486,6 +1486,75 @@ describe("okfit bundles: output that must not mislead", () => {
 	);
 });
 
+describe("okfit bundles: a repository at the path of a submodule that is not initialised", () => {
+	it.effect("mount and update skip it, run no hook, change nothing and say how to initialise it by hand", () =>
+		Effect.gen(function* () {
+			const sandbox = yield* sandboxOf();
+			const shared = yield* makeRemote(remotesDir(sandbox), remoteFiles("patterns"), { name: "shared" });
+			yield* Effect.promise(() =>
+				writeConsumer(sandbox, [{ name: "shared", url: shared.url, path: "bundles/shared", kind: "submodule" }]),
+			);
+			assert.strictEqual((yield* run(sandbox, ["bundles", "mount"])).exitCode, 0);
+			git(sandbox.cwd, ["commit", "-qm", "mount shared"]);
+			// The consumer's fresh clone registers the submodule without initialising it; somebody cloned one by hand there.
+			const fresh = join(dirname(sandbox.cwd), "fresh");
+			git(dirname(sandbox.cwd), ["clone", "-q", sandbox.cwd, fresh]);
+			const at = join(fresh, "bundles", "shared");
+			yield* Effect.promise(() => mkdir(join(fresh, "bundles"), { recursive: true }));
+			git(fresh, ["clone", "-q", shared.url, at]);
+			git(at, ["checkout", "-q", "-b", "mywork"]);
+			yield* Effect.promise(() => writeFile(join(at, "mine.md"), "mine\n"));
+			git(at, ["add", "mine.md"]);
+			git(at, ["commit", "-qm", "my work"]);
+			const marker = join(dirname(sandbox.cwd), "post-checkout.marker");
+			const hook = join(at, ".git", "hooks", "post-checkout");
+			yield* Effect.promise(async () => {
+				await mkdir(dirname(hook), { recursive: true });
+				await writeFile(hook, `#!/bin/sh\nprintf ran >> '${marker}'\n`);
+				await chmod(hook, 0o755);
+			});
+			const there: Sandbox = { ...sandbox, cwd: fresh };
+			const before = {
+				checkout: yield* Effect.promise(() => checkoutState(at)),
+				index: git(fresh, ["ls-files", "-s"]),
+			};
+
+			const list = yield* run(there, ["bundles"]);
+			assert.strictEqual(list.exitCode, 0, list.stderr);
+			assert.deepStrictEqual(linesOf(list.stdout), [
+				"shared  github.com/acme/shared  bundles/shared  submodule  read-write",
+				"  present, on branch mywork (follows main), 1 ahead of origin/main as last fetched",
+				"  mount will skip it: a repository is already at the path but the submodule is not initialised",
+				"  bundles: patterns (present)",
+			]);
+
+			for (const verb of ["mount", "update"] as const) {
+				const out = yield* run(there, ["bundles", verb]);
+				assert.strictEqual(out.exitCode, 0, out.stderr);
+				assert.strictEqual(
+					linesOf(out.stdout)[0],
+					"skipped shared: a repository is already at the path but the submodule is not initialised (run `git submodule init -- bundles/shared` yourself if this repository is the one you want)",
+				);
+				const json = envelopeOf(yield* run(there, ["bundles", verb, "--format", "json"]));
+				assert.strictEqual(json.exit_code, 0);
+				assert.strictEqual(json.checkouts[0]?.action, "skipped");
+				assert.strictEqual(json.checkouts[0]?.reason, "not-initialized");
+				assert.strictEqual(json.checkouts[0]?.git?.not_initialized, true);
+			}
+			assert.isFalse(existsSync(marker), "no hook ran");
+			assert.deepStrictEqual(
+				{ checkout: yield* Effect.promise(() => checkoutState(at)), index: git(fresh, ["ls-files", "-s"]) },
+				before,
+				"HEAD, branch, status, tree and the consumer's index are as they were",
+			);
+			assert.strictEqual(git(at, ["rev-parse", "--abbrev-ref", "HEAD"]), "mywork");
+			// The control: raw git runs the hook.
+			git(fresh, ["submodule", "update", "--init", "--", "bundles/shared"]);
+			assert.isTrue(existsSync(marker), "control: raw git ran the hook");
+		}),
+	);
+});
+
 describe("okfit bundles: a set that cannot exist after the write", () => {
 	/** Two remotes that each hold a bundle named `plan`: once both are mounted the set has a duplicate bundle name. */
 	const twoPlans = (sandbox: Sandbox, second: Record<string, string> = remoteFiles("plan")) =>

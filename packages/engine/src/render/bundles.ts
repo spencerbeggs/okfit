@@ -37,6 +37,8 @@ export const BundlesCheckoutGit = Schema.Struct({
 	operation: Schema.optionalKey(Schema.String),
 	/** Keys of the checkout's own git config okfit cannot vouch for (names only). */
 	local_config: Schema.optionalKey(Schema.Array(Schema.String)),
+	/** A repository sits at the path of a registered submodule that git reports not initialised: `mount` and `update` skip it as `not-initialized`. */
+	not_initialized: Schema.optionalKey(Schema.Literal(true)),
 });
 /** @public */
 export type BundlesCheckoutGit = typeof BundlesCheckoutGit.Type;
@@ -80,6 +82,7 @@ export const BundlesCheckout = Schema.Struct({
 			"unborn",
 			"no-followed-branch",
 			"leftover-module",
+			"not-initialized",
 			"unmanaged",
 			"invalid",
 			"config",
@@ -156,6 +159,7 @@ const gitOf = (git: CheckoutGit): BundlesCheckoutGit => ({
 	...(git.dirtyPaths !== undefined && git.dirtyPaths.length > 0 ? { dirty_paths: [...git.dirtyPaths] } : {}),
 	...(Option.isSome(git.operation) ? { operation: git.operation.value } : {}),
 	...(git.localConfig.length > 0 ? { local_config: [...git.localConfig] } : {}),
+	...(git.notInitialized === true ? { not_initialized: true as const } : {}),
 });
 
 /**

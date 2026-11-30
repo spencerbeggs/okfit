@@ -45,6 +45,7 @@ export const REASON_WORDS: Readonly<Record<BundlesReason, string>> = {
 	unborn: "it has no commits yet",
 	"no-followed-branch": "there is no remote branch to follow",
 	"leftover-module": "a git directory is left over from an earlier submodule",
+	"not-initialized": "a repository is already at the path but the submodule is not initialised",
 	unmanaged: "not managed by okfit (its kind is neither submodule nor clone)",
 	invalid: "its path goes through a link stored in another checkout that leaves it",
 	config: "its declaration cannot be managed here",
@@ -156,10 +157,13 @@ const stateLines = (report: CheckoutReport): ReadonlyArray<string> => {
 };
 
 /** Lines about the git checkout itself that are not part of its state: nested submodules, config, remote, follow. */
-const noteLines = (report: CheckoutReport): ReadonlyArray<string> => {
+const noteLines = (report: CheckoutReport, mode: BundlesMode): ReadonlyArray<string> => {
 	const lines: Array<string> = [];
 	if (Option.isSome(report.git)) {
 		const git = report.git.value;
+		// `mount` and `update` say it in their own outcome line; the list says it here.
+		if (mode === "list" && git.notInitialized === true)
+			lines.push(`mount will skip it: ${REASON_WORDS["not-initialized"]}`);
 		if (git.fetchProblem !== undefined) {
 			lines.push(`could not reach the remote: ${oneLine(git.fetchProblem)} (counts are as last fetched)`);
 		}
@@ -307,7 +311,7 @@ export const humanBundles = (reports: ReadonlyArray<CheckoutReport>, options: { 
 			headerLine(report),
 			...[
 				...stateLines(report),
-				...noteLines(report),
+				...noteLines(report, options.mode),
 				...bundlesLine(report),
 				...Option.match(report.purpose, { onNone: () => [], onSome: (purpose) => [`purpose: ${oneLine(purpose)}`] }),
 			].map((text) => `  ${text}`),
