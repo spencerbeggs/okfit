@@ -97,7 +97,6 @@ export {
 	CheckoutConfigChangedError,
 	CheckoutConfigGoneError,
 	CheckoutConfigIoError,
-	CheckoutConfigLockInTheWayError,
 	CheckoutConfigLockedError,
 	DeclareCheckoutCode,
 	DeclareCheckoutError,
@@ -105,9 +104,7 @@ export {
 	declarationHoldsCredential,
 	declareCheckout,
 	declareCheckoutText,
-	readDeclaringConfig,
 	validateDeclaration,
-	writeDeclaredConfig,
 } from "./mounts/declare.js";
 export type {
 	MountAction,

@@ -7,7 +7,7 @@ resource: ../../packages/cli/README.md
 status: stable
 generated:
   by: okfit/claude-code
-  at: 2026-11-30T04:22:37Z
+  at: 2026-11-30T04:34:44Z
 tags:
   - architecture
 verified:
@@ -57,7 +57,7 @@ verified:
     at: 2026-11-28T19:32:10Z
 x-okfit-integrity:
   generated:
-    body: 51bbff482349dd2f
+    body: 06db54099290a6bb
   verified:
     by: human:spencer
     at: 2026-11-28T19:32:10Z
@@ -818,19 +818,17 @@ the local file" and `add` always reads it.
   the real file behind it. A file whose layout cannot take the table (an inline `checkouts = { ... }`) or
   that is not TOML is exit `64`.
 - **One edit at a time, one lock per project.** The validation (the config read again under the lock, the
-  duplicate-name check over both files and the placement rules), the read, the splice, the write and a
-  read-back that confirms the table is there all run under ONE lock file beside the PROJECT config,
-  `<project config file name>.okfit-lock`, whichever of the two files is being written (exclusive create,
-  holds the pid and an ISO time, removed on success, failure and interruption). A held lock is retried for
-  about two seconds, then exit `1`: `another okfit process is editing <config> (lock <lock file>, written by
-  pid <pid> at <time>); if that process is no longer running, delete the lock file` (the parenthetical detail
-  appears only when the lock holds exactly what okfit writes). okfit never removes a lock itself: it cannot
-  tell a dead holder from a slow one, and a wrong guess loses a write. A lock path that is a directory or a
-  link is exit `1` with `<lock> is in the way and is not a lock file okfit wrote; remove it`. Two simultaneous
-  adds never lose a table, and the same name added to the project file and the local file at once lands in
-  exactly one of them (the other is refused as already declared). A leftover lock is not a config name, so
-  discovery and `okfit validate` ignore it. A file that changed between the read and the write, or whose new
-  table is missing on read-back, is exit `1`. A project config that was deleted after it was found is exit `1`
+  duplicate-name check over both files and the placement rules), the read, the splice and the write all run
+  under ONE lock file beside the PROJECT config, `<project config file name>.okfit-lock`, whichever of the two
+  files is being written (the kit's `AtomicFile.update`: exclusive create of an empty file, removed on success,
+  failure and interruption). A held lock is retried for about two seconds, then exit `1`: `another okfit
+  process is editing <config> (lock <lock file>); if none is running, delete the lock file`. The lock records
+  no process or time. okfit never removes a lock itself: it cannot tell a dead holder from a slow one, and a
+  wrong guess loses a write. A lock path that is a directory or a link reads the same way (the exclusive create
+  fails on it). Two simultaneous adds never lose a table, and the same name added to the project file and the
+  local file at once lands in exactly one of them (the other is refused as already declared). A leftover lock
+  is not a config name, so discovery and `okfit validate` ignore it. A file that changed between the read and
+  the rename is exit `1` and nothing is written. A project config that was deleted after it was found is exit `1`
   (`<config> no longer exists; nothing was written`) and is never created; the local file is created when
   absent. A config that cannot be read or written (read-only, an unwritable directory, a directory in the
   file's place) is exit `1` in one sentence (`cannot write <config>: permission denied ...`), never a raw

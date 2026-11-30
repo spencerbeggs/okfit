@@ -1,5 +1,5 @@
 import type { SparseCheckoutSetResult, SubmoduleState } from "@effected/git";
-import { Git, GitCommandError, GitRef, GitRemote } from "@effected/git";
+import { Git, GitCommandError, GitRef, GitRemote, SparseCheckoutState } from "@effected/git";
 import { Context, Effect, FileSystem, Layer, Option, Path, Result, Schema } from "effect";
 
 /**
@@ -205,53 +205,14 @@ const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
 const redactUrl = (text: string): string => GitRemote.redactText(text);
 
 /**
- * git's own line for a refusal, from the kit (`GitCommandError.refusal`, credentials already masked), then scrubbed of
- * this checkout's paths. `submodule add` ends its stderr with `fatal: clone of '<url>' into submodule path '<path>'
- * failed`, which the kit answers as the refusal; the line before it is the real one.
+ * git's own line for a refusal, from the kit (`GitCommandError.refusal`, credentials already masked, the real line of a
+ * `submodule add` rather than its `fatal: clone of ...` trailer), then scrubbed of this checkout's paths.
  */
-const refusalDetail = (error: GitCommandError, scrub: (text: string) => string): string => {
-	const own = error.refusal;
-	if (own !== undefined && !/^fatal: clone of /.test(own)) return scrub(own);
-	const lines = error.stderr
-		.split("\n")
-		.map((line) => line.trim())
-		.filter((line) => /^(fatal|ssh|error):/.test(line) && !/^fatal: (clone of|Could not read from remote)/.test(line));
-	return scrub(lines.at(-1) ?? own ?? error.access ?? "the remote refused access");
-};
-
-/** Names git's list can spell several ways: collapse separators, drop duplicates and entries an ancestor already covers. */
-const canonicalSparse = (list: ReadonlyArray<string>): ReadonlyArray<string> => {
-	const names = [
-		...new Set(
-			list
-				.map((entry) =>
-					entry
-						.split("/")
-						.filter((segment) => segment !== "")
-						.join("/"),
-				)
-				.filter((entry) => entry !== ""),
-		),
-	].sort();
-	return names.filter((entry) => !names.some((other) => other !== entry && entry.startsWith(`${other}/`)));
-};
+const refusalDetail = (error: GitCommandError, scrub: (text: string) => string): string =>
+	scrub(error.refusal ?? error.access ?? "the remote refused access");
 
 const sameList = (a: ReadonlyArray<string>, b: ReadonlyArray<string>): boolean =>
 	a.length === b.length && a.every((entry, index) => entry === b[index]);
-
-/** Two network remotes name one repository: a trailing `/` and `.git` do not matter, case and scheme spelling are the kit's. */
-const sameNetworkRemote = (a: string, b: string): boolean => {
-	const strip = (url: string) =>
-		url
-			.trim()
-			.replace(/\/+$/, "")
-			.replace(/\.git$/, "");
-	if (strip(a) === strip(b)) return true;
-	return Option.getOrElse(
-		Option.zipWith(GitRemote.parse(a), GitRemote.parse(b), (x, y) => GitRemote.equals(x, y)),
-		() => false,
-	);
-};
 
 /**
  * The ONLY keys a present checkout's own git config (local and worktree scope) may hold, matched on git's lower-cased
@@ -391,7 +352,8 @@ const make = Effect.gen(function* () {
 			const right = GitRemote.parse(b);
 			const localLeft = Option.flatMap(left, GitRemote.localPath);
 			const localRight = Option.flatMap(right, GitRemote.localPath);
-			if (Option.isNone(localLeft) && Option.isNone(localRight)) return sameNetworkRemote(a, b);
+			if (Option.isNone(localLeft) && Option.isNone(localRight))
+				return a.trim() === b.trim() || GitRemote.sameRepository(a, b);
 			if (Option.isNone(left) || Option.isNone(right) || Option.isNone(localLeft) || Option.isNone(localRight))
 				return false;
 			return yield* GitRemote.sameLocal(left.value, right.value).pipe(
@@ -744,7 +706,15 @@ const make = Effect.gen(function* () {
 				yield* git.sparseCheckoutDisable(spec.path).pipe(Effect.mapError(fail(spec, "sparse-disable")));
 				return nothing;
 			}
-			const wanted = canonicalSparse(spec.sparse.value);
+			// The kit drops trailing slashes, duplicates and covered entries; okfit also collapses a doubled or leading slash.
+			const wanted = SparseCheckoutState.canonicalCone(
+				spec.sparse.value.map((entry) =>
+					entry
+						.split("/")
+						.filter((segment) => segment !== "")
+						.join("/"),
+				),
+			);
 			// In cone mode the kit lists the selection canonically (trailing slash stripped, deduplicated, sorted).
 			if (current.enabled && current.cone && sameList(current.patterns, wanted)) return nothing;
 			if (dirty) return skipFor("dirty", why);

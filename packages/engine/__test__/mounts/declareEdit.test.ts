@@ -18,7 +18,6 @@ import {
 	CheckoutConfigChangedError,
 	CheckoutConfigGoneError,
 	CheckoutConfigIoError,
-	CheckoutConfigLockInTheWayError,
 	CheckoutConfigLockedError,
 	DeclareCheckoutError,
 	declareCheckout,
@@ -44,7 +43,7 @@ const declaration = (name: string, over: Partial<CheckoutDeclaration> = {}): Che
 });
 
 const PROJECT = '[bundle]\npath = "okf"\nprofile = "none"\n';
-const FAST = { attempts: 3, interval: Duration.millis(20) } as const;
+const FAST = { timeout: Duration.millis(100), interval: Duration.millis(20) } as const;
 const readdirSyncSorted = (dir: string) => readdirSync(dir).sort();
 const lockOf = (file: string) => `${file}.okfit-lock`;
 
@@ -102,35 +101,35 @@ describe("declareCheckout: the lock", () => {
 				assert.instanceOf(error, CheckoutConfigLockedError);
 				assert.include(error.message, "another okfit process is editing");
 				assert.include(error.message, lockOf(file));
-				assert.include(error.message, "if that process is no longer running, delete the lock file");
+				assert.include(error.message, "if none is running, delete the lock file");
 				assert.strictEqual(readFileSync(file, "utf8"), PROJECT);
 				assert.strictEqual(readFileSync(lockOf(file), "utf8"), "pid 1\n", "somebody else's lock is not removed");
 			}),
 		),
 	);
 
-	it.live("the lock holds its owner and a timestamp while held, and is gone after success and after a refusal", () =>
+	it.live("the lock exists while the file is read and is gone after success and after a refusal", () =>
 		withDir("okfit-lock-", (dir) =>
 			Effect.gen(function* () {
 				const file = join(dir, "okfit.toml");
 				yield* Effect.promise(() => writeFile(file, PROJECT));
 				const base = yield* FileSystem.FileSystem;
-				let seen = "";
+				let held = false;
 				const spy = new Proxy(base, {
 					get: (target, key, receiver) => {
 						const value = Reflect.get(target, key, receiver);
 						if (key !== "readFile" || typeof value !== "function") return value;
 						return (...args: Array<unknown>) => {
-							if (existsSync(lockOf(file))) seen = readFileSync(lockOf(file), "utf8");
+							if (existsSync(lockOf(file))) held = true;
 							return (value as (...a: Array<unknown>) => Effect.Effect<unknown>).apply(target, args);
 						};
 					},
 				});
-				yield* declareCheckout({ file, declaration: declaration("ca"), lock: { owner: "4242" } }).pipe(
+				yield* declareCheckout({ file, declaration: declaration("ca") }).pipe(
 					Effect.provideService(FileSystem.FileSystem, spy),
 					Effect.provide(GitAndPlatform),
 				);
-				assert.match(seen, /^4242 \d{4}-\d{2}-\d{2}T[\d:.]+Z\n$/);
+				assert.isTrue(held, "the lock was in place while the config was read");
 				assert.isFalse(existsSync(lockOf(file)));
 				// a refusal (the name is taken) also releases it
 				const taken = yield* Effect.flip(provided(declareCheckout({ file, declaration: declaration("ca") })));
@@ -172,34 +171,67 @@ describe("declareCheckout: the lock", () => {
 	);
 });
 
-describe("declareCheckout: the write is confirmed", () => {
-	it.live("a config replaced by someone else right after the write is reported, not passed over", () =>
+describe("declareCheckout: a file changed under the edit is never overwritten", () => {
+	it.live("a config rewritten by someone else while the edit runs is reported and kept as they left it", () =>
 		withDir("okfit-lock-", (dir) =>
 			Effect.gen(function* () {
 				const file = join(dir, "okfit.toml");
 				yield* Effect.promise(() => writeFile(file, PROJECT));
-				const base = yield* FileSystem.FileSystem;
-				const spy = new Proxy(base, {
-					get: (target, key, receiver) => {
-						const value = Reflect.get(target, key, receiver);
-						if (key !== "rename" || typeof value !== "function") return value;
-						// Right after our own rename another editor replaces the file.
-						return (...args: Array<unknown>) =>
-							Effect.tap((value as (...a: Array<unknown>) => Effect.Effect<unknown>).apply(target, args), () =>
-								Effect.sync(() => writeFileSync(file, `${PROJECT}# theirs\n`)),
-							);
-					},
-				});
 				const error = yield* Effect.flip(
-					declareCheckout({ file, declaration: declaration("ca") }).pipe(
-						Effect.provideService(FileSystem.FileSystem, spy),
-						Effect.provide(GitAndPlatform),
+					provided(
+						declareCheckout({
+							file,
+							declaration: declaration("ca"),
+							// Runs under the lock, after the read and before the rename: another editor saves the file.
+							check: Effect.sync(() => writeFileSync(file, `${PROJECT}# theirs\n`)),
+						}),
 					),
 				);
 				assert.instanceOf(error, CheckoutConfigChangedError);
 				assert.include(error.message, "changed");
+				assert.strictEqual(readFileSync(file, "utf8"), `${PROJECT}# theirs\n`);
 				assert.isFalse(existsSync(lockOf(file)));
-			}).pipe(Effect.provide(GitAndPlatform)),
+			}),
+		),
+	);
+
+	it.live("a file that appeared since it was found absent is not overwritten", () =>
+		withDir("okfit-lock-", (dir) =>
+			Effect.gen(function* () {
+				const file = join(dir, "okfit.local.toml");
+				const error = yield* Effect.flip(
+					provided(
+						declareCheckout({
+							file,
+							declaration: declaration("ca"),
+							check: Effect.sync(() => writeFileSync(file, "# new\n")),
+						}),
+					),
+				);
+				assert.instanceOf(error, CheckoutConfigChangedError);
+				assert.strictEqual(readFileSync(file, "utf8"), "# new\n");
+			}),
+		),
+	);
+
+	it.live("a link that appears at the file under the edit is refused, and nothing lands behind it", () =>
+		withDir("okfit-lock-", (dir) =>
+			Effect.gen(function* () {
+				const file = join(dir, "okfit.local.toml");
+				const outside = join(dir, "outside.toml");
+				const error = yield* Effect.flip(
+					provided(
+						declareCheckout({
+							file,
+							declaration: declaration("ca"),
+							check: Effect.sync(() => symlinkSync(outside, file)),
+						}),
+					),
+				);
+				// Either the confined write refuses the link or the changed-bytes check sees it first: never a write through it.
+				assert.isTrue(error instanceof DeclareCheckoutError || error instanceof CheckoutConfigChangedError);
+				assert.isFalse(existsSync(outside), "nothing was written through the link");
+			}),
 		),
 	);
 });
@@ -435,7 +467,7 @@ describe("declareCheckout: a project config that is gone is never created", () =
 	);
 });
 
-describe("declareCheckout: a leftover lock says what it records", () => {
+describe("declareCheckout: a leftover lock says which file to delete", () => {
 	const held = (dir: string, content: string | undefined) =>
 		Effect.gen(function* () {
 			const file = join(dir, "okfit.toml");
@@ -447,35 +479,20 @@ describe("declareCheckout: a leftover lock says what it records", () => {
 			};
 		});
 
-	it.live("pid and time from a lock okfit wrote", () =>
-		withDir("okfit-lock-", (dir) =>
-			Effect.gen(function* () {
-				const { file, error } = yield* held(dir, "4242 2026-01-01T00:00:00.000Z\n");
-				assert.instanceOf(error, CheckoutConfigLockedError);
-				assert.strictEqual(
-					error.message,
-					`another okfit process is editing ${file} (lock ${lockOf(file)}, written by pid 4242 at 2026-01-01T00:00:00.000Z); if that process is no longer running, delete the lock file`,
-				);
-			}),
-		),
-	);
-
-	it.live("garbage, escape sequences or a huge lock: no detail, the same sentence, nothing echoed", () =>
+	it.live("whatever the lock holds (even escape sequences or a huge file): the same sentence, nothing echoed", () =>
 		withDir("okfit-lock-", (dir) =>
 			Effect.gen(function* () {
 				for (const content of [
 					"\u001b[31mhello\u001b[0m",
 					"x".repeat(100_000),
-					"4242 not-a-time\n",
-					"4242 2026-13-45T99:99:99.000Z\n",
-					"4242 2026-02-30T10:00:00.000Z\n",
+					"4242 2026-01-01T00:00:00.000Z\n",
 					"\u0000\u0001\u0002",
 				]) {
 					const { file, error } = yield* held(dir, content);
 					assert.instanceOf(error, CheckoutConfigLockedError);
 					assert.strictEqual(
 						error.message,
-						`another okfit process is editing ${file} (lock ${lockOf(file)}); if that process is no longer running, delete the lock file`,
+						`another okfit process is editing ${file} (lock ${lockOf(file)}); if none is running, delete the lock file`,
 					);
 					rmSync(lockOf(file));
 				}
@@ -483,30 +500,33 @@ describe("declareCheckout: a leftover lock says what it records", () => {
 		),
 	);
 
-	it.live("a directory or a link in the lock's place: its own message, not retried as a held lock", () =>
-		withDir("okfit-lock-", (dir) =>
-			Effect.gen(function* () {
-				const file = join(dir, "okfit.toml");
-				writeFileSync(file, PROJECT);
-				mkdirSync(lockOf(file));
-				const asDirectory = yield* Effect.flip(
-					provided(declareCheckout({ file, declaration: declaration("ca"), lock: FAST })),
-				);
-				assert.instanceOf(asDirectory, CheckoutConfigLockInTheWayError);
-				assert.strictEqual(
-					asDirectory.message,
-					`${lockOf(file)} is in the way and is not a lock file okfit wrote; remove it`,
-				);
-				rmSync(lockOf(file), { recursive: true });
-				writeFileSync(join(dir, "elsewhere"), "x");
-				symlinkSync(join(dir, "elsewhere"), lockOf(file));
-				const asLink = yield* Effect.flip(
-					provided(declareCheckout({ file, declaration: declaration("ca"), lock: FAST })),
-				);
-				assert.instanceOf(asLink, CheckoutConfigLockInTheWayError);
-				assert.strictEqual(readFileSync(join(dir, "elsewhere"), "utf8"), "x");
-				assert.strictEqual(readFileSync(file, "utf8"), PROJECT);
-			}),
-		),
+	it.live(
+		"a directory or a link in the lock's place: the kit's exclusive create fails on it, so it reads as a held lock",
+		() =>
+			withDir("okfit-lock-", (dir) =>
+				Effect.gen(function* () {
+					const file = join(dir, "okfit.toml");
+					writeFileSync(file, PROJECT);
+					mkdirSync(lockOf(file));
+					const asDirectory = yield* Effect.flip(
+						provided(declareCheckout({ file, declaration: declaration("ca"), lock: FAST })),
+					);
+					assert.instanceOf(asDirectory, CheckoutConfigLockedError);
+					assert.strictEqual(
+						asDirectory.message,
+						`another okfit process is editing ${file} (lock ${lockOf(file)}); if none is running, delete the lock file`,
+					);
+					assert.isTrue(existsSync(lockOf(file)), "the directory is not removed");
+					rmSync(lockOf(file), { recursive: true });
+					writeFileSync(join(dir, "elsewhere"), "x");
+					symlinkSync(join(dir, "elsewhere"), lockOf(file));
+					const asLink = yield* Effect.flip(
+						provided(declareCheckout({ file, declaration: declaration("ca"), lock: FAST })),
+					);
+					assert.instanceOf(asLink, CheckoutConfigLockedError);
+					assert.strictEqual(readFileSync(join(dir, "elsewhere"), "utf8"), "x");
+					assert.strictEqual(readFileSync(file, "utf8"), PROJECT);
+				}),
+			),
 	);
 });

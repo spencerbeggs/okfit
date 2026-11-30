@@ -443,6 +443,12 @@ layer(PlumbingLive)("MountPlumbing: the untrusted mode is on every spawn inside 
 				spawn.argv.find((arg, i) => i > 0 && !arg.startsWith("-") && spawn.argv[i - 1] !== "-c"),
 			);
 			for (const needed of ["fetch", "merge"]) assert.include(subcommands, needed);
+			// Everything an update of a clone runs, runs inside that clone: no spawn ran under the superproject or anywhere else.
+			assert.deepStrictEqual(
+				[...new Set(own.map((spawn) => spawn.cwd))],
+				[spec.path],
+				"every spawn of an update ran in the checkout",
+			);
 			for (const spawn of own) {
 				const label = spawn.argv.join(" ");
 				assert.strictEqual(effective(spawn, "core.fsmonitor"), "false", label);

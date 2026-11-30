@@ -1,22 +1,19 @@
 // `declareCheckoutText` (pure), the confined write, and the validation that runs before it, over real temp directories.
 
-import { existsSync, symlinkSync } from "node:fs";
 import { mkdir, readFile, readdir, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { assert, describe, it } from "@effect/vitest";
 import type { Git } from "@effected/git";
 import type { CheckoutDeclaration, MountPlumbing } from "@okfit/engine";
 import {
-	CheckoutConfigChangedError,
 	DeclareCheckoutError,
 	declarationHoldsCredential,
+	declareCheckout,
 	declareCheckoutText,
-	readDeclaringConfig,
 	validateDeclaration,
-	writeDeclaredConfig,
 } from "@okfit/engine";
-import type { Path } from "effect";
-import { Effect, FileSystem, Layer, Option, Result } from "effect";
+import type { FileSystem, Path } from "effect";
+import { Effect, Layer, Option, Result } from "effect";
 import { initRepo, withDir } from "../utils/git.js";
 import { GitAndPlatform, recordingMounts } from "../utils/mountRun.js";
 import { resolvedAt, setAt, writeTree } from "../utils/set.js";
@@ -183,105 +180,38 @@ const provided = <A, E>(effect: Effect.Effect<A, E, MountPlumbing | Git | FileSy
 const PROJECT = '[bundle]\npath = "okf"\nprofile = "none"\n';
 
 describe("the write", () => {
-	it.effect("creates an absent file, replaces a present one, and reads back what it wrote", () =>
+	it.effect("creates an absent file and replaces a present one, leaving no temp or lock file behind", () =>
 		withDir("okfit-declare-", (dir) =>
 			Effect.gen(function* () {
 				const file = join(dir, "okfit.local.toml");
-				const absent = yield* readDeclaringConfig(file);
-				assert.isTrue(Option.isNone(absent));
-				yield* writeDeclaredConfig({ file, expected: absent, next: TABLE });
+				yield* declareCheckout({ file, declaration: declaration() });
 				assert.strictEqual(yield* Effect.promise(() => readFile(file, "utf8")), TABLE);
-				const present = yield* readDeclaringConfig(file);
-				assert.deepStrictEqual(present, Option.some(TABLE));
-				yield* writeDeclaredConfig({ file, expected: present, next: `${TABLE}\n# more\n` });
-				assert.strictEqual(yield* Effect.promise(() => readFile(file, "utf8")), `${TABLE}\n# more\n`);
-				// no temp file is left behind
+				yield* declareCheckout({ file, declaration: declaration({ name: "second", path: "second" }) });
+				assert.strictEqual(
+					yield* Effect.promise(() => readFile(file, "utf8")),
+					`${TABLE}\n[checkouts.second]\nrepo = "acme/shared"\npath = "second"\nkind = "submodule"\n`,
+				);
 				assert.deepStrictEqual(yield* Effect.promise(() => readdir(dir)), ["okfit.local.toml"]);
 			}).pipe(Effect.provide(GitLayer)),
 		),
 	);
 
-	it.effect("a file that changed since it was read is not written: CheckoutConfigChangedError", () =>
+	it.effect("a config path that is a link is refused (config-link), and nothing is written", () =>
 		withDir("okfit-declare-", (dir) =>
 			Effect.gen(function* () {
-				const file = join(dir, "okfit.toml");
-				yield* Effect.promise(() => writeFile(file, PROJECT));
-				const expected = yield* readDeclaringConfig(file);
-				yield* Effect.promise(() => writeFile(file, `${PROJECT}# someone else\n`));
-				const error = yield* Effect.flip(writeDeclaredConfig({ file, expected, next: `${PROJECT}${TABLE}` }));
-				assert.instanceOf(error, CheckoutConfigChangedError);
-				assert.strictEqual(yield* Effect.promise(() => readFile(file, "utf8")), `${PROJECT}# someone else\n`);
+				yield* Effect.promise(async () => {
+					await mkdir(join(dir, "outside"));
+					await mkdir(join(dir, "project"));
+					await writeFile(join(dir, "outside", "real.toml"), PROJECT);
+					await symlink(join(dir, "outside", "real.toml"), join(dir, "project", "okfit.toml"));
+				});
+				const file = join(dir, "project", "okfit.toml");
+				const error = yield* Effect.flip(declareCheckout({ file, declaration: declaration() }));
+				assert.instanceOf(error, DeclareCheckoutError);
+				if (error instanceof DeclareCheckoutError) assert.strictEqual(error.code, "config-link");
+				assert.strictEqual(yield* Effect.promise(() => readFile(join(dir, "outside", "real.toml"), "utf8")), PROJECT);
 			}).pipe(Effect.provide(GitLayer)),
 		),
-	);
-
-	it.effect("a file that appeared since it was found absent is not overwritten", () =>
-		withDir("okfit-declare-", (dir) =>
-			Effect.gen(function* () {
-				const file = join(dir, "okfit.local.toml");
-				yield* Effect.promise(() => writeFile(file, "# new\n"));
-				const error = yield* Effect.flip(writeDeclaredConfig({ file, expected: Option.none(), next: TABLE }));
-				assert.instanceOf(error, CheckoutConfigChangedError);
-				assert.strictEqual(yield* Effect.promise(() => readFile(file, "utf8")), "# new\n");
-			}).pipe(Effect.provide(GitLayer)),
-		),
-	);
-
-	it.effect(
-		"a config path that is a link is refused (config-link) on the read and on the write, and nothing is written",
-		() =>
-			withDir("okfit-declare-", (dir) =>
-				Effect.gen(function* () {
-					yield* Effect.promise(async () => {
-						await mkdir(join(dir, "outside"));
-						await mkdir(join(dir, "project"));
-						await writeFile(join(dir, "outside", "real.toml"), PROJECT);
-						await symlink(join(dir, "outside", "real.toml"), join(dir, "project", "okfit.toml"));
-					});
-					const file = join(dir, "project", "okfit.toml");
-					const read = yield* Effect.flip(readDeclaringConfig(file));
-					assert.instanceOf(read, DeclareCheckoutError);
-					const write = yield* Effect.flip(
-						writeDeclaredConfig({ file, expected: Option.some(PROJECT), next: `${PROJECT}${TABLE}` }),
-					);
-					assert.instanceOf(write, DeclareCheckoutError);
-					if (write instanceof DeclareCheckoutError) assert.strictEqual(write.code, "config-link");
-					assert.strictEqual(yield* Effect.promise(() => readFile(join(dir, "outside", "real.toml"), "utf8")), PROJECT);
-				}).pipe(Effect.provide(GitLayer)),
-			),
-	);
-});
-
-describe("the write's own confinement", () => {
-	it.effect(
-		"a link that appears between the re-read and the write is refused by the write, and nothing lands behind it",
-		() =>
-			withDir("okfit-declare-", (dir) =>
-				Effect.gen(function* () {
-					const file = join(dir, "project", "okfit.local.toml");
-					const outside = join(dir, "outside.toml");
-					yield* Effect.promise(() => mkdir(join(dir, "project")));
-					const base = yield* FileSystem.FileSystem;
-					// The file is absent at the re-read; the link is put there the moment that read has answered, before the write begins.
-					const swapping = new Proxy(base, {
-						get: (target, key, receiver) => {
-							const value = Reflect.get(target, key, receiver);
-							if (key !== "readFile" || typeof value !== "function") return value;
-							return (...args: Array<unknown>) =>
-								Effect.ensuring(
-									(value as (...a: Array<unknown>) => Effect.Effect<unknown>).apply(target, args),
-									Effect.sync(() => symlinkSync(outside, file)),
-								);
-						},
-					});
-					const error = yield* Effect.flip(writeDeclaredConfig({ file, expected: Option.none(), next: TABLE })).pipe(
-						Effect.provideService(FileSystem.FileSystem, swapping),
-					);
-					assert.instanceOf(error, DeclareCheckoutError);
-					if (error instanceof DeclareCheckoutError) assert.strictEqual(error.code, "config-link");
-					assert.isFalse(existsSync(outside), "nothing was written through the link");
-				}).pipe(Effect.provide(GitLayer)),
-			),
 	);
 });
 
@@ -531,13 +461,14 @@ describe("round trip: declare, write, resolve", () => {
 			Effect.gen(function* () {
 				const file = join(dir, "okfit.toml");
 				yield* writeTree(dir, { "okfit.toml": PROJECT });
-				const text = yield* readDeclaringConfig(file).pipe(Effect.provide(GitLayer));
-				const next = ok(Option.getOrThrow(text), {
-					bundles: Option.some(["patterns"]),
-					access: Option.some("read"),
-					purpose: Option.some('a "quoted" purpose'),
-				});
-				yield* writeDeclaredConfig({ file, expected: text, next }).pipe(Effect.provide(GitLayer));
+				yield* declareCheckout({
+					file,
+					declaration: declaration({
+						bundles: Option.some(["patterns"]),
+						access: Option.some("read"),
+						purpose: Option.some('a "quoted" purpose'),
+					}),
+				}).pipe(Effect.provide(GitLayer));
 				const set = yield* setAt(dir);
 				const entry = set.checkouts.find((checkout) => checkout.name === "shared");
 				assert.isDefined(entry);
@@ -554,8 +485,9 @@ describe("round trip: declare, write, resolve", () => {
 			Effect.gen(function* () {
 				yield* writeTree(dir, { "okfit.toml": PROJECT });
 				const file = join(dir, "okfit.local.toml");
-				const next = ok("", { kind: "clone", path: "shared" });
-				yield* writeDeclaredConfig({ file, expected: Option.none(), next }).pipe(Effect.provide(GitLayer));
+				yield* declareCheckout({ file, declaration: declaration({ kind: "clone", path: "shared" }) }).pipe(
+					Effect.provide(GitLayer),
+				);
 				assert.strictEqual(
 					yield* Effect.promise(() => readFile(file, "utf8")),
 					'[checkouts.shared]\nrepo = "acme/shared"\npath = "shared"\nkind = "clone"\n',
@@ -672,5 +604,35 @@ describe("declarationHoldsCredential", () => {
 		assert.isFalse(holds({ url: Option.some("file:///srv/r.git") }));
 		assert.isFalse(holds({ repo: "acme/shared" }));
 		assert.isFalse(holds({ url: Option.none() }));
+	});
+
+	it("the pinned matrix: refused and allowed addresses", () => {
+		for (const url of [
+			"https://user:tok@h/a/b",
+			"https://tok@h/a/b",
+			"https://alice@h/a/b",
+			"https://h/a/b?x=1",
+			"https://h/a/b#x",
+			"git+https://tok@h/a/b",
+			"git://tok@h/a/b",
+			"ssh://git@h/a/b?x=1",
+			"ssh://user:pw@h/a/b",
+			"u:pw@h:a/b",
+		]) {
+			assert.isTrue(holds({ url: Option.some(url) }), `${url} holds a credential`);
+		}
+		for (const url of [
+			"ssh://git@h/a/b",
+			"git+ssh://git@h/a/b",
+			"ssh+git://git@h/a/b",
+			"git@h:a/b",
+			"file:///srv/a/b.git",
+			"https://h/a/b",
+			"owner/name",
+			"host/owner/name",
+			"C:\\srv\\repo.git",
+		]) {
+			assert.isFalse(holds({ url: Option.some(url) }), `${url} holds none`);
+		}
 	});
 });

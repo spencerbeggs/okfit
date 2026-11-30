@@ -467,7 +467,6 @@ const handleAdd = (input: {
 				declaration,
 				// The project config is never created here (it was found, so it must still be there); the local one is.
 				mayCreate: input.local,
-				lock: { owner: String(process.pid) },
 				check: Effect.flatMap(
 					resolveProjectConfig({ pathArg: input.root, explicitConfigPath: input.config, cwd, noLocal: false }),
 					(fresh) => validateDeclaration({ resolved: fresh, declaration, local: input.local }),
@@ -526,7 +525,6 @@ const handleAdd = (input: {
 			Effect.catchTags({
 				CheckoutConfigChangedError: (error) => failure(error, json, distribution),
 				CheckoutConfigLockedError: (error) => failure(error, json, distribution),
-				CheckoutConfigLockInTheWayError: (error) => failure(error, json, distribution),
 				CheckoutConfigGoneError: (error) => failure(error, json, distribution),
 				CheckoutConfigIoError: (error) => failure(error, json, distribution),
 			}),

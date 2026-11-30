@@ -65,16 +65,18 @@ src/
                                 the project root and the project's git work tree (a config error otherwise, and for one declared in the
                                 local config); the plumbing gets `CheckoutEntry.real`, the path the resolver placed, and the project's
                                 work tree as superproject; sequential; one checkout's git failure is its report's `error`
-    declare.ts              -- declareCheckout (the whole edit under ONE lock file per project beside the project config, `<project file>.okfit-lock`,
-                                exclusive create, released on success, failure and interruption; the caller's `check` (validation), read, splice,
-                                confined write, read-back; a leftover lock is reported with what it records, never removed), declareCheckoutText
-                                (pure: splices a `[checkouts.<name>]` table into a config's text, keeping every other byte, newline and
-                                BOM, values rendered by the kit's `Toml.stringifyResult`, and proves the result parses to the declared
-                                values), validateDeclaration (name rule, reserved names (`add`, `mount`, `update`), credential refusal for the project file, schema
-                                checks on the values, and the per-checkout rules of run.ts over the candidate set; writes nothing),
-                                readDeclaringConfig / writeDeclaredConfig (confined atomic read and write, refusing a link at the file; a
-                                file that changed since it was read is CheckoutConfigChangedError), DeclareCheckoutError,
-                                CheckoutConfigLockedError, CheckoutConfigIoError, declarationHoldsCredential, RESERVED_CHECKOUT_NAMES:
+    declare.ts              -- declareCheckout (the whole edit through the kit's `AtomicFile.update` under ONE lock file per project beside the
+                                project config, `<project file>.okfit-lock`, released on success, failure and interruption; the caller's
+                                `check` (validation) runs inside the transform; a leftover lock is reported, never removed; the kit's
+                                `AtomicFileLocked/Changed/GoneError` and `PlatformError` map to CheckoutConfig*Error at one place),
+                                declareCheckoutText (pure: the kit's `TomlFormat.insertTableResult` adds a `[checkouts.<name>]` table keeping
+                                every other byte, newline and BOM; one thin okfit rule keeps a comment that runs straight into the next
+                                header with the table above it; the kit's refusals map to DeclareCheckoutError codes),
+                                validateDeclaration (name rule, reserved names (`add`, `mount`, `update`), credential refusal for the project
+                                file (`GitRemote.credentials`), schema checks on the values (structured issues through
+                                `SchemaIssue.makeFormatterStandardSchemaV1`), and the per-checkout rules of run.ts over the candidate set;
+                                writes nothing), DeclareCheckoutError, CheckoutConfigLockedError, CheckoutConfigChangedError,
+                                CheckoutConfigGoneError, CheckoutConfigIoError, declarationHoldsCredential, RESERVED_CHECKOUT_NAMES:
                                 `okfit bundles add`; init/gitignore.ts's ensureConfigFileIgnored makes a written local file git-ignored
   changedDuringLoad.ts     -- changedFiles, changedConceptIds, changedDirectories (internal): the files `Bundle.load` left out
                                as `read-changed`, so sync, mv, the migration fix and the verify batch refuse or skip
