@@ -72,6 +72,11 @@ export type MountState =
 			 * make the checkout `dirty`. Always present from `inspect`, `mount` and `update`.
 			 */
 			readonly nestedSubmodules?: ReadonlyArray<string>;
+			/**
+			 * What makes the checkout `dirty`, relative to it and never absolute, in git's own order; an untracked directory that
+			 * is itself a git repository reads `inner/ (untracked nested repository)`. Empty when it is not dirty.
+			 */
+			readonly dirtyPaths?: ReadonlyArray<string>;
 			/** Anything staged, unstaged, conflicted or untracked. */
 			readonly dirty: boolean;
 			/** Submodule only: the superproject's recorded commit, and whether HEAD differs from it. */
@@ -443,25 +448,38 @@ const make = Effect.gen(function* () {
 		},
 	) =>
 		Effect.gen(function* () {
-			if (work.conflicted) return { dirty: true, nested: [] as ReadonlyArray<string> };
-			if (!(work.staged || work.unstaged || work.untracked))
-				return { dirty: false, nested: [] as ReadonlyArray<string> };
-			const tracked = yield* git.lsFiles(spec.path).pipe(Effect.mapError(fail(spec, "ls-files")));
-			const gitlinks = new Set(
-				tracked.filter((entry) => entry.mode === "160000" && entry.stage === 0).map((e) => e.path),
-			);
-			if (gitlinks.size === 0) return { dirty: true, nested: [] as ReadonlyArray<string> };
+			const none = { dirty: false, nested: [] as ReadonlyArray<string>, paths: [] as ReadonlyArray<string> };
+			if (!(work.staged || work.unstaged || work.untracked || work.conflicted)) return none;
 			const changes = yield* git
 				.status(spec.path, { untrackedFiles: "normal" })
 				.pipe(Effect.mapError(fail(spec, "status")));
+			const modified = (entry: { readonly x: string; readonly y: string }) => entry.x === " " && entry.y === "M";
+			// Only a ` M` can be a moved gitlink: look at the index for them only then.
+			const gitlinks = changes.some(modified)
+				? new Set(
+						(yield* git.lsFiles(spec.path).pipe(Effect.mapError(fail(spec, "ls-files"))))
+							.filter((entry) => entry.mode === "160000" && entry.stage === 0)
+							.map((entry) => entry.path),
+					)
+				: new Set<string>();
 			const moved = (entry: { readonly x: string; readonly y: string; readonly path: string }) =>
-				entry.x === " " && entry.y === "M" && gitlinks.has(entry.path);
+				modified(entry) && gitlinks.has(entry.path);
+			const remaining = changes.filter((entry) => !moved(entry));
+			const paths: Array<string> = [];
+			for (const entry of remaining) {
+				const nestedRepository =
+					entry.x === "?" && entry.path.endsWith("/")
+						? yield* fs.exists(path.join(spec.path, entry.path, ".git")).pipe(Effect.orElseSucceed(() => false))
+						: false;
+				paths.push(nestedRepository ? `${entry.path} (untracked nested repository)` : entry.path);
+			}
 			return {
-				dirty: changes.some((entry) => !moved(entry)),
+				dirty: work.conflicted || remaining.length > 0,
 				nested: changes
 					.filter(moved)
 					.map((entry) => entry.path)
 					.sort(),
+				paths,
 			};
 		});
 
@@ -526,6 +544,7 @@ const make = Effect.gen(function* () {
 				behind: counts.behind,
 				fetched: counts.fetched,
 				dirty: changes.dirty,
+				dirtyPaths: changes.paths,
 				nestedSubmodules: changes.nested,
 				pin,
 				urlMismatch,
@@ -621,6 +640,14 @@ const make = Effect.gen(function* () {
 				),
 		).pipe(Effect.mapError(fail(spec, "fetch")));
 
+	/** Up to three of the paths that make a checkout dirty, with a count of the rest. */
+	const dirtyDetail = (state: { readonly dirtyPaths?: ReadonlyArray<string> }): Option.Option<string> => {
+		const paths = state.dirtyPaths ?? [];
+		if (paths.length === 0) return Option.none();
+		const rest = paths.length - 3;
+		return Option.some(`local changes: ${paths.slice(0, 3).join(", ")}${rest > 0 ? `, and ${String(rest)} more` : ""}`);
+	};
+
 	const missingBranch = (branch: string) => `the branch "${branch}" no longer exists on the remote`;
 
 	/** How many ignored paths the message needs: five to name, one more to know there are more. */
@@ -688,7 +715,11 @@ const make = Effect.gen(function* () {
 		});
 
 	/** What a sparse change did: skipped (dirty, or it would delete ignored files), and what git left behind. */
-	const applySparse = (spec: MountSpec, dirty: boolean): Effect.Effect<SparseStep, MountGitError> =>
+	const applySparse = (
+		spec: MountSpec,
+		dirty: boolean,
+		why: Option.Option<string> = Option.none(),
+	): Effect.Effect<SparseStep, MountGitError> =>
 		Effect.gen(function* () {
 			const nothing = { skip: Option.none(), detail: Option.none<string>() } as const;
 			const skipFor = (reason: MountSkipReason, detail: Option.Option<string> = Option.none()): SparseStep => ({
@@ -698,12 +729,12 @@ const make = Effect.gen(function* () {
 			const current = yield* git.sparseCheckoutList(spec.path).pipe(Effect.mapError(fail(spec, "sparse-list")));
 			if (Option.isNone(spec.sparse)) {
 				if (!current.enabled) return nothing;
-				if (dirty) return skipFor("dirty");
+				if (dirty) return skipFor("dirty", why);
 				yield* git.sparseCheckoutDisable(spec.path).pipe(Effect.mapError(fail(spec, "sparse-disable")));
 				return nothing;
 			}
 			if (current.enabled && current.cone && sameSet(current.patterns, spec.sparse.value)) return nothing;
-			if (dirty) return skipFor("dirty");
+			if (dirty) return skipFor("dirty", why);
 			const wanted = canonicalSparse(spec.sparse.value);
 			const removes =
 				!current.enabled ||
@@ -801,9 +832,10 @@ const make = Effect.gen(function* () {
 		spec: MountSpec,
 		action: MountAction,
 		dirty: boolean,
+		why: Option.Option<string> = Option.none(),
 	): Effect.Effect<MountOutcome, MountGitError> =>
 		Effect.gen(function* () {
-			const sparse = yield* applySparse(spec, dirty);
+			const sparse = yield* applySparse(spec, dirty, why);
 			return Option.isSome(sparse.skip)
 				? yield* finish(spec, "skipped", sparse.skip.value)
 				: yield* finish(spec, action, { detail: sparse.detail });
@@ -836,7 +868,7 @@ const make = Effect.gen(function* () {
 				finish(spec, "skipped", detail === undefined ? { reason } : { reason, detail });
 			const guarded = guard(pre);
 			if (Option.isSome(guarded)) return yield* skip(guarded.value.reason, guarded.value.detail);
-			if (pre.dirty) return yield* skip("dirty");
+			if (pre.dirty) return yield* skip("dirty", dirtyDetail(pre));
 			if (Option.isNone(pre.branch) && spec.kind === "clone") return yield* skip("detached");
 			if (pre.head === "") return yield* skip("unborn");
 			const following = yield* followedOnline(spec, pre);
@@ -962,7 +994,7 @@ const make = Effect.gen(function* () {
 			if (Option.isSome(registered) && registered.value.initialized && state._tag === "Repository") {
 				const guarded = guard(state);
 				if (Option.isSome(guarded)) return yield* finish(spec, "skipped", guarded.value);
-				return yield* withSparse(spec, "unchanged", state.dirty);
+				return yield* withSparse(spec, "unchanged", state.dirty, dirtyDetail(state));
 			}
 			if (state._tag === "Directory") return yield* finish(spec, "skipped", { reason: "not-a-repository" });
 			if (state._tag === "Missing" && state.leftoverModule !== undefined) {

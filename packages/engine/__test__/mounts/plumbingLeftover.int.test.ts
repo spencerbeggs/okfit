@@ -235,6 +235,55 @@ layer(PlumbingLive)("MountPlumbing: a checkout that uses submodules itself is no
 	);
 });
 
+layer(PlumbingLive)("MountPlumbing: a dirty skip says which paths make it dirty", (it) => {
+	it.effect("an edited file is named relative to the checkout, three at a time with a count of the rest", () =>
+		Effect.gen(function* () {
+			const plumbing = yield* MountPlumbing;
+			const w = yield* makeWorld;
+			const spec = cloneSpec(w);
+			yield* plumbing.mount(spec);
+			writeFileSync(join(spec.path, "root.md"), "edited\n");
+			const one = yield* plumbing.update(spec);
+			assert.strictEqual(reasonOf(one), "dirty");
+			assert.include(detailOf(one), "root.md");
+			assert.notInclude(detailOf(one), spec.path, "no absolute path");
+			assert.deepStrictEqual(repo(one.state).dirtyPaths, ["root.md"]);
+			for (const name of ["a/f.md", "b/f.md", "c/f.md", "one.txt"]) writeFileSync(join(spec.path, name), "x\n");
+			const many = yield* plumbing.update(spec);
+			assert.strictEqual(reasonOf(many), "dirty");
+			assert.include(detailOf(many), "and 2 more");
+			assert.strictEqual(detailOf(many).split(",").length, 4, "three paths and the count");
+			assert.isAbove(repo(many.state).dirtyPaths?.length ?? 0, 4);
+			// mount agrees, and so does a sparse change on a dirty checkout.
+			assert.include(detailOf(yield* plumbing.mount(spec)), "and 2 more");
+			const sparse = yield* plumbing.mount({ ...spec, sparse: some(["a"]) });
+			assert.strictEqual(reasonOf(sparse), "dirty");
+			assert.include(detailOf(sparse), "and 2 more");
+		}),
+	);
+
+	it.effect(
+		"upstream removes a nested submodule: the leftover directory is named as an untracked nested repository",
+		() =>
+			Effect.gen(function* () {
+				const { plumbing, spec, advance, removeNested, nestedHead } = yield* withNested("clone");
+				yield* advance;
+				assert.strictEqual((yield* plumbing.update(spec)).action, "fast-forwarded");
+				const nestedAtEnd = nestedHead();
+				yield* removeNested;
+				const removed = yield* plumbing.update(spec);
+				assert.strictEqual(removed.action, "fast-forwarded", detailOf(removed));
+				assert.isTrue(repo(removed.state).dirty, "git leaves `?? sub/`");
+				const out = yield* plumbing.update(spec);
+				assert.strictEqual(out.action, "skipped");
+				assert.strictEqual(reasonOf(out), "dirty");
+				assert.include(detailOf(out), "sub/ (untracked nested repository)");
+				assert.notInclude(detailOf(out), spec.path, "no absolute path");
+				assert.strictEqual(nestedHead(), nestedAtEnd, "nothing ran inside it");
+			}),
+	);
+});
+
 /** A clone on its own branch `dev` (the remote's default stays `main`). */
 const onDev = (w: World) =>
 	Effect.gen(function* () {

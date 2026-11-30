@@ -47,5 +47,11 @@ export const withNested = (kind: "clone" | "submodule") =>
 			gitOut(work, ["commit", "-q", "-m", `move sub ${String(round)}`]);
 			gitOut(work, ["push", "-q", "origin", "main"]);
 		});
-		return { plumbing, w, spec, marker, markers, advance, nestedHead };
+		/** Upstream drops the nested submodule: git rm in the spec's remote. */
+		const removeNested = Effect.sync(() => {
+			gitOut(work, ["rm", "-q", "-f", "sub"]);
+			gitOut(work, ["commit", "-q", "-m", "drop sub"]);
+			gitOut(work, ["push", "-q", "origin", "main"]);
+		});
+		return { plumbing, w, spec, marker, markers, advance, removeNested, nestedHead };
 	});
