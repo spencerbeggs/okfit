@@ -15,10 +15,17 @@ sources:
 generated:
   by: okfit/claude-code
   at: 2026-11-30T02:54:54Z
-status: draft
+status: stable
 x-okfit-integrity:
   generated:
     body: 35ed6d7242df8f52
+  verified:
+    by: human:spencer
+    at: 2026-11-30T20:02:31Z
+    content: 7e03c4724bc8436f
+verified:
+  - by: human:spencer
+    at: 2026-11-30T20:02:31Z
 ---
 
 # okfit manages only the checkouts that declare a kind, and shares nothing with silk's .repos/

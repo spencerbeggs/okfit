@@ -15,10 +15,17 @@ sources:
 generated:
   by: okfit/claude-code
   at: 2026-11-30T02:54:54Z
-status: draft
+status: stable
 x-okfit-integrity:
   generated:
     body: 49a9401709e0d9e5
+  verified:
+    by: human:spencer
+    at: 2026-11-30T20:02:32Z
+    content: 1fcc1815272772c8
+verified:
+  - by: human:spencer
+    at: 2026-11-30T20:02:32Z
 ---
 
 # mount holds a submodule's pin, update moves and stages it, and okfit never commits

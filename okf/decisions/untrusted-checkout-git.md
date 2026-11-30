@@ -13,10 +13,17 @@ sources:
 generated:
   by: okfit/claude-code
   at: 2026-11-30T07:30:05Z
-status: draft
+status: stable
 x-okfit-integrity:
   generated:
     body: 3cdac157d42d2e02
+  verified:
+    by: human:spencer
+    at: 2026-11-30T20:02:35Z
+    content: a3e04e72ab10b35b
+verified:
+  - by: human:spencer
+    at: 2026-11-30T20:02:35Z
 ---
 
 # Git inside a mounted checkout runs untrusted and acts only on a config it can vouch for

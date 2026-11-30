@@ -14,6 +14,10 @@
 * Updated Several bundles, mounted bundles and visibility
 * Added mount holds a submodule's pin, update moves and stages it, and okfit never commits
 * Added okfit manages only the checkouts that declare a kind, and shares nothing with silk's .repos/
+* Updated Agent plugin hooks contract
+* Updated Config discovery is assembled through AppConfig.layer, not a hand-rolled resolver chain
+* Updated Repository resources are classified by where they resolve
+* Updated okfit-mcp — MCP tool and resource contract
 
 ## 2026-11-29
 

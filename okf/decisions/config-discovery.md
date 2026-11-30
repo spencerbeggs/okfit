@@ -15,13 +15,15 @@ verified:
     at: 2026-10-11T14:21:44Z
   - by: human:spencer
     at: 2026-10-11T15:55:11Z
+  - by: human:spencer
+    at: 2026-11-30T20:00:57Z
 x-okfit-integrity:
   generated:
     body: e4f0c93a71798e2f
   verified:
     by: human:spencer
-    at: 2026-10-11T15:55:11Z
-    content: f8b70ab501886181
+    at: 2026-11-30T20:00:57Z
+    content: f77c0dc773cb1a68
 ---
 
 # Config discovery is assembled through AppConfig.layer, not a hand-rolled resolver chain

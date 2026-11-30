@@ -25,13 +25,15 @@ verified:
     at: 2026-11-24T22:21:07Z
   - by: human:spencer
     at: 2026-11-25T02:05:49Z
+  - by: human:spencer
+    at: 2026-11-30T20:00:57Z
 x-okfit-integrity:
   generated:
     body: 7c8175974eb35b6c
   verified:
     by: human:spencer
-    at: 2026-11-25T02:05:49Z
-    content: 443eda2e94faff27
+    at: 2026-11-30T20:00:57Z
+    content: 6d133663e512557c
 ---
 
 # Agent plugin hooks contract

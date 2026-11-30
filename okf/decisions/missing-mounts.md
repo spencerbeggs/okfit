@@ -21,10 +21,17 @@ sources:
 generated:
   by: okfit/claude-code
   at: 2026-11-30T02:54:54Z
-status: draft
+status: stable
 x-okfit-integrity:
   generated:
     body: 94330553f279c3c0
+  verified:
+    by: human:spencer
+    at: 2026-11-30T20:02:40Z
+    content: c0d3854501cb7e29
+verified:
+  - by: human:spencer
+    at: 2026-11-30T20:02:40Z
 ---
 
 # A missing mount is not mounted, never an error, and a set with no bundle of its own has no bundle to serve

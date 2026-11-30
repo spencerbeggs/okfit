@@ -14,10 +14,17 @@ sources:
 generated:
   by: okfit/claude-code
   at: 2026-11-30T02:54:54Z
-status: draft
+status: stable
 x-okfit-integrity:
   generated:
     body: 7ca8493a025c324c
+  verified:
+    by: human:spencer
+    at: 2026-11-30T20:02:26Z
+    content: cc9734d09e1682bd
+verified:
+  - by: human:spencer
+    at: 2026-11-30T20:02:26Z
 ---
 
 # A bundle is a path, and a mount is how it gets there
