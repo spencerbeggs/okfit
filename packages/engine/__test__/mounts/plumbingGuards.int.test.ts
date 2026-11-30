@@ -348,7 +348,8 @@ layer(PlumbingLive)("MountPlumbing: programs a checkout's own config or hooks na
 			gitRun(spec.path, [...ALLOW, "fetch", "-q", "origin"]);
 			assert.isTrue(ran(viaUrl), "control: with ext allowed, git runs the URL as a command");
 			for (const run of [plumbing.update(spec), plumbing.mount(spec)]) {
-				assert.strictEqual(reasonOf(yield* untouched(spec.path, run)), "url-mismatch");
+				// Behaviour change (value-level rule): an `ext::` origin URL is refused as a key before it is a mismatch.
+				assert.strictEqual(reasonOf(yield* untouched(spec.path, run)), "local-config");
 			}
 			yield* plumbing.inspect(spec, { fetch: true });
 			rmPath(viaUrl);
