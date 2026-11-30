@@ -140,7 +140,10 @@ describe("runContextSet", () => {
 					startHere: "kit/index.md",
 					bundles: ["kit"],
 				});
-				assert.isTrue(set.checkouts[0]?.repo.includes("github.com"), "control: repo is the normalised identity");
+				const repo = set.checkouts[0]?.repo;
+				assert.isDefined(repo, "control: repo is present");
+				const repoUrl = new URL(repo);
+				assert.strictEqual(repoUrl.hostname, "github.com", "control: repo is the normalised identity");
 				assert.strictEqual(gone?.state, "not-mounted");
 				assert.isTrue(gone?.managed);
 				assert.notProperty(gone ?? {}, "purpose");
