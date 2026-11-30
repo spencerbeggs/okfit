@@ -1,6 +1,7 @@
 import type { SparseCheckoutSetResult, SubmoduleState } from "@effected/git";
 import { Git, GitCommandError, GitRef, GitRemote, SparseCheckoutState } from "@effected/git";
 import { Context, Effect, FileSystem, Layer, Option, Path, Result, Schema } from "effect";
+import { resolveRelativeUrl } from "./relativeUrl.js";
 
 /**
  * One checkout, described as plain git plumbing: where it comes from, where it lives, how it is placed and which part
@@ -375,6 +376,35 @@ const make = Effect.gen(function* () {
 			);
 		});
 
+	/**
+	 * A `.gitmodules` url as it names a repository: a relative one (`../sub.git`) is resolved as `git submodule` does, against
+	 * the URL as written of the superproject's default remote (the current branch's remote, else `origin`), or its work tree
+	 * when it has none. One that cannot be resolved is returned as written, so it compares as a different remote.
+	 */
+	const registeredUrl = (spec: MountSpec, url: string): Effect.Effect<string, MountGitError> =>
+		!(url.startsWith("./") || url.startsWith("../"))
+			? Effect.succeed(url)
+			: Effect.gen(function* () {
+					const work = yield* git.workTreeState(spec.superproject).pipe(Effect.mapError(fail(spec, "work-tree-state")));
+					const branchRemote =
+						work.branch === undefined
+							? Option.none<string>()
+							: yield* git
+									.configGet(spec.superproject, `branch.${work.branch}.remote`)
+									.pipe(Effect.mapError(fail(spec, "config-get")));
+					const remote = Option.getOrElse(branchRemote, () => "origin");
+					const base = yield* git
+						.configGet(spec.superproject, `remote.${remote}.url`)
+						.pipe(Effect.mapError(fail(spec, "config-get")));
+					return Option.getOrElse(
+						resolveRelativeUrl(
+							Option.getOrElse(base, () => spec.superproject),
+							url,
+						),
+						() => url,
+					);
+				});
+
 	/** What the checkout's own config (local, and worktree when it is enabled) sets beyond what git writes for a checkout. */
 	const localConfigKeys = (spec: MountSpec): Effect.Effect<ReadonlyArray<string>, MountGitError> =>
 		Effect.gen(function* () {
@@ -543,7 +573,10 @@ const make = Effect.gen(function* () {
 							...(Option.isNone(committed) || committed.value !== recorded ? { staged: true } : {}),
 						});
 					}
-					if (Option.isNone(urlMismatch) && !(yield* sameRemote(sub.value.entry.url, spec.url)))
+					if (
+						Option.isNone(urlMismatch) &&
+						!(yield* sameRemote(yield* registeredUrl(spec, sub.value.entry.url), spec.url))
+					)
 						urlMismatch = Option.some(redactUrl(sub.value.entry.url));
 				}
 			}
@@ -1005,7 +1038,10 @@ const make = Effect.gen(function* () {
 				onSome: (value) => Effect.succeed(value),
 			});
 			const registered = yield* submoduleOf(spec);
-			if (Option.isSome(registered) && !(yield* sameRemote(registered.value.entry.url, spec.url))) {
+			if (
+				Option.isSome(registered) &&
+				!(yield* sameRemote(yield* registeredUrl(spec, registered.value.entry.url), spec.url))
+			) {
 				return yield* finish(spec, "skipped", { reason: "url-mismatch" });
 			}
 			// `submodule update --init` clones from the superproject's CONFIG url when it is set, not from `.gitmodules`: a
