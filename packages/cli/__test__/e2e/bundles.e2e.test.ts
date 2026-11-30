@@ -1,11 +1,13 @@
 // `okfit bundles`, `bundles mount` and `bundles update` against the built bin, real git and `file://` remotes in
 // temp directories outside the repository, under an isolated git environment: no network, no host git config.
 
-import { mkdir, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { assert, describe, it } from "@effect/vitest";
 import { BundlesEnvelope } from "@okfit/engine";
 import { Effect, Schema } from "effect";
+import { BundlesAddEnvelope } from "../../src/commands/bundles.js";
 import { makeRemote } from "../utils/remotes.js";
 import { snapshot } from "./utils/escape.js";
 import type { Sandbox } from "./utils/fixtures.js";
@@ -550,5 +552,307 @@ describe("okfit bundles: the checkout boundary", () => {
 				assert.isFalse(touches(spawns, outside));
 				assert.isFalse(touches(spawns, innerPath));
 			}),
+	);
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+// okfit bundles add
+// ---------------------------------------------------------------------------------------------------------------------
+
+/** The project's files and bytes with `.git` left out: what "nothing was written" means for a refused add. */
+const projectBytes = async (sandbox: Sandbox): Promise<Record<string, string>> =>
+	Object.fromEntries(
+		Object.entries(await snapshot(sandbox.cwd)).filter(([key]) => key !== ".git/" && !key.startsWith(".git/")),
+	);
+
+describe("okfit bundles add", () => {
+	const consumer = (sandbox: Sandbox) => Effect.promise(() => writeConsumer(sandbox, []));
+	const remote = (sandbox: Sandbox, bundle = "patterns") =>
+		makeRemote(remotesDir(sandbox), remoteFiles(bundle), { name: "shared" });
+
+	it.effect(
+		"declares a submodule in the project config (rest byte-identical), mounts it, and validate sees the bundle",
+		() =>
+			Effect.gen(function* () {
+				const sandbox = yield* sandboxOf();
+				const shared = yield* remote(sandbox);
+				yield* consumer(sandbox);
+				const before = yield* Effect.promise(() => readFile(join(sandbox.cwd, "okfit.toml"), "utf8"));
+				const head = git(sandbox.cwd, ["rev-parse", "HEAD"]);
+
+				const added = yield* run(sandbox, [
+					"bundles",
+					"add",
+					"acme/shared",
+					"--url",
+					shared.url,
+					"--bundles",
+					"patterns",
+				]);
+				assert.strictEqual(added.exitCode, 0, added.stderr);
+				const lines = linesOf(added.stdout);
+				assert.strictEqual(lines[0], "added checkout shared to okfit.toml");
+				assert.strictEqual(lines[1], "mounted shared (added)");
+				assert.include(lines, "  bundles: patterns (present)");
+
+				const after = yield* Effect.promise(() => readFile(join(sandbox.cwd, "okfit.toml"), "utf8"));
+				assert.strictEqual(
+					after,
+					`${before}\n[checkouts.shared]\nrepo = "acme/shared"\nurl = "${shared.url}"\npath = "bundles/shared"\nkind = "submodule"\nbundles = ["patterns"]\n`,
+				);
+				assert.strictEqual(git(sandbox.cwd, ["rev-parse", "HEAD"]), head);
+				assert.deepStrictEqual(linesOf(git(sandbox.cwd, ["status", "--porcelain"])), [
+					"A  .gitmodules",
+					"A  bundles/shared",
+					" M okfit.toml",
+				]);
+				const validate = yield* run(sandbox, ["validate", "--format", "json"]);
+				assert.strictEqual(validate.exitCode, 0, validate.stderr);
+				const names = (
+					JSON.parse(validate.stdout) as { readonly bundles: ReadonlyArray<{ name: string }> }
+				).bundles.map((b) => b.name);
+				assert.include(names, "patterns");
+			}),
+	);
+
+	it.effect(
+		"--local creates the local file with only the table as a clone, git-ignores it, and changes nothing tracked",
+		() =>
+			Effect.gen(function* () {
+				const sandbox = yield* sandboxOf();
+				const shared = yield* remote(sandbox);
+				yield* consumer(sandbox);
+				// The consumer ignores okfit.local.toml already; take that away so the add has to create the ignore.
+				git(sandbox.cwd, ["rm", "-q", ".gitignore"]);
+				git(sandbox.cwd, ["commit", "-qm", "no ignore"]);
+				const head = git(sandbox.cwd, ["rev-parse", "HEAD"]);
+				const project = yield* Effect.promise(() => readFile(join(sandbox.cwd, "okfit.toml"), "utf8"));
+
+				const added = yield* run(sandbox, ["bundles", "add", "acme/shared", "--url", shared.url, "--local"]);
+				assert.strictEqual(added.exitCode, 0, added.stderr);
+				assert.include(linesOf(added.stdout), "added checkout shared to okfit.local.toml");
+				assert.include(linesOf(added.stdout), "cloned shared");
+				assert.strictEqual(
+					yield* Effect.promise(() => readFile(join(sandbox.cwd, "okfit.local.toml"), "utf8")),
+					`[checkouts.shared]\nrepo = "acme/shared"\nurl = "${shared.url}"\npath = "bundles/shared"\nkind = "clone"\n`,
+				);
+				assert.strictEqual(yield* Effect.promise(() => readFile(join(sandbox.cwd, "okfit.toml"), "utf8")), project);
+				// a clone, not a submodule; the local file is ignored; the only new thing git sees is the .gitignore it created
+				assert.strictEqual(git(join(sandbox.cwd, "bundles", "shared"), ["rev-parse", "--is-inside-work-tree"]), "true");
+				assert.deepStrictEqual(linesOf(git(sandbox.cwd, ["status", "--porcelain"])), ["?? .gitignore"]);
+				assert.include(
+					yield* Effect.promise(() => readFile(join(sandbox.cwd, ".gitignore"), "utf8")),
+					"/okfit.local.toml",
+				);
+				assert.strictEqual(git(sandbox.cwd, ["rev-parse", "HEAD"]), head);
+			}),
+	);
+
+	it.effect("--local warns, and still writes, when git tracks the local file", () =>
+		Effect.gen(function* () {
+			const sandbox = yield* sandboxOf();
+			const shared = yield* remote(sandbox);
+			yield* consumer(sandbox);
+			yield* Effect.promise(() => writeFile(join(sandbox.cwd, "okfit.local.toml"), "# mine\n"));
+			git(sandbox.cwd, ["add", "-f", "okfit.local.toml"]);
+			git(sandbox.cwd, ["commit", "-qm", "track local"]);
+			const added = yield* run(sandbox, [
+				"bundles",
+				"add",
+				"acme/shared",
+				"--url",
+				shared.url,
+				"--local",
+				"--no-mount",
+			]);
+			assert.strictEqual(added.exitCode, 0, added.stderr);
+			assert.include(added.stderr, "okfit.local.toml is tracked by git");
+			assert.include(
+				yield* Effect.promise(() => readFile(join(sandbox.cwd, "okfit.local.toml"), "utf8")),
+				"# mine\n\n[checkouts.shared]",
+			);
+		}),
+	);
+
+	it.effect("every refusal is exit 64 and leaves the whole project directory byte-identical", () =>
+		Effect.gen(function* () {
+			const sandbox = yield* sandboxOf();
+			const shared = yield* remote(sandbox);
+			const other = yield* makeRemote(remotesDir(sandbox), remoteFiles("other"), { name: "other" });
+			yield* Effect.promise(() =>
+				writeConsumer(sandbox, [
+					{ name: "taken", url: other.url, path: "bundles/taken", kind: "submodule" },
+					{ name: "mine", url: other.url, path: "mine", kind: "clone", local: true },
+				]),
+			);
+			const before = yield* Effect.promise(() => projectBytes(sandbox));
+			const head = git(sandbox.cwd, ["rev-parse", "HEAD"]);
+			const cases: ReadonlyArray<readonly [string, ReadonlyArray<string>, string]> = [
+				["a name in the project file", ["acme/taken", "--url", shared.url], "already declared in the project config"],
+				["a name in the local file", ["acme/mine", "--url", shared.url], "already declared in the local config"],
+				["a name in the local file, added as local", ["acme/mine", "--url", shared.url, "--local"], "already declared"],
+				[
+					"--local with a submodule",
+					["acme/shared", "--url", shared.url, "--local", "--kind", "submodule"],
+					"local config",
+				],
+				["a reserved name", ["acme/shared", "--name", "mount", "--url", shared.url], "subcommand"],
+				["a reserved name, update", ["acme/update", "--url", shared.url], "subcommand"],
+				["a name that fails the pattern", ["acme/My.Repo", "--url", shared.url], "--name"],
+				["a one-letter name", ["acme/x", "--url", shared.url], "--name"],
+				["a path with no identity", ["./some/where", "--url", shared.url], "names no repository"],
+				["a file URL with no identity", ["file:///srv/shared.git"], "names no repository"],
+				["a path under .git", ["acme/shared", "--path", ".git/x", "--url", shared.url], ".git"],
+				[
+					"a path inside another checkout",
+					["acme/shared", "--path", "bundles/taken/in", "--url", shared.url],
+					"inside checkout",
+				],
+				[
+					"a path inside the project's own bundle",
+					["acme/shared", "--path", "okf/in", "--url", shared.url],
+					"inside bundle",
+				],
+				[
+					"a clone that is the project root",
+					["acme/shared", "--kind", "clone", "--path", ".", "--url", shared.url],
+					"project root",
+				],
+				["a bad branch", ["acme/shared", "--branch", "a b", "--url", shared.url], "branch"],
+				["a bad bundle name", ["acme/shared", "--bundles", "ok,Bad Name", "--url", shared.url], "Bad Name"],
+			];
+			for (const [what, args, text] of cases) {
+				const result = yield* run(sandbox, ["bundles", "add", ...args]);
+				assert.strictEqual(result.exitCode, 64, `${what}: ${result.stdout}${result.stderr}`);
+				assert.include(`${result.stdout}${result.stderr}`, text, what);
+				assert.deepStrictEqual(yield* Effect.promise(() => projectBytes(sandbox)), before, what);
+				assert.strictEqual(git(sandbox.cwd, ["rev-parse", "HEAD"]), head, what);
+			}
+		}),
+	);
+
+	it.effect("--no-mount writes the table and mounts nothing", () =>
+		Effect.gen(function* () {
+			const sandbox = yield* sandboxOf();
+			const shared = yield* remote(sandbox);
+			yield* consumer(sandbox);
+			const added = yield* run(sandbox, ["bundles", "add", "acme/shared", "--url", shared.url, "--no-mount"]);
+			assert.strictEqual(added.exitCode, 0, added.stderr);
+			assert.deepStrictEqual(linesOf(added.stdout), ["added checkout shared to okfit.toml"]);
+			assert.include(
+				yield* Effect.promise(() => readFile(join(sandbox.cwd, "okfit.toml"), "utf8")),
+				"[checkouts.shared]",
+			);
+			const list = yield* run(sandbox, ["bundles"]);
+			assert.include(linesOf(list.stdout), "  missing");
+			assert.strictEqual(git(sandbox.cwd, ["status", "--porcelain"]), " M okfit.toml");
+		}),
+	);
+
+	it.effect("an unreachable remote still writes the table, reports unavailable, exits 0 and says how to retry", () =>
+		Effect.gen(function* () {
+			const sandbox = yield* sandboxOf();
+			const shared = yield* remote(sandbox);
+			yield* consumer(sandbox);
+			yield* Effect.promise(() => rm(fileURLToPath(shared.url), { recursive: true, force: true }));
+			const added = yield* run(sandbox, ["bundles", "add", "acme/shared", "--url", shared.url]);
+			assert.strictEqual(added.exitCode, 0, `${added.stdout}${added.stderr}`);
+			const lines = linesOf(added.stdout);
+			assert.strictEqual(lines[0], "added checkout shared to okfit.toml");
+			assert.isTrue(
+				lines.some((line) => line.startsWith("unavailable shared")),
+				added.stdout,
+			);
+			assert.strictEqual(
+				lines.at(-1),
+				"the checkout is declared; run okfit bundles mount shared when the repository is reachable",
+			);
+			assert.include(
+				yield* Effect.promise(() => readFile(join(sandbox.cwd, "okfit.toml"), "utf8")),
+				"[checkouts.shared]",
+			);
+		}),
+	);
+
+	it.effect("--format json prints one document: added, and the mount envelope (null with --no-mount)", () =>
+		Effect.gen(function* () {
+			const sandbox = yield* sandboxOf();
+			const shared = yield* remote(sandbox);
+			yield* consumer(sandbox);
+			const noMount = yield* run(sandbox, [
+				"bundles",
+				"add",
+				"acme/shared",
+				"--url",
+				shared.url,
+				"--name",
+				"first",
+				"--path",
+				"bundles/first",
+				"--no-mount",
+				"--format",
+				"json",
+			]);
+			assert.strictEqual(noMount.exitCode, 0, noMount.stderr);
+			assert.strictEqual(noMount.stdout.trimEnd().split("\n").length, 1);
+			const first = Schema.decodeUnknownSync(BundlesAddEnvelope)(JSON.parse(noMount.stdout));
+			assert.deepStrictEqual(first.added, {
+				name: "first",
+				config_path: join(sandbox.cwd, "okfit.toml"),
+				local: false,
+			});
+			assert.isNull(first.mount);
+
+			const mounted = yield* run(sandbox, ["bundles", "add", "acme/shared", "--url", shared.url, "--format", "json"]);
+			assert.strictEqual(mounted.exitCode, 0, mounted.stderr);
+			assert.strictEqual(mounted.stdout.trimEnd().split("\n").length, 1);
+			const second = Schema.decodeUnknownSync(BundlesAddEnvelope)(JSON.parse(mounted.stdout));
+			assert.strictEqual(second.command, "bundles add");
+			assert.strictEqual(second.mount?.command, "bundles mount");
+			assert.deepStrictEqual(
+				second.mount?.checkouts.map((c) => [c.name, c.action, c.state]),
+				[["shared", "added", "present"]],
+			);
+			assert.strictEqual(second.exit_code, 0);
+
+			const refused = yield* run(sandbox, ["bundles", "add", "acme/shared", "--url", shared.url, "--format", "json"]);
+			assert.strictEqual(refused.exitCode, 64);
+			assert.strictEqual((JSON.parse(refused.stdout) as { exit_code: number }).exit_code, 64);
+		}),
+	);
+
+	it.effect(
+		"a config path that is a link leaving its directory is refused (64) and nothing is written through it",
+		() =>
+			Effect.gen(function* () {
+				const sandbox = yield* sandboxOf();
+				const shared = yield* remote(sandbox);
+				const real = join(dirname(sandbox.cwd), "real.toml");
+				yield* Effect.promise(async () => {
+					await writeFile(real, '[bundle]\npath = "okf"\nprofile = "none"\n');
+					await mkdir(join(sandbox.cwd, "okf"), { recursive: true });
+					await writeFile(join(sandbox.cwd, "okf", "index.md"), "# Index\n");
+					await symlink(real, join(sandbox.cwd, "okfit.toml"));
+				});
+				const before = yield* Effect.promise(() => projectBytes(sandbox));
+				const added = yield* run(sandbox, ["bundles", "add", "acme/shared", "--url", shared.url]);
+				assert.strictEqual(added.exitCode, 64, `${added.stdout}${added.stderr}`);
+				assert.deepStrictEqual(yield* Effect.promise(() => projectBytes(sandbox)), before);
+				assert.strictEqual(
+					yield* Effect.promise(() => readFile(real, "utf8")),
+					'[bundle]\npath = "okf"\nprofile = "none"\n',
+				);
+			}),
+	);
+
+	it.effect("with no project config it is exit 64 and says to run okfit init", () =>
+		Effect.gen(function* () {
+			const sandbox = yield* sandboxOf();
+			const before = yield* Effect.promise(() => projectBytes(sandbox));
+			const added = yield* run(sandbox, ["bundles", "add", "acme/shared", "--url", "file:///nowhere"]);
+			assert.strictEqual(added.exitCode, 64, `${added.stdout}${added.stderr}`);
+			assert.include(`${added.stdout}${added.stderr}`, "okfit init");
+			assert.deepStrictEqual(yield* Effect.promise(() => projectBytes(sandbox)), before);
+		}),
 	);
 });

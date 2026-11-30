@@ -1,6 +1,13 @@
 import { assert, describe, it } from "@effect/vitest";
-import { Option } from "effect";
-import { bundlesCommand, bundlesMountCommand, bundlesUpdateCommand, mergeFresh } from "../../src/commands/bundles.js";
+import { Option, Schema } from "effect";
+import {
+	BundlesAddEnvelope,
+	bundlesAddCommand,
+	bundlesCommand,
+	bundlesMountCommand,
+	bundlesUpdateCommand,
+	mergeFresh,
+} from "../../src/commands/bundles.js";
 import { checkoutReport, gitState } from "../utils/bundles.js";
 import { nameOf } from "../utils/params.js";
 
@@ -19,7 +26,7 @@ describe("bundlesCommand", () => {
 		assert.strictEqual(bundlesCommand.name, "bundles");
 		assert.deepStrictEqual(
 			bundlesCommand.subcommands.flatMap((group) => group.commands.map((command) => command.name)),
-			["mount", "update"],
+			["add", "mount", "update"],
 		);
 	});
 
@@ -101,5 +108,54 @@ describe("mergeFresh", () => {
 			["other", "shared"],
 		);
 		assert.deepStrictEqual(merged[0], other);
+	});
+});
+
+describe("bundlesAddCommand", () => {
+	it("takes <repo> and exactly the flags the brief lists: no --no-local, no --fetch, no --bundle", () => {
+		const config = configOf(bundlesAddCommand);
+		assert.deepStrictEqual(
+			config.arguments.map((argument) => nameOf(argument)),
+			["repo"],
+		);
+		assert.deepStrictEqual(
+			config.flags.map((flag) => nameOf(flag)),
+			["root", "config", "name", "path", "kind", "url", "branch", "bundles", "access", "purpose", "local", "no-mount"],
+		);
+	});
+
+	it("its help says it writes, keeps the rest of the file, and that a refusal writes nothing", () => {
+		const text = bundlesAddCommand.description ?? "";
+		assert.include(text, "[checkouts.<name>]");
+		assert.include(text, "every other byte");
+		assert.include(text, "Nothing is written when");
+		assert.include(text, "--local");
+		assert.include(text, "--no-mount");
+	});
+
+	it("the bundles help names add among its subcommands", () => {
+		assert.include(bundlesCommand.description ?? "", "Subcommands: add, mount, update.");
+	});
+});
+
+describe("BundlesAddEnvelope", () => {
+	it("holds added, a null mount and exit_code 0 for --no-mount", () => {
+		const decoded = Schema.decodeUnknownSync(BundlesAddEnvelope)({
+			schema: 1,
+			command: "bundles add",
+			added: { name: "shared", config_path: "/p/okfit.toml", local: false },
+			mount: null,
+			exit_code: 0,
+		});
+		assert.isNull(decoded.mount);
+		assert.throws(() =>
+			Schema.decodeUnknownSync(BundlesAddEnvelope)({
+				schema: 1,
+				command: "bundles",
+				added: {},
+				mount: null,
+				exit_code: 0,
+			}),
+		);
 	});
 });

@@ -69,6 +69,36 @@ describe("okfit bundles --help", () => {
 	);
 });
 
+describe("okfit bundles add --help", () => {
+	it.effect("says what it writes, the flags it takes, and that a refusal writes nothing", () =>
+		withSandbox(["bundles", "add", "--help"], (stdout) => {
+			for (const text of [
+				"<repo>",
+				"--name",
+				"--path",
+				"--kind",
+				"--url",
+				"--branch",
+				"--bundles",
+				"--access",
+				"--purpose",
+				"--local",
+				"--no-mount",
+				"--root",
+				"--config",
+				"--format",
+				"[checkouts.<name>]",
+				"every other byte",
+				"Nothing is written when",
+			]) {
+				assert.isTrue(stdout.includes(text), text);
+			}
+			assert.isFalse(stdout.includes("--no-local"));
+			assert.isFalse(stdout.includes("--fetch"));
+		}),
+	);
+});
+
 describe("okfit validate --help", () => {
 	it.effect("mentions --root, --config, --format, human, and json (contract §3.2)", () =>
 		withSandbox(["validate", "--help"], (stdout) => {

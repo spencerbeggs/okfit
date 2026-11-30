@@ -1,18 +1,29 @@
 import { CliExit, CliFormat } from "@effected/cli-kit";
 import { Git } from "@effected/git";
+import type { Distribution } from "@effected/kit";
 import { CurrentDistribution } from "@effected/kit";
-import type { CheckoutReport } from "@okfit/engine";
+import { RepoIdentity } from "@okfit/core";
+import type { CheckoutDeclaration, CheckoutReport } from "@okfit/engine";
 import {
 	BundlesEnvelope,
+	DeclareCheckoutError,
 	MountPlumbing,
 	bundlesEnvelope,
+	declareCheckoutText,
+	ensureLocalConfigIgnored,
 	inspectCheckouts,
 	jsonError,
+	localConfigPath,
+	localTrackedFindings,
 	mountCheckouts,
 	provideConfig,
+	readDeclaringConfig,
+	resolveProjectConfig,
 	updateCheckouts,
+	validateDeclaration,
+	writeDeclaredConfig,
 } from "@okfit/engine";
-import { Console, Effect, Layer, Option, Schema } from "effect";
+import { Console, Effect, Layer, Option, Path, Result, Schema } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
 import { noLocalFlag } from "../internal/bundle-flag.js";
 import { resolveSet } from "../internal/bundle-set.js";
@@ -73,12 +84,59 @@ export const mergeFresh = (
 		};
 	});
 
+/**
+ * What `bundles add` wrote, carried into the mount that follows so its output starts from it.
+ *
+ * @internal
+ */
+interface Added {
+	readonly name: string;
+	/** Absolute path of the config file the table went into. */
+	readonly configPath: string;
+	readonly local: boolean;
+}
+
+/**
+ * `okfit bundles add --format json`: what was declared, and the `bundles mount` envelope of the mount that followed
+ * (`null` with `--no-mount`). The engine's envelope is strict, so the extra keys live in this CLI-level document
+ * instead of being added to it.
+ *
+ * @public
+ */
+export const BundlesAddEnvelope = Schema.Struct({
+	schema: Schema.Literal(1),
+	command: Schema.Literal("bundles add"),
+	added: Schema.Struct({ name: Schema.String, config_path: Schema.String, local: Schema.Boolean }),
+	mount: Schema.NullOr(BundlesEnvelope),
+	exit_code: Schema.Literals([0, 1]),
+});
+/** @public */
+export type BundlesAddEnvelope = typeof BundlesAddEnvelope.Type;
+
+const addedDocument = (added: Added, mount: BundlesEnvelope | null): BundlesAddEnvelope => ({
+	schema: 1,
+	command: "bundles add",
+	added: { name: added.name, config_path: added.configPath, local: added.local },
+	mount,
+	exit_code: mount === null ? 0 : mount.exit_code,
+});
+
+/** Whether a mount left the checkout where `add` wanted it: present, nothing refused, nothing skipped. */
+const completed = (reports: ReadonlyArray<CheckoutReport>): boolean =>
+	reports.every(
+		(report) =>
+			Option.isNone(report.error) &&
+			Option.exists(report.action, (action) => ["added", "initialized", "cloned", "unchanged"].includes(action)),
+	);
+
 interface BundlesInput {
 	readonly root: Option.Option<string>;
 	readonly config: Option.Option<string>;
 	readonly noLocal: boolean;
 	readonly names: ReadonlyArray<string>;
 	readonly format: typeof Format.Service;
+	/** Set by `bundles add`: what it wrote, so the mount's output carries it. */
+	readonly added?: Added;
 }
 
 const COMMAND = { list: "bundles", mount: "bundles mount", update: "bundles update" } as const;
@@ -127,9 +185,20 @@ const handle = (mode: BundlesMode, input: BundlesInput & { readonly fetch: boole
 				...(Option.isSome(distribution) ? { distribution: distribution.value } : {}),
 			});
 			if (json) {
-				yield* CliFormat.printJson(Schema.encodeSync(BundlesEnvelope)(envelope), { indent: 0 });
+				const encoded = Schema.encodeSync(BundlesEnvelope)(envelope);
+				yield* CliFormat.printJson(
+					input.added === undefined
+						? encoded
+						: Schema.encodeSync(BundlesAddEnvelope)(addedDocument(input.added, encoded)),
+					{ indent: 0 },
+				);
 			} else {
 				for (const text of humanBundles(reports, { mode })) yield* Console.log(text);
+				if (input.added !== undefined && !completed(reports)) {
+					yield* Console.log(
+						`the checkout is declared; run okfit bundles mount ${oneLine(input.added.name)} when the repository is reachable`,
+					);
+				}
 			}
 			if (envelope.exit_code !== 0) yield* CliExit.set(envelope.exit_code);
 		}).pipe(
@@ -197,6 +266,235 @@ export const bundlesUpdateCommand = Command.make(
 	),
 );
 
+const repoArg = Argument.String("repo").pipe(
+	Argument.withDescription(
+		"the repository's identity: owner/name (GitHub), host/owner/name, or an https, ssh or scp URL (a local path or file:// URL names no repository: give --url for where to fetch it)",
+	),
+);
+
+const addFlags = {
+	root: rootFlag,
+	config: configFlag,
+	name: Flag.String("name").pipe(
+		Flag.optional,
+		Flag.withDescription("the checkout's name (default: the last segment of <repo>, lower-cased)"),
+	),
+	path: Flag.String("path").pipe(
+		Flag.optional,
+		Flag.withDescription("where the checkout sits, relative to the config file (default: bundles/<name>)"),
+	),
+	kind: Flag.Literals("kind", ["submodule", "clone"] as const).pipe(
+		Flag.optional,
+		Flag.withDescription("submodule (default; committed) or clone (the default with --local)"),
+	),
+	url: Flag.String("url").pipe(
+		Flag.optional,
+		Flag.withDescription(
+			"where to fetch from, when it is not the https URL derived from <repo> (an ssh address, a mirror, a file:// URL)",
+		),
+	),
+	branch: Flag.String("branch").pipe(
+		Flag.optional,
+		Flag.withDescription("the remote branch to follow (default: the remote's default branch)"),
+	),
+	bundles: Flag.String("bundles").pipe(
+		Flag.optional,
+		Flag.withDescription("comma-separated bundle names to take (default: every bundle the repository discovers)"),
+	),
+	access: Flag.Literals("access", ["read", "read-write"] as const).pipe(
+		Flag.optional,
+		Flag.withDescription("read or read-write (default: the schema's)"),
+	),
+	purpose: Flag.String("purpose").pipe(
+		Flag.optional,
+		Flag.withDescription("what the checkout is for, told to an agent at session start"),
+	),
+	local: Flag.Boolean("local").pipe(
+		Flag.withDefault(false),
+		Flag.withDescription(
+			"declare it in the git-ignored local config (okfit.local.toml) as a clone, not in the project config",
+		),
+	),
+	noMount: Flag.Boolean("no-mount").pipe(
+		Flag.withDefault(false),
+		Flag.withDescription("only declare the checkout; do not mount it"),
+	),
+};
+
+/**
+ * Splits `--bundles a,b`: each name trimmed. An empty element stays and the config's own name check refuses it.
+ */
+const splitBundles = (value: string): ReadonlyArray<string> => value.split(",").map((name) => name.trim());
+
+/** A failure that exits 1: its text on stderr, and under `--format json` the error envelope with that code. */
+const failure = (error: { readonly message: string }, json: boolean, distribution: Option.Option<Distribution>) =>
+	Effect.gen(function* () {
+		yield* Console.error(`error: ${oneLine(error.message)}`);
+		if (json) {
+			yield* CliFormat.printJson(
+				{ ...jsonError(error, CLI_VERSION, Option.getOrUndefined(distribution)), exit_code: 1 },
+				{ indent: 0 },
+			);
+		}
+		yield* CliExit.set(1);
+	});
+
+/**
+ * `okfit bundles add`: validate first (the config's own checks and the engine's per-checkout rules, on the set the
+ * declaration would make, with nothing written), then write the table, then mount that one checkout.
+ */
+const handleAdd = (input: {
+	readonly repo: string;
+	readonly root: Option.Option<string>;
+	readonly config: Option.Option<string>;
+	readonly name: Option.Option<string>;
+	readonly path: Option.Option<string>;
+	readonly kind: Option.Option<"submodule" | "clone">;
+	readonly url: Option.Option<string>;
+	readonly branch: Option.Option<string>;
+	readonly bundles: Option.Option<string>;
+	readonly access: Option.Option<"read" | "read-write">;
+	readonly purpose: Option.Option<string>;
+	readonly local: boolean;
+	readonly noMount: boolean;
+	readonly format: typeof Format.Service;
+}) =>
+	Effect.gen(function* () {
+		const cwd = process.cwd();
+		const discoveryCwd = Option.getOrElse(input.root, () => cwd);
+		const distribution = yield* CurrentDistribution;
+		const json = input.format === "json";
+		const path = yield* Path.Path;
+
+		const declareAndWrite = Effect.gen(function* () {
+			const identity = RepoIdentity.normalize(input.repo.trim());
+			if (Option.isNone(identity)) {
+				return yield* new DeclareCheckoutError({
+					code: "repo-no-identity",
+					name: "",
+					detail: `"${oneLine(input.repo)}" names no repository (a local path or a file:// URL has no owner/name); give the repository's identity as <repo> (owner/name, host/owner/name, or an https, ssh or scp URL) and where to fetch it from with --url`,
+				});
+			}
+			const name = Option.getOrElse(input.name, () => (identity.value.split("/").at(-1) ?? "").toLowerCase());
+			const declaration: CheckoutDeclaration = {
+				name,
+				repo: input.repo.trim(),
+				url: input.url,
+				path: Option.getOrElse(input.path, () => `bundles/${name}`),
+				kind: Option.getOrElse(input.kind, () => (input.local ? "clone" : "submodule")),
+				branch: input.branch,
+				bundles: Option.map(input.bundles, splitBundles),
+				access: input.access,
+				purpose: input.purpose,
+			};
+
+			const resolved = yield* resolveProjectConfig({
+				pathArg: input.root,
+				explicitConfigPath: input.config,
+				cwd,
+				noLocal: false,
+			});
+			const project = resolved.sources.find((source) => source.tier === "project");
+			if (project === undefined) {
+				return yield* new DeclareCheckoutError({
+					code: "no-config",
+					name,
+					detail:
+						"no project config file was found to declare the checkout in; run okfit init (or okfit init --knowledge-repo) first",
+				});
+			}
+			const file = input.local ? localConfigPath(project.path) : project.path;
+
+			// Validate first: every refusal happens here, before any byte is written.
+			yield* validateDeclaration({ resolved, declaration, local: input.local });
+			const current = yield* readDeclaringConfig(file);
+			const next = declareCheckoutText(
+				Option.getOrElse(current, () => ""),
+				declaration,
+			);
+			if (Result.isFailure(next)) return yield* next.failure;
+			yield* writeDeclaredConfig({ file, expected: current, next: next.success });
+
+			if (input.local) {
+				const ignored = yield* ensureLocalConfigIgnored(resolved.projectRoot);
+				if (ignored.outcome === "skipped") {
+					yield* Console.error(`warning: skipped ${oneLine(ignored.path)}: ${oneLine(ignored.reason ?? "")}`);
+				}
+				// Git already tracks the local file: written all the same, but say so (the `config-local-tracked` lint's words).
+				const again = yield* resolveSet({
+					root: input.root,
+					config: input.config,
+					bundle: Option.none(),
+					noLocal: false,
+					cwd,
+					requireRoot: false,
+				});
+				const tracked = yield* localTrackedFindings(again.set).pipe(Effect.provide(Git.layer));
+				for (const finding of tracked) yield* Console.error(`warning: ${oneLine(finding.message)}`);
+			}
+			return { name, file } as const;
+		});
+
+		const body = Effect.gen(function* () {
+			const written = yield* declareAndWrite;
+			const added: Added = { name: written.name, configPath: written.file, local: input.local };
+			const addedLine = `added checkout ${oneLine(added.name)} to ${oneLine(path.relative(cwd, added.configPath))}`;
+			if (input.noMount) {
+				if (json) {
+					yield* CliFormat.printJson(Schema.encodeSync(BundlesAddEnvelope)(addedDocument(added, null)), { indent: 0 });
+				} else {
+					yield* Console.log(addedLine);
+				}
+				return;
+			}
+			if (!json) yield* Console.log(addedLine);
+			yield* handle("mount", {
+				root: input.root,
+				config: input.config,
+				noLocal: false,
+				names: [added.name],
+				format: input.format,
+				fetch: false,
+				added,
+			});
+		}).pipe(
+			// The file changed between the read and the write (exit 1), or git could not be asked about the project (exit 1):
+			// the JSON error envelope's own type holds 3 and 64 only, so these are written here.
+			Effect.catchTags({
+				CheckoutConfigChangedError: (error) => failure(error, json, distribution),
+				ProjectGitError: (error) => failure(error, json, distribution),
+			}),
+			Effect.provide(MountLayer),
+			provideConfig({ explicitConfigPath: input.config, discoveryCwd }),
+		);
+
+		if (json) {
+			return yield* body.pipe(
+				Effect.tapError((error) =>
+					CliFormat.printJson(jsonError(error, CLI_VERSION, Option.getOrUndefined(distribution)), { indent: 0 }),
+				),
+			);
+		}
+		return yield* body;
+	});
+
+/**
+ * `okfit bundles add <repo>`: declares a checkout in the project config (or, with `--local`, the git-ignored local
+ * config) by a format-preserving edit, then mounts it.
+ *
+ * @public
+ */
+export const bundlesAddCommand = Command.make(
+	"add",
+	{ repo: repoArg, ...addFlags },
+	withFormat((input) => handleAdd(input)),
+).pipe(
+	Command.withGlobalFlags([Format]),
+	Command.withDescription(
+		"Declare a repository as a checkout and mount it: writes a [checkouts.<name>] table into the project config (or the git-ignored okfit.local.toml with --local, as a clone), keeping every other byte of the file, then runs bundles mount for it. Nothing is written when the name is taken or the declaration is refused. With --no-mount it only declares. The mount can fail or be unavailable without undoing the declaration.",
+	),
+);
+
 /**
  * `okfit bundles [--fetch] [name...]`: where each declared checkout stands. With `mount` and `update` beneath it.
  *
@@ -209,7 +507,7 @@ export const bundlesCommand = Command.make(
 ).pipe(
 	Command.withGlobalFlags([Format]),
 	Command.withDescription(
-		"List the declared checkouts and where each stands (missing, present, behind, dirty). The list changes nothing and runs no network command unless --fetch is given. Subcommands: mount, update.",
+		"List the declared checkouts and where each stands (missing, present, behind, dirty). The list changes nothing and runs no network command unless --fetch is given. Subcommands: add, mount, update.",
 	),
-	Command.withSubcommands([bundlesMountCommand, bundlesUpdateCommand]),
+	Command.withSubcommands([bundlesAddCommand, bundlesMountCommand, bundlesUpdateCommand]),
 );

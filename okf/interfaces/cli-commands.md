@@ -7,7 +7,7 @@ resource: ../../packages/cli/README.md
 status: stable
 generated:
   by: okfit/claude-code
-  at: 2026-11-30T00:54:21Z
+  at: 2026-11-30T01:17:07Z
 tags:
   - architecture
 verified:
@@ -57,7 +57,7 @@ verified:
     at: 2026-11-28T19:32:10Z
 x-okfit-integrity:
   generated:
-    body: 06eec940776addfa
+    body: 5cad0151c9014f07
   verified:
     by: human:spencer
     at: 2026-11-28T19:32:10Z
@@ -736,6 +736,49 @@ others still ran) or the caller named checkouts and a named one is `invalid`; `6
 a config error (an error envelope under `--format json`); `1` also when git cannot be asked about the
 project's own repository at all (git missing, an unreadable repository), reported on stderr as
 `error: <git's message>` and, under `--format json`, as an error envelope with `exit_code` `1`.
+
+### okfit bundles add
+
+`okfit bundles add <repo> [--name <n>] [--path <p>] [--kind submodule|clone] [--url <fetch-url>]
+[--branch <b>] [--bundles a,b] [--access read|read-write] [--purpose <text>] [--local] [--no-mount]`
+declares a checkout and mounts it. It takes `--root`, `--config` and `--format human|json`; it has no
+`--no-local` of its own (`--no-local` parses as the negation of `--local`, which is the default).
+
+- **`<repo>`** is the repository's identity as the config's `repo` key reads it: `owner/name`,
+  `host/owner/name`, or an https, ssh or scp URL. A local path or a `file://` URL names no repository
+  (exit `64`): give the identity as `<repo>` and where to fetch from with `--url`.
+- **Defaults.** `--name` is the last segment of the identity, lower-cased (it must satisfy the checkout
+  name pattern, else exit `64` asking for `--name`; `add`, `mount` and `update` are refused because they
+  are subcommands); `--kind` is `submodule`, or `clone` with `--local`; `--path` is `bundles/<name>`,
+  relative to the config file; `--bundles` is a comma-separated list; `--access` is omitted.
+- **Where it writes.** The project config file discovery found (or `--config`); with `--local` the
+  git-ignored `okfit.local.toml` beside it (`localConfigPath`), created when absent with only the new
+  table, and the project's `.gitignore` is made to ignore it. If git already tracks the local file the
+  table is still written and the `config-local-tracked` warning is printed on stderr. With no project
+  config it is exit `64` (run `okfit init` first): `add` never creates a project config.
+- **The edit** keeps every other byte of the file (comments, key order, blank lines, a byte order mark,
+  the file's own newline). The `[checkouts.<name>]` table goes after the last existing `[checkouts...]`
+  table, else at the end, one blank line apart, its keys in the order `repo`, `url`, `path`, `kind`,
+  `branch`, `bundles`, `access`, `purpose`. The write is atomic and confined to the config file's own
+  directory: a config path that is a link, or sits behind one that leaves its directory, is exit `64`
+  and nothing is written through it. A file that changed between the read and the write is exit `1`,
+  nothing written. A file whose layout cannot take the table (an inline `checkouts = { ... }`) or that is
+  not TOML is exit `64`.
+- **Validate, then write, then mount.** Before any byte is written the declaration is checked against
+  the config schema and against the engine's own per-checkout rules over the set it would make: a name
+  already declared in either file, a submodule in the local file, a path under `.git`, inside or around
+  another checkout, strictly inside a bundle the project holds, a submodule outside the project or in a
+  project that is no work tree, a clone that is or contains the project root. Each is exit `64` with
+  both files byte-identical. Then the mount runs for that one checkout (`bundles mount <name>`), unless
+  `--no-mount`.
+- **Output.** `added checkout <name> to <config path relative to cwd>`, then the `bundles mount`
+  output. A mount that did not finish (`unavailable`, skipped, failed) leaves the declaration in place
+  and ends with `the checkout is declared; run okfit bundles mount <name> when the repository is
+  reachable`. The exit code is the mount's (`0` including `unavailable` or skipped; `1` for a git
+  failure).
+- **`--format json`** prints one document (`BundlesAddEnvelope`, in `@okfit/cli`): `schema` (1),
+  `command` (`bundles add`), `added` (`name`, `config_path` absolute, `local`), `mount` (the
+  `BundlesEnvelope` of the mount, `null` with `--no-mount`) and `exit_code`.
 
 ## Config discovery
 

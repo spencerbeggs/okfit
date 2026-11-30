@@ -100,11 +100,15 @@ src/
     sync-confirm.ts             -- syncWithConfirm: the interactive plan-and-confirm; carries the clock warning on the screen
     mv.ts                        -- mvCommand: moves a concept and rewrites every reference (engine's runMove)
     query.ts                     -- queryCommand (list/get/neighbors subcommands over @okfit/engine's ConceptQuery)
-    bundles.ts                    -- bundlesCommand (the list) with bundlesMountCommand / bundlesUpdateCommand beneath it, over the
+    bundles.ts                    -- bundlesCommand (the list) with bundlesAddCommand / bundlesMountCommand / bundlesUpdateCommand beneath it, over the
                                     engine's inspectCheckouts / mountCheckouts / updateCheckouts; MountLayer (MountPlumbing on Git,
                                     bound once, provided to this group only); mergeFresh (after a write: the set is resolved again and
                                     each checkout re-read, no network, so state and bundles are what is on disk now); no --bundle;
-                                    the envelope's exit_code is the process exit; a ProjectGitError is exit 1 here (the engine class
+                                    the envelope's exit_code is the process exit; bundlesAddCommand (`bundles add <repo>`) validates the
+                                    candidate set (engine's validateDeclaration, nothing written), writes the table (declareCheckoutText +
+                                    writeDeclaredConfig, confined and atomic), then runs the `mount` path for that one checkout with `added`
+                                    set; BundlesAddEnvelope is the --format json wrapper (the engine's BundlesEnvelope is strict); a
+                                    ProjectGitError is exit 1 here (the engine class
                                     carries no code, and the JSON error envelope type holds 3 and 64 only)
   render/
     context.ts                  -- humanContext (human half; the envelope half is
