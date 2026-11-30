@@ -144,7 +144,9 @@ const stateLines = (report: CheckoutReport): ReadonlyArray<string> => {
 			return [
 				report.fileInTheWay === true
 					? `a file is in the way at ${oneLine(report.path)}`
-					: "not a repository of its own (plain directory)",
+					: report.worktreeElsewhere === true
+						? "not the top of a work tree of its own (its git directory points at a work tree elsewhere)"
+						: "not a repository of its own (plain directory)",
 			];
 		case "invalid":
 			return [`invalid: ${detail ?? REASON_WORDS.invalid}`];
@@ -209,7 +211,9 @@ const reasonWords = (reason: BundlesReason, name: string, report: CheckoutReport
 		? `${REASON_WORDS[reason]} (run okfit bundles mount ${name})`
 		: reason === "not-a-repository" && report.fileInTheWay === true
 			? `a file is in the way at ${oneLine(report.path)}`
-			: REASON_WORDS[reason];
+			: reason === "not-a-repository" && report.worktreeElsewhere === true
+				? "its git directory points at a work tree elsewhere"
+				: REASON_WORDS[reason];
 
 /** The most code points of an error text with no git line in it that a human line carries. */
 const ERROR_WIDTH = 300;

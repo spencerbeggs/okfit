@@ -52,6 +52,11 @@ export type MountState =
 			readonly _tag: "Directory";
 			/** The path holds a regular file (or another non-directory), not a directory: a file is in the way. */
 			readonly file?: true;
+			/**
+			 * The path is a git repository's work tree by its own `.git`, but that repository's config points `core.worktree` at
+			 * another directory, so this is not the top of a work tree of its own: nothing is run in it.
+			 */
+			readonly worktreeElsewhere?: true;
 	  }
 	| {
 			readonly _tag: "Repository";
@@ -503,7 +508,10 @@ const make = Effect.gen(function* () {
 			};
 		});
 
-	/** Everything read from inside the checkout, in one untrusted scope; `None` when the path is not the top of a work tree of its own. */
+	/**
+	 * Everything read from inside the checkout, in one untrusted scope; `Directory` when the path is not the top of a work
+	 * tree of its own (`worktreeElsewhere` when it has a `.git` of its own that points the work tree at another directory).
+	 */
 	const readCheckout = (spec: MountSpec, following: string | undefined) =>
 		Effect.gen(function* () {
 			// None for a directory outside any repository, and for a bare repository: neither is a work tree.
@@ -513,7 +521,11 @@ const make = Effect.gen(function* () {
 				(yield* Effect.zipWith(fs.realPath(spec.path), fs.realPath(identity.value.toplevel), (a, b) => a === b).pipe(
 					Effect.orElseSucceed(() => false),
 				));
-			if (!own) return Option.none();
+			if (!own) {
+				const hasGit = yield* fs.exists(path.join(spec.path, ".git")).pipe(Effect.orElseSucceed(() => false));
+				// A directory that is not a repository but sits inside one (the project's) has no `.git` of its own.
+				return { _tag: "Directory", worktreeElsewhere: hasGit && Option.isSome(identity) } as const;
+			}
 
 			const work = yield* git.workTreeState(spec.path).pipe(Effect.mapError(fail(spec, "work-tree-state")));
 			const branch = Option.fromNullishOr(work.branch);
@@ -533,7 +545,15 @@ const make = Effect.gen(function* () {
 			let urlMismatch: Option.Option<string> = Option.none();
 			if (Option.isNone(origin)) urlMismatch = Option.some("");
 			else if (!(yield* sameRemote(origin.value, spec.url))) urlMismatch = Option.some(redactUrl(origin.value));
-			return Option.some({ work, branch, counts, changes, urlMismatch, localConfig: yield* localConfigKeys(spec) });
+			return {
+				_tag: "Work",
+				work,
+				branch,
+				counts,
+				changes,
+				urlMismatch,
+				localConfig: yield* localConfigKeys(spec),
+			} as const;
 		}).pipe(inCheckout);
 
 	const readStateRaw = (spec: MountSpec, following?: string): Effect.Effect<MountState, MountGitError> =>
@@ -544,9 +564,13 @@ const make = Effect.gen(function* () {
 			const entries = yield* fs.readDirectory(spec.path).pipe(Effect.mapError(fail(spec, "read-directory")));
 			if (entries.length === 0) return { _tag: "Missing" } as const;
 			const checkout = yield* readCheckout(spec, following);
-			if (Option.isNone(checkout)) return { _tag: "Directory" } as const;
-			const { work, branch, counts, changes } = checkout.value;
-			let urlMismatch = checkout.value.urlMismatch;
+			if (checkout._tag === "Directory") {
+				return checkout.worktreeElsewhere
+					? ({ _tag: "Directory", worktreeElsewhere: true } as const)
+					: ({ _tag: "Directory" } as const);
+			}
+			const { work, branch, counts, changes } = checkout;
+			let urlMismatch = checkout.urlMismatch;
 
 			let pin: Option.Option<{ readonly commit: string; readonly moved: boolean; readonly staged?: boolean }> =
 				Option.none();
@@ -594,7 +618,7 @@ const make = Effect.gen(function* () {
 				nestedSubmodules: changes.nested,
 				pin,
 				urlMismatch,
-				localConfig: checkout.value.localConfig,
+				localConfig: checkout.localConfig,
 				operation: Option.fromNullishOr(work.operation),
 				...(notInitialized ? { notInitialized: true as const } : {}),
 			} as const;

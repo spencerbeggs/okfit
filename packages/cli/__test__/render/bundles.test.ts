@@ -285,6 +285,24 @@ describe("humanBundles: the header and the lines after the state", () => {
 		);
 	});
 
+	it("words a clone whose git directory points elsewhere truthfully, in the list and in a skip", () => {
+		const elsewhere = checkoutReport({
+			state: "unmanaged-directory",
+			git: Option.none(),
+			worktreeElsewhere: true,
+		});
+		assert.deepStrictEqual(humanBundles([elsewhere], { mode: "list" }), [
+			HEADER,
+			"  not the top of a work tree of its own (its git directory points at a work tree elsewhere)",
+		]);
+		assert.deepStrictEqual(
+			humanBundles([{ ...elsewhere, action: Option.some("skipped"), reason: Option.some("not-a-repository") }], {
+				mode: "mount",
+			})[0],
+			"skipped shared: its git directory points at a work tree elsewhere",
+		);
+	});
+
 	it("prints blocks in the order given, one after the other", () => {
 		assert.deepStrictEqual(
 			humanBundles(

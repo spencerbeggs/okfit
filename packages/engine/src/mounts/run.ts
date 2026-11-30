@@ -100,6 +100,8 @@ export interface CheckoutReport {
 	readonly leftoverModule: Option.Option<string>;
 	/** The checkout's path holds a file, not a directory (state `unmanaged-directory`): a file is in the way. */
 	readonly fileInTheWay?: true;
+	/** The path has a `.git` of its own whose config points the work tree at another directory (state `unmanaged-directory`): it is left alone. */
+	readonly worktreeElsewhere?: true;
 	/**
 	 * Why the checkout's bundles were not resolved (its root `okfit.toml` does not parse, a discovery pattern does not
 	 * compile, a link leaves it): the set's own words, as `validate` reports them. Absent when nothing went wrong; the
@@ -156,14 +158,16 @@ const stateOf = (
 	readonly git: Option.Option<CheckoutGit>;
 	readonly leftover: Option.Option<string>;
 	readonly file: boolean;
+	readonly elsewhere: boolean;
 } =>
 	state._tag === "Repository"
-		? { state: "present", git: Option.some(state), leftover: Option.none(), file: false }
+		? { state: "present", git: Option.some(state), leftover: Option.none(), file: false, elsewhere: false }
 		: {
 				state: state._tag === "Missing" ? "missing" : "unmanaged-directory",
 				git: Option.none(),
 				leftover: Option.fromNullishOr(state._tag === "Missing" ? state.leftoverModule : undefined),
 				file: state._tag === "Directory" && state.file === true,
+				elsewhere: state._tag === "Directory" && state.worktreeElsewhere === true,
 			};
 
 /** The repository that owns `.gitmodules` and `.git/info/exclude` for a top-level checkout. */
@@ -359,6 +363,7 @@ const run = (set: BundleSet, names: ReadonlyArray<string>, mode: Mode) =>
 				// Display text from the plumbing (superproject-relative or a placeholder form): never path arithmetic on it.
 				leftoverModule: found.leftover,
 				...(found.file ? { fileInTheWay: true as const } : {}),
+				...(found.elsewhere ? { worktreeElsewhere: true as const } : {}),
 			};
 		};
 		const report = (
@@ -366,7 +371,15 @@ const run = (set: BundleSet, names: ReadonlyArray<string>, mode: Mode) =>
 			fields: Partial<
 				Pick<
 					CheckoutReport,
-					"state" | "git" | "action" | "reason" | "detail" | "error" | "leftoverModule" | "fileInTheWay"
+					| "state"
+					| "git"
+					| "action"
+					| "reason"
+					| "detail"
+					| "error"
+					| "leftoverModule"
+					| "fileInTheWay"
+					| "worktreeElsewhere"
 				>
 			>,
 		): CheckoutReport => ({
