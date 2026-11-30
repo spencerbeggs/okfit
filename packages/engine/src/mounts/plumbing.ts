@@ -141,6 +141,8 @@ export type MountSkipReason =
 	| "detached"
 	| "url-mismatch"
 	| "not-a-repository"
+	/** `update` found nothing at the path (or an empty directory, or a submodule registered and not initialised): there is nothing to update; `mount` makes it. */
+	| "not-mounted"
 	/** A merge, rebase, cherry-pick, revert or bisect is in progress; `detail` names it. */
 	| "in-progress"
 	/** The sparse change would remove ignored files from the working tree; `detail` names some. */
@@ -1081,6 +1083,8 @@ const make = Effect.gen(function* () {
 			const relative = Option.getOrElse(relativeInside(spec), () => spec.path);
 			return yield* finish(spec, "skipped", leftoverSkip(state.leftoverModule, relative));
 		}
+		// Nothing there is not "a directory that is no repository": `mount` is what puts it there.
+		if (state._tag === "Missing") return yield* finish(spec, "skipped", { reason: "not-mounted" });
 		if (state._tag !== "Repository") return yield* finish(spec, "skipped", { reason: "not-a-repository" });
 		return yield* advance(spec, state);
 	});

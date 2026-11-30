@@ -34,6 +34,10 @@ src/
                               merges the raw tables and decodes the merged document once; returns the local file's own decoded
                               content (partial entries allowed): the paths of the merged value that `ConfigMerge.originOf`
                               attributes to the local source's `document`
+    reserved.ts            -- RESERVED_CONFIG_NAMES (`constructor`, `prototype`, `__proto__`), reservedNames (pure), refuseReservedNames: a name the
+                              kit's config merge drops may not key an entry of a name-keyed table (checkouts, bundles, references, types, tags,
+                              fields, values); resolveProjectConfig checks the project and the local file, so the result never depends on a
+                              local file existing; BundleSetConfigError (64)
     resolve.ts             -- resolveProjectConfig, DEFAULT_PROFILE_NAME
                               (and mergeWithProfile, `@internal`: DEFAULTS < profile < file, shared with set.ts)
     set.ts                 -- resolveBundleSet, selectBundles, describesOwnBundle (pure: does the config, local overlay

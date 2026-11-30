@@ -14,12 +14,13 @@ import { inspectCheckouts } from "./run.js";
 
 /**
  * Names `add` refuses: `add`, `mount` and `update` are subcommands of `okfit bundles`, so a checkout so named could
- * not be addressed; `constructor` is the one name the name pattern admits that the kit's config merge treats as a
- * prototype key and drops (a project file and a local file that both exist lose a checkout so named, silently).
+ * not be addressed; `constructor` and `prototype` are the names the name pattern admits that the kit's config merge
+ * treats as prototype keys and drops (a project file and a local file that both exist lose a checkout so named,
+ * silently), and that config loading now refuses.
  *
  * @public
  */
-export const RESERVED_CHECKOUT_NAMES: ReadonlyArray<string> = ["add", "mount", "update", "constructor"];
+export const RESERVED_CHECKOUT_NAMES: ReadonlyArray<string> = ["add", "mount", "update", "constructor", "prototype"];
 
 /**
  * Why a declaration was refused. Every code is a refused request (exit 64), raised before anything is written.
@@ -590,8 +591,8 @@ export const validateDeclaration = (input: {
 			return yield* refused(
 				"name-reserved",
 				name,
-				name === "constructor"
-					? `"constructor" is a prototype key, which the config merge drops (a checkout so named vanishes once a local config exists); pick another name with --name`
+				name === "constructor" || name === "prototype"
+					? `"${name}" is a prototype key, which the config merge drops (a checkout so named vanishes once a local config exists, and config loading refuses it); pick another name with --name`
 					: `"${name}" is a subcommand of okfit bundles, so a checkout named that could not be addressed; pick another name with --name`,
 			);
 		}

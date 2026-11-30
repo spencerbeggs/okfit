@@ -1,7 +1,7 @@
-// Checkout names come from config and the command line and are looked up by key. `constructor` is the one name the
-// name pattern admits that every plain object already answers to, and the kit's config merge drops it as a prototype
-// key (a project file plus a local file that both exist lose a checkout named `constructor` silently), so `add` refuses
-// it; the others below are controls. `hasOwnProperty`, `toString`, `valueOf` and `__proto__` cannot occur: names are
+// Checkout names come from config and the command line and are looked up by key. `constructor` and `prototype` are the
+// names the name pattern admits that every plain object already answers to, and the kit's config merge drops them as
+// prototype keys (a project file plus a local file that both exist lose a checkout so named silently), so config loading
+// refuses them (`config/reserved.ts`) and `add` too; the others below are controls. `hasOwnProperty`, `toString`, `valueOf` and `__proto__` cannot occur: names are
 // lower-case letters, digits and hyphens, so a camelCase member name never matches the pattern and `__proto__`
 // (underscores) is refused by it.
 
@@ -16,7 +16,7 @@ import {
 import { Effect, Layer, Option } from "effect";
 import { withDir } from "../utils/git.js";
 import { GitAndPlatform, recordingMounts } from "../utils/mountRun.js";
-import { resolvedAt, setAt, writeTree } from "../utils/set.js";
+import { resolvedAt, setAt, tryResolvedAt, writeTree } from "../utils/set.js";
 
 const NAMES = ["tostring", "valueof", "hasownproperty", "proto"] as const;
 
@@ -138,27 +138,18 @@ describe("checkout names that plain objects already answer to", () => {
 	);
 
 	it.effect(
-		"constructor written by hand in a project with no local file still lists, filters, mounts and updates",
+		"constructor written by hand is refused with no local file, as it is beside one (config loading, exit 64)",
 		() =>
 			withDir("okfit-names-", (dir) =>
 				Effect.gen(function* () {
 					yield* writeTree(dir, { "okfit.toml": `${PROJECT}${table("constructor")}` });
-					const set = yield* setAt(dir);
-					const rec = recordingMounts();
-					const over = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-						effect.pipe(Effect.provide(Layer.mergeAll(rec.layer, GitAndPlatform)));
-					assert.deepStrictEqual(
-						(yield* over(inspectCheckouts(set, { fetch: false, names: ["constructor"] }))).map((row) => row.name),
-						["constructor"],
-					);
-					assert.deepStrictEqual(
-						(yield* over(mountCheckouts(set, { names: ["constructor"] }))).map((row) => row.name),
-						["constructor"],
-					);
-					assert.deepStrictEqual(
-						(yield* over(updateCheckouts(set, { names: ["constructor"] }))).map((row) => row.name),
-						["constructor"],
-					);
+					const alone = yield* Effect.flip(tryResolvedAt(dir));
+					assert.strictEqual((alone as { _tag: string })._tag, "BundleSetConfigError");
+					assert.include(alone.message, 'the name "constructor" cannot be used for a checkout; rename it');
+					// beside a local file the answer is the same: it no longer depends on whether one exists
+					yield* writeTree(dir, { "okfit.local.toml": table("other") });
+					const beside = yield* Effect.flip(tryResolvedAt(dir));
+					assert.strictEqual((beside as { _tag: string })._tag, "BundleSetConfigError");
 				}),
 			),
 	);

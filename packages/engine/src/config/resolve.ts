@@ -10,6 +10,8 @@ import { resolveBundleRoot, resolveProjectRoot } from "./anchor.js";
 import type { ConfigSourceInfo } from "./local.js";
 import { localConfigPath, tierOfResolver } from "./local.js";
 import { readLocalOverlay } from "./overlay.js";
+import { refuseReservedNames } from "./reserved.js";
+import type { BundleSetConfigError } from "./set.js";
 
 /**
  * `OkfitConfig.DEFAULTS.bundle.profile` is `"software-project"` at runtime
@@ -110,7 +112,7 @@ export const resolveProjectConfig = (
 	input: ResolveProjectConfigInput,
 ): Effect.Effect<
 	ResolvedProjectConfig,
-	ConfigReadError | ConfigMalformedError | PlatformError.PlatformError,
+	ConfigReadError | ConfigMalformedError | BundleSetConfigError | PlatformError.PlatformError,
 	OkfitConfigFile | Path.Path | FileSystem.FileSystem
 > =>
 	Effect.gen(function* () {
@@ -132,6 +134,8 @@ export const resolveProjectConfig = (
 			(Option.isSome(input.explicitConfigPath) || discoveredSource.resolver === "project")
 				? discoveredPath
 				: undefined;
+		// A name the file merge would silently drop is refused, whether or not a local file exists.
+		if (discoveredPath !== undefined) yield* refuseReservedNames(discoveredPath);
 		let localConfig: Option.Option<OkfitConfig> = Option.none();
 		let localPath: string | undefined;
 		if (projectFilePath !== undefined && input.noLocal !== true) {
@@ -140,6 +144,7 @@ export const resolveProjectConfig = (
 			// reason (a PlatformError), and a read failure (a directory, no permission) stays a read error
 			// naming the path, never "malformed".
 			if (yield* fs.exists(candidate)) {
+				yield* refuseReservedNames(candidate);
 				const read = yield* readLocalOverlay(projectFilePath, candidate);
 				localConfig = Option.some(read);
 				localPath = candidate;

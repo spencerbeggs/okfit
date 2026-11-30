@@ -977,8 +977,8 @@ describe("a failure to ask git about the project root", () => {
 								kind: "failed",
 								args: ["rev-parse"],
 								cwd: dir,
-								stderr: "fatal: detected dubious ownership",
-								detail: "dubious ownership",
+								stderr: "fatal: detected dubious ownership\n",
+								detail: "fatal: detected dubious ownership\n",
 							}),
 						),
 				});
@@ -989,6 +989,9 @@ describe("a failure to ask git about the project root", () => {
 				);
 				assert.strictEqual((error as { _tag: string })._tag, "ProjectGitError");
 				assert.include(error.message, "dubious ownership");
+				// git's own text ends in a newline; the error's message does not
+				assert.isFalse(error.message.endsWith("\n"), JSON.stringify(error.message));
+				assert.isFalse(jsonError(error, "0.0.0").error.message.endsWith("\n"));
 				assert.deepStrictEqual(rec.calls, []);
 				// A git failure of the `bundles` commands: exit 1, like a failure on one checkout.
 				assert.strictEqual((error as unknown as Record<PropertyKey, unknown>)[Runtime.errorExitCode], 1);

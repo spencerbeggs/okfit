@@ -202,7 +202,7 @@ const run = (set: BundleSet, names: ReadonlyArray<string>, mode: Mode) =>
 							// `None` is "not a work tree" (a submodule is then refused with that reason); a failure to ask is not.
 							const identity = yield* git
 								.treeIdentity(real)
-								.pipe(Effect.mapError((error) => new ProjectGitError({ message: error.message })));
+								.pipe(Effect.mapError((error) => new ProjectGitError({ message: error.message.trimEnd() })));
 							return Option.isSome(identity)
 								? ({ real, superproject: identity.value.toplevel, repository: true } as const)
 								: ({ real, superproject: real, repository: false } as const);

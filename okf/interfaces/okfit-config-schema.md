@@ -7,7 +7,7 @@ resource: ../../packages/core/src/OkfitConfig.ts
 status: stable
 generated:
   by: okfit/claude-code
-  at: 2026-11-30T00:35:21Z
+  at: 2026-11-30T02:27:08Z
 tags:
   - architecture
 verified:
@@ -41,7 +41,7 @@ verified:
     at: 2026-11-27T22:16:13Z
 x-okfit-integrity:
   generated:
-    body: a9fe3a0bcbb8de0b
+    body: 89d435fe911d9d64
   verified:
     by: human:spencer
     at: 2026-11-27T22:16:13Z
@@ -127,6 +127,15 @@ resolves against that config's project root.
 | `[checkouts.<name>]` | A repository present here: `repo`, `path`, optional `kind` (`submodule`, `clone` or `path`; default `path`), `url` (where to fetch from), `bundles` (which of its bundles to take; default every one its root config discovers), `access` (default `read`), `purpose`, `layout`, `start_here`. |
 | `[references.<name>]` | What `<name>:` means in this bundle: `repo`, and an optional `path`, a relative directory inside that repository (no leading `/`, drive letter, backslash, `.` or `..` segment). |
 | `[contribute]` | How to contribute to a knowledge repository: `flow` (`pull-request` or `push`), `branch`, `merge` (`auto-squash`, `squash` or `none`), `signed`, `needs_approval`. Parsed and not acted on. |
+
+Three names may not key an entry of any name-keyed table (`[checkouts]`, `[bundles]`, `[references]`, `[types]`,
+`[tags]`, a type's `fields` and a field's `values`): `constructor`, `prototype` and `__proto__`. The config merge of a
+project file and its local file treats them as prototype keys and drops them, so an entry so named would vanish once a
+local file exists; okfit refuses them instead, in the project file and the local file, with or without the other:
+`<file>: the name "constructor" cannot be used for a checkout; rename it` (exit `64`). The TOML parser keeps `__proto__`
+as an ordinary key, so it is found; in `[checkouts]`, `[bundles]` and `[references]` the name rule already refuses it
+(the underscore) as a malformed config. `okfit bundles add` refuses `constructor` and `prototype` for the same reason.
+A checkout's own root config is read as a single file and is not checked.
 
 A checkout's optional `url` is where its repository is fetched from when that is not the https URL derived from `repo`: an ssh or scp address, a mirror, GitHub Enterprise, a local path (a relative one resolves against the project root) or a `file://` URL. `repo` stays the identity references resolve against and what reports show; reports say only that a `url` is set (`url_set`), never its value, because it may carry credentials. It may not be empty, hold a control character, start with `-` or use the `ext::` and `fd::` transports; nothing else is checked. The git-ignored local config may set it on a `clone` checkout (the clean way to say "I use ssh") but never on a `submodule`, whose URL is committed in `.gitmodules`; a `url` on a submodule in the project config is written verbatim into that committed file, so it must not carry credentials.
 

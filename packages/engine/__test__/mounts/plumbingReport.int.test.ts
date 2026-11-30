@@ -145,3 +145,47 @@ layer(PlumbingLive)("MountPlumbing: a new pin staged and not committed", (it) =>
 		}),
 	);
 });
+
+layer(PlumbingLive)("MountPlumbing: update of something that is not mounted", (it) => {
+	it.effect(
+		"nothing, an empty directory and an uninitialised submodule are `not-mounted`; a directory of other things is not a repository",
+		() =>
+			Effect.gen(function* () {
+				const fs = yield* FileSystem.FileSystem;
+				const plumbing = yield* MountPlumbing;
+				const w = yield* makeWorld;
+				const clone = cloneSpec(w);
+				const nothing = yield* plumbing.update(clone);
+				assert.strictEqual(nothing.action, "skipped");
+				assert.deepStrictEqual(nothing.reason, Option.some("not-mounted"));
+				assert.strictEqual(nothing.state._tag, "Missing");
+
+				yield* fs.makeDirectory(clone.path, { recursive: true });
+				assert.deepStrictEqual((yield* plumbing.update(clone)).reason, Option.some("not-mounted"));
+
+				// control: a directory with other things in it is still the other reason
+				yield* fs.writeFileString(join(clone.path, "mine.md"), "mine");
+				const other = yield* plumbing.update(clone);
+				assert.deepStrictEqual(other.reason, Option.some("not-a-repository"));
+				assert.strictEqual(other.state._tag, "Directory");
+				assert.strictEqual(yield* fs.readFileString(join(clone.path, "mine.md")), "mine");
+			}),
+	);
+
+	it.effect("a submodule registered and not initialised is `not-mounted` and nothing is written", () =>
+		Effect.gen(function* () {
+			const plumbing = yield* MountPlumbing;
+			const w = yield* makeWorld;
+			yield* plumbing.mount(submoduleSpec(w));
+			gitOut(w.superRoot, ["commit", "-q", "-m", "add docs"]);
+			const fresh = join(w.dir, "fresh");
+			gitOut(w.dir, ["clone", "-q", w.superRoot, fresh]);
+			const spec = submoduleSpec(w, { superproject: fresh, path: join(fresh, "vendor", "docs") });
+			const before = gitOut(fresh, ["status", "--porcelain"]);
+			const out = yield* plumbing.update(spec);
+			assert.deepStrictEqual(out.reason, Option.some("not-mounted"));
+			assert.strictEqual(out.state._tag, "Missing");
+			assert.strictEqual(gitOut(fresh, ["status", "--porcelain"]), before);
+		}),
+	);
+});

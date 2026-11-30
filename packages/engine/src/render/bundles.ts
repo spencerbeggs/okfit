@@ -73,6 +73,7 @@ export const BundlesCheckout = Schema.Struct({
 			"detached",
 			"url-mismatch",
 			"not-a-repository",
+			"not-mounted",
 			"in-progress",
 			"ignored-files",
 			"local-config",

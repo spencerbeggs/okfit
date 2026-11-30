@@ -398,13 +398,13 @@ layer(PlumbingLive)("MountPlumbing: update a submodule", (it) => {
 		}),
 	);
 
-	it.effect("an absent checkout is skipped, not an error", () =>
+	it.effect("an absent checkout is skipped as not mounted, not an error", () =>
 		Effect.gen(function* () {
 			const plumbing = yield* MountPlumbing;
 			const w = yield* makeWorld;
 			const out = yield* plumbing.update(submoduleSpec(w));
 			assert.strictEqual(out.action, "skipped");
-			assert.strictEqual(reasonOf(out), "not-a-repository");
+			assert.strictEqual(reasonOf(out), "not-mounted");
 			assert.strictEqual(out.state._tag, "Missing");
 		}),
 	);
