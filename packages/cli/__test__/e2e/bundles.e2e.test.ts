@@ -1161,7 +1161,7 @@ describe("okfit bundles add", () => {
 				assert.strictEqual(locked.exitCode, 1, `${locked.stdout}${locked.stderr}`);
 				assert.include(
 					locked.stderr,
-					`another okfit process is editing ${file} (lock ${file}.okfit-lock, written by pid 123 at 2026-01-01T00:00:00.000Z); if that process is no longer running, delete the lock file`,
+					`another okfit process is editing ${file} (lock ${file}.okfit-lock); if none is running, delete the lock file`,
 				);
 				assert.strictEqual(yield* Effect.promise(() => readFile(file, "utf8")), bytes);
 				// a leftover lock is not a config name: nothing else notices it
@@ -1386,7 +1386,7 @@ describe("okfit bundles add", () => {
 		}),
 	);
 
-	it.effect("a leftover lock says who wrote it, and a directory in the lock's place gets its own message", () =>
+	it.effect("a leftover lock says which file to delete, and a directory in the lock's place reads the same", () =>
 		Effect.gen(function* () {
 			const sandbox = yield* sandboxOf();
 			yield* consumer(sandbox);
@@ -1397,13 +1397,16 @@ describe("okfit bundles add", () => {
 			assert.strictEqual(held.exitCode, 1, held.stderr);
 			assert.include(
 				held.stderr,
-				`another okfit process is editing ${file} (lock ${lock}, written by pid 4242 at 2026-01-01T00:00:00.000Z); if that process is no longer running, delete the lock file`,
+				`another okfit process is editing ${file} (lock ${lock}); if none is running, delete the lock file`,
 			);
 			yield* Effect.promise(() => rm(lock));
 			yield* Effect.promise(() => mkdir(lock));
 			const inTheWay = yield* run(sandbox, ["bundles", "add", "acme/shared", "--url", "file:///x", "--no-mount"]);
 			assert.strictEqual(inTheWay.exitCode, 1, inTheWay.stderr);
-			assert.include(inTheWay.stderr, `${lock} is in the way and is not a lock file okfit wrote; remove it`);
+			assert.include(
+				inTheWay.stderr,
+				`another okfit process is editing ${file} (lock ${lock}); if none is running, delete the lock file`,
+			);
 		}),
 	);
 });
