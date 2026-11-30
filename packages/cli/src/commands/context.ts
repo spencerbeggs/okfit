@@ -130,8 +130,17 @@ export const contextCommand = Command.make(
 				// no config file was found at all (configPath null); otherwise it is
 				// resolveProjectConfig's own profileName, after the K-4 default
 				// rule, regardless of whether that name resolved to a known profile.
+				// A bundle with no config file of its own (reported with the project's file above) requested no profile
+				// either: its `profileName` is the default nobody asked for, so it stays null.
+				const requestedNone = !isOwn && configPath !== null && primary?.configPath === undefined;
 				const profileRequested =
-					configPath === null ? null : isOwn ? resolved.profileName : (primary?.profileName ?? null);
+					configPath === null
+						? null
+						: isOwn
+							? resolved.profileName
+							: primary?.configPath === undefined
+								? null
+								: (primary.profileName ?? null);
 
 				// Opt-in: only `--trust` loads the bundle; the default path stays a single stat.
 				// A project with no bundle yet (index.md missing) has nothing to summarize:
@@ -151,7 +160,8 @@ export const contextCommand = Command.make(
 					projectRoot,
 					bundleRoot: unloadable ? null : bundleRoot,
 					configPath,
-					profile: ownless ? null : Option.match(profile, { onNone: () => null, onSome: (p) => p.name }),
+					profile:
+						ownless || requestedNone ? null : Option.match(profile, { onNone: () => null, onSome: (p) => p.name }),
 					profileRequested: ownless ? null : profileRequested,
 					indexPath: unloadable ? null : indexPath,
 					indexExists: unloadable ? false : indexExists,

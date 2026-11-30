@@ -656,6 +656,32 @@ describe("humanBundles: a git failure on a row", () => {
 		assert.isBelow((lines[0] ?? "").length, 120);
 	});
 
+	it("caps the joined git lines at 300 code points: 200 `remote:` lines are one short line", () => {
+		const remote = Array.from({ length: 200 }, (_, index) => `remote: line number ${String(index)} of the advice`);
+		const error = `git fetch origin in /p/q failed (exit 128): fatal: could not read\n${remote.join("\n")}`;
+		const line = humanBundles([checkoutReport({ git: Option.none(), error: Option.some(error) })], {
+			mode: "update",
+		})[0];
+		const said = (line ?? "").slice("failed shared: ".length);
+		assert.strictEqual(Array.from(said).length, 300);
+		assert.isTrue(said.endsWith("\u2026"));
+		assert.isTrue(said.startsWith("fatal: could not read remote: line number 0 of the advice"));
+	});
+
+	it("a `fatal:` inside a path on the command line is not git's line", () => {
+		const error =
+			"git clone -- /srv/a fatal: b in /p/q failed (exit 128): Cloning into 'x'...\nerror: unrelated trailing words";
+		const line = humanBundles([checkoutReport({ git: Option.none(), error: Option.some(error) })], {
+			mode: "update",
+		})[0];
+		assert.strictEqual(line, "failed shared: error: unrelated trailing words");
+		const lonely = "git clone -- /srv/a fatal: b in /p/q failed (exit 128): Cloning into 'x'...";
+		assert.strictEqual(
+			humanBundles([checkoutReport({ git: Option.none(), error: Option.some(lonely) })], { mode: "update" })[0],
+			`failed shared: ${lonely}`,
+		);
+	});
+
 	it("an error with no git line is kept whole up to 300 code points, then cut with an ellipsis; JSON keeps it all", () => {
 		const text = "x".repeat(450);
 		const report = checkoutReport({ git: Option.none(), error: Option.some(text) });

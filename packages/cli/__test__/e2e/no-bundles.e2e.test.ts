@@ -271,3 +271,62 @@ describe("a bundle set whose every bundle is not mounted", () => {
 		}),
 	);
 });
+
+describe("okfit context --bundle: the profile a bundle requested", () => {
+	const PROJECT_WITH_BUNDLES = {
+		"okfit.toml":
+			'[bundle]\npath = "okf"\nprofile = "none"\n\n[bundles.cfg]\npath = "cfg"\n\n[bundles.bare]\npath = "bare"\n\n[checkouts.shared]\nrepo = "acme/shared"\npath = "vendor/shared"\nkind = "path"\nbundles = ["mounted"]\n',
+		"okf/index.md": "# Index\n",
+		"cfg/okfit.toml": '[bundle]\npath = "."\nprofile = "none"\n',
+		"cfg/index.md": "# Cfg\n",
+		"bare/index.md": "# Bare\n",
+		"vendor/shared/mounted/okfit.toml": '[bundle]\npath = "."\nprofile = "none"\n',
+		"vendor/shared/mounted/index.md": "# Mounted\n",
+	};
+
+	interface ContextJson {
+		readonly config_path: string | null;
+		readonly profile_requested: string | null;
+	}
+
+	const contextOf = (name: string) =>
+		Effect.gen(function* () {
+			const json = yield* inSandbox(PROJECT_WITH_BUNDLES, ["context", "--bundle", name, "--format", "json"]);
+			assert.strictEqual(json.exitCode, 0, json.stderr);
+			const human = yield* inSandbox(PROJECT_WITH_BUNDLES, ["context", "--bundle", name]);
+			assert.strictEqual(human.exitCode, 0, human.stderr);
+			return {
+				envelope: JSON.parse(json.stdout) as ContextJson,
+				root: json.root,
+				humanRoot: human.root,
+				lines: human.stdout.split("\n"),
+			};
+		});
+
+	it.effect("a bundle with its own config reports that file and the profile it asked for", () =>
+		Effect.gen(function* () {
+			const { envelope, root, humanRoot, lines } = yield* contextOf("cfg");
+			assert.strictEqual(envelope.config_path, `${root}/cfg/okfit.toml`);
+			assert.strictEqual(envelope.profile_requested, "none");
+			assert.include(lines, `config: ${humanRoot}/cfg/okfit.toml`);
+		}),
+	);
+
+	it.effect("a bundle with no config of its own reports the project's file and requests no profile", () =>
+		Effect.gen(function* () {
+			const { envelope, root, humanRoot, lines } = yield* contextOf("bare");
+			assert.strictEqual(envelope.config_path, `${root}/okfit.toml`);
+			assert.isNull(envelope.profile_requested);
+			assert.include(lines, `config: ${humanRoot}/okfit.toml`);
+			assert.include(lines, "profile: (none)");
+		}),
+	);
+
+	it.effect("a mounted checkout's bundle reports its own file and the profile it asked for", () =>
+		Effect.gen(function* () {
+			const { envelope, root } = yield* contextOf("mounted");
+			assert.strictEqual(envelope.config_path, `${root}/vendor/shared/mounted/okfit.toml`);
+			assert.strictEqual(envelope.profile_requested, "none");
+		}),
+	);
+});

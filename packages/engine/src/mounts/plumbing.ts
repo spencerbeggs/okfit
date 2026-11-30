@@ -936,13 +936,9 @@ const make = Effect.gen(function* () {
 				if (outcome.action === "unchanged" || outcome.action === "fast-forwarded") yield* addExclude(spec);
 				return outcome;
 			}
-			if (state._tag === "Directory") {
-				const info = yield* statOption(spec, spec.path);
-				// A file in the way is git's to refuse (a typed failure); a directory of other things is not ours.
-				if (Option.exists(info, (found) => found.type === "Directory")) {
-					return yield* finish(spec, "skipped", { reason: "not-a-repository" });
-				}
-			}
+			// A directory of other things, or a file or FIFO where the checkout goes, is not ours: decided from the state
+			// read above, before any git command runs.
+			if (state._tag === "Directory") return yield* finish(spec, "skipped", { reason: "not-a-repository" });
 			const cloned = yield* refusable(
 				spec,
 				git.clone(spec.superproject, {

@@ -7,7 +7,7 @@ resource: ../../packages/cli/README.md
 status: stable
 generated:
   by: okfit/claude-code
-  at: 2026-11-30T04:34:44Z
+  at: 2026-11-30T04:39:42Z
 tags:
   - architecture
 verified:
@@ -57,7 +57,7 @@ verified:
     at: 2026-11-28T19:32:10Z
 x-okfit-integrity:
   generated:
-    body: 06db54099290a6bb
+    body: 023d4119d8b1eb4f
   verified:
     by: human:spencer
     at: 2026-11-28T19:32:10Z
@@ -327,6 +327,11 @@ and `index_path` are `null`, `index_exists` is `false`, and `profile`,
 `profile_requested` and `trust` are `null`; the text output says the project
 declares a bundle set with no bundle of its own and lists the bundles ([A missing
 mount is not mounted](../decisions/missing-mounts.md)).
+
+`context --bundle <name>` for a bundle with no config of its own reports the project's file in `config_path` (the
+config that governs it) and, since it requested no profile, `profile` and `profile_requested` are `null` (the text
+reads `profile: (none)`); a bundle with its own config, or a mounted checkout's bundle, reports its own file and the
+profile it asked for.
 
 ## okfit verify
 
@@ -750,10 +755,11 @@ A git failure on one checkout (a fetch that fails as a git error, not a refusal)
 with no commit reads `present, no commits yet`. `update` of a checkout that is not mounted (nothing there, an
 empty directory, or a submodule registered and not initialised) prints `skipped <name>: not mounted (run okfit
 bundles mount <name>)` (reason `not-mounted`, exit `0`); a directory of other things still reads `the
-directory exists but is not a git repository`; a regular file at the path reads `a file is in the way at
-<path>` (state `unmanaged-directory`, `file_in_the_way: true`). In the text output `failed <name>:` carries git's own
-`fatal:`, `error:`, `remote:` and `ssh:` lines (the command line is left out; with none of those the text, cut at 300
-characters); `--format json` keeps the whole text in `error`.
+directory exists but is not a git repository`; a regular file or FIFO at the path reads `a file is in the way at
+<path>` (state `unmanaged-directory`, `file_in_the_way: true`); `mount` skips it the same way (reason
+`not-a-repository`, exit `0`) before any clone or submodule command runs. In the text output `failed <name>:` carries
+git's own `fatal:`, `error:`, `remote:` and `ssh:` lines (the command line is left out, and a `fatal:` inside a path on
+it is not git's; the joined lines, or with none of those the text, are cut at 300 code points); `--format json` keeps the whole text in `error`.
 
 A checkout named like a subcommand (`add`, `mount`, `update`) is addressed after `--`: `okfit bundles --
 mount` lists the checkout `mount`, and `okfit bundles update -- mount` updates it. `bundles add` refuses those

@@ -215,15 +215,19 @@ const capped = (text: string, limit: number): string => {
 
 /**
  * What a git failure says for a person: git's own `fatal:`, `error:`, `remote:` and `ssh:` lines, without the command
- * line the engine's message starts with (hundreds of characters of arguments and paths). With no such line the whole
- * text is kept, cut at {@link ERROR_WIDTH} code points. The JSON envelope carries the text whole.
+ * line the engine's message starts with (hundreds of characters of arguments and paths). The raw text is split on line
+ * breaks first, and only what follows the message's own ` failed (exit N): ` marker on the first line counts there, so
+ * a `fatal:` inside a path on the command line is never read as git's. The joined lines are cut at {@link ERROR_WIDTH}
+ * code points; with no such line the whole text is kept, cut the same way. The JSON envelope carries the text whole.
  */
 const gitSaid = (text: string): string => {
-	const lines = text.split(/\r?\n/).flatMap((line) => {
-		const found = /(?:^|\s)((?:fatal|error|remote|ssh): .*)$/.exec(line);
-		return found?.[1] === undefined ? [] : [capped(oneLine(found[1]), ERROR_WIDTH)];
-	});
-	return lines.length > 0 ? lines.join(" ") : capped(oneLine(text), ERROR_WIDTH);
+	const [first = "", ...rest] = text.split(/\r?\n/);
+	const marker = /\sfailed \(exit \d+\): ?/.exec(first);
+	const said = [marker === null ? first : first.slice(marker.index + marker[0].length), ...rest]
+		.map((line) => line.trim())
+		.filter((line) => /^(?:fatal|error|remote|ssh): /.test(line))
+		.map(oneLine);
+	return capped(said.length > 0 ? said.join(" ") : oneLine(text), ERROR_WIDTH);
 };
 
 /** A git failure on one checkout (the others still ran): what git said, on one line. */
