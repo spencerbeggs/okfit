@@ -7,7 +7,7 @@ resource: ../../packages/cli/README.md
 status: stable
 generated:
   by: okfit/claude-code
-  at: 2026-11-30T02:49:16Z
+  at: 2026-11-30T03:36:10Z
 tags:
   - architecture
 verified:
@@ -57,7 +57,7 @@ verified:
     at: 2026-11-28T19:32:10Z
 x-okfit-integrity:
   generated:
-    body: 078b9863198f857b
+    body: 66569eb9719b7e88
   verified:
     by: human:spencer
     at: 2026-11-28T19:32:10Z
@@ -750,16 +750,24 @@ A git failure on one checkout (a fetch that fails as a git error, not a refusal)
 with no commit reads `present, no commits yet`. `update` of a checkout that is not mounted (nothing there, an
 empty directory, or a submodule registered and not initialised) prints `skipped <name>: not mounted (run okfit
 bundles mount <name>)` (reason `not-mounted`, exit `0`); a directory of other things still reads `the
-directory exists but is not a git repository`.
+directory exists but is not a git repository`; a regular file at the path reads `a file is in the way at
+<path>` (state `unmanaged-directory`, `file_in_the_way: true`). In the text output `failed <name>:` carries git's own
+`fatal:`, `error:`, `remote:` and `ssh:` lines (the command line is left out; with none of those the text, cut at 300
+characters); `--format json` keeps the whole text in `error`.
 
 A checkout named like a subcommand (`add`, `mount`, `update`) is addressed after `--`: `okfit bundles --
-mount` lists the checkout `mount`, and `okfit bundles update -- mount` updates it.
+mount` lists the checkout `mount`, and `okfit bundles update -- mount` updates it. `bundles add` refuses those
+three names for a new checkout (use `--name`).
+
+A checkout whose path equals the project's own bundle directory (a repository that is the bundle) is legal:
+the checkout's access narrows that bundle's access to the checkout's own, `read` by default, so declare
+`access = "read-write"` on the checkout when the bundle is to stay writable.
 
 `--format json` prints `BundlesEnvelope` (schema 1; its fields are `BundlesCheckout` in
 `@okfit/engine`'s `render/bundles.ts`): `command` (`bundles`, `bundles mount` or `bundles update`),
 `project_root`, `checkouts` (`name`, `repo`, `path`, `kind`, `managed`, `access`, `declared_in`,
 `state`, and as optional keys `action`, `reason`, `detail`, `error`, `git`, `resolved_path`,
-`leftover_module`, `purpose`, `url_set`, plus `bundles`), `set_error` (only when the set could not be
+`leftover_module`, `file_in_the_way`, `purpose`, `url_set`, plus `bundles`), `set_error` (only when the set could not be
 resolved again after the write: the message), `exit_code`. In `git`, `fetched_now: true` says this command
 fetched the checkout (absent: the counts are as last fetched), `fetch_problem` is the remote's refusal of a
 `--fetch`, and `pin.staged: true` a new pin staged and not committed. A project with no checkout prints
@@ -777,8 +785,9 @@ reported on stderr as `error: <git's message>` and, under `--format json`, as an
 `okfit bundles add <repo> [--name <n>] [--path <p>] [--kind submodule|clone] [--url <fetch-url>]
 [--branch <b>] [--bundles a,b] [--access read|read-write] [--purpose <text>] [--local] [--no-mount]`
 declares a checkout and mounts it. It takes `--root`, `--config` and `--format human|json`; it has no
-meaningful `--no-local`: it is declared only to be refused (exit `64`), because everywhere else
-`--no-local` means "ignore the local file" and `add` always reads it.
+`--no-local`: `--local` is declared without a negated form, so `--no-local` is an unrecognised flag (exit
+`64`, named in the error, in human and `--format json` alike) because everywhere else `--no-local` means "ignore
+the local file" and `add` always reads it.
 
 - **`<repo>`** is the repository's identity as the config's `repo` key reads it: `owner/name`,
   `host/owner/name`, or an https, ssh or scp URL. A local path or a `file://` URL names no repository
@@ -828,7 +837,8 @@ meaningful `--no-local`: it is declared only to be refused (exit `64`), because 
   platform error; a config that cannot be read at all during config resolution is exit `3` with the same
   one-line report `okfit validate` prints. A schema refusal of a value names its flag (`--branch: ...`).
 - **Credentials.** A `--url` (or `<repo>`) that carries a credential (a password, a query, a fragment, or a user
-  on any scheme but the ssh family `ssh`, `git+ssh`, `ssh+git`: there it is a login name) is refused for the PROJECT config (exit `64`; the value is committed, and for a
+  on any scheme but the ssh family `ssh`, `git+ssh`, `ssh+git`: there it is a login name; a bare https
+  `user@` with no password counts) is refused for the PROJECT config (exit `64`; the value is committed, and for a
   submodule copied into `.gitmodules`; the message never echoes it): use `--local`, an ssh URL, or git's
   credential helper. With `--local` it is allowed and stderr says `the local config now holds a
   credential; keep <local file> out of version control`. An scp address and an ssh URL with a user and no

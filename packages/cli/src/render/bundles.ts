@@ -204,9 +204,31 @@ const reasonWords = (reason: BundlesReason, name: string, report: CheckoutReport
 			? `a file is in the way at ${oneLine(report.path)}`
 			: REASON_WORDS[reason];
 
-/** A git failure on one checkout (the others still ran): its text, on one line. */
+/** The most code points of an error text with no git line in it that a human line carries. */
+const ERROR_WIDTH = 300;
+
+/** `text` cut to `limit` code points with an ellipsis (by code point: a UTF-16 cut could split an astral character). */
+const capped = (text: string, limit: number): string => {
+	const points = Array.from(text);
+	return points.length > limit ? `${points.slice(0, limit - 1).join("")}\u2026` : text;
+};
+
+/**
+ * What a git failure says for a person: git's own `fatal:`, `error:`, `remote:` and `ssh:` lines, without the command
+ * line the engine's message starts with (hundreds of characters of arguments and paths). With no such line the whole
+ * text is kept, cut at {@link ERROR_WIDTH} code points. The JSON envelope carries the text whole.
+ */
+const gitSaid = (text: string): string => {
+	const lines = text.split(/\r?\n/).flatMap((line) => {
+		const found = /(?:^|\s)((?:fatal|error|remote|ssh): .*)$/.exec(line);
+		return found?.[1] === undefined ? [] : [capped(oneLine(found[1]), ERROR_WIDTH)];
+	});
+	return lines.length > 0 ? lines.join(" ") : capped(oneLine(text), ERROR_WIDTH);
+};
+
+/** A git failure on one checkout (the others still ran): what git said, on one line. */
 const failedLine = (report: CheckoutReport): string | undefined =>
-	Option.isSome(report.error) ? `failed ${oneLine(report.name)}: ${oneLine(report.error.value)}` : undefined;
+	Option.isSome(report.error) ? `failed ${oneLine(report.name)}: ${gitSaid(report.error.value)}` : undefined;
 
 /** What `mount` or `update` did to one checkout, or `undefined` when nothing was asked of it (the list). */
 const outcomeLine = (report: CheckoutReport): string | undefined => {

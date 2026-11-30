@@ -153,6 +153,28 @@ describe("OkfitConfig", () => {
 		assert.isFalse("polluted" in merged);
 		assert.strictEqual(Object.getPrototypeOf(merged), Object.prototype);
 	});
+	it("keeps an unknown top-level key named like a prototype key, so the unknown-key warning sees it", () => {
+		const own = (key: string, value: unknown) => {
+			const extensions: Record<string, unknown> = {};
+			Object.defineProperty(extensions, key, { value, enumerable: true, configurable: true, writable: true });
+			return { extensions } as unknown as OkfitConfig;
+		};
+		for (const key of ["constructor", "prototype", "__proto__"]) {
+			const fromOverride = OkfitConfig.merge(OkfitConfig.DEFAULTS, own(key, { y: 1 }));
+			assert.deepStrictEqual(Object.keys(fromOverride.extensions), [key], key);
+			assert.deepStrictEqual(Object.getOwnPropertyDescriptor(fromOverride.extensions, key)?.value, { y: 1 });
+			const fromBase = OkfitConfig.merge(own(key, { y: 2 }), { extensions: {} } as OkfitConfig);
+			assert.deepStrictEqual(Object.keys(fromBase.extensions), [key], key);
+			assert.strictEqual(Object.getPrototypeOf(fromBase.extensions), Object.prototype, "no prototype was changed");
+		}
+		// a partial overlay with no `extensions` at all merges as it did
+		assert.isDefined(OkfitConfig.merge(OkfitConfig.DEFAULTS, {} as OkfitConfig));
+		assert.isDefined(OkfitConfig.merge({} as OkfitConfig, {} as OkfitConfig));
+		// control: an ordinary unknown key was never in danger
+		assert.deepStrictEqual(Object.keys(OkfitConfig.merge(OkfitConfig.DEFAULTS, own("extra_section", 1)).extensions), [
+			"extra_section",
+		]);
+	});
 	it("severityFor maps levels, applies D-34 defaults, and turns unknown-type off without types", () => {
 		const d = OkfitConfig.DEFAULTS;
 		assert.strictEqual(OkfitConfig.severityFor(d, "broken-links"), "warning");

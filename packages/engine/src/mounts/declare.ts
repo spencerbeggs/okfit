@@ -691,21 +691,28 @@ const POINTER = /\s*at \["checkouts"\]\["[^"]*"\]\["([a-z_]+)"\](?:\[\d+\])?/g;
 
 /**
  * A schema refusal's text with the document pointers (`at ["checkouts"]["name"]["branch"]`) removed and the flag that
- * sets the failing key put in front: `--branch: Expected ...`. Several refusals of one key read as sentences joined by
- * `; `. A pointer to a key no flag sets, or refusals of several keys, leave the schema's own text.
+ * sets each failing key put in front: `--branch: Expected ...`. The schema writes each refusal before its pointer;
+ * several refusals of one key read as sentences joined by `; `, and each further key adds its own `--flag: ...` after
+ * a `; `. A pointer to a key no flag sets leaves the schema's own text.
  */
 const flagMessage = (message: string): string => {
-	const flags = new Set(
-		[...message.matchAll(POINTER)].map((match) => (match[1] === undefined ? undefined : FLAG_OF[match[1]])),
-	);
-	const flag = [...flags][0];
-	if (flags.size !== 1 || flag === undefined) return message;
-	const sentences = message
-		.split(POINTER)
-		.filter((_, index) => index % 2 === 0)
-		.map((part) => part.replace(/\s+/g, " ").trim())
-		.filter((part) => part !== "");
-	return `${flag}: ${sentences.join("; ")}`;
+	const pieces = message.split(POINTER);
+	if (pieces.length < 3) return message;
+	const byFlag = new Map<string, Array<string>>();
+	let last: string | undefined;
+	for (let index = 0; index + 1 < pieces.length; index += 2) {
+		const flag = FLAG_OF[pieces[index + 1] ?? ""];
+		if (flag === undefined) return message;
+		const sentence = (pieces[index] ?? "").replace(/\s+/g, " ").trim();
+		const sentences = byFlag.get(flag) ?? [];
+		if (sentence !== "") sentences.push(sentence);
+		byFlag.set(flag, sentences);
+		last = flag;
+	}
+	// Text after the last pointer belongs to the last key.
+	const tail = (pieces.at(-1) ?? "").replace(/\s+/g, " ").trim();
+	if (tail !== "" && last !== undefined) byFlag.get(last)?.push(tail);
+	return [...byFlag].map(([flag, sentences]) => `${flag}: ${sentences.join("; ")}`).join("; ");
 };
 
 /**

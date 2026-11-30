@@ -758,8 +758,32 @@ const OkfitConfigWire = RawTable.pipe(
 
 // `ConfigMerge.deep`: plain objects merge key-wise (null-prototype or not), arrays and everything
 // else are atomic, an own key on `override` wins even as `undefined`, prototype keys are dropped.
-const merge = (base: OkfitConfig, override: OkfitConfig): OkfitConfig =>
-	ConfigMerge.deep(base as Record<string, unknown>, override as Record<string, unknown>) as OkfitConfig;
+const PROTOTYPE_KEYS = ["constructor", "prototype", "__proto__"] as const;
+
+const merge = (base: OkfitConfig, override: OkfitConfig): OkfitConfig => {
+	const merged = ConfigMerge.deep(
+		base as Record<string, unknown>,
+		override as Record<string, unknown>,
+	) as unknown as OkfitConfig;
+	// The merge drops prototype keys, and an unknown top-level table so named (`[constructor]`) would then escape the
+	// unknown-key warning every other unknown table gets. Carry such an own key of either side across, the override's
+	// value winning, written as an own data property.
+	const kept = PROTOTYPE_KEYS.flatMap((key) =>
+		[override.extensions, base.extensions]
+			.flatMap((side) => {
+				// A partial config (a local overlay) may carry no `extensions` at all.
+				const found = side === undefined ? undefined : Object.getOwnPropertyDescriptor(side, key);
+				return found === undefined ? [] : [[key, found.value] as const];
+			})
+			.slice(0, 1),
+	);
+	if (kept.length === 0) return merged;
+	const extensions: Record<string, unknown> = { ...(merged.extensions ?? {}) };
+	for (const [key, value] of kept) {
+		Object.defineProperty(extensions, key, { value, enumerable: true, configurable: true, writable: true });
+	}
+	return { ...merged, extensions };
+};
 
 const LINT_KEY: Record<LintCode, LintTableKey> = {
 	"broken-links": "broken_links",

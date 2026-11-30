@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import { BundlesEnvelope } from "@okfit/engine";
+import { BundlesEnvelope, bundlesEnvelope } from "@okfit/engine";
 import { Option, Schema } from "effect";
 import type { BundlesAction, BundlesMode, BundlesReason } from "../../src/render/bundles.js";
 import { REASON_WORDS, humanBundles } from "../../src/render/bundles.js";
@@ -637,13 +637,42 @@ describe("humanBundles: a git failure on a row", () => {
 
 	it("the list says `failed` above the row, on one line, as mount and update do", () => {
 		assert.deepStrictEqual(humanBundles([failed], { mode: "list" }), [
-			"failed shared: git fetch failed (exit 128): fatal: bad object second line",
+			"failed shared: fatal: bad object",
 			HEADER,
 			"  present",
 		]);
 		assert.deepStrictEqual(humanBundles([failed], { mode: "update" }).slice(0, 1), [
-			"failed shared: git fetch failed (exit 128): fatal: bad object second line",
+			"failed shared: fatal: bad object",
 		]);
+	});
+
+	it("keeps only git's own lines, not the command line it ran", () => {
+		const long = `git -c core.fsmonitor= fetch --no-recurse-submodules ${"/very/long/path".repeat(20)} in /p/q failed (exit 128): fatal: could not read from remote repository\nremote: Repository not found.\nplease make sure you have the right`;
+		const lines = humanBundles([checkoutReport({ git: Option.none(), error: Option.some(long) })], { mode: "update" });
+		assert.strictEqual(
+			lines[0],
+			"failed shared: fatal: could not read from remote repository remote: Repository not found.",
+		);
+		assert.isBelow((lines[0] ?? "").length, 120);
+	});
+
+	it("an error with no git line is kept whole up to 300 code points, then cut with an ellipsis; JSON keeps it all", () => {
+		const text = "x".repeat(450);
+		const report = checkoutReport({ git: Option.none(), error: Option.some(text) });
+		const line = humanBundles([report], { mode: "update" })[0] ?? "";
+		assert.strictEqual(line, `failed shared: ${"x".repeat(299)}\u2026`);
+		assert.strictEqual(Array.from(line.slice("failed shared: ".length)).length, 300);
+		const astral = humanBundles([checkoutReport({ git: Option.none(), error: Option.some("\u{1F600}".repeat(400)) })], {
+			mode: "update",
+		})[0];
+		assert.strictEqual(astral, `failed shared: ${"\u{1F600}".repeat(299)}\u2026`);
+		const envelope = bundlesEnvelope({
+			okfitVersion: "0",
+			command: "bundles mount",
+			projectRoot: "/p",
+			checkouts: [report],
+		});
+		assert.strictEqual(envelope.checkouts[0]?.error, text);
 	});
 
 	it("the list says nothing of a row with no error", () => {

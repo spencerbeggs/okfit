@@ -39,6 +39,8 @@ git commit -m "chore: bump the knowledge bundle"
 
 `update` fast-forwards the checkout and stages the new commit as the pin. okfit does not commit, so the bump stays a decision you review. A checkout with uncommitted changes, unpushed commits, or another branch checked out is skipped with the reason, and nothing is discarded. `okfit bundles` shows where each checkout stands. It stays offline, so add `--fetch` to compare with the remote as it is now.
 
+A checkout may be named anything the config allows, but `mount`, `update` and `add` are also subcommands: `okfit bundles add` refuses them as a name, and an existing checkout so named is addressed after `--` (`okfit bundles -- mount`). A checkout whose path is the project's own bundle directory is legal; it narrows that bundle's access to the checkout's, which is `read` unless the checkout sets `access = "read-write"`.
+
 ## A private bundle in a public project
 
 A committed `.gitmodules` would name the private repository, so declare it in the git-ignored local file instead:
@@ -49,7 +51,7 @@ okfit bundles add acme/private-notes --local
 
 With `--local` the default kind is `clone`, the table goes in `okfit.local.toml`, and okfit makes sure that file is ignored by git. A checkout is not allowed to become a submodule from the local file. A teammate without access gets the project without that bundle, and everything else works.
 
-Never put a token in `--url` for the project config; okfit refuses it. Use an ssh URL, a credential helper, or `--local`.
+Never put a token in `--url` for the project config; okfit refuses it, and a bare user name in an https URL (`https://user@host/...`) counts too. Use an ssh URL, a credential helper, or `--local`.
 
 ## Use it in CI
 

@@ -118,13 +118,13 @@ export const contextCommand = Command.make(
 				// when given, else null. A bundle with its own config reports that file.
 				// A config that declares only a set (no `[bundle]`) has no bundle of its own: the single-bundle fields
 				// describe none, and `config_path` is the project's file, not the first bundle's.
-				const configPath =
-					isOwn || ownless
-						? Option.match(discovered, {
-								onNone: () => (Option.isSome(input.config) ? input.config.value : null),
-								onSome: (source) => source.path,
-							})
-						: (primary?.configPath ?? null);
+				const projectConfigPath = Option.match(discovered, {
+					onNone: () => (Option.isSome(input.config) ? input.config.value : null),
+					onSome: (source) => source.path,
+				});
+				// A bundle selected by name that has no config file of its own is still governed by the config that was
+				// resolved for the project: say that one, not `(none)`.
+				const configPath = isOwn || ownless ? projectConfigPath : (primary?.configPath ?? projectConfigPath);
 
 				// Important 1 (final review): profile_requested is null only when
 				// no config file was found at all (configPath null); otherwise it is

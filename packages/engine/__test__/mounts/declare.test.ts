@@ -429,6 +429,30 @@ describe("validateDeclaration: refusals leave a config the engine would accept u
 		),
 	);
 
+	it.effect("a refusal of several keys reads one `--flag: message` per key, joined with `; `", () =>
+		withDir("okfit-declare-", (dir) =>
+			Effect.gen(function* () {
+				yield* writeTree(dir, { "okfit.toml": PROJECT });
+				const error = yield* refusalOf(dir, { branch: Option.some("a b"), path: "a\nb" });
+				assert.instanceOf(error, DeclareCheckoutError);
+				if (error instanceof DeclareCheckoutError) {
+					assert.isTrue(error.message.startsWith("--path: ") || error.message.startsWith("--branch: "), error.message);
+					assert.notInclude(error.message, 'at ["checkouts"]');
+					assert.notInclude(error.message, "\n");
+					const parts = error.message.split("; ");
+					assert.isTrue(
+						parts.some((part) => part.startsWith("--branch: ")),
+						error.message,
+					);
+					assert.isTrue(
+						parts.some((part) => part.startsWith("--path: ")),
+						error.message,
+					);
+				}
+			}),
+		),
+	);
+
 	it.effect("a submodule cannot be declared in the local file", () =>
 		withDir("okfit-declare-", (dir) =>
 			Effect.gen(function* () {

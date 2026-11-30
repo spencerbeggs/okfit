@@ -326,12 +326,6 @@ const repoArg = Argument.String("repo").pipe(
 const addFlags = {
 	root: rootFlag,
 	config: configFlag,
-	// Declared only to be refused: `--no-local` elsewhere means "ignore the local file", and `add` always reads it
-	// (without the declaration effect/cli would read it as the negation of `--local`).
-	noLocal: Flag.Boolean("no-local").pipe(
-		Flag.withDefault(false),
-		Flag.withDescription("not accepted here: add always reads okfit.local.toml (use --local to write there)"),
-	),
 	name: Flag.String("name").pipe(
 		Flag.optional,
 		Flag.withDescription("the checkout's name (default: the last segment of <repo>, lower-cased)"),
@@ -368,6 +362,8 @@ const addFlags = {
 	),
 	local: Flag.Boolean("local").pipe(
 		Flag.withDefault(false),
+		// `--no-local` elsewhere means "ignore the local file"; here it would read as the negation of `--local`.
+		Flag.withoutNegation,
 		Flag.withDescription(
 			"declare it in the git-ignored local config (okfit.local.toml) as a clone, not in the project config",
 		),
@@ -413,7 +409,6 @@ const handleAdd = (input: {
 	readonly access: Option.Option<"read" | "read-write">;
 	readonly purpose: Option.Option<string>;
 	readonly local: boolean;
-	readonly noLocal: boolean;
 	readonly noMount: boolean;
 	readonly format: typeof Format.Service;
 }) =>
@@ -425,14 +420,6 @@ const handleAdd = (input: {
 		const path = yield* Path.Path;
 
 		const declareAndWrite = Effect.gen(function* () {
-			if (input.noLocal) {
-				return yield* new DeclareCheckoutError({
-					code: "flag-unsupported",
-					checkout: "",
-					detail:
-						"--no-local has no meaning for bundles add: add always reads okfit.local.toml (pass --local to write the checkout there)",
-				});
-			}
 			const identity = RepoIdentity.normalize(input.repo.trim());
 			if (Option.isNone(identity)) {
 				return yield* new DeclareCheckoutError({

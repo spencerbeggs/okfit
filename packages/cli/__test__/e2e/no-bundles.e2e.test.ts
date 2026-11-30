@@ -238,6 +238,15 @@ describe("a bundle set whose every bundle is not mounted", () => {
 			assert.strictEqual(lines[0], `project root: ${result.root}`);
 			assert.strictEqual(lines[1], NOT_MOUNTED);
 			assert.strictEqual(lines.filter((l) => l === NOT_MOUNTED).length, 1);
+			// a config was resolved for the project: a bundle chosen by name that has none of its own reports that one
+			assert.include(lines, `config: ${join(result.root, "okfit.toml")}`);
+			assert.notInclude(lines, "config: (none)");
+			const json = yield* inSandbox(NOT_MOUNTED_ONLY, ["context", "--bundle", "aa", "--format", "json"]);
+			assert.strictEqual(json.exitCode, 0, json.stderr);
+			assert.strictEqual(
+				(JSON.parse(json.stdout) as { readonly config_path: unknown }).config_path,
+				join(json.root, "okfit.toml"),
+			);
 		}),
 	);
 

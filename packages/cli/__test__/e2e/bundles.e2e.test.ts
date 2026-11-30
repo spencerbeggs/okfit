@@ -989,7 +989,7 @@ describe("okfit bundles add", () => {
 			assert.deepStrictEqual(yield* Effect.promise(() => projectBytes(sandbox)), before);
 		}),
 	);
-	it.effect("--no-local is refused (64): add always reads the local file, and nothing is written", () =>
+	it.effect("--no-local is an unrecognised flag (64) for add, in human and json, and nothing is written", () =>
 		Effect.gen(function* () {
 			const sandbox = yield* sandboxOf();
 			const shared = yield* remote(sandbox);
@@ -997,7 +997,27 @@ describe("okfit bundles add", () => {
 			const before = yield* Effect.promise(() => projectBytes(sandbox));
 			const added = yield* run(sandbox, ["bundles", "add", "acme/shared", "--url", shared.url, "--no-local"]);
 			assert.strictEqual(added.exitCode, 64, `${added.stdout}${added.stderr}`);
-			assert.include(added.stderr, "--no-local has no meaning for bundles add");
+			assert.include(`${added.stdout}${added.stderr}`, "Unrecognized flag: --no-local");
+			const json = yield* run(sandbox, [
+				"bundles",
+				"add",
+				"acme/shared",
+				"--url",
+				shared.url,
+				"--no-local",
+				"--format",
+				"json",
+			]);
+			assert.strictEqual(json.exitCode, 64, `${json.stdout}${json.stderr}`);
+			const document = JSON.parse(json.stdout) as {
+				readonly exit_code: number;
+				readonly error: { readonly message: string };
+			};
+			assert.strictEqual(document.exit_code, 64);
+			assert.include(document.error.message, "--no-local");
+			const help = yield* run(sandbox, ["bundles", "add", "--help"]);
+			assert.notInclude(help.stdout, "--no-local");
+			assert.include(help.stdout, "--local");
 			assert.deepStrictEqual(yield* Effect.promise(() => projectBytes(sandbox)), before);
 		}),
 	);
