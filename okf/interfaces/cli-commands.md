@@ -7,7 +7,7 @@ resource: ../../packages/cli/README.md
 status: stable
 generated:
   by: okfit/claude-code
-  at: 2026-11-30T01:39:58Z
+  at: 2026-11-30T02:08:06Z
 tags:
   - architecture
 verified:
@@ -57,7 +57,7 @@ verified:
     at: 2026-11-28T19:32:10Z
 x-okfit-integrity:
   generated:
-    body: c82228d22efaa27f
+    body: 993c7dcb2e12c6c2
   verified:
     by: human:spencer
     at: 2026-11-28T19:32:10Z
@@ -770,28 +770,52 @@ reported on stderr as `error: <git's message>` and, under `--format json`, as an
 `okfit bundles add <repo> [--name <n>] [--path <p>] [--kind submodule|clone] [--url <fetch-url>]
 [--branch <b>] [--bundles a,b] [--access read|read-write] [--purpose <text>] [--local] [--no-mount]`
 declares a checkout and mounts it. It takes `--root`, `--config` and `--format human|json`; it has no
-`--no-local` of its own (`--no-local` parses as the negation of `--local`, which is the default).
+meaningful `--no-local`: it is declared only to be refused (exit `64`), because everywhere else
+`--no-local` means "ignore the local file" and `add` always reads it.
 
 - **`<repo>`** is the repository's identity as the config's `repo` key reads it: `owner/name`,
   `host/owner/name`, or an https, ssh or scp URL. A local path or a `file://` URL names no repository
   (exit `64`): give the identity as `<repo>` and where to fetch from with `--url`.
 - **Defaults.** `--name` is the last segment of the identity, lower-cased (it must satisfy the checkout
   name pattern, else exit `64` asking for `--name`; `add`, `mount` and `update` are refused because they
-  are subcommands); `--kind` is `submodule`, or `clone` with `--local`; `--path` is `bundles/<name>`,
+  are subcommands, and `constructor` because the config merge drops it as a prototype key); `--kind` is `submodule`, or `clone` with `--local`; `--path` is `bundles/<name>`,
   relative to the config file; `--bundles` is a comma-separated list; `--access` is omitted.
 - **Where it writes.** The project config file discovery found (or `--config`); with `--local` the
   git-ignored `okfit.local.toml` beside it (`localConfigPath`), created when absent with only the new
-  table, and the project's `.gitignore` is made to ignore it. If git already tracks the local file the
+  table, and that exact file is made git-ignored: when the repository does not already ignore it (a
+  `--config x/custom.toml` puts it at `x/custom.local.toml`, which the standard names do not cover), its
+  project-relative path is added to the project's `.gitignore` as an anchored entry, once; outside a git
+  repository no `.gitignore` is created. If git already tracks the local file the
   table is still written and the `config-local-tracked` warning is printed on stderr. With no project
   config it is exit `64` (run `okfit init` first): `add` never creates a project config.
 - **The edit** keeps every other byte of the file (comments, key order, blank lines, a byte order mark,
   the file's own newline). The `[checkouts.<name>]` table goes after the last existing `[checkouts...]`
   table, else at the end, one blank line apart, its keys in the order `repo`, `url`, `path`, `kind`,
-  `branch`, `bundles`, `access`, `purpose`. The write is atomic and confined to the config file's own
-  directory: a config path that is a link, or sits behind one that leaves its directory, is exit `64`
-  and nothing is written through it. A file that changed between the read and the write is exit `1`,
-  nothing written. A file whose layout cannot take the table (an inline `checkouts = { ... }`) or that is
-  not TOML is exit `64`.
+  `branch`, `bundles`, `access`, `purpose` (values rendered by the kit's TOML writer). Comments directly
+  under the last key of the last `[checkouts...]` table stay with it (the new table follows them);
+  comments after a blank line belong to what follows; a following header is never glued to the new table.
+  The write is atomic and confined to the config file's own directory. A config FILE that is a symbolic
+  link is exit `64` (`<config> is a symbolic link; okfit does not write through links: edit the file it
+  points to, or pass --config <that file>`) and nothing is written; a symbolic link on a directory ABOVE
+  the file is followed (a link the consumer holds is followed everywhere in okfit), so the table lands in
+  the real file behind it. A file whose layout cannot take the table (an inline `checkouts = { ... }`) or
+  that is not TOML is exit `64`.
+- **One edit at a time.** The read, the splice, the write and a read-back that confirms the table is
+  there run under a lock file beside the config, `<config file name>.okfit-lock` (exclusive create, holds
+  the pid and an ISO time, removed on success, failure and interruption). A held lock is retried for
+  about two seconds, then exit `1`: `another okfit process is editing <config> (lock <lock file>); if
+  none is running, delete the lock file`. Two simultaneous adds never lose a table: both are written, or
+  one fails with that message having written nothing. A leftover lock (a killed process) is not a config
+  name, so discovery and `okfit validate` ignore it. A file that changed between the read and the write,
+  or whose new table is missing on read-back, is exit `1`. A config that cannot be read or written (read-only,
+  an unwritable directory, a directory in the file's place) is exit `1` in one sentence (`cannot write
+  <config>: permission denied ...`), never a raw platform error.
+- **Credentials.** A `--url` (or `<repo>`) that carries a credential (a password, a token as the user of an
+  http(s) URL, a query) is refused for the PROJECT config (exit `64`; the value is committed, and for a
+  submodule copied into `.gitmodules`; the message never echoes it): use `--local`, an ssh URL, or git's
+  credential helper. With `--local` it is allowed and stderr says `the local config now holds a
+  credential; keep <local file> out of version control`. An scp address and an ssh URL with a user and no
+  password are not credentials.
 - **Validate, then write, then mount.** Before any byte is written the declaration is checked against
   the config schema and against the engine's own per-checkout rules over the set it would make: a name
   already declared in either file, a submodule in the local file, a path under `.git`, inside or around

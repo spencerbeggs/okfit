@@ -2,7 +2,7 @@
 // temp directories outside the repository, under an isolated git environment: no network, no host git config.
 
 import { existsSync } from "node:fs";
-import { mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { assert, describe, it } from "@effect/vitest";
@@ -963,8 +963,14 @@ describe("okfit bundles add", () => {
 					await symlink(real, join(sandbox.cwd, "okfit.toml"));
 				});
 				const before = yield* Effect.promise(() => projectBytes(sandbox));
-				const added = yield* run(sandbox, ["bundles", "add", "acme/shared", "--url", shared.url]);
+				const added = yield* run(sandbox, ["bundles", "add", "acme/shared", "--url", shared.url, "--kind", "clone"]);
 				assert.strictEqual(added.exitCode, 64, `${added.stdout}${added.stderr}`);
+				assert.include(
+					added.stderr,
+					`${join(sandbox.cwd, "okfit.toml")} is a symbolic link; okfit does not write through links: edit the file it points to, or pass --config <that file>`,
+				);
+				assert.notInclude(added.stderr, "PlatformError");
+				assert.notInclude(added.stderr, "AtomicFile");
 				assert.deepStrictEqual(yield* Effect.promise(() => projectBytes(sandbox)), before);
 				assert.strictEqual(
 					yield* Effect.promise(() => readFile(real, "utf8")),
@@ -981,6 +987,267 @@ describe("okfit bundles add", () => {
 			assert.strictEqual(added.exitCode, 64, `${added.stdout}${added.stderr}`);
 			assert.include(`${added.stdout}${added.stderr}`, "okfit init");
 			assert.deepStrictEqual(yield* Effect.promise(() => projectBytes(sandbox)), before);
+		}),
+	);
+	it.effect("--no-local is refused (64): add always reads the local file, and nothing is written", () =>
+		Effect.gen(function* () {
+			const sandbox = yield* sandboxOf();
+			const shared = yield* remote(sandbox);
+			yield* consumer(sandbox);
+			const before = yield* Effect.promise(() => projectBytes(sandbox));
+			const added = yield* run(sandbox, ["bundles", "add", "acme/shared", "--url", shared.url, "--no-local"]);
+			assert.strictEqual(added.exitCode, 64, `${added.stdout}${added.stderr}`);
+			assert.include(added.stderr, "--no-local has no meaning for bundles add");
+			assert.deepStrictEqual(yield* Effect.promise(() => projectBytes(sandbox)), before);
+		}),
+	);
+
+	it.effect(
+		"a refusal does not repeat the checkout's name as a prefix, and constructor is refused for what it is",
+		() =>
+			Effect.gen(function* () {
+				const sandbox = yield* sandboxOf();
+				const other = yield* makeRemote(remotesDir(sandbox), remoteFiles("other"), { name: "other" });
+				yield* Effect.promise(() =>
+					writeConsumer(sandbox, [{ name: "taken", url: other.url, path: "bundles/taken", kind: "submodule" }]),
+				);
+				const taken = yield* run(sandbox, ["bundles", "add", "acme/taken", "--url", other.url]);
+				assert.strictEqual(taken.exitCode, 64);
+				assert.strictEqual(taken.stderr.trim(), 'error: checkout "taken" is already declared in the project config');
+				const ctor = yield* run(sandbox, ["bundles", "add", "acme/x", "--name", "constructor", "--url", other.url]);
+				assert.strictEqual(ctor.exitCode, 64);
+				assert.include(ctor.stderr, "prototype key");
+			}),
+	);
+
+	it.effect(
+		"a credential in --url or <repo> is refused for the project config (value never echoed); scp and ssh users are fine",
+		() =>
+			Effect.gen(function* () {
+				const sandbox = yield* sandboxOf();
+				yield* consumer(sandbox);
+				const before = yield* Effect.promise(() => projectBytes(sandbox));
+				for (const url of [
+					"https://user:s3cr3t@example.invalid/a/b.git",
+					"https://ghp_s3cr3ttoken@example.invalid/a/b.git",
+				]) {
+					const refused = yield* run(sandbox, ["bundles", "add", "acme/shared", "--url", url, "--no-mount"]);
+					assert.strictEqual(refused.exitCode, 64, refused.stderr);
+					assert.include(refused.stderr, "--local");
+					assert.include(refused.stderr, "credential helper");
+					assert.notInclude(`${refused.stdout}${refused.stderr}`, "s3cr3t");
+					assert.deepStrictEqual(yield* Effect.promise(() => projectBytes(sandbox)), before);
+				}
+				const viaRepo = yield* run(sandbox, [
+					"bundles",
+					"add",
+					"https://user:s3cr3t@example.invalid/a/b.git",
+					"--no-mount",
+				]);
+				assert.strictEqual(viaRepo.exitCode, 64, viaRepo.stderr);
+				assert.notInclude(`${viaRepo.stdout}${viaRepo.stderr}`, "s3cr3t");
+				for (const [index, url] of ["git@example.invalid:a/b.git", "ssh://git@example.invalid/a/b.git"].entries()) {
+					const allowed = yield* run(sandbox, [
+						"bundles",
+						"add",
+						"acme/shared",
+						"--name",
+						`ok${String(index)}x`,
+						"--url",
+						url,
+						"--no-mount",
+					]);
+					assert.strictEqual(allowed.exitCode, 0, allowed.stderr);
+				}
+			}),
+	);
+
+	it.effect("--local allows a credential and says on stderr to keep the local file out of version control", () =>
+		Effect.gen(function* () {
+			const sandbox = yield* sandboxOf();
+			yield* consumer(sandbox);
+			const added = yield* run(sandbox, [
+				"bundles",
+				"add",
+				"acme/shared",
+				"--url",
+				"https://user:s3cr3t@example.invalid/a/b.git",
+				"--local",
+				"--no-mount",
+			]);
+			assert.strictEqual(added.exitCode, 0, added.stderr);
+			assert.include(
+				added.stderr,
+				"the local config now holds a credential; keep okfit.local.toml out of version control",
+			);
+			assert.notInclude(`${added.stdout}${added.stderr}`, "s3cr3t");
+			assert.include(yield* Effect.promise(() => readFile(join(sandbox.cwd, "okfit.local.toml"), "utf8")), "s3cr3t");
+		}),
+	);
+
+	it.effect(
+		"--local beside a custom --config puts that exact file under .gitignore; in a non-git project no .gitignore appears",
+		() =>
+			Effect.gen(function* () {
+				const sandbox = yield* sandboxOf();
+				yield* Effect.promise(async () => {
+					await mkdir(join(sandbox.cwd, "x"), { recursive: true });
+					await writeFile(join(sandbox.cwd, "x", "custom.toml"), '[bundle]\npath = "../okf"\nprofile = "none"\n');
+					await mkdir(join(sandbox.cwd, "okf"), { recursive: true });
+					await writeFile(join(sandbox.cwd, "okf", "index.md"), "# Index\n");
+				});
+				const args = (repo: string) => [
+					"bundles",
+					"add",
+					repo,
+					"--local",
+					"--url",
+					`file:///nowhere/${repo.slice(-3)}`,
+					"--config",
+					"x/custom.toml",
+					"--no-mount",
+				];
+				// not a repository yet: the table is written, nothing is created beside it
+				const plain = yield* run(sandbox, args("acme/one"));
+				assert.strictEqual(plain.exitCode, 0, plain.stderr);
+				assert.isFalse(existsSync(join(sandbox.cwd, ".gitignore")));
+				git(sandbox.cwd, ["init", "-q", "-b", "main"]);
+				const added = yield* run(sandbox, args("acme/two"));
+				assert.strictEqual(added.exitCode, 0, added.stderr);
+				assert.include(
+					yield* Effect.promise(() => readFile(join(sandbox.cwd, "x", "custom.local.toml"), "utf8")),
+					"[checkouts.two]",
+				);
+				// git check-ignore exits 0 and prints the path when it is ignored (git() throws otherwise)
+				assert.strictEqual(git(sandbox.cwd, ["check-ignore", "x/custom.local.toml"]), "x/custom.local.toml");
+			}),
+	);
+
+	it.effect(
+		"a read-only config is exit 1 with a clean sentence; a leftover lock is exit 1 with the hint and validate ignores it",
+		() =>
+			Effect.gen(function* () {
+				const sandbox = yield* sandboxOf();
+				const shared = yield* remote(sandbox);
+				yield* consumer(sandbox);
+				const file = join(sandbox.cwd, "okfit.toml");
+				const bytes = yield* Effect.promise(() => readFile(file, "utf8"));
+				yield* Effect.promise(() => chmod(file, 0o444));
+				const readOnly = yield* run(sandbox, ["bundles", "add", "acme/shared", "--url", shared.url, "--no-mount"]);
+				yield* Effect.promise(() => chmod(file, 0o644));
+				assert.strictEqual(readOnly.exitCode, 1, `${readOnly.stdout}${readOnly.stderr}`);
+				assert.include(readOnly.stderr, `cannot write ${file}: permission denied`);
+				assert.notInclude(readOnly.stderr, "PlatformError");
+				assert.notInclude(readOnly.stderr, ".effected-");
+				assert.strictEqual(yield* Effect.promise(() => readFile(file, "utf8")), bytes);
+
+				yield* Effect.promise(() => writeFile(`${file}.okfit-lock`, "123 2026-01-01T00:00:00.000Z\n"));
+				const locked = yield* run(sandbox, ["bundles", "add", "acme/shared", "--url", shared.url, "--no-mount"]);
+				assert.strictEqual(locked.exitCode, 1, `${locked.stdout}${locked.stderr}`);
+				assert.include(
+					locked.stderr,
+					`another okfit process is editing ${file} (lock ${file}.okfit-lock); if none is running, delete the lock file`,
+				);
+				assert.strictEqual(yield* Effect.promise(() => readFile(file, "utf8")), bytes);
+				// a leftover lock is not a config name: nothing else notices it
+				const validate = yield* run(sandbox, ["validate"]);
+				assert.strictEqual(validate.exitCode, 0, `${validate.stdout}${validate.stderr}`);
+			}),
+	);
+
+	it.effect(
+		"ten rounds of two simultaneous adds: both tables, or one exit 1 with the lock message and exactly the other's table",
+		() =>
+			Effect.gen(function* () {
+				for (let round = 0; round < 10; round++) {
+					const sandbox = yield* sandboxOf();
+					yield* consumer(sandbox);
+					const file = join(sandbox.cwd, "okfit.toml");
+					const args = (repo: string) => [
+						"bundles",
+						"add",
+						repo,
+						"--url",
+						`file:///nowhere/${repo.slice(-2)}`,
+						"--kind",
+						"clone",
+						"--no-mount",
+					];
+					const [first, second] = yield* Effect.all([run(sandbox, args("x/ca")), run(sandbox, args("x/cb"))], {
+						concurrency: 2,
+					});
+					const text = yield* Effect.promise(() => readFile(file, "utf8"));
+					const has = (name: string) => text.includes(`[checkouts.${name}]`);
+					for (const [result, name] of [
+						[first, "ca"],
+						[second, "cb"],
+					] as const) {
+						if (result.exitCode === 0) {
+							assert.isTrue(has(name), `round ${String(round)}: ${name} exited 0 but is missing\n${text}`);
+						} else {
+							assert.strictEqual(result.exitCode, 1, result.stderr);
+							assert.include(result.stderr, "another okfit process is editing");
+							assert.isFalse(has(name));
+						}
+					}
+					assert.isTrue(has("ca") || has("cb"));
+					assert.isFalse(existsSync(`${file}.okfit-lock`), "no lock left behind");
+				}
+			}),
+		180_000,
+	);
+
+	it.effect("--format json when the mount leaves the set invalid: one document, added present, exit_code 64", () =>
+		Effect.gen(function* () {
+			const sandbox = yield* sandboxOf();
+			const first = yield* makeRemote(remotesDir(sandbox), remoteFiles("patterns"), { name: "first" });
+			const second = yield* makeRemote(remotesDir(sandbox), remoteFiles("patterns"), { name: "second" });
+			yield* consumer(sandbox);
+			const one = yield* run(sandbox, ["bundles", "add", "acme/first", "--url", first.url]);
+			assert.strictEqual(one.exitCode, 0, `${one.stdout}${one.stderr}`);
+			const two = yield* run(sandbox, ["bundles", "add", "acme/second", "--url", second.url, "--format", "json"]);
+			assert.strictEqual(two.exitCode, 64, `${two.stdout}${two.stderr}`);
+			assert.strictEqual(two.stdout.trimEnd().split("\n").length, 1);
+			const document = Schema.decodeUnknownSync(BundlesAddEnvelope)(JSON.parse(two.stdout));
+			assert.strictEqual(document.added.name, "second");
+			assert.strictEqual(document.exit_code, 64);
+			assert.include(
+				yield* Effect.promise(() => readFile(join(sandbox.cwd, "okfit.toml"), "utf8")),
+				"[checkouts.second]",
+			);
+		}),
+	);
+
+	it.effect("a clone at exactly the project's own bundle directory and a clone outside the project are accepted", () =>
+		Effect.gen(function* () {
+			const sandbox = yield* sandboxOf();
+			yield* consumer(sandbox);
+			const same = yield* run(sandbox, [
+				"bundles",
+				"add",
+				"acme/same",
+				"--kind",
+				"clone",
+				"--path",
+				"okf",
+				"--url",
+				"file:///nowhere/same",
+				"--no-mount",
+			]);
+			assert.strictEqual(same.exitCode, 0, same.stderr);
+			const outside = yield* run(sandbox, [
+				"bundles",
+				"add",
+				"acme/away",
+				"--kind",
+				"clone",
+				"--path",
+				"../away",
+				"--url",
+				"file:///nowhere/away",
+				"--no-mount",
+			]);
+			assert.strictEqual(outside.exitCode, 0, outside.stderr);
 		}),
 	);
 });

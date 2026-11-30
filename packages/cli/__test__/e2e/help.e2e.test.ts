@@ -93,7 +93,7 @@ describe("okfit bundles add --help", () => {
 			]) {
 				assert.isTrue(stdout.includes(text), text);
 			}
-			assert.isFalse(stdout.includes("--no-local"));
+			assert.isTrue(stdout.includes("not accepted here"));
 			assert.isFalse(stdout.includes("--fetch"));
 		}),
 	);

@@ -131,7 +131,21 @@ describe("bundlesAddCommand", () => {
 		);
 		assert.deepStrictEqual(
 			config.flags.map((flag) => nameOf(flag)),
-			["root", "config", "name", "path", "kind", "url", "branch", "bundles", "access", "purpose", "local", "no-mount"],
+			[
+				"root",
+				"config",
+				"no-local",
+				"name",
+				"path",
+				"kind",
+				"url",
+				"branch",
+				"bundles",
+				"access",
+				"purpose",
+				"local",
+				"no-mount",
+			],
 		);
 	});
 

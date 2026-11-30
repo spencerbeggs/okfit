@@ -6,6 +6,7 @@ import {
 	BundleSetConfigError,
 	ConfigMalformedError,
 	ConfigPathNotFoundError,
+	DeclareCheckoutError,
 	DocumentPathError,
 	InitOverwriteError,
 	NotAPublicationError,
@@ -153,6 +154,8 @@ export const renderFailure = (error: unknown, details: FailureDetails): Readonly
 	// Git could not be asked about the project's own repository (exit 1): git's own message.
 	if (error instanceof ProjectGitError) return [`error: ${oneLine(error.message)}`];
 	if (error instanceof UnknownCheckoutError) return [`error: ${oneLine(error.message)}`];
+	// `okfit bundles add` refused a declaration (exit 64): the message says which rule and what to do instead.
+	if (error instanceof DeclareCheckoutError) return [`error: ${oneLine(error.message)}`];
 	if (error instanceof InitOverwriteError) {
 		return [
 			"error: refusing to overwrite existing files:",

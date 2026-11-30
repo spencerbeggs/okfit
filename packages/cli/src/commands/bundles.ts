@@ -10,19 +10,18 @@ import {
 	DeclareCheckoutError,
 	MountPlumbing,
 	bundlesEnvelope,
-	declareCheckoutText,
-	ensureLocalConfigIgnored,
+	declarationHoldsCredential,
+	declareCheckout,
+	ensureConfigFileIgnored,
 	inspectCheckouts,
 	jsonError,
 	localConfigPath,
 	localTrackedFindings,
 	mountCheckouts,
 	provideConfig,
-	readDeclaringConfig,
 	resolveProjectConfig,
 	updateCheckouts,
 	validateDeclaration,
-	writeDeclaredConfig,
 } from "@okfit/engine";
 import { Console, Effect, Layer, Option, Path, Result, Schema } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
@@ -309,6 +308,12 @@ const repoArg = Argument.String("repo").pipe(
 const addFlags = {
 	root: rootFlag,
 	config: configFlag,
+	// Declared only to be refused: `--no-local` elsewhere means "ignore the local file", and `add` always reads it
+	// (without the declaration effect/cli would read it as the negation of `--local`).
+	noLocal: Flag.Boolean("no-local").pipe(
+		Flag.withDefault(false),
+		Flag.withDescription("not accepted here: add always reads okfit.local.toml (use --local to write there)"),
+	),
 	name: Flag.String("name").pipe(
 		Flag.optional,
 		Flag.withDescription("the checkout's name (default: the last segment of <repo>, lower-cased)"),
@@ -390,6 +395,7 @@ const handleAdd = (input: {
 	readonly access: Option.Option<"read" | "read-write">;
 	readonly purpose: Option.Option<string>;
 	readonly local: boolean;
+	readonly noLocal: boolean;
 	readonly noMount: boolean;
 	readonly format: typeof Format.Service;
 }) =>
@@ -401,11 +407,19 @@ const handleAdd = (input: {
 		const path = yield* Path.Path;
 
 		const declareAndWrite = Effect.gen(function* () {
+			if (input.noLocal) {
+				return yield* new DeclareCheckoutError({
+					code: "flag-unsupported",
+					checkout: "",
+					detail:
+						"--no-local has no meaning for bundles add: add always reads okfit.local.toml (pass --local to write the checkout there)",
+				});
+			}
 			const identity = RepoIdentity.normalize(input.repo.trim());
 			if (Option.isNone(identity)) {
 				return yield* new DeclareCheckoutError({
 					code: "repo-no-identity",
-					name: "",
+					checkout: "",
 					detail: `"${oneLine(input.repo)}" names no repository (a local path or a file:// URL has no owner/name); give the repository's identity as <repo> (owner/name, host/owner/name, or an https, ssh or scp URL) and where to fetch it from with --url`,
 				});
 			}
@@ -432,7 +446,7 @@ const handleAdd = (input: {
 			if (project === undefined) {
 				return yield* new DeclareCheckoutError({
 					code: "no-config",
-					name,
+					checkout: name,
 					detail:
 						"no project config file was found to declare the checkout in; run okfit init (or okfit init --knowledge-repo) first",
 				});
@@ -441,18 +455,18 @@ const handleAdd = (input: {
 
 			// Validate first: every refusal happens here, before any byte is written.
 			yield* validateDeclaration({ resolved, declaration, local: input.local });
-			const current = yield* readDeclaringConfig(file);
-			const next = declareCheckoutText(
-				Option.getOrElse(current, () => ""),
-				declaration,
-			);
-			if (Result.isFailure(next)) return yield* next.failure;
-			yield* writeDeclaredConfig({ file, expected: current, next: next.success });
+			// One serialised edit: the lock, the read, the splice, the confined write and the read-back.
+			yield* declareCheckout({ file, declaration, lock: { owner: String(process.pid) } });
 
 			if (input.local) {
-				const ignored = yield* ensureLocalConfigIgnored(resolved.projectRoot);
+				const ignored = yield* ensureConfigFileIgnored(resolved.projectRoot, file);
 				if (ignored.outcome === "skipped") {
 					yield* Console.error(`warning: skipped ${oneLine(ignored.path)}: ${oneLine(ignored.reason ?? "")}`);
+				}
+				if (declarationHoldsCredential(declaration)) {
+					yield* Console.error(
+						`the local config now holds a credential; keep ${oneLine(path.relative(cwd, file))} out of version control`,
+					);
 				}
 				// Git already tracks the local file: written all the same, but say so (the `config-local-tracked` lint's words).
 				const again = yield* resolveSet({
@@ -492,8 +506,12 @@ const handleAdd = (input: {
 				added,
 			});
 		}).pipe(
-			// The file changed between the read and the write: exit 1.
-			Effect.catchTag("CheckoutConfigChangedError", (error) => failure(error, json, distribution)),
+			// The file changed under us, is locked by another process, or could not be read or written: exit 1.
+			Effect.catchTags({
+				CheckoutConfigChangedError: (error) => failure(error, json, distribution),
+				CheckoutConfigLockedError: (error) => failure(error, json, distribution),
+				CheckoutConfigIoError: (error) => failure(error, json, distribution),
+			}),
 			Effect.provide(MountLayer),
 			provideConfig({ explicitConfigPath: input.config, discoveryCwd }),
 		);
