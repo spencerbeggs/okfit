@@ -1,10 +1,11 @@
 import { AtomicFile } from "@effected/files";
 import type { Git } from "@effected/git";
+import { GitRemote } from "@effected/git";
 import { Toml, TomlDocument } from "@effected/toml";
 import type { Access } from "@okfit/core";
 import { OkfitConfig, Reference } from "@okfit/core";
-import type { FileSystem, PlatformError } from "effect";
-import { Effect, Equal, Option, Path, Result, Runtime, Schema } from "effect";
+import type { PlatformError } from "effect";
+import { Duration, Effect, Equal, FileSystem, Option, Path, Result, Runtime, Schedule, Schema } from "effect";
 import type { ResolvedProjectConfig } from "../config/resolve.js";
 import { resolveBundleSet } from "../config/set.js";
 import type { MountPlumbing } from "./plumbing.js";
@@ -12,25 +13,29 @@ import type { ProjectGitError, UnknownCheckoutError } from "./run.js";
 import { inspectCheckouts } from "./run.js";
 
 /**
- * Names a checkout may not take: each is a subcommand of `okfit bundles`, so a checkout so named could not be
- * addressed.
+ * Names `add` refuses: `add`, `mount` and `update` are subcommands of `okfit bundles`, so a checkout so named could
+ * not be addressed; `constructor` is the one name the name pattern admits that the kit's config merge treats as a
+ * prototype key and drops (a project file and a local file that both exist lose a checkout so named, silently).
  *
  * @public
  */
-export const RESERVED_CHECKOUT_NAMES: ReadonlyArray<string> = ["add", "mount", "update"];
+export const RESERVED_CHECKOUT_NAMES: ReadonlyArray<string> = ["add", "mount", "update", "constructor"];
 
 /**
  * Why a declaration was refused. Every code is a refused request (exit 64), raised before anything is written.
  *
  * - `name-exists`: the name is declared in the project or the local file already.
  * - `name-invalid`, `name-reserved`: the name fails the config's name rule, or is one of {@link RESERVED_CHECKOUT_NAMES}.
+ * - `credential`: a URL for the PROJECT config holds a credential (it would be committed).
+ * - `flag-unsupported`: a flag that has no meaning for the command.
  * - `repo-no-identity`: the repository is a path or a `file://` URL, which names no repository.
  * - `value-invalid`: a value fails the config schema's own checks (`detail` carries the schema's words).
  * - `not-declarable`: the engine's per-checkout rules refuse the declaration in this project (inside another checkout,
  *   under `.git`, a submodule in the local file, outside the project, ...).
  * - `layout-unsupported`: the file's own layout cannot take a new `[checkouts.<name>]` table (an inline `checkouts`).
  * - `config-unparseable`: the target file is not valid TOML.
- * - `config-link`: the target file is a link, or sits behind one that leaves its directory; nothing is written through it.
+ * - `config-link`: the target file is a symbolic link; nothing is written through it (a directory above it that is a link
+ *   is followed, as everywhere in okfit).
  * - `no-config`: the project has no project config file to write to.
  *
  * @public
@@ -39,6 +44,8 @@ export const DeclareCheckoutCode = Schema.Literals([
 	"name-exists",
 	"name-invalid",
 	"name-reserved",
+	"credential",
+	"flag-unsupported",
 	"repo-no-identity",
 	"value-invalid",
 	"not-declarable",
@@ -57,8 +64,8 @@ export type DeclareCheckoutCode = typeof DeclareCheckoutCode.Type;
  */
 export class DeclareCheckoutError extends Schema.TaggedError<DeclareCheckoutError>()("DeclareCheckoutError", {
 	code: DeclareCheckoutCode,
-	/** The checkout's name; empty when none was settled. */
-	name: Schema.String,
+	/** The checkout's name; empty when none was settled. (Not `name`: that would become the error's own `name`.) */
+	checkout: Schema.String,
 	detail: Schema.String,
 }) {
 	/** A refused request (exit 64). */
@@ -69,17 +76,57 @@ export class DeclareCheckoutError extends Schema.TaggedError<DeclareCheckoutErro
 }
 
 /**
- * The config file changed between the read and the write, so nothing was written (exit 1).
+ * The config file changed under okfit: between the read and the write (nothing was written), or right after the write
+ * (the new table is not in the file any more). Exit 1.
  *
  * @public
  */
 export class CheckoutConfigChangedError extends Schema.TaggedError<CheckoutConfigChangedError>()(
 	"CheckoutConfigChangedError",
-	{ path: Schema.String },
+	{ path: Schema.String, afterWrite: Schema.Boolean },
 ) {
 	override readonly [Runtime.errorExitCode] = 1;
 	override get message(): string {
-		return `${this.path} changed while okfit was working on it; nothing was written. Run the command again`;
+		return this.afterWrite
+			? `${this.path} changed underneath okfit right after it was written: the new table is not in it. Check the file and run the command again`
+			: `${this.path} changed while okfit was working on it; nothing was written. Run the command again`;
+	}
+}
+
+/**
+ * Another process holds the lock file beside the config (exit 1).
+ *
+ * @public
+ */
+export class CheckoutConfigLockedError extends Schema.TaggedError<CheckoutConfigLockedError>()(
+	"CheckoutConfigLockedError",
+	{ path: Schema.String, lock: Schema.String },
+) {
+	override readonly [Runtime.errorExitCode] = 1;
+	override get message(): string {
+		return `another okfit process is editing ${this.path} (lock ${this.lock}); if none is running, delete the lock file`;
+	}
+}
+
+/**
+ * The config file could not be read or written for a reason of the file system, said in words (exit 1).
+ *
+ * @public
+ */
+export class CheckoutConfigIoError extends Schema.TaggedError<CheckoutConfigIoError>()("CheckoutConfigIoError", {
+	path: Schema.String,
+	action: Schema.Literals(["read", "write"]),
+	cause: Schema.Literals(["permission-denied", "not-found", "not-a-file", "other"]),
+}) {
+	override readonly [Runtime.errorExitCode] = 1;
+	override get message(): string {
+		const why = {
+			"permission-denied": "permission denied (the file or its directory is read-only or not accessible)",
+			"not-found": "it or its directory does not exist",
+			"not-a-file": "it is not a regular file",
+			other: "the file system refused",
+		}[this.cause];
+		return `cannot ${this.action} ${this.path}: ${why}`;
 	}
 }
 
@@ -117,31 +164,8 @@ const rawOf = (declaration: CheckoutDeclaration): Raw => ({
 	...(Option.isSome(declaration.purpose) ? { purpose: declaration.purpose.value } : {}),
 });
 
-const refused = (code: DeclareCheckoutCode, name: string, detail: string) =>
-	new DeclareCheckoutError({ code, name, detail });
-
-/** A TOML basic string: `\` and `"` escaped, control characters as escapes, everything else (non-ASCII included) as written. */
-const basicString = (value: string): string => {
-	let out = '"';
-	for (const char of value) {
-		const code = char.codePointAt(0) as number;
-		if (char === '"') out += '\\"';
-		else if (char === "\\") out += "\\\\";
-		else if (char === "\n") out += "\\n";
-		else if (char === "\r") out += "\\r";
-		else if (char === "\t") out += "\\t";
-		else if (char === "\b") out += "\\b";
-		else if (char === "\f") out += "\\f";
-		else if (code < 0x20 || code === 0x7f) out += `\\u${code.toString(16).toUpperCase().padStart(4, "0")}`;
-		else out += char;
-	}
-	return `${out}"`;
-};
-
-const LONE_SURROGATE = /[\uD800-\uDFFF]/u;
-
-const renderValue = (value: unknown): string =>
-	Array.isArray(value) ? `[${value.map((item) => basicString(String(item))).join(", ")}]` : basicString(String(value));
+const refused = (code: DeclareCheckoutCode, checkout: string, detail: string) =>
+	new DeclareCheckoutError({ code, checkout, detail });
 
 /** The newline a document uses: CRLF when most of its line breaks are, else LF (an empty document, LF). */
 const newlineOf = (text: string): "\n" | "\r\n" => {
@@ -150,7 +174,23 @@ const newlineOf = (text: string): "\n" | "\r\n" => {
 	return crlf > lf ? "\r\n" : "\n";
 };
 
-/** Where the new table goes: the end of the last `[checkouts...]` section's last key, else the end of the text. */
+/**
+ * The first lines of `text` that are comments with no blank line before them, as a length: comments directly under a
+ * key belong to the table above them, comments after a blank line belong to what follows.
+ */
+const leadingCommentLength = (text: string): number => {
+	let length = 0;
+	for (const line of text.match(/[^\n]*\n|[^\n]+$/g) ?? []) {
+		if (!line.trim().startsWith("#")) break;
+		length += line.length;
+	}
+	return length;
+};
+
+/**
+ * Where the new table goes: after the last `[checkouts...]` section's last key and the comments directly under it, else
+ * at the end of the text.
+ */
 const insertionOffset = (text: string, document: TomlDocument): number => {
 	const expressions = document.expressions;
 	let section = -1;
@@ -160,11 +200,19 @@ const insertionOffset = (text: string, document: TomlDocument): number => {
 	if (section < 0) return text.length;
 	const header = expressions[section];
 	let end = (header?.offset ?? 0) + (header?.length ?? 0);
-	for (const expression of expressions.slice(section + 1)) {
+	let last = section;
+	for (const [index, expression] of expressions.entries()) {
+		if (index <= section) continue;
 		if (expression._tag === "TomlTableHeader" || expression._tag === "TomlArrayTableHeader") break;
-		if (expression._tag === "TomlKeyValue") end = expression.offset + expression.length;
+		if (expression._tag === "TomlKeyValue") {
+			end = expression.offset + expression.length;
+			last = index;
+		}
 	}
-	return end;
+	const next = expressions[last + 1];
+	return next !== undefined && next._tag === "TomlTrivia" && next.offset === end
+		? end + leadingCommentLength(next.text)
+		: end;
 };
 
 const without = (table: unknown, key: string): Raw => {
@@ -200,7 +248,10 @@ const checkoutsOf = (value: unknown): unknown =>
  * (parsed) unchanged. A file whose layout cannot take the table (an inline `checkouts`) fails
  * `layout-unsupported`; one that is not TOML fails `config-unparseable`; a name the file already declares fails
  * `name-exists`. Keys are written in the order `repo`, `url`, `path`, `kind`, `branch`, `bundles`, `access`,
- * `purpose`; absent options are not written; strings are basic strings.
+ * `purpose`; absent options are not written; the values are rendered by the kit's `Toml.stringifyResult`. Comments
+ * directly under the last key of the last `[checkouts...]` table stay with that table (the new one follows them);
+ * comments after a blank line belong to what follows. One blank line separates the new table from what is before and
+ * after it.
  *
  * @public
  */
@@ -210,12 +261,6 @@ export const declareCheckoutText = (
 ): Result.Result<string, DeclareCheckoutError> => {
 	const name = declaration.name;
 	const raw = rawOf(declaration);
-	const wrongText = Object.values(raw)
-		.flat()
-		.find((item) => LONE_SURROGATE.test(String(item)));
-	if (wrongText !== undefined) {
-		return Result.fail(refused("value-invalid", name, "a value holds an unpaired surrogate, which TOML cannot carry"));
-	}
 	const parsed = Toml.parseResult(text);
 	if (Result.isFailure(parsed)) return Result.fail(refused("config-unparseable", name, parsed.failure.message));
 	const checkouts = checkoutsOf(parsed.success);
@@ -229,13 +274,25 @@ export const declareCheckoutText = (
 	const offset = insertionOffset(text, document.success);
 	const before = text.slice(0, offset);
 	const after = text.slice(offset);
-	const table = [`[checkouts.${name}]`, ...Object.entries(raw).map(([key, value]) => `${key} = ${renderValue(value)}`)]
-		.map((line) => `${line}${newline}`)
-		.join("");
-	// One blank line between what came before and the table; none at the start of a document.
+	// The kit renders an unpaired surrogate as is, and a UTF-8 write would turn it into U+FFFD: refuse it here.
+	if (
+		Object.values(raw)
+			.flat()
+			.some((item) => /[\uD800-\uDFFF]/u.test(String(item)))
+	) {
+		return Result.fail(refused("value-invalid", name, "a value holds an unpaired surrogate, which TOML cannot carry"));
+	}
+	// The values are rendered by the kit (`Toml.stringifyResult`), as a table named `<name>`; its header becomes
+	// `[checkouts.<name>]`. A value TOML cannot carry (an unpaired surrogate) fails here.
+	const rendered = Toml.stringifyResult({ [name]: raw }, { newline });
+	if (Result.isFailure(rendered)) return Result.fail(refused("value-invalid", name, rendered.failure.message));
+	const table = `[checkouts.${name}]${rendered.success.slice(`[${name}]`.length)}`;
+	// One blank line between what came before and the table (none at the start of a document), and one between the
+	// table and whatever follows it: a header is never glued to it.
 	const lead =
 		before === "" ? "" : `${before.endsWith("\n") ? "" : newline}${/(\r?\n){2}$/.test(before) ? "" : newline}`;
-	const next = `${before}${lead}${table}${after}`;
+	const trail = after === "" || /^\r?\n/.test(after) ? "" : newline;
+	const next = `${before}${lead}${table}${trail}${after}`;
 
 	const proven = Toml.parseResult(next);
 	if (Result.isFailure(proven)) {
@@ -270,10 +327,44 @@ export const declareCheckoutText = (
 const isRefusal = (error: PlatformError.PlatformError): boolean =>
 	error.reason._tag === "PermissionDenied" && error.reason.module === "AtomicFile";
 
+/** A confined read or write refused the file: it is a symbolic link (anything above it that is a link is followed). */
+const linkRefusal = (file: string) =>
+	refused(
+		"config-link",
+		"",
+		`${file} is a symbolic link; okfit does not write through links: edit the file it points to, or pass --config <that file>`,
+	);
+
+/** A file-system failure on the config, as a typed error in words; no raw platform text, no temp-file path. */
+const ioError = (
+	file: string,
+	action: "read" | "write",
+	error: PlatformError.PlatformError,
+): Effect.Effect<never, CheckoutConfigIoError, FileSystem.FileSystem> =>
+	Effect.gen(function* () {
+		const fs = yield* FileSystem.FileSystem;
+		const directory = yield* fs.stat(file).pipe(
+			Effect.map((info) => info.type === "Directory"),
+			Effect.orElseSucceed(() => false),
+		);
+		const tag = error.reason._tag;
+		return yield* new CheckoutConfigIoError({
+			path: file,
+			action,
+			cause: directory
+				? "not-a-file"
+				: tag === "PermissionDenied"
+					? "permission-denied"
+					: tag === "NotFound"
+						? "not-found"
+						: "other",
+		});
+	});
+
 /**
  * Reads a config file as `declareCheckoutText` needs it: the text exactly as on disk (a byte order mark kept), `None`
- * when the file is absent. The read stays inside the file's own directory and refuses a link at the file or under it
- * (`config-link`).
+ * when the file is absent. The read is confined to the file's own directory and refuses a symbolic link at the file
+ * (`config-link`); a failure of the file system is a {@link CheckoutConfigIoError}.
  *
  * @public
  */
@@ -281,7 +372,7 @@ export const readDeclaringConfig = (
 	file: string,
 ): Effect.Effect<
 	Option.Option<string>,
-	DeclareCheckoutError | PlatformError.PlatformError,
+	DeclareCheckoutError | CheckoutConfigIoError,
 	FileSystem.FileSystem | Path.Path
 > =>
 	Effect.gen(function* () {
@@ -290,21 +381,28 @@ export const readDeclaringConfig = (
 			Effect.map(({ text }) => Option.some(text)),
 			Effect.catchTag(
 				"PlatformError",
-				(error): Effect.Effect<Option.Option<string>, DeclareCheckoutError | PlatformError.PlatformError> =>
+				(
+					error,
+				): Effect.Effect<Option.Option<string>, DeclareCheckoutError | CheckoutConfigIoError, FileSystem.FileSystem> =>
 					error.reason._tag === "NotFound"
 						? Effect.succeed(Option.none<string>())
 						: isRefusal(error)
-							? Effect.fail(refused("config-link", "", `${file} cannot be written: ${error.message}`))
-							: Effect.fail(error),
+							? Effect.fail(linkRefusal(file))
+							: ioError(file, "read", error),
 			),
 		);
 	});
 
 /**
- * Writes `next` to `file`: an atomic replace confined to the file's directory (a link at the file, or under a linked
- * directory that leaves it, is refused as `config-link`; nothing is written through it). Before writing, the file is
- * read again: when it is not `expected` (the text the edit was computed from, `None` for an absent file) nothing is
- * written and {@link CheckoutConfigChangedError} fails.
+ * Writes `next` to `file`: an atomic replace confined to the file's directory (a symbolic link at the file is refused
+ * as `config-link`; nothing is written through it). Before writing, the file is read again: when it is not `expected`
+ * (the text the edit was computed from, `None` for an absent file) nothing is written and
+ * {@link CheckoutConfigChangedError} fails. A failure of the file system is a {@link CheckoutConfigIoError}.
+ *
+ * @remarks
+ * A directory ABOVE the file that is a symbolic link is followed, as a link the consumer holds is everywhere in okfit
+ * (`--config linked/okfit.toml` edits the real file behind `linked`); only a link at the file itself is refused.
+ * This function takes no lock: {@link declareCheckout} does.
  *
  * @public
  */
@@ -314,23 +412,144 @@ export const writeDeclaredConfig = (input: {
 	readonly next: string;
 }): Effect.Effect<
 	void,
-	DeclareCheckoutError | CheckoutConfigChangedError | PlatformError.PlatformError,
+	DeclareCheckoutError | CheckoutConfigChangedError | CheckoutConfigIoError,
 	FileSystem.FileSystem | Path.Path
 > =>
 	Effect.gen(function* () {
 		const path = yield* Path.Path;
 		const now = yield* readDeclaringConfig(input.file);
 		if (Option.getOrUndefined(now) !== Option.getOrUndefined(input.expected)) {
-			return yield* new CheckoutConfigChangedError({ path: input.file });
+			return yield* new CheckoutConfigChangedError({ path: input.file, afterWrite: false });
 		}
 		yield* AtomicFile.write(input.file, input.next, { confineTo: path.dirname(input.file) }).pipe(
 			Effect.catchTag(
 				"PlatformError",
-				(error): Effect.Effect<never, DeclareCheckoutError | PlatformError.PlatformError> =>
-					isRefusal(error)
-						? Effect.fail(refused("config-link", "", `${input.file} cannot be written: ${error.message}`))
-						: Effect.fail(error),
+				(error): Effect.Effect<never, DeclareCheckoutError | CheckoutConfigIoError, FileSystem.FileSystem> =>
+					isRefusal(error) ? Effect.fail(linkRefusal(input.file)) : ioError(input.file, "write", error),
 			),
+		);
+	});
+
+/** The lock file beside a config: `<config file name>.okfit-lock`. Not a config name, so discovery and `validate` never see it. */
+const lockPathOf = (file: string): string => `${file}.okfit-lock`;
+
+class LockHeld extends Schema.TaggedError<LockHeld>()("LockHeld", {}) {}
+
+/**
+ * Takes the lock for `file` for the rest of the scope: an exclusive create (`open` with `wx`, `O_CREAT | O_EXCL`, which
+ * fails on any existing entry and does not follow a link at the final component) holding `<owner> <ISO time>`,
+ * retried a few times, then released on success, failure and interruption.
+ */
+const holdLock = (
+	file: string,
+	options: { readonly attempts: number; readonly interval: Duration.Input; readonly owner: string },
+) =>
+	Effect.acquireRelease(
+		Effect.gen(function* () {
+			const fs = yield* FileSystem.FileSystem;
+			const lock = lockPathOf(file);
+			const take = Effect.gen(function* () {
+				const millis = yield* Effect.clockWith((clock) => clock.currentTimeMillis);
+				const body = new TextEncoder().encode(`${options.owner} ${new Date(millis).toISOString()}\n`);
+				yield* Effect.scoped(
+					Effect.gen(function* () {
+						const handle = yield* fs.open(lock, { flag: "wx" });
+						yield* handle.writeAll(body);
+					}),
+				);
+			}).pipe(
+				Effect.catchTag(
+					"PlatformError",
+					(error): Effect.Effect<never, LockHeld | CheckoutConfigIoError, FileSystem.FileSystem> =>
+						error.reason._tag === "AlreadyExists" ? Effect.fail(new LockHeld()) : ioError(file, "write", error),
+				),
+			);
+			yield* take.pipe(
+				Effect.retry({
+					schedule: Schedule.spaced(options.interval),
+					times: options.attempts,
+					while: (error) => error._tag === "LockHeld",
+				}),
+				Effect.catchTag("LockHeld", () => Effect.fail(new CheckoutConfigLockedError({ path: file, lock }))),
+			);
+			return lock;
+		}),
+		(lock) => Effect.flatMap(FileSystem.FileSystem, (fs) => fs.remove(lock, { force: true })).pipe(Effect.ignore),
+	);
+
+/** Whether `text` holds a `[checkouts.<name>]` table. */
+const holdsTable = (text: string, name: string): boolean => {
+	const parsed = Toml.parseResult(text);
+	if (Result.isFailure(parsed)) return false;
+	const table = checkoutsOf(parsed.success);
+	return typeof table === "object" && table !== null && Object.hasOwn(table, name);
+};
+
+/**
+ * Adds the declaration's table to `file` as one serialised edit: it takes the lock file beside the config
+ * (`<file>.okfit-lock`, exclusive create, retried for about two seconds, released on success, failure and
+ * interruption), reads the config, computes the new text with {@link declareCheckoutText}, writes it (confined, atomic,
+ * refusing a file that changed since it was read) and reads it back to confirm the new table is there. A file that is
+ * absent is created.
+ *
+ * @remarks
+ * Two `okfit bundles add` runs on one file cannot lose a table: the second waits for the first, or fails with
+ * {@link CheckoutConfigLockedError} having written nothing. A leftover lock (a killed process) is reported with the
+ * file to delete; it is not a config name, so discovery and `okfit validate` ignore it. `options.owner` is written into
+ * the lock beside the time (the front end passes its process id; the engine reads no process).
+ *
+ * @public
+ */
+export const declareCheckout = Effect.fn("Checkouts.declare")(function* (input: {
+	readonly file: string;
+	readonly declaration: CheckoutDeclaration;
+	readonly lock?: {
+		readonly attempts?: number;
+		readonly interval?: Duration.Input;
+		readonly owner?: string;
+	};
+}) {
+	const lock = {
+		attempts: input.lock?.attempts ?? 10,
+		interval: input.lock?.interval ?? Duration.millis(200),
+		owner: input.lock?.owner ?? "okfit",
+	};
+	yield* Effect.scoped(
+		Effect.gen(function* () {
+			yield* holdLock(input.file, lock);
+			const current = yield* readDeclaringConfig(input.file);
+			const next = declareCheckoutText(
+				Option.getOrElse(current, () => ""),
+				input.declaration,
+			);
+			if (Result.isFailure(next)) return yield* next.failure;
+			yield* writeDeclaredConfig({ file: input.file, expected: current, next: next.success });
+			const after = yield* readDeclaringConfig(input.file);
+			if (!Option.exists(after, (text) => holdsTable(text, input.declaration.name))) {
+				return yield* new CheckoutConfigChangedError({ path: input.file, afterWrite: true });
+			}
+		}),
+	);
+});
+
+/**
+ * Whether the declaration's `url` or `repo` carries a credential: a URL with a password, a query, or a user on an http
+ * or https URL (a token used as the user), or any form the kit's `GitRemote.redactText` changes. An scp address
+ * (`git@host:a/b`) and an ssh URL with a user and no password are not credentials.
+ *
+ * @public
+ */
+export const declarationHoldsCredential = (declaration: CheckoutDeclaration): boolean =>
+	[declaration.repo, ...(Option.isSome(declaration.url) ? [declaration.url.value] : [])].some((text) => {
+		const parsed = GitRemote.parse(text.trim());
+		if (Option.isNone(parsed)) return false;
+		const form = parsed.value;
+		if (form._tag !== "GitRemoteUrl") return GitRemote.redactText(text.trim()) !== text.trim();
+		// `format` is verbatim but for the password, which the parse drops: a difference is a password.
+		return (
+			GitRemote.format(form) !== text.trim() ||
+			form.path.includes("?") ||
+			(form.user !== undefined && /^https?$/i.test(form.scheme))
 		);
 	});
 
@@ -371,7 +590,17 @@ export const validateDeclaration = (input: {
 			return yield* refused(
 				"name-reserved",
 				name,
-				`"${name}" is a subcommand of okfit bundles, so a checkout named that could not be addressed; pick another name with --name`,
+				name === "constructor"
+					? `"constructor" is a prototype key, which the config merge drops (a checkout so named vanishes once a local config exists); pick another name with --name`
+					: `"${name}" is a subcommand of okfit bundles, so a checkout named that could not be addressed; pick another name with --name`,
+			);
+		}
+		// The project config is committed (a submodule's url is copied into .gitmodules): never a credential there.
+		if (!local && declarationHoldsCredential(declaration)) {
+			return yield* refused(
+				"credential",
+				name,
+				"the repository or --url holds a credential, and the project config is committed (for a submodule it is copied into .gitmodules); declare it with --local, use an ssh URL, or give git a credential helper instead",
 			);
 		}
 		for (const [file, config] of [

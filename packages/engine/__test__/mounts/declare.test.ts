@@ -9,6 +9,7 @@ import type { CheckoutDeclaration, MountPlumbing } from "@okfit/engine";
 import {
 	CheckoutConfigChangedError,
 	DeclareCheckoutError,
+	declarationHoldsCredential,
 	declareCheckoutText,
 	readDeclaringConfig,
 	validateDeclaration,
@@ -352,6 +353,26 @@ describe("validateDeclaration: refusals leave a config the engine would accept u
 		),
 	);
 
+	it.effect(
+		"a credential in the url is refused for the project config without echoing it, and allowed for the local one",
+		() =>
+			withDir("okfit-declare-", (dir) =>
+				Effect.gen(function* () {
+					initRepo(dir);
+					yield* writeTree(dir, { "okfit.toml": PROJECT });
+					const url = Option.some("https://user:s3cr3t@example.invalid/a/b.git");
+					const error = yield* refusalOf(dir, { url });
+					assert.instanceOf(error, DeclareCheckoutError);
+					if (error instanceof DeclareCheckoutError) {
+						assert.strictEqual(error.code, "credential");
+						assert.notInclude(error.message, "s3cr3t");
+						assert.include(error.message, "--local");
+					}
+					yield* provided(validate(dir, { url, kind: "clone" }, true));
+				}),
+			),
+	);
+
 	it.effect("a submodule cannot be declared in the local file", () =>
 		withDir("okfit-declare-", (dir) =>
 			Effect.gen(function* () {
@@ -471,4 +492,91 @@ describe("round trip: declare, write, resolve", () => {
 			}),
 		),
 	);
+});
+
+describe("declareCheckoutText: where the table goes", () => {
+	it("a comment directly under the last key of the last checkouts table stays with that table: the new table follows it, a blank line before the next table", () => {
+		const old = '[checkouts.a]\nrepo = "o/a"\npath = "a"\nkind = "clone"\n# about a\n[lint]\nx = 1\n';
+		assert.strictEqual(
+			ok(old),
+			`[checkouts.a]\nrepo = "o/a"\npath = "a"\nkind = "clone"\n# about a\n\n${TABLE}\n[lint]\nx = 1\n`,
+		);
+	});
+
+	it("never glues the new table to a following header", () => {
+		const old = '[checkouts.a]\nrepo = "o/a"\npath = "a"\nkind = "clone"\n[lint]\nx = 1\n';
+		const next = ok(old);
+		assert.strictEqual(next, `[checkouts.a]\nrepo = "o/a"\npath = "a"\nkind = "clone"\n\n${TABLE}\n[lint]\nx = 1\n`);
+	});
+
+	it("comments under the last key and then the end of the file: the table goes after the comments", () => {
+		const old = '[checkouts.a]\nrepo = "o/a"\npath = "a"\n# one\n# two\n';
+		assert.strictEqual(ok(old), `${old}\n${TABLE}`);
+	});
+
+	it("a comment separated from the last key by a blank line belongs to what follows: the table goes before it", () => {
+		const old = '[checkouts.a]\nrepo = "o/a"\npath = "a"\n\n# about lint\n[lint]\nx = 1\n';
+		assert.strictEqual(ok(old), `[checkouts.a]\nrepo = "o/a"\npath = "a"\n\n${TABLE}\n# about lint\n[lint]\nx = 1\n`);
+	});
+
+	it("outside the inserted block the text is byte-identical (checked by removing the block)", () => {
+		const olds = [
+			'[checkouts.a]\nrepo = "o/a"\npath = "a"\n# c\n[lint]\nx = 1\n',
+			'[checkouts.a]\nrepo = "o/a"\npath = "a"\n\n# about lint\n[lint]\nx = 1\n',
+			"# only a comment",
+			"x = 1\n\n\n",
+		];
+		for (const old of olds) {
+			const next = ok(old);
+			// the block is the table plus the blank line(s) the splice added around it
+			const start = next.indexOf("[checkouts.shared]");
+			const end = start + TABLE.length;
+			const removed = `${next.slice(0, start)}${next.slice(end)}`;
+			assert.strictEqual(removed.replace(/\n+/g, "\n").trimEnd(), old.replace(/\n+/g, "\n").trimEnd(), old);
+		}
+	});
+});
+
+describe("declareCheckoutText: lines and look-alikes", () => {
+	it("a file of mixed line endings keeps every one of them; the table uses the dominant one", () => {
+		const lfDominant = "a = 1\nb = 2\r\nc = 3\nd = 4\n";
+		assert.strictEqual(ok(lfDominant), `${lfDominant}\n${TABLE}`);
+		const crlfDominant = "a = 1\r\nb = 2\nc = 3\r\nd = 4\r\n";
+		assert.strictEqual(ok(crlfDominant), `${crlfDominant}\r\n${TABLE.replaceAll("\n", "\r\n")}`);
+	});
+
+	it("header-looking text in a multi-line string or a comment is not a checkouts table", () => {
+		const inString = 'note = """\n[checkouts.zzz]\nrepo = "x"\n"""\n';
+		assert.strictEqual(ok(inString), `${inString}\n${TABLE}`);
+		const inComment = '[bundle]\npath = "okf"\n# [checkouts.fake]\n';
+		assert.strictEqual(ok(inComment), `${inComment}\n${TABLE}`);
+	});
+
+	it("a key named checkouts inside another table is not the checkouts table", () => {
+		const old = "[other]\ncheckouts = 1\n";
+		assert.strictEqual(ok(old), `${old}\n${TABLE}`);
+	});
+
+	it("a value with a lone surrogate is refused, not written (the kit renders it as is)", () => {
+		assert.strictEqual(refusal("", { purpose: Option.some("a\uD800b") }).code, "value-invalid");
+	});
+});
+
+describe("declarationHoldsCredential", () => {
+	const holds = (over: Partial<CheckoutDeclaration>) => declarationHoldsCredential(declaration(over));
+
+	it("an https URL with user and password, or a token alone, is a credential", () => {
+		assert.isTrue(holds({ url: Option.some("https://user:tok@github.com/o/n.git") }));
+		assert.isTrue(holds({ url: Option.some("https://ghp_token@github.com/o/n.git") }));
+		assert.isTrue(holds({ url: Option.some("https://github.com/o/n.git?token=abc") }));
+		assert.isTrue(holds({ repo: "https://user:tok@github.com/o/n.git" }));
+	});
+
+	it("an scp address, an ssh URL with a user, a file URL and a plain identity are not", () => {
+		assert.isFalse(holds({ url: Option.some("git@host:a/b") }));
+		assert.isFalse(holds({ url: Option.some("ssh://git@host/a/b") }));
+		assert.isFalse(holds({ url: Option.some("file:///srv/r.git") }));
+		assert.isFalse(holds({ repo: "acme/shared" }));
+		assert.isFalse(holds({ url: Option.none() }));
+	});
 });

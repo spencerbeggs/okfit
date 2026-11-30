@@ -76,6 +76,7 @@ export type { GitignoreStep } from "./init/gitignore.js";
 export {
 	LOCAL_CONFIG_IGNORE_COMMENT,
 	LOCAL_CONFIG_IGNORE_PATTERNS,
+	ensureConfigFileIgnored,
 	ensureLocalConfigIgnored,
 } from "./init/gitignore.js";
 export type { ScaffoldFile, ScaffoldOptions } from "./init/scaffold.js";
@@ -94,9 +95,13 @@ export { applyMigrationFixes, planMigrationFixes } from "./migrate/fix.js";
 export type { CheckoutDeclaration } from "./mounts/declare.js";
 export {
 	CheckoutConfigChangedError,
+	CheckoutConfigIoError,
+	CheckoutConfigLockedError,
 	DeclareCheckoutCode,
 	DeclareCheckoutError,
 	RESERVED_CHECKOUT_NAMES,
+	declarationHoldsCredential,
+	declareCheckout,
 	declareCheckoutText,
 	readDeclaringConfig,
 	validateDeclaration,
