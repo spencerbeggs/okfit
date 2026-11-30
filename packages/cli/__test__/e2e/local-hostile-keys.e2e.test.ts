@@ -1,5 +1,5 @@
 // A local config file whose table names are prototype members (`__proto__`, `constructor`, ...) is ordinary data:
-// the run ends with a finding or a typed config error, never a crash, exactly as when the project file holds them.
+// the run ends with a finding or a typed config error (a reserved name is exit 64), never a crash, exactly as when the project file holds them.
 
 import { assert, describe, it } from "@effect/vitest";
 import { Effect } from "effect";
@@ -39,7 +39,8 @@ describe("prototype-member table names in the config files", () => {
 						const where = `${name}: ${shape(name)}`;
 						assert.notInclude(result.stderr, "TypeError", where);
 						assert.notInclude(result.stderr, "ERR_INVALID_ARG_TYPE", where);
-						assert.include([0, 1, 3], result.exitCode, `${where} exited ${result.exitCode}: ${result.stderr}`);
+						// 64: a reserved name (`constructor`, `prototype`, `__proto__`) in a name-keyed table is a refused config
+						assert.include([0, 1, 3, 64], result.exitCode, `${where} exited ${result.exitCode}: ${result.stderr}`);
 					}
 				}
 			}

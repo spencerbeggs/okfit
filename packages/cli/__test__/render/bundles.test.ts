@@ -16,6 +16,7 @@ const EXPECTED_WORDS: Record<BundlesReason, string> = {
 	detached: "HEAD is detached",
 	"url-mismatch": "it is wired to a different remote than the one declared",
 	"not-a-repository": "the directory exists but is not a git repository",
+	"not-mounted": "not mounted",
 	"in-progress": "a git operation is in progress",
 	"ignored-files": "the sparse change would delete ignored files",
 	"local-config": "its own git config sets keys okfit cannot vouch for",
@@ -299,7 +300,12 @@ describe("humanBundles: the outcome line of mount and update", () => {
 			const lines = humanBundles([checkoutReport({ action: Option.some("skipped"), reason: Option.some(reason) })], {
 				mode: "update",
 			});
-			assert.strictEqual(lines[0], `skipped shared: ${EXPECTED_WORDS[reason]}`);
+			// a checkout that is not mounted is told what mounts it
+			const words =
+				reason === "not-mounted"
+					? `${EXPECTED_WORDS[reason]} (run okfit bundles mount shared)`
+					: EXPECTED_WORDS[reason];
+			assert.strictEqual(lines[0], `skipped shared: ${words}`);
 			assert.strictEqual(lines.length, 3);
 		});
 	}
@@ -595,5 +601,75 @@ describe("humanBundles: long names", () => {
 			}).join("\n"),
 			`changes: ${exact}\n`.trimEnd(),
 		);
+	});
+});
+
+describe("humanBundles: a git failure on a row", () => {
+	const failed = checkoutReport({
+		git: Option.none(),
+		error: Option.some("git fetch failed (exit 128): fatal: bad object\nsecond line"),
+	});
+
+	it("the list says `failed` above the row, on one line, as mount and update do", () => {
+		assert.deepStrictEqual(humanBundles([failed], { mode: "list" }), [
+			"failed shared: git fetch failed (exit 128): fatal: bad object second line",
+			HEADER,
+			"  present",
+		]);
+		assert.deepStrictEqual(humanBundles([failed], { mode: "update" }).slice(0, 1), [
+			"failed shared: git fetch failed (exit 128): fatal: bad object second line",
+		]);
+	});
+
+	it("the list says nothing of a row with no error", () => {
+		assert.strictEqual(humanBundles([checkoutReport({})], { mode: "list" })[0], HEADER);
+	});
+});
+
+describe("humanBundles: update of a checkout that is not mounted", () => {
+	it("says so and what to run, not that a directory is not a repository", () => {
+		assert.deepStrictEqual(
+			humanBundles(
+				[
+					checkoutReport({
+						state: "missing",
+						git: Option.none(),
+						action: Option.some("skipped"),
+						reason: Option.some("not-mounted"),
+					}),
+				],
+				{ mode: "update" },
+			),
+			["skipped shared: not mounted (run okfit bundles mount shared)", HEADER, "  missing"],
+		);
+	});
+});
+
+describe("humanBundles: a checkout with no commits", () => {
+	it("says `no commits yet`, not that there is no branch to compare with", () => {
+		assert.deepStrictEqual(
+			humanBundles(
+				[checkoutReport({ kind: "clone", git: Option.some(gitState({ head: "", following: "", fetched: false })) })],
+				{ mode: "list" },
+			),
+			["shared  savvy-web/okf-sandbox  bundles/shared  clone  read-write", "  present, no commits yet"],
+		);
+	});
+});
+
+describe("humanBundles: the cut falls between code points", () => {
+	it("never splits an astral character at the 80-character cut", () => {
+		// 78 letters, then an emoji (two UTF-16 units) straddling the cut, then more
+		const name = `${"x".repeat(78)}\u{1F600}\u{1F600}tail`;
+		const lines = humanBundles(
+			[checkoutReport({ git: Option.some(gitState({ dirty: true, dirtyPaths: [name], fetchedNow: true })) })],
+			{ mode: "list" },
+		);
+		const shown = lines[1]?.split("uncommitted changes: ")[1] ?? "";
+		assert.strictEqual(shown, `${"x".repeat(78)}\u{1F600}\u2026`);
+		assert.isFalse(shown.includes("\uFFFD"));
+		assert.strictEqual(Array.from(shown).length, 80);
+		// no lone surrogate anywhere in the output
+		assert.isTrue(lines.every((line) => line === line.toWellFormed()));
 	});
 });

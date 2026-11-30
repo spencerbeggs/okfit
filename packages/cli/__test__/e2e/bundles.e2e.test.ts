@@ -1372,9 +1372,9 @@ describe("okfit bundles: a set that cannot exist after the write", () => {
 			]);
 			const stderr = linesOf(mount.stderr);
 			assert.isTrue(stderr[0]?.startsWith(`error: ${DUPLICATE}`), mount.stderr);
-			assert.isTrue(
-				stderr.some((line) => line.startsWith("hint: ") && line.includes("each hold it")),
-				mount.stderr,
+			assert.include(
+				stderr,
+				'hint: checkouts alpha and beta each hold a bundle named "plan"; set bundles = [...] on one of them to take only the bundles you want',
 			);
 			assert.strictEqual(stderr.at(-1), TAIL);
 			// the checkouts really are on disk
@@ -1518,9 +1518,165 @@ describe("okfit bundles: git cannot be asked about the project's own repository"
 					assert.strictEqual(envelope.exit_code, 1);
 					assert.strictEqual(envelope.error.tag, "ProjectGitError");
 					assert.include(envelope.error.message, "gitfile does not point to a valid repository");
+					// git's own text ends in a newline; the message does not
+					assert.isFalse(envelope.error.message.endsWith("\n"), JSON.stringify(envelope.error.message));
 				}
 				// nothing was cloned
 				assert.isFalse(existsSync(join(sandbox.cwd, "co", "alpha")));
 			}),
 	);
+});
+
+describe("okfit bundles: a failure on one checkout is said in the text list", () => {
+	/** A mounted clone whose remote now advertises a ref that names no object: a fetch fails as a git error, not a refusal. */
+	const corrupt = () =>
+		Effect.gen(function* () {
+			const sandbox = yield* sandboxOf();
+			const bad = yield* makeRemote(remotesDir(sandbox), remoteFiles("bad"), { name: "bad" });
+			const ok = yield* makeRemote(remotesDir(sandbox), remoteFiles("ok"), { name: "ok" });
+			yield* Effect.promise(() =>
+				writeConsumer(sandbox, [
+					{ name: "bad", url: bad.url, path: "co/bad", kind: "clone" },
+					{ name: "ok", url: ok.url, path: "co/ok", kind: "clone" },
+				]),
+			);
+			assert.strictEqual((yield* run(sandbox, ["bundles", "mount"])).exitCode, 0);
+			yield* Effect.promise(() =>
+				writeFile(join(bad.path, "refs", "heads", "main"), "0000000000000000000000000000000000000001\n"),
+			);
+			return sandbox;
+		});
+
+	it.effect(
+		"`bundles --fetch` prints `failed <name>: <git's line>` above the row, exits 1, and the other row is still fine",
+		() =>
+			Effect.gen(function* () {
+				const sandbox = yield* corrupt();
+				const list = yield* run(sandbox, ["bundles", "--fetch"]);
+				assert.strictEqual(list.exitCode, 1, list.stderr);
+				const lines = linesOf(list.stdout);
+				const failed = lines.findIndex((line) => line.startsWith("failed bad: "));
+				assert.isAtLeast(failed, 0, list.stdout);
+				assert.include(lines[failed] ?? "", "fatal: git upload-pack: not our ref");
+				assert.isTrue((lines[failed + 1] ?? "").startsWith("bad  github.com/acme/bad  co/bad  clone"), list.stdout);
+				assert.isFalse(lines.some((line) => line.startsWith("failed ok")));
+				assert.include(lines, "  present, up to date with origin/main");
+				// control: without --fetch nothing is attempted, so nothing failed and the exit is 0
+				const plain = yield* run(sandbox, ["bundles"]);
+				assert.strictEqual(plain.exitCode, 0, plain.stderr);
+				assert.isFalse(plain.stdout.includes("failed"));
+				// and the JSON said so already
+				const json = envelopeOf(yield* run(sandbox, ["bundles", "--fetch", "--format", "json"]));
+				assert.strictEqual(json.exit_code, 1);
+				assert.include(json.checkouts[0]?.error ?? "", "not our ref");
+			}),
+	);
+
+	it.effect("`update` says the same line", () =>
+		Effect.gen(function* () {
+			const sandbox = yield* corrupt();
+			const update = yield* run(sandbox, ["bundles", "update"]);
+			assert.strictEqual(update.exitCode, 1, update.stderr);
+			assert.isTrue(
+				linesOf(update.stdout).some((line) => line.startsWith("failed bad: ")),
+				update.stdout,
+			);
+			assert.include(linesOf(update.stdout), "unchanged ok");
+		}),
+	);
+});
+
+describe("okfit bundles update: something that is not mounted", () => {
+	it.effect("says `not mounted` with what to run, exits 0 and writes nothing", () =>
+		Effect.gen(function* () {
+			const sandbox = yield* sandboxOf();
+			const a = yield* makeRemote(remotesDir(sandbox), remoteFiles("a"), { name: "a" });
+			yield* Effect.promise(() =>
+				writeConsumer(sandbox, [{ name: "alpha", url: a.url, path: "co/alpha", kind: "clone" }]),
+			);
+			const before = yield* Effect.promise(() => snapshot(sandbox.cwd));
+			const update = yield* run(sandbox, ["bundles", "update"]);
+			assert.strictEqual(update.exitCode, 0, update.stderr);
+			assert.deepStrictEqual(linesOf(update.stdout), [
+				"skipped alpha: not mounted (run okfit bundles mount alpha)",
+				"alpha  github.com/acme/alpha  co/alpha  clone  read-write",
+				"  missing",
+			]);
+			assert.isFalse(existsSync(join(sandbox.cwd, "co", "alpha")));
+			assert.deepStrictEqual(yield* Effect.promise(() => snapshot(sandbox.cwd)), before);
+			const json = envelopeOf(yield* run(sandbox, ["bundles", "update", "--format", "json"]));
+			assert.strictEqual(json.exit_code, 0);
+			assert.strictEqual(json.checkouts[0]?.reason, "not-mounted");
+			assert.strictEqual(json.checkouts[0]?.action, "skipped");
+			// control: a directory of other things is still the other reason, with its own words
+			yield* Effect.promise(async () => {
+				await mkdir(join(sandbox.cwd, "co", "alpha"), { recursive: true });
+				await writeFile(join(sandbox.cwd, "co", "alpha", "mine.md"), "mine");
+			});
+			const other = yield* run(sandbox, ["bundles", "update"]);
+			assert.strictEqual(other.exitCode, 0, other.stderr);
+			assert.include(other.stdout, "skipped alpha: the directory exists but is not a git repository");
+		}),
+	);
+});
+
+describe("okfit bundles: a checkout with no commits", () => {
+	it.effect("reads `no commits yet`", () =>
+		Effect.gen(function* () {
+			const sandbox = yield* sandboxOf();
+			const a = yield* makeRemote(remotesDir(sandbox), remoteFiles("a"), { name: "a" });
+			yield* Effect.promise(() =>
+				writeConsumer(sandbox, [{ name: "alpha", url: a.url, path: "co/alpha", kind: "clone" }]),
+			);
+			yield* Effect.promise(() => mkdir(join(sandbox.cwd, "co", "alpha"), { recursive: true }));
+			git(join(sandbox.cwd, "co", "alpha"), ["init", "-q", "-b", "main"]);
+			const list = yield* run(sandbox, ["bundles"]);
+			assert.strictEqual(list.exitCode, 0, list.stderr);
+			assert.include(linesOf(list.stdout), "  present, no commits yet");
+		}),
+	);
+});
+
+describe("okfit: a reserved name in the config", () => {
+	const tables: ReadonlyArray<readonly [string, string, string]> = [
+		["checkout", "constructor", '[checkouts.constructor]\nrepo = "o/r"\npath = "x"\n'],
+		["bundle", "prototype", '[bundles.prototype]\npath = "x"\n'],
+		["reference", "constructor", '[references.constructor]\nrepo = "o/r"\n'],
+		["tag", "__proto__", '[tags.__proto__]\ndescription = "d"\n'],
+	];
+	for (const [kind, name, table] of tables) {
+		it.effect(`${kind} ${name}: refused by bundles and validate with exit 64, with and without a local file`, () =>
+			Effect.gen(function* () {
+				const sandbox = yield* sandboxOf();
+				yield* Effect.promise(async () => {
+					await mkdir(join(sandbox.cwd, "okf"), { recursive: true });
+					await writeFile(join(sandbox.cwd, "okf", "index.md"), "# Index\n");
+					await writeFile(join(sandbox.cwd, "okfit.toml"), `[bundle]\npath = "okf"\nprofile = "none"\n\n${table}`);
+				});
+				for (const withLocal of [false, true]) {
+					if (withLocal) yield* Effect.promise(() => writeFile(join(sandbox.cwd, "okfit.local.toml"), ""));
+					for (const args of [["bundles"], ["validate"], ["bundles", "--format", "json"]]) {
+						const result = yield* run(sandbox, args);
+						const what = `${args.join(" ")} (local file: ${String(withLocal)})`;
+						assert.strictEqual(result.exitCode, 64, `${what}: ${result.stderr}`);
+						assert.include(result.stderr, `the name "${name}" cannot be used for a ${kind}; rename it`, what);
+						if (args.includes("json")) {
+							const envelope = JSON.parse(result.stdout) as { exit_code: number; error: { tag: string } };
+							assert.strictEqual(envelope.exit_code, 64);
+							assert.strictEqual(envelope.error.tag, "BundleSetConfigError");
+						}
+					}
+				}
+				// control: the same table under an ordinary name is accepted
+				yield* Effect.promise(() =>
+					writeFile(
+						join(sandbox.cwd, "okfit.toml"),
+						`[bundle]\npath = "okf"\nprofile = "none"\n\n${table.replace(name, "ordinary")}`,
+					),
+				);
+				const fine = yield* run(sandbox, ["validate"]);
+				assert.notStrictEqual(fine.exitCode, 64, fine.stderr);
+			}),
+		);
+	}
 });

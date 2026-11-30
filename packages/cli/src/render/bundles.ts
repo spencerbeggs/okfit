@@ -38,6 +38,7 @@ export const REASON_WORDS: Readonly<Record<BundlesReason, string>> = {
 	detached: "HEAD is detached",
 	"url-mismatch": "it is wired to a different remote than the one declared",
 	"not-a-repository": "the directory exists but is not a git repository",
+	"not-mounted": "not mounted",
 	"in-progress": "a git operation is in progress",
 	"ignored-files": "the sparse change would delete ignored files",
 	"local-config": "its own git config sets keys okfit cannot vouch for",
@@ -54,8 +55,9 @@ const WIDTH = 80;
 
 /** `text` on one line, at most {@link WIDTH} characters. */
 const short = (text: string): string => {
-	const line = oneLine(text);
-	return line.length > WIDTH ? `${line.slice(0, WIDTH - 1)}\u2026` : line;
+	// By code point: a UTF-16 cut would split an astral character and leave a lone surrogate.
+	const points = Array.from(oneLine(text));
+	return points.length > WIDTH ? `${points.slice(0, WIDTH - 1).join("")}\u2026` : points.join("");
 };
 
 /** At most three of `items`, each on one capped line, then `and N more`. */
@@ -110,7 +112,8 @@ const presentWords = (report: CheckoutReport, git: CheckoutGit): string => {
 	const parts: Array<string> = [
 		"present",
 		...(where === undefined ? [] : [where]),
-		comparison(git, report.kind === "submodule"),
+		// A checkout with no commit has nothing to compare, whatever it follows.
+		git.head === "" ? "no commits yet" : comparison(git, report.kind === "submodule"),
 	];
 	if (Option.exists(git.pin, (pin) => pin.moved)) parts.push("HEAD is not on the pinned commit");
 	if (Option.exists(git.pin, (pin) => pin.staged === true)) parts.push("new pin staged, not committed");
@@ -189,11 +192,19 @@ const bundlesLine = (report: CheckoutReport): ReadonlyArray<string> =>
 				`bundles: ${report.bundles.map((bundle) => `${oneLine(bundle.name)} (${BUNDLE_STATE_WORDS[bundle.state]})`).join(", ")}`,
 			];
 
+/** A reason in words; a checkout that is not mounted is told what makes it. */
+const reasonWords = (reason: BundlesReason, name: string): string =>
+	reason === "not-mounted" ? `${REASON_WORDS[reason]} (run okfit bundles mount ${name})` : REASON_WORDS[reason];
+
+/** A git failure on one checkout (the others still ran): its text, on one line. */
+const failedLine = (report: CheckoutReport): string | undefined =>
+	Option.isSome(report.error) ? `failed ${oneLine(report.name)}: ${oneLine(report.error.value)}` : undefined;
+
 /** What `mount` or `update` did to one checkout, or `undefined` when nothing was asked of it (the list). */
 const outcomeLine = (report: CheckoutReport): string | undefined => {
 	const name = oneLine(report.name);
 	const detail = Option.match(report.detail, { onNone: () => undefined, onSome: oneLine });
-	if (Option.isSome(report.error)) return `failed ${name}: ${oneLine(report.error.value)}`;
+	if (Option.isSome(report.error)) return failedLine(report);
 	if (Option.isSome(report.action)) {
 		switch (report.action.value) {
 			case "added":
@@ -211,7 +222,7 @@ const outcomeLine = (report: CheckoutReport): string | undefined => {
 			case "skipped": {
 				const why = Option.match(report.reason, {
 					onNone: () => "left alone",
-					onSome: (reason) => REASON_WORDS[reason],
+					onSome: (reason) => reasonWords(reason, name),
 				});
 				return `skipped ${name}: ${why}${detail === undefined ? "" : ` (${detail})`}`;
 			}
@@ -222,7 +233,7 @@ const outcomeLine = (report: CheckoutReport): string | undefined => {
 	// No action: the engine never asked git to write (an unmanaged or invalid checkout).
 	return Option.match(report.reason, {
 		onNone: () => undefined,
-		onSome: (reason) => `skipped ${name}: ${REASON_WORDS[reason]}${detail === undefined ? "" : ` (${detail})`}`,
+		onSome: (reason) => `skipped ${name}: ${reasonWords(reason, name)}${detail === undefined ? "" : ` (${detail})`}`,
 	});
 };
 
@@ -254,7 +265,8 @@ const headerLine = (report: CheckoutReport): string => {
 export const humanBundles = (reports: ReadonlyArray<CheckoutReport>, options: { readonly mode: BundlesMode }) => {
 	if (reports.length === 0) return ["no checkouts declared"];
 	return reports.flatMap((report): ReadonlyArray<string> => {
-		const outcome = options.mode === "list" ? undefined : outcomeLine(report);
+		// The list asks nothing of a checkout, but a git failure on one (a fetch that failed) is still said above its row.
+		const outcome = options.mode === "list" ? failedLine(report) : outcomeLine(report);
 		return [
 			...(outcome === undefined ? [] : [outcome]),
 			headerLine(report),

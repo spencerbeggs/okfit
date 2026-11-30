@@ -137,13 +137,33 @@ const completed = (reports: ReadonlyArray<CheckoutReport>): boolean =>
 	);
 
 /**
- * For two bundles of one name, the declarations that each hold one and what to do about it. The engine's
- * `BundleSetConfigError` carries them in `declarations`; nothing here parses its message.
+ * For two bundles of one name, who holds them and what to do about it. The engine's `BundleSetConfigError` carries the
+ * clash in its fields: `reason` names the bundle and each of `declarations` begins with where it was declared
+ * (`[checkouts.<name>] ...`, else the project's own bundle: `[bundle]`, `[bundles.<n>]`, `[bundle_set] ...`).
  */
-const hintFor = (error: unknown): string | undefined => {
+/** @internal */
+export const hintFor = (error: unknown): string | undefined => {
 	if (!Schema.is(BundleSetConfigError)(error)) return undefined;
-	if (!error.reason.includes("is declared more than once") || error.declarations.length === 0) return undefined;
-	return `hint: ${error.declarations.map(oneLine).join(" and ")} each hold it; set bundles = [...] on one of the checkouts to take only the bundles you want, or rename the bundle there`;
+	const named = /^bundle name "(.*)" is declared more than once$/s.exec(error.reason);
+	if (named === null || error.declarations.length < 2) return undefined;
+	const bundle = oneLine(named[1] ?? "");
+	const checkouts = error.declarations.flatMap((declaration) => {
+		const holder = /^\[checkouts\.([^\]]+)\]/.exec(declaration);
+		return holder === null ? [] : [oneLine(holder[1] ?? "")];
+	});
+	if (checkouts.length === 0) return undefined;
+	const own = checkouts.length < error.declarations.length;
+	const list = (names: ReadonlyArray<string>) =>
+		names.length <= 2 ? names.join(" and ") : `${names.slice(0, -1).join(", ")} and ${names.at(-1) ?? ""}`;
+	const holders = own
+		? `this project's own bundle and ${checkouts.length === 1 ? "checkout" : "checkouts"} ${list(checkouts)}`
+		: `checkouts ${list(checkouts)}`;
+	const target = own
+		? checkouts.length === 1
+			? `checkout ${list(checkouts)}`
+			: "one of those checkouts"
+		: "one of them";
+	return `hint: ${holders} each hold a bundle named "${bundle}"; set bundles = [...] on ${target} to take only the bundles you want`;
 };
 
 interface BundlesInput {

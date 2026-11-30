@@ -7,7 +7,7 @@ resource: ../../packages/cli/README.md
 status: stable
 generated:
   by: okfit/claude-code
-  at: 2026-11-30T02:08:06Z
+  at: 2026-11-30T02:27:23Z
 tags:
   - architecture
 verified:
@@ -57,7 +57,7 @@ verified:
     at: 2026-11-28T19:32:10Z
 x-okfit-integrity:
   generated:
-    body: 993c7dcb2e12c6c2
+    body: 39bebff75d85a123
   verified:
     by: human:spencer
     at: 2026-11-28T19:32:10Z
@@ -740,10 +740,17 @@ write's own. A row that is `unavailable` or failed keeps the state the write rep
 cannot be resolved again** (the new checkouts make a set that cannot exist, for example two mounted
 repositories that each hold a bundle named `plan`) the write is never hidden: the outcome and state of
 every checkout print from the write's own reports (no `bundles:` line, as it cannot be known), and stderr
-gets `error: <the set error>`, a `hint:` naming the declarations that each hold the clashing bundle, and
+gets `error: <the set error>`, a `hint:` naming the checkouts (or this project's own bundle) that each hold the clashing bundle and what to narrow (`checkouts alpha and beta each hold a bundle named "plan"; set bundles = [...] on one of them to take only the bundles you want`), and
 `the checkouts above were changed on disk; fix the config and run okfit bundles again`; exit `64`. The
 list (and every later run) then fails with the same error and hint, as the bundle set always has for a
 duplicate name. `bundles add` prints its `added` line and the mount's outcome the same way.
+
+A git failure on one checkout (a fetch that fails as a git error, not a refusal) is said in the text list too:
+`failed <name>: <git's line>` above its row, as `mount` and `update` say it; the exit code is `1`. A checkout
+with no commit reads `present, no commits yet`. `update` of a checkout that is not mounted (nothing there, an
+empty directory, or a submodule registered and not initialised) prints `skipped <name>: not mounted (run okfit
+bundles mount <name>)` (reason `not-mounted`, exit `0`); a directory of other things still reads `the
+directory exists but is not a git repository`.
 
 A checkout named like a subcommand (`add`, `mount`, `update`) is addressed after `--`: `okfit bundles --
 mount` lists the checkout `mount`, and `okfit bundles update -- mount` updates it.
