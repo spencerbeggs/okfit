@@ -19,4 +19,3 @@ The schema stays at version 1.0, and both keys are optional.
 
 * `url` is refused when it is empty, starts with `-` (git would read it as an option) or uses the `ext::` or `fd::` transports, which run a command.
 * `branch` must be a name git accepts for a branch, so `HEAD` and names with control characters or a leading `-` are refused.
-* `constructor`, `prototype` and `__proto__` cannot key an entry of `checkouts`, `bundles`, `references`, `types`, `tags`, a type's `fields` or a field's `values`, because the merge of a project file and its local file would silently drop them.

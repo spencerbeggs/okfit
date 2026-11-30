@@ -7,7 +7,7 @@ resource: ../../packages/cli/README.md
 status: stable
 generated:
   by: okfit/claude-code
-  at: 2026-11-30T03:36:10Z
+  at: 2026-11-30T04:22:37Z
 tags:
   - architecture
 verified:
@@ -57,7 +57,7 @@ verified:
     at: 2026-11-28T19:32:10Z
 x-okfit-integrity:
   generated:
-    body: 66569eb9719b7e88
+    body: 51bbff482349dd2f
   verified:
     by: human:spencer
     at: 2026-11-28T19:32:10Z
@@ -794,7 +794,7 @@ the local file" and `add` always reads it.
   (exit `64`): give the identity as `<repo>` and where to fetch from with `--url`.
 - **Defaults.** `--name` is the last segment of the identity, lower-cased (it must satisfy the checkout
   name pattern, else exit `64` asking for `--name`; `add`, `mount` and `update` are refused because they
-  are subcommands, and `constructor` because the config merge drops it as a prototype key); `--kind` is `submodule`, or `clone` with `--local`; `--path` is `bundles/<name>`,
+  are subcommands); `--kind` is `submodule`, or `clone` with `--local`; `--path` is `bundles/<name>`,
   relative to the config file; `--bundles` is a comma-separated list; `--access` is omitted.
 - **Where it writes.** The project config file discovery found (or `--config`); with `--local` the
   git-ignored `okfit.local.toml` beside it (`localConfigPath`), created when absent with only the new

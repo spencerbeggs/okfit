@@ -196,7 +196,8 @@ export const registerHover = (
 
 			if (onTypeValue(concept.value, position)) {
 				const typeName = concept.value.frontmatter.type;
-				const declaration = config.types?.[typeName];
+				const declaration =
+					config.types !== undefined && Object.hasOwn(config.types, typeName) ? config.types[typeName] : undefined;
 				if (declaration === undefined) return null;
 				return toHover(renderHover({ type: { name: typeName, declaration } }));
 			}
@@ -204,7 +205,11 @@ export const registerHover = (
 			const key = fieldKeyAt(concept.value, position);
 			if (key !== undefined) {
 				const typeName = concept.value.frontmatter.type;
-				const description = config.types?.[typeName]?.fields?.[key]?.description;
+				const fields =
+					config.types !== undefined && Object.hasOwn(config.types, typeName)
+						? config.types[typeName]?.fields
+						: undefined;
+				const description = fields !== undefined && Object.hasOwn(fields, key) ? fields[key]?.description : undefined;
 				if (description === undefined) return null;
 				return toHover(renderHover({ field: { key, description } }));
 			}

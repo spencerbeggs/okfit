@@ -1022,22 +1022,17 @@ describe("okfit bundles add", () => {
 		}),
 	);
 
-	it.effect(
-		"a refusal does not repeat the checkout's name as a prefix, and constructor is refused for what it is",
-		() =>
-			Effect.gen(function* () {
-				const sandbox = yield* sandboxOf();
-				const other = yield* makeRemote(remotesDir(sandbox), remoteFiles("other"), { name: "other" });
-				yield* Effect.promise(() =>
-					writeConsumer(sandbox, [{ name: "taken", url: other.url, path: "bundles/taken", kind: "submodule" }]),
-				);
-				const taken = yield* run(sandbox, ["bundles", "add", "acme/taken", "--url", other.url]);
-				assert.strictEqual(taken.exitCode, 64);
-				assert.strictEqual(taken.stderr.trim(), 'error: checkout "taken" is already declared in the project config');
-				const ctor = yield* run(sandbox, ["bundles", "add", "acme/x", "--name", "constructor", "--url", other.url]);
-				assert.strictEqual(ctor.exitCode, 64);
-				assert.include(ctor.stderr, "prototype key");
-			}),
+	it.effect("a refusal does not repeat the checkout's name as a prefix", () =>
+		Effect.gen(function* () {
+			const sandbox = yield* sandboxOf();
+			const other = yield* makeRemote(remotesDir(sandbox), remoteFiles("other"), { name: "other" });
+			yield* Effect.promise(() =>
+				writeConsumer(sandbox, [{ name: "taken", url: other.url, path: "bundles/taken", kind: "submodule" }]),
+			);
+			const taken = yield* run(sandbox, ["bundles", "add", "acme/taken", "--url", other.url]);
+			assert.strictEqual(taken.exitCode, 64);
+			assert.strictEqual(taken.stderr.trim(), 'error: checkout "taken" is already declared in the project config');
+		}),
 	);
 
 	it.effect(
@@ -1798,15 +1793,16 @@ describe("okfit bundles: a checkout with no commits", () => {
 	);
 });
 
-describe("okfit: a reserved name in the config", () => {
+describe("okfit: prototype-named keys in the config are ordinary names", () => {
 	const tables: ReadonlyArray<readonly [string, string, string]> = [
 		["checkout", "constructor", '[checkouts.constructor]\nrepo = "o/r"\npath = "x"\n'],
+		["checkout", "prototype", '[checkouts.prototype]\nrepo = "o/r"\npath = "x"\n'],
 		["bundle", "prototype", '[bundles.prototype]\npath = "x"\n'],
 		["reference", "constructor", '[references.constructor]\nrepo = "o/r"\n'],
-		["tag", "__proto__", '[tags.__proto__]\ndescription = "d"\n'],
+		["tag", "prototype", '[tags.prototype]\ndescription = "d"\n'],
 	];
 	for (const [kind, name, table] of tables) {
-		it.effect(`${kind} ${name}: refused by bundles and validate with exit 64, with and without a local file`, () =>
+		it.effect(`${kind} ${name}: accepted by bundles and validate (never exit 64), with and without a local file`, () =>
 			Effect.gen(function* () {
 				const sandbox = yield* sandboxOf();
 				yield* Effect.promise(async () => {
@@ -1819,28 +1815,18 @@ describe("okfit: a reserved name in the config", () => {
 					for (const args of [["bundles"], ["validate"], ["bundles", "--format", "json"]]) {
 						const result = yield* run(sandbox, args);
 						const what = `${args.join(" ")} (local file: ${String(withLocal)})`;
-						assert.strictEqual(result.exitCode, 64, `${what}: ${result.stderr}`);
-						assert.include(
-							result.stderr,
-							`the name "${name}" cannot be used for a ${kind} (config merging drops keys with this name); rename it`,
-							what,
-						);
-						if (args.includes("json")) {
-							const envelope = JSON.parse(result.stdout) as { exit_code: number; error: { tag: string } };
-							assert.strictEqual(envelope.exit_code, 64);
-							assert.strictEqual(envelope.error.tag, "BundleSetConfigError");
+						assert.notStrictEqual(result.exitCode, 64, `${what}: ${result.stderr}`);
+						assert.notInclude(result.stderr, "cannot be used for", what);
+						if (kind === "checkout" && args.includes("json")) {
+							const envelope = JSON.parse(result.stdout) as { checkouts: ReadonlyArray<{ name: string }> };
+							assert.deepStrictEqual(
+								envelope.checkouts.map((c) => c.name),
+								[name],
+								what,
+							);
 						}
 					}
 				}
-				// control: the same table under an ordinary name is accepted
-				yield* Effect.promise(() =>
-					writeFile(
-						join(sandbox.cwd, "okfit.toml"),
-						`[bundle]\npath = "okf"\nprofile = "none"\n\n${table.replace(name, "ordinary")}`,
-					),
-				);
-				const fine = yield* run(sandbox, ["validate"]);
-				assert.notStrictEqual(fine.exitCode, 64, fine.stderr);
 			}),
 		);
 	}

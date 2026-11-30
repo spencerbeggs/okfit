@@ -9,10 +9,10 @@ tags:
   - architecture
 generated:
   by: okfit/claude-code
-  at: 2026-11-30T02:54:54Z
+  at: 2026-11-30T04:22:37Z
 x-okfit-integrity:
   generated:
-    body: ff0cf01f5d83c525
+    body: d59af4bb0debc9b7
 ---
 
 # Engine
@@ -453,9 +453,10 @@ inspected only, a submodule must lie in the project's work tree, and one
 checkout's git failure is its report's `error`. `declare.ts` (`declareCheckout`)
 is `okfit bundles add`'s edit: validation over the set it would make, a splice
 that keeps every other byte, a confined atomic write under one lock file per
-project (`<project config>.okfit-lock`), and a read-back. `config/reserved.ts`
-refuses `constructor`, `prototype` and `__proto__` as an entry name of any
-name-keyed config table, because the config merge would drop it. `render/bundles.ts`
+project (`<project config>.okfit-lock`), and a read-back. A config table
+key named `constructor`, `prototype` or `__proto__` is an ordinary own key: the
+kit's merge keeps it, and the engine reads name-keyed tables by own property
+only. `render/bundles.ts`
 holds `BundlesEnvelope`. See [managed
 checkouts](../decisions/managed-checkouts.md) and [mount
 pins](../decisions/mount-pins.md).

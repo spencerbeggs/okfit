@@ -820,8 +820,8 @@ const placeCheckouts = (
 			placedCheckouts,
 			known,
 			anchors,
-			accessOf: (name) => declared.checkouts?.[name]?.access ?? "read",
-			purposeOf: (name) => Option.fromNullishOr(declared.checkouts?.[name]?.purpose),
+			accessOf: (name) => tableEntry(declared.checkouts, name)?.access ?? "read",
+			purposeOf: (name) => Option.fromNullishOr(tableEntry(declared.checkouts, name)?.purpose),
 		};
 	});
 
@@ -876,6 +876,13 @@ const placeDraft = (
 			blocked: placed._tag === "absent" ? Option.some({ state: "not-mounted" as const, issues: [] }) : Option.none(),
 		} satisfies Draft;
 	});
+
+/**
+ * The entry a name-keyed config table holds under `name`, as an own property only: a name such as `constructor` or
+ * `toString` reads as no entry unless the table declares it, never as a member of `Object.prototype`.
+ */
+const tableEntry = <T>(table: Readonly<Record<string, T>> | undefined, name: string): T | undefined =>
+	table !== undefined && Object.hasOwn(table, name) ? table[name] : undefined;
 
 /** A placed draft's state when no governing config decides it (the own `[bundle]`): blocked, else a directory or not. */
 const placedState = (
@@ -1035,7 +1042,7 @@ export const resolveBundleSet = (
 			(
 				name === undefined
 					? resolved.fileConfig[key] !== undefined
-					: (resolved.fileConfig[key] as Record<string, unknown> | undefined)?.[name] !== undefined
+					: tableEntry(resolved.fileConfig[key] as Record<string, unknown> | undefined, name) !== undefined
 			)
 				? "project"
 				: "local";
@@ -1076,7 +1083,7 @@ export const resolveBundleSet = (
 			const access = accessOf(name);
 			const declaredIn = origin("checkouts", name);
 			const purpose = purposeOf(name);
-			const localKeys = Object.keys(Option.getOrUndefined(resolved.localConfig)?.checkouts?.[name] ?? {});
+			const localKeys = Object.keys(tableEntry(Option.getOrUndefined(resolved.localConfig)?.checkouts, name) ?? {});
 			checkouts.push({
 				name,
 				repo: normalised(checkout.repo),

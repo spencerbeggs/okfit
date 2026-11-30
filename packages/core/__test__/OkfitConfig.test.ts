@@ -145,13 +145,15 @@ describe("OkfitConfig", () => {
 		assert.deepStrictEqual(OkfitConfig.DEFAULTS.concepts, { required: [], tags: { required: [] } });
 		assert.deepStrictEqual(profile.concepts, { required: ["title", "description"] });
 	});
-	it("merge: replaces Duration values wholesale and skips __proto__", () => {
+	it("merge: replaces Duration values wholesale and keeps __proto__ as an own key, never a prototype", () => {
 		const override = JSON.parse('{"lifecycle":{},"__proto__":{"polluted":true},"extensions":{}}');
 		override.lifecycle.default_stale_after = Duration.days(7);
 		const merged = OkfitConfig.merge(OkfitConfig.DEFAULTS, override as OkfitConfig);
 		same(merged.lifecycle!.default_stale_after!, Duration.days(7));
 		assert.isFalse("polluted" in merged);
 		assert.strictEqual(Object.getPrototypeOf(merged), Object.prototype);
+		assert.deepStrictEqual(Object.getOwnPropertyDescriptor(merged, "__proto__")?.value, { polluted: true });
+		assert.isUndefined(({} as Record<string, unknown>).polluted);
 	});
 	it("keeps an unknown top-level key named like a prototype key, so the unknown-key warning sees it", () => {
 		const own = (key: string, value: unknown) => {

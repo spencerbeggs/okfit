@@ -18,7 +18,3 @@ Part of [#443](https://github.com/spencerbeggs/okfit/issues/443); delivers [#447
 ### Declaring a checkout
 
 `declareCheckout` is the edit behind `okfit bundles add`: it validates the declaration against the schema and the per-checkout rules over the set it would make, splices a `[checkouts.<name>]` table into the project config or the local file keeping every other byte, and writes atomically under one lock file per project. A project config that holds a `url` with a credential is refused. `BundlesEnvelope` and `bundlesEnvelope` render the result, `ContextCheckoutEnvelope` adds `checkouts` to the context envelope (omitted when none are declared), and `ensureConfigFileIgnored` makes a written local file git-ignored.
-
-### Reserved names
-
-Config resolution refuses `constructor`, `prototype` and `__proto__` as the name of a checkout, bundle, reference, type, tag, field or value, in the project file and the local file (exit 64), instead of letting the merge drop the entry. `RESERVED_CONFIG_NAMES` and `RESERVED_CHECKOUT_NAMES` are exported.

@@ -146,7 +146,10 @@ export const fieldPaths = (concept: ReferenceSource, config: OkfitConfig): Reado
 		for (const found of core.read(raw)) out.push({ ...found, field });
 	}
 	const type = concept.frontmatter.type;
-	const declared = (type === undefined ? undefined : config.types?.[type]?.fields) ?? {};
+	const declared =
+		(type === undefined || config.types === undefined || !Object.hasOwn(config.types, type)
+			? undefined
+			: config.types[type]?.fields) ?? {};
 	for (const [key, declaration] of Object.entries(declared)) {
 		if (declaration.kind !== "path" || CORE_SCALAR_KEYS.has(key)) continue;
 		const value = raw[key];

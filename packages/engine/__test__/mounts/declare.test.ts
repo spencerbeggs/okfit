@@ -318,17 +318,12 @@ describe("validateDeclaration: refusals leave a config the engine would accept u
 		),
 	);
 
-	it.effect("constructor and prototype are refused as prototype keys, with the reason", () =>
+	it.effect("constructor and prototype are ordinary names: validation accepts them", () =>
 		withDir("okfit-declare-", (dir) =>
 			Effect.gen(function* () {
+				initRepo(dir);
 				yield* writeTree(dir, { "okfit.toml": PROJECT });
-				for (const name of ["constructor", "prototype"]) {
-					const error = yield* refusalOf(dir, { name });
-					if (error instanceof DeclareCheckoutError) {
-						assert.strictEqual(error.code, "name-reserved", name);
-						assert.include(error.detail, `"${name}" is a prototype key`);
-					} else assert.fail("expected a DeclareCheckoutError");
-				}
+				for (const name of ["constructor", "prototype"]) yield* provided(validate(dir, { name }));
 			}),
 		),
 	);

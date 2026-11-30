@@ -513,14 +513,12 @@ layer(AnyProtocolPlumbingLive)(
 				const url = (name: string) => `ext::sh -c "touch% ${join(w.dir, name)}"`;
 				// The control: with the user's config in force and the pins overridden, the command runs.
 				yield* Effect.ignore(
-					git
-						.clone(w.dir, { url: `ext::sh -c touch% ${join(w.dir, "control")}`, directory: join(w.dir, "ctl") })
-						.pipe(
-							Git.withRunOptions({
-								env: { GIT_CONFIG_GLOBAL: userConfig },
-								config: { "protocol.ext.allow": "always" },
-							}),
-						),
+					git.clone(w.dir, { url: `ext::sh -c touch% ${join(w.dir, "control")}`, directory: join(w.dir, "ctl") }).pipe(
+						Git.withRunOptions({
+							env: { GIT_CONFIG_GLOBAL: userConfig },
+							config: { "protocol.ext.allow": "always" },
+						}),
+					),
 				);
 				assert.isTrue(yield* fs.exists(join(w.dir, "control")), "control: ext:: runs when it is enabled");
 				yield* Effect.ignore(
