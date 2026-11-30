@@ -307,9 +307,8 @@ const run = (set: BundleSet, names: ReadonlyArray<string>, mode: Mode) =>
 			return {
 				state: found.state,
 				git: found.git,
-				leftoverModule: Option.map(found.leftover, (module) =>
-					displayReal(module, Option.match(project, { onNone: () => set.projectRoot, onSome: (root) => root.real })),
-				),
+				// Display text from the plumbing (superproject-relative or a placeholder form): never path arithmetic on it.
+				leftoverModule: found.leftover,
 			};
 		};
 		const report = (
@@ -363,11 +362,13 @@ const run = (set: BundleSet, names: ReadonlyArray<string>, mode: Mode) =>
 			}
 			const spec = specOf(entry, project.value);
 			const inspected = (fetch: boolean): Effect.Effect<CheckoutReport, MountGitError> =>
-				entry.state === "not-mounted"
+				// An unmanaged checkout that is not mounted is `missing` with no call. A managed one is asked (read-only, never
+				// fetched) so the report can say why a `mount` will skip it (a leftover module directory).
+				entry.state === "not-mounted" && !entry.managed
 					? Effect.succeed(report(entry, { state: "missing" }))
 					: Effect.map(plumbing.inspect(spec, { fetch }), (found) => report(entry, fromState(found)));
 			const attempt: Effect.Effect<CheckoutReport, MountGitError> = (() => {
-				if (mode._tag === "list") return inspected(entry.managed && mode.fetch);
+				if (mode._tag === "list") return inspected(entry.managed && mode.fetch && entry.state !== "not-mounted");
 				if (!entry.managed) {
 					return Effect.map(inspected(false), (found) => ({ ...found, reason: Option.some("unmanaged" as const) }));
 				}
@@ -386,6 +387,12 @@ const run = (set: BundleSet, names: ReadonlyArray<string>, mode: Mode) =>
 				// One checkout's git failure is its own entry; the others still run.
 				Effect.catchTag("MountGitError", (error) =>
 					Effect.succeed(report(entry, { error: Option.some(error.message) })),
+				),
+				// A defect in the mapping of one checkout's answer is that row's error too, never the end of the run.
+				Effect.catchDefect((defect) =>
+					Effect.succeed(
+						report(entry, { error: Option.some(defect instanceof Error ? defect.message : String(defect)) }),
+					),
 				),
 			);
 		};
@@ -444,8 +451,11 @@ export const inspectCheckouts = Effect.fn("Checkouts.inspect")(function* (
  * superproject contend for `.git/index.lock`), and a failure on one is its `error`, not the end of the run.
  * An unmanaged checkout reports `reason: "unmanaged"` and no action.
  *
- * **Limits.** Only typed git failures (`MountGitError`) are collected per checkout; a defect from the plumbing aborts
- * the whole run. Between resolving the set and cloning there is a window, the whole command: a directory swapped for a
+ * **Limits.** A typed git failure (`MountGitError`), and a defect in okfit's own mapping of one checkout's answer, is
+ * that checkout's `error` (message only) and the run goes on; a defect thrown by the plumbing service itself may still
+ * abort the run. Every string the plumbing returns (`detail`, `leftoverModule`, `urlMismatch`, `dirtyPaths`,
+ * `followProblem`, `nestedSubmodules`) is display text or a checkout-relative path, carried through unchanged: it is
+ * never resolved against the project. Between resolving the set and cloning there is a window, the whole command: a directory swapped for a
  * symbolic link in it is followed, and the part of a path that does not exist yet can be created as a link by anyone
  * who can write there. That is the plan's accepted limit.
  *

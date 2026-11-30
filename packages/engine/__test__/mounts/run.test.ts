@@ -812,6 +812,95 @@ describe("a failure to ask git about the project root", () => {
 	);
 });
 
+describe("leftover module text and defects", () => {
+	it.effect("leftover_module is the plumbing's display text as it is, in both of its forms", () =>
+		withDir("okfit-run-", (dir) =>
+			Effect.gen(function* () {
+				initRepo(dir);
+				const set = yield* project(
+					dir,
+					checkout("alpha", 'kind = "submodule"') + checkout("bravo", 'kind = "submodule"'),
+				);
+				const forms: Record<string, string> = {
+					alpha: ".git/modules/docs",
+					bravo: "<common git dir>/worktrees/wt/modules/docs",
+				};
+				const rec = recordingMounts({
+					inspect: (spec) => Effect.succeed({ _tag: "Missing", leftoverModule: forms[spec.name] }),
+					mount: (spec) =>
+						Effect.succeed(
+							outcome("skipped", {
+								reason: Option.some("leftover-module"),
+								state: { _tag: "Missing", leftoverModule: forms[spec.name] },
+							}),
+						),
+				});
+				for (const reports of [
+					yield* over(rec, inspectCheckouts(set, { fetch: false, names: [] })),
+					yield* over(rec, mountCheckouts(set, { names: [] })),
+				]) {
+					assert.deepStrictEqual(
+						reports.map((r) => Option.getOrUndefined(r.leftoverModule)),
+						[forms.alpha, forms.bravo],
+					);
+				}
+			}),
+		),
+	);
+
+	it.effect(
+		"the list asks the plumbing about a managed checkout that is not mounted, never an unmanaged or invalid one",
+		() =>
+			withDir("okfit-run-", (dir) =>
+				Effect.gen(function* () {
+					yield* writeTree(dir, { "elsewhere/x.md": "x", "outer/readme.md": "r" });
+					yield* Effect.promise(() => symlink(join(dir, "elsewhere"), join(dir, "outer", "out")));
+					const set = yield* project(
+						dir,
+						checkout("managed", 'kind = "clone"') +
+							checkout("plain", 'kind = "path"') +
+							checkout("outer", 'kind = "clone"') +
+							checkout("hostile", 'kind = "clone"', "outer/out/hostile"),
+					);
+					assert.strictEqual(set.checkouts.find((c) => c.name === "managed")?.state, "not-mounted");
+					const rec = recordingMounts();
+					yield* over(rec, inspectCheckouts(set, { fetch: true, names: [] }));
+					assert.deepStrictEqual(
+						rec.calls.map((c) => [c.op, c.spec.name, c.fetch]),
+						[
+							["inspect", "managed", false],
+							["inspect", "outer", true],
+						],
+						"a managed checkout that is not mounted is read, never fetched; one that is mounted is fetched under --fetch",
+					);
+				}),
+			),
+	);
+
+	it.effect("a defect in the mapping of one checkout is that row's error; the run goes on and exit_code is 1", () =>
+		withDir("okfit-run-", (dir) =>
+			Effect.gen(function* () {
+				const set = yield* project(dir, checkout("alpha", 'kind = "clone"') + checkout("bravo", 'kind = "clone"'));
+				const rec = recordingMounts({
+					mount: (spec) =>
+						// A state of an unexpected shape: nothing at all where the plumbing promised an outcome.
+						Effect.succeed((spec.name === "alpha" ? undefined : outcome("cloned")) as never),
+				});
+				const reports = yield* over(rec, mountCheckouts(set, { names: [] }));
+				assert.isTrue(Option.isSome(reports[0]?.error ?? Option.none()));
+				assert.deepStrictEqual(reports[1]?.action, Option.some("cloned"));
+				const envelope = bundlesEnvelope({
+					okfitVersion: "0.0.0",
+					command: "bundles mount",
+					projectRoot: dir,
+					checkouts: reports,
+				});
+				assert.strictEqual(envelope.exit_code, 1);
+			}),
+		),
+	);
+});
+
 describe("reports", () => {
 	it.effect("map the plumbing's state: present, unmanaged-directory, missing, and unavailable beside its action", () =>
 		withDir("okfit-run-", (dir) =>
@@ -826,7 +915,13 @@ describe("reports", () => {
 				const states: Record<string, "Directory" | "Repository"> = { alpha: "Repository", bravo: "Directory" };
 				const rec = recordingMounts({
 					inspect: (spec) =>
-						Effect.succeed(states[spec.name] === "Repository" ? repositoryState() : { _tag: "Directory" as const }),
+						Effect.succeed(
+							states[spec.name] === "Repository"
+								? repositoryState()
+								: states[spec.name] === "Directory"
+									? { _tag: "Directory" as const }
+									: { _tag: "Missing" as const },
+						),
 					mount: (spec) =>
 						Effect.succeed(
 							spec.name === "charlie"
@@ -983,7 +1078,7 @@ describe("the bundles envelope", () => {
 								return Effect.succeed(
 									outcome("skipped", {
 										reason: Option.some("leftover-module"),
-										state: { _tag: "Missing", leftoverModule: join(dir, ".git", "modules", "lonely") },
+										state: { _tag: "Missing", leftoverModule: ".git/modules/lonely" },
 									}),
 								);
 							if (spec.name === "dirty")

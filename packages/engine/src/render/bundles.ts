@@ -23,6 +23,8 @@ export const BundlesCheckoutGit = Schema.Struct({
 	no_origin: Schema.optionalKey(Schema.Literal(true)),
 	/** Gitlinks of the mounted repository's own submodules (never initialised or recursed into), relative to the checkout. */
 	nested_submodules: Schema.optionalKey(Schema.Array(Schema.String)),
+	/** The paths that make the checkout dirty (the plumbing's own list; it may be capped). */
+	dirty_paths: Schema.optionalKey(Schema.Array(Schema.String)),
 	/** Why the followed branch could not be compared (for example its remote branch is missing). */
 	follow_problem: Schema.optionalKey(Schema.String),
 	/** The operation in progress (`merge`, `rebase`, ...). */
@@ -129,6 +131,7 @@ const gitOf = (git: CheckoutGit): BundlesCheckoutGit => ({
 		? { nested_submodules: [...git.nestedSubmodules] }
 		: {}),
 	...(git.followProblem === undefined ? {} : { follow_problem: git.followProblem }),
+	...(git.dirtyPaths !== undefined && git.dirtyPaths.length > 0 ? { dirty_paths: [...git.dirtyPaths] } : {}),
 	...(Option.isSome(git.operation) ? { operation: git.operation.value } : {}),
 	...(git.localConfig.length > 0 ? { local_config: [...git.localConfig] } : {}),
 });

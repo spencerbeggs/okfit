@@ -219,4 +219,52 @@ layer(PlumbingLive)("checkouts over real git", (it) => {
 			assert.strictEqual(reports[0]?.urlSet, true);
 		}),
 	);
+
+	it.effect(
+		"a deinitialised submodule with a leftover module directory is skipped as leftover-module, the run completes",
+		() =>
+			Effect.gen(function* () {
+				const w = yield* makeWorld;
+				const subRemote = yield* makeRemote(w.dir, bundleFiles("sub-docs"), { name: "subremote" });
+				const cloneRemote = yield* makeRemote(w.dir, bundleFiles("clone-docs"), { name: "cloneremote" });
+				yield* writeTree(w.superRoot, {
+					"okfit.toml":
+						checkoutToml("subc", "vendor/subc", `kind = "submodule"\nurl = "${subRemote.url}"`) +
+						checkoutToml("clonec", "vendor/clonec", `kind = "clone"\nurl = "${cloneRemote.url}"`),
+				});
+				const first = yield* setAt(w.superRoot);
+				yield* mountCheckouts(first, { names: ["subc"] });
+				gitOut(w.superRoot, ["add", "okfit.toml"]);
+				gitOut(w.superRoot, ["commit", "-q", "-m", "add the submodule"]);
+				gitOut(w.superRoot, ["submodule", "deinit", "-f", "--", "vendor/subc"]);
+				assert.isTrue(existsSync(join(w.superRoot, ".git", "modules", "subc")), "the module directory is left behind");
+				const set = yield* setAt(w.superRoot);
+				assert.strictEqual(set.checkouts.find((c) => c.name === "subc")?.state, "not-mounted");
+
+				// The list asks the plumbing about a managed checkout that is not mounted, so it can say why mount will skip.
+				const listed = yield* inspectCheckouts(set, { fetch: false, names: ["subc"] });
+				assert.deepStrictEqual(listed[0]?.leftoverModule, Option.some(".git/modules/subc"));
+
+				for (const run of [mountCheckouts, updateCheckouts]) {
+					const reports = yield* run(set, { names: [] });
+					const [sub, clone] = reports;
+					assert.strictEqual(sub?.state, "missing");
+					assert.deepStrictEqual(sub?.action, Option.some("skipped"));
+					assert.deepStrictEqual(sub?.reason, Option.some("leftover-module"));
+					assert.deepStrictEqual(sub?.leftoverModule, Option.some(".git/modules/subc"));
+					assert.isTrue(Option.isNone(sub?.error ?? Option.none()));
+					assert.strictEqual(reports.length, 2, "the other checkout was processed");
+					assert.isTrue(Option.isNone(clone?.error ?? Option.none()));
+					const envelope = bundlesEnvelope({
+						okfitVersion: "0.0.0",
+						command: "bundles mount",
+						projectRoot: w.superRoot,
+						checkouts: reports,
+					});
+					assert.strictEqual(envelope.exit_code, 0);
+					assert.strictEqual(envelope.checkouts[0]?.leftover_module, ".git/modules/subc");
+				}
+				assert.isTrue(existsSync(join(w.superRoot, "vendor", "clonec", ".git")), "mount cloned the clone");
+			}),
+	);
 });
