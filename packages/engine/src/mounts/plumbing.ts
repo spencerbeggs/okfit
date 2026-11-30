@@ -494,8 +494,11 @@ const make = Effect.gen(function* () {
 					: yield* followFacts(spec, following === undefined ? spec.branch : Option.some(following));
 
 			// The checkout's own origin, never trusted to be what the spec says: update fetches from `spec.url` alone.
+			// Read AS WRITTEN (local scope): `remoteUrl` applies the user's own `url.<base>.insteadOf` rewrites (the ssh or token
+			// route), which would make every checkout read as wired elsewhere. A rewrite in the checkout's own config is refused
+			// by the allow-list, and git applies the user's rewrite to the URL the fetch names.
 			const origin = yield* git
-				.remoteUrl(spec.path, { remote: "origin" })
+				.configGet(spec.path, "remote.origin.url", { scope: "local" })
 				.pipe(Effect.mapError(fail(spec, "remote-url")));
 			let urlMismatch: Option.Option<string> = Option.none();
 			if (Option.isNone(origin)) urlMismatch = Option.some("");
