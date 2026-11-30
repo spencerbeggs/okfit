@@ -537,11 +537,11 @@ const make = Effect.gen(function* () {
 		Effect.gen(function* () {
 			// None for a directory outside any repository, and for a bare repository: neither is a work tree.
 			// The kit refuses every untrusted command when the repository's `core.worktree` puts the work tree somewhere that
-			// does not contain this directory. `treeIdentity` takes no caller argument, so that is its only refusal.
+			// is not this checkout's own (another directory, or an ancestor), and marks that refusal with a reason.
 			let outside = false;
 			const identity = yield* git.treeIdentity(spec.path).pipe(
 				Effect.catchIf(
-					(error) => error.kind === "refused",
+					(error) => error.reason === "work-tree-moved",
 					() => {
 						outside = true;
 						return Effect.succeed(Option.none());
@@ -557,13 +557,8 @@ const make = Effect.gen(function* () {
 			if (!own) {
 				const hasGit = yield* fs.exists(path.join(spec.path, ".git")).pipe(Effect.orElseSucceed(() => false));
 				// A directory that is not a repository but sits inside one (the project's) has no `.git` of its own. One that has
-				// a `.git` either names a work tree elsewhere (`core.worktree` is really set) or has a `.git` git cannot use.
-				const elsewhere =
-					hasGit &&
-					(outside ||
-						Option.isSome(
-							Option.flatten(yield* git.configGet(spec.path, "core.worktree", { scope: "local" }).pipe(Effect.option)),
-						));
+				// a `.git` either names a work tree that is not its own (the kit's refusal above) or has a `.git` git cannot use.
+				const elsewhere = hasGit && outside;
 				return { _tag: "Directory", worktreeElsewhere: elsewhere, unusableGit: hasGit && !elsewhere } as const;
 			}
 
