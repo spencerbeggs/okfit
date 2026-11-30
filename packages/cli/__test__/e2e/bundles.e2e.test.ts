@@ -912,6 +912,64 @@ describe("okfit bundles add", () => {
 		}),
 	);
 
+	it.effect(
+		"a skipped mount says the declaration stands and the checkout was not changed, not `mount when reachable`",
+		() =>
+			Effect.gen(function* () {
+				const sandbox = yield* sandboxOf();
+				const shared = yield* remote(sandbox);
+				yield* consumer(sandbox);
+				const at = join(sandbox.cwd, "co", "shared");
+				git(sandbox.cwd, ["clone", "-q", shared.url, at]);
+				yield* Effect.promise(() => writeFile(join(at, "mine.md"), "uncommitted\n"));
+				const added = yield* run(sandbox, [
+					"bundles",
+					"add",
+					"acme/shared",
+					"--url",
+					shared.url,
+					"--kind",
+					"clone",
+					"--path",
+					"co/shared",
+				]);
+				assert.strictEqual(added.exitCode, 0, `${added.stdout}${added.stderr}`);
+				const lines = linesOf(added.stdout);
+				assert.isTrue(
+					lines.some((line) => line.startsWith("skipped shared: ")),
+					added.stdout,
+				);
+				assert.strictEqual(lines.at(-1), "the checkout is declared; it was not changed (uncommitted changes)");
+				assert.notInclude(added.stdout, "when the repository is reachable");
+			}),
+	);
+
+	it.effect("a fast-forward adds no note: the checkout is there and current", () =>
+		Effect.gen(function* () {
+			const sandbox = yield* sandboxOf();
+			const shared = yield* remote(sandbox);
+			yield* consumer(sandbox);
+			const at = join(sandbox.cwd, "co", "shared");
+			git(sandbox.cwd, ["clone", "-q", shared.url, at]);
+			yield* shared.push({ "patterns/b.md": note() }, "more");
+			const added = yield* run(sandbox, [
+				"bundles",
+				"add",
+				"acme/shared",
+				"--url",
+				shared.url,
+				"--kind",
+				"clone",
+				"--path",
+				"co/shared",
+			]);
+			assert.strictEqual(added.exitCode, 0, `${added.stdout}${added.stderr}`);
+			const lines = linesOf(added.stdout);
+			assert.include(lines, "updated shared (fast-forwarded)");
+			assert.notInclude(added.stdout, "the checkout is declared");
+		}),
+	);
+
 	it.effect("--format json prints one document: added, and the mount envelope (null with --no-mount)", () =>
 		Effect.gen(function* () {
 			const sandbox = yield* sandboxOf();

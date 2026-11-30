@@ -3,10 +3,12 @@ import { BundleSetConfigError } from "@okfit/engine";
 import { Option, Schema } from "effect";
 import {
 	BundlesAddEnvelope,
+	addedNote,
 	bundlesAddCommand,
 	bundlesCommand,
 	bundlesMountCommand,
 	bundlesUpdateCommand,
+	failureDocument,
 	hintFor,
 	mergeFresh,
 } from "../../src/commands/bundles.js";
@@ -221,5 +223,57 @@ describe("hintFor: a bundle name two holders share", () => {
 			),
 			"declarations are never parsed",
 		);
+	});
+});
+
+describe("addedNote: what `bundles add` says after the mount step", () => {
+	const note = (overrides: Parameters<typeof checkoutReport>[0]) => addedNote([checkoutReport(overrides)], "shared");
+
+	it("says nothing after a success, a fast-forward or a pin move", () => {
+		for (const action of ["added", "initialized", "cloned", "unchanged", "fast-forwarded", "pinned"] as const) {
+			assert.strictEqual(note({ action: Option.some(action) }), undefined, action);
+		}
+	});
+
+	it("tells to retry only when the remote refused", () => {
+		assert.strictEqual(
+			note({ action: Option.some("unavailable") }),
+			"the checkout is declared; run okfit bundles mount shared when the repository is reachable",
+		);
+	});
+
+	it("says it was not changed after a skip, with the reason in words", () => {
+		assert.strictEqual(
+			note({ action: Option.some("skipped"), reason: Option.some("dirty") }),
+			"the checkout is declared; it was not changed (uncommitted changes)",
+		);
+	});
+
+	it("says the mount failed after a git failure", () => {
+		assert.strictEqual(
+			note({ error: Option.some("fatal: x") }),
+			"the checkout is declared; the mount failed, see above",
+		);
+	});
+});
+
+describe("failureDocument: one document per failure", () => {
+	const error = { _tag: "ProjectGitError", message: "git said no" };
+	const none = Option.none();
+
+	it("is the plain error envelope outside `bundles add`", () => {
+		const doc = failureDocument(error, none) as { error: { tag: string }; exit_code: number; added?: unknown };
+		assert.strictEqual(doc.error.tag, "ProjectGitError");
+		assert.isUndefined(doc.added);
+	});
+
+	it("carries what was declared, the error and its code when the mount step of `add` failed", () => {
+		const doc = Schema.decodeUnknownSync(BundlesAddEnvelope)(
+			failureDocument(error, none, { name: "shared", configPath: "/p/okfit.toml", local: false }),
+		);
+		assert.deepStrictEqual(doc.added, { name: "shared", config_path: "/p/okfit.toml", local: false });
+		assert.isNull(doc.mount);
+		assert.strictEqual(doc.error?.message, "git said no");
+		assert.strictEqual(doc.exit_code, (failureDocument(error, none) as { exit_code: number }).exit_code);
 	});
 });

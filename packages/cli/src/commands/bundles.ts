@@ -30,7 +30,7 @@ import { resolveSet } from "../internal/bundle-set.js";
 import { Format, withFormat } from "../internal/format.js";
 import { rootFlag } from "../internal/root.js";
 import type { BundlesMode } from "../render/bundles.js";
-import { humanBundles } from "../render/bundles.js";
+import { REASON_WORDS, humanBundles } from "../render/bundles.js";
 import { oneLine } from "../render/text.js";
 import { CLI_VERSION } from "../version.js";
 
@@ -96,7 +96,7 @@ export const mergeFresh = (
  *
  * @internal
  */
-interface Added {
+export interface Added {
 	readonly name: string;
 	/** Absolute path of the config file the table went into. */
 	readonly configPath: string;
@@ -115,7 +115,9 @@ export const BundlesAddEnvelope = Schema.Struct({
 	command: Schema.Literal("bundles add"),
 	added: Schema.Struct({ name: Schema.String, config_path: Schema.String, local: Schema.Boolean }),
 	mount: Schema.NullOr(BundlesEnvelope),
-	exit_code: Schema.Literals([0, 1, 64]),
+	/** Set when a typed failure ended the mount step: the declaration was written, the mount did not finish. `mount` is then `null`. */
+	error: Schema.optionalKey(Schema.Struct({ tag: Schema.String, message: Schema.String })),
+	exit_code: Schema.Literals([0, 1, 3, 64]),
 });
 /** @public */
 export type BundlesAddEnvelope = typeof BundlesAddEnvelope.Type;
@@ -128,27 +130,63 @@ const addedDocument = (added: Added, mount: BundlesEnvelope | null): BundlesAddE
 	exit_code: mount === null ? 0 : mount.exit_code,
 });
 
+/**
+ * The JSON document of a typed failure (K-22): the plain error envelope, or, when it ended the mount step of `bundles
+ * add`, the add envelope with what was declared and the error, so the one document says the table was written.
+ *
+ * @internal
+ */
+export const failureDocument = (error: unknown, distribution: Option.Option<Distribution>, added?: Added): unknown => {
+	const plain = jsonError(error, CLI_VERSION, Option.getOrUndefined(distribution));
+	return added === undefined
+		? plain
+		: Schema.encodeSync(BundlesAddEnvelope)({
+				schema: 1,
+				command: "bundles add",
+				added: { name: added.name, config_path: added.configPath, local: added.local },
+				mount: null,
+				error: plain.error,
+				exit_code: plain.exit_code,
+			});
+};
+
 /** Under `--format json` a failure also gets a stdout envelope (K-22). */
 const withJsonFailure = <A, E, R>(
 	body: Effect.Effect<A, E, R>,
 	json: boolean,
 	distribution: Option.Option<Distribution>,
+	added?: Added,
 ): Effect.Effect<A, E, R> =>
 	json
 		? body.pipe(
-				Effect.tapError((error) =>
-					CliFormat.printJson(jsonError(error, CLI_VERSION, Option.getOrUndefined(distribution)), { indent: 0 }),
-				),
+				Effect.tapError((error) => CliFormat.printJson(failureDocument(error, distribution, added), { indent: 0 })),
 			)
 		: body;
 
-/** Whether a mount left the checkout where `add` wanted it: present, nothing refused, nothing skipped. */
-const completed = (reports: ReadonlyArray<CheckoutReport>): boolean =>
-	reports.every(
-		(report) =>
-			Option.isNone(report.error) &&
-			Option.exists(report.action, (action) => ["added", "initialized", "cloned", "unchanged"].includes(action)),
-	);
+/**
+ * What `bundles add` says after the mount step, beyond the outcome lines: nothing when the checkout is there
+ * (including a fast-forward), the retry hint when the remote refused (`unavailable`), and for a skip or a git failure
+ * that the declaration stands but the checkout was not changed. `undefined` when there is nothing to add.
+ *
+ * @internal
+ */
+export const addedNote = (reports: ReadonlyArray<CheckoutReport>, name: string): string | undefined => {
+	const report = reports[0];
+	if (report === undefined) return undefined;
+	if (Option.isSome(report.error)) return "the checkout is declared; the mount failed, see above";
+	if (Option.isNone(report.action)) return undefined;
+	switch (report.action.value) {
+		case "unavailable":
+			return `the checkout is declared; run okfit bundles mount ${oneLine(name)} when the repository is reachable`;
+		case "skipped":
+			return `the checkout is declared; it was not changed (${Option.match(report.reason, {
+				onNone: () => "left alone",
+				onSome: (reason) => REASON_WORDS[reason],
+			})})`;
+		default:
+			return undefined;
+	}
+};
 
 /**
  * For two bundles of one name, who holds them and what to do about it. The engine's `BundleSetConfigError` carries the
@@ -255,11 +293,8 @@ const handle = (mode: BundlesMode, input: BundlesInput & { readonly fetch: boole
 				);
 			} else {
 				for (const text of humanBundles(reports, { mode })) yield* Console.log(text);
-				if (input.added !== undefined && !completed(reports)) {
-					yield* Console.log(
-						`the checkout is declared; run okfit bundles mount ${oneLine(input.added.name)} when the repository is reachable`,
-					);
-				}
+				const note = input.added === undefined ? undefined : addedNote(reports, input.added.name);
+				if (note !== undefined) yield* Console.log(note);
 			}
 			// Every other checkout was processed; the rows above say which one cannot be mounted as declared.
 			if (envelope.config_error !== undefined) yield* Console.error(`error: ${oneLine(envelope.config_error)}`);
@@ -274,9 +309,7 @@ const handle = (mode: BundlesMode, input: BundlesInput & { readonly fetch: boole
 			Effect.catchTag("BundleSetConfigError", (error) =>
 				Effect.gen(function* () {
 					if (json) {
-						yield* CliFormat.printJson(jsonError(error, CLI_VERSION, Option.getOrUndefined(distribution)), {
-							indent: 0,
-						});
+						yield* CliFormat.printJson(failureDocument(error, distribution, input.added), { indent: 0 });
 					}
 					yield* Console.error(`error: ${oneLine(error.message)}`);
 					const hint = hintFor(error);
@@ -288,7 +321,8 @@ const handle = (mode: BundlesMode, input: BundlesInput & { readonly fetch: boole
 			provideConfig({ explicitConfigPath: input.config, discoveryCwd }),
 		);
 
-		return yield* withJsonFailure(body, json, distribution);
+		// Under `bundles add` the caller prints the one failure document (it knows what was declared).
+		return yield* withJsonFailure(body, json && input.added === undefined, distribution);
 	});
 
 const SHARED =
@@ -507,6 +541,7 @@ const handleAdd = (input: {
 			return { name, file } as const;
 		});
 
+		let mountFailurePrinted = false;
 		const body = Effect.gen(function* () {
 			const written = yield* declareAndWrite;
 			const added: Added = { name: written.name, configPath: written.file, local: input.local };
@@ -520,15 +555,21 @@ const handleAdd = (input: {
 				return;
 			}
 			if (!json) yield* Console.log(addedLine);
-			yield* handle("mount", {
-				root: input.root,
-				config: input.config,
-				noLocal: false,
-				names: [added.name],
-				format: input.format,
-				fetch: false,
+			// A typed failure of the mount step is one document that says the table was written; the outer tap then stays quiet.
+			yield* withJsonFailure(
+				handle("mount", {
+					root: input.root,
+					config: input.config,
+					noLocal: false,
+					names: [added.name],
+					format: input.format,
+					fetch: false,
+					added,
+				}),
+				json,
+				distribution,
 				added,
-			});
+			).pipe(Effect.tapError(() => Effect.sync(() => (mountFailurePrinted = true))));
 		}).pipe(
 			// The file changed under us, is locked by another process, or could not be read or written: exit 1.
 			Effect.catchTags({
@@ -541,7 +582,13 @@ const handleAdd = (input: {
 			provideConfig({ explicitConfigPath: input.config, discoveryCwd }),
 		);
 
-		return yield* withJsonFailure(body, json, distribution);
+		return yield* body.pipe(
+			Effect.tapError((error) =>
+				json && !mountFailurePrinted
+					? CliFormat.printJson(failureDocument(error, distribution), { indent: 0 })
+					: Effect.void,
+			),
+		);
 	});
 
 /**
