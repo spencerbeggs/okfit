@@ -73,10 +73,24 @@ describe("bundlesEnvelope: the exit code is decided here, once", () => {
 			assert.strictEqual(out.exit_code, 0);
 			assert.isFalse("config_error" in out);
 		});
-		it("a named invalid row in the list is still 1", () => {
+		it("a named invalid row in the list is 64 (was 1), with the list's wording", () => {
 			const out = envelope("bundles", [invalidRow("bad")], { named: true });
-			assert.strictEqual(out.exit_code, 1);
-			assert.isFalse("config_error" in out);
+			assert.strictEqual(out.exit_code, 64);
+			assert.strictEqual(
+				out.config_error,
+				"1 checkout(s) cannot be used as declared: bad; fix the config (see the invalid rows above)",
+			);
+		});
+		it("64 wins over a git failure row in a named list, and both rows are kept", () => {
+			const out = envelope("bundles", [failedRow("git-bad"), invalidRow("cfg-bad")], { named: true });
+			assert.strictEqual(out.exit_code, 64);
+			assert.deepStrictEqual(
+				out.checkouts.map((row) => row.name),
+				["git-bad", "cfg-bad"],
+			);
+		});
+		it("a named list whose rows are all valid is 0, whatever the unnamed ones are", () => {
+			assert.strictEqual(envelope("bundles", [report()], { named: true }).exit_code, 0);
 		});
 		it("a git failure is 1", () => {
 			assert.strictEqual(envelope("bundles", [failedRow("x")]).exit_code, 1);

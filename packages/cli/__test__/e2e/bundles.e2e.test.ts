@@ -369,7 +369,7 @@ describe("okfit bundles: names and exit codes", () => {
 	);
 
 	it.effect(
-		"a submodule outside the project is a config error (64) for mount, and a named invalid row (1) for the list",
+		"a submodule outside the project is a config error (64) for mount, and a named invalid row (64) for the list",
 		() =>
 			Effect.gen(function* () {
 				const sandbox = yield* sandboxOf();
@@ -398,11 +398,15 @@ describe("okfit bundles: names and exit codes", () => {
 					all.stdout,
 				);
 				const named = yield* run(sandbox, ["bundles", "outer"]);
-				assert.strictEqual(named.exitCode, 1, named.stderr);
+				assert.strictEqual(named.exitCode, 64, named.stderr);
+				assert.include(
+					linesOf(named.stderr),
+					"error: 1 checkout(s) cannot be used as declared: outer; fix the config (see the invalid rows above)",
+				);
 				const namedJson = yield* run(sandbox, ["bundles", "outer", "--format", "json"]);
-				assert.strictEqual(namedJson.exitCode, 1);
+				assert.strictEqual(namedJson.exitCode, 64);
 				const envelope = envelopeOf(namedJson);
-				assert.strictEqual(envelope.exit_code, 1);
+				assert.strictEqual(envelope.exit_code, 64);
 				assert.strictEqual(envelope.checkouts[0]?.state, "invalid");
 				assert.strictEqual(envelope.checkouts[0]?.reason, "config");
 			}),
@@ -1659,21 +1663,36 @@ describe("okfit bundles: a checkout that can never be mounted as declared (inval
 		}),
 	);
 
-	it.effect("the list is unchanged: 0 unnamed, with or without --fetch; 1 when the invalid row is named", () =>
-		Effect.gen(function* () {
-			const { sandbox } = yield* layout({ withBad: false, mountOk: true });
-			for (const args of [["bundles"], ["bundles", "--fetch"]]) {
-				const list = yield* run(sandbox, args);
-				assert.strictEqual(list.exitCode, 0, `${args.join(" ")}: ${list.stderr}`);
-				assert.notInclude(list.stderr, "cannot be mounted");
-				assert.isTrue(linesOf(list.stdout).some((line) => line.startsWith("  invalid: ")));
-			}
-			const named = yield* run(sandbox, ["bundles", "inner"]);
-			assert.strictEqual(named.exitCode, 1, named.stderr);
-			const json = envelopeOf(yield* run(sandbox, ["bundles", "--format", "json"]));
-			assert.strictEqual(json.exit_code, 0);
-			assert.strictEqual(json.config_error, undefined);
-		}),
+	it.effect(
+		"the list is unchanged unnamed (0, with or without --fetch); a named invalid row is 64; a named valid one 0",
+		() =>
+			Effect.gen(function* () {
+				const { sandbox } = yield* layout({ withBad: false, mountOk: true });
+				for (const args of [["bundles"], ["bundles", "--fetch"]]) {
+					const list = yield* run(sandbox, args);
+					assert.strictEqual(list.exitCode, 0, `${args.join(" ")}: ${list.stderr}`);
+					assert.notInclude(list.stderr, "cannot be mounted");
+					assert.isTrue(linesOf(list.stdout).some((line) => line.startsWith("  invalid: ")));
+				}
+				for (const args of [
+					["bundles", "inner"],
+					["bundles", "--fetch", "inner"],
+				]) {
+					const named = yield* run(sandbox, args);
+					assert.strictEqual(named.exitCode, 64, `${args.join(" ")}: ${named.stderr}`);
+					assert.include(
+						linesOf(named.stderr),
+						"error: 1 checkout(s) cannot be used as declared: inner; fix the config (see the invalid rows above)",
+					);
+					const namedJson = envelopeOf(yield* run(sandbox, [...args, "--format", "json"]));
+					assert.strictEqual(namedJson.exit_code, 64);
+				}
+				const valid = yield* run(sandbox, ["bundles", "ok"]);
+				assert.strictEqual(valid.exitCode, 0, valid.stderr);
+				const json = envelopeOf(yield* run(sandbox, ["bundles", "--format", "json"]));
+				assert.strictEqual(json.exit_code, 0);
+				assert.strictEqual(json.config_error, undefined);
+			}),
 	);
 
 	it.effect("an invalid row beside a git failure row: 64 wins, both rows print", () =>
@@ -1698,6 +1717,17 @@ describe("okfit bundles: a checkout that can never be mounted as declared (inval
 			// the git failure alone (named) stays 1
 			const alone = yield* run(sandbox, ["bundles", "update", "bad"]);
 			assert.strictEqual(alone.exitCode, 1, alone.stderr);
+			// the list: a named invalid row beside a named failing row under --fetch is 64, both rows printed
+			const listed = yield* run(sandbox, ["bundles", "--fetch", "bad", "inner"]);
+			assert.strictEqual(listed.exitCode, 64, listed.stderr);
+			assert.isTrue(
+				linesOf(listed.stdout).some((line) => line.startsWith("failed bad: ")),
+				listed.stdout,
+			);
+			assert.isTrue(
+				linesOf(listed.stdout).some((line) => line.startsWith("  invalid: ")),
+				listed.stdout,
+			);
 		}),
 	);
 });

@@ -114,10 +114,9 @@ export type BundlesCheckout = typeof BundlesCheckout.Type;
 /**
  * `okfit bundles`, `bundles mount` and `bundles update`'s envelope, schema 1, snake_case. The exit code is decided here and
  * nowhere else. It is 64 when the write ran and the set could not be resolved again (`set_error`), or when a `mount` or
- * `update` has an `invalid` row in scope (`config_error`: a checkout that can never be mounted as declared; every other
- * checkout was still processed). Else it is 1 when any checkout has an `error` (a git failure), or the LIST named
- * checkouts and a named one is `invalid` (slice 1, or a `config` row). Else 0: an `unavailable` or skipped checkout is 0,
- * and so is an invalid row of an unnamed list.
+ * `update` has an `invalid` row in scope, or the LIST named a checkout whose row is `invalid` (slice 1, or a `config`
+ * row): `config_error` says which (every other checkout was still processed). Else it is 1 when any checkout has an
+ * `error` (a git failure). Else 0: an `unavailable` or skipped checkout is 0, and so is an invalid row of an unnamed list.
  *
  * @public
  */
@@ -187,13 +186,16 @@ export const bundlesEnvelope = (input: {
 	readonly setError?: string;
 	readonly distribution?: Distribution;
 }): BundlesEnvelope => {
-	// A write that meets a checkout it can never mount as declared fails the run (64) after processing the rest. The list
-	// only reports the row.
-	const unmountable = input.command === "bundles" ? [] : input.checkouts.filter((report) => report.state === "invalid");
+	// A write that meets a checkout it can never mount as declared fails the run (64) after processing the rest, and so does
+	// a list that NAMES one. An unnamed list only reports the row.
+	const unmountable =
+		input.command === "bundles" && input.named !== true
+			? []
+			: input.checkouts.filter((report) => report.state === "invalid");
 	const configError =
 		unmountable.length === 0
 			? undefined
-			: `${String(unmountable.length)} checkout(s) cannot be mounted as declared: ${unmountable.map((report) => report.name).join(", ")}; fix the config (see the invalid rows above)`;
+			: `${String(unmountable.length)} checkout(s) cannot be ${input.command === "bundles" ? "used" : "mounted"} as declared: ${unmountable.map((report) => report.name).join(", ")}; fix the config (see the invalid rows above)`;
 	return {
 		schema: 1,
 		okfit_version: input.okfitVersion,
@@ -229,9 +231,7 @@ export const bundlesEnvelope = (input: {
 		exit_code:
 			input.setError !== undefined || configError !== undefined
 				? 64
-				: input.checkouts.some(
-							(report) => Option.isSome(report.error) || (input.named === true && report.state === "invalid"),
-						)
+				: input.checkouts.some((report) => Option.isSome(report.error))
 					? 1
 					: 0,
 	};
