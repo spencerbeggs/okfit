@@ -137,16 +137,12 @@ describe("humanBundles: the state of a checkout, as the list prints it", () => {
 		[
 			"unavailable with nothing made",
 			{ state: "unavailable", git: Option.none(), detail: Option.some("fatal: repository not found") },
-			[HEADER, "  unavailable: fatal: repository not found"],
+			[HEADER, "  unavailable"],
 		],
 		[
 			"unavailable with a repository already on disk",
 			{ state: "unavailable", detail: Option.some("fatal: access denied") },
-			[
-				HEADER,
-				"  unavailable: fatal: access denied",
-				"  on disk: present, up to date with origin/main as last fetched",
-			],
+			[HEADER, "  unavailable", "  on disk: present, up to date with origin/main as last fetched"],
 		],
 	];
 	for (const [label, overrides, expected] of cases) {
@@ -271,6 +267,24 @@ describe("humanBundles: the header and the lines after the state", () => {
 		);
 	});
 
+	it("says why a checkout contributes no bundles when its root config could not be read, on one line", () => {
+		assert.deepStrictEqual(
+			humanBundles(
+				[
+					checkoutReport({
+						bundlesProblem: 'bad toml\nat line 1; the bundles of checkout "shared" were not resolved',
+					}),
+				],
+				{ mode: "list" },
+			),
+			[
+				HEADER,
+				"  present, up to date with origin/main as last fetched",
+				'  bundles: could not be read: bad toml at line 1; the bundles of checkout "shared" were not resolved',
+			],
+		);
+	});
+
 	it("prints blocks in the order given, one after the other", () => {
 		assert.deepStrictEqual(
 			humanBundles(
@@ -387,7 +401,7 @@ describe("humanBundles: the outcome line of mount and update", () => {
 		);
 	});
 
-	it("unavailable keeps git's own line", () => {
+	it("unavailable says git's own line once, in the outcome line", () => {
 		assert.deepStrictEqual(
 			humanBundles(
 				[
@@ -400,7 +414,7 @@ describe("humanBundles: the outcome line of mount and update", () => {
 				],
 				{ mode: "mount" },
 			),
-			["unavailable shared: fatal: repository not found", HEADER, "  unavailable: fatal: repository not found"],
+			["unavailable shared: fatal: repository not found", HEADER, "  unavailable"],
 		);
 	});
 

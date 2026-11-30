@@ -98,6 +98,8 @@ export const BundlesCheckout = Schema.Struct({
 	resolved_path: Schema.optionalKey(Schema.String),
 	/** A `missing` submodule checkout whose module directory is still there (a leftover git refuses to initialise over). */
 	leftover_module: Schema.optionalKey(Schema.String),
+	/** Why the checkout contributes no bundles when its content could not be read (a root `okfit.toml` that does not parse, a bad discovery pattern, a link out): the set's own words. */
+	bundles_problem: Schema.optionalKey(Schema.String),
 	/** The checkout's path holds a file, not a directory (state `unmanaged-directory`). */
 	file_in_the_way: Schema.optionalKey(Schema.Literal(true)),
 	purpose: Schema.optionalKey(Schema.String),
@@ -217,6 +219,7 @@ export const bundlesEnvelope = (input: {
 			...(Option.isSome(report.resolvedPath) ? { resolved_path: report.resolvedPath.value } : {}),
 			...(Option.isSome(report.leftoverModule) ? { leftover_module: report.leftoverModule.value } : {}),
 			...(report.fileInTheWay === true ? { file_in_the_way: true as const } : {}),
+			...(report.bundlesProblem === undefined ? {} : { bundles_problem: report.bundlesProblem }),
 		})),
 		...(input.setError === undefined ? {} : { set_error: input.setError }),
 		...(configError === undefined ? {} : { config_error: configError }),

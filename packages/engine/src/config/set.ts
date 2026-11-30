@@ -141,6 +141,12 @@ export interface CheckoutEntry {
 	readonly layout: Option.Option<string>;
 	/** The first path an agent should read in this checkout (`start_here`). */
 	readonly startHere: Option.Option<string>;
+	/**
+	 * Why the bundles of this checkout were not resolved when its content could not be read or understood (a root
+	 * `okfit.toml` that does not parse, a discovery pattern that does not compile, a link that leaves the checkout): the
+	 * same text as the set's `bundle-config-invalid` finding. Absent when nothing went wrong.
+	 */
+	readonly bundlesProblem?: string;
 }
 
 /**
@@ -1065,10 +1071,16 @@ export const resolveBundleSet = (
 		const consumed = new Set<string>();
 		// A failure to read what a checkout controls (its directory, its root config, its discovery walk) means its
 		// content cannot be judged: a finding, never a failed command (a checkout must not make every run exit 3).
+		// The same words reach the checkout's own entry (`bundlesProblem`), so a front end that lists checkouts can say why one
+		// contributes no bundles without reading the set's findings.
+		const problems = new Map<string, string>();
+		const problemIssue = (name: string, file: string, message: string) => {
+			problems.set(name, message);
+			return severityIssue(consumerConfig, "bundle-config-invalid", file, message);
+		};
 		const unreadableIssue = (name: string, file: string, error: unknown) =>
-			severityIssue(
-				consumerConfig,
-				"bundle-config-invalid",
+			problemIssue(
+				name,
 				file,
 				`checkout "${name}": ${file} could not be read (${error instanceof Error ? error.message : String(error)}), so the bundles of checkout "${name}" were not resolved`,
 			);
@@ -1134,9 +1146,8 @@ export const resolveBundleSet = (
 			) {
 				candidates = [];
 				issues.push(
-					...severityIssue(
-						consumerConfig,
-						"bundle-config-invalid",
+					...problemIssue(
+						name,
 						rootConfigFile,
 						`checkout "${name}": its okfit.toml is a link that leaves the checkout (${rootPlaced._tag === "leaves" ? rootPlaced.link : rootConfigFile}), so it was not read; the bundles of checkout "${name}" were not resolved`,
 					),
@@ -1160,9 +1171,8 @@ export const resolveBundleSet = (
 					// The checkout's own config is the only way to know which bundles it holds: resolve none of them.
 					candidates = [];
 					issues.push(
-						...severityIssue(
-							consumerConfig,
-							"bundle-config-invalid",
+						...problemIssue(
+							name,
 							rootConfigFile,
 							`${rootConfig.message}; the bundles of checkout "${name}" were not resolved`,
 						),
@@ -1180,9 +1190,8 @@ export const resolveBundleSet = (
 					const discovered = walked?._tag === "Success" ? walked.success : { bundles: [], rejected: [] };
 					if (Option.isSome(broken)) {
 						issues.push(
-							...severityIssue(
-								consumerConfig,
-								"bundle-config-invalid",
+							...problemIssue(
+								name,
 								rootConfigFile,
 								`checkout "${name}": the discovery pattern ${JSON.stringify(broken.value)} in its root config ${rootConfigFile} does not compile, so the bundles of checkout "${name}" were not resolved`,
 							),
@@ -1431,7 +1440,10 @@ export const resolveBundleSet = (
 			repo,
 			bundles,
 			own: Option.fromNullishOr(ownEntry),
-			checkouts,
+			checkouts: checkouts.map((entry) => {
+				const problem = problems.get(entry.name);
+				return problem === undefined ? entry : { ...entry, bundlesProblem: problem };
+			}),
 			config: consumerConfig,
 			sources: resolved.sources,
 			issues,

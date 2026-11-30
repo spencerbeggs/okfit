@@ -77,9 +77,12 @@ export const mergeFresh = (
 		const keepState = report.state === "unavailable" || Option.isSome(report.error);
 		// The re-read runs no network command, so whether THIS command fetched the checkout is the write's to say.
 		const fetchedNow = Option.exists(report.git, (git) => git.fetchedNow === true);
+		// What the checkout's content says now replaces what the set said before the write.
+		const { bundlesProblem: _before, ...rest } = report;
 		return {
-			...report,
+			...rest,
 			bundles: now.bundles,
+			...(now.bundlesProblem === undefined ? {} : { bundlesProblem: now.bundlesProblem }),
 			...(keepState
 				? {}
 				: {

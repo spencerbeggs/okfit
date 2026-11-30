@@ -816,6 +816,23 @@ describe("resolveBundleSet: robustness", () => {
 				assert.strictEqual(set.issues[0]?.code, "bundle-config-invalid");
 				assert.strictEqual(set.issues[0]?.file, join(dir, "bundles/shared/okfit.toml"));
 				assert.include(set.issues[0]?.message ?? "", "were not resolved");
+				// the checkout's own entry says the same words, so a list can show why it contributes nothing
+				assert.strictEqual(set.checkouts[0]?.bundlesProblem, set.issues[0]?.message);
+			}),
+		),
+	);
+
+	it.effect("a checkout whose root config reads fine carries no bundlesProblem", () =>
+		withDir("okfit-set-", (dir) =>
+			Effect.gen(function* () {
+				yield* writeTree(dir, {
+					"okfit.toml": consumer,
+					"bundles/shared/okfit.toml": OWN_ROOT,
+					"bundles/shared/kit/okfit.toml": OWN,
+				});
+				const set = yield* setAt(dir);
+				assert.isUndefined(set.checkouts[0]?.bundlesProblem);
+				assert.isFalse("bundlesProblem" in (set.checkouts[0] ?? {}));
 			}),
 		),
 	);

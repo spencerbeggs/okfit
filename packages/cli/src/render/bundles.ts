@@ -150,7 +150,8 @@ const stateLines = (report: CheckoutReport): ReadonlyArray<string> => {
 			return [`invalid: ${detail ?? REASON_WORDS.invalid}`];
 		case "unavailable":
 			return [
-				detail === undefined ? "unavailable" : `unavailable: ${detail}`,
+				// git's line is the outcome line's; the state line says only that the checkout could not be reached.
+				"unavailable",
 				...Option.match(report.git, { onNone: () => [], onSome: (git) => [`on disk: ${presentWords(report, git)}`] }),
 			];
 	}
@@ -194,11 +195,13 @@ const noteLines = (report: CheckoutReport, mode: BundlesMode): ReadonlyArray<str
 
 /** The bundles line: each bundle the checkout contributes, as the set now says. */
 const bundlesLine = (report: CheckoutReport): ReadonlyArray<string> =>
-	report.bundles.length === 0
-		? []
-		: [
-				`bundles: ${report.bundles.map((bundle) => `${oneLine(bundle.name)} (${BUNDLE_STATE_WORDS[bundle.state]})`).join(", ")}`,
-			];
+	report.bundlesProblem !== undefined
+		? [`bundles: could not be read: ${oneLine(report.bundlesProblem)}`]
+		: report.bundles.length === 0
+			? []
+			: [
+					`bundles: ${report.bundles.map((bundle) => `${oneLine(bundle.name)} (${BUNDLE_STATE_WORDS[bundle.state]})`).join(", ")}`,
+				];
 
 /** A reason in words; a checkout that is not mounted is told what makes it. */
 const reasonWords = (reason: BundlesReason, name: string, report: CheckoutReport): string =>

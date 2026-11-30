@@ -314,7 +314,8 @@ describe("okfit bundles mount: a remote that is gone", () => {
 				mount.stdout,
 			);
 			assert.include(lines, "cloned ok");
-			assert.isTrue(lines.some((line) => line.startsWith("  unavailable: ")));
+			assert.include(lines, "  unavailable");
+			assert.strictEqual(lines.filter((line) => line.includes("fatal:")).length, 1, "git's line once");
 			assert.strictEqual(git(join(sandbox.cwd, "co", "ok"), ["rev-parse", "--is-inside-work-tree"]), "true");
 
 			const asJson = envelopeOf(yield* run(sandbox, ["bundles", "mount", "--format", "json"]));
@@ -1697,6 +1698,40 @@ describe("okfit bundles: a checkout that can never be mounted as declared (inval
 			// the git failure alone (named) stays 1
 			const alone = yield* run(sandbox, ["bundles", "update", "bad"]);
 			assert.strictEqual(alone.exitCode, 1, alone.stderr);
+		}),
+	);
+});
+
+describe("okfit bundles: a mounted repository whose root config cannot be read", () => {
+	it.effect("lists it present with `bundles: could not be read: ...`, and the JSON says why", () =>
+		Effect.gen(function* () {
+			const sandbox = yield* sandboxOf();
+			const broken = yield* makeRemote(
+				remotesDir(sandbox),
+				{ "okfit.toml": "[bundle_set\n", "kit/okfit.toml": OWN_CONFIG, "kit/index.md": "# I\n" },
+				{ name: "broken" },
+			);
+			yield* Effect.promise(() =>
+				writeConsumer(sandbox, [{ name: "broken", url: broken.url, path: "co/broken", kind: "clone" }]),
+			);
+			const mount = yield* run(sandbox, ["bundles", "mount"]);
+			assert.strictEqual(mount.exitCode, 0, mount.stderr);
+			assert.isTrue(
+				linesOf(mount.stdout).some((line) => line.startsWith("  bundles: could not be read: ")),
+				mount.stdout,
+			);
+			const list = yield* run(sandbox, ["bundles"]);
+			assert.strictEqual(list.exitCode, 0, list.stderr);
+			const lines = linesOf(list.stdout);
+			assert.include(lines, "  present, up to date with origin/main as last fetched");
+			assert.isTrue(
+				lines.some((line) => line.startsWith("  bundles: could not be read: ")),
+				list.stdout,
+			);
+			assert.isTrue(lines.some((line) => line.includes("were not resolved")));
+			const json = envelopeOf(yield* run(sandbox, ["bundles", "--format", "json"]));
+			assert.deepStrictEqual(json.checkouts[0]?.bundles, []);
+			assert.include(json.checkouts[0]?.bundles_problem ?? "", "were not resolved");
 		}),
 	);
 });

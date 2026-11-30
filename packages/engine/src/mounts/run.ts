@@ -100,6 +100,12 @@ export interface CheckoutReport {
 	readonly leftoverModule: Option.Option<string>;
 	/** The checkout's path holds a file, not a directory (state `unmanaged-directory`): a file is in the way. */
 	readonly fileInTheWay?: true;
+	/**
+	 * Why the checkout's bundles were not resolved (its root `okfit.toml` does not parse, a discovery pattern does not
+	 * compile, a link leaves it): the set's own words, as `validate` reports them. Absent when nothing went wrong; the
+	 * checkout is then listed with the bundles the set holds.
+	 */
+	readonly bundlesProblem?: string;
 }
 
 /**
@@ -382,6 +388,7 @@ const run = (set: BundleSet, names: ReadonlyArray<string>, mode: Mode) =>
 			urlSet: Option.isSome(entry.url),
 			resolvedPath: resolvedPathOf(entry),
 			leftoverModule: Option.none(),
+			...(entry.bundlesProblem === undefined ? {} : { bundlesProblem: entry.bundlesProblem }),
 			...fields,
 		});
 
