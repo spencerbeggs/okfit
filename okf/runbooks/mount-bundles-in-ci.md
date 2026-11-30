@@ -11,10 +11,10 @@ sources:
     title: The bundles mount command and its exit codes.
 generated:
   by: okfit/claude-code
-  at: 2026-11-30T02:54:54Z
+  at: 2026-11-30T06:11:57Z
 x-okfit-integrity:
   generated:
-    body: 76dc5494bc5efe60
+    body: 6e7c82391d0b06c0
 ---
 
 # Mount bundles in CI
@@ -33,7 +33,10 @@ pins](../decisions/mount-pins.md) for what `mount` does and does not move.
    declares, at the pinned commit.
 2. Give git access to the knowledge repositories, in the job's own git config
    (not in the project's files and not in a checkout's local config, which
-   okfit would skip as `local-config`). Either rewrite the base URL with a token:
+   okfit would skip as `local-config`). okfit compares a checkout's origin as
+   written in its config, so a global rewrite and a credential helper both work
+   for `mount` and `update`; a credential helper is the more robust form. Either
+   rewrite the base URL with a token:
 
    ```bash
    git config --global url."https://x-access-token:${KNOWLEDGE_TOKEN}@github.com/".insteadOf "https://github.com/"
@@ -66,6 +69,8 @@ result without any special step.
   validate` reports on every bundle of the set.
 - Without access: `okfit bundles mount` exits 0 with `unavailable` rows,
   `okfit validate` reports only the present bundles.
-- Exit `1` means a git failure other than a refusal by the remote, or a named
-  checkout that is invalid; exit `64` means a config or usage error (see [CLI
+- Exit `1` means a git failure other than a refusal by the remote; exit `64`
+  means a config or usage error, including a checkout that can never be
+  mounted as declared (an `invalid` row: every other checkout was still
+  processed, so a job fails on it and still passes on `unavailable`; see [CLI
   exit codes](../decisions/cli-exit-codes.md)).

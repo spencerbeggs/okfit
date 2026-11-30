@@ -6,7 +6,7 @@ tags:
   - architecture
 generated:
   by: human:spencer
-  at: 2026-11-30T02:54:54Z
+  at: 2026-11-30T06:11:57Z
 status: stable
 verified:
   - by: human:spencer
@@ -15,7 +15,7 @@ verified:
     at: 2026-10-11T14:21:44Z
 x-okfit-integrity:
   generated:
-    body: a19849f8a788aa6b
+    body: 4747e9270164df65
   verified:
     by: human:spencer
     at: 2026-10-11T14:21:44Z
@@ -46,7 +46,7 @@ real directory) each carry exit `64` on their own error. An unreadable local
 config file and a file that is not valid UTF-8 where a command must read it as
 text are infrastructure failures, `3`. A bundle that is not mounted never moves
 the code. `okfit bundles`, `bundles mount` and `bundles update` run no lint or conformance tier: they use `1` for a git failure
-on one checkout, or for a checkout the caller named that is invalid, and `0` for a skipped or `unavailable` one. A set that cannot be resolved after a write is `64` and the write's rows still print; `bundles add` uses `1` for a project config lock another process holds or a config that cannot be written, and `3` for a config that cannot be read.
+on one checkout, or (the list only) for a named checkout that is invalid, and `0` for a skipped or `unavailable` one. A `mount` or `update` that meets an invalid checkout in scope (a path that can never be mounted as declared) processes every other checkout, prints every row and exits `64`, which wins over a `1`. A set that cannot be resolved after a write is `64` and the write's rows still print; `bundles add` uses `1` for a project config lock another process holds or a config that cannot be written, and `3` for a config that cannot be read.
 
 ## Alternatives rejected
 

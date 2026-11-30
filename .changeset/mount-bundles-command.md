@@ -14,7 +14,7 @@ Part of [#443](https://github.com/spencerbeggs/okfit/issues/443); delivers [#447
 * `okfit bundles update [name...]` fast-forwards managed checkouts and stages a submodule's new pin. okfit never commits.
 * `okfit bundles add <repo>` declares a checkout (`--name`, `--path`, `--kind`, `--url`, `--branch`, `--bundles`, `--access`, `--purpose`, `--local`, `--no-mount`) and mounts it. It writes the project config, or the git-ignored `okfit.local.toml` with `--local`, under a lock file, and refuses a `--url` that carries a credential for the project config.
 
-Only `kind = "submodule"` or `"clone"` checkouts are managed. A skipped checkout is a note and exits `0`, as does one whose remote refuses access (`unavailable`). Exit `1` is a git failure or a config that cannot be locked or written, `3` an unreadable config, and `64` a usage or config error, including a set that cannot be resolved after a write (the rows of the write still print). `--format json` prints `BundlesEnvelope`, or `BundlesAddEnvelope` for `add`.
+Only `kind = "submodule"` or `"clone"` checkouts are managed. A skipped checkout is a note and exits `0`, as does one whose remote refuses access (`unavailable`). Exit `1` is a git failure or a config that cannot be locked or written, `3` an unreadable config, and `64` a usage or config error, including a set that cannot be resolved after a write and a `mount` or `update` that meets a checkout that can never be mounted as declared (an `invalid` row; every other checkout is still processed and every row still prints). `--format json` prints `BundlesEnvelope`, or `BundlesAddEnvelope` for `add`.
 
 ### Starting a knowledge repository
 

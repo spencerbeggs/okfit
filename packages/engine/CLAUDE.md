@@ -55,7 +55,10 @@ src/
                                 outside the allow-list of what git writes for a checkout, or an allowed key whose value names a program (`update = !cmd`) or `ext::`/`fd::`
                                 (`localConfig`), is a skip; a registered submodule
                                 whose path is empty but whose `.git/modules/<name>` is still there is `leftover-module` (never initialised
-                                over); the checkout's own nested submodules never make it `dirty` (`nestedSubmodules`); a followed branch
+                                over), and a repository at a registered path git reports not initialised is `not-initialized` (never
+                                initialised over; `relativeUrl.ts` resolves a relative `.gitmodules` url as git does; the origin is read
+                                as written, never through the user's `insteadOf`); a submodule `update` skips as `in-progress` when the
+                                project itself is mid-operation or the gitlink conflicts; the checkout's own nested submodules never make it `dirty` (`nestedSubmodules`); a followed branch
                                 gone from the remote is `no-followed-branch`; a state says how current its counts are: `fetchedNow` (this
                                 operation fetched or cloned), `fetchProblem` (an `inspect({ fetch: true })` the remote refused) and
                                 `pin.staged` (a new gitlink staged in the superproject and not committed)

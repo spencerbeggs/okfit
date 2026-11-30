@@ -55,13 +55,13 @@ Never put a token in `--url` for the project config; okfit refuses it, and a bar
 
 ## Use it in CI
 
-Give the job git access to the knowledge repository in the job's own git config, for example a token supplied through git's `url.<base>.insteadOf` setting or a credential helper. Then run:
+Give the job git access to the knowledge repository in the job's own git config, for example a token supplied through git's `url.<base>.insteadOf` setting or a credential helper. okfit compares a checkout's origin as written in the checkout's own config, so a global `insteadOf` rewrite and a credential helper both work for `mount` and `update`; a credential helper is the more robust form. A rewrite stored in the checkout's own config is refused. Then run:
 
 ```bash
 okfit bundles mount
 okfit validate
 ```
 
-A job that has no access sees `unavailable` for that checkout, exits `0`, and validates the bundles that are present. The exit code is `1` for a git failure other than a refusal by the remote.
+A job that has no access sees `unavailable` for that checkout, exits `0`, and validates the bundles that are present. The exit code is `1` for a git failure other than a refusal by the remote, and `64` when a checkout can never be mounted as declared (its path goes through a link that leaves another checkout); every other checkout is still processed.
 
 See the [CLI reference](../cli) for every command and exit code, and the [config reference](../reference/config) for the checkout keys.

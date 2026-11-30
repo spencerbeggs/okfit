@@ -12,11 +12,11 @@ sources:
     title: How a checkout the boundary resolver refused gets no git command at all.
 generated:
   by: okfit/claude-code
-  at: 2026-11-30T02:54:54Z
+  at: 2026-11-30T06:11:57Z
 status: draft
 x-okfit-integrity:
   generated:
-    body: 57b5bb383f58ca8d
+    body: 2cfb7e70dd6abe40
 ---
 
 # Git inside a mounted checkout runs untrusted and acts only on a config it can vouch for
@@ -50,8 +50,20 @@ one resolver replaced them.
   and updated by hand.
 - **The remote is the declared one.** The fetch names the configured URL, never
   `origin`, and a checkout whose `origin` (or a submodule's `.gitmodules` or
-  superproject URL) differs is skipped `url-mismatch`. `ext::` and `fd::` URLs are
+  superproject URL) differs is skipped `url-mismatch`. The origin is compared as
+  written in the checkout's config, not as git rewrites it, so the user's own
+  global `url.<base>.insteadOf` (the ssh or token route) never reads as a different
+  remote; a rewrite stored in the checkout's own config is refused by the
+  allow-list. A relative `.gitmodules` URL (`../sub.git`) is resolved as git does,
+  against the project's default remote as written. `ext::` and `fd::` URLs are
   refused in config.
+- **A repository okfit did not initialise is left alone.** A repository at the
+  path of a registered submodule that git reports not initialised (somebody cloned
+  one by hand) is skipped `not-initialized`, in `mount` and `update`: initialising
+  would run `checkout <pin>` there with that repository's own config. A submodule
+  `update` also skips as `in-progress`, before anything is fetched, when the
+  project's own repository is mid-merge, rebase or cherry-pick or the gitlink is
+  in conflict: the new pin would land in the user's operation.
 - **No descent.** okfit passes no recursion to fetch or submodule update, so it
   never runs a mounted repository's own nested submodules, and a nested
   submodule's changes never make the checkout look dirty. A leftover
