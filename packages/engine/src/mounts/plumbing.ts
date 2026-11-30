@@ -554,7 +554,8 @@ const make = Effect.gen(function* () {
 			if (spec.kind === "submodule") {
 				const sub = yield* submoduleOf(spec);
 				if (Option.isSome(sub)) {
-					notInitialized = !sub.value.initialized;
+					// git reports a conflicted gitlink (`U`) as not initialised too: that is the project's own conflict, not this state.
+					notInitialized = !sub.value.initialized && !sub.value.conflicted;
 					if (sub.value.recorded !== undefined) {
 						const recorded = sub.value.recorded;
 						// One read in the superproject (the consumer's own repository, so not under the untrusted mode): what its HEAD
@@ -923,6 +924,19 @@ const make = Effect.gen(function* () {
 		return Option.none();
 	};
 
+	/** Why the project's own repository must not be given a new pin right now; `None` when it may. */
+	const projectBusy = (spec: MountSpec): Effect.Effect<Option.Option<string>, MountGitError> =>
+		Effect.gen(function* () {
+			const work = yield* git.workTreeState(spec.superproject).pipe(Effect.mapError(fail(spec, "work-tree-state")));
+			if (work.operation !== undefined) {
+				return Option.some(`the project itself is in the middle of a ${work.operation}`);
+			}
+			const registered = yield* submoduleOf(spec);
+			return Option.exists(registered, (sub) => sub.conflicted)
+				? Option.some("the pinned commit is in conflict in the project")
+				: Option.none<string>();
+		});
+
 	/** `update`'s fast-forward flow, shared by `mount` of a present clone. */
 	const advance = (spec: MountSpec, pre: Repository): Effect.Effect<MountOutcome, MountGitError> =>
 		Effect.gen(function* () {
@@ -932,6 +946,13 @@ const make = Effect.gen(function* () {
 				finish(spec, "skipped", { reason, fetched: fetchedHere, ...(detail === undefined ? {} : { detail }) });
 			const guarded = guard(spec, pre);
 			if (Option.isSome(guarded)) return yield* skip(guarded.value.reason, guarded.value.detail);
+			// The project's own repository next, before anything is fetched or moved (after `guard`: its `git status` asks the
+			// nested repository at the path, whose own config `guard` has just vouched for): a pin staged into a merge, a rebase or a
+			// conflicted gitlink would land in the user's operation (and `git add` would resolve the conflict with okfit's choice).
+			if (spec.kind === "submodule") {
+				const busy = yield* projectBusy(spec);
+				if (Option.isSome(busy)) return yield* skip("in-progress", busy);
+			}
 			if (pre.dirty) return yield* skip("dirty", dirtyDetail(pre));
 			if (Option.isNone(pre.branch) && spec.kind === "clone") return yield* skip("detached");
 			if (pre.head === "") return yield* skip("unborn");
