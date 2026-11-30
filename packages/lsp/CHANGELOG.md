@@ -1,5 +1,49 @@
 # @okfit/lsp
 
+## 0.9.0
+
+### Features
+
+- Part of [#443][#443]; delivers [#452][#452].
+
+- The language server reloads a bundle's session when `okfit.local.toml` (or its two other spellings) changes, the way it does for the project config.
+
+- A config that declares a bundle set and no bundle of its own gets no session. The server logs once that it serves one bundle, and publishes no diagnostics for that folder.
+
+- A `[bundle] path` that goes through a link stored in a declared checkout that leaves it gets no session either; the server logs the finding once.
+
+### Bug Fixes
+
+- A migration fix edit is now one minimal range replacement. Identical texts produce an empty edit list, and a surrogate pair or `\r\n` is never split.
+- A migration fix whose file cannot be re-read says why, in one of three texts: it links out of the bundle, it is a link to a file inside the bundle, or it changed while it was read.
+- The migration quick fix's re-read of a file that is not open refuses a non-UTF-8 file by name rather than reading it leniently.
+
+### Dependencies
+
+| Dependency | Type | Action | From | To |
+| --- | --- | --- | --- | --- |
+| @effected/config-file | dependency | updated | 0.31.1 | 0.34.0 |
+| @effected/git | dependency | updated | 0.34.0 | 0.36.0 |
+| @effected/kit | dependency | updated | 0.14.0 | 0.15.0 |
+| @effected/lsp | dependency | updated | 0.9.1 | 0.10.0 |
+| @effected/markdown | dependency | updated | 0.32.0 | 0.34.0 |
+| @effected/schemastore | dependency | updated | 0.33.2 | 0.35.0 |
+| @effected/toml | dependency | updated | 0.20.0 | 0.21.0 |
+| @effected/walker | dependency | updated | 0.32.0 | 0.33.0 |
+| @effected/xdg | dependency | updated | 0.24.0 | 0.27.0 |
+| @okfit/core | dependency | updated | 0.16.0 | 0.17.0 |
+| @okfit/engine | dependency | updated | 0.23.0 | 0.24.0 |
+| @okfit/profiles | dependency | updated | 0.16.1 | 0.16.2 |
+| @effected/files | dependency | added | — | 0.7.0 |
+
+### Maintenance
+
+- `@okfit/lsp` now depends on `@effected/files`, which it uses to re-read a file with a confined, strictly decoded read.
+
+[#443]: https://github.com/spencerbeggs/okfit/issues/443
+
+[#452]: https://github.com/spencerbeggs/okfit/issues/452
+
 ## 0.8.0
 
 ### Breaking Changes
