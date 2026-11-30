@@ -245,6 +245,10 @@ const VALUE_RULES: ReadonlyArray<readonly [RegExp, RegExp]> = [
 	[/^(submodule\..+\.url|remote\.origin\.url)$/is, /^\s*(ext|fd)::/i],
 ];
 
+/** The first `limit` items joined, with a count of the rest: `a, b, c, and 2 more`. */
+const namedWithRest = (items: ReadonlyArray<string>, limit: number): string =>
+	`${items.slice(0, limit).join(", ")}${items.length > limit ? `, and ${String(items.length - limit)} more` : ""}`;
+
 const escapePattern = (text: string): string => text.replace(/[\\*?[\]]/g, "\\$&");
 
 type Repository = Extract<MountState, { _tag: "Repository" }>;
@@ -639,8 +643,7 @@ const make = Effect.gen(function* () {
 	const dirtyDetail = (state: { readonly dirtyPaths?: ReadonlyArray<string> }): Option.Option<string> => {
 		const paths = state.dirtyPaths ?? [];
 		if (paths.length === 0) return Option.none();
-		const rest = paths.length - 3;
-		return Option.some(`local changes: ${paths.slice(0, 3).join(", ")}${rest > 0 ? `, and ${String(rest)} more` : ""}`);
+		return Option.some(`local changes: ${namedWithRest(paths, 3)}`);
 	};
 
 	const missingBranch = (branch: string) => `the branch "${branch}" no longer exists on the remote`;
@@ -725,19 +728,15 @@ const make = Effect.gen(function* () {
 			if (removes) {
 				const dropped = yield* droppedWork(spec, wanted);
 				if (dropped.flagged.length > 0) {
-					const shown = dropped.flagged.slice(0, 3).join(", ");
-					const more = dropped.flagged.length > 3 ? `, and ${String(dropped.flagged.length - 3)} more` : "";
 					return skipFor(
 						"dirty",
 						Option.some(
-							`tracked file(s) marked skip-worktree or assume-unchanged would be removed from the working tree: ${shown}${more}`,
+							`tracked file(s) marked skip-worktree or assume-unchanged would be removed from the working tree: ${namedWithRest(dropped.flagged, 3)}`,
 						),
 					);
 				}
 				const ignored = dropped.ignored;
 				if (ignored.length > 0) {
-					const shown = ignored.slice(0, 5).join(", ");
-					const more = ignored.length > 5 ? `, and ${String(ignored.length - 5)} more` : "";
 					const dirs = ignored.filter((entry) => entry.endsWith("/")).length;
 					const files = ignored.length - dirs;
 					const counts = [
@@ -746,7 +745,7 @@ const make = Effect.gen(function* () {
 					].join(" and ");
 					return skipFor(
 						"ignored-files",
-						Option.some(`${counts} would be removed from the working tree: ${shown}${more}`),
+						Option.some(`${counts} would be removed from the working tree: ${namedWithRest(ignored, 5)}`),
 					);
 				}
 			}
@@ -853,13 +852,11 @@ const make = Effect.gen(function* () {
 	): Option.Option<{ readonly reason: MountSkipReason; readonly detail?: Option.Option<string> }> => {
 		if (Option.isSome(pre.operation)) return Option.some({ reason: "in-progress", detail: pre.operation });
 		if (pre.localConfig.length > 0) {
-			const shown = pre.localConfig.slice(0, 5).join(", ");
-			const more = pre.localConfig.length > 5 ? `, and ${String(pre.localConfig.length - 5)} more` : "";
 			const count = String(pre.localConfig.length);
 			return Option.some({
 				reason: "local-config",
 				detail: Option.some(
-					`the checkout's own git config sets ${count} key(s) git does not write for a checkout: ${shown}${more}`,
+					`the checkout's own git config sets ${count} key(s) git does not write for a checkout: ${namedWithRest(pre.localConfig, 5)}`,
 				),
 			});
 		}

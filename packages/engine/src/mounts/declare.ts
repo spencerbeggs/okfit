@@ -26,7 +26,6 @@ export const RESERVED_CHECKOUT_NAMES: ReadonlyArray<string> = ["add", "mount", "
  * - `name-exists`: the name is declared in the project or the local file already.
  * - `name-invalid`, `name-reserved`: the name fails the config's name rule, or is one of {@link RESERVED_CHECKOUT_NAMES}.
  * - `credential`: a URL for the PROJECT config holds a credential (it would be committed).
- * - `flag-unsupported`: a flag that has no meaning for the command.
  * - `repo-no-identity`: the repository is a path or a `file://` URL, which names no repository.
  * - `value-invalid`: a value fails the config schema's own checks (`detail` carries the schema's words).
  * - `not-declarable`: the engine's per-checkout rules refuse the declaration in this project (inside another checkout,
@@ -44,7 +43,6 @@ export const DeclareCheckoutCode = Schema.Literals([
 	"name-invalid",
 	"name-reserved",
 	"credential",
-	"flag-unsupported",
 	"repo-no-identity",
 	"value-invalid",
 	"not-declarable",

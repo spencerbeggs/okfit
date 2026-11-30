@@ -177,8 +177,10 @@ type Mode =
 /** What a local config file may not write on a submodule checkout. */
 const SUBMODULE_FIXED_KEYS = ["kind", "path", "repo", "url", "branch"] as const;
 
+const declarationOf = (entry: CheckoutEntry): string => `[checkouts.${entry.name}] (${entry.declaredIn} config)`;
+
 const refuse = (reason: string, entry: CheckoutEntry): BundleSetConfigError =>
-	new BundleSetConfigError({ reason, declarations: [`[checkouts.${entry.name}] (${entry.declaredIn} config)`] });
+	new BundleSetConfigError({ reason, declarations: [declarationOf(entry)] });
 
 const run = (set: BundleSet, names: ReadonlyArray<string>, mode: Mode) =>
 	Effect.gen(function* () {
@@ -215,10 +217,12 @@ const run = (set: BundleSet, names: ReadonlyArray<string>, mode: Mode) =>
 
 		// Config errors, all before the first plumbing call. Only the SELECTION is judged: a misconfigured checkout the
 		// caller did not name does not block the one they did.
-		const displayPath = (target: string): string => {
-			const relative = PosixPath.relative(set.projectRoot, target);
+		/** `target` relative to `base` with `/` separators, or as given when it lies outside `base`. */
+		const displayRelative = (target: string, base: string): string => {
+			const relative = PosixPath.relative(base, target);
 			return relative === ".." || relative.startsWith("../") || relative.startsWith("/") ? target : relative;
 		};
+		const displayPath = (target: string): string => displayRelative(target, set.projectRoot);
 		const localFile = Option.match(Option.fromNullishOr(set.sources.find((source) => source.tier === "local")), {
 			onNone: () => "the local config",
 			onSome: (source) => displayPath(source.path),
@@ -263,10 +267,7 @@ const run = (set: BundleSet, names: ReadonlyArray<string>, mode: Mode) =>
 			if (holder !== undefined) {
 				return new BundleSetConfigError({
 					reason: `checkout "${entry.name}" lies inside checkout "${holder.name}", which is another repository; move one of them`,
-					declarations: [
-						`[checkouts.${entry.name}] (${entry.declaredIn} config)`,
-						`[checkouts.${holder.name}] (${holder.declaredIn} config)`,
-					],
+					declarations: [declarationOf(entry), declarationOf(holder)],
 				});
 			}
 			// The other direction: it may not contain another declared checkout either, whether or not that one is selected.
@@ -280,10 +281,7 @@ const run = (set: BundleSet, names: ReadonlyArray<string>, mode: Mode) =>
 			if (held !== undefined) {
 				return new BundleSetConfigError({
 					reason: `checkout "${entry.name}" contains checkout "${held.name}", which is another repository; move one of them`,
-					declarations: [
-						`[checkouts.${entry.name}] (${entry.declaredIn} config)`,
-						`[checkouts.${held.name}] (${held.declaredIn} config)`,
-					],
+					declarations: [declarationOf(entry), declarationOf(held)],
 				});
 			}
 			// A bundle the consumer holds itself (not inside any declared checkout): a managed checkout may not sit strictly
@@ -302,10 +300,7 @@ const run = (set: BundleSet, names: ReadonlyArray<string>, mode: Mode) =>
 			if (ownBundle !== undefined) {
 				return new BundleSetConfigError({
 					reason: `checkout "${entry.name}" lies inside bundle "${ownBundle.name}", which the project itself holds; a checkout there would write into the bundle's own directory. Move the checkout or the bundle`,
-					declarations: [
-						`[checkouts.${entry.name}] (${entry.declaredIn} config)`,
-						`bundle "${ownBundle.name}" (${ownBundle.declaredIn} config)`,
-					],
+					declarations: [declarationOf(entry), `bundle "${ownBundle.name}" (${ownBundle.declaredIn} config)`],
 				});
 			}
 			if (entry.kind === "clone") {
@@ -340,10 +335,6 @@ const run = (set: BundleSet, names: ReadonlyArray<string>, mode: Mode) =>
 			set.bundles
 				.filter((bundle) => Option.exists(bundle.checkout, (name) => name === entry.name))
 				.map((bundle) => ({ name: bundle.name, state: bundle.state }));
-		const displayReal = (target: string, base: string): string => {
-			const relative = PosixPath.relative(base, target);
-			return relative === ".." || relative.startsWith("../") || relative.startsWith("/") ? target : relative;
-		};
 		/** Where the checkout really is, when a consumer link moved it off the written path. */
 		const resolvedPathOf = (entry: CheckoutEntry): Option.Option<string> =>
 			Option.flatMap(project, (root) => {
@@ -351,7 +342,7 @@ const run = (set: BundleSet, names: ReadonlyArray<string>, mode: Mode) =>
 				const expected = withinRoot(set.projectRoot, entry.path, path)
 					? path.resolve(root.real, path.relative(set.projectRoot, entry.path))
 					: entry.path;
-				return entry.real === expected ? Option.none() : Option.some(displayReal(entry.real, root.real));
+				return entry.real === expected ? Option.none() : Option.some(displayRelative(entry.real, root.real));
 			});
 		/** The report fields a plumbing state decides. */
 		const fromState = (state: MountState) => {
