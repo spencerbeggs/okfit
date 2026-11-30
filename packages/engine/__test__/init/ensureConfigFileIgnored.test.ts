@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { assert, describe, it } from "@effect/vitest";
-import { ensureConfigFileIgnored } from "@okfit/engine";
+import { LOCAL_CONFIG_IGNORE_PATTERNS, ensureConfigFileIgnored } from "@okfit/engine";
 import { Effect } from "effect";
 import { initRepo, withDir } from "../utils/git.js";
 import { GitAndPlatform } from "../utils/mountRun.js";
@@ -38,15 +38,44 @@ describe("ensureConfigFileIgnored", () => {
 		),
 	);
 
-	it.effect("a file the existing ignore rules already cover is left alone", () =>
+	it.effect("a custom file the existing ignore rules already cover is left alone", () =>
 		withDir("okfit-ign-", (dir) =>
 			Effect.gen(function* () {
 				initRepo(dir);
+				mkdirSync(join(dir, "x"));
 				writeFileSync(join(dir, ".gitignore"), "*.local.toml\n");
+				writeFileSync(join(dir, "x", "mine.local.toml"), "# l\n");
+				const step = yield* ensureConfigFileIgnored(dir, join(dir, "x", "mine.local.toml"));
+				assert.strictEqual(step.outcome, "unchanged");
+				assert.strictEqual(readFileSync(join(dir, ".gitignore"), "utf8"), "*.local.toml\n");
+			}).pipe(Effect.provide(GitAndPlatform)),
+		),
+	);
+
+	it.effect("a standard local file name gets all three standard entries, as init does", () =>
+		withDir("okfit-ign-", (dir) =>
+			Effect.gen(function* () {
+				initRepo(dir);
+				writeFileSync(join(dir, "okfit.local.toml"), "# l\n");
+				const step = yield* ensureConfigFileIgnored(dir, join(dir, "okfit.local.toml"));
+				assert.strictEqual(step.outcome, "created");
+				assert.deepStrictEqual(step.added, LOCAL_CONFIG_IGNORE_PATTERNS);
+				const text = readFileSync(join(dir, ".gitignore"), "utf8");
+				for (const entry of LOCAL_CONFIG_IGNORE_PATTERNS) assert.include(text, entry);
+				assert.isTrue(ignored(dir, "okfit.local.toml"));
+				const again = yield* ensureConfigFileIgnored(dir, join(dir, "okfit.local.toml"));
+				assert.strictEqual(again.outcome, "unchanged");
+			}).pipe(Effect.provide(GitAndPlatform)),
+		),
+	);
+
+	it.effect("a standard name in a non-repository still creates nothing", () =>
+		withDir("okfit-ign-", (dir) =>
+			Effect.gen(function* () {
 				writeFileSync(join(dir, "okfit.local.toml"), "# l\n");
 				const step = yield* ensureConfigFileIgnored(dir, join(dir, "okfit.local.toml"));
 				assert.strictEqual(step.outcome, "unchanged");
-				assert.strictEqual(readFileSync(join(dir, ".gitignore"), "utf8"), "*.local.toml\n");
+				assert.isFalse(existsSync(join(dir, ".gitignore")));
 			}).pipe(Effect.provide(GitAndPlatform)),
 		),
 	);

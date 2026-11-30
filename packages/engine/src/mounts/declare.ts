@@ -101,11 +101,48 @@ export class CheckoutConfigChangedError extends Schema.TaggedError<CheckoutConfi
  */
 export class CheckoutConfigLockedError extends Schema.TaggedError<CheckoutConfigLockedError>()(
 	"CheckoutConfigLockedError",
-	{ path: Schema.String, lock: Schema.String },
+	{
+		path: Schema.String,
+		lock: Schema.String,
+		/** What the lock records, `pid <pid> at <time>`, when it holds exactly what okfit writes; absent for anything else. */
+		holder: Schema.optionalKey(Schema.String),
+	},
 ) {
 	override readonly [Runtime.errorExitCode] = 1;
 	override get message(): string {
-		return `another okfit process is editing ${this.path} (lock ${this.lock}); if none is running, delete the lock file`;
+		const detail = this.holder === undefined ? "" : `, written by ${this.holder}`;
+		return `another okfit process is editing ${this.path} (lock ${this.lock}${detail}); if that process is no longer running, delete the lock file`;
+	}
+}
+
+/**
+ * Something that is not a lock file okfit wrote sits where the lock goes (a directory, a link): it is never retried or
+ * removed (exit 1).
+ *
+ * @public
+ */
+export class CheckoutConfigLockInTheWayError extends Schema.TaggedError<CheckoutConfigLockInTheWayError>()(
+	"CheckoutConfigLockInTheWayError",
+	{ lock: Schema.String },
+) {
+	override readonly [Runtime.errorExitCode] = 1;
+	override get message(): string {
+		return `${this.lock} is in the way and is not a lock file okfit wrote; remove it`;
+	}
+}
+
+/**
+ * The config file to edit no longer exists (it was deleted after it was found), so nothing was written and it is not
+ * created (exit 1). The local file is the one okfit creates when absent.
+ *
+ * @public
+ */
+export class CheckoutConfigGoneError extends Schema.TaggedError<CheckoutConfigGoneError>()("CheckoutConfigGoneError", {
+	path: Schema.String,
+}) {
+	override readonly [Runtime.errorExitCode] = 1;
+	override get message(): string {
+		return `${this.path} no longer exists; nothing was written`;
 	}
 }
 
@@ -436,10 +473,35 @@ const lockPathOf = (file: string): string => `${file}.okfit-lock`;
 
 class LockHeld extends Schema.TaggedError<LockHeld>()("LockHeld", {}) {}
 
+/** What okfit writes into a lock: `<pid> <ISO time>` and a newline. Anything else is not read as a holder. */
+const LOCK_CONTENT = /^(\d{1,10}) (\d{4}-\d{2}-\d{2}T[\d:.]{8,16}Z)\n?$/;
+
 /**
- * Takes the lock for `file` for the rest of the scope: an exclusive create (`open` with `wx`, `O_CREAT | O_EXCL`, which
- * fails on any existing entry and does not follow a link at the final component) holding `<owner> <ISO time>`,
- * retried a few times, then released on success, failure and interruption.
+ * What a lock already there records, read defensively: at most 128 bytes are read, and only the exact shape okfit
+ * writes counts (so no escape sequence or other text of someone else's is ever echoed). A directory, a link or any
+ * other entry that is not a regular file is `"in-the-way"`.
+ */
+const inspectLock = (lock: string) =>
+	Effect.gen(function* () {
+		const fs = yield* FileSystem.FileSystem;
+		const info = yield* fs.stat(lock).pipe(Effect.option);
+		// `stat` follows a link: a link is looked at on its own, by reading what it is without following it.
+		const link = yield* fs.readLink(lock).pipe(
+			Effect.as(true),
+			Effect.orElseSucceed(() => false),
+		);
+		if (link || Option.isNone(info) || info.value.type !== "File") return "in-the-way" as const;
+		if (Number(info.value.size) > 128) return undefined;
+		const text = yield* fs.readFileString(lock).pipe(Effect.orElseSucceed(() => ""));
+		const match = LOCK_CONTENT.exec(text);
+		return match === null ? undefined : `pid ${match[1]} at ${match[2]}`;
+	});
+
+/**
+ * Takes the lock for the rest of the scope: an exclusive create (`open` with `wx`, `O_CREAT | O_EXCL`, which fails on
+ * any existing entry and does not follow a link at the final component) holding `<owner> <ISO time>`, retried a few
+ * times, then released on success, failure and interruption. A lock that is already there is never removed, however old:
+ * okfit cannot tell a dead holder from a slow one, and a wrong guess loses a write.
  */
 const holdLock = (
 	file: string,
@@ -461,8 +523,22 @@ const holdLock = (
 			}).pipe(
 				Effect.catchTag(
 					"PlatformError",
-					(error): Effect.Effect<never, LockHeld | CheckoutConfigIoError, FileSystem.FileSystem> =>
-						error.reason._tag === "AlreadyExists" ? Effect.fail(new LockHeld()) : ioError(file, "write", error),
+					(
+						error,
+					): Effect.Effect<
+						never,
+						LockHeld | CheckoutConfigLockInTheWayError | CheckoutConfigIoError,
+						FileSystem.FileSystem
+					> =>
+						error.reason._tag === "AlreadyExists"
+							? Effect.flatMap(
+									inspectLock(lock),
+									(seen): Effect.Effect<never, LockHeld | CheckoutConfigLockInTheWayError> =>
+										seen === "in-the-way"
+											? Effect.fail(new CheckoutConfigLockInTheWayError({ lock }))
+											: Effect.fail(new LockHeld()),
+								)
+							: ioError(file, "write", error),
 				),
 			);
 			yield* take.pipe(
@@ -471,7 +547,17 @@ const holdLock = (
 					times: options.attempts,
 					while: (error) => error._tag === "LockHeld",
 				}),
-				Effect.catchTag("LockHeld", () => Effect.fail(new CheckoutConfigLockedError({ path: file, lock }))),
+				Effect.catchTag("LockHeld", () =>
+					Effect.flatMap(inspectLock(lock), (seen) =>
+						Effect.fail(
+							new CheckoutConfigLockedError({
+								path: file,
+								lock,
+								...(seen === undefined || seen === "in-the-way" ? {} : { holder: seen }),
+							}),
+						),
+					),
+				),
 			);
 			return lock;
 		}),
@@ -487,23 +573,34 @@ const holdsTable = (text: string, name: string): boolean => {
 };
 
 /**
- * Adds the declaration's table to `file` as one serialised edit: it takes the lock file beside the config
- * (`<file>.okfit-lock`, exclusive create, retried for about two seconds, released on success, failure and
- * interruption), reads the config, computes the new text with {@link declareCheckoutText}, writes it (confined, atomic,
- * refusing a file that changed since it was read) and reads it back to confirm the new table is there. A file that is
- * absent is created.
+ * Adds the declaration's table to `file` as one serialised edit: it takes the lock file beside the PROJECT config
+ * (`<lockFile>.okfit-lock`, `lockFile` defaulting to `file`; exclusive create, retried for about two seconds, released
+ * on success, failure and interruption), runs `check` (the caller's validation, on what is on disk now), reads the
+ * config, computes the new text with {@link declareCheckoutText}, writes it (confined, atomic, refusing a file that
+ * changed since it was read) and reads it back to confirm the new table is there.
  *
  * @remarks
- * Two `okfit bundles add` runs on one file cannot lose a table: the second waits for the first, or fails with
- * {@link CheckoutConfigLockedError} having written nothing. A leftover lock (a killed process) is reported with the
- * file to delete; it is not a config name, so discovery and `okfit validate` ignore it. `options.owner` is written into
- * the lock beside the time (the front end passes its process id; the engine reads no process).
+ * One lock per project: a table for the project file and one for the local file share the project config's lock, and
+ * the duplicate-name check in `check` runs under it, so the same name cannot land in both files. Two simultaneous adds
+ * never lose a table: the second waits for the first, or fails with {@link CheckoutConfigLockedError} having written
+ * nothing. A leftover lock (a killed process) is reported with what it records and the file to delete; okfit never
+ * removes one itself, because it cannot tell a dead holder from a slow one and a wrong guess loses a write. A lock path
+ * that is a directory or a link is {@link CheckoutConfigLockInTheWayError}. The lock is not a config name, so discovery
+ * and `okfit validate` ignore it. `options.owner` is written into the lock beside the time (the front end passes its
+ * process id; the engine reads no process). A file that is absent is created unless `mayCreate` is `false`
+ * ({@link CheckoutConfigGoneError}): the project config is never created, the local one is.
  *
  * @public
  */
-export const declareCheckout = Effect.fn("Checkouts.declare")(function* (input: {
+export const declareCheckout = Effect.fn("Checkouts.declare")(function* <E = never, R = never>(input: {
 	readonly file: string;
 	readonly declaration: CheckoutDeclaration;
+	/** The file whose name the lock takes (the project config); default `file`. */
+	readonly lockFile?: string;
+	/** Runs under the lock, before the file is read; its failure ends the edit with nothing written. */
+	readonly check?: Effect.Effect<void, E, R>;
+	/** Whether an absent `file` is created (default `true`). */
+	readonly mayCreate?: boolean;
 	readonly lock?: {
 		readonly attempts?: number;
 		readonly interval?: Duration.Input;
@@ -517,8 +614,12 @@ export const declareCheckout = Effect.fn("Checkouts.declare")(function* (input: 
 	};
 	yield* Effect.scoped(
 		Effect.gen(function* () {
-			yield* holdLock(input.file, lock);
+			yield* holdLock(input.lockFile ?? input.file, lock);
 			const current = yield* readDeclaringConfig(input.file);
+			if (Option.isNone(current) && input.mayCreate === false) {
+				return yield* new CheckoutConfigGoneError({ path: input.file });
+			}
+			if (input.check !== undefined) yield* input.check;
 			const next = declareCheckoutText(
 				Option.getOrElse(current, () => ""),
 				input.declaration,
@@ -533,10 +634,15 @@ export const declareCheckout = Effect.fn("Checkouts.declare")(function* (input: 
 	);
 });
 
+/** The URL schemes whose user is a login name, not a token: the ssh family. */
+const SSH_SCHEMES = new Set(["ssh", "git+ssh", "ssh+git"]);
+
 /**
- * Whether the declaration's `url` or `repo` carries a credential: a URL with a password, a query, or a user on an http
- * or https URL (a token used as the user), or any form the kit's `GitRemote.redactText` changes. An scp address
- * (`git@host:a/b`) and an ssh URL with a user and no password are not credentials.
+ * Whether the declaration's `url` or `repo` carries a credential. The kit parses the address (`GitRemote.parse`); what
+ * is added around it: a URL-form value is a credential when `GitRemote.format` of the parse differs from the text (the
+ * parse drops a password), when its path holds a query (`?`) or a fragment (`#`), or when it has a user on any scheme
+ * outside the ssh family (`ssh`, `git+ssh`, `ssh+git`: there a user is a login name, elsewhere a token). Every other
+ * form (scp, a path, a transport) is a credential when `GitRemote.redactText` changes it, so `git@host:a/b` is not one.
  *
  * @public
  */
@@ -550,9 +656,43 @@ export const declarationHoldsCredential = (declaration: CheckoutDeclaration): bo
 		return (
 			GitRemote.format(form) !== text.trim() ||
 			form.path.includes("?") ||
-			(form.user !== undefined && /^https?$/i.test(form.scheme))
+			form.path.includes("#") ||
+			(form.user !== undefined && !SSH_SCHEMES.has(form.scheme.toLowerCase()))
 		);
 	});
+
+/** Each checkout key and the flag (or argument) that sets it. */
+const FLAG_OF: Readonly<Record<string, string>> = {
+	repo: "<repo>",
+	url: "--url",
+	path: "--path",
+	kind: "--kind",
+	branch: "--branch",
+	bundles: "--bundles",
+	access: "--access",
+	purpose: "--purpose",
+};
+
+const POINTER = /\s*at \["checkouts"\]\["[^"]*"\]\["([a-z_]+)"\](?:\[\d+\])?/g;
+
+/**
+ * A schema refusal's text with the document pointers (`at ["checkouts"]["name"]["branch"]`) removed and the flag that
+ * sets the failing key put in front: `--branch: Expected ...`. Several refusals of one key read as sentences joined by
+ * `; `. A pointer to a key no flag sets, or refusals of several keys, leave the schema's own text.
+ */
+const flagMessage = (message: string): string => {
+	const flags = new Set(
+		[...message.matchAll(POINTER)].map((match) => (match[1] === undefined ? undefined : FLAG_OF[match[1]])),
+	);
+	const flag = [...flags][0];
+	if (flags.size !== 1 || flag === undefined) return message;
+	const sentences = message
+		.split(POINTER)
+		.filter((_, index) => index % 2 === 0)
+		.map((part) => part.replace(/\s+/g, " ").trim())
+		.filter((part) => part !== "");
+	return `${flag}: ${sentences.join("; ")}`;
+};
 
 /**
  * Judges a declaration before anything is written: the name against the config's name rule, the reserved subcommand
@@ -616,7 +756,7 @@ export const validateDeclaration = (input: {
 		const fragment = yield* Schema.decodeUnknownEffect(OkfitConfig)(
 			{ checkouts: { [name]: rawOf(declaration) } },
 			{ onExcessProperty: "error", errors: "all" },
-		).pipe(Effect.mapError((error) => refused("value-invalid", name, error.message)));
+		).pipe(Effect.mapError((error) => refused("value-invalid", name, flagMessage(error.message))));
 		const candidate: ResolvedProjectConfig = {
 			...resolved,
 			config: OkfitConfig.merge(resolved.config, fragment),

@@ -69,8 +69,9 @@ src/
                                 the project root and the project's git work tree (a config error otherwise, and for one declared in the
                                 local config); the plumbing gets `CheckoutEntry.real`, the path the resolver placed, and the project's
                                 work tree as superproject; sequential; one checkout's git failure is its report's `error`
-    declare.ts              -- declareCheckout (the whole edit under a lock file beside the config, `<file>.okfit-lock`, exclusive create,
-                                released on success, failure and interruption; read, splice, confined write, read-back), declareCheckoutText
+    declare.ts              -- declareCheckout (the whole edit under ONE lock file per project beside the project config, `<project file>.okfit-lock`,
+                                exclusive create, released on success, failure and interruption; the caller's `check` (validation), read, splice,
+                                confined write, read-back; a leftover lock is reported with what it records, never removed), declareCheckoutText
                                 (pure: splices a `[checkouts.<name>]` table into a config's text, keeping every other byte, newline and
                                 BOM, values rendered by the kit's `Toml.stringifyResult`, and proves the result parses to the declared
                                 values), validateDeclaration (name rule, reserved names, credential refusal for the project file, schema

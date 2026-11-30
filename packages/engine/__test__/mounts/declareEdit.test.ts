@@ -1,20 +1,34 @@
 // `declareCheckout`: the whole read, compute, write under a lock file beside the config, over real temp directories.
 
-import { chmodSync, existsSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+	chmodSync,
+	existsSync,
+	mkdirSync,
+	readFileSync,
+	readdirSync,
+	rmSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
 import { mkdir, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { assert, describe, it } from "@effect/vitest";
 import type { CheckoutDeclaration } from "@okfit/engine";
 import {
 	CheckoutConfigChangedError,
+	CheckoutConfigGoneError,
 	CheckoutConfigIoError,
+	CheckoutConfigLockInTheWayError,
 	CheckoutConfigLockedError,
 	DeclareCheckoutError,
 	declareCheckout,
+	localConfigPath,
+	validateDeclaration,
 } from "@okfit/engine";
-import { Deferred, Duration, Effect, Fiber, FileSystem, Option } from "effect";
+import { Deferred, Duration, Effect, Fiber, FileSystem, Layer, Option } from "effect";
 import { withDir } from "../utils/git.js";
-import { GitAndPlatform } from "../utils/mountRun.js";
+import { GitAndPlatform, recordingMounts } from "../utils/mountRun.js";
+import { resolvedAt } from "../utils/set.js";
 
 const declaration = (name: string, over: Partial<CheckoutDeclaration> = {}): CheckoutDeclaration => ({
 	name,
@@ -88,7 +102,7 @@ describe("declareCheckout: the lock", () => {
 				assert.instanceOf(error, CheckoutConfigLockedError);
 				assert.include(error.message, "another okfit process is editing");
 				assert.include(error.message, lockOf(file));
-				assert.include(error.message, "delete the lock file");
+				assert.include(error.message, "if that process is no longer running, delete the lock file");
 				assert.strictEqual(readFileSync(file, "utf8"), PROJECT);
 				assert.strictEqual(readFileSync(lockOf(file), "utf8"), "pid 1\n", "somebody else's lock is not removed");
 			}),
@@ -309,6 +323,176 @@ describe("declareCheckout: a link the consumer holds above the config is followe
 				assert.deepStrictEqual(readdirSyncSorted(join(dir, "real")), ["okfit.toml", "other.txt"]);
 				assert.strictEqual(readFileSync(join(dir, "real", "other.txt"), "utf8"), "x");
 				assert.isTrue(existsSync(join(dir, "linked")));
+			}),
+		),
+	);
+});
+
+describe("declareCheckout: one lock per project, validation under it", () => {
+	const world = Layer.mergeAll(recordingMounts().layer, GitAndPlatform);
+
+	it.live(
+		"the same name added to the project file and to the local file at once: exactly one wins, the other is name-exists",
+		() =>
+			withDir("okfit-lock-", (dir) =>
+				Effect.gen(function* () {
+					for (let round = 0; round < 8; round++) {
+						const root = join(dir, `r${String(round)}`);
+						yield* Effect.promise(() => mkdir(root));
+						const file = join(root, "okfit.toml");
+						writeFileSync(file, PROJECT);
+						const attempt = (local: boolean) => {
+							const target = local ? localConfigPath(file) : file;
+							return Effect.result(
+								declareCheckout({
+									file: target,
+									lockFile: file,
+									declaration: declaration("dup"),
+									check: Effect.flatMap(resolvedAt(root), (resolved) =>
+										validateDeclaration({ resolved, declaration: declaration("dup"), local }),
+									),
+								}),
+							);
+						};
+						const [project, local] = yield* Effect.all([attempt(false), attempt(true)], { concurrency: 2 }).pipe(
+							Effect.provide(world),
+						);
+						const wins = [project, local].filter((result) => result._tag === "Success").length;
+						assert.strictEqual(wins, 1, `round ${String(round)}: ${String(wins)} succeeded`);
+						const loser = [project, local].find((result) => result._tag === "Failure");
+						if (loser?._tag === "Failure") {
+							assert.instanceOf(loser.failure, DeclareCheckoutError);
+							if (loser.failure instanceof DeclareCheckoutError) assert.strictEqual(loser.failure.code, "name-exists");
+						}
+						const both = [file, localConfigPath(file)].filter(
+							(candidate) => existsSync(candidate) && readFileSync(candidate, "utf8").includes("[checkouts.dup]"),
+						);
+						assert.strictEqual(both.length, 1, `round ${String(round)}: the name is in ${String(both.length)} files`);
+						assert.isFalse(existsSync(lockOf(file)));
+						assert.isFalse(existsSync(lockOf(localConfigPath(file))));
+					}
+				}),
+			),
+	);
+
+	it.live("a refusal under the lock leaves the lock gone and both files byte-identical", () =>
+		withDir("okfit-lock-", (dir) =>
+			Effect.gen(function* () {
+				const file = join(dir, "okfit.toml");
+				writeFileSync(file, `${PROJECT}\n[checkouts.dup]\nrepo = "o/d"\npath = "d"\nkind = "clone"\n`);
+				const before = readFileSync(file, "utf8");
+				const error = yield* Effect.flip(
+					declareCheckout({
+						file: localConfigPath(file),
+						lockFile: file,
+						declaration: declaration("dup"),
+						check: Effect.flatMap(resolvedAt(dir), (resolved) =>
+							validateDeclaration({ resolved, declaration: declaration("dup"), local: true }),
+						),
+					}).pipe(Effect.provide(world)),
+				);
+				assert.instanceOf(error, DeclareCheckoutError);
+				assert.strictEqual(readFileSync(file, "utf8"), before);
+				assert.isFalse(existsSync(localConfigPath(file)));
+				assert.isFalse(existsSync(lockOf(file)));
+			}),
+		),
+	);
+});
+
+describe("declareCheckout: a project config that is gone is never created", () => {
+	it.live(
+		"an absent project file with mayCreate false: exit-1 error, nothing created, no lock; the local one is created",
+		() =>
+			withDir("okfit-lock-", (dir) =>
+				Effect.gen(function* () {
+					const file = join(dir, "okfit.toml");
+					const error = yield* Effect.flip(
+						provided(declareCheckout({ file, declaration: declaration("ca"), mayCreate: false })),
+					);
+					assert.instanceOf(error, CheckoutConfigGoneError);
+					assert.strictEqual(error.message, `${file} no longer exists; nothing was written`);
+					assert.isFalse(existsSync(file));
+					assert.isFalse(existsSync(lockOf(file)));
+					const local = join(dir, "okfit.local.toml");
+					yield* provided(
+						declareCheckout({ file: local, lockFile: file, declaration: declaration("ca"), mayCreate: true }),
+					);
+					assert.include(readFileSync(local, "utf8"), "[checkouts.ca]");
+				}),
+			),
+	);
+});
+
+describe("declareCheckout: a leftover lock says what it records", () => {
+	const held = (dir: string, content: string | undefined) =>
+		Effect.gen(function* () {
+			const file = join(dir, "okfit.toml");
+			writeFileSync(file, PROJECT);
+			if (content !== undefined) writeFileSync(lockOf(file), content);
+			return {
+				file,
+				error: yield* Effect.flip(provided(declareCheckout({ file, declaration: declaration("ca"), lock: FAST }))),
+			};
+		});
+
+	it.live("pid and time from a lock okfit wrote", () =>
+		withDir("okfit-lock-", (dir) =>
+			Effect.gen(function* () {
+				const { file, error } = yield* held(dir, "4242 2026-01-01T00:00:00.000Z\n");
+				assert.instanceOf(error, CheckoutConfigLockedError);
+				assert.strictEqual(
+					error.message,
+					`another okfit process is editing ${file} (lock ${lockOf(file)}, written by pid 4242 at 2026-01-01T00:00:00.000Z); if that process is no longer running, delete the lock file`,
+				);
+			}),
+		),
+	);
+
+	it.live("garbage, escape sequences or a huge lock: no detail, the same sentence, nothing echoed", () =>
+		withDir("okfit-lock-", (dir) =>
+			Effect.gen(function* () {
+				for (const content of [
+					"\u001b[31mhello\u001b[0m",
+					"x".repeat(100_000),
+					"4242 not-a-time\n",
+					"\u0000\u0001\u0002",
+				]) {
+					const { file, error } = yield* held(dir, content);
+					assert.instanceOf(error, CheckoutConfigLockedError);
+					assert.strictEqual(
+						error.message,
+						`another okfit process is editing ${file} (lock ${lockOf(file)}); if that process is no longer running, delete the lock file`,
+					);
+					rmSync(lockOf(file));
+				}
+			}),
+		),
+	);
+
+	it.live("a directory or a link in the lock's place: its own message, not retried as a held lock", () =>
+		withDir("okfit-lock-", (dir) =>
+			Effect.gen(function* () {
+				const file = join(dir, "okfit.toml");
+				writeFileSync(file, PROJECT);
+				mkdirSync(lockOf(file));
+				const asDirectory = yield* Effect.flip(
+					provided(declareCheckout({ file, declaration: declaration("ca"), lock: FAST })),
+				);
+				assert.instanceOf(asDirectory, CheckoutConfigLockInTheWayError);
+				assert.strictEqual(
+					asDirectory.message,
+					`${lockOf(file)} is in the way and is not a lock file okfit wrote; remove it`,
+				);
+				rmSync(lockOf(file), { recursive: true });
+				writeFileSync(join(dir, "elsewhere"), "x");
+				symlinkSync(join(dir, "elsewhere"), lockOf(file));
+				const asLink = yield* Effect.flip(
+					provided(declareCheckout({ file, declaration: declaration("ca"), lock: FAST })),
+				);
+				assert.instanceOf(asLink, CheckoutConfigLockInTheWayError);
+				assert.strictEqual(readFileSync(join(dir, "elsewhere"), "utf8"), "x");
+				assert.strictEqual(readFileSync(file, "utf8"), PROJECT);
 			}),
 		),
 	);

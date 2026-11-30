@@ -127,7 +127,8 @@ const ensurePatternsIgnored = Effect.fn("okfit/init/ensurePatternsIgnored")(func
  * `bundles add --local`'s ignore step: make sure THIS local config file is ignored by the project's repository, however it
  * is named (`--config x/custom.toml` puts it at `x/custom.local.toml`, which the three standard names do not cover). It
  * asks git what is ignored beside the file; when the file is not, its project-relative path is added to the project's
- * `.gitignore` as an anchored entry (`/x/custom.local.toml`), once. Outside a git repository it does nothing and creates
+ * `.gitignore` as an anchored entry (`/x/custom.local.toml`), once; a standard name (`okfit.local.toml`,
+ * `.okfit.local.toml`, `.config/okfit.local.toml`) gets the three standard entries, as `init` writes them. Outside a git repository it does nothing and creates
  * no `.gitignore`; a file outside the project root is `skipped`.
  *
  * @public
@@ -162,6 +163,8 @@ export const ensureConfigFileIgnored = Effect.fn("okfit/init/ensureConfigFileIgn
 			reason: "git could not be asked what is ignored",
 		} satisfies GitignoreStep;
 	}
+	// A standard local file name: exactly what `init` does, all three standard entries (each only if missing).
+	if (LOCAL_CONFIG_IGNORE_PATTERNS.includes(`/${relative}`)) return yield* ensureLocalConfigIgnored(projectRoot);
 	const base = path.basename(file);
 	if (listed.entries.some((entry) => entry === base || (entry.endsWith("/") && base.startsWith(entry)))) {
 		return { outcome: "unchanged", path: target, added: [] } satisfies GitignoreStep;

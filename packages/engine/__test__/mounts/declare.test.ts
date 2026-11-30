@@ -388,6 +388,28 @@ describe("validateDeclaration: refusals leave a config the engine would accept u
 			),
 	);
 
+	it.effect("a schema refusal names the flag, not a document path", () =>
+		withDir("okfit-declare-", (dir) =>
+			Effect.gen(function* () {
+				yield* writeTree(dir, { "okfit.toml": PROJECT });
+				for (const [over, flag] of [
+					[{ branch: Option.some("a b") }, "--branch"],
+					[{ bundles: Option.some(["Bad Name"]) }, "--bundles"],
+					[{ url: Option.some("-oProxyCommand=x") }, "--url"],
+					[{ path: "a\nb" }, "--path"],
+				] as const) {
+					const error = yield* refusalOf(dir, over);
+					assert.instanceOf(error, DeclareCheckoutError);
+					if (error instanceof DeclareCheckoutError) {
+						assert.isTrue(error.message.startsWith(`${flag}: `), error.message);
+						assert.notInclude(error.message, 'at ["checkouts"]');
+						assert.notInclude(error.message, "\n");
+					}
+				}
+			}),
+		),
+	);
+
 	it.effect("a submodule cannot be declared in the local file", () =>
 		withDir("okfit-declare-", (dir) =>
 			Effect.gen(function* () {
@@ -585,6 +607,25 @@ describe("declarationHoldsCredential", () => {
 		assert.isTrue(holds({ url: Option.some("https://ghp_token@github.com/o/n.git") }));
 		assert.isTrue(holds({ url: Option.some("https://github.com/o/n.git?token=abc") }));
 		assert.isTrue(holds({ repo: "https://user:tok@github.com/o/n.git" }));
+	});
+
+	it("a fragment, a user on a non-ssh scheme, and an ssh user with a password are credentials", () => {
+		assert.isTrue(holds({ url: Option.some("https://example.invalid/a/b#TOKXYZ") }));
+		assert.isTrue(holds({ url: Option.some("git+https://TOKXYZ@example.invalid/a/b") }));
+		assert.isTrue(holds({ url: Option.some("ssh://git:pw@example.invalid/a/b") }));
+		assert.isTrue(holds({ url: Option.some("git://TOKXYZ@example.invalid/a/b") }));
+		assert.isTrue(holds({ url: Option.some("u:s3cret@example.invalid:a/b") }));
+	});
+
+	it("a user on the ssh family and the scp form are not credentials", () => {
+		for (const url of [
+			"ssh://git@example.invalid/a/b",
+			"git+ssh://git@example.invalid/a/b",
+			"ssh+git://git@example.invalid/a/b",
+			"git@example.invalid:a/b",
+		]) {
+			assert.isFalse(holds({ url: Option.some(url) }), url);
+		}
 	});
 
 	it("an scp address, an ssh URL with a user, a file URL and a plain identity are not", () => {

@@ -95,7 +95,9 @@ export { applyMigrationFixes, planMigrationFixes } from "./migrate/fix.js";
 export type { CheckoutDeclaration } from "./mounts/declare.js";
 export {
 	CheckoutConfigChangedError,
+	CheckoutConfigGoneError,
 	CheckoutConfigIoError,
+	CheckoutConfigLockInTheWayError,
 	CheckoutConfigLockedError,
 	DeclareCheckoutCode,
 	DeclareCheckoutError,
