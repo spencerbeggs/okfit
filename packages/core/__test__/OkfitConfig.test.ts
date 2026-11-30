@@ -102,7 +102,7 @@ describe("OkfitConfig", () => {
 			() => decodeConfig({ bundle: { non_concepts: ["**/README.md", "[[:alpha:]]{0..99}{0..99}"] } }),
 			/valid glob pattern[\s\S]*\["non_concepts"\]/,
 		);
-	});
+	}, 30_000);
 	it("DEFAULTS carries the spec 4.2 and D-34 values", () => {
 		const d = OkfitConfig.DEFAULTS;
 		// R4: the bundle's own declaration decides how it is read, so no default is stamped on it

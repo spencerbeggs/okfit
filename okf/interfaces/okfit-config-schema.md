@@ -7,7 +7,7 @@ resource: ../../packages/core/src/OkfitConfig.ts
 status: stable
 generated:
   by: okfit/claude-code
-  at: 2026-11-29T23:32:19Z
+  at: 2026-11-30T00:35:21Z
 tags:
   - architecture
 verified:
@@ -41,7 +41,7 @@ verified:
     at: 2026-11-27T22:16:13Z
 x-okfit-integrity:
   generated:
-    body: 2960ca789280f698
+    body: a9fe3a0bcbb8de0b
   verified:
     by: human:spencer
     at: 2026-11-27T22:16:13Z
@@ -128,7 +128,7 @@ resolves against that config's project root.
 | `[references.<name>]` | What `<name>:` means in this bundle: `repo`, and an optional `path`, a relative directory inside that repository (no leading `/`, drive letter, backslash, `.` or `..` segment). |
 | `[contribute]` | How to contribute to a knowledge repository: `flow` (`pull-request` or `push`), `branch`, `merge` (`auto-squash`, `squash` or `none`), `signed`, `needs_approval`. Parsed and not acted on. |
 
-A checkout's optional `url` is where its repository is fetched from when that is not the https URL derived from `repo`: an ssh or scp address, a mirror, GitHub Enterprise, a local path (a relative one resolves against the project root) or a `file://` URL. `repo` stays the identity references resolve against and what reports show; reports say only that a `url` is set (`url_set`), never its value, because it may carry credentials. It may not be empty, hold a control character, start with `-` or use the `ext::` and `fd::` transports; nothing else is checked. The git-ignored local config may set it on a `clone` checkout (the clean way to say "I use ssh") but never on a `submodule`, whose URL is committed in `.gitmodules`.
+A checkout's optional `url` is where its repository is fetched from when that is not the https URL derived from `repo`: an ssh or scp address, a mirror, GitHub Enterprise, a local path (a relative one resolves against the project root) or a `file://` URL. `repo` stays the identity references resolve against and what reports show; reports say only that a `url` is set (`url_set`), never its value, because it may carry credentials. It may not be empty, hold a control character, start with `-` or use the `ext::` and `fd::` transports; nothing else is checked. The git-ignored local config may set it on a `clone` checkout (the clean way to say "I use ssh") but never on a `submodule`, whose URL is committed in `.gitmodules`; a `url` on a submodule in the project config is written verbatim into that committed file, so it must not carry credentials.
 
 Which file each belongs in:
 

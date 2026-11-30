@@ -624,6 +624,10 @@ describe("a path under .git is refused, whatever its case", () => {
 		["upper case", ".GIT/foo"],
 		["mixed case", ".Git/foo"],
 		["a nested segment", "vendor/.git/x"],
+		["the last segment", "vendor/.git"],
+		["a trailing space", ".git /foo"],
+		["a trailing dot", ".git./foo"],
+		["trailing dots and spaces in any case", ".GIT. ./foo"],
 	];
 	for (const kind of ["clone", "submodule"] as const) {
 		for (const [label, written] of gitDirCases) {
@@ -685,11 +689,27 @@ describe("what the local config may change on a submodule", () => {
 					assert.include(error.message, `"${key}"`);
 					assert.include(error.message, "docsub");
 					assert.include(error.message, "okfit.local.toml");
+					assert.notInclude(error.message, dir, "the local file is named project-relative");
 					assert.deepStrictEqual(rec.calls, []);
 				}),
 			),
 		);
 	}
+
+	it.effect("refuses a key by presence, even to the very value the project already has", () =>
+		withDir("okfit-run-", (dir) =>
+			Effect.gen(function* () {
+				initRepo(dir);
+				const set = yield* project(dir, SUB, {}, localSets('path = "docsub"\nkind = "submodule"'));
+				assert.deepStrictEqual(set.checkouts[0]?.localKeys?.slice().sort(), ["kind", "path"]);
+				const rec = recordingMounts();
+				const error = yield* failureOf(over(rec, mountCheckouts(set, { names: [] })));
+				assert.strictEqual((error as BundleSetConfigError)._tag, "BundleSetConfigError");
+				assert.match(error.message, /sets "(kind|path)"/);
+				assert.deepStrictEqual(rec.calls, []);
+			}),
+		),
+	);
 
 	it.effect("refuses a local file that turns a clone or a path checkout into a submodule (kind)", () =>
 		withDir("okfit-run-", (dir) =>
@@ -794,6 +814,7 @@ describe("a submodule declared in the local config", () => {
 				const error = yield* failureOf(over(rec, mountCheckouts(set, { names: [] })));
 				assert.strictEqual((error as BundleSetConfigError)._tag, "BundleSetConfigError");
 				assert.include(error.message, 'checkout "mine"');
+				assert.notInclude(error.message, dir, "no absolute local path in a config message");
 				assert.include(error.message, 'kind = "clone"');
 				assert.deepStrictEqual(rec.calls, []);
 			}),
@@ -859,6 +880,11 @@ describe("list mode reports a config error as that checkout's row", () => {
 					Option.getOrElse(row?.detail ?? Option.none(), () => ""),
 					"not inside a git work tree",
 				);
+				assert.notInclude(
+					Option.getOrElse(row?.detail ?? Option.none(), () => ""),
+					root,
+					"no absolute path in detail",
+				);
 				initRepo(root);
 				const outside = yield* project(root, checkout("outsub", 'kind = "submodule"', "../outside-sub"));
 				const [row2] = yield* over(rec, inspectCheckouts(outside, { fetch: false, names: [] }));
@@ -866,6 +892,11 @@ describe("list mode reports a config error as that checkout's row", () => {
 				assert.include(
 					Option.getOrElse(row2?.detail ?? Option.none(), () => ""),
 					"outside the project root",
+				);
+				assert.notInclude(
+					Option.getOrElse(row2?.detail ?? Option.none(), () => ""),
+					root,
+					"no absolute path in detail",
 				);
 				assert.deepStrictEqual(rec.calls, []);
 			}),

@@ -1,5 +1,9 @@
 # Log
 
+## 2026-11-30
+
+* Updated okfit config file schema
+
 ## 2026-11-29
 
 * Added A bundle is a path, and a mount is how it gets there

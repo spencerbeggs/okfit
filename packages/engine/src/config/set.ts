@@ -124,7 +124,8 @@ export interface CheckoutEntry {
 	readonly repoRaw: string;
 	/**
 	 * Where to fetch the repository from when that is not the https URL derived from `repo` (`url`), exactly as written:
-	 * it may carry credentials, so a report says only that one is set.
+	 * it may carry credentials, so a report says only that one is set. On a submodule it is written verbatim into the
+	 * committed `.gitmodules`, so it must not carry credentials.
 	 */
 	readonly url: Option.Option<string>;
 	/** The remote branch to follow (`branch`); `None` means the remote's default branch. */

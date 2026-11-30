@@ -208,8 +208,18 @@ const run = (set: BundleSet, names: ReadonlyArray<string>, mode: Mode) =>
 
 		// Config errors, all before the first plumbing call. Only the SELECTION is judged: a misconfigured checkout the
 		// caller did not name does not block the one they did.
-		const localFile = set.sources.find((source) => source.tier === "local")?.path ?? "the local config";
-		const isGitSegment = (target: string) => target.split(/[\\/]+/).some((segment) => segment.toLowerCase() === ".git");
+		const displayPath = (target: string): string => {
+			const relative = PosixPath.relative(set.projectRoot, target);
+			return relative === ".." || relative.startsWith("../") || relative.startsWith("/") ? target : relative;
+		};
+		const localFile = Option.match(Option.fromNullishOr(set.sources.find((source) => source.tier === "local")), {
+			onNone: () => "the local config",
+			onSome: (source) => displayPath(source.path),
+		});
+		// Each segment is compared to `.git` after case-folding and trimming trailing spaces and dots, which Windows ignores
+		// (`.git `, `.git.`). The 8.3 short names (`git~1`) are out of scope.
+		const isGitSegment = (target: string) =>
+			target.split(/[\\/]+/).some((segment) => segment.replace(/[ .]+$/, "").toLowerCase() === ".git");
 		const problemOf = (entry: CheckoutEntry): BundleSetConfigError | undefined => {
 			if (!entry.managed) return undefined;
 			if (entry.declaredIn === "local" && entry.kind === "submodule") {
@@ -233,7 +243,7 @@ const run = (set: BundleSet, names: ReadonlyArray<string>, mode: Mode) =>
 			const real = entry.real ?? entry.path;
 			// Case-insensitive, any segment, written form or real path: a case-folding filesystem reads `.GIT` as `.git`.
 			if (isGitSegment(entry.path) || isGitSegment(real)) {
-				return refuse(`checkout "${entry.name}" is inside a .git directory (${entry.path})`, entry);
+				return refuse(`checkout "${entry.name}" is inside a .git directory (${displayPath(entry.path)})`, entry);
 			}
 			// A managed checkout may not sit inside another declared checkout (managed or not): by real path.
 			const holder = set.checkouts.find(
@@ -298,13 +308,13 @@ const run = (set: BundleSet, names: ReadonlyArray<string>, mode: Mode) =>
 			}
 			if (!root.repository) {
 				return refuse(
-					`checkout "${entry.name}" has kind = "submodule" but the project root ${set.projectRoot} is not inside a git work tree, so there is no repository to hold the submodule; use kind = "clone"`,
+					`checkout "${entry.name}" has kind = "submodule" but the project root is not inside a git work tree, so there is no repository to hold the submodule; use kind = "clone"`,
 					entry,
 				);
 			}
 			if (!withinRoot(set.projectRoot, entry.path, path) || !withinRoot(root.real, real, path) || real === root.real) {
 				return refuse(
-					`checkout "${entry.name}" has kind = "submodule" but its path is outside the project root (${set.projectRoot}), or leaves it through a link; a submodule belongs to the project's own repository, so move it inside or use kind = "clone"`,
+					`checkout "${entry.name}" has kind = "submodule" but its path is outside the project root, or leaves it through a link; a submodule belongs to the project's own repository, so move it inside or use kind = "clone"`,
 					entry,
 				);
 			}
@@ -319,10 +329,6 @@ const run = (set: BundleSet, names: ReadonlyArray<string>, mode: Mode) =>
 			problems.set(entry.name, problem);
 		}
 
-		const displayPath = (target: string): string => {
-			const relative = PosixPath.relative(set.projectRoot, target);
-			return relative === ".." || relative.startsWith("../") || relative.startsWith("/") ? target : relative;
-		};
 		const bundlesOf = (entry: CheckoutEntry) =>
 			set.bundles
 				.filter((bundle) => Option.exists(bundle.checkout, (name) => name === entry.name))
@@ -480,6 +486,9 @@ export const inspectCheckouts = Effect.fn("Checkouts.inspect")(function* (
  * set only `access`, `bundles`, `purpose`, `layout` and `start_here` (never `kind`, `path`, `repo`, `url` or `branch`).
  * It may take over a path or clone checkout as a clone, and move a clone. Each failure is a {@link BundleSetConfigError}
  * naming the key and the checkout, raised before any call and only for checkouts in the selection.
+ *
+ * A submodule the local file re-declares as `kind = "clone"` is read as a clone: its pin is not tracked, a fast-forward
+ * does not restage the gitlink, and the exclude entry it gets does not hide the tracked gitlink.
  *
  * **Superproject.** Every checkout is given the project's own git work tree as `superproject` (the work tree
  * containing the project root; the project root itself when it is no repository, where a clone works and no exclude is
