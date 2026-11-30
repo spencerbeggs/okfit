@@ -2,6 +2,7 @@ import { Git } from "@effected/git";
 import type { ConceptId, LoadedConcept } from "@okfit/core";
 import { Bundle, LoadedBundle } from "@okfit/core";
 import { Effect, FileSystem, Option, Path } from "effect";
+import { unstagedPaths } from "./unstaged.js";
 
 /**
  * Issue #142: the committed view of a bundle for `--staged` index mode. A
@@ -34,7 +35,7 @@ export const committedView = Effect.fn("okfit/sync/committedView")(
 		const prefix = path.relative(repoRoot, realBundle).split(path.sep).join("/");
 		const entries = yield* git.lsFiles(repoRoot, { pathspec: [prefix === "" ? "." : prefix] });
 		const indexed = new Set(entries.filter((entry) => entry.stage === 0).map((entry) => entry.path));
-		const unstaged = new Set(yield* git.unstagedChanges(repoRoot));
+		const unstaged = new Set(yield* unstagedPaths(repoRoot));
 
 		const kept = new Map<ConceptId, LoadedConcept>();
 		// Bundle-relative paths whose index blob must be parsed instead of the working file.

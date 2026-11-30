@@ -12,6 +12,11 @@ import { gitRun } from "../utils/remotes.js";
 const CALLS: ReadonlyArray<readonly [string, ReadonlyArray<string>, boolean]> = [
 	["status", ["status", "--porcelain"], true],
 	["diff --name-only (worktree)", ["diff", "--name-only"], true],
+	[
+		"diff.ignoreSubmodules=all diff --name-only (as sync runs it)",
+		["-c", "diff.ignoreSubmodules=all", "diff", "--name-only"],
+		false,
+	],
 	["diff --cached --name-only", ["diff", "--cached", "--name-only"], false],
 	["submodule status", ["submodule", "status"], false],
 	["ls-files -s", ["ls-files", "-s"], false],

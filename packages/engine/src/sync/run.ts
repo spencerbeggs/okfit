@@ -18,6 +18,7 @@ import { keyRenamesFor, recordedBodyForSync } from "./legacyKeys.js";
 import type { LogProvenance, SyncLogResult } from "./log.js";
 import { logWindow, syncLog, wantsLogEntry } from "./log.js";
 import { committedView } from "./staged.js";
+import { unstagedPaths } from "./unstaged.js";
 import type { PendingWrite } from "./write.js";
 import { writeAtomic } from "./write.js";
 
@@ -275,7 +276,7 @@ export const planSync: (
 				if (logReal !== undefined) {
 					const logRelOption = yield* relativeWithin(root, logReal, { missing: "refuse" });
 					if (Option.isNone(logRelOption)) return yield* new ConceptOutsideRepositoryError({ file: logReal, root });
-					logDirty = (yield* git.unstagedChanges(root)).includes(logRelOption.value);
+					logDirty = (yield* unstagedPaths(root)).includes(logRelOption.value);
 				}
 			}
 			if (options.modes.has("index")) indexView = yield* committedView(bundle, root, conceptRels, stagedPaths);

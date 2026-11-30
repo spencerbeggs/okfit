@@ -12,11 +12,11 @@ sources:
     title: How a checkout the boundary resolver refused gets no git command at all.
 generated:
   by: okfit/claude-code
-  at: 2026-11-30T06:57:03Z
+  at: 2026-11-30T07:12:08Z
 status: draft
 x-okfit-integrity:
   generated:
-    body: 1d407d6cd0f2711a
+    body: a167820214d08bd4
 ---
 
 # Git inside a mounted checkout runs untrusted and acts only on a config it can vouch for
@@ -46,7 +46,9 @@ one resolver replaced them.
   repository, outside the mode. okfit runs none of them. It reads the project's operation from the state
   files in its git directory (`MERGE_HEAD`, `rebase-merge`, `CHERRY_PICK_HEAD` and the like), its branch with
   `rev-parse`, a gitlink's state with `git submodule status` and `.gitmodules`, config with `git config`,
-  and stages a pin with `git add` run with hooks and fsmonitor switched off for that call.
+  and stages a pin with `git add` run with hooks and fsmonitor switched off for that call. `okfit sync`'s
+  read of the project's unstaged files (its pre-commit run) uses `diff.ignoreSubmodules=all`, so the diff never walks into a
+  mounted checkout; a gitlink path is not a concept file, so the answer is the same.
 - **An allow-list, not a deny-list.** Before any write or fetch okfit reads the
   checkout's local- and worktree-scope git config. It may hold only keys git
   itself writes for a clone, submodule or sparse checkout, plus identity and
