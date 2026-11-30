@@ -1166,6 +1166,9 @@ const make = Effect.gen(function* () {
 			if (state._tag === "Missing" && state.leftoverModule !== undefined) {
 				return yield* finish(spec, "skipped", leftoverSkip(state.leftoverModule, relative));
 			}
+			// Both writes below stage into the project's own repository: not while it is mid-operation or the pin conflicts.
+			const busy = yield* projectBusy(spec);
+			if (Option.isSome(busy)) return yield* finish(spec, "skipped", { reason: "in-progress", detail: busy });
 			if (Option.isSome(registered)) {
 				const updated = yield* refusable(
 					spec,

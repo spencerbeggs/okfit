@@ -2,9 +2,9 @@
 // merge, rebase or cherry-pick, or the gitlink itself is in conflict, a `git add` would resolve the conflict with okfit's
 // choice or put the pin into the user's operation: the update is skipped before anything is fetched or moved.
 
-import { rmSync, writeFileSync } from "node:fs";
+import { existsSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { assert, layer } from "@effect/vitest";
+import { assert, describe, layer } from "@effect/vitest";
 import type { MountOutcome } from "@okfit/engine";
 import { MountPlumbing } from "@okfit/engine";
 import { Effect, Option } from "effect";
@@ -127,4 +127,68 @@ layer(PlumbingLive)("MountPlumbing: update while the project's own repository is
 			assert.deepStrictEqual(unchanged(spec), before);
 		}),
 	);
+
+	describe("mount of a MISSING submodule", () => {
+		const midMerge = (w: { readonly superRoot: string }) => {
+			writeFileSync(join(w.superRoot, "f.txt"), "base\n");
+			gitOut(w.superRoot, ["add", "-A"]);
+			gitOut(w.superRoot, ["commit", "-q", "-m", "base"]);
+			gitOut(w.superRoot, ["checkout", "-q", "-b", "topic"]);
+			writeFileSync(join(w.superRoot, "f.txt"), "topic\n");
+			gitOut(w.superRoot, ["commit", "-q", "-am", "topic"]);
+			gitOut(w.superRoot, ["checkout", "-q", "main"]);
+			writeFileSync(join(w.superRoot, "f.txt"), "main\n");
+			gitOut(w.superRoot, ["commit", "-q", "-am", "main"]);
+			assert.notStrictEqual(gitRun(w.superRoot, ["merge", "topic"]).status, 0, "the merge conflicts");
+		};
+
+		it.effect("control: a clean project mounts it", () =>
+			Effect.gen(function* () {
+				const plumbing = yield* MountPlumbing;
+				const w = yield* makeWorld;
+				const out = yield* plumbing.mount(submoduleSpec(w));
+				assert.strictEqual(out.action, "added", detailOf(out));
+			}),
+		);
+
+		it.effect("mid-merge: skipped as in-progress, nothing staged, nothing registered", () =>
+			Effect.gen(function* () {
+				const plumbing = yield* MountPlumbing;
+				const w = yield* makeWorld;
+				midMerge(w);
+				const before = {
+					index: gitOut(w.superRoot, ["ls-files", "-s", "-u"]),
+					status: gitOut(w.superRoot, ["status", "--porcelain"]),
+				};
+				const out = yield* plumbing.mount(submoduleSpec(w));
+				assert.strictEqual(out.action, "skipped", detailOf(out));
+				assert.strictEqual(reasonOf(out), "in-progress");
+				assert.include(detailOf(out), "merge");
+				assert.deepStrictEqual(
+					{
+						index: gitOut(w.superRoot, ["ls-files", "-s", "-u"]),
+						status: gitOut(w.superRoot, ["status", "--porcelain"]),
+					},
+					before,
+				);
+				assert.isFalse(existsSync(join(w.superRoot, ".gitmodules")));
+			}),
+		);
+
+		it.effect("a registered, uninitialised submodule is not initialised mid-merge either", () =>
+			Effect.gen(function* () {
+				const plumbing = yield* MountPlumbing;
+				const w = yield* makeWorld;
+				const spec = submoduleSpec(w);
+				yield* plumbing.mount(spec);
+				gitOut(w.superRoot, ["commit", "-q", "-m", "add docs"]);
+				midMerge(w);
+				gitOut(w.superRoot, ["submodule", "deinit", "-q", "-f", "--", "vendor/docs"]);
+				gitRun(w.superRoot, ["config", "--unset", "submodule.docs.url"]);
+				rmSync(join(w.superRoot, ".git", "modules"), { recursive: true, force: true });
+				const out = yield* plumbing.mount(spec);
+				assert.strictEqual(reasonOf(out), "in-progress", detailOf(out));
+			}),
+		);
+	});
 });
