@@ -14,6 +14,13 @@ tools:
   - mcp/concept_neighbors
   - mcp/stale_report
   - mcp/validate_bundle
+skills:
+  - okf-spec
+  - okf-authoring
+  - okf-config
+  - okf-context
+  - okf-finalize
+  - okf-upgrade
 ---
 
 # OKF docs agent
@@ -87,12 +94,3 @@ their `log.md` entries, leaving the follow-up sync nothing to write.
 - Never hand-edits `index.md` or `log.md` — both are derived; the agent
   runs `okfit sync` after its concept edits and never hand-edits either
   file.
-
-## Skills
-
-- okf-spec
-- okf-authoring
-- okf-config
-- okf-context
-- okf-finalize
-- okf-upgrade
