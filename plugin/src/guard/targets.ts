@@ -219,7 +219,7 @@ const COMPOUND_NEUTRAL: ReadonlySet<string> = new Set(["then", "elif", "else", "
 const COMPOUND_HEAD: ReadonlySet<string> = new Set(["for", "case", "select", "function"]);
 
 /** How a segment's leading shell keywords move the compound-command nesting. */
-const nestingAfter = (words: ReadonlyArray<ShellWord>, nesting: number): { nesting: number; sawCase: boolean } => {
+const nestingAfter = (words: ReadonlyArray<ShellWord>, nesting: number): { nesting: number } => {
 	let level = nesting;
 	for (const word of words) {
 		const text = literalOf(word);
@@ -227,10 +227,10 @@ const nestingAfter = (words: ReadonlyArray<ShellWord>, nesting: number): { nesti
 		if (COMPOUND_OPEN.has(text)) level++;
 		else if (COMPOUND_CLOSE.has(text)) level = Math.max(0, level - 1);
 		else if (COMPOUND_NEUTRAL.has(text)) continue;
-		else if (COMPOUND_HEAD.has(text)) return { nesting: level + 1, sawCase: text === "case" };
+		else if (COMPOUND_HEAD.has(text)) return { nesting: level + 1 };
 		else break;
 	}
-	return { nesting: level, sawCase: false };
+	return { nesting: level };
 };
 
 /** Whether the text between two segments holds a `)`: a group may have closed there. */
@@ -262,8 +262,10 @@ const collect = (source: string, cwd: Cwd, depth: number, collector: Collector):
 
 	// A `case` pattern's `)` skews `groupDepth` in the script that holds it and in every script around it, so a `case`
 	// anywhere in the walk makes the directory unknown throughout each script that has a group.
+	// Detected by any word that is exactly `case`, wherever it sits (`time case …` and `! case …` hide it from a
+	// command-position test). It also matches `echo case`, which only under-reports.
 	const walkHasCase = walk.scripts.some((nested) =>
-		nested.script.segments.some((segment) => nestingAfter(segment.words, 0).sawCase),
+		nested.script.segments.some((segment) => segment.words.some((word) => literalOf(word) === "case")),
 	);
 
 	/** The working directory in effect at each segment, per script of the walk. */

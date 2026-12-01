@@ -78,6 +78,8 @@ describe("writeTargets", () => {
 			"(cd d; f=$(case x in a) echo;; esac); rm a.md); rm b.md",
 			"(cd d; f=`case x in a) echo;; esac`; rm a.md); rm b.md",
 			"(cd d; rm a.md); echo $(case x in a) echo;; esac)",
+			"(cd d; time case x in a) echo;; esac; rm a.md); rm b.md",
+			"(cd d; ! case x in a) echo;; esac; rm a.md); rm b.md",
 		]) {
 			expect(
 				writeTargets(command, "/p").some((t) => t.path === "a.md" && t.cwd === "/p"),
