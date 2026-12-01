@@ -2,7 +2,7 @@ import { relative, sep } from "node:path";
 import { Git, GitRef } from "@effected/git";
 import { Effect, FileSystem, Option, Path, Schema } from "effect";
 import type { BundleSet, CheckoutEntry } from "../config/set.js";
-import { MountGitError } from "../mounts/plumbing.js";
+import { CONTROL, MountGitError, escapePattern, refusedConfigKeys } from "../mounts/plumbing.js";
 
 /**
  * What a writable checkout's working tree holds beyond `HEAD`, once the generated files are set aside.
@@ -91,24 +91,25 @@ export class ReplayConflict extends Schema.TaggedError<ReplayConflict>()("Replay
 }
 
 /** A key from the checkout's config, safe to print: its control characters (a terminal escape, a newline) as `?`. */
-// biome-ignore lint/suspicious/noControlCharactersInRegex: replacing control characters is the point
-const printable = (text: string): string => text.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, "?");
-
-/** A literal path as a git glob pathspec: `*`, `?`, `[`, `]` and `\\` match only themselves. */
-const literalGlob = (path: string): string => path.replace(/[\\*?[\]]/g, "\\$&");
+const printable = (text: string): string => [...text].map((char) => (CONTROL.test(char) ? "?" : char)).join("");
 
 /**
  * Carries a checkout's edits into a temporary git worktree at `origin/<followed branch>` and runs `use` there.
  *
  * @remarks
- * In order: the checkout's `HEAD` must still be `edits.head` (else {@link ReplayConflict} with no paths); a merge
- * driver the checkout's own config defines (any scope but `global` and `system`) is refused, since a three-way apply
- * runs it even in the untrusted mode; an untracked repository among the edits is refused (it would travel as a gitlink, never its files); the patch is the
+ * In order: before any other git call, the checkout's own config (local and worktree scope) must pass the mount
+ * plumbing's allow-list, else `MountGitError` `untrusted-config` naming the keys (never their values): an
+ * `includeIf` that switches on only in the new worktree or on the new branch, a merge driver or filter, a URL rewrite or
+ * credential helper would otherwise act during the replay; the checkout's `HEAD` must still be `edits.head` (else
+ * {@link ReplayConflict} with no paths); an untracked repository among the edits is refused (it would travel as a gitlink, never its files); the patch is the
  * working tree against `edits.head` restricted to `edits.paths`, so a generated file, or anything written after the
  * edits were read, is never carried; the followed branch (`CheckoutEntry.branch`, else the remote's default, as
  * `MountPlumbing` resolves it) is fetched from the checkout's `origin` URL as written; the worktree is added in a
  * temporary directory outside the checkout on a new local branch `branch` and the patch applied three-way (a
  * conflict, or a patch that does not apply, is {@link ReplayConflict} naming the paths, and `use` never runs).
+ *
+ * `branch` must not exist yet in the checkout (`MountGitError` `branch-exists`). `git worktree add` prunes the
+ * checkout's stale `.git/worktrees/*` entries (worktrees whose directory is gone), as git always does.
  *
  * The worktree, its directory and the local branch are removed when this returns, on success, failure and
  * interruption alike. The checkout's files and index are never written; its refs gain `origin/<followed>`. Every git
@@ -138,19 +139,19 @@ export const withReplayTree = <A, E, R>(
 
 		const prepare = Effect.gen(function* () {
 			if (!GitRef.isBranchName(branch)) return yield* refuse("validate", `"${branch}" is not a valid branch name`);
-			const head = yield* git.revParse(dir, "HEAD").pipe(Effect.mapError(fail("replay-head")));
-			if (head !== edits.head) return yield* new ReplayConflict({ checkout: checkout.path, paths: [] });
-			// A three-way apply runs a merge driver `.gitattributes` selects, even in the untrusted mode: only one the user
-			// set (global or system config) may exist, never one the checkout's own config or an include of it defines.
-			const drivers = (yield* git.configListWithScope(dir).pipe(Effect.mapError(fail("config-list")))).filter(
-				(entry) => /^merge\..+\.driver$/s.test(entry.key) && entry.scope !== "global" && entry.scope !== "system",
-			);
-			if (drivers.length > 0) {
+			// The first git call: the checkout's own config may hold only what git writes for a checkout, the mount plumbing's
+			// allow-list. Anything else (an include that would switch on in the worktree or on the new branch, a merge driver
+			// or filter `.gitattributes` would select, a URL rewrite or credential helper the fetch would use) is refused
+			// here, while it is still inert. A driver or filter in the user's own global or system config is theirs to run.
+			const refused = yield* refusedConfigKeys(dir).pipe(Effect.mapError(fail("config-list")));
+			if (refused.length > 0) {
 				return yield* refuse(
-					"merge-driver",
-					`the checkout's own config defines a merge driver (${[...new Set(drivers.map((entry) => printable(entry.key)))].join(", ")}), which a replay would run`,
+					"untrusted-config",
+					`the checkout's own git config sets ${refused.map(printable).join(", ")}, which okfit will not run git under`,
 				);
 			}
+			const head = yield* git.revParse(dir, "HEAD").pipe(Effect.mapError(fail("replay-head")));
+			if (head !== edits.head) return yield* new ReplayConflict({ checkout: checkout.path, paths: [] });
 			const nested = edits.paths.filter((entry) => entry.endsWith("/"));
 			if (nested.length > 0) {
 				return yield* refuse(
@@ -162,7 +163,7 @@ export const withReplayTree = <A, E, R>(
 			const changed = yield* git.workingChanges(dir, { relative: true }).pipe(Effect.mapError(fail("replay-edits")));
 			const exclude = changed
 				.filter((entry) => !carried.has(entry))
-				.map((entry) => literalGlob(entry.replace(/\/$/, "")));
+				.map((entry) => escapePattern(entry.replace(/\/$/, "")));
 			const patch = yield* git.workTreePatch(dir, edits.head, { exclude }).pipe(Effect.mapError(fail("replay-patch")));
 
 			const url = yield* git.remoteUrl(dir, { asWritten: true }).pipe(Effect.mapError(fail("remote-url")));
@@ -188,6 +189,12 @@ export const withReplayTree = <A, E, R>(
 					),
 				);
 
+			if (yield* git.refExists(dir, `refs/heads/${branch}`).pipe(Effect.mapError(fail("branch-exists")))) {
+				return yield* refuse(
+					"branch-exists",
+					`the checkout already has a local branch "${branch}"; delete it or pick another topic`,
+				);
+			}
 			yield* git
 				.worktreeAdd(dir, tree, { ref: `origin/${followed}`, detach: true })
 				.pipe(Effect.mapError(fail("worktree-add")));

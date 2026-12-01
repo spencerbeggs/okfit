@@ -1,4 +1,4 @@
-import type { SparseCheckoutSetResult, SubmoduleState } from "@effected/git";
+import type { NotARepositoryError, SparseCheckoutSetResult, SubmoduleState, UnknownRefError } from "@effected/git";
 import { Git, GitCommandError, GitRef, GitRemote, Gitmodules, SparseCheckoutState } from "@effected/git";
 import { Context, Effect, FileSystem, Layer, Option, Path, Result, Schema } from "effect";
 
@@ -222,8 +222,13 @@ const inCheckout = Git.withRunOptions({ untrusted: { reuse: "scope" } });
 const stagingOnly = Git.withRunOptions({ config: { "core.hooksPath": "/dev/null", "core.fsmonitor": "false" } });
 
 const GLOB = /[*?[\]{}\\!]/;
+/**
+ * A control character, a line or a paragraph separator: refused in a spec, replaced in a printed name.
+ *
+ * @internal
+ */
 // biome-ignore lint/suspicious/noControlCharactersInRegex: refusing control characters is the point
-const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
+export const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
 
 /** Credentials in a URL never reach a message or a detail. */
 const redactUrl = (text: string): string => GitRemote.redactText(text);
@@ -273,7 +278,36 @@ const VALUE_RULES: ReadonlyArray<readonly [RegExp, RegExp]> = [
 const namedWithRest = (items: ReadonlyArray<string>, limit: number): string =>
 	`${items.slice(0, limit).join(", ")}${items.length > limit ? `, and ${String(items.length - limit)} more` : ""}`;
 
-const escapePattern = (text: string): string => text.replace(/[\\*?[\]]/g, "\\$&");
+/**
+ * A literal path as a git glob or exclude pattern: `*`, `?`, `[`, `]` and `\\` match only themselves.
+ *
+ * @internal
+ */
+export const escapePattern = (text: string): string => text.replace(/[\\*?[\]]/g, "\\$&");
+
+/**
+ * What a checkout's own config (local, and worktree when it is enabled) sets beyond what git writes for a checkout:
+ * the key names outside `ALLOWED_KEYS`, or an allowed key whose value `VALUE_RULES` refuses, credentials
+ * masked, sorted. Never a value. `include.*` and `includeIf.*` are outside the list, so a conditional include that
+ * would only switch on in a worktree or on another branch is refused here, where it is still inert. Run it under the
+ * untrusted mode, before any other git call in the checkout.
+ *
+ * @internal
+ */
+export const refusedConfigKeys = (
+	dir: string,
+): Effect.Effect<ReadonlyArray<string>, GitCommandError | NotARepositoryError | UnknownRefError, Git> =>
+	Effect.gen(function* () {
+		const git = yield* Git;
+		const entries = [...(yield* git.configList(dir, { scope: "local" }))];
+		if (entries.some((entry) => entry.key.toLowerCase() === "extensions.worktreeconfig")) {
+			entries.push(...(yield* git.configList(dir, { scope: "worktree" })));
+		}
+		const refused = (entry: { readonly key: string; readonly value: string }) =>
+			!ALLOWED_KEYS.some((pattern) => pattern.test(entry.key)) ||
+			VALUE_RULES.some(([key, value]) => key.test(entry.key) && value.test(entry.value));
+		return [...new Set(entries.filter(refused).map((entry) => redactUrl(entry.key)))].sort();
+	});
 
 type Repository = Extract<MountState, { _tag: "Repository" }>;
 
@@ -404,24 +438,8 @@ const make = Effect.gen(function* () {
 					Effect.map((base) => Option.getOrElse(Gitmodules.resolveUrl(base, url), () => url)),
 				);
 
-	/** What the checkout's own config (local, and worktree when it is enabled) sets beyond what git writes for a checkout. */
 	const localConfigKeys = (spec: MountSpec): Effect.Effect<ReadonlyArray<string>, MountGitError> =>
-		Effect.gen(function* () {
-			const local = yield* git
-				.configList(spec.path, { scope: "local" })
-				.pipe(Effect.mapError(fail(spec, "config-list")));
-			const entries = [...local];
-			if (entries.some((entry) => entry.key.toLowerCase() === "extensions.worktreeconfig")) {
-				const worktree = yield* git
-					.configList(spec.path, { scope: "worktree" })
-					.pipe(Effect.mapError(fail(spec, "config-list")));
-				entries.push(...worktree);
-			}
-			const refused = (entry: { readonly key: string; readonly value: string }) =>
-				!ALLOWED_KEYS.some((pattern) => pattern.test(entry.key)) ||
-				VALUE_RULES.some(([key, value]) => key.test(entry.key) && value.test(entry.value));
-			return [...new Set(entries.filter(refused).map((entry) => redactUrl(entry.key)))].sort();
-		});
+		refusedConfigKeys(spec.path).pipe(Effect.provideService(Git, git), Effect.mapError(fail(spec, "config-list")));
 
 	/** The superproject's side: it is the consumer's own repository, so these reads are not under the untrusted mode. */
 	const submoduleOf = (spec: MountSpec): Effect.Effect<Option.Option<SubmoduleState>, MountGitError> =>
