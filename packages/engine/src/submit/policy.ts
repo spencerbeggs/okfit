@@ -1,0 +1,127 @@
+import { GlobPattern, GlobPatternOptions } from "@effected/glob";
+import type { OkfitConfig } from "@okfit/core";
+import { Option, Result, Schema } from "effect";
+import type { CheckoutEntry } from "../config/set.js";
+
+/**
+ * Why a submit is refused before anything runs.
+ *
+ * @public
+ */
+export const SubmitRefusalCode = Schema.Literals([
+	"read-only",
+	"unmanaged",
+	"not-present",
+	"invalid",
+	"no-contribute",
+	"untrusted-config",
+	"signing-not-set-up",
+	"no-token",
+	"rules-mismatch",
+	"origin-mismatch",
+	"mid-operation",
+]);
+
+/**
+ * The reason a submit is refused, as a value: the checkout and a stable code.
+ *
+ * @public
+ */
+export class SubmitRefusal extends Schema.TaggedError<SubmitRefusal>()("SubmitRefusal", {
+	checkout: Schema.String,
+	code: SubmitRefusalCode,
+	message: Schema.String,
+}) {}
+
+/**
+ * How a change reaches a knowledge repository: its `[contribute]` table with the defaults filled in and the
+ * consumer's `[submit]` signing choice folded in.
+ *
+ * @public
+ */
+export interface SubmitPolicy {
+	readonly flow: "pull-request" | "push";
+	readonly branchPattern: string;
+	readonly merge: "auto-squash" | "squash" | "none";
+	/** Sign the commits: the repository requires it, or the consumer asked for it. */
+	readonly sign: boolean;
+	/** The repository itself requires signed commits (`signed = true`). */
+	readonly repoRequiresSign: boolean;
+	readonly needsApproval: ReadonlyArray<string>;
+}
+
+const refuse = (checkout: CheckoutEntry, code: typeof SubmitRefusalCode.Type, message: string) =>
+	Result.fail(new SubmitRefusal({ checkout: checkout.name, code, message }));
+
+/**
+ * The submit policy of a checkout, or the first of its own gates it fails: invalid, not present, unmanaged,
+ * read-only, then no `[contribute]` table.
+ *
+ * @public
+ */
+export const policyOf = (
+	checkout: CheckoutEntry,
+	consumer: OkfitConfig,
+): Result.Result<SubmitPolicy, SubmitRefusal> => {
+	if (checkout.state === "invalid") {
+		return refuse(checkout, "invalid", `checkout ${checkout.name} is invalid: its path leaves another checkout`);
+	}
+	if (checkout.state === "not-mounted") {
+		return refuse(checkout, "not-present", `checkout ${checkout.name} is not mounted`);
+	}
+	if (!checkout.managed) return refuse(checkout, "unmanaged", `checkout ${checkout.name} is not managed by okfit`);
+	if (checkout.access === "read") return refuse(checkout, "read-only", `checkout ${checkout.name} is read-only`);
+	if (Option.isNone(checkout.contribute)) {
+		return refuse(checkout, "no-contribute", `checkout ${checkout.name} declares no [contribute] table`);
+	}
+	const contribute = checkout.contribute.value;
+	const repoRequiresSign = contribute.signed === true;
+	return Result.succeed({
+		flow: contribute.flow ?? "pull-request",
+		branchPattern: contribute.branch ?? "okf/{topic}",
+		merge: contribute.merge ?? "auto-squash",
+		sign: repoRequiresSign || consumer.submit?.sign === true,
+		repoRequiresSign,
+		needsApproval: contribute.needs_approval ?? [],
+	});
+};
+
+/**
+ * A topic: lowercase words joined by single hyphens, at most 60 characters.
+ *
+ * @public
+ */
+export const isTopic = (text: string): boolean => text.length <= 60 && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(text);
+
+/**
+ * The branch for a topic: the pattern with `{topic}` replaced, suffixed `-2`, `-3`, ... until it is not in `taken`.
+ *
+ * @public
+ */
+export const branchFor = (pattern: string, topic: string, taken: ReadonlySet<string>): string => {
+	const base = pattern.split("{topic}").join(topic);
+	if (!taken.has(base)) return base;
+	for (let n = 2; ; n++) {
+		const candidate = `${base}-${n}`;
+		if (!taken.has(candidate)) return candidate;
+	}
+};
+
+const DOTS = GlobPatternOptions.make({ dot: true });
+
+/**
+ * The paths that match some `needs_approval` glob, in input order. A glob that does not compile matches nothing:
+ * this is a report of what needs a human, and the policy's own validation owns a malformed glob.
+ *
+ * @public
+ */
+export const matchesNeedsApproval = (
+	paths: ReadonlyArray<string>,
+	globs: ReadonlyArray<string>,
+): ReadonlyArray<string> => {
+	const compiled = globs.flatMap((glob) => {
+		const result = GlobPattern.compileResult(glob, DOTS);
+		return Result.isSuccess(result) ? [result.success] : [];
+	});
+	return paths.filter((path) => compiled.some((pattern) => pattern.matches(path)));
+};

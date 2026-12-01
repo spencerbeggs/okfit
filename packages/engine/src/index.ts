@@ -244,6 +244,17 @@ export type { DiagnosticsByFile } from "./session/diff.js";
 export { withFallbackRange } from "./session/range.js";
 export type { StaleRunOptions, StaleRunResult } from "./stale/run.js";
 export { runStale } from "./stale/run.js";
+export type { InFlightEntry, SubmitPolicy } from "./submit/index.js";
+export {
+	InFlightRecord,
+	InFlightRecordError,
+	SubmitRefusal,
+	SubmitRefusalCode,
+	branchFor,
+	isTopic,
+	matchesNeedsApproval,
+	policyOf,
+} from "./submit/index.js";
 export { NotAPublicationError, PublicationNotFoundError, stampPublication } from "./sync/publication.js";
 export type {
 	SyncClockBehind,
