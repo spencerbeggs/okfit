@@ -18,11 +18,11 @@ sources:
     title: The design questions this Decision answers.
 generated:
   by: okfit/claude-code
-  at: 2026-12-01T01:15:05Z
+  at: 2026-12-01T21:35:16Z
 status: draft
 x-okfit-integrity:
   generated:
-    body: 7144ebf4abde2bff
+    body: 8a7215489d787795
 ---
 
 # Access is read or read-write, and okfit's own writers refuse a read-only bundle
@@ -54,7 +54,7 @@ Access is `read` or `read-write`.
   physically lives inside a declared checkout may not lead outside that
   checkout, and a symbolic link that lives anywhere else belongs to the consumer
   and is followed. The design says the knowledge repository's `[contribute]`
-  combines too; in slice 1 `[contribute]` is parsed and not consulted, so only
+  combines too; `[contribute]` is not consulted for access, so only
   the checkouts and the bundle's own table decide.
 - The MCP server's write tool (`apply_migration_fixes`) refuses a `[bundle]`
   bundle a `read` checkout contains, unless it is a dry run. `okfit init`

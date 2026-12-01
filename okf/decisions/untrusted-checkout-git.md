@@ -1,22 +1,26 @@
 ---
 type: Decision
 title: Git inside a mounted checkout runs untrusted and acts only on a config it can vouch for
-description: "Every git command okfit runs inside an existing checkout uses the kit's untrusted mode, and a checkout whose local git config holds any key outside an allow-list of what git writes for a clone, submodule or sparse checkout is skipped as local-config; the origin must equal the configured URL, nothing recurses into nested submodules and ext:: and fd:: URLs are refused."
+description: "Every git command okfit runs inside an existing checkout uses the kit's untrusted mode, and a checkout whose local git config holds any key outside an allow-list of what git writes for a clone, submodule or sparse checkout is skipped as local-config; the origin must equal the configured URL, nothing recurses into nested submodules and ext:: and fd:: URLs are refused. okfit bundles submit runs the same allow-list first, and adds signing config from global and system scope only."
 tags:
   - security
   - architecture
 sources:
   - resource: ../../packages/engine/src/mounts/plumbing.ts
     title: The untrusted mode, the allow-list (localConfig), the origin check and the no-recursion fetch.
+  - resource: ../../packages/engine/src/submit/signing.ts
+    title: resolveSigning, global and system scope only, the program keys pinned.
+  - resource: ../../packages/engine/src/submit/edits.ts
+    title: inCheckout, the untrusted mode with GIT_NO_LAZY_FETCH, and the replay worktree.
   - resource: ../../packages/engine/src/mounts/run.ts
     title: How a checkout the boundary resolver refused gets no git command at all.
 generated:
   by: okfit/claude-code
-  at: 2026-12-01T00:25:20Z
+  at: 2026-12-01T21:35:16Z
 status: stable
 x-okfit-integrity:
   generated:
-    body: 0715ebb64a28f3cf
+    body: cd1b6878b168f89c
   verified:
     by: human:spencer
     at: 2026-11-30T20:02:35Z
@@ -83,6 +87,24 @@ one resolver replaced them.
   `update`, and a `mount` of a missing submodule, also skips as `in-progress`, before anything is fetched, when the
   project's own repository is mid-merge, rebase, cherry-pick, revert or bisect (a multi-commit cherry-pick or revert paused between commits included) or the gitlink is
   in conflict: the new pin would land in the user's operation.
+- **Submit holds the same line while it writes.** `okfit bundles submit` commits
+  and pushes in a checkout, so it runs the allow-list before any git call there,
+  including the one that collects the edits. The allow-list refuses `include.*`
+  and `includeIf.*` outright: a conditional include switches on only in a new
+  worktree or on a new branch, which is exactly what submit creates. It also
+  refuses `pull.rebase` and `branch.<n>.rebase` set to `interactive`, which would
+  start an editor. Every git call in the checkout carries `GIT_NO_LAZY_FETCH=1`,
+  so a read over a missing object never fetches, and every call that takes a path
+  list carries `GIT_LITERAL_PATHSPECS=1`, so a file named `beta/*.md` is not a
+  glob. Signing config is read only from global and system scope, with included
+  files followed, never the checkout's: `user.signingkey` and the program keys
+  (`gpg.format`, `gpg.program`, `gpg.openpgp.program`, `gpg.x509.program`,
+  `gpg.ssh.program`) are passed on the command line, a key no user scope sets
+  taking git's default, so the checkout's own config cannot choose what runs. The
+  origin as written must match the declared repository, and a push to a local
+  path or a `file://` remote is refused (`local-remote`): a local `receive-pack`
+  reads its own config and runs its own hooks, which no pin on okfit's side
+  reaches. The rest is in [bundles submit](bundles-submit-flow.md).
 - **No descent.** okfit passes no recursion to fetch or submodule update, so it
   never runs a mounted repository's own nested submodules, and a nested
   submodule's changes never make the checkout look dirty. A leftover

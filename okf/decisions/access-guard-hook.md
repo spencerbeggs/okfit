@@ -20,11 +20,11 @@ sources:
     title: Slice 3, piece 1 of the multi-bundle epic.
 generated:
   by: okfit/claude-code
-  at: 2026-12-01T01:38:47Z
+  at: 2026-12-01T21:35:16Z
 status: draft
 x-okfit-integrity:
   generated:
-    body: a1b7d28ad0f1ba85
+    body: fdb849a133ce4e64
 ---
 
 # A PreToolUse guard denies agent writes into a read-only checkout, from a bundled Node script that caches the CLI's answer
@@ -35,8 +35,8 @@ A code repository mounts bundles from other repositories, and some it may only
 read. Before this guard, an agent's edit into a read-only bundle landed, and the
 `PostToolUse` hook said afterwards that it should not have been made. The agent
 then had a change in someone else's repository to undo. This is piece 1 of 3 of
-slice 3 of the multi-bundle epic (issue 448). `okfit bundles submit` and `settle`
-are pieces 2 and 3 and are not built.
+slice 3 of the multi-bundle epic (issue 448). `okfit bundles submit` is piece 2, built;
+`settle` is piece 3 and is not built.
 
 ## Decision
 

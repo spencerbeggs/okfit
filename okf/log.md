@@ -11,6 +11,10 @@
 * Updated The PostToolUse hook keeps only conformance blocking and the generated.by check, once the language server delivers lint and profile findings
 * Added pnpm Plugin
 * Updated okfit config file schema
+* Updated A knowledge repository is flat, one directory per bundle, and one or several repositories are both supported
+* Updated Agents submit per task and generated files are regenerated, not merged
+* Updated mount holds a submodule's pin, update moves and stages it, and okfit never commits in the consumer repository
+* Added okfit bundles submit carries a checkout's edits to its knowledge repository by the flow it declares, one pull request in flight per checkout
 
 ## 2026-11-30
 

@@ -1,7 +1,7 @@
 ---
 type: Decision
 title: Agents submit per task and generated files are regenerated, not merged
-description: Concurrent writers to a knowledge repository are handled by regenerating index.md and log.md rather than merging them, and by agents submitting per task through the flow the knowledge repository declares in [contribute]. [contribute] is parsed and not yet acted on, and the submit and settle commands are designed, not built.
+description: "Concurrent writers to a knowledge repository are handled by regenerating index.md and log.md rather than merging them, and by agents submitting per task through the flow the knowledge repository declares in [contribute]. okfit bundles submit acts on [contribute]: one pull request in flight per checkout, held while it is queued, and generated files left out of the carried edits. The settle command is designed, not built."
 tags:
   - architecture
   - dx
@@ -10,15 +10,19 @@ sources:
     title: "The contribute table: flow, branch, merge, signed, needs_approval."
   - resource: ../../packages/engine/src/sync/run.ts
     title: sync regenerates indexes and logs per bundle.
+  - resource: ../../packages/engine/src/submit/run.ts
+    title: submitCheckouts, the in-flight rule and its approval exception.
+  - resource: ../../packages/engine/src/submit/edits.ts
+    title: collectEdits leaves generated files out of the carried edits.
   - resource: https://github.com/spencerbeggs/okfit/issues/444
     title: The design questions this Decision answers.
 generated:
   by: okfit/claude-code
-  at: 2026-11-29T06:10:17Z
+  at: 2026-12-01T21:35:16Z
 status: draft
 x-okfit-integrity:
   generated:
-    body: fa08ce04cb0d4c3c
+    body: 8cc0a2ec8dea3a26
 ---
 
 # Agents submit per task and generated files are regenerated, not merged
@@ -42,16 +46,30 @@ commits, approvals for some paths. Two branches that each ran `sync` conflict in
   `{topic}`), `merge` (`auto-squash`, `squash` or `none`), `signed` and
   `needs_approval` (globs of paths that need a human). The write flow is not
   hard-wired to one repository's rules.
-- **Designed, not built.** `[contribute]` is **parsed and not acted on** in slice
-  1. The two idempotent commands the design names, `okfit bundles submit`
-  (branch, sync, commit, push, open the pull request, request the merge the repository names, refuse up front when signing is not set up or a path needs approval)
-  and `okfit bundles settle` (the tracker: return the checkout to `main` once
-  merged, re-run `sync` and re-queue for a generated-file conflict, hand a real
-  conflict to the agent, say so when waiting on approval), do not exist. They are
-  slice 3 in [the multi-bundle roadmap](../roadmaps/multi-bundle-sets.md).
-- While a pull request is in flight the checkout stays on its topic branch so the
-  agent keeps seeing its own change, and nothing rebases or pushes a queued
-  branch. The code repository's pin moves only on a deliberate bump.
+- **Submit is built, settle is not.** `okfit bundles submit` acts on
+  `[contribute]`: it replays the checkout's edits onto the current remote branch
+  in a temporary worktree, regenerates and validates there, pushes a new branch,
+  opens the pull request and requests the merge the repository names. The flow is
+  in [bundles submit](bundles-submit-flow.md). `okfit bundles settle` (the
+  tracker: return the checkout to its followed branch once merged, re-run `sync`
+  and re-queue for a generated-file conflict, hand a real conflict to the agent,
+  say so when waiting on approval) does not exist yet; it is piece 3 of slice 3
+  in [the multi-bundle roadmap](../roadmaps/multi-bundle-sets.md), and submit is
+  released together with it.
+- **One pull request in flight per checkout.** While a submitted pull request is
+  queued or awaiting checks, a later change is held locally (`held`, exit 0) and
+  nothing pushes to a queued branch, which would dequeue it. The exception is a
+  pull request waiting only on a human approval: the next change goes out as its
+  own pull request, unless it touches a path that pull request also touches, when
+  it is held.
+- **Generated files are left out of the carried edits.** A change to `index.md`
+  or `log.md` in the agent's edits is not carried; `sync` regenerates them in the
+  worktree before the commit, so two checkouts submitting at once never conflict
+  on them at the source.
+- While a pull request is in flight the checkout sits on its local `okf/local`
+  branch, `origin/<branch>` plus one local commit per in-flight change, so the
+  agent keeps seeing its own change. The code repository's pin moves only on a
+  deliberate bump.
 
 ## Alternatives rejected
 
@@ -62,6 +80,6 @@ Submitting per edit rather than per task would open a pull request for every fil
 
 ## Consequences
 
-Until slice 3 a person submits a change to a mounted knowledge repository by hand.
-The `[contribute]` keys are checked at decode and published in the JSON Schema, so
-a config written for the future flow already validates.
+Until `settle` ships, a checkout stays on `okf/local` after a submit and a person
+returns it to its followed branch by hand once the pull request has merged.
+The `[contribute]` keys are checked at decode and published in the JSON Schema.
