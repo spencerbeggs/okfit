@@ -1,7 +1,8 @@
 // verifyTree regenerates and validates a knowledge repository's worktree before a submit commits. The bundles it is
 // told about (`touched`) are bundle ROOT directories relative to the tree; the rest of the tree only reports notes.
-// The worktree is another repository's content, so the armed test points core.fsmonitor at a marker-writing script
-// outside the tree, with a control that shows the same read without the untrusted mode does write it.
+// The worktree is another repository's content, so the armed test names marker-writing programs outside the tree as
+// its fsmonitor, gpg program (with a forged-signature commit and log.showSignature) and clean filter, and
+// checks none runs on the verifyTree path. The control is plain reads of the same tree, which run all three.
 import { join } from "node:path";
 import { assert, describe, it } from "@effect/vitest";
 import { Git } from "@effected/git";
@@ -10,7 +11,7 @@ import { GitHistory } from "@okfit/profiles";
 import { Effect, FileSystem, Layer } from "effect";
 import { verifyTree } from "../../src/submit/index.js";
 import { testEnv } from "../utils/configEnv.js";
-import { commit, initRepo, withDir } from "../utils/git.js";
+import { commit, forgeSignature, initRepo, withDir } from "../utils/git.js";
 import { TestPlatform } from "../utils/platform.js";
 import { writeTree } from "../utils/set.js";
 
@@ -93,7 +94,7 @@ describe("verifyTree", () => {
 				assert.deepStrictEqual(verdict.blocking, []);
 				assert.strictEqual(verdict.notes.length, 1);
 				assert.strictEqual(verdict.notes[0]?.bundle, "beta");
-				assert.isAbove(verdict.notes[0]?.count ?? 0, 0);
+				assert.strictEqual(verdict.notes[0]?.count, 1);
 			}).pipe(Effect.provide(platform)),
 		),
 	);
@@ -119,29 +120,109 @@ describe("verifyTree", () => {
 		),
 	);
 
-	it.effect("armed: the tree's fsmonitor program does not run", () =>
+	it.effect("a touched directory that is no bundle of the tree is blocking", () =>
+		withDir("okfit-verify-tree-", (dir) =>
+			Effect.gen(function* () {
+				yield* knowledgeRepo(dir);
+				const verdict = yield* verifyTree(dir, ["gamma"]);
+				assert.deepStrictEqual(
+					verdict.blocking.map((b) => b.bundle),
+					["gamma"],
+				);
+				assert.strictEqual(verdict.blocking[0]?.diagnostics[0]?.code, "bundle-config-invalid");
+				assert.strictEqual(verdict.blocking[0]?.diagnostics[0]?.severity, "error");
+				assert.deepStrictEqual(verdict.synced, []);
+			}).pipe(Effect.provide(platform)),
+		),
+	);
+
+	it.effect("a root config that no longer discovers a touched bundle is blocking", () =>
+		withDir("okfit-verify-tree-", (dir) =>
+			Effect.gen(function* () {
+				yield* knowledgeRepo(dir);
+				yield* writeTree(dir, {
+					"okfit.toml": '[bundle_set]\ndiscover = ["beta/okfit.toml"]\n',
+					"alpha/idea.md": NOTE(BROKEN),
+				});
+				const verdict = yield* verifyTree(dir, ["alpha"]);
+				assert.deepStrictEqual(
+					verdict.blocking.map((b) => b.bundle),
+					["alpha"],
+				);
+				assert.deepStrictEqual(verdict.synced, []);
+			}).pipe(Effect.provide(platform)),
+		),
+	);
+
+	it.effect("an error finding of the set itself is blocking under the tree root", () =>
+		withDir("okfit-verify-tree-", (dir) =>
+			Effect.gen(function* () {
+				yield* knowledgeRepo(dir, { "Bad_Name/okfit.toml": OWN });
+				yield* writeTree(dir, { "alpha/idea.md": NOTE("\n\nMore.") });
+				const verdict = yield* verifyTree(dir, ["alpha"]);
+				assert.deepStrictEqual(
+					verdict.blocking.map((b) => b.bundle),
+					[""],
+				);
+			}).pipe(Effect.provide(platform)),
+		),
+	);
+
+	it.effect("a warning in a touched bundle is not blocking", () =>
+		withDir("okfit-verify-tree-", (dir) =>
+			Effect.gen(function* () {
+				yield* knowledgeRepo(dir, { "alpha/okfit.toml": '[bundle]\npath = "."\nprofile = "none"\n' });
+				yield* writeTree(dir, { "alpha/idea.md": NOTE(BROKEN) });
+				const verdict = yield* verifyTree(dir, ["alpha"]);
+				assert.deepStrictEqual(verdict.blocking, []);
+				assert.deepStrictEqual(verdict.notes, []);
+			}).pipe(Effect.provide(platform)),
+		),
+	);
+
+	it.effect("a tree without a root okfit.toml fails with ConfigPathNotFoundError", () =>
+		withDir("okfit-verify-tree-", (dir) =>
+			Effect.gen(function* () {
+				const error = yield* Effect.flip(verifyTree(dir, ["alpha"]));
+				assert.strictEqual(error._tag, "ConfigPathNotFoundError");
+			}).pipe(Effect.provide(platform)),
+		),
+	);
+
+	it.effect("armed: no program the tree's config names runs on the verifyTree path", () =>
 		withDir("okfit-verify-tree-", (dir) =>
 			Effect.gen(function* () {
 				const fs = yield* FileSystem.FileSystem;
 				const git = yield* Git;
-				yield* knowledgeRepo(dir);
-				yield* writeTree(dir, { "alpha/idea.md": NOTE("\n\nMore.") });
+				yield* knowledgeRepo(dir, { ".gitattributes": "*.md filter=x\n" });
+				yield* Effect.sync(() => forgeSignature(dir));
 				const outside = yield* fs.makeTempDirectoryScoped({ prefix: "okfit-verify-markers-" });
-				const hook = (file: string) =>
+				const triggers = ["fsmonitor", "gpg", "clean"];
+				const program = (name: string) =>
 					Effect.gen(function* () {
-						const script = join(outside, `hook-${file}.sh`);
-						yield* fs.writeFileString(script, `#!/bin/sh\nprintf ran >> '${join(outside, file)}'\n`);
+						const script = join(outside, `${name}.sh`);
+						yield* fs.writeFileString(script, `#!/bin/sh\nprintf ran >> '${join(outside, name)}'\nexit 1\n`);
 						yield* fs.chmod(script, 0o755);
 						return script;
 					});
-				yield* GitFixture.git(dir, ["config", "core.fsmonitor", yield* hook("control.marker")]);
-				// The control: the same read without the untrusted mode runs the program, so the marker CAN be written.
-				yield* git.workingChanges(dir, { relative: true });
-				assert.isTrue(yield* fs.exists(join(outside, "control.marker")), "git must run the fsmonitor program");
-				yield* GitFixture.git(dir, ["config", "core.fsmonitor", yield* hook("verify.marker")]);
+				const config = (key: string, value: string) => GitFixture.git(dir, ["config", key, value]);
+				yield* config("core.fsmonitor", yield* program("fsmonitor"));
+				yield* config("gpg.program", yield* program("gpg"));
+				yield* config("log.showSignature", "true");
+				yield* config("filter.x.clean", yield* program("clean"));
+				const fired = Effect.gen(function* () {
+					const names: Array<string> = [];
+					for (const name of triggers) if (yield* fs.exists(join(outside, name))) names.push(name);
+					return names;
+				});
+				yield* writeTree(dir, { "alpha/idea.md": NOTE("\n\nMore.") });
 				const verdict = yield* verifyTree(dir, ["alpha"]);
 				assert.deepStrictEqual(verdict.blocking, []);
-				assert.isFalse(yield* fs.exists(join(outside, "verify.marker")), "the fsmonitor program ran");
+				assert.deepStrictEqual(yield* fired, [], "a program the tree's config names ran");
+				// The control: plain reads of the same tree run every trigger, so the markers CAN be written.
+				yield* git.workingChanges(dir, { relative: true });
+				yield* git.log(dir, { paths: ["alpha/idea.md"] });
+				assert.deepStrictEqual(yield* fired, triggers);
 			}).pipe(Effect.provide(platform)),
 		),
 	);

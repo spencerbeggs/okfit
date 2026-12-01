@@ -1,6 +1,5 @@
 import { relative, sep } from "node:path";
-import { Git } from "@effected/git";
-import type { Diagnostic } from "@okfit/core";
+import { Diagnostic } from "@okfit/core";
 import type { ProfileDiagnostic } from "@okfit/profiles";
 import { DateTime, Effect, FileSystem, Option, Path } from "effect";
 import { provideConfig } from "../config/layer.js";
@@ -35,9 +34,6 @@ export interface TreeVerdict {
 	readonly synced: ReadonlyArray<string>;
 }
 
-/** Every git call here runs in a worktree, which is another repository's content: the kit's untrusted mode. */
-const inWorktree = Git.withRunOptions({ untrusted: { reuse: "scope" } });
-
 const posix = (path: string): string => (sep === "/" ? path : path.split(sep).join("/"));
 
 const isError = (d: { readonly severity: string }): boolean => d.severity === "error";
@@ -50,13 +46,19 @@ const isError = (d: { readonly severity: string }): boolean => d.severity === "e
  * through `[bundle_set] discover`), with no user or system config and no local overlay. `touched` holds bundle root
  * directories relative to `tree`. A touched bundle's errors (conformance, lint, profile, and its own config's) are
  * `blocking`; an untouched bundle's errors are counted in `notes`, because a submit does not own them. A touched
- * directory that is no present bundle of the tree is ignored.
+ * directory that is no present bundle of the edited tree (its config stopped discovering it, or broke) is
+ * `blocking` too, with one `bundle-config-invalid` diagnostic, and so are the set's own error findings, under
+ * bundle `""`.
  *
  * Fails with `ConfigPathNotFoundError` when the tree has no root `okfit.toml`, `ConfigMalformedError` when it does not
  * parse, `BundleSetConfigError` when the set cannot exist, `BundleLoadError`, `GeneratedAtError`,
  * `SyncPlanStaleError` or `BundleReadOnlyError` from the regeneration, and the git and filesystem failures of the
  * validation (`GitHistoryError`, `GitCommandError`, `UnknownRefError`, `ConceptOutsideRepositoryError`,
  * `PlatformError`).
+ *
+ * The worktree is another repository's content. This runs no git read of its own: the reads it reaches (`runSync`'s,
+ * the profile derivation's) each run in the kit's untrusted mode already, and the armed test pins that no program
+ * the worktree's config names runs on this path.
  *
  * @public
  */
@@ -100,6 +102,27 @@ export const verifyTree = Effect.fn("okfit/submit/verifyTree")(function* (
 	const out = yield* runSet({ set, bundles: present, now, skipProvenance: true, skipUntracked: true });
 
 	const blocking: Array<{ bundle: string; diagnostics: ReadonlyArray<TreeFinding> }> = [];
+	// A touched directory the edited tree no longer describes as a bundle was never validated: it blocks, so a
+	// config that stops discovering it (or breaks) cannot let its edits through.
+	const resolvedDirs = new Set(touchedEntries.map(dirOf));
+	for (const dir of [...new Set(touched)].sort()) {
+		if (resolvedDirs.has(dir)) continue;
+		const own = set.bundles.filter((entry) => entry.state !== "present" && dirOf(entry) === dir);
+		blocking.push({
+			bundle: dir,
+			diagnostics: [
+				Diagnostic.make({
+					file: dir,
+					code: "bundle-config-invalid",
+					severity: "error",
+					message: "not a bundle of the knowledge repository's set after the edit",
+				}),
+				...own.flatMap((entry) => entry.issues.filter(isError)),
+			],
+		});
+	}
+	const setErrors = out.issues.filter(isError);
+	if (setErrors.length > 0) blocking.push({ bundle: "", diagnostics: setErrors });
 	const notes: Array<{ bundle: string; count: number }> = [];
 	for (const run of out.runs) {
 		const bundle = dirOf(run.entry);
@@ -113,4 +136,4 @@ export const verifyTree = Effect.fn("okfit/submit/verifyTree")(function* (
 		else notes.push({ bundle, count: errors.length });
 	}
 	return { blocking, notes, synced: synced.sort() } satisfies TreeVerdict;
-}, inWorktree);
+});
