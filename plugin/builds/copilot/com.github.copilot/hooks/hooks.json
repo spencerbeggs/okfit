@@ -19,6 +19,17 @@
 				}
 			}
 		],
+		"PreToolUse": [
+			{
+				"type": "command",
+				"bash": "bash \"${PLUGIN_ROOT}/hooks/pre-tool-use/guard.sh\"",
+				"matcher": "Write|Edit|MultiEdit|NotebookEdit|Bash|create|edit|bash",
+				"timeoutSec": 10,
+				"env": {
+					"PLUGINFINITY_EVENT": "PreToolUse"
+				}
+			}
+		],
 		"PostToolUse": [
 			{
 				"type": "command",

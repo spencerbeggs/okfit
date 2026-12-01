@@ -26,6 +26,23 @@
 				]
 			}
 		],
+		"PreToolUse": [
+			{
+				"matcher": "Write|Edit|MultiEdit|NotebookEdit|Bash|create|edit|bash",
+				"hooks": [
+					{
+						"type": "command",
+						"command": "env",
+						"args": [
+							"PLUGINFINITY_EVENT=PreToolUse",
+							"bash",
+							"${CLAUDE_PLUGIN_ROOT}/hooks/pre-tool-use/guard.sh"
+						],
+						"timeout": 10
+					}
+				]
+			}
+		],
 		"PostToolUse": [
 			{
 				"matcher": "Write|Edit|Bash",

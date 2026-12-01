@@ -11,6 +11,15 @@ export default defineConfig({
 	license: "MIT",
 	hooks: {
 		SessionStart: [{ script: "hooks/session-start/orientation.sh", timeout: 10 }],
+		// The matcher lists Claude's names (Write, Edit, MultiEdit, NotebookEdit, Bash) and
+		// Copilot's own (create, edit, bash); guard.sh maps both onto the script's five.
+		PreToolUse: [
+			{
+				matcher: "Write|Edit|MultiEdit|NotebookEdit|Bash|create|edit|bash",
+				script: "hooks/pre-tool-use/guard.sh",
+				timeout: 10,
+			},
+		],
 		PostToolUse: [{ matcher: "Write|Edit|Bash", script: "hooks/post-tool-use/validate.sh", timeout: 30 }],
 	},
 	mcpServers: {

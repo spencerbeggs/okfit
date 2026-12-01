@@ -1,0 +1,73 @@
+import { execFileSync, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { beforeAll, describe, expect, it } from "vitest";
+
+// The built guard bundle against the REAL okfit CLI (the built bin of packages/cli,
+// loaded through tsx as the CLI's own e2e tests do), no stubs, no git, no network.
+const bundle = fileURLToPath(new URL("../../hooks/pre-tool-use/guard.mjs", import.meta.url));
+const bin = fileURLToPath(new URL("../../../packages/cli/dist/prod/npm/pkg/bin/okfit.js", import.meta.url));
+const tsx = pathToFileURL(createRequire(import.meta.url).resolve("tsx")).href;
+
+const pluginDir = fileURLToPath(new URL("../..", import.meta.url));
+
+describe("the guard bundle with the real okfit CLI", () => {
+	beforeAll(() => {
+		execFileSync("pnpm", ["--filter", "@okfit/ai-plugins", "build:hooks"], {
+			cwd: pluginDir,
+			env: { ...process.env, NODE_OPTIONS: "" },
+			stdio: "pipe",
+		});
+		// The CLI's built bin comes from `pnpm build`; the test run builds it first.
+		if (!existsSync(bin)) throw new Error(`the built okfit bin is missing: ${bin}`);
+	}, 120_000);
+
+	const work = realpathSync(mkdtempSync(join(tmpdir(), "okfit-guard-real-")));
+	const project = join(work, "project");
+	for (const dir of ["okf", "vendor/open", "vendor/closed", "home", "cache", "state", "data", "config", "tmp"]) {
+		mkdirSync(join(dir.startsWith("vendor") || dir === "okf" ? project : work, dir), { recursive: true });
+	}
+	writeFileSync(join(project, "okf", "index.md"), "# Index\n");
+	writeFileSync(
+		join(project, "okfit.toml"),
+		[
+			'[bundle]\npath = "okf"\nprofile = "none"\n',
+			'[checkouts.open]\nrepo = "acme/open"\npath = "vendor/open"\nkind = "path"\naccess = "read-write"\n',
+			'[checkouts.closed]\nrepo = "acme/closed"\npath = "vendor/closed"\nkind = "path"\n',
+		].join("\n"),
+	);
+
+	const verdict = (file: string) => {
+		const result = spawnSync("node", [bundle], {
+			input: JSON.stringify({ tool: "Write", file_path: file, cwd: project, project_dir: project }),
+			encoding: "utf8",
+			env: {
+				PATH: process.env.PATH ?? "",
+				OKFIT_CLI_CMD: `${process.execPath} --import ${tsx} ${bin}`,
+				HOME: join(work, "home"),
+				XDG_CONFIG_HOME: join(work, "config"),
+				XDG_STATE_HOME: join(work, "state"),
+				XDG_CACHE_HOME: join(work, "cache"),
+				XDG_DATA_HOME: join(work, "data"),
+				TMPDIR: join(work, "tmp"),
+				NO_COLOR: "1",
+			},
+		});
+		return { out: JSON.parse(result.stdout) as { decision: string; reason?: string }, stderr: result.stderr };
+	};
+
+	it("allows a Write into the read-write checkout and denies one into the default checkout", () => {
+		const allowed = verdict(join(project, "vendor", "open", "a.md"));
+		expect(allowed.out).toEqual({ decision: "allow" });
+		expect(allowed.stderr).toBe("");
+		const denied = verdict(join(project, "vendor", "closed", "a.md"));
+		expect(denied.out.decision).toBe("deny");
+		expect(denied.out.reason?.split("\n")[0]).toBe(
+			`okfit: refusing to write ${join(project, "vendor", "closed", "a.md")}.`,
+		);
+		expect(denied.out.reason).toContain('inside checkout "closed"');
+	}, 60_000);
+});

@@ -1,0 +1,167 @@
+#!/usr/bin/env bats
+# pre-tool-use-guard.bats — covers hooks/pre-tool-use/guard.sh, the PreToolUse
+# hook that denies a write into a read-only checkout before it lands, run from
+# builds/<target>/ through pluginfinity's run_hook on Claude Code and Copilot.
+# The bundled guard.mjs does the deciding; these tests prove the wrapper maps
+# each host's tool names onto it and answers in each host's deny shape.
+
+load lib/common
+
+SCRIPT=hooks/pre-tool-use/guard.sh
+
+setup() {
+	STUB_DIR="$BATS_TEST_TMPDIR/stub"
+	RO="$(mkdir -p "$BATS_TEST_TMPDIR/ro" && cd "$BATS_TEST_TMPDIR/ro" && pwd -P)"
+	RW="$(mkdir -p "$BATS_TEST_TMPDIR/rw" && cd "$BATS_TEST_TMPDIR/rw" && pwd -P)"
+	PROJECT="$(_pf_project_dir)"
+	mkdir -p "$STUB_DIR" "$BATS_TEST_TMPDIR/tmp"
+	# The guard caches under the OS temp directory; give each test its own.
+	export TMPDIR="$BATS_TEST_TMPDIR/tmp"
+	_stub_cli
+}
+
+# _stub_cli — a CLI whose `context` prints one read-only and one read-write
+# checkout and counts its own invocations.
+_stub_cli() {
+	cat >"$STUB_DIR/okfit" <<STUB
+#!/bin/bash
+echo x >>"$STUB_DIR/calls"
+printf '%s\n' '{"project_root":"$PROJECT","cli_version":"1.0.0","config_sources":[],"checkouts":[{"name":"shared","path":"$RO","access":"read"},{"name":"mine","path":"$RW","access":"read-write"}],"bundles":[]}'
+STUB
+	chmod +x "$STUB_DIR/okfit"
+}
+
+# _calls — how many times the stub ran.
+_calls() {
+	if [ -f "$STUB_DIR/calls" ]; then wc -l <"$STUB_DIR/calls" | tr -d ' '; else echo 0; fi
+}
+
+# _claude_input tool tool_input_json — a Claude-shaped PreToolUse input.
+_claude_input() {
+	hook_fixture PreToolUse "$(jq -nc --arg t "$1" --argjson i "$2" '{tool_name: $t, tool_input: $i, cwd: "'"$PROJECT"'"}')"
+}
+
+# _copilot_input tool tool_args_json — Copilot's own spelling: toolName and toolArgs.
+_copilot_input() {
+	local file="$BATS_TEST_TMPDIR/copilot-$RANDOM.json"
+	jq -nc --arg t "$1" --argjson a "$2" '{sessionId: "test-session", cwd: "'"$PROJECT"'", toolName: $t, toolArgs: ($a | tojson)}' >"$file"
+	printf '%s\n' "$file"
+}
+
+# _run target fixture [VAR=value...]
+_run() {
+	local target="$1" fixture="$2"
+	shift 2
+	HOOK_PROJECT_DIR="$PROJECT" run_hook "$target" "$SCRIPT" "$fixture" OKFIT_CLI_CMD="$STUB_DIR/okfit" TMPDIR="$TMPDIR" "$@"
+}
+
+# assert_denied target path — the last run denied in the host's shape, and
+# the reason opens with the exact first line.
+assert_denied() {
+	local target="$1" path="$2" reason
+	if [ "$target" = claude ]; then
+		assert_hook_json '.hookSpecificOutput.permissionDecision' deny
+		reason=$(printf '%s' "$output" | jq -r '.hookSpecificOutput.permissionDecisionReason')
+	else
+		assert_hook_json '.permissionDecision' deny
+		reason=$(printf '%s' "$output" | jq -r '.permissionDecisionReason')
+	fi
+	[ "$(printf '%s\n' "$reason" | head -n 1)" = "okfit: refusing to write ${path}." ] || {
+		echo "reason: $reason" >&2
+		return 1
+	}
+}
+
+@test "denies a Write into a read-only checkout" {
+	for target in $TARGETS; do
+		_run "$target" "$(_claude_input Write "$(jq -nc --arg p "$RO/a.md" '{file_path: $p, content: "x"}')")"
+		assert_hook_exit 0
+		assert_denied "$target" "$RO/a.md"
+	done
+}
+
+@test "denies an Edit into a read-only checkout" {
+	for target in $TARGETS; do
+		_run "$target" "$(_claude_input Edit "$(jq -nc --arg p "$RO/a.md" '{file_path: $p, old_string: "a", new_string: "b"}')")"
+		assert_denied "$target" "$RO/a.md"
+	done
+}
+
+@test "denies a MultiEdit into a read-only checkout" {
+	for target in $TARGETS; do
+		_run "$target" "$(_claude_input MultiEdit "$(jq -nc --arg p "$RO/a.md" '{file_path: $p, edits: []}')")"
+		assert_denied "$target" "$RO/a.md"
+	done
+}
+
+@test "denies a NotebookEdit into a read-only checkout (Claude)" {
+	_run claude "$(_claude_input NotebookEdit "$(jq -nc --arg p "$RO/n.ipynb" '{notebook_path: $p, new_source: "x"}')")"
+	assert_denied claude "$RO/n.ipynb"
+}
+
+@test "denies a Bash redirect into a read-only checkout" {
+	for target in $TARGETS; do
+		_run "$target" "$(_claude_input Bash "$(jq -nc --arg c "echo hi > $RO/a.md" '{command: $c}')")"
+		assert_denied "$target" "$RO/a.md"
+	done
+}
+
+@test "denies Copilot's own tool names: create, edit and bash with a path key" {
+	_run copilot "$(_copilot_input create "$(jq -nc --arg p "$RO/a.md" '{path: $p, file_text: "x"}')")"
+	assert_denied copilot "$RO/a.md"
+	_run copilot "$(_copilot_input edit "$(jq -nc --arg p "$RO/a.md" '{path: $p, old_str: "a", new_str: "b"}')")"
+	assert_denied copilot "$RO/a.md"
+	_run copilot "$(_copilot_input bash "$(jq -nc --arg c "echo hi > $RO/a.md" '{command: $c}')")"
+	assert_denied copilot "$RO/a.md"
+}
+
+@test "allows a Write into a read-write checkout and a Bash read of a read-only one" {
+	for target in $TARGETS; do
+		_run "$target" "$(_claude_input Write "$(jq -nc --arg p "$RW/a.md" '{file_path: $p, content: "x"}')")"
+		assert_hook_noop
+		_run "$target" "$(_claude_input Bash "$(jq -nc --arg c "cat $RO/a.md" '{command: $c}')")"
+		assert_hook_noop
+	done
+}
+
+@test "ignores a tool it does not handle without calling the CLI" {
+	for target in $TARGETS; do
+		_run "$target" "$(_claude_input Read "$(jq -nc --arg p "$RO/a.md" '{file_path: $p}')")"
+		assert_hook_noop
+	done
+	[ "$(_calls)" = 0 ]
+}
+
+@test "allows with a stderr line when the CLI exits 1" {
+	printf '#!/bin/bash\nexit 1\n' >"$STUB_DIR/okfit"
+	for target in $TARGETS; do
+		rm -rf "$TMPDIR" && mkdir -p "$TMPDIR"
+		_run "$target" "$(_claude_input Write "$(jq -nc --arg p "$RO/a.md" '{file_path: $p, content: "x"}')")"
+		assert_hook_noop
+		[[ "$stderr" == "okfit: "* ]]
+	done
+}
+
+@test "allows with a stderr line when node is missing" {
+	local bin="$BATS_TEST_TMPDIR/bin"
+	mkdir -p "$bin"
+	barebin "$bin" jq
+	for target in $TARGETS; do
+		_run "$target" "$(_claude_input Write "$(jq -nc --arg p "$RO/a.md" '{file_path: $p, content: "x"}')")" PATH="$bin"
+		assert_hook_noop
+		[ "$stderr" = "okfit: Node.js not found; the access guard is allowing this call." ]
+	done
+}
+
+@test "a second call is answered from the cache without running the CLI again" {
+	for target in $TARGETS; do
+		rm -rf "$STUB_DIR/calls" "$BATS_TEST_TMPDIR/tmp"
+		mkdir -p "$BATS_TEST_TMPDIR/tmp"
+		_run "$target" "$(_claude_input Write "$(jq -nc --arg p "$RO/a.md" '{file_path: $p, content: "x"}')")"
+		assert_denied "$target" "$RO/a.md"
+		[ "$(_calls)" = 1 ]
+		_run "$target" "$(_claude_input Write "$(jq -nc --arg p "$RO/b.md" '{file_path: $p, content: "x"}')")"
+		assert_denied "$target" "$RO/b.md"
+		[ "$(_calls)" = 1 ]
+	done
+}
