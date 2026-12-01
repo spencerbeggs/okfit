@@ -9,10 +9,10 @@ tags:
   - architecture
 generated:
   by: okfit/claude-code
-  at: 2026-12-01T01:11:49Z
+  at: 2026-12-01T01:15:05Z
 x-okfit-integrity:
   generated:
-    body: a9122688586e642e
+    body: 14e9c44804d7a80d
 ---
 
 # AI Plugins
@@ -132,9 +132,9 @@ file in a read-only bundle, and does nothing for a shell write or a file in no
 bundle ([Agent plugin hooks contract](../interfaces/plugin-hooks-contract.md); [a
 shell write is not validated](../limitations/hook-shell-writes-in-sets.md)). On Copilot, which honours no `PostToolUse` block, the same reason arrives as
 `additionalContext` instead (`plugin/CLAUDE.md:72-74`). Kill switches: `OKFIT_HOOKS=off`
-disables the session and validate hooks; `OKFIT_SESSION_HOOK=off` and `OKFIT_VALIDATE_HOOK=off`
+disables all three hooks; `OKFIT_SESSION_HOOK=off` and `OKFIT_VALIDATE_HOOK=off`
 disable one each; comparison is exact-string `off` only
-(`plugin/CLAUDE.md:47-54`). The access guard honours none of them: it has no kill switch.
+(`plugin/CLAUDE.md:47-54`). The access guard has no switch of its own.
 
 ## Distribution, MCP and LSP
 

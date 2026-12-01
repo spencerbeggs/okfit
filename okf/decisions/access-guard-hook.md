@@ -20,11 +20,11 @@ sources:
     title: Slice 3, piece 1 of the multi-bundle epic.
 generated:
   by: okfit/claude-code
-  at: 2026-12-01T01:11:49Z
+  at: 2026-12-01T01:15:05Z
 status: draft
 x-okfit-integrity:
   generated:
-    body: db426dfa26fc1146
+    body: 1aef2a6f4dc19f46
 ---
 
 # A PreToolUse guard denies agent writes into a read-only checkout, from a bundled Node script that caches the CLI's answer
@@ -52,12 +52,14 @@ contract is in [Agent plugin hooks contract](../interfaces/plugin-hooks-contract
   another repository: its config, README and workflows are as off-limits as its
   concepts. This is stricter than okfit's own writers, which judge per bundle
   (see [Access is read or read-write](bundle-access.md)). A read-only bundle
-  outside any checkout is its own root. A checkout's `state` is not consulted;
+  is its own root unless it lies inside a read-only checkout. A checkout's `state` is not consulted;
   a root that does not exist protects nothing.
 - **A shell command that reads as a write is denied**, the same as an edit. Not
-  "ask", not "warn". `git` and `okfit` commands are never denied, because
+  "ask", not "warn". The operands of a `git` or `okfit` command are never read as writes, because
   `okfit bundles update` and a person's own `git pull` in a checkout are
-  legitimate.
+  legitimate. An output redirection on any command is still read, so
+  `git diff > <read-only path>` is denied, and so is another command on the same
+  line (`git pull && rm <path>`).
 - **The decision is a bundled Node script.** The wrapper `guard.sh` maps tool
   names and input keys and emits the host's deny. `guard.mjs`, built by tsdown from
   `plugin/src/guard/`, decides. The project's CLI stays the authority on what is
@@ -101,18 +103,22 @@ that wants to get round the hook can, including by editing the cache file.
   a loop, a `case`, a function, a brace group) makes the working directory unknown
   for the rest of that script, so relative targets there are not judged. Any
   `case` in a command makes the directory unknown in every script that has a
-  `( ... )` group. `bash -c`, `sh -c`, `zsh -c` and `eval` with a literal string
-  are read one level in.
+  `( ... )` group. The literal string of `-c` on `bash`, `sh`, `zsh`, `dash` and
+  `ksh`, and of `eval`, is read, nested up to 8 levels deep.
 - **Path rule limits.** There is no case folding, so a differently-cased path that
-  does not exist yet can pass on a case-insensitive filesystem. A dangling
-  symbolic link outside a root that points into it is not matched.
+  does not exist yet can pass on a case-insensitive filesystem.
 - **Staleness is by modification-time equality**, so two config edits within one
   timestamp tick can be missed until the next change.
-- **Fail open.** No Node, no CLI, a CLI error, unreadable input or any exception
-  allows the call and writes one stderr line starting `okfit:`. A cached failed
-  answer is silent. With a CLI older than `checkouts` and `bundles` in `context`,
-  the guard finds no roots and allows. The plugin's minimum CLI version is
+- **Fail open.** No Node, no CLI found, a CLI that fails or prints something
+  unreadable, unreadable hook input or any exception allows the call and writes
+  one stderr line starting `okfit:`. A cached failed answer is silent. With a CLI
+  older than `checkouts` and `bundles` in `context`, the envelope is valid and
+  has no roots, so the guard allows silently. The plugin's minimum CLI version is
   unchanged.
+- **One kill switch.** `OKFIT_HOOKS=off` turns the guard off, as it does the
+  session-start and validate hooks: one switch for all three hooks. The guard is
+  a guard, not a control, so a switch an agent or user can set adds no exposure.
+  There is no switch for the guard alone.
 
 ## Alternatives rejected
 

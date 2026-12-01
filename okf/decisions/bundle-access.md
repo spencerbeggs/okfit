@@ -18,11 +18,11 @@ sources:
     title: The design questions this Decision answers.
 generated:
   by: okfit/claude-code
-  at: 2026-12-01T01:11:49Z
+  at: 2026-12-01T01:15:05Z
 status: draft
 x-okfit-integrity:
   generated:
-    body: 9fef119335131e2b
+    body: 7144ebf4abde2bff
 ---
 
 # Access is read or read-write, and okfit's own writers refuse a read-only bundle
@@ -88,7 +88,7 @@ Access is `read` or `read-write`.
   only its bundle directories: a checkout with `access = "read"` is another
   repository, so its config, README and workflows are as off-limits as its
   concepts. That is stricter than the writers above, which judge per bundle.
-  A read-only bundle outside any checkout is its own root. The guard is for
+  A read-only bundle is its own root unless it lies inside a read-only checkout. The guard is for
   agents that run the plugin, not a control: it under-reports shell writes, it
   does not guard every host tool, and an agent that wants to get round it can.
   The real control is the permissions of the repository that holds the bundle.

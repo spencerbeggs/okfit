@@ -50,7 +50,7 @@ plugin/
 The hook and launcher suites run against `builds/<target>/`, once per host,
 so build before running them.
 
-Kill switches: `OKFIT_HOOKS=off` disables the session and validate hooks (not the guard); `OKFIT_SESSION_HOOK=off`
+Kill switches: `OKFIT_HOOKS=off` disables all three hooks; `OKFIT_SESSION_HOOK=off`
 and `OKFIT_VALIDATE_HOOK=off` disable one each. Comparison is exact-string
 `off` only — no `0`/`false` widening. `hooks/lib/okfit/okfit-cli.sh#okfit_cli`
 resolves the CLI in exactly this order: `$OKFIT_CLI_CMD` (a command string,
@@ -129,7 +129,7 @@ into `hooks/pre-tool-use/guard.mjs` (`pnpm build:hooks`, which the root
 512000 bytes). The built `guard.mjs` under `hooks/` is git-ignored and its copies
 under `builds/` are committed. Unlike the other hooks it caches the CLI's answer
 across calls (one file per project under `<tmpdir>/okfit-guard-<uid>`, valid while
-the config files' modification times match), has no kill switch, and fails open
+the config files' modification times match), has no switch of its own beyond `OKFIT_HOOKS=off`, and fails open
 with one `okfit:` line on stderr. It acts only on the five tools above;
 `writeTargets` in `src/guard/targets.ts` is the one seam a native classifier may
 replace. The contract, limits and message are in

@@ -7,7 +7,7 @@ resource: ../../plugin/pluginfinity.config.ts
 status: stable
 generated:
   by: okfit/claude-code
-  at: 2026-12-01T01:11:49Z
+  at: 2026-12-01T01:15:05Z
 tags:
   - architecture
 verified:
@@ -29,7 +29,7 @@ verified:
     at: 2026-11-30T20:00:57Z
 x-okfit-integrity:
   generated:
-    body: 78a16e596c78514a
+    body: 384b461e78a6fc1b
   verified:
     by: human:spencer
     at: 2026-11-30T20:00:57Z
@@ -282,7 +282,8 @@ read-write](../decisions/bundle-access.md)).
 under a read-only root. The why is in [A PreToolUse guard denies agent writes
 into a read-only checkout](../decisions/access-guard-hook.md); this section is the
 shape. The matcher is `Write|Edit|MultiEdit|NotebookEdit|Bash|create|edit|bash`
-and the timeout is 10 seconds; on timeout the host allows.
+and the hook declares a 10-second timeout; what happens when it elapses is the
+host's behaviour, and this contract claims no outcome.
 
 **Request.** The bash wrapper maps the host's tool name onto the five the script
 acts on (Claude Code `Write`, `Edit`, `MultiEdit`, `NotebookEdit`, `Bash`;
@@ -317,17 +318,22 @@ outside a checkout says "bundle" for "checkout".
 **Roots.** From `okfit context --format json` the script takes every
 `checkouts[]` entry whose `access` is `read` and every `bundles[]` entry whose
 `access` is `read` and that lies under none of those. A relative `path` resolves
-against the envelope's `project_root`. An envelope with neither key (an older CLI)
-gives no roots, and the call is allowed. The CLI is resolved as the other hooks
+against the envelope's `project_root`. A read-only bundle is its own root unless
+it lies inside a read-only checkout. An envelope with neither key (an older CLI)
+gives no roots, and the call is allowed silently. The guard's own call to the CLI
+has an 8-second timeout, after which it counts as a failed answer. The CLI is resolved as the other hooks
 resolve it: `$OKFIT_CLI_CMD`, then `<project>/node_modules/.bin/okfit`, then
 `okfit` on `PATH`.
 
 **What a shell command is read as.** Output redirections with a literal target;
 the destinations of `tee`, `cp`, `mv`, `install`, `ln`, `touch`, `mkdir`,
 `truncate` and `dd of=`; the operands of `sed -i`, `perl -i`, `rm`, `rmdir`,
-`unlink` and the sources of `mv`; and the literal string of `bash -c`, `sh -c`,
-`zsh -c` and `eval`, read one level in. `git` and `okfit` commands are never
-denied. The reading under-reports by design: a target the shell would expand, a
+`unlink` and the sources of `mv`; and the literal string of `-c` on `bash`, `sh`,
+`zsh`, `dash` and `ksh`, and of `eval`, read in turn, nested up to 8 levels
+deep. The operands of a `git` or `okfit` command are never read as writes. An
+output redirection on any command is still read, so `git diff > <read-only path>`
+is denied, and so is another command on the same line (`git pull && rm <path>`).
+The reading under-reports by design: a target the shell would expand, a
 command with no readable name, a parse with diagnostics and a command over
 262144 characters contribute nothing; a `cd` inside a compound command (if,
 loop, case, function, brace group) leaves the working directory unknown for the
@@ -337,8 +343,8 @@ the directory unknown in every script that has a `( ... )` group. The seam is
 
 **Path rule.** A target is denied when the path as written, made absolute against
 the working directory, lies under a root, or when its real path does. There is
-no case folding, and a dangling symbolic link outside a root that points into it
-is not matched.
+no case folding, so a differently-cased path that does not exist yet can pass on a
+case-insensitive filesystem.
 
 **The cache.** One JSON file per project under `<os tmpdir>/okfit-guard-<uid>`,
 used only when the directory and file are owned by the current user with no group
@@ -349,14 +355,17 @@ a failed CLI answer, expire after 60 seconds. Staleness is by modification-time
 equality, so two edits within one timestamp tick can be missed. This departs from
 the other hooks, which cache nothing across invocations.
 
-**Fail open.** No Node, no CLI, a CLI error, unreadable input, a tool call the
-wrapper cannot read, or any exception allows the call with one stderr line that
-starts `okfit:`. A cached failed answer is silent. The guard has no kill switch
-and honours neither `OKFIT_HOOKS` nor the two below.
+**Fail open.** No Node, no CLI found, a CLI that fails or prints something
+unreadable, unreadable hook input, a tool call the wrapper cannot read, or any
+exception allows the call with one stderr line that starts `okfit:`. A cached
+failed answer is silent. An older CLI returns a valid envelope with no
+`checkouts` or `bundles`: the guard finds no roots and allows, with no stderr
+line. `OKFIT_HOOKS=off` turns the guard off like the other two hooks (a no-op
+before anything else runs); there is no switch for the guard alone.
 
 ## Kill switches and CLI resolution
 
-`OKFIT_HOOKS=off` disables the session and validate hooks (not the guard);
+`OKFIT_HOOKS=off` disables all three hooks, the guard included;
 `OKFIT_SESSION_HOOK=off` and
 `OKFIT_VALIDATE_HOOK=off` disable one each, comparison exact-string `off`
 only. The session and validate hooks, and the guard's script, resolve the CLI the same way: `$OKFIT_CLI_CMD` →
