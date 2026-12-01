@@ -19,7 +19,7 @@ This repository dogfoods its own OKF bundle at `okf/`. Start at
 
 - **The workspace root and every package** --
   `okf/modules/*.md` (`workspace`, `core`, `profiles`, `engine`, `cli`,
-  `mcp`, `lsp`, `plugin`, `ai-plugins`, `vscode-extension`).
+  `mcp`, `lsp`, `plugin`, `pnpm-plugin`, `ai-plugins`, `vscode-extension`).
 - **The agent plugin** (one pluginfinity source built into Claude Code and
   GitHub Copilot plugins; changesets package `@okfit/ai-plugins`) --
   `plugin/CLAUDE.md`, `okf/modules/ai-plugins.md`. Never edit `plugin/builds/`; run `pnpm plugin:build`.
