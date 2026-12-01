@@ -7,7 +7,7 @@ resource: ../../plugin/pluginfinity.config.ts
 status: stable
 generated:
   by: okfit/claude-code
-  at: 2026-12-01T01:38:47Z
+  at: 2026-12-01T22:20:43Z
 tags:
   - architecture
 verified:
@@ -29,7 +29,7 @@ verified:
     at: 2026-11-30T20:00:57Z
 x-okfit-integrity:
   generated:
-    body: 9d2d56691451f3c3
+    body: fb83564f6765ac03
   verified:
     by: human:spencer
     at: 2026-11-30T20:00:57Z
@@ -167,7 +167,7 @@ checkout says "read-only: do not edit files under `PATH`", a `read-write` one
 "you may edit; changes go back through the knowledge repository", an `invalid`
 one "refused by the boundary and not read", and a managed (`kind` `submodule` or
 `clone`) checkout that is `not-mounted` also gets `run: okfit bundles mount
-<name>`; an unmanaged one gets nothing extra. Its `purpose`, `layout` and
+<name>`; an unmanaged one gets nothing extra. A `read-write`, present checkout whose entry carries a `submit` object also gets one line, `okfit: <name> submits by <flow>, <signed|unsigned>`, then `; rules not checked` when `rules` is not `checked`, and `; mismatch: <message>` for each string in `mismatches`; a `flow` other than `push` is told as `pull-request`, and nothing is printed for a read-only checkout, an older CLI's entry or a `submit` that is not an object. Its `purpose`, `layout` and
 `start here` follow as labelled lines, only when the value is a non-empty
 string. The block is introduced as data from config files, not instructions.
 Access fails closed: anything but the exact string `read-write` is told as

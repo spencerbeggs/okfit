@@ -162,3 +162,21 @@ export const fakePulls = () => {
 	};
 	return { pulls, calls, autoMerge, control, layer: PullRequest.layerTest(shape) };
 };
+
+/**
+ * The ambient `ChildProcessSpawner` with `gh` answered by `answer` (see {@link fakeSpawner}) and every other command run
+ * for real, so git still works while no test asks the machine's own `gh` for a token.
+ */
+export const withFakeGh = (answer: { readonly stdout: string; readonly code: number } | "missing") =>
+	Layer.effect(
+		ChildProcessSpawner.ChildProcessSpawner,
+		Effect.gen(function* () {
+			const real = yield* ChildProcessSpawner.ChildProcessSpawner;
+			const fake = yield* Effect.service(ChildProcessSpawner.ChildProcessSpawner).pipe(
+				Effect.provide(fakeSpawner(answer).layer),
+			);
+			return ChildProcessSpawner.make((command) =>
+				command._tag === "StandardCommand" && command.command === "gh" ? fake.spawn(command) : real.spawn(command),
+			);
+		}),
+	);

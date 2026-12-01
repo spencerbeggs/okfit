@@ -12,7 +12,13 @@ export { assertWritable, readOnlySource, writableOf } from "./config/access.js";
 export type { DiscoveredConfig } from "./config/anchor.js";
 export { resolveBundleRoot, resolveProjectRoot } from "./config/anchor.js";
 export { escapeText } from "./config/boundary.js";
-export type { ContextBundle, ContextCheckout, ContextSetOptions, ContextSetResult } from "./config/contextBundles.js";
+export type {
+	ContextBundle,
+	ContextCheckout,
+	ContextSetOptions,
+	ContextSetResult,
+	ContextSubmit,
+} from "./config/contextBundles.js";
 export { applyCheckoutReports, runContextSet } from "./config/contextBundles.js";
 export { buildConfigLayer, provideConfig } from "./config/layer.js";
 export type { ConfigSourceInfo } from "./config/local.js";
@@ -246,6 +252,7 @@ export type { StaleRunOptions, StaleRunResult } from "./stale/run.js";
 export { runStale } from "./stale/run.js";
 export type {
 	CheckoutEdits,
+	ContributionRulesOptions,
 	InFlightEntry,
 	PullRequestStanding,
 	PullRequestState,
@@ -270,6 +277,7 @@ export {
 	checkRules,
 	classify,
 	collectEdits,
+	contributionRules,
 	isTopic,
 	matchesNeedsApproval,
 	policyOf,

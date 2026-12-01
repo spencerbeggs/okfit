@@ -100,19 +100,32 @@ const refused = (checkout: string, code: SubmitRefusal["code"], message: string)
 	stop({ _tag: "Refused", checkout, code, message });
 
 /**
- * The branch a checkout follows on `origin`, resolved before the checkout moves: the declared `branch`, else
- * `origin/HEAD`, else the checked-out branch unless it is okfit's own, else the remote's `HEAD` at the URL as written.
+ * The branch a checkout follows on `origin`, from what is on disk: the declared `branch`, else `origin/HEAD`, else the
+ * checked-out branch unless it is okfit's own. None when none of them names one.
+ *
+ * @internal
+ */
+export const followedOffline = (checkout: CheckoutEntry, dir: string) =>
+	Effect.gen(function* () {
+		if (Option.isSome(checkout.branch)) return Option.some(checkout.branch.value);
+		const git = yield* Git;
+		const head = yield* git.defaultBranch(dir);
+		if (Option.isSome(head)) return head;
+		const current = yield* git.currentBranch(dir);
+		return Option.isSome(current) && current.value !== LOCAL_BRANCH && !current.value.startsWith(REPLAY_PREFIX)
+			? current
+			: Option.none<string>();
+	}).pipe(untrusted);
+
+/**
+ * The branch a checkout follows on `origin`, resolved before the checkout moves: what {@link followedOffline} finds,
+ * else the remote's `HEAD` at the URL as written.
  */
 const followedOf = (checkout: CheckoutEntry, dir: string, url: string) =>
 	Effect.gen(function* () {
-		if (Option.isSome(checkout.branch)) return checkout.branch.value;
+		const local = yield* followedOffline(checkout, dir);
+		if (Option.isSome(local)) return local.value;
 		const git = yield* Git;
-		const head = yield* git.defaultBranch(dir);
-		if (Option.isSome(head)) return head.value;
-		const current = yield* git.currentBranch(dir);
-		if (Option.isSome(current) && current.value !== LOCAL_BRANCH && !current.value.startsWith(REPLAY_PREFIX)) {
-			return current.value;
-		}
 		const remote = yield* git.remoteHead(dir, url);
 		return Option.match(remote, { onNone: () => "", onSome: (ref) => ref.replace(/^refs\/heads\//, "") });
 	}).pipe(untrusted);

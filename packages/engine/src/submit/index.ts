@@ -1,3 +1,5 @@
+export type { ContributionRulesOptions } from "./context.js";
+export { contributionRules } from "./context.js";
 export type { CheckoutEdits } from "./edits.js";
 export { ReplayConflict, collectEdits, withReplayTree } from "./edits.js";
 export type { PullRequestStanding, PullRequestState } from "./github.js";

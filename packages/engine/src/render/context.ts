@@ -118,6 +118,15 @@ export const ContextCheckoutEnvelope = Schema.Struct({
 	bundles: Schema.optionalKey(Schema.Array(Schema.String)),
 	/** Why `okfit bundles mount` would not act on it although it is declared: a left-over git directory, or a declaration that cannot be managed as written. */
 	blocked: Schema.optionalKey(Schema.Literals(["leftover-module", "config", "not-initialized"])),
+	/** How a contribution reaches the checkout; only a managed, present, read-write checkout with a `[contribute]` has it. */
+	submit: Schema.optionalKey(
+		Schema.Struct({
+			flow: Schema.Literals(["pull-request", "push"]),
+			sign: Schema.Boolean,
+			rules: Schema.Literals(["checked", "not-checked"]),
+			mismatches: Schema.Array(Schema.String),
+		}),
+	),
 });
 /** @public */
 export type ContextCheckoutEnvelope = typeof ContextCheckoutEnvelope.Type;
@@ -285,6 +294,9 @@ export const contextEnvelope = (input: {
 					...(checkout.startHere === undefined ? {} : { start_here: checkout.startHere }),
 					...(checkout.bundles === undefined ? {} : { bundles: [...checkout.bundles] }),
 					...(checkout.blocked === undefined ? {} : { blocked: checkout.blocked }),
+					...(checkout.submit === undefined
+						? {}
+						: { submit: { ...checkout.submit, mismatches: [...checkout.submit.mismatches] } }),
 				})),
 			}),
 	...(input.configSources === undefined ? {} : { config_sources: copyConfigSources(input.configSources) }),
