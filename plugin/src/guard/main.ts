@@ -1,7 +1,123 @@
+import { realpathSync } from "node:fs";
 import { stdin, stdout } from "node:process";
+import { fileURLToPath } from "node:url";
+import type { Snapshot } from "./cache.js";
+import { defaultCacheDir, loadSnapshot, runContext } from "./cache.js";
+import type { RealPath } from "./path.js";
+import { nodeRealPath, rootOf } from "./path.js";
+import type { ReadOnlyRoot } from "./roots.js";
+import { readEnvelope } from "./roots.js";
+import { writeTargets } from "./targets.js";
 
-// Stub: Task 2 onward fills this in. Reads the hook request and allows it.
-for await (const _chunk of stdin) {
-	// drain stdin
+export interface GuardRequest {
+	readonly tool: string; // "Write" | "Edit" | "Bash" | any other
+	readonly file_path?: string;
+	readonly command?: string;
+	readonly cwd: string;
+	readonly project_dir: string;
 }
-stdout.write(`${JSON.stringify({ decision: "allow" })}\n`);
+
+export type Verdict = { readonly decision: "allow" } | { readonly decision: "deny"; readonly reason: string };
+
+export interface Deps {
+	readonly snapshot: (projectDir: string) => Snapshot | undefined;
+	readonly real: RealPath;
+	readonly targets?: typeof writeTargets;
+}
+
+const ALLOW: Verdict = { decision: "allow" };
+
+/** The exact refusal text: three lines joined by a newline, no trailing newline. */
+export const denyReason = (path: string, root: ReadOnlyRoot): string =>
+	[
+		`okfit: refusing to write ${path}.`,
+		`It is inside ${root.kind} "${root.name}", which this project mounts read-only (access = "read" in ${root.where}).`,
+		'Make the change in that repository itself, or ask the user to set access = "read-write" for it if this project should write there.',
+	].join("\n");
+
+const asRequest = (value: unknown): GuardRequest | undefined => {
+	if (typeof value !== "object" || value === null) return undefined;
+	const r = value as Record<string, unknown>;
+	if (typeof r.tool !== "string" || typeof r.cwd !== "string" || typeof r.project_dir !== "string") return undefined;
+	return {
+		tool: r.tool,
+		cwd: r.cwd,
+		project_dir: r.project_dir,
+		...(typeof r.file_path === "string" ? { file_path: r.file_path } : {}),
+		...(typeof r.command === "string" ? { command: r.command } : {}),
+	};
+};
+
+/** Allow or deny one tool call. Never throws: anything unexpected is an allow. */
+export const decide = (input: unknown, deps: Deps): Verdict => {
+	try {
+		const request = asRequest(input);
+		if (request === undefined) return ALLOW;
+		const isBash = request.tool === "Bash";
+		if (isBash ? request.command === undefined : request.file_path === undefined) return ALLOW;
+		const snapshot = deps.snapshot(request.project_dir);
+		const roots = snapshot?.envelope.roots ?? [];
+		if (roots.length === 0) return ALLOW;
+		const targets: ReadonlyArray<{ path: string; cwd: string }> = isBash
+			? (deps.targets ?? writeTargets)(request.command ?? "", request.cwd)
+			: [{ path: request.file_path ?? "", cwd: request.cwd }];
+		for (const target of targets) {
+			const root = rootOf(target.path, target.cwd, roots, deps.real);
+			if (root !== undefined) return { decision: "deny", reason: denyReason(target.path, root) };
+		}
+		return ALLOW;
+	} catch {
+		return ALLOW;
+	}
+};
+
+const readStdin = async (): Promise<string> => {
+	const chunks: Array<Buffer> = [];
+	for await (const chunk of stdin) chunks.push(Buffer.from(chunk));
+	return Buffer.concat(chunks).toString("utf8");
+};
+
+const run = async (): Promise<void> => {
+	let verdict: Verdict = ALLOW;
+	try {
+		const input: unknown = JSON.parse(await readStdin());
+		// Say so on stderr only when this call itself ran the CLI and got no usable answer.
+		let cliFailed = false;
+		const snapshot = (projectDir: string): Snapshot | undefined =>
+			loadSnapshot(projectDir, {
+				cacheDir: defaultCacheDir(),
+				context: () => {
+					const answer = runContext(projectDir, process.env);
+					if (readEnvelope(answer) === undefined) cliFailed = true;
+					return answer;
+				},
+			});
+		verdict = decide(input, { snapshot, real: nodeRealPath });
+		if (cliFailed) process.stderr.write("okfit: could not ask the okfit CLI what is read-only; allowing this call.\n");
+	} catch {
+		verdict = ALLOW;
+		process.stderr.write("okfit: the access guard failed unexpectedly; allowing this call.\n");
+	}
+	stdout.write(`${JSON.stringify(verdict)}\n`);
+};
+
+/** True when this module is the script node was started on, not merely imported (by a test). */
+const isEntry = (): boolean => {
+	const entry = process.argv[1];
+	if (entry === undefined) return false;
+	try {
+		return realpathSync(entry) === realpathSync(fileURLToPath(import.meta.url));
+	} catch {
+		return false;
+	}
+};
+
+if (isEntry()) {
+	process.on("uncaughtException", () => {
+		process.stderr.write("okfit: the access guard failed unexpectedly; allowing this call.\n");
+		stdout.write(`${JSON.stringify(ALLOW)}\n`);
+		process.exit(0);
+	});
+	await run();
+	process.exitCode = 0;
+}
