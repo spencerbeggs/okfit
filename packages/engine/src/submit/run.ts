@@ -163,40 +163,51 @@ const holdFor = (
 };
 
 /**
- * Whether the checkout sits on `okf/local`, or, off it, why a submit must not start (`refusal`): an in-flight change
- * recorded as a local commit lives on `okf/local`, and an `okf/local` holding commits beyond `origin/<followed>` must
- * never be reset. An entry whose `localCommit` is empty was never moved into the checkout (its edits are still working
- * changes there), so it does not count.
+ * Whether the checkout sits on `okf/local`, or why a submit must not start (`refusal`). Every in-flight change recorded
+ * as a local commit must still be an ancestor of `HEAD`, whichever branch the checkout is on (a reset of `okf/local`
+ * drops one); off `okf/local` any recorded one refuses, since the move would reset that branch; and an `okf/local`
+ * holding commits beyond `origin/<followed>` is never reset. An entry whose `localCommit` is empty was never moved
+ * into the checkout (its edits are still working changes there), so it does not count. `shown` is the checkout as the
+ * hint prints it, relative to the project.
  */
 const localState = (dir: string, followed: string, live: ReadonlyArray<InFlightEntry>, shown: string) =>
 	Effect.gen(function* () {
 		const git = yield* Git;
 		const current = yield* git.currentBranch(dir);
-		if (Option.getOrUndefined(current) === LOCAL_BRANCH) return { on: true, refusal: Option.none<string>() };
+		const on = Option.getOrUndefined(current) === LOCAL_BRANCH;
 		const back = `return to it with git -C ${shown} switch ${LOCAL_BRANCH}`;
+		const refuse = (message: string) => ({ on, refusal: Option.some(message) });
 		const recorded = live.filter((entry) => entry.localCommit !== "");
+		const head = yield* git.revParse(dir, "HEAD");
+		const lost: Array<InFlightEntry> = [];
+		for (const entry of recorded) {
+			const base = yield* git
+				.mergeBaseOption(dir, entry.localCommit, head)
+				.pipe(Effect.orElseSucceed(() => Option.none<string>()));
+			if (Option.getOrUndefined(base) !== entry.localCommit) lost.push(entry);
+		}
+		if (lost.length > 0) {
+			return refuse(
+				`HEAD no longer holds the local commit of ${lost.map((entry) => entry.branch).join(", ")}, still in flight; ${on ? `restore ${LOCAL_BRANCH} to hold it` : back}`,
+			);
+		}
+		if (on) return { on, refusal: Option.none<string>() };
 		if (recorded.length > 0) {
-			return {
-				on: false,
-				refusal: Option.some(
-					`the checkout left ${LOCAL_BRANCH}, where ${recorded.length} in-flight change(s) are recorded; ${back}`,
-				),
-			};
+			return refuse(
+				`the checkout left ${LOCAL_BRANCH}, where ${recorded.length} in-flight change(s) are recorded; ${back}`,
+			);
 		}
 		if (yield* git.refExists(dir, `refs/heads/${LOCAL_BRANCH}`)) {
 			const beyond = yield* git
 				.revList(dir, `refs/remotes/origin/${followed}..refs/heads/${LOCAL_BRANCH}`)
 				.pipe(Effect.orElseSucceed(() => ["unknown"]));
 			if (beyond.length > 0) {
-				return {
-					on: false,
-					refusal: Option.some(
-						`${LOCAL_BRANCH} holds commits beyond origin/${followed} and the checkout is not on it; ${back}, or delete ${LOCAL_BRANCH}`,
-					),
-				};
+				return refuse(
+					`${LOCAL_BRANCH} holds commits beyond origin/${followed} and the checkout is not on it; ${back}, or delete ${LOCAL_BRANCH}`,
+				);
 			}
 		}
-		return { on: false, refusal: Option.none<string>() };
+		return { on, refusal: Option.none<string>() };
 	}).pipe(untrusted);
 
 /** Messages a caller reads never carry a credential-bearing URL, the token, or the checkout's own path. */
@@ -479,7 +490,8 @@ export const submitCheckouts = Effect.fn("okfit/submit/submitCheckouts")(functio
 				if (Option.isSome(hold))
 					return Option.some<SubmitOutcome>({ _tag: "Held", checkout: name, behind: prNumber(hold.value) });
 
-				const onLocal = yield* localState(dir, followed, live, checkout.path);
+				const shown = path.relative(set.projectRoot, checkout.path).split(path.sep).join("/") || ".";
+				const onLocal = yield* localState(dir, followed, live, shown);
 				if (Option.isSome(onLocal.refusal)) return yield* refused(name, "checkout-moved", onLocal.refusal.value);
 				const published = yield* withGitHub(publishPullRequest(job, onLocal.on));
 				// Recorded before the checkout moves, so a move or a later write that fails never leaves an open PR unrecorded.

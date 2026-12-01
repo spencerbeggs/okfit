@@ -228,7 +228,8 @@ layer(submitPlatform)("submitCheckouts", (it) => {
 				assert.strictEqual(outcome._tag, "Refused", JSON.stringify(outcome));
 				if (outcome._tag === "Refused") {
 					assert.strictEqual(outcome.code, "checkout-moved");
-					assert.include(outcome.message, `git -C ${world.checkout} switch okf/local`);
+					assert.include(outcome.message, "git -C kb switch okf/local");
+					assert.notInclude(outcome.message, world.checkout, "no absolute checkout path");
 				}
 				assert.deepStrictEqual(yield* world.remoteHeads, ["main", "okf/fix-a"]);
 				assert.strictEqual(yield* GitFixture.git(world.checkout, ["rev-parse", "okf/local"]), local, "okf/local kept");
@@ -253,6 +254,28 @@ layer(submitPlatform)("submitCheckouts", (it) => {
 			assert.strictEqual(outcome._tag, "Refused", JSON.stringify(outcome));
 			if (outcome._tag === "Refused") assert.strictEqual(outcome.code, "checkout-moved");
 			assert.deepStrictEqual(yield* world.remoteHeads, ["main", "okf/fix-a"]);
+		}).pipe(Effect.provide(github.layer));
+	});
+
+	it.effect("on okf/local reset to origin, a lost in-flight local commit refuses: Refused(checkout-moved)", () => {
+		const github = fakeGitHub();
+		return Effect.gen(function* () {
+			const world = yield* makeWorld();
+			yield* world.write("alpha/idea.md", NOTE("\n\nMore."));
+			assert.strictEqual(only(yield* submitCheckouts(yield* world.set, optionsFor("fix-a")))._tag, "Submitted");
+			const pull = github.pulls.pulls.get(1);
+			if (pull !== undefined) pull.standing = { review: "REVIEW_REQUIRED" };
+			yield* GitFixture.git(world.checkout, ["reset", "-q", "--hard", "origin/main"]);
+			assert.strictEqual(yield* world.branch, "okf/local", "control: still on okf/local");
+			yield* world.write("beta/idea.md", NOTE("\n\nBeta."));
+			const outcome = only(yield* submitCheckouts(yield* world.set, optionsFor("fix-b")));
+			assert.strictEqual(outcome._tag, "Refused", JSON.stringify(outcome));
+			if (outcome._tag === "Refused") {
+				assert.strictEqual(outcome.code, "checkout-moved");
+				assert.include(outcome.message, "okf/fix-a");
+			}
+			assert.deepStrictEqual(yield* world.remoteHeads, ["main", "okf/fix-a"], "nothing pushed");
+			assert.strictEqual(github.pulls.calls.filter((call) => call === "upsert").length, 1);
 		}).pipe(Effect.provide(github.layer));
 	});
 
