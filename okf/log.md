@@ -3,6 +3,12 @@
 ## 2026-12-01
 
 * Updated Git inside a mounted checkout runs untrusted and acts only on a config it can vouch for
+* Added A PreToolUse guard denies agent writes into a read-only checkout, from a bundled Node script that caches the CLI's answer
+* Updated AI Plugins
+* Updated Access is read or read-write, and okfit's own writers refuse a read-only bundle
+* Updated Agent plugin hooks contract
+* Updated Several bundles, mounted bundles and visibility
+* Updated The PostToolUse hook keeps only conformance blocking and the generated.by check, once the language server delivers lint and profile findings
 
 ## 2026-11-30
 

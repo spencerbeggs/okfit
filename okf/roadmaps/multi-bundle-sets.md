@@ -1,7 +1,7 @@
 ---
 type: Roadmap
 title: Several bundles, mounted bundles and visibility
-description: "The epic that lets okfit work on more than one bundle and on a bundle in another repository: slice 1 (the bundle set, the local config and named references) and slice 2 (mounts) are built, unreleased; submit and settle, front ends and plugin routers, the separate action repository, and code in another repository remain."
+description: "The epic that lets okfit work on more than one bundle and on a bundle in another repository: slice 1 (the bundle set, the local config and named references), slice 2 (mounts) and the access guard hook, piece 1 of slice 3, are built, unreleased; submit and settle, front ends and plugin routers, the separate action repository, and code in another repository remain."
 status: draft
 x-okfit-gate: A code repository mounts two bundles from a private knowledge repository, an agent reads both and writes to the one it is allowed to, okfit validate reports on each bundle and on the references between them, and the same repository checked out without the mounts still works.
 stale_after: 2027-02-27T00:00:00Z
@@ -17,10 +17,10 @@ sources:
     title: The bundle set model slice 1 built.
 generated:
   by: okfit/claude-code
-  at: 2026-11-30T02:54:54Z
+  at: 2026-12-01T01:11:49Z
 x-okfit-integrity:
   generated:
-    body: 7edc83374fbc83dc
+    body: 295ac932b398ccab
 ---
 
 # Several bundles, mounted bundles and visibility
@@ -93,11 +93,16 @@ submodules.
 
 ## Slice 3: submit, settle and access enforcement
 
-`okfit bundles submit` and `settle`, the `[contribute]` flows, the
-generated-file auto-resolution, the monitor that runs `settle`, and the
-`PreToolUse` decision that revisits [The validate hook fires PostToolUse, not
-PreToolUse](../decisions/plugin-posttooluse-not-pretooluse.md) so a write into a
-read-only bundle is stopped before it lands.
+Slice 3 is three pieces, each with its own design.
+
+1. **The access guard hook (built, unreleased; issue 448).** A `PreToolUse` hook
+   denies a write into a read-only checkout before it lands, for `Write`, `Edit`
+   and shell commands that read as writes. See [A PreToolUse guard denies agent
+   writes into a read-only checkout](../decisions/access-guard-hook.md); it sits
+   beside [the PostToolUse hook's scope](../decisions/posttooluse-hook-scope.md).
+2. **`okfit bundles submit`** and the `[contribute]` flows (not built).
+3. **`settle`**, the generated-file auto-resolution and the monitor that runs it
+   (not built).
 
 ## Slice 4: front ends and plugin routers
 

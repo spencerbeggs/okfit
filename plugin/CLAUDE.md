@@ -33,6 +33,9 @@ plugin/
     lib/okfit/okfit-cli.sh             -- okfit_cli (the plugin's own helper)
     session-start/orientation.sh       -- one `okfit context` call, builds additionalContext
     post-tool-use/validate.sh          -- bundle-scoped; context then validate <file>
+    pre-tool-use/guard.sh              -- bash wrapper: maps each host's tool call onto guard.mjs and emits the deny
+    pre-tool-use/guard.mjs             -- built from src/guard/ by `pnpm build:hooks`; git-ignored
+  src/guard/                           -- main, roots, path, targets, cache: the access guard's TypeScript
   bin/
     start-mcp.sh, start-lsp.sh         -- launchers on the pluginfinity server library
   builds/{claude,copilot}/             -- generated, committed, never edited
@@ -41,13 +44,13 @@ plugin/
     lib/render-fixture.sh              -- __REPO_ROOT__ substitution
     fixtures/                          -- hook stdin envelopes, plus bundles/clean/ for the real-CLI smoke test
     manifest.bats, launchers.bats, session-start-orientation.bats,
-    post-tool-use-validate.bats, agent-skill-registration.bats
+    post-tool-use-validate.bats, pre-tool-use-guard.bats, agent-skill-registration.bats
 ```
 
 The hook and launcher suites run against `builds/<target>/`, once per host,
 so build before running them.
 
-Kill switches: `OKFIT_HOOKS=off` disables both hooks; `OKFIT_SESSION_HOOK=off`
+Kill switches: `OKFIT_HOOKS=off` disables the session and validate hooks (not the guard); `OKFIT_SESSION_HOOK=off`
 and `OKFIT_VALIDATE_HOOK=off` disable one each. Comparison is exact-string
 `off` only — no `0`/`false` widening. `hooks/lib/okfit/okfit-cli.sh#okfit_cli`
 resolves the CLI in exactly this order: `$OKFIT_CLI_CMD` (a command string,
@@ -116,7 +119,24 @@ beside `Bash`. It no longer emits `additionalContext` for
 `core.lint` or profile diagnostics — the registered language server
 delivers those with precise ranges.
 
-Both hooks source the pluginfinity hook library first, read input only
+`pluginfinity.config.ts` also declares a `PreToolUse` access guard on
+`Write|Edit|MultiEdit|NotebookEdit|Bash|create|edit|bash` (timeout 10). It denies a
+write, or a shell command that reads as one, whose target lies under a checkout or
+bundle the project mounts read-only (`access = "read"`). `guard.sh` only maps tool
+names and emits the host's deny; `src/guard/` decides and is bundled by tsdown
+into `hooks/pre-tool-use/guard.mjs` (`pnpm build:hooks`, which the root
+`plugin:build` runs before `pluginfinity build plugin`; the bundle must stay under
+512000 bytes). The built `guard.mjs` under `hooks/` is git-ignored and its copies
+under `builds/` are committed. Unlike the other hooks it caches the CLI's answer
+across calls (one file per project under `<tmpdir>/okfit-guard-<uid>`, valid while
+the config files' modification times match), has no kill switch, and fails open
+with one `okfit:` line on stderr. It acts only on the five tools above;
+`writeTargets` in `src/guard/targets.ts` is the one seam a native classifier may
+replace. The contract, limits and message are in
+`okf/interfaces/plugin-hooks-contract.md`; the reasoning in
+`okf/decisions/access-guard-hook.md`.
+
+The session and validate hooks source the pluginfinity hook library first, read input only
 through `hook_input`, take the project from `hook_project_dir`, and
 `hook_cd_project` there before calling the CLI: `okfit context` resolves
 the project from its working directory, and Copilot runs hooks from the

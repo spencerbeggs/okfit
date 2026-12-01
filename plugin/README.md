@@ -123,7 +123,22 @@ it, every single `Write`/`Edit` would pay for a `repoRoot` + `show HEAD` +
 `log --follow` + N `show` subprocess burst per concept; CI and the MCP
 `validate_bundle` tool omit the flag and still run that lint.
 
-**Kill switches.** `OKFIT_HOOKS=off` disables both hooks; `OKFIT_SESSION_HOOK=off`
+**`PreToolUse` — `hooks/pre-tool-use/guard.sh`.** Runs before a `Write`,
+`Edit`, `MultiEdit`, `NotebookEdit` or `Bash` call (Copilot's `create`, `edit`
+and `bash`), and denies it when its target lies under a checkout or bundle this
+project mounts read-only (`access = "read"`, the default for a checkout). The
+whole checkout is protected, not only its bundle directories. A shell command
+is denied when it can be read as writing there; a command the hook cannot read
+passes, and `git` and `okfit` commands are never denied. The deny names the path,
+the checkout, the config that made it read-only and the two ways forward. The
+decision is made by a bundled Node script (`hooks/pre-tool-use/guard.mjs`, built
+from `src/guard/` by `pnpm build:hooks`) that asks `okfit context` once and
+caches the answer in a private file under the OS temp directory until a config
+file changes. The hook is a guard, not a control. With no Node, no CLI, an older
+CLI or any error it allows the call and writes one `okfit:` line to stderr. It
+has no kill switch.
+
+**Kill switches.** `OKFIT_HOOKS=off` disables the session and validate hooks (not the guard); `OKFIT_SESSION_HOOK=off`
 and `OKFIT_VALIDATE_HOOK=off` disable one each. `OKFIT_CLI_CMD` overrides
 which `okfit` command a hook invokes — the BATS test suite's stubbing seam,
 never needed in normal use. Absent that override, a hook resolves the CLI as
@@ -186,5 +201,5 @@ with no fix available while OKF bundle files remain plain `.md`.
 
 ## Status
 
-Skills, the `okf-docs` agent, both hooks, and the MCP and LSP server
+Skills, the `okf-docs` agent, the hooks, and the MCP and LSP server
 registrations are implemented and tested.

@@ -8,7 +8,7 @@ tags:
   - dx
 generated:
   by: okfit/claude-code
-  at: 2026-11-24T11:25:42Z
+  at: 2026-12-01T01:11:49Z
 status: stable
 verified:
   - by: human:spencer
@@ -25,7 +25,7 @@ verified:
     at: 2026-11-24T22:21:07Z
 x-okfit-integrity:
   generated:
-    body: c872fe2f261088f9
+    body: ecfe0c7712762270
   verified:
     by: human:spencer
     at: 2026-11-24T22:21:07Z
@@ -113,3 +113,13 @@ skipped, not an error](non-concept-markdown-is-skipped.md)). It is the one
 lint the hook reads: like the conformance check it has to stop the write,
 and the language server only publishes diagnostics (see Alternatives
 rejected).
+
+The plugin also has a `PreToolUse` hook now, with a different job. Validation
+still runs after the write, because the CLI can only validate bytes that exist on
+disk. The access guard runs before the write and checks only where the write is
+going: it denies a `Write`, `Edit` or shell command whose target lies under a
+read-only checkout or bundle (see [A PreToolUse guard denies agent writes into a
+read-only
+checkout](access-guard-hook.md)). The two hooks do not share a decision, and
+the `PostToolUse` read-only note stays as the backstop for what the guard cannot
+read.

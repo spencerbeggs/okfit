@@ -1,7 +1,7 @@
 ---
 type: Decision
 title: Access is read or read-write, and okfit's own writers refuse a read-only bundle
-description: A bundle's access is read or read-write; a checkout's access narrows what its bundles may do and never widens it; sync, verify, the migration fixes and mv refuse a read-only bundle before any write, skipping it with a note in a run over every bundle and refusing it with exit 64 when it is named. Enforcement against an agent's own edits is deferred, and a hook is a guard, not a control.
+description: A bundle's access is read or read-write; a checkout's access narrows what its bundles may do and never widens it; sync, verify, the migration fixes and mv refuse a read-only bundle before any write, skipping it with a note in a run over every bundle and refusing it with exit 64 when it is named. A PreToolUse hook stops an agent's own edits into a read-only checkout, and a hook is a guard, not a control.
 tags:
   - architecture
   - security
@@ -18,11 +18,11 @@ sources:
     title: The design questions this Decision answers.
 generated:
   by: okfit/claude-code
-  at: 2026-11-29T10:04:50Z
+  at: 2026-12-01T01:11:49Z
 status: draft
 x-okfit-integrity:
   generated:
-    body: e31d121eede61a00
+    body: 9fef119335131e2b
 ---
 
 # Access is read or read-write, and okfit's own writers refuse a read-only bundle
@@ -81,13 +81,19 @@ Access is `read` or `read-write`.
   loads the inner one's files as its own concepts, so a read-only inner bundle
   would be written through the outer one. Sibling bundles of one checkout are
   not nested.
-- **Enforcement against an agent's own edits is deferred.** The plugin's
-  `PostToolUse` hook only notes that an edited file lies in a read-only bundle,
-  after the write has landed; it is a guard for agents that run the plugin, not
-  a control. The real control is the permissions of the repository that holds
-  the bundle. Stopping a write before it lands needs a `PreToolUse` hook, which
-  revisits [The validate hook fires PostToolUse, not
-  PreToolUse](plugin-posttooluse-not-pretooluse.md); that is slice 3.
+- **An agent's own edits are stopped before they land, by a guard.** The plugin's
+  `PreToolUse` hook denies a `Write`, `Edit` or shell command whose target lies
+  under a read-only root (see [A PreToolUse guard denies agent writes into a
+  read-only checkout](access-guard-hook.md)). It protects the whole checkout, not
+  only its bundle directories: a checkout with `access = "read"` is another
+  repository, so its config, README and workflows are as off-limits as its
+  concepts. That is stricter than the writers above, which judge per bundle.
+  A read-only bundle outside any checkout is its own root. The guard is for
+  agents that run the plugin, not a control: it under-reports shell writes, it
+  does not guard every host tool, and an agent that wants to get round it can.
+  The real control is the permissions of the repository that holds the bundle.
+  The `PostToolUse` hook still notes an edit that landed in a read-only bundle
+  ([the hook's scope](posttooluse-hook-scope.md)).
 
 ## Alternatives rejected
 

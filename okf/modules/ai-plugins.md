@@ -9,10 +9,10 @@ tags:
   - architecture
 generated:
   by: okfit/claude-code
-  at: 2026-11-29T19:59:17Z
+  at: 2026-12-01T01:11:49Z
 x-okfit-integrity:
   generated:
-    body: 231dd4d27221a78b
+    body: a9122688586e642e
 ---
 
 # AI Plugins
@@ -54,13 +54,30 @@ preloads the five `docs-*` skills, and touches the bundle only through
 `okfit sync --publication` (`plugin/CLAUDE.md:20-42`; the skills table at
 `plugin/README.md:41-58`). `okf-config` lists the lint key `generated_at_future` and says a malformed config reports every bad key at once, and `okf-authoring` says a `generated.at` more than five minutes ahead is that lint and that `okfit sync` skips the re-stamp when it would make a verification count. Skill and agent bodies name tools and agents with
 `{{tool ...}}` and `{{agent ...}}` tokens that render per host
-(`plugin/CLAUDE.md:78-86`). Two hooks
-(`hooks/session-start/orientation.sh`, `hooks/post-tool-use/validate.sh`)
-share `hooks/lib/okfit/okfit-cli.sh` and are declared in
+(`plugin/CLAUDE.md:78-86`). Three hooks
+(`hooks/session-start/orientation.sh`, `hooks/post-tool-use/validate.sh`,
+`hooks/pre-tool-use/guard.sh`) are declared in
 `pluginfinity.config.ts`, which the build turns into each host's generated
-hooks file; they run on the pluginfinity hook library. The BATS suite lives
+hooks file; they run on the pluginfinity hook library. The first two share
+`hooks/lib/okfit/okfit-cli.sh`; the guard resolves the CLI inside its own script.
+The BATS suite lives
 in `plugin/__test__/` (`pnpm test:bats`) and runs the built scripts under
 `builds/<target>/` once per host (`plugin/README.md:14-40`).
+
+## The guard bundle and its build step
+
+`plugin/` is a real workspace package (`@okfit/ai-plugins`, private, publishes
+nothing). The guard's logic is TypeScript under `plugin/src/guard/`
+(`main`, `roots`, `path`, `targets`, `cache`), built by tsdown into one ESM file,
+`hooks/pre-tool-use/guard.mjs`, through the package's `build:hooks` script. The
+root `plugin:build` runs `build:hooks` before `pluginfinity build plugin`, and the
+config's `files` list ships the bundle, because a build copies only the scripts
+hooks name. `guard.mjs` under `plugin/hooks` is git-ignored; its copies under
+`plugin/builds` are committed like the rest of that directory. The build checks
+the bundle against 512000 bytes (it is 488 KB), so an import that drags in all of
+`effect` fails. `plugin/__test__/pre-tool-use-guard.bats` runs the wrapper end to
+end once per host. What the guard does and why: [A PreToolUse guard denies agent
+writes into a read-only checkout](../decisions/access-guard-hook.md).
 
 ## Hooks and kill switches
 
@@ -72,17 +89,16 @@ the MCP tools (or the CLI commands where the server cannot serve the
 project), one line per type, tag names, the index's section list and the
 checkouts; the deep detail is the MCP tools' job (`plugin/README.md:77-87`,
 [the hooks contract](../interfaces/plugin-hooks-contract.md)). `PostToolUse`
-fires on `Write|Edit|Bash`, **not** `PreToolUse`: `PreToolUse` fires before the
-edited file exists on disk, and `okfit validate` has nothing to read at
-that point, so a block from `PostToolUse` is a stop-and-fix signal, not a
-prevention (`plugin/CLAUDE.md:64-76`; M-20, this is a
-deliberate, documented spec departure — see [The validate hook fires
-PostToolUse, not
-PreToolUse](../decisions/plugin-posttooluse-not-pretooluse.md),
-deprecated and superseded by [The PostToolUse hook keeps only
+fires on `Write|Edit|Bash`: validation needs the edited file on disk, and
+`okfit validate` has nothing to read before the write, so a block from
+`PostToolUse` is a stop-and-fix signal, not a prevention
+(`plugin/CLAUDE.md:64-76`; see [The PostToolUse hook keeps only
 conformance blocking and the generated.by check, once the language
 server delivers lint and profile
-findings](../decisions/posttooluse-hook-scope.md)).
+findings](../decisions/posttooluse-hook-scope.md)). A separate `PreToolUse`
+hook, the access guard, runs before the write and only checks where it is going:
+it denies a write under a read-only checkout or bundle. It caches the CLI's
+answer across calls, which the other two hooks do not.
 As of LSP phase 4 the hook keeps two jobs, plus a third added for non-concept
 Markdown: it blocks on a `core.conformance`
 diagnostic for the edited file, and it compares the path in physical form and reads the written file (CRLF and BOM frontmatter included) to block a
@@ -116,9 +132,9 @@ file in a read-only bundle, and does nothing for a shell write or a file in no
 bundle ([Agent plugin hooks contract](../interfaces/plugin-hooks-contract.md); [a
 shell write is not validated](../limitations/hook-shell-writes-in-sets.md)). On Copilot, which honours no `PostToolUse` block, the same reason arrives as
 `additionalContext` instead (`plugin/CLAUDE.md:72-74`). Kill switches: `OKFIT_HOOKS=off`
-disables both; `OKFIT_SESSION_HOOK=off` and `OKFIT_VALIDATE_HOOK=off`
+disables the session and validate hooks; `OKFIT_SESSION_HOOK=off` and `OKFIT_VALIDATE_HOOK=off`
 disable one each; comparison is exact-string `off` only
-(`plugin/CLAUDE.md:47-54`).
+(`plugin/CLAUDE.md:47-54`). The access guard honours none of them: it has no kill switch.
 
 ## Distribution, MCP and LSP
 
