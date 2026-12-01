@@ -1,5 +1,5 @@
 import { posix, resolve } from "node:path";
-import type { ShellScript, ShellWord } from "@effected/shell";
+import type { ShellWord } from "@effected/shell";
 import { ShellCommand, ShellSyntax } from "@effected/shell";
 import { Option } from "effect";
 
@@ -210,20 +210,31 @@ const cdTarget = (current: Cwd, args: ReadonlyArray<Arg>): Cwd => {
 	return current === undefined ? undefined : resolve(current, dir);
 };
 
-const OPENERS = "(";
-const CLOSERS = ")";
+/** Words that open a compound command by being its first word on the line. */
+const COMPOUND_OPEN: ReadonlySet<string> = new Set(["if", "while", "until", "{"]);
+const COMPOUND_CLOSE: ReadonlySet<string> = new Set(["fi", "done", "esac", "}"]);
+/** Words that neither open nor close one and may precede the command. */
+const COMPOUND_NEUTRAL: ReadonlySet<string> = new Set(["then", "elif", "else", "do", "!", "coproc"]);
+/** Words that open a compound command and take the rest of the segment as their own header. */
+const COMPOUND_HEAD: ReadonlySet<string> = new Set(["for", "case", "select", "function"]);
 
-/** The text between two segments with comments and the previous segment's heredoc bodies blanked out. */
-const gapText = (script: ShellScript, from: number, to: number, skip: ReadonlyArray<readonly [number, number]>) => {
-	let text = "";
-	for (let i = from; i < to; i++) {
-		const hidden =
-			skip.some(([start, end]) => i >= start && i < end) ||
-			script.comments.some((comment) => i >= comment.start && i < comment.end);
-		text += hidden ? " " : (script.source[i] ?? " ");
+/** How a segment's leading shell keywords move the compound-command nesting. */
+const nestingAfter = (words: ReadonlyArray<ShellWord>, nesting: number): { nesting: number; sawCase: boolean } => {
+	let level = nesting;
+	for (const word of words) {
+		const text = literalOf(word);
+		if (text === undefined) break;
+		if (COMPOUND_OPEN.has(text)) level++;
+		else if (COMPOUND_CLOSE.has(text)) level = Math.max(0, level - 1);
+		else if (COMPOUND_NEUTRAL.has(text)) continue;
+		else if (COMPOUND_HEAD.has(text)) return { nesting: level + 1, sawCase: text === "case" };
+		else break;
 	}
-	return text;
+	return { nesting: level, sawCase: false };
 };
+
+/** Whether the text between two segments holds a `)`: a group may have closed there. */
+const gapClosesGroup = (source: string, from: number, to: number): boolean => source.slice(from, to).includes(")");
 
 interface Collector {
 	readonly out: Array<WriteTarget>;
@@ -271,21 +282,43 @@ const collect = (source: string, cwd: Cwd, depth: number, collector: Collector):
 			start = at < 0 ? cwd : parentCwd[at];
 		}
 
+		// One frame per open `(`, indexed by depth. A frame is `dirty` once a `cd` changed it.
 		const frames: Array<Cwd> = [start];
+		const dirty: Array<boolean> = [false];
 		const here: Array<Cwd> = [];
+		const hasGroups = nested.script.segments.some((segment) => segment.groupDepth > 0);
+		let nesting = 0;
+		// Once a `cd` runs inside a compound command, or `case` patterns may have skewed `groupDepth`, the directory
+		// is unknown for the rest of the script.
+		let poisoned = false;
 		let previous: (typeof nested.script.segments)[number] | undefined;
 		let previousOperator: string | undefined;
 
 		for (const segment of nested.script.segments) {
-			if (previous !== undefined) {
-				const skip = previous.heredocs.map((heredoc) => [heredoc.start, heredoc.end] as const);
-				for (const char of gapText(nested.script, previous.end, segment.start, skip)) {
-					if (CLOSERS.includes(char) && frames.length > 1) frames.pop();
-					else if (OPENERS.includes(char)) frames.push(frames[frames.length - 1]);
-				}
+			const depthNow = segment.groupDepth;
+			// `groupDepth` cannot tell `(cd a); (rm x)` from `(cd a; rm x)`: a `)` between two segments of a changed
+			// frame, at the same or a deeper level, leaves the new group's directory unknown.
+			const before = previous?.groupDepth ?? 0;
+			const ambiguous =
+				previous !== undefined &&
+				before > 0 &&
+				depthNow >= before &&
+				dirty[before] === true &&
+				gapClosesGroup(nested.script.source, previous.end, segment.start);
+			while (frames.length > depthNow + 1) {
+				frames.pop();
+				dirty.pop();
 			}
-			while (frames.length > segment.groupDepth + 1 && frames.length > 1) frames.pop();
-			while (frames.length < segment.groupDepth + 1) frames.push(frames[frames.length - 1]);
+			while (frames.length < depthNow + 1) {
+				frames.push(frames[frames.length - 1]);
+				dirty.push(false);
+			}
+			if (ambiguous) for (let level = before; level <= depthNow; level++) frames[level] = undefined;
+
+			const leading = nestingAfter(segment.words, nesting);
+			nesting = leading.nesting;
+			if (leading.sawCase && hasGroups) poisoned = true;
+			if (poisoned) frames.fill(undefined);
 
 			const current = frames[frames.length - 1];
 			here.push(current);
@@ -307,10 +340,17 @@ const collect = (source: string, cwd: Cwd, depth: number, collector: Collector):
 					// A `cd` in a pipeline or in the background runs in a subshell; after `||` it may not have run.
 					const subshell = ["|", "|&", "&"].includes(operator ?? "") || ["|", "|&"].includes(previousOperator ?? "");
 					if (!subshell && command.wrappers.length === 0) {
-						frames[frames.length - 1] = operator === "||" ? undefined : cdTarget(current, args);
+						if (nesting > 0) {
+							poisoned = true;
+							frames.fill(undefined);
+						} else {
+							frames[frames.length - 1] = operator === "||" ? undefined : cdTarget(current, args);
+						}
+						dirty[dirty.length - 1] = true;
 					}
 				} else if (base === "popd") {
 					frames[frames.length - 1] = undefined;
+					dirty[dirty.length - 1] = true;
 				} else if (SHELLS.has(base) || base === "eval") {
 					const text = base === "eval" ? evalString(args) : shellCommandString(args);
 					if (text !== undefined && depth < MAX_NESTING && !collect(text, current, depth + 1, collector)) return false;

@@ -61,12 +61,42 @@ describe("writeTargets", () => {
 			{ path: "a.md", cwd: "/p/d" },
 			{ path: "b.md", cwd: "/p" },
 		]);
-		expect(writeTargets("(cd d); (cd e; rm a.md)", "/p")).toEqual([{ path: "a.md", cwd: "/p/e" }]);
 		expect(writeTargets("cd d && echo $(rm a.md)", "/p")).toEqual([{ path: "a.md", cwd: "/p/d" }]);
 		expect(writeTargets("echo $(cd d && rm a.md); rm b.md", "/p")).toEqual([
 			{ path: "b.md", cwd: "/p" },
 			{ path: "a.md", cwd: "/p/d" },
 		]);
+	});
+
+	it("never reports a confident wrong directory", () => {
+		const wrong = (command: string, path: string, cwd: string) =>
+			writeTargets(command, "/p").some((t) => t.path === path && t.cwd === cwd);
+		// a `)` from a case pattern is not a group close
+		expect(wrong("(cd d; case x in a) true;; esac; rm a.md); rm b.md", "a.md", "/p")).toBe(false);
+		// conditional or deferred cd
+		for (const command of [
+			"if true; then cd d; fi; rm a.md",
+			"for f in a; do cd d; done; rm a.md",
+			"f() { cd d; }; rm a.md",
+			"case x in a) cd d;; esac; rm a.md",
+			"case x in a) true;; b) cd d;; esac; rm a.md",
+			"while true; do cd d; done; rm a.md",
+			"{ cd d; }; rm a.md",
+		]) {
+			expect(writeTargets(command, "/p"), command).toEqual([]);
+		}
+		// two groups at one depth
+		expect(writeTargets("(cd a); (cd b; rm x)", "/p")).toEqual([]);
+		expect(writeTargets("(cd a); (rm x)", "/p")).toEqual([]);
+		expect(writeTargets("(cd a); ((rm x))", "/p")).toEqual([]);
+		// absolute targets are unaffected
+		expect(paths("if true; then cd d; fi; rm /abs/a.md")).toEqual(["/abs/a.md"]);
+	});
+
+	it("keeps what is certain", () => {
+		expect(writeTargets("cat <<E\n( )\nE\nrm a.md", "/p")).toEqual([{ path: "a.md", cwd: "/p" }]);
+		expect(writeTargets("cd d && case x in a) rm a.md;; esac", "/p").filter((t) => t.cwd === "/p")).toEqual([]);
+		expect(writeTargets("cd d && if true; then rm a.md; fi", "/p")).toEqual([{ path: "a.md", cwd: "/p/d" }]);
 	});
 
 	it("drops relative paths when the directory is unknown", () => {
