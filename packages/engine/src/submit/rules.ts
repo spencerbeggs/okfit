@@ -53,7 +53,12 @@ export const checkRules = (policy: SubmitPolicy, rules: RulesSummary): ReadonlyA
 };
 
 const CacheRecord = Schema.fromJsonString(
-	Schema.Struct({ fetchedAt: Schema.Number, rules: Schema.toCodecJson(BranchRulesSummary) }),
+	Schema.Struct({
+		repo: Schema.String,
+		branch: Schema.String,
+		fetchedAt: Schema.Number,
+		rules: Schema.toCodecJson(BranchRulesSummary),
+	}),
 );
 
 const GITHUB_HOST = "github.com";
@@ -81,12 +86,16 @@ export const readRules = Effect.fn("readRules")(function* (
 	repo: string,
 	branch: string,
 	options: {
-		readonly maxAgeSeconds: number;
-		readonly timeoutMillis: number;
+		/** Default 3600. */
+		readonly maxAgeSeconds?: number;
+		/** Default 2000. */
+		readonly timeoutMillis?: number;
 		/** When given, `Checked.mismatches` is `checkRules(policy, rules)`; otherwise it is empty. */
 		readonly policy?: SubmitPolicy;
-	} = { maxAgeSeconds: 3600, timeoutMillis: 2000 },
+	} = {},
 ) {
+	const maxAgeSeconds = options.maxAgeSeconds ?? 3600;
+	const timeoutMillis = options.timeoutMillis ?? 2000;
 	const [host, owner, name, ...extra] = repo.split("/");
 	if (
 		host !== GITHUB_HOST ||
@@ -120,7 +129,10 @@ export const readRules = Effect.fn("readRules")(function* (
 		: yield* fs.readFileString(file.value).pipe(
 				Effect.flatMap(Schema.decodeUnknownEffect(CacheRecord)),
 				Effect.map((record) =>
-					now - record.fetchedAt >= 0 && now - record.fetchedAt < options.maxAgeSeconds * 1000
+					record.repo === repo &&
+					record.branch === branch &&
+					now - record.fetchedAt >= 0 &&
+					now - record.fetchedAt < maxAgeSeconds * 1000
 						? Option.some(record.rules)
 						: Option.none<BranchRulesSummary>(),
 				),
@@ -140,14 +152,14 @@ export const readRules = Effect.fn("readRules")(function* (
 		Effect.provide(Ruleset.layer),
 		Effect.provideService(GitHubClient, client),
 		Repo.provide(RepoRef.make({ owner, repo: name })),
-		Effect.timeoutOption(options.timeoutMillis),
+		Effect.timeoutOption(timeoutMillis),
 		Effect.map((summary) => Result.fromOption(summary, () => notChecked("offline"))),
 		Effect.catch((error: GitHubError) => Effect.succeed(Result.fail(failureReason(error)))),
 	);
 	if (Result.isFailure(fetched)) return fetched.failure;
 
 	if (Option.isSome(file)) {
-		yield* Schema.encodeEffect(CacheRecord)({ fetchedAt: now, rules: fetched.success }).pipe(
+		yield* Schema.encodeEffect(CacheRecord)({ repo, branch, fetchedAt: now, rules: fetched.success }).pipe(
 			Effect.flatMap((text) =>
 				AtomicFile.write(file.value, text).pipe(
 					Effect.provideService(FileSystem.FileSystem, fs),

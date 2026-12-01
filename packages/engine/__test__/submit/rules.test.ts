@@ -94,6 +94,11 @@ const env = AppDirs.layer({ namespace: "okfit", dirs: { cache: "/cache" } }).pip
 const ROUTE = "GET /repos/{owner}/{repo}/rules/branches/{branch}";
 const wire = (type: string) => ({ type, ruleset_id: 1, ruleset_source: "o/kit", ruleset_source_type: "Repository" });
 const RULES_FILE = "/cache/submit-rules/o__kit__main.json";
+const seeded = (text: string) =>
+	AppDirs.layer({ namespace: "okfit", dirs: { cache: "/cache" } }).pipe(
+		Layer.provideMerge(xdg),
+		Layer.provideMerge(MemoryFileSystem.layerWithPath({ [RULES_FILE]: text })),
+	);
 const OPTIONS = { maxAgeSeconds: 3600, timeoutMillis: 2000 };
 
 /** A recorded-response client; `requested` lists every call it served. */
@@ -102,8 +107,9 @@ const fixture = (answer: ReadonlyArray<unknown> | GitHubError | RawFailure) => {
 	return { requested, layer: GitHubClient.layerFixture({ paginate: { [ROUTE]: answer }, requested }) };
 };
 
-const fresh = (fetchedAt: number, signedCommits: boolean) =>
+const fresh = (fetchedAt: number, signedCommits: boolean, id = { repo: "github.com/o/kit", branch: "main" }) =>
 	JSON.stringify({
+		...id,
 		fetchedAt,
 		rules: {
 			mergeQueue: false,
@@ -225,6 +231,60 @@ describe("readRules", () => {
 			assert.deepStrictEqual(yield* readRules("github.com/o/kit", "main", OPTIONS), {
 				_tag: "NotChecked",
 				reason: "no-token",
+			});
+		}).pipe(Effect.provide(layer), Effect.provide(env));
+	});
+
+	it.effect("defaults apply per field: only a policy is enough, and a cache hit computes mismatches", () => {
+		const { requested, layer } = fixture([]);
+		return Effect.gen(function* () {
+			yield* TestClock.setTime(1_000_000);
+			const result = yield* readRules("github.com/o/kit", "main", { policy: policy() });
+			assert.strictEqual(requested.length, 0);
+			assert.strictEqual(result._tag, "Checked");
+			if (result._tag === "Checked") {
+				assert.deepStrictEqual(
+					result.mismatches.map((m) => m.code),
+					["signing-required"],
+				);
+			}
+		}).pipe(Effect.provide(layer), Effect.provide(seeded(fresh(1_000_000 - 60_000, true))));
+	});
+
+	it.effect("a cache record for another repo or branch (same file segment) is a miss", () => {
+		const { requested, layer } = fixture([]);
+		return Effect.gen(function* () {
+			yield* TestClock.setTime(1_000_000);
+			const result = yield* readRules("github.com/o/kit", "main", OPTIONS);
+			assert.strictEqual(requested.length, 1);
+			if (result._tag === "Checked") assert.isFalse(result.rules.signedCommits);
+		}).pipe(
+			Effect.provide(layer),
+			Effect.provide(seeded(fresh(1_000_000 - 60_000, true, { repo: "github.com/o/kit", branch: "ma/in" }))),
+		);
+	});
+
+	it.effect("a cache record from the future is a miss", () => {
+		const { requested, layer } = fixture([]);
+		return Effect.gen(function* () {
+			yield* TestClock.setTime(1_000_000);
+			yield* readRules("github.com/o/kit", "main", OPTIONS);
+			assert.strictEqual(requested.length, 1);
+		}).pipe(Effect.provide(layer), Effect.provide(seeded(fresh(2_000_000, true))));
+	});
+
+	it.effect("a rate limit is offline", () => {
+		const { layer } = fixture(
+			GitHubFixtures.failure({
+				status: 429,
+				headers: { "retry-after": "60" },
+				body: { message: "rate limit" },
+			}),
+		);
+		return Effect.gen(function* () {
+			assert.deepStrictEqual(yield* readRules("github.com/o/kit", "main", OPTIONS), {
+				_tag: "NotChecked",
+				reason: "offline",
 			});
 		}).pipe(Effect.provide(layer), Effect.provide(env));
 	});
