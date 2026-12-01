@@ -1,6 +1,5 @@
-import type { GitConfigScope } from "@effected/git";
 import { Git } from "@effected/git";
-import { Effect, Option } from "effect";
+import { Effect } from "effect";
 import type { SubmitPolicy } from "./policy.js";
 import { SubmitRefusal } from "./policy.js";
 
@@ -14,8 +13,8 @@ export type Signing =
 	| { readonly sign: false }
 	| { readonly sign: true; readonly config: Readonly<Record<string, string>> };
 
-/** Scopes read for signing: the user's and the machine's, never the checkout's own (it is another repository's content). */
-const USER_SCOPES: ReadonlyArray<GitConfigScope> = ["global", "system"];
+/** The user's and the machine's scopes, never the checkout's own (it is another repository's content), in git's read order. */
+const USER_SCOPES: ReadonlyArray<string> = ["system", "global"];
 
 /**
  * Keys whose value is a program git runs. When no user scope sets one the git default is pinned, so a program named
@@ -24,18 +23,31 @@ const USER_SCOPES: ReadonlyArray<GitConfigScope> = ["global", "system"];
 const PROGRAM_DEFAULTS: Readonly<Record<string, string>> = {
 	"gpg.format": "openpgp",
 	"gpg.program": "gpg",
-	"gpg.ssh.program": "ssh-keygen",
 	"gpg.x509.program": "gpgsm",
+	"gpg.ssh.program": "ssh-keygen",
 };
 
-const userValue = (cwd: string, key: string) =>
+/** git reads these two as one setting: whichever it reads last wins. */
+const OPENPGP_PROGRAM_KEYS: ReadonlyArray<string> = ["gpg.program", "gpg.openpgp.program"];
+
+/**
+ * The effective user-scope values: one `--includes` read of the merged config, keeping the `system` and `global`
+ * entries (an included file reports its including file's scope), later entries over earlier ones as git does.
+ */
+const userValues = (cwd: string) =>
 	Effect.gen(function* () {
 		const git = yield* Git;
+		const entries = yield* git.configListWithScope(cwd);
+		const values = new Map<string, string>();
+		let openpgp: string | undefined;
 		for (const scope of USER_SCOPES) {
-			const value = yield* git.configGet(cwd, key, { scope });
-			if (Option.isSome(value) && value.value !== "") return value;
+			for (const entry of entries) {
+				if (entry.scope !== scope || entry.value === "") continue;
+				values.set(entry.key, entry.value);
+				if (OPENPGP_PROGRAM_KEYS.includes(entry.key)) openpgp = entry.value;
+			}
 		}
-		return Option.none<string>();
+		return { values, openpgp };
 	});
 
 /**
@@ -53,8 +65,9 @@ const userValue = (cwd: string, key: string) =>
 export const resolveSigning = (policy: SubmitPolicy, cwd: string): Effect.Effect<Signing, SubmitRefusal, Git> =>
 	Effect.gen(function* () {
 		if (!policy.sign) return { sign: false } as const;
-		const key = yield* userValue(cwd, "user.signingkey");
-		if (Option.isNone(key)) {
+		const { values, openpgp } = yield* userValues(cwd);
+		const key = values.get("user.signingkey");
+		if (key === undefined) {
 			const why = policy.repoRequiresSign ? "this repository requires signed commits" : "[submit] sign is set";
 			return yield* new SubmitRefusal({
 				checkout: cwd,
@@ -62,19 +75,15 @@ export const resolveSigning = (policy: SubmitPolicy, cwd: string): Effect.Effect
 				message: `${why}, but no signing key is set up: set user.signingkey in your global git config (git config --global user.signingkey <key>); a checkout's own git config is never used for signing`,
 			});
 		}
-		const config: Record<string, string> = { "user.signingkey": key.value };
-		for (const [name, fallback] of Object.entries(PROGRAM_DEFAULTS)) {
-			const value = yield* userValue(cwd, name);
-			config[name] = Option.getOrElse(value, () => fallback);
-		}
-		// gpg.openpgp.program is git's alias of gpg.program and wins over it, so it follows the resolved gpg.program.
-		const openpgp = yield* userValue(cwd, "gpg.openpgp.program");
-		config["gpg.openpgp.program"] = Option.getOrElse(openpgp, () => config["gpg.program"] ?? "gpg");
+		const config: Record<string, string> = { "user.signingkey": key };
+		for (const [name, fallback] of Object.entries(PROGRAM_DEFAULTS)) config[name] = values.get(name) ?? fallback;
+		// Both keys carry the one effective program, so neither a local value nor the order git reads them in matters.
+		config["gpg.program"] = openpgp ?? PROGRAM_DEFAULTS["gpg.program"] ?? "gpg";
+		config["gpg.openpgp.program"] = config["gpg.program"];
 		return { sign: true, config } as const;
 	}).pipe(
 		Effect.catchTags({
 			GitCommandError: Effect.die,
 			NotARepositoryError: Effect.die,
-			UnknownRefError: Effect.die,
 		}),
 	);

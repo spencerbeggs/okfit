@@ -8,7 +8,7 @@ import { assert, describe, it } from "@effect/vitest";
 import { Git } from "@effected/git";
 import { GitFixture } from "@effected/git/testing";
 import { Effect, Layer } from "effect";
-import type { SubmitPolicy } from "../../src/submit/index.js";
+import type { Signing, SubmitPolicy } from "../../src/submit/index.js";
 import { SubmitRefusal, resolveSigning } from "../../src/submit/index.js";
 import { git, initRepo, withDir } from "../utils/git.js";
 import { TestPlatform } from "../utils/platform.js";
@@ -32,21 +32,31 @@ const fakeGpg = (path: string, marker: string): void => {
 	chmodSync(path, 0o755);
 };
 
-/** The fixture environment with a chosen global config file in place of /dev/null. */
-const layerWithGlobal = (globalFile: string) =>
-	Layer.mergeAll(
-		Git.layer,
-		Git.layerRunOptions({
-			...GitFixture.runOptions,
-			env: { ...GitFixture.env, GIT_CONFIG_GLOBAL: globalFile },
-		}),
-	).pipe(Layer.provideMerge(TestPlatform));
+/** The fixture environment with a chosen global config file in place of /dev/null, and optionally a system one. */
+const layerWithGlobal = (globalFile: string, systemFile?: string) => {
+	const base = GitFixture.runOptionsWith({ globalConfig: globalFile });
+	const options =
+		systemFile === undefined
+			? base
+			: { ...base, env: { ...base.env, GIT_CONFIG_NOSYSTEM: "0", GIT_CONFIG_SYSTEM: systemFile } };
+	return Layer.mergeAll(Git.layer, Git.layerRunOptions(options)).pipe(Layer.provideMerge(TestPlatform));
+};
 
-const setup = (dir: string, globalConfig: string) => {
+const setup = (dir: string, globalConfig: string, systemConfig?: string) => {
 	const globalFile = join(dir, "global.gitconfig");
 	writeFileSync(globalFile, globalConfig);
+	let systemFile: string | undefined;
+	if (systemConfig !== undefined) {
+		systemFile = join(dir, "system.gitconfig");
+		writeFileSync(systemFile, systemConfig);
+	}
 	const repo = join(dir, "repo");
-	return { globalFile, repo, layer: layerWithGlobal(globalFile) };
+	return { globalFile, repo, layer: layerWithGlobal(globalFile, systemFile) };
+};
+
+const keyOf = (result: Signing): Record<string, string> => {
+	assert.isTrue(result.sign);
+	return result.sign ? { ...result.config } : {};
 };
 
 describe("resolveSigning", () => {
@@ -112,6 +122,75 @@ describe("resolveSigning", () => {
 				if (!result.sign) return;
 				assert.strictEqual(result.config["gpg.program"], "/u/gpg");
 				assert.strictEqual(result.config["user.signingkey"], "ABC");
+			}),
+		),
+	);
+
+	it.effect("a key and program reached through the global config's [include] are found", () =>
+		withDir("okfit-signing-", (dir) =>
+			Effect.gen(function* () {
+				writeFileSync(
+					join(dir, "inc.gitconfig"),
+					"[user]\n\tsigningkey = INC\n[gpg]\n\tformat = ssh\n\tprogram = /inc/gpg\n",
+				);
+				const { layer } = setup(dir, `[include]\n\tpath = ${join(dir, "inc.gitconfig")}\n`);
+				yield* Effect.sync(() => initRepo(dir));
+				const config = keyOf(yield* resolveSigning(policy(), dir).pipe(Effect.provide(layer)));
+				assert.strictEqual(config["user.signingkey"], "INC");
+				assert.strictEqual(config["gpg.format"], "ssh");
+				assert.strictEqual(config["gpg.program"], "/inc/gpg");
+				assert.strictEqual(config["gpg.openpgp.program"], "/inc/gpg");
+			}),
+		),
+	);
+
+	it.effect("an includeIf gitdir include matching the checkout is found, and one not matching is not", () =>
+		withDir("okfit-signing-", (dir) =>
+			Effect.gen(function* () {
+				const repo = join(dir, "repo");
+				writeFileSync(join(dir, "inc.gitconfig"), "[user]\n\tsigningkey = COND\n");
+				const { layer } = setup(
+					dir,
+					`[includeIf "gitdir:${repo}/"]\n\tpath = ${join(dir, "inc.gitconfig")}\n[includeIf "gitdir:${dir}/other/"]\n\tpath = ${join(dir, "nope.gitconfig")}\n`,
+				);
+				writeFileSync(join(dir, "nope.gitconfig"), "[user]\n\tsigningkey = NOPE\n");
+				yield* Effect.sync(() => git(dir, ["init", "-q", repo]));
+				const config = keyOf(yield* resolveSigning(policy(), repo).pipe(Effect.provide(layer)));
+				assert.strictEqual(config["user.signingkey"], "COND");
+			}),
+		),
+	);
+
+	it.effect("a key only in the checkout's local config, even through a local include, is ignored", () =>
+		withDir("okfit-signing-", (dir) =>
+			Effect.gen(function* () {
+				const { layer } = setup(dir, "");
+				writeFileSync(join(dir, "local-inc.gitconfig"), "[user]\n\tsigningkey = LOCALINC\n");
+				yield* Effect.sync(() => {
+					initRepo(dir);
+					git(dir, ["config", "include.path", join(dir, "local-inc.gitconfig")]);
+				});
+				const refusal = yield* Effect.flip(resolveSigning(policy(), dir).pipe(Effect.provide(layer)));
+				assert.strictEqual(refusal.code, "signing-not-set-up");
+			}),
+		),
+	);
+
+	it.effect("system scope alone works and global beats system", () =>
+		withDir("okfit-signing-", (dir) =>
+			Effect.gen(function* () {
+				yield* Effect.sync(() => initRepo(dir));
+				const sys = "[user]\n\tsigningkey = SYS\n[gpg]\n\tprogram = /sys/gpg\n\tformat = ssh\n";
+				const only = setup(dir, "", sys);
+				const a = keyOf(yield* resolveSigning(policy(), dir).pipe(Effect.provide(only.layer)));
+				assert.strictEqual(a["user.signingkey"], "SYS");
+				assert.strictEqual(a["gpg.program"], "/sys/gpg");
+				const both = setup(dir, '[user]\n\tsigningkey = GLOBAL\n[gpg "openpgp"]\n\tprogram = /glob/gpg\n', sys);
+				const b = keyOf(yield* resolveSigning(policy(), dir).pipe(Effect.provide(both.layer)));
+				assert.strictEqual(b["user.signingkey"], "GLOBAL");
+				assert.strictEqual(b["gpg.format"], "ssh");
+				assert.strictEqual(b["gpg.program"], "/glob/gpg");
+				assert.strictEqual(b["gpg.openpgp.program"], "/glob/gpg");
 			}),
 		),
 	);
