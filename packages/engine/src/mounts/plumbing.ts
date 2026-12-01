@@ -1,7 +1,6 @@
 import type { SparseCheckoutSetResult, SubmoduleState } from "@effected/git";
-import { Git, GitCommandError, GitRef, GitRemote, SparseCheckoutState } from "@effected/git";
+import { Git, GitCommandError, GitRef, GitRemote, Gitmodules, SparseCheckoutState } from "@effected/git";
 import { Context, Effect, FileSystem, Layer, Option, Path, Result, Schema } from "effect";
-import { isRelativeUrl, resolveRelativeUrl } from "./relativeUrl.js";
 
 /**
  * One checkout, described as plain git plumbing: where it comes from, where it lives, how it is placed and which part
@@ -274,16 +273,6 @@ const VALUE_RULES: ReadonlyArray<readonly [RegExp, RegExp]> = [
 const namedWithRest = (items: ReadonlyArray<string>, limit: number): string =>
 	`${items.slice(0, limit).join(", ")}${items.length > limit ? `, and ${String(items.length - limit)} more` : ""}`;
 
-/** The files of the superproject's git directory that say it is in the middle of an operation (the kit's `WorkTreeState.operation` reads the same ones). */
-const SUPERPROJECT_OPERATIONS: ReadonlyArray<readonly [string, string]> = [
-	["MERGE_HEAD", "merge"],
-	["rebase-merge", "rebase"],
-	["rebase-apply", "rebase"],
-	["CHERRY_PICK_HEAD", "cherry-pick"],
-	["REVERT_HEAD", "revert"],
-	["BISECT_LOG", "bisect"],
-];
-
 const escapePattern = (text: string): string => text.replace(/[\\*?[\]]/g, "\\$&");
 
 type Repository = Extract<MountState, { _tag: "Repository" }>;
@@ -404,32 +393,16 @@ const make = Effect.gen(function* () {
 
 	/**
 	 * A `.gitmodules` url as it names a repository: a relative one (`../sub.git`) is resolved as `git submodule` does, against
-	 * the URL as written of the superproject's default remote (the current branch's remote, else `origin`), or its work tree
-	 * when it has none. One that cannot be resolved is returned as written, so it compares as a different remote.
+	 * the base the kit's `submoduleUrlBase` picks (the URL as written of the current branch's remote, else the only remote,
+	 * else `origin`; the work tree when there is none). One that cannot be resolved is returned as written, so it compares as a different remote.
 	 */
 	const registeredUrl = (spec: MountSpec, url: string): Effect.Effect<string, MountGitError> =>
-		!isRelativeUrl(url)
+		!(url.startsWith("./") || url.startsWith("../"))
 			? Effect.succeed(url)
-			: Effect.gen(function* () {
-					// `rev-parse --abbrev-ref`, never `status`: see {@link superprojectOperation}.
-					const branch = Option.flatten(yield* git.currentBranch(spec.superproject).pipe(Effect.option));
-					const branchRemote = Option.isNone(branch)
-						? Option.none<string>()
-						: yield* git
-								.configGet(spec.superproject, `branch.${branch.value}.remote`)
-								.pipe(Effect.mapError(fail(spec, "config-get")));
-					const remote = Option.getOrElse(branchRemote, () => "origin");
-					const base = yield* git
-						.configGet(spec.superproject, `remote.${remote}.url`)
-						.pipe(Effect.mapError(fail(spec, "config-get")));
-					return Option.getOrElse(
-						resolveRelativeUrl(
-							Option.getOrElse(base, () => spec.superproject),
-							url,
-						),
-						() => url,
-					);
-				});
+			: git.submoduleUrlBase(spec.superproject).pipe(
+					Effect.mapError(fail(spec, "submodule-url-base")),
+					Effect.map((base) => Option.getOrElse(Gitmodules.resolveUrl(base, url), () => url)),
+				);
 
 	/** What the checkout's own config (local, and worktree when it is enabled) sets beyond what git writes for a checkout. */
 	const localConfigKeys = (spec: MountSpec): Effect.Effect<ReadonlyArray<string>, MountGitError> =>
@@ -571,11 +544,11 @@ const make = Effect.gen(function* () {
 					: yield* followFacts(spec, following === undefined ? spec.branch : Option.some(following));
 
 			// The checkout's own origin, never trusted to be what the spec says: update fetches from `spec.url` alone.
-			// Read AS WRITTEN (local scope): `remoteUrl` applies the user's own `url.<base>.insteadOf` rewrites (the ssh or token
+			// Read AS WRITTEN: a plain `remoteUrl` applies the user's own `url.<base>.insteadOf` rewrites (the ssh or token
 			// route), which would make every checkout read as wired elsewhere. A rewrite in the checkout's own config is refused
 			// by the allow-list, and git applies the user's rewrite to the URL the fetch names.
 			const origin = yield* git
-				.configGet(spec.path, "remote.origin.url", { scope: "local" })
+				.remoteUrl(spec.path, { asWritten: true })
 				.pipe(Effect.mapError(fail(spec, "remote-url")));
 			let urlMismatch: Option.Option<string> = Option.none();
 			if (Option.isNone(origin)) urlMismatch = Option.some("");
@@ -822,15 +795,8 @@ const make = Effect.gen(function* () {
 				yield* git.sparseCheckoutDisable(spec.path).pipe(Effect.mapError(fail(spec, "sparse-disable")));
 				return nothing;
 			}
-			// The kit drops trailing slashes, duplicates and covered entries; okfit also collapses a doubled or leading slash.
-			const wanted = SparseCheckoutState.canonicalCone(
-				spec.sparse.value.map((entry) =>
-					entry
-						.split("/")
-						.filter((segment) => segment !== "")
-						.join("/"),
-				),
-			);
+			// The kit normalises as git does: trailing, doubled and leading slashes, duplicates and covered entries.
+			const wanted = SparseCheckoutState.canonicalCone(spec.sparse.value);
 			// In cone mode the kit lists the selection canonically (trailing slash stripped, deduplicated, sorted).
 			if (current.enabled && current.cone && sameList(current.patterns, wanted)) return nothing;
 			if (dirty) return skipFor("dirty", why);
@@ -1017,23 +983,7 @@ const make = Effect.gen(function* () {
 	 * repositories' own programs (`core.fsmonitor`, a `post-index-change` hook), including a checkout this run skipped.
 	 */
 	const superprojectOperation = (spec: MountSpec): Effect.Effect<Option.Option<string>, MountGitError> =>
-		Effect.gen(function* () {
-			const gitDir = yield* git.gitDir(spec.superproject).pipe(Effect.mapError(fail(spec, "git-dir")));
-			for (const [file, operation] of SUPERPROJECT_OPERATIONS) {
-				if (yield* fs.exists(path.join(gitDir, file)).pipe(Effect.orElseSucceed(() => false))) {
-					return Option.some(operation);
-				}
-			}
-			// A multi-commit cherry-pick or revert whose stopped commit was committed by hand leaves `sequencer/` and none of the
-			// markers above: the sequence is paused between commits, and its todo list says which kind it is.
-			if (yield* fs.exists(path.join(gitDir, "sequencer")).pipe(Effect.orElseSucceed(() => false))) {
-				const todo = yield* fs
-					.readFileString(path.join(gitDir, "sequencer", "todo"))
-					.pipe(Effect.orElseSucceed(() => ""));
-				return Option.some(/^\s*(revert|r)\s/.test(todo) ? "revert" : "cherry-pick");
-			}
-			return Option.none<string>();
-		});
+		git.operationInProgress(spec.superproject).pipe(Effect.mapError(fail(spec, "operation-in-progress")));
 
 	/** Why the project's own repository must not be given a new pin right now; `None` when it may. */
 	const projectBusy = (spec: MountSpec): Effect.Effect<Option.Option<string>, MountGitError> =>

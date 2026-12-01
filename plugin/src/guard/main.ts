@@ -1,0 +1,150 @@
+import { realpathSync } from "node:fs";
+import { isAbsolute, resolve } from "node:path";
+import { stdin, stdout } from "node:process";
+import { fileURLToPath } from "node:url";
+import type { Snapshot } from "./cache.js";
+import { defaultCacheDir, loadSnapshot, runContext } from "./cache.js";
+import type { RealPath } from "./path.js";
+import { nodeRealPath, rootOf } from "./path.js";
+import type { ReadOnlyRoot } from "./roots.js";
+import { isRecord, readEnvelope } from "./roots.js";
+import { writeTargets } from "./targets.js";
+
+export interface GuardRequest {
+	readonly tool: string; // "Write" | "Edit" | "Bash" | any other
+	readonly file_path?: string;
+	readonly command?: string;
+	readonly notebook_path?: string;
+	readonly cwd: string;
+	readonly project_dir: string;
+}
+
+export type Verdict = { readonly decision: "allow" } | { readonly decision: "deny"; readonly reason: string };
+
+export interface Deps {
+	readonly snapshot: (projectDir: string) => Snapshot | undefined;
+	readonly real: RealPath;
+	readonly targets?: typeof writeTargets;
+	/** Called once when `decide` catches an error and allows. */
+	readonly onError?: (error: unknown) => void;
+}
+
+/** The tools whose `file_path` (or `notebook_path`) is a write. Each host's edit-tool names map onto these. */
+export const WRITE_TOOLS: ReadonlyArray<string> = ["Write", "Edit", "MultiEdit", "NotebookEdit"];
+
+const FAILED_UNEXPECTEDLY = "okfit: the access guard failed unexpectedly; allowing this call.\n";
+const CLI_FAILED = "okfit: could not ask the okfit CLI what is read-only; allowing this call.\n";
+
+const ALLOW: Verdict = { decision: "allow" };
+
+/** The exact refusal text: three lines joined by a newline, no trailing newline. */
+export const denyReason = (path: string, root: ReadOnlyRoot): string =>
+	[
+		`okfit: refusing to write ${path}.`,
+		`It is inside ${root.kind} "${root.name}", which this project mounts read-only (access = "read" in ${root.where}).`,
+		'Make the change in that repository itself, or ask the user to set access = "read-write" for it if this project should write there.',
+	].join("\n");
+
+/** The target as written when it is absolute, else resolved against its own working directory. */
+const shownPath = (target: { path: string; cwd: string }): string =>
+	isAbsolute(target.path) ? target.path : resolve(target.cwd, target.path);
+
+const asRequest = (value: unknown): GuardRequest | undefined => {
+	if (!isRecord(value)) return undefined;
+	const r = value;
+	if (typeof r.tool !== "string" || typeof r.cwd !== "string" || typeof r.project_dir !== "string") return undefined;
+	return {
+		tool: r.tool,
+		cwd: r.cwd,
+		project_dir: r.project_dir,
+		...(typeof r.file_path === "string" ? { file_path: r.file_path } : {}),
+		...(typeof r.command === "string" ? { command: r.command } : {}),
+		...(typeof r.notebook_path === "string" ? { notebook_path: r.notebook_path } : {}),
+	};
+};
+
+/** Allow or deny one tool call. Never throws: anything unexpected is an allow. */
+export const decide = (input: unknown, deps: Deps): Verdict => {
+	try {
+		const request = asRequest(input);
+		if (request === undefined) return ALLOW;
+		const isBash = request.tool === "Bash";
+		if (!isBash && !WRITE_TOOLS.includes(request.tool)) return ALLOW;
+		const filePath = request.file_path ?? (request.tool === "NotebookEdit" ? request.notebook_path : undefined);
+		if (isBash ? request.command === undefined : filePath === undefined) return ALLOW;
+		const snapshot = deps.snapshot(request.project_dir);
+		const roots = snapshot?.envelope.roots ?? [];
+		if (roots.length === 0) return ALLOW;
+		const targets: ReadonlyArray<{ path: string; cwd: string }> = isBash
+			? (deps.targets ?? writeTargets)(request.command ?? "", request.cwd)
+			: [{ path: filePath ?? "", cwd: request.cwd }];
+		for (const target of targets) {
+			const root = rootOf(target.path, target.cwd, roots, deps.real);
+			if (root !== undefined) return { decision: "deny", reason: denyReason(shownPath(target), root) };
+		}
+		return ALLOW;
+	} catch (error) {
+		deps.onError?.(error);
+		return ALLOW;
+	}
+};
+
+const readStdin = async (): Promise<string> => {
+	const chunks: Array<Buffer> = [];
+	for await (const chunk of stdin) chunks.push(Buffer.from(chunk));
+	return Buffer.concat(chunks).toString("utf8");
+};
+
+const run = async (): Promise<void> => {
+	let verdict: Verdict = ALLOW;
+	try {
+		const input: unknown = JSON.parse(await readStdin());
+		// Say so on stderr only when this call itself ran the CLI and got no usable answer.
+		let cliFailed = false;
+		const snapshot = (projectDir: string): Snapshot | undefined =>
+			loadSnapshot(projectDir, {
+				cacheDir: defaultCacheDir(),
+				context: () => {
+					const answer = runContext(projectDir, process.env);
+					if (readEnvelope(answer) === undefined) cliFailed = true;
+					return answer;
+				},
+			});
+		let threw = false;
+		verdict = decide(input, {
+			snapshot,
+			real: nodeRealPath,
+			onError: () => {
+				threw = true;
+			},
+		});
+		// One line at most: a throw is the more serious report.
+		if (threw) process.stderr.write(FAILED_UNEXPECTEDLY);
+		else if (cliFailed) process.stderr.write(CLI_FAILED);
+	} catch {
+		verdict = ALLOW;
+		process.stderr.write(FAILED_UNEXPECTEDLY);
+	}
+	stdout.write(`${JSON.stringify(verdict)}\n`);
+};
+
+/** True when this module is the script node was started on, not merely imported (by a test). */
+const isEntry = (): boolean => {
+	const entry = process.argv[1];
+	if (entry === undefined) return false;
+	try {
+		return realpathSync(entry) === realpathSync(fileURLToPath(import.meta.url));
+	} catch {
+		return false;
+	}
+};
+
+if (isEntry()) {
+	process.on("uncaughtException", () => {
+		process.stderr.write(FAILED_UNEXPECTEDLY);
+		stdout.write(`${JSON.stringify(ALLOW)}\n`);
+		process.exit(0);
+	});
+	await run();
+	process.exitCode = 0;
+}

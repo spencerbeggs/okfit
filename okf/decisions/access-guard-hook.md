@@ -1,0 +1,164 @@
+---
+type: Decision
+title: A PreToolUse guard denies agent writes into a read-only checkout, from a bundled Node script that caches the CLI's answer
+description: The plugin's PreToolUse hook asks a bundled Node script whether a Write, Edit or shell command targets a path under a read-only checkout or bundle, and denies it before it lands; the script caches the CLI's answer across calls, protects the whole checkout, and is a guard, not a control.
+tags:
+  - architecture
+  - security
+sources:
+  - resource: ../../plugin/hooks/pre-tool-use/guard.sh
+    title: The bash wrapper that maps each host's tool call onto the script and turns its verdict into a deny.
+  - resource: ../../plugin/src/guard/main.ts
+    title: The decision, the deny message and the fail-open paths.
+  - resource: ../../plugin/src/guard/targets.ts
+    title: writeTargets, the one function that reads a shell command.
+  - resource: ../../plugin/src/guard/cache.ts
+    title: The cache and its modification-time check.
+  - resource: https://github.com/spencerbeggs/pluginfinity/issues/142
+    title: The request for bundled TypeScript hooks as a first-class pluginfinity kind.
+  - resource: https://github.com/spencerbeggs/okfit/issues/448
+    title: Slice 3, piece 1 of the multi-bundle epic.
+generated:
+  by: okfit/claude-code
+  at: 2026-12-01T01:38:47Z
+status: draft
+x-okfit-integrity:
+  generated:
+    body: a1b7d28ad0f1ba85
+---
+
+# A PreToolUse guard denies agent writes into a read-only checkout, from a bundled Node script that caches the CLI's answer
+
+## Context
+
+A code repository mounts bundles from other repositories, and some it may only
+read. Before this guard, an agent's edit into a read-only bundle landed, and the
+`PostToolUse` hook said afterwards that it should not have been made. The agent
+then had a change in someone else's repository to undo. This is piece 1 of 3 of
+slice 3 of the multi-bundle epic (issue 448). `okfit bundles submit` and `settle`
+are pieces 2 and 3 and are not built.
+
+## Decision
+
+The plugin declares a `PreToolUse` hook, `hooks/pre-tool-use/guard.sh`, on the
+tools `Write`, `Edit`, `MultiEdit`, `NotebookEdit` and `Bash` (and Copilot's
+`create`, `edit` and `bash`). A call whose target lies under a read-only root is
+denied before it runs, with a message that names the path, the checkout or
+bundle, the config tier that made it read-only, and the two ways forward. The
+contract is in [Agent plugin hooks contract](../interfaces/plugin-hooks-contract.md).
+
+- **The whole checkout is protected**, not only its bundle directories. A
+  checkout whose `access` is `read` (the default when the key is omitted) is
+  another repository: its config, README and workflows are as off-limits as its
+  concepts. This is stricter than okfit's own writers, which judge per bundle
+  (see [Access is read or read-write](bundle-access.md)). A read-only bundle
+  is its own root unless it lies inside a read-only checkout. A checkout's `state` is not consulted;
+  a root that does not exist protects nothing.
+- **A shell command that reads as a write is denied**, the same as an edit. Not
+  "ask", not "warn". The operands of a `git` or `okfit` command are never read as writes, because
+  `okfit bundles update` and a person's own `git pull` in a checkout are
+  legitimate. An output redirection on any command is still read, so
+  `git diff > <read-only path>` is denied, and so is another command on the same
+  line (`git pull && rm <path>`).
+- **The decision is a bundled Node script.** The wrapper `guard.sh` maps tool
+  names and input keys and emits the host's deny. `guard.mjs`, built by tsdown from
+  `plugin/src/guard/`, decides. The project's CLI stays the authority on what is
+  read-only: the script runs `okfit context --format json` and takes the
+  `checkouts` and `bundles` entries whose `access` is `read`.
+- **The shell reading sits behind one function**, `writeTargets(command, cwd)` in
+  `plugin/src/guard/targets.ts`, built on `@effected/shell`. A native classifier
+  may replace it; nothing else knows how the target list is made. The bash wrapper
+  exists because pluginfinity already knows both hosts' input and output shapes.
+  Bundled-TypeScript hooks as a first-class pluginfinity kind are requested in
+  spencerbeggs/pluginfinity#142; until then the wrapper carries the per-host input
+  and output.
+- **The CLI's answer is cached across calls**, which is a change from the
+  existing hook's rule of caching nothing across invocations (ruling M-20). One
+  JSON file per project lives under `<os tmpdir>/okfit-guard-<uid>`. It is used
+  only when the directory and the file are owned by the current user with no
+  group or other permission bits. While the directory keeps group or other bits it
+  is skipped on every call, so each call starts the CLI, with no stderr line;
+  remove or `chmod 700` the directory to restore the cache.
+  Each snapshot stamps the modification times of the project directory, the
+  envelope's project root, `<project>/.config`, each config file and its
+  directory, and `<project>/node_modules/.bin/okfit` (by `lstat`, null when
+  absent), so a reinstall of the project's own CLI is noticed. A snapshot is valid while every stamp is equal, so a config edit, or
+  a new sibling file such as `okfit.local.toml`, makes the next call ask the CLI
+  again. A snapshot from a project with no config files, and a failed CLI answer,
+  expire after 60 seconds.
+- **The path rule** denies when the path as written lies under a root, or when
+  its real path does (the real path of the deepest existing ancestor plus the
+  rest). That catches a symbolic link inside a checkout and a link pointing into
+  one. The roots' real paths are resolved at decision time, not cached.
+
+## Limits
+
+This is a guard for agents that run the plugin, not a control. The knowledge
+repository's own permissions and rulesets decide who can change it, and an agent
+that wants to get round the hook can, including by editing the cache file.
+
+- **Unguarded tools.** The script acts only on the tools above. A host tool
+  outside that table (an `apply_patch`-style tool, Claude Code's PowerShell tool)
+  is not guarded. Copilot has no notebook tool.
+- **Shell reading under-reports on purpose.** A target the shell would expand, a
+  command with no readable name, a parse with diagnostics and a command over
+  262144 characters contribute nothing. A `cd` inside a compound command (an `if`,
+  a loop, a `case`, a function, a brace group) makes the working directory unknown
+  for the rest of that script, so relative targets there are not judged. Any
+  `case` in a command makes the directory unknown in every script that has a
+  `( ... )` group. The literal string of `-c` on `bash`, `sh`, `zsh`, `dash` and
+  `ksh`, and of `eval`, is read, nested up to 8 levels deep.
+- **A `cd` that may not have run** (on either side of `||`, or behind `coproc`, a
+  pipeline or `&`) does not move the tracked directory, and a `||` leaves it
+  unknown.
+- **Tests inside `[[ ... ]]`.** The parser reads a `>` there as a redirection, so
+  a segment that opens or sits inside a `[[ ... ]]` test contributes no
+  redirection targets. A real redirection on the same segment as the test
+  (`[[ x ]] > f`) is therefore not read; one in a later segment
+  (`[[ x ]] && echo hi > f`) is.
+- **Writes the reader does not follow.** Writes made through `find -exec`,
+  `xargs`, `tar`, `rsync`, a `timeout` or `nice`-wrapped command, a shell fed by a
+  heredoc, or an interpreter such as `awk` or `python` are not read, and pass.
+- **Path rule limits.** There is no case folding, so a differently-cased path that
+  does not exist yet can pass on a case-insensitive filesystem.
+- **Staleness is by modification-time equality**, so two config edits within one
+  timestamp tick can be missed until the next change. A CLI resolved from `PATH` or
+  `OKFIT_CLI_CMD` that is upgraded is noticed only when a config file changes or the
+  snapshot otherwise expires (a snapshot with config files does not).
+- **Fail open.** No Node, no CLI found, a CLI that fails or prints something
+  unreadable, unreadable hook input or any exception allows the call and writes
+  one stderr line starting `okfit:`. A cached failed answer is silent. With a CLI
+  older than `checkouts` and `bundles` in `context`, the envelope is valid and
+  has no roots, so the guard allows silently. The plugin's minimum CLI version is
+  unchanged.
+- **One kill switch.** `OKFIT_HOOKS=off` turns the guard off, as it does the
+  session-start and validate hooks: one switch for all three hooks. The guard is
+  a guard, not a control, so a switch an agent or user can set adds no exposure.
+  There is no switch for the guard alone.
+
+## Alternatives rejected
+
+- **All in bash.** Reading shell commands with a regex scan mistakes heredoc text
+  for targets and misses `a && b > x`.
+- **A CLI command decides, the hook asks.** Correct, but it starts the okfit CLI
+  before every write and shell call.
+- **Host permission rules written at session start.** Claude-only, stale when the
+  config changes, and unable to cover shell commands.
+- **A Zig binary.** A few milliseconds per call, at the cost of porting a hardened
+  bash lexer and shipping a binary per platform. Deferred; the seam keeps it
+  possible.
+
+## Consequences
+
+Measured on the build machine, a call with nothing read-only in a git project
+takes about 112 ms warm (the bundled script about 40 ms, pluginfinity's hook
+library about 51 ms); the first call after a config edit adds one `okfit context`
+call. The bundle is 488 KB against a 512000-byte build check, so an import that
+drags in all of `effect` fails the build.
+
+`plugin/` is now a real workspace package with a `build:hooks` script (tsdown) that
+the root `plugin:build` runs before `pluginfinity build plugin`. It stays private
+and publishes nothing. The built `guard.mjs` under `plugin/hooks` is git-ignored;
+its copies under `plugin/builds` are committed. Moving the `PostToolUse` shell scan
+onto the same parser would fix [a shell write is not
+validated](../limitations/hook-shell-writes-in-sets.md) and is a follow-up.

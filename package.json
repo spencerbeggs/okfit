@@ -30,8 +30,8 @@
 		"lint:md": "markdownlint-cli2 --config './lib/configs/.markdownlint-cli2.jsonc'",
 		"lint:md:fix": "markdownlint-cli2 --config './lib/configs/.markdownlint-cli2.jsonc' --fix",
 		"okf:check": "node lib/okf-check.mjs",
-		"plugin:build": "pluginfinity build plugin",
-		"plugin:check": "pluginfinity build --check plugin",
+		"plugin:build": "pnpm --filter @okfit/ai-plugins build:hooks && pluginfinity build plugin",
+		"plugin:check": "pnpm --filter @okfit/ai-plugins build:hooks && pluginfinity build --check plugin",
 		"prepare": "husky",
 		"preview": "turbo run preview --filter=docs",
 		"schema:build": "turbo run schema:build --filter=@okfit/core --output-logs=full",
@@ -53,9 +53,9 @@
 		"@okfit/cli": "workspace:*",
 		"@okfit/plugin": "workspace:*",
 		"@savvy-web/silk": "^5.1.12",
-		"@vitest-agent/plugin": "^6.2.3",
+		"@vitest-agent/plugin": "catalog:vitest-agent",
 		"pluginfinity": "^0.4.0",
-		"tsx": "^4.23.15"
+		"tsx": "catalog:effected"
 	},
 	"engines": {
 		"node": ">=24.11.0"

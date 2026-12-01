@@ -2,5 +2,18 @@
 	"name": "@okfit/ai-plugins",
 	"version": "0.15.0",
 	"private": true,
-	"description": "This package does not publish to npm. It exists to provide changeset versioning for the okfit Claude Code and GitHub Copilot plugins built from this pluginfinity source."
+	"description": "This package does not publish to npm. It exists to provide changeset versioning for the okfit Claude Code and GitHub Copilot plugins built from this pluginfinity source.",
+	"type": "module",
+	"scripts": {
+		"build:hooks": "tsdown",
+		"types:check": "tsc --noEmit"
+	},
+	"devDependencies": {
+		"@effected/shell": "catalog:effected",
+		"@types/node": "catalog:effected",
+		"effect": "catalog:effected",
+		"tsdown": "catalog:effected",
+		"typescript": "catalog:effected",
+		"vitest": "catalog:vitest"
+	}
 }

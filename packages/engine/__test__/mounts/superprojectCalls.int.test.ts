@@ -46,6 +46,18 @@ layer(PlumbingLive)("the consumer's repository: which commands run a nested repo
 		);
 	}
 
+	it.effect("the kit members okfit calls in the consumer's repository fire no nested program", () =>
+		Effect.gen(function* () {
+			const { consumer, fired, clear } = yield* twoNested;
+			const git = yield* Git;
+			clear();
+			yield* git.operationInProgress(consumer);
+			yield* git.submoduleUrlBase(consumer);
+			yield* git.unstagedChanges(consumer, { ignoreSubmodules: "all" });
+			assert.deepStrictEqual(fired(), []);
+		}),
+	);
+
 	it.effect(
 		"add <gitlink path> with the hooks and fsmonitor switched off for the call does not fire a nested program",
 		() =>

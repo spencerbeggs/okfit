@@ -181,24 +181,6 @@ const refused = (code: DeclareCheckoutCode, checkout: string, detail: string) =>
 const tablePath = (name: string): ReadonlyArray<string> => ["checkouts", name];
 
 /**
- * Where the table goes when the kit placed it just before comment lines that run straight into the next header (no
- * blank line either side): okfit keeps such a comment with the table above it, so the table follows the comments. A
- * comment after a blank line, or one followed by a blank line or the end of the text, is left where the kit put the table.
- */
-const beforeAttachedComments = (text: string, offset: number): number => {
-	if (offset === 0 || /(\r?\n){2}$/.test(text.slice(0, offset))) return offset;
-	let end = offset;
-	for (const line of text.slice(offset).match(/[^\n]*\n|[^\n]+$/g) ?? []) {
-		if (line.trim().startsWith("#")) {
-			end += line.length;
-			continue;
-		}
-		return line.trim() === "" ? offset : end;
-	}
-	return offset;
-};
-
-/**
  * The text of a config file with one `[checkouts.<name>]` table added: the kit's `TomlFormat.insertTableToStringResult`
  * keeps every other byte (comments, key order, blank lines, a byte order mark, the file's own newline) and reparses
  * what it returns. Pure.
@@ -217,7 +199,10 @@ export const declareCheckoutText = (
 	declaration: CheckoutDeclaration,
 ): Result.Result<string, DeclareCheckoutError> => {
 	const name = declaration.name;
-	const result = TomlFormat.insertTableResult(text, tablePath(name), rawOf(declaration));
+	const result = TomlFormat.insertTableResult(text, tablePath(name), rawOf(declaration), {
+		// A comment that runs straight into the next header stays with the table above it: the new table follows it.
+		comments: "anchor",
+	});
 	if (Result.isSuccess(result)) {
 		const edit = result.success[0];
 		if (edit === undefined || result.success.length !== 1) {
@@ -229,8 +214,7 @@ export const declareCheckoutText = (
 				),
 			);
 		}
-		const at = beforeAttachedComments(text, edit.offset);
-		return Result.succeed(`${text.slice(0, at)}${edit.content}${text.slice(at)}`);
+		return Result.succeed(`${text.slice(0, edit.offset)}${edit.content}${text.slice(edit.offset)}`);
 	}
 	const error = result.failure;
 	if (error._tag === "TomlParseError") {
@@ -398,13 +382,17 @@ export const declareCheckout = Effect.fn("Checkouts.declare")(function* <E = nev
 			AtomicFileChangedError: () => Effect.fail(new CheckoutConfigChangedError({ path: input.file })),
 			AtomicFileGoneError: (error) => Effect.fail(new CheckoutConfigGoneError({ path: error.path })),
 			CheckFailed: (wrapped: CheckFailed<E>) => Effect.fail(wrapped.error),
-			PlatformError: (error) =>
-				// The kit refuses a link where the lock goes (a directory there reads as a held lock): same words, same fix.
-				isRefusal(error) && "pathOrDescriptor" in error.reason && error.reason.pathOrDescriptor === lock
-					? Effect.fail(new CheckoutConfigLockedError({ path: input.file, lock }))
-					: isRefusal(error)
-						? Effect.fail(linkRefusal(input.file))
-						: ioError(input.file, /read/i.test(error.reason.method) ? "read" : "write", error),
+			// Anything at the lock path that is not a lock file (a link, a directory): same words, same fix as a held lock.
+			AtomicFileLockConflictError: (error) =>
+				Effect.fail(new CheckoutConfigLockedError({ path: input.file, lock: error.lock })),
+			AtomicFileStepError: (error) =>
+				isRefusal(error.cause)
+					? Effect.fail(
+							error.operation === "lock"
+								? new CheckoutConfigLockedError({ path: input.file, lock })
+								: linkRefusal(input.file),
+						)
+					: ioError(input.file, error.operation === "read" ? "read" : "write", error.cause),
 		}),
 	);
 });

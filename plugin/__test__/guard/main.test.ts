@@ -1,0 +1,133 @@
+import { mkdirSync, mkdtempSync, realpathSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it, vi } from "vitest";
+import type { Snapshot } from "../../src/guard/cache.js";
+import { WRITE_TOOLS, decide, denyReason } from "../../src/guard/main.js";
+import { nodeRealPath } from "../../src/guard/path.js";
+import type { ReadOnlyRoot } from "../../src/guard/roots.js";
+import { writeTargets } from "../../src/guard/targets.js";
+
+const base = realpathSync(mkdtempSync(join(tmpdir(), "okfit-main-")));
+const rootPath = join(base, "shared");
+mkdirSync(rootPath);
+const where = "the project config (/p/okfit.toml)";
+
+const snapshotWith = (roots: ReadonlyArray<ReadOnlyRoot>): Snapshot => ({
+	version: 1,
+	envelope: { projectRoot: base, cliVersion: "1", roots, configFiles: [] },
+	stamps: [],
+});
+const checkout: ReadOnlyRoot = { path: rootPath, kind: "checkout", name: "shared", where };
+const deps = { snapshot: () => snapshotWith([checkout]), real: nodeRealPath };
+const request = (extra: Record<string, unknown>) => ({ cwd: base, project_dir: base, ...extra });
+
+const message = (path: string, kind: string) =>
+	[
+		`okfit: refusing to write ${path}.`,
+		`It is inside ${kind} "shared", which this project mounts read-only (access = "read" in ${where}).`,
+		'Make the change in that repository itself, or ask the user to set access = "read-write" for it if this project should write there.',
+	].join("\n");
+
+describe("decide", () => {
+	it.each(["Write", "Edit", "MultiEdit", "NotebookEdit"])("denies a %s into a read-only root", (tool) => {
+		const path = join(rootPath, "a.md");
+		expect(decide(request({ tool, file_path: path }), deps)).toEqual({
+			decision: "deny",
+			reason: message(path, "checkout"),
+		});
+	});
+	it("names a bundle root", () => {
+		const bundle: ReadOnlyRoot = { ...checkout, kind: "bundle" };
+		const path = join(rootPath, "a.md");
+		const verdict = decide(request({ tool: "Write", file_path: path }), {
+			...deps,
+			snapshot: () => snapshotWith([bundle]),
+		});
+		expect(verdict).toEqual({ decision: "deny", reason: message(path, "bundle") });
+	});
+	it("resolves a relative file_path against cwd", () => {
+		const verdict = decide(request({ tool: "Write", file_path: "shared/a.md" }), deps);
+		expect(verdict).toEqual({ decision: "deny", reason: message(join(base, "shared", "a.md"), "checkout") });
+	});
+	it("shows the resolved path, not a bare dot, for `cd <root> && rm -rf .`", () => {
+		const verdict = decide(request({ tool: "Bash", command: `cd ${rootPath} && rm -rf .` }), deps);
+		expect(verdict).toEqual({ decision: "deny", reason: message(rootPath, "checkout") });
+	});
+	it("denies a Bash redirect into the root, naming the target as written", () => {
+		const path = join(rootPath, "a.md");
+		const verdict = decide(request({ tool: "Bash", command: `echo hi > ${path}` }), deps);
+		expect(verdict).toEqual({ decision: "deny", reason: message(path, "checkout") });
+	});
+	it("names the second target when only it is under the root", () => {
+		const path = join(rootPath, "b.md");
+		const verdict = decide(request({ tool: "Bash", command: `touch ${join(base, "ok.md")} ${path}` }), deps);
+		expect(verdict).toEqual({ decision: "deny", reason: message(path, "checkout") });
+	});
+	it("allows a read and a write outside the root", () => {
+		expect(decide(request({ tool: "Bash", command: `cat ${join(rootPath, "a.md")}` }), deps)).toEqual({
+			decision: "allow",
+		});
+		expect(decide(request({ tool: "Write", file_path: join(base, "elsewhere.md") }), deps)).toEqual({
+			decision: "allow",
+		});
+	});
+	it("allows, without parsing the command, when the snapshot has no roots", () => {
+		const targets = vi.fn(writeTargets);
+		const verdict = decide(request({ tool: "Bash", command: `echo hi > ${join(rootPath, "a.md")}` }), {
+			...deps,
+			snapshot: () => snapshotWith([]),
+			targets,
+		});
+		expect(verdict).toEqual({ decision: "allow" });
+		expect(targets).not.toHaveBeenCalled();
+	});
+	it("allows when there is no snapshot", () => {
+		expect(
+			decide(request({ tool: "Write", file_path: join(rootPath, "a.md") }), { ...deps, snapshot: () => undefined }),
+		).toEqual({
+			decision: "allow",
+		});
+	});
+	it.each(["snapshot", "real"])("allows and reports once to onError when %s throws", (which) => {
+		const input = request({ tool: "Write", file_path: join(rootPath, "a.md") });
+		const boom = () => {
+			throw new Error("boom");
+		};
+		const onError = vi.fn();
+		expect(decide(input, { ...deps, [which]: boom, onError })).toEqual({ decision: "allow" });
+		expect(onError).toHaveBeenCalledTimes(1);
+	});
+	it.each(["Read", "Glob", "Grep", "SomethingElse"])(
+		"allows %s with a file_path without loading the snapshot",
+		(tool) => {
+			const snapshot = vi.fn(() => snapshotWith([checkout]));
+			expect(decide(request({ tool, file_path: join(rootPath, "a.md") }), { ...deps, snapshot })).toEqual({
+				decision: "allow",
+			});
+			expect(snapshot).not.toHaveBeenCalled();
+		},
+	);
+	it("denies a NotebookEdit carrying notebook_path", () => {
+		const path = join(rootPath, "n.ipynb");
+		expect(decide(request({ tool: "NotebookEdit", notebook_path: path }), deps)).toEqual({
+			decision: "deny",
+			reason: message(path, "checkout"),
+		});
+	});
+	it("lists the write tools", () => {
+		expect([...WRITE_TOOLS]).toEqual(["Write", "Edit", "MultiEdit", "NotebookEdit"]);
+	});
+	it.each([null, "x", {}, { tool: "Write", file_path: "/x/a.md", project_dir: base }, request({ tool: "Bash" })])(
+		"allows a malformed request %#",
+		(input) => {
+			expect(decide(input, deps)).toEqual({ decision: "allow" });
+		},
+	);
+});
+
+describe("denyReason", () => {
+	it("is the three exact lines with no trailing newline", () => {
+		expect(denyReason("/x/a.md", checkout)).toBe(message("/x/a.md", "checkout"));
+	});
+});
