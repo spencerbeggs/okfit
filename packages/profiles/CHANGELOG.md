@@ -1,5 +1,15 @@
 # @okfit/profiles
 
+## 0.16.3
+
+### Dependencies
+
+| Dependency | Type | Action | From | To |
+| --- | --- | --- | --- | --- |
+| @okfit/core | dependency | updated | 0.17.0 | 0.17.1 |
+| @effected/git | peerDependency | updated | ^0.36.0 | ^0.37.0 |
+| @effected/markdown | peerDependency | updated | ^0.34.0 | ^0.35.0 |
+
 ## 0.16.2
 
 ### Dependencies

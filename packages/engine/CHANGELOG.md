@@ -1,5 +1,31 @@
 # @okfit/engine
 
+## 0.24.1
+
+### Bug Fixes
+
+- A relative `.gitmodules` URL is now resolved against the same base git uses: the current branch's remote, else the only remote when exactly one is configured, else `origin`. Before, a project whose single remote was not named `origin` compared a mounted submodule against the wrong address.
+
+### Refactoring
+
+- The project's operation in progress, its unstaged paths, a checkout's origin as written and the submodule URL base are read through `@effected/git` members, replacing okfit's own marker-file reading and relative URL resolver.
+
+### Dependencies
+
+| Dependency | Type | Action | From | To |
+| --- | --- | --- | --- | --- |
+| @effected/app | dependency | updated | 0.39.0 | 0.40.0 |
+| @effected/config-file | dependency | updated | 0.34.0 | 0.35.0 |
+| @effected/files | dependency | updated | 0.7.0 | 0.8.0 |
+| @effected/git | dependency | updated | 0.36.0 | 0.37.0 |
+| @effected/kit | dependency | updated | 0.15.0 | 0.16.0 |
+| @effected/markdown | dependency | updated | 0.34.0 | 0.35.0 |
+| @effected/schemastore | dependency | updated | 0.35.0 | 0.35.1 |
+| @effected/toml | dependency | updated | 0.21.0 | 0.22.0 |
+| @effected/xdg | dependency | updated | 0.27.0 | 0.28.0 |
+| @okfit/core | dependency | updated | 0.17.0 | 0.17.1 |
+| @okfit/profiles | dependency | updated | 0.16.2 | 0.16.3 |
+
 ## 0.24.0
 
 ### Features
