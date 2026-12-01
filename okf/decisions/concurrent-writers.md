@@ -18,11 +18,11 @@ sources:
     title: The design questions this Decision answers.
 generated:
   by: okfit/claude-code
-  at: 2026-12-01T21:35:16Z
+  at: 2026-12-01T22:01:22Z
 status: draft
 x-okfit-integrity:
   generated:
-    body: 8cc0a2ec8dea3a26
+    body: d048927e49044f43
 ---
 
 # Agents submit per task and generated files are regenerated, not merged
@@ -63,7 +63,7 @@ commits, approvals for some paths. Two branches that each ran `sync` conflict in
   own pull request, unless it touches a path that pull request also touches, when
   it is held.
 - **Generated files are left out of the carried edits.** A change to `index.md`
-  or `log.md` in the agent's edits is not carried; `sync` regenerates them in the
+  or `log.md` inside a bundle root in the agent's edits is not carried; `sync` regenerates them in the
   worktree before the commit, so two checkouts submitting at once never conflict
   on them at the source.
 - While a pull request is in flight the checkout sits on its local `okf/local`

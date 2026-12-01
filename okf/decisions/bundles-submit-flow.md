@@ -1,7 +1,7 @@
 ---
 type: Decision
 title: okfit bundles submit carries a checkout's edits to its knowledge repository by the flow it declares, one pull request in flight per checkout
-description: "okfit bundles submit replays a writable checkout's finished edits onto the current remote branch in a temporary worktree, regenerates and validates there, and pushes a new branch with a pull request or pushes directly, per the repository's [contribute] table; the checkout is never reset, and each in-flight change is a local commit on okf/local."
+description: "okfit bundles submit replays a writable checkout's finished edits onto the current remote branch in a temporary worktree, regenerates and validates there, and pushes a new branch with a pull request or pushes directly, per the repository's [contribute] table; submit never resets or moves a checkout holding anything it did not collect, and each in-flight change is a local commit on okf/local."
 tags:
   - architecture
   - github
@@ -31,11 +31,11 @@ sources:
     title: The nine decisions this Decision records.
 generated:
   by: okfit/claude-code
-  at: 2026-12-01T21:35:16Z
+  at: 2026-12-01T22:01:22Z
 status: draft
 x-okfit-integrity:
   generated:
-    body: 59222becf089d234
+    body: 6e23cb528c356b82
 ---
 
 # okfit bundles submit carries a checkout's edits to its knowledge repository by the flow it declares, one pull request in flight per checkout
@@ -53,8 +53,9 @@ writers](concurrent-writers.md) says why generated files are regenerated, and
 
 ## Decision
 
-`okfit bundles submit [checkout...] --topic <slug> --title <text> [--body <text>]`
-is one command with these settled calls.
+`okfit bundles submit` is one command; its flags, `--check`, exit codes and the
+`okfit.bundles.submit/1` JSON document are in [CLI commands](../interfaces/cli-commands.md).
+These are the settled calls.
 
 - **Replay, not refuse.** The edits are replayed onto the current
   `origin/<followed branch>`, so edits made against an old pin still go out. A real
@@ -96,11 +97,12 @@ is one command with these settled calls.
   The push flow pushes to the checkout's followed branch; `branch` applies only to
   the pull-request flow.
 - **The branch is built off to the side.** Preflight, then the edits are collected
-  (tracked changes and untracked, non-ignored files relative to `HEAD`, generated
-  `index.md` and `log.md` left out), a temporary worktree outside the checkout is
-  added at `origin/<followed>`, the edits are applied three-way, `sync` runs on the
+  (tracked changes and untracked, non-ignored files relative to `HEAD`; `index.md`
+  and `log.md` inside a bundle root are generated and left out), a temporary worktree outside the checkout is
+  added at `origin/<followed>`, the edits are applied three-way, `sync` regenerates the index and log of the
   bundles they touch, and `validate` runs over every bundle the root config finds.
-  Only an error in a touched bundle blocks (`Invalid`); findings elsewhere are
+  Only an error in a touched bundle blocks (`Invalid`), as does a set-level
+  error or a touched directory that is no longer a bundle; findings elsewhere are
   notes, because the queue's `Validate` is the full gate. Then commit (signed or
   not), push a new branch (never an existing one, except to reuse a remote branch of
   the topic that already holds exactly this change), open the pull request with
@@ -121,14 +123,18 @@ is one command with these settled calls.
   It is read without the network; a submit refreshes it against GitHub and drops
   merged and closed entries. The record is written before the checkout moves, so
   a failed move never leaves an open pull request unrecorded.
-- **`checkout-moved`: never reset what a submit did not collect.** An existing
-  `okf/local` is never reset. A submit refuses (`checkout-moved`) when an in-flight
+- **`checkout-moved`: never reset what a submit did not collect.** A submit never resets an
+  existing `okf/local` that holds commits beyond `origin/<followed>` or an
+  in-flight local commit, and never moves a checkout holding anything it did not
+  collect (the move onto `okf/local` and the push flow's fast-forward both check
+  that the checkout still holds exactly the collected edits). A submit refuses (`checkout-moved`) when an in-flight
   local commit is no longer reachable from `HEAD`, when the checkout has left
   `okf/local` while commits are recorded, or when `okf/local` holds commits
   beyond `origin/<followed>` and the checkout is not on it. The checkout is moved
   only when it still holds exactly the edits that were collected (same `HEAD`,
   same paths, same bytes); otherwise it is left as it is.
-- **Refusals** happen before anything changes, each with a stable code:
+- **Refusals** happen before any change to the checkout or the remote (the
+  in-flight record may be refreshed first), each with a stable code:
   `read-only`, `unmanaged`, `not-present`, `invalid`, `no-contribute`,
   `invalid-contribute`, `untrusted-config`, `signing-not-set-up`, `no-token`,
   `rules-mismatch`, `origin-mismatch`, `mid-operation`, `invalid-topic`,

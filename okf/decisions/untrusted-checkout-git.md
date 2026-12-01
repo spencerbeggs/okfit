@@ -16,11 +16,11 @@ sources:
     title: How a checkout the boundary resolver refused gets no git command at all.
 generated:
   by: okfit/claude-code
-  at: 2026-12-01T21:35:16Z
+  at: 2026-12-01T22:01:22Z
 status: stable
 x-okfit-integrity:
   generated:
-    body: cd1b6878b168f89c
+    body: de4f16a18f165d80
   verified:
     by: human:spencer
     at: 2026-11-30T20:02:35Z
@@ -93,10 +93,11 @@ one resolver replaced them.
   and `includeIf.*` outright: a conditional include switches on only in a new
   worktree or on a new branch, which is exactly what submit creates. It also
   refuses `pull.rebase` and `branch.<n>.rebase` set to `interactive`, which would
-  start an editor. Every git call in the checkout carries `GIT_NO_LAZY_FETCH=1`,
-  so a read over a missing object never fetches, and every call that takes a path
-  list carries `GIT_LITERAL_PATHSPECS=1`, so a file named `beta/*.md` is not a
-  glob. Signing config is read only from global and system scope, with included
+  start an editor. Every git call that can read objects in the checkout carries
+  `GIT_NO_LAZY_FETCH=1`, so a read over a missing object never fetches (the
+  signing-config read does not yet). The local-commit `git add` of the carried
+  paths carries `GIT_LITERAL_PATHSPECS=1`, so a file named `beta/*.md` is not a
+  glob, and the replay's exclude list is glob-escaped instead. Signing config is read only from global and system scope, with included
   files followed, never the checkout's: `user.signingkey` and the program keys
   (`gpg.format`, `gpg.program`, `gpg.openpgp.program`, `gpg.x509.program`,
   `gpg.ssh.program`) are passed on the command line, a key no user scope sets
