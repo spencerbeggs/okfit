@@ -534,6 +534,15 @@ path = "kit"
 		assert.throws(() => decodeConfig({ contribute: { merge: "rebase" } }), /merge/);
 	});
 
+	it("decodes [submit] sign = true", () => {
+		assert.deepStrictEqual(decodeConfig({ submit: { sign: true } }).submit, { sign: true });
+		assert.deepStrictEqual(decodeConfig({ submit: {} }).submit, {});
+	});
+
+	it('rejects [submit] sign = "yes"', () => {
+		assert.throws(() => decodeConfig({ submit: { sign: "yes" } }), /sign/);
+	});
+
 	it("rejects a repo that does not normalise, at the top level, in a checkout and in a reference", () => {
 		assert.throws(() => decodeConfig({ repo: "not a repo" }), /not a repo/);
 		assert.throws(() => decodeConfig({ checkouts: { kit: { repo: "nonsense", path: "x" } } }), /nonsense/);

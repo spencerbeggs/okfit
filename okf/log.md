@@ -10,6 +10,7 @@
 * Updated Several bundles, mounted bundles and visibility
 * Updated The PostToolUse hook keeps only conformance blocking and the generated.by check, once the language server delivers lint and profile findings
 * Added pnpm Plugin
+* Updated okfit config file schema
 
 ## 2026-11-30
 

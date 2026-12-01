@@ -3,7 +3,7 @@ import { Git } from "@effected/git";
 import { GlobPattern } from "@effected/glob";
 import { ErrorText } from "@effected/kit";
 import { descend } from "@effected/walker";
-import type { Access } from "@okfit/core";
+import type { Access, ContributeConfig } from "@okfit/core";
 import { Diagnostic, OkfitConfig, Reference, RepoIdentity } from "@okfit/core";
 import type { Profile } from "@okfit/profiles";
 import { Effect, FileSystem, Option, Path, PlatformError, Runtime, Schema, Struct } from "effect";
@@ -121,6 +121,8 @@ export interface CheckoutEntry {
 	readonly state: "present" | "not-mounted" | "invalid";
 	readonly declaredIn: "project" | "local";
 	readonly purpose: Option.Option<string>;
+	/** The checkout's root `okfit.toml` `[contribute]` table; `None` when it has no readable root config or no such table. */
+	readonly contribute: Option.Option<ContributeConfig>;
 	/** The `repo` value exactly as the consumer wrote it (`owner/name` or a full URL); `repo` is its normalised identity. */
 	readonly repoRaw: string;
 	/**
@@ -257,6 +259,7 @@ const MISPLACED_KEYS = [
 	["repo", "consumer's config (the project's okfit.toml)"],
 	["bundle_set", "knowledge repository's root okfit.toml"],
 	["contribute", "knowledge repository's root okfit.toml"],
+	["submit", "consumer's config (the project's okfit.toml)"],
 ] as const;
 
 const narrower = (a: Access, b: Access): Access => (a === "read" || b === "read" ? "read" : "read-write");
@@ -1097,7 +1100,7 @@ export const resolveBundleSet = (
 			const declaredIn = origin("checkouts", name);
 			const purpose = purposeOf(name);
 			const localKeys = Object.keys(tableEntry(Option.getOrUndefined(resolved.localConfig)?.checkouts, name) ?? {});
-			checkouts.push({
+			const entry: Omit<CheckoutEntry, "contribute"> = {
 				name,
 				repo: normalised(checkout.repo),
 				path: dir,
@@ -1115,8 +1118,9 @@ export const resolveBundleSet = (
 				bundles: Option.fromNullishOr(checkout.bundles),
 				layout: Option.fromNullishOr(checkout.layout),
 				startHere: Option.fromNullishOr(checkout.start_here),
-			});
+			};
 			if (placed._tag === "leaves") {
+				checkouts.push({ ...entry, contribute: Option.none() });
 				issues.push(
 					...severityIssue(
 						consumerConfig,
@@ -1131,6 +1135,7 @@ export const resolveBundleSet = (
 			}
 
 			// A checkout is another repository's content: its root config is placed by the rule before it is read.
+			let contribute: ContributeConfig | undefined;
 			let candidates: ReadonlyArray<Candidate> = (checkout.bundles ?? []).map((n) => ({
 				name: n,
 				root: path.join(dir, n),
@@ -1216,7 +1221,9 @@ export const resolveBundleSet = (
 										},
 								);
 				}
+				if (rootConfig?.ok === true) contribute = rootConfig.config.contribute;
 			}
+			checkouts.push({ ...entry, contribute: Option.fromNullishOr(contribute) });
 			for (const candidate of candidates) {
 				let bundleAccess = access;
 				for (const [key, direct] of Object.entries(declared.bundles ?? {})) {

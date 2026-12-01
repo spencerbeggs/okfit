@@ -7,7 +7,7 @@ resource: ../../packages/core/src/OkfitConfig.ts
 status: stable
 generated:
   by: okfit/claude-code
-  at: 2026-11-30T04:22:37Z
+  at: 2026-12-01T18:38:38Z
 tags:
   - architecture
 verified:
@@ -43,7 +43,7 @@ verified:
     at: 2026-11-30T20:00:57Z
 x-okfit-integrity:
   generated:
-    body: 6f9ebcf0cf1bbf64
+    body: 7c03eb2214c709fb
   verified:
     by: human:spencer
     at: 2026-11-30T20:00:57Z
@@ -128,7 +128,8 @@ resolves against that config's project root.
 | `[bundles.<name>]` | A bundle declared directly: `path`, optional `access`. Every bundle other than `[bundle]` carries its own `okfit.toml`. |
 | `[checkouts.<name>]` | A repository present here: `repo`, `path`, optional `kind` (`submodule`, `clone` or `path`; default `path`), `url` (where to fetch from), `bundles` (which of its bundles to take; default every one its root config discovers), `access` (default `read`), `purpose`, `layout`, `start_here`. |
 | `[references.<name>]` | What `<name>:` means in this bundle: `repo`, and an optional `path`, a relative directory inside that repository (no leading `/`, drive letter, backslash, `.` or `..` segment). |
-| `[contribute]` | How to contribute to a knowledge repository: `flow` (`pull-request` or `push`), `branch`, `merge` (`auto-squash`, `squash` or `none`), `signed`, `needs_approval`. Parsed and not acted on. |
+| `[contribute]` | How to contribute to a knowledge repository: `flow` (`pull-request` or `push`), `branch`, `merge` (`auto-squash`, `squash` or `none`), `signed`, `needs_approval`. `okfit bundles submit` reads it from a checkout's root config (`CheckoutEntry.contribute`). |
+| `[submit]` | How `okfit bundles submit` behaves for this project: `sign` (boolean), sign submitted commits even when the knowledge repository does not require it. |
 
 A key named `constructor`, `prototype` or `__proto__` is ordinary data: the config merge of a project file and its local
 file keeps it as an own key, and okfit reads name-keyed tables by own property, so `[checkouts.constructor]` or a type,
@@ -142,12 +143,12 @@ Which file each belongs in:
 
 | File | Keys |
 | --- | --- |
-| The consumer's config (committed) | `repo`, `[bundle]`, `[bundles]`, `[checkouts]`, `[bundle_set]` (a knowledge repository also keeps it in its root config) |
-| The local file (ignored) | any key; typically a checkout or bundle private to one machine |
+| The consumer's config (committed) | `repo`, `[bundle]`, `[bundles]`, `[checkouts]`, `[bundle_set]` (a knowledge repository also keeps it in its root config), `[submit]` |
+| The local file (ignored) | any key, `[submit]` included; typically a checkout or bundle private to one machine |
 | A mounted bundle's own `okfit.toml` | `[bundle]` (`path = "."`, `profile`, `non_concepts`), `[lint]`, `[types]`, `[tags]`, `[actors]`, `[lifecycle]`, `[concepts]`, `[references]` |
 | A knowledge repository's root `okfit.toml` | `[bundle_set]`, `[contribute]` |
 
-`bundles`, `checkouts` and `repo` in a mounted bundle's own config, and
+`bundles`, `checkouts`, `repo` and `submit` in a mounted bundle's own config, and
 `bundle_set` and `contribute` outside a knowledge repository's root config, are
 ignored with `config-misplaced-key` ([which config
 governs](../decisions/config-authority.md)). The default `bundle.path` of `okf`

@@ -628,6 +628,19 @@ export const okfitConfigFields = Schema.Struct({
 			description: "How to contribute to this knowledge repository.",
 		}),
 	),
+	submit: Schema.optionalKey(
+		Schema.Struct({
+			sign: Schema.optionalKey(
+				Schema.Boolean.annotate({
+					title: "Sign commits",
+					description: "Sign submitted commits even when the knowledge repository does not require it.",
+				}),
+			),
+		}).annotate({
+			title: "Submit",
+			description: "How okfit bundles submit behaves for this project.",
+		}),
+	),
 	extensions: Schema.Record(Schema.String, Schema.Unknown),
 });
 
@@ -693,6 +706,7 @@ export const okfitConfigDocumentFields = Schema.StructWithRest(
 		checkouts: okfitConfigFields.fields.checkouts,
 		references: okfitConfigFields.fields.references,
 		contribute: okfitConfigFields.fields.contribute,
+		submit: okfitConfigFields.fields.submit,
 		concepts: okfitConfigFields.fields.concepts,
 		lifecycle: okfitConfigFields.fields.lifecycle,
 		actors: okfitConfigFields.fields.actors,
@@ -714,6 +728,12 @@ export const okfitConfigDocumentFields = Schema.StructWithRest(
  * @public
  */
 export type OkfitConfig = typeof okfitConfigFields.Type;
+
+/**
+ * A knowledge repository's `[contribute]` table: how a change reaches it.
+ * @public
+ */
+export type ContributeConfig = NonNullable<OkfitConfig["contribute"]>;
 
 /**
  * The field shape behind `OkfitConfig`, exported type-only so the barrel can

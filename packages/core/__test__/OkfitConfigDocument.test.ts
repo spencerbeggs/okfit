@@ -39,7 +39,7 @@ const document = () =>
 const properties = () => document().properties as Record<string, Record<string, unknown>>;
 
 describe("okfitConfigDocumentFields", () => {
-	it("drops extensions and keeps the other thirteen top-level keys", () => {
+	it("drops extensions and keeps the other fourteen top-level keys", () => {
 		assert.deepStrictEqual(Object.keys(properties()).sort(), [
 			"actors",
 			"bundle",
@@ -53,6 +53,7 @@ describe("okfitConfigDocumentFields", () => {
 			"okf_version",
 			"references",
 			"repo",
+			"submit",
 			"tags",
 			"types",
 		]);
