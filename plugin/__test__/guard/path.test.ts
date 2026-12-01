@@ -114,8 +114,58 @@ describe("rootOf", () => {
 	});
 });
 
+describe("rootOf with dangling symbolic links", () => {
+	it("matches a dangling link outside the root that points to a not-yet-existing file inside it", () => {
+		const link = join(outside, "dangling.md");
+		symlinkSync(join(root, "not-yet.md"), link);
+		expect(match(link)).toBeDefined();
+	});
+
+	it("resolves a relative link target against the link's own directory", () => {
+		const link = join(outside, "rel.md");
+		symlinkSync(join("..", "mounts", "ref", "not-yet.md"), link);
+		expect(match(link)).toBeDefined();
+	});
+
+	it("follows a chain of dangling links and a dangling link in a parent component", () => {
+		symlinkSync(join(root, "deep", "x.md"), join(outside, "hop2.md"));
+		symlinkSync(join(outside, "hop2.md"), join(outside, "hop1.md"));
+		expect(match(join(outside, "hop1.md"))).toBeDefined();
+		symlinkSync(join(root, "newdir"), join(outside, "dirlink2"));
+		expect(match(join(outside, "dirlink2", "f.md"))).toBeDefined();
+	});
+
+	it("does not match a dangling link that points outside the root", () => {
+		const link = join(outside, "away.md");
+		symlinkSync(join(outside, "nowhere.md"), link);
+		expect(match(link)).toBeUndefined();
+	});
+
+	it("returns without hanging and matches nothing for a link loop", () => {
+		symlinkSync(join(outside, "loop-b"), join(outside, "loop-a"));
+		symlinkSync(join(outside, "loop-a"), join(outside, "loop-b"));
+		expect(match(join(outside, "loop-a"))).toBeUndefined();
+		expect(match(join(outside, "loop-a", "f.md"))).toBeUndefined();
+	});
+
+	it("uses an injected readlink", () => {
+		const read = (path: string): string | undefined => (path === "/virtual/link" ? join(root, "z.md") : undefined);
+		expect(rootOf("/virtual/link", "/", [rootAt(root)], nodeRealPath, read)).toBeDefined();
+	});
+});
+
 describe("nodeRealPath", () => {
 	it("returns undefined for a path that does not exist", () => {
 		expect(nodeRealPath(join(tmp, "missing"))).toBeUndefined();
+	});
+});
+
+describe("rootOf at the filesystem root", () => {
+	// Only "/" and /oo exist, so no test writes at "/".
+	const real = (path: string): string | undefined => (path === "/" || path === "/oo" ? path : undefined);
+
+	it("keeps the whole first component when the deepest existing ancestor is /", () => {
+		expect(rootOf("/foo", "/", [rootAt("/oo")], real)).toBeUndefined();
+		expect(rootOf("/oo/x", "/", [rootAt("/oo")], real)).toBeDefined();
 	});
 });

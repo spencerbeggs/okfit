@@ -222,3 +222,26 @@ _big_bash_fixture() {
 		[ "$(printf '%s\n' "$stderr" | wc -l | tr -d ' ')" = 1 ]
 	done
 }
+
+@test "OKFIT_HOOKS=off makes a Write into a read-only checkout a noop and never calls the CLI" {
+	for target in $TARGETS; do
+		rm -rf "$STUB_DIR/calls"
+		_run "$target" "$(_claude_input Write "$(jq -nc --arg p "$RO/a.md" '{file_path: $p, content: "x"}')")" OKFIT_HOOKS=off
+		assert_hook_exit 0
+		assert_hook_noop
+		[ -z "$stderr" ]
+		[ "$(_calls)" = 0 ]
+	done
+}
+
+@test "run as 'bash guard.sh' from its own directory (no slash in \$0) it still finds its siblings and denies" {
+	local dir="$PLUGIN_DIR/builds/claude/hooks/pre-tool-use"
+	local fixture
+	fixture="$(_claude_input Write "$(jq -nc --arg p "$RO/a.md" '{file_path: $p, content: "x"}')")"
+	run --separate-stderr env -i PATH="$PATH" HOME="$BATS_TEST_TMPDIR/home" \
+		XDG_STATE_HOME="$BATS_TEST_TMPDIR/state" CLAUDE_PLUGIN_ROOT="$PLUGIN_DIR/builds/claude" \
+		CLAUDE_PROJECT_DIR="$PROJECT" OKFIT_CLI_CMD="$STUB_DIR/okfit" TMPDIR="$TMPDIR" \
+		bash -c 'cd "$1" && exec bash guard.sh <"$2"' _ "$dir" "$fixture"
+	[ "$status" -eq 0 ]
+	assert_denied claude "$RO/a.md"
+}

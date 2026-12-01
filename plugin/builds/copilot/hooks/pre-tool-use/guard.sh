@@ -17,10 +17,23 @@
 # environment: values move only through pipes and shell variables. There is no
 # `set -e`: every step that can fail ends in a noop with one `okfit: ` line.
 
+# This script's own directory: `bash guard.sh` leaves $0 without a slash.
+case "$0" in
+*/*) dir="${0%/*}" ;;
+*) dir="." ;;
+esac
+
 # The pluginfinity library reads the event from stdin, reports a failure of its
 # own as a logged no-op, and exits 0.
 # shellcheck source=/dev/null
-. "${0%/*}/../lib/pluginfinity/hook.sh"
+. "$dir/../lib/pluginfinity/hook.sh"
+
+# Kill switch, as in the other hooks.
+case "${OKFIT_HOOKS:-}" in off)
+	hook_noop
+	exit 0
+	;;
+esac
 
 allow() { # reason
 	[ -z "${1:-}" ] || echo "okfit: $1 the access guard is allowing this call." >&2
@@ -61,7 +74,7 @@ request=$(printf '%s' "$envelope" | jq -c --arg project_dir "$project_dir" '
 command -v node >/dev/null 2>&1 || allow "Node.js not found;"
 
 # The script always exits 0 and prints one verdict line; anything else is an allow.
-verdict=$(printf '%s' "$request" | node "${0%/*}/guard.mjs") || verdict=""
+verdict=$(printf '%s' "$request" | node "$dir/guard.mjs") || verdict=""
 case "$verdict" in
 '{"decision":"allow"}')
 	hook_noop

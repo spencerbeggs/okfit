@@ -1,10 +1,10 @@
-import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { stdin, stdout } from "node:process";
 import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { tmpdir, userInfo } from "node:os";
-import { dirname, isAbsolute, join, posix, resolve as resolve$1, sep } from "node:path";
+import { dirname, isAbsolute, join, posix, relative, resolve as resolve$1, sep } from "node:path";
 // src/guard/roots.ts
 const isRecord$1 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 const asArray = (value) => Array.isArray(value) ? value : [];
@@ -225,16 +225,36 @@ const within = (candidate, base) => {
 	const prefix = base.endsWith(sep) ? base : base + sep;
 	return candidate.startsWith(prefix);
 };
-/** The real path of the deepest existing ancestor of `absolute`, with the unresolved remainder appended. */
-const realWithRemainder = (absolute, real) => {
+const nodeReadLink = (path) => {
+	try {
+		return readlinkSync(path);
+	} catch {
+		return;
+	}
+};
+/** How many dangling links one target may pass through before it is given up on (a loop never resolves). */
+const MAX_LINK_HOPS = 16;
+/**
+* The real path of the deepest existing ancestor of `absolute`, with the unresolved remainder appended. A
+* component that does not exist but is a dangling symbolic link is replaced by its target, so a write through it
+* is judged where it would land. Gives up and returns `absolute` after `hops` links.
+*/
+const realWithRemainder = (absolute, real, readLink, hops) => {
 	let current = absolute;
 	let remainder = "";
 	for (;;) {
 		const resolved = real(current);
 		if (resolved !== void 0) return remainder === "" ? resolved : join(resolved, remainder);
+		const link = readLink(current);
+		if (link !== void 0) {
+			if (hops <= 0) return absolute;
+			const landed = realWithRemainder(resolve$1(dirname(current), link), real, readLink, hops - 1);
+			return remainder === "" ? landed : join(landed, remainder);
+		}
 		const parent = dirname(current);
 		if (parent === current) return absolute;
-		remainder = remainder === "" ? current.slice(parent.length + 1) : join(current.slice(parent.length + 1), remainder);
+		const piece = relative(parent, current);
+		remainder = remainder === "" ? piece : join(piece, remainder);
 		current = parent;
 	}
 };
@@ -243,9 +263,9 @@ const realWithRemainder = (absolute, real) => {
 * path (the real path of its deepest existing ancestor plus the remainder), is the root's path or real path, or
 * lies beneath one of them. A root that does not exist matches nothing.
 */
-const rootOf = (target, cwd, roots, real) => {
+const rootOf = (target, cwd, roots, real, readLink = nodeReadLink) => {
 	const written = resolve$1(isAbsolute(target) ? target : join(cwd, target));
-	const candidates = [written, realWithRemainder(written, real)];
+	const candidates = [written, realWithRemainder(written, real, readLink, MAX_LINK_HOPS)];
 	for (const root of roots) {
 		const realRoot = real(root.path);
 		if (realRoot === void 0) continue;
