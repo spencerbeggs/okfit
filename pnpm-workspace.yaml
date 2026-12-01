@@ -20,6 +20,10 @@ packages:
   - vscode
   - website
 permissions:
+  "@rspress/core":
+    skills: false
+  rolldown-pnpm-config:
+    skills: true
   tsdown:
     skills: true
 skills:

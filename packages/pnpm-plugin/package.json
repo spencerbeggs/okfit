@@ -1,0 +1,52 @@
+{
+	"name": "@okfit/pnpm-plugin-okfit",
+	"version": "0.0.0",
+	"private": true,
+	"description": "pnpm config dependency serving the okfit catalogs.",
+	"keywords": ["pnpm", "pnpm-plugin", "config-dependency", "catalog", "vitest", "vitest-agent"],
+	"homepage": "https://github.com/spencerbeggs/okfit/tree/main/packages/pnpm-plugin-okfit#readme",
+	"bugs": {
+		"url": "https://github.com/spencerbeggs/okfit/issues"
+	},
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/spencerbeggs/okfit.git",
+		"directory": "packages/pnpm-plugin"
+	},
+	"license": "MIT",
+	"author": {
+		"name": "C. Spencer Beggs",
+		"email": "spencer@beggs.codes",
+		"url": "https://spencerbeg.gs"
+	},
+	"type": "module",
+	"exports": {
+		".": "./src/index.ts",
+		"./package.json": "./package.json"
+	},
+	"scripts": {
+		"build": "effected package build",
+		"catalog:check": "rolldown-pnpm-config sync lib/configs/pnpm-config.plugin.ts --check",
+		"catalog:sync": "rolldown-pnpm-config sync lib/configs/pnpm-config.plugin.ts",
+		"pnpm:export": "cd lib/configs && rolldown-pnpm-config export",
+		"pnpm:preview": "cd lib/configs && rolldown-pnpm-config preview",
+		"pnpm:up": "rolldown-pnpm-config upgrade lib/configs/pnpm-config.plugin.ts",
+		"types:check": "tsc --noEmit"
+	},
+	"devDependencies": {
+		"@effected/plugin": "catalog:effected",
+		"@types/node": "catalog:effected",
+		"effect": "catalog:effected",
+		"rolldown-pnpm-config": "^4.1.1",
+		"typescript": "catalog:effected"
+	},
+	"engines": {
+		"node": ">=24.11.0"
+	},
+	"publishConfig": {
+		"access": "public",
+		"targets": {
+			"npm": true
+		}
+	}
+}
