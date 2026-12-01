@@ -6,7 +6,7 @@ import { defaultCacheDir, loadSnapshot, runContext } from "./cache.js";
 import type { RealPath } from "./path.js";
 import { nodeRealPath, rootOf } from "./path.js";
 import type { ReadOnlyRoot } from "./roots.js";
-import { readEnvelope } from "./roots.js";
+import { isRecord, readEnvelope } from "./roots.js";
 import { writeTargets } from "./targets.js";
 
 export interface GuardRequest {
@@ -45,8 +45,8 @@ export const denyReason = (path: string, root: ReadOnlyRoot): string =>
 	].join("\n");
 
 const asRequest = (value: unknown): GuardRequest | undefined => {
-	if (typeof value !== "object" || value === null) return undefined;
-	const r = value as Record<string, unknown>;
+	if (!isRecord(value)) return undefined;
+	const r = value;
 	if (typeof r.tool !== "string" || typeof r.cwd !== "string" || typeof r.project_dir !== "string") return undefined;
 	return {
 		tool: r.tool,

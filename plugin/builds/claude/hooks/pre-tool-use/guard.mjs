@@ -6,13 +6,14 @@ import { createHash, randomBytes } from "node:crypto";
 import { tmpdir, userInfo } from "node:os";
 import { dirname, isAbsolute, join, posix, relative, resolve as resolve$1, sep } from "node:path";
 // src/guard/roots.ts
-const isRecord$1 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+/** A plain object (not an array, not null). */
+const isRecord = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 const asArray = (value) => Array.isArray(value) ? value : [];
-const readSource = (value) => isRecord$1(value) && typeof value.path === "string" && typeof value.tier === "string" ? {
+const readSource = (value) => isRecord(value) && typeof value.path === "string" && typeof value.tier === "string" ? {
 	path: value.path,
 	tier: value.tier
 } : void 0;
-const readEntry = (value) => isRecord$1(value) && typeof value.name === "string" && typeof value.path === "string" && typeof value.access === "string" ? {
+const readEntry = (value) => isRecord(value) && typeof value.name === "string" && typeof value.path === "string" && typeof value.access === "string" ? {
 	name: value.name,
 	path: value.path,
 	access: value.access,
@@ -25,10 +26,11 @@ const whereText = (declaredIn, sources) => {
 	const same = sources.filter((source) => source.tier === tier);
 	return same.length === 1 && same[0] !== void 0 ? `${label} (${same[0].path})` : label;
 };
+/** Whether `path` is `root` or lies beneath it, by path segments. */
 const isInside = (path, root) => path === root || path.startsWith(root.endsWith(sep) ? root : root + sep);
 /** `undefined` when the value is not a context envelope (no string `project_root`). */
 const readEnvelope = (value) => {
-	if (!isRecord$1(value) || typeof value.project_root !== "string") return void 0;
+	if (!isRecord(value) || typeof value.project_root !== "string") return void 0;
 	const projectRoot = value.project_root;
 	const sources = asArray(value.config_sources).map(readSource).filter(defined);
 	const roots = [];
@@ -64,7 +66,6 @@ const readEnvelope = (value) => {
 };
 // src/guard/cache.ts
 const TTL_MS = 6e4;
-const isRecord = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 const isStringArray = (value) => Array.isArray(value) && value.every((item) => typeof item === "string");
 const isEnvelope = (value) => isRecord(value) && typeof value.projectRoot === "string" && typeof value.cliVersion === "string" && isStringArray(value.configFiles) && Array.isArray(value.roots) && value.roots.every((root) => isRecord(root) && typeof root.path === "string" && (root.kind === "checkout" || root.kind === "bundle") && typeof root.name === "string" && typeof root.where === "string");
 const isStored = (value) => isRecord(value) && value.version === 1 && typeof value.at === "number" && (value.envelope === null || isEnvelope(value.envelope)) && Array.isArray(value.stamps) && value.stamps.every((stamp) => isRecord(stamp) && typeof stamp.path === "string" && (stamp.mtimeMs === null || typeof stamp.mtimeMs === "number"));
@@ -220,11 +221,6 @@ const nodeRealPath = (path) => {
 		return;
 	}
 };
-const within = (candidate, base) => {
-	if (candidate === base) return true;
-	const prefix = base.endsWith(sep) ? base : base + sep;
-	return candidate.startsWith(prefix);
-};
 const nodeReadLink = (path) => {
 	try {
 		return readlinkSync(path);
@@ -270,7 +266,7 @@ const rootOf = (target, cwd, roots, real, readLink = nodeReadLink) => {
 		const realRoot = real(root.path);
 		if (realRoot === void 0) continue;
 		const bases = [resolve$1(root.path), realRoot];
-		if (candidates.some((candidate) => bases.some((base) => within(candidate, base)))) return root;
+		if (candidates.some((candidate) => bases.some((base) => isInside(candidate, base)))) return root;
 	}
 };
 // ../node_modules/.pnpm/effect@4.1.7/node_modules/effect/dist/Pipeable.js
@@ -15347,13 +15343,14 @@ const targetDirectory = {
 	short: "tS",
 	long: ["--target-directory", "--suffix"]
 };
-/** `cp` and `ln`: the destination is `-t DIR`, else the last of two or more operands. */
-const destinationOnly = (spec) => (args) => {
-	const parsed = parseArgs(args, spec);
+/** The destination of `cp`, `ln` and `install`: `-t DIR`, else the last of two or more operands. */
+const destinationOf = (parsed) => {
 	const directory = optionValue(parsed, "t", "--target-directory");
 	if (directory.present) return paths([directory.value]);
 	return parsed.operands.length >= 2 ? paths([parsed.operands[parsed.operands.length - 1]]) : [];
 };
+/** `cp` and `ln`. */
+const destinationOnly = (spec) => (args) => destinationOf(parseArgs(args, spec));
 const readMove = (args) => {
 	const parsed = parseArgs(args, targetDirectory);
 	return paths([optionValue(parsed, "t", "--target-directory").value, ...parsed.operands]);
@@ -15370,10 +15367,7 @@ const readInstall = (args) => {
 			"--context"
 		]
 	});
-	if (hasFlag(parsed, "d", "--directory")) return paths(parsed.operands);
-	const directory = optionValue(parsed, "t", "--target-directory");
-	if (directory.present) return paths([directory.value]);
-	return parsed.operands.length >= 2 ? paths([parsed.operands[parsed.operands.length - 1]]) : [];
+	return hasFlag(parsed, "d", "--directory") ? paths(parsed.operands) : destinationOf(parsed);
 };
 const readDd = (args) => paths(args.map((arg) => arg?.startsWith("of=") ? arg.slice(3) : void 0));
 const readSed = (args) => {
@@ -15528,10 +15522,10 @@ const nestingAfter = (words, nesting) => {
 		if (COMPOUND_OPEN.has(text)) level++;
 		else if (COMPOUND_CLOSE.has(text)) level = Math.max(0, level - 1);
 		else if (COMPOUND_NEUTRAL.has(text)) continue;
-		else if (COMPOUND_HEAD.has(text)) return { nesting: level + 1 };
+		else if (COMPOUND_HEAD.has(text)) return level + 1;
 		else break;
 	}
-	return { nesting: level };
+	return level;
 };
 /** Whether the text between two segments holds a `)`: a group may have closed there. */
 const gapClosesGroup = (source, from, to) => source.slice(from, to).includes(")");
@@ -15597,7 +15591,7 @@ const collect = (source, cwd, depth, collector) => {
 				dirty.push(false);
 			}
 			if (ambiguous) for (let level = before; level <= depthNow; level++) frames[level] = void 0;
-			nesting = nestingAfter(segment.words, nesting).nesting;
+			nesting = nestingAfter(segment.words, nesting);
 			if (poisoned) frames.fill(void 0);
 			const current = frames[frames.length - 1];
 			here.push(current);
@@ -15676,7 +15670,7 @@ const denyReason = (path, root) => [
 	"Make the change in that repository itself, or ask the user to set access = \"read-write\" for it if this project should write there."
 ].join("\n");
 const asRequest = (value) => {
-	if (typeof value !== "object" || value === null) return void 0;
+	if (!isRecord(value)) return void 0;
 	const r = value;
 	if (typeof r.tool !== "string" || typeof r.cwd !== "string" || typeof r.project_dir !== "string") return void 0;
 	return {

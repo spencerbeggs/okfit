@@ -106,13 +106,15 @@ const allOperands =
 
 const targetDirectory = { short: "tS", long: ["--target-directory", "--suffix"] } as const;
 
-/** `cp` and `ln`: the destination is `-t DIR`, else the last of two or more operands. */
-const destinationOnly = (spec: OptionSpec) => (args: ReadonlyArray<Arg>) => {
-	const parsed = parseArgs(args, spec);
+/** The destination of `cp`, `ln` and `install`: `-t DIR`, else the last of two or more operands. */
+const destinationOf = (parsed: ParsedArgs): ReadonlyArray<string> => {
 	const directory = optionValue(parsed, "t", "--target-directory");
 	if (directory.present) return paths([directory.value]);
 	return parsed.operands.length >= 2 ? paths([parsed.operands[parsed.operands.length - 1]]) : [];
 };
+
+/** `cp` and `ln`. */
+const destinationOnly = (spec: OptionSpec) => (args: ReadonlyArray<Arg>) => destinationOf(parseArgs(args, spec));
 
 const readMove = (args: ReadonlyArray<Arg>): ReadonlyArray<string> => {
 	const parsed = parseArgs(args, targetDirectory);
@@ -124,10 +126,7 @@ const readInstall = (args: ReadonlyArray<Arg>): ReadonlyArray<string> => {
 		short: "mogtS",
 		long: ["--mode", "--owner", "--group", "--target-directory", "--suffix", "--context"],
 	});
-	if (hasFlag(parsed, "d", "--directory")) return paths(parsed.operands);
-	const directory = optionValue(parsed, "t", "--target-directory");
-	if (directory.present) return paths([directory.value]);
-	return parsed.operands.length >= 2 ? paths([parsed.operands[parsed.operands.length - 1]]) : [];
+	return hasFlag(parsed, "d", "--directory") ? paths(parsed.operands) : destinationOf(parsed);
 };
 
 const readDd = (args: ReadonlyArray<Arg>): ReadonlyArray<string> =>
@@ -219,7 +218,7 @@ const COMPOUND_NEUTRAL: ReadonlySet<string> = new Set(["then", "elif", "else", "
 const COMPOUND_HEAD: ReadonlySet<string> = new Set(["for", "case", "select", "function"]);
 
 /** How a segment's leading shell keywords move the compound-command nesting. */
-const nestingAfter = (words: ReadonlyArray<ShellWord>, nesting: number): { nesting: number } => {
+const nestingAfter = (words: ReadonlyArray<ShellWord>, nesting: number): number => {
 	let level = nesting;
 	for (const word of words) {
 		const text = literalOf(word);
@@ -227,10 +226,10 @@ const nestingAfter = (words: ReadonlyArray<ShellWord>, nesting: number): { nesti
 		if (COMPOUND_OPEN.has(text)) level++;
 		else if (COMPOUND_CLOSE.has(text)) level = Math.max(0, level - 1);
 		else if (COMPOUND_NEUTRAL.has(text)) continue;
-		else if (COMPOUND_HEAD.has(text)) return { nesting: level + 1 };
+		else if (COMPOUND_HEAD.has(text)) return level + 1;
 		else break;
 	}
-	return { nesting: level };
+	return level;
 };
 
 /** Whether the text between two segments holds a `)`: a group may have closed there. */
@@ -323,8 +322,7 @@ const collect = (source: string, cwd: Cwd, depth: number, collector: Collector):
 			}
 			if (ambiguous) for (let level = before; level <= depthNow; level++) frames[level] = undefined;
 
-			const leading = nestingAfter(segment.words, nesting);
-			nesting = leading.nesting;
+			nesting = nestingAfter(segment.words, nesting);
 			if (poisoned) frames.fill(undefined);
 
 			const current = frames[frames.length - 1];

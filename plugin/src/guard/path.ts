@@ -1,6 +1,7 @@
 import { readlinkSync, realpathSync } from "node:fs";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import type { ReadOnlyRoot } from "./roots.js";
+import { isInside } from "./roots.js";
 
 /** The real path of `path`, or `undefined` when it does not exist. */
 export type RealPath = (path: string) => string | undefined;
@@ -11,12 +12,6 @@ export const nodeRealPath: RealPath = (path) => {
 	} catch {
 		return undefined;
 	}
-};
-
-const within = (candidate: string, base: string): boolean => {
-	if (candidate === base) return true;
-	const prefix = base.endsWith(sep) ? base : base + sep;
-	return candidate.startsWith(prefix);
 };
 
 /** The target of the symbolic link at `path`, or `undefined` when `path` is not a link or does not exist. */
@@ -76,7 +71,7 @@ export const rootOf = (
 		const realRoot = real(root.path);
 		if (realRoot === undefined) continue;
 		const bases = [resolve(root.path), realRoot];
-		if (candidates.some((candidate) => bases.some((base) => within(candidate, base)))) return root;
+		if (candidates.some((candidate) => bases.some((base) => isInside(candidate, base)))) return root;
 	}
 	return undefined;
 };

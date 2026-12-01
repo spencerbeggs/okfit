@@ -4,7 +4,7 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, sta
 import { tmpdir, userInfo } from "node:os";
 import { dirname, join } from "node:path";
 import type { Envelope } from "./roots.js";
-import { readEnvelope } from "./roots.js";
+import { isRecord, readEnvelope } from "./roots.js";
 
 export interface Snapshot {
 	readonly version: 1;
@@ -32,9 +32,6 @@ interface Stored {
 }
 
 const TTL_MS = 60_000;
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-	typeof value === "object" && value !== null && !Array.isArray(value);
 
 const isStringArray = (value: unknown): value is ReadonlyArray<string> =>
 	Array.isArray(value) && value.every((item) => typeof item === "string");

@@ -26,7 +26,8 @@ interface Entry {
 	readonly declaredIn: string;
 }
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
+/** A plain object (not an array, not null). */
+export const isRecord = (value: unknown): value is Record<string, unknown> =>
 	typeof value === "object" && value !== null && !Array.isArray(value);
 
 const asArray = (value: unknown): ReadonlyArray<unknown> => (Array.isArray(value) ? value : []);
@@ -58,7 +59,8 @@ const whereText = (declaredIn: string, sources: ReadonlyArray<Source>): string =
 	return same.length === 1 && same[0] !== undefined ? `${label} (${same[0].path})` : label;
 };
 
-const isInside = (path: string, root: string): boolean =>
+/** Whether `path` is `root` or lies beneath it, by path segments. */
+export const isInside = (path: string, root: string): boolean =>
 	path === root || path.startsWith(root.endsWith(sep) ? root : root + sep);
 
 /** `undefined` when the value is not a context envelope (no string `project_root`). */
