@@ -7,7 +7,7 @@ resource: ../../packages/cli/README.md
 status: stable
 generated:
   by: okfit/claude-code
-  at: 2026-12-01T22:20:43Z
+  at: 2026-12-01T22:32:04Z
 tags:
   - architecture
 verified:
@@ -59,7 +59,7 @@ verified:
     at: 2026-11-30T20:00:57Z
 x-okfit-integrity:
   generated:
-    body: 8bb27031fdf2eaa2
+    body: 7b6cb2519106f297
   verified:
     by: human:spencer
     at: 2026-11-30T20:00:57Z
@@ -169,7 +169,7 @@ Per command, over several bundles:
   outside it), `kind`, `managed`, `access`, `state` (`present`, `not-mounted`,
   `invalid`), `declared_in`, and, when set, `purpose`, `layout`, `start_here`
   and `bundles` (the declared selection), and `blocked` (`leftover-module`, `config` or `not-initialized`: why `okfit bundles
-  mount` would not act on it). A managed, present, `read-write` checkout whose repository declares `[contribute]` also has `submit`: `{ flow, sign, rules, mismatches }`, where `flow` is `pull-request` or `push`, `sign` whether its commits are signed, `rules` is `checked` when GitHub's live branch rules were read and `not-checked` otherwise (no token, offline, no permission, not on GitHub, a read past 2 seconds), and `mismatches` is one sentence for each way the policy and those rules disagree. The followed branch is the declared `branch`, else what the checkout holds on disk, never the remote; nothing is written or fetched, and a checkout whose own git config okfit will not run git under has no `submit`. The key is omitted, never an empty
+  mount` would not act on it). A managed, present, `read-write` checkout whose repository declares `[contribute]` also has `submit`: `{ flow, sign, rules, mismatches }`, where `flow` is `pull-request` or `push`, `sign` whether its commits are signed, `rules` is `checked` when GitHub's live branch rules were read and `not-checked` otherwise (no token, offline, no permission, not on GitHub, a read past 2 seconds), and `mismatches` is one sentence for each way the policy and those rules disagree. The followed branch is the declared `branch`, else what the checkout holds on disk, never the remote; the pass shares one 4-second deadline (a checkout not finished by it has no `submit`), nothing is written inside any checkout or repository (GitHub's rules are cached under the user cache directory), and a checkout that is `invalid`, `blocked`, or whose own git config okfit will not run git under has no `submit`. The key is omitted, never an empty
   array, when the config declares no checkouts, so every other envelope is
   unchanged. The state agrees with `okfit bundles`: a declaration the list reports as invalid is `invalid`
   (`blocked: config`) and a missing submodule with a left-over module directory is `not-mounted` with

@@ -103,6 +103,27 @@ layer(submitPlatform)("contributionRules", (it) => {
 				assert.include(markersIn(markers), "fsmonitor");
 			}).pipe(Effect.provide(fakeGitHub().layer)),
 	);
+
+	for (const [label, over] of [
+		["a report-invalid checkout", { state: "invalid" as const, blocked: "config" as const }],
+		["a not-initialized checkout", { blocked: "not-initialized" as const }],
+	] as const) {
+		it.effect(`${label} gets no submit, though the same checkout listed as present does`, () =>
+			Effect.gen(function* () {
+				const world = yield* makeWorld("");
+				const set = yield* world.set;
+				const out = yield* contributionRules(
+					set,
+					listed(set).map((row) => ({ ...row, ...over })),
+					TOKEN,
+				);
+				assert.isUndefined(out[0]?.submit);
+				// Control: unblocked, the same checkout is read and gets its field.
+				const plain = yield* contributionRules(set, listed(set), TOKEN);
+				assert.strictEqual(plain[0]?.submit?.rules, "checked");
+			}).pipe(Effect.provide(fakeGitHub().layer)),
+		);
+	}
 });
 
 it.live("a rules read that never answers is not-checked within the budget", () =>
@@ -114,4 +135,37 @@ it.live("a rules read that never answers is not-checked within the budget", () =
 		assert.strictEqual(only?.submit?.rules, "not-checked");
 		assert.isBelow(Date.now() - started, 1500);
 	}).pipe(Effect.provide(hanging), Effect.provide(submitPlatform), Effect.scoped),
+);
+
+it.live("one deadline bounds the whole pass: unfinished checkouts get no submit, finished ones keep theirs", () =>
+	Effect.gen(function* () {
+		const world = yield* makeWorld("");
+		const set = yield* world.set;
+		const [fast] = listed(set);
+		if (fast === undefined) return assert.fail("no checkout");
+		const slowEntry = set.checkouts[0];
+		if (slowEntry === undefined) return assert.fail("no entry");
+		const both = {
+			...set,
+			checkouts: [...set.checkouts, { ...slowEntry, name: "slow", repo: "github.com/o/slow" }],
+		};
+		const rows = [fast, { ...fast, name: "slow", repo: "github.com/o/slow" }];
+		const started = Date.now();
+		const out = yield* contributionRules(both, rows, { ...TOKEN, timeoutMillis: 5000, deadlineMillis: 400 });
+		assert.isBelow(Date.now() - started, 2000);
+		assert.strictEqual(out[0]?.submit?.rules, "checked");
+		assert.isUndefined(out[1]?.submit);
+	}).pipe(
+		Effect.provide(
+			Layer.succeed(SubmitGitHub)({
+				connect: () =>
+					GitHubClient.layerTest({
+						paginate: (_route: unknown, params: { readonly repo?: string }) =>
+							params.repo === "slow" ? Effect.never : Effect.succeed([]),
+					} as never) as never,
+			}),
+		),
+		Effect.provide(submitPlatform),
+		Effect.scoped,
+	),
 );
