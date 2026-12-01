@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
 import { dirname, join } from "node:path";
 import type { Envelope } from "./roots.js";
@@ -9,15 +9,29 @@ import { readEnvelope } from "./roots.js";
 export interface Snapshot {
 	readonly version: 1;
 	readonly envelope: Envelope;
-	/** Each config file and each directory that holds one, with its mtime in ms, or null when absent. */
+	/** Each config file, each directory that holds one, the project directory and its `.config`, with mtime in ms, or null when absent. */
 	readonly stamps: ReadonlyArray<{ readonly path: string; readonly mtimeMs: number | null }>;
+	/** When the snapshot was written, in ms since the epoch. */
+	readonly at?: number;
 }
 
 export interface SnapshotDeps {
 	readonly cacheDir: string;
 	/** Runs `okfit context --format json` for the project; the parsed JSON, or undefined on any failure. */
 	readonly context: () => unknown;
+	/** The clock in ms since the epoch; defaults to Date.now. */
+	readonly now?: () => number;
 }
+
+/** What is stored: a snapshot, or (envelope null) a remembered CLI failure. */
+interface Stored {
+	readonly version: 1;
+	readonly envelope: Envelope | null;
+	readonly stamps: Snapshot["stamps"];
+	readonly at: number;
+}
+
+const TTL_MS = 60_000;
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
 	typeof value === "object" && value !== null && !Array.isArray(value);
@@ -40,10 +54,11 @@ const isEnvelope = (value: unknown): value is Envelope =>
 			typeof root.where === "string",
 	);
 
-const isSnapshot = (value: unknown): value is Snapshot =>
+const isStored = (value: unknown): value is Stored =>
 	isRecord(value) &&
 	value.version === 1 &&
-	isEnvelope(value.envelope) &&
+	typeof value.at === "number" &&
+	(value.envelope === null || isEnvelope(value.envelope)) &&
 	Array.isArray(value.stamps) &&
 	value.stamps.every(
 		(stamp) =>
@@ -60,35 +75,53 @@ const mtimeOf = (path: string): number | null => {
 	}
 };
 
-const stampsFor = (envelope: Envelope): Snapshot["stamps"] => {
-	const paths = new Set<string>();
-	for (const file of envelope.configFiles) {
-		paths.add(file);
-		paths.add(dirname(file));
+const stampsFor = (projectDir: string, envelope: Envelope | null): Snapshot["stamps"] => {
+	const paths = new Set<string>([projectDir, join(projectDir, ".config")]);
+	if (envelope !== null) {
+		paths.add(envelope.projectRoot);
+		for (const file of envelope.configFiles) {
+			paths.add(file);
+			paths.add(dirname(file));
+		}
 	}
 	return [...paths].map((path) => ({ path, mtimeMs: mtimeOf(path) }));
 };
 
-const isFresh = (snapshot: Snapshot): boolean =>
-	snapshot.stamps.every((stamp) => mtimeOf(stamp.path) === stamp.mtimeMs);
+const isFresh = (stored: Stored, now: number): boolean => {
+	if (stored.stamps.length === 0) return false;
+	if (!stored.stamps.every((stamp) => mtimeOf(stamp.path) === stamp.mtimeMs)) return false;
+	const expires = stored.envelope === null || stored.envelope.configFiles.length === 0;
+	return !expires || (now >= stored.at && now - stored.at < TTL_MS);
+};
 
 const fileFor = (cacheDir: string, projectDir: string): string =>
 	join(cacheDir, `${createHash("sha256").update(projectDir).digest("hex").slice(0, 32)}.json`);
 
-const readCached = (file: string): Snapshot | undefined => {
+const ownerOnly = (path: string, wantDirectory: boolean): boolean => {
+	try {
+		const info = lstatSync(path);
+		if (wantDirectory ? !info.isDirectory() : !info.isFile()) return false;
+		if (typeof process.getuid !== "function") return true;
+		return info.uid === process.getuid() && (info.mode & 0o077) === 0;
+	} catch {
+		return false;
+	}
+};
+
+const readCached = (file: string): Stored | undefined => {
+	if (!ownerOnly(file, false)) return undefined;
 	try {
 		const parsed: unknown = JSON.parse(readFileSync(file, "utf8"));
-		return isSnapshot(parsed) ? parsed : undefined;
+		return isStored(parsed) ? parsed : undefined;
 	} catch {
 		return undefined;
 	}
 };
 
-const store = (cacheDir: string, file: string, snapshot: Snapshot): void => {
+const store = (file: string, stored: Stored): void => {
 	const temp = `${file}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
 	try {
-		mkdirSync(cacheDir, { recursive: true, mode: 0o700 });
-		writeFileSync(temp, JSON.stringify(snapshot), { mode: 0o600 });
+		writeFileSync(temp, JSON.stringify(stored), { mode: 0o600 });
 		renameSync(temp, file);
 	} catch {
 		try {
@@ -99,22 +132,43 @@ const store = (cacheDir: string, file: string, snapshot: Snapshot): void => {
 	}
 };
 
+const prepareCacheDir = (cacheDir: string): boolean => {
+	try {
+		mkdirSync(cacheDir, { recursive: true, mode: 0o700 });
+	} catch {
+		// fall through: the check below decides
+	}
+	return ownerOnly(cacheDir, true);
+};
+
 /** The current snapshot for a project, from the cache when it is still valid, else from the CLI (and stored). `undefined` when neither works. */
 export const loadSnapshot = (projectDir: string, deps: SnapshotDeps): Snapshot | undefined => {
+	const now = (deps.now ?? Date.now)();
+	const usable = prepareCacheDir(deps.cacheDir);
 	const file = fileFor(deps.cacheDir, projectDir);
-	const cached = readCached(file);
-	if (cached !== undefined && isFresh(cached)) return cached;
+	if (usable) {
+		const cached = readCached(file);
+		if (cached !== undefined && isFresh(cached, now)) {
+			return cached.envelope === null
+				? undefined
+				: { version: 1, envelope: cached.envelope, stamps: cached.stamps, at: cached.at };
+		}
+	}
 
 	let envelope: Envelope | undefined;
 	try {
 		envelope = readEnvelope(deps.context());
 	} catch {
-		return undefined;
+		envelope = undefined;
 	}
-	if (envelope === undefined) return undefined;
-	const snapshot: Snapshot = { version: 1, envelope, stamps: stampsFor(envelope) };
-	store(deps.cacheDir, file, snapshot);
-	return snapshot;
+	const stored: Stored = {
+		version: 1,
+		envelope: envelope ?? null,
+		stamps: stampsFor(projectDir, envelope ?? null),
+		at: now,
+	};
+	if (usable) store(file, stored);
+	return envelope === undefined ? undefined : { version: 1, envelope, stamps: stored.stamps, at: now };
 };
 
 export const defaultCacheDir = (): string => {
@@ -145,6 +199,7 @@ export const runContext = (projectDir: string, env: NodeJS.ProcessEnv): unknown 
 			cwd: projectDir,
 			env,
 			timeout: 8000,
+			maxBuffer: 16 * 1024 * 1024,
 			stdio: ["ignore", "pipe", "ignore"],
 			encoding: "utf8",
 		});

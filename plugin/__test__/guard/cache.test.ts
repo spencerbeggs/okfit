@@ -7,8 +7,10 @@ import {
 	mkdtempSync,
 	readFileSync,
 	readdirSync,
+	realpathSync,
 	rmSync,
 	statSync,
+	symlinkSync,
 	utimesSync,
 	writeFileSync,
 } from "node:fs";
@@ -113,10 +115,105 @@ describe("loadSnapshot", () => {
 		},
 	);
 
-	it("returns undefined and writes nothing when context gives nothing", () => {
-		expect(loadSnapshot(project, { cacheDir, context: () => undefined })).toBeUndefined();
+	it("returns undefined when context gives nothing, and caches the failure", () => {
+		const state = { calls: 0 };
+		const failing = (): unknown => {
+			state.calls++;
+			return undefined;
+		};
+		expect(loadSnapshot(project, { cacheDir, context: failing })).toBeUndefined();
+		expect(loadSnapshot(project, { cacheDir, context: failing })).toBeUndefined();
+		expect(state.calls).toBe(1);
 		expect(loadSnapshot(project, { cacheDir, context: () => ({ nope: true }) })).toBeUndefined();
-		expect(existsSync(cacheFile(project))).toBe(false);
+	});
+
+	it("calls a failing context again after 60 seconds and when a file appears in the project", () => {
+		const state = { calls: 0 };
+		const failing = (): unknown => {
+			state.calls++;
+			return undefined;
+		};
+		let clock = 1_000_000;
+		const deps = { cacheDir, context: failing, now: () => clock };
+		loadSnapshot(project, deps);
+		clock += 59_000;
+		loadSnapshot(project, deps);
+		expect(state.calls).toBe(1);
+		clock += 2_000;
+		loadSnapshot(project, deps);
+		expect(state.calls).toBe(2);
+		writeFileSync(join(project, "new.txt"), "x");
+		const future = new Date(Date.now() + 120_000);
+		utimesSync(project, future, future);
+		loadSnapshot(project, deps);
+		expect(state.calls).toBe(3);
+	});
+
+	describe("with no config files", () => {
+		const bare = () => ({ project_root: project, cli_version: "1.0.0", config_sources: [] });
+		const counter = () => {
+			const state = { calls: 0 };
+			return {
+				state,
+				context: (): unknown => {
+					state.calls++;
+					return bare();
+				},
+			};
+		};
+
+		it("notices an okfit.toml created in the project directory", () => {
+			rmSync(join(project, "okfit.toml"));
+			const { state, context } = counter();
+			loadSnapshot(project, { cacheDir, context });
+			writeFileSync(join(project, "okfit.toml"), "x = 1\n");
+			const future = new Date(Date.now() + 120_000);
+			utimesSync(project, future, future);
+			loadSnapshot(project, { cacheDir, context });
+			expect(state.calls).toBe(2);
+		});
+
+		it("is reused within 60 seconds and refreshed after", () => {
+			const { state, context } = counter();
+			let clock = 5_000_000;
+			const deps = { cacheDir, context, now: () => clock };
+			loadSnapshot(project, deps);
+			clock += 59_000;
+			loadSnapshot(project, deps);
+			expect(state.calls).toBe(1);
+			clock += 2_000;
+			loadSnapshot(project, deps);
+			expect(state.calls).toBe(2);
+		});
+	});
+
+	it.skipIf(isWin)("does not use a cache directory that others can write", () => {
+		mkdirSync(cacheDir, { mode: 0o777 });
+		chmodSync(cacheDir, 0o777);
+		const { state, context } = counting(project);
+		expect(loadSnapshot(project, { cacheDir, context })).toBeDefined();
+		expect(loadSnapshot(project, { cacheDir, context })).toBeDefined();
+		expect(state.calls).toBe(2);
+		expect(readdirSync(cacheDir)).toEqual([]);
+	});
+
+	it.skipIf(isWin)("ignores a planted cache file with group or other bits", () => {
+		const { state, context } = counting(project);
+		loadSnapshot(project, { cacheDir, context });
+		chmodSync(cacheFile(project), 0o644);
+		loadSnapshot(project, { cacheDir, context });
+		expect(state.calls).toBe(2);
+	});
+
+	it.skipIf(isWin)("does not follow a symbolic link in place of the cache directory", () => {
+		const real = join(tmp, "real-cache");
+		mkdirSync(real, { mode: 0o700 });
+		symlinkSync(real, cacheDir);
+		const { state, context } = counting(project);
+		loadSnapshot(project, { cacheDir, context });
+		loadSnapshot(project, { cacheDir, context });
+		expect(state.calls).toBe(2);
+		expect(readdirSync(real)).toEqual([]);
 	});
 
 	it.skipIf(isWin)("creates the directory 0700 and the file 0600", () => {
@@ -183,7 +280,7 @@ describe.skipIf(isWin)("runContext", () => {
 	it("runs in the project directory", () => {
 		const path = stub("pwd.sh", `printf '{"cwd":"%s"}' "$(pwd -P)"`);
 		const out = runContext(project, { OKFIT_CLI_CMD: path }) as { cwd: string };
-		expect(out.cwd).toBe(statSyncReal(project));
+		expect(out.cwd).toBe(realpathSync(project));
 	});
 
 	it("gives undefined on exit 1, bad JSON or a missing command", () => {
@@ -199,9 +296,3 @@ describe.skipIf(isWin)("runContext", () => {
 		expect(runContext(project, { OKFIT_CLI_CMD: "" })).toEqual({ from: "bin" });
 	});
 });
-
-import { realpathSync } from "node:fs";
-
-function statSyncReal(p: string): string {
-	return realpathSync(p);
-}
