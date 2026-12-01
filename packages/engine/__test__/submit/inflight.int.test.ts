@@ -1,4 +1,4 @@
-import { mkdir, symlink, writeFile } from "node:fs/promises";
+import { mkdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { NodeServices } from "@effect/platform-node";
 import { assert, describe, it } from "@effect/vitest";
@@ -35,9 +35,7 @@ describe("InFlightRecord", () => {
 					yield* r.write(dir, [entry, { ...entry, topic: "b", pr: Option.none() }]);
 					const back = yield* r.read(dir);
 					assert.deepStrictEqual(back, [entry, { ...entry, topic: "b", pr: Option.none() }]);
-					const raw = yield* Effect.promise(() =>
-						import("node:fs/promises").then((m) => m.readFile(join(dir, "okfit-submit.json"), "utf8")),
-					);
+					const raw = yield* Effect.promise(() => readFile(join(dir, "okfit-submit.json"), "utf8"));
 					assert.strictEqual((JSON.parse(raw) as { version: number }).version, 1);
 				}),
 			),
@@ -81,7 +79,7 @@ describe("InFlightRecord", () => {
 				assert.strictEqual(readError._tag, "InFlightRecordError");
 				const writeError = yield* run((r) => r.write(gitDir, [entry])).pipe(Effect.flip);
 				assert.strictEqual(writeError._tag, "InFlightRecordError");
-				const after = yield* Effect.promise(() => import("node:fs/promises").then((m) => m.readFile(outside, "utf8")));
+				const after = yield* Effect.promise(() => readFile(outside, "utf8"));
 				assert.strictEqual(after, '{"version":1,"entries":[]}');
 			}),
 		),

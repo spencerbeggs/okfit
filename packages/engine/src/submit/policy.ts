@@ -14,6 +14,7 @@ export const SubmitRefusalCode = Schema.Literals([
 	"not-present",
 	"invalid",
 	"no-contribute",
+	"invalid-contribute",
 	"untrusted-config",
 	"signing-not-set-up",
 	"no-token",
@@ -50,6 +51,8 @@ export interface SubmitPolicy {
 	readonly needsApproval: ReadonlyArray<string>;
 }
 
+const DOTS = GlobPatternOptions.make({ dot: true });
+
 const refuse = (checkout: CheckoutEntry, code: typeof SubmitRefusalCode.Type, message: string) =>
 	Result.fail(new SubmitRefusal({ checkout: checkout.name, code, message }));
 
@@ -75,14 +78,32 @@ export const policyOf = (
 		return refuse(checkout, "no-contribute", `checkout ${checkout.name} declares no [contribute] table`);
 	}
 	const contribute = checkout.contribute.value;
+	const branchPattern = contribute.branch ?? "okf/{topic}";
+	if (branchPattern.split("{topic}").length !== 2) {
+		return refuse(
+			checkout,
+			"invalid-contribute",
+			`checkout ${checkout.name}: [contribute] branch ${JSON.stringify(branchPattern)} must contain {topic} exactly once`,
+		);
+	}
+	const needsApproval = contribute.needs_approval ?? [];
+	for (const glob of needsApproval) {
+		if (Result.isFailure(GlobPattern.compileResult(glob, DOTS))) {
+			return refuse(
+				checkout,
+				"invalid-contribute",
+				`checkout ${checkout.name}: [contribute] needs_approval glob ${JSON.stringify(glob.length > 80 ? `${glob.slice(0, 80)}...` : glob)} does not compile`,
+			);
+		}
+	}
 	const repoRequiresSign = contribute.signed === true;
 	return Result.succeed({
 		flow: contribute.flow ?? "pull-request",
-		branchPattern: contribute.branch ?? "okf/{topic}",
+		branchPattern,
 		merge: contribute.merge ?? "auto-squash",
 		sign: repoRequiresSign || consumer.submit?.sign === true,
 		repoRequiresSign,
-		needsApproval: contribute.needs_approval ?? [],
+		needsApproval,
 	});
 };
 
@@ -107,11 +128,9 @@ export const branchFor = (pattern: string, topic: string, taken: ReadonlySet<str
 	}
 };
 
-const DOTS = GlobPatternOptions.make({ dot: true });
-
 /**
- * The paths that match some `needs_approval` glob, in input order. A glob that does not compile matches nothing:
- * this is a report of what needs a human, and the policy's own validation owns a malformed glob.
+ * The paths that match some `needs_approval` glob, in input order. `policyOf` has already refused a glob that does
+ * not compile; if one still fails to compile here it matches every path, so the gate fails closed.
  *
  * @public
  */
@@ -119,9 +138,9 @@ export const matchesNeedsApproval = (
 	paths: ReadonlyArray<string>,
 	globs: ReadonlyArray<string>,
 ): ReadonlyArray<string> => {
-	const compiled = globs.flatMap((glob) => {
+	const matchers = globs.map((glob) => {
 		const result = GlobPattern.compileResult(glob, DOTS);
-		return Result.isSuccess(result) ? [result.success] : [];
+		return Result.isSuccess(result) ? (path: string) => result.success.matches(path) : () => true;
 	});
-	return paths.filter((path) => compiled.some((pattern) => pattern.matches(path)));
+	return paths.filter((path) => matchers.some((matches) => matches(path)));
 };

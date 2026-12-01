@@ -81,6 +81,28 @@ describe("policyOf", () => {
 		}
 	});
 
+	it("refuses an uncompilable needs_approval glob, naming it", () => {
+		const glob = "a".repeat(100000);
+		const result = policyOf(withContribute({ needs_approval: ["ok/**", glob] }), {} as never);
+		assert.isTrue(Result.isFailure(result));
+		if (Result.isFailure(result)) {
+			assert.strictEqual(result.failure.code, "invalid-contribute");
+			assert.include(result.failure.message, "needs_approval");
+		}
+	});
+
+	it("refuses a branch pattern without exactly one {topic}", () => {
+		for (const branch of ["okf/fixed", "okf/{topic}/{topic}"]) {
+			const result = policyOf(withContribute({ branch }), {} as never);
+			assert.isTrue(Result.isFailure(result));
+			if (Result.isFailure(result)) assert.strictEqual(result.failure.code, "invalid-contribute");
+		}
+	});
+
+	it("checks invalid-contribute after the no-contribute gate", () => {
+		assert.strictEqual(refusalCode(checkout({ contribute: Option.none() })), "no-contribute");
+	});
+
 	it("refuses by the checkout's own gates", () => {
 		assert.strictEqual(refusalCode(checkout({ access: "read" })), "read-only");
 		assert.strictEqual(refusalCode(checkout({ managed: false })), "unmanaged");
@@ -130,7 +152,7 @@ describe("matchesNeedsApproval", () => {
 		}),
 	);
 
-	it("never throws on an uncompilable glob", () => {
-		assert.deepStrictEqual(matchesNeedsApproval(["a"], ["a".repeat(100000)]), []);
+	it("an uncompilable glob matches every path (fail closed)", () => {
+		assert.deepStrictEqual(matchesNeedsApproval(["a", "b"], ["a".repeat(100000)]), ["a", "b"]);
 	});
 });
