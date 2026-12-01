@@ -51,3 +51,6 @@ vscode/package.json.workspace
 website/lib/models/*
 website/content/*/api/
 **/.api-docs/**
+
+# Built hook bundle (pnpm plugin:build)
+plugin/hooks/pre-tool-use/guard.mjs

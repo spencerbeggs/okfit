@@ -227,6 +227,9 @@ catalogs:
     '@effected/schemastore':
       specifier: ^0.35.0
       version: 0.35.0
+    '@effected/shell':
+      specifier: ^0.3.3
+      version: 0.3.3
     '@effected/source':
       specifier: ^0.5.0
       version: 0.5.0
@@ -855,7 +858,26 @@ importers:
         specifier: ^5.1.1
         version: 5.1.2(@types/node@26.6.11)(@vitest/coverage-istanbul@5.1.2)(@vitest/coverage-v8@5.1.2)(vite@8.4.0(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
 
-  plugin: {}
+  plugin:
+    devDependencies:
+      '@effected/shell':
+        specifier: catalog:effected
+        version: 0.3.3(effect@4.1.7)
+      '@types/node':
+        specifier: catalog:effected:build
+        version: 26.6.11
+      effect:
+        specifier: 4.1.7
+        version: 4.1.7
+      tsdown:
+        specifier: ^0.23.0
+        version: 0.23.7(@tsdown/exe@0.23.7)(tsx@4.23.15)(typescript@7.1.0-beta)
+      typescript:
+        specifier: catalog:effected:build
+        version: 7.1.0-beta
+      vitest:
+        specifier: ^5.1.1
+        version: 5.1.2(@types/node@26.6.11)(@vitest/coverage-istanbul@5.1.2)(@vitest/coverage-v8@5.1.2)(vite@8.4.0(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
 
   scratchpad:
     dependencies:
@@ -1630,6 +1652,12 @@ packages:
 
   '@effected/semver@0.24.0':
     resolution: {integrity: sha512-ASdcODr70fWjvRLfa4EkSIwnjrTCj8xz3iq3eDKBOrAAEOCMjSTjBD6akbnVZIO3n3tToFZKMyHgCwI1cUsIKQ==}
+    engines: {node: '>=24.11.0'}
+    peerDependencies:
+      effect: 4.1.7
+
+  '@effected/shell@0.3.3':
+    resolution: {integrity: sha512-sj1HbAkuSukWagiDWhohNDm+MFN1sMjICkwrqLNsL5Z/wFyiGFPYrEhLLwX8x4o2rvqDGUr5yMAqkxKhMxdRWA==}
     engines: {node: '>=24.11.0'}
     peerDependencies:
       effect: 4.1.7
@@ -6216,6 +6244,10 @@ snapshots:
       effect: 4.1.7
 
   '@effected/semver@0.24.0(effect@4.1.7)':
+    dependencies:
+      effect: 4.1.7
+
+  '@effected/shell@0.3.3(effect@4.1.7)':
     dependencies:
       effect: 4.1.7
 
