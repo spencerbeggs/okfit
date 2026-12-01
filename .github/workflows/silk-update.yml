@@ -56,7 +56,6 @@ jobs:
             @tsdoctor/pnpm-plugin-tsdoctor
             @vitest-agent/pnpm-plugin-vitest-agent
           dependencies: |
-            @savvy-web/*
             pluginfinity
             rolldown-pnpm-config
           run: |

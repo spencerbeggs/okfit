@@ -52,7 +52,7 @@
 		"@effected/plugin": "catalog:effected",
 		"@okfit/cli": "workspace:*",
 		"@okfit/plugin": "workspace:*",
-		"@savvy-web/silk": "^5.1.13",
+		"@savvy-web/silk": "catalog:silk",
 		"@vitest-agent/plugin": "catalog:vitest-agent",
 		"pluginfinity": "^0.6.0",
 		"tsx": "catalog:effected"
