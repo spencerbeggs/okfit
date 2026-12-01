@@ -121,6 +121,8 @@ const ALLOWED: ReadonlyArray<readonly [string, string]> = [
 	["user.name", "A Person"],
 	["user.email", "a@example.invalid"],
 	["pull.rebase", "false"],
+	["pull.rebase", "true"],
+	["pull.rebase", "merges"],
 	["pull.ff", "only"],
 	["init.defaultBranch", "main"],
 ];
@@ -141,7 +143,7 @@ layer(PlumbingLive)("MountPlumbing: the keys a person may set on a checkout do n
 		);
 	}
 
-	// Three allowed keys can carry a value that names a program or a refused transport: the KEY is then not allowed.
+	// Four allowed keys can carry a value that names a program, a refused transport or an editor: the KEY is then not allowed.
 	const REFUSED_VALUES: ReadonlyArray<readonly [string, string]> = [
 		["submodule.docs.update", "!SECRETVALUE-program"],
 		["submodule.docs.update", "  !SECRETVALUE-program"],
@@ -150,6 +152,9 @@ layer(PlumbingLive)("MountPlumbing: the keys a person may set on a checkout do n
 		["submodule.docs.url", "fd::17/SECRETVALUE"],
 		["remote.origin.url", "ext::sh -c SECRETVALUE"],
 		["remote.origin.url", "FD::3/SECRETVALUE"],
+		["pull.rebase", "interactive"],
+		["pull.rebase", "I"],
+		["pull.rebase", " i "],
 	];
 	for (const [key, value] of REFUSED_VALUES) {
 		it.effect(

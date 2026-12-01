@@ -265,13 +265,16 @@ const ALLOWED_KEYS: ReadonlyArray<RegExp> = [
 ];
 
 /**
- * Three allowed keys can still carry a value that names a program or a refused transport: a submodule's `update = !cmd`
- * (run by `git submodule update`) and an `ext::` or `fd::` address in `submodule.<n>.url` or `remote.origin.url`. The
+ * Four allowed keys can still carry a value that names a program or a refused transport: a submodule's `update = !cmd`
+ * (run by `git submodule update`), an `ext::` or `fd::` address in `submodule.<n>.url` or `remote.origin.url`, and
+ * `pull.rebase = interactive` (or `i`), which starts a rebase that runs an editor. The
  * KEY then counts as not allowed (name only; the value is never printed). Defence in depth: nothing okfit runs reads them.
  */
 const VALUE_RULES: ReadonlyArray<readonly [RegExp, RegExp]> = [
 	[/^submodule\..+\.update$/is, /^\s*!/],
 	[/^(submodule\..+\.url|remote\.origin\.url)$/is, /^\s*(ext|fd)::/i],
+	// An interactive rebase opens the repository's editor (`core.editor`, `sequence.editor`): a program it names.
+	[/^pull\.rebase$/i, /^\s*(i|interactive)\s*$/i],
 ];
 
 /** The first `limit` items joined, with a count of the rest: `a, b, c, and 2 more`. */
@@ -307,6 +310,25 @@ export const refusedConfigKeys = (
 			!ALLOWED_KEYS.some((pattern) => pattern.test(entry.key)) ||
 			VALUE_RULES.some(([key, value]) => key.test(entry.key) && value.test(entry.value));
 		return [...new Set(entries.filter(refused).map((entry) => redactUrl(entry.key)))].sort();
+	});
+
+/**
+ * Whether two remotes name one repository. Local ones compare by real path through the kit (`/x.git` and `/x` are two
+ * repositories: no `.git` probing); a local one never equals a network one; network ones compare as the kit parses them.
+ *
+ * @internal
+ */
+export const sameRemoteOf = (a: string, b: string): Effect.Effect<boolean, never, FileSystem.FileSystem | Path.Path> =>
+	Effect.gen(function* () {
+		const left = GitRemote.parse(a);
+		const right = GitRemote.parse(b);
+		const localLeft = Option.flatMap(left, GitRemote.localPath);
+		const localRight = Option.flatMap(right, GitRemote.localPath);
+		if (Option.isNone(localLeft) && Option.isNone(localRight))
+			return a.trim() === b.trim() || GitRemote.sameRepository(a, b);
+		if (Option.isNone(left) || Option.isNone(right) || Option.isNone(localLeft) || Option.isNone(localRight))
+			return false;
+		return yield* GitRemote.sameLocal(left.value, right.value).pipe(Effect.orElseSucceed(() => false));
 	});
 
 type Repository = Extract<MountState, { _tag: "Repository" }>;
@@ -404,26 +426,8 @@ const make = Effect.gen(function* () {
 
 	const exists = (spec: MountSpec, target: string) => fs.exists(target).pipe(Effect.mapError(fail(spec, "exists")));
 
-	/**
-	 * Whether two remotes name one repository. Local ones compare by real path through the kit (`/x.git` and `/x` are two
-	 * repositories: no `.git` probing); a local one never equals a network one; network ones compare as the kit parses them.
-	 */
 	const sameRemote = (a: string, b: string): Effect.Effect<boolean> =>
-		Effect.gen(function* () {
-			const left = GitRemote.parse(a);
-			const right = GitRemote.parse(b);
-			const localLeft = Option.flatMap(left, GitRemote.localPath);
-			const localRight = Option.flatMap(right, GitRemote.localPath);
-			if (Option.isNone(localLeft) && Option.isNone(localRight))
-				return a.trim() === b.trim() || GitRemote.sameRepository(a, b);
-			if (Option.isNone(left) || Option.isNone(right) || Option.isNone(localLeft) || Option.isNone(localRight))
-				return false;
-			return yield* GitRemote.sameLocal(left.value, right.value).pipe(
-				Effect.provideService(FileSystem.FileSystem, fs),
-				Effect.provideService(Path.Path, path),
-				Effect.orElseSucceed(() => false),
-			);
-		});
+		sameRemoteOf(a, b).pipe(Effect.provideService(FileSystem.FileSystem, fs), Effect.provideService(Path.Path, path));
 
 	/**
 	 * A `.gitmodules` url as it names a repository: a relative one (`../sub.git`) is resolved as `git submodule` does, against
