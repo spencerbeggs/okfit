@@ -1,6 +1,6 @@
 import { relative, sep } from "node:path";
-import { Git } from "@effected/git";
-import { Effect, Option } from "effect";
+import { Git, GitRef } from "@effected/git";
+import { Effect, FileSystem, Option, Path, Schema } from "effect";
 import type { BundleSet, CheckoutEntry } from "../config/set.js";
 import { MountGitError } from "../mounts/plumbing.js";
 
@@ -71,3 +71,171 @@ export const collectEdits = (
 		return { head: state.head, paths, bundles };
 	}).pipe(inCheckout);
 };
+
+/**
+ * The edits did not replay onto the followed branch. `paths` are the files whose edits conflict with what the branch
+ * changed (git left conflict markers in them, or refused the patch outright); an empty `paths` means the checkout's
+ * `HEAD` moved since its edits were read, so they must be read again before anything replays.
+ *
+ * @public
+ */
+export class ReplayConflict extends Schema.TaggedError<ReplayConflict>()("ReplayConflict", {
+	checkout: Schema.String,
+	paths: Schema.Array(Schema.String),
+}) {
+	override get message(): string {
+		return this.paths.length === 0
+			? "the checkout's HEAD moved since its edits were read; read them again"
+			: `the edits conflict with the followed branch in ${this.paths.join(", ")}`;
+	}
+}
+
+/** A key from the checkout's config, safe to print: its control characters (a terminal escape, a newline) as `?`. */
+// biome-ignore lint/suspicious/noControlCharactersInRegex: replacing control characters is the point
+const printable = (text: string): string => text.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, "?");
+
+/** A literal path as a git glob pathspec: `*`, `?`, `[`, `]` and `\\` match only themselves. */
+const literalGlob = (path: string): string => path.replace(/[\\*?[\]]/g, "\\$&");
+
+/**
+ * Carries a checkout's edits into a temporary git worktree at `origin/<followed branch>` and runs `use` there.
+ *
+ * @remarks
+ * In order: the checkout's `HEAD` must still be `edits.head` (else {@link ReplayConflict} with no paths); a merge
+ * driver the checkout's own config defines (any scope but `global` and `system`) is refused, since a three-way apply
+ * runs it even in the untrusted mode; an untracked repository among the edits is refused (it would travel as a gitlink, never its files); the patch is the
+ * working tree against `edits.head` restricted to `edits.paths`, so a generated file, or anything written after the
+ * edits were read, is never carried; the followed branch (`CheckoutEntry.branch`, else the remote's default, as
+ * `MountPlumbing` resolves it) is fetched from the checkout's `origin` URL as written; the worktree is added in a
+ * temporary directory outside the checkout on a new local branch `branch` and the patch applied three-way (a
+ * conflict, or a patch that does not apply, is {@link ReplayConflict} naming the paths, and `use` never runs).
+ *
+ * The worktree, its directory and the local branch are removed when this returns, on success, failure and
+ * interruption alike. The checkout's files and index are never written; its refs gain `origin/<followed>`. Every git
+ * call runs in the kit's untrusted mode; `use` runs outside it.
+ *
+ * @public
+ */
+export const withReplayTree = <A, E, R>(
+	checkout: CheckoutEntry,
+	edits: CheckoutEdits,
+	branch: string,
+	use: (tree: string) => Effect.Effect<A, E, R>,
+): Effect.Effect<A, E | ReplayConflict | MountGitError, R | Git | FileSystem.FileSystem | Path.Path> =>
+	Effect.gen(function* () {
+		const git = yield* Git;
+		const fs = yield* FileSystem.FileSystem;
+		const path = yield* Path.Path;
+		const dir = checkout.real ?? checkout.path;
+		const temp = yield* fs
+			.makeTempDirectoryScoped({ prefix: "okfit-submit-" })
+			.pipe(Effect.flatMap(fs.realPath), Effect.mapError(failWith(checkout, dir, "", "temp-directory")));
+		const tree = path.join(temp, "tree");
+		const fail = (operation: string) => failWith(checkout, dir, tree, operation);
+		const refuse = (operation: string, message: string) =>
+			new MountGitError({ checkout: checkout.path, operation, message });
+		let created = false;
+
+		const prepare = Effect.gen(function* () {
+			if (!GitRef.isBranchName(branch)) return yield* refuse("validate", `"${branch}" is not a valid branch name`);
+			const head = yield* git.revParse(dir, "HEAD").pipe(Effect.mapError(fail("replay-head")));
+			if (head !== edits.head) return yield* new ReplayConflict({ checkout: checkout.path, paths: [] });
+			// A three-way apply runs a merge driver `.gitattributes` selects, even in the untrusted mode: only one the user
+			// set (global or system config) may exist, never one the checkout's own config or an include of it defines.
+			const drivers = (yield* git.configListWithScope(dir).pipe(Effect.mapError(fail("config-list")))).filter(
+				(entry) => /^merge\..+\.driver$/s.test(entry.key) && entry.scope !== "global" && entry.scope !== "system",
+			);
+			if (drivers.length > 0) {
+				return yield* refuse(
+					"merge-driver",
+					`the checkout's own config defines a merge driver (${[...new Set(drivers.map((entry) => printable(entry.key)))].join(", ")}), which a replay would run`,
+				);
+			}
+			const nested = edits.paths.filter((entry) => entry.endsWith("/"));
+			if (nested.length > 0) {
+				return yield* refuse(
+					"replay-nested",
+					`${nested.map((entry) => entry.slice(0, -1)).join(", ")} is a git repository of its own inside the checkout; its files cannot be carried`,
+				);
+			}
+			const carried = new Set(edits.paths);
+			const changed = yield* git.workingChanges(dir, { relative: true }).pipe(Effect.mapError(fail("replay-edits")));
+			const exclude = changed
+				.filter((entry) => !carried.has(entry))
+				.map((entry) => literalGlob(entry.replace(/\/$/, "")));
+			const patch = yield* git.workTreePatch(dir, edits.head, { exclude }).pipe(Effect.mapError(fail("replay-patch")));
+
+			const url = yield* git.remoteUrl(dir, { asWritten: true }).pipe(Effect.mapError(fail("remote-url")));
+			if (Option.isNone(url)) return yield* refuse("remote-url", "the checkout has no origin remote");
+			const followed = Option.isSome(checkout.branch)
+				? checkout.branch.value
+				: yield* followedDefault(dir, url.value).pipe(Effect.mapError(fail("follow-state")));
+			if (followed === "") return yield* refuse("follow-state", "the remote names no default branch to follow");
+			// A name from config or from the remote's own HEAD goes into a refspec: it must be a plain branch name.
+			if (!GitRef.isBranchName(followed))
+				return yield* refuse("follow-state", "the followed branch is not a valid branch name");
+			yield* git
+				.fetch(dir, {
+					remote: url.value,
+					ref: `+refs/heads/${followed}:refs/remotes/origin/${followed}`,
+					recurseSubmodules: false,
+				})
+				.pipe(
+					Effect.mapError((error) =>
+						error._tag === "UnknownRefError"
+							? refuse("fetch", `the branch "${followed}" no longer exists on the remote`)
+							: fail("fetch")(error),
+					),
+				);
+
+			yield* git
+				.worktreeAdd(dir, tree, { ref: `origin/${followed}`, detach: true })
+				.pipe(Effect.mapError(fail("worktree-add")));
+			yield* git.branchCreate(tree, branch, { checkout: true }).pipe(Effect.mapError(fail("branch-create")));
+			created = true;
+			yield* git
+				.apply(tree, patch, { threeWay: true })
+				.pipe(
+					Effect.mapError((error) =>
+						error._tag === "ApplyConflictError" || error._tag === "PatchDoesNotApplyError"
+							? new ReplayConflict({ checkout: checkout.path, paths: error.paths })
+							: fail("apply")(error),
+					),
+				);
+		}).pipe(inCheckout);
+
+		// Registered before the worktree exists, so a step that fails or is interrupted half way still has its leftovers removed.
+		yield* Effect.addFinalizer(() =>
+			Effect.gen(function* () {
+				yield* git.worktreeRemove(dir, tree, { force: true }).pipe(Effect.ignore);
+				if (created) yield* git.branchDelete(dir, branch, { force: true }).pipe(Effect.ignore);
+			}).pipe(inCheckout),
+		);
+		yield* prepare;
+		return yield* use(tree);
+	}).pipe(Effect.scoped);
+
+/** A git failure on the checkout, its own paths and the worktree's left out of the message. */
+const failWith =
+	(checkout: Pick<CheckoutEntry, "path">, dir: string, tree: string, operation: string) =>
+	(cause: { readonly message: string }) => {
+		const scrubbed = cause.message.split(dir).join("<checkout>");
+		return new MountGitError({
+			checkout: checkout.path,
+			operation,
+			message: tree === "" ? scrubbed : scrubbed.split(tree).join("<worktree>"),
+		});
+	};
+
+/**
+ * The remote's default branch, the way `MountPlumbing` asks for it: `origin/HEAD` or the checked-out branch offline
+ * (`followState`), else the remote's own `HEAD` over the network at the checkout's URL. `""` when none is named.
+ */
+const followedDefault = (dir: string, url: string) =>
+	Effect.gen(function* () {
+		const git = yield* Git;
+		const offline = yield* git.followState(dir, { offline: true });
+		if (Option.isSome(offline) && offline.value.following !== "") return offline.value.following;
+		const head = yield* git.remoteHead(dir, url);
+		return Option.match(head, { onNone: () => "", onSome: (ref) => ref.replace(/^refs\/heads\//, "") });
+	});
