@@ -12,64 +12,70 @@
 # no CLI, a bad answer all allow the call.
 #
 # IMPORTANT: nothing in this script may write to stdout except the single
-# hook_noop / hook_deny call that ends each branch.
+# hook_noop / hook_deny call that ends each branch. No tool input value (a
+# command can be megabytes) ever travels as a process argument or through the
+# environment: values move only through pipes and shell variables. There is no
+# `set -e`: every step that can fail ends in a noop with one `okfit: ` line.
 
-set -euo pipefail
-
+# The pluginfinity library reads the event from stdin, reports a failure of its
+# own as a logged no-op, and exits 0.
 # shellcheck source=/dev/null
-. "$(dirname "$0")/../lib/pluginfinity/hook.sh"
+. "${0%/*}/../lib/pluginfinity/hook.sh"
 
-# The host's tool name, mapped onto the script's. Claude Code spells them
-# Write, Edit, MultiEdit, NotebookEdit and Bash; Copilot spells them create,
-# edit and bash (pluginfinity's tool table: Write=create, Edit and
-# MultiEdit=edit). Any other tool, such as apply_patch, is not guarded.
-#
+allow() { # reason
+	[ -z "${1:-}" ] || echo "okfit: $1 the access guard is allowing this call." >&2
+	hook_noop
+	exit 0
+}
+
 # The input is read through hook_envelope, which gives both hosts one Claude
 # shape: hook_input alone misses Copilot's `path` key when the arguments come
 # as the toolArgs string.
-envelope=$(hook_envelope claude 2>/dev/null) || envelope="{}"
-field() { printf '%s' "$envelope" | jq -r --arg k "$1" '.[$k] // empty' 2>/dev/null; }
-tool_field() { printf '%s' "$envelope" | jq -r --arg k "$1" '(.tool_input // {})[$k] // empty' 2>/dev/null; }
+if [ "${_pf_input_ok:-0}" != 1 ]; then
+	allow "could not read the hook input;"
+fi
+envelope=$(hook_envelope claude 2>/dev/null) || allow "could not read the hook input;"
+project_dir=$(hook_project_dir 2>/dev/null) || project_dir=""
+[ -n "$project_dir" ] || allow "could not find the project directory;"
 
-tool=""
-case "$(field tool_name)" in
-Write | create) tool=Write ;;
-Edit | edit) tool=Edit ;;
-MultiEdit) tool=MultiEdit ;;
-NotebookEdit) tool=NotebookEdit ;;
-Bash | bash) tool=Bash ;;
-esac
-if [ -z "$tool" ]; then
+# One jq call maps the host's tool name onto the script's (Claude Code spells
+# them Write, Edit, MultiEdit, NotebookEdit and Bash; Copilot spells them
+# create, edit and bash: pluginfinity's tool table has Write=create and
+# Edit and MultiEdit=edit) and builds the request. A tool it does not map, such
+# as apply_patch, is not guarded and prints nothing.
+request=$(printf '%s' "$envelope" | jq -c --arg project_dir "$project_dir" '
+	({Write: "Write", create: "Write", Edit: "Edit", edit: "Edit", MultiEdit: "MultiEdit",
+	  NotebookEdit: "NotebookEdit", Bash: "Bash", bash: "Bash"}[.tool_name // ""]) as $tool
+	| (.tool_input // {}) as $in
+	| def opt($k): [$in | if type == "object" then .[$k] else null end | select(type == "string" and . != "")]
+	    | if length > 0 then {($k): .[0]} else {} end;
+	if $tool == null then empty else
+	  {tool: $tool, cwd: ((.cwd | select(type == "string" and . != "")) // $project_dir), project_dir: $project_dir}
+	  + opt("file_path") + opt("notebook_path") + opt("command")
+	end' 2>/dev/null) || allow "could not read the tool call;"
+[ -n "$request" ] || {
 	hook_noop
 	exit 0
-fi
+}
 
-if ! command -v node >/dev/null 2>&1; then
-	echo "okfit: Node.js not found; the access guard is allowing this call." >&2
-	hook_noop
-	exit 0
-fi
-
-project_dir=$(hook_project_dir)
-cwd=$(field cwd)
-[ -n "$cwd" ] || cwd="$project_dir"
-
-request=$(jq -nc \
-	--arg tool "$tool" \
-	--arg file_path "$(tool_field file_path)" \
-	--arg notebook_path "$(tool_field notebook_path)" \
-	--arg command "$(tool_field command)" \
-	--arg cwd "$cwd" \
-	--arg project_dir "$project_dir" \
-	'{tool: $tool, cwd: $cwd, project_dir: $project_dir}
-	 + (if $file_path != "" then {file_path: $file_path} else {} end)
-	 + (if $notebook_path != "" then {notebook_path: $notebook_path} else {} end)
-	 + (if $command != "" then {command: $command} else {} end)')
+command -v node >/dev/null 2>&1 || allow "Node.js not found;"
 
 # The script always exits 0 and prints one verdict line; anything else is an allow.
-verdict=$(printf '%s' "$request" | node "$(dirname "$0")/guard.mjs" || true)
-if [ "$(printf '%s' "$verdict" | jq -r '.decision // empty' 2>/dev/null)" = deny ]; then
-	hook_deny "$(printf '%s' "$verdict" | jq -r '.reason')"
-else
+verdict=$(printf '%s' "$request" | node "${0%/*}/guard.mjs") || verdict=""
+case "$verdict" in
+'{"decision":"allow"}')
 	hook_noop
-fi
+	;;
+'')
+	allow "the access guard failed;"
+	;;
+*)
+	reason=$(printf '%s' "$verdict" | jq -r 'select(.decision == "deny") | .reason // empty' 2>/dev/null) || reason=""
+	if [ -n "$reason" ]; then
+		hook_deny "$reason"
+	else
+		hook_noop
+	fi
+	;;
+esac
+exit 0

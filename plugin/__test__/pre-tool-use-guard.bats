@@ -165,3 +165,60 @@ assert_denied() {
 		[ "$(_calls)" = 1 ]
 	done
 }
+
+# _big_bash_fixture size tail — a PreToolUse Bash input whose command is `: ` +
+# size filler characters + tail. Built with printf and head so no value ever
+# travels as a process argument, even in the test.
+_big_bash_fixture() {
+	local file="$BATS_TEST_TMPDIR/big-$RANDOM.json"
+	{
+		printf '{"session_id":"test-session","hook_event_name":"PreToolUse","cwd":"%s","tool_name":"Bash","tool_input":{"command":": ' "$PROJECT"
+		head -c "$1" /dev/zero | tr '\0' a
+		printf '%s"}}' "$2"
+	} >"$file"
+	printf '%s\n' "$file"
+}
+
+# 300000 is the brief's size; 1500000 is over macOS's whole 1 MB argument limit, so a
+# value passed as a process argument fails here as it does on Linux from 128 KB.
+@test "a 300000- and a 1500000-character Bash command are allowed without aborting (over the parse limit)" {
+	for target in $TARGETS; do
+		for size in 300000 1500000; do
+			rm -rf "$STUB_DIR/calls" "$TMPDIR" && mkdir -p "$TMPDIR"
+			_run "$target" "$(_big_bash_fixture "$size" "; echo hi > $RO/a.md")"
+			assert_hook_exit 0
+			assert_hook_noop
+			# The guard really ran (it asked the CLI); an aborted wrapper is also silent and exits 0.
+			[ "$(_calls)" = 1 ]
+		done
+	done
+}
+
+@test "a 200000-character Bash command ending in a write into a read-only root is denied" {
+	for target in $TARGETS; do
+		_run "$target" "$(_big_bash_fixture 200000 "; echo hi > $RO/a.md")"
+		assert_hook_exit 0
+		assert_denied "$target" "$RO/a.md"
+	done
+}
+
+@test "a path with a space, a quote, a command substitution and a leading dash is denied and never expanded" {
+	local sentinel="$BATS_TEST_TMPDIR/sentinel" name
+	name="$RO/-a b \"q\" \$(touch $sentinel).md"
+	for target in $TARGETS; do
+		_run "$target" "$(_claude_input Write "$(jq -nc --arg p "$name" '{file_path: $p, content: "x"}')")"
+		assert_denied "$target" "$name"
+		[ ! -e "$sentinel" ]
+	done
+}
+
+@test "an unreadable input (empty stdin) allows with one okfit line" {
+	: >"$BATS_TEST_TMPDIR/empty.json"
+	for target in $TARGETS; do
+		_run "$target" "$BATS_TEST_TMPDIR/empty.json"
+		assert_hook_exit 0
+		assert_hook_noop
+		[[ "$stderr" == "okfit: "* ]]
+		[ "$(printf '%s\n' "$stderr" | wc -l | tr -d ' ')" = 1 ]
+	done
+}
