@@ -260,6 +260,12 @@ const collect = (source: string, cwd: Cwd, depth: number, collector: Collector):
 	const walk = script.allCommands();
 	if (walk.truncated) return false;
 
+	// A `case` pattern's `)` skews `groupDepth` in the script that holds it and in every script around it, so a `case`
+	// anywhere in the walk makes the directory unknown throughout each script that has a group.
+	const walkHasCase = walk.scripts.some((nested) =>
+		nested.script.segments.some((segment) => nestingAfter(segment.words, 0).sawCase),
+	);
+
 	/** The working directory in effect at each segment, per script of the walk. */
 	const cwdAt: Array<ReadonlyArray<Cwd>> = [];
 
@@ -290,7 +296,7 @@ const collect = (source: string, cwd: Cwd, depth: number, collector: Collector):
 		let nesting = 0;
 		// Once a `cd` runs inside a compound command, or `case` patterns may have skewed `groupDepth`, the directory
 		// is unknown for the rest of the script.
-		let poisoned = false;
+		let poisoned = walkHasCase && hasGroups;
 		let previous: (typeof nested.script.segments)[number] | undefined;
 		let previousOperator: string | undefined;
 
@@ -317,7 +323,6 @@ const collect = (source: string, cwd: Cwd, depth: number, collector: Collector):
 
 			const leading = nestingAfter(segment.words, nesting);
 			nesting = leading.nesting;
-			if (leading.sawCase && hasGroups) poisoned = true;
 			if (poisoned) frames.fill(undefined);
 
 			const current = frames[frames.length - 1];

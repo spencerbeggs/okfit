@@ -73,6 +73,17 @@ describe("writeTargets", () => {
 			writeTargets(command, "/p").some((t) => t.path === path && t.cwd === cwd);
 		// a `)` from a case pattern is not a group close
 		expect(wrong("(cd d; case x in a) true;; esac; rm a.md); rm b.md", "a.md", "/p")).toBe(false);
+		// a case in a nested substitution skews the outer script's groupDepth too
+		for (const command of [
+			"(cd d; f=$(case x in a) echo;; esac); rm a.md); rm b.md",
+			"(cd d; f=`case x in a) echo;; esac`; rm a.md); rm b.md",
+			"(cd d; rm a.md); echo $(case x in a) echo;; esac)",
+		]) {
+			expect(
+				writeTargets(command, "/p").some((t) => t.path === "a.md" && t.cwd === "/p"),
+				command,
+			).toBe(false);
+		}
 		// conditional or deferred cd
 		for (const command of [
 			"if true; then cd d; fi; rm a.md",
@@ -95,7 +106,7 @@ describe("writeTargets", () => {
 
 	it("keeps what is certain", () => {
 		expect(writeTargets("cat <<E\n( )\nE\nrm a.md", "/p")).toEqual([{ path: "a.md", cwd: "/p" }]);
-		expect(writeTargets("cd d && case x in a) rm a.md;; esac", "/p").filter((t) => t.cwd === "/p")).toEqual([]);
+		expect(writeTargets("cd d && case x in a) rm a.md;; esac", "/p")).toEqual([{ path: "a.md", cwd: "/p/d" }]);
 		expect(writeTargets("cd d && if true; then rm a.md; fi", "/p")).toEqual([{ path: "a.md", cwd: "/p/d" }]);
 	});
 
