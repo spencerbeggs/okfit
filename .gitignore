@@ -54,3 +54,6 @@ website/content/*/api/
 
 # Built hook bundle (pnpm plugin:build)
 plugin/hooks/pre-tool-use/guard.mjs
+
+# rolldown-pnpm-config sync: the Catalog Sync workflow reads it; never committed
+.changeset/catalog-sync.commit.txt

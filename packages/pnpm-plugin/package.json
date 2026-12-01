@@ -2,9 +2,9 @@
 	"name": "@okfit/pnpm-plugin-okfit",
 	"version": "0.0.0",
 	"private": true,
-	"description": "pnpm config dependency serving the okfit catalogs.",
-	"keywords": ["pnpm", "pnpm-plugin", "config-dependency", "catalog", "vitest", "vitest-agent"],
-	"homepage": "https://github.com/spencerbeggs/okfit/tree/main/packages/pnpm-plugin-okfit#readme",
+	"description": "pnpm config dependency serving the okfit catalog.",
+	"keywords": ["pnpm", "pnpm-plugin", "config-dependency", "catalog", "okf", "okfit"],
+	"homepage": "https://github.com/spencerbeggs/okfit/tree/main/packages/pnpm-plugin#readme",
 	"bugs": {
 		"url": "https://github.com/spencerbeggs/okfit/issues"
 	},

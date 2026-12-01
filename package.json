@@ -20,6 +20,8 @@
 	"type": "module",
 	"scripts": {
 		"build": "turbo run build --filter=!docs --log-order=grouped --log-prefix=none",
+		"catalog:check": "pnpm --filter '@okfit/pnpm-plugin-okfit' run catalog:check",
+		"catalog:sync": "pnpm --filter '@okfit/pnpm-plugin-okfit' run catalog:sync",
 		"ci:build": "CI=\"true\" turbo run build --filter=!docs --log-order=grouped --output-logs=full --log-prefix=none",
 		"ci:test": "CI=\"true\" turbo run build --filter=!docs --log-order=grouped --output-logs=errors-only --log-prefix=none && CI=\"true\" vitest run --passWithNoTests",
 		"claude": "claude --plugin-dir plugin/builds/claude",
@@ -32,6 +34,9 @@
 		"okf:check": "node lib/okf-check.mjs",
 		"plugin:build": "pnpm --filter @okfit/ai-plugins build:hooks && pluginfinity build plugin",
 		"plugin:check": "pnpm --filter @okfit/ai-plugins build:hooks && pluginfinity build --check plugin",
+		"pnpm:export": "pnpm --filter '@okfit/pnpm-plugin-okfit' run pnpm:export",
+		"pnpm:preview": "pnpm --filter '@okfit/pnpm-plugin-okfit' run pnpm:preview",
+		"pnpm:up": "pnpm --filter '@okfit/pnpm-plugin-okfit' run pnpm:up",
 		"prepare": "husky",
 		"preview": "turbo run preview --filter=docs",
 		"schema:build": "turbo run schema:build --filter=@okfit/core --output-logs=full",
