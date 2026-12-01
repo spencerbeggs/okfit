@@ -1,6 +1,7 @@
 import { ConfigFileReadError } from "@effected/config-file";
 import { Git } from "@effected/git";
 import { GlobPattern } from "@effected/glob";
+import { ErrorText } from "@effected/kit";
 import { descend } from "@effected/walker";
 import type { Access } from "@okfit/core";
 import { Diagnostic, OkfitConfig, Reference, RepoIdentity } from "@okfit/core";
@@ -1082,7 +1083,7 @@ export const resolveBundleSet = (
 			problemIssue(
 				name,
 				file,
-				`checkout "${name}": ${file} could not be read (${error instanceof Error ? error.message : String(error)}), so the bundles of checkout "${name}" were not resolved`,
+				`checkout "${name}": ${file} could not be read (${ErrorText.describe(error)}), so the bundles of checkout "${name}" were not resolved`,
 			);
 		for (const { name, checkout, dir } of declaredCheckouts) {
 			const placedFirst = placedCheckouts.get(name) as Boundary;

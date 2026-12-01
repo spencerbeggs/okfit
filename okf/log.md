@@ -1,5 +1,9 @@
 # Log
 
+## 2026-12-01
+
+* Updated Git inside a mounted checkout runs untrusted and acts only on a config it can vouch for
+
 ## 2026-11-30
 
 * Updated okfit config file schema

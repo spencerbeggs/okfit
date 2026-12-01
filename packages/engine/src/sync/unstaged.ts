@@ -7,7 +7,7 @@ import { Effect } from "effect";
  * @remarks
  * A plain `git diff --name-only` in the project walks every gitlink and asks the nested repository about itself, which
  * runs THAT repository's programs (its `core.fsmonitor`, a `post-index-change` hook), a mounted checkout's included.
- * `diff.ignoreSubmodules=all` stops it. `sync` wants the project's own changed files only, and a gitlink path is never one
+ * The kit's `ignoreSubmodules: "all"` stops it. `sync` wants the project's own changed files only, and a gitlink path is never one
  * of them, so its answer is the same.
  *
  * @internal
@@ -15,5 +15,5 @@ import { Effect } from "effect";
 export const unstagedPaths = (root: string) =>
 	Effect.gen(function* () {
 		const git = yield* Git;
-		return yield* git.unstagedChanges(root);
-	}).pipe(Git.withRunOptions({ config: { "diff.ignoreSubmodules": "all" } }));
+		return yield* git.unstagedChanges(root, { ignoreSubmodules: "all" });
+	});

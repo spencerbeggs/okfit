@@ -12,11 +12,11 @@ sources:
     title: How a checkout the boundary resolver refused gets no git command at all.
 generated:
   by: okfit/claude-code
-  at: 2026-11-30T07:30:05Z
+  at: 2026-12-01T00:25:20Z
 status: stable
 x-okfit-integrity:
   generated:
-    body: 3cdac157d42d2e02
+    body: 0715ebb64a28f3cf
   verified:
     by: human:spencer
     at: 2026-11-30T20:02:35Z
@@ -50,11 +50,12 @@ one resolver replaced them.
 - **No superproject command descends into a checkout.** `git status`, `git diff` of the work tree and
   anything else that walks gitlinks run the nested repositories' own programs (`core.fsmonitor`, a
   `post-index-change` hook), including a checkout this run skipped, and it happens in the consumer's
-  repository, outside the mode. okfit runs none of them. It reads the project's operation from the state
-  files in its git directory (`MERGE_HEAD`, `rebase-merge`, `CHERRY_PICK_HEAD` and the like), its branch with
+  repository, outside the mode. okfit runs none of them. It reads the project's operation with the kit's
+  `operationInProgress`, which reads git's state markers (`MERGE_HEAD`, `rebase-merge`, `CHERRY_PICK_HEAD` and the like)
+  and never runs `status`, its branch with
   `rev-parse`, a gitlink's state with `git submodule status` and `.gitmodules`, config with `git config`,
   and stages a pin with `git add` run with hooks and fsmonitor switched off for that call. `okfit sync`'s
-  read of the project's unstaged files (its pre-commit run) uses `diff.ignoreSubmodules=all`, so the diff never walks into a
+  read of the project's unstaged files (its pre-commit run) passes the kit's `ignoreSubmodules: "all"`, so the diff never walks into a
   mounted checkout; a gitlink path is not a concept file, so the answer is the same.
 - **An allow-list, not a deny-list.** Before any write or fetch okfit reads the
   checkout's local- and worktree-scope git config. It may hold only keys git

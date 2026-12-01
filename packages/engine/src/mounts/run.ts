@@ -1,4 +1,5 @@
 import { Git, GitRemote } from "@effected/git";
+import { ErrorText } from "@effected/kit";
 import { PosixPath } from "@effected/walker";
 import type { Access } from "@okfit/core";
 import { Effect, FileSystem, Option, Path, Runtime, Schema } from "effect";
@@ -499,7 +500,7 @@ const run = (set: BundleSet, names: ReadonlyArray<string>, mode: Mode) =>
 				Effect.catchDefect((defect) =>
 					Effect.succeed(
 						report(entry, {
-							error: Option.some(`internal error: ${defect instanceof Error ? defect.message : String(defect)}`),
+							error: Option.some(`internal error: ${ErrorText.describe(defect)}`),
 						}),
 					),
 				),
