@@ -13,6 +13,9 @@ minimumReleaseAgeExclude:
   - "@vitest-agent/pnpm-plugin-vitest-agent"
   - "@tsdoctor/pnpm-plugin-tsdoctor"
 nodeOptions: --import=tsx
+overrides:
+  "@effected/git": file:../effected/packages/git/dist/prod/npm/pkg
+  "@effected/github": file:../effected/packages/github/dist/prod/npm/pkg
 packages:
   - packages/*
   - plugin
