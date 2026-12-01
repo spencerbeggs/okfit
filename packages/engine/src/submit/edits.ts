@@ -23,11 +23,12 @@ export interface CheckoutEdits {
 
 /**
  * Every git call in a checkout or a worktree of it runs here: the checkout is another repository's content, so the
- * kit's untrusted mode, its discovery read once per wrapped segment.
+ * kit's untrusted mode, its discovery read once per wrapped segment. `GIT_NO_LAZY_FETCH` keeps a read over a missing
+ * object from fetching it through a promisor remote (the allow-list already refuses one; this is the second wall).
  *
  * @internal
  */
-export const inCheckout = Git.withRunOptions({ untrusted: { reuse: "scope" } });
+export const inCheckout = Git.withRunOptions({ untrusted: { reuse: "scope" }, env: { GIT_NO_LAZY_FETCH: "1" } });
 
 const GENERATED = new Set(["index.md", "log.md"]);
 

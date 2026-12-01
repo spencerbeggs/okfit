@@ -273,6 +273,9 @@ layer(submitPlatform)("submitCheckouts", (it) => {
 			if (outcome._tag === "Refused") {
 				assert.strictEqual(outcome.code, "checkout-moved");
 				assert.include(outcome.message, "okf/fix-a");
+				const lost = (yield* world.record).entries[0]?.localCommit ?? "";
+				assert.lengthOf(lost, 40);
+				assert.include(outcome.message, `(${lost.slice(0, 12)})`, "the lost commit is named so it can be restored");
 			}
 			assert.deepStrictEqual(yield* world.remoteHeads, ["main", "okf/fix-a"], "nothing pushed");
 			assert.strictEqual(github.pulls.calls.filter((call) => call === "upsert").length, 1);

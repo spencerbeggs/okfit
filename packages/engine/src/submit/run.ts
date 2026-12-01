@@ -188,7 +188,7 @@ const localState = (dir: string, followed: string, live: ReadonlyArray<InFlightE
 		}
 		if (lost.length > 0) {
 			return refuse(
-				`HEAD no longer holds the local commit of ${lost.map((entry) => entry.branch).join(", ")}, still in flight; ${on ? `restore ${LOCAL_BRANCH} to hold it` : back}`,
+				`HEAD no longer holds the local commit of ${lost.map((entry) => `${entry.branch} (${entry.localCommit.slice(0, 12)})`).join(", ")}, still in flight; ${on ? `restore ${LOCAL_BRANCH} to hold it` : back}`,
 			);
 		}
 		if (on) return { on, refusal: Option.none<string>() };
