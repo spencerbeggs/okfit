@@ -59,6 +59,22 @@
 					}
 				]
 			}
+		],
+		"Stop": [
+			{
+				"hooks": [
+					{
+						"type": "command",
+						"command": "env",
+						"args": [
+							"PLUGINFINITY_EVENT=Stop",
+							"bash",
+							"${CLAUDE_PLUGIN_ROOT}/hooks/stop/remind.sh"
+						],
+						"timeout": 15
+					}
+				]
+			}
 		]
 	}
 }

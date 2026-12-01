@@ -184,8 +184,23 @@ export const defaultCacheDir = (): string => {
 	return join(tmpdir(), `okfit-guard-${who}`);
 };
 
-/** Resolves the CLI as the hooks do: $OKFIT_CLI_CMD (word-split), <projectDir>/node_modules/.bin/okfit, then `okfit` on PATH. */
-export const runContext = (projectDir: string, env: NodeJS.ProcessEnv): unknown => {
+/** What one CLI run left: its standard output and exit status. */
+export interface CliRun {
+	readonly stdout: string;
+	readonly status: number;
+}
+
+/**
+ * Runs the okfit CLI with `args`, resolved as the hooks do: $OKFIT_CLI_CMD (word-split),
+ * <projectDir>/node_modules/.bin/okfit, then `okfit` on PATH. A non-zero exit still returns what was printed;
+ * `undefined` when the CLI could not run at all (not found, timed out, printed nothing).
+ */
+export const runCli = (
+	projectDir: string,
+	env: NodeJS.ProcessEnv,
+	args: ReadonlyArray<string>,
+	timeoutMs: number,
+): CliRun | undefined => {
 	try {
 		const override = env.OKFIT_CLI_CMD;
 		let command: Array<string>;
@@ -195,17 +210,35 @@ export const runContext = (projectDir: string, env: NodeJS.ProcessEnv): unknown 
 			const local = join(projectDir, "node_modules", ".bin", "okfit");
 			command = [existsSync(local) ? local : "okfit"];
 		}
-		const [program, ...args] = command;
+		const [program, ...lead] = command;
 		if (program === undefined) return undefined;
-		const out = execFileSync(program, [...args, "context", "--format", "json"], {
-			cwd: projectDir,
-			env,
-			timeout: 8000,
-			maxBuffer: 16 * 1024 * 1024,
-			stdio: ["ignore", "pipe", "ignore"],
-			encoding: "utf8",
-		});
-		return JSON.parse(out) as unknown;
+		try {
+			const stdout = execFileSync(program, [...lead, ...args], {
+				cwd: projectDir,
+				env,
+				timeout: timeoutMs,
+				maxBuffer: 16 * 1024 * 1024,
+				stdio: ["ignore", "pipe", "ignore"],
+				encoding: "utf8",
+			});
+			return { stdout, status: 0 };
+		} catch (error) {
+			const failed = error as { status?: unknown; stdout?: unknown; signal?: unknown };
+			if (typeof failed.status === "number" && typeof failed.stdout === "string" && failed.stdout !== "") {
+				return { stdout: failed.stdout, status: failed.status };
+			}
+			return undefined;
+		}
+	} catch {
+		return undefined;
+	}
+};
+
+/** Runs `okfit context --format json` for the project; the parsed JSON, or undefined on any failure. */
+export const runContext = (projectDir: string, env: NodeJS.ProcessEnv): unknown => {
+	try {
+		const run = runCli(projectDir, env, ["context", "--format", "json"], 8000);
+		return run === undefined || run.status !== 0 ? undefined : (JSON.parse(run.stdout) as unknown);
 	} catch {
 		return undefined;
 	}

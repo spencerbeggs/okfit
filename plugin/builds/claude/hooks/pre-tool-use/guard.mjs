@@ -184,8 +184,12 @@ const defaultCacheDir = () => {
 	}
 	return join(tmpdir(), `okfit-guard-${who}`);
 };
-/** Resolves the CLI as the hooks do: $OKFIT_CLI_CMD (word-split), <projectDir>/node_modules/.bin/okfit, then `okfit` on PATH. */
-const runContext = (projectDir, env) => {
+/**
+* Runs the okfit CLI with `args`, resolved as the hooks do: $OKFIT_CLI_CMD (word-split),
+* <projectDir>/node_modules/.bin/okfit, then `okfit` on PATH. A non-zero exit still returns what was printed;
+* `undefined` when the CLI could not run at all (not found, timed out, printed nothing).
+*/
+const runCli = (projectDir, env, args, timeoutMs) => {
 	try {
 		const override = env.OKFIT_CLI_CMD;
 		let command;
@@ -194,26 +198,45 @@ const runContext = (projectDir, env) => {
 			const local = join(projectDir, "node_modules", ".bin", "okfit");
 			command = [existsSync(local) ? local : "okfit"];
 		}
-		const [program, ...args] = command;
+		const [program, ...lead] = command;
 		if (program === void 0) return void 0;
-		const out = execFileSync(program, [
-			...args,
+		try {
+			return {
+				stdout: execFileSync(program, [...lead, ...args], {
+					cwd: projectDir,
+					env,
+					timeout: timeoutMs,
+					maxBuffer: 16777216,
+					stdio: [
+						"ignore",
+						"pipe",
+						"ignore"
+					],
+					encoding: "utf8"
+				}),
+				status: 0
+			};
+		} catch (error) {
+			const failed = error;
+			if (typeof failed.status === "number" && typeof failed.stdout === "string" && failed.stdout !== "") return {
+				stdout: failed.stdout,
+				status: failed.status
+			};
+			return;
+		}
+	} catch {
+		return;
+	}
+};
+/** Runs `okfit context --format json` for the project; the parsed JSON, or undefined on any failure. */
+const runContext = (projectDir, env) => {
+	try {
+		const run = runCli(projectDir, env, [
 			"context",
 			"--format",
 			"json"
-		], {
-			cwd: projectDir,
-			env,
-			timeout: 8e3,
-			maxBuffer: 16777216,
-			stdio: [
-				"ignore",
-				"pipe",
-				"ignore"
-			],
-			encoding: "utf8"
-		});
-		return JSON.parse(out);
+		], 8e3);
+		return run === void 0 || run.status !== 0 ? void 0 : JSON.parse(run.stdout);
 	} catch {
 		return;
 	}

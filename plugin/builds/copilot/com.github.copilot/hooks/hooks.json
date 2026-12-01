@@ -40,6 +40,16 @@
 					"PLUGINFINITY_EVENT": "PostToolUse"
 				}
 			}
+		],
+		"Stop": [
+			{
+				"type": "command",
+				"bash": "bash \"${PLUGIN_ROOT}/hooks/stop/remind.sh\"",
+				"timeoutSec": 15,
+				"env": {
+					"PLUGINFINITY_EVENT": "Stop"
+				}
+			}
 		]
 	}
 }

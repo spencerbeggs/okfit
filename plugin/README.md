@@ -140,7 +140,7 @@ something unreadable, unreadable hook input or an exception, it allows the call
 and writes one `okfit:` line to stderr; an older CLI gives no roots and allows
 silently. `OKFIT_HOOKS=off` disables it, as it does the other hooks.
 
-**Kill switches.** `OKFIT_HOOKS=off` disables all three hooks; `OKFIT_SESSION_HOOK=off`
+**Kill switches.** `OKFIT_HOOKS=off` disables all four hooks; `OKFIT_SESSION_HOOK=off`
 and `OKFIT_VALIDATE_HOOK=off` disable one each. `OKFIT_CLI_CMD` overrides
 which `okfit` command a hook invokes — the BATS test suite's stubbing seam,
 never needed in normal use. Absent that override, a hook resolves the CLI as
