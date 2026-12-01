@@ -10,10 +10,10 @@
 	},
 	"devDependencies": {
 		"@effected/shell": "catalog:effected",
-		"@types/node": "catalog:effected:build",
+		"@types/node": "catalog:effected",
 		"effect": "catalog:effected",
-		"tsdown": "^0.23.0",
-		"typescript": "catalog:effected:build",
-		"vitest": "^5.1.1"
+		"tsdown": "catalog:effected",
+		"typescript": "catalog:effected",
+		"vitest": "catalog:vitest"
 	}
 }

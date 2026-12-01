@@ -44,10 +44,10 @@
 		"@effected/walker": "catalog:effected",
 		"@effected/yaml": "catalog:effected",
 		"@okfit/core": "workspace:*",
-		"@types/node": "catalog:effected:build",
+		"@types/node": "catalog:effected",
 		"effect": "catalog:effected",
-		"typescript": "catalog:effected:build",
-		"vitest": "^5.1.1"
+		"typescript": "catalog:effected",
+		"vitest": "catalog:vitest"
 	},
 	"peerDependencies": {
 		"@effected/git": "catalog:effected:peers",

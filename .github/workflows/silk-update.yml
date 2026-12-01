@@ -53,12 +53,12 @@ jobs:
           config-dependencies: |
             @savvy-web/pnpm-plugin-silk
             @effected/pnpm-plugin-effected
+            @tsdoctor/pnpm-plugin-tsdoctor
+            @vitest-agent/pnpm-plugin-vitest-agent
           dependencies: |
             @savvy-web/*
-            @vitest-agent/*
-            @effected/*
             pluginfinity
-            rspress-plugin-api-extractor
+            rolldown-pnpm-config
           run: |
             pnpm savvy init
             pnpm lint:fix 2>/dev/null || true

@@ -3,11 +3,15 @@ allowBuilds:
   keytar: false
 autoInstallPeers: true
 configDependencies:
-  "@effected/pnpm-plugin-effected": 0.27.11
+  "@effected/pnpm-plugin-effected": 0.28.0
   "@savvy-web/pnpm-plugin-silk": 0.56.0
+  "@tsdoctor/pnpm-plugin-tsdoctor": 0.2.0
+  "@vitest-agent/pnpm-plugin-vitest-agent": 0.1.4
 minimumReleaseAgeExclude:
   - "@effected/pnpm-plugin-effected"
   - "@savvy-web/pnpm-plugin-silk"
+  - "@tsdoctor/pnpm-plugin-tsdoctor"
+  - "@vitest-agent/pnpm-plugin-vitest-agent"
   - "@pnpm/exe.android-arm64@12.23.0"
   - "@pnpm/exe.android-x64@12.23.0"
   - "@pnpm/exe.darwin-arm64@12.23.0"
@@ -26,13 +30,6 @@ minimumReleaseAgeExclude:
   - "@pnpm/exe.win32-x64@12.23.0"
   - pnpm@12.23.0
 nodeOptions: --import=tsx
-overrides:
-  "@effected/config-file": file:../effected/packages/config-file/dist/prod/npm/pkg
-  "@effected/files": file:../effected/packages/files/dist/prod/npm/pkg
-  "@effected/git": file:../effected/packages/git/dist/prod/npm/pkg
-  "@effected/kit": file:../effected/packages/kit/dist/prod/npm/pkg
-  "@effected/memfs": file:../effected/packages/memfs/dist/prod/npm/pkg
-  "@effected/toml": file:../effected/packages/toml/dist/prod/npm/pkg
 packages:
   - packages/*
   - plugin
