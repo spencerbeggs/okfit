@@ -245,3 +245,35 @@ _big_bash_fixture() {
 	[ "$status" -eq 0 ]
 	assert_denied claude "$RO/a.md"
 }
+
+# _assert_one_okfit_line — the last run left exactly one stderr line, and it opens with `okfit: `.
+_assert_one_okfit_line() {
+	[[ "$stderr" == "okfit: "* ]]
+	[ "$(printf '%s\n' "$stderr" | wc -l | tr -d ' ')" = 1 ]
+}
+
+@test "allows with one stderr line when no okfit CLI can be found" {
+	local bin="$BATS_TEST_TMPDIR/bin"
+	mkdir -p "$bin"
+	barebin "$bin" jq node
+	# A project with no node_modules/.bin/okfit, and a PATH without okfit.
+	PROJECT="$(mkdir -p "$BATS_TEST_TMPDIR/bare" && cd "$BATS_TEST_TMPDIR/bare" && pwd -P)"
+	for target in $TARGETS; do
+		rm -rf "$TMPDIR" && mkdir -p "$TMPDIR"
+		_run "$target" "$(_claude_input Write "$(jq -nc --arg p "$RO/a.md" '{file_path: $p, content: "x"}')")" OKFIT_CLI_CMD= PATH="$bin"
+		assert_hook_exit 0
+		assert_hook_noop
+		_assert_one_okfit_line
+	done
+}
+
+@test "allows with one stderr line when the CLI prints text that is not JSON" {
+	printf '#!/bin/bash\necho "not json at all"\n' >"$STUB_DIR/okfit"
+	for target in $TARGETS; do
+		rm -rf "$TMPDIR" && mkdir -p "$TMPDIR"
+		_run "$target" "$(_claude_input Write "$(jq -nc --arg p "$RO/a.md" '{file_path: $p, content: "x"}')")"
+		assert_hook_exit 0
+		assert_hook_noop
+		_assert_one_okfit_line
+	done
+}

@@ -1,4 +1,5 @@
 import { realpathSync } from "node:fs";
+import { isAbsolute, resolve } from "node:path";
 import { stdin, stdout } from "node:process";
 import { fileURLToPath } from "node:url";
 import type { Snapshot } from "./cache.js";
@@ -44,6 +45,10 @@ export const denyReason = (path: string, root: ReadOnlyRoot): string =>
 		'Make the change in that repository itself, or ask the user to set access = "read-write" for it if this project should write there.',
 	].join("\n");
 
+/** The target as written when it is absolute, else resolved against its own working directory. */
+const shownPath = (target: { path: string; cwd: string }): string =>
+	isAbsolute(target.path) ? target.path : resolve(target.cwd, target.path);
+
 const asRequest = (value: unknown): GuardRequest | undefined => {
 	if (!isRecord(value)) return undefined;
 	const r = value;
@@ -75,7 +80,7 @@ export const decide = (input: unknown, deps: Deps): Verdict => {
 			: [{ path: filePath ?? "", cwd: request.cwd }];
 		for (const target of targets) {
 			const root = rootOf(target.path, target.cwd, roots, deps.real);
-			if (root !== undefined) return { decision: "deny", reason: denyReason(target.path, root) };
+			if (root !== undefined) return { decision: "deny", reason: denyReason(shownPath(target), root) };
 		}
 		return ALLOW;
 	} catch (error) {

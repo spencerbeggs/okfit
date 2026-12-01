@@ -31,7 +31,7 @@
 		"lint:md:fix": "markdownlint-cli2 --config './lib/configs/.markdownlint-cli2.jsonc' --fix",
 		"okf:check": "node lib/okf-check.mjs",
 		"plugin:build": "pnpm --filter @okfit/ai-plugins build:hooks && pluginfinity build plugin",
-		"plugin:check": "pluginfinity build --check plugin",
+		"plugin:check": "pnpm --filter @okfit/ai-plugins build:hooks && pluginfinity build --check plugin",
 		"prepare": "husky",
 		"preview": "turbo run preview --filter=docs",
 		"schema:build": "turbo run schema:build --filter=@okfit/core --output-logs=full",

@@ -232,6 +232,15 @@ const nestingAfter = (words: ReadonlyArray<ShellWord>, nesting: number): number 
 	return level;
 };
 
+/** The first word of a segment that is not a keyword leading it, or `undefined`. */
+const commandWord = (words: ReadonlyArray<ShellWord>): Arg => {
+	for (const word of words) {
+		const text = literalOf(word);
+		if (text === undefined || !(COMPOUND_OPEN.has(text) || COMPOUND_NEUTRAL.has(text) || text === "time")) return text;
+	}
+	return undefined;
+};
+
 /** Whether the text between two segments holds a `)`: a group may have closed there. */
 const gapClosesGroup = (source: string, from: number, to: number): boolean => source.slice(from, to).includes(")");
 
@@ -300,6 +309,9 @@ const collect = (source: string, cwd: Cwd, depth: number, collector: Collector):
 		let poisoned = walkHasCase && hasGroups;
 		let previous: (typeof nested.script.segments)[number] | undefined;
 		let previousOperator: string | undefined;
+		// True between a `[[` in command position and its `]]`. The parser reads a `>` inside the test as a redirection,
+		// so a segment that touches the test contributes no redirection targets (a real `[[ x ]] > f` is under-reported).
+		let inTest = false;
 
 		for (const segment of nested.script.segments) {
 			const depthNow = segment.groupDepth;
@@ -328,7 +340,11 @@ const collect = (source: string, cwd: Cwd, depth: number, collector: Collector):
 			const current = frames[frames.length - 1];
 			here.push(current);
 
-			for (const redirection of segment.redirections) {
+			const opens = commandWord(segment.words) === "[[";
+			const touchesTest = inTest || opens;
+			if (opens) inTest = true;
+			if (segment.words.some((word) => literalOf(word) === "]]")) inTest = false;
+			for (const redirection of touchesTest ? [] : segment.redirections) {
 				if (!WRITING_OPERATORS.has(redirection.operator) || redirection.target.kind !== "word") continue;
 				const target = literalOf(redirection.target);
 				if (redirection.operator === ">&" && target !== undefined && /^(\d+|-)$/.test(target)) continue;
@@ -342,14 +358,18 @@ const collect = (source: string, cwd: Cwd, depth: number, collector: Collector):
 			if (name !== undefined) {
 				const base = baseName(name);
 				if (base === "cd" || base === "pushd") {
-					// A `cd` in a pipeline or in the background runs in a subshell; after `||` it may not have run.
-					const subshell = ["|", "|&", "&"].includes(operator ?? "") || ["|", "|&"].includes(previousOperator ?? "");
+					// A `cd` in a pipeline, in the background or behind `coproc` runs in a subshell; on either side of `||` it may not have run.
+					const subshell =
+						["|", "|&", "&"].includes(operator ?? "") ||
+						["|", "|&"].includes(previousOperator ?? "") ||
+						segment.words.some((word) => literalOf(word) === "coproc");
 					if (!subshell && command.wrappers.length === 0) {
 						if (nesting > 0) {
 							poisoned = true;
 							frames.fill(undefined);
 						} else {
-							frames[frames.length - 1] = operator === "||" ? undefined : cdTarget(current, args);
+							frames[frames.length - 1] =
+								operator === "||" || previousOperator === "||" ? undefined : cdTarget(current, args);
 						}
 						dirty[dirty.length - 1] = true;
 					}

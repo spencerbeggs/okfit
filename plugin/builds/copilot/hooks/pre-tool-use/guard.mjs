@@ -1,10 +1,10 @@
 import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { dirname, isAbsolute, join, posix, relative, resolve as resolve$1, sep } from "node:path";
 import { stdin, stdout } from "node:process";
 import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { tmpdir, userInfo } from "node:os";
-import { dirname, isAbsolute, join, posix, relative, resolve as resolve$1, sep } from "node:path";
 // src/guard/roots.ts
 /** A plain object (not an array, not null). */
 const isRecord = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -69,9 +69,9 @@ const TTL_MS = 6e4;
 const isStringArray = (value) => Array.isArray(value) && value.every((item) => typeof item === "string");
 const isEnvelope = (value) => isRecord(value) && typeof value.projectRoot === "string" && typeof value.cliVersion === "string" && isStringArray(value.configFiles) && Array.isArray(value.roots) && value.roots.every((root) => isRecord(root) && typeof root.path === "string" && (root.kind === "checkout" || root.kind === "bundle") && typeof root.name === "string" && typeof root.where === "string");
 const isStored = (value) => isRecord(value) && value.version === 1 && typeof value.at === "number" && (value.envelope === null || isEnvelope(value.envelope)) && Array.isArray(value.stamps) && value.stamps.every((stamp) => isRecord(stamp) && typeof stamp.path === "string" && (stamp.mtimeMs === null || typeof stamp.mtimeMs === "number"));
-const mtimeOf = (path) => {
+const mtimeOf = (path, link = false) => {
 	try {
-		return statSync(path).mtimeMs;
+		return (link ? lstatSync(path) : statSync(path)).mtimeMs;
 	} catch {
 		return null;
 	}
@@ -85,14 +85,19 @@ const stampsFor = (projectDir, envelope) => {
 			paths.add(dirname(file));
 		}
 	}
-	return [...paths].map((path) => ({
+	const bin = join(projectDir, "node_modules", ".bin", "okfit");
+	return [...[...paths].map((path) => ({
 		path,
 		mtimeMs: mtimeOf(path)
-	}));
+	})), {
+		path: bin,
+		mtimeMs: mtimeOf(bin, true),
+		link: true
+	}];
 };
 const isFresh = (stored, now) => {
 	if (stored.stamps.length === 0) return false;
-	if (!stored.stamps.every((stamp) => mtimeOf(stamp.path) === stamp.mtimeMs)) return false;
+	if (!stored.stamps.every((stamp) => mtimeOf(stamp.path, stamp.link === true) === stamp.mtimeMs)) return false;
 	return !(stored.envelope === null || stored.envelope.configFiles.length === 0) || now >= stored.at && now - stored.at < TTL_MS;
 };
 const fileFor = (cacheDir, projectDir) => join(cacheDir, `${createHash("sha256").update(projectDir).digest("hex").slice(0, 32)}.json`);
@@ -15527,6 +15532,13 @@ const nestingAfter = (words, nesting) => {
 	}
 	return level;
 };
+/** The first word of a segment that is not a keyword leading it, or `undefined`. */
+const commandWord = (words) => {
+	for (const word of words) {
+		const text = literalOf(word);
+		if (text === void 0 || !(COMPOUND_OPEN.has(text) || COMPOUND_NEUTRAL.has(text) || text === "time")) return text;
+	}
+};
 /** Whether the text between two segments holds a `)`: a group may have closed there. */
 const gapClosesGroup = (source, from, to) => source.slice(from, to).includes(")");
 const emit = (collector, path, cwd) => {
@@ -15578,6 +15590,7 @@ const collect = (source, cwd, depth, collector) => {
 		let poisoned = walkHasCase && hasGroups;
 		let previous;
 		let previousOperator;
+		let inTest = false;
 		for (const segment of nested.script.segments) {
 			const depthNow = segment.groupDepth;
 			const before = previous?.groupDepth ?? 0;
@@ -15595,7 +15608,11 @@ const collect = (source, cwd, depth, collector) => {
 			if (poisoned) frames.fill(void 0);
 			const current = frames[frames.length - 1];
 			here.push(current);
-			for (const redirection of segment.redirections) {
+			const opens = commandWord(segment.words) === "[[";
+			const touchesTest = inTest || opens;
+			if (opens) inTest = true;
+			if (segment.words.some((word) => literalOf(word) === "]]")) inTest = false;
+			for (const redirection of touchesTest ? [] : segment.redirections) {
 				if (!WRITING_OPERATORS.has(redirection.operator) || redirection.target.kind !== "word") continue;
 				const target = literalOf(redirection.target);
 				if (redirection.operator === ">&" && target !== void 0 && /^(\d+|-)$/.test(target)) continue;
@@ -15612,11 +15629,11 @@ const collect = (source, cwd, depth, collector) => {
 						"|",
 						"|&",
 						"&"
-					].includes(operator ?? "") || ["|", "|&"].includes(previousOperator ?? "")) && command.wrappers.length === 0) {
+					].includes(operator ?? "") || ["|", "|&"].includes(previousOperator ?? "") || segment.words.some((word) => literalOf(word) === "coproc")) && command.wrappers.length === 0) {
 						if (nesting > 0) {
 							poisoned = true;
 							frames.fill(void 0);
-						} else frames[frames.length - 1] = operator === "||" ? void 0 : cdTarget(current, args);
+						} else frames[frames.length - 1] = operator === "||" || previousOperator === "||" ? void 0 : cdTarget(current, args);
 						dirty[dirty.length - 1] = true;
 					}
 				} else if (base === "popd") {
@@ -15669,6 +15686,8 @@ const denyReason = (path, root) => [
 	`It is inside ${root.kind} "${root.name}", which this project mounts read-only (access = "read" in ${root.where}).`,
 	"Make the change in that repository itself, or ask the user to set access = \"read-write\" for it if this project should write there."
 ].join("\n");
+/** The target as written when it is absolute, else resolved against its own working directory. */
+const shownPath = (target) => isAbsolute(target.path) ? target.path : resolve$1(target.cwd, target.path);
 const asRequest = (value) => {
 	if (!isRecord(value)) return void 0;
 	const r = value;
@@ -15701,7 +15720,7 @@ const decide = (input, deps) => {
 			const root = rootOf(target.path, target.cwd, roots, deps.real);
 			if (root !== void 0) return {
 				decision: "deny",
-				reason: denyReason(target.path, root)
+				reason: denyReason(shownPath(target), root)
 			};
 		}
 		return ALLOW;

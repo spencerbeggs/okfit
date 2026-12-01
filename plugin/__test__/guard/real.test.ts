@@ -1,10 +1,11 @@
-import { execFileSync, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { beforeAll, describe, expect, it } from "vitest";
+import { ensureGuardBundle } from "./build-bundle.js";
 
 // The built guard bundle against the REAL okfit CLI (the built bin of packages/cli,
 // loaded through tsx as the CLI's own e2e tests do), no stubs, no git, no network.
@@ -12,15 +13,9 @@ const bundle = fileURLToPath(new URL("../../hooks/pre-tool-use/guard.mjs", impor
 const bin = fileURLToPath(new URL("../../../packages/cli/dist/prod/npm/pkg/bin/okfit.js", import.meta.url));
 const tsx = pathToFileURL(createRequire(import.meta.url).resolve("tsx")).href;
 
-const pluginDir = fileURLToPath(new URL("../..", import.meta.url));
-
 describe("the guard bundle with the real okfit CLI", () => {
 	beforeAll(() => {
-		execFileSync("pnpm", ["--filter", "@okfit/ai-plugins", "build:hooks"], {
-			cwd: pluginDir,
-			env: { ...process.env, NODE_OPTIONS: "" },
-			stdio: "pipe",
-		});
+		ensureGuardBundle();
 		// The CLI's built bin comes from `pnpm build`; the test run builds it first.
 		if (!existsSync(bin)) throw new Error(`the built okfit bin is missing: ${bin}`);
 	}, 120_000);

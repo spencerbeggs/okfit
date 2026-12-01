@@ -9,8 +9,8 @@ import { isRecord, readEnvelope } from "./roots.js";
 export interface Snapshot {
 	readonly version: 1;
 	readonly envelope: Envelope;
-	/** Each config file, each directory that holds one, the project directory and its `.config`, with mtime in ms, or null when absent. */
-	readonly stamps: ReadonlyArray<{ readonly path: string; readonly mtimeMs: number | null }>;
+	/** Each config file, each directory that holds one, the project directory and its `.config`, and the project's own `okfit` link (by lstat), with mtime in ms, or null when absent. */
+	readonly stamps: ReadonlyArray<{ readonly path: string; readonly mtimeMs: number | null; readonly link?: true }>;
 	/** When the snapshot was written, in ms since the epoch. */
 	readonly at?: number;
 }
@@ -64,9 +64,9 @@ const isStored = (value: unknown): value is Stored =>
 			(stamp.mtimeMs === null || typeof stamp.mtimeMs === "number"),
 	);
 
-const mtimeOf = (path: string): number | null => {
+const mtimeOf = (path: string, link = false): number | null => {
 	try {
-		return statSync(path).mtimeMs;
+		return (link ? lstatSync(path) : statSync(path)).mtimeMs;
 	} catch {
 		return null;
 	}
@@ -81,12 +81,17 @@ const stampsFor = (projectDir: string, envelope: Envelope | null): Snapshot["sta
 			paths.add(dirname(file));
 		}
 	}
-	return [...paths].map((path) => ({ path, mtimeMs: mtimeOf(path) }));
+	// The project's own CLI, by the link's own mtime, so a reinstall or upgrade is noticed.
+	const bin = join(projectDir, "node_modules", ".bin", "okfit");
+	return [
+		...[...paths].map((path) => ({ path, mtimeMs: mtimeOf(path) })),
+		{ path: bin, mtimeMs: mtimeOf(bin, true), link: true },
+	];
 };
 
 const isFresh = (stored: Stored, now: number): boolean => {
 	if (stored.stamps.length === 0) return false;
-	if (!stored.stamps.every((stamp) => mtimeOf(stamp.path) === stamp.mtimeMs)) return false;
+	if (!stored.stamps.every((stamp) => mtimeOf(stamp.path, stamp.link === true) === stamp.mtimeMs)) return false;
 	const expires = stored.envelope === null || stored.envelope.configFiles.length === 0;
 	return !expires || (now >= stored.at && now - stored.at < TTL_MS);
 };

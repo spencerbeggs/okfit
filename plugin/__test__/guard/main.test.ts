@@ -48,7 +48,11 @@ describe("decide", () => {
 	});
 	it("resolves a relative file_path against cwd", () => {
 		const verdict = decide(request({ tool: "Write", file_path: "shared/a.md" }), deps);
-		expect(verdict).toEqual({ decision: "deny", reason: message("shared/a.md", "checkout") });
+		expect(verdict).toEqual({ decision: "deny", reason: message(join(base, "shared", "a.md"), "checkout") });
+	});
+	it("shows the resolved path, not a bare dot, for `cd <root> && rm -rf .`", () => {
+		const verdict = decide(request({ tool: "Bash", command: `cd ${rootPath} && rm -rf .` }), deps);
+		expect(verdict).toEqual({ decision: "deny", reason: message(rootPath, "checkout") });
 	});
 	it("denies a Bash redirect into the root, naming the target as written", () => {
 		const path = join(rootPath, "a.md");

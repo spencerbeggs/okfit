@@ -222,6 +222,31 @@ describe("loadSnapshot", () => {
 		expect(statSync(cacheFile(project)).mode & 0o777).toBe(0o600);
 	});
 
+	describe("the project's okfit binary", () => {
+		const bin = () => join(project, "node_modules", ".bin", "okfit");
+
+		it("runs context again when the binary's mtime changes", () => {
+			mkdirSync(dirname(bin()), { recursive: true });
+			writeFileSync(bin(), "#!/bin/sh\n");
+			const { state, context } = counting(project);
+			loadSnapshot(project, { cacheDir, context });
+			loadSnapshot(project, { cacheDir, context });
+			expect(state.calls).toBe(1);
+			utimesSync(bin(), new Date(1_000_000), new Date(1_000_000));
+			loadSnapshot(project, { cacheDir, context });
+			expect(state.calls).toBe(2);
+		});
+
+		it("runs context again when the binary appears where there was none", () => {
+			mkdirSync(dirname(bin()), { recursive: true });
+			const { state, context } = counting(project);
+			loadSnapshot(project, { cacheDir, context });
+			writeFileSync(bin(), "#!/bin/sh\n");
+			loadSnapshot(project, { cacheDir, context });
+			expect(state.calls).toBe(2);
+		});
+	});
+
 	it("keeps one file per project directory", () => {
 		const other = join(tmp, "other");
 		mkdirSync(other);

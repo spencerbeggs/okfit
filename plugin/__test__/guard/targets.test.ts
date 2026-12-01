@@ -136,3 +136,22 @@ describe("writeTargets", () => {
 		}
 	});
 });
+
+describe("cd tracking and test brackets", () => {
+	it("does not trust a cd that follows ||", () => {
+		expect(writeTargets("a || cd d && rm x", "/p")).toEqual([]);
+		expect(writeTargets("a && cd d && rm x", "/p")).toEqual([{ path: "x", cwd: "/p/d" }]);
+		expect(paths("a || cd d; rm /abs/x")).toEqual(["/abs/x"]);
+	});
+
+	it("does not let a cd behind coproc change the directory", () => {
+		expect(writeTargets("coproc cd d; rm x", "/p")).toEqual([{ path: "x", cwd: "/p" }]);
+	});
+
+	it("reads no redirection from inside [[ ... ]]", () => {
+		expect(paths("[[ $x > y ]]")).toEqual([]);
+		expect(paths("[[ -f a && a > /ro/b ]]")).toEqual([]);
+		expect(paths("[[ -f a ]] && echo hi > b.md")).toEqual(["b.md"]);
+		expect(paths("echo hi > b.md")).toEqual(["b.md"]);
+	});
+});
