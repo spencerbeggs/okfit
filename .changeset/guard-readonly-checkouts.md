@@ -12,7 +12,7 @@ A new `PreToolUse` hook denies an agent's write into a read-only checkout before
 
 * A `Write`, `Edit`, `MultiEdit` or `NotebookEdit` (Copilot: `create`, `edit`) whose path lies under a checkout or bundle with `access = "read"` is denied. A checkout's access defaults to `read`, and the whole checkout is protected, not only its bundle directories.
 * A `Bash` command that reads as writing or deleting there is denied: redirections, `tee`, `cp`, `mv`, `rm`, `sed -i` and similar, and the literal string of `-c` on `bash`, `sh`, `zsh`, `dash` and `ksh`, and of `eval`, nested up to 8 levels. The operands of a `git` or `okfit` command are never read as writes, but an output redirection on any command is, and so is another command on the same line.
-* The deny message names the path, the checkout or bundle, the config that made it read-only, and the two ways forward.
+* The deny message names the path (the resolved absolute path when the target was relative), the checkout or bundle, the config that made it read-only, and the two ways forward.
 * The decision comes from a bundled Node script that asks `okfit context` and caches the answer in a private file under the OS temp directory until a config file changes. A call with nothing read-only costs about 112 ms warm.
 
 ### Limits

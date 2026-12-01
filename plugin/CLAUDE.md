@@ -129,7 +129,7 @@ into `hooks/pre-tool-use/guard.mjs` (`pnpm build:hooks`, which the root
 512000 bytes). The built `guard.mjs` under `hooks/` is git-ignored and its copies
 under `builds/` are committed. Unlike the other hooks it caches the CLI's answer
 across calls (one file per project under `<tmpdir>/okfit-guard-<uid>`, valid while
-the config files' modification times match), has no switch of its own beyond `OKFIT_HOOKS=off`, and fails open
+the config files' and the project's own `okfit` link's modification times match), has no switch of its own beyond `OKFIT_HOOKS=off`, and fails open
 with one `okfit:` line on stderr. It acts only on the five tools above;
 `writeTargets` in `src/guard/targets.ts` is the one seam a native classifier may
 replace. The contract, limits and message are in

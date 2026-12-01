@@ -9,10 +9,10 @@ tags:
   - architecture
 generated:
   by: okfit/claude-code
-  at: 2026-12-01T01:15:05Z
+  at: 2026-12-01T01:38:47Z
 x-okfit-integrity:
   generated:
-    body: 14e9c44804d7a80d
+    body: 8492e442efd790f2
 ---
 
 # AI Plugins
@@ -70,9 +70,10 @@ in `plugin/__test__/` (`pnpm test:bats`) and runs the built scripts under
 nothing). The guard's logic is TypeScript under `plugin/src/guard/`
 (`main`, `roots`, `path`, `targets`, `cache`), built by tsdown into one ESM file,
 `hooks/pre-tool-use/guard.mjs`, through the package's `build:hooks` script. The
-root `plugin:build` runs `build:hooks` before `pluginfinity build plugin`, and the
-config's `files` list ships the bundle, because a build copies only the scripts
-hooks name. `guard.mjs` under `plugin/hooks` is git-ignored; its copies under
+root `plugin:build` and `plugin:check` run `build:hooks` before `pluginfinity`,
+and pluginfinity copies the whole `hooks/` tree, which is how `guard.mjs` reaches
+`plugin/builds` (the config has no `files` entry for it). `guard.mjs` under
+`plugin/hooks` is git-ignored; its copies under
 `plugin/builds` are committed like the rest of that directory. The build checks
 the bundle against 512000 bytes (it is 488 KB), so an import that drags in all of
 `effect` fails. `plugin/__test__/pre-tool-use-guard.bats` runs the wrapper end to

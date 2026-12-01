@@ -20,11 +20,11 @@ sources:
     title: Slice 3, piece 1 of the multi-bundle epic.
 generated:
   by: okfit/claude-code
-  at: 2026-12-01T01:15:05Z
+  at: 2026-12-01T01:38:47Z
 status: draft
 x-okfit-integrity:
   generated:
-    body: 1aef2a6f4dc19f46
+    body: a1b7d28ad0f1ba85
 ---
 
 # A PreToolUse guard denies agent writes into a read-only checkout, from a bundled Node script that caches the CLI's answer
@@ -76,10 +76,13 @@ contract is in [Agent plugin hooks contract](../interfaces/plugin-hooks-contract
   existing hook's rule of caching nothing across invocations (ruling M-20). One
   JSON file per project lives under `<os tmpdir>/okfit-guard-<uid>`. It is used
   only when the directory and the file are owned by the current user with no
-  group or other permission bits; otherwise the cache is skipped for that call.
+  group or other permission bits. While the directory keeps group or other bits it
+  is skipped on every call, so each call starts the CLI, with no stderr line;
+  remove or `chmod 700` the directory to restore the cache.
   Each snapshot stamps the modification times of the project directory, the
-  envelope's project root, `<project>/.config`, and each config file and its
-  directory. A snapshot is valid while every stamp is equal, so a config edit, or
+  envelope's project root, `<project>/.config`, each config file and its
+  directory, and `<project>/node_modules/.bin/okfit` (by `lstat`, null when
+  absent), so a reinstall of the project's own CLI is noticed. A snapshot is valid while every stamp is equal, so a config edit, or
   a new sibling file such as `okfit.local.toml`, makes the next call ask the CLI
   again. A snapshot from a project with no config files, and a failed CLI answer,
   expire after 60 seconds.
@@ -105,10 +108,23 @@ that wants to get round the hook can, including by editing the cache file.
   `case` in a command makes the directory unknown in every script that has a
   `( ... )` group. The literal string of `-c` on `bash`, `sh`, `zsh`, `dash` and
   `ksh`, and of `eval`, is read, nested up to 8 levels deep.
+- **A `cd` that may not have run** (on either side of `||`, or behind `coproc`, a
+  pipeline or `&`) does not move the tracked directory, and a `||` leaves it
+  unknown.
+- **Tests inside `[[ ... ]]`.** The parser reads a `>` there as a redirection, so
+  a segment that opens or sits inside a `[[ ... ]]` test contributes no
+  redirection targets. A real redirection on the same segment as the test
+  (`[[ x ]] > f`) is therefore not read; one in a later segment
+  (`[[ x ]] && echo hi > f`) is.
+- **Writes the reader does not follow.** Writes made through `find -exec`,
+  `xargs`, `tar`, `rsync`, a `timeout` or `nice`-wrapped command, a shell fed by a
+  heredoc, or an interpreter such as `awk` or `python` are not read, and pass.
 - **Path rule limits.** There is no case folding, so a differently-cased path that
   does not exist yet can pass on a case-insensitive filesystem.
 - **Staleness is by modification-time equality**, so two config edits within one
-  timestamp tick can be missed until the next change.
+  timestamp tick can be missed until the next change. A CLI resolved from `PATH` or
+  `OKFIT_CLI_CMD` that is upgraded is noticed only when a config file changes or the
+  snapshot otherwise expires (a snapshot with config files does not).
 - **Fail open.** No Node, no CLI found, a CLI that fails or prints something
   unreadable, unreadable hook input or any exception allows the call and writes
   one stderr line starting `okfit:`. A cached failed answer is silent. With a CLI

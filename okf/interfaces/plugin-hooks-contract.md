@@ -7,7 +7,7 @@ resource: ../../plugin/pluginfinity.config.ts
 status: stable
 generated:
   by: okfit/claude-code
-  at: 2026-12-01T01:15:05Z
+  at: 2026-12-01T01:38:47Z
 tags:
   - architecture
 verified:
@@ -29,7 +29,7 @@ verified:
     at: 2026-11-30T20:00:57Z
 x-okfit-integrity:
   generated:
-    body: 384b461e78a6fc1b
+    body: 9d2d56691451f3c3
   verified:
     by: human:spencer
     at: 2026-11-30T20:00:57Z
@@ -310,7 +310,9 @@ It is inside <checkout|bundle> "<name>", which this project mounts read-only (ac
 Make the change in that repository itself, or ask the user to set access = "read-write" for it if this project should write there.
 ```
 
-`<path>` is the target as written. `<where>` comes from the entry's
+`<path>` is the target as written when it is absolute, and its resolved absolute
+path (against the target's own working directory) when it is relative, so `cd
+<root> && rm -rf .` names the root, not `.`. `<where>` comes from the entry's
 `declared_in`: the project config or the local config file, with the file's path
 when `config_sources` holds exactly one file of that tier. A read-only bundle
 outside a checkout says "bundle" for "checkout".
@@ -338,7 +340,13 @@ command with no readable name, a parse with diagnostics and a command over
 262144 characters contribute nothing; a `cd` inside a compound command (if,
 loop, case, function, brace group) leaves the working directory unknown for the
 rest of that script, so relative targets there are not judged; any `case` makes
-the directory unknown in every script that has a `( ... )` group. The seam is
+the directory unknown in every script that has a `( ... )` group. A `cd` after or
+before `||`, or behind `coproc`, a pipeline or `&`, does not set the directory (after
+`||` it becomes unknown). The parser reads a `>` inside `[[ ... ]]` as a
+redirection, so a segment that opens or sits inside a `[[ ... ]]` test
+contributes no redirection targets. Writes through `find -exec`, `xargs`, `tar`,
+`rsync`, `timeout` or `nice` wrappers, a shell fed by a heredoc, and interpreters
+such as `awk` or `python` are not read. The seam is
 `writeTargets(command, cwd)` in `plugin/src/guard/targets.ts`.
 
 **Path rule.** A target is denied when the path as written, made absolute against
@@ -348,9 +356,13 @@ case-insensitive filesystem.
 
 **The cache.** One JSON file per project under `<os tmpdir>/okfit-guard-<uid>`,
 used only when the directory and file are owned by the current user with no group
-or other permission bits; otherwise it is skipped for that call. Stamped: the
-project directory, the envelope's project root and `<project>/.config`, each
-config file and its directory. A snapshot from a project with no config files, and
+or other permission bits. While the directory keeps group or other bits it is
+skipped on every call, so each call starts the CLI, with no stderr line; the remedy
+is to remove or `chmod` the directory. Stamped: the project directory, the
+envelope's project root and `<project>/.config`, each config file and its
+directory, and `<project>/node_modules/.bin/okfit` by `lstat` modification time
+(null when absent). A CLI resolved from `PATH` or `OKFIT_CLI_CMD` that is upgraded
+is noticed only when a config file changes or the snapshot expires. A snapshot from a project with no config files, and
 a failed CLI answer, expire after 60 seconds. Staleness is by modification-time
 equality, so two edits within one timestamp tick can be missed. This departs from
 the other hooks, which cache nothing across invocations.
