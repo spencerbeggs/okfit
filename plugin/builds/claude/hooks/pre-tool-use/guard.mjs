@@ -59,6 +59,7 @@ const readEnvelope = (value) => {
 	}
 	return {
 		projectRoot,
+		writableCheckouts: asArray(value.checkouts).filter((entry) => isRecord(entry) && entry.access === "read-write" && entry.managed === true && entry.state === "present").length,
 		cliVersion: typeof value.cli_version === "string" ? value.cli_version : "",
 		roots,
 		configFiles: sources.map((source) => source.path)

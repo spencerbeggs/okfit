@@ -707,7 +707,19 @@ const handleSubmit = (input: {
 				}),
 			);
 			if (json) {
-				yield* CliFormat.printJson(Schema.encodeSync(SubmitEnvelope)(submitEnvelope(outcomes)), { indent: 0 });
+				const path = yield* Path.Path;
+				const dirs = new Map(
+					project.set.checkouts.map((entry) => [
+						entry.name,
+						path.relative(project.set.projectRoot, entry.path).split(path.sep).join("/") || ".",
+					]),
+				);
+				yield* CliFormat.printJson(
+					Schema.encodeSync(SubmitEnvelope)(submitEnvelope(outcomes, (name) => dirs.get(name))),
+					{
+						indent: 0,
+					},
+				);
 			} else {
 				for (const text of humanSubmit(outcomes)) yield* Console.log(text);
 			}

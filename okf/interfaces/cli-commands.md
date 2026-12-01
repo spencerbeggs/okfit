@@ -7,7 +7,7 @@ resource: ../../packages/cli/README.md
 status: stable
 generated:
   by: okfit/claude-code
-  at: 2026-12-01T22:32:04Z
+  at: 2026-12-01T22:59:35Z
 tags:
   - architecture
 verified:
@@ -59,7 +59,7 @@ verified:
     at: 2026-11-30T20:00:57Z
 x-okfit-integrity:
   generated:
-    body: 7b6cb2519106f297
+    body: 9266da7102b40a97
   verified:
     by: human:spencer
     at: 2026-11-30T20:00:57Z
@@ -931,7 +931,8 @@ and no flag that lets a push reach a local repository.
   <n> error(s) in <bundles>: <first finding>`, `alpha: failed (<step>): <message>`, `alpha: pushed <sha> to
   <branch> (<n> file(s))`. Every value from git, GitHub or a file is cut to one line.
 - **`--format json`** prints one document: `schema` (`"okfit.bundles.submit/1"`) and `outcomes`, one object per
-  checkout with `checkout`, `outcome` (`submitted`, `already-open`, `held`, `nothing-to-submit`, `refused`,
+  checkout with `checkout`, `path` (the checkout's directory relative to the project root, POSIX, `.` for the root
+  itself), `outcome` (`submitted`, `already-open`, `held`, `nothing-to-submit`, `refused`,
   `conflict`, `invalid`, `failed`) and, where the outcome has them, `pr` (`number`, and `url` for a pull request
   opened; `held` and `already-open` carry the number only), `branch`, `code` (the refusal code, or the failed step),
   `message`, `paths` and `waiting_on_approval`. A failure that is not an outcome (an unknown name, the usage

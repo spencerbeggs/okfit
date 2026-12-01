@@ -1,47 +1,79 @@
-import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { fingerprint, readFileBytes } from "../../src/stop/fingerprint.js";
+import { MAX_HASHED_BYTES, fingerprint, readContained } from "../../src/stop/fingerprint.js";
 
-const dir = realpathSync(mkdtempSync(join(tmpdir(), "okfit-fp-")));
-mkdirSync(join(dir, "kb"));
-writeFileSync(join(dir, "kb", "a.md"), "one");
-writeFileSync(join(dir, "kb", "b.md"), "two");
+const project = realpathSync(mkdtempSync(join(tmpdir(), "okfit-fp-")));
+const kb = join(project, "kb");
+mkdirSync(kb);
+writeFileSync(join(kb, "a.md"), "one");
+writeFileSync(join(kb, "b.md"), "two");
 
-const dirOf = (name: string) => (name === "kb" ? join(dir, "kb") : undefined);
-const fp = (items: ReadonlyArray<{ checkout: string; paths: ReadonlyArray<string> }>) =>
-	fingerprint(items, dirOf, readFileBytes);
+const fp = (items: ReadonlyArray<{ checkout: string; path?: string; paths: ReadonlyArray<string> }>) =>
+	fingerprint(items, project);
+const one = (paths: ReadonlyArray<string>) => fp([{ checkout: "kb", path: "kb", paths }]);
 
 describe("fingerprint", () => {
 	it("is a sha256 hex digest, stable for the same edits", () => {
-		const a = fp([{ checkout: "kb", paths: ["a.md", "b.md"] }]);
+		const a = one(["a.md", "b.md"]);
 		expect(a).toMatch(/^[0-9a-f]{64}$/);
-		expect(fp([{ checkout: "kb", paths: ["a.md", "b.md"] }])).toBe(a);
+		expect(one(["a.md", "b.md"])).toBe(a);
 	});
-	it("does not depend on the order of the paths or checkouts", () => {
-		expect(fp([{ checkout: "kb", paths: ["b.md", "a.md"] }])).toBe(fp([{ checkout: "kb", paths: ["a.md", "b.md"] }]));
+	it("does not depend on the order of the paths", () => {
+		expect(one(["b.md", "a.md"])).toBe(one(["a.md", "b.md"]));
 	});
 	it("changes when a path is added", () => {
-		expect(fp([{ checkout: "kb", paths: ["a.md"] }])).not.toBe(fp([{ checkout: "kb", paths: ["a.md", "b.md"] }]));
+		expect(one(["a.md"])).not.toBe(one(["a.md", "b.md"]));
 	});
 	it("changes when a file's content changes", () => {
-		const before = fp([{ checkout: "kb", paths: ["a.md"] }]);
-		writeFileSync(join(dir, "kb", "a.md"), "one, edited");
-		expect(fp([{ checkout: "kb", paths: ["a.md"] }])).not.toBe(before);
+		writeFileSync(join(kb, "c.md"), "v1");
+		const before = one(["c.md"]);
+		writeFileSync(join(kb, "c.md"), "v2");
+		expect(one(["c.md"])).not.toBe(before);
 	});
-	it("skips an unreadable path's content but still counts the path", () => {
-		const gone = fp([{ checkout: "kb", paths: ["gone.md"] }]);
+	it("counts an unreadable path without a hash", () => {
+		const gone = one(["gone.md"]);
 		expect(gone).toMatch(/^[0-9a-f]{64}$/);
-		expect(gone).not.toBe(fp([{ checkout: "kb", paths: [] }]));
+		expect(gone).not.toBe(one([]));
 	});
-	it("does not read a path that leaves the checkout", () => {
-		writeFileSync(join(dir, "outside.md"), "secret");
-		const escaped = fp([{ checkout: "kb", paths: ["../outside.md"] }]);
-		writeFileSync(join(dir, "outside.md"), "changed");
-		expect(fp([{ checkout: "kb", paths: ["../outside.md"] }])).toBe(escaped);
+	it("still fingerprints a row with no directory", () => {
+		expect(fp([{ checkout: "kb", paths: ["a.md"] }])).toMatch(/^[0-9a-f]{64}$/);
 	});
-	it("still fingerprints a checkout whose directory is unknown", () => {
-		expect(fp([{ checkout: "nope", paths: ["a.md"] }])).toMatch(/^[0-9a-f]{64}$/);
+});
+
+describe("readContained", () => {
+	it("reads a regular file in the checkout, including a name that starts with two dots", () => {
+		writeFileSync(join(kb, "..foo.md"), "dots");
+		expect(readContained(kb, "..foo.md")?.toString()).toBe("dots");
+		expect(readContained(kb, "a.md")?.toString()).toBe("one");
+	});
+	it("declines a path that leaves the checkout", () => {
+		writeFileSync(join(project, "outside.md"), "secret");
+		expect(readContained(kb, "../outside.md")).toBeUndefined();
+	});
+	it("declines a symlink, whether it points out of the checkout or into it", () => {
+		writeFileSync(join(project, "target.md"), "secret");
+		symlinkSync(join(project, "target.md"), join(kb, "out-link.md"));
+		symlinkSync(join(kb, "a.md"), join(kb, "in-link.md"));
+		expect(readContained(kb, "out-link.md")).toBeUndefined();
+		expect(readContained(kb, "in-link.md")).toBeUndefined();
+	});
+	it("declines a file under a directory that is a link out of the checkout", () => {
+		mkdirSync(join(project, "elsewhere"));
+		writeFileSync(join(project, "elsewhere", "x.md"), "secret");
+		symlinkSync(join(project, "elsewhere"), join(kb, "dir-link"));
+		expect(readContained(kb, "dir-link/x.md")).toBeUndefined();
+	});
+	it.skipIf(process.platform === "win32")("declines a FIFO without blocking on it", () => {
+		execFileSync("mkfifo", [join(kb, "pipe.md")]);
+		expect(readContained(kb, "pipe.md")).toBeUndefined();
+	});
+	it("declines a file over the cap and reads one at it", () => {
+		writeFileSync(join(kb, "big.md"), Buffer.alloc(MAX_HASHED_BYTES + 1));
+		writeFileSync(join(kb, "edge.md"), Buffer.alloc(MAX_HASHED_BYTES));
+		expect(readContained(kb, "big.md")).toBeUndefined();
+		expect(readContained(kb, "edge.md")?.length).toBe(MAX_HASHED_BYTES);
 	});
 });

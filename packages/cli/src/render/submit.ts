@@ -15,7 +15,8 @@ const OutcomeName = Schema.Literals([
 ]);
 
 /**
- * One checkout's row of `okfit bundles submit --format json`: `outcome` is the word, the rest is whatever that outcome
+ * One checkout's row of `okfit bundles submit --format json`: `path` is the checkout's directory relative to the project
+ * root, `outcome` is the word, the rest is whatever that outcome
  * carries (`pr` for a pull request opened or already open or held behind, `branch` and `paths` for a submit, `code` and
  * `message` for a refusal or a failure, `paths` for a conflict, `waiting_on_approval` for a pull request that needs a
  * review).
@@ -24,6 +25,8 @@ const OutcomeName = Schema.Literals([
  */
 export const SubmitRow = Schema.Struct({
 	checkout: Schema.String,
+	/** The checkout's directory relative to the project root, POSIX, `.` for the root itself. */
+	path: Schema.optionalKey(Schema.String),
 	outcome: OutcomeName,
 	pr: Schema.optionalKey(Schema.Struct({ number: Schema.Number, url: Schema.optionalKey(Schema.String) })),
 	branch: Schema.optionalKey(Schema.String),
@@ -93,13 +96,21 @@ const rowOf = (outcome: SubmitOutcome): SubmitRow => {
 };
 
 /**
- * The JSON document for a run's outcomes.
+ * The JSON document for a run's outcomes. `pathOf` names each checkout's directory relative to the project root; a row
+whose checkout it does not know carries no `path`.
  *
  * @public
  */
-export const submitEnvelope = (outcomes: ReadonlyArray<SubmitOutcome>): SubmitEnvelope => ({
+export const submitEnvelope = (
+	outcomes: ReadonlyArray<SubmitOutcome>,
+	pathOf: (checkout: string) => string | undefined = () => undefined,
+): SubmitEnvelope => ({
 	schema: "okfit.bundles.submit/1",
-	outcomes: outcomes.map(rowOf),
+	outcomes: outcomes.map((outcome) => {
+		const row = rowOf(outcome);
+		const path = pathOf(outcome.checkout);
+		return path === undefined ? row : { ...row, path };
+	}),
 });
 
 /**

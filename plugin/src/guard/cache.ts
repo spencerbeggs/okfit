@@ -173,6 +173,18 @@ export const loadSnapshot = (projectDir: string, deps: SnapshotDeps): Snapshot |
 	return envelope === undefined ? undefined : { version: 1, envelope, stamps: stored.stamps, at: now };
 };
 
+/** The stored snapshot for a project when it is present and still valid, else `undefined`. Never runs the CLI and never writes. */
+export const cachedSnapshot = (
+	projectDir: string,
+	cacheDir: string,
+	now: number = Date.now(),
+): Snapshot | undefined => {
+	if (!ownerOnly(cacheDir, true)) return undefined;
+	const cached = readCached(fileFor(cacheDir, projectDir));
+	if (cached === undefined || cached.envelope === null || !isFresh(cached, now)) return undefined;
+	return { version: 1, envelope: cached.envelope, stamps: cached.stamps, at: cached.at };
+};
+
 export const defaultCacheDir = (): string => {
 	let who: string;
 	try {

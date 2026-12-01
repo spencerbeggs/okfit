@@ -7,7 +7,7 @@ resource: ../../plugin/pluginfinity.config.ts
 status: stable
 generated:
   by: okfit/claude-code
-  at: 2026-12-01T22:49:33Z
+  at: 2026-12-01T22:59:35Z
 tags:
   - architecture
 verified:
@@ -29,7 +29,7 @@ verified:
     at: 2026-11-30T20:00:57Z
 x-okfit-integrity:
   generated:
-    body: 5b152ef88bdad0bf
+    body: 35d9339bc1130b58
   verified:
     by: human:spencer
     at: 2026-11-30T20:00:57Z
@@ -391,25 +391,32 @@ elapses is the host's behaviour, and the hook allows on any error.
 second reads as `false`. A request with `stop_hook_active: true` is allowed
 without asking the CLI, so a block never loops.
 
-**What it asks.** `okfit bundles submit --check --format json` (schema
-`okfit.bundles.submit/1`, 8-second timeout), resolved as the other hooks resolve
+**What it asks.** One CLI spawn per stop at most. Before it, the hook reads the
+access guard's cached `okfit context` snapshot (same cache directory and
+freshness rules as the guard; it never writes it); when that snapshot counts no
+managed, present, read-write checkout, the stop is allowed without spawning
+anything. With no fresh snapshot, or one written before the count existed, it
+spawns `okfit bundles submit --check --format json` (schema
+`okfit.bundles.submit/1`, 10-second timeout), resolved as the other hooks resolve
 the CLI. In check mode a would-submit outcome is `submitted` with no `pr` and no
 `branch`; only those rows count. `held`, `already-open` and `nothing-to-submit`
-have nothing to remind about. A `refused`, `conflict`, `invalid` or `failed` row,
-and an error envelope or a document that is not the schema, are not reminded about
-and print one `okfit:` line on stderr. A CLI that exits non-zero still has its
-document read, since `refused` exits `64`.
+have nothing to remind about, and an empty list, a `no-contribute` refusal and a
+`read-only`, `unmanaged` or `not-present` one are silent. Any other `refused`, a
+`conflict`, an `invalid` or a `failed` row, and an error envelope or a document that
+is not the schema, are not reminded about and print one `okfit:` line on stderr. A
+CLI that exits non-zero still has its document read, since `refused` exits `64`.
 
 **Fingerprint.** sha256 over the sorted `checkout:path` lines of the would-submit
-rows, each followed by the sha256 of that file's content. The file is read from
-the checkout's `path` in `okfit context --format json` (a relative `path` resolves
-against the project); an unreadable file, a path that leaves its checkout and a
-checkout the context does not list keep their line and add no content hash.
+rows, each followed by the sha256 of that file's content. The checkout's
+directory is the row's `path` (relative to the project root). Only a regular
+file (`lstat`, so never a link or a FIFO) of at most 2 MiB whose real path lies
+inside the checkout's real path is hashed; any other path, an unreadable file and
+a row with no `path` (an older CLI) keep their line and add no content hash.
 
 **State.** `<$XDG_STATE_HOME or ~/.local/state>/okfit/stop-remind/<session_id>.json`
 holds `{"fingerprint": …}`, written owner-only and renamed into place. The
-`session_id` is flattened to `[A-Za-z0-9_-]` (at most 128 characters) so it cannot
-leave the directory. The same fingerprint again allows; a different one blocks
+`session_id` is flattened to `[A-Za-z0-9_-]` (at most 64 characters) and a short sha256 of the raw id is appended, so it cannot
+leave the directory and two ids never share a file. Files are created exclusively (`wx`) and renamed into place; a state file untouched for 30 days is removed on the next write. The same fingerprint again allows; a different one blocks
 again. A session with no id is allowed with a stderr line, since nothing could
 remember the reminder.
 
@@ -423,7 +430,7 @@ okfit: <checkout> has valid knowledge edits that are not submitted. Finish the o
 ```
 
 **Fail open.** No Node, no CLI, a CLI that fails or prints something unreadable,
-a state file that cannot be read or written (the block still goes out), unreadable
+a state file that cannot be written (Copilot sends no `stop_hook_active`, so a reminder that cannot be remembered would repeat on every stop; it allows with a stderr line), unreadable
 input or any exception allows the stop, with a stderr line that starts `okfit:`.
 `OKFIT_HOOKS=off` is a no-op.
 

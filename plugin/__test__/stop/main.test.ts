@@ -1,9 +1,9 @@
-import { mkdtempSync, realpathSync, statSync } from "node:fs";
+import { mkdtempSync, realpathSync, statSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { StopDeps } from "../../src/stop/main.js";
-import { decideStop, fileFromEnvelope, fileState, readOutcomes, safeSessionFile } from "../../src/stop/main.js";
+import { decideStop, fileState, readOutcomes, safeSessionFile } from "../../src/stop/main.js";
 
 const request = { stop_hook_active: false, session_id: "s1", project_dir: "/p" };
 
@@ -12,8 +12,7 @@ const memory = (initial: string | undefined = undefined) => {
 	const notes: Array<string> = [];
 	const deps = (check: StopDeps["check"]): StopDeps => ({
 		check,
-		checkoutDir: (_p, name) => `/p/${name}`,
-		readFile: () => undefined,
+		read: () => undefined,
 		state: {
 			read: () => state.last,
 			write: (_id, value) => {
@@ -26,7 +25,7 @@ const memory = (initial: string | undefined = undefined) => {
 	return { state, notes, deps };
 };
 
-const one = [{ checkout: "kb", paths: ["a.md"] }];
+const one = [{ checkout: "kb", path: "kb", paths: ["a.md"] }];
 
 describe("decideStop", () => {
 	it("allows when a stop hook is already active, without asking the CLI", () => {
@@ -76,7 +75,7 @@ describe("decideStop", () => {
 		const m = memory();
 		const dirs = (content: string): StopDeps => ({
 			...m.deps(() => one),
-			readFile: () => Buffer.from(content),
+			read: () => Buffer.from(content),
 		});
 		expect(decideStop(request, dirs("v1")).decision).toBe("block");
 		expect(decideStop(request, dirs("v1")).decision).toBe("allow");
@@ -118,7 +117,7 @@ describe("decideStop", () => {
 		expect(verdict).toEqual({ decision: "allow" });
 		expect(m.notes.join("\n")).toContain("failed unexpectedly");
 	});
-	it("still blocks when the state cannot be written", () => {
+	it("allows with a note when the state cannot be written, since the reminder would repeat", () => {
 		const m = memory();
 		const deps: StopDeps = {
 			...m.deps(() => one),
@@ -129,7 +128,26 @@ describe("decideStop", () => {
 				},
 			},
 		};
-		expect(decideStop(request, deps).decision).toBe("block");
+		expect(decideStop(request, deps)).toEqual({ decision: "allow" });
+		expect(m.notes.join("\n")).toContain("could not record");
+	});
+	it("allows without asking the CLI when the project is known to have no writable checkout", () => {
+		const m = memory();
+		let asked = 0;
+		const verdict = decideStop(request, {
+			...m.deps(() => {
+				asked += 1;
+				return one;
+			}),
+			mayHaveEdits: () => false,
+		});
+		expect(verdict).toEqual({ decision: "allow" });
+		expect(asked).toBe(0);
+		expect(m.notes).toEqual([]);
+	});
+	it("asks the CLI when the project may have edits", () => {
+		const m = memory();
+		expect(decideStop(request, { ...m.deps(() => one), mayHaveEdits: () => true }).decision).toBe("block");
 	});
 	it("allows, with a note, when there is no session id to key the state on", () => {
 		const m = memory();
@@ -161,6 +179,23 @@ describe("readOutcomes", () => {
 		expect(rows).toEqual([{ checkout: "a", paths: ["x.md"] }]);
 		expect(notes).toEqual([]);
 	});
+	it("is silent for an empty list and for refusals that only mean this is not a candidate", () => {
+		const notes: Array<string> = [];
+		expect(readOutcomes(doc([]), (t) => notes.push(t))).toEqual([]);
+		readOutcomes(
+			doc([
+				{ checkout: "a", outcome: "refused", code: "no-contribute", message: "x" },
+				{ checkout: "b", outcome: "refused", code: "read-only", message: "x" },
+			]),
+			(t) => notes.push(t),
+		);
+		expect(notes).toEqual([]);
+	});
+	it("carries the row's checkout path", () => {
+		expect(
+			readOutcomes(doc([{ checkout: "a", path: "vendor/kb", outcome: "submitted", paths: ["x.md"] }]), () => {}),
+		).toEqual([{ checkout: "a", path: "vendor/kb", paths: ["x.md"] }]);
+	});
 	it("notes a refusal or failure and carries on with the other rows", () => {
 		const notes: Array<string> = [];
 		const rows = readOutcomes(
@@ -183,39 +218,19 @@ describe("readOutcomes", () => {
 	});
 });
 
-describe("fileFromEnvelope", () => {
-	it("maps each checkout name to its path, resolved against the project", () => {
-		const find = fileFromEnvelope(
-			{
-				checkouts: [
-					{ name: "kb", path: "vendor/kb" },
-					{ name: "abs", path: "/x/abs" },
-				],
-			},
-			"/p",
-		);
-		expect(find("kb")).toBe("/p/vendor/kb");
-		expect(find("abs")).toBe("/x/abs");
-		expect(find("zzz")).toBeUndefined();
-	});
-	it("answers nothing for a malformed envelope", () => {
-		expect(fileFromEnvelope(undefined, "/p")("kb")).toBeUndefined();
-		expect(fileFromEnvelope({ checkouts: "x" }, "/p")("kb")).toBeUndefined();
-	});
-});
-
 describe("safeSessionFile", () => {
-	it("keeps a plain id and flattens anything that could leave the directory", () => {
+	it("flattens anything that could leave the directory and tells distinct ids apart", () => {
 		const base = realpathSync(mkdtempSync(join(tmpdir(), "okfit-stop-")));
-		expect(safeSessionFile(base, "abc-123_x")).toBe(join(base, "abc-123_x.json"));
-		for (const id of ["../../etc/passwd", "a/b", "..", ".", "a\0b", "x".repeat(500)]) {
+		const files = new Set<string>();
+		for (const id of ["abc-123_x", "a/b", "a_b", "../../etc/passwd", "..", ".", "a\0b", "x".repeat(500), ""]) {
 			const file = safeSessionFile(base, id);
 			expect(file.startsWith(`${base}/`)).toBe(true);
 			expect(file.slice(base.length + 1)).not.toContain("/");
 			expect(file.endsWith(".json")).toBe(true);
-			expect(file.length).toBeLessThan(base.length + 200);
+			expect(file.length).toBeLessThan(base.length + 100);
+			files.add(file);
 		}
-		expect(safeSessionFile(base, "..")).not.toBe(join(base, "...json"));
+		expect(files.size).toBe(9);
 	});
 });
 
@@ -230,5 +245,17 @@ describe("fileState", () => {
 		state.write("s1", "def");
 		expect(state.read("s1")).toBe("def");
 		if (process.platform !== "win32") expect(statSync(base).mode & 0o077).toBe(0);
+	});
+	it("prunes state files untouched for 30 days, and only those", () => {
+		const base = join(realpathSync(mkdtempSync(join(tmpdir(), "okfit-prune-"))), "stop-remind");
+		const state = fileState(base);
+		state.write("old", "x");
+		state.write("fresh", "y");
+		const old = new Date(Date.now() - 31 * 24 * 60 * 60 * 1000);
+		utimesSync(safeSessionFile(base, "old"), old, old);
+		state.write("trigger", "z");
+		expect(state.read("old")).toBeUndefined();
+		expect(state.read("fresh")).toBe("y");
+		expect(state.read("trigger")).toBe("z");
 	});
 });

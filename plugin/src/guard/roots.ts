@@ -12,6 +12,8 @@ export interface Envelope {
 	readonly cliVersion: string;
 	readonly roots: ReadonlyArray<ReadOnlyRoot>;
 	readonly configFiles: ReadonlyArray<string>;
+	/** How many checkouts are managed, present and read-write; absent in a snapshot written before this was counted. */
+	readonly writableCheckouts?: number;
 }
 
 interface Source {
@@ -84,8 +86,13 @@ export const readEnvelope = (value: unknown): Envelope | undefined => {
 		roots.push({ path, kind: "bundle", name: bundle.name, where: whereText(bundle.declaredIn, sources) });
 	}
 
+	const writableCheckouts = asArray(value.checkouts).filter(
+		(entry) => isRecord(entry) && entry.access === "read-write" && entry.managed === true && entry.state === "present",
+	).length;
+
 	return {
 		projectRoot,
+		writableCheckouts,
 		cliVersion: typeof value.cli_version === "string" ? value.cli_version : "",
 		roots,
 		configFiles: sources.map((source) => source.path),

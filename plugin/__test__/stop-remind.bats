@@ -14,11 +14,11 @@ setup() {
 	PROJECT="$(_pf_project_dir)"
 	mkdir -p "$STUB_DIR" "$PROJECT/kb" "$BATS_TEST_TMPDIR/state"
 	export XDG_STATE_HOME="$BATS_TEST_TMPDIR/state"
-	_stub_cli '{"schema":"okfit.bundles.submit/1","outcomes":[{"checkout":"kb","outcome":"submitted","paths":["a.md"],"waiting_on_approval":false}]}'
+	_stub_cli '{"schema":"okfit.bundles.submit/1","outcomes":[{"checkout":"kb","path":"kb","outcome":"submitted","paths":["a.md"],"waiting_on_approval":false}]}'
 }
 
 # _stub_cli check_json — a CLI whose `bundles submit --check` prints check_json (and exits
-# $CHECK_EXIT, default 0), whose `context` prints one checkout, and which counts its calls.
+# $CHECK_EXIT, default 0), and which counts its calls (every call, whatever its arguments).
 _stub_cli() {
 	printf '%s' "$1" >"$STUB_DIR/check.json"
 	cat >"$STUB_DIR/okfit" <<STUB
@@ -26,7 +26,6 @@ _stub_cli() {
 echo "\$*" >>"$STUB_DIR/calls"
 case "\$1" in
 bundles) cat "$STUB_DIR/check.json"; exit "\${CHECK_EXIT:-0}" ;;
-context) printf '%s\n' '{"schema":1,"checkouts":[{"name":"kb","path":"kb","access":"read-write"}]}' ;;
 esac
 STUB
 	chmod +x "$STUB_DIR/okfit"
@@ -80,6 +79,28 @@ assert_blocks() {
 		assert_hook_exit 0
 		assert_hook_noop
 	done
+}
+
+@test "one stop spawns the CLI exactly once, with the check arguments and nothing else" {
+	_run claude "$(_input claude s1)"
+	assert_blocks
+	[ "$(_calls)" = 1 ]
+	[ "$(cat "$STUB_DIR/calls")" = "bundles submit --check --format json" ]
+	_run claude "$(_input claude s1)"
+	assert_hook_noop
+	[ "$(_calls)" = 2 ]
+}
+
+@test "allows with a stderr line when the state directory cannot be written, so a stop is never repeated" {
+	local ro="$BATS_TEST_TMPDIR/ro-state"
+	mkdir -p "$ro"
+	chmod 500 "$ro"
+	for target in $TARGETS; do
+		_run "$target" "$(_input "$target" s1)" XDG_STATE_HOME="$ro"
+		assert_hook_noop
+		[[ "$stderr" == *"okfit: "* ]]
+	done
+	chmod 700 "$ro"
 }
 
 @test "a second session is reminded afresh" {

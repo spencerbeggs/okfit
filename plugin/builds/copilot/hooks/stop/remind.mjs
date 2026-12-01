@@ -1,14 +1,72 @@
-import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
-import { isAbsolute, join, relative, resolve } from "node:path";
+import { createHash, randomBytes } from "node:crypto";
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir, userInfo } from "node:os";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { stdin, stdout } from "node:process";
 import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
 // src/guard/roots.ts
 /** A plain object (not an array, not null). */
 const isRecord = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 // src/guard/cache.ts
+const TTL_MS = 6e4;
+const isStringArray = (value) => Array.isArray(value) && value.every((item) => typeof item === "string");
+const isEnvelope = (value) => isRecord(value) && typeof value.projectRoot === "string" && typeof value.cliVersion === "string" && isStringArray(value.configFiles) && Array.isArray(value.roots) && value.roots.every((root) => isRecord(root) && typeof root.path === "string" && (root.kind === "checkout" || root.kind === "bundle") && typeof root.name === "string" && typeof root.where === "string");
+const isStored = (value) => isRecord(value) && value.version === 1 && typeof value.at === "number" && (value.envelope === null || isEnvelope(value.envelope)) && Array.isArray(value.stamps) && value.stamps.every((stamp) => isRecord(stamp) && typeof stamp.path === "string" && (stamp.mtimeMs === null || typeof stamp.mtimeMs === "number"));
+const mtimeOf = (path, link = false) => {
+	try {
+		return (link ? lstatSync(path) : statSync(path)).mtimeMs;
+	} catch {
+		return null;
+	}
+};
+const isFresh = (stored, now) => {
+	if (stored.stamps.length === 0) return false;
+	if (!stored.stamps.every((stamp) => mtimeOf(stamp.path, stamp.link === true) === stamp.mtimeMs)) return false;
+	return !(stored.envelope === null || stored.envelope.configFiles.length === 0) || now >= stored.at && now - stored.at < TTL_MS;
+};
+const fileFor = (cacheDir, projectDir) => join(cacheDir, `${createHash("sha256").update(projectDir).digest("hex").slice(0, 32)}.json`);
+const ownerOnly = (path, wantDirectory) => {
+	try {
+		const info = lstatSync(path);
+		if (wantDirectory ? !info.isDirectory() : !info.isFile()) return false;
+		if (typeof process.getuid !== "function") return true;
+		return info.uid === process.getuid() && (info.mode & 63) === 0;
+	} catch {
+		return false;
+	}
+};
+const readCached = (file) => {
+	if (!ownerOnly(file, false)) return void 0;
+	try {
+		const parsed = JSON.parse(readFileSync(file, "utf8"));
+		return isStored(parsed) ? parsed : void 0;
+	} catch {
+		return;
+	}
+};
+/** The stored snapshot for a project when it is present and still valid, else `undefined`. Never runs the CLI and never writes. */
+const cachedSnapshot = (projectDir, cacheDir, now = Date.now()) => {
+	if (!ownerOnly(cacheDir, true)) return void 0;
+	const cached = readCached(fileFor(cacheDir, projectDir));
+	if (cached === void 0 || cached.envelope === null || !isFresh(cached, now)) return void 0;
+	return {
+		version: 1,
+		envelope: cached.envelope,
+		stamps: cached.stamps,
+		at: cached.at
+	};
+};
+const defaultCacheDir = () => {
+	let who;
+	try {
+		const info = userInfo();
+		who = info.uid >= 0 ? String(info.uid) : info.username;
+	} catch {
+		who = process.env.USER ?? process.env.USERNAME ?? "user";
+	}
+	return join(tmpdir(), `okfit-guard-${who}`);
+};
 /**
 * Runs the okfit CLI with `args`, resolved as the hooks do: $OKFIT_CLI_CMD (word-split),
 * <projectDir>/node_modules/.bin/okfit, then `okfit` on PATH. A non-zero exit still returns what was printed;
@@ -53,11 +111,20 @@ const runCli = (projectDir, env, args, timeoutMs) => {
 		return;
 	}
 };
-// src/stop/fingerprint.ts
-/** The bytes of a file, or `undefined` when it cannot be read. */
-const readFileBytes = (path) => {
+/** Whether `inside` (a `path.relative` result) names something strictly beneath its base. */
+const isBeneath = (inside) => inside !== "" && inside !== ".." && !inside.startsWith(`..${sep}`) && !isAbsolute(inside);
+/**
+* The bytes of `file` (checkout-relative) when it is a regular file, not a link, of at most 2 MiB, whose real path lies
+* inside the checkout's real path; otherwise `undefined`. Never follows a link out and never opens a FIFO or device.
+*/
+const readContained = (dir, file) => {
 	try {
-		return readFileSync(path);
+		const absolute = resolve(dir, file);
+		if (!isBeneath(relative(dir, absolute))) return void 0;
+		const info = lstatSync(absolute);
+		if (!info.isFile() || info.size > 2097152) return void 0;
+		if (!isBeneath(relative(realpathSync(dir), realpathSync(absolute)))) return void 0;
+		return readFileSync(absolute);
 	} catch {
 		return;
 	}
@@ -65,19 +132,15 @@ const readFileBytes = (path) => {
 const sha256 = (data) => createHash("sha256").update(data).digest("hex");
 /**
 * A digest of what a submit would send: the sorted `checkout:path` lines, each followed by the sha256 of that file's
-* content when it is readable. A path that leaves its checkout, a checkout with no known directory and an unreadable
-* file keep their line and contribute no content hash.
+* content when `read` returns it. A path `read` declines (unreadable, a link, not a regular file, too big, outside the
+* checkout) and a checkout with no directory keep their line and contribute no content hash.
 */
-const fingerprint = (items, checkoutDir, readFile) => {
+const fingerprint = (items, projectDir, read = readContained) => {
 	const lines = items.flatMap((item) => {
-		const dir = checkoutDir(item.checkout);
+		const dir = item.path === void 0 ? void 0 : resolve(projectDir, item.path);
 		return item.paths.map((path) => {
 			const line = JSON.stringify([item.checkout, path]);
-			if (dir === void 0) return line;
-			const absolute = resolve(dir, path);
-			const inside = relative(dir, absolute);
-			if (inside === "" || inside.startsWith("..") || isAbsolute(inside)) return line;
-			const bytes = readFile(absolute);
+			const bytes = dir === void 0 ? void 0 : read(dir, path);
 			return bytes === void 0 ? line : `${line} ${sha256(bytes)}`;
 		});
 	});
@@ -94,6 +157,7 @@ const decideStop = (request, deps) => {
 			deps.note("okfit: the stop hook was given no session id; not reminding about unsubmitted edits.");
 			return ALLOW;
 		}
+		if (deps.mayHaveEdits?.(request.project_dir) === false) return ALLOW;
 		const pending = deps.check(request.project_dir);
 		if (pending === void 0) {
 			deps.note("okfit: could not ask the okfit CLI what a submit would send; not reminding.");
@@ -101,11 +165,14 @@ const decideStop = (request, deps) => {
 		}
 		const rows = pending.filter((row) => row.paths.length > 0);
 		if (rows.length === 0) return ALLOW;
-		const current = fingerprint(rows, (checkout) => deps.checkoutDir(request.project_dir, checkout), deps.readFile);
+		const current = fingerprint(rows, request.project_dir, deps.read);
 		if (deps.state.read(request.session_id) === current) return ALLOW;
 		try {
 			deps.state.write(request.session_id, current);
-		} catch {}
+		} catch {
+			deps.note("okfit: could not record the stop reminder; not reminding about unsubmitted edits.");
+			return ALLOW;
+		}
 		return {
 			decision: "block",
 			reason: rows.map((row) => reasonFor(row.checkout)).join("\n")
@@ -116,7 +183,14 @@ const decideStop = (request, deps) => {
 	}
 };
 const CHECK_SCHEMA = "okfit.bundles.submit/1";
-const NOT_REMINDED = /* @__PURE__ */ new Set([
+/** Outcomes that need no word on stderr: a candidate that is simply not one, or a repository with no `[contribute]`. */
+const QUIET_REFUSALS = /* @__PURE__ */ new Set([
+	"no-contribute",
+	"read-only",
+	"unmanaged",
+	"not-present"
+]);
+const NOTED = /* @__PURE__ */ new Set([
 	"refused",
 	"conflict",
 	"invalid",
@@ -124,7 +198,7 @@ const NOT_REMINDED = /* @__PURE__ */ new Set([
 ]);
 /**
 * The would-submit rows of a `okfit bundles submit --check --format json` document. In check mode a would-submit
-* outcome is `submitted` with no `pr` and no `branch`; a refusal, conflict, invalid tree or failure is noted and
+* outcome is `submitted` with no `pr` and no `branch`; a conflict, invalid tree, failure or a real refusal is noted and
 * skipped; every other outcome has nothing to remind about. `undefined` for anything that is not the document (an
 * error envelope included).
 */
@@ -133,33 +207,41 @@ const readOutcomes = (value, note) => {
 	const rows = [];
 	for (const entry of value.outcomes) {
 		if (!isRecord(entry) || typeof entry.checkout !== "string" || typeof entry.outcome !== "string") continue;
-		if (NOT_REMINDED.has(entry.outcome)) {
-			note(`okfit: ${entry.checkout} is ${entry.outcome} for a submit check; not reminding about it.`);
+		if (NOTED.has(entry.outcome)) {
+			if (!(entry.outcome === "refused" && typeof entry.code === "string" && QUIET_REFUSALS.has(entry.code))) note(`okfit: ${entry.checkout} is ${entry.outcome} for a submit check; not reminding about it.`);
 			continue;
 		}
 		if (entry.outcome !== "submitted" || entry.pr !== void 0 || entry.branch !== void 0) continue;
 		const paths = Array.isArray(entry.paths) ? entry.paths.filter((p) => typeof p === "string") : [];
 		rows.push({
 			checkout: entry.checkout,
+			...typeof entry.path === "string" ? { path: entry.path } : {},
 			paths
 		});
 	}
 	return rows;
 };
-/** A checkout's directory by name, from the `checkouts` of `okfit context --format json`, resolved against the project. */
-const fileFromEnvelope = (envelope, projectDir) => {
-	const dirs = /* @__PURE__ */ new Map();
-	if (isRecord(envelope) && Array.isArray(envelope.checkouts)) {
-		for (const entry of envelope.checkouts) if (isRecord(entry) && typeof entry.name === "string" && typeof entry.path === "string") dirs.set(entry.name, isAbsolute(entry.path) ? entry.path : resolve(projectDir, entry.path));
-	}
-	return (name) => dirs.get(name);
-};
-/** The state file of a session, its id flattened to a filename that cannot leave `dir`. */
+/** The state file of a session: its id flattened to a safe name, plus a short hash of the raw id so two ids never share one. */
 const safeSessionFile = (dir, sessionId) => {
-	const name = sessionId.replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 128);
-	return join(dir, `${name === "" ? "_" : name}.json`);
+	const name = sessionId.replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 64);
+	const tag = createHash("sha256").update(sessionId).digest("hex").slice(0, 12);
+	return join(dir, `${name === "" ? "_" : name}-${tag}.json`);
 };
-/** Session state in files under `dir`, one per session, written owner-only and renamed into place. */
+const STALE_MS = 2592e6;
+/** Removes state files nobody has touched in 30 days. Best effort. */
+const prune = (dir) => {
+	try {
+		const cutoff = Date.now() - STALE_MS;
+		for (const name of readdirSync(dir)) {
+			if (!name.endsWith(".json")) continue;
+			try {
+				const file = join(dir, name);
+				if (statSync(file).mtimeMs < cutoff) unlinkSync(file);
+			} catch {}
+		}
+	} catch {}
+};
+/** Session state in files under `dir`, one per session, written owner-only (exclusively, then renamed into place). */
 const fileState = (dir) => ({
 	read: (sessionId) => {
 		try {
@@ -175,9 +257,13 @@ const fileState = (dir) => ({
 			mode: 448
 		});
 		const file = safeSessionFile(dir, sessionId);
-		const temp = `${file}.${process.pid}.tmp`;
-		writeFileSync(temp, JSON.stringify({ fingerprint: value }), { mode: 384 });
+		const temp = `${file}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
+		writeFileSync(temp, JSON.stringify({ fingerprint: value }), {
+			mode: 384,
+			flag: "wx"
+		});
 		renameSync(temp, file);
+		prune(dir);
 	}
 });
 /** `<user state dir>/okfit/stop-remind`: $XDG_STATE_HOME when absolute, else ~/.local/state. */
@@ -213,34 +299,23 @@ const run = async () => {
 	};
 	try {
 		const request = asRequest(parseJson(await readStdin()));
-		if (request !== void 0) {
-			let dirs;
-			verdict = decideStop(request, {
-				check: (projectDir) => {
-					const checked = runCli(projectDir, process.env, [
-						"bundles",
-						"submit",
-						"--check",
-						"--format",
-						"json"
-					], 8e3);
-					if (checked === void 0) return void 0;
-					const rows = readOutcomes(parseJson(checked.stdout), note);
-					if (rows === void 0 || rows.length === 0) return rows;
-					const context = runCli(projectDir, process.env, [
-						"context",
-						"--format",
-						"json"
-					], 5e3);
-					dirs = fileFromEnvelope(context === void 0 ? void 0 : parseJson(context.stdout), projectDir);
-					return rows;
-				},
-				checkoutDir: (_projectDir, checkout) => dirs?.(checkout),
-				readFile: readFileBytes,
-				state: fileState(defaultStateDir(process.env)),
-				note
-			});
-		}
+		if (request !== void 0) verdict = decideStop(request, {
+			mayHaveEdits: (projectDir) => {
+				return cachedSnapshot(projectDir, defaultCacheDir())?.envelope.writableCheckouts !== 0;
+			},
+			check: (projectDir) => {
+				const checked = runCli(projectDir, process.env, [
+					"bundles",
+					"submit",
+					"--check",
+					"--format",
+					"json"
+				], 1e4);
+				return checked === void 0 ? void 0 : readOutcomes(parseJson(checked.stdout), note);
+			},
+			state: fileState(defaultStateDir(process.env)),
+			note
+		});
 	} catch {
 		note("okfit: the stop reminder failed unexpectedly; allowing the stop.");
 	}
@@ -265,4 +340,4 @@ if (isEntry()) {
 	await run();
 	process.exitCode = 0;
 }
-export { decideStop, defaultStateDir, fileFromEnvelope, fileState, readOutcomes, safeSessionFile };
+export { decideStop, defaultStateDir, fileState, readOutcomes, safeSessionFile };

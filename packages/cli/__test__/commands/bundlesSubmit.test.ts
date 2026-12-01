@@ -142,6 +142,24 @@ describe("submitEnvelope", () => {
 		});
 	});
 
+	it("carries the checkout's path when the caller knows it, and no path otherwise", () => {
+		const row = submitEnvelope([OUTCOMES.nothing as SubmitOutcome], (name) =>
+			name === "alpha" ? "vendor/kb" : undefined,
+		).outcomes[0];
+		assert.deepStrictEqual(row, { checkout: "alpha", path: "vendor/kb", outcome: "nothing-to-submit" });
+		assert.deepStrictEqual(submitEnvelope([OUTCOMES.nothing as SubmitOutcome], () => undefined).outcomes[0], {
+			checkout: "alpha",
+			outcome: "nothing-to-submit",
+		});
+		Schema.decodeUnknownSync(SubmitEnvelope)(
+			JSON.parse(
+				JSON.stringify(
+					Schema.encodeSync(SubmitEnvelope)(submitEnvelope([OUTCOMES.nothing as SubmitOutcome], () => "kb")),
+				),
+			),
+		);
+	});
+
 	it("each other outcome carries exactly its own keys", () => {
 		assert.deepStrictEqual(rowOf(OUTCOMES.alreadyOpen as SubmitOutcome), {
 			checkout: "alpha",
