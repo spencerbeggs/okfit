@@ -75,4 +75,62 @@ describe("okfit bundles submit", () => {
 			assert.strictEqual(envelope.outcomes[0]?.code, "local-remote");
 		}),
 	);
+
+	it.effect("a set that cannot exist exits 64 with the error envelope under --format json", () =>
+		Effect.gen(function* () {
+			const sandbox = yield* Effect.promise(() => makeSandbox("okfit-submit-"));
+			yield* Effect.promise(async () => {
+				await mkdir(join(sandbox.cwd, "okf"), { recursive: true });
+				await writeFile(join(sandbox.cwd, "okf", "index.md"), "# Index\n");
+				await writeFile(
+					join(sandbox.cwd, "okfit.toml"),
+					'[bundle]\npath = "okf"\nname = "aa"\n\n[bundles.aa]\npath = "one"\n',
+				);
+			});
+			const json = yield* run(sandbox, ["bundles", "submit", "--check", "--format", "json"]);
+			assert.strictEqual(json.exitCode, 64, `${json.stdout}${json.stderr}`);
+			const envelope = JSON.parse(json.stdout) as { exit_code: number; error: { tag: string } };
+			assert.strictEqual(envelope.exit_code, 64);
+			assert.strictEqual(envelope.error.tag, "BundleSetConfigError");
+			assert.include(json.stderr, 'bundle name "aa" is declared more than once');
+			const human = yield* run(sandbox, ["bundles", "submit", "--check"]);
+			assert.strictEqual(human.exitCode, 64);
+			assert.strictEqual(human.stdout, "");
+		}),
+	);
+
+	it.effect("an unknown checkout name exits 64 and lists the declared ones, in text and in JSON", () =>
+		Effect.gen(function* () {
+			const sandbox = yield* Effect.promise(() => makeSandbox("okfit-submit-"));
+			yield* Effect.promise(async () => {
+				await mkdir(join(sandbox.cwd, "okf"), { recursive: true });
+				await writeFile(join(sandbox.cwd, "okf", "index.md"), "# Index\n");
+				await writeFile(join(sandbox.cwd, "okfit.toml"), '[bundle]\npath = "okf"\nprofile = "none"\n');
+			});
+			const text = yield* run(sandbox, ["bundles", "submit", "nope", "--check"]);
+			assert.strictEqual(text.exitCode, 64, `${text.stdout}${text.stderr}`);
+			assert.include(text.stderr, 'unknown checkout "nope"; declared: none');
+			const json = yield* run(sandbox, ["bundles", "submit", "nope", "--check", "--format", "json"]);
+			assert.strictEqual(json.exitCode, 64);
+			const envelope = JSON.parse(json.stdout) as { exit_code: number; error: { tag: string } };
+			assert.strictEqual(envelope.exit_code, 64);
+			assert.strictEqual(envelope.error.tag, "UnknownCheckoutError");
+		}),
+	);
+
+	it.effect("a config that cannot be read exits 3", () =>
+		Effect.gen(function* () {
+			const sandbox = yield* Effect.promise(() => makeSandbox("okfit-submit-"));
+			yield* Effect.promise(async () => {
+				await writeFile(join(sandbox.cwd, "okfit.toml"), '[bundle]\npath = "okf"\n');
+				await mkdir(join(sandbox.cwd, "okfit.local.toml"));
+			});
+			const result = yield* run(sandbox, ["bundles", "submit", "--check"]);
+			assert.strictEqual(result.exitCode, 3, `${result.stdout}${result.stderr}`);
+			assert.include(result.stderr, "okfit.local.toml");
+			const json = yield* run(sandbox, ["bundles", "submit", "--check", "--format", "json"]);
+			assert.strictEqual(json.exitCode, 3);
+			assert.strictEqual((JSON.parse(json.stdout) as { exit_code: number }).exit_code, 3);
+		}),
+	);
 });

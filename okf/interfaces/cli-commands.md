@@ -7,7 +7,7 @@ resource: ../../packages/cli/README.md
 status: stable
 generated:
   by: okfit/claude-code
-  at: 2026-12-01T21:57:17Z
+  at: 2026-12-01T22:00:15Z
 tags:
   - architecture
 verified:
@@ -59,7 +59,7 @@ verified:
     at: 2026-11-30T20:00:57Z
 x-okfit-integrity:
   generated:
-    body: e655d11f7d1af809
+    body: 87e7b2bc69ed46cd
   verified:
     by: human:spencer
     at: 2026-11-30T20:00:57Z
@@ -904,6 +904,8 @@ and no flag that lets a push reach a local repository.
   is read. `--body` is the pull request body.
 - **`--check`** runs the local checks only (no network, no token, nothing written, the in-flight record read but not
   refreshed) and says what a submit would do: `<name>: would submit <n> file(s)`.
+  In check mode a would-submit outcome has no `pr` and no `branch`, so a caller tells check mode from a real submit
+  by `branch`.
 - **The token** is `GH_TOKEN`, then `GITHUB_TOKEN`, then `gh auth token`; none is a refusal (`no-token`). It is held
   as a redacted value and never printed.
 - **Outcomes**, one per checkout: `submitted` (the pull request opened, or the push made; `waiting_on_approval` when a

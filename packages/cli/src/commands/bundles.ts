@@ -714,9 +714,13 @@ const handleSubmit = (input: {
 			const code = submitExitCode(outcomes);
 			if (code !== 0) yield* CliExit.set(code);
 		}).pipe(
+			// A set that cannot exist is a refused request (64): the error envelope under --format json, as `handle` prints it.
 			Effect.catchTag("BundleSetConfigError", (error) =>
 				Effect.gen(function* () {
+					if (json) yield* CliFormat.printJson(failureDocument(error, distribution), { indent: 0 });
 					yield* Console.error(`error: ${oneLine(error.message)}`);
+					const hint = hintFor(error);
+					if (hint !== undefined) yield* Console.error(hint);
 					yield* CliExit.set(64);
 				}),
 			),
