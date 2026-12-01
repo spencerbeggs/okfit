@@ -21,12 +21,45 @@ export interface CheckoutEdits {
 	readonly bundles: ReadonlyArray<string>;
 }
 
-/** Every git call here runs in the checkout, which is another repository's content: the kit's untrusted mode. */
-const inCheckout = Git.withRunOptions({ untrusted: { reuse: "scope" } });
+/**
+ * Every git call in a checkout or a worktree of it runs here: the checkout is another repository's content, so the
+ * kit's untrusted mode, its discovery read once per wrapped segment.
+ *
+ * @internal
+ */
+export const inCheckout = Git.withRunOptions({ untrusted: { reuse: "scope" } });
 
 const GENERATED = new Set(["index.md", "log.md"]);
 
 const posix = (path: string): string => (sep === "/" ? path : path.split(sep).join("/"));
+
+const within = (root: string, path: string): boolean => root === "" || path.startsWith(`${root}/`);
+
+/**
+ * The checkout-relative POSIX root directories of the set's bundles in this checkout.
+ *
+ * @internal
+ */
+export const bundleRootsOf = (
+	checkout: Pick<CheckoutEntry, "name" | "path" | "real">,
+	set: Pick<BundleSet, "bundles">,
+): ReadonlyArray<string> => {
+	const dir = checkout.real ?? checkout.path;
+	return set.bundles.flatMap((bundle) =>
+		Option.isSome(bundle.checkout) && bundle.checkout.value === checkout.name
+			? [posix(relative(dir, bundle.realRoot ?? bundle.root))]
+			: [],
+	);
+};
+
+/**
+ * Whether a checkout-relative POSIX path is a file `okfit sync` generates: an `index.md` or `log.md` at any depth
+ * inside one of the bundle `roots`. The same name outside every bundle root is an ordinary file.
+ *
+ * @internal
+ */
+export const isGenerated = (path: string, roots: ReadonlyArray<string>): boolean =>
+	GENERATED.has(path.slice(path.lastIndexOf("/") + 1)) && roots.some((root) => within(root, path));
 
 /**
  * Reads a checkout's pending edits: the tracked paths that differ from `HEAD` (staged or not) and the untracked files
@@ -43,12 +76,7 @@ export const collectEdits = (
 	const dir = checkout.real ?? checkout.path;
 	const fail = (operation: string) => (cause: { readonly message: string }) =>
 		new MountGitError({ checkout: checkout.path, operation, message: cause.message.split(dir).join("<checkout>") });
-	const roots = set.bundles.flatMap((bundle) =>
-		Option.isSome(bundle.checkout) && bundle.checkout.value === checkout.name
-			? [posix(relative(dir, bundle.realRoot ?? bundle.root))]
-			: [],
-	);
-	const within = (root: string, path: string): boolean => root === "" || path.startsWith(`${root}/`);
+	const roots = bundleRootsOf(checkout, set);
 
 	return Effect.gen(function* () {
 		const git = yield* Git;
@@ -61,12 +89,7 @@ export const collectEdits = (
 			});
 		}
 		const changed = yield* git.workingChanges(dir, { relative: true }).pipe(Effect.mapError(fail("edits")));
-		const paths = changed
-			.filter((path) => {
-				const name = path.slice(path.lastIndexOf("/") + 1);
-				return !(GENERATED.has(name) && roots.some((root) => within(root, path)));
-			})
-			.sort();
+		const paths = changed.filter((path) => !isGenerated(path, roots)).sort();
 		const bundles = roots.filter((root) => paths.some((path) => within(root, path))).sort();
 		return { head: state.head, paths, bundles };
 	}).pipe(inCheckout);

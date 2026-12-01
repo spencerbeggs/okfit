@@ -50,7 +50,7 @@ describe("resolveToken", () => {
 	it.effect("an injected token wins and nothing else is asked", () => {
 		const gh = fakeSpawner({ stdout: "from-gh\n", code: 0 });
 		return Effect.gen(function* () {
-			const token = yield* resolveToken(Option.some("injected"));
+			const token = yield* resolveToken(Option.some(Redacted.make("injected")));
 			assert.strictEqual(Redacted.value(token), "injected");
 			assert.deepStrictEqual(gh.commands, []);
 		}).pipe(Effect.provide(gh.layer), Effect.provide(withEnv({ GH_TOKEN: "env", GITHUB_TOKEN: "env2" })));
@@ -67,7 +67,7 @@ describe("resolveToken", () => {
 	it.effect("an empty GH_TOKEN counts as unset: GITHUB_TOKEN answers", () => {
 		const gh = fakeSpawner({ stdout: "from-gh\n", code: 0 });
 		return Effect.gen(function* () {
-			assert.strictEqual(Redacted.value(yield* resolveToken(Option.some("  "))), "github-env");
+			assert.strictEqual(Redacted.value(yield* resolveToken(Option.some(Redacted.make("  ")))), "github-env");
 		}).pipe(Effect.provide(gh.layer), Effect.provide(withEnv({ GH_TOKEN: "", GITHUB_TOKEN: "github-env" })));
 	});
 

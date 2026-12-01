@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { assert, layer } from "@effect/vitest";
 import { Git } from "@effected/git";
 import { GitFixture } from "@effected/git/testing";
+import { PullRequestInfo } from "@effected/github";
 import { Effect, Layer, Option } from "effect";
 import type { SubmitOutcome } from "../../src/submit/index.js";
 import { submitCheckouts } from "../../src/submit/index.js";
@@ -184,6 +185,139 @@ layer(submitPlatform)("submitCheckouts", (it) => {
 			yield* consumerUntouched(world);
 		}).pipe(Effect.provide(github.layer));
 	});
+
+	it.effect("an edit the agent makes while the submit waits on GitHub is kept: the checkout is not moved", () => {
+		const github = fakeGitHub();
+		return Effect.gen(function* () {
+			const world = yield* makeWorld();
+			yield* world.write("alpha/idea.md", NOTE("\n\nMore."));
+			github.pulls.control.onUpsert = world.write("beta/idea.md", NOTE("\n\nWritten mid-submit."));
+			const outcome = only(yield* submitCheckouts(yield* world.set, optionsFor("fix-a")));
+			assert.strictEqual(outcome._tag, "Submitted", JSON.stringify(outcome));
+			if (outcome._tag === "Submitted") assert.isFalse(outcome.checkoutMoved);
+			assert.include(readFileSync(join(world.checkout, "beta/idea.md"), "utf8"), "Written mid-submit.");
+			assert.include(readFileSync(join(world.checkout, "alpha/idea.md"), "utf8"), "More.");
+			assert.strictEqual(yield* world.branch, "main", "the checkout stayed where it was");
+			assert.deepStrictEqual(
+				(yield* world.record).entries.map((entry) => [entry.topic, entry.pr, entry.localCommit]),
+				[["fix-a", 1, ""]],
+				"the open PR is recorded, with no local commit",
+			);
+			// The next submit sees the same change still in flight and holds the edits behind it.
+			github.pulls.control.onUpsert = undefined;
+			const next = only(yield* submitCheckouts(yield* world.set, optionsFor("fix-b")));
+			assert.deepStrictEqual(next, { _tag: "Held", checkout: "kb", behind: 1 });
+			yield* consumerUntouched(world);
+		}).pipe(Effect.provide(github.layer));
+	});
+
+	it.effect(
+		"off okf/local with an in-flight local commit, a submit is Refused(checkout-moved) and pushes nothing",
+		() => {
+			const github = fakeGitHub();
+			return Effect.gen(function* () {
+				const world = yield* makeWorld();
+				yield* world.write("alpha/idea.md", NOTE("\n\nMore."));
+				assert.strictEqual(only(yield* submitCheckouts(yield* world.set, optionsFor("fix-a")))._tag, "Submitted");
+				const pull = github.pulls.pulls.get(1);
+				if (pull !== undefined) pull.standing = { review: "REVIEW_REQUIRED" };
+				const local = yield* GitFixture.git(world.checkout, ["rev-parse", "okf/local"]);
+				yield* GitFixture.git(world.checkout, ["switch", "-q", "main"]);
+				yield* world.write("beta/idea.md", NOTE("\n\nBeta."));
+				const outcome = only(yield* submitCheckouts(yield* world.set, optionsFor("fix-b")));
+				assert.strictEqual(outcome._tag, "Refused", JSON.stringify(outcome));
+				if (outcome._tag === "Refused") {
+					assert.strictEqual(outcome.code, "checkout-moved");
+					assert.include(outcome.message, `git -C ${world.checkout} switch okf/local`);
+				}
+				assert.deepStrictEqual(yield* world.remoteHeads, ["main", "okf/fix-a"]);
+				assert.strictEqual(yield* GitFixture.git(world.checkout, ["rev-parse", "okf/local"]), local, "okf/local kept");
+				assert.strictEqual(yield* world.branch, "main");
+				yield* consumerUntouched(world);
+			}).pipe(Effect.provide(github.layer));
+		},
+	);
+
+	it.effect("an in-flight local commit whose okf/local was deleted still refuses: Refused(checkout-moved)", () => {
+		const github = fakeGitHub();
+		return Effect.gen(function* () {
+			const world = yield* makeWorld();
+			yield* world.write("alpha/idea.md", NOTE("\n\nMore."));
+			assert.strictEqual(only(yield* submitCheckouts(yield* world.set, optionsFor("fix-a")))._tag, "Submitted");
+			const pull = github.pulls.pulls.get(1);
+			if (pull !== undefined) pull.standing = { review: "REVIEW_REQUIRED" };
+			yield* GitFixture.git(world.checkout, ["switch", "-q", "main"]);
+			yield* GitFixture.git(world.checkout, ["branch", "-q", "-D", "okf/local"]);
+			yield* world.write("beta/idea.md", NOTE("\n\nBeta."));
+			const outcome = only(yield* submitCheckouts(yield* world.set, optionsFor("fix-b")));
+			assert.strictEqual(outcome._tag, "Refused", JSON.stringify(outcome));
+			if (outcome._tag === "Refused") assert.strictEqual(outcome.code, "checkout-moved");
+			assert.deepStrictEqual(yield* world.remoteHeads, ["main", "okf/fix-a"]);
+		}).pipe(Effect.provide(github.layer));
+	});
+
+	it.effect("an okf/local beyond origin with nothing in flight is never reset: Refused(checkout-moved)", () => {
+		const github = fakeGitHub();
+		return Effect.gen(function* () {
+			const world = yield* makeWorld();
+			yield* world.write("alpha/idea.md", NOTE("\n\nMore."));
+			assert.strictEqual(only(yield* submitCheckouts(yield* world.set, optionsFor("fix-a")))._tag, "Submitted");
+			const pull = github.pulls.pulls.get(1);
+			if (pull !== undefined) pull.info = PullRequestInfo.make({ ...pull.info, state: "closed", merged: true });
+			const local = yield* GitFixture.git(world.checkout, ["rev-parse", "okf/local"]);
+			yield* GitFixture.git(world.checkout, ["switch", "-q", "main"]);
+			yield* world.write("beta/idea.md", NOTE("\n\nBeta."));
+			const outcome = only(yield* submitCheckouts(yield* world.set, optionsFor("fix-b")));
+			assert.strictEqual(outcome._tag, "Refused", JSON.stringify(outcome));
+			if (outcome._tag === "Refused") assert.strictEqual(outcome.code, "checkout-moved");
+			assert.strictEqual(yield* GitFixture.git(world.checkout, ["rev-parse", "okf/local"]), local, "okf/local kept");
+			assert.deepStrictEqual((yield* world.record).entries, [], "the merged entry was dropped");
+			assert.deepStrictEqual(yield* world.remoteHeads, ["main", "okf/fix-a"]);
+		}).pipe(Effect.provide(github.layer));
+	});
+
+	it.effect("an okf/local holding nothing beyond origin may be reset onto the new change", () => {
+		const github = fakeGitHub();
+		return Effect.gen(function* () {
+			const world = yield* makeWorld();
+			yield* GitFixture.git(world.checkout, ["branch", "okf/local", "origin/main"]);
+			yield* world.write("alpha/idea.md", NOTE("\n\nMore."));
+			const outcome = only(yield* submitCheckouts(yield* world.set, optionsFor("fix-a")));
+			assert.strictEqual(outcome._tag, "Submitted", JSON.stringify(outcome));
+			if (outcome._tag === "Submitted") assert.isTrue(outcome.checkoutMoved);
+			assert.strictEqual(yield* world.branch, "okf/local");
+			assert.strictEqual(yield* world.localCommits, 1);
+		}).pipe(Effect.provide(github.layer));
+	});
+
+	it.effect(
+		"the local commit stages each edited path literally: a file named beta/*.md stages no generated file",
+		() => {
+			const github = fakeGitHub();
+			return Effect.gen(function* () {
+				const world = yield* makeWorld();
+				yield* world.write("alpha/idea.md", NOTE("\n\nMore."));
+				assert.strictEqual(only(yield* submitCheckouts(yield* world.set, optionsFor("fix-a")))._tag, "Submitted");
+				const pull = github.pulls.pulls.get(1);
+				if (pull !== undefined) pull.standing = { review: "REVIEW_REQUIRED" };
+				yield* world.write("beta/*.md", NOTE("\n\nStarred."));
+				yield* world.write("beta/index.md", "generated, never carried\n");
+				const outcome = only(yield* submitCheckouts(yield* world.set, optionsFor("fix-b")));
+				assert.strictEqual(outcome._tag, "Submitted", JSON.stringify(outcome));
+				if (outcome._tag === "Submitted") assert.isTrue(outcome.checkoutMoved);
+				assert.strictEqual(yield* world.localCommits, 2);
+				const committed = yield* GitFixture.git(world.checkout, ["show", "--name-only", "--format=", "HEAD"]);
+				assert.deepStrictEqual(
+					committed.split("\n").filter((line) => line !== ""),
+					["beta/*.md"],
+				);
+				assert.strictEqual(
+					yield* GitFixture.git(world.checkout, ["status", "--porcelain", "--", ":(literal)beta/index.md"]),
+					"?? beta/index.md",
+				);
+			}).pipe(Effect.provide(github.layer));
+		},
+	);
 
 	it.effect("no [contribute] is Refused(no-contribute) and nothing is touched or called", () => {
 		const github = fakeGitHub();

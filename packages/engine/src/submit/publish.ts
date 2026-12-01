@@ -1,9 +1,9 @@
 import { Git } from "@effected/git";
 import { PullRequest } from "@effected/github";
 import { Data, Effect, FileSystem, Option, Path } from "effect";
-import type { CheckoutEntry } from "../config/set.js";
+import type { BundleSet, CheckoutEntry } from "../config/set.js";
 import type { CheckoutEdits } from "./edits.js";
-import { collectEdits, withReplayTree } from "./edits.js";
+import { bundleRootsOf, collectEdits, isGenerated, inCheckout as untrusted, withReplayTree } from "./edits.js";
 import type { SubmitPolicy } from "./policy.js";
 import { branchFor, matchesNeedsApproval } from "./policy.js";
 import type { Signing } from "./signing.js";
@@ -32,10 +32,8 @@ export const REPLAY_PREFIX = "okfit-submit/";
  */
 export class SubmitInvalid extends Data.TaggedError("SubmitInvalid")<{ readonly verdict: TreeVerdict }> {}
 
-/** Every git call in the checkout or a worktree of it: the kit's untrusted mode. */
-const untrusted = Git.withRunOptions({ untrusted: { reuse: "scope" } });
-
-const GENERATED = new Set(["index.md", "log.md"]);
+/** Every pathspec a path list gives git matches only that path: a file named `beta/*.md` is not a glob. */
+const literal = Git.withRunOptions({ env: { GIT_LITERAL_PATHSPECS: "1" } });
 
 /**
  * What one submit carries, resolved by the preflight.
@@ -49,6 +47,10 @@ export interface Publish {
 	/** The checkout's `origin` URL as written: every fetch and push names it. */
 	readonly url: string;
 	readonly edits: CheckoutEdits;
+	/** The set the edits were collected against: its bundle roots say which files are generated. */
+	readonly set: Pick<BundleSet, "bundles">;
+	/** The bytes of each of `edits.paths` when the edits were collected, `undefined` for a path that was no file. */
+	readonly bytes: ReadonlyArray<Uint8Array | undefined>;
 	readonly policy: SubmitPolicy;
 	readonly signing: Signing;
 	readonly followed: string;
@@ -88,12 +90,12 @@ const commitTree = (job: Publish, tree: string) =>
 	});
 
 /** Every tree entry at `ref` but the generated files, as `mode oid path` lines. */
-const contentOf = (tree: string, ref: string) =>
+const contentOf = (tree: string, ref: string, roots: ReadonlyArray<string>) =>
 	Effect.gen(function* () {
 		const git = yield* Git;
 		const entries = yield* git.lsTree(tree, ref);
 		return entries
-			.filter((entry) => !GENERATED.has(entry.path.slice(entry.path.lastIndexOf("/") + 1)))
+			.filter((entry) => !isGenerated(entry.path, roots))
 			.map((entry) => `${entry.mode} ${entry.oid} ${entry.path}`)
 			.sort()
 			.join("\n");
@@ -115,11 +117,12 @@ const reusable = (job: Publish, tree: string, taken: ReadonlyArray<string>) =>
 					? Number(name.slice(base.length + 1))
 					: 0;
 		const candidates = taken.filter((name) => rank(name) > 0).sort((a, b) => rank(a) - rank(b));
-		const ours = yield* contentOf(tree, "HEAD");
+		const roots = bundleRootsOf(job.checkout, job.set);
+		const ours = yield* contentOf(tree, "HEAD", roots);
 		for (const name of candidates) {
 			yield* git.fetch(tree, { remote: job.url, ref: `refs/heads/${name}`, recurseSubmodules: false });
 			const tip = yield* git.revParse(tree, "FETCH_HEAD");
-			if ((yield* contentOf(tree, tip)) === ours) return Option.some({ branch: name, tip });
+			if ((yield* contentOf(tree, tip, roots)) === ours) return Option.some({ branch: name, tip });
 		}
 		return Option.none<{ readonly branch: string; readonly tip: string }>();
 	}).pipe(untrusted);
@@ -127,8 +130,8 @@ const reusable = (job: Publish, tree: string, taken: ReadonlyArray<string>) =>
 /**
  * The pull-request flow from the replay on: build the branch in a temporary worktree at `origin/<followed>`, push it
  * (or reuse a remote branch of the topic that already holds exactly this change), open or update its pull request
- * with auto-merge per `[contribute] merge`, then move the checkout onto `okf/local` with the change as a local
- * commit. Returns what the in-flight record needs.
+ * with auto-merge per `[contribute] merge`. Off `okf/local` it also builds, unsigned in the worktree, the local commit
+ * {@link moveCheckout} later puts the checkout on. The checkout itself is not touched.
  *
  * @internal
  */
@@ -178,31 +181,54 @@ export const publishPullRequest = (job: Publish, onLocal: boolean) =>
 			...Option.match(job.body, { onNone: () => ({}), onSome: (body) => ({ body }) }),
 		});
 		if (job.policy.merge === "auto-squash") yield* pulls.setAutoMerge(pullRequest, "squash");
-		const localCommit = yield* moveCheckout(job, built.branch, built.local);
-		return { ...built, pullRequest, localCommit };
+		return { ...built, pullRequest };
 	});
 
 /**
- * Leave the checkout seeing its own change: onto `okf/local` at the local commit built in the worktree, or, already
- * there, the edits recorded as one more local commit. Unsigned, and with hooks off as every call in the checkout.
+ * Whether the checkout still holds exactly what was collected: the same `HEAD`, the same edited paths (generated
+ * files aside) and the same bytes in each. Anything else, an edit made while the submit ran included, means the
+ * checkout must not be moved.
+ *
+ * @internal
  */
-const moveCheckout = (job: Publish, branch: string, local: Option.Option<string>) =>
+export const stillCollected = (job: Publish) =>
 	Effect.gen(function* () {
 		const git = yield* Git;
+		if ((yield* git.revParse(job.dir, "HEAD").pipe(untrusted)) !== job.edits.head) return false;
+		const now = yield* collectEdits(job.checkout, job.set);
+		if (now.paths.join("\n") !== job.edits.paths.join("\n")) return false;
+		return sameBytes(job.bytes, yield* snapshotEdits(job.dir, job.edits.paths));
+	});
+
+/**
+ * Leave the checkout seeing its own change, when it still holds exactly what was submitted ({@link stillCollected}):
+ * onto `okf/local` at the local commit built in the worktree, or, already there, the edits recorded as one more local
+ * commit. Unsigned, with hooks off and literal pathspecs. `None` when the checkout changed and was left as it is.
+ *
+ * @internal
+ */
+export const moveCheckout = (job: Publish, branch: string, local: Option.Option<string>) =>
+	Effect.gen(function* () {
+		if (!(yield* stillCollected(job))) return Option.none<string>();
+		const git = yield* Git;
 		if (Option.isSome(local)) {
-			yield* git.checkout(job.dir, local.value, { force: true, branch: LOCAL_BRANCH });
-			return local.value;
+			yield* git.checkout(job.dir, local.value, { force: true, branch: LOCAL_BRANCH }).pipe(untrusted);
+			return Option.some(local.value);
 		}
-		yield* git.add(job.dir, job.edits.paths);
-		yield* git.commit(job.dir, localMessage(job, branch), { sign: false });
-		return yield* git.revParse(job.dir, "HEAD");
-	}).pipe(untrusted);
+		yield* git.add(job.dir, job.edits.paths).pipe(literal, untrusted);
+		yield* git.commit(job.dir, localMessage(job, branch), { sign: false }).pipe(untrusted);
+		return Option.some(yield* git.revParse(job.dir, "HEAD").pipe(untrusted));
+	});
 
 /** How many times a push that lost a race to the followed branch is rebuilt and tried again. */
 const PUSH_RETRIES = 3;
 
-/** The bytes of each path, `undefined` for a path that is not a file there. */
-const contents = (dir: string, paths: ReadonlyArray<string>) =>
+/**
+ * The bytes of each path under `dir`, `undefined` for a path that is not a file there.
+ *
+ * @internal
+ */
+export const snapshotEdits = (dir: string, paths: ReadonlyArray<string>) =>
 	Effect.gen(function* () {
 		const fs = yield* FileSystem.FileSystem;
 		const path = yield* Path.Path;
@@ -224,15 +250,14 @@ const sameBytes = (a: ReadonlyArray<Uint8Array | undefined>, b: ReadonlyArray<Ui
  * The push flow from the replay on: build, commit and push to the followed branch itself, rebuilding on a fresh
  * `origin/<followed>` when the push loses a race (up to {@link PUSH_RETRIES} more times; still losing fails with the
  * `NonFastForwardError`). The checkout then fast-forwards to the pushed commit only when it still holds exactly the
- * edits that were submitted, on the followed branch (or detached) and behind the pushed commit; otherwise it is left
- * as it is.
+ * edits that were submitted ({@link stillCollected}), on the followed branch (or detached) and behind the pushed
+ * commit; otherwise it is left as it is.
  *
  * @internal
  */
 export const publishPush = (job: Publish) =>
 	Effect.gen(function* () {
 		const git = yield* Git;
-		const before = yield* contents(job.dir, job.edits.paths);
 		const pushed = yield* withReplayTree(pinned(job), job.edits, `${REPLAY_PREFIX}${job.topic}`, (tree) =>
 			Effect.gen(function* () {
 				const head = yield* commitTree(job, tree);
@@ -242,16 +267,11 @@ export const publishPush = (job: Publish) =>
 		).pipe(Effect.retry({ times: PUSH_RETRIES, while: (error) => error._tag === "NonFastForwardError" }));
 
 		const moved = yield* Effect.gen(function* () {
-			const head = yield* git.revParse(job.dir, "HEAD").pipe(untrusted);
+			if (!(yield* stillCollected(job))) return false;
 			const branch = yield* git.currentBranch(job.dir).pipe(untrusted);
-			if (head !== job.edits.head || (Option.isSome(branch) && branch.value !== job.followed)) return false;
-			const now = yield* collectEdits(job.checkout, { bundles: [] });
-			const generated = (rel: string) => GENERATED.has(rel.slice(rel.lastIndexOf("/") + 1));
-			const left = now.paths.filter((rel) => !generated(rel) || job.edits.paths.includes(rel));
-			if (left.join("\n") !== job.edits.paths.join("\n")) return false;
-			if (!sameBytes(before, yield* contents(job.dir, job.edits.paths))) return false;
-			const base = yield* git.mergeBaseOption(job.dir, head, pushed).pipe(untrusted);
-			if (Option.getOrUndefined(base) !== head) return false;
+			if (Option.isSome(branch) && branch.value !== job.followed) return false;
+			const base = yield* git.mergeBaseOption(job.dir, job.edits.head, pushed).pipe(untrusted);
+			if (Option.getOrUndefined(base) !== job.edits.head) return false;
 			yield* git.reset(job.dir, { mode: "hard", ref: pushed }).pipe(untrusted);
 			return true;
 		});

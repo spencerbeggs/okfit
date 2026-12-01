@@ -4,7 +4,7 @@ import { Context, DateTime, Effect, Layer, Option, Path, Redacted, Result } from
 import type { BundleSet, CheckoutEntry } from "../config/set.js";
 import { CONTROL, MountGitError, refusedConfigKeys, sameRemoteOf } from "../mounts/plumbing.js";
 import { UnknownCheckoutError, fetchUrl } from "../mounts/run.js";
-import { ReplayConflict, collectEdits } from "./edits.js";
+import { ReplayConflict, collectEdits, inCheckout as untrusted } from "./edits.js";
 import type { PullRequestStanding } from "./github.js";
 import { SubmitGitHub, classify, resolveToken } from "./github.js";
 import type { InFlightEntry } from "./inflight.js";
@@ -12,7 +12,15 @@ import { InFlightRecord } from "./inflight.js";
 import type { SubmitPolicy } from "./policy.js";
 import { SubmitRefusal, isTopic, matchesNeedsApproval, policyOf } from "./policy.js";
 import type { Publish } from "./publish.js";
-import { LOCAL_BRANCH, REPLAY_PREFIX, SubmitInvalid, publishPullRequest, publishPush } from "./publish.js";
+import {
+	LOCAL_BRANCH,
+	REPLAY_PREFIX,
+	SubmitInvalid,
+	moveCheckout,
+	publishPullRequest,
+	publishPush,
+	snapshotEdits,
+} from "./publish.js";
 import { githubRepoRef, readRules } from "./rules.js";
 import { resolveSigning } from "./signing.js";
 import type { TreeVerdict } from "./verifyTree.js";
@@ -33,7 +41,7 @@ export interface SubmitOptions {
 	/** Run only the local checks and say what a submit would do: no network, no write. */
 	readonly check: boolean;
 	/** A token to use before `GH_TOKEN`, `GITHUB_TOKEN` and `gh auth token`. */
-	readonly token: Option.Option<string>;
+	readonly token: Option.Option<Redacted.Redacted<string>>;
 	/**
 	 * Let a checkout whose `origin` is a local path or a `file://` URL submit. Default `false`: a push to a local
 	 * repository runs that repository's own hooks (its `receive-pack` reads its own config, which no `-c` pin
@@ -80,8 +88,6 @@ export type SubmitOutcome =
 
 /** Policy refusals that only say "not a submit candidate": skipped, not refused, when no checkout is named. */
 const NOT_CANDIDATE = new Set<string>(["invalid", "not-present", "unmanaged", "read-only"]);
-
-const untrusted = Git.withRunOptions({ untrusted: { reuse: "scope" } });
 
 /** A stopped preflight: an outcome to report as it is. */
 class Stop {
@@ -155,6 +161,43 @@ const holdFor = (
 	if (moving !== undefined) return Option.some(moving.entry);
 	return Option.fromNullishOr(open.find(({ entry }) => overlaps(paths, entry))?.entry);
 };
+
+/**
+ * Whether the checkout sits on `okf/local`, or, off it, why a submit must not start (`refusal`): an in-flight change
+ * recorded as a local commit lives on `okf/local`, and an `okf/local` holding commits beyond `origin/<followed>` must
+ * never be reset. An entry whose `localCommit` is empty was never moved into the checkout (its edits are still working
+ * changes there), so it does not count.
+ */
+const localState = (dir: string, followed: string, live: ReadonlyArray<InFlightEntry>, shown: string) =>
+	Effect.gen(function* () {
+		const git = yield* Git;
+		const current = yield* git.currentBranch(dir);
+		if (Option.getOrUndefined(current) === LOCAL_BRANCH) return { on: true, refusal: Option.none<string>() };
+		const back = `return to it with git -C ${shown} switch ${LOCAL_BRANCH}`;
+		const recorded = live.filter((entry) => entry.localCommit !== "");
+		if (recorded.length > 0) {
+			return {
+				on: false,
+				refusal: Option.some(
+					`the checkout left ${LOCAL_BRANCH}, where ${recorded.length} in-flight change(s) are recorded; ${back}`,
+				),
+			};
+		}
+		if (yield* git.refExists(dir, `refs/heads/${LOCAL_BRANCH}`)) {
+			const beyond = yield* git
+				.revList(dir, `refs/remotes/origin/${followed}..refs/heads/${LOCAL_BRANCH}`)
+				.pipe(Effect.orElseSucceed(() => ["unknown"]));
+			if (beyond.length > 0) {
+				return {
+					on: false,
+					refusal: Option.some(
+						`${LOCAL_BRANCH} holds commits beyond origin/${followed} and the checkout is not on it; ${back}, or delete ${LOCAL_BRANCH}`,
+					),
+				};
+			}
+		}
+		return { on: false, refusal: Option.none<string>() };
+	}).pipe(untrusted);
 
 /** Messages a caller reads never carry a credential-bearing URL, the token, or the checkout's own path. */
 const scrubber =
@@ -396,6 +439,8 @@ export const submitCheckouts = Effect.fn("okfit/submit/submitCheckouts")(functio
 					dir,
 					url,
 					edits,
+					set,
+					bytes: yield* snapshotEdits(dir, edits.paths),
 					policy,
 					signing,
 					followed,
@@ -434,21 +479,21 @@ export const submitCheckouts = Effect.fn("okfit/submit/submitCheckouts")(functio
 				if (Option.isSome(hold))
 					return Option.some<SubmitOutcome>({ _tag: "Held", checkout: name, behind: prNumber(hold.value) });
 
-				const current = yield* git.currentBranch(dir).pipe(untrusted);
-				const onLocal = Option.getOrUndefined(current) === LOCAL_BRANCH;
-				const published = yield* withGitHub(publishPullRequest(job, onLocal));
-				const submittedAt = DateTime.formatIso(yield* DateTime.now);
-				yield* record.write(gitDir, [
-					...live,
-					{
-						topic: options.topic,
-						branch: published.branch,
-						pr: Option.some(published.pullRequest.number),
-						localCommit: published.localCommit,
-						paths: edits.paths,
-						submittedAt,
-					},
-				]);
+				const onLocal = yield* localState(dir, followed, live, checkout.path);
+				if (Option.isSome(onLocal.refusal)) return yield* refused(name, "checkout-moved", onLocal.refusal.value);
+				const published = yield* withGitHub(publishPullRequest(job, onLocal.on));
+				// Recorded before the checkout moves, so a move or a later write that fails never leaves an open PR unrecorded.
+				const entry: InFlightEntry = {
+					topic: options.topic,
+					branch: published.branch,
+					pr: Option.some(published.pullRequest.number),
+					localCommit: "",
+					paths: edits.paths,
+					submittedAt: DateTime.formatIso(yield* DateTime.now),
+				};
+				yield* record.write(gitDir, [...live, entry]);
+				const moved = yield* moveCheckout(job, published.branch, published.local);
+				if (Option.isSome(moved)) yield* record.write(gitDir, [...live, { ...entry, localCommit: moved.value }]);
 				return Option.some<SubmitOutcome>({
 					_tag: "Submitted",
 					checkout: name,
@@ -457,7 +502,7 @@ export const submitCheckouts = Effect.fn("okfit/submit/submitCheckouts")(functio
 					waitingOnApproval: published.waitingOnApproval,
 					branch: published.branch,
 					paths: edits.paths,
-					checkoutMoved: true,
+					checkoutMoved: Option.isSome(moved),
 				});
 			});
 

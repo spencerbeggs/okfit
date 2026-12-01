@@ -143,7 +143,7 @@ layer(PlumbingLive)("MountPlumbing: the keys a person may set on a checkout do n
 		);
 	}
 
-	// Four allowed keys can carry a value that names a program, a refused transport or an editor: the KEY is then not allowed.
+	// Five allowed keys can carry a value that names a program, a refused transport or an editor: the KEY is then not allowed.
 	const REFUSED_VALUES: ReadonlyArray<readonly [string, string]> = [
 		["submodule.docs.update", "!SECRETVALUE-program"],
 		["submodule.docs.update", "  !SECRETVALUE-program"],
@@ -155,6 +155,8 @@ layer(PlumbingLive)("MountPlumbing: the keys a person may set on a checkout do n
 		["pull.rebase", "interactive"],
 		["pull.rebase", "I"],
 		["pull.rebase", " i "],
+		["branch.main.rebase", "interactive"],
+		["branch.main.rebase", "i"],
 	];
 	for (const [key, value] of REFUSED_VALUES) {
 		it.effect(

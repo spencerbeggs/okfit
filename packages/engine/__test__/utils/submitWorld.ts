@@ -7,7 +7,7 @@ import { GitFixture } from "@effected/git/testing";
 import type { RecordedCall } from "@effected/github";
 import { GitHubClient } from "@effected/github";
 import { GitHistory } from "@okfit/profiles";
-import { Effect, FileSystem, Layer, Option, Path } from "effect";
+import { Effect, FileSystem, Layer, Option, Path, Redacted } from "effect";
 import { resolveBundleSet } from "../../src/config/set.js";
 import type { SubmitOptions } from "../../src/submit/index.js";
 import { InFlightRecord, SubmitGitHub } from "../../src/submit/index.js";
@@ -139,6 +139,7 @@ export const makeWorld = (contribute: string | null = "") =>
 						readonly topic: string;
 						readonly branch: string;
 						readonly pr: number | null;
+						readonly localCommit: string;
 						readonly paths: ReadonlyArray<string>;
 					}>;
 				};
@@ -175,7 +176,7 @@ export const optionsFor = (topic: string, over: Partial<SubmitOptions> = {}): Su
 	title: `Edit for ${topic}`,
 	body: Option.none(),
 	check: false,
-	token: Option.some("injected-test-token"),
+	token: Option.some(Redacted.make("injected-test-token")),
 	// The fixture remote is a local bare repository; only a test turns this on.
 	allowLocalRemote: true,
 	...over,

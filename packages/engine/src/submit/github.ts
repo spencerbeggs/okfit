@@ -79,11 +79,11 @@ const fromGh = Effect.gen(function* () {
  * @public
  */
 export const resolveToken = (
-	injected: Option.Option<string>,
+	injected: Option.Option<Redacted.Redacted<string>>,
 ): Effect.Effect<Redacted.Redacted<string>, SubmitRefusal, ChildProcessSpawner.ChildProcessSpawner> =>
 	Effect.gen(function* () {
 		for (const source of [
-			Effect.succeed(Option.flatMap(injected, nonEmpty)),
+			Effect.succeed(Option.flatMap(injected, (token) => nonEmpty(Redacted.value(token)))),
 			fromEnv("GH_TOKEN"),
 			fromEnv("GITHUB_TOKEN"),
 			fromGh,

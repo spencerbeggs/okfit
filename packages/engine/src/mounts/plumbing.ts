@@ -265,16 +265,16 @@ const ALLOWED_KEYS: ReadonlyArray<RegExp> = [
 ];
 
 /**
- * Four allowed keys can still carry a value that names a program or a refused transport: a submodule's `update = !cmd`
+ * Five allowed keys can still carry a value that names a program or a refused transport: a submodule's `update = !cmd`
  * (run by `git submodule update`), an `ext::` or `fd::` address in `submodule.<n>.url` or `remote.origin.url`, and
- * `pull.rebase = interactive` (or `i`), which starts a rebase that runs an editor. The
+ * `pull.rebase` or `branch.<name>.rebase` set to `interactive` (or `i`), which starts a rebase that runs an editor. The
  * KEY then counts as not allowed (name only; the value is never printed). Defence in depth: nothing okfit runs reads them.
  */
 const VALUE_RULES: ReadonlyArray<readonly [RegExp, RegExp]> = [
 	[/^submodule\..+\.update$/is, /^\s*!/],
 	[/^(submodule\..+\.url|remote\.origin\.url)$/is, /^\s*(ext|fd)::/i],
 	// An interactive rebase opens the repository's editor (`core.editor`, `sequence.editor`): a program it names.
-	[/^pull\.rebase$/i, /^\s*(i|interactive)\s*$/i],
+	[/^(pull\.rebase|branch\..+\.rebase)$/is, /^\s*(i|interactive)\s*$/i],
 ];
 
 /** The first `limit` items joined, with a count of the rest: `a, b, c, and 2 more`. */

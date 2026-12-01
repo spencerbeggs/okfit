@@ -83,19 +83,24 @@ export interface FakePull {
 /**
  * An in-memory `PullRequest` over a mutable table: `upsert` opens or updates by head, `get`, `mergeState` and
  * `listMergeStates` read it, `setAutoMerge` records. `calls` lists every member called; `failUpsert` makes the next
- * upserts fail with `error`. Every other member dies, naming itself.
+ * upserts fail typed; `onUpsert` runs inside each upsert (an agent writing while the submit waits on GitHub). Every other member dies, naming itself.
  */
 export const fakePulls = () => {
 	const pulls = new Map<number, FakePull>();
 	const calls: Array<string> = [];
 	const autoMerge: Array<{ readonly number: number; readonly method: string }> = [];
-	const control = { failUpsert: 0, next: 1 };
+	const control: { failUpsert: number; next: number; onUpsert: Effect.Effect<void> | undefined } = {
+		failUpsert: 0,
+		next: 1,
+		onUpsert: undefined,
+	};
 	const record = (name: string) => Effect.sync(() => calls.push(name));
 	const missing = (number: number) => Effect.die(`no pull request #${number} in the fake`);
 	const shape: Partial<PullRequestShape> = {
 		upsert: (input) =>
 			Effect.gen(function* () {
 				yield* record("upsert");
+				if (control.onUpsert !== undefined) yield* control.onUpsert;
 				if (control.failUpsert > 0) {
 					control.failUpsert--;
 					return yield* Effect.fail(GitHubError.rejected("PullRequest.upsert", 502, "simulated upsert failure"));

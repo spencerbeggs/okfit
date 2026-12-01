@@ -25,6 +25,7 @@ export const SubmitRefusalCode = Schema.Literals([
 	"not-github",
 	"needs-approval",
 	"local-remote",
+	"checkout-moved",
 ]);
 
 /**
