@@ -245,26 +245,40 @@ export { withFallbackRange } from "./session/range.js";
 export type { StaleRunOptions, StaleRunResult } from "./stale/run.js";
 export { runStale } from "./stale/run.js";
 export type {
+	CheckoutEdits,
 	InFlightEntry,
 	PullRequestStanding,
 	PullRequestState,
+	RulesCheck,
+	RulesMismatch,
+	RulesSummary,
+	Signing,
 	SubmitOptions,
 	SubmitOutcome,
 	SubmitPolicy,
+	TreeFinding,
+	TreeVerdict,
 } from "./submit/index.js";
 export {
 	InFlightRecord,
 	InFlightRecordError,
+	ReplayConflict,
 	SubmitGitHub,
 	SubmitRefusal,
 	SubmitRefusalCode,
 	branchFor,
+	checkRules,
 	classify,
+	collectEdits,
 	isTopic,
 	matchesNeedsApproval,
 	policyOf,
+	readRules,
+	resolveSigning,
 	resolveToken,
 	submitCheckouts,
+	verifyTree,
+	withReplayTree,
 } from "./submit/index.js";
 export { NotAPublicationError, PublicationNotFoundError, stampPublication } from "./sync/publication.js";
 export type {
