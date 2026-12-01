@@ -13,6 +13,7 @@ export interface GuardRequest {
 	readonly tool: string; // "Write" | "Edit" | "Bash" | any other
 	readonly file_path?: string;
 	readonly command?: string;
+	readonly notebook_path?: string;
 	readonly cwd: string;
 	readonly project_dir: string;
 }
@@ -23,7 +24,15 @@ export interface Deps {
 	readonly snapshot: (projectDir: string) => Snapshot | undefined;
 	readonly real: RealPath;
 	readonly targets?: typeof writeTargets;
+	/** Called once when `decide` catches an error and allows. */
+	readonly onError?: (error: unknown) => void;
 }
+
+/** The tools whose `file_path` (or `notebook_path`) is a write. Each host's edit-tool names map onto these. */
+export const WRITE_TOOLS: ReadonlyArray<string> = ["Write", "Edit", "MultiEdit", "NotebookEdit"];
+
+const FAILED_UNEXPECTEDLY = "okfit: the access guard failed unexpectedly; allowing this call.\n";
+const CLI_FAILED = "okfit: could not ask the okfit CLI what is read-only; allowing this call.\n";
 
 const ALLOW: Verdict = { decision: "allow" };
 
@@ -45,6 +54,7 @@ const asRequest = (value: unknown): GuardRequest | undefined => {
 		project_dir: r.project_dir,
 		...(typeof r.file_path === "string" ? { file_path: r.file_path } : {}),
 		...(typeof r.command === "string" ? { command: r.command } : {}),
+		...(typeof r.notebook_path === "string" ? { notebook_path: r.notebook_path } : {}),
 	};
 };
 
@@ -54,19 +64,22 @@ export const decide = (input: unknown, deps: Deps): Verdict => {
 		const request = asRequest(input);
 		if (request === undefined) return ALLOW;
 		const isBash = request.tool === "Bash";
-		if (isBash ? request.command === undefined : request.file_path === undefined) return ALLOW;
+		if (!isBash && !WRITE_TOOLS.includes(request.tool)) return ALLOW;
+		const filePath = request.file_path ?? (request.tool === "NotebookEdit" ? request.notebook_path : undefined);
+		if (isBash ? request.command === undefined : filePath === undefined) return ALLOW;
 		const snapshot = deps.snapshot(request.project_dir);
 		const roots = snapshot?.envelope.roots ?? [];
 		if (roots.length === 0) return ALLOW;
 		const targets: ReadonlyArray<{ path: string; cwd: string }> = isBash
 			? (deps.targets ?? writeTargets)(request.command ?? "", request.cwd)
-			: [{ path: request.file_path ?? "", cwd: request.cwd }];
+			: [{ path: filePath ?? "", cwd: request.cwd }];
 		for (const target of targets) {
 			const root = rootOf(target.path, target.cwd, roots, deps.real);
 			if (root !== undefined) return { decision: "deny", reason: denyReason(target.path, root) };
 		}
 		return ALLOW;
-	} catch {
+	} catch (error) {
+		deps.onError?.(error);
 		return ALLOW;
 	}
 };
@@ -92,11 +105,20 @@ const run = async (): Promise<void> => {
 					return answer;
 				},
 			});
-		verdict = decide(input, { snapshot, real: nodeRealPath });
-		if (cliFailed) process.stderr.write("okfit: could not ask the okfit CLI what is read-only; allowing this call.\n");
+		let threw = false;
+		verdict = decide(input, {
+			snapshot,
+			real: nodeRealPath,
+			onError: () => {
+				threw = true;
+			},
+		});
+		// One line at most: a throw is the more serious report.
+		if (threw) process.stderr.write(FAILED_UNEXPECTEDLY);
+		else if (cliFailed) process.stderr.write(CLI_FAILED);
 	} catch {
 		verdict = ALLOW;
-		process.stderr.write("okfit: the access guard failed unexpectedly; allowing this call.\n");
+		process.stderr.write(FAILED_UNEXPECTEDLY);
 	}
 	stdout.write(`${JSON.stringify(verdict)}\n`);
 };
@@ -114,7 +136,7 @@ const isEntry = (): boolean => {
 
 if (isEntry()) {
 	process.on("uncaughtException", () => {
-		process.stderr.write("okfit: the access guard failed unexpectedly; allowing this call.\n");
+		process.stderr.write(FAILED_UNEXPECTEDLY);
 		stdout.write(`${JSON.stringify(ALLOW)}\n`);
 		process.exit(0);
 	});

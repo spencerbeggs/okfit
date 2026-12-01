@@ -79,6 +79,19 @@ describe("the guard bundle", () => {
 			expect(JSON.parse(result.stdout)).toEqual({ decision: "allow" });
 			expect(result.stderr).toMatch(/^okfit: .*\n$/);
 		});
+		it("stays quiet on a second run that reads the cached failure", () => {
+			const tmp = join(work, "tmp4");
+			const first = run(bad, write, tmp);
+			expect(first.stderr).toMatch(/^okfit: /);
+			const again = spawnSync("node", [bundle], {
+				input: write,
+				encoding: "utf8",
+				env: { ...process.env, NODE_OPTIONS: "", OKFIT_CLI_CMD: `node ${bad}`, TMPDIR: tmp },
+			});
+			expect(again.status).toBe(0);
+			expect(again.stderr).toBe("");
+			expect(JSON.parse(again.stdout)).toEqual({ decision: "allow" });
+		});
 		it("allows input that is not JSON", () => {
 			const result = run(good, "not json", join(work, "tmp3"));
 			expect(result.status).toBe(0);

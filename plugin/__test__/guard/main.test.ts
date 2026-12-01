@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import type { Snapshot } from "../../src/guard/cache.js";
-import { decide, denyReason } from "../../src/guard/main.js";
+import { WRITE_TOOLS, decide, denyReason } from "../../src/guard/main.js";
 import { nodeRealPath } from "../../src/guard/path.js";
 import type { ReadOnlyRoot } from "../../src/guard/roots.js";
 import { writeTargets } from "../../src/guard/targets.js";
@@ -85,13 +85,34 @@ describe("decide", () => {
 			decision: "allow",
 		});
 	});
-	it("allows when the snapshot or real throws", () => {
+	it.each(["snapshot", "real"])("allows and reports once to onError when %s throws", (which) => {
 		const input = request({ tool: "Write", file_path: join(rootPath, "a.md") });
 		const boom = () => {
 			throw new Error("boom");
 		};
-		expect(decide(input, { ...deps, snapshot: boom })).toEqual({ decision: "allow" });
-		expect(decide(input, { ...deps, real: boom })).toEqual({ decision: "allow" });
+		const onError = vi.fn();
+		expect(decide(input, { ...deps, [which]: boom, onError })).toEqual({ decision: "allow" });
+		expect(onError).toHaveBeenCalledTimes(1);
+	});
+	it.each(["Read", "Glob", "Grep", "SomethingElse"])(
+		"allows %s with a file_path without loading the snapshot",
+		(tool) => {
+			const snapshot = vi.fn(() => snapshotWith([checkout]));
+			expect(decide(request({ tool, file_path: join(rootPath, "a.md") }), { ...deps, snapshot })).toEqual({
+				decision: "allow",
+			});
+			expect(snapshot).not.toHaveBeenCalled();
+		},
+	);
+	it("denies a NotebookEdit carrying notebook_path", () => {
+		const path = join(rootPath, "n.ipynb");
+		expect(decide(request({ tool: "NotebookEdit", notebook_path: path }), deps)).toEqual({
+			decision: "deny",
+			reason: message(path, "checkout"),
+		});
+	});
+	it("lists the write tools", () => {
+		expect([...WRITE_TOOLS]).toEqual(["Write", "Edit", "MultiEdit", "NotebookEdit"]);
 	});
 	it.each([null, "x", {}, { tool: "Write", file_path: "/x/a.md", project_dir: base }, request({ tool: "Bash" })])(
 		"allows a malformed request %#",
