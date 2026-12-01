@@ -1,0 +1,216 @@
+import { assert, describe, it } from "@effect/vitest";
+import type { SubmitOutcome } from "@okfit/engine";
+import { Effect, Option, Schema } from "effect";
+import { bundlesCommand, bundlesSubmitCommand, submitUsage } from "../../src/commands/bundles.js";
+import { SubmitEnvelope, humanSubmit, submitEnvelope, submitExitCode } from "../../src/render/submit.js";
+import { nameOf } from "../utils/params.js";
+
+const submitted = (over: Partial<Extract<SubmitOutcome, { _tag: "Submitted" }>> = {}): SubmitOutcome => ({
+	_tag: "Submitted",
+	checkout: "alpha",
+	pr: Option.some({ number: 12, url: "https://github.com/o/kb/pull/12" }),
+	pushed: "abc123def4567890",
+	waitingOnApproval: false,
+	branch: "okf/fix-a",
+	paths: ["a/idea.md"],
+	checkoutMoved: true,
+	...over,
+});
+
+const OUTCOMES: Readonly<Record<string, SubmitOutcome>> = {
+	submitted: submitted(),
+	alreadyOpen: { _tag: "AlreadyOpen", checkout: "alpha", pr: 12 },
+	held: { _tag: "Held", checkout: "alpha", behind: 12 },
+	nothing: { _tag: "NothingToSubmit", checkout: "alpha" },
+	refused: { _tag: "Refused", checkout: "alpha", code: "no-token", message: "no GitHub token" },
+	conflict: { _tag: "Conflict", checkout: "alpha", paths: ["a/idea.md"] },
+	failed: { _tag: "Failed", checkout: "alpha", operation: "push", message: "boom" },
+};
+
+const invalid: SubmitOutcome = {
+	_tag: "Invalid",
+	checkout: "alpha",
+	verdict: {
+		blocking: [
+			{
+				bundle: "alpha",
+				diagnostics: [
+					{ file: "idea.md", code: "missing-title", severity: "error", message: "title is required" } as never,
+				],
+			},
+		],
+		notes: [],
+		synced: [],
+	},
+};
+
+const rowOf = (outcome: SubmitOutcome) => {
+	const envelope = submitEnvelope([outcome]);
+	// the encoded document is what a reader sees: it must decode through its own schema
+	Schema.decodeUnknownSync(SubmitEnvelope)(JSON.parse(JSON.stringify(Schema.encodeSync(SubmitEnvelope)(envelope))));
+	assert.strictEqual(envelope.schema, "okfit.bundles.submit/1");
+	return envelope.outcomes[0];
+};
+
+describe("bundlesSubmitCommand", () => {
+	it("is a subcommand of bundles with the documented flags", () => {
+		assert.include(
+			bundlesCommand.subcommands.flatMap((group) => group.commands.map((command) => command.name)),
+			"submit",
+		);
+		const config = (bundlesSubmitCommand as unknown as { config: { flags: ReadonlyArray<unknown> } }).config;
+		const flags = config.flags.map((flag) => nameOf(flag));
+		for (const name of ["topic", "title", "body", "check", "root", "config", "no-local"]) assert.include(flags, name);
+		// a token is never a flag: it comes from the environment
+		assert.notInclude(flags, "token");
+		assert.notInclude(flags, "allow-local-remote");
+	});
+});
+
+describe("submitUsage", () => {
+	const usage = (topic: string | undefined, title: string | undefined, check = false) =>
+		Effect.flip(submitUsage({ topic: Option.fromUndefinedOr(topic), title: Option.fromUndefinedOr(title), check }));
+
+	it.effect("refuses a missing --topic or --title without --check", () =>
+		Effect.gen(function* () {
+			assert.include((yield* usage(undefined, "T")).message, "--topic");
+			assert.include((yield* usage("fix-a", undefined)).message, "--title");
+		}),
+	);
+
+	it.effect("refuses a topic that is not a slug, even with --check", () =>
+		Effect.gen(function* () {
+			assert.include((yield* usage("Fix A", "T")).message, "not a slug");
+			assert.include((yield* usage("Fix A", undefined, true)).message, "not a slug");
+		}),
+	);
+
+	it.effect("accepts --check with neither, and a full request", () =>
+		Effect.gen(function* () {
+			assert.deepStrictEqual(yield* submitUsage({ topic: Option.none(), title: Option.none(), check: true }), {
+				topic: "",
+				title: "",
+			});
+			assert.deepStrictEqual(
+				yield* submitUsage({ topic: Option.some("fix-a"), title: Option.some("Fix A"), check: false }),
+				{ topic: "fix-a", title: "Fix A" },
+			);
+		}),
+	);
+});
+
+describe("submitExitCode", () => {
+	it("is 0 for submitted, already open, held and nothing to submit", () => {
+		for (const key of ["submitted", "alreadyOpen", "held", "nothing"]) {
+			assert.strictEqual(submitExitCode([OUTCOMES[key] as SubmitOutcome]), 0, key);
+		}
+		assert.strictEqual(submitExitCode([OUTCOMES.held as SubmitOutcome, OUTCOMES.held as SubmitOutcome]), 0);
+		assert.strictEqual(submitExitCode([]), 0);
+	});
+
+	it("is 1 for a conflict, an invalid tree or a failure", () => {
+		for (const outcome of [OUTCOMES.conflict, OUTCOMES.failed, invalid]) {
+			assert.strictEqual(submitExitCode([outcome as SubmitOutcome]), 1);
+		}
+	});
+
+	it("is 64 for a refusal, and the refusal wins over a conflict", () => {
+		assert.strictEqual(submitExitCode([OUTCOMES.refused as SubmitOutcome]), 64);
+		assert.strictEqual(submitExitCode([OUTCOMES.conflict as SubmitOutcome, OUTCOMES.refused as SubmitOutcome]), 64);
+		assert.strictEqual(submitExitCode([OUTCOMES.refused as SubmitOutcome, OUTCOMES.conflict as SubmitOutcome]), 64);
+	});
+});
+
+describe("submitEnvelope", () => {
+	it("submitted carries the pull request, the branch, the paths and the approval flag", () => {
+		assert.deepStrictEqual(rowOf(submitted({ waitingOnApproval: true })), {
+			checkout: "alpha",
+			outcome: "submitted",
+			pr: { number: 12, url: "https://github.com/o/kb/pull/12" },
+			branch: "okf/fix-a",
+			paths: ["a/idea.md"],
+			waiting_on_approval: true,
+		});
+	});
+
+	it("a check run's would-submit has no pr and no branch", () => {
+		assert.deepStrictEqual(rowOf(submitted({ pr: Option.none(), pushed: "", branch: "" })), {
+			checkout: "alpha",
+			outcome: "submitted",
+			paths: ["a/idea.md"],
+			waiting_on_approval: false,
+		});
+	});
+
+	it("each other outcome carries exactly its own keys", () => {
+		assert.deepStrictEqual(rowOf(OUTCOMES.alreadyOpen as SubmitOutcome), {
+			checkout: "alpha",
+			outcome: "already-open",
+			pr: { number: 12 },
+		});
+		assert.deepStrictEqual(rowOf(OUTCOMES.held as SubmitOutcome), {
+			checkout: "alpha",
+			outcome: "held",
+			pr: { number: 12 },
+		});
+		assert.deepStrictEqual(rowOf(OUTCOMES.nothing as SubmitOutcome), {
+			checkout: "alpha",
+			outcome: "nothing-to-submit",
+		});
+		assert.deepStrictEqual(rowOf(OUTCOMES.refused as SubmitOutcome), {
+			checkout: "alpha",
+			outcome: "refused",
+			code: "no-token",
+			message: "no GitHub token",
+		});
+		assert.deepStrictEqual(rowOf(OUTCOMES.conflict as SubmitOutcome), {
+			checkout: "alpha",
+			outcome: "conflict",
+			paths: ["a/idea.md"],
+		});
+		assert.deepStrictEqual(rowOf(invalid), {
+			checkout: "alpha",
+			outcome: "invalid",
+			message: "1 error in alpha: idea.md: title is required",
+			paths: ["idea.md"],
+		});
+		assert.deepStrictEqual(rowOf(OUTCOMES.failed as SubmitOutcome), {
+			checkout: "alpha",
+			outcome: "failed",
+			code: "push",
+			message: "boom",
+		});
+	});
+});
+
+describe("humanSubmit", () => {
+	it("prints one line per checkout", () => {
+		assert.deepStrictEqual(humanSubmit([submitted()]), ["alpha: submitted #12 https://github.com/o/kb/pull/12"]);
+		assert.deepStrictEqual(humanSubmit([submitted({ waitingOnApproval: true })]), [
+			"alpha: submitted #12 https://github.com/o/kb/pull/12 (waiting on a review)",
+		]);
+		assert.deepStrictEqual(humanSubmit([submitted({ pr: Option.none(), pushed: "", branch: "" })]), [
+			"alpha: would submit 1 file",
+		]);
+		assert.deepStrictEqual(humanSubmit([submitted({ pr: Option.none(), branch: "main" })]), [
+			"alpha: pushed abc123def456 to main (1 file)",
+		]);
+		assert.deepStrictEqual(humanSubmit(Object.values(OUTCOMES).slice(1)), [
+			"alpha: already open as #12",
+			"alpha: held behind #12 (one change in flight at a time; submit again once it is merged)",
+			"alpha: nothing to submit",
+			"alpha: refused (no-token): no GitHub token",
+			"alpha: conflict in a/idea.md",
+			"alpha: failed (push): boom",
+		]);
+		assert.deepStrictEqual(humanSubmit([invalid]), ["alpha: invalid: 1 error in alpha: idea.md: title is required"]);
+	});
+
+	it("keeps a value from forging a second line", () => {
+		const lines = humanSubmit([
+			{ ...(OUTCOMES.refused as SubmitOutcome), message: "x\nbeta: submitted #1" } as SubmitOutcome,
+		]);
+		assert.strictEqual(lines.length, 1);
+		assert.notInclude(lines[0] ?? "", "\n");
+	});
+});

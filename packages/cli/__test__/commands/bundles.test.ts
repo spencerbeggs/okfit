@@ -30,7 +30,7 @@ describe("bundlesCommand", () => {
 		assert.strictEqual(bundlesCommand.name, "bundles");
 		assert.deepStrictEqual(
 			bundlesCommand.subcommands.flatMap((group) => group.commands.map((command) => command.name)),
-			["add", "mount", "update"],
+			["add", "mount", "submit", "update"],
 		);
 	});
 
@@ -158,7 +158,7 @@ describe("bundlesAddCommand", () => {
 	});
 
 	it("the bundles help names add among its subcommands", () => {
-		assert.include(bundlesCommand.description ?? "", "the subcommands add, mount and update follow it");
+		assert.include(bundlesCommand.description ?? "", "the subcommands add, mount, submit and update follow it");
 	});
 });
 

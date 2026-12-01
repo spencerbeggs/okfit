@@ -13,12 +13,12 @@ import type { ProjectGitError, UnknownCheckoutError } from "./run.js";
 import { inspectCheckouts } from "./run.js";
 
 /**
- * Names `add` refuses: `add`, `mount` and `update` are subcommands of `okfit bundles`, so a checkout so named could
+ * Names `add` refuses: `add`, `mount`, `submit` and `update` are subcommands of `okfit bundles`, so a checkout so named could
  * not be addressed.
  *
  * @public
  */
-export const RESERVED_CHECKOUT_NAMES: ReadonlyArray<string> = ["add", "mount", "update"];
+export const RESERVED_CHECKOUT_NAMES: ReadonlyArray<string> = ["add", "mount", "submit", "update"];
 
 /**
  * Why a declaration was refused. Every code is a refused request (exit 64), raised before anything is written.

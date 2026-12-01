@@ -15,6 +15,7 @@
 * Updated Agents submit per task and generated files are regenerated, not merged
 * Updated mount holds a submodule's pin, update moves and stages it, and okfit never commits in the consumer repository
 * Added okfit bundles submit carries a checkout's edits to its knowledge repository by the flow it declares, one pull request in flight per checkout
+* Updated okfit CLI — validate, init, context, verify, query, sync, lint, graph, stale
 
 ## 2026-11-30
 

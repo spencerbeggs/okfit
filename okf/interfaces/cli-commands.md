@@ -7,7 +7,7 @@ resource: ../../packages/cli/README.md
 status: stable
 generated:
   by: okfit/claude-code
-  at: 2026-11-30T07:30:05Z
+  at: 2026-12-01T21:57:17Z
 tags:
   - architecture
 verified:
@@ -59,7 +59,7 @@ verified:
     at: 2026-11-30T20:00:57Z
 x-okfit-integrity:
   generated:
-    body: 422c8676b8811f60
+    body: e655d11f7d1af809
   verified:
     by: human:spencer
     at: 2026-11-30T20:00:57Z
@@ -692,7 +692,7 @@ byte-order mark it had and never gains one. Why files are named for topics:
 
 `okfit bundles [--fetch] [<name>...]` lists the checkouts the project declares
 (`[checkouts.<name>]`, in the project config and in `okfit.local.toml`), and
-`okfit bundles mount [<name>...]` and `okfit bundles update [<name>...]` act on them. All three take
+`okfit bundles mount [<name>...]` and `okfit bundles update [<name>...]` act on them, and `okfit bundles submit` sends their edits back (below). The list, `mount` and `update` take
 `--root`, `--config`, `--no-local` and `--format human|json`; there is no `--bundle` (they act on
 checkouts, not bundles). Names filter the run to those checkouts; an unknown name is exit `64` and
 lists the declared ones, and a name given twice runs once. `--fetch` exists on the list only: `mount`
@@ -781,9 +781,9 @@ directory exists but is not a git repository`; a regular file or FIFO at the pat
 git's own `fatal:`, `error:`, `remote:` and `ssh:` lines (the command line is left out, and a `fatal:` inside a path on
 it is not git's; the joined lines, or with none of those the text, are cut at 300 code points); `--format json` keeps the whole text in `error`.
 
-A checkout named like a subcommand (`add`, `mount`, `update`) is addressed after `--`: `okfit bundles --
+A checkout named like a subcommand (`add`, `mount`, `submit`, `update`) is addressed after `--`: `okfit bundles --
 mount` lists the checkout `mount`, and `okfit bundles update -- mount` updates it. `bundles add` refuses those
-three names for a new checkout (use `--name`).
+four names for a new checkout (use `--name`).
 
 A checkout whose path equals the project's own bundle directory (a repository that is the bundle) is legal:
 the checkout's access narrows that bundle's access to the checkout's own, `read` by default, so declare
@@ -887,6 +887,57 @@ the local file" and `add` always reads it.
   `command` (`bundles add`), `added` (`name`, `config_path` absolute, `local`), `mount` (the
   `BundlesEnvelope` of the mount, `null` with `--no-mount`) and `exit_code`.
 
+### okfit bundles submit
+
+`okfit bundles submit [<name>...] --topic <slug> --title <text> [--body <text>] [--check] [--root <dir>]
+[--config <file>] [--no-local] [--format human|json]` sends the finished edits of writable, mounted checkouts to
+their knowledge repositories: one pull request per checkout, or a direct push when the repository's `[contribute]`
+says `flow = "push"`. The change is built off to the side (a temporary worktree), so the checkout is never reset or
+left half-moved; afterwards the checkout holds the submitted change as one local commit on `okf/local` (a pull
+request) or a fast-forward (a push). With no names it acts on every checkout that has edits and skips one that is
+not a candidate (invalid, not present, unmanaged, read-only); an unknown name is exit `64`. There is no token flag
+and no flag that lets a push reach a local repository.
+
+- **Requests.** `--topic` (a kebab-case slug of at most 60 characters: lower-case letters and digits joined by single
+  hyphens) and `--title` (the commit subject and pull request title) are required unless `--check`; a missing one,
+  or a `--topic` that is not a slug (checked whenever it is given), is a usage error, exit `64`, before any checkout
+  is read. `--body` is the pull request body.
+- **`--check`** runs the local checks only (no network, no token, nothing written, the in-flight record read but not
+  refreshed) and says what a submit would do: `<name>: would submit <n> file(s)`.
+- **The token** is `GH_TOKEN`, then `GITHUB_TOKEN`, then `gh auth token`; none is a refusal (`no-token`). It is held
+  as a redacted value and never printed.
+- **Outcomes**, one per checkout: `submitted` (the pull request opened, or the push made; `waiting_on_approval` when a
+  changed path matches `needs_approval` and the pull request waits for a review), `already-open` (an in-flight change
+  with the same topic has its pull request open), `held` (one change is in flight at a time: the checkout waits
+  behind `pr`, or a pull request sharing a path), `nothing-to-submit`, `refused`, `conflict` (the replay conflicts
+  with the remote, `paths` names the files, or the push raced), `invalid` (the edited tree fails validation after
+  its index and log files are regenerated; `message` and `paths` say where) and `failed` (a git or GitHub step
+  failed; `code` is the step).
+- **Refusal `code`s** (every refusal is a refused request): `read-only`, `unmanaged`, `not-present`, `invalid` (the
+  checkout's state), `no-contribute` and `invalid-contribute` (the repository's `[contribute]` is absent or does not
+  decode, its branch pattern lacks `{topic}`, or a `needs_approval` glob does not compile), `untrusted-config` (the
+  checkout's own git config sets keys okfit will not run git under), `signing-not-set-up` (commits must be signed
+  and the user's signing setup is not usable), `no-token`, `rules-mismatch` (the live branch rules disagree with the
+  `[contribute]` choice), `origin-mismatch` (`origin` is not the declared repository), `mid-operation` (a merge,
+  rebase or similar is in progress), `invalid-topic`, `not-github` (a pull request needs github.com; use `flow =
+  "push"`), `needs-approval` (a push cannot wait for a review), `local-remote` (`origin` is a local path or a
+  `file://` URL, whose own hooks a push would run) and `checkout-moved` (the checkout left `okf/local`, or its
+  in-flight local commit is gone, so moving it would lose work).
+- **Output.** Human: one line per checkout, `alpha: submitted #12 https://github.com/o/kb/pull/12`, `alpha:
+  already open as #12`, `alpha: held behind #12 (one change in flight at a time; submit again once it is merged)`,
+  `alpha: nothing to submit`, `alpha: refused (<code>): <message>`, `alpha: conflict in <paths>`, `alpha: invalid:
+  <n> error(s) in <bundles>: <first finding>`, `alpha: failed (<step>): <message>`, `alpha: pushed <sha> to
+  <branch> (<n> file(s))`. Every value from git, GitHub or a file is cut to one line.
+- **`--format json`** prints one document: `schema` (`"okfit.bundles.submit/1"`) and `outcomes`, one object per
+  checkout with `checkout`, `outcome` (`submitted`, `already-open`, `held`, `nothing-to-submit`, `refused`,
+  `conflict`, `invalid`, `failed`) and, where the outcome has them, `pr` (`number`, and `url` for a pull request
+  opened; `held` and `already-open` carry the number only), `branch`, `code` (the refusal code, or the failed step),
+  `message`, `paths` and `waiting_on_approval`. A failure that is not an outcome (an unknown name, the usage
+  errors, a config that cannot be read) prints the error envelope instead.
+- **Exit codes.** `0` when every checkout is `submitted`, `already-open`, `held` or `nothing-to-submit`; `1` for a
+  `conflict`, `invalid` or `failed` checkout; `64` for a refused one, which wins over `1`; `3` for a config that
+  cannot be read.
+
 ## Config discovery
 
 With no `--config` flag, `okfit` resolves config tier by tier: the project
@@ -908,7 +959,7 @@ not exist is a hard failure, exit `3` (the Config discovery section of
 | `64` | Usage error |
 | `3` | Infrastructure failure |
 | `2` | One or more conformance errors |
-| `1` | One or more lint or profile errors; for `okfit bundles`, a git failure on a checkout (an invalid checkout is `64`) |
+| `1` | One or more lint or profile errors; for `okfit bundles`, a git failure on a checkout (an invalid checkout is `64`); for `okfit bundles submit`, a conflict, an invalid edited tree or a failed step |
 | `0` | Otherwise |
 
 A usage error (`64`) prints its help and parse errors on stderr and leaves
