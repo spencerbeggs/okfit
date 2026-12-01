@@ -1,11 +1,15 @@
 export type { CheckoutEdits } from "./edits.js";
 export { ReplayConflict, collectEdits, withReplayTree } from "./edits.js";
+export type { PullRequestStanding, PullRequestState } from "./github.js";
+export { SubmitGitHub, classify, resolveToken } from "./github.js";
 export type { InFlightEntry } from "./inflight.js";
 export { InFlightRecord, InFlightRecordError } from "./inflight.js";
 export type { SubmitPolicy } from "./policy.js";
 export { SubmitRefusal, SubmitRefusalCode, branchFor, isTopic, matchesNeedsApproval, policyOf } from "./policy.js";
 export type { RulesCheck, RulesMismatch, RulesSummary } from "./rules.js";
 export { checkRules, readRules } from "./rules.js";
+export type { SubmitOptions, SubmitOutcome } from "./run.js";
+export { submitCheckouts } from "./run.js";
 export type { Signing } from "./signing.js";
 export { resolveSigning } from "./signing.js";
 export type { TreeFinding, TreeVerdict } from "./verifyTree.js";

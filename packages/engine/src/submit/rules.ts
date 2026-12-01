@@ -61,7 +61,23 @@ const CacheRecord = Schema.fromJsonString(
 	}),
 );
 
-const GITHUB_HOST = "github.com";
+/**
+ * The `owner` and `repo` of a normalised repository identity on github.com (`github.com/owner/name`); none for any
+ * other host or shape.
+ *
+ * @internal
+ */
+export const githubRepoRef = (repo: string): Option.Option<RepoRef> => {
+	const [host, owner, name, ...extra] = repo.split("/");
+	return host === "github.com" &&
+		owner !== undefined &&
+		owner !== "" &&
+		name !== undefined &&
+		name !== "" &&
+		extra.length === 0
+		? Option.some(RepoRef.make({ owner, repo: name }))
+		: Option.none();
+};
 
 const notChecked = (reason: "no-token" | "not-github" | "offline" | "no-permission"): RulesCheck => ({
 	_tag: "NotChecked",
@@ -96,23 +112,14 @@ export const readRules = Effect.fn("readRules")(function* (
 ) {
 	const maxAgeSeconds = options.maxAgeSeconds ?? 3600;
 	const timeoutMillis = options.timeoutMillis ?? 2000;
-	const [host, owner, name, ...extra] = repo.split("/");
-	if (
-		host !== GITHUB_HOST ||
-		owner === undefined ||
-		owner === "" ||
-		name === undefined ||
-		name === "" ||
-		extra.length > 0
-	) {
-		return notChecked("not-github");
-	}
+	const ref = githubRepoRef(repo);
+	if (Option.isNone(ref)) return notChecked("not-github");
 	const fs = yield* FileSystem.FileSystem;
 	const path = yield* Path.Path;
 	const dirs = yield* AppDirs;
 	const client = yield* GitHubClient;
 
-	const file = yield* Effect.fromResult(AppDirs.segment(`${owner}__${name}__${branch}`)).pipe(
+	const file = yield* Effect.fromResult(AppDirs.segment(`${ref.value.owner}__${ref.value.repo}__${branch}`)).pipe(
 		Effect.flatMap((segment) =>
 			dirs.ensureCache.pipe(
 				Effect.map((cache) => path.join(cache, "submit-rules")),
@@ -151,7 +158,7 @@ export const readRules = Effect.fn("readRules")(function* (
 	}).pipe(
 		Effect.provide(Ruleset.layer),
 		Effect.provideService(GitHubClient, client),
-		Repo.provide(RepoRef.make({ owner, repo: name })),
+		Repo.provide(ref.value),
 		Effect.timeoutOption(timeoutMillis),
 		Effect.map((summary) => Result.fromOption(summary, () => notChecked("offline"))),
 		Effect.catch((error: GitHubError) => Effect.succeed(Result.fail(failureReason(error)))),

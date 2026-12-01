@@ -21,6 +21,10 @@ export const SubmitRefusalCode = Schema.Literals([
 	"rules-mismatch",
 	"origin-mismatch",
 	"mid-operation",
+	"invalid-topic",
+	"not-github",
+	"needs-approval",
+	"local-remote",
 ]);
 
 /**

@@ -1,0 +1,469 @@
+import { Git, GitRemote, NonFastForwardError } from "@effected/git";
+import { GitHubClient, PullRequest, Repo } from "@effected/github";
+import { Context, DateTime, Effect, Layer, Option, Path, Redacted, Result } from "effect";
+import type { BundleSet, CheckoutEntry } from "../config/set.js";
+import { CONTROL, MountGitError, refusedConfigKeys, sameRemoteOf } from "../mounts/plumbing.js";
+import { UnknownCheckoutError, fetchUrl } from "../mounts/run.js";
+import { ReplayConflict, collectEdits } from "./edits.js";
+import type { PullRequestStanding } from "./github.js";
+import { SubmitGitHub, classify, resolveToken } from "./github.js";
+import type { InFlightEntry } from "./inflight.js";
+import { InFlightRecord } from "./inflight.js";
+import type { SubmitPolicy } from "./policy.js";
+import { SubmitRefusal, isTopic, matchesNeedsApproval, policyOf } from "./policy.js";
+import type { Publish } from "./publish.js";
+import { LOCAL_BRANCH, REPLAY_PREFIX, SubmitInvalid, publishPullRequest, publishPush } from "./publish.js";
+import { githubRepoRef, readRules } from "./rules.js";
+import { resolveSigning } from "./signing.js";
+import type { TreeVerdict } from "./verifyTree.js";
+
+/**
+ * What `submitCheckouts` asks for.
+ *
+ * @public
+ */
+export interface SubmitOptions {
+	/** The checkouts to submit; empty means every managed, writable, present one that has edits. */
+	readonly names: ReadonlyArray<string>;
+	/** A kebab slug: fills `{topic}` in the branch pattern. Optional (empty) with `check`. */
+	readonly topic: string;
+	/** The commit subject and the pull request title. */
+	readonly title: string;
+	readonly body: Option.Option<string>;
+	/** Run only the local checks and say what a submit would do: no network, no write. */
+	readonly check: boolean;
+	/** A token to use before `GH_TOKEN`, `GITHUB_TOKEN` and `gh auth token`. */
+	readonly token: Option.Option<string>;
+	/**
+	 * Let a checkout whose `origin` is a local path or a `file://` URL submit. Default `false`: a push to a local
+	 * repository runs that repository's own hooks (its `receive-pack` reads its own config, which no `-c` pin
+	 * reaches), so only a test harness over a fixture remote turns this on.
+	 */
+	readonly allowLocalRemote?: boolean;
+}
+
+/**
+ * What happened to one checkout.
+ *
+ * @remarks
+ * `Submitted` with `pr` none and `pushed` empty is a `check` run's "would submit", or a push-flow submit (`pushed` is
+ * then the commit). `checkoutMoved` says whether the checkout now holds the submitted change as a commit (`okf/local`
+ * for a pull request; a fast-forward for a push). `Held.behind` is the pull request the change waits for.
+ *
+ * @public
+ */
+export type SubmitOutcome =
+	| {
+			readonly _tag: "Submitted";
+			readonly checkout: string;
+			readonly pr: Option.Option<{ readonly number: number; readonly url: string }>;
+			readonly pushed: string;
+			readonly waitingOnApproval: boolean;
+			/** The branch pushed (pull-request flow) or pushed to (push flow); empty for a `check` run. */
+			readonly branch: string;
+			/** The checkout-relative paths carried. */
+			readonly paths: ReadonlyArray<string>;
+			readonly checkoutMoved: boolean;
+	  }
+	| { readonly _tag: "AlreadyOpen"; readonly checkout: string; readonly pr: number }
+	| { readonly _tag: "Held"; readonly checkout: string; readonly behind: number }
+	| { readonly _tag: "NothingToSubmit"; readonly checkout: string }
+	| {
+			readonly _tag: "Refused";
+			readonly checkout: string;
+			readonly code: SubmitRefusal["code"];
+			readonly message: string;
+	  }
+	| { readonly _tag: "Conflict"; readonly checkout: string; readonly paths: ReadonlyArray<string> }
+	| { readonly _tag: "Invalid"; readonly checkout: string; readonly verdict: TreeVerdict }
+	| { readonly _tag: "Failed"; readonly checkout: string; readonly operation: string; readonly message: string };
+
+/** Policy refusals that only say "not a submit candidate": skipped, not refused, when no checkout is named. */
+const NOT_CANDIDATE = new Set<string>(["invalid", "not-present", "unmanaged", "read-only"]);
+
+const untrusted = Git.withRunOptions({ untrusted: { reuse: "scope" } });
+
+/** A stopped preflight: an outcome to report as it is. */
+class Stop {
+	constructor(readonly outcome: SubmitOutcome) {}
+}
+
+const stop = (outcome: SubmitOutcome) => Effect.fail(new Stop(outcome));
+
+const refused = (checkout: string, code: SubmitRefusal["code"], message: string) =>
+	stop({ _tag: "Refused", checkout, code, message });
+
+/**
+ * The branch a checkout follows on `origin`, resolved before the checkout moves: the declared `branch`, else
+ * `origin/HEAD`, else the checked-out branch unless it is okfit's own, else the remote's `HEAD` at the URL as written.
+ */
+const followedOf = (checkout: CheckoutEntry, dir: string, url: string) =>
+	Effect.gen(function* () {
+		if (Option.isSome(checkout.branch)) return checkout.branch.value;
+		const git = yield* Git;
+		const head = yield* git.defaultBranch(dir);
+		if (Option.isSome(head)) return head.value;
+		const current = yield* git.currentBranch(dir);
+		if (Option.isSome(current) && current.value !== LOCAL_BRANCH && !current.value.startsWith(REPLAY_PREFIX)) {
+			return current.value;
+		}
+		const remote = yield* git.remoteHead(dir, url);
+		return Option.match(remote, { onNone: () => "", onSome: (ref) => ref.replace(/^refs\/heads\//, "") });
+	}).pipe(untrusted);
+
+/** The in-flight entries with their pull request's standing, merged and closed ones included. */
+const refresh = (entries: ReadonlyArray<InFlightEntry>) =>
+	Effect.gen(function* () {
+		const pulls = yield* PullRequest;
+		return yield* Effect.forEach(entries, (entry) =>
+			Effect.gen(function* () {
+				if (Option.isSome(entry.pr)) {
+					const [pullRequest, mergeState] = yield* Effect.all([
+						pulls.get(entry.pr.value),
+						pulls.mergeState(entry.pr.value),
+					]);
+					return { entry, standing: classify({ pullRequest, mergeState }) };
+				}
+				// No number recorded: the open pull request from its branch, if any; none open counts as closed.
+				const open = yield* pulls.listMergeStates({ head: entry.branch });
+				const first = open[0];
+				return {
+					entry: first === undefined ? entry : { ...entry, pr: Option.some(first.pullRequest.number) },
+					standing: first === undefined ? ("closed" as PullRequestStanding) : classify(first),
+				};
+			}),
+		);
+	});
+
+const overlaps = (paths: ReadonlyArray<string>, entry: InFlightEntry): boolean =>
+	paths.some((path) => entry.paths.includes(path));
+
+const prNumber = (entry: InFlightEntry): number => Option.getOrElse(entry.pr, () => 0);
+
+/**
+ * The one-pull-request-in-flight rule over the open entries: the same topic, a pull request moving without a human, or
+ * an approval-waiting one sharing a path holds the change. `None` lets it go out.
+ */
+const holdFor = (
+	open: ReadonlyArray<{ readonly entry: InFlightEntry; readonly standing: PullRequestStanding }>,
+	paths: ReadonlyArray<string>,
+	topic: string,
+): Option.Option<InFlightEntry> => {
+	const same = open.find(({ entry }) => entry.topic === topic);
+	if (same !== undefined) return Option.some(same.entry);
+	const moving = open.find(({ standing }) => standing !== "awaiting-approval");
+	if (moving !== undefined) return Option.some(moving.entry);
+	return Option.fromNullishOr(open.find(({ entry }) => overlaps(paths, entry))?.entry);
+};
+
+/** Messages a caller reads never carry a credential-bearing URL, the token, or the checkout's own path. */
+const scrubber =
+	(dir: string, token: () => Option.Option<Redacted.Redacted<string>>) =>
+	(text: string): string => {
+		let out = GitRemote.redactText(text).split(dir).join("<checkout>");
+		const value = token();
+		if (Option.isSome(value)) out = out.split(Redacted.value(value.value)).join("<token>");
+		return out;
+	};
+
+/** The outcome for a failure that got past the preflight: a typed error of a step, never a defect. */
+const outcomeOf = (checkout: string, scrub: (text: string) => string, error: unknown): SubmitOutcome => {
+	if (error instanceof Stop) return error.outcome;
+	if (error instanceof SubmitRefusal)
+		return { _tag: "Refused", checkout, code: error.code, message: scrub(error.message) };
+	if (error instanceof SubmitInvalid) return { _tag: "Invalid", checkout, verdict: error.verdict };
+	if (error instanceof ReplayConflict) {
+		return error.paths.length > 0
+			? { _tag: "Conflict", checkout, paths: error.paths }
+			: { _tag: "Failed", checkout, operation: "replay", message: scrub(error.message) };
+	}
+	if (error instanceof NonFastForwardError) return { _tag: "Conflict", checkout, paths: [] };
+	if (error instanceof MountGitError && error.operation === "untrusted-config") {
+		return { _tag: "Refused", checkout, code: "untrusted-config", message: scrub(error.message) };
+	}
+	const tagged = error as { readonly _tag?: unknown; readonly operation?: unknown; readonly message?: unknown };
+	return {
+		_tag: "Failed",
+		checkout,
+		operation: String(error instanceof MountGitError ? tagged.operation : (tagged._tag ?? "unknown")),
+		message: scrub(String(tagged.message ?? error)),
+	};
+};
+
+/**
+ * Submit the finished edits of writable mounted checkouts to their knowledge repositories: one pull request per
+ * checkout (or a direct push, per its `[contribute] flow`), each built off to the side and never by moving the
+ * checkout mid-flight.
+ *
+ * @remarks
+ * Per checkout, in order, and never failing the run for one checkout: the policy (`policyOf`); the checkout's own git
+ * config against the mount allow-list; its `origin` as written against the declared repository; no operation in
+ * progress; its edits (`collectEdits`; none is `NothingToSubmit`, or `AlreadyOpen` when an in-flight entry has the
+ * same topic); signing (`resolveSigning`); then, unless `check`, the token, the live rules (a mismatch refuses), the
+ * in-flight record refreshed against GitHub (merged and closed entries are dropped from the record), the
+ * one-in-flight rule (`Held`), the replay, regeneration and validation (`Invalid`), commit, push and pull request. With
+ * no names, a checkout that is not a candidate (invalid, not present, unmanaged, read-only) is skipped, and one with no
+ * usable `[contribute]` is refused only when it has edits.
+ *
+ * A `check` run reads the record without refreshing it: it holds a change behind an entry of the same topic or one
+ * sharing a path, and reports any other as `Submitted` with `pr` none ("would submit").
+ *
+ * Fails only with `UnknownCheckoutError`, for a name the set does not declare, before anything runs.
+ *
+ * @public
+ */
+export const submitCheckouts = Effect.fn("okfit/submit/submitCheckouts")(function* (
+	set: BundleSet,
+	options: SubmitOptions,
+) {
+	const declared = set.checkouts.map((entry) => entry.name);
+	for (const name of options.names) {
+		if (!declared.includes(name)) return yield* new UnknownCheckoutError({ name, declared });
+	}
+	const wanted = new Set(options.names);
+	const named = options.names.length > 0;
+	const selected = named ? set.checkouts.filter((entry) => wanted.has(entry.name)) : set.checkouts;
+
+	const git = yield* Git;
+	const path = yield* Path.Path;
+	const record = yield* InFlightRecord;
+	const access = yield* SubmitGitHub;
+	const scope = yield* Effect.scope;
+	const consumer = Option.getOrElse(set.repo, () => "unknown");
+
+	// One token and one client per run, asked for by the first checkout that needs them.
+	let token: Option.Option<Result.Result<Redacted.Redacted<string>, SubmitRefusal>> = Option.none();
+	let services: Option.Option<Context.Context<GitHubClient | PullRequest>> = Option.none();
+	const tokenValue = () =>
+		Option.flatMap(token, (result) => (Result.isSuccess(result) ? Option.some(result.success) : Option.none()));
+	const tokenFor = Effect.suspend(() =>
+		Option.isSome(token) ? Effect.succeed(token.value) : Effect.result(resolveToken(options.token)),
+	).pipe(Effect.tap((result) => Effect.sync(() => (token = Option.some(result)))));
+	const servicesFor = (value: Redacted.Redacted<string>) =>
+		Option.isSome(services)
+			? Effect.succeed(services.value)
+			: Layer.buildWithScope(access.connect(value), scope).pipe(
+					Effect.tap((context) => Effect.sync(() => (services = Option.some(context)))),
+				);
+
+	const submitOne = (checkout: CheckoutEntry) =>
+		Effect.gen(function* () {
+			const name = checkout.name;
+			const dir = checkout.real ?? checkout.path;
+			const scrub = scrubber(dir, tokenValue);
+
+			const program = Effect.gen(function* () {
+				const decided = policyOf(checkout, set.config);
+				let deferred: Option.Option<SubmitRefusal> = Option.none();
+				if (Result.isFailure(decided)) {
+					const refusal = decided.failure;
+					if (!named && NOT_CANDIDATE.has(refusal.code)) return Option.none<SubmitOutcome>();
+					if (named || NOT_CANDIDATE.has(refusal.code)) return yield* refused(name, refusal.code, refusal.message);
+					deferred = Option.some(refusal);
+				}
+
+				const keys = yield* refusedConfigKeys(dir).pipe(untrusted);
+				if (keys.length > 0) {
+					return yield* refused(
+						name,
+						"untrusted-config",
+						`the checkout's own git config sets ${keys.map((key) => [...key].map((char) => (CONTROL.test(char) ? "?" : char)).join("")).join(", ")}, which okfit will not run git under`,
+					);
+				}
+				const origin = yield* git.remoteUrl(dir, { asWritten: true }).pipe(untrusted);
+				const expected = fetchUrl(checkout, (relative) => path.resolve(set.projectRoot, relative));
+				if (Option.isNone(origin) || !(yield* sameRemoteOf(origin.value, expected))) {
+					return yield* refused(
+						name,
+						"origin-mismatch",
+						`the checkout's origin is not the repository it is declared as (${checkout.repo})`,
+					);
+				}
+				const url = origin.value;
+				if (
+					options.allowLocalRemote !== true &&
+					Option.isSome(Option.flatMap(GitRemote.parse(url), GitRemote.localPath))
+				) {
+					return yield* refused(
+						name,
+						"local-remote",
+						"the checkout's origin is a repository on this machine; okfit submits only to a network remote, because a push to a local repository runs its own hooks",
+					);
+				}
+				const operation = yield* git.operationInProgress(dir).pipe(untrusted);
+				if (Option.isSome(operation)) {
+					return yield* refused(
+						name,
+						"mid-operation",
+						`the checkout is in the middle of a ${operation.value}; finish or abort it first`,
+					);
+				}
+
+				const edits = yield* collectEdits(checkout, set);
+				const gitDir = yield* git.gitDir(dir).pipe(untrusted);
+				const entries = yield* record.read(gitDir);
+				const sameTopic = entries.find((entry) => options.topic !== "" && entry.topic === options.topic);
+				if (edits.paths.length === 0) {
+					return Option.some<SubmitOutcome>(
+						sameTopic === undefined
+							? { _tag: "NothingToSubmit", checkout: name }
+							: { _tag: "AlreadyOpen", checkout: name, pr: prNumber(sameTopic) },
+					);
+				}
+				if (Option.isSome(deferred)) return yield* refused(name, deferred.value.code, deferred.value.message);
+				const policy = Result.getOrThrow(decided) as SubmitPolicy;
+				if (!options.check && !isTopic(options.topic)) {
+					return yield* refused(
+						name,
+						"invalid-topic",
+						`the topic ${JSON.stringify(options.topic.slice(0, 80))} is not a kebab slug of at most 60 characters`,
+					);
+				}
+				const signing = yield* resolveSigning(policy, dir).pipe(
+					Effect.mapError(
+						(refusal) => new SubmitRefusal({ checkout: name, code: refusal.code, message: refusal.message }),
+					),
+				);
+				const approval = matchesNeedsApproval(edits.paths, policy.needsApproval);
+				if (policy.flow === "push" && approval.length > 0) {
+					return yield* refused(
+						name,
+						"needs-approval",
+						`${approval.join(", ")} must wait for a human approval, which the push flow cannot give; submit them through a pull request`,
+					);
+				}
+
+				if (options.check) {
+					const hold = sameTopic ?? entries.find((entry) => overlaps(edits.paths, entry));
+					return Option.some<SubmitOutcome>(
+						hold !== undefined
+							? { _tag: "Held", checkout: name, behind: prNumber(hold) }
+							: {
+									_tag: "Submitted",
+									checkout: name,
+									pr: Option.none(),
+									pushed: "",
+									waitingOnApproval: approval.length > 0,
+									branch: "",
+									paths: edits.paths,
+									checkoutMoved: false,
+								},
+					);
+				}
+
+				const followed = yield* followedOf(checkout, dir, url);
+				if (followed === "") {
+					return yield* stop({
+						_tag: "Failed",
+						checkout: name,
+						operation: "follow-state",
+						message: "the remote names no default branch to follow",
+					});
+				}
+				const repo = githubRepoRef(checkout.repo);
+				// Only a GitHub repository needs a token: its pull requests, and the live rules check.
+				const resolvedToken = Option.isSome(repo) ? yield* tokenFor : Result.fail(undefined);
+				if (policy.flow === "pull-request") {
+					if (Option.isNone(repo)) {
+						return yield* refused(
+							name,
+							"not-github",
+							`${checkout.repo} is not on github.com, so no pull request can be opened; use flow = "push"`,
+						);
+					}
+					if (Result.isFailure(resolvedToken)) {
+						return yield* refused(name, "no-token", resolvedToken.failure?.message ?? "no GitHub token");
+					}
+				}
+				const context = Result.isSuccess(resolvedToken)
+					? Option.some(yield* servicesFor(resolvedToken.success))
+					: Option.none<Context.Context<GitHubClient | PullRequest>>();
+				if (Option.isSome(context)) {
+					const rules = yield* readRules(checkout.repo, followed, { policy }).pipe(
+						Effect.provideService(GitHubClient, Context.get(context.value, GitHubClient)),
+					);
+					if (rules._tag === "Checked" && rules.mismatches.length > 0) {
+						return yield* refused(
+							name,
+							"rules-mismatch",
+							rules.mismatches.map((mismatch) => mismatch.message).join("; "),
+						);
+					}
+				}
+
+				const job: Publish = {
+					checkout,
+					dir,
+					url,
+					edits,
+					policy,
+					signing,
+					followed,
+					topic: options.topic,
+					title: options.title,
+					body: options.body,
+					consumer,
+				};
+
+				if (policy.flow === "push") {
+					const { pushed, moved } = yield* publishPush(job);
+					return Option.some<SubmitOutcome>({
+						_tag: "Submitted",
+						checkout: name,
+						pr: Option.none(),
+						pushed,
+						waitingOnApproval: false,
+						branch: followed,
+						paths: edits.paths,
+						checkoutMoved: moved,
+					});
+				}
+
+				const services = Option.getOrThrow(context);
+				const ref = Option.getOrThrow(repo);
+				const withGitHub = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+					effect.pipe(Effect.provideService(PullRequest, Context.get(services, PullRequest)), Repo.provide(ref));
+
+				const standings = yield* withGitHub(refresh(entries));
+				const open = standings.filter(({ standing }) => standing !== "merged" && standing !== "closed");
+				const live = open.map(({ entry }) => entry);
+				if (live.length !== entries.length || standings.some(({ entry }, index) => entry !== entries[index])) {
+					yield* record.write(gitDir, live);
+				}
+				const hold = holdFor(open, edits.paths, options.topic);
+				if (Option.isSome(hold))
+					return Option.some<SubmitOutcome>({ _tag: "Held", checkout: name, behind: prNumber(hold.value) });
+
+				const current = yield* git.currentBranch(dir).pipe(untrusted);
+				const onLocal = Option.getOrUndefined(current) === LOCAL_BRANCH;
+				const published = yield* withGitHub(publishPullRequest(job, onLocal));
+				const submittedAt = DateTime.formatIso(yield* DateTime.now);
+				yield* record.write(gitDir, [
+					...live,
+					{
+						topic: options.topic,
+						branch: published.branch,
+						pr: Option.some(published.pullRequest.number),
+						localCommit: published.localCommit,
+						paths: edits.paths,
+						submittedAt,
+					},
+				]);
+				return Option.some<SubmitOutcome>({
+					_tag: "Submitted",
+					checkout: name,
+					pr: Option.some({ number: published.pullRequest.number, url: published.pullRequest.url }),
+					pushed: published.pushed,
+					waitingOnApproval: published.waitingOnApproval,
+					branch: published.branch,
+					paths: edits.paths,
+					checkoutMoved: true,
+				});
+			});
+
+			return yield* program.pipe(Effect.catch((error) => Effect.succeed(Option.some(outcomeOf(name, scrub, error)))));
+		});
+
+	const outcomes = yield* Effect.forEach(selected, submitOne);
+	return outcomes.flatMap((outcome) => Option.toArray(outcome));
+}, Effect.scoped);
