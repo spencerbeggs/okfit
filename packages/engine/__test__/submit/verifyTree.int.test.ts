@@ -1,0 +1,148 @@
+// verifyTree regenerates and validates a knowledge repository's worktree before a submit commits. The bundles it is
+// told about (`touched`) are bundle ROOT directories relative to the tree; the rest of the tree only reports notes.
+// The worktree is another repository's content, so the armed test points core.fsmonitor at a marker-writing script
+// outside the tree, with a control that shows the same read without the untrusted mode does write it.
+import { join } from "node:path";
+import { assert, describe, it } from "@effect/vitest";
+import { Git } from "@effected/git";
+import { GitFixture } from "@effected/git/testing";
+import { GitHistory } from "@okfit/profiles";
+import { Effect, FileSystem, Layer } from "effect";
+import { verifyTree } from "../../src/submit/index.js";
+import { testEnv } from "../utils/configEnv.js";
+import { commit, initRepo, withDir } from "../utils/git.js";
+import { TestPlatform } from "../utils/platform.js";
+import { writeTree } from "../utils/set.js";
+
+const platform = Layer.mergeAll(Git.layer, GitHistory.layer, GitFixture.layer).pipe(
+	Layer.provideMerge(testEnv),
+	Layer.provideMerge(TestPlatform),
+);
+
+const NOTE = (links: string): string =>
+	`---\ntype: Note\ntitle: Idea\ndescription: An idea.\nstatus: stable\n---\n\n# Idea\n\nAn idea.${links}\n`;
+const OWN = '[bundle]\npath = "."\nprofile = "none"\n[lint]\nbroken_links = "error"\n';
+const BROKEN = "\n\nSee [missing](./missing.md).";
+
+/** A committed knowledge repository holding bundles `alpha` and `beta`; `files` overrides or adds to the seed. */
+const knowledgeRepo = (dir: string, files: Readonly<Record<string, string>> = {}) =>
+	Effect.gen(function* () {
+		yield* writeTree(dir, {
+			"okfit.toml": '[bundle_set]\ndiscover = ["*/okfit.toml"]\n',
+			"alpha/okfit.toml": OWN,
+			"beta/okfit.toml": OWN,
+			"alpha/idea.md": NOTE(""),
+			"beta/idea.md": NOTE(""),
+			...files,
+		});
+		yield* Effect.sync(() => initRepo(dir));
+		yield* Effect.sync(() => commit(dir, "seed", "2026-09-01T00:00:00Z"));
+	});
+
+describe("verifyTree", () => {
+	it.effect("regenerates the index and log of the touched bundle only", () =>
+		withDir("okfit-verify-tree-", (dir) =>
+			Effect.gen(function* () {
+				const fs = yield* FileSystem.FileSystem;
+				yield* knowledgeRepo(dir);
+				yield* writeTree(dir, { "alpha/idea.md": NOTE("\n\nMore.") });
+				const verdict = yield* verifyTree(dir, ["alpha"]);
+				assert.deepStrictEqual([...verdict.synced].sort(), ["alpha/index.md", "alpha/log.md"]);
+				assert.isTrue(yield* fs.exists(join(dir, "alpha/index.md")));
+				assert.isTrue(yield* fs.exists(join(dir, "alpha/log.md")));
+				assert.isFalse(yield* fs.exists(join(dir, "beta/index.md")));
+				assert.isFalse(yield* fs.exists(join(dir, "beta/log.md")));
+			}).pipe(Effect.provide(platform)),
+		),
+	);
+
+	it.effect("a valid edit leaves nothing blocking", () =>
+		withDir("okfit-verify-tree-", (dir) =>
+			Effect.gen(function* () {
+				yield* knowledgeRepo(dir);
+				yield* writeTree(dir, { "alpha/idea.md": NOTE("\n\nMore.") });
+				const verdict = yield* verifyTree(dir, ["alpha"]);
+				assert.deepStrictEqual(verdict.blocking, []);
+			}).pipe(Effect.provide(platform)),
+		),
+	);
+
+	it.effect("a broken link in a touched bundle is blocking, reported under its directory", () =>
+		withDir("okfit-verify-tree-", (dir) =>
+			Effect.gen(function* () {
+				yield* knowledgeRepo(dir);
+				yield* writeTree(dir, { "alpha/idea.md": NOTE(BROKEN) });
+				const verdict = yield* verifyTree(dir, ["alpha"]);
+				assert.deepStrictEqual(
+					verdict.blocking.map((b) => b.bundle),
+					["alpha"],
+				);
+				const diagnostics = verdict.blocking[0]?.diagnostics ?? [];
+				assert.isAbove(diagnostics.length, 0);
+				assert.isTrue(diagnostics.every((d) => d.severity === "error"));
+			}).pipe(Effect.provide(platform)),
+		),
+	);
+
+	it.effect("an error already in an untouched bundle is a note, not blocking", () =>
+		withDir("okfit-verify-tree-", (dir) =>
+			Effect.gen(function* () {
+				yield* knowledgeRepo(dir, { "beta/idea.md": NOTE(BROKEN) });
+				yield* writeTree(dir, { "alpha/idea.md": NOTE("\n\nMore.") });
+				const verdict = yield* verifyTree(dir, ["alpha"]);
+				assert.deepStrictEqual(verdict.blocking, []);
+				assert.strictEqual(verdict.notes.length, 1);
+				assert.strictEqual(verdict.notes[0]?.bundle, "beta");
+				assert.isAbove(verdict.notes[0]?.count ?? 0, 0);
+			}).pipe(Effect.provide(platform)),
+		),
+	);
+
+	it.effect("a bundle in a nested directory is matched by its root relative to the tree", () =>
+		withDir("okfit-verify-tree-", (dir) =>
+			Effect.gen(function* () {
+				yield* writeTree(dir, {
+					"okfit.toml": '[bundle_set]\ndiscover = ["*/*/okfit.toml"]\n',
+					"teams/beta/okfit.toml": OWN,
+					"teams/beta/idea.md": NOTE(""),
+				});
+				yield* Effect.sync(() => initRepo(dir));
+				yield* Effect.sync(() => commit(dir, "seed", "2026-09-01T00:00:00Z"));
+				yield* writeTree(dir, { "teams/beta/idea.md": NOTE(BROKEN) });
+				const verdict = yield* verifyTree(dir, ["teams/beta"]);
+				assert.deepStrictEqual(
+					verdict.blocking.map((b) => b.bundle),
+					["teams/beta"],
+				);
+				assert.deepStrictEqual([...verdict.synced].sort(), ["teams/beta/index.md", "teams/beta/log.md"]);
+			}).pipe(Effect.provide(platform)),
+		),
+	);
+
+	it.effect("armed: the tree's fsmonitor program does not run", () =>
+		withDir("okfit-verify-tree-", (dir) =>
+			Effect.gen(function* () {
+				const fs = yield* FileSystem.FileSystem;
+				const git = yield* Git;
+				yield* knowledgeRepo(dir);
+				yield* writeTree(dir, { "alpha/idea.md": NOTE("\n\nMore.") });
+				const outside = yield* fs.makeTempDirectoryScoped({ prefix: "okfit-verify-markers-" });
+				const hook = (file: string) =>
+					Effect.gen(function* () {
+						const script = join(outside, `hook-${file}.sh`);
+						yield* fs.writeFileString(script, `#!/bin/sh\nprintf ran >> '${join(outside, file)}'\n`);
+						yield* fs.chmod(script, 0o755);
+						return script;
+					});
+				yield* GitFixture.git(dir, ["config", "core.fsmonitor", yield* hook("control.marker")]);
+				// The control: the same read without the untrusted mode runs the program, so the marker CAN be written.
+				yield* git.workingChanges(dir, { relative: true });
+				assert.isTrue(yield* fs.exists(join(outside, "control.marker")), "git must run the fsmonitor program");
+				yield* GitFixture.git(dir, ["config", "core.fsmonitor", yield* hook("verify.marker")]);
+				const verdict = yield* verifyTree(dir, ["alpha"]);
+				assert.deepStrictEqual(verdict.blocking, []);
+				assert.isFalse(yield* fs.exists(join(outside, "verify.marker")), "the fsmonitor program ran");
+			}).pipe(Effect.provide(platform)),
+		),
+	);
+});

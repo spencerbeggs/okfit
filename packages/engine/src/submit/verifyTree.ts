@@ -1,0 +1,116 @@
+import { relative, sep } from "node:path";
+import { Git } from "@effected/git";
+import type { Diagnostic } from "@okfit/core";
+import type { ProfileDiagnostic } from "@okfit/profiles";
+import { DateTime, Effect, FileSystem, Option, Path } from "effect";
+import { provideConfig } from "../config/layer.js";
+import { resolveProjectConfig } from "../config/resolve.js";
+import type { BundleEntry } from "../config/set.js";
+import { resolveBundleSet } from "../config/set.js";
+import { runSync } from "../sync/run.js";
+import { diagnosticsOf, runSet } from "../validate/runSet.js";
+
+/**
+ * A finding that stops a submit: a core diagnostic or a profile's own, both severity `error`.
+ *
+ * @public
+ */
+export type TreeFinding = Diagnostic | ProfileDiagnostic;
+
+/**
+ * What a worktree holds after its generated files are regenerated and every bundle is validated.
+ *
+ * @remarks
+ * Every `bundle` is the bundle's root directory relative to the tree, POSIX (`alpha`, `teams/beta`), the same form
+ * `CheckoutEdits.bundles` uses.
+ *
+ * @public
+ */
+export interface TreeVerdict {
+	/** Touched bundles holding at least one error: a submit must not commit them. */
+	readonly blocking: ReadonlyArray<{ readonly bundle: string; readonly diagnostics: ReadonlyArray<TreeFinding> }>;
+	/** Untouched bundles holding errors that were there already: the count only, never blocking. */
+	readonly notes: ReadonlyArray<{ readonly bundle: string; readonly count: number }>;
+	/** Tree-relative POSIX paths of the generated `index.md` and `log.md` files the regeneration wrote, sorted. */
+	readonly synced: ReadonlyArray<string>;
+}
+
+/** Every git call here runs in a worktree, which is another repository's content: the kit's untrusted mode. */
+const inWorktree = Git.withRunOptions({ untrusted: { reuse: "scope" } });
+
+const posix = (path: string): string => (sep === "/" ? path : path.split(sep).join("/"));
+
+const isError = (d: { readonly severity: string }): boolean => d.severity === "error";
+
+/**
+ * Regenerates (`index` and `log` sync) the touched bundles of a worktree, then validates every present bundle.
+ *
+ * @remarks
+ * The worktree is resolved as a standalone knowledge repository: its root `okfit.toml` (which names its bundles
+ * through `[bundle_set] discover`), with no user or system config and no local overlay. `touched` holds bundle root
+ * directories relative to `tree`. A touched bundle's errors (conformance, lint, profile, and its own config's) are
+ * `blocking`; an untouched bundle's errors are counted in `notes`, because a submit does not own them. A touched
+ * directory that is no present bundle of the tree is ignored.
+ *
+ * Fails with `ConfigPathNotFoundError` when the tree has no root `okfit.toml`, `ConfigMalformedError` when it does not
+ * parse, `BundleSetConfigError` when the set cannot exist, `BundleLoadError`, `GeneratedAtError`,
+ * `SyncPlanStaleError` or `BundleReadOnlyError` from the regeneration, and the git and filesystem failures of the
+ * validation (`GitHistoryError`, `GitCommandError`, `UnknownRefError`, `ConceptOutsideRepositoryError`,
+ * `PlatformError`).
+ *
+ * @public
+ */
+export const verifyTree = Effect.fn("okfit/submit/verifyTree")(function* (
+	tree: string,
+	touched: ReadonlyArray<string>,
+) {
+	const fs = yield* FileSystem.FileSystem;
+	const path = yield* Path.Path;
+	const realTree = yield* fs.realPath(tree);
+	const explicit = Option.some(path.join(tree, "okfit.toml"));
+	const resolved = yield* resolveProjectConfig({
+		pathArg: Option.some(tree),
+		explicitConfigPath: explicit,
+		cwd: tree,
+		noLocal: true,
+	}).pipe(provideConfig({ explicitConfigPath: explicit, discoveryCwd: tree }));
+	const set = yield* resolveBundleSet(resolved);
+
+	const dirOf = (entry: BundleEntry): string =>
+		posix(entry.realRoot === undefined ? relative(tree, entry.root) : relative(realTree, entry.realRoot));
+	const present = set.bundles.filter((entry) => entry.state === "present");
+	const wanted = new Set(touched);
+	const touchedEntries = present.filter((entry) => wanted.has(dirOf(entry)));
+
+	const synced: Array<string> = [];
+	for (const entry of touchedEntries) {
+		const result = yield* runSync({
+			bundleRoot: entry.root,
+			config: entry.config,
+			modes: new Set(["index", "log"]),
+			dryRun: false,
+			entry,
+		});
+		for (const file of [...result.index.written, ...result.log.written]) {
+			synced.push(posix(path.join(dirOf(entry), file)));
+		}
+	}
+
+	const now = yield* DateTime.now;
+	const out = yield* runSet({ set, bundles: present, now, skipProvenance: true, skipUntracked: true });
+
+	const blocking: Array<{ bundle: string; diagnostics: ReadonlyArray<TreeFinding> }> = [];
+	const notes: Array<{ bundle: string; count: number }> = [];
+	for (const run of out.runs) {
+		const bundle = dirOf(run.entry);
+		const findings: ReadonlyArray<TreeFinding> = Option.match(run.result, {
+			onNone: () => diagnosticsOf(run),
+			onSome: (result) => [...result.report.conformance, ...result.report.lint, ...result.profileDiagnostics],
+		});
+		const errors = findings.filter(isError);
+		if (errors.length === 0) continue;
+		if (touchedEntries.includes(run.entry)) blocking.push({ bundle, diagnostics: errors });
+		else notes.push({ bundle, count: errors.length });
+	}
+	return { blocking, notes, synced: synced.sort() } satisfies TreeVerdict;
+}, inWorktree);
