@@ -1,5 +1,15 @@
 # @okfit/plugin
 
+## 0.6.4
+
+### Dependencies
+
+| Dependency | Type | Action | From | To |
+| --- | --- | --- | --- | --- |
+| @okfit/cli | dependency | updated | 0.19.1 | 0.20.0 |
+| @okfit/lsp | dependency | updated | 0.9.1 | 0.9.2 |
+| @okfit/mcp | dependency | updated | 0.14.2 | 0.14.3 |
+
 ## 0.6.3
 
 ### Dependencies

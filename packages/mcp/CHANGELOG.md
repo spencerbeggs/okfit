@@ -1,5 +1,14 @@
 # @okfit/mcp
 
+## 0.14.3
+
+### Dependencies
+
+| Dependency | Type | Action | From | To |
+| --- | --- | --- | --- | --- |
+| @okfit/engine | dependency | updated | 0.24.1 | 0.25.0 |
+| @okfit/profiles | dependency | updated | 0.16.3 | 0.16.4 |
+
 ## 0.14.2
 
 ### Dependencies
