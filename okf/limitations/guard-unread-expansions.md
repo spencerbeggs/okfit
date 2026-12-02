@@ -10,11 +10,11 @@ sources:
     title: A word that starts with an expansion has no literal prefix, so it contributes no target.
 generated:
   by: okfit/claude-code
-  at: 2026-12-02T21:01:34Z
+  at: 2026-12-02T21:19:15Z
 status: draft
 x-okfit-integrity:
   generated:
-    body: 6d600af3ef15e6ce
+    body: 4bb5b2510c586005
 ---
 
 # The access guard does not read a write target built from an expansion
@@ -39,7 +39,11 @@ once each (`rm okf/rw/$f/../../ro/a.md` denies). A `cd` through any word with an
 expansion or a glob leaves the working directory unknown, so every relative write
 after it in that script is dropped, not judged: `cd "$d" && rm a.md`, and also
 `cd okf/rw/$d && rm ../../ro/a.md`, whose prefix `okf/rw` is judged but whose
-later write is not. A parse with diagnostics falls back to judging the
+later write is not. The same holds for a `cd` the guard cannot follow
+at all: one inside a compound command (`if ! cd /x; then rm a.md; fi`,
+`{ cd /x; }`, `while cd /x; do …; done`), and `cd -`. Each leaves the working
+directory unknown for the rest of that script, so later relative writes, such as
+`cd /tmp; cd -; rm okf/ro/a.md`, are not judged. A parse with diagnostics falls back to judging the
 literal text before each expansion, which catches some of these, not all.
 
 An expansion's own value can still hold `..`, so `rm okf/rw/$f` with

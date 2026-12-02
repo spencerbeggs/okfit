@@ -8618,7 +8618,8 @@ const globOf = (word) => {
 		isGlob: false,
 		wild: 0,
 		open: false,
-		lead: false
+		lead: false,
+		tail: ""
 	});
 	const segments = [fresh()];
 	let open = false;
@@ -8629,7 +8630,10 @@ const globOf = (word) => {
 			if (i > 0) segments.push(fresh());
 			const segment = last();
 			segment.raw += piece;
-			if (cutAt >= 0 && segments.length - 1 === cutAt) return;
+			if (cutAt >= 0 && segments.length - 1 === cutAt) {
+				segment.tail += literal ? piece : piece.replace(/[$`\\*?[{].*/, "");
+				return;
+			}
 			if (literal || !/[$`\\*?[{]/.test(piece)) {
 				segment.lit += piece;
 				segment.re += escapeRegExp(piece);
@@ -8689,7 +8693,8 @@ const globOf = (word) => {
 		else if (segment.open || cutAt >= 0 && first + i > cutAt) {
 			const n = segment.raw.match(/\.\./g)?.length ?? 0;
 			climbs += n > 0 ? n : !segment.lead && segment.raw.includes(".") ? 1 : 0;
-		} else if (!segment.lead && segment.re !== "") try {
+		} else if (first + i === cutAt && segment.re === "") climbs += /^\.{1,2}$/.test(segment.tail) ? 1 : 0;
+		else if (!segment.lead && segment.re !== "") try {
 			climbs += new RegExp(`^${segment.re}${first + i === cutAt ? "" : "$"}`).test("..") ? 1 : 0;
 		} catch {
 			climbs++;
@@ -8784,6 +8789,9 @@ const collect = (source, cwd, depth, collector) => {
 		let previous;
 		let previousOperator;
 		let inTest = false;
+		let chainBefore;
+		let chainDepth = 0;
+		let chainCd = false;
 		for (const segment of nested.script.segments) {
 			collector.check();
 			const depthNow = segment.groupDepth;
@@ -8798,10 +8806,20 @@ const collect = (source, cwd, depth, collector) => {
 				dirty.push(false);
 			}
 			if (ambiguous) for (let level = before; level <= depthNow; level++) frames[level] = void 0;
+			const outside = nesting === 0;
 			nesting = nestingAfter(segment.words, nesting);
 			if (poisoned) frames.fill(void 0);
 			const current = frames[frames.length - 1];
 			here.push(current);
+			if (outside && ![
+				"&&",
+				"|",
+				"|&"
+			].includes(previousOperator ?? "")) {
+				chainBefore = current;
+				chainDepth = depthNow;
+				chainCd = false;
+			}
 			const opens = commandWordOf(segment.words)?.raw === "[[";
 			const touchesTest = inTest || opens;
 			if (opens) inTest = true;
@@ -8838,6 +8856,7 @@ const collect = (source, cwd, depth, collector) => {
 							const after = cdTarget(current, args);
 							const mayNotRun = operator !== "&&" || previousOperator === "||";
 							frames[frames.length - 1] = collector.globs === void 0 ? operator === "||" || previousOperator === "||" ? void 0 : after : mayNotRun ? eitherDir(current, after) : after;
+							chainCd = true;
 						}
 						dirty[dirty.length - 1] = true;
 					}
@@ -8852,6 +8871,11 @@ const collect = (source, cwd, depth, collector) => {
 					if (reader !== void 0) for (const [kind, path] of reader(args)) emit(collector, kind, path, current);
 				}
 			}
+			if (collector.globs !== void 0 && chainCd && depthNow === chainDepth && nesting === 0 && ![
+				"&&",
+				"|",
+				"|&"
+			].includes(operator ?? "")) frames[frames.length - 1] = eitherDir(chainBefore, frames[frames.length - 1]);
 			previous = segment;
 			previousOperator = operator;
 		}

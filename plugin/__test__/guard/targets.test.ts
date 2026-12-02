@@ -195,8 +195,10 @@ describe("cd tracking and test brackets", () => {
 	});
 
 	it("keeps a group's targets when a comment inside it holds a )", () => {
+		// b.md follows the && chain, so it may run where the group started if the cd failed
 		expect(writeTargets("(cd d && rm a.md # )\nrm b.md)", "/p")).toEqual([
 			{ path: "a.md", cwd: "/p/d" },
+			{ path: "b.md", cwd: "/p" },
 			{ path: "b.md", cwd: "/p/d" },
 		]);
 		// a real ) between the groups still makes the second group's directory unknown

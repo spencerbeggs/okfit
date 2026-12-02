@@ -20,11 +20,11 @@ sources:
     title: Slice 3, piece 1 of the multi-bundle epic.
 generated:
   by: okfit/claude-code
-  at: 2026-12-02T21:01:34Z
+  at: 2026-12-02T21:19:15Z
 status: draft
 x-okfit-integrity:
   generated:
-    body: 357fc3e4f59dcdbe
+    body: 5a098cf15bd1a17f
 ---
 
 # A PreToolUse guard denies agent writes into a read-only checkout, from a bundled Node script that caches the CLI's answer
@@ -128,7 +128,8 @@ that wants to get round the hook can, including by editing the cache file.
 - **A `cd` that may not have run** behind `coproc`, a pipeline or `&` does not
   move the tracked directory. One joined by `;`, `||` or a newline, or after `||`,
   may have failed, so what follows is judged against the old and the new
-  directory; after `&&` only the new one counts.
+  directory; after `&&` only the new one counts, until that `&&` chain ends (a
+  failed `cd` skips the rest of it).
 - **Tests inside `[[ ... ]]`.** The parser reads a `>` there as a redirection, so
   a segment that opens or sits inside a `[[ ... ]]` test contributes only the
   redirections after its unquoted closing `]]` (`[[ x ]] > f` is read). Only an

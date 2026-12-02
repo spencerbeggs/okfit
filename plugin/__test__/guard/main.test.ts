@@ -324,6 +324,21 @@ describe("decide with okf/ro read-only and okf/rw read-write", () => {
 			expect(verdictOf(command), command).toBe("allow");
 		}
 	});
+	it("counts dots after a leading expansion in its own component toward the climb", () => {
+		for (const command of [
+			"rm okf/rw/$x../ro/a.md",
+			`rm okf/rw/\${x}../ro/a.md`,
+			'rm okf/rw/"$x"../ro/a.md',
+			"rm okf/rw/$(true)../ro/a.md",
+			"rm okf/rw/$x./ro/a.md",
+		]) {
+			expect(verdictOf(command), command).toBe("deny");
+		}
+		// text that can never make the component `..` does not climb
+		for (const command of ["rm okf/rw/$f.md", "rm okf/rw/$f/a.md"]) {
+			expect(verdictOf(command), command).toBe("allow");
+		}
+	});
 	it("reads a brace that holds a quote or a backslash as open", () => {
 		for (const command of ["rm okf/{'r',x}o/a.md", 'rm okf/{"r",x}o/a.md', "rm okf/{\\r,x}o/a.md"]) {
 			expect(verdictOf(command), command).toBe("deny");
@@ -340,6 +355,19 @@ describe("decide with okf/ro read-only and okf/rw read-write", () => {
 			"cd /nonexistent || true; rm okf/ro/a.md",
 			"cd /nonexistent\nrm okf/ro/a.md",
 			"false || cd /nonexistent && rm okf/ro/a.md",
+		]) {
+			expect(verdictOf(command), command).toBe("deny");
+		}
+		// a failed cd skips the rest of its && chain, and what follows the chain runs in the old directory
+		for (const command of [
+			"cd /nonexistent && true; rm okf/ro/a.md",
+			"cd /nonexistent && echo hi; rm okf/ro/a.md",
+			"cd /nonexistent && echo hi\nrm okf/ro/a.md",
+			"cd /nonexistent && true && true; rm okf/ro/a.md",
+			"cd /nonexistent && cd /tmp; rm okf/ro/a.md",
+			"cd /nonexistent && true || rm okf/ro/a.md",
+			// the chain runs on through a compound it opens
+			"cd /nonexistent && if true; then :; fi; rm okf/ro/a.md",
 		]) {
 			expect(verdictOf(command), command).toBe("deny");
 		}

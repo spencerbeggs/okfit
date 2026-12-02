@@ -436,8 +436,19 @@ const globOf = (word: ShellWord): { readonly dir: string; readonly glob: GlobMat
 		wild: number;
 		open: boolean;
 		lead: boolean;
+		/** In the cut's component: the literal text after its expansion. */
+		tail: string;
 	}
-	const fresh = (): Segment => ({ lit: "", re: "", raw: "", isGlob: false, wild: 0, open: false, lead: false });
+	const fresh = (): Segment => ({
+		lit: "",
+		re: "",
+		raw: "",
+		isGlob: false,
+		wild: 0,
+		open: false,
+		lead: false,
+		tail: "",
+	});
 	const segments: Array<Segment> = [fresh()];
 	let open = false;
 	let cutAt = -1;
@@ -449,7 +460,10 @@ const globOf = (word: ShellWord): { readonly dir: string; readonly glob: GlobMat
 			const segment = last();
 			segment.raw += piece;
 			// Text after the expansion, in the cut's own component, is not part of its prefix.
-			if (cutAt >= 0 && segments.length - 1 === cutAt) return;
+			if (cutAt >= 0 && segments.length - 1 === cutAt) {
+				segment.tail += literal ? piece : piece.replace(/[$`\\*?[{].*/, "");
+				return;
+			}
 			if (literal || !/[$`\\*?[{]/.test(piece)) {
 				segment.lit += piece;
 				segment.re += escapeRegExp(piece);
@@ -527,6 +541,9 @@ const globOf = (word: ShellWord): { readonly dir: string; readonly glob: GlobMat
 		else if (segment.open || (cutAt >= 0 && first + i > cutAt)) {
 			const n = segment.raw.match(/\.\./g)?.length ?? 0;
 			climbs += n > 0 ? n : !segment.lead && segment.raw.includes(".") ? 1 : 0;
+		} else if (first + i === cutAt && segment.re === "") {
+			// No prefix: the expansion's value and the dots after it could still make `..` (`$x..`, `$x.`).
+			climbs += /^\.{1,2}$/.test(segment.tail) ? 1 : 0;
 		} else if (!segment.lead && segment.re !== "") {
 			try {
 				climbs += new RegExp(`^${segment.re}${first + i === cutAt ? "" : "$"}`).test("..") ? 1 : 0;
@@ -632,6 +649,11 @@ const collect = (source: string, cwd: Cwd, depth: number, collector: Collector):
 		// True between a `[[` in command position and its `]]`. The parser reads a `>` inside the test as a redirection,
 		// so a segment that touches the test contributes no redirection targets (a real `[[ x ]] > f` is under-reported).
 		let inTest = false;
+		// The guard: the directory before the current `&&` chain, its depth, and whether a `cd` in it moved the directory.
+		// A failed `cd` skips the rest of its chain, so what follows the chain may run in the directory before it.
+		let chainBefore: Cwd;
+		let chainDepth = 0;
+		let chainCd = false;
 
 		for (const segment of nested.script.segments) {
 			collector.check();
@@ -655,11 +677,18 @@ const collect = (source: string, cwd: Cwd, depth: number, collector: Collector):
 			}
 			if (ambiguous) for (let level = before; level <= depthNow; level++) frames[level] = undefined;
 
+			const outside = nesting === 0;
 			nesting = nestingAfter(segment.words, nesting);
 			if (poisoned) frames.fill(undefined);
 
 			const current = frames[frames.length - 1];
 			here.push(current);
+			// A new chain starts after `;`, a newline, `||` or `&`, outside any compound the chain opened.
+			if (outside && !["&&", "|", "|&"].includes(previousOperator ?? "")) {
+				chainBefore = current;
+				chainDepth = depthNow;
+				chainCd = false;
+			}
 
 			// Only the unquoted words open and close the test: a quoted `"[["` is a command name, a quoted `"]]"` an operand.
 			const opens = commandWordOf(segment.words)?.raw === "[[";
@@ -715,6 +744,7 @@ const collect = (source: string, cwd: Cwd, depth: number, collector: Collector):
 									: mayNotRun
 										? eitherDir(current, after)
 										: after;
+							chainCd = true;
 						}
 						dirty[dirty.length - 1] = true;
 					}
@@ -728,6 +758,16 @@ const collect = (source: string, cwd: Cwd, depth: number, collector: Collector):
 					const reader = OPERAND_READERS[base];
 					if (reader !== undefined) for (const [kind, path] of reader(args)) emit(collector, kind, path, current);
 				}
+			}
+			// The chain ends here: widen to the directory before it, at the depth it started.
+			if (
+				collector.globs !== undefined &&
+				chainCd &&
+				depthNow === chainDepth &&
+				nesting === 0 &&
+				!["&&", "|", "|&"].includes(operator ?? "")
+			) {
+				frames[frames.length - 1] = eitherDir(chainBefore, frames[frames.length - 1]);
 			}
 			previous = segment;
 			previousOperator = operator;

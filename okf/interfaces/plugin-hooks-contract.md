@@ -7,7 +7,7 @@ resource: ../../plugin/pluginfinity.config.ts
 status: stable
 generated:
   by: okfit/claude-code
-  at: 2026-12-02T21:01:34Z
+  at: 2026-12-02T21:19:15Z
 tags:
   - architecture
 verified:
@@ -29,7 +29,7 @@ verified:
     at: 2026-11-30T20:00:57Z
 x-okfit-integrity:
   generated:
-    body: 331270bf4cab247e
+    body: c5e2cdb6ebcc54d7
   verified:
     by: human:spencer
     at: 2026-11-30T20:00:57Z
@@ -390,7 +390,8 @@ the directory unknown in every script that has a `( ... )` group. A `cd` behind
 `coproc`, a pipeline or `&` does not set the directory. A `cd` joined by `;`, `||`
 or a newline, or after `||`, may have failed: what follows is judged against both
 the old and the new directory (past 32 directories the command is too complex to
-check); after `&&` only the new one counts. The parser reads a `>` inside `[[ ... ]]` as a
+check); after `&&` only the new one counts, until the `&&` chain ends, since a
+failed `cd` skips the rest of its chain and what follows runs where the chain began. The parser reads a `>` inside `[[ ... ]]` as a
 redirection, so a segment that opens or sits inside a `[[ ... ]]` test (opened by
 an unquoted `[[`, closed by an unquoted `]]`) contributes only the redirections
 after its closing `]]`. Writes through `find -exec`, `xargs`, `tar`,
