@@ -3,6 +3,10 @@
 ## 2026-12-02
 
 * Updated Git inside a mounted checkout runs untrusted and acts only on a config it can vouch for
+* Updated AI Plugins
+* Updated CLI
+* Updated Engine
+* Updated Several bundles, mounted bundles and visibility
 
 ## 2026-12-01
 

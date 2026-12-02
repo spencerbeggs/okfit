@@ -1,7 +1,7 @@
 ---
 type: Roadmap
 title: Several bundles, mounted bundles and visibility
-description: "The epic that lets okfit work on more than one bundle and on a bundle in another repository: slice 1 (the bundle set, the local config and named references), slice 2 (mounts), the access guard hook and okfit bundles submit, pieces 1 and 2 of slice 3, are built, unreleased; settle, front ends and plugin routers, the separate action repository, and code in another repository remain."
+description: "The epic that lets okfit work on more than one bundle and on a bundle in another repository: slice 1 (the bundle set, the local config and named references), slice 2 (mounts), the access guard hook and okfit bundles submit (with its agent step), pieces 1 and 2 of slice 3, are built, unreleased; settle, front ends and plugin routers, the separate action repository, and code in another repository remain."
 status: draft
 x-okfit-gate: A code repository mounts two bundles from a private knowledge repository, an agent reads both and writes to the one it is allowed to, okfit validate reports on each bundle and on the references between them, and the same repository checked out without the mounts still works.
 stale_after: 2027-02-27T00:00:00Z
@@ -17,10 +17,10 @@ sources:
     title: The bundle set model slice 1 built.
 generated:
   by: okfit/claude-code
-  at: 2026-12-01T22:01:22Z
+  at: 2026-12-02T01:33:40Z
 x-okfit-integrity:
   generated:
-    body: b183daedd9a673aa
+    body: bb7bc3a8dab635d8
 ---
 
 # Several bundles, mounted bundles and visibility
@@ -100,8 +100,10 @@ Slice 3 is three pieces, each with its own design.
    and shell commands that read as writes. See [A PreToolUse guard denies agent
    writes into a read-only checkout](../decisions/access-guard-hook.md); it sits
    beside [the PostToolUse hook's scope](../decisions/posttooluse-hook-scope.md).
-2. **`okfit bundles submit`** and the `[contribute]` flows (engine and CLI built, unreleased;
-   issue 451). It is released together with piece 3, not alone. See [`okfit
+2. **`okfit bundles submit`** and the `[contribute]` flows (built on `feat/bundles-submit`,
+   unreleased; issue 451): the engine, the CLI, a session-start line that reports
+   each writable checkout's rules, a `Stop` reminder of unsubmitted edits and the
+   `okf-finalize` skill's submit step. It is released together with piece 3, not alone. See [`okfit
    bundles submit` carries a checkout's edits to its knowledge repository by the
    flow it declares](../decisions/bundles-submit-flow.md).
 3. **`settle`**, the generated-file auto-resolution and the monitor that runs it

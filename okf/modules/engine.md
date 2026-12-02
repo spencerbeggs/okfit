@@ -9,10 +9,10 @@ tags:
   - architecture
 generated:
   by: okfit/claude-code
-  at: 2026-11-30T04:34:44Z
+  at: 2026-12-02T01:33:40Z
 x-okfit-integrity:
   generated:
-    body: 662e1229437ef6c7
+    body: 36ce34a3618e475a
 ---
 
 # Engine
@@ -461,6 +461,16 @@ only. `render/bundles.ts`
 holds `BundlesEnvelope`. See [managed
 checkouts](../decisions/managed-checkouts.md) and [mount
 pins](../decisions/mount-pins.md).
+
+`submit/` carries a checkout's knowledge edits to its repository by the flow the
+repository's `[contribute]` declares: `rules.ts` and `policy.ts` read and decide
+the policy, `edits.ts` and `verifyTree.ts` replay the edits and validate the tree,
+`inflight.ts` records the one change in flight, `signing.ts` and `publish.ts` commit
+and push, `github.ts` talks to GitHub, `context.ts` reports each writable
+checkout's rules for `okfit context`, and `run.ts` (`submitCheckouts`) maps a set's
+checkouts onto it. The outcomes and exit codes are in `okf/interfaces/cli-commands.md`;
+the reasoning is in [`okfit bundles submit` carries a checkout's edits to its
+knowledge repository](../decisions/bundles-submit-flow.md).
 
 ## Editor seams
 

@@ -9,10 +9,10 @@ tags:
   - architecture
 generated:
   by: okfit/claude-code
-  at: 2026-12-01T01:38:47Z
+  at: 2026-12-02T01:33:40Z
 x-okfit-integrity:
   generated:
-    body: 8492e442efd790f2
+    body: 2a3988519b1a60ea
 ---
 
 # AI Plugins
@@ -136,6 +136,11 @@ shell write is not validated](../limitations/hook-shell-writes-in-sets.md)). On 
 disables all three hooks; `OKFIT_SESSION_HOOK=off` and `OKFIT_VALIDATE_HOOK=off`
 disable one each; comparison is exact-string `off` only
 (`plugin/CLAUDE.md:47-54`). The access guard has no switch of its own.
+The `okf-finalize` skill ends with a seventh step that runs `okfit bundles submit`
+for a bundle edited in a writable mounted checkout and reports each outcome, and a
+`Stop` hook reminds an agent of unsubmitted knowledge edits ([Agent plugin hooks
+contract](../interfaces/plugin-hooks-contract.md); [the submit
+Decision](../decisions/bundles-submit-flow.md)).
 
 ## Distribution, MCP and LSP
 
