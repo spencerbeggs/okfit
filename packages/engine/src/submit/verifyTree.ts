@@ -1,7 +1,7 @@
 import { relative, sep } from "node:path";
 import { Diagnostic } from "@okfit/core";
 import type { ProfileDiagnostic } from "@okfit/profiles";
-import { inDeclaredCheckout } from "@okfit/profiles";
+import { asDeclaredCheckout } from "@okfit/profiles";
 import { DateTime, Effect, FileSystem, Option, Path } from "effect";
 import { provideConfig } from "../config/layer.js";
 import { resolveProjectConfig } from "../config/resolve.js";
@@ -55,13 +55,13 @@ const isError = (d: { readonly severity: string }): boolean => d.severity === "e
  * parse, `BundleSetConfigError` when the set cannot exist, `BundleLoadError`, `GeneratedAtError`,
  * `SyncPlanStaleError` or `BundleReadOnlyError` from the regeneration, and the git and filesystem failures of the
  * validation (`GitHistoryError`, `GitCommandError`, `UnknownRefError`, `ConceptOutsideRepositoryError`,
- * `PlatformError`).
+ * `RepositoryConfigRefusedError`, `PlatformError`).
  *
- * The worktree is another repository's content. This runs no git read of its own; the reads it reaches (`runSync`'s,
- * the profile derivation's) ask for the pin form of the kit's untrusted mode, and the whole call runs under
- * `inDeclaredCheckout` (`@okfit/profiles`), which holds them to the kit's strict allow-list as a declared checkout's
- * reads: a tree whose config holds a key outside it fails with the kit's `GitCommandError` (reason
- * `repository-config`, the keys named). The armed test pins that no program the worktree's config names runs here.
+ * The worktree is another repository's content. This runs no git read of its own; the whole call is sealed with
+ * `asDeclaredCheckout` (`@okfit/profiles`), so the reads it reaches (`runSync`'s, the profile derivation's) run under
+ * the kit's strict allow-list whatever their entries grant: a tree whose config holds a key outside it fails with
+ * `RepositoryConfigRefusedError`, the keys named. The armed test pins that no program the worktree's config names runs
+ * here.
  *
  * @public
  */
@@ -139,4 +139,4 @@ export const verifyTree = Effect.fn("okfit/submit/verifyTree")(function* (
 		else notes.push({ bundle, count: errors.length });
 	}
 	return { blocking, notes, synced: synced.sort() } satisfies TreeVerdict;
-}, inDeclaredCheckout);
+}, asDeclaredCheckout);

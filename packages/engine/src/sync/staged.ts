@@ -1,7 +1,7 @@
 import { Git } from "@effected/git";
 import type { ConceptId, LoadedConcept } from "@okfit/core";
 import { Bundle, LoadedBundle } from "@okfit/core";
-import { inConsumerRepository } from "@okfit/profiles";
+import { inBundleRepository } from "@okfit/profiles";
 import { Effect, FileSystem, Option, Path } from "effect";
 import { unstagedPaths } from "./unstaged.js";
 
@@ -81,4 +81,4 @@ export const committedView = Effect.fn("okfit/sync/committedView")(function* (
 		directories.add(slash === -1 ? "" : concept.path.slice(0, slash));
 	}
 	return LoadedBundle.make({ ...bundle, concepts: kept, directories: [...directories].sort() });
-}, inConsumerRepository);
+}, inBundleRepository);

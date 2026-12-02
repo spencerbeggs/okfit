@@ -20,6 +20,7 @@ import {
 	sessionPlatform,
 } from "../utils/bundle.js";
 import { TestPlatform } from "../utils/platform.js";
+import { ConsumerTrust } from "../utils/trust.js";
 
 // K-44: no CLI-owned fixtures. Profiles' clean bundle is read IN PLACE, by
 // absolute path; this suite only loads and validates, it never writes.
@@ -31,7 +32,8 @@ const PROFILES_FIXTURES = resolve(import.meta.dirname, "..", "..", "..", "profil
  * `ChildProcessSpawner`, since this fixture tree lives inside the real
  * okfit git repository and the drift lint genuinely walks it.
  */
-const platform = Layer.mergeAll(Git.layer, GitHistory.layer).pipe(Layer.provideMerge(TestPlatform));
+// These runs read the consumer's own repository (the profiles fixture inside this one): granted its trust.
+const platform = Layer.mergeAll(Git.layer, GitHistory.layer, ConsumerTrust).pipe(Layer.provideMerge(TestPlatform));
 const now = DateTime.makeUnsafe("2026-09-05T00:00:00Z");
 const profile = Profiles.softwareProject;
 const merged = OkfitConfig.merge(OkfitConfig.DEFAULTS, profile.config);

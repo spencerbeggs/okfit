@@ -8,6 +8,7 @@ import { assert, layer } from "@effect/vitest";
 import { Git } from "@effected/git";
 import { GitFixture } from "@effected/git/testing";
 import { changeSince } from "@okfit/engine";
+import { asConsumerRepository } from "@okfit/profiles";
 import { DateTime, Effect, FileSystem, Layer, Path } from "effect";
 import { GitFixtureRewrite } from "../utils/network.js";
 
@@ -55,7 +56,10 @@ layer(TestLayer)("untrusted mode on the engine's read-only git calls", (it) => {
 			const dir = yield* fs.makeTempDirectoryScoped({ prefix: "okfit-untrusted-" });
 			const marker = path.join(dir, "engine.marker");
 			const { concept } = yield* makeCheckout(dir, marker);
-			const result = yield* changeSince({ file: concept, at: DateTime.makeUnsafe("2030-01-01T00:00:00Z") });
+			// Granted the consumer's trust (the kit's pin form): the pins are what this test proves.
+			const result = yield* asConsumerRepository(
+				changeSince({ file: concept, at: DateTime.makeUnsafe("2030-01-01T00:00:00Z") }),
+			);
 			// The read still answered: the edit shows in the diff.
 			assert.strictEqual(result._tag, "diff");
 			if (result._tag === "diff") assert.include(result.patch, "+two");

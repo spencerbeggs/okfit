@@ -225,10 +225,9 @@ describe("verifyTree", () => {
 				// The tree is read as a declared checkout's content: the kit's allow-list refuses it before any spawn,
 				// naming the keys (never values), and no program runs.
 				const refused = yield* Effect.flip(verifyTree(dir, ["alpha"]));
-				assert.strictEqual(refused._tag, "GitCommandError");
-				if (refused._tag === "GitCommandError") {
-					assert.strictEqual(refused.reason, "repository-config");
-					assert.includeMembers([...(refused.keys ?? [])], ["core.fsmonitor", "filter.x.clean", "gpg.program"]);
+				assert.strictEqual(refused._tag, "RepositoryConfigRefusedError");
+				if (refused._tag === "RepositoryConfigRefusedError") {
+					assert.includeMembers([...refused.keys], ["core.fsmonitor", "filter.x.clean", "gpg.program"]);
 				}
 				assert.deepStrictEqual(yield* fired, [], "a program the tree's config names ran");
 				// The control: plain reads of the same tree run every trigger, so the markers CAN be written.

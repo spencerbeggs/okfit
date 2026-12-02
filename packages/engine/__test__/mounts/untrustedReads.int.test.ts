@@ -11,7 +11,7 @@ import { Git } from "@effected/git";
 import { GitFixture } from "@effected/git/testing";
 import type { ConceptId } from "@okfit/core";
 import { Bundle, OkfitConfig } from "@okfit/core";
-import { GitHistory } from "@okfit/profiles";
+import { GitHistory, asConsumerRepository } from "@okfit/profiles";
 import { DateTime, Effect, FileSystem, Layer, Path } from "effect";
 import { runSync } from "../../src/sync/run.js";
 import { committedView } from "../../src/sync/staged.js";
@@ -20,7 +20,9 @@ import { GitFixtureLayer, MODE_KEYS, hookedRepo, isUntrusted, ownSpawns, subcomm
 
 /** The program and the spawns of everything `Git` ran under it, git's own children left out. */
 const traced = <A, E, R>(program: Effect.Effect<A, E, R>) =>
-	Effect.map(GitFixture.recordSpawns(program, { config: MODE_KEYS }), ([result, spawns]) => ({
+	// Each repository here stands for the consumer's own (the kit's pin form): the reads are granted that trust, as a
+	// bundle the resolver placed in no declared checkout is. Without the grant they run strict (repositoryTrust.int).
+	Effect.map(GitFixture.recordSpawns(asConsumerRepository(program), { config: MODE_KEYS }), ([result, spawns]) => ({
 		result,
 		spawns: ownSpawns(spawns),
 	}));
@@ -240,7 +242,7 @@ layer(SyncLayer)("untrusted mode on the engine's read-only git calls", (it) => {
 					"---\ntype: Module\ntitle: A\nsources:\n  - resource: ../notes.txt\n---\n\n# A\n",
 				);
 				const bundle = yield* Bundle.load({ root: path.join(repo, "okf") });
-				const found = yield* lintUntrackedResources(bundle, OkfitConfig.DEFAULTS, repo);
+				const found = yield* asConsumerRepository(lintUntrackedResources(bundle, OkfitConfig.DEFAULTS, repo));
 				assert.isTrue(
 					found.some((d) => d.code === "resource-untracked"),
 					"the lint reached git and answered",

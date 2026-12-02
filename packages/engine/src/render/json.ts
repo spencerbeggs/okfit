@@ -1,5 +1,7 @@
+import { GitCommandError } from "@effected/git";
 import { ErrorText } from "@effected/kit";
 import { Access, DiagnosticRange, DiagnosticSeverity } from "@okfit/core";
+import { RepositoryConfigRefusedError, refusedRepositoryKeys } from "@okfit/profiles";
 import { Runtime, Schema } from "effect";
 import type { BundleState } from "../config/set.js";
 import type { MigrationCode, MigrationFixKind } from "../migrate/findings.js";
@@ -287,5 +289,17 @@ export const jsonError = (error: unknown, okfitVersion: string, distribution?: D
 	engine_version: ENGINE_VERSION,
 	distribution: distribution ?? null,
 	exit_code: exitCodeOf(error),
-	error: { tag: tagOf(error), message: ErrorText.describe(error) },
+	error: { tag: tagOf(error), message: ErrorText.describe(asRedactedRefusal(error)) },
 });
+
+/**
+ * A raw kit refusal for a repository's own config (`GitCommandError`, `reason: "repository-config"`) as okfit's
+ * `RepositoryConfigRefusedError`, whose message names the keys redacted and never repeats the kit's text; any other
+ * error unchanged.
+ */
+const asRedactedRefusal = (error: unknown): unknown => {
+	const keys = refusedRepositoryKeys(error);
+	return keys !== undefined && error instanceof GitCommandError
+		? new RepositoryConfigRefusedError({ directory: error.cwd, keys })
+		: error;
+};

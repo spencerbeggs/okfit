@@ -3,12 +3,12 @@ import { relativeWithin } from "@effected/walker";
 import type { BundleLoadError, ConceptId, LoadedBundle, OkfitConfig } from "@okfit/core";
 import { Bundle, Derive, Timestamp } from "@okfit/core";
 import type { BodyProvenance, GeneratedAtError, GitHistory } from "@okfit/profiles";
-import { ConceptOutsideRepositoryError, Derivation, inConsumerRepository } from "@okfit/profiles";
+import { ConceptOutsideRepositoryError, Derivation, inBundleRepository } from "@okfit/profiles";
 import { DateTime, Effect, FileSystem, Option, Path, Schema } from "effect";
 import type { Digest } from "effect/crypto";
 import { changedConceptIds, changedDirectories, changedFiles } from "../changedDuringLoad.js";
 import { guardWrite } from "../config/access.js";
-import { checkoutReads } from "../config/checkoutReads.js";
+import { repositoryTrustFor } from "../config/repositoryTrust.js";
 import type { BundleEntry } from "../config/set.js";
 import type { BundleReadOnlyError } from "../errors.js";
 import { SyncPlanStaleError } from "../errors.js";
@@ -140,12 +140,13 @@ export interface SyncResult {
 	readonly clockBehind?: SyncClockBehind;
 }
 
-// The staged-mode reads run inside the bundle's repository under the pin form of the untrusted mode
-// (`inConsumerRepository`): its configured commands (fsmonitor, filters, hooks) never run, and a bundle in a declared
-// checkout gets the strict allow-list back from `checkoutReads` around the whole plan. The restage `add` is a write into
-// the user's own repository and runs under that repository's config, so it is not wrapped. The reads share one
+// The staged-mode reads run inside the bundle's repository under the kit's untrusted mode (`inBundleRepository`): its
+// configured commands (fsmonitor, filters, hooks) never run. The plan's trust comes from its entry (`repositoryTrustFor`):
+// the pin form for a bundle the resolver placed in no declared checkout, the strict allow-list otherwise, and with no
+// entry at all. The restage `add` is a write into the user's own repository and runs under that repository's config,
+// so it is not wrapped. The reads share one
 // `reuse: "scope"` discovery; none of them is a mutating member, so the cache is never cleared inside it.
-const readsInRepository = inConsumerRepository;
+const readsInRepository = inBundleRepository;
 
 /** A selected-`false` placeholder for a mode `--only` excluded from (contract §5). */
 const UNSELECTED: SyncModeResult = { selected: false, written: [], unchanged: [], migrated: [], skipped: [] };
@@ -430,7 +431,7 @@ export const planSync: (
 			...(options.entry === undefined ? {} : { entry: options.entry }),
 		} satisfies SyncPlan;
 	},
-	(effect, options) => checkoutReads(options.entry)(effect),
+	(effect, options) => repositoryTrustFor(options.entry)(effect),
 );
 
 /**

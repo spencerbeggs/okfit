@@ -1,5 +1,5 @@
 import { Git, GitCommandError } from "@effected/git";
-import { inConsumerRepository } from "@okfit/profiles";
+import { inBundleRepository } from "@okfit/profiles";
 import { DateTime, Effect, Path } from "effect";
 
 /**
@@ -60,7 +60,7 @@ export const changeSince = Effect.fn("okfit/verify/changeSince")(function* (opti
 		}),
 	);
 	return { _tag: "diff", baseline: baseline.sha.slice(0, 7), patch } satisfies ChangeSince;
-}, inConsumerRepository);
+}, inBundleRepository);
 
 const asCommandError = (error: { readonly message: string }, ref: string, name: string, cwd: string): GitCommandError =>
 	new GitCommandError({ kind: "failed", args: ["diff", ref, "--", name], cwd, stderr: "", detail: error.message });

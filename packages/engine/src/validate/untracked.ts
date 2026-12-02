@@ -2,7 +2,8 @@ import type { GitCommandError, UnknownRefError } from "@effected/git";
 import { Git } from "@effected/git";
 import type { LoadedBundle, LoadedConcept, OkfitConfig } from "@okfit/core";
 import { Diagnostic, DiagnosticRange, OkfitConfig as OkfitConfigNS } from "@okfit/core";
-import { inConsumerRepository } from "@okfit/profiles";
+import type { RepositoryConfigRefusedError } from "@okfit/profiles";
+import { inBundleRepository } from "@okfit/profiles";
 import type { PlatformError } from "effect";
 import { Effect, FileSystem, Option, Path } from "effect";
 import type { ReferenceContext } from "./references.js";
@@ -100,7 +101,7 @@ export const lintUntrackedResources = (
 	references?: ReferenceContext,
 ): Effect.Effect<
 	ReadonlyArray<Diagnostic>,
-	PlatformError.PlatformError | GitCommandError | UnknownRefError,
+	PlatformError.PlatformError | GitCommandError | UnknownRefError | RepositoryConfigRefusedError,
 	FileSystem.FileSystem | Path.Path | Git
 > =>
 	Effect.gen(function* () {
@@ -190,4 +191,4 @@ export const lintUntrackedResources = (
 			);
 		}
 		return diagnostics;
-	}).pipe(inConsumerRepository);
+	}).pipe(inBundleRepository);
