@@ -1,8 +1,9 @@
 import { Git, GitCommandError, GitRemote, NonFastForwardError } from "@effected/git";
 import { GitHubClient, PullRequest, Repo } from "@effected/github";
+import { refusedRepositoryKeys } from "@okfit/profiles";
 import { Context, DateTime, Effect, Layer, Option, Path, Redacted, Result } from "effect";
 import type { BundleSet, CheckoutEntry } from "../config/set.js";
-import { MountGitError, kitRefusedKeys, refusedConfigKeys, sameRemoteOf } from "../mounts/plumbing.js";
+import { MountGitError, refusedConfigKeys, sameRemoteOf } from "../mounts/plumbing.js";
 import { UnknownCheckoutError, fetchUrl } from "../mounts/run.js";
 import { ReplayConflict, collectEdits, inCheckout as untrusted, untrustedConfigMessage } from "./edits.js";
 import { followedOffline } from "./followed.js";
@@ -235,7 +236,7 @@ const outcomeOf = (checkout: string, scrub: (text: string) => string, error: unk
 				_tag: "Refused",
 				checkout,
 				code: "untrusted-config",
-				message: scrub(untrustedConfigMessage(kitRefusedKeys(error) ?? [])),
+				message: scrub(untrustedConfigMessage(refusedRepositoryKeys(error) ?? [])),
 			};
 		}
 		if (error.reason === "repository-local-remote") {

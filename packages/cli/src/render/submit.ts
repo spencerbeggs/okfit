@@ -97,7 +97,7 @@ const rowOf = (outcome: SubmitOutcome): SubmitRow => {
 
 /**
  * The JSON document for a run's outcomes. `pathOf` names each checkout's directory relative to the project root; a row
-whose checkout it does not know carries no `path`.
+ * whose checkout it does not know carries no `path`.
  *
  * @public
  */

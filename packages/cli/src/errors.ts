@@ -1,7 +1,6 @@
 import type { FailureDetails } from "@effected/cli-kit";
 import { ConfigIssueRenderer } from "@effected/cli-kit";
 import type { ConfigValidationError } from "@effected/config-file";
-import { GitCommandError } from "@effected/git";
 import {
 	BundleReadOnlyError,
 	BundleSetConfigError,
@@ -28,7 +27,7 @@ import {
 	VerifyStatusUnknownError,
 	VerifyUnsupportedFrontmatterError,
 } from "@okfit/engine";
-import { RepositoryConfigRefusedError, refusedRepositoryKeys } from "@okfit/profiles";
+import { RepositoryConfigRefusedError } from "@okfit/profiles";
 import { InitAddBundleError, InitNestedError, InitUsageError } from "./internal/init-usage.js";
 import { InitBoundaryError } from "./internal/initBoundary.js";
 import { InitBundleDirError } from "./internal/initWizard.js";
@@ -201,10 +200,8 @@ export const renderFailure = (error: unknown, details: FailureDetails): Readonly
 	// The kit's untrusted mode refused a repository's own git config: the engine's error names the keys redacted, and a
 	// raw kit refusal that reached here anyway is rebuilt the same way, so neither the kit's text nor a credential prints.
 	if (error instanceof RepositoryConfigRefusedError) return [`error: ${oneLine(error.message)}`];
-	const refusedKeys = refusedRepositoryKeys(error);
-	if (refusedKeys !== undefined && error instanceof GitCommandError) {
-		return [`error: ${oneLine(new RepositoryConfigRefusedError({ directory: error.cwd, keys: refusedKeys }).message)}`];
-	}
+	const refusal = RepositoryConfigRefusedError.fromKit(error);
+	if (refusal !== undefined) return [`error: ${oneLine(refusal.message)}`];
 	const invalidData = invalidDataPath(error);
 	if (invalidData !== undefined) {
 		return [`error: ${oneLine(invalidData)} is not valid UTF-8, so it was not read as text and was not changed`];

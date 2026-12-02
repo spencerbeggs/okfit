@@ -1,5 +1,6 @@
 import type { NotARepositoryError, SparseCheckoutSetResult, SubmoduleState, UnknownRefError } from "@effected/git";
 import { Git, GitCommandError, GitRef, GitRemote, Gitmodules, SparseCheckoutState } from "@effected/git";
+import { refusedRepositoryKeys } from "@okfit/profiles";
 import { Context, Effect, FileSystem, Layer, Option, Path, Result, Schema } from "effect";
 
 /**
@@ -325,21 +326,10 @@ export const refusedConfigKeys = (
 	}).pipe(
 		// The kit's own allow-list refuses first, before the listing spawns: its key names are the answer then.
 		Effect.catchIf(
-			(error) => kitRefusedKeys(error) !== undefined,
-			(error) => Effect.succeed(kitRefusedKeys(error) ?? []),
+			(error) => refusedRepositoryKeys(error) !== undefined,
+			(error) => Effect.succeed(refusedRepositoryKeys(error) ?? []),
 		),
 	);
-
-/**
- * The key names the kit's untrusted mode refused a repository for (`GitCommandError`, `reason: "repository-config"`),
- * credentials masked, deduplicated and sorted; `undefined` for any other failure.
- *
- * @internal
- */
-export const kitRefusedKeys = (cause: unknown): ReadonlyArray<string> | undefined =>
-	cause instanceof GitCommandError && cause.reason === "repository-config"
-		? [...new Set((cause.keys ?? []).map(redactUrl))].sort()
-		: undefined;
 
 /**
  * Whether two remotes name one repository. Local ones compare by real path through the kit (`/x.git` and `/x` are two
@@ -571,7 +561,7 @@ const make = Effect.gen(function* () {
 				Effect.catchIf(
 					(error) => error.reason === "work-tree-moved" || error.reason === "repository-config",
 					(error) => {
-						if (error.reason === "repository-config") refused = kitRefusedKeys(error) ?? [];
+						if (error.reason === "repository-config") refused = refusedRepositoryKeys(error) ?? [];
 						else outside = true;
 						return Effect.succeed(Option.none());
 					},

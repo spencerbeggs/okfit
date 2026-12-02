@@ -1,8 +1,9 @@
 import { relative, sep } from "node:path";
 import { Git, GitRef } from "@effected/git";
+import { refusedRepositoryKeys } from "@okfit/profiles";
 import { Effect, FileSystem, Option, Path, Schema } from "effect";
 import type { BundleSet, CheckoutEntry } from "../config/set.js";
-import { CONTROL, MountGitError, escapePattern, kitRefusedKeys, refusedConfigKeys } from "../mounts/plumbing.js";
+import { CONTROL, MountGitError, escapePattern, refusedConfigKeys } from "../mounts/plumbing.js";
 
 /**
  * What a writable checkout's working tree holds beyond `HEAD`, once the generated files are set aside.
@@ -134,7 +135,7 @@ const untrustedConfigError = (checkout: Pick<CheckoutEntry, "path">, keys: Reado
  * allow-list gives; anything else is `undefined`.
  */
 const untrustedConfig = (checkout: Pick<CheckoutEntry, "path">, cause: unknown): MountGitError | undefined => {
-	const keys = kitRefusedKeys(cause);
+	const keys = refusedRepositoryKeys(cause);
 	return keys === undefined ? undefined : untrustedConfigError(checkout, keys);
 };
 

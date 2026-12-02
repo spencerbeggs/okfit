@@ -19,6 +19,17 @@ export class RepositoryConfigRefusedError extends Schema.TaggedError<RepositoryC
 	override get message(): string {
 		return `the git config of the repository at ${GitRemote.redactText(this.directory)} sets ${this.keys.join(", ")}, which okfit will not run git under; remove or move those keys to run okfit there`;
 	}
+
+	/**
+	 * A raw kit refusal (`GitCommandError`, `reason: "repository-config"`) as this error, keys redacted; `undefined`
+	 * for any other failure.
+	 */
+	static fromKit(error: unknown): RepositoryConfigRefusedError | undefined {
+		const keys = refusedRepositoryKeys(error);
+		return keys !== undefined && error instanceof GitCommandError
+			? new RepositoryConfigRefusedError({ directory: error.cwd, keys })
+			: undefined;
+	}
 }
 
 /**
@@ -75,11 +86,8 @@ export const inBundleRepository = <A, E, R>(
 		const trust = yield* RepositoryTrust;
 		return yield* (trust.consumer && !trust.sealed ? pin(self) : strict(self)).pipe(
 			Effect.catchIf(
-				(error): error is E & GitCommandError => refusedRepositoryKeys(error) !== undefined,
-				(error) =>
-					Effect.fail(
-						new RepositoryConfigRefusedError({ directory: error.cwd, keys: refusedRepositoryKeys(error) ?? [] }),
-					),
+				(error): error is E & GitCommandError => RepositoryConfigRefusedError.fromKit(error) !== undefined,
+				(error) => Effect.fail(RepositoryConfigRefusedError.fromKit(error) as RepositoryConfigRefusedError),
 			),
 		);
 	});
