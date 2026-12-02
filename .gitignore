@@ -58,3 +58,6 @@ plugin/hooks/stop/remind.mjs
 
 # rolldown-pnpm-config sync: the Catalog Sync workflow reads it; never committed
 .changeset/catalog-sync.commit.txt
+
+# superpowers git worktrees
+.worktrees/

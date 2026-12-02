@@ -73,7 +73,8 @@ const strict = Git.withRunOptions({ untrusted: { reuse: "scope" } });
 /**
  * Runs a read-only git segment in the repository a bundle sits in, under the kit's untrusted mode: its pin form when
  * the scope was granted {@link asConsumerRepository} (an ordinary repository's own keys are read, every program its
- * config names stays pinned, an `include.*`, `includeIf.*` or `core.sshCommand` is refused), its strict allow-list
+ * config names stays pinned, include directives are followed and their keys pinned, and only an include the kit cannot
+ * follow or `core.sshCommand` is refused), its strict allow-list
  * otherwise. A refusal for the repository's own config fails with {@link RepositoryConfigRefusedError}, the keys
  * redacted; discovery is read once per wrapped segment.
  *

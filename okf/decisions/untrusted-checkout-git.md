@@ -20,11 +20,11 @@ sources:
     title: repositoryTrustFor, the one place a bundle's placement grants the consumer's trust or seals a checkout.
 generated:
   by: okfit/claude-code
-  at: 2026-12-02T02:22:31Z
+  at: 2026-12-02T16:28:19Z
 status: stable
 x-okfit-integrity:
   generated:
-    body: b6d00e1d8ee59558
+    body: 8b27b761cadf343a
   verified:
     by: human:spencer
     at: 2026-11-30T20:02:35Z
@@ -68,9 +68,13 @@ one resolver replaced them.
   Ordinary repositories carry keys the strict list refuses (a commit template,
   `fetch.recurseSubmodules`, a tool's own section), so the consumer's own
   repository is read with `repositoryConfig: "pin"`: the pins still keep every
-  program its config names from running, and only what no pin reaches is
-  refused, naming the keys: an `include.*` or `includeIf.*` directive, whose
-  condition can switch on in another context, and `core.sshCommand`.
+  program its config names from running. Include directives are followed
+  whatever their condition says and their keys pinned too, so a condition that
+  switches on in a new worktree or on another branch runs nothing; this is what
+  lets a GitHub Actions checkout, whose credentials arrive through `includeIf`,
+  be read. Only what no pin reaches is refused, naming the keys: an include the
+  kit cannot follow (a target inside a work tree, a cycle, a chain deeper than
+  git's limit, an unreadable file) and `core.sshCommand`.
 - **Strict unless the code knows the repository is the consumer's.** Every
   bundle-repository read (`inBundleRepository` in `@okfit/profiles`) runs under
   the strict allow-list by default; it takes the pin form only inside a scope a

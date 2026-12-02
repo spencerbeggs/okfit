@@ -2,7 +2,8 @@
 // the consumer's trust runs under the kit's strict allow-list, so a forgotten grant fails closed. A bundle the
 // resolver placed in no declared checkout sits in the consumer's own repository and is read in the pin form of the
 // kit's untrusted mode (`repositoryTrustFor`): an ordinary repository's own keys are read, programs stay pinned, and
-// only an include directive or `core.sshCommand` is refused. A bundle in a declared checkout is sealed strict. A
+// include directives are followed and their keys pinned; only one the kit cannot follow (a target in the work tree, a
+// cycle) or `core.sshCommand` is refused. A bundle in a declared checkout is sealed strict. A
 // refusal is okfit's `RepositoryConfigRefusedError`, its keys redacted. Real git in temp directories, under the kit's
 // `GitFixture` environment.
 
@@ -53,6 +54,14 @@ const repoWith = (keys: ReadonlyArray<readonly [string, string]>) =>
 		return { repo, bundleRoot: path.join(repo, "okf"), concept: path.join(repo, "okf", "a.md") };
 	});
 
+/** Adds `keys` to the local config of a repository `repoWith` already made, returning its bundle paths. */
+const repoWithAt = (repo: string, keys: ReadonlyArray<readonly [string, string]>) =>
+	Effect.gen(function* () {
+		const path = yield* Path.Path;
+		for (const [key, value] of keys) yield* GitFixture.git(repo, ["config", "--local", key, value]);
+		return { repo, bundleRoot: path.join(repo, "okf"), concept: path.join(repo, "okf", "a.md") };
+	});
+
 /** The generated-mode plan, which walks the unstamped concept's history: every read runs in the bundle's repository. */
 const plan = (bundleRoot: string, checkout: Option.Option<string> | "no-entry") =>
 	planSync({
@@ -84,16 +93,35 @@ layer(TrustLayer)("strict by default, pin only for the consumer's own repository
 			}),
 	);
 
-	it.effect(
-		"an include directive in the consumer's repository is refused even in pin mode, named, value never printed",
-		() =>
-			Effect.gen(function* () {
-				const { bundleRoot } = yield* repoWith([...ORDINARY, ["include.path", "/nowhere/extra.cfg"]]);
-				const refused = yield* Effect.flip(plan(bundleRoot, Option.none()));
-				assert.deepStrictEqual(refusedKeysOf(refused), ["include.path"]);
-				assert.include(refused.message, "include.path");
-				assert.notInclude(refused.message, "/nowhere/extra.cfg");
-			}),
+	it.effect("actions/checkout's credential includeIf keys: the consumer's plan follows them and reads (#1518)", () =>
+		Effect.gen(function* () {
+			const fs = yield* FileSystem.FileSystem;
+			const path = yield* Path.Path;
+			const outside = yield* fs.realPath(yield* fs.makeTempDirectoryScoped({ prefix: "okfit-creds-" }));
+			const creds = path.join(outside, "git-credentials.config");
+			yield* fs.writeFileString(creds, '[http "https://github.com/"]\n\textraheader = AUTHORIZATION: basic x\n');
+			const { repo } = yield* repoWith([]);
+			const gitDir = path.join(repo, ".git");
+			const { bundleRoot } = yield* repoWithAt(repo, [
+				...ORDINARY,
+				[`includeIf.gitdir:${gitDir}.path`, creds],
+				[`includeIf.gitdir:${gitDir}/worktrees/*.path`, creds],
+				["includeIf.gitdir:/github/workspace/.git.path", creds],
+				["includeIf.gitdir:/github/workspace/.git/worktrees/*.path", creds],
+			]);
+			const consumer = yield* plan(bundleRoot, Option.none());
+			assert.deepStrictEqual(consumer.result.generated.written, ["a"], "the concept was walked and stamped");
+		}),
+	);
+
+	it.effect("an include whose target is in the work tree is refused even in pin mode, named, value never printed", () =>
+		Effect.gen(function* () {
+			const { bundleRoot } = yield* repoWith([...ORDINARY, ["include.path", "../extra.cfg"]]);
+			const refused = yield* Effect.flip(plan(bundleRoot, Option.none()));
+			assert.deepStrictEqual(refusedKeysOf(refused), ["include.path"]);
+			assert.include(refused.message, "include.path");
+			assert.notInclude(refused.message, "extra.cfg");
+		}),
 	);
 
 	it.effect("a credential in a refused key name never reaches the error's keys or message", () =>
