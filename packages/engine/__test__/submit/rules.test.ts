@@ -49,6 +49,10 @@ describe("checkRules", () => {
 			checkRules(policy(), summary(signed)).map((m) => m.code),
 			["signing-required"],
 		);
+		// The message names the [contribute] key as the config spells it.
+		const [mismatch] = checkRules(policy(), summary(signed));
+		assert.include(mismatch?.message ?? "", "signed = true in [contribute]");
+		assert.notInclude(mismatch?.message ?? "", " sign = true in [contribute]");
 	});
 
 	it("a pull-request flow with signatures required and sign: true has no mismatch", () => {

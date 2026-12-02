@@ -46,7 +46,7 @@ export const checkRules = (policy: SubmitPolicy, rules: RulesSummary): ReadonlyA
 	if (rules.signedCommits && !policy.sign) {
 		mismatches.push({
 			code: "signing-required",
-			message: "the branch rules require signed commits; enable signing in [submit] or sign = true in [contribute]",
+			message: "the branch rules require signed commits; enable signing in [submit] or signed = true in [contribute]",
 		});
 	}
 	return mismatches;

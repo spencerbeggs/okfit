@@ -39,7 +39,7 @@ describe("context JSON: checkouts[].submit", () => {
 				sign: true,
 				rules: "checked" as const,
 				mismatches: [
-					"the branch rules require signed commits; enable signing in [submit] or sign = true in [contribute]",
+					"the branch rules require signed commits; enable signing in [submit] or signed = true in [contribute]",
 				],
 			};
 			const encoded = envelopeOf([checkout({ submit })]);
