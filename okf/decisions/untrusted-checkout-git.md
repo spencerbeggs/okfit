@@ -1,7 +1,7 @@
 ---
 type: Decision
 title: Git inside a mounted checkout runs untrusted and acts only on a config it can vouch for
-description: "Every git command okfit runs inside an existing checkout uses the kit's untrusted mode, and a checkout whose local git config holds any key outside an allow-list of what git writes for a clone, submodule or sparse checkout is skipped as local-config; the origin must equal the configured URL, nothing recurses into nested submodules and ext:: and fd:: URLs are refused. okfit bundles submit runs the same allow-list first, and adds signing config from global and system scope only."
+description: "Every git command okfit runs inside an existing checkout uses the kit's untrusted mode, and a checkout whose local git config holds any key outside an allow-list of what git writes for a clone, submodule or sparse checkout is skipped as local-config; the origin must equal the configured URL, nothing recurses into nested submodules and ext:: and fd:: URLs are refused. okfit bundles submit runs the same allow-list first, and adds signing config from global and system scope only. The consumer's own repository is read in the mode's pin form, which refuses only includes and core.sshCommand."
 tags:
   - security
   - architecture
@@ -14,13 +14,17 @@ sources:
     title: inCheckout, the untrusted mode with GIT_NO_LAZY_FETCH, and the replay worktree.
   - resource: ../../packages/engine/src/mounts/run.ts
     title: How a checkout the boundary resolver refused gets no git command at all.
+  - resource: ../../packages/profiles/src/RepositoryGit.ts
+    title: inConsumerRepository (the pin form, the consumer's own repository) and inDeclaredCheckout (strict).
+  - resource: ../../packages/engine/src/config/checkoutReads.ts
+    title: How a bundle in a declared checkout gets the strict mode back around the consumer-side reads.
 generated:
   by: okfit/claude-code
-  at: 2026-12-01T22:01:22Z
+  at: 2026-12-02T01:31:58Z
 status: stable
 x-okfit-integrity:
   generated:
-    body: de4f16a18f165d80
+    body: 222d711875235234
   verified:
     by: human:spencer
     at: 2026-11-30T20:02:35Z
@@ -50,7 +54,28 @@ one resolver replaced them.
   hooks, fsmonitor and `ext::` transports and neutralises filters and proxies. A
   fresh clone or submodule add runs before the checkout exists and does not need
   it. okfit also runs the consumer's own read-only git under it, because a cloned
-  repository's config is as untrusted as a mounted one.
+  repository's config is as untrusted as a mounted one, but in the mode's pin
+  form (see below).
+- **Two allow-lists in a checkout, pins alone in the consumer's repository.**
+  Since `@effected/git` round 3 the strict mode holds a repository's local and
+  worktree config to the kit's own allow-list and refuses one with any other key
+  (`GitCommandError`, `kind: "refused"`, `reason: "repository-config"`, the key
+  names in `keys`, never values); a remote or submodule address must be a
+  network one. okfit's own list (`ALLOWED_KEYS`) stays and runs first, so a
+  checkout is held to both, and either refusal skips it as `local-config` (or,
+  in submit, refuses it as `untrusted-config`; a local origin is `local-remote`).
+  Ordinary repositories carry keys neither list admits (a commit template, an
+  editor extension's branch notes, a tool's own section), so the consumer's own
+  repository is read with `repositoryConfig: "pin"` (`inConsumerRepository` in
+  `@okfit/profiles`): the pins still keep every program its config names from
+  running, and only what no pin reaches is refused, naming the keys: an
+  `include.*` or `includeIf.*` directive, whose condition can switch on in
+  another context, and `core.sshCommand`. A bundle that sits in a declared
+  checkout gets the strict mode back around the same reads (`inDeclaredCheckout`,
+  which the kit lets no nested pin scope relax), and so does submit's
+  regeneration of its replay worktree. A checkout cloned from a local path or
+  `file://` URL is therefore cloned but skipped `local-config`
+  (`remote.origin.url`) from then on.
 - **No superproject command descends into a checkout.** `git status`, `git diff` of the work tree and
   anything else that walks gitlinks run the nested repositories' own programs (`core.fsmonitor`, a
   `post-index-change` hook), including a checkout this run skipped, and it happens in the consumer's
