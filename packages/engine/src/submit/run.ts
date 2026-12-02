@@ -322,18 +322,17 @@ export const submitCheckouts = Effect.fn("okfit/submit/submitCheckouts")(functio
 	const scope = yield* Effect.scope;
 	// The consumer named in a knowledge commit's trailer: only one GitHub says is public, read once per run. A private
 	// consumer's name must never land in another repository's history, so anything short of public names nobody.
-	let consumer: Option.Option<Option.Option<string>> = Option.none();
+	let consumer: Option.Option<string> | undefined;
 	const consumerFor = (client: GitHubClient["Service"]) =>
-		Option.isSome(consumer)
-			? Effect.succeed(consumer.value)
+		consumer !== undefined
+			? Effect.succeed(consumer)
 			: Option.match(set.repo, {
-					onNone: () => Effect.succeed(Option.none<string>()),
-					onSome: (repo) =>
-						isPublicRepository(repo).pipe(
-							Effect.provideService(GitHubClient, client),
-							Effect.map((open) => (open ? Option.some(repo) : Option.none<string>())),
-						),
-				}).pipe(Effect.tap((named) => Effect.sync(() => (consumer = Option.some(named)))));
+					onNone: () => Effect.succeed(false),
+					onSome: (repo) => isPublicRepository(repo).pipe(Effect.provideService(GitHubClient, client)),
+				}).pipe(
+					Effect.map((open) => (open ? set.repo : Option.none<string>())),
+					Effect.tap((named) => Effect.sync(() => (consumer = named))),
+				);
 
 	// One token and one client per run, asked for by the first checkout that needs them.
 	let token: Option.Option<Result.Result<Redacted.Redacted<string>, SubmitRefusal>> = Option.none();
