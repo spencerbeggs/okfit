@@ -2,10 +2,11 @@ import { Git } from "@effected/git";
 import type { GitSpawn } from "@effected/git/testing";
 import { GitFixture } from "@effected/git/testing";
 import { Effect, FileSystem, Layer, Path } from "effect";
+import { GitFixtureRewrite } from "./network.js";
 import { TestPlatform } from "./platform.js";
 
 /** Real `Git`, `GitHistory`-free, under the kit's isolated fixture environment, with a real platform. */
-export const GitFixtureLayer = Layer.mergeAll(Git.layer, GitFixture.layer).pipe(Layer.provideMerge(TestPlatform));
+export const GitFixtureLayer = Layer.mergeAll(Git.layer, GitFixtureRewrite).pipe(Layer.provideMerge(TestPlatform));
 
 /**
  * A repository at `<dir>/<name>` holding `files` in one commit (paths relative to the repository root), whose own

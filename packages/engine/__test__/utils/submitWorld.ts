@@ -12,12 +12,13 @@ import { resolveBundleSet } from "../../src/config/set.js";
 import type { SubmitOptions } from "../../src/submit/index.js";
 import { InFlightRecord, SubmitGitHub } from "../../src/submit/index.js";
 import { testEnv } from "./configEnv.js";
+import { GitFixtureRewrite, networkUrl } from "./network.js";
 import { TestPlatform } from "./platform.js";
 import { resolvedAt } from "./set.js";
 import { fakePulls } from "./submit.js";
 
 /** Git, the profiles' history reader, the config environment and the in-flight record over the live platform. */
-export const submitPlatform = Layer.mergeAll(Git.layer, GitHistory.layer, GitFixture.layer, InFlightRecord.layer).pipe(
+export const submitPlatform = Layer.mergeAll(Git.layer, GitHistory.layer, GitFixtureRewrite, InFlightRecord.layer).pipe(
 	Layer.provideMerge(testEnv),
 	Layer.provideMerge(TestPlatform),
 );
@@ -93,9 +94,11 @@ const consumerState = (dir: string) =>
 
 /**
  * A consumer repository declaring the writable clone `kb` of a local bare remote seeded with {@link knowledgeFiles}.
- * `contribute` is the remote root config's `[contribute]` body (`null`: no table).
+ * `contribute` is the remote root config's `[contribute]` body (`null`: no table). The checkout and its declaration name
+ * the remote by its network-looking address (`networkUrl`), which the user-scope rewrite maps back to the bare
+ * repository; `localOrigin` wires both to the bare repository's own `file://` URL instead.
  */
-export const makeWorld = (contribute: string | null = "") =>
+export const makeWorld = (contribute: string | null = "", options: { readonly localOrigin?: boolean } = {}) =>
 	Effect.gen(function* () {
 		const fs = yield* FileSystem.FileSystem;
 		const path = yield* Path.Path;
@@ -103,16 +106,18 @@ export const makeWorld = (contribute: string | null = "") =>
 		const remote: LocalRemote = yield* GitFixture.makeRemote(dir, knowledgeFiles(contribute));
 		const consumer = path.join(dir, "consumer");
 		const checkout = path.join(consumer, "kb");
+		const url = options.localOrigin === true ? remote.url : networkUrl(remote.url);
 		yield* fs.makeDirectory(consumer, { recursive: true });
 		yield* GitFixture.git(consumer, ["init", "-q", "-b", "main"]);
 		yield* fs.writeFileString(
 			path.join(consumer, "okfit.toml"),
-			`[checkouts.kb]\nrepo = "o/kb"\nurl = "${remote.url}"\nkind = "clone"\npath = "kb"\naccess = "read-write"\n`,
+			`[checkouts.kb]\nrepo = "o/kb"\nurl = "${url}"\nkind = "clone"\npath = "kb"\naccess = "read-write"\n`,
 		);
 		yield* fs.writeFileString(path.join(consumer, ".gitignore"), "kb/\n");
 		yield* GitFixture.git(consumer, ["add", "-A"]);
 		yield* GitFixture.git(consumer, ["commit", "-q", "-m", "consumer"]);
 		yield* GitFixture.git(consumer, ["clone", "-q", remote.url, checkout]);
+		if (url !== remote.url) yield* GitFixture.git(checkout, ["remote", "set-url", "origin", url]);
 		const consumerBefore = yield* consumerState(consumer);
 
 		const set = Effect.gen(function* () {
@@ -169,7 +174,7 @@ export const makeWorld = (contribute: string | null = "") =>
 		};
 	});
 
-/** Submit options for `topic`: a fixed title, an injected token (no gh or environment is asked), local remotes allowed. */
+/** Submit options for `topic`: a fixed title and an injected token (no gh or environment is asked). */
 export const optionsFor = (topic: string, over: Partial<SubmitOptions> = {}): SubmitOptions => ({
 	names: [],
 	topic,
@@ -177,8 +182,6 @@ export const optionsFor = (topic: string, over: Partial<SubmitOptions> = {}): Su
 	body: Option.none(),
 	check: false,
 	token: Option.some(Redacted.make("injected-test-token")),
-	// The fixture remote is a local bare repository; only a test turns this on.
-	allowLocalRemote: true,
 	...over,
 });
 

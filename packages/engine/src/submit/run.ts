@@ -1,10 +1,10 @@
-import { Git, GitRemote, NonFastForwardError } from "@effected/git";
+import { Git, GitCommandError, GitRemote, NonFastForwardError } from "@effected/git";
 import { GitHubClient, PullRequest, Repo } from "@effected/github";
 import { Context, DateTime, Effect, Layer, Option, Path, Redacted, Result } from "effect";
 import type { BundleSet, CheckoutEntry } from "../config/set.js";
-import { CONTROL, MountGitError, refusedConfigKeys, sameRemoteOf } from "../mounts/plumbing.js";
+import { MountGitError, kitRefusedKeys, refusedConfigKeys, sameRemoteOf } from "../mounts/plumbing.js";
 import { UnknownCheckoutError, fetchUrl } from "../mounts/run.js";
-import { ReplayConflict, collectEdits, inCheckout as untrusted } from "./edits.js";
+import { ReplayConflict, collectEdits, inCheckout as untrusted, untrustedConfigMessage } from "./edits.js";
 import { followedOffline } from "./followed.js";
 import type { PullRequestStanding } from "./github.js";
 import { SubmitGitHub, classify, resolveToken } from "./github.js";
@@ -42,12 +42,6 @@ export interface SubmitOptions {
 	readonly check: boolean;
 	/** A token to use before `GH_TOKEN`, `GITHUB_TOKEN` and `gh auth token`. */
 	readonly token: Option.Option<Redacted.Redacted<string>>;
-	/**
-	 * Let a checkout whose `origin` is a local path or a `file://` URL submit. Default `false`: a push to a local
-	 * repository runs that repository's own hooks (its `receive-pack` reads its own config, which no `-c` pin
-	 * reaches), so only a test harness over a fixture remote turns this on.
-	 */
-	readonly allowLocalRemote?: boolean;
 }
 
 /**
@@ -215,6 +209,9 @@ const scrubber =
 		return out;
 	};
 
+const LOCAL_REMOTE_MESSAGE =
+	"the checkout's origin is not a network remote (a repository on this machine, or a helper transport); okfit submits only to a network remote, because a push to a local repository runs its own hooks";
+
 /** The outcome for a failure that got past the preflight: a typed error of a step, never a defect. */
 const outcomeOf = (checkout: string, scrub: (text: string) => string, error: unknown): SubmitOutcome => {
 	if (error instanceof Stop) return error.outcome;
@@ -229,6 +226,24 @@ const outcomeOf = (checkout: string, scrub: (text: string) => string, error: unk
 	if (error instanceof NonFastForwardError) return { _tag: "Conflict", checkout, paths: [] };
 	if (error instanceof MountGitError && error.operation === "untrusted-config") {
 		return { _tag: "Refused", checkout, code: "untrusted-config", message: scrub(error.message) };
+	}
+	// The kit's untrusted mode refusing a step on its own: the config it will not run under (key names only, never
+	// values), a push whose destination git resolves to this machine, or a work tree moved away from the checkout.
+	if (error instanceof GitCommandError && error.kind === "refused") {
+		if (error.reason === "repository-config") {
+			return {
+				_tag: "Refused",
+				checkout,
+				code: "untrusted-config",
+				message: scrub(untrustedConfigMessage(kitRefusedKeys(error) ?? [])),
+			};
+		}
+		if (error.reason === "repository-local-remote") {
+			return { _tag: "Refused", checkout, code: "local-remote", message: LOCAL_REMOTE_MESSAGE };
+		}
+		if (error.reason === "work-tree-moved") {
+			return { _tag: "Failed", checkout, operation: "work-tree-moved", message: scrub(error.message) };
+		}
 	}
 	const tagged = error as { readonly _tag?: unknown; readonly operation?: unknown; readonly message?: unknown };
 	return {
@@ -312,12 +327,13 @@ export const submitCheckouts = Effect.fn("okfit/submit/submitCheckouts")(functio
 				}
 
 				const keys = yield* refusedConfigKeys(dir).pipe(untrusted);
+				// `remote.origin.url` is on okfit's own list, so refused alone it is the kit's network-only rule: the origin
+				// is a local path, a `file://` URL or a helper transport.
+				if (keys.length > 0 && keys.every((key) => key.toLowerCase() === "remote.origin.url")) {
+					return yield* refused(name, "local-remote", LOCAL_REMOTE_MESSAGE);
+				}
 				if (keys.length > 0) {
-					return yield* refused(
-						name,
-						"untrusted-config",
-						`the checkout's own git config sets ${keys.map((key) => [...key].map((char) => (CONTROL.test(char) ? "?" : char)).join("")).join(", ")}, which okfit will not run git under`,
-					);
+					return yield* refused(name, "untrusted-config", untrustedConfigMessage(keys));
 				}
 				const origin = yield* git.remoteUrl(dir, { asWritten: true }).pipe(untrusted);
 				const expected = fetchUrl(checkout, (relative) => path.resolve(set.projectRoot, relative));
@@ -329,15 +345,9 @@ export const submitCheckouts = Effect.fn("okfit/submit/submitCheckouts")(functio
 					);
 				}
 				const url = origin.value;
-				if (
-					options.allowLocalRemote !== true &&
-					Option.isSome(Option.flatMap(GitRemote.parse(url), GitRemote.localPath))
-				) {
-					return yield* refused(
-						name,
-						"local-remote",
-						"the checkout's origin is a repository on this machine; okfit submits only to a network remote, because a push to a local repository runs its own hooks",
-					);
+				// The kit refuses a local origin first (the key check above); this stays as defence in depth.
+				if (Option.isSome(Option.flatMap(GitRemote.parse(url), GitRemote.localPath))) {
+					return yield* refused(name, "local-remote", LOCAL_REMOTE_MESSAGE);
 				}
 				const operation = yield* git.operationInProgress(dir).pipe(untrusted);
 				if (Option.isSome(operation)) {

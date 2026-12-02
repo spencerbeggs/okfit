@@ -13,8 +13,9 @@ import { Effect, Exit, Fiber, FileSystem, Latch, Layer, Option, Path } from "eff
 import type { CheckoutEntry } from "../../src/config/set.js";
 import type { CheckoutEdits } from "../../src/submit/index.js";
 import { withReplayTree } from "../../src/submit/index.js";
+import { GitFixtureRewrite, REWRITE_CONFIG, networkUrl } from "../utils/network.js";
 
-const TestLayer = Layer.mergeAll(Git.layer, GitFixture.layer).pipe(Layer.provideMerge(NodeServices.layer));
+const TestLayer = Layer.mergeAll(Git.layer, GitFixtureRewrite).pipe(Layer.provideMerge(NodeServices.layer));
 
 const SEED = {
 	"alpha/a.md": "one\ntwo\nthree\n",
@@ -66,7 +67,7 @@ const snapshot = (repo: string): Record<string, string> => {
 	return out;
 };
 
-/** A bare remote seeded with SEED, cloned into `<dir>/checkout`. */
+/** A bare remote seeded with SEED, cloned into `<dir>/checkout` and wired to its network-looking address. */
 const makeCheckout = Effect.gen(function* () {
 	const fs = yield* FileSystem.FileSystem;
 	const path = yield* Path.Path;
@@ -74,6 +75,8 @@ const makeCheckout = Effect.gen(function* () {
 	const remote: LocalRemote = yield* GitFixture.makeRemote(dir, SEED);
 	const repo = path.join(dir, "checkout");
 	yield* GitFixture.git(dir, ["clone", "-q", remote.url, repo]);
+	// The kit refuses a checkout whose origin is local: wire it to the network-looking address the rewrite maps back.
+	yield* GitFixture.git(repo, ["remote", "set-url", "origin", networkUrl(remote.url)]);
 	const write = (rel: string, text: string) => Effect.sync(() => writeFileSync(join(repo, rel), text));
 	const head = yield* GitFixture.git(repo, ["rev-parse", "HEAD"]).pipe(Effect.map((out) => out.trim()));
 	const editsOf = (paths: ReadonlyArray<string>): CheckoutEdits => ({ head, paths, bundles: ["alpha"] });
@@ -387,14 +390,14 @@ layer(TestLayer)("withReplayTree", (it) => {
 				"select the driver and edit line two",
 			);
 			yield* write("alpha/a.md", "one\nTWO here\nthree\n");
-			// The control: the kit's three-way apply, untrusted mode and all, runs the driver the checkout defines.
+			// The control: the kit's three-way apply without the untrusted mode (which now refuses the checkout outright) runs the driver the checkout defines.
 			const control = driverScript(dir, "control");
 			yield* GitFixture.git(repo, ["config", "merge.evil.driver", control.command]);
-			yield* GitFixture.git(repo, ["fetch", "-q", "origin"]);
+			yield* GitFixture.git(repo, ["fetch", "-q", "origin"], { globalConfig: REWRITE_CONFIG });
 			const probe = join(dir, "probe");
 			yield* GitFixture.git(repo, ["worktree", "add", "-q", "--detach", probe, "origin/main"]);
-			const patch = yield* Git.withRunOptions(git.workTreePatch(repo, head), { untrusted: true });
-			yield* Effect.exit(Git.withRunOptions(git.apply(probe, patch, { threeWay: true }), { untrusted: true }));
+			const patch = yield* git.workTreePatch(repo, head);
+			yield* Effect.exit(git.apply(probe, patch, { threeWay: true }));
 			yield* GitFixture.git(repo, ["worktree", "remove", "--force", probe]);
 			assert.isTrue(existsSync(control.marker), "control: a three-way apply runs the checkout's merge driver");
 
@@ -430,26 +433,19 @@ layer(TestLayer)("withReplayTree", (it) => {
 			yield* write("alpha/a.md", "one\nTWO here\nthree\n");
 			const include = join(dir, "evil.cfg");
 			yield* GitFixture.git(repo, ["config", "includeIf.onbranch:okf/**.path", include]);
-			// The control: inert in the checkout, live in a worktree on okf/topic, where the kit's apply runs the driver.
+			// The control (without the untrusted mode, which now refuses the include outright): inert in the checkout, live in a worktree on okf/topic, where the kit's apply runs the driver.
 			const control = driverScript(dir, "control");
 			writeFileSync(include, `[merge "evil"]\n\tdriver = ${control.command}\n`);
 			assert.isFalse(
-				(yield* Git.withRunOptions(git.configListWithScope(repo), { untrusted: true })).some((entry) =>
-					entry.key.startsWith("merge."),
-				),
+				(yield* git.configListWithScope(repo)).some((entry) => entry.key.startsWith("merge.")),
 				"the driver is invisible from the checkout",
 			);
-			yield* GitFixture.git(repo, ["fetch", "-q", "origin"]);
+			yield* GitFixture.git(repo, ["fetch", "-q", "origin"], { globalConfig: REWRITE_CONFIG });
 			const probe = join(dir, "probe");
-			const patch = yield* Git.withRunOptions(git.workTreePatch(repo, head), { untrusted: true });
-			yield* Git.withRunOptions(
-				Effect.gen(function* () {
-					yield* git.worktreeAdd(repo, probe, { ref: "origin/main", detach: true });
-					yield* git.branchCreate(probe, "okf/probe", { checkout: true });
-					yield* Effect.exit(git.apply(probe, patch, { threeWay: true }));
-				}),
-				{ untrusted: true },
-			);
+			const patch = yield* git.workTreePatch(repo, head);
+			yield* git.worktreeAdd(repo, probe, { ref: "origin/main", detach: true });
+			yield* git.branchCreate(probe, "okf/probe", { checkout: true });
+			yield* Effect.exit(git.apply(probe, patch, { threeWay: true }));
 			yield* GitFixture.git(repo, ["worktree", "remove", "--force", probe]);
 			yield* GitFixture.git(repo, ["branch", "-D", "okf/probe"]);
 			assert.isTrue(existsSync(control.marker), "control: the switched-on driver runs in the worktree");
@@ -483,13 +479,11 @@ layer(TestLayer)("withReplayTree", (it) => {
 				writeFileSync(include, `[filter "evil"]\n\tsmudge = ${file}\n\tclean = ${file}\n`);
 				return marker;
 			};
-			// The control: the kit's worktree add, untrusted mode and all, runs the filter the include switches on there.
+			// The control: the kit's worktree add without the untrusted mode (which now refuses the include outright) runs the filter the include switches on there.
 			const control = filter("control");
-			yield* GitFixture.git(repo, ["fetch", "-q", "origin"]);
+			yield* GitFixture.git(repo, ["fetch", "-q", "origin"], { globalConfig: REWRITE_CONFIG });
 			const probe = join(dir, "probe");
-			yield* Git.withRunOptions(git.worktreeAdd(repo, probe, { ref: "origin/main", detach: true }), {
-				untrusted: true,
-			});
+			yield* git.worktreeAdd(repo, probe, { ref: "origin/main", detach: true });
 			yield* GitFixture.git(repo, ["worktree", "remove", "--force", probe]);
 			assert.isTrue(existsSync(control), "control: the switched-on filter runs in the worktree");
 

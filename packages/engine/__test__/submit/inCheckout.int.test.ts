@@ -8,6 +8,7 @@ import { GitFixture } from "@effected/git/testing";
 import { Effect, FileSystem, Layer, Path } from "effect";
 import { ChildProcessSpawner } from "effect/process";
 import { inCheckout } from "../../src/submit/edits.js";
+import { GitFixtureRewrite } from "../utils/network.js";
 
 const seen: Array<Readonly<Record<string, unknown>>> = [];
 
@@ -22,7 +23,7 @@ const recording = Layer.effect(ChildProcessSpawner.ChildProcessSpawner)(
 	}),
 ).pipe(Layer.provide(NodeServices.layer));
 
-const TestLayer = Layer.mergeAll(Git.layer, GitFixture.layer).pipe(
+const TestLayer = Layer.mergeAll(Git.layer, GitFixtureRewrite).pipe(
 	Layer.provide(recording),
 	Layer.provideMerge(NodeServices.layer),
 );

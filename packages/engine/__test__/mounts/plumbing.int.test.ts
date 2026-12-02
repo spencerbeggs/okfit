@@ -24,6 +24,7 @@ import {
 	submoduleSpec,
 	treeBytes,
 } from "../utils/mounts.js";
+import { networkUrl } from "../utils/network.js";
 import { gitOut, gitRun, makeRemote } from "../utils/remotes.js";
 
 type RepoState = Extract<MountState, { _tag: "Repository" }>;
@@ -211,12 +212,12 @@ layer(PlumbingLive)("MountPlumbing: mount a submodule", (it) => {
 			const other = yield* makeRemote(w.dir, { "o.md": "o\n" }, { name: "other" });
 			yield* plumbing.mount(submoduleSpec(w));
 			const gitmodules = yield* fs.readFileString(join(w.superRoot, ".gitmodules"));
-			const spec = submoduleSpec(w, { url: other.url });
+			const spec = submoduleSpec(w, { url: networkUrl(other.url) });
 			const out = yield* unchanged(spec.path, plumbing.mount(spec));
 			assert.strictEqual(out.action, "skipped");
 			assert.strictEqual(reasonOf(out), "url-mismatch");
 			assert.strictEqual(yield* fs.readFileString(join(w.superRoot, ".gitmodules")), gitmodules);
-			assert.deepStrictEqual(repo(out.state).urlMismatch, some(w.remote.url));
+			assert.deepStrictEqual(repo(out.state).urlMismatch, some(networkUrl(w.remote.url)));
 			const update = yield* plumbing.update(spec);
 			assert.strictEqual(reasonOf(update), "url-mismatch");
 		}),
@@ -227,7 +228,7 @@ layer(PlumbingLive)("MountPlumbing: mount a submodule", (it) => {
 			const plumbing = yield* MountPlumbing;
 			const w = yield* makeWorld;
 			yield* plumbing.mount(submoduleSpec(w));
-			const out = yield* plumbing.mount(submoduleSpec(w, { url: `${w.remote.url}/` }));
+			const out = yield* plumbing.mount(submoduleSpec(w, { url: `${networkUrl(w.remote.url)}/` }));
 			assert.strictEqual(out.action, "unchanged");
 		}),
 	);
@@ -874,7 +875,7 @@ layer(PlumbingLive)("MountPlumbing: a checkout's own config is not trusted", (it
 	);
 
 	it.effect(
-		"a config key holding `=` is neutralised, not refused: the checkout reads, is skipped, and the filter never runs",
+		"a config key holding `=` is refused by the kit before any read: named, skipped, and the filter never runs",
 		() =>
 			Effect.gen(function* () {
 				const fs = yield* FileSystem.FileSystem;
@@ -895,7 +896,8 @@ layer(PlumbingLive)("MountPlumbing: a checkout's own config is not trusted", (it
 				rmSync(mark, { force: true });
 				const inspected = repo(yield* plumbing.inspect(spec, { fetch: false }));
 				assert.deepStrictEqual(inspected.localConfig, ["filter.a=b.clean"]);
-				assert.isTrue(inspected.dirty);
+				// The kit's allow-list refuses the repository before any spawn, so nothing about the work tree is read.
+				assert.isFalse(inspected.dirty);
 				const updated = yield* plumbing.update(spec);
 				assert.strictEqual(reasonOf(updated), "local-config");
 				assert.isFalse(existsSync(mark), "the filter program never ran");

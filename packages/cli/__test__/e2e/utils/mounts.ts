@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { GitFixture } from "@effected/git/testing";
 import { BundlesEnvelope } from "@okfit/engine";
 import { Effect, Schema } from "effect";
-import { gitEnv } from "../../utils/remotes.js";
+import { REWRITE_CONFIG, gitEnv } from "../../utils/remotes.js";
 import { snapshot } from "./escape.js";
 import type { Sandbox } from "./fixtures.js";
 import type { OkfitRun } from "./okfit.js";
@@ -18,6 +18,8 @@ export const isolatedEnv = (
 ): Record<string, string> => ({
 	...sandbox.env,
 	...GitFixture.env,
+	// The user scope is the network rewrite, so a checkout wired to its network-looking address reaches its bare remote.
+	GIT_CONFIG_GLOBAL: REWRITE_CONFIG,
 	...extra,
 });
 

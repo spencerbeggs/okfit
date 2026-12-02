@@ -47,7 +47,7 @@ describe("okfit bundles submit", () => {
 			yield* Effect.promise(async () => {
 				await writeFile(
 					join(sandbox.cwd, "okfit.toml"),
-					`repo = "acme/app"\n\n[checkouts.kb]\nrepo = "acme/kb"\nurl = "${remote.url}"\npath = "kb"\nkind = "clone"\naccess = "read-write"\n`,
+					`repo = "acme/app"\n\n[checkouts.kb]\nrepo = "acme/kb"\nurl = "${remote.fileUrl}"\npath = "kb"\nkind = "clone"\naccess = "read-write"\n`,
 				);
 				await writeFile(join(sandbox.cwd, ".gitignore"), "kb/\n");
 				git(sandbox.cwd, ["init", "-q", "-b", "main"]);

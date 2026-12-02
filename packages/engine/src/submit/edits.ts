@@ -2,7 +2,7 @@ import { relative, sep } from "node:path";
 import { Git, GitRef } from "@effected/git";
 import { Effect, FileSystem, Option, Path, Schema } from "effect";
 import type { BundleSet, CheckoutEntry } from "../config/set.js";
-import { CONTROL, MountGitError, escapePattern, refusedConfigKeys } from "../mounts/plumbing.js";
+import { CONTROL, MountGitError, escapePattern, kitRefusedKeys, refusedConfigKeys } from "../mounts/plumbing.js";
 
 /**
  * What a writable checkout's working tree holds beyond `HEAD`, once the generated files are set aside.
@@ -76,6 +76,7 @@ export const collectEdits = (
 ): Effect.Effect<CheckoutEdits, MountGitError, Git> => {
 	const dir = checkout.real ?? checkout.path;
 	const fail = (operation: string) => (cause: { readonly message: string }) =>
+		untrustedConfig(checkout, cause) ??
 		new MountGitError({ checkout: checkout.path, operation, message: cause.message.split(dir).join("<checkout>") });
 	const roots = bundleRootsOf(checkout, set);
 
@@ -116,6 +117,26 @@ export class ReplayConflict extends Schema.TaggedError<ReplayConflict>()("Replay
 
 /** A key from the checkout's config, safe to print: its control characters (a terminal escape, a newline) as `?`. */
 const printable = (text: string): string => [...text].map((char) => (CONTROL.test(char) ? "?" : char)).join("");
+
+/**
+ * The `untrusted-config` refusal's message: the refused keys, printable, never their values.
+ *
+ * @internal
+ */
+export const untrustedConfigMessage = (keys: ReadonlyArray<string>): string =>
+	`the checkout's own git config sets ${keys.map(printable).join(", ")}, which okfit will not run git under`;
+
+const untrustedConfigError = (checkout: Pick<CheckoutEntry, "path">, keys: ReadonlyArray<string>) =>
+	new MountGitError({ checkout: checkout.path, operation: "untrusted-config", message: untrustedConfigMessage(keys) });
+
+/**
+ * The kit's untrusted mode refusing a step for the checkout's own config as the same `untrusted-config` refusal the
+ * allow-list gives; anything else is `undefined`.
+ */
+const untrustedConfig = (checkout: Pick<CheckoutEntry, "path">, cause: unknown): MountGitError | undefined => {
+	const keys = kitRefusedKeys(cause);
+	return keys === undefined ? undefined : untrustedConfigError(checkout, keys);
+};
 
 /**
  * Carries a checkout's edits into a temporary git worktree at `origin/<followed branch>` and runs `use` there.
@@ -168,12 +189,7 @@ export const withReplayTree = <A, E, R>(
 			// or filter `.gitattributes` would select, a URL rewrite or credential helper the fetch would use) is refused
 			// here, while it is still inert. A driver or filter in the user's own global or system config is theirs to run.
 			const refused = yield* refusedConfigKeys(dir).pipe(Effect.mapError(fail("config-list")));
-			if (refused.length > 0) {
-				return yield* refuse(
-					"untrusted-config",
-					`the checkout's own git config sets ${refused.map(printable).join(", ")}, which okfit will not run git under`,
-				);
-			}
+			if (refused.length > 0) return yield* untrustedConfigError(checkout, refused);
 			const head = yield* git.revParse(dir, "HEAD").pipe(Effect.mapError(fail("replay-head")));
 			if (head !== edits.head) return yield* new ReplayConflict({ checkout: checkout.path, paths: [] });
 			const nested = edits.paths.filter((entry) => entry.endsWith("/"));
@@ -250,6 +266,8 @@ export const withReplayTree = <A, E, R>(
 const failWith =
 	(checkout: Pick<CheckoutEntry, "path">, dir: string, tree: string, operation: string) =>
 	(cause: { readonly message: string }) => {
+		const refused = untrustedConfig(checkout, cause);
+		if (refused !== undefined) return refused;
 		const scrubbed = cause.message.split(dir).join("<checkout>");
 		return new MountGitError({
 			checkout: checkout.path,

@@ -1,6 +1,7 @@
 // The checkout programs over the REAL plumbing and real git: temp directories outside the repository, the kit's
-// `GitFixture` environment, local `file://` remotes, no network. Each checkout declares its `repo` as `owner/name` (the
-// identity) and its local remote in the `url` key, exactly as a consumer would.
+// `GitFixture` environment, local bare remotes reached through a network-looking address and the user-scope rewrite
+// (`utils/network.ts`), no network. Each checkout declares its `repo` as `owner/name` (the identity) and that address in
+// the `url` key, exactly as a consumer would.
 
 import { existsSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
@@ -9,6 +10,7 @@ import { assert, layer } from "@effect/vitest";
 import { bundlesEnvelope, inspectCheckouts, mountCheckouts, updateCheckouts } from "@okfit/engine";
 import { Effect, FileSystem, Option } from "effect";
 import { PlumbingLive, fingerprint, makeWorld } from "../utils/mounts.js";
+import { networkUrl } from "../utils/network.js";
 import { gitOut, makeRemote } from "../utils/remotes.js";
 import { setAt, writeTree } from "../utils/set.js";
 
@@ -23,18 +25,22 @@ const checkoutToml = (name: string, path: string, extra: string) =>
 const failure = <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.flip(effect);
 
 layer(PlumbingLive)("checkouts over real git", (it) => {
-	it.effect("mounts a submodule and a local-file clone from missing; resolving again sees their bundles present", () =>
+	it.effect("mounts a submodule and a clone from missing; resolving again sees their bundles present", () =>
 		Effect.gen(function* () {
 			const w = yield* makeWorld;
 			const subRemote = yield* makeRemote(w.dir, bundleFiles("sub-docs"), { name: "subremote" });
 			const cloneRemote = yield* makeRemote(w.dir, bundleFiles("clone-docs"), { name: "cloneremote" });
 			yield* writeTree(w.superRoot, {
 				"okfit.toml":
-					checkoutToml("subc", "vendor/subc", `kind = "submodule"\nbundles = ["sub-docs"]\nurl = "${subRemote.url}"`) +
+					checkoutToml(
+						"subc",
+						"vendor/subc",
+						`kind = "submodule"\nbundles = ["sub-docs"]\nurl = "${networkUrl(subRemote.url)}"`,
+					) +
 					checkoutToml(
 						"clonec",
 						"vendor/clonec",
-						`kind = "clone"\nbundles = ["clone-docs"]\nurl = "${cloneRemote.url}"`,
+						`kind = "clone"\nbundles = ["clone-docs"]\nurl = "${networkUrl(cloneRemote.url)}"`,
 					),
 			});
 			const before = yield* setAt(w.superRoot);
@@ -92,6 +98,43 @@ layer(PlumbingLive)("checkouts over real git", (it) => {
 		}),
 	);
 
+	it.effect(
+		"a clone declared by its local file:// url is cloned, then skipped local-config: the kit refuses a local origin",
+		() =>
+			Effect.gen(function* () {
+				const w = yield* makeWorld;
+				const remote = yield* makeRemote(w.dir, bundleFiles("clone-docs"), { name: "localremote" });
+				yield* writeTree(w.superRoot, {
+					"okfit.toml": checkoutToml(
+						"clonec",
+						"vendor/clonec",
+						`kind = "clone"\nbundles = ["clone-docs"]\nurl = "${remote.url}"`,
+					),
+				});
+				const mounted = yield* mountCheckouts(yield* setAt(w.superRoot), { names: [] });
+				// The clone runs before the checkout exists, outside the mode; everything after it runs inside, where the
+				// kit's untrusted mode refuses a checkout whose own `remote.origin.url` is a local address.
+				assert.strictEqual(
+					gitOut(join(w.superRoot, "vendor", "clonec"), ["rev-parse", "--is-inside-work-tree"]),
+					"true",
+				);
+				assert.deepStrictEqual(
+					mounted.map((r) => [Option.getOrUndefined(r.reason), Option.isNone(r.error)]),
+					[["local-config", true]],
+					"a skip, never an error",
+				);
+				const updated = yield* updateCheckouts(yield* setAt(w.superRoot), { names: [] });
+				assert.deepStrictEqual(
+					updated.map((r) => Option.getOrUndefined(r.reason)),
+					["local-config"],
+				);
+				assert.include(
+					Option.getOrElse(updated[0]?.detail ?? Option.none<string>(), () => ""),
+					"remote.origin.url",
+				);
+			}),
+	);
+
 	it.effect("a submodule outside the project root, or through a link that leaves it, writes nothing there", () =>
 		Effect.gen(function* () {
 			const w = yield* makeWorld;
@@ -106,7 +149,7 @@ layer(PlumbingLive)("checkouts over real git", (it) => {
 			const headBefore = gitOut(w.superRoot, ["rev-parse", "HEAD"]);
 			for (const path of ["../outside/sub", "link/sub"]) {
 				yield* writeTree(w.superRoot, {
-					"okfit.toml": checkoutToml("subc", path, `kind = "submodule"\nurl = "${remote.url}"`),
+					"okfit.toml": checkoutToml("subc", path, `kind = "submodule"\nurl = "${networkUrl(remote.url)}"`),
 				});
 				const set = yield* setAt(w.superRoot);
 				const error = yield* failure(mountCheckouts(set, { names: [] }));
@@ -124,7 +167,7 @@ layer(PlumbingLive)("checkouts over real git", (it) => {
 			const w = yield* makeWorld;
 			const remote = yield* makeRemote(w.dir, bundleFiles("clone-docs"), { name: "r" });
 			yield* writeTree(w.superRoot, {
-				"okfit.toml": checkoutToml("clonec", "vendor/clonec", `kind = "clone"\nurl = "${remote.url}"`),
+				"okfit.toml": checkoutToml("clonec", "vendor/clonec", `kind = "clone"\nurl = "${networkUrl(remote.url)}"`),
 			});
 			const set = yield* setAt(w.superRoot);
 			const entry = set.checkouts[0];
@@ -152,7 +195,7 @@ layer(PlumbingLive)("checkouts over real git", (it) => {
 				symlinkSync(elsewhere, join(w.superRoot, "link"));
 				const remote = yield* makeRemote(w.dir, bundleFiles("clone-docs"), { name: "r" });
 				yield* writeTree(w.superRoot, {
-					"okfit.toml": checkoutToml("clonec", "link/clonec", `kind = "clone"\nurl = "${remote.url}"`),
+					"okfit.toml": checkoutToml("clonec", "link/clonec", `kind = "clone"\nurl = "${networkUrl(remote.url)}"`),
 				});
 				const set = yield* setAt(w.superRoot);
 				const [report] = yield* mountCheckouts(set, { names: [] });
@@ -167,8 +210,8 @@ layer(PlumbingLive)("checkouts over real git", (it) => {
 			const good = yield* makeRemote(w.dir, bundleFiles("clone-docs"), { name: "good" });
 			yield* writeTree(w.superRoot, {
 				"okfit.toml":
-					checkoutToml("badc", "vendor-file/badc", `kind = "clone"\nurl = "${good.url}"`) +
-					checkoutToml("goodc", "vendor/goodc", `kind = "clone"\nurl = "${good.url}"`),
+					checkoutToml("badc", "vendor-file/badc", `kind = "clone"\nurl = "${networkUrl(good.url)}"`) +
+					checkoutToml("goodc", "vendor/goodc", `kind = "clone"\nurl = "${networkUrl(good.url)}"`),
 				// A regular file where the checkout's parent directory must go: git cannot create the path, a typed failure
 				// that is not an access refusal.
 				"vendor-file": "in the way\n",
@@ -230,8 +273,8 @@ layer(PlumbingLive)("checkouts over real git", (it) => {
 				const cloneRemote = yield* makeRemote(w.dir, bundleFiles("clone-docs"), { name: "cloneremote" });
 				yield* writeTree(w.superRoot, {
 					"okfit.toml":
-						checkoutToml("subc", "vendor/subc", `kind = "submodule"\nurl = "${subRemote.url}"`) +
-						checkoutToml("clonec", "vendor/clonec", `kind = "clone"\nurl = "${cloneRemote.url}"`),
+						checkoutToml("subc", "vendor/subc", `kind = "submodule"\nurl = "${networkUrl(subRemote.url)}"`) +
+						checkoutToml("clonec", "vendor/clonec", `kind = "clone"\nurl = "${networkUrl(cloneRemote.url)}"`),
 				});
 				const first = yield* setAt(w.superRoot);
 				yield* mountCheckouts(first, { names: ["subc"] });

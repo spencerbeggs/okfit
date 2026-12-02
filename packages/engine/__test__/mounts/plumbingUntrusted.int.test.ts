@@ -23,6 +23,7 @@ import {
 	writeMarkerScript,
 } from "../utils/mounts.js";
 import { withNested } from "../utils/nested.js";
+import { GitFixtureRewrite, REWRITE_CONFIG, networkUrl } from "../utils/network.js";
 import { gitOut, gitRun, makeRemote } from "../utils/remotes.js";
 
 type RepoState = Extract<MountState, { _tag: "Repository" }>;
@@ -127,8 +128,18 @@ const ALLOWED: ReadonlyArray<readonly [string, string]> = [
 	["init.defaultBranch", "main"],
 ];
 
+/** The keys of {@link ALLOWED} the kit's own allow-list refuses (round 3): okfit's list admits them, the pair does not. */
+const KIT_REFUSED: ReadonlySet<string> = new Set([
+	"core.eol",
+	"core.safecrlf",
+	"index.sparse",
+	"index.version",
+	"pull.ff",
+	"init.defaultBranch",
+]);
+
 layer(PlumbingLive)("MountPlumbing: the keys a person may set on a checkout do not skip it", (it) => {
-	for (const [key, value] of ALLOWED) {
+	for (const [key, value] of ALLOWED.filter(([key]) => !KIT_REFUSED.has(key))) {
 		it.effect(`${key} is allowed: update still fast-forwards`, () =>
 			Effect.gen(function* () {
 				const plumbing = yield* MountPlumbing;
@@ -139,6 +150,25 @@ layer(PlumbingLive)("MountPlumbing: the keys a person may set on a checkout do n
 				yield* w.remote.push({ "a/new.md": "n\n" }, "more");
 				assert.deepStrictEqual(repo(yield* plumbing.inspect(spec, { fetch: false })).localConfig, [], key);
 				assert.strictEqual((yield* plumbing.update(spec)).action, "fast-forwarded");
+			}),
+		);
+	}
+
+	// okfit's own list admits these, the kit's allow-list (the first layer of its untrusted mode) does not: the checkout is
+	// skipped `local-config` with the key named, the kit's refusal read as the answer. The pair of lists is the stricter one.
+	for (const [key, value] of ALLOWED.filter(([key]) => KIT_REFUSED.has(key))) {
+		it.effect(`${key} is on okfit's list but the kit refuses it: skipped local-config, key named`, () =>
+			Effect.gen(function* () {
+				const plumbing = yield* MountPlumbing;
+				const w = yield* makeWorld;
+				const spec = cloneSpec(w);
+				yield* plumbing.mount(spec);
+				gitOut(spec.path, ["config", "--local", key, value]);
+				yield* w.remote.push({ "a/new.md": "n\n" }, "more");
+				assert.deepStrictEqual(repo(yield* plumbing.inspect(spec, { fetch: false })).localConfig, [key.toLowerCase()]);
+				const out = yield* plumbing.update(spec);
+				assert.strictEqual(reasonOf(out), "local-config");
+				assert.include(detailOf(out), key.toLowerCase());
 			}),
 		);
 	}
@@ -169,9 +199,14 @@ layer(PlumbingLive)("MountPlumbing: the keys a person may set on a checkout do n
 					yield* plumbing.mount(spec);
 					gitOut(spec.path, ["config", "--local", key, value]);
 					yield* w.remote.push({ "a/new.md": "n\n" }, "more");
+					const tracked = gitOut(spec.path, ["rev-parse", "refs/remotes/origin/main"]);
 					const state = repo(yield* plumbing.inspect(spec, { fetch: true }));
 					assert.deepStrictEqual(state.localConfig, [key.toLowerCase()]);
-					assert.strictEqual(state.behind, 0, "inspect did not fetch");
+					assert.strictEqual(
+						gitOut(spec.path, ["rev-parse", "refs/remotes/origin/main"]),
+						tracked,
+						"inspect did not fetch",
+					);
 					for (const run of [plumbing.update(spec), plumbing.mount(spec)]) {
 						const out = yield* run;
 						assert.strictEqual(reasonOf(out), "local-config");
@@ -182,17 +217,23 @@ layer(PlumbingLive)("MountPlumbing: the keys a person may set on a checkout do n
 		);
 	}
 
-	it.effect("ordinary values of those keys stay allowed: update = merge, an https url and a file:// url", () =>
-		Effect.gen(function* () {
-			const plumbing = yield* MountPlumbing;
-			const w = yield* makeWorld;
-			const spec = cloneSpec(w);
-			yield* plumbing.mount(spec);
-			gitOut(spec.path, ["config", "--local", "submodule.docs.update", "merge"]);
-			gitOut(spec.path, ["config", "--local", "submodule.docs.url", "https://example.invalid/o/r.git"]);
-			gitOut(spec.path, ["config", "--local", "submodule.other.url", `file://${w.remote.path}`]);
-			assert.deepStrictEqual(repo(yield* plumbing.inspect(spec, { fetch: false })).localConfig, []);
-		}),
+	it.effect(
+		"ordinary values of those keys stay allowed: update = merge and an https url; a file:// url is the kit's to refuse",
+		() =>
+			Effect.gen(function* () {
+				const plumbing = yield* MountPlumbing;
+				const w = yield* makeWorld;
+				const spec = cloneSpec(w);
+				yield* plumbing.mount(spec);
+				gitOut(spec.path, ["config", "--local", "submodule.docs.update", "merge"]);
+				gitOut(spec.path, ["config", "--local", "submodule.docs.url", "https://example.invalid/o/r.git"]);
+				assert.deepStrictEqual(repo(yield* plumbing.inspect(spec, { fetch: false })).localConfig, []);
+				// The kit's network-only rule: a local submodule address in the checkout's own config is refused, named.
+				gitOut(spec.path, ["config", "--local", "submodule.other.url", `file://${w.remote.path}`]);
+				assert.deepStrictEqual(repo(yield* plumbing.inspect(spec, { fetch: false })).localConfig, [
+					"submodule.other.url",
+				]);
+			}),
 	);
 
 	it.effect("submodule.<n>.url and remote.origin.url are allowed, a second remote is not", () =>
@@ -269,7 +310,10 @@ layer(PlumbingLive)("MountPlumbing: no recursion into a mounted repository's own
 				yield* advance;
 				// The user's own settings ask for recursion; the plumbing pins it off for what it runs.
 				const userConfig = join(w.dir, "user.gitconfig");
-				writeFileSync(userConfig, "[fetch]\n\trecurseSubmodules = true\n[submodule]\n\trecurse = true\n");
+				writeFileSync(
+					userConfig,
+					`[include]\n\tpath = ${REWRITE_CONFIG}\n[fetch]\n\trecurseSubmodules = true\n[submodule]\n\trecurse = true\n`,
+				);
 				const asUser = Git.withRunOptions({ env: { GIT_CONFIG_GLOBAL: userConfig } });
 				const out = yield* plumbing.update(spec).pipe(asUser);
 				assert.strictEqual(out.action, kind === "clone" ? "fast-forwarded" : "pinned", detailOf(out));
@@ -320,7 +364,7 @@ layer(PlumbingLive)("MountPlumbing: a rewritten submodule URL in the superprojec
 			gitOut(w.superRoot, ["commit", "-q", "-m", "add docs"]);
 			const fresh = join(w.dir, "fresh");
 			gitOut(w.dir, ["clone", "-q", w.superRoot, fresh]);
-			gitOut(fresh, ["config", "submodule.docs.url", w.remote.url]);
+			gitOut(fresh, ["config", "submodule.docs.url", networkUrl(w.remote.url)]);
 			const out = yield* plumbing.mount(submoduleSpec(w, { superproject: fresh, path: join(fresh, "vendor", "docs") }));
 			assert.strictEqual(out.action, "initialized");
 		}),
@@ -424,7 +468,7 @@ plainIt.describe("MountPlumbing: an operation that begins mid-update", () => {
 				Effect.provide(
 					MountPlumbing.layer.pipe(
 						Layer.provide(Racy),
-						Layer.provideMerge(Layer.mergeAll(GitFixture.layer, NodeServices.layer)),
+						Layer.provideMerge(Layer.mergeAll(GitFixtureRewrite, NodeServices.layer)),
 					),
 				),
 			);
@@ -521,7 +565,10 @@ layer(AnyProtocolPlumbingLive)(
 				const git = yield* Git;
 				const w = yield* makeWorld;
 				const userConfig = join(w.dir, "ext.gitconfig");
-				writeFileSync(userConfig, '[protocol "ext"]\n\tallow = always\n[protocol "fd"]\n\tallow = always\n');
+				writeFileSync(
+					userConfig,
+					`[include]\n\tpath = ${REWRITE_CONFIG}\n[protocol "ext"]\n\tallow = always\n[protocol "fd"]\n\tallow = always\n`,
+				);
 				const asUser = Git.withRunOptions({ env: { GIT_CONFIG_GLOBAL: userConfig } });
 				const url = (name: string) => `ext::sh -c "touch% ${join(w.dir, name)}"`;
 				// The control: with the user's config in force and the pins overridden, the command runs.

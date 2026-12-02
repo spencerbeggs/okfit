@@ -361,14 +361,13 @@ layer(submitPlatform)("submitCheckouts", (it) => {
 		}).pipe(Effect.provide(github.layer));
 	});
 
-	it.effect("by default a file:// origin is Refused(local-remote): nothing is pushed, touched or called", () => {
+	it.effect("a file:// origin is Refused(local-remote): nothing is pushed, touched or called", () => {
 		const github = fakeGitHub();
 		return Effect.gen(function* () {
-			const world = yield* makeWorld();
+			const world = yield* makeWorld("", { localOrigin: true });
 			yield* world.write("alpha/idea.md", NOTE("\n\nMore."));
 			const before = yield* repoState(world.checkout);
-			const { allowLocalRemote: _, ...defaults } = optionsFor("fix-a");
-			const outcome = only(yield* submitCheckouts(yield* world.set, defaults));
+			const outcome = only(yield* submitCheckouts(yield* world.set, optionsFor("fix-a")));
 			assert.strictEqual(outcome._tag, "Refused", JSON.stringify(outcome));
 			if (outcome._tag === "Refused") assert.strictEqual(outcome.code, "local-remote");
 			assert.deepStrictEqual(yield* repoState(world.checkout), before);

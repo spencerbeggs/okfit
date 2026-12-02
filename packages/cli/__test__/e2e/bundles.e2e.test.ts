@@ -898,7 +898,7 @@ describe("okfit bundles add", () => {
 			const sandbox = yield* sandboxOf();
 			const shared = yield* remote(sandbox);
 			yield* consumer(sandbox);
-			yield* Effect.promise(() => rm(fileURLToPath(shared.url), { recursive: true, force: true }));
+			yield* Effect.promise(() => rm(fileURLToPath(shared.fileUrl), { recursive: true, force: true }));
 			const added = yield* run(sandbox, ["bundles", "add", "acme/shared", "--url", shared.url]);
 			assert.strictEqual(added.exitCode, 0, `${added.stdout}${added.stderr}`);
 			const lines = linesOf(added.stdout);

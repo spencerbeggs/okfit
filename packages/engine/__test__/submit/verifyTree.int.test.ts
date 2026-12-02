@@ -1,8 +1,9 @@
 // verifyTree regenerates and validates a knowledge repository's worktree before a submit commits. The bundles it is
 // told about (`touched`) are bundle ROOT directories relative to the tree; the rest of the tree only reports notes.
 // The worktree is another repository's content, so the armed test names marker-writing programs outside the tree as
-// its fsmonitor, gpg program (with a forged-signature commit and log.showSignature) and clean filter, and
-// checks none runs on the verifyTree path. The control is plain reads of the same tree, which run all three.
+// its fsmonitor, gpg program (with a forged-signature commit and log.showSignature) and clean filter, and checks the
+// kit's allow-list refuses the tree and none runs on the verifyTree path. The control is plain reads of the same
+// tree, which run all three.
 import { join } from "node:path";
 import { assert, describe, it } from "@effect/vitest";
 import { Git } from "@effected/git";
@@ -11,11 +12,12 @@ import { GitHistory } from "@okfit/profiles";
 import { Effect, FileSystem, Layer } from "effect";
 import { verifyTree } from "../../src/submit/index.js";
 import { testEnv } from "../utils/configEnv.js";
-import { commit, forgeSignature, initRepo, withDir } from "../utils/git.js";
+import { commit, forgeSignature, initRepo, git as rawGit, withDir } from "../utils/git.js";
+import { GitFixtureRewrite } from "../utils/network.js";
 import { TestPlatform } from "../utils/platform.js";
 import { writeTree } from "../utils/set.js";
 
-const platform = Layer.mergeAll(Git.layer, GitHistory.layer, GitFixture.layer).pipe(
+const platform = Layer.mergeAll(Git.layer, GitHistory.layer, GitFixtureRewrite).pipe(
 	Layer.provideMerge(testEnv),
 	Layer.provideMerge(TestPlatform),
 );
@@ -37,6 +39,9 @@ const knowledgeRepo = (dir: string, files: Readonly<Record<string, string>> = {}
 			...files,
 		});
 		yield* Effect.sync(() => initRepo(dir));
+		// A replay worktree shares its checkout's config, which the allow-list already passed: no signing key of its own
+		// (the user scope is the fixture's empty one, so nothing signs).
+		yield* Effect.sync(() => rawGit(dir, ["config", "--unset", "commit.gpgsign"]));
 		yield* Effect.sync(() => commit(dir, "seed", "2026-09-01T00:00:00Z"));
 	});
 
@@ -108,6 +113,7 @@ describe("verifyTree", () => {
 					"teams/beta/idea.md": NOTE(""),
 				});
 				yield* Effect.sync(() => initRepo(dir));
+				yield* Effect.sync(() => rawGit(dir, ["config", "--unset", "commit.gpgsign"]));
 				yield* Effect.sync(() => commit(dir, "seed", "2026-09-01T00:00:00Z"));
 				yield* writeTree(dir, { "teams/beta/idea.md": NOTE(BROKEN) });
 				const verdict = yield* verifyTree(dir, ["teams/beta"]);
@@ -216,8 +222,14 @@ describe("verifyTree", () => {
 					return names;
 				});
 				yield* writeTree(dir, { "alpha/idea.md": NOTE("\n\nMore.") });
-				const verdict = yield* verifyTree(dir, ["alpha"]);
-				assert.deepStrictEqual(verdict.blocking, []);
+				// The tree is read as a declared checkout's content: the kit's allow-list refuses it before any spawn,
+				// naming the keys (never values), and no program runs.
+				const refused = yield* Effect.flip(verifyTree(dir, ["alpha"]));
+				assert.strictEqual(refused._tag, "GitCommandError");
+				if (refused._tag === "GitCommandError") {
+					assert.strictEqual(refused.reason, "repository-config");
+					assert.includeMembers([...(refused.keys ?? [])], ["core.fsmonitor", "filter.x.clean", "gpg.program"]);
+				}
 				assert.deepStrictEqual(yield* fired, [], "a program the tree's config names ran");
 				// The control: plain reads of the same tree run every trigger, so the markers CAN be written.
 				yield* git.workingChanges(dir, { relative: true });

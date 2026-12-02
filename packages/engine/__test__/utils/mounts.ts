@@ -2,14 +2,15 @@ import { chmodSync, existsSync, lstatSync, readFileSync, readdirSync, writeFileS
 import { join } from "node:path";
 import { NodeServices } from "@effect/platform-node";
 import { Git } from "@effected/git";
-import { GitFixture } from "@effected/git/testing";
+import type { GitFixture } from "@effected/git/testing";
 import type { MountSpec } from "@okfit/engine";
 import { MountPlumbing } from "@okfit/engine";
 import { Effect, FileSystem, Layer, Option, Path } from "effect";
+import { GitFixtureRewrite, networkUrl, rewriteRunOptions } from "./network.js";
 import { gitOut, makeRemote } from "./remotes.js";
 
 /** The plumbing over the real `Git` under the kit fixture's environment, with the platform beside it. */
-export const GitLive = Layer.mergeAll(Git.layer, GitFixture.layer).pipe(Layer.provideMerge(NodeServices.layer));
+export const GitLive = Layer.mergeAll(Git.layer, GitFixtureRewrite).pipe(Layer.provideMerge(NodeServices.layer));
 export const PlumbingLive = MountPlumbing.layer.pipe(Layer.provideMerge(GitLive));
 
 /** The transports a loopback http or ssh server needs (the fixture allows `file` alone by default). */
@@ -19,7 +20,7 @@ export const NETWORK_PROTOCOLS = ["file", "http", "https", "ssh"] as const;
 const plumbingAllowing = (allowProtocol: ReadonlyArray<string> | "any") =>
 	MountPlumbing.layer.pipe(
 		Layer.provideMerge(
-			Layer.mergeAll(Git.layer, Git.layerRunOptions(GitFixture.runOptionsWith({ allowProtocol }))).pipe(
+			Layer.mergeAll(Git.layer, Git.layerRunOptions(rewriteRunOptions(allowProtocol))).pipe(
 				Layer.provideMerge(NodeServices.layer),
 			),
 		),
@@ -39,7 +40,7 @@ export const AnyProtocolPlumbingLive = plumbingAllowing("any");
 export const recordedPlumbing = (recorder: ReturnType<typeof GitFixture.recorder>) =>
 	MountPlumbing.layer.pipe(
 		Layer.provideMerge(
-			Layer.mergeAll(recorder.layer.pipe(Layer.provide(Git.layer)), GitFixture.layer).pipe(
+			Layer.mergeAll(recorder.layer.pipe(Layer.provide(Git.layer)), GitFixtureRewrite).pipe(
 				Layer.provideMerge(NodeServices.layer),
 			),
 		),
@@ -71,7 +72,7 @@ export type World = Effect.Success<typeof makeWorld>;
 
 export const submoduleSpec = (w: World, over: Partial<MountSpec> = {}): MountSpec => ({
 	name: "docs",
-	url: w.remote.url,
+	url: networkUrl(w.remote.url),
 	path: join(w.superRoot, "vendor", "docs"),
 	kind: "submodule",
 	superproject: w.superRoot,
@@ -82,7 +83,7 @@ export const submoduleSpec = (w: World, over: Partial<MountSpec> = {}): MountSpe
 
 export const cloneSpec = (w: World, over: Partial<MountSpec> = {}): MountSpec => ({
 	name: "docs",
-	url: w.remote.url,
+	url: networkUrl(w.remote.url),
 	path: join(w.superRoot, "vendor", "docs"),
 	kind: "clone",
 	superproject: w.superRoot,
@@ -150,6 +151,6 @@ export const countingPlumbing = (counter: { reads: number }) => {
 	);
 	return MountPlumbing.layer.pipe(
 		Layer.provide(Layer.mergeAll(counting, Git.layer)),
-		Layer.provideMerge(Layer.mergeAll(GitFixture.layer, NodeServices.layer)),
+		Layer.provideMerge(Layer.mergeAll(GitFixtureRewrite, NodeServices.layer)),
 	);
 };

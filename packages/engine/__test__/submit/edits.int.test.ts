@@ -9,8 +9,9 @@ import { Effect, FileSystem, Layer, Option, Path } from "effect";
 import type { BundleEntry } from "../../src/config/set.js";
 import { collectEdits } from "../../src/submit/index.js";
 import { entryOf } from "../utils/entry.js";
+import { GitFixtureRewrite } from "../utils/network.js";
 
-const TestLayer = Layer.mergeAll(Git.layer, GitFixture.layer).pipe(Layer.provideMerge(NodeServices.layer));
+const TestLayer = Layer.mergeAll(Git.layer, GitFixtureRewrite).pipe(Layer.provideMerge(NodeServices.layer));
 
 const NAME = "docs";
 
@@ -76,7 +77,7 @@ layer(TestLayer)("collectEdits", (it) => {
 		}),
 	);
 
-	it.effect("armed: the checkout's fsmonitor program does not run", () =>
+	it.effect("armed: the checkout's fsmonitor program does not run: the checkout is refused, the key named", () =>
 		Effect.gen(function* () {
 			const fs = yield* FileSystem.FileSystem;
 			const path = yield* Path.Path;
@@ -97,8 +98,10 @@ layer(TestLayer)("collectEdits", (it) => {
 			yield* git.workingChanges(repo, { relative: true });
 			assert.isTrue(yield* fs.exists(control), "git must run the fsmonitor program, or the test proves nothing");
 			yield* GitFixture.git(repo, ["config", "core.fsmonitor", yield* hook(marker)]);
-			const edits = yield* collectEdits(checkout, set);
-			assert.deepStrictEqual(edits.paths, ["alpha/a.md"]);
+			// The kit's allow-list refuses the checkout before any spawn: `untrusted-config`, the key named, no program run.
+			const refused = yield* Effect.flip(collectEdits(checkout, set));
+			assert.strictEqual(refused.operation, "untrusted-config");
+			assert.include(refused.message, "core.fsmonitor");
 			assert.isFalse(yield* fs.exists(marker), "the fsmonitor program ran");
 		}),
 	);
