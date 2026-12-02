@@ -63,9 +63,9 @@ export interface RepositoryTrustValue {
 
 /**
  * The trust a bundle-repository read runs under, read by {@link inBundleRepository}. It defaults to strict: a read
- * nobody granted `consumer` fails closed.
+ * nobody granted `consumer` fails closed. A trust grant: only the engine's `repositoryTrustFor` provides it.
  *
- * @public
+ * @internal
  */
 export const RepositoryTrust: Context.Reference<RepositoryTrustValue> = Context.Reference<RepositoryTrustValue>(
 	"@okfit/profiles/RepositoryTrust",
@@ -101,9 +101,9 @@ export const inBundleRepository = <A, E, R>(
 /**
  * Grants a scope's bundle-repository reads the pin form: call it only where the code knows the git root is the
  * consumer's own repository (a bundle the resolver placed in no declared checkout). Inside {@link asDeclaredCheckout}
- * the grant is ignored.
+ * the grant is ignored. A trust grant: only the engine's `repositoryTrustFor` calls it.
  *
- * @public
+ * @internal
  */
 export const asConsumerRepository = <A, E, R>(self: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
 	Effect.gen(function* () {
