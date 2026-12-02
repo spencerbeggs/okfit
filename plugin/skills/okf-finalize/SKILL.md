@@ -79,17 +79,19 @@ for the simplicity of one agent running one skill straight through.
    <text>` (`pnpm exec okfit` when the CLI is a devDependency); name the
    checkout after the options to submit only that one. `--check` first shows
    what a submit would do without the network and writes nothing; it needs
-   no title. Report each checkout's outcome as the command prints it
+   neither a topic nor a title. A real submit needs a GitHub token
+   (`GH_TOKEN`, `GITHUB_TOKEN` or `gh auth token`); without one it is
+   `refused` as `no-token`. Report each checkout's outcome as the command prints it
    (`--format json` gives `okfit.bundles.submit/1` rows):
    `submitted` (the pull request or pushed branch), `already-open` and `held`
    (a change is already in flight; give the pull request number and, for `held`, say it waits until that merges),
    `nothing-to-submit`, `conflict` (the replay conflicts with the remote, or the
-   push raced: report the `paths` and stop), `invalid` (the edited tree fails validation:
-   report the `paths`, fix them, and re-run step 3 before submitting again),
+   push raced: report the `paths` and stop), `invalid` (the edited tree fails validation: report the
+   `paths` and stop),
    `failed` (report the message) and `refused` (a usage or access problem;
    exit 64, and it wins over every other code). Exit `0` is submitted,
    already-open, held or nothing-to-submit; `1` is conflict, invalid or
-   failed. On `conflict` or `invalid`, stop: never retry, force or work
+   failed; `3` is an unreadable config. On `conflict` or `invalid`, stop: never retry, force or work
    around it. Submit changes the mounted checkout and its knowledge
    repository only. Never commit in the consumer repository. The
    command's flags and outcomes are in the okfit CLI's `bundles submit`
@@ -98,13 +100,13 @@ for the simplicity of one agent running one skill straight through.
 ## Ends by reporting, never committing
 
 This skill never commits in the consumer repository, never pushes it, and
-never creates a changeset -- that stays a human's call. Step 7's
-`okfit bundles submit` acts only on a mounted checkout, through the flow the
-knowledge repository declares, and is the one write this skill delegates to
-the CLI (Spencer's standing rule), restated here because
+never creates a changeset -- that stays a human's call (Spencer's standing
+rule), restated here because
 this is the one skill in the group whose `allowed-tools` includes a
 `Bash(...)` grant at all, and therefore the one place the commit boundary
-could be crossed by accident. The grants above are scoped to `git diff:*`
+could be crossed by accident. Step 7's `okfit bundles submit` acts only on a
+mounted checkout, through the flow the knowledge repository declares, and is the
+one write this skill delegates to the CLI. The grants above are scoped to `git diff:*`
 and the `okfit` subcommands this sweep actually runs -- `validate`,
 `context`, `query` and `bundles submit` -- across every invocation form `okfit` is run through in this
 repo (direct, `pnpm exec`, `npx`, and `node_modules/.bin/okfit`). There is

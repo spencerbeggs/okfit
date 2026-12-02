@@ -7,6 +7,7 @@
 * Updated CLI
 * Updated Engine
 * Updated Several bundles, mounted bundles and visibility
+* Updated Profiles
 
 ## 2026-12-01
 

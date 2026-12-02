@@ -9,10 +9,10 @@ tags:
   - architecture
 generated:
   by: okfit/claude-code
-  at: 2026-12-02T01:33:40Z
+  at: 2026-12-02T02:36:27Z
 x-okfit-integrity:
   generated:
-    body: 3e3fcf9b58738146
+    body: b7c076a817eeec76
 ---
 
 # CLI
@@ -79,7 +79,7 @@ reasons are in [managed checkouts](../decisions/managed-checkouts.md) and [mount
 pins](../decisions/mount-pins.md).
 
 `bundlesSubmitCommand` takes `--topic`, `--title`, `--body`, `--check` and checkout
-names, refuses a missing or non-kebab topic before reading any checkout (exit `64`),
+names, refuses a non-kebab topic, and without `--check` a missing topic or title, before reading any checkout (exit `64`),
 runs the engine's `submitCheckouts` on the live git and GitHub layers and prints one
 line (or `render/submit.ts`'s `SubmitEnvelope` row) per checkout. The exit code is
 the worst outcome: `64` for a refusal, `1` for a conflict, an invalid tree or a

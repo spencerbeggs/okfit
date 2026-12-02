@@ -17,10 +17,10 @@ sources:
     title: The bundle set model slice 1 built.
 generated:
   by: okfit/claude-code
-  at: 2026-12-02T01:33:40Z
+  at: 2026-12-02T02:36:27Z
 x-okfit-integrity:
   generated:
-    body: bb7bc3a8dab635d8
+    body: 1ecb3f914f1a7c14
 ---
 
 # Several bundles, mounted bundles and visibility
@@ -86,6 +86,10 @@ checkouts](../decisions/managed-checkouts.md), [mount
 pins](../decisions/mount-pins.md), [untrusted git in a
 checkout](../decisions/untrusted-checkout-git.md); the CI procedure is
 [Mount bundles in CI](../runbooks/mount-bundles-in-ci.md).
+
+Mounts are network-only: a checkout whose address is a local path or `file://` URL is
+skipped `local-config` before anything is cloned (accepted 2026-12-01; a local
+repository is reached through the user's own `url.<base>.insteadOf`).
 
 Not in this slice: authentication beyond the user's git setup, a manifest shared
 with silk's `.repos/`, and any descent into a mounted repository's own
