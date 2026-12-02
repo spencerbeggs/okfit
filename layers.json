@@ -6,7 +6,7 @@
 		["@okfit/profiles"],
 		["@okfit/core"]
 	],
-	"tooling": ["@okfit/ai-plugins"],
+	"tooling": ["@okfit/ai-plugins", "@okfit/pnpm-plugin-okfit"],
 	"unconstrained": ["okfit", "scratchpad", "@okfit/vscode-extension", "docs"],
 	"requiredEdges": [
 		"@okfit/plugin -> @okfit/cli",

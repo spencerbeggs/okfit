@@ -4,6 +4,9 @@ description: CLAUDE.md as a thin router into the okf/ bundle, checked against in
 allowed-tools:
   - read
   - grep
+  - mcp/list_concepts
+  - mcp/get_concept
+  - mcp/concept_neighbors
 ---
 
 # okf-context
@@ -24,9 +27,12 @@ name only subcommands `okfit --help` lists. There are eight: `validate`,
 `init`, `context`, `verify`, `sync`, `lint`, `graph`, and `stale`. There
 is no `okfit list` and no `okfit show <path>`; a router written from
 memory has invented both. For "how do I browse the bundle" the answer is
-the MCP tools -- `list_concepts`, `get_concept`, `concept_neighbors`,
+the MCP tools -- `list_concepts`, `get_concept`, `concept_neighbors` (the
+links and back-links grep cannot show),
 `stale_report`, `describe_vocabulary`, `validate_bundle` -- with
-`okfit context --format json` and `okfit validate` as the shell fallback,
+`okfit context --format json` and `okfit validate` as the shell fallback
+(run as the SessionStart context's `Run okfit as:` line says), grep only
+when the server is not connected,
 and `index.md` as the map a plain `Read` can follow. When unsure whether
 a subcommand exists, run `okfit --help` before writing its name down.
 

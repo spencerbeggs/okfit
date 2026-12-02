@@ -23,16 +23,18 @@
 #
 # A Bash call gets that second job only (okfit #223): a heredoc or tee that
 # writes a bundle concept would otherwise dodge the check and leave one
-# bundle with two shapes. The command text is scanned heuristically for
-# write targets (see bash_write_targets), BEFORE `okfit context` is spawned,
-# so a command with no .md write target costs nothing. Exotic writes slip
+# bundle with two shapes. The command is read for write targets with the
+# access guard's shell parser (shell_write_targets, okfit #548) BEFORE
+# `okfit context` is spawned, so a command with no .md write target costs
+# nothing. Each target is checked in the bundle that holds it: the own
+# bundle, else the deepest present declared bundle. Unreadable writes slip
 # through, which is acceptable because `okfit sync` backfills `generated`
 # from actors.agent. The conformance pass does not run for Bash; a typeless
-# authoring write gets one scoped validate for the non-concept-unlisted lint
-# (okfit #476), and edit-like writes are never validated. #74's split
-# carries over: authoring writes (>, >|, tee, cp/install destination) block;
-# edit-like writes (>>, tee -a, sed -i, mv destination) only warn, so a
-# human concept touched by sed -i is never force-attributed.
+# authoring write gets one scoped validate per bundle for the
+# non-concept-unlisted lint (okfit #476), and edit-like writes are never
+# validated. #74's split carries over: authoring writes (>, >|, tee,
+# cp/install destination) block; edit-like writes (>>, tee -a, sed -i, mv)
+# only warn, so a human concept touched by sed -i is never force-attributed.
 #
 # IMPORTANT: nothing in this script may write to stdout except the single
 # hook_noop / hook_context / okfit_stop call that ends each branch.
@@ -149,65 +151,19 @@ unlisted_line() {
 	printf '%s: not a concept: it has no frontmatter type, and this bundle allows non-concept Markdown only where [bundle] non_concepts %s. Give it frontmatter with a type (okf-authoring), move it out of the bundle, or ask the human to add it to non_concepts.' "$1" "$globs_text"
 }
 
-# bash_write_targets command — prints candidate write targets ending in .md,
-# one per line as `write<TAB>path` (authoring) or `edit<TAB>path` (edit-like),
-# quotes stripped, unresolved. A heuristic over the command
-# text, not a shell parser: redirections (> >> >|), tee args, the last arg of
-# cp/mv/install, and the .md args of sed/perl in-place edits. Heredoc bodies
-# are scanned like commands, so a body line can add a false candidate; that
-# only costs a generated.by check on a real bundle file.
-bash_write_targets() {
-	local cmd="$1" seg word first="" rest kind
-
-	# Redirections.
-	printf '%s\n' "$cmd" | grep -oE '>>?\|?[[:space:]]*[^[:space:];&|<>()]+' |
-		awk '{ kind = ($0 ~ /^>>/) ? "edit" : "write"; sub(/^>>?\|?[[:space:]]*/, ""); print kind "\t" $0 }' || true
-
-	# Word-based commands, one pipeline/list segment at a time.
-	printf '%s\n' "$cmd" | tr ';&|()' '\n\n\n\n\n' | while IFS= read -r seg; do
-		# shellcheck disable=SC2086
-		set -f
-		# shellcheck disable=SC2086
-		set -- $seg
-		set +f
-		first=""
-		for word in "$@"; do
-			case "$word" in
-				[A-Za-z_]*=*) continue ;;
-			esac
-			first="${word##*/}"
-			break
-		done
-		case "$first" in
-			tee)
-				kind=write
-				for word in "$@"; do
-					case "$word" in -a | --append | -[a-zA-Z]*a*) kind=edit ;; esac
-				done
-				for word in "$@"; do
-					case "$word" in -* | tee | */tee) ;; *) printf '%s\t%s\n' "$kind" "$word" ;; esac
-				done
-				;;
-			cp | mv | install)
-				kind=write
-				[ "$first" = mv ] && kind=edit
-				rest=""
-				for word in "$@"; do
-					case "$word" in -*) ;; *) rest="$word" ;; esac
-				done
-				[ -n "$rest" ] && printf '%s\t%s\n' "$kind" "$rest"
-				;;
-			sed | perl)
-				case " $seg " in
-					*" -i"* | *" -pi"* | *" -ni"* | *" --in-place"*)
-						for word in "$@"; do
-							case "$word" in -*) ;; *) printf 'edit\t%s\n' "$word" ;; esac
-						done
-						;;
-				esac
-				;;
-		esac
-	done | awk -F'\t' -v OFS='\t' '{ gsub(/^["'"'"']|["'"'"']$/, "", $2); print }' | grep -E '\.md$' || true
+# shell_write_targets command cwd project_dir — prints the command's .md write
+# targets, one per line as `write<TAB>path` (authoring) or `edit<TAB>path`
+# (edit-like), each path absolute. It reads the command with the access
+# guard's shell parser (write-targets.mjs, built from src/validate/ with the
+# guard's own targets.ts), so cd is followed, heredoc bodies and quoted text
+# are not commands, and $CLAUDE_PROJECT_DIR is the one variable expanded
+# (okfit #548). Without node, or on any failure, it prints nothing: the hook
+# then checks nothing.
+shell_write_targets() {
+	command -v node >/dev/null 2>&1 || return 0
+	jq -nc --arg command "$1" --arg cwd "$2" --arg project "$3" \
+		'{command: $command, cwd: $cwd, vars: {CLAUDE_PROJECT_DIR: $project}}' 2>/dev/null |
+		node "$(dirname "$0")/write-targets.mjs" 2>/dev/null | grep -E '\.md$' || true
 }
 
 # Defence in depth: the config's matcher already restricts to
@@ -232,10 +188,14 @@ case "$tool_name" in
 				exit 0
 				;;
 		esac
-		# Still before any subprocess: no .md write target, nothing to check
-		# (`cat README.md`, `git log -- x.md`). write targets sort first so a
-		# file both written and edited is reported once, as a write.
-		bash_targets=$(bash_write_targets "$bash_command" | sort -r)
+		# Before the CLI is spawned: no .md write target, nothing to check
+		# (`cat README.md`, `git log -- x.md`). Relative targets resolve
+		# against the command's cwd, else the project. write targets sort
+		# first so a file both written and edited is reported once, as a write.
+		bash_project=$(hook_project_dir)
+		bash_cwd=$(hook_input cwd)
+		case "$bash_cwd" in /*) ;; *) bash_cwd="$bash_project" ;; esac
+		bash_targets=$(shell_write_targets "$bash_command" "$bash_cwd" "$bash_project" | sort -r)
 		if [ -z "$bash_targets" ]; then
 			hook_noop
 			exit 0
@@ -285,8 +245,10 @@ ro_suffix=""
 # A file inside the own bundle takes the single-bundle path below untouched. A file in no present bundle, a Bash
 # write with no own bundle, or an envelope with no `bundles` key (an older CLI) is a silent no-op.
 in_set=0
-if [ -z "$bundle_root" ]; then
-	[ -z "$bash_command" ] || { hook_noop; exit 0; }
+if [ -n "$bash_command" ]; then
+	# A Bash command's targets each find their own bundle in the Bash branch below.
+	:
+elif [ -z "$bundle_root" ]; then
 	in_set=1
 elif [ -z "$bash_command" ]; then
 	case "$file_path" in
@@ -336,55 +298,70 @@ if [ "$in_set" -eq 1 ]; then
 fi
 # Compare physical forms: the host may pass a symlinked path form while the
 # context reports the other (okfit #486).
-bundle_root=$(physical_dir "$bundle_root")
+[ -z "$bundle_root" ] || bundle_root=$(physical_dir "$bundle_root")
 agent_actor=$(printf '%s' "$context_json" | jq -r '.actors.agent // ""')
 generated_line="generated.by is missing: add \`generated:\` with \`by: ${agent_actor}\` to the frontmatter (okf-authoring rule 3); okfit sync fills in at and x-okfit-integrity.generated.body later"
 
-# The Bash branch (okfit #223, #476): the generated.by check, plus one validate
-# call for typeless authoring writes. Resolve each
-# candidate against the project dir (the cwd after hook_cd_project), keep the
-# existing concept files under bundle_root; authoring writes block like a
-# Write, edit-like writes warn like an Edit.
+# The Bash branch (okfit #223, #476, #548): the generated.by check, plus one
+# validate call per bundle for typeless authoring writes. Each target (already
+# absolute) belongs to the own bundle when it lies under bundle_root, else to
+# the deepest present declared bundle that holds it, so a write into a mounted
+# bundle, or into any bundle of a set with no bundle of its own, is checked
+# too. Existing, non-reserved files only; authoring writes block like a Write,
+# edit-like writes warn like an Edit; a read-only bundle adds its note once.
 if [ -n "$bash_command" ]; then
+	# The present declared bundles, as `<physical dir><TAB><access>` lines.
+	present_bundles=""
+	while IFS=$'\t' read -r b_path b_access; do
+		[ -n "$b_path" ] || continue
+		case "$b_path" in
+			/*) b_dir="$b_path" ;;
+			.) b_dir="$project_root" ;;
+			*) b_dir="$project_root/$b_path" ;;
+		esac
+		present_bundles="${present_bundles}$(physical_dir "$b_dir")"$'\t'"${b_access}"$'\n'
+	done < <(printf '%s' "$context_json" | jq -r '(.bundles // [])[] | select(.state == "present") | [.path, .access] | @tsv')
+
 	gen_offenders=""
-	typeless_targets=()
-	typeless_rels=" "
-	seen=" "
+	# Typeless authoring writes, as `<holder><TAB><file><TAB><rel>` lines.
+	typeless=""
+	ro_rels=""
+	seen=$'\n'
 	while IFS=$'\t' read -r kind target; do
 		[ -n "$target" ] || continue
-		case "$target" in
-			*[\$*?\[]*)
-				# CLAUDE_PROJECT_DIR is the one variable resolved; anything
-				# else dynamic is out of reach for a textual scan.
-				case "$target" in
-					'$CLAUDE_PROJECT_DIR/'*) target="$project_dir/${target#'$CLAUDE_PROJECT_DIR/'}" ;;
-					'${CLAUDE_PROJECT_DIR}/'*) target="$project_dir/${target#'${CLAUDE_PROJECT_DIR}/'}" ;;
-					*) continue ;;
-				esac
-				;;
-		esac
-		case "$target" in
-			/*) ;;
-			./*) target="$project_dir/${target#./}" ;;
-			*) target="$project_dir/$target" ;;
-		esac
 		target=$(physical_path "$target")
-		case "$target" in
-			"$bundle_root"/*) ;;
-			*) continue ;;
-		esac
-		rel="${target#"$bundle_root"/}"
+		holder=""
+		holder_access=""
+		if [ -n "$bundle_root" ]; then
+			case "$target" in "$bundle_root"/*) holder="$bundle_root" ;; esac
+		fi
+		if [ -z "$holder" ]; then
+			while IFS=$'\t' read -r b_dir b_access; do
+				[ -n "$b_dir" ] || continue
+				case "$target" in
+					"$b_dir"/*)
+						# The deepest holder wins, so a bundle nested in another is judged by its own access.
+						if [ "${#b_dir}" -gt "${#holder}" ]; then
+							holder="$b_dir"
+							holder_access="$b_access"
+						fi
+						;;
+				esac
+			done <<<"$present_bundles"
+		fi
+		[ -n "$holder" ] || continue
+		rel="${target#"$holder"/}"
 		case "$rel" in
 			index.md | */index.md | log.md | */log.md) continue ;;
 		esac
 		[ -f "$target" ] || continue
-		case "$seen" in *" $rel "*) continue ;; esac
-		seen="$seen$rel "
+		case "$seen" in *$'\n'"$target"$'\n'*) continue ;; esac
+		seen="$seen$target"$'\n'
+		[ "$holder_access" != read ] || ro_rels="${ro_rels}${rel}"$'\n'
 		# A typeless authoring write is validated below (okfit #476); an
 		# edit-like write never is.
 		if [ "$kind" = write ] && ! has_type "$target"; then
-			typeless_targets+=("$target")
-			typeless_rels="$typeless_rels$rel "
+			typeless="${typeless}${holder}"$'\t'"${target}"$'\t'"${rel}"$'\n'
 		fi
 		# Only a concept (frontmatter with a top-level `type:`) carries generated.by;
 		# a typeless file is judged by the non-concept-unlisted lint alone.
@@ -393,24 +370,37 @@ if [ -n "$bash_command" ]; then
 		fi
 	done <<<"$bash_targets"
 
-	# One validate call for every typeless authoring write; a hit on a
-	# file blocks. A CLI without the lint, or any failure, yields no hit.
+	# One validate call per bundle holding a typeless authoring write; a hit on
+	# a file blocks. A CLI without the lint, or any failure, yields no hit.
 	unlisted_rels=" "
 	unlisted_lines=""
-	if [ "${#typeless_targets[@]}" -gt 0 ]; then
+	holders=$(printf '%s' "$typeless" | cut -f1 | awk 'NF && !seen[$0]++')
+	while IFS= read -r holder; do
+		[ -n "$holder" ] || continue
+		files=()
+		rels=" "
+		while IFS=$'\t' read -r t_holder t_file t_rel; do
+			[ "$t_holder" = "$holder" ] || continue
+			files+=("$t_file")
+			rels="$rels$t_rel "
+		done <<<"$typeless"
 		set +e
 		# shellcheck disable=SC2086
-		bash_validate_json=$($cli_cmd validate --root "$project_root" "${typeless_targets[@]}" --format json --skip-provenance 2>/dev/null)
+		bash_validate_json=$($cli_cmd validate --root "$project_root" "${files[@]}" --format json --skip-provenance 2>/dev/null)
 		set -e
 		if printf '%s' "$bash_validate_json" | jq -e '.diagnostics | type == "array"' >/dev/null 2>&1; then
 			while IFS=$'\t' read -r hit_file hit_message; do
 				[ -n "$hit_file" ] || continue
-				case "$typeless_rels" in *" $hit_file "*) ;; *) continue ;; esac
+				case "$rels" in *" $hit_file "*) ;; *) continue ;; esac
 				case "$unlisted_rels" in *" $hit_file "*) continue ;; esac
 				unlisted_rels="$unlisted_rels$hit_file "
 				unlisted_lines="${unlisted_lines}$(unlisted_line "$hit_file" "$hit_message")"$'\n'
 			done < <(printf '%s' "$bash_validate_json" | jq -r '.diagnostics[] | select(.source == "core.lint" and .code == "non-concept-unlisted") | [.file, .message] | @tsv')
 		fi
+	done <<<"$holders"
+
+	if [ -n "$ro_rels" ]; then
+		ro_suffix=$'\n'"  This bundle is read-only here (access = read): this edit should not have been made in this repository."
 	fi
 
 	# Any authoring offender blocks, and the reason lists every offender. A
@@ -428,9 +418,12 @@ if [ -n "$bash_command" ]; then
 	done <<<"$gen_offenders"
 	all_offenders="${block_offenders}${warn_offenders}"
 	if [ -n "$block_offenders" ]; then
-		okfit_stop "${all_offenders%$'\n'}"
+		okfit_stop "${all_offenders%$'\n'}${ro_suffix}"
 	elif [ -n "$warn_offenders" ]; then
-		hook_context "${warn_offenders%$'\n'}"
+		hook_context "${warn_offenders%$'\n'}${ro_suffix}"
+	elif [ -n "$ro_rels" ]; then
+		# A clean write into a read-only bundle still says so: the edit itself is the finding.
+		hook_context "$(printf '%s' "$ro_rels" | awk 'NF { print $0 ":"; exit }')${ro_suffix}"
 	else
 		hook_noop
 	fi

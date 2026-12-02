@@ -15,6 +15,8 @@ sources:
     title: collectEdits and the replay worktree.
   - resource: ../../packages/engine/src/submit/publish.ts
     title: The pull-request and push flows and the move onto okf/local.
+  - resource: ../../packages/engine/src/submit/github.ts
+    title: The token, the GitHub services and the consumer's visibility read.
   - resource: ../../packages/engine/src/submit/inflight.ts
     title: The in-flight record file.
   - resource: ../../packages/engine/src/submit/signing.ts
@@ -29,13 +31,17 @@ sources:
     author: human:spencer
     last_modified: "2026-12-01"
     title: The nine decisions this Decision records.
+  - resource: conversation with the repository owner
+    author: human:spencer
+    last_modified: "2026-12-02"
+    title: The consumer trailer only for a public consumer, and submit carrying only files under bundle roots.
 generated:
   by: okfit/claude-code
-  at: 2026-12-02T03:28:13Z
+  at: 2026-12-02T22:11:25Z
 status: draft
 x-okfit-integrity:
   generated:
-    body: b6bd3deabc22f87f
+    body: aa9cfdd9d589b782
 ---
 
 # okfit bundles submit carries a checkout's edits to its knowledge repository by the flow it declares, one pull request in flight per checkout
@@ -75,6 +81,14 @@ These are the settled calls.
   are used (an injected token first, then `GH_TOKEN`, `GITHUB_TOKEN`, then `gh auth
   token`; it is never printed or logged). In CI the GitHub App is mandatory
   (slice 5); this piece leaves only the seam.
+- **The consumer is named only when it is public.** The knowledge commit always
+  carries `Okfit-Topic: <topic>`, and carries `Okfit-Consumer: <repository>` only
+  when GitHub says the consumer's repository (its `repo` key, or the `origin` the
+  set resolved) is public. Private, internal or unknown (no repository resolved,
+  not on GitHub, no token, a failed or slow read) writes no consumer trailer, so a
+  private consumer's name never lands in the knowledge repository's history. The
+  visibility is read once per run through the same client; nothing reads the
+  trailer back.
 - **Signing is an explicit setting with the repository as the floor.** The
   knowledge repository's `[contribute] signed = true` makes every submit sign; a
   user's `[submit] sign = true` raises the bar when it does not; `sign = false`
@@ -96,9 +110,44 @@ These are the settled calls.
   Access stays as the checkout's resolved access; `[contribute]` does not narrow it.
   The push flow pushes to the checkout's followed branch; `branch` applies only to
   the pull-request flow.
+- **Only files under writable bundle roots are carried.** Everything else in a
+  writable checkout (its root `okfit.toml`, workflows, scripts, README) is the
+  knowledge repository's machinery. Changes are read with rename detection off, so
+  each side of a staged rename is judged on its own. A changed path outside the
+  root of every bundle the consumer may write, as the boundary resolver placed
+  those roots, a link that leaves its bundle root (the bundle confinement rule) and
+  a generated file of a read-only bundle are left in place and named
+  (`not_carried`), never carried and never a refusal. With nothing carried left,
+  or a replay that changes only generated files (the followed branch already holds
+  the edits), the outcome is `NothingToSubmit` and no pull request opens; the
+  latter names the already-merged edits still in the checkout (`already_on`) and
+  says to discard them. What the replay stages is checked again before the commit,
+  lexically against the writable roots and physically (no gitlink, no link that
+  leaves its bundle). Submit never destroys a byte outside the carried paths, and
+  asks the filesystem rather than comparing names, so its case and Unicode folding
+  apply: the checkout moves only when no path but a carried or generated one holds
+  a tracked change, and, for every path the move writes or removes, each parent
+  the filesystem finds is a directory `HEAD` tracks under that exact name and the
+  path itself, if found, is one `HEAD` tracks under that exact name. The parent
+  check covers carried and generated paths too (a link standing where the target
+  writes a generated file keeps the checkout); only the path check exempts them.
+  Anything else (an untracked or ignored file, a folded name, a file where a
+  directory goes or the reverse) keeps it in place, and the outcome names those
+  paths (`checkout_kept_by`) and what to do (`remediation`). Generated `index.md`
+  and `log.md` files stay exempt, because sync owns them and blocking on them would
+  keep any checkout where `okfit sync` ran from moving, but one whose local content
+  the move replaced is named (`overwritten_generated`), never silent. Two limits
+  are accepted. The check and the move are separate steps, so a concurrent writer
+  (an agent or hook editing while submit runs) that creates a file the target
+  writes between them can still lose it; nothing guards that window. And an
+  upstream case-only rename (`README.md` to `readme.md`) keeps a clean checkout in
+  place on a case-insensitive filesystem, since the old name is found where the
+  new one goes, so someone has to move it by hand. (Denying an agent's writes
+  there is the access guard's half.)
 - **The branch is built off to the side.** Preflight, then the edits are collected
-  (tracked changes and untracked, non-ignored files relative to `HEAD`; `index.md`
-  and `log.md` inside a bundle root are generated and left out), a temporary worktree outside the checkout is
+  (tracked changes and untracked, non-ignored files relative to `HEAD`, under a
+  writable bundle root; `index.md` and `log.md` inside a bundle root are generated
+  and left out), a temporary worktree outside the checkout is
   added at `origin/<followed>`, the edits are applied three-way, `sync` regenerates the index and log of the
   bundles they touch, and `validate` runs over every bundle the root config finds.
   Only an error in a touched bundle blocks (`Invalid`), as does a set-level

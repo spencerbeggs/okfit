@@ -49,8 +49,12 @@ export type Boundary =
 /** The most links a consumer chain may expand before the path counts as absent (Linux's `MAXSYMLINKS`). */
 const MAX_LINKS = 40;
 
-/** A failure that means "there is nothing there" rather than "the disk could not be read". */
-const isAbsence = (error: PlatformError.PlatformError): boolean =>
+/**
+ * A failure that means "there is nothing there" rather than "the disk could not be read".
+ *
+ * @internal
+ */
+export const isAbsence = (error: PlatformError.PlatformError): boolean =>
 	error.reason._tag === "NotFound" || error.reason._tag === "BadResource";
 
 /**

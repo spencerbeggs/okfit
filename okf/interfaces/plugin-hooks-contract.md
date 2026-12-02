@@ -7,7 +7,7 @@ resource: ../../plugin/pluginfinity.config.ts
 status: stable
 generated:
   by: okfit/claude-code
-  at: 2026-12-02T03:33:10Z
+  at: 2026-12-02T22:45:28Z
 tags:
   - architecture
 verified:
@@ -29,7 +29,7 @@ verified:
     at: 2026-11-30T20:00:57Z
 x-okfit-integrity:
   generated:
-    body: b680b5316600eea2
+    body: 17a3e30b2269ab15
   verified:
     by: human:spencer
     at: 2026-11-30T20:00:57Z
@@ -91,6 +91,18 @@ checkouts, declared bundles, types, index, tags):
    "does not exist" (and `okfit init` creates it; a dangling link counts as missing),
    "is not a directory", or "cannot be read (check its permissions)". A link to a
    readable directory is present. The types still print (they come from config).
+   Every variant ends with one `Run okfit as:` line naming the command an agent's
+   own shell runs okfit with ([#536](https://github.com/spencerbeggs/okfit/issues/536)):
+   when the project has `node_modules/.bin/okfit`, the exec form of its package
+   manager (`pnpm exec okfit`, `npx --no-install okfit`, `yarn run okfit`,
+   `bunx --no-install okfit`; the yarn form has not yet been run against yarn), read as the repository's husky `post-merge` hook reads
+   it (`devEngines.packageManager`, then `packageManager`, then the lockfile, then
+   npm, the name checked against those four); else `okfit` when it is on `PATH`; else
+   no line. The skills and agents defer to this line instead of naming a form. One
+   more line, always printed, tells the agent to hand the user any okfit command to
+   run themselves (`verify` above all, since only a human verifies, or `sync` and
+   `validate`) as a `bash` code block, one complete command per line, spelled with
+   that command, so the user can edit it and run it with `!`.
 3. **Checkouts** (below), then, for a set with no bundle of its own, the declared
    bundles (name, state, access, path, description). They come right after the
    instructions so a read-only warning is never the part a cut removes. A cut
@@ -241,18 +253,23 @@ brief, and this hook is the one place that knows the write came from the
 agent). A `Bash` call gets that check, plus the non-concept guard for an authoring
 write (one scoped validate, only when a target is typeless), and no
 conformance check ([#223](https://github.com/spencerbeggs/okfit/issues/223)): the hook
-scans `tool_input.command` for write targets before it spawns
-`okfit context`, so a command with no `.md` write target costs nothing.
-It keeps the existing non-reserved files under the bundle root and splits
-them as #74 does: authoring writes (`>`, `>|`, `tee`, the `cp`/`install`
-destination) block, edit-like writes (`>>`, `tee -a`, `sed -i`/`perl -i`,
-the `mv` destination) only warn. One command with both kinds blocks and
-lists every offender. It is a
-heuristic: exotic writes slip through, which is acceptable because
-`okfit sync` backfills `generated` from `actors.agent`. Copilot's shell
+reads `tool_input.command` with the access guard's shell parser
+(`hooks/post-tool-use/write-targets.mjs`, bundled from `src/validate/` and the guard's
+`targets.ts`, [#548](https://github.com/spencerbeggs/okfit/issues/548)) before it spawns
+`okfit context`, so a command with no `.md` write target costs nothing. A `cd` is
+followed, a heredoc body or quoted text is not a command, relative targets resolve
+against the call's `cwd`, and `$CLAUDE_PROJECT_DIR` is the one variable expanded; with
+no `node` the hook checks nothing. Each existing, non-reserved target is checked in the
+bundle that holds it (the own bundle, else the deepest present declared bundle), and
+the targets split as #74 does: authoring writes (`>`, `>|`, `&>`, `tee`, the
+`cp`/`install` destination, `dd of=`) block, edit-like writes (`>>`, `tee -a`,
+`sed -i`/`perl -i`, `truncate`, either side of `mv`) only warn. One command with both
+kinds blocks and lists every offender, and the typeless check makes one scoped validate
+per holding bundle. What the parser cannot read slips through, which is acceptable
+because `okfit sync` backfills `generated` from `actors.agent`. Copilot's shell
 tool name `bash` is accepted beside `Bash`. A path outside the bundle root never reaches `okfit validate` at
 all: the test compares physical paths (an absolute path's directory is
-resolved, the file itself is not, and a relative `file_path` is compared as given, while a relative `Bash` write target is resolved against the project directory first),
+resolved, the file itself is not, and a relative `file_path` is compared as given, while a relative `Bash` write target is resolved against the call's working directory first),
 and `okfit validate` receives the physical path (`plugin/README.md:88-112`, `plugin/CLAUDE.md:64-76`). On Copilot, which
 honours no `PostToolUse` block, the same reason is sent as
 `additionalContext` (`plugin/CLAUDE.md:72-74`). The drift lint costs a git walk
@@ -267,10 +284,10 @@ signal to weigh, never a gate](../decisions/drift-is-a-signal.md)).
 bundle of its own, for a file outside it), a `Write` or
 `Edit` of an absolute path is validated when it lies inside any present declared
 bundle in the context envelope's `bundles` list: the deepest holder wins, and
-`okfit validate <file>` resolves the holding bundle itself. A file in no present
-bundle, a relative path, an envelope with no `bundles` key (an older CLI) and any
-`Bash` write outside the own bundle (or with no own bundle) are a silent no-op; a file inside the own bundle takes the one-bundle path unchanged ([a shell write is not
-validated](../limitations/hook-shell-writes-in-sets.md)). A file in a bundle whose
+`okfit validate <file>` resolves the holding bundle itself. A `Bash` write is checked
+the same way, target by target. A file in no present bundle, a relative `file_path`
+and an envelope with no `bundles` key (an older CLI) are a silent no-op; a file inside
+the own bundle takes the one-bundle path unchanged. A file in a bundle whose
 `access` is `read` gets one more line on every message the hook sends for it:
 "This bundle is read-only here (access = read): this edit should not have been
 made in this repository"; a clean edit to such a file is still reported. The note
@@ -282,19 +299,28 @@ read-write](../decisions/bundle-access.md)).
 `hooks/pre-tool-use/guard.sh` runs before a tool call and denies one that writes
 under a read-only root. The why is in [A PreToolUse guard denies agent writes
 into a read-only checkout](../decisions/access-guard-hook.md); this section is the
-shape. The matcher is `Write|Edit|MultiEdit|NotebookEdit|Bash|create|edit|bash`
+shape. The matcher is `Write|Edit|MultiEdit|NotebookEdit|Bash|create|edit|bash|apply_patch|str_replace_editor`
 and the hook declares a 10-second timeout; what happens when it elapses is the
 host's behaviour, and this contract claims no outcome.
 
-**Request.** The bash wrapper maps the host's tool name onto the five the script
+**Request.** The bash wrapper maps the host's tool name onto the six the script
 acts on (Claude Code `Write`, `Edit`, `MultiEdit`, `NotebookEdit`, `Bash`;
-Copilot `create`, `edit` and `bash` onto `Write`, `Edit` and `Bash`; Copilot has no
-notebook tool) and sends one JSON line on stdin to the bundled `guard.mjs`:
-`{tool, cwd, project_dir}` plus the tool's `file_path` or `notebook_path`, or its
-`command`. `cwd` is the call's working directory, falling back to the project
-directory. No tool input travels as a process argument or an environment
-variable. A host tool outside that table (an `apply_patch`-style tool, Claude
-Code's PowerShell tool) is not guarded, and the wrapper prints nothing for it.
+Copilot `create`, `edit` and `bash` onto `Write`, `Edit` and `Bash`,
+`str_replace_editor` onto `Edit` except its `view` command, and `apply_patch` onto
+`Patch`; Copilot has no notebook tool) and sends one JSON line on stdin to the
+bundled `guard.mjs`: `{tool, cwd, project_dir}` plus the tool's `file_path` (or
+Copilot's `path`) or `notebook_path`, its `command`, or for `Patch` its `patch` (the
+input itself when it is a string, else its `input` or `patch` key, as Copilot reads
+it). A `Patch` writes every path its `*** Add File:`, `*** Update File:`,
+`*** Delete File:` and `*** Move to:` headers name, in any case and with any spaces or
+tabs after `***` and around the colon, read on trimmed lines with no
+`*** Begin Patch` required, so padding, indentation and a heredoc wrapper hide none
+(as loose as the reference codex parser; reading too much costs a false deny). `cwd` is the call's working directory, falling back
+to the project directory. No tool input travels as a process argument or an
+environment variable. A host tool outside that table (Claude Code's `PowerShell`,
+Copilot's `powershell`, `write_bash` and `write_powershell`) is not guarded, and the
+wrapper prints nothing for it ([the guard does not read PowerShell or input sent to a
+running shell](../limitations/guard-unread-host-tools.md)).
 
 **Verdict.** The script always exits 0 and prints one line: `{"decision":"allow"}`
 or `{"decision":"deny","reason":"..."}`. The wrapper turns a deny into the host's
@@ -314,8 +340,11 @@ Make the change in that repository itself, or ask the user to set access = "read
 `<path>` is the target as written when it is absolute, and its resolved absolute
 path (against the target's own working directory) when it is relative, so `cd
 <root> && rm -rf .` names the root, not `.`. `<where>` comes from the entry's
-`declared_in`: the project config or the local config file, with the file's path
-when `config_sources` holds exactly one file of that tier. A read-only bundle
+`declared_in`: `local` is the local config file, and `project` covers the merged
+system, user and project tiers, so the wording comes from `config_sources`' files of
+those tiers: one file is named by its tier and path ("the user config
+(`<path>`)"), several files of one tier by the tier alone, and files of several tiers
+by every candidate tier and path ("the system, user or project config (`<paths>`)"). A read-only bundle
 outside a checkout says "bundle" for "checkout".
 
 **Roots.** From `okfit context --format json` the script takes every
@@ -324,7 +353,10 @@ outside a checkout says "bundle" for "checkout".
 against the envelope's `project_root`. A read-only bundle is its own root unless
 it lies inside a read-only checkout. An envelope with neither key (an older CLI)
 gives no roots, and the call is allowed silently. The guard's own call to the CLI
-has an 8-second timeout, after which it counts as a failed answer. The CLI is resolved as the other hooks
+has an 8-second timeout, cut to what is left of its 9-second cap, after which it
+counts as a failed answer (a call cut by the cap is denied as too complex and not
+cached). `guard.sh` passes its own start time as `started_ms` (epoch ms), and the
+cap counts from there. The CLI is resolved as the other hooks
 resolve it: `$OKFIT_CLI_CMD`, then `<project>/node_modules/.bin/okfit`, then
 `okfit` on `PATH`.
 
@@ -336,16 +368,34 @@ the destinations of `tee`, `cp`, `mv`, `install`, `ln`, `touch`, `mkdir`,
 deep. The operands of a `git` or `okfit` command are never read as writes. An
 output redirection on any command is still read, so `git diff > <read-only path>`
 is denied, and so is another command on the same line (`git pull && rm <path>`).
-The reading under-reports by design: a target the shell would expand, a
-command with no readable name, a parse with diagnostics and a command over
-262144 characters contribute nothing; a `cd` inside a compound command (if,
+The reading under-reports by design: a target that starts with an expansion and a
+command with no readable name contribute nothing
+([limitation](../limitations/guard-unread-expansions.md)); a glob is judged by its
+literal directory and one pattern per path component (a bare `*`, a bare `?` or
+one plain `[…]`; any other glob part, a brace holding a glob, a quote or a
+backslash, and a literal prefix followed by an expansion read as open below that
+directory, and each `..` after a glob or an expansion, or a component there that
+could be `..`, climbs that directory once), and denies
+when it could match a read-only root, an ancestor of one, or a path beneath one; a
+command over 262144 characters (refused before the CLI is asked), a target over 4,096 bytes once resolved, and any
+call the guard cannot finish within its 3-second budget (and never later than 9
+seconds after it started) are denied as too complex to check, while a parse with diagnostics over-reports (every literal word, against
+the working directory and every directory a `cd` word names, is judged, each
+resolved directory read once; past 2,000 word-and-directory pairs the command is
+denied as too complex to check, with its own three-line message: `okfit: refusing to
+run this command unchecked.`, then why, then "Split it into smaller commands, or ask
+the user to run it."); a `cd` inside a compound command (if,
 loop, case, function, brace group) leaves the working directory unknown for the
 rest of that script, so relative targets there are not judged; any `case` makes
-the directory unknown in every script that has a `( ... )` group. A `cd` after or
-before `||`, or behind `coproc`, a pipeline or `&`, does not set the directory (after
-`||` it becomes unknown). The parser reads a `>` inside `[[ ... ]]` as a
-redirection, so a segment that opens or sits inside a `[[ ... ]]` test
-contributes no redirection targets. Writes through `find -exec`, `xargs`, `tar`,
+the directory unknown in every script that has a `( ... )` group. A `cd` behind
+`coproc`, a pipeline or `&` does not set the directory. A `cd` joined by `;`, `||`
+or a newline, or after `||`, may have failed: what follows is judged against both
+the old and the new directory (past 32 directories the command is too complex to
+check); after `&&` only the new one counts, until the `&&` chain ends, since a
+failed `cd` skips the rest of its chain and what follows runs where the chain began. The parser reads a `>` inside `[[ ... ]]` as a
+redirection, so a segment that opens or sits inside a `[[ ... ]]` test (opened by
+an unquoted `[[`, closed by an unquoted `]]`) contributes only the redirections
+after its closing `]]`. Writes through `find -exec`, `xargs`, `tar`,
 `rsync`, `timeout` or `nice` wrappers, a shell fed by a heredoc, and interpreters
 such as `awk` or `python` are not read. The seam is
 `writeTargets(command, cwd)` in `plugin/src/guard/targets.ts`.

@@ -1,8 +1,9 @@
 import type { PullRequestWithMergeState } from "@effected/github";
-import { GitHubClient, PullRequest } from "@effected/github";
+import { GitHubClient, GitHubRepository, PullRequest, Repo } from "@effected/github";
 import { Config, Context, Effect, Layer, Option, Redacted, Stream } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { SubmitRefusal } from "./policy.js";
+import { githubRepoRef } from "./rules.js";
 
 /**
  * One pull request and where it stands: `PullRequest.get` for open, closed or merged, and `PullRequest.mergeState` for
@@ -117,3 +118,32 @@ export class SubmitGitHub extends Context.Service<
 		connect: (token) => PullRequest.layer.pipe(Layer.provideMerge(GitHubClient.layerFromToken({ token }))),
 	});
 }
+
+/**
+ * Whether GitHub says the repository `repo` (a normalised identity, `github.com/owner/name`) is public.
+ * Fails closed: another host, a private or internal repository, an answer that is not plainly public (a body that is
+ * not an object included), a failed call and no answer within `timeoutMillis` (default 2000) are all `false`.
+ *
+ * @internal
+ */
+export const isPublicRepository = (repo: string, timeoutMillis = 2000): Effect.Effect<boolean, never, GitHubClient> =>
+	Option.match(githubRepoRef(repo), {
+		onNone: () => Effect.succeed(false),
+		onSome: (ref) =>
+			Effect.gen(function* () {
+				// The payload is GitHub's raw answer, never decoded: anything but an object that says public is not public.
+				const settings: unknown = yield* (yield* GitHubRepository).settings;
+				if (typeof settings !== "object" || settings === null) return false;
+				const { private: hidden, visibility } = settings as {
+					readonly private?: unknown;
+					readonly visibility?: unknown;
+				};
+				return hidden === false && (visibility === undefined || visibility === "public");
+			}).pipe(
+				Effect.provide(GitHubRepository.layer),
+				Repo.provide(ref),
+				Effect.timeoutOption(timeoutMillis),
+				Effect.map(Option.getOrElse(() => false)),
+				Effect.orElseSucceed(() => false),
+			),
+	});

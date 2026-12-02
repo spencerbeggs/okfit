@@ -7,7 +7,7 @@ resource: ../../packages/cli/README.md
 status: stable
 generated:
   by: okfit/claude-code
-  at: 2026-12-02T03:34:22Z
+  at: 2026-12-02T22:11:25Z
 tags:
   - architecture
 verified:
@@ -59,7 +59,7 @@ verified:
     at: 2026-11-30T20:00:57Z
 x-okfit-integrity:
   generated:
-    body: 66cc306690c5ba55
+    body: 7484555ea72fc1cf
   verified:
     by: human:spencer
     at: 2026-11-30T20:00:57Z
@@ -900,6 +900,15 @@ so. With no names it acts on every checkout that has edits and skips one that is
 not a candidate (invalid, not present, unmanaged, read-only); an unknown name is exit `64`. There is no token flag
 and no flag that lets a push reach a local repository.
 
+Only changed files under the root of a bundle the consumer may write are carried, read with rename detection off so
+each side of a rename counts on its own. Any other changed path (the knowledge repository's root `okfit.toml`, its
+workflows, scripts or README, a bundle the consumer narrowed to `read`, a link out of its bundle) is left in place
+and named, never fails the submit; with nothing carried left, or a replay that changes only generated files, the
+outcome is `nothing-to-submit`. The checkout is not moved when the move would destroy anything it did not carry: a
+tracked change to any other path, or anything the filesystem finds (case and Unicode folding included) where the
+submitted commit writes, that `HEAD` does not track under that exact name. An untracked file the move does not write
+is kept through it.
+
 - **Requests.** `--topic` (a kebab-case slug of at most 60 characters: lower-case letters and digits joined by single
   hyphens) and `--title` (the commit subject and pull request title) are required unless `--check`; a missing one,
   or a `--topic` that is not a slug (checked whenever it is given), is a usage error, exit `64`, before any checkout
@@ -933,7 +942,10 @@ and no flag that lets a push reach a local repository.
   `alpha: nothing to submit`, `alpha: refused (<code>): <message>`, `alpha: conflict in <paths>`, `alpha: conflict: the remote branch moved while
   okfit pushed, so nothing was pushed; submit again later` (the push raced), `alpha: invalid:
   <n> error(s) in <bundles>: <first finding>`, `alpha: failed (<step>): <message>`, `alpha: pushed <sha> to
-  <branch> (<n> file(s))`. A submit that left the checkout as it is ends its line with `(checkout left as it is)`.
+  <branch> (<n> file(s))`. A submit that left the checkout as it is ends its line with `(checkout left as it is)`, and
+  when paths outside the bundles kept it there, `(checkout left as it is: moving it would change <paths>; <what to
+  do>)`; a `submitted` or `nothing-to-submit` line with paths left behind ends with `; left in place (outside the
+  bundles okfit may write): <paths>`.
   Every value from git, GitHub or a file is cut to one line.
 - **`--format json`** prints one document: `schema` (`"okfit.bundles.submit/1"`) and `outcomes`, one object per
   checkout with `checkout`, `path` (the checkout's directory relative to the project root, POSIX, `.` for the root
@@ -941,7 +953,14 @@ and no flag that lets a push reach a local repository.
   `conflict`, `invalid`, `failed`) and, where the outcome has them, `pr` (`number`, and `url` for a pull request
   opened; `held` and `already-open` carry the number only), `branch`, `code` (the refusal code, or the failed step),
   `message`, `paths`, `waiting_on_approval`, `pushed` (the commit a push-flow submit pushed) and `checkout_moved`
-  (on a submit that ran, not a `--check`: whether the checkout now holds the change as a commit). A failure that is not an outcome (an unknown name, the usage
+  (on a submit that ran, not a `--check`: whether the checkout now holds the change as a commit), and on `submitted`
+  and `nothing-to-submit`, `not_carried` (the changed paths left in place outside every bundle okfit may write,
+  present only when there are some), and on a submit those paths kept in place, `checkout_kept_by` (the paths) and
+  `remediation` (the submitted edits are still working changes; discard them once the change is merged),
+  `overwritten_generated` (the generated `index.md` and `log.md` files whose local content a move replaced with the
+  regenerated ones; the human line adds `; local generated files replaced by the regenerated ones: <paths>`); on a
+  `nothing-to-submit` whose edits the followed branch already holds, `already_on` (`branch`, `paths`) and
+  `remediation` (discard them; the human line says the same in parentheses). A failure that is not an outcome (an unknown name, the usage
   errors, a config that cannot be read) prints the error envelope instead.
 - **Exit codes.** `0` when every checkout is `submitted`, `already-open`, `held` or `nothing-to-submit`; `1` for a
   `conflict`, `invalid` or `failed` checkout; `64` for a refused one, which wins over `1`; `3` for a config that

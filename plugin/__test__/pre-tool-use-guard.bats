@@ -115,6 +115,30 @@ assert_denied() {
 	assert_denied copilot "$RO/a.md"
 }
 
+@test "denies Copilot's apply_patch and str_replace_editor writes, and allows a view (#548)" {
+	local patch
+	patch=$(printf '*** Begin Patch\n*** Add File: %s\n+x\n*** End Patch\n' "$RO/a.md")
+	_run copilot "$(_copilot_input apply_patch "$(jq -nc --arg p "$patch" '{input: $p}')")"
+	assert_denied copilot "$RO/a.md"
+	_run copilot "$(_copilot_input apply_patch "$(jq -nc --arg p "$patch" '{patch: $p}')")"
+	assert_denied copilot "$RO/a.md"
+	_run copilot "$(_copilot_input apply_patch "$(jq -nc --arg p "$patch" '$p')")"
+	assert_denied copilot "$RO/a.md"
+	for command in create str_replace insert; do
+		_run copilot "$(_copilot_input str_replace_editor "$(jq -nc --arg p "$RO/a.md" --arg c "$command" '{command: $c, path: $p}')")"
+		assert_denied copilot "$RO/a.md"
+	done
+	_run copilot "$(_copilot_input str_replace_editor "$(jq -nc --arg p "$RO/a.md" '{command: "view", path: $p}')")"
+	assert_hook_noop
+}
+
+@test "the matcher covers Copilot's apply_patch and str_replace_editor (#548)" {
+	local target
+	for target in $TARGETS; do
+		find "$PLUGIN_DIR/builds/$target" -name hooks.json -exec grep -l 'apply_patch|str_replace_editor' {} + | grep -q .
+	done
+}
+
 @test "allows a Write into a read-write checkout and a Bash read of a read-only one" {
 	for target in $TARGETS; do
 		_run "$target" "$(_claude_input Write "$(jq -nc --arg p "$RW/a.md" '{file_path: $p, content: "x"}')")"
@@ -181,15 +205,23 @@ _big_bash_fixture() {
 
 # 300000 is the brief's size; 1500000 is over macOS's whole 1 MB argument limit, so a
 # value passed as a process argument fails here as it does on Linux from 128 KB.
-@test "a 300000- and a 1500000-character Bash command are allowed without aborting (over the parse limit)" {
+@test "a 300000- and a 1500000-character Bash command are denied as too complex before the CLI runs, without aborting (over the parse limit)" {
+	local reason
 	for target in $TARGETS; do
 		for size in 300000 1500000; do
 			rm -rf "$STUB_DIR/calls" "$TMPDIR" && mkdir -p "$TMPDIR"
-			_run "$target" "$(_big_bash_fixture "$size" "; echo hi > $RO/a.md")"
+			_run "$target" "$(_big_bash_fixture "$size" "; echo hi > $RW/a.md")"
 			assert_hook_exit 0
-			assert_hook_noop
-			# The guard really ran (it asked the CLI); an aborted wrapper is also silent and exits 0.
-			[ "$(_calls)" = 1 ]
+			if [ "$target" = claude ]; then
+				assert_hook_json '.hookSpecificOutput.permissionDecision' deny
+				reason=$(printf '%s' "$output" | jq -r '.hookSpecificOutput.permissionDecisionReason')
+			else
+				assert_hook_json '.permissionDecision' deny
+				reason=$(printf '%s' "$output" | jq -r '.permissionDecisionReason')
+			fi
+			[ "$(printf '%s\n' "$reason" | head -n 1)" = "okfit: refusing to run this command unchecked." ]
+			# refused before the CLI is asked, so a slow CLI cannot push the answer past the hook's timeout
+			[ "$(_calls)" = 0 ]
 		done
 	done
 }
@@ -250,6 +282,24 @@ _big_bash_fixture() {
 _assert_one_okfit_line() {
 	[[ "$stderr" == "okfit: "* ]]
 	[ "$(printf '%s\n' "$stderr" | wc -l | tr -d ' ')" = 1 ]
+}
+
+@test "passes the hook's own start time to the guard as started_ms (epoch ms)" {
+	local bin="$BATS_TEST_TMPDIR/fakenode" before after started
+	mkdir -p "$bin"
+	# A node that keeps the request it was given and allows.
+	printf '#!/bin/bash\ncat >"%s/request.json"\necho %s\n' "$BATS_TEST_TMPDIR" "'{\"decision\":\"allow\"}'" >"$bin/node"
+	chmod +x "$bin/node"
+	for target in $TARGETS; do
+		before=$(($(date +%s) * 1000))
+		_run "$target" "$(_claude_input Write "$(jq -nc --arg p "$RO/a.md" '{file_path: $p, content: "x"}')")" PATH="$bin:$PATH"
+		after=$((($(date +%s) + 1) * 1000))
+		assert_hook_exit 0
+		started=$(jq -r '.started_ms | numbers' "$BATS_TEST_TMPDIR/request.json")
+		[ -n "$started" ]
+		[ "$started" -ge "$before" ]
+		[ "$started" -le "$after" ]
+	done
 }
 
 @test "allows with one stderr line when no okfit CLI can be found" {

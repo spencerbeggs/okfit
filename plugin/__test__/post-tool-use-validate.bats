@@ -1124,3 +1124,97 @@ _ctx_own_set() {
 		[[ "$(printf '%s' "$output" | jq -r '.reason // .additionalContext // .hookSpecificOutput.additionalContext')" != *"read-only here"* ]]
 	done
 }
+
+# okfit #548: a Bash command is read with the access guard's shell parser (write-targets.mjs), so a write is found
+# where it lands (cd is followed, heredoc bodies are not commands), and a write into any present declared bundle is
+# checked, also in a set with no bundle of its own.
+
+# _set_proj — a project with an own bundle okf/ and a declared bundle kit/, each with a concept lacking generated.by.
+_set_proj() {
+	local proj
+	proj=$(_bash_proj)
+	mkdir -p "$proj/kit"
+	printf -- '---\ntype: Module\ntitle: K\n---\n\n# K\n' >"$proj/kit/k.md"
+	printf -- '# Kit notes\n' >"$proj/kit/notes.md"
+	printf '%s' "$proj"
+}
+
+@test "a Bash write follows cd to the file it lands in (#548)" {
+	local proj
+	proj=$(_bash_proj)
+	_stub_cli "$(_ctx "$proj/okf" "$proj")" "$CLEAN"
+	for target in $TARGETS; do
+		_run "$target" "$(_bash_input $'cd okf && cat > x.md <<EOF\n---\ntype: Module\n---\nEOF' "$proj")" "$proj"
+		assert_stop "$target" "x.md: generated.by is missing"
+	done
+}
+
+@test "a Bash heredoc body is not read as commands (#548)" {
+	local proj
+	proj=$(_bash_proj)
+	_stub_cli "$(_ctx "$proj/okf" "$proj")" "$CLEAN"
+	for target in $TARGETS; do
+		_run "$target" "$(_bash_input $'cat > okf/stamped.md <<EOF\necho > okf/a.md\nEOF' "$proj")" "$proj"
+		assert_hook_noop
+	done
+}
+
+@test "a Bash write through \$CLAUDE_PROJECT_DIR is still resolved (#548)" {
+	local proj
+	proj=$(_bash_proj)
+	_stub_cli "$(_ctx "$proj/okf" "$proj")" "$CLEAN"
+	for target in $TARGETS; do
+		_run "$target" "$(_bash_input 'echo hi > "$CLAUDE_PROJECT_DIR/okf/x.md"' "$proj")" "$proj"
+		assert_stop "$target" "x.md: generated.by is missing"
+	done
+}
+
+@test "set with no own bundle: a Bash write of a concept in a present bundle is checked (#548)" {
+	local proj
+	proj=$(_set_proj)
+	_stub_cli "$(_ctx_set "$proj" '[{"name":"kit","path":"kit","access":"read-write","state":"present","declared_in":"project"}]')" "$CLEAN"
+	for target in $TARGETS; do
+		_run "$target" "$(_bash_input "echo hi > kit/k.md" "$proj")" "$proj"
+		assert_stop "$target" "k.md: generated.by is missing"
+	done
+	# a not-mounted bundle, and a file in no bundle, stay silent
+	_stub_cli "$(_ctx_set "$proj" '[{"name":"kit","path":"kit","access":"read-write","state":"not-mounted","declared_in":"project"}]')" "$CLEAN"
+	_run claude "$(_bash_input "echo hi > kit/k.md" "$proj")" "$proj"
+	assert_hook_noop
+	_run claude "$(_bash_input "echo hi > docs/readme.md" "$proj")" "$proj"
+	assert_hook_noop
+}
+
+@test "own bundle plus a mounted bundle: a Bash write into the mounted bundle is checked, and a read-only one says so (#548)" {
+	local proj
+	proj=$(_set_proj)
+	_stub_cli "$(_ctx_own_set "$proj/okf" "$proj" '[{"name":"okf","path":"okf","access":"read-write","state":"present"},{"name":"kit","path":"kit","access":"read-write","state":"present"}]')" "$CLEAN"
+	for target in $TARGETS; do
+		_run "$target" "$(_bash_input "echo hi > kit/k.md && echo hi > okf/x.md" "$proj")" "$proj"
+		assert_stop "$target" "k.md: generated.by is missing"
+		assert_stop "$target" "x.md: generated.by is missing"
+	done
+	_stub_cli "$(_ctx_own_set "$proj/okf" "$proj" '[{"name":"okf","path":"okf","access":"read-write","state":"present"},{"name":"kit","path":"kit","access":"read","state":"present"}]')" "$CLEAN"
+	for target in $TARGETS; do
+		_run "$target" "$(_bash_input "echo hi > kit/k.md" "$proj")" "$proj"
+		assert_stop "$target" "k.md: generated.by is missing"
+		assert_stop "$target" "read-only here"
+	done
+	# a clean write into a read-only bundle still reports it
+	printf -- '---\ntype: Module\ntitle: K\ngenerated:\n  by: okfit/claude-code\n---\n' >"$proj/kit/k.md"
+	_run claude "$(_bash_input "echo hi >> kit/k.md" "$proj")" "$proj"
+	assert_hook_json '.decision // "none"' none
+	[[ "$(context_text)" == *"k.md:"*"read-only here"* ]]
+}
+
+@test "set with no own bundle: a typeless Bash write into a present bundle gets its scoped validate (#548)" {
+	local proj
+	proj=$(_set_proj)
+	_stub_cli "$(_ctx_set "$proj" '[{"name":"kit","path":"kit","access":"read-write","state":"present","declared_in":"project"}]')" "$(_unlisted_json notes.md "$PROFILE_GLOBS")" 1
+	for target in $TARGETS; do
+		rm -f "$STUB_DIR/validate-invoked"
+		_run "$target" "$(_bash_input "printf '# Notes\n' > kit/notes.md" "$proj")" "$proj"
+		assert_stop "$target" "notes.md: not a concept"
+		[ "$(paste -sd' ' "$STUB_DIR/validate-argv")" = "validate --root $proj $(cd "$proj" && pwd -P)/kit/notes.md --format json --skip-provenance" ]
+	done
+}

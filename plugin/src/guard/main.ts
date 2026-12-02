@@ -3,28 +3,41 @@ import { isAbsolute, resolve } from "node:path";
 import { stdin, stdout } from "node:process";
 import { fileURLToPath } from "node:url";
 import type { Snapshot } from "./cache.js";
-import { defaultCacheDir, loadSnapshot, runContext } from "./cache.js";
-import type { RealPath } from "./path.js";
-import { nodeRealPath, rootOf } from "./path.js";
+import { CLI_TIMEOUT_MS, defaultCacheDir, loadSnapshot, runContext } from "./cache.js";
+import { DeadlineExceeded, TooComplex, deadlineAt } from "./deadline.js";
+import { patchTargets } from "./patch.js";
+import type { ReadLink, RealPath } from "./path.js";
+import { globRootOf, nodeReadLink, nodeRealPath, rootOf, tooLong } from "./path.js";
 import type { ReadOnlyRoot } from "./roots.js";
 import { isRecord, readEnvelope } from "./roots.js";
-import { writeTargets } from "./targets.js";
+import type { WriteTarget } from "./targets.js";
+import { MAX_COMMAND_LENGTH, guardTargets } from "./targets.js";
 
 export interface GuardRequest {
-	readonly tool: string; // "Write" | "Edit" | "Bash" | any other
+	readonly tool: string; // "Write" | "Edit" | "Bash" | "Patch" | any other
 	readonly file_path?: string;
 	readonly command?: string;
+	/** An apply_patch body, for the tool "Patch". */
+	readonly patch?: string;
 	readonly notebook_path?: string;
 	readonly cwd: string;
 	readonly project_dir: string;
+	/** When the hook itself started, in the clock's milliseconds (guard.sh passes epoch ms). */
+	readonly started_ms?: number;
 }
 
 export type Verdict = { readonly decision: "allow" } | { readonly decision: "deny"; readonly reason: string };
 
 export interface Deps {
-	readonly snapshot: (projectDir: string) => Snapshot | undefined;
+	/** The snapshot, given how long a CLI call may take (what the time budget has left, at most `CLI_TIMEOUT_MS`). */
+	readonly snapshot: (projectDir: string, timeoutMs: number) => Snapshot | undefined;
 	readonly real: RealPath;
-	readonly targets?: typeof writeTargets;
+	readonly readLink?: ReadLink;
+	readonly targets?: (command: string, cwd: string) => ReadonlyArray<{ path: string; cwd: string }>;
+	/** The clock, in milliseconds (default `performance.now`). */
+	readonly now?: () => number;
+	/** When this invocation started on that clock (default: when `decide` was called). */
+	readonly startedAt?: number;
 	/** Called once when `decide` catches an error and allows. */
 	readonly onError?: (error: unknown) => void;
 }
@@ -45,6 +58,33 @@ export const denyReason = (path: string, root: ReadOnlyRoot): string =>
 		'Make the change in that repository itself, or ask the user to set access = "read-write" for it if this project should write there.',
 	].join("\n");
 
+/** The refusal for a command the guard could neither parse nor scan within its budget. */
+export const TOO_COMPLEX_REASON = [
+	"okfit: refusing to run this command unchecked.",
+	"The access guard could not check it against what this project mounts read-only in time: it is too long or too complex to read, or names a path too long to resolve.",
+	"Split it into smaller commands, or ask the user to run it.",
+].join("\n");
+
+/** How long the guard may spend reading and resolving one call's targets, in milliseconds. */
+export const GUARD_BUDGET_MS = 3000;
+
+/**
+ * The latest the guard may still be working, in milliseconds after the invocation started, whatever the CLI call
+ * took: under the hook's 10 s timeout, past which the host runs the tool unchecked.
+ */
+export const GUARD_TOTAL_MS = 9000;
+
+/** A path function that resolves each argument once per call to `decide`. */
+const memo = <T>(fn: (path: string) => T): ((path: string) => T) => {
+	const cache = new Map<string, T>();
+	return (path) => {
+		if (cache.has(path)) return cache.get(path) as T;
+		const value = fn(path);
+		cache.set(path, value);
+		return value;
+	};
+};
+
 /** The target as written when it is absolute, else resolved against its own working directory. */
 const shownPath = (target: { path: string; cwd: string }): string =>
 	isAbsolute(target.path) ? target.path : resolve(target.cwd, target.path);
@@ -59,31 +99,67 @@ const asRequest = (value: unknown): GuardRequest | undefined => {
 		project_dir: r.project_dir,
 		...(typeof r.file_path === "string" ? { file_path: r.file_path } : {}),
 		...(typeof r.command === "string" ? { command: r.command } : {}),
+		...(typeof r.patch === "string" ? { patch: r.patch } : {}),
 		...(typeof r.notebook_path === "string" ? { notebook_path: r.notebook_path } : {}),
+		...(typeof r.started_ms === "number" && Number.isFinite(r.started_ms) ? { started_ms: r.started_ms } : {}),
 	};
 };
 
-/** Allow or deny one tool call. Never throws: anything unexpected is an allow. */
+/**
+ * Allow or deny one tool call. Never throws: anything unexpected is an allow, except running out of time, which is
+ * the too-complex deny. The time budget starts once the snapshot is loaded: `GUARD_BUDGET_MS` of reading and
+ * resolving, and never past `GUARD_TOTAL_MS` after the invocation started.
+ */
 export const decide = (input: unknown, deps: Deps): Verdict => {
+	const now = deps.now ?? Date.now;
+	let startedAt = deps.startedAt ?? now();
 	try {
 		const request = asRequest(input);
 		if (request === undefined) return ALLOW;
 		const isBash = request.tool === "Bash";
-		if (!isBash && !WRITE_TOOLS.includes(request.tool)) return ALLOW;
+		const isPatch = request.tool === "Patch";
+		if (!isBash && !isPatch && !WRITE_TOOLS.includes(request.tool)) return ALLOW;
 		const filePath = request.file_path ?? (request.tool === "NotebookEdit" ? request.notebook_path : undefined);
-		if (isBash ? request.command === undefined : filePath === undefined) return ALLOW;
-		const snapshot = deps.snapshot(request.project_dir);
+		const subject = isBash ? request.command : isPatch ? request.patch : filePath;
+		if (subject === undefined) return ALLOW;
+		// Too long to read: refused before the CLI is asked, so a slow CLI cannot push the answer past the timeout.
+		if (isBash && subject.length > MAX_COMMAND_LENGTH) return { decision: "deny", reason: TOO_COMPLEX_REASON };
+		// The hook's own start, when it says (guard.sh, before jq and node), and never later than ours.
+		if (request.started_ms !== undefined) startedAt = Math.min(startedAt, request.started_ms);
+		const hardCap = startedAt + GUARD_TOTAL_MS;
+		const left = hardCap - now();
+		if (left <= 0) return { decision: "deny", reason: TOO_COMPLEX_REASON };
+		const snapshot = deps.snapshot(request.project_dir, Math.min(left, CLI_TIMEOUT_MS));
 		const roots = snapshot?.envelope.roots ?? [];
 		if (roots.length === 0) return ALLOW;
-		const targets: ReadonlyArray<{ path: string; cwd: string }> = isBash
-			? (deps.targets ?? writeTargets)(request.command ?? "", request.cwd)
-			: [{ path: filePath ?? "", cwd: request.cwd }];
+		const check = deadlineAt(Math.min(now() + GUARD_BUDGET_MS, hardCap), now);
+		check();
+		let targets: ReadonlyArray<WriteTarget>;
+		if (isBash) {
+			const read =
+				deps.targets === undefined
+					? guardTargets(subject, request.cwd, check)
+					: { targets: deps.targets(subject, request.cwd), complete: true };
+			if (!read.complete) return { decision: "deny", reason: TOO_COMPLEX_REASON };
+			targets = read.targets;
+		} else {
+			targets = isPatch ? patchTargets(subject, request.cwd) : [{ path: subject, cwd: request.cwd }];
+		}
+		// Each directory a target passes through is resolved once, however many targets share it.
+		const real = memo(deps.real);
+		const readLink = memo(deps.readLink ?? nodeReadLink);
 		for (const target of targets) {
-			const root = rootOf(target.path, target.cwd, roots, deps.real);
+			check();
+			if (tooLong(target.path, target.cwd)) return { decision: "deny", reason: TOO_COMPLEX_REASON };
+			const root =
+				target.glob === undefined
+					? rootOf(target.path, target.cwd, roots, real, readLink, check)
+					: globRootOf(target.path, target.cwd, target.glob, roots, real, readLink, check);
 			if (root !== undefined) return { decision: "deny", reason: denyReason(shownPath(target), root) };
 		}
 		return ALLOW;
 	} catch (error) {
+		if (error instanceof TooComplex) return { decision: "deny", reason: TOO_COMPLEX_REASON };
 		deps.onError?.(error);
 		return ALLOW;
 	}
@@ -101,12 +177,17 @@ const run = async (): Promise<void> => {
 		const input: unknown = JSON.parse(await readStdin());
 		// Say so on stderr only when this call itself ran the CLI and got no usable answer.
 		let cliFailed = false;
-		const snapshot = (projectDir: string): Snapshot | undefined =>
+		const snapshot = (projectDir: string, timeoutMs: number): Snapshot | undefined =>
 			loadSnapshot(projectDir, {
 				cacheDir: defaultCacheDir(),
 				context: () => {
-					const answer = runContext(projectDir, process.env);
-					if (readEnvelope(answer) === undefined) cliFailed = true;
+					const asked = Date.now();
+					const answer = runContext(projectDir, process.env, timeoutMs);
+					if (readEnvelope(answer) === undefined) {
+						// Killed at what the budget had left, not at the CLI's own timeout: out of time, and not cached.
+						if (timeoutMs < CLI_TIMEOUT_MS && Date.now() - asked >= timeoutMs) throw new DeadlineExceeded();
+						cliFailed = true;
+					}
 					return answer;
 				},
 			});
@@ -114,6 +195,8 @@ const run = async (): Promise<void> => {
 		verdict = decide(input, {
 			snapshot,
 			real: nodeRealPath,
+			// Node's own start, in epoch ms, so the total budget covers its startup; guard.sh's started_ms is earlier still.
+			startedAt: Date.now() - performance.now(),
 			onError: () => {
 				threw = true;
 			},

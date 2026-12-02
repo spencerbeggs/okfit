@@ -20,7 +20,10 @@ const OutcomeName = Schema.Literals([
  * carries (`pr` for a pull request opened or already open or held behind, `branch` and `paths` for a submit, `pushed` for
  * the commit a push-flow submit pushed, `checkout_moved` for whether a submit left the checkout holding the change as a
  * commit (absent for a `--check` run's would-submit), `code` and `message` for a refusal or a failure, `paths` for a
- * conflict, `waiting_on_approval` for a pull request that needs a review).
+ * conflict, `waiting_on_approval` for a pull request that needs a review, `not_carried` for changed paths a submit or a
+ * nothing-to-submit left in place because they sit outside every bundle the consumer may write, present only when
+ * there are some, `overwritten_generated` for the generated files whose local content a move replaced, `checkout_kept_by` with `remediation` when such paths kept the checkout from moving, and on a
+ * nothing-to-submit, `already_on` with `remediation` when the followed branch already holds the checkout's edits).
  *
  * @public
  */
@@ -38,6 +41,16 @@ export const SubmitRow = Schema.Struct({
 	code: Schema.optionalKey(Schema.String),
 	message: Schema.optionalKey(Schema.String),
 	paths: Schema.optionalKey(Schema.Array(Schema.String)),
+	/** Changed paths outside every bundle the consumer may write: left in place, never carried. */
+	not_carried: Schema.optionalKey(Schema.Array(Schema.String)),
+	/** The generated `index.md` and `log.md` files whose local content the move replaced with the regenerated ones. */
+	overwritten_generated: Schema.optionalKey(Schema.Array(Schema.String)),
+	/** The not-carried paths a move of the checkout could have changed, so it was left as it is. */
+	checkout_kept_by: Schema.optionalKey(Schema.Array(Schema.String)),
+	/** What to do about edits still in the checkout: a kept checkout's submitted ones, or ones already merged. */
+	remediation: Schema.optionalKey(Schema.String),
+	/** On a nothing-to-submit: the followed branch that already holds the checkout's edits, and their paths. */
+	already_on: Schema.optionalKey(Schema.Struct({ branch: Schema.String, paths: Schema.Array(Schema.String) })),
 	waiting_on_approval: Schema.optionalKey(Schema.Boolean),
 });
 /** @public */
@@ -69,6 +82,35 @@ const invalidPaths = (outcome: Extract<SubmitOutcome, { readonly _tag: "Invalid"
 	...new Set(outcome.verdict.blocking.flatMap((entry) => entry.diagnostics.map((diagnostic) => diagnostic.file))),
 ];
 
+const notCarriedOf = (paths: ReadonlyArray<string>) => (paths.length === 0 ? {} : { not_carried: paths });
+
+type Submitted = Extract<SubmitOutcome, { readonly _tag: "Submitted" }>;
+
+/** What to do about a checkout the paths outside the bundles kept in place: drop the edits it already submitted. */
+const keptRemediation = (outcome: Submitted): string => {
+	const kept = `(keep ${outcome.keptBy.map(oneLine).join(", ")})`;
+	const after = Option.match(outcome.pr, {
+		onNone: () => `they are already on ${oneLine(outcome.branch)}, so discard them`,
+		onSome: (pr) => `discard them once #${pr.number} merges`,
+	});
+	return `the submitted edits are still working changes in the checkout; ${after} ${kept}`;
+};
+
+type Nothing = Extract<SubmitOutcome, { readonly _tag: "NothingToSubmit" }>;
+
+/** What to do about edits the followed branch already holds that the checkout still carries as working changes. */
+const mergedRemediation = (on: { readonly branch: string; readonly paths: ReadonlyArray<string> }): string =>
+	`the checkout still holds edits ${oneLine(on.branch)} already has, as working changes; discard them (${on.paths.map(oneLine).join(", ")})`;
+
+const alreadyOnOf = (outcome: Nothing) =>
+	Option.match(outcome.alreadyOn, {
+		onNone: () => ({}),
+		onSome: (on) => ({ already_on: { branch: on.branch, paths: on.paths }, remediation: mergedRemediation(on) }),
+	});
+
+const keptOf = (outcome: Submitted) =>
+	outcome.keptBy.length === 0 ? {} : { checkout_kept_by: outcome.keptBy, remediation: keptRemediation(outcome) };
+
 const rowOf = (outcome: SubmitOutcome): SubmitRow => {
 	const checkout = outcome.checkout;
 	switch (outcome._tag) {
@@ -83,8 +125,11 @@ const rowOf = (outcome: SubmitOutcome): SubmitRow => {
 				...(outcome.branch === "" ? {} : { branch: outcome.branch }),
 				...(ran && pr === undefined ? { pushed: outcome.pushed } : {}),
 				paths: outcome.paths,
+				...notCarriedOf(outcome.notCarried),
 				waiting_on_approval: outcome.waitingOnApproval,
 				...(ran ? { checkout_moved: outcome.checkoutMoved } : {}),
+				...(ran ? keptOf(outcome) : {}),
+				...(outcome.overwrittenGenerated.length === 0 ? {} : { overwritten_generated: outcome.overwrittenGenerated }),
 			};
 		}
 		case "AlreadyOpen":
@@ -92,7 +137,7 @@ const rowOf = (outcome: SubmitOutcome): SubmitRow => {
 		case "Held":
 			return { checkout, outcome: "held", pr: { number: outcome.behind } };
 		case "NothingToSubmit":
-			return { checkout, outcome: "nothing-to-submit" };
+			return { checkout, outcome: "nothing-to-submit", ...notCarriedOf(outcome.notCarried), ...alreadyOnOf(outcome) };
 		case "Refused":
 			return { checkout, outcome: "refused", code: outcome.code, message: outcome.message };
 		case "Conflict":
@@ -144,7 +189,21 @@ const shortSha = (sha: string): string => sha.slice(0, 12);
  *
  * @public
  */
-export const humanSubmit = (outcomes: ReadonlyArray<SubmitOutcome>): ReadonlyArray<string> => outcomes.map(humanLine);
+export const humanSubmit = (outcomes: ReadonlyArray<SubmitOutcome>): ReadonlyArray<string> =>
+	outcomes.map((outcome) => {
+		const line = humanLine(outcome);
+		const left = outcome._tag === "Submitted" || outcome._tag === "NothingToSubmit" ? outcome.notCarried : [];
+		const replaced = outcome._tag === "Submitted" ? outcome.overwrittenGenerated : [];
+		return [
+			line,
+			...(left.length === 0
+				? []
+				: [`left in place (outside the bundles okfit may write): ${left.map(oneLine).join(", ")}`]),
+			...(replaced.length === 0
+				? []
+				: [`local generated files replaced by the regenerated ones: ${replaced.map(oneLine).join(", ")}`]),
+		].join("; ");
+	});
 
 const humanLine = (outcome: SubmitOutcome): string => {
 	const name = oneLine(outcome.checkout);
@@ -152,7 +211,11 @@ const humanLine = (outcome: SubmitOutcome): string => {
 		case "Submitted": {
 			const files = `${outcome.paths.length} file${outcome.paths.length === 1 ? "" : "s"}`;
 			if (outcome.pushed === "") return `${name}: would submit ${files}`;
-			const left = outcome.checkoutMoved ? "" : " (checkout left as it is)";
+			const left = outcome.checkoutMoved
+				? ""
+				: outcome.keptBy.length === 0
+					? " (checkout left as it is)"
+					: ` (checkout left as it is: moving it would change ${outcome.keptBy.map(oneLine).join(", ")}; ${keptRemediation(outcome)})`;
 			if (Option.isSome(outcome.pr)) {
 				const waiting = outcome.waitingOnApproval ? " (waiting on a review)" : "";
 				return `${name}: submitted #${outcome.pr.value.number} ${oneLine(outcome.pr.value.url)}${waiting}${left}`;
@@ -164,7 +227,10 @@ const humanLine = (outcome: SubmitOutcome): string => {
 		case "Held":
 			return `${name}: held behind #${outcome.behind} (one change in flight at a time; submit again once it is merged)`;
 		case "NothingToSubmit":
-			return `${name}: nothing to submit`;
+			return Option.match(outcome.alreadyOn, {
+				onNone: () => `${name}: nothing to submit`,
+				onSome: (on) => `${name}: nothing to submit (${mergedRemediation(on)})`,
+			});
 		case "Refused":
 			return `${name}: refused (${outcome.code}): ${oneLine(outcome.message)}`;
 		case "Conflict":

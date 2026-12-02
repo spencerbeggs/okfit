@@ -1,9 +1,19 @@
 import { Git } from "@effected/git";
 import { PullRequest } from "@effected/github";
 import { Data, Effect, FileSystem, Option, Path } from "effect";
+import { isAbsence } from "../config/boundary.js";
 import type { BundleSet, CheckoutEntry } from "../config/set.js";
+import { escapesRoot } from "../confinement.js";
 import type { CheckoutEdits } from "./edits.js";
-import { bundleRootsOf, collectEdits, isGenerated, inCheckout as untrusted, withReplayTree } from "./edits.js";
+import {
+	bundleRootsOf,
+	collectEdits,
+	isGenerated,
+	noRenames,
+	underRoots,
+	inCheckout as untrusted,
+	withReplayTree,
+} from "./edits.js";
 import type { SubmitPolicy } from "./policy.js";
 import { branchFor, matchesNeedsApproval } from "./policy.js";
 import type { Signing } from "./signing.js";
@@ -32,6 +42,33 @@ export const REPLAY_PREFIX = "okfit-submit/";
  */
 export class SubmitInvalid extends Data.TaggedError("SubmitInvalid")<{ readonly verdict: TreeVerdict }> {}
 
+/**
+ * The replayed tree changes nothing but generated files: the followed branch already holds the edits (an earlier
+ * submit merged while the checkout kept them as working changes). Nothing is committed or pushed.
+ *
+ * @internal
+ */
+export class SubmitNothing extends Data.TaggedError("SubmitNothing")<{
+	/** The followed branch that already holds the edits. */
+	readonly branch: string;
+	/** The carried paths whose edits it holds: still working changes in the checkout. */
+	readonly paths: ReadonlyArray<string>;
+}> {}
+
+/**
+ * The replayed tree would change a path outside every bundle root the consumer may write, stage a link that leaves its
+ * bundle, or stage a gitlink. A second wall behind the collection: nothing is committed or pushed.
+ *
+ * @internal
+ */
+export class SubmitOutsideRoots extends Data.TaggedError("SubmitOutsideRoots")<{
+	readonly paths: ReadonlyArray<string>;
+}> {
+	override get message(): string {
+		return `the replayed change would touch ${this.paths.join(", ")}, outside the bundles okfit may write; nothing was pushed`;
+	}
+}
+
 /** Every pathspec a path list gives git matches only that path: a file named `beta/*.md` is not a glob. */
 const literal = Git.withRunOptions({ env: { GIT_LITERAL_PATHSPECS: "1" } });
 
@@ -57,15 +94,15 @@ export interface Publish {
 	readonly topic: string;
 	readonly title: string;
 	readonly body: Option.Option<string>;
-	/** The consumer repository for the trailer, or `unknown`. */
-	readonly consumer: string;
+	/** The consumer repository the `Okfit-Consumer` trailer names: only a public one; none writes no trailer. */
+	readonly consumer: Option.Option<string>;
 }
 
 const commitMessage = (job: Publish): string =>
 	[
 		job.title,
 		...Option.toArray(job.body).filter((text) => text.trim() !== ""),
-		`Okfit-Topic: ${job.topic}\nOkfit-Consumer: ${job.consumer}`,
+		[`Okfit-Topic: ${job.topic}`, ...Option.toArray(job.consumer).map((repo) => `Okfit-Consumer: ${repo}`)].join("\n"),
 	].join("\n\n");
 
 const localMessage = (job: Publish, branch: string): string =>
@@ -76,14 +113,40 @@ const pinned = (job: Publish): CheckoutEntry => ({ ...job.checkout, branch: Opti
 
 /**
  * Regenerate and validate the replayed tree, stage everything and commit it, signed per the preflight. Returns the
- * commit and whether some path needs a human approval.
+ * commit. What is staged, read with rename detection off, must lie under the writable bundle roots, hold no gitlink and
+ * no link that leaves its bundle ({@link SubmitOutsideRoots} otherwise), and change something besides generated files
+ * ({@link SubmitNothing} otherwise).
  */
 const commitTree = (job: Publish, tree: string) =>
 	Effect.gen(function* () {
+		const path = yield* Path.Path;
 		const verdict = yield* verifyTree(tree, job.edits.bundles);
 		if (verdict.blocking.length > 0) return yield* new SubmitInvalid({ verdict });
 		const git = yield* Git;
 		yield* git.add(tree, ["."]).pipe(untrusted);
+		const writable = bundleRootsOf(job.checkout, job.set, { writable: true });
+		const staged = yield* git.stagedChanges(tree, { relative: true }).pipe(noRenames, untrusted);
+		const lexical = staged.filter((path) => !underRoots(path, writable));
+		// Physically too: what the index holds at each staged path (a deletion holds nothing), by mode.
+		const entries =
+			lexical.length > 0 || staged.length === 0
+				? []
+				: yield* git.lsFiles(tree, { pathspec: staged }).pipe(literal, untrusted);
+		const physical = yield* Effect.filter(entries, (entry) =>
+			entry.mode === "160000"
+				? Effect.succeed(true)
+				: entry.mode === "120000"
+					? Effect.suspend(() => {
+							const root = writable.find((candidate) => underRoots(entry.path, [candidate])) ?? "";
+							return escapesRoot(path.join(tree, root), root === "" ? entry.path : entry.path.slice(root.length + 1));
+						})
+					: Effect.succeed(false),
+		);
+		const outside = [...lexical, ...physical.map((entry) => entry.path)];
+		if (outside.length > 0) return yield* new SubmitOutsideRoots({ paths: outside });
+		if (staged.every((path) => isGenerated(path, writable))) {
+			return yield* new SubmitNothing({ branch: job.followed, paths: job.edits.paths });
+		}
 		const commit = git.commit(tree, commitMessage(job), { sign: job.signing.sign });
 		yield* (job.signing.sign ? Git.withRunOptions(commit, { config: job.signing.config }) : commit).pipe(untrusted);
 		return yield* git.revParse(tree, "HEAD").pipe(untrusted);
@@ -197,27 +260,120 @@ export const stillCollected = (job: Publish) =>
 		if ((yield* git.revParse(job.dir, "HEAD").pipe(untrusted)) !== job.edits.head) return false;
 		const now = yield* collectEdits(job.checkout, job.set);
 		if (now.paths.join("\n") !== job.edits.paths.join("\n")) return false;
+		if (now.notCarried.join("\n") !== job.edits.notCarried.join("\n")) return false;
 		return sameBytes(job.bytes, yield* snapshotEdits(job.dir, job.edits.paths));
+	});
+
+/**
+ * What moving the checkout's work tree from `HEAD` to `target` (a forced checkout, a hard reset) would destroy that the
+ * submit did not carry, asked of the filesystem rather than predicted from names, so its own folding (case, Unicode
+ * normalization) applies: `lost`, empty when the move is safe. Carried paths and generated files of a writable bundle
+ * are exempt at the path itself (the target holds the one and regenerates the other), never at their parents; a
+ * generated file whose local content the move replaces is named in `regenerated`.
+ *
+ * @remarks
+ * Two sources of loss. Every tracked change (staged or not) to any other path, since the move resets it. And every
+ * path the two trees differ at (mode or blob, read from both trees so no merge base or rename detection is involved):
+ * each of its parent directories that exists on disk must be a real directory (for a path not exempt, one `HEAD`
+ * tracks under exactly that name; an exempt path may be new in a new directory), and the path itself, when it is not
+ * exempt and the filesystem finds anything there, must be one `HEAD` tracks under exactly that name.
+ * Anything else the lookup finds (an untracked or ignored file, a case or normalization fold of another name, a
+ * directory where a file goes or a file where a directory goes, a link) is named. A lookup that fails other than by
+ * absence is named too: what cannot be checked is not moved over.
+ */
+const wouldLose = (job: Publish, target: string) =>
+	Effect.gen(function* () {
+		const git = yield* Git;
+		const fs = yield* FileSystem.FileSystem;
+		const path = yield* Path.Path;
+		const writable = bundleRootsOf(job.checkout, job.set, { writable: true });
+		const carried = new Set(job.edits.paths);
+		const exempt = (rel: string) => carried.has(rel) || isGenerated(rel, writable);
+		const [before, after, staged, unstaged] = yield* Effect.all([
+			git.lsTree(job.dir, job.edits.head),
+			git.lsTree(job.dir, target),
+			git.stagedChanges(job.dir, { relative: true }).pipe(noRenames),
+			git.unstagedChanges(job.dir, { relative: true }).pipe(noRenames),
+		]).pipe(untrusted);
+		const head = new Map(before.map((entry) => [entry.path, `${entry.mode} ${entry.oid}`]));
+		const next = new Map(after.map((entry) => [entry.path, `${entry.mode} ${entry.oid}`]));
+		const headDirs = new Set(
+			before.flatMap((entry) =>
+				entry.path
+					.split("/")
+					.slice(0, -1)
+					.map((_, index, parts) => parts.slice(0, index + 1).join("/")),
+			),
+		);
+		const changed = new Set([...staged, ...unstaged]);
+		const lost = new Set([...changed].filter((rel) => !exempt(rel)));
+		const generated = (rel: string) => !carried.has(rel) && isGenerated(rel, writable);
+		// A generated file with a local change is reset by the move whatever the target holds.
+		const regenerated = new Set([...changed].filter(generated));
+
+		/** What the filesystem finds at `rel` (no link followed): its type, none when nothing is there, `undefined` unreadable. */
+		const lookup = (rel: string) =>
+			fs.lstat(path.join(job.dir, rel)).pipe(
+				Effect.map((info) => Option.some(info.type)),
+				Effect.catchIf(isAbsence, () => Effect.succeed(Option.none<string>())),
+				Effect.orElseSucceed(() => undefined),
+			);
+
+		const written = [...new Set([...head.keys(), ...next.keys()])].filter((rel) => head.get(rel) !== next.get(rel));
+		for (const rel of written) {
+			const parts = rel.split("/");
+			let blocked = false;
+			for (let depth = 1; depth < parts.length && !blocked; depth++) {
+				const dir = parts.slice(0, depth).join("/");
+				const found = yield* lookup(dir);
+				if (found !== undefined && Option.isNone(found)) break;
+				if (found === undefined || found.value !== "Directory" || (!exempt(rel) && !headDirs.has(dir))) {
+					lost.add(dir);
+					blocked = true;
+				}
+			}
+			if (blocked || carried.has(rel)) continue;
+			const found = yield* lookup(rel);
+			if (found === undefined) lost.add(rel);
+			else if (Option.isSome(found) && !head.has(rel)) {
+				// A generated file the move writes over is no loss (sync owns it) but never silent; anything else is one.
+				(generated(rel) ? regenerated : lost).add(rel);
+			}
+		}
+		return { lost: [...lost].sort(), regenerated: [...regenerated].sort() };
 	});
 
 /**
  * Leave the checkout seeing its own change, when it still holds exactly what was submitted ({@link stillCollected}):
  * onto `okf/local` at the local commit built in the worktree, or, already there, the edits recorded as one more local
- * commit. Unsigned, with hooks off and literal pathspecs. `None` when the checkout changed and was left as it is.
+ * commit. Unsigned, with hooks off and literal pathspecs. `moved` is none when the checkout changed, or when the
+ * move onto `okf/local` could change a path the submit did not carry (named in `keptBy`,
+ * {@link wouldLose}), and it was left as it is.
  *
  * @internal
  */
 export const moveCheckout = (job: Publish, branch: string, local: Option.Option<string>) =>
 	Effect.gen(function* () {
-		if (!(yield* stillCollected(job))) return Option.none<string>();
+		const left = (keptBy: ReadonlyArray<string>) => ({
+			moved: Option.none<string>(),
+			keptBy,
+			overwrittenGenerated: [] as ReadonlyArray<string>,
+		});
+		if (!(yield* stillCollected(job))) return left([]);
 		const git = yield* Git;
 		if (Option.isSome(local)) {
+			const { lost, regenerated } = yield* wouldLose(job, local.value);
+			if (lost.length > 0) return left(lost);
 			yield* git.checkout(job.dir, local.value, { force: true, branch: LOCAL_BRANCH }).pipe(untrusted);
-			return Option.some(local.value);
+			return { moved: Option.some(local.value), keptBy: [], overwrittenGenerated: regenerated };
 		}
 		yield* git.add(job.dir, job.edits.paths).pipe(literal, untrusted);
 		yield* git.commit(job.dir, localMessage(job, branch), { sign: false }).pipe(untrusted);
-		return Option.some(yield* git.revParse(job.dir, "HEAD").pipe(untrusted));
+		return {
+			moved: Option.some(yield* git.revParse(job.dir, "HEAD").pipe(untrusted)),
+			keptBy: [],
+			overwrittenGenerated: [],
+		};
 	});
 
 /** How many times a push that lost a race to the followed branch is rebuilt and tried again. */
@@ -251,7 +407,8 @@ const sameBytes = (a: ReadonlyArray<Uint8Array | undefined>, b: ReadonlyArray<Ui
  * `origin/<followed>` when the push loses a race (up to {@link PUSH_RETRIES} more times; still losing fails with the
  * `NonFastForwardError`). The checkout then fast-forwards to the pushed commit only when it still holds exactly the
  * edits that were submitted ({@link stillCollected}), on the followed branch (or detached) and behind the pushed
- * commit; otherwise it is left as it is.
+ * commit, and the reset can change no path the submit did not carry ({@link wouldLose}, named in `keptBy`);
+ * otherwise it is left as it is.
  *
  * @internal
  */
@@ -266,14 +423,21 @@ export const publishPush = (job: Publish) =>
 			}),
 		).pipe(Effect.retry({ times: PUSH_RETRIES, while: (error) => error._tag === "NonFastForwardError" }));
 
-		const moved = yield* Effect.gen(function* () {
-			if (!(yield* stillCollected(job))) return false;
+		const { moved, keptBy, overwrittenGenerated } = yield* Effect.gen(function* () {
+			const left = (keptBy: ReadonlyArray<string>) => ({
+				moved: false,
+				keptBy,
+				overwrittenGenerated: [] as ReadonlyArray<string>,
+			});
+			if (!(yield* stillCollected(job))) return left([]);
 			const branch = yield* git.currentBranch(job.dir).pipe(untrusted);
-			if (Option.isSome(branch) && branch.value !== job.followed) return false;
+			if (Option.isSome(branch) && branch.value !== job.followed) return left([]);
 			const base = yield* git.mergeBaseOption(job.dir, job.edits.head, pushed).pipe(untrusted);
-			if (Option.getOrUndefined(base) !== job.edits.head) return false;
+			if (Option.getOrUndefined(base) !== job.edits.head) return left([]);
+			const { lost, regenerated } = yield* wouldLose(job, pushed);
+			if (lost.length > 0) return left(lost);
 			yield* git.reset(job.dir, { mode: "hard", ref: pushed }).pipe(untrusted);
-			return true;
+			return { moved: true, keptBy: [], overwrittenGenerated: regenerated };
 		});
-		return { pushed, moved };
+		return { pushed, moved, keptBy, overwrittenGenerated };
 	});

@@ -4,6 +4,9 @@ description: "Twenty-three imperative rules for writing and editing OKF concept 
 allowed-tools:
   - read
   - grep
+  - mcp/list_concepts
+  - mcp/get_concept
+  - mcp/concept_neighbors
 ---
 
 # OKF Authoring
@@ -39,6 +42,17 @@ entries; both are theirs. The same holds for `okfit stale --verify`, which
 re-attests stale concepts and rolls their `stale_after` forward: it exits 64
 for an agent, so suggest the human run it instead of attempting it.
 
+**The command block.** Every okfit command left for the user (`verify`,
+`sync`, `validate`, `stale --verify`) goes in a `bash` code block, one
+complete command per line, never prose, so they can edit it and run it with
+`!`. `<okfit>` stands for the SessionStart `Run okfit as:` command; write
+that, not the placeholder:
+
+```bash
+<okfit> verify decisions/foo-bar --stable
+<okfit> sync --dry-run
+```
+
 ## The twenty-three rules
 
 1. Only `type` is required; never invent required fields beyond what the
@@ -47,7 +61,11 @@ for an agent, so suggest the human run it instead of attempting it.
    session-start hook lists only type names and one-line descriptions: before
    writing a concept, call `mcp-describe_vocabulary`
    (or run `okfit context --format json`) for its type's required fields and
-   authoring guidance.
+   authoring guidance. To find the concepts a change touches, ask the MCP
+   query tools first (`mcp-list_concepts`,
+   `mcp-get_concept`, and
+   `mcp-concept_neighbors` for the relationships
+   grep cannot show); grep the bundle only when the server is not connected.
 2. Never add or edit `verified` or any `x-okfit-integrity` key; editing a verified
    concept is fine, and the edit surfaces as `verified-drift` for a human.
 3. Stamp `generated.by` on meaningful changes; never the legacy

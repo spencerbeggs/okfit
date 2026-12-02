@@ -800,7 +800,7 @@ describe("okfit.lsp.applyMigrationFix (#489)", () => {
 				h.uriOf("okf/modules/alias.md"),
 				"root-relative-path",
 			]);
-			assert.include(failure.message, "okf/modules/alias.md".replace("okf/", "") + " is a link to modules/alpha.md");
+			assert.include(failure.message, `${"okf/modules/alias.md".replace("okf/", "")} is a link to modules/alpha.md`);
 			assert.strictEqual(h.serverRequests.length, 0);
 			// Control: the real file is still fixable.
 			const ok = yield* executeCommand<ApplyWorkspaceEditResult>(h.client, COMMAND, [

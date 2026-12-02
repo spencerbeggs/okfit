@@ -1,7 +1,7 @@
 ---
 name: okf-upgrade
 description: "Upgrade an OKF bundle to v0.3 with okfit: run the report, apply the safe fixes, and work through what is left. Use when a bundle declares an older okf_version or none, or `okfit validate --target 0.3` reports findings. Trigger phrases -- \"upgrade the bundle to OKF 0.3\", \"move okf to v0.3\", \"okf_version 0.3\", \"what changed in OKF 0.3\"."
-allowed-tools: Read, Grep, Edit, Bash(okfit validate:*), Bash(okfit sync:*), Bash(pnpm exec okfit validate:*), Bash(pnpm exec okfit sync:*), Bash(npx okfit validate:*), Bash(npx okfit sync:*), Bash(node_modules/.bin/okfit validate:*), Bash(node_modules/.bin/okfit sync:*), Bash(git status:*), Bash(git diff:*), mcp__plugin_okfit_mcp__validate_bundle, mcp__plugin_okfit_mcp__apply_migration_fixes
+allowed-tools: Read, Grep, Edit, Bash(okfit validate:*), Bash(okfit sync:*), Bash(pnpm exec okfit validate:*), Bash(pnpm exec okfit sync:*), Bash(npx okfit validate:*), Bash(npx --no-install okfit validate:*), Bash(yarn run okfit validate:*), Bash(bunx --no-install okfit validate:*), Bash(npx okfit sync:*), Bash(npx --no-install okfit sync:*), Bash(yarn run okfit sync:*), Bash(bunx --no-install okfit sync:*), Bash(node_modules/.bin/okfit validate:*), Bash(node_modules/.bin/okfit sync:*), Bash(git status:*), Bash(git diff:*), mcp__plugin_okfit_mcp__validate_bundle, mcp__plugin_okfit_mcp__apply_migration_fixes
 ---
 
 # okf-upgrade
@@ -18,6 +18,8 @@ Two breaking changes (spec §13.1); `okf-spec` has the detail.
 | Only verifications at or after `generated.at` give the trust tier (§5.3) | Some human-reviewed concepts drop a tier |
 
 Also new, and not findings: `superseded_by`, root `title`/`description`/`license`, the `team:` scheme, date-only timestamps, the computation locator (§10.3), non-concept `.md` files (§3.2).
+
+Every `okfit` command below runs as the SessionStart context's `Run okfit as:` line says (the bare word is not on PATH when okfit is a project dependency).
 
 ## 1. Preflight
 
@@ -79,7 +81,7 @@ When no shell is available, the MCP server does steps 2 and 4. If the server doe
 2. Step 4: call `mcp__plugin_okfit_mcp__apply_migration_fixes` with `target: "0.3"` and `dry_run: true`, and read the result. Optional `files` (concept ids or project-relative paths) and `only` (`okf-version`, `root-relative-path`) narrow it, with the same effect as `--only` and a file target. Then call it again without `dry_run` (it defaults to false) to write.
 3. The result carries `applied`, `refused`, `drifts` and `dry_run`. A refusal is data in `refused`, not an error: it has the same causes and the same remedies as the CLI's `refused:` lines (run the legacy-key rename first, stand down on a `warning` `computation-locator`, repair unparsable frontmatter by hand), and you do not retry it unchanged. A call that fails outright (`isError`) carries its message and a remediation in its text; read that before trying again. Report `drifts` as in step 6.
 4. The tool writes only `okf_version` in the root `index.md` and the bare references it roots with `/`, inside the bundle. It also re-records `x-okfit-integrity.generated.body` for a concept it edits whose recorded digest matched before the edit (a derived value, never forged), and never writes through a symbolic link (a file that is a link is refused in `refused`; fix the file it points to). It never writes `generated.at`, `verified`, `x-okfit-integrity.verified`, a concept's `status` or the config, and it does not run `okfit sync`, so the stamps in step 6 wait for the human's sync. Each file is checked just before its atomic write; a link swapped in between the check and the rename can still race, so review the changes afterwards (`git diff` where a shell exists, or read the files).
-5. Re-verifying is the human's alone: there is no MCP tool for it, and you never run `okfit verify`.
+5. Re-verifying is the human's alone: there is no MCP tool for it, and you never run `okfit verify`. Every command you leave the human (each `verify`, and the `sync` of step 6) goes in `okf-authoring`'s command block: a `bash` block, one complete command per line, never prose.
 
 ## 5. Work through what is left
 
@@ -92,7 +94,7 @@ When no shell is available, the MCP server does steps 2 and 4. If the server doe
 
 Report the `drifts` list from the `--fix` output to the human now. Then run `okfit sync` and `okfit validate` to confirm the bundle is no worse. `okfit sync` skips a concept whose edit is uncommitted (it never substitutes the current time), so these runs will not yet show every effect; do not tell the human that nothing was affected.
 
-Tell the human that the edited concepts are stamped only once the change is committed (the `okfit sync` they run after committing, or a commit hook that runs it). After that, `okfit validate` may show `verified-before-change` on edited concepts that had no recorded body digest, and only the human re-verifies those. Do not commit unless the human asked you to, and never try to repair a verification.
+Tell the human that the edited concepts are stamped only once the change is committed: commit first, then run `okfit sync` (give it as the command block of step 5), or let a commit hook run it. After that, `okfit validate` may show `verified-before-change` on edited concepts that had no recorded body digest, and only the human re-verifies those. Do not commit unless the human asked you to, and never try to repair a verification.
 
 ## 7. Stop and ask the human
 

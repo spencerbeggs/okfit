@@ -24,7 +24,7 @@
 		"catalog:sync": "pnpm --filter '@okfit/pnpm-plugin-okfit' run catalog:sync",
 		"ci:build": "CI=\"true\" turbo run build --filter=!docs --log-order=grouped --output-logs=full --log-prefix=none",
 		"ci:test": "CI=\"true\" turbo run build --filter=!docs --log-order=grouped --output-logs=errors-only --log-prefix=none && CI=\"true\" vitest run --passWithNoTests",
-		"claude": "claude --plugin-dir plugin/builds/claude",
+		"claude": "NODE_OPTIONS= claude --plugin-dir plugin/builds/claude",
 		"dev": "turbo run dev --filter=docs",
 		"lint": "biome check --max-diagnostics=none",
 		"lint:fix": "biome check --write --max-diagnostics=none",

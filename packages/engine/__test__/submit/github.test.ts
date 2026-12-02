@@ -2,7 +2,9 @@
 // order is injected, GH_TOKEN, GITHUB_TOKEN, then `gh auth token`; the env doubles are ConfigProviders and gh is a
 // fake spawner, so nothing reads the real environment or runs the real gh.
 import { assert, describe, it } from "@effect/vitest";
-import { ConfigProvider, Effect, Option, Redacted } from "effect";
+import { GitHubClient, GitHubFixtures } from "@effected/github";
+import { ConfigProvider, Effect, Exit, Option, Redacted } from "effect";
+import { isPublicRepository } from "../../src/submit/github.js";
 import type { PullRequestState } from "../../src/submit/index.js";
 import { classify, resolveToken } from "../../src/submit/index.js";
 import { fakeSpawner, mergeState, pullRequest } from "../utils/submit.js";
@@ -97,4 +99,41 @@ describe("resolveToken", () => {
 			assert.notInclude(JSON.stringify({ token }), SENTINEL);
 		}).pipe(Effect.provide(gh.layer), Effect.provide(withEnv({})));
 	});
+});
+
+describe("isPublicRepository", () => {
+	/** What the read answers for `repo` when GitHub answers `body`; a defect would fail the exit check. */
+	const ask = (repo: string, body: unknown) =>
+		Effect.gen(function* () {
+			const exit = yield* Effect.exit(
+				isPublicRepository(repo).pipe(
+					Effect.provide(GitHubClient.layerFixture({ request: { "GET /repos/{owner}/{repo}": body } })),
+				),
+			);
+			if (!Exit.isSuccess(exit)) return assert.fail(`isPublicRepository did not succeed: ${String(exit.cause)}`);
+			return exit.value;
+		});
+
+	it.effect("only a plainly public repository on github.com is public", () =>
+		Effect.gen(function* () {
+			assert.isTrue(yield* ask("github.com/o/app", { private: false, visibility: "public" }), "control");
+			assert.isTrue(yield* ask("github.com/o/app", { private: false }));
+			assert.isFalse(yield* ask("github.com/o/app", { private: true, visibility: "private" }));
+			assert.isFalse(yield* ask("github.com/o/app", { private: false, visibility: "internal" }));
+			assert.isFalse(yield* ask("github.com/o/app", { private: "false", visibility: "public" }));
+			assert.isFalse(yield* ask("github.com/o/app", { visibility: "public" }));
+			assert.isFalse(yield* ask("gitlab.com/o/app", { private: false, visibility: "public" }));
+			assert.isFalse(
+				yield* ask("github.com/o/app", GitHubFixtures.failure({ status: 500, body: { message: "boom" } })),
+			);
+		}),
+	);
+
+	it.effect("a 200 whose body is not an object is not public, and never a defect", () =>
+		Effect.gen(function* () {
+			for (const body of [null, "public", 1, ["private", false]]) {
+				assert.isFalse(yield* ask("github.com/o/app", body), JSON.stringify(body));
+			}
+		}),
+	);
 });

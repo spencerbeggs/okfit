@@ -127,6 +127,35 @@ layer(submitPlatform)("submitCheckouts, armed", (it) => {
 		},
 	);
 
+	it.effect("with paths left outside the bundle roots, the move checks (and the move) run no hook", () => {
+		const github = fakeGitHub();
+		return Effect.gen(function* () {
+			const world = yield* makeWorld();
+			// Control: the same hooks in an identical clone fire on a plain commit and a branch switch.
+			const control = join(world.dir, "control");
+			const controlMarkers = join(world.dir, "control-markers");
+			yield* GitFixture.git(world.dir, ["clone", "-q", world.remote.url, control]);
+			armHooks(control, controlMarkers);
+			yield* GitFixture.git(control, ["commit", "-q", "--allow-empty", "-m", "control"]);
+			yield* GitFixture.git(control, ["checkout", "-q", "-b", "control-branch"]);
+			for (const hook of ["pre-commit", "post-commit", "post-checkout"]) {
+				assert.include(markersIn(controlMarkers), hook, `control: git must run ${hook}, or the test proves nothing`);
+			}
+
+			const markers = join(world.dir, "markers");
+			armHooks(world.checkout, markers);
+			yield* world.write("alpha/idea.md", NOTE("\n\nMore."));
+			yield* world.write("README.md", "# Knowledge\n");
+			const outcome = only(yield* submitCheckouts(yield* world.set, optionsFor("fix-a")));
+			assert.strictEqual(outcome._tag, "Submitted", JSON.stringify(outcome));
+			if (outcome._tag === "Submitted") {
+				assert.deepStrictEqual(outcome.notCarried, ["README.md"]);
+				assert.isTrue(outcome.checkoutMoved, "the checks passed and the move ran");
+			}
+			assert.deepStrictEqual(markersIn(markers), [], "a checkout hook ran during submit");
+		}).pipe(Effect.provide(github.layer));
+	});
+
 	it.effect("a push-flow submit with every hook armed, fast-forward included, runs no hook", () => {
 		const github = fakeGitHub();
 		return Effect.gen(function* () {

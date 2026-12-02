@@ -8,7 +8,7 @@ import { UnknownCheckoutError, fetchUrl } from "../mounts/run.js";
 import { ReplayConflict, collectEdits, inCheckout as untrusted, untrustedConfigMessage } from "./edits.js";
 import { followedOffline } from "./followed.js";
 import type { PullRequestStanding } from "./github.js";
-import { SubmitGitHub, classify, resolveToken } from "./github.js";
+import { SubmitGitHub, classify, isPublicRepository, resolveToken } from "./github.js";
 import type { InFlightEntry } from "./inflight.js";
 import { InFlightRecord } from "./inflight.js";
 import type { SubmitPolicy } from "./policy.js";
@@ -17,6 +17,7 @@ import type { Publish } from "./publish.js";
 import {
 	LOCAL_BRANCH,
 	SubmitInvalid,
+	SubmitNothing,
 	moveCheckout,
 	publishPullRequest,
 	publishPush,
@@ -66,11 +67,34 @@ export type SubmitOutcome =
 			readonly branch: string;
 			/** The checkout-relative paths carried. */
 			readonly paths: ReadonlyArray<string>;
+			/** The changed paths outside every bundle the consumer may write: left in place, never carried. */
+			readonly notCarried: ReadonlyArray<string>;
 			readonly checkoutMoved: boolean;
+			/**
+			 * The paths outside the carried ones the move would have destroyed, so the checkout was left as it is: a tracked
+			 * change, or a file or directory the filesystem finds where the target writes. Empty when it moved, or stayed
+			 * for another reason. The submitted edits are then still working changes in the checkout.
+			 */
+			readonly keptBy: ReadonlyArray<string>;
+			/**
+			 * The generated `index.md` and `log.md` files whose local content the move replaced with the regenerated ones
+			 * (a hand edit, or a local copy the target's differs from). Empty when nothing local was replaced.
+			 */
+			readonly overwrittenGenerated: ReadonlyArray<string>;
 	  }
 	| { readonly _tag: "AlreadyOpen"; readonly checkout: string; readonly pr: number }
 	| { readonly _tag: "Held"; readonly checkout: string; readonly behind: number }
-	| { readonly _tag: "NothingToSubmit"; readonly checkout: string }
+	| {
+			readonly _tag: "NothingToSubmit";
+			readonly checkout: string;
+			/** Changed paths a submit never carries (outside every bundle the consumer may write), left in place. */
+			readonly notCarried: ReadonlyArray<string>;
+			/**
+			 * The followed branch already holds the checkout's edits (an earlier submit merged while the checkout kept
+			 * them): the branch, and the paths whose edits are still working changes there, to discard.
+			 */
+			readonly alreadyOn: Option.Option<{ readonly branch: string; readonly paths: ReadonlyArray<string> }>;
+	  }
 	| {
 			readonly _tag: "Refused";
 			readonly checkout: string;
@@ -233,8 +257,21 @@ const LOCAL_REMOTE_MESSAGE =
 	"the checkout's origin is not a network remote (a repository on this machine, or a helper transport); okfit submits only to a network remote, because a push to a local repository runs its own hooks";
 
 /** The outcome for a failure that got past the preflight: a typed error of a step, never a defect. */
-const outcomeOf = (checkout: string, scrub: (text: string) => string, error: unknown): SubmitOutcome => {
+const outcomeOf = (
+	checkout: string,
+	scrub: (text: string) => string,
+	error: unknown,
+	notCarried: ReadonlyArray<string>,
+): SubmitOutcome => {
 	if (error instanceof Stop) return error.outcome;
+	if (error instanceof SubmitNothing) {
+		return {
+			_tag: "NothingToSubmit",
+			checkout,
+			notCarried,
+			alreadyOn: Option.some({ branch: error.branch, paths: error.paths }),
+		};
+	}
 	if (error instanceof SubmitRefusal)
 		return { _tag: "Refused", checkout, code: error.code, message: scrub(error.message) };
 	if (error instanceof SubmitInvalid) return { _tag: "Invalid", checkout, verdict: error.verdict };
@@ -313,7 +350,19 @@ export const submitCheckouts = Effect.fn("okfit/submit/submitCheckouts")(functio
 	const record = yield* InFlightRecord;
 	const access = yield* SubmitGitHub;
 	const scope = yield* Effect.scope;
-	const consumer = Option.getOrElse(set.repo, () => "unknown");
+	// The consumer named in a knowledge commit's trailer: only one GitHub says is public, read once per run. A private
+	// consumer's name must never land in another repository's history, so anything short of public names nobody.
+	let consumer: Option.Option<string> | undefined;
+	const consumerFor = (client: GitHubClient["Service"]) =>
+		consumer !== undefined
+			? Effect.succeed(consumer)
+			: Option.match(set.repo, {
+					onNone: () => Effect.succeed(false),
+					onSome: (repo) => isPublicRepository(repo).pipe(Effect.provideService(GitHubClient, client)),
+				}).pipe(
+					Effect.map((open) => (open ? set.repo : Option.none<string>())),
+					Effect.tap((named) => Effect.sync(() => (consumer = named))),
+				);
 
 	// One token and one client per run, asked for by the first checkout that needs them.
 	let token: Option.Option<Result.Result<Redacted.Redacted<string>, SubmitRefusal>> = Option.none();
@@ -335,6 +384,8 @@ export const submitCheckouts = Effect.fn("okfit/submit/submitCheckouts")(functio
 			const name = checkout.name;
 			const dir = checkout.real ?? checkout.path;
 			const scrub = scrubber(dir, tokenValue);
+			// What a replay that changes nothing reports as left in place: the collected not-carried paths.
+			let notCarried: ReadonlyArray<string> = [];
 
 			const program = Effect.gen(function* () {
 				const decided = policyOf(checkout, set.config);
@@ -379,13 +430,14 @@ export const submitCheckouts = Effect.fn("okfit/submit/submitCheckouts")(functio
 				}
 
 				const edits = yield* collectEdits(checkout, set);
+				notCarried = edits.notCarried;
 				const gitDir = yield* git.gitDir(dir).pipe(untrusted);
 				const entries = yield* record.read(gitDir);
 				const sameTopic = entries.find((entry) => options.topic !== "" && entry.topic === options.topic);
 				if (edits.paths.length === 0) {
 					return Option.some<SubmitOutcome>(
 						sameTopic === undefined
-							? { _tag: "NothingToSubmit", checkout: name }
+							? { _tag: "NothingToSubmit", checkout: name, notCarried: edits.notCarried, alreadyOn: Option.none() }
 							: { _tag: "AlreadyOpen", checkout: name, pr: prNumber(sameTopic) },
 					);
 				}
@@ -425,7 +477,10 @@ export const submitCheckouts = Effect.fn("okfit/submit/submitCheckouts")(functio
 									waitingOnApproval: approval.length > 0,
 									branch: "",
 									paths: edits.paths,
+									notCarried: edits.notCarried,
 									checkoutMoved: false,
+									keptBy: [],
+									overwrittenGenerated: [],
 								},
 					);
 				}
@@ -483,11 +538,13 @@ export const submitCheckouts = Effect.fn("okfit/submit/submitCheckouts")(functio
 					topic: options.topic,
 					title: options.title,
 					body: options.body,
-					consumer,
+					consumer: Option.isSome(context)
+						? yield* consumerFor(Context.get(context.value, GitHubClient))
+						: Option.none<string>(),
 				};
 
 				if (policy.flow === "push") {
-					const { pushed, moved } = yield* publishPush(job);
+					const { pushed, moved, keptBy, overwrittenGenerated } = yield* publishPush(job);
 					return Option.some<SubmitOutcome>({
 						_tag: "Submitted",
 						checkout: name,
@@ -496,7 +553,10 @@ export const submitCheckouts = Effect.fn("okfit/submit/submitCheckouts")(functio
 						waitingOnApproval: false,
 						branch: followed,
 						paths: edits.paths,
+						notCarried: edits.notCarried,
 						checkoutMoved: moved,
+						keptBy,
+						overwrittenGenerated,
 					});
 				}
 
@@ -529,7 +589,7 @@ export const submitCheckouts = Effect.fn("okfit/submit/submitCheckouts")(functio
 					submittedAt: DateTime.formatIso(yield* DateTime.now),
 				};
 				yield* record.write(gitDir, [...live, entry]);
-				const moved = yield* moveCheckout(job, published.branch, published.local);
+				const { moved, keptBy, overwrittenGenerated } = yield* moveCheckout(job, published.branch, published.local);
 				if (Option.isSome(moved)) yield* record.write(gitDir, [...live, { ...entry, localCommit: moved.value }]);
 				return Option.some<SubmitOutcome>({
 					_tag: "Submitted",
@@ -539,11 +599,16 @@ export const submitCheckouts = Effect.fn("okfit/submit/submitCheckouts")(functio
 					waitingOnApproval: published.waitingOnApproval,
 					branch: published.branch,
 					paths: edits.paths,
+					notCarried: edits.notCarried,
 					checkoutMoved: Option.isSome(moved),
+					keptBy,
+					overwrittenGenerated,
 				});
 			});
 
-			return yield* program.pipe(Effect.catch((error) => Effect.succeed(Option.some(outcomeOf(name, scrub, error)))));
+			return yield* program.pipe(
+				Effect.catch((error) => Effect.succeed(Option.some(outcomeOf(name, scrub, error, notCarried)))),
+			);
 		});
 
 	const outcomes = yield* Effect.forEach(selected, submitOne);

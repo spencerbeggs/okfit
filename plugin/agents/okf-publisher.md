@@ -52,13 +52,16 @@ bundle and leaves the pages alone.
 Run this loop; each step needs the one before it.
 
 1. **Discover.** Call `describe_vocabulary` (it returns `docs_presets`),
-   then `list_concepts` for Surfaces and Publications. Run `okfit validate`
-   (or `validate_bundle`) and read the three docs lints: `publication-drift`
+   then `list_concepts` for Surfaces and Publications, and
+   `concept_neighbors` for what links to a source (grep the bundle only
+   when the MCP server is not connected). Run `okfit validate` (as the
+   SessionStart context's `Run okfit as:` line gives it) or `validate_bundle` and read the three docs lints: `publication-drift`
    (warn; a source changed since the page was rendered), `publication-orphan`
    (error; a `x-okfit-renders` path or surface no longer resolves) and
    `surface-unmatched` (warn; a Surface's `resource` path or glob matches nothing on disk).
    Only error severities fail `okfit validate`, so a clean exit can still carry
-   warnings you are expected to fix. If no Surfaces
+   warnings you are expected to fix (not `generated-at-drift` on a concept you
+   just edited: it clears only when a sync runs after the edit is committed). If no Surfaces
    exist, run steps 1-3 of `docs-detect-shape` (detect and recommend) and stop
    there; report the recommendation. Writing Surfaces is step 4, which
    belongs to `{{agent okf-docs}}` or the main session.
@@ -96,4 +99,5 @@ Run this loop; each step needs the one before it.
   source concept or a command it ran.
 - Never restamps without re-rendering first.
 - Never adds `verified` or edits `x-okfit-integrity`, runs `okfit verify`, commits, pushes, or writes a
-  changeset.
+  changeset. A command left for the user (`verify`, `sync --publication`) goes in a `bash` code block, one
+  complete command per line with the SessionStart context's `Run okfit as:` command, never in prose.

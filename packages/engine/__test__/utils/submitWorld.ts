@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { chmodSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { Git } from "@effected/git";
 import type { LocalRemote } from "@effected/git/testing";
@@ -39,15 +39,26 @@ export const knowledgeFiles = (contribute: string | null): Record<string, string
 /** The rules route `readRules` walks; recorded as no rules at all. */
 export const RULES_ROUTE = "GET /repos/{owner}/{repo}/rules/branches/{branch}";
 
-/** A fake GitHub: in-memory pull requests, recorded empty rules, and a count of `connect` calls. */
-export const fakeGitHub = () => {
+/** The route a submit reads the consumer repository's visibility from. */
+export const REPOSITORY_ROUTE = "GET /repos/{owner}/{repo}";
+
+/**
+ * A fake GitHub: in-memory pull requests, recorded empty rules, and a count of `connect` calls. `repository`, when
+ * given, is what {@link REPOSITORY_ROUTE} answers (a payload, or a `GitHubFixtures.failure`); absent, the route is
+ * unstubbed and a read of it dies.
+ */
+export const fakeGitHub = (options: { readonly repository?: unknown } = {}) => {
 	const pulls = fakePulls();
 	const requested: Array<RecordedCall> = [];
 	const counter = { connects: 0 };
+	const request = "repository" in options ? { [REPOSITORY_ROUTE]: options.repository } : {};
 	const layer = Layer.succeed(SubmitGitHub)({
 		connect: () => {
 			counter.connects++;
-			return Layer.mergeAll(pulls.layer, GitHubClient.layerFixture({ paginate: { [RULES_ROUTE]: [] }, requested }));
+			return Layer.mergeAll(
+				pulls.layer,
+				GitHubClient.layerFixture({ paginate: { [RULES_ROUTE]: [] }, request, requested }),
+			);
 		},
 	});
 	return { pulls, requested, counter, layer };
@@ -98,7 +109,15 @@ const consumerState = (dir: string) =>
  * the remote by its network-looking address (`networkUrl`), which the user-scope rewrite maps back to the bare
  * repository; `localOrigin` wires both to the bare repository's own `file://` URL instead.
  */
-export const makeWorld = (contribute: string | null = "", options: { readonly localOrigin?: boolean } = {}) =>
+export const makeWorld = (
+	contribute: string | null = "",
+	options: {
+		readonly localOrigin?: boolean;
+		readonly consumerRepo?: string;
+		/** Appended to the consumer's `okfit.toml`. */
+		readonly consumerExtra?: string;
+	} = {},
+) =>
 	Effect.gen(function* () {
 		const fs = yield* FileSystem.FileSystem;
 		const path = yield* Path.Path;
@@ -111,7 +130,7 @@ export const makeWorld = (contribute: string | null = "", options: { readonly lo
 		yield* GitFixture.git(consumer, ["init", "-q", "-b", "main"]);
 		yield* fs.writeFileString(
 			path.join(consumer, "okfit.toml"),
-			`[checkouts.kb]\nrepo = "o/kb"\nurl = "${url}"\nkind = "clone"\npath = "kb"\naccess = "read-write"\n`,
+			`${options.consumerRepo === undefined ? "" : `repo = "${options.consumerRepo}"\n`}[checkouts.kb]\nrepo = "o/kb"\nurl = "${url}"\nkind = "clone"\npath = "kb"\naccess = "read-write"\n${options.consumerExtra ?? ""}`,
 		);
 		yield* fs.writeFileString(path.join(consumer, ".gitignore"), "kb/\n");
 		yield* GitFixture.git(consumer, ["add", "-A"]);
@@ -173,6 +192,57 @@ export const makeWorld = (contribute: string | null = "", options: { readonly lo
 			consumerUnchanged,
 		};
 	});
+
+/**
+ * Commits `files` to the knowledge repository's `main` and brings the checkout to that commit, so they are tracked
+ * there: the machinery (workflows, a README) a submit must never carry.
+ */
+export const seedKnowledge = (
+	world: Effect.Success<ReturnType<typeof makeWorld>>,
+	files: Readonly<Record<string, string>>,
+) =>
+	Effect.gen(function* () {
+		yield* world.remote.push(files, "seed");
+		yield* GitFixture.git(world.checkout, [
+			"fetch",
+			"-q",
+			world.remote.path,
+			"+refs/heads/main:refs/remotes/origin/main",
+		]);
+		yield* GitFixture.git(world.checkout, ["reset", "-q", "--hard", "origin/main"]);
+	});
+
+/**
+ * Another clone pushes `files` to the knowledge repository's `main`, force-adding them past any ignore rule: the
+ * upstream change a submit replays onto, and so what the move afterwards writes into the checkout.
+ */
+export const upstreamAdds = (
+	world: Effect.Success<ReturnType<typeof makeWorld>>,
+	files: Readonly<Record<string, string>>,
+) =>
+	Effect.gen(function* () {
+		const other = join(world.dir, "other");
+		yield* GitFixture.git(world.dir, ["clone", "-q", world.remote.path, other]);
+		for (const [rel, text] of Object.entries(files)) {
+			mkdirSync(dirname(join(other, rel)), { recursive: true });
+			writeFileSync(join(other, rel), text);
+		}
+		yield* GitFixture.git(other, ["add", "-f", "--", ...Object.keys(files)]);
+		yield* GitFixture.git(other, ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "upstream"]);
+		yield* GitFixture.git(other, ["push", "-q", "origin", "HEAD:main"]);
+		rmSync(other, { recursive: true, force: true });
+	});
+
+/** Whether the filesystem under `dir` finds a file by a name that differs from it as `alias` says (case, normalization). */
+export const folds = (dir: string, name: string, alias: string): boolean => {
+	const probe = join(dir, name);
+	writeFileSync(probe, "probe\n");
+	try {
+		return existsSync(join(dir, alias));
+	} finally {
+		rmSync(probe, { force: true });
+	}
+};
 
 /** Submit options for `topic`: a fixed title and an injected token (no gh or environment is asked). */
 export const optionsFor = (topic: string, over: Partial<SubmitOptions> = {}): SubmitOptions => ({

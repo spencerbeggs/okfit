@@ -331,6 +331,18 @@ else
 - With several bundles, name one with \`--bundle <name>\`. Only a human verifies (\`okfit verify\`)."
 fi
 
+# The exact command an agent's shell runs okfit with (okfit #536): with okfit a
+# devDependency the bare word is not on PATH, so skills and agents defer to this line.
+if run_as=$(okfit_run_command "$project_dir"); then
+	instructions="${instructions}
+- Run okfit as: \`${run_as}\` (for example \`${run_as} validate\`); every \`okfit <command>\` in this context and in skills means this."
+else
+	run_as=okfit
+fi
+# A command handed to the user (verify above all: only a human verifies) goes in a block they can edit and run with `!`.
+instructions="${instructions}
+- When the user is to run okfit themselves (verify, which only a human runs; or sync, validate), give the commands in a \`\`\`bash code block, one complete command per line, never in prose, for example a block holding \`${run_as} verify <id>\` (\`--stable\` would also promote a draft)."
+
 # --- the notes that close the block (kept whole, bounded by their own sources) -----
 # C-6.7/C-6.8: appended (not substituted — branch 5 still has a vocabulary,
 # since the software-project profile applies with no config file at all)

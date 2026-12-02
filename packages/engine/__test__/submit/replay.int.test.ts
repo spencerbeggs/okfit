@@ -79,7 +79,12 @@ const makeCheckout = Effect.gen(function* () {
 	yield* GitFixture.git(repo, ["remote", "set-url", "origin", networkUrl(remote.url)]);
 	const write = (rel: string, text: string) => Effect.sync(() => writeFileSync(join(repo, rel), text));
 	const head = yield* GitFixture.git(repo, ["rev-parse", "HEAD"]).pipe(Effect.map((out) => out.trim()));
-	const editsOf = (paths: ReadonlyArray<string>): CheckoutEdits => ({ head, paths, bundles: ["alpha"] });
+	const editsOf = (paths: ReadonlyArray<string>): CheckoutEdits => ({
+		head,
+		paths,
+		notCarried: [],
+		bundles: ["alpha"],
+	});
 	const worktrees = GitFixture.git(repo, ["worktree", "list", "--porcelain"]).pipe(
 		Effect.map((out) => out.split("\n").filter((line) => line.startsWith("worktree "))),
 	);

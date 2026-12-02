@@ -3,6 +3,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
 import { dirname, join } from "node:path";
+import { DeadlineExceeded } from "./deadline.js";
 import type { Envelope } from "./roots.js";
 import { isRecord, readEnvelope } from "./roots.js";
 
@@ -90,7 +91,8 @@ const stampsFor = (projectDir: string, envelope: Envelope | null): Snapshot["sta
 };
 
 const isFresh = (stored: Stored, now: number): boolean => {
-	if (stored.stamps.length === 0) return false;
+	// A file from before the CLI stamp existed has none, so a CLI upgrade would go unnoticed: treat it as stale.
+	if (!stored.stamps.some((stamp) => stamp.link === true)) return false;
 	if (!stored.stamps.every((stamp) => mtimeOf(stamp.path, stamp.link === true) === stamp.mtimeMs)) return false;
 	const expires = stored.envelope === null || stored.envelope.configFiles.length === 0;
 	return !expires || (now >= stored.at && now - stored.at < TTL_MS);
@@ -160,7 +162,9 @@ export const loadSnapshot = (projectDir: string, deps: SnapshotDeps): Snapshot |
 	let envelope: Envelope | undefined;
 	try {
 		envelope = readEnvelope(deps.context());
-	} catch {
+	} catch (error) {
+		// Cut short by the guard's own deadline: not an answer, so nothing is cached.
+		if (error instanceof DeadlineExceeded) throw error;
 		envelope = undefined;
 	}
 	const stored: Stored = {
@@ -196,6 +200,9 @@ export const defaultCacheDir = (): string => {
 	return join(tmpdir(), `okfit-guard-${who}`);
 };
 
+/** How long the guard waits for `okfit context` at most, in milliseconds. */
+export const CLI_TIMEOUT_MS = 8000;
+
 /** What one CLI run left: its standard output and exit status. */
 export interface CliRun {
 	readonly stdout: string;
@@ -205,7 +212,8 @@ export interface CliRun {
 /**
  * Runs the okfit CLI with `args`, resolved as the hooks do: $OKFIT_CLI_CMD (word-split),
  * <projectDir>/node_modules/.bin/okfit, then `okfit` on PATH. A non-zero exit still returns what was printed;
- * `undefined` when the CLI could not run at all (not found, timed out, printed nothing).
+ * `undefined` when the CLI could not run at all (not found, timed out, printed nothing). `timeoutMs` is floored at
+ * 1, since 0 would mean no timeout at all.
  */
 export const runCli = (
 	projectDir: string,
@@ -228,7 +236,7 @@ export const runCli = (
 			const stdout = execFileSync(program, [...lead, ...args], {
 				cwd: projectDir,
 				env,
-				timeout: timeoutMs,
+				timeout: Math.max(1, timeoutMs),
 				maxBuffer: 16 * 1024 * 1024,
 				stdio: ["ignore", "pipe", "ignore"],
 				encoding: "utf8",
@@ -246,10 +254,13 @@ export const runCli = (
 	}
 };
 
-/** Runs `okfit context --format json` for the project; the parsed JSON, or undefined on any failure. */
-export const runContext = (projectDir: string, env: NodeJS.ProcessEnv): unknown => {
+/**
+ * Runs `okfit context --format json` for the project; the parsed JSON, or undefined on any failure. `timeoutMs`
+ * (at most `CLI_TIMEOUT_MS`) is what the guard's time budget has left.
+ */
+export const runContext = (projectDir: string, env: NodeJS.ProcessEnv, timeoutMs = CLI_TIMEOUT_MS): unknown => {
 	try {
-		const run = runCli(projectDir, env, ["context", "--format", "json"], 8000);
+		const run = runCli(projectDir, env, ["context", "--format", "json"], Math.min(timeoutMs, CLI_TIMEOUT_MS));
 		return run === undefined || run.status !== 0 ? undefined : (JSON.parse(run.stdout) as unknown);
 	} catch {
 		return undefined;

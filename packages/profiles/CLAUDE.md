@@ -20,7 +20,9 @@ src/
                          parsing, and the stderr classification.
   RepositoryGit.ts    -- inBundleRepository (a bundle-repository read: the kit's strict allow-list by default, its pin form
                          inside asConsumerRepository), asConsumerRepository (the grant, ignored inside a sealed scope),
-                         asDeclaredCheckout (seals strict), RepositoryTrust (the Context.Reference behind both),
+                         asDeclaredCheckout (seals strict), RepositoryTrust (the Context.Reference behind both;
+                         it and asConsumerRepository are @internal trust grants, kept on the index for the engine's
+                         repositoryTrustFor, since the build does not strip @internal from the emitted types),
                          RepositoryConfigRefusedError (a refusal, keys redacted) and refusedRepositoryKeys
   BodyProvenance.ts   -- BodyCommitted | BodyUncommitted tagged union
   Derivation.ts       -- Writer, GitIdentity, the four actor errors (HumanActorUnresolvedError, AgentActorUnconfiguredError, ActorConfigInvalidError, HumanActorNotAllowedError), Derivation facade: body, digest, bodyDigest, contentDigest, generatedAt, humanActorId, generatedBy, verifier, staleAfter

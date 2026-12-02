@@ -11,6 +11,9 @@
 * Updated okfit CLI — validate, init, context, verify, query, sync, lint, graph, stale
 * Updated okfit bundles submit carries a checkout's edits to its knowledge repository by the flow it declares, one pull request in flight per checkout
 * Updated Agent plugin hooks contract
+* Updated A PreToolUse guard denies agent writes into a read-only checkout, from a bundled Node script that caches the CLI's answer
+* Added The access guard does not read PowerShell or input sent to a running shell
+* Added The access guard does not read a write target built from an expansion
 
 ## 2026-12-01
 

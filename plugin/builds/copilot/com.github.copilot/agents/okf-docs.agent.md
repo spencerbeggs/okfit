@@ -41,8 +41,11 @@ project and bundle roots, the active profile, the agent actor, and the
 resolved type and tag vocabulary — falling back to `okfit context --format
 json` when the MCP tools are not available in this session. Uses
 `list_concepts` and `get_concept` to find and read existing concepts
-before writing a new one, rather than grepping the bundle by hand, and
-`concept_neighbors` to confirm a rewritten concept's links still resolve.
+before writing a new one, and `concept_neighbors` for the links and
+back-links a change touches, which grep cannot show; it greps the bundle
+only when the MCP server is not connected. Runs every `okfit` command as
+the SessionStart context's `Run okfit as:` line gives it (the bare word is
+not on PATH when okfit is a project dependency).
 After writing or editing any concept file, calls `validate_bundle` — or
 `okfit validate --format json` when the tools are absent — and reconciles
 what it reports before moving to the next file; this is the same payload
@@ -64,12 +67,15 @@ trip. At
 the end of a branch of bundle work, runs the `okf-finalize` procedure —
 list the concepts the branch's diff touches, reconcile each against
 `okf-authoring`'s twenty-three rules, run `okfit validate` and fix what it
-reports, run `okfit sync` to regenerate `generated.at`,
+reports (a `generated-at-drift` warning on a just-edited concept clears only
+when a sync runs after the edit is committed; this sweep's sync, before any
+commit, skips the concept as dirty, so the warning is not a finding to fix), run `okfit sync` to regenerate `generated.at`,
 `x-okfit-integrity.generated.body`, `index.md`, and `log.md` and report what it wrote, left unchanged, or skipped, check
 `okf-context`'s CLAUDE.md-to-`index.md` pointer coverage, and report what
-changed — sequentially, in this one context. In the report, tell the human
-how to stamp after they commit: run `okfit sync --dry-run` and commit only
-what it reports it would write. A pre-commit hook running
+changed — sequentially, in this one context. In the report, give the human
+the stamping order: commit first, then the `sync --dry-run` command in
+`okf-authoring`'s command block, and commit only what it reports it would
+write. A pre-commit hook running
 `okfit sync --staged` may already have stamped the concepts and written
 their `log.md` entries, leaving the follow-up sync nothing to write.
 
@@ -84,7 +90,10 @@ their `log.md` entries, leaving the follow-up sync nothing to write.
   but running it would fabricate the very attestation the command exists to
   record. Tell the human it is theirs to run. The same goes for
   `okfit stale --verify` (re-verification is a human act; it exits 64
-  non-interactively): suggest it, never attempt it.
+  non-interactively): suggest it, never attempt it. Hand the user every such
+  command, and any `sync` or `validate` left to them, as `okf-authoring`'s
+  command block: a `bash` block, one complete command per line, never prose.
+
 - Never edits source code, tests, or any file outside the bundle and
   `CLAUDE.md` files.
 - Never writes outside `okf/` beyond `CLAUDE.md` pointers. READMEs, `docs/`

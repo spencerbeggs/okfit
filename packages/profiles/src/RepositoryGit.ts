@@ -17,7 +17,17 @@ export class RepositoryConfigRefusedError extends Schema.TaggedError<RepositoryC
 	},
 ) {
 	override get message(): string {
-		return `the git config of the repository at ${GitRemote.redactText(this.directory)} sets ${this.keys.join(", ")}, which okfit will not run git under; remove or move those keys to run okfit there`;
+		// An include okfit cannot follow is the one refused key with a remedy short of deleting it; its value (the
+		// target) is never printed. Other keys beside it keep the general remedy.
+		const include = (key: string) => /^include(?:if)?\./i.test(key);
+		const general = "remove or move those keys to run okfit there";
+		const moveInclude = "move the include's target outside the work tree, or remove the include";
+		const hint = !this.keys.some(include)
+			? general
+			: this.keys.every(include)
+				? moveInclude
+				: `${general}; for an include, ${moveInclude}`;
+		return `the git config of the repository at ${GitRemote.redactText(this.directory)} sets ${this.keys.join(", ")}, which okfit will not run git under; ${hint}`;
 	}
 
 	/**
@@ -58,9 +68,9 @@ export interface RepositoryTrustValue {
 
 /**
  * The trust a bundle-repository read runs under, read by {@link inBundleRepository}. It defaults to strict: a read
- * nobody granted `consumer` fails closed.
+ * nobody granted `consumer` fails closed. A trust grant: only the engine's `repositoryTrustFor` provides it.
  *
- * @public
+ * @internal
  */
 export const RepositoryTrust: Context.Reference<RepositoryTrustValue> = Context.Reference<RepositoryTrustValue>(
 	"@okfit/profiles/RepositoryTrust",
@@ -96,9 +106,9 @@ export const inBundleRepository = <A, E, R>(
 /**
  * Grants a scope's bundle-repository reads the pin form: call it only where the code knows the git root is the
  * consumer's own repository (a bundle the resolver placed in no declared checkout). Inside {@link asDeclaredCheckout}
- * the grant is ignored.
+ * the grant is ignored. A trust grant: only the engine's `repositoryTrustFor` calls it.
  *
- * @public
+ * @internal
  */
 export const asConsumerRepository = <A, E, R>(self: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
 	Effect.gen(function* () {

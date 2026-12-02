@@ -120,6 +120,7 @@ layer(TrustLayer)("strict by default, pin only for the consumer's own repository
 			const refused = yield* Effect.flip(plan(bundleRoot, Option.none()));
 			assert.deepStrictEqual(refusedKeysOf(refused), ["include.path"]);
 			assert.include(refused.message, "include.path");
+			assert.include(refused.message, "move the include's target outside the work tree, or remove the include");
 			assert.notInclude(refused.message, "extra.cfg");
 		}),
 	);
