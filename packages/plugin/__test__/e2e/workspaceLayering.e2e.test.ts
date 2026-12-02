@@ -19,7 +19,8 @@ const Live = Workspaces.layer({ cwd: import.meta.dirname }).pipe(Layer.provideMe
  * (a separate consumer that only build-time devDepends on `@okfit/lsp`)
  * and `docs` (the okfit.dev site, private and unpublished) are
  * `unconstrained`; `@okfit/ai-plugins` (no code, changeset
- * versioning only) is `tooling`.
+ * versioning only) and `@okfit/pnpm-plugin-okfit` (a pnpm config
+ * dependency with no `@okfit` imports) are `tooling`.
  */
 describe("workspace layering", () => {
 	it.effect("the live package graph honours layers.json, non-vacuously", () =>
