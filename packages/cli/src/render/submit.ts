@@ -17,9 +17,10 @@ const OutcomeName = Schema.Literals([
 /**
  * One checkout's row of `okfit bundles submit --format json`: `path` is the checkout's directory relative to the project
  * root, `outcome` is the word, the rest is whatever that outcome
- * carries (`pr` for a pull request opened or already open or held behind, `branch` and `paths` for a submit, `code` and
- * `message` for a refusal or a failure, `paths` for a conflict, `waiting_on_approval` for a pull request that needs a
- * review).
+ * carries (`pr` for a pull request opened or already open or held behind, `branch` and `paths` for a submit, `pushed` for
+ * the commit a push-flow submit pushed, `checkout_moved` for whether a submit left the checkout holding the change as a
+ * commit (absent for a `--check` run's would-submit), `code` and `message` for a refusal or a failure, `paths` for a
+ * conflict, `waiting_on_approval` for a pull request that needs a review).
  *
  * @public
  */
@@ -30,6 +31,10 @@ export const SubmitRow = Schema.Struct({
 	outcome: OutcomeName,
 	pr: Schema.optionalKey(Schema.Struct({ number: Schema.Number, url: Schema.optionalKey(Schema.String) })),
 	branch: Schema.optionalKey(Schema.String),
+	/** The commit a push-flow submit pushed to the followed branch. */
+	pushed: Schema.optionalKey(Schema.String),
+	/** Whether the checkout now holds the submitted change as a commit; `false` when it was left as it is. */
+	checkout_moved: Schema.optionalKey(Schema.Boolean),
 	code: Schema.optionalKey(Schema.String),
 	message: Schema.optionalKey(Schema.String),
 	paths: Schema.optionalKey(Schema.Array(Schema.String)),
@@ -69,13 +74,17 @@ const rowOf = (outcome: SubmitOutcome): SubmitRow => {
 	switch (outcome._tag) {
 		case "Submitted": {
 			const pr = Option.getOrUndefined(outcome.pr);
+			// A `--check` run pushed nothing: it carries neither a pushed commit nor a move.
+			const ran = outcome.pushed !== "";
 			return {
 				checkout,
 				outcome: "submitted",
 				...(pr === undefined ? {} : { pr: { number: pr.number, url: pr.url } }),
 				...(outcome.branch === "" ? {} : { branch: outcome.branch }),
+				...(ran && pr === undefined ? { pushed: outcome.pushed } : {}),
 				paths: outcome.paths,
 				waiting_on_approval: outcome.waitingOnApproval,
+				...(ran ? { checkout_moved: outcome.checkoutMoved } : {}),
 			};
 		}
 		case "AlreadyOpen":
@@ -142,12 +151,13 @@ const humanLine = (outcome: SubmitOutcome): string => {
 	switch (outcome._tag) {
 		case "Submitted": {
 			const files = `${outcome.paths.length} file${outcome.paths.length === 1 ? "" : "s"}`;
+			if (outcome.pushed === "") return `${name}: would submit ${files}`;
+			const left = outcome.checkoutMoved ? "" : " (checkout left as it is)";
 			if (Option.isSome(outcome.pr)) {
 				const waiting = outcome.waitingOnApproval ? " (waiting on a review)" : "";
-				return `${name}: submitted #${outcome.pr.value.number} ${oneLine(outcome.pr.value.url)}${waiting}`;
+				return `${name}: submitted #${outcome.pr.value.number} ${oneLine(outcome.pr.value.url)}${waiting}${left}`;
 			}
-			if (outcome.pushed === "") return `${name}: would submit ${files}`;
-			return `${name}: pushed ${shortSha(oneLine(outcome.pushed))} to ${oneLine(outcome.branch)} (${files})`;
+			return `${name}: pushed ${shortSha(oneLine(outcome.pushed))} to ${oneLine(outcome.branch)} (${files})${left}`;
 		}
 		case "AlreadyOpen":
 			return `${name}: already open as #${outcome.pr}`;

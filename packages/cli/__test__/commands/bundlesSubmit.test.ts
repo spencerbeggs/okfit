@@ -130,7 +130,30 @@ describe("submitEnvelope", () => {
 			branch: "okf/fix-a",
 			paths: ["a/idea.md"],
 			waiting_on_approval: true,
+			checkout_moved: true,
 		});
+	});
+
+	it("a push-flow submit carries the pushed sha, and whether the checkout moved", () => {
+		assert.deepStrictEqual(rowOf(submitted({ pr: Option.none(), branch: "main" })), {
+			checkout: "alpha",
+			outcome: "submitted",
+			branch: "main",
+			pushed: "abc123def4567890",
+			paths: ["a/idea.md"],
+			waiting_on_approval: false,
+			checkout_moved: true,
+		});
+		assert.deepStrictEqual(rowOf(submitted({ pr: Option.none(), branch: "main", checkoutMoved: false })), {
+			checkout: "alpha",
+			outcome: "submitted",
+			branch: "main",
+			pushed: "abc123def4567890",
+			paths: ["a/idea.md"],
+			waiting_on_approval: false,
+			checkout_moved: false,
+		});
+		assert.strictEqual(rowOf(submitted({ checkoutMoved: false }))?.checkout_moved, false);
 	});
 
 	it("a check run's would-submit has no pr and no branch", () => {
@@ -213,6 +236,17 @@ describe("humanSubmit", () => {
 		assert.deepStrictEqual(humanSubmit([submitted({ pr: Option.none(), branch: "main" })]), [
 			"alpha: pushed abc123def456 to main (1 file)",
 		]);
+		assert.deepStrictEqual(humanSubmit([submitted({ pr: Option.none(), branch: "main", checkoutMoved: false })]), [
+			"alpha: pushed abc123def456 to main (1 file) (checkout left as it is)",
+		]);
+		assert.deepStrictEqual(humanSubmit([submitted({ checkoutMoved: false })]), [
+			"alpha: submitted #12 https://github.com/o/kb/pull/12 (checkout left as it is)",
+		]);
+		assert.deepStrictEqual(
+			humanSubmit([submitted({ pr: Option.none(), pushed: "", branch: "", checkoutMoved: false })]),
+			["alpha: would submit 1 file"],
+			"a check run moves nothing and says nothing about it",
+		);
 		assert.deepStrictEqual(humanSubmit(Object.values(OUTCOMES).slice(1)), [
 			"alpha: already open as #12",
 			"alpha: held behind #12 (one change in flight at a time; submit again once it is merged)",

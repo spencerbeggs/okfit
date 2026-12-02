@@ -8,6 +8,7 @@
 * Updated Engine
 * Updated Several bundles, mounted bundles and visibility
 * Updated Profiles
+* Updated okfit CLI — validate, init, context, verify, query, sync, lint, graph, stale
 
 ## 2026-12-01
 

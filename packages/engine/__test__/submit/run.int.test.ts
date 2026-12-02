@@ -400,6 +400,34 @@ layer(submitPlatform)("submitCheckouts", (it) => {
 		},
 	);
 
+	it.effect("a push from a checkout off the followed branch is Submitted and the checkout is left as it is", () => {
+		const github = fakeGitHub();
+		return Effect.gen(function* () {
+			const world = yield* makeWorld('flow = "push"\n');
+			yield* GitFixture.git(world.checkout, ["switch", "-q", "-c", "side"]);
+			const head = yield* GitFixture.git(world.checkout, ["rev-parse", "HEAD"]);
+			yield* world.write("alpha/idea.md", NOTE("\n\nMore."));
+			const outcome = only(yield* submitCheckouts(yield* world.set, optionsFor("fix-a")));
+			assert.strictEqual(outcome._tag, "Submitted", JSON.stringify(outcome));
+			const main = yield* world.remote.head("main");
+			if (outcome._tag === "Submitted") {
+				assert.strictEqual(outcome.branch, "main");
+				assert.strictEqual(outcome.pushed, main);
+				assert.isFalse(outcome.checkoutMoved, "the checkout is not on the followed branch");
+			}
+			assert.include(yield* GitFixture.git(world.remote.path, ["show", "main:alpha/idea.md"]), "More.");
+			assert.strictEqual(yield* world.branch, "side");
+			assert.strictEqual(yield* GitFixture.git(world.checkout, ["rev-parse", "HEAD"]), head, "HEAD did not move");
+			assert.include(readFileSync(join(world.checkout, "alpha/idea.md"), "utf8"), "More.", "the edit is still there");
+			assert.strictEqual(
+				yield* GitFixture.git(world.checkout, ["status", "--porcelain"]),
+				" M alpha/idea.md",
+				"still a working change",
+			);
+			yield* consumerUntouched(world);
+		}).pipe(Effect.provide(github.layer));
+	});
+
 	it.effect("--check touches nothing and calls nothing, and says it would submit", () => {
 		const github = fakeGitHub();
 		return Effect.gen(function* () {

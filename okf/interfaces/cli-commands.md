@@ -7,7 +7,7 @@ resource: ../../packages/cli/README.md
 status: stable
 generated:
   by: okfit/claude-code
-  at: 2026-12-01T22:59:35Z
+  at: 2026-12-02T03:22:38Z
 tags:
   - architecture
 verified:
@@ -59,7 +59,7 @@ verified:
     at: 2026-11-30T20:00:57Z
 x-okfit-integrity:
   generated:
-    body: 9266da7102b40a97
+    body: 32a6403dccad1324
   verified:
     by: human:spencer
     at: 2026-11-30T20:00:57Z
@@ -893,8 +893,10 @@ the local file" and `add` always reads it.
 [--config <file>] [--no-local] [--format human|json]` sends the finished edits of writable, mounted checkouts to
 their knowledge repositories: one pull request per checkout, or a direct push when the repository's `[contribute]`
 says `flow = "push"`. The change is built off to the side (a temporary worktree), so the checkout is never reset or
-left half-moved; afterwards the checkout holds the submitted change as one local commit on `okf/local` (a pull
-request) or a fast-forward (a push). With no names it acts on every checkout that has edits and skips one that is
+left half-moved. Afterwards the checkout holds the submitted change as one local commit on `okf/local` (a pull
+request) or a fast-forward (a push) only when it still holds exactly the edits that were submitted (and, for a push,
+sits on the followed branch or detached, behind the pushed commit); otherwise it is left as it is and the outcome says
+so. With no names it acts on every checkout that has edits and skips one that is
 not a candidate (invalid, not present, unmanaged, read-only); an unknown name is exit `64`. There is no token flag
 and no flag that lets a push reach a local repository.
 
@@ -929,13 +931,15 @@ and no flag that lets a push reach a local repository.
   already open as #12`, `alpha: held behind #12 (one change in flight at a time; submit again once it is merged)`,
   `alpha: nothing to submit`, `alpha: refused (<code>): <message>`, `alpha: conflict in <paths>`, `alpha: invalid:
   <n> error(s) in <bundles>: <first finding>`, `alpha: failed (<step>): <message>`, `alpha: pushed <sha> to
-  <branch> (<n> file(s))`. Every value from git, GitHub or a file is cut to one line.
+  <branch> (<n> file(s))`. A submit that left the checkout as it is ends its line with `(checkout left as it is)`.
+  Every value from git, GitHub or a file is cut to one line.
 - **`--format json`** prints one document: `schema` (`"okfit.bundles.submit/1"`) and `outcomes`, one object per
   checkout with `checkout`, `path` (the checkout's directory relative to the project root, POSIX, `.` for the root
   itself), `outcome` (`submitted`, `already-open`, `held`, `nothing-to-submit`, `refused`,
   `conflict`, `invalid`, `failed`) and, where the outcome has them, `pr` (`number`, and `url` for a pull request
   opened; `held` and `already-open` carry the number only), `branch`, `code` (the refusal code, or the failed step),
-  `message`, `paths` and `waiting_on_approval`. A failure that is not an outcome (an unknown name, the usage
+  `message`, `paths`, `waiting_on_approval`, `pushed` (the commit a push-flow submit pushed) and `checkout_moved`
+  (on a submit that ran, not a `--check`: whether the checkout now holds the change as a commit). A failure that is not an outcome (an unknown name, the usage
   errors, a config that cannot be read) prints the error envelope instead.
 - **Exit codes.** `0` when every checkout is `submitted`, `already-open`, `held` or `nothing-to-submit`; `1` for a
   `conflict`, `invalid` or `failed` checkout; `64` for a refused one, which wins over `1`; `3` for a config that
