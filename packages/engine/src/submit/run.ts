@@ -193,7 +193,12 @@ const localState = (dir: string, followed: string, live: ReadonlyArray<InFlightE
 		// exclude here: any recorded one refused above.
 		const unpublished = yield* git
 			.revList(dir, `refs/remotes/origin/${followed}..HEAD`)
-			.pipe(Effect.orElseSucceed(() => ["unknown"]));
+			.pipe(Effect.orElseSucceed(() => undefined));
+		if (unpublished === undefined) {
+			return refuse(
+				`could not tell whether HEAD holds commits beyond origin/${followed}, so the checkout is not moved; fetch origin, then submit again`,
+			);
+		}
 		if (unpublished.length > 0) {
 			const named = unpublished.slice(0, 5).map((sha) => sha.slice(0, 12));
 			const listed = `${named.join(", ")}${unpublished.length > named.length ? ", ..." : ""}`;
