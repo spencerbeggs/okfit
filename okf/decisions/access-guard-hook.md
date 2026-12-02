@@ -20,11 +20,11 @@ sources:
     title: Slice 3, piece 1 of the multi-bundle epic.
 generated:
   by: okfit/claude-code
-  at: 2026-12-02T17:44:34Z
+  at: 2026-12-02T18:01:02Z
 status: draft
 x-okfit-integrity:
   generated:
-    body: 54c4b16ba6eb62ce
+    body: 5f305007c169c4e0
 ---
 
 # A PreToolUse guard denies agent writes into a read-only checkout, from a bundled Node script that caches the CLI's answer
@@ -106,7 +106,10 @@ that wants to get round the hook can, including by editing the cache file.
   nothing. A parse with diagnostics (`@effected/shell` 0.3.3 rejects some valid
   multi-line groups, such as `(echo hi\n) && …`) over-reports instead: every
   literal word of the command, resolved against the working directory and every
-  directory a `cd` word names, is judged, so naming a read-only path denies. A `cd` inside a compound command (an `if`,
+  directory a `cd` word names, is judged, so naming a read-only path denies.
+  Past 2,000 such (word, directory) pairs the guard denies the command as too
+  complex to check within the hook's timeout, rather than run long and let the
+  host pass it. A `cd` inside a compound command (an `if`,
   a loop, a `case`, a function, a brace group) makes the working directory unknown
   for the rest of that script, so relative targets there are not judged. Any
   `case` in a command makes the directory unknown in every script that has a

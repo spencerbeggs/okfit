@@ -15811,48 +15811,67 @@ const scanWords = (command) => {
 	return words;
 };
 /**
-* Every literal word of a command the parser could not read, as a target: the text after an `=` taken too (`of=`,
-* `--target-directory=`), each cut where an expansion or glob starts. Each word resolves against `cwd` and against
-* every directory a `cd` or `pushd` word names, so a path in a read-only root is still judged. Over-reporting is
-* the point: a false deny is acceptable, a missed write is not.
+* Every literal word of a command the parser could not read, as a target: backslash-newline pairs joined first (as
+* bash does), the text after an `=` taken too (`of=`, `--target-directory=`), each cut where an expansion or glob
+* starts. Each word resolves against `cwd` and against every directory a `cd` or `pushd` word names, so a path in a
+* read-only root is still judged; the targets are deduplicated by resolved path. Over-reporting is the point: a
+* false deny is acceptable, a missed write is not. `undefined` past `MAX_SCAN_PAIRS` pairs, when the command is too
+* big to check within the hook's timeout.
 */
 const literalScan = (command, cwd) => {
-	const tokens = scanWords(command);
+	const tokens = scanWords(command.replace(/\\\r?\n/g, ""));
 	const words = /* @__PURE__ */ new Set();
 	for (const token of tokens) for (const piece of [token, token.slice(token.lastIndexOf("=") + 1)]) {
 		const cut = piece.search(SCAN_CUT);
 		const text = cut < 0 ? piece : piece.slice(0, cut);
 		if (text !== "") words.add(text);
 	}
-	const dirs = [cwd];
+	const dirs = /* @__PURE__ */ new Set([cwd]);
 	tokens.forEach((token, i) => {
 		const next = tokens[i + 1];
-		if ((token === "cd" || token === "pushd") && next !== void 0 && !SCAN_CUT.test(next)) {
-			const dir = posix.isAbsolute(next) ? resolve$1(next) : resolve$1(cwd, next);
-			if (!dirs.includes(dir)) dirs.push(dir);
-		}
+		if ((token === "cd" || token === "pushd") && next !== void 0 && !SCAN_CUT.test(next)) dirs.add(posix.isAbsolute(next) ? resolve$1(next) : resolve$1(cwd, next));
 	});
-	return [...words].flatMap((path) => posix.isAbsolute(path) ? [{
-		path,
-		cwd
-	}] : dirs.map((dir) => ({
-		path,
-		cwd: dir
-	})));
+	const relative = [...words].filter((word) => !posix.isAbsolute(word)).length;
+	if (words.size - relative + relative * dirs.size > 2e3) return void 0;
+	const seen = /* @__PURE__ */ new Set();
+	const out = [];
+	for (const path of words) for (const dir of posix.isAbsolute(path) ? [cwd] : dirs) {
+		const at = resolve$1(dir, path);
+		if (seen.has(at)) continue;
+		seen.add(at);
+		out.push({
+			path,
+			cwd: dir
+		});
+	}
+	return out;
 };
 /**
-* The paths a shell command can be read as writing or deleting, for the access guard. Never throws. A command the
-* parser cannot read (diagnostics: `@effected/shell` 0.3.3 rejects some valid multi-line groups) falls back to
-* every literal word it holds, so an unreadable command that names a read-only path is denied, not passed.
+* What the access guard reads from a shell command: its targets, and whether they are all of them. `complete` is
+* false only when the parser could not read the command and the fallback scan was over its budget; the guard then
+* denies, since it could not check the command in time.
 */
-const writeTargets = (command, cwd) => {
-	if (command.length > 262144) return [];
+const guardTargets = (command, cwd) => {
+	if (command.length > 262144) return {
+		targets: [],
+		complete: true
+	};
 	const read = readCommand(command, cwd, {});
-	if (read === void 0) return literalScan(command, cwd);
-	return read.map(({ path, cwd: dir }) => ({
-		path,
-		cwd: dir
-	}));
+	if (read !== void 0) return {
+		targets: read.map(({ path, cwd: dir }) => ({
+			path,
+			cwd: dir
+		})),
+		complete: true
+	};
+	const scanned = literalScan(command, cwd);
+	return scanned === void 0 ? {
+		targets: [],
+		complete: false
+	} : {
+		targets: scanned,
+		complete: true
+	};
 };
 // src/guard/main.ts
 /** The tools whose `file_path` (or `notebook_path`) is a write. Each host's edit-tool names map onto these. */
@@ -15871,6 +15890,22 @@ const denyReason = (path, root) => [
 	`It is inside ${root.kind} "${root.name}", which this project mounts read-only (access = "read" in ${root.where}).`,
 	"Make the change in that repository itself, or ask the user to set access = \"read-write\" for it if this project should write there."
 ].join("\n");
+/** The refusal for a command the guard could neither parse nor scan within its budget. */
+const TOO_COMPLEX_REASON = [
+	"okfit: refusing to run this command unchecked.",
+	"The access guard could not parse it, and it names too many paths to check against what this project mounts read-only in time.",
+	"Split it into smaller commands, or ask the user to run it."
+].join("\n");
+/** A path function that resolves each argument once per call to `decide`. */
+const memo = (fn) => {
+	const cache = /* @__PURE__ */ new Map();
+	return (path) => {
+		if (cache.has(path)) return cache.get(path);
+		const value = fn(path);
+		cache.set(path, value);
+		return value;
+	};
+};
 /** The target as written when it is absolute, else resolved against its own working directory. */
 const shownPath = (target) => isAbsolute(target.path) ? target.path : resolve$1(target.cwd, target.path);
 const asRequest = (value) => {
@@ -15900,12 +15935,25 @@ const decide = (input, deps) => {
 		if (subject === void 0) return ALLOW;
 		const roots = deps.snapshot(request.project_dir)?.envelope.roots ?? [];
 		if (roots.length === 0) return ALLOW;
-		const targets = isBash ? (deps.targets ?? writeTargets)(subject, request.cwd) : isPatch ? patchTargets(subject, request.cwd) : [{
+		let targets;
+		if (isBash) {
+			const read = deps.targets === void 0 ? guardTargets(subject, request.cwd) : {
+				targets: deps.targets(subject, request.cwd),
+				complete: true
+			};
+			if (!read.complete) return {
+				decision: "deny",
+				reason: TOO_COMPLEX_REASON
+			};
+			targets = read.targets;
+		} else targets = isPatch ? patchTargets(subject, request.cwd) : [{
 			path: subject,
 			cwd: request.cwd
 		}];
+		const real = memo(deps.real);
+		const readLink = memo(deps.readLink ?? nodeReadLink);
 		for (const target of targets) {
-			const root = rootOf(target.path, target.cwd, roots, deps.real);
+			const root = rootOf(target.path, target.cwd, roots, real, readLink);
 			if (root !== void 0) return {
 				decision: "deny",
 				reason: denyReason(shownPath(target), root)
@@ -15970,4 +16018,4 @@ if (isEntry()) {
 	await run();
 	process.exitCode = 0;
 }
-export { WRITE_TOOLS, decide, denyReason };
+export { TOO_COMPLEX_REASON, WRITE_TOOLS, decide, denyReason };

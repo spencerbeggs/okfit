@@ -177,8 +177,9 @@ bins; npx still runs the single-bin `@okfit/mcp` / `@okfit/lsp`.
 `post-merge` hook does), else `okfit` on `PATH`. Skills name `okfit <command>`
 and defer to that line. A second line, always printed, says an okfit command
 left for the user (`verify` above all) goes in a `bash` code block, one
-complete command per line; `okf-authoring`, `okf-finalize`, `okf-upgrade` and
-both agents repeat that rule.
+complete command per line. `okf-authoring` holds the full rule with its
+example; `okf-finalize`, `okf-upgrade` and `okf-docs` point to it, and only
+`okf-publisher` restates it in one sentence.
 
 `orientation.sh` also compares the envelope's `cli_version` to
 `OKFIT_MIN_CLI_VERSION` (declared in `pluginfinity.config.ts` from

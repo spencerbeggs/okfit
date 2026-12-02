@@ -7,7 +7,7 @@ resource: ../../plugin/pluginfinity.config.ts
 status: stable
 generated:
   by: okfit/claude-code
-  at: 2026-12-02T17:44:34Z
+  at: 2026-12-02T18:01:02Z
 tags:
   - architecture
 verified:
@@ -29,7 +29,7 @@ verified:
     at: 2026-11-30T20:00:57Z
 x-okfit-integrity:
   generated:
-    body: d71bd6a0cc39d360
+    body: 08087c44e07598c2
   verified:
     by: human:spencer
     at: 2026-11-30T20:00:57Z
@@ -366,7 +366,11 @@ is denied, and so is another command on the same line (`git pull && rm <path>`).
 The reading under-reports by design: a target the shell would expand, a
 command with no readable name and a command over 262144 characters contribute
 nothing, while a parse with diagnostics over-reports (every literal word, against
-the working directory and every directory a `cd` word names, is judged); a `cd` inside a compound command (if,
+the working directory and every directory a `cd` word names, is judged, each
+resolved directory read once; past 2,000 word-and-directory pairs the command is
+denied as too complex to check, with its own three-line message: `okfit: refusing to
+run this command unchecked.`, then why, then "Split it into smaller commands, or ask
+the user to run it."); a `cd` inside a compound command (if,
 loop, case, function, brace group) leaves the working directory unknown for the
 rest of that script, so relative targets there are not judged; any `case` makes
 the directory unknown in every script that has a `( ... )` group. A `cd` after or

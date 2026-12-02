@@ -94,6 +94,27 @@ describe("decide", () => {
 			decision: "allow",
 		});
 	});
+	it("checks the worst unreadable command within the hook's budget, denying what it cannot check", () => {
+		// 500 cd words: far past the pair budget, so it denies at once instead of running past the 10 s timeout
+		const many = `(x\n) && ${Array.from({ length: 500 }, (_, i) => `cd d${i}`).join("; ")}; rm a.md`;
+		let started = performance.now();
+		const verdict = decide(request({ tool: "Bash", command: many }), deps);
+		expect(performance.now() - started).toBeLessThan(2000);
+		expect(verdict.decision).toBe("deny");
+		expect(verdict.decision === "deny" && verdict.reason).toContain("too many paths to check");
+		// just under the budget, every pair is still judged, and quickly
+		const under = `(x\n) && ${Array.from({ length: 40 }, (_, i) => `cd d${i}`).join("; ")}; rm a.md`;
+		started = performance.now();
+		expect(decide(request({ tool: "Bash", command: under }), deps)).toEqual({ decision: "allow" });
+		expect(performance.now() - started).toBeLessThan(2000);
+		// a readable command is never cut short by the budget
+		const readable = Array.from({ length: 500 }, (_, i) => `cd d${i}`).join("; ");
+		expect(decide(request({ tool: "Bash", command: readable }), deps)).toEqual({ decision: "allow" });
+	});
+	it("joins a backslash-newline before reading an unreadable command's words, as bash does", () => {
+		const command = `(x\n) && cd ${base}/sha\\\nred && rm a.md`;
+		expect(decide(request({ tool: "Bash", command }), deps).decision).toBe("deny");
+	});
 	it("denies a Bash redirect into the root, naming the target as written", () => {
 		const path = join(rootPath, "a.md");
 		const verdict = decide(request({ tool: "Bash", command: `echo hi > ${path}` }), deps);

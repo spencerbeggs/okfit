@@ -5,11 +5,11 @@ import { fileURLToPath } from "node:url";
 import type { Snapshot } from "./cache.js";
 import { defaultCacheDir, loadSnapshot, runContext } from "./cache.js";
 import { patchTargets } from "./patch.js";
-import type { RealPath } from "./path.js";
-import { nodeRealPath, rootOf } from "./path.js";
+import type { ReadLink, RealPath } from "./path.js";
+import { nodeReadLink, nodeRealPath, rootOf } from "./path.js";
 import type { ReadOnlyRoot } from "./roots.js";
 import { isRecord, readEnvelope } from "./roots.js";
-import { writeTargets } from "./targets.js";
+import { guardTargets } from "./targets.js";
 
 export interface GuardRequest {
 	readonly tool: string; // "Write" | "Edit" | "Bash" | "Patch" | any other
@@ -27,7 +27,8 @@ export type Verdict = { readonly decision: "allow" } | { readonly decision: "den
 export interface Deps {
 	readonly snapshot: (projectDir: string) => Snapshot | undefined;
 	readonly real: RealPath;
-	readonly targets?: typeof writeTargets;
+	readonly readLink?: ReadLink;
+	readonly targets?: (command: string, cwd: string) => ReadonlyArray<{ path: string; cwd: string }>;
 	/** Called once when `decide` catches an error and allows. */
 	readonly onError?: (error: unknown) => void;
 }
@@ -47,6 +48,24 @@ export const denyReason = (path: string, root: ReadOnlyRoot): string =>
 		`It is inside ${root.kind} "${root.name}", which this project mounts read-only (access = "read" in ${root.where}).`,
 		'Make the change in that repository itself, or ask the user to set access = "read-write" for it if this project should write there.',
 	].join("\n");
+
+/** The refusal for a command the guard could neither parse nor scan within its budget. */
+export const TOO_COMPLEX_REASON = [
+	"okfit: refusing to run this command unchecked.",
+	"The access guard could not parse it, and it names too many paths to check against what this project mounts read-only in time.",
+	"Split it into smaller commands, or ask the user to run it.",
+].join("\n");
+
+/** A path function that resolves each argument once per call to `decide`. */
+const memo = <T>(fn: (path: string) => T): ((path: string) => T) => {
+	const cache = new Map<string, T>();
+	return (path) => {
+		if (cache.has(path)) return cache.get(path) as T;
+		const value = fn(path);
+		cache.set(path, value);
+		return value;
+	};
+};
 
 /** The target as written when it is absolute, else resolved against its own working directory. */
 const shownPath = (target: { path: string; cwd: string }): string =>
@@ -81,13 +100,22 @@ export const decide = (input: unknown, deps: Deps): Verdict => {
 		const snapshot = deps.snapshot(request.project_dir);
 		const roots = snapshot?.envelope.roots ?? [];
 		if (roots.length === 0) return ALLOW;
-		const targets: ReadonlyArray<{ path: string; cwd: string }> = isBash
-			? (deps.targets ?? writeTargets)(subject, request.cwd)
-			: isPatch
-				? patchTargets(subject, request.cwd)
-				: [{ path: subject, cwd: request.cwd }];
+		let targets: ReadonlyArray<{ path: string; cwd: string }>;
+		if (isBash) {
+			const read =
+				deps.targets === undefined
+					? guardTargets(subject, request.cwd)
+					: { targets: deps.targets(subject, request.cwd), complete: true };
+			if (!read.complete) return { decision: "deny", reason: TOO_COMPLEX_REASON };
+			targets = read.targets;
+		} else {
+			targets = isPatch ? patchTargets(subject, request.cwd) : [{ path: subject, cwd: request.cwd }];
+		}
+		// Each directory a target passes through is resolved once, however many targets share it.
+		const real = memo(deps.real);
+		const readLink = memo(deps.readLink ?? nodeReadLink);
 		for (const target of targets) {
-			const root = rootOf(target.path, target.cwd, roots, deps.real);
+			const root = rootOf(target.path, target.cwd, roots, real, readLink);
 			if (root !== undefined) return { decision: "deny", reason: denyReason(shownPath(target), root) };
 		}
 		return ALLOW;

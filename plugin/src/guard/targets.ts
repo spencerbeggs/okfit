@@ -585,14 +585,19 @@ const scanWords = (command: string): ReadonlyArray<string> => {
 	return words;
 };
 
+/** How many (word, directory) pairs the fallback scan judges before it gives up and the guard denies. */
+export const MAX_SCAN_PAIRS = 2000;
+
 /**
- * Every literal word of a command the parser could not read, as a target: the text after an `=` taken too (`of=`,
- * `--target-directory=`), each cut where an expansion or glob starts. Each word resolves against `cwd` and against
- * every directory a `cd` or `pushd` word names, so a path in a read-only root is still judged. Over-reporting is
- * the point: a false deny is acceptable, a missed write is not.
+ * Every literal word of a command the parser could not read, as a target: backslash-newline pairs joined first (as
+ * bash does), the text after an `=` taken too (`of=`, `--target-directory=`), each cut where an expansion or glob
+ * starts. Each word resolves against `cwd` and against every directory a `cd` or `pushd` word names, so a path in a
+ * read-only root is still judged; the targets are deduplicated by resolved path. Over-reporting is the point: a
+ * false deny is acceptable, a missed write is not. `undefined` past `MAX_SCAN_PAIRS` pairs, when the command is too
+ * big to check within the hook's timeout.
  */
-const literalScan = (command: string, cwd: string): ReadonlyArray<WriteTarget> => {
-	const tokens = scanWords(command);
+const literalScan = (command: string, cwd: string): ReadonlyArray<WriteTarget> | undefined => {
+	const tokens = scanWords(command.replace(/\\\r?\n/g, ""));
 	const words = new Set<string>();
 	for (const token of tokens) {
 		for (const piece of [token, token.slice(token.lastIndexOf("=") + 1)]) {
@@ -601,17 +606,42 @@ const literalScan = (command: string, cwd: string): ReadonlyArray<WriteTarget> =
 			if (text !== "") words.add(text);
 		}
 	}
-	const dirs = [cwd];
+	const dirs = new Set<string>([cwd]);
 	tokens.forEach((token, i) => {
 		const next = tokens[i + 1];
 		if ((token === "cd" || token === "pushd") && next !== undefined && !SCAN_CUT.test(next)) {
-			const dir = posix.isAbsolute(next) ? resolve(next) : resolve(cwd, next);
-			if (!dirs.includes(dir)) dirs.push(dir);
+			dirs.add(posix.isAbsolute(next) ? resolve(next) : resolve(cwd, next));
 		}
 	});
-	return [...words].flatMap((path) =>
-		posix.isAbsolute(path) ? [{ path, cwd }] : dirs.map((dir) => ({ path, cwd: dir })),
-	);
+	const relative = [...words].filter((word) => !posix.isAbsolute(word)).length;
+	if (words.size - relative + relative * dirs.size > MAX_SCAN_PAIRS) return undefined;
+	const seen = new Set<string>();
+	const out: Array<WriteTarget> = [];
+	for (const path of words) {
+		for (const dir of posix.isAbsolute(path) ? [cwd] : dirs) {
+			const at = resolve(dir, path);
+			if (seen.has(at)) continue;
+			seen.add(at);
+			out.push({ path, cwd: dir });
+		}
+	}
+	return out;
+};
+
+/**
+ * What the access guard reads from a shell command: its targets, and whether they are all of them. `complete` is
+ * false only when the parser could not read the command and the fallback scan was over its budget; the guard then
+ * denies, since it could not check the command in time.
+ */
+export const guardTargets = (
+	command: string,
+	cwd: string,
+): { readonly targets: ReadonlyArray<WriteTarget>; readonly complete: boolean } => {
+	if (command.length > MAX_COMMAND_LENGTH) return { targets: [], complete: true };
+	const read = readCommand(command, cwd, {});
+	if (read !== undefined) return { targets: read.map(({ path, cwd: dir }) => ({ path, cwd: dir })), complete: true };
+	const scanned = literalScan(command, cwd);
+	return scanned === undefined ? { targets: [], complete: false } : { targets: scanned, complete: true };
 };
 
 /**
@@ -619,9 +649,5 @@ const literalScan = (command: string, cwd: string): ReadonlyArray<WriteTarget> =
  * parser cannot read (diagnostics: `@effected/shell` 0.3.3 rejects some valid multi-line groups) falls back to
  * every literal word it holds, so an unreadable command that names a read-only path is denied, not passed.
  */
-export const writeTargets = (command: string, cwd: string): ReadonlyArray<WriteTarget> => {
-	if (command.length > MAX_COMMAND_LENGTH) return [];
-	const read = readCommand(command, cwd, {});
-	if (read === undefined) return literalScan(command, cwd);
-	return read.map(({ path, cwd: dir }) => ({ path, cwd: dir }));
-};
+export const writeTargets = (command: string, cwd: string): ReadonlyArray<WriteTarget> =>
+	guardTargets(command, cwd).targets;
