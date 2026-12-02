@@ -63,7 +63,7 @@ assert_blocks() {
 		echo "expected a block, got: $output" >&2
 		return 1
 	}
-	[ "$(printf '%s' "$output" | jq -r '.reason')" = 'okfit: kb has valid knowledge edits that are not submitted. Finish the okf-finalize sweep and run `okfit bundles submit --topic <slug> --title <text>`.' ] || {
+	[ "$(printf '%s' "$output" | jq -r '.reason')" = 'okfit: kb has unsubmitted knowledge edits. Finish the okf-finalize sweep and run `okfit bundles submit --topic <slug> --title <text>`.' ] || {
 		echo "wrong reason: $output" >&2
 		return 1
 	}

@@ -7,7 +7,7 @@ resource: ../../plugin/pluginfinity.config.ts
 status: stable
 generated:
   by: okfit/claude-code
-  at: 2026-12-01T22:59:35Z
+  at: 2026-12-02T03:33:10Z
 tags:
   - architecture
 verified:
@@ -29,7 +29,7 @@ verified:
     at: 2026-11-30T20:00:57Z
 x-okfit-integrity:
   generated:
-    body: 35d9339bc1130b58
+    body: b680b5316600eea2
   verified:
     by: human:spencer
     at: 2026-11-30T20:00:57Z
@@ -379,8 +379,8 @@ before anything else runs); there is no switch for the guard alone.
 ## Stop contract (the unsubmitted-edits reminder)
 
 `hooks/stop/remind.sh` runs when the agent is about to stop. When a writable,
-mounted checkout holds valid knowledge edits that `okfit bundles submit` would
-send, it blocks the stop once per distinct set of those edits, so the agent
+mounted checkout holds unsubmitted knowledge edits that `okfit bundles submit`
+would send (the check validates nothing), it blocks the stop once per distinct set of those edits, so the agent
 finishes the `okf-finalize` sweep and submits. It never submits anything itself.
 It is declared with no matcher and a 15-second timeout; what happens when that
 elapses is the host's behaviour, and the hook allows on any error.
@@ -426,7 +426,7 @@ remember the reminder.
 anything else into a no-op. The reason is one line per checkout:
 
 ```text
-okfit: <checkout> has valid knowledge edits that are not submitted. Finish the okf-finalize sweep and run `okfit bundles submit --topic <slug> --title <text>`.
+okfit: <checkout> has unsubmitted knowledge edits. Finish the okf-finalize sweep and run `okfit bundles submit --topic <slug> --title <text>`.
 ```
 
 **Fail open.** No Node, no CLI, a CLI that fails or prints something unreadable,

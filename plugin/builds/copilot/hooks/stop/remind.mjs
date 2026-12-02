@@ -148,7 +148,7 @@ const fingerprint = (items, projectDir, read = readContained) => {
 };
 // src/stop/main.ts
 const ALLOW = { decision: "allow" };
-const reasonFor = (checkout) => `okfit: ${checkout} has valid knowledge edits that are not submitted. Finish the okf-finalize sweep and run \`okfit bundles submit --topic <slug> --title <text>\`.`;
+const reasonFor = (checkout) => `okfit: ${checkout} has unsubmitted knowledge edits. Finish the okf-finalize sweep and run \`okfit bundles submit --topic <slug> --title <text>\`.`;
 /** Allow the stop, or block it once per distinct set of unsubmitted edits. Never throws: anything unexpected is an allow. */
 const decideStop = (request, deps) => {
 	try {

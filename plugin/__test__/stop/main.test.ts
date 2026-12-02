@@ -60,7 +60,7 @@ describe("decideStop", () => {
 		expect(verdict).toEqual({
 			decision: "block",
 			reason:
-				"okfit: kb has valid knowledge edits that are not submitted. Finish the okf-finalize sweep and run `okfit bundles submit --topic <slug> --title <text>`.",
+				"okfit: kb has unsubmitted knowledge edits. Finish the okf-finalize sweep and run `okfit bundles submit --topic <slug> --title <text>`.",
 		});
 		expect(m.state.writes).toBe(1);
 		expect(
@@ -93,8 +93,8 @@ describe("decideStop", () => {
 		if (verdict.decision !== "block") throw new Error("expected a block");
 		const lines = verdict.reason.split("\n");
 		expect(lines).toHaveLength(2);
-		expect(lines[0]).toMatch(/^okfit: kb has valid/);
-		expect(lines[1]).toMatch(/^okfit: other has valid/);
+		expect(lines[0]).toMatch(/^okfit: kb has unsubmitted/);
+		expect(lines[1]).toMatch(/^okfit: other has unsubmitted/);
 	});
 	it("fails open with a note when the CLI gives no answer", () => {
 		const m = memory();
