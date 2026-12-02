@@ -236,9 +236,12 @@ describe("classifiedWriteTargets", () => {
 		const vars = { CLAUDE_PROJECT_DIR: "/proj dir" };
 		const read = (command: string) => classifiedWriteTargets(command, "/p", { vars }).map((t) => t.path);
 		expect(read('echo hi > "$CLAUDE_PROJECT_DIR/okf/a.md"')).toEqual(["/proj dir/okf/a.md"]);
+		// biome-ignore lint/suspicious/noTemplateCurlyInString: shell parameter expansion, not a template
 		expect(read("tee ${CLAUDE_PROJECT_DIR}/okf/a.md")).toEqual(["/proj dir/okf/a.md"]);
+		// biome-ignore lint/suspicious/noTemplateCurlyInString: shell parameter expansion, not a template
 		expect(read('tee "${CLAUDE_PROJECT_DIR}"/okf/a.md')).toEqual(["/proj dir/okf/a.md"]);
 		expect(read('echo hi > "$OTHER/a.md"')).toEqual([]);
+		// biome-ignore lint/suspicious/noTemplateCurlyInString: shell parameter expansion, not a template
 		expect(read('echo hi > "${CLAUDE_PROJECT_DIR:-/x}/a.md"')).toEqual([]);
 		expect(read("echo hi > $CLAUDE_PROJECT_DIRX/a.md")).toEqual([]);
 		// writeTargets, the guard's reader, is given none
