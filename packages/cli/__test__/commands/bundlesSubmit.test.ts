@@ -23,7 +23,7 @@ const OUTCOMES: Readonly<Record<string, SubmitOutcome>> = {
 	submitted: submitted(),
 	alreadyOpen: { _tag: "AlreadyOpen", checkout: "alpha", pr: 12 },
 	held: { _tag: "Held", checkout: "alpha", behind: 12 },
-	nothing: { _tag: "NothingToSubmit", checkout: "alpha", notCarried: [] },
+	nothing: { _tag: "NothingToSubmit", checkout: "alpha", notCarried: [], alreadyOn: Option.none() },
 	refused: { _tag: "Refused", checkout: "alpha", code: "no-token", message: "no GitHub token" },
 	conflict: { _tag: "Conflict", checkout: "alpha", paths: ["a/idea.md"] },
 	failed: { _tag: "Failed", checkout: "alpha", operation: "push", message: "boom" },
@@ -178,11 +178,14 @@ describe("submitEnvelope", () => {
 			waiting_on_approval: false,
 			checkout_moved: true,
 		});
-		assert.deepStrictEqual(rowOf({ _tag: "NothingToSubmit", checkout: "alpha", notCarried: ["README.md"] }), {
-			checkout: "alpha",
-			outcome: "nothing-to-submit",
-			not_carried: ["README.md"],
-		});
+		assert.deepStrictEqual(
+			rowOf({ _tag: "NothingToSubmit", checkout: "alpha", notCarried: ["README.md"], alreadyOn: Option.none() }),
+			{
+				checkout: "alpha",
+				outcome: "nothing-to-submit",
+				not_carried: ["README.md"],
+			},
+		);
 	});
 
 	it("a checkout kept in place by paths outside the bundles names them and what to do", () => {
@@ -213,6 +216,36 @@ describe("submitEnvelope", () => {
 				}),
 			)?.remediation,
 			"the submitted edits are still working changes in the checkout; they are already on main, so discard them (keep NOTES.md)",
+		);
+	});
+
+	it("a nothing-to-submit whose edits are already merged names them and what to do", () => {
+		assert.deepStrictEqual(
+			rowOf({
+				_tag: "NothingToSubmit",
+				checkout: "alpha",
+				notCarried: [],
+				alreadyOn: Option.some({ branch: "main", paths: ["a/idea.md"] }),
+			}),
+			{
+				checkout: "alpha",
+				outcome: "nothing-to-submit",
+				already_on: { branch: "main", paths: ["a/idea.md"] },
+				remediation: "the checkout still holds edits main already has, as working changes; discard them (a/idea.md)",
+			},
+		);
+		assert.deepStrictEqual(
+			humanSubmit([
+				{
+					_tag: "NothingToSubmit",
+					checkout: "alpha",
+					notCarried: [],
+					alreadyOn: Option.some({ branch: "main", paths: ["a/idea.md"] }),
+				},
+			]),
+			[
+				"alpha: nothing to submit (the checkout still holds edits main already has, as working changes; discard them (a/idea.md))",
+			],
 		);
 	});
 
@@ -282,7 +315,14 @@ describe("humanSubmit", () => {
 			`alpha: submitted #12 https://github.com/o/kb/pull/12; ${left}`,
 		]);
 		assert.deepStrictEqual(
-			humanSubmit([{ _tag: "NothingToSubmit", checkout: "alpha", notCarried: ["README.md", "okfit.toml"] }]),
+			humanSubmit([
+				{
+					_tag: "NothingToSubmit",
+					checkout: "alpha",
+					notCarried: ["README.md", "okfit.toml"],
+					alreadyOn: Option.none(),
+				},
+			]),
 			[`alpha: nothing to submit; ${left}`],
 		);
 		assert.deepStrictEqual(

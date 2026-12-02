@@ -22,7 +22,8 @@ const OutcomeName = Schema.Literals([
  * commit (absent for a `--check` run's would-submit), `code` and `message` for a refusal or a failure, `paths` for a
  * conflict, `waiting_on_approval` for a pull request that needs a review, `not_carried` for changed paths a submit or a
  * nothing-to-submit left in place because they sit outside every bundle the consumer may write, present only when
- * there are some, and `checkout_kept_by` with `remediation` when such paths kept the checkout from moving).
+ * there are some, `checkout_kept_by` with `remediation` when such paths kept the checkout from moving, and on a
+ * nothing-to-submit, `already_on` with `remediation` when the followed branch already holds the checkout's edits).
  *
  * @public
  */
@@ -44,8 +45,10 @@ export const SubmitRow = Schema.Struct({
 	not_carried: Schema.optionalKey(Schema.Array(Schema.String)),
 	/** The not-carried paths a move of the checkout could have changed, so it was left as it is. */
 	checkout_kept_by: Schema.optionalKey(Schema.Array(Schema.String)),
-	/** What to do about a checkout kept in place: its submitted edits are still working changes. */
+	/** What to do about edits still in the checkout: a kept checkout's submitted ones, or ones already merged. */
 	remediation: Schema.optionalKey(Schema.String),
+	/** On a nothing-to-submit: the followed branch that already holds the checkout's edits, and their paths. */
+	already_on: Schema.optionalKey(Schema.Struct({ branch: Schema.String, paths: Schema.Array(Schema.String) })),
 	waiting_on_approval: Schema.optionalKey(Schema.Boolean),
 });
 /** @public */
@@ -91,6 +94,18 @@ const keptRemediation = (outcome: Submitted): string => {
 	return `the submitted edits are still working changes in the checkout; ${after} ${kept}`;
 };
 
+type Nothing = Extract<SubmitOutcome, { readonly _tag: "NothingToSubmit" }>;
+
+/** What to do about edits the followed branch already holds that the checkout still carries as working changes. */
+const mergedRemediation = (on: { readonly branch: string; readonly paths: ReadonlyArray<string> }): string =>
+	`the checkout still holds edits ${oneLine(on.branch)} already has, as working changes; discard them (${on.paths.map(oneLine).join(", ")})`;
+
+const alreadyOnOf = (outcome: Nothing) =>
+	Option.match(outcome.alreadyOn, {
+		onNone: () => ({}),
+		onSome: (on) => ({ already_on: { branch: on.branch, paths: on.paths }, remediation: mergedRemediation(on) }),
+	});
+
 const keptOf = (outcome: Submitted) =>
 	outcome.keptBy.length === 0 ? {} : { checkout_kept_by: outcome.keptBy, remediation: keptRemediation(outcome) };
 
@@ -119,7 +134,7 @@ const rowOf = (outcome: SubmitOutcome): SubmitRow => {
 		case "Held":
 			return { checkout, outcome: "held", pr: { number: outcome.behind } };
 		case "NothingToSubmit":
-			return { checkout, outcome: "nothing-to-submit", ...notCarriedOf(outcome.notCarried) };
+			return { checkout, outcome: "nothing-to-submit", ...notCarriedOf(outcome.notCarried), ...alreadyOnOf(outcome) };
 		case "Refused":
 			return { checkout, outcome: "refused", code: outcome.code, message: outcome.message };
 		case "Conflict":
@@ -202,7 +217,10 @@ const humanLine = (outcome: SubmitOutcome): string => {
 		case "Held":
 			return `${name}: held behind #${outcome.behind} (one change in flight at a time; submit again once it is merged)`;
 		case "NothingToSubmit":
-			return `${name}: nothing to submit`;
+			return Option.match(outcome.alreadyOn, {
+				onNone: () => `${name}: nothing to submit`,
+				onSome: (on) => `${name}: nothing to submit (${mergedRemediation(on)})`,
+			});
 		case "Refused":
 			return `${name}: refused (${outcome.code}): ${oneLine(outcome.message)}`;
 		case "Conflict":

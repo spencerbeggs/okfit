@@ -616,7 +616,12 @@ layer(submitPlatform)("submitCheckouts", (it) => {
 			const world = yield* makeWorld();
 			yield* world.write("README.md", "# Knowledge\n");
 			const outcome = only(yield* submitCheckouts(yield* world.set, optionsFor("fix-a")));
-			assert.deepStrictEqual(outcome, { _tag: "NothingToSubmit", checkout: "kb", notCarried: ["README.md"] });
+			assert.deepStrictEqual(outcome, {
+				_tag: "NothingToSubmit",
+				checkout: "kb",
+				notCarried: ["README.md"],
+				alreadyOn: Option.none(),
+			});
 			assert.deepStrictEqual(yield* world.remoteHeads, ["main"]);
 			assert.strictEqual(github.counter.connects, 0);
 			yield* consumerUntouched(world);

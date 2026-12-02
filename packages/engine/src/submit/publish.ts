@@ -2,6 +2,7 @@ import { Git } from "@effected/git";
 import { PullRequest } from "@effected/github";
 import { Data, Effect, FileSystem, Option, Path } from "effect";
 import type { BundleSet, CheckoutEntry } from "../config/set.js";
+import { escapesRoot } from "../confinement.js";
 import type { CheckoutEdits } from "./edits.js";
 import {
 	bundleRootsOf,
@@ -46,11 +47,16 @@ export class SubmitInvalid extends Data.TaggedError("SubmitInvalid")<{ readonly 
  *
  * @internal
  */
-export class SubmitNothing extends Data.TaggedError("SubmitNothing") {}
+export class SubmitNothing extends Data.TaggedError("SubmitNothing")<{
+	/** The followed branch that already holds the edits. */
+	readonly branch: string;
+	/** The carried paths whose edits it holds: still working changes in the checkout. */
+	readonly paths: ReadonlyArray<string>;
+}> {}
 
 /**
- * The replayed tree would change a path outside every bundle root the consumer may write. A second wall behind the
- * collection: nothing is committed or pushed.
+ * The replayed tree would change a path outside every bundle root the consumer may write, stage a link that leaves its
+ * bundle, or stage a gitlink. A second wall behind the collection: nothing is committed or pushed.
  *
  * @internal
  */
@@ -106,21 +112,40 @@ const pinned = (job: Publish): CheckoutEntry => ({ ...job.checkout, branch: Opti
 
 /**
  * Regenerate and validate the replayed tree, stage everything and commit it, signed per the preflight. Returns the
- * commit. What is staged, read with rename detection off, must lie under the writable bundle roots
- * ({@link SubmitOutsideRoots} otherwise) and change something besides generated files ({@link SubmitNothing}
- * otherwise).
+ * commit. What is staged, read with rename detection off, must lie under the writable bundle roots, hold no gitlink and
+ * no link that leaves its bundle ({@link SubmitOutsideRoots} otherwise), and change something besides generated files
+ * ({@link SubmitNothing} otherwise).
  */
 const commitTree = (job: Publish, tree: string) =>
 	Effect.gen(function* () {
+		const path = yield* Path.Path;
 		const verdict = yield* verifyTree(tree, job.edits.bundles);
 		if (verdict.blocking.length > 0) return yield* new SubmitInvalid({ verdict });
 		const git = yield* Git;
 		yield* git.add(tree, ["."]).pipe(untrusted);
 		const writable = bundleRootsOf(job.checkout, job.set, { writable: true });
 		const staged = yield* git.stagedChanges(tree, { relative: true }).pipe(noRenames, untrusted);
-		const outside = staged.filter((path) => !underRoots(path, writable));
+		const lexical = staged.filter((path) => !underRoots(path, writable));
+		// Physically too: what the index holds at each staged path (a deletion holds nothing), by mode.
+		const entries =
+			lexical.length > 0 || staged.length === 0
+				? []
+				: yield* git.lsFiles(tree, { pathspec: staged }).pipe(literal, untrusted);
+		const physical = yield* Effect.filter(entries, (entry) =>
+			entry.mode === "160000"
+				? Effect.succeed(true)
+				: entry.mode === "120000"
+					? Effect.suspend(() => {
+							const root = writable.find((candidate) => underRoots(entry.path, [candidate])) ?? "";
+							return escapesRoot(path.join(tree, root), root === "" ? entry.path : entry.path.slice(root.length + 1));
+						})
+					: Effect.succeed(false),
+		);
+		const outside = [...lexical, ...physical.map((entry) => entry.path)];
 		if (outside.length > 0) return yield* new SubmitOutsideRoots({ paths: outside });
-		if (staged.every((path) => isGenerated(path, writable))) return yield* new SubmitNothing();
+		if (staged.every((path) => isGenerated(path, writable))) {
+			return yield* new SubmitNothing({ branch: job.followed, paths: job.edits.paths });
+		}
 		const commit = git.commit(tree, commitMessage(job), { sign: job.signing.sign });
 		yield* (job.signing.sign ? Git.withRunOptions(commit, { config: job.signing.config }) : commit).pipe(untrusted);
 		return yield* git.revParse(tree, "HEAD").pipe(untrusted);
@@ -239,28 +264,37 @@ export const stillCollected = (job: Publish) =>
 	});
 
 /**
- * The paths the submit did not carry that moving the checkout's work tree to `target` (a forced checkout, a hard
- * reset) could change: every one but an untracked file (in neither `HEAD` nor the index) that `target` does not
- * track either. A staged, an unstaged or a deleted change outside the bundles would be reset to `target`'s version,
- * and an untracked file `target` tracks would be overwritten. Empty: the move keeps every byte outside the bundles.
+ * The paths outside the carried ones that moving the checkout's work tree to `target` (a forced checkout, a hard
+ * reset) could change: every not-carried path but an untracked file (in neither `HEAD` nor the index) that `target`
+ * does not track either, and every ignored file `target` tracks. A staged, an unstaged or a deleted change outside
+ * the bundles would be reset to `target`'s version, and an untracked or ignored file `target` tracks would be
+ * overwritten. Empty: the move keeps every byte outside the carried paths.
  */
 const blockingNotCarried = (job: Publish, target: string) =>
 	Effect.gen(function* () {
-		if (job.edits.notCarried.length === 0) return [];
 		const git = yield* Git;
+		const tracksAny = (paths: ReadonlyArray<string>) =>
+			paths.length === 0
+				? Effect.succeed([] as ReadonlyArray<string>)
+				: git.lsTree(job.dir, target, { pathspec: paths.map((path) => path.replace(/\/$/, "")) }).pipe(
+						literal,
+						untrusted,
+						Effect.map((entries) =>
+							paths.filter((path) => {
+								const bare = path.replace(/\/$/, "");
+								return entries.some((entry) => entry.path === bare || entry.path.startsWith(`${bare}/`));
+							}),
+						),
+					);
+		// An ignored file is no change git reports, yet the move overwrites it where `target` tracks its path. An ignored
+		// directory is listed once (`directory`), and counts when `target` tracks anything under it.
+		const ignored = yield* git.ignoredFiles(job.dir, { relative: true, directory: true }).pipe(untrusted);
+		const overwritten = yield* tracksAny(ignored);
+		if (job.edits.notCarried.length === 0) return [...overwritten].sort();
 		const untracked = new Set(yield* git.untrackedFiles(job.dir, { relative: true }).pipe(untrusted));
-		const candidates = job.edits.notCarried.filter((path) => untracked.has(path));
-		const atTarget =
-			candidates.length === 0
-				? []
-				: yield* git
-						.lsTree(job.dir, target, { pathspec: candidates.map((path) => path.replace(/\/$/, "")) })
-						.pipe(literal, untrusted);
-		const tracked = (path: string) => {
-			const bare = path.replace(/\/$/, "");
-			return atTarget.some((entry) => entry.path === bare || entry.path.startsWith(`${bare}/`));
-		};
-		return job.edits.notCarried.filter((path) => !untracked.has(path) || tracked(path));
+		const tracked = new Set(yield* tracksAny(job.edits.notCarried.filter((path) => untracked.has(path))));
+		const blocking = job.edits.notCarried.filter((path) => !untracked.has(path) || tracked.has(path));
+		return [...blocking, ...overwritten].sort();
 	});
 
 /**

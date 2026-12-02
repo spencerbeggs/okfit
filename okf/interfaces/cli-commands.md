@@ -7,7 +7,7 @@ resource: ../../packages/cli/README.md
 status: stable
 generated:
   by: okfit/claude-code
-  at: 2026-12-02T21:18:54Z
+  at: 2026-12-02T21:36:53Z
 tags:
   - architecture
 verified:
@@ -59,7 +59,7 @@ verified:
     at: 2026-11-30T20:00:57Z
 x-okfit-integrity:
   generated:
-    body: 0b5cfefde86b35b1
+    body: 53bce9432a411191
   verified:
     by: human:spencer
     at: 2026-11-30T20:00:57Z
@@ -905,8 +905,8 @@ each side of a rename counts on its own. Any other changed path (the knowledge r
 workflows, scripts or README, a bundle the consumer narrowed to `read`, a link out of its bundle) is left in place
 and named, never fails the submit; with nothing carried left, or a replay that changes only generated files, the
 outcome is `nothing-to-submit`. The checkout is not moved when the move could change such a path (anything but an
-untracked file the submitted commit does not track: a staged, unstaged or deleted change); an untracked one is kept
-through the move.
+untracked file the submitted commit does not track: a staged, unstaged or deleted change) or an ignored local file
+at a path the submitted commit tracks; an untracked one is kept through the move.
 
 - **Requests.** `--topic` (a kebab-case slug of at most 60 characters: lower-case letters and digits joined by single
   hyphens) and `--title` (the commit subject and pull request title) are required unless `--check`; a missing one,
@@ -955,7 +955,9 @@ through the move.
   (on a submit that ran, not a `--check`: whether the checkout now holds the change as a commit), and on `submitted`
   and `nothing-to-submit`, `not_carried` (the changed paths left in place outside every bundle okfit may write,
   present only when there are some), and on a submit those paths kept in place, `checkout_kept_by` (the paths) and
-  `remediation` (the submitted edits are still working changes; discard them once the change is merged). A failure that is not an outcome (an unknown name, the usage
+  `remediation` (the submitted edits are still working changes; discard them once the change is merged); on a
+  `nothing-to-submit` whose edits the followed branch already holds, `already_on` (`branch`, `paths`) and
+  `remediation` (discard them; the human line says the same in parentheses). A failure that is not an outcome (an unknown name, the usage
   errors, a config that cannot be read) prints the error envelope instead.
 - **Exit codes.** `0` when every checkout is `submitted`, `already-open`, `held` or `nothing-to-submit`; `1` for a
   `conflict`, `invalid` or `failed` checkout; `64` for a refused one, which wins over `1`; `3` for a config that

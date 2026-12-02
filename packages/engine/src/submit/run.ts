@@ -83,6 +83,11 @@ export type SubmitOutcome =
 			readonly checkout: string;
 			/** Changed paths a submit never carries (outside every bundle the consumer may write), left in place. */
 			readonly notCarried: ReadonlyArray<string>;
+			/**
+			 * The followed branch already holds the checkout's edits (an earlier submit merged while the checkout kept
+			 * them): the branch, and the paths whose edits are still working changes there, to discard.
+			 */
+			readonly alreadyOn: Option.Option<{ readonly branch: string; readonly paths: ReadonlyArray<string> }>;
 	  }
 	| {
 			readonly _tag: "Refused";
@@ -253,7 +258,14 @@ const outcomeOf = (
 	notCarried: ReadonlyArray<string>,
 ): SubmitOutcome => {
 	if (error instanceof Stop) return error.outcome;
-	if (error instanceof SubmitNothing) return { _tag: "NothingToSubmit", checkout, notCarried };
+	if (error instanceof SubmitNothing) {
+		return {
+			_tag: "NothingToSubmit",
+			checkout,
+			notCarried,
+			alreadyOn: Option.some({ branch: error.branch, paths: error.paths }),
+		};
+	}
 	if (error instanceof SubmitRefusal)
 		return { _tag: "Refused", checkout, code: error.code, message: scrub(error.message) };
 	if (error instanceof SubmitInvalid) return { _tag: "Invalid", checkout, verdict: error.verdict };
@@ -419,7 +431,7 @@ export const submitCheckouts = Effect.fn("okfit/submit/submitCheckouts")(functio
 				if (edits.paths.length === 0) {
 					return Option.some<SubmitOutcome>(
 						sameTopic === undefined
-							? { _tag: "NothingToSubmit", checkout: name, notCarried: edits.notCarried }
+							? { _tag: "NothingToSubmit", checkout: name, notCarried: edits.notCarried, alreadyOn: Option.none() }
 							: { _tag: "AlreadyOpen", checkout: name, pr: prNumber(sameTopic) },
 					);
 				}

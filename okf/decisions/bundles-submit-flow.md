@@ -37,11 +37,11 @@ sources:
     title: The consumer trailer only for a public consumer, and submit carrying only files under bundle roots.
 generated:
   by: okfit/claude-code
-  at: 2026-12-02T21:18:54Z
+  at: 2026-12-02T21:36:53Z
 status: draft
 x-okfit-integrity:
   generated:
-    body: b0c508a3ec4292f3
+    body: b7118b3d7c98b76a
 ---
 
 # okfit bundles submit carries a checkout's edits to its knowledge repository by the flow it declares, one pull request in flight per checkout
@@ -119,12 +119,15 @@ These are the settled calls.
   a generated file of a read-only bundle are left in place and named
   (`not_carried`), never carried and never a refusal. With nothing carried left,
   or a replay that changes only generated files (the followed branch already holds
-  the edits), the outcome is `NothingToSubmit` and no pull request opens. What the
-  replay stages is checked again against the writable roots before the commit.
-  Submit never destroys a byte outside the bundles: the checkout moves only when
-  every not-carried path is an untracked file the target does not track; a staged,
-  unstaged or deleted one keeps it in place, and the outcome names those paths
-  (`checkout_kept_by`) and what to do (`remediation`). (Denying an agent's writes
+  the edits), the outcome is `NothingToSubmit` and no pull request opens; the
+  latter names the already-merged edits still in the checkout (`already_on`) and
+  says to discard them. What the replay stages is checked again before the commit,
+  lexically against the writable roots and physically (no gitlink, no link that
+  leaves its bundle). Submit never destroys a byte outside the carried paths: the
+  checkout moves only when every not-carried path is an untracked file the target
+  does not track and no ignored file is at a path the target tracks; anything else
+  keeps it in place, and the outcome names those paths (`checkout_kept_by`) and
+  what to do (`remediation`). (Denying an agent's writes
   there is the access guard's half.)
 - **The branch is built off to the side.** Preflight, then the edits are collected
   (tracked changes and untracked, non-ignored files relative to `HEAD`, under a
