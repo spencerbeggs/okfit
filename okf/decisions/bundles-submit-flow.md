@@ -15,6 +15,8 @@ sources:
     title: collectEdits and the replay worktree.
   - resource: ../../packages/engine/src/submit/publish.ts
     title: The pull-request and push flows and the move onto okf/local.
+  - resource: ../../packages/engine/src/submit/github.ts
+    title: The token, the GitHub services and the consumer's visibility read.
   - resource: ../../packages/engine/src/submit/inflight.ts
     title: The in-flight record file.
   - resource: ../../packages/engine/src/submit/signing.ts
@@ -29,13 +31,17 @@ sources:
     author: human:spencer
     last_modified: "2026-12-01"
     title: The nine decisions this Decision records.
+  - resource: conversation with the repository owner
+    author: human:spencer
+    last_modified: "2026-12-02"
+    title: The consumer trailer only for a public consumer, and submit carrying only files under bundle roots.
 generated:
   by: okfit/claude-code
-  at: 2026-12-02T03:28:13Z
+  at: 2026-12-02T20:42:16Z
 status: draft
 x-okfit-integrity:
   generated:
-    body: b6bd3deabc22f87f
+    body: d38337e24dda7f81
 ---
 
 # okfit bundles submit carries a checkout's edits to its knowledge repository by the flow it declares, one pull request in flight per checkout
@@ -75,6 +81,14 @@ These are the settled calls.
   are used (an injected token first, then `GH_TOKEN`, `GITHUB_TOKEN`, then `gh auth
   token`; it is never printed or logged). In CI the GitHub App is mandatory
   (slice 5); this piece leaves only the seam.
+- **The consumer is named only when it is public.** The knowledge commit always
+  carries `Okfit-Topic: <topic>`, and carries `Okfit-Consumer: <repository>` only
+  when GitHub says the consumer's repository (its `repo` key, or the `origin` the
+  set resolved) is public. Private, internal or unknown (no repository resolved,
+  not on GitHub, no token, a failed or slow read) writes no consumer trailer, so a
+  private consumer's name never lands in the knowledge repository's history. The
+  visibility is read once per run through the same client; nothing reads the
+  trailer back.
 - **Signing is an explicit setting with the repository as the floor.** The
   knowledge repository's `[contribute] signed = true` makes every submit sign; a
   user's `[submit] sign = true` raises the bar when it does not; `sign = false`

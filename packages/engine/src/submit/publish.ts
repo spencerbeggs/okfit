@@ -57,15 +57,15 @@ export interface Publish {
 	readonly topic: string;
 	readonly title: string;
 	readonly body: Option.Option<string>;
-	/** The consumer repository for the trailer, or `unknown`. */
-	readonly consumer: string;
+	/** The consumer repository the `Okfit-Consumer` trailer names: only a public one; none writes no trailer. */
+	readonly consumer: Option.Option<string>;
 }
 
 const commitMessage = (job: Publish): string =>
 	[
 		job.title,
 		...Option.toArray(job.body).filter((text) => text.trim() !== ""),
-		`Okfit-Topic: ${job.topic}\nOkfit-Consumer: ${job.consumer}`,
+		[`Okfit-Topic: ${job.topic}`, ...Option.toArray(job.consumer).map((repo) => `Okfit-Consumer: ${repo}`)].join("\n"),
 	].join("\n\n");
 
 const localMessage = (job: Publish, branch: string): string =>

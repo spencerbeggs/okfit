@@ -39,15 +39,26 @@ export const knowledgeFiles = (contribute: string | null): Record<string, string
 /** The rules route `readRules` walks; recorded as no rules at all. */
 export const RULES_ROUTE = "GET /repos/{owner}/{repo}/rules/branches/{branch}";
 
-/** A fake GitHub: in-memory pull requests, recorded empty rules, and a count of `connect` calls. */
-export const fakeGitHub = () => {
+/** The route a submit reads the consumer repository's visibility from. */
+export const REPOSITORY_ROUTE = "GET /repos/{owner}/{repo}";
+
+/**
+ * A fake GitHub: in-memory pull requests, recorded empty rules, and a count of `connect` calls. `repository`, when
+ * given, is what {@link REPOSITORY_ROUTE} answers (a payload, or a `GitHubFixtures.failure`); absent, the route is
+ * unstubbed and a read of it dies.
+ */
+export const fakeGitHub = (options: { readonly repository?: unknown } = {}) => {
 	const pulls = fakePulls();
 	const requested: Array<RecordedCall> = [];
 	const counter = { connects: 0 };
+	const request = "repository" in options ? { [REPOSITORY_ROUTE]: options.repository } : {};
 	const layer = Layer.succeed(SubmitGitHub)({
 		connect: () => {
 			counter.connects++;
-			return Layer.mergeAll(pulls.layer, GitHubClient.layerFixture({ paginate: { [RULES_ROUTE]: [] }, requested }));
+			return Layer.mergeAll(
+				pulls.layer,
+				GitHubClient.layerFixture({ paginate: { [RULES_ROUTE]: [] }, request, requested }),
+			);
 		},
 	});
 	return { pulls, requested, counter, layer };
@@ -98,7 +109,10 @@ const consumerState = (dir: string) =>
  * the remote by its network-looking address (`networkUrl`), which the user-scope rewrite maps back to the bare
  * repository; `localOrigin` wires both to the bare repository's own `file://` URL instead.
  */
-export const makeWorld = (contribute: string | null = "", options: { readonly localOrigin?: boolean } = {}) =>
+export const makeWorld = (
+	contribute: string | null = "",
+	options: { readonly localOrigin?: boolean; readonly consumerRepo?: string } = {},
+) =>
 	Effect.gen(function* () {
 		const fs = yield* FileSystem.FileSystem;
 		const path = yield* Path.Path;
@@ -111,7 +125,7 @@ export const makeWorld = (contribute: string | null = "", options: { readonly lo
 		yield* GitFixture.git(consumer, ["init", "-q", "-b", "main"]);
 		yield* fs.writeFileString(
 			path.join(consumer, "okfit.toml"),
-			`[checkouts.kb]\nrepo = "o/kb"\nurl = "${url}"\nkind = "clone"\npath = "kb"\naccess = "read-write"\n`,
+			`${options.consumerRepo === undefined ? "" : `repo = "${options.consumerRepo}"\n`}[checkouts.kb]\nrepo = "o/kb"\nurl = "${url}"\nkind = "clone"\npath = "kb"\naccess = "read-write"\n`,
 		);
 		yield* fs.writeFileString(path.join(consumer, ".gitignore"), "kb/\n");
 		yield* GitFixture.git(consumer, ["add", "-A"]);

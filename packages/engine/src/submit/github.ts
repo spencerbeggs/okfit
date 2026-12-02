@@ -1,8 +1,9 @@
 import type { PullRequestWithMergeState } from "@effected/github";
-import { GitHubClient, PullRequest } from "@effected/github";
+import { GitHubClient, GitHubRepository, PullRequest, Repo } from "@effected/github";
 import { Config, Context, Effect, Layer, Option, Redacted, Stream } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { SubmitRefusal } from "./policy.js";
+import { githubRepoRef } from "./rules.js";
 
 /**
  * One pull request and where it stands: `PullRequest.get` for open, closed or merged, and `PullRequest.mergeState` for
@@ -117,3 +118,27 @@ export class SubmitGitHub extends Context.Service<
 		connect: (token) => PullRequest.layer.pipe(Layer.provideMerge(GitHubClient.layerFromToken({ token }))),
 	});
 }
+
+/**
+ * Whether GitHub says the repository `repo` (a normalised identity, `github.com/owner/name`) is public.
+ * Fails closed: another host, a private or internal repository, an answer that is not plainly public, a failed call
+ * and no answer within `timeoutMillis` (default 2000) are all `false`.
+ *
+ * @internal
+ */
+export const isPublicRepository = (repo: string, timeoutMillis = 2000): Effect.Effect<boolean, never, GitHubClient> =>
+	Option.match(githubRepoRef(repo), {
+		onNone: () => Effect.succeed(false),
+		onSome: (ref) =>
+			Effect.gen(function* () {
+				const settings: { readonly private?: unknown; readonly visibility?: unknown } = yield* (yield* GitHubRepository)
+					.settings;
+				return settings.private === false && (settings.visibility === undefined || settings.visibility === "public");
+			}).pipe(
+				Effect.provide(GitHubRepository.layer),
+				Repo.provide(ref),
+				Effect.timeoutOption(timeoutMillis),
+				Effect.map(Option.getOrElse(() => false)),
+				Effect.orElseSucceed(() => false),
+			),
+	});

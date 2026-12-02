@@ -8,7 +8,7 @@ import { UnknownCheckoutError, fetchUrl } from "../mounts/run.js";
 import { ReplayConflict, collectEdits, inCheckout as untrusted, untrustedConfigMessage } from "./edits.js";
 import { followedOffline } from "./followed.js";
 import type { PullRequestStanding } from "./github.js";
-import { SubmitGitHub, classify, resolveToken } from "./github.js";
+import { SubmitGitHub, classify, isPublicRepository, resolveToken } from "./github.js";
 import type { InFlightEntry } from "./inflight.js";
 import { InFlightRecord } from "./inflight.js";
 import type { SubmitPolicy } from "./policy.js";
@@ -313,7 +313,20 @@ export const submitCheckouts = Effect.fn("okfit/submit/submitCheckouts")(functio
 	const record = yield* InFlightRecord;
 	const access = yield* SubmitGitHub;
 	const scope = yield* Effect.scope;
-	const consumer = Option.getOrElse(set.repo, () => "unknown");
+	// The consumer named in a knowledge commit's trailer: only one GitHub says is public, read once per run. A private
+	// consumer's name must never land in another repository's history, so anything short of public names nobody.
+	let consumer: Option.Option<Option.Option<string>> = Option.none();
+	const consumerFor = (client: GitHubClient["Service"]) =>
+		Option.isSome(consumer)
+			? Effect.succeed(consumer.value)
+			: Option.match(set.repo, {
+					onNone: () => Effect.succeed(Option.none<string>()),
+					onSome: (repo) =>
+						isPublicRepository(repo).pipe(
+							Effect.provideService(GitHubClient, client),
+							Effect.map((open) => (open ? Option.some(repo) : Option.none<string>())),
+						),
+				}).pipe(Effect.tap((named) => Effect.sync(() => (consumer = Option.some(named)))));
 
 	// One token and one client per run, asked for by the first checkout that needs them.
 	let token: Option.Option<Result.Result<Redacted.Redacted<string>, SubmitRefusal>> = Option.none();
@@ -483,7 +496,9 @@ export const submitCheckouts = Effect.fn("okfit/submit/submitCheckouts")(functio
 					topic: options.topic,
 					title: options.title,
 					body: options.body,
-					consumer,
+					consumer: Option.isSome(context)
+						? yield* consumerFor(Context.get(context.value, GitHubClient))
+						: Option.none<string>(),
 				};
 
 				if (policy.flow === "push") {

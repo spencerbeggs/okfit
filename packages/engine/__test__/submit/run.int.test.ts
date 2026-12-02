@@ -6,11 +6,19 @@ import { join } from "node:path";
 import { assert, layer } from "@effect/vitest";
 import { Git } from "@effected/git";
 import { GitFixture } from "@effected/git/testing";
-import { PullRequestInfo } from "@effected/github";
+import { GitHubFixtures, PullRequestInfo } from "@effected/github";
 import { Effect, Layer, Option } from "effect";
 import type { SubmitOutcome } from "../../src/submit/index.js";
 import { submitCheckouts } from "../../src/submit/index.js";
-import { NOTE, fakeGitHub, makeWorld, optionsFor, repoState, submitPlatform } from "../utils/submitWorld.js";
+import {
+	NOTE,
+	REPOSITORY_ROUTE,
+	fakeGitHub,
+	makeWorld,
+	optionsFor,
+	repoState,
+	submitPlatform,
+} from "../utils/submitWorld.js";
 
 type World = Effect.Success<ReturnType<typeof makeWorld>>;
 
@@ -46,9 +54,15 @@ layer(submitPlatform)("submitCheckouts", (it) => {
 			);
 			assert.deepStrictEqual(github.pulls.autoMerge, [{ number: 1, method: "squash" }]);
 			assert.deepStrictEqual(github.pulls.pulls.get(1)?.info.base, "main");
-			// The pushed commit carries the edit, the regenerated index, the title and both trailers.
+			// The pushed commit carries the edit, the regenerated index, the title and the topic trailer; no consumer
+			// trailer, since this consumer names no repository whose visibility could be read.
 			const message = yield* GitFixture.git(world.remote.path, ["log", "-1", "--format=%B", "okf/fix-a"]);
-			assert.match(message, /^Edit for fix-a\n\nOkfit-Topic: fix-a\nOkfit-Consumer: unknown/);
+			assert.strictEqual(message, "Edit for fix-a\n\nOkfit-Topic: fix-a");
+			assert.notInclude(
+				github.requested.map((call) => call.route),
+				REPOSITORY_ROUTE,
+				"no visibility read without a consumer repository",
+			);
 			const shown = yield* GitFixture.git(world.remote.path, ["show", "okf/fix-a:alpha/idea.md"]);
 			assert.include(shown, "More.");
 			const files = yield* GitFixture.git(world.remote.path, ["ls-tree", "-r", "--name-only", "okf/fix-a"]);
@@ -71,6 +85,52 @@ layer(submitPlatform)("submitCheckouts", (it) => {
 			yield* consumerUntouched(world);
 		}).pipe(Effect.provide(github.layer));
 	});
+
+	// The consumer trailer names the consumer repository only when GitHub says it is public: a private consumer's name
+	// must never land in the knowledge repository's history, and an unknown visibility counts as private.
+	const pushedMessage = (repository: unknown) => {
+		const github = fakeGitHub({ repository });
+		return Effect.gen(function* () {
+			const world = yield* makeWorld("", { consumerRepo: "o/app" });
+			yield* world.write("alpha/idea.md", NOTE("\n\nMore."));
+			assert.strictEqual(only(yield* submitCheckouts(yield* world.set, optionsFor("fix-a")))._tag, "Submitted");
+			const read = github.requested.filter((call) => call.route === REPOSITORY_ROUTE);
+			assert.deepStrictEqual(
+				read.map((call) => call.params),
+				[{ owner: "o", repo: "app" }],
+				"the consumer's visibility is read once",
+			);
+			return yield* GitFixture.git(world.remote.path, ["log", "-1", "--format=%B", "okf/fix-a"]);
+		}).pipe(Effect.provide(github.layer));
+	};
+
+	it.effect("a public consumer is named in the Okfit-Consumer trailer", () =>
+		Effect.gen(function* () {
+			const message = yield* pushedMessage({ private: false, visibility: "public" });
+			assert.strictEqual(message, "Edit for fix-a\n\nOkfit-Topic: fix-a\nOkfit-Consumer: github.com/o/app");
+		}),
+	);
+
+	it.effect("a private consumer is never named; the topic trailer stays", () =>
+		Effect.gen(function* () {
+			const message = yield* pushedMessage({ private: true, visibility: "private" });
+			assert.strictEqual(message, "Edit for fix-a\n\nOkfit-Topic: fix-a");
+		}),
+	);
+
+	it.effect("an internal consumer is never named", () =>
+		Effect.gen(function* () {
+			const message = yield* pushedMessage({ private: false, visibility: "internal" });
+			assert.strictEqual(message, "Edit for fix-a\n\nOkfit-Topic: fix-a");
+		}),
+	);
+
+	it.effect("a visibility GitHub will not answer is never named", () =>
+		Effect.gen(function* () {
+			const message = yield* pushedMessage(GitHubFixtures.failure({ status: 404, body: { message: "Not Found" } }));
+			assert.strictEqual(message, "Edit for fix-a\n\nOkfit-Topic: fix-a");
+		}),
+	);
 
 	it.effect("a re-run with no new edits is AlreadyOpen; with new edits on the same topic it is Held, unpushed", () => {
 		const github = fakeGitHub();
