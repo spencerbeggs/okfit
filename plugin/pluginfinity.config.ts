@@ -12,10 +12,11 @@ export default defineConfig({
 	hooks: {
 		SessionStart: [{ script: "hooks/session-start/orientation.sh", timeout: 10 }],
 		// The matcher lists Claude's names (Write, Edit, MultiEdit, NotebookEdit, Bash) and
-		// Copilot's own (create, edit, bash); guard.sh maps both onto the script's five.
+		// Copilot's own (create, edit, bash, apply_patch, str_replace_editor); guard.sh maps
+		// them onto the script's six.
 		PreToolUse: [
 			{
-				matcher: "Write|Edit|MultiEdit|NotebookEdit|Bash|create|edit|bash",
+				matcher: "Write|Edit|MultiEdit|NotebookEdit|Bash|create|edit|bash|apply_patch|str_replace_editor",
 				script: "hooks/pre-tool-use/guard.sh",
 				timeout: 10,
 			},

@@ -4,6 +4,7 @@ import { stdin, stdout } from "node:process";
 import { fileURLToPath } from "node:url";
 import type { Snapshot } from "./cache.js";
 import { defaultCacheDir, loadSnapshot, runContext } from "./cache.js";
+import { patchTargets } from "./patch.js";
 import type { RealPath } from "./path.js";
 import { nodeRealPath, rootOf } from "./path.js";
 import type { ReadOnlyRoot } from "./roots.js";
@@ -11,9 +12,11 @@ import { isRecord, readEnvelope } from "./roots.js";
 import { writeTargets } from "./targets.js";
 
 export interface GuardRequest {
-	readonly tool: string; // "Write" | "Edit" | "Bash" | any other
+	readonly tool: string; // "Write" | "Edit" | "Bash" | "Patch" | any other
 	readonly file_path?: string;
 	readonly command?: string;
+	/** An apply_patch body, for the tool "Patch". */
+	readonly patch?: string;
 	readonly notebook_path?: string;
 	readonly cwd: string;
 	readonly project_dir: string;
@@ -59,6 +62,7 @@ const asRequest = (value: unknown): GuardRequest | undefined => {
 		project_dir: r.project_dir,
 		...(typeof r.file_path === "string" ? { file_path: r.file_path } : {}),
 		...(typeof r.command === "string" ? { command: r.command } : {}),
+		...(typeof r.patch === "string" ? { patch: r.patch } : {}),
 		...(typeof r.notebook_path === "string" ? { notebook_path: r.notebook_path } : {}),
 	};
 };
@@ -69,15 +73,19 @@ export const decide = (input: unknown, deps: Deps): Verdict => {
 		const request = asRequest(input);
 		if (request === undefined) return ALLOW;
 		const isBash = request.tool === "Bash";
-		if (!isBash && !WRITE_TOOLS.includes(request.tool)) return ALLOW;
+		const isPatch = request.tool === "Patch";
+		if (!isBash && !isPatch && !WRITE_TOOLS.includes(request.tool)) return ALLOW;
 		const filePath = request.file_path ?? (request.tool === "NotebookEdit" ? request.notebook_path : undefined);
-		if (isBash ? request.command === undefined : filePath === undefined) return ALLOW;
+		const subject = isBash ? request.command : isPatch ? request.patch : filePath;
+		if (subject === undefined) return ALLOW;
 		const snapshot = deps.snapshot(request.project_dir);
 		const roots = snapshot?.envelope.roots ?? [];
 		if (roots.length === 0) return ALLOW;
 		const targets: ReadonlyArray<{ path: string; cwd: string }> = isBash
-			? (deps.targets ?? writeTargets)(request.command ?? "", request.cwd)
-			: [{ path: filePath ?? "", cwd: request.cwd }];
+			? (deps.targets ?? writeTargets)(subject, request.cwd)
+			: isPatch
+				? patchTargets(subject, request.cwd)
+				: [{ path: subject, cwd: request.cwd }];
 		for (const target of targets) {
 			const root = rootOf(target.path, target.cwd, roots, deps.real);
 			if (root !== undefined) return { decision: "deny", reason: denyReason(shownPath(target), root) };

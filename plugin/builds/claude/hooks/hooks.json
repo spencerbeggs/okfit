@@ -28,7 +28,7 @@
 		],
 		"PreToolUse": [
 			{
-				"matcher": "Write|Edit|MultiEdit|NotebookEdit|Bash|create|edit|bash",
+				"matcher": "Write|Edit|MultiEdit|NotebookEdit|Bash|create|edit|bash|apply_patch|str_replace_editor",
 				"hooks": [
 					{
 						"type": "command",

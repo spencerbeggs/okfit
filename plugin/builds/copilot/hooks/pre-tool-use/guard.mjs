@@ -235,6 +235,28 @@ const runContext = (projectDir, env) => {
 		return;
 	}
 };
+// src/guard/patch.ts
+/** The header lines of an apply_patch body that name a file it writes, deletes or moves a file to. */
+const HEADER = /^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+)$/;
+/**
+* The files an apply_patch body (the `*** Begin Patch` … `*** End Patch` format Copilot's apply_patch tool takes)
+* adds, updates, deletes or moves a file to, each resolved against `cwd`. A header counts only at the start of a
+* line, so a hunk's added or context line never reads as one. Text that does not open with `*** Begin Patch`
+* yields nothing.
+*/
+const patchTargets = (patch, cwd) => {
+	const lines = patch.split(/\r?\n/);
+	if (lines[0]?.trim() !== "*** Begin Patch") return [];
+	const out = [];
+	for (const line of lines) {
+		const path = HEADER.exec(line)?.[1]?.trim();
+		if (path !== void 0 && path !== "") out.push({
+			path,
+			cwd
+		});
+	}
+	return out;
+};
 // src/guard/path.ts
 const nodeRealPath = (path) => {
 	try {
@@ -15796,6 +15818,7 @@ const asRequest = (value) => {
 		project_dir: r.project_dir,
 		...typeof r.file_path === "string" ? { file_path: r.file_path } : {},
 		...typeof r.command === "string" ? { command: r.command } : {},
+		...typeof r.patch === "string" ? { patch: r.patch } : {},
 		...typeof r.notebook_path === "string" ? { notebook_path: r.notebook_path } : {}
 	};
 };
@@ -15805,13 +15828,15 @@ const decide = (input, deps) => {
 		const request = asRequest(input);
 		if (request === void 0) return ALLOW;
 		const isBash = request.tool === "Bash";
-		if (!isBash && !WRITE_TOOLS.includes(request.tool)) return ALLOW;
+		const isPatch = request.tool === "Patch";
+		if (!isBash && !isPatch && !WRITE_TOOLS.includes(request.tool)) return ALLOW;
 		const filePath = request.file_path ?? (request.tool === "NotebookEdit" ? request.notebook_path : void 0);
-		if (isBash ? request.command === void 0 : filePath === void 0) return ALLOW;
+		const subject = isBash ? request.command : isPatch ? request.patch : filePath;
+		if (subject === void 0) return ALLOW;
 		const roots = deps.snapshot(request.project_dir)?.envelope.roots ?? [];
 		if (roots.length === 0) return ALLOW;
-		const targets = isBash ? (deps.targets ?? writeTargets)(request.command ?? "", request.cwd) : [{
-			path: filePath ?? "",
+		const targets = isBash ? (deps.targets ?? writeTargets)(subject, request.cwd) : isPatch ? patchTargets(subject, request.cwd) : [{
+			path: subject,
 			cwd: request.cwd
 		}];
 		for (const target of targets) {

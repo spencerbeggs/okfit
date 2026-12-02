@@ -5,7 +5,7 @@
 # denies the call before it lands when it does.
 #
 # This wrapper only maps each host's tool names and input keys onto the
-# script's five names (Write, Edit, MultiEdit, NotebookEdit, Bash) and turns
+# script's six names (Write, Edit, MultiEdit, NotebookEdit, Bash, Patch) and turns
 # its verdict into the host's deny. The script resolves the okfit CLI itself
 # (OKFIT_CLI_CMD, the project's node_modules/.bin, then PATH) and caches what
 # it learns, so this hook never reads the CLI. The guard fails open: no Node,
@@ -54,17 +54,26 @@ project_dir=$(hook_project_dir 2>/dev/null) || project_dir=""
 # One jq call maps the host's tool name onto the script's (Claude Code spells
 # them Write, Edit, MultiEdit, NotebookEdit and Bash; Copilot spells them
 # create, edit and bash: pluginfinity's tool table has Write=create and
-# Edit and MultiEdit=edit) and builds the request. A tool it does not map, such
-# as apply_patch, is not guarded and prints nothing.
+# Edit and MultiEdit=edit) and builds the request. Copilot's apply_patch
+# becomes Patch, its body read as Copilot reads it (the input itself when it is
+# a string, else its input or patch key), and str_replace_editor becomes Edit
+# with its path, except a view. A tool it does not map, such as PowerShell, is
+# not guarded and prints nothing (okf/limitations/guard-unread-host-tools.md).
 request=$(printf '%s' "$envelope" | jq -c --arg project_dir "$project_dir" '
-	({Write: "Write", create: "Write", Edit: "Edit", edit: "Edit", MultiEdit: "MultiEdit",
-	  NotebookEdit: "NotebookEdit", Bash: "Bash", bash: "Bash"}[.tool_name // ""]) as $tool
-	| (.tool_input // {}) as $in
+	(.tool_input // {}) as $in
+	| ({Write: "Write", create: "Write", Edit: "Edit", edit: "Edit", MultiEdit: "MultiEdit",
+	  NotebookEdit: "NotebookEdit", Bash: "Bash", bash: "Bash", apply_patch: "Patch",
+	  str_replace_editor: (if ($in | type) == "object" and $in.command == "view" then null else "Edit" end)}[.tool_name // ""]) as $tool
 	| def opt($k): [$in | if type == "object" then .[$k] else null end | select(type == "string" and . != "")]
 	    | if length > 0 then {($k): .[0]} else {} end;
+	def patch: [$in | if type == "string" then . elif type == "object" then (.input // .patch) else null end
+	    | select(type == "string" and . != "")] | if length > 0 then {patch: .[0]} else {} end;
+	def path_key: if $in | type == "object" and (.file_path | type) != "string" and (.path | type) == "string"
+	    then {file_path: $in.path} else {} end;
 	if $tool == null then empty else
 	  {tool: $tool, cwd: ((.cwd | select(type == "string" and . != "")) // $project_dir), project_dir: $project_dir}
-	  + opt("file_path") + opt("notebook_path") + opt("command")
+	  + opt("file_path") + path_key + opt("notebook_path") + opt("command")
+	  + (if $tool == "Patch" then patch else {} end)
 	end' 2>/dev/null) || allow "could not read the tool call;"
 [ -n "$request" ] || {
 	hook_noop

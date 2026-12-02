@@ -54,6 +54,24 @@ describe("decide", () => {
 		const verdict = decide(request({ tool: "Bash", command: `cd ${rootPath} && rm -rf .` }), deps);
 		expect(verdict).toEqual({ decision: "deny", reason: message(rootPath, "checkout") });
 	});
+	it("denies an apply_patch (Patch) that adds, updates or moves a file into the root", () => {
+		const path = join(rootPath, "a.md");
+		for (const header of [
+			`*** Add File: ${path}`,
+			`*** Update File: ${path}`,
+			"*** Update File: x.md\n*** Move to: shared/a.md",
+		]) {
+			const patch = `*** Begin Patch\n${header}\n+x\n*** End Patch`;
+			const verdict = decide(request({ tool: "Patch", patch }), deps);
+			expect(verdict, header).toEqual({ decision: "deny", reason: message(path, "checkout") });
+		}
+		expect(
+			decide(request({ tool: "Patch", patch: "*** Begin Patch\n*** Add File: mine.md\n*** End Patch" }), deps),
+		).toEqual({
+			decision: "allow",
+		});
+		expect(decide(request({ tool: "Patch" }), deps)).toEqual({ decision: "allow" });
+	});
 	it("denies a Bash redirect into the root, naming the target as written", () => {
 		const path = join(rootPath, "a.md");
 		const verdict = decide(request({ tool: "Bash", command: `echo hi > ${path}` }), deps);

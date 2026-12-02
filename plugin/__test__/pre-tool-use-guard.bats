@@ -115,6 +115,30 @@ assert_denied() {
 	assert_denied copilot "$RO/a.md"
 }
 
+@test "denies Copilot's apply_patch and str_replace_editor writes, and allows a view (#548)" {
+	local patch
+	patch=$(printf '*** Begin Patch\n*** Add File: %s\n+x\n*** End Patch\n' "$RO/a.md")
+	_run copilot "$(_copilot_input apply_patch "$(jq -nc --arg p "$patch" '{input: $p}')")"
+	assert_denied copilot "$RO/a.md"
+	_run copilot "$(_copilot_input apply_patch "$(jq -nc --arg p "$patch" '{patch: $p}')")"
+	assert_denied copilot "$RO/a.md"
+	_run copilot "$(_copilot_input apply_patch "$(jq -nc --arg p "$patch" '$p')")"
+	assert_denied copilot "$RO/a.md"
+	for command in create str_replace insert; do
+		_run copilot "$(_copilot_input str_replace_editor "$(jq -nc --arg p "$RO/a.md" --arg c "$command" '{command: $c, path: $p}')")"
+		assert_denied copilot "$RO/a.md"
+	done
+	_run copilot "$(_copilot_input str_replace_editor "$(jq -nc --arg p "$RO/a.md" '{command: "view", path: $p}')")"
+	assert_hook_noop
+}
+
+@test "the matcher covers Copilot's apply_patch and str_replace_editor (#548)" {
+	local target
+	for target in $TARGETS; do
+		find "$PLUGIN_DIR/builds/$target" -name hooks.json -exec grep -l 'apply_patch|str_replace_editor' {} + | grep -q .
+	done
+}
+
 @test "allows a Write into a read-write checkout and a Bash read of a read-only one" {
 	for target in $TARGETS; do
 		_run "$target" "$(_claude_input Write "$(jq -nc --arg p "$RW/a.md" '{file_path: $p, content: "x"}')")"
