@@ -37,6 +37,7 @@
 		"@effected/git": "catalog:effected",
 		"@effected/glob": "catalog:effected",
 		"@effected/jsonc": "catalog:effected",
+		"@effected/kit": "catalog:effected",
 		"@effected/markdown": "catalog:effected",
 		"@effected/schemastore": "catalog:effected",
 		"@effected/source": "catalog:effected",

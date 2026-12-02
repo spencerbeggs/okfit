@@ -935,6 +935,9 @@ importers:
       '@effected/jsonc':
         specifier: catalog:effected
         version: 0.25.0(effect@4.1.7)
+      '@effected/kit':
+        specifier: catalog:effected
+        version: 0.16.0(effect@4.1.7)
       '@effected/markdown':
         specifier: catalog:effected
         version: 0.35.0(@effected/jsonc@0.25.0(effect@4.1.7))(@effected/toml@0.22.0(effect@4.1.7))(@effected/yaml@0.31.0(effect@4.1.7))(effect@4.1.7)
@@ -1004,6 +1007,9 @@ importers:
       '@effected/jsonc':
         specifier: catalog:effected
         version: 0.25.0(effect@4.1.7)
+      '@effected/kit':
+        specifier: catalog:effected
+        version: 0.16.0(effect@4.1.7)
       '@effected/markdown':
         specifier: catalog:effected
         version: 0.35.0(@effected/jsonc@0.25.0(effect@4.1.7))(@effected/toml@0.22.0(effect@4.1.7))(@effected/yaml@0.31.0(effect@4.1.7))(effect@4.1.7)
