@@ -52,11 +52,29 @@ const readEntry = (value: unknown): Entry | undefined =>
 
 const defined = <T>(value: T | undefined): value is T => value !== undefined;
 
+/** The tiers `declared_in: "project"` merges, in the order the CLI reads them. */
+const MERGED_TIERS: ReadonlyArray<string> = ["system", "user", "project"];
+
+const tierList = (tiers: ReadonlyArray<string>): string =>
+	tiers.length <= 1 ? (tiers[0] ?? "project") : `${tiers.slice(0, -1).join(", ")} or ${tiers[tiers.length - 1]}`;
+
+/**
+ * Where an entry was declared. `declared_in` says `local` or `project`, and `project` covers every merged tier
+ * (system, user and project), so the merged sources decide the wording: one file is named by its tier and path,
+ * several files of one tier by the tier alone, and files of several tiers by every candidate tier and path.
+ */
 const whereText = (declaredIn: string, sources: ReadonlyArray<Source>): string => {
-	const tier = declaredIn === "local" ? "local" : "project";
-	const label = tier === "local" ? "the local config file" : "the project config";
-	const same = sources.filter((source) => source.tier === tier);
-	return same.length === 1 && same[0] !== undefined ? `${label} (${same[0].path})` : label;
+	if (declaredIn === "local") {
+		const local = sources.filter((source) => source.tier === "local");
+		return local.length === 1 && local[0] !== undefined
+			? `the local config file (${local[0].path})`
+			: "the local config file";
+	}
+	const merged = sources.filter((source) => source.tier !== "local");
+	const tiers = MERGED_TIERS.filter((tier) => merged.some((source) => source.tier === tier));
+	const label = `the ${tierList(tiers)} config`;
+	if (merged.length === 1 && merged[0] !== undefined) return `${label} (${merged[0].path})`;
+	return tiers.length > 1 ? `${label} (${merged.map((source) => source.path).join(", ")})` : label;
 };
 
 /** Whether `path` is `root` or lies beneath it, by path segments. */

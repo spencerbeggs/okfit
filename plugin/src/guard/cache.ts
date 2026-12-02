@@ -90,7 +90,8 @@ const stampsFor = (projectDir: string, envelope: Envelope | null): Snapshot["sta
 };
 
 const isFresh = (stored: Stored, now: number): boolean => {
-	if (stored.stamps.length === 0) return false;
+	// A file from before the CLI stamp existed has none, so a CLI upgrade would go unnoticed: treat it as stale.
+	if (!stored.stamps.some((stamp) => stamp.link === true)) return false;
 	if (!stored.stamps.every((stamp) => mtimeOf(stamp.path, stamp.link === true) === stamp.mtimeMs)) return false;
 	const expires = stored.envelope === null || stored.envelope.configFiles.length === 0;
 	return !expires || (now >= stored.at && now - stored.at < TTL_MS);

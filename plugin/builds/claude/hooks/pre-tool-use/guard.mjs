@@ -20,11 +20,28 @@ const readEntry = (value) => isRecord(value) && typeof value.name === "string" &
 	declaredIn: typeof value.declared_in === "string" ? value.declared_in : "project"
 } : void 0;
 const defined = (value) => value !== void 0;
+/** The tiers `declared_in: "project"` merges, in the order the CLI reads them. */
+const MERGED_TIERS = [
+	"system",
+	"user",
+	"project"
+];
+const tierList = (tiers) => tiers.length <= 1 ? tiers[0] ?? "project" : `${tiers.slice(0, -1).join(", ")} or ${tiers[tiers.length - 1]}`;
+/**
+* Where an entry was declared. `declared_in` says `local` or `project`, and `project` covers every merged tier
+* (system, user and project), so the merged sources decide the wording: one file is named by its tier and path,
+* several files of one tier by the tier alone, and files of several tiers by every candidate tier and path.
+*/
 const whereText = (declaredIn, sources) => {
-	const tier = declaredIn === "local" ? "local" : "project";
-	const label = tier === "local" ? "the local config file" : "the project config";
-	const same = sources.filter((source) => source.tier === tier);
-	return same.length === 1 && same[0] !== void 0 ? `${label} (${same[0].path})` : label;
+	if (declaredIn === "local") {
+		const local = sources.filter((source) => source.tier === "local");
+		return local.length === 1 && local[0] !== void 0 ? `the local config file (${local[0].path})` : "the local config file";
+	}
+	const merged = sources.filter((source) => source.tier !== "local");
+	const tiers = MERGED_TIERS.filter((tier) => merged.some((source) => source.tier === tier));
+	const label = `the ${tierList(tiers)} config`;
+	if (merged.length === 1 && merged[0] !== void 0) return `${label} (${merged[0].path})`;
+	return tiers.length > 1 ? `${label} (${merged.map((source) => source.path).join(", ")})` : label;
 };
 /** Whether `path` is `root` or lies beneath it, by path segments. */
 const isInside = (path, root) => path === root || path.startsWith(root.endsWith(sep) ? root : root + sep);
@@ -96,7 +113,7 @@ const stampsFor = (projectDir, envelope) => {
 	}];
 };
 const isFresh = (stored, now) => {
-	if (stored.stamps.length === 0) return false;
+	if (!stored.stamps.some((stamp) => stamp.link === true)) return false;
 	if (!stored.stamps.every((stamp) => mtimeOf(stamp.path, stamp.link === true) === stamp.mtimeMs)) return false;
 	return !(stored.envelope === null || stored.envelope.configFiles.length === 0) || now >= stored.at && now - stored.at < TTL_MS;
 };
@@ -15342,8 +15359,9 @@ const optionValue = (parsed, ...names) => {
 };
 const hasFlag = (parsed, ...names) => parsed.flags.some((flag) => names.includes(flag));
 const paths = (values) => values.filter((value) => value !== void 0 && value !== "");
+const as = (kind, values) => values.map((path) => [kind, path]);
 /** Operands of a command that writes or deletes every one of them. */
-const allOperands = (spec = {}) => (args) => paths(parseArgs(args, spec).operands);
+const allOperands = (kind, spec = {}) => (args) => as(kind, paths(parseArgs(args, spec).operands));
 const targetDirectory = {
 	short: "tS",
 	long: ["--target-directory", "--suffix"]
@@ -15355,10 +15373,14 @@ const destinationOf = (parsed) => {
 	return parsed.operands.length >= 2 ? paths([parsed.operands[parsed.operands.length - 1]]) : [];
 };
 /** `cp` and `ln`. */
-const destinationOnly = (spec) => (args) => destinationOf(parseArgs(args, spec));
+const destinationOnly = (kind, spec) => (args) => as(kind, destinationOf(parseArgs(args, spec)));
+const readTee = (args) => {
+	const parsed = parseArgs(args);
+	return as(hasFlag(parsed, "a", "--append") ? "edit" : "write", paths(parsed.operands));
+};
 const readMove = (args) => {
 	const parsed = parseArgs(args, targetDirectory);
-	return paths([optionValue(parsed, "t", "--target-directory").value, ...parsed.operands]);
+	return as("edit", paths([optionValue(parsed, "t", "--target-directory").value, ...parsed.operands]));
 };
 const readInstall = (args) => {
 	const parsed = parseArgs(args, {
@@ -15372,9 +15394,9 @@ const readInstall = (args) => {
 			"--context"
 		]
 	});
-	return hasFlag(parsed, "d", "--directory") ? paths(parsed.operands) : destinationOf(parsed);
+	return hasFlag(parsed, "d", "--directory") ? as("other", paths(parsed.operands)) : as("write", destinationOf(parsed));
 };
-const readDd = (args) => paths(args.map((arg) => arg?.startsWith("of=") ? arg.slice(3) : void 0));
+const readDd = (args) => as("write", paths(args.map((arg) => arg?.startsWith("of=") ? arg.slice(3) : void 0)));
 const readSed = (args) => {
 	const normalized = args.filter((arg, index) => !(arg === "" && args[index - 1] === "-i"));
 	const parsed = parseArgs(normalized, {
@@ -15393,7 +15415,7 @@ const readSed = (args) => {
 		"--expression",
 		"--file"
 	].includes(name));
-	return paths(scriptGiven ? parsed.operands : parsed.operands.slice(1));
+	return as("edit", paths(scriptGiven ? parsed.operands : parsed.operands.slice(1)));
 };
 const readPerl = (args) => {
 	const parsed = parseArgs(args, {
@@ -15402,16 +15424,16 @@ const readPerl = (args) => {
 	});
 	if (!hasFlag(parsed, "i")) return [];
 	const scriptGiven = parsed.values.some(([name]) => name === "e" || name === "E");
-	return paths(scriptGiven ? parsed.operands : parsed.operands.slice(1));
+	return as("edit", paths(scriptGiven ? parsed.operands : parsed.operands.slice(1)));
 };
 /** How each command's operands are read: its name (last path segment) to the paths it writes or deletes. */
 const OPERAND_READERS = {
-	tee: allOperands(),
-	cp: destinationOnly(targetDirectory),
+	tee: readTee,
+	cp: destinationOnly("write", targetDirectory),
 	mv: readMove,
 	install: readInstall,
-	ln: destinationOnly(targetDirectory),
-	touch: allOperands({
+	ln: destinationOnly("other", targetDirectory),
+	touch: allOperands("other", {
 		short: "dtr",
 		long: [
 			"--date",
@@ -15419,11 +15441,11 @@ const OPERAND_READERS = {
 			"--time"
 		]
 	}),
-	mkdir: allOperands({
+	mkdir: allOperands("other", {
 		short: "m",
 		long: ["--mode", "--context"]
 	}),
-	truncate: allOperands({
+	truncate: allOperands("edit", {
 		short: "sr",
 		long: [
 			"--size",
@@ -15431,9 +15453,9 @@ const OPERAND_READERS = {
 			"--io-blocks"
 		]
 	}),
-	rm: allOperands(),
-	rmdir: allOperands(),
-	unlink: allOperands(),
+	rm: allOperands("other"),
+	rmdir: allOperands("other"),
+	unlink: allOperands("other"),
 	dd: readDd,
 	sed: readSed,
 	perl: readPerl
@@ -15469,17 +15491,64 @@ const shellCommandString = (args) => {
 	}
 	return hasC ? args[i] : void 0;
 };
-/** Redirections that name a file: `>`, `>>`, `>|`, `&>`, `&>>`, `<>`, and `>&` when its target is not a descriptor. */
-const WRITING_OPERATORS = /* @__PURE__ */ new Set([
-	">",
-	">>",
-	">|",
-	"&>",
-	"&>>",
-	"<>",
-	">&"
+/**
+* Redirections that name a file: `>`, `>>`, `>|`, `&>`, `&>>`, `<>`, and `>&` when its target is not a descriptor,
+* with the kind of write each one is.
+*/
+const WRITING_OPERATORS = /* @__PURE__ */ new Map([
+	[">", "write"],
+	[">|", "write"],
+	["&>", "write"],
+	[">&", "write"],
+	[">>", "edit"],
+	["&>>", "edit"],
+	["<>", "edit"]
 ]);
 const literalOf = (word) => getOrUndefined(word.literal);
+/** A variable part's value when it is a plain `$NAME` or `${NAME}` of a given variable. */
+const plainVariable = (part, vars) => {
+	const name = part.expression;
+	if (!Object.hasOwn(vars, name)) return void 0;
+	return part.raw === `$${name}` || part.raw === `\${${name}}` ? vars[name] : void 0;
+};
+/**
+* A word's text: its literal, or, when it has none, its parts with every plain expansion of a given variable
+* replaced. `undefined` when any other part keeps it from being known.
+*/
+const textOf = (word, vars) => {
+	const literal = literalOf(word);
+	if (literal !== void 0 || vars === void 0) return literal;
+	let text = "";
+	for (const part of word.parts) switch (part.kind) {
+		case "bare":
+		case "singleQuoted":
+		case "ansiC":
+			text += part.value;
+			break;
+		case "variable": {
+			const value = plainVariable(part, vars);
+			if (value === void 0) return void 0;
+			text += value;
+			break;
+		}
+		case "doubleQuoted": {
+			let rest = part.value;
+			let out = "";
+			for (const expansion of part.expansions) {
+				if (expansion.kind !== "variable") return void 0;
+				const value = plainVariable(expansion, vars);
+				const at = rest.indexOf(expansion.raw);
+				if (value === void 0 || at < 0) return void 0;
+				out += rest.slice(0, at) + value;
+				rest = rest.slice(at + expansion.raw.length);
+			}
+			text += out + rest;
+			break;
+		}
+		default: return;
+	}
+	return text;
+};
 const baseName = (name) => name.slice(name.lastIndexOf("/") + 1);
 /** The directory after `cd`, `undefined` when it cannot be known. */
 const cdTarget = (current, args) => {
@@ -15539,21 +15608,40 @@ const commandWord = (words) => {
 		if (text === void 0 || !(COMPOUND_OPEN.has(text) || COMPOUND_NEUTRAL.has(text) || text === "time")) return text;
 	}
 };
-/** Whether the text between two segments holds a `)`: a group may have closed there. */
-const gapClosesGroup = (source, from, to) => source.slice(from, to).includes(")");
-const emit = (collector, path, cwd) => {
+/** Whether a segment runs behind `coproc`: the word sits among the keywords before its command word. */
+const behindCoproc = (words) => {
+	for (const word of words) {
+		const text = literalOf(word);
+		if (text === "coproc") return true;
+		if (text === void 0 || !(COMPOUND_OPEN.has(text) || COMPOUND_NEUTRAL.has(text) || text === "time")) return false;
+	}
+	return false;
+};
+/**
+* Whether the text between two segments holds a `)` outside a comment: a group may have closed there.
+*/
+const gapClosesGroup = (source, from, to, comments) => {
+	for (let at = from; at < to; at++) {
+		if (source[at] !== ")") continue;
+		if (!comments.some((comment) => comment.start <= at && at < comment.end)) return true;
+	}
+	return false;
+};
+const emit = (collector, kind, path, cwd) => {
 	if (path === void 0 || path === "") return;
 	if (cwd === void 0) {
 		if (!posix.isAbsolute(path)) return;
 		collector.out.push({
 			path,
-			cwd: collector.root
+			cwd: collector.root,
+			kind
 		});
 		return;
 	}
 	collector.out.push({
 		path,
-		cwd
+		cwd,
+		kind
 	});
 };
 /**
@@ -15594,7 +15682,7 @@ const collect = (source, cwd, depth, collector) => {
 		for (const segment of nested.script.segments) {
 			const depthNow = segment.groupDepth;
 			const before = previous?.groupDepth ?? 0;
-			const ambiguous = previous !== void 0 && before > 0 && depthNow >= before && dirty[before] === true && gapClosesGroup(nested.script.source, previous.end, segment.start);
+			const ambiguous = previous !== void 0 && before > 0 && depthNow >= before && dirty[before] === true && gapClosesGroup(nested.script.source, previous.end, segment.start, nested.script.comments);
 			while (frames.length > depthNow + 1) {
 				frames.pop();
 				dirty.pop();
@@ -15611,16 +15699,17 @@ const collect = (source, cwd, depth, collector) => {
 			const opens = commandWord(segment.words) === "[[";
 			const touchesTest = inTest || opens;
 			if (opens) inTest = true;
-			if (segment.words.some((word) => literalOf(word) === "]]")) inTest = false;
+			if (segment.words.some((word) => word.raw === "]]")) inTest = false;
 			for (const redirection of touchesTest ? [] : segment.redirections) {
-				if (!WRITING_OPERATORS.has(redirection.operator) || redirection.target.kind !== "word") continue;
-				const target = literalOf(redirection.target);
+				const kind = WRITING_OPERATORS.get(redirection.operator);
+				if (kind === void 0 || redirection.target.kind !== "word") continue;
+				const target = textOf(redirection.target, collector.vars);
 				if (redirection.operator === ">&" && target !== void 0 && /^(\d+|-)$/.test(target)) continue;
-				emit(collector, target, current);
+				emit(collector, kind, target, current);
 			}
 			const command = ShellCommand.fromSegment(segment);
 			const name = getOrUndefined(command.name);
-			const args = command.args.map(literalOf);
+			const args = command.args.map((word) => textOf(word, collector.vars));
 			const operator = getOrUndefined(segment.operator);
 			if (name !== void 0) {
 				const base = baseName(name);
@@ -15629,7 +15718,7 @@ const collect = (source, cwd, depth, collector) => {
 						"|",
 						"|&",
 						"&"
-					].includes(operator ?? "") || ["|", "|&"].includes(previousOperator ?? "") || segment.words.some((word) => literalOf(word) === "coproc")) && command.wrappers.length === 0) {
+					].includes(operator ?? "") || ["|", "|&"].includes(previousOperator ?? "") || behindCoproc(segment.words)) && command.wrappers.length === 0) {
 						if (nesting > 0) {
 							poisoned = true;
 							frames.fill(void 0);
@@ -15644,7 +15733,7 @@ const collect = (source, cwd, depth, collector) => {
 					if (text !== void 0 && depth < MAX_NESTING && !collect(text, current, depth + 1, collector)) return false;
 				} else {
 					const reader = OPERAND_READERS[base];
-					if (reader !== void 0) for (const path of reader(args)) emit(collector, path, current);
+					if (reader !== void 0) for (const [kind, path] of reader(args)) emit(collector, kind, path, current);
 				}
 			}
 			previous = segment;
@@ -15656,19 +15745,28 @@ const collect = (source, cwd, depth, collector) => {
 };
 /** `eval`'s words joined by spaces, when every one is a plain literal. */
 const evalString = (args) => args.length > 0 && args.every((arg) => arg !== void 0) ? args.join(" ") : void 0;
-/** The paths a shell command can be read as writing or deleting. Never throws; unreadable parts contribute nothing. */
-const writeTargets = (command, cwd) => {
+/**
+* The paths a shell command can be read as writing or deleting, each with the kind of write. Never throws;
+* unreadable parts contribute nothing.
+*/
+const classifiedWriteTargets = (command, cwd, options = {}) => {
 	if (command.length > 262144) return [];
 	try {
 		const collector = {
 			out: [],
-			root: cwd
+			root: cwd,
+			vars: options.vars
 		};
 		return collect(command, cwd, 0, collector) ? collector.out : [];
 	} catch {
 		return [];
 	}
 };
+/** The paths a shell command can be read as writing or deleting. Never throws; unreadable parts contribute nothing. */
+const writeTargets = (command, cwd) => classifiedWriteTargets(command, cwd).map(({ path, cwd: dir }) => ({
+	path,
+	cwd: dir
+}));
 // src/guard/main.ts
 /** The tools whose `file_path` (or `notebook_path`) is a write. Each host's edit-tool names map onto these. */
 const WRITE_TOOLS = [

@@ -245,6 +245,20 @@ describe("loadSnapshot", () => {
 			loadSnapshot(project, { cacheDir, context });
 			expect(state.calls).toBe(2);
 		});
+
+		it("runs context again for a cache file written before the CLI stamp existed", () => {
+			const { state, context } = counting(project);
+			loadSnapshot(project, { cacheDir, context });
+			const file = cacheFile(project);
+			const stored = JSON.parse(readFileSync(file, "utf8")) as { stamps: Array<{ link?: true }> };
+			stored.stamps = stored.stamps.filter((stamp) => stamp.link !== true);
+			writeFileSync(file, JSON.stringify(stored), { mode: 0o600 });
+			loadSnapshot(project, { cacheDir, context });
+			expect(state.calls).toBe(2);
+			// and the rewritten file carries the stamp, so the next call is a hit
+			loadSnapshot(project, { cacheDir, context });
+			expect(state.calls).toBe(2);
+		});
 	});
 
 	it("keeps one file per project directory", () => {
