@@ -1,5 +1,13 @@
 # Log
 
+## 2026-12-02
+
+* Updated A PreToolUse guard denies agent writes into a read-only checkout, from a bundled Node script that caches the CLI's answer
+* Updated AI Plugins
+* Updated Agent plugin hooks contract
+* Updated Several bundles, mounted bundles and visibility
+* Added The access guard does not read PowerShell or input sent to a running shell
+
 ## 2026-12-01
 
 * Updated Git inside a mounted checkout runs untrusted and acts only on a config it can vouch for

@@ -33,9 +33,11 @@ plugin/
     lib/okfit/okfit-cli.sh             -- okfit_cli (the plugin's own helper)
     session-start/orientation.sh       -- one `okfit context` call, builds additionalContext
     post-tool-use/validate.sh          -- bundle-scoped; context then validate <file>
+    post-tool-use/write-targets.mjs    -- built from src/validate/ by `pnpm build:hooks`; git-ignored
     pre-tool-use/guard.sh              -- bash wrapper: maps each host's tool call onto guard.mjs and emits the deny
     pre-tool-use/guard.mjs             -- built from src/guard/ by `pnpm build:hooks`; git-ignored
-  src/guard/                           -- main, roots, path, targets, cache: the access guard's TypeScript
+  src/guard/                           -- main, roots, path, targets, patch, cache: the access guard's TypeScript
+  src/validate/write-targets.ts        -- the validate hook's shell reader, on src/guard/targets.ts
   bin/
     start-mcp.sh, start-lsp.sh         -- launchers on the pluginfinity server library
   builds/{claude,copilot}/             -- generated, committed, never edited
@@ -99,10 +101,14 @@ typeless bundle file adds one scoped `okfit validate` call for it; edit-like
 `Bash` writes are never validated. Copilot
 honours no `PostToolUse` block, so there `okfit_stop` sends the same reason
 as `additionalContext`. A `Bash` call gets the `generated.by` check and the typeless-file check
-([#223](https://github.com/spencerbeggs/okfit/issues/223)): a heuristic scan
-of the command for write targets runs before `okfit context` is spawned, so
-a command with no `.md` write target (`cat README.md`) costs nothing. Targets
-are kept when they are existing, non-reserved files under the bundle root.
+([#223](https://github.com/spencerbeggs/okfit/issues/223)): the command is read
+for write targets by `write-targets.mjs`, the guard's own parser
+([#548](https://github.com/spencerbeggs/okfit/issues/548)), before `okfit context`
+is spawned, so a command with no `.md` write target (`cat README.md`) costs
+nothing; `cd` is followed, heredoc bodies are not commands, and
+`$CLAUDE_PROJECT_DIR` is the one variable expanded. Without `node` it checks
+nothing. Targets are kept when they are existing, non-reserved files in the own
+bundle or, outside it, in the deepest present declared bundle.
 The `Write`/`Edit` split carries over: authoring writes (`>`, `>|`, `tee`,
 the `cp`/`install` destination) block; edit-like writes (`>>`, `tee -a`,
 `sed -i`/`perl -i`, the `mv` destination) only warn, so a human concept
@@ -112,25 +118,30 @@ frontmatter like LF ([#483](https://github.com/spencerbeggs/okfit/issues/483)).
 It compares physical paths (`physical_path`: `cd … && pwd -P` of the directory,
 basename kept, a symlinked file left alone), so a symlinked path form does not
 skip its checks ([#486](https://github.com/spencerbeggs/okfit/issues/486)).
-A `Write`/`Edit` of a file outside the project's own bundle (or in a set with no bundle of its own, `bundle_root` null) that lies inside a present declared bundle (the envelope's `bundles`) is validated like the single-bundle case, and a read-only bundle adds a line saying so; a file inside the own bundle takes the one-bundle path unchanged. A `Bash` write outside the own bundle (or with no own bundle), a file in no present bundle, or an envelope with no `bundles` key is a no-op.
-Exotic writes slip through; `okfit sync` backfills `generated` from
+A `Write`/`Edit` of a file outside the project's own bundle (or in a set with no bundle of its own, `bundle_root` null) that lies inside a present declared bundle (the envelope's `bundles`) is validated like the single-bundle case, and a read-only bundle adds a line saying so; a file inside the own bundle takes the one-bundle path unchanged. A file in no present bundle, or an envelope with no `bundles` key, is a no-op.
+Unreadable writes slip through; `okfit sync` backfills `generated` from
 `actors.agent`. Copilot's shell tool is `bash`, which the script accepts
 beside `Bash`. It no longer emits `additionalContext` for
 `core.lint` or profile diagnostics — the registered language server
 delivers those with precise ranges.
 
 `pluginfinity.config.ts` also declares a `PreToolUse` access guard on
-`Write|Edit|MultiEdit|NotebookEdit|Bash|create|edit|bash` (timeout 10). It denies a
+`Write|Edit|MultiEdit|NotebookEdit|Bash|create|edit|bash|apply_patch|str_replace_editor` (timeout 10). It denies a
 write, or a shell command that reads as one, whose target lies under a checkout or
 bundle the project mounts read-only (`access = "read"`). `guard.sh` only maps tool
 names and emits the host's deny; `src/guard/` decides and is bundled by tsdown
 into `hooks/pre-tool-use/guard.mjs` (`pnpm build:hooks`, which the root
-`plugin:build` runs before `pluginfinity build plugin`; the bundle must stay under
-512000 bytes). The built `guard.mjs` under `hooks/` is git-ignored and its copies
-under `builds/` are committed. Unlike the other hooks it caches the CLI's answer
+`plugin:build` runs before `pluginfinity build plugin`; each bundle must stay under
+512000 bytes). The same build writes `hooks/post-tool-use/write-targets.mjs`. Both
+built files under `hooks/` are git-ignored and their copies under `builds/` are
+committed. The test helper `__test__/guard/build-bundle.ts` rebuilds when a file under
+`src/`, the tsdown config, `package.json` or the lockfile is newer than a bundle, and
+publishes each bundle by rename from a private directory (`OKFIT_HOOKS_OUT`). Unlike the other hooks it caches the CLI's answer
 across calls (one file per project under `<tmpdir>/okfit-guard-<uid>`, valid while
 the config files' and the project's own `okfit` link's modification times match), has no switch of its own beyond `OKFIT_HOOKS=off`, and fails open
-with one `okfit:` line on stderr. It acts only on the five tools above;
+with one `okfit:` line on stderr. It acts only on the tools above (Copilot's
+`apply_patch` as `Patch`, `str_replace_editor` as `Edit` except a `view`); PowerShell
+and input to a running shell are not read (`okf/limitations/guard-unread-host-tools.md`);
 `writeTargets` in `src/guard/targets.ts` is the one seam a native classifier may
 replace. The contract, limits and message are in
 `okf/interfaces/plugin-hooks-contract.md`; the reasoning in
@@ -158,6 +169,13 @@ so there the server falls back to its working directory and the launcher
 goes straight to `npx`. The install hint names `@okfit/plugin`
 (`server_exec_bin … --install @okfit/plugin`), the package that ships the
 bins; npx still runs the single-bin `@okfit/mcp` / `@okfit/lsp`.
+
+`orientation.sh` ends its instructions with a `Run okfit as:` line
+([#536](https://github.com/spencerbeggs/okfit/issues/536)) from
+`okfit_run_command`: the package manager's exec form when the project has
+`node_modules/.bin/okfit` (`okfit_package_manager` reads it as the husky
+`post-merge` hook does), else `okfit` on `PATH`. Skills name `okfit <command>`
+and defer to that line.
 
 `orientation.sh` also compares the envelope's `cli_version` to
 `OKFIT_MIN_CLI_VERSION` (declared in `pluginfinity.config.ts` from

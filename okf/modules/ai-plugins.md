@@ -9,10 +9,10 @@ tags:
   - architecture
 generated:
   by: okfit/claude-code
-  at: 2026-12-01T01:38:47Z
+  at: 2026-12-02T16:45:05Z
 x-okfit-integrity:
   generated:
-    body: 8492e442efd790f2
+    body: 90545a751455d3f1
 ---
 
 # AI Plugins
@@ -88,7 +88,11 @@ load the whole bundle just to learn where it is), turning the result into
 a compact `additionalContext` of at most 6,000 bytes: instructions that name
 the MCP tools (or the CLI commands where the server cannot serve the
 project), one line per type, tag names, the index's section list and the
-checkouts; the deep detail is the MCP tools' job (`plugin/README.md:77-87`,
+checkouts, and the command an agent's shell runs okfit with (`pnpm exec okfit`,
+`npx --no-install okfit`, `yarn run okfit` or `bunx --no-install okfit` when the
+project installs okfit, read from the package manager it declares, else `okfit`),
+which the skills defer to ([#536](https://github.com/spencerbeggs/okfit/issues/536));
+the deep detail is the MCP tools' job (`plugin/README.md:77-87`,
 [the hooks contract](../interfaces/plugin-hooks-contract.md)). `PostToolUse`
 fires on `Write|Edit|Bash`: validation needs the edited file on disk, and
 `okfit validate` has nothing to read before the write, so a block from
@@ -129,9 +133,10 @@ For a config that declares a bundle set and no bundle of its own, `SessionStart`
 lists the declared bundles instead of a bundle root, and `PostToolUse` validates a
 `Write` or `Edit` of a file in any present declared bundle (for a project with a bundle of its own, one outside it) (through `okfit context`'s
 `bundles` list and `okfit validate <file>`), adds a note to anything it says about a
-file in a read-only bundle, and does nothing for a shell write or a file in no
-bundle ([Agent plugin hooks contract](../interfaces/plugin-hooks-contract.md); [a
-shell write is not validated](../limitations/hook-shell-writes-in-sets.md)). On Copilot, which honours no `PostToolUse` block, the same reason arrives as
+file in a read-only bundle, and does nothing for a file in no bundle. A shell
+write is read with the access guard's own parser (`write-targets.mjs`) and checked in
+the bundle that holds each target ([Agent plugin hooks
+contract](../interfaces/plugin-hooks-contract.md)). On Copilot, which honours no `PostToolUse` block, the same reason arrives as
 `additionalContext` instead (`plugin/CLAUDE.md:72-74`). Kill switches: `OKFIT_HOOKS=off`
 disables all three hooks; `OKFIT_SESSION_HOOK=off` and `OKFIT_VALIDATE_HOOK=off`
 disable one each; comparison is exact-string `off` only

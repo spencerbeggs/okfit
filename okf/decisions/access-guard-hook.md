@@ -20,11 +20,11 @@ sources:
     title: Slice 3, piece 1 of the multi-bundle epic.
 generated:
   by: okfit/claude-code
-  at: 2026-12-01T01:38:47Z
+  at: 2026-12-02T16:45:05Z
 status: draft
 x-okfit-integrity:
   generated:
-    body: a1b7d28ad0f1ba85
+    body: 4b52331523cfa25b
 ---
 
 # A PreToolUse guard denies agent writes into a read-only checkout, from a bundled Node script that caches the CLI's answer
@@ -97,9 +97,10 @@ This is a guard for agents that run the plugin, not a control. The knowledge
 repository's own permissions and rulesets decide who can change it, and an agent
 that wants to get round the hook can, including by editing the cache file.
 
-- **Unguarded tools.** The script acts only on the tools above. A host tool
-  outside that table (an `apply_patch`-style tool, Claude Code's PowerShell tool)
-  is not guarded. Copilot has no notebook tool.
+- **Unguarded tools.** The script acts only on the tools above, Copilot's
+  `apply_patch` and `str_replace_editor` among them. PowerShell and input sent to a
+  running shell are not guarded ([limitation](../limitations/guard-unread-host-tools.md)).
+  Copilot has no notebook tool.
 - **Shell reading under-reports on purpose.** A target the shell would expand, a
   command with no readable name, a parse with diagnostics and a command over
   262144 characters contribute nothing. A `cd` inside a compound command (an `if`,
@@ -159,6 +160,7 @@ drags in all of `effect` fails the build.
 `plugin/` is now a real workspace package with a `build:hooks` script (tsdown) that
 the root `plugin:build` runs before `pluginfinity build plugin`. It stays private
 and publishes nothing. The built `guard.mjs` under `plugin/hooks` is git-ignored;
-its copies under `plugin/builds` are committed. Moving the `PostToolUse` shell scan
-onto the same parser would fix [a shell write is not
-validated](../limitations/hook-shell-writes-in-sets.md) and is a follow-up.
+its copies under `plugin/builds` are committed. The `PostToolUse` hook reads a shell
+command with the same parser, through a second bundle (`write-targets.mjs`), so it
+checks a shell write into any present bundle of a set
+([#548](https://github.com/spencerbeggs/okfit/issues/548)).
