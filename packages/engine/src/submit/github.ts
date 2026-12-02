@@ -121,8 +121,8 @@ export class SubmitGitHub extends Context.Service<
 
 /**
  * Whether GitHub says the repository `repo` (a normalised identity, `github.com/owner/name`) is public.
- * Fails closed: another host, a private or internal repository, an answer that is not plainly public, a failed call
- * and no answer within `timeoutMillis` (default 2000) are all `false`.
+ * Fails closed: another host, a private or internal repository, an answer that is not plainly public (a body that is
+ * not an object included), a failed call and no answer within `timeoutMillis` (default 2000) are all `false`.
  *
  * @internal
  */
@@ -131,9 +131,14 @@ export const isPublicRepository = (repo: string, timeoutMillis = 2000): Effect.E
 		onNone: () => Effect.succeed(false),
 		onSome: (ref) =>
 			Effect.gen(function* () {
-				const settings: { readonly private?: unknown; readonly visibility?: unknown } = yield* (yield* GitHubRepository)
-					.settings;
-				return settings.private === false && (settings.visibility === undefined || settings.visibility === "public");
+				// The payload is GitHub's raw answer, never decoded: anything but an object that says public is not public.
+				const settings: unknown = yield* (yield* GitHubRepository).settings;
+				if (typeof settings !== "object" || settings === null) return false;
+				const { private: hidden, visibility } = settings as {
+					readonly private?: unknown;
+					readonly visibility?: unknown;
+				};
+				return hidden === false && (visibility === undefined || visibility === "public");
 			}).pipe(
 				Effect.provide(GitHubRepository.layer),
 				Repo.provide(ref),
