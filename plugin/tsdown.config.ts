@@ -1,27 +1,40 @@
 import { statSync } from "node:fs";
+import { join } from "node:path";
 import { defineConfig } from "tsdown";
 
-const OUT_FILE = "hooks/pre-tool-use/guard.mjs";
 const MAX_BYTES = 512000;
 
-export default defineConfig({
-	entry: { guard: "src/guard/main.ts" },
-	format: "esm",
-	platform: "node",
-	target: "node24",
-	outDir: "hooks/pre-tool-use",
-	clean: false,
-	dts: false,
-	sourcemap: false,
-	// One self-contained file: inline every dependency.
-	noExternal: [/.*/],
-	outputOptions: { codeSplitting: false },
-	hooks: {
-		"build:done": () => {
-			const size = statSync(OUT_FILE).size;
-			if (size > MAX_BYTES) {
-				throw new Error(`okfit: ${OUT_FILE} is ${size} bytes, over the ${MAX_BYTES} byte limit`);
-			}
+/**
+ * Where the hook bundles are written: `hooks/` by default. The test helper sets OKFIT_HOOKS_OUT to a private
+ * directory and moves each file into place with a rename, so a reader never sees a half-written bundle.
+ */
+const outRoot = process.env.OKFIT_HOOKS_OUT ?? "hooks";
+
+/** One self-contained bundle per hook script: every dependency inlined, one file, at most MAX_BYTES. */
+const hookBundle = (name: string, entry: string, dir: string) => {
+	const outDir = join(outRoot, dir);
+	return {
+		entry: { [name]: entry },
+		format: "esm" as const,
+		platform: "node" as const,
+		target: "node24",
+		outDir,
+		clean: false,
+		dts: false,
+		sourcemap: false,
+		noExternal: [/.*/],
+		outputOptions: { codeSplitting: false },
+		hooks: {
+			"build:done": () => {
+				const file = join(outDir, `${name}.mjs`);
+				const size = statSync(file).size;
+				if (size > MAX_BYTES) throw new Error(`okfit: ${file} is ${size} bytes, over the ${MAX_BYTES} byte limit`);
+			},
 		},
-	},
-});
+	};
+};
+
+export default defineConfig([
+	hookBundle("guard", "src/guard/main.ts", "pre-tool-use"),
+	hookBundle("write-targets", "src/validate/write-targets.ts", "post-tool-use"),
+]);
