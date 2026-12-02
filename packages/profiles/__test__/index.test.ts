@@ -19,6 +19,8 @@ const VALUES = [
 	"HumanActorUnresolvedError",
 	"GitHistory",
 	"GitHistoryError",
+	"inConsumerRepository",
+	"inDeclaredCheckout",
 	"PathHistoryEntry",
 	"PROFILE_FIELD_NAMES",
 	"PROFILE_NAMES",

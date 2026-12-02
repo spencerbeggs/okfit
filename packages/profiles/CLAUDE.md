@@ -18,6 +18,8 @@ src/
                          path (`--follow`, `--diff-merges=first-parent`) and decodes it into `PathHistoryEntry`.
                          No `internal/` spawn modules remain: `Git.log` owns the spawn, the argv, the record
                          parsing, and the stderr classification.
+  RepositoryGit.ts    -- inConsumerRepository (the kit's untrusted mode, pin form: the consumer's own repository) and
+                         inDeclaredCheckout (strict allow-list: a declared checkout; wrapping a pin read restores it)
   BodyProvenance.ts   -- BodyCommitted | BodyUncommitted tagged union
   Derivation.ts       -- Writer, GitIdentity, the four actor errors (HumanActorUnresolvedError, AgentActorUnconfiguredError, ActorConfigInvalidError, HumanActorNotAllowedError), Derivation facade: body, digest, bodyDigest, contentDigest, generatedAt, humanActorId, generatedBy, verifier, staleAfter
                          bodyDigest/contentDigest are 16-hex SHA-256 prefixes via core's `Digest` service (`effect/crypto`) (issue #19); core holds the field, never computes it

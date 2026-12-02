@@ -36,5 +36,6 @@ export { Profiles } from "./Profiles.js";
 export { Provenance } from "./Provenance.js";
 export type { RendersEntry } from "./Publications.js";
 export { PUBLICATION_TYPE, Publications, SURFACE_TYPE } from "./Publications.js";
+export { inConsumerRepository, inDeclaredCheckout } from "./RepositoryGit.js";
 export type { ConceptSignal, EvaluateInput, IntegrityState } from "./Trust.js";
 export { DriftReason, Trust } from "./Trust.js";
