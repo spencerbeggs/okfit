@@ -7,7 +7,7 @@ resource: ../../packages/cli/README.md
 status: stable
 generated:
   by: okfit/claude-code
-  at: 2026-12-02T03:28:13Z
+  at: 2026-12-02T03:34:22Z
 tags:
   - architecture
 verified:
@@ -59,7 +59,7 @@ verified:
     at: 2026-11-30T20:00:57Z
 x-okfit-integrity:
   generated:
-    body: 44cc0a4519c78f1c
+    body: 66cc306690c5ba55
   verified:
     by: human:spencer
     at: 2026-11-30T20:00:57Z
@@ -930,7 +930,8 @@ and no flag that lets a push reach a local repository.
   it would lose work).
 - **Output.** Human: one line per checkout, `alpha: submitted #12 https://github.com/o/kb/pull/12`, `alpha:
   already open as #12`, `alpha: held behind #12 (one change in flight at a time; submit again once it is merged)`,
-  `alpha: nothing to submit`, `alpha: refused (<code>): <message>`, `alpha: conflict in <paths>`, `alpha: invalid:
+  `alpha: nothing to submit`, `alpha: refused (<code>): <message>`, `alpha: conflict in <paths>`, `alpha: conflict: the remote branch moved while
+  okfit pushed, so nothing was pushed; submit again later` (the push raced), `alpha: invalid:
   <n> error(s) in <bundles>: <first finding>`, `alpha: failed (<step>): <message>`, `alpha: pushed <sha> to
   <branch> (<n> file(s))`. A submit that left the checkout as it is ends its line with `(checkout left as it is)`.
   Every value from git, GitHub or a file is cut to one line.

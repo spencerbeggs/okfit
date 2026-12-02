@@ -92,7 +92,8 @@ for the simplicity of one agent running one skill straight through.
    exit 64, and it wins over every other code). Exit `0` is submitted,
    already-open, held or nothing-to-submit; `1` is conflict, invalid or
    failed; `3` is an unreadable config. On `conflict` or `invalid`, stop: never retry, force or work
-   around it. Submit changes the mounted checkout and its knowledge
+   around it. A `conflict` with no `paths` means the remote branch moved while okfit pushed and nothing was
+   pushed: tell the user they can submit again later, and stop. Submit changes the mounted checkout and its knowledge
    repository only. Never commit in the consumer repository. The
    command's flags and outcomes are in the okfit CLI's `bundles submit`
    help.

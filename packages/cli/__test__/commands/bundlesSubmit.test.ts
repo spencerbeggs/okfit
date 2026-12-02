@@ -256,6 +256,9 @@ describe("humanSubmit", () => {
 			"alpha: failed (push): boom",
 		]);
 		assert.deepStrictEqual(humanSubmit([invalid]), ["alpha: invalid: 1 error in alpha: idea.md: title is required"]);
+		assert.deepStrictEqual(humanSubmit([{ _tag: "Conflict", checkout: "alpha", paths: [] }]), [
+			"alpha: conflict: the remote branch moved while okfit pushed, so nothing was pushed; submit again later",
+		]);
 	});
 
 	it("keeps a value from forging a second line", () => {

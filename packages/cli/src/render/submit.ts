@@ -169,7 +169,7 @@ const humanLine = (outcome: SubmitOutcome): string => {
 			return `${name}: refused (${outcome.code}): ${oneLine(outcome.message)}`;
 		case "Conflict":
 			return outcome.paths.length === 0
-				? `${name}: conflict: the remote branch moved; submit again`
+				? `${name}: conflict: the remote branch moved while okfit pushed, so nothing was pushed; submit again later`
 				: `${name}: conflict in ${outcome.paths.map(oneLine).join(", ")}`;
 		case "Invalid":
 			return `${name}: invalid: ${oneLine(invalidMessage(outcome))}`;
