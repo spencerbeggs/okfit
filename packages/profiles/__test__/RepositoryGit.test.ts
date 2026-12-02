@@ -19,6 +19,14 @@ describe("RepositoryConfigRefusedError", () => {
 		assert.include(error.message, INCLUDE_HINT);
 	});
 
+	it("an include refused beside other keys keeps the general remedy and adds the include hint", () => {
+		const error = RepositoryConfigRefusedError.make({ directory: "/repo", keys: ["core.sshcommand", "include.path"] });
+		assert.strictEqual(
+			error.message,
+			`the git config of the repository at /repo sets core.sshcommand, include.path, which okfit will not run git under; remove or move those keys to run okfit there; for an include, ${INCLUDE_HINT}`,
+		);
+	});
+
 	it("any other key keeps the generic hint and no include hint", () => {
 		const error = RepositoryConfigRefusedError.make({ directory: "/repo", keys: ["core.sshcommand"] });
 		assert.notInclude(error.message, INCLUDE_HINT);

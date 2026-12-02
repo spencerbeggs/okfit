@@ -18,10 +18,15 @@ export class RepositoryConfigRefusedError extends Schema.TaggedError<RepositoryC
 ) {
 	override get message(): string {
 		// An include okfit cannot follow is the one refused key with a remedy short of deleting it; its value (the
-		// target) is never printed.
-		const hint = this.keys.some((key) => /^include(?:if)?\./i.test(key))
-			? "move the include's target outside the work tree, or remove the include"
-			: "remove or move those keys to run okfit there";
+		// target) is never printed. Other keys beside it keep the general remedy.
+		const include = (key: string) => /^include(?:if)?\./i.test(key);
+		const general = "remove or move those keys to run okfit there";
+		const moveInclude = "move the include's target outside the work tree, or remove the include";
+		const hint = !this.keys.some(include)
+			? general
+			: this.keys.every(include)
+				? moveInclude
+				: `${general}; for an include, ${moveInclude}`;
 		return `the git config of the repository at ${GitRemote.redactText(this.directory)} sets ${this.keys.join(", ")}, which okfit will not run git under; ${hint}`;
 	}
 
