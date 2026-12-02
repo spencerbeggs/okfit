@@ -26,7 +26,7 @@ const PLACEMENT_HINT =
  *
  * @internal
  */
-const resolveServed = (
+export const resolveServed = (
 	projectRoot: string,
 ): Effect.Effect<
 	{ readonly resolved: ResolvedProjectConfig; readonly placement: OwnBundlePlacement },
@@ -61,7 +61,7 @@ const resolveServed = (
 
 /**
  * Config resolution alone, with every failure collapsed to a `ToolRefusal`.
- * `describe_vocabulary` and `validate_bundle` use this; every other tool
+ * `describe_vocabulary` uses this (`validate_bundle` uses {@link resolveServed} for the placement); every other tool
  * goes through {@link loadToolContext}.
  *
  * The requirement union (`FileSystem.FileSystem | Path.Path | AppDirs | Xdg`)
