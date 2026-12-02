@@ -17,10 +17,10 @@ sources:
     title: The bundle set model slice 1 built.
 generated:
   by: okfit/claude-code
-  at: 2026-12-02T02:36:27Z
+  at: 2026-12-02T03:34:49Z
 x-okfit-integrity:
   generated:
-    body: 1ecb3f914f1a7c14
+    body: 4bffcb815c81427c
 ---
 
 # Several bundles, mounted bundles and visibility
@@ -104,10 +104,10 @@ Slice 3 is three pieces, each with its own design.
    and shell commands that read as writes. See [A PreToolUse guard denies agent
    writes into a read-only checkout](../decisions/access-guard-hook.md); it sits
    beside [the PostToolUse hook's scope](../decisions/posttooluse-hook-scope.md).
-2. **`okfit bundles submit`** and the `[contribute]` flows (built on `feat/bundles-submit`,
-   unreleased; issue 451): the engine, the CLI, a session-start line that reports
+2. **`okfit bundles submit`** and the `[contribute]` flows (built, awaiting release with piece 3;
+   issue 451): the engine, the CLI, a session-start line that reports
    each writable checkout's rules, a `Stop` reminder of unsubmitted edits and the
-   `okf-finalize` skill's submit step. It is released together with piece 3, not alone. See [`okfit
+   `okf-finalize` skill's submit step. See [`okfit
    bundles submit` carries a checkout's edits to its knowledge repository by the
    flow it declares](../decisions/bundles-submit-flow.md).
 3. **`settle`**, the generated-file auto-resolution and the monitor that runs it
