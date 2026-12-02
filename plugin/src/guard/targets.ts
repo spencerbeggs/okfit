@@ -9,6 +9,26 @@ export interface WriteTarget {
 	readonly cwd: string; // the directory it resolves against
 }
 
+/**
+ * What a write does to its target: `write` authors the whole file (`>`, `tee`, the `cp` destination), `edit` changes
+ * part of an existing one (`>>`, `tee -a`, `sed -i`, either side of `mv`), and `other` creates or removes a path
+ * without writing content into it (`rm`, `touch`, `ln`, `mkdir`).
+ */
+export type WriteKind = "write" | "edit" | "other";
+
+/** A write target with the kind of write. */
+export interface ClassifiedWriteTarget extends WriteTarget {
+	readonly kind: WriteKind;
+}
+
+export interface WriteTargetOptions {
+	/**
+	 * Variables whose plain expansion (`$NAME`, `${NAME}`, either inside double quotes) is replaced by the given value.
+	 * Every other expansion leaves its word unreadable, as before.
+	 */
+	readonly vars?: Readonly<Record<string, string>>;
+}
+
 /** A command longer than this is not parsed. */
 export const MAX_COMMAND_LENGTH = 262144;
 
@@ -98,11 +118,15 @@ const hasFlag = (parsed: ParsedArgs, ...names: ReadonlyArray<string>): boolean =
 const paths = (values: ReadonlyArray<Arg>): ReadonlyArray<string> =>
 	values.filter((value): value is string => value !== undefined && value !== "");
 
+type Kinded = ReadonlyArray<readonly [WriteKind, string]>;
+
+const as = (kind: WriteKind, values: ReadonlyArray<string>): Kinded => values.map((path) => [kind, path] as const);
+
 /** Operands of a command that writes or deletes every one of them. */
 const allOperands =
-	(spec: OptionSpec = {}) =>
-	(args: ReadonlyArray<Arg>): ReadonlyArray<string> =>
-		paths(parseArgs(args, spec).operands);
+	(kind: WriteKind, spec: OptionSpec = {}) =>
+	(args: ReadonlyArray<Arg>): Kinded =>
+		as(kind, paths(parseArgs(args, spec).operands));
 
 const targetDirectory = { short: "tS", long: ["--target-directory", "--suffix"] } as const;
 
@@ -114,53 +138,59 @@ const destinationOf = (parsed: ParsedArgs): ReadonlyArray<string> => {
 };
 
 /** `cp` and `ln`. */
-const destinationOnly = (spec: OptionSpec) => (args: ReadonlyArray<Arg>) => destinationOf(parseArgs(args, spec));
+const destinationOnly = (kind: WriteKind, spec: OptionSpec) => (args: ReadonlyArray<Arg>) =>
+	as(kind, destinationOf(parseArgs(args, spec)));
 
-const readMove = (args: ReadonlyArray<Arg>): ReadonlyArray<string> => {
-	const parsed = parseArgs(args, targetDirectory);
-	return paths([optionValue(parsed, "t", "--target-directory").value, ...parsed.operands]);
+const readTee = (args: ReadonlyArray<Arg>): Kinded => {
+	const parsed = parseArgs(args);
+	return as(hasFlag(parsed, "a", "--append") ? "edit" : "write", paths(parsed.operands));
 };
 
-const readInstall = (args: ReadonlyArray<Arg>): ReadonlyArray<string> => {
+const readMove = (args: ReadonlyArray<Arg>): Kinded => {
+	const parsed = parseArgs(args, targetDirectory);
+	return as("edit", paths([optionValue(parsed, "t", "--target-directory").value, ...parsed.operands]));
+};
+
+const readInstall = (args: ReadonlyArray<Arg>): Kinded => {
 	const parsed = parseArgs(args, {
 		short: "mogtS",
 		long: ["--mode", "--owner", "--group", "--target-directory", "--suffix", "--context"],
 	});
-	return hasFlag(parsed, "d", "--directory") ? paths(parsed.operands) : destinationOf(parsed);
+	return hasFlag(parsed, "d", "--directory") ? as("other", paths(parsed.operands)) : as("write", destinationOf(parsed));
 };
 
-const readDd = (args: ReadonlyArray<Arg>): ReadonlyArray<string> =>
-	paths(args.map((arg) => (arg?.startsWith("of=") ? arg.slice(3) : undefined)));
+const readDd = (args: ReadonlyArray<Arg>): Kinded =>
+	as("write", paths(args.map((arg) => (arg?.startsWith("of=") ? arg.slice(3) : undefined))));
 
-const readSed = (args: ReadonlyArray<Arg>): ReadonlyArray<string> => {
+const readSed = (args: ReadonlyArray<Arg>): Kinded => {
 	// BSD sed takes the backup suffix as a separate argument: `-i ''`.
 	const normalized = args.filter((arg, index) => !(arg === "" && args[index - 1] === "-i"));
 	const parsed = parseArgs(normalized, { short: "efl", long: ["--expression", "--file", "--line-length"], stop: "i" });
 	if (!hasFlag(parsed, "i", "--in-place") && !parsed.values.some(([name]) => name === "--in-place")) return [];
 	const scriptGiven = parsed.values.some(([name]) => ["e", "f", "--expression", "--file"].includes(name));
-	return paths(scriptGiven ? parsed.operands : parsed.operands.slice(1));
+	return as("edit", paths(scriptGiven ? parsed.operands : parsed.operands.slice(1)));
 };
 
-const readPerl = (args: ReadonlyArray<Arg>): ReadonlyArray<string> => {
+const readPerl = (args: ReadonlyArray<Arg>): Kinded => {
 	const parsed = parseArgs(args, { short: "eE", stop: "iMmFI" });
 	if (!hasFlag(parsed, "i")) return [];
 	const scriptGiven = parsed.values.some(([name]) => name === "e" || name === "E");
-	return paths(scriptGiven ? parsed.operands : parsed.operands.slice(1));
+	return as("edit", paths(scriptGiven ? parsed.operands : parsed.operands.slice(1)));
 };
 
 /** How each command's operands are read: its name (last path segment) to the paths it writes or deletes. */
-const OPERAND_READERS: Readonly<Record<string, (args: ReadonlyArray<Arg>) => ReadonlyArray<string>>> = {
-	tee: allOperands(),
-	cp: destinationOnly(targetDirectory),
+const OPERAND_READERS: Readonly<Record<string, (args: ReadonlyArray<Arg>) => Kinded>> = {
+	tee: readTee,
+	cp: destinationOnly("write", targetDirectory),
 	mv: readMove,
 	install: readInstall,
-	ln: destinationOnly(targetDirectory),
-	touch: allOperands({ short: "dtr", long: ["--date", "--reference", "--time"] }),
-	mkdir: allOperands({ short: "m", long: ["--mode", "--context"] }),
-	truncate: allOperands({ short: "sr", long: ["--size", "--reference", "--io-blocks"] }),
-	rm: allOperands(),
-	rmdir: allOperands(),
-	unlink: allOperands(),
+	ln: destinationOnly("other", targetDirectory),
+	touch: allOperands("other", { short: "dtr", long: ["--date", "--reference", "--time"] }),
+	mkdir: allOperands("other", { short: "m", long: ["--mode", "--context"] }),
+	truncate: allOperands("edit", { short: "sr", long: ["--size", "--reference", "--io-blocks"] }),
+	rm: allOperands("other"),
+	rmdir: allOperands("other"),
+	unlink: allOperands("other"),
 	dd: readDd,
 	sed: readSed,
 	perl: readPerl,
@@ -193,10 +223,73 @@ const shellCommandString = (args: ReadonlyArray<Arg>): string | undefined => {
 	return hasC ? args[i] : undefined;
 };
 
-/** Redirections that name a file: `>`, `>>`, `>|`, `&>`, `&>>`, `<>`, and `>&` when its target is not a descriptor. */
-const WRITING_OPERATORS: ReadonlySet<string> = new Set([">", ">>", ">|", "&>", "&>>", "<>", ">&"]);
+/**
+ * Redirections that name a file: `>`, `>>`, `>|`, `&>`, `&>>`, `<>`, and `>&` when its target is not a descriptor,
+ * with the kind of write each one is.
+ */
+const WRITING_OPERATORS: ReadonlyMap<string, WriteKind> = new Map([
+	[">", "write"],
+	[">|", "write"],
+	["&>", "write"],
+	[">&", "write"],
+	[">>", "edit"],
+	["&>>", "edit"],
+	["<>", "edit"],
+]);
 
 const literalOf = (word: ShellWord): Arg => Option.getOrUndefined(word.literal);
+
+type Vars = Readonly<Record<string, string>>;
+
+/** A variable part's value when it is a plain `$NAME` or `${NAME}` of a given variable. */
+const plainVariable = (part: { readonly expression: string; readonly raw: string }, vars: Vars): Arg => {
+	const name = part.expression;
+	if (!Object.hasOwn(vars, name)) return undefined;
+	return part.raw === `$${name}` || part.raw === `\${${name}}` ? vars[name] : undefined;
+};
+
+/**
+ * A word's text: its literal, or, when it has none, its parts with every plain expansion of a given variable
+ * replaced. `undefined` when any other part keeps it from being known.
+ */
+const textOf = (word: ShellWord, vars: Vars | undefined): Arg => {
+	const literal = literalOf(word);
+	if (literal !== undefined || vars === undefined) return literal;
+	let text = "";
+	for (const part of word.parts) {
+		switch (part.kind) {
+			case "bare":
+			case "singleQuoted":
+			case "ansiC":
+				text += part.value;
+				break;
+			case "variable": {
+				const value = plainVariable(part, vars);
+				if (value === undefined) return undefined;
+				text += value;
+				break;
+			}
+			case "doubleQuoted": {
+				// The part's value keeps each expansion's raw text; replace them in order.
+				let rest = part.value;
+				let out = "";
+				for (const expansion of part.expansions) {
+					if (expansion.kind !== "variable") return undefined;
+					const value = plainVariable(expansion, vars);
+					const at = rest.indexOf(expansion.raw);
+					if (value === undefined || at < 0) return undefined;
+					out += rest.slice(0, at) + value;
+					rest = rest.slice(at + expansion.raw.length);
+				}
+				text += out + rest;
+				break;
+			}
+			default:
+				return undefined;
+		}
+	}
+	return text;
+};
 
 const baseName = (name: string): string => name.slice(name.lastIndexOf("/") + 1);
 
@@ -241,22 +334,46 @@ const commandWord = (words: ReadonlyArray<ShellWord>): Arg => {
 	return undefined;
 };
 
-/** Whether the text between two segments holds a `)`: a group may have closed there. */
-const gapClosesGroup = (source: string, from: number, to: number): boolean => source.slice(from, to).includes(")");
+/** Whether a segment runs behind `coproc`: the word sits among the keywords before its command word. */
+const behindCoproc = (words: ReadonlyArray<ShellWord>): boolean => {
+	for (const word of words) {
+		const text = literalOf(word);
+		if (text === "coproc") return true;
+		if (text === undefined || !(COMPOUND_OPEN.has(text) || COMPOUND_NEUTRAL.has(text) || text === "time")) return false;
+	}
+	return false;
+};
+
+/**
+ * Whether the text between two segments holds a `)` outside a comment: a group may have closed there.
+ */
+const gapClosesGroup = (
+	source: string,
+	from: number,
+	to: number,
+	comments: ReadonlyArray<{ readonly start: number; readonly end: number }>,
+): boolean => {
+	for (let at = from; at < to; at++) {
+		if (source[at] !== ")") continue;
+		if (!comments.some((comment) => comment.start <= at && at < comment.end)) return true;
+	}
+	return false;
+};
 
 interface Collector {
-	readonly out: Array<WriteTarget>;
+	readonly out: Array<ClassifiedWriteTarget>;
 	readonly root: string;
+	readonly vars: Vars | undefined;
 }
 
-const emit = (collector: Collector, path: string | undefined, cwd: Cwd): void => {
+const emit = (collector: Collector, kind: WriteKind, path: string | undefined, cwd: Cwd): void => {
 	if (path === undefined || path === "") return;
 	if (cwd === undefined) {
 		if (!posix.isAbsolute(path)) return;
-		collector.out.push({ path, cwd: collector.root });
+		collector.out.push({ path, cwd: collector.root, kind });
 		return;
 	}
-	collector.out.push({ path, cwd });
+	collector.out.push({ path, cwd, kind });
 };
 
 /**
@@ -323,7 +440,7 @@ const collect = (source: string, cwd: Cwd, depth: number, collector: Collector):
 				before > 0 &&
 				depthNow >= before &&
 				dirty[before] === true &&
-				gapClosesGroup(nested.script.source, previous.end, segment.start);
+				gapClosesGroup(nested.script.source, previous.end, segment.start, nested.script.comments);
 			while (frames.length > depthNow + 1) {
 				frames.pop();
 				dirty.pop();
@@ -343,17 +460,19 @@ const collect = (source: string, cwd: Cwd, depth: number, collector: Collector):
 			const opens = commandWord(segment.words) === "[[";
 			const touchesTest = inTest || opens;
 			if (opens) inTest = true;
-			if (segment.words.some((word) => literalOf(word) === "]]")) inTest = false;
+			// Only an unquoted `]]` closes the test: a quoted one is an operand.
+			if (segment.words.some((word) => word.raw === "]]")) inTest = false;
 			for (const redirection of touchesTest ? [] : segment.redirections) {
-				if (!WRITING_OPERATORS.has(redirection.operator) || redirection.target.kind !== "word") continue;
-				const target = literalOf(redirection.target);
+				const kind = WRITING_OPERATORS.get(redirection.operator);
+				if (kind === undefined || redirection.target.kind !== "word") continue;
+				const target = textOf(redirection.target, collector.vars);
 				if (redirection.operator === ">&" && target !== undefined && /^(\d+|-)$/.test(target)) continue;
-				emit(collector, target, current);
+				emit(collector, kind, target, current);
 			}
 
 			const command = ShellCommand.fromSegment(segment);
 			const name = Option.getOrUndefined(command.name);
-			const args = command.args.map(literalOf);
+			const args = command.args.map((word) => textOf(word, collector.vars));
 			const operator = Option.getOrUndefined(segment.operator);
 			if (name !== undefined) {
 				const base = baseName(name);
@@ -362,7 +481,7 @@ const collect = (source: string, cwd: Cwd, depth: number, collector: Collector):
 					const subshell =
 						["|", "|&", "&"].includes(operator ?? "") ||
 						["|", "|&"].includes(previousOperator ?? "") ||
-						segment.words.some((word) => literalOf(word) === "coproc");
+						behindCoproc(segment.words);
 					if (!subshell && command.wrappers.length === 0) {
 						if (nesting > 0) {
 							poisoned = true;
@@ -381,7 +500,7 @@ const collect = (source: string, cwd: Cwd, depth: number, collector: Collector):
 					if (text !== undefined && depth < MAX_NESTING && !collect(text, current, depth + 1, collector)) return false;
 				} else {
 					const reader = OPERAND_READERS[base];
-					if (reader !== undefined) for (const path of reader(args)) emit(collector, path, current);
+					if (reader !== undefined) for (const [kind, path] of reader(args)) emit(collector, kind, path, current);
 				}
 			}
 			previous = segment;
@@ -396,13 +515,24 @@ const collect = (source: string, cwd: Cwd, depth: number, collector: Collector):
 const evalString = (args: ReadonlyArray<Arg>): string | undefined =>
 	args.length > 0 && args.every((arg): arg is string => arg !== undefined) ? args.join(" ") : undefined;
 
-/** The paths a shell command can be read as writing or deleting. Never throws; unreadable parts contribute nothing. */
-export const writeTargets = (command: string, cwd: string): ReadonlyArray<WriteTarget> => {
+/**
+ * The paths a shell command can be read as writing or deleting, each with the kind of write. Never throws;
+ * unreadable parts contribute nothing.
+ */
+export const classifiedWriteTargets = (
+	command: string,
+	cwd: string,
+	options: WriteTargetOptions = {},
+): ReadonlyArray<ClassifiedWriteTarget> => {
 	if (command.length > MAX_COMMAND_LENGTH) return [];
 	try {
-		const collector: Collector = { out: [], root: cwd };
+		const collector: Collector = { out: [], root: cwd, vars: options.vars };
 		return collect(command, cwd, 0, collector) ? collector.out : [];
 	} catch {
 		return [];
 	}
 };
+
+/** The paths a shell command can be read as writing or deleting. Never throws; unreadable parts contribute nothing. */
+export const writeTargets = (command: string, cwd: string): ReadonlyArray<WriteTarget> =>
+	classifiedWriteTargets(command, cwd).map(({ path, cwd: dir }) => ({ path, cwd: dir }));
