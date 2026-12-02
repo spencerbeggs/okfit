@@ -606,7 +606,8 @@ layer(NetworkPlumbingLive)("MountPlumbing: a remote that refuses", (it) => {
 			}),
 		);
 
-	assertRefused("no such repository (file://)", Effect.succeed("file:///nonexistent/okfit-none.git"));
+	// A network-looking address the user-scope rewrite maps to a missing local path: git refuses it after the pre-check.
+	assertRefused("no such repository (file://)", Effect.succeed(networkUrl("/nonexistent/okfit-none.git")));
 	assertRefused(
 		"unreachable https",
 		Effect.map(closedPort, (port) => `https://127.0.0.1:${port}/x/y.git`),

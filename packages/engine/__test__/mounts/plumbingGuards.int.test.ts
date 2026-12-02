@@ -637,7 +637,7 @@ layer(NetworkPlumbingLive)("MountPlumbing: messages carry no credentials and no 
 			const port = yield* closedPort;
 			const cases: ReadonlyArray<readonly [string, RegExp]> = [
 				[
-					"file:///nonexistent/okfit-none.git",
+					networkUrl("/nonexistent/okfit-none.git"),
 					/^fatal: '\/nonexistent\/okfit-none\.git' does not appear to be a git repository$/,
 				],
 				[

@@ -54,8 +54,12 @@ describe("okfit bundles submit", () => {
 				git(sandbox.cwd, ["add", "-A"]);
 				git(sandbox.cwd, ["commit", "-qm", "consumer"]);
 			});
+			// `bundles mount` refuses a local address before cloning, so the checkout is cloned by hand: submit's own
+			// refusal is what this proves.
 			const mounted = yield* run(sandbox, ["bundles", "mount"]);
 			assert.strictEqual(mounted.exitCode, 0, mounted.stderr);
+			assert.include(`${mounted.stdout}${mounted.stderr}`, "remote.origin.url");
+			git(sandbox.cwd, ["clone", "-q", remote.fileUrl, "kb"]);
 			yield* Effect.promise(async () => {
 				await mkdir(join(sandbox.cwd, "kb", "alpha"), { recursive: true });
 				await writeFile(join(sandbox.cwd, "kb", "alpha", "a.md"), note("\n\nMore."));

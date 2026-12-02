@@ -1,6 +1,5 @@
 import type { NotARepositoryError, SparseCheckoutSetResult, SubmoduleState, UnknownRefError } from "@effected/git";
 import { Git, GitCommandError, GitRef, GitRemote, Gitmodules, SparseCheckoutState } from "@effected/git";
-import { inConsumerRepository } from "@okfit/profiles";
 import { Context, Effect, FileSystem, Layer, Option, Path, Result, Schema } from "effect";
 
 /**
@@ -205,12 +204,6 @@ export class MountGitError extends Schema.TaggedError<MountGitError>()("MountGit
 	checkout: Schema.String,
 	operation: Schema.String,
 	message: Schema.String,
-	/**
-	 * Set when the kit's untrusted mode refused the step for the checkout's own config (`reason: "repository-config"`):
-	 * the refused key names, credentials redacted, never values. `mount` and `update` answer such a failure as a
-	 * `local-config` skip.
-	 */
-	keys: Schema.optionalKey(Schema.Array(Schema.String)),
 }) {}
 
 /**
@@ -224,13 +217,6 @@ export class MountGitError extends Schema.TaggedError<MountGitError>()("MountGit
  * never inspected); the fetch below states it explicitly too.
  */
 const inCheckout = Git.withRunOptions({ untrusted: { reuse: "scope" } });
-
-/**
- * The kit's untrusted mode in its pin form (the run options the consumer's own repository is read with), for the one
- * step that must run in a checkout the strict form now refuses because okfit's own call made git write a key it does
- * not admit (`index.sparse`, see `dropSparseIndexKey`).
- */
-const pinnedInCheckout = inConsumerRepository;
 
 /** The gitlink stage runs in the consumer's repository but touches the nested one: no hook and no fsmonitor of either. */
 const stagingOnly = Git.withRunOptions({ config: { "core.hooksPath": "/dev/null", "core.fsmonitor": "false" } });
@@ -290,6 +276,10 @@ const VALUE_RULES: ReadonlyArray<readonly [RegExp, RegExp]> = [
 	// An interactive rebase opens the repository's editor (`core.editor`, `sequence.editor`): a program it names.
 	[/^(pull\.rebase|branch\..+\.rebase)$/is, /^\s*(i|interactive)\s*$/i],
 ];
+
+/** A local repository address (a path or a `file://` URL), as the kit parses it. */
+const isLocalAddress = (url: string): boolean =>
+	Option.isSome(Option.flatMap(GitRemote.parse(url), GitRemote.localPath));
 
 /** The `local-config` skip's detail: up to five key names and a count, never a value. */
 const localConfigDetail = (keys: ReadonlyArray<string>): Option.Option<string> =>
@@ -376,8 +366,6 @@ interface SparseStep {
 	/** Set when the change was not made, and why. */
 	readonly skip: Option.Option<{ readonly reason: MountSkipReason; readonly detail: Option.Option<string> }>;
 	readonly detail: Option.Option<string>;
-	/** Set when sparse was disabled: the checkout's git directory, whose worktree config git then wrote `index.sparse` into. */
-	readonly disabledIn?: string;
 }
 
 const make = Effect.gen(function* () {
@@ -388,15 +376,8 @@ const make = Effect.gen(function* () {
 	/** Strips credentials and the checkout's own absolute paths from text a caller will read. */
 	const scrubber = (spec: MountSpec) => (text: string) =>
 		redactUrl(text).split(spec.path).join("<checkout>").split(spec.superproject).join("<superproject>");
-	const fail = (spec: MountSpec, operation: string) => (cause: { readonly message: string }) => {
-		const keys = kitRefusedKeys(cause);
-		return new MountGitError({
-			checkout: spec.path,
-			operation,
-			message: scrubber(spec)(cause.message),
-			...(keys === undefined ? {} : { keys }),
-		});
-	};
+	const fail = (spec: MountSpec, operation: string) => (cause: { readonly message: string }) =>
+		new MountGitError({ checkout: spec.path, operation, message: scrubber(spec)(cause.message) });
 	const refuse = (spec: MountSpec, message: string) =>
 		Effect.fail(new MountGitError({ checkout: spec.path, operation: "validate", message }));
 
@@ -888,21 +869,6 @@ const make = Effect.gen(function* () {
 			return { flagged, ignored };
 		});
 
-	/**
-	 * `git sparse-checkout disable` writes `index.sparse = false` into the checkout's worktree config, a key the kit's
-	 * allow-list does not admit, so the checkout okfit just changed would be refused from then on (the kit's own
-	 * `sparseCheckoutDisable` trips over it on its second spawn, see `applySparse`). The key says only
-	 * that the index is not sparse (git's default), so it is removed again, from the worktree file okfit's own call
-	 * wrote. Both steps run under the kit's pin form ({@link pinnedInCheckout}): the strict form refuses the checkout
-	 * once the key is there, and the pins still keep its programs off.
-	 */
-	const dropSparseIndexKey = (spec: MountSpec, gitDir: string): Effect.Effect<void, MountGitError> =>
-		Effect.gen(function* () {
-			const entries = yield* git.configList(spec.path, { scope: "worktree" });
-			if (!entries.some((entry) => entry.key.toLowerCase() === "index.sparse")) return;
-			yield* git.configUnset(spec.path, "index.sparse", { file: path.join(gitDir, "config.worktree"), all: true });
-		}).pipe(pinnedInCheckout, Effect.mapError(fail(spec, "sparse-index")));
-
 	/** What a sparse change did: skipped (dirty, or it would delete ignored files), and what git left behind. */
 	const applySparse = (
 		spec: MountSpec,
@@ -919,21 +885,8 @@ const make = Effect.gen(function* () {
 			if (Option.isNone(spec.sparse)) {
 				if (!current.enabled) return nothing;
 				if (dirty) return skipFor("dirty", why);
-				const gitDir = yield* git.gitDir(spec.path).pipe(Effect.mapError(fail(spec, "git-dir")));
-				yield* git.sparseCheckoutDisable(spec.path).pipe(
-					// The kit's disable is two spawns: `sparse-checkout disable`, which writes `index.sparse = false`, then an
-					// unset of `extensions.worktreeConfig`, whose discovery the strict mode refuses for that very key. The
-					// disable has happened by then; `dropSparseIndexKey` removes the key, and the extension stays on.
-					Effect.catchIf(
-						(error) =>
-							error._tag === "GitCommandError" &&
-							error.reason === "repository-config" &&
-							(error.keys ?? []).every((key) => key.toLowerCase() === "index.sparse"),
-						() => Effect.void,
-					),
-					Effect.mapError(fail(spec, "sparse-disable")),
-				);
-				return { ...nothing, disabledIn: gitDir };
+				yield* git.sparseCheckoutDisable(spec.path).pipe(Effect.mapError(fail(spec, "sparse-disable")));
+				return nothing;
 			}
 			// The kit normalises as git does: trailing, doubled and leading slashes, duplicates and covered entries.
 			const wanted = SparseCheckoutState.canonicalCone(spec.sparse.value);
@@ -979,11 +932,7 @@ const make = Effect.gen(function* () {
 						? Option.none<string>()
 						: Option.some(`left in place outside the sparse selection: ${left.join(", ")}`),
 			};
-		}).pipe(
-			inCheckout,
-			// Outside the strict scope: a nested pin scope would not relax it.
-			Effect.tap((step) => (step.disabledIn === undefined ? Effect.void : dropSparseIndexKey(spec, step.disabledIn))),
-		);
+		}).pipe(inCheckout);
 
 	const addExclude = (spec: MountSpec) =>
 		Option.match(relativeInside(spec), {
@@ -1206,6 +1155,19 @@ const make = Effect.gen(function* () {
 			return yield* withSparse(spec, action, false, Option.none(), true);
 		});
 
+	/**
+	 * A checkout okfit would make from a local address (a path or `file://`) names it as `remote.origin.url`, which the
+	 * kit's untrusted mode refuses (network remotes only), so every later read in it would be refused: it is skipped
+	 * `local-config` before anything is cloned, initialised or staged.
+	 */
+	const localOriginSkip = (spec: MountSpec) =>
+		finish(spec, "skipped", {
+			reason: "local-config",
+			detail: Option.some(
+				"the checkout would name a local address as remote.origin.url, which okfit's untrusted git refuses; declare a network URL (a local repository can be reached through your own url.<base>.insteadOf)",
+			),
+		});
+
 	const mountClone = (spec: MountSpec, state: MountState) =>
 		Effect.gen(function* () {
 			if (state._tag === "Repository") {
@@ -1217,6 +1179,7 @@ const make = Effect.gen(function* () {
 			// A directory of other things, or a file or FIFO where the checkout goes, is not ours: decided from the state
 			// read above, before any git command runs.
 			if (state._tag === "Directory") return yield* finish(spec, "skipped", { reason: "not-a-repository" });
+			if (isLocalAddress(spec.url)) return yield* localOriginSkip(spec);
 			const cloned = yield* refusable(
 				spec,
 				git.clone(spec.superproject, {
@@ -1269,11 +1232,12 @@ const make = Effect.gen(function* () {
 			// `submodule update --init` clones from the superproject's CONFIG url when it is set, not from `.gitmodules`: a
 			// rewritten `submodule.<name>.url` redirects the clone. A superproject-local `url.*.insteadOf` is the
 			// consumer's own choice and stays trusted (it is not compared here).
+			let configuredUrl: Option.Option<string> = Option.none();
 			if (Option.isSome(registered)) {
-				const configured = yield* git
+				configuredUrl = yield* git
 					.configGet(spec.superproject, `submodule.${registered.value.entry.name}.url`)
 					.pipe(Effect.mapError(fail(spec, "config-get")));
-				if (Option.isSome(configured) && !(yield* sameRemote(configured.value, spec.url))) {
+				if (Option.isSome(configuredUrl) && !(yield* sameRemote(configuredUrl.value, spec.url))) {
 					return yield* finish(spec, "skipped", { reason: "url-mismatch" });
 				}
 			}
@@ -1295,6 +1259,11 @@ const make = Effect.gen(function* () {
 			const busy = yield* projectBusy(spec);
 			if (Option.isSome(busy)) return yield* finish(spec, "skipped", { reason: "in-progress", detail: busy });
 			if (Option.isSome(registered)) {
+				// The address the init clones from: the superproject's config url when set, else the registered one resolved.
+				const cloneFrom = Option.isSome(configuredUrl)
+					? configuredUrl.value
+					: yield* registeredUrl(spec, registered.value.entry.url);
+				if (isLocalAddress(cloneFrom)) return yield* localOriginSkip(spec);
 				const updated = yield* refusable(
 					spec,
 					git.submoduleUpdate(spec.superproject, { init: true, paths: [relative] }),
@@ -1303,6 +1272,7 @@ const make = Effect.gen(function* () {
 					return yield* finish(spec, "unavailable", { detail: Option.some(updated.failure) });
 				return yield* withSparse(spec, "initialized", false, Option.none(), true);
 			}
+			if (isLocalAddress(spec.url)) return yield* localOriginSkip(spec);
 			const pathExisted = yield* exists(spec, spec.path);
 			const modulesBefore = new Set<string>();
 			for (const dir of yield* moduleDirs(spec, spec.name)) if (yield* exists(spec, dir)) modulesBefore.add(dir);
@@ -1337,22 +1307,11 @@ const make = Effect.gen(function* () {
 			return yield* withSparse(spec, "added", false, Option.none(), true);
 		});
 
-	/**
-	 * A step the kit's untrusted mode refused for the checkout's own config (one okfit just cloned or initialised from a
-	 * local address, or one changed under the run) is a `local-config` skip, as the state read would have answered.
-	 */
-	const refusedAsSkip = (spec: MountSpec) => (error: MountGitError) =>
-		error.keys === undefined
-			? Effect.fail(error)
-			: finish(spec, "skipped", { reason: "local-config", detail: localConfigDetail(error.keys) });
-
 	const mount = Effect.fn("MountPlumbing.mount")(function* (spec: MountSpec) {
 		yield* validate(spec);
 		// The state read comes first, so a checkout the untrusted mode cannot be applied to stops before any write.
 		const state = yield* readState(spec);
-		return yield* (spec.kind === "clone" ? mountClone(spec, state) : mountSubmodule(spec, state)).pipe(
-			Effect.catchTag("MountGitError", refusedAsSkip(spec)),
-		);
+		return yield* spec.kind === "clone" ? mountClone(spec, state) : mountSubmodule(spec, state);
 	});
 
 	const update = Effect.fn("MountPlumbing.update")(function* (spec: MountSpec) {
@@ -1365,7 +1324,7 @@ const make = Effect.gen(function* () {
 		// Nothing there is not "a directory that is no repository": `mount` is what puts it there.
 		if (state._tag === "Missing") return yield* finish(spec, "skipped", { reason: "not-mounted" });
 		if (state._tag !== "Repository") return yield* finish(spec, "skipped", { reason: "not-a-repository" });
-		return yield* advance(spec, state).pipe(Effect.catchTag("MountGitError", refusedAsSkip(spec)));
+		return yield* advance(spec, state);
 	});
 
 	return {

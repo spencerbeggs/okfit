@@ -128,18 +128,9 @@ const ALLOWED: ReadonlyArray<readonly [string, string]> = [
 	["init.defaultBranch", "main"],
 ];
 
-/** The keys of {@link ALLOWED} the kit's own allow-list refuses (round 3): okfit's list admits them, the pair does not. */
-const KIT_REFUSED: ReadonlySet<string> = new Set([
-	"core.eol",
-	"core.safecrlf",
-	"index.sparse",
-	"index.version",
-	"pull.ff",
-	"init.defaultBranch",
-]);
-
 layer(PlumbingLive)("MountPlumbing: the keys a person may set on a checkout do not skip it", (it) => {
-	for (const [key, value] of ALLOWED.filter(([key]) => !KIT_REFUSED.has(key))) {
+	// Both layers admit every one of these (the kit's own list since round 5).
+	for (const [key, value] of ALLOWED) {
 		it.effect(`${key} is allowed: update still fast-forwards`, () =>
 			Effect.gen(function* () {
 				const plumbing = yield* MountPlumbing;
@@ -150,25 +141,6 @@ layer(PlumbingLive)("MountPlumbing: the keys a person may set on a checkout do n
 				yield* w.remote.push({ "a/new.md": "n\n" }, "more");
 				assert.deepStrictEqual(repo(yield* plumbing.inspect(spec, { fetch: false })).localConfig, [], key);
 				assert.strictEqual((yield* plumbing.update(spec)).action, "fast-forwarded");
-			}),
-		);
-	}
-
-	// okfit's own list admits these, the kit's allow-list (the first layer of its untrusted mode) does not: the checkout is
-	// skipped `local-config` with the key named, the kit's refusal read as the answer. The pair of lists is the stricter one.
-	for (const [key, value] of ALLOWED.filter(([key]) => KIT_REFUSED.has(key))) {
-		it.effect(`${key} is on okfit's list but the kit refuses it: skipped local-config, key named`, () =>
-			Effect.gen(function* () {
-				const plumbing = yield* MountPlumbing;
-				const w = yield* makeWorld;
-				const spec = cloneSpec(w);
-				yield* plumbing.mount(spec);
-				gitOut(spec.path, ["config", "--local", key, value]);
-				yield* w.remote.push({ "a/new.md": "n\n" }, "more");
-				assert.deepStrictEqual(repo(yield* plumbing.inspect(spec, { fetch: false })).localConfig, [key.toLowerCase()]);
-				const out = yield* plumbing.update(spec);
-				assert.strictEqual(reasonOf(out), "local-config");
-				assert.include(detailOf(out), key.toLowerCase());
 			}),
 		);
 	}

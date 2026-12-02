@@ -377,6 +377,29 @@ layer(submitPlatform)("submitCheckouts", (it) => {
 		}).pipe(Effect.provide(github.layer));
 	});
 
+	it.effect(
+		"a local origin beside another refused key is Refused(untrusted-config), naming both, nothing touched",
+		() => {
+			const github = fakeGitHub();
+			return Effect.gen(function* () {
+				const world = yield* makeWorld("", { localOrigin: true });
+				yield* GitFixture.git(world.checkout, ["config", "--local", "commit.template", ".gitmessage"]);
+				yield* world.write("alpha/idea.md", NOTE("\n\nMore."));
+				const before = yield* repoState(world.checkout);
+				const outcome = only(yield* submitCheckouts(yield* world.set, optionsFor("fix-a")));
+				assert.strictEqual(outcome._tag, "Refused", JSON.stringify(outcome));
+				if (outcome._tag === "Refused") {
+					assert.strictEqual(outcome.code, "untrusted-config");
+					assert.include(outcome.message, "remote.origin.url");
+					assert.include(outcome.message, "commit.template");
+				}
+				assert.deepStrictEqual(yield* repoState(world.checkout), before);
+				assert.deepStrictEqual(yield* world.remoteHeads, ["main"]);
+				assert.strictEqual(github.counter.connects, 0);
+			}).pipe(Effect.provide(github.layer));
+		},
+	);
+
 	it.effect("--check touches nothing and calls nothing, and says it would submit", () => {
 		const github = fakeGitHub();
 		return Effect.gen(function* () {

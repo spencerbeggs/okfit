@@ -3,7 +3,7 @@
 // (`utils/network.ts`), no network. Each checkout declares its `repo` as `owner/name` (the identity) and that address in
 // the `url` key, exactly as a consumer would.
 
-import { existsSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import { assert, layer } from "@effect/vitest";
@@ -98,42 +98,45 @@ layer(PlumbingLive)("checkouts over real git", (it) => {
 		}),
 	);
 
-	it.effect(
-		"a clone declared by its local file:// url is cloned, then skipped local-config: the kit refuses a local origin",
-		() =>
+	for (const kind of ["clone", "submodule"] as const) {
+		it.effect(`a ${kind} declared by its local file:// url is skipped local-config before anything is written`, () =>
 			Effect.gen(function* () {
 				const w = yield* makeWorld;
-				const remote = yield* makeRemote(w.dir, bundleFiles("clone-docs"), { name: "localremote" });
+				const remote = yield* makeRemote(w.dir, bundleFiles("local-docs"), { name: "localremote" });
 				yield* writeTree(w.superRoot, {
 					"okfit.toml": checkoutToml(
-						"clonec",
-						"vendor/clonec",
-						`kind = "clone"\nbundles = ["clone-docs"]\nurl = "${remote.url}"`,
+						"localc",
+						"vendor/localc",
+						`kind = "${kind}"\nbundles = ["local-docs"]\nurl = "${remote.url}"`,
 					),
 				});
+				const before = gitOut(w.superRoot, ["status", "--porcelain", "--untracked-files=all"]);
+				const exclude = join(w.superRoot, ".git", "info", "exclude");
+				const excludeBefore = existsSync(exclude) ? readFileSync(exclude, "utf8") : "";
+				// The checkout would name the local address as its origin, which the kit's untrusted mode refuses: the skip
+				// comes before the clone or the submodule add, so nothing lands anywhere.
 				const mounted = yield* mountCheckouts(yield* setAt(w.superRoot), { names: [] });
-				// The clone runs before the checkout exists, outside the mode; everything after it runs inside, where the
-				// kit's untrusted mode refuses a checkout whose own `remote.origin.url` is a local address.
-				assert.strictEqual(
-					gitOut(join(w.superRoot, "vendor", "clonec"), ["rev-parse", "--is-inside-work-tree"]),
-					"true",
-				);
 				assert.deepStrictEqual(
-					mounted.map((r) => [Option.getOrUndefined(r.reason), Option.isNone(r.error)]),
-					[["local-config", true]],
+					mounted.map((r) => [
+						Option.getOrUndefined(r.action),
+						Option.getOrUndefined(r.reason),
+						Option.isNone(r.error),
+					]),
+					[["skipped", "local-config", true]],
 					"a skip, never an error",
 				);
-				const updated = yield* updateCheckouts(yield* setAt(w.superRoot), { names: [] });
-				assert.deepStrictEqual(
-					updated.map((r) => Option.getOrUndefined(r.reason)),
-					["local-config"],
-				);
 				assert.include(
-					Option.getOrElse(updated[0]?.detail ?? Option.none<string>(), () => ""),
+					Option.getOrElse(mounted[0]?.detail ?? Option.none<string>(), () => ""),
 					"remote.origin.url",
 				);
+				assert.isFalse(existsSync(join(w.superRoot, "vendor", "localc")), "nothing was cloned");
+				assert.isFalse(existsSync(join(w.superRoot, ".git", "modules", "localc")), "no module directory");
+				assert.isFalse(existsSync(join(w.superRoot, ".gitmodules")), "nothing registered");
+				assert.strictEqual(gitOut(w.superRoot, ["status", "--porcelain", "--untracked-files=all"]), before);
+				assert.strictEqual(existsSync(exclude) ? readFileSync(exclude, "utf8") : "", excludeBefore);
 			}),
-	);
+		);
+	}
 
 	it.effect("a submodule outside the project root, or through a link that leaves it, writes nothing there", () =>
 		Effect.gen(function* () {
