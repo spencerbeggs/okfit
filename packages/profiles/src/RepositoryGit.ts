@@ -1,34 +1,107 @@
-import { Git } from "@effected/git";
-import type { Effect } from "effect";
+import { Git, GitCommandError, GitRemote } from "@effected/git";
+import { Context, Effect, Schema } from "effect";
 
 /**
- * The run options for git okfit runs in the consumer's OWN repository, read-only: `@effected/git`'s untrusted mode in
- * its pin form (`repositoryConfig: "pin"`), discovery read once per wrapped scope. Every program the repository's
- * config could start (fsmonitor, hooks, filters, drivers, aliases, signing and credential programs) is pinned off,
- * but its other keys are left alone, so an ordinary repository (a commit template, an editor extension's branch notes,
- * a tool's own section) is read rather than refused. The mode still refuses what no pin reaches: an `include.*` or
- * `includeIf.*` directive and `core.sshCommand`, as a `GitCommandError` with `kind: "refused"`,
- * `reason: "repository-config"` and the key names in `keys`.
- *
- * A read wrapped in {@link inDeclaredCheckout} as well keeps the strict allow-list: the kit relaxes the first layer
- * only while every scope that turns the mode on asks for `"pin"`.
+ * The kit's untrusted mode refused to run git in a repository for its own config (local or worktree scope). `keys` are
+ * the refused key names, credentials redacted, deduplicated and sorted; values are never carried. `directory` is the
+ * directory git was asked to run in. The message never repeats the kit's own text, which names the internal discovery
+ * command and the raw keys.
  *
  * @public
  */
-export const inConsumerRepository: <A, E, R>(self: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R> =
-	Git.withRunOptions({
-		untrusted: { reuse: "scope", repositoryConfig: "pin" },
+export class RepositoryConfigRefusedError extends Schema.TaggedError<RepositoryConfigRefusedError>()(
+	"RepositoryConfigRefusedError",
+	{
+		directory: Schema.String,
+		keys: Schema.Array(Schema.String),
+	},
+) {
+	override get message(): string {
+		return `the git config of the repository at ${GitRemote.redactText(this.directory)} sets ${this.keys.join(", ")}, which okfit will not run git under; remove or move those keys to run okfit there`;
+	}
+}
+
+/**
+ * The refused key names of a kit refusal (`GitCommandError`, `kind: "refused"`, `reason: "repository-config"`),
+ * credentials redacted, deduplicated and sorted; `undefined` for any other failure.
+ *
+ * @public
+ */
+export const refusedRepositoryKeys = (cause: unknown): ReadonlyArray<string> | undefined =>
+	cause instanceof GitCommandError && cause.reason === "repository-config"
+		? [...new Set((cause.keys ?? []).map((key) => GitRemote.redactText(key)))].sort()
+		: undefined;
+
+/**
+ * Whose repository the git reads of a scope run in. `consumer`: the consumer's own repository, which okfit reads in the
+ * pin form of the kit's untrusted mode. `checkout`, the default: anything else, read under the kit's strict
+ * allow-list. `sealed` scopes cannot be granted `consumer` again from inside (a declared checkout's content, a submit
+ * replay tree).
+ *
+ * @public
+ */
+export interface RepositoryTrustValue {
+	readonly consumer: boolean;
+	readonly sealed: boolean;
+}
+
+/**
+ * The trust a bundle-repository read runs under, read by {@link inBundleRepository}. It defaults to strict: a read
+ * nobody granted `consumer` fails closed.
+ *
+ * @public
+ */
+export const RepositoryTrust: Context.Reference<RepositoryTrustValue> = Context.Reference<RepositoryTrustValue>(
+	"@okfit/profiles/RepositoryTrust",
+	{ defaultValue: () => ({ consumer: false, sealed: false }) },
+);
+
+const pin = Git.withRunOptions({ untrusted: { reuse: "scope", repositoryConfig: "pin" } });
+const strict = Git.withRunOptions({ untrusted: { reuse: "scope" } });
+
+/**
+ * Runs a read-only git segment in the repository a bundle sits in, under the kit's untrusted mode: its pin form when
+ * the scope was granted {@link asConsumerRepository} (an ordinary repository's own keys are read, every program its
+ * config names stays pinned, an `include.*`, `includeIf.*` or `core.sshCommand` is refused), its strict allow-list
+ * otherwise. A refusal for the repository's own config fails with {@link RepositoryConfigRefusedError}, the keys
+ * redacted; discovery is read once per wrapped segment.
+ *
+ * @public
+ */
+export const inBundleRepository = <A, E, R>(
+	self: Effect.Effect<A, E, R>,
+): Effect.Effect<A, E | RepositoryConfigRefusedError, R> =>
+	Effect.gen(function* () {
+		const trust = yield* RepositoryTrust;
+		return yield* (trust.consumer && !trust.sealed ? pin(self) : strict(self)).pipe(
+			Effect.catchIf(
+				(error): error is E & GitCommandError => refusedRepositoryKeys(error) !== undefined,
+				(error) =>
+					Effect.fail(
+						new RepositoryConfigRefusedError({ directory: error.cwd, keys: refusedRepositoryKeys(error) ?? [] }),
+					),
+			),
+		);
 	});
 
 /**
- * The run options for git okfit runs inside a declared checkout (another repository's content): `@effected/git`'s
- * untrusted mode with its default `repositoryConfig: "refuse"`, which holds the checkout's own config to the kit's
- * allow-list. Wrapped around a read that uses {@link inConsumerRepository}, it restores the allow-list for that read.
+ * Grants a scope's bundle-repository reads the pin form: call it only where the code knows the git root is the
+ * consumer's own repository (a bundle the resolver placed in no declared checkout). Inside {@link asDeclaredCheckout}
+ * the grant is ignored.
  *
  * @public
  */
-export const inDeclaredCheckout: <A, E, R>(self: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R> = Git.withRunOptions(
-	{
-		untrusted: { reuse: "scope" },
-	},
-);
+export const asConsumerRepository = <A, E, R>(self: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
+	Effect.gen(function* () {
+		const trust = yield* RepositoryTrust;
+		return yield* trust.sealed ? self : Effect.provideService(self, RepositoryTrust, { consumer: true, sealed: false });
+	});
+
+/**
+ * Seals a scope as a declared checkout's content: every bundle-repository read inside runs under the kit's strict
+ * allow-list, whatever a nested scope grants.
+ *
+ * @public
+ */
+export const asDeclaredCheckout = <A, E, R>(self: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
+	Effect.provideService(self, RepositoryTrust, { consumer: false, sealed: true });

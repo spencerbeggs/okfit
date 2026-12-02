@@ -7,6 +7,7 @@ import type { Digest } from "effect/crypto";
 import type { ConceptOutsideRepositoryError } from "./Derivation.js";
 import { Derivation } from "./Derivation.js";
 import type { GitHistory, GitHistoryError } from "./GitHistory.js";
+import type { RepositoryConfigRefusedError } from "./RepositoryGit.js";
 
 const encodeAt = Schema.encodeSync(Timestamp);
 
@@ -70,7 +71,12 @@ export class Provenance {
 		options?: { readonly skipGitTier?: boolean },
 	) => Effect.Effect<
 		ReadonlyArray<Diagnostic>,
-		GitHistoryError | GitCommandError | UnknownRefError | ConceptOutsideRepositoryError | PlatformError.PlatformError,
+		| GitHistoryError
+		| GitCommandError
+		| UnknownRefError
+		| ConceptOutsideRepositoryError
+		| RepositoryConfigRefusedError
+		| PlatformError.PlatformError,
 		Git | GitHistory | FileSystem.FileSystem | Path.Path | Digest.Digest
 	> = Effect.fn("Provenance.lint")(function* (
 		bundle: LoadedBundle,

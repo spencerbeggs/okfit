@@ -12,7 +12,8 @@ import { Canonical } from "./Canonical.js";
 import type { GitHistoryError, PathHistoryEntry } from "./GitHistory.js";
 import { GitHistory } from "./GitHistory.js";
 import { body } from "./internal/body.js";
-import { inConsumerRepository } from "./RepositoryGit.js";
+import type { RepositoryConfigRefusedError } from "./RepositoryGit.js";
+import { inBundleRepository } from "./RepositoryGit.js";
 
 /**
  * Who is writing now. Explicit, never read from the environment (P-16).
@@ -133,6 +134,7 @@ export type GeneratedAtError =
 	| NotARepositoryError
 	| UnknownRefError
 	| ConceptOutsideRepositoryError
+	| RepositoryConfigRefusedError
 	| PlatformError.PlatformError;
 
 /**
@@ -346,11 +348,10 @@ export class Derivation {
 	 *     `Option.none` for an older entry counts as "differs", never a defect (decision 56).
 	 * `config` is reserved and ignored (P-48). Never writes, never reads `by` (P-40).
 	 *
-	 * Every git spawn here, `GitHistory.pathLog`'s included, runs under {@link inConsumerRepository}: `@effected/git`'s
-	 * untrusted mode in its pin form, discovery read once for the whole derivation, so no program the repository's own
-	 * config names runs and an include directive or `core.sshCommand` there fails with the kit's `GitCommandError`
-	 * (`kind: "refused"`, the key names in `keys`). A caller deriving inside a declared checkout wraps the call in
-	 * {@link inDeclaredCheckout}, which restores the kit's allow-list for it.
+	 * Every git spawn here, `GitHistory.pathLog`'s included, runs under {@link inBundleRepository}, discovery read once
+	 * for the whole derivation: the kit's strict allow-list unless the caller granted {@link asConsumerRepository}, its
+	 * pin form then. No program the repository's own config names runs, and a refused config fails with
+	 * {@link RepositoryConfigRefusedError} (key names redacted, never values).
 	 */
 	static readonly generatedAt: (
 		options: GeneratedAtOptions,
@@ -402,7 +403,7 @@ export class Derivation {
 				current = olderBody;
 			}
 			return committed(entries[entries.length - 1] ?? newest, entries);
-		}, inConsumerRepository);
+		}, inBundleRepository);
 
 	/**
 	 * P-13 / P-14, pure. Candidates: the email local part (returned as written, lower-cased only for matching)
