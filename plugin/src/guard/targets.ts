@@ -270,6 +270,8 @@ const textOf = (word: ShellWord, vars: Vars | undefined): Arg => {
 				break;
 			}
 			case "doubleQuoted": {
+				// An escape (`\$NAME` is text) would make the raw-text search below land on the wrong spot: decline.
+				if (part.raw.includes("\\")) return undefined;
 				// The part's value keeps each expansion's raw text; replace them in order.
 				let rest = part.value;
 				let out = "";
@@ -326,10 +328,10 @@ const nestingAfter = (words: ReadonlyArray<ShellWord>, nesting: number): number 
 };
 
 /** The first word of a segment that is not a keyword leading it, or `undefined`. */
-const commandWord = (words: ReadonlyArray<ShellWord>): Arg => {
+const commandWordOf = (words: ReadonlyArray<ShellWord>): ShellWord | undefined => {
 	for (const word of words) {
 		const text = literalOf(word);
-		if (text === undefined || !(COMPOUND_OPEN.has(text) || COMPOUND_NEUTRAL.has(text) || text === "time")) return text;
+		if (text === undefined || !(COMPOUND_OPEN.has(text) || COMPOUND_NEUTRAL.has(text) || text === "time")) return word;
 	}
 	return undefined;
 };
@@ -457,12 +459,19 @@ const collect = (source: string, cwd: Cwd, depth: number, collector: Collector):
 			const current = frames[frames.length - 1];
 			here.push(current);
 
-			const opens = commandWord(segment.words) === "[[";
+			// Only the unquoted words open and close the test: a quoted `"[["` is a command name, a quoted `"]]"` an operand.
+			const opens = commandWordOf(segment.words)?.raw === "[[";
 			const touchesTest = inTest || opens;
 			if (opens) inTest = true;
-			// Only an unquoted `]]` closes the test: a quoted one is an operand.
-			if (segment.words.some((word) => word.raw === "]]")) inTest = false;
-			for (const redirection of touchesTest ? [] : segment.redirections) {
+			const closer = segment.words.find((word) => word.raw === "]]");
+			if (closer !== undefined) inTest = false;
+			// In a segment that touches the test, only a redirection after its closing `]]` is the command's own.
+			const redirections = touchesTest
+				? closer === undefined
+					? []
+					: segment.redirections.filter((redirection) => redirection.start >= closer.end)
+				: segment.redirections;
+			for (const redirection of redirections) {
 				const kind = WRITING_OPERATORS.get(redirection.operator);
 				if (kind === undefined || redirection.target.kind !== "word") continue;
 				const target = textOf(redirection.target, collector.vars);
@@ -515,9 +524,23 @@ const collect = (source: string, cwd: Cwd, depth: number, collector: Collector):
 const evalString = (args: ReadonlyArray<Arg>): string | undefined =>
 	args.length > 0 && args.every((arg): arg is string => arg !== undefined) ? args.join(" ") : undefined;
 
+/** The classified targets, or `undefined` when the command could not be read (diagnostics, a truncated walk). */
+const readCommand = (
+	command: string,
+	cwd: string,
+	options: WriteTargetOptions,
+): ReadonlyArray<ClassifiedWriteTarget> | undefined => {
+	try {
+		const collector: Collector = { out: [], root: cwd, vars: options.vars };
+		return collect(command, cwd, 0, collector) ? collector.out : undefined;
+	} catch {
+		return undefined;
+	}
+};
+
 /**
- * The paths a shell command can be read as writing or deleting, each with the kind of write. Never throws;
- * unreadable parts contribute nothing.
+ * The paths a shell command can be read as writing or deleting, each with the kind of write. Never throws; a
+ * command that cannot be read contributes nothing.
  */
 export const classifiedWriteTargets = (
 	command: string,
@@ -525,14 +548,80 @@ export const classifiedWriteTargets = (
 	options: WriteTargetOptions = {},
 ): ReadonlyArray<ClassifiedWriteTarget> => {
 	if (command.length > MAX_COMMAND_LENGTH) return [];
-	try {
-		const collector: Collector = { out: [], root: cwd, vars: options.vars };
-		return collect(command, cwd, 0, collector) ? collector.out : [];
-	} catch {
-		return [];
-	}
+	return readCommand(command, cwd, options) ?? [];
 };
 
-/** The paths a shell command can be read as writing or deleting. Never throws; unreadable parts contribute nothing. */
-export const writeTargets = (command: string, cwd: string): ReadonlyArray<WriteTarget> =>
-	classifiedWriteTargets(command, cwd).map(({ path, cwd: dir }) => ({ path, cwd: dir }));
+/** Characters that end a word in the literal scan, outside quotes. */
+const SCAN_BREAK = /[\s;&|()<>`]/;
+/** Characters from which on a word is an expansion or a pattern the scan cannot judge. */
+const SCAN_CUT = /[$*?[{~]/;
+
+/**
+ * The words of a command, read loosely: a quote pair groups (its quotes dropped, an unclosed one runs to the end), a
+ * backslash keeps the next character, and anything else in `SCAN_BREAK` ends a word.
+ */
+const scanWords = (command: string): ReadonlyArray<string> => {
+	const words: Array<string> = [];
+	let word = "";
+	let quote: string | undefined;
+	for (let i = 0; i < command.length; i++) {
+		const char = command[i] as string;
+		if (quote !== undefined) {
+			if (char === quote) quote = undefined;
+			else if (char === "\\" && quote === '"' && i + 1 < command.length) word += command[++i];
+			else word += char;
+		} else if (char === "'" || char === '"') {
+			quote = char;
+		} else if (char === "\\" && i + 1 < command.length) {
+			word += command[++i];
+		} else if (SCAN_BREAK.test(char)) {
+			if (word !== "") words.push(word);
+			word = "";
+		} else {
+			word += char;
+		}
+	}
+	if (word !== "") words.push(word);
+	return words;
+};
+
+/**
+ * Every literal word of a command the parser could not read, as a target: the text after an `=` taken too (`of=`,
+ * `--target-directory=`), each cut where an expansion or glob starts. Each word resolves against `cwd` and against
+ * every directory a `cd` or `pushd` word names, so a path in a read-only root is still judged. Over-reporting is
+ * the point: a false deny is acceptable, a missed write is not.
+ */
+const literalScan = (command: string, cwd: string): ReadonlyArray<WriteTarget> => {
+	const tokens = scanWords(command);
+	const words = new Set<string>();
+	for (const token of tokens) {
+		for (const piece of [token, token.slice(token.lastIndexOf("=") + 1)]) {
+			const cut = piece.search(SCAN_CUT);
+			const text = cut < 0 ? piece : piece.slice(0, cut);
+			if (text !== "") words.add(text);
+		}
+	}
+	const dirs = [cwd];
+	tokens.forEach((token, i) => {
+		const next = tokens[i + 1];
+		if ((token === "cd" || token === "pushd") && next !== undefined && !SCAN_CUT.test(next)) {
+			const dir = posix.isAbsolute(next) ? resolve(next) : resolve(cwd, next);
+			if (!dirs.includes(dir)) dirs.push(dir);
+		}
+	});
+	return [...words].flatMap((path) =>
+		posix.isAbsolute(path) ? [{ path, cwd }] : dirs.map((dir) => ({ path, cwd: dir })),
+	);
+};
+
+/**
+ * The paths a shell command can be read as writing or deleting, for the access guard. Never throws. A command the
+ * parser cannot read (diagnostics: `@effected/shell` 0.3.3 rejects some valid multi-line groups) falls back to
+ * every literal word it holds, so an unreadable command that names a read-only path is denied, not passed.
+ */
+export const writeTargets = (command: string, cwd: string): ReadonlyArray<WriteTarget> => {
+	if (command.length > MAX_COMMAND_LENGTH) return [];
+	const read = readCommand(command, cwd, {});
+	if (read === undefined) return literalScan(command, cwd);
+	return read.map(({ path, cwd: dir }) => ({ path, cwd: dir }));
+};

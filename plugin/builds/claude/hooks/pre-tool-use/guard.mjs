@@ -236,20 +236,19 @@ const runContext = (projectDir, env) => {
 	}
 };
 // src/guard/patch.ts
-/** The header lines of an apply_patch body that name a file it writes, deletes or moves a file to. */
+/** A header line of an apply_patch body that names a file it writes, deletes or moves a file to. */
 const HEADER = /^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+)$/;
 /**
 * The files an apply_patch body (the `*** Begin Patch` … `*** End Patch` format Copilot's apply_patch tool takes)
-* adds, updates, deletes or moves a file to, each resolved against `cwd`. A header counts only at the start of a
-* line, so a hunk's added or context line never reads as one. Text that does not open with `*** Begin Patch`
-* yields nothing.
+* adds, updates, deletes or moves a file to, each resolved against `cwd`. It reads at least as loosely as the
+* reference parser (OpenAI codex `apply-patch`): every line is trimmed, so padding, indentation and a heredoc
+* wrapper (`apply_patch <<'EOF'`) do not hide a header, and no `*** Begin Patch` line is required. Reading too
+* much costs a false deny; an added (`+`) or removed (`-`) line never matches, since a header opens with `***`.
 */
 const patchTargets = (patch, cwd) => {
-	const lines = patch.split(/\r?\n/);
-	if (lines[0]?.trim() !== "*** Begin Patch") return [];
 	const out = [];
-	for (const line of lines) {
-		const path = HEADER.exec(line)?.[1]?.trim();
+	for (const line of patch.split(/\r?\n/)) {
+		const path = HEADER.exec(line.trim())?.[1]?.trim();
 		if (path !== void 0 && path !== "") out.push({
 			path,
 			cwd
@@ -15554,6 +15553,7 @@ const textOf = (word, vars) => {
 			break;
 		}
 		case "doubleQuoted": {
+			if (part.raw.includes("\\")) return void 0;
 			let rest = part.value;
 			let out = "";
 			for (const expansion of part.expansions) {
@@ -15624,10 +15624,10 @@ const nestingAfter = (words, nesting) => {
 	return level;
 };
 /** The first word of a segment that is not a keyword leading it, or `undefined`. */
-const commandWord = (words) => {
+const commandWordOf = (words) => {
 	for (const word of words) {
 		const text = literalOf(word);
-		if (text === void 0 || !(COMPOUND_OPEN.has(text) || COMPOUND_NEUTRAL.has(text) || text === "time")) return text;
+		if (text === void 0 || !(COMPOUND_OPEN.has(text) || COMPOUND_NEUTRAL.has(text) || text === "time")) return word;
 	}
 };
 /** Whether a segment runs behind `coproc`: the word sits among the keywords before its command word. */
@@ -15718,11 +15718,13 @@ const collect = (source, cwd, depth, collector) => {
 			if (poisoned) frames.fill(void 0);
 			const current = frames[frames.length - 1];
 			here.push(current);
-			const opens = commandWord(segment.words) === "[[";
+			const opens = commandWordOf(segment.words)?.raw === "[[";
 			const touchesTest = inTest || opens;
 			if (opens) inTest = true;
-			if (segment.words.some((word) => word.raw === "]]")) inTest = false;
-			for (const redirection of touchesTest ? [] : segment.redirections) {
+			const closer = segment.words.find((word) => word.raw === "]]");
+			if (closer !== void 0) inTest = false;
+			const redirections = touchesTest ? closer === void 0 ? [] : segment.redirections.filter((redirection) => redirection.start >= closer.end) : segment.redirections;
+			for (const redirection of redirections) {
 				const kind = WRITING_OPERATORS.get(redirection.operator);
 				if (kind === void 0 || redirection.target.kind !== "word") continue;
 				const target = textOf(redirection.target, collector.vars);
@@ -15767,28 +15769,91 @@ const collect = (source, cwd, depth, collector) => {
 };
 /** `eval`'s words joined by spaces, when every one is a plain literal. */
 const evalString = (args) => args.length > 0 && args.every((arg) => arg !== void 0) ? args.join(" ") : void 0;
-/**
-* The paths a shell command can be read as writing or deleting, each with the kind of write. Never throws;
-* unreadable parts contribute nothing.
-*/
-const classifiedWriteTargets = (command, cwd, options = {}) => {
-	if (command.length > 262144) return [];
+/** The classified targets, or `undefined` when the command could not be read (diagnostics, a truncated walk). */
+const readCommand = (command, cwd, options) => {
 	try {
 		const collector = {
 			out: [],
 			root: cwd,
 			vars: options.vars
 		};
-		return collect(command, cwd, 0, collector) ? collector.out : [];
+		return collect(command, cwd, 0, collector) ? collector.out : void 0;
 	} catch {
-		return [];
+		return;
 	}
 };
-/** The paths a shell command can be read as writing or deleting. Never throws; unreadable parts contribute nothing. */
-const writeTargets = (command, cwd) => classifiedWriteTargets(command, cwd).map(({ path, cwd: dir }) => ({
-	path,
-	cwd: dir
-}));
+/** Characters that end a word in the literal scan, outside quotes. */
+const SCAN_BREAK = /[\s;&|()<>`]/;
+/** Characters from which on a word is an expansion or a pattern the scan cannot judge. */
+const SCAN_CUT = /[$*?[{~]/;
+/**
+* The words of a command, read loosely: a quote pair groups (its quotes dropped, an unclosed one runs to the end), a
+* backslash keeps the next character, and anything else in `SCAN_BREAK` ends a word.
+*/
+const scanWords = (command) => {
+	const words = [];
+	let word = "";
+	let quote;
+	for (let i = 0; i < command.length; i++) {
+		const char = command[i];
+		if (quote !== void 0) {
+			if (char === quote) quote = void 0;
+			else if (char === "\\" && quote === "\"" && i + 1 < command.length) word += command[++i];
+			else word += char;
+		} else if (char === "'" || char === "\"") quote = char;
+		else if (char === "\\" && i + 1 < command.length) word += command[++i];
+		else if (SCAN_BREAK.test(char)) {
+			if (word !== "") words.push(word);
+			word = "";
+		} else word += char;
+	}
+	if (word !== "") words.push(word);
+	return words;
+};
+/**
+* Every literal word of a command the parser could not read, as a target: the text after an `=` taken too (`of=`,
+* `--target-directory=`), each cut where an expansion or glob starts. Each word resolves against `cwd` and against
+* every directory a `cd` or `pushd` word names, so a path in a read-only root is still judged. Over-reporting is
+* the point: a false deny is acceptable, a missed write is not.
+*/
+const literalScan = (command, cwd) => {
+	const tokens = scanWords(command);
+	const words = /* @__PURE__ */ new Set();
+	for (const token of tokens) for (const piece of [token, token.slice(token.lastIndexOf("=") + 1)]) {
+		const cut = piece.search(SCAN_CUT);
+		const text = cut < 0 ? piece : piece.slice(0, cut);
+		if (text !== "") words.add(text);
+	}
+	const dirs = [cwd];
+	tokens.forEach((token, i) => {
+		const next = tokens[i + 1];
+		if ((token === "cd" || token === "pushd") && next !== void 0 && !SCAN_CUT.test(next)) {
+			const dir = posix.isAbsolute(next) ? resolve$1(next) : resolve$1(cwd, next);
+			if (!dirs.includes(dir)) dirs.push(dir);
+		}
+	});
+	return [...words].flatMap((path) => posix.isAbsolute(path) ? [{
+		path,
+		cwd
+	}] : dirs.map((dir) => ({
+		path,
+		cwd: dir
+	})));
+};
+/**
+* The paths a shell command can be read as writing or deleting, for the access guard. Never throws. A command the
+* parser cannot read (diagnostics: `@effected/shell` 0.3.3 rejects some valid multi-line groups) falls back to
+* every literal word it holds, so an unreadable command that names a read-only path is denied, not passed.
+*/
+const writeTargets = (command, cwd) => {
+	if (command.length > 262144) return [];
+	const read = readCommand(command, cwd, {});
+	if (read === void 0) return literalScan(command, cwd);
+	return read.map(({ path, cwd: dir }) => ({
+		path,
+		cwd: dir
+	}));
+};
 // src/guard/main.ts
 /** The tools whose `file_path` (or `notebook_path`) is a write. Each host's edit-tool names map onto these. */
 const WRITE_TOOLS = [

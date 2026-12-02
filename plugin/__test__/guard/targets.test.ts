@@ -46,7 +46,7 @@ const table: ReadonlyArray<readonly [string, ReadonlyArray<string>]> = [
 	["git rm a.md", []],
 	["okfit bundles update", []],
 	["$TOOL a.md", []],
-	['echo hi > a.md; echo "unterminated', []],
+	['echo hi > a.md; echo "unterminated', ["echo", "hi", "a.md", "unterminated"]],
 ];
 
 describe("writeTargets", () => {
@@ -199,6 +199,13 @@ describe("cd tracking and test brackets", () => {
 		expect(paths('[[ a == "]]" && a > /ro/b ]]')).toEqual([]);
 		expect(paths("[[ a == ']]' && a > /ro/b ]]")).toEqual([]);
 		expect(paths('[[ a == "]]" ]] && echo hi > c.md')).toEqual(["c.md"]);
+		// a quoted [[ is a command name, not the keyword, so it opens no test
+		expect(paths('"[[" x; echo hi > c.md')).toEqual(["c.md"]);
+		expect(paths("'[[' x; echo hi > c.md")).toEqual(["c.md"]);
+		expect(paths("\\[\\[ x; echo hi > c.md")).toEqual(["c.md"]);
+		// a redirection after the closing ]] is the test command's own
+		expect(paths("[[ -n x ]] > c.md")).toEqual(["c.md"]);
+		expect(paths("[[ a > b ]] > c.md")).toEqual(["c.md"]);
 		expect(paths("[[ -f a ]] && echo hi > b.md")).toEqual(["b.md"]);
 		expect(paths("echo hi > b.md")).toEqual(["b.md"]);
 	});
@@ -244,7 +251,35 @@ describe("classifiedWriteTargets", () => {
 		// biome-ignore lint/suspicious/noTemplateCurlyInString: shell parameter expansion, not a template
 		expect(read('echo hi > "${CLAUDE_PROJECT_DIR:-/x}/a.md"')).toEqual([]);
 		expect(read("echo hi > $CLAUDE_PROJECT_DIRX/a.md")).toEqual([]);
+		// an escaped \$ is text, not an expansion: decline rather than substitute the wrong one
+		expect(read('echo > "\\$CLAUDE_PROJECT_DIR/$CLAUDE_PROJECT_DIR/a.md"')).toEqual([]);
 		// writeTargets, the guard's reader, is given none
 		expect(paths('echo hi > "$CLAUDE_PROJECT_DIR/okf/a.md"')).toEqual([]);
+	});
+});
+
+describe("an unreadable command", () => {
+	it("falls back to every literal word, so a named path is still judged", () => {
+		for (const command of [
+			"(echo hi\n) && echo x > /ro/a.md",
+			"(\n  cd okf\n  ls\n); echo x > /ro/a.md",
+			"( cd /tmp # )\n); echo x > /ro/a.md",
+		]) {
+			expect(paths(command), command).toContain("/ro/a.md");
+		}
+		// quotes and an option's = are stripped, and a glob or expansion is cut where it starts
+		expect(paths("(x\n) && cp a '/ro/my file.md'")).toContain("/ro/my file.md");
+		expect(paths("(x\n) && dd of=/ro/a.md")).toContain("/ro/a.md");
+		expect(paths("(x\n) && rm /ro/*.md")).toContain("/ro/");
+	});
+
+	it("resolves relative words against the directories its cd words name too", () => {
+		const targets = writeTargets("(\n  cd okf\n); echo x > ro/a.md", "/p");
+		expect(targets).toContainEqual({ path: "ro/a.md", cwd: "/p" });
+		expect(targets).toContainEqual({ path: "ro/a.md", cwd: "/p/okf" });
+	});
+
+	it("gives the validate hook nothing, since it cannot tell a write's kind", () => {
+		expect(classifiedWriteTargets("(echo hi\n) && echo x > a.md", "/p")).toEqual([]);
 	});
 });

@@ -20,11 +20,11 @@ sources:
     title: Slice 3, piece 1 of the multi-bundle epic.
 generated:
   by: okfit/claude-code
-  at: 2026-12-02T16:45:05Z
+  at: 2026-12-02T17:44:34Z
 status: draft
 x-okfit-integrity:
   generated:
-    body: 4b52331523cfa25b
+    body: 54c4b16ba6eb62ce
 ---
 
 # A PreToolUse guard denies agent writes into a read-only checkout, from a bundled Node script that caches the CLI's answer
@@ -102,8 +102,11 @@ that wants to get round the hook can, including by editing the cache file.
   running shell are not guarded ([limitation](../limitations/guard-unread-host-tools.md)).
   Copilot has no notebook tool.
 - **Shell reading under-reports on purpose.** A target the shell would expand, a
-  command with no readable name, a parse with diagnostics and a command over
-  262144 characters contribute nothing. A `cd` inside a compound command (an `if`,
+  command with no readable name and a command over 262144 characters contribute
+  nothing. A parse with diagnostics (`@effected/shell` 0.3.3 rejects some valid
+  multi-line groups, such as `(echo hi\n) && …`) over-reports instead: every
+  literal word of the command, resolved against the working directory and every
+  directory a `cd` word names, is judged, so naming a read-only path denies. A `cd` inside a compound command (an `if`,
   a loop, a `case`, a function, a brace group) makes the working directory unknown
   for the rest of that script, so relative targets there are not judged. Any
   `case` in a command makes the directory unknown in every script that has a
@@ -113,10 +116,9 @@ that wants to get round the hook can, including by editing the cache file.
   pipeline or `&`) does not move the tracked directory, and a `||` leaves it
   unknown.
 - **Tests inside `[[ ... ]]`.** The parser reads a `>` there as a redirection, so
-  a segment that opens or sits inside a `[[ ... ]]` test contributes no
-  redirection targets. A real redirection on the same segment as the test
-  (`[[ x ]] > f`) is therefore not read; one in a later segment
-  (`[[ x ]] && echo hi > f`) is.
+  a segment that opens or sits inside a `[[ ... ]]` test contributes only the
+  redirections after its unquoted closing `]]` (`[[ x ]] > f` is read). Only an
+  unquoted `[[` opens a test and an unquoted `]]` closes it.
 - **Writes the reader does not follow.** Writes made through `find -exec`,
   `xargs`, `tar`, `rsync`, a `timeout` or `nice`-wrapped command, a shell fed by a
   heredoc, or an interpreter such as `awk` or `python` are not read, and pass.

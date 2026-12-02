@@ -7,7 +7,7 @@ resource: ../../plugin/pluginfinity.config.ts
 status: stable
 generated:
   by: okfit/claude-code
-  at: 2026-12-02T16:51:44Z
+  at: 2026-12-02T17:44:34Z
 tags:
   - architecture
 verified:
@@ -29,7 +29,7 @@ verified:
     at: 2026-11-30T20:00:57Z
 x-okfit-integrity:
   generated:
-    body: ef08361f79739c20
+    body: d71bd6a0cc39d360
   verified:
     by: human:spencer
     at: 2026-11-30T20:00:57Z
@@ -94,13 +94,13 @@ checkouts, declared bundles, types, index, tags):
    own shell runs okfit with ([#536](https://github.com/spencerbeggs/okfit/issues/536)):
    when the project has `node_modules/.bin/okfit`, the exec form of its package
    manager (`pnpm exec okfit`, `npx --no-install okfit`, `yarn run okfit`,
-   `bunx --no-install okfit`), read as the repository's husky `post-merge` hook reads
+   `bunx --no-install okfit`; the yarn form has not yet been run against yarn), read as the repository's husky `post-merge` hook reads
    it (`devEngines.packageManager`, then `packageManager`, then the lockfile, then
    npm, the name checked against those four); else `okfit` when it is on `PATH`; else
    no line. The skills and agents defer to this line instead of naming a form. One
    more line, always printed, tells the agent to hand the user any okfit command to
    run themselves (`verify` above all, since only a human verifies, or `sync` and
-   `validate`) as a fenced `bash` block, one complete command per line, spelled with
+   `validate`) as a `bash` code block, one complete command per line, spelled with
    that command, so the user can edit it and run it with `!`.
 3. **Checkouts** (below), then, for a set with no bundle of its own, the declared
    bundles (name, state, access, path, description). They come right after the
@@ -311,8 +311,9 @@ bundled `guard.mjs`: `{tool, cwd, project_dir}` plus the tool's `file_path` (or
 Copilot's `path`) or `notebook_path`, its `command`, or for `Patch` its `patch` (the
 input itself when it is a string, else its `input` or `patch` key, as Copilot reads
 it). A `Patch` writes every path its `*** Add File:`, `*** Update File:`,
-`*** Delete File:` and `*** Move to:` headers name; a body that does not open with
-`*** Begin Patch` names none. `cwd` is the call's working directory, falling back
+`*** Delete File:` and `*** Move to:` headers name, read on trimmed lines with no
+`*** Begin Patch` required, so padding, indentation and a heredoc wrapper hide none
+(as loose as the reference codex parser; reading too much costs a false deny). `cwd` is the call's working directory, falling back
 to the project directory. No tool input travels as a process argument or an
 environment variable. A host tool outside that table (Claude Code's `PowerShell`,
 Copilot's `powershell`, `write_bash` and `write_powershell`) is not guarded, and the
@@ -363,15 +364,17 @@ deep. The operands of a `git` or `okfit` command are never read as writes. An
 output redirection on any command is still read, so `git diff > <read-only path>`
 is denied, and so is another command on the same line (`git pull && rm <path>`).
 The reading under-reports by design: a target the shell would expand, a
-command with no readable name, a parse with diagnostics and a command over
-262144 characters contribute nothing; a `cd` inside a compound command (if,
+command with no readable name and a command over 262144 characters contribute
+nothing, while a parse with diagnostics over-reports (every literal word, against
+the working directory and every directory a `cd` word names, is judged); a `cd` inside a compound command (if,
 loop, case, function, brace group) leaves the working directory unknown for the
 rest of that script, so relative targets there are not judged; any `case` makes
 the directory unknown in every script that has a `( ... )` group. A `cd` after or
 before `||`, or behind `coproc`, a pipeline or `&`, does not set the directory (after
 `||` it becomes unknown). The parser reads a `>` inside `[[ ... ]]` as a
-redirection, so a segment that opens or sits inside a `[[ ... ]]` test
-contributes no redirection targets. Writes through `find -exec`, `xargs`, `tar`,
+redirection, so a segment that opens or sits inside a `[[ ... ]]` test (opened by
+an unquoted `[[`, closed by an unquoted `]]`) contributes only the redirections
+after its closing `]]`. Writes through `find -exec`, `xargs`, `tar`,
 `rsync`, `timeout` or `nice` wrappers, a shell fed by a heredoc, and interpreters
 such as `awk` or `python` are not read. The seam is
 `writeTargets(command, cwd)` in `plugin/src/guard/targets.ts`.

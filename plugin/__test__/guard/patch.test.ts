@@ -29,19 +29,31 @@ describe("patchTargets", () => {
 		expect(paths("*** Begin Patch\r\n*** Add File: my file.md \r\n+x\r\n*** End Patch\r\n")).toEqual(["my file.md"]);
 	});
 
-	it("never reads a header from inside a hunk or an added line", () => {
+	it("never reads a header from an added or removed line", () => {
 		const patch = [
 			"*** Begin Patch",
 			"*** Add File: a.md",
 			"+*** Delete File: b.md",
-			" *** Update File: c.md",
+			"-*** Update File: c.md",
 			"*** End Patch",
 		].join("\n");
 		expect(paths(patch)).toEqual(["a.md"]);
 	});
 
-	it("reads nothing from text that is not a patch", () => {
+	it("reads as loosely as the reference parser: padding, indentation and a heredoc wrapper", () => {
+		const body = "*** Begin Patch\n*** Add File: a.md\n+x\n*** End Patch";
+		expect(paths(`\n\n${body}\n`)).toEqual(["a.md"]);
+		expect(paths("*** Begin Patch\n  *** Add File: a.md  \n+x\n*** End Patch")).toEqual(["a.md"]);
+		expect(paths(`<<'EOF'\n${body}\nEOF`)).toEqual(["a.md"]);
+		expect(paths(`apply_patch <<'EOF'\n${body}\nEOF\n`)).toEqual(["a.md"]);
+		// with no Begin Patch at all, a header still counts: reading too much costs only a false deny
+		expect(paths("*** Update File: b.md\n@@\n-a\n+b")).toEqual(["b.md"]);
+		// a context line is read too (a false deny, accepted)
+		expect(paths(`${body}\n *** Update File: c.md`)).toEqual(["a.md", "c.md"]);
+	});
+
+	it("reads nothing from text with no header", () => {
 		expect(paths("")).toEqual([]);
-		expect(paths("*** Add File: a.md")).toEqual([]);
+		expect(paths("just some text\nAdd File: a.md")).toEqual([]);
 	});
 });

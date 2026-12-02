@@ -71,6 +71,28 @@ describe("decide", () => {
 			decision: "allow",
 		});
 		expect(decide(request({ tool: "Patch" }), deps)).toEqual({ decision: "allow" });
+		const wrapped = `apply_patch <<'EOF'\n\n*** Begin Patch\n  *** Add File: ${path}\n+x\n*** End Patch\nEOF`;
+		expect(decide(request({ tool: "Patch", patch: wrapped }), deps)).toEqual({
+			decision: "deny",
+			reason: message(path, "checkout"),
+		});
+	});
+	it("denies a command the parser cannot read when it names a path in the root", () => {
+		const path = join(rootPath, "a.md");
+		for (const command of [
+			`(echo hi\n) && echo x > ${path}`,
+			`(\n  cd okf\n  ls\n); echo x > ${path}`,
+			`( cd /tmp # )\n); echo x > ${path}`,
+			"(echo hi\n) && echo x > shared/a.md",
+			`(echo hi\n) && cp x '${path}'`,
+		]) {
+			const verdict = decide(request({ tool: "Bash", command }), deps);
+			expect(verdict.decision, command).toBe("deny");
+		}
+		// an unreadable command that names nothing in the root is still allowed
+		expect(decide(request({ tool: "Bash", command: "(echo hi\n) && echo x > mine.md" }), deps)).toEqual({
+			decision: "allow",
+		});
 	});
 	it("denies a Bash redirect into the root, naming the target as written", () => {
 		const path = join(rootPath, "a.md");

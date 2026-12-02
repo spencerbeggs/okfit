@@ -1,20 +1,19 @@
 import type { WriteTarget } from "./targets.js";
 
-/** The header lines of an apply_patch body that name a file it writes, deletes or moves a file to. */
+/** A header line of an apply_patch body that names a file it writes, deletes or moves a file to. */
 const HEADER = /^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+)$/;
 
 /**
  * The files an apply_patch body (the `*** Begin Patch` … `*** End Patch` format Copilot's apply_patch tool takes)
- * adds, updates, deletes or moves a file to, each resolved against `cwd`. A header counts only at the start of a
- * line, so a hunk's added or context line never reads as one. Text that does not open with `*** Begin Patch`
- * yields nothing.
+ * adds, updates, deletes or moves a file to, each resolved against `cwd`. It reads at least as loosely as the
+ * reference parser (OpenAI codex `apply-patch`): every line is trimmed, so padding, indentation and a heredoc
+ * wrapper (`apply_patch <<'EOF'`) do not hide a header, and no `*** Begin Patch` line is required. Reading too
+ * much costs a false deny; an added (`+`) or removed (`-`) line never matches, since a header opens with `***`.
  */
 export const patchTargets = (patch: string, cwd: string): ReadonlyArray<WriteTarget> => {
-	const lines = patch.split(/\r?\n/);
-	if (lines[0]?.trim() !== "*** Begin Patch") return [];
 	const out: Array<WriteTarget> = [];
-	for (const line of lines) {
-		const path = HEADER.exec(line)?.[1]?.trim();
+	for (const line of patch.split(/\r?\n/)) {
+		const path = HEADER.exec(line.trim())?.[1]?.trim();
 		if (path !== undefined && path !== "") out.push({ path, cwd });
 	}
 	return out;

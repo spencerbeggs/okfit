@@ -15244,6 +15244,7 @@ const textOf = (word, vars) => {
 			break;
 		}
 		case "doubleQuoted": {
+			if (part.raw.includes("\\")) return void 0;
 			let rest = part.value;
 			let out = "";
 			for (const expansion of part.expansions) {
@@ -15314,10 +15315,10 @@ const nestingAfter = (words, nesting) => {
 	return level;
 };
 /** The first word of a segment that is not a keyword leading it, or `undefined`. */
-const commandWord = (words) => {
+const commandWordOf = (words) => {
 	for (const word of words) {
 		const text = literalOf(word);
-		if (text === void 0 || !(COMPOUND_OPEN.has(text) || COMPOUND_NEUTRAL.has(text) || text === "time")) return text;
+		if (text === void 0 || !(COMPOUND_OPEN.has(text) || COMPOUND_NEUTRAL.has(text) || text === "time")) return word;
 	}
 };
 /** Whether a segment runs behind `coproc`: the word sits among the keywords before its command word. */
@@ -15408,11 +15409,13 @@ const collect = (source, cwd, depth, collector) => {
 			if (poisoned) frames.fill(void 0);
 			const current = frames[frames.length - 1];
 			here.push(current);
-			const opens = commandWord(segment.words) === "[[";
+			const opens = commandWordOf(segment.words)?.raw === "[[";
 			const touchesTest = inTest || opens;
 			if (opens) inTest = true;
-			if (segment.words.some((word) => word.raw === "]]")) inTest = false;
-			for (const redirection of touchesTest ? [] : segment.redirections) {
+			const closer = segment.words.find((word) => word.raw === "]]");
+			if (closer !== void 0) inTest = false;
+			const redirections = touchesTest ? closer === void 0 ? [] : segment.redirections.filter((redirection) => redirection.start >= closer.end) : segment.redirections;
+			for (const redirection of redirections) {
 				const kind = WRITING_OPERATORS.get(redirection.operator);
 				if (kind === void 0 || redirection.target.kind !== "word") continue;
 				const target = textOf(redirection.target, collector.vars);
@@ -15457,22 +15460,26 @@ const collect = (source, cwd, depth, collector) => {
 };
 /** `eval`'s words joined by spaces, when every one is a plain literal. */
 const evalString = (args) => args.length > 0 && args.every((arg) => arg !== void 0) ? args.join(" ") : void 0;
-/**
-* The paths a shell command can be read as writing or deleting, each with the kind of write. Never throws;
-* unreadable parts contribute nothing.
-*/
-const classifiedWriteTargets = (command, cwd, options = {}) => {
-	if (command.length > 262144) return [];
+/** The classified targets, or `undefined` when the command could not be read (diagnostics, a truncated walk). */
+const readCommand = (command, cwd, options) => {
 	try {
 		const collector = {
 			out: [],
 			root: cwd,
 			vars: options.vars
 		};
-		return collect(command, cwd, 0, collector) ? collector.out : [];
+		return collect(command, cwd, 0, collector) ? collector.out : void 0;
 	} catch {
-		return [];
+		return;
 	}
+};
+/**
+* The paths a shell command can be read as writing or deleting, each with the kind of write. Never throws; a
+* command that cannot be read contributes nothing.
+*/
+const classifiedWriteTargets = (command, cwd, options = {}) => {
+	if (command.length > 262144) return [];
+	return readCommand(command, cwd, options) ?? [];
 };
 // src/validate/write-targets.ts
 /**
