@@ -181,7 +181,7 @@ describe("superseded_by lints (OKF 0.3 5.4)", () => {
 						platform(
 							Object.fromEntries(
 								Object.entries({
-									"new.md": note("") + "\n# New\n\n## Real heading\n",
+									"new.md": `${note("")}\n# New\n\n## Real heading\n`,
 									"notes/index.md": "# Notes\n\n* [N](n.md) - n\n",
 									"notes/n.md": note(""),
 									"log.md": "# Log\n",
