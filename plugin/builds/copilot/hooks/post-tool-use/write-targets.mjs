@@ -15201,7 +15201,7 @@ const shellCommandString = (args) => {
 		}
 		break;
 	}
-	return hasC ? args[i] : void 0;
+	return hasC && !isMarked(args[i]) ? args[i] : void 0;
 };
 /**
 * Redirections that name a file: `>`, `>>`, `>|`, `&>`, `&>>`, `<>`, and `>&` when its target is not a descriptor,
@@ -15340,19 +15340,94 @@ const gapClosesGroup = (source, from, to, comments) => {
 	}
 	return false;
 };
+/** Marks a word's text as a glob: the rest is its index in `Collector.globs`. Never valid in a real path. */
+const GLOB_MARK = "\0glob:";
+const escapeRegExp = (text) => text.replace(/[\\^$.*+?()[\]{}|/]/g, "\\$&");
+/**
+* A glob word as its literal directory and its patterns, or `undefined` when a part is not a literal, a glob or a
+* brace (an expansion: the documented unreadable gap). Each `*`, `?` and `[…]` matches within one path component;
+* a brace becomes an alternation, and one that holds a `/`, a sequence or a nested brace matches anything below.
+*/
+const globOf = (word) => {
+	const segments = [{
+		lit: "",
+		re: "",
+		isGlob: false
+	}];
+	let open = false;
+	const last = () => segments[segments.length - 1];
+	const addText = (text) => {
+		text.split("/").forEach((piece, i) => {
+			if (i > 0) segments.push({
+				lit: "",
+				re: "",
+				isGlob: false
+			});
+			last().lit += piece;
+			last().re += escapeRegExp(piece);
+		});
+	};
+	for (const part of word.parts) if (part.kind === "bare" || part.kind === "singleQuoted" || part.kind === "ansiC") addText(part.value);
+	else if (part.kind === "doubleQuoted" && part.expansions.length === 0) addText(part.value);
+	else if (part.kind === "glob" || part.kind === "brace") {
+		const raw = part.raw;
+		last().isGlob = true;
+		if (part.kind === "glob" && !raw.includes("/")) last().re += raw === "*" ? "[^/]*" : raw === "?" ? "[^/]" : `[${/^\[[!^]/.test(raw) ? `^${raw.slice(2)}` : raw.slice(1)}`;
+		else {
+			const inner = raw.slice(1, -1);
+			if (part.kind === "glob" || /[/{}$]|\.\./.test(inner)) open = true;
+			else last().re += `(?:${inner.split(",").map(escapeRegExp).join("|")})`;
+		}
+	} else return void 0;
+	const first = segments.findIndex((segment) => segment.isGlob);
+	if (first < 0) return void 0;
+	const dir = segments.slice(0, first).map((segment) => segment.lit).join("/");
+	const absolute = dir === "" && first > 0;
+	try {
+		const glob = open ? "open" : segments.slice(first).filter((segment) => segment.re !== "").map((segment) => new RegExp(`^${segment.re}$`));
+		return {
+			dir: absolute ? "/" : dir === "" ? "." : dir,
+			glob
+		};
+	} catch {
+		return {
+			dir: absolute ? "/" : dir === "" ? "." : dir,
+			glob: "open"
+		};
+	}
+};
+/** A word's text, or for the guard a glob word's mark. */
+const wordOf = (word, collector) => {
+	const text = textOf(word, collector.vars);
+	if (text !== void 0 || collector.globs === void 0) return text;
+	const glob = globOf(word);
+	if (glob === void 0) return void 0;
+	collector.globs.push(glob);
+	return `${GLOB_MARK}${collector.globs.length - 1}`;
+};
+const isMarked = (arg) => arg?.startsWith(GLOB_MARK) === true;
 const emit = (collector, kind, path, cwd) => {
 	if (path === void 0 || path === "") return;
+	let target = { path };
+	if (isMarked(path)) {
+		const found = collector.globs?.[Number(path.slice(6))];
+		if (found === void 0) return;
+		target = {
+			path: found.dir,
+			glob: found.glob
+		};
+	}
 	if (cwd === void 0) {
-		if (!posix.isAbsolute(path)) return;
+		if (!posix.isAbsolute(target.path)) return;
 		collector.out.push({
-			path,
+			...target,
 			cwd: collector.root,
 			kind
 		});
 		return;
 	}
 	collector.out.push({
-		path,
+		...target,
 		cwd,
 		kind
 	});
@@ -15418,17 +15493,21 @@ const collect = (source, cwd, depth, collector) => {
 			for (const redirection of redirections) {
 				const kind = WRITING_OPERATORS.get(redirection.operator);
 				if (kind === void 0 || redirection.target.kind !== "word") continue;
-				const target = textOf(redirection.target, collector.vars);
+				const target = wordOf(redirection.target, collector);
 				if (redirection.operator === ">&" && target !== void 0 && /^(\d+|-)$/.test(target)) continue;
 				emit(collector, kind, target, current);
 			}
 			const command = ShellCommand.fromSegment(segment);
 			const name = getOrUndefined(command.name);
-			const args = command.args.map((word) => textOf(word, collector.vars));
+			const args = command.args.map((word) => wordOf(word, collector));
 			const operator = getOrUndefined(segment.operator);
 			if (name !== void 0) {
 				const base = baseName(name);
-				if (base === "cd" || base === "pushd") {
+				if ((base === "cd" || base === "pushd") && args.some(isMarked)) {
+					for (const arg of args) if (isMarked(arg)) emit(collector, "other", arg, current);
+					frames[frames.length - 1] = void 0;
+					dirty[dirty.length - 1] = true;
+				} else if (base === "cd" || base === "pushd") {
 					if (!([
 						"|",
 						"|&",
@@ -15459,14 +15538,15 @@ const collect = (source, cwd, depth, collector) => {
 	return true;
 };
 /** `eval`'s words joined by spaces, when every one is a plain literal. */
-const evalString = (args) => args.length > 0 && args.every((arg) => arg !== void 0) ? args.join(" ") : void 0;
+const evalString = (args) => args.length > 0 && args.every((arg) => arg !== void 0 && !isMarked(arg)) ? args.join(" ") : void 0;
 /** The classified targets, or `undefined` when the command could not be read (diagnostics, a truncated walk). */
 const readCommand = (command, cwd, options) => {
 	try {
 		const collector = {
 			out: [],
 			root: cwd,
-			vars: options.vars
+			vars: options.vars,
+			...options.globs === true ? { globs: [] } : {}
 		};
 		return collect(command, cwd, 0, collector) ? collector.out : void 0;
 	} catch {

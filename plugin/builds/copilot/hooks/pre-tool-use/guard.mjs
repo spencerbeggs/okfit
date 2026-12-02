@@ -284,23 +284,26 @@ const MAX_LINK_HOPS = 16;
 */
 const realWithRemainder = (absolute, real, readLink, hops) => {
 	let current = absolute;
-	let remainder = "";
+	const pieces = [];
+	const withRest = (base) => pieces.length === 0 ? base : join(base, ...pieces.reverse());
 	for (;;) {
 		const resolved = real(current);
-		if (resolved !== void 0) return remainder === "" ? resolved : join(resolved, remainder);
+		if (resolved !== void 0) return withRest(resolved);
 		const link = readLink(current);
 		if (link !== void 0) {
 			if (hops <= 0) return absolute;
-			const landed = realWithRemainder(resolve$1(dirname(current), link), real, readLink, hops - 1);
-			return remainder === "" ? landed : join(landed, remainder);
+			return withRest(realWithRemainder(resolve$1(dirname(current), link), real, readLink, hops - 1));
 		}
 		const parent = dirname(current);
 		if (parent === current) return absolute;
-		const piece = relative(parent, current);
-		remainder = remainder === "" ? piece : join(piece, remainder);
+		pieces.push(relative(parent, current));
 		current = parent;
 	}
 };
+/** A resolved path longer than this many bytes is not checked: the guard denies it. */
+const MAX_PATH_BYTES = 4096;
+/** Whether a target, resolved against its directory, is too long to check. */
+const tooLong = (target, cwd) => Buffer.byteLength(isAbsolute(target) ? target : join(cwd, target)) > MAX_PATH_BYTES;
 /**
 * The root a target falls under, or `undefined`. A target matches when its absolute path as written, or its real
 * path (the real path of its deepest existing ancestor plus the remainder), is the root's path or real path, or
@@ -314,6 +317,26 @@ const rootOf = (target, cwd, roots, real, readLink = nodeReadLink) => {
 		if (realRoot === void 0) continue;
 		const bases = [resolve$1(root.path), realRoot];
 		if (candidates.some((candidate) => bases.some((base) => isInside(candidate, base)))) return root;
+	}
+};
+/**
+* The root a glob target could reach, or `undefined`: its literal directory lies inside the root, or the root lies
+* below that directory and the patterns match the root's path components as far as they go (so the glob names the
+* root, an ancestor of it, or something beneath it). Real paths are compared as in `rootOf`.
+*/
+const globRootOf = (dir, cwd, glob, roots, real, readLink = nodeReadLink) => {
+	const written = resolve$1(isAbsolute(dir) ? dir : join(cwd, dir));
+	const candidates = [written, realWithRemainder(written, real, readLink, MAX_LINK_HOPS)];
+	for (const root of roots) {
+		const realRoot = real(root.path);
+		if (realRoot === void 0) continue;
+		for (const base of [resolve$1(root.path), realRoot]) for (const candidate of candidates) {
+			if (isInside(candidate, base)) return root;
+			if (!isInside(base, candidate)) continue;
+			if (glob === "open") return root;
+			const parts = relative(candidate, base).split(sep);
+			if (glob.slice(0, parts.length).every((pattern, i) => pattern.test(parts[i] ?? ""))) return root;
+		}
 	}
 };
 // ../node_modules/.pnpm/effect@4.1.7/node_modules/effect/dist/Pipeable.js
@@ -15514,7 +15537,7 @@ const shellCommandString = (args) => {
 		}
 		break;
 	}
-	return hasC ? args[i] : void 0;
+	return hasC && !isMarked(args[i]) ? args[i] : void 0;
 };
 /**
 * Redirections that name a file: `>`, `>>`, `>|`, `&>`, `&>>`, `<>`, and `>&` when its target is not a descriptor,
@@ -15653,19 +15676,94 @@ const gapClosesGroup = (source, from, to, comments) => {
 	}
 	return false;
 };
+/** Marks a word's text as a glob: the rest is its index in `Collector.globs`. Never valid in a real path. */
+const GLOB_MARK = "\0glob:";
+const escapeRegExp = (text) => text.replace(/[\\^$.*+?()[\]{}|/]/g, "\\$&");
+/**
+* A glob word as its literal directory and its patterns, or `undefined` when a part is not a literal, a glob or a
+* brace (an expansion: the documented unreadable gap). Each `*`, `?` and `[…]` matches within one path component;
+* a brace becomes an alternation, and one that holds a `/`, a sequence or a nested brace matches anything below.
+*/
+const globOf = (word) => {
+	const segments = [{
+		lit: "",
+		re: "",
+		isGlob: false
+	}];
+	let open = false;
+	const last = () => segments[segments.length - 1];
+	const addText = (text) => {
+		text.split("/").forEach((piece, i) => {
+			if (i > 0) segments.push({
+				lit: "",
+				re: "",
+				isGlob: false
+			});
+			last().lit += piece;
+			last().re += escapeRegExp(piece);
+		});
+	};
+	for (const part of word.parts) if (part.kind === "bare" || part.kind === "singleQuoted" || part.kind === "ansiC") addText(part.value);
+	else if (part.kind === "doubleQuoted" && part.expansions.length === 0) addText(part.value);
+	else if (part.kind === "glob" || part.kind === "brace") {
+		const raw = part.raw;
+		last().isGlob = true;
+		if (part.kind === "glob" && !raw.includes("/")) last().re += raw === "*" ? "[^/]*" : raw === "?" ? "[^/]" : `[${/^\[[!^]/.test(raw) ? `^${raw.slice(2)}` : raw.slice(1)}`;
+		else {
+			const inner = raw.slice(1, -1);
+			if (part.kind === "glob" || /[/{}$]|\.\./.test(inner)) open = true;
+			else last().re += `(?:${inner.split(",").map(escapeRegExp).join("|")})`;
+		}
+	} else return void 0;
+	const first = segments.findIndex((segment) => segment.isGlob);
+	if (first < 0) return void 0;
+	const dir = segments.slice(0, first).map((segment) => segment.lit).join("/");
+	const absolute = dir === "" && first > 0;
+	try {
+		const glob = open ? "open" : segments.slice(first).filter((segment) => segment.re !== "").map((segment) => new RegExp(`^${segment.re}$`));
+		return {
+			dir: absolute ? "/" : dir === "" ? "." : dir,
+			glob
+		};
+	} catch {
+		return {
+			dir: absolute ? "/" : dir === "" ? "." : dir,
+			glob: "open"
+		};
+	}
+};
+/** A word's text, or for the guard a glob word's mark. */
+const wordOf = (word, collector) => {
+	const text = textOf(word, collector.vars);
+	if (text !== void 0 || collector.globs === void 0) return text;
+	const glob = globOf(word);
+	if (glob === void 0) return void 0;
+	collector.globs.push(glob);
+	return `${GLOB_MARK}${collector.globs.length - 1}`;
+};
+const isMarked = (arg) => arg?.startsWith(GLOB_MARK) === true;
 const emit = (collector, kind, path, cwd) => {
 	if (path === void 0 || path === "") return;
+	let target = { path };
+	if (isMarked(path)) {
+		const found = collector.globs?.[Number(path.slice(6))];
+		if (found === void 0) return;
+		target = {
+			path: found.dir,
+			glob: found.glob
+		};
+	}
 	if (cwd === void 0) {
-		if (!posix.isAbsolute(path)) return;
+		if (!posix.isAbsolute(target.path)) return;
 		collector.out.push({
-			path,
+			...target,
 			cwd: collector.root,
 			kind
 		});
 		return;
 	}
 	collector.out.push({
-		path,
+		...target,
 		cwd,
 		kind
 	});
@@ -15731,17 +15829,21 @@ const collect = (source, cwd, depth, collector) => {
 			for (const redirection of redirections) {
 				const kind = WRITING_OPERATORS.get(redirection.operator);
 				if (kind === void 0 || redirection.target.kind !== "word") continue;
-				const target = textOf(redirection.target, collector.vars);
+				const target = wordOf(redirection.target, collector);
 				if (redirection.operator === ">&" && target !== void 0 && /^(\d+|-)$/.test(target)) continue;
 				emit(collector, kind, target, current);
 			}
 			const command = ShellCommand.fromSegment(segment);
 			const name = getOrUndefined(command.name);
-			const args = command.args.map((word) => textOf(word, collector.vars));
+			const args = command.args.map((word) => wordOf(word, collector));
 			const operator = getOrUndefined(segment.operator);
 			if (name !== void 0) {
 				const base = baseName(name);
-				if (base === "cd" || base === "pushd") {
+				if ((base === "cd" || base === "pushd") && args.some(isMarked)) {
+					for (const arg of args) if (isMarked(arg)) emit(collector, "other", arg, current);
+					frames[frames.length - 1] = void 0;
+					dirty[dirty.length - 1] = true;
+				} else if (base === "cd" || base === "pushd") {
 					if (!([
 						"|",
 						"|&",
@@ -15772,14 +15874,15 @@ const collect = (source, cwd, depth, collector) => {
 	return true;
 };
 /** `eval`'s words joined by spaces, when every one is a plain literal. */
-const evalString = (args) => args.length > 0 && args.every((arg) => arg !== void 0) ? args.join(" ") : void 0;
+const evalString = (args) => args.length > 0 && args.every((arg) => arg !== void 0 && !isMarked(arg)) ? args.join(" ") : void 0;
 /** The classified targets, or `undefined` when the command could not be read (diagnostics, a truncated walk). */
 const readCommand = (command, cwd, options) => {
 	try {
 		const collector = {
 			out: [],
 			root: cwd,
-			vars: options.vars
+			vars: options.vars,
+			...options.globs === true ? { globs: [] } : {}
 		};
 		return collect(command, cwd, 0, collector) ? collector.out : void 0;
 	} catch {
@@ -15835,8 +15938,13 @@ const literalScan = (command, cwd) => {
 		const next = tokens[i + 1];
 		if ((token === "cd" || token === "pushd") && next !== void 0 && !SCAN_CUT.test(next)) dirs.add(posix.isAbsolute(next) ? resolve$1(next) : resolve$1(cwd, next));
 	});
-	const relative = [...words].filter((word) => !posix.isAbsolute(word)).length;
-	if (words.size - relative + relative * dirs.size > 2e3) return void 0;
+	const globDirs = /* @__PURE__ */ new Set();
+	for (const token of tokens) {
+		const at = token.search(/[*?[{]/);
+		if (at >= 0) globDirs.add(token.slice(0, token.lastIndexOf("/", at) + 1) || ".");
+	}
+	const relative = [...words, ...globDirs].filter((word) => !posix.isAbsolute(word)).length;
+	if (words.size + globDirs.size - relative + relative * dirs.size > 2e3) return void 0;
 	const seen = /* @__PURE__ */ new Set();
 	const out = [];
 	for (const path of words) for (const dir of posix.isAbsolute(path) ? [cwd] : dirs) {
@@ -15848,6 +15956,11 @@ const literalScan = (command, cwd) => {
 			cwd: dir
 		});
 	}
+	for (const path of globDirs) for (const dir of posix.isAbsolute(path) ? [cwd] : dirs) out.push({
+		path,
+		cwd: dir,
+		glob: "open"
+	});
 	return out;
 };
 /**
@@ -15858,14 +15971,11 @@ const literalScan = (command, cwd) => {
 const guardTargets = (command, cwd) => {
 	if (command.length > 262144) return {
 		targets: [],
-		complete: true
+		complete: false
 	};
-	const read = readCommand(command, cwd, {});
+	const read = readCommand(command, cwd, { globs: true });
 	if (read !== void 0) return {
-		targets: read.map(({ path, cwd: dir }) => ({
-			path,
-			cwd: dir
-		})),
+		targets: read.map(({ kind: _kind, ...target }) => target),
 		complete: true
 	};
 	const scanned = literalScan(command, cwd);
@@ -15897,7 +16007,7 @@ const denyReason = (path, root) => [
 /** The refusal for a command the guard could neither parse nor scan within its budget. */
 const TOO_COMPLEX_REASON = [
 	"okfit: refusing to run this command unchecked.",
-	"The access guard could not parse it, and it names too many paths to check against what this project mounts read-only in time.",
+	"The access guard could not check it against what this project mounts read-only in time: it is too long or too complex to read, or names a path too long to resolve.",
 	"Split it into smaller commands, or ask the user to run it."
 ].join("\n");
 /** A path function that resolves each argument once per call to `decide`. */
@@ -15957,7 +16067,11 @@ const decide = (input, deps) => {
 		const real = memo(deps.real);
 		const readLink = memo(deps.readLink ?? nodeReadLink);
 		for (const target of targets) {
-			const root = rootOf(target.path, target.cwd, roots, real, readLink);
+			if (tooLong(target.path, target.cwd)) return {
+				decision: "deny",
+				reason: TOO_COMPLEX_REASON
+			};
+			const root = target.glob === void 0 ? rootOf(target.path, target.cwd, roots, real, readLink) : globRootOf(target.path, target.cwd, target.glob, roots, real, readLink);
 			if (root !== void 0) return {
 				decision: "deny",
 				reason: denyReason(shownPath(target), root)

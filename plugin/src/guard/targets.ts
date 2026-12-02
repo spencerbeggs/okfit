@@ -2,11 +2,14 @@ import { posix, resolve } from "node:path";
 import type { ShellWord } from "@effected/shell";
 import { ShellCommand, ShellSyntax } from "@effected/shell";
 import { Option } from "effect";
+import type { GlobMatch } from "./path.js";
 
 /** A path a shell command can be read as writing or deleting. */
 export interface WriteTarget {
-	readonly path: string; // as written
+	readonly path: string; // as written; for a glob, its literal directory
 	readonly cwd: string; // the directory it resolves against
+	/** Set for a glob word: what it could match below `path` (see `globRootOf`). */
+	readonly glob?: GlobMatch;
 }
 
 /**
@@ -27,6 +30,8 @@ export interface WriteTargetOptions {
 	 * Every other expansion leaves its word unreadable, as before.
 	 */
 	readonly vars?: Readonly<Record<string, string>>;
+	/** Read a glob word as what it could match (the guard), instead of as unreadable (the validate hook). */
+	readonly globs?: boolean;
 }
 
 /** A command longer than this is not parsed. */
@@ -220,7 +225,7 @@ const shellCommandString = (args: ReadonlyArray<Arg>): string | undefined => {
 		}
 		break;
 	}
-	return hasC ? args[i] : undefined;
+	return hasC && !isMarked(args[i]) ? args[i] : undefined;
 };
 
 /**
@@ -366,16 +371,93 @@ interface Collector {
 	readonly out: Array<ClassifiedWriteTarget>;
 	readonly root: string;
 	readonly vars: Vars | undefined;
+	/** Set for the guard: a glob word is read as what it could match, instead of as unreadable. */
+	readonly globs?: Array<{ readonly dir: string; readonly glob: GlobMatch }>;
 }
+
+/** Marks a word's text as a glob: the rest is its index in `Collector.globs`. Never valid in a real path. */
+const GLOB_MARK = "\u0000glob:";
+
+const escapeRegExp = (text: string): string => text.replace(/[\\^$.*+?()[\]{}|/]/g, "\\$&");
+
+/**
+ * A glob word as its literal directory and its patterns, or `undefined` when a part is not a literal, a glob or a
+ * brace (an expansion: the documented unreadable gap). Each `*`, `?` and `[…]` matches within one path component;
+ * a brace becomes an alternation, and one that holds a `/`, a sequence or a nested brace matches anything below.
+ */
+const globOf = (word: ShellWord): { readonly dir: string; readonly glob: GlobMatch } | undefined => {
+	const segments: Array<{ lit: string; re: string; isGlob: boolean }> = [{ lit: "", re: "", isGlob: false }];
+	let open = false;
+	const last = () => segments[segments.length - 1] as { lit: string; re: string; isGlob: boolean };
+	const addText = (text: string) => {
+		text.split("/").forEach((piece, i) => {
+			if (i > 0) segments.push({ lit: "", re: "", isGlob: false });
+			last().lit += piece;
+			last().re += escapeRegExp(piece);
+		});
+	};
+	for (const part of word.parts) {
+		if (part.kind === "bare" || part.kind === "singleQuoted" || part.kind === "ansiC") addText(part.value);
+		else if (part.kind === "doubleQuoted" && part.expansions.length === 0) addText(part.value);
+		else if (part.kind === "glob" || part.kind === "brace") {
+			const raw = part.raw;
+			last().isGlob = true;
+			if (part.kind === "glob" && !raw.includes("/")) {
+				last().re +=
+					raw === "*" ? "[^/]*" : raw === "?" ? "[^/]" : `[${/^\[[!^]/.test(raw) ? `^${raw.slice(2)}` : raw.slice(1)}`;
+			} else {
+				const inner = raw.slice(1, -1);
+				if (part.kind === "glob" || /[/{}$]|\.\./.test(inner)) open = true;
+				else last().re += `(?:${inner.split(",").map(escapeRegExp).join("|")})`;
+			}
+		} else return undefined;
+	}
+	const first = segments.findIndex((segment) => segment.isGlob);
+	if (first < 0) return undefined;
+	const dir = segments
+		.slice(0, first)
+		.map((segment) => segment.lit)
+		.join("/");
+	const absolute = dir === "" && first > 0;
+	try {
+		const glob: GlobMatch = open
+			? "open"
+			: segments
+					.slice(first)
+					.filter((segment) => segment.re !== "")
+					.map((segment) => new RegExp(`^${segment.re}$`));
+		return { dir: absolute ? "/" : dir === "" ? "." : dir, glob };
+	} catch {
+		return { dir: absolute ? "/" : dir === "" ? "." : dir, glob: "open" };
+	}
+};
+
+/** A word's text, or for the guard a glob word's mark. */
+const wordOf = (word: ShellWord, collector: Collector): Arg => {
+	const text = textOf(word, collector.vars);
+	if (text !== undefined || collector.globs === undefined) return text;
+	const glob = globOf(word);
+	if (glob === undefined) return undefined;
+	collector.globs.push(glob);
+	return `${GLOB_MARK}${collector.globs.length - 1}`;
+};
+
+const isMarked = (arg: Arg): boolean => arg?.startsWith(GLOB_MARK) === true;
 
 const emit = (collector: Collector, kind: WriteKind, path: string | undefined, cwd: Cwd): void => {
 	if (path === undefined || path === "") return;
+	let target: { path: string; glob?: GlobMatch } = { path };
+	if (isMarked(path)) {
+		const found = collector.globs?.[Number(path.slice(GLOB_MARK.length))];
+		if (found === undefined) return;
+		target = { path: found.dir, glob: found.glob };
+	}
 	if (cwd === undefined) {
-		if (!posix.isAbsolute(path)) return;
-		collector.out.push({ path, cwd: collector.root, kind });
+		if (!posix.isAbsolute(target.path)) return;
+		collector.out.push({ ...target, cwd: collector.root, kind });
 		return;
 	}
-	collector.out.push({ path, cwd, kind });
+	collector.out.push({ ...target, cwd, kind });
 };
 
 /**
@@ -474,18 +556,23 @@ const collect = (source: string, cwd: Cwd, depth: number, collector: Collector):
 			for (const redirection of redirections) {
 				const kind = WRITING_OPERATORS.get(redirection.operator);
 				if (kind === undefined || redirection.target.kind !== "word") continue;
-				const target = textOf(redirection.target, collector.vars);
+				const target = wordOf(redirection.target, collector);
 				if (redirection.operator === ">&" && target !== undefined && /^(\d+|-)$/.test(target)) continue;
 				emit(collector, kind, target, current);
 			}
 
 			const command = ShellCommand.fromSegment(segment);
 			const name = Option.getOrUndefined(command.name);
-			const args = command.args.map((word) => textOf(word, collector.vars));
+			const args = command.args.map((word) => wordOf(word, collector));
 			const operator = Option.getOrUndefined(segment.operator);
 			if (name !== undefined) {
 				const base = baseName(name);
-				if (base === "cd" || base === "pushd") {
+				if ((base === "cd" || base === "pushd") && args.some(isMarked)) {
+					// A cd into a glob could land anywhere it matches: judge the glob itself, and the directory is unknown.
+					for (const arg of args) if (isMarked(arg)) emit(collector, "other", arg, current);
+					frames[frames.length - 1] = undefined;
+					dirty[dirty.length - 1] = true;
+				} else if (base === "cd" || base === "pushd") {
 					// A `cd` in a pipeline, in the background or behind `coproc` runs in a subshell; on either side of `||` it may not have run.
 					const subshell =
 						["|", "|&", "&"].includes(operator ?? "") ||
@@ -522,7 +609,9 @@ const collect = (source: string, cwd: Cwd, depth: number, collector: Collector):
 
 /** `eval`'s words joined by spaces, when every one is a plain literal. */
 const evalString = (args: ReadonlyArray<Arg>): string | undefined =>
-	args.length > 0 && args.every((arg): arg is string => arg !== undefined) ? args.join(" ") : undefined;
+	args.length > 0 && args.every((arg): arg is string => arg !== undefined && !isMarked(arg))
+		? args.join(" ")
+		: undefined;
 
 /** The classified targets, or `undefined` when the command could not be read (diagnostics, a truncated walk). */
 const readCommand = (
@@ -531,7 +620,12 @@ const readCommand = (
 	options: WriteTargetOptions,
 ): ReadonlyArray<ClassifiedWriteTarget> | undefined => {
 	try {
-		const collector: Collector = { out: [], root: cwd, vars: options.vars };
+		const collector: Collector = {
+			out: [],
+			root: cwd,
+			vars: options.vars,
+			...(options.globs === true ? { globs: [] } : {}),
+		};
 		return collect(command, cwd, 0, collector) ? collector.out : undefined;
 	} catch {
 		return undefined;
@@ -613,8 +707,14 @@ const literalScan = (command: string, cwd: string): ReadonlyArray<WriteTarget> |
 			dirs.add(posix.isAbsolute(next) ? resolve(next) : resolve(cwd, next));
 		}
 	});
-	const relative = [...words].filter((word) => !posix.isAbsolute(word)).length;
-	if (words.size - relative + relative * dirs.size > MAX_SCAN_PAIRS) return undefined;
+	// A word holding a glob also counts as everything below the directory before its glob: "open".
+	const globDirs = new Set<string>();
+	for (const token of tokens) {
+		const at = token.search(/[*?[{]/);
+		if (at >= 0) globDirs.add(token.slice(0, token.lastIndexOf("/", at) + 1) || ".");
+	}
+	const relative = [...words, ...globDirs].filter((word) => !posix.isAbsolute(word)).length;
+	if (words.size + globDirs.size - relative + relative * dirs.size > MAX_SCAN_PAIRS) return undefined;
 	const seen = new Set<string>();
 	const out: Array<WriteTarget> = [];
 	for (const path of words) {
@@ -624,6 +724,9 @@ const literalScan = (command: string, cwd: string): ReadonlyArray<WriteTarget> |
 			seen.add(at);
 			out.push({ path, cwd: dir });
 		}
+	}
+	for (const path of globDirs) {
+		for (const dir of posix.isAbsolute(path) ? [cwd] : dirs) out.push({ path, cwd: dir, glob: "open" });
 	}
 	return out;
 };
@@ -637,9 +740,10 @@ export const guardTargets = (
 	command: string,
 	cwd: string,
 ): { readonly targets: ReadonlyArray<WriteTarget>; readonly complete: boolean } => {
-	if (command.length > MAX_COMMAND_LENGTH) return { targets: [], complete: true };
-	const read = readCommand(command, cwd, {});
-	if (read !== undefined) return { targets: read.map(({ path, cwd: dir }) => ({ path, cwd: dir })), complete: true };
+	// A command too long to parse cannot be checked: the guard denies it.
+	if (command.length > MAX_COMMAND_LENGTH) return { targets: [], complete: false };
+	const read = readCommand(command, cwd, { globs: true });
+	if (read !== undefined) return { targets: read.map(({ kind: _kind, ...target }) => target), complete: true };
 	const scanned = literalScan(command, cwd);
 	return scanned === undefined ? { targets: [], complete: false } : { targets: scanned, complete: true };
 };

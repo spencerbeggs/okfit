@@ -7,7 +7,7 @@ resource: ../../plugin/pluginfinity.config.ts
 status: stable
 generated:
   by: okfit/claude-code
-  at: 2026-12-02T18:05:35Z
+  at: 2026-12-02T18:19:44Z
 tags:
   - architecture
 verified:
@@ -29,7 +29,7 @@ verified:
     at: 2026-11-30T20:00:57Z
 x-okfit-integrity:
   generated:
-    body: b467a9ebaad8d65f
+    body: 2d972c7efd8378aa
   verified:
     by: human:spencer
     at: 2026-11-30T20:00:57Z
@@ -364,9 +364,13 @@ the destinations of `tee`, `cp`, `mv`, `install`, `ln`, `touch`, `mkdir`,
 deep. The operands of a `git` or `okfit` command are never read as writes. An
 output redirection on any command is still read, so `git diff > <read-only path>`
 is denied, and so is another command on the same line (`git pull && rm <path>`).
-The reading under-reports by design: a target the shell would expand, a
-command with no readable name and a command over 262144 characters contribute
-nothing, while a parse with diagnostics over-reports (every literal word, against
+The reading under-reports by design: a target built from an expansion and a
+command with no readable name contribute nothing
+([limitation](../limitations/guard-unread-expansions.md)); a glob is judged by its
+literal directory and one pattern per path component, and denies when it could
+match a read-only root, an ancestor of one, or a path beneath one; a command over
+262144 characters and a target over 4,096 bytes once resolved are denied as too
+complex to check, while a parse with diagnostics over-reports (every literal word, against
 the working directory and every directory a `cd` word names, is judged, each
 resolved directory read once; past 2,000 word-and-directory pairs the command is
 denied as too complex to check, with its own three-line message: `okfit: refusing to

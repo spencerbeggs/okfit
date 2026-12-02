@@ -205,14 +205,21 @@ _big_bash_fixture() {
 
 # 300000 is the brief's size; 1500000 is over macOS's whole 1 MB argument limit, so a
 # value passed as a process argument fails here as it does on Linux from 128 KB.
-@test "a 300000- and a 1500000-character Bash command are allowed without aborting (over the parse limit)" {
+@test "a 300000- and a 1500000-character Bash command are denied as too complex, without aborting (over the parse limit)" {
+	local reason
 	for target in $TARGETS; do
 		for size in 300000 1500000; do
 			rm -rf "$STUB_DIR/calls" "$TMPDIR" && mkdir -p "$TMPDIR"
-			_run "$target" "$(_big_bash_fixture "$size" "; echo hi > $RO/a.md")"
+			_run "$target" "$(_big_bash_fixture "$size" "; echo hi > $RW/a.md")"
 			assert_hook_exit 0
-			assert_hook_noop
-			# The guard really ran (it asked the CLI); an aborted wrapper is also silent and exits 0.
+			if [ "$target" = claude ]; then
+				assert_hook_json '.hookSpecificOutput.permissionDecision' deny
+				reason=$(printf '%s' "$output" | jq -r '.hookSpecificOutput.permissionDecisionReason')
+			else
+				assert_hook_json '.permissionDecision' deny
+				reason=$(printf '%s' "$output" | jq -r '.permissionDecisionReason')
+			fi
+			[ "$(printf '%s\n' "$reason" | head -n 1)" = "okfit: refusing to run this command unchecked." ]
 			[ "$(_calls)" = 1 ]
 		done
 	done

@@ -6,9 +6,10 @@ import type { Snapshot } from "./cache.js";
 import { defaultCacheDir, loadSnapshot, runContext } from "./cache.js";
 import { patchTargets } from "./patch.js";
 import type { ReadLink, RealPath } from "./path.js";
-import { nodeReadLink, nodeRealPath, rootOf } from "./path.js";
+import { globRootOf, nodeReadLink, nodeRealPath, rootOf, tooLong } from "./path.js";
 import type { ReadOnlyRoot } from "./roots.js";
 import { isRecord, readEnvelope } from "./roots.js";
+import type { WriteTarget } from "./targets.js";
 import { guardTargets } from "./targets.js";
 
 export interface GuardRequest {
@@ -52,7 +53,7 @@ export const denyReason = (path: string, root: ReadOnlyRoot): string =>
 /** The refusal for a command the guard could neither parse nor scan within its budget. */
 export const TOO_COMPLEX_REASON = [
 	"okfit: refusing to run this command unchecked.",
-	"The access guard could not parse it, and it names too many paths to check against what this project mounts read-only in time.",
+	"The access guard could not check it against what this project mounts read-only in time: it is too long or too complex to read, or names a path too long to resolve.",
 	"Split it into smaller commands, or ask the user to run it.",
 ].join("\n");
 
@@ -100,7 +101,7 @@ export const decide = (input: unknown, deps: Deps): Verdict => {
 		const snapshot = deps.snapshot(request.project_dir);
 		const roots = snapshot?.envelope.roots ?? [];
 		if (roots.length === 0) return ALLOW;
-		let targets: ReadonlyArray<{ path: string; cwd: string }>;
+		let targets: ReadonlyArray<WriteTarget>;
 		if (isBash) {
 			const read =
 				deps.targets === undefined
@@ -115,7 +116,11 @@ export const decide = (input: unknown, deps: Deps): Verdict => {
 		const real = memo(deps.real);
 		const readLink = memo(deps.readLink ?? nodeReadLink);
 		for (const target of targets) {
-			const root = rootOf(target.path, target.cwd, roots, real, readLink);
+			if (tooLong(target.path, target.cwd)) return { decision: "deny", reason: TOO_COMPLEX_REASON };
+			const root =
+				target.glob === undefined
+					? rootOf(target.path, target.cwd, roots, real, readLink)
+					: globRootOf(target.path, target.cwd, target.glob, roots, real, readLink);
 			if (root !== undefined) return { decision: "deny", reason: denyReason(shownPath(target), root) };
 		}
 		return ALLOW;

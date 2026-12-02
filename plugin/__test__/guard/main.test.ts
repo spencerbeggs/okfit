@@ -101,7 +101,7 @@ describe("decide", () => {
 		const verdict = decide(request({ tool: "Bash", command: many }), deps);
 		expect(performance.now() - started).toBeLessThan(2000);
 		expect(verdict.decision).toBe("deny");
-		expect(verdict.decision === "deny" && verdict.reason).toContain("too many paths to check");
+		expect(verdict.decision === "deny" && verdict.reason).toContain("too long or too complex");
 		// just under the budget, every pair is still judged, and quickly
 		const under = `(x\n) && ${Array.from({ length: 40 }, (_, i) => `cd d${i}`).join("; ")}; rm a.md`;
 		started = performance.now();
@@ -114,6 +114,42 @@ describe("decide", () => {
 	it("joins a backslash-newline before reading an unreadable command's words, as bash does", () => {
 		const command = `(x\n) && cd ${base}/sha\\\nred && rm a.md`;
 		expect(decide(request({ tool: "Bash", command }), deps).decision).toBe("deny");
+	});
+	it("judges a glob by what it could match, so one that can reach the root denies", () => {
+		const deny = [
+			"rm shared/*.md",
+			"rm share?/a.md",
+			"cd share? && rm a.md",
+			"rm -rf sh*",
+			"rm -rf *",
+			"rm {shared,x}/a.md",
+			"echo x > shared/[ab].md",
+			`rm ${base}/s[a-z]ared/a.md`,
+			"rm shared/{a,b}.md",
+			"(x\n) && cd shar? && rm a.md",
+		];
+		for (const command of deny) expect(decide(request({ tool: "Bash", command }), deps).decision, command).toBe("deny");
+		// a glob that cannot match the root, or anything on the way to it, is allowed
+		// `shar?` matches "share", never "shared"
+		for (const command of ["rm *.md", "rm s*.txt", "rm other/*", "rm shared.*", "rm [!s]*", "rm shar?/a.md"]) {
+			expect(decide(request({ tool: "Bash", command }), deps), command).toEqual({ decision: "allow" });
+		}
+	});
+	it("denies a target too long to resolve, within the timeout", () => {
+		const command = `rm ${"a/".repeat(20000)}z shared/a.md`;
+		const started = performance.now();
+		const verdict = decide(request({ tool: "Bash", command }), deps);
+		expect(performance.now() - started).toBeLessThan(2000);
+		expect(verdict.decision).toBe("deny");
+		expect(decide(request({ tool: "Write", file_path: `${"b/".repeat(3000)}x.md` }), deps).decision).toBe("deny");
+	});
+	it("denies a command too long to read, even one that names nothing read-only", () => {
+		const body = "x".repeat(270_000);
+		for (const target of [join(rootPath, "a.md"), "mine.md"]) {
+			const command = `cat > ${target} <<'EOF'\n${body}\nEOF`;
+			const verdict = decide(request({ tool: "Bash", command }), deps);
+			expect(verdict.decision, target).toBe("deny");
+		}
 	});
 	it("denies a Bash redirect into the root, naming the target as written", () => {
 		const path = join(rootPath, "a.md");

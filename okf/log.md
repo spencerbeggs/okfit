@@ -7,6 +7,7 @@
 * Updated Agent plugin hooks contract
 * Updated Several bundles, mounted bundles and visibility
 * Added The access guard does not read PowerShell or input sent to a running shell
+* Added The access guard does not read a write target built from an expansion
 
 ## 2026-12-01
 
