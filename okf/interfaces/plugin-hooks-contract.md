@@ -7,7 +7,7 @@ resource: ../../plugin/pluginfinity.config.ts
 status: stable
 generated:
   by: okfit/claude-code
-  at: 2026-12-02T18:19:44Z
+  at: 2026-12-02T20:30:27Z
 tags:
   - architecture
 verified:
@@ -29,7 +29,7 @@ verified:
     at: 2026-11-30T20:00:57Z
 x-okfit-integrity:
   generated:
-    body: 2d972c7efd8378aa
+    body: c743f97dd113ee48
   verified:
     by: human:spencer
     at: 2026-11-30T20:00:57Z
@@ -364,13 +364,16 @@ the destinations of `tee`, `cp`, `mv`, `install`, `ln`, `touch`, `mkdir`,
 deep. The operands of a `git` or `okfit` command are never read as writes. An
 output redirection on any command is still read, so `git diff > <read-only path>`
 is denied, and so is another command on the same line (`git pull && rm <path>`).
-The reading under-reports by design: a target built from an expansion and a
+The reading under-reports by design: a target that starts with an expansion and a
 command with no readable name contribute nothing
 ([limitation](../limitations/guard-unread-expansions.md)); a glob is judged by its
-literal directory and one pattern per path component, and denies when it could
-match a read-only root, an ancestor of one, or a path beneath one; a command over
-262144 characters and a target over 4,096 bytes once resolved are denied as too
-complex to check, while a parse with diagnostics over-reports (every literal word, against
+literal directory and one pattern per path component (a bare `*`, a bare `?` or
+one plain `[…]`; any other glob part, a brace item holding a glob, and a literal
+prefix followed by an expansion read as open below that directory), and denies
+when it could match a read-only root, an ancestor of one, or a path beneath one; a
+command over 262144 characters, a target over 4,096 bytes once resolved, and any
+call the guard cannot finish within its 3-second budget (and never later than 9
+seconds after it started) are denied as too complex to check, while a parse with diagnostics over-reports (every literal word, against
 the working directory and every directory a `cd` word names, is judged, each
 resolved directory read once; past 2,000 word-and-directory pairs the command is
 denied as too complex to check, with its own three-line message: `okfit: refusing to

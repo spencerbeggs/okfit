@@ -15016,6 +15016,11 @@ var ShellSyntax = class ShellSyntax {
 	*/
 	static parseEffect = fn("ShellSyntax.parseEffect")((input) => sync(() => ShellSyntax.parse(input)));
 };
+// src/guard/deadline.ts
+/** Thrown by a `Deadline` once its time is up; `decide` turns it into the too-complex refusal. */
+var DeadlineExceeded = class extends Error {};
+/** A deadline that never passes, for callers with no budget (the validate hook). */
+const noDeadline = () => {};
 /** How many nested command strings (`bash -c`, `eval`) are followed. */
 const MAX_NESTING = 8;
 /** Splits arguments into options and operands. A word with no literal is an operand placeholder. */
@@ -15343,61 +15348,107 @@ const gapClosesGroup = (source, from, to, comments) => {
 /** Marks a word's text as a glob: the rest is its index in `Collector.globs`. Never valid in a real path. */
 const GLOB_MARK = "\0glob:";
 const escapeRegExp = (text) => text.replace(/[\\^$.*+?()[\]{}|/]/g, "\\$&");
+/** A bracket expression `globOf` translates: one `[…]` with no `[` inside it (so no POSIX class such as `[:alpha:]`). */
+const BRACKET = /^\[[!^]?(?:\][^[\]]*|[^[\]]+)\]$/;
 /**
-* A glob word as its literal directory and its patterns, or `undefined` when a part is not a literal, a glob or a
-* brace (an expansion: the documented unreadable gap). Each `*`, `?` and `[…]` matches within one path component;
-* a brace becomes an alternation, and one that holds a `/`, a sequence or a nested brace matches anything below.
+* How many `*` and braces one path component may hold, and how many items one brace may hold, before the word is read
+* as open. Each one multiplies the regex's backtracking, and a regex test cannot be interrupted by the deadline: at
+* these limits one test against a 255-byte name takes a few milliseconds.
+*/
+const MAX_WILD = 3;
+const MAX_BRACE_ITEMS = 16;
+/** The regex for a glob part that is exactly `*`, `?` or one bracket expression, else `undefined` (read as open). */
+const globPartRe = (raw) => {
+	if (raw === "*") return "[^/]*";
+	if (raw === "?") return "[^/]";
+	if (!BRACKET.test(raw)) return void 0;
+	const negated = raw[1] === "!" || raw[1] === "^";
+	const body = raw.slice(negated ? 2 : 1, -1).replace(/[\\\]^]/g, "\\$&");
+	return `[${negated ? "^" : ""}${body}]`;
+};
+/**
+* A glob word as its literal directory and its patterns, or `undefined` when it starts with an expansion (the
+* documented unreadable gap). A bare `*`, a bare `?` and one well-formed `[…]` match within one path component, and a
+* brace of plain items becomes an alternation. Any other glob part (a merged run such as `[r]*` or `*?`, a POSIX
+* class), a brace that holds a glob character, a `/`, a sequence, a nested brace or over `MAX_BRACE_ITEMS` items, and
+* a component with more than `MAX_WILD` stars and braces make the word open: it matches anything below its literal directory. An expansion after a literal
+* prefix ends the word: its component matches anything that starts with the prefix, and so does everything below it,
+* since the value may hold a `/`.
 */
 const globOf = (word) => {
 	const segments = [{
 		lit: "",
 		re: "",
-		isGlob: false
+		isGlob: false,
+		wild: 0
 	}];
 	let open = false;
+	let cut = false;
 	const last = () => segments[segments.length - 1];
 	const addText = (text) => {
 		text.split("/").forEach((piece, i) => {
 			if (i > 0) segments.push({
 				lit: "",
 				re: "",
-				isGlob: false
+				isGlob: false,
+				wild: 0
 			});
 			last().lit += piece;
 			last().re += escapeRegExp(piece);
 		});
 	};
-	for (const part of word.parts) if (part.kind === "bare" || part.kind === "singleQuoted" || part.kind === "ansiC") addText(part.value);
+	for (const [index, part] of word.parts.entries()) if (part.kind === "bare" || part.kind === "singleQuoted" || part.kind === "ansiC") addText(part.value);
 	else if (part.kind === "doubleQuoted" && part.expansions.length === 0) addText(part.value);
-	else if (part.kind === "glob" || part.kind === "brace") {
-		const raw = part.raw;
+	else if (part.kind === "glob") {
+		const re = globPartRe(part.raw);
 		last().isGlob = true;
-		if (part.kind === "glob" && !raw.includes("/")) last().re += raw === "*" ? "[^/]*" : raw === "?" ? "[^/]" : `[${/^\[[!^]/.test(raw) ? `^${raw.slice(2)}` : raw.slice(1)}`;
+		if (re === void 0) open = true;
 		else {
-			const inner = raw.slice(1, -1);
-			if (part.kind === "glob" || /[/{}$]|\.\./.test(inner)) open = true;
-			else last().re += `(?:${inner.split(",").map(escapeRegExp).join("|")})`;
+			last().re += re;
+			if (re === "[^/]*" && ++last().wild > MAX_WILD) open = true;
 		}
-	} else return void 0;
+	} else if (part.kind === "brace") {
+		const inner = part.raw.slice(1, -1);
+		last().isGlob = true;
+		const items = inner.split(",");
+		if (/[/{}$*?[]|\.\./.test(inner) || items.length > MAX_BRACE_ITEMS || ++last().wild > MAX_WILD) open = true;
+		else last().re += `(?:${items.map(escapeRegExp).join("|")})`;
+	} else {
+		if (part.kind === "doubleQuoted" && !part.raw.includes("\\")) {
+			const first = part.expansions[0];
+			const at = first === void 0 ? -1 : part.value.indexOf(first.raw);
+			if (at > 0) addText(part.value.slice(0, at));
+		}
+		if (index === 0 && segments.length === 1 && last().lit === "") return void 0;
+		last().isGlob = true;
+		cut = true;
+		break;
+	}
 	const first = segments.findIndex((segment) => segment.isGlob);
 	if (first < 0) return void 0;
 	const dir = segments.slice(0, first).map((segment) => segment.lit).join("/");
-	const absolute = dir === "" && first > 0;
+	const at = { dir: dir === "" && first > 0 ? "/" : dir === "" ? "." : dir };
+	if (open) return {
+		...at,
+		glob: "open"
+	};
 	try {
-		const glob = open ? "open" : segments.slice(first).filter((segment) => segment.re !== "").map((segment) => new RegExp(`^${segment.re}$`));
+		const kept = segments.slice(first).filter((segment) => segment.re !== "");
+		const glob = kept.map((segment, i) => new RegExp(`^${segment.re}${cut && i === kept.length - 1 ? "" : "$"}`));
 		return {
-			dir: absolute ? "/" : dir === "" ? "." : dir,
-			glob
+			...at,
+			glob: cut && segments[segments.length - 1]?.re === "" ? "open" : glob
 		};
 	} catch {
 		return {
-			dir: absolute ? "/" : dir === "" ? "." : dir,
+			...at,
 			glob: "open"
 		};
 	}
 };
 /** A word's text, or for the guard a glob word's mark. */
 const wordOf = (word, collector) => {
+	collector.check();
 	const text = textOf(word, collector.vars);
 	if (text !== void 0 || collector.globs === void 0) return text;
 	const glob = globOf(word);
@@ -15468,6 +15519,7 @@ const collect = (source, cwd, depth, collector) => {
 		let previousOperator;
 		let inTest = false;
 		for (const segment of nested.script.segments) {
+			collector.check();
 			const depthNow = segment.groupDepth;
 			const before = previous?.groupDepth ?? 0;
 			const ambiguous = previous !== void 0 && before > 0 && depthNow >= before && dirty[before] === true && gapClosesGroup(nested.script.source, previous.end, segment.start, nested.script.comments);
@@ -15546,10 +15598,12 @@ const readCommand = (command, cwd, options) => {
 			out: [],
 			root: cwd,
 			vars: options.vars,
+			check: options.deadline ?? noDeadline,
 			...options.globs === true ? { globs: [] } : {}
 		};
 		return collect(command, cwd, 0, collector) ? collector.out : void 0;
-	} catch {
+	} catch (error) {
+		if (error instanceof DeadlineExceeded) throw error;
 		return;
 	}
 };

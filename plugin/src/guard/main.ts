@@ -4,6 +4,7 @@ import { stdin, stdout } from "node:process";
 import { fileURLToPath } from "node:url";
 import type { Snapshot } from "./cache.js";
 import { defaultCacheDir, loadSnapshot, runContext } from "./cache.js";
+import { DeadlineExceeded, deadlineAt } from "./deadline.js";
 import { patchTargets } from "./patch.js";
 import type { ReadLink, RealPath } from "./path.js";
 import { globRootOf, nodeReadLink, nodeRealPath, rootOf, tooLong } from "./path.js";
@@ -30,6 +31,10 @@ export interface Deps {
 	readonly real: RealPath;
 	readonly readLink?: ReadLink;
 	readonly targets?: (command: string, cwd: string) => ReadonlyArray<{ path: string; cwd: string }>;
+	/** The clock, in milliseconds (default `performance.now`). */
+	readonly now?: () => number;
+	/** When this invocation started on that clock (default: when `decide` was called). */
+	readonly startedAt?: number;
 	/** Called once when `decide` catches an error and allows. */
 	readonly onError?: (error: unknown) => void;
 }
@@ -56,6 +61,15 @@ export const TOO_COMPLEX_REASON = [
 	"The access guard could not check it against what this project mounts read-only in time: it is too long or too complex to read, or names a path too long to resolve.",
 	"Split it into smaller commands, or ask the user to run it.",
 ].join("\n");
+
+/** How long the guard may spend reading and resolving one call's targets, in milliseconds. */
+export const GUARD_BUDGET_MS = 3000;
+
+/**
+ * The latest the guard may still be working, in milliseconds after the invocation started, whatever the CLI call
+ * took: under the hook's 10 s timeout, past which the host runs the tool unchecked.
+ */
+export const GUARD_TOTAL_MS = 9000;
 
 /** A path function that resolves each argument once per call to `decide`. */
 const memo = <T>(fn: (path: string) => T): ((path: string) => T) => {
@@ -87,8 +101,14 @@ const asRequest = (value: unknown): GuardRequest | undefined => {
 	};
 };
 
-/** Allow or deny one tool call. Never throws: anything unexpected is an allow. */
+/**
+ * Allow or deny one tool call. Never throws: anything unexpected is an allow, except running out of time, which is
+ * the too-complex deny. The time budget starts once the snapshot is loaded: `GUARD_BUDGET_MS` of reading and
+ * resolving, and never past `GUARD_TOTAL_MS` after the invocation started.
+ */
 export const decide = (input: unknown, deps: Deps): Verdict => {
+	const now = deps.now ?? (() => performance.now());
+	const startedAt = deps.startedAt ?? now();
 	try {
 		const request = asRequest(input);
 		if (request === undefined) return ALLOW;
@@ -101,11 +121,12 @@ export const decide = (input: unknown, deps: Deps): Verdict => {
 		const snapshot = deps.snapshot(request.project_dir);
 		const roots = snapshot?.envelope.roots ?? [];
 		if (roots.length === 0) return ALLOW;
+		const check = deadlineAt(Math.min(now() + GUARD_BUDGET_MS, startedAt + GUARD_TOTAL_MS), now);
 		let targets: ReadonlyArray<WriteTarget>;
 		if (isBash) {
 			const read =
 				deps.targets === undefined
-					? guardTargets(subject, request.cwd)
+					? guardTargets(subject, request.cwd, check)
 					: { targets: deps.targets(subject, request.cwd), complete: true };
 			if (!read.complete) return { decision: "deny", reason: TOO_COMPLEX_REASON };
 			targets = read.targets;
@@ -116,15 +137,17 @@ export const decide = (input: unknown, deps: Deps): Verdict => {
 		const real = memo(deps.real);
 		const readLink = memo(deps.readLink ?? nodeReadLink);
 		for (const target of targets) {
+			check();
 			if (tooLong(target.path, target.cwd)) return { decision: "deny", reason: TOO_COMPLEX_REASON };
 			const root =
 				target.glob === undefined
-					? rootOf(target.path, target.cwd, roots, real, readLink)
-					: globRootOf(target.path, target.cwd, target.glob, roots, real, readLink);
+					? rootOf(target.path, target.cwd, roots, real, readLink, check)
+					: globRootOf(target.path, target.cwd, target.glob, roots, real, readLink, check);
 			if (root !== undefined) return { decision: "deny", reason: denyReason(shownPath(target), root) };
 		}
 		return ALLOW;
 	} catch (error) {
+		if (error instanceof DeadlineExceeded) return { decision: "deny", reason: TOO_COMPLEX_REASON };
 		deps.onError?.(error);
 		return ALLOW;
 	}
@@ -155,6 +178,8 @@ const run = async (): Promise<void> => {
 		verdict = decide(input, {
 			snapshot,
 			real: nodeRealPath,
+			// performance.now() counts from the process's start, so the total budget covers node's own startup too.
+			startedAt: 0,
 			onError: () => {
 				threw = true;
 			},

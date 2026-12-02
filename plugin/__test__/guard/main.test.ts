@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import type { Snapshot } from "../../src/guard/cache.js";
-import { WRITE_TOOLS, decide, denyReason } from "../../src/guard/main.js";
+import { GUARD_BUDGET_MS, TOO_COMPLEX_REASON, WRITE_TOOLS, decide, denyReason } from "../../src/guard/main.js";
 import { nodeRealPath } from "../../src/guard/path.js";
 import type { ReadOnlyRoot } from "../../src/guard/roots.js";
 import { writeTargets } from "../../src/guard/targets.js";
@@ -127,11 +127,13 @@ describe("decide", () => {
 			`rm ${base}/s[a-z]ared/a.md`,
 			"rm shared/{a,b}.md",
 			"(x\n) && cd shar? && rm a.md",
+			// a merged run such as `[!s]*` is read as open, so it denies even where bash would not match the root
+			"rm [!s]*",
 		];
 		for (const command of deny) expect(decide(request({ tool: "Bash", command }), deps).decision, command).toBe("deny");
 		// a glob that cannot match the root, or anything on the way to it, is allowed
 		// `shar?` matches "share", never "shared"
-		for (const command of ["rm *.md", "rm s*.txt", "rm other/*", "rm shared.*", "rm [!s]*", "rm shar?/a.md"]) {
+		for (const command of ["rm *.md", "rm s*.txt", "rm other/*", "rm shared.*", "rm shar?/a.md"]) {
 			expect(decide(request({ tool: "Bash", command }), deps), command).toEqual({ decision: "allow" });
 		}
 	});
@@ -221,6 +223,77 @@ describe("decide", () => {
 			expect(decide(input, deps)).toEqual({ decision: "allow" });
 		},
 	);
+});
+
+describe("decide's time budget", () => {
+	// 64 distinct words just under the 4,096-byte path cap, then the real target: each word is slow to resolve.
+	const words = Array.from({ length: 64 }, (_, i) => `q${i}/${"a/".repeat(1880)}`).join(" ");
+	const margin = 1000;
+	const timed = (command: string) => {
+		const started = performance.now();
+		const verdict = decide(request({ tool: "Bash", command }), deps);
+		return { verdict, ms: performance.now() - started };
+	};
+	it("denies many medium words on the readable path within the budget", () => {
+		const { verdict, ms } = timed(`rm ${words} shared/a.md`);
+		expect(verdict.decision).toBe("deny");
+		expect(ms).toBeLessThan(GUARD_BUDGET_MS + margin);
+	}, 60_000);
+	it("denies many medium words on the fallback path within the budget", () => {
+		const { verdict, ms } = timed(`(x\n) && cd /d0; cd /d1; cd /d2; cd /d3; rm ${words} shared/a.md`);
+		expect(verdict.decision).toBe("deny");
+		expect(ms).toBeLessThan(GUARD_BUDGET_MS + margin);
+	}, 60_000);
+	it("denies as too complex once the clock passes the budget, whatever the command", () => {
+		let clock = 0;
+		const now = () => {
+			clock += 100;
+			return clock;
+		};
+		const command = Array.from({ length: 200 }, (_, i) => `rm d${i}/a.md`).join("; ");
+		expect(decide(request({ tool: "Bash", command }), { ...deps, now })).toEqual({
+			decision: "deny",
+			reason: TOO_COMPLEX_REASON,
+		});
+		// a frozen clock never runs out
+		expect(decide(request({ tool: "Bash", command }), { ...deps, now: () => 0 })).toEqual({ decision: "allow" });
+	});
+});
+
+describe("decide with okf/ro read-only and okf/rw read-write", () => {
+	const project = realpathSync(mkdtempSync(join(tmpdir(), "okfit-main-okf-")));
+	mkdirSync(join(project, "okf", "ro"), { recursive: true });
+	mkdirSync(join(project, "okf", "rw"), { recursive: true });
+	const ro: ReadOnlyRoot = { path: join(project, "okf", "ro"), kind: "bundle", name: "ro", where };
+	const okfDeps = { snapshot: () => snapshotWith([ro]), real: nodeRealPath };
+	const verdictOf = (command: string) =>
+		decide({ tool: "Bash", command, cwd: project, project_dir: project }, okfDeps).decision;
+
+	it("reads a merged glob run or a brace item that holds a glob as open", () => {
+		for (const command of ["rm okf/[r]*", "rm okf/*[o]", "rm okf/{*,x}", "rm okf/{r*,x}/a.md", "rm okf/[[:alpha:]]o"]) {
+			expect(verdictOf(command), command).toBe("deny");
+		}
+		for (const command of ["rm *.md", "rm shared.*", "rm okf/rw/*.md", "rm okf/r[w]"]) {
+			expect(verdictOf(command), command).toBe("allow");
+		}
+	});
+	it("judges a literal prefix followed by an expansion as an open glob on the prefix", () => {
+		for (const command of [
+			"rm okf/ro/$f",
+			"rm okf/ro/$f*",
+			`rm okf/ro/\${f}.md`,
+			'rm "okf/ro/$f"',
+			"echo x > okf/ro/$(date).md",
+			"rm okf/r$x/a.md",
+			"rm okf/$d",
+		]) {
+			expect(verdictOf(command), command).toBe("deny");
+		}
+		// a word that starts with an expansion stays unread (okf/limitations/guard-unread-expansions.md)
+		for (const command of ["rm $f/a.md", 'rm "$d/a.md"', "rm okf/rw/$f", "echo x > out$i.txt", "rm x$f"]) {
+			expect(verdictOf(command), command).toBe("allow");
+		}
+	});
 });
 
 describe("denyReason", () => {

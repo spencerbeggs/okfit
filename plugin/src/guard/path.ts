@@ -1,5 +1,7 @@
 import { readlinkSync, realpathSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import type { Deadline } from "./deadline.js";
+import { noDeadline } from "./deadline.js";
 import type { ReadOnlyRoot } from "./roots.js";
 import { isInside } from "./roots.js";
 
@@ -33,18 +35,25 @@ const MAX_LINK_HOPS = 16;
  * component that does not exist but is a dangling symbolic link is replaced by its target, so a write through it
  * is judged where it would land. Gives up and returns `absolute` after `hops` links.
  */
-const realWithRemainder = (absolute: string, real: RealPath, readLink: ReadLink, hops: number): string => {
+const realWithRemainder = (
+	absolute: string,
+	real: RealPath,
+	readLink: ReadLink,
+	hops: number,
+	check: Deadline,
+): string => {
 	let current = absolute;
 	// The unresolved pieces, deepest last once reversed: joined once, so the walk is linear in the path's length.
 	const pieces: Array<string> = [];
 	const withRest = (base: string): string => (pieces.length === 0 ? base : join(base, ...pieces.reverse()));
 	for (;;) {
+		check();
 		const resolved = real(current);
 		if (resolved !== undefined) return withRest(resolved);
 		const link = readLink(current);
 		if (link !== undefined) {
 			if (hops <= 0) return absolute;
-			return withRest(realWithRemainder(resolve(dirname(current), link), real, readLink, hops - 1));
+			return withRest(realWithRemainder(resolve(dirname(current), link), real, readLink, hops - 1, check));
 		}
 		const parent = dirname(current);
 		if (parent === current) return absolute;
@@ -63,7 +72,7 @@ export const tooLong = (target: string, cwd: string): boolean =>
 /**
  * The root a target falls under, or `undefined`. A target matches when its absolute path as written, or its real
  * path (the real path of its deepest existing ancestor plus the remainder), is the root's path or real path, or
- * lies beneath one of them. A root that does not exist matches nothing.
+ * lies beneath one of them. A root that does not exist matches nothing. `check` runs on every step of the walk.
  */
 export const rootOf = (
 	target: string,
@@ -71,9 +80,10 @@ export const rootOf = (
 	roots: ReadonlyArray<ReadOnlyRoot>,
 	real: RealPath,
 	readLink: ReadLink = nodeReadLink,
+	check: Deadline = noDeadline,
 ): ReadOnlyRoot | undefined => {
 	const written = resolve(isAbsolute(target) ? target : join(cwd, target));
-	const candidates = [written, realWithRemainder(written, real, readLink, MAX_LINK_HOPS)];
+	const candidates = [written, realWithRemainder(written, real, readLink, MAX_LINK_HOPS, check)];
 	for (const root of roots) {
 		const realRoot = real(root.path);
 		if (realRoot === undefined) continue;
@@ -102,14 +112,16 @@ export const globRootOf = (
 	roots: ReadonlyArray<ReadOnlyRoot>,
 	real: RealPath,
 	readLink: ReadLink = nodeReadLink,
+	check: Deadline = noDeadline,
 ): ReadOnlyRoot | undefined => {
 	const written = resolve(isAbsolute(dir) ? dir : join(cwd, dir));
-	const candidates = [written, realWithRemainder(written, real, readLink, MAX_LINK_HOPS)];
+	const candidates = [written, realWithRemainder(written, real, readLink, MAX_LINK_HOPS, check)];
 	for (const root of roots) {
 		const realRoot = real(root.path);
 		if (realRoot === undefined) continue;
 		for (const base of [resolve(root.path), realRoot]) {
 			for (const candidate of candidates) {
+				check();
 				if (isInside(candidate, base)) return root;
 				if (!isInside(base, candidate)) continue;
 				if (glob === "open") return root;

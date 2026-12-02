@@ -20,11 +20,11 @@ sources:
     title: Slice 3, piece 1 of the multi-bundle epic.
 generated:
   by: okfit/claude-code
-  at: 2026-12-02T18:19:44Z
+  at: 2026-12-02T20:30:27Z
 status: draft
 x-okfit-integrity:
   generated:
-    body: fa6cd269f711d78a
+    body: 0bbf3bb74da8acb8
 ---
 
 # A PreToolUse guard denies agent writes into a read-only checkout, from a bundled Node script that caches the CLI's answer
@@ -101,13 +101,18 @@ that wants to get round the hook can, including by editing the cache file.
   `apply_patch` and `str_replace_editor` among them. PowerShell and input sent to a
   running shell are not guarded ([limitation](../limitations/guard-unread-host-tools.md)).
   Copilot has no notebook tool.
-- **Shell reading under-reports on purpose.** A target built from an expansion
-  (`$PWD/…`, `$d/…`, `$(…)`) and a command with no readable name contribute
-  nothing ([limitation](../limitations/guard-unread-expansions.md)). A glob is
+- **Shell reading under-reports on purpose.** A target that starts with an
+  expansion (`$PWD/…`, `$d/…`, `$(…)`) and a command with no readable name
+  contribute nothing ([limitation](../limitations/guard-unread-expansions.md)). A glob is
   judged by what it could match: its literal directory, then one pattern per path
-  component, so `rm okf/ro/*.md`, `cd okf/r? && rm a.md` and `okf/{ro,}` deny. A
+  component, so `rm okf/ro/*.md`, `cd okf/r? && rm a.md` and `okf/{ro,}` deny.
+  Only a bare `*`, a bare `?` and one plain `[…]` are translated; any other glob
+  part (`[r]*`, `*?`), a brace item holding a glob, and a literal prefix followed
+  by an expansion (`okf/ro/$f`) are read as open below their literal directory. A
   command over 262144 characters, or a target over 4,096 bytes once resolved, is
-  denied as too complex to check. A parse with diagnostics (`@effected/shell` 0.3.3 rejects some valid
+  denied as too complex to check, and so is any call the guard cannot finish
+  within its 3-second budget (never later than 9 seconds after it started, under
+  the hook's 10-second timeout). A parse with diagnostics (`@effected/shell` 0.3.3 rejects some valid
   multi-line groups, such as `(echo hi\n) && …`) over-reports instead: every
   literal word of the command, resolved against the working directory and every
   directory a `cd` word names, is judged, so naming a read-only path denies.

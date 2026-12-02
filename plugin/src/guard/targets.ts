@@ -2,6 +2,8 @@ import { posix, resolve } from "node:path";
 import type { ShellWord } from "@effected/shell";
 import { ShellCommand, ShellSyntax } from "@effected/shell";
 import { Option } from "effect";
+import type { Deadline } from "./deadline.js";
+import { DeadlineExceeded, noDeadline } from "./deadline.js";
 import type { GlobMatch } from "./path.js";
 
 /** A path a shell command can be read as writing or deleting. */
@@ -32,6 +34,8 @@ export interface WriteTargetOptions {
 	readonly vars?: Readonly<Record<string, string>>;
 	/** Read a glob word as what it could match (the guard), instead of as unreadable (the validate hook). */
 	readonly globs?: boolean;
+	/** Checked once per segment and per word; throws `DeadlineExceeded` when the guard's time is up. */
+	readonly deadline?: Deadline;
 }
 
 /** A command longer than this is not parsed. */
@@ -373,6 +377,7 @@ interface Collector {
 	readonly vars: Vars | undefined;
 	/** Set for the guard: a glob word is read as what it could match, instead of as unreadable. */
 	readonly globs?: Array<{ readonly dir: string; readonly glob: GlobMatch }>;
+	readonly check: Deadline;
 }
 
 /** Marks a word's text as a glob: the rest is its index in `Collector.globs`. Never valid in a real path. */
@@ -380,37 +385,80 @@ const GLOB_MARK = "\u0000glob:";
 
 const escapeRegExp = (text: string): string => text.replace(/[\\^$.*+?()[\]{}|/]/g, "\\$&");
 
+/** A bracket expression `globOf` translates: one `[…]` with no `[` inside it (so no POSIX class such as `[:alpha:]`). */
+const BRACKET = /^\[[!^]?(?:\][^[\]]*|[^[\]]+)\]$/;
+
 /**
- * A glob word as its literal directory and its patterns, or `undefined` when a part is not a literal, a glob or a
- * brace (an expansion: the documented unreadable gap). Each `*`, `?` and `[…]` matches within one path component;
- * a brace becomes an alternation, and one that holds a `/`, a sequence or a nested brace matches anything below.
+ * How many `*` and braces one path component may hold, and how many items one brace may hold, before the word is read
+ * as open. Each one multiplies the regex's backtracking, and a regex test cannot be interrupted by the deadline: at
+ * these limits one test against a 255-byte name takes a few milliseconds.
+ */
+const MAX_WILD = 3;
+const MAX_BRACE_ITEMS = 16;
+
+/** The regex for a glob part that is exactly `*`, `?` or one bracket expression, else `undefined` (read as open). */
+const globPartRe = (raw: string): string | undefined => {
+	if (raw === "*") return "[^/]*";
+	if (raw === "?") return "[^/]";
+	if (!BRACKET.test(raw)) return undefined;
+	const negated = raw[1] === "!" || raw[1] === "^";
+	const body = raw.slice(negated ? 2 : 1, -1).replace(/[\\\]^]/g, "\\$&");
+	return `[${negated ? "^" : ""}${body}]`;
+};
+
+/**
+ * A glob word as its literal directory and its patterns, or `undefined` when it starts with an expansion (the
+ * documented unreadable gap). A bare `*`, a bare `?` and one well-formed `[…]` match within one path component, and a
+ * brace of plain items becomes an alternation. Any other glob part (a merged run such as `[r]*` or `*?`, a POSIX
+ * class), a brace that holds a glob character, a `/`, a sequence, a nested brace or over `MAX_BRACE_ITEMS` items, and
+ * a component with more than `MAX_WILD` stars and braces make the word open: it matches anything below its literal directory. An expansion after a literal
+ * prefix ends the word: its component matches anything that starts with the prefix, and so does everything below it,
+ * since the value may hold a `/`.
  */
 const globOf = (word: ShellWord): { readonly dir: string; readonly glob: GlobMatch } | undefined => {
-	const segments: Array<{ lit: string; re: string; isGlob: boolean }> = [{ lit: "", re: "", isGlob: false }];
+	const segments: Array<{ lit: string; re: string; isGlob: boolean; wild: number }> = [
+		{ lit: "", re: "", isGlob: false, wild: 0 },
+	];
 	let open = false;
-	const last = () => segments[segments.length - 1] as { lit: string; re: string; isGlob: boolean };
+	let cut = false;
+	const last = () => segments[segments.length - 1] as { lit: string; re: string; isGlob: boolean; wild: number };
 	const addText = (text: string) => {
 		text.split("/").forEach((piece, i) => {
-			if (i > 0) segments.push({ lit: "", re: "", isGlob: false });
+			if (i > 0) segments.push({ lit: "", re: "", isGlob: false, wild: 0 });
 			last().lit += piece;
 			last().re += escapeRegExp(piece);
 		});
 	};
-	for (const part of word.parts) {
+	for (const [index, part] of word.parts.entries()) {
 		if (part.kind === "bare" || part.kind === "singleQuoted" || part.kind === "ansiC") addText(part.value);
 		else if (part.kind === "doubleQuoted" && part.expansions.length === 0) addText(part.value);
-		else if (part.kind === "glob" || part.kind === "brace") {
-			const raw = part.raw;
+		else if (part.kind === "glob") {
+			const re = globPartRe(part.raw);
 			last().isGlob = true;
-			if (part.kind === "glob" && !raw.includes("/")) {
-				last().re +=
-					raw === "*" ? "[^/]*" : raw === "?" ? "[^/]" : `[${/^\[[!^]/.test(raw) ? `^${raw.slice(2)}` : raw.slice(1)}`;
-			} else {
-				const inner = raw.slice(1, -1);
-				if (part.kind === "glob" || /[/{}$]|\.\./.test(inner)) open = true;
-				else last().re += `(?:${inner.split(",").map(escapeRegExp).join("|")})`;
+			if (re === undefined) open = true;
+			else {
+				last().re += re;
+				if (re === "[^/]*" && ++last().wild > MAX_WILD) open = true;
 			}
-		} else return undefined;
+		} else if (part.kind === "brace") {
+			const inner = part.raw.slice(1, -1);
+			last().isGlob = true;
+			const items = inner.split(",");
+			if (/[/{}$*?[]|\.\./.test(inner) || items.length > MAX_BRACE_ITEMS || ++last().wild > MAX_WILD) open = true;
+			else last().re += `(?:${items.map(escapeRegExp).join("|")})`;
+		} else {
+			// An expansion. Inside double quotes, the literal text before it still counts (an escape makes it unsure).
+			if (part.kind === "doubleQuoted" && !part.raw.includes("\\")) {
+				const first = part.expansions[0];
+				const at = first === undefined ? -1 : part.value.indexOf(first.raw);
+				if (at > 0) addText(part.value.slice(0, at));
+			}
+			// A word that starts with an expansion stays unread.
+			if (index === 0 && segments.length === 1 && last().lit === "") return undefined;
+			last().isGlob = true;
+			cut = true;
+			break;
+		}
 	}
 	const first = segments.findIndex((segment) => segment.isGlob);
 	if (first < 0) return undefined;
@@ -418,22 +466,21 @@ const globOf = (word: ShellWord): { readonly dir: string; readonly glob: GlobMat
 		.slice(0, first)
 		.map((segment) => segment.lit)
 		.join("/");
-	const absolute = dir === "" && first > 0;
+	const at = { dir: dir === "" && first > 0 ? "/" : dir === "" ? "." : dir };
+	if (open) return { ...at, glob: "open" };
 	try {
-		const glob: GlobMatch = open
-			? "open"
-			: segments
-					.slice(first)
-					.filter((segment) => segment.re !== "")
-					.map((segment) => new RegExp(`^${segment.re}$`));
-		return { dir: absolute ? "/" : dir === "" ? "." : dir, glob };
+		const kept = segments.slice(first).filter((segment) => segment.re !== "");
+		const glob = kept.map((segment, i) => new RegExp(`^${segment.re}${cut && i === kept.length - 1 ? "" : "$"}`));
+		// A cut with no prefix in its component (`okf/ro/$f`) leaves nothing to match: everything below `dir`.
+		return { ...at, glob: cut && segments[segments.length - 1]?.re === "" ? "open" : glob };
 	} catch {
-		return { dir: absolute ? "/" : dir === "" ? "." : dir, glob: "open" };
+		return { ...at, glob: "open" };
 	}
 };
 
 /** A word's text, or for the guard a glob word's mark. */
 const wordOf = (word: ShellWord, collector: Collector): Arg => {
+	collector.check();
 	const text = textOf(word, collector.vars);
 	if (text !== undefined || collector.globs === undefined) return text;
 	const glob = globOf(word);
@@ -515,6 +562,7 @@ const collect = (source: string, cwd: Cwd, depth: number, collector: Collector):
 		let inTest = false;
 
 		for (const segment of nested.script.segments) {
+			collector.check();
 			const depthNow = segment.groupDepth;
 			// `groupDepth` cannot tell `(cd a); (rm x)` from `(cd a; rm x)`: a `)` between two segments of a changed
 			// frame, at the same or a deeper level, leaves the new group's directory unknown.
@@ -624,10 +672,13 @@ const readCommand = (
 			out: [],
 			root: cwd,
 			vars: options.vars,
+			check: options.deadline ?? noDeadline,
 			...(options.globs === true ? { globs: [] } : {}),
 		};
 		return collect(command, cwd, 0, collector) ? collector.out : undefined;
-	} catch {
+	} catch (error) {
+		// Out of time is not "could not read": the guard must deny, not fall back to the scan.
+		if (error instanceof DeadlineExceeded) throw error;
 		return undefined;
 	}
 };
@@ -654,11 +705,12 @@ const SCAN_CUT = /[$*?[{~]/;
  * The words of a command, read loosely: a quote pair groups (its quotes dropped, an unclosed one runs to the end), a
  * backslash keeps the next character, and anything else in `SCAN_BREAK` ends a word.
  */
-const scanWords = (command: string): ReadonlyArray<string> => {
+const scanWords = (command: string, check: Deadline): ReadonlyArray<string> => {
 	const words: Array<string> = [];
 	let word = "";
 	let quote: string | undefined;
 	for (let i = 0; i < command.length; i++) {
+		if (i % 4096 === 0) check();
 		const char = command[i] as string;
 		if (quote !== undefined) {
 			if (char === quote) quote = undefined;
@@ -690,10 +742,11 @@ export const MAX_SCAN_PAIRS = 2000;
  * false deny is acceptable, a missed write is not. `undefined` past `MAX_SCAN_PAIRS` pairs, when the command is too
  * big to check within the hook's timeout.
  */
-const literalScan = (command: string, cwd: string): ReadonlyArray<WriteTarget> | undefined => {
-	const tokens = scanWords(command.replace(/\\\r?\n/g, ""));
+const literalScan = (command: string, cwd: string, check: Deadline): ReadonlyArray<WriteTarget> | undefined => {
+	const tokens = scanWords(command.replace(/\\\r?\n/g, ""), check);
 	const words = new Set<string>();
 	for (const token of tokens) {
+		check();
 		for (const piece of [token, token.slice(token.lastIndexOf("=") + 1)]) {
 			const cut = piece.search(SCAN_CUT);
 			const text = cut < 0 ? piece : piece.slice(0, cut);
@@ -719,6 +772,7 @@ const literalScan = (command: string, cwd: string): ReadonlyArray<WriteTarget> |
 	const out: Array<WriteTarget> = [];
 	for (const path of words) {
 		for (const dir of posix.isAbsolute(path) ? [cwd] : dirs) {
+			check();
 			const at = resolve(dir, path);
 			if (seen.has(at)) continue;
 			seen.add(at);
@@ -726,6 +780,7 @@ const literalScan = (command: string, cwd: string): ReadonlyArray<WriteTarget> |
 		}
 	}
 	for (const path of globDirs) {
+		check();
 		for (const dir of posix.isAbsolute(path) ? [cwd] : dirs) out.push({ path, cwd: dir, glob: "open" });
 	}
 	return out;
@@ -733,18 +788,21 @@ const literalScan = (command: string, cwd: string): ReadonlyArray<WriteTarget> |
 
 /**
  * What the access guard reads from a shell command: its targets, and whether they are all of them. `complete` is
- * false only when the parser could not read the command and the fallback scan was over its budget; the guard then
- * denies, since it could not check the command in time.
+ * false when the command is over `MAX_COMMAND_LENGTH`, or the parser could not read it and the fallback scan was
+ * over its pair budget; the guard then denies, since it could not check the command in time. Throws
+ * `DeadlineExceeded` when `deadline` passes while reading.
  */
 export const guardTargets = (
 	command: string,
 	cwd: string,
+	deadline: Deadline = noDeadline,
 ): { readonly targets: ReadonlyArray<WriteTarget>; readonly complete: boolean } => {
 	// A command too long to parse cannot be checked: the guard denies it.
 	if (command.length > MAX_COMMAND_LENGTH) return { targets: [], complete: false };
-	const read = readCommand(command, cwd, { globs: true });
+	// The parse itself cannot be interrupted; MAX_COMMAND_LENGTH bounds it (about 0.2 s at the limit).
+	const read = readCommand(command, cwd, { globs: true, deadline });
 	if (read !== undefined) return { targets: read.map(({ kind: _kind, ...target }) => target), complete: true };
-	const scanned = literalScan(command, cwd);
+	const scanned = literalScan(command, cwd, deadline);
 	return scanned === undefined ? { targets: [], complete: false } : { targets: scanned, complete: true };
 };
 

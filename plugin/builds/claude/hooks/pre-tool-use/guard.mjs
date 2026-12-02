@@ -235,6 +235,15 @@ const runContext = (projectDir, env) => {
 		return;
 	}
 };
+// src/guard/deadline.ts
+/** Thrown by a `Deadline` once its time is up; `decide` turns it into the too-complex refusal. */
+var DeadlineExceeded = class extends Error {};
+/** A deadline that never passes, for callers with no budget (the validate hook). */
+const noDeadline = () => {};
+/** A deadline that passes when `now()` is later than `at`. */
+const deadlineAt = (at, now) => () => {
+	if (now() > at) throw new DeadlineExceeded();
+};
 // src/guard/patch.ts
 /**
 * A header line of an apply_patch body that names a file it writes, deletes or moves a file to: any case, any
@@ -282,17 +291,18 @@ const MAX_LINK_HOPS = 16;
 * component that does not exist but is a dangling symbolic link is replaced by its target, so a write through it
 * is judged where it would land. Gives up and returns `absolute` after `hops` links.
 */
-const realWithRemainder = (absolute, real, readLink, hops) => {
+const realWithRemainder = (absolute, real, readLink, hops, check) => {
 	let current = absolute;
 	const pieces = [];
 	const withRest = (base) => pieces.length === 0 ? base : join(base, ...pieces.reverse());
 	for (;;) {
+		check();
 		const resolved = real(current);
 		if (resolved !== void 0) return withRest(resolved);
 		const link = readLink(current);
 		if (link !== void 0) {
 			if (hops <= 0) return absolute;
-			return withRest(realWithRemainder(resolve$1(dirname(current), link), real, readLink, hops - 1));
+			return withRest(realWithRemainder(resolve$1(dirname(current), link), real, readLink, hops - 1, check));
 		}
 		const parent = dirname(current);
 		if (parent === current) return absolute;
@@ -307,11 +317,11 @@ const tooLong = (target, cwd) => Buffer.byteLength(isAbsolute(target) ? target :
 /**
 * The root a target falls under, or `undefined`. A target matches when its absolute path as written, or its real
 * path (the real path of its deepest existing ancestor plus the remainder), is the root's path or real path, or
-* lies beneath one of them. A root that does not exist matches nothing.
+* lies beneath one of them. A root that does not exist matches nothing. `check` runs on every step of the walk.
 */
-const rootOf = (target, cwd, roots, real, readLink = nodeReadLink) => {
+const rootOf = (target, cwd, roots, real, readLink = nodeReadLink, check = noDeadline) => {
 	const written = resolve$1(isAbsolute(target) ? target : join(cwd, target));
-	const candidates = [written, realWithRemainder(written, real, readLink, MAX_LINK_HOPS)];
+	const candidates = [written, realWithRemainder(written, real, readLink, MAX_LINK_HOPS, check)];
 	for (const root of roots) {
 		const realRoot = real(root.path);
 		if (realRoot === void 0) continue;
@@ -324,13 +334,14 @@ const rootOf = (target, cwd, roots, real, readLink = nodeReadLink) => {
 * below that directory and the patterns match the root's path components as far as they go (so the glob names the
 * root, an ancestor of it, or something beneath it). Real paths are compared as in `rootOf`.
 */
-const globRootOf = (dir, cwd, glob, roots, real, readLink = nodeReadLink) => {
+const globRootOf = (dir, cwd, glob, roots, real, readLink = nodeReadLink, check = noDeadline) => {
 	const written = resolve$1(isAbsolute(dir) ? dir : join(cwd, dir));
-	const candidates = [written, realWithRemainder(written, real, readLink, MAX_LINK_HOPS)];
+	const candidates = [written, realWithRemainder(written, real, readLink, MAX_LINK_HOPS, check)];
 	for (const root of roots) {
 		const realRoot = real(root.path);
 		if (realRoot === void 0) continue;
 		for (const base of [resolve$1(root.path), realRoot]) for (const candidate of candidates) {
+			check();
 			if (isInside(candidate, base)) return root;
 			if (!isInside(base, candidate)) continue;
 			if (glob === "open") return root;
@@ -15679,61 +15690,107 @@ const gapClosesGroup = (source, from, to, comments) => {
 /** Marks a word's text as a glob: the rest is its index in `Collector.globs`. Never valid in a real path. */
 const GLOB_MARK = "\0glob:";
 const escapeRegExp = (text) => text.replace(/[\\^$.*+?()[\]{}|/]/g, "\\$&");
+/** A bracket expression `globOf` translates: one `[…]` with no `[` inside it (so no POSIX class such as `[:alpha:]`). */
+const BRACKET = /^\[[!^]?(?:\][^[\]]*|[^[\]]+)\]$/;
 /**
-* A glob word as its literal directory and its patterns, or `undefined` when a part is not a literal, a glob or a
-* brace (an expansion: the documented unreadable gap). Each `*`, `?` and `[…]` matches within one path component;
-* a brace becomes an alternation, and one that holds a `/`, a sequence or a nested brace matches anything below.
+* How many `*` and braces one path component may hold, and how many items one brace may hold, before the word is read
+* as open. Each one multiplies the regex's backtracking, and a regex test cannot be interrupted by the deadline: at
+* these limits one test against a 255-byte name takes a few milliseconds.
+*/
+const MAX_WILD = 3;
+const MAX_BRACE_ITEMS = 16;
+/** The regex for a glob part that is exactly `*`, `?` or one bracket expression, else `undefined` (read as open). */
+const globPartRe = (raw) => {
+	if (raw === "*") return "[^/]*";
+	if (raw === "?") return "[^/]";
+	if (!BRACKET.test(raw)) return void 0;
+	const negated = raw[1] === "!" || raw[1] === "^";
+	const body = raw.slice(negated ? 2 : 1, -1).replace(/[\\\]^]/g, "\\$&");
+	return `[${negated ? "^" : ""}${body}]`;
+};
+/**
+* A glob word as its literal directory and its patterns, or `undefined` when it starts with an expansion (the
+* documented unreadable gap). A bare `*`, a bare `?` and one well-formed `[…]` match within one path component, and a
+* brace of plain items becomes an alternation. Any other glob part (a merged run such as `[r]*` or `*?`, a POSIX
+* class), a brace that holds a glob character, a `/`, a sequence, a nested brace or over `MAX_BRACE_ITEMS` items, and
+* a component with more than `MAX_WILD` stars and braces make the word open: it matches anything below its literal directory. An expansion after a literal
+* prefix ends the word: its component matches anything that starts with the prefix, and so does everything below it,
+* since the value may hold a `/`.
 */
 const globOf = (word) => {
 	const segments = [{
 		lit: "",
 		re: "",
-		isGlob: false
+		isGlob: false,
+		wild: 0
 	}];
 	let open = false;
+	let cut = false;
 	const last = () => segments[segments.length - 1];
 	const addText = (text) => {
 		text.split("/").forEach((piece, i) => {
 			if (i > 0) segments.push({
 				lit: "",
 				re: "",
-				isGlob: false
+				isGlob: false,
+				wild: 0
 			});
 			last().lit += piece;
 			last().re += escapeRegExp(piece);
 		});
 	};
-	for (const part of word.parts) if (part.kind === "bare" || part.kind === "singleQuoted" || part.kind === "ansiC") addText(part.value);
+	for (const [index, part] of word.parts.entries()) if (part.kind === "bare" || part.kind === "singleQuoted" || part.kind === "ansiC") addText(part.value);
 	else if (part.kind === "doubleQuoted" && part.expansions.length === 0) addText(part.value);
-	else if (part.kind === "glob" || part.kind === "brace") {
-		const raw = part.raw;
+	else if (part.kind === "glob") {
+		const re = globPartRe(part.raw);
 		last().isGlob = true;
-		if (part.kind === "glob" && !raw.includes("/")) last().re += raw === "*" ? "[^/]*" : raw === "?" ? "[^/]" : `[${/^\[[!^]/.test(raw) ? `^${raw.slice(2)}` : raw.slice(1)}`;
+		if (re === void 0) open = true;
 		else {
-			const inner = raw.slice(1, -1);
-			if (part.kind === "glob" || /[/{}$]|\.\./.test(inner)) open = true;
-			else last().re += `(?:${inner.split(",").map(escapeRegExp).join("|")})`;
+			last().re += re;
+			if (re === "[^/]*" && ++last().wild > MAX_WILD) open = true;
 		}
-	} else return void 0;
+	} else if (part.kind === "brace") {
+		const inner = part.raw.slice(1, -1);
+		last().isGlob = true;
+		const items = inner.split(",");
+		if (/[/{}$*?[]|\.\./.test(inner) || items.length > MAX_BRACE_ITEMS || ++last().wild > MAX_WILD) open = true;
+		else last().re += `(?:${items.map(escapeRegExp).join("|")})`;
+	} else {
+		if (part.kind === "doubleQuoted" && !part.raw.includes("\\")) {
+			const first = part.expansions[0];
+			const at = first === void 0 ? -1 : part.value.indexOf(first.raw);
+			if (at > 0) addText(part.value.slice(0, at));
+		}
+		if (index === 0 && segments.length === 1 && last().lit === "") return void 0;
+		last().isGlob = true;
+		cut = true;
+		break;
+	}
 	const first = segments.findIndex((segment) => segment.isGlob);
 	if (first < 0) return void 0;
 	const dir = segments.slice(0, first).map((segment) => segment.lit).join("/");
-	const absolute = dir === "" && first > 0;
+	const at = { dir: dir === "" && first > 0 ? "/" : dir === "" ? "." : dir };
+	if (open) return {
+		...at,
+		glob: "open"
+	};
 	try {
-		const glob = open ? "open" : segments.slice(first).filter((segment) => segment.re !== "").map((segment) => new RegExp(`^${segment.re}$`));
+		const kept = segments.slice(first).filter((segment) => segment.re !== "");
+		const glob = kept.map((segment, i) => new RegExp(`^${segment.re}${cut && i === kept.length - 1 ? "" : "$"}`));
 		return {
-			dir: absolute ? "/" : dir === "" ? "." : dir,
-			glob
+			...at,
+			glob: cut && segments[segments.length - 1]?.re === "" ? "open" : glob
 		};
 	} catch {
 		return {
-			dir: absolute ? "/" : dir === "" ? "." : dir,
+			...at,
 			glob: "open"
 		};
 	}
 };
 /** A word's text, or for the guard a glob word's mark. */
 const wordOf = (word, collector) => {
+	collector.check();
 	const text = textOf(word, collector.vars);
 	if (text !== void 0 || collector.globs === void 0) return text;
 	const glob = globOf(word);
@@ -15804,6 +15861,7 @@ const collect = (source, cwd, depth, collector) => {
 		let previousOperator;
 		let inTest = false;
 		for (const segment of nested.script.segments) {
+			collector.check();
 			const depthNow = segment.groupDepth;
 			const before = previous?.groupDepth ?? 0;
 			const ambiguous = previous !== void 0 && before > 0 && depthNow >= before && dirty[before] === true && gapClosesGroup(nested.script.source, previous.end, segment.start, nested.script.comments);
@@ -15882,10 +15940,12 @@ const readCommand = (command, cwd, options) => {
 			out: [],
 			root: cwd,
 			vars: options.vars,
+			check: options.deadline ?? noDeadline,
 			...options.globs === true ? { globs: [] } : {}
 		};
 		return collect(command, cwd, 0, collector) ? collector.out : void 0;
-	} catch {
+	} catch (error) {
+		if (error instanceof DeadlineExceeded) throw error;
 		return;
 	}
 };
@@ -15897,11 +15957,12 @@ const SCAN_CUT = /[$*?[{~]/;
 * The words of a command, read loosely: a quote pair groups (its quotes dropped, an unclosed one runs to the end), a
 * backslash keeps the next character, and anything else in `SCAN_BREAK` ends a word.
 */
-const scanWords = (command) => {
+const scanWords = (command, check) => {
 	const words = [];
 	let word = "";
 	let quote;
 	for (let i = 0; i < command.length; i++) {
+		if (i % 4096 === 0) check();
 		const char = command[i];
 		if (quote !== void 0) {
 			if (char === quote) quote = void 0;
@@ -15925,13 +15986,16 @@ const scanWords = (command) => {
 * false deny is acceptable, a missed write is not. `undefined` past `MAX_SCAN_PAIRS` pairs, when the command is too
 * big to check within the hook's timeout.
 */
-const literalScan = (command, cwd) => {
-	const tokens = scanWords(command.replace(/\\\r?\n/g, ""));
+const literalScan = (command, cwd, check) => {
+	const tokens = scanWords(command.replace(/\\\r?\n/g, ""), check);
 	const words = /* @__PURE__ */ new Set();
-	for (const token of tokens) for (const piece of [token, token.slice(token.lastIndexOf("=") + 1)]) {
-		const cut = piece.search(SCAN_CUT);
-		const text = cut < 0 ? piece : piece.slice(0, cut);
-		if (text !== "") words.add(text);
+	for (const token of tokens) {
+		check();
+		for (const piece of [token, token.slice(token.lastIndexOf("=") + 1)]) {
+			const cut = piece.search(SCAN_CUT);
+			const text = cut < 0 ? piece : piece.slice(0, cut);
+			if (text !== "") words.add(text);
+		}
 	}
 	const dirs = /* @__PURE__ */ new Set([cwd]);
 	tokens.forEach((token, i) => {
@@ -15948,6 +16012,7 @@ const literalScan = (command, cwd) => {
 	const seen = /* @__PURE__ */ new Set();
 	const out = [];
 	for (const path of words) for (const dir of posix.isAbsolute(path) ? [cwd] : dirs) {
+		check();
 		const at = resolve$1(dir, path);
 		if (seen.has(at)) continue;
 		seen.add(at);
@@ -15956,29 +16021,36 @@ const literalScan = (command, cwd) => {
 			cwd: dir
 		});
 	}
-	for (const path of globDirs) for (const dir of posix.isAbsolute(path) ? [cwd] : dirs) out.push({
-		path,
-		cwd: dir,
-		glob: "open"
-	});
+	for (const path of globDirs) {
+		check();
+		for (const dir of posix.isAbsolute(path) ? [cwd] : dirs) out.push({
+			path,
+			cwd: dir,
+			glob: "open"
+		});
+	}
 	return out;
 };
 /**
 * What the access guard reads from a shell command: its targets, and whether they are all of them. `complete` is
-* false only when the parser could not read the command and the fallback scan was over its budget; the guard then
-* denies, since it could not check the command in time.
+* false when the command is over `MAX_COMMAND_LENGTH`, or the parser could not read it and the fallback scan was
+* over its pair budget; the guard then denies, since it could not check the command in time. Throws
+* `DeadlineExceeded` when `deadline` passes while reading.
 */
-const guardTargets = (command, cwd) => {
+const guardTargets = (command, cwd, deadline = noDeadline) => {
 	if (command.length > 262144) return {
 		targets: [],
 		complete: false
 	};
-	const read = readCommand(command, cwd, { globs: true });
+	const read = readCommand(command, cwd, {
+		globs: true,
+		deadline
+	});
 	if (read !== void 0) return {
 		targets: read.map(({ kind: _kind, ...target }) => target),
 		complete: true
 	};
-	const scanned = literalScan(command, cwd);
+	const scanned = literalScan(command, cwd, deadline);
 	return scanned === void 0 ? {
 		targets: [],
 		complete: false
@@ -16010,6 +16082,13 @@ const TOO_COMPLEX_REASON = [
 	"The access guard could not check it against what this project mounts read-only in time: it is too long or too complex to read, or names a path too long to resolve.",
 	"Split it into smaller commands, or ask the user to run it."
 ].join("\n");
+/** How long the guard may spend reading and resolving one call's targets, in milliseconds. */
+const GUARD_BUDGET_MS = 3e3;
+/**
+* The latest the guard may still be working, in milliseconds after the invocation started, whatever the CLI call
+* took: under the hook's 10 s timeout, past which the host runs the tool unchecked.
+*/
+const GUARD_TOTAL_MS = 9e3;
 /** A path function that resolves each argument once per call to `decide`. */
 const memo = (fn) => {
 	const cache = /* @__PURE__ */ new Map();
@@ -16036,8 +16115,14 @@ const asRequest = (value) => {
 		...typeof r.notebook_path === "string" ? { notebook_path: r.notebook_path } : {}
 	};
 };
-/** Allow or deny one tool call. Never throws: anything unexpected is an allow. */
+/**
+* Allow or deny one tool call. Never throws: anything unexpected is an allow, except running out of time, which is
+* the too-complex deny. The time budget starts once the snapshot is loaded: `GUARD_BUDGET_MS` of reading and
+* resolving, and never past `GUARD_TOTAL_MS` after the invocation started.
+*/
 const decide = (input, deps) => {
+	const now = deps.now ?? (() => performance.now());
+	const startedAt = deps.startedAt ?? now();
 	try {
 		const request = asRequest(input);
 		if (request === void 0) return ALLOW;
@@ -16049,9 +16134,10 @@ const decide = (input, deps) => {
 		if (subject === void 0) return ALLOW;
 		const roots = deps.snapshot(request.project_dir)?.envelope.roots ?? [];
 		if (roots.length === 0) return ALLOW;
+		const check = deadlineAt(Math.min(now() + GUARD_BUDGET_MS, startedAt + GUARD_TOTAL_MS), now);
 		let targets;
 		if (isBash) {
-			const read = deps.targets === void 0 ? guardTargets(subject, request.cwd) : {
+			const read = deps.targets === void 0 ? guardTargets(subject, request.cwd, check) : {
 				targets: deps.targets(subject, request.cwd),
 				complete: true
 			};
@@ -16067,11 +16153,12 @@ const decide = (input, deps) => {
 		const real = memo(deps.real);
 		const readLink = memo(deps.readLink ?? nodeReadLink);
 		for (const target of targets) {
+			check();
 			if (tooLong(target.path, target.cwd)) return {
 				decision: "deny",
 				reason: TOO_COMPLEX_REASON
 			};
-			const root = target.glob === void 0 ? rootOf(target.path, target.cwd, roots, real, readLink) : globRootOf(target.path, target.cwd, target.glob, roots, real, readLink);
+			const root = target.glob === void 0 ? rootOf(target.path, target.cwd, roots, real, readLink, check) : globRootOf(target.path, target.cwd, target.glob, roots, real, readLink, check);
 			if (root !== void 0) return {
 				decision: "deny",
 				reason: denyReason(shownPath(target), root)
@@ -16079,6 +16166,10 @@ const decide = (input, deps) => {
 		}
 		return ALLOW;
 	} catch (error) {
+		if (error instanceof DeadlineExceeded) return {
+			decision: "deny",
+			reason: TOO_COMPLEX_REASON
+		};
 		deps.onError?.(error);
 		return ALLOW;
 	}
@@ -16105,6 +16196,7 @@ const run = async () => {
 		verdict = decide(input, {
 			snapshot,
 			real: nodeRealPath,
+			startedAt: 0,
 			onError: () => {
 				threw = true;
 			}
@@ -16136,4 +16228,4 @@ if (isEntry()) {
 	await run();
 	process.exitCode = 0;
 }
-export { TOO_COMPLEX_REASON, WRITE_TOOLS, decide, denyReason };
+export { GUARD_BUDGET_MS, GUARD_TOTAL_MS, TOO_COMPLEX_REASON, WRITE_TOOLS, decide, denyReason };
