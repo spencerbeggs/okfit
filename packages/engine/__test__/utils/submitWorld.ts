@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { chmodSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { Git } from "@effected/git";
 import type { LocalRemote } from "@effected/git/testing";
@@ -211,6 +211,38 @@ export const seedKnowledge = (
 		]);
 		yield* GitFixture.git(world.checkout, ["reset", "-q", "--hard", "origin/main"]);
 	});
+
+/**
+ * Another clone pushes `files` to the knowledge repository's `main`, force-adding them past any ignore rule: the
+ * upstream change a submit replays onto, and so what the move afterwards writes into the checkout.
+ */
+export const upstreamAdds = (
+	world: Effect.Success<ReturnType<typeof makeWorld>>,
+	files: Readonly<Record<string, string>>,
+) =>
+	Effect.gen(function* () {
+		const other = join(world.dir, "other");
+		yield* GitFixture.git(world.dir, ["clone", "-q", world.remote.path, other]);
+		for (const [rel, text] of Object.entries(files)) {
+			mkdirSync(dirname(join(other, rel)), { recursive: true });
+			writeFileSync(join(other, rel), text);
+		}
+		yield* GitFixture.git(other, ["add", "-f", "--", ...Object.keys(files)]);
+		yield* GitFixture.git(other, ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "upstream"]);
+		yield* GitFixture.git(other, ["push", "-q", "origin", "HEAD:main"]);
+		rmSync(other, { recursive: true, force: true });
+	});
+
+/** Whether the filesystem under `dir` finds a file by a name that differs from it as `alias` says (case, normalization). */
+export const folds = (dir: string, name: string, alias: string): boolean => {
+	const probe = join(dir, name);
+	writeFileSync(probe, "probe\n");
+	try {
+		return existsSync(join(dir, alias));
+	} finally {
+		rmSync(probe, { force: true });
+	}
+};
 
 /** Submit options for `topic`: a fixed title and an injected token (no gh or environment is asked). */
 export const optionsFor = (topic: string, over: Partial<SubmitOptions> = {}): SubmitOptions => ({

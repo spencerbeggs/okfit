@@ -1,6 +1,7 @@
 import { Git } from "@effected/git";
 import { PullRequest } from "@effected/github";
 import { Data, Effect, FileSystem, Option, Path } from "effect";
+import { isAbsence } from "../config/boundary.js";
 import type { BundleSet, CheckoutEntry } from "../config/set.js";
 import { escapesRoot } from "../confinement.js";
 import type { CheckoutEdits } from "./edits.js";
@@ -264,37 +265,75 @@ export const stillCollected = (job: Publish) =>
 	});
 
 /**
- * The paths outside the carried ones that moving the checkout's work tree to `target` (a forced checkout, a hard
- * reset) could change: every not-carried path but an untracked file (in neither `HEAD` nor the index) that `target`
- * does not track either, and every ignored file `target` tracks. A staged, an unstaged or a deleted change outside
- * the bundles would be reset to `target`'s version, and an untracked or ignored file `target` tracks would be
- * overwritten. Empty: the move keeps every byte outside the carried paths.
+ * What moving the checkout's work tree from `HEAD` to `target` (a forced checkout, a hard reset) would destroy that the
+ * submit did not carry, asked of the filesystem rather than predicted from names, so its own folding (case, Unicode
+ * normalization) applies. Empty: the move is safe. Carried paths and generated files of a writable bundle are exempt:
+ * the target holds the one and regenerates the other.
+ *
+ * @remarks
+ * Two sources of loss. Every tracked change (staged or not) to any other path, since the move resets it. And every
+ * path the two trees differ at (mode or blob, read from both trees so no merge base or rename detection is involved):
+ * each of its parent directories that exists on disk must be a real directory `HEAD` tracks under exactly that name,
+ * and the path itself, when the filesystem finds anything there, must be one `HEAD` tracks under exactly that name.
+ * Anything else the lookup finds (an untracked or ignored file, a case or normalization fold of another name, a
+ * directory where a file goes or a file where a directory goes, a link) is named. A lookup that fails other than by
+ * absence is named too: what cannot be checked is not moved over.
  */
-const blockingNotCarried = (job: Publish, target: string) =>
+const wouldLose = (job: Publish, target: string) =>
 	Effect.gen(function* () {
 		const git = yield* Git;
-		const tracksAny = (paths: ReadonlyArray<string>) =>
-			paths.length === 0
-				? Effect.succeed([] as ReadonlyArray<string>)
-				: git.lsTree(job.dir, target, { pathspec: paths.map((path) => path.replace(/\/$/, "")) }).pipe(
-						literal,
-						untrusted,
-						Effect.map((entries) =>
-							paths.filter((path) => {
-								const bare = path.replace(/\/$/, "");
-								return entries.some((entry) => entry.path === bare || entry.path.startsWith(`${bare}/`));
-							}),
-						),
-					);
-		// An ignored file is no change git reports, yet the move overwrites it where `target` tracks its path. An ignored
-		// directory is listed once (`directory`), and counts when `target` tracks anything under it.
-		const ignored = yield* git.ignoredFiles(job.dir, { relative: true, directory: true }).pipe(untrusted);
-		const overwritten = yield* tracksAny(ignored);
-		if (job.edits.notCarried.length === 0) return [...overwritten].sort();
-		const untracked = new Set(yield* git.untrackedFiles(job.dir, { relative: true }).pipe(untrusted));
-		const tracked = new Set(yield* tracksAny(job.edits.notCarried.filter((path) => untracked.has(path))));
-		const blocking = job.edits.notCarried.filter((path) => !untracked.has(path) || tracked.has(path));
-		return [...blocking, ...overwritten].sort();
+		const fs = yield* FileSystem.FileSystem;
+		const path = yield* Path.Path;
+		const writable = bundleRootsOf(job.checkout, job.set, { writable: true });
+		const carried = new Set(job.edits.paths);
+		const exempt = (rel: string) => carried.has(rel) || isGenerated(rel, writable);
+		const [before, after, staged, unstaged] = yield* Effect.all([
+			git.lsTree(job.dir, job.edits.head),
+			git.lsTree(job.dir, target),
+			git.stagedChanges(job.dir, { relative: true }).pipe(noRenames),
+			git.unstagedChanges(job.dir, { relative: true }).pipe(noRenames),
+		]).pipe(untrusted);
+		const head = new Map(before.map((entry) => [entry.path, `${entry.mode} ${entry.oid}`]));
+		const next = new Map(after.map((entry) => [entry.path, `${entry.mode} ${entry.oid}`]));
+		const headDirs = new Set(
+			before.flatMap((entry) =>
+				entry.path
+					.split("/")
+					.slice(0, -1)
+					.map((_, index, parts) => parts.slice(0, index + 1).join("/")),
+			),
+		);
+		const changed = new Set([...staged, ...unstaged]);
+		const lost = new Set([...changed].filter((rel) => !exempt(rel)));
+
+		/** What the filesystem finds at `rel` (no link followed): its type, none when nothing is there, `undefined` unreadable. */
+		const lookup = (rel: string) =>
+			fs.lstat(path.join(job.dir, rel)).pipe(
+				Effect.map((info) => Option.some(info.type)),
+				Effect.catchIf(isAbsence, () => Effect.succeed(Option.none<string>())),
+				Effect.orElseSucceed(() => undefined),
+			);
+
+		const written = [...new Set([...head.keys(), ...next.keys()])].filter(
+			(rel) => head.get(rel) !== next.get(rel) && !exempt(rel),
+		);
+		for (const rel of written) {
+			const parts = rel.split("/");
+			let blocked = false;
+			for (let depth = 1; depth < parts.length && !blocked; depth++) {
+				const dir = parts.slice(0, depth).join("/");
+				const found = yield* lookup(dir);
+				if (found !== undefined && Option.isNone(found)) break;
+				if (found === undefined || found.value !== "Directory" || !headDirs.has(dir)) {
+					lost.add(dir);
+					blocked = true;
+				}
+			}
+			if (blocked) continue;
+			const found = yield* lookup(rel);
+			if (found === undefined || (Option.isSome(found) && !head.has(rel))) lost.add(rel);
+		}
+		return [...lost].sort();
 	});
 
 /**
@@ -302,7 +341,7 @@ const blockingNotCarried = (job: Publish, target: string) =>
  * onto `okf/local` at the local commit built in the worktree, or, already there, the edits recorded as one more local
  * commit. Unsigned, with hooks off and literal pathspecs. `moved` is none when the checkout changed, or when the
  * move onto `okf/local` could change a path the submit did not carry (named in `keptBy`,
- * {@link blockingNotCarried}), and it was left as it is.
+ * {@link wouldLose}), and it was left as it is.
  *
  * @internal
  */
@@ -312,7 +351,7 @@ export const moveCheckout = (job: Publish, branch: string, local: Option.Option<
 		if (!(yield* stillCollected(job))) return left([]);
 		const git = yield* Git;
 		if (Option.isSome(local)) {
-			const keptBy = yield* blockingNotCarried(job, local.value);
+			const keptBy = yield* wouldLose(job, local.value);
 			if (keptBy.length > 0) return left(keptBy);
 			yield* git.checkout(job.dir, local.value, { force: true, branch: LOCAL_BRANCH }).pipe(untrusted);
 			return { moved: Option.some(local.value), keptBy: [] };
@@ -353,7 +392,7 @@ const sameBytes = (a: ReadonlyArray<Uint8Array | undefined>, b: ReadonlyArray<Ui
  * `origin/<followed>` when the push loses a race (up to {@link PUSH_RETRIES} more times; still losing fails with the
  * `NonFastForwardError`). The checkout then fast-forwards to the pushed commit only when it still holds exactly the
  * edits that were submitted ({@link stillCollected}), on the followed branch (or detached) and behind the pushed
- * commit, and the reset can change no path the submit did not carry ({@link blockingNotCarried}, named in `keptBy`);
+ * commit, and the reset can change no path the submit did not carry ({@link wouldLose}, named in `keptBy`);
  * otherwise it is left as it is.
  *
  * @internal
@@ -376,7 +415,7 @@ export const publishPush = (job: Publish) =>
 			if (Option.isSome(branch) && branch.value !== job.followed) return left([]);
 			const base = yield* git.mergeBaseOption(job.dir, job.edits.head, pushed).pipe(untrusted);
 			if (Option.getOrUndefined(base) !== job.edits.head) return left([]);
-			const blocking = yield* blockingNotCarried(job, pushed);
+			const blocking = yield* wouldLose(job, pushed);
 			if (blocking.length > 0) return left(blocking);
 			yield* git.reset(job.dir, { mode: "hard", ref: pushed }).pipe(untrusted);
 			return { moved: true, keptBy: [] };

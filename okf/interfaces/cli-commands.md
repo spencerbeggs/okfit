@@ -7,7 +7,7 @@ resource: ../../packages/cli/README.md
 status: stable
 generated:
   by: okfit/claude-code
-  at: 2026-12-02T21:36:53Z
+  at: 2026-12-02T21:54:56Z
 tags:
   - architecture
 verified:
@@ -59,7 +59,7 @@ verified:
     at: 2026-11-30T20:00:57Z
 x-okfit-integrity:
   generated:
-    body: 53bce9432a411191
+    body: 6255fb576d4e064d
   verified:
     by: human:spencer
     at: 2026-11-30T20:00:57Z
@@ -904,9 +904,10 @@ Only changed files under the root of a bundle the consumer may write are carried
 each side of a rename counts on its own. Any other changed path (the knowledge repository's root `okfit.toml`, its
 workflows, scripts or README, a bundle the consumer narrowed to `read`, a link out of its bundle) is left in place
 and named, never fails the submit; with nothing carried left, or a replay that changes only generated files, the
-outcome is `nothing-to-submit`. The checkout is not moved when the move could change such a path (anything but an
-untracked file the submitted commit does not track: a staged, unstaged or deleted change) or an ignored local file
-at a path the submitted commit tracks; an untracked one is kept through the move.
+outcome is `nothing-to-submit`. The checkout is not moved when the move would destroy anything it did not carry: a
+tracked change to any other path, or anything the filesystem finds (case and Unicode folding included) where the
+submitted commit writes, that `HEAD` does not track under that exact name. An untracked file the move does not write
+is kept through it.
 
 - **Requests.** `--topic` (a kebab-case slug of at most 60 characters: lower-case letters and digits joined by single
   hyphens) and `--title` (the commit subject and pull request title) are required unless `--check`; a missing one,

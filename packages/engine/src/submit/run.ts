@@ -71,8 +71,9 @@ export type SubmitOutcome =
 			readonly notCarried: ReadonlyArray<string>;
 			readonly checkoutMoved: boolean;
 			/**
-			 * The not-carried paths that kept the checkout from moving, because the move could change them; empty when it
-			 * moved, or stayed for another reason. The submitted edits are then still working changes in the checkout.
+			 * The paths outside the carried ones the move would have destroyed, so the checkout was left as it is: a tracked
+			 * change, or a file or directory the filesystem finds where the target writes. Empty when it moved, or stayed
+			 * for another reason. The submitted edits are then still working changes in the checkout.
 			 */
 			readonly keptBy: ReadonlyArray<string>;
 	  }

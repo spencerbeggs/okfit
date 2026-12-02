@@ -4,14 +4,24 @@
 // destroys a byte outside them. Real git over a local bare remote, the same world as run.int.test.ts.
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { assert, layer } from "@effect/vitest";
 import { Git } from "@effected/git";
 import { GitFixture } from "@effected/git/testing";
 import { Effect, Layer, Option } from "effect";
 import type { SubmitOutcome } from "../../src/submit/index.js";
 import { submitCheckouts } from "../../src/submit/index.js";
-import { NOTE, fakeGitHub, makeWorld, optionsFor, seedKnowledge, submitPlatform } from "../utils/submitWorld.js";
+import {
+	NOTE,
+	fakeGitHub,
+	folds,
+	makeWorld,
+	optionsFor,
+	seedKnowledge,
+	submitPlatform,
+	upstreamAdds,
+} from "../utils/submitWorld.js";
 
 const only = (outcomes: ReadonlyArray<SubmitOutcome>): SubmitOutcome => {
 	assert.strictEqual(outcomes.length, 1, JSON.stringify(outcomes));
@@ -196,13 +206,7 @@ layer(submitPlatform)("submitCheckouts, the bundle-root boundary", (it) => {
 			writeFileSync(join(world.checkout, "secret.txt"), "MY LOCAL SECRET\n");
 			writeFileSync(join(world.checkout, "alpha/draft.md"), "MY LOCAL DRAFT\n");
 			// Meanwhile the remote's main gains tracked files at those paths.
-			const other = join(world.dir, "other");
-			yield* GitFixture.git(world.dir, ["clone", "-q", world.remote.path, other]);
-			writeFileSync(join(other, "secret.txt"), "remote secret\n");
-			writeFileSync(join(other, "alpha/draft.md"), "remote draft\n");
-			yield* GitFixture.git(other, ["add", "-f", "secret.txt", "alpha/draft.md"]);
-			yield* GitFixture.git(other, ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "adds"]);
-			yield* GitFixture.git(other, ["push", "-q", "origin", "HEAD:main"]);
+			yield* upstreamAdds(world, { "secret.txt": "remote secret\n", "alpha/draft.md": "remote draft\n" });
 			yield* world.write("alpha/idea.md", NOTE("\n\nMore."));
 			return world;
 		});
@@ -245,6 +249,89 @@ layer(submitPlatform)("submitCheckouts, the bundle-root boundary", (it) => {
 			assert.strictEqual(readFileSync(join(world.checkout, "secret.txt"), "utf8"), "MY LOCAL SECRET\n");
 		}).pipe(Effect.provide(github.layer));
 	});
+});
+
+// What the move writes is decided by the filesystem, not by comparing names: a local file the target's path finds by
+// case or Unicode folding, or one standing where a directory goes, keeps the checkout in place in both flows.
+const CASE_FOLDS = folds(tmpdir(), `okfit-fold-${process.pid}-a`, `OKFIT-FOLD-${process.pid}-A`);
+const NFD = "cafe\u0301.md";
+const NFC = "caf\u00e9.md";
+const NORMALIZATION_FOLDS = folds(tmpdir(), `okfit-${process.pid}-${NFD}`, `okfit-${process.pid}-${NFC}`);
+
+const collision = (
+	flow: string,
+	setup: (
+		world: Effect.Success<ReturnType<typeof makeWorld>>,
+	) => ReturnType<typeof seedKnowledge> | Effect.Effect<void>,
+	upstream: Readonly<Record<string, string>>,
+	kept: ReadonlyArray<string>,
+	local: Readonly<Record<string, string>>,
+) =>
+	Effect.gen(function* () {
+		const github = fakeGitHub();
+		return yield* Effect.gen(function* () {
+			const world = yield* makeWorld(flow);
+			yield* setup(world);
+			for (const [rel, text] of Object.entries(local)) {
+				mkdirSync(dirname(join(world.checkout, rel)), { recursive: true });
+				writeFileSync(join(world.checkout, rel), text);
+			}
+			yield* upstreamAdds(world, upstream);
+			yield* world.write("alpha/idea.md", NOTE("\n\nMore."));
+			const outcome = submitted(only(yield* submitCheckouts(yield* world.set, optionsFor("fix-a"))));
+			assert.isFalse(outcome.checkoutMoved, JSON.stringify(outcome));
+			assert.deepStrictEqual(outcome.keptBy, kept);
+			for (const [rel, text] of Object.entries(local)) {
+				assert.strictEqual(readFileSync(join(world.checkout, rel), "utf8"), text, `${rel} lost bytes`);
+			}
+		}).pipe(Effect.provide(github.layer));
+	});
+
+const noSetup = () => Effect.void;
+const ignoring = (patterns: string) => (world: Effect.Success<ReturnType<typeof makeWorld>>) =>
+	seedKnowledge(world, { ".gitignore": patterns });
+
+layer(submitPlatform)("submitCheckouts, what the move would write", (it) => {
+	for (const [label, flow] of [
+		["pull request", ""],
+		["push", 'flow = "push"\n'],
+	] as const) {
+		it.effect.skipIf(!CASE_FOLDS)(`${label}: an untracked readme.md is not overwritten by the target's README.md`, () =>
+			collision(flow, noSetup, { "README.md": "remote readme\n" }, ["README.md"], { "readme.md": "MY README\n" }),
+		);
+
+		it.effect.skipIf(!CASE_FOLDS)(`${label}: an ignored secret.txt is not overwritten by the target's Secret.txt`, () =>
+			collision(flow, ignoring("secret.txt\n"), { "Secret.txt": "remote Secret\n" }, ["Secret.txt"], {
+				"secret.txt": "MY LOCAL SECRET\n",
+			}),
+		);
+
+		it.effect.skipIf(!NORMALIZATION_FOLDS)(
+			`${label}: an NFD file name is not overwritten by the target's NFC one`,
+			() => collision(flow, noSetup, { [NFC]: "remote cafe\n" }, [NFC], { [NFD]: "MY CAFE\n" }),
+		);
+
+		it.effect(`${label}: an untracked file where the target puts a directory keeps the checkout`, () =>
+			collision(flow, noSetup, { "notes/a.md": "remote note\n" }, ["notes"], { notes: "MY NOTES FILE\n" }),
+		);
+
+		it.effect(`${label}: an untracked directory where the target puts a file keeps the checkout`, () =>
+			collision(flow, noSetup, { docs: "remote docs file\n" }, ["docs"], { "docs/mine.md": "MY DOC\n" }),
+		);
+
+		it.effect(`${label} control: a clean checkout still moves over an upstream change`, () => {
+			const github = fakeGitHub();
+			return Effect.gen(function* () {
+				const world = yield* makeWorld(flow);
+				yield* upstreamAdds(world, { "README.md": "remote readme\n", "notes/a.md": "remote note\n" });
+				yield* world.write("alpha/idea.md", NOTE("\n\nMore."));
+				const outcome = submitted(only(yield* submitCheckouts(yield* world.set, optionsFor("fix-a"))));
+				assert.isTrue(outcome.checkoutMoved, JSON.stringify(outcome));
+				assert.deepStrictEqual(outcome.keptBy, []);
+				assert.strictEqual(readFileSync(join(world.checkout, "README.md"), "utf8"), "remote readme\n");
+			}).pipe(Effect.provide(github.layer));
+		});
+	}
 });
 
 /**

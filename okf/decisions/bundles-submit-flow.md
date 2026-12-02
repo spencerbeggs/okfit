@@ -37,11 +37,11 @@ sources:
     title: The consumer trailer only for a public consumer, and submit carrying only files under bundle roots.
 generated:
   by: okfit/claude-code
-  at: 2026-12-02T21:36:53Z
+  at: 2026-12-02T21:54:56Z
 status: draft
 x-okfit-integrity:
   generated:
-    body: b7118b3d7c98b76a
+    body: 3983d3e659cbd918
 ---
 
 # okfit bundles submit carries a checkout's edits to its knowledge repository by the flow it declares, one pull request in flight per checkout
@@ -123,11 +123,15 @@ These are the settled calls.
   latter names the already-merged edits still in the checkout (`already_on`) and
   says to discard them. What the replay stages is checked again before the commit,
   lexically against the writable roots and physically (no gitlink, no link that
-  leaves its bundle). Submit never destroys a byte outside the carried paths: the
-  checkout moves only when every not-carried path is an untracked file the target
-  does not track and no ignored file is at a path the target tracks; anything else
-  keeps it in place, and the outcome names those paths (`checkout_kept_by`) and
-  what to do (`remediation`). (Denying an agent's writes
+  leaves its bundle). Submit never destroys a byte outside the carried paths, and
+  asks the filesystem rather than comparing names, so its case and Unicode folding
+  apply: the checkout moves only when no path but a carried or generated one holds
+  a tracked change, and, for every path the move writes or removes, each parent
+  the filesystem finds is a directory `HEAD` tracks under that exact name and the
+  path itself, if found, is one `HEAD` tracks under that exact name. Anything else
+  (an untracked or ignored file, a folded name, a file where a directory goes or
+  the reverse) keeps it in place, and the outcome names those paths
+  (`checkout_kept_by`) and what to do (`remediation`). (Denying an agent's writes
   there is the access guard's half.)
 - **The branch is built off to the side.** Preflight, then the edits are collected
   (tracked changes and untracked, non-ignored files relative to `HEAD`, under a
