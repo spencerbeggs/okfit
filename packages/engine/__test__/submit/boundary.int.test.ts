@@ -3,7 +3,7 @@
 // file in a read-only bundle. Submit carries only files under a bundle root the consumer may write, and never
 // destroys a byte outside them. Real git over a local bare remote, the same world as run.int.test.ts.
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { assert, layer } from "@effect/vitest";
@@ -319,6 +319,37 @@ layer(submitPlatform)("submitCheckouts, what the move would write", (it) => {
 			collision(flow, noSetup, { docs: "remote docs file\n" }, ["docs"], { "docs/mine.md": "MY DOC\n" }),
 		);
 
+		it.effect(`${label}: a local link where the target adds only a generated file under it keeps the checkout`, () => {
+			const github = fakeGitHub();
+			return Effect.gen(function* () {
+				const world = yield* makeWorld(flow);
+				const elsewhere = join(world.dir, "elsewhere");
+				mkdirSync(elsewhere, { recursive: true });
+				writeFileSync(join(elsewhere, "index.md"), "MINE INDEX\n");
+				symlinkSync(elsewhere, join(world.checkout, "alpha/sub"));
+				yield* upstreamAdds(world, { "alpha/sub/index.md": "remote index\n" });
+				yield* world.write("alpha/idea.md", NOTE("\n\nMore."));
+				const outcome = submitted(only(yield* submitCheckouts(yield* world.set, optionsFor("fix-a"))));
+				assert.isFalse(outcome.checkoutMoved, JSON.stringify(outcome));
+				assert.deepStrictEqual(outcome.keptBy, ["alpha/sub"]);
+				assert.isTrue(lstatSync(join(world.checkout, "alpha/sub")).isSymbolicLink(), "the link survives");
+				assert.strictEqual(readFileSync(join(elsewhere, "index.md"), "utf8"), "MINE INDEX\n");
+			}).pipe(Effect.provide(github.layer));
+		});
+
+		it.effect(`${label}: a hand-made generated index.md the move replaces is named, never silent`, () => {
+			const github = fakeGitHub();
+			return Effect.gen(function* () {
+				const world = yield* makeWorld(flow);
+				yield* world.write("alpha/index.md", "MY HAND INDEX\n");
+				yield* world.write("alpha/idea.md", NOTE("\n\nMore."));
+				const outcome = submitted(only(yield* submitCheckouts(yield* world.set, optionsFor("fix-a"))));
+				assert.isTrue(outcome.checkoutMoved, JSON.stringify(outcome));
+				assert.deepStrictEqual(outcome.overwrittenGenerated, ["alpha/index.md"]);
+				assert.notStrictEqual(readFileSync(join(world.checkout, "alpha/index.md"), "utf8"), "MY HAND INDEX\n");
+			}).pipe(Effect.provide(github.layer));
+		});
+
 		it.effect(`${label} control: a clean checkout still moves over an upstream change`, () => {
 			const github = fakeGitHub();
 			return Effect.gen(function* () {
@@ -328,6 +359,7 @@ layer(submitPlatform)("submitCheckouts, what the move would write", (it) => {
 				const outcome = submitted(only(yield* submitCheckouts(yield* world.set, optionsFor("fix-a"))));
 				assert.isTrue(outcome.checkoutMoved, JSON.stringify(outcome));
 				assert.deepStrictEqual(outcome.keptBy, []);
+				assert.deepStrictEqual(outcome.overwrittenGenerated, [], "no local generated file was replaced");
 				assert.strictEqual(readFileSync(join(world.checkout, "README.md"), "utf8"), "remote readme\n");
 			}).pipe(Effect.provide(github.layer));
 		});

@@ -76,6 +76,11 @@ export type SubmitOutcome =
 			 * for another reason. The submitted edits are then still working changes in the checkout.
 			 */
 			readonly keptBy: ReadonlyArray<string>;
+			/**
+			 * The generated `index.md` and `log.md` files whose local content the move replaced with the regenerated ones
+			 * (a hand edit, or a local copy the target's differs from). Empty when nothing local was replaced.
+			 */
+			readonly overwrittenGenerated: ReadonlyArray<string>;
 	  }
 	| { readonly _tag: "AlreadyOpen"; readonly checkout: string; readonly pr: number }
 	| { readonly _tag: "Held"; readonly checkout: string; readonly behind: number }
@@ -475,6 +480,7 @@ export const submitCheckouts = Effect.fn("okfit/submit/submitCheckouts")(functio
 									notCarried: edits.notCarried,
 									checkoutMoved: false,
 									keptBy: [],
+									overwrittenGenerated: [],
 								},
 					);
 				}
@@ -538,7 +544,7 @@ export const submitCheckouts = Effect.fn("okfit/submit/submitCheckouts")(functio
 				};
 
 				if (policy.flow === "push") {
-					const { pushed, moved, keptBy } = yield* publishPush(job);
+					const { pushed, moved, keptBy, overwrittenGenerated } = yield* publishPush(job);
 					return Option.some<SubmitOutcome>({
 						_tag: "Submitted",
 						checkout: name,
@@ -550,6 +556,7 @@ export const submitCheckouts = Effect.fn("okfit/submit/submitCheckouts")(functio
 						notCarried: edits.notCarried,
 						checkoutMoved: moved,
 						keptBy,
+						overwrittenGenerated,
 					});
 				}
 
@@ -582,7 +589,7 @@ export const submitCheckouts = Effect.fn("okfit/submit/submitCheckouts")(functio
 					submittedAt: DateTime.formatIso(yield* DateTime.now),
 				};
 				yield* record.write(gitDir, [...live, entry]);
-				const { moved, keptBy } = yield* moveCheckout(job, published.branch, published.local);
+				const { moved, keptBy, overwrittenGenerated } = yield* moveCheckout(job, published.branch, published.local);
 				if (Option.isSome(moved)) yield* record.write(gitDir, [...live, { ...entry, localCommit: moved.value }]);
 				return Option.some<SubmitOutcome>({
 					_tag: "Submitted",
@@ -595,6 +602,7 @@ export const submitCheckouts = Effect.fn("okfit/submit/submitCheckouts")(functio
 					notCarried: edits.notCarried,
 					checkoutMoved: Option.isSome(moved),
 					keptBy,
+					overwrittenGenerated,
 				});
 			});
 

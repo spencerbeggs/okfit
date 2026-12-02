@@ -16,6 +16,7 @@ const submitted = (over: Partial<Extract<SubmitOutcome, { _tag: "Submitted" }>> 
 	notCarried: [],
 	checkoutMoved: true,
 	keptBy: [],
+	overwrittenGenerated: [],
 	...over,
 });
 
@@ -247,6 +248,15 @@ describe("submitEnvelope", () => {
 				"alpha: nothing to submit (the checkout still holds edits main already has, as working changes; discard them (a/idea.md))",
 			],
 		);
+	});
+
+	it("names the generated files a move replaced, only when there are some", () => {
+		const row = rowOf(submitted({ overwrittenGenerated: ["a/index.md"] }));
+		assert.deepStrictEqual(row?.overwritten_generated, ["a/index.md"]);
+		assert.isUndefined(rowOf(submitted())?.overwritten_generated);
+		assert.deepStrictEqual(humanSubmit([submitted({ overwrittenGenerated: ["a/index.md"] })]), [
+			"alpha: submitted #12 https://github.com/o/kb/pull/12; local generated files replaced by the regenerated ones: a/index.md",
+		]);
 	});
 
 	it("carries the checkout's path when the caller knows it, and no path otherwise", () => {

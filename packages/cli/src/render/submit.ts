@@ -22,7 +22,7 @@ const OutcomeName = Schema.Literals([
  * commit (absent for a `--check` run's would-submit), `code` and `message` for a refusal or a failure, `paths` for a
  * conflict, `waiting_on_approval` for a pull request that needs a review, `not_carried` for changed paths a submit or a
  * nothing-to-submit left in place because they sit outside every bundle the consumer may write, present only when
- * there are some, `checkout_kept_by` with `remediation` when such paths kept the checkout from moving, and on a
+ * there are some, `overwritten_generated` for the generated files whose local content a move replaced, `checkout_kept_by` with `remediation` when such paths kept the checkout from moving, and on a
  * nothing-to-submit, `already_on` with `remediation` when the followed branch already holds the checkout's edits).
  *
  * @public
@@ -43,6 +43,8 @@ export const SubmitRow = Schema.Struct({
 	paths: Schema.optionalKey(Schema.Array(Schema.String)),
 	/** Changed paths outside every bundle the consumer may write: left in place, never carried. */
 	not_carried: Schema.optionalKey(Schema.Array(Schema.String)),
+	/** The generated `index.md` and `log.md` files whose local content the move replaced with the regenerated ones. */
+	overwritten_generated: Schema.optionalKey(Schema.Array(Schema.String)),
 	/** The not-carried paths a move of the checkout could have changed, so it was left as it is. */
 	checkout_kept_by: Schema.optionalKey(Schema.Array(Schema.String)),
 	/** What to do about edits still in the checkout: a kept checkout's submitted ones, or ones already merged. */
@@ -127,6 +129,7 @@ const rowOf = (outcome: SubmitOutcome): SubmitRow => {
 				waiting_on_approval: outcome.waitingOnApproval,
 				...(ran ? { checkout_moved: outcome.checkoutMoved } : {}),
 				...(ran ? keptOf(outcome) : {}),
+				...(outcome.overwrittenGenerated.length === 0 ? {} : { overwritten_generated: outcome.overwrittenGenerated }),
 			};
 		}
 		case "AlreadyOpen":
@@ -190,9 +193,16 @@ export const humanSubmit = (outcomes: ReadonlyArray<SubmitOutcome>): ReadonlyArr
 	outcomes.map((outcome) => {
 		const line = humanLine(outcome);
 		const left = outcome._tag === "Submitted" || outcome._tag === "NothingToSubmit" ? outcome.notCarried : [];
-		return left.length === 0
-			? line
-			: `${line}; left in place (outside the bundles okfit may write): ${left.map(oneLine).join(", ")}`;
+		const replaced = outcome._tag === "Submitted" ? outcome.overwrittenGenerated : [];
+		return [
+			line,
+			...(left.length === 0
+				? []
+				: [`left in place (outside the bundles okfit may write): ${left.map(oneLine).join(", ")}`]),
+			...(replaced.length === 0
+				? []
+				: [`local generated files replaced by the regenerated ones: ${replaced.map(oneLine).join(", ")}`]),
+		].join("; ");
 	});
 
 const humanLine = (outcome: SubmitOutcome): string => {

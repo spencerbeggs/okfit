@@ -7,7 +7,7 @@ resource: ../../packages/cli/README.md
 status: stable
 generated:
   by: okfit/claude-code
-  at: 2026-12-02T21:54:56Z
+  at: 2026-12-02T22:11:25Z
 tags:
   - architecture
 verified:
@@ -59,7 +59,7 @@ verified:
     at: 2026-11-30T20:00:57Z
 x-okfit-integrity:
   generated:
-    body: 6255fb576d4e064d
+    body: 7484555ea72fc1cf
   verified:
     by: human:spencer
     at: 2026-11-30T20:00:57Z
@@ -956,7 +956,9 @@ is kept through it.
   (on a submit that ran, not a `--check`: whether the checkout now holds the change as a commit), and on `submitted`
   and `nothing-to-submit`, `not_carried` (the changed paths left in place outside every bundle okfit may write,
   present only when there are some), and on a submit those paths kept in place, `checkout_kept_by` (the paths) and
-  `remediation` (the submitted edits are still working changes; discard them once the change is merged); on a
+  `remediation` (the submitted edits are still working changes; discard them once the change is merged),
+  `overwritten_generated` (the generated `index.md` and `log.md` files whose local content a move replaced with the
+  regenerated ones; the human line adds `; local generated files replaced by the regenerated ones: <paths>`); on a
   `nothing-to-submit` whose edits the followed branch already holds, `already_on` (`branch`, `paths`) and
   `remediation` (discard them; the human line says the same in parentheses). A failure that is not an outcome (an unknown name, the usage
   errors, a config that cannot be read) prints the error envelope instead.

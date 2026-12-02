@@ -37,11 +37,11 @@ sources:
     title: The consumer trailer only for a public consumer, and submit carrying only files under bundle roots.
 generated:
   by: okfit/claude-code
-  at: 2026-12-02T21:54:56Z
+  at: 2026-12-02T22:11:25Z
 status: draft
 x-okfit-integrity:
   generated:
-    body: 3983d3e659cbd918
+    body: aa9cfdd9d589b782
 ---
 
 # okfit bundles submit carries a checkout's edits to its knowledge repository by the flow it declares, one pull request in flight per checkout
@@ -128,10 +128,21 @@ These are the settled calls.
   apply: the checkout moves only when no path but a carried or generated one holds
   a tracked change, and, for every path the move writes or removes, each parent
   the filesystem finds is a directory `HEAD` tracks under that exact name and the
-  path itself, if found, is one `HEAD` tracks under that exact name. Anything else
-  (an untracked or ignored file, a folded name, a file where a directory goes or
-  the reverse) keeps it in place, and the outcome names those paths
-  (`checkout_kept_by`) and what to do (`remediation`). (Denying an agent's writes
+  path itself, if found, is one `HEAD` tracks under that exact name. The parent
+  check covers carried and generated paths too (a link standing where the target
+  writes a generated file keeps the checkout); only the path check exempts them.
+  Anything else (an untracked or ignored file, a folded name, a file where a
+  directory goes or the reverse) keeps it in place, and the outcome names those
+  paths (`checkout_kept_by`) and what to do (`remediation`). Generated `index.md`
+  and `log.md` files stay exempt, because sync owns them and blocking on them would
+  keep any checkout where `okfit sync` ran from moving, but one whose local content
+  the move replaced is named (`overwritten_generated`), never silent. Two limits
+  are accepted. The check and the move are separate steps, so a concurrent writer
+  (an agent or hook editing while submit runs) that creates a file the target
+  writes between them can still lose it; nothing guards that window. And an
+  upstream case-only rename (`README.md` to `readme.md`) keeps a clean checkout in
+  place on a case-insensitive filesystem, since the old name is found where the
+  new one goes, so someone has to move it by hand. (Denying an agent's writes
   there is the access guard's half.)
 - **The branch is built off to the side.** Preflight, then the edits are collected
   (tracked changes and untracked, non-ignored files relative to `HEAD`, under a

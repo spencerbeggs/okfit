@@ -267,14 +267,16 @@ export const stillCollected = (job: Publish) =>
 /**
  * What moving the checkout's work tree from `HEAD` to `target` (a forced checkout, a hard reset) would destroy that the
  * submit did not carry, asked of the filesystem rather than predicted from names, so its own folding (case, Unicode
- * normalization) applies. Empty: the move is safe. Carried paths and generated files of a writable bundle are exempt:
- * the target holds the one and regenerates the other.
+ * normalization) applies: `lost`, empty when the move is safe. Carried paths and generated files of a writable bundle
+ * are exempt at the path itself (the target holds the one and regenerates the other), never at their parents; a
+ * generated file whose local content the move replaces is named in `regenerated`.
  *
  * @remarks
  * Two sources of loss. Every tracked change (staged or not) to any other path, since the move resets it. And every
  * path the two trees differ at (mode or blob, read from both trees so no merge base or rename detection is involved):
- * each of its parent directories that exists on disk must be a real directory `HEAD` tracks under exactly that name,
- * and the path itself, when the filesystem finds anything there, must be one `HEAD` tracks under exactly that name.
+ * each of its parent directories that exists on disk must be a real directory (for a path not exempt, one `HEAD`
+ * tracks under exactly that name; an exempt path may be new in a new directory), and the path itself, when it is not
+ * exempt and the filesystem finds anything there, must be one `HEAD` tracks under exactly that name.
  * Anything else the lookup finds (an untracked or ignored file, a case or normalization fold of another name, a
  * directory where a file goes or a file where a directory goes, a link) is named. A lookup that fails other than by
  * absence is named too: what cannot be checked is not moved over.
@@ -305,6 +307,9 @@ const wouldLose = (job: Publish, target: string) =>
 		);
 		const changed = new Set([...staged, ...unstaged]);
 		const lost = new Set([...changed].filter((rel) => !exempt(rel)));
+		const generated = (rel: string) => !carried.has(rel) && isGenerated(rel, writable);
+		// A generated file with a local change is reset by the move whatever the target holds.
+		const regenerated = new Set([...changed].filter(generated));
 
 		/** What the filesystem finds at `rel` (no link followed): its type, none when nothing is there, `undefined` unreadable. */
 		const lookup = (rel: string) =>
@@ -314,9 +319,7 @@ const wouldLose = (job: Publish, target: string) =>
 				Effect.orElseSucceed(() => undefined),
 			);
 
-		const written = [...new Set([...head.keys(), ...next.keys()])].filter(
-			(rel) => head.get(rel) !== next.get(rel) && !exempt(rel),
-		);
+		const written = [...new Set([...head.keys(), ...next.keys()])].filter((rel) => head.get(rel) !== next.get(rel));
 		for (const rel of written) {
 			const parts = rel.split("/");
 			let blocked = false;
@@ -324,16 +327,20 @@ const wouldLose = (job: Publish, target: string) =>
 				const dir = parts.slice(0, depth).join("/");
 				const found = yield* lookup(dir);
 				if (found !== undefined && Option.isNone(found)) break;
-				if (found === undefined || found.value !== "Directory" || !headDirs.has(dir)) {
+				if (found === undefined || found.value !== "Directory" || (!exempt(rel) && !headDirs.has(dir))) {
 					lost.add(dir);
 					blocked = true;
 				}
 			}
-			if (blocked) continue;
+			if (blocked || carried.has(rel)) continue;
 			const found = yield* lookup(rel);
-			if (found === undefined || (Option.isSome(found) && !head.has(rel))) lost.add(rel);
+			if (found === undefined) lost.add(rel);
+			else if (Option.isSome(found) && !head.has(rel)) {
+				// A generated file the move writes over is no loss (sync owns it) but never silent; anything else is one.
+				(generated(rel) ? regenerated : lost).add(rel);
+			}
 		}
-		return [...lost].sort();
+		return { lost: [...lost].sort(), regenerated: [...regenerated].sort() };
 	});
 
 /**
@@ -347,18 +354,26 @@ const wouldLose = (job: Publish, target: string) =>
  */
 export const moveCheckout = (job: Publish, branch: string, local: Option.Option<string>) =>
 	Effect.gen(function* () {
-		const left = (keptBy: ReadonlyArray<string>) => ({ moved: Option.none<string>(), keptBy });
+		const left = (keptBy: ReadonlyArray<string>) => ({
+			moved: Option.none<string>(),
+			keptBy,
+			overwrittenGenerated: [] as ReadonlyArray<string>,
+		});
 		if (!(yield* stillCollected(job))) return left([]);
 		const git = yield* Git;
 		if (Option.isSome(local)) {
-			const keptBy = yield* wouldLose(job, local.value);
-			if (keptBy.length > 0) return left(keptBy);
+			const { lost, regenerated } = yield* wouldLose(job, local.value);
+			if (lost.length > 0) return left(lost);
 			yield* git.checkout(job.dir, local.value, { force: true, branch: LOCAL_BRANCH }).pipe(untrusted);
-			return { moved: Option.some(local.value), keptBy: [] };
+			return { moved: Option.some(local.value), keptBy: [], overwrittenGenerated: regenerated };
 		}
 		yield* git.add(job.dir, job.edits.paths).pipe(literal, untrusted);
 		yield* git.commit(job.dir, localMessage(job, branch), { sign: false }).pipe(untrusted);
-		return { moved: Option.some(yield* git.revParse(job.dir, "HEAD").pipe(untrusted)), keptBy: [] };
+		return {
+			moved: Option.some(yield* git.revParse(job.dir, "HEAD").pipe(untrusted)),
+			keptBy: [],
+			overwrittenGenerated: [],
+		};
 	});
 
 /** How many times a push that lost a race to the followed branch is rebuilt and tried again. */
@@ -408,17 +423,21 @@ export const publishPush = (job: Publish) =>
 			}),
 		).pipe(Effect.retry({ times: PUSH_RETRIES, while: (error) => error._tag === "NonFastForwardError" }));
 
-		const { moved, keptBy } = yield* Effect.gen(function* () {
-			const left = (keptBy: ReadonlyArray<string>) => ({ moved: false, keptBy });
+		const { moved, keptBy, overwrittenGenerated } = yield* Effect.gen(function* () {
+			const left = (keptBy: ReadonlyArray<string>) => ({
+				moved: false,
+				keptBy,
+				overwrittenGenerated: [] as ReadonlyArray<string>,
+			});
 			if (!(yield* stillCollected(job))) return left([]);
 			const branch = yield* git.currentBranch(job.dir).pipe(untrusted);
 			if (Option.isSome(branch) && branch.value !== job.followed) return left([]);
 			const base = yield* git.mergeBaseOption(job.dir, job.edits.head, pushed).pipe(untrusted);
 			if (Option.getOrUndefined(base) !== job.edits.head) return left([]);
-			const blocking = yield* wouldLose(job, pushed);
-			if (blocking.length > 0) return left(blocking);
+			const { lost, regenerated } = yield* wouldLose(job, pushed);
+			if (lost.length > 0) return left(lost);
 			yield* git.reset(job.dir, { mode: "hard", ref: pushed }).pipe(untrusted);
-			return { moved: true, keptBy: [] };
+			return { moved: true, keptBy: [], overwrittenGenerated: regenerated };
 		});
-		return { pushed, moved, keptBy };
+		return { pushed, moved, keptBy, overwrittenGenerated };
 	});
