@@ -111,7 +111,12 @@ const consumerState = (dir: string) =>
  */
 export const makeWorld = (
 	contribute: string | null = "",
-	options: { readonly localOrigin?: boolean; readonly consumerRepo?: string } = {},
+	options: {
+		readonly localOrigin?: boolean;
+		readonly consumerRepo?: string;
+		/** Appended to the consumer's `okfit.toml`. */
+		readonly consumerExtra?: string;
+	} = {},
 ) =>
 	Effect.gen(function* () {
 		const fs = yield* FileSystem.FileSystem;
@@ -125,7 +130,7 @@ export const makeWorld = (
 		yield* GitFixture.git(consumer, ["init", "-q", "-b", "main"]);
 		yield* fs.writeFileString(
 			path.join(consumer, "okfit.toml"),
-			`${options.consumerRepo === undefined ? "" : `repo = "${options.consumerRepo}"\n`}[checkouts.kb]\nrepo = "o/kb"\nurl = "${url}"\nkind = "clone"\npath = "kb"\naccess = "read-write"\n`,
+			`${options.consumerRepo === undefined ? "" : `repo = "${options.consumerRepo}"\n`}[checkouts.kb]\nrepo = "o/kb"\nurl = "${url}"\nkind = "clone"\npath = "kb"\naccess = "read-write"\n${options.consumerExtra ?? ""}`,
 		);
 		yield* fs.writeFileString(path.join(consumer, ".gitignore"), "kb/\n");
 		yield* GitFixture.git(consumer, ["add", "-A"]);

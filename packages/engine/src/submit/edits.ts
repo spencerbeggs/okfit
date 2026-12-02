@@ -13,8 +13,17 @@ import { CONTROL, MountGitError, escapePattern, refusedConfigKeys } from "../mou
 export interface CheckoutEdits {
 	/** The commit the edits are measured against: the checkout's `HEAD`. */
 	readonly head: string;
-	/** Changed tracked paths and untracked, non-ignored files, checkout-relative POSIX paths, sorted. */
+	/**
+	 * The paths a submit carries: changed tracked paths and untracked, non-ignored files under a bundle root the
+	 * consumer may write, checkout-relative POSIX paths, sorted.
+	 */
 	readonly paths: ReadonlyArray<string>;
+	/**
+	 * Every other changed path, sorted: outside every bundle root (the knowledge repository's own machinery, such as
+	 * its root `okfit.toml`, workflows or README) or under a bundle the consumer may only read. Never carried; left in
+	 * place for the caller to name.
+	 */
+	readonly notCarried: ReadonlyArray<string>;
 	/**
 	 * The checkout-relative POSIX bundle root directories (`alpha`, `teams/beta`) holding at least one of `paths`. A
 	 * directory, not a set name: a consumer can rename a checkout's bundle, and a directory is what survives.
@@ -45,10 +54,13 @@ const within = (root: string, path: string): boolean => root === "" || path.star
 export const bundleRootsOf = (
 	checkout: Pick<CheckoutEntry, "name" | "path" | "real">,
 	set: Pick<BundleSet, "bundles">,
+	options: { readonly writable?: boolean } = {},
 ): ReadonlyArray<string> => {
 	const dir = checkout.real ?? checkout.path;
 	return set.bundles.flatMap((bundle) =>
-		Option.isSome(bundle.checkout) && bundle.checkout.value === checkout.name
+		Option.isSome(bundle.checkout) &&
+		bundle.checkout.value === checkout.name &&
+		(options.writable !== true || bundle.access === "read-write")
 			? [posix(relative(dir, bundle.realRoot ?? bundle.root))]
 			: [],
 	);
@@ -66,8 +78,9 @@ export const isGenerated = (path: string, roots: ReadonlyArray<string>): boolean
 /**
  * Reads a checkout's pending edits: the tracked paths that differ from `HEAD` (staged or not) and the untracked files
  * git does not ignore, in the checkout itself and not the consumer. `index.md` and `log.md` at any depth inside a
- * bundle root of the set are generated and left out. `bundles` names the root directories of the set's bundles in
- * this checkout that hold a remaining path.
+ * bundle root of the set are generated and left out. Of the rest, only a path under the root of a bundle the consumer
+ * may write (as the boundary resolver placed it) is carried (`paths`); every other one is `notCarried`. `bundles` names
+ * the writable root directories of the set's bundles in this checkout that hold a carried path.
  *
  * @public
  */
@@ -80,6 +93,8 @@ export const collectEdits = (
 		untrustedConfig(checkout, cause) ??
 		new MountGitError({ checkout: checkout.path, operation, message: cause.message.split(dir).join("<checkout>") });
 	const roots = bundleRootsOf(checkout, set);
+	const writable = bundleRootsOf(checkout, set, { writable: true });
+	const carried = (path: string): boolean => writable.some((root) => within(root, path));
 
 	return Effect.gen(function* () {
 		const git = yield* Git;
@@ -92,9 +107,11 @@ export const collectEdits = (
 			});
 		}
 		const changed = yield* git.workingChanges(dir, { relative: true }).pipe(Effect.mapError(fail("edits")));
-		const paths = changed.filter((path) => !isGenerated(path, roots)).sort();
-		const bundles = roots.filter((root) => paths.some((path) => within(root, path))).sort();
-		return { head: state.head, paths, bundles };
+		const edited = changed.filter((path) => !isGenerated(path, roots)).sort();
+		const paths = edited.filter(carried);
+		const notCarried = edited.filter((path) => !carried(path));
+		const bundles = writable.filter((root) => paths.some((path) => within(root, path))).sort();
+		return { head: state.head, paths, notCarried, bundles };
 	}).pipe(inCheckout);
 };
 

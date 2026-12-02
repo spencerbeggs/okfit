@@ -66,11 +66,18 @@ export type SubmitOutcome =
 			readonly branch: string;
 			/** The checkout-relative paths carried. */
 			readonly paths: ReadonlyArray<string>;
+			/** The changed paths outside every bundle root the consumer may write: left in place, never carried. */
+			readonly notCarried: ReadonlyArray<string>;
 			readonly checkoutMoved: boolean;
 	  }
 	| { readonly _tag: "AlreadyOpen"; readonly checkout: string; readonly pr: number }
 	| { readonly _tag: "Held"; readonly checkout: string; readonly behind: number }
-	| { readonly _tag: "NothingToSubmit"; readonly checkout: string }
+	| {
+			readonly _tag: "NothingToSubmit";
+			readonly checkout: string;
+			/** Changed paths a submit never carries (outside every writable bundle root), left in place. */
+			readonly notCarried: ReadonlyArray<string>;
+	  }
 	| {
 			readonly _tag: "Refused";
 			readonly checkout: string;
@@ -398,7 +405,7 @@ export const submitCheckouts = Effect.fn("okfit/submit/submitCheckouts")(functio
 				if (edits.paths.length === 0) {
 					return Option.some<SubmitOutcome>(
 						sameTopic === undefined
-							? { _tag: "NothingToSubmit", checkout: name }
+							? { _tag: "NothingToSubmit", checkout: name, notCarried: edits.notCarried }
 							: { _tag: "AlreadyOpen", checkout: name, pr: prNumber(sameTopic) },
 					);
 				}
@@ -438,6 +445,7 @@ export const submitCheckouts = Effect.fn("okfit/submit/submitCheckouts")(functio
 									waitingOnApproval: approval.length > 0,
 									branch: "",
 									paths: edits.paths,
+									notCarried: edits.notCarried,
 									checkoutMoved: false,
 								},
 					);
@@ -511,6 +519,7 @@ export const submitCheckouts = Effect.fn("okfit/submit/submitCheckouts")(functio
 						waitingOnApproval: false,
 						branch: followed,
 						paths: edits.paths,
+						notCarried: edits.notCarried,
 						checkoutMoved: moved,
 					});
 				}
@@ -554,6 +563,7 @@ export const submitCheckouts = Effect.fn("okfit/submit/submitCheckouts")(functio
 					waitingOnApproval: published.waitingOnApproval,
 					branch: published.branch,
 					paths: edits.paths,
+					notCarried: edits.notCarried,
 					checkoutMoved: Option.isSome(moved),
 				});
 			});

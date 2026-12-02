@@ -20,7 +20,9 @@ const OutcomeName = Schema.Literals([
  * carries (`pr` for a pull request opened or already open or held behind, `branch` and `paths` for a submit, `pushed` for
  * the commit a push-flow submit pushed, `checkout_moved` for whether a submit left the checkout holding the change as a
  * commit (absent for a `--check` run's would-submit), `code` and `message` for a refusal or a failure, `paths` for a
- * conflict, `waiting_on_approval` for a pull request that needs a review).
+ * conflict, `waiting_on_approval` for a pull request that needs a review, `not_carried` for changed paths a submit or a
+ * nothing-to-submit left in place because they sit outside every bundle root the consumer may write, present only when
+ * there are some).
  *
  * @public
  */
@@ -38,6 +40,8 @@ export const SubmitRow = Schema.Struct({
 	code: Schema.optionalKey(Schema.String),
 	message: Schema.optionalKey(Schema.String),
 	paths: Schema.optionalKey(Schema.Array(Schema.String)),
+	/** Changed paths outside every bundle root the consumer may write: left in place, never carried. */
+	not_carried: Schema.optionalKey(Schema.Array(Schema.String)),
 	waiting_on_approval: Schema.optionalKey(Schema.Boolean),
 });
 /** @public */
@@ -69,6 +73,8 @@ const invalidPaths = (outcome: Extract<SubmitOutcome, { readonly _tag: "Invalid"
 	...new Set(outcome.verdict.blocking.flatMap((entry) => entry.diagnostics.map((diagnostic) => diagnostic.file))),
 ];
 
+const notCarriedOf = (paths: ReadonlyArray<string>) => (paths.length === 0 ? {} : { not_carried: paths });
+
 const rowOf = (outcome: SubmitOutcome): SubmitRow => {
 	const checkout = outcome.checkout;
 	switch (outcome._tag) {
@@ -83,6 +89,7 @@ const rowOf = (outcome: SubmitOutcome): SubmitRow => {
 				...(outcome.branch === "" ? {} : { branch: outcome.branch }),
 				...(ran && pr === undefined ? { pushed: outcome.pushed } : {}),
 				paths: outcome.paths,
+				...notCarriedOf(outcome.notCarried),
 				waiting_on_approval: outcome.waitingOnApproval,
 				...(ran ? { checkout_moved: outcome.checkoutMoved } : {}),
 			};
@@ -92,7 +99,7 @@ const rowOf = (outcome: SubmitOutcome): SubmitRow => {
 		case "Held":
 			return { checkout, outcome: "held", pr: { number: outcome.behind } };
 		case "NothingToSubmit":
-			return { checkout, outcome: "nothing-to-submit" };
+			return { checkout, outcome: "nothing-to-submit", ...notCarriedOf(outcome.notCarried) };
 		case "Refused":
 			return { checkout, outcome: "refused", code: outcome.code, message: outcome.message };
 		case "Conflict":
@@ -144,7 +151,14 @@ const shortSha = (sha: string): string => sha.slice(0, 12);
  *
  * @public
  */
-export const humanSubmit = (outcomes: ReadonlyArray<SubmitOutcome>): ReadonlyArray<string> => outcomes.map(humanLine);
+export const humanSubmit = (outcomes: ReadonlyArray<SubmitOutcome>): ReadonlyArray<string> =>
+	outcomes.map((outcome) => {
+		const line = humanLine(outcome);
+		const left = outcome._tag === "Submitted" || outcome._tag === "NothingToSubmit" ? outcome.notCarried : [];
+		return left.length === 0
+			? line
+			: `${line}; left in place (outside every bundle root okfit may write): ${left.map(oneLine).join(", ")}`;
+	});
 
 const humanLine = (outcome: SubmitOutcome): string => {
 	const name = oneLine(outcome.checkout);

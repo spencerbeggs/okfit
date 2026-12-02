@@ -37,11 +37,11 @@ sources:
     title: The consumer trailer only for a public consumer, and submit carrying only files under bundle roots.
 generated:
   by: okfit/claude-code
-  at: 2026-12-02T20:42:16Z
+  at: 2026-12-02T20:50:09Z
 status: draft
 x-okfit-integrity:
   generated:
-    body: d38337e24dda7f81
+    body: 046a0708baf7de8a
 ---
 
 # okfit bundles submit carries a checkout's edits to its knowledge repository by the flow it declares, one pull request in flight per checkout
@@ -110,9 +110,18 @@ These are the settled calls.
   Access stays as the checkout's resolved access; `[contribute]` does not narrow it.
   The push flow pushes to the checkout's followed branch; `branch` applies only to
   the pull-request flow.
+- **Only files under writable bundle roots are carried.** Everything else in a
+  writable checkout (its root `okfit.toml`, workflows, scripts, README) is the
+  knowledge repository's machinery. A changed path outside the root of every
+  bundle the consumer may write, as the boundary resolver placed those roots, is
+  left in place and named (`not_carried`), never carried and never a refusal; with
+  nothing carried left the outcome is `NothingToSubmit`. Neither move resets one:
+  when such a path is tracked at `HEAD` or at the submitted commit, the checkout is
+  left as it is. (Denying an agent's writes there is the access guard's half.)
 - **The branch is built off to the side.** Preflight, then the edits are collected
-  (tracked changes and untracked, non-ignored files relative to `HEAD`; `index.md`
-  and `log.md` inside a bundle root are generated and left out), a temporary worktree outside the checkout is
+  (tracked changes and untracked, non-ignored files relative to `HEAD`, under a
+  writable bundle root; `index.md` and `log.md` inside a bundle root are generated
+  and left out), a temporary worktree outside the checkout is
   added at `origin/<followed>`, the edits are applied three-way, `sync` regenerates the index and log of the
   bundles they touch, and `validate` runs over every bundle the root config finds.
   Only an error in a touched bundle blocks (`Invalid`), as does a set-level

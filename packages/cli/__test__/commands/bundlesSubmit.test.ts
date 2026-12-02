@@ -13,6 +13,7 @@ const submitted = (over: Partial<Extract<SubmitOutcome, { _tag: "Submitted" }>> 
 	waitingOnApproval: false,
 	branch: "okf/fix-a",
 	paths: ["a/idea.md"],
+	notCarried: [],
 	checkoutMoved: true,
 	...over,
 });
@@ -21,7 +22,7 @@ const OUTCOMES: Readonly<Record<string, SubmitOutcome>> = {
 	submitted: submitted(),
 	alreadyOpen: { _tag: "AlreadyOpen", checkout: "alpha", pr: 12 },
 	held: { _tag: "Held", checkout: "alpha", behind: 12 },
-	nothing: { _tag: "NothingToSubmit", checkout: "alpha" },
+	nothing: { _tag: "NothingToSubmit", checkout: "alpha", notCarried: [] },
 	refused: { _tag: "Refused", checkout: "alpha", code: "no-token", message: "no GitHub token" },
 	conflict: { _tag: "Conflict", checkout: "alpha", paths: ["a/idea.md"] },
 	failed: { _tag: "Failed", checkout: "alpha", operation: "push", message: "boom" },
@@ -165,6 +166,24 @@ describe("submitEnvelope", () => {
 		});
 	});
 
+	it("names the changes a submit left in place, only when there are some", () => {
+		assert.deepStrictEqual(rowOf(submitted({ notCarried: ["README.md", "okfit.toml"] })), {
+			checkout: "alpha",
+			outcome: "submitted",
+			pr: { number: 12, url: "https://github.com/o/kb/pull/12" },
+			branch: "okf/fix-a",
+			paths: ["a/idea.md"],
+			not_carried: ["README.md", "okfit.toml"],
+			waiting_on_approval: false,
+			checkout_moved: true,
+		});
+		assert.deepStrictEqual(rowOf({ _tag: "NothingToSubmit", checkout: "alpha", notCarried: ["README.md"] }), {
+			checkout: "alpha",
+			outcome: "nothing-to-submit",
+			not_carried: ["README.md"],
+		});
+	});
+
 	it("carries the checkout's path when the caller knows it, and no path otherwise", () => {
 		const row = submitEnvelope([OUTCOMES.nothing as SubmitOutcome], (name) =>
 			name === "alpha" ? "vendor/kb" : undefined,
@@ -225,6 +244,21 @@ describe("submitEnvelope", () => {
 });
 
 describe("humanSubmit", () => {
+	it("names the changes left in place, outside every writable bundle root", () => {
+		const left = "left in place (outside every bundle root okfit may write): README.md, okfit.toml";
+		assert.deepStrictEqual(humanSubmit([submitted({ notCarried: ["README.md", "okfit.toml"] })]), [
+			`alpha: submitted #12 https://github.com/o/kb/pull/12; ${left}`,
+		]);
+		assert.deepStrictEqual(
+			humanSubmit([{ _tag: "NothingToSubmit", checkout: "alpha", notCarried: ["README.md", "okfit.toml"] }]),
+			[`alpha: nothing to submit; ${left}`],
+		);
+		assert.deepStrictEqual(
+			humanSubmit([submitted({ pr: Option.none(), pushed: "", branch: "", notCarried: ["x\ny"] })]),
+			["alpha: would submit 1 file; left in place (outside every bundle root okfit may write): x y"],
+		);
+	});
+
 	it("prints one line per checkout", () => {
 		assert.deepStrictEqual(humanSubmit([submitted()]), ["alpha: submitted #12 https://github.com/o/kb/pull/12"]);
 		assert.deepStrictEqual(humanSubmit([submitted({ waitingOnApproval: true })]), [

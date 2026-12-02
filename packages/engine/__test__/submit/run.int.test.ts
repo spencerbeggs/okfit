@@ -556,6 +556,123 @@ layer(submitPlatform)("submitCheckouts", (it) => {
 		}).pipe(Effect.provide(github.layer));
 	});
 
+	// Only files under a bundle root the consumer may write are carried: everything else in the checkout (its root
+	// okfit.toml, workflows, a README) is the knowledge repository's machinery, left in place and named.
+	it.effect("changes outside every bundle root are left in place and named, never pushed", () => {
+		const github = fakeGitHub();
+		return Effect.gen(function* () {
+			const world = yield* makeWorld();
+			const rootConfig = readFileSync(join(world.checkout, "okfit.toml"), "utf8");
+			yield* world.write("alpha/idea.md", NOTE("\n\nMore."));
+			yield* world.write("okfit.toml", `${rootConfig}# a local note\n`);
+			yield* world.write("README.md", "# Knowledge\n");
+			const outcome = only(yield* submitCheckouts(yield* world.set, optionsFor("fix-a")));
+			assert.strictEqual(outcome._tag, "Submitted", JSON.stringify(outcome));
+			if (outcome._tag === "Submitted") {
+				assert.deepStrictEqual(outcome.paths, ["alpha/idea.md"]);
+				assert.deepStrictEqual(outcome.notCarried, ["README.md", "okfit.toml"]);
+				// A tracked change outside the roots would be reset by the move onto okf/local, so the checkout stays put.
+				assert.isFalse(outcome.checkoutMoved);
+			}
+			const files = yield* GitFixture.git(world.remote.path, ["ls-tree", "-r", "--name-only", "okf/fix-a"]);
+			assert.notInclude(files.split("\n"), "README.md");
+			assert.strictEqual(
+				yield* GitFixture.git(world.remote.path, ["show", "okf/fix-a:okfit.toml"]),
+				rootConfig.trimEnd(),
+				"the root config went out unchanged",
+			);
+			assert.include(yield* GitFixture.git(world.remote.path, ["show", "okf/fix-a:alpha/idea.md"]), "More.");
+			assert.include(readFileSync(join(world.checkout, "okfit.toml"), "utf8"), "# a local note");
+			assert.strictEqual(readFileSync(join(world.checkout, "README.md"), "utf8"), "# Knowledge\n");
+			assert.include(readFileSync(join(world.checkout, "alpha/idea.md"), "utf8"), "More.");
+			yield* consumerUntouched(world);
+		}).pipe(Effect.provide(github.layer));
+	});
+
+	it.effect("an untracked file outside the roots survives the move onto okf/local", () => {
+		const github = fakeGitHub();
+		return Effect.gen(function* () {
+			const world = yield* makeWorld();
+			yield* world.write("alpha/idea.md", NOTE("\n\nMore."));
+			yield* world.write("README.md", "# Knowledge\n");
+			const outcome = only(yield* submitCheckouts(yield* world.set, optionsFor("fix-a")));
+			assert.strictEqual(outcome._tag, "Submitted", JSON.stringify(outcome));
+			if (outcome._tag === "Submitted") {
+				assert.deepStrictEqual(outcome.notCarried, ["README.md"]);
+				assert.isTrue(outcome.checkoutMoved);
+			}
+			assert.strictEqual(yield* world.branch, "okf/local");
+			assert.strictEqual(readFileSync(join(world.checkout, "README.md"), "utf8"), "# Knowledge\n");
+			assert.strictEqual(yield* GitFixture.git(world.checkout, ["status", "--porcelain"]), "?? README.md");
+			yield* consumerUntouched(world);
+		}).pipe(Effect.provide(github.layer));
+	});
+
+	it.effect("only changes outside the roots is NothingToSubmit, naming them; nothing is pushed or called", () => {
+		const github = fakeGitHub();
+		return Effect.gen(function* () {
+			const world = yield* makeWorld();
+			yield* world.write("README.md", "# Knowledge\n");
+			const outcome = only(yield* submitCheckouts(yield* world.set, optionsFor("fix-a")));
+			assert.deepStrictEqual(outcome, { _tag: "NothingToSubmit", checkout: "kb", notCarried: ["README.md"] });
+			assert.deepStrictEqual(yield* world.remoteHeads, ["main"]);
+			assert.strictEqual(github.counter.connects, 0);
+			yield* consumerUntouched(world);
+		}).pipe(Effect.provide(github.layer));
+	});
+
+	it.effect("a bundle the consumer narrowed to read is not carried, though its checkout is writable", () => {
+		const github = fakeGitHub();
+		return Effect.gen(function* () {
+			const world = yield* makeWorld("", { consumerExtra: '[bundles.beta]\npath = "kb/beta"\naccess = "read"\n' });
+			yield* world.write("alpha/idea.md", NOTE("\n\nMore."));
+			yield* world.write("beta/idea.md", NOTE("\n\nBeta."));
+			const outcome = only(yield* submitCheckouts(yield* world.set, optionsFor("fix-a")));
+			assert.strictEqual(outcome._tag, "Submitted", JSON.stringify(outcome));
+			if (outcome._tag === "Submitted") {
+				assert.deepStrictEqual(outcome.paths, ["alpha/idea.md"]);
+				assert.deepStrictEqual(outcome.notCarried, ["beta/idea.md"]);
+			}
+			assert.notInclude(yield* GitFixture.git(world.remote.path, ["show", "okf/fix-a:beta/idea.md"]), "Beta.");
+			assert.include(readFileSync(join(world.checkout, "beta/idea.md"), "utf8"), "Beta.");
+			yield* consumerUntouched(world);
+		}).pipe(Effect.provide(github.layer));
+	});
+
+	it.effect("a push leaves a tracked change outside the roots in place and does not fast-forward over it", () => {
+		const github = fakeGitHub();
+		return Effect.gen(function* () {
+			const world = yield* makeWorld('flow = "push"\n');
+			const rootConfig = readFileSync(join(world.checkout, "okfit.toml"), "utf8");
+			yield* world.write("alpha/idea.md", NOTE("\n\nMore."));
+			yield* world.write("okfit.toml", `${rootConfig}# a local note\n`);
+			const outcome = only(yield* submitCheckouts(yield* world.set, optionsFor("fix-a")));
+			assert.strictEqual(outcome._tag, "Submitted", JSON.stringify(outcome));
+			if (outcome._tag === "Submitted") {
+				assert.deepStrictEqual(outcome.notCarried, ["okfit.toml"]);
+				assert.isFalse(outcome.checkoutMoved);
+			}
+			assert.notInclude(yield* GitFixture.git(world.remote.path, ["show", "main:okfit.toml"]), "# a local note");
+			assert.include(readFileSync(join(world.checkout, "okfit.toml"), "utf8"), "# a local note");
+			yield* consumerUntouched(world);
+		}).pipe(Effect.provide(github.layer));
+	});
+
+	it.effect("--check names what it would leave behind", () => {
+		const github = fakeGitHub();
+		return Effect.gen(function* () {
+			const world = yield* makeWorld();
+			yield* world.write("alpha/idea.md", NOTE("\n\nMore."));
+			yield* world.write("README.md", "# Knowledge\n");
+			const outcome = only(yield* submitCheckouts(yield* world.set, optionsFor("", { check: true })));
+			assert.strictEqual(outcome._tag, "Submitted", JSON.stringify(outcome));
+			if (outcome._tag === "Submitted") {
+				assert.deepStrictEqual(outcome.paths, ["alpha/idea.md"]);
+				assert.deepStrictEqual(outcome.notCarried, ["README.md"]);
+			}
+		}).pipe(Effect.provide(github.layer));
+	});
+
 	it.effect("--check touches nothing and calls nothing, and says it would submit", () => {
 		const github = fakeGitHub();
 		return Effect.gen(function* () {

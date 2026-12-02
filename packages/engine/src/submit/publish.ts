@@ -197,13 +197,31 @@ export const stillCollected = (job: Publish) =>
 		if ((yield* git.revParse(job.dir, "HEAD").pipe(untrusted)) !== job.edits.head) return false;
 		const now = yield* collectEdits(job.checkout, job.set);
 		if (now.paths.join("\n") !== job.edits.paths.join("\n")) return false;
+		if (now.notCarried.join("\n") !== job.edits.notCarried.join("\n")) return false;
 		return sameBytes(job.bytes, yield* snapshotEdits(job.dir, job.edits.paths));
+	});
+
+/**
+ * Whether moving the checkout's work tree to `target` (a forced checkout, a hard reset) leaves every path the submit did
+ * not carry as it is: none is tracked at `HEAD` or at `target`, so each is an untracked file the move never touches.
+ * A tracked one would be reset to `target`'s version, losing the change.
+ */
+const keepsNotCarried = (job: Publish, target: string) =>
+	Effect.gen(function* () {
+		if (job.edits.notCarried.length === 0) return true;
+		const git = yield* Git;
+		const pathspec = job.edits.notCarried.map((path) => path.replace(/\/$/, ""));
+		for (const ref of [job.edits.head, target]) {
+			if ((yield* git.lsTree(job.dir, ref, { pathspec }).pipe(literal, untrusted)).length > 0) return false;
+		}
+		return true;
 	});
 
 /**
  * Leave the checkout seeing its own change, when it still holds exactly what was submitted ({@link stillCollected}):
  * onto `okf/local` at the local commit built in the worktree, or, already there, the edits recorded as one more local
- * commit. Unsigned, with hooks off and literal pathspecs. `None` when the checkout changed and was left as it is.
+ * commit. Unsigned, with hooks off and literal pathspecs. `None` when the checkout changed, or when the move onto
+ * `okf/local` would reset a path the submit did not carry ({@link keepsNotCarried}), and it was left as it is.
  *
  * @internal
  */
@@ -212,6 +230,7 @@ export const moveCheckout = (job: Publish, branch: string, local: Option.Option<
 		if (!(yield* stillCollected(job))) return Option.none<string>();
 		const git = yield* Git;
 		if (Option.isSome(local)) {
+			if (!(yield* keepsNotCarried(job, local.value))) return Option.none<string>();
 			yield* git.checkout(job.dir, local.value, { force: true, branch: LOCAL_BRANCH }).pipe(untrusted);
 			return Option.some(local.value);
 		}
@@ -251,7 +270,7 @@ const sameBytes = (a: ReadonlyArray<Uint8Array | undefined>, b: ReadonlyArray<Ui
  * `origin/<followed>` when the push loses a race (up to {@link PUSH_RETRIES} more times; still losing fails with the
  * `NonFastForwardError`). The checkout then fast-forwards to the pushed commit only when it still holds exactly the
  * edits that were submitted ({@link stillCollected}), on the followed branch (or detached) and behind the pushed
- * commit; otherwise it is left as it is.
+ * commit, and the reset keeps every path not carried ({@link keepsNotCarried}); otherwise it is left as it is.
  *
  * @internal
  */
@@ -272,6 +291,7 @@ export const publishPush = (job: Publish) =>
 			if (Option.isSome(branch) && branch.value !== job.followed) return false;
 			const base = yield* git.mergeBaseOption(job.dir, job.edits.head, pushed).pipe(untrusted);
 			if (Option.getOrUndefined(base) !== job.edits.head) return false;
+			if (!(yield* keepsNotCarried(job, pushed))) return false;
 			yield* git.reset(job.dir, { mode: "hard", ref: pushed }).pipe(untrusted);
 			return true;
 		});
