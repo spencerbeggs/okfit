@@ -64,3 +64,56 @@ describe("a refused repository config never prints a credential", () => {
 		}),
 	);
 });
+
+// `okfit init` self-validates what it wrote. Over an existing bundle whose committed concept carries a repository
+// `resource`, that validate runs git in the bundle's repository, so its trust comes from where the boundary step placed
+// the bundle: the consumer's own repository reads its config in the pin form (a local `commit.template` is fine); a
+// bundle in a declared checkout stays strict, and the same key there is refused.
+const RESOURCE_NOTE = note("resource: ../../src/a.ts\n");
+
+describe("okfit init's self-validate runs under the trust its placement gives", () => {
+	it.effect("in the consumer's own repository, a local commit.template does not refuse the run", () =>
+		Effect.gen(function* () {
+			const sandbox = yield* Effect.promise(() => makeSandbox("okfit-init-trust-"));
+			yield* Effect.promise(() =>
+				writeSeedInto(sandbox.cwd, { "okf/modules/x.md": RESOURCE_NOTE, "src/a.ts": "export {};\n" }),
+			);
+			git(sandbox.cwd, ["init", "-q", "-b", "main"]);
+			git(sandbox.cwd, ["add", "-A"]);
+			git(sandbox.cwd, ["commit", "-qm", "seed"]);
+			git(sandbox.cwd, ["config", "--local", "commit.template", ".gitmessage"]);
+
+			const result = yield* run(sandbox, ["init", "--agent", "--profile", "none"]);
+			assert.include(result.stdout, "Initialized", `${result.stdout}${result.stderr}`);
+			assert.notInclude(result.stderr, "which okfit will not run git under");
+			assert.strictEqual(result.exitCode, 0, `${result.stdout}${result.stderr}`);
+		}),
+	);
+
+	it.effect("in a declared checkout, the same key is still refused", () =>
+		Effect.gen(function* () {
+			const sandbox = yield* Effect.promise(() => makeSandbox("okfit-init-trust-"));
+			const checkout = join(sandbox.cwd, "co", "pa");
+			yield* Effect.promise(() =>
+				writeSeedInto(sandbox.cwd, {
+					"ext.toml":
+						'[bundle]\npath = "co/pa/kb"\nprofile = "none"\n[checkouts.pa]\nrepo = "o/pa"\npath = "co/pa"\nkind = "path"\naccess = "read-write"\n',
+					".gitignore": "co/\n",
+					"co/pa/kb/modules/x.md": RESOURCE_NOTE,
+					"co/pa/src/a.ts": "export {};\n",
+				}),
+			);
+			for (const repo of [sandbox.cwd, checkout]) {
+				git(repo, ["init", "-q", "-b", "main"]);
+				git(repo, ["add", "-A"]);
+				git(repo, ["commit", "-qm", "seed"]);
+			}
+			git(checkout, ["config", "--local", "commit.template", ".gitmessage"]);
+
+			const result = yield* run(sandbox, ["init", "--agent", "--config", "ext.toml"]);
+			assert.include(result.stdout, "Initialized", `${result.stdout}${result.stderr}`);
+			assert.strictEqual(result.exitCode, 3, `${result.stdout}${result.stderr}`);
+			assert.include(result.stderr, "which okfit will not run git under");
+		}),
+	);
+});

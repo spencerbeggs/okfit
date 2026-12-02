@@ -41,6 +41,10 @@ export class InitBoundaryError extends Schema.TaggedError<InitBoundaryError>()("
  * refusal every writer gives; any other written path inside a `read` checkout is refused too. A path no checkout
  * contains is untouched by this step, so a project with no checkouts initialises exactly as before.
  *
+ * Answers the declared checkout that holds the bundle's directory (the innermost), `None` when none does: the placement
+ * the self-validate's git trust comes from (`repositoryTrustFor`), so a bundle in the consumer's own repository reads
+ * its config in the pin form and a bundle in a declared checkout stays strict.
+ *
  * @internal
  */
 export const placeInitTargets = (input: {
@@ -60,7 +64,7 @@ export const placeInitTargets = (input: {
 			onNone: () => resolved.fileConfig,
 			onSome: (local) => OkfitConfigNS.merge(resolved.fileConfig, local),
 		});
-		if (declared.checkouts === undefined) return;
+		if (declared.checkouts === undefined) return { checkout: Option.none<string>() };
 		const targets = [input.bundleRoot, ...input.written, ...input.statted];
 		const placed = yield* placePaths({ projectRoot: input.projectRoot, declared, paths: targets });
 		const inBundle = (target: string) => {
@@ -97,4 +101,6 @@ export const placeInitTargets = (input: {
 				reason: "read-only",
 			});
 		}
+		const [root] = placed;
+		return { checkout: Option.fromUndefinedOr(root?.within.at(-1)) };
 	});
