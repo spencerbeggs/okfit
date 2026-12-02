@@ -176,7 +176,7 @@ bins; npx still runs the single-bin `@okfit/mcp` / `@okfit/lsp`.
 `node_modules/.bin/okfit` (`okfit_package_manager` reads it as the husky
 `post-merge` hook does), else `okfit` on `PATH`. Skills name `okfit <command>`
 and defer to that line. A second line, always printed, says an okfit command
-left for the user (`verify` above all) goes in a fenced `bash` block, one
+left for the user (`verify` above all) goes in a `bash` code block, one
 complete command per line; `okf-authoring`, `okf-finalize`, `okf-upgrade` and
 both agents repeat that rule.
 

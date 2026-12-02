@@ -6,7 +6,7 @@ description: >-
   okf-finalize's branch-end sweep needs to verify pointer coverage. Trigger
   phrases -- "does this CLAUDE.md pointer still work", "check CLAUDE.md
   against the bundle", "should this go in CLAUDE.md or the bundle".
-allowed-tools: Read, Grep
+allowed-tools: Read, Grep, mcp__plugin_okfit_mcp__list_concepts, mcp__plugin_okfit_mcp__get_concept, mcp__plugin_okfit_mcp__concept_neighbors
 ---
 
 # okf-context

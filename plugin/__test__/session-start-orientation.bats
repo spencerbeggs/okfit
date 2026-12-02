@@ -1829,7 +1829,7 @@ _expect_run_as() {
 	local target
 	for target in $TARGETS; do
 		_run "$target"
-		[[ "$(context_text)" == *"Run okfit as: \`$1\` (for example \`$1 validate\`)"* ]]
+		[[ "$(context_text)" == *"Run okfit as: \`$1\` (for example \`$1 validate\`); every \`okfit <command>\` in this context and in skills means this."* ]]
 	done
 }
 
@@ -1874,6 +1874,6 @@ _expect_run_as() {
 	for target in $TARGETS; do
 		_run "$target"
 		[[ "$(context_text)" == *"\`\`\`bash code block, one complete command per line"* ]]
-		[[ "$(context_text)" == *"pnpm exec okfit verify <id> --stable"* ]]
+		[[ "$(context_text)" == *"pnpm exec okfit verify <id>\` (\`--stable\` would also promote a draft)"* ]]
 	done
 }

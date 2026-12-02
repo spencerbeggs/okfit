@@ -9,10 +9,10 @@ tags:
   - architecture
 generated:
   by: okfit/claude-code
-  at: 2026-12-02T16:45:05Z
+  at: 2026-12-02T17:44:41Z
 x-okfit-integrity:
   generated:
-    body: 90545a751455d3f1
+    body: 1075590fc44be2d1
 ---
 
 # AI Plugins
@@ -89,7 +89,7 @@ a compact `additionalContext` of at most 6,000 bytes: instructions that name
 the MCP tools (or the CLI commands where the server cannot serve the
 project), one line per type, tag names, the index's section list and the
 checkouts, and the command an agent's shell runs okfit with (`pnpm exec okfit`,
-`npx --no-install okfit`, `yarn run okfit` or `bunx --no-install okfit` when the
+`npx --no-install okfit`, `yarn run okfit` (not yet run against yarn) or `bunx --no-install okfit` when the
 project installs okfit, read from the package manager it declares, else `okfit`),
 which the skills defer to ([#536](https://github.com/spencerbeggs/okfit/issues/536));
 the deep detail is the MCP tools' job (`plugin/README.md:77-87`,

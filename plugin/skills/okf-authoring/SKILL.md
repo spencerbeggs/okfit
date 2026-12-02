@@ -8,7 +8,7 @@ description: >-
   inside an okf/ bundle. Trigger phrases -- "write a new concept", "add
   frontmatter to this file", "should I set verified", "can I edit index.md",
   "what actor string do I use", "is generated.at required".
-allowed-tools: Read, Grep
+allowed-tools: Read, Grep, mcp__plugin_okfit_mcp__list_concepts, mcp__plugin_okfit_mcp__get_concept, mcp__plugin_okfit_mcp__concept_neighbors
 ---
 
 # OKF Authoring
@@ -44,14 +44,15 @@ entries; both are theirs. The same holds for `okfit stale --verify`, which
 re-attests stale concepts and rolls their `stale_after` forward: it exits 64
 for an agent, so suggest the human run it instead of attempting it.
 
-Hand the user any okfit command to run themselves (`verify` above all, also
-`sync`, `validate`) as a fenced `bash` block, one complete command per line,
-spelled with the SessionStart context's `Run okfit as:` command, never in
-prose, so they can edit it and run it with `!`:
+**The command block.** Every okfit command left for the user (`verify`,
+`sync`, `validate`, `stale --verify`) goes in a `bash` code block, one
+complete command per line, never prose, so they can edit it and run it with
+`!`. `<okfit>` stands for the SessionStart `Run okfit as:` command; write
+that, not the placeholder:
 
 ```bash
-pnpm exec okfit verify decisions/foo-bar --stable
-pnpm exec okfit verify interfaces/cli-commands
+<okfit> verify decisions/foo-bar --stable
+<okfit> sync --dry-run
 ```
 
 ## The twenty-three rules
@@ -63,9 +64,10 @@ pnpm exec okfit verify interfaces/cli-commands
    writing a concept, call `{{tool mcp__plugin_okfit_mcp__describe_vocabulary}}`
    (or run `okfit context --format json`) for its type's required fields and
    authoring guidance. To find the concepts a change touches, ask the MCP
-   query tools first (`list_concepts`, `get_concept`, and `concept_neighbors`
-   for the relationships grep cannot show); grep the bundle only when the
-   server is not connected.
+   query tools first (`{{tool mcp__plugin_okfit_mcp__list_concepts}}`,
+   `{{tool mcp__plugin_okfit_mcp__get_concept}}`, and
+   `{{tool mcp__plugin_okfit_mcp__concept_neighbors}}` for the relationships
+   grep cannot show); grep the bundle only when the server is not connected.
 2. Never add or edit `verified` or any `x-okfit-integrity` key; editing a verified
    concept is fine, and the edit surfaces as `verified-drift` for a human.
 3. Stamp `generated.by` on meaningful changes; never the legacy

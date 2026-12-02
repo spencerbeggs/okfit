@@ -4,6 +4,9 @@ description: CLAUDE.md as a thin router into the okf/ bundle, checked against in
 allowed-tools:
   - read
   - grep
+  - mcp/list_concepts
+  - mcp/get_concept
+  - mcp/concept_neighbors
 ---
 
 # okf-context
