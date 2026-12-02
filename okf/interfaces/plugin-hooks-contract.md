@@ -7,7 +7,7 @@ resource: ../../plugin/pluginfinity.config.ts
 status: stable
 generated:
   by: okfit/claude-code
-  at: 2026-12-02T20:30:27Z
+  at: 2026-12-02T21:01:34Z
 tags:
   - architecture
 verified:
@@ -29,7 +29,7 @@ verified:
     at: 2026-11-30T20:00:57Z
 x-okfit-integrity:
   generated:
-    body: c743f97dd113ee48
+    body: 331270bf4cab247e
   verified:
     by: human:spencer
     at: 2026-11-30T20:00:57Z
@@ -352,7 +352,10 @@ outside a checkout says "bundle" for "checkout".
 against the envelope's `project_root`. A read-only bundle is its own root unless
 it lies inside a read-only checkout. An envelope with neither key (an older CLI)
 gives no roots, and the call is allowed silently. The guard's own call to the CLI
-has an 8-second timeout, after which it counts as a failed answer. The CLI is resolved as the other hooks
+has an 8-second timeout, cut to what is left of its 9-second cap, after which it
+counts as a failed answer (a call cut by the cap is denied as too complex and not
+cached). `guard.sh` passes its own start time as `started_ms` (epoch ms), and the
+cap counts from there. The CLI is resolved as the other hooks
 resolve it: `$OKFIT_CLI_CMD`, then `<project>/node_modules/.bin/okfit`, then
 `okfit` on `PATH`.
 
@@ -368,10 +371,12 @@ The reading under-reports by design: a target that starts with an expansion and 
 command with no readable name contribute nothing
 ([limitation](../limitations/guard-unread-expansions.md)); a glob is judged by its
 literal directory and one pattern per path component (a bare `*`, a bare `?` or
-one plain `[…]`; any other glob part, a brace item holding a glob, and a literal
-prefix followed by an expansion read as open below that directory), and denies
+one plain `[…]`; any other glob part, a brace holding a glob, a quote or a
+backslash, and a literal prefix followed by an expansion read as open below that
+directory, and each `..` after a glob or an expansion, or a component there that
+could be `..`, climbs that directory once), and denies
 when it could match a read-only root, an ancestor of one, or a path beneath one; a
-command over 262144 characters, a target over 4,096 bytes once resolved, and any
+command over 262144 characters (refused before the CLI is asked), a target over 4,096 bytes once resolved, and any
 call the guard cannot finish within its 3-second budget (and never later than 9
 seconds after it started) are denied as too complex to check, while a parse with diagnostics over-reports (every literal word, against
 the working directory and every directory a `cd` word names, is judged, each
@@ -381,9 +386,11 @@ run this command unchecked.`, then why, then "Split it into smaller commands, or
 the user to run it."); a `cd` inside a compound command (if,
 loop, case, function, brace group) leaves the working directory unknown for the
 rest of that script, so relative targets there are not judged; any `case` makes
-the directory unknown in every script that has a `( ... )` group. A `cd` after or
-before `||`, or behind `coproc`, a pipeline or `&`, does not set the directory (after
-`||` it becomes unknown). The parser reads a `>` inside `[[ ... ]]` as a
+the directory unknown in every script that has a `( ... )` group. A `cd` behind
+`coproc`, a pipeline or `&` does not set the directory. A `cd` joined by `;`, `||`
+or a newline, or after `||`, may have failed: what follows is judged against both
+the old and the new directory (past 32 directories the command is too complex to
+check); after `&&` only the new one counts. The parser reads a `>` inside `[[ ... ]]` as a
 redirection, so a segment that opens or sits inside a `[[ ... ]]` test (opened by
 an unquoted `[[`, closed by an unquoted `]]`) contributes only the redirections
 after its closing `]]`. Writes through `find -exec`, `xargs`, `tar`,

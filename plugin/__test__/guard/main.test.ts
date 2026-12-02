@@ -3,10 +3,17 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import type { Snapshot } from "../../src/guard/cache.js";
-import { GUARD_BUDGET_MS, TOO_COMPLEX_REASON, WRITE_TOOLS, decide, denyReason } from "../../src/guard/main.js";
+import {
+	GUARD_BUDGET_MS,
+	GUARD_TOTAL_MS,
+	TOO_COMPLEX_REASON,
+	WRITE_TOOLS,
+	decide,
+	denyReason,
+} from "../../src/guard/main.js";
 import { nodeRealPath } from "../../src/guard/path.js";
 import type { ReadOnlyRoot } from "../../src/guard/roots.js";
-import { writeTargets } from "../../src/guard/targets.js";
+import { MAX_COMMAND_LENGTH, writeTargets } from "../../src/guard/targets.js";
 
 const base = realpathSync(mkdtempSync(join(tmpdir(), "okfit-main-")));
 const rootPath = join(base, "shared");
@@ -108,7 +115,7 @@ describe("decide", () => {
 		expect(decide(request({ tool: "Bash", command: under }), deps)).toEqual({ decision: "allow" });
 		expect(performance.now() - started).toBeLessThan(2000);
 		// a readable command is never cut short by the budget
-		const readable = Array.from({ length: 500 }, (_, i) => `cd d${i}`).join("; ");
+		const readable = Array.from({ length: 500 }, (_, i) => `cd d${i}`).join(" && ");
 		expect(decide(request({ tool: "Bash", command: readable }), deps)).toEqual({ decision: "allow" });
 	});
 	it("joins a backslash-newline before reading an unreadable command's words, as bash does", () => {
@@ -293,6 +300,99 @@ describe("decide with okf/ro read-only and okf/rw read-write", () => {
 		for (const command of ["rm $f/a.md", 'rm "$d/a.md"', "rm okf/rw/$f", "echo x > out$i.txt", "rm x$f"]) {
 			expect(verdictOf(command), command).toBe("allow");
 		}
+	});
+	it("climbs from the literal directory once per `..` after a glob or an expansion, and reads the word as open there", () => {
+		for (const command of [
+			"rm okf/r[w]/../ro/a.md",
+			"rm okf/rw/*/../../ro/a.md",
+			"rm okf/rw/s*/../../ro/a.md",
+			"rm okf/rw/{sub,x}/../../ro/a.md",
+			"rm okf/rw$x/../ro/a.md",
+			"rm okf/rw/$f/../../ro/a.md",
+			// a component that can itself be `..`: a brace item, or a glob that starts with a literal dot
+			"rm okf/rw/{..,x}/ro/a.md",
+			"rm okf/rw/{.,x}./ro/a.md",
+			"rm okf/rw/.*/ro/a.md",
+			// and in the fallback scan
+			"(x\n) && rm okf/rw/*/../../ro/a.md",
+			"(x\n) && rm okf/rw$x/../ro/a.md",
+		]) {
+			expect(verdictOf(command), command).toBe("deny");
+		}
+		// a glob that cannot be `..` (bash never matches a leading dot with `*` or `?`) stays where it is
+		for (const command of ["rm -rf okf/rw/*", "rm okf/rw/*/a.md", "rm okf/rw/?/a.md", "rm okf/rw/$f"]) {
+			expect(verdictOf(command), command).toBe("allow");
+		}
+	});
+	it("reads a brace that holds a quote or a backslash as open", () => {
+		for (const command of ["rm okf/{'r',x}o/a.md", 'rm okf/{"r",x}o/a.md', "rm okf/{\\r,x}o/a.md"]) {
+			expect(verdictOf(command), command).toBe("deny");
+		}
+	});
+	it("keeps a double-quoted prefix up to its first backslash", () => {
+		for (const command of ['rm "okf/ro/x\\y$f"', 'rm "okf/r\\o/$f"', 'rm "okf/ro/\\$x$f"']) {
+			expect(verdictOf(command), command).toBe("deny");
+		}
+	});
+	it("judges what follows a cd joined by ;, || or a newline against both directories", () => {
+		for (const command of [
+			"cd /nonexistent; rm okf/ro/a.md",
+			"cd /nonexistent || true; rm okf/ro/a.md",
+			"cd /nonexistent\nrm okf/ro/a.md",
+			"false || cd /nonexistent && rm okf/ro/a.md",
+		]) {
+			expect(verdictOf(command), command).toBe("deny");
+		}
+		// after &&, the cd ran: only the new directory counts
+		expect(verdictOf("cd /nonexistent && rm okf/ro/a.md")).toBe("allow");
+		expect(verdictOf("cd okf; rm rw/a.md")).toBe("allow");
+		// directories that multiply past the limit are too complex to check
+		const many = `${Array.from({ length: 12 }, (_, i) => `cd d${i}`).join("; ")}; rm a.md`;
+		expect(decide({ tool: "Bash", command: many, cwd: project, project_dir: project }, okfDeps)).toEqual({
+			decision: "deny",
+			reason: TOO_COMPLEX_REASON,
+		});
+	});
+});
+
+describe("decide's limits before the snapshot", () => {
+	const roots = () => snapshotWith([checkout]);
+	it("refuses an over-length command without loading the snapshot", () => {
+		const snapshot = vi.fn(roots);
+		const command = `echo ${"x".repeat(MAX_COMMAND_LENGTH)}`;
+		expect(decide(request({ tool: "Bash", command }), { ...deps, snapshot })).toEqual({
+			decision: "deny",
+			reason: TOO_COMPLEX_REASON,
+		});
+		expect(snapshot).not.toHaveBeenCalled();
+	});
+	it("measures the hard cap from the request's started_ms and gives the CLI only what remains", () => {
+		const now = () => 10_000;
+		const snapshot = vi.fn(roots);
+		expect(
+			decide(request({ tool: "Bash", command: "rm a.md", started_ms: 4_000 }), { ...deps, snapshot, now }),
+		).toEqual({
+			decision: "allow",
+		});
+		expect(snapshot).toHaveBeenCalledWith(base, GUARD_TOTAL_MS - 6_000);
+		// nothing left: deny without asking the CLI
+		snapshot.mockClear();
+		expect(decide(request({ tool: "Bash", command: "rm a.md", started_ms: 500 }), { ...deps, snapshot, now })).toEqual({
+			decision: "deny",
+			reason: TOO_COMPLEX_REASON,
+		});
+		expect(snapshot).not.toHaveBeenCalled();
+	});
+	it("denies when loading the snapshot ran past the hard cap", () => {
+		let clock = 0;
+		const snapshot = () => {
+			clock = GUARD_TOTAL_MS + 1;
+			return roots();
+		};
+		expect(decide(request({ tool: "Bash", command: "rm a.md" }), { ...deps, snapshot, now: () => clock })).toEqual({
+			decision: "deny",
+			reason: TOO_COMPLEX_REASON,
+		});
 	});
 });
 

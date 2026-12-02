@@ -3,7 +3,7 @@ import type { ShellWord } from "@effected/shell";
 import { ShellCommand, ShellSyntax } from "@effected/shell";
 import { Option } from "effect";
 import type { Deadline } from "./deadline.js";
-import { DeadlineExceeded, noDeadline } from "./deadline.js";
+import { TooComplex, noDeadline } from "./deadline.js";
 import type { GlobMatch } from "./path.js";
 
 /** A path a shell command can be read as writing or deleting. */
@@ -47,10 +47,14 @@ const MAX_NESTING = 8;
 type Arg = string | undefined;
 
 /**
- * A working directory: a path, or `undefined` when a `cd` made it unknowable. An unknown directory still lets an
- * absolute path through, and drops every relative one.
+ * The working directories a segment may run in: one, or (for the guard, after a `cd` that may have failed) several,
+ * or `undefined` when a `cd` made it unknowable. An unknown directory still lets an absolute path through, and drops
+ * every relative one. A relative target is judged against each directory.
  */
-type Cwd = string | undefined;
+type Cwd = ReadonlyArray<string> | undefined;
+
+/** How many working directories one segment may be judged against before the command is too complex to check. */
+const MAX_DIRS = 32;
 
 interface OptionSpec {
 	/** Short option letters that take a value (the rest of the cluster, else the next argument). */
@@ -309,8 +313,16 @@ const cdTarget = (current: Cwd, args: ReadonlyArray<Arg>): Cwd => {
 	const operands = parseArgs(args).operands;
 	const dir = operands[0];
 	if (dir === undefined || dir === "" || dir === "-" || dir.startsWith("~") || operands.length > 1) return undefined;
-	if (posix.isAbsolute(dir)) return resolve(dir);
-	return current === undefined ? undefined : resolve(current, dir);
+	if (posix.isAbsolute(dir)) return [resolve(dir)];
+	return current === undefined ? undefined : [...new Set(current.map((at) => resolve(at, dir)))];
+};
+
+/** Both the old and the new directories, after a `cd` that may not have run (or may have failed). */
+const eitherDir = (before: Cwd, after: Cwd): Cwd => {
+	if (before === undefined || after === undefined) return undefined;
+	const both = [...new Set([...before, ...after])];
+	if (both.length > MAX_DIRS) throw new TooComplex();
+	return both;
 };
 
 /** Words that open a compound command by being its first word on the line. */
@@ -416,48 +428,89 @@ const globPartRe = (raw: string): string | undefined => {
  * since the value may hold a `/`.
  */
 const globOf = (word: ShellWord): { readonly dir: string; readonly glob: GlobMatch } | undefined => {
-	const segments: Array<{ lit: string; re: string; isGlob: boolean; wild: number }> = [
-		{ lit: "", re: "", isGlob: false, wild: 0 },
-	];
+	interface Segment {
+		lit: string;
+		re: string;
+		raw: string;
+		isGlob: boolean;
+		wild: number;
+		open: boolean;
+		lead: boolean;
+	}
+	const fresh = (): Segment => ({ lit: "", re: "", raw: "", isGlob: false, wild: 0, open: false, lead: false });
+	const segments: Array<Segment> = [fresh()];
 	let open = false;
-	let cut = false;
-	const last = () => segments[segments.length - 1] as { lit: string; re: string; isGlob: boolean; wild: number };
-	const addText = (text: string) => {
+	let cutAt = -1;
+	const last = () => segments[segments.length - 1] as Segment;
+	/** Literal text: `literal` false marks each piece as not literal (after a cut, a piece holding an expansion). */
+	const addText = (text: string, literal = true) => {
 		text.split("/").forEach((piece, i) => {
-			if (i > 0) segments.push({ lit: "", re: "", isGlob: false, wild: 0 });
-			last().lit += piece;
-			last().re += escapeRegExp(piece);
+			if (i > 0) segments.push(fresh());
+			const segment = last();
+			segment.raw += piece;
+			// Text after the expansion, in the cut's own component, is not part of its prefix.
+			if (cutAt >= 0 && segments.length - 1 === cutAt) return;
+			if (literal || !/[$`\\*?[{]/.test(piece)) {
+				segment.lit += piece;
+				segment.re += escapeRegExp(piece);
+			} else if (piece !== "") {
+				segment.isGlob = segment.open = true;
+			}
 		});
 	};
+	/** A glob, brace or expansion part, from its raw text: `*` and `?` first in a component never match a leading dot. */
+	const markGlob = (raw: string) => {
+		const segment = last();
+		if (segment.raw === "") segment.lead = raw === "*" || raw === "?";
+		segment.raw += raw;
+		segment.isGlob = true;
+	};
 	for (const [index, part] of word.parts.entries()) {
-		if (part.kind === "bare" || part.kind === "singleQuoted" || part.kind === "ansiC") addText(part.value);
-		else if (part.kind === "doubleQuoted" && part.expansions.length === 0) addText(part.value);
-		else if (part.kind === "glob") {
+		const literal =
+			part.kind === "bare" ||
+			part.kind === "singleQuoted" ||
+			part.kind === "ansiC" ||
+			(part.kind === "doubleQuoted" && part.expansions.length === 0);
+		if (literal) addText(part.value);
+		else if (cutAt >= 0) {
+			// After the cut, only what could climb (`..`) is read.
+			if (part.kind === "doubleQuoted") addText(part.value, false);
+			else {
+				markGlob(part.raw);
+				last().open = true;
+			}
+		} else if (part.kind === "glob") {
 			const re = globPartRe(part.raw);
-			last().isGlob = true;
-			if (re === undefined) open = true;
+			markGlob(part.raw);
+			if (re === undefined) open = last().open = true;
 			else {
 				last().re += re;
-				if (re === "[^/]*" && ++last().wild > MAX_WILD) open = true;
+				if (re === "[^/]*" && ++last().wild > MAX_WILD) open = last().open = true;
 			}
 		} else if (part.kind === "brace") {
 			const inner = part.raw.slice(1, -1);
-			last().isGlob = true;
+			markGlob(part.raw);
 			const items = inner.split(",");
-			if (/[/{}$*?[]|\.\./.test(inner) || items.length > MAX_BRACE_ITEMS || ++last().wild > MAX_WILD) open = true;
-			else last().re += `(?:${items.map(escapeRegExp).join("|")})`;
+			if (/[/{}$*?['"`\\]|\.\./.test(inner) || items.length > MAX_BRACE_ITEMS || ++last().wild > MAX_WILD) {
+				open = last().open = true;
+			} else last().re += `(?:${items.map(escapeRegExp).join("|")})`;
 		} else {
-			// An expansion. Inside double quotes, the literal text before it still counts (an escape makes it unsure).
-			if (part.kind === "doubleQuoted" && !part.raw.includes("\\")) {
+			// An expansion. Inside double quotes, the literal text before it (and before any backslash) still counts.
+			let rest = "";
+			if (part.kind === "doubleQuoted") {
 				const first = part.expansions[0];
-				const at = first === undefined ? -1 : part.value.indexOf(first.raw);
+				const slash = part.value.indexOf("\\");
+				let at = first === undefined ? 0 : part.value.indexOf(first.raw);
+				if (slash >= 0 && (at < 0 || slash < at)) at = slash;
+				if (at < 0) at = 0;
 				if (at > 0) addText(part.value.slice(0, at));
+				rest = part.value.slice(at);
 			}
 			// A word that starts with an expansion stays unread.
 			if (index === 0 && segments.length === 1 && last().lit === "") return undefined;
-			last().isGlob = true;
-			cut = true;
-			break;
+			markGlob("$");
+			cutAt = segments.length - 1;
+			if (rest !== "") addText(rest.slice(rest.indexOf("/") < 0 ? rest.length : rest.indexOf("/")), false);
 		}
 	}
 	const first = segments.findIndex((segment) => segment.isGlob);
@@ -467,12 +520,29 @@ const globOf = (word: ShellWord): { readonly dir: string; readonly glob: GlobMat
 		.map((segment) => segment.lit)
 		.join("/");
 	const at = { dir: dir === "" && first > 0 ? "/" : dir === "" ? "." : dir };
+	// How far the word can climb above its literal directory: a literal `..`, or a component that could be one.
+	let climbs = 0;
+	segments.slice(first).forEach((segment, i) => {
+		if (!segment.isGlob) climbs += segment.lit === ".." ? 1 : 0;
+		else if (segment.open || (cutAt >= 0 && first + i > cutAt)) {
+			const n = segment.raw.match(/\.\./g)?.length ?? 0;
+			climbs += n > 0 ? n : !segment.lead && segment.raw.includes(".") ? 1 : 0;
+		} else if (!segment.lead && segment.re !== "") {
+			try {
+				climbs += new RegExp(`^${segment.re}${first + i === cutAt ? "" : "$"}`).test("..") ? 1 : 0;
+			} catch {
+				climbs++;
+			}
+		}
+	});
+	if (climbs > 0) return { dir: posix.join(at.dir, ...Array<string>(climbs).fill("..")), glob: "open" };
 	if (open) return { ...at, glob: "open" };
+	const cut = cutAt >= 0;
 	try {
-		const kept = segments.slice(first).filter((segment) => segment.re !== "");
+		const kept = segments.slice(first, cut ? cutAt + 1 : undefined).filter((segment) => segment.re !== "");
 		const glob = kept.map((segment, i) => new RegExp(`^${segment.re}${cut && i === kept.length - 1 ? "" : "$"}`));
 		// A cut with no prefix in its component (`okf/ro/$f`) leaves nothing to match: everything below `dir`.
-		return { ...at, glob: cut && segments[segments.length - 1]?.re === "" ? "open" : glob };
+		return { ...at, glob: cut && segments[cutAt]?.re === "" ? "open" : glob };
 	} catch {
 		return { ...at, glob: "open" };
 	}
@@ -504,7 +574,9 @@ const emit = (collector: Collector, kind: WriteKind, path: string | undefined, c
 		collector.out.push({ ...target, cwd: collector.root, kind });
 		return;
 	}
-	collector.out.push({ ...target, cwd, kind });
+	// An absolute path is the same from every directory.
+	for (const dir of posix.isAbsolute(target.path) ? cwd.slice(0, 1) : cwd)
+		collector.out.push({ ...target, cwd: dir, kind });
 };
 
 /**
@@ -631,8 +703,18 @@ const collect = (source: string, cwd: Cwd, depth: number, collector: Collector):
 							poisoned = true;
 							frames.fill(undefined);
 						} else {
+							const after = cdTarget(current, args);
+							const mayNotRun = operator !== "&&" || previousOperator === "||";
+							// The validate hook: a `cd` beside `||` leaves the directory unknown. The guard: a `cd` joined by `;`,
+							// `||` or a newline may have failed, so what follows is judged against the old and the new directory.
 							frames[frames.length - 1] =
-								operator === "||" || previousOperator === "||" ? undefined : cdTarget(current, args);
+								collector.globs === undefined
+									? operator === "||" || previousOperator === "||"
+										? undefined
+										: after
+									: mayNotRun
+										? eitherDir(current, after)
+										: after;
 						}
 						dirty[dirty.length - 1] = true;
 					}
@@ -675,10 +757,10 @@ const readCommand = (
 			check: options.deadline ?? noDeadline,
 			...(options.globs === true ? { globs: [] } : {}),
 		};
-		return collect(command, cwd, 0, collector) ? collector.out : undefined;
+		return collect(command, [cwd], 0, collector) ? collector.out : undefined;
 	} catch (error) {
 		// Out of time is not "could not read": the guard must deny, not fall back to the scan.
-		if (error instanceof DeadlineExceeded) throw error;
+		if (error instanceof TooComplex) throw error;
 		return undefined;
 	}
 };
@@ -760,11 +842,20 @@ const literalScan = (command: string, cwd: string, check: Deadline): ReadonlyArr
 			dirs.add(posix.isAbsolute(next) ? resolve(next) : resolve(cwd, next));
 		}
 	});
-	// A word holding a glob also counts as everything below the directory before its glob: "open".
+	// A word holding a glob also counts as everything below the directory before its glob: "open". A `..` after a
+	// glob or an expansion (or a component there that could be one) climbs that directory once each.
 	const globDirs = new Set<string>();
 	for (const token of tokens) {
-		const at = token.search(/[*?[{]/);
-		if (at >= 0) globDirs.add(token.slice(0, token.lastIndexOf("/", at) + 1) || ".");
+		const at = token.search(/[$*?[{]/);
+		if (at < 0) continue;
+		const start = token.lastIndexOf("/", at) + 1;
+		let climbs = 0;
+		for (const piece of token.slice(start).split("/")) {
+			const n = piece.match(/\.\./g)?.length ?? 0;
+			climbs += n > 0 ? n : /[$*?[{]/.test(piece) && !/^[*?]/.test(piece) && piece.includes(".") ? 1 : 0;
+		}
+		if (climbs === 0 && !/[*?[{]/.test(token)) continue;
+		globDirs.add(posix.join(token.slice(0, start) || ".", ...Array<string>(climbs).fill("..")));
 	}
 	const relative = [...words, ...globDirs].filter((word) => !posix.isAbsolute(word)).length;
 	if (words.size + globDirs.size - relative + relative * dirs.size > MAX_SCAN_PAIRS) return undefined;

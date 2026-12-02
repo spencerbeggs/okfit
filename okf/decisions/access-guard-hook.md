@@ -20,11 +20,11 @@ sources:
     title: Slice 3, piece 1 of the multi-bundle epic.
 generated:
   by: okfit/claude-code
-  at: 2026-12-02T20:30:27Z
+  at: 2026-12-02T21:01:34Z
 status: draft
 x-okfit-integrity:
   generated:
-    body: 0bbf3bb74da8acb8
+    body: 357fc3e4f59dcdbe
 ---
 
 # A PreToolUse guard denies agent writes into a read-only checkout, from a bundled Node script that caches the CLI's answer
@@ -107,12 +107,13 @@ that wants to get round the hook can, including by editing the cache file.
   judged by what it could match: its literal directory, then one pattern per path
   component, so `rm okf/ro/*.md`, `cd okf/r? && rm a.md` and `okf/{ro,}` deny.
   Only a bare `*`, a bare `?` and one plain `[…]` are translated; any other glob
-  part (`[r]*`, `*?`), a brace item holding a glob, and a literal prefix followed
-  by an expansion (`okf/ro/$f`) are read as open below their literal directory. A
-  command over 262144 characters, or a target over 4,096 bytes once resolved, is
-  denied as too complex to check, and so is any call the guard cannot finish
-  within its 3-second budget (never later than 9 seconds after it started, under
-  the hook's 10-second timeout). A parse with diagnostics (`@effected/shell` 0.3.3 rejects some valid
+  part (`[r]*`, `*?`), a brace holding a glob, a quote or a backslash, and a
+  literal prefix followed by an expansion (`okf/ro/$f`) are read as open below
+  their literal directory, and each later `..` (or a component that could be one)
+  climbs it. A command over 262144 characters is refused before the CLI is asked,
+  and a target over 4,096 bytes once resolved is denied as too complex to check;
+  so is any call the guard cannot finish within its 3-second budget (never later
+  than 9 seconds after `guard.sh` started, under the hook's 10-second timeout). A parse with diagnostics (`@effected/shell` 0.3.3 rejects some valid
   multi-line groups, such as `(echo hi\n) && …`) over-reports instead: every
   literal word of the command, resolved against the working directory and every
   directory a `cd` word names, is judged, so naming a read-only path denies.
@@ -124,9 +125,10 @@ that wants to get round the hook can, including by editing the cache file.
   `case` in a command makes the directory unknown in every script that has a
   `( ... )` group. The literal string of `-c` on `bash`, `sh`, `zsh`, `dash` and
   `ksh`, and of `eval`, is read, nested up to 8 levels deep.
-- **A `cd` that may not have run** (on either side of `||`, or behind `coproc`, a
-  pipeline or `&`) does not move the tracked directory, and a `||` leaves it
-  unknown.
+- **A `cd` that may not have run** behind `coproc`, a pipeline or `&` does not
+  move the tracked directory. One joined by `;`, `||` or a newline, or after `||`,
+  may have failed, so what follows is judged against the old and the new
+  directory; after `&&` only the new one counts.
 - **Tests inside `[[ ... ]]`.** The parser reads a `>` there as a redirection, so
   a segment that opens or sits inside a `[[ ... ]]` test contributes only the
   redirections after its unquoted closing `]]` (`[[ x ]] > f` is read). Only an

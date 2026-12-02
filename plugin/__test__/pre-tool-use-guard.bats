@@ -205,7 +205,7 @@ _big_bash_fixture() {
 
 # 300000 is the brief's size; 1500000 is over macOS's whole 1 MB argument limit, so a
 # value passed as a process argument fails here as it does on Linux from 128 KB.
-@test "a 300000- and a 1500000-character Bash command are denied as too complex, without aborting (over the parse limit)" {
+@test "a 300000- and a 1500000-character Bash command are denied as too complex before the CLI runs, without aborting (over the parse limit)" {
 	local reason
 	for target in $TARGETS; do
 		for size in 300000 1500000; do
@@ -220,7 +220,8 @@ _big_bash_fixture() {
 				reason=$(printf '%s' "$output" | jq -r '.permissionDecisionReason')
 			fi
 			[ "$(printf '%s\n' "$reason" | head -n 1)" = "okfit: refusing to run this command unchecked." ]
-			[ "$(_calls)" = 1 ]
+			# refused before the CLI is asked, so a slow CLI cannot push the answer past the hook's timeout
+			[ "$(_calls)" = 0 ]
 		done
 	done
 }
@@ -281,6 +282,24 @@ _big_bash_fixture() {
 _assert_one_okfit_line() {
 	[[ "$stderr" == "okfit: "* ]]
 	[ "$(printf '%s\n' "$stderr" | wc -l | tr -d ' ')" = 1 ]
+}
+
+@test "passes the hook's own start time to the guard as started_ms (epoch ms)" {
+	local bin="$BATS_TEST_TMPDIR/fakenode" before after started
+	mkdir -p "$bin"
+	# A node that keeps the request it was given and allows.
+	printf '#!/bin/bash\ncat >"%s/request.json"\necho %s\n' "$BATS_TEST_TMPDIR" "'{\"decision\":\"allow\"}'" >"$bin/node"
+	chmod +x "$bin/node"
+	for target in $TARGETS; do
+		before=$(($(date +%s) * 1000))
+		_run "$target" "$(_claude_input Write "$(jq -nc --arg p "$RO/a.md" '{file_path: $p, content: "x"}')")" PATH="$bin:$PATH"
+		after=$((($(date +%s) + 1) * 1000))
+		assert_hook_exit 0
+		started=$(jq -r '.started_ms | numbers' "$BATS_TEST_TMPDIR/request.json")
+		[ -n "$started" ]
+		[ "$started" -ge "$before" ]
+		[ "$started" -le "$after" ]
+	done
 }
 
 @test "allows with one stderr line when no okfit CLI can be found" {

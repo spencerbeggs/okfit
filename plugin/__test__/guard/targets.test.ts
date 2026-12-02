@@ -56,7 +56,12 @@ describe("writeTargets", () => {
 
 	it("resolves against cd", () => {
 		expect(writeTargets("cd d && echo hi > a.md", "/p")).toEqual([{ path: "a.md", cwd: "/p/d" }]);
-		expect(writeTargets("cd d; cd ..; rm a.md", "/p")).toEqual([{ path: "a.md", cwd: "/p" }]);
+		// a cd joined by `;` may have failed: what follows is judged against the old directory as well
+		expect(writeTargets("cd d; cd ..; rm a.md", "/p")).toEqual([
+			{ path: "a.md", cwd: "/p" },
+			{ path: "a.md", cwd: "/p/d" },
+			{ path: "a.md", cwd: "/" },
+		]);
 		expect(writeTargets("(cd d && rm a.md); rm b.md", "/p")).toEqual([
 			{ path: "a.md", cwd: "/p/d" },
 			{ path: "b.md", cwd: "/p" },
@@ -170,8 +175,11 @@ describe("writeTargets", () => {
 });
 
 describe("cd tracking and test brackets", () => {
-	it("does not trust a cd that follows ||", () => {
-		expect(writeTargets("a || cd d && rm x", "/p")).toEqual([]);
+	it("judges what follows a cd after || against both directories", () => {
+		expect(writeTargets("a || cd d && rm x", "/p")).toEqual([
+			{ path: "x", cwd: "/p" },
+			{ path: "x", cwd: "/p/d" },
+		]);
 		expect(writeTargets("a && cd d && rm x", "/p")).toEqual([{ path: "x", cwd: "/p/d" }]);
 		expect(paths("a || cd d; rm /abs/x")).toEqual(["/abs/x"]);
 	});
@@ -179,12 +187,15 @@ describe("cd tracking and test brackets", () => {
 	it("does not let a cd behind coproc change the directory", () => {
 		expect(writeTargets("coproc cd d; rm x", "/p")).toEqual([{ path: "x", cwd: "/p" }]);
 		// `coproc` counts only before the command word: here it is `cd`'s operand, so the cd runs.
-		expect(writeTargets("cd coproc; rm x", "/p")).toEqual([{ path: "x", cwd: "/p/coproc" }]);
+		expect(writeTargets("cd coproc; rm x", "/p")).toEqual([
+			{ path: "x", cwd: "/p" },
+			{ path: "x", cwd: "/p/coproc" },
+		]);
 		expect(writeTargets("cd d coproc; rm /abs/x", "/p")).toEqual([{ path: "/abs/x", cwd: "/p" }]);
 	});
 
 	it("keeps a group's targets when a comment inside it holds a )", () => {
-		expect(writeTargets("(cd d; rm a.md # )\nrm b.md)", "/p")).toEqual([
+		expect(writeTargets("(cd d && rm a.md # )\nrm b.md)", "/p")).toEqual([
 			{ path: "a.md", cwd: "/p/d" },
 			{ path: "b.md", cwd: "/p/d" },
 		]);

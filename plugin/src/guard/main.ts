@@ -3,15 +3,15 @@ import { isAbsolute, resolve } from "node:path";
 import { stdin, stdout } from "node:process";
 import { fileURLToPath } from "node:url";
 import type { Snapshot } from "./cache.js";
-import { defaultCacheDir, loadSnapshot, runContext } from "./cache.js";
-import { DeadlineExceeded, deadlineAt } from "./deadline.js";
+import { CLI_TIMEOUT_MS, defaultCacheDir, loadSnapshot, runContext } from "./cache.js";
+import { DeadlineExceeded, TooComplex, deadlineAt } from "./deadline.js";
 import { patchTargets } from "./patch.js";
 import type { ReadLink, RealPath } from "./path.js";
 import { globRootOf, nodeReadLink, nodeRealPath, rootOf, tooLong } from "./path.js";
 import type { ReadOnlyRoot } from "./roots.js";
 import { isRecord, readEnvelope } from "./roots.js";
 import type { WriteTarget } from "./targets.js";
-import { guardTargets } from "./targets.js";
+import { MAX_COMMAND_LENGTH, guardTargets } from "./targets.js";
 
 export interface GuardRequest {
 	readonly tool: string; // "Write" | "Edit" | "Bash" | "Patch" | any other
@@ -22,12 +22,15 @@ export interface GuardRequest {
 	readonly notebook_path?: string;
 	readonly cwd: string;
 	readonly project_dir: string;
+	/** When the hook itself started, in the clock's milliseconds (guard.sh passes epoch ms). */
+	readonly started_ms?: number;
 }
 
 export type Verdict = { readonly decision: "allow" } | { readonly decision: "deny"; readonly reason: string };
 
 export interface Deps {
-	readonly snapshot: (projectDir: string) => Snapshot | undefined;
+	/** The snapshot, given how long a CLI call may take (what the time budget has left, at most `CLI_TIMEOUT_MS`). */
+	readonly snapshot: (projectDir: string, timeoutMs: number) => Snapshot | undefined;
 	readonly real: RealPath;
 	readonly readLink?: ReadLink;
 	readonly targets?: (command: string, cwd: string) => ReadonlyArray<{ path: string; cwd: string }>;
@@ -98,6 +101,7 @@ const asRequest = (value: unknown): GuardRequest | undefined => {
 		...(typeof r.command === "string" ? { command: r.command } : {}),
 		...(typeof r.patch === "string" ? { patch: r.patch } : {}),
 		...(typeof r.notebook_path === "string" ? { notebook_path: r.notebook_path } : {}),
+		...(typeof r.started_ms === "number" && Number.isFinite(r.started_ms) ? { started_ms: r.started_ms } : {}),
 	};
 };
 
@@ -107,8 +111,8 @@ const asRequest = (value: unknown): GuardRequest | undefined => {
  * resolving, and never past `GUARD_TOTAL_MS` after the invocation started.
  */
 export const decide = (input: unknown, deps: Deps): Verdict => {
-	const now = deps.now ?? (() => performance.now());
-	const startedAt = deps.startedAt ?? now();
+	const now = deps.now ?? Date.now;
+	let startedAt = deps.startedAt ?? now();
 	try {
 		const request = asRequest(input);
 		if (request === undefined) return ALLOW;
@@ -118,10 +122,18 @@ export const decide = (input: unknown, deps: Deps): Verdict => {
 		const filePath = request.file_path ?? (request.tool === "NotebookEdit" ? request.notebook_path : undefined);
 		const subject = isBash ? request.command : isPatch ? request.patch : filePath;
 		if (subject === undefined) return ALLOW;
-		const snapshot = deps.snapshot(request.project_dir);
+		// Too long to read: refused before the CLI is asked, so a slow CLI cannot push the answer past the timeout.
+		if (isBash && subject.length > MAX_COMMAND_LENGTH) return { decision: "deny", reason: TOO_COMPLEX_REASON };
+		// The hook's own start, when it says (guard.sh, before jq and node), and never later than ours.
+		if (request.started_ms !== undefined) startedAt = Math.min(startedAt, request.started_ms);
+		const hardCap = startedAt + GUARD_TOTAL_MS;
+		const left = hardCap - now();
+		if (left <= 0) return { decision: "deny", reason: TOO_COMPLEX_REASON };
+		const snapshot = deps.snapshot(request.project_dir, Math.min(left, CLI_TIMEOUT_MS));
 		const roots = snapshot?.envelope.roots ?? [];
 		if (roots.length === 0) return ALLOW;
-		const check = deadlineAt(Math.min(now() + GUARD_BUDGET_MS, startedAt + GUARD_TOTAL_MS), now);
+		const check = deadlineAt(Math.min(now() + GUARD_BUDGET_MS, hardCap), now);
+		check();
 		let targets: ReadonlyArray<WriteTarget>;
 		if (isBash) {
 			const read =
@@ -147,7 +159,7 @@ export const decide = (input: unknown, deps: Deps): Verdict => {
 		}
 		return ALLOW;
 	} catch (error) {
-		if (error instanceof DeadlineExceeded) return { decision: "deny", reason: TOO_COMPLEX_REASON };
+		if (error instanceof TooComplex) return { decision: "deny", reason: TOO_COMPLEX_REASON };
 		deps.onError?.(error);
 		return ALLOW;
 	}
@@ -165,12 +177,17 @@ const run = async (): Promise<void> => {
 		const input: unknown = JSON.parse(await readStdin());
 		// Say so on stderr only when this call itself ran the CLI and got no usable answer.
 		let cliFailed = false;
-		const snapshot = (projectDir: string): Snapshot | undefined =>
+		const snapshot = (projectDir: string, timeoutMs: number): Snapshot | undefined =>
 			loadSnapshot(projectDir, {
 				cacheDir: defaultCacheDir(),
 				context: () => {
-					const answer = runContext(projectDir, process.env);
-					if (readEnvelope(answer) === undefined) cliFailed = true;
+					const asked = Date.now();
+					const answer = runContext(projectDir, process.env, timeoutMs);
+					if (readEnvelope(answer) === undefined) {
+						// Killed at what the budget had left, not at the CLI's own timeout: out of time, and not cached.
+						if (timeoutMs < CLI_TIMEOUT_MS && Date.now() - asked >= timeoutMs) throw new DeadlineExceeded();
+						cliFailed = true;
+					}
 					return answer;
 				},
 			});
@@ -178,8 +195,8 @@ const run = async (): Promise<void> => {
 		verdict = decide(input, {
 			snapshot,
 			real: nodeRealPath,
-			// performance.now() counts from the process's start, so the total budget covers node's own startup too.
-			startedAt: 0,
+			// Node's own start, in epoch ms, so the total budget covers its startup; guard.sh's started_ms is earlier still.
+			startedAt: Date.now() - performance.now(),
 			onError: () => {
 				threw = true;
 			},

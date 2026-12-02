@@ -1,61 +1,8 @@
 import { isAbsolute, posix, resolve as resolve$1 } from "node:path";
 import { stdin, stdout } from "node:process";
 // src/guard/roots.ts
-/** A plain object (not an array, not null). */
 const isRecord = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 // ../node_modules/.pnpm/effect@4.1.7/node_modules/effect/dist/Pipeable.js
-/**
-* The `Pipeable` module defines the shared interface and implementation helpers
-* for values that support Effect-style method chaining with `.pipe(...)`.
-*
-* A `Pipeable` value can pass itself through a sequence of unary functions from
-* left to right, so code can be written as `value.pipe(f, g, h)` instead of
-* deeply nesting calls. This is the method form used by many Effect data types
-* to compose transformations, validations, and effectful operations while
-* keeping the original value as the starting point of the pipeline.
-*
-* @stability stable
-* @since 2.0.0
-*/
-/**
-* Applies a `pipe` method's variadic arguments to an initial value from left
-* to right.
-*
-* **When to use**
-*
-* Use to implement a custom `.pipe(...)` method from JavaScript's `arguments`
-* object.
-*
-* **Details**
-*
-* This helper is intended for implementing `Pipeable.pipe` methods that
-* receive JavaScript's `arguments` object. With no functions it returns the
-* original value; otherwise it feeds each result into the next function.
-*
-* **Example** (Implementing a pipe method)
-*
-* ```ts import.meta.vitest
-* import { Pipeable } from "effect"
-*
-* class NumberBox {
-*   constructor(readonly value: number) {}
-*
-*   pipe(..._fns: ReadonlyArray<(value: number) => number>): number {
-*     return Pipeable.pipeArguments(this.value, arguments) as number
-*   }
-* }
-*
-* const result = new NumberBox(5).pipe(
-*   (n) => n + 2,
-*   (n) => n * 3
-* )
-* result // => 21
-* ```
-*
-* @stability stable
-* @category combinators
-* @since 2.0.0
-*/
 const pipeArguments = (self, args) => {
 	switch (args.length) {
 		case 0: return self;
@@ -75,104 +22,15 @@ const pipeArguments = (self, args) => {
 		}
 	}
 };
-/**
-* Reusable prototype that implements `Pipeable.pipe`.
-*
-* **When to use**
-*
-* Use when classes or object prototypes can reuse this value when they need the
-* standard pipe implementation backed by `pipeArguments`.
-*
-* @stability stable
-* @category prototypes
-* @since 3.15.0
-*/
 const Prototype$1 = { pipe() {
 	return pipeArguments(this, arguments);
 } };
-/**
-* Provides a base constructor whose instances implement the standard `Pipeable.pipe`
-* method.
-*
-* **When to use**
-*
-* Use when you need to define a class that supports Effect-style method
-* chaining through `.pipe(...)`.
-*
-* @stability stable
-* @category constructors
-* @since 3.15.0
-*/
 const Class$2 = /*#__PURE__*/ function() {
 	function PipeableBase() {}
 	PipeableBase.prototype = Prototype$1;
 	return PipeableBase;
 }();
 // ../node_modules/.pnpm/effect@4.1.7/node_modules/effect/dist/Function.js
-/**
-* Creates a function that can be called in data-first style or data-last
-* (`pipe`-friendly) style.
-*
-* **When to use**
-*
-* Use to expose one implementation through both direct and `pipe`-friendly
-* call styles.
-*
-* **Details**
-*
-* Pass either the arity of the uncurried function or a predicate that decides
-* whether the current call is data-first. Arity is the common case. Use a
-* predicate when optional arguments make arity ambiguous.
-*
-* **Example** (Selecting data-first or data-last style by arity)
-*
-* ```ts import.meta.vitest
-* import { Function, pipe } from "effect"
-*
-* const sum = Function.dual<
-*   (that: number) => (self: number) => number,
-*   (self: number, that: number) => number
-* >(2, (self, that) => self + that)
-*
-* sum(2, 3) // => 5
-* pipe(2, sum(3)) // => 5
-* ```
-*
-* **Example** (Defining overloads with call signatures)
-*
-* ```ts import.meta.vitest
-* import { Function, pipe } from "effect"
-*
-* const sum: {
-*   (that: number): (self: number) => number
-*   (self: number, that: number): number
-* } = Function.dual(2, (self: number, that: number): number => self + that)
-*
-* sum(2, 3) // => 5
-* pipe(2, sum(3)) // => 5
-* ```
-*
-* **Example** (Selecting data-first or data-last style with a predicate)
-*
-* ```ts import.meta.vitest
-* import { Function, pipe } from "effect"
-*
-* const sum = Function.dual<
-*   (that: number) => (self: number) => number,
-*   (self: number, that: number) => number
-* >(
-*   (args) => args.length === 2,
-*   (self, that) => self + that
-* )
-*
-* sum(2, 3) // => 5
-* pipe(2, sum(3)) // => 5
-* ```
-*
-* @stability stable
-* @category combinators
-* @since 2.0.0
-*/
 const dual = function(arity, body) {
 	if (typeof arity === "function") return function() {
 		return arity(arguments) ? body.apply(this, arguments) : (self) => body(self, ...arguments);
@@ -201,157 +59,12 @@ const dual = function(arity, body) {
 		};
 	}
 };
-/**
-* Returns its input argument unchanged.
-*
-* **When to use**
-*
-* Use to return a value unchanged where a function is required.
-*
-* **Example** (Returning the same value)
-*
-* ```ts import.meta.vitest
-* import { identity } from "effect"
-*
-* identity(5) // => 5
-* ```
-*
-* @stability stable
-* @category combinators
-* @since 2.0.0
-*/
 const identity = (a) => a;
-/**
-* Creates a zero-argument function that always returns the provided value.
-*
-* **When to use**
-*
-* Use when you need a thunk or callback that returns the same value on every
-* invocation.
-*
-* **Example** (Creating a constant thunk)
-*
-* ```ts import.meta.vitest
-* import { Function } from "effect"
-*
-* const constNull = Function.constant(null)
-*
-* constNull() // => null
-* constNull() // => null
-* ```
-*
-* @stability stable
-* @category constructors
-* @since 2.0.0
-*/
 const constant = (value) => () => value;
-/**
-* Returns `true` when called.
-*
-* **When to use**
-*
-* Use when you need a thunk that returns `true` on every invocation.
-*
-* **Example** (Returning true from a thunk)
-*
-* ```ts import.meta.vitest
-* import { Function } from "effect"
-*
-* Function.constTrue() // => true
-* ```
-*
-* @stability stable
-* @category constants
-* @since 2.0.0
-*/
 const constTrue = /*#__PURE__*/ constant(true);
-/**
-* Returns `false` when called.
-*
-* **When to use**
-*
-* Use when you need a thunk that returns `false` on every invocation.
-*
-* **Example** (Returning false from a thunk)
-*
-* ```ts import.meta.vitest
-* import { Function } from "effect"
-*
-* Function.constFalse() // => false
-* ```
-*
-* @stability stable
-* @category constants
-* @since 2.0.0
-*/
 const constFalse = /*#__PURE__*/ constant(false);
-/**
-* Returns `undefined` when called.
-*
-* **When to use**
-*
-* Use when you need a thunk that returns `undefined` on every invocation.
-*
-* **Example** (Returning undefined from a thunk)
-*
-* ```ts import.meta.vitest
-* import { Function } from "effect"
-*
-* Function.constUndefined() // => undefined
-* ```
-*
-* @stability stable
-* @category constants
-* @since 2.0.0
-*/
 const constUndefined = /*#__PURE__*/ constant(void 0);
-/**
-* Returns no meaningful value when called.
-*
-* **When to use**
-*
-* Use when you need a thunk that is called only for its effect and has no
-* meaningful return value.
-*
-* **Example** (Returning void from a thunk)
-*
-* ```ts import.meta.vitest
-* import { Function } from "effect"
-*
-* Function.constVoid() // => undefined
-* ```
-*
-* @stability stable
-* @category constants
-* @since 2.0.0
-*/
 const constVoid = constUndefined;
-/**
-* Creates a memoized function whose input is an object, caching results by
-* object identity.
-*
-* **When to use**
-*
-* Use to reuse the result of a synchronous computation whose output is stable
-* for a given object reference.
-*
-* **Details**
-*
-* Each memoized wrapper owns a private `WeakMap` keyed by object identity.
-*
-* **Gotchas**
-*
-* `undefined` is reserved to represent a cache miss and is therefore not
-* supported as a return value.
-*
-* Structurally equal objects do not share cache entries. If the same object is
-* mutated after its first call, later calls still return the cached result for
-* that reference.
-*
-* @stability stable
-* @category caching
-* @since 4.0.0
-*/
 function memoize(f) {
 	const cache = /* @__PURE__ */ new WeakMap();
 	return (a) => {
@@ -362,32 +75,6 @@ function memoize(f) {
 		return result;
 	};
 }
-/**
-* Creates a memoized idempotent object transformation that caches both inputs
-* and their outputs by object identity.
-*
-* **When to use**
-*
-* Use when an object transformation is idempotent and its output can be safely
-* reused as a fixed point.
-*
-* **Details**
-*
-* After computing an input, the returned function caches both the input and
-* the output. Calling it with either reference returns the output without
-* invoking the supplied function again.
-*
-* **Gotchas**
-*
-* The returned function treats each computed output as a fixed point. If
-* applying the supplied function to an output would produce an observably
-* different value, this memoization changes that behavior.
-*
-* @see {@link memoize} for memoizing functions without an idempotence requirement
-* @stability stable
-* @category caching
-* @since 4.0.0
-*/
 function memoizeIdempotent(f) {
 	const cache = /* @__PURE__ */ new WeakMap();
 	return (a) => {
@@ -412,7 +99,6 @@ const ownKeys = (obj) => {
 	const syms = Object.getOwnPropertySymbols(obj);
 	return syms.length > 0 ? [...names, ...syms] : names;
 };
-/** @internal */
 const getAllObjectKeys = (obj) => {
 	const own = ownKeys(obj);
 	const proto = Object.getPrototypeOf(obj);
@@ -430,15 +116,8 @@ const getAllObjectKeys = (obj) => {
 	if (typeof obj.constructor === "function" && proto === obj.constructor.prototype) keys.delete("constructor");
 	return keys;
 };
-/** @internal */
 const byReferenceInstances = /*#__PURE__*/ new WeakSet();
-/** @internal */
 const objectKind = (u) => Array.isArray(u) ? 5 : ArrayBuffer.isView(u) ? u instanceof DataView ? 7 : 6 : Object.getPrototypeOf(u) === Object.prototype ? 0 : u instanceof Date ? 1 : u instanceof RegExp ? 2 : u instanceof Map ? 3 : u instanceof Set ? 4 : u instanceof ArrayBuffer ? 8 : typeof SharedArrayBuffer !== "undefined" && u instanceof SharedArrayBuffer ? 9 : 0;
-/**
-* Returns `undefined` for detached buffers, which can no longer be read.
-*
-* @internal
-*/
 const toBytes = (u, kind) => {
 	try {
 		return kind === 7 ? new Uint8Array(u.buffer, u.byteOffset, u.byteLength) : new Uint8Array(u);
@@ -446,20 +125,11 @@ const toBytes = (u, kind) => {
 		return;
 	}
 };
-/**
-* Back-edge count used to avoid caching entry-point-dependent hashes and
-* comparisons.
-*
-* @internal
-*/
 let backEdges = 0;
-/** @internal */
 const addBackEdge = () => {
 	backEdges++;
 };
-/** @internal */
 const hashCache = /*#__PURE__*/ new WeakMap();
-/** @internal */
 const mix = (h) => {
 	h ^= h >>> 16;
 	h = Math.imul(h, 0x85ebca6b);
@@ -467,89 +137,11 @@ const mix = (h) => {
 	h = Math.imul(h, 0xc2b2ae35);
 	return h ^ h >>> 16;
 };
-/**
-* Data-first `Hash.combine` used by `Hash.ts` and runtime data types so
-* hashing does not pull in `Function.dual`.
-*
-* @internal
-*/
 const combine$1 = (self, b) => mix(Math.imul(self, 0x9e3779b1) + Math.imul(b, 0x85ebca6b));
 // ../node_modules/.pnpm/effect@4.1.7/node_modules/effect/dist/internal/predicate.js
-/**
-* Data-first `Predicate.hasProperty`.
-*
-* The guards of the runtime data types call this directly, so bundles that only
-* run an effect do not carry `Function.dual` for the curried form.
-*
-* @internal
-*/
 const hasProperty$1 = (self, property) => (typeof self === "object" && self !== null || typeof self === "function") && property in self;
 // ../node_modules/.pnpm/effect@4.1.7/node_modules/effect/dist/Hash.js
-/**
-* Computes Effect hash values and defines the interface for objects that want
-* to provide their own hash implementation. Hashes are small numeric
-* fingerprints used by Effect data structures to bucket values quickly; they
-* are not cryptographic digests and they are not proof that two values are
-* equal. The module also includes helpers for primitive, structure, array, and
-* reference-based hashes, plus functions for combining and optimizing numeric
-* hash values.
-*
-* @stability stable
-* @since 2.0.0
-*/
-/**
-* Defines the unique identifier used to identify objects that implement the Hash interface.
-*
-* **When to use**
-*
-* Use as the computed property key for the method that supplies a custom hash
-* value on a `Hash` implementor.
-*
-* @see {@link Hash} for the interface implemented with this symbol
-* @see {@link isHash} for checking whether a value implements `Hash`
-* @see {@link hash} for computing hash values
-*
-* @stability stable
-* @category symbols
-* @since 2.0.0
-*/
 const symbol$1 = "~effect/Hash";
-/**
-* Computes a hash value for any given value.
-*
-* **When to use**
-*
-* Use to compute an Effect hash for primitives, collections, and hashable
-* objects.
-*
-* **Details**
-*
-* This function can hash primitives (numbers, strings, booleans, etc.) as well as
-* objects, arrays, and other complex data structures. It automatically handles
-* different types and provides a consistent hash value for equivalent inputs.
-*
-* **Gotchas**
-*
-* Objects being hashed must be treated as immutable after their first hash
-* computation. Hash results are cached, so mutating an object after hashing will
-* lead to stale cached values and broken hash-based operations. For mutable
-* objects, implement a custom `Hash` interface that hashes the object reference
-* rather than its content.
-*
-* **Example** (Hashing different values)
-*
-* ```ts import.meta.vitest
-* import { Hash } from "effect"
-*
-* Hash.hash(42) === Hash.hash(42) // => true
-* Hash.hash("hello") === Hash.hash("hello") // => true
-* Hash.hash([1, 2, 3]) === Hash.hash([1, 2, 3]) // => true
-* ```
-*
-* @stability stable
-* @category hashing
-* @since 2.0.0
-*/
 const hash = (self) => {
 	switch (typeof self) {
 		case "number": return number$1(self);
@@ -594,309 +186,33 @@ const hash = (self) => {
 	}
 	return optimize(mix(string$1(String(self))));
 };
-/**
-* Generates a random hash value for an object and caches it.
-*
-* **When to use**
-*
-* Use to hash an object by reference identity instead of structural content.
-*
-* **Details**
-*
-* This function creates a random hash value for objects that don't have their own
-* hash implementation. The hash value is cached using a WeakMap, so the same object
-* will always return the same hash value during its lifetime.
-*
-* **Example** (Hashing objects by reference)
-*
-* ```ts import.meta.vitest
-* import { Hash } from "effect"
-*
-* const obj1 = { a: 1 }
-* const obj2 = { a: 1 }
-*
-* Hash.random(obj1) === Hash.random(obj1) // => true
-*
-* typeof Hash.random(obj2) // => "number"
-* ```
-*
-* @stability stable
-* @category hashing
-* @since 2.0.0
-*/
 const random$1 = (self) => {
 	let h = randomHashCache.get(self);
 	if (h === void 0) randomHashCache.set(self, h = optimize(Math.random() * 4294967296 | 0));
 	return h;
 };
-/**
-* Combines two hash values into a single hash value.
-*
-* **When to use**
-*
-* Use to build a hash for a composite value by folding together hash values for
-* its parts.
-*
-* **Details**
-*
-* Supports direct and pipeable usage. Argument order affects the result.
-*
-* **Example** (Combining hash values)
-*
-* ```ts import.meta.vitest
-* import { Hash, pipe } from "effect"
-*
-* const hash1 = Hash.hash("hello")
-* const hash2 = Hash.hash("world")
-*
-* const combined = Hash.combine(hash2)(hash1)
-* combined === pipe(hash1, Hash.combine(hash2)) // => true
-* ```
-*
-* @see {@link hash} for computing hash values from arbitrary inputs
-* @see {@link structureKeys} for hashing selected object fields without manual combination
-*
-* @stability stable
-* @category hashing
-* @since 2.0.0
-*/
 const combine = /*#__PURE__*/ dual(2, combine$1);
-/**
-* Applies bit manipulation techniques to optimize a hash value.
-*
-* **When to use**
-*
-* Use to improve the bit distribution of a raw numeric hash value.
-*
-* **Details**
-*
-* This function takes a hash value and applies bitwise operations to improve
-* the distribution of hash values, reducing the likelihood of collisions.
-*
-* **Example** (Optimizing a hash value)
-*
-* ```ts import.meta.vitest
-* import { Hash } from "effect"
-*
-* Hash.optimize(1234567890) // => 160826066
-* ```
-*
-* @stability stable
-* @category hashing
-* @since 2.0.0
-*/
 const optimize = (n) => n & 0xbfffffff | n >>> 1 & 0x40000000;
-/**
-* Checks whether a value implements the Hash interface.
-*
-* **When to use**
-*
-* Use to detect whether an unknown value provides a custom hash implementation.
-*
-* **Details**
-*
-* This function determines whether a given value has a function under the Hash
-* symbol, indicating that it can provide its own hash value implementation.
-* Data that merely carries the key, such as parsed JSON, is hashed as data.
-*
-* **Example** (Checking for Hash support)
-*
-* ```ts import.meta.vitest
-* import { Hash } from "effect"
-*
-* class MyHashable implements Hash.Hash {
-*   [Hash.symbol]() {
-*     return 42
-*   }
-* }
-*
-* Hash.isHash(new MyHashable()) // => true
-* Hash.isHash({}) // => false
-* Hash.isHash("string") // => false
-* ```
-*
-* @stability stable
-* @category guards
-* @since 2.0.0
-*/
 const isHash = (u) => hasProperty$1(u, "~effect/Hash") && typeof u["~effect/Hash"] === "function";
 const float64 = /*#__PURE__*/ new DataView(/*#__PURE__*/ new ArrayBuffer(8));
-/**
-* Computes a hash value for a number.
-*
-* **When to use**
-*
-* Use to hash a JavaScript number with Effect's numeric hash semantics.
-*
-* **Details**
-*
-* Int32 values hash to themselves. Other numbers hash from their IEEE-754 bits,
-* with a canonical representation for `NaN`.
-*
-* **Example** (Hashing numbers)
-*
-* ```ts import.meta.vitest
-* import { Hash } from "effect"
-*
-* Number.isInteger(Hash.number(42)) // => true
-* Number.isInteger(Hash.number(3.14)) // => true
-* Hash.number(NaN) === Hash.number(NaN) // => true
-* Hash.number(Infinity) === Hash.number(Infinity) // => true
-* Hash.number(100) === Hash.number(100) // => true
-* ```
-*
-* @stability stable
-* @category hashing
-* @since 2.0.0
-*/
 const number$1 = (n) => {
 	const h = n | 0;
 	if (h === n) return optimize(h);
 	float64.setFloat64(0, n !== n ? NaN : n);
 	return optimize(combine$1(float64.getInt32(0), float64.getInt32(4)));
 };
-/**
-* Computes a hash value for a string using the djb2 algorithm.
-*
-* **When to use**
-*
-* Use when you need a string field to contribute to a custom structural hash
-* implementation.
-*
-* **Details**
-*
-* This function implements a variation of the djb2 hash algorithm, which is
-* known for its good distribution properties and speed. It processes each
-* character of the string to produce a consistent hash value.
-*
-* **Example** (Hashing strings)
-*
-* ```ts import.meta.vitest
-* import { Hash } from "effect"
-*
-* Hash.string("hello") // => 181380007
-* Hash.string("world") // => 164394279
-* Hash.string("") // => 5381
-* Hash.string("test") === Hash.string("test") // => true
-* ```
-*
-* @stability stable
-* @category hashing
-* @since 2.0.0
-*/
 const string$1 = (str) => {
 	let h = 5381, i = str.length;
 	while (i) h = h * 33 ^ str.charCodeAt(--i);
 	return optimize(h);
 };
-/**
-* Computes a hash value for an object using only the specified keys.
-*
-* **When to use**
-*
-* Use to hash an object by a selected set of property keys.
-*
-* **Details**
-*
-* This function allows you to hash an object by considering only specific keys,
-* which is useful when you want to create a hash based on a subset of an object's
-* properties.
-*
-* **Example** (Hashing selected object keys)
-*
-* ```ts import.meta.vitest
-* import { Hash } from "effect"
-*
-* const person = { name: "John", age: 30, city: "New York" }
-*
-* const hash1 = Hash.structureKeys(person, ["name", "age"])
-* const hash2 = Hash.structureKeys(person, ["name", "city"])
-*
-* hash1 // => -731887653
-* hash2 // => 148523102
-*
-* const person2 = { name: "John", age: 30, city: "Boston" }
-* const hash3 = Hash.structureKeys(person2, ["name", "age"])
-* hash1 === hash3 // => true
-* ```
-*
-* @stability stable
-* @category hashing
-* @since 2.0.0
-*/
 const structureKeys = (o, keys) => hashUnordered(12289, keys, (key) => combine$1(hash(key), hash(o[key])));
-/**
-* Computes a structural hash for an object using Effect's object key collection.
-*
-* **When to use**
-*
-* Use to hash an object from all structural keys collected by Effect.
-*
-* **Details**
-*
-* The hash is based on the object's structural keys and their values, including
-* symbol keys and relevant prototype keys for non-plain objects.
-*
-* **Example** (Hashing object structures)
-*
-* ```ts import.meta.vitest
-* import { Hash } from "effect"
-*
-* const obj1 = { name: "John", age: 30 }
-* const obj2 = { name: "Jane", age: 25 }
-* const obj3 = { name: "John", age: 30 }
-*
-* Hash.structure(obj1) // => -731887653
-* Hash.structure(obj2) // => -222100417
-* Hash.structure(obj3) // => -731887653
-* Hash.structure(obj1) === Hash.structure(obj3) // => true
-* ```
-*
-* @stability stable
-* @category hashing
-* @since 2.0.0
-*/
 const structure = (o) => structureKeys(o, getAllObjectKeys(o));
 const hashUnordered = (seed, iter, f) => {
 	let h = seed;
 	for (const element of iter) h ^= f(element);
 	return optimize(h);
 };
-/**
-* Computes a hash value for an iterable by hashing all of its elements.
-*
-* **When to use**
-*
-* Use to hash the values yielded by an iterable with Effect hash semantics.
-*
-* **Details**
-*
-* Folds element hashes with {@link combine}, so order and length affect the
-* result.
-*
-* **Gotchas**
-*
-* A hash is not an equality proof. Distinct inputs can still share a hash.
-*
-* **Example** (Hashing arrays)
-*
-* ```ts import.meta.vitest
-* import { Hash } from "effect"
-*
-* const arr1 = [1, 2, 3]
-* const arr2 = [1, 2, 3]
-* const arr3 = [3, 2, 1]
-*
-* Hash.array(arr1) === Hash.array(arr2) // => true
-* Hash.array(arr1) === Hash.array(arr3) // => false
-* ```
-*
-* @see {@link hash} for the general-purpose hash dispatcher
-*
-* @stability stable
-* @category hashing
-* @since 2.0.0
-*/
 const array = (arr) => {
 	let h = 6151;
 	for (const element of arr) h = combine$1(h, hash(element));
@@ -914,45 +230,6 @@ const hashSetElement = (element) => combine$1(setSeed, hash(element));
 const randomHashCache = /*#__PURE__*/ new WeakMap();
 const visitedObjects = /*#__PURE__*/ new WeakSet();
 // ../node_modules/.pnpm/effect@4.1.7/node_modules/effect/dist/Equal.js
-/**
-* Defines the unique string identifier for the `Equal` interface.
-*
-* **When to use**
-*
-* Use when you implement custom equality and need the computed property key for
-* the equality method.
-*
-* **Details**
-*
-* This is a pure constant with no allocation or side effects.
-*
-* **Example** (Implementing Equal on a class)
-*
-* ```ts import.meta.vitest
-* import { Equal, Hash } from "effect"
-*
-* class UserId implements Equal.Equal {
-*   constructor(readonly id: string) {}
-*
-*   [Equal.symbol](that: Equal.Equal): boolean {
-*     return that instanceof UserId && this.id === that.id
-*   }
-*
-*   [Hash.symbol](): number {
-*     return Hash.string(this.id)
-*   }
-* }
-*
-* Equal.equals(new UserId("1"), new UserId("1")) // => true
-* Equal.equals(new UserId("1"), new UserId("2")) // => false
-* ```
-*
-* @see {@link Equal} — the interface that uses this symbol
-* @see {@link isEqual} — type guard for `Equal` implementors
-* @stability stable
-* @category symbols
-* @since 2.0.0
-*/
 const symbol = "~effect/Equal";
 function equals$1() {
 	if (arguments.length === 1) return (self) => compareBoth(self, arguments[0]);
@@ -1084,62 +361,13 @@ function compareHashed(self, that, hashOf, equivalent) {
 }
 const entryHash = (entry) => hash(entry[0]);
 const equalEntries = (self, that) => compareBoth(self[0], that[0]) && compareBoth(self[1], that[1]);
-/**
-* Checks whether a value implements the {@link Equal} interface.
-*
-* **When to use**
-*
-* Use when you need generic utility code to distinguish `Equal` implementors
-* from plain values before calling `[Equal.symbol]` directly.
-*
-* **Details**
-*
-* - Pure function, no side effects.
-* - Returns `true` if and only if `u` has a function keyed by {@link symbol}.
-*   Data that merely carries the key, such as parsed JSON, is not `Equal`.
-* - Acts as a TypeScript type guard, narrowing the input to {@link Equal}.
-*
-* **Example** (Checking Equal values)
-*
-* ```ts import.meta.vitest
-* import { Equal, Hash } from "effect"
-*
-* class Token implements Equal.Equal {
-*   constructor(readonly value: string) {}
-*   [Equal.symbol](that: Equal.Equal): boolean {
-*     return that instanceof Token && this.value === that.value
-*   }
-*   [Hash.symbol](): number {
-*     return Hash.string(this.value)
-*   }
-* }
-*
-* Equal.isEqual(new Token("abc")) // => true
-* Equal.isEqual({ x: 1 }) // => false
-* Equal.isEqual(42) // => false
-* ```
-*
-* @see {@link Equal} — the interface being checked
-* @see {@link symbol} — the property key that signals `Equal` support
-* @stability stable
-* @category guards
-* @since 2.0.0
-*/
 const isEqual = (u) => hasProperty$1(u, "~effect/Equal") && typeof u["~effect/Equal"] === "function";
 // ../node_modules/.pnpm/effect@4.1.7/node_modules/effect/dist/internal/record.js
-/**
-* Lists own enumerable string and symbol keys without reading property values.
-* Use this when discovering struct fields; explicitly selected fields are read
-* independently of their enumerability.
-*
-* @internal
-*/
 function ownEnumerableKeys(self) {
 	const keys = Object.keys(self);
 	for (const key of Object.getOwnPropertySymbols(self)) if (Object.prototype.propertyIsEnumerable.call(self, key)) keys.push(key);
 	return keys;
 }
-/** @internal */
 function assignProperty(self, key, value) {
 	if (key === "__proto__") Object.defineProperty(self, key, {
 		value,
@@ -1149,7 +377,6 @@ function assignProperty(self, key, value) {
 	});
 	else self[key] = value;
 }
-/** @internal */
 function assignProperties(self, source) {
 	if (!Object.hasOwn(source, "__proto__")) {
 		Object.assign(self, source);
@@ -1158,378 +385,38 @@ function assignProperties(self, source) {
 	for (const key of ownEnumerableKeys(source)) assignProperty(self, key, source[key]);
 }
 // ../node_modules/.pnpm/effect@4.1.7/node_modules/effect/dist/Predicate.js
-/**
-* Defines runtime checks for values.
-*
-* A `Predicate<A>` returns `true` or `false` for an `A`. A
-* `Refinement<A, B>` is a predicate that also narrows the TypeScript type when
-* it succeeds. This module includes guards for common JavaScript values,
-* property and tag checks, tuple and struct checks, boolean combinators, and
-* helpers for composing predicates and refinements.
-*
-* @stability stable
-* @since 2.0.0
-*/
-/**
-* Checks whether a value is a `string`.
-*
-* **When to use**
-*
-* Use when you need a `Predicate` guard to narrow an `unknown` value to a
-* string.
-*
-* **Details**
-*
-* Uses `typeof input === "string"`.
-*
-* **Example** (Guarding strings)
-*
-* ```ts import.meta.vitest
-* import { Predicate } from "effect"
-*
-* const data: unknown = "hi"
-*
-* if (Predicate.isString(data)) {
-*   data.toUpperCase() // => "HI"
-* }
-* ```
-*
-* @see {@link isNumber}
-* @see {@link isBoolean}
-* @see {@link Refinement}
-* @stability stable
-* @category guards
-* @since 2.0.0
-*/
 function isString$1(input) {
 	return typeof input === "string";
 }
-/**
-* Checks whether a value is a `number`.
-*
-* **When to use**
-*
-* Use when you need a `Predicate` guard to narrow an `unknown` value to a
-* number.
-*
-* **Details**
-*
-* Uses `typeof input === "number"` and does not exclude `NaN` or `Infinity`.
-*
-* **Example** (Guarding numbers)
-*
-* ```ts import.meta.vitest
-* import { Predicate } from "effect"
-*
-* const data: unknown = 42
-*
-* if (Predicate.isNumber(data)) {
-*   data + 1 // => 43
-* }
-* ```
-*
-* @see {@link isBigInt}
-* @see {@link isString}
-* @stability stable
-* @category guards
-* @since 2.0.0
-*/
 function isNumber(input) {
 	return typeof input === "number";
 }
-/**
-* Checks whether a value is a `boolean`.
-*
-* **When to use**
-*
-* Use when you need a `Predicate` guard to narrow an `unknown` value to a
-* boolean.
-*
-* **Details**
-*
-* Uses `typeof input === "boolean"`.
-*
-* **Example** (Guarding booleans)
-*
-* ```ts import.meta.vitest
-* import { Predicate } from "effect"
-*
-* const data: unknown = true
-*
-* if (Predicate.isBoolean(data)) {
-*   data ? "yes" : "no" // => "yes"
-* }
-* ```
-*
-* @see {@link isString}
-* @see {@link isNumber}
-* @stability stable
-* @category guards
-* @since 2.0.0
-*/
 function isBoolean(input) {
 	return typeof input === "boolean";
 }
-/**
-* Checks whether a value is a `function`.
-*
-* **When to use**
-*
-* Use when you need a `Predicate` guard to narrow an `unknown` value to a
-* callable function.
-*
-* **Details**
-*
-* Uses `typeof input === "function"`.
-*
-* **Example** (Guarding functions)
-*
-* ```ts import.meta.vitest
-* import { Predicate } from "effect"
-*
-* const data: unknown = () => 1
-*
-* if (Predicate.isFunction(data)) {
-*   data() // => 1
-* }
-* ```
-*
-* @see {@link isObjectKeyword}
-* @stability stable
-* @category guards
-* @since 2.0.0
-*/
 function isFunction(input) {
 	return typeof input === "function";
 }
-/**
-* Checks whether a value is not `null` and not `undefined`.
-*
-* **When to use**
-*
-* Use when you need a `Predicate` refinement that filters out nullish values
-* but keeps other falsy ones.
-*
-* **Details**
-*
-* Uses `input != null`.
-*
-* **Example** (Filtering non-nullish values)
-*
-* ```ts import.meta.vitest
-* import { Predicate } from "effect"
-*
-* const values = [0, null, "", undefined]
-* const present = values.filter(Predicate.isNotNullish) // => [0, ""]
-* ```
-*
-* @see {@link isNullish}
-* @see {@link isNotNull}
-* @see {@link isNotUndefined}
-* @stability stable
-* @category guards
-* @since 4.0.0
-*/
 function isNotNullish(input) {
 	return input != null;
 }
-/**
-* Type guard that always returns `true`.
-*
-* **When to use**
-*
-* Use when you need a `Predicate` that always accepts, e.g. as a placeholder.
-*
-* **Example** (Matching every value)
-*
-* ```ts import.meta.vitest
-* import { Predicate } from "effect"
-*
-* Predicate.isUnknown(123) // => true
-* ```
-*
-* @see {@link isNever}
-* @stability stable
-* @category guards
-* @since 2.0.0
-*/
 function isUnknown(_) {
 	return true;
 }
-/**
-* Checks whether a value is an `object` in the JavaScript sense (objects, arrays, functions).
-*
-* **When to use**
-*
-* Use when you need a `Predicate` guard that accepts arrays and functions as
-* well as objects.
-*
-* **Details**
-*
-* Returns `true` for arrays and functions, and `false` for `null`.
-*
-* **Example** (Checking object keywords)
-*
-* ```ts import.meta.vitest
-* import { Predicate } from "effect"
-*
-* Predicate.isObjectKeyword(() => 1) // => true
-* Predicate.isObjectKeyword(null) // => false
-* ```
-*
-* @see {@link isObject}
-* @see {@link isObjectOrArray}
-* @stability stable
-* @category guards
-* @since 4.0.0
-*/
 function isObjectKeyword(input) {
 	return typeof input === "object" && input !== null || isFunction(input);
 }
-/**
-* Checks whether a value has a given property key.
-*
-* **When to use**
-*
-* Use when you need a `Predicate` guard for property access on `unknown`
-* values with a simple structural object check.
-*
-* **Details**
-*
-* Uses the `in` operator and `isObjectKeyword`. This does not check property
-* value types.
-*
-* **Example** (Guarding object properties)
-*
-* ```ts import.meta.vitest
-* import { Predicate } from "effect"
-*
-* const hasName = Predicate.hasProperty("name")
-* const data: unknown = { name: "Ada" }
-*
-* if (hasName(data)) {
-*   data.name // => "Ada"
-* }
-* ```
-*
-* @see {@link isTagged}
-* @see {@link isObjectKeyword}
-* @stability stable
-* @category guards
-* @since 2.0.0
-*/
 const hasProperty = /*#__PURE__*/ dual(2, hasProperty$1);
 // ../node_modules/.pnpm/effect@4.1.7/node_modules/effect/dist/Redactable.js
-/**
-* Defines the symbol used to identify objects that implement the {@link Redactable}
-* protocol.
-*
-* **When to use**
-*
-* Use as the property key when implementing the `Redactable` protocol.
-*
-* **Details**
-*
-* Add a method under this key to make an object redactable. The method receives
-* the current `Context` and must return the replacement value. The symbol is
-* registered globally via `Symbol.for("~effect/Redactable")`, so it is
-* identical across multiple copies of the library at runtime.
-*
-* **Example** (Masking an API key)
-*
-* ```ts import.meta.vitest
-* import { Context, Redactable } from "effect"
-*
-* class ApiKey {
-*   constructor(readonly raw: string) {}
-*
-*   [Redactable.symbolRedactable](_ctx: Context.Context<never>) {
-*     return this.raw.slice(0, 4) + "..."
-*   }
-* }
-*
-* Redactable.redact(new ApiKey("secret-key")) // => "secr..."
-* ```
-*
-* @see {@link Redactable} for the interface this symbol belongs to
-* @see {@link isRedactable} to check whether a value has this symbol
-* @stability stable
-* @category symbols
-* @since 3.10.0
-*/
 const symbolRedactable = /*#__PURE__*/ Symbol.for("~effect/Redactable");
-/**
-* Type guard that checks whether a value implements the {@link Redactable}
-* interface.
-*
-* **When to use**
-*
-* Use to narrow an unknown value before calling redaction-specific helpers.
-*
-* @see {@link Redactable} for the interface being checked
-* @see {@link redact} to apply redaction if the value is redactable
-* @stability stable
-* @category guards
-* @since 3.10.0
-*/
 const isRedactable = (u) => hasProperty(u, symbolRedactable);
-/**
-* Returns a redacted value if it implements {@link Redactable}, otherwise returns it
-* unchanged.
-*
-* **When to use**
-*
-* Use as the general-purpose entry point for redaction when the input may
-* or may not implement the redaction protocol.
-*
-* **Details**
-*
-* This function calls {@link isRedactable} and, when it returns `true`,
-* delegates to {@link getRedacted}.
-*
-* **Gotchas**
-*
-* Redaction is not recursive. Nested redactable values inside the returned
-* object are not automatically redacted.
-*
-* @see {@link isRedactable} to check before redacting
-* @see {@link getRedacted} for the lower-level variant for known redactables
-* @stability stable
-* @category destructors
-* @since 3.10.0
-*/
 function redact$2(u) {
 	if (isRedactable(u)) return getRedacted(u);
 	return u;
 }
-/**
-* Returns the result of calling `[symbolRedactable]` on a value that is
-* already known to be {@link Redactable}.
-*
-* **When to use**
-*
-* Use when you need to read the redacted representation from a value already
-* verified as `Redactable`.
-*
-* **Details**
-*
-* This function reads the current fiber's `Context` from the global fiber
-* reference and passes it to the redaction method.
-*
-* **Gotchas**
-*
-* If no fiber is active, an empty `Context` is passed to the redaction method.
-*
-* @see {@link redact} for the higher-level variant that handles non-redactable values
-* @see {@link isRedactable} for the type guard to verify before calling this
-* @stability stable
-* @category destructors
-* @since 4.0.0
-*/
 function getRedacted(redactable) {
 	return redactable[symbolRedactable](globalThis["~effect/Fiber/currentFiber"]?.context ?? emptyContext$1);
 }
-/** @internal */
 const currentFiberTypeId = "~effect/Fiber/currentFiber";
 const emptyMap = /*#__PURE__*/ new Map();
 const emptyContext$1 = {
@@ -1542,84 +429,6 @@ const emptyContext$1 = {
 	}
 };
 // ../node_modules/.pnpm/effect@4.1.7/node_modules/effect/dist/Formatter.js
-/**
-* Formats JavaScript values into readable strings.
-*
-* `format` is intended for logs, diagnostics, and error messages. It handles
-* primitives, objects, arrays, dates, regular expressions, maps, sets, class
-* instances, errors, circular references, and redactable values. `formatJson`
-* wraps JSON formatting with redaction and circular-reference handling, and the
-* module also includes helpers for property keys, paths, and dates.
-*
-* @stability stable
-* @since 4.0.0
-*/
-/**
-* Converts any JavaScript value into a human-readable string.
-*
-* **When to use**
-*
-* Use when you need to format arbitrary JavaScript values for debugging,
-* logging, or error messages.
-*
-* **Details**
-*
-* - Output is **not** valid JSON; use {@link formatJson} when you need
-*   parseable JSON.
-* - Handles `BigInt`, `Symbol`, `Set`, `Map`, `Date`, `RegExp`, and class
-*   instances that `JSON.stringify` cannot represent.
-* - Circular references are shown as `"[Circular]"` instead of throwing.
-* - Failures while inspecting a value are rendered as diagnostic placeholders instead of throwing.
-* - Primitives: stringified naturally (`null`, `undefined`, `123`, `true`).
-*   Strings are JSON-quoted.
-* - Objects with a custom `toString` (not `Object.prototype.toString`):
-*   `toString()` is called unless `ignoreToString` is `true`.
-* - Errors with a `cause`: formatted as `"<message> (cause: <cause>)"`.
-* - Iterables (`Set`, `Map`, etc.): formatted as
-*   `ClassName([...elements])`.
-* - Class instances: wrapped as `ClassName({...})`.
-* - When listing object properties, includes own string and symbol keys,
-*   including non-enumerable ones. Inherited properties are not listed.
-* - `Redactable` values are automatically redacted.
-* - Arrays/objects with 0–1 entries are inline; larger ones are
-*   pretty-printed when `space` is set.
-* - `space` — indentation unit (number of spaces, or a string like
-*   `"\t"`). Defaults to `0` (compact).
-* - `ignoreToString` — skip calling `toString()`. Defaults to `false`.
-*
-* **Example** (Formatting compact output)
-*
-* ```ts import.meta.vitest
-* import { Formatter } from "effect"
-*
-* Formatter.format({ a: 1, b: [2, 3] }) // => "{\"a\":1,\"b\":[2,3]}"
-* ```
-*
-* **Example** (Pretty-printed output)
-*
-* ```ts import.meta.vitest
-* import { Formatter } from "effect"
-*
-* const output = Formatter.format({ a: 1, b: [2, 3] }, { space: 2 })
-* output // => "{\n  \"a\": 1,\n  \"b\": [\n    2,\n    3\n  ]\n}"
-* ```
-*
-* **Example** (Handling circular references)
-*
-* ```ts import.meta.vitest
-* import { Formatter } from "effect"
-*
-* const obj: any = { name: "loop" }
-* obj.self = obj
-* Formatter.format(obj) // => "{\"name\":\"loop\",\"self\":[Circular]}"
-* ```
-*
-* @see {@link formatJson}
-* @see {@link Formatter}
-* @stability stable
-* @category formatting
-* @since 2.0.0
-*/
 function format$1(input, options) {
 	const space = options?.space ?? 0;
 	const ancestors = /* @__PURE__ */ new WeakSet();
@@ -1677,18 +486,9 @@ function format$1(input, options) {
 	return recur(input, 0);
 }
 const CIRCULAR = "[Circular]";
-/**
-* @internal
-*/
 function formatPropertyKey(name) {
 	return typeof name === "string" ? JSON.stringify(name) : String(name);
 }
-/**
-* Formats a `Date` as an ISO 8601 string, returning `"Invalid Date"` for
-* invalid dates instead of throwing.
-*
-* @internal
-*/
 function formatDate(date) {
 	try {
 		return date.toISOString();
@@ -1712,75 +512,7 @@ function safeGet(input, key) {
 	}
 }
 // ../node_modules/.pnpm/effect@4.1.7/node_modules/effect/dist/Inspectable.js
-/**
-* Controls how values appear in logs and debugging output.
-*
-* Effect data types use `Inspectable` to provide stable string, JSON, and
-* Node.js inspection output. This keeps custom values readable in logs, REPLs,
-* test failures, and diagnostics. This module defines the Node inspect symbol,
-* the `Inspectable` interface, safe conversion helpers, and shared prototype or
-* class implementations for custom values.
-*
-* @stability stable
-* @since 2.0.0
-*/
-/**
-* Defines the symbol used by Node.js for custom object inspection.
-*
-* **When to use**
-*
-* Use to implement Node.js custom inspection for a value.
-*
-* **Details**
-*
-* This symbol is recognized by Node.js's `util.inspect()` function and the REPL
-* for custom object representation. When an object has a method with this symbol,
-* it will be called to determine how the object should be displayed.
-*
-* **Example** (Defining custom Node inspection)
-*
-* ```ts import.meta.vitest
-* import { Inspectable } from "effect"
-*
-* class CustomObject {
-*   constructor(private value: string) {}
-*
-*   [Inspectable.NodeInspectSymbol]() {
-*     return `CustomObject(${this.value})`
-*   }
-* }
-*
-* const obj = new CustomObject("hello")
-* obj[Inspectable.NodeInspectSymbol]() // => "CustomObject(hello)"
-* ```
-*
-* @stability stable
-* @category symbols
-* @since 2.0.0
-*/
 const NodeInspectSymbol = /*#__PURE__*/ Symbol.for("nodejs.util.inspect.custom");
-/**
-* Converts a value to its structured inspection representation.
-*
-* **When to use**
-*
-* Use when you need the structured representation of an inspectable value
-* without risking unhandled errors.
-*
-* **Details**
-*
-* This function applies redaction before extracting data from objects that
-* implement `toJSON`, recursively processes arrays, and handles errors
-* gracefully. Plain objects are returned unchanged, so the result is not
-* guaranteed to be accepted by `JSON.stringify`; it may still contain values
-* such as `BigInt`, functions, or circular references.
-*
-* @see {@link toStringUnknown} for converting unknown values to strings
-*
-* @stability stable
-* @category converting
-* @since 4.0.0
-*/
 const toJson = (input) => {
 	try {
 		input = redact$2(input);
@@ -1791,43 +523,6 @@ const toJson = (input) => {
 		return "[toJSON threw]";
 	}
 };
-/**
-* A base prototype object that implements the {@link Inspectable} interface.
-*
-* **When to use**
-*
-* Use as a prototype for plain objects that should share standard inspectable behavior.
-*
-* **Details**
-*
-* This object provides default implementations for the {@link Inspectable} methods.
-* It can be used as a prototype for objects that want to be inspectable,
-* or as a mixin to add inspection capabilities to existing objects.
-*
-* **Example** (Using the base inspectable prototype)
-*
-* ```ts import.meta.vitest
-* import { Inspectable } from "effect"
-*
-* // Use as prototype
-* const myObject = Object.create(Inspectable.BaseProto)
-* myObject.name = "example"
-* myObject.value = 42
-*
-* myObject.toString() // => "\"[toJSON threw]\""
-*
-* // Or extend in a constructor
-* function MyClass(this: any, name: string) {
-*   this.name = name
-* }
-* MyClass.prototype = Object.create(Inspectable.BaseProto)
-* MyClass.prototype.constructor = MyClass
-* ```
-*
-* @stability stable
-* @category prototypes
-* @since 2.0.0
-*/
 const BaseProto = {
 	toJSON() {
 		return toJson(this);
@@ -1840,87 +535,22 @@ const BaseProto = {
 	}
 };
 // ../node_modules/.pnpm/effect@4.1.7/node_modules/effect/dist/internal/stackTraceLimit.js
-/**
-* Check if `Error.stackTraceLimit` is writable.
-* Returns `false` if the property is frozen, non-writable, or `Error` is non-extensible.
-*
-* @internal
-*/
 const isStackTraceLimitWritable = () => {
 	const desc = Object.getOwnPropertyDescriptor(Error, "stackTraceLimit");
 	if (desc === void 0) return Object.isExtensible(Error);
 	return Object.hasOwn(desc, "writable") ? desc.writable === true : desc.set !== void 0;
 };
 const canWriteStackTraceLimit = /*#__PURE__*/ isStackTraceLimitWritable();
-/**
-* Get the current `Error.stackTraceLimit` value.
-* Returns `undefined` if the property doesn't exist.
-*
-* @internal
-*/
 const getStackTraceLimit = () => Error.stackTraceLimit;
-/**
-* Safely set `Error.stackTraceLimit` if possible, otherwise no-op.
-*
-* Accepts `undefined` so a value read via {@link getStackTraceLimit} can be
-* restored faithfully.
-*
-* @internal
-*/
 const setStackTraceLimit = (value) => {
 	if (canWriteStackTraceLimit) Error.stackTraceLimit = value;
 };
 // ../node_modules/.pnpm/effect@4.1.7/node_modules/effect/dist/Utils.js
-/**
-* Yields its wrapped value exactly once, then completes with the value sent
-* back in.
-*
-* **When to use**
-*
-* Use to implement `[Symbol.iterator]()` on Effect-like types so they can be
-* `yield*`-ed inside generator functions, such as `Effect.gen` and
-* `Option.gen`.
-*
-* **Details**
-*
-* The first call to `next()` returns a fresh `{ value: self, done: false }`.
-* Every subsequent call returns `{ value: a, done: true }` where `a` is the
-* argument passed to `next()`. To keep `yield*` cheap, the completion result
-* is the iterator itself rather than a new object, so only the iterator and
-* the single yielded result are allocated per `yield*`.
-*
-* **Example** (Yielding a wrapped value in a generator)
-*
-* ```ts import.meta.vitest
-* import { Utils } from "effect"
-*
-* const gen = new Utils.SingleShotGen<string, number>("hello")
-*
-* gen.next(0).value // => "hello"
-*
-* gen.next(42).value // => 42
-* ```
-*
-* @see {@link Gen} for the type-level signature that relies on `SingleShotGen`
-* @stability stable
-* @category constructors
-* @since 2.0.0
-*/
 var SingleShotGen = class {
 	constructor(self) {
 		this.value = self;
 		this.done = false;
 	}
-	/**
-	* Yields the stored value once, then completes with the value sent back in.
-	*
-	* **When to use**
-	*
-	* Use to advance a `SingleShotGen` through its single yield and completion
-	* step.
-	*
-	* @since 2.0.0
-	*/
 	next(a) {
 		if (this.done) {
 			this.value = a;
@@ -1950,33 +580,22 @@ const pickInternalCall = () => {
 	setStackTraceLimit(limit);
 	return error.stack?.includes(InternalTypeId) === true ? standard[InternalTypeId] : forced[InternalTypeId];
 };
-/** @internal */
 const internalCall = /*#__PURE__*/ pickInternalCall();
 // ../node_modules/.pnpm/effect@4.1.7/node_modules/effect/dist/internal/core.js
-/** @internal */
 const EffectTypeId = `~effect/Effect`;
-/** @internal */
 const ExitTypeId = `~effect/Exit`;
 const effectVariance = {
 	_A: identity,
 	_E: identity,
 	_R: identity
 };
-/** @internal */
 const identifier = `${EffectTypeId}/identifier`;
-/** @internal */
 const args = `${EffectTypeId}/args`;
-/** @internal */
 const evaluate = `${EffectTypeId}/evaluate`;
-/** @internal */
 const contA = `${EffectTypeId}/successCont`;
-/** @internal */
 const contE = `${EffectTypeId}/failureCont`;
-/** @internal */
 const contAll = `${EffectTypeId}/ensureCont`;
-/** @internal */
 const Yield = /*#__PURE__*/ Symbol.for("effect/Effect/Yield");
-/** @internal */
 const PipeInspectableProto = {
 	pipe() {
 		return pipeArguments(this, arguments);
@@ -1994,7 +613,6 @@ const PipeInspectableProto = {
 		return this.toJSON();
 	}
 };
-/** @internal */
 const EffectProto = {
 	[EffectTypeId]: effectVariance,
 	...PipeInspectableProto,
@@ -2002,17 +620,11 @@ const EffectProto = {
 		return new SingleShotGen(this);
 	}
 };
-/** @internal */
 const isEffect = (u) => hasProperty$1(u, EffectTypeId);
-/** @internal */
 const isExit = (u) => hasProperty$1(u, ExitTypeId);
-/** @internal */
 const CauseTypeId = "~effect/Cause";
-/** @internal */
 const CauseReasonTypeId = "~effect/Cause/Reason";
-/** @internal */
 const isCause = (self) => hasProperty$1(self, CauseTypeId);
-/** @internal */
 var CauseImpl = class {
 	constructor(failures) {
 		this[CauseTypeId] = CauseTypeId;
@@ -2051,7 +663,6 @@ const annotateReasonMap = (reason, annotations, options) => {
 	self.annotations = newAnnotations;
 	return self;
 };
-/** @internal */
 var ReasonBase = class {
 	constructor(_tag, annotations, originalError) {
 		if (annotations !== constEmptyAnnotations && typeof originalError === "object" && originalError !== null && annotations.size > 0) {
@@ -2073,9 +684,7 @@ var ReasonBase = class {
 		return this.toString();
 	}
 };
-/** @internal */
 const constEmptyAnnotations = /*#__PURE__*/ new Map();
-/** @internal */
 var Fail = class extends ReasonBase {
 	constructor(error, annotations = constEmptyAnnotations) {
 		super("Fail", annotations, error);
@@ -2098,7 +707,6 @@ var Fail = class extends ReasonBase {
 		return combine$1(combine$1(hash(this.annotations), error), string$1(this._tag));
 	}
 };
-/** @internal */
 const causeFromReasons = (reasons) => new CauseImpl(reasons);
 const dedupeReasons = (self, that) => {
 	const buckets = /* @__PURE__ */ new Map();
@@ -2113,28 +721,18 @@ const dedupeReasons = (self, that) => {
 	}
 	return out;
 };
-/** @internal */
 const causeCombine = /*#__PURE__*/ dual(2, (self, that) => {
 	if (self.reasons.length === 0) return that;
 	else if (that.reasons.length === 0) return self;
 	const newCause = new CauseImpl(dedupeReasons(self.reasons, that.reasons));
 	return equals$1(self, newCause) ? self : newCause;
 });
-/**
-* Appends the interrupts from `interrupts` that `self` does not contain yet.
-* Unlike `causeCombine`, it never calls hash or equality methods, which can be
-* user-defined, random, or throwing.
-*
-* @internal
-*/
 const causeAddInterrupts = (self, interrupts) => {
 	const reasons = self.reasons.slice();
 	for (const reason of interrupts.reasons) if (isInterruptReason(reason) && !reasons.some((r) => isInterruptReason(r) && r.fiberId === reason.fiberId && r.annotations === reason.annotations)) reasons.push(reason);
 	return reasons.length === self.reasons.length ? self : new CauseImpl(reasons);
 };
-/** @internal */
 const causeFail = (error) => new CauseImpl([new Fail(error)]);
-/** @internal */
 var Die = class extends ReasonBase {
 	constructor(defect, annotations = constEmptyAnnotations) {
 		super("Die", annotations, defect);
@@ -2157,35 +755,18 @@ var Die = class extends ReasonBase {
 		return combine$1(combine$1(hash(this.annotations), defect), string$1(this._tag));
 	}
 };
-/** @internal */
 const causeDie = (defect) => new CauseImpl([new Die(defect)]);
-/**
-* Context.ts imports this module, so it registers `makeUnsafe` here instead.
-*
-* @internal
-*/
 const contextMaker = {};
-/**
-* Data-first `causeAnnotate` taking a plain annotation map, so the fiber
-* runtime does not pull in `Function.dual` or wrap maps in a `Context`.
-* Only reasons with their own `annotate` method receive a `Context`.
-*
-* @internal
-*/
 const causeAnnotateMap = (self, annotations, options, context) => {
 	if (annotations.size === 0) return self;
 	return new CauseImpl(self.reasons.map((f) => f.annotate === ReasonBase.prototype.annotate ? annotateReasonMap(f, annotations, options) : f.annotate(context ?? contextMaker.makeUnsafe(annotations), options)));
 };
-/** @internal */
 const isFailReason$1 = (self) => self._tag === "Fail";
-/** @internal */
 const isDieReason = (self) => self._tag === "Die";
-/** @internal */
 const isInterruptReason = (self) => self._tag === "Interrupt";
 function defaultEvaluate(_fiber) {
 	return exitDie(`Effect.evaluate: Not implemented`);
 }
-/** @internal */
 const makePrimitiveProto = (options) => ({
 	...EffectProto,
 	toJSON() {
@@ -2201,7 +782,6 @@ const makePrimitiveProto = (options) => ({
 	[contE]: options[contE],
 	[contAll]: options[contAll]
 });
-/** @internal */
 const makePrimitive = (options) => {
 	const Proto = makePrimitiveProto(options);
 	const PrimitiveImpl = function(value) {
@@ -2212,7 +792,6 @@ const makePrimitive = (options) => {
 		return new PrimitiveImpl(value);
 	};
 };
-/** @internal */
 const makeExit = (options) => {
 	const opHash = string$1(options.op);
 	const Proto = {
@@ -2249,7 +828,6 @@ const makeExit = (options) => {
 		return new ExitPrimitive(value);
 	};
 };
-/** @internal */
 const exitSucceed = /*#__PURE__*/ makeExit({
 	op: "Success",
 	prop: "value",
@@ -2258,11 +836,8 @@ const exitSucceed = /*#__PURE__*/ makeExit({
 		return cont ? cont[contA](this[args], fiber, this) : fiber.yieldWith(this);
 	}
 });
-/** @internal */
 const StackTraceKey = "effect/Cause/StackTrace";
-/** @internal */
 const InterruptorStackTrace = { key: "effect/Cause/InterruptorStackTrace" };
-/** @internal */
 const exitFailCause = /*#__PURE__*/ makeExit({
 	op: "Failure",
 	prop: "cause",
@@ -2288,18 +863,14 @@ const exitFailCause = /*#__PURE__*/ makeExit({
 		return cont ? cont[contE](cause, fiber, annotated ? void 0 : this) : fiber.yieldWith(annotated ? exitFailCause(cause) : this);
 	}
 });
-/** @internal */
 const exitFail = (e) => exitFailCause(causeFail(e));
-/** @internal */
 const exitDie = (defect) => exitFailCause(causeDie(defect));
-/** @internal */
 const withFiber = /*#__PURE__*/ makePrimitive({
 	op: "WithFiber",
 	[evaluate](fiber) {
 		return this[args](fiber);
 	}
 });
-/** @internal */
 const YieldableError = /*#__PURE__*/ function() {
 	class YieldableError extends globalThis.Error {}
 	const proto = /*#__PURE__*/ makePrimitiveProto({
@@ -2312,7 +883,6 @@ const YieldableError = /*#__PURE__*/ function() {
 	Object.assign(YieldableError.prototype, proto);
 	return YieldableError;
 }();
-/** @internal */
 const Error$2 = /*#__PURE__*/ function() {
 	const plainArgsSymbol = /*#__PURE__*/ Symbol.for("effect/Data/Error/plainArgs");
 	return class Base extends YieldableError {
@@ -2334,7 +904,6 @@ const Error$2 = /*#__PURE__*/ function() {
 		}
 	};
 }();
-/** @internal */
 const TaggedError$1 = (tag) => {
 	class Base extends Error$2 {
 		_tag = tag;
@@ -2342,65 +911,24 @@ const TaggedError$1 = (tag) => {
 	Base.prototype.name = tag;
 	return Base;
 };
-/** @internal */
 const DoneTypeId = "~effect/Cause/Done";
-/** @internal */
 const isDone = (u) => hasProperty$1(u, DoneTypeId);
 // ../node_modules/.pnpm/effect@4.1.7/node_modules/effect/dist/Effectable.js
-/**
-* Create a low-level `Effect` prototype.
-*
-* **When to use**
-*
-* Use when you need to create a custom Effect-like value without extending a
-* class, by providing a label and an evaluate function that receives the
-* current fiber.
-*
-* **Details**
-*
-* When the effect is evaluated, it calls `evaluate` with the current fiber.
-*
-* @see {@link Class} for a class-based approach to defining custom Effect values
-* @see {@link Mixin} for wrapping an existing class constructor
-*
-* @stability stable
-* @category prototypes
-* @since 4.0.0
-*/
 const Prototype = (options) => makePrimitiveProto({
 	op: options.label,
 	[evaluate]: options.evaluate
 });
 // ../node_modules/.pnpm/effect@4.1.7/node_modules/effect/dist/internal/fiberCachedKeys.js
-/**
-* Reading cached services by key lets bundlers drop unused service constructors.
-*/
-/** @internal */
 const SchedulerKey = "effect/Scheduler";
-/** @internal */
 const MaxOpsBeforeYieldKey = "effect/Scheduler/MaxOpsBeforeYield";
-/** @internal */
 const PreventSchedulerYieldKey = "effect/Scheduler/PreventSchedulerYield";
-/** @internal */
 const TracerKey = "effect/Tracer";
-/** @internal */
 const ParentSpanKey$1 = "effect/Tracer/ParentSpan";
-/** @internal */
 const TracerEnabledKey = "effect/References/TracerEnabled";
-/** @internal */
 const CurrentStackFrameKey = "effect/References/CurrentStackFrame";
-/** @internal */
 const CurrentLogLevelKey = "effect/References/CurrentLogLevel";
-/** @internal */
 const MinimumLogLevelKey = "effect/References/MinimumLogLevel";
-/** @internal */
 const FiberRuntimeMetricsKey = "effect/Metric/FiberRuntimeMetrics";
-/**
-* Pre-register runtime keys so cache invalidation survives tree-shaking of
-* their service constructors. `fiberCached: true` registers additional keys.
-*
-* @internal
-*/
 const fiberCachedKeys = /*#__PURE__*/ new Set([
 	SchedulerKey,
 	TracerKey,
@@ -2414,9 +942,6 @@ const fiberCachedKeys = /*#__PURE__*/ new Set([
 	PreventSchedulerYieldKey
 ]);
 // ../node_modules/.pnpm/effect@4.1.7/node_modules/effect/dist/internal/option.js
-/**
-* @since 2.0.0
-*/
 const TypeId$16 = "~effect/Option";
 const CommonProto$1 = {
 	[TypeId$16]: { _A: (_) => _ },
@@ -2468,20 +993,14 @@ const NoneProto = /*#__PURE__*/ Object.assign(/*#__PURE__*/ Object.create(Common
 		};
 	}
 });
-/** @internal */
 const isOption$1 = (input) => hasProperty(input, TypeId$16);
-/** @internal */
 const isNone$1 = (fa) => fa._tag === "None";
-/** @internal */
 const isSome$1 = (fa) => fa._tag === "Some";
-/** @internal */
 const none$2 = /*#__PURE__*/ Object.create(NoneProto);
-/** @internal */
 const SomeImpl = function(value) {
 	this.value = value;
 };
 SomeImpl.prototype = SomeProto;
-/** @internal */
 const some$1 = (value) => new SomeImpl(value);
 // ../node_modules/.pnpm/effect@4.1.7/node_modules/effect/dist/internal/result.js
 const TypeId$15 = "~effect/Result";
@@ -2536,444 +1055,39 @@ const FailureProto = /*#__PURE__*/ Object.assign(/*#__PURE__*/ Object.create(Com
 		};
 	}
 });
-/** @internal */
 const isResult = (input) => hasProperty(input, TypeId$15);
-/** @internal */
 const isFailure$1 = (result) => result._tag === "Failure";
-/** @internal */
 const isSuccess$2 = (result) => result._tag === "Success";
-/** @internal */
 const FailureImpl = function(failure) {
 	this.failure = failure;
 };
 FailureImpl.prototype = FailureProto;
-/** @internal */
 const SuccessImpl = function(success) {
 	this.success = success;
 };
 SuccessImpl.prototype = SuccessProto;
 // ../node_modules/.pnpm/effect@4.1.7/node_modules/effect/dist/Order.js
-/**
-* Defines comparison functions for ordered values.
-*
-* An `Order<A>` compares two `A` values and returns whether the first is less
-* than, equal to, or greater than the second. Orders are used for sorting,
-* choosing minimum or maximum values, checking ranges, and building ordered data
-* structures. This module includes built-in orders, constructors for custom
-* orders, tools for reversing and combining comparisons, tuple and struct
-* helpers, comparison predicates, clamping, and reducer support.
-*
-* @stability stable
-* @since 2.0.0
-*/
-/**
-* Creates a new `Order` instance from a comparison function.
-*
-* **When to use**
-*
-* Use when you need a sorting rule not covered by the built-in orders or input
-* mapping helpers, and you can provide a total comparison.
-*
-* **Details**
-*
-* Uses reference equality (`===`) as a shortcut: if `self === that`, it returns
-* `0` without calling the comparison function. The comparison function should
-* return `-1`, `0`, or `1`, and the returned order satisfies total ordering
-* laws when the comparison function does.
-*
-* **Example** (Creating an Order)
-*
-* ```ts import.meta.vitest
-* import { Order } from "effect"
-*
-* const byAge = Order.make<{ name: string; age: number }>((self, that) => {
-*   if (self.age < that.age) return -1
-*   if (self.age > that.age) return 1
-*   return 0
-* })
-*
-* byAge({ name: "Alice", age: 30 }, { name: "Bob", age: 25 }) // => 1
-* byAge({ name: "Alice", age: 25 }, { name: "Bob", age: 30 }) // => -1
-* ```
-*
-* @see {@link mapInput} to transform an order by mapping the input type
-* @see {@link combine} to combine multiple orders
-* @stability stable
-* @category constructors
-* @since 2.0.0
-*/
 function make$11(compare) {
 	return (self, that) => self === that ? 0 : compare(self, that);
 }
-/**
-* Order instance for strings that compares them lexicographically using JavaScript's `<` operator.
-*
-* **When to use**
-*
-* Use when you need lexicographic string ordering.
-*
-* **Details**
-*
-* Uses lexicographic dictionary ordering. The empty string is less than any
-* non-empty string, and comparisons are case-sensitive.
-*
-* **Example** (Ordering strings)
-*
-* ```ts import.meta.vitest
-* import { Order } from "effect"
-*
-* Order.String("apple", "banana") // => -1
-* Order.String("banana", "apple") // => 1
-* Order.String("apple", "apple") // => 0
-* ```
-*
-* @see {@link mapInput} to compare objects by a string property
-* @see {@link Struct} to combine with other orders for struct comparison
-* @stability stable
-* @category instances
-* @since 4.0.0
-*/
 const String$5 = /*#__PURE__*/ make$11((self, that) => self < that ? -1 : 1);
-/**
-* Order instance for numbers that compares them numerically.
-*
-* **When to use**
-*
-* Use when you need numeric ordering for numbers.
-*
-* **Details**
-*
-* `0` is considered equal to `-0`. All `NaN` values are considered equal to
-* each other, and any `NaN` is considered less than any non-`NaN` number. All
-* other values use standard numeric comparison.
-*
-* **Example** (Ordering numbers)
-*
-* ```ts import.meta.vitest
-* import { Order } from "effect"
-*
-* Order.Number(1, 1) // => 0
-* Order.Number(1, 2) // => -1
-* Order.Number(2, 1) // => 1
-*
-* Order.Number(0, -0) // => 0
-* Order.Number(NaN, 1) // => -1
-* ```
-*
-* @see {@link mapInput} to compare objects by a number property
-* @see {@link BigInt} for bigint comparisons
-* @stability stable
-* @category instances
-* @since 4.0.0
-*/
 const Number$4 = /*#__PURE__*/ make$11((self, that) => {
 	if (globalThis.Number.isNaN(self) && globalThis.Number.isNaN(that)) return 0;
 	if (globalThis.Number.isNaN(self)) return -1;
 	if (globalThis.Number.isNaN(that)) return 1;
 	return self < that ? -1 : 1;
 });
-/**
-* Transforms an `Order` on type `A` into an `Order` on type `B` by providing a function that
-* maps values of type `B` to values of type `A`.
-*
-* **When to use**
-*
-* Use when you need to adapt an `Order` to compare a larger value by one
-* derived property.
-*
-* **Details**
-*
-* Applies the mapping function to both values before comparison. The mapping
-* function should be pure and not have side effects so the ordering properties
-* of the original order are preserved.
-*
-* **Example** (Mapping Input)
-*
-* ```ts import.meta.vitest
-* import { Order } from "effect"
-*
-* const byLength = Order.mapInput(Order.Number, (s: string) => s.length)
-*
-* byLength("a", "bb") // => -1
-* byLength("bb", "a") // => 1
-* byLength("aa", "bb") // => 0
-* ```
-*
-* @see {@link combine} to combine mapped orders for multi-criteria comparison
-* @see {@link Struct} to create orders for structs with multiple fields
-* @stability stable
-* @category mapping
-* @since 2.0.0
-*/
 const mapInput = /*#__PURE__*/ dual(2, (self, f) => make$11((b1, b2) => self(f(b1), f(b2))));
-/**
-* Checks whether one value is strictly greater than another according to the given order.
-*
-* **When to use**
-*
-* Use when you need a boolean greater-than predicate using an `Order`.
-*
-* **Details**
-*
-* Returns `true` if the order returns `1`, meaning the first value is greater
-* than the second. Equal or lesser values return `false`.
-*
-* **Example** (Checking greater-than comparisons)
-*
-* ```ts import.meta.vitest
-* import { Order } from "effect"
-*
-* const isGreaterThanNumber = Order.isGreaterThan(Order.Number)
-*
-* isGreaterThanNumber(2, 1) // => true
-* isGreaterThanNumber(1, 2) // => false
-* isGreaterThanNumber(1, 1) // => false
-* ```
-*
-* @see {@link isGreaterThanOrEqualTo} for non-strict greater than or equal
-* @see {@link isLessThan} for strict less than
-* @stability stable
-* @category predicates
-* @since 4.0.0
-*/
 const isGreaterThan$1 = (O) => dual(2, (self, that) => O(self, that) === 1);
 // ../node_modules/.pnpm/effect@4.1.7/node_modules/effect/dist/Option.js
-/**
-* Creates an `Option` representing the absence of a value.
-*
-* **When to use**
-*
-* Use to represent a missing or uninitialized value, such as returning "no
-* result" from a function.
-*
-* **Details**
-*
-* - Returns `Option<never>`, which is a subtype of `Option<A>` for any `A`
-* - Always returns the same singleton instance
-*
-* **Example** (Creating an empty Option)
-*
-* ```ts import.meta.vitest
-* import { Option } from "effect"
-*
-* //      ┌─── Option<never>
-* //      ▼
-* const noValue = Option.none() // => Option.none()
-* ```
-*
-* @see {@link some} for the opposite operation.
-*
-* @stability stable
-* @category constructors
-* @since 2.0.0
-*/
 const none$1 = () => none$2;
-/**
-* Wraps the given value into an `Option` to represent its presence.
-*
-* **When to use**
-*
-* Use to wrap a known present value as `Option`
-* - Returning a successful result from a partial function
-*
-* **Details**
-*
-* - Always returns `Some<A>`
-* - Does not filter `null` or `undefined`; use {@link fromNullishOr} for that
-*
-* **Example** (Wrapping a value)
-*
-* ```ts import.meta.vitest
-* import { Option } from "effect"
-*
-* //      ┌─── Option<number>
-* //      ▼
-* const value = Option.some(1) // => Option.some(1)
-* ```
-*
-* @see {@link none} for the opposite operation.
-*
-* @stability stable
-* @category constructors
-* @since 2.0.0
-*/
 const some = some$1;
-/**
-* Determines whether the given value is an `Option`.
-*
-* **When to use**
-*
-* Use to validate unknown values at runtime boundaries, such as type-narrowing
-* in union types.
-*
-* **Details**
-*
-* - Returns `true` for both `Some` and `None` instances
-* - Acts as a type guard, narrowing the input to `Option<unknown>`
-*
-* **Example** (Checking if a value is an Option)
-*
-* ```ts import.meta.vitest
-* import { Option } from "effect"
-*
-* Option.isOption(Option.some(1)) // => true
-* Option.isOption(Option.none()) // => true
-* Option.isOption({}) // => false
-* ```
-*
-* @see {@link isNone} to check for `None` specifically
-* @see {@link isSome} to check for `Some` specifically
-*
-* @stability stable
-* @category guards
-* @since 2.0.0
-*/
 const isOption = isOption$1;
-/**
-* Checks whether an `Option` is `None` (absent).
-*
-* **When to use**
-*
-* Use when you need to branch on an absent `Option` before accessing `.value`.
-*
-* **Details**
-*
-* - Acts as a type guard, narrowing to `None<A>`
-*
-* **Example** (Checking for None)
-*
-* ```ts import.meta.vitest
-* import { Option } from "effect"
-*
-* Option.isNone(Option.some(1)) // => false
-* Option.isNone(Option.none()) // => true
-* ```
-*
-* @see {@link isSome} for the opposite check.
-*
-* @stability stable
-* @category guards
-* @since 2.0.0
-*/
 const isNone = isNone$1;
-/**
-* Checks whether an `Option` contains a value (`Some`).
-*
-* **When to use**
-*
-* Use when you need to branch on a present `Option` before accessing `.value`.
-*
-* **Details**
-*
-* - Acts as a type guard, narrowing to `Some<A>`
-*
-* **Example** (Checking for Some)
-*
-* ```ts import.meta.vitest
-* import { Option } from "effect"
-*
-* Option.isSome(Option.some(1)) // => true
-* Option.isSome(Option.none()) // => false
-* ```
-*
-* @see {@link isNone} for the opposite check.
-*
-* @stability stable
-* @category guards
-* @since 2.0.0
-*/
 const isSome = isSome$1;
-/**
-* Extracts the value from a `Some`, or returns `undefined` for `None`.
-*
-* **When to use**
-*
-* Use when you need to pass absent `Option` values to APIs that expect
-* `undefined`.
-*
-* **Details**
-*
-* - `Some` → the inner value
-* - `None` → `undefined`
-*
-* **Example** (Unwrapping to undefined)
-*
-* ```ts import.meta.vitest
-* import { Option } from "effect"
-*
-* Option.getOrUndefined(Option.some(1)) // => 1
-* Option.getOrUndefined(Option.none()) // => undefined
-* ```
-*
-* @see {@link getOrNull} to return `null` instead
-* @see {@link getOrElse} for a custom fallback
-*
-* @stability stable
-* @category getters
-* @since 2.0.0
-*/
 const getOrUndefined = /*#__PURE__*/ (/* @__PURE__ */ dual(2, (self, onNone) => isNone(self) ? onNone() : self.value))(constUndefined);
 // ../node_modules/.pnpm/effect@4.1.7/node_modules/effect/dist/Context.js
-/**
-* Runtime type identifier attached to `Context` service keys and used by
-* `isKey` to recognize them.
-*
-* @stability stable
-* @category type IDs
-* @since 4.0.0
-*/
 const ServiceTypeId = "~effect/Context/Service";
-/**
-* Creates a `Context` service key.
-*
-* **When to use**
-*
-* Use when you need to define a context service key for a dependency that must
-* be provided by the surrounding context.
-*
-* **Details**
-*
-* Call `Context.Service("Key")` for a function-style key, or use the two-stage
-* form `Context.Service<Self, Shape>()("Key")` for class-style service
-* declarations. The returned key can be yielded as an Effect and passed to
-* `Context.make`, `Context.add`, and the Context getter functions.
-*
-* **Gotchas**
-*
-* The string key is the runtime identity of the service. Reusing the same key
-* string for unrelated services makes them occupy the same slot in a
-* `Context`.
-*
-* **Example** (Creating service keys)
-*
-* ```ts import.meta.vitest
-* import { Context } from "effect"
-*
-* // Create a simple service
-* const Database = Context.Service<{
-*   query: (sql: string) => string
-* }>("Database")
-*
-* // Create a service class
-* class Config extends Context.Service<Config, {
-*   port: number
-* }>()("Config") {}
-*
-* // Use the services to create contexts
-* const db = Context.make(Database, {
-*   query: (sql) => `Result: ${sql}`
-* })
-* const config = Context.make(Config, { port: 8080 })
-* Context.get(db, Database).query("SELECT 1") // => "Result: SELECT 1"
-* Context.get(config, Config).port // => 8080
-* ```
-*
-* @see {@link Reference} for service keys with default values
-*
-* @stability stable
-* @category services
-* @since 4.0.0
-*/
 const Service = function() {
 	function KeyClass() {}
 	const self = KeyClass;
@@ -3067,53 +1181,6 @@ const overlayLookup = (self, key) => {
 	}
 	return value;
 };
-/**
-* Creates a `Context` from an existing service map.
-*
-* **When to use**
-*
-* Use when constructing a low-level `Context` from a trusted map whose lifecycle
-* you control.
-*
-* **Details**
-*
-* `options.maxDepth` sets how many `add` calls are kept as overlays before the
-* context is rebased into a flat map (default `8`). Lower values make lookups
-* cheaper, higher values make additions to a large base cheaper. Invalid
-* values fall back to the default.
-*
-* Contexts derived with `add`, `pick`, `omit`, and `merge` keep the setting
-* (`merge` from its first non-empty argument). `make`, `empty`, and `mergeAll`
-* use the default. Layers are combined with `mergeAll`, so apply it to the
-* final context rather than inside a layer.
-*
-* **Gotchas**
-*
-* Excessively large `maxDepth` values can cause stack overflow when overlays
-* are materialized or rebased. Choose a modest value.
-*
-* The provided map is retained without copying and must not be mutated after
-* construction. Prefer `empty`, `make`, `add`, or `merge` for normal Context
-* construction.
-*
-* **Example** (Creating a context from a map)
-*
-* ```ts import.meta.vitest
-* import { Context } from "effect"
-*
-* // Create a context from a Map (unsafe)
-* const map = new Map([
-*   ["Logger", { log: (_msg: string) => {} }]
-* ])
-*
-* const context = Context.makeUnsafe(map)
-* context.mapUnsafe.size // => 1
-* ```
-*
-* @stability stable
-* @category constructors
-* @since 4.0.0
-*/
 const makeUnsafe$2 = (mapUnsafe, options) => {
 	const maxDepth = options?.maxDepth;
 	return makeFlat(void 0, mapUnsafe, Number.isInteger(maxDepth) && maxDepth >= 0 ? maxDepth : 8);
@@ -3153,143 +1220,13 @@ const OverlayProto = /*#__PURE__*/ Object.create(Proto$5, { mapUnsafe: {
 	enumerable: true,
 	configurable: true
 } });
-/** @internal */
 const hasSameCache = (self, that) => self.cacheRoot === that.cacheRoot;
-/**
-* Checks whether the provided argument is a `Context`.
-*
-* **When to use**
-*
-* Use to narrow an unknown value before passing it to APIs that require a
-* `Context`.
-*
-* **Details**
-*
-* This checks the runtime `Context` marker and does not inspect which services
-* the context contains.
-*
-* **Gotchas**
-*
-* This guard only proves that the value is a `Context`; it does not prove that
-* any specific service is present.
-*
-* **Example** (Checking for contexts)
-*
-* ```ts import.meta.vitest
-* import { Context } from "effect"
-* Context.isContext(Context.empty()) // => true
-* ```
-*
-* @see {@link isKey} for checking service keys
-* @see {@link isReference} for checking references with defaults
-*
-* @stability stable
-* @category guards
-* @since 2.0.0
-*/
 const isContext = (u) => hasProperty$1(u, TypeId$14);
-/**
-* Checks whether the provided argument is a `Reference`.
-*
-* **Example** (Checking for references)
-*
-* ```ts import.meta.vitest
-* import { Context } from "effect"
-*
-* const LoggerRef = Context.Reference("Logger", {
-*   defaultValue: () => ({ log: (_msg: string) => {} })
-* })
-*
-* Context.isReference(LoggerRef) // => true
-* Context.isReference(Context.Service("Key")) // => false
-* ```
-*
-* @stability stable
-* @category guards
-* @since 3.11.0
-*/
 const isReference = (u) => !!u[ReferenceTypeId];
-/**
-* Returns an empty `Context`.
-*
-* **Example** (Creating an empty context)
-*
-* ```ts import.meta.vitest
-* import { Context } from "effect"
-* Context.empty().mapUnsafe.size // => 0
-* ```
-*
-* @stability stable
-* @category constructors
-* @since 2.0.0
-*/
 const empty$1 = () => emptyContext;
 const emptyContext = /*#__PURE__*/ makeUnsafe$2(/*#__PURE__*/ new Map());
-/**
-* Creates a new `Context` with a single service associated to the key.
-*
-* **Example** (Creating a context with one service)
-*
-* ```ts import.meta.vitest
-* import { Context } from "effect"
-*
-* const Port = Context.Service<{ PORT: number }>("Port")
-*
-* const context = Context.make(Port, { PORT: 8080 })
-*
-* Context.get(context, Port).PORT // => 8080
-* ```
-*
-* @stability stable
-* @category constructors
-* @since 2.0.0
-*/
 const make$10 = (key, service) => makeUnsafe$2(/* @__PURE__ */ new Map([[key.key, service]]));
-/**
-* Adds a service to a given `Context`.
-*
-* **When to use**
-*
-* Use when you need to store a known service value in a `Context`.
-*
-* **Details**
-*
-* If the context already contains the same service key, the new service
-* replaces the previous one.
-*
-* **Example** (Adding a service to a context)
-*
-* ```ts import.meta.vitest
-* import { Context, pipe } from "effect"
-*
-* const Port = Context.Service<{ PORT: number }>("Port")
-* const Timeout = Context.Service<{ TIMEOUT: number }>("Timeout")
-*
-* const someContext = Context.make(Port, { PORT: 8080 })
-*
-* const context = pipe(
-*   someContext,
-*   Context.add(Timeout, { TIMEOUT: 5000 })
-* )
-*
-* const values = [Context.get(context, Port).PORT, Context.get(context, Timeout).TIMEOUT]
-* values // => [8080, 5000]
-* ```
-*
-* @see {@link addOrOmit} for adding or removing a service from an `Option`
-*
-* @stability stable
-* @category combining
-* @since 2.0.0
-*/
 const add = /*#__PURE__*/ dual(3, (self, key, service) => addUnsafe(self, key.key, service));
-/**
-* Adds a service by key to a given `Context` using a string key.
-*
-* @stability stable
-* @category combining
-* @since 4.0.0
-*/
 const addUnsafe = (self, key, service) => {
 	const impl = self;
 	const cacheRoot = fiberCachedKeys.has(key) ? void 0 : impl.cacheRoot;
@@ -3305,47 +1242,10 @@ const addUnsafe = (self, key, service) => {
 		parent: impl.overlay
 	}, impl.depth + 1, impl.maxDepth);
 };
-/** @internal */
 const getOrUndefinedUnsafe = (self, key) => {
 	const value = lookup(self, key);
 	return value === notFound ? void 0 : value;
 };
-/**
-* Gets the service for a key, throwing if an absent non-reference key cannot be
-* resolved.
-*
-* **When to use**
-*
-* Use when you need to read a service from a context whose type does not prove
-* the service is present.
-*
-* **Details**
-*
-* If the key is a `Context.Reference` and no override is stored in the
-* context, its cached default value is returned. For absent non-reference keys,
-* this function throws a runtime error.
-*
-* **Example** (Getting services unsafely)
-*
-* ```ts import.meta.vitest
-* import { Context, Option } from "effect"
-*
-* const Port = Context.Service<{ PORT: number }>("Port")
-* const Timeout = Context.Service<{ TIMEOUT: number }>("Timeout")
-*
-* const context = Context.make(Port, { PORT: 8080 })
-*
-* Context.getUnsafe(context, Port).PORT // => 8080
-* Context.getOption(context, Timeout) // => Option.none()
-* ```
-*
-* @see {@link get} for type-checked service access
-* @see {@link getOption} for optional service access
-*
-* @stability stable
-* @category unsafe
-* @since 4.0.0
-*/
 const getUnsafe = /*#__PURE__*/ dual(2, (self, service) => {
 	const value = lookup(self, service.key);
 	if (value === notFound) {
@@ -3354,48 +1254,12 @@ const getUnsafe = /*#__PURE__*/ dual(2, (self, service) => {
 	}
 	return value;
 });
-/**
-* Gets a service from the context that corresponds to the given key.
-*
-* **When to use**
-*
-* Use when you need type-checked access to a service already included in the
-* context type.
-*
-* **Example** (Getting a service from a context)
-*
-* ```ts import.meta.vitest
-* import { Context, pipe } from "effect"
-*
-* const Port = Context.Service<{ PORT: number }>("Port")
-* const Timeout = Context.Service<{ TIMEOUT: number }>("Timeout")
-*
-* const context = pipe(
-*   Context.make(Port, { PORT: 8080 }),
-*   Context.add(Timeout, { TIMEOUT: 5000 })
-* )
-*
-* Context.get(context, Timeout).TIMEOUT // => 5000
-* ```
-*
-* @see {@link getOption} for optional service access
-* @see {@link getOrElse} for fallback values
-*
-* @stability stable
-* @category getters
-* @since 2.0.0
-*/
 const get = getUnsafe;
 const defaultValueCacheKey = "~effect/Context/defaultValue";
 const getDefaultValue = (ref) => {
 	if (defaultValueCacheKey in ref) return ref[defaultValueCacheKey];
 	return ref[defaultValueCacheKey] = ref.defaultValue();
 };
-/**
-* Reads a reference, falling back to its cached default.
-*
-* @internal
-*/
 const getReferenceUnsafe = (self, ref) => {
 	const value = lookup(self, ref.key);
 	return value === notFound ? getDefaultValue(ref) : value;
@@ -3409,162 +1273,13 @@ const serviceNotFoundError = (service) => {
 	}
 	return error;
 };
-/**
-* Creates a context key with a default value.
-*
-* **When to use**
-*
-* Use when you need to define a context key with a lazily computed default
-* value.
-*
-* **Details**
-*
-* `Context.Reference` allows you to create a key that can hold a value. You
-* can provide a default value for the service, which will automatically be used
-* when the context is accessed, or override it with a custom implementation
-* when needed. The default value is computed lazily and cached on the
-* reference.
-*
-* **Example** (Creating references with default values)
-*
-* ```ts import.meta.vitest
-* import { Context } from "effect"
-*
-* // Create a reference with a default value
-* const messages: Array<string> = []
-* const LoggerRef = Context.Reference("Logger", {
-*   defaultValue: () => ({ log: (msg: string) => messages.push(`Default: ${msg}`) })
-* })
-*
-* // The reference provides the default value when accessed from an empty context
-* const context = Context.empty()
-* const logger = Context.get(context, LoggerRef)
-*
-* // You can also override the default value
-* const customContext = Context.make(LoggerRef, {
-*   log: (msg: string) => messages.push(`Custom: ${msg}`)
-* })
-* const customLogger = Context.get(customContext, LoggerRef)
-* logger.log("default")
-* customLogger.log("message")
-* messages // => ["Default: default", "Custom: message"]
-* ```
-*
-* @see {@link Service} for required services without default values
-*
-* @stability stable
-* @category services
-* @since 3.11.0
-*/
 const Reference = Service;
 // ../node_modules/.pnpm/effect@4.1.7/node_modules/effect/dist/internal/array.js
-/**
-* @since 2.0.0
-*/
-/** @internal */
 const isArrayNonEmpty$1 = (self) => self.length > 0;
 globalThis.Array.isArray;
-/**
-* Checks whether a mutable `Array` is non-empty, narrowing the type to
-* `NonEmptyArray`.
-*
-* **When to use**
-*
-* Use when you need the narrowed value to remain a mutable `Array` after proving
-* it has at least one element.
-*
-* **Example** (Checking for a non-empty array)
-*
-* ```ts import.meta.vitest
-* import { Array } from "effect"
-*
-* Array.isArrayNonEmpty([]) // => false
-* Array.isArrayNonEmpty([1, 2, 3]) // => true
-* ```
-*
-* @see {@link isReadonlyArrayNonEmpty} — readonly variant
-* @see {@link isArrayEmpty} — opposite check
-*
-* @stability stable
-* @category guards
-* @since 4.0.0
-*/
 const isArrayNonEmpty = isArrayNonEmpty$1;
-/**
-* Checks whether a `ReadonlyArray` is non-empty, narrowing the type to
-* `NonEmptyReadonlyArray`.
-*
-* **When to use**
-*
-* Use when you need to prove a readonly array has at least one element without
-* requiring mutable array methods afterward.
-*
-* **Example** (Checking for a non-empty readonly array)
-*
-* ```ts import.meta.vitest
-* import { Array } from "effect"
-*
-* Array.isReadonlyArrayNonEmpty([]) // => false
-* Array.isReadonlyArrayNonEmpty([1, 2, 3]) // => true
-* ```
-*
-* @see {@link isArrayNonEmpty} — mutable variant
-* @see {@link isReadonlyArrayEmpty} — opposite check
-*
-* @stability stable
-* @category guards
-* @since 4.0.0
-*/
 const isReadonlyArrayNonEmpty = isArrayNonEmpty$1;
-/**
-* Creates an empty array.
-*
-* **When to use**
-*
-* Use to create a typed empty array without allocating placeholder elements.
-*
-* **Example** (Creating an empty array)
-*
-* ```ts import.meta.vitest
-* import { Array } from "effect"
-*
-* Array.empty<number>() // => []
-* ```
-*
-* @see {@link of} — create a single-element array
-* @see {@link make} — create from multiple values
-*
-* @stability stable
-* @category constructors
-* @since 2.0.0
-*/
 const empty = () => [];
-/**
-* Transforms each element using a function, returning a new array.
-*
-* **When to use**
-*
-* Use to transform each element independently while preserving the array shape.
-*
-* **Details**
-*
-* The function receives `(element, index)`. The return type preserves
-* `NonEmptyArray`.
-*
-* **Example** (Doubling values)
-*
-* ```ts import.meta.vitest
-* import { Array } from "effect"
-*
-* Array.map([1, 2, 3], (x) => x * 2) // => [2, 4, 6]
-* ```
-*
-* @see {@link flatMap} — map and flatten
-*
-* @stability stable
-* @category mapping
-* @since 2.0.0
-*/
 const map$2 = /*#__PURE__*/ dual(2, (self, f) => self.map(f));
 // ../node_modules/.pnpm/effect@4.1.7/node_modules/effect/dist/Duration.js
 const TypeId$13 = "~effect/Duration";
@@ -3609,33 +1324,6 @@ const fromMillisString = (input, scale) => {
 	return make$9(Number.isInteger(millis) && BigInt(millis) * bigint1e6 === nanos ? millis : nanos);
 };
 const DURATION_REGEXP = /^(-?\d+(?:\.\d+)?)\s+(nanos?|micros?|millis?|seconds?|minutes?|hours?|days?|weeks?)$/;
-/**
-* Decodes a `Duration.Input` into a `Duration`.
-*
-* **When to use**
-*
-* Use when the input has already been validated or comes from a trusted source
-* and throwing is acceptable for invalid duration syntax.
-*
-* **Gotchas**
-*
-* If the input is not a valid `Duration.Input`, it throws an error.
-*
-* **Example** (Decoding duration inputs)
-*
-* ```ts import.meta.vitest
-* import { Duration } from "effect"
-*
-* Duration.fromInputUnsafe(1000) // => Duration.millis(1000)
-* Duration.fromInputUnsafe("5 seconds") // => Duration.seconds(5)
-* Duration.fromInputUnsafe("Infinity") // => Duration.infinity
-* Duration.fromInputUnsafe([2, 500_000_000]) // => Duration.nanos(2_500_000_000n)
-* ```
-*
-* @stability stable
-* @category constructors
-* @since 4.0.0
-*/
 const fromInputUnsafe = (input) => {
 	switch (typeof input) {
 		case "number": return millis(input);
@@ -3787,157 +1475,18 @@ const make$9 = (input) => {
 	};
 	return duration;
 };
-/**
-* Checks whether a value is a Duration.
-*
-* **Example** (Checking for durations)
-*
-* ```ts import.meta.vitest
-* import { Duration } from "effect"
-*
-* Duration.isDuration(Duration.seconds(1)) // => true
-* Duration.isDuration(1000) // => false
-* ```
-*
-* @stability stable
-* @category guards
-* @since 2.0.0
-*/
 const isDuration = (u) => hasProperty(u, TypeId$13);
-/**
-* A Duration representing zero time.
-*
-* **Example** (Referencing the zero duration)
-*
-* ```ts import.meta.vitest
-* import { Duration } from "effect"
-*
-* Duration.toMillis(Duration.zero) // => 0
-* ```
-*
-* @stability stable
-* @category constructors
-* @since 2.0.0
-*/
 const zero$1 = /*#__PURE__*/ make$9(0);
-/**
-* A Duration representing infinite time.
-*
-* **Example** (Referencing infinite duration)
-*
-* ```ts import.meta.vitest
-* import { Duration } from "effect"
-*
-* Duration.toMillis(Duration.infinity) // => Infinity
-* ```
-*
-* @stability stable
-* @category constructors
-* @since 2.0.0
-*/
 const infinity = /*#__PURE__*/ make$9(1e400);
-/**
-* A Duration representing negative infinite time.
-*
-* **Example** (Referencing negative infinite duration)
-*
-* ```ts import.meta.vitest
-* import { Duration } from "effect"
-*
-* Duration.toMillis(Duration.negativeInfinity) // => -Infinity
-* ```
-*
-* @stability stable
-* @category constructors
-* @since 4.0.0
-*/
 const negativeInfinity = /*#__PURE__*/ make$9(-1e400);
-/**
-* Creates a Duration from nanoseconds.
-*
-* **Example** (Creating durations from nanoseconds)
-*
-* ```ts import.meta.vitest
-* import { Duration } from "effect"
-*
-* Duration.nanos(500_000_000n) // => Duration.nanos(500_000_000n)
-* ```
-*
-* @stability stable
-* @category constructors
-* @since 2.0.0
-*/
 const nanos = (nanos) => make$9(nanos);
-/**
-* Creates a Duration from milliseconds.
-*
-* **Example** (Creating durations from milliseconds)
-*
-* ```ts import.meta.vitest
-* import { Duration } from "effect"
-*
-* Duration.toMillis(Duration.millis(1000)) // => 1000
-* ```
-*
-* @stability stable
-* @category constructors
-* @since 2.0.0
-*/
 const millis = (millis) => make$9(millis);
-/**
-* Converts a Duration to milliseconds.
-*
-* **Example** (Converting durations to milliseconds)
-*
-* ```ts import.meta.vitest
-* import { Duration } from "effect"
-*
-* Duration.toMillis(Duration.seconds(5)) // => 5000
-* Duration.toMillis(Duration.minutes(2)) // => 120_000
-* ```
-*
-* @stability stable
-* @category getters
-* @since 2.0.0
-*/
 const toMillis = (self) => match(fromInputUnsafe(self), {
 	onMillis: identity,
 	onNanos: (nanos) => nanosToUnit(nanos, 1e6),
 	onInfinity: () => 1e400,
 	onNegativeInfinity: () => -1e400
 });
-/**
-* Gets the duration in nanoseconds as a bigint.
-*
-* **When to use**
-*
-* Use when the duration is known to be finite and you need the nanosecond value
-* as a `bigint`.
-*
-* **Details**
-*
-* Millisecond-backed fractional durations are rounded to the nearest
-* nanosecond, with ties away from zero.
-*
-* **Gotchas**
-*
-* If the duration is infinite, it throws an error.
-*
-* **Example** (Reading nanoseconds unsafely)
-*
-* ```ts import.meta.vitest
-* import { Duration } from "effect"
-*
-* Duration.toNanosUnsafe(Duration.seconds(2)) // => 2_000_000_000n
-*
-* // Duration.toNanosUnsafe(Duration.infinity)
-* // throws Error: "Cannot convert infinite duration to nanos"
-* ```
-*
-* @stability stable
-* @category getters
-* @since 4.0.0
-*/
 const toNanosUnsafe = (input) => {
 	const self = fromInputUnsafe(input);
 	switch (self.value._tag) {
@@ -3947,31 +1496,6 @@ const toNanosUnsafe = (input) => {
 		case "Millis": return roundMillisToNanos(self.value.millis);
 	}
 };
-/**
-* Pattern matches on the representation of a `Duration`.
-*
-* **Details**
-*
-* Provide handlers for millisecond-backed values, nanosecond-backed values,
-* and positive infinity. Use `onNegativeInfinity` to handle negative infinity
-* separately; otherwise negative infinity is handled by `onInfinity`.
-*
-* **Example** (Pattern matching on duration representations)
-*
-* ```ts import.meta.vitest
-* import { Duration } from "effect"
-*
-* Duration.match(Duration.seconds(5), {
-*   onMillis: (millis) => `${millis} milliseconds`,
-*   onNanos: (nanos) => `${nanos} nanoseconds`,
-*   onInfinity: () => "infinite"
-* }) // => "5000 milliseconds"
-* ```
-*
-* @stability stable
-* @category pattern matching
-* @since 2.0.0
-*/
 const match = /*#__PURE__*/ dual(2, (self, options) => {
 	switch (self.value._tag) {
 		case "Millis": return options.onMillis(self.value.millis);
@@ -3980,74 +1504,19 @@ const match = /*#__PURE__*/ dual(2, (self, options) => {
 		case "NegativeInfinity": return (options.onNegativeInfinity ?? options.onInfinity)();
 	}
 });
-/**
-* Pattern matches on two `Duration`s, providing handlers that receive both values.
-*
-* **Example** (Pattern matching on duration pairs)
-*
-* ```ts import.meta.vitest
-* import { Duration } from "effect"
-*
-* Duration.matchPair(Duration.seconds(3), Duration.seconds(2), {
-*   onMillis: (a, b) => a + b,
-*   onNanos: (a, b) => Number(a + b),
-*   onInfinity: () => Infinity
-* }) // => 5000
-* ```
-*
-* @stability stable
-* @category pattern matching
-* @since 4.0.0
-*/
 const matchPair = /*#__PURE__*/ dual(3, (self, that, options) => {
 	if (self.value._tag === "Infinity" || self.value._tag === "NegativeInfinity" || that.value._tag === "Infinity" || that.value._tag === "NegativeInfinity") return options.onInfinity(self, that);
 	if (self.value._tag === "Millis") return that.value._tag === "Millis" ? options.onMillis(self.value.millis, that.value.millis) : options.onNanos(toNanosUnsafe(self), that.value.nanos);
 	else return options.onNanos(self.value.nanos, toNanosUnsafe(that));
 });
-/**
-* Provides an `Equivalence` instance for comparing `Duration` values.
-*
-* **Example** (Comparing durations for equivalence)
-*
-* ```ts import.meta.vitest
-* import { Duration } from "effect"
-*
-* Duration.Equivalence(Duration.seconds(5), Duration.millis(5000)) // => true
-* ```
-*
-* @stability stable
-* @category instances
-* @since 2.0.0
-*/
 const Equivalence$3 = (self, that) => matchPair(self, that, {
 	onMillis: (self, that) => self === that,
 	onNanos: (self, that) => self === that,
 	onInfinity: (self, that) => self.value._tag === that.value._tag
 });
-/**
-* Checks whether two Durations are equal.
-*
-* **Example** (Checking duration equality)
-*
-* ```ts import.meta.vitest
-* import { Duration } from "effect"
-*
-* Duration.equals(Duration.seconds(5), Duration.millis(5000)) // => true
-* ```
-*
-* @stability stable
-* @category predicates
-* @since 2.0.0
-*/
 const equals = /*#__PURE__*/ dual(2, (self, that) => Equivalence$3(self, that));
 // ../node_modules/.pnpm/effect@4.1.7/node_modules/effect/dist/Scheduler.js
 let defaultScheduler;
-/**
-* The scheduler of fibers whose context provides none. `Scheduler` resolves to
-* the same instance, so a fiber and `Context.get` agree on the scheduler in use.
-*
-* @internal
-*/
 const getDefaultScheduler = () => defaultScheduler ??= new MixedScheduler();
 const setMicrotask = (f) => {
 	let cancelled = false;
@@ -4093,35 +1562,6 @@ var PriorityBuckets = class {
 		return buckets;
 	}
 };
-/**
-* Provides a scheduler implementation that batches queued tasks and dispatches them by
-* priority.
-*
-* **When to use**
-*
-* Use when you need the default runtime scheduler directly, including a
-* scheduler that batches queued work by priority and preserves FIFO order within
-* each priority.
-*
-* **Details**
-*
-* `MixedScheduler` supports synchronous and asynchronous execution modes, uses
-* operation counts to decide when fibers should yield, and is the default
-* scheduler implementation.
-*
-* **Gotchas**
-*
-* On Cloudflare Workers, request-owned scheduler timers can be discarded,
-* leaving shared fibers suspended. Use `new MixedScheduler("sync")` for the
-* whole application; see `HttpRouter.toWebHandler` for a recipe.
-* Sync mode does not yield to the event loop: CPU-heavy work delays other
-* requests, and I/O-polling loops can exhaust the CPU limit. It does not fix
-* request-owned timers (such as `Effect.sleep`) or request-bound async contexts.
-*
-* @stability stable
-* @category models
-* @since 2.0.0
-*/
 var MixedScheduler = class {
 	executionMode;
 	setImmediate;
@@ -4129,29 +1569,9 @@ var MixedScheduler = class {
 		this.executionMode = executionMode;
 		this.setImmediate = setImmediateFn ?? (executionMode === "sync" ? setMicrotask : setImmediate);
 	}
-	/**
-	* Returns whether the fiber has reached its operation budget and should yield.
-	*
-	* **When to use**
-	*
-	* Use to decide whether a fiber should yield after consuming its current
-	* operation budget.
-	*
-	* @since 2.0.0
-	*/
 	shouldYield(fiber) {
 		return fiber.currentOpCount >= fiber.cache.maxOpsBeforeYield;
 	}
-	/**
-	* Creates a dispatcher that schedules work through this scheduler.
-	*
-	* **When to use**
-	*
-	* Use when you need a standalone dispatcher from a scheduler instance, for
-	* example in tests that enqueue tasks and then flush them deterministically.
-	*
-	* @since 4.0.0
-	*/
 	makeDispatcher() {
 		return new MixedSchedulerDispatcher(this.setImmediate);
 	}
@@ -4163,23 +1583,14 @@ var MixedSchedulerDispatcher = class {
 	constructor(setImmediateFn = setImmediate) {
 		this.setImmediate = setImmediateFn;
 	}
-	/**
-	* @since 2.0.0
-	*/
 	scheduleTask(task, priority) {
 		this.tasks.scheduleTask(task, priority);
 		if (this.running === void 0) this.running = this.setImmediate(this.afterScheduled);
 	}
-	/**
-	* @since 2.0.0
-	*/
 	afterScheduled = () => {
 		this.running = void 0;
 		this.runTasks();
 	};
-	/**
-	* @since 2.0.0
-	*/
 	runTasks() {
 		const buckets = this.tasks.drain();
 		for (let i = 0; i < buckets.length; i++) {
@@ -4187,9 +1598,6 @@ var MixedSchedulerDispatcher = class {
 			for (let j = 0; j < toRun.length; j++) toRun[j]();
 		}
 	}
-	/**
-	* @since 2.0.0
-	*/
 	flush() {
 		while (this.tasks.buckets.length > 0) {
 			if (this.running !== void 0) {
@@ -4201,62 +1609,12 @@ var MixedSchedulerDispatcher = class {
 	}
 };
 // ../node_modules/.pnpm/effect@4.1.7/node_modules/effect/dist/Data.js
-/**
-* Provides a base class for immutable data types.
-*
-* **When to use**
-*
-* Use when you need a lightweight immutable value type with `.pipe()` support.
-*
-* **Details**
-*
-* Extend `Class` with a type parameter to declare fields. The constructor
-* accepts those fields as a single object argument. When there are no fields
-* the argument is optional. Instances are `Readonly` and `Pipeable`.
-*
-* **Example** (Defining a value class)
-*
-* ```ts import.meta.vitest
-* import { Data, Equal } from "effect"
-*
-* class Person extends Data.Class<{ readonly name: string }> {}
-*
-* Equal.equals(new Person({ name: "Mike" }), new Person({ name: "Mike" })) // => true
-* ```
-*
-* @see {@link TaggedClass} — adds a `_tag` field
-* @see {@link Error} — yieldable error variant
-*
-* @stability stable
-* @category constructors
-* @since 2.0.0
-*/
 const Class$1 = class extends Class$2 {
 	constructor(props) {
 		super();
 		if (props) assignProperties(this, props);
 	}
 };
-/**
-* Generates a random lowercase hexadecimal string, optimized for lengths that
-* are multiples of 8.
-*
-* **Details**
-*
-* `length` is not validated. The function generates `length >>> 3` random
-* 8-character words, so non-negative lengths below `2 ** 32` are rounded down
-* to a multiple of 8 and other values follow JavaScript's unsigned 32-bit
-* coercion rules.
-*
-* This function uses `Math.random()` and is not cryptographically secure. For
-* security-sensitive values, draw bytes with the `randomBytes` method of the
-* `SecureRandom` service from `effect/crypto/SecureRandom`, and encode them with
-* {@link encode}.
-*
-* @stability stable
-* @category encoding
-* @since 4.0.0
-*/
 const random = (length) => {
 	switch (length) {
 		case 16: return random16();
@@ -4287,197 +1645,13 @@ const random32 = () => {
 	return String.fromCharCode(hexCharCodes[a >>> 28], hexCharCodes[a >>> 24 & 15], hexCharCodes[a >>> 20 & 15], hexCharCodes[a >>> 16 & 15], hexCharCodes[a >>> 12 & 15], hexCharCodes[a >>> 8 & 15], hexCharCodes[a >>> 4 & 15], hexCharCodes[a & 15], hexCharCodes[b >>> 28], hexCharCodes[b >>> 24 & 15], hexCharCodes[b >>> 20 & 15], hexCharCodes[b >>> 16 & 15], hexCharCodes[b >>> 12 & 15], hexCharCodes[b >>> 8 & 15], hexCharCodes[b >>> 4 & 15], hexCharCodes[b & 15], hexCharCodes[c >>> 28], hexCharCodes[c >>> 24 & 15], hexCharCodes[c >>> 20 & 15], hexCharCodes[c >>> 16 & 15], hexCharCodes[c >>> 12 & 15], hexCharCodes[c >>> 8 & 15], hexCharCodes[c >>> 4 & 15], hexCharCodes[c & 15], hexCharCodes[d >>> 28], hexCharCodes[d >>> 24 & 15], hexCharCodes[d >>> 20 & 15], hexCharCodes[d >>> 16 & 15], hexCharCodes[d >>> 12 & 15], hexCharCodes[d >>> 8 & 15], hexCharCodes[d >>> 4 & 15], hexCharCodes[d & 15]);
 };
 // ../node_modules/.pnpm/effect@4.1.7/node_modules/effect/dist/Tracer.js
-/**
-* Defines the low-level tracing model used by Effect.
-*
-* A span records the lifetime of an operation, including its name, parent,
-* attributes, links, annotations, sampling decision, kind, and completion
-* status. The module also defines the tracer service, parent-span context,
-* external span support, trace propagation settings, and the default in-memory
-* span implementation.
-*
-* @stability stable
-* @since 2.0.0
-*/
-/**
-* Defines the string key for the parent-span context service.
-*
-* **When to use**
-*
-* Use when you need the raw context key for parent span lookup in lower-level
-* tracing code.
-*
-* **Example** (Reading the parent span key)
-*
-* ```ts import.meta.vitest
-* import { Tracer } from "effect"
-*
-* // The key used to identify parent spans in the context
-* Tracer.ParentSpanKey // => "effect/Tracer/ParentSpan"
-* ```
-*
-* @stability stable
-* @category constants
-* @since 4.0.0
-*/
 const ParentSpanKey = "effect/Tracer/ParentSpan";
-/**
-* Context service containing the `Span` or `ExternalSpan` to use as the parent
-* of newly-created child spans.
-*
-* **Example** (Accessing the parent span)
-*
-* ```ts import.meta.vitest
-* import { Effect, Tracer } from "effect"
-*
-* // Access the parent span from the context
-* const program = Effect.gen(function*() {
-*   const parentSpan = yield* Effect.service(Tracer.ParentSpan)
-*   return parentSpan.spanId
-* })
-*
-* const parent = Tracer.externalSpan({ spanId: "span-123", traceId: "trace-456" })
-* await Effect.runPromise(Effect.provideService(program, Tracer.ParentSpan, parent)) // => "span-123"
-* ```
-*
-* @stability stable
-* @category services
-* @since 2.0.0
-*/
 var ParentSpan = class extends (/*#__PURE__*/ Service()(ParentSpanKey)) {};
-/**
-* Creates a `Tracer` value from a tracer implementation object.
-*
-* **When to use**
-*
-* Use to create a custom tracing backend value that Effect can use when
-* creating spans.
-*
-* **Details**
-*
-* `make` returns the supplied implementation object unchanged. The object must
-* satisfy the `Tracer` contract, including a `span` method that returns a
-* `Span`.
-*
-* @see {@link Span} for the span values returned by tracer implementations
-*
-* @stability stable
-* @category constructors
-* @since 2.0.0
-*/
 const make$8 = (options) => options;
-/**
-* Context reference for disabling trace propagation.
-*
-* **When to use**
-*
-* Use to prevent spans in a scope from propagating tracing context.
-*
-* **Details**
-*
-* When enabled on fiber or span annotations, new spans are created as
-* non-propagating no-op spans and disabled spans are skipped when deriving a
-* parent span.
-*
-* **Example** (Disabling span propagation)
-*
-* ```ts import.meta.vitest
-* import { Effect, Tracer } from "effect"
-*
-* // Disable span propagation for a specific effect
-* const program = Tracer.DisablePropagation.pipe(
-*   Effect.provideService(Tracer.DisablePropagation, true)
-* )
-*
-* await Effect.runPromise(program) // => true
-* ```
-*
-* @stability stable
-* @category services
-* @since 3.12.0
-*/
 const DisablePropagation = /*#__PURE__*/ Reference("effect/Tracer/DisablePropagation", { defaultValue: constFalse });
-/**
-* Context reference for controlling the current trace level for dynamic filtering.
-*
-* **When to use**
-*
-* Use to set the default trace level for spans in a scope when span options do
-* not provide `level`.
-*
-* **Details**
-*
-* The default value is `"Info"`. Span creation uses `options.level ??
-* CurrentTraceLevel` before applying `MinimumTraceLevel`.
-*
-* @see {@link MinimumTraceLevel} for the threshold that decides whether spans at that level are sampled
-*
-* @stability stable
-* @category services
-* @since 4.0.0
-*/
 const CurrentTraceLevel = /*#__PURE__*/ Reference("effect/Tracer/CurrentTraceLevel", { defaultValue: () => "Info" });
-/**
-* Context reference for setting the minimum trace level threshold. Spans and their
-* descendants below this level will have their sampling decision forced to
-* false, preventing them from being exported.
-*
-* **When to use**
-*
-* Use to set the trace-level threshold that controls whether spans are sampled
-* by default.
-*
-* **Details**
-*
-* The default value is `"All"`. Span creation compares the span level from
-* `options.level ?? CurrentTraceLevel` against this threshold.
-*
-* **Gotchas**
-*
-* Explicit `options.sampled` bypasses threshold computation.
-*
-* @see {@link CurrentTraceLevel} for the default span level used when options do not specify one
-*
-* @stability stable
-* @category services
-* @since 4.0.0
-*/
 const MinimumTraceLevel = /*#__PURE__*/ Reference("effect/Tracer/MinimumTraceLevel", { defaultValue: () => "All" });
-/**
-* The default `Tracer` implementation backing the `Tracer` reference. It
-* creates in-memory `NativeSpan` instances and does not export them anywhere.
-*
-* **Details**
-*
-* Runtime code can compare the active tracer against `nativeTracer` to detect
-* that no tracing backend is installed and skip work that only a backend could
-* observe, such as recording span attributes.
-*
-* @stability stable
-* @category references
-* @since 4.0.0
-*/
 const nativeTracer = /*#__PURE__*/ make$8({ span: (options) => new NativeSpan(options) });
-/**
-* Default in-memory `Span` implementation used by the native tracer. It
-* generates span and trace identifiers, stores attributes, events, and links,
-* and records `Started` or `Ended` status.
-*
-* **Details**
-*
-* The constructor initializes the span with `Started` status. Trace and span
-* identifiers, the attribute map, and the event list are created lazily on
-* first access, so spans that are never inspected allocate as little as
-* possible. Attributes, events, links, and status are mutated through `Span`
-* methods. Once the span has ended, those methods do nothing, so a second `end`
-* keeps the original end time and exit.
-*
-* @see {@link Span} for the interface implemented by native spans
-*
-* @stability stable
-* @category models
-* @since 4.0.0
-*/
 var NativeSpan = class {
 	_tag = "Span";
 	sampled;
@@ -4544,16 +1718,11 @@ var NativeSpan = class {
 	}
 };
 // ../node_modules/.pnpm/effect@4.1.7/node_modules/effect/dist/internal/references.js
-/** @internal */
 const CurrentStackFrame = /*#__PURE__*/ Reference(CurrentStackFrameKey, { defaultValue: constUndefined });
-/** @internal */
 const TracerTimingEnabled = /*#__PURE__*/ Reference("effect/References/TracerTimingEnabled", { defaultValue: constTrue });
-/** @internal */
 const TracerSpanAnnotations = /*#__PURE__*/ Reference("effect/References/TracerSpanAnnotations", { defaultValue: () => ({}) });
-/** @internal */
 const TracerSpanLinks = /*#__PURE__*/ Reference("effect/References/TracerSpanLinks", { defaultValue: () => [] });
 // ../node_modules/.pnpm/effect@4.1.7/node_modules/effect/dist/internal/tracer.js
-/** @internal */
 const makeStackCleaner = (line) => (stack) => {
 	let cache;
 	return () => {
@@ -4568,7 +1737,6 @@ const makeStackCleaner = (line) => (stack) => {
 	};
 };
 // ../node_modules/.pnpm/effect@4.1.7/node_modules/effect/dist/internal/effect.js
-/** @internal */
 var Interrupt = class extends ReasonBase {
 	constructor(fiberId, annotations = constEmptyAnnotations) {
 		super("Interrupt", annotations, "Interrupted");
@@ -4590,23 +1758,11 @@ var Interrupt = class extends ReasonBase {
 		return string$1(`${this._tag}:${this.fiberId}`);
 	}
 };
-/** @internal */
 const causeInterrupt = (fiberId) => new CauseImpl([new Interrupt(fiberId)]);
-/** @internal */
 const hasFails = (self) => self.reasons.some(isFailReason$1);
-/** @internal */
 const hasDies = (self) => self.reasons.some(isDieReason);
-/**
-* Defects take precedence over typed failures when causes are combined: if
-* the cause contains a `Die`, every `Fail` becomes a `Die`. `Done` signals
-* stay typed so pulls still complete.
-*
-* @internal
-*/
 const causeElectDefects = (self) => hasDies(self) && hasFails(self) ? causeFromReasons(self.reasons.map((reason) => reason._tag === "Fail" && !isDone(reason.error) ? new Die(reason.error, reason.annotations) : reason)) : self;
-/** @internal */
 const hasInterrupts = (self) => self.reasons.some(isInterruptReason);
-/** @internal */
 const causeMap = /*#__PURE__*/ dual(2, (self, f) => {
 	let hasFail = false;
 	const failures = self.reasons.map((failure) => {
@@ -4618,7 +1774,6 @@ const causeMap = /*#__PURE__*/ dual(2, (self, f) => {
 	});
 	return hasFail ? causeFromReasons(failures) : self;
 });
-/** @internal */
 const FiberTypeId = "~effect/Fiber";
 const fiberVariance = {
 	_A: identity,
@@ -4633,9 +1788,7 @@ const AsyncResource = /*#__PURE__*/ (() => {
 	}
 })();
 const captureAsyncContext = () => AsyncResource === void 0 ? void 0 : new AsyncResource("effect/Fiber");
-/** @internal */
 const getCurrentFiber = () => globalThis[currentFiberTypeId];
-/** @internal */
 var FiberImpl = class {
 	constructor(context, interruptible = true) {
 		this.setContext(context);
@@ -4876,7 +2029,6 @@ const fiberStackAnnotations = (fiber) => {
 	annotations.set(InterruptorStackTrace.key, fiber.cache.stackFrame);
 	return makeUnsafe$2(annotations);
 };
-/** @internal */
 const fiberAwaitAll = (self) => callback((resume) => {
 	const iter = self[Symbol.iterator]();
 	const exits = [];
@@ -4900,7 +2052,6 @@ const fiberAwaitAll = (self) => callback((resume) => {
 	loop();
 	return sync$1(() => cancel?.());
 });
-/** @internal */
 const fiberInterruptAll = (fibers) => withFiber((parent) => {
 	const annotations = fiberStackAnnotations(parent);
 	let fiberArr = empty();
@@ -4910,13 +2061,9 @@ const fiberInterruptAll = (fibers) => withFiber((parent) => {
 	}
 	return asVoid(fiberAwaitAll(fiberArr));
 });
-/** @internal */
 const succeed$3 = exitSucceed;
-/** @internal */
 const failCause$1 = exitFailCause;
-/** @internal */
 const fail$3 = exitFail;
-/** @internal */
 const sync$1 = /*#__PURE__*/ makePrimitive({
 	op: "Sync",
 	[evaluate](fiber) {
@@ -4925,27 +2072,21 @@ const sync$1 = /*#__PURE__*/ makePrimitive({
 		return cont ? cont[contA](value, fiber) : fiber.yieldWith(exitSucceed(value));
 	}
 });
-/** @internal */
 const suspend$1 = /*#__PURE__*/ makePrimitive({
 	op: "Suspend",
 	[evaluate](_fiber) {
 		return (0, this[args])();
 	}
 });
-/** @internal */
 const yieldNow = /*#__PURE__*/ (/* @__PURE__ */ makePrimitive({
 	op: "Yield",
 	[evaluate](fiber) {
 		return fiber.yieldNow(exitVoid, this["~effect/Effect/args"] ?? 0);
 	}
 }))(0);
-/** @internal */
 const succeedNone$1 = /*#__PURE__*/ succeed$3(/*#__PURE__*/ none$1());
-/** @internal */
 const failCauseSync$1 = (evaluate) => suspend$1(() => failCause$1(evaluate()));
-/** @internal */
 const die$2 = (defect) => exitDie(defect);
-/** @internal */
 const void_$1 = /*#__PURE__*/ succeed$3(void 0);
 const callbackOptions = /*#__PURE__*/ function() {
 	const Proto = /*#__PURE__*/ makePrimitiveProto({
@@ -4995,9 +2136,7 @@ const asyncFinalizer = /*#__PURE__*/ makePrimitive({
 		return hasInterrupts(cause) ? flatMap$1(combineFinalizerCause(exitFailCause(cause), this[args]()), () => failCause$1(cause)) : failCause$1(cause);
 	}
 });
-/** @internal */
 const callback = (register) => callbackOptions(register, register.length >= 2);
-/** @internal */
 const never = /*#__PURE__*/ callback(constVoid);
 const fnBody = (bodyOrOptions, pipeables) => typeof bodyOrOptions === "function" ? bodyOrOptions : pipeables.shift().bind(bodyOrOptions.self);
 const defineFunctionLength = (length, fn) => Object.defineProperty(fn, "length", {
@@ -5005,7 +2144,6 @@ const defineFunctionLength = (length, fn) => Object.defineProperty(fn, "length",
 	configurable: true
 });
 const fnStackCleaner = /*#__PURE__*/ makeStackCleaner(2);
-/** @internal */
 const fn$1 = function() {
 	const nameFirst = typeof arguments[0] === "string";
 	const name = nameFirst ? arguments[0] : "Effect.fn";
@@ -5050,7 +2188,6 @@ const makeFn = (name, bodyOrOptions, defError, pipeables, addSpan, spanOptions) 
 		return updateService(addSpan ? useSpan(name, spanOptions, (span) => provideParentSpan(result, span)) : result, CurrentStackFrame, makeCallFrame(callError));
 	});
 };
-/** @internal */
 const fnUntracedEager$1 = (bodyOrOptions, ...pipeables) => {
 	const body = fnBody(bodyOrOptions, pipeables);
 	return defineFunctionLength(body.length, pipeables.length === 0 ? function() {
@@ -5151,35 +2288,23 @@ const mapCont = function(value, fiber) {
 const andThenCont = function(value) {
 	return (0, this.payload)(value);
 };
-/** @internal */
 const asVoid = (self) => new ContImpl(self, returnPayload, exitVoid);
-/** @internal */
 const flatMap$1 = /*#__PURE__*/ dual(2, (self, f) => new ContImpl(self, andThenCont, f));
-/** @internal */
 const effectIsExit = (effect) => effect[ExitTypeId] !== void 0;
-/** @internal */
 const flatMapEager$1 = /*#__PURE__*/ dual(2, (self, f) => {
 	if (effectIsExit(self)) return self._tag === "Success" ? f(self.value) : self;
 	return flatMap$1(self, f);
 });
-/** @internal */
 const map$1 = /*#__PURE__*/ dual(2, (self, f) => new ContImpl(self, mapCont, f));
-/** @internal */
 const mapEager$1 = /*#__PURE__*/ dual(2, (self, f) => effectIsExit(self) ? exitMap(self, f) : map$1(self, f));
-/** @internal */
 const mapBothEager$1 = /*#__PURE__*/ dual(2, (self, options) => effectIsExit(self) ? exitMapBoth(self, options) : mapBoth(self, options));
-/** @internal */
 const exitIsSuccess = (self) => self._tag === "Success";
-/** @internal */
 const exitVoid = /*#__PURE__*/ exitSucceed(void 0);
-/** @internal */
 const exitMap = /*#__PURE__*/ dual(2, (self, f) => self._tag === "Success" ? exitSucceed(f(self.value)) : self);
-/** @internal */
 const exitMapBoth = /*#__PURE__*/ dual(2, (self, options) => {
 	if (self._tag === "Success") return exitSucceed(options.onSuccess(self.value));
 	return exitFailCause(causeMap(self.cause, options.onFailure));
 });
-/** @internal */
 const updateContext$1 = /*#__PURE__*/ dual(2, (self, f) => withFiber((fiber) => {
 	const prevContext = fiber.context;
 	const nextContext = f(prevContext);
@@ -5190,20 +2315,17 @@ const updateContext$1 = /*#__PURE__*/ dual(2, (self, f) => withFiber((fiber) => 
 	});
 	return self;
 }));
-/** @internal */
 const updateService = /*#__PURE__*/ dual(3, (self, service, f) => updateContext$1(self, (s) => {
 	const prev = getUnsafe(s, service);
 	const next = f(prev);
 	if (prev === next) return s;
 	return add(s, service, next);
 }));
-/** @internal */
 const provideService = function() {
 	if (arguments.length === 1) return dual(2, (self, impl) => provideServiceImpl(self, arguments[0], impl));
 	return dual(3, (self, service, impl) => provideServiceImpl(self, service, impl)).apply(this, arguments);
 };
 const provideServiceImpl = (self, service, implementation) => updateContext$1(self, add(service, implementation));
-/** @internal */
 const catchCause$1 = /*#__PURE__*/ dual(2, (self, f) => new OnFailureImpl(self, f.length !== 1 ? (cause) => f(cause) : f));
 const OnFailureProto = /*#__PURE__*/ makePrimitiveProto({
 	op: "OnFailure",
@@ -5214,12 +2336,10 @@ const OnFailureImpl = function(self, f) {
 	this[contE] = f;
 };
 OnFailureImpl.prototype = OnFailureProto;
-/** @internal */
 const mapBoth = /*#__PURE__*/ dual(2, (self, options) => matchCauseEffect(self, {
 	onFailure: (cause) => failCause$1(causeMap(cause, options.onFailure)),
 	onSuccess: (a) => sync$1(() => options.onSuccess(a))
 }));
-/** @internal */
 const matchCauseEffect = /*#__PURE__*/ dual(2, (self, options) => new OnSuccessAndFailureImpl(self, options.onSuccess.length !== 1 ? (a) => options.onSuccess(a) : options.onSuccess, options.onFailure.length !== 1 ? (cause) => options.onFailure(cause) : options.onFailure));
 const OnSuccessAndFailureProto = /*#__PURE__*/ makePrimitiveProto({
 	op: "OnSuccessAndFailure",
@@ -5231,7 +2351,6 @@ const OnSuccessAndFailureImpl = function(self, onSuccess, onFailure) {
 	this[contE] = onFailure;
 };
 OnSuccessAndFailureImpl.prototype = OnSuccessAndFailureProto;
-/** @internal */
 const exit$1 = (self) => effectIsExit(self) ? exitSucceed(self) : exitPrimitive(self);
 const exitPrimitive = /*#__PURE__*/ makePrimitive({
 	op: "Exit",
@@ -5289,14 +2408,9 @@ const OnExitImpl = /*#__PURE__*/ function() {
 	OnExitImpl.prototype = Proto;
 	return OnExitImpl;
 }();
-/**
-* Pushes an exit finalizer for the current `withFiber` evaluation. Only call inside `withFiber`.
-* @internal
-*/
 const onExitUnsafe = (fiber, f) => {
 	fiber._stack.push(new OnExitImpl(void 0, f, void 0));
 };
-/** @internal */
 const uninterruptible = (self) => withFiber((fiber) => {
 	if (!fiber.interruptible) return self;
 	fiber.interruptible = false;
@@ -5310,9 +2424,7 @@ const setInterruptibleTrue = /*#__PURE__*/ (/* @__PURE__ */ makePrimitive({
 		if (fiber._interruptedCause && fiber.interruptible) return () => failCause$1(fiber._interruptedCause);
 	}
 }))(true);
-/** @internal */
 const resolveConcurrency = (concurrency) => concurrency === "unbounded" ? Number.POSITIVE_INFINITY : Math.max(1, concurrency ?? 1);
-/** @internal */
 const iterateEager = () => (options) => {
 	const onItem = options.onItem;
 	const step = options.step;
@@ -5430,9 +2542,7 @@ const iterateConcurrentImpl = (options) => {
 		return go();
 	};
 };
-/** @internal */
 const iterateConcurrent = () => (options) => iterateConcurrentImpl(options);
-/** @internal */
 const forkUnsafe = (parent, effect, immediate = false, daemon = false, uninterruptible = false) => {
 	const parentRuntime = parent;
 	const interruptible = uninterruptible === "inherit" ? parentRuntime.interruptible : !uninterruptible;
@@ -5472,9 +2582,7 @@ const runFiber = (context, effect, options) => {
 	}
 	return fiber;
 };
-/** @internal */
 const runForkWith = (context) => (effect, options) => runFiber(options?.scheduler ? addUnsafe(context, SchedulerKey, options.scheduler) : context, effect, options);
-/** @internal */
 const runSyncExitWith = (context) => {
 	const runFork = runForkWith(context);
 	return (effect) => {
@@ -5485,7 +2593,6 @@ const runSyncExitWith = (context) => {
 		return fiber._exit ?? exitDie(new AsyncFiberError(fiber));
 	};
 };
-/** @internal */
 const runSyncExit$1 = /*#__PURE__*/ runSyncExitWith(/*#__PURE__*/ empty$1());
 const bigint0$1 = /*#__PURE__*/ BigInt(0);
 const NoopSpanProto = {
@@ -5507,14 +2614,11 @@ const NoopSpanProto = {
 	end() {},
 	addLinks() {}
 };
-/** @internal */
 const noopSpan = (options) => Object.assign(Object.create(NoopSpanProto), options);
-/** @internal */
 const filterDisablePropagation = (span) => {
 	if (!span) return none$1();
 	return get(span.annotations, DisablePropagation) ? span._tag === "Span" ? filterDisablePropagation(getOrUndefined(span.parent)) : none$1() : some(span);
 };
-/** @internal */
 const makeSpanUnsafe = (fiber, name, options) => {
 	const disablePropagation = !fiber.cache.tracerEnabled || options?.annotations && get(options.annotations, DisablePropagation);
 	const parent = options?.parent !== void 0 ? some(options.parent) : options?.root ? none$1() : filterDisablePropagation(fiber.cache.span);
@@ -5547,12 +2651,10 @@ const makeSpanUnsafe = (fiber, name, options) => {
 	}
 	return span;
 };
-/** @internal */
 const endSpan = (span, exit, clock, timingEnabled) => sync$1(() => {
 	if (span.status._tag === "Ended") return;
 	span.end(timingEnabled ? clock.currentTimeNanosUnsafe() : bigint0$1, exit);
 });
-/** @internal */
 const useSpan = (name, ...args) => {
 	const options = args.length === 1 ? void 0 : args[0];
 	const evaluate = args[args.length - 1];
@@ -5565,7 +2667,6 @@ const useSpan = (name, ...args) => {
 	});
 };
 const provideParentSpan = /*#__PURE__*/ provideService(ParentSpan);
-/** @internal */
 const ClockRef = /*#__PURE__*/ Reference("effect/Clock", { defaultValue: () => new ClockImpl() });
 const MAX_TIMER_MILLIS = 2 ** 31 - 1;
 var ClockImpl = class {
@@ -5620,9 +2721,7 @@ const wallTimeNanos = /*#__PURE__*/ function() {
 		return origin + monotonic;
 	};
 }();
-/** @internal */
 const AsyncFiberErrorTypeId = "~effect/Cause/AsyncFiberError";
-/** @internal */
 var AsyncFiberError = class extends (/*#__PURE__*/ TaggedError$1("AsyncFiberError")) {
 	[AsyncFiberErrorTypeId] = AsyncFiberErrorTypeId;
 	constructor(fiber) {
@@ -5632,7 +2731,6 @@ var AsyncFiberError = class extends (/*#__PURE__*/ TaggedError$1("AsyncFiberErro
 		});
 	}
 };
-/** @internal */
 const logLevelToOrder = (level) => {
 	switch (level) {
 		case "All": return Number.MIN_SAFE_INTEGER;
@@ -5645,7 +2743,6 @@ const logLevelToOrder = (level) => {
 		case "None": return Number.MAX_SAFE_INTEGER;
 	}
 };
-/** @internal */
 const isLogLevelGreaterThan = /*#__PURE__*/ isGreaterThan$1(/* @__PURE__ */ mapInput(Number$4, logLevelToOrder));
 const colors = {
 	bold: "1",
@@ -5661,212 +2758,17 @@ const colors = {
 };
 colors.gray, colors.blue, colors.green, colors.yellow, colors.red, colors.bgBrightRed, colors.black;
 // ../node_modules/.pnpm/effect@4.1.7/node_modules/effect/dist/Cause.js
-/**
-* Narrows a `Reason` to `Fail`.
-*
-* **When to use**
-*
-* Use as a predicate for `Array.filter` to pick out typed `Fail` reasons when
-* iterating over `cause.reasons`.
-*
-* **Example** (Filtering fail reasons)
-*
-* ```ts import.meta.vitest
-* import { Cause } from "effect"
-*
-* const cause = Cause.fail("error")
-* const fails = cause.reasons.filter(Cause.isFailReason)
-* fails[0].error // => "error"
-* ```
-*
-* @see {@link isDieReason} — narrow to `Die`
-* @see {@link isInterruptReason} — narrow to `Interrupt`
-*
-* @stability stable
-* @category guards
-* @since 4.0.0
-*/
 const isFailReason = isFailReason$1;
-/**
-* Creates a `Cause` containing a single `Die` reason with the
-* given defect.
-*
-* **When to use**
-*
-* Use to construct a cause from an untyped defect or unexpected thrown value.
-*
-* **Example** (Creating a die cause)
-*
-* ```ts import.meta.vitest
-* import { Cause } from "effect"
-*
-* Cause.die("Unexpected") // => Cause.fromReasons([Cause.makeDieReason("Unexpected")])
-* ```
-*
-* @see {@link fail} — for typed errors
-* @see {@link interrupt} — for fiber interruptions
-*
-* @stability stable
-* @category constructors
-* @since 2.0.0
-*/
 const die$1 = causeDie;
-/**
-* Transforms the typed error values inside a `Cause` using the
-* provided function. Only `Fail` reasons are affected; `Die` and `Interrupt`
-* reasons pass through unchanged.
-*
-* **When to use**
-*
-* Use to transform expected typed failures while preserving defects and
-* interruptions unchanged.
-*
-* **Details**
-*
-* If at least one `Fail` reason exists, this returns a new `Cause`
-* containing the mapped failures. If the cause has no `Fail` reasons, the
-* original cause is returned unchanged.
-*
-* **Example** (Mapping errors to uppercase)
-*
-* ```ts import.meta.vitest
-* import { Cause } from "effect"
-*
-* const cause = Cause.fail("error")
-* const mapped = Cause.map(cause, (e) => e.toUpperCase())
-* const reason = mapped.reasons[0]
-* if (Cause.isFailReason(reason)) {
-*   reason.error // => "ERROR"
-* }
-* ```
-*
-* @stability stable
-* @category mapping
-* @since 2.0.0
-*/
 const map = causeMap;
 // ../node_modules/.pnpm/effect@4.1.7/node_modules/effect/dist/Exit.js
-/**
-* Creates a successful Exit containing the given value.
-*
-* **When to use**
-*
-* Use when you need an Exit that contains a known success value.
-*
-* **Details**
-*
-* Returns a `Success<A>` with the provided value. Does not perform any
-* computation.
-*
-* **Example** (Creating a successful Exit)
-*
-* ```ts import.meta.vitest
-* import { Exit } from "effect"
-*
-* Exit.succeed(42) // => Exit.succeed(42)
-* ```
-*
-* @see {@link fail} to create a failed Exit
-* @see {@link void_ void} for a pre-allocated success with no value
-*
-* @stability stable
-* @category constructors
-* @since 2.0.0
-*/
 const succeed$2 = exitSucceed;
-/**
-* Creates a failed Exit from a Cause.
-*
-* **When to use**
-*
-* Use when you already have a `Cause<E>` and want to wrap it in an Exit
-* for advanced error handling where you need full control over the Cause
-* structure.
-*
-* **Details**
-*
-* Returns a `Failure<never, E>`. If you only have an error value, use
-* {@link fail} instead.
-*
-* **Example** (Creating a failed Exit from a Cause)
-*
-* ```ts import.meta.vitest
-* import { Cause, Exit } from "effect"
-*
-* Exit.failCause(Cause.fail("Something went wrong")) // => Exit.fail("Something went wrong")
-* ```
-*
-* @see {@link fail} to create a Failure from a plain error value
-* @see {@link die} to create a Failure from a defect
-*
-* @stability stable
-* @category constructors
-* @since 2.0.0
-*/
 const failCause = exitFailCause;
-/**
-* Creates a failed Exit from a typed error value.
-*
-* **When to use**
-*
-* Use when you need to represent an expected typed failure as an `Exit`.
-*
-* **Details**
-*
-* The error is wrapped in a `Cause.Fail` internally.
-*
-* Returns a `Failure<never, E>`.
-*
-* **Example** (Creating a failed Exit)
-*
-* ```ts import.meta.vitest
-* import { Exit } from "effect"
-*
-* Exit.fail("Something went wrong") // => Exit.fail("Something went wrong")
-* ```
-*
-* @see {@link succeed} to create a successful Exit
-* @see {@link die} to create a Failure from an unexpected defect
-* @see {@link failCause} to create a Failure from a full Cause
-*
-* @stability stable
-* @category constructors
-* @since 2.0.0
-*/
 const fail$2 = exitFail;
 const void_ = exitVoid;
-/**
-* Checks whether an Exit is a Success.
-*
-* **When to use**
-*
-* Use as a type guard to narrow `Exit<A, E>` to `Success<A, E>` and access the
-* `value` property.
-*
-* **Example** (Narrowing to success)
-*
-* ```ts import.meta.vitest
-* import { Exit } from "effect"
-*
-* const exit = Exit.succeed(42)
-*
-* if (Exit.isSuccess(exit)) {
-*   exit.value // => 42
-* }
-* ```
-*
-* @see {@link isFailure} for the opposite check
-* @see {@link match} for exhaustive pattern matching
-*
-* @stability stable
-* @category guards
-* @since 2.0.0
-*/
 const isSuccess = exitIsSuccess;
 // ../node_modules/.pnpm/effect@4.1.7/node_modules/effect/dist/internal/dateTime.js
-/** @internal */
 const TypeId$12 = "~effect/DateTime";
-/** @internal */
 const TimeZoneTypeId = "~effect/DateTime/TimeZone";
 const Proto$4 = {
 	[TypeId$12]: TypeId$12,
@@ -5949,11 +2851,8 @@ Object.defineProperties(ProtoZoned, {
 	adjustedEpochMilliseconds: cacheAccessor("adjustedEpochMilliseconds", zonedSlots),
 	partsAdjusted: cacheAccessor("partsAdjusted", zonedSlots)
 });
-/** @internal */
 const isDateTime$1 = (u) => hasProperty(u, TypeId$12);
-/** @internal */
 const toDateUtc$1 = (self) => new Date(self.epochMilliseconds);
-/** @internal */
 const toDate = (self) => {
 	if (self._tag === "Utc") return new Date(self.epochMilliseconds);
 	else if (self.zone._tag === "Offset") return new Date(self.epochMilliseconds + self.zone.offset);
@@ -5973,7 +2872,6 @@ const toDate = (self) => {
 	self.adjustedEpochMilliseconds = date.getTime();
 	return date;
 };
-/** @internal */
 const zonedOffset = (self) => {
 	return toDate(self).getTime() - toEpochMillis$1(self);
 };
@@ -5987,806 +2885,31 @@ const offsetToString = (offset) => {
 	}
 	return `${offset < 0 ? "-" : "+"}${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}`;
 };
-/** @internal */
 const zonedOffsetIso = (self) => offsetToString(zonedOffset(self));
-/** @internal */
 const toEpochMillis$1 = (self) => self.epochMilliseconds;
-/** @internal */
 const formatIsoOffset = (self) => {
 	const date = toDate(self);
 	return self._tag === "Utc" ? date.toISOString() : `${date.toISOString().slice(0, -1)}${zonedOffsetIso(self)}`;
 };
-/** @internal */
 const formatIsoZoned = (self) => self.zone._tag === "Offset" ? formatIsoOffset(self) : `${formatIsoOffset(self)}[${self.zone.id}]`;
 globalThis.String;
-/**
-* Creates an `Effect` that always succeeds with a given value.
-*
-* **When to use**
-*
-* Use when an effect should complete successfully with a specific value without any errors
-* or external dependencies.
-*
-* **Example** (Creating a successful effect)
-*
-* ```ts import.meta.vitest
-* import { Effect } from "effect"
-*
-* // Creating an effect that represents a successful scenario
-* //
-* //      ┌─── Effect<number, never, never>
-* //      ▼
-* const success = Effect.succeed(42)
-* Effect.runSync(success) // => 42
-* ```
-*
-* @see {@link fail} to create an effect that represents a failure.
-* @stability stable
-* @category constructors
-* @since 2.0.0
-*/
 const succeed$1 = succeed$3;
-/**
-* Returns an effect which succeeds with `None`.
-*
-* **Example** (Succeeding with Option.none)
-*
-* ```ts import.meta.vitest
-* import { Effect, Option } from "effect"
-*
-* const program = Effect.succeedNone
-*
-* Effect.runSync(program) // => Option.none()
-* ```
-*
-* @stability stable
-* @category constructors
-* @since 2.0.0
-*/
 const succeedNone = succeedNone$1;
-/**
-* Creates an `Effect` lazily, delaying construction until it is needed.
-*
-* **When to use**
-*
-* Use when you need to defer the evaluation of an effect until it is required.
-*
-* **Details**
-*
-* `suspend` takes a thunk that represents an effect and delays creating it
-* until the suspended effect is evaluated. This is useful for optimizing
-* expensive computations, managing circular dependencies such as recursive
-* functions, and helping TypeScript unify return types when branches construct
-* different effects. Any side effects or scoped captures inside the thunk are
-* re-executed on each invocation.
-*
-* **Gotchas**
-*
-* If the thunk throws, the thrown value is treated as a defect, not as a typed
-* failure. Use `Effect.try` when a throw should become a typed failure.
-*
-* **Example** (Lazily evaluating side effects)
-*
-* ```ts import.meta.vitest
-* import { Effect } from "effect"
-*
-* let i = 0
-*
-* const bad = Effect.succeed(i++)
-*
-* const good = Effect.suspend(() => Effect.succeed(i++))
-*
-* Effect.runSync(bad) // => 0
-* Effect.runSync(bad) // => 0
-*
-* Effect.runSync(good) // => 1
-* Effect.runSync(good) // => 2
-* ```
-*
-* **Example** (Suspending recursive Fibonacci evaluation)
-*
-* ```ts import.meta.vitest
-* import { Effect } from "effect"
-*
-* const blowsUp = (n: number): Effect.Effect<number> =>
-*   n < 2
-*     ? Effect.succeed(1)
-*     : Effect.zipWith(blowsUp(n - 1), blowsUp(n - 2), (a, b) => a + b)
-*
-* // console.log(Effect.runSync(blowsUp(32)))
-* // crash: JavaScript heap out of memory
-*
-* const allGood = (n: number): Effect.Effect<number> =>
-*   n < 2
-*     ? Effect.succeed(1)
-*     : Effect.zipWith(
-*         Effect.suspend(() => allGood(n - 1)),
-*         Effect.suspend(() => allGood(n - 2)),
-*         (a, b) => a + b
-*       )
-*
-* Effect.runSync(allGood(16)) // => 1597
-* ```
-*
-* **Example** (Helping TypeScript infer recursive effect types)
-*
-* ```ts import.meta.vitest
-* import { Effect } from "effect"
-*
-* //   Without suspend, TypeScript may struggle with type inference.
-* //   Inferred type:
-* //     (a: number, b: number) =>
-* //       Effect<never, Error, never> | Effect<number, never, never>
-* const withoutSuspend = (a: number, b: number) =>
-*   b === 0
-*     ? Effect.fail(new Error("Cannot divide by zero"))
-*     : Effect.succeed(a / b)
-*
-* //   Using suspend to unify return types.
-* //   Inferred type:
-* //     (a: number, b: number) => Effect<number, Error, never>
-* const withSuspend = (a: number, b: number) =>
-*   Effect.suspend(() =>
-*     b === 0
-*       ? Effect.fail(new Error("Cannot divide by zero"))
-*       : Effect.succeed(a / b)
-*   )
-*
-* Effect.runSync(withSuspend(6, 2)) // => 3
-* ```
-*
-* @stability stable
-* @category constructors
-* @since 2.0.0
-*/
 const suspend = suspend$1;
-/**
-* Creates an `Effect` that represents a synchronous side-effectful computation.
-*
-* **When to use**
-*
-* Use when you need to wrap a synchronous side-effectful operation that is not
-* expected to throw.
-*
-* **Details**
-*
-* The provided function is evaluated lazily when the effect runs.
-*
-* **Gotchas**
-*
-* The function must not throw. If it throws, the thrown value is treated as a
-* defect, not as a typed failure. Use `try` when throwing is expected.
-*
-* **Example** (Capturing synchronous logging in an Effect)
-*
-* ```ts import.meta.vitest
-* import { Effect } from "effect"
-* const output: Array<unknown> = []
-*
-* const log = (message: string) =>
-*   Effect.sync(() => {
-*     void output.push(message) // side effect
-*   })
-*
-* //      ┌─── Effect<void, never, never>
-* //      ▼
-* const program = log("Hello, World!")
-* Effect.runSync(program)
-* output // => ["Hello, World!"]
-* ```
-*
-* @see {@link try_ | try} for a version that can handle failures.
-* @stability stable
-* @category constructors
-* @since 2.0.0
-*/
 const sync = sync$1;
-/**
-* Creates an `Effect` that represents a recoverable error.
-*
-* **When to use**
-*
-* Use to explicitly signal a recoverable error in an `Effect`.
-*
-* **Details**
-*
-* The error keeps propagating unless it is handled. You can handle tagged
-* errors with functions like {@link catchTag} or {@link catchTags}.
-*
-* **Example** (Creating a failed effect)
-*
-* ```ts import.meta.vitest
-* import { Data, Effect } from "effect"
-*
-* class OperationFailedError extends Data.TaggedError("OperationFailedError")<{}> {}
-*
-* //      ┌─── Effect<never, OperationFailedError, never>
-* //      ▼
-* const failure = Effect.fail(
-*   new OperationFailedError()
-* )
-* Effect.runSync(Effect.flip(failure))._tag // => "OperationFailedError"
-* ```
-*
-* @see {@link succeed} to create an effect that represents a successful value.
-* @stability stable
-* @category constructors
-* @since 2.0.0
-*/
 const fail$1 = fail$3;
-/**
-* Creates an `Effect` that represents a failure with a `Cause` computed lazily.
-*
-* **When to use**
-*
-* Use to defer computing a full `Cause` until the effect is run.
-*
-* **Details**
-*
-* The cause-producing function is evaluated each time the effect is executed.
-*
-* **Example** (Lazily creating a Cause)
-*
-* ```ts import.meta.vitest
-* import { Cause, Effect } from "effect"
-*
-* const program = Effect.failCauseSync(() =>
-*   Cause.fail("Error computed at runtime")
-* )
-*
-* Effect.runSync(Effect.flip(program)) // => "Error computed at runtime"
-* ```
-*
-* @stability stable
-* @category constructors
-* @since 2.0.0
-*/
 const failCauseSync = failCauseSync$1;
-/**
-* Creates an effect that terminates a fiber with a specified error.
-*
-* **When to use**
-*
-* Use when you need an `Effect` to report an unrecoverable defect instead of a
-* typed error.
-*
-* **Details**
-*
-* The `die` function is used to signal a defect, which represents a critical
-* and unexpected error in the code. When invoked, it produces an effect that
-* does not handle the error and instead terminates the fiber.
-*
-* The error channel of the resulting effect is of type `never`, indicating that
-* it cannot recover from this failure.
-*
-* **Example** (Failing on division by zero)
-*
-* ```ts import.meta.vitest
-* import { Effect, Exit } from "effect"
-*
-* const defect = new Error("Cannot divide by zero")
-* const divide = (a: number, b: number) =>
-*   b === 0
-*     ? Effect.die(defect)
-*     : Effect.succeed(a / b)
-*
-* //      ┌─── Effect<number, never, never>
-* //      ▼
-* const program = divide(1, 0)
-*
-* Effect.runSyncExit(program) // => Exit.die(defect)
-* ```
-*
-* @stability stable
-* @category constructors
-* @since 2.0.0
-*/
 const die = die$2;
-/**
-* Chains effects to produce new `Effect` instances, useful for combining
-* operations that depend on previous results.
-*
-* **When to use**
-*
-* Use when you need to chain multiple effects, ensuring that each
-* step produces a new `Effect` while flattening any nested effects that may
-* occur.
-*
-* **Details**
-*
-* `flatMap` lets you sequence effects so that the result of one effect can be
-* used in the next step. It is similar to `flatMap` used with arrays but works
-* specifically with `Effect` instances, allowing you to avoid deeply nested
-* effect structures.
-*
-* Since effects are immutable, `flatMap` always returns a new effect instead of
-* changing the original one.
-*
-* **Example** (Choosing flatMap syntax variants)
-*
-* ```ts import.meta.vitest
-* import { Effect, pipe } from "effect"
-* const output: Array<unknown> = []
-*
-* const myEffect = Effect.succeed(1)
-* const transformation = (n: number) => Effect.succeed(n + 1)
-*
-* const flatMappedWithPipe = pipe(myEffect, Effect.flatMap(transformation))
-* const flatMappedWithDataFirst = Effect.flatMap(myEffect, transformation)
-* const flatMappedWithMethod = myEffect.pipe(Effect.flatMap(transformation))
-*
-* void output.push(Effect.runSync(Effect.all([
-*   flatMappedWithPipe,
-*   flatMappedWithDataFirst,
-*   flatMappedWithMethod
-* ])))
-* output // => [[2, 2, 2]]
-* ```
-*
-* **Example** (Sequencing dependent effects)
-*
-* ```ts import.meta.vitest
-* import { Data, Effect, pipe } from "effect"
-*
-* class DiscountRateError extends Data.TaggedError("DiscountRateError")<{}> {}
-*
-* // Function to apply a discount safely to a transaction amount
-* const applyDiscount = (
-*   total: number,
-*   discountRate: number
-* ): Effect.Effect<number, DiscountRateError> =>
-*   discountRate === 0
-*     ? Effect.fail(new DiscountRateError())
-*     : Effect.succeed(total - (total * discountRate) / 100)
-*
-* // Simulated asynchronous task to fetch a transaction amount from database
-* const fetchTransactionAmount = Effect.promise(() => Promise.resolve(100))
-*
-* // Chaining the fetch and discount application using `flatMap`
-* const finalAmount = pipe(
-*   fetchTransactionAmount,
-*   Effect.flatMap((amount) => applyDiscount(amount, 5))
-* )
-*
-* await Effect.runPromise(finalAmount) // => 95
-* ```
-*
-* @see {@link tap} for a version that ignores the result of the effect.
-* @stability stable
-* @category sequencing
-* @since 2.0.0
-*/
 const flatMap = flatMap$1;
-/**
-* Transforms an effect to encapsulate both failure and success using the `Exit`
-* data type.
-*
-* **When to use**
-*
-* Use when you need to inspect the full outcome, including typed failures, defects,
-* and interruptions.
-*
-* **Details**
-*
-* `exit` wraps an effect's success or failure inside an `Exit` type, allowing
-* you to handle both cases explicitly.
-*
-* If the running fiber is interrupted in an interruptible region, `exit`
-* does not turn that interruption into an `Exit` value.
-*
-* **Example** (Capturing completion as Exit)
-*
-* ```ts import.meta.vitest
-* import { Effect, Exit } from "effect"
-*
-* const success = Effect.succeed(42)
-* const failure = Effect.fail("Something went wrong")
-*
-* const program1 = Effect.exit(success)
-* const program2 = Effect.exit(failure)
-*
-* Effect.runSync(program1) // => Exit.succeed(42)
-*
-* Effect.runSync(program2) // => Exit.fail("Something went wrong")
-* ```
-*
-* @see {@link catchCause} for fiber interruption versus interruption in a cause
-* @see {@link option} for a version that uses `Option` instead.
-* @see {@link result} for a version that uses `Result` instead.
-*
-* @stability stable
-* @category error handling
-* @since 2.0.0
-*/
 const exit = exit$1;
-/**
-* Runs a recovery effect with the full cause of failure.
-*
-* **When to use**
-*
-* Use when you need to recover from an `Effect` by inspecting the full `Cause`,
-* including recoverable failures, defects, and interruptions, instead of only
-* the typed error value.
-*
-* **Details**
-*
-* The handler can recover from an interruption in the cause, such as one from
-* `Effect.interrupt` or from joining an interrupted fiber.
-*
-* Interruption of the fiber running `catchCause` is different. In an
-* interruptible region, the handler is skipped and the fiber runs its cleanup
-* before exiting. A handler in an uninterruptible region can handle an
-* interruption delivered in an inner interruptible region. A pending request
-* alone neither invokes that handler nor adds an interruption to an unrelated
-* failure while the fiber remains uninterruptible.
-*
-* Defects are unexpected errors that typically shouldn't be recovered from, as
-* they often indicate serious issues. However, in some cases, such as
-* dynamically loaded plugins, controlled recovery might be needed.
-*
-* **Example** (Recovering from full failure causes)
-*
-* ```ts import.meta.vitest
-* import { Cause, Effect } from "effect"
-* const output: Array<unknown> = []
-*
-* // An effect that might fail in different ways
-* const program = Effect.die("Something went wrong")
-*
-* // Recover from any cause (including defects)
-* const recovered = Effect.catchCause(program, (cause) => {
-*   if (Cause.hasDies(cause)) {
-*     return Effect.sync(() => { output.push("Caught defect") }).pipe(
-*       Effect.as("Recovered from defect")
-*     )
-*   }
-*   return Effect.succeed("Unknown error")
-* })
-*
-* void output.push(Effect.runSync(recovered))
-* output // => ["Caught defect", "Recovered from defect"]
-* ```
-*
-* @stability stable
-* @category error handling
-* @since 4.0.0
-*/
 const catchCause = catchCause$1;
-/**
-* Runs an effect synchronously and captures the outcome safely as an `Exit` type, which
-* represents the outcome (success or failure) of the effect.
-*
-* **When to use**
-*
-* Use to find out whether an effect succeeded or failed,
-* including any defects, without dealing with asynchronous operations.
-*
-* **Details**
-*
-* The `Exit` type represents the result of the effect. Successful effects are
-* wrapped in `Success`, and failed effects are wrapped in `Failure` with a
-* `Cause`.
-*
-* If the effect contains asynchronous operations, `runSyncExit` will
-* return an `Failure` with a `Die` cause, indicating that the effect cannot be
-* resolved synchronously.
-*
-* **Example** (Observing synchronous results as Exit)
-*
-* ```ts import.meta.vitest
-* import { Effect, Exit } from "effect"
-*
-* Effect.runSyncExit(Effect.succeed(1)) // => Exit.succeed(1)
-*
-* Effect.runSyncExit(Effect.fail("my error")) // => Exit.fail("my error")
-* ```
-*
-* **Example** (Capturing async work as a Die cause)
-*
-* ```ts import.meta.vitest
-* import { Cause, Effect, Exit } from "effect"
-*
-* const exit = Effect.runSyncExit(Effect.promise(() => Promise.resolve(1)))
-* const isAsyncDie = Exit.isFailure(exit) && Exit.hasDies(exit) && exit.cause.reasons.some(
-*   (reason) => Cause.isDieReason(reason) && Cause.isAsyncFiberError(reason.defect)
-* )
-*
-* isAsyncDie // => true
-* ```
-*
-* @see {@link runSync} for a version that throws on failure.
-*
-* @stability stable
-* @category running
-* @since 2.0.0
-*/
 const runSyncExit = runSyncExit$1;
-/**
-* Creates a reusable traced function from an Effect body.
-*
-* **When to use**
-*
-* Use when you are defining a reusable Effect function whose implementation
-* would otherwise be a normal function returning {@link gen}, and you want
-* tracing spans or stack-frame capture.
-*
-* **Details**
-*
-* Compared to a plain function that returns {@link gen}, `Effect.fn` reuses the
-* generator body instead of allocating a fresh generator closure around the
-* arguments on every call. Call `Effect.fn(body, ...)` for a generic
-* stack-frame boundary without creating a span. Call
-* `Effect.fn("operationName", options?)(body, ...)` when that boundary should
-* have a readable operation name and the returned `Effect` should create a
-* tracing span when run. {@link SpanOptionsNoTrace} configures span metadata
-* such as attributes, links, parent or root selection, kind, sampling, and log
-* level. Additional arguments after the generator body act like `pipe`
-* transforms: each transform receives the previous result and the original
-* function arguments. When those transforms return an `Effect`, the returned
-* effect includes stack-frame metadata and, for the named form, a tracing span.
-* Generator bodies may declare a `this` parameter; pass `{ self }` before the
-* body to bind `this` when the function is created.
-*
-* **Example** (Defining traced effect functions)
-*
-* ```ts import.meta.vitest
-* import { Effect } from "effect"
-*
-* const f = Effect.fn("calculateLength")(function*(value: string) {
-*   return yield* Effect.succeed(value.length)
-* })
-*
-* //      ┌─── Effect.Effect<number>
-* //      ▼
-* const program = f("hello")
-* Effect.runSync(program) // => 5
-* ```
-*
-* **Example** (Transforming the returned Effect)
-*
-* ```ts import.meta.vitest
-* import { Effect } from "effect"
-*
-* const f = Effect.fn("formatLength")(
-*   function*(value: string) {
-*     return yield* Effect.succeed(value.length)
-*   },
-*   (effect, value) =>
-*     effect.pipe(Effect.map((length) => `${value}: ${length}`))
-* )
-*
-* //      ┌─── Effect.Effect<string>
-* //      ▼
-* const program = f("hello")
-* Effect.runSync(program) // => "hello: 5"
-* ```
-*
-* **Example** (Binding this)
-*
-* ```ts import.meta.vitest
-* import { Effect } from "effect"
-*
-* class Counter {
-*   count = 0
-*
-*   increment = Effect.fn("Counter.increment")(
-*     { self: this },
-*     function*(this: Counter, by: number) {
-*       this.count += by
-*       return yield* Effect.succeed(this.count)
-*     }
-*   )
-* }
-*
-* const counter = new Counter()
-*
-* //      ┌─── Effect.Effect<number>
-* //      ▼
-* const program = counter.increment(1)
-* Effect.runSync(program) // => 1
-* ```
-*
-* **Example** (Annotating a traced non-parametric function)
-*
-* ```ts import.meta.vitest
-* import { Effect } from "effect"
-*
-* const f = Effect.fn("calculateLength")(function*(
-*   value: string
-* ): Effect.fn.Return<number> {
-*   return yield* Effect.succeed(value.length)
-* })
-*
-* //      ┌─── Effect.Effect<number>
-* //      ▼
-* const program = f("hello")
-* Effect.runSync(program) // => 5
-* ```
-*
-* **Example** (Annotating a traced parametric function)
-*
-* ```ts import.meta.vitest
-* import { Effect } from "effect"
-*
-* const f = Effect.fn("succeed")(function*<A>(
-*   value: A
-* ): Effect.fn.Return<A> {
-*   return yield* Effect.succeed(value)
-* })
-*
-* //      ┌─── Effect.Effect<string>
-* //      ▼
-* const program = f("hello")
-* Effect.runSync(program) // => "hello"
-* ```
-*
-* @stability stable
-* @category constructors
-* @since 3.11.0
-*/
 const fn = fn$1;
-/**
-* Applies `map` eagerly when an effect is already resolved.
-*
-* **When to use**
-*
-* Use when an already-resolved effect should apply a success transformation
-* immediately while pending effects still use regular mapping.
-*
-* **Details**
-*
-* Success effects apply the mapping function immediately. Failure effects pass
-* through unchanged, and pending effects fall back to regular `map` behavior.
-*
-* **Example** (Mapping already completed effects)
-*
-* ```ts import.meta.vitest
-* import { Effect } from "effect"
-*
-* // For resolved effects, the mapping is applied immediately
-* const resolved = Effect.succeed(5)
-* const mapped = Effect.mapEager(resolved, (n) => n * 2) // Applied eagerly
-*
-* // For pending effects, behaves like regular map
-* const pending = Effect.delay(Effect.succeed(5), 0)
-* const mappedPending = Effect.mapEager(pending, (n) => n * 2) // Uses regular map
-*
-* await Effect.runPromise(Effect.all([mapped, mappedPending])) // => [10, 10]
-* ```
-*
-* @stability stable
-* @category mapping
-* @since 4.0.0
-*/
 const mapEager = mapEager$1;
-/**
-* Applies `mapBoth` eagerly when an effect is already resolved.
-*
-* **When to use**
-*
-* Use when an already-resolved effect should transform either success or
-* failure immediately while pending effects still use regular channel mapping.
-*
-* **Details**
-*
-* Success effects apply `onSuccess` immediately, and failure effects apply
-* `onFailure` immediately. Pending effects fall back to regular `mapBoth`
-* behavior.
-*
-* Maps every typed error in the cause, preserving defects, interrupts and
-* reason order. Unlike typed recovery, mapping does not convert errors to defects.
-*
-* **Example** (Mapping both channels eagerly when possible)
-*
-* ```ts import.meta.vitest
-* import { Effect } from "effect"
-* const output: Array<unknown> = []
-*
-* // For resolved effects, the appropriate mapping is applied immediately
-* const success = Effect.succeed(5)
-* const mapped = Effect.mapBothEager(success, {
-*   onFailure: (err: string) => `Failed: ${err}`,
-*   onSuccess: (n: number) => n * 2
-* }) // onSuccess applied eagerly
-*
-* const failure = Effect.fail("error")
-* const mappedError = Effect.mapBothEager(failure, {
-*   onFailure: (err: string) => `Failed: ${err}`,
-*   onSuccess: (n: number) => n * 2
-* }) // onFailure applied eagerly
-*
-* void output.push(Effect.runSync(mapped))
-* void output.push(Effect.runSync(Effect.flip(mappedError)))
-* output // => [10, "Failed: error"]
-* ```
-*
-* @stability stable
-* @category mapping
-* @since 4.0.0
-*/
 const mapBothEager = mapBothEager$1;
-/**
-* Applies `flatMap` eagerly when an effect is already resolved.
-*
-* **When to use**
-*
-* Use when an already-resolved successful effect should bind immediately to the
-* next effect while pending effects still use regular flat mapping.
-*
-* **Details**
-*
-* Success effects apply the flatMap function immediately. Failure effects pass
-* through unchanged, and pending effects fall back to regular `flatMap`
-* behavior.
-*
-* **Example** (Flat mapping eagerly when possible)
-*
-* ```ts import.meta.vitest
-* import { Effect } from "effect"
-*
-* // For resolved effects, the flatMap is applied immediately
-* const resolved = Effect.succeed(5)
-* const flatMapped = Effect.flatMapEager(resolved, (n) => Effect.succeed(n * 2)) // Applied eagerly
-*
-* // For pending effects, behaves like regular flatMap
-* const pending = Effect.delay(Effect.succeed(5), 0)
-* const flatMappedPending = Effect.flatMapEager(
-*   pending,
-*   (n) => Effect.succeed(n * 2)
-* ) // Uses regular flatMap
-*
-* await Effect.runPromise(Effect.all([flatMapped, flatMappedPending])) // => [10, 10]
-* ```
-*
-* @stability stable
-* @category sequencing
-* @since 4.0.0
-*/
 const flatMapEager = flatMapEager$1;
-/**
-* Creates untraced function effects with eager evaluation optimization.
-*
-* **Details**
-*
-* Executes generator functions eagerly when all yielded effects are synchronous,
-* stopping at the first async effect and deferring to normal execution.
-* Additional arguments after the generator body act like `pipe` transforms, and
-* `{ self }` before the body binds `this`, as with {@link fnUntraced}.
-*
-* **Example** (Defining eager untraced effect functions)
-*
-* ```ts import.meta.vitest
-* import { Effect } from "effect"
-*
-* const computation = Effect.fnUntracedEager(function*() {
-*   yield* Effect.succeed(1)
-*   yield* Effect.succeed(2)
-*   return "computed eagerly"
-* })
-*
-* const effect = computation() // Executed immediately if all effects are sync
-* Effect.runSync(effect) // => "computed eagerly"
-* ```
-*
-* @stability stable
-* @category constructors
-* @since 4.0.0
-*/
 const fnUntracedEager = fnUntracedEager$1;
 // ../node_modules/.pnpm/effect@4.1.7/node_modules/effect/dist/BigDecimal.js
-/**
-* Decimal numbers and arithmetic for cases where JavaScript `number` rounding
-* is not precise enough. A `BigDecimal` stores digits as a `bigint` plus a
-* decimal scale, which lets the module parse, compare, add, subtract, multiply,
-* divide, round, and format decimal values such as money, quantities, and
-* measurements.
-*
-* Parsed scales are limited to ±10,000, and operations that align scales throw
-* a `RangeError` when the scales differ by more than 20,000.
-*
-* @stability stable
-* @since 2.0.0
-*/
 const TypeId$11 = "~effect/BigDecimal";
 const BigDecimalProto = {
 	[TypeId$11]: TypeId$11,
@@ -6814,62 +2937,7 @@ const BigDecimalProto = {
 		return pipeArguments(this, arguments);
 	}
 };
-/**
-* Checks whether a given value is a `BigDecimal`.
-*
-* **When to use**
-*
-* Use to validate unknown input and narrow it to `BigDecimal`.
-*
-* **Example** (Checking BigDecimal values)
-*
-* ```ts import.meta.vitest
-* import { BigDecimal } from "effect"
-*
-* const decimal = BigDecimal.fromNumber(123.45)
-* BigDecimal.isBigDecimal(decimal) // => false
-* BigDecimal.isBigDecimal(BigDecimal.fromStringUnsafe("123.45")) // => true
-* BigDecimal.isBigDecimal(123.45) // => false
-* BigDecimal.isBigDecimal("123.45") // => false
-* ```
-*
-* @stability stable
-* @category guards
-* @since 2.0.0
-*/
 const isBigDecimal = (u) => hasProperty(u, TypeId$11);
-/**
-* Creates a `BigDecimal` from a `bigint` value and a safe integer scale.
-*
-* **When to use**
-*
-* Use to construct a decimal directly from its unscaled integer value and
-* decimal scale.
-*
-* **Gotchas**
-*
-* Throws a `RangeError` if `scale` is not a safe integer.
-*
-* **Example** (Creating decimals from bigint and scale)
-*
-* ```ts import.meta.vitest
-* import { BigDecimal } from "effect"
-*
-* // Create 123.45 (12345 with scale 2)
-* const decimal = BigDecimal.make(12345n, 2)
-* decimal // => BigDecimal.fromStringUnsafe("123.45")
-*
-* // Create 42 (42 with scale 0)
-* const integer = BigDecimal.make(42n, 0)
-* integer // => BigDecimal.fromBigInt(42n)
-* ```
-*
-* @see {@link fromBigInt} for constructing an integer decimal from a `bigint`
-*
-* @stability stable
-* @category constructors
-* @since 2.0.0
-*/
 const make$6 = (value, scale) => {
 	if (!Number.isSafeInteger(scale)) throw new RangeError(`Scale must be a safe integer, got ${scale}`);
 	const o = Object.create(BigDecimalProto);
@@ -6886,32 +2954,6 @@ const bigint0 = /*#__PURE__*/ BigInt(0);
 const bigint1 = /*#__PURE__*/ BigInt(1);
 const bigint10 = /*#__PURE__*/ BigInt(10);
 const zero = /*#__PURE__*/ makeNormalized(bigint0, 0);
-/**
-* Normalizes a given `BigDecimal` by removing trailing zeros.
-*
-* **When to use**
-*
-* Use to canonicalize decimals that have equivalent values but different
-* internal scales.
-*
-* **Example** (Normalizing trailing zeros)
-*
-* ```ts import.meta.vitest
-* import { BigDecimal } from "effect"
-*
-* const decimal = BigDecimal.normalize(BigDecimal.fromStringUnsafe("123.00000"))
-* const decimalStorage = [decimal.value, decimal.scale] // => [123n, 0]
-*
-* const largeDecimal = BigDecimal.normalize(BigDecimal.fromStringUnsafe("12300000"))
-* const largeDecimalStorage = [largeDecimal.value, largeDecimal.scale] // => [123n, -5]
-* ```
-*
-* @see {@link format} for rendering normalized decimals as strings
-*
-* @stability stable
-* @category scaling
-* @since 2.0.0
-*/
 const normalize = (self) => {
 	if (self.normalized === void 0) {
 		if (self.value === bigint0) self.normalized = zero;
@@ -6951,57 +2993,7 @@ const compare = (self, that) => {
 	const powerOfTen = comparisonPowersOfTen[absoluteScaleDifference] ??= bigint10 ** BigInt(absoluteScaleDifference);
 	return scaleDifference > 0 ? compareBigInt(self.value, that.value * powerOfTen) : compareBigInt(self.value * powerOfTen, that.value);
 };
-/**
-* Determines the sign of a given `BigDecimal`.
-*
-* **When to use**
-*
-* Use to classify a `BigDecimal` as negative, zero, or positive.
-*
-* **Example** (Reading decimal signs)
-*
-* ```ts import.meta.vitest
-* import { BigDecimal } from "effect"
-*
-* BigDecimal.sign(BigDecimal.fromStringUnsafe("-5")) // => -1
-* BigDecimal.sign(BigDecimal.fromStringUnsafe("0")) // => 0
-* BigDecimal.sign(BigDecimal.fromStringUnsafe("5")) // => 1
-* ```
-*
-* @stability stable
-* @category math
-* @since 2.0.0
-*/
 const sign = (n) => n.value === bigint0 ? 0 : n.value < bigint0 ? -1 : 1;
-/**
-* Formats a `BigDecimal` as a string.
-*
-* **When to use**
-*
-* Use to render a `BigDecimal` as plain decimal text when possible.
-*
-* **Details**
-*
-* The value is normalized before formatting. Scientific notation is used when
-* the absolute value of the normalized scale is at least `16`; otherwise plain
-* decimal notation is used.
-*
-* **Example** (Formatting decimals)
-*
-* ```ts import.meta.vitest
-* import { BigDecimal } from "effect"
-*
-* BigDecimal.format(BigDecimal.fromStringUnsafe("-5")) // => "-5"
-* BigDecimal.format(BigDecimal.fromStringUnsafe("123.456")) // => "123.456"
-* BigDecimal.format(BigDecimal.fromStringUnsafe("-0.00000123")) // => "-0.00000123"
-* ```
-*
-* @see {@link toExponential} for always rendering scientific notation
-*
-* @stability stable
-* @category converting
-* @since 2.0.0
-*/
 const format = (n) => {
 	const normalized = normalize(n);
 	if (Math.abs(normalized.scale) >= 16) return toExponential(normalized);
@@ -7012,27 +3004,6 @@ const format = (n) => {
 	const complete = normalized.scale > 0 ? `${digits.slice(0, point)}.${digits.slice(point)}` : digits;
 	return negative ? `-${complete}` : complete;
 };
-/**
-* Formats a given `BigDecimal` as a `string` in scientific notation.
-*
-* **When to use**
-*
-* Use to render a `BigDecimal` in scientific notation.
-*
-* **Example** (Formatting decimals exponentially)
-*
-* ```ts import.meta.vitest
-* import { BigDecimal } from "effect"
-*
-* BigDecimal.toExponential(BigDecimal.make(123456n, -5)) // => "1.23456e+10"
-* ```
-*
-* @see {@link format} for plain decimal formatting when possible
-*
-* @stability stable
-* @category converting
-* @since 3.11.0
-*/
 const toExponential = (n) => {
 	if (isZero(n)) return "0e+0";
 	const normalized = normalize(n);
@@ -7043,26 +3014,6 @@ const toExponential = (n) => {
 	const exp = tail.length - normalized.scale;
 	return `${head}${tail === "" ? "" : `.${tail}`}e${exp >= 0 ? "+" : ""}${exp}`;
 };
-/**
-* Checks whether a given `BigDecimal` is `0`.
-*
-* **When to use**
-*
-* Use to test whether a `BigDecimal` is exactly zero.
-*
-* **Example** (Checking zero decimals)
-*
-* ```ts import.meta.vitest
-* import { BigDecimal } from "effect"
-*
-* BigDecimal.isZero(BigDecimal.fromStringUnsafe("0")) // => true
-* BigDecimal.isZero(BigDecimal.fromStringUnsafe("1")) // => false
-* ```
-*
-* @stability stable
-* @category predicates
-* @since 2.0.0
-*/
 const isZero = (n) => n.value === bigint0;
 const typedArrayPrototype = /*#__PURE__*/ Object.getPrototypeOf(Uint8Array.prototype);
 (/*#__PURE__*/ Object.getOwnPropertyDescriptor(typedArrayPrototype, "buffer")).get;
@@ -7077,68 +3028,18 @@ codes[/*#__PURE__*/ "=".charCodeAt(0)] = 0;
 ({ ...PipeInspectableProto });
 BaseProto.toString, BaseProto[NodeInspectSymbol];
 ({ ...PipeInspectableProto });
-/** @internal */
 const SENTINELS_ANNOTATION_KEY = "~sentinels";
-/** @internal */
 const CONSTRUCTOR_ANNOTATION_KEY = "~constructor";
 // ../node_modules/.pnpm/effect@4.1.7/node_modules/effect/dist/internal/schema/parser.js
-/** @internal */
 const missing = /*#__PURE__*/ Symbol.for("effect/schema/parser/missing");
-/** @internal */
 const succeed = succeed$2;
-/** @internal */
 const missingExit = /*#__PURE__*/ succeed(missing);
-/** @internal */
 const sameExit = /*#__PURE__*/ Object.assign(/*#__PURE__*/ succeed(missing), { [missing]: true });
-/** @internal */
 const isSameExit = (result) => result[missing] === true;
-/** @internal */
 const toOption = (value) => value === missing ? none$1() : some(value);
-/** @internal */
 const fromOptionExit = (option) => option._tag === "None" ? missingExit : succeed(option.value);
 // ../node_modules/.pnpm/effect@4.1.7/node_modules/effect/dist/SchemaIssue.js
-/**
-* Describes problems found while decoding, encoding, or checking data with
-* schemas.
-*
-* An `Issue` records what failed and, for nested data, where the failure
-* happened. The Schema system uses these values for missing keys, unexpected
-* keys, invalid types, invalid values, failed filters, failed transformations,
-* and alternatives that did not match. This module also formats issues.
-*
-* @stability stable
-* @since 4.0.0
-*/
 const TypeId$6 = "~effect/SchemaIssue/Issue";
-/**
-* Returns `true` if the given value is an {@link Issue}.
-*
-* **When to use**
-*
-* Use when you need to narrow an `unknown` value to `Issue` in error-handling
-* code, such as distinguishing an `Issue` from other error types in a catch-all
-* handler.
-*
-* **Details**
-*
-* - Checks for the internal `TypeId` brand on the value.
-*
-* **Example** (Type-guarding an unknown error)
-*
-* ```ts import.meta.vitest
-* import { SchemaIssue } from "effect"
-*
-* const issue = new SchemaIssue.MissingKey(undefined)
-* SchemaIssue.isIssue(issue) // => true
-* SchemaIssue.isIssue("not an issue") // => false
-* ```
-*
-* @see {@link Issue}
-*
-* @stability stable
-* @category guards
-* @since 4.0.0
-*/
 function isIssue(u) {
 	return hasProperty(u, TypeId$6) && u[TypeId$6] === TypeId$6;
 }
@@ -7148,22 +3049,9 @@ var IssueNodeImpl = class {
 		if (options?.reportInput === true && input !== missing) this.input = input;
 	}
 };
-/**
-* Constructs a schema issue for a failed refinement check.
-*
-* @stability stable
-* @category constructors
-* @since 4.0.0
-*/
 const Filter$1 = class extends IssueNodeImpl {
 	_tag = "Filter";
-	/**
-	* The filter that failed.
-	*/
 	filter;
-	/**
-	* The issue that occurred.
-	*/
 	issue;
 	constructor(filter, issue, input, options) {
 		super(input, options);
@@ -7171,22 +3059,9 @@ const Filter$1 = class extends IssueNodeImpl {
 		this.issue = issue;
 	}
 };
-/**
-* Constructs a schema issue for a failed transformation.
-*
-* @stability stable
-* @category constructors
-* @since 4.0.0
-*/
 const Encoding = class extends IssueNodeImpl {
 	_tag = "Encoding";
-	/**
-	* The schema that caused the issue.
-	*/
 	ast;
-	/**
-	* The issue that occurred.
-	*/
 	issue;
 	constructor(ast, issue, input, options) {
 		super(input, options);
@@ -7194,22 +3069,9 @@ const Encoding = class extends IssueNodeImpl {
 		this.issue = issue;
 	}
 };
-/**
-* Constructs a schema issue that points to a nested location.
-*
-* @stability stable
-* @category constructors
-* @since 4.0.0
-*/
 const Pointer = class extends IssueNodeImpl {
 	_tag = "Pointer";
-	/**
-	* The path to the location in the input that caused the issue.
-	*/
 	path;
-	/**
-	* The issue that occurred.
-	*/
 	issue;
 	constructor(path, issue) {
 		super();
@@ -7217,58 +3079,25 @@ const Pointer = class extends IssueNodeImpl {
 		this.issue = issue;
 	}
 };
-/**
-* Constructs a schema issue for a missing key or tuple index.
-*
-* @stability stable
-* @category constructors
-* @since 4.0.0
-*/
 const MissingKey = class extends IssueNodeImpl {
 	_tag = "MissingKey";
-	/**
-	* The metadata for the issue.
-	*/
 	annotations;
 	constructor(annotations) {
 		super();
 		this.annotations = annotations;
 	}
 };
-/**
-* Constructs a schema issue for an unexpected key or tuple index.
-*
-* @stability stable
-* @category constructors
-* @since 4.0.0
-*/
 const UnexpectedKey = class extends IssueNodeImpl {
 	_tag = "UnexpectedKey";
-	/**
-	* The schema that caused the issue.
-	*/
 	ast;
 	constructor(ast, input, options) {
 		super(input, options);
 		this.ast = ast;
 	}
 };
-/**
-* Constructs a schema issue that groups multiple child issues.
-*
-* @stability stable
-* @category constructors
-* @since 4.0.0
-*/
 const Composite = class extends IssueNodeImpl {
 	_tag = "Composite";
-	/**
-	* The schema that caused the issue.
-	*/
 	ast;
-	/**
-	* The issues that occurred.
-	*/
 	issues;
 	constructor(ast, issues, input, options) {
 		super(input, options);
@@ -7276,62 +3105,28 @@ const Composite = class extends IssueNodeImpl {
 		this.issues = issues;
 	}
 };
-/**
-* Constructs a schema issue for an input with an invalid runtime type.
-*
-* @stability stable
-* @category constructors
-* @since 4.0.0
-*/
 const InvalidType = class extends IssueNodeImpl {
 	_tag = "InvalidType";
-	/**
-	* The schema that caused the issue.
-	*/
 	ast;
 	constructor(ast, input, options) {
 		super(input, options);
 		this.ast = ast;
 	}
 };
-/**
-* Constructs a schema issue for a value that violates a constraint.
-*
-* @stability stable
-* @category constructors
-* @since 4.0.0
-*/
 const InvalidValue = class extends IssueNodeImpl {
 	_tag = "InvalidValue";
-	/**
-	* The metadata for the issue.
-	*/
 	annotations;
 	constructor(annotations, input, options) {
 		super(input, options);
 		this.annotations = annotations;
 	}
 };
-/** @internal */
 function makeCompositeAtKey(compositeAst, pointerKey, pointerIssue, compositeInput, parseOptions) {
 	return new Composite(compositeAst, [new Pointer([pointerKey], pointerIssue)], compositeInput, parseOptions);
 }
-/**
-* Constructs a schema issue for a value that matches no union member.
-*
-* @stability stable
-* @category constructors
-* @since 4.0.0
-*/
 const AnyOf = class extends IssueNodeImpl {
 	_tag = "AnyOf";
-	/**
-	* The schema that caused the issue.
-	*/
 	ast;
-	/**
-	* The issues that occurred.
-	*/
 	issues;
 	constructor(ast, issues, input, options) {
 		super(input, options);
@@ -7339,22 +3134,9 @@ const AnyOf = class extends IssueNodeImpl {
 		this.issues = issues;
 	}
 };
-/**
-* Constructs a schema issue for a value that matches multiple union members.
-*
-* @stability stable
-* @category constructors
-* @since 4.0.0
-*/
 const OneOf = class extends IssueNodeImpl {
 	_tag = "OneOf";
-	/**
-	* The schema that caused the issue.
-	*/
 	ast;
-	/**
-	* The schemas that were successful.
-	*/
 	successes;
 	constructor(ast, successes, input, options) {
 		super(input, options);
@@ -7368,13 +3150,11 @@ function makeFilterIssue(entry, input, options) {
 	const inner = typeof entry.issue === "string" ? new InvalidValue({ message: entry.issue }, input, options) : entry.issue;
 	return new Pointer(entry.path, inner);
 }
-/** @internal */
 function makeSingle(out, input, options) {
 	if (out === void 0) return;
 	if (typeof out === "boolean") return out ? void 0 : new InvalidValue(void 0, input, options);
 	return makeFilterIssue(out, input, options);
 }
-/** @internal */
 function normalizeFilterOutput(ast, out, input, options) {
 	if (Array.isArray(out)) {
 		if (!isReadonlyArrayNonEmpty(out)) return;
@@ -7383,7 +3163,6 @@ function normalizeFilterOutput(ast, out, input, options) {
 	return makeSingle(out, input, options);
 }
 // ../node_modules/.pnpm/effect@4.1.7/node_modules/effect/dist/internal/schema/cause.js
-/** @internal */
 function getSchemaIssue(cause) {
 	let issue;
 	for (const reason of cause.reasons) {
@@ -7392,7 +3171,6 @@ function getSchemaIssue(cause) {
 	}
 	return issue;
 }
-/** @internal */
 function getSchemaIssueOrThrow(cause, message) {
 	const issue = getSchemaIssue(cause);
 	if (issue === void 0) throw new Error(message, { cause });
@@ -7404,89 +3182,16 @@ const passthrough_$1 = /*#__PURE__*/ makeGetter({ _tag: "Passthrough" });
 function passthrough$1() {
 	return passthrough_$1;
 }
-/**
-* Creates a getter that applies a pure function to present values.
-*
-* **When to use**
-*
-* Use when you need a schema getter for a pure, infallible transformation
-* between types.
-* - Building encode/decode pairs for `Schema.decodeTo`.
-*
-* **Details**
-*
-* - This is the most commonly used constructor.
-* - Transforms `Some(e)` to `Some(f(e))` and leaves `None` unchanged.
-* - Skips `None` inputs — only called when a value is present.
-* - Never fails.
-*
-* **Example** (Transforming strings to numbers)
-*
-* ```ts import.meta.vitest
-* import { Schema, SchemaGetter } from "effect"
-*
-* const NumberFromString = Schema.String.pipe(
-*   Schema.decodeTo(Schema.Number, {
-*     decode: SchemaGetter.transform((s) => Number(s)),
-*     encode: SchemaGetter.transform((n) => String(n))
-*   })
-* )
-* Schema.decodeSync(NumberFromString)("42") // => 42
-* ```
-*
-* @see {@link transformEffect} when the transformation returns an `Effect`
-* @see {@link transformOptional} when you need to handle `None` inputs
-* @see {@link passthrough} when no transformation is needed
-*
-* @stability stable
-* @category transforming
-* @since 4.0.0
-*/
 function transform$1(f) {
 	return makeGetter({
 		_tag: "Transform",
 		transform: f
 	});
 }
-/**
-* Coerces any value to a `number` using the global `Number()` constructor.
-*
-* **When to use**
-*
-* Use when you need a schema getter to coerce a present encoded value to a
-* number with `Number()`.
-*
-* **Details**
-*
-* The getter is pure, never fails, and delegates to `globalThis.Number`. It may
-* produce `NaN` for non-numeric inputs.
-*
-* **Example** (Coercing to a number)
-*
-* ```ts import.meta.vitest
-* import { Effect, Option, SchemaGetter } from "effect"
-*
-* const toNumber = SchemaGetter.Number<string>()
-* Effect.runSync(SchemaGetter.run(toNumber, Option.some("42"), {})) // => Option.some(42)
-* ```
-*
-* @see {@link transformEffect} for effectful or validated number parsing
-*
-* @stability stable
-* @category converting
-* @since 4.0.0
-*/
 function Number$3() {
 	return transform$1(globalThis.Number);
 }
 // ../node_modules/.pnpm/effect@4.1.7/node_modules/effect/dist/SchemaTransformation.js
-/**
-* Constructs schema middleware from its decode and encode functions.
-*
-* @stability stable
-* @category constructors
-* @since 4.0.0
-*/
 const Middleware = class extends Class$2 {
 	_tag = "Middleware";
 	decode;
@@ -7501,13 +3206,6 @@ const Middleware = class extends Class$2 {
 	}
 };
 const TypeId$5 = "~effect/SchemaTransformation/Transformation";
-/**
-* Constructs a bidirectional schema transformation from its decode and encode getters.
-*
-* @stability stable
-* @category constructors
-* @since 4.0.0
-*/
 const Transformation = class extends Class$2 {
 	[TypeId$5] = TypeId$5;
 	_tag = "Transformation";
@@ -7522,116 +3220,13 @@ const Transformation = class extends Class$2 {
 		return new Transformation(this.encode, this.decode);
 	}
 };
-/**
-* Returns `true` if `u` is a `Transformation` instance.
-*
-* **When to use**
-*
-* Use to check whether a value is already a schema transformation before
-* wrapping it.
-*
-* **Details**
-*
-* - Pure predicate, no side effects.
-* - Acts as a TypeScript type guard.
-*
-* **Example** (Checking a value)
-*
-* ```ts import.meta.vitest
-* import { SchemaTransformation } from "effect"
-*
-* SchemaTransformation.isTransformation(SchemaTransformation.trim()) // => true
-* SchemaTransformation.isTransformation({ decode: null, encode: null }) // => false
-* ```
-*
-* @see {@link Transformation}
-* @see {@link makeTransformation}
-*
-* @stability stable
-* @category guards
-* @since 4.0.0
-*/
 function isTransformation(u) {
 	return hasProperty(u, TypeId$5) && u[TypeId$5] === TypeId$5;
 }
-/**
-* Constructs a `Transformation` from an object with `decode` and `encode`
-* `Getter`s. If the input is already a `Transformation`, returns it as-is.
-*
-* **When to use**
-*
-* Use when you already have schema getter instances and want to pair them into
-* a schema transformation.
-* - You want idempotent wrapping (won't double-wrap).
-*
-* **Details**
-*
-* - Returns the input unchanged if it is already a `Transformation`.
-*
-* **Example** (Wrapping existing getters)
-*
-* ```ts import.meta.vitest
-* import { SchemaGetter, SchemaTransformation } from "effect"
-*
-* const t = SchemaTransformation.makeTransformation({
-*   decode: SchemaGetter.transform<number, string>((s) => Number(s)),
-*   encode: SchemaGetter.transform<string, number>((n) => String(n))
-* })
-* t._tag // => "Transformation"
-* ```
-*
-* @see {@link transform} — simpler constructor from pure functions
-* @see {@link transformEffect} — constructor from effectful functions
-* @see {@link Transformation}
-*
-* @stability stable
-* @category constructors
-* @since 3.10.0
-*/
 const makeTransformation = (options) => {
 	if (isTransformation(options)) return options;
 	return new Transformation(options.decode, options.encode);
 };
-/**
-* Creates a `Transformation` from pure (sync, infallible) decode and encode
-* functions.
-*
-* **When to use**
-*
-* Use when you need an infallible schema transformation that does not require
-* Effect services.
-*
-* **Details**
-*
-* - Each function receives the input and returns the output directly.
-* - Skips `None` inputs (missing keys) — functions are only called on present values.
-* - Does not allocate Effects internally; uses optimized sync path.
-*
-* **Example** (Converting between cents and dollars)
-*
-* ```ts import.meta.vitest
-* import { Schema, SchemaTransformation } from "effect"
-*
-* const CentsFromDollars = Schema.Number.pipe(
-*   Schema.decodeTo(
-*     Schema.Number,
-*     SchemaTransformation.transform({
-*       decode: (dollars) => dollars * 100,
-*       encode: (cents) => cents / 100
-*     })
-*   )
-* )
-* Schema.decodeSync(CentsFromDollars)(2.5) // => 250
-* ```
-*
-* @see {@link transformEffect} — for fallible or effectful transformations
-* @see {@link transformOptional} — for transformations that handle missing keys
-* @see {@link passthrough} — when no conversion is needed
-*
-* @stability stable
-* @category transforming
-* @since 3.10.0
-*/
 function transform(options) {
 	return new Transformation(transform$1(options.decode), transform$1(options.encode));
 }
@@ -7639,150 +3234,18 @@ const passthrough_ = /*#__PURE__*/ new Transformation(/*#__PURE__*/ passthrough$
 function passthrough() {
 	return passthrough_;
 }
-/**
-* Decodes a `string` into a `number` and encodes a `number` back to a
-* `string`.
-*
-* **When to use**
-*
-* Use when you need a schema transformation to parse numeric strings from APIs,
-* form data, or URL parameters.
-*
-* **Details**
-*
-* Decoding coerces the string to a number like `Number(s)`. Encoding coerces
-* the number to a string like `String(n)`, except that negative zero is
-* preserved as `"-0"`. This does not validate that the result is finite;
-* combine with `Schema.Finite` or `Schema.Int` for stricter checks.
-*
-* **Example** (Converting a string to a number)
-*
-* ```ts import.meta.vitest
-* import { Schema, SchemaTransformation } from "effect"
-*
-* const schema = Schema.String.pipe(
-*   Schema.decodeTo(Schema.Number, SchemaTransformation.numberFromString)
-* )
-* Schema.decodeSync(schema)("42") // => 42
-* ```
-*
-* @see {@link bigintFromString}
-* @see {@link transform}
-*
-* @stability stable
-* @category converting
-* @since 4.0.0
-*/
 const numberFromString = /*#__PURE__*/ new Transformation(/*#__PURE__*/ Number$3(), /*#__PURE__*/ transform$1((n) => Object.is(n, -0) ? "-0" : globalThis.String(n)));
 // ../node_modules/.pnpm/effect@4.1.7/node_modules/effect/dist/SchemaAST.js
-/**
-* Represents Effect schemas as runtime trees.
-*
-* Every `Schema` has an AST made from nodes for declarations, primitives,
-* literals, arrays, objects, unions, suspended schemas, checks, annotations,
-* encoding links, and parsing context. Most users work with the higher-level
-* `Schema` module. Use `SchemaAST` when you need to inspect schema nodes, build
-* ASTs programmatically, change encoded or decoded views, collect issues, or
-* run low-level schema checks.
-*
-* @stability stable
-* @since 4.0.0
-*/
 function makeGuard(tag) {
 	return (ast) => ast._tag === tag;
 }
-/**
-* Narrows an {@link AST} to {@link Declaration}.
-*
-* **When to use**
-*
-* Use to recognize declaration AST nodes before running declaration-specific
-* handling.
-*
-* @see {@link Declaration} for the AST node type narrowed by this guard
-*
-* @stability stable
-* @category guards
-* @since 3.10.0
-*/
 const isDeclaration = /*#__PURE__*/ makeGuard("Declaration");
-/**
-* Narrows an {@link AST} to {@link Never}.
-*
-* **When to use**
-*
-* Use to detect the AST node for a schema that can never match before handling
-* other schema variants.
-*
-* @see {@link Never} for the AST node type narrowed by this guard
-* @see {@link never} for the singleton `Never` AST instance
-*
-* @stability stable
-* @category guards
-* @since 4.0.0
-*/
 const isNever = /*#__PURE__*/ makeGuard("Never");
-/**
-* Narrows an {@link AST} to {@link Literal}.
-*
-* **When to use**
-*
-* Use to recognize exact string, number, boolean, or bigint literal AST nodes.
-*
-* @see {@link Literal} for the AST node type narrowed by this guard
-* @see {@link LiteralValue} for the values stored by literal nodes
-*
-* @stability stable
-* @category guards
-* @since 3.10.0
-*/
 const isLiteral = /*#__PURE__*/ makeGuard("Literal");
-/**
-* Narrows an {@link AST} to {@link UniqueSymbol}.
-*
-* @stability stable
-* @category guards
-* @since 3.10.0
-*/
 const isUniqueSymbol = /*#__PURE__*/ makeGuard("UniqueSymbol");
-/**
-* Narrows an {@link AST} to {@link Arrays}.
-*
-* **When to use**
-*
-* Use to recognize array-like AST nodes before reading their element, rest, or
-* mutability metadata.
-*
-* @see {@link Arrays} for the AST node type narrowed by this guard
-*
-* @stability stable
-* @category guards
-* @since 4.0.0
-*/
 const isArrays = /*#__PURE__*/ makeGuard("Arrays");
-/**
-* Narrows an {@link AST} to {@link Objects}.
-*
-* @stability stable
-* @category guards
-* @since 4.0.0
-*/
 const isObjects = /*#__PURE__*/ makeGuard("Objects");
-/**
-* Narrows an {@link AST} to {@link Suspend}.
-*
-* @stability stable
-* @category guards
-* @since 3.10.0
-*/
 const isSuspend = /*#__PURE__*/ makeGuard("Suspend");
-/**
-* Constructs a {@link Link}.
-*
-* @stability stable
-* @category constructors
-* @since 4.0.0
-*/
 const Link = class {
 	to;
 	transformation;
@@ -7791,19 +3254,10 @@ const Link = class {
 		this.transformation = transformation;
 	}
 };
-/** @internal */
 const defaultParseOptions = {};
-/**
-* Constructs a {@link Context}.
-*
-* @stability stable
-* @category constructors
-* @since 4.0.0
-*/
 const Context = class {
 	isOptional;
 	isMutable;
-	/** Used for constructor default values (e.g. `withConstructorDefault` API) */
 	constructorDefault;
 	annotations;
 	constructor(isOptional, isMutable, constructorDefault = void 0, annotations = void 0) {
@@ -7837,22 +3291,11 @@ function flipChecks(ast) {
 		encoding: void 0
 	});
 }
-/**
-* Constructs a {@link Declaration}.
-*
-* @stability stable
-* @category constructors
-* @since 4.0.0
-*/
 const Declaration = class extends ASTNodeImpl {
 	_tag = "Declaration";
 	typeParameters;
 	run;
 	encodingChecks;
-	/**
-	* Parser factory {@link flip} swaps in, so a declaration can behave
-	* differently when encoding. `undefined` reuses `run`.
-	*/
 	encodingRun;
 	constructor(typeParameters, run, annotations, checks, encoding, context, encodingChecks, encodingRun) {
 		super(annotations, checks, encoding, context);
@@ -7861,7 +3304,6 @@ const Declaration = class extends ASTNodeImpl {
 		this.encodingChecks = encodingChecks;
 		this.encodingRun = encodingRun;
 	}
-	/** @internal */
 	getParser() {
 		let run;
 		return (input, options) => {
@@ -7874,7 +3316,6 @@ const Declaration = class extends ASTNodeImpl {
 			}
 		};
 	}
-	/** @internal */
 	recur(recur) {
 		const typeParameters = mapOrSame(this.typeParameters, recur);
 		return typeParameters === this.typeParameters ? this : copy(this, {
@@ -7882,7 +3323,6 @@ const Declaration = class extends ASTNodeImpl {
 			encoding: void 0
 		});
 	}
-	/** @internal */
 	flip(recur) {
 		const out = flipChecks(this.recur(recur));
 		return this.run === this.encodingRun ? out : copy(out, {
@@ -7891,53 +3331,22 @@ const Declaration = class extends ASTNodeImpl {
 			encoding: void 0
 		});
 	}
-	/** @internal */
 	getExpected() {
 		const expected = this.annotations?.expected;
 		if (typeof expected === "string") return expected;
 		return "<Declaration>";
 	}
 };
-/**
-* Constructs a {@link Unknown}.
-*
-* @stability stable
-* @category constructors
-* @since 4.0.0
-*/
 const Unknown = class extends ASTNodeImpl {
 	_tag = "Unknown";
-	/** @internal */
 	getParser() {
 		return fromRefinement(this, isUnknown);
 	}
-	/** @internal */
 	getExpected() {
 		return "unknown";
 	}
 };
-/**
-* Provides the singleton {@link Unknown} AST instance.
-*
-* **When to use**
-*
-* Use when you need the reusable AST singleton for a schema node that accepts
-* every value while keeping parsed values opaque.
-*
-* @see {@link any} for the singleton that accepts every value as `any`
-*
-* @stability stable
-* @category constructors
-* @since 4.0.0
-*/
 const unknown = /*#__PURE__*/ new Unknown();
-/**
-* Constructs a {@link Literal}.
-*
-* @stability stable
-* @category constructors
-* @since 4.0.0
-*/
 const Literal$1 = class extends ASTNodeImpl {
 	_tag = "Literal";
 	literal;
@@ -7946,23 +3355,18 @@ const Literal$1 = class extends ASTNodeImpl {
 		if (typeof literal === "number" && !globalThis.Number.isFinite(literal)) throw new Error(`A numeric literal must be finite, got ${format$1(literal)}`);
 		this.literal = literal;
 	}
-	/** @internal */
 	getParser() {
 		return fromConst(this, this.literal);
 	}
-	/** @internal */
 	matchPart(s, _options) {
 		return s === globalThis.String(this.literal) ? this.literal : void 0;
 	}
-	/** @internal */
 	toCodecJson() {
 		return typeof this.literal === "bigint" ? literalToString(this) : this;
 	}
-	/** @internal */
 	toCodecStringTree() {
 		return typeof this.literal === "string" ? this : literalToString(this);
 	}
-	/** @internal */
 	getExpected() {
 		return typeof this.literal === "string" ? JSON.stringify(this.literal) : globalThis.String(this.literal);
 	}
@@ -7971,62 +3375,28 @@ function literalToString(ast) {
 	const literalAsString = globalThis.String(ast.literal);
 	return replaceEncoding(ast, [new Link(new Literal$1(literalAsString), new Transformation(transform$1(() => ast.literal), transform$1(() => literalAsString)))]);
 }
-/**
-* Constructs a {@link String}.
-*
-* @stability stable
-* @category constructors
-* @since 4.0.0
-*/
 const String$2 = class extends ASTNodeImpl {
 	_tag = "String";
-	/** @internal */
 	getParser() {
 		return fromRefinement(this, isString$1);
 	}
-	/** @internal */
 	matchPart(s, options) {
 		const checks = this.checks;
 		return checks && !options.disableChecks && collectIssues(checks, s, void 0, this, options) ? void 0 : s;
 	}
-	/** @internal */
 	getExpected() {
 		return "string";
 	}
 };
-/**
-* Provides the singleton {@link String} AST instance.
-*
-* **When to use**
-*
-* Use as the shared `SchemaAST` node for unconstrained JavaScript strings.
-*
-* @see {@link String} for the AST node class
-* @see {@link isString} for narrowing an AST to a string node
-*
-* @stability stable
-* @category constructors
-* @since 4.0.0
-*/
 const string = /*#__PURE__*/ new String$2();
-/**
-* Constructs a {@link Number}.
-*
-* @stability stable
-* @category constructors
-* @since 4.0.0
-*/
 const Number$2 = class extends ASTNodeImpl {
 	_tag = "Number";
-	/** @internal */
 	getParser() {
 		return fromRefinement(this, isNumber);
 	}
-	/** @internal */
 	matchKey(s, options) {
 		return this._match(isStringNumberRegExp, s, options);
 	}
-	/** @internal */
 	matchPart(s, options) {
 		return this._match(isStringFiniteRegExp, s, options);
 	}
@@ -8036,17 +3406,14 @@ const Number$2 = class extends ASTNodeImpl {
 		if (options.disableChecks || !this.checks) return value;
 		return collectIssues(this.checks, value, void 0, this, options) ? void 0 : value;
 	}
-	/** @internal */
 	toCodecJson() {
 		if (this.checks && (hasCheck(this.checks, "effect/schema/isFinite") || hasCheck(this.checks, "effect/schema/isInt"))) return this;
 		return replaceEncoding(this, [numberToJson]);
 	}
-	/** @internal */
 	toCodecStringTree() {
 		if (this.toCodecJson() === this) return replaceEncoding(this, [finiteToString]);
 		return replaceEncoding(this, [numberToString]);
 	}
-	/** @internal */
 	getExpected() {
 		return "number";
 	}
@@ -8054,63 +3421,17 @@ const Number$2 = class extends ASTNodeImpl {
 function hasCheck(checks, id) {
 	return checks.some((check) => check.annotations?.representation?.id === id || check._tag === "FilterGroup" && hasCheck(check.checks, id));
 }
-/**
-* Provides the singleton {@link Number} AST instance.
-*
-* **When to use**
-*
-* Use when you need the canonical `SchemaAST` node for schemas that accept any
-* JavaScript number value.
-*
-* @see {@link Number} for the AST node class and serialization behavior
-* @see {@link Literal} for exact finite numeric literal AST nodes
-*
-* @stability stable
-* @category constructors
-* @since 4.0.0
-*/
 const number = /*#__PURE__*/ new Number$2();
-/**
-* Constructs a {@link Boolean}.
-*
-* @stability stable
-* @category constructors
-* @since 4.0.0
-*/
 const Boolean$2 = class extends ASTNodeImpl {
 	_tag = "Boolean";
-	/** @internal */
 	getParser() {
 		return fromRefinement(this, isBoolean);
 	}
-	/** @internal */
 	getExpected() {
 		return "boolean";
 	}
 };
-/**
-* Provides the singleton {@link Boolean} AST instance.
-*
-* **When to use**
-*
-* Use to reuse the standard AST node that accepts either `true` or `false` when
-* constructing schema ASTs directly.
-*
-* @see {@link Boolean} for the AST node class
-* @see {@link Literal} for exact boolean literal AST nodes
-*
-* @stability stable
-* @category constructors
-* @since 4.0.0
-*/
 const boolean = /*#__PURE__*/ new Boolean$2();
-/**
-* Constructs a {@link Arrays}.
-*
-* @stability stable
-* @category constructors
-* @since 4.0.0
-*/
 const Arrays = class extends ASTNodeImpl {
 	_tag = "Arrays";
 	isMutable;
@@ -8129,7 +3450,6 @@ const Arrays = class extends ASTNodeImpl {
 		if (hasOptional && rest.length > 1) throw new Error("A required element cannot follow an optional element. ts(1257)");
 		for (let i = 1; i < rest.length; i++) if (isOptional(rest[i])) throw new Error("An optional element cannot follow a rest element. ts(1266)");
 	}
-	/** @internal */
 	getParser(compile, compileField = compile) {
 		const ast = this;
 		let elements;
@@ -8201,22 +3521,18 @@ const Arrays = class extends ASTNodeImpl {
 			}
 		};
 	}
-	/** @internal */
 	recur(recur) {
 		const elements = mapOrSame(this.elements, recur);
 		const rest = mapOrSame(this.rest, recur);
 		return elements === this.elements && rest === this.rest ? this : new Arrays(this.isMutable, elements, rest, this.annotations, this.checks, void 0, this.context, this.encodingChecks);
 	}
-	/** @internal */
 	flip(recur) {
 		return flipChecks(this.recur(recur));
 	}
-	/** @internal */
 	getExpected() {
 		return "array";
 	}
 };
-/** @internal */
 function stepArray(s, item, exit, i) {
 	if (exit._tag === "Failure") return wrapPropertyKeyIssue(s, s.ast, i, exit);
 	const value = isSameExit(exit) ? item : exit[args];
@@ -8238,7 +3554,6 @@ const parseArrayOptions = {
 	},
 	step: stepArray
 };
-/** @internal */
 const parseArray = /*#__PURE__*/ iterateEager()(parseArrayOptions);
 const parseArrayConcurrent = /*#__PURE__*/ iterateConcurrent()(parseArrayOptions);
 const wrapPropertyKeyIssue = (s, ast, key, exit) => {
@@ -8251,18 +3566,7 @@ const wrapPropertyKeyIssue = (s, ast, key, exit) => {
 		else s.issues = [pointer];
 	} else return fail$2(new Composite(ast, [pointer], s.input, s.options));
 };
-/**
-* floating point or integer, with optional exponent
-*
-* The mantissa alternation keeps rejection linear: `\d*\.?\d+` retries
-* every split of a long digit run.
-* @internal
-*/
 const FINITE_PATTERN = "[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+)(?:[Ee][+-]?\\d+)?";
-/**
-* Returns the object keys that match the index signature parameter schema.
-* @internal
-*/
 function getIndexSignatureKeys(input, parameter, options = defaultParseOptions) {
 	let stringKeys;
 	let symbolKeys;
@@ -8278,13 +3582,6 @@ function getIndexSignatureKeys(input, parameter, options = defaultParseOptions) 
 	}
 	return go(parameterFromPropertyKey(toEncoded(parameter)));
 }
-/**
-* Constructs a {@link PropertySignature}.
-*
-* @stability stable
-* @category constructors
-* @since 4.0.0
-*/
 const PropertySignature = class {
 	name;
 	type;
@@ -8317,13 +3614,6 @@ function isIndexSignatureParameterEncodedSide(ast) {
 function isIndexSignatureParameter(ast) {
 	return isIndexSignatureParameterSide(ast) && isIndexSignatureParameterEncodedSide(ast);
 }
-/**
-* Constructs a {@link IndexSignature}.
-*
-* @stability stable
-* @category constructors
-* @since 4.0.0
-*/
 const IndexSignature = class {
 	parameter;
 	type;
@@ -8334,13 +3624,6 @@ const IndexSignature = class {
 		if (isOptional(type) || type.encoding !== void 0 && isOptional(toEncoded(type))) throw new Error("Cannot use `Schema.optionalKey` or `Schema.optional` with index signatures. Index signatures already allow keys to be absent; use `Schema.UndefinedOr` to allow `undefined` values.");
 	}
 };
-/**
-* Constructs a {@link Objects}.
-*
-* @stability stable
-* @category constructors
-* @since 4.0.0
-*/
 const Objects = class extends ASTNodeImpl {
 	_tag = "Objects";
 	propertySignatures;
@@ -8352,7 +3635,6 @@ const Objects = class extends ASTNodeImpl {
 		this.indexSignatures = indexSignatures;
 		this.encodingChecks = encodingChecks;
 	}
-	/** @internal */
 	getParser(compile, compileField = compile) {
 		const ast = this;
 		const hasProperties = ast.propertySignatures.length;
@@ -8521,7 +3803,6 @@ const Objects = class extends ASTNodeImpl {
 			return succeed(out);
 		};
 	}
-	/** @internal */
 	recur(recur, recurParameter = recur) {
 		const props = mapOrSame(this.propertySignatures, (ps) => {
 			const t = recur(ps.type);
@@ -8538,17 +3819,14 @@ const Objects = class extends ASTNodeImpl {
 			encoding: void 0
 		});
 	}
-	/** @internal */
 	flip(recur) {
 		return flipChecks(this.recur(recur));
 	}
-	/** @internal */
 	getExpected() {
 		if (this.propertySignatures.length === 0 && this.indexSignatures.length === 0) return "object | array";
 		return "object";
 	}
 };
-/** @internal */
 function stepProperty(s, p, exit) {
 	if (exit._tag === "Failure") return wrapPropertyKeyIssue(s, s.ast, p.name, exit);
 	if (isSameExit(exit)) return;
@@ -8576,7 +3854,6 @@ const parsePropertiesOptions = {
 	},
 	step: stepProperty
 };
-/** @internal */
 const parseProperties = /*#__PURE__*/ iterateEager()(parsePropertiesOptions);
 const parsePropertiesConcurrent = /*#__PURE__*/ iterateConcurrent()(parsePropertiesOptions);
 function combineChecks(a, b) {
@@ -8584,21 +3861,17 @@ function combineChecks(a, b) {
 	if (!b) return a;
 	return [...a, ...b];
 }
-/** @internal */
 function struct(fields, checks, annotations) {
 	return new Objects(ownEnumerableKeys(fields).map((key) => {
 		return new PropertySignature(key, fields[key].ast);
 	}), [], annotations, checks);
 }
-/** @internal */
 function getAST(self) {
 	return self.ast;
 }
-/** @internal */
 function union(members, options, checks) {
 	return new Union$1(members.map(getAST), options, void 0, checks);
 }
-/** @internal */
 const toCandidate = /*#__PURE__*/ memoizeIdempotent((ast) => {
 	while (true) {
 		if (isSuspend(ast)) return unknown;
@@ -8652,7 +3925,6 @@ function getCandidateTypes(ast) {
 		];
 	}
 }
-/** @internal */
 function collectSentinels(ast) {
 	switch (ast._tag) {
 		default: return [];
@@ -8699,14 +3971,8 @@ const candidateIndexCache = /*#__PURE__*/ new WeakMap();
 const emptyCandidates = /*#__PURE__*/ Object.freeze([]);
 const getRuntimeType = (input) => input === null ? "null" : Array.isArray(input) ? "array" : typeof input;
 const objectPrototypeKeys = /*#__PURE__*/ new Set(Reflect.ownKeys(Object.prototype)).add("__proto__");
-/**
-* Fields named after `Object.prototype` members must be own properties.
-*
-* @internal
-*/
 const requiresOwnProperty = (key) => objectPrototypeKeys.has(typeof key === "number" ? globalThis.String(key) : key);
 const hasPropertySignature = (input, key) => Object.hasOwn(input, key) || key in input && !requiresOwnProperty(key);
-/** @internal */
 function getCandidateIndex(types) {
 	let index = candidateIndexCache.get(types);
 	if (index) return index;
@@ -8809,13 +4075,6 @@ function getCandidateIndex(types) {
 	candidateIndexCache.set(types, index);
 	return index;
 }
-/**
-* Constructs a {@link Union}.
-*
-* @stability stable
-* @category constructors
-* @since 4.0.0
-*/
 const Union$1 = class extends ASTNodeImpl {
 	_tag = "Union";
 	types;
@@ -8827,7 +4086,6 @@ const Union$1 = class extends ASTNodeImpl {
 		this.options = options;
 		this.encodingChecks = encodingChecks;
 	}
-	/** @internal */
 	getParser(compile, compileField) {
 		const ast = this;
 		const isConstructor = compileField !== void 0;
@@ -8846,7 +4104,6 @@ const Union$1 = class extends ASTNodeImpl {
 			return parseUnionCandidates(ast, parser, candidates, input, options);
 		};
 	}
-	/** @internal */
 	recur(recur) {
 		const types = mapOrSame(this.types, recur);
 		return types === this.types ? this : copy(this, {
@@ -8854,18 +4111,15 @@ const Union$1 = class extends ASTNodeImpl {
 			encoding: void 0
 		});
 	}
-	/** @internal */
 	flip(recur) {
 		return flipChecks(this.recur(recur));
 	}
-	/** @internal */
 	matchPart(s, options) {
 		for (const type of this.types) {
 			const out = type.matchPart(s, options);
 			if (out !== void 0) return out;
 		}
 	}
-	/** @internal */
 	getExpected(getExpected) {
 		const expected = this.annotations?.expected;
 		if (typeof expected === "string") return expected;
@@ -8962,20 +4216,10 @@ function memoizeThunk(thunk) {
 	let ast;
 	return () => ast ??= thunk();
 }
-/**
-* Constructs a {@link Filter}.
-*
-* @stability stable
-* @category constructors
-* @since 4.0.0
-*/
 const Filter = class extends Class$2 {
 	_tag = "Filter";
 	run;
 	annotations;
-	/**
-	* Whether the parsing process should be aborted after this check has failed.
-	*/
 	aborted;
 	constructor(run, annotations = void 0, aborted = false) {
 		super();
@@ -8996,13 +4240,6 @@ const Filter = class extends Class$2 {
 		return new FilterGroup([this, other], annotations);
 	}
 };
-/**
-* Constructs a {@link FilterGroup}.
-*
-* @stability stable
-* @category constructors
-* @since 4.0.0
-*/
 const FilterGroup = class extends Class$2 {
 	_tag = "FilterGroup";
 	checks;
@@ -9022,11 +4259,9 @@ const FilterGroup = class extends Class$2 {
 		return new FilterGroup([this, other], annotations);
 	}
 };
-/** @internal */
 function makeFilter$1(filter, annotations, aborted = false) {
 	return new Filter((input, ast, options) => normalizeFilterOutput(ast, filter(input, ast, options), input, options), annotations, aborted);
 }
-/** @internal */
 function isFinite(annotations) {
 	return makeFilter$1((n) => globalThis.Number.isFinite(n), {
 		expected: "a finite number",
@@ -9040,47 +4275,6 @@ function isFinite(annotations) {
 	});
 }
 const numberToJson = /*#__PURE__*/ new Link(/*#__PURE__*/ new Union$1([/* @__PURE__ */ appendChecks(number, [/*#__PURE__*/ isFinite()]), nonFiniteLiterals]), /*#__PURE__*/ new Transformation(/*#__PURE__*/ Number$3(), /*#__PURE__*/ transform$1((n) => globalThis.Number.isFinite(n) ? n : globalThis.String(n))));
-/**
-* Creates a {@link Filter} that validates strings by running `RegExp.test`.
-*
-* **When to use**
-*
-* Use when string validation should be represented as a schema `Filter` backed
-* by a regular expression.
-*
-* **Details**
-*
-* The filter can be used with `Schema.check` or attached directly to a
-* `String` AST node through checks. The regular expression is cloned and its
-* `lastIndex` is reset before each test, so global and sticky expressions are
-* deterministic and the provided regular expression is not mutated. The
-* regular expression source is stored in annotations for serialization and
-* arbitrary generation.
-*
-* **Gotchas**
-*
-* Arbitrary metadata preserves both `regExp.source` and `regExp.flags`.
-* Implementations that cannot consume all flags may still use the source as a
-* generation hint because the Schema filter validates every generated value.
-* JSON Schema has no way to carry JavaScript regular-expression flags. Unless
-* annotations provide `toJsonSchema`, the RegExp constraint is omitted from
-* JSON Schema export.
-*
-* **Example** (Validating an email pattern)
-*
-* ```ts import.meta.vitest
-* import { SchemaAST } from "effect"
-*
-* const emailFilter = SchemaAST.isPattern(/^[^@]+@[^@]+$/)
-* emailFilter.run("alice@example.com", SchemaAST.string, {}) // => undefined
-* emailFilter.run("invalid", SchemaAST.string, {})?._tag // => "InvalidValue"
-* ```
-*
-* @see {@link Filter}
-* @stability stable
-* @category constructors
-* @since 4.0.0
-*/
 function isPattern(regExp, annotations) {
 	const copy = new globalThis.RegExp(regExp);
 	const payload = {
@@ -9110,7 +4304,6 @@ function copyBody(ast, changes) {
 	bodyOwners.set(out, getContextOwner(ast));
 	return out;
 }
-/** @internal */
 function getContextOwner(ast) {
 	const existing = bodyOwners.get(ast);
 	if (existing !== void 0) return existing;
@@ -9119,22 +4312,18 @@ function getContextOwner(ast) {
 	bodyOwners.set(ast, owner);
 	return owner;
 }
-/** @internal */
 function replaceEncoding(ast, encoding) {
 	return ast.encoding === encoding ? ast : copyBody(ast, { encoding });
 }
-/** @internal */
 function replaceContext(ast, context) {
 	if (ast.context === context) return ast;
 	const owner = getContextOwner(ast);
 	if (owner.context === context && owner.encoding === ast.encoding) return owner;
 	return copyBody(ast, { context });
 }
-/** @internal */
 function getLastEncoding(ast) {
 	return ast.encoding ? getLastEncoding(ast.encoding[ast.encoding.length - 1].to) : ast;
 }
-/** @internal */
 function annotate(ast, annotations) {
 	if (ast.checks) return replaceChecks(ast, mapLast(ast.checks, (check) => check.annotate(annotations)));
 	return copy(ast, { annotations: {
@@ -9142,17 +4331,14 @@ function annotate(ast, annotations) {
 		...annotations
 	} });
 }
-/** @internal */
 function replaceChecks(ast, checks) {
 	if (ast._tag === "Suspend" && checks) throw new Error("Cannot add checks to Suspend");
 	if (ast.checks === checks) return ast;
 	return copy(ast, { checks });
 }
-/** @internal */
 function appendChecks(ast, checks) {
 	return replaceChecks(ast, combineChecks(ast.checks, checks));
 }
-/** @internal */
 function mapLink(link, f) {
 	const to = f(link.to);
 	return to === link.to ? link : new Link(to, link.transformation);
@@ -9168,7 +4354,6 @@ function mapLast(items, f) {
 function updateLastLink(encoding, f) {
 	return mapLast(encoding, (link) => mapLink(link, f));
 }
-/** @internal */
 function applyToSelfOrLastLinkEncodingIdempotent(f, options) {
 	function out(ast) {
 		if (ast.encoding) {
@@ -9200,56 +4385,21 @@ function mapOrSame(as, f) {
 function updateContext(ast, optional = isOptional(ast), mutable = isMutable(ast), constructorDefault = ast.context?.constructorDefault, annotations = ast.context?.annotations) {
 	return replaceContext(ast, new Context(optional, mutable, constructorDefault, annotations));
 }
-/** @internal */
 function annotateKey(ast, annotations) {
 	return updateContext(ast, void 0, void 0, void 0, ast.context ? {
 		...ast.context.annotations,
 		...annotations
 	} : annotations);
 }
-/** @internal */
 function withConstructorDefault$1(ast, defaultValue) {
 	return updateContext(ast, void 0, void 0, defaultValue);
 }
-/**
-* Attaches a `Transformation` to the `to` AST, making it decode from the
-* `from` AST and encode back to it.
-*
-* **Details**
-*
-* This is the low-level primitive behind `Schema.decodeTo`. It appends a
-* {@link Link} to the `to` node's encoding chain.
-*
-* - Returns a new AST with the same type as `to`.
-*
-* @see {@link Link}
-* @see {@link Encoding}
-* @see {@link flip}
-* @stability stable
-* @category transforming
-* @since 4.0.0
-*/
 function decodeTo$1(from, to, transformation) {
 	return appendTransformation(from, transformation, to);
 }
-/**
-* Returns `true` if the AST node represents an optional property.
-*
-* **Details**
-*
-* Checks `ast.context?.isOptional`. Defaults to `false` when no
-* {@link Context} is set.
-*
-* @see `Schema.optionalKey`
-* @see {@link Context}
-* @stability stable
-* @category predicates
-* @since 4.0.0
-*/
 function isOptional(ast) {
 	return ast.context?.isOptional ?? false;
 }
-/** @internal */
 function isMutable(ast) {
 	return ast.context?.isMutable ?? false;
 }
@@ -9300,32 +4450,6 @@ const encoded = /*#__PURE__*/ new WeakSet();
 const reprojected = /*#__PURE__*/ new WeakSet();
 const flippedFrom = /*#__PURE__*/ new WeakMap();
 const flippedThunks = /*#__PURE__*/ new WeakMap();
-/**
-* Strips all encoding transformations from an AST, returning the decoded
-* (type-level) representation.
-*
-* **Details**
-*
-* - Memoized: same input reference → same output reference.
-* - Recursively walks into composite nodes ({@link Arrays}, {@link Objects},
-*   {@link Union}, {@link Suspend}).
-*
-* **Example** (Getting the type AST)
-*
-* ```ts import.meta.vitest
-* import { Schema, SchemaAST } from "effect"
-*
-* const schema = Schema.NumberFromString
-* const typeAst = SchemaAST.toType(schema.ast)
-* typeAst._tag // => "Number"
-* ```
-*
-* @see {@link toEncoded}
-* @see {@link flip}
-* @stability stable
-* @category transforming
-* @since 4.0.0
-*/
 const toType = (ast) => flippedFrom.has(ast) ? toFlippedType(ast) : stripEncoding(ast);
 const toFlippedType = /*#__PURE__*/ memoize((ast) => {
 	const source = flippedFrom.get(ast);
@@ -9363,33 +4487,6 @@ function projectType(ast) {
 	});
 	return type === ast && hasDirectionalParser(type) && flippedFrom.has(ast) ? copy(type, {}) : type;
 }
-/**
-* Returns the encoded (wire-format) AST by flipping and then stripping
-* encodings.
-*
-* **Details**
-*
-* Equivalent to `toType(flip(ast))`. This gives you the AST that describes
-* the shape of the serialized/encoded data.
-*
-* - Memoized: same input reference → same output reference.
-*
-* **Example** (Getting the encoded AST)
-*
-* ```ts import.meta.vitest
-* import { Schema, SchemaAST } from "effect"
-*
-* const schema = Schema.NumberFromString
-* const encodedAst = SchemaAST.toEncoded(schema.ast)
-* encodedAst._tag // => "String"
-* ```
-*
-* @see {@link toType}
-* @see {@link flip}
-* @stability stable
-* @category transforming
-* @since 4.0.0
-*/
 const toEncoded = (ast) => toType(flip(ast));
 function flipEncoding(ast, encoding) {
 	let from = replaceEncoding(ast, void 0);
@@ -9401,24 +4498,6 @@ function flipEncoding(ast, encoding) {
 	const to = flip(from);
 	return replaceEncoding(to, to.encoding ? [...to.encoding, ...reversed] : reversed);
 }
-/**
-* Swaps the decode and encode directions of an AST's {@link Encoding} chain.
-*
-* **Details**
-*
-* After flipping, what was decoding becomes encoding and vice versa. This is
-* the core operation behind `Schema.encodeEffect` — encoding a value is decoding
-* with a flipped SchemaAST.
-*
-* - Memoized: same input reference → same output reference.
-* - Recursively walks composite nodes.
-*
-* @see {@link toType}
-* @see {@link toEncoded}
-* @stability stable
-* @category transforming
-* @since 4.0.0
-*/
 const flip = /*#__PURE__*/ memoize((ast) => {
 	const out = flipAST(ast);
 	if (out !== ast) flippedFrom.set(out, ast);
@@ -9471,7 +4550,6 @@ function fromRefinement(ast, refinement) {
 		return fail$1(new InvalidType(ast, input, options));
 	};
 }
-/** @internal */
 const parameterFromPropertyKey = /*#__PURE__*/ applyToSelfOrLastLinkEncodingIdempotent((ast) => {
 	switch (ast._tag) {
 		default: return ast;
@@ -9481,7 +4559,6 @@ const parameterFromPropertyKey = /*#__PURE__*/ applyToSelfOrLastLinkEncodingIdem
 });
 const isStringFiniteRegExp = /*#__PURE__*/ new globalThis.RegExp(`^${FINITE_PATTERN}$`);
 const isStringNumberRegExp = /*#__PURE__*/ new globalThis.RegExp(`^(?:${FINITE_PATTERN}|Infinity|-Infinity|NaN)$`);
-/** @internal */
 function isStringFinite(annotations) {
 	return isPattern(isStringFiniteRegExp, {
 		expected: "a string representing a finite number",
@@ -9496,7 +4573,6 @@ function isStringFinite(annotations) {
 const finiteString = /*#__PURE__*/ appendChecks(string, [/*#__PURE__*/ isStringFinite()]);
 const finiteToString = /*#__PURE__*/ new Link(finiteString, numberFromString);
 const numberToString = /*#__PURE__*/ new Link(/*#__PURE__*/ new Union$1([finiteString, nonFiniteLiterals]), numberFromString);
-/** @internal */
 function collectIssues(checks, value, issues, ast, options) {
 	for (let i = 0; i < checks.length; i++) {
 		const check = checks[i];
@@ -9515,7 +4591,6 @@ function collectIssues(checks, value, issues, ast, options) {
 	}
 	return issues;
 }
-/** @internal */
 function getConstructorDescriptor(ast) {
 	if (!isDeclaration(ast)) return void 0;
 	const getDescriptor = ast.annotations?.[CONSTRUCTOR_ANNOTATION_KEY];
@@ -9554,7 +4629,6 @@ function compileTransformationUnsafe(transformation) {
 	}
 }
 const fromOptionalEffect = (effect) => flatMapEager(effect, fromOptionExit);
-/** @internal */
 const wrapEncoding = (ast, input, options, effect) => catchCause(effect, (cause) => failCauseSync(() => map(cause, (issue) => new Encoding(ast, issue, input, options))));
 function makeConstructorParser(descriptor, compile) {
 	const transform = compileTransformation(descriptor.link.transformation);
@@ -9581,12 +4655,10 @@ function withDefault(ast, parser) {
 		});
 	};
 }
-/** @internal */
 function compileField(ast, compile) {
 	const parser = compile(ast);
 	return ast.context?.constructorDefault === void 0 ? parser : withDefault(ast, parser);
 }
-/** @internal */
 function compile(ast, compile, compileField, base, specialize) {
 	if (ast._tag === "Declaration") for (const parameter of ast.typeParameters) compile(parameter);
 	const descriptor = compileField ? getConstructorDescriptor(ast) : void 0;
@@ -9688,7 +4760,6 @@ var InterpretedEntry = class {
 		return this.cachedMakeEffect ??= compile(this.ast, makeChild, makeField);
 	}
 };
-/** @internal */
 function resolve(ast) {
 	const cached = cache.get(ast);
 	if (cached !== void 0) return cached;
@@ -9697,116 +4768,18 @@ function resolve(ast) {
 	return entry;
 }
 // ../node_modules/.pnpm/effect@4.1.7/node_modules/effect/dist/SchemaParser.js
-/**
-* Runs schemas against real values.
-*
-* Schema parsers construct values from schema input, check whether a value
-* matches a schema, decode encoded input, and encode decoded values back to
-* their external form. This module exposes those operations through several
-* result styles, including `Effect`, `Promise`, `Exit`, `Option`, `Result`, and
-* synchronous functions that throw. It also contains the lower-level runner that
-* walks a schema AST and reports schema failures as `SchemaIssue.Issue` values.
-*
-* @stability stable
-* @since 4.0.0
-*/
-/**
-* Creates an effectful maker for the schema's decoded type side.
-*
-* **When to use**
-*
-* Use to construct decoded schema values in `Effect` while preserving
-* construction failures as `SchemaIssue.Issue` values in the error channel.
-*
-* **Details**
-*
-* The returned function accepts constructor input, applies constructor defaults,
-* runs type-side validation unless checks are disabled, and fails with a
-* `SchemaIssue.Issue` when construction fails.
-*
-* @stability stable
-* @category constructors
-* @since 4.0.0
-*/
 function makeEffect(schema) {
 	const ast = schema.ast;
 	let entry;
 	return (input, options) => constructEffect(entry ??= resolve(toType(ast)), input, constructorParseOptions(options));
 }
-/**
-* Creates a synchronous maker that returns `Option.some` with the constructed
-* value on success, or `Option.none` when construction fails with schema issues.
-*
-* **When to use**
-*
-* Use when you need to validate schema constructor input and only care whether
-* construction succeeds, without exposing `SchemaIssue.Issue` details.
-*
-* **Gotchas**
-*
-* Only causes made entirely of schema issues are converted to `Option.none`.
-* Causes that contain defects, interruptions, or asynchronous work at this
-* synchronous boundary throw an `Error` whose cause is the underlying `Cause`.
-*
-* @stability stable
-* @category constructors
-* @since 4.0.0
-*/
 function makeOption(schema) {
 	const parser = makeEffect(schema);
 	return (input, options) => exitToOption(runSyncExit(parser(input, options)));
 }
-/**
-* Creates a synchronous maker for the schema's decoded type side.
-*
-* **When to use**
-*
-* Use to construct decoded schema values synchronously when invalid input
-* should throw an `Error` whose cause is `SchemaIssue.Issue`.
-*
-* **Details**
-*
-* The returned function constructs a value from constructor input and throws an
-* `Error` with the `SchemaIssue.Issue` in its `cause` when construction fails.
-* Schema validation failures use the generic message `"Schema validation failed"`.
-* Format the `cause` explicitly with `SchemaIssue.makeFormatterDefault()` when
-* human-readable details are needed.
-*
-* **Gotchas**
-*
-* Causes that contain defects, interruptions, or asynchronous work at this
-* synchronous boundary throw an `Error` whose cause is the underlying `Cause`,
-* instead of being converted to a schema validation error.
-*
-* @stability stable
-* @category constructors
-* @since 4.0.0
-*/
 function make$2(schema) {
 	return makeConstructorSync(toType(schema.ast));
 }
-/**
-* Creates an effectful decoder for `unknown` input.
-*
-* **When to use**
-*
-* Use when you need to decode untyped boundary input in an `Effect` whose
-* failure channel is `SchemaIssue.Issue`, while preserving transformations
-* and service requirements.
-*
-* **Details**
-*
-* The returned function succeeds with the schema's decoded `Type` or fails with a
-* `SchemaIssue.Issue`. Decoding service requirements are preserved in the returned
-* `Effect`. Parse options may be provided when creating the decoder and overridden
-* when applying it.
-*
-* @see {@link decodeEffect} for input already typed as the schema's `Encoded` type
-*
-* @stability stable
-* @category decoding
-* @since 4.0.0
-*/
 function decodeUnknownEffect(schema, options) {
 	return withParseOptions(run(schema.ast), options);
 }
@@ -9820,7 +4793,6 @@ const getValue = (value) => {
 	if (value === missing) return fail$1(new InvalidValue());
 	return succeed$1(value);
 };
-/** @internal */
 function run(ast) {
 	return runWithCompiler(normalCompiler, ast);
 }
@@ -9866,15 +4838,6 @@ function constructEffect(entry, input, options) {
 function constructSync(entry, input, options) {
 	return runSync(constructEffect(entry, input, constructorParseOptions(options)), constructorDefectMessage);
 }
-/**
-* Constructs a class instance from its type-side declaration.
-*
-* When the declaration has no compiled constructor, the fields are validated first
-* and the instance is built outside the parser, so stacks captured by the
-* class constructor keep the caller's frames.
-*
-* @internal
-*/
 function makeClassSync(ast, input, options, construct) {
 	const entry = resolve(ast);
 	const descriptor = getConstructorDescriptor(ast);
@@ -9889,7 +4852,6 @@ function makeClassSync(ast, input, options, construct) {
 }
 const normalCompiler = (ast) => resolve(ast).parser;
 // ../node_modules/.pnpm/effect@4.1.7/node_modules/effect/dist/internal/schema/make.js
-/** @internal */
 const TypeId$3 = "~effect/Schema/Schema";
 const RebuildOptions = /*#__PURE__*/ Symbol();
 const SchemaProto = {
@@ -9934,7 +4896,6 @@ const SchemaProto = {
 		return make$1(ast, this[RebuildOptions]);
 	}
 };
-/** @internal */
 function make$1(ast, options) {
 	function Schema() {}
 	const self = Object.setPrototypeOf(Schema, SchemaProto);
@@ -9945,43 +4906,6 @@ function make$1(ast, options) {
 	return self;
 }
 // ../node_modules/.pnpm/effect@4.1.7/node_modules/effect/dist/Struct.js
-/**
-* Wraps a plain function as a {@link Lambda} value so it can be used with
-* {@link map}, {@link mapPick}, and {@link mapOmit}.
-*
-* **When to use**
-*
-* Use to create a typed lambda for struct mapping APIs that need type-level
-* input and output tracking.
-*
-* **Details**
-*
-* The type parameter `L` encodes both the input and output types at the type
-* level, allowing the compiler to track how struct value types change. At
-* runtime, the returned value is the same function; `lambda` only adjusts the
-* type.
-*
-* **Example** (Wrapping values in arrays)
-*
-* ```ts import.meta.vitest
-* import { pipe, Struct } from "effect"
-*
-* interface AsArray extends Struct.Lambda {
-*   <A>(self: A): Array<A>
-*   readonly "~lambda.out": Array<this["~lambda.in"]>
-* }
-*
-* const asArray = Struct.lambda<AsArray>((a) => [a])
-* const result = pipe({ x: 1, y: "hello" }, Struct.map(asArray))
-* result // => { x: [1], y: ["hello"] }
-* ```
-*
-* @see {@link Lambda} – the type-level interface
-* @see {@link map} – apply a lambda to all struct values
-* @stability stable
-* @category constructors
-* @since 4.0.0
-*/
 const lambda = (f) => f;
 ({ ...BaseProto });
 ({ ...BaseProto });
@@ -9993,116 +4917,15 @@ const lambda = (f) => f;
 ({ ...BaseProto });
 // ../node_modules/.pnpm/effect@4.1.7/node_modules/effect/dist/Schema.js
 const TypeId = TypeId$3;
-/**
-* Creates a schema for a **parametric** type (a generic container such as
-* `Array<A>`, `Option<A>`, etc.) by accepting a list of type-parameter schemas
-* and a decoder factory.
-*
-* **When to use**
-*
-* Use when you are defining a schema for a generic container whose validation
-* depends on one or more type-parameter schemas.
-*
-* **Details**
-*
-* The outer call `declareConstructor<T, E, Iso>()` fixes the decoded type `T`,
-* the encoded type `E`, and the optional iso type. The inner call receives:
-* - `typeParameters` — the concrete schemas for each type variable
-* - `run` — a factory that, given resolved codecs for each type parameter,
-*   returns a parsing function `(u, ast, options) => Effect<T, Issue>`
-* - `annotations` — optional metadata
-*
-* @see {@link declare} for creating schemas for non-parametric types.
-*
-* **Example** (Schema for a parametric `Box<A>` type)
-*
-* ```ts import.meta.vitest
-* import { Effect, Schema, SchemaIssue, SchemaParser } from "effect"
-*
-* interface Box<A> {
-*   readonly value: A
-* }
-*
-* const isBox = (u: unknown): u is Box<unknown> =>
-*   typeof u === "object" && u !== null && "value" in u
-*
-* const Box = <A extends Schema.Constraint>(item: A) =>
-*   Schema.declareConstructor<Box<A["Type"]>, Box<A["Encoded"]>>()(
-*     [item],
-*     ([itemCodec]) =>
-*       (u, ast, options) => {
-*         if (!isBox(u)) {
-*           return Effect.fail(new SchemaIssue.InvalidType(ast, u, options))
-*         }
-*         return Effect.map(
-*           SchemaParser.decodeUnknownEffect(itemCodec)(u.value, options),
-*           (value) => ({ value })
-*         )
-*       }
-*   )
-*
-* const schema = Box(Schema.Number)
-* Effect.runSync(Schema.decodeUnknownEffect(schema)({ value: 1 })) // => { value: 1 }
-* ```
-*
-* @stability stable
-* @category constructors
-* @since 4.0.0
-*/
 function declareConstructor() {
 	return (typeParameters, run, annotations) => {
 		return make(new Declaration(typeParameters.map(getAST), (typeParameters) => run(typeParameters.map((ast) => make(ast))), annotations));
 	};
 }
-/**
-* Creates a schema from an AST (Abstract Syntax Tree) node.
-*
-* **Details**
-*
-* This is the fundamental constructor for all schemas in the Effect Schema
-* library. It takes an AST node and wraps it in a fully-typed schema that
-* preserves all type information and provides the complete schema API.
-*
-* The `make` function is used internally to create all primitive schemas like
-* `String`, `Number`, `Boolean`, etc., as well as more complex schemas. It's
-* the bridge between the untyped AST representation and the strongly-typed
-* schema.
-*
-* @stability stable
-* @category constructors
-* @since 3.10.0
-*/
 const make = make$1;
-/**
-* Checks whether a value is a `Schema`.
-*
-* @stability stable
-* @category guards
-* @since 3.10.0
-*/
 function isSchema(u) {
 	return hasProperty(u, TypeId) && u[TypeId] === TypeId;
 }
-/**
-* Creates a schema for a single literal value (string, number, bigint, boolean, or null).
-*
-* **Example** (Defining a string literal)
-*
-* ```ts import.meta.vitest
-* import { Schema } from "effect"
-*
-* const schema = Schema.Literal("hello")
-* // Type: Schema.Literal<"hello">
-* Schema.decodeSync(schema)("hello") // => "hello"
-* ```
-*
-* @see {@link Literals} for a schema that represents a union of literals.
-* @see {@link tag} for a schema that represents a literal value that can be
-* used as a discriminator field in tagged unions and has a constructor default.
-* @stability stable
-* @category constructors
-* @since 3.10.0
-*/
 function Literal(literal) {
 	const out = make(new Literal$1(literal), {
 		literal,
@@ -10115,43 +4938,8 @@ function Literal(literal) {
 	});
 	return out;
 }
-/**
-* Schema for `string` values. Validates that the input is `typeof` `"string"`.
-*
-* @stability stable
-* @category schemas
-* @since 4.0.0
-*/
 const String$1 = /*#__PURE__*/ make(string);
-/**
-* Schema for `number` values, including `NaN`, `Infinity`, and `-Infinity`.
-*
-* **Details**
-*
-* Default JSON serializer:
-*
-* - Finite numbers are serialized as numbers.
-* - Non-finite values are serialized as strings (`"NaN"`, `"Infinity"`, `"-Infinity"`).
-*
-* @see {@link Finite} for a schema that excludes non-finite values.
-* @stability stable
-* @category schemas
-* @since 4.0.0
-*/
 const Number$1 = /*#__PURE__*/ make(number);
-/**
-* Schema for `boolean` values. Validates that the input is `typeof` `"boolean"`.
-*
-* **When to use**
-*
-* Use to validate values that are already JavaScript booleans.
-*
-* @see {@link BooleanFromBit} for a schema that decodes bit literals `0` or `1` into a boolean
-*
-* @stability stable
-* @category schemas
-* @since 4.0.0
-*/
 const Boolean$1 = /*#__PURE__*/ make(boolean);
 function makeStruct(ast, fields) {
 	return make(ast, {
@@ -10162,51 +4950,9 @@ function makeStruct(ast, fields) {
 		}
 	});
 }
-/**
-* Defines a struct schema from a map of field schemas.
-*
-* **Details**
-*
-* Each field value is a schema. Use {@link optionalKey} or {@link optional} to
-* mark fields as optional, and {@link mutableKey} to mark them as mutable.
-* Field definitions are discovered from own enumerable string and symbol
-* properties of `fields`. Non-enumerable and inherited definitions are ignored.
-*
-* The resulting schema's `Type` is a readonly object type with the fields'
-* decoded types. The `Encoded` form mirrors the field schemas' encoded types.
-* Declared fields on the input may be non-enumerable or inherited and are copied
-* to own properties in the output. The `__proto__` field is accepted only when
-* it is an own property.
-* Parsing does not guarantee that output keys retain their input order.
-*
-* **Example** (Defining a basic struct)
-*
-* ```ts import.meta.vitest
-* import { Schema } from "effect"
-*
-* const Person = Schema.Struct({
-*   name: Schema.String,
-*   age: Schema.Number,
-*   email: Schema.optionalKey(Schema.String)
-* })
-*
-* // { readonly name: string; readonly age: number; readonly email?: string }
-* type Person = typeof Person.Type
-*
-* Schema.decodeUnknownSync(Person)({ name: "Alice", age: 30 }) // => { name: "Alice", age: 30 }
-* ```
-*
-* @stability stable
-* @category constructors
-* @since 3.10.0
-*/
 function Struct(fields) {
 	return makeStruct(struct(fields, void 0), fields);
 }
-/**
-* @category constructors
-* @since 4.0.0
-*/
 const ArraySchema = /*#__PURE__*/ lambda((schema) => make(new Arrays(false, [], [schema.ast]), { value: schema }));
 function makeUnion(ast, members) {
 	return make(ast, {
@@ -10217,62 +4963,9 @@ function makeUnion(ast, members) {
 		}
 	});
 }
-/**
-* Creates a union schema from a fixed-length tuple of member schemas. Members
-* are tested in order; the first match is returned.
-*
-* **Details**
-*
-* Optionally, specify `mode`:
-* - `"anyOf"` (default) — matches if any member matches.
-* - `"oneOf"` — matches if exactly one member matches.
-*
-* **Gotchas**
-*
-* Use an inline tuple or `as const`. Widened arrays, such as `Object.values(...)`
-* or `.map(...)` results, and open-ended tuples are unsupported despite being
-* accepted by the signature.
-*
-* **Example** (Defining a string or number union)
-*
-* ```ts import.meta.vitest
-* import { Schema } from "effect"
-*
-* const schema = Schema.Union([Schema.String, Schema.Number])
-*
-* Schema.decodeUnknownSync(schema)("hello") // => "hello"
-* Schema.decodeUnknownSync(schema)(42) // => 42
-* ```
-*
-* @stability stable
-* @category constructors
-* @since 3.10.0
-*/
 function Union(members, options) {
 	return makeUnion(union(members, options, void 0), members);
 }
-/**
-* Creates a union schema from a fixed-length tuple of literal values.
-*
-* **Gotchas**
-*
-* Use an inline tuple or `as const` to preserve positions for `mapMembers` and
-* `transform`. Widened arrays and open-ended tuples are unsupported.
-*
-* **Example** (Defining status codes)
-*
-* ```ts import.meta.vitest
-* import { Schema } from "effect"
-*
-* const schema = Schema.Literals(["active", "inactive", "pending"])
-* Schema.decodeSync(schema)("active") // => "active"
-* ```
-*
-* @see {@link Literal} for a schema that represents a single literal.
-* @stability stable
-* @category constructors
-* @since 4.0.0
-*/
 function Literals(literals) {
 	const members = literals.map(Literal);
 	return make(union(members, void 0, void 0), {
@@ -10297,70 +4990,12 @@ function decodeTo(to, transformation) {
 		});
 	};
 }
-/**
-* Attaches a constructor default value to a schema field.
-*
-* **Details**
-*
-* Constructor defaults are applied only during `make*`, not during decoding or
-* encoding. Failures are represented directly as `SchemaIssue.Issue` values.
-*
-* **Example** (Defining an optional field with a static default)
-*
-* ```ts import.meta.vitest
-* import { Effect, Schema } from "effect"
-*
-* const MySchema = Schema.Struct({
-*   name: Schema.String.pipe(
-*     Schema.optionalKey,
-*     Schema.withConstructorDefault(Effect.succeed("anonymous"))
-*   )
-* })
-*
-* MySchema.make({}).name // => "anonymous"
-* ```
-*
-* @stability stable
-* @category constructors
-* @since 3.10.0
-*/
 function withConstructorDefault(defaultValue) {
 	return (schema) => make(withConstructorDefault$1(schema.ast, defaultValue), { schema });
 }
-/**
-* Combines a {@link Literal} schema with {@link withConstructorDefault}, making it ideal
-* for discriminator fields in tagged unions. When constructing via `make`, the
-* `_tag` field can be omitted and will be filled automatically.
-*
-* **Example** (Defining a discriminated union tag)
-*
-* ```ts import.meta.vitest
-* import { Schema } from "effect"
-*
-* const A = Schema.Struct({ _tag: Schema.tag("A"), value: Schema.Number })
-*
-* // _tag is optional in make, auto-filled to "A"
-* const a = A.make({ value: 42 })
-* a // => { _tag: "A", value: 42 }
-* ```
-*
-* @see {@link tagDefaultOmit} to also omit the tag during encoding
-* @see {@link TaggedStruct} for a shorthand that adds `_tag` automatically
-* @stability stable
-* @category constructors
-* @since 3.10.0
-*/
 function tag(literal) {
 	return Literal(literal).pipe(withConstructorDefault(succeed$1(literal)));
 }
-/**
-* Constructs an `SchemaAST.Link` that describes how a value of type `T` encodes to and decodes from a `To` schema.
-* Used when building low-level AST transformations that bridge two schema types.
-*
-* @stability stable
-* @category transforming
-* @since 4.0.0
-*/
 function link() {
 	return (encodeTo, transformation) => {
 		return new Link(encodeTo.ast, makeTransformation(transformation));
@@ -10371,13 +5006,6 @@ globalThis.URL;
 globalThis.File;
 globalThis.URLSearchParams;
 globalThis.Uint8Array;
-/**
-* Schema for `Option<A>` values.
-*
-* @stability stable
-* @category schemas
-* @since 3.10.0
-*/
 function Option(value) {
 	const schema = declareConstructor()([value], ([value]) => (input, ast, options) => {
 		if (isOption(input)) {
@@ -10477,12 +5105,6 @@ function makeClass(Inherited, identifier, struct$1, annotations, proto) {
 	if (proto !== void 0) Object.assign(out.prototype, proto(identifier));
 	return out;
 }
-/**
-* Constructs a class instance from fields that were already validated against
-* the class struct, without running the constructor's schema pass.
-*
-* @internal
-*/
 function makeClassTrusted(self, fields) {
 	return new self(fields, { "~payload": {
 		token: payloadToken,
@@ -10521,82 +5143,6 @@ function getClassSchemaFactory(from, identifier, annotations) {
 function isStruct(schema) {
 	return isSchema(schema);
 }
-/**
-* Creates a schema-backed class whose constructor validates input against a
-* {@link Struct} schema. Construction throws an `Error` with a
-* `SchemaIssue.Issue` in its `cause` on invalid input.
-*
-* **When to use**
-*
-* Use when you need a schema-backed data class with validated construction,
-* schema-derived decoding/encoding, and class-style methods or inheritance.
-*
-* **Details**
-*
-* Pass the desired class type as the first type parameter. The second optional
-* type parameter can be used to add nominal brands.
-*
-* The `identifier` is the schema's stable runtime name. It is exposed on the
-* class, stored in the schema AST, and used to label diagnostics and generated
-* references as well as to format class instances.
-*
-* It also derives a runtime marker that recognizes instances across hot module
-* reloads, where `instanceof` can fail because the constructor has been
-* replaced. The identifier is explicit because the outer JavaScript class name
-* is not available while the `extends` expression is evaluated and may change
-* through renaming or minification.
-*
-* **Gotchas**
-*
-* To subclass a `Schema.Class`, use `Base.extend<Self>(...)`, even when only
-* adding methods or getters. Pass `{}` for the fields when none are added.
-* Plain `class Child extends Base` is unsupported.
-*
-* Passing `disableChecks: true` skips filters and checks, not parsing of types
-* and structure. Wrong types and shapes are still rejected, and constructor
-* defaults still apply.
-*
-* **Example** (Defining a basic class)
-*
-* ```ts import.meta.vitest
-* import { Schema } from "effect"
-*
-* class Person extends Schema.Class<Person>("Person")({
-*   name: Schema.String,
-*   age: Schema.Number
-* }) {}
-*
-* const alice = new Person({ name: "Alice", age: 30 })
-* alice.name // => "Alice"
-* String(alice) // => "Person({\"name\":\"Alice\",\"age\":30})"
-* ```
-*
-* **Example** (Extending a class)
-*
-* ```ts import.meta.vitest
-* import { Schema } from "effect"
-*
-* class Animal extends Schema.Class<Animal>("Animal")({
-*   name: Schema.String
-* }) {}
-*
-* class Dog extends Animal.extend<Dog>("Dog")({
-*   breed: Schema.String
-* }) {}
-*
-* const dog = new Dog({ name: "Rex", breed: "Labrador" })
-* dog.name // => "Rex"
-* dog.breed // => "Labrador"
-* ```
-*
-* @see {@link TaggedClass} for adding a `_tag` literal field to the class schema
-* @see {@link Error} for defining schema-backed error classes
-* @see {@link TaggedError} for defining tagged schema-backed error classes
-*
-* @stability stable
-* @category constructors
-* @since 3.10.0
-*/
 const Class = (identifier) => (schema, annotations) => {
 	const struct = isStruct(schema) ? schema : Struct(schema);
 	return makeClass(Class$1, identifier, struct, annotations, (identifier) => ({ toString() {
@@ -10604,12 +5150,6 @@ const Class = (identifier) => (schema, annotations) => {
 	} }));
 };
 // ../node_modules/.pnpm/@effected+shell@0.3.3_effect@4.1.7/node_modules/@effected/shell/internal/raw.js
-/**
-* The control operators that end a segment, `"newline"` standing for an
-* unquoted line break.
-*
-* @internal
-*/
 const SHELL_OPERATORS = [
 	"&&",
 	"||",
@@ -10622,12 +5162,6 @@ const SHELL_OPERATORS = [
 	"&",
 	"newline"
 ];
-/**
-* The redirection operators. A file-descriptor prefix (`2>&1`) is recorded
-* separately as the redirection's `fd`.
-*
-* @internal
-*/
 const SHELL_REDIRECTION_OPERATORS = [
 	">",
 	">>",
@@ -10642,12 +5176,6 @@ const SHELL_REDIRECTION_OPERATORS = [
 	"&>",
 	"&>>"
 ];
-/**
-* Every diagnostic the engine records. None of them is a failure: each one
-* rides on a script that was still produced.
-*
-* @internal
-*/
 const SHELL_DIAGNOSTIC_CODES = [
 	"UnterminatedSingleQuote",
 	"UnterminatedDoubleQuote",
@@ -10669,13 +5197,6 @@ const SHELL_DIAGNOSTIC_CODES = [
 	"EmptyCommand",
 	"DiagnosticLimitReached"
 ];
-/**
-* The words that are reserved in command position and precede or close
-* around a command rather than naming one. Shared by the lexer (an assignment
-* may follow one) and `ShellCommand` (which skips them).
-*
-* @internal
-*/
 const SHELL_RESERVED_WORDS = [
 	"!",
 	"{",
@@ -10692,23 +5213,11 @@ const SHELL_RESERVED_WORDS = [
 	"esac",
 	"coproc"
 ];
-/**
-* The offset past any backslash-newlines at `i`. bash removes them in
-* `shell_getc`, before it tokenizes, so every lookahead that joins two
-* characters into one token (`$[`, `((`, `<<-`, `NAME[`) reads through them.
-*
-* @internal
-*/
 const skipContinuations = (source, i, limit = source.length) => {
 	let at = i;
 	while (at + 1 < limit && source[at] === "\\" && source[at + 1] === "\n") at += 2;
 	return at;
 };
-/**
-* `text` without its backslash-newlines. Other escapes stay as written.
-*
-* @internal
-*/
 const removeContinuations = (text) => {
 	if (!text.includes("\\\n")) return text;
 	let out = "";
@@ -10728,15 +5237,6 @@ const removeContinuations = (text) => {
 	return out + text.slice(run);
 };
 // ../node_modules/.pnpm/@effected+shell@0.3.3_effect@4.1.7/node_modules/@effected/shell/ShellWordPart.js
-/**
-* Unquoted text with no expansion in it.
-*
-* @remarks
-* `value` has backslash escapes removed and backslash-newline line
-* continuations dropped, as the shell does: `b\ c` has the value `b c`.
-*
-* @public
-*/
 var ShellBarePart = class extends Class("ShellBarePart")({
 	kind: tag("bare"),
 	start: Number$1,
@@ -10744,11 +5244,6 @@ var ShellBarePart = class extends Class("ShellBarePart")({
 	raw: String$1,
 	value: String$1
 }) {};
-/**
-* A single-quoted string, `'…'`. Everything inside is literal.
-*
-* @public
-*/
 var ShellSingleQuotedPart = class extends Class("ShellSingleQuotedPart")({
 	kind: tag("singleQuoted"),
 	start: Number$1,
@@ -10756,16 +5251,6 @@ var ShellSingleQuotedPart = class extends Class("ShellSingleQuotedPart")({
 	raw: String$1,
 	value: String$1
 }) {};
-/**
-* An ANSI-C quoted string, `$'…'`.
-*
-* @remarks
-* `value` is decoded with bash's escape table (`\n`, `\t`, `\xHH`, `\uHHHH`,
-* `\cX`, octal and the rest). A byte escape decodes to the code point of that
-* byte, and a NUL ends the string, as in bash.
-*
-* @public
-*/
 var ShellAnsiCPart = class extends Class("ShellAnsiCPart")({
 	kind: tag("ansiC"),
 	start: Number$1,
@@ -10773,27 +5258,6 @@ var ShellAnsiCPart = class extends Class("ShellAnsiCPart")({
 	raw: String$1,
 	value: String$1
 }) {};
-/**
-* A command substitution: `$(…)` (`style` `"dollar"`) or a backtick pair
-* (`style` `"backtick"`).
-*
-* @remarks
-* `body` is the command text the shell runs, kept opaque, and
-* `bodyStart`/`bodyEnd` the offsets of the text between the delimiters in
-* the parsed source. To inspect the commands it would run, parse it:
-* `ShellSyntax.parse(part.body)`.
-*
-* For `$(…)` the body is exactly the source between the delimiters, so the
-* nested script's offsets are relative to `bodyStart`. For a backtick pair it
-* is that source after bash's backtick escape removal: a backslash before
-* `$`, a backtick or a backslash is dropped, and inside double quotes one
-* before `"` too. That is what makes a backtick pair nested inside another
-* one, written with escaped backticks, visible to the nested parse. Offsets
-* in a nested parse of a backtick body map back to `bodyStart` only when the
-* body holds no such escape.
-*
-* @public
-*/
 var ShellCommandSubstitutionPart = class extends Class("ShellCommandSubstitutionPart")({
 	kind: tag("commandSubstitution"),
 	start: Number$1,
@@ -10804,15 +5268,6 @@ var ShellCommandSubstitutionPart = class extends Class("ShellCommandSubstitution
 	bodyStart: Number$1,
 	bodyEnd: Number$1
 }) {};
-/**
-* A process substitution, `<(…)` or `>(…)`.
-*
-* @remarks
-* `body` is the command text between the parentheses, kept opaque; parse it
-* with `ShellSyntax.parse(part.body)` to inspect it.
-*
-* @public
-*/
 var ShellProcessSubstitutionPart = class extends Class("ShellProcessSubstitutionPart")({
 	kind: tag("processSubstitution"),
 	start: Number$1,
@@ -10823,26 +5278,7 @@ var ShellProcessSubstitutionPart = class extends Class("ShellProcessSubstitution
 	bodyStart: Number$1,
 	bodyEnd: Number$1
 }) {};
-/**
-* A command or process substitution: a body of shell text a caller can parse
-* to find the commands it would run.
-*
-* @public
-*/
 const ShellSubstitutionPart = Union([ShellCommandSubstitutionPart, ShellProcessSubstitutionPart]);
-/**
-* A parameter expansion: `$NAME`, a positional or special parameter (`$1`,
-* `$@`, `$?`), or a braced `${…}` (`braced` `true`).
-*
-* @remarks
-* `expression` is the text after `$`, or between the braces, kept opaque:
-* `${x:-default}` has the expression `x:-default`. `substitutions` lists the
-* command and process substitutions directly inside a braced expression, so
-* neither `${x:-$(cmd)}` nor `${x:-<(cmd)}` can hide a command from a caller
-* that inspects them.
-*
-* @public
-*/
 var ShellVariablePart = class extends Class("ShellVariablePart")({
 	kind: tag("variable"),
 	start: Number$1,
@@ -10852,22 +5288,6 @@ var ShellVariablePart = class extends Class("ShellVariablePart")({
 	expression: String$1,
 	substitutions: ArraySchema(ShellSubstitutionPart)
 }) {};
-/**
-* Arithmetic: the expansion `$((…))` or its legacy spelling `$[…]`, or the
-* arithmetic command `((…))` (`command` `true`), which is a whole word of its
-* segment.
-*
-* @remarks
-* `body` is the expression between the parentheses or brackets, kept opaque,
-* and `substitutions` the command and process substitutions directly inside
-* it; `raw` tells the spellings apart. Inside arithmetic `<<` is a shift,
-* never a heredoc, so neither `(( x = 1 << 2 ))` nor `echo $[1 << 2]` hides a
-* line after it. A `((` whose second parenthesis closes without a
-* `)` right after it, as in `((cmd) )`, is two subshells and is lexed as
-* groups instead.
-*
-* @public
-*/
 var ShellArithmeticPart = class extends Class("ShellArithmeticPart")({
 	kind: tag("arithmetic"),
 	start: Number$1,
@@ -10879,29 +5299,11 @@ var ShellArithmeticPart = class extends Class("ShellArithmeticPart")({
 	bodyEnd: Number$1,
 	substitutions: ArraySchema(ShellSubstitutionPart)
 }) {};
-/**
-* An expansion that can sit inside double quotes or an unquoted heredoc
-* body: a parameter, a command substitution or an arithmetic expansion.
-*
-* @public
-*/
 const ShellExpansionPart = Union([
 	ShellVariablePart,
 	ShellCommandSubstitutionPart,
 	ShellArithmeticPart
 ]);
-/**
-* A double-quoted string, `"…"`, or a locale-translated `$"…"`
-* (`localized` `true`).
-*
-* @remarks
-* `value` has the double-quote escapes removed (`\"`, `\\`, `\$`, a
-* backtick, a line continuation) and keeps each expansion's source text in
-* place. `expansions` lists those expansions; a double-quoted part is
-* literal only when it has none.
-*
-* @public
-*/
 var ShellDoubleQuotedPart = class extends Class("ShellDoubleQuotedPart")({
 	kind: tag("doubleQuoted"),
 	start: Number$1,
@@ -10911,31 +5313,12 @@ var ShellDoubleQuotedPart = class extends Class("ShellDoubleQuotedPart")({
 	localized: Boolean$1,
 	expansions: ArraySchema(ShellExpansionPart)
 }) {};
-/**
-* Unquoted pathname-expansion syntax: `*`, `?` or a bracket expression
-* `[…]`. A run of adjacent glob syntax is one part.
-*
-* @public
-*/
 var ShellGlobPart = class extends Class("ShellGlobPart")({
 	kind: tag("glob"),
 	start: Number$1,
 	end: Number$1,
 	raw: String$1
 }) {};
-/**
-* A span brace expansion would rewrite, such as `{commit,}` or `{1..3}`.
-*
-* @remarks
-* Marked because the shell expands it before running the command:
-* `git {commit,}` runs `git commit`, so the word must never read as the
-* literal `{commit,}`. A brace pair is marked only when a `,` or `..` sits
-* directly inside it; `{}` and `{a}` stay bare. Quoted text and expansions
-* inside the span are part of it; `substitutions` lists the command and
-* process substitutions among them, so `{a,$(cmd)}` cannot hide `cmd`.
-*
-* @public
-*/
 var ShellBracePart = class extends Class("ShellBracePart")({
 	kind: tag("brace"),
 	start: Number$1,
@@ -10943,15 +5326,6 @@ var ShellBracePart = class extends Class("ShellBracePart")({
 	raw: String$1,
 	substitutions: ArraySchema(ShellSubstitutionPart)
 }) {};
-/**
-* A tilde prefix the shell would expand: `~`, `~user`, `~+` or `~-` at the
-* start of a word, or after `=` or `:` in an assignment value.
-*
-* @remarks
-* `user` is the text after the tilde (empty for a bare `~`).
-*
-* @public
-*/
 var ShellTildePart = class extends Class("ShellTildePart")({
 	kind: tag("tilde"),
 	start: Number$1,
@@ -10959,24 +5333,6 @@ var ShellTildePart = class extends Class("ShellTildePart")({
 	raw: String$1,
 	user: String$1
 }) {};
-/**
-* Text the lexer could not classify: an unterminated quote or substitution
-* running to the end of the input, an array value's `(…)` (in an assignment,
-* or an assignment builtin's argument such as `declare -A h=([k]=1)`), the
-* `[ … ]` subscript of a command-position word starting `NAME[` that is not
-* an assignment (`a[1<<2]`, `a[$(cmd)]=1`), or the empty target of a
-* redirection with nothing after it.
-*
-* @remarks
-* An opaque part makes its word non-literal, so a guard cannot read it as a
-* command name. A script holding one also carries a diagnostic, except for
-* an array assignment's value and a closed subscript. `substitutions` lists
-* the complete command and process substitutions found inside it: an array
-* value's elements are lexed as words, so `x=($(cmd))` lists `cmd`, and a
-* subscript's substitutions are listed the same way.
-*
-* @public
-*/
 var ShellOpaquePart = class extends Class("ShellOpaquePart")({
 	kind: tag("opaque"),
 	start: Number$1,
@@ -10984,11 +5340,6 @@ var ShellOpaquePart = class extends Class("ShellOpaquePart")({
 	raw: String$1,
 	substitutions: ArraySchema(ShellSubstitutionPart)
 }) {};
-/**
-* One part of a {@link ShellWord}, discriminated on `kind`.
-*
-* @public
-*/
 const ShellWordPart = Union([
 	ShellBarePart,
 	ShellSingleQuotedPart,
@@ -11004,22 +5355,6 @@ const ShellWordPart = Union([
 	ShellOpaquePart
 ]);
 // ../node_modules/.pnpm/@effected+shell@0.3.3_effect@4.1.7/node_modules/@effected/shell/ShellWord.js
-/**
-* One word of a command line, as written.
-*
-* @remarks
-* `raw` is the source slice `[start, end)`, backslash-newlines included;
-* `joined` is that text as bash tokenizes it, with them removed. `parts`
-* record how each piece of it is quoted or expanded. `literal` is what the
-* shell would pass for the word, and is read only when nothing in it would
-* be expanded.
-*
-* This is deliberately not core `CommandLine`'s word type: analyzer output
-* describes untrusted text and must not be handed straight to a spawner.
-* Anything to run goes through `CommandLine` after validation.
-*
-* @public
-*/
 var ShellWord = class extends Class("ShellWord")({
 	kind: tag("word"),
 	start: Number$1,
@@ -11027,22 +5362,6 @@ var ShellWord = class extends Class("ShellWord")({
 	raw: String$1,
 	parts: ArraySchema(ShellWordPart)
 }) {
-	/**
-	* `raw` with its backslash-newlines removed, as bash removes them before
-	* it reads a token.
-	*
-	* @remarks
-	* Match a pattern against this, never against `raw`: the parse joins
-	* `\⏎` wherever it sits (`[\⏎[` is `[[`, `$\⏎{!x}` is `${!x}`), and a
-	* pattern over `raw` misses the split spelling. A `\⏎` survives where
-	* bash keeps it at the word's top level: inside a single-quoted or
-	* ANSI-C (`$'…'`) part, and after an escaping backslash (`a\\⏎b` keeps
-	* its newline). Inside any other part, a substitution, expansion, brace
-	* span or array value, every `\⏎` is removed, quoted text included,
-	* although bash keeps one inside single quotes there: re-parse a
-	* substitution's `body` for its exact reading. Quotes and other escapes
-	* stay as written.
-	*/
 	get joined() {
 		let out = "";
 		let cursor = 0;
@@ -11054,17 +5373,6 @@ var ShellWord = class extends Class("ShellWord")({
 		}
 		return out + removeContinuations(this.raw.slice(cursor));
 	}
-	/**
-	* The word's value after quote removal, when it contains no expansion.
-	*
-	* @remarks
-	* `Some` only when every part is `bare`, `singleQuoted`, `ansiC`, or
-	* `doubleQuoted` with no expansions, so a guard can compare it with
-	* `"git"` safely: the shell would pass exactly this string. Any variable,
-	* substitution, glob, brace, tilde or opaque part makes it `None`, because
-	* the shell would rewrite the word before the command saw it. ANSI-C
-	* escapes are decoded.
-	*/
 	get literal() {
 		let value = "";
 		for (const part of this.parts) switch (part.kind) {
@@ -11083,24 +5391,6 @@ var ShellWord = class extends Class("ShellWord")({
 	}
 };
 // ../node_modules/.pnpm/@effected+shell@0.3.3_effect@4.1.7/node_modules/@effected/shell/ShellAssignment.js
-/**
-* A `NAME=value` or `NAME+=value` prefix of a simple command.
-*
-* @remarks
-* Only the words before the command name are assignments; a `FOO=1` after
-* it is an ordinary argument. `name` includes any array subscript
-* (`arr[0]`), which is read as bash reads it: a matched `[ … ]` holding
-* spaces, newlines, `#` or `<<` as plain text. `subscript` lists the command
-* and process substitutions inside it (`arr[$(cmd)]=1`), which
-* `ShellScript.substitutions` reaches. `value` is the word after `=`, lexed as
-* bash lexes an assignment value: no pathname or brace expansion, and a tilde after `=` or
-* `:` is marked. An empty value is an empty word whose `literal` is
-* `Some("")`. An array value, `arr=(a b)`, is one `opaque` part.
-* `raw` is the source text, backslash-newlines included; `joined` removes
-* them, as bash does before it reads a token.
-*
-* @public
-*/
 var ShellAssignment = class extends Class("ShellAssignment")({
 	name: String$1,
 	append: Boolean$1,
@@ -11110,21 +5400,11 @@ var ShellAssignment = class extends Class("ShellAssignment")({
 	end: Number$1,
 	raw: String$1
 }) {
-	/**
-	* `raw` with its backslash-newlines removed, as bash removes them before
-	* it reads a token: `a\⏎[x]=1` is `a[x]=1`.
-	*
-	* @remarks
-	* The name, subscript and operator are joined throughout, and the value
-	* as {@link ShellWord.joined} joins it. Match a pattern against this,
-	* never against `raw`.
-	*/
 	get joined() {
 		return removeContinuations(this.raw.slice(0, this.value.start - this.start)) + this.value.joined;
 	}
 };
 // ../node_modules/.pnpm/@effected+shell@0.3.3_effect@4.1.7/node_modules/@effected/shell/ShellAssignmentBuiltin.js
-/** The five builtins, and whether each reads `+` options (`declare +i`). */
 const BUILTINS = /* @__PURE__ */ new Map([
 	["declare", true],
 	["typeset", true],
@@ -11132,41 +5412,6 @@ const BUILTINS = /* @__PURE__ */ new Map([
 	["export", false],
 	["readonly", false]
 ]);
-/**
-* The options and operands of an assignment builtin, `declare`, `typeset`,
-* `local`, `export` or `readonly`, as bash reads them; `ShellCommand`'s
-* `assignmentBuiltin`.
-*
-* @remarks
-* `options` and `operands` are the command's `args`, split as the builtin's
-* `internal_getopt` splits them, after quote removal: options are the words
-* before the first operand that start `-` (or `+`, for `declare`, `typeset`
-* and `local`; `export +x` is an operand) and are more than that one
-* character. `--` ends the options and is in neither list; a lone `-` is the
-* first operand, as is the first word that is neither. So `declare y=1 -i`
-* has no option: bash assigns `y` and rejects `-i` as a name.
-*
-* `resolved` is `false` when a word in option position has no literal
-* (`declare "$o" y`, `declare -[i] y`): bash expands it before the builtin
-* reads options, so it may be an option or several, or vanish. It and every
-* word after it are then in `operands`, any of which may be an option, and a
-* guard must treat the options as unknown.
-*
-* `associativeFrom` is the index in `operands` from which bash reads an
-* array value's keys as strings rather than arithmetic, as an associative
-* array's. bash decides it by scanning the words as written, before
-* expansion and before the builtin parses options (`fix_assignment_words`):
-* every operand after a word whose text, with backslash-newlines removed,
-* starts `-` and holds an `A`. So `declare -x"A"`, `declare -- -A` and
-* `declare y=1 -A` mark the operands after them, though getopt reads no
-* `-A` option in the last two, while a quoted, escaped or expanded `-A`
-* (`"-A"`, `\-A`, `$o`), a `+A` and an `-A` after the value mark none, so
-* `declare "-A" x=([k]=1)` evaluates `k` as arithmetic. `None` when no
-* operand is marked, and always when the command word is not written bare
-* or a wrapper (`command declare`) runs it, since bash then scans nothing.
-*
-* @public
-*/
 var ShellAssignmentBuiltin = class extends Class("ShellAssignmentBuiltin")({
 	builtin: Literals([
 		"declare",
@@ -11180,12 +5425,6 @@ var ShellAssignmentBuiltin = class extends Class("ShellAssignmentBuiltin")({
 	resolved: Boolean$1,
 	associativeFrom: Option(Number$1)
 }) {};
-/**
-* Read an assignment builtin's arguments: `None` when `name` is not one of
-* the five. `word` is the command's name word as written, `args` the words
-* after it, and `wrapped` whether a wrapper ran it. Not exported from the
-* package; `ShellCommand.assignmentBuiltin` calls it.
-*/
 const readAssignmentBuiltin = (name, word, args, wrapped) => {
 	const plus = BUILTINS.get(name);
 	if (plus === void 0) return none$1();
@@ -11226,31 +5465,7 @@ const readAssignmentBuiltin = (name, word, args, wrapped) => {
 	}));
 };
 // ../node_modules/.pnpm/@effected+shell@0.3.3_effect@4.1.7/node_modules/@effected/shell/ShellHeredoc.js
-/**
-* `text` with the leading tabs of every line removed. A line ends at a line
-* feed only, as bash reads a heredoc line, where a multiline `^` would also
-* match after a carriage return.
-*/
 const stripLeadingTabs$1 = (text) => text.split("\n").map((line) => line.replace(/^\t+/, "")).join("\n");
-/**
-* The body of a heredoc, attached as the target of the `<<` or `<<-`
-* redirection that introduced it.
-*
-* @remarks
-* `body` is the source slice `[start, end)`: the lines after the command
-* line, up to (not including) the delimiter line. The segmenter skips it, so
-* an operator inside a heredoc body is never split on. `delimiter` is the
-* delimiter word after quote removal, and `quoted` is whether any part of
-* it was quoted, which makes the body literal. An unquoted body is subject
-* to expansion, so `expansions` lists the parameters, command substitutions
-* and arithmetic in it; a quoted body has none. `stripTabs` marks `<<-`,
-* whose leading tabs bash removes: `text` is the body with them removed, and
-* `joined` the body as bash reads it, backslash-newlines joined.
-* `terminated` is `false` when no delimiter line was found and the body runs
-* to the end of the input.
-*
-* @public
-*/
 var ShellHeredoc = class extends Class("ShellHeredoc")({
 	kind: tag("heredoc"),
 	delimiter: String$1,
@@ -11262,27 +5477,9 @@ var ShellHeredoc = class extends Class("ShellHeredoc")({
 	terminated: Boolean$1,
 	expansions: ArraySchema(ShellExpansionPart)
 }) {
-	/**
-	* The body as the command reads it: with leading tabs removed from every
-	* line for `<<-`, otherwise the body unchanged.
-	*/
 	get text() {
 		return this.stripTabs ? stripLeadingTabs$1(this.body) : this.body;
 	}
-	/**
-	* The body as bash reads its lines: for an unquoted delimiter, with its
-	* backslash-newlines removed; for a quoted one, `text`.
-	*
-	* @remarks
-	* bash joins a line ending in `\⏎` to the next before it reads an
-	* unquoted body, and keeps the `\⏎` in a quoted one, which is literal.
-	* An escaped backslash before a newline (`\\⏎`) is no continuation, and
-	* other escapes stay as written, as {@link ShellWord.joined} keeps them.
-	* For `<<-` the leading tabs come off each joined line, so a continued
-	* line keeps its own (`\tA\⏎\tB` reads `A\tB`), where `text` strips
-	* each physical line. Match a pattern against this, never against `body`:
-	* `$\⏎{x}` in an unquoted body is the expansion `${x}`.
-	*/
 	get joined() {
 		if (this.quoted) return this.text;
 		const joined = removeContinuations(this.body);
@@ -11290,36 +5487,7 @@ var ShellHeredoc = class extends Class("ShellHeredoc")({
 	}
 };
 // ../node_modules/.pnpm/@effected+shell@0.3.3_effect@4.1.7/node_modules/@effected/shell/ShellRedirection.js
-/**
-* The redirection operators.
-*
-* @remarks
-* `>`, `>>`, `>|` (clobber), `>&` (duplicate output), `<`, `<>`
-* (read-write), `<&` (duplicate input), `<<` and `<<-` (heredocs), `<<<`
-* (here-string), `&>` and `&>>` (stdout and stderr together). A
-* file-descriptor prefix is not part of the operator: `2>&1` is `fd` 2,
-* operator `>&`, target `1`.
-*
-* @public
-*/
 const ShellRedirectionOperator = Literals(SHELL_REDIRECTION_OPERATORS);
-/**
-* One redirection of a simple command.
-*
-* @remarks
-* `fd` is the file-descriptor prefix when one is written (`2>`), `None`
-* otherwise. `target` is a {@link ShellHeredoc} for `<<` and `<<-` and a
-* {@link ShellWord} for every other operator, discriminated on `kind`. The
-* one exception is a `<<` inside a `((` the lexer had to treat as two
-* subshells, where it may be an arithmetic shift: there it takes a word
-* target and opens no heredoc, so no line after it is hidden. A
-* redirection with nothing after it records a diagnostic, and its target is
-* an empty word holding one zero-width `opaque` part, so it has no literal.
-* `start` and `end` span the fd, the operator and the target word (a
-* heredoc's body lies elsewhere in the source).
-*
-* @public
-*/
 var ShellRedirection = class extends Class("ShellRedirection")({
 	fd: Option(Number$1),
 	operator: ShellRedirectionOperator,
@@ -11328,37 +5496,7 @@ var ShellRedirection = class extends Class("ShellRedirection")({
 	end: Number$1
 }) {};
 // ../node_modules/.pnpm/@effected+shell@0.3.3_effect@4.1.7/node_modules/@effected/shell/ShellSegment.js
-/**
-* The control operators that join one segment to the next.
-*
-* @remarks
-* `&&`, `||`, `;`, `|`, `|&` (pipe stdout and stderr), `&` (background), the
-* `case` terminators `;;`, `;&` and `;;&`, and `"newline"` for an unquoted
-* line break.
-*
-* @public
-*/
 const ShellOperator = Literals(SHELL_OPERATORS);
-/**
-* One simple command of a script.
-*
-* @remarks
-* `assignments` are the leading `NAME=value` words, `words` the command name
-* and its arguments, and `redirections` every redirection wherever it sits on
-* the line. `operator` is the control operator joining this segment to the
-* next, `None` for a last segment with nothing after it.
-*
-* Parentheses end a segment without being operators: the operator a segment
-* reports is the next control operator after it, so in
-* `(cd dir; make) && git commit` the `make` segment reports `&&`.
-* `groupDepth` is the number of `(` open where the segment starts. A segment
-* with no word, assignment or redirection is never produced.
-*
-* `start` and `end` span the segment's tokens in the source, excluding its
-* operator and any heredoc body.
-*
-* @public
-*/
 var ShellSegment = class extends Class("ShellSegment")({
 	words: ArraySchema(ShellWord),
 	assignments: ArraySchema(ShellAssignment),
@@ -11368,10 +5506,6 @@ var ShellSegment = class extends Class("ShellSegment")({
 	start: Number$1,
 	end: Number$1
 }) {
-	/**
-	* The heredocs this segment's `<<` and `<<-` redirections introduced, in
-	* source order.
-	*/
 	get heredocs() {
 		const heredocs = [];
 		for (const redirection of this.redirections) if (redirection.target.kind === "heredoc") heredocs.push(redirection.target);
@@ -11503,12 +5637,6 @@ const WRAPPERS = /* @__PURE__ */ new Map([
 		dashAlone: false
 	}]
 ]);
-/**
-* A long option name as `getopt_long` resolves it: an exact match wins, then
-* a unique prefix of one known name. No match, or a prefix of more than one
-* name, is `"unknown"`: the tool rejects it, and the analyzer cannot tell
-* whether it would have taken an argument.
-*/
 const longOption = (spec, name) => {
 	const kind = (option) => spec.stopLong.has(option) ? "stop" : spec.long.has(option) ? "argument" : "flag";
 	if (spec.stopLong.has(name) || spec.long.has(name) || spec.longFlags.has(name)) return kind(name);
@@ -11525,7 +5653,6 @@ const longOption = (spec, name) => {
 	return found === void 0 || name === "" ? "unknown" : kind(found);
 };
 const RESERVED = new Set(SHELL_RESERVED_WORDS);
-/** Words that open a compound command, after which `coproc NAME` names the coprocess. */
 const COMPOUND_HEADS = /* @__PURE__ */ new Set([
 	"{",
 	"if",
@@ -11536,39 +5663,23 @@ const COMPOUND_HEADS = /* @__PURE__ */ new Set([
 	"case",
 	"[["
 ]);
-/**
-* The word's text when it is one bare, unescaped part: the only form in
-* which the shell recognizes a reserved word.
-*/
 const keyword = (word) => {
 	if (word === void 0) return void 0;
 	const [only, ...rest] = word.parts;
 	if (only === void 0 || rest.length > 0 || only.kind !== "bare" || removeContinuations(only.raw) !== only.value) return void 0;
 	return only.value;
 };
-/** The arithmetic command `((…))`: a whole word that runs no command. */
 const isArithmeticCommand = (word) => {
 	const [only, ...rest] = word?.parts ?? [];
 	return only !== void 0 && rest.length === 0 && only.kind === "arithmetic" && only.command;
 };
-/** `"[["` for a bare `[[` word, `"(("` for an arithmetic command, else `undefined`. */
 const conditionalName = (word) => keyword(word) === "[[" ? "[[" : isArithmeticCommand(word) ? "((" : void 0;
 const startsCompound = (word) => {
 	const value = keyword(word);
 	return value !== void 0 && COMPOUND_HEADS.has(value) || isArithmeticCommand(word);
 };
-/**
-* An assignment as the shell reads one in prefix position, for a word the
-* lexer read outside command position (`time`'s GNU options, say): an unquoted
-* `NAME=` or `NAME[…]=`, once its backslash-newlines are gone. The lexer's own
-* command-position words reach `ShellSegment.assignments` and never come here.
-*/
 const SHELL_ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*(?:\[[^\]]*\])?\+?=/;
 const isShellAssignment = (word) => SHELL_ASSIGNMENT.test(removeContinuations(word.raw));
-/**
-* The literal text a word starts with, after quote removal, up to its first
-* part the shell would expand. The whole word when it is literal.
-*/
 const literalPrefix = (word) => {
 	let prefix = "";
 	for (const part of word.parts) if (part.kind === "bare" || part.kind === "singleQuoted" || part.kind === "ansiC") prefix += part.value;
@@ -11576,17 +5687,7 @@ const literalPrefix = (word) => {
 	else break;
 	return prefix;
 };
-/** The last path segment: `/usr/bin/env` is `env`. */
 const basename = (name) => name.slice(name.lastIndexOf("/") + 1);
-/**
-* Skip, from `from`, the words before a command name that do not name one,
-* pushing the words of every `[[ … ]]` and `((…))` among them to `evaluated`:
-* reserved words, `[[ … ]]`, the arithmetic command `((…))`, the heads of
-* `for NAME`, `select NAME`, `function NAME` and `coproc NAME`, and
-* assignments. The shell lets a compound command's closing word be followed
-* directly by `then`, `do` or `{`, so `if [[ -n x ]] then git commit; fi`
-* is one segment whose command is `git`.
-*/
 const skipPrefix = (words, from, evaluated) => {
 	let index = from;
 	while (index < words.length) {
@@ -11635,13 +5736,6 @@ const skipPrefix = (words, from, evaluated) => {
 	}
 	return words.length;
 };
-/**
-* Whether `word` may reach the wrapper as more or fewer than one argv word:
-* an unquoted expansion, brace, glob or opaque part word-splits or expands to
-* several, and so does a `@` expansion in double quotes (`"$@"`,
-* `"${a[@]}"`). Bare, quoted and ANSI-C text, a tilde and any other
-* double-quoted expansion (`"$v"`, `"$*"`) stay one word.
-*/
 const mayNotBeOneWord = (word) => word?.parts.some((part) => {
 	switch (part.kind) {
 		case "bare":
@@ -11652,16 +5746,11 @@ const mayNotBeOneWord = (word) => word?.parts.some((part) => {
 		default: return true;
 	}
 }) === true;
-/**
-* Whether `word` is exactly `--` after quote removal: `"maybe"` when it has
-* no literal and its literal prefix could still grow into one.
-*/
 const endOfArgs = (word) => {
 	if (word === void 0) return "no";
 	if (isSome(word.literal)) return word.literal.value === "--" ? "yes" : "no";
 	return "--".startsWith(literalPrefix(word)) ? "maybe" : "no";
 };
-/** Skip a wrapper's options (and, for `sudo`/`env`, its assignments) from `index`. */
 const skipOptions = (words, from, spec) => {
 	let index = from;
 	let options = true;
@@ -11768,55 +5857,6 @@ const skipOptions = (words, from, spec) => {
 		index
 	};
 };
-/**
-* The command a segment runs, resolved from its words.
-*
-* @remarks
-* `name` is the literal command name after the words that name no command
-* are skipped (see {@link ShellCommand.reservedWords}) and wrappers
-* unwrapped, and `args` are the words after it. `wrappers` lists the wrapper
-* commands unwrapped on the way, outermost first, as written, so
-* `sudo env FOO=1 git commit` resolves to `git` with `wrappers`
-* `["sudo", "env"]`.
-*
-* A segment whose only command is a `[[ … ]]` or an arithmetic command
-* `((…))` resolves to the name `[[` or `((`, with the words after it as
-* `args`: bash evaluates it, and evaluation can run a command that no
-* substitution shows (`[[ 'a[$(cmd)]' -eq 0 ]]` runs `cmd`), so a guard
-* needs a name to refuse. Run straight into `then` or `do` in the same
-* segment (`if [[ x ]] then git commit; fi`) it is skipped, and the command
-* after it is the name.
-*
-* `evaluated` lists the words of every `[[ … ]]` and arithmetic command
-* `((…))` the segment evaluates, in source order, whether skipped on the way
-* to the name or the name itself: each `[[ … ]]` from `[[` to its `]]` (to
-* the segment's end when it has none), each `((…))` as its one word,
-* `for ((…))` included. So `if [[ x -eq 0 ]] then git commit; fi` names
-* `git`, with the `[[`, `x`, `-eq`, `0` and `]]` words in `evaluated`, and a
-* guard refuses arithmetic tests by reading it rather than the segment's
-* words. The segmenter splits a `[[ … ]]` on `&&`, `||` and `(`, so its
-* later operands sit in later segments, outside this list: follow an
-* unclosed one into them.
-*
-* Two shapes resolve to `None`, and a guard must tell them apart by `args`:
-*
-* - **No command at all**, with no args: a segment with no words, or only
-*   words that run nothing, such as `fi`, `}`, `done` or the assignments of
-*   `FOO=$(cmd)`. Any substitution inside one is still listed by
-*   `ShellScript.substitutions`.
-* - **A command the analyzer cannot name**, with `args` the words from the
-*   one resolution stopped at, inclusive: a command word with no literal
-*   (`$GIT commit` gives the args `$GIT`, `commit`), an `env -S` string, or
-*   a wrapper option its table does not know (`env --i FOO git` gives the
-*   args `--i`, `FOO`, `git`).
-*
-* `name` is the word as written: `/usr/bin/git` stays `/usr/bin/git`, so
-* compare its last path segment. Wrappers are matched by that segment, so
-* `/usr/bin/env git` unwraps. Commands that take a command string
-* (`bash -c`, `eval`, `xargs`, `find -exec`) are reported as their own name.
-*
-* @public
-*/
 var ShellCommand = class ShellCommand extends Class("ShellCommand")({
 	segment: ShellSegment,
 	name: Option(String$1),
@@ -11824,116 +5864,14 @@ var ShellCommand = class ShellCommand extends Class("ShellCommand")({
 	wrappers: ArraySchema(String$1),
 	evaluated: ArraySchema(ShellWord)
 }) {
-	/**
-	* The wrapper commands {@link ShellCommand.fromSegment} unwraps.
-	*
-	* @remarks
-	* `sudo` (sudo 1.9's options and `NAME=value` words), `env` (GNU
-	* coreutils 9.x, whose `-a NAME` / `--argv0` is new in 9.x, with BSD's
-	* `-P DIR` and FreeBSD's `-L` and `-U`, `-`, and `NAME=value` words),
-	* `command` (`-p`), `exec` (`-a NAME`, `-c`, `-l`), `nohup` and `time`
-	* (the reserved word's `-p`, GNU and BSD `time`'s options, and unquoted
-	* assignments, since `time` is a reserved word). Each option table is the
-	* union of those implementations, so no option one of them reads with an
-	* argument is read as a flag.
-	*
-	* Options are read as `getopt_long` reads them: a long option is its
-	* exact name or a unique prefix of one (`env --unse FOO` is `--unset`,
-	* `sudo --us root` is `--user`), clustered short options end at the
-	* first that takes an argument, and an option the table does not know,
-	* or a prefix of more than one name (`env --i`), stops resolution with no
-	* name, since it may take the word after it. `env` reads options up to
-	* `--` or its first other word, and from there every word holding an `=`
-	* is an assignment, so `env -- -x=1 git` and `env =x git` unwrap to `git`
-	* while `env A=1 -i git` runs `-i`; a lone `-` is skipped without ending
-	* the options, as BSD `env` reads it. `sudo` reads a `NAME=value` word
-	* among its options, but never one whose first character is `/` or `=`,
-	* and never one right after an argv word that is exactly `--`, an
-	* option's value included, so `sudo /opt/x=1/git`, `sudo =x` and
-	* `sudo -p -- A=1 git` run that word. A `NAME=value` word counts after
-	* quote removal for `env` and `sudo`, as they read their argv, so
-	* `env "FOO=a b" git` unwraps to `git`; a quoted option (`env "-i"`) is an
-	* option too. A word a wrapper steps over, an option's separate value or a
-	* `NAME=value` word, that may not reach it as exactly one argv word stops
-	* resolution with no name: an unquoted expansion, brace or glob
-	* (`env -u $v git`, `exec -a {x,y} git`), or a double-quoted `"$@"`, since
-	* bash splits it and the wrapper may run a word the analyzer never sees.
-	* A double-quoted `"$v"` is one word, so `env -u "$v" git` unwraps. A
-	* wrapper is recognized by its last path segment, so `/usr/bin/env`
-	* unwraps. `command -v` and `command -V` only look a name up, so they do
-	* not unwrap: the command is `command`. `env -S` splits a string into a command line, which is not
-	* modelled, so resolution stops with no name. Other wrappers (`nice`,
-	* `xargs`, `timeout`, `stdbuf`) are reported as the command.
-	*/
 	static wrapperNames = [...WRAPPERS.keys()];
-	/**
-	* The reserved words skipped before a command name.
-	*
-	* @remarks
-	* `!`, `{`, `}`, `if`, `then`, `elif`, `else`, `fi`, `do`, `done`,
-	* `while`, `until`, `esac` and `coproc`, recognized only when written
-	* bare. They precede (or close around) a command, so skipping them finds
-	* the command in `if git diff --quiet; then git commit; fi`.
-	*
-	* Also skipped, because the shell lets a compound command's closing word
-	* run straight into `then`, `do` or `{`: a whole `[[ … ]]`, the arithmetic
-	* command `((…))`, `for NAME` and `select NAME` when `do` or `{` follows
-	* (and `for ((…))`), `function NAME`, the `NAME` of `coproc NAME` before a
-	* compound command, and unquoted assignments after any of these. So
-	* `if [[ -n x ]] then FOO=1 git commit; fi` resolves to `git`. A
-	* `for NAME in WORDS` list and a `case WORD in` head name no command and
-	* are reported as `for` and `case`.
-	*/
 	static reservedWords = SHELL_RESERVED_WORDS;
-	/**
-	* The command as an assignment builtin, `declare`, `typeset`, `local`,
-	* `export` or `readonly`: its `args` split into options and operands as
-	* bash reads them, and where its array values' keys become strings.
-	*
-	* @remarks
-	* `Some` when `name` is exactly one of the five, wrapped or not (a path
-	* such as `/bin/export` names no builtin), and `None` otherwise. Read the
-	* options from it rather than from `args`: `declare y=1 -i` has no `-i`
-	* option, and a word that may expand to one leaves `resolved` `false`.
-	* Read the keys from `associativeFrom`, never from the options: bash
-	* marks them from the words as written, so `declare -- -A x=([k]=1)`
-	* keeps `k` a string while `declare "-A" x=([k]=1)` evaluates it as
-	* arithmetic. See {@link ShellAssignmentBuiltin}.
-	*
-	* @example
-	* ```ts
-	* import { ShellCommand, ShellSyntax } from "@effected/shell";
-	* import { Option } from "effect";
-	*
-	* const [segment] = ShellSyntax.parse("declare -ix -- -A y=1").segments;
-	* const view = Option.getOrThrow(ShellCommand.fromSegment(segment!).assignmentBuiltin);
-	* console.log(view.options.map((w) => w.raw), view.operands.map((w) => w.raw), view.associativeFrom);
-	* // => [ '-ix' ] [ '-A', 'y=1' ] { _id: 'Option', _tag: 'Some', value: 1 }
-	* ```
-	*/
 	get assignmentBuiltin() {
 		if (isNone(this.name)) return none$1();
 		const words = this.segment.words;
 		const word = words[words.length - this.args.length - 1];
 		return readAssignmentBuiltin(this.name.value, word, this.args, this.wrappers.length > 0);
 	}
-	/**
-	* Resolve the command a segment runs.
-	*
-	* @example
-	* ```ts
-	* import { ShellCommand, ShellSyntax } from "@effected/shell";
-	* import { Option } from "effect";
-	*
-	* const [segment] = ShellSyntax.parse("sudo -u root FOO=1 git commit -m wip").segments;
-	* const command = ShellCommand.fromSegment(segment!);
-	* console.log(Option.getOrUndefined(command.name), command.wrappers);
-	* // => git [ 'sudo' ]
-	* ```
-	*
-	* @param segment - The segment to resolve.
-	* @returns The resolved command; pure and total.
-	*/
 	static fromSegment(segment) {
 		const words = segment.words;
 		const wrappers = [];
@@ -11970,80 +5908,12 @@ var ShellCommand = class ShellCommand extends Class("ShellCommand")({
 	}
 };
 // ../node_modules/.pnpm/@effected+shell@0.3.3_effect@4.1.7/node_modules/@effected/shell/ShellComment.js
-/**
-* A comment, from an unquoted `#` at the start of a word to the end of its
-* line.
-*
-* @remarks
-* `text` is everything after the `#`, excluding the line break. A `#` inside
-* a word (`a#b`) is ordinary text, as in bash.
-*
-* @public
-*/
 var ShellComment = class extends Class("ShellComment")({
 	text: String$1,
 	start: Number$1,
 	end: Number$1
 }) {};
 // ../node_modules/.pnpm/@effected+shell@0.3.3_effect@4.1.7/node_modules/@effected/shell/ShellDiagnostic.js
-/**
-* What a {@link ShellDiagnostic} reports.
-*
-* @remarks
-* - `UnterminatedSingleQuote`, `UnterminatedDoubleQuote`,
-*   `UnterminatedAnsiCQuote`, `UnterminatedCommandSubstitution`,
-*   `UnterminatedBacktick`, `UnterminatedProcessSubstitution`,
-*   `UnterminatedParameterExpansion`, `UnterminatedArrayAssignment`: a
-*   construct ran to the end of the input. Its text became an `opaque` part
-*   from its opener to the end.
-* - `UnterminatedArithmetic`: a `((`, `$((` or `$[` arithmetic expression
-*   ran to the end of the input. Its text became an `opaque` part.
-* - `ExpansionInHeredocDelimiter`: a heredoc delimiter holds a `$(`, `$((`,
-*   `$[`, `${`, backtick, `<(` or `>(`. bash reads the word as a matched pair
-*   and rebuilds a `$( … )` from its parse, so the delimiter line cannot be
-*   known. No body is read, and the lines after it are reported as commands.
-* - `QuotedSubstitutionInExpansion`: a `$` or a backtick reaches a `${…}`,
-*   an arithmetic expression (`$((…))`, `((…))`, `$[…]`) or a subscript
-*   quoted: inside a `'…'` run, a `$'…'` run (after decoding), a `"…"` run
-*   (a literal `$`, not the `$` of an expansion such as `$HOME` or `$$`) or
-*   after a backslash, or a bare `$` stands before an escaped `(` or
-*   backtick (`$\(`), which removing the backslash turns into `$(`. bash
-*   honours that quoting only to find the closer: inside a double-quoted or
-*   heredoc `${…}`, in arithmetic and in an indexed array's key it removes
-*   the quotes and reads the text again, so the `$` joins whatever follows
-*   it: `echo "${x:-'$(cmd)'}"`, `echo "${x:-"$"(cmd)}"`,
-*   `"${x:-$'\x24(cmd)'}"` and `x=([\$\(cmd\)]=1)` each run `cmd`. Which
-*   operator and quoting keep the text literal, and what the `$` joins, are
-*   not modelled, so every such `$` is reported, whatever follows it, and no
-*   substitution part is placed for it.
-* - `QuotedCloserInExpansion`: a `'…'` or `$'…'` run inside an expansion
-*   that sits in double quotes or a heredoc body holds a `}` or `]` with no
-*   opener before it, or leaves a `"`, `${` or `$[` open (`'}'`, `'"'`,
-*   `'${'`; a balanced `'${y:-v}'` is not reported). The parse follows bash's
-*   default mode, which honours the
-*   quote while it looks for the closer. POSIX mode (`set -o posix`, or an
-*   inherited `POSIXLY_CORRECT`) takes that `'` for an ordinary character, so
-*   in `echo "${x:-'}"; cmd; echo "'}"` the first `}` closes the expansion and
-*   `cmd` runs, where the default mode runs nothing.
-* - `UnterminatedSubscript`: the `[` subscript of a command-position word
-*   starting `NAME[` has no matching `]`. bash reads that subscript as a
-*   matched pair to the end of the input, so the word became an `opaque`
-*   part to the end.
-* - `UnterminatedHeredoc`: no delimiter line ended a heredoc body; the body
-*   runs to the end of the input.
-* - `EmptyParameterExpansion`: `${}`, which bash rejects as a bad
-*   substitution.
-* - `InvalidAnsiCEscape`: a `\u` or `\U` escape in `$'…'` above U+10FFFF;
-*   it is kept as written.
-* - `MissingRedirectionTarget`: a redirection operator with no word after it.
-* - `EmptyCommand`: a control operator with no command before it, as in
-*   `&& ls`, which bash rejects as a syntax error.
-* - `DiagnosticLimitReached`: the parse recorded its limit of 1000
-*   diagnostics and dropped the rest. Always the last diagnostic when
-*   present.
-*
-* @public
-*/
 const ShellDiagnosticCode = Literals(SHELL_DIAGNOSTIC_CODES);
 const MESSAGES = {
 	UnterminatedSingleQuote: "single-quoted string is not closed",
@@ -12066,30 +5936,11 @@ const MESSAGES = {
 	EmptyCommand: "control operator has no command before it",
 	DiagnosticLimitReached: "too many diagnostics; the rest were dropped"
 };
-/**
-* Something a parse could not finish or found malformed, with the span it
-* concerns.
-*
-* @remarks
-* A diagnostic never replaces a result: `ShellSyntax.parse` always returns a
-* script, and records diagnostics beside it. A guard should treat a script
-* with diagnostics as input it cannot vouch for.
-*
-* `offset` and `length` are UTF-16 offsets into the parsed source, the same
-* positional core every kit format package's diagnostics carry, so the pair
-* satisfies `@effected/source`'s `SourceRange` and its `LineIndex` turns
-* `offset` into an LSP-style line and character.
-*
-* @public
-*/
 var ShellDiagnostic = class extends Class("ShellDiagnostic")({
 	code: ShellDiagnosticCode,
 	offset: Number$1,
 	length: Number$1
 }) {
-	/**
-	* A human-readable description, derived from `code` when read.
-	*/
 	get message() {
 		return MESSAGES[this.code];
 	}
@@ -12112,22 +5963,6 @@ const SIMPLE_ESCAPES = {
 };
 const isOctal = (c) => c !== void 0 && c >= "0" && c <= "7";
 const isHex = (c) => c !== void 0 && (c >= "0" && c <= "9" || c >= "a" && c <= "f" || c >= "A" && c <= "F");
-/**
-* Decode `source[from, to)`, the text between `$'` and the closing `'`.
-*
-* @remarks
-* Follows bash's `$'…'` table: `\a \b \e \E \f \n \r \t \v \\ \' \" \?`,
-* octal `\nnn` (one to three digits, masked to a byte), `\xHH` (one or two
-* hex digits), `\uHHHH` (one to four), `\UHHHHHHHH` (one to eight) and `\cX`
-* (a control character). A byte escape decodes to the code point of that
-* byte, not to a UTF-8 sequence. An escape bash does not know keeps its
-* backslash. A NUL ends the string, as it does in bash, whose strings are C
-* strings: everything after it is dropped. A `\u` or `\U` escape above
-* U+10FFFF is kept as written and reported, so `String.fromCodePoint` is
-* never handed a value it would throw on.
-*
-* @internal
-*/
 const decodeAnsiC = (source, from, to) => {
 	let value = "";
 	const invalid = [];
@@ -12225,12 +6060,6 @@ const decodeAnsiC = (source, from, to) => {
 	};
 };
 // ../node_modules/.pnpm/@effected+shell@0.3.3_effect@4.1.7/node_modules/@effected/shell/internal/heredoc.js
-/**
-* Whether `source[i]` ends an unquoted word: a blank, a line break or a shell
-* metacharacter. A `\r` ends a word only as the first half of `\r\n`.
-*
-* @internal
-*/
 const endsWord = (source, i) => {
 	switch (source[i]) {
 		case " ":
@@ -12247,18 +6076,6 @@ const endsWord = (source, i) => {
 		default: return false;
 	}
 };
-/**
-* Read the delimiter word after `<<` / `<<-` (blanks already skipped).
-*
-* @remarks
-* No expansion is performed on the word, matching bash: the delimiter is the
-* word after quote removal, and quoting any part of it makes the body
-* literal. A backslash-newline is removed, not quoted, outside single quotes.
-* Returns `undefined` when no word starts at `i`. It never scans a nested
-* body: a word holding an opener stops there, `opaque`.
-*
-* @internal
-*/
 const readHeredocDelimiter = (source, i, limit) => {
 	let delimiter = "";
 	let quoted = false;
@@ -12357,30 +6174,11 @@ const stripLeadingTabs = (line) => {
 	while (k < line.length && line.charCodeAt(k) === 9) k += 1;
 	return k === 0 ? line : line.slice(k);
 };
-/**
-* Whether the line ending just before `lineEnd` ends in an odd run of
-* backslashes, so its newline is a continuation.
-*/
 const endsInContinuation = (source, lineStart, lineEnd) => {
 	let count = 0;
 	for (let k = lineEnd - 1; k >= lineStart && source[k] === "\\"; k -= 1) count += 1;
 	return count % 2 === 1;
 };
-/**
-* Consume the bodies of the pending heredocs, in order, starting at `p` (the
-* offset just after the newline that ended their command line).
-*
-* @remarks
-* Each body runs to the first line equal to its delimiter; for `<<-`, leading
-* tabs are stripped from the line before comparing. A trailing `\r` is
-* stripped too, so a CRLF delimiter line ends the body. Under an unquoted
-* delimiter a backslash-newline joins two lines before the comparison, as
-* bash's `read_secondary_line` does, so `E\⏎ND` ends a `<<END` body; under a
-* quoted one it does not. A body with no delimiter line runs to `limit`,
-* unterminated. Linear: every line is visited once.
-*
-* @internal
-*/
 const consumeHeredocBodies = (source, p, limit, pending) => {
 	const bodies = [];
 	let position = p;
@@ -12433,119 +6231,33 @@ const consumeHeredocBodies = (source, p, limit, pending) => {
 	};
 };
 // ../node_modules/.pnpm/@effected+shell@0.3.3_effect@4.1.7/node_modules/@effected/shell/internal/nested.js
-/** A bare `(` inside a body: ends at `)`. */
 const GROUP = 1;
 const DQUOTE = 3;
 const SQUOTE = 4;
 const ANSIC = 5;
-/** A bare `(` inside arithmetic: ends at `)`. */
 const ARITH_PAREN = 9;
-/**
-* A `'…'` run opened inside an expansion context: a `${…}` body, arithmetic
-* (`$((…))`, `((…))`, `$[…]`) or a bracket subscript. It ends at the next
-* `'`, like `SQUOTE`, because bash honours the quote while it looks for the
-* closer. What it holds is another matter: inside `"${x:-'…'}"`, a heredoc's
-* `${…}`, any arithmetic and an indexed array's subscript, bash keeps the
-* quote characters and still expands the text between them, so
-* `echo "${x:-'$(cmd)'}"` runs `cmd`. Whether it does depends on the quoting
-* around the `${`, on the operator (`${x//a/'$(cmd)'}` runs nothing) and on
-* whether the array is associative, none of which a skip scan can know.
-* Nor can it know what the run joins: bash removes the quotes and reads the
-* text again, so a `$` in the run opens a substitution with whatever follows
-* it, the next run included (`x=(['$'(cmd)]=1)` runs `cmd`). So a run
-* holding any `$` or backtick (`holdsDollarOrBacktick`) is recorded in
-* `NestedScan.quoted`, which the lexer reports as
-* `QuotedSubstitutionInExpansion`: fail closed, never skipped. The same goes
-* for every other way a `$` or backtick reaches such a frame quoted: a
-* `"…"` run directly inside it holding a literal `$` (`"$"`, `"a$"`, but not
-* the `$` of `"$HOME"`) or an escaped `\$` or `` \` ``, and an escaped `\$` or
-* `` \` `` in the frame itself (`x=([\$\(cmd\)]=1)`, `"${x:-"$"(cmd)}"` both
-* run `cmd`), and a bare `$` before an escaped `(` or backtick, which
-* removing the backslash turns into `$(` (`x=([$\(cmd\)]=1)` runs `cmd`).
-* A substitution part is not placed for it, because bash reads the run
-* twice, once as a quote to match the closer and once as expansion text, and
-* the two readings need not agree on where a `$(…)` ends.
-*
-* Honouring the quote to find the closer is bash's default mode only. In
-* POSIX mode (`set -o posix`, or an inherited `POSIXLY_CORRECT`) a `'` inside
-* a double-quoted `${…}` is an ordinary character, so `}` in
-* `echo "${x:-'}"; cmd; echo "'}"` closes the expansion early and `cmd` runs,
-* where the default mode runs nothing. The two readings differ only when the
-* POSIX reading of the run's text is unbalanced (`posixReadingDiffers`): a
-* `}` or `]` it takes as a closer, or a `"`, `${` or `$[` left open. Such a run
-* inside an expansion frame that sits in double quotes (or a heredoc body,
-* which over-reports, since a heredoc body ends at its delimiter line in
-* either mode) is recorded in `NestedScan.closers`, which the lexer reports
-* as `QuotedCloserInExpansion`. A run holding a `$(` or a backtick is already
-* in `quoted`. Arithmetic and unquoted `${…}` honour the quote in both modes
-* (checked under bash 5.3), but a frame inherits double quotes from the `"`
-* around it, so a run in `"$(( ${x:-'}'} ))"` is still reported.
-*/
 const EXPANSION_SQUOTE = 11;
-/**
-* A `$'…'` run opened inside an expansion context: see `EXPANSION_SQUOTE`.
-* bash decodes its escapes first and expands the decoded text, so
-* `echo "${x:-$'\x24(cmd)'}"` runs `cmd`, and a decoded `$` or `(` joins the
-* text beside it, inside the run (`$'$\x28cmd)'`) or after it
-* (`$'\x24'(cmd)`, `$'$'(cmd)`, `$'$'"(cmd)"`). Such a run is checked raw
-* and decoded (`ansiCRunHoldsOpener`): a `$` or a backtick anywhere in its
-* decoded text records it, whatever follows. A `'…'` run is never decoded
-* (`"${x:-'\x24(cmd)'}"` runs nothing).
-*/
 const EXPANSION_ANSIC = 12;
-/** The frame's kind. */
 const F_KIND = 0;
-/** Where the frame's opener starts. */
 const F_START = 1;
-/** Where the frame's body starts. */
 const F_OPEN = 2;
-/** The index into `entries` the frame records into, or -1. */
 const F_RECORD = 3;
-/** 1 when the frame raised `substDepth` (only real substitution frames do). */
 const F_COUNTED = 4;
-/**
-* 1 when the frame sits in double quotes: a `"` frame does, command text does
-* not, and an expansion or quoted-run frame inherits it.
-*/
 const F_QUOTED = 5;
-/**
-* For a `"…"` frame directly inside an expansion frame: 1 once it has met a
-* literal `$`, an escaped `$` or an escaped backtick, 0 until then. -1 for
-* every other frame.
-*/
 const F_LITERAL = 6;
 const FRAME = 7;
-/** What opened it: one of the `O_*` codes. */
 const E_OPENING = 0;
-/** 1 when a command substitution's opener sat in double quotes. */
 const E_IN_DOUBLE_QUOTES = 1;
-/** Where its opener starts. */
 const E_START = 2;
-/** Where its body starts. */
 const E_BODY_START = 3;
-/** Where its closer ends, or -1 while it is open. */
 const E_END = 4;
-/** 1 for an `ARITH_SUBST` entry that closed as arithmetic: not a substitution. */
 const E_ARITHMETIC = 5;
 const ENTRY = 6;
-/** `$(`, or `$((` read as one. */
 const O_DOLLAR = 0;
-/** A backtick. */
 const O_BACKTICK = 1;
-/** `<(`. */
 const O_PROCESS_IN = 2;
-/** `>(`. */
 const O_PROCESS_OUT = 3;
-/** Whether `kind` is a frame inside which a quoted run is still expanded. */
 const expandsQuotes = (kind) => kind === 2 || kind === 7 || kind === 8 || kind === ARITH_PAREN || kind === 10;
-/**
-* Whether `source[from, to)` holds a `$` or a backtick at all. Inside a frame
-* bash reads again after quote removal, a quoted or escaped `$` joins
-* whatever follows it, the next run included, so any one of them may open a
-* substitution. One pass, no lookahead past `to`.
-*
-* @internal
-*/
 const holdsDollarOrBacktick = (source, from, to) => {
 	for (let i = from; i < to; i += 1) {
 		const c = source[i];
@@ -12553,42 +6265,16 @@ const holdsDollarOrBacktick = (source, from, to) => {
 	}
 	return false;
 };
-/**
-* Whether the body `source[from, to)` of a `$'…'` run, as bash expands it,
-* may open a command substitution: its decoded text holds a `$` or a
-* backtick anywhere. A `$` may open one with what follows it, inside the run
-* or after its closing quote, and a decoded `(` opens nothing without a `$`
-* before it, which this check or the neighbouring run's catches. One decode,
-* bounded by the run.
-*
-* @internal
-*/
 const ansiCRunHoldsOpener = (source, from, to) => {
 	const { value } = decodeAnsiC(source, from, to);
 	return value.includes("$") || value.includes("`");
 };
 const isNameOrDigit = (c) => c !== void 0 && (c >= "a" && c <= "z" || c >= "A" && c <= "Z" || c >= "0" && c <= "9" || c === "_");
-/**
-* Whether the `$` at `at`, inside double quotes, is a literal character
-* rather than the start of an expansion: what follows it is no name, digit,
-* special parameter or `(`, `{`, `[` (`"$"`, `"a$ b"`, `"$'"`). The caller
-* steps over `$$` itself, so `$` is not in the special set.
-*/
 const isLiteralDollar = (source, at, limit) => {
 	const next = skipContinuations(source, at + 1, limit);
 	const c = next < limit ? source[next] : void 0;
 	return c === void 0 || !(isNameOrDigit(c) || "@*#?!-({[".includes(c));
 };
-/**
-* Whether POSIX-mode bash, which takes a `'` inside a double-quoted expansion
-* for an ordinary character, reads the run text `source[from, to)` as anything
-* other than balanced: a `}` or `]` it would take as the enclosing closer, or
-* a `"`, `${` or `$[` still open at `to`. A balanced text (`'${y:-v}'`,
-* `'""'`, `'\}'`) leaves both readings on the same closer. One pass, its
-* stack bounded by the run, no lookahead past `to`.
-*
-* @internal
-*/
 const posixReadingDiffers = (source, from, to) => {
 	const open = [];
 	for (let i = from; i < to; i += 1) {
@@ -12611,13 +6297,6 @@ const posixReadingDiffers = (source, from, to) => {
 	}
 	return open.length > 0;
 };
-/**
-* The text bash runs for a backtick body `source[from, to)`: a backslash
-* before `$`, a backtick or a backslash is removed, and inside double quotes
-* so is one before `"`. Every other backslash stays.
-*
-* @internal
-*/
 const backtickBody = (source, from, to, inDoubleQuotes) => {
 	let out = "";
 	let run = from;
@@ -12638,11 +6317,6 @@ const backtickBody = (source, from, to, inDoubleQuotes) => {
 };
 const isNameStart$1 = (c) => c !== void 0 && (c >= "a" && c <= "z" || c >= "A" && c <= "Z" || c === "_");
 const isNameChar$1 = (c) => isNameStart$1(c) || c !== void 0 && c >= "0" && c <= "9";
-/**
-* Whether `i` starts a word of command text: the comment rule's word start. A
-* backslash-newline before `i` is not there as far as bash is concerned, so
-* `a\⏎#b` is one word, while the newline of `\\⏎` is a real one.
-*/
 const isCommentStart = (source, i, bodyStart) => {
 	let at = i;
 	for (;;) {
@@ -12656,38 +6330,10 @@ const isCommentStart = (source, i, bodyStart) => {
 	const prev = source[at - 1];
 	return prev === " " || prev === "	" || prev === ";" || prev === "&" || prev === "|" || prev === "(" || prev === ")";
 };
-/** How many frames and entries a fresh buffer holds. */
 const INITIAL = 16;
 let spareFrames;
 let spareEntries;
-/** `buffer` to keep for the next scan, which used `count` records of `fields` int32s, or `undefined` to let it go. */
 const spare = (buffer, count, fields) => buffer.length > fields * INITIAL && count * fields * 4 < buffer.length ? void 0 : buffer;
-/**
-* Scan from `start` (just past the opener) to the matching closer.
-*
-* @remarks
-* Inside a `$(…)` body: single, double and ANSI-C quotes, backslash escapes,
-* nested `$(`, `${`, `$((`, `((`, `<(`, `>(`, backticks and bare
-* parentheses, `#` comments at a word start, and heredocs (`<<` / `<<-`,
-* whose bodies are skipped at the next newline so an apostrophe or a `)`
-* inside one closes nothing). Inside `${…}`: quotes, escapes and nested
-* substitutions; a lone `{` does not nest. Inside a backtick body: only
-* backslash escapes, since the first unescaped backtick closes it. Inside
-* arithmetic: quotes, escapes, substitutions and parentheses, but no heredoc
-* and no comment, so `1 << 2` is a shift. A `$[…]` and the subscript of a word
-* that starts `NAME[` are bracket spans (`ARITH_BRACKET`), read the same way
-* and closed by the matching `]`. bash reads such a subscript as a matched
-* pair only in command position; this scanner does not track command
-* position, so it reads one at every word start. That only ever stops a `<<`
-* from opening a heredoc, which over-reports the lines after it, never hides
-* them. A `case` pattern's `)` inside a body closes it early; that is a known
-* limit of skipping rather than parsing.
-*
-* `inDoubleQuotes` says whether the root opener sat inside double quotes or a
-* heredoc body, which only an expansion root (`${`, arithmetic) can.
-*
-* @internal
-*/
 const scanNested = (source, start, limit, root, inDoubleQuotes = false) => {
 	let frames = spareFrames ?? /* @__PURE__ */ new Int32Array(112);
 	spareFrames = void 0;
@@ -13112,32 +6758,14 @@ const scanNested = (source, start, limit, root, inDoubleQuotes = false) => {
 	}
 };
 // ../node_modules/.pnpm/@effected+shell@0.3.3_effect@4.1.7/node_modules/@effected/shell/internal/lexer.js
-/** Lexing a word in command position or as an argument. */
 const NORMAL = 0;
-/** Lexing the value of an assignment: no glob or brace expansion, tilde after `:`. */
 const ASSIGNMENT_VALUE = 1;
 const isNameStart = (c) => c !== void 0 && (c >= "a" && c <= "z" || c >= "A" && c <= "Z" || c === "_");
 const isNameChar = (c) => isNameStart(c) || c !== void 0 && c >= "0" && c <= "9";
 const isDigit = (c) => c !== void 0 && c >= "0" && c <= "9";
 const isSpecialParameter = (c) => c === "*" || c === "@" || c === "#" || c === "?" || c === "-" || c === "$" || c === "!";
-/**
-* The most diagnostics one parse records. Past it a single
-* `DiagnosticLimitReached` is added and the rest are dropped, so a megabyte
-* of `;;` costs one array of bounded size, while a script with any problem
-* still carries a diagnostic.
-*/
 const MAX_DIAGNOSTICS = 1e3;
-/**
-* Words that keep command position, from bash's `reserved_word_acceptable`.
-* `time` joins them here; `-p` and `--` after it are `FOLLOWS_TIME` states.
-*/
 const PRECEDES_ASSIGNMENT = /* @__PURE__ */ new Set([...SHELL_RESERVED_WORDS, "time"]);
-/**
-* Command words after which bash reads `NAME=(` as a compound assignment
-* (`parse.y` sets `PST_ASSIGNOK` for an `ASSIGNMENT_BUILTIN`, `eval` and
-* `let`). Recognized only when written bare: `\declare x=(1)` and
-* `"declare" x=(1)` are syntax errors under bash 5.3.
-*/
 const ASSIGNMENT_BUILTINS = /* @__PURE__ */ new Set([
 	"declare",
 	"typeset",
@@ -13148,14 +6776,6 @@ const ASSIGNMENT_BUILTINS = /* @__PURE__ */ new Set([
 	"eval",
 	"let"
 ]);
-/**
-* Whether `text`, a word with its backslash-newlines removed, is the head of
-* an assignment as bash's `token_is_assignment` reads one outside command
-* position: `NAME=` or `NAME+=`, or `NAME[…]=` / `NAME[…]+=` whose `[`
-* matches its `]` with nesting, quotes and escapes honoured (`y["]"]=` is
-* one). A shape it does not recognize is no assignment, which only splits
-* the array off as a subshell.
-*/
 const assignsArray = (text) => {
 	let i = 0;
 	if (!isNameStart(text[i])) return false;
@@ -13185,27 +6805,18 @@ const assignsArray = (text) => {
 	const operator = text.slice(i);
 	return operator === "=" || operator === "+=";
 };
-/** What the previous word of the segment means for the next one's position. */
 const FOLLOWS_NOTHING = 0;
-/** After `time`: `-p` and `--` keep command position (TIMEOPT, TIMEIGN). */
 const FOLLOWS_TIME = 1;
-/** After `time -p`: `--` keeps command position (TIMEIGN). */
 const FOLLOWS_TIME_OPTION = 2;
-/** After `function` or `coproc`: bash re-arms command position past the next word. */
 const FOLLOWS_NAMER = 3;
-/** After `for` or `select`: the next word is the name. */
 const FOLLOWS_LOOP = 4;
-/** After `for NAME` or `((…))`: a reserved word (`do`, `then`, `{`) re-arms command position. */
 const FOLLOWS_CLOSED = 5;
-/** Inside `[[ … ]]`: `]]` re-arms command position. */
 const FOLLOWS_CONDITIONAL = 6;
-/** A raw word's text when it is one bare, unescaped part, the only form of a reserved word. */
 const keywordOf = (source, word) => {
 	const [only, ...rest] = word.parts;
 	if (only === void 0 || rest.length > 0 || only.kind !== "bare") return void 0;
 	return only.value === removeContinuations(source.slice(only.start, only.end)) ? only.value : void 0;
 };
-/** Push every command and process substitution directly inside `part`. */
 const collectSubstitutions = (part, out) => {
 	switch (part.kind) {
 		case "commandSubstitution":
@@ -13224,13 +6835,6 @@ const collectSubstitutions = (part, out) => {
 };
 const NO_SUBSTITUTIONS = [];
 const isTildeUserChar = (c) => isNameChar(c) || c === "." || c === "-";
-/**
-* The value of an unquoted run `source[from, to)`: a backslash escapes the
-* next character, and a backslash-newline disappears. A backslash before a
-* CRLF escapes the CR: the LF still ends the command, as in bash.
-*
-* @internal
-*/
 const bareValue = (source, from, to) => {
 	let value = "";
 	let run = from;
@@ -13253,13 +6857,7 @@ const bareValue = (source, from, to) => {
 	}
 	return value + source.slice(run, to);
 };
-/**
-* Lex a whole script.
-*
-* @internal
-*/
 const lex = (source) => new Lexer(source).run();
-/** Brace-expansion events recorded while lexing a word's unquoted text. */
 const BRACE_OPEN = 0;
 const BRACE_SEPARATOR = 1;
 const BRACE_CLOSE = 2;
@@ -13453,14 +7051,6 @@ var Lexer = class {
 			});
 		}
 	}
-	/**
-	* `scanNested`, reporting every quoted run it found that bash may expand
-	* anyway (`QuotedSubstitutionInExpansion`), and every one POSIX-mode bash
-	* would read as syntax (`QuotedCloserInExpansion`). Every scan the lexer
-	* keeps goes through here; a demoted arithmetic root reports none.
-	* `inDoubleQuotes` is whether the opener sat in double quotes or a heredoc
-	* body.
-	*/
 	nested(from, limit, root, inDoubleQuotes = false) {
 		const scan = scanNested(this.source, from, limit, root, inDoubleQuotes);
 		this.quotedRuns(scan);
@@ -13470,12 +7060,6 @@ var Lexer = class {
 		for (const run of scan.quoted) this.diagnose("QuotedSubstitutionInExpansion", run.start, run.end - run.start);
 		for (const run of scan.closers) this.diagnose("QuotedCloserInExpansion", run.start, run.end - run.start);
 	}
-	/**
-	* Try the `((` at `at`, whose body starts at `bodyStart`, as an arithmetic
-	* command. Returns the offset after it, or -1 when it is two subshells
-	* (`((cmd) )`), which the caller then lexes as groups. An unterminated one
-	* runs to the end of the input.
-	*/
 	arithmeticCommand(at, bodyStart) {
 		const n = this.length;
 		const scan = this.nested(bodyStart, n, 8);
@@ -13540,7 +7124,6 @@ var Lexer = class {
 		segment.end = word.end;
 		return word.end;
 	}
-	/** The offset past the `=` or `+=` at `at`, or -1. */
 	assignmentOperator(at) {
 		const source = this.source;
 		if (source[at] === "=") return at + 1;
@@ -13562,11 +7145,6 @@ var Lexer = class {
 		segment.end = value.end;
 		return value.end;
 	}
-	/**
-	* Update command position past a word, by bash's
-	* `reserved_word_acceptable`. Over-arming is safe: it only stops a `<<` from
-	* opening a heredoc, which reports the lines after it rather than hiding them.
-	*/
 	position(segment, word) {
 		const text = keywordOf(this.source, word);
 		const armed = segment.commandPosition;
@@ -13603,13 +7181,6 @@ var Lexer = class {
 		else if (armed && text === "[[") this.follows = FOLLOWS_CONDITIONAL;
 		segment.commandPosition = armed && reserved;
 	}
-	/**
-	* A command-position word starting `NAME[`, whose subscript opens at `open`.
-	* The subscript is scanned as a bracket span; then an `=` or `+=` makes the
-	* word an assignment, with any substitutions in the subscript on it, and
-	* otherwise it is a word with the subscript as one `opaque` part. An
-	* unterminated subscript runs to the end of the input, as bash reads it.
-	*/
 	subscriptedWord(segment, at, open) {
 		const source = this.source;
 		const n = this.length;
@@ -13648,12 +7219,6 @@ var Lexer = class {
 		segment.end = word.end;
 		return word.end;
 	}
-	/**
-	* An assignment builtin's argument `word`, which stops at the `(` of an
-	* array value (`declare -a x=(…)`), extended over the array and, when its
-	* `)` closed it, the rest of the token: bash reads on after the `)`, so
-	* `declare x=(a)#` holds no comment.
-	*/
 	withArrayValue(word) {
 		const value = this.arrayValue(word.end);
 		const parts = [...word.parts, value.part];
@@ -13669,12 +7234,6 @@ var Lexer = class {
 			parts: [...parts, ...rest.parts]
 		};
 	}
-	/**
-	* Lex one word from `start`. `subscript` is a scanned `[ … ]` span to
-	* keep as one `opaque` part. An assignment value starting `(` is an array
-	* value, and bash reads on after its `)` into the same token, so
-	* `x=(a)#` holds no comment.
-	*/
 	lexWord(start, mode, subscript) {
 		const source = this.source;
 		const n = this.length;
@@ -13869,11 +7428,6 @@ var Lexer = class {
 			parts: this.braceExpansions(parts, events, eventKinds)
 		};
 	}
-	/**
-	* An array assignment value, `(…)`, from its `(` at `start`: one `opaque`
-	* part holding the substitutions of its elements, which are lexed as words
-	* so `x=($(cmd))` cannot hide `cmd`. `closed` is whether its `)` ended it.
-	*/
 	arrayValue(start) {
 		const source = this.source;
 		const n = this.length;
@@ -13942,18 +7496,6 @@ var Lexer = class {
 			j = element.end;
 		}
 	}
-	/**
-	* The `[key]` of an array element whose `[` is at `open`, as a subscript
-	* span for `lexWord`, or `null` when it is unclosed. bash reads a `[` that
-	* starts an element as a matched pair, so the key runs to its matching `]`
-	* across blanks, newlines, `)`, `#` and `;` (`x=([ '$(cmd)' ]=1)` is one
-	* element). It evaluates an indexed array's key as arithmetic, where a
-	* quoted run still expands, so a key followed by `=` or `+=` reports its
-	* quoted runs. An unclosed key is opaque to the end with
-	* `UnterminatedSubscript`, as in command position. The scan starts where
-	* the element does and the element resumes after it, so each character is
-	* read once.
-	*/
 	arrayKey(open) {
 		const n = this.length;
 		const scan = scanNested(this.source, open + 1, n, 10);
@@ -13968,7 +7510,6 @@ var Lexer = class {
 			substitutions: scan.substitutions
 		};
 	}
-	/** `endsWord`, except that `<(` and `>(` continue a word as a process substitution. */
 	endsWordHere(i) {
 		const c = this.source[i];
 		if ((c === "<" || c === ">") && this.source[skipContinuations(this.source, i + 1)] === "(") return false;
@@ -13987,11 +7528,6 @@ var Lexer = class {
 			end
 		});
 	}
-	/**
-	* The offset of the `]` closing a bracket expression opened at `open`, or
-	* -1. A failed search is cached: any later `[` before the failure point
-	* would fail at the same point, so a run of `[` is linear, not quadratic.
-	*/
 	bracketClose(open) {
 		if (open < this.bracketFailUntil) return -1;
 		const source = this.source;
@@ -14008,13 +7544,6 @@ var Lexer = class {
 		this.bracketFailUntil = j;
 		return -1;
 	}
-	/**
-	* Replace the spans of the word that brace expansion would rewrite with
-	* `brace` parts. Braces are matched with a stack over the recorded events,
-	* and a pair expands only when a `,` or `..` sits directly inside it.
-	* Range boundaries always fall on unquoted characters, so only `bare`
-	* parts are ever split.
-	*/
 	braceExpansions(parts, events, kinds) {
 		const stack = [];
 		const separated = [];
@@ -14103,11 +7632,6 @@ var Lexer = class {
 			expansions: content.expansions
 		};
 	}
-	/**
-	* Lex double-quote context from `i`: `\` escapes `$`, backtick, `\` and
-	* newline (and `"` unless this is a heredoc body); `$` and backticks open
-	* expansions. `value` keeps each expansion's source text in place.
-	*/
 	doubleQuotedContent(i, limit, stopAtQuote, heredoc) {
 		const source = this.source;
 		const expansions = [];
@@ -14163,10 +7687,6 @@ var Lexer = class {
 			terminated: !stopAtQuote
 		};
 	}
-	/**
-	* Lex what a `$` at `i` introduces, or `undefined` when it is a literal
-	* `$`. Inside double quotes `$'…'` and `$"…"` are not special.
-	*/
 	dollar(i, inDoubleQuotes, limit) {
 		const source = this.source;
 		const open = skipContinuations(source, i + 1, limit);
@@ -14296,10 +7816,6 @@ var Lexer = class {
 			value: decoded.value
 		};
 	}
-	/**
-	* A backtick substitution at `i`. `inDoubleQuotes` says whether bash also
-	* removes the backslash before `"` in its body.
-	*/
 	backtick(i, limit, inDoubleQuotes) {
 		const scan = this.nested(i + 1, limit, 6);
 		if (!scan.terminated) {
@@ -14321,10 +7837,6 @@ var Lexer = class {
 			body: backtickBody(this.source, i + 1, scan.end - 1, inDoubleQuotes)
 		};
 	}
-	/**
-	* Lex a redirection whose operator starts at `at` (after any fd digits,
-	* which start at `from`). Returns the offset after its target.
-	*/
 	redirection(at, from, fd) {
 		const source = this.source;
 		const n = this.length;
@@ -14580,7 +8092,6 @@ const segment = (source, raw) => ShellSegment.make({
 	start: raw.start,
 	end: raw.end
 });
-/** Lex `input` and materialize its records. Total, synchronous, linear. */
 const materialize = (input) => {
 	const raw = lex(input);
 	return {
@@ -14594,135 +8105,18 @@ const materialize = (input) => {
 	};
 };
 // ../node_modules/.pnpm/@effected+shell@0.3.3_effect@4.1.7/node_modules/@effected/shell/ShellScript.js
-/**
-* The result of `ShellSyntax.parse`: a command string lexed and segmented,
-* never evaluated.
-*
-* @remarks
-* `segments` are the simple commands in source order. `comments` are the
-* `#` comments, which are never words. `diagnostics` record anything the
-* parse could not finish, such as an unterminated quote; a script with
-* diagnostics is still complete in shape, with the unfinished text held in
-* an `opaque` part. Every offset is a UTF-16 index into `source`.
-*
-* @public
-*/
 var ShellScript = class ShellScript extends Class("ShellScript")({
 	source: String$1,
 	segments: ArraySchema(ShellSegment),
 	comments: ArraySchema(ShellComment),
 	diagnostics: ArraySchema(ShellDiagnostic)
 }) {
-	/**
-	* Every segment resolved to the command it runs, in source order.
-	*
-	* @remarks
-	* One entry per segment, through `ShellCommand.fromSegment`: reserved
-	* words skipped, wrappers unwrapped, the name read only when literal.
-	* Commands inside command and process substitutions are not included;
-	* {@link ShellScript.allCommands} reaches them at every depth.
-	*
-	* @example
-	* ```ts
-	* import { ShellSyntax } from "@effected/shell";
-	* import { Option } from "effect";
-	*
-	* const script = ShellSyntax.parse('git add -A && git commit -m "wip"');
-	* console.log(script.commands().map((c) => [Option.getOrUndefined(c.name), c.args.map((a) => a.raw)]));
-	* // => [ [ 'git', [ 'add', '-A' ] ], [ 'git', [ 'commit', '-m', '"wip"' ] ] ]
-	* ```
-	*
-	* @returns The resolved commands.
-	*/
 	commands() {
 		return this.segments.map((segment) => ShellCommand.fromSegment(segment));
 	}
-	/**
-	* The default {@link ShellScript.allCommands} depth cap.
-	*
-	* @remarks
-	* 16 levels of substitution inside substitution. Real commands rarely
-	* pass 3 (a commit message heredoc inside `$(cat <<'EOF' … )` is 1). The
-	* cap also sets the walk's character budget, `maxDepth` times the source
-	* length.
-	*/
 	static defaultMaxDepth = 16;
-	/**
-	* The most records one {@link ShellScript.allCommands} walk holds:
-	* scripts (the top-level one included) and truncations together, 10,000.
-	*
-	* @remarks
-	* The substitution that would pass it is recorded as one more
-	* {@link ShellTruncation}, with the reason `"budget"`, and the walk
-	* stops. Real commands are far inside it: across 56,176 agent Bash tool
-	* calls the most substitutions one command held, at every depth, was 14.
-	*/
 	static walkRecordLimit = 1e4;
-	/**
-	* The most characters of substitution bodies one
-	* {@link ShellScript.allCommands} walk lexes, whatever `maxDepth`:
-	* 64 MiB of UTF-16 code units.
-	*
-	* @remarks
-	* A body that would pass it is recorded as a {@link ShellTruncation} with
-	* the reason `"budget"`, and the walk stops.
-	*/
 	static walkCharacterLimit = 67108864;
-	/**
-	* Every command at every depth: this script and the body of every
-	* command and process substitution in it, parsed and walked to `maxDepth`.
-	*
-	* @remarks
-	* The walk is the script plus one {@link ShellNestedScript} per distinct
-	* substitution body, breadth first: every body at depth 1 in source
-	* order, then every body at depth 2, and so on. The script is depth 0 and
-	* a body is one deeper than the script it sits in. `maxDepth` (default
-	* {@link ShellScript.defaultMaxDepth}) is the deepest body parsed: a
-	* substitution whose body would sit deeper is not parsed but recorded as a
-	* {@link ShellTruncation} with the reason `"depth"`, never dropped, so
-	* `truncated` is `true` and a guard must refuse the script, since that
-	* body may run anything. `maxDepth: 0` parses no body and truncates at
-	* every substitution.
-	*
-	* Each nested script is a full parse, with its own `diagnostics`, which a
-	* guard reads as it reads the top-level ones. Backtick bodies are parsed
-	* after bash's escape removal, as `body` holds them.
-	*
-	* The work is bounded by a budget the walk enforces, not one it derives
-	* from the shape of the input. A substitution is identified by its span in
-	* the text it was found in, so one listed both by a script and inside
-	* another listed substitution's body is parsed once, at the shallowest
-	* depth it is reached. The bodies lexed total at most `maxDepth` times the
-	* source length, at most {@link ShellScript.walkCharacterLimit} characters
-	* and at most {@link ShellScript.walkRecordLimit} records (scripts and truncations together); the body that
-	* would pass any of these is recorded as a truncation with the reason
-	* `"budget"` and the walk stops, so a guard refuses it like any other
-	* truncation. For a fixed cap the walk is linear in the input. It holds
-	* its pending substitutions on a queue, never the call stack, and never
-	* throws.
-	*
-	* `maxDepth` must be a non-negative number: anything else (`NaN`, a
-	* negative number, a string, a bigint) reads as 0, which truncates every
-	* substitution, and a fraction rounds down. An absent or `null` `maxDepth`
-	* is the default. `Infinity` lifts the depth
-	* cap but not the character and script limits.
-	*
-	* @example
-	* ```ts
-	* import { ShellSyntax } from "@effected/shell";
-	* import { Option } from "effect";
-	*
-	* const walk = ShellSyntax.parse('echo "$(git log -1 --format=$(cat fmt))"').allCommands();
-	* console.log(walk.commands().map((c) => Option.getOrUndefined(c.name)), walk.truncated);
-	* // => [ 'echo', 'git', 'cat' ] false
-	* const capped = ShellSyntax.parse("echo $(echo $(git commit))").allCommands({ maxDepth: 1 });
-	* console.log(capped.truncated, capped.truncations.map((t) => [t.reason, t.depth, t.substitution.body]));
-	* // => true [ [ 'depth', 2, 'git commit' ] ]
-	* ```
-	*
-	* @param options - `maxDepth`, the deepest substitution body to parse.
-	* @returns The walk: every script parsed and every substitution it stopped at.
-	*/
 	allCommands(options) {
 		const requested = options?.maxDepth ?? ShellScript.defaultMaxDepth;
 		const maxDepth = typeof requested === "number" && requested >= 0 ? Math.floor(requested) || 0 : 0;
@@ -14824,21 +8218,6 @@ var ShellScript = class ShellScript extends Class("ShellScript")({
 			truncations
 		});
 	}
-	/**
-	* Every command and process substitution at this level, in source order.
-	*
-	* @remarks
-	* Collected from words, assignment subscripts and values (array values included),
-	* redirection targets, double-quoted strings, braced parameter expansions,
-	* arithmetic expansions and commands, brace-expansion spans, opaque parts,
-	* and unquoted heredoc bodies, so a command cannot hide from a caller that
-	* walks them. Substitutions nested inside another substitution's body are
-	* not listed: {@link ShellScript.allCommands} parses each body and walks
-	* them at every depth, or parse one with `ShellSyntax.parse(part.body)`
-	* and ask the nested script.
-	*
-	* @returns The substitutions, sorted by `start`.
-	*/
 	substitutions() {
 		const found = [];
 		const expansion = (part) => {
@@ -14875,155 +8254,46 @@ var ShellScript = class ShellScript extends Class("ShellScript")({
 		return found.sort((a, b) => a.start - b.start);
 	}
 };
-/**
-* One script in a {@link ShellCommandWalk}: the top-level script, or the
-* parsed body of a command or process substitution.
-*
-* @remarks
-* `depth` is 0 for the top-level script and one more than its parent's for a
-* body. `substitution` is the part whose `body` was parsed, with offsets into
-* the parent's `source`, and `parent` the parent's index in
-* `ShellCommandWalk.scripts`; both are `None` for the top-level script.
-*
-* @public
-*/
 var ShellNestedScript = class extends Class("ShellNestedScript")({
 	depth: Number$1,
 	script: ShellScript,
 	substitution: Option(ShellSubstitutionPart),
 	parent: Option(Number$1)
 }) {};
-/**
-* A substitution {@link ShellScript.allCommands} did not parse.
-*
-* @remarks
-* `reason` is `"depth"` when its body sits deeper than `maxDepth`, and
-* `"budget"` when parsing it would pass the walk's character or script
-* budget, where the walk stops, so the substitutions after it are not
-* listed. `depth` is the depth its body would have had, `substitution` the
-* part (its offsets are into the parent's `source`), and `parent` the index
-* in `ShellCommandWalk.scripts` of the script it sits in. The body may run
-* anything, so a guard that meets one must refuse.
-*
-* @public
-*/
 var ShellTruncation = class extends Class("ShellTruncation")({
 	reason: Literals(["depth", "budget"]),
 	depth: Number$1,
 	substitution: ShellSubstitutionPart,
 	parent: Number$1
 }) {};
-/**
-* The result of {@link ShellScript.allCommands}: every script it parsed and
-* every substitution it stopped at.
-*
-* @remarks
-* `scripts` starts with the top-level script and then holds each distinct
-* substitution body, breadth first. `truncations` lists the substitutions
-* the walk did not parse, past `maxDepth` or past its budget, in the order
-* it reached them; a guard must refuse when it is not empty, which
-* `truncated` tells.
-*
-* @public
-*/
 var ShellCommandWalk = class extends Class("ShellCommandWalk")({
 	maxDepth: Number$1,
 	scripts: ArraySchema(ShellNestedScript),
 	truncations: ArraySchema(ShellTruncation)
 }) {
-	/**
-	* Whether the walk stopped at a substitution: `truncations` is not empty.
-	* A guard must refuse a truncated walk.
-	*/
 	get truncated() {
 		return this.truncations.length > 0;
 	}
-	/**
-	* Every command of every script in the walk, in `scripts` order.
-	*
-	* @remarks
-	* `ShellScript.commands` of each script, concatenated. It does not name
-	* the commands of a truncated substitution, so read `truncated` too.
-	*
-	* @returns The commands.
-	*/
 	commands() {
 		return this.scripts.flatMap((entry) => entry.script.commands());
 	}
 };
 // ../node_modules/.pnpm/@effected+shell@0.3.3_effect@4.1.7/node_modules/@effected/shell/ShellSyntax.js
-/**
-* Lex and segment shell command strings. Never evaluates, never fails.
-*
-* @remarks
-* The analyzer for untrusted command text, such as a Bash tool call an
-* agent hook inspects before it runs. It answers which simple commands the
-* string would run, with which words, and where in the source each one is.
-* Nothing is expanded or executed: variables, globs, `$(…)` and backticks
-* are recorded as marked parts with their spans.
-*
-* `parse` is total: input the lexer cannot finish becomes an `opaque` part
-* plus a diagnostic on the script, never an exception, so a guard cannot
-* crash or fall open on odd input. It is the synchronous primitive, for hook
-* adapters that run as synchronous host processes; `parseEffect` is the same
-* call behind a tracing span.
-*
-* The result is deliberately not core `CommandLine`'s vocabulary, so it
-* cannot be passed straight to a spawner. Anything to execute goes through
-* `CommandLine` after validation.
-*
-* @public
-*/
 var ShellSyntax = class ShellSyntax {
 	constructor() {}
-	/**
-	* Lex and segment `input` into a {@link ShellScript}.
-	*
-	* @remarks
-	* Total and synchronous: it returns for every string, in time linear in its
-	* length, and never throws. Nesting depth is held on explicit stacks, so a
-	* megabyte of `$(` is one pass.
-	*
-	* @example
-	* ```ts
-	* import { ShellSyntax } from "@effected/shell";
-	* import { Option } from "effect";
-	*
-	* const script = ShellSyntax.parse("cd pkg && FOO=1 git commit -m 'fix: it'");
-	* console.log(script.segments.map((s) => s.words.map((w) => Option.getOrUndefined(w.literal))));
-	* // => [ [ 'cd', 'pkg' ], [ 'git', 'commit', '-m', 'fix: it' ] ]
-	* ```
-	*
-	* @param input - The command string, as it would be handed to `bash -c`.
-	* @returns The parsed script.
-	*/
 	static parse(input) {
 		return ShellScript.make({
 			source: input,
 			...materialize(input)
 		});
 	}
-	/**
-	* {@link ShellSyntax.parse} inside an `Effect`, behind the
-	* `ShellSyntax.parseEffect` span.
-	*
-	* @remarks
-	* The error channel is `never`: parsing does not fail. The span is the
-	* whole difference from `parse`.
-	*
-	* @param input - The command string.
-	* @returns An effect succeeding with the parsed script.
-	*/
 	static parseEffect = fn("ShellSyntax.parseEffect")((input) => sync(() => ShellSyntax.parse(input)));
 };
 // src/guard/deadline.ts
-/** Thrown by a `Deadline` once its time is up; `decide` turns it into the too-complex refusal. */
-var DeadlineExceeded = class extends Error {};
-/** A deadline that never passes, for callers with no budget (the validate hook). */
+var TooComplex = class extends Error {};
 const noDeadline = () => {};
-/** How many nested command strings (`bash -c`, `eval`) are followed. */
 const MAX_NESTING = 8;
-/** Splits arguments into options and operands. A word with no literal is an operand placeholder. */
+const MAX_DIRS = 32;
 const parseArgs = (args, spec = {}) => {
 	const short = spec.short ?? "";
 	const stop = spec.stop ?? "";
@@ -15077,19 +8347,16 @@ const optionValue = (parsed, ...names) => {
 const hasFlag = (parsed, ...names) => parsed.flags.some((flag) => names.includes(flag));
 const paths = (values) => values.filter((value) => value !== void 0 && value !== "");
 const as = (kind, values) => values.map((path) => [kind, path]);
-/** Operands of a command that writes or deletes every one of them. */
 const allOperands = (kind, spec = {}) => (args) => as(kind, paths(parseArgs(args, spec).operands));
 const targetDirectory = {
 	short: "tS",
 	long: ["--target-directory", "--suffix"]
 };
-/** The destination of `cp`, `ln` and `install`: `-t DIR`, else the last of two or more operands. */
 const destinationOf = (parsed) => {
 	const directory = optionValue(parsed, "t", "--target-directory");
 	if (directory.present) return paths([directory.value]);
 	return parsed.operands.length >= 2 ? paths([parsed.operands[parsed.operands.length - 1]]) : [];
 };
-/** `cp` and `ln`. */
 const destinationOnly = (kind, spec) => (args) => as(kind, destinationOf(parseArgs(args, spec)));
 const readTee = (args) => {
 	const parsed = parseArgs(args);
@@ -15143,7 +8410,6 @@ const readPerl = (args) => {
 	const scriptGiven = parsed.values.some(([name]) => name === "e" || name === "E");
 	return as("edit", paths(scriptGiven ? parsed.operands : parsed.operands.slice(1)));
 };
-/** How each command's operands are read: its name (last path segment) to the paths it writes or deletes. */
 const OPERAND_READERS = {
 	tee: readTee,
 	cp: destinationOnly("write", targetDirectory),
@@ -15184,7 +8450,6 @@ const SHELLS = /* @__PURE__ */ new Set([
 	"dash",
 	"ksh"
 ]);
-/** The command string of `bash -c '…'`, when the shell is invoked that way and the string is a plain literal. */
 const shellCommandString = (args) => {
 	let hasC = false;
 	let i = 0;
@@ -15208,10 +8473,6 @@ const shellCommandString = (args) => {
 	}
 	return hasC && !isMarked(args[i]) ? args[i] : void 0;
 };
-/**
-* Redirections that name a file: `>`, `>>`, `>|`, `&>`, `&>>`, `<>`, and `>&` when its target is not a descriptor,
-* with the kind of write each one is.
-*/
 const WRITING_OPERATORS = /* @__PURE__ */ new Map([
 	[">", "write"],
 	[">|", "write"],
@@ -15222,16 +8483,11 @@ const WRITING_OPERATORS = /* @__PURE__ */ new Map([
 	["<>", "edit"]
 ]);
 const literalOf = (word) => getOrUndefined(word.literal);
-/** A variable part's value when it is a plain `$NAME` or `${NAME}` of a given variable. */
 const plainVariable = (part, vars) => {
 	const name = part.expression;
 	if (!Object.hasOwn(vars, name)) return void 0;
 	return part.raw === `$${name}` || part.raw === `\${${name}}` ? vars[name] : void 0;
 };
-/**
-* A word's text: its literal, or, when it has none, its parts with every plain expansion of a given variable
-* replaced. `undefined` when any other part keeps it from being known.
-*/
 const textOf = (word, vars) => {
 	const literal = literalOf(word);
 	if (literal !== void 0 || vars === void 0) return literal;
@@ -15268,15 +8524,19 @@ const textOf = (word, vars) => {
 	return text;
 };
 const baseName = (name) => name.slice(name.lastIndexOf("/") + 1);
-/** The directory after `cd`, `undefined` when it cannot be known. */
 const cdTarget = (current, args) => {
 	const operands = parseArgs(args).operands;
 	const dir = operands[0];
 	if (dir === void 0 || dir === "" || dir === "-" || dir.startsWith("~") || operands.length > 1) return void 0;
-	if (posix.isAbsolute(dir)) return resolve$1(dir);
-	return current === void 0 ? void 0 : resolve$1(current, dir);
+	if (posix.isAbsolute(dir)) return [resolve$1(dir)];
+	return current === void 0 ? void 0 : [...new Set(current.map((at) => resolve$1(at, dir)))];
 };
-/** Words that open a compound command by being its first word on the line. */
+const eitherDir = (before, after) => {
+	if (before === void 0 || after === void 0) return void 0;
+	const both = [.../* @__PURE__ */ new Set([...before, ...after])];
+	if (both.length > MAX_DIRS) throw new TooComplex();
+	return both;
+};
 const COMPOUND_OPEN = /* @__PURE__ */ new Set([
 	"if",
 	"while",
@@ -15289,7 +8549,6 @@ const COMPOUND_CLOSE = /* @__PURE__ */ new Set([
 	"esac",
 	"}"
 ]);
-/** Words that neither open nor close one and may precede the command. */
 const COMPOUND_NEUTRAL = /* @__PURE__ */ new Set([
 	"then",
 	"elif",
@@ -15298,14 +8557,12 @@ const COMPOUND_NEUTRAL = /* @__PURE__ */ new Set([
 	"!",
 	"coproc"
 ]);
-/** Words that open a compound command and take the rest of the segment as their own header. */
 const COMPOUND_HEAD = /* @__PURE__ */ new Set([
 	"for",
 	"case",
 	"select",
 	"function"
 ]);
-/** How a segment's leading shell keywords move the compound-command nesting. */
 const nestingAfter = (words, nesting) => {
 	let level = nesting;
 	for (const word of words) {
@@ -15319,14 +8576,12 @@ const nestingAfter = (words, nesting) => {
 	}
 	return level;
 };
-/** The first word of a segment that is not a keyword leading it, or `undefined`. */
 const commandWordOf = (words) => {
 	for (const word of words) {
 		const text = literalOf(word);
 		if (text === void 0 || !(COMPOUND_OPEN.has(text) || COMPOUND_NEUTRAL.has(text) || text === "time")) return word;
 	}
 };
-/** Whether a segment runs behind `coproc`: the word sits among the keywords before its command word. */
 const behindCoproc = (words) => {
 	for (const word of words) {
 		const text = literalOf(word);
@@ -15335,9 +8590,6 @@ const behindCoproc = (words) => {
 	}
 	return false;
 };
-/**
-* Whether the text between two segments holds a `)` outside a comment: a group may have closed there.
-*/
 const gapClosesGroup = (source, from, to, comments) => {
 	for (let at = from; at < to; at++) {
 		if (source[at] !== ")") continue;
@@ -15345,19 +8597,11 @@ const gapClosesGroup = (source, from, to, comments) => {
 	}
 	return false;
 };
-/** Marks a word's text as a glob: the rest is its index in `Collector.globs`. Never valid in a real path. */
 const GLOB_MARK = "\0glob:";
 const escapeRegExp = (text) => text.replace(/[\\^$.*+?()[\]{}|/]/g, "\\$&");
-/** A bracket expression `globOf` translates: one `[…]` with no `[` inside it (so no POSIX class such as `[:alpha:]`). */
 const BRACKET = /^\[[!^]?(?:\][^[\]]*|[^[\]]+)\]$/;
-/**
-* How many `*` and braces one path component may hold, and how many items one brace may hold, before the word is read
-* as open. Each one multiplies the regex's backtracking, and a regex test cannot be interrupted by the deadline: at
-* these limits one test against a 255-byte name takes a few milliseconds.
-*/
 const MAX_WILD = 3;
 const MAX_BRACE_ITEMS = 16;
-/** The regex for a glob part that is exactly `*`, `?` or one bracket expression, else `undefined` (read as open). */
 const globPartRe = (raw) => {
 	if (raw === "*") return "[^/]*";
 	if (raw === "?") return "[^/]";
@@ -15366,78 +8610,106 @@ const globPartRe = (raw) => {
 	const body = raw.slice(negated ? 2 : 1, -1).replace(/[\\\]^]/g, "\\$&");
 	return `[${negated ? "^" : ""}${body}]`;
 };
-/**
-* A glob word as its literal directory and its patterns, or `undefined` when it starts with an expansion (the
-* documented unreadable gap). A bare `*`, a bare `?` and one well-formed `[…]` match within one path component, and a
-* brace of plain items becomes an alternation. Any other glob part (a merged run such as `[r]*` or `*?`, a POSIX
-* class), a brace that holds a glob character, a `/`, a sequence, a nested brace or over `MAX_BRACE_ITEMS` items, and
-* a component with more than `MAX_WILD` stars and braces make the word open: it matches anything below its literal directory. An expansion after a literal
-* prefix ends the word: its component matches anything that starts with the prefix, and so does everything below it,
-* since the value may hold a `/`.
-*/
 const globOf = (word) => {
-	const segments = [{
+	const fresh = () => ({
 		lit: "",
 		re: "",
+		raw: "",
 		isGlob: false,
-		wild: 0
-	}];
+		wild: 0,
+		open: false,
+		lead: false
+	});
+	const segments = [fresh()];
 	let open = false;
-	let cut = false;
+	let cutAt = -1;
 	const last = () => segments[segments.length - 1];
-	const addText = (text) => {
+	const addText = (text, literal = true) => {
 		text.split("/").forEach((piece, i) => {
-			if (i > 0) segments.push({
-				lit: "",
-				re: "",
-				isGlob: false,
-				wild: 0
-			});
-			last().lit += piece;
-			last().re += escapeRegExp(piece);
+			if (i > 0) segments.push(fresh());
+			const segment = last();
+			segment.raw += piece;
+			if (cutAt >= 0 && segments.length - 1 === cutAt) return;
+			if (literal || !/[$`\\*?[{]/.test(piece)) {
+				segment.lit += piece;
+				segment.re += escapeRegExp(piece);
+			} else if (piece !== "") segment.isGlob = segment.open = true;
 		});
 	};
-	for (const [index, part] of word.parts.entries()) if (part.kind === "bare" || part.kind === "singleQuoted" || part.kind === "ansiC") addText(part.value);
-	else if (part.kind === "doubleQuoted" && part.expansions.length === 0) addText(part.value);
-	else if (part.kind === "glob") {
+	const markGlob = (raw) => {
+		const segment = last();
+		if (segment.raw === "") segment.lead = raw === "*" || raw === "?";
+		segment.raw += raw;
+		segment.isGlob = true;
+	};
+	for (const [index, part] of word.parts.entries()) if (part.kind === "bare" || part.kind === "singleQuoted" || part.kind === "ansiC" || part.kind === "doubleQuoted" && part.expansions.length === 0) addText(part.value);
+	else if (cutAt >= 0) {
+		if (part.kind === "doubleQuoted") addText(part.value, false);
+		else {
+			markGlob(part.raw);
+			last().open = true;
+		}
+	} else if (part.kind === "glob") {
 		const re = globPartRe(part.raw);
-		last().isGlob = true;
-		if (re === void 0) open = true;
+		markGlob(part.raw);
+		if (re === void 0) open = last().open = true;
 		else {
 			last().re += re;
-			if (re === "[^/]*" && ++last().wild > MAX_WILD) open = true;
+			if (re === "[^/]*" && ++last().wild > MAX_WILD) open = last().open = true;
 		}
 	} else if (part.kind === "brace") {
 		const inner = part.raw.slice(1, -1);
-		last().isGlob = true;
+		markGlob(part.raw);
 		const items = inner.split(",");
-		if (/[/{}$*?[]|\.\./.test(inner) || items.length > MAX_BRACE_ITEMS || ++last().wild > MAX_WILD) open = true;
+		if (/[/{}$*?['"`\\]|\.\./.test(inner) || items.length > MAX_BRACE_ITEMS || ++last().wild > MAX_WILD) open = last().open = true;
 		else last().re += `(?:${items.map(escapeRegExp).join("|")})`;
 	} else {
-		if (part.kind === "doubleQuoted" && !part.raw.includes("\\")) {
+		let rest = "";
+		if (part.kind === "doubleQuoted") {
 			const first = part.expansions[0];
-			const at = first === void 0 ? -1 : part.value.indexOf(first.raw);
+			const slash = part.value.indexOf("\\");
+			let at = first === void 0 ? 0 : part.value.indexOf(first.raw);
+			if (slash >= 0 && (at < 0 || slash < at)) at = slash;
+			if (at < 0) at = 0;
 			if (at > 0) addText(part.value.slice(0, at));
+			rest = part.value.slice(at);
 		}
 		if (index === 0 && segments.length === 1 && last().lit === "") return void 0;
-		last().isGlob = true;
-		cut = true;
-		break;
+		markGlob("$");
+		cutAt = segments.length - 1;
+		if (rest !== "") addText(rest.slice(rest.indexOf("/") < 0 ? rest.length : rest.indexOf("/")), false);
 	}
 	const first = segments.findIndex((segment) => segment.isGlob);
 	if (first < 0) return void 0;
 	const dir = segments.slice(0, first).map((segment) => segment.lit).join("/");
 	const at = { dir: dir === "" && first > 0 ? "/" : dir === "" ? "." : dir };
+	let climbs = 0;
+	segments.slice(first).forEach((segment, i) => {
+		if (!segment.isGlob) climbs += segment.lit === ".." ? 1 : 0;
+		else if (segment.open || cutAt >= 0 && first + i > cutAt) {
+			const n = segment.raw.match(/\.\./g)?.length ?? 0;
+			climbs += n > 0 ? n : !segment.lead && segment.raw.includes(".") ? 1 : 0;
+		} else if (!segment.lead && segment.re !== "") try {
+			climbs += new RegExp(`^${segment.re}${first + i === cutAt ? "" : "$"}`).test("..") ? 1 : 0;
+		} catch {
+			climbs++;
+		}
+	});
+	if (climbs > 0) return {
+		dir: posix.join(at.dir, ...Array(climbs).fill("..")),
+		glob: "open"
+	};
 	if (open) return {
 		...at,
 		glob: "open"
 	};
+	const cut = cutAt >= 0;
 	try {
-		const kept = segments.slice(first).filter((segment) => segment.re !== "");
+		const kept = segments.slice(first, cut ? cutAt + 1 : void 0).filter((segment) => segment.re !== "");
 		const glob = kept.map((segment, i) => new RegExp(`^${segment.re}${cut && i === kept.length - 1 ? "" : "$"}`));
 		return {
 			...at,
-			glob: cut && segments[segments.length - 1]?.re === "" ? "open" : glob
+			glob: cut && segments[cutAt]?.re === "" ? "open" : glob
 		};
 	} catch {
 		return {
@@ -15446,7 +8718,6 @@ const globOf = (word) => {
 		};
 	}
 };
-/** A word's text, or for the guard a glob word's mark. */
 const wordOf = (word, collector) => {
 	collector.check();
 	const text = textOf(word, collector.vars);
@@ -15477,21 +8748,16 @@ const emit = (collector, kind, path, cwd) => {
 		});
 		return;
 	}
-	collector.out.push({
+	for (const dir of posix.isAbsolute(target.path) ? cwd.slice(0, 1) : cwd) collector.out.push({
 		...target,
-		cwd,
+		cwd: dir,
 		kind
 	});
 };
-/**
-* Collects the targets of one script and its nested scripts. Returns `false` when any part of the walk cannot be
-* trusted (diagnostics, a truncated walk), so the caller drops everything.
-*/
 const collect = (source, cwd, depth, collector) => {
 	const walk = ShellSyntax.parse(source).allCommands();
 	if (walk.truncated) return false;
 	const walkHasCase = walk.scripts.some((nested) => nested.script.segments.some((segment) => segment.words.some((word) => literalOf(word) === "case")));
-	/** The working directory in effect at each segment, per script of the walk. */
 	const cwdAt = [];
 	for (const nested of walk.scripts) {
 		const index = cwdAt.length;
@@ -15568,7 +8834,11 @@ const collect = (source, cwd, depth, collector) => {
 						if (nesting > 0) {
 							poisoned = true;
 							frames.fill(void 0);
-						} else frames[frames.length - 1] = operator === "||" || previousOperator === "||" ? void 0 : cdTarget(current, args);
+						} else {
+							const after = cdTarget(current, args);
+							const mayNotRun = operator !== "&&" || previousOperator === "||";
+							frames[frames.length - 1] = collector.globs === void 0 ? operator === "||" || previousOperator === "||" ? void 0 : after : mayNotRun ? eitherDir(current, after) : after;
+						}
 						dirty[dirty.length - 1] = true;
 					}
 				} else if (base === "popd") {
@@ -15589,9 +8859,7 @@ const collect = (source, cwd, depth, collector) => {
 	}
 	return true;
 };
-/** `eval`'s words joined by spaces, when every one is a plain literal. */
 const evalString = (args) => args.length > 0 && args.every((arg) => arg !== void 0 && !isMarked(arg)) ? args.join(" ") : void 0;
-/** The classified targets, or `undefined` when the command could not be read (diagnostics, a truncated walk). */
 const readCommand = (command, cwd, options) => {
 	try {
 		const collector = {
@@ -15601,27 +8869,17 @@ const readCommand = (command, cwd, options) => {
 			check: options.deadline ?? noDeadline,
 			...options.globs === true ? { globs: [] } : {}
 		};
-		return collect(command, cwd, 0, collector) ? collector.out : void 0;
+		return collect(command, [cwd], 0, collector) ? collector.out : void 0;
 	} catch (error) {
-		if (error instanceof DeadlineExceeded) throw error;
+		if (error instanceof TooComplex) throw error;
 		return;
 	}
 };
-/**
-* The paths a shell command can be read as writing or deleting, each with the kind of write. Never throws; a
-* command that cannot be read contributes nothing.
-*/
 const classifiedWriteTargets = (command, cwd, options = {}) => {
 	if (command.length > 262144) return [];
 	return readCommand(command, cwd, options) ?? [];
 };
 // src/validate/write-targets.ts
-/**
-* The PostToolUse validate hook's reader for a shell command: the guard's `classifiedWriteTargets`, so both hooks
-* read a command the same way. Input on stdin is `{"command", "cwd", "vars"?}`; output is one `<kind>\t<path>` line
-* per authoring (`write`) or edit-like (`edit`) target, the path absolute. Creating and removing (`other`) is left
-* out. Any failure prints nothing, so the hook checks nothing: it fails open.
-*/
 const readTargets = (input) => {
 	if (!isRecord(input) || typeof input.command !== "string" || typeof input.cwd !== "string") return "";
 	if (!isAbsolute(input.cwd)) return "";
@@ -15643,7 +8901,6 @@ const readStdin = async () => {
 	for await (const chunk of stdin) chunks.push(Buffer.from(chunk));
 	return Buffer.concat(chunks).toString("utf8");
 };
-/** True when this module is the script node was started on, not merely imported (by a test). */
 const isEntry = () => process.argv[1] !== void 0 && import.meta.url.endsWith("/write-targets.mjs");
 if (isEntry()) {
 	try {

@@ -10,11 +10,11 @@ sources:
     title: A word that starts with an expansion has no literal prefix, so it contributes no target.
 generated:
   by: okfit/claude-code
-  at: 2026-12-02T20:30:27Z
+  at: 2026-12-02T21:01:34Z
 status: draft
 x-okfit-integrity:
   generated:
-    body: fb6908697dbb209c
+    body: 6d600af3ef15e6ce
 ---
 
 # The access guard does not read a write target built from an expansion
@@ -33,12 +33,16 @@ literal prefix followed by an expansion as an open glob on that prefix:
 `rm okf/ro/$f`, `rm okf/ro/$f*` and `rm okf/ro/${f}.md` deny, since the prefix is
 inside the root, and so does `rm okf/r$x/a.md`, whose prefix could reach it. A
 word that starts with an expansion has no prefix, so it is not a target and the
-call is allowed: the write lands. A `cd` whose directory starts with one leaves
-the working directory unknown, so every relative write after it in that script
-is dropped, not judged. A parse with diagnostics falls back to judging the
+call is allowed: the write lands. Literal text after the expansion in the same
+component is ignored, and a `..` later in the word climbs the prefix's directory
+once each (`rm okf/rw/$f/../../ro/a.md` denies). A `cd` through any word with an
+expansion or a glob leaves the working directory unknown, so every relative write
+after it in that script is dropped, not judged: `cd "$d" && rm a.md`, and also
+`cd okf/rw/$d && rm ../../ro/a.md`, whose prefix `okf/rw` is judged but whose
+later write is not. A parse with diagnostics falls back to judging the
 literal text before each expansion, which catches some of these, not all.
 
-An expansion after a prefix can still hold `..`, so `rm okf/rw/$f` with
+An expansion's own value can still hold `..`, so `rm okf/rw/$f` with
 `f=../ro/a.md` is allowed too: the prefix is judged where it points as written.
 
 ## Why it is acceptable, and what would fix it

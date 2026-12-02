@@ -3,6 +3,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
 import { dirname, join } from "node:path";
+import { DeadlineExceeded } from "./deadline.js";
 import type { Envelope } from "./roots.js";
 import { isRecord, readEnvelope } from "./roots.js";
 
@@ -161,7 +162,9 @@ export const loadSnapshot = (projectDir: string, deps: SnapshotDeps): Snapshot |
 	let envelope: Envelope | undefined;
 	try {
 		envelope = readEnvelope(deps.context());
-	} catch {
+	} catch (error) {
+		// Cut short by the guard's own deadline: not an answer, so nothing is cached.
+		if (error instanceof DeadlineExceeded) throw error;
 		envelope = undefined;
 	}
 	const stored: Stored = {
@@ -185,8 +188,14 @@ export const defaultCacheDir = (): string => {
 	return join(tmpdir(), `okfit-guard-${who}`);
 };
 
-/** Resolves the CLI as the hooks do: $OKFIT_CLI_CMD (word-split), <projectDir>/node_modules/.bin/okfit, then `okfit` on PATH. */
-export const runContext = (projectDir: string, env: NodeJS.ProcessEnv): unknown => {
+/** How long the guard waits for `okfit context` at most, in milliseconds. */
+export const CLI_TIMEOUT_MS = 8000;
+
+/**
+ * Resolves the CLI as the hooks do: $OKFIT_CLI_CMD (word-split), <projectDir>/node_modules/.bin/okfit, then `okfit` on
+ * PATH. `timeoutMs` (at most `CLI_TIMEOUT_MS`) is what the guard's time budget has left.
+ */
+export const runContext = (projectDir: string, env: NodeJS.ProcessEnv, timeoutMs = CLI_TIMEOUT_MS): unknown => {
 	try {
 		const override = env.OKFIT_CLI_CMD;
 		let command: Array<string>;
@@ -201,7 +210,7 @@ export const runContext = (projectDir: string, env: NodeJS.ProcessEnv): unknown 
 		const out = execFileSync(program, [...args, "context", "--format", "json"], {
 			cwd: projectDir,
 			env,
-			timeout: 8000,
+			timeout: Math.max(1, Math.min(timeoutMs, CLI_TIMEOUT_MS)),
 			maxBuffer: 16 * 1024 * 1024,
 			stdio: ["ignore", "pipe", "ignore"],
 			encoding: "utf8",

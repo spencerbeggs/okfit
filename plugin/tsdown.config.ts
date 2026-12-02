@@ -23,7 +23,9 @@ const hookBundle = (name: string, entry: string, dir: string) => {
 		dts: false,
 		sourcemap: false,
 		noExternal: [/.*/],
-		outputOptions: { codeSplitting: false },
+		// JSDoc is for readers of the source, not of the bundle: dropping it keeps each hook well under MAX_BYTES.
+		// License and annotation comments stay.
+		outputOptions: { codeSplitting: false, comments: { legal: true, annotation: true, jsdoc: false } },
 		hooks: {
 			"build:done": () => {
 				const file = join(outDir, `${name}.mjs`);
