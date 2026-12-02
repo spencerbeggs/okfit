@@ -9,10 +9,10 @@ tags:
   - architecture
 generated:
   by: okfit/claude-code
-  at: 2026-11-30T02:54:54Z
+  at: 2026-12-02T02:36:27Z
 x-okfit-integrity:
   generated:
-    body: 43ccffb4dd6a86fc
+    body: b7c076a817eeec76
 ---
 
 # CLI
@@ -21,7 +21,7 @@ x-okfit-integrity:
 
 `@okfit/cli` is the `okfit` bin: `okfit validate`, `okfit init`,
 `okfit context`, `okfit verify`, `okfit query`, `okfit sync`, `okfit lint`,
-`okfit graph`, `okfit stale`, `okfit mv` and `okfit bundles` (with `add`, `mount` and `update`); built on
+`okfit graph`, `okfit stale`, `okfit mv` and `okfit bundles` (with `add`, `mount`, `update` and `submit`); built on
 `effect/cli` for the command tree, flags, and help, and
 `@effected/cli-kit`'s `CliRuntime.main`/`CliTheme`/`CliExit` for assembly,
 failure rendering, colour, and exit codes. It
@@ -77,6 +77,14 @@ again still prints the write's rows and exits `64`. `init` gains
 Behaviour, flags and the JSON shapes are in `okf/interfaces/cli-commands.md`; the
 reasons are in [managed checkouts](../decisions/managed-checkouts.md) and [mount
 pins](../decisions/mount-pins.md).
+
+`bundlesSubmitCommand` takes `--topic`, `--title`, `--body`, `--check` and checkout
+names, refuses a non-kebab topic, and without `--check` a missing topic or title, before reading any checkout (exit `64`),
+runs the engine's `submitCheckouts` on the live git and GitHub layers and prints one
+line (or `render/submit.ts`'s `SubmitEnvelope` row) per checkout. The exit code is
+the worst outcome: `64` for a refusal, `1` for a conflict, an invalid tree or a
+failure, else `0`. The reasoning is in [`okfit bundles submit` carries a checkout's
+edits to its knowledge repository](../decisions/bundles-submit-flow.md).
 
 ## Verify, revoke and drift
 

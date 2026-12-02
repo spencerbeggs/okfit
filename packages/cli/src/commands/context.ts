@@ -1,12 +1,15 @@
 import { CliFormat } from "@effected/cli-kit";
+import { Git } from "@effected/git";
 import { CurrentDistribution } from "@effected/kit";
 import {
 	ContextEnvelope,
 	Now,
+	SubmitGitHub,
 	adviseCheckouts,
 	applyCheckoutReports,
 	collect,
 	contextEnvelope,
+	contributionRules,
 	describesOwnBundle,
 	jsonError,
 	provideConfig,
@@ -15,7 +18,7 @@ import {
 	runContextTrust,
 	setDiagnostics,
 } from "@okfit/engine";
-import { Console, Effect, Option, Path, Schema } from "effect";
+import { Console, Effect, Layer, Option, Path, Schema } from "effect";
 import { Command, Flag } from "effect/cli";
 import { bundleFlag, noLocalFlag, verboseFlag } from "../internal/bundle-flag.js";
 import {
@@ -32,6 +35,9 @@ import { MountLayer } from "../internal/mount-layer.js";
 import { rootFlag } from "../internal/root.js";
 import { humanContext } from "../render/context.js";
 import { CLI_VERSION } from "../version.js";
+
+/** What the session-start contribution report runs on: git and the live GitHub services. Bound once at module scope. */
+const ContributionLayer = Layer.mergeAll(Git.layer, SubmitGitHub.layer);
 
 /** K-1: no `mustExist` — the handler stats the path itself, before building any layer. */
 const configFlag = Flag.File("config").pipe(
@@ -166,6 +172,10 @@ export const contextCommand = Command.make(
 					Effect.catchDefect(() => Effect.succeed(declared.checkouts)),
 				);
 
+				// Each writable checkout's contribution rules: git on disk and one bounded read of GitHub's rules (a
+				// missing token, no network or a timeout is `not-checked`, never an error).
+				const contributing = yield* contributionRules(set, checkouts).pipe(Effect.provide(ContributionLayer));
+
 				const envelope = contextEnvelope({
 					cliVersion: CLI_VERSION,
 					projectRoot,
@@ -181,7 +191,7 @@ export const contextCommand = Command.make(
 						? { extensions: {}, ...(resolved.config.actors === undefined ? {} : { actors: resolved.config.actors }) }
 						: merged,
 					bundles: declared.bundles,
-					checkouts,
+					checkouts: contributing,
 					configSources: set.sources,
 					...(trust === undefined ? {} : { trust }),
 				});

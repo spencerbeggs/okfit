@@ -42,3 +42,19 @@ export const commit = (dir: string, message: string, date: string): void => {
 	git(dir, ["add", "-A"]);
 	git(dir, ["commit", "-q", "-m", message], date);
 };
+
+/**
+ * Replaces `HEAD` with a copy of itself that carries a `gpgsig` header, so `git log` has a signature to verify (the
+ * `%G?` placeholder runs the configured gpg program). The signature is not valid: it only has to look signed.
+ */
+export const forgeSignature = (dir: string): void => {
+	const run = (args: ReadonlyArray<string>, input?: string): string =>
+		execFileSync("git", [...args], { cwd: dir, env: GIT_ENV, ...(input === undefined ? {} : { input }) })
+			.toString()
+			.trim();
+	const raw = execFileSync("git", ["cat-file", "commit", "HEAD"], { cwd: dir, env: GIT_ENV }).toString();
+	const split = raw.indexOf("\n\n");
+	const signature = "gpgsig -----BEGIN PGP SIGNATURE-----\n \n forged\n -----END PGP SIGNATURE-----";
+	const forged = `${raw.slice(0, split)}\n${signature}${raw.slice(split)}`;
+	run(["update-ref", "HEAD", run(["hash-object", "-t", "commit", "-w", "--stdin"], forged)]);
+};

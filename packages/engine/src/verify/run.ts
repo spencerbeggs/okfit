@@ -870,9 +870,13 @@ export const loadPreviews = Effect.fn("okfit/verify/loadPreviews")(function* (
 			at === undefined || Option.isNone(at)
 				? { _tag: "no-baseline", reason: "unbound" }
 				: yield* changeSince({ file: candidate.path, at: DateTime.toUtc(at.value) }).pipe(
-						Effect.catchTag("GitCommandError", () =>
-							Effect.succeed({ _tag: "no-baseline", reason: "not-a-repository" } satisfies ChangeSince),
-						),
+						// A repository whose own git config okfit will not run git under has no readable history either.
+						Effect.catchTags({
+							GitCommandError: () =>
+								Effect.succeed({ _tag: "no-baseline", reason: "not-a-repository" } satisfies ChangeSince),
+							RepositoryConfigRefusedError: () =>
+								Effect.succeed({ _tag: "no-baseline", reason: "not-a-repository" } satisfies ChangeSince),
+						}),
 					);
 		previews.set(candidate.id, preview);
 	}

@@ -11,6 +11,7 @@ import { GitFixture } from "@effected/git/testing";
 import type { MountGitError, MountOutcome, MountState } from "@okfit/engine";
 import { MountPlumbing } from "@okfit/engine";
 import { Effect, FileSystem, Option } from "effect";
+import { sameRemoteOf } from "../../src/mounts/plumbing.js";
 import type { World } from "../utils/mounts.js";
 import {
 	AnyProtocolPlumbingLive,
@@ -25,6 +26,7 @@ import {
 	treeBytes,
 	writeMarkerScript,
 } from "../utils/mounts.js";
+import { networkUrl } from "../utils/network.js";
 import { extEnv, gitOut, gitRun, gitRunAsync, makeRemote, networkEnv } from "../utils/remotes.js";
 
 type RepoState = Extract<MountState, { _tag: "Repository" }>;
@@ -214,10 +216,10 @@ layer(PlumbingLive)("MountPlumbing: a checkout wired to another remote", (it) =>
 			for (const make of [cloneSpec, submoduleSpec]) {
 				const spec = make(w, { path: join(w.superRoot, "vendor", make === cloneSpec ? "c" : "s") });
 				yield* plumbing.mount(spec);
-				gitOut(spec.path, ["remote", "set-url", "origin", fork.url]);
+				gitOut(spec.path, ["remote", "set-url", "origin", networkUrl(fork.url)]);
 				yield* w.remote.push({ [`new-${spec.kind}.md`]: "n\n" }, `more ${spec.kind}`);
 				const before = repo(yield* plumbing.inspect(spec, { fetch: false }));
-				assert.deepStrictEqual(before.urlMismatch, some(fork.url));
+				assert.deepStrictEqual(before.urlMismatch, some(networkUrl(fork.url)));
 				for (const run of [plumbing.update(spec), plumbing.mount(spec)]) {
 					const out = yield* untouched(spec.path, run);
 					assert.strictEqual(out.action, "skipped", spec.kind);
@@ -252,7 +254,7 @@ layer(PlumbingLive)("MountPlumbing: a checkout wired to another remote", (it) =>
 			const w = yield* makeWorld;
 			const spec = cloneSpec(w);
 			yield* plumbing.mount(spec);
-			gitOut(spec.path, ["remote", "set-url", "origin", `${w.remote.url}/`]);
+			gitOut(spec.path, ["remote", "set-url", "origin", `${spec.url}/`]);
 			assert.deepStrictEqual(repo(yield* plumbing.inspect(spec, { fetch: false })).urlMismatch, Option.none());
 		}),
 	);
@@ -285,9 +287,14 @@ layer(AnyProtocolPlumbingLive)("MountPlumbing: programs a checkout's own config 
 				rmPath(marker);
 				yield* w.remote.push({ "a/new2.md": "n\n" }, "more again");
 				// Behaviour change (the allow-list): the key is not one git writes for a checkout, so nothing is fetched at all.
+				const tracked = gitOut(spec.path, ["rev-parse", "refs/remotes/origin/main"]);
 				const inspected = repo(yield* plumbing.inspect(spec, { fetch: true }));
 				assert.deepStrictEqual(inspected.localConfig, ["remote.origin.uploadpack"]);
-				assert.strictEqual(inspected.behind, 1, "inspect did not fetch");
+				assert.strictEqual(
+					gitOut(spec.path, ["rev-parse", "refs/remotes/origin/main"]),
+					tracked,
+					"inspect did not fetch",
+				);
 				for (const run of [plumbing.update(spec), plumbing.mount(spec)]) {
 					const out = yield* untouched(spec.path, run);
 					assert.strictEqual(reasonOf(out), "local-config");
@@ -462,7 +469,7 @@ layer(AnyProtocolPlumbingLive)("MountPlumbing: programs a checkout's own config 
 				const fork = yield* makeRemote(w.dir, { "fork.md": "fork\n", "root.md": "root\n" }, { name: "fork" });
 				// The spec spells the remote as a path, the checkout's origin as a file:// URL: judged the same repository.
 				const spec = cloneSpec(w, { url: w.remote.path });
-				gitOut(w.dir, ["clone", "-q", w.remote.url, spec.path]);
+				gitOut(w.dir, ["clone", "-q", spec.url, spec.path]);
 				assert.deepStrictEqual(repo(yield* plumbing.inspect(spec, { fetch: false })).urlMismatch, Option.none());
 				gitOut(spec.path, ["config", `url.${fork.url}.insteadOf`, w.remote.path]);
 				const refs = () => gitOut(spec.path, ["for-each-ref", "refs/remotes"]);
@@ -550,7 +557,7 @@ layer(PlumbingLive)("MountPlumbing: a spec that is shaped wrongly", (it) => {
 			const spec = cloneSpec(w);
 			mkdirSync(spec.path, { recursive: true });
 			gitOut(spec.path, ["init", "-q", "-b", "main"]);
-			gitOut(spec.path, ["remote", "add", "origin", w.remote.url]);
+			gitOut(spec.path, ["remote", "add", "origin", spec.url]);
 			assert.strictEqual(repo(yield* plumbing.inspect(spec, { fetch: false })).head, "");
 			for (const run of [plumbing.update(spec), plumbing.mount(spec)]) {
 				const out = yield* run;
@@ -630,7 +637,7 @@ layer(NetworkPlumbingLive)("MountPlumbing: messages carry no credentials and no 
 			const port = yield* closedPort;
 			const cases: ReadonlyArray<readonly [string, RegExp]> = [
 				[
-					"file:///nonexistent/okfit-none.git",
+					networkUrl("/nonexistent/okfit-none.git"),
 					/^fatal: '\/nonexistent\/okfit-none\.git' does not appear to be a git repository$/,
 				],
 				[
@@ -878,15 +885,18 @@ layer(PlumbingLive)("MountPlumbing: local remotes compare as paths", (it) => {
 			const plumbing = yield* MountPlumbing;
 			const w = yield* makeWorld;
 			const spec = cloneSpec(w, { url: w.remote.path });
-			gitOut(w.dir, ["clone", "-q", w.remote.url, spec.path]);
+			gitOut(w.dir, ["clone", "-q", spec.url, spec.path]);
 			const sibling = join(w.dir, "remote");
 			gitOut(w.dir, ["clone", "-q", "--bare", w.remote.url, sibling]);
-			gitOut(spec.path, ["remote", "set-url", "origin", sibling]);
-			assert.deepStrictEqual(repo(yield* plumbing.inspect(spec, { fetch: false })).urlMismatch, some(sibling));
-			assert.strictEqual(reasonOf(yield* untouched(spec.path, plumbing.update(spec))), "url-mismatch");
 			symlinkSync(w.remote.path, join(w.dir, "alias.git"));
-			gitOut(spec.path, ["remote", "set-url", "origin", join(w.dir, "alias.git")]);
-			assert.deepStrictEqual(repo(yield* plumbing.inspect(spec, { fetch: false })).urlMismatch, Option.none());
+			// The comparison itself (still used for a `.gitmodules` url and by submit's origin check), by real path.
+			assert.isFalse(yield* sameRemoteOf(w.remote.path, sibling), "/x.git and /x differ");
+			assert.isTrue(yield* sameRemoteOf(w.remote.path, join(w.dir, "alias.git")), "a symlink spelling is the same");
+			// A checkout whose own origin is a local path never gets as far as the comparison: the kit's untrusted mode
+			// refuses it (network-only remotes) and it is skipped `local-config`, the key named.
+			gitOut(spec.path, ["remote", "set-url", "origin", sibling]);
+			assert.deepStrictEqual(repo(yield* plumbing.inspect(spec, { fetch: false })).localConfig, ["remote.origin.url"]);
+			assert.strictEqual(reasonOf(yield* untouched(spec.path, plumbing.update(spec))), "local-config");
 		}),
 	);
 });

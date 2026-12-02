@@ -1,7 +1,7 @@
 import { Doc } from "@effected/cli-kit";
 import type { OkfitConfig } from "@okfit/core";
 import type { BundleEntry } from "@okfit/engine";
-import { loadStaleCandidates, runVerifyIds } from "@okfit/engine";
+import { loadStaleCandidates, repositoryTrustFor, runVerifyIds } from "@okfit/engine";
 import type { DateTime } from "effect";
 import { Effect } from "effect";
 import { humanVerifyBatchDoc } from "../render/verify.js";
@@ -35,7 +35,7 @@ export const reverifyStale = (options: {
 				empty: () => "nothing to re-verify: no stale concepts",
 				message: "Re-verify which stale concepts?",
 			},
-		);
+		).pipe(repositoryTrustFor(options.entry));
 		if (picked === undefined) return;
 		const result = yield* runVerifyIds({
 			bundleRoot,

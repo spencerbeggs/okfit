@@ -1,9 +1,9 @@
 import { NodeServices } from "@effect/platform-node";
 import { Git } from "@effected/git";
-import { GitFixture } from "@effected/git/testing";
 import type { MountAction, MountOutcome, MountSpec, MountState } from "@okfit/engine";
 import { MountGitError, MountPlumbing } from "@okfit/engine";
 import { Effect, Layer, Option } from "effect";
+import { GitFixtureRewrite } from "./network.js";
 
 /** One call the recording `MountPlumbing` received. */
 export interface MountCall {
@@ -79,4 +79,4 @@ export const gitFailure = (checkout: string, message = "boom"): MountGitError =>
 	new MountGitError({ checkout, operation: "fetch", message });
 
 /** The real `Git` under the kit fixture's environment with the Node platform: what `run.ts` reads the project root with. */
-export const GitAndPlatform = Layer.mergeAll(Git.layer, GitFixture.layer).pipe(Layer.provideMerge(NodeServices.layer));
+export const GitAndPlatform = Layer.mergeAll(Git.layer, GitFixtureRewrite).pipe(Layer.provideMerge(NodeServices.layer));

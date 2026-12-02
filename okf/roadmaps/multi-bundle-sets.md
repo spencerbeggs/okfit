@@ -1,7 +1,7 @@
 ---
 type: Roadmap
 title: Several bundles, mounted bundles and visibility
-description: "The epic that lets okfit work on more than one bundle and on a bundle in another repository: slice 1 (the bundle set, the local config and named references), slice 2 (mounts) and the access guard hook, piece 1 of slice 3, are built, unreleased; submit and settle, front ends and plugin routers, the separate action repository, and code in another repository remain."
+description: "The epic that lets okfit work on more than one bundle and on a bundle in another repository: slice 1 (the bundle set, the local config and named references), slice 2 (mounts), the access guard hook and okfit bundles submit (with its agent step), pieces 1 and 2 of slice 3, are built, unreleased; settle, front ends and plugin routers, the separate action repository, and code in another repository remain."
 status: draft
 x-okfit-gate: A code repository mounts two bundles from a private knowledge repository, an agent reads both and writes to the one it is allowed to, okfit validate reports on each bundle and on the references between them, and the same repository checked out without the mounts still works.
 stale_after: 2027-02-27T00:00:00Z
@@ -17,10 +17,10 @@ sources:
     title: The bundle set model slice 1 built.
 generated:
   by: okfit/claude-code
-  at: 2026-12-01T01:11:49Z
+  at: 2026-12-02T03:34:49Z
 x-okfit-integrity:
   generated:
-    body: 295ac932b398ccab
+    body: 4bffcb815c81427c
 ---
 
 # Several bundles, mounted bundles and visibility
@@ -75,8 +75,8 @@ present (a submodule add or init, or a clone kept out of history through
 `.git/info/exclude`) at its pinned commit; `bundles update` fast-forwards and,
 for a submodule, stages the new pin; `bundles add <repo>` validates, writes the
 `[checkouts.<name>]` table (project config, or the local file with `--local`)
-and mounts it. okfit never commits, never discards work, and skips what it
-cannot vouch for; a remote that refuses access is `unavailable` and exit 0.
+and mounts it. okfit never commits or stages in the consumer repository, never
+discards work, and skips what it cannot vouch for; a remote that refuses access is `unavailable` and exit 0.
 Only `kind = "submodule"` or `"clone"` is managed. `okfit init
 --knowledge-repo` and `init --add-bundle <name>` start a knowledge repository and
 add a bundle to it, `okfit context` lists the checkouts, and the session-start
@@ -86,6 +86,10 @@ checkouts](../decisions/managed-checkouts.md), [mount
 pins](../decisions/mount-pins.md), [untrusted git in a
 checkout](../decisions/untrusted-checkout-git.md); the CI procedure is
 [Mount bundles in CI](../runbooks/mount-bundles-in-ci.md).
+
+Mounts are network-only: a checkout whose address is a local path or `file://` URL is
+skipped `local-config` before anything is cloned (accepted 2026-12-01; a local
+repository is reached through the user's own `url.<base>.insteadOf`).
 
 Not in this slice: authentication beyond the user's git setup, a manifest shared
 with silk's `.repos/`, and any descent into a mounted repository's own
@@ -100,7 +104,12 @@ Slice 3 is three pieces, each with its own design.
    and shell commands that read as writes. See [A PreToolUse guard denies agent
    writes into a read-only checkout](../decisions/access-guard-hook.md); it sits
    beside [the PostToolUse hook's scope](../decisions/posttooluse-hook-scope.md).
-2. **`okfit bundles submit`** and the `[contribute]` flows (not built).
+2. **`okfit bundles submit`** and the `[contribute]` flows (built, awaiting release with piece 3;
+   issue 451): the engine, the CLI, a session-start line that reports
+   each writable checkout's rules, a `Stop` reminder of unsubmitted edits and the
+   `okf-finalize` skill's submit step. See [`okfit
+   bundles submit` carries a checkout's edits to its knowledge repository by the
+   flow it declares](../decisions/bundles-submit-flow.md).
 3. **`settle`**, the generated-file auto-resolution and the monitor that runs it
    (not built).
 
@@ -132,7 +141,8 @@ written form and the present or absent checks.
   act on one bundle and need `--bundle` when several are present ([limitation](../limitations/one-bundle-commands.md)).
 - A shell write into a bundle of a set with no bundle of its own is not validated
   by the hook ([limitation](../limitations/hook-shell-writes-in-sets.md)).
-- `[contribute]` and a checkout's `kind` are parsed and not acted on, and the
-  knowledge repository's `[contribute]` does not narrow a bundle's access.
+- `[contribute]` is acted on only by `okfit bundles submit`, and a checkout's
+  `kind` only by `mount`, `update` and `submit`; the knowledge repository's
+  `[contribute]` does not narrow a bundle's access.
 - The engine's writers keep `entry` optional, so a direct engine caller that omits
   it is not guarded; every CLI path passes it.

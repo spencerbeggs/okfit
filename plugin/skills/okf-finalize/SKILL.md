@@ -7,7 +7,7 @@ description: >-
   the okf/ bundle or its context files, before handing off to a human for
   commit and changeset. Trigger phrases -- "finalize the bundle", "wrap up
   the okf changes", "reconcile the docs before merging", "sweep the bundle".
-allowed-tools: Read, Grep, Glob, Edit, Write, Bash(git diff:*), Bash(okfit validate:*), Bash(okfit context:*), Bash(okfit query:*), Bash(pnpm exec okfit validate:*), Bash(pnpm exec okfit context:*), Bash(pnpm exec okfit query:*), Bash(npx okfit validate:*), Bash(npx okfit context:*), Bash(npx okfit query:*), Bash(node_modules/.bin/okfit validate:*), Bash(node_modules/.bin/okfit context:*), Bash(node_modules/.bin/okfit query:*)
+allowed-tools: Read, Grep, Glob, Edit, Write, Bash(git diff:*), Bash(okfit validate:*), Bash(okfit context:*), Bash(okfit query:*), Bash(pnpm exec okfit validate:*), Bash(pnpm exec okfit context:*), Bash(pnpm exec okfit query:*), Bash(npx okfit validate:*), Bash(npx okfit context:*), Bash(npx okfit query:*), Bash(node_modules/.bin/okfit validate:*), Bash(node_modules/.bin/okfit context:*), Bash(node_modules/.bin/okfit query:*), Bash(okfit bundles submit:*), Bash(pnpm exec okfit bundles submit:*), Bash(npx okfit bundles submit:*), Bash(node_modules/.bin/okfit bundles submit:*)
 targets:
   copilot:
     allowed-tools: Read, Grep, Glob, Edit, Write, Bash
@@ -17,7 +17,7 @@ targets:
 
 ## The sweep, in order
 
-Run all six steps sequentially in one context. There is no `context: fork`
+Run all seven steps sequentially in one context. There is no `context: fork`
 here (M-12) -- design-docs' finalize workflow isolates its bundle-editing,
 context-editing, and readme-editing phases across three separate agents
 (`FIELDSTUDY:448-457`), and this plugin consciously trades that isolation
@@ -70,16 +70,46 @@ for the simplicity of one agent running one skill straight through.
    the diff since the last verification first). Never re-verify it yourself. If
    `validate` reports stale concepts, suggest the human run `okfit stale
    --verify` too (it exits 64 for an agent).
+7. Submit the knowledge edits of a mounted checkout. Run this only when the
+   sweep touched a bundle that lives in a writable mounted checkout (a
+   `[checkouts.<name>]` with `access = "read-write"`, which `okfit context`
+   lists, along with the `[contribute]` rules it found) and step 3 left that
+   bundle valid. Choose a kebab-case topic (`fix-stale-links`) and a one-line
+   title from the task, then run `okfit bundles submit --topic <slug> --title
+   <text>` (`pnpm exec okfit` when the CLI is a devDependency); name the
+   checkout after the options to submit only that one. `--check` first shows
+   what a submit would do without the network and writes nothing; it needs
+   neither a topic nor a title. A real submit needs a GitHub token
+   (`GH_TOKEN`, `GITHUB_TOKEN` or `gh auth token`); without one it is
+   `refused` as `no-token`. Report each checkout's outcome as the command prints it
+   (`--format json` gives `okfit.bundles.submit/1` rows):
+   `submitted` (the pull request or pushed branch), `already-open` and `held`
+   (a change is already in flight; give the pull request number and, for `held`, say it waits until that merges),
+   `nothing-to-submit`, `conflict` (the replay conflicts with the remote, or the
+   push raced: report the `paths` and stop), `invalid` (the edited tree fails validation: report the
+   `paths` and stop),
+   `failed` (report the message) and `refused` (a usage or access problem;
+   exit 64, and it wins over every other code). Exit `0` is submitted,
+   already-open, held or nothing-to-submit; `1` is conflict, invalid or
+   failed; `3` is an unreadable config. On `conflict` or `invalid`, stop: never retry, force or work
+   around it. A `conflict` with no `paths` means the remote branch moved while okfit pushed and nothing was
+   pushed: tell the user they can submit again later, and stop. Submit changes the mounted checkout and its knowledge
+   repository only. Never commit in the consumer repository. The
+   command's flags and outcomes are in the okfit CLI's `bundles submit`
+   help.
 
 ## Ends by reporting, never committing
 
-This skill never commits, never pushes, and never creates a changeset --
-that stays a human's call (Spencer's standing rule), restated here because
+This skill never commits in the consumer repository, never pushes it, and
+never creates a changeset -- that stays a human's call (Spencer's standing
+rule), restated here because
 this is the one skill in the group whose `allowed-tools` includes a
 `Bash(...)` grant at all, and therefore the one place the commit boundary
-could be crossed by accident. The grants above are scoped to `git diff:*`
-and the three `okfit` subcommands this sweep actually runs -- `validate`,
-`context` and `query` -- across every invocation form `okfit` is run through in this
+could be crossed by accident. Step 7's `okfit bundles submit` acts only on a
+mounted checkout, through the flow the knowledge repository declares, and is the
+one write this skill delegates to the CLI. The grants above are scoped to `git diff:*`
+and the `okfit` subcommands this sweep actually runs -- `validate`,
+`context`, `query` and `bundles submit` -- across every invocation form `okfit` is run through in this
 repo (direct, `pnpm exec`, `npx`, and `node_modules/.bin/okfit`). There is
 no bare `Bash(okfit:*)` grant: `okfit verify` writes a human's attestation
 (step 6 above defers to a human for that), and a permission pattern that

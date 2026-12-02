@@ -8,6 +8,7 @@ import type { MountOutcome, MountState } from "@okfit/engine";
 import { MountPlumbing } from "@okfit/engine";
 import { Effect, FileSystem, Option } from "effect";
 import { PlumbingLive, submoduleSpec } from "../utils/mounts.js";
+import { networkUrl } from "../utils/network.js";
 import { gitOut, makeRemote } from "../utils/remotes.js";
 
 type RepoState = Extract<MountState, { _tag: "Repository" }>;
@@ -30,15 +31,15 @@ const relativeWorld = (relative = "../sub.git") =>
 		const sub = yield* makeRemote(rel, { "a/f.md": "a\n", "root.md": "r\n" }, { name: "sub" });
 		const sup = yield* makeRemote(rel, { "readme.md": "super\n" }, { name: "super" });
 		const work = join(dir, "work");
-		gitOut(dir, ["clone", "-q", sup.url, work]);
+		gitOut(dir, ["clone", "-q", networkUrl(sup.url), work]);
 		gitOut(work, ["submodule", "add", "-q", relative, "vendor/docs"]);
 		gitOut(work, ["commit", "-q", "-m", "add docs"]);
 		gitOut(work, ["push", "-q", "origin", "main"]);
 		const consumer = join(dir, "consumer");
-		gitOut(dir, ["clone", "-q", sup.url, consumer]);
+		gitOut(dir, ["clone", "-q", networkUrl(sup.url), consumer]);
 		const spec = submoduleSpec(
 			{ dir, remote: sub, superRoot: consumer },
-			{ url: sub.url, superproject: consumer, path: join(consumer, "vendor", "docs") },
+			{ url: networkUrl(sub.url), superproject: consumer, path: join(consumer, "vendor", "docs") },
 		);
 		return { dir, sub, sup, consumer, spec };
 	});
@@ -94,7 +95,12 @@ layer(PlumbingLive)("MountPlumbing: a relative url in .gitmodules", (it) => {
 			gitOut(consumer, ["remote", "remove", "origin"]);
 			gitOut(consumer, ["config", "-f", ".gitmodules", "submodule.vendor/docs.url", "../rel/sub.git"]);
 			const out = yield* plumbing.mount({ ...spec, url: sub.path });
-			assert.strictEqual(out.action, "initialized", `${reasonOf(out) ?? ""} ${detailOf(out)}`);
+			// Resolved against the work tree, the url names the declared repository: no mismatch. The submodule it
+			// initialises names that local path as its origin, which the kit's untrusted mode refuses (network-only
+			// remotes), so the next step in it is answered as a `local-config` skip naming the key.
+			assert.notStrictEqual(reasonOf(out), "url-mismatch", detailOf(out));
+			assert.strictEqual(reasonOf(out), "local-config", detailOf(out));
+			assert.include(detailOf(out), "remote.origin.url");
 		}),
 	);
 

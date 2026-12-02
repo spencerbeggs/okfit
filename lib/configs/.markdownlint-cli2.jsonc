@@ -87,6 +87,7 @@
 		"**/CHANGELOG.md",
 		"**/.claude/plans",
 		"**/.claude/worktrees",
+		"**/.worktrees",
 		"**/docs/superpowers",
 		"**/.git",
 		"**/__test__/**/fixtures/**",

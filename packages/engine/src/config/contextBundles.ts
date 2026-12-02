@@ -26,6 +26,21 @@ export interface ContextBundle {
 }
 
 /**
+ * How a writable checkout takes contributions, as `context` reports it at session start: its `[contribute]` flow,
+ * whether its commits are signed, and whether GitHub's live branch rules were read (`checked`) or not (`not-checked`:
+ * no token, offline, no permission, not on GitHub, or the read timed out). A mismatch is a way the policy and the live
+ * rules disagree, as one sentence.
+ *
+ * @public
+ */
+export interface ContextSubmit {
+	readonly flow: "pull-request" | "push";
+	readonly sign: boolean;
+	readonly rules: "checked" | "not-checked";
+	readonly mismatches: ReadonlyArray<string>;
+}
+
+/**
  * One declared checkout as `context` lists it: what the resolver already knows, with no git run. Optional fields are
  * absent when the config did not set them.
  *
@@ -56,6 +71,8 @@ export interface ContextCheckout {
 	 * mount command.
 	 */
 	readonly blocked?: "leftover-module" | "config" | "not-initialized";
+	/** How a contribution reaches it; present only for a managed, present, read-write checkout whose repository declares `[contribute]`. */
+	readonly submit?: ContextSubmit;
 }
 
 /** @public */

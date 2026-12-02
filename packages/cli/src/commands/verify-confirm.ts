@@ -71,7 +71,10 @@ export const confirmReverify = (options: {
 			inspection.drift === "unbound" || inspection.boundAt === undefined
 				? ({ _tag: "no-baseline", reason: "unbound" } satisfies ChangeSince)
 				: yield* changeSince({ file: inspection.absolutePath, at: inspection.boundAt }).pipe(
-						Effect.catchTag("GitCommandError", () => Effect.succeed(undefined)),
+						Effect.catchTags({
+							GitCommandError: () => Effect.succeed(undefined),
+							RepositoryConfigRefusedError: () => Effect.succeed(undefined),
+						}),
 					);
 		yield* Console.log(`${inspection.id}: ${REASON_TEXT[inspection.drift]}`);
 		if (change === undefined) yield* Console.log("could not read git history to show what changed");

@@ -1,0 +1,179 @@
+import type { SubmitOutcome } from "@okfit/engine";
+import { Option, Schema } from "effect";
+import { oneLine } from "./text.js";
+
+/** Every outcome word the JSON envelope carries. */
+const OutcomeName = Schema.Literals([
+	"submitted",
+	"already-open",
+	"held",
+	"nothing-to-submit",
+	"refused",
+	"conflict",
+	"invalid",
+	"failed",
+]);
+
+/**
+ * One checkout's row of `okfit bundles submit --format json`: `path` is the checkout's directory relative to the project
+ * root, `outcome` is the word, the rest is whatever that outcome
+ * carries (`pr` for a pull request opened or already open or held behind, `branch` and `paths` for a submit, `pushed` for
+ * the commit a push-flow submit pushed, `checkout_moved` for whether a submit left the checkout holding the change as a
+ * commit (absent for a `--check` run's would-submit), `code` and `message` for a refusal or a failure, `paths` for a
+ * conflict, `waiting_on_approval` for a pull request that needs a review).
+ *
+ * @public
+ */
+export const SubmitRow = Schema.Struct({
+	checkout: Schema.String,
+	/** The checkout's directory relative to the project root, POSIX, `.` for the root itself. */
+	path: Schema.optionalKey(Schema.String),
+	outcome: OutcomeName,
+	pr: Schema.optionalKey(Schema.Struct({ number: Schema.Number, url: Schema.optionalKey(Schema.String) })),
+	branch: Schema.optionalKey(Schema.String),
+	/** The commit a push-flow submit pushed to the followed branch. */
+	pushed: Schema.optionalKey(Schema.String),
+	/** Whether the checkout now holds the submitted change as a commit; `false` when it was left as it is. */
+	checkout_moved: Schema.optionalKey(Schema.Boolean),
+	code: Schema.optionalKey(Schema.String),
+	message: Schema.optionalKey(Schema.String),
+	paths: Schema.optionalKey(Schema.Array(Schema.String)),
+	waiting_on_approval: Schema.optionalKey(Schema.Boolean),
+});
+/** @public */
+export type SubmitRow = typeof SubmitRow.Type;
+
+/**
+ * The document of `okfit bundles submit --format json`.
+ *
+ * @public
+ */
+export const SubmitEnvelope = Schema.Struct({
+	schema: Schema.Literal("okfit.bundles.submit/1"),
+	outcomes: Schema.Array(SubmitRow),
+});
+/** @public */
+export type SubmitEnvelope = typeof SubmitEnvelope.Type;
+
+/** What an `Invalid` outcome says in one sentence: how many errors, in which bundles, and the first one. */
+const invalidMessage = (outcome: Extract<SubmitOutcome, { readonly _tag: "Invalid" }>): string => {
+	const { blocking } = outcome.verdict;
+	const diagnostics = blocking.flatMap((entry) => entry.diagnostics);
+	const bundles = blocking.map((entry) => (entry.bundle === "" ? "the set" : entry.bundle));
+	const first = diagnostics[0];
+	const errors = `${diagnostics.length} error${diagnostics.length === 1 ? "" : "s"} in ${bundles.join(", ")}`;
+	return first === undefined ? errors : `${errors}: ${first.file}: ${first.message}`;
+};
+
+const invalidPaths = (outcome: Extract<SubmitOutcome, { readonly _tag: "Invalid" }>): ReadonlyArray<string> => [
+	...new Set(outcome.verdict.blocking.flatMap((entry) => entry.diagnostics.map((diagnostic) => diagnostic.file))),
+];
+
+const rowOf = (outcome: SubmitOutcome): SubmitRow => {
+	const checkout = outcome.checkout;
+	switch (outcome._tag) {
+		case "Submitted": {
+			const pr = Option.getOrUndefined(outcome.pr);
+			// A `--check` run pushed nothing: it carries neither a pushed commit nor a move.
+			const ran = outcome.pushed !== "";
+			return {
+				checkout,
+				outcome: "submitted",
+				...(pr === undefined ? {} : { pr: { number: pr.number, url: pr.url } }),
+				...(outcome.branch === "" ? {} : { branch: outcome.branch }),
+				...(ran && pr === undefined ? { pushed: outcome.pushed } : {}),
+				paths: outcome.paths,
+				waiting_on_approval: outcome.waitingOnApproval,
+				...(ran ? { checkout_moved: outcome.checkoutMoved } : {}),
+			};
+		}
+		case "AlreadyOpen":
+			return { checkout, outcome: "already-open", pr: { number: outcome.pr } };
+		case "Held":
+			return { checkout, outcome: "held", pr: { number: outcome.behind } };
+		case "NothingToSubmit":
+			return { checkout, outcome: "nothing-to-submit" };
+		case "Refused":
+			return { checkout, outcome: "refused", code: outcome.code, message: outcome.message };
+		case "Conflict":
+			return { checkout, outcome: "conflict", paths: outcome.paths };
+		case "Invalid":
+			return { checkout, outcome: "invalid", message: invalidMessage(outcome), paths: invalidPaths(outcome) };
+		case "Failed":
+			return { checkout, outcome: "failed", code: outcome.operation, message: outcome.message };
+	}
+};
+
+/**
+ * The JSON document for a run's outcomes. `pathOf` names each checkout's directory relative to the project root; a row
+ * whose checkout it does not know carries no `path`.
+ *
+ * @public
+ */
+export const submitEnvelope = (
+	outcomes: ReadonlyArray<SubmitOutcome>,
+	pathOf: (checkout: string) => string | undefined = () => undefined,
+): SubmitEnvelope => ({
+	schema: "okfit.bundles.submit/1",
+	outcomes: outcomes.map((outcome) => {
+		const row = rowOf(outcome);
+		const path = pathOf(outcome.checkout);
+		return path === undefined ? row : { ...row, path };
+	}),
+});
+
+/**
+ * The run's exit code: `64` when any checkout was refused (a refused request wins), else `1` for a conflict, an invalid
+ * tree or a failure, else `0` (submitted, already open, held, nothing to submit).
+ *
+ * @public
+ */
+export const submitExitCode = (outcomes: ReadonlyArray<SubmitOutcome>): 0 | 1 | 64 => {
+	if (outcomes.some((outcome) => outcome._tag === "Refused")) return 64;
+	return outcomes.some(
+		(outcome) => outcome._tag === "Conflict" || outcome._tag === "Invalid" || outcome._tag === "Failed",
+	)
+		? 1
+		: 0;
+};
+
+const shortSha = (sha: string): string => sha.slice(0, 12);
+
+/**
+ * One line per checkout. Every value from git or GitHub passes through `oneLine`.
+ *
+ * @public
+ */
+export const humanSubmit = (outcomes: ReadonlyArray<SubmitOutcome>): ReadonlyArray<string> => outcomes.map(humanLine);
+
+const humanLine = (outcome: SubmitOutcome): string => {
+	const name = oneLine(outcome.checkout);
+	switch (outcome._tag) {
+		case "Submitted": {
+			const files = `${outcome.paths.length} file${outcome.paths.length === 1 ? "" : "s"}`;
+			if (outcome.pushed === "") return `${name}: would submit ${files}`;
+			const left = outcome.checkoutMoved ? "" : " (checkout left as it is)";
+			if (Option.isSome(outcome.pr)) {
+				const waiting = outcome.waitingOnApproval ? " (waiting on a review)" : "";
+				return `${name}: submitted #${outcome.pr.value.number} ${oneLine(outcome.pr.value.url)}${waiting}${left}`;
+			}
+			return `${name}: pushed ${shortSha(oneLine(outcome.pushed))} to ${oneLine(outcome.branch)} (${files})${left}`;
+		}
+		case "AlreadyOpen":
+			return `${name}: already open as #${outcome.pr}`;
+		case "Held":
+			return `${name}: held behind #${outcome.behind} (one change in flight at a time; submit again once it is merged)`;
+		case "NothingToSubmit":
+			return `${name}: nothing to submit`;
+		case "Refused":
+			return `${name}: refused (${outcome.code}): ${oneLine(outcome.message)}`;
+		case "Conflict":
+			return outcome.paths.length === 0
+				? `${name}: conflict: the remote branch moved while okfit pushed, so nothing was pushed; submit again later`
+				: `${name}: conflict in ${outcome.paths.map(oneLine).join(", ")}`;
+		case "Invalid":
+			return `${name}: invalid: ${oneLine(invalidMessage(outcome))}`;
+		case "Failed":
+			return `${name}: failed (${oneLine(outcome.operation)}): ${oneLine(outcome.message)}`;
+	}
+};

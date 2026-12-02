@@ -5,6 +5,7 @@ import { assert, layer } from "@effect/vitest";
 import { inspectCheckouts, mountCheckouts, updateCheckouts } from "@okfit/engine";
 import { Effect, Option } from "effect";
 import { PlumbingLive, makeWorld } from "../utils/mounts.js";
+import { networkUrl } from "../utils/network.js";
 import { gitOut, makeRemote } from "../utils/remotes.js";
 import { setAt, writeTree } from "../utils/set.js";
 
@@ -29,11 +30,15 @@ layer(PlumbingLive)("prototype-named checkouts over real git", (it) => {
 					);
 					const files: Record<string, string> =
 						layout === "project"
-							? { "okfit.toml": checkoutToml(name, remote.url) }
+							? { "okfit.toml": checkoutToml(name, networkUrl(remote.url)) }
 							: layout === "local"
-								? { "okfit.toml": checkoutToml("other", other.url), "okfit.local.toml": checkoutToml(name, remote.url) }
+								? {
+										"okfit.toml": checkoutToml("other", networkUrl(other.url)),
+										"okfit.local.toml": checkoutToml(name, networkUrl(remote.url)),
+									}
 								: {
-										"okfit.toml": checkoutToml(name, remote.url) + checkoutToml("other", other.url),
+										"okfit.toml":
+											checkoutToml(name, networkUrl(remote.url)) + checkoutToml("other", networkUrl(other.url)),
 										"okfit.local.toml": `[checkouts.${name}]\naccess = "read"\n`,
 									};
 					yield* writeTree(w.superRoot, files);

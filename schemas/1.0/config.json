@@ -367,6 +367,19 @@
 			"title": "Contribution policy",
 			"description": "How to contribute to this knowledge repository."
 		},
+		"submit": {
+			"type": "object",
+			"properties": {
+				"sign": {
+					"type": "boolean",
+					"title": "Sign commits",
+					"description": "Sign submitted commits even when the knowledge repository does not require it."
+				}
+			},
+			"additionalProperties": false,
+			"title": "Submit",
+			"description": "How okfit bundles submit behaves for this project."
+		},
 		"concepts": {
 			"type": "object",
 			"properties": {

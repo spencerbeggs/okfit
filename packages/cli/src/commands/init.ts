@@ -15,6 +15,7 @@ import {
 	forDiagnostics,
 	knowledgeRepoTargets,
 	provideConfig,
+	repositoryTrustFor,
 	resolveBundleRoot,
 	resolveProjectConfig,
 	resolveProjectRoot,
@@ -303,7 +304,7 @@ export const initProgram = (input: InitInput, cwd: string) =>
 
 				// The checkout boundary, before anything below is stat'ed or written: a target that a declared checkout's
 				// link leads out of, or that a read checkout contains, is refused (exit 64) and nothing is written.
-				yield* placeInitTargets({
+				const placement = yield* placeInitTargets({
 					projectRoot,
 					bundleName: merged.bundle?.name ?? path.basename(bundleRoot),
 					bundleRoot,
@@ -339,7 +340,10 @@ export const initProgram = (input: InitInput, cwd: string) =>
 				yield* reportGitignore(cwd, projectRoot);
 				yield* reportShadow(shadowed);
 
+				// The git trust the self-validate's reads run under comes from where the boundary step placed the bundle: the
+				// consumer's own repository gets the pin form, a declared checkout stays strict.
 				const result = yield* run({ root: bundleRoot, projectRoot, config: merged, profile, now }).pipe(
+					repositoryTrustFor(placement),
 					Effect.provide(Layer.mergeAll(Git.layer, GitHistory.layer)),
 				);
 				const diagnostics = collect(result.report.conformance, result.report.lint, result.profileDiagnostics);

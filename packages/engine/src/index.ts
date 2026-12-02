@@ -12,12 +12,19 @@ export { assertWritable, readOnlySource, writableOf } from "./config/access.js";
 export type { DiscoveredConfig } from "./config/anchor.js";
 export { resolveBundleRoot, resolveProjectRoot } from "./config/anchor.js";
 export { escapeText } from "./config/boundary.js";
-export type { ContextBundle, ContextCheckout, ContextSetOptions, ContextSetResult } from "./config/contextBundles.js";
+export type {
+	ContextBundle,
+	ContextCheckout,
+	ContextSetOptions,
+	ContextSetResult,
+	ContextSubmit,
+} from "./config/contextBundles.js";
 export { applyCheckoutReports, runContextSet } from "./config/contextBundles.js";
 export { buildConfigLayer, provideConfig } from "./config/layer.js";
 export type { ConfigSourceInfo } from "./config/local.js";
 export { localConfigPath } from "./config/local.js";
 export { localTrackedFindings } from "./config/localTracked.js";
+export { repositoryTrustFor } from "./config/repositoryTrust.js";
 export type { ResolveProjectConfigInput, ResolvedProjectConfig } from "./config/resolve.js";
 export { DEFAULT_PROFILE_NAME, resolveProjectConfig } from "./config/resolve.js";
 export type {
@@ -244,6 +251,44 @@ export type { DiagnosticsByFile } from "./session/diff.js";
 export { withFallbackRange } from "./session/range.js";
 export type { StaleRunOptions, StaleRunResult } from "./stale/run.js";
 export { runStale } from "./stale/run.js";
+export type {
+	CheckoutEdits,
+	ContributionRulesOptions,
+	InFlightEntry,
+	PullRequestStanding,
+	PullRequestState,
+	RulesCheck,
+	RulesMismatch,
+	RulesSummary,
+	Signing,
+	SubmitOptions,
+	SubmitOutcome,
+	SubmitPolicy,
+	TreeFinding,
+	TreeVerdict,
+} from "./submit/index.js";
+export {
+	InFlightRecord,
+	InFlightRecordError,
+	ReplayConflict,
+	SubmitGitHub,
+	SubmitRefusal,
+	SubmitRefusalCode,
+	branchFor,
+	checkRules,
+	classify,
+	collectEdits,
+	contributionRules,
+	isTopic,
+	matchesNeedsApproval,
+	policyOf,
+	readRules,
+	resolveSigning,
+	resolveToken,
+	submitCheckouts,
+	verifyTree,
+	withReplayTree,
+} from "./submit/index.js";
 export { NotAPublicationError, PublicationNotFoundError, stampPublication } from "./sync/publication.js";
 export type {
 	SyncClockBehind,

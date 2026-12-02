@@ -9,10 +9,10 @@ tags:
   - architecture
 generated:
   by: okfit/claude-code
-  at: 2026-11-24T20:33:07Z
+  at: 2026-12-02T02:36:27Z
 x-okfit-integrity:
   generated:
-    body: 3d010101a2ecbf6e
+    body: f46211968f89f6ed
 ---
 
 # Profiles
@@ -173,6 +173,16 @@ that declares its own `Publication` type gets none of them. It appends them to
 `report.lint`, as it
 does `lintSurfaces` (`surface-unmatched`, in `validate/surfaces.ts`), which
 warns when a Surface's glob `resource` matches nothing on disk.
+
+## Repository reads
+
+`RepositoryGit.ts` is where every bundle-repository git read runs. `inBundleRepository`
+wraps a read in the kit's untrusted mode, strict by default; `asConsumerRepository`
+grants the pin form for a scope and `asDeclaredCheckout` seals a scope strict, both
+through the `RepositoryTrust` reference. `refusedRepositoryKeys` and
+`RepositoryConfigRefusedError` carry a kit refusal with its keys redacted. The engine
+decides who is granted: see [Git in a mounted checkout runs
+untrusted](../decisions/untrusted-checkout-git.md).
 
 ## Derivation is package-global
 

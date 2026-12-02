@@ -54,7 +54,7 @@ export {
 	OKFIT_KEY_PREFIX,
 } from "./Integrity.js";
 export { LogDocument, LogGroup, LogItem } from "./LogDocument.js";
-export type { OkfitConfigFields } from "./OkfitConfig.js";
+export type { ContributeConfig, OkfitConfigFields } from "./OkfitConfig.js";
 export {
 	Access,
 	CONFIG_SCHEMA_VERSION,

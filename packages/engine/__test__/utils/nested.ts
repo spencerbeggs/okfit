@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { MountPlumbing } from "@okfit/engine";
 import { Effect } from "effect";
 import { cloneSpec, makeWorld, submoduleSpec, writeMarkerScript } from "./mounts.js";
+import { networkUrl } from "./network.js";
 import { gitOut, makeRemote } from "./remotes.js";
 
 /**
@@ -19,7 +20,7 @@ export const withNested = (kind: "clone" | "submodule") =>
 		const nested = yield* makeRemote(w.dir, { "n.md": "n\n" }, { name: "nested" });
 		const work = join(w.dir, "work");
 		gitOut(w.dir, ["clone", "-q", w.remote.url, work]);
-		gitOut(work, ["submodule", "add", "-q", nested.url, "sub"]);
+		gitOut(work, ["submodule", "add", "-q", networkUrl(nested.url), "sub"]);
 		gitOut(work, ["commit", "-q", "-m", "add sub"]);
 		gitOut(work, ["push", "-q", "origin", "main"]);
 		const spec = kind === "clone" ? cloneSpec(w) : submoduleSpec(w);

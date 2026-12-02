@@ -4,6 +4,7 @@ import type { GitFixtureError, LocalRemote } from "@effected/git/testing";
 import { GitFixture } from "@effected/git/testing";
 import type { Scope } from "effect";
 import { Effect } from "effect";
+import { REWRITE_CONFIG, rewriteRunOptions } from "./network.js";
 
 /**
  * The environment every git process in the mount suites runs under: the host's own `GIT_*` and proxy variables are
@@ -19,16 +20,19 @@ export const gitEnv: Record<string, string> = {
 		}),
 	),
 	...GitFixture.env,
+	// The user scope is the network rewrite (`network.ts`), not `/dev/null`: a checkout wired to its
+	// `https://example.invalid/...` address reaches the local bare repository.
+	GIT_CONFIG_GLOBAL: REWRITE_CONFIG,
 };
 
 /** The environment of a raw git process that must speak http, https or ssh to a loopback or closed port. */
 export const networkEnv: Record<string, string> = {
-	...GitFixture.runOptionsWith({ allowProtocol: ["file", "http", "https", "ssh"] }).env,
+	...rewriteRunOptions(["file", "http", "https", "ssh"]).env,
 };
 
 /** The environment of a raw control process that must also run an `ext::` URL as a command. */
 export const extEnv: Record<string, string> = {
-	...GitFixture.runOptionsWith({ allowProtocol: ["file", "http", "https", "ssh", "git", "ext"] }).env,
+	...rewriteRunOptions(["file", "http", "https", "ssh", "git", "ext"]).env,
 };
 
 /** What one git process did. */

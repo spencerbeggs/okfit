@@ -1,5 +1,6 @@
-import type { SparseCheckoutSetResult, SubmoduleState } from "@effected/git";
+import type { NotARepositoryError, SparseCheckoutSetResult, SubmoduleState, UnknownRefError } from "@effected/git";
 import { Git, GitCommandError, GitRef, GitRemote, Gitmodules, SparseCheckoutState } from "@effected/git";
+import { refusedRepositoryKeys } from "@okfit/profiles";
 import { Context, Effect, FileSystem, Layer, Option, Path, Result, Schema } from "effect";
 
 /**
@@ -222,8 +223,13 @@ const inCheckout = Git.withRunOptions({ untrusted: { reuse: "scope" } });
 const stagingOnly = Git.withRunOptions({ config: { "core.hooksPath": "/dev/null", "core.fsmonitor": "false" } });
 
 const GLOB = /[*?[\]{}\\!]/;
+/**
+ * A control character, a line or a paragraph separator: refused in a spec, replaced in a printed name.
+ *
+ * @internal
+ */
 // biome-ignore lint/suspicious/noControlCharactersInRegex: refusing control characters is the point
-const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
+export const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
 
 /** Credentials in a URL never reach a message or a detail. */
 const redactUrl = (text: string): string => GitRemote.redactText(text);
@@ -260,20 +266,89 @@ const ALLOWED_KEYS: ReadonlyArray<RegExp> = [
 ];
 
 /**
- * Three allowed keys can still carry a value that names a program or a refused transport: a submodule's `update = !cmd`
- * (run by `git submodule update`) and an `ext::` or `fd::` address in `submodule.<n>.url` or `remote.origin.url`. The
+ * Five allowed keys can still carry a value that names a program or a refused transport: a submodule's `update = !cmd`
+ * (run by `git submodule update`), an `ext::` or `fd::` address in `submodule.<n>.url` or `remote.origin.url`, and
+ * `pull.rebase` or `branch.<name>.rebase` set to `interactive` (or `i`), which starts a rebase that runs an editor. The
  * KEY then counts as not allowed (name only; the value is never printed). Defence in depth: nothing okfit runs reads them.
  */
 const VALUE_RULES: ReadonlyArray<readonly [RegExp, RegExp]> = [
 	[/^submodule\..+\.update$/is, /^\s*!/],
 	[/^(submodule\..+\.url|remote\.origin\.url)$/is, /^\s*(ext|fd)::/i],
+	// An interactive rebase opens the repository's editor (`core.editor`, `sequence.editor`): a program it names.
+	[/^(pull\.rebase|branch\..+\.rebase)$/is, /^\s*(i|interactive)\s*$/i],
 ];
+
+/** A local repository address (a path or a `file://` URL), as the kit parses it. */
+const isLocalAddress = (url: string): boolean =>
+	Option.isSome(Option.flatMap(GitRemote.parse(url), GitRemote.localPath));
+
+/** The `local-config` skip's detail: up to five key names and a count, never a value. */
+const localConfigDetail = (keys: ReadonlyArray<string>): Option.Option<string> =>
+	Option.some(
+		`the checkout's own git config sets ${String(keys.length)} key(s) git does not write for a checkout: ${namedWithRest(keys, 5)}`,
+	);
 
 /** The first `limit` items joined, with a count of the rest: `a, b, c, and 2 more`. */
 const namedWithRest = (items: ReadonlyArray<string>, limit: number): string =>
 	`${items.slice(0, limit).join(", ")}${items.length > limit ? `, and ${String(items.length - limit)} more` : ""}`;
 
-const escapePattern = (text: string): string => text.replace(/[\\*?[\]]/g, "\\$&");
+/**
+ * A literal path as a git glob or exclude pattern: `*`, `?`, `[`, `]` and `\\` match only themselves.
+ *
+ * @internal
+ */
+export const escapePattern = (text: string): string => text.replace(/[\\*?[\]]/g, "\\$&");
+
+/**
+ * What a checkout's own config (local, and worktree when it is enabled) sets beyond what git writes for a checkout:
+ * the key names outside `ALLOWED_KEYS`, or an allowed key whose value `VALUE_RULES` refuses, credentials
+ * masked, sorted. Never a value. `include.*` and `includeIf.*` are outside the list, so a conditional include that
+ * would only switch on in a worktree or on another branch is refused here, where it is still inert. Run it under the
+ * untrusted mode, before any other git call in the checkout. When the kit's own allow-list refuses the checkout first
+ * (`GitCommandError`, `reason: "repository-config"`), its `keys` are the answer; the listing never runs then, so a key
+ * only `ALLOWED_KEYS` refuses is named once the kit's are gone.
+ *
+ * @internal
+ */
+export const refusedConfigKeys = (
+	dir: string,
+): Effect.Effect<ReadonlyArray<string>, GitCommandError | NotARepositoryError | UnknownRefError, Git> =>
+	Effect.gen(function* () {
+		const git = yield* Git;
+		const entries = [...(yield* git.configList(dir, { scope: "local" }))];
+		if (entries.some((entry) => entry.key.toLowerCase() === "extensions.worktreeconfig")) {
+			entries.push(...(yield* git.configList(dir, { scope: "worktree" })));
+		}
+		const refused = (entry: { readonly key: string; readonly value: string }) =>
+			!ALLOWED_KEYS.some((pattern) => pattern.test(entry.key)) ||
+			VALUE_RULES.some(([key, value]) => key.test(entry.key) && value.test(entry.value));
+		return [...new Set(entries.filter(refused).map((entry) => redactUrl(entry.key)))].sort();
+	}).pipe(
+		// The kit's own allow-list refuses first, before the listing spawns: its key names are the answer then.
+		Effect.catchIf(
+			(error) => refusedRepositoryKeys(error) !== undefined,
+			(error) => Effect.succeed(refusedRepositoryKeys(error) ?? []),
+		),
+	);
+
+/**
+ * Whether two remotes name one repository. Local ones compare by real path through the kit (`/x.git` and `/x` are two
+ * repositories: no `.git` probing); a local one never equals a network one; network ones compare as the kit parses them.
+ *
+ * @internal
+ */
+export const sameRemoteOf = (a: string, b: string): Effect.Effect<boolean, never, FileSystem.FileSystem | Path.Path> =>
+	Effect.gen(function* () {
+		const left = GitRemote.parse(a);
+		const right = GitRemote.parse(b);
+		const localLeft = Option.flatMap(left, GitRemote.localPath);
+		const localRight = Option.flatMap(right, GitRemote.localPath);
+		if (Option.isNone(localLeft) && Option.isNone(localRight))
+			return a.trim() === b.trim() || GitRemote.sameRepository(a, b);
+		if (Option.isNone(left) || Option.isNone(right) || Option.isNone(localLeft) || Option.isNone(localRight))
+			return false;
+		return yield* GitRemote.sameLocal(left.value, right.value).pipe(Effect.orElseSucceed(() => false));
+	});
 
 type Repository = Extract<MountState, { _tag: "Repository" }>;
 
@@ -370,26 +445,8 @@ const make = Effect.gen(function* () {
 
 	const exists = (spec: MountSpec, target: string) => fs.exists(target).pipe(Effect.mapError(fail(spec, "exists")));
 
-	/**
-	 * Whether two remotes name one repository. Local ones compare by real path through the kit (`/x.git` and `/x` are two
-	 * repositories: no `.git` probing); a local one never equals a network one; network ones compare as the kit parses them.
-	 */
 	const sameRemote = (a: string, b: string): Effect.Effect<boolean> =>
-		Effect.gen(function* () {
-			const left = GitRemote.parse(a);
-			const right = GitRemote.parse(b);
-			const localLeft = Option.flatMap(left, GitRemote.localPath);
-			const localRight = Option.flatMap(right, GitRemote.localPath);
-			if (Option.isNone(localLeft) && Option.isNone(localRight))
-				return a.trim() === b.trim() || GitRemote.sameRepository(a, b);
-			if (Option.isNone(left) || Option.isNone(right) || Option.isNone(localLeft) || Option.isNone(localRight))
-				return false;
-			return yield* GitRemote.sameLocal(left.value, right.value).pipe(
-				Effect.provideService(FileSystem.FileSystem, fs),
-				Effect.provideService(Path.Path, path),
-				Effect.orElseSucceed(() => false),
-			);
-		});
+		sameRemoteOf(a, b).pipe(Effect.provideService(FileSystem.FileSystem, fs), Effect.provideService(Path.Path, path));
 
 	/**
 	 * A `.gitmodules` url as it names a repository: a relative one (`../sub.git`) is resolved as `git submodule` does, against
@@ -404,24 +461,8 @@ const make = Effect.gen(function* () {
 					Effect.map((base) => Option.getOrElse(Gitmodules.resolveUrl(base, url), () => url)),
 				);
 
-	/** What the checkout's own config (local, and worktree when it is enabled) sets beyond what git writes for a checkout. */
 	const localConfigKeys = (spec: MountSpec): Effect.Effect<ReadonlyArray<string>, MountGitError> =>
-		Effect.gen(function* () {
-			const local = yield* git
-				.configList(spec.path, { scope: "local" })
-				.pipe(Effect.mapError(fail(spec, "config-list")));
-			const entries = [...local];
-			if (entries.some((entry) => entry.key.toLowerCase() === "extensions.worktreeconfig")) {
-				const worktree = yield* git
-					.configList(spec.path, { scope: "worktree" })
-					.pipe(Effect.mapError(fail(spec, "config-list")));
-				entries.push(...worktree);
-			}
-			const refused = (entry: { readonly key: string; readonly value: string }) =>
-				!ALLOWED_KEYS.some((pattern) => pattern.test(entry.key)) ||
-				VALUE_RULES.some(([key, value]) => key.test(entry.key) && value.test(entry.value));
-			return [...new Set(entries.filter(refused).map((entry) => redactUrl(entry.key)))].sort();
-		});
+		refusedConfigKeys(spec.path).pipe(Effect.provideService(Git, git), Effect.mapError(fail(spec, "config-list")));
 
 	/** The superproject's side: it is the consumer's own repository, so these reads are not under the untrusted mode. */
 	const submoduleOf = (spec: MountSpec): Effect.Effect<Option.Option<SubmoduleState>, MountGitError> =>
@@ -512,16 +553,27 @@ const make = Effect.gen(function* () {
 			// The kit refuses every untrusted command when the repository's `core.worktree` puts the work tree somewhere that
 			// is not this checkout's own (another directory, or an ancestor), and marks that refusal with a reason.
 			let outside = false;
+			// The kit's own allow-list (a second one, beside `ALLOWED_KEYS`) refuses a repository whose local or worktree
+			// config holds a key outside it, before any spawn. Nothing more is read in it: the refused key names are all the
+			// state such a checkout reports, and it is skipped as `local-config` like one `ALLOWED_KEYS` refuses.
+			let refused: ReadonlyArray<string> | undefined;
 			const identity = yield* git.treeIdentity(spec.path).pipe(
 				Effect.catchIf(
-					(error) => error.reason === "work-tree-moved",
-					() => {
-						outside = true;
+					(error) => error.reason === "work-tree-moved" || error.reason === "repository-config",
+					(error) => {
+						if (error.reason === "repository-config") refused = refusedRepositoryKeys(error) ?? [];
+						else outside = true;
 						return Effect.succeed(Option.none());
 					},
 				),
 				Effect.mapError(fail(spec, "tree-identity")),
 			);
+			if (refused !== undefined) {
+				const hasGit = yield* fs.exists(path.join(spec.path, ".git")).pipe(Effect.orElseSucceed(() => false));
+				// No `.git` of its own: the refused config is the enclosing repository's (the project's), not a checkout's.
+				if (!hasGit) return { _tag: "Directory", worktreeElsewhere: false, unusableGit: false } as const;
+				return { _tag: "Refused", localConfig: refused } as const;
+			}
 			const own =
 				Option.isSome(identity) &&
 				(yield* Effect.zipWith(fs.realPath(spec.path), fs.realPath(identity.value.toplevel), (a, b) => a === b).pipe(
@@ -564,6 +616,29 @@ const make = Effect.gen(function* () {
 			} as const;
 		}).pipe(inCheckout);
 
+	/**
+	 * A repository the kit's untrusted mode refused to run git in: only `localConfig` (the refused key names) is known
+	 * of the checkout itself, beside what the superproject says of a submodule. Every other fact reads as nothing found
+	 * (no head, no branch, nothing compared, nothing dirty), and the checkout is skipped as `local-config` (or, first,
+	 * `not-initialized`) before any of them is consulted.
+	 */
+	const refusedRepository = (localConfig: ReadonlyArray<string>): Repository => ({
+		_tag: "Repository",
+		head: "",
+		branch: Option.none(),
+		following: "",
+		ahead: 0,
+		behind: 0,
+		fetched: false,
+		dirty: false,
+		dirtyPaths: [],
+		nestedSubmodules: [],
+		pin: Option.none(),
+		urlMismatch: Option.none(),
+		localConfig,
+		operation: Option.none(),
+	});
+
 	const readStateRaw = (spec: MountSpec, following?: string): Effect.Effect<MountState, MountGitError> =>
 		Effect.gen(function* () {
 			const info = yield* statOption(spec, spec.path);
@@ -579,8 +654,27 @@ const make = Effect.gen(function* () {
 						? ({ _tag: "Directory", unusableGit: true } as const)
 						: ({ _tag: "Directory" } as const);
 			}
-			const { work, branch, counts, changes } = checkout;
-			let urlMismatch = checkout.urlMismatch;
+			// The checkout's own facts; a refused one reads as nothing found (see `refusedRepository`).
+			const own: Repository =
+				checkout._tag === "Refused"
+					? refusedRepository(checkout.localConfig)
+					: {
+							_tag: "Repository",
+							head: checkout.work.head ?? "",
+							branch: checkout.branch,
+							following: checkout.counts.following,
+							ahead: checkout.counts.ahead,
+							behind: checkout.counts.behind,
+							fetched: checkout.counts.fetched,
+							dirty: checkout.changes.dirty,
+							dirtyPaths: checkout.changes.paths,
+							nestedSubmodules: checkout.changes.nested,
+							pin: Option.none(),
+							urlMismatch: checkout.urlMismatch,
+							localConfig: checkout.localConfig,
+							operation: Option.fromNullishOr(checkout.work.operation),
+						};
+			let urlMismatch = own.urlMismatch;
 
 			let pin: Option.Option<{ readonly commit: string; readonly moved: boolean; readonly staged?: boolean }> =
 				Option.none();
@@ -619,23 +713,12 @@ const make = Effect.gen(function* () {
 				}
 			}
 			return {
-				_tag: "Repository",
-				head: work.head ?? "",
-				branch,
-				following: counts.following,
-				ahead: counts.ahead,
-				behind: counts.behind,
-				fetched: counts.fetched,
-				dirty: changes.dirty,
-				dirtyPaths: changes.paths,
-				nestedSubmodules: changes.nested,
+				...own,
 				pin,
 				urlMismatch,
-				localConfig: checkout.localConfig,
-				operation: Option.fromNullishOr(work.operation),
 				...(notInitialized ? { notInitialized: true as const } : {}),
 				...(unregistered ? { unregistered: true as const } : {}),
-			} as const;
+			};
 		});
 
 	/**
@@ -783,7 +866,7 @@ const make = Effect.gen(function* () {
 		why: Option.Option<string> = Option.none(),
 	): Effect.Effect<SparseStep, MountGitError> =>
 		Effect.gen(function* () {
-			const nothing = { skip: Option.none(), detail: Option.none<string>() } as const;
+			const nothing: SparseStep = { skip: Option.none(), detail: Option.none<string>() };
 			const skipFor = (reason: MountSkipReason, detail: Option.Option<string> = Option.none()): SparseStep => ({
 				skip: Option.some({ reason, detail }),
 				detail: Option.none(),
@@ -952,15 +1035,8 @@ const make = Effect.gen(function* () {
 			});
 		}
 		if (Option.isSome(pre.operation)) return Option.some({ reason: "in-progress", detail: pre.operation });
-		if (pre.localConfig.length > 0) {
-			const count = String(pre.localConfig.length);
-			return Option.some({
-				reason: "local-config",
-				detail: Option.some(
-					`the checkout's own git config sets ${count} key(s) git does not write for a checkout: ${namedWithRest(pre.localConfig, 5)}`,
-				),
-			});
-		}
+		if (pre.localConfig.length > 0)
+			return Option.some({ reason: "local-config", detail: localConfigDetail(pre.localConfig) });
 		if (Option.isSome(pre.urlMismatch)) return Option.some({ reason: "url-mismatch" });
 		// A repository somebody put at a registered submodule's path: `submodule update --init` would run `checkout <pin>` in
 		// it with its own config. Left for the person to initialise (or not) by hand.
@@ -1069,6 +1145,19 @@ const make = Effect.gen(function* () {
 			return yield* withSparse(spec, action, false, Option.none(), true);
 		});
 
+	/**
+	 * A checkout okfit would make from a local address (a path or `file://`) names it as `remote.origin.url`, which the
+	 * kit's untrusted mode refuses (network remotes only), so every later read in it would be refused: it is skipped
+	 * `local-config` before anything is cloned, initialised or staged.
+	 */
+	const localOriginSkip = (spec: MountSpec) =>
+		finish(spec, "skipped", {
+			reason: "local-config",
+			detail: Option.some(
+				"the checkout would name a local address as remote.origin.url, which okfit's untrusted git refuses; declare a network URL (a local repository can be reached through your own url.<base>.insteadOf)",
+			),
+		});
+
 	const mountClone = (spec: MountSpec, state: MountState) =>
 		Effect.gen(function* () {
 			if (state._tag === "Repository") {
@@ -1080,6 +1169,7 @@ const make = Effect.gen(function* () {
 			// A directory of other things, or a file or FIFO where the checkout goes, is not ours: decided from the state
 			// read above, before any git command runs.
 			if (state._tag === "Directory") return yield* finish(spec, "skipped", { reason: "not-a-repository" });
+			if (isLocalAddress(spec.url)) return yield* localOriginSkip(spec);
 			const cloned = yield* refusable(
 				spec,
 				git.clone(spec.superproject, {
@@ -1132,11 +1222,12 @@ const make = Effect.gen(function* () {
 			// `submodule update --init` clones from the superproject's CONFIG url when it is set, not from `.gitmodules`: a
 			// rewritten `submodule.<name>.url` redirects the clone. A superproject-local `url.*.insteadOf` is the
 			// consumer's own choice and stays trusted (it is not compared here).
+			let configuredUrl: Option.Option<string> = Option.none();
 			if (Option.isSome(registered)) {
-				const configured = yield* git
+				configuredUrl = yield* git
 					.configGet(spec.superproject, `submodule.${registered.value.entry.name}.url`)
 					.pipe(Effect.mapError(fail(spec, "config-get")));
-				if (Option.isSome(configured) && !(yield* sameRemote(configured.value, spec.url))) {
+				if (Option.isSome(configuredUrl) && !(yield* sameRemote(configuredUrl.value, spec.url))) {
 					return yield* finish(spec, "skipped", { reason: "url-mismatch" });
 				}
 			}
@@ -1158,6 +1249,11 @@ const make = Effect.gen(function* () {
 			const busy = yield* projectBusy(spec);
 			if (Option.isSome(busy)) return yield* finish(spec, "skipped", { reason: "in-progress", detail: busy });
 			if (Option.isSome(registered)) {
+				// The address the init clones from: the superproject's config url when set, else the registered one resolved.
+				const cloneFrom = Option.isSome(configuredUrl)
+					? configuredUrl.value
+					: yield* registeredUrl(spec, registered.value.entry.url);
+				if (isLocalAddress(cloneFrom)) return yield* localOriginSkip(spec);
 				const updated = yield* refusable(
 					spec,
 					git.submoduleUpdate(spec.superproject, { init: true, paths: [relative] }),
@@ -1166,6 +1262,7 @@ const make = Effect.gen(function* () {
 					return yield* finish(spec, "unavailable", { detail: Option.some(updated.failure) });
 				return yield* withSparse(spec, "initialized", false, Option.none(), true);
 			}
+			if (isLocalAddress(spec.url)) return yield* localOriginSkip(spec);
 			const pathExisted = yield* exists(spec, spec.path);
 			const modulesBefore = new Set<string>();
 			for (const dir of yield* moduleDirs(spec, spec.name)) if (yield* exists(spec, dir)) modulesBefore.add(dir);

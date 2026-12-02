@@ -21,6 +21,8 @@ export default defineConfig({
 			},
 		],
 		PostToolUse: [{ matcher: "Write|Edit|Bash", script: "hooks/post-tool-use/validate.sh", timeout: 30 }],
+		// Reminds once per distinct set of edits that a writable checkout has unsubmitted knowledge edits.
+		Stop: [{ script: "hooks/stop/remind.sh", timeout: 15 }],
 	},
 	mcpServers: {
 		// biome-ignore lint/suspicious/noTemplateCurlyInString: pluginfinity placeholder

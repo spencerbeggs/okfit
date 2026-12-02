@@ -8,6 +8,7 @@ import type {
 	GitHistoryError,
 	Profile,
 	ProfileDiagnostic,
+	RepositoryConfigRefusedError,
 } from "@okfit/profiles";
 import { Provenance, Publications, Trust } from "@okfit/profiles";
 import type { DateTime, FileSystem, Path, PlatformError } from "effect";
@@ -152,6 +153,7 @@ export const run = (
 	| GitCommandError
 	| UnknownRefError
 	| ConceptOutsideRepositoryError
+	| RepositoryConfigRefusedError
 	| PlatformError.PlatformError,
 	FileSystem.FileSystem | Path.Path | Git | GitHistory | Digest.Digest
 > =>

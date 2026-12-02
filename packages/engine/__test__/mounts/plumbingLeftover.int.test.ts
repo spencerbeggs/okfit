@@ -13,6 +13,7 @@ import { Effect, FileSystem, Option } from "effect";
 import type { World } from "../utils/mounts.js";
 import { PlumbingLive, cloneSpec, makeWorld, submoduleSpec, treeBytes, writeMarkerScript } from "../utils/mounts.js";
 import { withNested } from "../utils/nested.js";
+import { REWRITE_CONFIG } from "../utils/network.js";
 import { gitOut, gitRun } from "../utils/remotes.js";
 
 type RepoState = Extract<MountState, { _tag: "Repository" }>;
@@ -392,7 +393,7 @@ layer(PlumbingLive)("MountPlumbing: hook files alone, with no config key, never 
 				const marker = join(w.dir, "global-smudge.marker");
 				const script = writeMarkerScript(join(w.dir, "global-smudge.sh"), marker, "cat");
 				const globalConfig = join(w.dir, "user.gitconfig");
-				writeFileSync(globalConfig, `[filter "x"]\n\tsmudge = ${script}\n`);
+				writeFileSync(globalConfig, `[include]\n\tpath = ${REWRITE_CONFIG}\n[filter "x"]\n\tsmudge = ${script}\n`);
 				yield* w.remote.push({ ".gitattributes": "new.txt filter=x\n", "new.txt": "n\n" }, "attributes");
 				const out = yield* plumbing.update(spec).pipe(Git.withRunOptions({ env: { GIT_CONFIG_GLOBAL: globalConfig } }));
 				assert.strictEqual(out.action, "fast-forwarded");

@@ -1,10 +1,16 @@
 import type { Git, GitCommandError, UnknownRefError } from "@effected/git";
 import type { BundleLoadError, Diagnostic } from "@okfit/core";
-import type { ConceptOutsideRepositoryError, GitHistory, GitHistoryError } from "@okfit/profiles";
+import type {
+	ConceptOutsideRepositoryError,
+	GitHistory,
+	GitHistoryError,
+	RepositoryConfigRefusedError,
+} from "@okfit/profiles";
 import type { DateTime, FileSystem, Path, PlatformError } from "effect";
 import { Effect, Option } from "effect";
 import type { Digest } from "effect/crypto";
 import { localTrackedFindings } from "../config/localTracked.js";
+import { repositoryTrustFor } from "../config/repositoryTrust.js";
 import type { BundleEntry, BundleSet } from "../config/set.js";
 import { loadSet, referenceContextFor } from "./references.js";
 import type { RunResult } from "./run.js";
@@ -75,6 +81,7 @@ export const runSet = (
 	| GitCommandError
 	| UnknownRefError
 	| ConceptOutsideRepositoryError
+	| RepositoryConfigRefusedError
 	| PlatformError.PlatformError,
 	FileSystem.FileSystem | Path.Path | Git | GitHistory | Digest.Digest
 > =>
@@ -103,7 +110,7 @@ export const runSet = (
 				...(options.skipProvenance === undefined ? {} : { skipProvenance: options.skipProvenance }),
 				...(options.skipUntracked === undefined ? {} : { skipUntracked: options.skipUntracked }),
 				...(options.target === undefined ? {} : { target: options.target }),
-			});
+			}).pipe(repositoryTrustFor(entry));
 			runs.push({
 				entry,
 				result: Option.some({

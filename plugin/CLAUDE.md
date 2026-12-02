@@ -35,7 +35,10 @@ plugin/
     post-tool-use/validate.sh          -- bundle-scoped; context then validate <file>
     pre-tool-use/guard.sh              -- bash wrapper: maps each host's tool call onto guard.mjs and emits the deny
     pre-tool-use/guard.mjs             -- built from src/guard/ by `pnpm build:hooks`; git-ignored
+    stop/remind.sh                     -- bash wrapper: maps the Stop event onto remind.mjs and emits the block
+    stop/remind.mjs                    -- built from src/stop/; reminds once per distinct set of unsubmitted edits; git-ignored
   src/guard/                           -- main, roots, path, targets, cache: the access guard's TypeScript
+  src/stop/                            -- main, fingerprint: the Stop reminder's TypeScript (runs the CLI through guard/cache.ts)
   bin/
     start-mcp.sh, start-lsp.sh         -- launchers on the pluginfinity server library
   builds/{claude,copilot}/             -- generated, committed, never edited
@@ -50,7 +53,7 @@ plugin/
 The hook and launcher suites run against `builds/<target>/`, once per host,
 so build before running them.
 
-Kill switches: `OKFIT_HOOKS=off` disables all three hooks; `OKFIT_SESSION_HOOK=off`
+Kill switches: `OKFIT_HOOKS=off` disables all four hooks; `OKFIT_SESSION_HOOK=off`
 and `OKFIT_VALIDATE_HOOK=off` disable one each. Comparison is exact-string
 `off` only — no `0`/`false` widening. `hooks/lib/okfit/okfit-cli.sh#okfit_cli`
 resolves the CLI in exactly this order: `$OKFIT_CLI_CMD` (a command string,

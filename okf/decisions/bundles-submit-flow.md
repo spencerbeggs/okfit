@@ -1,0 +1,168 @@
+---
+type: Decision
+title: okfit bundles submit carries a checkout's edits to its knowledge repository by the flow it declares, one pull request in flight per checkout
+description: "okfit bundles submit replays a writable checkout's finished edits onto the current remote branch in a temporary worktree, regenerates and validates there, and pushes a new branch with a pull request or pushes directly, per the repository's [contribute] table; submit never resets or moves a checkout holding anything it did not collect, and each in-flight change is a local commit on okf/local."
+tags:
+  - architecture
+  - github
+  - security
+sources:
+  - resource: ../../packages/engine/src/submit/run.ts
+    title: submitCheckouts, the preflight order, the outcomes and the in-flight rule.
+  - resource: ../../packages/engine/src/submit/policy.ts
+    title: The refusal codes, policyOf and the defaults of a [contribute] table.
+  - resource: ../../packages/engine/src/submit/edits.ts
+    title: collectEdits and the replay worktree.
+  - resource: ../../packages/engine/src/submit/publish.ts
+    title: The pull-request and push flows and the move onto okf/local.
+  - resource: ../../packages/engine/src/submit/inflight.ts
+    title: The in-flight record file.
+  - resource: ../../packages/engine/src/submit/signing.ts
+    title: The sign setting resolved from global and system git config.
+  - resource: ../../packages/engine/src/submit/rules.ts
+    title: The live branch-rules check and its cache.
+  - resource: ../../packages/engine/src/submit/verifyTree.ts
+    title: Regeneration and validation of the replayed tree.
+  - resource: https://github.com/spencerbeggs/okfit/issues/451
+    title: The write-and-push task of slice 3 of the multi-bundle epic.
+  - resource: conversation with the repository owner
+    author: human:spencer
+    last_modified: "2026-12-01"
+    title: The nine decisions this Decision records.
+generated:
+  by: okfit/claude-code
+  at: 2026-12-02T03:28:13Z
+status: draft
+x-okfit-integrity:
+  generated:
+    body: b6bd3deabc22f87f
+---
+
+# okfit bundles submit carries a checkout's edits to its knowledge repository by the flow it declares, one pull request in flight per checkout
+
+## Context
+
+An agent that finishes a task which changed knowledge in a writable mounted
+checkout should get that change into the knowledge repository without a human
+step, when the change is valid and the repository's rules allow it. It must not
+flood the repository with pull requests, disturb a merge queue, or touch the
+consumer repository's history. This is piece 2 of slice 3 of [the multi-bundle
+roadmap](../roadmaps/multi-bundle-sets.md); [concurrent
+writers](concurrent-writers.md) says why generated files are regenerated, and
+[untrusted git](untrusted-checkout-git.md) says how git runs in the checkout.
+
+## Decision
+
+`okfit bundles submit` is one command; its flags, `--check`, exit codes and the
+`okfit.bundles.submit/1` JSON document are in [CLI commands](../interfaces/cli-commands.md).
+These are the settled calls.
+
+- **Replay, not refuse.** The edits are replayed onto the current
+  `origin/<followed branch>`, so edits made against an old pin still go out. A real
+  conflict stops and hands back to the agent (`Conflict`, with the paths); the
+  checkout is untouched.
+- **One pull request in flight per checkout.** A later change is `Held` behind it
+  (exit 0, edits left as they are), with one exception: a pull request waiting
+  only on a human approval does not hold the next change, so a review never
+  blocks routine concept edits. A change that touches a path the
+  approval-waiting pull request also touches is held, not stacked. The same topic
+  with new edits is held behind its own pull request and never pushed onto its
+  branch; the same topic with no new edits is `AlreadyOpen`.
+- **Trigger.** The agent runs submit as the last step of its finalize sweep. A Stop
+  hook only reminds; it never submits, because Stop fires every turn, not every
+  task, and would submit half-done work.
+- **GitHub through `@effected/github`.** Locally the user's own identity and token
+  are used (an injected token first, then `GH_TOKEN`, `GITHUB_TOKEN`, then `gh auth
+  token`; it is never printed or logged). In CI the GitHub App is mandatory
+  (slice 5); this piece leaves only the seam.
+- **Signing is an explicit setting with the repository as the floor.** The
+  knowledge repository's `[contribute] signed = true` makes every submit sign; a
+  user's `[submit] sign = true` raises the bar when it does not; `sign = false`
+  never lowers it. Signing uses the user's global and system git setup only, and a
+  submit that must sign refuses up front when no key is set.
+- **Declared config drives; live rules check.** `[contribute]` (`flow`, `branch`,
+  `merge`, `signed`, `needs_approval`) decides what submit does, with the
+  defaults `pull-request`, `okf/{topic}`, `auto-squash`, `false` and none. The
+  branch rules read from GitHub are only a check: a mismatch that would make the
+  submit fail (a push flow while direct pushes are blocked; required signatures
+  while the effective sign setting is off) is refused as `rules-mismatch`. When
+  the rules cannot be read (no token, not GitHub, offline, no permission) submit
+  proceeds on the declared config. The read is cached for about an hour with a
+  short timeout.
+- **`needs_approval` does not refuse a pull request.** The pull request opens, the
+  merge is requested, and the outcome says it waits on approval. It refuses only
+  the push flow, which cannot give an approval.
+- **No `[contribute]` table refuses; a table with missing keys takes defaults.**
+  Access stays as the checkout's resolved access; `[contribute]` does not narrow it.
+  The push flow pushes to the checkout's followed branch; `branch` applies only to
+  the pull-request flow.
+- **The branch is built off to the side.** Preflight, then the edits are collected
+  (tracked changes and untracked, non-ignored files relative to `HEAD`; `index.md`
+  and `log.md` inside a bundle root are generated and left out), a temporary worktree outside the checkout is
+  added at `origin/<followed>`, the edits are applied three-way, `sync` regenerates the index and log of the
+  bundles they touch, and `validate` runs over every bundle the root config finds.
+  Only an error in a touched bundle blocks (`Invalid`), as does a set-level
+  error or a touched directory that is no longer a bundle; findings elsewhere are
+  notes, because the queue's `Validate` is the full gate. Then commit (signed or
+  not), push a new branch (never an existing one, except to reuse a remote branch of
+  the topic that already holds exactly this change), open the pull request with
+  `upsert`, and request auto-merge when `merge = "auto-squash"`. Push flow
+  commits and pushes to the followed branch itself, rebuilding on a fresh
+  `origin/<followed>` up to three times when it loses a race, then reports
+  `Conflict`.
+- **In-flight changes are local commits.** After a pull request opens, the checkout
+  moves onto the local branch `okf/local`: `origin/<followed>` plus one local
+  commit per in-flight change, made with hooks off and never signed or pushed (the
+  pushed commit is the one built in the worktree). A later submit collects edits
+  relative to that `HEAD` and so sees only new work. Push flow instead
+  fast-forwards the checkout to the pushed commit when it still holds exactly the
+  submitted edits.
+- **The in-flight record is a file in the checkout's git directory,
+  `okfit-submit.json`,** `{ version: 1, entries }`, one entry per open pull
+  request: topic, branch, pull request number, local commit, paths and the time.
+  It is read without the network; a submit refreshes it against GitHub and drops
+  merged and closed entries. The record is written before the checkout moves, so
+  a failed move never leaves an open pull request unrecorded.
+- **`checkout-moved`: never reset what a submit did not collect.** A submit never resets an
+  existing `okf/local` that holds commits beyond `origin/<followed>` or an
+  in-flight local commit, and never moves a checkout holding anything it did not
+  collect (the move onto `okf/local` and the push flow's fast-forward both check
+  that the checkout still holds exactly the collected edits). A submit refuses (`checkout-moved`) when an in-flight
+  local commit is no longer reachable from `HEAD`, when the checkout has left
+  `okf/local` while commits are recorded, or when `okf/local` holds commits
+  beyond `origin/<followed>` and the checkout is not on it, or when the checkout
+  is off `okf/local` (detached or on a named branch) and `HEAD` holds commits
+  beyond `origin/<followed>`, which the move would orphan. The checkout is moved
+  only when it still holds exactly the edits that were collected (same `HEAD`,
+  same paths, same bytes); otherwise it is left as it is.
+- **Refusals** happen before any change to the checkout or the remote (the
+  in-flight record may be refreshed first), each with a stable code:
+  `read-only`, `unmanaged`, `not-present`, `invalid`, `no-contribute`,
+  `invalid-contribute`, `untrusted-config`, `signing-not-set-up`, `no-token`,
+  `rules-mismatch`, `origin-mismatch`, `mid-operation`, `invalid-topic`,
+  `not-github`, `needs-approval`, `local-remote`, `checkout-moved`. With no
+  checkout named, a checkout that is `invalid`, `not-present`, `unmanaged` or
+  `read-only` is skipped rather than refused.
+- **Outcomes**, one per checkout: `Submitted` (pull request number and URL, or the
+  pushed commit), `AlreadyOpen`, `Held`, `NothingToSubmit`, `Refused`, `Conflict`
+  (paths), `Invalid` (the findings) and `Failed` (a step's error, with the
+  credential, the token and the checkout's path scrubbed). `--check` runs the local
+  checks only, with no network and no write, and says what a submit would do.
+
+## Alternatives rejected
+
+Shelling out to `gh` was least code but needs a logged-in `gh` on every machine and
+runner, means parsing text output, and runs one more program near an untrusted
+checkout. Refusing until the checkout is current would turn every moved
+`origin/<branch>` into a stop for the agent. A Stop hook that submits would submit
+half-done work, since Stop fires every turn. A pull request per turn or per file,
+a second pull request for a task already open, pushing to a branch in a merge queue
+(it would dequeue it), and resetting `okf/local` to make a move easier were all
+rejected as failures even when they work.
+
+## Consequences
+
+Submit is built and released together with `settle`, not alone. Until `settle`
+exists, a checkout stays on `okf/local` after a merge and a person returns it to
+its followed branch by hand. A submit to a repository on this machine
+(`local-remote`) is refused unless a test harness allows it.

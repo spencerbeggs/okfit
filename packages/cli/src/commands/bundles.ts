@@ -8,29 +8,36 @@ import {
 	BundleSetConfigError,
 	BundlesEnvelope,
 	DeclareCheckoutError,
+	InFlightRecord,
+	SubmitGitHub,
 	bundlesEnvelope,
 	declarationHoldsCredential,
 	declareCheckout,
 	ensureConfigFileIgnored,
 	inspectCheckouts,
+	isTopic,
 	jsonError,
 	localConfigPath,
 	localTrackedFindings,
 	mountCheckouts,
 	provideConfig,
 	resolveProjectConfig,
+	submitCheckouts,
 	updateCheckouts,
 	validateDeclaration,
 } from "@okfit/engine";
-import { Console, Effect, Option, Path, Result, Schema } from "effect";
+import { GitHistory } from "@okfit/profiles";
+import { Console, Effect, Layer, Option, Path, Result, Schema } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
 import { noLocalFlag } from "../internal/bundle-flag.js";
 import { resolveSet } from "../internal/bundle-set.js";
 import { Format, withFormat } from "../internal/format.js";
 import { MountLayer } from "../internal/mount-layer.js";
 import { rootFlag } from "../internal/root.js";
+import { ValidateUsageError } from "../internal/validate-usage.js";
 import type { BundlesMode } from "../render/bundles.js";
 import { REASON_WORDS, humanBundles } from "../render/bundles.js";
+import { SubmitEnvelope, humanSubmit, submitEnvelope, submitExitCode } from "../render/submit.js";
 import { oneLine } from "../render/text.js";
 import { CLI_VERSION } from "../version.js";
 
@@ -609,7 +616,152 @@ export const bundlesAddCommand = Command.make(
 );
 
 /**
- * `okfit bundles [--fetch] [name...]`: where each declared checkout stands. With `mount` and `update` beneath it.
+ * What a submit runs on: git, the profiles' history reader (the validation of the edited tree), the in-flight record
+ * and the live GitHub services. Bound once at module scope.
+ */
+const SubmitLayer = Layer.mergeAll(Git.layer, GitHistory.layer, InFlightRecord.layer, SubmitGitHub.layer);
+
+const submitFlags = {
+	root: rootFlag,
+	config: configFlag,
+	noLocal: noLocalFlag,
+	topic: Flag.String("topic").pipe(
+		Flag.optional,
+		Flag.withDescription(
+			"kebab-case slug naming the change; fills {topic} in the branch pattern (required unless --check)",
+		),
+	),
+	title: Flag.String("title").pipe(
+		Flag.optional,
+		Flag.withDescription("the commit subject and the pull request title (required unless --check)"),
+	),
+	body: Flag.String("body").pipe(Flag.optional, Flag.withDescription("the pull request body")),
+	check: Flag.Boolean("check").pipe(
+		Flag.withDefault(false),
+		Flag.withDescription("run only the local checks and say what a submit would do: no network, nothing written"),
+	),
+	names: namesArg,
+};
+
+/**
+ * Refuses a submit that lacks what it needs, before any checkout is read (exit 64): `--topic` and `--title` unless
+ * `--check`, and a `--topic` that is not a kebab-case slug (checked whenever it is given).
+ *
+ * @internal
+ */
+export const submitUsage = (input: {
+	readonly topic: Option.Option<string>;
+	readonly title: Option.Option<string>;
+	readonly check: boolean;
+}): Effect.Effect<{ readonly topic: string; readonly title: string }, ValidateUsageError> => {
+	const refuse = (reason: string) => Effect.fail(new ValidateUsageError({ reason }));
+	const topic = Option.getOrElse(input.topic, () => "");
+	const title = Option.getOrElse(input.title, () => "").trim();
+	if (!input.check && topic === "") return refuse("okfit bundles submit needs --topic <slug> (or --check)");
+	if (!input.check && title === "") return refuse("okfit bundles submit needs --title <text> (or --check)");
+	if (Option.isSome(input.topic) && !isTopic(topic)) {
+		return refuse(
+			`--topic "${oneLine(topic)}" is not a slug: use lower-case letters and digits joined by single hyphens, at most 60 characters (for example fix-links)`,
+		);
+	}
+	return Effect.succeed({ topic, title });
+};
+
+/** Runs `submitCheckouts`, prints one line (or document) per checkout and exits with the worst outcome. */
+const handleSubmit = (input: {
+	readonly root: Option.Option<string>;
+	readonly config: Option.Option<string>;
+	readonly noLocal: boolean;
+	readonly topic: Option.Option<string>;
+	readonly title: Option.Option<string>;
+	readonly body: Option.Option<string>;
+	readonly check: boolean;
+	readonly names: ReadonlyArray<string>;
+	readonly format: typeof Format.Service;
+}) =>
+	Effect.gen(function* () {
+		const cwd = process.cwd();
+		const discoveryCwd = Option.getOrElse(input.root, () => cwd);
+		const distribution = yield* CurrentDistribution;
+		const json = input.format === "json";
+
+		const body = Effect.gen(function* () {
+			const { topic, title } = yield* submitUsage(input);
+			const project = yield* resolveSet({
+				root: input.root,
+				config: input.config,
+				bundle: Option.none(),
+				noLocal: input.noLocal,
+				cwd,
+				requireRoot: false,
+			});
+			const outcomes = yield* Effect.scoped(
+				submitCheckouts(project.set, {
+					names: input.names,
+					topic,
+					title,
+					body: input.body,
+					check: input.check,
+					// The token comes from the environment (GH_TOKEN, GITHUB_TOKEN) or `gh auth token`, never from a flag.
+					token: Option.none(),
+				}),
+			);
+			if (json) {
+				const path = yield* Path.Path;
+				const dirs = new Map(
+					project.set.checkouts.map((entry) => [
+						entry.name,
+						path.relative(project.set.projectRoot, entry.path).split(path.sep).join("/") || ".",
+					]),
+				);
+				yield* CliFormat.printJson(
+					Schema.encodeSync(SubmitEnvelope)(submitEnvelope(outcomes, (name) => dirs.get(name))),
+					{
+						indent: 0,
+					},
+				);
+			} else {
+				for (const text of humanSubmit(outcomes)) yield* Console.log(text);
+			}
+			const code = submitExitCode(outcomes);
+			if (code !== 0) yield* CliExit.set(code);
+		}).pipe(
+			// A set that cannot exist is a refused request (64): the error envelope under --format json, as `handle` prints it.
+			Effect.catchTag("BundleSetConfigError", (error) =>
+				Effect.gen(function* () {
+					if (json) yield* CliFormat.printJson(failureDocument(error, distribution), { indent: 0 });
+					yield* Console.error(`error: ${oneLine(error.message)}`);
+					const hint = hintFor(error);
+					if (hint !== undefined) yield* Console.error(hint);
+					yield* CliExit.set(64);
+				}),
+			),
+			Effect.provide(SubmitLayer),
+			provideConfig({ explicitConfigPath: input.config, discoveryCwd }),
+		);
+
+		return yield* withJsonFailure(body, json, distribution);
+	});
+
+/**
+ * `okfit bundles submit [name...]`: sends the finished edits of writable checkouts to their knowledge repositories as a
+ * pull request (or a push, per the repository's `[contribute]`).
+ *
+ * @public
+ */
+export const bundlesSubmitCommand = Command.make(
+	"submit",
+	submitFlags,
+	withFormat((input) => handleSubmit(input)),
+).pipe(
+	Command.withGlobalFlags([Format]),
+	Command.withDescription(
+		"Submit the edits made in writable checkouts to their knowledge repositories: one pull request per checkout, or a direct push when its [contribute] says so, built off to the side so the checkout is never reset or left half-moved. Needs --topic and --title unless --check; --check runs only the local checks (no network, nothing written) and says what a submit would do. The GitHub token comes from GH_TOKEN, GITHUB_TOKEN or `gh auth token`, never a flag. A refused request exits 64, a conflict, an invalid edited tree or a failure exits 1.",
+	),
+);
+
+/**
+ * `okfit bundles [--fetch] [name...]`: where each declared checkout stands. With `add`, `mount`, `submit` and `update` beneath it.
  *
  * @public
  */
@@ -620,7 +772,7 @@ export const bundlesCommand = Command.make(
 ).pipe(
 	Command.withGlobalFlags([Format]),
 	Command.withDescription(
-		"List the declared checkouts and where each stands (missing, present, behind, dirty): bare `okfit bundles [--fetch] [<name>...]` is the list, and the subcommands add, mount and update follow it. The list changes nothing and runs no network command unless --fetch is given. A checkout named like a subcommand is addressed as `okfit bundles -- <name>`.",
+		"List the declared checkouts and where each stands (missing, present, behind, dirty): bare `okfit bundles [--fetch] [<name>...]` is the list, and the subcommands add, mount, submit and update follow it. The list changes nothing and runs no network command unless --fetch is given. A checkout named like a subcommand is addressed as `okfit bundles -- <name>`.",
 	),
-	Command.withSubcommands([bundlesAddCommand, bundlesMountCommand, bundlesUpdateCommand]),
+	Command.withSubcommands([bundlesAddCommand, bundlesMountCommand, bundlesSubmitCommand, bundlesUpdateCommand]),
 );

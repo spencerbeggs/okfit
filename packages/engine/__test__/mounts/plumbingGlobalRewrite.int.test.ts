@@ -23,9 +23,9 @@ const detailOf = (outcome: MountOutcome): string => Option.getOrElse(outcome.det
 
 /** A world whose declared URL does not exist: only the user's global config maps it onto the real remote. */
 const rewritten = (w: World) => {
-	const declared = `file:///nowhere/${basename(w.remote.path)}`;
+	const declared = `https://nowhere.invalid/${basename(w.remote.path)}`;
 	const config = join(w.dir, "user.gitconfig");
-	writeFileSync(config, `[url "file://${dirname(w.remote.path)}/"]\n\tinsteadOf = file:///nowhere/\n`);
+	writeFileSync(config, `[url "file://${dirname(w.remote.path)}/"]\n\tinsteadOf = https://nowhere.invalid/\n`);
 	return { declared, asUser: Git.withRunOptions({ env: { GIT_CONFIG_GLOBAL: config } }) };
 };
 

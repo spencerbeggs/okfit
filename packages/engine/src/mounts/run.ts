@@ -142,8 +142,10 @@ export const mountUrl = (repo: string, resolveLocal: (relative: string) => strin
 /**
  * Where a checkout is fetched from: the `url` key as written (a relative local path resolved against the project root;
  * every other form untouched), else the URL derived from the repository as written.
+ *
+ * @internal
  */
-const fetchUrl = (entry: CheckoutEntry, resolveLocal: (relative: string) => string): string =>
+export const fetchUrl = (entry: CheckoutEntry, resolveLocal: (relative: string) => string): string =>
 	Option.match(entry.url, {
 		onNone: () => mountUrl(entry.repoRaw, resolveLocal),
 		onSome: (url) => {

@@ -13,6 +13,12 @@ tools:
   - mcp/get_concept
   - mcp/concept_neighbors
   - mcp/validate_bundle
+skills:
+  - docs-render
+  - docs-templates
+  - docs-badges
+  - docs-humanize
+  - docs-detect-shape
 ---
 
 # OKF publisher agent
@@ -77,11 +83,3 @@ Run this loop; each step needs the one before it.
 - Never restamps without re-rendering first.
 - Never adds `verified` or edits `x-okfit-integrity`, runs `okfit verify`, commits, pushes, or writes a
   changeset.
-
-## Skills
-
-- docs-render
-- docs-templates
-- docs-badges
-- docs-humanize
-- docs-detect-shape

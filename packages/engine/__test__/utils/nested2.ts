@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { MountPlumbing } from "@okfit/engine";
 import { Effect, FileSystem, Option } from "effect";
 import { writeMarkerScript } from "./mounts.js";
+import { networkUrl } from "./network.js";
 import { gitOut, makeRemote } from "./remotes.js";
 
 /**
@@ -23,25 +24,25 @@ export const twoNested = Effect.gen(function* () {
 	const subB = yield* makeRemote(rel, { "b/f.md": "b\n", "root.md": "r\n" }, { name: "subb" });
 	const sup = yield* makeRemote(rel, { "readme.md": "super\n" }, { name: "super" });
 	const work = join(dir, "work");
-	gitOut(dir, ["clone", "-q", sup.url, work]);
+	gitOut(dir, ["clone", "-q", networkUrl(sup.url), work]);
 	gitOut(work, ["submodule", "add", "-q", "../suba.git", "vendor/a"]);
 	gitOut(work, ["submodule", "add", "-q", "../subb.git", "vendor/b"]);
 	gitOut(work, ["commit", "-q", "-m", "add a and b"]);
 	gitOut(work, ["push", "-q", "origin", "main"]);
 	const consumer = join(dir, "consumer");
-	gitOut(dir, ["clone", "-q", sup.url, consumer]);
+	gitOut(dir, ["clone", "-q", networkUrl(sup.url), consumer]);
 	const specA = {
 		name: "vendor/a",
-		url: subA.url,
+		url: networkUrl(subA.url),
 		path: join(consumer, "vendor", "a"),
 		kind: "submodule" as const,
 		superproject: consumer,
 		sparse: Option.none(),
 		branch: Option.none(),
 	};
-	const specB = { ...specA, name: "vendor/b", url: subB.url, path: join(consumer, "vendor", "b") };
+	const specB = { ...specA, name: "vendor/b", url: networkUrl(subB.url), path: join(consumer, "vendor", "b") };
 	yield* plumbing.mount(specA);
-	gitOut(consumer, ["clone", "-q", subB.url, specB.path]);
+	gitOut(consumer, ["clone", "-q", specB.url, specB.path]);
 	const marks = { a: join(dir, "a.marker"), b: join(dir, "b.marker"), bfs: join(dir, "bfs.marker") };
 	const aHooks = join(gitOut(specA.path, ["rev-parse", "--absolute-git-dir"]), "hooks");
 	mkdirSync(aHooks, { recursive: true });

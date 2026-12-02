@@ -12,8 +12,10 @@ import { Effect, FileSystem, Layer, Option, Result } from "effect";
 import { lintUntrackedResources } from "../../src/validate/untracked.js";
 import { denyAccess, seedPlatform } from "../utils/bundle.js";
 import { TestPlatform } from "../utils/platform.js";
+import { ConsumerTrust } from "../utils/trust.js";
 
-const platform = Git.layer.pipe(Layer.provideMerge(TestPlatform));
+// The lint reads the consumer's own repository: granted its trust (a submodule url there is local).
+const platform = Layer.mergeAll(Git.layer, ConsumerTrust).pipe(Layer.provideMerge(TestPlatform));
 const FRONTMATTER_OPTIONS = MarkdownParseOptions.make({ frontmatter: true });
 
 const sh = (cwd: string, ...args: Array<string>): void => {

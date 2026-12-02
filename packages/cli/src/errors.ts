@@ -27,6 +27,7 @@ import {
 	VerifyStatusUnknownError,
 	VerifyUnsupportedFrontmatterError,
 } from "@okfit/engine";
+import { RepositoryConfigRefusedError } from "@okfit/profiles";
 import { InitAddBundleError, InitNestedError, InitUsageError } from "./internal/init-usage.js";
 import { InitBoundaryError } from "./internal/initBoundary.js";
 import { InitBundleDirError } from "./internal/initWizard.js";
@@ -120,6 +121,9 @@ const relativeToCwd = (path: string, cwd: string): string => {
  * 5d. `QueryUnknownVocabularyError`, `QueryConceptNotFoundError` and
  *    `QuerySelectionError` (`okfit query`) each render as one
  *    `error: <message>` line.
+ * 5d'. `RepositoryConfigRefusedError` (the kit's untrusted mode refused a repository's own git config) renders as
+ *    one `error: <message>` line naming the keys, credentials redacted; a raw kit refusal (`GitCommandError`,
+ *    `reason: "repository-config"`) is rendered through the same message, never the kit's own text.
  * 5e. `AtomicFile.readText`'s `PlatformError` of reason `InvalidData` (module `AtomicFile`, method `readText`; a file a writer must read as text is not valid UTF-8, a UTF-16 file
  *    included; the loader read it leniently, so the writer's strict read is the first to refuse it) renders as one
  *    `error: <path> is not valid UTF-8, so it was not read as text and was not changed` line naming the file (exit 3:
@@ -193,6 +197,11 @@ export const renderFailure = (error: unknown, details: FailureDetails): Readonly
 	if (error instanceof QuerySelectionError) return [`error: ${error.message}`];
 	if (error instanceof DocumentPathError) return [`error: ${error.message}`];
 	if (error instanceof DocumentStdinIsTerminalError) return [`error: ${error.message}`];
+	// The kit's untrusted mode refused a repository's own git config: the engine's error names the keys redacted, and a
+	// raw kit refusal that reached here anyway is rebuilt the same way, so neither the kit's text nor a credential prints.
+	if (error instanceof RepositoryConfigRefusedError) return [`error: ${oneLine(error.message)}`];
+	const refusal = RepositoryConfigRefusedError.fromKit(error);
+	if (refusal !== undefined) return [`error: ${oneLine(refusal.message)}`];
 	const invalidData = invalidDataPath(error);
 	if (invalidData !== undefined) {
 		return [`error: ${oneLine(invalidData)} is not valid UTF-8, so it was not read as text and was not changed`];

@@ -1,6 +1,7 @@
 // A copy of packages/engine/__test__/utils/remotes.ts (test helpers never cross packages): the isolated git
 // environment and the kit's `GitFixture.makeRemote` with its platform provided, for the bundles e2e suite.
 import { execFile, spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { NodeServices } from "@effect/platform-node";
 import type { GitFixtureError, LocalRemote } from "@effected/git/testing";
 import { GitFixture } from "@effected/git/testing";
@@ -13,6 +14,18 @@ import { Effect } from "effect";
  * the `file` transport allowed for submodules, `main` as the initial branch, ssh that reads no host config) is laid
  * over what remains, so `PATH` and the rest of the host's environment still reach git.
  */
+/**
+ * A user-scope git config that rewrites `https://example.invalid/<absolute path>` to `file:///<absolute path>` (a copy
+ * of the engine's, test helpers never cross packages). The kit's untrusted mode refuses a checkout whose own
+ * `remote.<n>.url` is local, so a fixture checkout names its remote by the network-looking address ({@link networkUrl})
+ * and git reaches the bare repository through this rewrite, the user's own config, which no allow-list holds.
+ */
+export const REWRITE_CONFIG = fileURLToPath(new URL("../fixtures/git/network-rewrite.gitconfig", import.meta.url));
+
+/** The network-looking address of a local repository (a path or a `file://` URL) that {@link REWRITE_CONFIG} maps back. */
+export const networkUrl = (local: string): string =>
+	`https://example.invalid${local.startsWith("file://") ? fileURLToPath(local) : local}`;
+
 export const gitEnv: Record<string, string> = {
 	...Object.fromEntries(
 		Object.entries(process.env).filter((entry): entry is [string, string] => {
@@ -21,6 +34,7 @@ export const gitEnv: Record<string, string> = {
 		}),
 	),
 	...GitFixture.env,
+	GIT_CONFIG_GLOBAL: REWRITE_CONFIG,
 };
 
 /** What one git process did. */
@@ -70,8 +84,12 @@ export const gitOut = (cwd: string, args: ReadonlyArray<string>, options: GitOpt
 	return result.stdout.trimEnd();
 };
 
-/** A bare repository reached by a `file://` URL, plus the means to add commits to it: the kit's `LocalRemote`. */
+/**
+ * A bare repository plus the means to add commits to it: the kit's `LocalRemote`, with `url` its network-looking
+ * address ({@link networkUrl}) and `fileUrl` the `file://` URL the kit made.
+ */
 export type Remote = Omit<LocalRemote, "push"> & {
+	readonly fileUrl: string;
 	readonly push: (...args: Parameters<LocalRemote["push"]>) => Effect.Effect<string, GitFixtureError | Error>;
 };
 
@@ -89,6 +107,8 @@ export const makeRemote = (
 		Effect.provide(NodeServices.layer),
 		Effect.map((remote) => ({
 			...remote,
+			url: networkUrl(remote.url),
+			fileUrl: remote.url,
 			push: (pushed, message, pushOptions) =>
 				remote
 					.push(pushed, message, pushOptions)

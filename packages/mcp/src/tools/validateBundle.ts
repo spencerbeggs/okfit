@@ -1,12 +1,21 @@
 import { ToolRefusal } from "@effected/mcp-kit";
 import { OkfVersion } from "@okfit/core";
 import type { Distribution } from "@okfit/engine";
-import { DocumentPathError, JsonEnvelope, collect, forDiagnostics, json, provideDocuments, run } from "@okfit/engine";
+import {
+	DocumentPathError,
+	JsonEnvelope,
+	collect,
+	forDiagnostics,
+	json,
+	provideDocuments,
+	repositoryTrustFor,
+	run,
+} from "@okfit/engine";
 import { Effect, Option } from "effect";
 import { Tool } from "effect/ai";
 import { McpToolError } from "../errors.js";
 import { resolveNow } from "../internal/resolveNow.js";
-import { resolveConfigOnly } from "../internal/toolContext.js";
+import { resolveServed } from "../internal/toolContext.js";
 import type { ValidateBundleParams } from "../schema/tools.js";
 import { ValidateBundleParams as Params } from "../schema/tools.js";
 import { MCP_VERSION } from "../version.js";
@@ -43,7 +52,7 @@ export const validateBundle = Tool.make("validate_bundle", {
 /**
  * This tool does not call `loadToolContext`: `run()` calls `Bundle.load`
  * itself (`packages/engine/src/validate/run.ts:52-56`), so routing through
- * `loadToolContext` would load the bundle twice. It uses `resolveConfigOnly`
+ * `loadToolContext` would load the bundle twice. It uses `resolveServed`
  * and keeps `bundleRoot`, `config` **and** `profile` — `run()` needs the
  * profile. `success` is `JsonEnvelope`, imported from `@okfit/engine` and used
  * verbatim (N-35's own carve-out: data reuse, not envelope reuse);
@@ -62,7 +71,8 @@ export const validateBundle = Tool.make("validate_bundle", {
  */
 export const handleValidateBundle = (projectRoot: string, params: ValidateBundleParams, distribution?: Distribution) =>
 	Effect.gen(function* () {
-		const resolved = yield* resolveConfigOnly(projectRoot);
+		// The placement says which declared checkout (if any) holds the bundle: the git trust its reads run under.
+		const { resolved, placement } = yield* resolveServed(projectRoot);
 		const now = yield* resolveNow(params.now);
 		const result = yield* run({
 			root: resolved.bundleRoot,
@@ -74,6 +84,7 @@ export const handleValidateBundle = (projectRoot: string, params: ValidateBundle
 			// exactOptionalPropertyTypes: omit the key rather than set it to undefined.
 			...(params.target === undefined ? {} : { target: params.target }),
 		}).pipe(
+			repositoryTrustFor(placement),
 			provideDocuments(resolved.bundleRoot, params.documents ?? []),
 			Effect.mapError((cause) => {
 				if (cause instanceof DocumentPathError) {

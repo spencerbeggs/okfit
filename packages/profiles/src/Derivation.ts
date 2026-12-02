@@ -12,6 +12,8 @@ import { Canonical } from "./Canonical.js";
 import type { GitHistoryError, PathHistoryEntry } from "./GitHistory.js";
 import { GitHistory } from "./GitHistory.js";
 import { body } from "./internal/body.js";
+import type { RepositoryConfigRefusedError } from "./RepositoryGit.js";
+import { inBundleRepository } from "./RepositoryGit.js";
 
 /**
  * Who is writing now. Explicit, never read from the environment (P-16).
@@ -132,6 +134,7 @@ export type GeneratedAtError =
 	| NotARepositoryError
 	| UnknownRefError
 	| ConceptOutsideRepositoryError
+	| RepositoryConfigRefusedError
 	| PlatformError.PlatformError;
 
 /**
@@ -345,65 +348,62 @@ export class Derivation {
 	 *     `Option.none` for an older entry counts as "differs", never a defect (decision 56).
 	 * `config` is reserved and ignored (P-48). Never writes, never reads `by` (P-40).
 	 *
-	 * Every git spawn here, `GitHistory.pathLog`'s included, runs in `@effected/git`'s untrusted mode with
-	 * `reuse: "scope"` (discovery is read once for the whole derivation): the file can sit in a declared checkout whose
-	 * own `.git/config` names programs git would run. A config key the kit cannot pass as `-c` (one holding `=`) is
-	 * neutralised, not refused.
+	 * Every git spawn here, `GitHistory.pathLog`'s included, runs under {@link inBundleRepository}, discovery read once
+	 * for the whole derivation: the kit's strict allow-list unless the caller granted {@link asConsumerRepository}, its
+	 * pin form then. No program the repository's own config names runs, and a refused config fails with
+	 * {@link RepositoryConfigRefusedError} (key names redacted, never values).
 	 */
 	static readonly generatedAt: (
 		options: GeneratedAtOptions,
 	) => Effect.Effect<BodyProvenance, GeneratedAtError, Git | GitHistory | FileSystem.FileSystem | Path.Path> =
-		Effect.fn("Derivation.generatedAt")(
-			function* (options: GeneratedAtOptions) {
-				const git = yield* Git;
-				const history = yield* GitHistory;
-				const fs = yield* FileSystem.FileSystem;
-				const path = yield* Path.Path;
-				// 1. GIT/index.d.ts:1587; EF/Path.ts:88
-				const dir = path.dirname(options.file);
-				const root = yield* git
-					.repoRoot(dir, { ignoreRepositoryEnv: true })
-					.pipe(Effect.catchTag("NotARepositoryError", () => git.repoRoot(dir)));
-				// 2. EF/FileSystem.ts:265; EF/Path.ts:96, :86
-				const realRoot = yield* fs.realPath(root);
-				// 3. EF/FileSystem.ts:252. Read first so a missing file or dangling link keeps failing with PlatformError NotFound.
-				const worktree = body(yield* fs.readFileString(options.file));
-				// #351: containment is proved physically; None (escaping symlink, loop, EACCES) is a typed failure, never a git-path guess.
-				const relOption = yield* relativeWithin(realRoot, options.file, { missing: "refuse" });
-				if (Option.isNone(relOption))
-					return yield* new ConceptOutsideRepositoryError({ file: options.file, root: realRoot });
-				const rel = relOption.value;
-				// 4. GIT/index.d.ts:1170; EF/Effect.ts:2693
-				const head = yield* git.show(realRoot, "HEAD", rel).pipe(
-					Effect.map((blob) => ({ unborn: false as const, blob })),
-					Effect.catchTag("UnknownRefError", () =>
-						Effect.succeed({ unborn: true as const, blob: Option.none<string>() }),
-					),
-				);
-				if (head.unborn) return uncommitted("unborn");
-				if (Option.isNone(head.blob)) return uncommitted("untracked");
-				if (body(head.blob.value) !== worktree) return uncommitted("dirty");
-				// 5.
-				const entries = yield* history.pathLog(realRoot, rel);
-				const newest = entries[0];
-				if (newest === undefined) return uncommitted("unborn");
-				// 6. head.blob is already known Option.some here (step 4) and its body equals worktree; reuse it as the
-				// newest entry's body instead of a second git.show (decision 56).
-				let current = worktree;
-				for (let index = 0; index < entries.length - 1; index += 1) {
-					const entry = entries[index];
-					const older = entries[index + 1];
-					if (entry === undefined || older === undefined) break;
-					const olderBlob = yield* git.show(realRoot, older.sha, older.path);
-					if (Option.isNone(olderBlob)) return committed(entry, entries); // absent blob counts as "differs" (decision 56)
-					const olderBody = body(olderBlob.value);
-					if (olderBody !== current) return committed(entry, entries);
-					current = olderBody;
-				}
-				return committed(entries[entries.length - 1] ?? newest, entries);
-			},
-			Git.withRunOptions({ untrusted: { reuse: "scope" } }),
-		);
+		Effect.fn("Derivation.generatedAt")(function* (options: GeneratedAtOptions) {
+			const git = yield* Git;
+			const history = yield* GitHistory;
+			const fs = yield* FileSystem.FileSystem;
+			const path = yield* Path.Path;
+			// 1. GIT/index.d.ts:1587; EF/Path.ts:88
+			const dir = path.dirname(options.file);
+			const root = yield* git
+				.repoRoot(dir, { ignoreRepositoryEnv: true })
+				.pipe(Effect.catchTag("NotARepositoryError", () => git.repoRoot(dir)));
+			// 2. EF/FileSystem.ts:265; EF/Path.ts:96, :86
+			const realRoot = yield* fs.realPath(root);
+			// 3. EF/FileSystem.ts:252. Read first so a missing file or dangling link keeps failing with PlatformError NotFound.
+			const worktree = body(yield* fs.readFileString(options.file));
+			// #351: containment is proved physically; None (escaping symlink, loop, EACCES) is a typed failure, never a git-path guess.
+			const relOption = yield* relativeWithin(realRoot, options.file, { missing: "refuse" });
+			if (Option.isNone(relOption))
+				return yield* new ConceptOutsideRepositoryError({ file: options.file, root: realRoot });
+			const rel = relOption.value;
+			// 4. GIT/index.d.ts:1170; EF/Effect.ts:2693
+			const head = yield* git.show(realRoot, "HEAD", rel).pipe(
+				Effect.map((blob) => ({ unborn: false as const, blob })),
+				Effect.catchTag("UnknownRefError", () =>
+					Effect.succeed({ unborn: true as const, blob: Option.none<string>() }),
+				),
+			);
+			if (head.unborn) return uncommitted("unborn");
+			if (Option.isNone(head.blob)) return uncommitted("untracked");
+			if (body(head.blob.value) !== worktree) return uncommitted("dirty");
+			// 5.
+			const entries = yield* history.pathLog(realRoot, rel);
+			const newest = entries[0];
+			if (newest === undefined) return uncommitted("unborn");
+			// 6. head.blob is already known Option.some here (step 4) and its body equals worktree; reuse it as the
+			// newest entry's body instead of a second git.show (decision 56).
+			let current = worktree;
+			for (let index = 0; index < entries.length - 1; index += 1) {
+				const entry = entries[index];
+				const older = entries[index + 1];
+				if (entry === undefined || older === undefined) break;
+				const olderBlob = yield* git.show(realRoot, older.sha, older.path);
+				if (Option.isNone(olderBlob)) return committed(entry, entries); // absent blob counts as "differs" (decision 56)
+				const olderBody = body(olderBlob.value);
+				if (olderBody !== current) return committed(entry, entries);
+				current = olderBody;
+			}
+			return committed(entries[entries.length - 1] ?? newest, entries);
+		}, inBundleRepository);
 
 	/**
 	 * P-13 / P-14, pure. Candidates: the email local part (returned as written, lower-cased only for matching)

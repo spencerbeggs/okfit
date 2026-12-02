@@ -1,0 +1,291 @@
+import { relative, sep } from "node:path";
+import { Git, GitRef } from "@effected/git";
+import { refusedRepositoryKeys } from "@okfit/profiles";
+import { Effect, FileSystem, Option, Path, Schema } from "effect";
+import type { BundleSet, CheckoutEntry } from "../config/set.js";
+import { CONTROL, MountGitError, escapePattern, refusedConfigKeys } from "../mounts/plumbing.js";
+
+/**
+ * What a writable checkout's working tree holds beyond `HEAD`, once the generated files are set aside.
+ *
+ * @public
+ */
+export interface CheckoutEdits {
+	/** The commit the edits are measured against: the checkout's `HEAD`. */
+	readonly head: string;
+	/** Changed tracked paths and untracked, non-ignored files, checkout-relative POSIX paths, sorted. */
+	readonly paths: ReadonlyArray<string>;
+	/**
+	 * The checkout-relative POSIX bundle root directories (`alpha`, `teams/beta`) holding at least one of `paths`. A
+	 * directory, not a set name: a consumer can rename a checkout's bundle, and a directory is what survives.
+	 */
+	readonly bundles: ReadonlyArray<string>;
+}
+
+/**
+ * Every git call in a checkout or a worktree of it runs here: the checkout is another repository's content, so the
+ * kit's untrusted mode, its discovery read once per wrapped segment. `GIT_NO_LAZY_FETCH` keeps a read over a missing
+ * object from fetching it through a promisor remote (the allow-list already refuses one; this is the second wall).
+ *
+ * @internal
+ */
+export const inCheckout = Git.withRunOptions({ untrusted: { reuse: "scope" }, env: { GIT_NO_LAZY_FETCH: "1" } });
+
+const GENERATED = new Set(["index.md", "log.md"]);
+
+const posix = (path: string): string => (sep === "/" ? path : path.split(sep).join("/"));
+
+const within = (root: string, path: string): boolean => root === "" || path.startsWith(`${root}/`);
+
+/**
+ * The checkout-relative POSIX root directories of the set's bundles in this checkout.
+ *
+ * @internal
+ */
+export const bundleRootsOf = (
+	checkout: Pick<CheckoutEntry, "name" | "path" | "real">,
+	set: Pick<BundleSet, "bundles">,
+): ReadonlyArray<string> => {
+	const dir = checkout.real ?? checkout.path;
+	return set.bundles.flatMap((bundle) =>
+		Option.isSome(bundle.checkout) && bundle.checkout.value === checkout.name
+			? [posix(relative(dir, bundle.realRoot ?? bundle.root))]
+			: [],
+	);
+};
+
+/**
+ * Whether a checkout-relative POSIX path is a file `okfit sync` generates: an `index.md` or `log.md` at any depth
+ * inside one of the bundle `roots`. The same name outside every bundle root is an ordinary file.
+ *
+ * @internal
+ */
+export const isGenerated = (path: string, roots: ReadonlyArray<string>): boolean =>
+	GENERATED.has(path.slice(path.lastIndexOf("/") + 1)) && roots.some((root) => within(root, path));
+
+/**
+ * Reads a checkout's pending edits: the tracked paths that differ from `HEAD` (staged or not) and the untracked files
+ * git does not ignore, in the checkout itself and not the consumer. `index.md` and `log.md` at any depth inside a
+ * bundle root of the set are generated and left out. `bundles` names the root directories of the set's bundles in
+ * this checkout that hold a remaining path.
+ *
+ * @public
+ */
+export const collectEdits = (
+	checkout: Pick<CheckoutEntry, "name" | "path" | "real">,
+	set: Pick<BundleSet, "bundles">,
+): Effect.Effect<CheckoutEdits, MountGitError, Git> => {
+	const dir = checkout.real ?? checkout.path;
+	const fail = (operation: string) => (cause: { readonly message: string }) =>
+		untrustedConfig(checkout, cause) ??
+		new MountGitError({ checkout: checkout.path, operation, message: cause.message.split(dir).join("<checkout>") });
+	const roots = bundleRootsOf(checkout, set);
+
+	return Effect.gen(function* () {
+		const git = yield* Git;
+		const state = yield* git.workTreeState(dir).pipe(Effect.mapError(fail("edits")));
+		if (state.head === undefined) {
+			return yield* new MountGitError({
+				checkout: checkout.path,
+				operation: "edits",
+				message: "the checkout has no commit yet, so there is nothing to compare against",
+			});
+		}
+		const changed = yield* git.workingChanges(dir, { relative: true }).pipe(Effect.mapError(fail("edits")));
+		const paths = changed.filter((path) => !isGenerated(path, roots)).sort();
+		const bundles = roots.filter((root) => paths.some((path) => within(root, path))).sort();
+		return { head: state.head, paths, bundles };
+	}).pipe(inCheckout);
+};
+
+/**
+ * The edits did not replay onto the followed branch. `paths` are the files whose edits conflict with what the branch
+ * changed (git left conflict markers in them, or refused the patch outright); an empty `paths` means the checkout's
+ * `HEAD` moved since its edits were read, so they must be read again before anything replays.
+ *
+ * @public
+ */
+export class ReplayConflict extends Schema.TaggedError<ReplayConflict>()("ReplayConflict", {
+	checkout: Schema.String,
+	paths: Schema.Array(Schema.String),
+}) {
+	override get message(): string {
+		return this.paths.length === 0
+			? "the checkout's HEAD moved since its edits were read; read them again"
+			: `the edits conflict with the followed branch in ${this.paths.join(", ")}`;
+	}
+}
+
+/** A key from the checkout's config, safe to print: its control characters (a terminal escape, a newline) as `?`. */
+const printable = (text: string): string => [...text].map((char) => (CONTROL.test(char) ? "?" : char)).join("");
+
+/**
+ * The `untrusted-config` refusal's message: the refused keys, printable, never their values.
+ *
+ * @internal
+ */
+export const untrustedConfigMessage = (keys: ReadonlyArray<string>): string =>
+	`the checkout's own git config sets ${keys.map(printable).join(", ")}, which okfit will not run git under`;
+
+const untrustedConfigError = (checkout: Pick<CheckoutEntry, "path">, keys: ReadonlyArray<string>) =>
+	new MountGitError({ checkout: checkout.path, operation: "untrusted-config", message: untrustedConfigMessage(keys) });
+
+/**
+ * The kit's untrusted mode refusing a step for the checkout's own config as the same `untrusted-config` refusal the
+ * allow-list gives; anything else is `undefined`.
+ */
+const untrustedConfig = (checkout: Pick<CheckoutEntry, "path">, cause: unknown): MountGitError | undefined => {
+	const keys = refusedRepositoryKeys(cause);
+	return keys === undefined ? undefined : untrustedConfigError(checkout, keys);
+};
+
+/**
+ * Carries a checkout's edits into a temporary git worktree at `origin/<followed branch>` and runs `use` there.
+ *
+ * @remarks
+ * In order: before any other git call, the checkout's own config (local and worktree scope) must pass the mount
+ * plumbing's allow-list, else `MountGitError` `untrusted-config` naming the keys (never their values): an
+ * `includeIf` that switches on only in the new worktree or on the new branch, a merge driver or filter, a URL rewrite or
+ * credential helper would otherwise act during the replay; the checkout's `HEAD` must still be `edits.head` (else
+ * {@link ReplayConflict} with no paths); an untracked repository among the edits is refused (it would travel as a gitlink, never its files); the patch is the
+ * working tree against `edits.head` restricted to `edits.paths`, so a generated file, or anything written after the
+ * edits were read, is never carried; the followed branch (`CheckoutEntry.branch`, else the remote's default, as
+ * `MountPlumbing` resolves it) is fetched from the checkout's `origin` URL as written; the worktree is added in a
+ * temporary directory outside the checkout on a new local branch `branch` and the patch applied three-way (a
+ * conflict, or a patch that does not apply, is {@link ReplayConflict} naming the paths, and `use` never runs).
+ *
+ * `branch` must not exist yet in the checkout (`MountGitError` `branch-exists`). `git worktree add` prunes the
+ * checkout's stale `.git/worktrees/*` entries (worktrees whose directory is gone), as git always does.
+ *
+ * The worktree, its directory and the local branch are removed when this returns, on success, failure and
+ * interruption alike. The checkout's files and index are never written; its refs gain `origin/<followed>`. Every git
+ * call runs in the kit's untrusted mode; `use` runs outside it.
+ *
+ * @public
+ */
+export const withReplayTree = <A, E, R>(
+	checkout: CheckoutEntry,
+	edits: CheckoutEdits,
+	branch: string,
+	use: (tree: string) => Effect.Effect<A, E, R>,
+): Effect.Effect<A, E | ReplayConflict | MountGitError, R | Git | FileSystem.FileSystem | Path.Path> =>
+	Effect.gen(function* () {
+		const git = yield* Git;
+		const fs = yield* FileSystem.FileSystem;
+		const path = yield* Path.Path;
+		const dir = checkout.real ?? checkout.path;
+		const temp = yield* fs
+			.makeTempDirectoryScoped({ prefix: "okfit-submit-" })
+			.pipe(Effect.flatMap(fs.realPath), Effect.mapError(failWith(checkout, dir, "", "temp-directory")));
+		const tree = path.join(temp, "tree");
+		const fail = (operation: string) => failWith(checkout, dir, tree, operation);
+		const refuse = (operation: string, message: string) =>
+			new MountGitError({ checkout: checkout.path, operation, message });
+		let created = false;
+
+		const prepare = Effect.gen(function* () {
+			if (!GitRef.isBranchName(branch)) return yield* refuse("validate", `"${branch}" is not a valid branch name`);
+			// The first git call: the checkout's own config may hold only what git writes for a checkout, the mount plumbing's
+			// allow-list. Anything else (an include that would switch on in the worktree or on the new branch, a merge driver
+			// or filter `.gitattributes` would select, a URL rewrite or credential helper the fetch would use) is refused
+			// here, while it is still inert. A driver or filter in the user's own global or system config is theirs to run.
+			const refused = yield* refusedConfigKeys(dir).pipe(Effect.mapError(fail("config-list")));
+			if (refused.length > 0) return yield* untrustedConfigError(checkout, refused);
+			const head = yield* git.revParse(dir, "HEAD").pipe(Effect.mapError(fail("replay-head")));
+			if (head !== edits.head) return yield* new ReplayConflict({ checkout: checkout.path, paths: [] });
+			const nested = edits.paths.filter((entry) => entry.endsWith("/"));
+			if (nested.length > 0) {
+				return yield* refuse(
+					"replay-nested",
+					`${nested.map((entry) => entry.slice(0, -1)).join(", ")} is a git repository of its own inside the checkout; its files cannot be carried`,
+				);
+			}
+			const carried = new Set(edits.paths);
+			const changed = yield* git.workingChanges(dir, { relative: true }).pipe(Effect.mapError(fail("replay-edits")));
+			const exclude = changed
+				.filter((entry) => !carried.has(entry))
+				.map((entry) => escapePattern(entry.replace(/\/$/, "")));
+			const patch = yield* git.workTreePatch(dir, edits.head, { exclude }).pipe(Effect.mapError(fail("replay-patch")));
+
+			const url = yield* git.remoteUrl(dir, { asWritten: true }).pipe(Effect.mapError(fail("remote-url")));
+			if (Option.isNone(url)) return yield* refuse("remote-url", "the checkout has no origin remote");
+			const followed = Option.isSome(checkout.branch)
+				? checkout.branch.value
+				: yield* followedDefault(dir, url.value).pipe(Effect.mapError(fail("follow-state")));
+			if (followed === "") return yield* refuse("follow-state", "the remote names no default branch to follow");
+			// A name from config or from the remote's own HEAD goes into a refspec: it must be a plain branch name.
+			if (!GitRef.isBranchName(followed))
+				return yield* refuse("follow-state", "the followed branch is not a valid branch name");
+			yield* git
+				.fetch(dir, {
+					remote: url.value,
+					ref: `+refs/heads/${followed}:refs/remotes/origin/${followed}`,
+					recurseSubmodules: false,
+				})
+				.pipe(
+					Effect.mapError((error) =>
+						error._tag === "UnknownRefError"
+							? refuse("fetch", `the branch "${followed}" no longer exists on the remote`)
+							: fail("fetch")(error),
+					),
+				);
+
+			if (yield* git.refExists(dir, `refs/heads/${branch}`).pipe(Effect.mapError(fail("branch-exists")))) {
+				return yield* refuse(
+					"branch-exists",
+					`the checkout already has a local branch "${branch}"; delete it or pick another topic`,
+				);
+			}
+			yield* git
+				.worktreeAdd(dir, tree, { ref: `origin/${followed}`, detach: true })
+				.pipe(Effect.mapError(fail("worktree-add")));
+			yield* git.branchCreate(tree, branch, { checkout: true }).pipe(Effect.mapError(fail("branch-create")));
+			created = true;
+			yield* git
+				.apply(tree, patch, { threeWay: true })
+				.pipe(
+					Effect.mapError((error) =>
+						error._tag === "ApplyConflictError" || error._tag === "PatchDoesNotApplyError"
+							? new ReplayConflict({ checkout: checkout.path, paths: error.paths })
+							: fail("apply")(error),
+					),
+				);
+		}).pipe(inCheckout);
+
+		// Registered before the worktree exists, so a step that fails or is interrupted half way still has its leftovers removed.
+		yield* Effect.addFinalizer(() =>
+			Effect.gen(function* () {
+				yield* git.worktreeRemove(dir, tree, { force: true }).pipe(Effect.ignore);
+				if (created) yield* git.branchDelete(dir, branch, { force: true }).pipe(Effect.ignore);
+			}).pipe(inCheckout),
+		);
+		yield* prepare;
+		return yield* use(tree);
+	}).pipe(Effect.scoped);
+
+/** A git failure on the checkout, its own paths and the worktree's left out of the message. */
+const failWith =
+	(checkout: Pick<CheckoutEntry, "path">, dir: string, tree: string, operation: string) =>
+	(cause: { readonly message: string }) => {
+		const refused = untrustedConfig(checkout, cause);
+		if (refused !== undefined) return refused;
+		const scrubbed = cause.message.split(dir).join("<checkout>");
+		return new MountGitError({
+			checkout: checkout.path,
+			operation,
+			message: tree === "" ? scrubbed : scrubbed.split(tree).join("<worktree>"),
+		});
+	};
+
+/**
+ * The remote's default branch, the way `MountPlumbing` asks for it: `origin/HEAD` or the checked-out branch offline
+ * (`followState`), else the remote's own `HEAD` over the network at the checkout's URL. `""` when none is named.
+ */
+const followedDefault = (dir: string, url: string) =>
+	Effect.gen(function* () {
+		const git = yield* Git;
+		const offline = yield* git.followState(dir, { offline: true });
+		if (Option.isSome(offline) && offline.value.following !== "") return offline.value.following;
+		const head = yield* git.remoteHead(dir, url);
+		return Option.match(head, { onNone: () => "", onSome: (ref) => ref.replace(/^refs\/heads\//, "") });
+	});

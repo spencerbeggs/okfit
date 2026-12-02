@@ -21,7 +21,7 @@ export const strandedWorld = (options: { readonly armed: boolean }) =>
 		gitOut(w.dir, ["clone", "-q", w.superRoot, fresh]);
 		const spec = submoduleSpec(w, { superproject: fresh, path: join(fresh, "vendor", "docs") });
 		mkdirSync(join(fresh, "vendor"), { recursive: true });
-		gitOut(fresh, ["clone", "-q", w.remote.url, spec.path]);
+		gitOut(fresh, ["clone", "-q", spec.url, spec.path]);
 		gitOut(spec.path, ["checkout", "-q", "-b", "mywork"]);
 		writeFileSync(join(spec.path, "mine.md"), "mine\n");
 		gitOut(spec.path, ["add", "mine.md"]);

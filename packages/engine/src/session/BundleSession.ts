@@ -7,11 +7,13 @@ import type {
 	GitHistory,
 	GitHistoryError,
 	Profile,
+	RepositoryConfigRefusedError,
 } from "@okfit/profiles";
 import type { DateTime, PlatformError } from "effect";
 import { Context, Effect, FileSystem, Option, Path, Ref, Semaphore } from "effect";
 import type { Digest } from "effect/crypto";
 import { localConfigPath } from "../config/local.js";
+import { repositoryTrustFor } from "../config/repositoryTrust.js";
 import { PROJECT_CONFIG_NAMES } from "../init/scaffold.js";
 import type { MigrationFixKind } from "../migrate/findings.js";
 import { migrationFindings, readsOlderThan } from "../migrate/findings.js";
@@ -48,6 +50,12 @@ export interface BundleSessionOptions {
 	 * older does not have its non-concept Markdown read for them.
 	 */
 	readonly migrationTarget?: string | undefined;
+	/**
+	 * The declared checkout the bundle sits in, as the resolver placed it (`placeOwnBundle`'s `checkout`): `None` reads
+	 * the bundle's repository as the consumer's own (the pin form of the kit's untrusted mode), `Some` under the strict
+	 * allow-list. Omit it and the reads stay strict.
+	 */
+	readonly checkout?: Option.Option<string> | undefined;
 }
 
 /**
@@ -92,6 +100,7 @@ export type RevalidateError =
 	| GitCommandError
 	| UnknownRefError
 	| ConceptOutsideRepositoryError
+	| RepositoryConfigRefusedError
 	| PlatformError.PlatformError;
 
 /** @public */
@@ -187,7 +196,11 @@ export class BundleSession extends Context.Service<BundleSession, BundleSessionS
 					now: revalidate.now,
 					skipProvenance: revalidate.tier === "edit",
 					skipUntracked: true,
-				}).pipe(Effect.provideService(FileSystem.FileSystem, fileSystem), Effect.provideContext(context));
+				}).pipe(
+					repositoryTrustFor(options.checkout === undefined ? undefined : { checkout: options.checkout }),
+					Effect.provideService(FileSystem.FileSystem, fileSystem),
+					Effect.provideContext(context),
+				);
 				// Recomputed from the bundle just loaded, so a buffer edit to the root index flips the report on or off.
 				const markdown =
 					target !== undefined && readsOlderThan(result.bundle, target)

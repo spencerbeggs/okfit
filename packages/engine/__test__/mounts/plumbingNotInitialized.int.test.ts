@@ -84,7 +84,7 @@ layer(PlumbingLive)("MountPlumbing: a registered, uninitialised submodule over a
 	it.effect("a registered, uninitialised path whose origin is wrong is never told to `git submodule init`", () =>
 		Effect.gen(function* () {
 			const { plumbing, spec } = yield* strandedWorld({ armed: false });
-			gitOut(spec.path, ["remote", "set-url", "origin", "file:///nowhere/else.git"]);
+			gitOut(spec.path, ["remote", "set-url", "origin", "https://nowhere.invalid/else.git"]);
 			for (const run of [plumbing.mount(spec), plumbing.update(spec)]) {
 				const out = yield* run;
 				assert.strictEqual(out.action, "skipped");
@@ -103,7 +103,9 @@ layer(PlumbingLive)("MountPlumbing: a registered, uninitialised submodule over a
 				clearMarks();
 				const inspected = repo(yield* plumbing.inspect(spec, { fetch: true }));
 				assert.isFalse(anyRan(), "an armed checkout is read and never fetched into without the mode");
-				assert.strictEqual(Option.getOrUndefined(inspected.branch), "mywork");
+				// The kit's allow-list refuses the armed repository before any spawn in it: what the superproject says of the
+				// path (not initialised) and the refused keys are all the list shows; nothing inside it is read.
+				assert.isTrue(Option.isNone(inspected.branch), "nothing inside the refused checkout is read");
 				assert.isTrue(inspected.notInitialized === true);
 				assert.isAbove(inspected.localConfig.length, 0);
 				assert.deepStrictEqual(snapshot(), before, "an armed checkout is not fetched into");
@@ -133,7 +135,7 @@ layer(PlumbingLive)("MountPlumbing: a repository at the path of a submodule that
 			const w = yield* makeWorld;
 			const spec = submoduleSpec(w);
 			mkdirSync(join(w.superRoot, "vendor"), { recursive: true });
-			gitOut(w.superRoot, ["clone", "-q", w.remote.url, spec.path]);
+			gitOut(w.superRoot, ["clone", "-q", spec.url, spec.path]);
 			const marker = join(w.dir, "unregistered.marker");
 			if (kind === "wip") {
 				gitOut(spec.path, ["checkout", "-q", "-b", "wip"]);
@@ -145,7 +147,7 @@ layer(PlumbingLive)("MountPlumbing: a repository at the path of a submodule that
 			if (kind === "armed") {
 				gitOut(spec.path, ["config", "core.fsmonitor", writeMarkerScript(join(w.dir, "unregistered.sh"), marker)]);
 			}
-			if (kind === "elsewhere") gitOut(spec.path, ["remote", "set-url", "origin", "file:///nowhere/else.git"]);
+			if (kind === "elsewhere") gitOut(spec.path, ["remote", "set-url", "origin", "https://nowhere.invalid/else.git"]);
 			return { w, spec, marker };
 		});
 
@@ -165,7 +167,7 @@ layer(PlumbingLive)("MountPlumbing: a repository at the path of a submodule that
 						assert.strictEqual(reasonOf(out), "not-initialized");
 						if (kind === "elsewhere") {
 							// a wrong origin is never invited to be added: its origin is named instead
-							assert.include(detailOf(out), "its origin is file:///nowhere/else.git, not the declared remote");
+							assert.include(detailOf(out), "its origin is https://nowhere.invalid/else.git, not the declared remote");
 							assert.include(detailOf(out), "it is not the repository this checkout declares");
 							assert.notInclude(detailOf(out), "git submodule add");
 						} else {

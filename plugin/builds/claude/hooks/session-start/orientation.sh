@@ -413,6 +413,7 @@ ${instructions}"
 
 budget_left=$((TOTAL_BUDGET - $(byte_len "$head_text") - $(byte_len "$tail_text") - 8))
 
+# A writable checkout's `submit` (how a contribution reaches its repository) is one more line under it.
 # Declared checkouts (slice 2): what the resolver already knows, from the
 # envelope's `checkouts` key (absent on an older CLI, and when the config
 # declares none: then nothing is printed). Their text comes from config files,
@@ -440,6 +441,12 @@ co_out=$(printf '%s' "$context_json" | jq -r --argjson cap 2000 --argjson left "
 			 elif .state == "invalid" then "  refused by the boundary and not read"
 			 elif $access == "read-only" then "  read-only: do not edit files under " + $path
 			 else "  you may edit; changes go back through the knowledge repository" end),
+			(if $access == "read-write" and .state == "present" and (.submit | type) == "object" then
+				"  okfit: " + (.name | str) + " submits by " + (if .submit.flow == "push" then "push" else "pull-request" end)
+				+ ", " + (if .submit.sign == true then "signed" else "unsigned" end)
+				+ (if .submit.rules == "checked" then "" else "; rules not checked" end)
+				+ (if (.submit.mismatches | type) == "array" then ([.submit.mismatches[] | select(type == "string") | "; mismatch: " + str] | join("")) else "" end)
+			 else empty end),
 			(if .blocked == "not-initialized" then "  mount will skip it: a repository is already at the path but the submodule is not initialised" else empty end),
 			(if .state == "not-mounted" and .blocked == "leftover-module" then "  mount will skip it: a git directory is left over from an earlier submodule" else empty end),
 			(if .state == "not-mounted" and .blocked == null and .managed == true and (.name | type) == "string" and (.name | test("\\A[a-z][a-z0-9-]{1,31}\\z")) then "  run: okfit bundles mount " + .name else empty end),
