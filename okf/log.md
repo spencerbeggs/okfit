@@ -9,6 +9,7 @@
 * Updated Several bundles, mounted bundles and visibility
 * Updated Profiles
 * Updated okfit CLI — validate, init, context, verify, query, sync, lint, graph, stale
+* Updated okfit bundles submit carries a checkout's edits to its knowledge repository by the flow it declares, one pull request in flight per checkout
 
 ## 2026-12-01
 

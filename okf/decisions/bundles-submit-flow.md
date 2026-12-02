@@ -31,11 +31,11 @@ sources:
     title: The nine decisions this Decision records.
 generated:
   by: okfit/claude-code
-  at: 2026-12-01T22:01:22Z
+  at: 2026-12-02T03:28:13Z
 status: draft
 x-okfit-integrity:
   generated:
-    body: 6e23cb528c356b82
+    body: b6bd3deabc22f87f
 ---
 
 # okfit bundles submit carries a checkout's edits to its knowledge repository by the flow it declares, one pull request in flight per checkout
@@ -130,7 +130,9 @@ These are the settled calls.
   that the checkout still holds exactly the collected edits). A submit refuses (`checkout-moved`) when an in-flight
   local commit is no longer reachable from `HEAD`, when the checkout has left
   `okf/local` while commits are recorded, or when `okf/local` holds commits
-  beyond `origin/<followed>` and the checkout is not on it. The checkout is moved
+  beyond `origin/<followed>` and the checkout is not on it, or when the checkout
+  is off `okf/local` (detached or on a named branch) and `HEAD` holds commits
+  beyond `origin/<followed>`, which the move would orphan. The checkout is moved
   only when it still holds exactly the edits that were collected (same `HEAD`,
   same paths, same bytes); otherwise it is left as it is.
 - **Refusals** happen before any change to the checkout or the remote (the

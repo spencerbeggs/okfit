@@ -302,6 +302,74 @@ layer(submitPlatform)("submitCheckouts", (it) => {
 		}).pipe(Effect.provide(github.layer));
 	});
 
+	it.effect(
+		"a detached HEAD holding an unpublished commit is Refused(checkout-moved), naming it; nothing is touched",
+		() => {
+			const github = fakeGitHub();
+			return Effect.gen(function* () {
+				const world = yield* makeWorld();
+				yield* world.write("beta/idea.md", NOTE("\n\nLocal only."));
+				yield* GitFixture.git(world.checkout, ["commit", "-qam", "local only"]);
+				const c1 = yield* GitFixture.git(world.checkout, ["rev-parse", "HEAD"]);
+				yield* GitFixture.git(world.checkout, ["switch", "-q", "--detach", "HEAD"]);
+				yield* world.write("alpha/idea.md", NOTE("\n\nMore."));
+				const before = yield* repoState(world.checkout);
+				const outcome = only(yield* submitCheckouts(yield* world.set, optionsFor("fix-a")));
+				assert.strictEqual(outcome._tag, "Refused", JSON.stringify(outcome));
+				if (outcome._tag === "Refused") {
+					assert.strictEqual(outcome.code, "checkout-moved");
+					assert.include(outcome.message, c1.slice(0, 12), "the unpublished commit is named");
+					assert.include(outcome.message, "push them or drop them");
+				}
+				assert.deepStrictEqual(yield* repoState(world.checkout), before);
+				assert.strictEqual(yield* GitFixture.git(world.checkout, ["rev-parse", "HEAD"]), c1);
+				assert.strictEqual(yield* world.branch, "HEAD", "still detached");
+				assert.deepStrictEqual(yield* world.remoteHeads, ["main"], "nothing pushed");
+				assert.deepStrictEqual(
+					github.pulls.calls.filter((call) => call === "upsert"),
+					[],
+				);
+				yield* consumerUntouched(world);
+			}).pipe(Effect.provide(github.layer));
+		},
+	);
+
+	it.effect("a named branch holding an unpublished commit is Refused(checkout-moved); nothing is pushed", () => {
+		const github = fakeGitHub();
+		return Effect.gen(function* () {
+			const world = yield* makeWorld();
+			yield* GitFixture.git(world.checkout, ["switch", "-q", "-c", "side"]);
+			yield* world.write("beta/idea.md", NOTE("\n\nLocal only."));
+			yield* GitFixture.git(world.checkout, ["commit", "-qam", "local only"]);
+			const c1 = yield* GitFixture.git(world.checkout, ["rev-parse", "HEAD"]);
+			yield* world.write("alpha/idea.md", NOTE("\n\nMore."));
+			const before = yield* repoState(world.checkout);
+			const outcome = only(yield* submitCheckouts(yield* world.set, optionsFor("fix-a")));
+			assert.strictEqual(outcome._tag, "Refused", JSON.stringify(outcome));
+			if (outcome._tag === "Refused") {
+				assert.strictEqual(outcome.code, "checkout-moved");
+				assert.include(outcome.message, c1.slice(0, 12));
+			}
+			assert.deepStrictEqual(yield* repoState(world.checkout), before);
+			assert.strictEqual(yield* world.branch, "side");
+			assert.deepStrictEqual(yield* world.remoteHeads, ["main"]);
+		}).pipe(Effect.provide(github.layer));
+	});
+
+	it.effect("control: a detached HEAD at the pin with only working-tree edits submits and moves", () => {
+		const github = fakeGitHub();
+		return Effect.gen(function* () {
+			const world = yield* makeWorld();
+			yield* GitFixture.git(world.checkout, ["switch", "-q", "--detach", "origin/main"]);
+			yield* world.write("alpha/idea.md", NOTE("\n\nMore."));
+			const outcome = only(yield* submitCheckouts(yield* world.set, optionsFor("fix-a")));
+			assert.strictEqual(outcome._tag, "Submitted", JSON.stringify(outcome));
+			if (outcome._tag === "Submitted") assert.isTrue(outcome.checkoutMoved);
+			assert.deepStrictEqual(yield* world.remoteHeads, ["main", "okf/fix-a"]);
+			assert.strictEqual(yield* world.branch, "okf/local");
+		}).pipe(Effect.provide(github.layer));
+	});
+
 	it.effect("an okf/local holding nothing beyond origin may be reset onto the new change", () => {
 		const github = fakeGitHub();
 		return Effect.gen(function* () {

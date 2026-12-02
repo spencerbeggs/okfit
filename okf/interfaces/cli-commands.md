@@ -7,7 +7,7 @@ resource: ../../packages/cli/README.md
 status: stable
 generated:
   by: okfit/claude-code
-  at: 2026-12-02T03:22:38Z
+  at: 2026-12-02T03:28:13Z
 tags:
   - architecture
 verified:
@@ -59,7 +59,7 @@ verified:
     at: 2026-11-30T20:00:57Z
 x-okfit-integrity:
   generated:
-    body: 32a6403dccad1324
+    body: 44cc0a4519c78f1c
   verified:
     by: human:spencer
     at: 2026-11-30T20:00:57Z
@@ -925,8 +925,9 @@ and no flag that lets a push reach a local repository.
   `[contribute]` choice), `origin-mismatch` (`origin` is not the declared repository), `mid-operation` (a merge,
   rebase or similar is in progress), `invalid-topic`, `not-github` (a pull request needs github.com; use `flow =
   "push"`), `needs-approval` (a push cannot wait for a review), `local-remote` (`origin` is a local path or a
-  `file://` URL, whose own hooks a push would run) and `checkout-moved` (the checkout left `okf/local`, or its
-  in-flight local commit is gone, so moving it would lose work).
+  `file://` URL, whose own hooks a push would run) and `checkout-moved` (the checkout left `okf/local`, its
+  in-flight local commit is gone, or, off `okf/local`, `HEAD` holds commits beyond `origin/<followed>`, so moving
+  it would lose work).
 - **Output.** Human: one line per checkout, `alpha: submitted #12 https://github.com/o/kb/pull/12`, `alpha:
   already open as #12`, `alpha: held behind #12 (one change in flight at a time; submit again once it is merged)`,
   `alpha: nothing to submit`, `alpha: refused (<code>): <message>`, `alpha: conflict in <paths>`, `alpha: invalid:

@@ -156,9 +156,10 @@ const holdFor = (
  * Whether the checkout sits on `okf/local`, or why a submit must not start (`refusal`). Every in-flight change recorded
  * as a local commit must still be an ancestor of `HEAD`, whichever branch the checkout is on (a reset of `okf/local`
  * drops one); off `okf/local` any recorded one refuses, since the move would reset that branch; and an `okf/local`
- * holding commits beyond `origin/<followed>` is never reset. An entry whose `localCommit` is empty was never moved
- * into the checkout (its edits are still working changes there), so it does not count. `shown` is the checkout as the
- * hint prints it, relative to the project.
+ * holding commits beyond `origin/<followed>` is never reset, nor is a `HEAD` off `okf/local` (detached or on a named
+ * branch) that holds commits beyond it: the move would orphan them. An entry whose `localCommit` is empty was never
+ * moved into the checkout (its edits are still working changes there), so it does not count. `shown` is the checkout
+ * as the hint prints it, relative to the project.
  */
 const localState = (dir: string, followed: string, live: ReadonlyArray<InFlightEntry>, shown: string) =>
 	Effect.gen(function* () {
@@ -185,6 +186,19 @@ const localState = (dir: string, followed: string, live: ReadonlyArray<InFlightE
 		if (recorded.length > 0) {
 			return refuse(
 				`the checkout left ${LOCAL_BRANCH}, where ${recorded.length} in-flight change(s) are recorded; ${back}`,
+			);
+		}
+		// Off okf/local the move resets that branch onto the new change, so a commit HEAD holds beyond origin/<followed>
+		// (detached or on a named branch) would be left reachable only from the reflog. No recorded commit is left to
+		// exclude here: any recorded one refused above.
+		const unpublished = yield* git
+			.revList(dir, `refs/remotes/origin/${followed}..HEAD`)
+			.pipe(Effect.orElseSucceed(() => ["unknown"]));
+		if (unpublished.length > 0) {
+			const named = unpublished.slice(0, 5).map((sha) => sha.slice(0, 12));
+			const listed = `${named.join(", ")}${unpublished.length > named.length ? ", ..." : ""}`;
+			return refuse(
+				`HEAD holds ${unpublished.length} commit(s) not on origin/${followed} (${listed}), which moving the checkout to ${LOCAL_BRANCH} would orphan; push them or drop them, then submit again`,
 			);
 		}
 		if (yield* git.refExists(dir, `refs/heads/${LOCAL_BRANCH}`)) {
