@@ -202,6 +202,12 @@ const withoutFolders = (state: State, removed: Iterable<string>): readonly [Read
 	return [disposed, { folders, roots }];
 };
 
+/** A folder's resolved config and the declared checkout the resolver placed its `[bundle]` in. */
+interface Served {
+	readonly config: ResolvedProjectConfig;
+	readonly checkout: Option.Option<string>;
+}
+
 /**
  * Builds a {@link SessionRegistryShape}: workspace folders map onto one
  * engine `BundleSession` per resolved bundle root, lazily. Two folders
@@ -257,7 +263,7 @@ export const makeSessionRegistry = (
 		const discard = (built: Built): Effect.Effect<void> => Scope.close(built.scope, Exit.void);
 
 		/** Resolves `folder`'s config; a failure is logged (once per distinct message) and answered `None`. */
-		const resolveFolder = (folder: string): Effect.Effect<Option.Option<ResolvedProjectConfig>> =>
+		const resolveFolder = (folder: string): Effect.Effect<Option.Option<Served>> =>
 			Effect.gen(function* () {
 				const resolved = yield* Effect.result(
 					resolveProjectConfig({
@@ -281,7 +287,7 @@ export const makeSessionRegistry = (
 					placement.success.state !== "invalid"
 				) {
 					yield* forgetLogged(folder);
-					return Option.some(resolved.success);
+					return Option.some({ config: resolved.success, checkout: placement.success.checkout });
 				}
 				const message = Result.isFailure(resolved)
 					? ErrorText.describe(resolved.failure)
@@ -299,10 +305,13 @@ export const makeSessionRegistry = (
 			}).pipe(Effect.provideContext(context));
 
 		/** Builds a session and its scheduler for a resolved config; `folder` is recorded on the handle. */
-		const buildSession = (folder: string, config: ResolvedProjectConfig): Effect.Effect<Built> =>
+		const buildSession = (folder: string, served: Served): Effect.Effect<Built> =>
 			Effect.gen(function* () {
+				const { config } = served;
 				const scope = yield* Scope.make();
 				const session = yield* BundleSession.make({
+					// Where the resolver placed the bundle decides the git trust its reads run under (strict in a checkout).
+					checkout: served.checkout,
 					root: config.bundleRoot,
 					projectRoot: config.projectRoot,
 					config: config.config,
@@ -343,7 +352,7 @@ export const makeSessionRegistry = (
 		const runBuild = (folder: string, building: Extract<FolderSlot, { _tag: "Building" }>): Effect.Effect<void> =>
 			Effect.gen(function* () {
 				const resolved = yield* resolveFolder(folder);
-				const root = Option.isSome(resolved) ? resolved.value.bundleRoot : undefined;
+				const root = Option.isSome(resolved) ? resolved.value.config.bundleRoot : undefined;
 				const alreadyLive = root !== undefined && (yield* Ref.get(state)).roots.has(root);
 				const built = Option.isSome(resolved) && !alreadyLive ? yield* buildSession(folder, resolved.value) : undefined;
 				const loser = yield* Ref.modify(state, (current): readonly [Built | undefined, State] => {
@@ -449,8 +458,8 @@ export const makeSessionRegistry = (
 				// One fresh session per distinct resolved root, built for the first folder resolving to it.
 				const fresh = new Map<string, Built>();
 				for (const [folder, resolved] of resolutions) {
-					if (Option.isNone(resolved) || fresh.has(resolved.value.bundleRoot)) continue;
-					fresh.set(resolved.value.bundleRoot, yield* buildSession(folder, resolved.value));
+					if (Option.isNone(resolved) || fresh.has(resolved.value.config.bundleRoot)) continue;
+					fresh.set(resolved.value.config.bundleRoot, yield* buildSession(folder, resolved.value));
 				}
 				const outcome = yield* Ref.modify(
 					state,
@@ -484,7 +493,7 @@ export const makeSessionRegistry = (
 							} else if (Option.isNone(resolved)) {
 								nextFolders.set(folder, FAILED);
 							} else {
-								const root = resolved.value.bundleRoot;
+								const root = resolved.value.config.bundleRoot;
 								assigned.set(root, (assigned.get(root) ?? new Set()).add(folder));
 								nextFolders.set(folder, { _tag: "Live", root });
 							}
