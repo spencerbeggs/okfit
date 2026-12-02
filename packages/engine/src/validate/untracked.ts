@@ -2,6 +2,7 @@ import type { GitCommandError, UnknownRefError } from "@effected/git";
 import { Git } from "@effected/git";
 import type { LoadedBundle, LoadedConcept, OkfitConfig } from "@okfit/core";
 import { Diagnostic, DiagnosticRange, OkfitConfig as OkfitConfigNS } from "@okfit/core";
+import { inConsumerRepository } from "@okfit/profiles";
 import type { PlatformError } from "effect";
 import { Effect, FileSystem, Option, Path } from "effect";
 import type { ReferenceContext } from "./references.js";
@@ -189,4 +190,4 @@ export const lintUntrackedResources = (
 			);
 		}
 		return diagnostics;
-	}).pipe(Git.withRunOptions({ untrusted: { reuse: "scope" } }));
+	}).pipe(inConsumerRepository);

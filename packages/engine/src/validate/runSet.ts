@@ -4,6 +4,7 @@ import type { ConceptOutsideRepositoryError, GitHistory, GitHistoryError } from 
 import type { DateTime, FileSystem, Path, PlatformError } from "effect";
 import { Effect, Option } from "effect";
 import type { Digest } from "effect/crypto";
+import { checkoutReads } from "../config/checkoutReads.js";
 import { localTrackedFindings } from "../config/localTracked.js";
 import type { BundleEntry, BundleSet } from "../config/set.js";
 import { loadSet, referenceContextFor } from "./references.js";
@@ -103,7 +104,7 @@ export const runSet = (
 				...(options.skipProvenance === undefined ? {} : { skipProvenance: options.skipProvenance }),
 				...(options.skipUntracked === undefined ? {} : { skipUntracked: options.skipUntracked }),
 				...(options.target === undefined ? {} : { target: options.target }),
-			});
+			}).pipe(checkoutReads(entry));
 			runs.push({
 				entry,
 				result: Option.some({

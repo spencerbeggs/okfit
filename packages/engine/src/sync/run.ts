@@ -3,11 +3,12 @@ import { relativeWithin } from "@effected/walker";
 import type { BundleLoadError, ConceptId, LoadedBundle, OkfitConfig } from "@okfit/core";
 import { Bundle, Derive, Timestamp } from "@okfit/core";
 import type { BodyProvenance, GeneratedAtError, GitHistory } from "@okfit/profiles";
-import { ConceptOutsideRepositoryError, Derivation } from "@okfit/profiles";
+import { ConceptOutsideRepositoryError, Derivation, inConsumerRepository } from "@okfit/profiles";
 import { DateTime, Effect, FileSystem, Option, Path, Schema } from "effect";
 import type { Digest } from "effect/crypto";
 import { changedConceptIds, changedDirectories, changedFiles } from "../changedDuringLoad.js";
 import { guardWrite } from "../config/access.js";
+import { checkoutReads } from "../config/checkoutReads.js";
 import type { BundleEntry } from "../config/set.js";
 import type { BundleReadOnlyError } from "../errors.js";
 import { SyncPlanStaleError } from "../errors.js";
@@ -139,11 +140,12 @@ export interface SyncResult {
 	readonly clockBehind?: SyncClockBehind;
 }
 
-// The staged-mode reads run inside the bundle's repository, which can be a declared checkout whose own `.git` is not
-// trusted: untrusted mode keeps its configured commands (fsmonitor, filters, hooks) from running. The restage `add` is
-// a write into the user's own repository and runs under that repository's config, so it is not wrapped. The reads share
-// one `reuse: "scope"` discovery; none of them is a mutating member, so the cache is never cleared inside it.
-const readsInRepository = Git.withRunOptions({ untrusted: { reuse: "scope" } });
+// The staged-mode reads run inside the bundle's repository under the pin form of the untrusted mode
+// (`inConsumerRepository`): its configured commands (fsmonitor, filters, hooks) never run, and a bundle in a declared
+// checkout gets the strict allow-list back from `checkoutReads` around the whole plan. The restage `add` is a write into
+// the user's own repository and runs under that repository's config, so it is not wrapped. The reads share one
+// `reuse: "scope"` discovery; none of them is a mutating member, so the cache is never cleared inside it.
+const readsInRepository = inConsumerRepository;
 
 /** A selected-`false` placeholder for a mode `--only` excluded from (contract §5). */
 const UNSELECTED: SyncModeResult = { selected: false, written: [], unchanged: [], migrated: [], skipped: [] };
@@ -184,247 +186,252 @@ export const planSync: (
 	SyncPlan,
 	BundleLoadError | GeneratedAtError,
 	Git | GitHistory | FileSystem.FileSystem | Path.Path | Digest.Digest
-> = Effect.fn("okfit/sync/planSync")(function* (options: SyncOptions) {
-	const bundle: LoadedBundle = yield* Bundle.load({ root: options.bundleRoot });
+> = Effect.fn("okfit/sync/planSync")(
+	function* (options: SyncOptions) {
+		const bundle: LoadedBundle = yield* Bundle.load({ root: options.bundleRoot });
 
-	// A file that changed under the load (`read-changed`) is missing from `bundle`, so anything rendered from it is
-	// silently incomplete: a concept dropped from its directory's index, or an index whose frontmatter was never read.
-	// Nothing derived from the affected directories is written (their indexes, and no log); sync again.
-	const changedAny = changedFiles(bundle).length > 0;
-	// The files this load saw: a file the plan writes that is not among them appeared after it.
-	const loadedFiles: ReadonlySet<string> = new Set(bundle.files);
-	const heldDirs = changedDirectories(bundle);
-	const changedSkips: ReadonlyArray<SyncSkip> = changedConceptIds(bundle).map((id) => ({
-		id,
-		reason: "changed-during-read" as const,
-	}));
+		// A file that changed under the load (`read-changed`) is missing from `bundle`, so anything rendered from it is
+		// silently incomplete: a concept dropped from its directory's index, or an index whose frontmatter was never read.
+		// Nothing derived from the affected directories is written (their indexes, and no log); sync again.
+		const changedAny = changedFiles(bundle).length > 0;
+		// The files this load saw: a file the plan writes that is not among them appeared after it.
+		const loadedFiles: ReadonlySet<string> = new Set(bundle.files);
+		const heldDirs = changedDirectories(bundle);
+		const changedSkips: ReadonlyArray<SyncSkip> = changedConceptIds(bundle).map((id) => ({
+			id,
+			reason: "changed-during-read" as const,
+		}));
 
-	// Step 2 (#21): one Derivation.generatedAt per concept that still needs
-	// one, shared by the generated and log modes. A concept whose recorded
-	// digest matches its body is `unchanged` to generated mode without any
-	// git call (syncGenerated decides that first), and its stamped
-	// `generated.at` is the date log mode would derive, so it is walked only
-	// when log mode is selected AND the log does not already name it under
-	// that date. `--only index` alone spawns no git process at all.
-	const walked = new Map<ConceptId, BodyProvenance>();
-	let staged: Map<ConceptId, GeneratedProvenance> | undefined;
-	let scope: ReadonlySet<ConceptId> | undefined;
-	let repoRoot: string | undefined;
-	// Final-review F5: the realpath-resolved absolute path per scoped
-	// concept, kept from this loop so the `git add` list below can use it
-	// directly instead of rebuilding `${bundle.root}/${concept.path}` --
-	// which, unlike this realpath, does not survive an in-repo symlink.
-	let realPaths: Map<ConceptId, string> | undefined;
-	// #295: the staged concepts' log provenance, read from the index rather
-	// than history: the stamp instant, and Added for a path HEAD lacks.
-	let stagedLog: Map<ConceptId, LogProvenance> | undefined;
-	let logDirty = false;
-	// #142: index mode under --staged lists the index's concepts, not the working tree's.
-	let indexView: LoadedBundle = bundle;
-	// The key renames the config licenses, computed once and shared by the walk test and syncGenerated.
-	const renames = keyRenamesFor(options.config);
+		// Step 2 (#21): one Derivation.generatedAt per concept that still needs
+		// one, shared by the generated and log modes. A concept whose recorded
+		// digest matches its body is `unchanged` to generated mode without any
+		// git call (syncGenerated decides that first), and its stamped
+		// `generated.at` is the date log mode would derive, so it is walked only
+		// when log mode is selected AND the log does not already name it under
+		// that date. `--only index` alone spawns no git process at all.
+		const walked = new Map<ConceptId, BodyProvenance>();
+		let staged: Map<ConceptId, GeneratedProvenance> | undefined;
+		let scope: ReadonlySet<ConceptId> | undefined;
+		let repoRoot: string | undefined;
+		// Final-review F5: the realpath-resolved absolute path per scoped
+		// concept, kept from this loop so the `git add` list below can use it
+		// directly instead of rebuilding `${bundle.root}/${concept.path}` --
+		// which, unlike this realpath, does not survive an in-repo symlink.
+		let realPaths: Map<ConceptId, string> | undefined;
+		// #295: the staged concepts' log provenance, read from the index rather
+		// than history: the stamp instant, and Added for a path HEAD lacks.
+		let stagedLog: Map<ConceptId, LogProvenance> | undefined;
+		let logDirty = false;
+		// #142: index mode under --staged lists the index's concepts, not the working tree's.
+		let indexView: LoadedBundle = bundle;
+		// The key renames the config licenses, computed once and shared by the walk test and syncGenerated.
+		const renames = keyRenamesFor(options.config);
 
-	if (options.staged !== undefined) {
-		const stagedAt = options.staged.at;
-		// Every read of the index and the work tree, in one scope: the kit reads its discovery once for all of them. No write
-		// (the restage `add` happens in applySyncPlan) runs inside, so nothing here clears the cache.
-		yield* Effect.gen(function* () {
-			// Issue #140: the pre-commit shape. Inside a hook, `now` is the commit's
-			// author date to within seconds -- the same value a post-commit walk
-			// would derive -- and the digest written beside it keeps every later
-			// run `unchanged`. No history is walked; only the index is consulted.
-			const git = yield* Git;
-			const fs = yield* FileSystem.FileSystem;
-			const path = yield* Path.Path;
-			// `ignoreRepositoryEnv` keeps a hook's exported GIT_DIR from naming the cwd the top level (#315); the
-			// answer is already physical (git resolves symlinks), so it needs no realPath. A repository defined only by
-			// that environment (GIT_DIR/GIT_WORK_TREE with no .git on disk) is found by the env-honouring retry.
-			repoRoot = yield* git
-				.repoRoot(bundle.root, { ignoreRepositoryEnv: true })
-				.pipe(Effect.catchTag("NotARepositoryError", () => git.repoRoot(bundle.root)));
-			const stagedPaths = new Set(yield* git.stagedChanges(repoRoot));
-			const selected = new Set<ConceptId>();
-			const provenanceStaged = new Map<ConceptId, GeneratedProvenance>();
-			const resolvedPaths = new Map<ConceptId, string>();
-			const logProvenance = new Map<ConceptId, LogProvenance>();
-			const root = repoRoot;
-			const conceptRels = new Map<ConceptId, string>();
-			for (const [id, concept] of bundle.concepts) {
-				const real = yield* fs.realPath(path.join(bundle.root, concept.path));
-				const relOption = yield* relativeWithin(root, real, { missing: "refuse" });
-				// #351: a concept that resolves outside the repository is a typed failure, not a silent skip.
-				if (Option.isNone(relOption)) return yield* new ConceptOutsideRepositoryError({ file: real, root });
-				const rel = relOption.value;
-				conceptRels.set(id, rel);
-				if (!stagedPaths.has(rel)) continue;
-				selected.add(id);
-				provenanceStaged.set(id, { _tag: "committed", at: stagedAt });
-				resolvedPaths.set(id, real);
-				if (options.modes.has("log")) {
-					// An unborn HEAD has no tree to look in: every staged concept is new.
-					const inHead = yield* git
-						.show(root, "HEAD", rel)
-						.pipe(Effect.catchTag("UnknownRefError", () => Effect.succeed(Option.none<string>())));
-					logProvenance.set(id, { _tag: "committed", at: stagedAt, creating: Option.isNone(inHead) });
-				}
-			}
-			if (options.modes.has("log") && !(yield* escapesBundle(bundle, "log.md"))) {
-				// Restaging log.md would sweep a human's unstaged edits into the commit.
-				const logReal = yield* fs
-					.realPath(path.join(bundle.root, "log.md"))
-					.pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(undefined)));
-				if (logReal !== undefined) {
-					const logRelOption = yield* relativeWithin(root, logReal, { missing: "refuse" });
-					if (Option.isNone(logRelOption)) return yield* new ConceptOutsideRepositoryError({ file: logReal, root });
-					logDirty = (yield* unstagedPaths(root)).includes(logRelOption.value);
-				}
-			}
-			if (options.modes.has("index")) indexView = yield* committedView(bundle, root, conceptRels, stagedPaths);
-			staged = provenanceStaged;
-			stagedLog = logProvenance;
-			scope = selected;
-			realPaths = resolvedPaths;
-		}).pipe(readsInRepository);
-	} else if (options.modes.has("generated") || options.modes.has("log")) {
-		const window = logWindow(bundle.logs.get(""), options.logSince);
-		for (const [id, concept] of bundle.concepts) {
-			const generated = concept.frontmatter.generated;
-			const digest = yield* Derivation.bodyDigest(concept.document.source);
-			const stampedAt = recordedBodyForSync(concept, renames) === digest ? generated?.at : undefined;
-			const wanted =
-				stampedAt === undefined ||
-				(options.modes.has("log") && wantsLogEntry(window, DateTime.formatIsoDate(stampedAt), Derive.title(concept)));
-			if (!wanted) continue;
-			const derived = yield* Derivation.generatedAt({ file: `${bundle.root}/${concept.path}` });
-			walked.set(id, derived);
-		}
-	}
-
-	const pending: Array<PendingWrite> = [];
-	const synced: GeneratedSyncResult | undefined = options.modes.has("generated")
-		? yield* syncGenerated(bundle, {
-				provenance: staged ?? walked,
-				dryRun: true,
-				renames,
-				pending,
-				...(options.now === undefined ? {} : { now: options.now }),
-				...(options.config.actors?.agent === undefined ? {} : { agent: options.config.actors.agent }),
-				...(scope === undefined ? {} : { scope }),
-			})
-		: undefined;
-	// `ahead` is a run-level signal: it stays out of the mode result.
-	let ahead: GeneratedSyncResult["ahead"] = [];
-	let generatedResult: SyncModeResult = UNSELECTED;
-	if (synced !== undefined) {
-		const { ahead: found, ...modeResult } = synced;
-		ahead = found;
-		generatedResult = { selected: true, ...modeResult };
-	}
-	const clockBehind: SyncClockBehind | undefined =
-		ahead.length === 0 || options.now === undefined
-			? undefined
-			: {
-					now: Schema.encodeSync(Timestamp)(DateTime.startOf(options.now, "second")),
-					latest: Schema.encodeSync(Timestamp)(ahead.map((entry) => entry.at).reduce((a, b) => DateTime.max(a, b))),
-					concepts: ahead.map((entry) => entry.id).toSorted(),
-				};
-	const generated: SyncModeResult =
-		generatedResult.selected && changedSkips.length > 0
-			? { ...generatedResult, skipped: [...generatedResult.skipped, ...changedSkips] }
-			: generatedResult;
-	const index: SyncModeResult = options.modes.has("index")
-		? {
-				...(yield* syncIndex(indexView, true, pending, options.config.okf_version, heldDirs, loadedFiles)),
-				migrated: [],
-			}
-		: UNSELECTED;
-	const log: SyncModeResult = !options.modes.has("log")
-		? UNSELECTED
-		: changedAny
-			? {
-					selected: true,
-					written: [],
-					unchanged: [],
-					migrated: [],
-					skipped: [{ id: "log.md", reason: "changed-during-read" }],
-				}
-			: logDirty
-				? {
-						...({
-							selected: true,
-							written: [],
-							unchanged: [],
-							skipped: [{ id: "log.md", reason: "dirty" }],
-						} satisfies SyncLogResult),
-						migrated: [],
+		if (options.staged !== undefined) {
+			const stagedAt = options.staged.at;
+			// Every read of the index and the work tree, in one scope: the kit reads its discovery once for all of them. No write
+			// (the restage `add` happens in applySyncPlan) runs inside, so nothing here clears the cache.
+			yield* Effect.gen(function* () {
+				// Issue #140: the pre-commit shape. Inside a hook, `now` is the commit's
+				// author date to within seconds -- the same value a post-commit walk
+				// would derive -- and the digest written beside it keeps every later
+				// run `unchanged`. No history is walked; only the index is consulted.
+				const git = yield* Git;
+				const fs = yield* FileSystem.FileSystem;
+				const path = yield* Path.Path;
+				// `ignoreRepositoryEnv` keeps a hook's exported GIT_DIR from naming the cwd the top level (#315); the
+				// answer is already physical (git resolves symlinks), so it needs no realPath. A repository defined only by
+				// that environment (GIT_DIR/GIT_WORK_TREE with no .git on disk) is found by the env-honouring retry.
+				repoRoot = yield* git
+					.repoRoot(bundle.root, { ignoreRepositoryEnv: true })
+					.pipe(Effect.catchTag("NotARepositoryError", () => git.repoRoot(bundle.root)));
+				const stagedPaths = new Set(yield* git.stagedChanges(repoRoot));
+				const selected = new Set<ConceptId>();
+				const provenanceStaged = new Map<ConceptId, GeneratedProvenance>();
+				const resolvedPaths = new Map<ConceptId, string>();
+				const logProvenance = new Map<ConceptId, LogProvenance>();
+				const root = repoRoot;
+				const conceptRels = new Map<ConceptId, string>();
+				for (const [id, concept] of bundle.concepts) {
+					const real = yield* fs.realPath(path.join(bundle.root, concept.path));
+					const relOption = yield* relativeWithin(root, real, { missing: "refuse" });
+					// #351: a concept that resolves outside the repository is a typed failure, not a silent skip.
+					if (Option.isNone(relOption)) return yield* new ConceptOutsideRepositoryError({ file: real, root });
+					const rel = relOption.value;
+					conceptRels.set(id, rel);
+					if (!stagedPaths.has(rel)) continue;
+					selected.add(id);
+					provenanceStaged.set(id, { _tag: "committed", at: stagedAt });
+					resolvedPaths.set(id, real);
+					if (options.modes.has("log")) {
+						// An unborn HEAD has no tree to look in: every staged concept is new.
+						const inHead = yield* git
+							.show(root, "HEAD", rel)
+							.pipe(Effect.catchTag("UnknownRefError", () => Effect.succeed(Option.none<string>())));
+						logProvenance.set(id, { _tag: "committed", at: stagedAt, creating: Option.isNone(inHead) });
 					}
+				}
+				if (options.modes.has("log") && !(yield* escapesBundle(bundle, "log.md"))) {
+					// Restaging log.md would sweep a human's unstaged edits into the commit.
+					const logReal = yield* fs
+						.realPath(path.join(bundle.root, "log.md"))
+						.pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(undefined)));
+					if (logReal !== undefined) {
+						const logRelOption = yield* relativeWithin(root, logReal, { missing: "refuse" });
+						if (Option.isNone(logRelOption)) return yield* new ConceptOutsideRepositoryError({ file: logReal, root });
+						logDirty = (yield* unstagedPaths(root)).includes(logRelOption.value);
+					}
+				}
+				if (options.modes.has("index")) indexView = yield* committedView(bundle, root, conceptRels, stagedPaths);
+				staged = provenanceStaged;
+				stagedLog = logProvenance;
+				scope = selected;
+				realPaths = resolvedPaths;
+			}).pipe(readsInRepository);
+		} else if (options.modes.has("generated") || options.modes.has("log")) {
+			const window = logWindow(bundle.logs.get(""), options.logSince);
+			for (const [id, concept] of bundle.concepts) {
+				const generated = concept.frontmatter.generated;
+				const digest = yield* Derivation.bodyDigest(concept.document.source);
+				const stampedAt = recordedBodyForSync(concept, renames) === digest ? generated?.at : undefined;
+				const wanted =
+					stampedAt === undefined ||
+					(options.modes.has("log") && wantsLogEntry(window, DateTime.formatIsoDate(stampedAt), Derive.title(concept)));
+				if (!wanted) continue;
+				const derived = yield* Derivation.generatedAt({ file: `${bundle.root}/${concept.path}` });
+				walked.set(id, derived);
+			}
+		}
+
+		const pending: Array<PendingWrite> = [];
+		const synced: GeneratedSyncResult | undefined = options.modes.has("generated")
+			? yield* syncGenerated(bundle, {
+					provenance: staged ?? walked,
+					dryRun: true,
+					renames,
+					pending,
+					...(options.now === undefined ? {} : { now: options.now }),
+					...(options.config.actors?.agent === undefined ? {} : { agent: options.config.actors.agent }),
+					...(scope === undefined ? {} : { scope }),
+				})
+			: undefined;
+		// `ahead` is a run-level signal: it stays out of the mode result.
+		let ahead: GeneratedSyncResult["ahead"] = [];
+		let generatedResult: SyncModeResult = UNSELECTED;
+		if (synced !== undefined) {
+			const { ahead: found, ...modeResult } = synced;
+			ahead = found;
+			generatedResult = { selected: true, ...modeResult };
+		}
+		const clockBehind: SyncClockBehind | undefined =
+			ahead.length === 0 || options.now === undefined
+				? undefined
 				: {
-						...(yield* syncLog(bundle, stagedLog ?? walked, true, options.logSince, pending, loadedFiles)),
-						migrated: [],
+						now: Schema.encodeSync(Timestamp)(DateTime.startOf(options.now, "second")),
+						latest: Schema.encodeSync(Timestamp)(ahead.map((entry) => entry.at).reduce((a, b) => DateTime.max(a, b))),
+						concepts: ahead.map((entry) => entry.id).toSorted(),
 					};
+		const generated: SyncModeResult =
+			generatedResult.selected && changedSkips.length > 0
+				? { ...generatedResult, skipped: [...generatedResult.skipped, ...changedSkips] }
+				: generatedResult;
+		const index: SyncModeResult = options.modes.has("index")
+			? {
+					...(yield* syncIndex(indexView, true, pending, options.config.okf_version, heldDirs, loadedFiles)),
+					migrated: [],
+				}
+			: UNSELECTED;
+		const log: SyncModeResult = !options.modes.has("log")
+			? UNSELECTED
+			: changedAny
+				? {
+						selected: true,
+						written: [],
+						unchanged: [],
+						migrated: [],
+						skipped: [{ id: "log.md", reason: "changed-during-read" }],
+					}
+				: logDirty
+					? {
+							...({
+								selected: true,
+								written: [],
+								unchanged: [],
+								skipped: [{ id: "log.md", reason: "dirty" }],
+							} satisfies SyncLogResult),
+							migrated: [],
+						}
+					: {
+							...(yield* syncLog(bundle, stagedLog ?? walked, true, options.logSince, pending, loadedFiles)),
+							migrated: [],
+						};
 
-	let restage: SyncPlan["restage"];
-	if (options.staged !== undefined && repoRoot !== undefined) {
-		const path = yield* Path.Path;
-		// F5: the realpath map built in the staged-set loop above, filtered to
-		// the ids `syncGenerated` would write or migrate -- no cast back to `ConceptId`
-		// needed, since these keys were never anything else.
-		const writtenIds = new Set([...generated.written, ...generated.migrated]);
-		// index.md and log.md get the same realpath treatment, so every staged path
-		// shares repoRoot's physical spelling: through the bundle root's real path
-		// when the file is new, and through the file's own when it exists, which is
-		// where writeAtomic writes a symlinked index.md or log.md.
-		const fs = yield* FileSystem.FileSystem;
-		const realBundle = yield* fs.realPath(bundle.root);
-		const reserved: Array<string> = [];
-		for (const relative of [...index.written, ...log.written]) {
-			const target = path.join(realBundle, relative);
-			reserved.push(
-				yield* fs.realPath(target).pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(target))),
-			);
+		let restage: SyncPlan["restage"];
+		if (options.staged !== undefined && repoRoot !== undefined) {
+			const path = yield* Path.Path;
+			// F5: the realpath map built in the staged-set loop above, filtered to
+			// the ids `syncGenerated` would write or migrate -- no cast back to `ConceptId`
+			// needed, since these keys were never anything else.
+			const writtenIds = new Set([...generated.written, ...generated.migrated]);
+			// index.md and log.md get the same realpath treatment, so every staged path
+			// shares repoRoot's physical spelling: through the bundle root's real path
+			// when the file is new, and through the file's own when it exists, which is
+			// where writeAtomic writes a symlinked index.md or log.md.
+			const fs = yield* FileSystem.FileSystem;
+			const realBundle = yield* fs.realPath(bundle.root);
+			const reserved: Array<string> = [];
+			for (const relative of [...index.written, ...log.written]) {
+				const target = path.join(realBundle, relative);
+				reserved.push(
+					yield* fs
+						.realPath(target)
+						.pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(target))),
+				);
+			}
+			const files = [
+				...(realPaths === undefined
+					? []
+					: Array.from(realPaths.entries())
+							.filter(([id]) => writtenIds.has(id))
+							.map(([, real]) => real)),
+				...reserved,
+			];
+			if (files.length > 0) restage = { repoRoot, files };
 		}
-		const files = [
-			...(realPaths === undefined
-				? []
-				: Array.from(realPaths.entries())
-						.filter(([id]) => writtenIds.has(id))
-						.map(([, real]) => real)),
-			...reserved,
-		];
-		if (files.length > 0) restage = { repoRoot, files };
-	}
 
-	// Record each target's baseline so applySyncPlan can tell it was edited since. A writer that rendered from the
-	// loaded bundle already recorded the text the load read; reading the file again here would take an edit that landed
-	// since the load as the baseline and let the apply overwrite it. Only a write with no loaded text (a hand-built
-	// bundle, a file the load never saw) is read now.
-	const fsForSnapshot = yield* FileSystem.FileSystem;
-	const snapshotted: Array<PendingWrite> = [];
-	for (const write of pending) {
-		if (write.before !== undefined) {
-			snapshotted.push(write);
-			continue;
+		// Record each target's baseline so applySyncPlan can tell it was edited since. A writer that rendered from the
+		// loaded bundle already recorded the text the load read; reading the file again here would take an edit that landed
+		// since the load as the baseline and let the apply overwrite it. Only a write with no loaded text (a hand-built
+		// bundle, a file the load never saw) is read now.
+		const fsForSnapshot = yield* FileSystem.FileSystem;
+		const snapshotted: Array<PendingWrite> = [];
+		for (const write of pending) {
+			if (write.before !== undefined) {
+				snapshotted.push(write);
+				continue;
+			}
+			const before = yield* fsForSnapshot
+				.readFileString(write.target)
+				.pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(null)));
+			snapshotted.push({ ...write, before });
 		}
-		const before = yield* fsForSnapshot
-			.readFileString(write.target)
-			.pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(null)));
-		snapshotted.push({ ...write, before });
-	}
 
-	return {
-		result: {
-			bundleRoot: options.bundleRoot,
-			dryRun: true,
-			generated,
-			index,
-			log,
-			...(clockBehind === undefined ? {} : { clockBehind }),
-		},
-		pending: snapshotted,
-		...(restage === undefined ? {} : { restage }),
-		...(options.entry === undefined ? {} : { entry: options.entry }),
-	} satisfies SyncPlan;
-});
+		return {
+			result: {
+				bundleRoot: options.bundleRoot,
+				dryRun: true,
+				generated,
+				index,
+				log,
+				...(clockBehind === undefined ? {} : { clockBehind }),
+			},
+			pending: snapshotted,
+			...(restage === undefined ? {} : { restage }),
+			...(options.entry === undefined ? {} : { entry: options.entry }),
+		} satisfies SyncPlan;
+	},
+	(effect, options) => checkoutReads(options.entry)(effect),
+);
 
 /**
  * Performs exactly the writes a {@link SyncPlan} recorded (atomically, in plan
