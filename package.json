@@ -59,7 +59,7 @@
 		"@okfit/plugin": "workspace:*",
 		"@savvy-web/silk": "catalog:silk",
 		"@vitest-agent/plugin": "catalog:vitest-agent",
-		"pluginfinity": "^0.7.0",
+		"pluginfinity": "^0.7.1",
 		"tsx": "catalog:effected"
 	},
 	"engines": {
@@ -68,7 +68,7 @@
 	"devEngines": {
 		"packageManager": {
 			"name": "pnpm",
-			"version": "12.25.1",
+			"version": "12.26.0",
 			"onFail": "download"
 		},
 		"runtime": [
