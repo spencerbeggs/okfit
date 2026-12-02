@@ -2,7 +2,7 @@ import { writeFile } from "node:fs/promises";
 import { assert, describe, it } from "@effect/vitest";
 import { CliUiTest } from "@effected/cli-kit/ui/testing";
 import type { Actor } from "@okfit/core";
-import { loadStaleCandidates, runVerifyIds } from "@okfit/engine";
+import { loadStaleCandidates, repositoryTrustFor, runVerifyIds } from "@okfit/engine";
 import { DateTime, Effect, Exit, Fiber, Option } from "effect";
 import type { PickerSource } from "../../src/commands/verify-picker.js";
 import { pickConcepts, pickerLabel } from "../../src/commands/verify-picker.js";
@@ -41,7 +41,12 @@ const startInRepo = (root: string, size: { readonly columns: number; readonly ro
 		yield* Effect.promise(() => import("../../src/commands/verify-preview.js"));
 		const session = yield* CliUiTest.session(size);
 		const fiber = yield* Effect.forkScoped(
-			pickConcepts(options(root), source).pipe(Effect.provide(session.layer), Effect.provide(repoPlatform)),
+			// The command grants a bundle in no declared checkout the consumer's trust (`repositoryTrustFor`); so does this.
+			pickConcepts(options(root), source).pipe(
+				repositoryTrustFor({ checkout: Option.none() }),
+				Effect.provide(session.layer),
+				Effect.provide(repoPlatform),
+			),
 		);
 		return { session, fiber };
 	});

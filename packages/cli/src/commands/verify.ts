@@ -12,6 +12,7 @@ import {
 	futureAtRefusal,
 	jsonError,
 	provideConfig,
+	repositoryTrustFor,
 	revokeEnvelope,
 	runRevoke,
 	runRevokeIds,
@@ -293,6 +294,8 @@ export const verifyCommand = Command.make(
 						at,
 						now,
 					}).pipe(
+						// The previews read git in the bundle's repository: the pin form only for a bundle in no declared checkout.
+						repositoryTrustFor(entry),
 						Effect.catchTag("NotInteractive", () => Effect.fail(new VerifySelectionError({ reason: "no-selection" }))),
 					);
 					if (picked === undefined) return;
@@ -386,7 +389,7 @@ export const verifyCommand = Command.make(
 					noDiff: input.noDiff,
 					dryRun: input.dryRun,
 					...(status === undefined ? {} : { status }),
-				});
+				}).pipe(repositoryTrustFor(entry));
 				if (!proceed) {
 					yield* Console.log(`not re-verified: ${singleId}; nothing written`);
 					return;
