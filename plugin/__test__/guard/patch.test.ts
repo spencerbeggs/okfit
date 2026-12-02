@@ -52,6 +52,14 @@ describe("patchTargets", () => {
 		expect(paths(`${body}\n *** Update File: c.md`)).toEqual(["a.md", "c.md"]);
 	});
 
+	it("reads a header whatever its case and its spacing after *** and around the colon", () => {
+		expect(paths("*** add file: a.md")).toEqual(["a.md"]);
+		expect(paths("***  Update File: b.md")).toEqual(["b.md"]);
+		expect(paths("*** Delete File:\tc.md")).toEqual(["c.md"]);
+		expect(paths("***\tMOVE TO :  d.md")).toEqual(["d.md"]);
+		expect(paths("*** Add  File: e.md")).toEqual(["e.md"]);
+	});
+
 	it("reads nothing from text with no header", () => {
 		expect(paths("")).toEqual([]);
 		expect(paths("just some text\nAdd File: a.md")).toEqual([]);

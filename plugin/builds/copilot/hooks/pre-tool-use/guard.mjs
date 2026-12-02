@@ -236,8 +236,12 @@ const runContext = (projectDir, env) => {
 	}
 };
 // src/guard/patch.ts
-/** A header line of an apply_patch body that names a file it writes, deletes or moves a file to. */
-const HEADER = /^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+)$/;
+/**
+* A header line of an apply_patch body that names a file it writes, deletes or moves a file to: any case, any
+* spaces or tabs after `***`, between the words and around the colon. Looser than the reference grammar, since
+* Copilot's own parser is unknown and a wrong match costs only a false deny.
+*/
+const HEADER = /^\*\*\*\s*(?:add\s+file|update\s+file|delete\s+file|move\s+to)\s*:\s*(.+)$/i;
 /**
 * The files an apply_patch body (the `*** Begin Patch` … `*** End Patch` format Copilot's apply_patch tool takes)
 * adds, updates, deletes or moves a file to, each resolved against `cwd`. It reads at least as loosely as the

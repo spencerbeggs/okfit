@@ -7,7 +7,7 @@ resource: ../../plugin/pluginfinity.config.ts
 status: stable
 generated:
   by: okfit/claude-code
-  at: 2026-12-02T18:01:02Z
+  at: 2026-12-02T18:05:35Z
 tags:
   - architecture
 verified:
@@ -29,7 +29,7 @@ verified:
     at: 2026-11-30T20:00:57Z
 x-okfit-integrity:
   generated:
-    body: 08087c44e07598c2
+    body: b467a9ebaad8d65f
   verified:
     by: human:spencer
     at: 2026-11-30T20:00:57Z
@@ -311,7 +311,8 @@ bundled `guard.mjs`: `{tool, cwd, project_dir}` plus the tool's `file_path` (or
 Copilot's `path`) or `notebook_path`, its `command`, or for `Patch` its `patch` (the
 input itself when it is a string, else its `input` or `patch` key, as Copilot reads
 it). A `Patch` writes every path its `*** Add File:`, `*** Update File:`,
-`*** Delete File:` and `*** Move to:` headers name, read on trimmed lines with no
+`*** Delete File:` and `*** Move to:` headers name, in any case and with any spaces or
+tabs after `***` and around the colon, read on trimmed lines with no
 `*** Begin Patch` required, so padding, indentation and a heredoc wrapper hide none
 (as loose as the reference codex parser; reading too much costs a false deny). `cwd` is the call's working directory, falling back
 to the project directory. No tool input travels as a process argument or an
