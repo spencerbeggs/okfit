@@ -41,8 +41,11 @@ project and bundle roots, the active profile, the agent actor, and the
 resolved type and tag vocabulary — falling back to `okfit context --format
 json` when the MCP tools are not available in this session. Uses
 `list_concepts` and `get_concept` to find and read existing concepts
-before writing a new one, rather than grepping the bundle by hand, and
-`concept_neighbors` to confirm a rewritten concept's links still resolve.
+before writing a new one, and `concept_neighbors` for the links and
+back-links a change touches, which grep cannot show; it greps the bundle
+only when the MCP server is not connected. Runs every `okfit` command as
+the SessionStart context's `Run okfit as:` line gives it (`pnpm exec okfit`
+when okfit is a devDependency).
 After writing or editing any concept file, calls `validate_bundle` — or
 `okfit validate --format json` when the tools are absent — and reconciles
 what it reports before moving to the next file; this is the same payload
@@ -64,7 +67,8 @@ trip. At
 the end of a branch of bundle work, runs the `okf-finalize` procedure —
 list the concepts the branch's diff touches, reconcile each against
 `okf-authoring`'s twenty-three rules, run `okfit validate` and fix what it
-reports, run `okfit sync` to regenerate `generated.at`,
+reports (a `generated-at-drift` warning on a just-edited concept clears only
+after the edit is committed and synced, so it is not a finding to fix), run `okfit sync` to regenerate `generated.at`,
 `x-okfit-integrity.generated.body`, `index.md`, and `log.md` and report what it wrote, left unchanged, or skipped, check
 `okf-context`'s CLAUDE.md-to-`index.md` pointer coverage, and report what
 changed — sequentially, in this one context. In the report, tell the human

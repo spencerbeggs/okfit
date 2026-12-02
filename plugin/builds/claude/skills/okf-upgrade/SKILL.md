@@ -1,7 +1,7 @@
 ---
 name: okf-upgrade
 description: "Upgrade an OKF bundle to v0.3 with okfit: run the report, apply the safe fixes, and work through what is left. Use when a bundle declares an older okf_version or none, or `okfit validate --target 0.3` reports findings. Trigger phrases -- \"upgrade the bundle to OKF 0.3\", \"move okf to v0.3\", \"okf_version 0.3\", \"what changed in OKF 0.3\"."
-allowed-tools: Read, Grep, Edit, Bash(okfit validate:*), Bash(okfit sync:*), Bash(pnpm exec okfit validate:*), Bash(pnpm exec okfit sync:*), Bash(npx okfit validate:*), Bash(npx okfit sync:*), Bash(node_modules/.bin/okfit validate:*), Bash(node_modules/.bin/okfit sync:*), Bash(git status:*), Bash(git diff:*), mcp__plugin_okfit_mcp__validate_bundle, mcp__plugin_okfit_mcp__apply_migration_fixes
+allowed-tools: Read, Grep, Edit, Bash(okfit validate:*), Bash(okfit sync:*), Bash(pnpm exec okfit validate:*), Bash(pnpm exec okfit sync:*), Bash(npx okfit validate:*), Bash(npx --no-install okfit validate:*), Bash(yarn run okfit validate:*), Bash(bunx --no-install okfit validate:*), Bash(npx okfit sync:*), Bash(npx --no-install okfit sync:*), Bash(yarn run okfit sync:*), Bash(bunx --no-install okfit sync:*), Bash(node_modules/.bin/okfit validate:*), Bash(node_modules/.bin/okfit sync:*), Bash(git status:*), Bash(git diff:*), mcp__plugin_okfit_mcp__validate_bundle, mcp__plugin_okfit_mcp__apply_migration_fixes
 ---
 
 # okf-upgrade
@@ -18,6 +18,8 @@ Two breaking changes (spec §13.1); `okf-spec` has the detail.
 | Only verifications at or after `generated.at` give the trust tier (§5.3) | Some human-reviewed concepts drop a tier |
 
 Also new, and not findings: `superseded_by`, root `title`/`description`/`license`, the `team:` scheme, date-only timestamps, the computation locator (§10.3), non-concept `.md` files (§3.2).
+
+Every `okfit` command below runs as the SessionStart context's `Run okfit as:` line says (for example `pnpm exec okfit validate` when okfit is a devDependency).
 
 ## 1. Preflight
 

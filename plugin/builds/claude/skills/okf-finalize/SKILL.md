@@ -1,7 +1,7 @@
 ---
 name: okf-finalize
 description: "Branch-end sweep: reconcile every concept the branch's diff touches, run okfit validate and fix what it reports, check CLAUDE.md pointer coverage, and report what changed. Use at the end of a branch of work that touched the okf/ bundle or its context files, before handing off to a human for commit and changeset. Trigger phrases -- \"finalize the bundle\", \"wrap up the okf changes\", \"reconcile the docs before merging\", \"sweep the bundle\"."
-allowed-tools: Read, Grep, Glob, Edit, Write, Bash(git diff:*), Bash(okfit validate:*), Bash(okfit context:*), Bash(okfit query:*), Bash(pnpm exec okfit validate:*), Bash(pnpm exec okfit context:*), Bash(pnpm exec okfit query:*), Bash(npx okfit validate:*), Bash(npx okfit context:*), Bash(npx okfit query:*), Bash(node_modules/.bin/okfit validate:*), Bash(node_modules/.bin/okfit context:*), Bash(node_modules/.bin/okfit query:*)
+allowed-tools: Read, Grep, Glob, Edit, Write, Bash(git diff:*), Bash(okfit validate:*), Bash(okfit context:*), Bash(okfit query:*), Bash(pnpm exec okfit validate:*), Bash(pnpm exec okfit context:*), Bash(pnpm exec okfit query:*), Bash(npx okfit validate:*), Bash(npx --no-install okfit validate:*), Bash(yarn run okfit validate:*), Bash(bunx --no-install okfit validate:*), Bash(npx okfit context:*), Bash(npx --no-install okfit context:*), Bash(yarn run okfit context:*), Bash(bunx --no-install okfit context:*), Bash(npx okfit query:*), Bash(npx --no-install okfit query:*), Bash(yarn run okfit query:*), Bash(bunx --no-install okfit query:*), Bash(node_modules/.bin/okfit validate:*), Bash(node_modules/.bin/okfit context:*), Bash(node_modules/.bin/okfit query:*)
 ---
 
 # okf-finalize
@@ -14,11 +14,16 @@ context-editing, and readme-editing phases across three separate agents
 (`FIELDSTUDY:448-457`), and this plugin consciously trades that isolation
 for the simplicity of one agent running one skill straight through.
 
+Where a step says `okfit <command>`, the SessionStart context's `Run okfit as:` line gives the exact command for this repository, such as `pnpm exec okfit` when okfit is a devDependency.
+
 1. List the concepts the branch's diff touches: `git diff` against the base
    branch, restricted to bundle paths.
 2. Reconcile each touched concept against `okf-authoring`'s twenty rules.
 3. Run `validate_bundle` — or `okfit validate --format json` when the MCP
-   tools are unavailable — and fix what it reports. When the report is
+   tools are unavailable — and fix what it reports. A `generated-at-drift`
+   warning on a concept you just edited is not yours to fix: it clears only
+   once the edit is committed and `okfit sync` has run, so "clean" here
+   means no errors and no other warnings. When the report is
    worth quoting, cite its `engine_version` and `okf_version`; a
    different `okfit_version` between the tool and the CLI is each front
    end's own version, not a different engine.

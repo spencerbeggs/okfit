@@ -52,7 +52,10 @@ for an agent, so suggest the human run it instead of attempting it.
    session-start hook lists only type names and one-line descriptions: before
    writing a concept, call `mcp__plugin_okfit_mcp__describe_vocabulary`
    (or run `okfit context --format json`) for its type's required fields and
-   authoring guidance.
+   authoring guidance. To find the concepts a change touches, ask the MCP
+   query tools first (`list_concepts`, `get_concept`, and `concept_neighbors`
+   for the relationships grep cannot show); grep the bundle only when the
+   server is not connected.
 2. Never add or edit `verified` or any `x-okfit-integrity` key; editing a verified
    concept is fine, and the edit surfaces as `verified-drift` for a human.
 3. Stamp `generated.by` on meaningful changes; never the legacy

@@ -38,8 +38,10 @@ bundle and leaves the pages alone.
 Run this loop; each step needs the one before it.
 
 1. **Discover.** Call `describe_vocabulary` (it returns `docs_presets`),
-   then `list_concepts` for Surfaces and Publications. Run `okfit validate`
-   (or `validate_bundle`) and read the three docs lints: `publication-drift`
+   then `list_concepts` for Surfaces and Publications, and
+   `concept_neighbors` for what links to a source (grep the bundle only
+   when the MCP server is not connected). Run `okfit validate` (as the
+   SessionStart context's `Run okfit as:` line gives it) or `validate_bundle` and read the three docs lints: `publication-drift`
    (warn; a source changed since the page was rendered), `publication-orphan`
    (error; a `x-okfit-renders` path or surface no longer resolves) and
    `surface-unmatched` (warn; a Surface's `resource` path or glob matches nothing on disk).

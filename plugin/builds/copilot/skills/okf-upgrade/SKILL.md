@@ -25,6 +25,8 @@ Two breaking changes (spec §13.1); `okf-spec` has the detail.
 
 Also new, and not findings: `superseded_by`, root `title`/`description`/`license`, the `team:` scheme, date-only timestamps, the computation locator (§10.3), non-concept `.md` files (§3.2).
 
+Every `okfit` command below runs as the SessionStart context's `Run okfit as:` line says (for example `pnpm exec okfit validate` when okfit is a devDependency).
+
 ## 1. Preflight
 
 1. `git status` is clean for the bundle directory, so every fix is one reviewable diff.
