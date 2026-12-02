@@ -6,8 +6,8 @@ importers:
   .:
     configDependencies:
       '@effected/pnpm-plugin-effected':
-        specifier: 0.28.1
-        version: 0.28.1
+        specifier: 0.28.2
+        version: 0.28.2
       '@savvy-web/pnpm-plugin-silk':
         specifier: 0.57.0
         version: 0.57.0
@@ -24,8 +24,8 @@ importers:
 
 packages:
 
-  '@effected/pnpm-plugin-effected@0.28.1':
-    resolution: {integrity: sha512-bNvHdoFMwWlhoYgsK/gxXGfSbBpjjJ30D3NLLiS5Qr6vVmidhkuFB5vRpipMQUmS9dgfvND0UBUZm3pKjiIfiA==}
+  '@effected/pnpm-plugin-effected@0.28.2':
+    resolution: {integrity: sha512-J9QY7whjJ9qK42fnSOWp65T48f+3CLEBoTnuXn1uOv5o3qUYvtJk0ZiD6S/+LjleaiMQHtBkaxmmj7XQ3sEvxg==}
 
   '@pnpm/exe.android-arm64@12.25.1':
     resolution: {integrity: sha512-QHXIyWMsuntq05xq9twYS6upQZS2TYeJIfmBWDFw1Xyi8XQxiaD06DSTWwZYjR38GwOP/dveeMC2jk2Y68IAAg==}
@@ -131,7 +131,7 @@ packages:
 
 snapshots:
 
-  '@effected/pnpm-plugin-effected@0.28.1': {}
+  '@effected/pnpm-plugin-effected@0.28.2': {}
 
   '@pnpm/exe.android-arm64@12.25.1':
     optional: true
@@ -444,7 +444,7 @@ overrides:
   '@effected/*>@effect/vitest': 4.1.7
   '@effected/*>effect': 4.1.7
 
-pnpmfileChecksum: sha256-uxP/l4CSkZ3Cnk97t0nSCxqIAYsUxAt37FO3viJfnvo=
+pnpmfileChecksum: sha256-NUWEIEsKG23cFrqPQpZAm5Qlnrk8Oz6x5pCUWPo0HK8=
 
 importers:
 
