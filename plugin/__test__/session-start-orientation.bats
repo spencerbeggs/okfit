@@ -1865,3 +1865,15 @@ _expect_run_as() {
 	[[ "$(context_text)" != *"exec okfit"* ]]
 	[[ "$(context_text)" != *"--no-install okfit"* ]]
 }
+
+@test "tells the agent to hand the user okfit commands as a bash block, one per line (#536)" {
+	_default_context
+	_local_okfit
+	printf '{"packageManager":"pnpm@10.0.0"}' >"$PROJECT_DIR/package.json"
+	local target
+	for target in $TARGETS; do
+		_run "$target"
+		[[ "$(context_text)" == *"\`\`\`bash code block, one complete command per line"* ]]
+		[[ "$(context_text)" == *"pnpm exec okfit verify <id> --stable"* ]]
+	done
+}

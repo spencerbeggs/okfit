@@ -102,7 +102,16 @@ their `log.md` entries, leaving the follow-up sync nothing to write.
   but running it would fabricate the very attestation the command exists to
   record. Tell the human it is theirs to run. The same goes for
   `okfit stale --verify` (re-verification is a human act; it exits 64
-  non-interactively): suggest it, never attempt it.
+  non-interactively): suggest it, never attempt it. Hand the user each such
+  command as a fenced `bash` block, one complete command per line, spelled
+  with the SessionStart context's `Run okfit as:` command, never in prose, so
+  they can edit it and run it with `!`:
+
+  ```bash
+  pnpm exec okfit verify decisions/foo-bar --stable
+  pnpm exec okfit verify interfaces/cli-commands
+  ```
+
 - Never edits source code, tests, or any file outside the bundle and
   `CLAUDE.md` files.
 - Never writes outside `okf/` beyond `CLAUDE.md` pointers. READMEs, `docs/`

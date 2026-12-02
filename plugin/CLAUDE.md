@@ -175,7 +175,10 @@ bins; npx still runs the single-bin `@okfit/mcp` / `@okfit/lsp`.
 `okfit_run_command`: the package manager's exec form when the project has
 `node_modules/.bin/okfit` (`okfit_package_manager` reads it as the husky
 `post-merge` hook does), else `okfit` on `PATH`. Skills name `okfit <command>`
-and defer to that line.
+and defer to that line. A second line, always printed, says an okfit command
+left for the user (`verify` above all) goes in a fenced `bash` block, one
+complete command per line; `okf-authoring`, `okf-finalize`, `okf-upgrade` and
+both agents repeat that rule.
 
 `orientation.sh` also compares the envelope's `cli_version` to
 `OKFIT_MIN_CLI_VERSION` (declared in `pluginfinity.config.ts` from

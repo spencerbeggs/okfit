@@ -7,7 +7,7 @@ resource: ../../plugin/pluginfinity.config.ts
 status: stable
 generated:
   by: okfit/claude-code
-  at: 2026-12-02T16:45:05Z
+  at: 2026-12-02T16:51:44Z
 tags:
   - architecture
 verified:
@@ -29,7 +29,7 @@ verified:
     at: 2026-11-30T20:00:57Z
 x-okfit-integrity:
   generated:
-    body: 55b65c256741a7b2
+    body: ef08361f79739c20
   verified:
     by: human:spencer
     at: 2026-11-30T20:00:57Z
@@ -97,7 +97,11 @@ checkouts, declared bundles, types, index, tags):
    `bunx --no-install okfit`), read as the repository's husky `post-merge` hook reads
    it (`devEngines.packageManager`, then `packageManager`, then the lockfile, then
    npm, the name checked against those four); else `okfit` when it is on `PATH`; else
-   no line. The skills and agents defer to this line instead of naming a form.
+   no line. The skills and agents defer to this line instead of naming a form. One
+   more line, always printed, tells the agent to hand the user any okfit command to
+   run themselves (`verify` above all, since only a human verifies, or `sync` and
+   `validate`) as a fenced `bash` block, one complete command per line, spelled with
+   that command, so the user can edit it and run it with `!`.
 3. **Checkouts** (below), then, for a set with no bundle of its own, the declared
    bundles (name, state, access, path, description). They come right after the
    instructions so a read-only warning is never the part a cut removes. A cut

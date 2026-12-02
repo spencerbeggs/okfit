@@ -39,6 +39,16 @@ entries; both are theirs. The same holds for `okfit stale --verify`, which
 re-attests stale concepts and rolls their `stale_after` forward: it exits 64
 for an agent, so suggest the human run it instead of attempting it.
 
+Hand the user any okfit command to run themselves (`verify` above all, also
+`sync`, `validate`) as a fenced `bash` block, one complete command per line,
+spelled with the SessionStart context's `Run okfit as:` command, never in
+prose, so they can edit it and run it with `!`:
+
+```bash
+pnpm exec okfit verify decisions/foo-bar --stable
+pnpm exec okfit verify interfaces/cli-commands
+```
+
 ## The twenty-three rules
 
 1. Only `type` is required; never invent required fields beyond what the

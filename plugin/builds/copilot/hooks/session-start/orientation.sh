@@ -336,7 +336,12 @@ fi
 if run_as=$(okfit_run_command "$project_dir"); then
 	instructions="${instructions}
 - Run okfit as: \`${run_as}\` (for example \`${run_as} validate\`); skills that say \`okfit <command>\` mean this."
+else
+	run_as=okfit
 fi
+# A command handed to the user (verify above all: only a human verifies) goes in a block they can edit and run with `!`.
+instructions="${instructions}
+- When the user is to run okfit themselves (verify, which only a human runs; or sync, validate), give the commands in a \`\`\`bash code block, one complete command per line, never in prose, for example a block holding \`${run_as} verify <id> --stable\`."
 
 # --- the notes that close the block (kept whole, bounded by their own sources) -----
 # C-6.7/C-6.8: appended (not substituted — branch 5 still has a vocabulary,

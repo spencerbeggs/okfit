@@ -98,4 +98,5 @@ Run this loop; each step needs the one before it.
   source concept or a command it ran.
 - Never restamps without re-rendering first.
 - Never adds `verified` or edits `x-okfit-integrity`, runs `okfit verify`, commits, pushes, or writes a
-  changeset.
+  changeset. A command left for the user (`verify`, `sync --publication`) goes in a fenced `bash` block, one
+  complete command per line with the SessionStart context's `Run okfit as:` command, never in prose.

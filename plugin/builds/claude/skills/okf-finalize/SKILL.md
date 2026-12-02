@@ -67,6 +67,16 @@ Where a step says `okfit <command>`, the SessionStart context's `Run okfit as:` 
    `validate` reports stale concepts, suggest the human run `okfit stale
    --verify` too (it exits 64 for an agent).
 
+   Hand the user any okfit command to run themselves (`verify` above all, also
+   `sync`, `validate`) as a fenced `bash` block, one complete command per line,
+   spelled with the SessionStart context's `Run okfit as:` command, never in
+   prose, so they can edit it and run it with `!`:
+
+   ```bash
+   pnpm exec okfit verify decisions/foo-bar --stable
+   pnpm exec okfit verify interfaces/cli-commands
+   ```
+
 ## Ends by reporting, never committing
 
 This skill never commits, never pushes, and never creates a changeset --
