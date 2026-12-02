@@ -4,13 +4,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { beforeAll, describe, expect, it } from "vitest";
-import { ensureGuardBundle } from "./build-bundle.js";
+import { ensureHookBundles } from "./build-bundle.js";
 
 const bundle = fileURLToPath(new URL("../../hooks/pre-tool-use/guard.mjs", import.meta.url));
 
 describe("the guard bundle", () => {
 	beforeAll(() => {
-		ensureGuardBundle();
+		ensureHookBundles();
 	}, 120_000);
 
 	it("is one file of at most 512000 bytes", () => {

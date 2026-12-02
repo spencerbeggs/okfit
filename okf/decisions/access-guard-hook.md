@@ -20,11 +20,11 @@ sources:
     title: Slice 3, piece 1 of the multi-bundle epic.
 generated:
   by: okfit/claude-code
-  at: 2026-12-01T21:35:16Z
+  at: 2026-12-02T22:45:28Z
 status: draft
 x-okfit-integrity:
   generated:
-    body: fdb849a133ce4e64
+    body: 9ea6e244c4947f6a
 ---
 
 # A PreToolUse guard denies agent writes into a read-only checkout, from a bundled Node script that caches the CLI's answer
@@ -97,25 +97,43 @@ This is a guard for agents that run the plugin, not a control. The knowledge
 repository's own permissions and rulesets decide who can change it, and an agent
 that wants to get round the hook can, including by editing the cache file.
 
-- **Unguarded tools.** The script acts only on the tools above. A host tool
-  outside that table (an `apply_patch`-style tool, Claude Code's PowerShell tool)
-  is not guarded. Copilot has no notebook tool.
-- **Shell reading under-reports on purpose.** A target the shell would expand, a
-  command with no readable name, a parse with diagnostics and a command over
-  262144 characters contribute nothing. A `cd` inside a compound command (an `if`,
+- **Unguarded tools.** The script acts only on the tools above, Copilot's
+  `apply_patch` and `str_replace_editor` among them. PowerShell and input sent to a
+  running shell are not guarded ([limitation](../limitations/guard-unread-host-tools.md)).
+  Copilot has no notebook tool.
+- **Shell reading under-reports on purpose.** A target that starts with an
+  expansion (`$PWD/…`, `$d/…`, `$(…)`) and a command with no readable name
+  contribute nothing ([limitation](../limitations/guard-unread-expansions.md)). A glob is
+  judged by what it could match: its literal directory, then one pattern per path
+  component, so `rm okf/ro/*.md`, `cd okf/r? && rm a.md` and `okf/{ro,}` deny.
+  Only a bare `*`, a bare `?` and one plain `[…]` are translated; any other glob
+  part (`[r]*`, `*?`), a brace holding a glob, a quote or a backslash, and a
+  literal prefix followed by an expansion (`okf/ro/$f`) are read as open below
+  their literal directory, and each later `..` (or a component that could be one)
+  climbs it. A command over 262144 characters is refused before the CLI is asked,
+  and a target over 4,096 bytes once resolved is denied as too complex to check;
+  so is any call the guard cannot finish within its 3-second budget (never later
+  than 9 seconds after `guard.sh` started, under the hook's 10-second timeout). A parse with diagnostics (`@effected/shell` 0.3.3 rejects some valid
+  multi-line groups, such as `(echo hi\n) && …`) over-reports instead: every
+  literal word of the command, resolved against the working directory and every
+  directory a `cd` word names, is judged, so naming a read-only path denies.
+  Past 2,000 such (word, directory) pairs the guard denies the command as too
+  complex to check within the hook's timeout, rather than run long and let the
+  host pass it. A `cd` inside a compound command (an `if`,
   a loop, a `case`, a function, a brace group) makes the working directory unknown
   for the rest of that script, so relative targets there are not judged. Any
   `case` in a command makes the directory unknown in every script that has a
   `( ... )` group. The literal string of `-c` on `bash`, `sh`, `zsh`, `dash` and
   `ksh`, and of `eval`, is read, nested up to 8 levels deep.
-- **A `cd` that may not have run** (on either side of `||`, or behind `coproc`, a
-  pipeline or `&`) does not move the tracked directory, and a `||` leaves it
-  unknown.
+- **A `cd` that may not have run** behind `coproc`, a pipeline or `&` does not
+  move the tracked directory. One joined by `;`, `||` or a newline, or after `||`,
+  may have failed, so what follows is judged against the old and the new
+  directory; after `&&` only the new one counts, until that `&&` chain ends (a
+  failed `cd` skips the rest of it).
 - **Tests inside `[[ ... ]]`.** The parser reads a `>` there as a redirection, so
-  a segment that opens or sits inside a `[[ ... ]]` test contributes no
-  redirection targets. A real redirection on the same segment as the test
-  (`[[ x ]] > f`) is therefore not read; one in a later segment
-  (`[[ x ]] && echo hi > f`) is.
+  a segment that opens or sits inside a `[[ ... ]]` test contributes only the
+  redirections after its unquoted closing `]]` (`[[ x ]] > f` is read). Only an
+  unquoted `[[` opens a test and an unquoted `]]` closes it.
 - **Writes the reader does not follow.** Writes made through `find -exec`,
   `xargs`, `tar`, `rsync`, a `timeout` or `nice`-wrapped command, a shell fed by a
   heredoc, or an interpreter such as `awk` or `python` are not read, and pass.
@@ -159,6 +177,7 @@ drags in all of `effect` fails the build.
 `plugin/` is now a real workspace package with a `build:hooks` script (tsdown) that
 the root `plugin:build` runs before `pluginfinity build plugin`. It stays private
 and publishes nothing. The built `guard.mjs` under `plugin/hooks` is git-ignored;
-its copies under `plugin/builds` are committed. Moving the `PostToolUse` shell scan
-onto the same parser would fix [a shell write is not
-validated](../limitations/hook-shell-writes-in-sets.md) and is a follow-up.
+its copies under `plugin/builds` are committed. The `PostToolUse` hook reads a shell
+command with the same parser, through a second bundle (`write-targets.mjs`), so it
+checks a shell write into any present bundle of a set
+([#548](https://github.com/spencerbeggs/okfit/issues/548)).

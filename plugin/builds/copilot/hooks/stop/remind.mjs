@@ -6,7 +6,6 @@ import { stdin, stdout } from "node:process";
 import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
 // src/guard/roots.ts
-/** A plain object (not an array, not null). */
 const isRecord = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 // src/guard/cache.ts
 const TTL_MS = 6e4;
@@ -21,7 +20,7 @@ const mtimeOf = (path, link = false) => {
 	}
 };
 const isFresh = (stored, now) => {
-	if (stored.stamps.length === 0) return false;
+	if (!stored.stamps.some((stamp) => stamp.link === true)) return false;
 	if (!stored.stamps.every((stamp) => mtimeOf(stamp.path, stamp.link === true) === stamp.mtimeMs)) return false;
 	return !(stored.envelope === null || stored.envelope.configFiles.length === 0) || now >= stored.at && now - stored.at < TTL_MS;
 };
@@ -45,7 +44,6 @@ const readCached = (file) => {
 		return;
 	}
 };
-/** The stored snapshot for a project when it is present and still valid, else `undefined`. Never runs the CLI and never writes. */
 const cachedSnapshot = (projectDir, cacheDir, now = Date.now()) => {
 	if (!ownerOnly(cacheDir, true)) return void 0;
 	const cached = readCached(fileFor(cacheDir, projectDir));
@@ -67,11 +65,6 @@ const defaultCacheDir = () => {
 	}
 	return join(tmpdir(), `okfit-guard-${who}`);
 };
-/**
-* Runs the okfit CLI with `args`, resolved as the hooks do: $OKFIT_CLI_CMD (word-split),
-* <projectDir>/node_modules/.bin/okfit, then `okfit` on PATH. A non-zero exit still returns what was printed;
-* `undefined` when the CLI could not run at all (not found, timed out, printed nothing).
-*/
 const runCli = (projectDir, env, args, timeoutMs) => {
 	try {
 		const override = env.OKFIT_CLI_CMD;
@@ -88,7 +81,7 @@ const runCli = (projectDir, env, args, timeoutMs) => {
 				stdout: execFileSync(program, [...lead, ...args], {
 					cwd: projectDir,
 					env,
-					timeout: timeoutMs,
+					timeout: Math.max(1, timeoutMs),
 					maxBuffer: 16777216,
 					stdio: [
 						"ignore",
@@ -111,12 +104,7 @@ const runCli = (projectDir, env, args, timeoutMs) => {
 		return;
 	}
 };
-/** Whether `inside` (a `path.relative` result) names something strictly beneath its base. */
 const isBeneath = (inside) => inside !== "" && inside !== ".." && !inside.startsWith(`..${sep}`) && !isAbsolute(inside);
-/**
-* The bytes of `file` (checkout-relative) when it is a regular file, not a link, of at most 2 MiB, whose real path lies
-* inside the checkout's real path; otherwise `undefined`. Never follows a link out and never opens a FIFO or device.
-*/
 const readContained = (dir, file) => {
 	try {
 		const absolute = resolve(dir, file);
@@ -130,11 +118,6 @@ const readContained = (dir, file) => {
 	}
 };
 const sha256 = (data) => createHash("sha256").update(data).digest("hex");
-/**
-* A digest of what a submit would send: the sorted `checkout:path` lines, each followed by the sha256 of that file's
-* content when `read` returns it. A path `read` declines (unreadable, a link, not a regular file, too big, outside the
-* checkout) and a checkout with no directory keep their line and contribute no content hash.
-*/
 const fingerprint = (items, projectDir, read = readContained) => {
 	const lines = items.flatMap((item) => {
 		const dir = item.path === void 0 ? void 0 : resolve(projectDir, item.path);
@@ -149,7 +132,6 @@ const fingerprint = (items, projectDir, read = readContained) => {
 // src/stop/main.ts
 const ALLOW = { decision: "allow" };
 const reasonFor = (checkout) => `okfit: ${checkout} has unsubmitted knowledge edits. Finish the okf-finalize sweep and run \`okfit bundles submit --topic <slug> --title <text>\`.`;
-/** Allow the stop, or block it once per distinct set of unsubmitted edits. Never throws: anything unexpected is an allow. */
 const decideStop = (request, deps) => {
 	try {
 		if (request.stop_hook_active) return ALLOW;
@@ -183,7 +165,6 @@ const decideStop = (request, deps) => {
 	}
 };
 const CHECK_SCHEMA = "okfit.bundles.submit/1";
-/** Outcomes that need no word on stderr: a candidate that is simply not one, or a repository with no `[contribute]`. */
 const QUIET_REFUSALS = /* @__PURE__ */ new Set([
 	"no-contribute",
 	"read-only",
@@ -196,12 +177,6 @@ const NOTED = /* @__PURE__ */ new Set([
 	"invalid",
 	"failed"
 ]);
-/**
-* The would-submit rows of a `okfit bundles submit --check --format json` document. In check mode a would-submit
-* outcome is `submitted` with no `pr` and no `branch`; a conflict, invalid tree, failure or a real refusal is noted and
-* skipped; every other outcome has nothing to remind about. `undefined` for anything that is not the document (an
-* error envelope included).
-*/
 const readOutcomes = (value, note) => {
 	if (!isRecord(value) || value.schema !== CHECK_SCHEMA || !Array.isArray(value.outcomes)) return void 0;
 	const rows = [];
@@ -221,14 +196,12 @@ const readOutcomes = (value, note) => {
 	}
 	return rows;
 };
-/** The state file of a session: its id flattened to a safe name, plus a short hash of the raw id so two ids never share one. */
 const safeSessionFile = (dir, sessionId) => {
 	const name = sessionId.replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 64);
 	const tag = createHash("sha256").update(sessionId).digest("hex").slice(0, 12);
 	return join(dir, `${name === "" ? "_" : name}-${tag}.json`);
 };
 const STALE_MS = 2592e6;
-/** Removes state files nobody has touched in 30 days. Best effort. */
 const prune = (dir) => {
 	try {
 		const cutoff = Date.now() - STALE_MS;
@@ -241,7 +214,6 @@ const prune = (dir) => {
 		}
 	} catch {}
 };
-/** Session state in files under `dir`, one per session, written owner-only (exclusively, then renamed into place). */
 const fileState = (dir) => ({
 	read: (sessionId) => {
 		try {
@@ -266,7 +238,6 @@ const fileState = (dir) => ({
 		prune(dir);
 	}
 });
-/** `<user state dir>/okfit/stop-remind`: $XDG_STATE_HOME when absolute, else ~/.local/state. */
 const defaultStateDir = (env) => {
 	const xdg = env.XDG_STATE_HOME;
 	const base = xdg !== void 0 && isAbsolute(xdg) ? xdg : join(homedir(), ".local", "state");
@@ -321,7 +292,6 @@ const run = async () => {
 	}
 	stdout.write(`${JSON.stringify(verdict)}\n`);
 };
-/** True when this module is the script node was started on, not merely imported (by a test). */
 const isEntry = () => {
 	const entry = process.argv[1];
 	if (entry === void 0) return false;

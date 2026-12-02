@@ -1,0 +1,8935 @@
+import { isAbsolute, posix, resolve as resolve$1 } from "node:path";
+import { stdin, stdout } from "node:process";
+// src/guard/roots.ts
+const isRecord = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+// ../node_modules/.pnpm/effect@4.1.7/node_modules/effect/dist/Pipeable.js
+const pipeArguments = (self, args) => {
+	switch (args.length) {
+		case 0: return self;
+		case 1: return args[0](self);
+		case 2: return args[1](args[0](self));
+		case 3: return args[2](args[1](args[0](self)));
+		case 4: return args[3](args[2](args[1](args[0](self))));
+		case 5: return args[4](args[3](args[2](args[1](args[0](self)))));
+		case 6: return args[5](args[4](args[3](args[2](args[1](args[0](self))))));
+		case 7: return args[6](args[5](args[4](args[3](args[2](args[1](args[0](self)))))));
+		case 8: return args[7](args[6](args[5](args[4](args[3](args[2](args[1](args[0](self))))))));
+		case 9: return args[8](args[7](args[6](args[5](args[4](args[3](args[2](args[1](args[0](self)))))))));
+		default: {
+			let ret = self;
+			for (let i = 0, len = args.length; i < len; i++) ret = args[i](ret);
+			return ret;
+		}
+	}
+};
+const Prototype$1 = { pipe() {
+	return pipeArguments(this, arguments);
+} };
+const Class$2 = /*#__PURE__*/ function() {
+	function PipeableBase() {}
+	PipeableBase.prototype = Prototype$1;
+	return PipeableBase;
+}();
+// ../node_modules/.pnpm/effect@4.1.7/node_modules/effect/dist/Function.js
+const dual = function(arity, body) {
+	if (typeof arity === "function") return function() {
+		return arity(arguments) ? body.apply(this, arguments) : (self) => body(self, ...arguments);
+	};
+	switch (arity) {
+		case 0:
+		case 1: throw new RangeError(`Invalid arity ${arity}`);
+		case 2: return function(a, b) {
+			if (arguments.length >= 2) return body(a, b);
+			return function(self) {
+				return body(self, a);
+			};
+		};
+		case 3: return function(a, b, c) {
+			if (arguments.length >= 3) return body(a, b, c);
+			return function(self) {
+				return body(self, a, b);
+			};
+		};
+		default: return function() {
+			if (arguments.length >= arity) return body.apply(this, arguments);
+			const args = arguments;
+			return function(self) {
+				return body(self, ...args);
+			};
+		};
+	}
+};
+const identity = (a) => a;
+const constant = (value) => () => value;
+const constTrue = /*#__PURE__*/ constant(true);
+const constFalse = /*#__PURE__*/ constant(false);
+const constUndefined = /*#__PURE__*/ constant(void 0);
+const constVoid = constUndefined;
+function memoize(f) {
+	const cache = /* @__PURE__ */ new WeakMap();
+	return (a) => {
+		const cached = cache.get(a);
+		if (cached !== void 0) return cached;
+		const result = f(a);
+		cache.set(a, result);
+		return result;
+	};
+}
+function memoizeIdempotent(f) {
+	const cache = /* @__PURE__ */ new WeakMap();
+	return (a) => {
+		const cached = cache.get(a);
+		if (cached !== void 0) return cached;
+		const result = f(a);
+		cache.set(a, result);
+		if (result !== a) cache.set(result, result);
+		return result;
+	};
+}
+// ../node_modules/.pnpm/effect@4.1.7/node_modules/effect/dist/internal/equal.js
+const errorSiteKeys = [
+	"line",
+	"column",
+	"sourceURL",
+	"originalLine",
+	"originalColumn"
+];
+const ownKeys = (obj) => {
+	const names = Object.getOwnPropertyNames(obj);
+	const syms = Object.getOwnPropertySymbols(obj);
+	return syms.length > 0 ? [...names, ...syms] : names;
+};
+const getAllObjectKeys = (obj) => {
+	const own = ownKeys(obj);
+	const proto = Object.getPrototypeOf(obj);
+	if (proto === Object.prototype || proto === null) return own;
+	const keys = new Set(own);
+	if (obj instanceof Error) {
+		keys.delete("stack");
+		for (const key of errorSiteKeys) if (!Object.prototype.propertyIsEnumerable.call(obj, key)) keys.delete(key);
+	}
+	let current = proto;
+	while (current !== null && current !== Object.prototype) {
+		for (const key of ownKeys(current)) keys.add(key);
+		current = Object.getPrototypeOf(current);
+	}
+	if (typeof obj.constructor === "function" && proto === obj.constructor.prototype) keys.delete("constructor");
+	return keys;
+};
+const byReferenceInstances = /*#__PURE__*/ new WeakSet();
+const objectKind = (u) => Array.isArray(u) ? 5 : ArrayBuffer.isView(u) ? u instanceof DataView ? 7 : 6 : Object.getPrototypeOf(u) === Object.prototype ? 0 : u instanceof Date ? 1 : u instanceof RegExp ? 2 : u instanceof Map ? 3 : u instanceof Set ? 4 : u instanceof ArrayBuffer ? 8 : typeof SharedArrayBuffer !== "undefined" && u instanceof SharedArrayBuffer ? 9 : 0;
+const toBytes = (u, kind) => {
+	try {
+		return kind === 7 ? new Uint8Array(u.buffer, u.byteOffset, u.byteLength) : new Uint8Array(u);
+	} catch {
+		return;
+	}
+};
+let backEdges = 0;
+const addBackEdge = () => {
+	backEdges++;
+};
+const hashCache = /*#__PURE__*/ new WeakMap();
+const mix = (h) => {
+	h ^= h >>> 16;
+	h = Math.imul(h, 0x85ebca6b);
+	h ^= h >>> 13;
+	h = Math.imul(h, 0xc2b2ae35);
+	return h ^ h >>> 16;
+};
+const combine$1 = (self, b) => mix(Math.imul(self, 0x9e3779b1) + Math.imul(b, 0x85ebca6b));
+// ../node_modules/.pnpm/effect@4.1.7/node_modules/effect/dist/internal/predicate.js
+const hasProperty$1 = (self, property) => (typeof self === "object" && self !== null || typeof self === "function") && property in self;
+// ../node_modules/.pnpm/effect@4.1.7/node_modules/effect/dist/Hash.js
+const symbol$1 = "~effect/Hash";
+const hash = (self) => {
+	switch (typeof self) {
+		case "number": return number$1(self);
+		case "bigint": return string$1(self.toString(10));
+		case "string": return string$1(self);
+		case "function":
+		case "object": {
+			if (self === null) break;
+			const kind = objectKind(self);
+			if (kind === 1) {
+				if (Number.isNaN(self.getTime())) return string$1("Invalid Date");
+				return string$1(self.toISOString());
+			} else if (kind === 2) return string$1(self.toString());
+			else {
+				if (byReferenceInstances.has(self)) return random$1(self);
+				const cached = hashCache.get(self);
+				if (cached !== void 0) return cached;
+				if (visitedObjects.has(self)) {
+					addBackEdge();
+					return string$1("[Circular]");
+				}
+				visitedObjects.add(self);
+				const seen = backEdges;
+				let h;
+				try {
+					if (isHash(self)) h = self[symbol$1]();
+					else if (typeof self === "function") h = random$1(self);
+					else if (kind >= 7) {
+						const bytes = toBytes(self, kind);
+						h = bytes === void 0 ? random$1(self) : hashIndexed(bytes);
+					} else if (kind >= 5) h = hashIndexed(self);
+					else if (kind === 3) h = hashUnordered(mapSeed, self, hashMapEntry);
+					else if (kind === 4) h = hashUnordered(setSeed, self, hashSetElement);
+					else h = structure(self);
+				} finally {
+					visitedObjects.delete(self);
+				}
+				if (seen === backEdges) hashCache.set(self, h);
+				return h;
+			}
+		}
+	}
+	return optimize(mix(string$1(String(self))));
+};
+const random$1 = (self) => {
+	let h = randomHashCache.get(self);
+	if (h === void 0) randomHashCache.set(self, h = optimize(Math.random() * 4294967296 | 0));
+	return h;
+};
+const combine = /*#__PURE__*/ dual(2, combine$1);
+const optimize = (n) => n & 0xbfffffff | n >>> 1 & 0x40000000;
+const isHash = (u) => hasProperty$1(u, "~effect/Hash") && typeof u["~effect/Hash"] === "function";
+const float64 = /*#__PURE__*/ new DataView(/*#__PURE__*/ new ArrayBuffer(8));
+const number$1 = (n) => {
+	const h = n | 0;
+	if (h === n) return optimize(h);
+	float64.setFloat64(0, n !== n ? NaN : n);
+	return optimize(combine$1(float64.getInt32(0), float64.getInt32(4)));
+};
+const string$1 = (str) => {
+	let h = 5381, i = str.length;
+	while (i) h = h * 33 ^ str.charCodeAt(--i);
+	return optimize(h);
+};
+const structureKeys = (o, keys) => hashUnordered(12289, keys, (key) => combine$1(hash(key), hash(o[key])));
+const structure = (o) => structureKeys(o, getAllObjectKeys(o));
+const hashUnordered = (seed, iter, f) => {
+	let h = seed;
+	for (const element of iter) h ^= f(element);
+	return optimize(h);
+};
+const array = (arr) => {
+	let h = 6151;
+	for (const element of arr) h = combine$1(h, hash(element));
+	return optimize(h);
+};
+const hashIndexed = (arr) => {
+	let h = 6151;
+	for (let i = 0; i < arr.length; i++) h = combine$1(h, hash(arr[i]));
+	return optimize(h);
+};
+const mapSeed = /*#__PURE__*/ string$1("Map");
+const setSeed = /*#__PURE__*/ string$1("Set");
+const hashMapEntry = ([k, v]) => combine$1(hash(k), hash(v));
+const hashSetElement = (element) => combine$1(setSeed, hash(element));
+const randomHashCache = /*#__PURE__*/ new WeakMap();
+const visitedObjects = /*#__PURE__*/ new WeakSet();
+// ../node_modules/.pnpm/effect@4.1.7/node_modules/effect/dist/Equal.js
+const symbol = "~effect/Equal";
+function equals$1() {
+	if (arguments.length === 1) return (self) => compareBoth(self, arguments[0]);
+	return compareBoth(arguments[0], arguments[1]);
+}
+function compareBoth(self, that) {
+	if (self == null || that == null) return self === that;
+	const selfType = typeof self;
+	if (selfType !== "object" && selfType !== "function") return self === that || self !== self && that !== that;
+	if (self === that) {
+		if (pathLeft.length > 0 && !hashCache.has(self)) hash(self);
+		return true;
+	}
+	if (selfType !== typeof that || byReferenceInstances.has(self) || byReferenceInstances.has(that)) return false;
+	return compareObjects(self, that);
+}
+function compareObjects(self, that) {
+	const depth = pathLeft.length;
+	const prev = seen.get(self);
+	if (prev === that) return true;
+	let known;
+	if (!depth || prev !== void 0) {
+		known = results.get(self);
+		const cached = known?.get(that);
+		if (cached !== void 0) return cached;
+	}
+	let revisited = false;
+	for (let i = depth; i-- > 0;) {
+		const sameLeft = pathLeft[i] === self;
+		if (sameLeft || pathRight[i] === that) {
+			addBackEdge();
+			if (sameLeft && pathRight[i] === that) return true;
+			revisited = true;
+		}
+	}
+	if (revisited && hash(self) !== hash(that)) return false;
+	const seenBack = backEdges;
+	pathLeft.push(self);
+	pathRight.push(that);
+	let result;
+	try {
+		result = compareStructure(self, that);
+	} finally {
+		pathLeft.pop();
+		pathRight.pop();
+		if (!depth) seen.clear();
+	}
+	if (seenBack !== backEdges) return result && hash(self) === hash(that);
+	if (depth && prev === void 0) {
+		if (result) seen.set(self, that);
+	} else {
+		if (!known) results.set(self, known = /* @__PURE__ */ new WeakMap());
+		known.set(that, result);
+	}
+	return result;
+}
+const pathLeft = [];
+const pathRight = [];
+const seen = /*#__PURE__*/ new Map();
+const results = /*#__PURE__*/ new WeakMap();
+function compareStructure(self, that) {
+	const selfHash = hashCache.get(self);
+	if (selfHash !== void 0 && selfHash !== (hashCache.get(that) ?? selfHash)) return false;
+	const kind = objectKind(self);
+	if (kind === 1 || kind === 2) {
+		if (objectKind(that) !== kind) return false;
+		if (kind === 2) return self.toString() === that.toString();
+		if (hash(self) !== hash(that)) return false;
+		const a = self.getTime();
+		const b = that.getTime();
+		return a === b || a !== a && b !== b;
+	}
+	const bothEquals = isEqual(self);
+	if (bothEquals !== isEqual(that) || typeof self === "function" && !bothEquals) return false;
+	if ((bothEquals || isHash(self) || isHash(that)) && hash(self) !== hash(that)) return false;
+	if (bothEquals) return self[symbol](that);
+	if (kind !== objectKind(that)) return false;
+	if (kind >= 7) {
+		const selfBytes = toBytes(self, kind);
+		const thatBytes = toBytes(that, kind);
+		return selfBytes !== void 0 && thatBytes !== void 0 && compareTypedArrays(selfBytes, thatBytes);
+	} else if (kind === 5) return compareArrays(self, that);
+	else if (kind === 6) return self.byteLength === that.byteLength && compareTypedArrays(self, that);
+	else if (kind === 3) return self.size === that.size && compareHashed(self, that, entryHash, equalEntries);
+	else if (kind === 4) return self.size === that.size && compareHashed(self, that, hash, compareBoth);
+	return compareRecords(self, that);
+}
+function compareArrays(self, that) {
+	if (self.length !== that.length) return false;
+	for (let i = 0; i < self.length; i++) if (!compareBoth(self[i], that[i])) return false;
+	return true;
+}
+function compareTypedArrays(self, that) {
+	if (self.length !== that.length) return false;
+	for (let i = 0; i < self.length; i++) if (self[i] !== that[i]) return false;
+	return true;
+}
+function compareRecords(self, that) {
+	const selfKeys = getAllObjectKeys(self);
+	const thatKeys = getAllObjectKeys(that);
+	const thatIsSet = thatKeys instanceof Set;
+	if ((selfKeys instanceof Set ? selfKeys.size : selfKeys.length) !== (thatIsSet ? thatKeys.size : thatKeys.length)) return false;
+	for (const key of selfKeys) if (!(thatIsSet ? thatKeys.has(key) : Object.hasOwn(that, key)) || !compareBoth(self[key], that[key])) return false;
+	return true;
+}
+function compareHashed(self, that, hashOf, equivalent) {
+	const groups = /* @__PURE__ */ new Map();
+	let remaining = 0;
+	for (const item of that) {
+		const h = hashOf(item);
+		const group = groups.get(h);
+		if (group) group.push(item);
+		else groups.set(h, [item]);
+		remaining++;
+	}
+	outer: for (const item of self) {
+		const group = groups.get(hashOf(item));
+		if (group) {
+			for (let i = 0; i < group.length; i++) if (equivalent(item, group[i])) {
+				group[i] = group[group.length - 1];
+				group.pop();
+				remaining--;
+				continue outer;
+			}
+		}
+		return false;
+	}
+	return remaining === 0;
+}
+const entryHash = (entry) => hash(entry[0]);
+const equalEntries = (self, that) => compareBoth(self[0], that[0]) && compareBoth(self[1], that[1]);
+const isEqual = (u) => hasProperty$1(u, "~effect/Equal") && typeof u["~effect/Equal"] === "function";
+// ../node_modules/.pnpm/effect@4.1.7/node_modules/effect/dist/internal/record.js
+function ownEnumerableKeys(self) {
+	const keys = Object.keys(self);
+	for (const key of Object.getOwnPropertySymbols(self)) if (Object.prototype.propertyIsEnumerable.call(self, key)) keys.push(key);
+	return keys;
+}
+function assignProperty(self, key, value) {
+	if (key === "__proto__") Object.defineProperty(self, key, {
+		value,
+		writable: true,
+		enumerable: true,
+		configurable: true
+	});
+	else self[key] = value;
+}
+function assignProperties(self, source) {
+	if (!Object.hasOwn(source, "__proto__")) {
+		Object.assign(self, source);
+		return;
+	}
+	for (const key of ownEnumerableKeys(source)) assignProperty(self, key, source[key]);
+}
+// ../node_modules/.pnpm/effect@4.1.7/node_modules/effect/dist/Predicate.js
+function isString$1(input) {
+	return typeof input === "string";
+}
+function isNumber(input) {
+	return typeof input === "number";
+}
+function isBoolean(input) {
+	return typeof input === "boolean";
+}
+function isFunction(input) {
+	return typeof input === "function";
+}
+function isNotNullish(input) {
+	return input != null;
+}
+function isUnknown(_) {
+	return true;
+}
+function isObjectKeyword(input) {
+	return typeof input === "object" && input !== null || isFunction(input);
+}
+const hasProperty = /*#__PURE__*/ dual(2, hasProperty$1);
+// ../node_modules/.pnpm/effect@4.1.7/node_modules/effect/dist/Redactable.js
+const symbolRedactable = /*#__PURE__*/ Symbol.for("~effect/Redactable");
+const isRedactable = (u) => hasProperty(u, symbolRedactable);
+function redact$2(u) {
+	if (isRedactable(u)) return getRedacted(u);
+	return u;
+}
+function getRedacted(redactable) {
+	return redactable[symbolRedactable](globalThis["~effect/Fiber/currentFiber"]?.context ?? emptyContext$1);
+}
+const currentFiberTypeId = "~effect/Fiber/currentFiber";
+const emptyMap = /*#__PURE__*/ new Map();
+const emptyContext$1 = {
+	"~effect/Context": {},
+	base: emptyMap,
+	depth: 0,
+	mapUnsafe: emptyMap,
+	pipe() {
+		return pipeArguments(this, arguments);
+	}
+};
+// ../node_modules/.pnpm/effect@4.1.7/node_modules/effect/dist/Formatter.js
+function format$1(input, options) {
+	const space = options?.space ?? 0;
+	const ancestors = /* @__PURE__ */ new WeakSet();
+	const gap = !space ? "" : typeof space === "number" ? " ".repeat(space) : space;
+	const ind = (d) => gap.repeat(d);
+	const wrap = (v, body) => {
+		const ctor = v?.constructor;
+		return ctor && ctor !== Object.prototype.constructor && ctor.name ? `${ctor.name}(${body})` : body;
+	};
+	const ownKeys = (o) => {
+		try {
+			return Reflect.ownKeys(o);
+		} catch {
+			return ["[ownKeys threw]"];
+		}
+	};
+	function recur(v, d = 0) {
+		try {
+			return recurUnsafe(v, d);
+		} catch {
+			if (typeof v === "object" && v !== null || typeof v === "function") ancestors.delete(v);
+			return "[inspection threw]";
+		}
+	}
+	function recurUnsafe(v, d = 0) {
+		if (typeof v === "string") return JSON.stringify(v);
+		if (typeof v === "number" || v == null || typeof v === "boolean" || typeof v === "symbol") return String(v);
+		if (typeof v === "bigint") return String(v) + "n";
+		if (typeof v === "object" || typeof v === "function") {
+			if (ancestors.has(v)) return CIRCULAR;
+			ancestors.add(v);
+			let output;
+			if (symbolRedactable in v) output = recur(getRedacted(v), d);
+			else if (Array.isArray(v)) output = !gap || v.length <= 1 ? `[${v.map((x) => recur(x, d)).join(",")}]` : `[\n${ind(d + 1)}${v.map((x) => recur(x, d + 1)).join(",\n" + ind(d + 1))}\n${ind(d)}]`;
+			else if (v instanceof Date) output = formatDate(v);
+			else if (!options?.ignoreToString && hasProperty$1(v, "toString") && typeof v["toString"] === "function" && v["toString"] !== Object.prototype.toString && v["toString"] !== Array.prototype.toString) {
+				const s = safeToString(v);
+				output = v instanceof Error && v.cause !== void 0 ? `${s} (cause: ${recur(v.cause, d)})` : s;
+			} else if (Symbol.iterator in v) output = `${v.constructor.name}(${recur(Array.from(v), d)})`;
+			else {
+				const keys = ownKeys(v);
+				if (!gap || keys.length <= 1) {
+					const body = `{${keys.map((k) => `${formatPropertyKey(k)}:${recur(safeGet(v, k), d)}`).join(",")}}`;
+					output = wrap(v, body);
+				} else {
+					const body = `{\n${keys.map((k) => `${ind(d + 1)}${formatPropertyKey(k)}: ${recur(safeGet(v, k), d + 1)}`).join(",\n")}\n${ind(d)}}`;
+					output = wrap(v, body);
+				}
+			}
+			ancestors.delete(v);
+			return output;
+		}
+		return String(v);
+	}
+	return recur(input, 0);
+}
+const CIRCULAR = "[Circular]";
+function formatPropertyKey(name) {
+	return typeof name === "string" ? JSON.stringify(name) : String(name);
+}
+function formatDate(date) {
+	try {
+		return date.toISOString();
+	} catch {
+		return "Invalid Date";
+	}
+}
+function safeToString(input) {
+	try {
+		const s = input.toString();
+		return typeof s === "string" ? s : String(s);
+	} catch {
+		return "[toString threw]";
+	}
+}
+function safeGet(input, key) {
+	try {
+		return input[key];
+	} catch {
+		return "[property access threw]";
+	}
+}
+// ../node_modules/.pnpm/effect@4.1.7/node_modules/effect/dist/Inspectable.js
+const NodeInspectSymbol = /*#__PURE__*/ Symbol.for("nodejs.util.inspect.custom");
+const toJson = (input) => {
+	try {
+		input = redact$2(input);
+		if (hasProperty(input, "toJSON") && isFunction(input["toJSON"]) && input["toJSON"].length === 0) return input.toJSON();
+		else if (Array.isArray(input)) return input.map(toJson);
+		return input;
+	} catch {
+		return "[toJSON threw]";
+	}
+};
+const BaseProto = {
+	toJSON() {
+		return toJson(this);
+	},
+	[NodeInspectSymbol]() {
+		return this.toJSON();
+	},
+	toString() {
+		return format$1(this.toJSON());
+	}
+};
+// ../node_modules/.pnpm/effect@4.1.7/node_modules/effect/dist/internal/stackTraceLimit.js
+const isStackTraceLimitWritable = () => {
+	const desc = Object.getOwnPropertyDescriptor(Error, "stackTraceLimit");
+	if (desc === void 0) return Object.isExtensible(Error);
+	return Object.hasOwn(desc, "writable") ? desc.writable === true : desc.set !== void 0;
+};
+const canWriteStackTraceLimit = /*#__PURE__*/ isStackTraceLimitWritable();
+const getStackTraceLimit = () => Error.stackTraceLimit;
+const setStackTraceLimit = (value) => {
+	if (canWriteStackTraceLimit) Error.stackTraceLimit = value;
+};
+// ../node_modules/.pnpm/effect@4.1.7/node_modules/effect/dist/Utils.js
+var SingleShotGen = class {
+	constructor(self) {
+		this.value = self;
+		this.done = false;
+	}
+	next(a) {
+		if (this.done) {
+			this.value = a;
+			return this;
+		}
+		this.done = true;
+		return {
+			value: this.value,
+			done: false
+		};
+	}
+};
+const pickInternalCall = () => {
+	const InternalTypeId = "~effect/Utils/internal";
+	const standard = { [InternalTypeId]: (body) => {
+		return body();
+	} };
+	const forced = { [InternalTypeId]: (body) => {
+		try {
+			return body();
+		} finally {}
+	} };
+	const limit = getStackTraceLimit();
+	if (limit === 0) return forced[InternalTypeId];
+	setStackTraceLimit(2);
+	const error = standard[InternalTypeId](() => /* @__PURE__ */ new Error());
+	setStackTraceLimit(limit);
+	return error.stack?.includes(InternalTypeId) === true ? standard[InternalTypeId] : forced[InternalTypeId];
+};
+const internalCall = /*#__PURE__*/ pickInternalCall();
+// ../node_modules/.pnpm/effect@4.1.7/node_modules/effect/dist/internal/core.js
+const EffectTypeId = `~effect/Effect`;
+const ExitTypeId = `~effect/Exit`;
+const effectVariance = {
+	_A: identity,
+	_E: identity,
+	_R: identity
+};
+const identifier = `${EffectTypeId}/identifier`;
+const args = `${EffectTypeId}/args`;
+const evaluate = `${EffectTypeId}/evaluate`;
+const contA = `${EffectTypeId}/successCont`;
+const contE = `${EffectTypeId}/failureCont`;
+const contAll = `${EffectTypeId}/ensureCont`;
+const Yield = /*#__PURE__*/ Symbol.for("effect/Effect/Yield");
+const PipeInspectableProto = {
+	pipe() {
+		return pipeArguments(this, arguments);
+	},
+	toJSON() {
+		return { ...this };
+	},
+	toString() {
+		return format$1(this.toJSON(), {
+			ignoreToString: true,
+			space: 2
+		});
+	},
+	[NodeInspectSymbol]() {
+		return this.toJSON();
+	}
+};
+const EffectProto = {
+	[EffectTypeId]: effectVariance,
+	...PipeInspectableProto,
+	[Symbol.iterator]() {
+		return new SingleShotGen(this);
+	}
+};
+const isEffect = (u) => hasProperty$1(u, EffectTypeId);
+const isExit = (u) => hasProperty$1(u, ExitTypeId);
+const CauseTypeId = "~effect/Cause";
+const CauseReasonTypeId = "~effect/Cause/Reason";
+const isCause = (self) => hasProperty$1(self, CauseTypeId);
+var CauseImpl = class {
+	constructor(failures) {
+		this[CauseTypeId] = CauseTypeId;
+		this.reasons = failures;
+	}
+	pipe() {
+		return pipeArguments(this, arguments);
+	}
+	toJSON() {
+		return {
+			_id: "Cause",
+			reasons: this.reasons.map((f) => f.toJSON())
+		};
+	}
+	toString() {
+		return `Cause(${format$1(this.reasons)})`;
+	}
+	[NodeInspectSymbol]() {
+		return this.toJSON();
+	}
+	[symbol](that) {
+		return isCause(that) && this.reasons.length === that.reasons.length && this.reasons.every((e, i) => equals$1(e, that.reasons[i]));
+	}
+	[symbol$1]() {
+		return array(this.reasons);
+	}
+};
+const annotationsMap = /*#__PURE__*/ new WeakMap();
+const annotateReasonMap = (reason, annotations, options) => {
+	if (annotations.size === 0) return reason;
+	const overwrite = options?.overwrite === true;
+	const newAnnotations = new Map(reason.annotations);
+	for (const [key, value] of annotations) if (overwrite || !newAnnotations.has(key)) newAnnotations.set(key, value);
+	if (!overwrite && newAnnotations.size === reason.annotations.size) return reason;
+	const self = Object.assign(Object.create(Object.getPrototypeOf(reason)), reason);
+	self.annotations = newAnnotations;
+	return self;
+};
+var ReasonBase = class {
+	constructor(_tag, annotations, originalError) {
+		if (annotations !== constEmptyAnnotations && typeof originalError === "object" && originalError !== null && annotations.size > 0) {
+			const prevAnnotations = annotationsMap.get(originalError);
+			if (prevAnnotations) annotations = new Map([...prevAnnotations, ...annotations]);
+			annotationsMap.set(originalError, annotations);
+		}
+		this[CauseReasonTypeId] = CauseReasonTypeId;
+		this.annotations = annotations;
+		this._tag = _tag;
+	}
+	annotate(annotations, options) {
+		return annotateReasonMap(this, annotations.mapUnsafe, options);
+	}
+	pipe() {
+		return pipeArguments(this, arguments);
+	}
+	[NodeInspectSymbol]() {
+		return this.toString();
+	}
+};
+const constEmptyAnnotations = /*#__PURE__*/ new Map();
+var Fail = class extends ReasonBase {
+	constructor(error, annotations = constEmptyAnnotations) {
+		super("Fail", annotations, error);
+		this.error = error;
+	}
+	toString() {
+		return `Fail(${format$1(this.error)})`;
+	}
+	toJSON() {
+		return {
+			_tag: "Fail",
+			error: this.error
+		};
+	}
+	[symbol](that) {
+		return isFailReason$1(that) && equals$1(this.error, that.error) && equals$1(this.annotations, that.annotations);
+	}
+	[symbol$1]() {
+		const error = hash(this.error);
+		return combine$1(combine$1(hash(this.annotations), error), string$1(this._tag));
+	}
+};
+const causeFromReasons = (reasons) => new CauseImpl(reasons);
+const dedupeReasons = (self, that) => {
+	const buckets = /* @__PURE__ */ new Map();
+	const out = [];
+	for (const reason of self.concat(that)) {
+		const hash$2 = hash(reason);
+		const bucket = buckets.get(hash$2);
+		if (bucket === void 0) buckets.set(hash$2, [reason]);
+		else if (bucket.some((previous) => equals$1(previous, reason))) continue;
+		else bucket.push(reason);
+		out.push(reason);
+	}
+	return out;
+};
+const causeCombine = /*#__PURE__*/ dual(2, (self, that) => {
+	if (self.reasons.length === 0) return that;
+	else if (that.reasons.length === 0) return self;
+	const newCause = new CauseImpl(dedupeReasons(self.reasons, that.reasons));
+	return equals$1(self, newCause) ? self : newCause;
+});
+const causeAddInterrupts = (self, interrupts) => {
+	const reasons = self.reasons.slice();
+	for (const reason of interrupts.reasons) if (isInterruptReason(reason) && !reasons.some((r) => isInterruptReason(r) && r.fiberId === reason.fiberId && r.annotations === reason.annotations)) reasons.push(reason);
+	return reasons.length === self.reasons.length ? self : new CauseImpl(reasons);
+};
+const causeFail = (error) => new CauseImpl([new Fail(error)]);
+var Die = class extends ReasonBase {
+	constructor(defect, annotations = constEmptyAnnotations) {
+		super("Die", annotations, defect);
+		this.defect = defect;
+	}
+	toString() {
+		return `Die(${format$1(this.defect)})`;
+	}
+	toJSON() {
+		return {
+			_tag: "Die",
+			defect: this.defect
+		};
+	}
+	[symbol](that) {
+		return isDieReason(that) && equals$1(this.defect, that.defect) && equals$1(this.annotations, that.annotations);
+	}
+	[symbol$1]() {
+		const defect = hash(this.defect);
+		return combine$1(combine$1(hash(this.annotations), defect), string$1(this._tag));
+	}
+};
+const causeDie = (defect) => new CauseImpl([new Die(defect)]);
+const contextMaker = {};
+const causeAnnotateMap = (self, annotations, options, context) => {
+	if (annotations.size === 0) return self;
+	return new CauseImpl(self.reasons.map((f) => f.annotate === ReasonBase.prototype.annotate ? annotateReasonMap(f, annotations, options) : f.annotate(context ?? contextMaker.makeUnsafe(annotations), options)));
+};
+const isFailReason$1 = (self) => self._tag === "Fail";
+const isDieReason = (self) => self._tag === "Die";
+const isInterruptReason = (self) => self._tag === "Interrupt";
+function defaultEvaluate(_fiber) {
+	return exitDie(`Effect.evaluate: Not implemented`);
+}
+const makePrimitiveProto = (options) => ({
+	...EffectProto,
+	toJSON() {
+		return {
+			_id: "Effect",
+			op: this[identifier],
+			..."~effect/Effect/args" in this ? { args: this[args] } : void 0
+		};
+	},
+	[identifier]: options.op,
+	[evaluate]: options["~effect/Effect/evaluate"] ?? defaultEvaluate,
+	[contA]: options[contA],
+	[contE]: options[contE],
+	[contAll]: options[contAll]
+});
+const makePrimitive = (options) => {
+	const Proto = makePrimitiveProto(options);
+	const PrimitiveImpl = function(value) {
+		this[args] = value;
+	};
+	PrimitiveImpl.prototype = Proto;
+	return function(value) {
+		return new PrimitiveImpl(value);
+	};
+};
+const makeExit = (options) => {
+	const opHash = string$1(options.op);
+	const Proto = {
+		[ExitTypeId]: ExitTypeId,
+		_tag: options.op,
+		get [options.prop]() {
+			return this[args];
+		},
+		...EffectProto,
+		[identifier]: options.op,
+		[evaluate]: options[evaluate],
+		toString() {
+			return `${options.op}(${format$1(this[args])})`;
+		},
+		toJSON() {
+			return {
+				_id: "Exit",
+				_tag: options.op,
+				[options.prop]: this[args]
+			};
+		},
+		[symbol](that) {
+			return isExit(that) && that._tag === this._tag && equals$1(this["~effect/Effect/args"], that["~effect/Effect/args"]);
+		},
+		[symbol$1]() {
+			return combine$1(opHash, hash(this[args]));
+		}
+	};
+	const ExitPrimitive = function(value) {
+		this[args] = value;
+	};
+	ExitPrimitive.prototype = Proto;
+	return function(value) {
+		return new ExitPrimitive(value);
+	};
+};
+const exitSucceed = /*#__PURE__*/ makeExit({
+	op: "Success",
+	prop: "value",
+	[evaluate](fiber) {
+		const cont = fiber.getCont(contA);
+		return cont ? cont[contA](this[args], fiber, this) : fiber.yieldWith(this);
+	}
+});
+const StackTraceKey = "effect/Cause/StackTrace";
+const InterruptorStackTrace = { key: "effect/Cause/InterruptorStackTrace" };
+const exitFailCause = /*#__PURE__*/ makeExit({
+	op: "Failure",
+	prop: "cause",
+	[evaluate](fiber) {
+		let cause = this[args];
+		let annotated = false;
+		if (fiber.cache.stackFrame) {
+			cause = causeAnnotateMap(cause, /* @__PURE__ */ new Map([[StackTraceKey, fiber.cache.stackFrame]]));
+			annotated = true;
+		}
+		let cont = fiber.getCont(contE);
+		const interruptedCause = fiber._interruptedCause;
+		if (interruptedCause && fiber.interruptible) {
+			let skippedHandler = false;
+			while (cont && fiber.interruptible) {
+				skippedHandler ||= identifier in cont;
+				cont = fiber.getCont(contE);
+			}
+			if (skippedHandler) cause = causeFromReasons(cause.reasons.filter((reason) => reason._tag !== "Fail"));
+			cause = causeAddInterrupts(cause, interruptedCause);
+			annotated = true;
+		}
+		return cont ? cont[contE](cause, fiber, annotated ? void 0 : this) : fiber.yieldWith(annotated ? exitFailCause(cause) : this);
+	}
+});
+const exitFail = (e) => exitFailCause(causeFail(e));
+const exitDie = (defect) => exitFailCause(causeDie(defect));
+const withFiber = /*#__PURE__*/ makePrimitive({
+	op: "WithFiber",
+	[evaluate](fiber) {
+		return this[args](fiber);
+	}
+});
+const YieldableError = /*#__PURE__*/ function() {
+	class YieldableError extends globalThis.Error {}
+	const proto = /*#__PURE__*/ makePrimitiveProto({
+		op: "YieldableError",
+		[evaluate]() {
+			return exitFail(this);
+		}
+	});
+	delete proto.toString;
+	Object.assign(YieldableError.prototype, proto);
+	return YieldableError;
+}();
+const Error$2 = /*#__PURE__*/ function() {
+	const plainArgsSymbol = /*#__PURE__*/ Symbol.for("effect/Data/Error/plainArgs");
+	return class Base extends YieldableError {
+		constructor(args) {
+			super(args?.message, args?.cause ? { cause: args.cause } : void 0);
+			if (args) {
+				assignProperties(this, args);
+				Object.defineProperty(this, plainArgsSymbol, {
+					value: args,
+					enumerable: false
+				});
+			}
+		}
+		toJSON() {
+			return {
+				...this[plainArgsSymbol],
+				...this
+			};
+		}
+	};
+}();
+const TaggedError$1 = (tag) => {
+	class Base extends Error$2 {
+		_tag = tag;
+	}
+	Base.prototype.name = tag;
+	return Base;
+};
+const DoneTypeId = "~effect/Cause/Done";
+const isDone = (u) => hasProperty$1(u, DoneTypeId);
+// ../node_modules/.pnpm/effect@4.1.7/node_modules/effect/dist/Effectable.js
+const Prototype = (options) => makePrimitiveProto({
+	op: options.label,
+	[evaluate]: options.evaluate
+});
+// ../node_modules/.pnpm/effect@4.1.7/node_modules/effect/dist/internal/fiberCachedKeys.js
+const SchedulerKey = "effect/Scheduler";
+const MaxOpsBeforeYieldKey = "effect/Scheduler/MaxOpsBeforeYield";
+const PreventSchedulerYieldKey = "effect/Scheduler/PreventSchedulerYield";
+const TracerKey = "effect/Tracer";
+const ParentSpanKey$1 = "effect/Tracer/ParentSpan";
+const TracerEnabledKey = "effect/References/TracerEnabled";
+const CurrentStackFrameKey = "effect/References/CurrentStackFrame";
+const CurrentLogLevelKey = "effect/References/CurrentLogLevel";
+const MinimumLogLevelKey = "effect/References/MinimumLogLevel";
+const FiberRuntimeMetricsKey = "effect/Metric/FiberRuntimeMetrics";
+const fiberCachedKeys = /*#__PURE__*/ new Set([
+	SchedulerKey,
+	TracerKey,
+	TracerEnabledKey,
+	ParentSpanKey$1,
+	CurrentLogLevelKey,
+	MinimumLogLevelKey,
+	CurrentStackFrameKey,
+	FiberRuntimeMetricsKey,
+	MaxOpsBeforeYieldKey,
+	PreventSchedulerYieldKey
+]);
+// ../node_modules/.pnpm/effect@4.1.7/node_modules/effect/dist/internal/option.js
+const TypeId$16 = "~effect/Option";
+const CommonProto$1 = {
+	[TypeId$16]: { _A: (_) => _ },
+	...PipeInspectableProto,
+	[Symbol.iterator]() {
+		return new SingleShotGen(this);
+	}
+};
+const SomeProto = /*#__PURE__*/ Object.defineProperty(/*#__PURE__*/ Object.assign(/*#__PURE__*/ Object.create(CommonProto$1), {
+	_tag: "Some",
+	_op: "Some",
+	[symbol](that) {
+		return isOption$1(that) && isSome$1(that) && equals$1(this.value, that.value);
+	},
+	[symbol$1]() {
+		return combine(hash(this._tag))(hash(this.value));
+	},
+	toString() {
+		return `some(${format$1(this.value)})`;
+	},
+	toJSON() {
+		return {
+			_id: "Option",
+			_tag: this._tag,
+			value: toJson(this.value)
+		};
+	}
+}), "valueOrUndefined", { get() {
+	return this.value;
+} });
+const NoneHash = /*#__PURE__*/ hash("None");
+const NoneProto = /*#__PURE__*/ Object.assign(/*#__PURE__*/ Object.create(CommonProto$1), {
+	_tag: "None",
+	_op: "None",
+	valueOrUndefined: void 0,
+	[symbol](that) {
+		return isOption$1(that) && isNone$1(that);
+	},
+	[symbol$1]() {
+		return NoneHash;
+	},
+	toString() {
+		return `none()`;
+	},
+	toJSON() {
+		return {
+			_id: "Option",
+			_tag: this._tag
+		};
+	}
+});
+const isOption$1 = (input) => hasProperty(input, TypeId$16);
+const isNone$1 = (fa) => fa._tag === "None";
+const isSome$1 = (fa) => fa._tag === "Some";
+const none$2 = /*#__PURE__*/ Object.create(NoneProto);
+const SomeImpl = function(value) {
+	this.value = value;
+};
+SomeImpl.prototype = SomeProto;
+const some$1 = (value) => new SomeImpl(value);
+// ../node_modules/.pnpm/effect@4.1.7/node_modules/effect/dist/internal/result.js
+const TypeId$15 = "~effect/Result";
+const CommonProto = {
+	[TypeId$15]: {
+		/* v8 ignore next 2 */
+		_A: (_) => _,
+		_E: (_) => _
+	},
+	...PipeInspectableProto,
+	[Symbol.iterator]() {
+		return new SingleShotGen(this);
+	}
+};
+const SuccessProto = /*#__PURE__*/ Object.assign(/*#__PURE__*/ Object.create(CommonProto), {
+	_tag: "Success",
+	_op: "Success",
+	[symbol](that) {
+		return isResult(that) && isSuccess$2(that) && equals$1(this.success, that.success);
+	},
+	[symbol$1]() {
+		return combine(hash(this._tag))(hash(this.success));
+	},
+	toString() {
+		return `success(${format$1(this.success)})`;
+	},
+	toJSON() {
+		return {
+			_id: "Result",
+			_tag: this._tag,
+			success: toJson(this.success)
+		};
+	}
+});
+const FailureProto = /*#__PURE__*/ Object.assign(/*#__PURE__*/ Object.create(CommonProto), {
+	_tag: "Failure",
+	_op: "Failure",
+	[symbol](that) {
+		return isResult(that) && isFailure$1(that) && equals$1(this.failure, that.failure);
+	},
+	[symbol$1]() {
+		return combine(hash(this._tag))(hash(this.failure));
+	},
+	toString() {
+		return `failure(${format$1(this.failure)})`;
+	},
+	toJSON() {
+		return {
+			_id: "Result",
+			_tag: this._tag,
+			failure: toJson(this.failure)
+		};
+	}
+});
+const isResult = (input) => hasProperty(input, TypeId$15);
+const isFailure$1 = (result) => result._tag === "Failure";
+const isSuccess$2 = (result) => result._tag === "Success";
+const FailureImpl = function(failure) {
+	this.failure = failure;
+};
+FailureImpl.prototype = FailureProto;
+const SuccessImpl = function(success) {
+	this.success = success;
+};
+SuccessImpl.prototype = SuccessProto;
+// ../node_modules/.pnpm/effect@4.1.7/node_modules/effect/dist/Order.js
+function make$11(compare) {
+	return (self, that) => self === that ? 0 : compare(self, that);
+}
+const String$5 = /*#__PURE__*/ make$11((self, that) => self < that ? -1 : 1);
+const Number$4 = /*#__PURE__*/ make$11((self, that) => {
+	if (globalThis.Number.isNaN(self) && globalThis.Number.isNaN(that)) return 0;
+	if (globalThis.Number.isNaN(self)) return -1;
+	if (globalThis.Number.isNaN(that)) return 1;
+	return self < that ? -1 : 1;
+});
+const mapInput = /*#__PURE__*/ dual(2, (self, f) => make$11((b1, b2) => self(f(b1), f(b2))));
+const isGreaterThan$1 = (O) => dual(2, (self, that) => O(self, that) === 1);
+// ../node_modules/.pnpm/effect@4.1.7/node_modules/effect/dist/Option.js
+const none$1 = () => none$2;
+const some = some$1;
+const isOption = isOption$1;
+const isNone = isNone$1;
+const isSome = isSome$1;
+const getOrUndefined = /*#__PURE__*/ (/* @__PURE__ */ dual(2, (self, onNone) => isNone(self) ? onNone() : self.value))(constUndefined);
+// ../node_modules/.pnpm/effect@4.1.7/node_modules/effect/dist/Context.js
+const ServiceTypeId = "~effect/Context/Service";
+const Service = function() {
+	function KeyClass() {}
+	const self = KeyClass;
+	Object.setPrototypeOf(self, ServiceProto);
+	const init = (key, options) => {
+		self.key = key;
+		if (options?.defaultValue) {
+			self[ReferenceTypeId] = ReferenceTypeId;
+			self.defaultValue = options.defaultValue;
+		}
+		if (options?.make) self.make = options.make;
+		if (options?.fiberCached) fiberCachedKeys.add(key);
+		return self;
+	};
+	return arguments.length > 0 ? init(arguments[0], arguments[1]) : init;
+};
+const ServiceProto = /*#__PURE__*/ Object.assign({ [ServiceTypeId]: ServiceTypeId }, /*#__PURE__*/ Prototype({
+	label: "Service",
+	evaluate(fiber) {
+		return exitSucceed(get(fiber.context, this));
+	}
+}), {
+	toJSON() {
+		return {
+			_id: "Service",
+			key: this.key
+		};
+	},
+	of(self) {
+		return self;
+	},
+	context(self) {
+		return make$10(this, self);
+	},
+	use(f) {
+		return withFiber((fiber) => f(get(fiber.context, this)));
+	},
+	useSync(f) {
+		return withFiber((fiber) => exitSucceed(f(get(fiber.context, this))));
+	}
+});
+const ReferenceTypeId = "~effect/Context/Reference";
+const TypeId$14 = "~effect/Context";
+const FlattenAfterBaseHits = 8;
+const makeFlat = (cacheRoot, base, maxDepth) => {
+	const self = Object.create(Proto$5);
+	self.cacheRoot = cacheRoot ?? self;
+	self.base = base;
+	self.depth = 0;
+	self.maxDepth = maxDepth;
+	return self;
+};
+const makeOverlay = (cacheRoot, base, overlay, depth, maxDepth) => {
+	const self = Object.create(OverlayProto);
+	self.cacheRoot = cacheRoot ?? self;
+	self.base = base;
+	self.overlay = overlay;
+	self.depth = depth;
+	self._flat = void 0;
+	self.baseHits = 0;
+	self.maxDepth = maxDepth;
+	return self;
+};
+const applyOverlays = (map, overlay) => {
+	if (!overlay) return;
+	applyOverlays(map, overlay.parent);
+	map.set(overlay.key, overlay.value);
+};
+const flatten = (self) => {
+	if (self._flat) return self._flat;
+	if (!self.overlay) return self._flat = self.base;
+	const map = new Map(self.base);
+	applyOverlays(map, self.overlay);
+	return self._flat = map;
+};
+const notFound = /*#__PURE__*/ Symbol();
+const lookup = (self, key) => {
+	const impl = self;
+	if (impl.overlay !== void 0) return overlayLookup(impl, key);
+	const value = impl.base.get(key);
+	return value === void 0 && !impl.base.has(key) ? notFound : value;
+};
+const overlayLookup = (self, key) => {
+	for (let overlay = self.overlay; overlay; overlay = overlay.parent) if (overlay.key === key) return overlay.value;
+	const value = self.base.get(key);
+	if (value === void 0 && !self.base.has(key)) return notFound;
+	if (++self.baseHits >= self.base.size && self.baseHits >= FlattenAfterBaseHits) {
+		self.base = self.mapUnsafe;
+		self.overlay = void 0;
+		self.depth = 0;
+	}
+	return value;
+};
+const makeUnsafe$2 = (mapUnsafe, options) => {
+	const maxDepth = options?.maxDepth;
+	return makeFlat(void 0, mapUnsafe, Number.isInteger(maxDepth) && maxDepth >= 0 ? maxDepth : 8);
+};
+contextMaker.makeUnsafe = (mapUnsafe) => makeFlat(void 0, mapUnsafe, 8);
+const Proto$5 = {
+	get mapUnsafe() {
+		return this.base;
+	},
+	...PipeInspectableProto,
+	[TypeId$14]: { _Services: identity },
+	toJSON() {
+		return {
+			_id: "Context",
+			services: Array.from(this.mapUnsafe, ([key, value]) => ({
+				key,
+				value
+			}))
+		};
+	},
+	[symbol](that) {
+		if (!isContext(that)) return false;
+		const self = this.mapUnsafe;
+		const other = that.mapUnsafe;
+		if (self.size !== other.size) return false;
+		for (const [key, value] of self) if (!other.has(key) || !equals$1(value, other.get(key))) return false;
+		return true;
+	},
+	[symbol$1]() {
+		return number$1(this.mapUnsafe.size);
+	}
+};
+const OverlayProto = /*#__PURE__*/ Object.create(Proto$5, { mapUnsafe: {
+	get() {
+		return flatten(this);
+	},
+	enumerable: true,
+	configurable: true
+} });
+const hasSameCache = (self, that) => self.cacheRoot === that.cacheRoot;
+const isContext = (u) => hasProperty$1(u, TypeId$14);
+const isReference = (u) => !!u[ReferenceTypeId];
+const empty$1 = () => emptyContext;
+const emptyContext = /*#__PURE__*/ makeUnsafe$2(/*#__PURE__*/ new Map());
+const make$10 = (key, service) => makeUnsafe$2(/* @__PURE__ */ new Map([[key.key, service]]));
+const add = /*#__PURE__*/ dual(3, (self, key, service) => addUnsafe(self, key.key, service));
+const addUnsafe = (self, key, service) => {
+	const impl = self;
+	const cacheRoot = fiberCachedKeys.has(key) ? void 0 : impl.cacheRoot;
+	if (impl.depth >= impl.maxDepth) {
+		const map = new Map(impl._flat ?? impl.base);
+		if (!impl._flat) applyOverlays(map, impl.overlay);
+		map.set(key, service);
+		return makeFlat(cacheRoot, map, impl.maxDepth);
+	}
+	return makeOverlay(cacheRoot, impl.base, {
+		key,
+		value: service,
+		parent: impl.overlay
+	}, impl.depth + 1, impl.maxDepth);
+};
+const getOrUndefinedUnsafe = (self, key) => {
+	const value = lookup(self, key);
+	return value === notFound ? void 0 : value;
+};
+const getUnsafe = /*#__PURE__*/ dual(2, (self, service) => {
+	const value = lookup(self, service.key);
+	if (value === notFound) {
+		if (isReference(service)) return getDefaultValue(service);
+		throw serviceNotFoundError(service);
+	}
+	return value;
+});
+const get = getUnsafe;
+const defaultValueCacheKey = "~effect/Context/defaultValue";
+const getDefaultValue = (ref) => {
+	if (defaultValueCacheKey in ref) return ref[defaultValueCacheKey];
+	return ref[defaultValueCacheKey] = ref.defaultValue();
+};
+const getReferenceUnsafe = (self, ref) => {
+	const value = lookup(self, ref.key);
+	return value === notFound ? getDefaultValue(ref) : value;
+};
+const serviceNotFoundError = (service) => {
+	const error = /* @__PURE__ */ new Error(`Service not found${service.key ? `: ${String(service.key)}` : ""}`);
+	if (error.stack) {
+		const lines = error.stack.split("\n");
+		lines.splice(1, 3);
+		error.stack = lines.join("\n");
+	}
+	return error;
+};
+const Reference = Service;
+// ../node_modules/.pnpm/effect@4.1.7/node_modules/effect/dist/internal/array.js
+const isArrayNonEmpty$1 = (self) => self.length > 0;
+globalThis.Array.isArray;
+const isArrayNonEmpty = isArrayNonEmpty$1;
+const isReadonlyArrayNonEmpty = isArrayNonEmpty$1;
+const empty = () => [];
+const map$2 = /*#__PURE__*/ dual(2, (self, f) => self.map(f));
+// ../node_modules/.pnpm/effect@4.1.7/node_modules/effect/dist/Duration.js
+const TypeId$13 = "~effect/Duration";
+const bigint0$2 = /*#__PURE__*/ BigInt(0);
+const bigint1$1 = /*#__PURE__*/ BigInt(1);
+const bigint2 = /*#__PURE__*/ BigInt(2);
+const bigint10$1 = /*#__PURE__*/ BigInt(10);
+const bigint1e3 = /*#__PURE__*/ BigInt(1e3);
+const bigint1e6 = /*#__PURE__*/ BigInt(1e6);
+const bigint1e9 = /*#__PURE__*/ BigInt(1e9);
+const bigintNanosPerMinute = /*#__PURE__*/ BigInt(6e10);
+const bigintNanosPerHour = /*#__PURE__*/ BigInt(36e11);
+const bigintNanosPerDay = /*#__PURE__*/ BigInt(864e11);
+const bigintNanosPerWeek = /*#__PURE__*/ BigInt(6048e11);
+const roundTiesAwayFromZero = (input) => BigInt(Math.sign(input) * Math.round(Math.abs(input)));
+const roundMillisToNanos = (millis) => Number.isInteger(millis) ? BigInt(millis) * bigint1e6 : roundTiesAwayFromZero(millis * 1e6);
+const fromNanosNumber = (nanos) => make$9(Number.isFinite(nanos) ? roundTiesAwayFromZero(nanos) : nanos);
+const nanosToUnit = (nanos, divisor) => {
+	const value = Number(nanos);
+	if (Number.isFinite(value)) return value / divisor;
+	const scale = BigInt(divisor);
+	return Number(nanos / scale) + Number(nanos % scale) / divisor;
+};
+const parseNanos = (input, scale) => {
+	const decimalIndex = input.indexOf(".");
+	if (decimalIndex === -1) return BigInt(input) * scale;
+	const isNegative = input[0] === "-";
+	const fractional = input.slice(decimalIndex + 1);
+	const fractionalScale = bigint10$1 ** BigInt(fractional.length);
+	const scaled = (BigInt(input.slice(isNegative ? 1 : 0, decimalIndex)) * fractionalScale + BigInt(fractional)) * scale;
+	return divideTiesAwayFromZero(isNegative ? -scaled : scaled, fractionalScale);
+};
+const divideTiesAwayFromZero = (numerator, denominator) => {
+	const absolute = numerator < bigint0$2 ? -numerator : numerator;
+	const rounded = absolute / denominator + (absolute % denominator * bigint2 >= denominator ? bigint1$1 : bigint0$2);
+	return numerator < bigint0$2 ? -rounded : rounded;
+};
+const fromMillisString = (input, scale) => {
+	const millis = Number(input) * scale;
+	if (!Number.isFinite(millis)) return make$9(millis);
+	const nanos = parseNanos(input, BigInt(scale) * bigint1e6);
+	return make$9(Number.isInteger(millis) && BigInt(millis) * bigint1e6 === nanos ? millis : nanos);
+};
+const DURATION_REGEXP = /^(-?\d+(?:\.\d+)?)\s+(nanos?|micros?|millis?|seconds?|minutes?|hours?|days?|weeks?)$/;
+const fromInputUnsafe = (input) => {
+	switch (typeof input) {
+		case "number": return millis(input);
+		case "bigint": return nanos(input);
+		case "string": {
+			if (input === "Infinity") return infinity;
+			if (input === "-Infinity") return negativeInfinity;
+			const match = DURATION_REGEXP.exec(input);
+			if (!match) break;
+			const [_, valueStr, unit] = match;
+			if (unit === "nano" || unit === "nanos") return nanos(parseNanos(valueStr, bigint1$1));
+			if (unit === "micro" || unit === "micros") return nanos(parseNanos(valueStr, bigint1e3));
+			switch (unit) {
+				case "milli":
+				case "millis": return fromMillisString(valueStr, 1);
+				case "second":
+				case "seconds": return fromMillisString(valueStr, 1e3);
+				case "minute":
+				case "minutes": return fromMillisString(valueStr, 6e4);
+				case "hour":
+				case "hours": return fromMillisString(valueStr, 36e5);
+				case "day":
+				case "days": return fromMillisString(valueStr, 864e5);
+				case "week":
+				case "weeks": return fromMillisString(valueStr, 6048e5);
+			}
+			break;
+		}
+		case "object": {
+			if (input === null) break;
+			if (TypeId$13 in input) return input;
+			if (Array.isArray(input)) {
+				if (input.length !== 2 || !input.every(isNumber)) return invalid$1(input);
+				if (Number.isNaN(input[0]) || Number.isNaN(input[1])) return zero$1;
+				if (input[0] === -1e400 || input[1] === -1e400) return negativeInfinity;
+				if (input[0] === 1e400 || input[1] === 1e400) return infinity;
+				const nanos = input[0] * 1e9 + input[1];
+				return Number.isFinite(nanos) && Number.isInteger(input[0]) && Number.isInteger(input[1]) ? make$9(BigInt(input[0]) * bigint1e9 + BigInt(input[1])) : fromNanosNumber(nanos);
+			}
+			const obj = input;
+			let millis = 0;
+			if (obj.weeks) millis += obj.weeks * 6048e5;
+			if (obj.days) millis += obj.days * 864e5;
+			if (obj.hours) millis += obj.hours * 36e5;
+			if (obj.minutes) millis += obj.minutes * 6e4;
+			if (obj.seconds) millis += obj.seconds * 1e3;
+			if (obj.milliseconds) millis += obj.milliseconds;
+			if (!obj.microseconds && !obj.nanoseconds) {
+				if (!Number.isFinite(millis)) return make$9(millis);
+				const exact = sumObjectNanos(obj);
+				return exact === void 0 || BigInt(millis) * bigint1e6 === exact ? make$9(millis) : make$9(exact);
+			}
+			const nanos = millis * 1e6 + (obj.microseconds ?? 0) * 1e3 + (obj.nanoseconds ?? 0);
+			const exact = Number.isFinite(nanos) ? sumObjectNanos(obj) : void 0;
+			return exact === void 0 ? fromNanosNumber(nanos) : make$9(exact);
+		}
+	}
+	return invalid$1(input);
+};
+const isIntegerOrUnset = (n) => !n || Number.isInteger(n);
+const sumObjectNanos = (obj) => {
+	if (!isIntegerOrUnset(obj.weeks) || !isIntegerOrUnset(obj.days) || !isIntegerOrUnset(obj.hours) || !isIntegerOrUnset(obj.minutes) || !isIntegerOrUnset(obj.seconds) || !isIntegerOrUnset(obj.milliseconds) || !isIntegerOrUnset(obj.microseconds) || !isIntegerOrUnset(obj.nanoseconds)) return void 0;
+	let nanos = bigint0$2;
+	if (obj.weeks) nanos += BigInt(obj.weeks) * bigintNanosPerWeek;
+	if (obj.days) nanos += BigInt(obj.days) * bigintNanosPerDay;
+	if (obj.hours) nanos += BigInt(obj.hours) * bigintNanosPerHour;
+	if (obj.minutes) nanos += BigInt(obj.minutes) * bigintNanosPerMinute;
+	if (obj.seconds) nanos += BigInt(obj.seconds) * bigint1e9;
+	if (obj.milliseconds) nanos += BigInt(obj.milliseconds) * bigint1e6;
+	if (obj.microseconds) nanos += BigInt(obj.microseconds) * bigint1e3;
+	if (obj.nanoseconds) nanos += BigInt(obj.nanoseconds);
+	return nanos;
+};
+const invalid$1 = (input) => {
+	throw new Error(`Invalid Input: ${input}`);
+};
+const zeroDurationValue = {
+	_tag: "Millis",
+	millis: 0
+};
+const infinityDurationValue = { _tag: "Infinity" };
+const negativeInfinityDurationValue = { _tag: "NegativeInfinity" };
+const DurationProto = {
+	[TypeId$13]: TypeId$13,
+	[symbol$1]() {
+		switch (this.value._tag) {
+			case "Millis": return hash(roundMillisToNanos(this.value.millis));
+			case "Nanos": return hash(this.value.nanos);
+			default: return structure(this.value);
+		}
+	},
+	[symbol](that) {
+		return isDuration(that) && equals(this, that);
+	},
+	toString() {
+		switch (this.value._tag) {
+			case "Infinity": return "Infinity";
+			case "NegativeInfinity": return "-Infinity";
+			case "Nanos": return `${this.value.nanos} nanos`;
+			case "Millis": return `${this.value.millis} millis`;
+		}
+	},
+	toJSON() {
+		switch (this.value._tag) {
+			case "Millis": return {
+				_id: "Duration",
+				_tag: "Millis",
+				millis: this.value.millis
+			};
+			case "Nanos": return {
+				_id: "Duration",
+				_tag: "Nanos",
+				nanos: String(this.value.nanos)
+			};
+			case "Infinity": return {
+				_id: "Duration",
+				_tag: "Infinity"
+			};
+			case "NegativeInfinity": return {
+				_id: "Duration",
+				_tag: "NegativeInfinity"
+			};
+		}
+	},
+	[NodeInspectSymbol]() {
+		return this.toJSON();
+	},
+	pipe() {
+		return pipeArguments(this, arguments);
+	}
+};
+const make$9 = (input) => {
+	const duration = Object.create(DurationProto);
+	if (typeof input === "number") {
+		if (isNaN(input) || input === 0 || Object.is(input, -0)) duration.value = zeroDurationValue;
+		else if (!Number.isFinite(input)) duration.value = input > 0 ? infinityDurationValue : negativeInfinityDurationValue;
+		else if (!Number.isInteger(input)) duration.value = {
+			_tag: "Nanos",
+			nanos: roundMillisToNanos(input)
+		};
+		else duration.value = {
+			_tag: "Millis",
+			millis: input
+		};
+	} else if (input === bigint0$2) duration.value = zeroDurationValue;
+	else duration.value = {
+		_tag: "Nanos",
+		nanos: input
+	};
+	return duration;
+};
+const isDuration = (u) => hasProperty(u, TypeId$13);
+const zero$1 = /*#__PURE__*/ make$9(0);
+const infinity = /*#__PURE__*/ make$9(1e400);
+const negativeInfinity = /*#__PURE__*/ make$9(-1e400);
+const nanos = (nanos) => make$9(nanos);
+const millis = (millis) => make$9(millis);
+const toMillis = (self) => match(fromInputUnsafe(self), {
+	onMillis: identity,
+	onNanos: (nanos) => nanosToUnit(nanos, 1e6),
+	onInfinity: () => 1e400,
+	onNegativeInfinity: () => -1e400
+});
+const toNanosUnsafe = (input) => {
+	const self = fromInputUnsafe(input);
+	switch (self.value._tag) {
+		case "Infinity":
+		case "NegativeInfinity": throw new Error("Cannot convert infinite duration to nanos");
+		case "Nanos": return self.value.nanos;
+		case "Millis": return roundMillisToNanos(self.value.millis);
+	}
+};
+const match = /*#__PURE__*/ dual(2, (self, options) => {
+	switch (self.value._tag) {
+		case "Millis": return options.onMillis(self.value.millis);
+		case "Nanos": return options.onNanos(self.value.nanos);
+		case "Infinity": return options.onInfinity();
+		case "NegativeInfinity": return (options.onNegativeInfinity ?? options.onInfinity)();
+	}
+});
+const matchPair = /*#__PURE__*/ dual(3, (self, that, options) => {
+	if (self.value._tag === "Infinity" || self.value._tag === "NegativeInfinity" || that.value._tag === "Infinity" || that.value._tag === "NegativeInfinity") return options.onInfinity(self, that);
+	if (self.value._tag === "Millis") return that.value._tag === "Millis" ? options.onMillis(self.value.millis, that.value.millis) : options.onNanos(toNanosUnsafe(self), that.value.nanos);
+	else return options.onNanos(self.value.nanos, toNanosUnsafe(that));
+});
+const Equivalence$3 = (self, that) => matchPair(self, that, {
+	onMillis: (self, that) => self === that,
+	onNanos: (self, that) => self === that,
+	onInfinity: (self, that) => self.value._tag === that.value._tag
+});
+const equals = /*#__PURE__*/ dual(2, (self, that) => Equivalence$3(self, that));
+// ../node_modules/.pnpm/effect@4.1.7/node_modules/effect/dist/Scheduler.js
+let defaultScheduler;
+const getDefaultScheduler = () => defaultScheduler ??= new MixedScheduler();
+const setMicrotask = (f) => {
+	let cancelled = false;
+	Promise.resolve().then(() => {
+		if (!cancelled) f();
+	});
+	return () => {
+		cancelled = true;
+	};
+};
+const setTimer = "setImmediate" in globalThis ? (f) => {
+	const timer = globalThis.setImmediate(f);
+	return () => globalThis.clearImmediate(timer);
+} : (f) => {
+	const timer = setTimeout(f, 0);
+	return () => clearTimeout(timer);
+};
+const setImmediate = (f) => {
+	try {
+		return setTimer(f);
+	} catch {
+		return setMicrotask(f);
+	}
+};
+var PriorityBuckets = class {
+	buckets = [];
+	scheduleTask(task, priority) {
+		const buckets = this.buckets;
+		const len = buckets.length;
+		let bucket;
+		let index = 0;
+		for (; index < len; index++) {
+			if (buckets[index][0] > priority) break;
+			bucket = buckets[index];
+		}
+		if (bucket && bucket[0] === priority) bucket[1].push(task);
+		else if (index === len) buckets.push([priority, [task]]);
+		else buckets.splice(index, 0, [priority, [task]]);
+	}
+	drain() {
+		const buckets = this.buckets;
+		this.buckets = [];
+		return buckets;
+	}
+};
+var MixedScheduler = class {
+	executionMode;
+	setImmediate;
+	constructor(executionMode = "async", setImmediateFn) {
+		this.executionMode = executionMode;
+		this.setImmediate = setImmediateFn ?? (executionMode === "sync" ? setMicrotask : setImmediate);
+	}
+	shouldYield(fiber) {
+		return fiber.currentOpCount >= fiber.cache.maxOpsBeforeYield;
+	}
+	makeDispatcher() {
+		return new MixedSchedulerDispatcher(this.setImmediate);
+	}
+};
+var MixedSchedulerDispatcher = class {
+	tasks = /*#__PURE__*/ new PriorityBuckets();
+	running = void 0;
+	setImmediate;
+	constructor(setImmediateFn = setImmediate) {
+		this.setImmediate = setImmediateFn;
+	}
+	scheduleTask(task, priority) {
+		this.tasks.scheduleTask(task, priority);
+		if (this.running === void 0) this.running = this.setImmediate(this.afterScheduled);
+	}
+	afterScheduled = () => {
+		this.running = void 0;
+		this.runTasks();
+	};
+	runTasks() {
+		const buckets = this.tasks.drain();
+		for (let i = 0; i < buckets.length; i++) {
+			const toRun = buckets[i][1];
+			for (let j = 0; j < toRun.length; j++) toRun[j]();
+		}
+	}
+	flush() {
+		while (this.tasks.buckets.length > 0) {
+			if (this.running !== void 0) {
+				this.running();
+				this.running = void 0;
+			}
+			this.runTasks();
+		}
+	}
+};
+// ../node_modules/.pnpm/effect@4.1.7/node_modules/effect/dist/Data.js
+const Class$1 = class extends Class$2 {
+	constructor(props) {
+		super();
+		if (props) assignProperties(this, props);
+	}
+};
+const random = (length) => {
+	switch (length) {
+		case 16: return random16();
+		case 32: return random32();
+		default: {
+			let result = "";
+			for (let i = length >>> 3; i > 0; i--) result += random8();
+			return result;
+		}
+	}
+};
+const hexCharCodes = /*#__PURE__*/ Uint8Array.from("0123456789abcdef", (c) => c.charCodeAt(0));
+const randomWord = () => Math.random() * 4294967296 >>> 0;
+const random8 = () => {
+	const a = randomWord();
+	return String.fromCharCode(hexCharCodes[a >>> 28], hexCharCodes[a >>> 24 & 15], hexCharCodes[a >>> 20 & 15], hexCharCodes[a >>> 16 & 15], hexCharCodes[a >>> 12 & 15], hexCharCodes[a >>> 8 & 15], hexCharCodes[a >>> 4 & 15], hexCharCodes[a & 15]);
+};
+const random16 = () => {
+	const a = randomWord();
+	const b = randomWord();
+	return String.fromCharCode(hexCharCodes[a >>> 28], hexCharCodes[a >>> 24 & 15], hexCharCodes[a >>> 20 & 15], hexCharCodes[a >>> 16 & 15], hexCharCodes[a >>> 12 & 15], hexCharCodes[a >>> 8 & 15], hexCharCodes[a >>> 4 & 15], hexCharCodes[a & 15], hexCharCodes[b >>> 28], hexCharCodes[b >>> 24 & 15], hexCharCodes[b >>> 20 & 15], hexCharCodes[b >>> 16 & 15], hexCharCodes[b >>> 12 & 15], hexCharCodes[b >>> 8 & 15], hexCharCodes[b >>> 4 & 15], hexCharCodes[b & 15]);
+};
+const random32 = () => {
+	const a = randomWord();
+	const b = randomWord();
+	const c = randomWord();
+	const d = randomWord();
+	return String.fromCharCode(hexCharCodes[a >>> 28], hexCharCodes[a >>> 24 & 15], hexCharCodes[a >>> 20 & 15], hexCharCodes[a >>> 16 & 15], hexCharCodes[a >>> 12 & 15], hexCharCodes[a >>> 8 & 15], hexCharCodes[a >>> 4 & 15], hexCharCodes[a & 15], hexCharCodes[b >>> 28], hexCharCodes[b >>> 24 & 15], hexCharCodes[b >>> 20 & 15], hexCharCodes[b >>> 16 & 15], hexCharCodes[b >>> 12 & 15], hexCharCodes[b >>> 8 & 15], hexCharCodes[b >>> 4 & 15], hexCharCodes[b & 15], hexCharCodes[c >>> 28], hexCharCodes[c >>> 24 & 15], hexCharCodes[c >>> 20 & 15], hexCharCodes[c >>> 16 & 15], hexCharCodes[c >>> 12 & 15], hexCharCodes[c >>> 8 & 15], hexCharCodes[c >>> 4 & 15], hexCharCodes[c & 15], hexCharCodes[d >>> 28], hexCharCodes[d >>> 24 & 15], hexCharCodes[d >>> 20 & 15], hexCharCodes[d >>> 16 & 15], hexCharCodes[d >>> 12 & 15], hexCharCodes[d >>> 8 & 15], hexCharCodes[d >>> 4 & 15], hexCharCodes[d & 15]);
+};
+// ../node_modules/.pnpm/effect@4.1.7/node_modules/effect/dist/Tracer.js
+const ParentSpanKey = "effect/Tracer/ParentSpan";
+var ParentSpan = class extends (/*#__PURE__*/ Service()(ParentSpanKey)) {};
+const make$8 = (options) => options;
+const DisablePropagation = /*#__PURE__*/ Reference("effect/Tracer/DisablePropagation", { defaultValue: constFalse });
+const CurrentTraceLevel = /*#__PURE__*/ Reference("effect/Tracer/CurrentTraceLevel", { defaultValue: () => "Info" });
+const MinimumTraceLevel = /*#__PURE__*/ Reference("effect/Tracer/MinimumTraceLevel", { defaultValue: () => "All" });
+const nativeTracer = /*#__PURE__*/ make$8({ span: (options) => new NativeSpan(options) });
+var NativeSpan = class {
+	_tag = "Span";
+	sampled;
+	name;
+	parent;
+	annotations;
+	links;
+	startTime;
+	kind;
+	status;
+	_traceId = void 0;
+	_spanId = void 0;
+	_attributes = void 0;
+	_events = void 0;
+	constructor(options) {
+		this.name = options.name;
+		this.parent = options.parent;
+		this.annotations = options.annotations;
+		this.links = options.links;
+		this.startTime = options.startTime;
+		this.kind = options.kind;
+		this.sampled = options.sampled;
+		this.status = {
+			_tag: "Started",
+			startTime: options.startTime
+		};
+	}
+	get traceId() {
+		return this._traceId ??= getOrUndefined(this.parent)?.traceId ?? random(32);
+	}
+	get spanId() {
+		return this._spanId ??= random(16);
+	}
+	get attributes() {
+		return this._attributes ??= /* @__PURE__ */ new Map();
+	}
+	get events() {
+		return this._events ??= [];
+	}
+	end(endTime, exit) {
+		if (this.status._tag === "Ended") return;
+		this.status = {
+			_tag: "Ended",
+			endTime,
+			exit,
+			startTime: this.status.startTime
+		};
+	}
+	attribute(key, value) {
+		if (this.status._tag === "Ended") return;
+		this.attributes.set(key, value);
+	}
+	event(name, startTime, attributes) {
+		if (this.status._tag === "Ended") return;
+		this.events.push([
+			name,
+			startTime,
+			attributes ?? {}
+		]);
+	}
+	addLinks(links) {
+		if (this.status._tag === "Ended") return;
+		this.links.push(...links);
+	}
+};
+// ../node_modules/.pnpm/effect@4.1.7/node_modules/effect/dist/internal/references.js
+const CurrentStackFrame = /*#__PURE__*/ Reference(CurrentStackFrameKey, { defaultValue: constUndefined });
+const TracerTimingEnabled = /*#__PURE__*/ Reference("effect/References/TracerTimingEnabled", { defaultValue: constTrue });
+const TracerSpanAnnotations = /*#__PURE__*/ Reference("effect/References/TracerSpanAnnotations", { defaultValue: () => ({}) });
+const TracerSpanLinks = /*#__PURE__*/ Reference("effect/References/TracerSpanLinks", { defaultValue: () => [] });
+// ../node_modules/.pnpm/effect@4.1.7/node_modules/effect/dist/internal/tracer.js
+const makeStackCleaner = (line) => (stack) => {
+	let cache;
+	return () => {
+		if (cache !== void 0) return cache;
+		const trace = stack();
+		if (!trace) return void 0;
+		const lines = trace.split("\n");
+		if (lines[line] !== void 0) {
+			cache = lines[line].trim();
+			return cache;
+		}
+	};
+};
+// ../node_modules/.pnpm/effect@4.1.7/node_modules/effect/dist/internal/effect.js
+var Interrupt = class extends ReasonBase {
+	constructor(fiberId, annotations = constEmptyAnnotations) {
+		super("Interrupt", annotations, "Interrupted");
+		this.fiberId = fiberId;
+	}
+	toString() {
+		return `Interrupt(${this.fiberId})`;
+	}
+	toJSON() {
+		return {
+			_tag: "Interrupt",
+			fiberId: this.fiberId
+		};
+	}
+	[symbol](that) {
+		return isInterruptReason(that) && this.fiberId === that.fiberId && this.annotations === that.annotations;
+	}
+	[symbol$1]() {
+		return string$1(`${this._tag}:${this.fiberId}`);
+	}
+};
+const causeInterrupt = (fiberId) => new CauseImpl([new Interrupt(fiberId)]);
+const hasFails = (self) => self.reasons.some(isFailReason$1);
+const hasDies = (self) => self.reasons.some(isDieReason);
+const causeElectDefects = (self) => hasDies(self) && hasFails(self) ? causeFromReasons(self.reasons.map((reason) => reason._tag === "Fail" && !isDone(reason.error) ? new Die(reason.error, reason.annotations) : reason)) : self;
+const hasInterrupts = (self) => self.reasons.some(isInterruptReason);
+const causeMap = /*#__PURE__*/ dual(2, (self, f) => {
+	let hasFail = false;
+	const failures = self.reasons.map((failure) => {
+		if (isFailReason$1(failure)) {
+			hasFail = true;
+			return new Fail(f(failure.error), failure.annotations);
+		}
+		return failure;
+	});
+	return hasFail ? causeFromReasons(failures) : self;
+});
+const FiberTypeId = "~effect/Fiber";
+const fiberVariance = {
+	_A: identity,
+	_E: identity
+};
+let nextFiberId = 0;
+const AsyncResource = /*#__PURE__*/ (() => {
+	try {
+		return globalThis.process?.getBuiltinModule?.("node:async_hooks")?.AsyncResource;
+	} catch {
+		return;
+	}
+})();
+const captureAsyncContext = () => AsyncResource === void 0 ? void 0 : new AsyncResource("effect/Fiber");
+const getCurrentFiber = () => globalThis[currentFiberTypeId];
+var FiberImpl = class {
+	constructor(context, interruptible = true) {
+		this.setContext(context);
+		this.id = ++nextFiberId;
+		this.currentOpCount = 0;
+		this.interruptible = interruptible;
+		this._stack = [];
+		this._observers = void 0;
+		this._exit = void 0;
+		this._children = void 0;
+		this._interruptedCause = void 0;
+		this._yielded = void 0;
+		this._autoYielded = false;
+		this._running = false;
+		this._deferredInterrupt = false;
+		this._parent = void 0;
+		this._asyncContext = void 0;
+		this.cache.runtimeMetrics?.recordFiberStart(this.context);
+	}
+	get [FiberTypeId]() {
+		return fiberVariance;
+	}
+	get currentDispatcher() {
+		return this._dispatcher ??= this.cache.scheduler.makeDispatcher();
+	}
+	getRef(ref) {
+		return getReferenceUnsafe(this.context, ref);
+	}
+	addObserver(cb) {
+		if (this._exit) {
+			cb(this._exit);
+			return constVoid;
+		}
+		(this._observers ??= []).push(cb);
+		return () => this.removeObserver(cb);
+	}
+	removeObserver(cb) {
+		if (this._exit || this._observers === void 0) return;
+		const index = this._observers.indexOf(cb);
+		if (index >= 0) this._observers.splice(index, 1);
+	}
+	interruptUnsafe(fiberId, annotations) {
+		if (this._exit) return;
+		let cause = causeInterrupt(fiberId);
+		if (this.cache.stackFrame) cause = causeAnnotateMap(cause, /* @__PURE__ */ new Map([[StackTraceKey, this.cache.stackFrame]]));
+		if (annotations) cause = causeAnnotateMap(cause, annotations.mapUnsafe);
+		this._interruptedCause = this._interruptedCause ? causeAddInterrupts(this._interruptedCause, cause) : cause;
+		if (this.interruptible) {
+			if (this._running) this._deferredInterrupt = true;
+			else this.evaluate(failCause$1(this._interruptedCause));
+		}
+	}
+	pollUnsafe() {
+		return this._exit;
+	}
+	evaluate(effect) {
+		if (this._exit) return;
+		else if (this._asyncContext !== void 0) {
+			const asyncContext = this._asyncContext;
+			this._asyncContext = void 0;
+			try {
+				return asyncContext.runInAsyncScope(this.evaluate, this, effect);
+			} finally {
+				asyncContext.emitDestroy();
+			}
+		} else if (this._yielded !== void 0) {
+			const yielded = this._yielded;
+			this._yielded = void 0;
+			yielded();
+		}
+		const exit = this.runLoop(effect);
+		if (exit === Yield) {
+			this._asyncContext = captureAsyncContext();
+			return;
+		}
+		const interruptChildren = fiberMiddleware.interruptChildren && fiberMiddleware.interruptChildren(this, exit);
+		if (interruptChildren !== void 0) {
+			this.interruptible = false;
+			return this.evaluate(interruptChildren);
+		}
+		this._exit = exit;
+		this.cache.runtimeMetrics?.recordFiberEnd(this.context, this._exit);
+		if (this._parent) {
+			this._parent._children?.delete(this);
+			this._parent = void 0;
+		}
+		if (this._observers !== void 0) {
+			const observers = this._observers;
+			this._observers = void 0;
+			for (let i = 0; i < observers.length; i++) observers[i](exit);
+		}
+		this._stack.length = 0;
+		this._children = void 0;
+		this.context = empty$1();
+		const cache = this.cache;
+		if (cache.span !== void 0 || cache.stackFrame !== void 0) this.cache = {
+			...cache,
+			span: void 0,
+			stackFrame: void 0
+		};
+	}
+	runLoop(effect) {
+		const prevFiber = globalThis[currentFiberTypeId];
+		globalThis[currentFiberTypeId] = this;
+		const prevRunning = this._running;
+		this._running = true;
+		let yielding = false;
+		let resuming = this._autoYielded;
+		this._autoYielded = false;
+		let current = effect;
+		this.currentOpCount = resuming ? 1 : 0;
+		try {
+			while (true) try {
+				if (this._deferredInterrupt) {
+					this._deferredInterrupt = false;
+					current = failCause$1(this._interruptedCause);
+				}
+				this.currentOpCount++;
+				const cache = this.cache;
+				if (!resuming && !yielding && !cache.preventYield && cache.scheduler.shouldYield(this)) {
+					yielding = true;
+					current = this.yieldNow(current, 0, true);
+				} else {
+					resuming = false;
+					current = cache.tracerContext ? cache.tracerContext(current, this) : current[evaluate](this);
+				}
+				if (current === Yield) {
+					const yielded = this._yielded;
+					if ("~effect/Exit" in yielded) {
+						this._deferredInterrupt = false;
+						this._yielded = void 0;
+						return yielded;
+					} else if (this._deferredInterrupt) {
+						this._yielded = void 0;
+						yielded();
+						continue;
+					}
+					return Yield;
+				}
+			} catch (error) {
+				if (!hasProperty$1(current, "~effect/Effect/evaluate")) return exitDie(`Fiber.runLoop: Not a valid effect: ${String(current)}`);
+				current = exitDie(error);
+			}
+		} finally {
+			this._running = prevRunning;
+			globalThis[currentFiberTypeId] = prevFiber;
+		}
+	}
+	getCont(symbol) {
+		if (this._deferredInterrupt) {
+			this._deferredInterrupt = false;
+			return deferredInterruptCont;
+		}
+		while (true) {
+			const op = this._stack.pop();
+			if (!op) return void 0;
+			const all = op[contAll];
+			if (all !== void 0) {
+				const cont = all.call(op, this);
+				if (cont) {
+					cont[symbol] = cont;
+					return cont;
+				}
+			}
+			if (op[symbol]) return op;
+		}
+	}
+	succeedWith(value) {
+		if ((++this.currentOpCount & maxInlineSteps - 1) === 0) return exitSucceed(value);
+		const cont = this.getCont(contA);
+		return cont ? cont[contA](value, this) : this.yieldWith(exitSucceed(value));
+	}
+	yieldWith(value) {
+		this._yielded = value;
+		return Yield;
+	}
+	yieldNow(effect, priority = 0, automatic = false) {
+		let resumed = false;
+		this.currentDispatcher.scheduleTask(() => {
+			if (resumed) return;
+			this._autoYielded = automatic;
+			this.evaluate(effect);
+		}, priority);
+		return this.yieldWith(() => {
+			resumed = true;
+		});
+	}
+	children() {
+		return this._children ??= /* @__PURE__ */ new Set();
+	}
+	pipe() {
+		return pipeArguments(this, arguments);
+	}
+	setContext(context) {
+		const previous = this.context;
+		this.context = context;
+		if (previous !== void 0 && hasSameCache(previous, context)) return;
+		const root = context.cacheRoot;
+		const cache = root._fiberCache ??= makeFiberContextCache(context);
+		if (this.cache?.scheduler !== cache.scheduler) this._dispatcher = void 0;
+		this.cache = cache;
+	}
+	get currentSpanLocal() {
+		const span = this.cache.span;
+		return span?._tag === "Span" ? span : void 0;
+	}
+};
+const makeFiberContextCache = (context) => {
+	const get = (key) => getOrUndefinedUnsafe(context, key);
+	const currentTracer = get(TracerKey);
+	return {
+		scheduler: get("effect/Scheduler") ?? getDefaultScheduler(),
+		tracer: currentTracer,
+		tracerContext: currentTracer?.["context"],
+		tracerEnabled: get("effect/References/TracerEnabled") ?? true,
+		span: get(ParentSpanKey$1),
+		logLevel: get("effect/References/CurrentLogLevel") ?? "Info",
+		minimumLogLevel: get("effect/References/MinimumLogLevel") ?? "Info",
+		stackFrame: get(CurrentStackFrameKey),
+		runtimeMetrics: get(FiberRuntimeMetricsKey),
+		maxOpsBeforeYield: get("effect/Scheduler/MaxOpsBeforeYield") ?? 2048,
+		preventYield: get("effect/Scheduler/PreventSchedulerYield") ?? false
+	};
+};
+const deferredInterruptCont = {
+	[contA](_value, fiber) {
+		return failCause$1(fiber._interruptedCause);
+	},
+	[contE](_cause, fiber) {
+		return failCause$1(fiber._interruptedCause);
+	}
+};
+const maxInlineSteps = 32;
+const fiberMiddleware = { interruptChildren: void 0 };
+const fiberStackAnnotations = (fiber) => {
+	if (!fiber.cache.stackFrame) return void 0;
+	const annotations = /* @__PURE__ */ new Map();
+	annotations.set(InterruptorStackTrace.key, fiber.cache.stackFrame);
+	return makeUnsafe$2(annotations);
+};
+const fiberAwaitAll = (self) => callback((resume) => {
+	const iter = self[Symbol.iterator]();
+	const exits = [];
+	let cancel = void 0;
+	function loop() {
+		let result = iter.next();
+		while (!result.done) {
+			if (result.value._exit) {
+				exits.push(result.value._exit);
+				result = iter.next();
+				continue;
+			}
+			cancel = result.value.addObserver((exit) => {
+				exits.push(exit);
+				loop();
+			});
+			return;
+		}
+		resume(succeed$3(exits));
+	}
+	loop();
+	return sync$1(() => cancel?.());
+});
+const fiberInterruptAll = (fibers) => withFiber((parent) => {
+	const annotations = fiberStackAnnotations(parent);
+	let fiberArr = empty();
+	for (const fiber of fibers) {
+		fiber.interruptUnsafe(parent.id, annotations);
+		fiberArr.push(fiber);
+	}
+	return asVoid(fiberAwaitAll(fiberArr));
+});
+const succeed$3 = exitSucceed;
+const failCause$1 = exitFailCause;
+const fail$3 = exitFail;
+const sync$1 = /*#__PURE__*/ makePrimitive({
+	op: "Sync",
+	[evaluate](fiber) {
+		const value = (0, this[args])();
+		const cont = fiber.getCont(contA);
+		return cont ? cont[contA](value, fiber) : fiber.yieldWith(exitSucceed(value));
+	}
+});
+const suspend$1 = /*#__PURE__*/ makePrimitive({
+	op: "Suspend",
+	[evaluate](_fiber) {
+		return (0, this[args])();
+	}
+});
+const yieldNow = /*#__PURE__*/ (/* @__PURE__ */ makePrimitive({
+	op: "Yield",
+	[evaluate](fiber) {
+		return fiber.yieldNow(exitVoid, this["~effect/Effect/args"] ?? 0);
+	}
+}))(0);
+const succeedNone$1 = /*#__PURE__*/ succeed$3(/*#__PURE__*/ none$1());
+const failCauseSync$1 = (evaluate) => suspend$1(() => failCause$1(evaluate()));
+const die$2 = (defect) => exitDie(defect);
+const void_$1 = /*#__PURE__*/ succeed$3(void 0);
+const callbackOptions = /*#__PURE__*/ function() {
+	const Proto = /*#__PURE__*/ makePrimitiveProto({
+		op: "Async",
+		[evaluate](fiber) {
+			let resumed = false;
+			let yielded = false;
+			const controller = this.withSignal ? new AbortController() : void 0;
+			const onCancel = this.register.call(fiber.cache.scheduler, (effect) => {
+				if (resumed) return;
+				resumed = true;
+				if (yielded) fiber.evaluate(effect);
+				else yielded = effect;
+			}, controller?.signal);
+			if (yielded !== false) return yielded;
+			yielded = true;
+			fiber.yieldWith(() => {
+				resumed = true;
+			});
+			if (controller === void 0 && onCancel === void 0) return Yield;
+			fiber._stack.push(asyncFinalizer(() => {
+				resumed = true;
+				controller?.abort();
+				return onCancel ?? exitVoid;
+			}));
+			return Yield;
+		}
+	});
+	const AsyncImpl = function(register, withSignal) {
+		this.register = register;
+		this.withSignal = withSignal;
+	};
+	AsyncImpl.prototype = Proto;
+	return function(register, withSignal) {
+		return new AsyncImpl(register, withSignal);
+	};
+}();
+const asyncFinalizer = /*#__PURE__*/ makePrimitive({
+	op: "AsyncFinalizer",
+	[contAll](fiber) {
+		if (fiber.interruptible) {
+			fiber.interruptible = false;
+			fiber._stack.push(setInterruptibleTrue);
+		}
+	},
+	[contE](cause, _fiber) {
+		return hasInterrupts(cause) ? flatMap$1(combineFinalizerCause(exitFailCause(cause), this[args]()), () => failCause$1(cause)) : failCause$1(cause);
+	}
+});
+const callback = (register) => callbackOptions(register, register.length >= 2);
+const never = /*#__PURE__*/ callback(constVoid);
+const fnBody = (bodyOrOptions, pipeables) => typeof bodyOrOptions === "function" ? bodyOrOptions : pipeables.shift().bind(bodyOrOptions.self);
+const defineFunctionLength = (length, fn) => Object.defineProperty(fn, "length", {
+	value: length,
+	configurable: true
+});
+const fnStackCleaner = /*#__PURE__*/ makeStackCleaner(2);
+const fn$1 = function() {
+	const nameFirst = typeof arguments[0] === "string";
+	const name = nameFirst ? arguments[0] : "Effect.fn";
+	const spanOptions = nameFirst ? arguments[1] : void 0;
+	const prevLimit = getStackTraceLimit();
+	let defError;
+	if (prevLimit !== 0) {
+		setStackTraceLimit(2);
+		defError = new globalThis.Error();
+		setStackTraceLimit(prevLimit);
+	}
+	if (nameFirst) return (body, ...pipeables) => makeFn(name, body, defError, pipeables, nameFirst, spanOptions);
+	return makeFn(name, arguments[0], defError, Array.prototype.slice.call(arguments, 1), nameFirst, spanOptions);
+};
+const makeFn = (name, bodyOrOptions, defError, pipeables, addSpan, spanOptions) => {
+	const body = fnBody(bodyOrOptions, pipeables);
+	const definitionName = `${name} (definition)`;
+	const definitionStack = defError ? fnStackCleaner(() => defError.stack) : constUndefined;
+	const makeCallFrame = (callError) => (prev) => ({
+		name,
+		stack: callError ? fnStackCleaner(() => callError.stack) : constUndefined,
+		parent: {
+			name: definitionName,
+			stack: definitionStack,
+			parent: prev
+		}
+	});
+	return defineFunctionLength(body.length, function(...args) {
+		let result = suspend$1(() => {
+			const iter = body.apply(this, arguments);
+			return isEffect(iter) ? iter : fromIteratorUnsafe(iter);
+		});
+		for (let i = 0; i < pipeables.length; i++) result = pipeables[i](result, ...args);
+		if (!isEffect(result)) return result;
+		const prevLimit = getStackTraceLimit();
+		let callError;
+		if (prevLimit !== 0) {
+			setStackTraceLimit(2);
+			callError = new globalThis.Error();
+			setStackTraceLimit(prevLimit);
+		}
+		return updateService(addSpan ? useSpan(name, spanOptions, (span) => provideParentSpan(result, span)) : result, CurrentStackFrame, makeCallFrame(callError));
+	});
+};
+const fnUntracedEager$1 = (bodyOrOptions, ...pipeables) => {
+	const body = fnBody(bodyOrOptions, pipeables);
+	return defineFunctionLength(body.length, pipeables.length === 0 ? function() {
+		return fromIteratorEagerUnsafe(() => body.apply(this, arguments));
+	} : function() {
+		let effect = fromIteratorEagerUnsafe(() => body.apply(this, arguments));
+		for (const pipeable of pipeables) effect = pipeable(effect, ...arguments);
+		return effect;
+	});
+};
+const fromIteratorEagerUnsafe = (evaluate) => {
+	try {
+		const iterator = evaluate();
+		let value = void 0;
+		while (true) {
+			const state = iterator.next(value);
+			if (state.done) return succeed$3(state.value);
+			const primitive = state.value;
+			if (primitive && primitive._tag === "Success") {
+				value = primitive.value;
+				continue;
+			} else if (primitive && primitive._tag === "Failure") return state.value;
+			else {
+				let isFirstExecution = true;
+				return suspend$1(() => {
+					if (isFirstExecution) {
+						isFirstExecution = false;
+						return flatMap$1(state.value, (value) => fromIteratorUnsafe(iterator, value));
+					} else return suspend$1(() => fromIteratorUnsafe(evaluate()));
+				});
+			}
+		}
+	} catch (error) {
+		return die$2(error);
+	}
+};
+const fromIteratorUnsafe = /*#__PURE__*/ function() {
+	const Proto = /*#__PURE__*/ makePrimitiveProto({
+		op: "Iterator",
+		[contA](value, fiber) {
+			const iter = this.iterator;
+			while (true) {
+				const state = iter.next(value);
+				if (state.done) return succeed$3(state.value);
+				if (!effectIsExit(state.value)) {
+					fiber._stack.push(this);
+					return state.value;
+				} else if (state.value._tag === "Failure") return state.value;
+				value = state.value.value;
+			}
+		},
+		[evaluate](fiber) {
+			return this[contA](this.initial, fiber);
+		}
+	});
+	const IteratorImpl = function(iterator, initial) {
+		this.iterator = iterator;
+		this.initial = initial;
+	};
+	IteratorImpl.prototype = Proto;
+	return function(iterator, initial) {
+		return new IteratorImpl(iterator, initial);
+	};
+}();
+const evaluateCont = function(fiber) {
+	fiber._stack.push(this);
+	return this[args];
+};
+const OnSuccessProto = /*#__PURE__*/ makePrimitiveProto({
+	op: "OnSuccess",
+	[evaluate]: evaluateCont
+});
+const ContImpl = function(self, cont, payload) {
+	this[args] = self;
+	this[contA] = cont;
+	this.payload = payload;
+};
+ContImpl.prototype = OnSuccessProto;
+const returnPayload = function() {
+	return this.payload;
+};
+const continuationMarksStack = /*#__PURE__*/ (() => {
+	const limit = /*#__PURE__*/ getStackTraceLimit();
+	if (limit === 0) return false;
+	const marker = "~effect/Effect/stackProbe";
+	const probe = { [marker]: function stackProbe() {
+		return /* @__PURE__ */ new Error();
+	} };
+	setStackTraceLimit(1);
+	const error = /*#__PURE__*/ probe[marker]();
+	setStackTraceLimit(limit);
+	return error.stack?.includes("[as " + marker + "]") === true;
+})();
+const mapCont = function(value, fiber) {
+	const f = this.payload;
+	return fiber.succeedWith(continuationMarksStack ? f(value) : internalCall(() => f(value)));
+};
+const andThenCont = function(value) {
+	return (0, this.payload)(value);
+};
+const asVoid = (self) => new ContImpl(self, returnPayload, exitVoid);
+const flatMap$1 = /*#__PURE__*/ dual(2, (self, f) => new ContImpl(self, andThenCont, f));
+const effectIsExit = (effect) => effect[ExitTypeId] !== void 0;
+const flatMapEager$1 = /*#__PURE__*/ dual(2, (self, f) => {
+	if (effectIsExit(self)) return self._tag === "Success" ? f(self.value) : self;
+	return flatMap$1(self, f);
+});
+const map$1 = /*#__PURE__*/ dual(2, (self, f) => new ContImpl(self, mapCont, f));
+const mapEager$1 = /*#__PURE__*/ dual(2, (self, f) => effectIsExit(self) ? exitMap(self, f) : map$1(self, f));
+const mapBothEager$1 = /*#__PURE__*/ dual(2, (self, options) => effectIsExit(self) ? exitMapBoth(self, options) : mapBoth(self, options));
+const exitIsSuccess = (self) => self._tag === "Success";
+const exitVoid = /*#__PURE__*/ exitSucceed(void 0);
+const exitMap = /*#__PURE__*/ dual(2, (self, f) => self._tag === "Success" ? exitSucceed(f(self.value)) : self);
+const exitMapBoth = /*#__PURE__*/ dual(2, (self, options) => {
+	if (self._tag === "Success") return exitSucceed(options.onSuccess(self.value));
+	return exitFailCause(causeMap(self.cause, options.onFailure));
+});
+const updateContext$1 = /*#__PURE__*/ dual(2, (self, f) => withFiber((fiber) => {
+	const prevContext = fiber.context;
+	const nextContext = f(prevContext);
+	if (prevContext === nextContext) return self;
+	fiber.setContext(nextContext);
+	onExitUnsafe(fiber, () => {
+		fiber.setContext(prevContext);
+	});
+	return self;
+}));
+const updateService = /*#__PURE__*/ dual(3, (self, service, f) => updateContext$1(self, (s) => {
+	const prev = getUnsafe(s, service);
+	const next = f(prev);
+	if (prev === next) return s;
+	return add(s, service, next);
+}));
+const provideService = function() {
+	if (arguments.length === 1) return dual(2, (self, impl) => provideServiceImpl(self, arguments[0], impl));
+	return dual(3, (self, service, impl) => provideServiceImpl(self, service, impl)).apply(this, arguments);
+};
+const provideServiceImpl = (self, service, implementation) => updateContext$1(self, add(service, implementation));
+const catchCause$1 = /*#__PURE__*/ dual(2, (self, f) => new OnFailureImpl(self, f.length !== 1 ? (cause) => f(cause) : f));
+const OnFailureProto = /*#__PURE__*/ makePrimitiveProto({
+	op: "OnFailure",
+	[evaluate]: evaluateCont
+});
+const OnFailureImpl = function(self, f) {
+	this[args] = self;
+	this[contE] = f;
+};
+OnFailureImpl.prototype = OnFailureProto;
+const mapBoth = /*#__PURE__*/ dual(2, (self, options) => matchCauseEffect(self, {
+	onFailure: (cause) => failCause$1(causeMap(cause, options.onFailure)),
+	onSuccess: (a) => sync$1(() => options.onSuccess(a))
+}));
+const matchCauseEffect = /*#__PURE__*/ dual(2, (self, options) => new OnSuccessAndFailureImpl(self, options.onSuccess.length !== 1 ? (a) => options.onSuccess(a) : options.onSuccess, options.onFailure.length !== 1 ? (cause) => options.onFailure(cause) : options.onFailure));
+const OnSuccessAndFailureProto = /*#__PURE__*/ makePrimitiveProto({
+	op: "OnSuccessAndFailure",
+	[evaluate]: evaluateCont
+});
+const OnSuccessAndFailureImpl = function(self, onSuccess, onFailure) {
+	this[args] = self;
+	this[contA] = onSuccess;
+	this[contE] = onFailure;
+};
+OnSuccessAndFailureImpl.prototype = OnSuccessAndFailureProto;
+const exit$1 = (self) => effectIsExit(self) ? exitSucceed(self) : exitPrimitive(self);
+const exitPrimitive = /*#__PURE__*/ makePrimitive({
+	op: "Exit",
+	[evaluate](fiber) {
+		fiber._stack.push(this);
+		return this[args];
+	},
+	[contA](value, fiber, exit) {
+		return fiber.succeedWith(exit ?? exitSucceed(value));
+	},
+	[contE](cause, fiber, exit) {
+		return fiber.succeedWith(exit ?? exitFailCause(cause));
+	}
+});
+const combineFinalizerCause = (exit_, finalizer) => exitIsSuccess(exit_) ? finalizer : catchCause$1(finalizer, (cause) => failCause$1(causeElectDefects(causeCombine(exit_.cause, cause))));
+const OnExitImpl = /*#__PURE__*/ function() {
+	const Proto = /*#__PURE__*/ makePrimitiveProto({
+		op: "OnExit",
+		[evaluate](fiber) {
+			fiber._stack.push(this);
+			return this.effect;
+		},
+		[contAll](fiber) {
+			if (fiber.interruptible && this.interruptible !== true) {
+				fiber._stack.push(setInterruptibleTrue);
+				fiber.interruptible = false;
+			}
+		},
+		[contA](value, _, exit) {
+			exit ??= exitSucceed(value);
+			let eff;
+			try {
+				eff = this.onExit(exit);
+			} catch (defect) {
+				eff = exitDie(defect);
+			}
+			return eff ? flatMap$1(eff, (_) => exit) : exit;
+		},
+		[contE](cause, _, exit) {
+			exit ??= exitFailCause(cause);
+			let eff;
+			try {
+				eff = this.onExit(exit);
+			} catch (defect) {
+				eff = exitDie(defect);
+			}
+			return eff ? flatMap$1(combineFinalizerCause(exit, eff), (_) => exit) : exit;
+		}
+	});
+	const OnExitImpl = function(effect, onExit, interruptible) {
+		this.effect = effect;
+		this.onExit = onExit;
+		this.interruptible = interruptible;
+	};
+	OnExitImpl.prototype = Proto;
+	return OnExitImpl;
+}();
+const onExitUnsafe = (fiber, f) => {
+	fiber._stack.push(new OnExitImpl(void 0, f, void 0));
+};
+const uninterruptible = (self) => withFiber((fiber) => {
+	if (!fiber.interruptible) return self;
+	fiber.interruptible = false;
+	fiber._stack.push(setInterruptibleTrue);
+	return self;
+});
+const setInterruptibleTrue = /*#__PURE__*/ (/* @__PURE__ */ makePrimitive({
+	op: "SetInterruptible",
+	[contAll](fiber) {
+		fiber.interruptible = this[args];
+		if (fiber._interruptedCause && fiber.interruptible) return () => failCause$1(fiber._interruptedCause);
+	}
+}))(true);
+const resolveConcurrency = (concurrency) => concurrency === "unbounded" ? Number.POSITIVE_INFINITY : Math.max(1, concurrency ?? 1);
+const iterateEager = () => (options) => {
+	const onItem = options.onItem;
+	const step = options.step;
+	const resumeSequential = (state, items, index, end, effect) => flatMap$1(exit$1(effect), (itemExit) => step(state, items[index], itemExit, index) ?? runSequential(state, items, index + 1, end) ?? void_$1);
+	const runSequential = (state, items, index = 0, end = items.length) => {
+		for (; index < end; index++) {
+			const item = items[index];
+			const effect = onItem(state, item, index);
+			if (!effectIsExit(effect)) return resumeSequential(state, items, index, end, effect);
+			const terminal = step(state, item, effect, index);
+			if (terminal) return terminal._tag === "Failure" ? terminal : void 0;
+		}
+	};
+	return runSequential;
+};
+const iterateConcurrentImpl = (options) => {
+	const onItem = options.onItem;
+	const step = options.step;
+	return (state, items, opts) => {
+		let index = 0;
+		const end = opts.end ?? items.length;
+		const concurrency = opts.concurrency;
+		let done = false;
+		let parentFiber;
+		let fibers;
+		let resume;
+		let terminal;
+		let effect;
+		const failDefect = (error) => {
+			const defect = exitDie(error);
+			terminal = defect;
+			done = true;
+			return fibers && fibers.size > 0 ? flatMap$1(uninterruptible(fiberInterruptAll(Array.from(fibers))), () => terminal ?? defect) : defect;
+		};
+		const go = () => {
+			let paused = false;
+			for (; !terminal && index < end; index++) {
+				const item = items[index];
+				const eff = effect ?? onItem(state, item, index);
+				if (effectIsExit(eff)) {
+					terminal = step(state, item, eff, index);
+					if (terminal) break;
+				} else if (!parentFiber) return callback((cb) => {
+					parentFiber = getCurrentFiber();
+					fibers = /* @__PURE__ */ new Set();
+					effect = eff;
+					resume = cb;
+					let result;
+					try {
+						result = go();
+					} catch (error) {
+						return cb(failDefect(error));
+					}
+					if (result) return cb(result);
+					return suspend$1(() => {
+						terminal ??= exitVoid;
+						return flatMap$1(fibers ? fiberInterruptAll(fibers) : void_$1, () => terminal?._tag === "Failure" ? terminal : void_$1);
+					});
+				});
+				else {
+					effect = void 0;
+					const fiber = forkUnsafe(parentFiber, eff, true, true, "inherit");
+					if (fiber._exit) {
+						terminal = step(state, item, fiber._exit, index);
+						if (terminal) break;
+						continue;
+					}
+					fibers.add(fiber);
+					const currentIndex = index;
+					fiber.addObserver((exit) => {
+						fibers.delete(fiber);
+						try {
+							if (terminal) {
+								if (exit._tag === "Failure") {
+									const reasons = exit.cause.reasons.filter((reason) => reason._tag !== "Interrupt");
+									if (reasons.length > 0) {
+										const cause = causeFromReasons(reasons);
+										terminal = exitFailCause(terminal._tag === "Failure" ? causeElectDefects(causeCombine(terminal.cause, cause)) : cause);
+									}
+								}
+							} else {
+								const result = step(state, item, exit, currentIndex);
+								if (result) {
+									terminal = result;
+									go();
+								}
+							}
+							if (paused) {
+								const eff = go();
+								if (eff) resume(eff);
+							} else if (done && fibers.size === 0) resume(terminal ?? void_$1);
+						} catch (error) {
+							resume(failDefect(error));
+						}
+					});
+					if (fibers.size < concurrency) continue;
+					paused = true;
+					index++;
+					return;
+				}
+			}
+			done = true;
+			if (terminal) {
+				if (fibers && fibers.size > 0) {
+					const annotations = fiberStackAnnotations(parentFiber);
+					fibers.forEach((f) => f.interruptUnsafe(parentFiber.id, annotations));
+					return;
+				}
+				if (resume || terminal._tag === "Failure") return terminal;
+			} else if (resume) {
+				if (!fibers) return exitVoid;
+				else if (fibers.size === 0) resume(void_$1);
+			}
+		};
+		return go();
+	};
+};
+const iterateConcurrent = () => (options) => iterateConcurrentImpl(options);
+const forkUnsafe = (parent, effect, immediate = false, daemon = false, uninterruptible = false) => {
+	const parentRuntime = parent;
+	const interruptible = uninterruptible === "inherit" ? parentRuntime.interruptible : !uninterruptible;
+	const child = new FiberImpl(parentRuntime.context, interruptible);
+	if (!daemon) {
+		parentRuntime.children().add(child);
+		child._parent = parentRuntime;
+	}
+	if (immediate) child.evaluate(effect);
+	else {
+		child._asyncContext = captureAsyncContext();
+		let resumed = false;
+		child.yieldWith(() => {
+			resumed = true;
+		});
+		parentRuntime.currentDispatcher.scheduleTask(() => {
+			if (resumed) return;
+			child.evaluate(effect);
+		}, 0);
+	}
+	return child;
+};
+const runFiber = (context, effect, options) => {
+	const fiber = new FiberImpl(context, options?.uninterruptible !== true);
+	fiber.evaluate(effect);
+	if (!fiber._exit) {
+		const signal = options?.signal;
+		if (signal) {
+			if (signal.aborted) fiber.interruptUnsafe();
+			else {
+				const abort = () => fiber.interruptUnsafe();
+				signal.addEventListener("abort", abort, { once: true });
+				fiber.addObserver(() => signal.removeEventListener("abort", abort));
+			}
+		}
+		options?.onFiberStart?.(fiber);
+	}
+	return fiber;
+};
+const runForkWith = (context) => (effect, options) => runFiber(options?.scheduler ? addUnsafe(context, SchedulerKey, options.scheduler) : context, effect, options);
+const runSyncExitWith = (context) => {
+	const runFork = runForkWith(context);
+	return (effect) => {
+		if (effectIsExit(effect)) return effect;
+		const scheduler = new MixedScheduler("sync");
+		const fiber = runFork(effect, { scheduler });
+		fiber._dispatcher?.flush();
+		return fiber._exit ?? exitDie(new AsyncFiberError(fiber));
+	};
+};
+const runSyncExit$1 = /*#__PURE__*/ runSyncExitWith(/*#__PURE__*/ empty$1());
+const bigint0$1 = /*#__PURE__*/ BigInt(0);
+const NoopSpanProto = {
+	_tag: "Span",
+	spanId: "noop",
+	traceId: "noop",
+	sampled: false,
+	status: {
+		_tag: "Ended",
+		startTime: bigint0$1,
+		endTime: bigint0$1,
+		exit: exitVoid
+	},
+	attributes: /*#__PURE__*/ new Map(),
+	links: [],
+	kind: "internal",
+	attribute() {},
+	event() {},
+	end() {},
+	addLinks() {}
+};
+const noopSpan = (options) => Object.assign(Object.create(NoopSpanProto), options);
+const filterDisablePropagation = (span) => {
+	if (!span) return none$1();
+	return get(span.annotations, DisablePropagation) ? span._tag === "Span" ? filterDisablePropagation(getOrUndefined(span.parent)) : none$1() : some(span);
+};
+const makeSpanUnsafe = (fiber, name, options) => {
+	const disablePropagation = !fiber.cache.tracerEnabled || options?.annotations && get(options.annotations, DisablePropagation);
+	const parent = options?.parent !== void 0 ? some(options.parent) : options?.root ? none$1() : filterDisablePropagation(fiber.cache.span);
+	let span;
+	if (disablePropagation) span = noopSpan({
+		name,
+		parent,
+		annotations: add(options?.annotations ?? empty$1(), DisablePropagation, true)
+	});
+	else {
+		const tracer = fiber.cache.tracer ?? nativeTracer;
+		const clock = fiber.getRef(ClockRef);
+		const timingEnabled = fiber.getRef(TracerTimingEnabled);
+		const annotationsFromEnv = fiber.getRef(TracerSpanAnnotations);
+		const linksFromEnv = fiber.getRef(TracerSpanLinks);
+		const level = options?.level ?? fiber.getRef(CurrentTraceLevel);
+		const links = options?.links !== void 0 ? [...linksFromEnv, ...options.links] : linksFromEnv.length === 0 ? [] : linksFromEnv.slice();
+		span = tracer.span({
+			name,
+			parent,
+			annotations: options?.annotations ?? empty$1(),
+			links,
+			startTime: timingEnabled ? clock.currentTimeNanosUnsafe() : bigint0$1,
+			kind: options?.kind ?? "internal",
+			root: options?.root ?? false,
+			sampled: options?.sampled ?? (isSome(parent) && parent.value.sampled === false ? false : !isLogLevelGreaterThan(fiber.getRef(MinimumTraceLevel), level))
+		});
+		for (const key in annotationsFromEnv) span.attribute(key, annotationsFromEnv[key]);
+		if (options?.attributes !== void 0) for (const key in options.attributes) span.attribute(key, options.attributes[key]);
+	}
+	return span;
+};
+const endSpan = (span, exit, clock, timingEnabled) => sync$1(() => {
+	if (span.status._tag === "Ended") return;
+	span.end(timingEnabled ? clock.currentTimeNanosUnsafe() : bigint0$1, exit);
+});
+const useSpan = (name, ...args) => {
+	const options = args.length === 1 ? void 0 : args[0];
+	const evaluate = args[args.length - 1];
+	return withFiber((fiber) => {
+		const span = makeSpanUnsafe(fiber, name, options);
+		const clock = fiber.getRef(ClockRef);
+		const timingEnabled = fiber.getRef(TracerTimingEnabled);
+		onExitUnsafe(fiber, (exit) => endSpan(span, exit, clock, timingEnabled));
+		return evaluate(span);
+	});
+};
+const provideParentSpan = /*#__PURE__*/ provideService(ParentSpan);
+const ClockRef = /*#__PURE__*/ Reference("effect/Clock", { defaultValue: () => new ClockImpl() });
+const MAX_TIMER_MILLIS = 2 ** 31 - 1;
+var ClockImpl = class {
+	currentTimeMillisUnsafe() {
+		return Date.now();
+	}
+	currentTimeMillis = /*#__PURE__*/ sync$1(() => this.currentTimeMillisUnsafe());
+	currentTimeNanosUnsafe() {
+		return wallTimeNanos();
+	}
+	currentTimeNanos = /*#__PURE__*/ sync$1(() => this.currentTimeNanosUnsafe());
+	monotonicTimeNanosUnsafe() {
+		return monotonicNowNanos();
+	}
+	monotonicTimeNanos = /*#__PURE__*/ sync$1(() => this.monotonicTimeNanosUnsafe());
+	sleep(duration) {
+		return this.sleepMillis(toMillis(duration));
+	}
+	sleepMillis(millis) {
+		if (millis <= 0) return yieldNow;
+		else if (!Number.isFinite(millis)) return never;
+		return callback((resume) => {
+			const continuation = millis > MAX_TIMER_MILLIS ? this.sleepMillis(millis - MAX_TIMER_MILLIS) : void_$1;
+			const handle = setTimeout(() => resume(continuation), Math.min(millis, MAX_TIMER_MILLIS));
+			return sync$1(() => clearTimeout(handle));
+		});
+	}
+};
+const nanosPerMilli = /*#__PURE__*/ BigInt(1e6);
+const monotonicNowNanos = /*#__PURE__*/ function() {
+	const processHrtime = globalThis.process?.hrtime;
+	if (typeof processHrtime?.bigint === "function") return () => processHrtime.bigint();
+	if (typeof performance !== "undefined" && typeof performance.now === "function") return () => BigInt(Math.round(performance.now() * 1e6));
+	let previous = /*#__PURE__*/ BigInt(0);
+	return () => {
+		const current = BigInt(Date.now()) * nanosPerMilli;
+		if (current > previous) previous = current;
+		return previous;
+	};
+}();
+const wallTimeNanos = /*#__PURE__*/ function() {
+	const reanchorThresholdNanos = /*#__PURE__*/ BigInt(1e9);
+	let origin;
+	return () => {
+		const monotonic = monotonicNowNanos();
+		const wall = BigInt(Date.now()) * nanosPerMilli;
+		if (origin === void 0) origin = wall - monotonic;
+		else {
+			const projected = origin + monotonic;
+			if ((wall > projected ? wall - projected : projected - wall) > reanchorThresholdNanos) origin = wall - monotonic;
+		}
+		return origin + monotonic;
+	};
+}();
+const AsyncFiberErrorTypeId = "~effect/Cause/AsyncFiberError";
+var AsyncFiberError = class extends (/*#__PURE__*/ TaggedError$1("AsyncFiberError")) {
+	[AsyncFiberErrorTypeId] = AsyncFiberErrorTypeId;
+	constructor(fiber) {
+		super({
+			message: "An asynchronous Effect was executed with Effect.runSync",
+			fiber
+		});
+	}
+};
+const logLevelToOrder = (level) => {
+	switch (level) {
+		case "All": return Number.MIN_SAFE_INTEGER;
+		case "Fatal": return 5e4;
+		case "Error": return 4e4;
+		case "Warn": return 3e4;
+		case "Info": return 2e4;
+		case "Debug": return 1e4;
+		case "Trace": return 0;
+		case "None": return Number.MAX_SAFE_INTEGER;
+	}
+};
+const isLogLevelGreaterThan = /*#__PURE__*/ isGreaterThan$1(/* @__PURE__ */ mapInput(Number$4, logLevelToOrder));
+const colors = {
+	bold: "1",
+	red: "31",
+	green: "32",
+	yellow: "33",
+	blue: "34",
+	cyan: "36",
+	white: "37",
+	gray: "90",
+	black: "30",
+	bgBrightRed: "101"
+};
+colors.gray, colors.blue, colors.green, colors.yellow, colors.red, colors.bgBrightRed, colors.black;
+// ../node_modules/.pnpm/effect@4.1.7/node_modules/effect/dist/Cause.js
+const isFailReason = isFailReason$1;
+const die$1 = causeDie;
+const map = causeMap;
+// ../node_modules/.pnpm/effect@4.1.7/node_modules/effect/dist/Exit.js
+const succeed$2 = exitSucceed;
+const failCause = exitFailCause;
+const fail$2 = exitFail;
+const void_ = exitVoid;
+const isSuccess = exitIsSuccess;
+// ../node_modules/.pnpm/effect@4.1.7/node_modules/effect/dist/internal/dateTime.js
+const TypeId$12 = "~effect/DateTime";
+const TimeZoneTypeId = "~effect/DateTime/TimeZone";
+const Proto$4 = {
+	[TypeId$12]: TypeId$12,
+	pipe() {
+		return pipeArguments(this, arguments);
+	},
+	[NodeInspectSymbol]() {
+		return this.toString();
+	},
+	toJSON() {
+		return toDateUtc$1(this).toJSON();
+	}
+};
+const ProtoUtc = {
+	...Proto$4,
+	_tag: "Utc",
+	[symbol$1]() {
+		return number$1(this.epochMilliseconds);
+	},
+	[symbol](that) {
+		return isDateTime$1(that) && that._tag === "Utc" && this.epochMilliseconds === that.epochMilliseconds;
+	},
+	toString() {
+		return `DateTime.Utc(${toDateUtc$1(this).toJSON()})`;
+	}
+};
+const ProtoZoned = {
+	...Proto$4,
+	_tag: "Zoned",
+	[symbol$1]() {
+		return combine(number$1(this.epochMilliseconds))(hash(this.zone));
+	},
+	[symbol](that) {
+		return isDateTime$1(that) && that._tag === "Zoned" && this.epochMilliseconds === that.epochMilliseconds && equals$1(this.zone, that.zone);
+	},
+	toString() {
+		return `DateTime.Zoned(${formatIsoZoned(this)})`;
+	}
+};
+const ProtoTimeZone = {
+	[TimeZoneTypeId]: TimeZoneTypeId,
+	[NodeInspectSymbol]() {
+		return this.toString();
+	}
+};
+({ ...ProtoTimeZone });
+({ ...ProtoTimeZone });
+const cacheSlot = {
+	value: void 0,
+	enumerable: false,
+	writable: true
+};
+const sealedCaches = /*#__PURE__*/ new WeakMap();
+const cacheAccessor = (key, slots) => ({
+	get() {
+		return Object.isExtensible(this) ? void 0 : sealedCaches.get(this)?.[key];
+	},
+	set(value) {
+		if (Object.isExtensible(this)) {
+			for (const slot of slots) Object.defineProperty(this, slot, cacheSlot);
+			this[key] = value;
+		} else {
+			let caches = sealedCaches.get(this);
+			if (caches === void 0) {
+				caches = {};
+				sealedCaches.set(this, caches);
+			}
+			caches[key] = value;
+		}
+	}
+});
+const zonedSlots = [
+	"partsUtc",
+	"adjustedEpochMilliseconds",
+	"partsAdjusted"
+];
+Object.defineProperty(ProtoUtc, "partsUtc", cacheAccessor("partsUtc", ["partsUtc"]));
+Object.defineProperties(ProtoZoned, {
+	partsUtc: cacheAccessor("partsUtc", zonedSlots),
+	adjustedEpochMilliseconds: cacheAccessor("adjustedEpochMilliseconds", zonedSlots),
+	partsAdjusted: cacheAccessor("partsAdjusted", zonedSlots)
+});
+const isDateTime$1 = (u) => hasProperty(u, TypeId$12);
+const toDateUtc$1 = (self) => new Date(self.epochMilliseconds);
+const toDate = (self) => {
+	if (self._tag === "Utc") return new Date(self.epochMilliseconds);
+	else if (self.zone._tag === "Offset") return new Date(self.epochMilliseconds + self.zone.offset);
+	else if (self.adjustedEpochMilliseconds !== void 0) return new Date(self.adjustedEpochMilliseconds);
+	let bc = false;
+	const parts = self.zone.format.formatToParts(self.epochMilliseconds).filter((_) => {
+		if (_.type === "era") {
+			bc = _.value === "BC";
+			return false;
+		}
+		return _.type !== "literal";
+	});
+	const year = Number(parts[2].value);
+	const date = /* @__PURE__ */ new Date(0);
+	date.setUTCFullYear(bc ? 1 - year : year, Number(parts[0].value) - 1, Number(parts[1].value));
+	date.setUTCHours(Number(parts[3].value), Number(parts[4].value), Number(parts[5].value), parts[6]?.type === "fractionalSecond" ? Number(parts[6].value) : (self.epochMilliseconds % 1e3 + 1e3) % 1e3);
+	self.adjustedEpochMilliseconds = date.getTime();
+	return date;
+};
+const zonedOffset = (self) => {
+	return toDate(self).getTime() - toEpochMillis$1(self);
+};
+const offsetToString = (offset) => {
+	const abs = Math.abs(offset);
+	let hours = Math.floor(abs / 36e5);
+	let minutes = Math.round(abs % 36e5 / 6e4);
+	if (minutes === 60) {
+		hours += 1;
+		minutes = 0;
+	}
+	return `${offset < 0 ? "-" : "+"}${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}`;
+};
+const zonedOffsetIso = (self) => offsetToString(zonedOffset(self));
+const toEpochMillis$1 = (self) => self.epochMilliseconds;
+const formatIsoOffset = (self) => {
+	const date = toDate(self);
+	return self._tag === "Utc" ? date.toISOString() : `${date.toISOString().slice(0, -1)}${zonedOffsetIso(self)}`;
+};
+const formatIsoZoned = (self) => self.zone._tag === "Offset" ? formatIsoOffset(self) : `${formatIsoOffset(self)}[${self.zone.id}]`;
+globalThis.String;
+const succeed$1 = succeed$3;
+const succeedNone = succeedNone$1;
+const suspend = suspend$1;
+const sync = sync$1;
+const fail$1 = fail$3;
+const failCauseSync = failCauseSync$1;
+const die = die$2;
+const flatMap = flatMap$1;
+const exit = exit$1;
+const catchCause = catchCause$1;
+const runSyncExit = runSyncExit$1;
+const fn = fn$1;
+const mapEager = mapEager$1;
+const mapBothEager = mapBothEager$1;
+const flatMapEager = flatMapEager$1;
+const fnUntracedEager = fnUntracedEager$1;
+// ../node_modules/.pnpm/effect@4.1.7/node_modules/effect/dist/BigDecimal.js
+const TypeId$11 = "~effect/BigDecimal";
+const BigDecimalProto = {
+	[TypeId$11]: TypeId$11,
+	[symbol$1]() {
+		const normalized = normalize(this);
+		return combine(string$1(String(normalized.value)), number$1(normalized.scale));
+	},
+	[symbol](that) {
+		return isBigDecimal(that) && compare(this, that) === 0;
+	},
+	toString() {
+		return `BigDecimal(${format(this)})`;
+	},
+	toJSON() {
+		return {
+			_id: "BigDecimal",
+			value: String(this.value),
+			scale: this.scale
+		};
+	},
+	[NodeInspectSymbol]() {
+		return this.toJSON();
+	},
+	pipe() {
+		return pipeArguments(this, arguments);
+	}
+};
+const isBigDecimal = (u) => hasProperty(u, TypeId$11);
+const make$6 = (value, scale) => {
+	if (!Number.isSafeInteger(scale)) throw new RangeError(`Scale must be a safe integer, got ${scale}`);
+	const o = Object.create(BigDecimalProto);
+	o.value = value;
+	o.scale = scale;
+	return o;
+};
+const makeNormalized = (value, scale) => {
+	const o = make$6(value, scale);
+	o.normalized = o;
+	return o;
+};
+const bigint0 = /*#__PURE__*/ BigInt(0);
+const bigint1 = /*#__PURE__*/ BigInt(1);
+const bigint10 = /*#__PURE__*/ BigInt(10);
+const zero = /*#__PURE__*/ makeNormalized(bigint0, 0);
+const normalize = (self) => {
+	if (self.normalized === void 0) {
+		if (self.value === bigint0) self.normalized = zero;
+		else {
+			const digits = `${self.value}`;
+			const zeros = trailingZeros(digits);
+			self.normalized = makeNormalized(BigInt(digits.slice(0, digits.length - zeros)), self.scale - zeros);
+		}
+	}
+	return self.normalized;
+};
+const trailingZeros = (digits) => {
+	let end = digits.length;
+	while (digits[end - 1] === "0") end--;
+	return digits.length - end;
+};
+const MAX_COMPARISON_SCALE_ALIGNMENT = 100;
+const comparisonPowersOfTen = [bigint1];
+const compareBigInt = (self, that) => self === that ? 0 : self < that ? -1 : 1;
+const compareMagnitude = (self, that) => {
+	const selfDigits = `${self.value < bigint0 ? -self.value : self.value}`;
+	const thatDigits = `${that.value < bigint0 ? -that.value : that.value}`;
+	const exponentDifference = BigInt(selfDigits.length - thatDigits.length) - BigInt(self.scale) + BigInt(that.scale);
+	if (exponentDifference !== bigint0) return exponentDifference < bigint0 ? -1 : 1;
+	const length = Math.max(selfDigits.length, thatDigits.length);
+	return String$5(selfDigits.padEnd(length, "0"), thatDigits.padEnd(length, "0"));
+};
+const compare = (self, that) => {
+	if (self.scale === that.scale) return compareBigInt(self.value, that.value);
+	const selfSign = sign(self);
+	const thatSign = sign(that);
+	if (selfSign !== thatSign) return selfSign < thatSign ? -1 : 1;
+	if (selfSign === 0) return 0;
+	const scaleDifference = self.scale - that.scale;
+	const absoluteScaleDifference = Math.abs(scaleDifference);
+	if (absoluteScaleDifference > MAX_COMPARISON_SCALE_ALIGNMENT) return selfSign === -1 ? compareMagnitude(that, self) : compareMagnitude(self, that);
+	const powerOfTen = comparisonPowersOfTen[absoluteScaleDifference] ??= bigint10 ** BigInt(absoluteScaleDifference);
+	return scaleDifference > 0 ? compareBigInt(self.value, that.value * powerOfTen) : compareBigInt(self.value * powerOfTen, that.value);
+};
+const sign = (n) => n.value === bigint0 ? 0 : n.value < bigint0 ? -1 : 1;
+const format = (n) => {
+	const normalized = normalize(n);
+	if (Math.abs(normalized.scale) >= 16) return toExponential(normalized);
+	const negative = normalized.value < bigint0;
+	const absolute = `${negative ? -normalized.value : normalized.value}`;
+	const digits = normalized.scale > 0 ? absolute.padStart(normalized.scale + 1, "0") : absolute.padEnd(absolute.length - normalized.scale, "0");
+	const point = digits.length - normalized.scale;
+	const complete = normalized.scale > 0 ? `${digits.slice(0, point)}.${digits.slice(point)}` : digits;
+	return negative ? `-${complete}` : complete;
+};
+const toExponential = (n) => {
+	if (isZero(n)) return "0e+0";
+	const normalized = normalize(n);
+	const digits = `${normalized.value}`;
+	const point = normalized.value < bigint0 ? 2 : 1;
+	const head = digits.slice(0, point);
+	const tail = digits.slice(point);
+	const exp = tail.length - normalized.scale;
+	return `${head}${tail === "" ? "" : `.${tail}`}e${exp >= 0 ? "+" : ""}${exp}`;
+};
+const isZero = (n) => n.value === bigint0;
+const typedArrayPrototype = /*#__PURE__*/ Object.getPrototypeOf(Uint8Array.prototype);
+(/*#__PURE__*/ Object.getOwnPropertyDescriptor(typedArrayPrototype, "buffer")).get;
+(/*#__PURE__*/ Object.getOwnPropertyDescriptor(typedArrayPrototype, "byteOffset")).get;
+(/*#__PURE__*/ Object.getOwnPropertyDescriptor(typedArrayPrototype, "byteLength")).get;
+const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+const codes = /*#__PURE__*/ (/* @__PURE__ */ new Uint8Array(123)).fill(255);
+for (let i = 0; i < 64; i++) codes[/*#__PURE__*/ alphabet.charCodeAt(i)] = i;
+codes[/*#__PURE__*/ "=".charCodeAt(0)] = 0;
+({ ...BaseProto });
+({ ...BaseProto });
+({ ...PipeInspectableProto });
+BaseProto.toString, BaseProto[NodeInspectSymbol];
+({ ...PipeInspectableProto });
+const SENTINELS_ANNOTATION_KEY = "~sentinels";
+const CONSTRUCTOR_ANNOTATION_KEY = "~constructor";
+// ../node_modules/.pnpm/effect@4.1.7/node_modules/effect/dist/internal/schema/parser.js
+const missing = /*#__PURE__*/ Symbol.for("effect/schema/parser/missing");
+const succeed = succeed$2;
+const missingExit = /*#__PURE__*/ succeed(missing);
+const sameExit = /*#__PURE__*/ Object.assign(/*#__PURE__*/ succeed(missing), { [missing]: true });
+const isSameExit = (result) => result[missing] === true;
+const toOption = (value) => value === missing ? none$1() : some(value);
+const fromOptionExit = (option) => option._tag === "None" ? missingExit : succeed(option.value);
+// ../node_modules/.pnpm/effect@4.1.7/node_modules/effect/dist/SchemaIssue.js
+const TypeId$6 = "~effect/SchemaIssue/Issue";
+function isIssue(u) {
+	return hasProperty(u, TypeId$6) && u[TypeId$6] === TypeId$6;
+}
+var IssueNodeImpl = class {
+	[TypeId$6] = TypeId$6;
+	constructor(input, options) {
+		if (options?.reportInput === true && input !== missing) this.input = input;
+	}
+};
+const Filter$1 = class extends IssueNodeImpl {
+	_tag = "Filter";
+	filter;
+	issue;
+	constructor(filter, issue, input, options) {
+		super(input, options);
+		this.filter = filter;
+		this.issue = issue;
+	}
+};
+const Encoding = class extends IssueNodeImpl {
+	_tag = "Encoding";
+	ast;
+	issue;
+	constructor(ast, issue, input, options) {
+		super(input, options);
+		this.ast = ast;
+		this.issue = issue;
+	}
+};
+const Pointer = class extends IssueNodeImpl {
+	_tag = "Pointer";
+	path;
+	issue;
+	constructor(path, issue) {
+		super();
+		this.path = path;
+		this.issue = issue;
+	}
+};
+const MissingKey = class extends IssueNodeImpl {
+	_tag = "MissingKey";
+	annotations;
+	constructor(annotations) {
+		super();
+		this.annotations = annotations;
+	}
+};
+const UnexpectedKey = class extends IssueNodeImpl {
+	_tag = "UnexpectedKey";
+	ast;
+	constructor(ast, input, options) {
+		super(input, options);
+		this.ast = ast;
+	}
+};
+const Composite = class extends IssueNodeImpl {
+	_tag = "Composite";
+	ast;
+	issues;
+	constructor(ast, issues, input, options) {
+		super(input, options);
+		this.ast = ast;
+		this.issues = issues;
+	}
+};
+const InvalidType = class extends IssueNodeImpl {
+	_tag = "InvalidType";
+	ast;
+	constructor(ast, input, options) {
+		super(input, options);
+		this.ast = ast;
+	}
+};
+const InvalidValue = class extends IssueNodeImpl {
+	_tag = "InvalidValue";
+	annotations;
+	constructor(annotations, input, options) {
+		super(input, options);
+		this.annotations = annotations;
+	}
+};
+function makeCompositeAtKey(compositeAst, pointerKey, pointerIssue, compositeInput, parseOptions) {
+	return new Composite(compositeAst, [new Pointer([pointerKey], pointerIssue)], compositeInput, parseOptions);
+}
+const AnyOf = class extends IssueNodeImpl {
+	_tag = "AnyOf";
+	ast;
+	issues;
+	constructor(ast, issues, input, options) {
+		super(input, options);
+		this.ast = ast;
+		this.issues = issues;
+	}
+};
+const OneOf = class extends IssueNodeImpl {
+	_tag = "OneOf";
+	ast;
+	successes;
+	constructor(ast, successes, input, options) {
+		super(input, options);
+		this.ast = ast;
+		this.successes = successes;
+	}
+};
+function makeFilterIssue(entry, input, options) {
+	if (isIssue(entry)) return entry;
+	if (typeof entry === "string") return new InvalidValue({ message: entry }, input, options);
+	const inner = typeof entry.issue === "string" ? new InvalidValue({ message: entry.issue }, input, options) : entry.issue;
+	return new Pointer(entry.path, inner);
+}
+function makeSingle(out, input, options) {
+	if (out === void 0) return;
+	if (typeof out === "boolean") return out ? void 0 : new InvalidValue(void 0, input, options);
+	return makeFilterIssue(out, input, options);
+}
+function normalizeFilterOutput(ast, out, input, options) {
+	if (Array.isArray(out)) {
+		if (!isReadonlyArrayNonEmpty(out)) return;
+		return out.length === 1 ? makeFilterIssue(out[0], input, options) : new Composite(ast, map$2(out, (entry) => makeFilterIssue(entry, input, options)), input, options);
+	}
+	return makeSingle(out, input, options);
+}
+// ../node_modules/.pnpm/effect@4.1.7/node_modules/effect/dist/internal/schema/cause.js
+function getSchemaIssue(cause) {
+	let issue;
+	for (const reason of cause.reasons) {
+		if (!isFailReason(reason) || !isIssue(reason.error)) return;
+		issue ??= reason.error;
+	}
+	return issue;
+}
+function getSchemaIssueOrThrow(cause, message) {
+	const issue = getSchemaIssue(cause);
+	if (issue === void 0) throw new Error(message, { cause });
+	return issue;
+}
+// ../node_modules/.pnpm/effect@4.1.7/node_modules/effect/dist/SchemaGetter.js
+const makeGetter = (fields) => Object.assign(Object.create(Prototype$1), fields);
+const passthrough_$1 = /*#__PURE__*/ makeGetter({ _tag: "Passthrough" });
+function passthrough$1() {
+	return passthrough_$1;
+}
+function transform$1(f) {
+	return makeGetter({
+		_tag: "Transform",
+		transform: f
+	});
+}
+function Number$3() {
+	return transform$1(globalThis.Number);
+}
+// ../node_modules/.pnpm/effect@4.1.7/node_modules/effect/dist/SchemaTransformation.js
+const Middleware = class extends Class$2 {
+	_tag = "Middleware";
+	decode;
+	encode;
+	constructor(decode, encode) {
+		super();
+		this.decode = decode;
+		this.encode = encode;
+	}
+	flip() {
+		return new Middleware(this.encode, this.decode);
+	}
+};
+const TypeId$5 = "~effect/SchemaTransformation/Transformation";
+const Transformation = class extends Class$2 {
+	[TypeId$5] = TypeId$5;
+	_tag = "Transformation";
+	decode;
+	encode;
+	constructor(decode, encode) {
+		super();
+		this.decode = decode;
+		this.encode = encode;
+	}
+	flip() {
+		return new Transformation(this.encode, this.decode);
+	}
+};
+function isTransformation(u) {
+	return hasProperty(u, TypeId$5) && u[TypeId$5] === TypeId$5;
+}
+const makeTransformation = (options) => {
+	if (isTransformation(options)) return options;
+	return new Transformation(options.decode, options.encode);
+};
+function transform(options) {
+	return new Transformation(transform$1(options.decode), transform$1(options.encode));
+}
+const passthrough_ = /*#__PURE__*/ new Transformation(/*#__PURE__*/ passthrough$1(), /*#__PURE__*/ passthrough$1());
+function passthrough() {
+	return passthrough_;
+}
+const numberFromString = /*#__PURE__*/ new Transformation(/*#__PURE__*/ Number$3(), /*#__PURE__*/ transform$1((n) => Object.is(n, -0) ? "-0" : globalThis.String(n)));
+// ../node_modules/.pnpm/effect@4.1.7/node_modules/effect/dist/SchemaAST.js
+function makeGuard(tag) {
+	return (ast) => ast._tag === tag;
+}
+const isDeclaration = /*#__PURE__*/ makeGuard("Declaration");
+const isNever = /*#__PURE__*/ makeGuard("Never");
+const isLiteral = /*#__PURE__*/ makeGuard("Literal");
+const isUniqueSymbol = /*#__PURE__*/ makeGuard("UniqueSymbol");
+const isArrays = /*#__PURE__*/ makeGuard("Arrays");
+const isObjects = /*#__PURE__*/ makeGuard("Objects");
+const isSuspend = /*#__PURE__*/ makeGuard("Suspend");
+const Link = class {
+	to;
+	transformation;
+	constructor(to, transformation) {
+		this.to = to;
+		this.transformation = transformation;
+	}
+};
+const defaultParseOptions = {};
+const Context = class {
+	isOptional;
+	isMutable;
+	constructorDefault;
+	annotations;
+	constructor(isOptional, isMutable, constructorDefault = void 0, annotations = void 0) {
+		this.isOptional = isOptional;
+		this.isMutable = isMutable;
+		this.constructorDefault = constructorDefault;
+		this.annotations = annotations;
+	}
+};
+const TypeId$4 = "~effect/Schema";
+var ASTNodeImpl = class {
+	[TypeId$4] = TypeId$4;
+	annotations;
+	checks;
+	encoding;
+	context;
+	constructor(annotations = void 0, checks = void 0, encoding = void 0, context = void 0) {
+		this.annotations = annotations;
+		this.checks = checks;
+		this.encoding = encoding;
+		this.context = context;
+	}
+	toString() {
+		return `<${this._tag}>`;
+	}
+};
+function flipChecks(ast) {
+	return ast.checks === ast.encodingChecks ? ast : copy(ast, {
+		checks: ast.encodingChecks,
+		encodingChecks: ast.checks,
+		encoding: void 0
+	});
+}
+const Declaration = class extends ASTNodeImpl {
+	_tag = "Declaration";
+	typeParameters;
+	run;
+	encodingChecks;
+	encodingRun;
+	constructor(typeParameters, run, annotations, checks, encoding, context, encodingChecks, encodingRun) {
+		super(annotations, checks, encoding, context);
+		this.typeParameters = typeParameters;
+		this.run = run;
+		this.encodingChecks = encodingChecks;
+		this.encodingRun = encodingRun;
+	}
+	getParser() {
+		let run;
+		return (input, options) => {
+			if (input === missing) return missingExit;
+			run ??= this.run(this.typeParameters);
+			try {
+				return run(input, this, options);
+			} catch (error) {
+				return die(error);
+			}
+		};
+	}
+	recur(recur) {
+		const typeParameters = mapOrSame(this.typeParameters, recur);
+		return typeParameters === this.typeParameters ? this : copy(this, {
+			typeParameters,
+			encoding: void 0
+		});
+	}
+	flip(recur) {
+		const out = flipChecks(this.recur(recur));
+		return this.run === this.encodingRun ? out : copy(out, {
+			run: this.encodingRun ?? this.run,
+			encodingRun: this.run,
+			encoding: void 0
+		});
+	}
+	getExpected() {
+		const expected = this.annotations?.expected;
+		if (typeof expected === "string") return expected;
+		return "<Declaration>";
+	}
+};
+const Unknown = class extends ASTNodeImpl {
+	_tag = "Unknown";
+	getParser() {
+		return fromRefinement(this, isUnknown);
+	}
+	getExpected() {
+		return "unknown";
+	}
+};
+const unknown = /*#__PURE__*/ new Unknown();
+const Literal$1 = class extends ASTNodeImpl {
+	_tag = "Literal";
+	literal;
+	constructor(literal, annotations, checks, encoding, context) {
+		super(annotations, checks, encoding, context);
+		if (typeof literal === "number" && !globalThis.Number.isFinite(literal)) throw new Error(`A numeric literal must be finite, got ${format$1(literal)}`);
+		this.literal = literal;
+	}
+	getParser() {
+		return fromConst(this, this.literal);
+	}
+	matchPart(s, _options) {
+		return s === globalThis.String(this.literal) ? this.literal : void 0;
+	}
+	toCodecJson() {
+		return typeof this.literal === "bigint" ? literalToString(this) : this;
+	}
+	toCodecStringTree() {
+		return typeof this.literal === "string" ? this : literalToString(this);
+	}
+	getExpected() {
+		return typeof this.literal === "string" ? JSON.stringify(this.literal) : globalThis.String(this.literal);
+	}
+};
+function literalToString(ast) {
+	const literalAsString = globalThis.String(ast.literal);
+	return replaceEncoding(ast, [new Link(new Literal$1(literalAsString), new Transformation(transform$1(() => ast.literal), transform$1(() => literalAsString)))]);
+}
+const String$2 = class extends ASTNodeImpl {
+	_tag = "String";
+	getParser() {
+		return fromRefinement(this, isString$1);
+	}
+	matchPart(s, options) {
+		const checks = this.checks;
+		return checks && !options.disableChecks && collectIssues(checks, s, void 0, this, options) ? void 0 : s;
+	}
+	getExpected() {
+		return "string";
+	}
+};
+const string = /*#__PURE__*/ new String$2();
+const Number$2 = class extends ASTNodeImpl {
+	_tag = "Number";
+	getParser() {
+		return fromRefinement(this, isNumber);
+	}
+	matchKey(s, options) {
+		return this._match(isStringNumberRegExp, s, options);
+	}
+	matchPart(s, options) {
+		return this._match(isStringFiniteRegExp, s, options);
+	}
+	_match(regexp, s, options) {
+		if (!regexp.test(s)) return void 0;
+		const value = globalThis.Number(s);
+		if (options.disableChecks || !this.checks) return value;
+		return collectIssues(this.checks, value, void 0, this, options) ? void 0 : value;
+	}
+	toCodecJson() {
+		if (this.checks && (hasCheck(this.checks, "effect/schema/isFinite") || hasCheck(this.checks, "effect/schema/isInt"))) return this;
+		return replaceEncoding(this, [numberToJson]);
+	}
+	toCodecStringTree() {
+		if (this.toCodecJson() === this) return replaceEncoding(this, [finiteToString]);
+		return replaceEncoding(this, [numberToString]);
+	}
+	getExpected() {
+		return "number";
+	}
+};
+function hasCheck(checks, id) {
+	return checks.some((check) => check.annotations?.representation?.id === id || check._tag === "FilterGroup" && hasCheck(check.checks, id));
+}
+const number = /*#__PURE__*/ new Number$2();
+const Boolean$2 = class extends ASTNodeImpl {
+	_tag = "Boolean";
+	getParser() {
+		return fromRefinement(this, isBoolean);
+	}
+	getExpected() {
+		return "boolean";
+	}
+};
+const boolean = /*#__PURE__*/ new Boolean$2();
+const Arrays = class extends ASTNodeImpl {
+	_tag = "Arrays";
+	isMutable;
+	elements;
+	rest;
+	encodingChecks;
+	constructor(isMutable, elements, rest, annotations, checks, encoding, context, encodingChecks) {
+		super(annotations, checks, encoding, context);
+		this.isMutable = isMutable;
+		this.elements = elements;
+		this.rest = rest;
+		this.encodingChecks = encodingChecks;
+		let hasOptional = false;
+		for (let i = 0; i < elements.length; i++) if (isOptional(elements[i])) hasOptional = true;
+		else if (hasOptional) throw new Error("A required element cannot follow an optional element. ts(1257)");
+		if (hasOptional && rest.length > 1) throw new Error("A required element cannot follow an optional element. ts(1257)");
+		for (let i = 1; i < rest.length; i++) if (isOptional(rest[i])) throw new Error("An optional element cannot follow a rest element. ts(1266)");
+	}
+	getParser(compile, compileField = compile) {
+		const ast = this;
+		let elements;
+		let rest;
+		const elementLen = ast.elements.length;
+		const tailLen = Math.max(0, ast.rest.length - 1);
+		function getParser(tailThreshold, index) {
+			if (index < elementLen) return elements[index];
+			else if (index >= tailThreshold) return rest[index - tailThreshold + 1];
+			return rest[0];
+		}
+		const finish = (state) => {
+			const { input, len, options } = state;
+			if (ast.rest.length === 0 && len > elementLen) for (let i = elementLen; i < len; i++) {
+				const unexpected = new UnexpectedKey(ast, input[i], options);
+				const issue = new Pointer([i], unexpected);
+				if (options.errors === "all") {
+					if (state.issues) state.issues.push(issue);
+					else state.issues = [issue];
+				} else return fail$1(new Composite(ast, [issue], input, options));
+			}
+			if (state.issues) return fail$1(new Composite(ast, state.issues, input, options));
+			return succeed(state.output);
+		};
+		const parse = (input, options) => {
+			const len = input.length;
+			const state = {
+				ast,
+				getParser,
+				input,
+				len,
+				tailThreshold: Math.max(elementLen, len - tailLen),
+				output: [],
+				issues: void 0,
+				options
+			};
+			const end = ast.rest.length === 0 ? elementLen : Math.max(len, elementLen + tailLen);
+			const concurrency = options.concurrency === void 0 ? 1 : resolveConcurrency(options.concurrency);
+			const eff = concurrency === 1 ? parseArray(state, input, 0, end) : parseArrayConcurrent(state, input, {
+				concurrency,
+				end
+			});
+			if (!eff) return finish(state);
+			if (effectIsExit(eff)) return flatMapEager(eff, () => finish(state));
+			let first = true;
+			return suspend(() => {
+				if (!first) return parse(input, options);
+				first = false;
+				return flatMap(eff, () => finish(state));
+			});
+		};
+		return (input, options) => {
+			if (input === missing) return missingExit;
+			try {
+				if (!Array.isArray(input)) return fail$1(new InvalidType(ast, input, options));
+				if (!elements) {
+					elements = ast.elements.map((ast) => ({
+						ast,
+						parser: compileField(ast)
+					}));
+					rest = ast.rest.map((ast) => ({
+						ast,
+						parser: compileField(ast)
+					}));
+				}
+				return parse(input, options);
+			} catch (error) {
+				return die(error);
+			}
+		};
+	}
+	recur(recur) {
+		const elements = mapOrSame(this.elements, recur);
+		const rest = mapOrSame(this.rest, recur);
+		return elements === this.elements && rest === this.rest ? this : new Arrays(this.isMutable, elements, rest, this.annotations, this.checks, void 0, this.context, this.encodingChecks);
+	}
+	flip(recur) {
+		return flipChecks(this.recur(recur));
+	}
+	getExpected() {
+		return "array";
+	}
+};
+function stepArray(s, item, exit, i) {
+	if (exit._tag === "Failure") return wrapPropertyKeyIssue(s, s.ast, i, exit);
+	const value = isSameExit(exit) ? item : exit[args];
+	if (value !== missing) s.output[i] = value;
+	else {
+		const p = s.getParser(s.tailThreshold, i);
+		if (isOptional(p.ast)) return;
+		const issue = new Pointer([i], new MissingKey(p.ast.context?.annotations));
+		if (s.options.errors === "all") {
+			if (s.issues) s.issues.push(issue);
+			else s.issues = [issue];
+		} else return fail$2(new Composite(s.ast, [issue], s.input, s.options));
+	}
+}
+const parseArrayOptions = {
+	onItem(s, item, i) {
+		const value = i < s.len ? item : missing;
+		return s.getParser(s.tailThreshold, i).parser(value, s.options);
+	},
+	step: stepArray
+};
+const parseArray = /*#__PURE__*/ iterateEager()(parseArrayOptions);
+const parseArrayConcurrent = /*#__PURE__*/ iterateConcurrent()(parseArrayOptions);
+const wrapPropertyKeyIssue = (s, ast, key, exit) => {
+	if (exit.cause.reasons.length === 0) return exit;
+	const issue = getSchemaIssue(exit.cause);
+	if (issue === void 0) return failCause(map(exit.cause, (issue) => new Composite(ast, [new Pointer([key], issue)], s.input, s.options)));
+	const pointer = new Pointer([key], issue);
+	if (s.options.errors === "all") {
+		if (s.issues) s.issues.push(pointer);
+		else s.issues = [pointer];
+	} else return fail$2(new Composite(ast, [pointer], s.input, s.options));
+};
+const FINITE_PATTERN = "[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+)(?:[Ee][+-]?\\d+)?";
+function getIndexSignatureKeys(input, parameter, options = defaultParseOptions) {
+	let stringKeys;
+	let symbolKeys;
+	function go(parameter) {
+		switch (parameter._tag) {
+			case "String":
+			case "TemplateLiteral": return (stringKeys ??= Object.keys(input)).filter((k) => parameter.matchPart(k, options) !== void 0);
+			case "Number": return (stringKeys ??= Object.keys(input)).filter((k) => parameter.matchKey(k, options) !== void 0);
+			case "Symbol": return (symbolKeys ??= Object.getOwnPropertySymbols(input)).filter((k) => Object.prototype.propertyIsEnumerable.call(input, k) && parameter.matchKey(k, options) !== void 0);
+			case "Union": return [...new Set(parameter.types.flatMap(go))];
+			default: return [];
+		}
+	}
+	return go(parameterFromPropertyKey(toEncoded(parameter)));
+}
+const PropertySignature = class {
+	name;
+	type;
+	constructor(name, type) {
+		this.name = name;
+		this.type = type;
+	}
+};
+function isIndexSignatureParameterSide(ast) {
+	switch (ast._tag) {
+		case "String":
+		case "Number":
+		case "Symbol":
+		case "TemplateLiteral": return true;
+		case "Union": return ast.types.every(isIndexSignatureParameterSide);
+		default: return false;
+	}
+}
+function isIndexSignatureParameterEncodedSide(ast) {
+	const encoded = getLastEncoding(ast);
+	switch (encoded._tag) {
+		case "String":
+		case "Number":
+		case "Symbol":
+		case "TemplateLiteral": return true;
+		case "Union": return encoded.types.every(isIndexSignatureParameterEncodedSide);
+		default: return false;
+	}
+}
+function isIndexSignatureParameter(ast) {
+	return isIndexSignatureParameterSide(ast) && isIndexSignatureParameterEncodedSide(ast);
+}
+const IndexSignature = class {
+	parameter;
+	type;
+	constructor(parameter, type) {
+		if (!isIndexSignatureParameter(parameter)) throw new Error(`Invalid index signature parameter ${parameter._tag}`);
+		this.parameter = parameter;
+		this.type = type;
+		if (isOptional(type) || type.encoding !== void 0 && isOptional(toEncoded(type))) throw new Error("Cannot use `Schema.optionalKey` or `Schema.optional` with index signatures. Index signatures already allow keys to be absent; use `Schema.UndefinedOr` to allow `undefined` values.");
+	}
+};
+const Objects = class extends ASTNodeImpl {
+	_tag = "Objects";
+	propertySignatures;
+	indexSignatures;
+	encodingChecks;
+	constructor(propertySignatures, indexSignatures, annotations, checks, encoding, context, encodingChecks) {
+		super(annotations, checks, encoding, context);
+		this.propertySignatures = propertySignatures;
+		this.indexSignatures = indexSignatures;
+		this.encodingChecks = encodingChecks;
+	}
+	getParser(compile, compileField = compile) {
+		const ast = this;
+		const hasProperties = ast.propertySignatures.length;
+		const indexCount = ast.indexSignatures.length;
+		if (!hasProperties && !indexCount) return fromRefinement(ast, isNotNullish);
+		let properties;
+		let indexes;
+		const compileMembers = () => {
+			if (!properties) {
+				properties = ast.propertySignatures.map((ps) => ({
+					parser: compileField(ps.type),
+					name: ps.name,
+					type: ps.type,
+					ownOnly: requiresOwnProperty(ps.name)
+				}));
+				indexes = indexCount ? ast.indexSignatures.map((is) => ({
+					is,
+					parserKey: compile(parameterFromPropertyKey(is.parameter)),
+					parserValue: compileField(is.type)
+				})) : void 0;
+			}
+			return properties;
+		};
+		const makeFallback = () => {
+			const expectedKeys = new Set(ast.propertySignatures.map((ps) => typeof ps.name === "number" ? globalThis.String(ps.name) : ps.name));
+			const finishIndex = (s, key, k2, inputValue, exitValue) => {
+				if (exitValue._tag === "Failure") return wrapPropertyKeyIssue(s, ast, key, exitValue) ?? void_;
+				const value = isSameExit(exitValue) ? inputValue : exitValue[args];
+				if (k2 !== missing && value !== missing) {
+					if (hasProperties && (expectedKeys.has(key) || expectedKeys.has(typeof k2 === "number" ? globalThis.String(k2) : k2))) return void_;
+					assignProperty(s.out, k2, value);
+				}
+				return void_;
+			};
+			const parseIndex = (s, key, index, exitKey) => {
+				if (!exitKey) {
+					const eff = index.parserKey(key, s.options);
+					if (!effectIsExit(eff)) return flatMap(exit(eff), (exit) => parseIndex(s, key, index, exit));
+					exitKey = eff;
+				}
+				if (exitKey._tag === "Failure") return wrapPropertyKeyIssue(s, ast, key, exitKey) ?? void_;
+				const k2 = isSameExit(exitKey) ? key : exitKey[args];
+				const inputValue = s.input[key];
+				const result = index.parserValue(inputValue, s.options);
+				return effectIsExit(result) ? finishIndex(s, key, k2, inputValue, result) : flatMap(exit(result), (exit) => finishIndex(s, key, k2, inputValue, exit));
+			};
+			const parseStringIndex = (s, key, index) => {
+				const inputValue = s.input[key];
+				const result = index.parserValue(inputValue, s.options);
+				return effectIsExit(result) ? finishIndex(s, key, key, inputValue, result) : flatMap(exit(result), (exit) => finishIndex(s, key, key, inputValue, exit));
+			};
+			const parseIndexes = indexCount ? iterateConcurrent()({
+				onItem: (s, [key, index]) => index.is.parameter === string ? parseStringIndex(s, key, index) : parseIndex(s, key, index),
+				step: (_s, _item, exit) => exit._tag === "Failure" ? exit : void 0
+			}) : void 0;
+			return fnUntracedEager(function* (input, options) {
+				if (input === missing) return missing;
+				if (!(typeof input === "object" && input !== null && !Array.isArray(input))) return yield* fail$1(new InvalidType(ast, input, options));
+				compileMembers();
+				const record = input;
+				const out = {};
+				const state = {
+					ast,
+					input: record,
+					out,
+					issues: void 0,
+					options
+				};
+				const errorsAllOption = options.errors === "all";
+				const onExcessPropertyError = options.onExcessProperty === "error";
+				const concurrency = options.concurrency === void 0 ? 1 : resolveConcurrency(options.concurrency);
+				const indexKeys = indexCount && onExcessPropertyError ? ast.indexSignatures.map((index) => getIndexSignatureKeys(record, index.parameter, options)) : void 0;
+				if (onExcessPropertyError) {
+					const coveredKeys = indexKeys ? new Set(expectedKeys) : expectedKeys;
+					if (indexKeys) for (const keys of indexKeys) for (const key of keys) coveredKeys.add(key);
+					const inputKeys = ownEnumerableKeys(record);
+					for (let i = 0; i < inputKeys.length; i++) {
+						const key = inputKeys[i];
+						if (!coveredKeys.has(key)) {
+							const unexpected = new UnexpectedKey(ast, record[key], options);
+							const issue = new Pointer([key], unexpected);
+							if (errorsAllOption) {
+								if (state.issues) state.issues.push(issue);
+								else state.issues = [issue];
+								continue;
+							} else return yield* fail$1(new Composite(ast, [issue], input, options));
+						}
+					}
+				}
+				if (hasProperties) {
+					const eff = concurrency === 1 ? parseProperties(state, properties) : parsePropertiesConcurrent(state, properties, { concurrency });
+					if (eff) yield* eff;
+				}
+				if (indexCount && concurrency === 1) for (let i = 0; i < indexCount; i++) {
+					const index = indexes[i];
+					const parse = index.is.parameter === string ? parseStringIndex : parseIndex;
+					const keys = indexKeys?.[i] ?? (index.is.parameter === string ? Object.keys(record) : getIndexSignatureKeys(record, index.is.parameter, options));
+					for (let j = 0; j < keys.length; j++) {
+						const eff = parse(state, keys[j], index);
+						if (!effectIsExit(eff)) yield* eff;
+						else if (eff._tag === "Failure") return yield* eff;
+					}
+				}
+				else if (parseIndexes) {
+					const keyPairs = empty();
+					for (let i = 0; i < indexCount; i++) {
+						const index = indexes[i];
+						const keys = indexKeys?.[i] ?? (index.is.parameter === string ? Object.keys(record) : getIndexSignatureKeys(record, index.is.parameter, options));
+						for (let j = 0; j < keys.length; j++) keyPairs.push([keys[j], index]);
+					}
+					const eff = parseIndexes(state, keyPairs, { concurrency });
+					if (eff) yield* eff;
+				}
+				if (state.issues) return yield* fail$1(new Composite(ast, state.issues, input, options));
+				return out;
+			});
+		};
+		if (indexCount) return makeFallback();
+		let fallback;
+		const resume = (snapshot, index, pending) => {
+			const property = properties[index];
+			return flatMap(exit(pending), (exit) => {
+				const state = {
+					...snapshot,
+					out: { ...snapshot.out }
+				};
+				const terminal = stepProperty(state, property, exit);
+				if (terminal) return terminal;
+				const done = () => succeed(state.out);
+				const eff = parseProperties(state, properties.slice(index + 1));
+				return eff ? flatMapEager(eff, done) : done();
+			});
+		};
+		return (input, options) => {
+			if (input === missing) return missingExit;
+			if (options.errors === "all" || options.onExcessProperty !== void 0 || options.concurrency !== void 0 && resolveConcurrency(options.concurrency) !== 1) return (fallback ??= makeFallback())(input, options);
+			if (!(typeof input === "object" && input !== null && !Array.isArray(input))) return fail$1(new InvalidType(ast, input, options));
+			const props = compileMembers();
+			const record = input;
+			const out = {};
+			const state = {
+				ast,
+				input: record,
+				out,
+				issues: void 0,
+				options
+			};
+			try {
+				for (let index = 0; index < props.length; index++) {
+					const property = props[index];
+					const name = property.name;
+					const hasKey = property.ownOnly ? Object.hasOwn(record, name) : name in record;
+					const value = hasKey ? record[name] : missing;
+					const exit = property.parser(value, options);
+					if (!effectIsExit(exit)) return resume(state, index, exit);
+					if (isSameExit(exit)) {
+						if (hasKey) assignProperty(out, name, value);
+						continue;
+					}
+					const terminal = stepProperty(state, property, exit);
+					if (terminal) return terminal;
+				}
+			} catch (error) {
+				return die(error);
+			}
+			return succeed(out);
+		};
+	}
+	recur(recur, recurParameter = recur) {
+		const props = mapOrSame(this.propertySignatures, (ps) => {
+			const t = recur(ps.type);
+			return t === ps.type ? ps : new PropertySignature(ps.name, t);
+		});
+		const indexes = mapOrSame(this.indexSignatures, (is) => {
+			const p = recurParameter(is.parameter);
+			const t = recur(is.type);
+			return p === is.parameter && t === is.type ? is : new IndexSignature(p, t);
+		});
+		return props === this.propertySignatures && indexes === this.indexSignatures ? this : copy(this, {
+			propertySignatures: props,
+			indexSignatures: indexes,
+			encoding: void 0
+		});
+	}
+	flip(recur) {
+		return flipChecks(this.recur(recur));
+	}
+	getExpected() {
+		if (this.propertySignatures.length === 0 && this.indexSignatures.length === 0) return "object | array";
+		return "object";
+	}
+};
+function stepProperty(s, p, exit) {
+	if (exit._tag === "Failure") return wrapPropertyKeyIssue(s, s.ast, p.name, exit);
+	if (isSameExit(exit)) return;
+	const value = exit[args];
+	if (value !== missing) {
+		assignProperty(s.out, p.name, value);
+		return;
+	}
+	delete s.out[p.name];
+	if (!isOptional(p.type)) {
+		const issue = new Pointer([p.name], new MissingKey(p.type.context?.annotations));
+		if (s.options.errors === "all") {
+			if (s.issues) s.issues.push(issue);
+			else s.issues = [issue];
+			return;
+		} else return fail$2(new Composite(s.ast, [issue], s.input, s.options));
+	}
+}
+const parsePropertiesOptions = {
+	onItem(s, p) {
+		if (!(p.ownOnly ? Object.hasOwn(s.input, p.name) : p.name in s.input)) return p.parser(missing, s.options);
+		const value = s.input[p.name];
+		assignProperty(s.out, p.name, value);
+		return p.parser(value, s.options);
+	},
+	step: stepProperty
+};
+const parseProperties = /*#__PURE__*/ iterateEager()(parsePropertiesOptions);
+const parsePropertiesConcurrent = /*#__PURE__*/ iterateConcurrent()(parsePropertiesOptions);
+function combineChecks(a, b) {
+	if (!a) return b;
+	if (!b) return a;
+	return [...a, ...b];
+}
+function struct(fields, checks, annotations) {
+	return new Objects(ownEnumerableKeys(fields).map((key) => {
+		return new PropertySignature(key, fields[key].ast);
+	}), [], annotations, checks);
+}
+function getAST(self) {
+	return self.ast;
+}
+function union(members, options, checks) {
+	return new Union$1(members.map(getAST), options, void 0, checks);
+}
+const toCandidate = /*#__PURE__*/ memoizeIdempotent((ast) => {
+	while (true) {
+		if (isSuspend(ast)) return unknown;
+		const encoding = ast.encoding;
+		if (!encoding) return ast.recur?.(toCandidate, identity) ?? ast;
+		if (encoding.some((link) => link.transformation._tag === "Middleware" && link.transformation.decode !== identity)) return unknown;
+		ast = encoding[encoding.length - 1].to;
+	}
+});
+function getCandidateTypes(ast) {
+	switch (ast._tag) {
+		case "Null": return ["null"];
+		case "Undefined": return ["undefined"];
+		case "String":
+		case "TemplateLiteral": return ["string"];
+		case "Number": return ["number"];
+		case "Boolean": return ["boolean"];
+		case "Symbol":
+		case "UniqueSymbol": return ["symbol"];
+		case "BigInt": return ["bigint"];
+		case "Arrays": return ["array"];
+		case "ObjectKeyword": return [
+			"object",
+			"array",
+			"function"
+		];
+		case "Objects": return ast.propertySignatures.length || ast.indexSignatures.length ? ["object"] : [
+			"string",
+			"number",
+			"boolean",
+			"symbol",
+			"bigint",
+			"object",
+			"array",
+			"function"
+		];
+		case "Enum": return Array.from(new Set(ast.enums.map(([, v]) => typeof v)));
+		case "Literal": return [typeof ast.literal];
+		case "Union": return Array.from(new Set(ast.types.flatMap(getCandidateTypes)));
+		default: return [
+			"null",
+			"undefined",
+			"string",
+			"number",
+			"boolean",
+			"symbol",
+			"bigint",
+			"object",
+			"array",
+			"function"
+		];
+	}
+}
+function collectSentinels(ast) {
+	switch (ast._tag) {
+		default: return [];
+		case "Declaration": {
+			const s = ast.annotations?.[SENTINELS_ANNOTATION_KEY];
+			return Array.isArray(s) ? s : [];
+		}
+		case "Objects": return ast.propertySignatures.flatMap((ps) => {
+			const type = ps.type;
+			if (!isOptional(type)) {
+				if (isLiteral(type)) return [{
+					key: ps.name,
+					literal: type.literal
+				}];
+				if (isUniqueSymbol(type)) return [{
+					key: ps.name,
+					literal: type.symbol
+				}];
+			}
+			return [];
+		});
+		case "Arrays": return ast.elements.flatMap((e, i) => {
+			if (!isOptional(e)) {
+				if (isLiteral(e)) return [{
+					key: i,
+					literal: e.literal
+				}];
+				if (isUniqueSymbol(e)) return [{
+					key: i,
+					literal: e.symbol
+				}];
+			}
+			return [];
+		});
+		case "Union": {
+			if (ast.types.length === 0) return [];
+			const members = ast.types.map((type) => collectSentinels(toCandidate(type)));
+			return members[0].filter((s) => members.every((sentinels) => sentinels.some((o) => o.key === s.key && o.literal === s.literal)));
+		}
+		case "Suspend": return collectSentinels(ast.thunk());
+	}
+}
+const candidateIndexCache = /*#__PURE__*/ new WeakMap();
+const emptyCandidates = /*#__PURE__*/ Object.freeze([]);
+const getRuntimeType = (input) => input === null ? "null" : Array.isArray(input) ? "array" : typeof input;
+const objectPrototypeKeys = /*#__PURE__*/ new Set(Reflect.ownKeys(Object.prototype)).add("__proto__");
+const requiresOwnProperty = (key) => objectPrototypeKeys.has(typeof key === "number" ? globalThis.String(key) : key);
+const hasPropertySignature = (input, key) => Object.hasOwn(input, key) || key in input && !requiresOwnProperty(key);
+function getCandidateIndex(types) {
+	let index = candidateIndexCache.get(types);
+	if (index) return index;
+	let bySentinel;
+	let sentinelCandidateCount = 0;
+	let otherwise;
+	let literalCandidates;
+	let onlyLiterals = true;
+	const literalOf = [];
+	for (let i = 0; i < types.length; i++) {
+		const a = types[i];
+		const encoded = toCandidate(a);
+		if (isNever(encoded)) continue;
+		if (isLiteral(encoded) || isUniqueSymbol(encoded)) {
+			literalCandidates ??= /* @__PURE__ */ new Map();
+			const literal = isLiteral(encoded) ? encoded.literal : encoded.symbol;
+			literalOf[i] = literal;
+			let arr = literalCandidates.get(literal);
+			if (!arr) literalCandidates.set(literal, arr = []);
+			arr.push(i);
+		} else onlyLiterals = false;
+		const sentinels = collectSentinels(encoded);
+		if (sentinels.length) {
+			bySentinel ??= /* @__PURE__ */ new Map();
+			sentinelCandidateCount++;
+			for (const { key, literal } of sentinels) {
+				let entry = bySentinel.get(key);
+				if (!entry) bySentinel.set(key, entry = [/* @__PURE__ */ new Map(), /* @__PURE__ */ new Set()]);
+				entry[1].add(i);
+				let indexes = entry[0].get(literal);
+				if (!indexes) entry[0].set(literal, indexes = /* @__PURE__ */ new Set());
+				indexes.add(i);
+			}
+		} else {
+			otherwise ??= {};
+			const candidateTypes = getCandidateTypes(encoded);
+			for (const t of candidateTypes) (otherwise[t] ??= []).push(i);
+		}
+	}
+	const fallbacks = {};
+	const getFallback = (type) => fallbacks[type] ??= Object.freeze(otherwise?.[type] ?? emptyCandidates);
+	if (onlyLiterals && literalCandidates) {
+		literalCandidates.forEach(Object.freeze);
+		index = (input) => literalCandidates.get(input) ?? emptyCandidates;
+	} else if (bySentinel?.size === 1 && !otherwise) {
+		const [key, [byValue]] = bySentinel.entries().next().value;
+		const candidates = /* @__PURE__ */ new Map();
+		for (const [literal, indexes] of byValue) candidates.set(literal, Object.freeze(Array.from(indexes)));
+		const all = Object.freeze(types.map((_, i) => i));
+		index = (input, isConstructor) => {
+			if (isObjectKeyword(input)) {
+				const value = hasPropertySignature(input, key) ? input[key] : void 0;
+				if (value !== void 0) return candidates.get(value) ?? emptyCandidates;
+				if (isConstructor) return all;
+			}
+			return emptyCandidates;
+		};
+	} else if (bySentinel) {
+		let commonSentinel;
+		for (const entry of bySentinel) if ((!commonSentinel || entry[1][0].size > commonSentinel[1][0].size) && entry[1][1].size === sentinelCandidateCount) commonSentinel = entry;
+		index = (input, isConstructor) => {
+			const runtimeType = getRuntimeType(input);
+			if (!isObjectKeyword(input)) return getFallback(runtimeType);
+			const selected = new Set(otherwise?.[runtimeType]);
+			let directKey;
+			if (commonSentinel) {
+				const [key, [byValue]] = commonSentinel;
+				const hasKey = hasPropertySignature(input, key);
+				const value = hasKey ? input[key] : void 0;
+				if (hasKey && (!isConstructor || value !== void 0)) {
+					const match = byValue.get(value);
+					if (!match) return getFallback(runtimeType);
+					for (const i of match) selected.add(i);
+					directKey = key;
+				}
+			}
+			if (directKey === void 0) for (const [key, [byValue, all]] of bySentinel) {
+				const hasKey = hasPropertySignature(input, key);
+				const value = hasKey ? input[key] : void 0;
+				if (hasKey && (!isConstructor || value !== void 0)) {
+					const match = byValue.get(value);
+					if (match) for (const i of match) selected.add(i);
+				} else if (isConstructor) for (const i of all) selected.add(i);
+			}
+			for (const [key, [byValue, all]] of bySentinel) {
+				if (key === directKey) continue;
+				const hasKey = hasPropertySignature(input, key);
+				const value = hasKey ? input[key] : void 0;
+				if (hasKey && (!isConstructor || value !== void 0)) {
+					const match = byValue.get(value);
+					for (const i of selected) if (all.has(i) && !match?.has(i)) selected.delete(i);
+				}
+			}
+			return Array.from(selected).sort((a, b) => a - b);
+		};
+	} else index = (input) => {
+		const fallback = getFallback(getRuntimeType(input));
+		return literalCandidates ? fallback.filter((i) => literalOf[i] === void 0 || literalOf[i] === input) : fallback;
+	};
+	candidateIndexCache.set(types, index);
+	return index;
+}
+const Union$1 = class extends ASTNodeImpl {
+	_tag = "Union";
+	types;
+	options;
+	encodingChecks;
+	constructor(types, options, annotations, checks, encoding, context, encodingChecks) {
+		super(annotations, checks, encoding, context);
+		this.types = types;
+		this.options = options;
+		this.encodingChecks = encodingChecks;
+	}
+	getParser(compile, compileField) {
+		const ast = this;
+		const isConstructor = compileField !== void 0;
+		const parsers = [];
+		const parser = (i) => parsers[i] ??= compile(ast.types[i]);
+		let index;
+		return (input, options) => {
+			if (input === missing) return missingExit;
+			const candidates = (index ??= getCandidateIndex(ast.types))(input, isConstructor);
+			if (candidates.length === 0) return fail$1(new AnyOf(ast, [], input, options));
+			if (candidates.length === 1) {
+				const result = parser(candidates[0])(input, options);
+				if (result._tag === "Success") return result;
+				return effectIsExit(result) ? failSingleUnionCandidate(ast, result.cause, input, options) : catchSingleUnionCandidate(ast, result, input, options);
+			}
+			return parseUnionCandidates(ast, parser, candidates, input, options);
+		};
+	}
+	recur(recur) {
+		const types = mapOrSame(this.types, recur);
+		return types === this.types ? this : copy(this, {
+			types,
+			encoding: void 0
+		});
+	}
+	flip(recur) {
+		return flipChecks(this.recur(recur));
+	}
+	matchPart(s, options) {
+		for (const type of this.types) {
+			const out = type.matchPart(s, options);
+			if (out !== void 0) return out;
+		}
+	}
+	getExpected(getExpected) {
+		const expected = this.annotations?.expected;
+		if (typeof expected === "string") return expected;
+		if (this.types.length === 0) return "never";
+		const types = this.types.map((type) => {
+			const encoded = toEncoded(type);
+			switch (encoded._tag) {
+				case "Arrays": {
+					const literals = encoded.elements.filter(isLiteral);
+					if (literals.length > 0) return `${formatIsMutable(encoded.isMutable)}[ ${literals.map((e) => getExpected(e) + formatIsOptional(e.context?.isOptional)).join(", ")}, ... ]`;
+					break;
+				}
+				case "Objects": {
+					const literals = encoded.propertySignatures.filter((ps) => isLiteral(ps.type));
+					if (literals.length > 0) return `{ ${literals.map((ps) => `${formatIsMutable(ps.type.context?.isMutable)}${formatPropertyKey(ps.name)}${formatIsOptional(ps.type.context?.isOptional)}: ${getExpected(ps.type)}`).join(", ")}, ... }`;
+					break;
+				}
+			}
+			return getExpected(encoded);
+		});
+		return Array.from(new Set(types)).join(" | ");
+	}
+};
+function failSingleUnionCandidate(ast, cause, input, options) {
+	const issue = getSchemaIssue(cause);
+	if (!issue) return failCause(cause);
+	return fail$2(new AnyOf(ast, [issue], input, options));
+}
+function catchSingleUnionCandidate(ast, result, input, options) {
+	return catchCause(result, (cause) => failSingleUnionCandidate(ast, cause, input, options));
+}
+function parseUnionCandidates(ast, parser, candidates, input, options) {
+	const state = {
+		ast,
+		parser,
+		input,
+		out: void 0,
+		successes: ast.options?.mode === "oneOf" ? [] : void 0,
+		issues: void 0,
+		options
+	};
+	const eff = parseUnion(state, candidates);
+	if (!eff) {
+		if (state.out) return state.out;
+		return fail$1(new AnyOf(ast, state.issues ?? [], input, options));
+	}
+	if (effectIsExit(eff)) return resumeUnion(eff, state);
+	let first = true;
+	return suspend(() => {
+		if (!first) return parseUnionCandidates(ast, parser, candidates, input, options);
+		first = false;
+		return resumeUnion(eff, state);
+	});
+}
+function resumeUnion(eff, state) {
+	return flatMapEager(eff, (_) => {
+		if (state.out) return isSameExit(state.out) ? succeed$1(state.input) : state.out;
+		return fail$1(new AnyOf(state.ast, state.issues ?? [], state.input, state.options));
+	});
+}
+const parseUnion = /*#__PURE__*/ iterateEager()({
+	onItem(s, i) {
+		return s.parser(i)(s.input, s.options);
+	},
+	step(s, i, exit) {
+		if (exit._tag === "Failure") {
+			const issue = getSchemaIssue(exit.cause);
+			if (issue === void 0) return exit;
+			if (s.issues) s.issues.push(issue);
+			else s.issues = [issue];
+		} else {
+			if (s.out && s.successes) {
+				s.successes.push(s.ast.types[i]);
+				return fail$2(new OneOf(s.ast, s.successes, s.input, s.options));
+			}
+			s.out = exit;
+			if (s.successes) s.successes.push(s.ast.types[i]);
+			else return void_;
+		}
+	}
+});
+const nonFiniteLiterals = /*#__PURE__*/ new Union$1([
+	/*#__PURE__*/ new Literal$1("Infinity"),
+	/*#__PURE__*/ new Literal$1("-Infinity"),
+	/*#__PURE__*/ new Literal$1("NaN")
+]);
+function formatIsMutable(isMutable) {
+	return isMutable ? "" : "readonly ";
+}
+function formatIsOptional(isOptional) {
+	return isOptional ? "?" : "";
+}
+function memoizeThunk(thunk) {
+	let ast;
+	return () => ast ??= thunk();
+}
+const Filter = class extends Class$2 {
+	_tag = "Filter";
+	run;
+	annotations;
+	aborted;
+	constructor(run, annotations = void 0, aborted = false) {
+		super();
+		this.run = run;
+		this.annotations = annotations;
+		this.aborted = aborted;
+	}
+	annotate(annotations) {
+		return new Filter(this.run, {
+			...this.annotations,
+			...annotations
+		}, this.aborted);
+	}
+	abort() {
+		return new Filter(this.run, this.annotations, true);
+	}
+	and(other, annotations) {
+		return new FilterGroup([this, other], annotations);
+	}
+};
+const FilterGroup = class extends Class$2 {
+	_tag = "FilterGroup";
+	checks;
+	annotations;
+	constructor(checks, annotations = void 0) {
+		super();
+		this.checks = checks;
+		this.annotations = annotations;
+	}
+	annotate(annotations) {
+		return new FilterGroup(this.checks, {
+			...this.annotations,
+			...annotations
+		});
+	}
+	and(other, annotations) {
+		return new FilterGroup([this, other], annotations);
+	}
+};
+function makeFilter$1(filter, annotations, aborted = false) {
+	return new Filter((input, ast, options) => normalizeFilterOutput(ast, filter(input, ast, options), input, options), annotations, aborted);
+}
+function isFinite(annotations) {
+	return makeFilter$1((n) => globalThis.Number.isFinite(n), {
+		expected: "a finite number",
+		representation: {
+			id: "effect/schema/isFinite",
+			payload: null
+		},
+		toJsonSchema: () => ({ type: "number" }),
+		arbitraryConstraint: { number: "finite" },
+		...annotations
+	});
+}
+const numberToJson = /*#__PURE__*/ new Link(/*#__PURE__*/ new Union$1([/* @__PURE__ */ appendChecks(number, [/*#__PURE__*/ isFinite()]), nonFiniteLiterals]), /*#__PURE__*/ new Transformation(/*#__PURE__*/ Number$3(), /*#__PURE__*/ transform$1((n) => globalThis.Number.isFinite(n) ? n : globalThis.String(n))));
+function isPattern(regExp, annotations) {
+	const copy = new globalThis.RegExp(regExp);
+	const payload = {
+		source: copy.source,
+		flags: copy.flags
+	};
+	return makeFilter$1((s) => {
+		copy.lastIndex = 0;
+		return copy.test(s);
+	}, {
+		expected: `a string matching the RegExp ${payload.source}`,
+		representation: {
+			id: "effect/schema/isPattern",
+			payload
+		},
+		toJsonSchema: () => [{}, true],
+		arbitraryConstraint: { patterns: [payload] },
+		...annotations
+	});
+}
+const bodyOwners = /*#__PURE__*/ new WeakMap();
+function copy(ast, changes) {
+	return Object.assign(Object.create(Object.getPrototypeOf(ast)), ast, changes);
+}
+function copyBody(ast, changes) {
+	const out = copy(ast, changes);
+	bodyOwners.set(out, getContextOwner(ast));
+	return out;
+}
+function getContextOwner(ast) {
+	const existing = bodyOwners.get(ast);
+	if (existing !== void 0) return existing;
+	if (ast.encoding === void 0) return ast;
+	const owner = copy(ast, { encoding: void 0 });
+	bodyOwners.set(ast, owner);
+	return owner;
+}
+function replaceEncoding(ast, encoding) {
+	return ast.encoding === encoding ? ast : copyBody(ast, { encoding });
+}
+function replaceContext(ast, context) {
+	if (ast.context === context) return ast;
+	const owner = getContextOwner(ast);
+	if (owner.context === context && owner.encoding === ast.encoding) return owner;
+	return copyBody(ast, { context });
+}
+function getLastEncoding(ast) {
+	return ast.encoding ? getLastEncoding(ast.encoding[ast.encoding.length - 1].to) : ast;
+}
+function annotate(ast, annotations) {
+	if (ast.checks) return replaceChecks(ast, mapLast(ast.checks, (check) => check.annotate(annotations)));
+	return copy(ast, { annotations: {
+		...ast.annotations,
+		...annotations
+	} });
+}
+function replaceChecks(ast, checks) {
+	if (ast._tag === "Suspend" && checks) throw new Error("Cannot add checks to Suspend");
+	if (ast.checks === checks) return ast;
+	return copy(ast, { checks });
+}
+function appendChecks(ast, checks) {
+	return replaceChecks(ast, combineChecks(ast.checks, checks));
+}
+function mapLink(link, f) {
+	const to = f(link.to);
+	return to === link.to ? link : new Link(to, link.transformation);
+}
+function mapLast(items, f) {
+	const last = items[items.length - 1];
+	const out = f(last);
+	if (last === out) return items;
+	const copy = [...items];
+	copy[copy.length - 1] = out;
+	return copy;
+}
+function updateLastLink(encoding, f) {
+	return mapLast(encoding, (link) => mapLink(link, f));
+}
+function applyToSelfOrLastLinkEncodingIdempotent(f, options) {
+	function out(ast) {
+		if (ast.encoding) {
+			const last = ast.encoding[ast.encoding.length - 1];
+			return options?.stopAt?.(last) ? ast : replaceEncoding(ast, updateLastLink(ast.encoding, out));
+		}
+		return f(ast);
+	}
+	return memoizeIdempotent(out);
+}
+function appendTransformation(from, transformation, to) {
+	const link = new Link(from, transformation);
+	return replaceEncoding(to, to.encoding ? [...to.encoding, link] : [link]);
+}
+function mapOrSame(as, f) {
+	let out;
+	for (let i = 0; i < as.length; i++) {
+		const a = as[i];
+		const fa = f(a);
+		if (out) out[i] = fa;
+		else if (fa !== a) {
+			out = new Array(as.length);
+			for (let j = 0; j < i; j++) out[j] = as[j];
+			out[i] = fa;
+		}
+	}
+	return out ?? as;
+}
+function updateContext(ast, optional = isOptional(ast), mutable = isMutable(ast), constructorDefault = ast.context?.constructorDefault, annotations = ast.context?.annotations) {
+	return replaceContext(ast, new Context(optional, mutable, constructorDefault, annotations));
+}
+function annotateKey(ast, annotations) {
+	return updateContext(ast, void 0, void 0, void 0, ast.context ? {
+		...ast.context.annotations,
+		...annotations
+	} : annotations);
+}
+function withConstructorDefault$1(ast, defaultValue) {
+	return updateContext(ast, void 0, void 0, defaultValue);
+}
+function decodeTo$1(from, to, transformation) {
+	return appendTransformation(from, transformation, to);
+}
+function isOptional(ast) {
+	return ast.context?.isOptional ?? false;
+}
+function isMutable(ast) {
+	return ast.context?.isMutable ?? false;
+}
+function isStructuralCheck(check) {
+	return check.annotations?.["~structural"] === true || check._tag === "FilterGroup" && check.checks.every(isStructuralCheck);
+}
+function extractStructuralChecks(checks) {
+	function extract(check) {
+		if (isStructuralCheck(check)) return [check];
+		return check._tag === "FilterGroup" ? check.checks.flatMap(extract) : [];
+	}
+	const out = checks.flatMap(extract);
+	return isArrayNonEmpty(out) ? out : void 0;
+}
+function everyNode(root, predicate, proven) {
+	const nodes = /* @__PURE__ */ new Set([root]);
+	for (const ast of nodes) {
+		if (proven?.has(ast)) continue;
+		if (!predicate(ast)) return false;
+		if (!isSuspend(ast) && "recur" in ast) ast.recur(visit);
+	}
+	if (proven) for (const ast of nodes) proven.add(ast);
+	return true;
+	function visit(child) {
+		nodes.add(child);
+		return child;
+	}
+}
+const preservesShape = /*#__PURE__*/ new WeakSet();
+function projectChecks(ast, checks) {
+	const structural = isArrays(ast) || isObjects(ast) || isDeclaration(ast) && ast.typeParameters.length > 0;
+	if (structural && checks.every(isStructuralCheck) || everyNode(ast, (node) => !node.encoding && !isSuspend(node), preservesShape)) return checks;
+	if (structural) return extractStructuralChecks(checks);
+}
+function hasDirectionalParser(ast) {
+	return isDeclaration(ast) && ast.encodingRun !== void 0 && ast.encodingRun !== ast.run;
+}
+function canReuse(root, edge) {
+	function same(ast) {
+		if (isSuspend(ast)) return ast.thunk === edge;
+		return !hasDirectionalParser(ast) && !("encodingChecks" in ast && ast.checks && projectChecks(ast, ast.checks) !== ast.checks);
+	}
+	return everyNode(root, same);
+}
+const types = /*#__PURE__*/ new WeakMap();
+const reversed = /*#__PURE__*/ new WeakMap();
+const encoded = /*#__PURE__*/ new WeakSet();
+const reprojected = /*#__PURE__*/ new WeakSet();
+const flippedFrom = /*#__PURE__*/ new WeakMap();
+const flippedThunks = /*#__PURE__*/ new WeakMap();
+const toType = (ast) => flippedFrom.has(ast) ? toFlippedType(ast) : stripEncoding(ast);
+const toFlippedType = /*#__PURE__*/ memoize((ast) => {
+	const source = flippedFrom.get(ast);
+	if (source && encoded.has(source)) return source;
+	const out = stripEncoding(ast);
+	if (source) encoded.add(out);
+	return out;
+});
+function stripEncoding(ast) {
+	const cached = types.get(ast);
+	if (cached) return cached;
+	const source = flippedFrom.get(ast);
+	const wasProjected = source && types.get(source) === source;
+	const out = source && reversed.get(source) || projectType(ast);
+	if (wasProjected) reversed.set(source, out);
+	types.set(ast, out);
+	if (out !== ast) types.set(out, out);
+	return out;
+}
+function projectOwner(ast, project) {
+	const owner = getContextOwner(ast);
+	if (owner !== ast) {
+		const out = project(owner);
+		return out === owner && !ast.encoding ? ast : replaceContext(out, ast.context);
+	}
+}
+function projectType(ast) {
+	const owned = projectOwner(ast, stripEncoding);
+	if (owned) return owned;
+	if (isSuspend(ast)) return flippedThunks.get(ast.thunk)?.project(ast) ?? ast.recur(stripEncoding);
+	const type = "recur" in ast ? ast.recur(stripEncoding) : ast;
+	if ("encodingChecks" in type && type.encodingChecks) return copy(type, {
+		encodingChecks: void 0,
+		checks: combineChecks(projectChecks(ast, type.encodingChecks), type.checks)
+	});
+	return type === ast && hasDirectionalParser(type) && flippedFrom.has(ast) ? copy(type, {}) : type;
+}
+const toEncoded = (ast) => toType(flip(ast));
+function flipEncoding(ast, encoding) {
+	let from = replaceEncoding(ast, void 0);
+	const reversed = encoding.map((link) => {
+		const out = new Link(flip(from), link.transformation.flip());
+		from = link.to;
+		return out;
+	}).reverse();
+	const to = flip(from);
+	return replaceEncoding(to, to.encoding ? [...to.encoding, ...reversed] : reversed);
+}
+const flip = /*#__PURE__*/ memoize((ast) => {
+	const out = flipAST(ast);
+	if (out !== ast) flippedFrom.set(out, ast);
+	return out;
+});
+function flipAST(ast) {
+	if (ast.encoding) return flipEncoding(ast, ast.encoding);
+	const owned = projectOwner(ast, flip);
+	if (owned) return owned;
+	if (isSuspend(ast)) {
+		const previous = flippedThunks.get(ast.thunk);
+		if (previous) return copy(ast, { thunk: previous.source.thunk });
+		const flipped = ast.recur(flip);
+		flippedThunks.set(flipped.thunk, {
+			source: ast,
+			project(node) {
+				const thunk = memoizeThunk(() => reverseBody(ast.thunk(), thunk));
+				return copy(node, { thunk });
+			}
+		});
+		return flipped;
+	}
+	return "flip" in ast ? ast.flip(flip) : ast;
+}
+function reverseBody(body, edge) {
+	if (types.get(body) !== body) return stripEncoding(flip(body));
+	const existing = reversed.get(body);
+	if (existing) return existing;
+	if (canReuse(body, edge)) {
+		reversed.set(body, body);
+		return body;
+	}
+	const out = stripEncoding(flip(body));
+	if (reprojected.has(body) && !reversed.has(out)) reversed.set(out, body);
+	reprojected.add(out);
+	return out;
+}
+function fromConst(ast, value) {
+	const succeed$6 = value === 0 ? sameExit : succeed(value);
+	return (input, options) => {
+		if (input === missing) return missingExit;
+		if (input === value) return succeed$6;
+		return fail$1(new InvalidType(ast, input, options));
+	};
+}
+function fromRefinement(ast, refinement) {
+	return (input, options) => {
+		if (input === missing) return missingExit;
+		if (refinement(input)) return sameExit;
+		return fail$1(new InvalidType(ast, input, options));
+	};
+}
+const parameterFromPropertyKey = /*#__PURE__*/ applyToSelfOrLastLinkEncodingIdempotent((ast) => {
+	switch (ast._tag) {
+		default: return ast;
+		case "Number": return ast.toCodecStringTree();
+		case "Union": return ast.recur(parameterFromPropertyKey);
+	}
+});
+const isStringFiniteRegExp = /*#__PURE__*/ new globalThis.RegExp(`^${FINITE_PATTERN}$`);
+const isStringNumberRegExp = /*#__PURE__*/ new globalThis.RegExp(`^(?:${FINITE_PATTERN}|Infinity|-Infinity|NaN)$`);
+function isStringFinite(annotations) {
+	return isPattern(isStringFiniteRegExp, {
+		expected: "a string representing a finite number",
+		representation: {
+			id: "effect/schema/isStringFinite",
+			payload: null
+		},
+		toJsonSchema: () => ({ pattern: isStringFiniteRegExp.source }),
+		...annotations
+	});
+}
+const finiteString = /*#__PURE__*/ appendChecks(string, [/*#__PURE__*/ isStringFinite()]);
+const finiteToString = /*#__PURE__*/ new Link(finiteString, numberFromString);
+const numberToString = /*#__PURE__*/ new Link(/*#__PURE__*/ new Union$1([finiteString, nonFiniteLiterals]), numberFromString);
+function collectIssues(checks, value, issues, ast, options) {
+	for (let i = 0; i < checks.length; i++) {
+		const check = checks[i];
+		if (check._tag === "FilterGroup") {
+			issues = collectIssues(check.checks, value, issues, ast, options);
+			if (issues && (options.errors !== "all" || issues[issues.length - 1].filter.aborted)) return issues;
+		} else {
+			const issue = check.run(value, ast, options);
+			if (issue) {
+				const filter = new Filter$1(check, issue, value, options);
+				if (issues) issues.push(filter);
+				else issues = [filter];
+				if (options.errors !== "all" || check.aborted) return issues;
+			}
+		}
+	}
+	return issues;
+}
+function getConstructorDescriptor(ast) {
+	if (!isDeclaration(ast)) return void 0;
+	const getDescriptor = ast.annotations?.[CONSTRUCTOR_ANNOTATION_KEY];
+	return isFunction(getDescriptor) ? getDescriptor(ast.typeParameters) : void 0;
+}
+// ../node_modules/.pnpm/effect@4.1.7/node_modules/effect/dist/internal/schema/interpreter.js
+const flatMapTransformation = (result, current, f) => isSameExit(result) ? f(current) : flatMapEager(result, f);
+function compileTransformation(transformation) {
+	const apply = compileTransformationUnsafe(transformation);
+	return (result, current, options) => {
+		try {
+			return apply(result, current, options);
+		} catch (error) {
+			return die(error);
+		}
+	};
+}
+function compileTransformationUnsafe(transformation) {
+	if (transformation._tag === "Middleware") return (result, current, options) => {
+		const transformed = isSameExit(result) ? transformation.decode(succeed(toOption(current)), options) : transformation.decode(mapEager(result, toOption), options);
+		return fromOptionalEffect(transformed);
+	};
+	const getter = transformation.decode;
+	switch (getter._tag) {
+		case "Passthrough": return (result, current) => isSameExit(result) ? succeed(current) : result;
+		case "Transform": {
+			const transform = (value) => value === missing ? missingExit : succeed(getter.transform(value));
+			return (result, current) => flatMapTransformation(result, current, transform);
+		}
+		case "TransformOptional": {
+			const transform = (value) => fromOptionExit(getter.transform(toOption(value)));
+			return (result, current) => flatMapTransformation(result, current, transform);
+		}
+		case "TransformEffect": return (result, current, options) => flatMapTransformation(result, current, (value) => value === missing ? missingExit : getter.transform(value, options));
+		case "TransformOptionalEffect": return (result, current, options) => flatMapTransformation(result, current, (value) => fromOptionalEffect(getter.transform(toOption(value), options)));
+	}
+}
+const fromOptionalEffect = (effect) => flatMapEager(effect, fromOptionExit);
+const wrapEncoding = (ast, input, options, effect) => catchCause(effect, (cause) => failCauseSync(() => map(cause, (issue) => new Encoding(ast, issue, input, options))));
+function makeConstructorParser(descriptor, compile) {
+	const transform = compileTransformation(descriptor.link.transformation);
+	let sourceParser;
+	return (input, options) => {
+		if (input === missing) return missingExit;
+		if (descriptor.isConstructed(input)) return sameExit;
+		const result = (sourceParser ??= compile(descriptor.link.to))(input, options);
+		return transform(result, input, options);
+	};
+}
+function withDefault(ast, parser) {
+	const defaultValue = ast.context.constructorDefault;
+	return (input, options) => {
+		if (input !== missing && input !== void 0) return parser(input, options);
+		const result = defaultValue;
+		if (effectIsExit(result) && result._tag === "Success") {
+			const local = parser(result[args], options);
+			return isSameExit(local) ? result : local;
+		}
+		return flatMapEager(wrapEncoding(ast, input, options, result), (value) => {
+			const local = parser(value, options);
+			return isSameExit(local) ? succeed(value) : local;
+		});
+	};
+}
+function compileField(ast, compile) {
+	const parser = compile(ast);
+	return ast.context?.constructorDefault === void 0 ? parser : withDefault(ast, parser);
+}
+function compile(ast, compile, compileField, base, specialize) {
+	if (ast._tag === "Declaration") for (const parameter of ast.typeParameters) compile(parameter);
+	const descriptor = compileField ? getConstructorDescriptor(ast) : void 0;
+	const parser = descriptor ? makeConstructorParser(descriptor, compile) : base ?? ast.getParser(compile, compileField);
+	const checks = ast.checks;
+	const links = ast.encoding;
+	const transformations = links?.map((link) => compileTransformation(link.transformation));
+	const encodingChecks = ast.encodingChecks;
+	if (!links && !checks && !encodingChecks) return parser;
+	let encodingParsers;
+	const parseChecks = (input, options) => {
+		let result = parser(input, options);
+		try {
+			if (encodingChecks && !options.disableChecks) {
+				if (effectIsExit(result)) {
+					if (result._tag === "Success") {
+						const output = isSameExit(result) ? input : result[args];
+						if (input !== missing && output !== missing) {
+							const issues = collectIssues(encodingChecks, input, void 0, ast, options);
+							if (issues) result = fail$1(new Composite(ast, issues, input, options));
+						}
+					}
+				} else result = flatMap(result, (value) => {
+					if (input !== missing && value !== missing) {
+						const issues = collectIssues(encodingChecks, input, void 0, ast, options);
+						if (issues) return fail$1(new Composite(ast, issues, input, options));
+					}
+					return succeed$1(value);
+				});
+			}
+			if (checks && !options.disableChecks) {
+				if (effectIsExit(result)) {
+					if (result._tag === "Success") {
+						const value = isSameExit(result) ? input : result[args];
+						if (value === missing) return result;
+						const issues = collectIssues(checks, value, void 0, ast, options);
+						if (issues) result = fail$1(new Composite(ast, issues, value, options));
+					}
+				} else result = flatMap(result, (value) => {
+					if (value !== missing) {
+						const issues = collectIssues(checks, value, void 0, ast, options);
+						if (issues) return fail$1(new Composite(ast, issues, value, options));
+					}
+					return succeed$1(value);
+				});
+			}
+			return result;
+		} catch (error) {
+			return die(error);
+		}
+	};
+	const parseLocal = specialize === void 0 ? parseChecks : specialize(parseChecks);
+	if (!links) return parseLocal;
+	return (input, options) => {
+		const parsers = encodingParsers ??= links.map((link) => compile(link.to));
+		let current = input;
+		let result = parsers[parsers.length - 1](input, options);
+		for (let i = links.length - 1; i >= 0; i--) {
+			result = transformations[i](result, current, options);
+			if (i !== 0) {
+				const next = parsers[i - 1];
+				if (result._tag === "Success") {
+					current = result[args];
+					result = next(current, options);
+				} else result = flatMapEager(result, (value) => {
+					const nextResult = next(value, options);
+					return isSameExit(nextResult) ? succeed(value) : nextResult;
+				});
+			}
+		}
+		if (result._tag === "Success") {
+			const value = result[args];
+			const local = parseLocal(value, options);
+			return isSameExit(local) ? result : local;
+		}
+		result = wrapEncoding(ast, input, options, result);
+		return flatMapEager(result, (value) => {
+			const local = parseLocal(value, options);
+			return isSameExit(local) ? succeed(value) : local;
+		});
+	};
+}
+const cache = /*#__PURE__*/ new WeakMap();
+const decodeChild = (ast) => resolve(ast).parser;
+const makeChild = (ast) => resolve(ast).makeEffect;
+const makeField = (ast) => compileField(ast, makeChild);
+var InterpretedEntry = class {
+	ast;
+	constructor(ast) {
+		this.ast = ast;
+	}
+	get decodeEffect() {
+		return this.cachedDecodeEffect ??= compile(this.ast, decodeChild);
+	}
+	get parser() {
+		return this.decodeEffect;
+	}
+	get makeEffect() {
+		return this.cachedMakeEffect ??= compile(this.ast, makeChild, makeField);
+	}
+};
+function resolve(ast) {
+	const cached = cache.get(ast);
+	if (cached !== void 0) return cached;
+	const entry = new InterpretedEntry(ast);
+	cache.set(ast, entry);
+	return entry;
+}
+// ../node_modules/.pnpm/effect@4.1.7/node_modules/effect/dist/SchemaParser.js
+function makeEffect(schema) {
+	const ast = schema.ast;
+	let entry;
+	return (input, options) => constructEffect(entry ??= resolve(toType(ast)), input, constructorParseOptions(options));
+}
+function makeOption(schema) {
+	const parser = makeEffect(schema);
+	return (input, options) => exitToOption(runSyncExit(parser(input, options)));
+}
+function make$2(schema) {
+	return makeConstructorSync(toType(schema.ast));
+}
+function decodeUnknownEffect(schema, options) {
+	return withParseOptions(run(schema.ast), options);
+}
+function withParseOptions(parse, options) {
+	return options === void 0 ? parse : (input, overrides) => parse(input, overrides ? {
+		...options,
+		...overrides
+	} : options);
+}
+const getValue = (value) => {
+	if (value === missing) return fail$1(new InvalidValue());
+	return succeed$1(value);
+};
+function run(ast) {
+	return runWithCompiler(normalCompiler, ast);
+}
+function parserResult(result, input) {
+	if (isSameExit(result)) return succeed$1(input);
+	if (!effectIsExit(result)) return flatMapEager(result, getValue);
+	return result["~effect/Effect/args"] === missing ? getValue(missing) : result;
+}
+function runWithCompiler(compiler, ast) {
+	let parser;
+	return (input, options) => {
+		return parserResult((parser ??= compiler(ast))(input, options ?? defaultParseOptions), input);
+	};
+}
+function exitToOption(exit) {
+	if (isSuccess(exit)) return some(exit.value);
+	getSchemaIssueOrThrow(exit.cause, "Option adapter can only return none for schema issues");
+	return none$1();
+}
+function runSync(effect, message) {
+	const exit = runSyncExit(effect);
+	if (isSuccess(exit)) return exit.value;
+	const issue = getSchemaIssueOrThrow(exit.cause, message);
+	throw new Error("Schema validation failed", { cause: issue });
+}
+const constructorDefectMessage = "Constructor adapter can only throw schema issues";
+function throwConstructorDefect(error) {
+	throw new Error(constructorDefectMessage, { cause: die$1(error) });
+}
+function makeConstructorSync(ast) {
+	let entry;
+	return (input, options) => constructSync(entry ??= resolve(ast), input, options);
+}
+function constructorParseOptions(options) {
+	return options?.disableChecks ? {
+		...options.parseOptions,
+		disableChecks: true
+	} : options?.parseOptions ?? defaultParseOptions;
+}
+function constructEffect(entry, input, options) {
+	return parserResult(entry.makeEffect(input, options), input);
+}
+function constructSync(entry, input, options) {
+	return runSync(constructEffect(entry, input, constructorParseOptions(options)), constructorDefectMessage);
+}
+function makeClassSync(ast, input, options, construct) {
+	const entry = resolve(ast);
+	const descriptor = getConstructorDescriptor(ast);
+	if (descriptor === void 0 || entry.make !== void 0 || entry.compiledMakeEffect !== void 0) return constructSync(entry, input, options);
+	if (descriptor.isConstructed(input)) return input;
+	const fields = constructSync((entry.resolve ?? resolve)(descriptor.link.to), input, options);
+	try {
+		return construct(fields);
+	} catch (error) {
+		throwConstructorDefect(error);
+	}
+}
+const normalCompiler = (ast) => resolve(ast).parser;
+// ../node_modules/.pnpm/effect@4.1.7/node_modules/effect/dist/internal/schema/make.js
+const TypeId$3 = "~effect/Schema/Schema";
+const RebuildOptions = /*#__PURE__*/ Symbol();
+const SchemaProto = {
+	[TypeId$3]: TypeId$3,
+	get make() {
+		const value = make$2(this);
+		Object.defineProperty(this, "make", {
+			value,
+			enumerable: true
+		});
+		return value;
+	},
+	get makeEffect() {
+		const value = makeEffect(this);
+		Object.defineProperty(this, "makeEffect", {
+			value,
+			enumerable: true
+		});
+		return value;
+	},
+	get makeOption() {
+		const value = makeOption(this);
+		Object.defineProperty(this, "makeOption", {
+			value,
+			enumerable: true
+		});
+		return value;
+	},
+	pipe() {
+		return pipeArguments(this, arguments);
+	},
+	annotate(annotations) {
+		return this.rebuild(annotate(this.ast, annotations));
+	},
+	annotateKey(annotations) {
+		return this.rebuild(annotateKey(this.ast, annotations));
+	},
+	check(...checks) {
+		return this.rebuild(appendChecks(this.ast, checks));
+	},
+	rebuild(ast) {
+		return make$1(ast, this[RebuildOptions]);
+	}
+};
+function make$1(ast, options) {
+	function Schema() {}
+	const self = Object.setPrototypeOf(Schema, SchemaProto);
+	if (options && (Object.hasOwn(options, "name") || Object.hasOwn(options, "length") || Object.hasOwn(options, "__proto__"))) Object.defineProperties(self, Object.getOwnPropertyDescriptors({ ...options }));
+	else Object.assign(self, options);
+	self[RebuildOptions] = options;
+	self.ast = ast;
+	return self;
+}
+// ../node_modules/.pnpm/effect@4.1.7/node_modules/effect/dist/Struct.js
+const lambda = (f) => f;
+({ ...BaseProto });
+({ ...BaseProto });
+({ ...BaseProto });
+({ ...BaseProto });
+({ ...BaseProto });
+({ ...BaseProto });
+({ ...BaseProto });
+({ ...BaseProto });
+// ../node_modules/.pnpm/effect@4.1.7/node_modules/effect/dist/Schema.js
+const TypeId = TypeId$3;
+function declareConstructor() {
+	return (typeParameters, run, annotations) => {
+		return make(new Declaration(typeParameters.map(getAST), (typeParameters) => run(typeParameters.map((ast) => make(ast))), annotations));
+	};
+}
+const make = make$1;
+function isSchema(u) {
+	return hasProperty(u, TypeId) && u[TypeId] === TypeId;
+}
+function Literal(literal) {
+	const out = make(new Literal$1(literal), {
+		literal,
+		transform(to) {
+			return out.pipe(decodeTo(Literal(to), {
+				decode: transform$1(() => to),
+				encode: transform$1(() => literal)
+			}));
+		}
+	});
+	return out;
+}
+const String$1 = /*#__PURE__*/ make(string);
+const Number$1 = /*#__PURE__*/ make(number);
+const Boolean$1 = /*#__PURE__*/ make(boolean);
+function makeStruct(ast, fields) {
+	return make(ast, {
+		fields,
+		mapFields(f, options) {
+			const fields = f(this.fields);
+			return makeStruct(struct(fields, options?.unsafePreserveChecks ? this.ast.checks : void 0), fields);
+		}
+	});
+}
+function Struct(fields) {
+	return makeStruct(struct(fields, void 0), fields);
+}
+const ArraySchema = /*#__PURE__*/ lambda((schema) => make(new Arrays(false, [], [schema.ast]), { value: schema }));
+function makeUnion(ast, members) {
+	return make(ast, {
+		members,
+		mapMembers(f, options) {
+			const members = f(this.members);
+			return makeUnion(union(members, this.ast.options, options?.unsafePreserveChecks ? this.ast.checks : void 0), members);
+		}
+	});
+}
+function Union(members, options) {
+	return makeUnion(union(members, options, void 0), members);
+}
+function Literals(literals) {
+	const members = literals.map(Literal);
+	return make(union(members, void 0, void 0), {
+		literals,
+		members,
+		mapMembers(f) {
+			return Union(f(this.members));
+		},
+		pick(literals) {
+			return Literals(literals);
+		},
+		transform(to) {
+			return Union(members.map((member, index) => member.transform(to[index])));
+		}
+	});
+}
+function decodeTo(to, transformation) {
+	return (from) => {
+		return make(decodeTo$1(from.ast, to.ast, transformation ? makeTransformation(transformation) : passthrough()), {
+			from,
+			to
+		});
+	};
+}
+function withConstructorDefault(defaultValue) {
+	return (schema) => make(withConstructorDefault$1(schema.ast, defaultValue), { schema });
+}
+function tag(literal) {
+	return Literal(literal).pipe(withConstructorDefault(succeed$1(literal)));
+}
+function link() {
+	return (encodeTo, transformation) => {
+		return new Link(encodeTo.ast, makeTransformation(transformation));
+	};
+}
+globalThis.RegExp;
+globalThis.URL;
+globalThis.File;
+globalThis.URLSearchParams;
+globalThis.Uint8Array;
+function Option(value) {
+	const schema = declareConstructor()([value], ([value]) => (input, ast, options) => {
+		if (isOption(input)) {
+			if (isNone(input)) return succeedNone;
+			return mapBothEager(decodeUnknownEffect(value)(input.value, options), {
+				onSuccess: some,
+				onFailure: (issue) => makeCompositeAtKey(ast, "value", issue, input, options)
+			});
+		}
+		return fail$1(new InvalidType(ast, input, options));
+	}, {
+		representation: {
+			id: "effect/schema/Option",
+			payload: null
+		},
+		expected: "Option",
+		toCodec: ([value]) => link()(Union([Struct({
+			_tag: Literal("Some"),
+			value
+		}), Struct({ _tag: Literal("None") })]), transform({
+			decode: (e) => e._tag === "None" ? none$1() : some(e.value),
+			encode: (o) => isSome(o) ? {
+				_tag: "Some",
+				value: o.value
+			} : { _tag: "None" }
+		}))
+	});
+	return make(schema.ast, { value });
+}
+const immerable = /*#__PURE__*/ globalThis.Symbol.for("immer-draftable");
+const payloadToken = {};
+function makeClass(Inherited, identifier, struct$1, annotations, proto) {
+	const getClassSchema = getClassSchemaFactory(struct$1, identifier, annotations);
+	const ClassTypeId = getClassTypeId(identifier);
+	const out = class extends Inherited {
+		constructor(...[input, options]) {
+			const payload = options?.["~payload"];
+			const value = payload?.token === payloadToken ? payload.value : struct$1.make(input ?? {}, options);
+			super(value, {
+				...options,
+				disableChecks: true,
+				"~payload": {
+					token: payloadToken,
+					value
+				}
+			});
+		}
+		static [TypeId] = TypeId;
+		get [ClassTypeId]() {
+			return ClassTypeId;
+		}
+		static [immerable] = true;
+		static identifier = identifier;
+		static fields = struct$1.fields;
+		static get ast() {
+			return getClassSchema(this).ast;
+		}
+		static pipe() {
+			return pipeArguments(this, arguments);
+		}
+		static rebuild(ast) {
+			return getClassSchema(this).rebuild(ast);
+		}
+		static make(input, options) {
+			return makeClassSync(toType(getClassSchema(this).ast), input ?? {}, options, (fields) => makeClassTrusted(this, fields));
+		}
+		static makeOption(input, options) {
+			return makeOption(getClassSchema(this))(input ?? {}, options);
+		}
+		static makeEffect(input, options) {
+			return getClassSchema(this).makeEffect(input ?? {}, options);
+		}
+		static annotate(annotations) {
+			return this.rebuild(annotate(this.ast, annotations));
+		}
+		static annotateKey(annotations) {
+			return this.rebuild(annotateKey(this.ast, annotations));
+		}
+		static check(...checks) {
+			return this.rebuild(appendChecks(this.ast, checks));
+		}
+		static extend(identifier) {
+			return (schema, annotations) => {
+				const extension = isStruct(schema) ? schema : Struct(schema);
+				const fields = {
+					...struct$1.fields,
+					...extension.fields
+				};
+				const ast = struct(fields, struct$1.ast.checks, { identifier });
+				return makeClass(this, identifier, makeStruct(appendChecks(ast, extension.ast.checks), fields), annotations, proto);
+			};
+		}
+		static mapFields(f, options) {
+			return struct$1.mapFields(f, options);
+		}
+	};
+	if (proto !== void 0) Object.assign(out.prototype, proto(identifier));
+	return out;
+}
+function makeClassTrusted(self, fields) {
+	return new self(fields, { "~payload": {
+		token: payloadToken,
+		value: fields
+	} });
+}
+function getClassTransformation(self) {
+	return new Transformation(transform$1((input) => makeClassTrusted(self, input)), passthrough$1());
+}
+function getClassTypeId(identifier) {
+	return `~effect/Schema/Class/${identifier}`;
+}
+function getClassSchemaFactory(from, identifier, annotations) {
+	let memo;
+	return (self) => {
+		if (memo !== void 0) return memo;
+		const ClassTypeId = getClassTypeId(identifier);
+		const isClassValue = (input) => input instanceof self || hasProperty(input, ClassTypeId);
+		const transformation = getClassTransformation(self);
+		return memo = decodeTo(make(new Declaration([from.ast], () => (input, ast, options) => {
+			return isClassValue(input) ? succeed$1(input) : fail$1(new InvalidType(ast, input, options));
+		}, {
+			identifier,
+			[CONSTRUCTOR_ANNOTATION_KEY]: ([from]) => ({
+				isConstructed: isClassValue,
+				link: new Link(from, transformation)
+			}),
+			toCodec: ([from]) => new Link(from.ast, transformation),
+			toEquivalence: ([from]) => from,
+			toFormatter: ([from]) => (t) => `${self.identifier}(${from(t)})`,
+			[SENTINELS_ANNOTATION_KEY]: collectSentinels(from.ast),
+			...annotations
+		})), transformation)(from);
+	};
+}
+function isStruct(schema) {
+	return isSchema(schema);
+}
+const Class = (identifier) => (schema, annotations) => {
+	const struct = isStruct(schema) ? schema : Struct(schema);
+	return makeClass(Class$1, identifier, struct, annotations, (identifier) => ({ toString() {
+		return `${identifier}(${format$1({ ...this })})`;
+	} }));
+};
+// ../node_modules/.pnpm/@effected+shell@0.3.3_effect@4.1.7/node_modules/@effected/shell/internal/raw.js
+const SHELL_OPERATORS = [
+	"&&",
+	"||",
+	";",
+	";;",
+	";&",
+	";;&",
+	"|",
+	"|&",
+	"&",
+	"newline"
+];
+const SHELL_REDIRECTION_OPERATORS = [
+	">",
+	">>",
+	">|",
+	">&",
+	"<",
+	"<>",
+	"<&",
+	"<<",
+	"<<-",
+	"<<<",
+	"&>",
+	"&>>"
+];
+const SHELL_DIAGNOSTIC_CODES = [
+	"UnterminatedSingleQuote",
+	"UnterminatedDoubleQuote",
+	"UnterminatedAnsiCQuote",
+	"UnterminatedCommandSubstitution",
+	"UnterminatedBacktick",
+	"UnterminatedProcessSubstitution",
+	"UnterminatedParameterExpansion",
+	"UnterminatedArrayAssignment",
+	"UnterminatedHeredoc",
+	"EmptyParameterExpansion",
+	"InvalidAnsiCEscape",
+	"UnterminatedArithmetic",
+	"UnterminatedSubscript",
+	"ExpansionInHeredocDelimiter",
+	"QuotedSubstitutionInExpansion",
+	"QuotedCloserInExpansion",
+	"MissingRedirectionTarget",
+	"EmptyCommand",
+	"DiagnosticLimitReached"
+];
+const SHELL_RESERVED_WORDS = [
+	"!",
+	"{",
+	"}",
+	"if",
+	"then",
+	"elif",
+	"else",
+	"fi",
+	"do",
+	"done",
+	"while",
+	"until",
+	"esac",
+	"coproc"
+];
+const skipContinuations = (source, i, limit = source.length) => {
+	let at = i;
+	while (at + 1 < limit && source[at] === "\\" && source[at + 1] === "\n") at += 2;
+	return at;
+};
+const removeContinuations = (text) => {
+	if (!text.includes("\\\n")) return text;
+	let out = "";
+	let run = 0;
+	let i = 0;
+	while (i < text.length) {
+		if (text[i] !== "\\") {
+			i += 1;
+			continue;
+		}
+		if (text[i + 1] === "\n") {
+			out += text.slice(run, i);
+			run = i + 2;
+		}
+		i += 2;
+	}
+	return out + text.slice(run);
+};
+// ../node_modules/.pnpm/@effected+shell@0.3.3_effect@4.1.7/node_modules/@effected/shell/ShellWordPart.js
+var ShellBarePart = class extends Class("ShellBarePart")({
+	kind: tag("bare"),
+	start: Number$1,
+	end: Number$1,
+	raw: String$1,
+	value: String$1
+}) {};
+var ShellSingleQuotedPart = class extends Class("ShellSingleQuotedPart")({
+	kind: tag("singleQuoted"),
+	start: Number$1,
+	end: Number$1,
+	raw: String$1,
+	value: String$1
+}) {};
+var ShellAnsiCPart = class extends Class("ShellAnsiCPart")({
+	kind: tag("ansiC"),
+	start: Number$1,
+	end: Number$1,
+	raw: String$1,
+	value: String$1
+}) {};
+var ShellCommandSubstitutionPart = class extends Class("ShellCommandSubstitutionPart")({
+	kind: tag("commandSubstitution"),
+	start: Number$1,
+	end: Number$1,
+	raw: String$1,
+	style: Literals(["dollar", "backtick"]),
+	body: String$1,
+	bodyStart: Number$1,
+	bodyEnd: Number$1
+}) {};
+var ShellProcessSubstitutionPart = class extends Class("ShellProcessSubstitutionPart")({
+	kind: tag("processSubstitution"),
+	start: Number$1,
+	end: Number$1,
+	raw: String$1,
+	direction: Literals(["<", ">"]),
+	body: String$1,
+	bodyStart: Number$1,
+	bodyEnd: Number$1
+}) {};
+const ShellSubstitutionPart = Union([ShellCommandSubstitutionPart, ShellProcessSubstitutionPart]);
+var ShellVariablePart = class extends Class("ShellVariablePart")({
+	kind: tag("variable"),
+	start: Number$1,
+	end: Number$1,
+	raw: String$1,
+	braced: Boolean$1,
+	expression: String$1,
+	substitutions: ArraySchema(ShellSubstitutionPart)
+}) {};
+var ShellArithmeticPart = class extends Class("ShellArithmeticPart")({
+	kind: tag("arithmetic"),
+	start: Number$1,
+	end: Number$1,
+	raw: String$1,
+	command: Boolean$1,
+	body: String$1,
+	bodyStart: Number$1,
+	bodyEnd: Number$1,
+	substitutions: ArraySchema(ShellSubstitutionPart)
+}) {};
+const ShellExpansionPart = Union([
+	ShellVariablePart,
+	ShellCommandSubstitutionPart,
+	ShellArithmeticPart
+]);
+var ShellDoubleQuotedPart = class extends Class("ShellDoubleQuotedPart")({
+	kind: tag("doubleQuoted"),
+	start: Number$1,
+	end: Number$1,
+	raw: String$1,
+	value: String$1,
+	localized: Boolean$1,
+	expansions: ArraySchema(ShellExpansionPart)
+}) {};
+var ShellGlobPart = class extends Class("ShellGlobPart")({
+	kind: tag("glob"),
+	start: Number$1,
+	end: Number$1,
+	raw: String$1
+}) {};
+var ShellBracePart = class extends Class("ShellBracePart")({
+	kind: tag("brace"),
+	start: Number$1,
+	end: Number$1,
+	raw: String$1,
+	substitutions: ArraySchema(ShellSubstitutionPart)
+}) {};
+var ShellTildePart = class extends Class("ShellTildePart")({
+	kind: tag("tilde"),
+	start: Number$1,
+	end: Number$1,
+	raw: String$1,
+	user: String$1
+}) {};
+var ShellOpaquePart = class extends Class("ShellOpaquePart")({
+	kind: tag("opaque"),
+	start: Number$1,
+	end: Number$1,
+	raw: String$1,
+	substitutions: ArraySchema(ShellSubstitutionPart)
+}) {};
+const ShellWordPart = Union([
+	ShellBarePart,
+	ShellSingleQuotedPart,
+	ShellDoubleQuotedPart,
+	ShellAnsiCPart,
+	ShellVariablePart,
+	ShellCommandSubstitutionPart,
+	ShellArithmeticPart,
+	ShellProcessSubstitutionPart,
+	ShellGlobPart,
+	ShellBracePart,
+	ShellTildePart,
+	ShellOpaquePart
+]);
+// ../node_modules/.pnpm/@effected+shell@0.3.3_effect@4.1.7/node_modules/@effected/shell/ShellWord.js
+var ShellWord = class extends Class("ShellWord")({
+	kind: tag("word"),
+	start: Number$1,
+	end: Number$1,
+	raw: String$1,
+	parts: ArraySchema(ShellWordPart)
+}) {
+	get joined() {
+		let out = "";
+		let cursor = 0;
+		for (const part of this.parts) {
+			if (part.kind !== "singleQuoted" && part.kind !== "ansiC") continue;
+			const from = part.start - this.start;
+			out += removeContinuations(this.raw.slice(cursor, from)) + this.raw.slice(from, part.end - this.start);
+			cursor = part.end - this.start;
+		}
+		return out + removeContinuations(this.raw.slice(cursor));
+	}
+	get literal() {
+		let value = "";
+		for (const part of this.parts) switch (part.kind) {
+			case "bare":
+			case "singleQuoted":
+			case "ansiC":
+				value += part.value;
+				break;
+			case "doubleQuoted":
+				if (part.expansions.length > 0) return none$1();
+				value += part.value;
+				break;
+			default: return none$1();
+		}
+		return some(value);
+	}
+};
+// ../node_modules/.pnpm/@effected+shell@0.3.3_effect@4.1.7/node_modules/@effected/shell/ShellAssignment.js
+var ShellAssignment = class extends Class("ShellAssignment")({
+	name: String$1,
+	append: Boolean$1,
+	value: ShellWord,
+	subscript: ArraySchema(ShellSubstitutionPart),
+	start: Number$1,
+	end: Number$1,
+	raw: String$1
+}) {
+	get joined() {
+		return removeContinuations(this.raw.slice(0, this.value.start - this.start)) + this.value.joined;
+	}
+};
+// ../node_modules/.pnpm/@effected+shell@0.3.3_effect@4.1.7/node_modules/@effected/shell/ShellAssignmentBuiltin.js
+const BUILTINS = /* @__PURE__ */ new Map([
+	["declare", true],
+	["typeset", true],
+	["local", true],
+	["export", false],
+	["readonly", false]
+]);
+var ShellAssignmentBuiltin = class extends Class("ShellAssignmentBuiltin")({
+	builtin: Literals([
+		"declare",
+		"typeset",
+		"local",
+		"export",
+		"readonly"
+	]),
+	options: ArraySchema(ShellWord),
+	operands: ArraySchema(ShellWord),
+	resolved: Boolean$1,
+	associativeFrom: Option(Number$1)
+}) {};
+const readAssignmentBuiltin = (name, word, args, wrapped) => {
+	const plus = BUILTINS.get(name);
+	if (plus === void 0) return none$1();
+	const options = [];
+	let resolved = true;
+	let first = 0;
+	for (; first < args.length; first += 1) {
+		const literal = args[first].literal;
+		if (isNone(literal)) {
+			resolved = false;
+			break;
+		}
+		const value = literal.value;
+		if (value === "--") {
+			first += 1;
+			break;
+		}
+		if (value.length < 2 || value[0] !== "-" && (!plus || value[0] !== "+")) break;
+		options.push(args[first]);
+	}
+	let associativeFrom = none$1();
+	if (!wrapped && word?.joined === name) {
+		const marker = args.findIndex((arg) => {
+			const text = arg.joined;
+			return text.startsWith("-") && text.includes("A", 1);
+		});
+		if (marker !== -1) {
+			const from = Math.max(marker + 1, first) - first;
+			if (from < args.length - first) associativeFrom = some(from);
+		}
+	}
+	return some(ShellAssignmentBuiltin.make({
+		builtin: name,
+		options,
+		operands: args.slice(first),
+		resolved,
+		associativeFrom
+	}));
+};
+// ../node_modules/.pnpm/@effected+shell@0.3.3_effect@4.1.7/node_modules/@effected/shell/ShellHeredoc.js
+const stripLeadingTabs$1 = (text) => text.split("\n").map((line) => line.replace(/^\t+/, "")).join("\n");
+var ShellHeredoc = class extends Class("ShellHeredoc")({
+	kind: tag("heredoc"),
+	delimiter: String$1,
+	quoted: Boolean$1,
+	stripTabs: Boolean$1,
+	body: String$1,
+	start: Number$1,
+	end: Number$1,
+	terminated: Boolean$1,
+	expansions: ArraySchema(ShellExpansionPart)
+}) {
+	get text() {
+		return this.stripTabs ? stripLeadingTabs$1(this.body) : this.body;
+	}
+	get joined() {
+		if (this.quoted) return this.text;
+		const joined = removeContinuations(this.body);
+		return this.stripTabs ? stripLeadingTabs$1(joined) : joined;
+	}
+};
+// ../node_modules/.pnpm/@effected+shell@0.3.3_effect@4.1.7/node_modules/@effected/shell/ShellRedirection.js
+const ShellRedirectionOperator = Literals(SHELL_REDIRECTION_OPERATORS);
+var ShellRedirection = class extends Class("ShellRedirection")({
+	fd: Option(Number$1),
+	operator: ShellRedirectionOperator,
+	target: Union([ShellWord, ShellHeredoc]),
+	start: Number$1,
+	end: Number$1
+}) {};
+// ../node_modules/.pnpm/@effected+shell@0.3.3_effect@4.1.7/node_modules/@effected/shell/ShellSegment.js
+const ShellOperator = Literals(SHELL_OPERATORS);
+var ShellSegment = class extends Class("ShellSegment")({
+	words: ArraySchema(ShellWord),
+	assignments: ArraySchema(ShellAssignment),
+	redirections: ArraySchema(ShellRedirection),
+	operator: Option(ShellOperator),
+	groupDepth: Number$1,
+	start: Number$1,
+	end: Number$1
+}) {
+	get heredocs() {
+		const heredocs = [];
+		for (const redirection of this.redirections) if (redirection.target.kind === "heredoc") heredocs.push(redirection.target);
+		return heredocs;
+	}
+};
+// ../node_modules/.pnpm/@effected+shell@0.3.3_effect@4.1.7/node_modules/@effected/shell/ShellCommand.js
+const none = /* @__PURE__ */ new Set();
+const WRAPPERS = /* @__PURE__ */ new Map([
+	["sudo", {
+		short: "aCcDghpRrTtUu",
+		flags: "ABbEeHiKklNnPSsVv",
+		long: /* @__PURE__ */ new Set([
+			"auth-type",
+			"close-from",
+			"login-class",
+			"chdir",
+			"group",
+			"host",
+			"prompt",
+			"chroot",
+			"role",
+			"type",
+			"command-timeout",
+			"other-user",
+			"user"
+		]),
+		longFlags: /* @__PURE__ */ new Set([
+			"askpass",
+			"background",
+			"bell",
+			"preserve-env",
+			"edit",
+			"set-home",
+			"help",
+			"login",
+			"remove-timestamp",
+			"reset-timestamp",
+			"list",
+			"non-interactive",
+			"no-update",
+			"preserve-groups",
+			"stdin",
+			"shell",
+			"version",
+			"validate"
+		]),
+		stopShort: "",
+		stopLong: none,
+		keepShort: "",
+		assignments: "sudo",
+		dashAlone: false
+	}],
+	["env", {
+		short: "aCuPLU",
+		flags: "i0v",
+		long: /* @__PURE__ */ new Set([
+			"argv0",
+			"chdir",
+			"unset",
+			"env0-from"
+		]),
+		longFlags: /* @__PURE__ */ new Set([
+			"ignore-environment",
+			"null",
+			"block-signal",
+			"default-signal",
+			"ignore-signal",
+			"list-signal-handling",
+			"debug",
+			"help",
+			"version"
+		]),
+		stopShort: "S",
+		stopLong: /* @__PURE__ */ new Set(["split-string"]),
+		keepShort: "",
+		assignments: "env",
+		dashAlone: true
+	}],
+	["command", {
+		short: "",
+		flags: "p",
+		long: none,
+		longFlags: none,
+		stopShort: "",
+		stopLong: none,
+		keepShort: "vV",
+		assignments: "none",
+		dashAlone: false
+	}],
+	["exec", {
+		short: "a",
+		flags: "cl",
+		long: none,
+		longFlags: none,
+		stopShort: "",
+		stopLong: none,
+		keepShort: "",
+		assignments: "none",
+		dashAlone: false
+	}],
+	["nohup", {
+		short: "",
+		flags: "",
+		long: none,
+		longFlags: /* @__PURE__ */ new Set(["help", "version"]),
+		stopShort: "",
+		stopLong: none,
+		keepShort: "",
+		assignments: "none",
+		dashAlone: false
+	}],
+	["time", {
+		short: "fo",
+		flags: "ahlpqvV",
+		long: /* @__PURE__ */ new Set(["format", "output"]),
+		longFlags: /* @__PURE__ */ new Set([
+			"append",
+			"help",
+			"portability",
+			"quiet",
+			"verbose",
+			"version"
+		]),
+		stopShort: "",
+		stopLong: none,
+		keepShort: "",
+		assignments: "shell",
+		dashAlone: false
+	}]
+]);
+const longOption = (spec, name) => {
+	const kind = (option) => spec.stopLong.has(option) ? "stop" : spec.long.has(option) ? "argument" : "flag";
+	if (spec.stopLong.has(name) || spec.long.has(name) || spec.longFlags.has(name)) return kind(name);
+	let found;
+	for (const set of [
+		spec.stopLong,
+		spec.long,
+		spec.longFlags
+	]) for (const option of set) {
+		if (!option.startsWith(name)) continue;
+		if (found !== void 0) return "unknown";
+		found = option;
+	}
+	return found === void 0 || name === "" ? "unknown" : kind(found);
+};
+const RESERVED = new Set(SHELL_RESERVED_WORDS);
+const COMPOUND_HEADS = /* @__PURE__ */ new Set([
+	"{",
+	"if",
+	"while",
+	"until",
+	"for",
+	"select",
+	"case",
+	"[["
+]);
+const keyword = (word) => {
+	if (word === void 0) return void 0;
+	const [only, ...rest] = word.parts;
+	if (only === void 0 || rest.length > 0 || only.kind !== "bare" || removeContinuations(only.raw) !== only.value) return void 0;
+	return only.value;
+};
+const isArithmeticCommand = (word) => {
+	const [only, ...rest] = word?.parts ?? [];
+	return only !== void 0 && rest.length === 0 && only.kind === "arithmetic" && only.command;
+};
+const conditionalName = (word) => keyword(word) === "[[" ? "[[" : isArithmeticCommand(word) ? "((" : void 0;
+const startsCompound = (word) => {
+	const value = keyword(word);
+	return value !== void 0 && COMPOUND_HEADS.has(value) || isArithmeticCommand(word);
+};
+const SHELL_ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*(?:\[[^\]]*\])?\+?=/;
+const isShellAssignment = (word) => SHELL_ASSIGNMENT.test(removeContinuations(word.raw));
+const literalPrefix = (word) => {
+	let prefix = "";
+	for (const part of word.parts) if (part.kind === "bare" || part.kind === "singleQuoted" || part.kind === "ansiC") prefix += part.value;
+	else if (part.kind === "doubleQuoted" && part.expansions.length === 0) prefix += part.value;
+	else break;
+	return prefix;
+};
+const basename = (name) => name.slice(name.lastIndexOf("/") + 1);
+const skipPrefix = (words, from, evaluated) => {
+	let index = from;
+	while (index < words.length) {
+		const word = words[index];
+		const value = keyword(word);
+		if (value === "[[") {
+			let close = index + 1;
+			while (close < words.length && keyword(words[close]) !== "]]") close += 1;
+			evaluated.push(...words.slice(index, close + 1));
+			if (close === words.length) return index;
+			index = close + 1;
+			continue;
+		}
+		if (value === "for" || value === "select") {
+			if (isArithmeticCommand(words[index + 1])) {
+				evaluated.push(words[index + 1]);
+				index += 2;
+				continue;
+			}
+			const after = keyword(words[index + 2]);
+			if (words[index + 1] !== void 0 && (after === "do" || after === "{")) {
+				index += 2;
+				continue;
+			}
+			return index;
+		}
+		if (value === "function") {
+			index += 2;
+			continue;
+		}
+		if (value === "coproc") {
+			index += 1;
+			if (!startsCompound(words[index]) && startsCompound(words[index + 1])) index += 1;
+			continue;
+		}
+		if (value !== void 0 && RESERVED.has(value) || isArithmeticCommand(word)) {
+			if (isArithmeticCommand(word)) evaluated.push(word);
+			index += 1;
+			continue;
+		}
+		if (isShellAssignment(word)) {
+			index += 1;
+			continue;
+		}
+		return index;
+	}
+	return words.length;
+};
+const mayNotBeOneWord = (word) => word?.parts.some((part) => {
+	switch (part.kind) {
+		case "bare":
+		case "singleQuoted":
+		case "ansiC":
+		case "tilde": return false;
+		case "doubleQuoted": return part.expansions.some((expansion) => expansion.kind === "variable" && expansion.expression.includes("@"));
+		default: return true;
+	}
+}) === true;
+const endOfArgs = (word) => {
+	if (word === void 0) return "no";
+	if (isSome(word.literal)) return word.literal.value === "--" ? "yes" : "no";
+	return "--".startsWith(literalPrefix(word)) ? "maybe" : "no";
+};
+const skipOptions = (words, from, spec) => {
+	let index = from;
+	let options = true;
+	while (index < words.length) {
+		const word = words[index];
+		if (spec.assignments === "shell" && isShellAssignment(word)) {
+			index += 1;
+			continue;
+		}
+		const prefix = literalPrefix(word);
+		const option = options && prefix.startsWith("-");
+		const assignment = spec.assignments === "env" || spec.assignments === "sudo" && prefix[0] !== "/" && prefix[0] !== "=";
+		if (!option && assignment && prefix.includes("=")) {
+			if (spec.assignments === "sudo") {
+				const end = endOfArgs(words[index - 1]);
+				if (end === "maybe") return {
+					kind: "unknown",
+					index
+				};
+				if (end === "yes") return {
+					kind: "next",
+					index
+				};
+			}
+			if (mayNotBeOneWord(word)) return {
+				kind: "unknown",
+				index
+			};
+			if (spec.assignments === "env") options = false;
+			index += 1;
+			continue;
+		}
+		const literal = word.literal;
+		if (isNone(literal)) return {
+			kind: "next",
+			index
+		};
+		const value = literal.value;
+		if (option) {
+			if (value === "--") {
+				options = false;
+				index += 1;
+				continue;
+			}
+			if (value === "-") {
+				if (!spec.dashAlone) return {
+					kind: "next",
+					index
+				};
+				index += 1;
+				continue;
+			}
+			if (value.startsWith("--")) {
+				const equals = value.indexOf("=");
+				const resolved = longOption(spec, equals === -1 ? value.slice(2) : value.slice(2, equals));
+				if (resolved === "stop" || resolved === "unknown") return {
+					kind: "unknown",
+					index
+				};
+				if (equals === -1 && resolved === "argument") {
+					if (mayNotBeOneWord(words[index + 1])) return {
+						kind: "unknown",
+						index
+					};
+					index += 2;
+				} else index += 1;
+				continue;
+			}
+			let consumed = 1;
+			for (let k = 1; k < value.length; k += 1) {
+				const short = value[k];
+				if (spec.stopShort.includes(short)) return {
+					kind: "unknown",
+					index
+				};
+				if (spec.keepShort.includes(short)) return { kind: "keep" };
+				if (spec.short.includes(short)) {
+					if (k === value.length - 1) consumed = 2;
+					break;
+				}
+				if (!spec.flags.includes(short)) return {
+					kind: "unknown",
+					index
+				};
+			}
+			if (consumed === 2 && mayNotBeOneWord(words[index + 1])) return {
+				kind: "unknown",
+				index
+			};
+			index += consumed;
+			continue;
+		}
+		if (value === "-" && spec.dashAlone) {
+			index += 1;
+			continue;
+		}
+		return {
+			kind: "next",
+			index
+		};
+	}
+	return {
+		kind: "next",
+		index
+	};
+};
+var ShellCommand = class ShellCommand extends Class("ShellCommand")({
+	segment: ShellSegment,
+	name: Option(String$1),
+	args: ArraySchema(ShellWord),
+	wrappers: ArraySchema(String$1),
+	evaluated: ArraySchema(ShellWord)
+}) {
+	static wrapperNames = [...WRAPPERS.keys()];
+	static reservedWords = SHELL_RESERVED_WORDS;
+	get assignmentBuiltin() {
+		if (isNone(this.name)) return none$1();
+		const words = this.segment.words;
+		const word = words[words.length - this.args.length - 1];
+		return readAssignmentBuiltin(this.name.value, word, this.args, this.wrappers.length > 0);
+	}
+	static fromSegment(segment) {
+		const words = segment.words;
+		const wrappers = [];
+		const evaluated = [];
+		const resolved = (name, args) => ShellCommand.make({
+			segment,
+			name,
+			args,
+			wrappers,
+			evaluated
+		});
+		let from = 0;
+		let index = skipPrefix(words, from, evaluated);
+		for (;;) {
+			const word = words[index];
+			if (word === void 0) {
+				for (let k = from; k < words.length; k += 1) {
+					const test = conditionalName(words[k]);
+					if (test !== void 0) return resolved(some(test), words.slice(k + 1));
+				}
+				return resolved(none$1(), []);
+			}
+			const literal = word.literal;
+			if (isNone(literal)) return resolved(none$1(), words.slice(index));
+			const spec = WRAPPERS.get(basename(literal.value));
+			if (spec === void 0) return resolved(literal, words.slice(index + 1));
+			const step = skipOptions(words, index + 1, spec);
+			if (step.kind === "keep") return resolved(literal, words.slice(index + 1));
+			wrappers.push(literal.value);
+			if (step.kind === "unknown") return resolved(none$1(), words.slice(step.index));
+			from = step.index;
+			index = basename(literal.value) === "time" ? skipPrefix(words, step.index, evaluated) : step.index;
+		}
+	}
+};
+// ../node_modules/.pnpm/@effected+shell@0.3.3_effect@4.1.7/node_modules/@effected/shell/ShellComment.js
+var ShellComment = class extends Class("ShellComment")({
+	text: String$1,
+	start: Number$1,
+	end: Number$1
+}) {};
+// ../node_modules/.pnpm/@effected+shell@0.3.3_effect@4.1.7/node_modules/@effected/shell/ShellDiagnostic.js
+const ShellDiagnosticCode = Literals(SHELL_DIAGNOSTIC_CODES);
+const MESSAGES = {
+	UnterminatedSingleQuote: "single-quoted string is not closed",
+	UnterminatedDoubleQuote: "double-quoted string is not closed",
+	UnterminatedAnsiCQuote: "ANSI-C quoted string ($'…') is not closed",
+	UnterminatedCommandSubstitution: "command substitution ($(…)) is not closed",
+	UnterminatedBacktick: "backtick command substitution is not closed",
+	UnterminatedProcessSubstitution: "process substitution is not closed",
+	UnterminatedParameterExpansion: "braced parameter expansion is not closed",
+	UnterminatedArrayAssignment: "array assignment is not closed",
+	UnterminatedArithmetic: "arithmetic expression is not closed",
+	UnterminatedSubscript: "array subscript ([ … ]) is not closed",
+	ExpansionInHeredocDelimiter: "heredoc delimiter holds an expansion, so its body cannot be found",
+	QuotedSubstitutionInExpansion: "a quoted or escaped $ or backtick inside an expansion may open a substitution bash still runs",
+	QuotedCloserInExpansion: "a quoted run inside a double-quoted expansion holds syntax POSIX-mode bash would act on",
+	UnterminatedHeredoc: "heredoc has no delimiter line",
+	EmptyParameterExpansion: "parameter expansion is empty",
+	InvalidAnsiCEscape: "escape names a code point above U+10FFFF",
+	MissingRedirectionTarget: "redirection has no target",
+	EmptyCommand: "control operator has no command before it",
+	DiagnosticLimitReached: "too many diagnostics; the rest were dropped"
+};
+var ShellDiagnostic = class extends Class("ShellDiagnostic")({
+	code: ShellDiagnosticCode,
+	offset: Number$1,
+	length: Number$1
+}) {
+	get message() {
+		return MESSAGES[this.code];
+	}
+};
+// ../node_modules/.pnpm/@effected+shell@0.3.3_effect@4.1.7/node_modules/@effected/shell/internal/ansiC.js
+const SIMPLE_ESCAPES = {
+	a: "\x07",
+	b: "\b",
+	e: "\x1B",
+	E: "\x1B",
+	f: "\f",
+	n: "\n",
+	r: "\r",
+	t: "	",
+	v: "\v",
+	"\\": "\\",
+	"'": "'",
+	"\"": "\"",
+	"?": "?"
+};
+const isOctal = (c) => c !== void 0 && c >= "0" && c <= "7";
+const isHex = (c) => c !== void 0 && (c >= "0" && c <= "9" || c >= "a" && c <= "f" || c >= "A" && c <= "F");
+const decodeAnsiC = (source, from, to) => {
+	let value = "";
+	const invalid = [];
+	let run = from;
+	let i = from;
+	while (i < to) {
+		if (source[i] !== "\\") {
+			i += 1;
+			continue;
+		}
+		value += source.slice(run, i);
+		const next = i + 1 < to ? source[i + 1] : void 0;
+		if (next === void 0) {
+			value += "\\";
+			i += 1;
+			run = i;
+			continue;
+		}
+		const simple = SIMPLE_ESCAPES[next];
+		if (simple !== void 0) {
+			value += simple;
+			i += 2;
+			run = i;
+			continue;
+		}
+		if (isOctal(next)) {
+			let j = i + 1;
+			let code = 0;
+			while (j < to && j < i + 4 && isOctal(source[j])) {
+				code = code * 8 + (source.charCodeAt(j) - 48);
+				j += 1;
+			}
+			code &= 255;
+			if (code === 0) return {
+				value,
+				invalid
+			};
+			value += String.fromCharCode(code);
+			i = j;
+			run = i;
+			continue;
+		}
+		if (next === "x" || next === "u" || next === "U") {
+			const max = next === "x" ? 2 : next === "u" ? 4 : 8;
+			let j = i + 2;
+			while (j < to && j < i + 2 + max && isHex(source[j])) j += 1;
+			if (j === i + 2) {
+				value += source.slice(i, j);
+				i = j;
+				run = i;
+				continue;
+			}
+			const code = Number.parseInt(source.slice(i + 2, j), 16);
+			if (code === 0) return {
+				value,
+				invalid
+			};
+			if (code > 1114111) {
+				invalid.push({
+					offset: i,
+					length: j - i
+				});
+				value += source.slice(i, j);
+			} else value += String.fromCodePoint(code);
+			i = j;
+			run = i;
+			continue;
+		}
+		if (next === "c") {
+			const target = i + 2 < to ? source[i + 2] : void 0;
+			if (target === void 0) {
+				value += "\\c";
+				i += 2;
+				run = i;
+				continue;
+			}
+			const code = target === "?" ? 127 : target.toUpperCase().charCodeAt(0) & 31;
+			if (code === 0) return {
+				value,
+				invalid
+			};
+			value += String.fromCharCode(code);
+			i += 3;
+			run = i;
+			continue;
+		}
+		value += `\\${next}`;
+		i += 2;
+		run = i;
+	}
+	value += source.slice(run, to);
+	return {
+		value,
+		invalid
+	};
+};
+// ../node_modules/.pnpm/@effected+shell@0.3.3_effect@4.1.7/node_modules/@effected/shell/internal/heredoc.js
+const endsWord = (source, i) => {
+	switch (source[i]) {
+		case " ":
+		case "	":
+		case "\n":
+		case ";":
+		case "&":
+		case "|":
+		case "(":
+		case ")":
+		case "<":
+		case ">": return true;
+		case "\r": return source[i + 1] === "\n";
+		default: return false;
+	}
+};
+const readHeredocDelimiter = (source, i, limit) => {
+	let delimiter = "";
+	let quoted = false;
+	let j = skipContinuations(source, i, limit);
+	const opaque = () => ({
+		delimiter,
+		quoted,
+		end: j,
+		opaque: true
+	});
+	const opensProcess = (at) => {
+		const c = source[at];
+		if (c !== "<" && c !== ">") return false;
+		const open = skipContinuations(source, at + 1, limit);
+		return open < limit && source[open] === "(";
+	};
+	const opensDollar = (at) => {
+		const open = skipContinuations(source, at + 1, limit);
+		if (open >= limit) return false;
+		const c = source[open];
+		return c === "(" || c === "{" || c === "[";
+	};
+	while (j < limit && !endsWord(source, j)) {
+		const c = source[j];
+		if (c === "`" || c === "$" && opensDollar(j)) return opaque();
+		if (c === "$") {
+			const open = skipContinuations(source, j + 1, limit);
+			if (open < limit && source[open] === "'") {
+				quoted = true;
+				let close = open + 1;
+				while (close < limit && source[close] !== "'") close += source[close] === "\\" ? 2 : 1;
+				const stop = Math.min(close, limit);
+				delimiter += decodeAnsiC(source, open + 1, stop).value;
+				j = stop === limit ? limit : stop + 1;
+				continue;
+			}
+			if (open < limit && source[open] === "\"") {
+				j = open;
+				continue;
+			}
+		}
+		if (c === "'") {
+			quoted = true;
+			const close = source.indexOf("'", j + 1);
+			const stop = close === -1 || close >= limit ? limit : close;
+			delimiter += source.slice(j + 1, stop);
+			j = stop === limit ? limit : stop + 1;
+			continue;
+		}
+		if (c === "\"") {
+			quoted = true;
+			j += 1;
+			while (j < limit && source[j] !== "\"") {
+				const d = source[j];
+				const next = source[j + 1];
+				if (d === "`" || d === "$" && opensDollar(j)) return opaque();
+				if (d === "\\" && j + 1 < limit && next === "\n") {
+					j += 2;
+					continue;
+				}
+				if (d === "\\" && j + 1 < limit && (next === "\"" || next === "\\" || next === "$" || next === "`")) {
+					delimiter += next;
+					j += 2;
+					continue;
+				}
+				delimiter += d;
+				j += 1;
+			}
+			if (j < limit) j += 1;
+			continue;
+		}
+		if (c === "\\") {
+			if (source[j + 1] === "\n" && j + 1 < limit) {
+				j += 2;
+				continue;
+			}
+			quoted = true;
+			if (j + 1 < limit) delimiter += source[j + 1];
+			j += 2;
+			continue;
+		}
+		delimiter += c;
+		j += 1;
+	}
+	if (j < limit && opensProcess(j)) return opaque();
+	if (delimiter === "" && !quoted) return void 0;
+	return {
+		delimiter,
+		quoted,
+		end: Math.min(j, limit),
+		opaque: false
+	};
+};
+const stripLeadingTabs = (line) => {
+	let k = 0;
+	while (k < line.length && line.charCodeAt(k) === 9) k += 1;
+	return k === 0 ? line : line.slice(k);
+};
+const endsInContinuation = (source, lineStart, lineEnd) => {
+	let count = 0;
+	for (let k = lineEnd - 1; k >= lineStart && source[k] === "\\"; k -= 1) count += 1;
+	return count % 2 === 1;
+};
+const consumeHeredocBodies = (source, p, limit, pending) => {
+	const bodies = [];
+	let position = p;
+	for (const { delimiter, stripTabs, quoted } of pending) {
+		const bodyStart = position;
+		let lineStart = position;
+		let found = false;
+		while (lineStart < limit) {
+			let newline = source.indexOf("\n", lineStart);
+			let lineEnd = newline === -1 || newline >= limit ? limit : newline;
+			let line = source.slice(lineStart, lineEnd);
+			if (!quoted && lineEnd < limit && endsInContinuation(source, lineStart, lineEnd)) {
+				const pieces = [];
+				let physicalStart = lineStart;
+				while (lineEnd < limit && endsInContinuation(source, physicalStart, lineEnd)) {
+					pieces.push(source.slice(physicalStart, lineEnd - 1));
+					physicalStart = lineEnd + 1;
+					newline = source.indexOf("\n", physicalStart);
+					lineEnd = newline === -1 || newline >= limit ? limit : newline;
+				}
+				pieces.push(source.slice(physicalStart, lineEnd));
+				line = pieces.join("");
+			}
+			if (line.endsWith("\r")) line = line.slice(0, -1);
+			if (stripTabs) line = stripLeadingTabs(line);
+			if (line === delimiter) {
+				bodies.push({
+					start: bodyStart,
+					end: lineStart,
+					terminated: true
+				});
+				position = lineEnd === limit ? limit : lineEnd + 1;
+				found = true;
+				break;
+			}
+			lineStart = lineEnd === limit ? limit : lineEnd + 1;
+		}
+		if (!found) {
+			bodies.push({
+				start: bodyStart,
+				end: limit,
+				terminated: false
+			});
+			position = limit;
+		}
+	}
+	return {
+		next: position,
+		bodies
+	};
+};
+// ../node_modules/.pnpm/@effected+shell@0.3.3_effect@4.1.7/node_modules/@effected/shell/internal/nested.js
+const GROUP = 1;
+const DQUOTE = 3;
+const SQUOTE = 4;
+const ANSIC = 5;
+const ARITH_PAREN = 9;
+const EXPANSION_SQUOTE = 11;
+const EXPANSION_ANSIC = 12;
+const F_KIND = 0;
+const F_START = 1;
+const F_OPEN = 2;
+const F_RECORD = 3;
+const F_COUNTED = 4;
+const F_QUOTED = 5;
+const F_LITERAL = 6;
+const FRAME = 7;
+const E_OPENING = 0;
+const E_IN_DOUBLE_QUOTES = 1;
+const E_START = 2;
+const E_BODY_START = 3;
+const E_END = 4;
+const E_ARITHMETIC = 5;
+const ENTRY = 6;
+const O_DOLLAR = 0;
+const O_BACKTICK = 1;
+const O_PROCESS_IN = 2;
+const O_PROCESS_OUT = 3;
+const expandsQuotes = (kind) => kind === 2 || kind === 7 || kind === 8 || kind === ARITH_PAREN || kind === 10;
+const holdsDollarOrBacktick = (source, from, to) => {
+	for (let i = from; i < to; i += 1) {
+		const c = source[i];
+		if (c === "$" || c === "`") return true;
+	}
+	return false;
+};
+const ansiCRunHoldsOpener = (source, from, to) => {
+	const { value } = decodeAnsiC(source, from, to);
+	return value.includes("$") || value.includes("`");
+};
+const isNameOrDigit = (c) => c !== void 0 && (c >= "a" && c <= "z" || c >= "A" && c <= "Z" || c >= "0" && c <= "9" || c === "_");
+const isLiteralDollar = (source, at, limit) => {
+	const next = skipContinuations(source, at + 1, limit);
+	const c = next < limit ? source[next] : void 0;
+	return c === void 0 || !(isNameOrDigit(c) || "@*#?!-({[".includes(c));
+};
+const posixReadingDiffers = (source, from, to) => {
+	const open = [];
+	for (let i = from; i < to; i += 1) {
+		const c = source[i];
+		const top = open[open.length - 1];
+		if (c === "\\") i += 1;
+		else if (c === "\"") {
+			if (top === "\"") open.pop();
+			else open.push("\"");
+		} else if (c === "}" || c === "]") {
+			if (top === c) open.pop();
+			else if (top !== "\"") return true;
+		} else if (c === "$") {
+			const next = skipContinuations(source, i + 1, to);
+			if (next < to && (source[next] === "{" || source[next] === "[")) {
+				open.push(source[next] === "{" ? "}" : "]");
+				i = next;
+			}
+		}
+	}
+	return open.length > 0;
+};
+const backtickBody = (source, from, to, inDoubleQuotes) => {
+	let out = "";
+	let run = from;
+	let i = from;
+	while (i < to) {
+		if (source[i] !== "\\" || i + 1 >= to) {
+			i += 1;
+			continue;
+		}
+		const next = source[i + 1];
+		if (next === "$" || next === "`" || next === "\\" || inDoubleQuotes && next === "\"") {
+			out += source.slice(run, i) + next;
+			i += 2;
+			run = i;
+		} else i += 2;
+	}
+	return out + source.slice(run, to);
+};
+const isNameStart$1 = (c) => c !== void 0 && (c >= "a" && c <= "z" || c >= "A" && c <= "Z" || c === "_");
+const isNameChar$1 = (c) => isNameStart$1(c) || c !== void 0 && c >= "0" && c <= "9";
+const isCommentStart = (source, i, bodyStart) => {
+	let at = i;
+	for (;;) {
+		if (at === bodyStart) return true;
+		if (source[at - 1] !== "\n") break;
+		let backslashes = 0;
+		for (let k = at - 2; k >= bodyStart && source[k] === "\\"; k -= 1) backslashes += 1;
+		if (backslashes % 2 === 0) return true;
+		at -= 2;
+	}
+	const prev = source[at - 1];
+	return prev === " " || prev === "	" || prev === ";" || prev === "&" || prev === "|" || prev === "(" || prev === ")";
+};
+const INITIAL = 16;
+let spareFrames;
+let spareEntries;
+const spare = (buffer, count, fields) => buffer.length > fields * INITIAL && count * fields * 4 < buffer.length ? void 0 : buffer;
+const scanNested = (source, start, limit, root, inDoubleQuotes = false) => {
+	let frames = spareFrames ?? /* @__PURE__ */ new Int32Array(112);
+	spareFrames = void 0;
+	let depth = 0;
+	let deepest = 0;
+	const kindAt = (at) => frames[at * FRAME + F_KIND];
+	const topKind = () => kindAt(depth - 1);
+	const field = (at, offset) => frames[at * FRAME + offset];
+	const frame = (kind, at, bodyStart, record, raises, quotedHere, literal) => {
+		if ((depth + 1) * FRAME > frames.length) {
+			const grown = new Int32Array(frames.length * 2);
+			grown.set(frames);
+			frames = grown;
+		}
+		const base = depth * FRAME;
+		frames[base + F_KIND] = kind;
+		frames[base + F_START] = at;
+		frames[base + F_OPEN] = bodyStart;
+		frames[base + F_RECORD] = record;
+		frames[base + F_COUNTED] = raises ? 1 : 0;
+		frames[base + F_QUOTED] = quotedHere ? 1 : 0;
+		frames[base + F_LITERAL] = literal;
+		depth += 1;
+		if (depth > deepest) deepest = depth;
+	};
+	frame(root, start, start, -1, false, inDoubleQuotes && root !== 0 && root !== 6, -1);
+	let entries = spareEntries ?? /* @__PURE__ */ new Int32Array(96);
+	spareEntries = void 0;
+	let entryCount = 0;
+	const quoted = [];
+	const closers = [];
+	const recordsQuoted = root !== 0 && root !== 6;
+	let substDepth = 0;
+	let rootArithmetic = root === 7 || root === 8 || root === 10;
+	let pending = [];
+	let i = start;
+	const push = (kind, at, opener, opening = -1, openedInDoubleQuotes = false) => {
+		let record = -1;
+		let raises = false;
+		if (opening !== -1) {
+			if (substDepth === 0) {
+				if ((entryCount + 1) * ENTRY > entries.length) {
+					const grown = new Int32Array(entries.length * 2);
+					grown.set(entries);
+					entries = grown;
+				}
+				record = entryCount;
+				const base = entryCount * ENTRY;
+				entries[base + E_OPENING] = opening;
+				entries[base + E_IN_DOUBLE_QUOTES] = openedInDoubleQuotes ? 1 : 0;
+				entries[base + E_START] = at;
+				entries[base + E_BODY_START] = at + opener;
+				entries[base + E_END] = -1;
+				entries[base + E_ARITHMETIC] = 0;
+				entryCount += 1;
+			}
+			if (kind !== 7) {
+				substDepth += 1;
+				raises = true;
+			}
+		}
+		const inherits = field(depth - 1, F_QUOTED) === 1;
+		frame(kind, at, at + opener, record, raises, kind === DQUOTE ? true : kind === 0 || kind === GROUP || kind === 6 ? false : inherits, kind === DQUOTE && expandsQuotes(topKind()) ? 0 : -1);
+	};
+	const pop = (closerEnd) => {
+		depth -= 1;
+		const kind = kindAt(depth);
+		const record = field(depth, F_RECORD);
+		const raised = field(depth, F_COUNTED) === 1;
+		if (depth === 0) return true;
+		if (raised) substDepth -= 1;
+		if (record !== -1) {
+			entries[record * ENTRY + E_END] = closerEnd;
+			if (kind === 7) entries[record * ENTRY + E_ARITHMETIC] = 1;
+		}
+		return false;
+	};
+	const singleQuote = () => {
+		push(expandsQuotes(topKind()) ? EXPANSION_SQUOTE : SQUOTE, i, 1);
+		i += 1;
+	};
+	const closeQuotedRun = (end) => {
+		const at = depth - 1;
+		if (!recordsQuoted || substDepth !== 0) return;
+		const from = field(at, F_OPEN);
+		if (holdsDollarOrBacktick(source, from, end - 1) || kindAt(at) === EXPANSION_ANSIC && ansiCRunHoldsOpener(source, from, end - 1)) quoted.push({
+			start: field(at, F_START),
+			end
+		});
+		if (field(at, F_QUOTED) === 1 && posixReadingDiffers(source, from, end - 1)) closers.push({
+			start: field(at, F_START),
+			end
+		});
+	};
+	const escapeInExpansion = () => {
+		const next = source[i + 1];
+		if (recordsQuoted && substDepth === 0 && (next === "$" || next === "`")) quoted.push({
+			start: i,
+			end: i + 2
+		});
+		i += 2;
+	};
+	const literalInDoubleQuotes = () => {
+		const slot = (depth - 1) * FRAME + F_LITERAL;
+		if (frames[slot] === 0) frames[slot] = 1;
+	};
+	const closeDoubleQuotedRun = (end) => {
+		const at = depth - 1;
+		if (field(at, F_LITERAL) === 1 && recordsQuoted && substDepth === 0) quoted.push({
+			start: field(at, F_START),
+			end
+		});
+	};
+	const dollar = (allowAnsiC, inDoubleQuotes) => {
+		const open = skipContinuations(source, i + 1, limit);
+		const next = open < limit ? source[open] : void 0;
+		const opener = open + 1 - i;
+		if (next === "(") {
+			const inner = skipContinuations(source, open + 1, limit);
+			if (inner < limit && source[inner] === "(") {
+				push(7, i, opener, O_DOLLAR, inDoubleQuotes);
+				i = inner + 1;
+			} else {
+				push(0, i, opener, O_DOLLAR, inDoubleQuotes);
+				i = open + 1;
+			}
+		} else if (next === "{") {
+			push(2, i, opener);
+			i = open + 1;
+		} else if (next === "[") {
+			push(10, i, opener);
+			i = open + 1;
+		} else if (next === "'" && allowAnsiC) {
+			push(expandsQuotes(topKind()) ? EXPANSION_ANSIC : ANSIC, i, opener);
+			i = open + 1;
+		} else {
+			if (next === "\\" && open + 1 < limit && source[open + 1] === "(" && expandsQuotes(topKind()) && recordsQuoted && substDepth === 0) quoted.push({
+				start: i,
+				end: open + 2
+			});
+			i += 1;
+		}
+	};
+	const backtick = (inDoubleQuotes) => {
+		push(6, i, 1, O_BACKTICK, inDoubleQuotes);
+		i += 1;
+	};
+	const process = () => {
+		const c = source[i];
+		if (c !== "<" && c !== ">") return false;
+		const open = skipContinuations(source, i + 1, limit);
+		if (open >= limit || source[open] !== "(") return false;
+		push(0, i, open + 1 - i, c === "<" ? O_PROCESS_IN : O_PROCESS_OUT);
+		i = open + 1;
+		return true;
+	};
+	while (i < limit) {
+		const top = topKind();
+		const c = source[i];
+		if (top === SQUOTE || top === EXPANSION_SQUOTE) {
+			const close = source.indexOf("'", i);
+			if (close === -1 || close >= limit) {
+				i = limit;
+				break;
+			}
+			i = close + 1;
+			if (top === EXPANSION_SQUOTE) closeQuotedRun(i);
+			pop(i);
+			continue;
+		}
+		if (top === ANSIC || top === EXPANSION_ANSIC) {
+			if (c === "\\") i += 2;
+			else if (c === "'") {
+				i += 1;
+				if (top === EXPANSION_ANSIC) closeQuotedRun(i);
+				pop(i);
+			} else i += 1;
+			continue;
+		}
+		if (top === 6) {
+			if (c === "\\") i += 2;
+			else if (c === "`") {
+				i += 1;
+				if (pop(i)) return finish(i, true, false);
+			} else i += 1;
+			continue;
+		}
+		if (top === DQUOTE) {
+			if (c === "\\") {
+				const next = source[i + 1];
+				if (next === "$" || next === "`") literalInDoubleQuotes();
+				i += 2;
+			} else if (c === "\"") {
+				i += 1;
+				closeDoubleQuotedRun(i);
+				pop(i);
+			} else if (c === "$") {
+				const next = skipContinuations(source, i + 1, limit);
+				if (next < limit && source[next] === "$") i = next + 1;
+				else {
+					if (isLiteralDollar(source, i, limit)) literalInDoubleQuotes();
+					dollar(false, true);
+				}
+			} else if (c === "`") backtick(true);
+			else i += 1;
+			continue;
+		}
+		if (top === 2) {
+			if (c === "\\") escapeInExpansion();
+			else if (c === "}") {
+				i += 1;
+				if (pop(i)) return finish(i, true, false);
+			} else if (c === "'") singleQuote();
+			else if (c === "\"") {
+				push(DQUOTE, i, 1);
+				i += 1;
+			} else if (c === "$") dollar(true, false);
+			else if (c === "`") backtick(false);
+			else if (!process()) i += 1;
+			continue;
+		}
+		if (top === 10) {
+			switch (c) {
+				case "\\":
+					escapeInExpansion();
+					break;
+				case "'":
+					singleQuote();
+					break;
+				case "\"":
+					push(DQUOTE, i, 1);
+					i += 1;
+					break;
+				case "`":
+					backtick(false);
+					break;
+				case "$":
+					dollar(true, false);
+					break;
+				case "[":
+					push(10, i, 1);
+					i += 1;
+					break;
+				case "]":
+					i += 1;
+					if (pop(i)) return finish(i, true, false);
+					break;
+				default: i += 1;
+			}
+			continue;
+		}
+		if (top === 7 || top === 8 || top === ARITH_PAREN) {
+			switch (c) {
+				case "\\":
+					escapeInExpansion();
+					break;
+				case "'":
+					singleQuote();
+					break;
+				case "\"":
+					push(DQUOTE, i, 1);
+					i += 1;
+					break;
+				case "`":
+					backtick(false);
+					break;
+				case "$":
+					dollar(true, false);
+					break;
+				case "(":
+					push(ARITH_PAREN, i, 1);
+					i += 1;
+					break;
+				case ")":
+					if (top === ARITH_PAREN) {
+						i += 1;
+						pop(i);
+					} else if (i + 1 < limit && source[i + 1] === ")") {
+						i += 2;
+						if (pop(i)) return finish(i, true, false);
+					} else if (depth === 1 && top === 8) return finish(i + 1, false, true);
+					else {
+						frames[(depth - 1) * FRAME + F_KIND] = top === 7 ? 0 : GROUP;
+						frames[(depth - 1) * FRAME + F_QUOTED] = 0;
+						if (depth === 1) rootArithmetic = false;
+						i += 1;
+					}
+					break;
+				default: i += 1;
+			}
+			continue;
+		}
+		switch (c) {
+			case ")":
+				i += 1;
+				if (pop(i)) return finish(i, true, false);
+				break;
+			case "(": {
+				const second = skipContinuations(source, i + 1, limit);
+				if (second < limit && source[second] === "(") {
+					push(8, i, second + 1 - i);
+					i = second + 1;
+				} else {
+					push(GROUP, i, 1);
+					i += 1;
+				}
+				break;
+			}
+			case "'":
+				push(SQUOTE, i, 1);
+				i += 1;
+				break;
+			case "\"":
+				push(DQUOTE, i, 1);
+				i += 1;
+				break;
+			case "`":
+				backtick(false);
+				break;
+			case "\\":
+				i += 2;
+				break;
+			case "$":
+				dollar(true, false);
+				break;
+			case "#":
+				if (isCommentStart(source, i, field(depth - 1, F_OPEN))) {
+					const newline = source.indexOf("\n", i);
+					i = newline === -1 || newline >= limit ? limit : newline;
+				} else i += 1;
+				break;
+			case ">":
+				if (!process()) i += 1;
+				break;
+			case "<": {
+				if (process()) break;
+				const second = skipContinuations(source, i + 1, limit);
+				if (second >= limit || source[second] !== "<") {
+					i += 1;
+					break;
+				}
+				const third = skipContinuations(source, second + 1, limit);
+				if (third < limit && source[third] === "<") {
+					i = third + 1;
+					break;
+				}
+				const stripTabs = third < limit && source[third] === "-";
+				let j = stripTabs ? third + 1 : third;
+				for (;;) if (j < limit && (source[j] === " " || source[j] === "	")) j += 1;
+				else if (j + 1 < limit && source[j] === "\\" && source[j + 1] === "\n") j += 2;
+				else break;
+				const word = readHeredocDelimiter(source, j, limit);
+				if (word === void 0 || word.opaque) {
+					i = j;
+					break;
+				}
+				pending.push({
+					delimiter: word.delimiter,
+					stripTabs,
+					quoted: word.quoted
+				});
+				i = word.end;
+				break;
+			}
+			case "\n":
+				i += 1;
+				if (pending.length > 0) {
+					i = consumeHeredocBodies(source, i, limit, pending).next;
+					pending = [];
+				}
+				break;
+			default: if (isNameStart$1(c) && isCommentStart(source, i, field(depth - 1, F_OPEN))) {
+				let j = skipContinuations(source, i + 1, limit);
+				while (j < limit && isNameChar$1(source[j])) j = skipContinuations(source, j + 1, limit);
+				if (j < limit && source[j] === "[") {
+					push(10, j, 1);
+					i = j + 1;
+				} else i = j;
+			} else i += 1;
+		}
+	}
+	return finish(limit, false, false);
+	function finish(end, terminated, demoted) {
+		const complete = [];
+		for (let base = 0; base < entryCount * ENTRY; base += ENTRY) {
+			const entryEnd = entries[base + E_END];
+			if (entryEnd === -1 || entries[base + E_ARITHMETIC] === 1) continue;
+			const entryStart = entries[base + E_START];
+			const bodyStart = entries[base + E_BODY_START];
+			const bodyEnd = entryEnd - 1;
+			const opening = entries[base + E_OPENING];
+			if (opening === O_PROCESS_IN || opening === O_PROCESS_OUT) complete.push({
+				kind: "processSubstitution",
+				direction: opening === O_PROCESS_IN ? "<" : ">",
+				start: entryStart,
+				end: entryEnd,
+				bodyStart,
+				bodyEnd
+			});
+			else complete.push({
+				kind: "commandSubstitution",
+				style: opening === O_BACKTICK ? "backtick" : "dollar",
+				start: entryStart,
+				end: entryEnd,
+				bodyStart,
+				bodyEnd,
+				body: opening === O_BACKTICK ? backtickBody(source, bodyStart, bodyEnd, entries[base + E_IN_DOUBLE_QUOTES] === 1) : source.slice(bodyStart, bodyEnd)
+			});
+		}
+		spareFrames = spare(frames, deepest, FRAME);
+		spareEntries = spare(entries, entryCount, ENTRY);
+		const keepsQuoted = root === 2 || rootArithmetic && !demoted;
+		return {
+			end: Math.min(end, limit),
+			terminated,
+			arithmetic: rootArithmetic && !demoted,
+			demoted,
+			substitutions: complete,
+			quoted: keepsQuoted ? quoted : [],
+			closers: keepsQuoted ? closers : []
+		};
+	}
+};
+// ../node_modules/.pnpm/@effected+shell@0.3.3_effect@4.1.7/node_modules/@effected/shell/internal/lexer.js
+const NORMAL = 0;
+const ASSIGNMENT_VALUE = 1;
+const isNameStart = (c) => c !== void 0 && (c >= "a" && c <= "z" || c >= "A" && c <= "Z" || c === "_");
+const isNameChar = (c) => isNameStart(c) || c !== void 0 && c >= "0" && c <= "9";
+const isDigit = (c) => c !== void 0 && c >= "0" && c <= "9";
+const isSpecialParameter = (c) => c === "*" || c === "@" || c === "#" || c === "?" || c === "-" || c === "$" || c === "!";
+const MAX_DIAGNOSTICS = 1e3;
+const PRECEDES_ASSIGNMENT = /* @__PURE__ */ new Set([...SHELL_RESERVED_WORDS, "time"]);
+const ASSIGNMENT_BUILTINS = /* @__PURE__ */ new Set([
+	"declare",
+	"typeset",
+	"local",
+	"export",
+	"readonly",
+	"alias",
+	"eval",
+	"let"
+]);
+const assignsArray = (text) => {
+	let i = 0;
+	if (!isNameStart(text[i])) return false;
+	while (isNameChar(text[i])) i += 1;
+	if (text[i] === "[") {
+		let depth = 0;
+		for (; i < text.length; i += 1) {
+			const c = text[i];
+			if (c === "\\") i += 1;
+			else if (c === "'") {
+				const close = text.indexOf("'", i + 1);
+				if (close === -1) return false;
+				i = close;
+			} else if (c === "\"") {
+				i += 1;
+				while (i < text.length && text[i] !== "\"") i += text[i] === "\\" ? 2 : 1;
+				if (i >= text.length) return false;
+			} else if (c === "[") depth += 1;
+			else if (c === "]") {
+				depth -= 1;
+				if (depth === 0) break;
+			}
+		}
+		if (depth !== 0) return false;
+		i += 1;
+	}
+	const operator = text.slice(i);
+	return operator === "=" || operator === "+=";
+};
+const FOLLOWS_NOTHING = 0;
+const FOLLOWS_TIME = 1;
+const FOLLOWS_TIME_OPTION = 2;
+const FOLLOWS_NAMER = 3;
+const FOLLOWS_LOOP = 4;
+const FOLLOWS_CLOSED = 5;
+const FOLLOWS_CONDITIONAL = 6;
+const keywordOf = (source, word) => {
+	const [only, ...rest] = word.parts;
+	if (only === void 0 || rest.length > 0 || only.kind !== "bare") return void 0;
+	return only.value === removeContinuations(source.slice(only.start, only.end)) ? only.value : void 0;
+};
+const collectSubstitutions = (part, out) => {
+	switch (part.kind) {
+		case "commandSubstitution":
+		case "processSubstitution":
+			out.push(part);
+			break;
+		case "variable":
+		case "arithmetic":
+		case "brace":
+		case "opaque":
+			for (const inner of part.substitutions) out.push(inner);
+			break;
+		case "doubleQuoted": for (const expansion of part.expansions) if (expansion.kind === "commandSubstitution") out.push(expansion);
+		else for (const inner of expansion.substitutions) out.push(inner);
+	}
+};
+const NO_SUBSTITUTIONS = [];
+const isTildeUserChar = (c) => isNameChar(c) || c === "." || c === "-";
+const bareValue = (source, from, to) => {
+	let value = "";
+	let run = from;
+	let i = from;
+	while (i < to) {
+		if (source[i] !== "\\") {
+			i += 1;
+			continue;
+		}
+		value += source.slice(run, i);
+		if (i + 1 >= to) {
+			value += "\\";
+			i += 1;
+		} else if (source[i + 1] === "\n") i += 2;
+		else {
+			value += source[i + 1];
+			i += 2;
+		}
+		run = i;
+	}
+	return value + source.slice(run, to);
+};
+const lex = (source) => new Lexer(source).run();
+const BRACE_OPEN = 0;
+const BRACE_SEPARATOR = 1;
+const BRACE_CLOSE = 2;
+var Lexer = class {
+	source;
+	length;
+	segments = [];
+	comments = [];
+	diagnostics = [];
+	pending = [];
+	current = void 0;
+	awaiting = void 0;
+	depth = 0;
+	bracketFailUntil = -1;
+	arithmeticFailUntil = -1;
+	heredocOffUntil = -1;
+	diagnosticsDropped = false;
+	follows = FOLLOWS_NOTHING;
+	constructor(source) {
+		this.source = source;
+		this.length = source.length;
+	}
+	run() {
+		const source = this.source;
+		const n = this.length;
+		let i = 0;
+		while (i < n) {
+			const c = source[i];
+			const after = skipContinuations(source, i + 1);
+			const next = source[after];
+			if (c === " " || c === "	") {
+				i += 1;
+				continue;
+			}
+			if (c === "\\" && source[i + 1] === "\n") {
+				i += 2;
+				continue;
+			}
+			if (c === "\n" || c === "\r" && source[i + 1] === "\n") {
+				const width = c === "\n" ? 1 : 2;
+				this.control("newline", i, width);
+				i += width;
+				if (this.pending.length > 0) i = this.consumeHeredocs(i);
+				continue;
+			}
+			if (c === "#") {
+				const newline = source.indexOf("\n", i);
+				let end = newline === -1 ? n : newline;
+				if (newline !== -1 && source[end - 1] === "\r") end -= 1;
+				this.comments.push({
+					start: i,
+					end
+				});
+				i = end;
+				continue;
+			}
+			if (c === "&") {
+				if (next === "&") {
+					this.control("&&", i, after + 1 - i);
+					i = after + 1;
+				} else if (next === ">") i = this.redirection(i, i, void 0);
+				else {
+					this.control("&", i, 1);
+					i += 1;
+				}
+				continue;
+			}
+			if (c === "|") {
+				if (next === "|") {
+					this.control("||", i, after + 1 - i);
+					i = after + 1;
+				} else if (next === "&") {
+					this.control("|&", i, after + 1 - i);
+					i = after + 1;
+				} else {
+					this.control("|", i, 1);
+					i += 1;
+				}
+				continue;
+			}
+			if (c === ";") {
+				if (next === ";") {
+					const third = skipContinuations(source, after + 1);
+					if (source[third] === "&") {
+						this.control(";;&", i, third + 1 - i);
+						i = third + 1;
+					} else {
+						this.control(";;", i, after + 1 - i);
+						i = after + 1;
+					}
+				} else if (next === "&") {
+					this.control(";&", i, after + 1 - i);
+					i = after + 1;
+				} else {
+					this.control(";", i, 1);
+					i += 1;
+				}
+				continue;
+			}
+			if (c === "(" && next === "(" && i >= this.arithmeticFailUntil) {
+				const end = this.arithmeticCommand(i, after + 1);
+				if (end !== -1) {
+					i = end;
+					continue;
+				}
+			}
+			if (c === "(" || c === ")") {
+				this.group(c === "(" ? 1 : -1);
+				i += 1;
+				continue;
+			}
+			if ((c === "<" || c === ">") && next !== "(") {
+				i = this.redirection(i, i, void 0);
+				continue;
+			}
+			if (isDigit(c)) {
+				let j = after;
+				while (j < n && isDigit(source[j])) j = skipContinuations(source, j + 1);
+				const op = source[j];
+				const digits = removeContinuations(source.slice(i, j));
+				if (digits.length <= 9 && (op === "<" || op === ">") && source[skipContinuations(source, j + 1)] !== "(") {
+					i = this.redirection(j, i, Number(digits));
+					continue;
+				}
+			}
+			i = this.word(i);
+		}
+		if (this.current !== void 0) this.segments.push(this.current);
+		this.current = void 0;
+		for (const heredoc of this.pending) {
+			heredoc.start = n;
+			heredoc.end = n;
+			this.diagnose("UnterminatedHeredoc", heredoc.operatorStart, heredoc.operatorEnd - heredoc.operatorStart);
+		}
+		this.pending = [];
+		return {
+			segments: this.segments,
+			comments: this.comments,
+			diagnostics: this.diagnostics
+		};
+	}
+	segment(at) {
+		if (this.current === void 0) {
+			this.current = {
+				start: at,
+				end: at,
+				groupDepth: this.depth,
+				commandPosition: true,
+				compoundAssignment: false,
+				words: [],
+				assignments: [],
+				redirections: [],
+				operator: void 0
+			};
+			this.awaiting = void 0;
+			this.follows = FOLLOWS_NOTHING;
+		}
+		return this.current;
+	}
+	control(operator, at, width) {
+		if (this.current !== void 0) {
+			this.current.operator = operator;
+			this.segments.push(this.current);
+			this.current = void 0;
+			this.awaiting = void 0;
+		} else if (this.awaiting !== void 0) {
+			this.awaiting.operator = operator;
+			this.awaiting = void 0;
+		} else if (operator !== "newline") this.diagnose("EmptyCommand", at, width);
+	}
+	group(delta) {
+		if (this.current !== void 0) {
+			this.segments.push(this.current);
+			this.awaiting = this.current;
+			this.current = void 0;
+		}
+		this.depth = Math.max(0, this.depth + delta);
+	}
+	diagnose(code, offset, length) {
+		if (this.diagnostics.length < MAX_DIAGNOSTICS) this.diagnostics.push({
+			code,
+			offset,
+			length
+		});
+		else if (!this.diagnosticsDropped) {
+			this.diagnosticsDropped = true;
+			this.diagnostics.push({
+				code: "DiagnosticLimitReached",
+				offset,
+				length: 0
+			});
+		}
+	}
+	nested(from, limit, root, inDoubleQuotes = false) {
+		const scan = scanNested(this.source, from, limit, root, inDoubleQuotes);
+		this.quotedRuns(scan);
+		return scan;
+	}
+	quotedRuns(scan) {
+		for (const run of scan.quoted) this.diagnose("QuotedSubstitutionInExpansion", run.start, run.end - run.start);
+		for (const run of scan.closers) this.diagnose("QuotedCloserInExpansion", run.start, run.end - run.start);
+	}
+	arithmeticCommand(at, bodyStart) {
+		const n = this.length;
+		const scan = this.nested(bodyStart, n, 8);
+		if (scan.demoted) {
+			this.arithmeticFailUntil = scan.end;
+			this.heredocOffUntil = Math.max(this.heredocOffUntil, scan.end);
+			return -1;
+		}
+		const segment = this.segment(at);
+		let word;
+		if (!scan.terminated) {
+			this.diagnose("UnterminatedArithmetic", at, n - at);
+			word = {
+				start: at,
+				end: n,
+				parts: [{
+					kind: "opaque",
+					start: at,
+					end: n,
+					substitutions: scan.substitutions
+				}]
+			};
+		} else {
+			const part = {
+				kind: "arithmetic",
+				command: true,
+				start: at,
+				end: scan.end,
+				bodyStart,
+				bodyEnd: scan.end - 2,
+				substitutions: scan.substitutions
+			};
+			word = {
+				start: at,
+				end: scan.end,
+				parts: [part]
+			};
+		}
+		segment.words.push(word);
+		segment.commandPosition = false;
+		this.follows = FOLLOWS_CLOSED;
+		segment.end = word.end;
+		return word.end;
+	}
+	word(at) {
+		const segment = this.segment(at);
+		const source = this.source;
+		if (segment.commandPosition && isNameStart(source[at])) {
+			let j = skipContinuations(source, at + 1);
+			while (isNameChar(source[j])) j = skipContinuations(source, j + 1);
+			if (source[j] === "[") return this.subscriptedWord(segment, at, j);
+			const equals = this.assignmentOperator(j);
+			if (equals !== -1) {
+				const name = removeContinuations(source.slice(at, j));
+				return this.assignment(segment, at, name, source[j] === "+", equals, NO_SUBSTITUTIONS);
+			}
+		}
+		let word = this.lexWord(at, NORMAL);
+		if (segment.compoundAssignment && source[word.end] === "(" && assignsArray(removeContinuations(source.slice(at, word.end)))) word = this.withArrayValue(word);
+		segment.words.push(word);
+		this.position(segment, word);
+		segment.end = word.end;
+		return word.end;
+	}
+	assignmentOperator(at) {
+		const source = this.source;
+		if (source[at] === "=") return at + 1;
+		if (source[at] !== "+") return -1;
+		const equals = skipContinuations(source, at + 1);
+		return source[equals] === "=" ? equals + 1 : -1;
+	}
+	assignment(segment, at, name, append, valueStart, subscript) {
+		const value = this.lexWord(skipContinuations(this.source, valueStart), ASSIGNMENT_VALUE);
+		segment.assignments.push({
+			start: at,
+			end: value.end,
+			name,
+			append,
+			value,
+			subscript
+		});
+		this.follows = FOLLOWS_NOTHING;
+		segment.end = value.end;
+		return value.end;
+	}
+	position(segment, word) {
+		const text = keywordOf(this.source, word);
+		const armed = segment.commandPosition;
+		const follows = this.follows;
+		this.follows = FOLLOWS_NOTHING;
+		const reserved = text !== void 0 && PRECEDES_ASSIGNMENT.has(text);
+		if (follows === FOLLOWS_CONDITIONAL) {
+			segment.commandPosition = text === "]]";
+			if (text !== "]]") this.follows = FOLLOWS_CONDITIONAL;
+			return;
+		}
+		if (follows === FOLLOWS_LOOP) {
+			segment.commandPosition = false;
+			this.follows = FOLLOWS_CLOSED;
+			return;
+		}
+		if (follows === FOLLOWS_CLOSED && reserved) {
+			segment.commandPosition = true;
+			return;
+		}
+		if ((follows === FOLLOWS_TIME || follows === FOLLOWS_TIME_OPTION) && text === "--") return;
+		if (follows === FOLLOWS_TIME && text === "-p") {
+			this.follows = FOLLOWS_TIME_OPTION;
+			return;
+		}
+		if (follows === FOLLOWS_NAMER && !reserved) {
+			segment.commandPosition = true;
+			return;
+		}
+		if (armed && !reserved && text !== void 0 && ASSIGNMENT_BUILTINS.has(text)) segment.compoundAssignment = true;
+		if (armed && text === "time") this.follows = FOLLOWS_TIME;
+		else if (armed && (text === "function" || text === "coproc")) this.follows = FOLLOWS_NAMER;
+		else if (armed && (text === "for" || text === "select")) this.follows = FOLLOWS_LOOP;
+		else if (armed && text === "[[") this.follows = FOLLOWS_CONDITIONAL;
+		segment.commandPosition = armed && reserved;
+	}
+	subscriptedWord(segment, at, open) {
+		const source = this.source;
+		const n = this.length;
+		const scan = this.nested(open + 1, n, 10);
+		if (!scan.terminated) {
+			this.diagnose("UnterminatedSubscript", at, n - at);
+			const word = {
+				start: at,
+				end: n,
+				parts: [{
+					kind: "opaque",
+					start: at,
+					end: n,
+					substitutions: scan.substitutions
+				}]
+			};
+			segment.words.push(word);
+			segment.commandPosition = false;
+			segment.end = n;
+			return n;
+		}
+		const close = scan.end;
+		const operator = skipContinuations(source, close);
+		const equals = this.assignmentOperator(operator);
+		if (equals !== -1) {
+			const name = removeContinuations(source.slice(at, close));
+			return this.assignment(segment, at, name, source[operator] === "+", equals, scan.substitutions);
+		}
+		const word = this.lexWord(at, NORMAL, {
+			start: open,
+			end: close,
+			substitutions: scan.substitutions
+		});
+		segment.words.push(word);
+		this.position(segment, word);
+		segment.end = word.end;
+		return word.end;
+	}
+	withArrayValue(word) {
+		const value = this.arrayValue(word.end);
+		const parts = [...word.parts, value.part];
+		if (!value.closed) return {
+			start: word.start,
+			end: value.part.end,
+			parts
+		};
+		const rest = this.lexWord(value.part.end, NORMAL);
+		return {
+			start: word.start,
+			end: rest.end,
+			parts: [...parts, ...rest.parts]
+		};
+	}
+	lexWord(start, mode, subscript) {
+		const source = this.source;
+		const n = this.length;
+		const parts = [];
+		const events = [];
+		const eventKinds = [];
+		let bareStart = -1;
+		let colonAt = -2;
+		let i = start;
+		const flush = (at) => {
+			if (bareStart !== -1 && at > bareStart) parts.push({
+				kind: "bare",
+				start: bareStart,
+				end: at,
+				value: bareValue(source, bareStart, at)
+			});
+			bareStart = -1;
+		};
+		const bare = () => {
+			if (bareStart === -1) bareStart = i;
+		};
+		const arrayAt = mode === ASSIGNMENT_VALUE && source[start] === "(" ? start : -1;
+		while (i < n && (i === arrayAt || !this.endsWordHere(i))) {
+			const c = source[i];
+			if (i === arrayAt) {
+				flush(i);
+				const value = this.arrayValue(i);
+				parts.push(value.part);
+				if (!value.closed) return {
+					start,
+					end: value.part.end,
+					parts
+				};
+				i = value.part.end;
+				continue;
+			}
+			if (subscript !== void 0 && i === subscript.start) {
+				flush(i);
+				parts.push({
+					kind: "opaque",
+					...subscript
+				});
+				i = subscript.end;
+				continue;
+			}
+			if (c === "\\") {
+				bare();
+				if (i + 1 >= n) i += 1;
+				else i += 2;
+				continue;
+			}
+			if (c === "'") {
+				flush(i);
+				const close = source.indexOf("'", i + 1);
+				if (close === -1) {
+					this.diagnose("UnterminatedSingleQuote", i, n - i);
+					parts.push({
+						kind: "opaque",
+						start: i,
+						end: n,
+						substitutions: NO_SUBSTITUTIONS
+					});
+					i = n;
+					break;
+				}
+				parts.push({
+					kind: "singleQuoted",
+					start: i,
+					end: close + 1,
+					value: source.slice(i + 1, close)
+				});
+				i = close + 1;
+				continue;
+			}
+			if (c === "\"") {
+				flush(i);
+				const part = this.doubleQuoted(i, i + 1, false);
+				parts.push(part);
+				i = part.end;
+				if (part.kind === "opaque") break;
+				continue;
+			}
+			if (c === "$") {
+				const part = this.dollar(i, false, n);
+				if (part === void 0) {
+					bare();
+					i += 1;
+					continue;
+				}
+				flush(i);
+				parts.push(part);
+				i = part.end;
+				if (part.kind === "opaque") break;
+				continue;
+			}
+			if (c === "`") {
+				flush(i);
+				const part = this.backtick(i, n, false);
+				parts.push(part);
+				i = part.end;
+				if (part.kind === "opaque") break;
+				continue;
+			}
+			if (c === "<" || c === ">") {
+				flush(i);
+				const bodyStart = skipContinuations(source, i + 1) + 1;
+				const scan = this.nested(bodyStart, n, 0);
+				if (!scan.terminated) {
+					this.diagnose("UnterminatedProcessSubstitution", i, n - i);
+					parts.push({
+						kind: "opaque",
+						start: i,
+						end: n,
+						substitutions: scan.substitutions
+					});
+					i = n;
+					break;
+				}
+				parts.push({
+					kind: "processSubstitution",
+					direction: c,
+					start: i,
+					end: scan.end,
+					bodyStart,
+					bodyEnd: scan.end - 1
+				});
+				i = scan.end;
+				continue;
+			}
+			if (c === "~" && (i === start || mode === ASSIGNMENT_VALUE && colonAt === i - 1)) {
+				let j = i + 1;
+				if (source[j] === "+" || source[j] === "-") j += 1;
+				else while (j < n && isTildeUserChar(source[j])) j += 1;
+				if (j >= n || source[j] === "/" || this.endsWordHere(j) || mode === ASSIGNMENT_VALUE && source[j] === ":") {
+					flush(i);
+					parts.push({
+						kind: "tilde",
+						start: i,
+						end: j,
+						user: source.slice(i + 1, j)
+					});
+					i = j;
+					continue;
+				}
+				bare();
+				i += 1;
+				continue;
+			}
+			if (mode === NORMAL && (c === "*" || c === "?")) {
+				flush(i);
+				this.glob(parts, i, i + 1);
+				i += 1;
+				continue;
+			}
+			if (mode === NORMAL && c === "[") {
+				const close = this.bracketClose(i);
+				if (close !== -1) {
+					flush(i);
+					this.glob(parts, i, close + 1);
+					i = close + 1;
+					continue;
+				}
+				bare();
+				i += 1;
+				continue;
+			}
+			if (mode === NORMAL) {
+				if (c === "{") {
+					events.push(i);
+					eventKinds.push(BRACE_OPEN);
+				} else if (c === "}") {
+					events.push(i);
+					eventKinds.push(BRACE_CLOSE);
+				} else if (c === "," || c === "." && source[i + 1] === ".") {
+					events.push(i);
+					eventKinds.push(BRACE_SEPARATOR);
+				}
+			} else if (c === ":") colonAt = i;
+			bare();
+			i += 1;
+		}
+		flush(i);
+		const end = i;
+		if (events.length === 0) return {
+			start,
+			end,
+			parts
+		};
+		return {
+			start,
+			end,
+			parts: this.braceExpansions(parts, events, eventKinds)
+		};
+	}
+	arrayValue(start) {
+		const source = this.source;
+		const n = this.length;
+		const substitutions = [];
+		let j = start + 1;
+		for (;;) {
+			while (j < n) {
+				const c = source[j];
+				if (c === " " || c === "	" || c === "\n") j += 1;
+				else if ((c === "\r" || c === "\\") && source[j + 1] === "\n") j += 2;
+				else if (c === "#") {
+					const newline = source.indexOf("\n", j);
+					j = newline === -1 ? n : newline;
+				} else break;
+			}
+			if (j >= n) {
+				this.diagnose("UnterminatedArrayAssignment", start, n - start);
+				return {
+					part: {
+						kind: "opaque",
+						start,
+						end: n,
+						substitutions
+					},
+					closed: false
+				};
+			}
+			if (source[j] === ")") {
+				j += 1;
+				return {
+					part: {
+						kind: "opaque",
+						start,
+						end: j,
+						substitutions
+					},
+					closed: true
+				};
+			}
+			if (this.endsWordHere(j)) {
+				const newline = source.indexOf("\n", j);
+				const end = newline === -1 ? n : newline;
+				this.diagnose("UnterminatedArrayAssignment", start, end - start);
+				return {
+					part: {
+						kind: "opaque",
+						start,
+						end,
+						substitutions
+					},
+					closed: false
+				};
+			}
+			const key = source[j] === "[" ? this.arrayKey(j) : void 0;
+			if (key === null) return {
+				part: {
+					kind: "opaque",
+					start,
+					end: n,
+					substitutions
+				},
+				closed: false
+			};
+			const element = this.lexWord(j, NORMAL, key);
+			for (const part of element.parts) collectSubstitutions(part, substitutions);
+			j = element.end;
+		}
+	}
+	arrayKey(open) {
+		const n = this.length;
+		const scan = scanNested(this.source, open + 1, n, 10);
+		if (!scan.terminated) {
+			this.diagnose("UnterminatedSubscript", open, n - open);
+			return null;
+		}
+		if (this.assignmentOperator(skipContinuations(this.source, scan.end)) !== -1) this.quotedRuns(scan);
+		return {
+			start: open,
+			end: scan.end,
+			substitutions: scan.substitutions
+		};
+	}
+	endsWordHere(i) {
+		const c = this.source[i];
+		if ((c === "<" || c === ">") && this.source[skipContinuations(this.source, i + 1)] === "(") return false;
+		return endsWord(this.source, i);
+	}
+	glob(parts, start, end) {
+		const last = parts[parts.length - 1];
+		if (last !== void 0 && last.kind === "glob" && last.end === start) parts[parts.length - 1] = {
+			kind: "glob",
+			start: last.start,
+			end
+		};
+		else parts.push({
+			kind: "glob",
+			start,
+			end
+		});
+	}
+	bracketClose(open) {
+		if (open < this.bracketFailUntil) return -1;
+		const source = this.source;
+		const n = this.length;
+		let j = open + 1;
+		if (source[j] === "!" || source[j] === "^") j += 1;
+		if (source[j] === "]") j += 1;
+		while (j < n) {
+			const c = source[j];
+			if (c === "]") return j;
+			if (endsWord(source, j) || c === "'" || c === "\"" || c === "\\" || c === "$" || c === "`") break;
+			j += 1;
+		}
+		this.bracketFailUntil = j;
+		return -1;
+	}
+	braceExpansions(parts, events, kinds) {
+		const stack = [];
+		const separated = [];
+		const ranges = [];
+		for (let k = 0; k < events.length; k += 1) {
+			const kind = kinds[k];
+			if (kind === BRACE_OPEN) {
+				stack.push(events[k]);
+				separated.push(false);
+			} else if (kind === BRACE_SEPARATOR) {
+				if (separated.length > 0) separated[separated.length - 1] = true;
+			} else if (stack.length > 0) {
+				const open = stack.pop();
+				if (separated.pop() === true) ranges.push({
+					start: open,
+					end: events[k] + 1
+				});
+			}
+		}
+		if (ranges.length === 0) return [...parts];
+		ranges.sort((a, b) => a.start - b.start);
+		const merged = [];
+		for (const range of ranges) {
+			const last = merged[merged.length - 1];
+			if (last !== void 0 && range.start < last.end) last.end = Math.max(last.end, range.end);
+			else merged.push({ ...range });
+		}
+		const out = [];
+		let r = 0;
+		let emitted = -1;
+		let inside = [];
+		for (const part of parts) {
+			let cursor = part.start;
+			while (cursor < part.end) {
+				while (r < merged.length && merged[r].end <= cursor) r += 1;
+				const range = merged[r];
+				if (range === void 0 || range.start >= part.end) {
+					out.push(this.slicePart(part, cursor, part.end));
+					break;
+				}
+				if (range.start > cursor) out.push(this.slicePart(part, cursor, range.start));
+				if (emitted !== r) {
+					inside = [];
+					out.push({
+						kind: "brace",
+						start: range.start,
+						end: range.end,
+						substitutions: inside
+					});
+					emitted = r;
+				}
+				collectSubstitutions(part, inside);
+				cursor = range.end;
+			}
+		}
+		return out;
+	}
+	slicePart(part, from, to) {
+		if (from === part.start && to === part.end) return part;
+		return {
+			kind: "bare",
+			start: from,
+			end: to,
+			value: bareValue(this.source, from, to)
+		};
+	}
+	doubleQuoted(start, contentStart, localized) {
+		const content = this.doubleQuotedContent(contentStart, this.length, true, false);
+		if (!content.terminated) {
+			this.diagnose("UnterminatedDoubleQuote", start, this.length - start);
+			const substitutions = [];
+			for (const expansion of content.expansions) collectSubstitutions(expansion, substitutions);
+			return {
+				kind: "opaque",
+				start,
+				end: this.length,
+				substitutions
+			};
+		}
+		return {
+			kind: "doubleQuoted",
+			start,
+			end: content.end,
+			value: content.value,
+			localized,
+			expansions: content.expansions
+		};
+	}
+	doubleQuotedContent(i, limit, stopAtQuote, heredoc) {
+		const source = this.source;
+		const expansions = [];
+		let value = "";
+		let run = i;
+		while (i < limit) {
+			const c = source[i];
+			if (stopAtQuote && c === "\"") return {
+				value: value + source.slice(run, i),
+				expansions,
+				end: i + 1,
+				terminated: true
+			};
+			if (c === "\\") {
+				if (i + 1 >= limit) {
+					i += 1;
+					continue;
+				}
+				const next = source[i + 1];
+				if (next === "\n") {
+					value += source.slice(run, i);
+					i += 2;
+					run = i;
+				} else if (next === "$" || next === "`" || next === "\\" || next === "\"" && !heredoc) {
+					value += source.slice(run, i) + next;
+					i += 2;
+					run = i;
+				} else i += 2;
+				continue;
+			}
+			if (c === "$" || c === "`") {
+				const part = c === "$" ? this.dollar(i, true, limit) : this.backtick(i, limit, !heredoc);
+				if (part === void 0) {
+					i += 1;
+					continue;
+				}
+				if (part.kind === "opaque") return {
+					value: value + source.slice(run, limit),
+					expansions,
+					end: limit,
+					terminated: false
+				};
+				expansions.push(part);
+				i = part.end;
+				continue;
+			}
+			i += 1;
+		}
+		return {
+			value: value + source.slice(run, limit),
+			expansions,
+			end: limit,
+			terminated: !stopAtQuote
+		};
+	}
+	dollar(i, inDoubleQuotes, limit) {
+		const source = this.source;
+		const open = skipContinuations(source, i + 1, limit);
+		const next = open < limit ? source[open] : void 0;
+		if (next === "(") {
+			const inner = skipContinuations(source, open + 1, limit);
+			const scan = inner < limit && source[inner] === "(" ? this.nested(inner + 1, limit, 7, inDoubleQuotes) : this.nested(open + 1, limit, 0);
+			if (!scan.terminated) {
+				this.diagnose(scan.arithmetic ? "UnterminatedArithmetic" : "UnterminatedCommandSubstitution", i, limit - i);
+				return {
+					kind: "opaque",
+					start: i,
+					end: limit,
+					substitutions: scan.substitutions
+				};
+			}
+			if (scan.arithmetic) return {
+				kind: "arithmetic",
+				command: false,
+				start: i,
+				end: scan.end,
+				bodyStart: inner + 1,
+				bodyEnd: scan.end - 2,
+				substitutions: scan.substitutions
+			};
+			return {
+				kind: "commandSubstitution",
+				style: "dollar",
+				start: i,
+				end: scan.end,
+				bodyStart: open + 1,
+				bodyEnd: scan.end - 1,
+				body: source.slice(open + 1, scan.end - 1)
+			};
+		}
+		if (next === "[") {
+			const scan = this.nested(open + 1, limit, 10, inDoubleQuotes);
+			if (!scan.terminated) {
+				this.diagnose("UnterminatedArithmetic", i, limit - i);
+				return {
+					kind: "opaque",
+					start: i,
+					end: limit,
+					substitutions: scan.substitutions
+				};
+			}
+			return {
+				kind: "arithmetic",
+				command: false,
+				start: i,
+				end: scan.end,
+				bodyStart: open + 1,
+				bodyEnd: scan.end - 1,
+				substitutions: scan.substitutions
+			};
+		}
+		if (next === "{") {
+			const scan = this.nested(open + 1, limit, 2, inDoubleQuotes);
+			if (!scan.terminated) {
+				this.diagnose("UnterminatedParameterExpansion", i, limit - i);
+				return {
+					kind: "opaque",
+					start: i,
+					end: limit,
+					substitutions: scan.substitutions
+				};
+			}
+			if (scan.end - 1 === open + 1) this.diagnose("EmptyParameterExpansion", i, scan.end - i);
+			return {
+				kind: "variable",
+				braced: true,
+				start: i,
+				end: scan.end,
+				expressionStart: open + 1,
+				expressionEnd: scan.end - 1,
+				substitutions: scan.substitutions
+			};
+		}
+		if (next === "'" && !inDoubleQuotes) return this.ansiC(i, open + 1, limit);
+		if (next === "\"" && !inDoubleQuotes) return this.doubleQuoted(i, open + 1, true);
+		if (isNameStart(next)) {
+			let j = open + 1;
+			for (;;) {
+				const at = skipContinuations(source, j, limit);
+				if (at >= limit || !isNameChar(source[at])) break;
+				j = at + 1;
+			}
+			return {
+				kind: "variable",
+				braced: false,
+				start: i,
+				end: j,
+				expressionStart: open,
+				expressionEnd: j,
+				substitutions: []
+			};
+		}
+		if (isDigit(next) || isSpecialParameter(next)) return {
+			kind: "variable",
+			braced: false,
+			start: i,
+			end: open + 1,
+			expressionStart: open,
+			expressionEnd: open + 1,
+			substitutions: []
+		};
+	}
+	ansiC(i, bodyStart, limit) {
+		const source = this.source;
+		let j = bodyStart;
+		while (j < limit && source[j] !== "'") j += source[j] === "\\" ? 2 : 1;
+		if (j >= limit) {
+			this.diagnose("UnterminatedAnsiCQuote", i, limit - i);
+			return {
+				kind: "opaque",
+				start: i,
+				end: limit,
+				substitutions: NO_SUBSTITUTIONS
+			};
+		}
+		const decoded = decodeAnsiC(source, bodyStart, j);
+		for (const bad of decoded.invalid) this.diagnose("InvalidAnsiCEscape", bad.offset, bad.length);
+		return {
+			kind: "ansiC",
+			start: i,
+			end: j + 1,
+			value: decoded.value
+		};
+	}
+	backtick(i, limit, inDoubleQuotes) {
+		const scan = this.nested(i + 1, limit, 6);
+		if (!scan.terminated) {
+			this.diagnose("UnterminatedBacktick", i, limit - i);
+			return {
+				kind: "opaque",
+				start: i,
+				end: limit,
+				substitutions: NO_SUBSTITUTIONS
+			};
+		}
+		return {
+			kind: "commandSubstitution",
+			style: "backtick",
+			start: i,
+			end: scan.end,
+			bodyStart: i + 1,
+			bodyEnd: scan.end - 1,
+			body: backtickBody(this.source, i + 1, scan.end - 1, inDoubleQuotes)
+		};
+	}
+	redirection(at, from, fd) {
+		const source = this.source;
+		const n = this.length;
+		const { operator, end: operatorEnd } = this.redirectionOperator(at);
+		const segment = this.segment(from);
+		segment.compoundAssignment = false;
+		let j = operatorEnd;
+		for (;;) if (source[j] === " " || source[j] === "	") j += 1;
+		else if (source[j] === "\\" && source[j + 1] === "\n") j += 2;
+		else break;
+		const missing = () => {
+			this.diagnose("MissingRedirectionTarget", from, operatorEnd - from);
+			const here = operatorEnd;
+			return {
+				target: {
+					start: here,
+					end: here,
+					parts: [{
+						kind: "opaque",
+						start: here,
+						end: here,
+						substitutions: NO_SUBSTITUTIONS
+					}]
+				},
+				end: here
+			};
+		};
+		let resolved;
+		if ((operator === "<<" || operator === "<<-") && from >= this.heredocOffUntil) {
+			const word = j < n && source[j] !== "#" ? readHeredocDelimiter(source, j, n) : void 0;
+			if (word === void 0) resolved = missing();
+			else if (word.opaque) {
+				this.diagnose("ExpansionInHeredocDelimiter", from, word.end - from);
+				const target = this.lexWord(j, NORMAL);
+				resolved = {
+					target,
+					end: target.end
+				};
+			} else {
+				const heredoc = {
+					kind: "heredoc",
+					delimiter: word.delimiter,
+					quoted: word.quoted,
+					stripTabs: operator === "<<-",
+					operatorStart: from,
+					operatorEnd: word.end,
+					start: -1,
+					end: -1,
+					terminated: false,
+					expansions: []
+				};
+				this.pending.push(heredoc);
+				resolved = {
+					target: heredoc,
+					end: word.end
+				};
+			}
+		} else if (j >= n || source[j] === "#" || this.endsWordHere(j)) resolved = missing();
+		else {
+			const word = this.lexWord(j, NORMAL);
+			resolved = {
+				target: word,
+				end: word.end
+			};
+		}
+		const redirection = {
+			start: from,
+			end: resolved.end,
+			fd,
+			operator,
+			target: resolved.target
+		};
+		segment.redirections.push(redirection);
+		segment.end = redirection.end;
+		return redirection.end;
+	}
+	redirectionOperator(at) {
+		const s = this.source;
+		const c = s[at];
+		const second = skipContinuations(s, at + 1);
+		const third = skipContinuations(s, second + 1);
+		const a = s[second];
+		const b = s[third];
+		const one = (operator) => ({
+			operator,
+			end: at + 1
+		});
+		const two = (operator) => ({
+			operator,
+			end: second + 1
+		});
+		const three = (operator) => ({
+			operator,
+			end: third + 1
+		});
+		if (c === "&") return a === ">" && b === ">" ? three("&>>") : two("&>");
+		if (c === ">") {
+			if (a === ">") return two(">>");
+			if (a === "&") return two(">&");
+			if (a === "|") return two(">|");
+			return one(">");
+		}
+		if (a === "<") {
+			if (b === "<") return three("<<<");
+			if (b === "-") return three("<<-");
+			return two("<<");
+		}
+		if (a === ">") return two("<>");
+		if (a === "&") return two("<&");
+		return one("<");
+	}
+	consumeHeredocs(p) {
+		const pending = this.pending;
+		this.pending = [];
+		const { next, bodies } = consumeHeredocBodies(this.source, p, this.length, pending);
+		for (let k = 0; k < pending.length; k += 1) {
+			const heredoc = pending[k];
+			const body = bodies[k];
+			heredoc.start = body.start;
+			heredoc.end = body.end;
+			heredoc.terminated = body.terminated;
+			if (!body.terminated) this.diagnose("UnterminatedHeredoc", heredoc.operatorStart, heredoc.operatorEnd - heredoc.operatorStart);
+			if (!heredoc.quoted) heredoc.expansions = this.doubleQuotedContent(body.start, body.end, false, true).expansions;
+		}
+		return next;
+	}
+};
+// ../node_modules/.pnpm/@effected+shell@0.3.3_effect@4.1.7/node_modules/@effected/shell/materialize.js
+const commandSubstitution = (source, raw) => ShellCommandSubstitutionPart.make({
+	start: raw.start,
+	end: raw.end,
+	raw: source.slice(raw.start, raw.end),
+	style: raw.style,
+	body: raw.body,
+	bodyStart: raw.bodyStart,
+	bodyEnd: raw.bodyEnd
+});
+const processSubstitution = (source, raw) => ShellProcessSubstitutionPart.make({
+	start: raw.start,
+	end: raw.end,
+	raw: source.slice(raw.start, raw.end),
+	direction: raw.direction,
+	body: source.slice(raw.bodyStart, raw.bodyEnd),
+	bodyStart: raw.bodyStart,
+	bodyEnd: raw.bodyEnd
+});
+const substitution = (source, raw) => raw.kind === "commandSubstitution" ? commandSubstitution(source, raw) : processSubstitution(source, raw);
+const substitutions = (source, raws) => raws.map((inner) => substitution(source, inner));
+const expansion = (source, raw) => {
+	switch (raw.kind) {
+		case "commandSubstitution": return commandSubstitution(source, raw);
+		case "variable": return ShellVariablePart.make({
+			start: raw.start,
+			end: raw.end,
+			raw: source.slice(raw.start, raw.end),
+			braced: raw.braced,
+			expression: source.slice(raw.expressionStart, raw.expressionEnd),
+			substitutions: substitutions(source, raw.substitutions)
+		});
+		case "arithmetic": return ShellArithmeticPart.make({
+			start: raw.start,
+			end: raw.end,
+			raw: source.slice(raw.start, raw.end),
+			command: raw.command,
+			body: source.slice(raw.bodyStart, raw.bodyEnd),
+			bodyStart: raw.bodyStart,
+			bodyEnd: raw.bodyEnd,
+			substitutions: substitutions(source, raw.substitutions)
+		});
+	}
+};
+const part = (source, raw) => {
+	const span = {
+		start: raw.start,
+		end: raw.end,
+		raw: source.slice(raw.start, raw.end)
+	};
+	switch (raw.kind) {
+		case "bare": return ShellBarePart.make({
+			...span,
+			value: raw.value
+		});
+		case "singleQuoted": return ShellSingleQuotedPart.make({
+			...span,
+			value: raw.value
+		});
+		case "ansiC": return ShellAnsiCPart.make({
+			...span,
+			value: raw.value
+		});
+		case "doubleQuoted": return ShellDoubleQuotedPart.make({
+			...span,
+			value: raw.value,
+			localized: raw.localized,
+			expansions: raw.expansions.map((inner) => expansion(source, inner))
+		});
+		case "variable":
+		case "commandSubstitution":
+		case "arithmetic": return expansion(source, raw);
+		case "processSubstitution": return processSubstitution(source, raw);
+		case "glob": return ShellGlobPart.make(span);
+		case "brace": return ShellBracePart.make({
+			...span,
+			substitutions: substitutions(source, raw.substitutions)
+		});
+		case "tilde": return ShellTildePart.make({
+			...span,
+			user: raw.user
+		});
+		case "opaque": return ShellOpaquePart.make({
+			...span,
+			substitutions: substitutions(source, raw.substitutions)
+		});
+	}
+};
+const word = (source, raw) => ShellWord.make({
+	start: raw.start,
+	end: raw.end,
+	raw: source.slice(raw.start, raw.end),
+	parts: raw.parts.map((inner) => part(source, inner))
+});
+const heredoc = (source, raw) => ShellHeredoc.make({
+	delimiter: raw.delimiter,
+	quoted: raw.quoted,
+	stripTabs: raw.stripTabs,
+	body: source.slice(raw.start, raw.end),
+	start: raw.start,
+	end: raw.end,
+	terminated: raw.terminated,
+	expansions: raw.expansions.map((inner) => expansion(source, inner))
+});
+const redirection = (source, raw) => ShellRedirection.make({
+	fd: raw.fd === void 0 ? none$1() : some(raw.fd),
+	operator: raw.operator,
+	target: "kind" in raw.target ? heredoc(source, raw.target) : word(source, raw.target),
+	start: raw.start,
+	end: raw.end
+});
+const segment = (source, raw) => ShellSegment.make({
+	words: raw.words.map((inner) => word(source, inner)),
+	assignments: raw.assignments.map((inner) => ShellAssignment.make({
+		name: inner.name,
+		append: inner.append,
+		value: word(source, inner.value),
+		subscript: substitutions(source, inner.subscript),
+		start: inner.start,
+		end: inner.end,
+		raw: source.slice(inner.start, inner.end)
+	})),
+	redirections: raw.redirections.map((inner) => redirection(source, inner)),
+	operator: raw.operator === void 0 ? none$1() : some(raw.operator),
+	groupDepth: raw.groupDepth,
+	start: raw.start,
+	end: raw.end
+});
+const materialize = (input) => {
+	const raw = lex(input);
+	return {
+		segments: raw.segments.map((inner) => segment(input, inner)),
+		comments: raw.comments.map((inner) => ShellComment.make({
+			text: input.slice(inner.start + 1, inner.end),
+			start: inner.start,
+			end: inner.end
+		})),
+		diagnostics: raw.diagnostics.map((inner) => ShellDiagnostic.make(inner))
+	};
+};
+// ../node_modules/.pnpm/@effected+shell@0.3.3_effect@4.1.7/node_modules/@effected/shell/ShellScript.js
+var ShellScript = class ShellScript extends Class("ShellScript")({
+	source: String$1,
+	segments: ArraySchema(ShellSegment),
+	comments: ArraySchema(ShellComment),
+	diagnostics: ArraySchema(ShellDiagnostic)
+}) {
+	commands() {
+		return this.segments.map((segment) => ShellCommand.fromSegment(segment));
+	}
+	static defaultMaxDepth = 16;
+	static walkRecordLimit = 1e4;
+	static walkCharacterLimit = 67108864;
+	allCommands(options) {
+		const requested = options?.maxDepth ?? ShellScript.defaultMaxDepth;
+		const maxDepth = typeof requested === "number" && requested >= 0 ? Math.floor(requested) || 0 : 0;
+		const budget = Math.min(maxDepth * this.source.length || 0, ShellScript.walkCharacterLimit);
+		const scripts = [ShellNestedScript.make({
+			depth: 0,
+			script: this,
+			substitution: none$1(),
+			parent: none$1()
+		})];
+		const frames = [{
+			frame: 0,
+			base: 0
+		}];
+		let nextFrame = 1;
+		const truncations = [];
+		const queue = [];
+		const seen = /* @__PURE__ */ new Set();
+		let overflow;
+		const enqueue = (index) => {
+			const entry = scripts[index];
+			const { frame, base } = frames[index];
+			for (const part of entry.script.substitutions()) {
+				const key = `${frame}:${base + part.start}:${base + part.end}`;
+				if (seen.has(key)) continue;
+				if (queue.length >= ShellScript.walkRecordLimit - 1) {
+					overflow ??= {
+						part,
+						depth: entry.depth + 1,
+						parent: index
+					};
+					return;
+				}
+				seen.add(key);
+				queue.push({
+					part,
+					depth: entry.depth + 1,
+					parent: index
+				});
+			}
+		};
+		enqueue(0);
+		let lexed = 0;
+		for (let head = 0; head < queue.length; head += 1) {
+			const { part, depth, parent } = queue[head];
+			const full = scripts.length + truncations.length >= ShellScript.walkRecordLimit;
+			if (depth > maxDepth && !full) {
+				truncations.push(ShellTruncation.make({
+					reason: "depth",
+					depth,
+					substitution: part,
+					parent
+				}));
+				continue;
+			}
+			if (full || lexed + part.body.length > budget) {
+				truncations.push(ShellTruncation.make({
+					reason: "budget",
+					depth,
+					substitution: part,
+					parent
+				}));
+				break;
+			}
+			lexed += part.body.length;
+			const holder = scripts[parent];
+			const at = frames[parent];
+			const exact = holder.script.source.slice(part.bodyStart, part.bodyEnd) === part.body;
+			frames.push(exact ? {
+				frame: at.frame,
+				base: at.base + part.bodyStart
+			} : {
+				frame: nextFrame++,
+				base: 0
+			});
+			scripts.push(ShellNestedScript.make({
+				depth,
+				script: ShellScript.make({
+					source: part.body,
+					...materialize(part.body)
+				}),
+				substitution: some(part),
+				parent: some(parent)
+			}));
+			enqueue(scripts.length - 1);
+		}
+		if (overflow !== void 0 && !truncations.some((t) => t.reason === "budget")) {
+			const { part, depth, parent } = overflow;
+			truncations.push(ShellTruncation.make({
+				reason: "budget",
+				depth,
+				substitution: part,
+				parent
+			}));
+		}
+		return ShellCommandWalk.make({
+			maxDepth,
+			scripts,
+			truncations
+		});
+	}
+	substitutions() {
+		const found = [];
+		const expansion = (part) => {
+			if (part.kind === "commandSubstitution") found.push(part);
+			else for (const inner of part.substitutions) found.push(inner);
+		};
+		const word = (w) => {
+			for (const part of w.parts) switch (part.kind) {
+				case "commandSubstitution":
+				case "processSubstitution":
+					found.push(part);
+					break;
+				case "variable":
+				case "arithmetic":
+				case "brace":
+				case "opaque":
+					for (const inner of part.substitutions) found.push(inner);
+					break;
+				case "doubleQuoted": for (const inner of part.expansions) expansion(inner);
+			}
+		};
+		for (const segment of this.segments) {
+			for (const assignment of segment.assignments) {
+				for (const inner of assignment.subscript) found.push(inner);
+				word(assignment.value);
+			}
+			for (const w of segment.words) word(w);
+			for (const redirection of segment.redirections) {
+				const target = redirection.target;
+				if (target.kind === "heredoc") for (const inner of target.expansions) expansion(inner);
+				else word(target);
+			}
+		}
+		return found.sort((a, b) => a.start - b.start);
+	}
+};
+var ShellNestedScript = class extends Class("ShellNestedScript")({
+	depth: Number$1,
+	script: ShellScript,
+	substitution: Option(ShellSubstitutionPart),
+	parent: Option(Number$1)
+}) {};
+var ShellTruncation = class extends Class("ShellTruncation")({
+	reason: Literals(["depth", "budget"]),
+	depth: Number$1,
+	substitution: ShellSubstitutionPart,
+	parent: Number$1
+}) {};
+var ShellCommandWalk = class extends Class("ShellCommandWalk")({
+	maxDepth: Number$1,
+	scripts: ArraySchema(ShellNestedScript),
+	truncations: ArraySchema(ShellTruncation)
+}) {
+	get truncated() {
+		return this.truncations.length > 0;
+	}
+	commands() {
+		return this.scripts.flatMap((entry) => entry.script.commands());
+	}
+};
+// ../node_modules/.pnpm/@effected+shell@0.3.3_effect@4.1.7/node_modules/@effected/shell/ShellSyntax.js
+var ShellSyntax = class ShellSyntax {
+	constructor() {}
+	static parse(input) {
+		return ShellScript.make({
+			source: input,
+			...materialize(input)
+		});
+	}
+	static parseEffect = fn("ShellSyntax.parseEffect")((input) => sync(() => ShellSyntax.parse(input)));
+};
+// src/guard/deadline.ts
+var TooComplex = class extends Error {};
+const noDeadline = () => {};
+const MAX_NESTING = 8;
+const MAX_DIRS = 32;
+const parseArgs = (args, spec = {}) => {
+	const short = spec.short ?? "";
+	const stop = spec.stop ?? "";
+	const long = spec.long ?? [];
+	const operands = [];
+	const flags = [];
+	const values = [];
+	let endOfOptions = false;
+	let i = 0;
+	while (i < args.length) {
+		const arg = args[i++];
+		if (endOfOptions || arg === void 0 || arg === "-" || !arg.startsWith("-")) {
+			operands.push(arg);
+			continue;
+		}
+		if (arg === "--") {
+			endOfOptions = true;
+			continue;
+		}
+		if (arg.startsWith("--")) {
+			const eq = arg.indexOf("=");
+			if (eq >= 0) values.push([arg.slice(0, eq), arg.slice(eq + 1)]);
+			else if (long.includes(arg)) values.push([arg, args[i++]]);
+			else flags.push(arg);
+			continue;
+		}
+		for (let j = 1; j < arg.length; j++) {
+			const letter = arg[j];
+			const rest = arg.slice(j + 1);
+			if (short.includes(letter)) {
+				values.push([letter, rest === "" ? args[i++] : rest]);
+				break;
+			}
+			flags.push(letter);
+			if (stop.includes(letter)) break;
+		}
+	}
+	return {
+		operands,
+		flags,
+		values
+	};
+};
+const optionValue = (parsed, ...names) => {
+	const found = parsed.values.find(([name]) => names.includes(name));
+	return {
+		present: found !== void 0,
+		value: found?.[1]
+	};
+};
+const hasFlag = (parsed, ...names) => parsed.flags.some((flag) => names.includes(flag));
+const paths = (values) => values.filter((value) => value !== void 0 && value !== "");
+const as = (kind, values) => values.map((path) => [kind, path]);
+const allOperands = (kind, spec = {}) => (args) => as(kind, paths(parseArgs(args, spec).operands));
+const targetDirectory = {
+	short: "tS",
+	long: ["--target-directory", "--suffix"]
+};
+const destinationOf = (parsed) => {
+	const directory = optionValue(parsed, "t", "--target-directory");
+	if (directory.present) return paths([directory.value]);
+	return parsed.operands.length >= 2 ? paths([parsed.operands[parsed.operands.length - 1]]) : [];
+};
+const destinationOnly = (kind, spec) => (args) => as(kind, destinationOf(parseArgs(args, spec)));
+const readTee = (args) => {
+	const parsed = parseArgs(args);
+	return as(hasFlag(parsed, "a", "--append") ? "edit" : "write", paths(parsed.operands));
+};
+const readMove = (args) => {
+	const parsed = parseArgs(args, targetDirectory);
+	return as("edit", paths([optionValue(parsed, "t", "--target-directory").value, ...parsed.operands]));
+};
+const readInstall = (args) => {
+	const parsed = parseArgs(args, {
+		short: "mogtS",
+		long: [
+			"--mode",
+			"--owner",
+			"--group",
+			"--target-directory",
+			"--suffix",
+			"--context"
+		]
+	});
+	return hasFlag(parsed, "d", "--directory") ? as("other", paths(parsed.operands)) : as("write", destinationOf(parsed));
+};
+const readDd = (args) => as("write", paths(args.map((arg) => arg?.startsWith("of=") ? arg.slice(3) : void 0)));
+const readSed = (args) => {
+	const normalized = args.filter((arg, index) => !(arg === "" && args[index - 1] === "-i"));
+	const parsed = parseArgs(normalized, {
+		short: "efl",
+		long: [
+			"--expression",
+			"--file",
+			"--line-length"
+		],
+		stop: "i"
+	});
+	if (!hasFlag(parsed, "i", "--in-place") && !parsed.values.some(([name]) => name === "--in-place")) return [];
+	const scriptGiven = parsed.values.some(([name]) => [
+		"e",
+		"f",
+		"--expression",
+		"--file"
+	].includes(name));
+	return as("edit", paths(scriptGiven ? parsed.operands : parsed.operands.slice(1)));
+};
+const readPerl = (args) => {
+	const parsed = parseArgs(args, {
+		short: "eE",
+		stop: "iMmFI"
+	});
+	if (!hasFlag(parsed, "i")) return [];
+	const scriptGiven = parsed.values.some(([name]) => name === "e" || name === "E");
+	return as("edit", paths(scriptGiven ? parsed.operands : parsed.operands.slice(1)));
+};
+const OPERAND_READERS = {
+	tee: readTee,
+	cp: destinationOnly("write", targetDirectory),
+	mv: readMove,
+	install: readInstall,
+	ln: destinationOnly("other", targetDirectory),
+	touch: allOperands("other", {
+		short: "dtr",
+		long: [
+			"--date",
+			"--reference",
+			"--time"
+		]
+	}),
+	mkdir: allOperands("other", {
+		short: "m",
+		long: ["--mode", "--context"]
+	}),
+	truncate: allOperands("edit", {
+		short: "sr",
+		long: [
+			"--size",
+			"--reference",
+			"--io-blocks"
+		]
+	}),
+	rm: allOperands("other"),
+	rmdir: allOperands("other"),
+	unlink: allOperands("other"),
+	dd: readDd,
+	sed: readSed,
+	perl: readPerl
+};
+const SHELLS = /* @__PURE__ */ new Set([
+	"bash",
+	"sh",
+	"zsh",
+	"dash",
+	"ksh"
+]);
+const shellCommandString = (args) => {
+	let hasC = false;
+	let i = 0;
+	while (i < args.length) {
+		const arg = args[i];
+		if (arg === void 0) return void 0;
+		if (arg === "--") {
+			i++;
+			break;
+		}
+		if (arg.startsWith("--")) {
+			i += arg === "--rcfile" || arg === "--init-file" ? 2 : 1;
+			continue;
+		}
+		if ((arg.startsWith("-") || arg.startsWith("+")) && arg.length > 1) {
+			if (arg.startsWith("-") && arg.includes("c")) hasC = true;
+			i += arg.endsWith("o") || arg.endsWith("O") ? 2 : 1;
+			continue;
+		}
+		break;
+	}
+	return hasC && !isMarked(args[i]) ? args[i] : void 0;
+};
+const WRITING_OPERATORS = /* @__PURE__ */ new Map([
+	[">", "write"],
+	[">|", "write"],
+	["&>", "write"],
+	[">&", "write"],
+	[">>", "edit"],
+	["&>>", "edit"],
+	["<>", "edit"]
+]);
+const literalOf = (word) => getOrUndefined(word.literal);
+const plainVariable = (part, vars) => {
+	const name = part.expression;
+	if (!Object.hasOwn(vars, name)) return void 0;
+	return part.raw === `$${name}` || part.raw === `\${${name}}` ? vars[name] : void 0;
+};
+const textOf = (word, vars) => {
+	const literal = literalOf(word);
+	if (literal !== void 0 || vars === void 0) return literal;
+	let text = "";
+	for (const part of word.parts) switch (part.kind) {
+		case "bare":
+		case "singleQuoted":
+		case "ansiC":
+			text += part.value;
+			break;
+		case "variable": {
+			const value = plainVariable(part, vars);
+			if (value === void 0) return void 0;
+			text += value;
+			break;
+		}
+		case "doubleQuoted": {
+			if (part.raw.includes("\\")) return void 0;
+			let rest = part.value;
+			let out = "";
+			for (const expansion of part.expansions) {
+				if (expansion.kind !== "variable") return void 0;
+				const value = plainVariable(expansion, vars);
+				const at = rest.indexOf(expansion.raw);
+				if (value === void 0 || at < 0) return void 0;
+				out += rest.slice(0, at) + value;
+				rest = rest.slice(at + expansion.raw.length);
+			}
+			text += out + rest;
+			break;
+		}
+		default: return;
+	}
+	return text;
+};
+const baseName = (name) => name.slice(name.lastIndexOf("/") + 1);
+const cdTarget = (current, args) => {
+	const operands = parseArgs(args).operands;
+	const dir = operands[0];
+	if (dir === void 0 || dir === "" || dir === "-" || dir.startsWith("~") || operands.length > 1) return void 0;
+	if (posix.isAbsolute(dir)) return [resolve$1(dir)];
+	return current === void 0 ? void 0 : [...new Set(current.map((at) => resolve$1(at, dir)))];
+};
+const eitherDir = (before, after) => {
+	if (before === void 0 || after === void 0) return void 0;
+	const both = [.../* @__PURE__ */ new Set([...before, ...after])];
+	if (both.length > MAX_DIRS) throw new TooComplex();
+	return both;
+};
+const COMPOUND_OPEN = /* @__PURE__ */ new Set([
+	"if",
+	"while",
+	"until",
+	"{"
+]);
+const COMPOUND_CLOSE = /* @__PURE__ */ new Set([
+	"fi",
+	"done",
+	"esac",
+	"}"
+]);
+const COMPOUND_NEUTRAL = /* @__PURE__ */ new Set([
+	"then",
+	"elif",
+	"else",
+	"do",
+	"!",
+	"coproc"
+]);
+const COMPOUND_HEAD = /* @__PURE__ */ new Set([
+	"for",
+	"case",
+	"select",
+	"function"
+]);
+const nestingAfter = (words, nesting) => {
+	let level = nesting;
+	for (const word of words) {
+		const text = literalOf(word);
+		if (text === void 0) break;
+		if (COMPOUND_OPEN.has(text)) level++;
+		else if (COMPOUND_CLOSE.has(text)) level = Math.max(0, level - 1);
+		else if (COMPOUND_NEUTRAL.has(text)) continue;
+		else if (COMPOUND_HEAD.has(text)) return level + 1;
+		else break;
+	}
+	return level;
+};
+const commandWordOf = (words) => {
+	for (const word of words) {
+		const text = literalOf(word);
+		if (text === void 0 || !(COMPOUND_OPEN.has(text) || COMPOUND_NEUTRAL.has(text) || text === "time")) return word;
+	}
+};
+const behindCoproc = (words) => {
+	for (const word of words) {
+		const text = literalOf(word);
+		if (text === "coproc") return true;
+		if (text === void 0 || !(COMPOUND_OPEN.has(text) || COMPOUND_NEUTRAL.has(text) || text === "time")) return false;
+	}
+	return false;
+};
+const gapClosesGroup = (source, from, to, comments) => {
+	for (let at = from; at < to; at++) {
+		if (source[at] !== ")") continue;
+		if (!comments.some((comment) => comment.start <= at && at < comment.end)) return true;
+	}
+	return false;
+};
+const GLOB_MARK = "\0glob:";
+const escapeRegExp = (text) => text.replace(/[\\^$.*+?()[\]{}|/]/g, "\\$&");
+const BRACKET = /^\[[!^]?(?:\][^[\]]*|[^[\]]+)\]$/;
+const MAX_WILD = 3;
+const MAX_BRACE_ITEMS = 16;
+const globPartRe = (raw) => {
+	if (raw === "*") return "[^/]*";
+	if (raw === "?") return "[^/]";
+	if (!BRACKET.test(raw)) return void 0;
+	const negated = raw[1] === "!" || raw[1] === "^";
+	const body = raw.slice(negated ? 2 : 1, -1).replace(/[\\\]^]/g, "\\$&");
+	return `[${negated ? "^" : ""}${body}]`;
+};
+const globOf = (word) => {
+	const fresh = () => ({
+		lit: "",
+		re: "",
+		raw: "",
+		isGlob: false,
+		wild: 0,
+		open: false,
+		lead: false,
+		tail: ""
+	});
+	const segments = [fresh()];
+	let open = false;
+	let cutAt = -1;
+	const last = () => segments[segments.length - 1];
+	const addText = (text, literal = true) => {
+		text.split("/").forEach((piece, i) => {
+			if (i > 0) segments.push(fresh());
+			const segment = last();
+			segment.raw += piece;
+			if (cutAt >= 0 && segments.length - 1 === cutAt) {
+				segment.tail += literal ? piece : piece.replace(/[$`\\*?[{].*/, "");
+				return;
+			}
+			if (literal || !/[$`\\*?[{]/.test(piece)) {
+				segment.lit += piece;
+				segment.re += escapeRegExp(piece);
+			} else if (piece !== "") segment.isGlob = segment.open = true;
+		});
+	};
+	const markGlob = (raw) => {
+		const segment = last();
+		if (segment.raw === "") segment.lead = raw === "*" || raw === "?";
+		segment.raw += raw;
+		segment.isGlob = true;
+	};
+	for (const [index, part] of word.parts.entries()) if (part.kind === "bare" || part.kind === "singleQuoted" || part.kind === "ansiC" || part.kind === "doubleQuoted" && part.expansions.length === 0) addText(part.value);
+	else if (cutAt >= 0) {
+		if (part.kind === "doubleQuoted") addText(part.value, false);
+		else {
+			markGlob(part.raw);
+			last().open = true;
+		}
+	} else if (part.kind === "glob") {
+		const re = globPartRe(part.raw);
+		markGlob(part.raw);
+		if (re === void 0) open = last().open = true;
+		else {
+			last().re += re;
+			if (re === "[^/]*" && ++last().wild > MAX_WILD) open = last().open = true;
+		}
+	} else if (part.kind === "brace") {
+		const inner = part.raw.slice(1, -1);
+		markGlob(part.raw);
+		const items = inner.split(",");
+		if (/[/{}$*?['"`\\]|\.\./.test(inner) || items.length > MAX_BRACE_ITEMS || ++last().wild > MAX_WILD) open = last().open = true;
+		else last().re += `(?:${items.map(escapeRegExp).join("|")})`;
+	} else {
+		let rest = "";
+		if (part.kind === "doubleQuoted") {
+			const first = part.expansions[0];
+			const slash = part.value.indexOf("\\");
+			let at = first === void 0 ? 0 : part.value.indexOf(first.raw);
+			if (slash >= 0 && (at < 0 || slash < at)) at = slash;
+			if (at < 0) at = 0;
+			if (at > 0) addText(part.value.slice(0, at));
+			rest = part.value.slice(at);
+		}
+		if (index === 0 && segments.length === 1 && last().lit === "") return void 0;
+		markGlob("$");
+		cutAt = segments.length - 1;
+		if (rest !== "") addText(rest.slice(rest.indexOf("/") < 0 ? rest.length : rest.indexOf("/")), false);
+	}
+	const first = segments.findIndex((segment) => segment.isGlob);
+	if (first < 0) return void 0;
+	const dir = segments.slice(0, first).map((segment) => segment.lit).join("/");
+	const at = { dir: dir === "" && first > 0 ? "/" : dir === "" ? "." : dir };
+	let climbs = 0;
+	segments.slice(first).forEach((segment, i) => {
+		if (!segment.isGlob) climbs += segment.lit === ".." ? 1 : 0;
+		else if (segment.open || cutAt >= 0 && first + i > cutAt) {
+			const n = segment.raw.match(/\.\./g)?.length ?? 0;
+			climbs += n > 0 ? n : !segment.lead && segment.raw.includes(".") ? 1 : 0;
+		} else if (first + i === cutAt && segment.re === "") climbs += /^\.{1,2}$/.test(segment.tail) ? 1 : 0;
+		else if (!segment.lead && segment.re !== "") try {
+			climbs += new RegExp(`^${segment.re}${first + i === cutAt ? "" : "$"}`).test("..") ? 1 : 0;
+		} catch {
+			climbs++;
+		}
+	});
+	if (climbs > 0) return {
+		dir: posix.join(at.dir, ...Array(climbs).fill("..")),
+		glob: "open"
+	};
+	if (open) return {
+		...at,
+		glob: "open"
+	};
+	const cut = cutAt >= 0;
+	try {
+		const kept = segments.slice(first, cut ? cutAt + 1 : void 0).filter((segment) => segment.re !== "");
+		const glob = kept.map((segment, i) => new RegExp(`^${segment.re}${cut && i === kept.length - 1 ? "" : "$"}`));
+		return {
+			...at,
+			glob: cut && segments[cutAt]?.re === "" ? "open" : glob
+		};
+	} catch {
+		return {
+			...at,
+			glob: "open"
+		};
+	}
+};
+const wordOf = (word, collector) => {
+	collector.check();
+	const text = textOf(word, collector.vars);
+	if (text !== void 0 || collector.globs === void 0) return text;
+	const glob = globOf(word);
+	if (glob === void 0) return void 0;
+	collector.globs.push(glob);
+	return `${GLOB_MARK}${collector.globs.length - 1}`;
+};
+const isMarked = (arg) => arg?.startsWith(GLOB_MARK) === true;
+const emit = (collector, kind, path, cwd) => {
+	if (path === void 0 || path === "") return;
+	let target = { path };
+	if (isMarked(path)) {
+		const found = collector.globs?.[Number(path.slice(6))];
+		if (found === void 0) return;
+		target = {
+			path: found.dir,
+			glob: found.glob
+		};
+	}
+	if (cwd === void 0) {
+		if (!posix.isAbsolute(target.path)) return;
+		collector.out.push({
+			...target,
+			cwd: collector.root,
+			kind
+		});
+		return;
+	}
+	for (const dir of posix.isAbsolute(target.path) ? cwd.slice(0, 1) : cwd) collector.out.push({
+		...target,
+		cwd: dir,
+		kind
+	});
+};
+const collect = (source, cwd, depth, collector) => {
+	const walk = ShellSyntax.parse(source).allCommands();
+	if (walk.truncated) return false;
+	const walkHasCase = walk.scripts.some((nested) => nested.script.segments.some((segment) => segment.words.some((word) => literalOf(word) === "case")));
+	const cwdAt = [];
+	for (const nested of walk.scripts) {
+		const index = cwdAt.length;
+		if (nested.script.diagnostics.length > 0) return false;
+		let start = cwd;
+		if (index > 0) {
+			const parent = getOrUndefined(nested.parent);
+			const sub = getOrUndefined(nested.substitution);
+			const parentScript = parent === void 0 ? void 0 : walk.scripts[parent];
+			const parentCwd = parent === void 0 ? void 0 : cwdAt[parent];
+			if (parentScript === void 0 || parentCwd === void 0 || sub === void 0) return false;
+			let at = -1;
+			parentScript.script.segments.forEach((segment, i) => {
+				if (segment.start <= sub.start) at = i;
+			});
+			start = at < 0 ? cwd : parentCwd[at];
+		}
+		const frames = [start];
+		const dirty = [false];
+		const here = [];
+		const hasGroups = nested.script.segments.some((segment) => segment.groupDepth > 0);
+		let nesting = 0;
+		let poisoned = walkHasCase && hasGroups;
+		let previous;
+		let previousOperator;
+		let inTest = false;
+		let chainBefore;
+		let chainDepth = 0;
+		let chainCd = false;
+		for (const segment of nested.script.segments) {
+			collector.check();
+			const depthNow = segment.groupDepth;
+			const before = previous?.groupDepth ?? 0;
+			const ambiguous = previous !== void 0 && before > 0 && depthNow >= before && dirty[before] === true && gapClosesGroup(nested.script.source, previous.end, segment.start, nested.script.comments);
+			while (frames.length > depthNow + 1) {
+				frames.pop();
+				dirty.pop();
+			}
+			while (frames.length < depthNow + 1) {
+				frames.push(frames[frames.length - 1]);
+				dirty.push(false);
+			}
+			if (ambiguous) for (let level = before; level <= depthNow; level++) frames[level] = void 0;
+			const outside = nesting === 0;
+			nesting = nestingAfter(segment.words, nesting);
+			if (poisoned) frames.fill(void 0);
+			const current = frames[frames.length - 1];
+			here.push(current);
+			if (outside && ![
+				"&&",
+				"|",
+				"|&"
+			].includes(previousOperator ?? "")) {
+				chainBefore = current;
+				chainDepth = depthNow;
+				chainCd = false;
+			}
+			const opens = commandWordOf(segment.words)?.raw === "[[";
+			const touchesTest = inTest || opens;
+			if (opens) inTest = true;
+			const closer = segment.words.find((word) => word.raw === "]]");
+			if (closer !== void 0) inTest = false;
+			const redirections = touchesTest ? closer === void 0 ? [] : segment.redirections.filter((redirection) => redirection.start >= closer.end) : segment.redirections;
+			for (const redirection of redirections) {
+				const kind = WRITING_OPERATORS.get(redirection.operator);
+				if (kind === void 0 || redirection.target.kind !== "word") continue;
+				const target = wordOf(redirection.target, collector);
+				if (redirection.operator === ">&" && target !== void 0 && /^(\d+|-)$/.test(target)) continue;
+				emit(collector, kind, target, current);
+			}
+			const command = ShellCommand.fromSegment(segment);
+			const name = getOrUndefined(command.name);
+			const args = command.args.map((word) => wordOf(word, collector));
+			const operator = getOrUndefined(segment.operator);
+			if (name !== void 0) {
+				const base = baseName(name);
+				if ((base === "cd" || base === "pushd") && args.some(isMarked)) {
+					for (const arg of args) if (isMarked(arg)) emit(collector, "other", arg, current);
+					frames[frames.length - 1] = void 0;
+					dirty[dirty.length - 1] = true;
+				} else if (base === "cd" || base === "pushd") {
+					if (!([
+						"|",
+						"|&",
+						"&"
+					].includes(operator ?? "") || ["|", "|&"].includes(previousOperator ?? "") || behindCoproc(segment.words)) && command.wrappers.length === 0) {
+						if (nesting > 0) {
+							poisoned = true;
+							frames.fill(void 0);
+						} else {
+							const after = cdTarget(current, args);
+							const mayNotRun = operator !== "&&" || previousOperator === "||";
+							frames[frames.length - 1] = collector.globs === void 0 ? operator === "||" || previousOperator === "||" ? void 0 : after : mayNotRun ? eitherDir(current, after) : after;
+							chainCd = true;
+						}
+						dirty[dirty.length - 1] = true;
+					}
+				} else if (base === "popd") {
+					frames[frames.length - 1] = void 0;
+					dirty[dirty.length - 1] = true;
+				} else if (SHELLS.has(base) || base === "eval") {
+					const text = base === "eval" ? evalString(args) : shellCommandString(args);
+					if (text !== void 0 && depth < MAX_NESTING && !collect(text, current, depth + 1, collector)) return false;
+				} else {
+					const reader = OPERAND_READERS[base];
+					if (reader !== void 0) for (const [kind, path] of reader(args)) emit(collector, kind, path, current);
+				}
+			}
+			if (collector.globs !== void 0 && chainCd && depthNow === chainDepth && nesting === 0 && ![
+				"&&",
+				"|",
+				"|&"
+			].includes(operator ?? "")) frames[frames.length - 1] = eitherDir(chainBefore, frames[frames.length - 1]);
+			previous = segment;
+			previousOperator = operator;
+		}
+		cwdAt.push(here);
+	}
+	return true;
+};
+const evalString = (args) => args.length > 0 && args.every((arg) => arg !== void 0 && !isMarked(arg)) ? args.join(" ") : void 0;
+const readCommand = (command, cwd, options) => {
+	try {
+		const collector = {
+			out: [],
+			root: cwd,
+			vars: options.vars,
+			check: options.deadline ?? noDeadline,
+			...options.globs === true ? { globs: [] } : {}
+		};
+		return collect(command, [cwd], 0, collector) ? collector.out : void 0;
+	} catch (error) {
+		if (error instanceof TooComplex) throw error;
+		return;
+	}
+};
+const classifiedWriteTargets = (command, cwd, options = {}) => {
+	if (command.length > 262144) return [];
+	return readCommand(command, cwd, options) ?? [];
+};
+// src/validate/write-targets.ts
+const readTargets = (input) => {
+	if (!isRecord(input) || typeof input.command !== "string" || typeof input.cwd !== "string") return "";
+	if (!isAbsolute(input.cwd)) return "";
+	const vars = {};
+	if (isRecord(input.vars)) {
+		for (const [name, value] of Object.entries(input.vars)) if (typeof value === "string") vars[name] = value;
+	}
+	const lines = [];
+	for (const target of classifiedWriteTargets(input.command, input.cwd, { vars })) {
+		if (target.kind === "other") continue;
+		const path = isAbsolute(target.path) ? target.path : resolve$1(target.cwd, target.path);
+		if (/[\t\n\r]/.test(path)) continue;
+		lines.push(`${target.kind}\t${path}\n`);
+	}
+	return lines.join("");
+};
+const readStdin = async () => {
+	const chunks = [];
+	for await (const chunk of stdin) chunks.push(Buffer.from(chunk));
+	return Buffer.concat(chunks).toString("utf8");
+};
+const isEntry = () => process.argv[1] !== void 0 && import.meta.url.endsWith("/write-targets.mjs");
+if (isEntry()) {
+	try {
+		stdout.write(readTargets(JSON.parse(await readStdin())));
+	} catch {}
+	process.exitCode = 0;
+}
+export { readTargets };

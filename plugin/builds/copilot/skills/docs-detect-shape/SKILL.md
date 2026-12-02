@@ -53,4 +53,4 @@ File recipe for each Surface: a `---` frontmatter block, a blank line, then the 
 
 ## 5. Validate
 
-Run `okfit validate` (or `pnpm exec okfit validate`, `npx okfit validate` or `node_modules/.bin/okfit validate`, whichever the repo installs; or `mcp-validate_bundle`) and fix anything it reports. Then grep `okf/surfaces/` for `example.invalid`; while any match remains, refuse to finish and ask the user for the real URL. Surfaces stay `draft` until the user promotes them.
+Run `okfit validate` (the SessionStart context's `Run okfit as:` line gives the exact command for this repository — the bare word is not on PATH when okfit is a project dependency; or `mcp-validate_bundle`) and fix anything it reports. Then grep `okf/surfaces/` for `example.invalid`; while any match remains, refuse to finish and ask the user for the real URL. Surfaces stay `draft` until the user promotes them.

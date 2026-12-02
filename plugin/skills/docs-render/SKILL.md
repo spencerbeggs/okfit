@@ -5,7 +5,7 @@ description: >-
   restamps its digests. Use when a Publication drifts (the publication-drift
   lint fires), when asked to "re-render", "refresh" or "update the published
   page" for a Publication, or after a source concept changes.
-allowed-tools: Read, Edit, Write, Skill, Bash(okfit sync:*), Bash(okfit validate:*), Bash(pnpm exec okfit sync:*), Bash(pnpm exec okfit validate:*), Bash(npx okfit sync:*), Bash(npx okfit validate:*), Bash(node_modules/.bin/okfit sync:*), Bash(node_modules/.bin/okfit validate:*), mcp__plugin_okfit_mcp__get_concept, mcp__plugin_okfit_mcp__list_concepts, mcp__plugin_okfit_mcp__concept_neighbors, mcp__plugin_okfit_mcp__validate_bundle
+allowed-tools: Read, Edit, Write, Skill, Bash(okfit sync:*), Bash(okfit validate:*), Bash(pnpm exec okfit sync:*), Bash(pnpm exec okfit validate:*), Bash(npx okfit sync:*), Bash(npx --no-install okfit sync:*), Bash(yarn run okfit sync:*), Bash(bunx --no-install okfit sync:*), Bash(npx okfit validate:*), Bash(npx --no-install okfit validate:*), Bash(yarn run okfit validate:*), Bash(bunx --no-install okfit validate:*), Bash(node_modules/.bin/okfit sync:*), Bash(node_modules/.bin/okfit validate:*), mcp__plugin_okfit_mcp__get_concept, mcp__plugin_okfit_mcp__list_concepts, mcp__plugin_okfit_mcp__concept_neighbors, mcp__plugin_okfit_mcp__validate_bundle
 targets:
   copilot:
     allowed-tools: Read, Edit, Write, Bash, mcp__plugin_okfit_mcp__get_concept, mcp__plugin_okfit_mcp__list_concepts, mcp__plugin_okfit_mcp__concept_neighbors, mcp__plugin_okfit_mcp__validate_bundle
@@ -23,10 +23,10 @@ Input: a Publication concept id (for example `publications/readme-cli`). If none
 4. Check for orphans before writing anything. If `validate_bundle` (or `okfit validate`) reports `publication-orphan` for this Publication (an `x-okfit-renders` path or the surface does not resolve), stop and tell the user. Never guess a replacement source.
 5. Rewrite the page at `resource` to the Surface's rules and the Publication's notes, using only facts from those sources. Anything else the page says is dropped or flagged to the user, never invented. Keep `docs-badges` blocks via that skill, and reach for `docs-templates` for section order.
 6. Run the `docs-humanize` skill on the page.
-7. Run `okfit sync --publication <concept id>` (or the same command through `pnpm exec okfit`, `npx okfit` or `node_modules/.bin/okfit`, whichever the repo installs). It restamps the `body` digests. Exit codes:
+7. Run `okfit sync --publication <concept id>` (the SessionStart context's `Run okfit as:` line gives the exact command for this repository — the bare word is not on PATH when okfit is a project dependency). It restamps the `body` digests. Exit codes:
    - `64`: the id is unknown, the concept is not a Publication, or an `x-okfit-renders` entry points at no concept (the message names the missing source). Fix the id or the entry; never retry unchanged.
    - `3`: `x-okfit-renders` is not a block-style list of `{ path, body }` entries. Fix the frontmatter shape by hand.
-8. Run `okfit validate` and confirm `publication-drift` no longer fires for this Publication. Fix anything else it reports. `publication-drift` is a warning and does not fail `okfit validate`; only error severities change the exit code, so a clean exit can still carry warnings to fix.
+8. Run `okfit validate` and confirm `publication-drift` no longer fires for this Publication. Fix anything else it reports. `publication-drift` is a warning and does not fail `okfit validate`; only error severities change the exit code, so a clean exit can still carry warnings to fix (not `generated-at-drift` on a concept you just edited: it clears only when a sync runs after the edit is committed).
 
 ## Gotcha
 

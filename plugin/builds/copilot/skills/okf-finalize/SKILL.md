@@ -19,11 +19,17 @@ context-editing, and readme-editing phases across three separate agents
 (`FIELDSTUDY:448-457`), and this plugin consciously trades that isolation
 for the simplicity of one agent running one skill straight through.
 
+Where a step says `okfit <command>`, the SessionStart context's `Run okfit as:` line gives the exact command for this repository (the bare word is not on PATH when okfit is a project dependency).
+
 1. List the concepts the branch's diff touches: `git diff` against the base
    branch, restricted to bundle paths.
-2. Reconcile each touched concept against `okf-authoring`'s twenty rules.
+2. Reconcile each touched concept against `okf-authoring`'s twenty-three rules.
 3. Run `validate_bundle` — or `okfit validate --format json` when the MCP
-   tools are unavailable — and fix what it reports. When the report is
+   tools are unavailable — and fix what it reports. A `generated-at-drift`
+   warning on a concept you just edited is not yours to fix: it clears only
+   when `okfit sync` runs after the edit is committed, so step 4's sync,
+   before any commit, skips it as dirty. "Clean" means no errors and no other
+   warnings. When the report is
    worth quoting, cite its `engine_version` and `okf_version`; a
    different `okfit_version` between the tool and the CLI is each front
    end's own version, not a different engine.
@@ -38,9 +44,9 @@ for the simplicity of one agent running one skill straight through.
    to whoever reads the sweep's output. Agents run non-interactively, so `sync`
    never prompts for them (the human-only `Write N file(s)?` confirm and
    `--yes` do not apply). A concept with uncommitted edits is
-   reported skipped (dirty) until it is committed, so tell the human the
-   order to follow once they commit: after the commit, run
-   `okfit sync --dry-run`, and make a stamp commit only if it reports
+   reported skipped (dirty) until it is committed, so give the human the
+   order to follow: commit first, then run `okfit sync --dry-run` (as the
+   command block in step 6), and make a stamp commit only if it reports
    writes. A pre-commit hook with the SAVVY-OKF section runs
    `okfit sync --staged`, which may already have stamped `generated.at` and
    `x-okfit-integrity.generated.body` and the commit's own `log.md` entry into the
@@ -65,14 +71,17 @@ for the simplicity of one agent running one skill straight through.
    is fine, and only a human re-verifies it (`okfit verify <id>`, which shows
    the diff since the last verification first). Never re-verify it yourself. If
    `validate` reports stale concepts, suggest the human run `okfit stale
-   --verify` too (it exits 64 for an agent).
+   --verify` too (it exits 64 for an agent). In the report, every command
+   the human is to run (each `verify`, `stale --verify`, and step 4's
+   `sync --dry-run`) goes in `okf-authoring`'s command block: a `bash` block,
+   one complete command per line, never inline in prose.
 7. Submit the knowledge edits of a mounted checkout. Run this only when the
    sweep touched a bundle that lives in a writable mounted checkout (a
    `[checkouts.<name>]` with `access = "read-write"`, which `okfit context`
    lists, along with the `[contribute]` rules it found) and step 3 left that
    bundle valid. Choose a kebab-case topic (`fix-stale-links`) and a one-line
    title from the task, then run `okfit bundles submit --topic <slug> --title
-   <text>` (`pnpm exec okfit` when the CLI is a devDependency); name the
+   <text>`; name the
    checkout after the options to submit only that one. `--check` first shows
    what a submit would do without the network and writes nothing; it needs
    neither a topic nor a title. A real submit needs a GitHub token
@@ -103,12 +112,10 @@ this is the one skill in the group whose `allowed-tools` includes a
 `Bash(...)` grant at all, and therefore the one place the commit boundary
 could be crossed by accident. Step 7's `okfit bundles submit` acts only on a
 mounted checkout, through the flow the knowledge repository declares, and is the
-one write this skill delegates to the CLI. The grants above are scoped to `git diff:*`
-and the `okfit` subcommands this sweep actually runs -- `validate`,
-`context`, `query` and `bundles submit` -- across every invocation form `okfit` is run through in this
-repo (direct, `pnpm exec`, `npx`, and `node_modules/.bin/okfit`). There is
-no bare `Bash(okfit:*)` grant: `okfit verify` writes a human's attestation
-(step 6 above defers to a human for that), and a permission pattern that
-cannot match it is a second line of defence alongside the prose, not just
-a subcommand list `git commit` happens to be excluded from -- running this
+one write this skill delegates to the CLI. The grants above cover `git diff:*`
+and the five `okfit` subcommands this sweep runs (`validate`, `context`,
+`query`, `sync`, `bundles submit`) in every form `Run okfit as:` can print,
+plus `npx` and `node_modules/.bin/okfit`. There is no bare `Bash(okfit:*)`
+grant: `okfit verify` writes a human's attestation (step 6 defers to a
+human), and a pattern that cannot match it backs up the prose. Running this
 skill to completion means describing what changed and stopping there.

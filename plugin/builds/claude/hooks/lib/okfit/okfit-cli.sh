@@ -28,6 +28,60 @@ okfit_cli() {
 	return 1
 }
 
+# okfit_package_manager dir — the project's package manager, read the way
+# this repository's husky post-merge hook reads it (SAVVY-INSTALL):
+# devEngines.packageManager (an object, or the first of an array) →
+# packageManager → a lockfile (pnpm-lock.yaml, yarn.lock, bun.lock or
+# bun.lockb) → npm. A version suffix is dropped, and a name other than npm,
+# pnpm, yarn or bun counts as none, so a config value never becomes a command.
+okfit_package_manager() {
+	local dir="$1" pm=""
+	if [ -f "$dir/package.json" ]; then
+		pm=$(jq -r '(.devEngines.packageManager | if type == "array" then .[0] else . end | .name?) // .packageManager // empty' "$dir/package.json" 2>/dev/null | cut -d'@' -f1) || pm=""
+	fi
+	if [ -z "$pm" ]; then
+		if [ -f "$dir/pnpm-lock.yaml" ]; then
+			pm=pnpm
+		elif [ -f "$dir/yarn.lock" ]; then
+			pm=yarn
+		elif [ -f "$dir/bun.lock" ] || [ -f "$dir/bun.lockb" ]; then
+			pm=bun
+		else
+			pm=npm
+		fi
+	fi
+	case "$pm" in
+		npm | pnpm | yarn | bun) printf '%s\n' "$pm" ;;
+		*) printf 'npm\n' ;;
+	esac
+}
+
+# okfit_run_command project_dir — the command an agent types in its own shell
+# to run okfit (okfit #536). When the project installs okfit
+# (node_modules/.bin/okfit), the bare word is not on the shell's PATH, so it
+# is the package manager's exec form: `pnpm exec okfit`, `npx --no-install
+# okfit`, `yarn run okfit` or `bunx --no-install okfit`, none of which
+# downloads anything. Else `okfit` when it is on PATH. Prints nothing and
+# returns 1 when neither. OKFIT_CLI_CMD is the hooks' test seam, never the
+# agent's, so it is not consulted.
+okfit_run_command() {
+	local dir="$1"
+	if [ -x "$dir/node_modules/.bin/okfit" ]; then
+		case "$(okfit_package_manager "$dir")" in
+			pnpm) printf 'pnpm exec okfit\n' ;;
+			yarn) printf 'yarn run okfit\n' ;;
+			bun) printf 'bunx --no-install okfit\n' ;;
+			*) printf 'npx --no-install okfit\n' ;;
+		esac
+		return 0
+	fi
+	if command -v okfit >/dev/null 2>&1; then
+		printf 'okfit\n'
+		return 0
+	fi
+	return 1
+}
+
 # okfit_version_lt a b — returns 0 when version a is strictly older than b,
 # comparing major.minor.patch numerically (a prerelease or build suffix is
 # ignored). Returns 1 when a >= b or either is not a version, so an

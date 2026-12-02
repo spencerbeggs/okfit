@@ -7,7 +7,7 @@ description: >-
   concepts yet, when asked "what shape is this repo", "which docs presets
   apply", "set up documentation surfaces", or before writing a README or docs
   page whose shape is unknown.
-allowed-tools: Read, Glob, Grep, Write, Bash(okfit validate:*), Bash(pnpm exec okfit validate:*), Bash(npx okfit validate:*), Bash(node_modules/.bin/okfit validate:*), Bash(ls *), mcp__plugin_okfit_mcp__describe_vocabulary, mcp__plugin_okfit_mcp__list_concepts, mcp__plugin_okfit_mcp__get_concept, mcp__plugin_okfit_mcp__validate_bundle
+allowed-tools: Read, Glob, Grep, Write, Bash(okfit validate:*), Bash(pnpm exec okfit validate:*), Bash(npx okfit validate:*), Bash(npx --no-install okfit validate:*), Bash(yarn run okfit validate:*), Bash(bunx --no-install okfit validate:*), Bash(node_modules/.bin/okfit validate:*), Bash(ls *), mcp__plugin_okfit_mcp__describe_vocabulary, mcp__plugin_okfit_mcp__list_concepts, mcp__plugin_okfit_mcp__get_concept, mcp__plugin_okfit_mcp__validate_bundle
 targets:
   copilot:
     allowed-tools: Read, Glob, Grep, Write, Bash, mcp__plugin_okfit_mcp__describe_vocabulary, mcp__plugin_okfit_mcp__list_concepts, mcp__plugin_okfit_mcp__get_concept, mcp__plugin_okfit_mcp__validate_bundle
@@ -53,4 +53,4 @@ File recipe for each Surface: a `---` frontmatter block, a blank line, then the 
 
 ## 5. Validate
 
-Run `okfit validate` (or `pnpm exec okfit validate`, `npx okfit validate` or `node_modules/.bin/okfit validate`, whichever the repo installs; or `{{tool mcp__plugin_okfit_mcp__validate_bundle}}`) and fix anything it reports. Then grep `okf/surfaces/` for `example.invalid`; while any match remains, refuse to finish and ask the user for the real URL. Surfaces stay `draft` until the user promotes them.
+Run `okfit validate` (the SessionStart context's `Run okfit as:` line gives the exact command for this repository — the bare word is not on PATH when okfit is a project dependency; or `{{tool mcp__plugin_okfit_mcp__validate_bundle}}`) and fix anything it reports. Then grep `okf/surfaces/` for `example.invalid`; while any match remains, refuse to finish and ask the user for the real URL. Surfaces stay `draft` until the user promotes them.

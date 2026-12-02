@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { beforeAll, describe, expect, it } from "vitest";
-import { ensureGuardBundle } from "./build-bundle.js";
+import { ensureHookBundles } from "./build-bundle.js";
 
 // The built guard bundle against the REAL okfit CLI (the built bin of packages/cli,
 // loaded through tsx as the CLI's own e2e tests do), no stubs, no git, no network.
@@ -15,7 +15,7 @@ const tsx = pathToFileURL(createRequire(import.meta.url).resolve("tsx")).href;
 
 describe("the guard bundle with the real okfit CLI", () => {
 	beforeAll(() => {
-		ensureGuardBundle();
+		ensureHookBundles();
 		// The CLI's built bin comes from `pnpm build`; the test run builds it first.
 		if (!existsSync(bin)) throw new Error(`the built okfit bin is missing: ${bin}`);
 	}, 120_000);

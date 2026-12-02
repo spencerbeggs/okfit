@@ -20,6 +20,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { defaultCacheDir, loadSnapshot, runContext } from "../../src/guard/cache.js";
+import { DeadlineExceeded } from "../../src/guard/deadline.js";
 
 const run = promisify(execFile);
 const here = dirname(fileURLToPath(import.meta.url));
@@ -125,6 +126,16 @@ describe("loadSnapshot", () => {
 		expect(loadSnapshot(project, { cacheDir, context: failing })).toBeUndefined();
 		expect(state.calls).toBe(1);
 		expect(loadSnapshot(project, { cacheDir, context: () => ({ nope: true }) })).toBeUndefined();
+	});
+
+	it("lets a context cut short by the guard's deadline through, caching nothing", () => {
+		const cut = (): unknown => {
+			throw new DeadlineExceeded();
+		};
+		expect(() => loadSnapshot(project, { cacheDir, context: cut })).toThrow(DeadlineExceeded);
+		const { state, context } = counting(project);
+		expect(loadSnapshot(project, { cacheDir, context })).toBeDefined();
+		expect(state.calls).toBe(1);
 	});
 
 	it("calls a failing context again after 60 seconds and when a file appears in the project", () => {
@@ -242,6 +253,20 @@ describe("loadSnapshot", () => {
 			const { state, context } = counting(project);
 			loadSnapshot(project, { cacheDir, context });
 			writeFileSync(bin(), "#!/bin/sh\n");
+			loadSnapshot(project, { cacheDir, context });
+			expect(state.calls).toBe(2);
+		});
+
+		it("runs context again for a cache file written before the CLI stamp existed", () => {
+			const { state, context } = counting(project);
+			loadSnapshot(project, { cacheDir, context });
+			const file = cacheFile(project);
+			const stored = JSON.parse(readFileSync(file, "utf8")) as { stamps: Array<{ link?: true }> };
+			stored.stamps = stored.stamps.filter((stamp) => stamp.link !== true);
+			writeFileSync(file, JSON.stringify(stored), { mode: 0o600 });
+			loadSnapshot(project, { cacheDir, context });
+			expect(state.calls).toBe(2);
+			// and the rewritten file carries the stamp, so the next call is a hit
 			loadSnapshot(project, { cacheDir, context });
 			expect(state.calls).toBe(2);
 		});

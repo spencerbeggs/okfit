@@ -17,10 +17,10 @@ sources:
     title: The bundle set model slice 1 built.
 generated:
   by: okfit/claude-code
-  at: 2026-12-02T03:34:49Z
+  at: 2026-12-02T22:45:28Z
 x-okfit-integrity:
   generated:
-    body: 4bffcb815c81427c
+    body: 16486c5ef8b00122
 ---
 
 # Several bundles, mounted bundles and visibility
@@ -139,8 +139,6 @@ written form and the present or absent checks.
 - MCP, the language server and the VS Code extension serve one bundle ([limitation](../limitations/single-bundle-front-ends.md)).
 - `stale --verify`, batch `verify`, the interactive picker and `sync --publication`
   act on one bundle and need `--bundle` when several are present ([limitation](../limitations/one-bundle-commands.md)).
-- A shell write into a bundle of a set with no bundle of its own is not validated
-  by the hook ([limitation](../limitations/hook-shell-writes-in-sets.md)).
 - `[contribute]` is acted on only by `okfit bundles submit`, and a checkout's
   `kind` only by `mount`, `update` and `submit`; the knowledge repository's
   `[contribute]` does not narrow a bundle's access.

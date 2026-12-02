@@ -9,10 +9,10 @@ tags:
   - architecture
 generated:
   by: okfit/claude-code
-  at: 2026-12-02T01:33:40Z
+  at: 2026-12-02T22:45:28Z
 x-okfit-integrity:
   generated:
-    body: 2a3988519b1a60ea
+    body: b446b4238c92f581
 ---
 
 # AI Plugins
@@ -54,12 +54,13 @@ preloads the five `docs-*` skills, and touches the bundle only through
 `okfit sync --publication` (`plugin/CLAUDE.md:20-42`; the skills table at
 `plugin/README.md:41-58`). `okf-config` lists the lint key `generated_at_future` and says a malformed config reports every bad key at once, and `okf-authoring` says a `generated.at` more than five minutes ahead is that lint and that `okfit sync` skips the re-stamp when it would make a verification count. Skill and agent bodies name tools and agents with
 `{{tool ...}}` and `{{agent ...}}` tokens that render per host
-(`plugin/CLAUDE.md:78-86`). Three hooks
+(`plugin/CLAUDE.md:78-86`). Four hooks
 (`hooks/session-start/orientation.sh`, `hooks/post-tool-use/validate.sh`,
-`hooks/pre-tool-use/guard.sh`) are declared in
+`hooks/pre-tool-use/guard.sh`, `hooks/stop/remind.sh`) are declared in
 `pluginfinity.config.ts`, which the build turns into each host's generated
 hooks file; they run on the pluginfinity hook library. The first two share
-`hooks/lib/okfit/okfit-cli.sh`; the guard resolves the CLI inside its own script.
+`hooks/lib/okfit/okfit-cli.sh`; the guard and the Stop reminder resolve the CLI
+inside their own scripts, through `runCli` in `plugin/src/guard/cache.ts`.
 The BATS suite lives
 in `plugin/__test__/` (`pnpm test:bats`) and runs the built scripts under
 `builds/<target>/` once per host (`plugin/README.md:14-40`).
@@ -70,6 +71,11 @@ in `plugin/__test__/` (`pnpm test:bats`) and runs the built scripts under
 nothing). The guard's logic is TypeScript under `plugin/src/guard/`
 (`main`, `roots`, `path`, `targets`, `cache`), built by tsdown into one ESM file,
 `hooks/pre-tool-use/guard.mjs`, through the package's `build:hooks` script. The
+same build writes `hooks/post-tool-use/write-targets.mjs` (the validate hook's
+shell reader, from `plugin/src/validate/`) and `hooks/stop/remind.mjs` (from
+`plugin/src/stop/`), each with a `<name>.mjs.LICENSES.txt` beside it listing the
+licences of the third-party packages inlined into it; `OKFIT_HOOKS_OUT` moves the
+output root for the test helper. The
 root `plugin:build` and `plugin:check` run `build:hooks` before `pluginfinity`,
 and pluginfinity copies the whole `hooks/` tree, which is how `guard.mjs` reaches
 `plugin/builds` (the config has no `files` entry for it). `guard.mjs` under
@@ -88,7 +94,11 @@ load the whole bundle just to learn where it is), turning the result into
 a compact `additionalContext` of at most 6,000 bytes: instructions that name
 the MCP tools (or the CLI commands where the server cannot serve the
 project), one line per type, tag names, the index's section list and the
-checkouts; the deep detail is the MCP tools' job (`plugin/README.md:77-87`,
+checkouts, and the command an agent's shell runs okfit with (`pnpm exec okfit`,
+`npx --no-install okfit`, `yarn run okfit` (not yet run against yarn) or `bunx --no-install okfit` when the
+project installs okfit, read from the package manager it declares, else `okfit`),
+which the skills defer to ([#536](https://github.com/spencerbeggs/okfit/issues/536));
+the deep detail is the MCP tools' job (`plugin/README.md:77-87`,
 [the hooks contract](../interfaces/plugin-hooks-contract.md)). `PostToolUse`
 fires on `Write|Edit|Bash`: validation needs the edited file on disk, and
 `okfit validate` has nothing to read before the write, so a block from
@@ -129,11 +139,12 @@ For a config that declares a bundle set and no bundle of its own, `SessionStart`
 lists the declared bundles instead of a bundle root, and `PostToolUse` validates a
 `Write` or `Edit` of a file in any present declared bundle (for a project with a bundle of its own, one outside it) (through `okfit context`'s
 `bundles` list and `okfit validate <file>`), adds a note to anything it says about a
-file in a read-only bundle, and does nothing for a shell write or a file in no
-bundle ([Agent plugin hooks contract](../interfaces/plugin-hooks-contract.md); [a
-shell write is not validated](../limitations/hook-shell-writes-in-sets.md)). On Copilot, which honours no `PostToolUse` block, the same reason arrives as
+file in a read-only bundle, and does nothing for a file in no bundle. A shell
+write is read with the access guard's own parser (`write-targets.mjs`) and checked in
+the bundle that holds each target ([Agent plugin hooks
+contract](../interfaces/plugin-hooks-contract.md)). On Copilot, which honours no `PostToolUse` block, the same reason arrives as
 `additionalContext` instead (`plugin/CLAUDE.md:72-74`). Kill switches: `OKFIT_HOOKS=off`
-disables all three hooks; `OKFIT_SESSION_HOOK=off` and `OKFIT_VALIDATE_HOOK=off`
+disables all four hooks; `OKFIT_SESSION_HOOK=off` and `OKFIT_VALIDATE_HOOK=off`
 disable one each; comparison is exact-string `off` only
 (`plugin/CLAUDE.md:47-54`). The access guard has no switch of its own.
 The `okf-finalize` skill ends with a seventh step that runs `okfit bundles submit`
