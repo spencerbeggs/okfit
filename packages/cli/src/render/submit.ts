@@ -21,8 +21,8 @@ const OutcomeName = Schema.Literals([
  * the commit a push-flow submit pushed, `checkout_moved` for whether a submit left the checkout holding the change as a
  * commit (absent for a `--check` run's would-submit), `code` and `message` for a refusal or a failure, `paths` for a
  * conflict, `waiting_on_approval` for a pull request that needs a review, `not_carried` for changed paths a submit or a
- * nothing-to-submit left in place because they sit outside every bundle root the consumer may write, present only when
- * there are some).
+ * nothing-to-submit left in place because they sit outside every bundle the consumer may write, present only when
+ * there are some, and `checkout_kept_by` with `remediation` when such paths kept the checkout from moving).
  *
  * @public
  */
@@ -40,8 +40,12 @@ export const SubmitRow = Schema.Struct({
 	code: Schema.optionalKey(Schema.String),
 	message: Schema.optionalKey(Schema.String),
 	paths: Schema.optionalKey(Schema.Array(Schema.String)),
-	/** Changed paths outside every bundle root the consumer may write: left in place, never carried. */
+	/** Changed paths outside every bundle the consumer may write: left in place, never carried. */
 	not_carried: Schema.optionalKey(Schema.Array(Schema.String)),
+	/** The not-carried paths a move of the checkout could have changed, so it was left as it is. */
+	checkout_kept_by: Schema.optionalKey(Schema.Array(Schema.String)),
+	/** What to do about a checkout kept in place: its submitted edits are still working changes. */
+	remediation: Schema.optionalKey(Schema.String),
 	waiting_on_approval: Schema.optionalKey(Schema.Boolean),
 });
 /** @public */
@@ -75,6 +79,21 @@ const invalidPaths = (outcome: Extract<SubmitOutcome, { readonly _tag: "Invalid"
 
 const notCarriedOf = (paths: ReadonlyArray<string>) => (paths.length === 0 ? {} : { not_carried: paths });
 
+type Submitted = Extract<SubmitOutcome, { readonly _tag: "Submitted" }>;
+
+/** What to do about a checkout the paths outside the bundles kept in place: drop the edits it already submitted. */
+const keptRemediation = (outcome: Submitted): string => {
+	const kept = `(keep ${outcome.keptBy.map(oneLine).join(", ")})`;
+	const after = Option.match(outcome.pr, {
+		onNone: () => `they are already on ${oneLine(outcome.branch)}, so discard them`,
+		onSome: (pr) => `discard them once #${pr.number} merges`,
+	});
+	return `the submitted edits are still working changes in the checkout; ${after} ${kept}`;
+};
+
+const keptOf = (outcome: Submitted) =>
+	outcome.keptBy.length === 0 ? {} : { checkout_kept_by: outcome.keptBy, remediation: keptRemediation(outcome) };
+
 const rowOf = (outcome: SubmitOutcome): SubmitRow => {
 	const checkout = outcome.checkout;
 	switch (outcome._tag) {
@@ -92,6 +111,7 @@ const rowOf = (outcome: SubmitOutcome): SubmitRow => {
 				...notCarriedOf(outcome.notCarried),
 				waiting_on_approval: outcome.waitingOnApproval,
 				...(ran ? { checkout_moved: outcome.checkoutMoved } : {}),
+				...(ran ? keptOf(outcome) : {}),
 			};
 		}
 		case "AlreadyOpen":
@@ -157,7 +177,7 @@ export const humanSubmit = (outcomes: ReadonlyArray<SubmitOutcome>): ReadonlyArr
 		const left = outcome._tag === "Submitted" || outcome._tag === "NothingToSubmit" ? outcome.notCarried : [];
 		return left.length === 0
 			? line
-			: `${line}; left in place (outside every bundle root okfit may write): ${left.map(oneLine).join(", ")}`;
+			: `${line}; left in place (outside the bundles okfit may write): ${left.map(oneLine).join(", ")}`;
 	});
 
 const humanLine = (outcome: SubmitOutcome): string => {
@@ -166,7 +186,11 @@ const humanLine = (outcome: SubmitOutcome): string => {
 		case "Submitted": {
 			const files = `${outcome.paths.length} file${outcome.paths.length === 1 ? "" : "s"}`;
 			if (outcome.pushed === "") return `${name}: would submit ${files}`;
-			const left = outcome.checkoutMoved ? "" : " (checkout left as it is)";
+			const left = outcome.checkoutMoved
+				? ""
+				: outcome.keptBy.length === 0
+					? " (checkout left as it is)"
+					: ` (checkout left as it is: moving it would change ${outcome.keptBy.map(oneLine).join(", ")}; ${keptRemediation(outcome)})`;
 			if (Option.isSome(outcome.pr)) {
 				const waiting = outcome.waitingOnApproval ? " (waiting on a review)" : "";
 				return `${name}: submitted #${outcome.pr.value.number} ${oneLine(outcome.pr.value.url)}${waiting}${left}`;

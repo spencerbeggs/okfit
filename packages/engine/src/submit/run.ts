@@ -17,6 +17,7 @@ import type { Publish } from "./publish.js";
 import {
 	LOCAL_BRANCH,
 	SubmitInvalid,
+	SubmitNothing,
 	moveCheckout,
 	publishPullRequest,
 	publishPush,
@@ -66,16 +67,21 @@ export type SubmitOutcome =
 			readonly branch: string;
 			/** The checkout-relative paths carried. */
 			readonly paths: ReadonlyArray<string>;
-			/** The changed paths outside every bundle root the consumer may write: left in place, never carried. */
+			/** The changed paths outside every bundle the consumer may write: left in place, never carried. */
 			readonly notCarried: ReadonlyArray<string>;
 			readonly checkoutMoved: boolean;
+			/**
+			 * The not-carried paths that kept the checkout from moving, because the move could change them; empty when it
+			 * moved, or stayed for another reason. The submitted edits are then still working changes in the checkout.
+			 */
+			readonly keptBy: ReadonlyArray<string>;
 	  }
 	| { readonly _tag: "AlreadyOpen"; readonly checkout: string; readonly pr: number }
 	| { readonly _tag: "Held"; readonly checkout: string; readonly behind: number }
 	| {
 			readonly _tag: "NothingToSubmit";
 			readonly checkout: string;
-			/** Changed paths a submit never carries (outside every writable bundle root), left in place. */
+			/** Changed paths a submit never carries (outside every bundle the consumer may write), left in place. */
 			readonly notCarried: ReadonlyArray<string>;
 	  }
 	| {
@@ -240,8 +246,14 @@ const LOCAL_REMOTE_MESSAGE =
 	"the checkout's origin is not a network remote (a repository on this machine, or a helper transport); okfit submits only to a network remote, because a push to a local repository runs its own hooks";
 
 /** The outcome for a failure that got past the preflight: a typed error of a step, never a defect. */
-const outcomeOf = (checkout: string, scrub: (text: string) => string, error: unknown): SubmitOutcome => {
+const outcomeOf = (
+	checkout: string,
+	scrub: (text: string) => string,
+	error: unknown,
+	notCarried: ReadonlyArray<string>,
+): SubmitOutcome => {
 	if (error instanceof Stop) return error.outcome;
+	if (error instanceof SubmitNothing) return { _tag: "NothingToSubmit", checkout, notCarried };
 	if (error instanceof SubmitRefusal)
 		return { _tag: "Refused", checkout, code: error.code, message: scrub(error.message) };
 	if (error instanceof SubmitInvalid) return { _tag: "Invalid", checkout, verdict: error.verdict };
@@ -354,6 +366,8 @@ export const submitCheckouts = Effect.fn("okfit/submit/submitCheckouts")(functio
 			const name = checkout.name;
 			const dir = checkout.real ?? checkout.path;
 			const scrub = scrubber(dir, tokenValue);
+			// What a replay that changes nothing reports as left in place: the collected not-carried paths.
+			let notCarried: ReadonlyArray<string> = [];
 
 			const program = Effect.gen(function* () {
 				const decided = policyOf(checkout, set.config);
@@ -398,6 +412,7 @@ export const submitCheckouts = Effect.fn("okfit/submit/submitCheckouts")(functio
 				}
 
 				const edits = yield* collectEdits(checkout, set);
+				notCarried = edits.notCarried;
 				const gitDir = yield* git.gitDir(dir).pipe(untrusted);
 				const entries = yield* record.read(gitDir);
 				const sameTopic = entries.find((entry) => options.topic !== "" && entry.topic === options.topic);
@@ -446,6 +461,7 @@ export const submitCheckouts = Effect.fn("okfit/submit/submitCheckouts")(functio
 									paths: edits.paths,
 									notCarried: edits.notCarried,
 									checkoutMoved: false,
+									keptBy: [],
 								},
 					);
 				}
@@ -509,7 +525,7 @@ export const submitCheckouts = Effect.fn("okfit/submit/submitCheckouts")(functio
 				};
 
 				if (policy.flow === "push") {
-					const { pushed, moved } = yield* publishPush(job);
+					const { pushed, moved, keptBy } = yield* publishPush(job);
 					return Option.some<SubmitOutcome>({
 						_tag: "Submitted",
 						checkout: name,
@@ -520,6 +536,7 @@ export const submitCheckouts = Effect.fn("okfit/submit/submitCheckouts")(functio
 						paths: edits.paths,
 						notCarried: edits.notCarried,
 						checkoutMoved: moved,
+						keptBy,
 					});
 				}
 
@@ -552,7 +569,7 @@ export const submitCheckouts = Effect.fn("okfit/submit/submitCheckouts")(functio
 					submittedAt: DateTime.formatIso(yield* DateTime.now),
 				};
 				yield* record.write(gitDir, [...live, entry]);
-				const moved = yield* moveCheckout(job, published.branch, published.local);
+				const { moved, keptBy } = yield* moveCheckout(job, published.branch, published.local);
 				if (Option.isSome(moved)) yield* record.write(gitDir, [...live, { ...entry, localCommit: moved.value }]);
 				return Option.some<SubmitOutcome>({
 					_tag: "Submitted",
@@ -564,10 +581,13 @@ export const submitCheckouts = Effect.fn("okfit/submit/submitCheckouts")(functio
 					paths: edits.paths,
 					notCarried: edits.notCarried,
 					checkoutMoved: Option.isSome(moved),
+					keptBy,
 				});
 			});
 
-			return yield* program.pipe(Effect.catch((error) => Effect.succeed(Option.some(outcomeOf(name, scrub, error)))));
+			return yield* program.pipe(
+				Effect.catch((error) => Effect.succeed(Option.some(outcomeOf(name, scrub, error, notCarried)))),
+			);
 		});
 
 	const outcomes = yield* Effect.forEach(selected, submitOne);

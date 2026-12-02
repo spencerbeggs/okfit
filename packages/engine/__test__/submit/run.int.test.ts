@@ -571,8 +571,10 @@ layer(submitPlatform)("submitCheckouts", (it) => {
 			if (outcome._tag === "Submitted") {
 				assert.deepStrictEqual(outcome.paths, ["alpha/idea.md"]);
 				assert.deepStrictEqual(outcome.notCarried, ["README.md", "okfit.toml"]);
-				// A tracked change outside the roots would be reset by the move onto okf/local, so the checkout stays put.
+				// A tracked change outside the roots would be reset by the move onto okf/local, so the checkout stays put,
+				// and the untracked README does not count: the move leaves it alone.
 				assert.isFalse(outcome.checkoutMoved);
+				assert.deepStrictEqual(outcome.keptBy, ["okfit.toml"]);
 			}
 			const files = yield* GitFixture.git(world.remote.path, ["ls-tree", "-r", "--name-only", "okf/fix-a"]);
 			assert.notInclude(files.split("\n"), "README.md");

@@ -37,11 +37,11 @@ sources:
     title: The consumer trailer only for a public consumer, and submit carrying only files under bundle roots.
 generated:
   by: okfit/claude-code
-  at: 2026-12-02T20:50:09Z
+  at: 2026-12-02T21:18:54Z
 status: draft
 x-okfit-integrity:
   generated:
-    body: 046a0708baf7de8a
+    body: b0c508a3ec4292f3
 ---
 
 # okfit bundles submit carries a checkout's edits to its knowledge repository by the flow it declares, one pull request in flight per checkout
@@ -112,12 +112,20 @@ These are the settled calls.
   the pull-request flow.
 - **Only files under writable bundle roots are carried.** Everything else in a
   writable checkout (its root `okfit.toml`, workflows, scripts, README) is the
-  knowledge repository's machinery. A changed path outside the root of every
-  bundle the consumer may write, as the boundary resolver placed those roots, is
-  left in place and named (`not_carried`), never carried and never a refusal; with
-  nothing carried left the outcome is `NothingToSubmit`. Neither move resets one:
-  when such a path is tracked at `HEAD` or at the submitted commit, the checkout is
-  left as it is. (Denying an agent's writes there is the access guard's half.)
+  knowledge repository's machinery. Changes are read with rename detection off, so
+  each side of a staged rename is judged on its own. A changed path outside the
+  root of every bundle the consumer may write, as the boundary resolver placed
+  those roots, a link that leaves its bundle root (the bundle confinement rule) and
+  a generated file of a read-only bundle are left in place and named
+  (`not_carried`), never carried and never a refusal. With nothing carried left,
+  or a replay that changes only generated files (the followed branch already holds
+  the edits), the outcome is `NothingToSubmit` and no pull request opens. What the
+  replay stages is checked again against the writable roots before the commit.
+  Submit never destroys a byte outside the bundles: the checkout moves only when
+  every not-carried path is an untracked file the target does not track; a staged,
+  unstaged or deleted one keeps it in place, and the outcome names those paths
+  (`checkout_kept_by`) and what to do (`remediation`). (Denying an agent's writes
+  there is the access guard's half.)
 - **The branch is built off to the side.** Preflight, then the edits are collected
   (tracked changes and untracked, non-ignored files relative to `HEAD`, under a
   writable bundle root; `index.md` and `log.md` inside a bundle root are generated

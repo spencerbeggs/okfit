@@ -15,6 +15,7 @@ const submitted = (over: Partial<Extract<SubmitOutcome, { _tag: "Submitted" }>> 
 	paths: ["a/idea.md"],
 	notCarried: [],
 	checkoutMoved: true,
+	keptBy: [],
 	...over,
 });
 
@@ -184,6 +185,37 @@ describe("submitEnvelope", () => {
 		});
 	});
 
+	it("a checkout kept in place by paths outside the bundles names them and what to do", () => {
+		assert.deepStrictEqual(
+			rowOf(submitted({ notCarried: ["okfit.toml"], checkoutMoved: false, keptBy: ["okfit.toml"] })),
+			{
+				checkout: "alpha",
+				outcome: "submitted",
+				pr: { number: 12, url: "https://github.com/o/kb/pull/12" },
+				branch: "okf/fix-a",
+				paths: ["a/idea.md"],
+				not_carried: ["okfit.toml"],
+				waiting_on_approval: false,
+				checkout_moved: false,
+				checkout_kept_by: ["okfit.toml"],
+				remediation:
+					"the submitted edits are still working changes in the checkout; discard them once #12 merges (keep okfit.toml)",
+			},
+		);
+		assert.strictEqual(
+			rowOf(
+				submitted({
+					pr: Option.none(),
+					branch: "main",
+					notCarried: ["NOTES.md"],
+					checkoutMoved: false,
+					keptBy: ["NOTES.md"],
+				}),
+			)?.remediation,
+			"the submitted edits are still working changes in the checkout; they are already on main, so discard them (keep NOTES.md)",
+		);
+	});
+
 	it("carries the checkout's path when the caller knows it, and no path otherwise", () => {
 		const row = submitEnvelope([OUTCOMES.nothing as SubmitOutcome], (name) =>
 			name === "alpha" ? "vendor/kb" : undefined,
@@ -245,7 +277,7 @@ describe("submitEnvelope", () => {
 
 describe("humanSubmit", () => {
 	it("names the changes left in place, outside every writable bundle root", () => {
-		const left = "left in place (outside every bundle root okfit may write): README.md, okfit.toml";
+		const left = "left in place (outside the bundles okfit may write): README.md, okfit.toml";
 		assert.deepStrictEqual(humanSubmit([submitted({ notCarried: ["README.md", "okfit.toml"] })]), [
 			`alpha: submitted #12 https://github.com/o/kb/pull/12; ${left}`,
 		]);
@@ -255,7 +287,16 @@ describe("humanSubmit", () => {
 		);
 		assert.deepStrictEqual(
 			humanSubmit([submitted({ pr: Option.none(), pushed: "", branch: "", notCarried: ["x\ny"] })]),
-			["alpha: would submit 1 file; left in place (outside every bundle root okfit may write): x y"],
+			["alpha: would submit 1 file; left in place (outside the bundles okfit may write): x y"],
+		);
+	});
+
+	it("says why a checkout was kept in place, and what to do", () => {
+		assert.deepStrictEqual(
+			humanSubmit([submitted({ notCarried: ["okfit.toml"], checkoutMoved: false, keptBy: ["okfit.toml"] })]),
+			[
+				"alpha: submitted #12 https://github.com/o/kb/pull/12 (checkout left as it is: moving it would change okfit.toml; the submitted edits are still working changes in the checkout; discard them once #12 merges (keep okfit.toml)); left in place (outside the bundles okfit may write): okfit.toml",
+			],
 		);
 	});
 

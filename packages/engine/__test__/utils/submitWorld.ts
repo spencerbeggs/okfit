@@ -193,6 +193,25 @@ export const makeWorld = (
 		};
 	});
 
+/**
+ * Commits `files` to the knowledge repository's `main` and brings the checkout to that commit, so they are tracked
+ * there: the machinery (workflows, a README) a submit must never carry.
+ */
+export const seedKnowledge = (
+	world: Effect.Success<ReturnType<typeof makeWorld>>,
+	files: Readonly<Record<string, string>>,
+) =>
+	Effect.gen(function* () {
+		yield* world.remote.push(files, "seed");
+		yield* GitFixture.git(world.checkout, [
+			"fetch",
+			"-q",
+			world.remote.path,
+			"+refs/heads/main:refs/remotes/origin/main",
+		]);
+		yield* GitFixture.git(world.checkout, ["reset", "-q", "--hard", "origin/main"]);
+	});
+
 /** Submit options for `topic`: a fixed title and an injected token (no gh or environment is asked). */
 export const optionsFor = (topic: string, over: Partial<SubmitOptions> = {}): SubmitOptions => ({
 	names: [],

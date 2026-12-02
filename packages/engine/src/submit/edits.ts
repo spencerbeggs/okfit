@@ -1,8 +1,9 @@
-import { relative, sep } from "node:path";
+import { join, relative, sep } from "node:path";
 import { Git, GitRef } from "@effected/git";
 import { refusedRepositoryKeys } from "@okfit/profiles";
 import { Effect, FileSystem, Option, Path, Schema } from "effect";
 import type { BundleSet, CheckoutEntry } from "../config/set.js";
+import { escapesRoot } from "../confinement.js";
 import { CONTROL, MountGitError, escapePattern, refusedConfigKeys } from "../mounts/plumbing.js";
 
 /**
@@ -40,11 +41,27 @@ export interface CheckoutEdits {
  */
 export const inCheckout = Git.withRunOptions({ untrusted: { reuse: "scope" }, env: { GIT_NO_LAZY_FETCH: "1" } });
 
+/**
+ * A changed-path read with rename detection off, so a staged rename lists both its sides and each is judged on its
+ * own: a rename from outside every bundle root is a deletion there (never carried) and an addition inside.
+ *
+ * @internal
+ */
+export const noRenames = Git.withRunOptions({ config: { "diff.renames": "false" } });
+
 const GENERATED = new Set(["index.md", "log.md"]);
 
 const posix = (path: string): string => (sep === "/" ? path : path.split(sep).join("/"));
 
 const within = (root: string, path: string): boolean => root === "" || path.startsWith(`${root}/`);
+
+/**
+ * Whether a checkout-relative POSIX path lies under one of the bundle `roots` (lexically).
+ *
+ * @internal
+ */
+export const underRoots = (path: string, roots: ReadonlyArray<string>): boolean =>
+	roots.some((root) => within(root, path));
 
 /**
  * The checkout-relative POSIX root directories of the set's bundles in this checkout.
@@ -77,24 +94,33 @@ export const isGenerated = (path: string, roots: ReadonlyArray<string>): boolean
 
 /**
  * Reads a checkout's pending edits: the tracked paths that differ from `HEAD` (staged or not) and the untracked files
- * git does not ignore, in the checkout itself and not the consumer. `index.md` and `log.md` at any depth inside a
- * bundle root of the set are generated and left out. Of the rest, only a path under the root of a bundle the consumer
- * may write (as the boundary resolver placed it) is carried (`paths`); every other one is `notCarried`. `bundles` names
- * the writable root directories of the set's bundles in this checkout that hold a carried path.
+ * git does not ignore, in the checkout itself and not the consumer, read with rename detection off so both sides of a
+ * staged rename are listed. `index.md` and `log.md` at any depth inside a bundle root the consumer may write are
+ * generated and left out. Of the rest, only a path under the root of a bundle the consumer may write (as the boundary
+ * resolver placed it) that does not leave that root through a symbolic link ({@link escapesRoot}, the bundle
+ * confinement rule) is carried (`paths`); every other one, a generated file of a read-only bundle included, is
+ * `notCarried`. `bundles` names the writable root directories of the set's bundles in this checkout that hold a
+ * carried path.
  *
  * @public
  */
 export const collectEdits = (
 	checkout: Pick<CheckoutEntry, "name" | "path" | "real">,
 	set: Pick<BundleSet, "bundles">,
-): Effect.Effect<CheckoutEdits, MountGitError, Git> => {
+): Effect.Effect<CheckoutEdits, MountGitError, Git | FileSystem.FileSystem | Path.Path> => {
 	const dir = checkout.real ?? checkout.path;
 	const fail = (operation: string) => (cause: { readonly message: string }) =>
 		untrustedConfig(checkout, cause) ??
 		new MountGitError({ checkout: checkout.path, operation, message: cause.message.split(dir).join("<checkout>") });
-	const roots = bundleRootsOf(checkout, set);
 	const writable = bundleRootsOf(checkout, set, { writable: true });
-	const carried = (path: string): boolean => writable.some((root) => within(root, path));
+	/** Under a writable root, and not out of it through a link: the root's directory is the checkout's real one joined. */
+	const carried = (path: string) =>
+		Effect.gen(function* () {
+			const root = writable.find((candidate) => within(candidate, path));
+			if (root === undefined) return false;
+			const inside = root === "" ? path : path.slice(root.length + 1);
+			return !(yield* escapesRoot(join(dir, root), inside.replace(/\/$/, "")));
+		});
 
 	return Effect.gen(function* () {
 		const git = yield* Git;
@@ -106,10 +132,11 @@ export const collectEdits = (
 				message: "the checkout has no commit yet, so there is nothing to compare against",
 			});
 		}
-		const changed = yield* git.workingChanges(dir, { relative: true }).pipe(Effect.mapError(fail("edits")));
-		const edited = changed.filter((path) => !isGenerated(path, roots)).sort();
-		const paths = edited.filter(carried);
-		const notCarried = edited.filter((path) => !carried(path));
+		const changed = yield* git.workingChanges(dir, { relative: true }).pipe(noRenames, Effect.mapError(fail("edits")));
+		const edited = changed.filter((path) => !isGenerated(path, writable)).sort();
+		const verdicts = yield* Effect.forEach(edited, carried);
+		const paths = edited.filter((_, index) => verdicts[index]);
+		const notCarried = edited.filter((_, index) => !verdicts[index]);
 		const bundles = writable.filter((root) => paths.some((path) => within(root, path))).sort();
 		return { head: state.head, paths, notCarried, bundles };
 	}).pipe(inCheckout);
@@ -218,7 +245,9 @@ export const withReplayTree = <A, E, R>(
 				);
 			}
 			const carried = new Set(edits.paths);
-			const changed = yield* git.workingChanges(dir, { relative: true }).pipe(Effect.mapError(fail("replay-edits")));
+			const changed = yield* git
+				.workingChanges(dir, { relative: true })
+				.pipe(noRenames, Effect.mapError(fail("replay-edits")));
 			const exclude = changed
 				.filter((entry) => !carried.has(entry))
 				.map((entry) => escapePattern(entry.replace(/\/$/, "")));
