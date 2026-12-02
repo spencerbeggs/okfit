@@ -20,11 +20,11 @@ sources:
     title: repositoryTrustFor, the one place a bundle's placement grants the consumer's trust or seals a checkout.
 generated:
   by: okfit/claude-code
-  at: 2026-12-02T16:28:19Z
+  at: 2026-12-02T20:38:08Z
 status: stable
 x-okfit-integrity:
   generated:
-    body: 8b27b761cadf343a
+    body: 398bfae93d7d9101
   verified:
     by: human:spencer
     at: 2026-11-30T20:02:35Z
@@ -74,7 +74,9 @@ one resolver replaced them.
   lets a GitHub Actions checkout, whose credentials arrive through `includeIf`,
   be read. Only what no pin reaches is refused, naming the keys: an include the
   kit cannot follow (a target inside a work tree, a cycle, a chain deeper than
-  git's limit, an unreadable file) and `core.sshCommand`.
+  git's limit, an unreadable file) and `core.sshCommand`. The refusal stands (exit 3); for an include its
+  message adds one remedy, to move the include's target outside the work tree or
+  remove the include, and never prints the target.
 - **Strict unless the code knows the repository is the consumer's.** Every
   bundle-repository read (`inBundleRepository` in `@okfit/profiles`) runs under
   the strict allow-list by default; it takes the pin form only inside a scope a
