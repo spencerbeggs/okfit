@@ -1,7 +1,7 @@
 ---
 type: Decision
 title: Git inside a mounted checkout runs untrusted and acts only on a config it can vouch for
-description: "Every git command okfit runs inside an existing checkout uses the kit's untrusted mode, and a checkout whose local git config holds any key outside an allow-list of what git writes for a clone, submodule or sparse checkout is skipped as local-config; the origin must equal the configured URL, nothing recurses into nested submodules and ext:: and fd:: URLs are refused. okfit bundles submit runs the same allow-list first, and adds signing config from global and system scope only. The consumer's own repository is read in the mode's pin form, which refuses only includes and core.sshCommand."
+description: "Every git command okfit runs inside an existing checkout uses the kit's untrusted mode, and a checkout whose local git config holds any key outside an allow-list of what git writes for a clone, submodule or sparse checkout is skipped as local-config; the origin must equal the configured URL, nothing recurses into nested submodules and ext:: and fd:: URLs are refused. okfit bundles submit runs the same allow-list first, and adds signing config from global and system scope only. Reads are strict unless the code knows the repository is the consumer's own, which is read in the mode's pin form (only includes and core.sshCommand refused); a local address is refused before any clone."
 tags:
   - security
   - architecture
@@ -15,16 +15,16 @@ sources:
   - resource: ../../packages/engine/src/mounts/run.ts
     title: How a checkout the boundary resolver refused gets no git command at all.
   - resource: ../../packages/profiles/src/RepositoryGit.ts
-    title: inConsumerRepository (the pin form, the consumer's own repository) and inDeclaredCheckout (strict).
-  - resource: ../../packages/engine/src/config/checkoutReads.ts
-    title: How a bundle in a declared checkout gets the strict mode back around the consumer-side reads.
+    title: inBundleRepository (strict by default, pin when granted), asConsumerRepository, asDeclaredCheckout and RepositoryConfigRefusedError.
+  - resource: ../../packages/engine/src/config/repositoryTrust.ts
+    title: repositoryTrustFor, the one place a bundle's placement grants the consumer's trust or seals a checkout.
 generated:
   by: okfit/claude-code
-  at: 2026-12-02T01:31:58Z
+  at: 2026-12-02T02:22:31Z
 status: stable
 x-okfit-integrity:
   generated:
-    body: 222d711875235234
+    body: b6d00e1d8ee59558
   verified:
     by: human:spencer
     at: 2026-11-30T20:02:35Z
@@ -61,21 +61,32 @@ one resolver replaced them.
   worktree config to the kit's own allow-list and refuses one with any other key
   (`GitCommandError`, `kind: "refused"`, `reason: "repository-config"`, the key
   names in `keys`, never values); a remote or submodule address must be a
-  network one. okfit's own list (`ALLOWED_KEYS`) stays and runs first, so a
-  checkout is held to both, and either refusal skips it as `local-config` (or,
-  in submit, refuses it as `untrusted-config`; a local origin is `local-remote`).
-  Ordinary repositories carry keys neither list admits (a commit template, an
-  editor extension's branch notes, a tool's own section), so the consumer's own
-  repository is read with `repositoryConfig: "pin"` (`inConsumerRepository` in
-  `@okfit/profiles`): the pins still keep every program its config names from
-  running, and only what no pin reaches is refused, naming the keys: an
-  `include.*` or `includeIf.*` directive, whose condition can switch on in
-  another context, and `core.sshCommand`. A bundle that sits in a declared
-  checkout gets the strict mode back around the same reads (`inDeclaredCheckout`,
-  which the kit lets no nested pin scope relax), and so does submit's
-  regeneration of its replay worktree. A checkout cloned from a local path or
-  `file://` URL is therefore cloned but skipped `local-config`
-  (`remote.origin.url`) from then on.
+  network one. Both lists apply to a checkout: okfit's listing
+  (`ALLOWED_KEYS`) is the first git call okfit makes there, the kit's runs before
+  every spawn, and either refusal skips the checkout as `local-config` (or, in
+  submit, refuses it as `untrusted-config`; a local origin is `local-remote`).
+  Ordinary repositories carry keys the strict list refuses (a commit template,
+  `fetch.recurseSubmodules`, a tool's own section), so the consumer's own
+  repository is read with `repositoryConfig: "pin"`: the pins still keep every
+  program its config names from running, and only what no pin reaches is
+  refused, naming the keys: an `include.*` or `includeIf.*` directive, whose
+  condition can switch on in another context, and `core.sshCommand`.
+- **Strict unless the code knows the repository is the consumer's.** Every
+  bundle-repository read (`inBundleRepository` in `@okfit/profiles`) runs under
+  the strict allow-list by default; it takes the pin form only inside a scope a
+  caller granted with `asConsumerRepository`, and a caller grants it only for a
+  bundle the resolver placed in no declared checkout (`repositoryTrustFor`, from
+  the entry or the own-bundle placement). A read reached with no entry, or a
+  grant forgotten, therefore fails closed. A declared checkout's bundle, and
+  submit's replay worktree, are sealed strict (`asDeclaredCheckout`), which no
+  nested grant relaxes. A refusal reaches the user as okfit's
+  `RepositoryConfigRefusedError`, its keys redacted, never as the kit's raw text.
+- **A local address is refused before anything is written.** A checkout okfit
+  would clone, initialise or add from a local path or `file://` URL would name
+  it as `remote.origin.url`, which the strict mode refuses, so `bundles mount`
+  skips it `local-config` before the clone or the submodule step; nothing is
+  cloned, registered or staged. A local repository is reached through the
+  user's own `url.<base>.insteadOf` instead.
 - **No superproject command descends into a checkout.** `git status`, `git diff` of the work tree and
   anything else that walks gitlinks run the nested repositories' own programs (`core.fsmonitor`, a
   `post-index-change` hook), including a checkout this run skipped, and it happens in the consumer's
