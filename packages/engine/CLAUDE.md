@@ -207,6 +207,12 @@ src/
                                   strict UTF-8; BOM and the file's first newline; a refused read is a `skip` answer,
                                   symlink-escape or changed-during-read), Newline, withNewline, toLf
     run.ts                        -- SkipReason, SyncMode/Options/Result, runSync
+  submit/
+    inflight.ts               -- InFlightRecord (`okfit-submit.json` in the checkout's git directory, version 2; reads version 1),
+                                  InFlightEntry, InFlightFile, InFlightRecordError
+    lock.ts                    -- withCheckoutLock (`okfit-settle.lock` in the git directory: exclusive create, token-checked
+                                  release, serialised takeover of a stale lock), CheckoutBusy, CheckoutLockProcess (the pid and
+                                  is-running seam a front end provides; the default takes over by age alone)
   init/
     scaffold.ts                   -- CONFIG_RELATIVE_PATH, ScaffoldOptions, ScaffoldFile,
                                       configValue, targetPaths, files (pure/Effect-typed, no process);

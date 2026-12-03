@@ -64,8 +64,8 @@ const EntryV2 = Schema.Struct({
 	state: Schema.Literals(["open", "needs-resolution"]),
 	reason: Schema.OptionFromNullOr(Schema.String),
 	conflictPaths: Schema.Array(Schema.String),
-	repairs: Schema.Number,
-	requeues: Schema.Number,
+	repairs: Schema.Natural,
+	requeues: Schema.Natural,
 });
 
 const Envelope = Schema.fromJsonString(
@@ -112,7 +112,7 @@ export class InFlightRecord extends Context.Service<
 							: Effect.fail(fail(file, `cannot read the in-flight record: ${cause.message}`)),
 					),
 				);
-				if (Option.isNone(text)) return { entries: [], conflicted: [] } as InFlightFile;
+				if (Option.isNone(text)) return { entries: [], conflicted: [] };
 				const envelope = yield* Schema.decodeUnknownEffect(Envelope)(text.value).pipe(
 					Effect.mapError(() => fail(file, "the in-flight record is not a { version, entries } JSON document")),
 				);
@@ -137,13 +137,13 @@ export class InFlightRecord extends Context.Service<
 							}),
 						),
 						conflicted: [],
-					} as InFlightFile;
+					};
 				}
 				const entries = yield* Schema.decodeUnknownEffect(EntriesV2)(envelope.entries).pipe(Effect.mapError(malformed));
 				const conflicted = yield* Schema.decodeUnknownEffect(Conflicted)(envelope.conflicted ?? []).pipe(
 					Effect.mapError(malformed),
 				);
-				return { entries, conflicted } as InFlightFile;
+				return { entries, conflicted };
 			});
 
 			const write = Effect.fn("InFlightRecord.write")(function* (gitDir: string, value: InFlightFile) {

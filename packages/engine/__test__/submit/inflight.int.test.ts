@@ -137,4 +137,32 @@ describe("InFlightRecord", () => {
 			}),
 		),
 	);
+
+	it.effect("a hostile record's counts are refused: negative, fractional, huge, or a string", () =>
+		withDir("okfit-inflight-", (dir) =>
+			Effect.gen(function* () {
+				const encoded = {
+					...v1,
+					pushedCommit: null,
+					state: "open",
+					reason: null,
+					conflictPaths: [],
+					repairs: 0,
+					requeues: 0,
+				};
+				for (const hostile of [-1, 1.5, 1e308, "9".repeat(400), "3"]) {
+					for (const key of ["repairs", "requeues"]) {
+						yield* Effect.promise(() =>
+							writeFile(
+								join(dir, "okfit-submit.json"),
+								JSON.stringify({ version: 2, entries: [{ ...encoded, [key]: hostile }], conflicted: [] }),
+							),
+						);
+						const error = yield* run((r) => r.read(dir)).pipe(Effect.flip);
+						assert.strictEqual(error._tag, "InFlightRecordError");
+					}
+				}
+			}),
+		),
+	);
 });
