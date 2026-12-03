@@ -260,6 +260,7 @@ const MISPLACED_KEYS = [
 	["bundle_set", "knowledge repository's root okfit.toml"],
 	["contribute", "knowledge repository's root okfit.toml"],
 	["submit", "consumer's config (the project's okfit.toml)"],
+	["settle", "consumer's config (the project's okfit.toml)"],
 ] as const;
 
 const narrower = (a: Access, b: Access): Access => (a === "read" || b === "read" ? "read" : "read-write");

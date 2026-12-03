@@ -68,14 +68,15 @@ export interface HeadChecks {
 }
 
 /**
- * A check's name as okfit may print it: control characters (and line and paragraph separators) become `?`, so it is one
- * line, and at most 80 characters. A check name is repository-controlled text, so nothing else from a check is ever
+ * A check's name as okfit may print it: control characters, format characters (bidirectional overrides, zero-width
+ * characters) and line and paragraph separators become `?`, so it is one line that reads as it is stored, and at most
+ * 80 code points. A check name is repository-controlled text, so nothing else from a check is ever
  * shown. Pure.
  *
  * @public
  */
 export const checkName = (raw: string): string =>
-	Array.from(raw.replace(/[\p{Cc}\p{Zl}\p{Zp}]/gu, "?"))
+	Array.from(raw.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, "?"))
 		.slice(0, 80)
 		.join("");
 

@@ -1,5 +1,6 @@
 import { AtomicFile } from "@effected/files";
 import { Context, Effect, FileSystem, Layer, Option, Path, Schema } from "effect";
+import { OBJECT_ID } from "./edits.js";
 
 /**
  * The in-flight record could not be read or written: the path, and why.
@@ -49,11 +50,21 @@ export interface InFlightFile {
 	readonly conflicted: ReadonlyArray<string>;
 }
 
+/**
+ * A local commit as the record may hold it: `""` (the entry's edits are working changes) or a full object id. Anything
+ * else (a ref name, an option-like string) fails the decode, so no reader ever hands git a record value as a name.
+ */
+const LocalCommit = Schema.String.check(
+	Schema.makeFilter((text) => text === "" || OBJECT_ID.test(text), {
+		expected: "an empty string or a full object id",
+	}),
+);
+
 const EntryV1 = Schema.Struct({
 	topic: Schema.String,
 	branch: Schema.String,
 	pr: Schema.OptionFromNullOr(Schema.Number),
-	localCommit: Schema.String,
+	localCommit: LocalCommit,
 	paths: Schema.Array(Schema.String),
 	submittedAt: Schema.String,
 });

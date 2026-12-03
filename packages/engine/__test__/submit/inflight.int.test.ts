@@ -10,7 +10,7 @@ const entry = {
 	topic: "fix-a",
 	branch: "okf/fix-a",
 	pr: Option.some(7),
-	localCommit: "abc123",
+	localCommit: "a".repeat(40),
 	paths: ["kb/a.md"],
 	submittedAt: "2026-12-01T00:00:00Z",
 	pushedCommit: Option.none<string>(),
@@ -25,7 +25,7 @@ const v1 = {
 	topic: "fix-a",
 	branch: "okf/fix-a",
 	pr: 7,
-	localCommit: "abc123",
+	localCommit: "a".repeat(40),
 	paths: ["kb/a.md"],
 	submittedAt: "2026-12-01T00:00:00Z",
 };
@@ -113,6 +113,47 @@ describe("InFlightRecord", () => {
 					yield* Effect.promise(() => writeFile(join(dir, "okfit-submit.json"), text));
 					const error = yield* run((r) => r.read(dir)).pipe(Effect.flip);
 					assert.strictEqual(error._tag, "InFlightRecordError");
+				}
+			}),
+		),
+	);
+
+	it.effect("a local commit that is neither empty nor an object id fails the decode, as malformed", () =>
+		withDir("okfit-inflight-", (dir) =>
+			Effect.gen(function* () {
+				for (const localCommit of ["--output=/tmp/x", "refs/heads/main", "HEAD~1", "abc123", "A".repeat(40)]) {
+					for (const version of [1, 2]) {
+						const raw =
+							version === 1
+								? { ...v1, localCommit }
+								: {
+										...v1,
+										localCommit,
+										pushedCommit: null,
+										state: "open",
+										reason: null,
+										conflictPaths: [],
+										repairs: 0,
+										requeues: 0,
+									};
+						yield* Effect.promise(() =>
+							writeFile(join(dir, "okfit-submit.json"), JSON.stringify({ version, entries: [raw], conflicted: [] })),
+						);
+						const error = yield* run((r) => r.read(dir)).pipe(Effect.flip);
+						assert.strictEqual(error._tag, "InFlightRecordError", `${version} ${localCommit}`);
+						assert.include(error.message, "malformed");
+					}
+				}
+				// Control: the same record with an object id, and with an empty one, decodes.
+				for (const localCommit of ["", "b".repeat(40), "c".repeat(64)]) {
+					yield* Effect.promise(() =>
+						writeFile(
+							join(dir, "okfit-submit.json"),
+							JSON.stringify({ version: 1, entries: [{ ...v1, localCommit }] }),
+						),
+					);
+					const back = yield* run((r) => r.read(dir));
+					assert.strictEqual(back.entries[0]?.localCommit, localCommit);
 				}
 			}),
 		),

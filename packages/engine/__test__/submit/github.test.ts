@@ -127,6 +127,12 @@ describe("checkName", () => {
 	it("leaves an ordinary name alone", () => {
 		assert.strictEqual(checkName("Validate / lint"), "Validate / lint");
 	});
+
+	it("replaces format characters: a bidirectional override and a zero-width space", () => {
+		const name = checkName("lint\u202Etxt.exe\u200Bok");
+		assert.strictEqual(name, "lint?txt.exe?ok");
+		assert.notMatch(name, /\p{Cf}/u);
+	});
 });
 
 describe("SubmitGitHub.headChecks", () => {
