@@ -21,19 +21,21 @@ sources:
 generated:
   by: okfit/claude-code
   at: 2026-12-03T22:31:31Z
-status: draft
+status: stable
 x-okfit-integrity:
   generated:
     body: 8d8c860fa41233ac
   verified:
     by: human:spencer
-    at: 2026-12-03T07:39:15Z
-    content: 81e90a793b008e2a
+    at: 2026-12-03T23:14:45Z
+    content: 2473d9556b5bfaef
 verified:
   - by: human:spencer
     at: 2026-12-03T01:17:02Z
   - by: human:spencer
     at: 2026-12-03T07:39:15Z
+  - by: human:spencer
+    at: 2026-12-03T23:14:45Z
 ---
 
 # A PreToolUse guard denies agent writes into a read-only checkout, from a bundled Node script that caches the CLI's answer

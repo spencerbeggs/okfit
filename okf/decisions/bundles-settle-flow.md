@@ -36,10 +36,17 @@ sources:
 generated:
   by: okfit/claude-code
   at: 2026-12-03T22:31:31Z
-status: draft
+status: stable
 x-okfit-integrity:
   generated:
     body: 583b52a82a5a5091
+  verified:
+    by: human:spencer
+    at: 2026-12-03T23:14:39Z
+    content: e94642a9549f5d36
+verified:
+  - by: human:spencer
+    at: 2026-12-03T23:14:39Z
 ---
 
 # okfit bundles settle follows each submitted pull request until it lands, repairing it by a lease-guarded rebuild and handing real conflicts to the agent

@@ -23,11 +23,13 @@ x-okfit-integrity:
     body: 48a4612043940cd1
   verified:
     by: human:spencer
-    at: 2026-11-30T20:02:32Z
-    content: 1fcc1815272772c8
+    at: 2026-12-03T23:14:35Z
+    content: 3c6224032aeffa0b
 verified:
   - by: human:spencer
     at: 2026-11-30T20:02:32Z
+  - by: human:spencer
+    at: 2026-12-03T23:14:35Z
 ---
 
 # mount holds a submodule's pin, update moves and stages it, and okfit never commits in the consumer repository
