@@ -411,6 +411,26 @@ layer(switchFlakyPlatform)("submitCheckouts: updating a marked entry", (it) => {
 		}).pipe(Effect.provide(github.layer));
 	});
 
+	it.effect("--check with an unfinished update move is refused as unsettled, and writes nothing", () => {
+		const github = fakeGitHub();
+		return Effect.gen(function* () {
+			const world = yield* makeWorld();
+			yield* failedMove(world, github);
+			assert.lengthOf((yield* readRecord(world)).retired, 1);
+			const before = recordText(world);
+			const head = yield* git(world, ["rev-parse", "HEAD"]);
+			const outcome = only(yield* submitCheckouts(yield* world.set, optionsFor("", { check: true, title: "" })));
+			assert.deepStrictEqual(outcome, {
+				_tag: "Refused",
+				checkout: "kb",
+				code: "unsettled",
+				message: REASONS.unfinished,
+			});
+			assert.strictEqual(recordText(world), before, "a --check run writes no record");
+			assert.strictEqual(yield* git(world, ["rev-parse", "HEAD"]), head);
+		}).pipe(Effect.provide(github.layer));
+	});
+
 	it.effect("a failed move after the push, then the pull request merges: a submit of another topic goes out", () => {
 		const github = fakeGitHub();
 		return Effect.gen(function* () {

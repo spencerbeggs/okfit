@@ -130,7 +130,12 @@ export type SettleReport =
 			readonly message: string;
 	  };
 
-/** The fixed reasons settle records and reports: okfit's own text, one per cause. */
+/**
+ * The fixed reasons settle records and reports: okfit's own text, one per cause. A front end prints a reason only when
+ * it equals one of these values, since the record a reason is read from is not trusted.
+ *
+ * @public
+ */
 export const REASONS = {
 	conflict: "the change conflicts with the followed branch; the clashing files hold conflict markers",
 	notCarried: "the change no longer applies on the followed branch; the clashing files hold conflict markers",

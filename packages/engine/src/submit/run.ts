@@ -469,6 +469,8 @@ export const submitCheckouts = Effect.fn("okfit/submit/submitCheckouts")(functio
 					);
 
 				if (options.check) {
+					// An earlier update's checkout move is unfinished: a real submit is refused for it, so the check says so.
+					if (inflight.retired.length > 0) return yield* refused(name, "unsettled", REASONS.unfinished);
 					const markers = yield* readConflicted(dir, inflight.conflicted);
 					if (markers.unresolved.length > 0) return yield* refuseUnresolved(markers.unresolved);
 					const marked = entries.find((entry) => entry.state === "needs-resolution" && entry.topic !== options.topic);

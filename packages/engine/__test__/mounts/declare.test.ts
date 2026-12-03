@@ -258,11 +258,11 @@ describe("validateDeclaration: refusals leave a config the engine would accept u
 		),
 	);
 
-	it.effect("add, mount, submit and update are reserved names", () =>
+	it.effect("add, mount, settle, submit and update are reserved names", () =>
 		withDir("okfit-declare-", (dir) =>
 			Effect.gen(function* () {
 				yield* writeTree(dir, { "okfit.toml": PROJECT });
-				for (const name of ["add", "mount", "submit", "update"]) {
+				for (const name of ["add", "mount", "settle", "submit", "update"]) {
 					const error = yield* refusalOf(dir, { name });
 					if (error instanceof DeclareCheckoutError) assert.strictEqual(error.code, "name-reserved", name);
 					else assert.fail("expected a DeclareCheckoutError");
