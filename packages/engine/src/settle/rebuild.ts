@@ -5,22 +5,21 @@ import { PullRequest } from "@effected/github";
 import type { FileSystem, Path } from "effect";
 import { Effect, Option } from "effect";
 import type { MountGitError } from "../mounts/plumbing.js";
-import { bundleRootsOf, failWith, inCheckout, isGenerated, underRoots, withBaseTree } from "../submit/edits.js";
+import {
+	OBJECT_ID,
+	bundleRootsOf,
+	failWith,
+	inCheckout,
+	isGenerated,
+	underRoots,
+	withBaseTree,
+} from "../submit/edits.js";
 import type { InFlightEntry } from "../submit/inflight.js";
 import type { SubmitInvalid, SubmitNothing, SubmitOutsideRoots, SubmitSigningTimeout } from "../submit/publish.js";
 import { REPLAY_PREFIX, commitTree } from "../submit/publish.js";
 import type { TreeVerdict } from "../submit/verifyTree.js";
 import type { SettleJob } from "./change.js";
-import {
-	OBJECT_ID,
-	assertAllowed,
-	dropTracking,
-	entryPatch,
-	fetchTip,
-	refusal,
-	trackingRef,
-	validateEntry,
-} from "./change.js";
+import { assertAllowed, dropTracking, entryPatch, fetchTip, refusal, trackingRef, validateEntry } from "./change.js";
 
 /**
  * What rebuilding an entry's change on the moved base came to.
@@ -64,6 +63,12 @@ const isOurs = (job: SettleJob, entry: InFlightEntry, info: PullRequestInfo): bo
  * Every git call here runs with the checkout's replace refs, grafts file and commit-graph off (`inCheckout`), so none
  * of them can answer for a commit's parents. A parent that does not exist is the only failure that means "no parent";
  * any other stays a typed error.
+ *
+ * It is also the check that the checkout holds the real `commit`: the ancestry count runs first, and git's
+ * symmetric-difference walk (`rev-list --left-right base...commit`) checks each starting object's bytes against its id,
+ * so a forged loose object planted under `commit`'s name fails it (`hash mismatch`, a typed error). `rev-parse` of a
+ * parent, `git log` and `cat-file` do not check (probed, git 2.56): every read of `commit`'s message or parents runs
+ * after this, and the kit has no raw object read to verify them from the bytes themselves.
  */
 const isOneCommitBeyond = (job: SettleJob, tree: string, commit: string, base: string) =>
 	Effect.gen(function* () {
@@ -79,8 +84,9 @@ const isOneCommitBeyond = (job: SettleJob, tree: string, commit: string, base: s
 						: Effect.fail(error),
 				),
 			);
-		if (!(yield* resolves(`${commit}^1`)) || (yield* resolves(`${commit}^2`))) return false;
-		return (yield* git.aheadBehind(tree, base, commit)).behind === 1;
+		// First: the walk that verifies `commit`'s bytes (above), before anything reads its parents.
+		if ((yield* git.aheadBehind(tree, base, commit)).behind !== 1) return false;
+		return (yield* resolves(`${commit}^1`)) && !(yield* resolves(`${commit}^2`));
 	}).pipe(inCheckout, Effect.mapError(failWith(job.checkout, job.dir, tree, "lease-shape")));
 
 /**
@@ -130,6 +136,8 @@ const leasePush = (job: SettleJob, entry: InFlightEntry, pushed: string, tree: s
 		// The branch is okfit's own only if it is one commit on history the followed branch already holds, and that
 		// commit is one okfit's submit made for this topic (the namespace comes from a config file an agent can edit).
 		if (!(yield* isOneCommitBeyond(job, tree, pushed, base))) return foreign(pushed);
+		// `git log` does not check the commit's bytes against its id: this read is trusted only because the shape check
+		// above verified them (`isOneCommitBeyond`). Keep it after that check.
 		const replaced = yield* git
 			.commitInfo(tree, pushed)
 			.pipe(inCheckout, Effect.mapError(failWith(job.checkout, job.dir, tree, "lease-message")));
@@ -223,17 +231,17 @@ export const rebuildEntry = (
 		return yield* withBaseTree(
 			pinned,
 			`${REPLAY_PREFIX}${entry.topic}`,
-			(tree): Effect.Effect<RebuildResult, RebuildError, RebuildServices> =>
+			// `base` is the commit the tree is built on, as okfit resolved it: the shape check measures against this id.
+			(tree, base): Effect.Effect<RebuildResult, RebuildError, RebuildServices> =>
 				Effect.gen(function* () {
 					const inTree = (operation: string) => failWith(job.checkout, job.dir, tree, operation);
 					// The branch as it stands now, and the message okfit gave its commit.
 					const tip = yield* fetchTip(job, tree, entry.branch);
 					if (Option.isNone(tip)) return { _tag: "NotOpen" } as const satisfies RebuildResult;
 					if (tip.value !== pushed) return foreign(tip.value);
-					// The commit the tree is built on, as okfit captured it: the shape check measures against this id.
-					const base = yield* git
-						.revParse(tree, "HEAD")
-						.pipe(inCheckout, Effect.mapError(failWith(job.checkout, job.dir, tree, "base")));
+					// Before the message is read: the shape check verifies the commit's bytes (`git log` does not), and a branch
+					// that is not okfit's shape is answered before anything is built.
+					if (!(yield* isOneCommitBeyond(job, tree, pushed, base))) return foreign(pushed);
 					const { message } = yield* git
 						.commitInfo(tree, pushed)
 						.pipe(inCheckout, Effect.mapError(inTree("commit-info")));

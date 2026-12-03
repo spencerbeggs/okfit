@@ -3,13 +3,16 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { assert, layer } from "@effect/vitest";
+import { Git, GitCommandError } from "@effected/git";
 import { GitFixture } from "@effected/git/testing";
 import { PullRequestInfo } from "@effected/github";
 import { Effect, Option } from "effect";
 import { submitCheckouts } from "../../src/submit/index.js";
+import type { SettleWorld } from "../utils/settleWorld.js";
 import {
 	POLICY,
 	forgeCommitGraph,
+	forgeLooseObject,
 	jobFor,
 	okfitMessage,
 	plantReplacement,
@@ -20,6 +23,33 @@ import {
 import { NOTE, fakeGitHub, makeWorld, optionsFor, submitPlatform, upstreamAdds } from "../utils/submitWorld.js";
 
 const MOVE = { "alpha/index.md": "# changed upstream\n" };
+
+/**
+ * Force-pushes to the remote `branch` a merge of two commits main already holds (its tip and the one before), so it is
+ * exactly one commit beyond main by count alone, carrying an okfit trailer for `fix-a`: only the parent check refuses
+ * it. Its sha.
+ */
+const mergeOnBranch = (world: SettleWorld, branch: string) =>
+	Effect.gen(function* () {
+		const other = join(world.dir, "merger");
+		yield* GitFixture.git(world.dir, ["clone", "-q", world.remote.path, other]);
+		const tip = (yield* GitFixture.git(other, ["rev-parse", "origin/main"])).trim();
+		const root = (yield* GitFixture.git(other, ["rev-parse", "origin/main~1"])).trim();
+		const merge = (yield* GitFixture.git(other, [
+			"commit-tree",
+			`${tip}^{tree}`,
+			"-p",
+			tip,
+			"-p",
+			root,
+			"-m",
+			"merge",
+			"-m",
+			"Okfit-Topic: fix-a",
+		])).trim();
+		yield* GitFixture.git(other, ["push", "-q", "-f", "origin", `${merge}:refs/heads/${branch}`]);
+		return merge;
+	});
 
 /** Points the entry, and the fake pull request, at `sha` as the pushed commit. */
 const pointAt = (github: ReturnType<typeof fakeGitHub>, entry: Parameters<typeof rebuild>[2], sha: string) => {
@@ -80,24 +110,7 @@ layer(submitPlatform)("rebuildEntry, the branch's name and shape", (it) => {
 			const world = yield* makeWorld();
 			const entry = yield* submittedEntry(world, github);
 			yield* upstreamAdds(world, MOVE);
-			// A merge of two commits main already holds, so it is exactly one commit beyond main by count alone.
-			const other = join(world.dir, "merger");
-			yield* GitFixture.git(world.dir, ["clone", "-q", world.remote.path, other]);
-			const tip = (yield* GitFixture.git(other, ["rev-parse", "origin/main"])).trim();
-			const root = (yield* GitFixture.git(other, ["rev-parse", "origin/main~1"])).trim();
-			const merge = (yield* GitFixture.git(other, [
-				"commit-tree",
-				`${tip}^{tree}`,
-				"-p",
-				tip,
-				"-p",
-				root,
-				"-m",
-				"merge",
-				"-m",
-				"Okfit-Topic: fix-a",
-			])).trim();
-			yield* GitFixture.git(other, ["push", "-q", "-f", "origin", `${merge}:refs/heads/${entry.branch}`]);
+			const merge = yield* mergeOnBranch(world, entry.branch);
 			const recorded = pointAt(github, entry, merge);
 			const result = yield* rebuild(github, yield* jobFor(world), recorded);
 			assert.deepStrictEqual(result, { _tag: "Foreign", head: merge });
@@ -144,23 +157,7 @@ layer(submitPlatform)("rebuildEntry, the branch's name and shape", (it) => {
 			const world = yield* makeWorld();
 			const entry = yield* submittedEntry(world, github);
 			yield* upstreamAdds(world, MOVE);
-			const other = join(world.dir, "merger");
-			yield* GitFixture.git(world.dir, ["clone", "-q", world.remote.path, other]);
-			const tip = (yield* GitFixture.git(other, ["rev-parse", "origin/main"])).trim();
-			const root = (yield* GitFixture.git(other, ["rev-parse", "origin/main~1"])).trim();
-			const merge = (yield* GitFixture.git(other, [
-				"commit-tree",
-				`${tip}^{tree}`,
-				"-p",
-				tip,
-				"-p",
-				root,
-				"-m",
-				"merge",
-				"-m",
-				"Okfit-Topic: fix-a",
-			])).trim();
-			yield* GitFixture.git(other, ["push", "-q", "-f", "origin", `${merge}:refs/heads/${entry.branch}`]);
+			const merge = yield* mergeOnBranch(world, entry.branch);
 			const recorded = pointAt(github, entry, merge);
 			const job = yield* jobFor(world);
 			yield* GitFixture.git(world.checkout, [
@@ -249,6 +246,87 @@ layer(submitPlatform)("rebuildEntry, the branch's name and shape", (it) => {
 			assert.strictEqual(outcomes[0]?._tag, "Submitted", JSON.stringify(outcomes));
 			const submitted = yield* GitFixture.git(world.remote.path, ["ls-tree", "-r", "--name-only", "okf/fix-b"]);
 			assert.notInclude(submitted, "NOTES.txt", "the submitted tree holds the planted file");
+		}).pipe(Effect.provide(github.layer));
+	});
+	it.effect(
+		"a forged loose object under the branch's commit cannot pass for okfit's (control: git log reads the forgery)",
+		() => {
+			const github = fakeGitHub();
+			return Effect.gen(function* () {
+				const world = yield* makeWorld();
+				const entry = yield* submittedEntry(world, github);
+				const original = entry.pushedCommit._tag === "Some" ? entry.pushedCommit.value : "";
+				const other = join(world.dir, "forger");
+				yield* GitFixture.git(world.dir, ["clone", "-q", world.remote.path, other]);
+				// What the remote really holds: okfit's shape (one commit on main), but a person's message, no trailer.
+				const real = (yield* GitFixture.git(other, [
+					"commit-tree",
+					`${original}^{tree}`,
+					"-p",
+					`${original}^`,
+					"-m",
+					"a person's rewrite",
+				])).trim();
+				yield* GitFixture.git(other, ["push", "-q", "-f", "origin", `${real}:refs/heads/${entry.branch}`]);
+				// What the checkout claims it is: the same tree and parent, with okfit's own message and trailer.
+				const forged = (yield* GitFixture.git(other, [
+					"commit-tree",
+					`${original}^{tree}`,
+					"-p",
+					`${original}^`,
+					...["-m", "Edit for fix-a", "-m", "Okfit-Topic: fix-a"],
+				])).trim();
+				const recorded = pointAt(github, entry, real);
+				yield* upstreamAdds(world, MOVE);
+				const job = yield* jobFor(world);
+				yield* forgeLooseObject(world, other, forged, real);
+				const believed = yield* GitFixture.git(world.checkout, ["log", "-1", "--format=%B", real]);
+				assert.include(believed, "Okfit-Topic: fix-a", "control: git log reads the forged bytes under the name");
+				const exit = yield* Effect.exit(rebuild(github, job, recorded));
+				assert.isTrue(
+					exit._tag === "Failure" || exit.value._tag === "Foreign",
+					`the forgery passed: ${JSON.stringify(exit)}`,
+				);
+				assert.strictEqual(yield* world.remote.head(entry.branch), real, "not pushed");
+			}).pipe(Effect.provide(github.layer));
+		},
+	);
+
+	it.effect("a parent check that fails for another reason is a typed error, and nothing is pushed", () => {
+		const github = fakeGitHub();
+		return Effect.gen(function* () {
+			const world = yield* makeWorld();
+			const entry = yield* submittedEntry(world, github);
+			const pushed = entry.pushedCommit._tag === "Some" ? entry.pushedCommit.value : "";
+			yield* upstreamAdds(world, MOVE);
+			const job = yield* jobFor(world);
+			let asked = 0;
+			const error = yield* Effect.flip(
+				rebuild(github, job, entry).pipe(
+					Effect.updateService(Git, (git) => ({
+						...git,
+						revParse: (cwd, ref) =>
+							ref === `${pushed}^2`
+								? Effect.suspend(() => {
+										asked++;
+										return Effect.fail(
+											GitCommandError.make({
+												kind: "failed",
+												args: ["rev-parse", "--verify", ref],
+												cwd,
+												exitCode: 128,
+												stderr: "fatal: unable to read tree object\n",
+											}),
+										);
+									})
+								: git.revParse(cwd, ref),
+					})),
+				),
+			);
+			assert.isAbove(asked, 0, "the second-parent read ran");
+			assert.strictEqual(error._tag, "MountGitError");
+			if (error._tag === "MountGitError") assert.strictEqual(error.operation, "lease-shape");
+			assert.strictEqual(yield* world.remote.head(entry.branch), pushed, "not pushed");
 		}).pipe(Effect.provide(github.layer));
 	});
 });

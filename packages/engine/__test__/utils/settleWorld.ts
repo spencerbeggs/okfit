@@ -1,5 +1,7 @@
+import { execFileSync } from "node:child_process";
 import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { deflateSync } from "node:zlib";
 import { Git } from "@effected/git";
 import { GitFixture } from "@effected/git/testing";
 import type { PullRequest } from "@effected/github";
@@ -195,4 +197,35 @@ export const forgeCommitGraph = (world: SettleWorld, commit: string) =>
 		}
 		if (!forged) return yield* Effect.die("the commit is not in the commit-graph");
 		writeFileSync(file, bytes);
+	});
+
+/**
+ * Plants, in the checkout, `ref` (a name git's short-name lookup ranks above `refs/remotes/origin/main`, such as
+ * `refs/tags/origin/main`) at a commit on the remote's `main` that also holds `NOTES.txt`, outside every bundle root.
+ * Returns the planted commit's sha.
+ */
+export const plantShortName = (world: SettleWorld, ref: string) =>
+	Effect.gen(function* () {
+		const other = join(world.dir, `planter-${ref.replace(/\//g, "-")}`);
+		yield* GitFixture.git(world.dir, ["clone", "-q", world.remote.path, other]);
+		writeFileSync(join(other, "NOTES.txt"), "planted\n");
+		yield* GitFixture.git(other, ["add", "NOTES.txt"]);
+		yield* GitFixture.git(other, ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "planted"]);
+		const sha = (yield* GitFixture.git(other, ["rev-parse", "HEAD"])).trim();
+		yield* GitFixture.git(world.checkout, ["fetch", "-q", other, `+refs/heads/main:${ref}`]);
+		rmSync(other, { recursive: true, force: true });
+		return sha;
+	});
+
+/**
+ * Plants a forged loose object in the checkout under `target`'s name (a commit the checkout does not hold yet): the
+ * bytes of the commit `forged` from the clone `from`, which git's object store then returns for `target` without
+ * checking them against the name. A fetch that brings `target` then keeps the forgery, since the object is "present".
+ */
+export const forgeLooseObject = (world: SettleWorld, from: string, forged: string, target: string) =>
+	Effect.sync(() => {
+		const raw = execFileSync("git", ["-C", from, "cat-file", "commit", forged]);
+		const dir = join(world.checkout, ".git", "objects", target.slice(0, 2));
+		mkdirSync(dir, { recursive: true });
+		writeFileSync(join(dir, target.slice(2)), deflateSync(Buffer.concat([Buffer.from(`commit ${raw.length}\0`), raw])));
 	});

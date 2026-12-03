@@ -3,7 +3,7 @@ import type { Effect } from "effect";
 import { Effect as E, FileSystem, Option, Path } from "effect";
 import type { BundleSet, CheckoutEntry } from "../config/set.js";
 import { MountGitError, escapePattern, refusedConfigKeys } from "../mounts/plumbing.js";
-import { bundleRootsOf, failWith, inCheckout, untrustedConfigError } from "../submit/edits.js";
+import { OBJECT_ID, bundleRootsOf, failWith, inCheckout, untrustedConfigError } from "../submit/edits.js";
 import type { InFlightEntry } from "../submit/inflight.js";
 import type { SubmitPolicy } from "../submit/policy.js";
 import { isTopic } from "../submit/policy.js";
@@ -32,9 +32,6 @@ export interface SettleJob {
 	/** The consumer repository a commit trailer names: only a public one. */
 	readonly consumer: Option.Option<string>;
 }
-
-/** A full object id: the only commit name a record may hold, so it can never be read as an option or a ref. */
-export const OBJECT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 
 /** A refusal as a `MountGitError`: a fixed message, never record or GitHub text. */
 export const refusal = (job: SettleJob, operation: string, message: string) =>

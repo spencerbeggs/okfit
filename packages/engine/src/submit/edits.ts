@@ -51,6 +51,14 @@ export const inCheckout = Git.withRunOptions({
 
 const GENERATED = new Set(["index.md", "log.md"]);
 
+/**
+ * A full object id, SHA-1 or SHA-256: the only commit name okfit hands git near a checkout besides a full ref, so a
+ * ref the checkout plants under a shorter name git's lookup ranks higher can never answer for it.
+ *
+ * @internal
+ */
+export const OBJECT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+
 const posix = (path: string): string => (sep === "/" ? path : path.split(sep).join("/"));
 
 const within = (root: string, path: string): boolean => root === "" || path.startsWith(`${root}/`);
@@ -200,8 +208,11 @@ const untrustedConfig = (checkout: Pick<CheckoutEntry, "path">, cause: unknown):
  * working tree against `edits.head` restricted to `edits.paths`, so a generated file, or anything written after the
  * edits were read, is never carried; the followed branch (`CheckoutEntry.branch`, else the remote's default, as
  * `MountPlumbing` resolves it) is fetched from the checkout's `origin` URL as written; the worktree is added in a
- * temporary directory outside the checkout on a new local branch `branch` and the patch applied three-way (a
- * conflict, or a patch that does not apply, is {@link ReplayConflict} naming the paths, and `use` never runs).
+ * temporary directory outside the checkout on a new local branch `branch` at the commit the fetch wrote to
+ * `refs/remotes/origin/<followed>`, read by that full name (never `origin/<followed>`, which a ref the checkout plants as
+ * `refs/tags/origin/<followed>` or `refs/heads/origin/<followed>` would answer for), and the patch applied three-way (a
+ * conflict, or a patch that does not apply, is {@link ReplayConflict} naming the paths, and `use` never runs). `use`
+ * is handed the worktree's directory and that base commit's object id.
  *
  * `branch` must not exist yet in the checkout (`MountGitError` `branch-exists`). `git worktree add` prunes the
  * checkout's stale `.git/worktrees/*` entries (worktrees whose directory is gone), as git always does.
@@ -216,7 +227,7 @@ export const withReplayTree = <A, E, R>(
 	checkout: CheckoutEntry,
 	edits: CheckoutEdits,
 	branch: string,
-	use: (tree: string) => Effect.Effect<A, E, R>,
+	use: (tree: string, base: string) => Effect.Effect<A, E, R>,
 ): Effect.Effect<A, E | ReplayConflict | MountGitError, R | Git | FileSystem.FileSystem | Path.Path> =>
 	inTemporaryTree(checkout, edits, branch, use);
 
@@ -230,7 +241,7 @@ export const withReplayTree = <A, E, R>(
 export const withBaseTree = <A, E, R>(
 	checkout: CheckoutEntry,
 	branch: string,
-	use: (tree: string) => Effect.Effect<A, E, R>,
+	use: (tree: string, base: string) => Effect.Effect<A, E, R>,
 ): Effect.Effect<A, E | MountGitError, R | Git | FileSystem.FileSystem | Path.Path> =>
 	// Nothing is carried, so the prepare step cannot conflict (it dies on one, below); `use` keeps its own errors.
 	inTemporaryTree(checkout, undefined, branch, use);
@@ -240,19 +251,19 @@ function inTemporaryTree<A, E, R>(
 	checkout: CheckoutEntry,
 	edits: CheckoutEdits,
 	branch: string,
-	use: (tree: string) => Effect.Effect<A, E, R>,
+	use: (tree: string, base: string) => Effect.Effect<A, E, R>,
 ): Effect.Effect<A, E | ReplayConflict | MountGitError, R | Git | FileSystem.FileSystem | Path.Path>;
 function inTemporaryTree<A, E, R>(
 	checkout: CheckoutEntry,
 	edits: undefined,
 	branch: string,
-	use: (tree: string) => Effect.Effect<A, E, R>,
+	use: (tree: string, base: string) => Effect.Effect<A, E, R>,
 ): Effect.Effect<A, E | MountGitError, R | Git | FileSystem.FileSystem | Path.Path>;
 function inTemporaryTree<A, E, R>(
 	checkout: CheckoutEntry,
 	edits: CheckoutEdits | undefined,
 	branch: string,
-	use: (tree: string) => Effect.Effect<A, E, R>,
+	use: (tree: string, base: string) => Effect.Effect<A, E, R>,
 ): Effect.Effect<A, E | ReplayConflict | MountGitError, R | Git | FileSystem.FileSystem | Path.Path> {
 	return Effect.gen(function* () {
 		const git = yield* Git;
@@ -328,12 +339,16 @@ function inTemporaryTree<A, E, R>(
 					`the checkout already has a local branch "${branch}"; delete it or pick another topic`,
 				);
 			}
-			yield* git
-				.worktreeAdd(dir, tree, { ref: `origin/${followed}`, detach: true })
-				.pipe(Effect.mapError(fail("worktree-add")));
+			// The base by its full ref, as an object id: a short `origin/<followed>` is git's lookup, which ranks a planted
+			// `refs/origin/...`, `refs/tags/origin/...` or `refs/heads/origin/...` above the tracking ref just fetched.
+			const tip = yield* git
+				.revParse(dir, `refs/remotes/origin/${followed}^{commit}`)
+				.pipe(Effect.mapError(fail("base")));
+			if (!OBJECT_ID.test(tip)) return yield* refuse("base", "the fetched followed branch is not a commit");
+			yield* git.worktreeAdd(dir, tree, { ref: tip, detach: true }).pipe(Effect.mapError(fail("worktree-add")));
 			yield* git.branchCreate(tree, branch, { checkout: true }).pipe(Effect.mapError(fail("branch-create")));
 			created = true;
-			if (patch === undefined) return;
+			if (patch === undefined) return tip;
 			yield* git
 				.apply(tree, patch, { threeWay: true })
 				.pipe(
@@ -343,6 +358,7 @@ function inTemporaryTree<A, E, R>(
 							: fail("apply")(error),
 					),
 				);
+			return tip;
 		}).pipe(inCheckout);
 
 		// Registered before the worktree exists, so a step that fails or is interrupted half way still has its leftovers removed.
@@ -352,8 +368,8 @@ function inTemporaryTree<A, E, R>(
 				if (created) yield* git.branchDelete(dir, branch, { force: true }).pipe(Effect.ignore);
 			}).pipe(inCheckout),
 		);
-		yield* edits === undefined ? prepare.pipe(Effect.catchTag("ReplayConflict", Effect.die)) : prepare;
-		return yield* use(tree);
+		const base = yield* edits === undefined ? prepare.pipe(Effect.catchTag("ReplayConflict", Effect.die)) : prepare;
+		return yield* use(tree, base);
 	}).pipe(Effect.scoped);
 }
 

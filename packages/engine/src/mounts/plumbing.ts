@@ -1116,7 +1116,8 @@ const make = Effect.gen(function* () {
 			if (now.ahead > 0) return yield* skip("ahead");
 			const moves = now.behind > 0;
 			if (moves) {
-				const merged = yield* git.mergeFastForward(spec.path, `origin/${following.success}`).pipe(
+				// By its full name: git's lookup of a short `origin/<branch>` ranks a planted `refs/tags/origin/<branch>` higher.
+				const merged = yield* git.mergeFastForward(spec.path, `refs/remotes/origin/${following.success}`).pipe(
 					inCheckout,
 					Effect.map(() => ({ stop: false }) as const),
 					Effect.catchTag("FastForwardRefusedError", () =>
