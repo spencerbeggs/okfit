@@ -11,6 +11,7 @@ import { Effect, Option } from "effect";
 import type { CheckoutPlan } from "../../src/settle/checkout.js";
 import { patchPathFor, rebuildCheckout } from "../../src/settle/checkout.js";
 import type { InFlightEntry } from "../../src/submit/index.js";
+import { REWRITE_CONFIG } from "../utils/network.js";
 import type { SettleWorld } from "../utils/settleWorld.js";
 import {
 	LONG,
@@ -1027,6 +1028,131 @@ layer(submitPlatform)("rebuildCheckout, what counts as a conflict", (it) => {
 			writeFileSync(join(dir, `unsubmitted-${"c".repeat(40)}-2.patch`), "a real backup\n");
 			const result = yield* rebuildCheckout(job, plan(world));
 			assert.deepStrictEqual(result.saved, [`okfit-settle/unsubmitted-${"c".repeat(40)}-2.patch`]);
+		}),
+	);
+});
+
+/** The user's global config for a test: the harness's rewrite, plus a merge driver that keeps "ours" (Pro Git's recipe). */
+const keepOursConfig = (world: SettleWorld): string => {
+	const file = join(world.dir, "global-keepmine.gitconfig");
+	writeFileSync(file, `[include]\n\tpath = ${REWRITE_CONFIG}\n[merge "keepmine"]\n\tdriver = true\n`);
+	return file;
+};
+
+const withGlobal = (file: string) =>
+	Effect.provide(Git.layerRunOptions(GitFixture.runOptionsWith({ globalConfig: file })));
+
+layer(submitPlatform)("rebuildCheckout, bytes over git's word", (it) => {
+	it.effect(
+		"an edit made after the checks but before the backup is still caught: the last read is right before the switch",
+		() =>
+			Effect.gen(function* () {
+				const { world } = yield* landed;
+				const job = yield* jobFor(world);
+				const head = yield* headOf(world);
+				let listings = 0;
+				let edited = false;
+				const error = yield* Effect.flip(
+					rebuildCheckout(job, plan(world)).pipe(
+						Effect.updateService(Git, (real) => ({
+							...real,
+							// The second listing of the new tree, after the move checks (`wouldLose` lists it first and would see a
+							// tracked edit itself), is where the agent saves one.
+							lsTree: (cwd, ref, options) =>
+								real.lsTree(cwd, ref, options).pipe(
+									Effect.tap(() =>
+										cwd === job.dir && ref !== head && ++listings === 2
+											? Effect.sync(() => {
+													edited = true;
+													writeFileSync(join(world.checkout, "beta/idea.md"), NOTE("\n\nSaved late."));
+												})
+											: Effect.void,
+									),
+								),
+						})),
+					),
+				);
+				assert.isTrue(edited, "control: the edit was made during the checks");
+				assert.strictEqual(error._tag, "CheckoutNotBuilt");
+				assert.strictEqual(readIn(world, "beta/idea.md"), NOTE("\n\nSaved late."));
+				assert.strictEqual(yield* headOf(world), head, "nothing moved");
+				assert.deepStrictEqual(savedIn(job.gitDir), [], "the backup written for the move is removed");
+			}),
+	);
+
+	it.effect("a conflict git reports with no path keeps its patch saved", () =>
+		Effect.gen(function* () {
+			const { world } = yield* landed;
+			yield* world.write("beta/idea.md", NOTE("\n\nBeta mine."));
+			const job = yield* jobFor(world);
+			const result = yield* rebuildCheckout(job, plan(world)).pipe(
+				Effect.updateService(Git, (git) => ({
+					...git,
+					apply: (cwd, patch, options) =>
+						cwd === job.dir
+							? Effect.sync(() => writeFileSync(join(world.checkout, "beta/idea.md"), "something else\n")).pipe(
+									Effect.andThen(Effect.fail(ApplyConflictError.make({ cwd, paths: [] }))),
+								)
+							: git.apply(cwd, patch, options),
+				})),
+			);
+			assert.strictEqual(result.saved.length, 1, JSON.stringify(result));
+			assert.include(readFileSync(join(job.gitDir, result.saved[0] ?? ""), "utf8"), "Beta mine.");
+		}),
+	);
+
+	it.effect("a merge driver that keeps ours reports a clean apply: the path is unapplied, its edit saved", () =>
+		Effect.gen(function* () {
+			const world = yield* makeWorld();
+			yield* seedKnowledge(world, { ".gitattributes": "alpha/u.md merge=keepmine\n", "alpha/u.md": LONG() });
+			yield* localEntry(world, "fix-a", { "alpha/idea.md": NOTE("\n\nMore.") });
+			yield* upstreamAdds(world, { "alpha/idea.md": NOTE("\n\nMore."), "alpha/u.md": LONG({ 2: "Theirs two." }) });
+			yield* world.write("alpha/u.md", LONG({ 2: "Mine two." }));
+			const job = yield* jobFor(world);
+			const result = yield* rebuildCheckout(job, plan(world)).pipe(withGlobal(keepOursConfig(world)));
+			// Control: the driver ran and kept upstream's text, so the agent's edit is not in the tree.
+			assert.strictEqual(readIn(world, "alpha/u.md"), LONG({ 2: "Theirs two." }), "control: the driver kept ours");
+			assert.deepStrictEqual(result.conflicted, []);
+			assert.deepStrictEqual(result.unapplied, ["alpha/u.md"]);
+			assert.strictEqual(result.saved.length, 1, JSON.stringify(result.saved));
+			assert.include(readFileSync(join(job.gitDir, result.saved[0] ?? ""), "utf8"), "Mine two.");
+		}),
+	);
+
+	it.effect("one patch with a marker clash and a path the driver silently kept: each reported, the patch saved", () =>
+		Effect.gen(function* () {
+			const world = yield* makeWorld();
+			yield* seedKnowledge(world, { ".gitattributes": "alpha/u.md merge=keepmine\n", "alpha/u.md": LONG() });
+			const marked = yield* localEntry(world, "fix-a", {
+				"alpha/idea.md": NOTE("\n\nMine."),
+				"alpha/u.md": LONG({ 2: "Mine two." }),
+			});
+			yield* upstreamAdds(world, { "alpha/idea.md": NOTE("\n\nTheirs."), "alpha/u.md": LONG({ 2: "Theirs two." }) });
+			const job = yield* jobFor(world);
+			const result = yield* rebuildCheckout(job, plan(world, { marked: Option.some(marked) })).pipe(
+				withGlobal(keepOursConfig(world)),
+			);
+			assert.deepStrictEqual(result.conflicted, ["alpha/idea.md"]);
+			assert.deepStrictEqual(result.unapplied, ["alpha/u.md"]);
+			assert.strictEqual(result.saved.length, 1, JSON.stringify(result.saved));
+			assert.include(readFileSync(join(job.gitDir, result.saved[0] ?? ""), "utf8"), "Mine two.");
+		}),
+	);
+
+	it.effect("the marked patch's paths come from its commit, not the record: a silent keep is caught either way", () =>
+		Effect.gen(function* () {
+			const world = yield* makeWorld();
+			yield* seedKnowledge(world, { ".gitattributes": "alpha/u.md merge=keepmine\n", "alpha/u.md": LONG() });
+			const real = yield* localEntry(world, "fix-a", { "alpha/u.md": LONG({ 2: "Mine two." }) });
+			// The record names no path at all: only git knows what the commit touches.
+			const marked = { ...real, paths: [] };
+			yield* upstreamAdds(world, { "alpha/u.md": LONG({ 2: "Theirs two." }) });
+			const job = yield* jobFor(world);
+			const result = yield* rebuildCheckout(job, plan(world, { marked: Option.some(marked) })).pipe(
+				withGlobal(keepOursConfig(world)),
+			);
+			assert.deepStrictEqual(result.unapplied, ["alpha/u.md"]);
+			assert.strictEqual(result.saved.length, 1, JSON.stringify(result.saved));
 		}),
 	);
 });
