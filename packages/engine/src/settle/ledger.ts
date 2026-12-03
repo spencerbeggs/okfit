@@ -32,8 +32,8 @@ export interface Ledger {
 	 * lower of its two baselines.
 	 */
 	readonly addConflicted: (paths: ReadonlyArray<ConflictedPath>) => Effect.Effect<void, InFlightRecordError>;
-	/** Keeps only the retired commits `held` answers true for (those `HEAD`'s history still holds); writes on a change. */
-	readonly keepRetired: (held: (commit: string) => boolean) => Effect.Effect<void, InFlightRecordError>;
+	/** Removes the retired commits of `topics` (their entries' change is in the checkout again); writes on a change. */
+	readonly dropRetired: (topics: ReadonlyArray<string>) => Effect.Effect<void, InFlightRecordError>;
 }
 
 /** A ledger over `initial`, the record read from `gitDir`; `write: false` keeps every change in memory. */
@@ -83,9 +83,9 @@ export const makeLedger = (gitDir: string, initial: InFlightFile, write: boolean
 					conflicted = next;
 					return persist;
 				}),
-			keepRetired: (held) =>
+			dropRetired: (topics) =>
 				Effect.suspend(() => {
-					const kept = retired.filter((item) => held(item.commit));
+					const kept = retired.filter((item) => !topics.includes(item.topic));
 					if (kept.length === retired.length) return Effect.void;
 					retired = kept;
 					return persist;

@@ -26,8 +26,6 @@ const STRAYS =
 	"HEAD holds commits okfit did not record, so okfit will not update the pull request: the change it was opened for could be lost; restore okf/local to the commits okfit recorded, then submit again";
 const NOT_HELD =
 	"HEAD no longer holds the local commit okfit recorded for this change, so okfit will not update the pull request: the change it was opened for could be lost; restore okf/local to hold it, then submit again";
-const TWICE =
-	"HEAD holds two local commits okfit recorded for this change, so okfit will not tell which one the pull request holds; run okfit bundles settle to rebuild the checkout, then submit again";
 const NOT_MOVED =
 	"the change still conflicts with the followed branch, and okfit could not move the checkout onto it to show where; nothing was pushed and the checkout was left as it is: submit again";
 
@@ -65,11 +63,12 @@ const beyondBase = (job: SettleJob, base: string) =>
 	});
 
 /**
- * Where the entry's change is in the checkout, which decides what the push carries: the one recorded local commit of
- * this entry that `HEAD` holds (its own, or one a submit retired), or none (its edits are all working changes). Every
- * commit `HEAD` holds beyond the base must be one okfit recorded, and a recorded local commit must still be there;
- * otherwise a refusal message, and nothing is pushed: a record that says the change is in the working tree while `HEAD`
- * holds a commit okfit does not know would push the pull request without its change.
+ * Where the entry's change is in the checkout, which decides what the push carries: its recorded local commit, or none
+ * (its edits are all working changes). Every commit `HEAD` holds beyond the base must be one okfit recorded, and the
+ * entry's recorded local commit must still be there; otherwise a refusal message, and nothing is pushed: a record that
+ * says the change is in the working tree while `HEAD` holds a commit okfit does not know would push the pull request
+ * without its change. A retired commit never gets here: submit's settle step finishes the move it stands for first, or
+ * refuses.
  */
 const sourceOf = (job: SettleJob, file: InFlightFile, entry: InFlightEntry, base: string) =>
 	Effect.gen(function* () {
@@ -77,14 +76,7 @@ const sourceOf = (job: SettleJob, file: InFlightFile, entry: InFlightEntry, base
 		const known = new Set(recordedOf(file));
 		if ([...beyond].some((commit) => !known.has(commit))) return Result.fail(STRAYS);
 		if (entry.localCommit !== "" && !beyond.has(entry.localCommit)) return Result.fail(NOT_HELD);
-		const own = [
-			...(entry.localCommit === "" ? [] : [entry.localCommit]),
-			...file.retired
-				.filter((item) => item.topic === entry.topic && beyond.has(item.commit))
-				.map((item) => item.commit),
-		];
-		if (own.length > 1) return Result.fail(TWICE);
-		return Result.succeed(Option.fromNullishOr(own[0]));
+		return Result.succeed(entry.localCommit === "" ? Option.none<string>() : Option.some(entry.localCommit));
 	});
 
 /** Every local commit the record names: the entries' own and the retired ones. */
@@ -94,7 +86,7 @@ const recordedOf = (file: InFlightFile): ReadonlyArray<string> => [
 ];
 
 /**
- * Settle's checkout moves over `file`, on `base`: the same rebuild, record writes, retired-commit pruning and Resolve of
+ * Settle's checkout moves over `file`, on `base`: the same rebuild, record writes, retired-commit removal and Resolve of
  * an entry that no longer carries as a foreground settle makes.
  */
 const movesFor = (input: UpdateInput, file: InFlightFile, base: string) =>
@@ -120,18 +112,18 @@ const movesFor = (input: UpdateInput, file: InFlightFile, base: string) =>
  *
  * @remarks
  * The entry is vetted first (`validateEntry`). Then the checkout is measured against the followed branch's fetched
- * tip: every commit `HEAD` holds beyond it must be one okfit recorded (an entry's local commit or a retired one), and
- * the entry's own recorded commit must be there, else `Refused` `checkout-moved` and nothing is pushed. A push always
- * holds the pull request's change: when `HEAD` holds a recorded commit of this entry (its own, or one a submit
- * retired), the push is that commit's change with the working edits (the fix) on top, as one commit; when it holds
- * none, the working edits are the whole change (the conflict route). The push goes only through settle's
+ * tip: every commit `HEAD` holds beyond it must be one okfit recorded, and the entry's own recorded commit must be
+ * there, else `Refused` `checkout-moved` and nothing is pushed. A push always holds the pull request's change: when the
+ * entry has a local commit, the push is that commit's change with the working edits (the fix) on top, as one commit;
+ * when it has none, the working edits are the whole change (the conflict route). The record holds no retired commit
+ * here: submit's settle step finishes an earlier update's move first, or refuses. The push goes only through settle's
  * `rebuildEntry`, so every lease guard runs.
  *
  * `Pushed`: the entry gets the new pushed commit, `state` `open`, no reason or conflict paths and every count at 0, and
- * the local commit `HEAD` held for it joins the record's `retired` list, all written before the checkout is rebuilt by
- * settle's own moves (every entry kept, this one built from the pushed commit; an entry that no longer carries is
- * resolved in the same run). A rebuild that fails leaves the retired commit recorded, so the next move or update still
- * accounts for it; one that succeeds drops it. `Conflict` (the base moved again): nothing pushed, and the checkout is
+ * its local commit (when it had one) joins the record's `retired` list, all written before the checkout is rebuilt by
+ * settle's own `rebuild` move (every entry kept, this one built from the pushed commit; one that no longer carries is
+ * resolved in the same run, this one from its retired commit). A rebuild that fails leaves the retired commit
+ * recorded: the move is then unfinished, and the next foreground settle finishes it before anything else. `Conflict` (the base moved again): nothing pushed, and the checkout is
  * resolved onto the new base the way settle's Resolve does; a Resolve that cannot be made is `Failed` (nothing pushed,
  * the checkout as it was, the entry still marked). Every other answer pushes nothing and moves nothing: `Invalid`,
  * `NothingToSubmit`, a `Refused` of its own for `Foreign`, `InQueue` and `NotOpen`, `Failed` for signing. A record entry
@@ -154,8 +146,8 @@ export const updateMarked = (input: UpdateInput) =>
 		const source = yield* sourceOf(job, file, entry, measured.value);
 		if (Result.isFailure(source)) return refused("checkout-moved", source.failure);
 		const extra = yield* editsPatch(job.checkout, edits);
-		// The push holds the pull request's change: from the local commit HEAD holds for it, with the working edits (the
-		// fix) on top, or, when none, from the working edits alone (they are the whole change).
+		// The push holds the pull request's change: from the entry's local commit, with the working edits (the fix) on top,
+		// or, when it has none, from the working edits alone (they are the whole change).
 		const rebuilt = yield* rebuildEntry(
 			job,
 			Option.match(source.success, { onNone: () => entry, onSome: (commit) => ({ ...entry, localCommit: commit }) }),
@@ -176,7 +168,7 @@ export const updateMarked = (input: UpdateInput) =>
 					rejections: 0,
 				};
 				// Recorded before the checkout moves: with no local commit the entry's change reads from the pushed commit, and
-				// the local commit HEAD held for it stays recorded (retired) until a rebuild leaves it behind.
+				// its old local commit stays recorded (retired) until the finishing rebuild has made the new one.
 				const next: InFlightFile = {
 					...file,
 					entries: file.entries.map((each, at) => (at === index ? updated : each)),
@@ -193,7 +185,10 @@ export const updateMarked = (input: UpdateInput) =>
 				if (Option.isSome(base)) {
 					const moves = yield* movesFor(input, next, base.value);
 					// The pushed commit, in the object store already, is the change the new local commit is built from.
-					yield* moves.rebuild(index, { ...updated, localCommit: rebuilt.pushedCommit });
+					yield* moves.rebuild(index, {
+						as: { ...updated, localCommit: rebuilt.pushedCommit },
+						from: source.success,
+					});
 					moved = moves.done().outcomes.get(index)?._tag !== "Failed";
 				}
 				return {
@@ -209,8 +204,7 @@ export const updateMarked = (input: UpdateInput) =>
 				// The base moved again: the checkout is resolved onto it as settle's Resolve does, so the agent sees where.
 				const paths = rebuilt.paths.map(printable);
 				const base = yield* fetchedBase(job);
-				// The entry carried back is the change as HEAD holds it: moves plan an entry with a retired commit from its pushed
-				// commit, and one with its own local commit from that.
+				// The entry carried back is the change as HEAD holds it: its own local commit, or its working edits.
 				const moves = Option.isSome(base) ? yield* movesFor(input, file, base.value) : undefined;
 				if (moves !== undefined) yield* moves.run([{ _tag: "Resolve", index, paths }]);
 				if (moves?.done().outcomes.get(index)?._tag !== "NeedsResolution") {

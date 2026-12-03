@@ -8,6 +8,7 @@ import { MountGitError } from "../mounts/plumbing.js";
 import { UnknownCheckoutError } from "../mounts/run.js";
 import type { SettleJob } from "../settle/change.js";
 import type { SettleReport } from "../settle/outcome.js";
+import { REASONS } from "../settle/outcome.js";
 import type { CheckoutEdits } from "./edits.js";
 import { ReplayConflict, collectEdits, printable, inCheckout as untrusted, untrustedConfigMessage } from "./edits.js";
 import type { PullRequestStanding } from "./github.js";
@@ -547,6 +548,8 @@ export const submitCheckouts = Effect.fn("okfit/submit/submitCheckouts")(functio
 						notCarried = current.notCarried;
 						if (current.paths.length === 0) return nothingFor(current, file);
 					}
+					// An earlier update's checkout move the settle step could not finish: nothing goes out, for any topic.
+					if (file.retired.length > 0) return yield* refused(name, "unsettled", REASONS.unfinished);
 
 					// Conflict markers settle wrote refuse every topic until resolved; a resolved path leaves the list.
 					const markers = yield* readConflicted(dir, file.conflicted);

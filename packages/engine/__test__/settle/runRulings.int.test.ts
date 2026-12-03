@@ -493,15 +493,14 @@ layer(submitPlatform)("settleCheckouts: rulings", (it) => {
 		}).pipe(Effect.provide(github.layer));
 	});
 
-	it.effect("a retired commit HEAD still holds is no stray: a Land moves past it and drops it from the record", () => {
+	it.effect("an unfinished update move is finished first, its retired commit no stray; then the Land runs", () => {
 		const github = fakeGitHub();
 		return Effect.gen(function* () {
 			const world = yield* makeWorld();
-			// The checkout holds R, a local commit a submit retired (it pushed the change again and could not move).
+			// The checkout holds R, a local commit a submit retired: it pushed the change (R's, here) and could not move.
 			const old = yield* localEntry(world, "fix-a", { "alpha/idea.md": NOTE("\n\nMore.") }, 1);
-			const pushed = yield* world.remote.head("main");
-			addPull(github, 1, "fix-a", pushed);
-			const entry: InFlightEntry = { ...old, localCommit: "", pushedCommit: Option.some(pushed) };
+			addPull(github, 1, "fix-a", old.localCommit);
+			const entry: InFlightEntry = { ...old, localCommit: "", pushedCommit: Option.some(old.localCommit) };
 			yield* writeRecord(world, [entry], [], [{ topic: "fix-a", commit: old.localCommit }]);
 			yield* upstreamAdds(world, { "alpha/idea.md": NOTE("\n\nMore.") });
 			mergePull(github);
@@ -509,8 +508,9 @@ layer(submitPlatform)("settleCheckouts: rulings", (it) => {
 			assert.deepStrictEqual(onlyOutcome(reports), { _tag: "Landed", topic: "fix-a", pr: 1 });
 			const file = yield* readRecord(world);
 			assert.deepStrictEqual(file.entries, []);
-			assert.deepStrictEqual(file.retired, [], "the rebuilt HEAD no longer holds it");
+			assert.deepStrictEqual(file.retired, [], "the finishing move made the change a local commit again");
 			assert.strictEqual((yield* world.branch).trim(), "main");
+			assert.strictEqual(readIn(world, "alpha/idea.md"), NOTE("\n\nMore."));
 		}).pipe(Effect.provide(github.layer));
 	});
 

@@ -19,7 +19,7 @@ import { resolveSigning } from "../submit/signing.js";
 import type { SettleJob } from "./change.js";
 import { fetchTip } from "./change.js";
 import type { SettleRun, Step } from "./entry.js";
-import { invalidReason, settleEntry, shownTopic } from "./entry.js";
+import { invalidReason, settleEntry, shownPr, shownTopic } from "./entry.js";
 import { makeLedger } from "./ledger.js";
 import { checkoutMoves } from "./moves.js";
 import type { SettleOptions, SettleOutcome, SettleRefusalCode, SettleReport } from "./outcome.js";
@@ -265,6 +265,24 @@ const settleLocked = (set: BundleSet, checkout: CheckoutEntry, prepared: Prepare
 		if (file.entries.length === 0) return nothingInFlight(checkout.name, options);
 		const fail = (operation: string, message: string) =>
 			Option.some(settledFailure(checkout.name, { _tag: "Failed", topic: "", operation, message }));
+		// A retired commit means an update pushed and its checkout move did not finish: nothing else may happen to the
+		// checkout until a foreground run finishes it, so any other mode reports that and touches nothing (no fetch, no
+		// push, no record write).
+		if (file.retired.length > 0 && options.mode !== "foreground") {
+			return Option.some(
+				settledWith(
+					checkout.name,
+					file.entries.map(
+						(entry, index): SettleOutcome => ({
+							_tag: "NeedsForeground",
+							topic: shownTopic(entry, index),
+							pr: shownPr(entry),
+							action: "finish",
+						}),
+					),
+				),
+			);
+		}
 
 		const followed = yield* followedOf(checkout, dir, url);
 		if (followed === "" || !GitRef.isBranchName(followed)) {
@@ -311,6 +329,9 @@ const settleLocked = (set: BundleSet, checkout: CheckoutEntry, prepared: Prepare
 			file.entries.flatMap((entry, index) => (Option.isSome(invalidReason(job, entry)) ? [index] : [])),
 		);
 		const moves = options.mode === "foreground" ? checkoutMoves(run, recorded, invalid) : undefined;
+		// First the move an earlier update could not finish (the gate above sent any other mode away): only once it is
+		// made does anything else run. Failing, the checkout reports that, and nothing else moves, pushes or is written.
+		if (moves !== undefined && !(yield* moves.finish())) return fail("finish", REASONS.unfinished);
 
 		// Drops first, so a following move can run: a topic matched exactly, or `#<n>` (by position, from 1) for an entry
 		// whose topic is not a topic. A name that matches nothing is reported, never echoed.

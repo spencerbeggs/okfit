@@ -74,7 +74,8 @@ export type SettleOutcome =
 			readonly _tag: "NeedsForeground";
 			readonly topic: string;
 			readonly pr: number;
-			readonly action: "land" | "resolve" | "withdraw" | "sign";
+			/** `finish`: an earlier update's checkout move did not finish; only a foreground run finishes it. */
+			readonly action: "land" | "resolve" | "withdraw" | "sign" | "finish";
 	  }
 	| { readonly _tag: "Failed"; readonly topic: string; readonly operation: string; readonly message: string }
 	| { readonly _tag: "Dropped"; readonly topic: string; readonly patch: Option.Option<string> };
@@ -139,6 +140,7 @@ export const REASONS = {
 		"okfit's repair of this pull request ended 10 times in a row without a push; fix the pull request by hand, or drop the entry with okfit bundles settle <checkout> --drop <topic>",
 	alreadyOnBase:
 		"the followed branch already holds this change but the pull request is still open; close the pull request, or drop the entry with okfit bundles settle <checkout> --drop <topic or '#n'>",
+	unfinished: "okfit could not finish moving this checkout after an earlier update; nothing else was done",
 	dropMiss: "a --drop name matched no in-flight entry in this checkout; nothing was dropped for it",
 	dropNeedsOne: "--drop forgets entries of one checkout: name exactly one checkout with it",
 	blocked:
