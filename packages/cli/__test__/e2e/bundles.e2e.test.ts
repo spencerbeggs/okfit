@@ -842,6 +842,7 @@ describe("okfit bundles add", () => {
 				["a reserved name", ["acme/shared", "--name", "mount", "--url", shared.url], "subcommand"],
 				["a reserved name, update", ["acme/update", "--url", shared.url], "subcommand"],
 				["a reserved name, submit", ["acme/submit", "--url", shared.url], "subcommand"],
+				["a reserved name, settle", ["acme/settle", "--url", shared.url], "subcommand"],
 				["a name that fails the pattern", ["acme/My.Repo", "--url", shared.url], "--name"],
 				["a one-letter name", ["acme/x", "--url", shared.url], "--name"],
 				["a path with no identity", ["./some/where", "--url", shared.url], "names no repository"],

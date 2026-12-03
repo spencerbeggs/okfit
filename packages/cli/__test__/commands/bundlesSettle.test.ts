@@ -1,0 +1,461 @@
+import { readFileSync } from "node:fs";
+import { assert, describe, it } from "@effect/vitest";
+import type { SettleOutcome, SettleReport } from "@okfit/engine";
+import { REASONS } from "@okfit/engine";
+import { Effect, Option, Schema } from "effect";
+import { bundlesCommand, bundlesSettleCommand, settleUsage } from "../../src/commands/bundles.js";
+import { SettleEnvelope, humanSettle, settleEnvelope, settleExitCode } from "../../src/render/settle.js";
+import { nameOf } from "../utils/params.js";
+import { EVERY_OUTCOME, hasControl, settled } from "../utils/settle.js";
+
+const out = (reports: ReadonlyArray<SettleReport>) => humanSettle(reports).stdout;
+const err = (reports: ReadonlyArray<SettleReport>) => humanSettle(reports).stderr;
+
+/** The document a reader of `--format json` sees: it must round-trip through its own schema. */
+const documentOf = (reports: ReadonlyArray<SettleReport>) => {
+	const envelope = settleEnvelope(reports);
+	const encoded = JSON.parse(JSON.stringify(Schema.encodeSync(SettleEnvelope)(envelope)));
+	Schema.decodeUnknownSync(SettleEnvelope)(encoded);
+	return encoded as {
+		checkouts: ReadonlyArray<Record<string, unknown> & { outcomes?: ReadonlyArray<Record<string, unknown>> }>;
+	};
+};
+
+const needsResolution = (over: Partial<Extract<SettleOutcome, { _tag: "NeedsResolution" }>> = {}): SettleOutcome => ({
+	_tag: "NeedsResolution",
+	topic: "fix-a",
+	pr: 12,
+	reason: REASONS.conflict,
+	paths: ["alpha/idea.md", "beta/other.md"],
+	check: Option.none(),
+	...over,
+});
+
+describe("bundlesSettleCommand", () => {
+	it("is a subcommand of bundles with the documented flags", () => {
+		assert.include(
+			bundlesCommand.subcommands.flatMap((group) => group.commands.map((command) => command.name)),
+			"settle",
+		);
+		const config = (bundlesSettleCommand as unknown as { config: { flags: ReadonlyArray<unknown> } }).config;
+		const flags = config.flags.map((flag) => nameOf(flag));
+		for (const name of ["check", "remote-only", "drop", "root", "config", "no-local"]) assert.include(flags, name);
+		assert.notInclude(flags, "token");
+	});
+});
+
+describe("settleUsage", () => {
+	const usage = (over: Partial<Parameters<typeof settleUsage>[0]> = {}) =>
+		Effect.flip(settleUsage({ check: false, remoteOnly: false, drop: [], names: [], ...over }));
+
+	it.effect("refuses --check with --remote-only", () =>
+		Effect.gen(function* () {
+			const error = yield* usage({ check: true, remoteOnly: true });
+			assert.include(error.message, "--check");
+			assert.include(error.message, "--remote-only");
+		}),
+	);
+
+	it.effect("refuses --drop with --check or --remote-only", () =>
+		Effect.gen(function* () {
+			assert.include((yield* usage({ check: true, drop: ["fix-a"], names: ["kb"] })).message, "--drop");
+			assert.include((yield* usage({ remoteOnly: true, drop: ["fix-a"], names: ["kb"] })).message, "--drop");
+		}),
+	);
+
+	it.effect("refuses --drop without exactly one checkout", () =>
+		Effect.gen(function* () {
+			assert.include((yield* usage({ drop: ["fix-a"], names: [] })).message, "exactly one checkout");
+			assert.include((yield* usage({ drop: ["fix-a"], names: ["a", "b"] })).message, "exactly one checkout");
+		}),
+	);
+
+	it.effect("refuses a --drop value that is neither a topic nor '#n'", () =>
+		Effect.gen(function* () {
+			const error = yield* usage({ drop: ["Fix A"], names: ["kb"] });
+			assert.include(error.message, "--drop");
+			assert.include(error.message, "'#12'");
+			assert.notInclude((yield* usage({ drop: ["#0"], names: ["kb"] })).message, "undefined");
+		}),
+	);
+
+	it.effect("accepts a plain run, each mode, and a drop of one checkout by topic or position", () =>
+		Effect.gen(function* () {
+			const ok = (input: Parameters<typeof settleUsage>[0]) => settleUsage(input);
+			assert.deepStrictEqual(yield* ok({ check: false, remoteOnly: false, drop: [], names: [] }), "foreground");
+			assert.deepStrictEqual(yield* ok({ check: true, remoteOnly: false, drop: [], names: ["kb"] }), "check");
+			assert.deepStrictEqual(yield* ok({ check: false, remoteOnly: true, drop: [], names: [] }), "remote-only");
+			assert.deepStrictEqual(
+				yield* ok({ check: false, remoteOnly: false, drop: ["fix-a", "#2"], names: ["kb"] }),
+				"foreground",
+			);
+		}),
+	);
+});
+
+describe("settleExitCode", () => {
+	it("is 0 for landed, repaired, requeued, waiting, withdrawn, needs-foreground, dropped, busy and nothing", () => {
+		for (const outcome of EVERY_OUTCOME.filter((o) => o._tag !== "NeedsResolution" && o._tag !== "Failed")) {
+			assert.strictEqual(settleExitCode([settled([outcome])]), 0, outcome._tag);
+		}
+		assert.strictEqual(settleExitCode([{ _tag: "Busy", checkout: "kb" }]), 0);
+		assert.strictEqual(settleExitCode([]), 0);
+		assert.strictEqual(settleExitCode([settled([])]), 0);
+	});
+
+	it("is 1 for needs-resolution and for a failed step, a drop miss included", () => {
+		assert.strictEqual(settleExitCode([settled([needsResolution()])]), 1);
+		assert.strictEqual(settleExitCode([settled([{ _tag: "Failed", topic: "", operation: "drop", message: "m" }])]), 1);
+		assert.strictEqual(settleExitCode([settled([{ _tag: "Failed", topic: "x", operation: "push", message: "m" }])]), 1);
+	});
+
+	it("is 64 for a refusal, and the refusal wins over a failure", () => {
+		const refused: SettleReport = { _tag: "Refused", checkout: "a", code: "no-token", message: "no" };
+		assert.strictEqual(settleExitCode([refused]), 64);
+		assert.strictEqual(settleExitCode([settled([needsResolution()]), refused]), 64);
+		assert.strictEqual(settleExitCode([refused, settled([needsResolution()])]), 64);
+	});
+});
+
+describe("humanSettle", () => {
+	it("says nothing in flight, on stdout, when there is no report", () => {
+		assert.deepStrictEqual(humanSettle([]), { stdout: ["nothing in flight"], stderr: [] });
+	});
+
+	it("prints one line per outcome", () => {
+		assert.deepStrictEqual(out([settled([{ _tag: "Landed", topic: "fix-a", pr: 12 }])]), [
+			"kb: landed fix-a (#12): merged; the change is on the followed branch",
+		]);
+		assert.deepStrictEqual(out([settled([{ _tag: "Repaired", topic: "fix-a", pr: 12 }])]), [
+			"kb: repaired fix-a (#12): rebuilt on the followed branch and pushed",
+		]);
+		assert.deepStrictEqual(out([settled([{ _tag: "Requeued", topic: "fix-a", pr: 12 }])]), [
+			"kb: requeued fix-a (#12): asked GitHub to merge it again",
+		]);
+		const waiting = (on: "queue" | "checks" | "approval") =>
+			out([settled([{ _tag: "Waiting", topic: "fix-a", pr: 12, on }])]);
+		assert.deepStrictEqual(waiting("queue"), ["kb: waiting fix-a (#12): in the merge queue"]);
+		assert.deepStrictEqual(waiting("checks"), ["kb: waiting fix-a (#12): for its required checks"]);
+		assert.deepStrictEqual(waiting("approval"), ["kb: waiting fix-a (#12): for a review"]);
+	});
+
+	it("needs-resolution: the reason, the paths and the exact next command", () => {
+		assert.deepStrictEqual(out([settled([needsResolution()])]), [
+			"kb: needs-resolution fix-a (#12)",
+			`  reason: ${REASONS.conflict}`,
+			"  files: alpha/idea.md, beta/other.md",
+			'  next: okfit bundles submit kb --topic fix-a --title "<text>"',
+		]);
+	});
+
+	it("needs-resolution names a failed check", () => {
+		const lines = out([
+			settled([needsResolution({ reason: REASONS.checkFailed, paths: [], check: Option.some("ci / test") })]),
+		]);
+		assert.include(lines, "  check: ci / test");
+		assert.notInclude(lines.join("\n"), "files:");
+	});
+
+	it("needs-resolution for a cap or a foreign commit also names the drop command; others do not", () => {
+		for (const reason of [REASONS.repairCap, REASONS.requeueCap, REASONS.rejectionCap, REASONS.foreign]) {
+			const lines = out([settled([needsResolution({ reason })])]);
+			assert.include(lines, "  or drop it: okfit bundles settle kb --drop fix-a", reason);
+		}
+		for (const reason of [REASONS.conflict, REASONS.checkFailed, REASONS.invalid, REASONS.notCarried]) {
+			assert.notInclude(out([settled([needsResolution({ reason })])]).join("\n"), "--drop", reason);
+		}
+	});
+
+	it("an entry whose topic is not a topic is dropped by position, never submitted", () => {
+		const lines = out([settled([needsResolution({ topic: "#2", reason: REASONS.badEntry })])]);
+		assert.notInclude(lines.join("\n"), "bundles submit");
+		assert.include(lines.join("\n"), "okfit bundles settle kb --drop '#2'");
+	});
+
+	it("withdrawn names the patch relative to the checkout", () => {
+		assert.deepStrictEqual(
+			out([settled([{ _tag: "Withdrawn", topic: "fix-a", pr: 12, patch: "okfit-settle/fix-a-12.patch" }])]),
+			[
+				"kb: withdrawn fix-a (#12): the pull request was closed; its change is saved as .git/okfit-settle/fix-a-12.patch",
+			],
+		);
+	});
+
+	it("needs-foreground names the command, and says why for finish and sign", () => {
+		const line = (action: "land" | "resolve" | "withdraw" | "sign" | "finish") =>
+			out([settled([{ _tag: "NeedsForeground", topic: "fix-a", pr: 12, action }])]).join("\n");
+		for (const action of ["land", "resolve", "withdraw", "sign", "finish"] as const) {
+			assert.include(line(action), "run okfit bundles settle kb", action);
+		}
+		assert.include(line("finish"), "an earlier update's checkout move is unfinished");
+		assert.include(line("sign"), "needs a signature okfit could not make in the background");
+	});
+
+	it("a failed step prints its operation on stdout and its message on stderr only", () => {
+		const reports = [settled([{ _tag: "Failed", topic: "fix-a", operation: "push", message: "git said: boom" }])];
+		assert.deepStrictEqual(out(reports), ["kb: failed fix-a (push)"]);
+		assert.deepStrictEqual(err(reports), ["kb: failed fix-a (push): git said: boom"]);
+		const miss = [settled([{ _tag: "Failed", topic: "", operation: "drop", message: REASONS.dropMiss }])];
+		assert.deepStrictEqual(out(miss), ["kb: failed (drop)"]);
+	});
+
+	it("dropped says the pull request was left open and where the patch was saved", () => {
+		assert.deepStrictEqual(
+			out([settled([{ _tag: "Dropped", topic: "fix-a", patch: Option.some("okfit-settle/fix-a.patch") }])]),
+			["kb: dropped fix-a: the pull request was left open; its change is saved as .git/okfit-settle/fix-a.patch"],
+		);
+		assert.deepStrictEqual(out([settled([{ _tag: "Dropped", topic: "fix-a", patch: Option.none() }])]), [
+			"kb: dropped fix-a: the pull request was left open",
+		]);
+	});
+
+	it("busy says another okfit run holds the checkout", () => {
+		assert.deepStrictEqual(out([{ _tag: "Busy", checkout: "kb" }]), [
+			"kb: busy: another okfit run holds this checkout",
+		]);
+	});
+
+	it("a refusal prints its code on stdout and its message on stderr; no checkout name when there is none", () => {
+		const named: SettleReport = { _tag: "Refused", checkout: "kb", code: "no-token", message: "no GitHub token" };
+		assert.deepStrictEqual(humanSettle([named]), {
+			stdout: ["kb: refused (no-token)"],
+			stderr: ["kb: refused (no-token): no GitHub token"],
+		});
+		const nameless: SettleReport = {
+			_tag: "Refused",
+			checkout: "",
+			code: "drop-needs-one-checkout",
+			message: REASONS.dropNeedsOne,
+		};
+		assert.deepStrictEqual(humanSettle([nameless]), {
+			stdout: ["refused (drop-needs-one-checkout)"],
+			stderr: [`refused (drop-needs-one-checkout): ${REASONS.dropNeedsOne}`],
+		});
+	});
+
+	it("lists saved patches and leftover ones separately, each with what to do", () => {
+		const lines = out([
+			settled([], {
+				saved: ["okfit-settle/a.patch"],
+				leftover: ["okfit-settle/old.patch"],
+			}),
+		]);
+		assert.deepStrictEqual(lines, [
+			"kb: saved by this run: .git/okfit-settle/a.patch (git apply <path> from the checkout to take it back, then delete the file)",
+			"kb: left by earlier runs: .git/okfit-settle/old.patch (git apply <path> from the checkout to take it back, then delete the file)",
+		]);
+	});
+
+	it("unapplied is saved, check it, never lost", () => {
+		const text = out([settled([], { unapplied: ["alpha/idea.md"] })]).join("\n");
+		assert.include(text, "saved, check it: alpha/idea.md");
+		assert.notInclude(text.toLowerCase(), "lost");
+	});
+
+	it("names conflicted paths, replaced generated files, the commits behind and pin drift", () => {
+		const text = out([
+			settled([], {
+				conflicted: ["alpha/idea.md"],
+				overwrittenGenerated: ["alpha/index.md"],
+				behind: 3,
+				pinDrift: true,
+			}),
+		]).join("\n");
+		assert.include(text, "kb: conflict markers in: alpha/idea.md");
+		assert.include(text, "kb: generated files whose working edits were replaced: alpha/index.md");
+		assert.include(text, "kb: 3 commits behind the followed branch");
+		assert.include(text, "okfit bundles update kb");
+	});
+
+	it("a checkout with nothing to say prints nothing", () => {
+		assert.deepStrictEqual(humanSettle([settled([])]), { stdout: [], stderr: [] });
+	});
+
+	it("a patch path with a git directory elsewhere uses the directory the caller names", () => {
+		const view = { gitDir: () => "<the checkout's git directory>" };
+		const lines = humanSettle(
+			[settled([{ _tag: "Withdrawn", topic: "fix-a", pr: 12, patch: "okfit-settle/x.patch" }])],
+			view,
+		).stdout;
+		assert.include(lines[0], "<the checkout's git directory>/okfit-settle/x.patch");
+	});
+});
+
+describe("settleEnvelope", () => {
+	it("is { checkouts: [...] } with a kebab-case status per outcome and per checkout, in snake_case keys", () => {
+		const doc = documentOf([
+			settled(EVERY_OUTCOME, { behind: 2, pinDrift: true, conflicted: ["a.md"], saved: ["okfit-settle/x.patch"] }),
+		]);
+		assert.deepStrictEqual(Object.keys(doc), ["schema", "checkouts"]);
+		const checkout = doc.checkouts[0] as Record<string, unknown>;
+		assert.deepStrictEqual(Object.keys(checkout), [
+			"checkout",
+			"status",
+			"outcomes",
+			"behind",
+			"pin_drift",
+			"on_followed",
+			"conflicted",
+			"saved",
+			"unapplied",
+			"leftover",
+			"overwritten_generated",
+		]);
+		assert.strictEqual(checkout.status, "settled");
+		assert.deepStrictEqual(
+			(checkout.outcomes as ReadonlyArray<{ status: string }>).map((o) => o.status),
+			[
+				"landed",
+				"repaired",
+				"requeued",
+				"waiting",
+				"needs-resolution",
+				"withdrawn",
+				"needs-foreground",
+				"failed",
+				"dropped",
+			],
+		);
+	});
+
+	it("each outcome carries exactly its own keys, and never a free-form message", () => {
+		const rows = (documentOf([settled(EVERY_OUTCOME)]).checkouts[0]?.outcomes ?? []) as ReadonlyArray<
+			Record<string, unknown>
+		>;
+		const keys = rows.map((row) => Object.keys(row));
+		assert.deepStrictEqual(keys, [
+			["status", "topic", "pr"],
+			["status", "topic", "pr"],
+			["status", "topic", "pr"],
+			["status", "topic", "pr", "on"],
+			["status", "topic", "pr", "reason", "paths", "check"],
+			["status", "topic", "pr", "patch"],
+			["status", "topic", "pr", "action"],
+			["status", "topic", "operation"],
+			["status", "topic", "patch"],
+		]);
+		assert.notInclude(JSON.stringify(rows), "boom");
+		assert.deepStrictEqual(rows[4], {
+			status: "needs-resolution",
+			topic: "fix-e",
+			pr: 16,
+			reason: REASONS.checkFailed,
+			paths: ["alpha/idea.md"],
+			check: "ci / test",
+		});
+		assert.deepStrictEqual(rows[7], { status: "failed", topic: "fix-h", operation: "push" });
+	});
+
+	it("busy and refused rows carry a status, the checkout and (refused) the code, nothing free-form", () => {
+		const doc = documentOf([
+			{ _tag: "Busy", checkout: "kb" },
+			{ _tag: "Refused", checkout: "", code: "drop-needs-one-checkout", message: "secret detail" },
+		]);
+		assert.deepStrictEqual(doc.checkouts, [
+			{ checkout: "kb", status: "busy" },
+			{ checkout: "", status: "refused", code: "drop-needs-one-checkout" },
+		]);
+		assert.notInclude(JSON.stringify(doc), "secret detail");
+	});
+
+	it("an empty run is an empty list", () => {
+		assert.deepStrictEqual(documentOf([]).checkouts, []);
+	});
+});
+
+describe("a hostile in-flight record never reaches a renderer's output", () => {
+	const ESC = String.fromCharCode(27);
+	const hostile: ReadonlyArray<SettleReport> = [
+		settled(
+			[
+				needsResolution({
+					topic: `fix${ESC}[31ma\nforged: landed`,
+					reason: `a reason\nforged line ${ESC}]8;;http://evil.example\u0007x`,
+					paths: [
+						`${ESC}[2Jclear\nforged-path`,
+						"/Users/victim/secret.md",
+						"../../../etc/passwd",
+						"C:\\Windows\\win.ini",
+					],
+					check: Option.some(`ci${ESC}[2J\nforged check ${"x".repeat(200)}`),
+				}),
+				{ _tag: "Withdrawn", topic: "ok-topic", pr: 3, patch: "/Users/victim/patch\n.patch" },
+				{ _tag: "Failed", topic: "ok-topic", operation: `push\nforged ${ESC}[0m`, message: "diagnostic-secret" },
+				{ _tag: "Landed", topic: "ok-topic", pr: Number.NaN },
+			],
+			{
+				conflicted: [`${ESC}[31mred\nforged`],
+				saved: ["/Users/victim/saved.patch"],
+				leftover: ["okfit-settle/ok.patch\nforged"],
+				unapplied: [`${ESC}[1mx`],
+				overwrittenGenerated: ["/abs/index.md"],
+			},
+		),
+		{ _tag: "Refused", checkout: `kb${ESC}[2J\nnamed`, code: "no-token", message: `m\n${ESC}[0m` },
+	];
+
+	it("the human renderer prints no escape, no line break inside a line, no absolute path and no forged text", () => {
+		const { stdout, stderr } = humanSettle(hostile);
+		for (const line of [...stdout, ...stderr]) {
+			assert.isFalse(hasControl(line), JSON.stringify(line));
+		}
+		const text = stdout.join("\n");
+		for (const bad of [
+			"evil.example",
+			"forged: landed",
+			"forged line",
+			"/Users/victim",
+			"/etc/passwd",
+			"C:\\Windows",
+			"/abs/",
+			"diagnostic-secret",
+		]) {
+			assert.notInclude(text, bad);
+		}
+		// the stderr detail line may hold diagnostic text, but it is one clean line too
+		assert.isTrue(stderr.some((line) => line.includes("diagnostic-secret")));
+		// a check name is one line of at most 80 characters
+		const check = stdout.find((line) => line.startsWith("  check: ")) ?? "";
+		assert.isAtMost(check.length - "  check: ".length, 80);
+		assert.include(text, "(invalid topic)");
+	});
+
+	it("the JSON renderer carries none of it either", () => {
+		const text = JSON.stringify(documentOf(hostile));
+		for (const bad of [
+			"evil.example",
+			"forged: landed",
+			"forged line",
+			"/Users/victim",
+			"/etc/passwd",
+			"C:\\\\Windows",
+			"/abs/",
+			"diagnostic-secret",
+		]) {
+			assert.notInclude(text, bad);
+		}
+		assert.notInclude(text, "u001b", "an escape sequence survives as text");
+		const doc = documentOf(hostile);
+		const first = (doc.checkouts[0]?.outcomes ?? [])[0] as Record<string, unknown>;
+		assert.strictEqual(first.topic, "(invalid topic)");
+		assert.isAtMost(String(first.check).length, 80);
+		assert.strictEqual(first.reason, "(okfit does not recognise the recorded reason)");
+		assert.strictEqual(((doc.checkouts[0]?.outcomes ?? [])[3] as Record<string, unknown>).pr, 0);
+	});
+
+	it("a recorded reason is printed only when it is one of okfit's own", () => {
+		for (const reason of Object.values(REASONS)) {
+			assert.include(out([settled([needsResolution({ reason })])]).join("\n"), reason);
+		}
+		const lines = out([settled([needsResolution({ reason: "the change conflicts with the followed branch" })])]);
+		assert.notInclude(lines.join("\n"), "the change conflicts with the followed branch");
+	});
+});
+
+describe("the checkout lock process", () => {
+	it("both commands run on the layer that provides it", () => {
+		const source = readFileSync(new URL("../../src/commands/bundles.ts", import.meta.url), "utf8");
+		const provided = source.split("\n").filter((line) => line.trim() === "Effect.provide(CheckoutLayer),");
+		assert.lengthOf(provided, 2, "bundles settle and bundles submit each provide CheckoutLayer");
+	});
+});

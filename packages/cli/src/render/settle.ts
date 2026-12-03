@@ -1,0 +1,381 @@
+import type { SettleOutcome, SettleReport } from "@okfit/engine";
+import { REASONS, SubmitRefusalCode, isTopic } from "@okfit/engine";
+import { Option, Schema } from "effect";
+import { oneLine } from "./text.js";
+
+/**
+ * What a settle report may print. Every value of a report that came from the in-flight record or from GitHub is
+ * attacker-controllable text, so nothing is printed as it is: a reason only when it equals one of okfit's own, a topic
+ * only when it is a topic (or `#<n>`, an entry's position), a pull request as a number, a check name as one short line,
+ * a path through `oneLine` and relative to the checkout. `Failed.message` and `Refused.message` are diagnostic text for
+ * a person: the human renderer's stderr only, never stdout and never JSON.
+ */
+const INVALID_TOPIC = "(invalid topic)";
+const UNKNOWN_REASON = "(okfit does not recognise the recorded reason)";
+const OUTSIDE = "<outside the checkout>";
+const KNOWN_REASONS: ReadonlySet<string> = new Set(Object.values(REASONS));
+const POSITION = /^#[1-9][0-9]{0,8}$/;
+const OPERATION = /^[A-Za-z0-9_.-]{1,40}$/;
+/** The checkout-level failure (the fetch, say) has no entry: its topic is empty. */
+const NO_TOPIC = "";
+
+/** A reason that holds the drop command's advice: the entry is capped or its branch holds a commit okfit did not push. */
+const DROPPABLE: ReadonlySet<string> = new Set([
+	REASONS.repairCap,
+	REASONS.requeueCap,
+	REASONS.rejectionCap,
+	REASONS.foreign,
+]);
+
+/** Where a renderer finds what only the caller knows about a checkout. */
+export interface SettleView {
+	/** The checkout's git directory as the checkout-relative text a reader can open (`.git`); settle's patches live under it. */
+	readonly gitDir?: (checkout: string) => string;
+	/** The checkout's absolute directory, so an absolute path inside it prints relative to it. */
+	readonly dir?: (checkout: string) => string | undefined;
+}
+
+const topicOf = (topic: string): string =>
+	topic === NO_TOPIC || isTopic(topic) || POSITION.test(topic) ? topic : INVALID_TOPIC;
+
+const prOf = (pr: number): number => (Number.isSafeInteger(pr) && pr > 0 ? pr : 0);
+
+const reasonOf = (reason: string): string => (KNOWN_REASONS.has(reason) ? reason : UNKNOWN_REASON);
+
+const operationOf = (operation: string): string => (OPERATION.test(operation) ? operation : "unknown");
+
+const checkOf = (name: string): string => oneLine(name).slice(0, 80);
+
+const ABSOLUTE = /^(?:[/\\]|[A-Za-z]:)/;
+
+/** A path as a checkout-relative, one-line text; one that is absolute outside the checkout, or climbs out of it, is not shown. */
+const pathOf = (path: string, dir: string | undefined): string => {
+	const text = oneLine(path);
+	const inside = dir === undefined ? undefined : oneLine(dir).replace(/\/+$/, "");
+	const relative = ABSOLUTE.test(text)
+		? inside !== undefined && text.startsWith(`${inside}/`)
+			? text.slice(inside.length + 1)
+			: OUTSIDE
+		: text;
+	return relative === OUTSIDE || relative.split(/[/\\]/).includes("..") ? OUTSIDE : relative;
+};
+
+/** How a checkout's paths and its patches (kept under its git directory) are shown. */
+const placed = (view: SettleView, checkout: string) => {
+	const dir = view.dir?.(checkout);
+	const gitDir = view.gitDir?.(checkout) ?? ".git";
+	return {
+		path: (path: string) => pathOf(path, dir),
+		patch: (path: string) => `${gitDir}/${pathOf(path, dir)}`,
+	};
+};
+
+const KEBAB: Readonly<Record<SettleOutcome["_tag"], string>> = {
+	Landed: "landed",
+	Repaired: "repaired",
+	Requeued: "requeued",
+	Waiting: "waiting",
+	NeedsResolution: "needs-resolution",
+	Withdrawn: "withdrawn",
+	NeedsForeground: "needs-foreground",
+	Failed: "failed",
+	Dropped: "dropped",
+};
+
+const OutcomeRow = Schema.Struct({
+	status: Schema.String,
+	topic: Schema.String,
+	pr: Schema.optionalKey(Schema.Number),
+	on: Schema.optionalKey(Schema.String),
+	reason: Schema.optionalKey(Schema.String),
+	paths: Schema.optionalKey(Schema.Array(Schema.String)),
+	check: Schema.optionalKey(Schema.String),
+	patch: Schema.optionalKey(Schema.String),
+	action: Schema.optionalKey(Schema.String),
+	operation: Schema.optionalKey(Schema.String),
+});
+
+/**
+ * One checkout's row of `okfit bundles settle --format json`: `status` is `settled`, `busy` or `refused`. A settled
+ * row carries `outcomes` (one per in-flight entry, each with its kebab-case `status`, `topic` and the keys of its own
+ * kind) and the checkout's `behind`, `pin_drift`, `on_followed`, `conflicted`, `saved`, `unapplied`, `leftover` and
+ * `overwritten_generated`; a refused row carries `code`. Never a free-form message.
+ *
+ * @public
+ */
+export const SettleRow = Schema.Struct({
+	checkout: Schema.String,
+	status: Schema.Literals(["settled", "busy", "refused"]),
+	code: Schema.optionalKey(Schema.String),
+	outcomes: Schema.optionalKey(Schema.Array(OutcomeRow)),
+	behind: Schema.optionalKey(Schema.Number),
+	pin_drift: Schema.optionalKey(Schema.Boolean),
+	on_followed: Schema.optionalKey(Schema.Boolean),
+	conflicted: Schema.optionalKey(Schema.Array(Schema.String)),
+	saved: Schema.optionalKey(Schema.Array(Schema.String)),
+	unapplied: Schema.optionalKey(Schema.Array(Schema.String)),
+	leftover: Schema.optionalKey(Schema.Array(Schema.String)),
+	overwritten_generated: Schema.optionalKey(Schema.Array(Schema.String)),
+});
+/** @public */
+export type SettleRow = typeof SettleRow.Type;
+
+/**
+ * The document of `okfit bundles settle --format json`.
+ *
+ * @public
+ */
+export const SettleEnvelope = Schema.Struct({
+	schema: Schema.Literal("okfit.bundles.settle/1"),
+	checkouts: Schema.Array(SettleRow),
+});
+/** @public */
+export type SettleEnvelope = typeof SettleEnvelope.Type;
+
+const outcomeRow = (outcome: SettleOutcome, view: SettleView, checkout: string): typeof OutcomeRow.Type => {
+	const { path: pathIn, patch } = placed(view, checkout);
+	const base = { status: KEBAB[outcome._tag], topic: topicOf(outcome.topic) };
+	switch (outcome._tag) {
+		case "Landed":
+		case "Repaired":
+		case "Requeued":
+			return { ...base, pr: prOf(outcome.pr) };
+		case "Waiting":
+			return { ...base, pr: prOf(outcome.pr), on: outcome.on };
+		case "NeedsResolution":
+			return {
+				...base,
+				pr: prOf(outcome.pr),
+				reason: reasonOf(outcome.reason),
+				paths: outcome.paths.map(pathIn),
+				...Option.match(outcome.check, { onNone: () => ({}), onSome: (name) => ({ check: checkOf(name) }) }),
+			};
+		case "Withdrawn":
+			return { ...base, pr: prOf(outcome.pr), patch: patch(outcome.patch) };
+		case "NeedsForeground":
+			return { ...base, pr: prOf(outcome.pr), action: outcome.action };
+		case "Failed":
+			return { ...base, operation: operationOf(outcome.operation) };
+		case "Dropped":
+			return {
+				...base,
+				...Option.match(outcome.patch, { onNone: () => ({}), onSome: (path) => ({ patch: patch(path) }) }),
+			};
+	}
+};
+
+const isRefusalCode = Schema.is(
+	Schema.Union([SubmitRefusalCode, Schema.Literals(["drop-needs-foreground", "drop-needs-one-checkout"])]),
+);
+
+const rowOf = (report: SettleReport, view: SettleView): SettleRow => {
+	const checkout = oneLine(report.checkout);
+	switch (report._tag) {
+		case "Busy":
+			return { checkout, status: "busy" };
+		case "Refused":
+			return { checkout, status: "refused", code: isRefusalCode(report.code) ? report.code : "unknown" };
+		case "Settled": {
+			const { path, patch } = placed(view, report.checkout);
+			const paths = (list: ReadonlyArray<string>) => list.map(path);
+			const patches = (list: ReadonlyArray<string>) => list.map(patch);
+			return {
+				checkout,
+				status: "settled",
+				outcomes: report.outcomes.map((outcome) => outcomeRow(outcome, view, report.checkout)),
+				behind: Number.isSafeInteger(report.behind) && report.behind > 0 ? report.behind : 0,
+				pin_drift: report.pinDrift,
+				on_followed: report.onFollowed,
+				conflicted: paths(report.conflicted),
+				saved: patches(report.saved),
+				unapplied: paths(report.unapplied),
+				leftover: patches(report.leftover),
+				overwritten_generated: paths(report.overwrittenGenerated),
+			};
+		}
+	}
+};
+
+/**
+ * The JSON document for a run's reports.
+ *
+ * @public
+ */
+export const settleEnvelope = (reports: ReadonlyArray<SettleReport>, view: SettleView = {}): SettleEnvelope => ({
+	schema: "okfit.bundles.settle/1",
+	checkouts: reports.map((report) => rowOf(report, view)),
+});
+
+/**
+ * The run's exit code: `64` when any checkout was refused (a refusal wins), else `1` for an entry that needs resolution
+ * or a failed step (a `--drop` that matched nothing included), else `0`: landed, repaired, requeued, waiting,
+ * withdrawn, needs-foreground, dropped, busy, and nothing in flight.
+ *
+ * @public
+ */
+export const settleExitCode = (reports: ReadonlyArray<SettleReport>): 0 | 1 | 64 => {
+	if (reports.some((report) => report._tag === "Refused")) return 64;
+	return reports.some(
+		(report) =>
+			report._tag === "Settled" &&
+			report.outcomes.some((outcome) => outcome._tag === "NeedsResolution" || outcome._tag === "Failed"),
+	)
+		? 1
+		: 0;
+};
+
+const WAITING: Readonly<Record<"queue" | "checks" | "approval", string>> = {
+	queue: "in the merge queue",
+	checks: "for its required checks",
+	approval: "for a review",
+};
+
+const FOREGROUND: Readonly<Record<"land" | "resolve" | "withdraw" | "sign" | "finish", string>> = {
+	land: "the pull request merged, and landing it changes the checkout",
+	resolve: "the change conflicts, and resolving it changes the checkout",
+	withdraw: "the pull request was closed, and withdrawing it changes the checkout",
+	sign: "the repair commit needs a signature okfit could not make in the background",
+	finish: "an earlier update's checkout move is unfinished",
+};
+
+const APPLY = "git apply <path> from the checkout to take it back, then delete the file";
+
+/** What the human renderer prints: `stdout` is okfit's own text, `stderr` the diagnostic detail lines. */
+export interface HumanSettle {
+	readonly stdout: ReadonlyArray<string>;
+	readonly stderr: ReadonlyArray<string>;
+}
+
+const humanOutcome = (outcome: SettleOutcome, name: string, view: SettleView, checkout: string) => {
+	const { path: pathIn, patch } = placed(view, checkout);
+	const topic = topicOf(outcome.topic);
+	const pr = "pr" in outcome ? prOf(outcome.pr) : 0;
+	const who = [topic, pr > 0 ? `(#${pr})` : ""].filter((part) => part !== "").join(" ");
+	const head = (word: string, text = "") =>
+		`${name}${word}${who === "" ? "" : ` ${who}`}${text === "" ? "" : `: ${text}`}`;
+	const here = name === "" ? "" : ` ${oneLine(checkout)}`;
+	switch (outcome._tag) {
+		case "Landed":
+			return { stdout: [head("landed", "merged; the change is on the followed branch")], stderr: [] };
+		case "Repaired":
+			return { stdout: [head("repaired", "rebuilt on the followed branch and pushed")], stderr: [] };
+		case "Requeued":
+			return { stdout: [head("requeued", "asked GitHub to merge it again")], stderr: [] };
+		case "Waiting":
+			return { stdout: [head("waiting", WAITING[outcome.on])], stderr: [] };
+		case "NeedsResolution": {
+			const paths = outcome.paths.map(pathIn);
+			const drop = `okfit bundles settle${here} --drop`;
+			const next = isTopic(topic)
+				? [
+						`  next: okfit bundles submit${here} --topic ${topic} --title "<text>"`,
+						...(DROPPABLE.has(outcome.reason) ? [`  or drop it: ${drop} ${topic}`] : []),
+					]
+				: POSITION.test(topic)
+					? [`  next: ${drop} '${topic}'`]
+					: [];
+			return {
+				stdout: [
+					head("needs-resolution"),
+					`  reason: ${reasonOf(outcome.reason)}`,
+					...(paths.length === 0 ? [] : [`  files: ${paths.join(", ")}`]),
+					...Option.match(outcome.check, { onNone: () => [], onSome: (check) => [`  check: ${checkOf(check)}`] }),
+					...next,
+				],
+				stderr: [],
+			};
+		}
+		case "Withdrawn":
+			return {
+				stdout: [head("withdrawn", `the pull request was closed; its change is saved as ${patch(outcome.patch)}`)],
+				stderr: [],
+			};
+		case "NeedsForeground":
+			return {
+				stdout: [head("needs-foreground", `${FOREGROUND[outcome.action]}; run okfit bundles settle${here}`)],
+				stderr: [],
+			};
+		case "Failed": {
+			const operation = operationOf(outcome.operation);
+			const subject = topic === NO_TOPIC ? "" : ` ${topic}`;
+			return {
+				stdout: [`${name}failed${subject} (${operation})`],
+				stderr: [`${name}failed${subject} (${operation}): ${oneLine(outcome.message)}`],
+			};
+		}
+		case "Dropped":
+			return {
+				stdout: [
+					head(
+						"dropped",
+						Option.match(outcome.patch, {
+							onNone: () => "the pull request was left open",
+							onSome: (path) => `the pull request was left open; its change is saved as ${patch(path)}`,
+						}),
+					),
+				],
+				stderr: [],
+			};
+	}
+};
+
+const humanSettled = (report: Extract<SettleReport, { _tag: "Settled" }>, view: SettleView): HumanSettle => {
+	const checkout = report.checkout;
+	const name = checkout === "" ? "" : `${oneLine(checkout)}: `;
+	const here = checkout === "" ? "" : ` ${oneLine(checkout)}`;
+	const { path: pathIn, patch } = placed(view, checkout);
+	const paths = (list: ReadonlyArray<string>) => list.map(pathIn).join(", ");
+	const patches = (list: ReadonlyArray<string>) => list.map(patch).join(", ");
+	const parts = report.outcomes.map((outcome) => humanOutcome(outcome, name, view, checkout));
+	const behind = Number.isSafeInteger(report.behind) && report.behind > 0 ? report.behind : 0;
+	return {
+		stdout: [
+			...parts.flatMap((part) => part.stdout),
+			...(report.conflicted.length === 0 ? [] : [`${name}conflict markers in: ${paths(report.conflicted)}`]),
+			...(report.unapplied.length === 0
+				? []
+				: [
+						`${name}saved, check it: ${paths(report.unapplied)} (okfit could not confirm the edit is fully in the working tree; the saved patch holds it)`,
+					]),
+			...(report.saved.length === 0 ? [] : [`${name}saved by this run: ${patches(report.saved)} (${APPLY})`]),
+			...(report.leftover.length === 0 ? [] : [`${name}left by earlier runs: ${patches(report.leftover)} (${APPLY})`]),
+			...(report.overwrittenGenerated.length === 0
+				? []
+				: [`${name}generated files whose working edits were replaced: ${paths(report.overwrittenGenerated)}`]),
+			...(behind === 0 ? [] : [`${name}${behind} commit${behind === 1 ? "" : "s"} behind the followed branch`]),
+			...(report.pinDrift
+				? [`${name}the checkout differs from the commit this project pins; run okfit bundles update${here}`]
+				: []),
+		],
+		stderr: parts.flatMap((part) => part.stderr),
+	};
+};
+
+const humanReport = (report: SettleReport, view: SettleView): HumanSettle => {
+	switch (report._tag) {
+		case "Settled":
+			return humanSettled(report, view);
+		case "Busy":
+			return { stdout: [`${oneLine(report.checkout)}: busy: another okfit run holds this checkout`], stderr: [] };
+		case "Refused": {
+			const name = report.checkout === "" ? "" : `${oneLine(report.checkout)}: `;
+			const code = isRefusalCode(report.code) ? report.code : "unknown";
+			return {
+				stdout: [`${name}refused (${code})`],
+				stderr: [`${name}refused (${code}): ${oneLine(report.message)}`],
+			};
+		}
+	}
+};
+
+/**
+ * The human lines of a run: okfit's own text on `stdout` (one line per outcome, then the checkout's own notes), and the
+ * diagnostic detail of a failed step or a refusal on `stderr`. No report is "nothing in flight".
+ *
+ * @public
+ */
+export const humanSettle = (reports: ReadonlyArray<SettleReport>, view: SettleView = {}): HumanSettle => {
+	if (reports.length === 0) return { stdout: ["nothing in flight"], stderr: [] };
+	const parts = reports.map((report) => humanReport(report, view));
+	return { stdout: parts.flatMap((part) => part.stdout), stderr: parts.flatMap((part) => part.stderr) };
+};

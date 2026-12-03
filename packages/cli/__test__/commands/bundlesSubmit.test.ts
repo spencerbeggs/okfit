@@ -394,3 +394,83 @@ describe("humanSubmit", () => {
 		assert.notInclude(lines[0] ?? "", "\n");
 	});
 });
+
+describe("what a submit says since settle", () => {
+	const updated = (over: Partial<Extract<SubmitOutcome, { _tag: "Updated" }>> = {}): SubmitOutcome => ({
+		_tag: "Updated",
+		checkout: "alpha",
+		pr: 12,
+		branch: "okf/fix-a",
+		paths: ["a/idea.md", "a/other.md"],
+		checkoutMoved: true,
+		...over,
+	});
+
+	it("an update names the pull request, the branch and the files", () => {
+		assert.deepStrictEqual(humanSubmit([updated()]), ["alpha: updated #12 on okf/fix-a (2 files)"]);
+		assert.deepStrictEqual(humanSubmit([updated({ paths: ["a/idea.md"] })]), [
+			"alpha: updated #12 on okf/fix-a (1 file)",
+		]);
+	});
+
+	it("an update that left the checkout as it is says so and names the command that finishes it", () => {
+		assert.deepStrictEqual(humanSubmit([updated({ checkoutMoved: false })]), [
+			"alpha: updated #12 on okf/fix-a (2 files); the pull request was updated but the checkout was left as it is: the next okfit bundles settle alpha finishes it",
+		]);
+	});
+
+	it("an update's row carries the pull request, the branch, the paths and whether the checkout moved", () => {
+		assert.deepStrictEqual(rowOf(updated()), {
+			checkout: "alpha",
+			outcome: "updated",
+			pr: { number: 12 },
+			branch: "okf/fix-a",
+			paths: ["a/idea.md", "a/other.md"],
+			checkout_moved: true,
+		});
+	});
+
+	it("a hold behind an entry that needs resolving names its topic and the command to resolve it", () => {
+		const held: SubmitOutcome = { _tag: "Held", checkout: "alpha", behind: 12, resolveTopic: "fix-a" };
+		assert.deepStrictEqual(humanSubmit([held]), [
+			'alpha: held behind #12 (its change needs resolving: edit its files, then okfit bundles submit alpha --topic fix-a --title "<text>")',
+		]);
+		assert.deepStrictEqual(rowOf(held), {
+			checkout: "alpha",
+			outcome: "held",
+			pr: { number: 12 },
+			resolve_topic: "fix-a",
+		});
+		assert.deepStrictEqual(submitExitCode([held]), 0);
+	});
+
+	it("a hold's resolve topic that is not a topic is never printed", () => {
+		const hostile: SubmitOutcome = { _tag: "Held", checkout: "alpha", behind: 12, resolveTopic: "fix\nforged: ok" };
+		assert.deepStrictEqual(humanSubmit([hostile]), [humanSubmit([OUTCOMES.held as SubmitOutcome])[0]]);
+		assert.deepStrictEqual(rowOf(hostile), rowOf(OUTCOMES.held as SubmitOutcome));
+	});
+
+	it("each of the six refusals the settle step added has a human line and exits 64", () => {
+		const hint: Readonly<Record<string, string>> = {
+			busy: "run it again once the other okfit run is done",
+			unsettled: "run okfit bundles settle alpha",
+			"unresolved-conflict": "resolve the conflict markers in those files, then submit again",
+			"foreign-commit": "a person pushed to the pull request's branch",
+			"in-merge-queue": "the pull request is in the merge queue; submit again once it merges",
+			"pull-request-not-open": "run okfit bundles settle alpha to land or withdraw it",
+		};
+		for (const [code, text] of Object.entries(hint)) {
+			const refused: SubmitOutcome = { _tag: "Refused", checkout: "alpha", code: code as never, message: "why" };
+			const line = humanSubmit([refused])[0] ?? "";
+			assert.include(line, `alpha: refused (${code}): why; `, code);
+			assert.include(line, text, code);
+			assert.strictEqual(submitExitCode([refused]), 64, code);
+		}
+	});
+
+	it("a refusal that existed before keeps its released line", () => {
+		assert.deepStrictEqual(humanSubmit([OUTCOMES.refused as SubmitOutcome]), [
+			"alpha: refused (no-token): no GitHub token",
+		]);
+	});
+});
