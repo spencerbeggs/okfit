@@ -1,0 +1,131 @@
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { Git } from "@effected/git";
+import { GitFixture } from "@effected/git/testing";
+import type { PullRequest } from "@effected/github";
+import { PullRequestInfo, Repo, RepoRef } from "@effected/github";
+import type { Layer } from "effect";
+import { Effect, Option } from "effect";
+import type { SettleJob } from "../../src/settle/change.js";
+import { rebuildEntry } from "../../src/settle/rebuild.js";
+import type { InFlightEntry } from "../../src/submit/index.js";
+import { submitCheckouts } from "../../src/submit/index.js";
+import type { SubmitPolicy } from "../../src/submit/policy.js";
+import type { Signing } from "../../src/submit/signing.js";
+import type { fakeGitHub, makeWorld } from "./submitWorld.js";
+import { NOTE, optionsFor } from "./submitWorld.js";
+
+export type SettleWorld = Effect.Success<ReturnType<typeof makeWorld>>;
+export type SettleGitHub = ReturnType<typeof fakeGitHub>;
+
+export const POLICY: SubmitPolicy = {
+	flow: "pull-request",
+	branchPattern: "okf/{topic}",
+	merge: "auto-squash",
+	sign: false,
+	repoRequiresSign: false,
+	needsApproval: [],
+};
+
+/**
+ * A world where `alpha/idea.md` was edited and submitted as `topic`: its pull request is #1 in the fake, headed at the
+ * pushed commit, and the entry is the in-flight record's, with the settle fields at their defaults.
+ */
+export const submittedEntry = (world: SettleWorld, github: SettleGitHub, topic = "fix-a", extra = "\n\nMore.") =>
+	Effect.gen(function* () {
+		yield* world.write("alpha/idea.md", NOTE(extra));
+		const outcomes = yield* submitCheckouts(yield* world.set, optionsFor(topic));
+		if (outcomes[0]?._tag !== "Submitted")
+			return yield* Effect.die(`submit did not submit: ${JSON.stringify(outcomes)}`);
+		const raw = (yield* world.record).entries[0];
+		if (raw === undefined) return yield* Effect.die("no in-flight entry");
+		const pushedCommit = yield* world.remote.head(raw.branch);
+		const pull = github.pulls.pulls.get(1);
+		if (pull !== undefined) pull.info = PullRequestInfo.make({ ...pull.info, headSha: pushedCommit });
+		const entry: InFlightEntry = {
+			...raw,
+			pr: Option.fromNullishOr(raw.pr),
+			submittedAt: "2026-12-03T00:00:00Z",
+			pushedCommit: Option.some(pushedCommit),
+			state: "open",
+			reason: Option.none(),
+			conflictPaths: [],
+			repairs: 0,
+			requeues: 0,
+		};
+		return entry;
+	});
+
+/** The settle job for the world's checkout `kb`, its followed branch fetched as it stands now. */
+export const jobFor = (world: SettleWorld, signing: Signing = { sign: false }) =>
+	Effect.gen(function* () {
+		const git = yield* Git;
+		const set = yield* world.set;
+		const checkout = set.checkouts.find((entry) => entry.name === "kb");
+		if (checkout === undefined) return yield* Effect.die("no checkout kb");
+		const dir = checkout.real ?? checkout.path;
+		const url = yield* git.remoteUrl(dir, { asWritten: true });
+		if (Option.isNone(url)) return yield* Effect.die("no origin");
+		yield* GitFixture.git(dir, ["fetch", "-q", world.remote.path, "+refs/heads/main:refs/remotes/origin/main"]);
+		const base = (yield* GitFixture.git(dir, ["rev-parse", "refs/remotes/origin/main"])).trim();
+		const job: SettleJob = {
+			checkout,
+			dir,
+			gitDir: `${dir}/.git`,
+			url: url.value,
+			followed: "main",
+			base,
+			set,
+			policy: POLICY,
+			signing,
+			consumer: Option.none(),
+		};
+		return job;
+	});
+
+/** Runs `rebuildEntry` against the fake pull requests (or `pulls`, a layer standing in for them), no extra patch. */
+export const rebuild = (
+	github: SettleGitHub,
+	job: SettleJob,
+	entry: InFlightEntry,
+	over: {
+		readonly extra?: Option.Option<Uint8Array>;
+		readonly signTimeoutMillis?: number;
+		readonly pulls?: Layer.Layer<PullRequest>;
+	} = {},
+) =>
+	rebuildEntry(job, entry, {
+		extra: over.extra ?? Option.none(),
+		signTimeoutMillis: over.signTimeoutMillis ?? 10_000,
+	}).pipe(Repo.provide(RepoRef.make({ owner: "o", repo: "kb" })), Effect.provide(over.pulls ?? github.pulls.layer));
+
+/** The checkout's linked worktrees beyond its own, and its local `okfit-submit/` branches: both must be none. */
+export const leftovers = (world: SettleWorld) =>
+	Effect.gen(function* () {
+		const trees = (yield* GitFixture.git(world.checkout, ["worktree", "list", "--porcelain"]))
+			.split("\n")
+			.filter((line) => line.startsWith("worktree "));
+		const refs = (yield* GitFixture.git(world.checkout, [
+			"for-each-ref",
+			"--format=%(refname)",
+			"refs/heads/okfit-submit/",
+		])).trim();
+		return { extraWorktrees: trees.length - 1, refs };
+	});
+
+/** Another clone adds a commit holding `files` on top of the remote `branch` and pushes it: a person's fix. Its sha. */
+export const pushOnBranch = (world: SettleWorld, branch: string, files: Readonly<Record<string, string>>) =>
+	Effect.gen(function* () {
+		const other = join(world.dir, `other-${branch.replace(/\//g, "-")}`);
+		yield* GitFixture.git(world.dir, ["clone", "-q", "-b", branch, world.remote.path, other]);
+		for (const [rel, text] of Object.entries(files)) {
+			mkdirSync(dirname(join(other, rel)), { recursive: true });
+			writeFileSync(join(other, rel), text);
+		}
+		yield* GitFixture.git(other, ["add", "-f", "--", ...Object.keys(files)]);
+		yield* GitFixture.git(other, ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "a person's fix"]);
+		yield* GitFixture.git(other, ["push", "-q", "origin", `HEAD:${branch}`]);
+		const sha = (yield* GitFixture.git(other, ["rev-parse", "HEAD"])).trim();
+		rmSync(other, { recursive: true, force: true });
+		return sha;
+	});

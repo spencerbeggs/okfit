@@ -68,6 +68,30 @@ export class SubmitOutsideRoots extends Data.TaggedError("SubmitOutsideRoots")<{
 	}
 }
 
+/**
+ * The signing program did not answer within the time a settle gives it: nothing was committed.
+ *
+ * @internal
+ */
+export class SubmitSigningTimeout extends Data.TaggedError("SubmitSigningTimeout")<{
+	readonly timeoutMillis: number;
+}> {}
+
+/**
+ * What the commit step reads of a job: the checkout and set that say which paths may change, the signing choice, the
+ * followed branch and the carried paths with the bundle roots they touch. A {@link Publish} is one; settle's rebuild
+ * builds the same shape from an in-flight entry.
+ *
+ * @internal
+ */
+export interface CommitJob {
+	readonly checkout: CheckoutEntry;
+	readonly set: Pick<BundleSet, "bundles">;
+	readonly signing: Signing;
+	readonly followed: string;
+	readonly edits: Pick<CheckoutEdits, "bundles" | "paths">;
+}
+
 /** Every pathspec a path list gives git matches only that path: a file named `beta/*.md` is not a glob. */
 const literal = Git.withRunOptions({ env: { GIT_LITERAL_PATHSPECS: "1" } });
 
@@ -114,9 +138,12 @@ const pinned = (job: Publish): CheckoutEntry => ({ ...job.checkout, branch: Opti
  * Regenerate and validate the replayed tree, stage everything and commit it, signed per the preflight. Returns the
  * commit. What is staged, read with rename detection off, must lie under the writable bundle roots, hold no gitlink and
  * no link that leaves its bundle ({@link SubmitOutsideRoots} otherwise), and change something besides generated files
- * ({@link SubmitNothing} otherwise).
+ * ({@link SubmitNothing} otherwise). `message` is the commit message. With `signTimeoutMillis` and a signed job, a
+ * signing program that has not answered by then fails {@link SubmitSigningTimeout} and commits nothing.
+ *
+ * @internal
  */
-const commitTree = (job: Publish, tree: string) =>
+export const commitTree = (job: CommitJob, tree: string, message: string, signTimeoutMillis?: number) =>
 	Effect.gen(function* () {
 		const path = yield* Path.Path;
 		const verdict = yield* verifyTree(tree, job.edits.bundles);
@@ -146,8 +173,18 @@ const commitTree = (job: Publish, tree: string) =>
 		if (staged.every((path) => isGenerated(path, writable))) {
 			return yield* new SubmitNothing({ branch: job.followed, paths: job.edits.paths });
 		}
-		const commit = git.commit(tree, commitMessage(job), { sign: job.signing.sign });
-		yield* (job.signing.sign ? Git.withRunOptions(commit, { config: job.signing.config }) : commit).pipe(untrusted);
+		const commit = git.commit(tree, message, { sign: job.signing.sign });
+		const run = (job.signing.sign ? Git.withRunOptions(commit, { config: job.signing.config }) : commit).pipe(
+			untrusted,
+		);
+		yield* signTimeoutMillis !== undefined && job.signing.sign
+			? run.pipe(
+					Effect.timeoutOrElse({
+						duration: signTimeoutMillis,
+						orElse: () => Effect.fail(new SubmitSigningTimeout({ timeoutMillis: signTimeoutMillis })),
+					}),
+				)
+			: run;
 		return yield* git.revParse(tree, "HEAD").pipe(untrusted);
 	});
 
@@ -207,7 +244,7 @@ export const publishPullRequest = (job: Publish, onLocal: boolean) =>
 		const built = yield* withReplayTree(pinned(job), job.edits, `${REPLAY_PREFIX}${job.topic}`, (tree) =>
 			Effect.gen(function* () {
 				const approval = matchesNeedsApproval(job.edits.paths, job.policy.needsApproval);
-				const head = yield* commitTree(job, tree);
+				const head = yield* commitTree(job, tree, commitMessage(job));
 				const reuse = yield* reusable(job, tree, taken);
 				const branch = Option.isSome(reuse)
 					? reuse.value.branch
@@ -416,7 +453,7 @@ export const publishPush = (job: Publish) =>
 		const git = yield* Git;
 		const pushed = yield* withReplayTree(pinned(job), job.edits, `${REPLAY_PREFIX}${job.topic}`, (tree) =>
 			Effect.gen(function* () {
-				const head = yield* commitTree(job, tree);
+				const head = yield* commitTree(job, tree, commitMessage(job));
 				yield* git.push(tree, { remote: job.url, refspec: `HEAD:refs/heads/${job.followed}` }).pipe(untrusted);
 				return head;
 			}),

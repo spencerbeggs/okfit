@@ -167,7 +167,8 @@ const printable = (text: string): string => [...text].map((char) => (CONTROL.tes
 export const untrustedConfigMessage = (keys: ReadonlyArray<string>): string =>
 	`the checkout's own git config sets ${keys.map(printable).join(", ")}, which okfit will not run git under`;
 
-const untrustedConfigError = (checkout: Pick<CheckoutEntry, "path">, keys: ReadonlyArray<string>) =>
+/** @internal */
+export const untrustedConfigError = (checkout: Pick<CheckoutEntry, "path">, keys: ReadonlyArray<string>) =>
 	new MountGitError({ checkout: checkout.path, operation: "untrusted-config", message: untrustedConfigMessage(keys) });
 
 /**
@@ -305,8 +306,12 @@ export const withReplayTree = <A, E, R>(
 		return yield* use(tree);
 	}).pipe(Effect.scoped);
 
-/** A git failure on the checkout, its own paths and the worktree's left out of the message. */
-const failWith =
+/**
+ * A git failure on the checkout, its own paths and the worktree's left out of the message.
+ *
+ * @internal
+ */
+export const failWith =
 	(checkout: Pick<CheckoutEntry, "path">, dir: string, tree: string, operation: string) =>
 	(cause: { readonly message: string }) => {
 		const refused = untrustedConfig(checkout, cause);
