@@ -259,6 +259,11 @@ export const entryOf = (
 	requeues: 0,
 });
 
+const recordedBy = new WeakMap<SettleWorld, ReadonlyArray<string>>();
+
+/** Every local commit {@link localEntry} made in `world`: what okfit's record holds as local commits there. */
+export const recordedOf = (world: SettleWorld): ReadonlyArray<string> => recordedBy.get(world) ?? [];
+
 /**
  * Puts the checkout on `okf/local` (from where it stands) and adds one local commit holding `files`, as submit leaves
  * one: the entry for `topic` names it. No hook is armed yet when this runs.
@@ -280,6 +285,7 @@ export const localEntry = (world: SettleWorld, topic: string, files: Readonly<Re
 			`okfit: in flight on okf/${topic}\n\nOkfit-Topic: ${topic}\nOkfit-Branch: okf/${topic}`,
 		]);
 		const sha = (yield* GitFixture.git(world.checkout, ["rev-parse", "HEAD"])).trim();
+		recordedBy.set(world, [...recordedOf(world), sha]);
 		return entryOf(topic, sha, Object.keys(files).sort(), pr);
 	});
 

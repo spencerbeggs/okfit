@@ -19,16 +19,19 @@ import {
 	jobFor,
 	localEntry,
 	readIn,
+	recordedOf,
 	settleLeftovers,
 	subcommandOf,
 	workingEntry,
 } from "../utils/settleWorld.js";
 import { NOTE, makeWorld, seedKnowledge, submitPlatform, upstreamAdds } from "../utils/submitWorld.js";
 
-const plan = (over: Partial<CheckoutPlan> = {}): CheckoutPlan => ({
+/** A plan for `world`, its recorded local commits every one {@link localEntry} made there. */
+const plan = (world: SettleWorld, over: Partial<CheckoutPlan> = {}): CheckoutPlan => ({
 	keep: [],
 	marked: Option.none(),
 	withdraw: Option.none(),
+	recorded: recordedOf(world),
 	...over,
 });
 
@@ -60,13 +63,15 @@ layer(submitPlatform)("rebuildCheckout", (it) => {
 		Effect.gen(function* () {
 			const { world } = yield* landed;
 			const job = yield* jobFor(world);
-			const result = yield* rebuildCheckout(job, plan());
+			const result = yield* rebuildCheckout(job, plan(world));
 			assert.deepStrictEqual(result, {
 				localCommits: [],
 				conflicted: [],
 				notCarried: [],
 				overwrittenGenerated: [],
 				onFollowed: true,
+				saved: [],
+				unapplied: [],
 			});
 			assert.strictEqual(yield* branchOf(world), "main");
 			assert.strictEqual(yield* headOf(world), job.base);
@@ -83,8 +88,9 @@ layer(submitPlatform)("rebuildCheckout", (it) => {
 			yield* world.write("alpha/new.md", NOTE("\n\nNew."));
 			yield* world.write("README.md", "outside every bundle\n");
 			const job = yield* jobFor(world);
-			const result = yield* rebuildCheckout(job, plan());
+			const result = yield* rebuildCheckout(job, plan(world));
 			assert.deepStrictEqual(result.conflicted, []);
+			assert.deepStrictEqual(result.unapplied, []);
 			// No entry is left and no local commit: the followed branch, with the edits as working changes.
 			assert.isTrue(result.onFollowed);
 			assert.strictEqual(yield* branchOf(world), "main");
@@ -105,7 +111,7 @@ layer(submitPlatform)("rebuildCheckout", (it) => {
 			const keep = yield* localEntry(world, "fix-b", { "beta/idea.md": NOTE("\n\nBeta.") }, 2);
 			yield* upstreamAdds(world, { "alpha/idea.md": NOTE("\n\nMore.") });
 			const job = yield* jobFor(world);
-			const result = yield* rebuildCheckout(job, plan({ keep: [keep] }));
+			const result = yield* rebuildCheckout(job, plan(world, { keep: [keep] }));
 			assert.isFalse(result.onFollowed);
 			assert.deepStrictEqual(result.notCarried, []);
 			assert.strictEqual(result.localCommits.length, 1);
@@ -129,9 +135,10 @@ layer(submitPlatform)("rebuildCheckout", (it) => {
 			yield* world.write("beta/idea.md", NOTE("\n\nBeta mine."));
 			yield* world.write("alpha/new.md", NOTE("\n\nNew."));
 			const job = yield* jobFor(world);
-			const result = yield* rebuildCheckout(job, plan());
+			const result = yield* rebuildCheckout(job, plan(world));
 			assert.strictEqual(yield* headOf(world), job.base, "the checkout moved");
 			assert.deepStrictEqual(result.conflicted, ["beta/idea.md"]);
+			assert.deepStrictEqual(result.unapplied, [], "the untracked file the switch left is not applied again");
 			const beta = readIn(world, "beta/idea.md") ?? "";
 			assert.match(beta, /^<<<<<<< /m);
 			assert.include(beta, "Beta mine.");
@@ -147,7 +154,7 @@ layer(submitPlatform)("rebuildCheckout", (it) => {
 			const { world } = yield* landed;
 			yield* upstreamAdds(world, { "alpha/new.md": NOTE("\n\nTheirs.") });
 			yield* world.write("alpha/new.md", NOTE("\n\nMine."));
-			const result = yield* rebuildCheckout(yield* jobFor(world), plan());
+			const result = yield* rebuildCheckout(yield* jobFor(world), plan(world));
 			assert.deepStrictEqual(result.conflicted, ["alpha/new.md"]);
 			const text = readIn(world, "alpha/new.md") ?? "";
 			assert.match(text, /^<<<<<<< /m);
@@ -163,7 +170,7 @@ layer(submitPlatform)("rebuildCheckout", (it) => {
 			yield* localEntry(world, "fix-a", { "alpha/idea.md": NOTE("\n\nMore.") });
 			yield* upstreamAdds(world, { "alpha/idea.md": NOTE("\n\nMore."), "alpha/index.md": "# alpha upstream\n" });
 			yield* world.write("alpha/index.md", "# alpha by hand\n");
-			const result = yield* rebuildCheckout(yield* jobFor(world), plan());
+			const result = yield* rebuildCheckout(yield* jobFor(world), plan(world));
 			assert.deepStrictEqual(result.overwrittenGenerated, ["alpha/index.md"]);
 			assert.deepStrictEqual(result.conflicted, []);
 			assert.strictEqual(readIn(world, "alpha/index.md"), "# alpha upstream\n");
@@ -176,7 +183,7 @@ layer(submitPlatform)("rebuildCheckout", (it) => {
 			const marked = yield* localEntry(world, "fix-a", { "alpha/idea.md": NOTE("\n\nMine.") });
 			yield* upstreamAdds(world, { "alpha/idea.md": NOTE("\n\nTheirs.") });
 			const job = yield* jobFor(world);
-			const result = yield* rebuildCheckout(job, plan({ marked: Option.some(marked) }));
+			const result = yield* rebuildCheckout(job, plan(world, { marked: Option.some(marked) }));
 			assert.deepStrictEqual(result.localCommits, []);
 			assert.deepStrictEqual(result.conflicted, ["alpha/idea.md"]);
 			// The entry stays in flight, so the checkout stays on okf/local, now at the base.
@@ -199,7 +206,7 @@ layer(submitPlatform)("rebuildCheckout", (it) => {
 			const marked = yield* localEntry(world, "fix-a", { "alpha/long.md": LONG({ 2: "Mine two." }) });
 			yield* world.write("alpha/long.md", LONG({ 2: "Mine two.", 11: "Later eleven." }));
 			yield* upstreamAdds(world, { "alpha/long.md": LONG({ 6: "Theirs six." }) });
-			const result = yield* rebuildCheckout(yield* jobFor(world), plan({ marked: Option.some(marked) }));
+			const result = yield* rebuildCheckout(yield* jobFor(world), plan(world, { marked: Option.some(marked) }));
 			assert.deepStrictEqual(result.conflicted, []);
 			assert.strictEqual(
 				readIn(world, "alpha/long.md"),
@@ -216,7 +223,7 @@ layer(submitPlatform)("rebuildCheckout", (it) => {
 			yield* world.write("alpha/long.md", LONG({ 2: "Mine two.", 11: "Later eleven." }));
 			yield* upstreamAdds(world, { "alpha/long.md": LONG({ 2: "Theirs two." }) });
 			const job = yield* jobFor(world);
-			const result = yield* rebuildCheckout(job, plan({ marked: Option.some(marked) }));
+			const result = yield* rebuildCheckout(job, plan(world, { marked: Option.some(marked) }));
 			assert.deepStrictEqual(result.conflicted, ["alpha/long.md"]);
 			const text = readIn(world, "alpha/long.md") ?? "";
 			assert.match(text, /^<<<<<<< /m);
@@ -235,7 +242,7 @@ layer(submitPlatform)("rebuildCheckout", (it) => {
 			const world = yield* makeWorld();
 			const marked = yield* workingEntry(world, "fix-a", { "alpha/idea.md": NOTE("\n\nMine.") });
 			yield* upstreamAdds(world, { "beta/idea.md": NOTE("\n\nBeta upstream.") });
-			const result = yield* rebuildCheckout(yield* jobFor(world), plan({ marked: Option.some(marked) }));
+			const result = yield* rebuildCheckout(yield* jobFor(world), plan(world, { marked: Option.some(marked) }));
 			assert.deepStrictEqual(result.conflicted, []);
 			assert.strictEqual(readIn(world, "alpha/idea.md"), NOTE("\n\nMine."));
 			assert.strictEqual(readIn(world, "beta/idea.md"), NOTE("\n\nBeta upstream."));
@@ -248,7 +255,7 @@ layer(submitPlatform)("rebuildCheckout", (it) => {
 			const marked = yield* workingEntry(world, "fix-a", { "alpha/idea.md": NOTE("\n\nMine.") });
 			yield* upstreamAdds(world, { "alpha/idea.md": NOTE("\n\nTheirs.") });
 			const job = yield* jobFor(world);
-			const result = yield* rebuildCheckout(job, plan({ marked: Option.some(marked) }));
+			const result = yield* rebuildCheckout(job, plan(world, { marked: Option.some(marked) }));
 			assert.deepStrictEqual(result.conflicted, ["alpha/idea.md"]);
 			const text = readIn(world, "alpha/idea.md") ?? "";
 			assert.match(text, /^<<<<<<< /m);
@@ -269,7 +276,7 @@ layer(submitPlatform)("rebuildCheckout", (it) => {
 			const tag = yield* git(world, ["rev-parse", "refs/tags/planted"]);
 			assert.notStrictEqual(tag, job.base, "control: the tag is an object of its own");
 			const before = yield* checkoutState(world);
-			const error = yield* Effect.flip(rebuildCheckout({ ...job, base: tag }, plan()));
+			const error = yield* Effect.flip(rebuildCheckout({ ...job, base: tag }, plan(world)));
 			assert.strictEqual(error._tag, "CheckoutNotBuilt");
 			assert.deepStrictEqual(yield* checkoutState(world), before);
 			yield* clean(world);
@@ -283,7 +290,7 @@ layer(submitPlatform)("rebuildCheckout", (it) => {
 			yield* world.write("beta/idea.md", NOTE("\n\nBeta mine."));
 			const job = yield* jobFor(world);
 			const patchPath = patchPathFor(job.gitDir, closed);
-			const result = yield* rebuildCheckout(job, plan({ withdraw: Option.some({ entry: closed, patchPath }) }));
+			const result = yield* rebuildCheckout(job, plan(world, { withdraw: Option.some({ entry: closed, patchPath }) }));
 			assert.isTrue(result.onFollowed);
 			assert.deepStrictEqual(result.conflicted, []);
 			assert.strictEqual(readIn(world, "alpha/idea.md"), NOTE(""), "the withdrawn change is gone");
@@ -306,7 +313,7 @@ layer(submitPlatform)("rebuildCheckout", (it) => {
 			yield* world.write("alpha/long.md", LONG({ 2: "Withdrawn two.", 11: "Later eleven." }));
 			const job = yield* jobFor(world);
 			const patchPath = patchPathFor(job.gitDir, closed);
-			const result = yield* rebuildCheckout(job, plan({ withdraw: Option.some({ entry: closed, patchPath }) }));
+			const result = yield* rebuildCheckout(job, plan(world, { withdraw: Option.some({ entry: closed, patchPath }) }));
 			assert.deepStrictEqual(result.conflicted, []);
 			assert.strictEqual(readIn(world, "alpha/long.md"), LONG({ 11: "Later eleven." }));
 		}),
@@ -322,7 +329,7 @@ layer(submitPlatform)("rebuildCheckout", (it) => {
 			const before = yield* checkoutState(world);
 			const patchPath = patchPathFor(job.gitDir, closed);
 			const error = yield* Effect.flip(
-				rebuildCheckout(job, plan({ withdraw: Option.some({ entry: closed, patchPath }) })),
+				rebuildCheckout(job, plan(world, { withdraw: Option.some({ entry: closed, patchPath }) })),
 			);
 			assert.strictEqual(error._tag, "CheckoutNotBuilt");
 			assert.notInclude(error.message, world.checkout, "no absolute checkout path");
@@ -342,7 +349,7 @@ layer(submitPlatform)("rebuildCheckout", (it) => {
 			const before = yield* checkoutState(world);
 			const patchPath = patchPathFor(job.gitDir, closed);
 			const error = yield* Effect.flip(
-				rebuildCheckout(job, plan({ withdraw: Option.some({ entry: closed, patchPath }) })),
+				rebuildCheckout(job, plan(world, { withdraw: Option.some({ entry: closed, patchPath }) })),
 			);
 			assert.strictEqual(error._tag, "CheckoutNotBuilt");
 			assert.deepStrictEqual(execFileSync("ls", [outside], { encoding: "utf8" }), "");
@@ -359,7 +366,10 @@ layer(submitPlatform)("rebuildCheckout", (it) => {
 				yield* world.write("beta/idea.md", NOTE("\n\nBeta mine."));
 				const job = yield* jobFor(world);
 				const patchPath = patchPathFor(job.gitDir, closed);
-				const result = yield* rebuildCheckout(job, plan({ withdraw: Option.some({ entry: closed, patchPath }) }));
+				const result = yield* rebuildCheckout(
+					job,
+					plan(world, { withdraw: Option.some({ entry: closed, patchPath }) }),
+				);
 				assert.deepStrictEqual(result.conflicted, []);
 				assert.include(readFileSync(patchPath, "utf8"), "Working.");
 				assert.strictEqual(readIn(world, "alpha/idea.md"), NOTE("\n\nWorking."));
@@ -374,7 +384,7 @@ layer(submitPlatform)("rebuildCheckout", (it) => {
 			const keep = yield* localEntry(world, "fix-b", { "beta/idea.md": NOTE("\n\nBeta mine.") }, 2);
 			yield* upstreamAdds(world, { "alpha/idea.md": NOTE("\n\nMore."), "beta/idea.md": NOTE("\n\nBeta theirs.") });
 			const job = yield* jobFor(world);
-			const result = yield* rebuildCheckout(job, plan({ keep: [keep] }));
+			const result = yield* rebuildCheckout(job, plan(world, { keep: [keep] }));
 			assert.deepStrictEqual(result.notCarried, ["fix-b"]);
 			assert.deepStrictEqual(result.localCommits, []);
 			assert.strictEqual(yield* headOf(world), job.base);
@@ -394,7 +404,7 @@ layer(submitPlatform)("rebuildCheckout", (it) => {
 			const before = yield* checkoutState(world);
 			let asked = 0;
 			const error = yield* Effect.flip(
-				rebuildCheckout(job, plan({ keep: [keep] })).pipe(
+				rebuildCheckout(job, plan(world, { keep: [keep] })).pipe(
 					Effect.updateService(Git, (real) => ({
 						...real,
 						checkout: (cwd, ref) =>
@@ -426,7 +436,7 @@ layer(submitPlatform)("rebuildCheckout", (it) => {
 			yield* world.write("beta/idea.md", NOTE("\n\nBeta mine."));
 			const job = yield* jobFor(world);
 			const exit = yield* Effect.exit(
-				rebuildCheckout(job, plan()).pipe(
+				rebuildCheckout(job, plan(world)).pipe(
 					Effect.updateService(Git, (real) => ({
 						...real,
 						apply: (cwd, patch, options) => (cwd === job.dir ? Effect.die("stopped") : real.apply(cwd, patch, options)),
@@ -447,18 +457,6 @@ layer(submitPlatform)("rebuildCheckout", (it) => {
 		}),
 	);
 
-	it.effect("with every edit applied, no backup is left behind", () =>
-		Effect.gen(function* () {
-			const { world } = yield* landed;
-			yield* world.write("beta/idea.md", NOTE("\n\nBeta mine."));
-			const job = yield* jobFor(world);
-			yield* rebuildCheckout(job, plan());
-			const dir = join(job.gitDir, "okfit-settle");
-			assert.isTrue(existsSync(dir), "control: the backup's directory was made");
-			assert.strictEqual(execFileSync("ls", [dir], { encoding: "utf8" }), "");
-		}),
-	);
-
 	it.effect("an edit made while the side tree is built stops the switch: CheckoutNotBuilt, the edit kept", () =>
 		Effect.gen(function* () {
 			const world = yield* makeWorld();
@@ -469,7 +467,7 @@ layer(submitPlatform)("rebuildCheckout", (it) => {
 			const job = yield* jobFor(world);
 			const head = yield* headOf(world);
 			const error = yield* Effect.flip(
-				rebuildCheckout(job, plan({ keep: [keep] })).pipe(
+				rebuildCheckout(job, plan(world, { keep: [keep] })).pipe(
 					Effect.updateService(Git, (real) => ({
 						...real,
 						commit: (cwd, message, options) =>
@@ -495,7 +493,7 @@ layer(submitPlatform)("rebuildCheckout", (it) => {
 			yield* world.write("alpha/secret.md", "mine, ignored\n");
 			const job = yield* jobFor(world);
 			const before = yield* checkoutState(world);
-			const error = yield* Effect.flip(rebuildCheckout(job, plan()));
+			const error = yield* Effect.flip(rebuildCheckout(job, plan(world)));
 			assert.strictEqual(error._tag, "CheckoutNotBuilt");
 			assert.include(error.message, "alpha/secret.md");
 			assert.deepStrictEqual(yield* checkoutState(world), before);
@@ -505,7 +503,9 @@ layer(submitPlatform)("rebuildCheckout", (it) => {
 
 	it.effect("a local followed branch holding commits beyond the base is never reset: CheckoutNotBuilt", () =>
 		Effect.gen(function* () {
-			const world = yield* makeWorld();
+			const { world } = yield* landed;
+			// okf/local holds only recorded commits; main gains a commit of the person's own, then HEAD goes back.
+			yield* GitFixture.git(world.checkout, ["checkout", "-q", "main"]);
 			yield* GitFixture.git(world.checkout, [
 				"-c",
 				"user.name=t",
@@ -518,12 +518,12 @@ layer(submitPlatform)("rebuildCheckout", (it) => {
 				"a commit of the person's own on main",
 			]);
 			const own = yield* headOf(world);
-			yield* localEntry(world, "fix-a", { "alpha/idea.md": NOTE("\n\nMore.") });
-			yield* upstreamAdds(world, { "alpha/idea.md": NOTE("\n\nMore.") });
+			yield* GitFixture.git(world.checkout, ["checkout", "-q", "okf/local"]);
 			const job = yield* jobFor(world);
 			const before = yield* checkoutState(world);
-			const error = yield* Effect.flip(rebuildCheckout(job, plan()));
+			const error = yield* Effect.flip(rebuildCheckout(job, plan(world)));
 			assert.strictEqual(error._tag, "CheckoutNotBuilt");
+			assert.include(error.message, "settle will not reset it");
 			assert.deepStrictEqual(yield* checkoutState(world), before);
 			assert.strictEqual(yield* git(world, ["rev-parse", "refs/heads/main"]), own);
 		}),
@@ -539,7 +539,7 @@ layer(submitPlatform)("rebuildCheckout", (it) => {
 			const job = yield* jobFor(world);
 			const patchPath = patchPathFor(job.gitDir, closed);
 			const [, spawns] = yield* GitFixture.recordSpawns(
-				rebuildCheckout(job, plan({ keep: [keep], withdraw: Option.some({ entry: closed, patchPath }) })),
+				rebuildCheckout(job, plan(world, { keep: [keep], withdraw: Option.some({ entry: closed, patchPath }) })),
 			);
 			const network = new Set(["fetch", "ls-remote", "push", "pull", "clone"]);
 			const own = spawns.filter((spawn) => !spawn.child);
@@ -563,13 +563,13 @@ layer(submitPlatform)("rebuildCheckout", (it) => {
 				{ ...good, branch: "main" },
 			];
 			for (const entry of hostile) {
-				const error = yield* Effect.flip(rebuildCheckout(job, plan({ keep: [entry] })));
+				const error = yield* Effect.flip(rebuildCheckout(job, plan(world, { keep: [entry] })));
 				assert.strictEqual(error._tag, "MountGitError", JSON.stringify(entry));
 			}
 			const mismatched = yield* Effect.flip(
 				rebuildCheckout(
 					job,
-					plan({ withdraw: Option.some({ entry: good, patchPath: join(world.dir, "elsewhere.patch") }) }),
+					plan(world, { withdraw: Option.some({ entry: good, patchPath: join(world.dir, "elsewhere.patch") }) }),
 				),
 			);
 			assert.strictEqual(mismatched._tag, "MountGitError");
@@ -595,6 +595,235 @@ layer(submitPlatform)("patchPathFor", (it) => {
 			const file = patchPathFor("/work/kb/.git", entryOf("../../x", "", [], 7));
 			assert.isFalse(relative("/work/kb/.git/okfit-settle", file).startsWith(".."));
 			assert.notInclude(file, "..");
+		}),
+	);
+});
+
+/** The files under the git directory's `okfit-settle/`, none when it is absent. */
+const savedIn = (gitDir: string): ReadonlyArray<string> => {
+	const dir = join(gitDir, "okfit-settle");
+	return existsSync(dir)
+		? execFileSync("ls", [dir], { encoding: "utf8" })
+				.split("\n")
+				.filter((name) => name !== "")
+		: [];
+};
+
+const BYTES = (fill: number): Uint8Array => Uint8Array.from({ length: 64 }, (_, i) => (i % 7 === 0 ? 0 : fill));
+
+layer(submitPlatform)("rebuildCheckout, what the switch must not lose", (it) => {
+	it.effect("a staged new file is carried over the switch", () =>
+		Effect.gen(function* () {
+			const { world } = yield* landed;
+			yield* world.write("alpha/staged.md", NOTE("\n\nStaged."));
+			yield* GitFixture.git(world.checkout, ["add", "alpha/staged.md"]);
+			const result = yield* rebuildCheckout(yield* jobFor(world), plan(world));
+			assert.deepStrictEqual(result.unapplied, []);
+			assert.strictEqual(readIn(world, "alpha/staged.md"), NOTE("\n\nStaged."));
+			assert.strictEqual(yield* staged(world), "");
+		}),
+	);
+
+	it.effect("a git mv rename is carried: the new name holds the file, the old one is gone", () =>
+		Effect.gen(function* () {
+			const { world } = yield* landed;
+			yield* GitFixture.git(world.checkout, ["mv", "beta/idea.md", "beta/moved.md"]);
+			const result = yield* rebuildCheckout(yield* jobFor(world), plan(world));
+			assert.deepStrictEqual(result.unapplied, []);
+			assert.strictEqual(readIn(world, "beta/moved.md"), NOTE(""));
+			assert.isUndefined(readIn(world, "beta/idea.md"));
+		}),
+	);
+
+	it.effect("a staged file whose work tree differs is carried as the work-tree version", () =>
+		Effect.gen(function* () {
+			const { world } = yield* landed;
+			yield* world.write("alpha/both.md", NOTE("\n\nStaged version."));
+			yield* GitFixture.git(world.checkout, ["add", "alpha/both.md"]);
+			yield* world.write("alpha/both.md", NOTE("\n\nWork-tree version."));
+			yield* rebuildCheckout(yield* jobFor(world), plan(world));
+			assert.strictEqual(readIn(world, "alpha/both.md"), NOTE("\n\nWork-tree version."));
+		}),
+	);
+
+	it.effect("a binary clash writes no markers: the path is unapplied and the local bytes stay in a saved patch", () =>
+		Effect.gen(function* () {
+			const world = yield* makeWorld();
+			const seed = join(world.dir, "binary-seed");
+			yield* GitFixture.git(world.dir, ["clone", "-q", world.remote.path, seed]);
+			writeFileSync(join(seed, "alpha/pic.bin"), BYTES(1));
+			yield* GitFixture.git(seed, ["add", "alpha/pic.bin"]);
+			yield* GitFixture.git(seed, ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "binary"]);
+			yield* GitFixture.git(seed, ["push", "-q", "origin", "HEAD:main"]);
+			yield* GitFixture.git(world.checkout, [
+				"fetch",
+				"-q",
+				world.remote.path,
+				"+refs/heads/main:refs/remotes/origin/main",
+			]);
+			yield* GitFixture.git(world.checkout, ["reset", "-q", "--hard", "refs/remotes/origin/main"]);
+			yield* localEntry(world, "fix-a", { "alpha/idea.md": NOTE("\n\nMore.") });
+			const oldHead = yield* headOf(world);
+			yield* upstreamAdds(world, { "alpha/idea.md": NOTE("\n\nMore.") });
+			// Upstream and the agent both change the binary file.
+			const other = join(world.dir, "binary-up");
+			yield* GitFixture.git(world.dir, ["clone", "-q", world.remote.path, other]);
+			writeFileSync(join(other, "alpha/pic.bin"), BYTES(2));
+			yield* GitFixture.git(other, ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qam", "up"]);
+			yield* GitFixture.git(other, ["push", "-q", "origin", "HEAD:main"]);
+			writeFileSync(join(world.checkout, "alpha/pic.bin"), BYTES(3));
+			const job = yield* jobFor(world);
+			const result = yield* rebuildCheckout(job, plan(world));
+			assert.deepStrictEqual(result.unapplied, ["alpha/pic.bin"]);
+			assert.deepStrictEqual(result.conflicted, [], "no marker lines were written");
+			assert.strictEqual(result.saved.length, 1, JSON.stringify(result.saved));
+			const saved = join(job.gitDir, result.saved[0] ?? "");
+			assert.isTrue(existsSync(saved));
+			// The saved patch gives the agent's bytes back onto the commit the edit was made on.
+			const probe = join(world.dir, "binary-probe");
+			yield* GitFixture.git(world.checkout, ["worktree", "add", "-q", "--detach", probe, oldHead]);
+			yield* GitFixture.git(probe, ["apply", saved]);
+			assert.deepStrictEqual(new Uint8Array(readFileSync(join(probe, "alpha/pic.bin"))), BYTES(3));
+			yield* GitFixture.git(world.checkout, ["worktree", "remove", "--force", probe]);
+		}),
+	);
+
+	it.effect("a patch that will not apply is in saved, its path in unapplied, not in conflicted", () =>
+		Effect.gen(function* () {
+			const world = yield* makeWorld();
+			yield* seedKnowledge(world, { "alpha/long.md": LONG() });
+			const marked = yield* localEntry(world, "fix-a", { "alpha/long.md": LONG({ 2: "Mine two." }) });
+			yield* world.write("alpha/long.md", LONG({ 2: "Mine two.", 11: "Later eleven." }));
+			yield* upstreamAdds(world, { "alpha/long.md": LONG({ 2: "Theirs two." }) });
+			const job = yield* jobFor(world);
+			const result = yield* rebuildCheckout(job, plan(world, { marked: Option.some(marked) }));
+			assert.deepStrictEqual(result.conflicted, ["alpha/long.md"], "the marked patch's markers");
+			assert.deepStrictEqual(result.unapplied, ["alpha/long.md"], "the later edit did not apply");
+			assert.strictEqual(result.saved.length, 1);
+			assert.match(result.saved[0] ?? "", /^okfit-settle\/unsubmitted-[0-9a-f]+\.patch$/);
+			assert.include(readFileSync(join(job.gitDir, result.saved[0] ?? ""), "utf8"), "Later eleven.");
+		}),
+	);
+
+	it.effect("a backup left by a run that died after its switch is reported and kept", () =>
+		Effect.gen(function* () {
+			const { world } = yield* landed;
+			const job = yield* jobFor(world);
+			mkdirSync(join(job.gitDir, "okfit-settle"));
+			const leftover = join(job.gitDir, "okfit-settle", `unsubmitted-${"a".repeat(40)}.patch`);
+			writeFileSync(leftover, "an earlier run's edits\n");
+			const result = yield* rebuildCheckout(job, plan(world));
+			assert.deepStrictEqual(result.saved, [`okfit-settle/unsubmitted-${"a".repeat(40)}.patch`]);
+			assert.strictEqual(readFileSync(leftover, "utf8"), "an earlier run's edits\n");
+		}),
+	);
+
+	it.effect("a link planted at the backup's name is passed over, never written through", () =>
+		Effect.gen(function* () {
+			const { world } = yield* landed;
+			yield* world.write("beta/idea.md", NOTE("\n\nBeta mine."));
+			const job = yield* jobFor(world);
+			const outside = join(world.dir, "outside.patch");
+			mkdirSync(join(job.gitDir, "okfit-settle"));
+			symlinkSync(outside, join(job.gitDir, "okfit-settle", `unsubmitted-${job.base}.patch`));
+			const result = yield* rebuildCheckout(job, plan(world));
+			assert.deepStrictEqual(result.unapplied, []);
+			assert.strictEqual(readIn(world, "beta/idea.md"), NOTE("\n\nBeta mine."));
+			assert.isFalse(existsSync(outside), "nothing was written through the link");
+		}),
+	);
+
+	it.effect("a run that leaves nothing saved removes the empty okfit-settle directory", () =>
+		Effect.gen(function* () {
+			const { world } = yield* landed;
+			yield* world.write("beta/idea.md", NOTE("\n\nBeta mine."));
+			const job = yield* jobFor(world);
+			const result = yield* rebuildCheckout(job, plan(world));
+			assert.deepStrictEqual(result.saved, []);
+			assert.isFalse(existsSync(join(job.gitDir, "okfit-settle")));
+		}),
+	);
+
+	it.effect("a commit of a person's own on okf/local beyond the recorded ones refuses: nothing moved", () =>
+		Effect.gen(function* () {
+			const { world } = yield* landed;
+			yield* world.write("alpha/own.md", NOTE("\n\nOwn."));
+			yield* GitFixture.git(world.checkout, ["add", "alpha/own.md"]);
+			yield* GitFixture.git(world.checkout, ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "own"]);
+			const job = yield* jobFor(world);
+			const before = yield* checkoutState(world);
+			const error = yield* Effect.flip(rebuildCheckout(job, plan(world)));
+			assert.strictEqual(error._tag, "CheckoutNotBuilt");
+			assert.deepStrictEqual(yield* checkoutState(world), before);
+			assert.deepStrictEqual(savedIn(job.gitDir), []);
+		}),
+	);
+
+	it.effect("a detached HEAD holding commits refuses: nothing moved", () =>
+		Effect.gen(function* () {
+			const { world } = yield* landed;
+			yield* GitFixture.git(world.checkout, ["checkout", "-q", "--detach"]);
+			yield* GitFixture.git(world.checkout, [
+				"-c",
+				"user.name=t",
+				"-c",
+				"user.email=t@t",
+				"commit",
+				"-q",
+				"--allow-empty",
+				"-m",
+				"detached work",
+			]);
+			const job = yield* jobFor(world);
+			const before = yield* checkoutState(world);
+			const error = yield* Effect.flip(rebuildCheckout(job, plan(world)));
+			assert.strictEqual(error._tag, "CheckoutNotBuilt");
+			assert.deepStrictEqual(yield* checkoutState(world), before);
+		}),
+	);
+
+	it.effect("a detached HEAD refuses even with every commit recorded: nothing moved", () =>
+		Effect.gen(function* () {
+			const { world } = yield* landed;
+			yield* GitFixture.git(world.checkout, ["checkout", "-q", "--detach"]);
+			const job = yield* jobFor(world);
+			const before = yield* checkoutState(world);
+			const error = yield* Effect.flip(rebuildCheckout(job, plan(world)));
+			assert.strictEqual(error._tag, "CheckoutNotBuilt");
+			assert.include(error.message, "neither okf/local nor the followed branch");
+			assert.deepStrictEqual(yield* checkoutState(world), before);
+		}),
+	);
+
+	it.effect("okf/local holding an unrecorded commit while HEAD sits on the followed branch refuses", () =>
+		Effect.gen(function* () {
+			const { world } = yield* landed;
+			yield* GitFixture.git(world.checkout, [
+				"-c",
+				"user.name=t",
+				"-c",
+				"user.email=t@t",
+				"commit",
+				"-q",
+				"--allow-empty",
+				"-m",
+				"own on okf/local",
+			]);
+			yield* GitFixture.git(world.checkout, ["checkout", "-q", "main"]);
+			const job = yield* jobFor(world);
+			const before = yield* checkoutState(world);
+			const error = yield* Effect.flip(rebuildCheckout(job, plan(world)));
+			assert.strictEqual(error._tag, "CheckoutNotBuilt");
+			assert.deepStrictEqual(yield* checkoutState(world), before);
+		}),
+	);
+
+	it.effect("control: the same checkout with every commit recorded moves", () =>
+		Effect.gen(function* () {
+			const { world } = yield* landed;
+			yield* GitFixture.git(world.checkout, ["checkout", "-q", "main"]);
+			const result = yield* rebuildCheckout(yield* jobFor(world), plan(world));
+			assert.isTrue(result.onFollowed);
 		}),
 	);
 });

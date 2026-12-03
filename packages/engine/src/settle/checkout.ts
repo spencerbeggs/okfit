@@ -1,8 +1,10 @@
 import { join } from "node:path";
+import type { AtomicFileWriteError } from "@effected/files";
 import { AtomicFile } from "@effected/files";
 import { Git, GitRef } from "@effected/git";
-import type { Effect as EffectType, Path } from "effect";
+import type { Effect as EffectType, Path, PlatformError } from "effect";
 import { Data, Effect, FileSystem, Option } from "effect";
+import { isAbsence } from "../config/boundary.js";
 import { MountGitError } from "../mounts/plumbing.js";
 import { OBJECT_ID, bundleRootsOf, failWith, inCheckout, isGenerated, printable, withTreeAt } from "../submit/edits.js";
 import type { InFlightEntry } from "../submit/inflight.js";
@@ -24,6 +26,8 @@ export interface CheckoutPlan {
 	readonly marked: Option.Option<InFlightEntry>;
 	/** Saved to `patchPath` (which must be {@link patchPathFor} of the entry) and left out of the new state. */
 	readonly withdraw: Option.Option<{ readonly entry: InFlightEntry; readonly patchPath: string }>;
+	/** Every local commit okfit recorded for this checkout, the landed or withdrawn entry's included. */
+	readonly recorded: ReadonlyArray<string>;
 }
 
 /**
@@ -45,6 +49,10 @@ export interface CheckoutResult {
 	readonly overwrittenGenerated: ReadonlyArray<string>;
 	/** Returned to the followed branch, `okf/local` deleted. */
 	readonly onFollowed: boolean;
+	/** Patch files this run left under the git directory, relative to it. */
+	readonly saved: ReadonlyArray<string>;
+	/** Paths whose patch did not apply, or conflicted without leaving marker lines: their edit is in a saved patch. */
+	readonly unapplied: ReadonlyArray<string>;
 }
 
 /**
@@ -88,6 +96,8 @@ interface Snapshot {
 	readonly bytes: ReadonlyArray<Uint8Array | undefined>;
 	/** The paths `head` tracks. */
 	readonly tracked: ReadonlySet<string>;
+	/** The paths the index holds: a staged new file or a rename target is one, though `head` does not track it. */
+	readonly indexed: ReadonlySet<string>;
 	/** Every path `workingChanges` listed, as read. */
 	readonly changed: ReadonlyArray<string>;
 }
@@ -102,67 +112,62 @@ const concat = (parts: ReadonlyArray<Uint8Array>): Uint8Array => {
 	return out;
 };
 
-/**
- * Rebuilds a checkout after one of its pull requests merged (Land), hit a real conflict (Resolve) or was closed
- * (Withdraw): the new state is built to the side and the checkout switches to it in one step.
- *
- * @remarks
- * In order:
- *
- * 1. Refusals, before anything else runs: the checkout's own config must pass the allow-list, every entry of the plan
- *    must pass `validateEntry` with a `localCommit` that is empty or an object id, `job.base` must be an object id, and
- *    the withdraw patch path must be {@link patchPathFor} of its entry (`MountGitError` otherwise).
- * 2. The snapshot, read once: `HEAD`, every working change (rename detection off) but nested repositories and the
- *    generated files of a writable bundle, one work-tree patch per path against `HEAD`, and each path's bytes.
- * 3. The entries' patches, read from the object store with no fetch (`entryPatch`), and the withdraw patch written
- *    under `<gitDir>/okfit-settle/` with `AtomicFile` confined to the git directory (a link, or a file where the
- *    directory goes, refuses).
- * 4. In a temporary worktree at `job.base` (no fetch, `withTreeAt`), each `keep` entry with a local commit is applied
- *    three-way and committed unsigned, in `submittedAt` order; one that does not apply is `notCarried` and the tree is
- *    reset to the last commit. A `keep` entry with no local commit has its edits among the working changes already.
- * 5. Before the switch: the checkout must still hold the snapshot (`HEAD`, the list of changes, the bytes), the move
- *    may destroy nothing the snapshot does not carry (`wouldLose`; generated files are named in
- *    `overwrittenGenerated`), and a move back to the followed branch must not reset a local followed branch holding a
- *    commit the base does not. Then every patch step 7 will apply is written, as one backup, to
- *    `<gitDir>/okfit-settle/unsubmitted-<commit>.patch` (confined the same way): a run that stops after the switch
- *    loses nothing.
- * 6. The switch: a forced checkout of the new commit by object id on `okf/local`, or on the followed branch when no
- *    local commit and no marked entry remain (then `okf/local` is deleted). Hooks, fsmonitor and repository filters
- *    never run (`inCheckout`).
- * 7. The marked entry's patch (none for an entry with no local commit: its edits are working changes already), then
- *    each carried path's patch, applied three-way. A path that conflicts keeps its markers; a patch that will not apply
- *    at all stays in the backup (which then holds only those) and its paths are listed; with every patch applied the
- *    backup is removed. An untracked path the new tree does not track was left in place by the switch and is not
- *    applied again. Last, the index is reset to the new commit, so nothing is staged and nothing unmerged.
- *
- * Every failure before step 6 leaves the checkout's files, index, refs and `HEAD` as they were: `CheckoutNotBuilt`
- * (or `MountGitError` for a refusal); the git directory may keep the withdraw patch and the backup. Step 7 never
- * fails the result for a patch; only a failure to reset the index fails it (`MountGitError`), after the switch, with
- * every edit in the work tree. No network call is made.
- *
- * @internal
- */
-export const rebuildCheckout = (
-	job: SettleJob,
-	plan: CheckoutPlan,
-): EffectType.Effect<CheckoutResult, CheckoutNotBuilt | MountGitError, Git | FileSystem.FileSystem | Path.Path> =>
-	Effect.gen(function* () {
-		const git = yield* Git;
-		const fs = yield* FileSystem.FileSystem;
-		const { dir } = job;
-		const writable = bundleRootsOf(job.checkout, job.set, { writable: true });
-		/** A failure before the switch: a refusal stays one, anything else is `CheckoutNotBuilt`. */
-		const notBuilt =
-			(operation: string, tree = "") =>
-			(cause: { readonly message: string }): CheckoutNotBuilt | MountGitError => {
-				const error = cause instanceof MountGitError ? cause : failWith(job.checkout, dir, tree, operation)(cause);
-				return error.operation === "untrusted-config"
-					? error
-					: new CheckoutNotBuilt({ message: `${operation}: ${printable(error.message)}` });
-			};
-		const stop = (message: string) => Effect.fail(new CheckoutNotBuilt({ message }));
+/** A line git's merge writes to open or close a conflict: what `submit` looks for before it lets a path go. */
+const MARKER = /^(?:<{7}|>{7})(?: |$)/m;
 
-		// 1. Refusals.
+/** Whether a save failed because the confinement refused it (a link, or a file where a directory goes). */
+const refusedByConfinement = (error: AtomicFileWriteError | PlatformError.PlatformError): boolean => {
+	const cause = error._tag === "AtomicFileWriteError" ? error.cause : error;
+	return cause.reason._tag === "PermissionDenied" && cause.reason.module === "AtomicFile";
+};
+
+/** A save's failure as okfit's own text: why, never the path. */
+const saveFailed = (what: string) => (error: AtomicFileWriteError | PlatformError.PlatformError) =>
+	new CheckoutNotBuilt({
+		message: refusedByConfinement(error)
+			? `${what} could not be saved: the git directory's okfit-settle, or an entry in it, is a symbolic link or not a directory`
+			: `${what} could not be saved under the git directory's okfit-settle`,
+	});
+
+/** Removes `dir` when it is a real, empty directory: a run that saved nothing leaves no `okfit-settle/` behind. */
+const removeIfEmpty = (dir: string) =>
+	Effect.gen(function* () {
+		const fs = yield* FileSystem.FileSystem;
+		if ((yield* fs.lstat(dir)).type !== "Directory") return;
+		if ((yield* fs.readDirectory(dir)).length === 0) yield* fs.remove(dir);
+	}).pipe(Effect.ignore);
+
+type Failure = CheckoutNotBuilt | MountGitError;
+
+/** A failure before the switch: a refusal of the checkout's config stays one, anything else is `CheckoutNotBuilt`. */
+const notBuilt =
+	(job: SettleJob, operation: string, tree = "") =>
+	(cause: { readonly message: string }): Failure => {
+		const error = cause instanceof MountGitError ? cause : failWith(job.checkout, job.dir, tree, operation)(cause);
+		return error.operation === "untrusted-config"
+			? error
+			: new CheckoutNotBuilt({ message: `${operation}: ${printable(error.message)}` });
+	};
+
+const stop = (message: string) => Effect.fail(new CheckoutNotBuilt({ message }));
+
+const settleDirOf = (job: SettleJob): string => join(job.gitDir, SETTLE_DIR);
+
+/** `file` under the git directory's `okfit-settle/`, as `CheckoutResult.saved` names it. */
+const savedName = (job: SettleJob, file: string): string => `${SETTLE_DIR}/${file.slice(settleDirOf(job).length + 1)}`;
+
+/** Writes `bytes` to `file`, its parents made, both confined to the git directory: never through a link. */
+const save = (job: SettleJob, file: string, bytes: Uint8Array) =>
+	AtomicFile.makeParents(file, { confineTo: job.gitDir }).pipe(
+		Effect.andThen(AtomicFile.write(file, bytes, { confineTo: job.gitDir })),
+	);
+
+/**
+ * Step 1, the refusals (`MountGitError`) before anything else runs: the allow-list, the base and followed branch, every
+ * plan entry and recorded commit, and the withdraw patch's place.
+ */
+const refuseUnsafe = (job: SettleJob, plan: CheckoutPlan) =>
+	Effect.gen(function* () {
 		yield* assertAllowed(job);
 		if (!OBJECT_ID.test(job.base)) return yield* refusal(job, "entry", "the base is not an object id");
 		if (!GitRef.isBranchName(job.followed)) {
@@ -170,8 +175,7 @@ export const rebuildCheckout = (
 		}
 		const withdraw = Option.getOrUndefined(plan.withdraw);
 		const marked = Option.getOrUndefined(plan.marked);
-		const entries = [...plan.keep, ...(marked === undefined ? [] : [marked]), ...(withdraw ? [withdraw.entry] : [])];
-		for (const entry of entries) {
+		for (const entry of [...plan.keep, ...(marked ? [marked] : []), ...(withdraw ? [withdraw.entry] : [])]) {
 			yield* validateEntry(job, entry);
 			if (entry.localCommit !== "" && !OBJECT_ID.test(entry.localCommit)) {
 				return yield* refusal(job, "entry-commit", "the in-flight entry's commit is not an object id");
@@ -180,57 +184,113 @@ export const rebuildCheckout = (
 		if (withdraw !== undefined && withdraw.patchPath !== patchPathFor(job.gitDir, withdraw.entry)) {
 			return yield* refusal(job, "entry", "the withdraw patch is not where settle saves patches");
 		}
+		if (!plan.recorded.every((commit) => OBJECT_ID.test(commit))) {
+			return yield* refusal(job, "entry-commit", "a recorded local commit is not an object id");
+		}
+		return { withdraw, marked };
+	});
 
-		// 2. The snapshot, read once.
-		const read = Effect.gen(function* () {
-			const head = yield* git.revParse(dir, "HEAD");
-			const changed = yield* git.workingChanges(dir, { relative: true, renames: false });
-			return { head, changed };
-		}).pipe(inCheckout, Effect.mapError(notBuilt("snapshot")));
-		const first = yield* read;
+/**
+ * Step 2, the commits the switch would leave behind must all be okfit's: `HEAD` is on `okf/local` or the followed
+ * branch, every commit it holds beyond the base is a recorded one, and so is every one `okf/local` holds when `HEAD` is
+ * elsewhere. As strict as submit's own check before it moves a checkout.
+ */
+const refuseStrays = (job: SettleJob, recorded: ReadonlyArray<string>) =>
+	Effect.gen(function* () {
+		const git = yield* Git;
+		const known = new Set(recorded);
+		const strays = yield* Effect.gen(function* () {
+			const branch = Option.getOrUndefined(yield* git.currentBranch(job.dir));
+			if (branch !== LOCAL_BRANCH && branch !== job.followed)
+				return "HEAD is on neither okf/local nor the followed branch";
+			const beyond = yield* git.revList(job.dir, `${job.base}..HEAD`);
+			if (beyond.some((commit) => !known.has(commit))) return "HEAD holds commits okfit did not record";
+			if (branch !== LOCAL_BRANCH && (yield* git.refExists(job.dir, `refs/heads/${LOCAL_BRANCH}`))) {
+				const held = yield* git.revList(job.dir, `${job.base}..refs/heads/${LOCAL_BRANCH}`);
+				if (held.some((commit) => !known.has(commit))) return "okf/local holds commits okfit did not record";
+			}
+			return undefined;
+		}).pipe(inCheckout, Effect.mapError(notBuilt(job, "local-commits")));
+		if (strays !== undefined) {
+			return yield* stop(`${strays}, which moving the checkout would orphan; settle will not move it`);
+		}
+	});
+
+/** Backups an earlier run left (it stopped between its switch and its re-apply): reported, never removed or re-applied. */
+const listLeftovers = (job: SettleJob) =>
+	Effect.gen(function* () {
+		const fs = yield* FileSystem.FileSystem;
+		const dir = settleDirOf(job);
+		if ((yield* fs.lstat(dir)).type !== "Directory") return [];
+		return (yield* fs.readDirectory(dir))
+			.filter((name) => /^unsubmitted-[^/]+\.patch$/.test(name))
+			.map((name) => `${SETTLE_DIR}/${name}`);
+	}).pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
+
+/** `HEAD` and the list of working changes: read for the snapshot, and again just before the switch. */
+const readState = (job: SettleJob) =>
+	Effect.gen(function* () {
+		const git = yield* Git;
+		const head = yield* git.revParse(job.dir, "HEAD");
+		const changed = yield* git.workingChanges(job.dir, { relative: true, renames: false });
+		return { head, changed };
+	}).pipe(inCheckout, Effect.mapError(notBuilt(job, "snapshot")));
+
+/** Step 3, the snapshot, read once: every change carried over the switch, with its patch and bytes. */
+const readSnapshot = (job: SettleJob, writable: ReadonlyArray<string>) =>
+	Effect.gen(function* () {
+		const git = yield* Git;
+		const first = yield* readState(job);
 		if (!OBJECT_ID.test(first.head)) return yield* stop("snapshot: the checkout's HEAD is not a commit");
 		const carried = first.changed.filter((rel) => !rel.endsWith("/") && !isGenerated(rel, writable)).sort();
-		const snapshot: Snapshot = yield* Effect.gen(function* () {
-			const tracked = new Set((yield* git.lsTree(dir, first.head)).map((entry) => entry.path));
-			const patches = yield* Effect.forEach(carried, (rel) => git.workTreePatch(dir, first.head, { include: [rel] }));
-			return { ...first, carried, patches, tracked, bytes: yield* snapshotEdits(dir, carried) };
-		}).pipe(inCheckout, Effect.mapError(notBuilt("snapshot")));
+		return yield* Effect.gen(function* () {
+			const tracked = new Set((yield* git.lsTree(job.dir, first.head)).map((entry) => entry.path));
+			const indexed = new Set((yield* git.lsFiles(job.dir)).map((entry) => entry.path));
+			const patches = yield* Effect.forEach(carried, (rel) =>
+				git.workTreePatch(job.dir, first.head, { include: [rel] }),
+			);
+			const bytes = yield* snapshotEdits(job.dir, carried);
+			return { ...first, carried, patches, tracked, indexed, bytes } satisfies Snapshot;
+		}).pipe(inCheckout, Effect.mapError(notBuilt(job, "snapshot")));
+	});
 
-		// 3. The entries' patches, and the withdraw patch saved.
-		const patchOf = (entry: InFlightEntry) =>
-			entryPatch(job, entry, { fetch: false }).pipe(Effect.mapError(notBuilt("entry-patch")));
-		const keep = yield* Effect.forEach(
-			[...plan.keep]
-				.filter((entry) => entry.localCommit !== "")
-				.sort((a, b) => a.submittedAt.localeCompare(b.submittedAt)),
-			(entry) => patchOf(entry).pipe(Effect.map((patch) => ({ entry, patch }))),
+/** One entry's change, from the object store with no fetch. */
+const patchOf = (job: SettleJob, entry: InFlightEntry) =>
+	entryPatch(job, entry, { fetch: false }).pipe(Effect.mapError(notBuilt(job, "entry-patch")));
+
+/** Step 4, the withdrawn entry's change saved where {@link patchPathFor} puts it. */
+const saveWithdraw = (job: SettleJob, withdraw: { readonly entry: InFlightEntry; readonly patchPath: string }) =>
+	patchOf(job, withdraw.entry).pipe(
+		Effect.flatMap((patch) =>
+			save(job, withdraw.patchPath, patch).pipe(Effect.mapError(saveFailed("the withdrawn change"))),
+		),
+	);
+
+/** What the side tree came to: its tip, the local commit of each kept entry, and the topics that did not apply. */
+interface Built {
+	readonly tip: string;
+	readonly localCommits: ReadonlyArray<{ readonly topic: string; readonly commit: string }>;
+	readonly notCarried: ReadonlyArray<string>;
+}
+
+/**
+ * Step 5, the side tree at `job.base` (no fetch): each kept entry with a local commit applied three-way and committed
+ * unsigned, in `submittedAt` order; one that does not apply is `notCarried` and the tree goes back to the last commit.
+ */
+const buildSide = (job: SettleJob, keep: ReadonlyArray<InFlightEntry>) =>
+	Effect.gen(function* () {
+		const git = yield* Git;
+		const patches = yield* Effect.forEach(
+			[...keep].filter((entry) => entry.localCommit !== "").sort((a, b) => a.submittedAt.localeCompare(b.submittedAt)),
+			(entry) => patchOf(job, entry).pipe(Effect.map((patch) => ({ entry, patch }))),
 		);
-		const markedPatch = marked === undefined || marked.localCommit === "" ? undefined : yield* patchOf(marked);
-		const save = (file: string, bytes: Uint8Array) =>
-			AtomicFile.makeParents(file, { confineTo: job.gitDir }).pipe(
-				Effect.andThen(AtomicFile.write(file, bytes, { confineTo: job.gitDir })),
-			);
-		const settleDir = join(job.gitDir, SETTLE_DIR);
-		if (withdraw !== undefined) {
-			const patch = yield* patchOf(withdraw.entry);
-			yield* save(withdraw.patchPath, patch).pipe(
-				Effect.mapError(
-					() =>
-						new CheckoutNotBuilt({
-							message: "the withdrawn change could not be saved under the git directory's okfit-settle",
-						}),
-				),
-			);
-		}
-
-		// 4. The side tree: the base, then each keep entry as a local commit.
 		const pinned = { ...job.checkout, branch: Option.some(job.followed) };
-		const built = yield* withTreeAt(pinned, job.base, SIDE_BRANCH, (tree, base) =>
+		return yield* withTreeAt(pinned, job.base, SIDE_BRANCH, (tree, base) =>
 			Effect.gen(function* () {
 				let tip = base;
 				const localCommits: Array<{ readonly topic: string; readonly commit: string }> = [];
 				const notCarried: Array<string> = [];
-				for (const { entry, patch } of keep) {
+				for (const { entry, patch } of patches) {
 					const applied = yield* git.apply(tree, patch, { threeWay: true }).pipe(
 						Effect.as(true),
 						Effect.catchTags({
@@ -248,35 +308,48 @@ export const rebuildCheckout = (
 					if (!OBJECT_ID.test(tip)) return yield* stop("a local commit's id is not an object id");
 					localCommits.push({ topic: entry.topic, commit: tip });
 				}
-				return { tip, localCommits, notCarried };
-			}).pipe(inCheckout, Effect.mapError(notBuilt("build", tree))),
-		).pipe(Effect.mapError(notBuilt("build")));
+				return { tip, localCommits, notCarried } satisfies Built;
+			}).pipe(inCheckout, Effect.mapError(notBuilt(job, "build", tree))),
+		).pipe(Effect.mapError(notBuilt(job, "build")));
+	});
 
-		// 5. Before the switch.
-		const now = yield* read;
+/**
+ * Step 6, the checks just before the switch: the checkout still holds the snapshot, the move destroys nothing it does
+ * not carry (`wouldLose`), and a move back to the followed branch resets no local commit of its own. Answers the
+ * generated files the move replaces and the paths the new tree tracks.
+ */
+const checkBeforeSwitch = (
+	job: SettleJob,
+	snapshot: Snapshot,
+	built: Built,
+	onFollowed: boolean,
+	writable: ReadonlyArray<string>,
+) =>
+	Effect.gen(function* () {
+		const git = yield* Git;
+		const now = yield* readState(job);
 		const unchanged =
 			now.head === snapshot.head &&
 			now.changed.join("\n") === snapshot.changed.join("\n") &&
-			sameBytes(snapshot.bytes, yield* snapshotEdits(dir, snapshot.carried));
+			sameBytes(snapshot.bytes, yield* snapshotEdits(job.dir, snapshot.carried));
 		if (!unchanged) return yield* stop("the checkout changed while settle built its new state; run settle again");
 		const { lost, regenerated } = yield* wouldLose(
-			{ dir, head: snapshot.head, carried: snapshot.carried, writable },
+			{ dir: job.dir, head: snapshot.head, carried: snapshot.carried, writable },
 			built.tip,
-		).pipe(Effect.mapError(notBuilt("would-lose")));
+		).pipe(Effect.mapError(notBuilt(job, "would-lose")));
 		if (lost.length > 0) {
 			return yield* stop(
 				`moving the checkout would overwrite ${lost.map(printable).join(", ")}, which settle cannot carry; move or remove ${lost.length === 1 ? "it" : "them"} and run settle again`,
 			);
 		}
-		const onFollowed = built.localCommits.length === 0 && marked === undefined;
-		const followedRef = `refs/heads/${job.followed}`;
 		if (onFollowed) {
+			const followedRef = `refs/heads/${job.followed}`;
 			const blocked = yield* Effect.gen(function* () {
-				if (!(yield* git.refExists(dir, followedRef))) return false;
-				const tip = yield* git.revParse(dir, followedRef);
-				const base = yield* git.mergeBaseOption(dir, tip, built.tip);
+				if (!(yield* git.refExists(job.dir, followedRef))) return false;
+				const tip = yield* git.revParse(job.dir, followedRef);
+				const base = yield* git.mergeBaseOption(job.dir, tip, built.tip);
 				return Option.getOrUndefined(base) !== tip;
-			}).pipe(inCheckout, Effect.mapError(notBuilt("followed-branch")));
+			}).pipe(inCheckout, Effect.mapError(notBuilt(job, "followed-branch")));
 			if (blocked) {
 				return yield* stop(
 					`the local ${printable(job.followed)} branch holds commits the followed branch does not; settle will not reset it`,
@@ -284,100 +357,164 @@ export const rebuildCheckout = (
 			}
 		}
 		const target = new Set(
-			(yield* git.lsTree(dir, built.tip).pipe(inCheckout, Effect.mapError(notBuilt("ls-tree")))).map(
+			(yield* git.lsTree(job.dir, built.tip).pipe(inCheckout, Effect.mapError(notBuilt(job, "ls-tree")))).map(
 				(entry) => entry.path,
 			),
 		);
-		// What step 7 applies: the marked entry's patch first (the record's paths are its own text, so only the ones git
-		// tracks on either side are named), then each carried path's. An untracked path the new tree does not track is
-		// left where it is by the switch, and a deleted one the new tree does not hold has nothing to carry.
-		const reapply = [
-			...(markedPatch === undefined || marked === undefined
-				? []
-				: [{ patch: markedPatch, paths: marked.paths.filter((rel) => target.has(rel) || snapshot.tracked.has(rel)) }]),
-			...snapshot.carried.flatMap((rel, index) => {
-				const patch = snapshot.patches[index];
-				const leftInPlace = !snapshot.tracked.has(rel) && !target.has(rel);
-				const nothing = snapshot.bytes[index] === undefined && !target.has(rel);
-				return patch === undefined || leftInPlace || nothing ? [] : [{ patch, paths: [rel] }];
-			}),
-		];
-		// A copy of everything step 7 applies, written before the switch, so a run that stops after it loses nothing. It
-		// is removed once every patch applied, and otherwise keeps only the ones that did not.
-		const backup =
-			reapply.length === 0
-				? undefined
-				: yield* Effect.gen(function* () {
-						for (let n = 1; n <= 99; n++) {
-							const file = join(settleDir, `unsubmitted-${built.tip}${n === 1 ? "" : `-${n}`}.patch`);
-							if (!(yield* fs.exists(file))) {
-								yield* save(file, concat(reapply.map((entry) => entry.patch)));
-								return Option.some(file);
-							}
-						}
-						return Option.none<string>();
-					}).pipe(
-						Effect.mapError(
-							() =>
-								new CheckoutNotBuilt({
-									message: "the unsubmitted edits could not be saved under the git directory's okfit-settle",
-								}),
-						),
-						Effect.flatMap(
-							Option.match({
-								onNone: () => stop("the git directory's okfit-settle already holds 99 saved patches for this commit"),
-								onSome: Effect.succeed,
-							}),
-						),
-					);
+		return { regenerated, target };
+	});
 
-		// 6. The switch, by object id.
+/** One patch step 8 applies, and the paths it is reported under when it does not apply. */
+interface Reapply {
+	readonly patch: Uint8Array;
+	readonly paths: ReadonlyArray<string>;
+}
+
+/**
+ * What step 8 applies: the marked entry's patch first (the record's paths are its own text, so only the ones git tracks
+ * on either side are named), then each carried path's. A path neither the index nor the new tree holds is left where
+ * it is by the switch; a deleted one the new tree does not hold has nothing to carry.
+ */
+const toReapply = (
+	snapshot: Snapshot,
+	target: ReadonlySet<string>,
+	marked: { readonly entry: InFlightEntry; readonly patch: Uint8Array } | undefined,
+): ReadonlyArray<Reapply> => [
+	...(marked === undefined
+		? []
+		: [
+				{
+					patch: marked.patch,
+					paths: marked.entry.paths.filter((rel) => target.has(rel) || snapshot.tracked.has(rel)),
+				},
+			]),
+	...snapshot.carried.flatMap((rel, index) => {
+		const patch = snapshot.patches[index];
+		// Asked of the index, not of HEAD: a forced checkout removes what the index holds that the new tree does not.
+		const leftInPlace = !snapshot.indexed.has(rel) && !target.has(rel);
+		const nothing = snapshot.bytes[index] === undefined && !target.has(rel);
+		return patch === undefined || leftInPlace || nothing ? [] : [{ patch, paths: [rel] }];
+	}),
+];
+
+/**
+ * Step 7, a copy of `parts` (the marked patch and every carried path's, re-applied or not) written before the switch
+ * as `okfit-settle/unsubmitted-<tip>[-n].patch`, so a run that stops after it loses nothing. A name anything holds,
+ * a link included (never followed), is passed over.
+ */
+const writeBackup = (job: SettleJob, tip: string, parts: ReadonlyArray<Uint8Array>) =>
+	Effect.gen(function* () {
+		const fs = yield* FileSystem.FileSystem;
+		const taken = (file: string) =>
+			fs.lstat(file).pipe(
+				Effect.as(true),
+				Effect.catchIf(isAbsence, () => Effect.succeed(false)),
+			);
+		for (let n = 1; n <= 99; n++) {
+			const file = join(settleDirOf(job), `unsubmitted-${tip}${n === 1 ? "" : `-${n}`}.patch`);
+			if (!(yield* taken(file))) {
+				yield* save(job, file, concat(parts));
+				return Option.some(file);
+			}
+		}
+		return Option.none<string>();
+	}).pipe(
+		Effect.mapError(saveFailed("the unsubmitted edits")),
+		Effect.flatMap(
+			Option.match({
+				onNone: () => stop("the git directory's okfit-settle already holds 99 saved patches for this commit"),
+				onSome: Effect.succeed,
+			}),
+		),
+	);
+
+/** Step 8's switch: a forced checkout by object id onto `okf/local` or, with nothing left in flight, the followed branch. */
+const switchTo = (job: SettleJob, tip: string, onFollowed: boolean) =>
+	Effect.gen(function* () {
+		const git = yield* Git;
+		// The backup stays on a failed switch: a checkout git left half moved still has every edit in it.
 		yield* git
-			.checkout(dir, built.tip, { force: true, branch: onFollowed ? job.followed : LOCAL_BRANCH })
-			// The backup stays on a failed switch: a checkout git left half moved still has every edit in it.
-			.pipe(inCheckout, Effect.mapError(notBuilt("switch")));
+			.checkout(job.dir, tip, { force: true, branch: onFollowed ? job.followed : LOCAL_BRANCH })
+			.pipe(inCheckout, Effect.mapError(notBuilt(job, "switch")));
 		if (onFollowed) {
 			// Best effort: the checkout is on the followed branch either way; a left-over okf/local holds nothing new.
 			yield* Effect.gen(function* () {
-				if (yield* git.refExists(dir, `refs/heads/${LOCAL_BRANCH}`)) {
-					yield* git.branchDelete(dir, LOCAL_BRANCH, { force: true });
+				if (yield* git.refExists(job.dir, `refs/heads/${LOCAL_BRANCH}`)) {
+					yield* git.branchDelete(job.dir, LOCAL_BRANCH, { force: true });
 				}
 			}).pipe(inCheckout, Effect.ignore);
 		}
+	});
 
-		// 7. The marked entry, then the unsubmitted edits, as working changes. No patch fails the result.
+/**
+ * Step 9, every patch applied three-way after the switch; none fails the result. A path git conflicted that now holds
+ * a marker line is `conflicted`; one with none (a binary conflict keeps theirs), or a patch that did not apply, is
+ * `unapplied`, and its patch is kept.
+ */
+const reapplyAll = (job: SettleJob, patches: ReadonlyArray<Reapply>) =>
+	Effect.gen(function* () {
+		const git = yield* Git;
+		const fs = yield* FileSystem.FileSystem;
 		const conflicted = new Set<string>();
+		const unappliedPaths = new Set<string>();
 		const unapplied: Array<Uint8Array> = [];
-		for (const { patch, paths } of reapply) {
-			yield* git.apply(dir, patch, { threeWay: true }).pipe(
+		/** Whether the regular file at `rel` now holds a marker line. */
+		const holdsMarkers = (rel: string) =>
+			Effect.gen(function* () {
+				const file = join(job.dir, rel);
+				if ((yield* fs.lstat(file)).type !== "File") return false;
+				return MARKER.test(new TextDecoder().decode(yield* fs.readFile(file)));
+			}).pipe(Effect.orElseSucceed(() => false));
+		for (const { patch, paths } of patches) {
+			const left = yield* git.apply(job.dir, patch, { threeWay: true }).pipe(
 				inCheckout,
+				Effect.as<ReadonlyArray<string>>([]),
 				Effect.catchTag("ApplyConflictError", (error) =>
-					Effect.sync(() => {
-						for (const rel of error.paths) conflicted.add(rel);
+					Effect.gen(function* () {
+						const bare: Array<string> = [];
+						for (const rel of error.paths) {
+							if (yield* holdsMarkers(rel)) conflicted.add(rel);
+							else bare.push(rel);
+						}
+						return bare;
 					}),
 				),
 				Effect.catch((error) =>
-					Effect.sync(() => {
-						unapplied.push(patch);
-						for (const rel of error._tag === "PatchDoesNotApplyError" && error.paths.length > 0 ? error.paths : paths) {
-							conflicted.add(rel);
-						}
-					}),
+					Effect.succeed(error._tag === "PatchDoesNotApplyError" && error.paths.length > 0 ? error.paths : paths),
 				),
 			);
+			if (left.length > 0) {
+				unapplied.push(patch);
+				for (const rel of left) unappliedPaths.add(rel);
+			}
 		}
-		if (backup !== undefined) {
-			// The backup already holds every unapplied patch: a failure here leaves more in it, never less.
-			yield* (
-				unapplied.length === 0
-					? fs.remove(backup)
-					: AtomicFile.write(backup, concat(unapplied), { confineTo: job.gitDir })
-			).pipe(Effect.ignore);
+		return { conflicted: [...conflicted].sort(), unappliedPaths: [...unappliedPaths].sort(), unapplied };
+	});
+
+/**
+ * The backup once the patches are applied: removed when every one applied, else rewritten to hold only the ones that
+ * did not. Answers the file kept, if any. A failure leaves more in it, never less.
+ */
+const settleBackup = (job: SettleJob, backup: string | undefined, unapplied: ReadonlyArray<Uint8Array>) =>
+	Effect.gen(function* () {
+		const fs = yield* FileSystem.FileSystem;
+		if (backup === undefined) return undefined;
+		if (unapplied.length === 0) {
+			yield* fs.remove(backup).pipe(Effect.ignore);
+			return undefined;
 		}
-		yield* git.reset(dir, { mode: "mixed", ref: built.tip }).pipe(
+		yield* AtomicFile.write(backup, concat(unapplied), { confineTo: job.gitDir }).pipe(Effect.ignore);
+		return backup;
+	});
+
+/** The index back at the new commit: nothing staged and nothing unmerged, the work tree as the applies left it. */
+const resetIndex = (job: SettleJob, tip: string) =>
+	Effect.gen(function* () {
+		const git = yield* Git;
+		yield* git.reset(job.dir, { mode: "mixed", ref: tip }).pipe(
 			inCheckout,
 			Effect.mapError((cause) => {
-				const error = failWith(job.checkout, dir, "", "index-reset")(cause);
+				const error = failWith(job.checkout, job.dir, "", "index-reset")(cause);
 				return new MountGitError({
 					checkout: error.checkout,
 					operation: error.operation,
@@ -385,12 +522,92 @@ export const rebuildCheckout = (
 				});
 			}),
 		);
+	});
 
+/**
+ * Rebuilds a checkout after one of its pull requests merged (Land), hit a real conflict (Resolve) or was closed
+ * (Withdraw): the new state is built to the side and the checkout switches to it in one step.
+ *
+ * @remarks
+ * In order:
+ *
+ * 1. Refusals (`MountGitError`), before anything else runs: the checkout's own config must pass the allow-list, every
+ *    entry of the plan must pass `validateEntry` with a `localCommit` that is empty or an object id, every `recorded`
+ *    commit must be an object id, `job.base` must be an object id, and the withdraw patch path must be
+ *    {@link patchPathFor} of its entry.
+ * 2. No commit is orphaned: `HEAD` is on `okf/local` or the followed branch, every commit it holds beyond the base is
+ *    in `recorded`, and so is every one `okf/local` holds when `HEAD` is elsewhere (`CheckoutNotBuilt` otherwise).
+ *    Backups an earlier run left under `okfit-settle/` are listed in `saved`, never removed.
+ * 3. The snapshot, read once: `HEAD`, every working change (rename detection off) but nested repositories and the
+ *    generated files of a writable bundle, the index's paths, one work-tree patch per path against `HEAD`, and each
+ *    path's bytes. A path staged in one version and changed again in the work tree is carried as its work-tree version;
+ *    the staged version is not kept.
+ * 4. The withdrawn entry's change, read from the object store with no fetch (`entryPatch`), written under
+ *    `<gitDir>/okfit-settle/` with `AtomicFile` confined to the git directory (a link, or a file where the directory
+ *    goes, refuses, and the message says so).
+ * 5. In a temporary worktree at `job.base` (no fetch, `withTreeAt`), each `keep` entry with a local commit is applied
+ *    three-way and committed unsigned, in `submittedAt` order; one that does not apply is `notCarried` and the tree is
+ *    reset to the last commit. A `keep` entry with no local commit has its edits among the working changes already.
+ * 6. Before the switch: the checkout must still hold the snapshot (`HEAD`, the list of changes, the bytes), the move
+ *    may destroy nothing the snapshot does not carry (`wouldLose`; generated files are named in
+ *    `overwrittenGenerated`), and a move back to the followed branch must not reset a local followed branch holding a
+ *    commit the base does not.
+ * 7. A backup of the marked patch and of every carried path's patch, `okfit-settle/unsubmitted-<commit>.patch`
+ *    (confined the same way, a taken name passed over): a run that stops after the switch loses nothing.
+ * 8. The switch: a forced checkout of the new commit by object id on `okf/local`, or on the followed branch when no
+ *    local commit and no marked entry remain (then `okf/local` is deleted). Hooks, fsmonitor and repository filters
+ *    never run (`inCheckout`).
+ * 9. The marked entry's patch (none for an entry with no local commit: its edits are working changes already), then
+ *    each carried path's patch, applied three-way. A path left holding marker lines is `conflicted`; one git
+ *    conflicted without markers (a binary file keeps theirs), or a patch that did not apply, is `unapplied` and its
+ *    patch stays in the backup, which is otherwise removed. A path neither the index nor the new tree holds was left
+ *    in place by the switch and is not applied again. Last, the index is reset to the new commit.
+ *
+ * Every failure before step 8 leaves the checkout's files, index, refs and `HEAD` as they were: `CheckoutNotBuilt`
+ * (or `MountGitError` for a refusal); the git directory may keep the withdraw patch and the backup. Step 9 never
+ * fails the result for a patch; only a failure to reset the index fails it (`MountGitError`), after the switch, with
+ * every edit in the work tree. An `okfit-settle/` the run leaves empty is removed. No network call is made.
+ *
+ * @internal
+ */
+export const rebuildCheckout = (
+	job: SettleJob,
+	plan: CheckoutPlan,
+): EffectType.Effect<CheckoutResult, Failure, Git | FileSystem.FileSystem | Path.Path> =>
+	Effect.gen(function* () {
+		yield* Effect.addFinalizer(() => removeIfEmpty(settleDirOf(job)));
+		const writable = bundleRootsOf(job.checkout, job.set, { writable: true });
+		const { withdraw, marked } = yield* refuseUnsafe(job, plan);
+		yield* refuseStrays(job, plan.recorded);
+		const leftovers = yield* listLeftovers(job);
+		const snapshot = yield* readSnapshot(job, writable);
+		const markedPatch =
+			marked === undefined || marked.localCommit === ""
+				? undefined
+				: { entry: marked, patch: yield* patchOf(job, marked) };
+		if (withdraw !== undefined) yield* saveWithdraw(job, withdraw);
+		const built = yield* buildSide(job, plan.keep);
+		const onFollowed = built.localCommits.length === 0 && marked === undefined;
+		const { regenerated, target } = yield* checkBeforeSwitch(job, snapshot, built, onFollowed, writable);
+		const parts = [...(markedPatch === undefined ? [] : [markedPatch.patch]), ...snapshot.patches];
+		const backup = parts.length === 0 ? undefined : yield* writeBackup(job, built.tip, parts);
+		yield* switchTo(job, built.tip, onFollowed);
+		const applied = yield* reapplyAll(job, toReapply(snapshot, target, markedPatch));
+		const kept = yield* settleBackup(job, backup, applied.unapplied);
+		yield* resetIndex(job, built.tip);
 		return {
 			localCommits: built.localCommits,
-			conflicted: [...conflicted].sort(),
+			conflicted: applied.conflicted,
 			notCarried: built.notCarried,
 			overwrittenGenerated: regenerated,
 			onFollowed,
+			saved: [
+				...new Set([
+					...leftovers,
+					...(withdraw === undefined ? [] : [savedName(job, withdraw.patchPath)]),
+					...(kept === undefined ? [] : [savedName(job, kept)]),
+				]),
+			].sort(),
+			unapplied: applied.unappliedPaths,
 		};
-	});
+	}).pipe(Effect.scoped);

@@ -13,11 +13,12 @@ import { assertAllowed } from "../../src/settle/change.js";
 import type { CheckoutPlan } from "../../src/settle/checkout.js";
 import { patchPathFor, rebuildCheckout } from "../../src/settle/checkout.js";
 import type { SettleWorld } from "../utils/settleWorld.js";
-import { checkoutState, jobFor, localEntry, workingEntry } from "../utils/settleWorld.js";
+import { checkoutState, jobFor, localEntry, recordedOf, workingEntry } from "../utils/settleWorld.js";
 import { subcommand } from "../utils/spawns.js";
 import {
 	NOTE,
 	armHooks,
+	fakeGpg,
 	makeWorld,
 	markerScript,
 	markersIn,
@@ -26,10 +27,12 @@ import {
 	upstreamAdds,
 } from "../utils/submitWorld.js";
 
-const plan = (over: Partial<CheckoutPlan> = {}): CheckoutPlan => ({
+/** A plan for `world`, its recorded local commits every one {@link localEntry} made there. */
+const plan = (world: SettleWorld, over: Partial<CheckoutPlan> = {}): CheckoutPlan => ({
 	keep: [],
 	marked: Option.none(),
 	withdraw: Option.none(),
+	recorded: recordedOf(world),
 	...over,
 });
 
@@ -50,7 +53,7 @@ const paths: ReadonlyArray<
 			Effect.gen(function* () {
 				yield* localEntry(world, "fix-a", { "alpha/idea.md": NOTE("\n\nMore.") });
 				yield* upstreamAdds(world, { "alpha/idea.md": NOTE("\n\nMore.") });
-				return () => plan();
+				return () => plan(world);
 			}),
 	],
 	[
@@ -61,7 +64,18 @@ const paths: ReadonlyArray<
 				const keep = yield* localEntry(world, "fix-b", { "beta/idea.md": NOTE("\n\nBeta.") }, 2);
 				yield* upstreamAdds(world, { "alpha/idea.md": NOTE("\n\nMore."), "beta/other.md": NOTE("\n\nUp.") });
 				yield* world.write("beta/other.md", NOTE("\n\nMine."));
-				return () => plan({ keep: [keep] });
+				return () => plan(world, { keep: [keep] });
+			}),
+	],
+	[
+		"Land where the apply writes a new file (a staged one the switch removed)",
+		(world) =>
+			Effect.gen(function* () {
+				yield* localEntry(world, "fix-a", { "alpha/idea.md": NOTE("\n\nMore.") });
+				yield* upstreamAdds(world, { "alpha/idea.md": NOTE("\n\nMore.") });
+				yield* world.write("alpha/staged.md", NOTE("\n\nStaged."));
+				yield* GitFixture.git(world.checkout, ["add", "alpha/staged.md"]);
+				return () => plan(world);
 			}),
 	],
 	[
@@ -70,7 +84,7 @@ const paths: ReadonlyArray<
 			Effect.gen(function* () {
 				const marked = yield* localEntry(world, "fix-a", { "alpha/idea.md": NOTE("\n\nMine.") });
 				yield* upstreamAdds(world, { "alpha/idea.md": NOTE("\n\nTheirs.") });
-				return () => plan({ marked: Option.some(marked) });
+				return () => plan(world, { marked: Option.some(marked) });
 			}),
 	],
 	[
@@ -79,7 +93,8 @@ const paths: ReadonlyArray<
 			Effect.gen(function* () {
 				const closed = yield* localEntry(world, "fix-a", { "alpha/idea.md": NOTE("\n\nWithdrawn.") });
 				yield* world.write("beta/idea.md", NOTE("\n\nBeta mine."));
-				return (gitDir) => plan({ withdraw: Option.some({ entry: closed, patchPath: patchPathFor(gitDir, closed) }) });
+				return (gitDir) =>
+					plan(world, { withdraw: Option.some({ entry: closed, patchPath: patchPathFor(gitDir, closed) }) });
 			}),
 	],
 	[
@@ -87,7 +102,8 @@ const paths: ReadonlyArray<
 		(world) =>
 			Effect.gen(function* () {
 				const closed = yield* workingEntry(world, "fix-a", { "alpha/idea.md": NOTE("\n\nWorking.") });
-				return (gitDir) => plan({ withdraw: Option.some({ entry: closed, patchPath: patchPathFor(gitDir, closed) }) });
+				return (gitDir) =>
+					plan(world, { withdraw: Option.some({ entry: closed, patchPath: patchPathFor(gitDir, closed) }) });
 			}),
 	],
 ];
@@ -149,6 +165,24 @@ layer(submitPlatform)("rebuildCheckout, armed", (it) => {
 			yield* GitFixture.git(control, ["checkout", "--", "alpha/idea.md"]);
 			assert.include(markersIn(world.dir), "control-fsmonitor.marker", "control: git runs the fsmonitor");
 			assert.include(markersIn(world.dir), "control-smudge.marker", "control: git runs the smudge filter");
+			yield* GitFixture.git(control, [
+				"config",
+				"gpg.program",
+				fakeGpg(join(world.dir, "c-gpg.sh"), join(world.dir, "control-gpg.marker")),
+			]);
+			yield* GitFixture.git(control, [
+				"-c",
+				"user.name=t",
+				"-c",
+				"user.email=t@t",
+				"commit",
+				"-q",
+				"--allow-empty",
+				"-S",
+				"-m",
+				"signed",
+			]);
+			assert.include(markersIn(world.dir), "control-gpg.marker", "control: git runs the gpg program");
 
 			const job = yield* jobFor(world);
 			const hooks = join(world.dir, "markers");
@@ -156,11 +190,12 @@ layer(submitPlatform)("rebuildCheckout, armed", (it) => {
 			const armed = [
 				["core.fsmonitor", markerScript(join(world.dir, "fsm.sh"), join(world.dir, "fsmonitor.marker"))],
 				["filter.x.smudge", markerScript(join(world.dir, "smudge.sh"), join(world.dir, "smudge.marker"), "cat\n")],
+				["gpg.program", fakeGpg(join(world.dir, "gpg.sh"), join(world.dir, "gpg.marker"))],
 			] as const;
 			for (const [key, value] of armed) {
 				yield* GitFixture.git(world.checkout, ["config", key, value]);
 				const before = yield* checkoutState(world);
-				const failure = yield* Effect.flip(rebuildCheckout(job, plan()));
+				const failure = yield* Effect.flip(rebuildCheckout(job, plan(world)));
 				assert.strictEqual(failure._tag, "MountGitError", key);
 				if (failure._tag === "MountGitError") assert.strictEqual(failure.operation, "untrusted-config");
 				assert.notInclude(failure.message, value, "a value is never printed");
@@ -169,10 +204,11 @@ layer(submitPlatform)("rebuildCheckout, armed", (it) => {
 			}
 			assert.notInclude(markersIn(world.dir), "fsmonitor.marker");
 			assert.notInclude(markersIn(world.dir), "smudge.marker");
+			assert.notInclude(markersIn(world.dir), "gpg.marker");
 			assert.deepStrictEqual(markersIn(hooks), []);
 
 			// With the config clean again the same rebuild goes through, the filter's attribute still selected: no hook ran.
-			const result = yield* rebuildCheckout(job, plan());
+			const result = yield* rebuildCheckout(job, plan(world));
 			assert.isTrue(result.onFollowed);
 			assert.deepStrictEqual(markersIn(hooks), []);
 		}),
@@ -193,9 +229,12 @@ layer(submitPlatform)("rebuildCheckout, armed", (it) => {
 			// The control: the allow-list check alone, which is all that may run before the refusal.
 			const [, alone] = yield* GitFixture.recordSpawns(Effect.exit(assertAllowed(job)));
 			assert.include(own(alone), "config", "control: the check lists the checkout's config");
-			const [exit, spawns] = yield* GitFixture.recordSpawns(Effect.exit(rebuildCheckout(job, plan({ withdraw }))));
+			const [exit, spawns] = yield* GitFixture.recordSpawns(
+				Effect.exit(rebuildCheckout(job, plan(world, { withdraw }))),
+			);
 			assert.isTrue(exit._tag === "Failure", "refused");
-			assert.deepStrictEqual(own(spawns), own(alone));
+			// The recorder reports processes in the order they ended, which can vary: compare them as a sorted list.
+			assert.deepStrictEqual([...own(spawns)].sort(), [...own(alone)].sort());
 			assert.isFalse(existsSync(patchPathFor(job.gitDir, closed)), "the withdraw patch was not written");
 		}),
 	);
