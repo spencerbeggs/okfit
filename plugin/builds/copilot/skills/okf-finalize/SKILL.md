@@ -129,13 +129,13 @@ never creates a changeset -- that stays a human's call (Spencer's standing
 rule), restated here because
 this is the one skill in the group whose `allowed-tools` includes a
 `Bash(...)` grant at all, and therefore the one place the commit boundary
-could be crossed by accident. Step 7's `okfit bundles submit` acts only on a
-mounted checkout, through the flow the knowledge repository declares, and is the
-one write this skill delegates to the CLI. The grants above cover `git diff:*`
-and the five `okfit` subcommands this sweep runs (`validate`, `context`,
-`query`, `sync`, `bundles submit`) in every form `Run okfit as:` can print,
-plus `npx` and `node_modules/.bin/okfit`. Step 7 also runs `bundles settle`, which
-the grants do not cover, so the host asks before it runs. There is no bare `Bash(okfit:*)`
+could be crossed by accident. Step 7's `okfit bundles submit` and
+`okfit bundles settle` act only on a mounted checkout, through the flow the
+knowledge repository declares, and are the writes this skill delegates to the
+CLI. The grants above cover `git diff:*` and the six `okfit` subcommands this
+sweep runs (`validate`, `context`, `query`, `sync`, `bundles submit`,
+`bundles settle`) in every form `Run okfit as:` can print, plus `npx` and
+`node_modules/.bin/okfit`. There is no bare `Bash(okfit:*)`
 grant: `okfit verify` writes a human's attestation (step 6 defers to a
 human), and a pattern that cannot match it backs up the prose. Running this
 skill to completion means describing what changed and stopping there.
