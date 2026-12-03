@@ -255,6 +255,8 @@ export type {
 	CheckoutEdits,
 	ContributionRulesOptions,
 	InFlightEntry,
+	InFlightFile,
+	InFlightState,
 	PullRequestStanding,
 	PullRequestState,
 	RulesCheck,
@@ -268,6 +270,8 @@ export type {
 	TreeVerdict,
 } from "./submit/index.js";
 export {
+	CheckoutBusy,
+	CheckoutLockProcess,
 	InFlightRecord,
 	InFlightRecordError,
 	ReplayConflict,
@@ -287,6 +291,7 @@ export {
 	resolveToken,
 	submitCheckouts,
 	verifyTree,
+	withCheckoutLock,
 	withReplayTree,
 } from "./submit/index.js";
 export { NotAPublicationError, PublicationNotFoundError, stampPublication } from "./sync/publication.js";

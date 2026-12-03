@@ -432,7 +432,8 @@ export const submitCheckouts = Effect.fn("okfit/submit/submitCheckouts")(functio
 				const edits = yield* collectEdits(checkout, set);
 				notCarried = edits.notCarried;
 				const gitDir = yield* git.gitDir(dir).pipe(untrusted);
-				const entries = yield* record.read(gitDir);
+				const inflight = yield* record.read(gitDir);
+				const { entries } = inflight;
 				const sameTopic = entries.find((entry) => options.topic !== "" && entry.topic === options.topic);
 				if (edits.paths.length === 0) {
 					return Option.some<SubmitOutcome>(
@@ -569,7 +570,7 @@ export const submitCheckouts = Effect.fn("okfit/submit/submitCheckouts")(functio
 				const open = standings.filter(({ standing }) => standing !== "merged" && standing !== "closed");
 				const live = open.map(({ entry }) => entry);
 				if (live.length !== entries.length || standings.some(({ entry }, index) => entry !== entries[index])) {
-					yield* record.write(gitDir, live);
+					yield* record.write(gitDir, { entries: live, conflicted: inflight.conflicted });
 				}
 				const hold = holdFor(open, edits.paths, options.topic);
 				if (Option.isSome(hold))
@@ -587,10 +588,21 @@ export const submitCheckouts = Effect.fn("okfit/submit/submitCheckouts")(functio
 					localCommit: "",
 					paths: edits.paths,
 					submittedAt: DateTime.formatIso(yield* DateTime.now),
+					pushedCommit: Option.none(),
+					state: "open",
+					reason: Option.none(),
+					conflictPaths: [],
+					repairs: 0,
+					requeues: 0,
 				};
-				yield* record.write(gitDir, [...live, entry]);
+				yield* record.write(gitDir, { entries: [...live, entry], conflicted: inflight.conflicted });
 				const { moved, keptBy, overwrittenGenerated } = yield* moveCheckout(job, published.branch, published.local);
-				if (Option.isSome(moved)) yield* record.write(gitDir, [...live, { ...entry, localCommit: moved.value }]);
+				if (Option.isSome(moved)) {
+					yield* record.write(gitDir, {
+						entries: [...live, { ...entry, localCommit: moved.value }],
+						conflicted: inflight.conflicted,
+					});
+				}
 				return Option.some<SubmitOutcome>({
 					_tag: "Submitted",
 					checkout: name,

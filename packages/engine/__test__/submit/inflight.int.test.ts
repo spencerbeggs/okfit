@@ -13,6 +13,31 @@ const entry = {
 	localCommit: "abc123",
 	paths: ["kb/a.md"],
 	submittedAt: "2026-12-01T00:00:00Z",
+	pushedCommit: Option.none<string>(),
+	state: "open" as const,
+	reason: Option.none<string>(),
+	conflictPaths: [] as ReadonlyArray<string>,
+	repairs: 0,
+	requeues: 0,
+};
+
+const v1 = {
+	topic: "fix-a",
+	branch: "okf/fix-a",
+	pr: 7,
+	localCommit: "abc123",
+	paths: ["kb/a.md"],
+	submittedAt: "2026-12-01T00:00:00Z",
+};
+
+const full = {
+	...entry,
+	pushedCommit: Option.some("def456"),
+	state: "needs-resolution" as const,
+	reason: Option.some("a person pushed a fix"),
+	conflictPaths: ["kb/a.md"],
+	repairs: 2,
+	requeues: 1,
 };
 
 const run = <A, E>(body: (record: typeof InFlightRecord.Service) => Effect.Effect<A, E, never>) =>
@@ -24,31 +49,53 @@ const run = <A, E>(body: (record: typeof InFlightRecord.Service) => Effect.Effec
 describe("InFlightRecord", () => {
 	it.effect("reads a missing file as empty", () =>
 		withDir("okfit-inflight-", (dir) =>
-			run((r) => r.read(dir)).pipe(Effect.map((es) => assert.deepStrictEqual(es, []))),
+			run((r) => r.read(dir)).pipe(Effect.map((es) => assert.deepStrictEqual(es, { entries: [], conflicted: [] }))),
 		),
 	);
 
-	it.effect("round-trips entries and writes the versioned file", () =>
+	it.effect("round-trips every version 2 field and writes the versioned file", () =>
 		withDir("okfit-inflight-", (dir) =>
 			run((r) =>
 				Effect.gen(function* () {
-					yield* r.write(dir, [entry, { ...entry, topic: "b", pr: Option.none() }]);
-					const back = yield* r.read(dir);
-					assert.deepStrictEqual(back, [entry, { ...entry, topic: "b", pr: Option.none() }]);
+					const file = {
+						entries: [full, { ...entry, topic: "b", pr: Option.none<number>() }],
+						conflicted: ["kb/c.md"],
+					};
+					yield* r.write(dir, file);
+					assert.deepStrictEqual(yield* r.read(dir), file);
 					const raw = yield* Effect.promise(() => readFile(join(dir, "okfit-submit.json"), "utf8"));
-					assert.strictEqual((JSON.parse(raw) as { version: number }).version, 1);
+					assert.strictEqual((JSON.parse(raw) as { version: number }).version, 2);
 				}),
 			),
+		),
+	);
+
+	it.effect("reads a version 1 file with the settle fields at their defaults, and writes it back as version 2", () =>
+		withDir("okfit-inflight-", (dir) =>
+			Effect.gen(function* () {
+				yield* Effect.promise(() =>
+					writeFile(join(dir, "okfit-submit.json"), JSON.stringify({ version: 1, entries: [v1] })),
+				);
+				yield* run((r) =>
+					Effect.gen(function* () {
+						const back = yield* r.read(dir);
+						assert.deepStrictEqual(back, { entries: [entry], conflicted: [] });
+						yield* r.write(dir, back);
+					}),
+				);
+				const raw = yield* Effect.promise(() => readFile(join(dir, "okfit-submit.json"), "utf8"));
+				assert.strictEqual((JSON.parse(raw) as { version: number }).version, 2);
+			}),
 		),
 	);
 
 	it.effect("a file of another version fails naming the version", () =>
 		withDir("okfit-inflight-", (dir) =>
 			Effect.gen(function* () {
-				yield* Effect.promise(() => writeFile(join(dir, "okfit-submit.json"), '{"version":2,"entries":[]}'));
+				yield* Effect.promise(() => writeFile(join(dir, "okfit-submit.json"), '{"version":3,"entries":[]}'));
 				const error = yield* run((r) => r.read(dir)).pipe(Effect.flip);
 				assert.strictEqual(error._tag, "InFlightRecordError");
-				assert.include(error.message, "version 2");
+				assert.include(error.message, "this okfit reads version 2");
 			}),
 		),
 	);
@@ -56,7 +103,13 @@ describe("InFlightRecord", () => {
 	it.effect("a malformed file fails typed and never decodes partially", () =>
 		withDir("okfit-inflight-", (dir) =>
 			Effect.gen(function* () {
-				for (const text of ["not json", '{"version":1,"entries":[{"topic":"x"}]}', '{"version":1}', "[]"]) {
+				for (const text of [
+					"not json",
+					'{"version":1,"entries":[{"topic":"x"}]}',
+					'{"version":2,"entries":[{"topic":"x"}]}',
+					'{"version":1}',
+					"[]",
+				]) {
 					yield* Effect.promise(() => writeFile(join(dir, "okfit-submit.json"), text));
 					const error = yield* run((r) => r.read(dir)).pipe(Effect.flip);
 					assert.strictEqual(error._tag, "InFlightRecordError");
@@ -77,7 +130,7 @@ describe("InFlightRecord", () => {
 				const gitDir = join(dir, "git");
 				const readError = yield* run((r) => r.read(gitDir)).pipe(Effect.flip);
 				assert.strictEqual(readError._tag, "InFlightRecordError");
-				const writeError = yield* run((r) => r.write(gitDir, [entry])).pipe(Effect.flip);
+				const writeError = yield* run((r) => r.write(gitDir, { entries: [entry], conflicted: [] })).pipe(Effect.flip);
 				assert.strictEqual(writeError._tag, "InFlightRecordError");
 				const after = yield* Effect.promise(() => readFile(outside, "utf8"));
 				assert.strictEqual(after, '{"version":1,"entries":[]}');

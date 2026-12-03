@@ -12,7 +12,15 @@ export class InFlightRecordError extends Schema.TaggedError<InFlightRecordError>
 }) {}
 
 /**
- * One submission still open: what was submitted, on which branch and PR.
+ * Where an in-flight entry stands: `open` while its pull request is moving, `needs-resolution` once settle found
+ * something a person must decide.
+ *
+ * @public
+ */
+export type InFlightState = "open" | "needs-resolution";
+
+/**
+ * One submission still open: what was submitted, on which branch and PR, and what settle has done to it since.
  *
  * @public
  */
@@ -23,9 +31,25 @@ export interface InFlightEntry {
 	readonly localCommit: string;
 	readonly paths: ReadonlyArray<string>;
 	readonly submittedAt: string;
+	readonly pushedCommit: Option.Option<string>;
+	readonly state: InFlightState;
+	readonly reason: Option.Option<string>;
+	readonly conflictPaths: ReadonlyArray<string>;
+	readonly repairs: number;
+	readonly requeues: number;
 }
 
-const Entry = Schema.Struct({
+/**
+ * The whole in-flight record: its entries, and the paths of the checkout that settle found conflicted.
+ *
+ * @public
+ */
+export interface InFlightFile {
+	readonly entries: ReadonlyArray<InFlightEntry>;
+	readonly conflicted: ReadonlyArray<string>;
+}
+
+const EntryV1 = Schema.Struct({
 	topic: Schema.String,
 	branch: Schema.String,
 	pr: Schema.OptionFromNullOr(Schema.Number),
@@ -34,14 +58,28 @@ const Entry = Schema.Struct({
 	submittedAt: Schema.String,
 });
 
-const Envelope = Schema.fromJsonString(Schema.Struct({ version: Schema.Number, entries: Schema.Unknown }));
-const Entries = Schema.Array(Entry);
+const EntryV2 = Schema.Struct({
+	...EntryV1.fields,
+	pushedCommit: Schema.OptionFromNullOr(Schema.String),
+	state: Schema.Literals(["open", "needs-resolution"]),
+	reason: Schema.OptionFromNullOr(Schema.String),
+	conflictPaths: Schema.Array(Schema.String),
+	repairs: Schema.Number,
+	requeues: Schema.Number,
+});
 
-const VERSION = 1;
+const Envelope = Schema.fromJsonString(
+	Schema.Struct({ version: Schema.Number, entries: Schema.Unknown, conflicted: Schema.optionalKey(Schema.Unknown) }),
+);
+const EntriesV1 = Schema.Array(EntryV1);
+const EntriesV2 = Schema.Array(EntryV2);
+const Conflicted = Schema.Array(Schema.String);
+
+const VERSION = 2;
 const FILE = "okfit-submit.json";
 
 /**
- * The in-flight record kept in a repository's git directory (`okfit-submit.json`, `{ version: 1, entries }`). The
+ * The in-flight record kept in a repository's git directory (`okfit-submit.json`, `{ version: 2, entries, conflicted }`; a version 1 file reads with the settle fields at their defaults). The
  * caller supplies the git directory; this service runs no git. The file is confined to it and never followed through
  * a link.
  *
@@ -50,8 +88,8 @@ const FILE = "okfit-submit.json";
 export class InFlightRecord extends Context.Service<
 	InFlightRecord,
 	{
-		readonly read: (gitDir: string) => Effect.Effect<ReadonlyArray<InFlightEntry>, InFlightRecordError>;
-		readonly write: (gitDir: string, entries: ReadonlyArray<InFlightEntry>) => Effect.Effect<void, InFlightRecordError>;
+		readonly read: (gitDir: string) => Effect.Effect<InFlightFile, InFlightRecordError>;
+		readonly write: (gitDir: string, file: InFlightFile) => Effect.Effect<void, InFlightRecordError>;
 	}
 >()("okfit/InFlightRecord") {
 	/** Bind to a const once; each call of a layer-returning function would build twice. */
@@ -74,29 +112,46 @@ export class InFlightRecord extends Context.Service<
 							: Effect.fail(fail(file, `cannot read the in-flight record: ${cause.message}`)),
 					),
 				);
-				if (Option.isNone(text)) return [] as ReadonlyArray<InFlightEntry>;
+				if (Option.isNone(text)) return { entries: [], conflicted: [] } as InFlightFile;
 				const envelope = yield* Schema.decodeUnknownEffect(Envelope)(text.value).pipe(
 					Effect.mapError(() => fail(file, "the in-flight record is not a { version, entries } JSON document")),
 				);
-				if (envelope.version !== VERSION) {
+				if (envelope.version !== 1 && envelope.version !== VERSION) {
 					return yield* Effect.fail(
 						fail(file, `the in-flight record is version ${envelope.version}; this okfit reads version ${VERSION}`),
 					);
 				}
-				return yield* Schema.decodeUnknownEffect(Entries)(envelope.entries).pipe(
-					Effect.mapError(() => fail(file, "the in-flight record's entries are malformed")),
+				const malformed = () => fail(file, "the in-flight record's entries are malformed");
+				if (envelope.version === 1) {
+					const old = yield* Schema.decodeUnknownEffect(EntriesV1)(envelope.entries).pipe(Effect.mapError(malformed));
+					return {
+						entries: old.map(
+							(entry): InFlightEntry => ({
+								...entry,
+								pushedCommit: Option.none(),
+								state: "open",
+								reason: Option.none(),
+								conflictPaths: [],
+								repairs: 0,
+								requeues: 0,
+							}),
+						),
+						conflicted: [],
+					} as InFlightFile;
+				}
+				const entries = yield* Schema.decodeUnknownEffect(EntriesV2)(envelope.entries).pipe(Effect.mapError(malformed));
+				const conflicted = yield* Schema.decodeUnknownEffect(Conflicted)(envelope.conflicted ?? []).pipe(
+					Effect.mapError(malformed),
 				);
+				return { entries, conflicted } as InFlightFile;
 			});
 
-			const write = Effect.fn("InFlightRecord.write")(function* (
-				gitDir: string,
-				entries: ReadonlyArray<InFlightEntry>,
-			) {
+			const write = Effect.fn("InFlightRecord.write")(function* (gitDir: string, value: InFlightFile) {
 				const file = path.join(gitDir, FILE);
-				const encoded = yield* Schema.encodeEffect(Entries)(entries).pipe(
+				const entries = yield* Schema.encodeEffect(EntriesV2)(value.entries).pipe(
 					Effect.mapError(() => fail(file, "the in-flight entries cannot be encoded")),
 				);
-				const body = `${JSON.stringify({ version: VERSION, entries: encoded }, null, "\t")}\n`;
+				const body = `${JSON.stringify({ version: VERSION, entries, conflicted: value.conflicted }, null, "\t")}\n`;
 				yield* provide(AtomicFile.write(file, body, { confineTo: gitDir })).pipe(
 					Effect.mapError(({ cause }) => fail(file, `cannot write the in-flight record: ${cause.message}`)),
 				);
