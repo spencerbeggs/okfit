@@ -210,6 +210,29 @@ export const withReplayTree = <A, E, R>(
 	branch: string,
 	use: (tree: string) => Effect.Effect<A, E, R>,
 ): Effect.Effect<A, E | ReplayConflict | MountGitError, R | Git | FileSystem.FileSystem | Path.Path> =>
+	inTemporaryTree(checkout, edits, branch, use);
+
+/**
+ * The same temporary worktree as {@link withReplayTree}, built at `origin/<followed branch>` with nothing carried: the
+ * checkout's working tree is never read (no `HEAD` comparison, no listing of its changes, no work-tree patch), so only
+ * what `use` writes is in the tree. Same allow-list gate, fetch, cleanup and `branch-exists` rule.
+ *
+ * @internal
+ */
+export const withBaseTree = <A, E, R>(
+	checkout: CheckoutEntry,
+	branch: string,
+	use: (tree: string) => Effect.Effect<A, E, R>,
+): Effect.Effect<A, E | MountGitError, R | Git | FileSystem.FileSystem | Path.Path> =>
+	// Nothing is carried, so nothing can conflict: a `ReplayConflict` here would be a defect.
+	inTemporaryTree(checkout, undefined, branch, use).pipe(Effect.catchTag("ReplayConflict", Effect.die));
+
+const inTemporaryTree = <A, E, R>(
+	checkout: CheckoutEntry,
+	edits: CheckoutEdits | undefined,
+	branch: string,
+	use: (tree: string) => Effect.Effect<A, E, R>,
+): Effect.Effect<A, E | ReplayConflict | MountGitError, R | Git | FileSystem.FileSystem | Path.Path> =>
 	Effect.gen(function* () {
 		const git = yield* Git;
 		const fs = yield* FileSystem.FileSystem;
@@ -232,23 +255,28 @@ export const withReplayTree = <A, E, R>(
 			// here, while it is still inert. A driver or filter in the user's own global or system config is theirs to run.
 			const refused = yield* refusedConfigKeys(dir).pipe(Effect.mapError(fail("config-list")));
 			if (refused.length > 0) return yield* untrustedConfigError(checkout, refused);
-			const head = yield* git.revParse(dir, "HEAD").pipe(Effect.mapError(fail("replay-head")));
-			if (head !== edits.head) return yield* new ReplayConflict({ checkout: checkout.path, paths: [] });
-			const nested = edits.paths.filter((entry) => entry.endsWith("/"));
-			if (nested.length > 0) {
-				return yield* refuse(
-					"replay-nested",
-					`${nested.map((entry) => entry.slice(0, -1)).join(", ")} is a git repository of its own inside the checkout; its files cannot be carried`,
-				);
-			}
-			const carried = new Set(edits.paths);
-			const changed = yield* git
-				.workingChanges(dir, { relative: true, renames: false })
-				.pipe(Effect.mapError(fail("replay-edits")));
-			const exclude = changed
-				.filter((entry) => !carried.has(entry))
-				.map((entry) => escapePattern(entry.replace(/\/$/, "")));
-			const patch = yield* git.workTreePatch(dir, edits.head, { exclude }).pipe(Effect.mapError(fail("replay-patch")));
+			const patch =
+				edits === undefined
+					? undefined
+					: yield* Effect.gen(function* () {
+							const head = yield* git.revParse(dir, "HEAD").pipe(Effect.mapError(fail("replay-head")));
+							if (head !== edits.head) return yield* new ReplayConflict({ checkout: checkout.path, paths: [] });
+							const nested = edits.paths.filter((entry) => entry.endsWith("/"));
+							if (nested.length > 0) {
+								return yield* refuse(
+									"replay-nested",
+									`${nested.map((entry) => entry.slice(0, -1)).join(", ")} is a git repository of its own inside the checkout; its files cannot be carried`,
+								);
+							}
+							const carried = new Set(edits.paths);
+							const changed = yield* git
+								.workingChanges(dir, { relative: true, renames: false })
+								.pipe(Effect.mapError(fail("replay-edits")));
+							const exclude = changed
+								.filter((entry) => !carried.has(entry))
+								.map((entry) => escapePattern(entry.replace(/\/$/, "")));
+							return yield* git.workTreePatch(dir, edits.head, { exclude }).pipe(Effect.mapError(fail("replay-patch")));
+						});
 
 			const url = yield* git.remoteUrl(dir, { asWritten: true }).pipe(Effect.mapError(fail("remote-url")));
 			if (Option.isNone(url)) return yield* refuse("remote-url", "the checkout has no origin remote");
@@ -284,6 +312,7 @@ export const withReplayTree = <A, E, R>(
 				.pipe(Effect.mapError(fail("worktree-add")));
 			yield* git.branchCreate(tree, branch, { checkout: true }).pipe(Effect.mapError(fail("branch-create")));
 			created = true;
+			if (patch === undefined) return;
 			yield* git
 				.apply(tree, patch, { threeWay: true })
 				.pipe(

@@ -1,11 +1,12 @@
 import { Git, GitRef } from "@effected/git";
-import type { Effect, Option } from "effect";
-import { Effect as E, FileSystem, Path } from "effect";
+import type { Effect } from "effect";
+import { Effect as E, FileSystem, Option, Path } from "effect";
 import type { BundleSet, CheckoutEntry } from "../config/set.js";
 import { MountGitError, escapePattern, refusedConfigKeys } from "../mounts/plumbing.js";
 import { bundleRootsOf, failWith, inCheckout, untrustedConfigError } from "../submit/edits.js";
 import type { InFlightEntry } from "../submit/inflight.js";
 import type { SubmitPolicy } from "../submit/policy.js";
+import { isTopic } from "../submit/policy.js";
 import type { Signing } from "../submit/signing.js";
 
 /**
@@ -32,7 +33,77 @@ export interface SettleJob {
 	readonly consumer: Option.Option<string>;
 }
 
-const OBJECT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+/** A full object id: the only commit name a record may hold, so it can never be read as an option or a ref. */
+export const OBJECT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+
+const refusal = (job: SettleJob, operation: string, message: string) =>
+	new MountGitError({ checkout: job.checkout.path, operation, message });
+
+/** What {@link validateEntry} vouches for. */
+export interface ValidEntry {
+	readonly branch: string;
+	/** The recorded pushed commit, an object id when present. */
+	readonly pushed: Option.Option<string>;
+}
+
+/**
+ * Whether an in-flight record's entry names okfit's own branch, and nothing else: a record is a file in the git
+ * directory, so a hostile one could aim a fetch or a force push at any branch. Refuses (`MountGitError` `entry`, a
+ * fixed message, no record text) unless the topic is a topic, the branch is exactly what `branchFor` gives that topic
+ * under the policy's pattern (the pattern with `{topic}` replaced, or that name with the `-N` suffix `branchFor` adds
+ * from 2 on), it is a valid branch name, it is not the followed branch (compared without case), and a recorded pushed
+ * commit is an object id. Nothing is fetched or pushed before this passes.
+ *
+ * @internal
+ */
+export const validateEntry = (job: SettleJob, entry: InFlightEntry): Effect.Effect<ValidEntry, MountGitError> => {
+	const refuse = (message: string) => E.fail(refusal(job, "entry", message));
+	if (!isTopic(entry.topic)) return refuse("the in-flight entry's topic is not a topic");
+	const base = job.policy.branchPattern.split("{topic}").join(entry.topic);
+	const suffix = entry.branch.startsWith(`${base}-`) ? entry.branch.slice(base.length + 1) : undefined;
+	const shaped = entry.branch === base || (suffix !== undefined && /^(?:[2-9]|[1-9][0-9]+)$/.test(suffix));
+	if (!shaped || !GitRef.isBranchName(entry.branch)) {
+		return refuse("the in-flight entry's branch is not the branch okfit names for its topic");
+	}
+	if (entry.branch.toLowerCase() === job.followed.toLowerCase()) {
+		return refuse("the in-flight entry's branch is the followed branch");
+	}
+	if (Option.isSome(entry.pushedCommit) && !OBJECT_ID.test(entry.pushedCommit.value)) {
+		return refuse("the in-flight entry's pushed commit is not an object id");
+	}
+	return E.succeed({ branch: entry.branch, pushed: entry.pushedCommit });
+};
+
+/** The remote-tracking ref a branch is fetched into, and a push to it is measured against. */
+export const trackingRef = (branch: string): string => `refs/remotes/origin/${branch}`;
+
+/**
+ * Fetches `branch` of the checkout's origin into its tracking ref and reads it: none when the branch is gone from the
+ * remote. `cwd` is the checkout or one of its worktrees.
+ *
+ * @internal
+ */
+export const fetchTip = (job: SettleJob, cwd: string, branch: string) =>
+	E.gen(function* () {
+		const git = yield* Git;
+		const fail = failWith(job.checkout, job.dir, cwd === job.dir ? "" : cwd, "lease-fetch");
+		const fetched = yield* git
+			.fetch(cwd, { remote: job.url, ref: `+refs/heads/${branch}:${trackingRef(branch)}`, recurseSubmodules: false })
+			.pipe(
+				E.as(true),
+				E.catchTag("UnknownRefError", () => E.succeed(false)),
+				E.mapError(fail),
+			);
+		if (!fetched) return Option.none<string>();
+		return Option.some(yield* git.revParse(cwd, trackingRef(branch)).pipe(E.mapError(fail)));
+	}).pipe(inCheckout);
+
+/** Removes the tracking ref a fetch wrote, so settle leaves no ref of its own behind. Never fails. */
+export const dropTracking = (job: SettleJob, branch: string) =>
+	E.gen(function* () {
+		const git = yield* Git;
+		yield* git.branchDelete(job.dir, `origin/${branch}`, { force: true, remote: true });
+	}).pipe(inCheckout, E.ignore);
 
 /** `index.md` and `log.md` at any depth inside a writable bundle root: the generated files, never carried. */
 const generatedExcludes = (roots: ReadonlyArray<string>): ReadonlyArray<string> =>
@@ -42,43 +113,26 @@ const generatedExcludes = (roots: ReadonlyArray<string>): ReadonlyArray<string> 
 
 /**
  * The commit an entry's change is read from: its local commit, or (for an entry whose local commit is gone) the commit
- * okfit pushed, after fetching its branch from the checkout's origin. A name from the record goes into a ref: it must
- * be a full object id (never an option) and, for the branch, a plain branch name.
+ * okfit pushed, after fetching its branch from the checkout's origin. The record's names are vetted first
+ * ({@link validateEntry}).
  */
-const sourceCommit = (
-	job: SettleJob,
-	entry: InFlightEntry,
-	fail: (operation: string) => (cause: { readonly message: string }) => MountGitError,
-) =>
+const sourceCommit = (job: SettleJob, entry: InFlightEntry) =>
 	E.gen(function* () {
-		const git = yield* Git;
-		const refuse = (operation: string, message: string) =>
-			new MountGitError({ checkout: job.checkout.path, operation, message });
-		const recorded =
-			entry.localCommit !== "" ? entry.localCommit : entry.pushedCommit._tag === "Some" ? entry.pushedCommit.value : "";
-		if (recorded === "") return yield* refuse("entry-commit", "the in-flight entry has no recorded commit");
-		if (!OBJECT_ID.test(recorded))
-			return yield* refuse("entry-commit", "the in-flight entry's commit is not an object id");
-		if (entry.localCommit === "") {
-			if (!GitRef.isBranchName(entry.branch)) {
-				return yield* refuse("entry-commit", "the in-flight entry's branch is not a valid branch name");
+		const valid = yield* validateEntry(job, entry);
+		const refuse = (operation: string, message: string) => refusal(job, operation, message);
+		if (entry.localCommit !== "") {
+			if (!OBJECT_ID.test(entry.localCommit)) {
+				return yield* refuse("entry-commit", "the in-flight entry's commit is not an object id");
 			}
-			yield* git
-				.fetch(job.dir, {
-					remote: job.url,
-					ref: `+refs/heads/${entry.branch}:refs/remotes/origin/${entry.branch}`,
-					recurseSubmodules: false,
-				})
-				.pipe(
-					E.mapError((error) =>
-						error._tag === "UnknownRefError"
-							? refuse("fetch", `the branch "${entry.branch}" no longer exists on the remote`)
-							: fail("fetch")(error),
-					),
-				);
+			return entry.localCommit;
 		}
-		return recorded;
-	}).pipe(inCheckout);
+		if (Option.isNone(valid.pushed)) {
+			return yield* refuse("entry-commit", "the in-flight entry has no recorded commit");
+		}
+		const tip = yield* fetchTip(job, job.dir, valid.branch).pipe(E.ensuring(dropTracking(job, valid.branch)));
+		if (Option.isNone(tip)) return yield* refuse("fetch", "the entry's branch no longer exists on the remote");
+		return valid.pushed.value;
+	});
 
 /**
  * The entry's change as a patch against its own parent, the generated files (`index.md`, `log.md` of a writable bundle)
@@ -86,11 +140,12 @@ const sourceCommit = (
  *
  * @remarks
  * For an entry with a `localCommit` that commit's diff against its first parent; for one without, the diff of its
- * `pushedCommit` against its parent, after fetching `refs/heads/<branch>` from the checkout's origin. An entry with
- * neither fails `MountGitError` (`entry-commit`, no recorded commit). The commit is read in a temporary detached
- * worktree (the kit has no commit-to-parent patch, only the working tree against a ref), removed when this returns;
- * nothing of the checkout's own files or index is read or written. Every git call runs in the kit's untrusted mode after
- * the checkout's own config passes the mount plumbing's allow-list.
+ * `pushedCommit` against its parent, after fetching its branch from the checkout's origin (the tracking ref the fetch
+ * writes is removed again). An entry that fails {@link validateEntry}, or has neither commit, fails `MountGitError`
+ * before anything is fetched. The commit is read in a temporary detached worktree (the kit has no commit-to-parent
+ * patch, only the working tree against a ref), removed when this returns; nothing of the checkout's own files or index
+ * is read or written. Every git call runs in the kit's untrusted mode after the checkout's own config passes the mount
+ * plumbing's allow-list.
  *
  * @internal
  */
@@ -108,7 +163,7 @@ export const entryPatch = (
 		const refused = yield* refusedConfigKeys(job.dir).pipe(inCheckout, E.mapError(fail("config-list")));
 		if (refused.length > 0) return yield* untrustedConfigError(job.checkout, refused);
 
-		const commit = yield* sourceCommit(job, entry, fail);
+		const commit = yield* sourceCommit(job, entry);
 		const temp = yield* fs
 			.makeTempDirectoryScoped({ prefix: "okfit-settle-" })
 			.pipe(E.flatMap(fs.realPath), E.mapError(fail("temp-directory")));

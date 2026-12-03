@@ -14,7 +14,7 @@ import { NOTE, fakeGitHub, makeWorld, submitPlatform, upstreamAdds } from "../ut
 
 const clean = (world: SettleWorld) =>
 	Effect.gen(function* () {
-		assert.deepStrictEqual(yield* leftovers(world), { extraWorktrees: 0, refs: "" });
+		assert.deepStrictEqual(yield* leftovers(world), { extraWorktrees: 0, refs: "", tracking: "" });
 	});
 
 const log = (world: SettleWorld, ref: string, format: string) =>
@@ -33,7 +33,10 @@ layer(submitPlatform)("rebuildEntry", (it) => {
 			assert.strictEqual(result._tag, "Pushed", JSON.stringify(result));
 			const branch = yield* world.remote.head(entry.branch);
 			const main = yield* world.remote.head("main");
-			if (result._tag === "Pushed") assert.strictEqual(result.pushedCommit, branch);
+			if (result._tag === "Pushed") {
+				assert.strictEqual(result.pushedCommit, branch);
+				assert.isTrue(result.autoMerge, "the auto-merge request was made");
+			}
 			assert.notStrictEqual(branch, entry.pushedCommit._tag === "Some" ? entry.pushedCommit.value : "");
 			assert.strictEqual((yield* GitFixture.git(world.remote.path, ["rev-parse", `${branch}~1`])).trim(), main);
 			assert.strictEqual(

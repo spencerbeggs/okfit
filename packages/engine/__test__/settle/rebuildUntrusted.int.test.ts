@@ -77,7 +77,8 @@ layer(submitPlatform)("rebuildEntry, armed", (it) => {
 			armHooks(control.checkout, controlMarkers);
 			yield* GitFixture.git(control.checkout, ["commit", "-q", "--allow-empty", "-m", "control"]);
 			yield* GitFixture.git(control.checkout, ["checkout", "-q", "-b", "control-branch"]);
-			for (const hook of ["pre-commit", "commit-msg", "post-commit", "post-checkout"]) {
+			yield* GitFixture.git(control.checkout, ["push", "-q", control.remote.url, "HEAD:refs/heads/control-pushed"]);
+			for (const hook of ["pre-commit", "commit-msg", "post-commit", "post-checkout", "pre-push"]) {
 				assert.include(markersIn(controlMarkers), hook, `control: git must run ${hook}, or the test proves nothing`);
 			}
 

@@ -40,6 +40,8 @@ export const submittedEntry = (world: SettleWorld, github: SettleGitHub, topic =
 		const raw = (yield* world.record).entries[0];
 		if (raw === undefined) return yield* Effect.die("no in-flight entry");
 		const pushedCommit = yield* world.remote.head(raw.branch);
+		// Submit's own push leaves a tracking ref (the checkout's origin is the pushed URL); settle's leftovers are measured from none.
+		yield* GitFixture.git(world.checkout, ["update-ref", "-d", `refs/remotes/origin/${raw.branch}`]);
 		const pull = github.pulls.pulls.get(1);
 		if (pull !== undefined) pull.info = PullRequestInfo.make({ ...pull.info, headSha: pushedCommit });
 		const entry: InFlightEntry = {
@@ -99,7 +101,7 @@ export const rebuild = (
 		signTimeoutMillis: over.signTimeoutMillis ?? 10_000,
 	}).pipe(Repo.provide(RepoRef.make({ owner: "o", repo: "kb" })), Effect.provide(over.pulls ?? github.pulls.layer));
 
-/** The checkout's linked worktrees beyond its own, and its local `okfit-submit/` branches: both must be none. */
+/** The checkout's linked worktrees beyond its own, and its local `okfit-submit/` branches: all must be none. */
 export const leftovers = (world: SettleWorld) =>
 	Effect.gen(function* () {
 		const trees = (yield* GitFixture.git(world.checkout, ["worktree", "list", "--porcelain"]))
@@ -110,7 +112,13 @@ export const leftovers = (world: SettleWorld) =>
 			"--format=%(refname)",
 			"refs/heads/okfit-submit/",
 		])).trim();
-		return { extraWorktrees: trees.length - 1, refs };
+		// The tracking refs a lease fetch writes: settle removes its own.
+		const tracking = (yield* GitFixture.git(world.checkout, [
+			"for-each-ref",
+			"--format=%(refname)",
+			"refs/remotes/origin/okf/",
+		])).trim();
+		return { extraWorktrees: trees.length - 1, refs, tracking };
 	});
 
 /** Another clone adds a commit holding `files` on top of the remote `branch` and pushes it: a person's fix. Its sha. */
