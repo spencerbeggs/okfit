@@ -10,18 +10,26 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
-import { isAbsolute, join } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 import { stdin, stdout } from "node:process";
 import { fileURLToPath } from "node:url";
 import { cachedSnapshot, defaultCacheDir, runCli } from "../guard/cache.js";
 import { isRecord } from "../guard/roots.js";
 import type { WouldSubmit } from "./fingerprint.js";
 import { fingerprint } from "./fingerprint.js";
+import type { InFlightView } from "./record.js";
+import { isClear, markerState, readInFlight } from "./record.js";
 
 export interface StopRequest {
 	readonly stop_hook_active: boolean;
 	readonly session_id: string;
 	readonly project_dir: string;
+}
+
+/** A checkout the CLI's submit check answered for: its name and its directory relative to the project. */
+export interface CheckoutRef {
+	readonly checkout: string;
+	readonly path?: string;
 }
 
 export type StopVerdict = { readonly decision: "allow" } | { readonly decision: "block"; readonly reason: string };
@@ -37,6 +45,12 @@ export interface StopDeps {
 	readonly mayHaveEdits?: (projectDir: string) => boolean;
 	/** The would-submit rows of `okfit bundles submit --check`; `undefined` when the CLI gave no usable answer. */
 	readonly check: (projectDir: string) => ReadonlyArray<WouldSubmit> | undefined;
+	/** Every checkout the submit check answered for (rows with no edits too); their in-flight records are read. */
+	readonly checkouts?: (projectDir: string) => ReadonlyArray<CheckoutRef>;
+	/** A checkout's in-flight record, reduced; defaults to reading `<git dir>/okfit-submit.json`. */
+	readonly inFlight?: (dir: string) => InFlightView | undefined;
+	/** Marker lines a checkout-relative path holds; defaults to a contained, regular-file-only read. */
+	readonly markers?: typeof markerState;
 	/** Reads a checkout-relative file for the fingerprint; defaults to a contained, regular-file-only read. */
 	readonly read?: (dir: string, file: string) => Uint8Array | undefined;
 	readonly state: StopState;
@@ -49,7 +63,69 @@ const ALLOW: StopVerdict = { decision: "allow" };
 const reasonFor = (checkout: string): string =>
 	`okfit: ${checkout} has unsubmitted knowledge edits. Finish the okf-finalize sweep and run \`okfit bundles submit --topic <slug> --title <text>\`.`;
 
-/** Allow the stop, or block it once per distinct set of unsubmitted edits. Never throws: anything unexpected is an allow. */
+/** The shape of a checkout name okfit accepts; anything else is never put in a submit or settle command. */
+const CHECKOUT_NAME = /^[a-z][a-z0-9-]{1,31}$/;
+
+const submitFor = (checkout: string, topic: string): string =>
+	`\`okfit bundles submit ${checkout} --topic ${topic} --title "<text>"\``;
+
+/** What the in-flight records add to the reminder: fixed-phrase lines, the checkouts they replace, and fingerprint lines. */
+interface Records {
+	readonly lines: ReadonlyArray<string>;
+	/** Checkouts whose generic "unsubmitted edits" line is replaced by one of `lines`. */
+	readonly covered: ReadonlySet<string>;
+	/** Per checkout, the paths that still hold their conflict markers: not an edit to remind about. */
+	readonly marked: ReadonlyMap<string, ReadonlySet<string>>;
+	readonly extra: ReadonlyArray<string>;
+}
+
+const readRecords = (request: StopRequest, rows: ReadonlyArray<WouldSubmit>, deps: StopDeps): Records => {
+	const inFlight = deps.inFlight ?? readInFlight;
+	const markers = deps.markers ?? markerState;
+	const lines: Array<string> = [];
+	const extra: Array<string> = [];
+	const covered = new Set<string>();
+	const marked = new Map<string, ReadonlySet<string>>();
+	for (const ref of deps.checkouts?.(request.project_dir) ?? []) {
+		if (!CHECKOUT_NAME.test(ref.checkout) || ref.path === undefined) continue;
+		const dir = resolve(request.project_dir, ref.path);
+		const view = inFlight(dir);
+		if (view === undefined) continue;
+		if (view.retired) {
+			lines.push(
+				`okfit: ${ref.checkout}: an earlier update's checkout move is unfinished; run okfit bundles settle ${ref.checkout}.`,
+			);
+			extra.push(`${ref.checkout}\tretired`);
+			covered.add(ref.checkout);
+			continue;
+		}
+		const still = new Set<string>();
+		for (const [path, baseline] of view.baselines) if (!isClear(markers(dir, path), baseline)) still.add(path);
+		marked.set(ref.checkout, still);
+		const hasEdits = rows.some((row) => row.checkout === ref.checkout && row.paths.some((path) => !still.has(path)));
+		for (const entry of view.entries) {
+			const clear = entry.conflictPaths.map((path) => isClear(markers(dir, path), view.baselines.get(path) ?? 0));
+			for (const [i, path] of entry.conflictPaths.entries()) {
+				extra.push(`${ref.checkout}\t${entry.topic}\t${path}\t${clear[i] === true ? "clear" : "marked"}`);
+			}
+			if (entry.conflictPaths.length > 0) {
+				if (!clear.every(Boolean)) continue;
+				lines.push(
+					`okfit: ${ref.checkout} has a resolved conflict for ${entry.topic}. Run ${submitFor(ref.checkout, entry.topic)}.`,
+				);
+			} else {
+				if (!hasEdits) continue;
+				lines.push(
+					`okfit: ${ref.checkout} has a change for ${entry.topic} that needs a new submit. Run ${submitFor(ref.checkout, entry.topic)}.`,
+				);
+			}
+			covered.add(ref.checkout);
+		}
+	}
+	return { lines, covered, marked, extra };
+};
+
+/** Allow the stop, or block it once per distinct set of unsubmitted edits and unresolved-entry states. Never throws: anything unexpected is an allow. */
 export const decideStop = (request: StopRequest, deps: StopDeps): StopVerdict => {
 	try {
 		if (request.stop_hook_active) return ALLOW;
@@ -63,9 +139,15 @@ export const decideStop = (request: StopRequest, deps: StopDeps): StopVerdict =>
 			deps.note("okfit: could not ask the okfit CLI what a submit would send; not reminding.");
 			return ALLOW;
 		}
-		const rows = pending.filter((row) => row.paths.length > 0);
-		if (rows.length === 0) return ALLOW;
-		const current = fingerprint(rows, request.project_dir, deps.read);
+		const records = readRecords(request, pending, deps);
+		const rows = pending
+			.map((row) => ({
+				...row,
+				paths: row.paths.filter((path) => records.marked.get(row.checkout)?.has(path) !== true),
+			}))
+			.filter((row) => row.paths.length > 0 && !records.covered.has(row.checkout));
+		if (rows.length === 0 && records.lines.length === 0) return ALLOW;
+		const current = fingerprint(rows, request.project_dir, deps.read, records.extra);
 		if (deps.state.read(request.session_id) === current) return ALLOW;
 		// Remember before blocking: a reminder that cannot be remembered would repeat on every stop (Copilot sends no
 		// stop_hook_active), so a failed write allows.
@@ -75,7 +157,7 @@ export const decideStop = (request: StopRequest, deps: StopDeps): StopVerdict =>
 			deps.note("okfit: could not record the stop reminder; not reminding about unsubmitted edits.");
 			return ALLOW;
 		}
-		return { decision: "block", reason: rows.map((row) => reasonFor(row.checkout)).join("\n") };
+		return { decision: "block", reason: [...records.lines, ...rows.map((row) => reasonFor(row.checkout))].join("\n") };
 	} catch {
 		deps.note("okfit: the stop reminder failed unexpectedly; allowing the stop.");
 		return ALLOW;
@@ -109,6 +191,16 @@ export const readOutcomes = (value: unknown, note: (text: string) => void): Read
 		rows.push({ checkout: entry.checkout, ...(typeof entry.path === "string" ? { path: entry.path } : {}), paths });
 	}
 	return rows;
+};
+
+/** Every checkout a submit check document answered for, whatever the outcome, with its directory when it gave one. */
+export const readCheckouts = (value: unknown): ReadonlyArray<CheckoutRef> => {
+	if (!isRecord(value) || value.schema !== CHECK_SCHEMA || !Array.isArray(value.outcomes)) return [];
+	return (value.outcomes as ReadonlyArray<unknown>).flatMap((entry) =>
+		isRecord(entry) && typeof entry.checkout === "string"
+			? [{ checkout: entry.checkout, ...(typeof entry.path === "string" ? { path: entry.path } : {}) }]
+			: [],
+	);
 };
 
 /** The state file of a session: its id flattened to a safe name, plus a short hash of the raw id so two ids never share one. */
@@ -196,6 +288,7 @@ const run = async (): Promise<void> => {
 	try {
 		const request = asRequest(parseJson(await readStdin()));
 		if (request !== undefined) {
+			let seen: ReadonlyArray<CheckoutRef> = [];
 			verdict = decideStop(request, {
 				mayHaveEdits: (projectDir) => {
 					const snapshot = cachedSnapshot(projectDir, defaultCacheDir());
@@ -203,8 +296,12 @@ const run = async (): Promise<void> => {
 				},
 				check: (projectDir) => {
 					const checked = runCli(projectDir, process.env, ["bundles", "submit", "--check", "--format", "json"], 10000);
-					return checked === undefined ? undefined : readOutcomes(parseJson(checked.stdout), note);
+					if (checked === undefined) return undefined;
+					const document = parseJson(checked.stdout);
+					seen = readCheckouts(document);
+					return readOutcomes(document, note);
 				},
+				checkouts: () => seen,
 				state: fileState(defaultStateDir(process.env)),
 				note,
 			});

@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir, userInfo } from "node:os";
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { stdin, stdout } from "node:process";
 import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
@@ -104,21 +104,21 @@ const runCli = (projectDir, env, args, timeoutMs) => {
 		return;
 	}
 };
-const isBeneath = (inside) => inside !== "" && inside !== ".." && !inside.startsWith(`..${sep}`) && !isAbsolute(inside);
+const isBeneath$1 = (inside) => inside !== "" && inside !== ".." && !inside.startsWith(`..${sep}`) && !isAbsolute(inside);
 const readContained = (dir, file) => {
 	try {
 		const absolute = resolve(dir, file);
-		if (!isBeneath(relative(dir, absolute))) return void 0;
+		if (!isBeneath$1(relative(dir, absolute))) return void 0;
 		const info = lstatSync(absolute);
 		if (!info.isFile() || info.size > 2097152) return void 0;
-		if (!isBeneath(relative(realpathSync(dir), realpathSync(absolute)))) return void 0;
+		if (!isBeneath$1(relative(realpathSync(dir), realpathSync(absolute)))) return void 0;
 		return readFileSync(absolute);
 	} catch {
 		return;
 	}
 };
 const sha256 = (data) => createHash("sha256").update(data).digest("hex");
-const fingerprint = (items, projectDir, read = readContained) => {
+const fingerprint = (items, projectDir, read = readContained, extra = []) => {
 	const lines = items.flatMap((item) => {
 		const dir = item.path === void 0 ? void 0 : resolve(projectDir, item.path);
 		return item.paths.map((path) => {
@@ -127,11 +127,144 @@ const fingerprint = (items, projectDir, read = readContained) => {
 			return bytes === void 0 ? line : `${line} ${sha256(bytes)}`;
 		});
 	});
-	return sha256(lines.sort().join("\n"));
+	return sha256([...lines, ...extra.map((line) => JSON.stringify(line))].sort().join("\n"));
 };
+// src/stop/record.ts
+const isTopic = (text) => text.length <= 60 && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(text);
+const MARKERS = /* @__PURE__ */ new RegExp("^(?:<{7}|>{7})(?: |$)", "gm");
+const MAX_RECORD_BYTES = 1048576;
+const MAX_MARKER_FILE_BYTES = 5242880;
+const MAX_LISTED = 1e3;
+const isBeneath = (inside) => inside !== "" && inside !== ".." && !inside.startsWith(`..${sep}`) && !isAbsolute(inside);
+const isPlainPath = (path) => path !== "" && !path.startsWith("/") && !path.includes("\0") && path.split("/").every((segment) => segment !== "" && segment !== "..");
+const readRegular = (file, cap) => {
+	try {
+		const info = lstatSync(file);
+		if (!info.isFile() || info.size > cap) return void 0;
+		return readFileSync(file, "utf8");
+	} catch {
+		return;
+	}
+};
+const gitDirOf = (dir) => {
+	try {
+		const dot = join(dir, ".git");
+		const info = lstatSync(dot);
+		if (info.isDirectory()) return dot;
+		if (!info.isFile()) return void 0;
+		const text = readRegular(dot, 4096);
+		const named = text === void 0 ? void 0 : /^gitdir: ([^\r\n]+)/.exec(text)?.[1];
+		return named === void 0 ? void 0 : resolve(dir, named);
+	} catch {
+		return;
+	}
+};
+const validPaths = (value) => Array.isArray(value) && value.length <= MAX_LISTED && value.every((item) => typeof item === "string") ? value : void 0;
+const readInFlight = (dir) => {
+	const gitDir = gitDirOf(dir);
+	if (gitDir === void 0) return void 0;
+	const text = readRegular(join(gitDir, "okfit-submit.json"), MAX_RECORD_BYTES);
+	if (text === void 0) return void 0;
+	let parsed;
+	try {
+		parsed = JSON.parse(text);
+	} catch {
+		return;
+	}
+	if (!isRecord(parsed) || !Array.isArray(parsed.entries)) return void 0;
+	const entries = [];
+	for (const item of parsed.entries.slice(0, MAX_LISTED)) {
+		if (!isRecord(item) || item.state !== "needs-resolution") continue;
+		const conflictPaths = validPaths(item.conflictPaths);
+		if (typeof item.topic !== "string" || !isTopic(item.topic) || conflictPaths === void 0) continue;
+		entries.push({
+			topic: item.topic,
+			conflictPaths
+		});
+	}
+	const baselines = /* @__PURE__ */ new Map();
+	if (Array.isArray(parsed.conflicted)) {
+		for (const item of parsed.conflicted.slice(0, MAX_LISTED)) if (typeof item === "string") baselines.set(item, 0);
+		else if (isRecord(item) && typeof item.path === "string") {
+			const baseline = item.baseline;
+			if (typeof baseline === "number" && Number.isSafeInteger(baseline) && baseline >= 0) baselines.set(item.path, baseline);
+		}
+	}
+	return {
+		entries,
+		baselines,
+		retired: Array.isArray(parsed.retired) && parsed.retired.length > 0
+	};
+};
+const markerState = (dir, path) => {
+	if (!isPlainPath(path)) return "unreadable";
+	try {
+		const file = resolve(dir, path);
+		if (!isBeneath(relative(dir, file))) return "unreadable";
+		let info;
+		try {
+			info = lstatSync(file);
+		} catch (error) {
+			const code = error.code;
+			return code === "ENOENT" || code === "ENOTDIR" ? "gone" : "unreadable";
+		}
+		if (!info.isFile() || info.size > MAX_MARKER_FILE_BYTES) return "unreadable";
+		const root = realpathSync(dir);
+		const parent = relative(root, realpathSync(dirname(file)));
+		if (parent !== "" && !isBeneath(parent)) return "unreadable";
+		return new TextDecoder().decode(readFileSync(file)).match(MARKERS)?.length ?? 0;
+	} catch {
+		return "unreadable";
+	}
+};
+const isClear = (state, baseline) => state === "gone" || state !== "unreadable" && state <= baseline;
 // src/stop/main.ts
 const ALLOW = { decision: "allow" };
 const reasonFor = (checkout) => `okfit: ${checkout} has unsubmitted knowledge edits. Finish the okf-finalize sweep and run \`okfit bundles submit --topic <slug> --title <text>\`.`;
+const CHECKOUT_NAME = /^[a-z][a-z0-9-]{1,31}$/;
+const submitFor = (checkout, topic) => `\`okfit bundles submit ${checkout} --topic ${topic} --title "<text>"\``;
+const readRecords = (request, rows, deps) => {
+	const inFlight = deps.inFlight ?? readInFlight;
+	const markers = deps.markers ?? markerState;
+	const lines = [];
+	const extra = [];
+	const covered = /* @__PURE__ */ new Set();
+	const marked = /* @__PURE__ */ new Map();
+	for (const ref of deps.checkouts?.(request.project_dir) ?? []) {
+		if (!CHECKOUT_NAME.test(ref.checkout) || ref.path === void 0) continue;
+		const dir = resolve(request.project_dir, ref.path);
+		const view = inFlight(dir);
+		if (view === void 0) continue;
+		if (view.retired) {
+			lines.push(`okfit: ${ref.checkout}: an earlier update's checkout move is unfinished; run okfit bundles settle ${ref.checkout}.`);
+			extra.push(`${ref.checkout}\tretired`);
+			covered.add(ref.checkout);
+			continue;
+		}
+		const still = /* @__PURE__ */ new Set();
+		for (const [path, baseline] of view.baselines) if (!isClear(markers(dir, path), baseline)) still.add(path);
+		marked.set(ref.checkout, still);
+		const hasEdits = rows.some((row) => row.checkout === ref.checkout && row.paths.some((path) => !still.has(path)));
+		for (const entry of view.entries) {
+			const clear = entry.conflictPaths.map((path) => isClear(markers(dir, path), view.baselines.get(path) ?? 0));
+			for (const [i, path] of entry.conflictPaths.entries()) extra.push(`${ref.checkout}\t${entry.topic}\t${path}\t${clear[i] === true ? "clear" : "marked"}`);
+			if (entry.conflictPaths.length > 0) {
+				if (!clear.every(Boolean)) continue;
+				lines.push(`okfit: ${ref.checkout} has a resolved conflict for ${entry.topic}. Run ${submitFor(ref.checkout, entry.topic)}.`);
+			} else {
+				if (!hasEdits) continue;
+				lines.push(`okfit: ${ref.checkout} has a change for ${entry.topic} that needs a new submit. Run ${submitFor(ref.checkout, entry.topic)}.`);
+			}
+			covered.add(ref.checkout);
+		}
+	}
+	return {
+		lines,
+		covered,
+		marked,
+		extra
+	};
+};
 const decideStop = (request, deps) => {
 	try {
 		if (request.stop_hook_active) return ALLOW;
@@ -145,9 +278,13 @@ const decideStop = (request, deps) => {
 			deps.note("okfit: could not ask the okfit CLI what a submit would send; not reminding.");
 			return ALLOW;
 		}
-		const rows = pending.filter((row) => row.paths.length > 0);
-		if (rows.length === 0) return ALLOW;
-		const current = fingerprint(rows, request.project_dir, deps.read);
+		const records = readRecords(request, pending, deps);
+		const rows = pending.map((row) => ({
+			...row,
+			paths: row.paths.filter((path) => records.marked.get(row.checkout)?.has(path) !== true)
+		})).filter((row) => row.paths.length > 0 && !records.covered.has(row.checkout));
+		if (rows.length === 0 && records.lines.length === 0) return ALLOW;
+		const current = fingerprint(rows, request.project_dir, deps.read, records.extra);
 		if (deps.state.read(request.session_id) === current) return ALLOW;
 		try {
 			deps.state.write(request.session_id, current);
@@ -157,7 +294,7 @@ const decideStop = (request, deps) => {
 		}
 		return {
 			decision: "block",
-			reason: rows.map((row) => reasonFor(row.checkout)).join("\n")
+			reason: [...records.lines, ...rows.map((row) => reasonFor(row.checkout))].join("\n")
 		};
 	} catch {
 		deps.note("okfit: the stop reminder failed unexpectedly; allowing the stop.");
@@ -195,6 +332,13 @@ const readOutcomes = (value, note) => {
 		});
 	}
 	return rows;
+};
+const readCheckouts = (value) => {
+	if (!isRecord(value) || value.schema !== CHECK_SCHEMA || !Array.isArray(value.outcomes)) return [];
+	return value.outcomes.flatMap((entry) => isRecord(entry) && typeof entry.checkout === "string" ? [{
+		checkout: entry.checkout,
+		...typeof entry.path === "string" ? { path: entry.path } : {}
+	}] : []);
 };
 const safeSessionFile = (dir, sessionId) => {
 	const name = sessionId.replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 64);
@@ -270,23 +414,30 @@ const run = async () => {
 	};
 	try {
 		const request = asRequest(parseJson(await readStdin()));
-		if (request !== void 0) verdict = decideStop(request, {
-			mayHaveEdits: (projectDir) => {
-				return cachedSnapshot(projectDir, defaultCacheDir())?.envelope.writableCheckouts !== 0;
-			},
-			check: (projectDir) => {
-				const checked = runCli(projectDir, process.env, [
-					"bundles",
-					"submit",
-					"--check",
-					"--format",
-					"json"
-				], 1e4);
-				return checked === void 0 ? void 0 : readOutcomes(parseJson(checked.stdout), note);
-			},
-			state: fileState(defaultStateDir(process.env)),
-			note
-		});
+		if (request !== void 0) {
+			let seen = [];
+			verdict = decideStop(request, {
+				mayHaveEdits: (projectDir) => {
+					return cachedSnapshot(projectDir, defaultCacheDir())?.envelope.writableCheckouts !== 0;
+				},
+				check: (projectDir) => {
+					const checked = runCli(projectDir, process.env, [
+						"bundles",
+						"submit",
+						"--check",
+						"--format",
+						"json"
+					], 1e4);
+					if (checked === void 0) return void 0;
+					const document = parseJson(checked.stdout);
+					seen = readCheckouts(document);
+					return readOutcomes(document, note);
+				},
+				checkouts: () => seen,
+				state: fileState(defaultStateDir(process.env)),
+				note
+			});
+		}
 	} catch {
 		note("okfit: the stop reminder failed unexpectedly; allowing the stop.");
 	}
@@ -310,4 +461,4 @@ if (isEntry()) {
 	await run();
 	process.exitCode = 0;
 }
-export { decideStop, defaultStateDir, fileState, readOutcomes, safeSessionFile };
+export { decideStop, defaultStateDir, fileState, readCheckouts, readOutcomes, safeSessionFile };
