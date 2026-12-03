@@ -7,7 +7,7 @@ import { join, relative } from "node:path";
 import { assert, layer } from "@effect/vitest";
 import { ApplyConflictError, Git, GitCommandError, PatchDoesNotApplyError } from "@effected/git";
 import { GitFixture } from "@effected/git/testing";
-import { Effect, Option } from "effect";
+import { Effect, FileSystem, Option } from "effect";
 import type { CheckoutPlan } from "../../src/settle/checkout.js";
 import { patchPathFor, rebuildCheckout } from "../../src/settle/checkout.js";
 import type { InFlightEntry } from "../../src/submit/index.js";
@@ -228,6 +228,7 @@ layer(submitPlatform)("rebuildCheckout", (it) => {
 			const job = yield* jobFor(world);
 			const result = yield* rebuildCheckout(job, plan(world, { marked: Option.some(marked) }));
 			assert.deepStrictEqual(result.conflicted, ["alpha/long.md"]);
+			assert.deepStrictEqual(result.unapplied, [], "a conflicted path is listed once, as conflicted");
 			const text = readIn(world, "alpha/long.md") ?? "";
 			assert.match(text, /^<<<<<<< /m);
 			const dir = join(job.gitDir, "okfit-settle");
@@ -694,21 +695,23 @@ layer(submitPlatform)("rebuildCheckout, what the switch must not lose", (it) => 
 		}),
 	);
 
-	it.effect("a patch that will not apply is in saved, its path in unapplied, not in conflicted", () =>
-		Effect.gen(function* () {
-			const world = yield* makeWorld();
-			yield* seedKnowledge(world, { "alpha/long.md": LONG() });
-			const marked = yield* localEntry(world, "fix-a", { "alpha/long.md": LONG({ 2: "Mine two." }) });
-			yield* world.write("alpha/long.md", LONG({ 2: "Mine two.", 11: "Later eleven." }));
-			yield* upstreamAdds(world, { "alpha/long.md": LONG({ 2: "Theirs two." }) });
-			const job = yield* jobFor(world);
-			const result = yield* rebuildCheckout(job, plan(world, { marked: Option.some(marked) }));
-			assert.deepStrictEqual(result.conflicted, ["alpha/long.md"], "the marked patch's markers");
-			assert.deepStrictEqual(result.unapplied, ["alpha/long.md"], "the later edit did not apply");
-			assert.strictEqual(result.saved.length, 1);
-			assert.match(result.saved[0] ?? "", /^okfit-settle\/unsubmitted-[0-9a-f]+\.patch$/);
-			assert.include(readFileSync(join(job.gitDir, result.saved[0] ?? ""), "utf8"), "Later eleven.");
-		}),
+	it.effect(
+		"a later edit that will not apply onto a conflicted path is saved; the path is listed as conflicted only",
+		() =>
+			Effect.gen(function* () {
+				const world = yield* makeWorld();
+				yield* seedKnowledge(world, { "alpha/long.md": LONG() });
+				const marked = yield* localEntry(world, "fix-a", { "alpha/long.md": LONG({ 2: "Mine two." }) });
+				yield* world.write("alpha/long.md", LONG({ 2: "Mine two.", 11: "Later eleven." }));
+				yield* upstreamAdds(world, { "alpha/long.md": LONG({ 2: "Theirs two." }) });
+				const job = yield* jobFor(world);
+				const result = yield* rebuildCheckout(job, plan(world, { marked: Option.some(marked) }));
+				assert.deepStrictEqual(result.conflicted, ["alpha/long.md"], "the marked patch's markers");
+				assert.deepStrictEqual(result.unapplied, [], "the path is conflicted, so it is not also unapplied");
+				assert.strictEqual(result.saved.length, 1);
+				assert.match(result.saved[0] ?? "", /^okfit-settle\/unsubmitted-[0-9a-f]+\.patch$/);
+				assert.include(readFileSync(join(job.gitDir, result.saved[0] ?? ""), "utf8"), "Later eleven.");
+			}),
 	);
 
 	it.effect("a backup left by a run that died after its switch is reported and kept", () =>
@@ -1357,6 +1360,164 @@ layer(submitPlatform)("rebuildCheckout, the one rule for deleting a backup", (it
 			assert.notInclude(error.message, world.checkout);
 			assert.strictEqual(backupsIn(job.gitDir).length, 1);
 			assert.strictEqual(yield* headOf(world), head, "nothing moved");
+		}),
+	);
+});
+
+layer(submitPlatform)("rebuildCheckout, the snapshot's order of reads", (it) => {
+	it.effect("an edit saved while the patches are read is refused, never lost: the bytes are read first", () =>
+		Effect.gen(function* () {
+			const { world } = yield* landed;
+			yield* world.write("beta/idea.md", NOTE("\n\nBeta mine."));
+			const job = yield* jobFor(world);
+			const head = yield* headOf(world);
+			let late = false;
+			const error = yield* Effect.flip(
+				rebuildCheckout(job, plan(world)).pipe(
+					Effect.updateService(Git, (real) => ({
+						...real,
+						// The agent saves right after the snapshot's patch for the path is read.
+						workTreePatch: (cwd, ref, options) =>
+							real.workTreePatch(cwd, ref, options).pipe(
+								Effect.tap(() =>
+									Effect.sync(() => {
+										if (cwd !== job.dir || late) return;
+										late = true;
+										writeFileSync(join(world.checkout, "beta/idea.md"), NOTE("\n\nLate."));
+									}),
+								),
+							),
+					})),
+				),
+			);
+			assert.isTrue(late, "control: the edit was saved after the patch was read");
+			assert.strictEqual(error._tag, "CheckoutNotBuilt");
+			assert.strictEqual(readIn(world, "beta/idea.md"), NOTE("\n\nLate."));
+			assert.strictEqual(yield* headOf(world), head, "nothing moved");
+		}),
+	);
+
+	it.effect(
+		"an edit saved before a patch is read and reverted before the last read is refused: the holdings are read twice",
+		() =>
+			Effect.gen(function* () {
+				const { world } = yield* landed;
+				const mine = NOTE("\n\nBeta mine.");
+				yield* world.write("beta/idea.md", mine);
+				const job = yield* jobFor(world);
+				const head = yield* headOf(world);
+				let between = false;
+				let reverted = false;
+				const error = yield* Effect.flip(
+					rebuildCheckout(job, plan(world)).pipe(
+						Effect.updateService(Git, (real) => ({
+							...real,
+							// The agent saves a version right before the patch is read, so the patch holds it ...
+							workTreePatch: (cwd, ref, options) =>
+								Effect.suspend(() => {
+									if (cwd === job.dir && !between) {
+										between = true;
+										writeFileSync(join(world.checkout, "beta/idea.md"), NOTE("\n\nBetween."));
+									}
+									return real.workTreePatch(cwd, ref, options);
+								}),
+							// ... and goes back to the snapshot's version before the comparison's own read.
+							workingChanges: (cwd, options) =>
+								Effect.suspend(() => {
+									if (cwd === job.dir && between && !reverted && backupsIn(job.gitDir).length > 0) {
+										reverted = true;
+										writeFileSync(join(world.checkout, "beta/idea.md"), mine);
+									}
+									return real.workingChanges(cwd, options);
+								}),
+						})),
+					),
+				);
+				assert.isTrue(between, "control: a version was saved before the patch was read");
+				assert.strictEqual(error._tag, "CheckoutNotBuilt");
+				assert.strictEqual(yield* headOf(world), head, "nothing moved");
+			}),
+	);
+
+	it.effect("an executable bit set after the snapshot refuses the switch: the mode is part of the last read", () =>
+		Effect.gen(function* () {
+			const { world } = yield* landed;
+			yield* world.write("beta/idea.md", NOTE("\n\nBeta mine."));
+			const job = yield* jobFor(world);
+			const head = yield* headOf(world);
+			let changed = false;
+			const error = yield* Effect.flip(
+				rebuildCheckout(job, plan(world)).pipe(
+					Effect.updateService(Git, (real) => ({
+						...real,
+						// The comparison's own read, once the backup is written: the agent makes the file executable.
+						workingChanges: (cwd, options) =>
+							Effect.suspend(() => {
+								if (cwd === job.dir && !changed && backupsIn(job.gitDir).length > 0) {
+									changed = true;
+									chmodSync(join(world.checkout, "beta/idea.md"), 0o755);
+								}
+								return real.workingChanges(cwd, options);
+							}),
+					})),
+				),
+			);
+			assert.isTrue(changed, "control: the mode changed after the backup was written");
+			assert.strictEqual(error._tag, "CheckoutNotBuilt");
+			assert.strictEqual(yield* headOf(world), head, "nothing moved");
+		}),
+	);
+
+	it.effect("a conflicted marked path and a later edit elsewhere: each listed once, under its own label", () =>
+		Effect.gen(function* () {
+			const world = yield* makeWorld();
+			yield* seedKnowledge(world, { "alpha/long.md": LONG() });
+			const marked = yield* localEntry(world, "fix-a", { "alpha/idea.md": NOTE("\n\nMine.") });
+			yield* world.write("alpha/long.md", LONG({ 11: "Mine eleven." }));
+			yield* upstreamAdds(world, { "alpha/idea.md": NOTE("\n\nTheirs."), "alpha/long.md": LONG({ 2: "Theirs two." }) });
+			const job = yield* jobFor(world);
+			const result = yield* rebuildCheckout(job, plan(world, { marked: Option.some(marked) }));
+			assert.deepStrictEqual(result.conflicted, ["alpha/idea.md"]);
+			assert.deepStrictEqual(result.unapplied, ["alpha/long.md"]);
+		}),
+	);
+
+	it.effect("a file swapped for a link while it is read is not taken as the agent's: its patch is kept", () =>
+		Effect.gen(function* () {
+			const { world } = yield* landed;
+			const mine = NOTE("\n\nBeta mine.");
+			yield* world.write("beta/idea.md", mine);
+			const job = yield* jobFor(world);
+			const outside = join(world.dir, "outside-copy.md");
+			writeFileSync(outside, mine);
+			const target = join(world.checkout, "beta/idea.md");
+			let applied = false;
+			let reads = 0;
+			let swapped = false;
+			const result = yield* rebuildCheckout(job, plan(world)).pipe(
+				Effect.updateService(Git, (real) => ({
+					...real,
+					apply: (cwd, patch, options) =>
+						real.apply(cwd, patch, options).pipe(Effect.tap(() => Effect.sync(() => (applied ||= cwd === job.dir)))),
+				})),
+				Effect.updateService(FileSystem.FileSystem, (fs) => ({
+					...fs,
+					// The second read of the path after its apply is the final one: the file becomes a link, between
+					// its lstat and its read, to an outside copy of the agent's bytes.
+					readFile: (path) =>
+						Effect.suspend(() => {
+							if (applied && path === target && ++reads === 2) {
+								swapped = true;
+								rmSync(target);
+								symlinkSync(outside, target);
+							}
+							return fs.readFile(path);
+						}),
+				})),
+			);
+			assert.isTrue(swapped, "control: the path was swapped during the final read");
+			assert.deepStrictEqual(result.unapplied, ["beta/idea.md"]);
+			assert.strictEqual(result.saved.length, 1, JSON.stringify(result));
 		}),
 	);
 });

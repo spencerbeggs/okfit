@@ -9,7 +9,7 @@ import { MountGitError } from "../mounts/plumbing.js";
 import { OBJECT_ID, bundleRootsOf, failWith, inCheckout, isGenerated, printable, withTreeAt } from "../submit/edits.js";
 import type { InFlightEntry } from "../submit/inflight.js";
 import { isTopic } from "../submit/policy.js";
-import { LOCAL_BRANCH, sameBytes, snapshotEdits, wouldLose } from "../submit/publish.js";
+import { LOCAL_BRANCH, sameBytes, wouldLose } from "../submit/publish.js";
 import type { SettleJob } from "./change.js";
 import { assertAllowed, entryPatch, refusal, validateEntry } from "./change.js";
 
@@ -60,7 +60,8 @@ export interface CheckoutResult {
 	/**
 	 * Paths whose edit okfit could not confirm is fully in the working tree; the saved patch holds it. A clean merge
 	 * with an upstream change to the same file is reported here although the edit usually landed, and so is every path
-	 * of the marked entry that is not `conflicted` (its patch always stays saved).
+	 * of the marked entry that is not `conflicted` (its patch always stays saved). A path is never in both lists: one in
+	 * `conflicted` is not repeated here, though another saved patch (a later edit to it) may hold an edit too.
 	 */
 	readonly unapplied: ReadonlyArray<string>;
 	/**
@@ -105,16 +106,11 @@ interface Snapshot {
 	readonly head: string;
 	/** Every working change but nested repositories and generated files, sorted. */
 	readonly carried: ReadonlyArray<string>;
-	/** Each carried path's patch against `head`, in `carried` order. */
-	readonly patches: ReadonlyArray<Uint8Array>;
-	/** Each carried path's bytes, `undefined` for one that is no file. */
-	readonly bytes: ReadonlyArray<Uint8Array | undefined>;
 	/**
-	 * What each carried path must hold after the switch for its patch to leave the backup: the snapshot's bytes with
-	 * the same executable bit, or nothing where nothing was; `undefined` where the agent's version cannot be shown
-	 * (a link, a directory, a file that could not be read).
+	 * Each carried path, in `carried` order: what the work tree held there (read first), then its patch against `head`
+	 * (read after, so it is never older than what the last read compares).
 	 */
-	readonly expected: ReadonlyArray<Held | undefined>;
+	readonly items: ReadonlyArray<{ readonly rel: string; readonly held: Held; readonly patch: Uint8Array }>;
 	/** The paths `head` tracks. */
 	readonly tracked: ReadonlySet<string>;
 	/** The paths the index holds: a staged new file or a rename target is one, though `head` does not track it. */
@@ -144,6 +140,7 @@ const MARKER = /^(?:<{7}|>{7})(?: |$)/m;
 /** What the checkout holds at a path, never through a link. */
 type Held =
 	| { readonly _tag: "File"; readonly bytes: Uint8Array; readonly executable: boolean }
+	| { readonly _tag: "Link"; readonly target: string }
 	| { readonly _tag: "Absent" }
 	| { readonly _tag: "Other" };
 
@@ -151,8 +148,9 @@ const ABSENT: Held = { _tag: "Absent" };
 const OTHER: Held = { _tag: "Other" };
 
 /**
- * What the checkout holds at `rel`, never through a link: a regular file's bytes and executable bit, `Absent` for
- * nothing there, or `Other` (a link, a directory, a read that failed).
+ * What the checkout holds at `rel`, never through a link: a regular file's bytes and executable bit, a link's target,
+ * `Absent` for nothing there, or `Other` (a directory, a read that failed). A file whose kind or mode changed between
+ * its `lstat` and its read (a link swapped in, say) is `Other`: the bytes may be another file's.
  */
 const holding = (job: SettleJob, rel: string) =>
 	Effect.gen(function* () {
@@ -163,10 +161,23 @@ const holding = (job: SettleJob, rel: string) =>
 			Effect.catchIf(isAbsence, () => Effect.succeed(Option.none<FileSystem.File.Info>())),
 		);
 		if (Option.isNone(info)) return ABSENT;
+		if (info.value.type === "SymbolicLink") return { _tag: "Link", target: yield* fs.readLink(file) } satisfies Held;
 		if (info.value.type !== "File") return OTHER;
 		const bytes = yield* fs.readFile(file);
+		const after = yield* fs.lstat(file);
+		if (after.type !== "File" || after.mode !== info.value.mode) return OTHER;
 		return { _tag: "File", bytes, executable: (info.value.mode & 0o111) !== 0 } satisfies Held;
 	}).pipe(Effect.orElseSucceed((): Held => OTHER));
+
+/**
+ * Whether two readings are the same: the same bytes and executable bit, the same link target, or both absent. Two
+ * `Other` readings count as the same, since nothing tells them apart.
+ */
+const sameHeld = (a: Held, b: Held): boolean => {
+	if (a._tag === "File" && b._tag === "File") return a.executable === b.executable && sameBytes([a.bytes], [b.bytes]);
+	if (a._tag === "Link" && b._tag === "Link") return a.target === b.target;
+	return a._tag === b._tag;
+};
 
 /** Whether a path holds exactly `expected`: the same bytes and executable bit, or nothing where nothing was. */
 const holdsExactly = (now: Held, expected: Held): boolean =>
@@ -334,32 +345,39 @@ const readStateIn = (job: SettleJob) =>
 		return { head, changed, index, indexed: new Set(entries.map((entry) => entry.path)) };
 	});
 
-/** Step 3, the snapshot, read once: every change carried over the switch, with its patch and bytes. */
+/** Whether every carried path still holds what the snapshot read there: its bytes, kind, executable bit or link target. */
+const holdsSnapshot = (job: SettleJob, snapshot: Snapshot) =>
+	Effect.forEach(snapshot.items, (item) =>
+		holding(job, item.rel).pipe(Effect.map((held) => sameHeld(held, item.held))),
+	).pipe(Effect.map((same) => same.every(Boolean)));
+
+/**
+ * Step 3, the snapshot, read once: every change carried over the switch, what each path holds, then its patch, then
+ * the holdings again. The holdings come first, so no patch is older than what the last comparison checks, and the
+ * second read refuses a run in which a path changed while its patch was read.
+ */
 const readSnapshot = (job: SettleJob, writable: ReadonlyArray<string>) =>
 	Effect.gen(function* () {
 		const git = yield* Git;
 		const first = yield* readStateIn(job).pipe(inCheckout, Effect.mapError(notBuilt(job, "snapshot")));
 		if (!OBJECT_ID.test(first.head)) return yield* stop("snapshot: the checkout's HEAD is not a commit");
 		const carried = first.changed.filter((rel) => !rel.endsWith("/") && !isGenerated(rel, writable)).sort();
-		return yield* Effect.gen(function* () {
+		const snapshot = yield* Effect.gen(function* () {
 			const tracked = new Set((yield* git.lsTree(job.dir, first.head)).map((entry) => entry.path));
-			const patches = yield* Effect.forEach(carried, (rel) =>
-				git.workTreePatch(job.dir, first.head, { include: [rel] }),
+			// What each path holds (bytes, kind, executable bit, link target) is read before any patch, and again after
+			// the last one: an edit saved in between is in neither the holding nor, maybe, the patch, so it refuses.
+			const reads = yield* Effect.forEach(carried, (rel) =>
+				holding(job, rel).pipe(Effect.map((held) => ({ rel, held }))),
 			);
-			const bytes = yield* snapshotEdits(job.dir, carried);
-			// The bytes are the ones the last read before the switch compares; the kind and mode come from an lstat.
-			const expected = yield* Effect.forEach(carried, (rel, index) =>
-				holding(job, rel).pipe(
-					Effect.map((held): Held | undefined => {
-						const read = bytes[index];
-						if (held._tag === "Absent") return read === undefined ? ABSENT : undefined;
-						if (held._tag !== "File" || read === undefined) return undefined;
-						return { _tag: "File", bytes: read, executable: held.executable };
-					}),
-				),
+			const items = yield* Effect.forEach(reads, ({ rel, held }) =>
+				git.workTreePatch(job.dir, first.head, { include: [rel] }).pipe(Effect.map((patch) => ({ rel, held, patch }))),
 			);
-			return { ...first, carried, patches, tracked, bytes, expected } satisfies Snapshot;
+			return { ...first, carried, items, tracked } satisfies Snapshot;
 		}).pipe(inCheckout, Effect.mapError(notBuilt(job, "snapshot")));
+		if (!(yield* holdsSnapshot(job, snapshot))) {
+			return yield* stop("the checkout changed while settle read its edits; nothing moved, run settle again");
+		}
+		return snapshot;
 	});
 
 /**
@@ -488,7 +506,7 @@ const BACKUP_REMAINS = " (a backup of its edits remains under the git directory'
 const withBackupNote = (error: Failure): Failure =>
 	error._tag === "CheckoutNotBuilt"
 		? new CheckoutNotBuilt({ message: `${error.message}${BACKUP_REMAINS}` })
-		: new MountGitError({
+		: MountGitError.make({
 				checkout: error.checkout,
 				operation: error.operation,
 				message: `${error.message}${BACKUP_REMAINS}`,
@@ -496,7 +514,8 @@ const withBackupNote = (error: Failure): Failure =>
 
 /**
  * The last read before the switch, in the switch's own `inCheckout` scope (so the only spawn between them is the
- * checkout): the checkout must still hold the snapshot (`HEAD`, the list of changes, the index and the bytes). A
+ * checkout): the checkout must still hold the snapshot (`HEAD`, the list of changes, the index, and each carried
+ * path's bytes, kind, executable bit or link target). A
  * change refuses the move and the backup already written is removed (nothing was reset); when that removal fails, or
  * the read itself fails, the backup stays and the message says so.
  */
@@ -511,7 +530,7 @@ const assertUnchanged = (job: SettleJob, snapshot: Snapshot, backup: string | un
 			now.head === snapshot.head &&
 			now.changed.join("\n") === snapshot.changed.join("\n") &&
 			now.index === snapshot.index &&
-			sameBytes(snapshot.bytes, yield* snapshotEdits(job.dir, snapshot.carried));
+			(yield* holdsSnapshot(job, snapshot));
 		if (unchanged) return;
 		const removed =
 			backup === undefined ||
@@ -548,21 +567,13 @@ const partsOf = (
 	marked: { readonly patch: Uint8Array; readonly paths: ReadonlyArray<string> } | undefined,
 ): ReadonlyArray<Part> => [
 	...(marked === undefined ? [] : [{ patch: marked.patch, paths: marked.paths, apply: true, expected: undefined }]),
-	...snapshot.carried.flatMap((rel, index) => {
-		const patch = snapshot.patches[index];
-		if (patch === undefined) return [];
+	...snapshot.items.map(({ rel, held, patch }) => {
 		// Asked of the index, not of HEAD: a forced checkout removes what the index holds that the new tree does not.
 		const leftInPlace = !snapshot.indexed.has(rel) && !target.has(rel);
-		const nothing = snapshot.bytes[index] === undefined && !target.has(rel);
-		const held = snapshot.expected[index];
-		return [
-			{
-				patch,
-				paths: [rel],
-				apply: !(leftInPlace || nothing),
-				expected: held === undefined ? undefined : { rel, held },
-			},
-		];
+		const nothing = held._tag === "Absent" && !target.has(rel);
+		// Only a regular file or an absence can be confirmed; a link or anything else keeps its patch.
+		const confirmable = held._tag === "File" || held._tag === "Absent";
+		return { patch, paths: [rel], apply: !(leftInPlace || nothing), expected: confirmable ? { rel, held } : undefined };
 	}),
 ];
 
@@ -632,9 +643,6 @@ const switchTo = (job: SettleJob, snapshot: Snapshot, backup: string | undefined
 const reapplyAll = (job: SettleJob, parts: ReadonlyArray<Part>) =>
 	Effect.gen(function* () {
 		const git = yield* Git;
-		/** Whether two readings are the same, for the labels; two `Other` readings count as the same. */
-		const same = (a: Held, b: Held): boolean =>
-			a._tag === "File" && b._tag === "File" ? sameBytes([a.bytes], [b.bytes]) : a._tag === b._tag;
 		const outcomes: Array<{
 			readonly part: Part;
 			readonly conflicted: ReadonlyArray<string>;
@@ -671,7 +679,7 @@ const reapplyAll = (job: SettleJob, parts: ReadonlyArray<Part>) =>
 					attempt.conflicts.includes(rel) &&
 					was !== undefined &&
 					was._tag !== "Other" &&
-					!same(was, now) &&
+					!sameHeld(was, now) &&
 					now._tag === "File" &&
 					MARKER.test(new TextDecoder().decode(now.bytes));
 				(marked ? conflicted : unapplied).push(rel);
@@ -689,6 +697,8 @@ const reapplyAll = (job: SettleJob, parts: ReadonlyArray<Part>) =>
 			for (const path of outcome.conflicted) conflicted.add(path);
 			for (const path of outcome.unapplied) unappliedPaths.add(path);
 		}
+		// A path is listed once: a conflicted one is not also unapplied, though another saved patch may touch it.
+		for (const path of conflicted) unappliedPaths.delete(path);
 		return { conflicted: [...conflicted].sort(), unappliedPaths: [...unappliedPaths].sort(), kept };
 	});
 
@@ -716,7 +726,7 @@ const resetIndex = (job: SettleJob, tip: string) =>
 			inCheckout,
 			Effect.mapError((cause) => {
 				const error = failWith(job.checkout, job.dir, "", "index-reset")(cause);
-				return new MountGitError({
+				return MountGitError.make({
 					checkout: error.checkout,
 					operation: error.operation,
 					message: printable(error.message),
@@ -740,9 +750,10 @@ const resetIndex = (job: SettleJob, tip: string) =>
  *    in `recorded`, and so is every one `okf/local` holds when `HEAD` is elsewhere (`CheckoutNotBuilt` otherwise).
  *    Backups an earlier run left under `okfit-settle/` are listed in `leftover`, never removed or applied again.
  * 3. The snapshot, read once: `HEAD`, every working change (rename detection off) but nested repositories and the
- *    generated files of a writable bundle, the index's paths, one work-tree patch per path against `HEAD`, and each
- *    path's bytes. A path staged in one version and changed again in the work tree is carried as its work-tree version;
- *    the staged version is not kept.
+ *    generated files of a writable bundle, and the index's entries; then what each such path holds (bytes, kind,
+ *    executable bit or link target, never through a link); then, after those reads, one work-tree patch per path
+ *    against `HEAD`; then the holdings again, which must not have changed (`CheckoutNotBuilt` otherwise). A path staged in one version and changed again in the work tree is carried as its work-tree
+ *    version; the staged version is not kept.
  * 4. The withdrawn entry's change, read from the object store with no fetch (`entryPatch`), written under
  *    `<gitDir>/okfit-settle/` with `AtomicFile` confined to the git directory (a link, or a file where the directory
  *    goes, refuses, and the message says so).
@@ -755,7 +766,7 @@ const resetIndex = (job: SettleJob, tip: string) =>
  * 7. A backup of the marked patch and of every carried path's patch, `okfit-settle/unsubmitted-<commit>.patch`
  *    (confined the same way, a taken name passed over): a run that stops after the switch loses nothing.
  * 8. In one `inCheckout` scope, the last read and the switch: the checkout must still hold the snapshot (`HEAD`, the
- *    list of changes, the index, the bytes), else the move is refused and the backup removed; a read that fails keeps
+ *    list of changes, the index, each path's holding), else the move is refused and the backup removed; a read that fails keeps
  *    the backup and says so. Then a forced checkout of the new commit by object id on `okf/local`, or on the followed
  *    branch when no local commit and no marked entry remain (then `okf/local` is deleted). Hooks, fsmonitor and
  *    repository filters never run.
