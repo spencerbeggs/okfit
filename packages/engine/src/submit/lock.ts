@@ -65,22 +65,31 @@ export const withCheckoutLock = <A, E, R>(
 
 		const token = yield* Effect.sync(() => crypto.randomUUID());
 
-		/** Create the lock exclusively; `false` when one exists. A file this run made but could not fill is removed. */
+		/**
+		 * Create the lock exclusively; `false` when one exists. A file this run created but could not fill is removed; a
+		 * failure to open it created nothing, so nothing is removed.
+		 */
 		const create = Effect.gen(function* () {
 			const now = yield* Clock.currentTimeMillis;
-			return yield* fs
-				.writeFileString(file, JSON.stringify({ pid: proc.pid, at: now, token }), { flag: "wx", mode: 0o600 })
+			const body = new TextEncoder().encode(JSON.stringify({ pid: proc.pid, at: now, token }));
+			const opened = yield* fs.open(file, { flag: "wx", mode: 0o600 }).pipe(
+				Effect.map(Option.some),
+				Effect.catchTag("PlatformError", (error) =>
+					taken(error) ? Effect.succeed(Option.none<FileSystem.File>()) : unexpected("create the checkout lock")(error),
+				),
+			);
+			if (Option.isNone(opened)) return false;
+			yield* opened.value
+				.writeAll(body)
 				.pipe(
-					Effect.as(true),
 					Effect.catchTag("PlatformError", (error) =>
-						taken(error)
-							? Effect.succeed(false)
-							: fs
-									.remove(file, { force: true })
-									.pipe(Effect.ignore, Effect.andThen(unexpected("create the checkout lock")(error))),
+						fs
+							.remove(file, { force: true })
+							.pipe(Effect.ignore, Effect.andThen(unexpected("write the checkout lock")(error))),
 					),
 				);
-		});
+			return true;
+		}).pipe(Effect.scoped);
 
 		type Verdict =
 			| { readonly _tag: "Gone" }
@@ -147,26 +156,30 @@ export const withCheckoutLock = <A, E, R>(
 				return yield* Effect.gen(function* () {
 					const now = yield* inspect;
 					if (now._tag !== "Stale" || now.raw !== raw) return false;
-					const moved = yield* fs.rename(file, claimed).pipe(
-						Effect.as(true),
-						Effect.catchTag("PlatformError", (error) =>
-							notFound(error) ? Effect.succeed(false) : unexpected("claim the stale checkout lock")(error),
-						),
-					);
-					if (!moved) return false;
-					const seen = yield* fs
-						.readFileString(claimed)
-						.pipe(
+					const claim = Effect.gen(function* () {
+						const moved = yield* fs.rename(file, claimed).pipe(
+							Effect.as(true),
 							Effect.catchTag("PlatformError", (error) =>
-								fs
-									.link(claimed, file)
-									.pipe(Effect.ignore, Effect.andThen(unexpected("read the claimed checkout lock")(error))),
+								notFound(error) ? Effect.succeed(false) : unexpected("claim the stale checkout lock")(error),
 							),
 						);
-					const verified = seen === raw;
-					if (!verified) yield* fs.link(claimed, file).pipe(Effect.ignore);
-					yield* fs.remove(claimed, { force: true }).pipe(Effect.ignore);
-					return verified && (yield* create);
+						if (!moved) return false;
+						const seen = yield* fs
+							.readFileString(claimed)
+							.pipe(
+								Effect.catchTag("PlatformError", (error) =>
+									fs
+										.link(claimed, file)
+										.pipe(Effect.ignore, Effect.andThen(unexpected("read the claimed checkout lock")(error))),
+								),
+							);
+						const verified = seen === raw;
+						if (!verified) yield* fs.link(claimed, file).pipe(Effect.ignore);
+						yield* fs.remove(claimed, { force: true }).pipe(Effect.ignore);
+						return verified;
+					}).pipe(Effect.uninterruptible);
+					const claimedStale = yield* claim;
+					return claimedStale && (yield* create);
 				}).pipe(Effect.ensuring(fs.remove(guard, { force: true }).pipe(Effect.ignore)));
 			});
 
@@ -189,7 +202,12 @@ export const withCheckoutLock = <A, E, R>(
 		});
 
 		const release = Effect.gen(function* () {
-			const text = yield* fs.readFileString(file).pipe(Effect.option);
+			const text = yield* fs.readFileString(file).pipe(
+				Effect.map(Option.some),
+				Effect.catchTag("PlatformError", (error) =>
+					notFound(error) ? Effect.succeed(Option.none<string>()) : Effect.fail(error),
+				),
+			);
 			const mine = Option.exists(text, (value) =>
 				Option.exists(Schema.decodeUnknownOption(Held)(value), (held) => held.token === token),
 			);

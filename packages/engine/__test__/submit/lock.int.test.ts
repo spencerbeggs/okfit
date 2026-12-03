@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { NodeServices } from "@effect/platform-node";
 import { assert, describe, it } from "@effect/vitest";
 import type { Path } from "effect";
-import { Effect, Fiber, FileSystem, Ref } from "effect";
+import { Effect, Fiber, FileSystem, PlatformError, Ref } from "effect";
 import { TestClock } from "effect/testing";
 import { CheckoutLockProcess, withCheckoutLock } from "../../src/submit/index.js";
 import { withDir } from "../utils/git.js";
@@ -226,6 +226,66 @@ describe("withCheckoutLock", () => {
 					);
 					assert.strictEqual(tagOf(error), "CheckoutBusy");
 					assert.strictEqual(yield* Effect.promise(() => readFile(lock, "utf8")), live);
+				}),
+			),
+		),
+	);
+
+	it.effect("a second taker that arrives during a takeover is busy, and exactly one holder results", () =>
+		withDir("okfit-lock-", (dir) =>
+			provide(
+				Effect.gen(function* () {
+					yield* TestClock.setTime(20 * 60 * 1000);
+					const lock = join(dir, LOCK);
+					yield* Effect.promise(() => writeFile(lock, JSON.stringify({ pid: 5, at: 0, token: "old" })));
+					const real = yield* FileSystem.FileSystem;
+					const second = yield* Ref.make<string>("never ran");
+					// The second taker runs from inside the first one's takeover, right as it claims the stale lock.
+					const interleaved: FileSystem.FileSystem = {
+						...real,
+						rename: (from, to) =>
+							withCheckoutLock(dir, Effect.void).pipe(
+								running(true),
+								Effect.provide(NodeServices.layer),
+								Effect.match({ onFailure: tagOf, onSuccess: () => "held" }),
+								Effect.flatMap((outcome) => Ref.set(second, outcome)),
+								Effect.andThen(real.rename(from, to)),
+							),
+					};
+					const held = yield* withCheckoutLock(dir, Effect.succeed("first")).pipe(
+						Effect.provideService(FileSystem.FileSystem, interleaved),
+						running(true),
+					);
+					assert.strictEqual(held, "first");
+					assert.strictEqual(yield* Ref.get(second), "CheckoutBusy");
+					assert.isFalse(yield* exists(lock));
+				}),
+			),
+		),
+	);
+
+	it.effect("a failure to open the lock never removes a rival's lock", () =>
+		withDir("okfit-lock-", (dir) =>
+			provide(
+				Effect.gen(function* () {
+					const lock = join(dir, LOCK);
+					const rival = JSON.stringify({ pid: 5, at: 0, token: "rival" });
+					yield* Effect.promise(() => writeFile(lock, rival));
+					const real = yield* FileSystem.FileSystem;
+					const failing: FileSystem.FileSystem = {
+						...real,
+						open: () =>
+							Effect.fail(
+								PlatformError.systemError({ _tag: "PermissionDenied", module: "FileSystem", method: "open" }),
+							),
+					};
+					const error = yield* withCheckoutLock(dir, Effect.void).pipe(
+						Effect.provideService(FileSystem.FileSystem, failing),
+						running(true),
+						Effect.flip,
+					);
+					assert.strictEqual(tagOf(error), "InFlightRecordError");
+					assert.strictEqual(yield* Effect.promise(() => readFile(lock, "utf8")), rival);
 				}),
 			),
 		),
