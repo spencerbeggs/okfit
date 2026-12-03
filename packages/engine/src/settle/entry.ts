@@ -130,7 +130,9 @@ type EntryContext = ReturnType<typeof entryContext>;
  * (Resolve), a failed required check, and a rebuild that does not validate. Every other cause is reported as
  * `NeedsResolution` on each run it holds and never written, so it clears by itself. A failed-check or invalid-rebuild
  * mark is cleared once the pull request no longer stands that way, and the entry is then handled by its standing; a
- * Resolve mark stays until a submit updates the pull request.
+ * Resolve mark stays while the pull request is open, until a submit updates it. Any mark is cleared when the pull
+ * request merged or closed, and the entry is then landed or withdrawn by the state table; a Resolve mark's
+ * conflict-marker edits then stay as unsubmitted edits, still listed in the record's `conflicted`.
  *
  * @internal
  */
@@ -218,17 +220,19 @@ export const settleEntry = (run: SettleRun, index: number) =>
 			case "dequeued": {
 				if (!acts) return it.waiting("checks");
 				if (it.entry.requeues >= CAP) return it.report(REASONS.requeueCap);
-				// Counted before it is made, so neither a refusal nor a crash can reset the cap.
-				yield* it.save({ ...it.entry, requeues: it.entry.requeues + 1 });
+				// Counted before it is made, so a crash cannot reset the cap; given back when GitHub refused it, since then no
+				// request was made.
+				const before = it.entry;
+				yield* it.save({ ...before, requeues: before.requeues + 1 });
 				const requested = yield* Effect.result(pulls.setAutoMerge(info, "squash"));
-				return Result.isSuccess(requested)
-					? it.outcome("Requeued")
-					: done({
-							_tag: "Failed",
-							topic: it.topic(),
-							operation: "auto-merge",
-							message: "GitHub refused the auto-merge request",
-						});
+				if (Result.isSuccess(requested)) return it.outcome("Requeued");
+				yield* it.save(before);
+				return done({
+					_tag: "Failed",
+					topic: it.topic(),
+					operation: "auto-merge",
+					message: "GitHub refused the auto-merge request",
+				});
 			}
 			case "conflicting":
 				return yield* repair(run, it);
@@ -278,58 +282,51 @@ const repair = (run: SettleRun, it: EntryContext) =>
 		if (Option.isNone(it.entry.pushedCommit)) return it.report(REASONS.noCommit);
 		if (mode === "remote-only" && job.policy.sign && !run.signInBackground) return it.needsForeground("sign");
 		const signing = yield* run.signing;
-		// Counted before the rebuild can push, so a crash cannot reset the cap; given back for a result that pushed
-		// nothing and spent nothing.
+		// Counted before the rebuild can push, so a stop whose outcome is unknown (the process died, a defect) keeps it.
+		// Every typed answer but `Pushed`, and every typed failure (the push is the attempt's last fallible step, so a
+		// typed failure means it did not happen), gives it back.
 		const before = it.entry;
 		yield* it.save({ ...before, repairs: before.repairs + 1 });
 		const attempt = yield* Effect.result(
 			rebuildEntry({ ...job, signing }, before, { extra: Option.none(), signTimeoutMillis: run.signTimeoutMillis }),
 		);
 		if (Result.isFailure(attempt)) {
-			const reason = refusedReason(attempt.failure);
-			if (Option.isNone(reason)) return yield* Effect.fail(attempt.failure);
 			yield* it.save(before);
-			return it.report(reason.value);
+			const reason = refusedReason(attempt.failure);
+			return Option.isSome(reason) ? it.report(reason.value) : yield* Effect.fail(attempt.failure);
 		}
 		const rebuilt = attempt.success;
-		const giveBack = it.save(before);
+		if (rebuilt._tag === "Pushed") {
+			// A re-request the policy asks for that did not take counts against the re-request cap.
+			const missed = job.policy.merge === "auto-squash" && !rebuilt.autoMerge ? 1 : 0;
+			yield* it.save({
+				...it.entry,
+				pushedCommit: Option.some(rebuilt.pushedCommit),
+				requeues: it.entry.requeues + missed,
+			});
+			return it.outcome("Repaired");
+		}
+		yield* it.save(before);
 		switch (rebuilt._tag) {
-			case "Pushed": {
-				// A re-request the policy asks for that did not take counts against the re-request cap.
-				const missed = job.policy.merge === "auto-squash" && !rebuilt.autoMerge ? 1 : 0;
-				yield* it.save({
-					...it.entry,
-					pushedCommit: Option.some(rebuilt.pushedCommit),
-					requeues: it.entry.requeues + missed,
-				});
-				return it.outcome("Repaired");
-			}
 			case "Nothing": {
-				// The base already holds the change: landed, or about to. The attempt stays counted, so an open pull
-				// request that keeps answering this reaches the cap instead of a full rebuild every run.
+				// The base already holds the change: landed, or about to.
 				const info = yield* (yield* PullRequest).get(it.pr());
 				if (!info.merged) return it.waiting("checks");
 				return mode === "foreground" ? ({ _tag: "Land", index: it.index } satisfies Step) : it.needsForeground("land");
 			}
 			case "Conflict":
-				yield* giveBack;
 				return mode === "foreground"
 					? ({ _tag: "Resolve", index: it.index, paths: rebuilt.paths.map(printable) } satisfies Step)
 					: it.needsForeground("resolve");
 			case "Invalid":
-				yield* giveBack;
 				return yield* it.mark(REASONS.invalid);
 			case "Foreign":
-				yield* giveBack;
 				return it.report(REASONS.foreign);
 			case "InQueue":
-				yield* giveBack;
 				return it.waiting("queue");
 			case "NotOpen":
-				yield* giveBack;
 				return it.waiting("checks");
 			case "SigningUnavailable":
-				yield* giveBack;
 				return it.needsForeground("sign");
 		}
 	});

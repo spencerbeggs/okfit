@@ -162,6 +162,22 @@ describe("InFlightRecord", () => {
 		),
 	);
 
+	it.effect("two entries with the same topic fail the decode, as malformed", () =>
+		withDir("okfit-inflight-", (dir) =>
+			Effect.gen(function* () {
+				const twice = { version: 1, entries: [v1, { ...v1, branch: "okf/fix-a-2", pr: 8 }] };
+				yield* Effect.promise(() => writeFile(join(dir, "okfit-submit.json"), JSON.stringify(twice)));
+				const error = yield* run((r) => r.read(dir)).pipe(Effect.flip);
+				assert.strictEqual(error._tag, "InFlightRecordError");
+				assert.include(error.message, "malformed");
+				// Control: distinct topics decode.
+				const distinct = { version: 1, entries: [v1, { ...v1, topic: "fix-b", branch: "okf/fix-b", pr: 8 }] };
+				yield* Effect.promise(() => writeFile(join(dir, "okfit-submit.json"), JSON.stringify(distinct)));
+				assert.strictEqual((yield* run((r) => r.read(dir))).entries.length, 2);
+			}),
+		),
+	);
+
 	it.effect("never follows a link at the file, to read or to write", () =>
 		withDir("okfit-inflight-", (dir) =>
 			Effect.gen(function* () {

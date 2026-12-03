@@ -112,6 +112,8 @@ export const checkoutMoves = (
 	/** The record's changes after a move switched the checkout. */
 	const record = (move: Move, keep: ReadonlyArray<number>, result: CheckoutResult) =>
 		Effect.gen(function* () {
+			// A drop's entries whose local commit was saved, in the plan's order: what `result.dropped` names in turn.
+			const saving = move.kind === "drop" ? move.indexes.filter((i) => entryAt(i).localCommit !== "") : [];
 			const commits = result.localCommits.flatMap(({ topic, commit }) => {
 				const index = keep.find((at) => ledger.at(at)?.topic === topic);
 				const entry = index === undefined ? undefined : ledger.at(index);
@@ -124,23 +126,27 @@ export const checkoutMoves = (
 				if (entry === undefined) continue;
 				const base = { topic: shownTopic(entry, index), pr: shownPr(entry) };
 				switch (move.kind) {
-					case "drop":
+					case "drop": {
 						yield* ledger.remove(index);
 						blocked.delete(index);
 						outcomes.set(index, {
 							_tag: "Dropped",
 							topic: base.topic,
-							patch:
-								entry.localCommit === "" ? Option.none() : Option.some(savedName(dropPatchPathFor(job.gitDir, entry))),
+							patch: Option.map(Option.fromNullishOr(result.dropped[saving.indexOf(index)]), printable),
 						});
 						break;
+					}
 					case "land":
 						yield* ledger.remove(index);
 						outcomes.set(index, { _tag: "Landed", ...base });
 						break;
 					case "withdraw":
 						yield* ledger.remove(index);
-						outcomes.set(index, { _tag: "Withdrawn", ...base, patch: savedName(patchPathFor(job.gitDir, entry)) });
+						outcomes.set(index, {
+							_tag: "Withdrawn",
+							...base,
+							patch: printable(Option.getOrElse(result.withdrawn, () => savedName(patchPathFor(job.gitDir, entry)))),
+						});
 						break;
 					case "resolve": {
 						const paths = move.paths.length > 0 ? move.paths : result.conflicted.map(printable);
@@ -252,6 +258,8 @@ export const checkoutMoves = (
 
 /** What a drop that switches nothing records from: no new local commit, nothing conflicted. */
 const emptyResult: CheckoutResult = {
+	withdrawn: Option.none(),
+	dropped: [],
 	localCommits: [],
 	conflicted: [],
 	notCarried: [],

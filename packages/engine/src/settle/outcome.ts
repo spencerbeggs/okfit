@@ -1,5 +1,4 @@
-import type { Redacted } from "effect";
-import { Option } from "effect";
+import type { Option, Redacted } from "effect";
 import type { SubmitRefusal } from "../submit/policy.js";
 
 /**
@@ -86,7 +85,7 @@ export type SettleOutcome =
  *
  * @public
  */
-export type SettleRefusalCode = SubmitRefusal["code"] | "drop-needs-foreground";
+export type SettleRefusalCode = SubmitRefusal["code"] | "drop-needs-foreground" | "drop-needs-one-checkout";
 
 /**
  * What settle came to for one checkout.
@@ -136,8 +135,10 @@ export const REASONS = {
 	notCarried: "the change no longer applies on the followed branch; the clashing files hold conflict markers",
 	repairCap: "the pull request was repaired 3 times, okfit's limit, so okfit leaves it for a person",
 	requeueCap: "okfit asked GitHub to merge this pull request again 3 times, its limit, so okfit leaves it for a person",
+	dropMiss: "a --drop name matched no in-flight entry in this checkout; nothing was dropped for it",
+	dropNeedsOne: "--drop forgets entries of one checkout: name exactly one checkout with it",
 	blocked:
-		"another in-flight entry in this checkout is invalid, so settle will not move the checkout; drop it with okfit bundles settle --drop, then run settle again",
+		"another in-flight entry in this checkout is invalid, so settle will not move the checkout; drop that entry with okfit bundles settle <checkout> --drop <topic or #n>, then run settle again",
 	foreign: "the branch holds a commit okfit did not push",
 	noCommit: "the in-flight entry has no recorded commit okfit pushed, so okfit never rewrites its branch",
 	invalid: "the change does not validate on the new base",
@@ -146,20 +147,7 @@ export const REASONS = {
 	noPullRequest: "the in-flight entry records no pull request and none is open from its branch",
 	outsideRoots: "the rebuilt change reaches outside the bundles okfit may write",
 	noNamespace:
-		"the repository's branch pattern has no namespace (a literal prefix ending in `/`), so okfit will not rewrite a branch",
-	badEntry: "the in-flight entry does not name okfit's own branch for its topic, so okfit will not act on it",
-	marked: "the entry needs resolution",
+		"the knowledge repository's [contribute] branch pattern needs a prefix ending in `/` before {topic} (such as okf/{topic}) before okfit rewrites a branch; or drop the entry with okfit bundles settle <checkout> --drop <topic or #n>",
+	badEntry:
+		"the in-flight entry does not name okfit's own branch for its topic, so okfit will not act on it; drop it with okfit bundles settle <checkout> --drop <topic or #n>",
 } as const;
-
-const KNOWN: ReadonlySet<string> = new Set<string>(Object.values(REASONS));
-
-/**
- * A reason read back from the record as okfit may report it: one of okfit's own fixed reasons, else the generic one.
- * The record is a file in the git directory, so its text never reaches an outcome as it is.
- *
- * @internal
- */
-export const storedReason = (reason: Option.Option<string>): string => {
-	const value = Option.getOrElse(reason, () => "");
-	return KNOWN.has(value) ? value : REASONS.marked;
-};

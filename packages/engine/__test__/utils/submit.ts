@@ -95,6 +95,9 @@ export const fakePulls = () => {
 		failAutoMerge: boolean;
 		/** Runs inside each `setAutoMerge`, before it records. */
 		onAutoMerge: Effect.Effect<void> | undefined;
+		/** The `get` call, counted from 1, that dies (a process that stops mid-run); 0 for none. */
+		dieOnGet: number;
+		gets: number;
 	} = {
 		failUpsert: 0,
 		next: 1,
@@ -103,6 +106,8 @@ export const fakePulls = () => {
 		mergeStates: new Map(),
 		failAutoMerge: false,
 		onAutoMerge: undefined,
+		dieOnGet: 0,
+		gets: 0,
 	};
 	const record = (name: string) => Effect.sync(() => calls.push(name));
 	const missing = (number: number) => Effect.die(`no pull request #${number} in the fake`);
@@ -147,6 +152,10 @@ export const fakePulls = () => {
 			record("get").pipe(
 				Effect.andThen(
 					Effect.suspend(() => {
+						control.gets++;
+						if (control.dieOnGet > 0 && control.gets === control.dieOnGet) {
+							return Effect.die("the process stopped here");
+						}
 						if (control.failGet.has(number)) {
 							return Effect.fail(GitHubError.rejected("PullRequest.get", 502, "GITHUB-CONTROLLED TEXT"));
 						}

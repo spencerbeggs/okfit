@@ -1,6 +1,7 @@
 import { AtomicFile } from "@effected/files";
 import { Context, Effect, FileSystem, Layer, Option, Path, Schema } from "effect";
 import { OBJECT_ID } from "./edits.js";
+import { isTopic } from "./policy.js";
 
 /**
  * The in-flight record could not be read or written: the path, and why.
@@ -137,8 +138,15 @@ export class InFlightRecord extends Context.Service<
 						file,
 						"the in-flight record's entries are malformed; fix or remove okfit-submit.json in the checkout's git directory (okfit then no longer knows what it has in flight there)",
 					);
+				// Submit never writes two entries for one topic, and settle matches entries by topic: a record that holds two
+				// is not okfit's.
+				const twice = (entries: ReadonlyArray<{ readonly topic: string }>) => {
+					const topics = entries.map((entry) => entry.topic).filter(isTopic);
+					return new Set(topics).size !== topics.length;
+				};
 				if (envelope.version === 1) {
 					const old = yield* Schema.decodeUnknownEffect(EntriesV1)(envelope.entries).pipe(Effect.mapError(malformed));
+					if (twice(old)) return yield* Effect.fail(malformed());
 					return {
 						entries: old.map(
 							(entry): InFlightEntry => ({
@@ -155,6 +163,7 @@ export class InFlightRecord extends Context.Service<
 					};
 				}
 				const entries = yield* Schema.decodeUnknownEffect(EntriesV2)(envelope.entries).pipe(Effect.mapError(malformed));
+				if (twice(entries)) return yield* Effect.fail(malformed());
 				const conflicted = yield* Schema.decodeUnknownEffect(Conflicted)(envelope.conflicted ?? []).pipe(
 					Effect.mapError(malformed),
 				);

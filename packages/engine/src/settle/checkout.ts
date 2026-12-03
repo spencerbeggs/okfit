@@ -11,7 +11,7 @@ import type { InFlightEntry } from "../submit/inflight.js";
 import { isTopic } from "../submit/policy.js";
 import { LOCAL_BRANCH, sameBytes, wouldLose } from "../submit/publish.js";
 import type { SettleJob } from "./change.js";
-import { assertAllowed, commitPatch, entryPatch, refusal, validateEntry } from "./change.js";
+import { REFUSAL, assertAllowed, commitPatch, entryPatch, refusal, validateEntry } from "./change.js";
 
 /**
  * What a checkout is rebuilt into: the entries that stay in flight as local commits, the one entry carried back as
@@ -70,6 +70,10 @@ export interface CheckoutResult {
 	 * `conflicted` is not repeated here, though another saved patch (a later edit to it) may hold an edit too.
 	 */
 	readonly unapplied: ReadonlyArray<string>;
+	/** The withdrawn entry's patch as written, relative to the git directory: a taken name gets a `-<n>` suffix. */
+	readonly withdrawn: Option.Option<string>;
+	/** Each dropped entry's patch as written, relative to the git directory, in `plan.drops` order. */
+	readonly dropped: ReadonlyArray<string>;
 	/**
 	 * Backups earlier runs left under the git directory (`okfit-settle/unsubmitted-*.patch`), relative to it: reported,
 	 * never removed and never applied again.
@@ -105,15 +109,15 @@ export const patchPathFor = (gitDir: string, entry: InFlightEntry): string => {
 
 /**
  * Where a dropped entry's change is saved: {@link patchPathFor} when its topic is a topic, else
- * `<gitDir>/okfit-settle/dropped-<local commit>.patch`, a name no other entry can mint (a commit that is not an object
- * id never reaches it).
+ * `<gitDir>/okfit-settle/_dropped-<local commit>.patch`, a shape no topic can spell (a topic holds only `[a-z0-9-]`;
+ * a commit that is not an object id never reaches it). A name already taken gets a `-<n>` suffix when it is written.
  *
  * @internal
  */
 export const dropPatchPathFor = (gitDir: string, entry: InFlightEntry): string =>
 	isTopic(entry.topic)
 		? patchPathFor(gitDir, entry)
-		: join(gitDir, SETTLE_DIR, `dropped-${OBJECT_ID.test(entry.localCommit) ? entry.localCommit : "entry"}.patch`);
+		: join(gitDir, SETTLE_DIR, `_dropped-${OBJECT_ID.test(entry.localCommit) ? entry.localCommit : "entry"}.patch`);
 
 /** The message of a local commit settle rebuilds: okfit's own text, from the vetted topic and branch only. */
 const localMessage = (entry: InFlightEntry): string =>
@@ -247,6 +251,39 @@ const settleDirOf = (job: SettleJob): string => join(job.gitDir, SETTLE_DIR);
 /** `file` under the git directory's `okfit-settle/`, as `CheckoutResult.saved` names it. */
 const savedName = (job: SettleJob, file: string): string => `${SETTLE_DIR}/${file.slice(settleDirOf(job).length + 1)}`;
 
+/**
+ * Writes `bytes` to `file` (a `.patch` under `okfit-settle/`), or, when that name is taken, to `<name>-<n>.patch` for
+ * the first free `n` from 2 to 99: nothing there is ever overwritten. A name is taken when anything is there, a link
+ * included (`lstat`). Answers the file written; `CheckoutNotBuilt` when all 99 are taken or the save fails. The kit has
+ * no exclusive create, so the free name is checked and then written; the caller holds the checkout's lock.
+ */
+const saveFresh = (job: SettleJob, file: string, bytes: Uint8Array, what: string) =>
+	Effect.gen(function* () {
+		const fs = yield* FileSystem.FileSystem;
+		const taken = (candidate: string) =>
+			fs.lstat(candidate).pipe(
+				Effect.as(true),
+				Effect.catchIf(isAbsence, () => Effect.succeed(false)),
+			);
+		const stem = file.endsWith(BACKUP_SUFFIX) ? file.slice(0, -BACKUP_SUFFIX.length) : file;
+		for (let n = 1; n <= 99; n++) {
+			const candidate = n === 1 ? file : `${stem}-${n}${BACKUP_SUFFIX}`;
+			if (!(yield* taken(candidate))) {
+				yield* save(job, candidate, bytes);
+				return Option.some(candidate);
+			}
+		}
+		return Option.none<string>();
+	}).pipe(
+		Effect.mapError(saveFailed(what)),
+		Effect.flatMap(
+			Option.match({
+				onNone: () => stop(`the git directory's okfit-settle already holds 99 saved patches of the name ${what} takes`),
+				onSome: Effect.succeed,
+			}),
+		),
+	);
+
 /** Writes `bytes` to `file`, its parents made, both confined to the git directory: never through a link. */
 const save = (job: SettleJob, file: string, bytes: Uint8Array) =>
 	AtomicFile.makeParents(file, { confineTo: job.gitDir }).pipe(
@@ -260,30 +297,30 @@ const save = (job: SettleJob, file: string, bytes: Uint8Array) =>
 const refuseUnsafe = (job: SettleJob, plan: CheckoutPlan) =>
 	Effect.gen(function* () {
 		yield* assertAllowed(job);
-		if (!OBJECT_ID.test(job.base)) return yield* refusal(job, "entry", "the base is not an object id");
+		if (!OBJECT_ID.test(job.base)) return yield* refusal(job, REFUSAL.invalidEntry, "the base is not an object id");
 		if (!GitRef.isBranchName(job.followed)) {
-			return yield* refusal(job, "entry", "the followed branch is not a valid branch name");
+			return yield* refusal(job, REFUSAL.invalidEntry, "the followed branch is not a valid branch name");
 		}
 		const withdraw = Option.getOrUndefined(plan.withdraw);
 		const marked = Option.getOrUndefined(plan.marked);
 		for (const entry of [...plan.keep, ...(marked ? [marked] : []), ...(withdraw ? [withdraw.entry] : [])]) {
 			yield* validateEntry(job, entry);
 			if (entry.localCommit !== "" && !OBJECT_ID.test(entry.localCommit)) {
-				return yield* refusal(job, "entry-commit", "the in-flight entry's commit is not an object id");
+				return yield* refusal(job, REFUSAL.invalidCommit, "the in-flight entry's commit is not an object id");
 			}
 		}
 		if (withdraw !== undefined && withdraw.patchPath !== patchPathFor(job.gitDir, withdraw.entry)) {
-			return yield* refusal(job, "entry", "the withdraw patch is not where settle saves patches");
+			return yield* refusal(job, REFUSAL.invalidEntry, "the withdraw patch is not where settle saves patches");
 		}
 		if (!plan.recorded.every((commit) => OBJECT_ID.test(commit))) {
-			return yield* refusal(job, "entry-commit", "a recorded local commit is not an object id");
+			return yield* refusal(job, REFUSAL.invalidCommit, "a recorded local commit is not an object id");
 		}
 		for (const drop of plan.drops ?? []) {
 			if (!OBJECT_ID.test(drop.entry.localCommit)) {
-				return yield* refusal(job, "entry-commit", "a dropped entry's commit is not an object id");
+				return yield* refusal(job, REFUSAL.invalidCommit, "a dropped entry's commit is not an object id");
 			}
 			if (drop.patchPath !== dropPatchPathFor(job.gitDir, drop.entry)) {
-				return yield* refusal(job, "entry", "the drop patch is not where settle saves patches");
+				return yield* refusal(job, REFUSAL.invalidEntry, "the drop patch is not where settle saves patches");
 			}
 		}
 		return { withdraw, marked };
@@ -428,23 +465,16 @@ const patchOf = (job: SettleJob, entry: InFlightEntry) =>
 /** Step 4, the withdrawn entry's change saved where {@link patchPathFor} puts it. */
 const saveWithdraw = (job: SettleJob, withdraw: { readonly entry: InFlightEntry; readonly patchPath: string }) =>
 	patchOf(job, withdraw.entry).pipe(
-		Effect.flatMap((patch) =>
-			save(job, withdraw.patchPath, patch).pipe(Effect.mapError(saveFailed("the withdrawn change"))),
-		),
+		Effect.flatMap((patch) => saveFresh(job, withdraw.patchPath, patch, "the withdrawn change")),
 	);
 
 /** Step 4, each dropped entry's local commit saved where {@link dropPatchPathFor} puts it. */
 const saveDrops = (job: SettleJob, drops: NonNullable<CheckoutPlan["drops"]>) =>
-	Effect.forEach(
-		drops,
-		(drop) =>
-			commitPatch(job, drop.entry.localCommit).pipe(
-				Effect.mapError(notBuilt(job, "entry-patch")),
-				Effect.flatMap((patch) =>
-					save(job, drop.patchPath, patch).pipe(Effect.mapError(saveFailed("the dropped change"))),
-				),
-			),
-		{ discard: true },
+	Effect.forEach(drops, (drop) =>
+		commitPatch(job, drop.entry.localCommit).pipe(
+			Effect.mapError(notBuilt(job, "entry-patch")),
+			Effect.flatMap((patch) => saveFresh(job, drop.patchPath, patch, "the dropped change")),
+		),
 	);
 
 /** What the side tree came to: its tip, the local commit of each kept entry, and the topics that did not apply. */
@@ -623,30 +653,7 @@ const partsOf = (
  * anything holds, a link included (never followed), is passed over.
  */
 const writeBackup = (job: SettleJob, tip: string, parts: ReadonlyArray<Uint8Array>) =>
-	Effect.gen(function* () {
-		const fs = yield* FileSystem.FileSystem;
-		const taken = (file: string) =>
-			fs.lstat(file).pipe(
-				Effect.as(true),
-				Effect.catchIf(isAbsence, () => Effect.succeed(false)),
-			);
-		for (let n = 1; n <= 99; n++) {
-			const file = join(settleDirOf(job), backupName(tip, n));
-			if (!(yield* taken(file))) {
-				yield* save(job, file, concat(parts));
-				return Option.some(file);
-			}
-		}
-		return Option.none<string>();
-	}).pipe(
-		Effect.mapError(saveFailed("the unsubmitted edits")),
-		Effect.flatMap(
-			Option.match({
-				onNone: () => stop("the git directory's okfit-settle already holds 99 saved patches for this commit"),
-				onSome: Effect.succeed,
-			}),
-		),
-	);
+	saveFresh(job, join(settleDirOf(job), backupName(tip, 1)), concat(parts), "the unsubmitted edits");
 
 /**
  * Step 8, the last read and the switch in one `inCheckout` scope: {@link assertUnchanged}, then a forced checkout by
@@ -848,9 +855,8 @@ export const rebuildCheckout = (
 						patch: yield* patchOf(job, marked),
 						paths: yield* commitPaths(job, marked.localCommit, writable),
 					};
-		if (withdraw !== undefined) yield* saveWithdraw(job, withdraw);
-		const drops = plan.drops ?? [];
-		yield* saveDrops(job, drops);
+		const withdrawn = withdraw === undefined ? undefined : yield* saveWithdraw(job, withdraw);
+		const dropped = yield* saveDrops(job, plan.drops ?? []);
 		const built = yield* buildSide(job, plan.keep);
 		const onFollowed = built.localCommits.length === 0 && marked === undefined;
 		const { regenerated, target } = yield* checkBeforeSwitch(job, snapshot, built, onFollowed, writable);
@@ -873,9 +879,11 @@ export const rebuildCheckout = (
 			notCarried: built.notCarried,
 			overwrittenGenerated: regenerated,
 			onFollowed,
+			withdrawn: Option.map(Option.fromNullishOr(withdrawn), (file) => savedName(job, file)),
+			dropped: dropped.map((file) => savedName(job, file)),
 			saved: [
-				...(withdraw === undefined ? [] : [savedName(job, withdraw.patchPath)]),
-				...drops.map((drop) => savedName(job, drop.patchPath)),
+				...(withdrawn === undefined ? [] : [savedName(job, withdrawn)]),
+				...dropped.map((file) => savedName(job, file)),
 				...(kept === undefined ? [] : [savedName(job, kept)]),
 			].sort(),
 			unapplied: applied.unappliedPaths,

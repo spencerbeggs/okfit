@@ -23,6 +23,7 @@ import { invalidReason, settleEntry, shownTopic } from "./entry.js";
 import { makeLedger } from "./ledger.js";
 import { checkoutMoves } from "./moves.js";
 import type { SettleOptions, SettleOutcome, SettleRefusalCode, SettleReport } from "./outcome.js";
+import { REASONS } from "./outcome.js";
 
 /**
  * Whether a background (`remote-only`) settle may make a signed repair commit: `[settle] sign_in_background` of the
@@ -85,15 +86,20 @@ const pinDriftOf = (set: BundleSet, checkout: CheckoutEntry, head: string) =>
  * as far as `options.mode` allows.
  *
  * @remarks
+ * A run with `drop` set is refused before anything else unless it names exactly one checkout (a single `Refused`
+ * report, `drop-needs-one-checkout`, checkout `""`), and unless it is a foreground run (`drop-needs-foreground`).
+ *
  * Per checkout, never failing the run for one checkout: the policy (`policyOf`; with no names a checkout that is not a
  * candidate is skipped), the checkout's own gates (its git config against the allow-list, its origin as written, a
  * local origin, an operation in progress); then the in-flight record, read offline, and a checkout with nothing in
  * flight yields no report and makes no network call. Then a GitHub repository and a token (else `Refused` with
- * submit's code), the checkout's lock (`Busy` when another run holds it; not taken by a `check` run or when
- * `lockHeld`), the record read again, the followed branch fetched into `refs/remotes/origin/<followed>` and read by
- * that full ref as the base. Each entry is settled by its pull request's state ({@link SettleOutcome}); its typed
- * failure is its `Failed` outcome and the other entries still run. A foreground run then makes the checkout moves
- * (Land, Withdraw, Resolve), one switch each. The report carries one outcome per entry, in record order.
+ * submit's code), the checkout's lock in every mode (`Busy` when another run holds it; not taken when `lockHeld`),
+ * the record read again, the followed branch fetched into `refs/remotes/origin/<followed>` and read by that full ref
+ * as the base. A foreground run drops the `drop` entries first; a `drop` name that matches no entry is a `Failed`
+ * outcome (`drop`, topic `""`) after the entries'. Each other entry is settled by its pull request's state
+ * ({@link SettleOutcome}); its typed failure is its `Failed` outcome and the other entries still run. A foreground run
+ * then makes the checkout moves (Land, Withdraw, Resolve), one switch each. The report carries one outcome per entry,
+ * in record order.
  *
  * Fails only with `UnknownCheckoutError`, for a name the set does not declare, before anything runs.
  *
@@ -103,9 +109,31 @@ export const settleCheckouts = Effect.fn("okfit/settle/settleCheckouts")(functio
 	set: BundleSet,
 	options: SettleOptions,
 ) {
+	const dropping = (options.drop ?? []).length > 0;
+	// A drop forgets entries of one checkout, chosen by name: refused before anything else otherwise.
+	if (dropping && options.names.length !== 1) {
+		return [
+			{
+				_tag: "Refused",
+				checkout: "",
+				code: "drop-needs-one-checkout",
+				message: REASONS.dropNeedsOne,
+			} satisfies SettleReport,
+		];
+	}
 	const declared = set.checkouts.map((entry) => entry.name);
 	for (const name of options.names) {
 		if (!declared.includes(name)) return yield* new UnknownCheckoutError({ name, declared });
+	}
+	if (dropping && options.mode !== "foreground") {
+		return [
+			{
+				_tag: "Refused",
+				checkout: options.names[0] ?? "",
+				code: "drop-needs-foreground",
+				message: "dropping an in-flight entry changes the checkout, so it runs only in a foreground settle",
+			} satisfies SettleReport,
+		];
 	}
 	const wanted = new Set(options.names);
 	const named = options.names.length > 0;
@@ -144,12 +172,6 @@ export const settleCheckouts = Effect.fn("okfit/settle/settleCheckouts")(functio
 			const offline = yield* record.read(gitDir);
 			if (offline.entries.length === 0) return Option.none<SettleReport>();
 			if (Result.isFailure(decided)) return refused(decided.failure.code, decided.failure.message);
-			if ((options.drop ?? []).length > 0 && options.mode !== "foreground") {
-				return refused(
-					"drop-needs-foreground",
-					"dropping an in-flight entry changes the checkout, so it runs only in a foreground settle",
-				);
-			}
 			if (Result.isFailure(origin)) {
 				const error = origin.failure;
 				return error instanceof SubmitRefusal
@@ -271,14 +293,14 @@ const settleLocked = (set: BundleSet, checkout: CheckoutEntry, prepared: Prepare
 		);
 		const moves = options.mode === "foreground" ? checkoutMoves(run, recorded, invalid) : undefined;
 
-		// Drops first, so a following move can run: a topic matched exactly, or `#<n>` by position.
-		const drops = new Set(
-			(options.drop ?? []).flatMap((name) =>
-				file.entries.flatMap((entry, index) =>
-					(isTopic(entry.topic) && entry.topic === name) || name === `#${index + 1}` ? [index] : [],
-				),
-			),
-		);
+		// Drops first, so a following move can run: a topic matched exactly, or `#<n>` (by position, from 1) for an entry
+		// whose topic is not a topic. A name that matches nothing is reported, never echoed.
+		const matchesOf = (name: string) =>
+			file.entries.flatMap((entry, index) =>
+				isTopic(entry.topic) ? (entry.topic === name ? [index] : []) : name === `#${index + 1}` ? [index] : [],
+			);
+		const drops = new Set((options.drop ?? []).flatMap(matchesOf));
+		const missed = (options.drop ?? []).filter((name) => matchesOf(name).length === 0).length;
 		if (moves !== undefined) yield* moves.drop([...drops].sort((a, b) => a - b));
 
 		// The remote half of every other entry, each on its own: a typed failure is that entry's outcome.
@@ -297,6 +319,10 @@ const settleLocked = (set: BundleSet, checkout: CheckoutEntry, prepared: Prepare
 		}
 		if (moves !== undefined) yield* moves.run([...steps.values()]);
 		const movedTo = moves?.done();
+		const misses = Array.from(
+			{ length: missed },
+			(): SettleOutcome => ({ _tag: "Failed", topic: "", operation: "drop", message: REASONS.dropMiss }),
+		);
 		const outcomes = file.entries.map((entry, index): SettleOutcome => {
 			const moved = movedTo?.outcomes.get(index);
 			if (moved !== undefined) return moved;
@@ -324,7 +350,7 @@ const settleLocked = (set: BundleSet, checkout: CheckoutEntry, prepared: Prepare
 		return Option.some<SettleReport>({
 			_tag: "Settled",
 			checkout: checkout.name,
-			outcomes,
+			outcomes: [...outcomes, ...misses],
 			behind,
 			pinDrift: yield* pinDriftOf(set, checkout, head),
 			onFollowed: Option.getOrUndefined(branch) === followed,

@@ -75,6 +75,8 @@ layer(submitPlatform)("rebuildCheckout", (it) => {
 				saved: [],
 				unapplied: [],
 				leftover: [],
+				withdrawn: Option.none(),
+				dropped: [],
 			});
 			assert.strictEqual(yield* branchOf(world), "main");
 			assert.strictEqual(yield* headOf(world), job.base);

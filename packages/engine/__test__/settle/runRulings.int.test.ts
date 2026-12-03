@@ -1,9 +1,9 @@
 // settleCheckouts, the review's rulings: which causes persist as a mark and which are re-read every run, when a mark
 // clears, how a move blocked by another entry is reported, `drop`, typed refusals with their exact reasons, and the
 // Failed.message contract (diagnostic text that may hold what the remote wrote, never in a safe field).
-import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { assert, layer } from "@effect/vitest";
+import { assert, layer, it as plain } from "@effect/vitest";
 import { GitFixture } from "@effected/git/testing";
 import { PullRequestInfo } from "@effected/github";
 import { Effect, Option } from "effect";
@@ -14,6 +14,7 @@ import {
 	addPull,
 	assertNoLeak,
 	checkoutState,
+	closePull,
 	editConsumer,
 	entryOf,
 	fetchMain,
@@ -91,7 +92,7 @@ layer(submitPlatform)("settleCheckouts: rulings", (it) => {
 				assert.strictEqual(recordText(world), text, "nothing is written for a cause that is not persisted");
 				assert.strictEqual((yield* world.branch).trim(), "okf/local", "the checkout did not move");
 
-				const second = yield* settleIn(world, github, "foreground", { drop: ["fix-b"] });
+				const second = yield* settleIn(world, github, "foreground", { names: ["kb"], drop: ["fix-b"] });
 				assert.deepStrictEqual(settledOf(second).outcomes, [
 					{ _tag: "Landed", topic: "fix-a", pr: 1 },
 					{ _tag: "Dropped", topic: "fix-b", patch: Option.none() },
@@ -225,7 +226,7 @@ layer(submitPlatform)("settleCheckouts: rulings", (it) => {
 				const entry = yield* recordedEntry(world, github);
 				const head = yield* world.remote.head(entry.branch);
 				const calls = github.pulls.calls.length;
-				const outcome = onlyOutcome(yield* settleIn(world, github, "foreground", { drop: ["fix-a"] }));
+				const outcome = onlyOutcome(yield* settleIn(world, github, "foreground", { names: ["kb"], drop: ["fix-a"] }));
 				assert.deepStrictEqual(outcome, {
 					_tag: "Dropped",
 					topic: "fix-a",
@@ -250,13 +251,13 @@ layer(submitPlatform)("settleCheckouts: rulings", (it) => {
 			const entry = yield* recordedEntry(world, github, { topic: "../../NOT A TOPIC" });
 			const first = yield* settleIn(world, github, "foreground");
 			assert.deepStrictEqual(onlyOutcome(first), needs("#1", 1, REASONS.badEntry));
-			const outcome = onlyOutcome(yield* settleIn(world, github, "foreground", { drop: ["#1"] }));
+			const outcome = onlyOutcome(yield* settleIn(world, github, "foreground", { names: ["kb"], drop: ["#1"] }));
 			assert.deepStrictEqual(outcome, {
 				_tag: "Dropped",
 				topic: "#1",
-				patch: Option.some(`okfit-settle/dropped-${entry.localCommit}.patch`),
+				patch: Option.some(`okfit-settle/_dropped-${entry.localCommit}.patch`),
 			});
-			assert.isTrue(existsSync(join(world.checkout, ".git", "okfit-settle", `dropped-${entry.localCommit}.patch`)));
+			assert.isTrue(existsSync(join(world.checkout, ".git", "okfit-settle", `_dropped-${entry.localCommit}.patch`)));
 			assert.deepStrictEqual((yield* readRecord(world)).entries, []);
 		}).pipe(Effect.provide(github.layer));
 	});
@@ -271,7 +272,7 @@ layer(submitPlatform)("settleCheckouts: rulings", (it) => {
 				const before = yield* checkoutState(world);
 				const text = recordText(world);
 				const calls = github.pulls.calls.length;
-				const reports = yield* settleIn(world, github, mode, { drop: ["fix-a"] });
+				const reports = yield* settleIn(world, github, mode, { names: ["kb"], drop: ["fix-a"] });
 				assert.strictEqual(reports[0]?._tag, "Refused", JSON.stringify(reports));
 				if (reports[0]?._tag === "Refused") assert.strictEqual(reports[0].code, "drop-needs-foreground");
 				assert.deepStrictEqual(yield* checkoutState(world), before);
@@ -301,7 +302,7 @@ layer(submitPlatform)("settleCheckouts: rulings", (it) => {
 	});
 
 	it.effect(
-		"Nothing on an open pull request: Waiting on checks, counted against repairs; at the cap, NeedsResolution",
+		"Nothing on an open pull request: Waiting on checks, the repair given back; at the cap, NeedsResolution",
 		() => {
 			const github = fakeGitHub();
 			return Effect.gen(function* () {
@@ -316,7 +317,7 @@ layer(submitPlatform)("settleCheckouts: rulings", (it) => {
 					pr: 1,
 					on: "checks",
 				});
-				assert.strictEqual((yield* readRecord(world)).entries[0]?.repairs, 1);
+				assert.strictEqual((yield* readRecord(world)).entries[0]?.repairs, 0, "no push happened: given back");
 				yield* writeRecord(world, [{ ...entry, repairs: 3 }]);
 				assert.deepStrictEqual(
 					onlyOutcome(yield* settleIn(world, github, "remote-only")),
@@ -530,7 +531,7 @@ layer(submitPlatform)("settleCheckouts: rulings", (it) => {
 				assert.notInclude(safeFields(reports), "HOSTILE");
 				const atPush = JSON.parse(readFileSync(seen, "utf8")) as { entries: ReadonlyArray<{ repairs: number }> };
 				assert.strictEqual(atPush.entries[0]?.repairs, 1, "the repair was counted before the push");
-				assert.strictEqual((yield* readRecord(world)).entries[0]?.repairs, 1, "a failed push still counts");
+				assert.strictEqual((yield* readRecord(world)).entries[0]?.repairs, 0, "a rejected push is given back");
 			}).pipe(Effect.provide(github.layer));
 		},
 	);
@@ -548,6 +549,240 @@ layer(submitPlatform)("settleCheckouts: rulings", (it) => {
 			});
 			assert.strictEqual(onlyOutcome(yield* settleIn(world, github, "remote-only"))._tag, "Requeued");
 			assert.strictEqual(atRequest, 1);
+		}).pipe(Effect.provide(github.layer));
+	});
+
+	// R2-1.
+	it.effect("#1 never matches an entry whose topic is a topic: nothing dropped, the miss reported", () => {
+		const github = fakeGitHub();
+		return Effect.gen(function* () {
+			const world = yield* makeWorld();
+			yield* recordedEntry(world, github);
+			const text = recordText(world);
+			const reports = yield* settleIn(world, github, "foreground", { names: ["kb"], drop: ["#1"] });
+			assert.deepStrictEqual(settledOf(reports).outcomes, [
+				{ _tag: "Waiting", topic: "fix-a", pr: 1, on: "checks" },
+				{ _tag: "Failed", topic: "", operation: "drop", message: REASONS.dropMiss },
+			]);
+			assert.strictEqual(recordText(world), text);
+		}).pipe(Effect.provide(github.layer));
+	});
+
+	it.effect("#2 drops the second entry when its topic is not a topic", () => {
+		const github = fakeGitHub();
+		return Effect.gen(function* () {
+			const world = yield* makeWorld();
+			const good = yield* submittedEntry(world, github);
+			const bad: InFlightEntry = { ...entryOf("fix-b", "", ["beta/idea.md"], 2), topic: "Not A Topic" };
+			yield* writeRecord(world, [good, bad]);
+			const reports = yield* settleIn(world, github, "foreground", { names: ["kb"], drop: ["#2"] });
+			assert.deepStrictEqual(settledOf(reports).outcomes, [
+				{ _tag: "Waiting", topic: "fix-a", pr: 1, on: "checks" },
+				{ _tag: "Dropped", topic: "#2", patch: Option.none() },
+			]);
+			assert.deepStrictEqual(
+				(yield* readRecord(world)).entries.map((entry) => entry.topic),
+				["fix-a"],
+			);
+		}).pipe(Effect.provide(github.layer));
+	});
+
+	for (const [label, names] of [
+		["no named checkout", []],
+		["two named checkouts", ["kb", "kb"]],
+	] as const) {
+		for (const mode of ["foreground", "remote-only", "check"] as const) {
+			it.effect(`drop with ${label}, ${mode}: refused before anything, nothing changed`, () => {
+				const github = fakeGitHub();
+				return Effect.gen(function* () {
+					const world = yield* makeWorld();
+					yield* recordedEntry(world, github);
+					yield* fetchMain(world);
+					const before = yield* checkoutState(world);
+					const text = recordText(world);
+					const calls = github.pulls.calls.length;
+					const connects = github.counter.connects;
+					const reports = yield* settleIn(world, github, mode, { names: [...names], drop: ["fix-a"] });
+					assert.deepStrictEqual(reports, [
+						{ _tag: "Refused", checkout: "", code: "drop-needs-one-checkout", message: REASONS.dropNeedsOne },
+					]);
+					assert.deepStrictEqual(yield* checkoutState(world), before);
+					assert.strictEqual(recordText(world), text);
+					assert.strictEqual(github.pulls.calls.length, calls);
+					assert.strictEqual(github.counter.connects, connects, "no GitHub client was built");
+				}).pipe(Effect.provide(github.layer));
+			});
+		}
+	}
+
+	it.effect("a mistyped drop topic is reported, the name never echoed", () => {
+		const github = fakeGitHub();
+		return Effect.gen(function* () {
+			const world = yield* makeWorld();
+			yield* recordedEntry(world, github);
+			const reports = yield* settleIn(world, github, "foreground", { names: ["kb"], drop: ["fix-zz-typo"] });
+			assert.notInclude(JSON.stringify(reports), "fix-zz-typo");
+			assert.deepStrictEqual(settledOf(reports).outcomes, [
+				{ _tag: "Waiting", topic: "fix-a", pr: 1, on: "checks" },
+				{ _tag: "Failed", topic: "", operation: "drop", message: REASONS.dropMiss },
+			]);
+			assert.strictEqual((yield* readRecord(world)).entries.length, 1);
+		}).pipe(Effect.provide(github.layer));
+	});
+
+	// R2-2.
+	it.effect(
+		"a second drop of the same topic and pull request keeps the first patch: both on disk, each re-applying",
+		() => {
+			const github = fakeGitHub();
+			return Effect.gen(function* () {
+				const world = yield* makeWorld();
+				const entry = yield* recordedEntry(world, github);
+				const first = onlyOutcome(yield* settleIn(world, github, "foreground", { names: ["kb"], drop: ["fix-a"] }));
+				assert.deepStrictEqual(first, {
+					_tag: "Dropped",
+					topic: "fix-a",
+					patch: Option.some("okfit-settle/fix-a-1.patch"),
+				});
+				const kept = readFileSync(join(world.checkout, ".git", "okfit-settle", "fix-a-1.patch"));
+				// The same entry again (a resubmit on the reused pull request), dropped again.
+				yield* writeRecord(world, [entry]);
+				const second = onlyOutcome(yield* settleIn(world, github, "foreground", { names: ["kb"], drop: ["fix-a"] }));
+				assert.deepStrictEqual(second, {
+					_tag: "Dropped",
+					topic: "fix-a",
+					patch: Option.some("okfit-settle/fix-a-1-2.patch"),
+				});
+				assert.deepStrictEqual(readFileSync(join(world.checkout, ".git", "okfit-settle", "fix-a-1.patch")), kept);
+				for (const name of ["fix-a-1.patch", "fix-a-1-2.patch"]) {
+					yield* GitFixture.git(world.checkout, [
+						"apply",
+						"--check",
+						join(world.checkout, ".git", "okfit-settle", name),
+					]);
+				}
+			}).pipe(Effect.provide(github.layer));
+		},
+	);
+
+	it.effect(
+		"a second withdraw of the same topic and pull request keeps the first patch: both on disk, each re-applying",
+		() => {
+			const github = fakeGitHub();
+			return Effect.gen(function* () {
+				const world = yield* makeWorld();
+				const entry = yield* recordedEntry(world, github);
+				closePull(github);
+				const first = onlyOutcome(yield* settleIn(world, github, "foreground"));
+				assert.deepStrictEqual(first, {
+					_tag: "Withdrawn",
+					topic: "fix-a",
+					pr: 1,
+					patch: "okfit-settle/fix-a-1.patch",
+				});
+				const kept = readFileSync(join(world.checkout, ".git", "okfit-settle", "fix-a-1.patch"));
+				yield* writeRecord(world, [entry]);
+				const second = onlyOutcome(yield* settleIn(world, github, "foreground"));
+				assert.deepStrictEqual(second, {
+					_tag: "Withdrawn",
+					topic: "fix-a",
+					pr: 1,
+					patch: "okfit-settle/fix-a-1-2.patch",
+				});
+				assert.deepStrictEqual(readFileSync(join(world.checkout, ".git", "okfit-settle", "fix-a-1.patch")), kept);
+				for (const name of ["fix-a-1.patch", "fix-a-1-2.patch"]) {
+					yield* GitFixture.git(world.checkout, [
+						"apply",
+						"--check",
+						join(world.checkout, ".git", "okfit-settle", name),
+					]);
+				}
+			}).pipe(Effect.provide(github.layer));
+		},
+	);
+
+	it.effect("a link at the patch name counts as taken: the patch is written beside it, the link untouched", () => {
+		const github = fakeGitHub();
+		return Effect.gen(function* () {
+			const world = yield* makeWorld();
+			yield* recordedEntry(world, github);
+			const dir = join(world.checkout, ".git", "okfit-settle");
+			mkdirSync(dir, { recursive: true });
+			const target = join(world.dir, "outside.txt");
+			writeFileSync(target, "outside\n");
+			symlinkSync(target, join(dir, "fix-a-1.patch"));
+			const outcome = onlyOutcome(yield* settleIn(world, github, "foreground", { names: ["kb"], drop: ["fix-a"] }));
+			assert.deepStrictEqual(outcome, {
+				_tag: "Dropped",
+				topic: "fix-a",
+				patch: Option.some("okfit-settle/fix-a-1-2.patch"),
+			});
+			assert.strictEqual(readFileSync(target, "utf8"), "outside\n");
+		}).pipe(Effect.provide(github.layer));
+	});
+
+	// R2-3.
+	plain("the invalid-entry reasons name the remedy in fixed text", () => {
+		assert.strictEqual(
+			REASONS.badEntry,
+			"the in-flight entry does not name okfit's own branch for its topic, so okfit will not act on it; drop it with okfit bundles settle <checkout> --drop <topic or #n>",
+		);
+		assert.strictEqual(
+			REASONS.noNamespace,
+			"the knowledge repository's [contribute] branch pattern needs a prefix ending in `/` before {topic} (such as okf/{topic}) before okfit rewrites a branch; or drop the entry with okfit bundles settle <checkout> --drop <topic or #n>",
+		);
+	});
+
+	// R2-4.
+	it.effect("three rejected pushes, then a healthy remote: Repaired, repairs 1", () => {
+		const github = fakeGitHub();
+		return Effect.gen(function* () {
+			const world = yield* makeWorld();
+			yield* recordedEntry(world, github);
+			yield* upstreamAdds(world, { "alpha/index.md": "# changed upstream\n" });
+			pullOf(github).standing = { status: "DIRTY" };
+			const hook = join(world.remote.path, "hooks", "pre-receive");
+			writeFileSync(hook, "#!/bin/sh\nexit 1\n");
+			chmodSync(hook, 0o755);
+			for (let run = 0; run < 3; run++) {
+				const outcome = onlyOutcome(yield* settleIn(world, github, "remote-only"));
+				assert.strictEqual(outcome._tag, "Failed", JSON.stringify(outcome));
+			}
+			rmSync(hook);
+			assert.deepStrictEqual(onlyOutcome(yield* settleIn(world, github, "remote-only")), {
+				_tag: "Repaired",
+				topic: "fix-a",
+				pr: 1,
+			});
+			assert.strictEqual((yield* readRecord(world)).entries[0]?.repairs, 1);
+		}).pipe(Effect.provide(github.layer));
+	});
+
+	it.effect("a stop after the count is written and before the result is known keeps the count", () => {
+		const github = fakeGitHub();
+		return Effect.gen(function* () {
+			const world = yield* makeWorld();
+			yield* recordedEntry(world, github);
+			yield* upstreamAdds(world, { "alpha/index.md": "# changed upstream\n" });
+			pullOf(github).standing = { status: "DIRTY" };
+			// The first `get` classifies; the second is the lease's re-read, inside the attempt.
+			github.pulls.control.dieOnGet = 2;
+			const exit = yield* Effect.exit(settleIn(world, github, "remote-only"));
+			assert.strictEqual(exit._tag, "Failure", "the run stopped");
+			assert.strictEqual((yield* readRecord(world)).entries[0]?.repairs, 1);
+		}).pipe(Effect.provide(github.layer));
+	});
+
+	it.effect("a refused auto-merge request gives the re-request back", () => {
+		const github = fakeGitHub();
+		return Effect.gen(function* () {
+			const world = yield* makeWorld();
+			yield* recordedEntry(world, github);
+			pullOf(github).standing = { status: "CLEAN" };
+			github.pulls.control.failAutoMerge = true;
+			const outcome = onlyOutcome(yield* settleIn(world, github, "remote-only"));
+			assert.strictEqual(outcome._tag, "Failed");
+			assert.strictEqual((yield* readRecord(world)).entries[0]?.requeues, 0);
 		}).pipe(Effect.provide(github.layer));
 	});
 });
