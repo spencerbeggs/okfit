@@ -1,6 +1,6 @@
 import { Git, GitRef } from "@effected/git";
 import type { Effect } from "effect";
-import { Effect as E, FileSystem, Option, Path } from "effect";
+import { Effect as E, FileSystem, Option, Path, Result } from "effect";
 import type { BundleSet, CheckoutEntry } from "../config/set.js";
 import { MountGitError, escapePattern, refusedConfigKeys } from "../mounts/plumbing.js";
 import { OBJECT_ID, bundleRootsOf, failWith, inCheckout, untrustedConfigError } from "../submit/edits.js";
@@ -32,6 +32,29 @@ export interface SettleJob {
 	/** The consumer repository a commit trailer names: only a public one. */
 	readonly consumer: Option.Option<string>;
 }
+
+/**
+ * The `operation` of each refusal settle makes about an entry or its pull request, one per cause: what a caller
+ * dispatches on (never the message).
+ *
+ * @internal
+ */
+export const REFUSAL = {
+	/** The branch pattern has no namespace (a literal prefix ending in `/`). */
+	noNamespace: "entry-namespace",
+	/** The entry fails {@link validateEntry} for its topic, branch or pushed commit. */
+	invalidEntry: "entry",
+	/** The entry's local commit is not an object id. */
+	invalidCommit: "entry-commit",
+	/** The entry records no commit okfit pushed (nor a local one, where one is needed). */
+	noCommit: "no-recorded-commit",
+	/** The entry records no pull request number. */
+	noPullRequest: "no-pull-request",
+	/** The pull request is not this repository's for the entry's branch into the followed one. */
+	notOurs: "not-ours",
+	/** The rebuilt change reaches outside the writable bundles. */
+	outsideRoots: "rebuild-outside-roots",
+} as const;
 
 /** A refusal as a `MountGitError`: a fixed message, never record or GitHub text. */
 export const refusal = (job: SettleJob, operation: string, message: string) =>
@@ -68,11 +91,15 @@ export const hasNamespace = (pattern: string): boolean => {
  *
  * @internal
  */
-export const validateEntry = (job: SettleJob, entry: InFlightEntry): Effect.Effect<ValidEntry, MountGitError> => {
-	const refuse = (message: string) => E.fail(refusal(job, "entry", message));
+export const checkEntry = (job: SettleJob, entry: InFlightEntry): Result.Result<ValidEntry, MountGitError> => {
+	const refuse = (message: string) => Result.fail(refusal(job, REFUSAL.invalidEntry, message));
 	if (!hasNamespace(job.policy.branchPattern)) {
-		return refuse(
-			"the repository's branch pattern has no namespace (a literal prefix ending in `/`), so okfit will not rewrite a branch",
+		return Result.fail(
+			refusal(
+				job,
+				REFUSAL.noNamespace,
+				"the repository's branch pattern has no namespace (a literal prefix ending in `/`), so okfit will not rewrite a branch",
+			),
 		);
 	}
 	if (!isTopic(entry.topic)) return refuse("the in-flight entry's topic is not a topic");
@@ -88,8 +115,16 @@ export const validateEntry = (job: SettleJob, entry: InFlightEntry): Effect.Effe
 	if (Option.isSome(entry.pushedCommit) && !OBJECT_ID.test(entry.pushedCommit.value)) {
 		return refuse("the in-flight entry's pushed commit is not an object id");
 	}
-	return E.succeed({ branch: entry.branch, pushed: entry.pushedCommit });
+	return Result.succeed({ branch: entry.branch, pushed: entry.pushedCommit });
 };
+
+/**
+ * {@link checkEntry} as an effect: what every caller that fetches, pushes or reads a patch for an entry runs first.
+ *
+ * @internal
+ */
+export const validateEntry = (job: SettleJob, entry: InFlightEntry): Effect.Effect<ValidEntry, MountGitError> =>
+	E.fromResult(checkEntry(job, entry));
 
 /**
  * The checkout's own config may hold only what git writes for a checkout (the mount plumbing's allow-list): the first
@@ -154,12 +189,12 @@ const sourceCommit = (job: SettleJob, entry: InFlightEntry, fetch: boolean) =>
 		const refuse = (operation: string, message: string) => refusal(job, operation, message);
 		if (entry.localCommit !== "") {
 			if (!OBJECT_ID.test(entry.localCommit)) {
-				return yield* refuse("entry-commit", "the in-flight entry's commit is not an object id");
+				return yield* refuse(REFUSAL.invalidCommit, "the in-flight entry's commit is not an object id");
 			}
 			return entry.localCommit;
 		}
 		if (Option.isNone(valid.pushed)) {
-			return yield* refuse("entry-commit", "the in-flight entry has no recorded commit");
+			return yield* refuse(REFUSAL.noCommit, "the in-flight entry has no recorded commit");
 		}
 		if (!fetch) return valid.pushed.value;
 		const tip = yield* fetchTip(job, job.dir, valid.branch).pipe(E.ensuring(dropTracking(job, valid.branch)));
@@ -189,14 +224,18 @@ export const entryPatch = (
 	options: { readonly fetch?: boolean } = {},
 ): Effect.Effect<Uint8Array, MountGitError, Git | FileSystem.FileSystem | Path.Path> =>
 	E.gen(function* () {
+		yield* assertAllowed(job);
+		const commit = yield* sourceCommit(job, entry, options.fetch !== false);
+		return yield* patchAt(job, commit);
+	});
+
+/** `commit`'s diff against its first parent, generated files left out, read in a temporary detached worktree. */
+const patchAt = (job: SettleJob, commit: string) =>
+	E.gen(function* () {
 		const git = yield* Git;
 		const fs = yield* FileSystem.FileSystem;
 		const path = yield* Path.Path;
 		const fail = (operation: string, tree = "") => failWith(job.checkout, job.dir, tree, operation);
-
-		yield* assertAllowed(job);
-
-		const commit = yield* sourceCommit(job, entry, options.fetch !== false);
 		const temp = yield* fs
 			.makeTempDirectoryScoped({ prefix: "okfit-settle-" })
 			.pipe(E.flatMap(fs.realPath), E.mapError(fail("temp-directory")));
@@ -210,3 +249,22 @@ export const entryPatch = (
 			.workTreePatch(tree, `${commit}^1`, { exclude })
 			.pipe(inCheckout, E.mapError(fail("entry-patch", tree)));
 	}).pipe(E.scoped);
+
+/**
+ * A recorded local commit's change as a patch, for an entry that is being dropped: unlike {@link entryPatch} the
+ * entry's own names are not vetted (a dropped entry may be one that fails {@link validateEntry}); the commit must be an
+ * object id, nothing is fetched, and the checkout's own config must pass the allow-list.
+ *
+ * @internal
+ */
+export const commitPatch = (
+	job: SettleJob,
+	commit: string,
+): Effect.Effect<Uint8Array, MountGitError, Git | FileSystem.FileSystem | Path.Path> =>
+	E.gen(function* () {
+		yield* assertAllowed(job);
+		if (!OBJECT_ID.test(commit)) {
+			return yield* refusal(job, REFUSAL.invalidCommit, "the in-flight entry's commit is not an object id");
+		}
+		return yield* patchAt(job, commit);
+	});

@@ -3,6 +3,7 @@ import type { PullRequestShape, PullRequestWithMergeState } from "@effected/gith
 import {
 	AutoMergeRequest,
 	GitHubError,
+	GitHubGraphQLError,
 	MergeQueueEntry,
 	PullRequest,
 	PullRequestInfo,
@@ -88,11 +89,20 @@ export const fakePulls = () => {
 		onUpsert: Effect.Effect<void> | undefined;
 		/** Pull request numbers whose `get` fails typed, with text GitHub controls. */
 		failGet: Set<number>;
+		/** Standings `mergeState` answers in turn for a number before its table entry: a pull request that moves. */
+		mergeStates: Map<number, Array<NonNullable<Parameters<typeof mergeState>[1]>>>;
+		/** `setAutoMerge` fails typed while set. */
+		failAutoMerge: boolean;
+		/** Runs inside each `setAutoMerge`, before it records. */
+		onAutoMerge: Effect.Effect<void> | undefined;
 	} = {
 		failUpsert: 0,
 		next: 1,
 		onUpsert: undefined,
 		failGet: new Set(),
+		mergeStates: new Map(),
+		failAutoMerge: false,
+		onAutoMerge: undefined,
 	};
 	const record = (name: string) => Effect.sync(() => calls.push(name));
 	const missing = (number: number) => Effect.die(`no pull request #${number} in the fake`);
@@ -125,7 +135,14 @@ export const fakePulls = () => {
 				return { pullRequest: info, created: true };
 			}),
 		setAutoMerge: (pr, method) =>
-			record("setAutoMerge").pipe(Effect.andThen(Effect.sync(() => autoMerge.push({ number: pr.number, method })))),
+			Effect.gen(function* () {
+				if (control.onAutoMerge !== undefined) yield* control.onAutoMerge;
+				yield* record("setAutoMerge");
+				if (control.failAutoMerge) {
+					return yield* Effect.fail(GitHubGraphQLError.decode("PullRequest.setAutoMerge", "simulated"));
+				}
+				yield* Effect.sync(() => autoMerge.push({ number: pr.number, method }));
+			}),
 		get: (number) =>
 			record("get").pipe(
 				Effect.andThen(
@@ -143,6 +160,8 @@ export const fakePulls = () => {
 				Effect.andThen(
 					Effect.suspend(() => {
 						const pull = pulls.get(number);
+						const next = control.mergeStates.get(number)?.shift();
+						if (next !== undefined) return Effect.succeed(mergeState(number, next));
 						return pull === undefined ? missing(number) : Effect.succeed(mergeState(number, pull.standing));
 					}),
 				),

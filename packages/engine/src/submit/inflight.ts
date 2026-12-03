@@ -132,7 +132,11 @@ export class InFlightRecord extends Context.Service<
 						fail(file, `the in-flight record is version ${envelope.version}; this okfit reads version ${VERSION}`),
 					);
 				}
-				const malformed = () => fail(file, "the in-flight record's entries are malformed");
+				const malformed = () =>
+					fail(
+						file,
+						"the in-flight record's entries are malformed; fix or remove okfit-submit.json in the checkout's git directory (okfit then no longer knows what it has in flight there)",
+					);
 				if (envelope.version === 1) {
 					const old = yield* Schema.decodeUnknownEffect(EntriesV1)(envelope.entries).pipe(Effect.mapError(malformed));
 					return {

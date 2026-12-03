@@ -19,7 +19,16 @@ import type { SubmitInvalid, SubmitNothing, SubmitOutsideRoots, SubmitSigningTim
 import { REPLAY_PREFIX, commitTree } from "../submit/publish.js";
 import type { TreeVerdict } from "../submit/verifyTree.js";
 import type { SettleJob } from "./change.js";
-import { assertAllowed, dropTracking, entryPatch, fetchTip, refusal, trackingRef, validateEntry } from "./change.js";
+import {
+	REFUSAL,
+	assertAllowed,
+	dropTracking,
+	entryPatch,
+	fetchTip,
+	refusal,
+	trackingRef,
+	validateEntry,
+} from "./change.js";
 
 /**
  * What rebuilding an entry's change on the moved base came to.
@@ -122,7 +131,7 @@ const leasePush = (job: SettleJob, entry: InFlightEntry, pushed: string, tree: s
 		const git = yield* Git;
 		const pulls = yield* PullRequest;
 		const { branch } = entry;
-		if (Option.isNone(entry.pr)) return yield* refusal(job, "lease", "the entry records no pull request");
+		if (Option.isNone(entry.pr)) return yield* refusal(job, REFUSAL.noPullRequest, "the entry records no pull request");
 		// A key is `name=value` to git: a URL holding `=` or a line break cannot be a remote's name in `-c`.
 		if (/[=\n\r\0]/.test(job.url)) return yield* refusal(job, "lease", "the checkout's origin URL cannot name a lease");
 		if (Option.isSome(Option.flatMap(GitRemote.parse(job.url), GitRemote.localPath))) {
@@ -145,7 +154,7 @@ const leasePush = (job: SettleJob, entry: InFlightEntry, pushed: string, tree: s
 
 		const info = yield* pulls.get(entry.pr.value);
 		if (!isOurs(job, entry, info)) {
-			return yield* refusal(job, "lease", "the pull request is not this repository's for the entry's branch");
+			return yield* refusal(job, REFUSAL.notOurs, "the pull request is not this repository's for the entry's branch");
 		}
 		if (info.merged || info.state === "closed") return { _tag: "NotOpen" } as const satisfies LeaseResult;
 		const state = yield* pulls.mergeState(entry.pr.value);
@@ -212,7 +221,7 @@ export const rebuildEntry = (
 		yield* assertAllowed(job);
 		const valid = yield* validateEntry(job, entry);
 		if (Option.isNone(valid.pushed)) {
-			return yield* refusal(job, "lease", "the entry records no pushed commit to lease against");
+			return yield* refusal(job, REFUSAL.noCommit, "the entry records no pushed commit to lease against");
 		}
 		const pushed = valid.pushed.value;
 
@@ -286,11 +295,7 @@ export const rebuildEntry = (
 							SubmitNothing: () => stop({ _tag: "Nothing" }),
 							SubmitOutsideRoots: () =>
 								Effect.fail(
-									refusal(
-										job,
-										"rebuild-outside-roots",
-										"the rebuilt change reaches outside the bundles okfit may write",
-									),
+									refusal(job, REFUSAL.outsideRoots, "the rebuilt change reaches outside the bundles okfit may write"),
 								),
 						}),
 					);

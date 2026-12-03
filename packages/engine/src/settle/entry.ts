@@ -11,13 +11,13 @@ import type { SubmitRefusal } from "../submit/policy.js";
 import { isTopic } from "../submit/policy.js";
 import type { Signing } from "../submit/signing.js";
 import type { SettleJob } from "./change.js";
-import { dropTracking, fetchTip, hasNamespace, validateEntry } from "./change.js";
+import { REFUSAL, checkEntry, dropTracking, fetchTip, hasNamespace } from "./change.js";
 import type { Ledger } from "./ledger.js";
 import type { SettleMode, SettleOutcome } from "./outcome.js";
-import { REASONS, storedReason } from "./outcome.js";
+import { REASONS } from "./outcome.js";
 import { rebuildEntry } from "./rebuild.js";
 
-/** The cap on rebuild pushes and on auto-merge re-requests, per entry. */
+/** The cap on rebuild attempts and on auto-merge re-requests, per entry. */
 export const CAP = 3;
 
 /**
@@ -31,6 +31,7 @@ export interface SettleRun {
 	readonly mode: SettleMode;
 	readonly signInBackground: boolean;
 	readonly signTimeoutMillis: number;
+	/** The record; the one wall a `check` run's writes stop at (it keeps them in memory). */
 	readonly ledger: Ledger;
 	/** Removes the checkout's paths, the token and credentials from a message. */
 	readonly scrub: (text: string) => string;
@@ -49,40 +50,66 @@ export type Step =
 	| { readonly _tag: "Withdraw"; readonly index: number }
 	| { readonly _tag: "Resolve"; readonly index: number; readonly paths: ReadonlyArray<string> };
 
-/** The topic an outcome names: the record's own only when it is a topic. */
-export const shownTopic = (entry: InFlightEntry): string => (isTopic(entry.topic) ? entry.topic : "entry");
+/**
+ * The topic an outcome names: the record's own when it is a topic, else `#<n>`, the entry's position in the record
+ * from 1 (what `drop` takes for it).
+ *
+ * @internal
+ */
+export const shownTopic = (entry: InFlightEntry, index: number): string =>
+	isTopic(entry.topic) ? entry.topic : `#${index + 1}`;
 
 /** The pull request number an outcome names: a positive safe integer, else `0`. */
 export const shownPr = (entry: InFlightEntry): number =>
 	Option.match(entry.pr, { onNone: () => 0, onSome: (n) => (Number.isSafeInteger(n) && n > 0 ? n : 0) });
+
+/**
+ * Why an entry is invalid, or none: a branch pattern with no namespace, or a record value `validateEntry` refuses. An
+ * invalid entry is never acted on, and while one is in the record no checkout move is made (rebuilding the checkout
+ * vets every entry it keeps).
+ *
+ * @internal
+ */
+export const invalidReason = (job: SettleJob, entry: InFlightEntry): Option.Option<string> => {
+	if (!hasNamespace(job.policy.branchPattern)) return Option.some(REASONS.noNamespace);
+	return Result.isFailure(checkEntry(job, entry)) ? Option.some(REASONS.badEntry) : Option.none();
+};
+
+/** A mark from Resolve: the entry's edits are working changes with markers, until a submit updates the pull request. */
+const RESOLVE_MARKS: ReadonlySet<string> = new Set<string>([REASONS.conflict, REASONS.notCarried]);
 
 const done = (outcome: SettleOutcome): Step => ({ _tag: "Done", outcome });
 
 /** One entry while a run settles it: its current value, and the record writes and outcomes made from it. */
 const entryContext = (run: SettleRun, index: number, read: InFlightEntry) => {
 	let entry = read;
-	const writes = run.mode !== "check";
-	const topic = () => shownTopic(entry);
+	const topic = () => shownTopic(entry, index);
 	const pr = () => shownPr(entry);
 	const save = (next: InFlightEntry): Effect.Effect<void, InFlightRecordError> =>
 		Effect.suspend(() => {
 			entry = next;
-			return writes ? run.ledger.update(index, next) : Effect.void;
+			return run.ledger.update(index, next);
 		});
+	const needsResolution = (reason: string, paths: ReadonlyArray<string> = [], check = Option.none<string>()) =>
+		done({ _tag: "NeedsResolution", topic: topic(), pr: pr(), reason, paths, check });
 	return {
 		index,
-		writes,
 		get entry() {
 			return entry;
 		},
 		topic,
 		pr,
 		save,
-		/** Marks the entry `needs-resolution` (unless the run only reads) and reports it. */
+		/** Reports a cause that clears by itself: never written to the record. */
+		report: (reason: string) => needsResolution(reason),
+		/** Marks the entry `needs-resolution` with a cause the agent must act on, and reports it. */
 		mark: (reason: string, paths: ReadonlyArray<string> = [], check = Option.none<string>()) =>
 			save({ ...entry, state: "needs-resolution", reason: Option.some(reason), conflictPaths: paths }).pipe(
-				Effect.as(done({ _tag: "NeedsResolution", topic: topic(), pr: pr(), reason, paths, check })),
+				Effect.as(needsResolution(reason, paths, check)),
 			),
+		/** Clears a mark whose cause no longer holds. */
+		clear: () => save({ ...entry, state: "open", reason: Option.none(), conflictPaths: [] }),
+		needsResolution,
 		needsForeground: (action: "land" | "resolve" | "withdraw" | "sign") =>
 			done({ _tag: "NeedsForeground", topic: topic(), pr: pr(), action }),
 		waiting: (on: "queue" | "checks" | "approval") => done({ _tag: "Waiting", topic: topic(), pr: pr(), on }),
@@ -98,6 +125,13 @@ type EntryContext = ReturnType<typeof entryContext>;
  * `Resolve` step, only in a foreground run; any other mode reports `NeedsForeground`. Fails typed for a step that
  * failed; the caller turns that into `Failed`.
  *
+ * @remarks
+ * Only a cause the agent must act on by editing files is written as a mark (`needs-resolution`): a real conflict
+ * (Resolve), a failed required check, and a rebuild that does not validate. Every other cause is reported as
+ * `NeedsResolution` on each run it holds and never written, so it clears by itself. A failed-check or invalid-rebuild
+ * mark is cleared once the pull request no longer stands that way, and the entry is then handled by its standing; a
+ * Resolve mark stays until a submit updates the pull request.
+ *
  * @internal
  */
 export const settleEntry = (run: SettleRun, index: number) =>
@@ -109,22 +143,24 @@ export const settleEntry = (run: SettleRun, index: number) =>
 		if (read === undefined) return yield* Effect.die("settle: an entry was settled after it was removed");
 		const it = entryContext(run, index, read);
 		const foreground = mode === "foreground";
+		const acts = mode !== "check";
 
 		// Every record value is attacker-controllable: nothing is read or fetched for an entry before it passes.
-		if (!hasNamespace(job.policy.branchPattern)) return yield* it.mark(REASONS.noNamespace);
-		if (Result.isFailure(yield* Effect.result(validateEntry(job, it.entry)))) return yield* it.mark(REASONS.badEntry);
+		const invalid = invalidReason(job, it.entry);
+		if (Option.isSome(invalid)) return it.report(invalid.value);
 
 		// The pull request: the recorded number, else the open one from the entry's branch.
 		if (it.pr() === 0) {
 			const open = (yield* pulls.listMergeStates({ head: it.entry.branch }))[0];
-			if (open === undefined) return yield* it.mark(REASONS.noPullRequest);
+			if (open === undefined || !Number.isSafeInteger(open.pullRequest.number) || open.pullRequest.number <= 0) {
+				return it.report(REASONS.noPullRequest);
+			}
 			yield* it.save({ ...it.entry, pr: Option.some(open.pullRequest.number) });
-			if (it.pr() === 0) return yield* it.mark(REASONS.notOurs);
 		}
 		const number = it.pr();
 		const [info, mergeState] = yield* Effect.all([pulls.get(number), pulls.mergeState(number)]);
 		if (info.number !== number || info.head !== it.entry.branch || info.base !== job.followed) {
-			return yield* it.mark(REASONS.notOurs);
+			return it.report(REASONS.notOurs);
 		}
 		const quiet =
 			info.merged ||
@@ -138,23 +174,30 @@ export const settleEntry = (run: SettleRun, index: number) =>
 			job.policy.merge === "auto-squash",
 		);
 		const failedCheck = Option.map(Option.fromNullishOr(checks.failedRequired[0]), checkName);
+		const gone = standing === "merged" || standing === "closed";
 
-		// A version 1 entry takes the pull request's head as its pushed commit, only while that is one commit.
-		if (it.writes && standing !== "merged" && Option.isNone(it.entry.pushedCommit)) {
-			const adopted = yield* adoptHead(job, it.entry, info);
-			if (Option.isSome(adopted)) yield* it.save({ ...it.entry, pushedCommit: adopted });
+		// A mark: kept while its cause holds (reported again, nothing redone), else cleared and the standing decides.
+		if (it.entry.state === "needs-resolution") {
+			const stored = Option.getOrElse(it.entry.reason, () => "");
+			const holds =
+				!gone &&
+				((RESOLVE_MARKS.has(stored) && it.entry.localCommit === "") ||
+					(stored === REASONS.checkFailed && standing === "check-failed") ||
+					(stored === REASONS.invalid && standing === "conflicting"));
+			if (holds) {
+				return it.needsResolution(
+					stored,
+					it.entry.conflictPaths.map(printable),
+					standing === "check-failed" ? failedCheck : Option.none(),
+				);
+			}
+			yield* it.clear();
 		}
 
-		// Marked earlier and still open: reported again as it stands, nothing redone.
-		if (it.entry.state === "needs-resolution" && standing !== "merged" && standing !== "closed") {
-			return done({
-				_tag: "NeedsResolution",
-				topic: it.topic(),
-				pr: number,
-				reason: storedReason(it.entry.reason),
-				paths: it.entry.conflictPaths.map(printable),
-				check: standing === "check-failed" ? failedCheck : Option.none(),
-			});
+		// A version 1 entry takes the pull request's head as its pushed commit, only while that is one commit.
+		if (acts && standing !== "merged" && Option.isNone(it.entry.pushedCommit)) {
+			const adopted = yield* adoptHead(job, it.entry, info);
+			if (Option.isSome(adopted)) yield* it.save({ ...it.entry, pushedCommit: adopted });
 		}
 
 		switch (standing) {
@@ -162,8 +205,7 @@ export const settleEntry = (run: SettleRun, index: number) =>
 				return foreground ? ({ _tag: "Land", index } satisfies Step) : it.needsForeground("land");
 			case "closed":
 				if (!foreground) return it.needsForeground("withdraw");
-				if (it.entry.localCommit === "" && Option.isNone(it.entry.pushedCommit))
-					return yield* it.mark(REASONS.noCommit);
+				if (it.entry.localCommit === "" && Option.isNone(it.entry.pushedCommit)) return it.report(REASONS.noCommit);
 				return { _tag: "Withdraw", index } satisfies Step;
 			case "queued":
 				return it.waiting("queue");
@@ -174,10 +216,11 @@ export const settleEntry = (run: SettleRun, index: number) =>
 			case "check-failed":
 				return yield* it.mark(REASONS.checkFailed, [], failedCheck);
 			case "dequeued": {
-				if (!it.writes || it.entry.requeues >= CAP) return it.waiting("checks");
-				const requested = yield* Effect.result(pulls.setAutoMerge(info, "squash"));
-				// Counted whether or not GitHub took it, so a request it keeps refusing is still bounded.
+				if (!acts) return it.waiting("checks");
+				if (it.entry.requeues >= CAP) return it.report(REASONS.requeueCap);
+				// Counted before it is made, so neither a refusal nor a crash can reset the cap.
 				yield* it.save({ ...it.entry, requeues: it.entry.requeues + 1 });
+				const requested = yield* Effect.result(pulls.setAutoMerge(info, "squash"));
 				return Result.isSuccess(requested)
 					? it.outcome("Requeued")
 					: done({
@@ -209,46 +252,47 @@ const adoptHead = (job: SettleJob, entry: InFlightEntry, info: PullRequestInfo) 
 		return counted.behind === 1 ? tip : Option.none<string>();
 	});
 
-/**
- * The reason for a refusal the rebuild makes about the entry or its pull request (fixed messages of `validateEntry`,
- * `entryPatch` and the lease); `undefined` for any other failure, which stays a failure.
- */
-const refusedReason = (error: unknown): string | undefined => {
-	if (!(error instanceof MountGitError)) return undefined;
-	switch (error.operation) {
-		case "entry":
-			return REASONS.badEntry;
-		case "entry-commit":
-			return REASONS.noCommit;
-		case "rebuild-outside-roots":
-			return REASONS.outsideRoots;
-		case "lease":
-			if (error.message === "the entry records no pushed commit to lease against") return REASONS.noCommit;
-			if (error.message === "the entry records no pull request") return REASONS.noPullRequest;
-			if (error.message === "the pull request is not this repository's for the entry's branch") return REASONS.notOurs;
-			return undefined;
-		default:
-			return undefined;
-	}
+/** The reason for each typed refusal the rebuild makes about the entry or its pull request, by `operation`. */
+const REFUSED_REASONS: Readonly<Record<string, string>> = {
+	[REFUSAL.noNamespace]: REASONS.noNamespace,
+	[REFUSAL.invalidEntry]: REASONS.badEntry,
+	[REFUSAL.invalidCommit]: REASONS.badEntry,
+	[REFUSAL.noCommit]: REASONS.noCommit,
+	[REFUSAL.noPullRequest]: REASONS.noPullRequest,
+	[REFUSAL.notOurs]: REASONS.notOurs,
+	[REFUSAL.outsideRoots]: REASONS.outsideRoots,
 };
+
+/** The reason for a typed refusal, or none for any other failure, which stays a failure. */
+const refusedReason = (error: unknown): Option.Option<string> =>
+	error instanceof MountGitError && Object.hasOwn(REFUSED_REASONS, error.operation)
+		? Option.fromNullishOr(REFUSED_REASONS[error.operation])
+		: Option.none();
 
 /** A conflicting pull request: the rebuild and lease push, bounded, and what its result calls for. */
 const repair = (run: SettleRun, it: EntryContext) =>
 	Effect.gen(function* () {
 		const { job, mode } = run;
 		if (mode === "check") return it.waiting("checks");
-		if (it.entry.repairs >= CAP) return yield* it.mark(REASONS.repairCap);
-		if (Option.isNone(it.entry.pushedCommit)) return yield* it.mark(REASONS.noCommit);
+		if (it.entry.repairs >= CAP) return it.report(REASONS.repairCap);
+		if (Option.isNone(it.entry.pushedCommit)) return it.report(REASONS.noCommit);
 		if (mode === "remote-only" && job.policy.sign && !run.signInBackground) return it.needsForeground("sign");
 		const signing = yield* run.signing;
+		// Counted before the rebuild can push, so a crash cannot reset the cap; given back for a result that pushed
+		// nothing and spent nothing.
+		const before = it.entry;
+		yield* it.save({ ...before, repairs: before.repairs + 1 });
 		const attempt = yield* Effect.result(
-			rebuildEntry({ ...job, signing }, it.entry, { extra: Option.none(), signTimeoutMillis: run.signTimeoutMillis }),
+			rebuildEntry({ ...job, signing }, before, { extra: Option.none(), signTimeoutMillis: run.signTimeoutMillis }),
 		);
 		if (Result.isFailure(attempt)) {
 			const reason = refusedReason(attempt.failure);
-			return reason === undefined ? yield* Effect.fail(attempt.failure) : yield* it.mark(reason);
+			if (Option.isNone(reason)) return yield* Effect.fail(attempt.failure);
+			yield* it.save(before);
+			return it.report(reason.value);
 		}
 		const rebuilt = attempt.success;
+		const giveBack = it.save(before);
 		switch (rebuilt._tag) {
 			case "Pushed": {
 				// A re-request the policy asks for that did not take counts against the re-request cap.
@@ -256,30 +300,36 @@ const repair = (run: SettleRun, it: EntryContext) =>
 				yield* it.save({
 					...it.entry,
 					pushedCommit: Option.some(rebuilt.pushedCommit),
-					repairs: it.entry.repairs + 1,
 					requeues: it.entry.requeues + missed,
 				});
 				return it.outcome("Repaired");
 			}
-			case "Conflict":
-				return mode === "foreground"
-					? ({ _tag: "Resolve", index: it.index, paths: rebuilt.paths.map(printable) } satisfies Step)
-					: it.needsForeground("resolve");
-			case "Invalid":
-				return yield* it.mark(REASONS.invalid);
-			case "Foreign":
-				return yield* it.mark(REASONS.foreign);
-			case "InQueue":
-				return it.waiting("queue");
-			case "NotOpen":
-				return it.waiting("checks");
-			case "SigningUnavailable":
-				return it.needsForeground("sign");
 			case "Nothing": {
-				// The base already holds the change: landed, or about to.
+				// The base already holds the change: landed, or about to. The attempt stays counted, so an open pull
+				// request that keeps answering this reaches the cap instead of a full rebuild every run.
 				const info = yield* (yield* PullRequest).get(it.pr());
 				if (!info.merged) return it.waiting("checks");
 				return mode === "foreground" ? ({ _tag: "Land", index: it.index } satisfies Step) : it.needsForeground("land");
 			}
+			case "Conflict":
+				yield* giveBack;
+				return mode === "foreground"
+					? ({ _tag: "Resolve", index: it.index, paths: rebuilt.paths.map(printable) } satisfies Step)
+					: it.needsForeground("resolve");
+			case "Invalid":
+				yield* giveBack;
+				return yield* it.mark(REASONS.invalid);
+			case "Foreign":
+				yield* giveBack;
+				return it.report(REASONS.foreign);
+			case "InQueue":
+				yield* giveBack;
+				return it.waiting("queue");
+			case "NotOpen":
+				yield* giveBack;
+				return it.waiting("checks");
+			case "SigningUnavailable":
+				yield* giveBack;
+				return it.needsForeground("sign");
 		}
 	});

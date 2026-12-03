@@ -9,13 +9,15 @@ import { PullRequestInfo, Repo, RepoRef } from "@effected/github";
 import type { Layer } from "effect";
 import { Effect, Option, Redacted } from "effect";
 import type { SettleJob } from "../../src/settle/change.js";
-import type { SettleMode, SettleOptions } from "../../src/settle/index.js";
+import type { SettleMode, SettleOptions, SettleOutcome, SettleReport } from "../../src/settle/index.js";
 import { settleCheckouts } from "../../src/settle/index.js";
 import { rebuildEntry } from "../../src/settle/rebuild.js";
 import type { InFlightEntry } from "../../src/submit/index.js";
 import { InFlightRecord, submitCheckouts } from "../../src/submit/index.js";
 import type { SubmitPolicy } from "../../src/submit/policy.js";
 import type { Signing } from "../../src/submit/signing.js";
+import type { FakePull } from "./submit.js";
+import { pullRequest } from "./submit.js";
 import type { fakeGitHub, makeWorld } from "./submitWorld.js";
 import { NOTE, optionsFor, repoState } from "./submitWorld.js";
 
@@ -429,3 +431,79 @@ export const recordText = (world: SettleWorld): string | undefined => {
 /** Brings the checkout's `refs/remotes/origin/main` up to the remote, as settle's own fetch would. */
 export const fetchMain = (world: SettleWorld) =>
 	GitFixture.git(world.checkout, ["fetch", "-q", world.remote.path, "+refs/heads/main:refs/remotes/origin/main"]);
+
+/** No report, in any case, holds the token, a path of the world (the checkout's included) or GitHub's own text. */
+export const assertNoLeak = (world: SettleWorld, reports: ReadonlyArray<SettleReport>): void => {
+	const text = JSON.stringify(reports);
+	for (const secret of [SETTLE_TOKEN, world.dir, "example.invalid", "GITHUB-CONTROLLED"]) {
+		if (text.includes(secret)) throw new Error(`a report holds ${JSON.stringify(secret)}: ${text}`);
+	}
+};
+
+/** The one checkout's report, which must be `Settled`. */
+export const settledOf = (reports: ReadonlyArray<SettleReport>) => {
+	const report = reports[0];
+	if (reports.length !== 1 || report?._tag !== "Settled")
+		throw new Error(`not one Settled: ${JSON.stringify(reports)}`);
+	return report;
+};
+
+/** The one outcome of the one checkout's `Settled` report. */
+export const onlyOutcome = (reports: ReadonlyArray<SettleReport>): SettleOutcome => {
+	const { outcomes } = settledOf(reports);
+	const outcome = outcomes[0];
+	if (outcomes.length !== 1 || outcome === undefined) throw new Error(`not one outcome: ${JSON.stringify(outcomes)}`);
+	return outcome;
+};
+
+/** Pull request `n` of the fake. */
+export const pullOf = (github: SettleGitHub, n = 1): FakePull => {
+	const found = github.pulls.pulls.get(n);
+	if (found === undefined) throw new Error(`no pull request #${n}`);
+	return found;
+};
+
+export const mergePull = (github: SettleGitHub, n = 1): void => {
+	const p = pullOf(github, n);
+	p.info = PullRequestInfo.make({ ...p.info, merged: true, state: "closed" });
+};
+
+export const closePull = (github: SettleGitHub, n = 1): void => {
+	const p = pullOf(github, n);
+	p.info = PullRequestInfo.make({ ...p.info, state: "closed" });
+};
+
+/** A submitted entry whose record holds its pushed commit (a version 2 entry), with `over` applied. */
+export const recordedEntry = (world: SettleWorld, github: SettleGitHub, over: Partial<InFlightEntry> = {}) =>
+	Effect.gen(function* () {
+		const entry = { ...(yield* submittedEntry(world, github)), ...over };
+		yield* writeRecord(world, [entry]);
+		return entry;
+	});
+
+/** Rewrites the consumer's `okfit.toml` through `edit`. */
+export const editConsumer = (world: SettleWorld, edit: (text: string) => string) =>
+	Effect.sync(() => {
+		const file = join(world.consumer, "okfit.toml");
+		writeFileSync(file, edit(readFileSync(file, "utf8")));
+	});
+
+/** A pull request in the fake for `topic`'s branch, number `n`, headed at `headSha`, standing as given. */
+export const addPull = (
+	github: SettleGitHub,
+	n: number,
+	topic: string,
+	headSha: string,
+	standing: FakePull["standing"] = {},
+): void => {
+	github.pulls.pulls.set(n, {
+		info: pullRequest({
+			number: n,
+			nodeId: `PR_${n}`,
+			url: `https://github.com/o/kb/pull/${n}`,
+			head: `okf/${topic}`,
+			headSha,
+		}),
+		standing,
+	});
+};

@@ -142,6 +142,9 @@ describe("InFlightRecord", () => {
 						const error = yield* run((r) => r.read(dir)).pipe(Effect.flip);
 						assert.strictEqual(error._tag, "InFlightRecordError", `${version} ${localCommit}`);
 						assert.include(error.message, "malformed");
+						// What to do, in okfit's own words, with no absolute path.
+						assert.include(error.message, "okfit-submit.json in the checkout's git directory");
+						assert.notInclude(error.message, dir);
 					}
 				}
 				// Control: the same record with an object id, and with an empty one, decodes.

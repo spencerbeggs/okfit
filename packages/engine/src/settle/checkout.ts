@@ -11,7 +11,7 @@ import type { InFlightEntry } from "../submit/inflight.js";
 import { isTopic } from "../submit/policy.js";
 import { LOCAL_BRANCH, sameBytes, wouldLose } from "../submit/publish.js";
 import type { SettleJob } from "./change.js";
-import { assertAllowed, entryPatch, refusal, validateEntry } from "./change.js";
+import { assertAllowed, commitPatch, entryPatch, refusal, validateEntry } from "./change.js";
 
 /**
  * What a checkout is rebuilt into: the entries that stay in flight as local commits, the one entry carried back as
@@ -28,6 +28,12 @@ export interface CheckoutPlan {
 	readonly withdraw: Option.Option<{ readonly entry: InFlightEntry; readonly patchPath: string }>;
 	/** Every local commit okfit recorded for this checkout, the landed or withdrawn entry's included. */
 	readonly recorded: ReadonlyArray<string>;
+	/**
+	 * Entries being forgotten (`settle --drop`): each local commit (an object id) saved to its `patchPath`, which must
+	 * be {@link dropPatchPathFor} of the entry, and left out of the new state. Unlike `withdraw`, a dropped entry's own
+	 * names are not vetted: it may be one that fails `validateEntry`, which is why it is dropped.
+	 */
+	readonly drops?: ReadonlyArray<{ readonly entry: InFlightEntry; readonly patchPath: string }>;
 }
 
 /**
@@ -96,6 +102,18 @@ export const patchPathFor = (gitDir: string, entry: InFlightEntry): string => {
 	const pr = Option.filter(entry.pr, (n) => Number.isSafeInteger(n) && n > 0);
 	return join(gitDir, SETTLE_DIR, `${topic}${Option.match(pr, { onNone: () => "", onSome: (n) => `-${n}` })}.patch`);
 };
+
+/**
+ * Where a dropped entry's change is saved: {@link patchPathFor} when its topic is a topic, else
+ * `<gitDir>/okfit-settle/dropped-<local commit>.patch`, a name no other entry can mint (a commit that is not an object
+ * id never reaches it).
+ *
+ * @internal
+ */
+export const dropPatchPathFor = (gitDir: string, entry: InFlightEntry): string =>
+	isTopic(entry.topic)
+		? patchPathFor(gitDir, entry)
+		: join(gitDir, SETTLE_DIR, `dropped-${OBJECT_ID.test(entry.localCommit) ? entry.localCommit : "entry"}.patch`);
 
 /** The message of a local commit settle rebuilds: okfit's own text, from the vetted topic and branch only. */
 const localMessage = (entry: InFlightEntry): string =>
@@ -260,6 +278,14 @@ const refuseUnsafe = (job: SettleJob, plan: CheckoutPlan) =>
 		if (!plan.recorded.every((commit) => OBJECT_ID.test(commit))) {
 			return yield* refusal(job, "entry-commit", "a recorded local commit is not an object id");
 		}
+		for (const drop of plan.drops ?? []) {
+			if (!OBJECT_ID.test(drop.entry.localCommit)) {
+				return yield* refusal(job, "entry-commit", "a dropped entry's commit is not an object id");
+			}
+			if (drop.patchPath !== dropPatchPathFor(job.gitDir, drop.entry)) {
+				return yield* refusal(job, "entry", "the drop patch is not where settle saves patches");
+			}
+		}
 		return { withdraw, marked };
 	});
 
@@ -405,6 +431,20 @@ const saveWithdraw = (job: SettleJob, withdraw: { readonly entry: InFlightEntry;
 		Effect.flatMap((patch) =>
 			save(job, withdraw.patchPath, patch).pipe(Effect.mapError(saveFailed("the withdrawn change"))),
 		),
+	);
+
+/** Step 4, each dropped entry's local commit saved where {@link dropPatchPathFor} puts it. */
+const saveDrops = (job: SettleJob, drops: NonNullable<CheckoutPlan["drops"]>) =>
+	Effect.forEach(
+		drops,
+		(drop) =>
+			commitPatch(job, drop.entry.localCommit).pipe(
+				Effect.mapError(notBuilt(job, "entry-patch")),
+				Effect.flatMap((patch) =>
+					save(job, drop.patchPath, patch).pipe(Effect.mapError(saveFailed("the dropped change"))),
+				),
+			),
+		{ discard: true },
 	);
 
 /** What the side tree came to: its tip, the local commit of each kept entry, and the topics that did not apply. */
@@ -745,7 +785,8 @@ const resetIndex = (job: SettleJob, tip: string) =>
  * 1. Refusals (`MountGitError`), before anything else runs: the checkout's own config must pass the allow-list, every
  *    entry of the plan must pass `validateEntry` with a `localCommit` that is empty or an object id, every `recorded`
  *    commit must be an object id, `job.base` must be an object id, and the withdraw patch path must be
- *    {@link patchPathFor} of its entry.
+ *    {@link patchPathFor} of its entry. A dropped entry is not vetted by `validateEntry`: its local commit must be an
+ *    object id and its patch path {@link dropPatchPathFor} of it.
  * 2. No commit is orphaned: `HEAD` is on `okf/local` or the followed branch, every commit it holds beyond the base is
  *    in `recorded`, and so is every one `okf/local` holds when `HEAD` is elsewhere (`CheckoutNotBuilt` otherwise).
  *    Backups an earlier run left under `okfit-settle/` are listed in `leftover`, never removed or applied again.
@@ -754,7 +795,8 @@ const resetIndex = (job: SettleJob, tip: string) =>
  *    executable bit or link target, never through a link); then, after those reads, one work-tree patch per path
  *    against `HEAD`; then the holdings again, which must not have changed (`CheckoutNotBuilt` otherwise). A path staged in one version and changed again in the work tree is carried as its work-tree
  *    version; the staged version is not kept.
- * 4. The withdrawn entry's change, read from the object store with no fetch (`entryPatch`), written under
+ * 4. The withdrawn entry's change, read from the object store with no fetch (`entryPatch`), and each dropped
+ *    entry's local commit (`commitPatch`), written under
  *    `<gitDir>/okfit-settle/` with `AtomicFile` confined to the git directory (a link, or a file where the directory
  *    goes, refuses, and the message says so).
  * 5. In a temporary worktree at `job.base` (no fetch, `withTreeAt`), each `keep` entry with a local commit is applied
@@ -807,6 +849,8 @@ export const rebuildCheckout = (
 						paths: yield* commitPaths(job, marked.localCommit, writable),
 					};
 		if (withdraw !== undefined) yield* saveWithdraw(job, withdraw);
+		const drops = plan.drops ?? [];
+		yield* saveDrops(job, drops);
 		const built = yield* buildSide(job, plan.keep);
 		const onFollowed = built.localCommits.length === 0 && marked === undefined;
 		const { regenerated, target } = yield* checkBeforeSwitch(job, snapshot, built, onFollowed, writable);
@@ -831,6 +875,7 @@ export const rebuildCheckout = (
 			onFollowed,
 			saved: [
 				...(withdraw === undefined ? [] : [savedName(job, withdraw.patchPath)]),
+				...drops.map((drop) => savedName(job, drop.patchPath)),
 				...(kept === undefined ? [] : [savedName(job, kept)]),
 			].sort(),
 			unapplied: applied.unappliedPaths,

@@ -28,14 +28,27 @@ export interface SettleOptions {
 	readonly lockHeld?: boolean;
 	/** A token to use before `GH_TOKEN`, `GITHUB_TOKEN` and `gh auth token`, as submit takes one. */
 	readonly token?: Option.Option<Redacted.Redacted<string>>;
+	/**
+	 * In-flight entries to forget, foreground only (any other mode is `Refused` `drop-needs-foreground`): a topic,
+	 * matched exactly, or `#<n>` (the entry's position in the record, from 1, as a report names an entry whose topic is
+	 * not a topic). Their pull requests and the remote are never touched.
+	 */
+	readonly drop?: ReadonlyArray<string>;
 }
 
 /**
- * What settle did, or found, for one in-flight entry. `topic` is the entry's topic when it is one, else `"entry"`;
- * `pr` is its pull request number, `0` when the record holds none. `reason` is always okfit's own fixed text, never
- * text from the record or GitHub; `check` is a required check's name through `checkName`. `Withdrawn.patch` is
- * relative to the checkout's git directory. `Failed` with an empty `topic` is a failure of the whole checkout after
- * its preflight (the fetch of the followed branch, say).
+ * What settle did, or found, for one in-flight entry. `topic` is the entry's topic when it is one, else `#<n>`, its
+ * position in the record from 1 (what `drop` takes); `pr` is its pull request number, `0` when the record holds none.
+ * `Failed` with an empty `topic` is a failure of the whole checkout after its preflight (the fetch of the followed
+ * branch, say). `Withdrawn.patch` and `Dropped.patch` are relative to the checkout's git directory.
+ *
+ * @remarks
+ * What is safe to print where a model reads it: `_tag`, `topic`, `pr`, `on`, `action`, `operation`, `reason` (always
+ * one of okfit's own fixed phrases, never text from the record or GitHub), `check` (a required check's name through
+ * `checkName`: one line, at most 80 characters, control and format characters replaced), and the path lists, each
+ * path printable. `Failed.message` is not: it is diagnostic text for a person, and for a git failure it is the kit's
+ * command error text (the redacted command and the line of stderr git, ssh or the remote server wrote), so it may hold
+ * text the remote controls. Never put it on a line delivered to a model.
  *
  * @public
  */
@@ -64,20 +77,34 @@ export type SettleOutcome =
 			readonly pr: number;
 			readonly action: "land" | "resolve" | "withdraw" | "sign";
 	  }
-	| { readonly _tag: "Failed"; readonly topic: string; readonly operation: string; readonly message: string };
+	| { readonly _tag: "Failed"; readonly topic: string; readonly operation: string; readonly message: string }
+	| { readonly _tag: "Dropped"; readonly topic: string; readonly patch: Option.Option<string> };
+
+/**
+ * Why settle refused a checkout: submit's preflight codes, and `drop-needs-foreground` (a `drop` outside a foreground
+ * run).
+ *
+ * @public
+ */
+export type SettleRefusalCode = SubmitRefusal["code"] | "drop-needs-foreground";
 
 /**
  * What settle came to for one checkout.
  *
  * @remarks
- * `Settled` holds one outcome per in-flight entry, and per checkout: `behind`, the commits the fetched followed branch
- * has beyond the checkout's `HEAD`; `pinDrift`, whether the checkout's `HEAD` differs from the gitlink the consumer's
- * index records (false when it records none); `onFollowed`, whether the checkout is on its followed branch;
- * `conflicted`, the paths the record lists as holding conflict markers settle wrote; and, from the checkout moves,
- * `saved` (patch files this run kept under the git directory, relative to it), `unapplied` (paths whose edit okfit
- * could not confirm is fully in the working tree: saved, check it), `leftover` (backups earlier runs left, never
- * removed) and `overwrittenGenerated` (generated files whose working edits the move replaced). `Busy`: another run
- * holds the checkout's lock, nothing changed. `Refused`: submit's preflight refused the checkout, with submit's code.
+ * `Settled` holds one outcome per in-flight entry, in record order, and per checkout: `behind`, the commits the
+ * fetched followed branch has beyond the checkout's `HEAD`; `pinDrift`, whether the checkout's `HEAD` differs from the
+ * gitlink the consumer's index records (false when it records none); `onFollowed`, whether the checkout is on its
+ * followed branch; `conflicted`, the paths the record lists as holding conflict markers settle wrote; and, from the
+ * checkout moves, `saved` (patch files this run kept under the git directory, relative to it), `unapplied` (paths
+ * whose edit okfit could not confirm is fully in the working tree: saved, check it), `leftover` (backups earlier runs
+ * left, never removed) and `overwrittenGenerated` (generated files whose working edits the move replaced). `Busy`:
+ * another run holds the checkout's lock, nothing changed. `Refused`: the checkout was refused, with submit's preflight
+ * code or `drop-needs-foreground`.
+ *
+ * Safe to print where a model reads it: every field but `Refused.message` and each outcome's `Failed.message` (see
+ * {@link SettleOutcome}): `checkout` (the consumer's own name for it), `behind`, `pinDrift`, `onFollowed`, `code` and
+ * the path lists. `Refused.message` is diagnostic text for a person, like `Failed.message`.
  *
  * @public
  */
@@ -99,7 +126,7 @@ export type SettleReport =
 	| {
 			readonly _tag: "Refused";
 			readonly checkout: string;
-			readonly code: SubmitRefusal["code"];
+			readonly code: SettleRefusalCode;
 			readonly message: string;
 	  };
 
@@ -108,6 +135,9 @@ export const REASONS = {
 	conflict: "the change conflicts with the followed branch; the clashing files hold conflict markers",
 	notCarried: "the change no longer applies on the followed branch; the clashing files hold conflict markers",
 	repairCap: "the pull request was repaired 3 times, okfit's limit, so okfit leaves it for a person",
+	requeueCap: "okfit asked GitHub to merge this pull request again 3 times, its limit, so okfit leaves it for a person",
+	blocked:
+		"another in-flight entry in this checkout is invalid, so settle will not move the checkout; drop it with okfit bundles settle --drop, then run settle again",
 	foreign: "the branch holds a commit okfit did not push",
 	noCommit: "the in-flight entry has no recorded commit okfit pushed, so okfit never rewrites its branch",
 	invalid: "the change does not validate on the new base",

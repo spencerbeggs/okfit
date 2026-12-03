@@ -16,6 +16,10 @@ export interface Ledger {
 	readonly live: () => ReadonlyArray<number>;
 	readonly file: () => InFlightFile;
 	readonly update: (index: number, entry: InFlightEntry) => Effect.Effect<void, InFlightRecordError>;
+	/** Several updates as one write. */
+	readonly updateAll: (
+		changes: ReadonlyArray<readonly [index: number, entry: InFlightEntry]>,
+	) => Effect.Effect<void, InFlightRecordError>;
 	readonly remove: (index: number) => Effect.Effect<void, InFlightRecordError>;
 	/** Adds paths to the record's top-level `conflicted` list (a union, sorted). */
 	readonly addConflicted: (paths: ReadonlyArray<string>) => Effect.Effect<void, InFlightRecordError>;
@@ -39,6 +43,12 @@ export const makeLedger = (gitDir: string, initial: InFlightFile, write: boolean
 			update: (index, entry) =>
 				Effect.suspend(() => {
 					slots[index] = entry;
+					return persist;
+				}),
+			updateAll: (changes) =>
+				Effect.suspend(() => {
+					if (changes.length === 0) return Effect.void;
+					for (const [index, entry] of changes) slots[index] = entry;
 					return persist;
 				}),
 			remove: (index) =>

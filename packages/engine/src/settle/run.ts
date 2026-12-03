@@ -1,16 +1,17 @@
+import type { GitCommandError, NotARepositoryError, UnknownRefError } from "@effected/git";
 import { Git, GitRef } from "@effected/git";
 import { GitHubClient, PullRequest, Repo } from "@effected/github";
 import { Context, Effect, Option, Path, Result } from "effect";
 import type { BundleSet, CheckoutEntry } from "../config/set.js";
-import { MountGitError } from "../mounts/plumbing.js";
+import type { MountGitError } from "../mounts/plumbing.js";
 import { UnknownCheckoutError } from "../mounts/run.js";
 import { OBJECT_ID, inCheckout, printable } from "../submit/edits.js";
 import { SubmitGitHub } from "../submit/github.js";
-import type { InFlightFile } from "../submit/inflight.js";
+import type { InFlightEntry, InFlightFile, InFlightRecordError } from "../submit/inflight.js";
 import { InFlightRecord } from "../submit/inflight.js";
 import { withCheckoutLock } from "../submit/lock.js";
 import type { SubmitPolicy } from "../submit/policy.js";
-import { SubmitRefusal, policyOf } from "../submit/policy.js";
+import { SubmitRefusal, isTopic, policyOf } from "../submit/policy.js";
 import { NOT_CANDIDATE, checkoutOrigin, followedOf, githubSession, scrubber } from "../submit/preflight.js";
 import { githubRepoRef } from "../submit/rules.js";
 import type { Signing } from "../submit/signing.js";
@@ -18,10 +19,10 @@ import { resolveSigning } from "../submit/signing.js";
 import type { SettleJob } from "./change.js";
 import { fetchTip } from "./change.js";
 import type { SettleRun, Step } from "./entry.js";
-import { settleEntry, shownTopic } from "./entry.js";
+import { invalidReason, settleEntry, shownTopic } from "./entry.js";
 import { makeLedger } from "./ledger.js";
-import { runMoves } from "./moves.js";
-import type { SettleOptions, SettleOutcome, SettleReport } from "./outcome.js";
+import { checkoutMoves } from "./moves.js";
+import type { SettleOptions, SettleOutcome, SettleRefusalCode, SettleReport } from "./outcome.js";
 
 /**
  * Whether a background (`remote-only`) settle may make a signed repair commit: `[settle] sign_in_background` of the
@@ -37,22 +38,33 @@ const DEFAULT_SIGN_TIMEOUT_MILLIS = 30_000;
 /** The submit refusals that mean the checkout's own git config was refused: its record is not read. */
 const CONFIG_REFUSED = new Set<string>(["untrusted-config", "local-remote"]);
 
-/** A failure as an outcome's operation and message: okfit's own text, scrubbed; GitHub's text never. */
-const failure = (topic: string, scrub: (text: string) => string, error: unknown): SettleOutcome => {
-	const tagged = error as { readonly _tag?: unknown; readonly operation?: unknown; readonly message?: unknown };
-	const tag = typeof tagged._tag === "string" ? tagged._tag : "unknown";
-	if (tag === "GitHubError" || tag === "GitHubGraphQLError") {
-		return { _tag: "Failed", topic, operation: "github", message: "a GitHub request failed" };
+/** What a settle step can fail with: an entry's remote half, or the checkout's own steps after its preflight. */
+type SettleFailure =
+	| Effect.Error<ReturnType<typeof settleEntry>>
+	| Effect.Error<ReturnType<typeof checkoutOrigin>>
+	| Effect.Error<ReturnType<typeof followedOf>>
+	| InFlightRecordError
+	| MountGitError
+	| GitCommandError
+	| NotARepositoryError
+	| UnknownRefError;
+
+/**
+ * A failure as an outcome's operation and message: `operation` names the step (a `MountGitError`'s own, a refusal's
+ * code, else the error's tag); `message` is diagnostic text, scrubbed and printable, never GitHub's own text.
+ */
+const failure = (topic: string, scrub: (text: string) => string, error: SettleFailure): SettleOutcome => {
+	switch (error._tag) {
+		case "GitHubError":
+		case "GitHubGraphQLError":
+			return { _tag: "Failed", topic, operation: "github", message: "a GitHub request failed" };
+		case "SubmitRefusal":
+			return { _tag: "Failed", topic, operation: error.code, message: printable(scrub(error.message)) };
+		case "MountGitError":
+			return { _tag: "Failed", topic, operation: error.operation, message: printable(scrub(error.message)) };
+		default:
+			return { _tag: "Failed", topic, operation: error._tag, message: printable(scrub(error.message)) };
 	}
-	if (error instanceof SubmitRefusal) {
-		return { _tag: "Failed", topic, operation: error.code, message: printable(scrub(error.message)) };
-	}
-	return {
-		_tag: "Failed",
-		topic,
-		operation: error instanceof MountGitError ? error.operation : tag,
-		message: printable(scrub(String(tagged.message ?? tag))),
-	};
 };
 
 /** Whether the checkout's `HEAD` differs from the gitlink the consumer's index records for it (none: no drift). */
@@ -112,7 +124,7 @@ export const settleCheckouts = Effect.fn("okfit/settle/settleCheckouts")(functio
 		Effect.gen(function* () {
 			const name = checkout.name;
 			const dir = checkout.real ?? checkout.path;
-			const refused = (code: SubmitRefusal["code"], message: string) =>
+			const refused = (code: SettleRefusalCode, message: string) =>
 				Option.some<SettleReport>({ _tag: "Refused", checkout: name, code, message });
 
 			const decided = policyOf(checkout, set.config);
@@ -132,6 +144,12 @@ export const settleCheckouts = Effect.fn("okfit/settle/settleCheckouts")(functio
 			const offline = yield* record.read(gitDir);
 			if (offline.entries.length === 0) return Option.none<SettleReport>();
 			if (Result.isFailure(decided)) return refused(decided.failure.code, decided.failure.message);
+			if ((options.drop ?? []).length > 0 && options.mode !== "foreground") {
+				return refused(
+					"drop-needs-foreground",
+					"dropping an in-flight entry changes the checkout, so it runs only in a foreground settle",
+				);
+			}
 			if (Result.isFailure(origin)) {
 				const error = origin.failure;
 				return error instanceof SubmitRefusal
@@ -154,7 +172,7 @@ export const settleCheckouts = Effect.fn("okfit/settle/settleCheckouts")(functio
 				Repo.provide(repo.value),
 			);
 			const locked =
-				options.lockHeld === true || options.mode === "check"
+				options.lockHeld === true
 					? body
 					: withCheckoutLock(gitDir, body).pipe(
 							Effect.catchTag("CheckoutBusy", () =>
@@ -248,25 +266,46 @@ const settleLocked = (set: BundleSet, checkout: CheckoutEntry, prepared: Prepare
 			),
 		};
 		const recorded = new Set(file.entries.map((entry) => entry.localCommit).filter((commit) => commit !== ""));
+		const invalid = new Set(
+			file.entries.flatMap((entry, index) => (Option.isSome(invalidReason(job, entry)) ? [index] : [])),
+		);
+		const moves = options.mode === "foreground" ? checkoutMoves(run, recorded, invalid) : undefined;
 
-		// The remote half of every entry, each on its own: a typed failure is that entry's outcome.
-		const steps: ReadonlyArray<Step> = yield* Effect.forEach(file.entries, (entry, index) =>
-			settleEntry(run, index).pipe(
-				Effect.catch((error) =>
-					Effect.succeed<Step>({ _tag: "Done", outcome: failure(shownTopic(entry), scrub, error) }),
+		// Drops first, so a following move can run: a topic matched exactly, or `#<n>` by position.
+		const drops = new Set(
+			(options.drop ?? []).flatMap((name) =>
+				file.entries.flatMap((entry, index) =>
+					(isTopic(entry.topic) && entry.topic === name) || name === `#${index + 1}` ? [index] : [],
 				),
 			),
 		);
-		const moves = options.mode === "foreground" ? yield* runMoves(run, steps, recorded) : undefined;
+		if (moves !== undefined) yield* moves.drop([...drops].sort((a, b) => a - b));
+
+		// The remote half of every other entry, each on its own: a typed failure is that entry's outcome.
+		const steps = new Map<number, Step>();
+		for (const index of run.ledger.live()) {
+			if (drops.has(index)) continue;
+			const entry = file.entries[index] as InFlightEntry;
+			steps.set(
+				index,
+				yield* settleEntry(run, index).pipe(
+					Effect.catch((error) =>
+						Effect.succeed<Step>({ _tag: "Done", outcome: failure(shownTopic(entry, index), scrub, error) }),
+					),
+				),
+			);
+		}
+		if (moves !== undefined) yield* moves.run([...steps.values()]);
+		const movedTo = moves?.done();
 		const outcomes = file.entries.map((entry, index): SettleOutcome => {
-			const step = steps[index];
-			const moved = moves?.outcomes.get(index);
+			const moved = movedTo?.outcomes.get(index);
 			if (moved !== undefined) return moved;
+			const step = steps.get(index);
 			if (step?._tag === "Done") return step.outcome;
 			// Unreachable: a move step comes only from a foreground run, and every move reports for each of its entries.
 			return {
 				_tag: "Failed",
-				topic: shownTopic(entry),
+				topic: shownTopic(entry, index),
 				operation: "checkout",
 				message: "settle did not move the checkout",
 			};
@@ -290,9 +329,9 @@ const settleLocked = (set: BundleSet, checkout: CheckoutEntry, prepared: Prepare
 			pinDrift: yield* pinDriftOf(set, checkout, head),
 			onFollowed: Option.getOrUndefined(branch) === followed,
 			conflicted: run.ledger.file().conflicted.map(printable),
-			saved: moves?.saved ?? [],
-			unapplied: moves?.unapplied ?? [],
-			leftover: moves?.leftover ?? [],
-			overwrittenGenerated: moves?.overwrittenGenerated ?? [],
+			saved: movedTo?.saved ?? [],
+			unapplied: movedTo?.unapplied ?? [],
+			leftover: movedTo?.leftover ?? [],
+			overwrittenGenerated: movedTo?.overwrittenGenerated ?? [],
 		});
 	});
