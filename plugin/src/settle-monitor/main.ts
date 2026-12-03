@@ -201,8 +201,15 @@ export const monitor = async (options: MonitorOptions): Promise<void> => {
 				Math.min(callMs, 30_000),
 				stop,
 			);
-			const checkouts = context?.status === 0 ? checkoutsOf(parse(context.stdout), projectDir) : [];
-			if (!stop.aborted && checkouts.some((checkout) => hasInFlight(checkout.dir))) {
+			const document = context?.status === 0 ? parse(context.stdout) : undefined;
+			// `undefined` is a context call that failed or timed out: it says nothing about what is in flight, so the
+			// previous poll's state stands (resetting it would print every line again on the next good tick).
+			const checkouts = isRecord(document) ? checkoutsOf(document, projectDir) : undefined;
+			if (stop.aborted) return;
+			if (checkouts === undefined) {
+				failures++;
+				wait = waitAfter(idleMs, failures);
+			} else if (checkouts.some((checkout) => hasInFlight(checkout.dir))) {
 				const ran = await runBounded(
 					cli,
 					["bundles", "settle", "--remote-only", "--format", "json"],

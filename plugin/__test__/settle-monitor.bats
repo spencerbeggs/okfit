@@ -172,6 +172,68 @@ _mon() { # ticks [VAR=value...]
 	[ "$output" = "okfit: okfit could not settle fix-a in kb; run okfit bundles settle kb" ]
 }
 
+@test "a context call that fails now and then does not make a line print again" {
+	_entry_record
+	_stub_settle "$(_doc '[{"status":"needs-foreground","topic":"fix-a","pr":7,"action":"land"}]')"
+	# Every second `context` call fails.
+	cat >"$STUB_DIR/okfit-flaky" <<STUB
+#!/bin/bash
+if [ "\$1" = context ]; then
+	echo x >>"$STUB_DIR/context-calls"
+	[ \$(( \$(wc -l <"$STUB_DIR/context-calls") % 2 )) = 0 ] && exit 3
+fi
+exec "$STUB_DIR/okfit" "\$@"
+STUB
+	chmod +x "$STUB_DIR/okfit-flaky"
+	run_monitor claude settle --ticks 8 --timeout 20 OKFIT_CLI_CMD="$STUB_DIR/okfit-flaky" OKFIT_SETTLE_IDLE_MS=40 OKFIT_SETTLE_POLL_MS=40
+	assert_hook_exit 0
+	[ "$(wc -l <"$STUB_DIR/context-calls" | tr -d ' ')" -ge 8 ]
+	[ "$(_calls)" -ge 3 ]
+	[ "$output" = "okfit: the pull request for fix-a in kb merged (#7); run okfit bundles settle kb" ]
+}
+
+# _cwd_stub — an okfit whose `context` answers for the directory it runs in, as the real CLI does: the checkout is
+# found only from the project directory.
+_cwd_stub() {
+	cat >"$STUB_DIR/okfit-cwd" <<STUB
+#!/bin/bash
+if [ "\$1" = context ]; then
+	if [ -d "\$PWD/kb/.git" ]; then
+		jq -nc --arg root "\$PWD" --argjson cs '[$(_writable kb)]' '{schema:1,project_root:\$root,checkouts:\$cs}'
+	else
+		echo '{"schema":1,"project_root":"/nowhere","checkouts":[]}'
+	fi
+	exit 0
+fi
+exec "$STUB_DIR/okfit" "\$@"
+STUB
+	chmod +x "$STUB_DIR/okfit-cwd"
+}
+
+@test "the monitor uses CLAUDE_PROJECT_DIR when the host starts it in another directory" {
+	_entry_record
+	_cwd_stub
+	mkdir -p "$BATS_TEST_TMPDIR/elsewhere"
+	_stub_settle "$(_doc '[{"status":"repaired","topic":"fix-a","pr":7}]')"
+	run_monitor claude settle --ticks 2 --timeout 20 --cwd "$BATS_TEST_TMPDIR/elsewhere" OKFIT_CLI_CMD="$STUB_DIR/okfit-cwd" CLAUDE_PROJECT_DIR="$PROJECT" OKFIT_SETTLE_IDLE_MS=60 OKFIT_SETTLE_POLL_MS=60
+	assert_hook_exit 0
+	[ "$(_calls)" -ge 1 ]
+	[[ "$output" == "okfit: okfit rebuilt the pull request for fix-a in kb"* ]]
+}
+
+@test "without CLAUDE_PROJECT_DIR the monitor runs from the directory it was started in" {
+	_entry_record
+	_cwd_stub
+	mkdir -p "$BATS_TEST_TMPDIR/elsewhere"
+	_stub_settle "$(_doc '[{"status":"repaired","topic":"fix-a","pr":7}]')"
+	# Started elsewhere with no variable: no project there, so no checkout and no call.
+	run_monitor claude settle --ticks 2 --timeout 20 --cwd "$BATS_TEST_TMPDIR/elsewhere" OKFIT_CLI_CMD="$STUB_DIR/okfit-cwd" OKFIT_SETTLE_IDLE_MS=60 OKFIT_SETTLE_POLL_MS=60
+	[ "$(_calls)" = 0 ]
+	# Started in the project: it polls.
+	run_monitor claude settle --ticks 1 --timeout 20 --cwd "$PROJECT" OKFIT_CLI_CMD="$STUB_DIR/okfit-cwd" OKFIT_SETTLE_IDLE_MS=60 OKFIT_SETTLE_POLL_MS=60
+	[ "$(_calls)" = 1 ]
+}
+
 @test "OKFIT_HOOKS=off ends the monitor at once with no call" {
 	_entry_record
 	_mon 3 OKFIT_HOOKS=off

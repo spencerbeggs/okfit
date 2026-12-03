@@ -275,8 +275,13 @@ const monitor = async (options) => {
 				"--format",
 				"json"
 			], projectDir, env, Math.min(callMs, 3e4), stop);
-			const checkouts = context?.status === 0 ? checkoutsOf(parse(context.stdout), projectDir) : [];
-			if (!stop.aborted && checkouts.some((checkout) => hasInFlight(checkout.dir))) {
+			const document = context?.status === 0 ? parse(context.stdout) : void 0;
+			const checkouts = isRecord(document) ? checkoutsOf(document, projectDir) : void 0;
+			if (stop.aborted) return;
+			if (checkouts === void 0) {
+				failures++;
+				wait = waitAfter(idleMs, failures);
+			} else if (checkouts.some((checkout) => hasInFlight(checkout.dir))) {
 				const ran = await runBounded(cli, [
 					"bundles",
 					"settle",
