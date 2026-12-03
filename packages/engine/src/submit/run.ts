@@ -1,18 +1,26 @@
-import { Git, GitCommandError, GitRemote, NonFastForwardError } from "@effected/git";
+import { Git, GitCommandError, NonFastForwardError } from "@effected/git";
 import { GitHubClient, PullRequest, Repo } from "@effected/github";
 import { refusedRepositoryKeys } from "@okfit/profiles";
-import { Context, DateTime, Effect, Layer, Option, Path, Redacted, Result } from "effect";
+import type { Redacted } from "effect";
+import { Context, DateTime, Effect, Option, Path, Result } from "effect";
 import type { BundleSet, CheckoutEntry } from "../config/set.js";
-import { MountGitError, refusedConfigKeys, sameRemoteOf } from "../mounts/plumbing.js";
-import { UnknownCheckoutError, fetchUrl } from "../mounts/run.js";
+import { MountGitError } from "../mounts/plumbing.js";
+import { UnknownCheckoutError } from "../mounts/run.js";
 import { ReplayConflict, collectEdits, inCheckout as untrusted, untrustedConfigMessage } from "./edits.js";
-import { followedOffline } from "./followed.js";
 import type { PullRequestStanding } from "./github.js";
-import { SubmitGitHub, classify, isPublicRepository, resolveToken } from "./github.js";
+import { SubmitGitHub, classify, isPublicRepository } from "./github.js";
 import type { InFlightEntry } from "./inflight.js";
 import { InFlightRecord } from "./inflight.js";
 import type { SubmitPolicy } from "./policy.js";
 import { SubmitRefusal, isTopic, matchesNeedsApproval, policyOf } from "./policy.js";
+import {
+	LOCAL_REMOTE_MESSAGE,
+	NOT_CANDIDATE,
+	checkoutOrigin,
+	followedOf,
+	githubSession,
+	scrubber,
+} from "./preflight.js";
 import type { Publish } from "./publish.js";
 import {
 	LOCAL_BRANCH,
@@ -105,9 +113,6 @@ export type SubmitOutcome =
 	| { readonly _tag: "Invalid"; readonly checkout: string; readonly verdict: TreeVerdict }
 	| { readonly _tag: "Failed"; readonly checkout: string; readonly operation: string; readonly message: string };
 
-/** Policy refusals that only say "not a submit candidate": skipped, not refused, when no checkout is named. */
-const NOT_CANDIDATE = new Set<string>(["invalid", "not-present", "unmanaged", "read-only"]);
-
 /** A stopped preflight: an outcome to report as it is. */
 class Stop {
 	constructor(readonly outcome: SubmitOutcome) {}
@@ -117,19 +122,6 @@ const stop = (outcome: SubmitOutcome) => Effect.fail(new Stop(outcome));
 
 const refused = (checkout: string, code: SubmitRefusal["code"], message: string) =>
 	stop({ _tag: "Refused", checkout, code, message });
-
-/**
- * The branch a checkout follows on `origin`, resolved before the checkout moves: what {@link followedOffline} finds,
- * else the remote's `HEAD` at the URL as written.
- */
-const followedOf = (checkout: CheckoutEntry, dir: string, url: string) =>
-	Effect.gen(function* () {
-		const local = yield* followedOffline(checkout, dir);
-		if (Option.isSome(local)) return local.value;
-		const git = yield* Git;
-		const remote = yield* git.remoteHead(dir, url);
-		return Option.match(remote, { onNone: () => "", onSome: (ref) => ref.replace(/^refs\/heads\//, "") });
-	}).pipe(untrusted);
 
 /** The in-flight entries with their pull request's standing, merged and closed ones included. */
 const refresh = (entries: ReadonlyArray<InFlightEntry>) =>
@@ -243,19 +235,6 @@ const localState = (dir: string, followed: string, live: ReadonlyArray<InFlightE
 		return { on, refusal: Option.none<string>() };
 	}).pipe(untrusted);
 
-/** Messages a caller reads never carry a credential-bearing URL, the token, or the checkout's own path. */
-const scrubber =
-	(dir: string, token: () => Option.Option<Redacted.Redacted<string>>) =>
-	(text: string): string => {
-		let out = GitRemote.redactText(text).split(dir).join("<checkout>");
-		const value = token();
-		if (Option.isSome(value)) out = out.split(Redacted.value(value.value)).join("<token>");
-		return out;
-	};
-
-const LOCAL_REMOTE_MESSAGE =
-	"the checkout's origin is not a network remote (a repository on this machine, or a helper transport); okfit submits only to a network remote, because a push to a local repository runs its own hooks";
-
 /** The outcome for a failure that got past the preflight: a typed error of a step, never a defect. */
 const outcomeOf = (
 	checkout: string,
@@ -365,19 +344,8 @@ export const submitCheckouts = Effect.fn("okfit/submit/submitCheckouts")(functio
 				);
 
 	// One token and one client per run, asked for by the first checkout that needs them.
-	let token: Option.Option<Result.Result<Redacted.Redacted<string>, SubmitRefusal>> = Option.none();
-	let services: Option.Option<Context.Context<GitHubClient | PullRequest>> = Option.none();
-	const tokenValue = () =>
-		Option.flatMap(token, (result) => (Result.isSuccess(result) ? Option.some(result.success) : Option.none()));
-	const tokenFor = Effect.suspend(() =>
-		Option.isSome(token) ? Effect.succeed(token.value) : Effect.result(resolveToken(options.token)),
-	).pipe(Effect.tap((result) => Effect.sync(() => (token = Option.some(result)))));
-	const servicesFor = (value: Redacted.Redacted<string>) =>
-		Option.isSome(services)
-			? Effect.succeed(services.value)
-			: Layer.buildWithScope(access.connect(value), scope).pipe(
-					Effect.tap((context) => Effect.sync(() => (services = Option.some(context)))),
-				);
+	const session = githubSession(options.token, access, scope);
+	const tokenValue = session.tokenValue;
 
 	const submitOne = (checkout: CheckoutEntry) =>
 		Effect.gen(function* () {
@@ -397,37 +365,7 @@ export const submitCheckouts = Effect.fn("okfit/submit/submitCheckouts")(functio
 					deferred = Option.some(refusal);
 				}
 
-				const keys = yield* refusedConfigKeys(dir).pipe(untrusted);
-				// `remote.origin.url` is on okfit's own list, so refused alone it is the kit's network-only rule: the origin
-				// is a local path, a `file://` URL or a helper transport.
-				if (keys.length > 0 && keys.every((key) => key.toLowerCase() === "remote.origin.url")) {
-					return yield* refused(name, "local-remote", LOCAL_REMOTE_MESSAGE);
-				}
-				if (keys.length > 0) {
-					return yield* refused(name, "untrusted-config", untrustedConfigMessage(keys));
-				}
-				const origin = yield* git.remoteUrl(dir, { asWritten: true }).pipe(untrusted);
-				const expected = fetchUrl(checkout, (relative) => path.resolve(set.projectRoot, relative));
-				if (Option.isNone(origin) || !(yield* sameRemoteOf(origin.value, expected))) {
-					return yield* refused(
-						name,
-						"origin-mismatch",
-						`the checkout's origin is not the repository it is declared as (${checkout.repo})`,
-					);
-				}
-				const url = origin.value;
-				// The kit refuses a local origin first (the key check above); this stays as defence in depth.
-				if (Option.isSome(Option.flatMap(GitRemote.parse(url), GitRemote.localPath))) {
-					return yield* refused(name, "local-remote", LOCAL_REMOTE_MESSAGE);
-				}
-				const operation = yield* git.operationInProgress(dir).pipe(untrusted);
-				if (Option.isSome(operation)) {
-					return yield* refused(
-						name,
-						"mid-operation",
-						`the checkout is in the middle of a ${operation.value}; finish or abort it first`,
-					);
-				}
+				const url = yield* checkoutOrigin(set, checkout, dir);
 
 				const edits = yield* collectEdits(checkout, set);
 				notCarried = edits.notCarried;
@@ -497,7 +435,7 @@ export const submitCheckouts = Effect.fn("okfit/submit/submitCheckouts")(functio
 				}
 				const repo = githubRepoRef(checkout.repo);
 				// Only a GitHub repository needs a token: its pull requests, and the live rules check.
-				const resolvedToken = Option.isSome(repo) ? yield* tokenFor : Result.fail(undefined);
+				const resolvedToken = Option.isSome(repo) ? yield* session.token : Result.fail(undefined);
 				if (policy.flow === "pull-request") {
 					if (Option.isNone(repo)) {
 						return yield* refused(
@@ -511,7 +449,7 @@ export const submitCheckouts = Effect.fn("okfit/submit/submitCheckouts")(functio
 					}
 				}
 				const context = Result.isSuccess(resolvedToken)
-					? Option.some(yield* servicesFor(resolvedToken.success))
+					? Option.some(yield* session.services(resolvedToken.success))
 					: Option.none<Context.Context<GitHubClient | PullRequest>>();
 				if (Option.isSome(context)) {
 					const rules = yield* readRules(checkout.repo, followed, { policy }).pipe(

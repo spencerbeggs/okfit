@@ -7,11 +7,13 @@ import { GitFixture } from "@effected/git/testing";
 import type { PullRequest } from "@effected/github";
 import { PullRequestInfo, Repo, RepoRef } from "@effected/github";
 import type { Layer } from "effect";
-import { Effect, Option } from "effect";
+import { Effect, Option, Redacted } from "effect";
 import type { SettleJob } from "../../src/settle/change.js";
+import type { SettleMode, SettleOptions } from "../../src/settle/index.js";
+import { settleCheckouts } from "../../src/settle/index.js";
 import { rebuildEntry } from "../../src/settle/rebuild.js";
 import type { InFlightEntry } from "../../src/submit/index.js";
-import { submitCheckouts } from "../../src/submit/index.js";
+import { InFlightRecord, submitCheckouts } from "../../src/submit/index.js";
 import type { SubmitPolicy } from "../../src/submit/policy.js";
 import type { Signing } from "../../src/submit/signing.js";
 import type { fakeGitHub, makeWorld } from "./submitWorld.js";
@@ -373,3 +375,57 @@ export const pushBytes = (
 			yield* GitFixture.git(world.checkout, ["reset", "-q", "--hard", "refs/remotes/origin/main"]);
 		}
 	});
+
+/** The injected token every settle test runs with: it must never appear in a report. */
+export const SETTLE_TOKEN = "settle-test-token-0123456789";
+
+/** Settle options for `mode`: every checkout, background signing on, the injected token. */
+export const settleOptions = (mode: SettleMode, over: Partial<SettleOptions> = {}): SettleOptions => ({
+	names: [],
+	mode,
+	signInBackground: true,
+	token: Option.some(Redacted.make(SETTLE_TOKEN)),
+	...over,
+});
+
+/** Runs `settleCheckouts` over the world's set against the fake GitHub. */
+export const settleIn = (
+	world: SettleWorld,
+	github: SettleGitHub,
+	mode: SettleMode,
+	over: Partial<SettleOptions> = {},
+) =>
+	Effect.gen(function* () {
+		return yield* settleCheckouts(yield* world.set, settleOptions(mode, over));
+	}).pipe(Effect.provide(github.layer));
+
+/** Writes the checkout's in-flight record as `entries` (and `conflicted`), through the record service. */
+export const writeRecord = (
+	world: SettleWorld,
+	entries: ReadonlyArray<InFlightEntry>,
+	conflicted: ReadonlyArray<string> = [],
+) =>
+	Effect.gen(function* () {
+		const record = yield* InFlightRecord;
+		yield* record.write(join(world.checkout, ".git"), { entries, conflicted });
+	});
+
+/** The checkout's in-flight record as the service reads it. */
+export const readRecord = (world: SettleWorld) =>
+	Effect.gen(function* () {
+		const record = yield* InFlightRecord;
+		return yield* record.read(join(world.checkout, ".git"));
+	});
+
+/** The record file's raw text, `undefined` when there is none. */
+export const recordText = (world: SettleWorld): string | undefined => {
+	try {
+		return readFileSync(join(world.checkout, ".git", "okfit-submit.json"), "utf8");
+	} catch {
+		return undefined;
+	}
+};
+
+/** Brings the checkout's `refs/remotes/origin/main` up to the remote, as settle's own fetch would. */
+export const fetchMain = (world: SettleWorld) =>
+	GitFixture.git(world.checkout, ["fetch", "-q", world.remote.path, "+refs/heads/main:refs/remotes/origin/main"]);

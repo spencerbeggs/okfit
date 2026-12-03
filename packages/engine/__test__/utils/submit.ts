@@ -82,10 +82,17 @@ export const fakePulls = () => {
 	const pulls = new Map<number, FakePull>();
 	const calls: Array<string> = [];
 	const autoMerge: Array<{ readonly number: number; readonly method: string }> = [];
-	const control: { failUpsert: number; next: number; onUpsert: Effect.Effect<void> | undefined } = {
+	const control: {
+		failUpsert: number;
+		next: number;
+		onUpsert: Effect.Effect<void> | undefined;
+		/** Pull request numbers whose `get` fails typed, with text GitHub controls. */
+		failGet: Set<number>;
+	} = {
 		failUpsert: 0,
 		next: 1,
 		onUpsert: undefined,
+		failGet: new Set(),
 	};
 	const record = (name: string) => Effect.sync(() => calls.push(name));
 	const missing = (number: number) => Effect.die(`no pull request #${number} in the fake`);
@@ -123,6 +130,9 @@ export const fakePulls = () => {
 			record("get").pipe(
 				Effect.andThen(
 					Effect.suspend(() => {
+						if (control.failGet.has(number)) {
+							return Effect.fail(GitHubError.rejected("PullRequest.get", 502, "GITHUB-CONTROLLED TEXT"));
+						}
 						const pull = pulls.get(number);
 						return pull === undefined ? missing(number) : Effect.succeed(pull.info);
 					}),

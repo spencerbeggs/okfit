@@ -249,6 +249,8 @@ export { BundleSession } from "./session/BundleSession.js";
 export { conceptFor } from "./session/concept.js";
 export type { DiagnosticsByFile } from "./session/diff.js";
 export { withFallbackRange } from "./session/range.js";
+export type { SettleMode, SettleOptions, SettleOutcome, SettleReport } from "./settle/index.js";
+export { settleCheckouts, signInBackground } from "./settle/index.js";
 export type { StaleRunOptions, StaleRunResult } from "./stale/run.js";
 export { runStale } from "./stale/run.js";
 export type {

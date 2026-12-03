@@ -48,8 +48,10 @@ export interface ValidEntry {
  * Whether a branch pattern puts okfit's branches under a namespace: before the first `{topic}` it has a literal,
  * non-empty prefix that holds no placeholder and ends in `/` (`okf/{topic}`). Without one (`{topic}`, `rel{topic}`) a
  * record's topic could spell any branch, so settle, which force-pushes, refuses.
+ *
+ * @internal
  */
-const hasNamespace = (pattern: string): boolean => {
+export const hasNamespace = (pattern: string): boolean => {
 	const at = pattern.indexOf("{topic}");
 	if (at < 1) return false;
 	const prefix = pattern.slice(0, at);

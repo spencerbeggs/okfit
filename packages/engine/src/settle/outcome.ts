@@ -1,0 +1,135 @@
+import type { Redacted } from "effect";
+import { Option } from "effect";
+import type { SubmitRefusal } from "../submit/policy.js";
+
+/**
+ * How far a settle run may go. `foreground` does everything; `remote-only` (what the monitor runs) never changes the
+ * checkout's files, index, `HEAD` or branches, but may fetch, push under the lease, request auto-merge and write the
+ * in-flight record; `check` only reads: no push, no auto-merge request, no record write and no checkout change.
+ *
+ * @public
+ */
+export type SettleMode = "foreground" | "remote-only" | "check";
+
+/**
+ * What `settleCheckouts` asks for.
+ *
+ * @public
+ */
+export interface SettleOptions {
+	/** The checkouts to settle; empty means every managed, writable, present one with something in flight. */
+	readonly names: ReadonlyArray<string>;
+	readonly mode: SettleMode;
+	/** Whether a `remote-only` run may make a signed repair commit (`[settle] sign_in_background`, see `signInBackground`). */
+	readonly signInBackground: boolean;
+	/** How long the signing program may take for one repair commit. Default 30 000. */
+	readonly signTimeoutMillis?: number;
+	/** The caller (submit) already holds the checkout's lock: settle does not take it again. */
+	readonly lockHeld?: boolean;
+	/** A token to use before `GH_TOKEN`, `GITHUB_TOKEN` and `gh auth token`, as submit takes one. */
+	readonly token?: Option.Option<Redacted.Redacted<string>>;
+}
+
+/**
+ * What settle did, or found, for one in-flight entry. `topic` is the entry's topic when it is one, else `"entry"`;
+ * `pr` is its pull request number, `0` when the record holds none. `reason` is always okfit's own fixed text, never
+ * text from the record or GitHub; `check` is a required check's name through `checkName`. `Withdrawn.patch` is
+ * relative to the checkout's git directory. `Failed` with an empty `topic` is a failure of the whole checkout after
+ * its preflight (the fetch of the followed branch, say).
+ *
+ * @public
+ */
+export type SettleOutcome =
+	| { readonly _tag: "Landed"; readonly topic: string; readonly pr: number }
+	| { readonly _tag: "Repaired"; readonly topic: string; readonly pr: number }
+	| { readonly _tag: "Requeued"; readonly topic: string; readonly pr: number }
+	| {
+			readonly _tag: "Waiting";
+			readonly topic: string;
+			readonly pr: number;
+			readonly on: "queue" | "checks" | "approval";
+	  }
+	| {
+			readonly _tag: "NeedsResolution";
+			readonly topic: string;
+			readonly pr: number;
+			readonly reason: string;
+			readonly paths: ReadonlyArray<string>;
+			readonly check: Option.Option<string>;
+	  }
+	| { readonly _tag: "Withdrawn"; readonly topic: string; readonly pr: number; readonly patch: string }
+	| {
+			readonly _tag: "NeedsForeground";
+			readonly topic: string;
+			readonly pr: number;
+			readonly action: "land" | "resolve" | "withdraw" | "sign";
+	  }
+	| { readonly _tag: "Failed"; readonly topic: string; readonly operation: string; readonly message: string };
+
+/**
+ * What settle came to for one checkout.
+ *
+ * @remarks
+ * `Settled` holds one outcome per in-flight entry, and per checkout: `behind`, the commits the fetched followed branch
+ * has beyond the checkout's `HEAD`; `pinDrift`, whether the checkout's `HEAD` differs from the gitlink the consumer's
+ * index records (false when it records none); `onFollowed`, whether the checkout is on its followed branch;
+ * `conflicted`, the paths the record lists as holding conflict markers settle wrote; and, from the checkout moves,
+ * `saved` (patch files this run kept under the git directory, relative to it), `unapplied` (paths whose edit okfit
+ * could not confirm is fully in the working tree: saved, check it), `leftover` (backups earlier runs left, never
+ * removed) and `overwrittenGenerated` (generated files whose working edits the move replaced). `Busy`: another run
+ * holds the checkout's lock, nothing changed. `Refused`: submit's preflight refused the checkout, with submit's code.
+ *
+ * @public
+ */
+export type SettleReport =
+	| {
+			readonly _tag: "Settled";
+			readonly checkout: string;
+			readonly outcomes: ReadonlyArray<SettleOutcome>;
+			readonly behind: number;
+			readonly pinDrift: boolean;
+			readonly onFollowed: boolean;
+			readonly conflicted: ReadonlyArray<string>;
+			readonly saved: ReadonlyArray<string>;
+			readonly unapplied: ReadonlyArray<string>;
+			readonly leftover: ReadonlyArray<string>;
+			readonly overwrittenGenerated: ReadonlyArray<string>;
+	  }
+	| { readonly _tag: "Busy"; readonly checkout: string }
+	| {
+			readonly _tag: "Refused";
+			readonly checkout: string;
+			readonly code: SubmitRefusal["code"];
+			readonly message: string;
+	  };
+
+/** The fixed reasons settle records and reports: okfit's own text, one per cause. */
+export const REASONS = {
+	conflict: "the change conflicts with the followed branch; the clashing files hold conflict markers",
+	notCarried: "the change no longer applies on the followed branch; the clashing files hold conflict markers",
+	repairCap: "the pull request was repaired 3 times, okfit's limit, so okfit leaves it for a person",
+	foreign: "the branch holds a commit okfit did not push",
+	noCommit: "the in-flight entry has no recorded commit okfit pushed, so okfit never rewrites its branch",
+	invalid: "the change does not validate on the new base",
+	checkFailed: "a required check failed",
+	notOurs: "the pull request is not the one okfit opened for the entry's branch into the followed branch",
+	noPullRequest: "the in-flight entry records no pull request and none is open from its branch",
+	outsideRoots: "the rebuilt change reaches outside the bundles okfit may write",
+	noNamespace:
+		"the repository's branch pattern has no namespace (a literal prefix ending in `/`), so okfit will not rewrite a branch",
+	badEntry: "the in-flight entry does not name okfit's own branch for its topic, so okfit will not act on it",
+	marked: "the entry needs resolution",
+} as const;
+
+const KNOWN: ReadonlySet<string> = new Set<string>(Object.values(REASONS));
+
+/**
+ * A reason read back from the record as okfit may report it: one of okfit's own fixed reasons, else the generic one.
+ * The record is a file in the git directory, so its text never reaches an outcome as it is.
+ *
+ * @internal
+ */
+export const storedReason = (reason: Option.Option<string>): string => {
+	const value = Option.getOrElse(reason, () => "");
+	return KNOWN.has(value) ? value : REASONS.marked;
+};
