@@ -212,7 +212,8 @@ export type RebuildServices = Git | FileSystem.FileSystem | Path.Path | PullRequ
  *
  * @remarks
  * The entry is vetted first ({@link validateEntry}); a hostile record is a `MountGitError` before anything is fetched.
- * The entry's patch ({@link entryPatch}) and then `extra` (a second patch, the agent's fix) are applied three-way; a
+ * The entry's patch ({@link entryPatch}, left out with `withEntry: false`) and then `extra` (a second patch, the
+ * agent's fix or resolution) are applied three-way; a
  * conflict is `Conflict` with the paths and the tree is discarded. A clean replay that `validate` rejects is `Invalid`;
  * one that changes nothing but generated files is `Nothing`. The commit reuses the message of the commit okfit pushed.
  * After a push the pull request's auto-merge is requested again when the policy asks for it; `Pushed.autoMerge` says
@@ -225,7 +226,16 @@ export type RebuildServices = Git | FileSystem.FileSystem | Path.Path | PullRequ
 export const rebuildEntry = (
 	job: SettleJob,
 	entry: InFlightEntry,
-	options: { readonly extra: Option.Option<Uint8Array>; readonly signTimeoutMillis: number },
+	options: {
+		readonly extra: Option.Option<Uint8Array>;
+		/** How long signing may take; unset, it is not timed (a foreground submit waits for its signer). */
+		readonly signTimeoutMillis?: number;
+		/**
+		 * Whether the entry's own change is applied before `extra`. Default true; false for an entry whose edits are all
+		 * working changes (no local commit), where `extra` already holds the whole change.
+		 */
+		readonly withEntry?: boolean;
+	},
 ): Effect.Effect<RebuildResult, RebuildError, RebuildServices> =>
 	Effect.gen(function* () {
 		const git = yield* Git;
@@ -246,7 +256,7 @@ export const rebuildEntry = (
 		if (remote === undefined) return { _tag: "NotOpen" } as const satisfies RebuildResult;
 		if (remote.sha !== pushed) return foreign(remote.sha);
 
-		const patch = yield* entryPatch(job, entry);
+		const patch = options.withEntry === false ? undefined : yield* entryPatch(job, entry);
 		const writable = bundleRootsOf(job.checkout, job.set, { writable: true });
 		const pinned = { ...job.checkout, branch: Option.some(job.followed) };
 
@@ -269,7 +279,7 @@ export const rebuildEntry = (
 						.pipe(inCheckout, Effect.mapError(inTree("commit-info")));
 
 					const conflicts = yield* Effect.gen(function* () {
-						yield* git.apply(tree, patch, { threeWay: true });
+						if (patch !== undefined) yield* git.apply(tree, patch, { threeWay: true });
 						if (Option.isSome(options.extra)) yield* git.apply(tree, options.extra.value, { threeWay: true });
 						return Option.none<ReadonlyArray<string>>();
 					}).pipe(

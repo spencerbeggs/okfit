@@ -6,6 +6,7 @@ import { Context, DateTime, Effect, Option, Path, Result } from "effect";
 import type { BundleSet, CheckoutEntry } from "../config/set.js";
 import { MountGitError } from "../mounts/plumbing.js";
 import { UnknownCheckoutError } from "../mounts/run.js";
+import type { SettleJob } from "../settle/change.js";
 import type { SettleReport } from "../settle/outcome.js";
 import type { CheckoutEdits } from "./edits.js";
 import { ReplayConflict, collectEdits, printable, inCheckout as untrusted, untrustedConfigMessage } from "./edits.js";
@@ -38,6 +39,7 @@ import {
 import { githubRepoRef, readRules } from "./rules.js";
 import { settleFirst, unsettledMessage } from "./settleStep.js";
 import { resolveSigning } from "./signing.js";
+import { updateMarked } from "./update.js";
 import type { TreeVerdict } from "./verifyTree.js";
 
 /**
@@ -595,6 +597,30 @@ export const submitCheckouts = Effect.fn("okfit/submit/submitCheckouts")(functio
 					const stuck = open.filter(({ standing }) => standing === "merged" || standing === "closed");
 					if (stuck.length > 0) return yield* refused(name, "unsettled", unsettledMessage(name, stuck, reports));
 					const live = file.entries;
+					const shown = path.relative(set.projectRoot, checkout.path).split(path.sep).join("/") || ".";
+
+					// The entry of this topic settle marked needs-resolution: its pull request is updated, never a second one opened.
+					const marked = live.findIndex((entry) => entry.state === "needs-resolution" && entry.topic === options.topic);
+					if (marked >= 0) {
+						const onLocal = yield* localState(dir, followed, live, shown);
+						if (Option.isSome(onLocal.refusal)) return yield* refused(name, "checkout-moved", onLocal.refusal.value);
+						const settleJob: SettleJob = {
+							checkout,
+							dir,
+							gitDir,
+							url,
+							followed,
+							base: "",
+							set,
+							policy,
+							signing,
+							consumer: job.consumer,
+						};
+						return Option.some(
+							yield* withGitHub(updateMarked({ job: settleJob, file, index: marked, edits: current })),
+						);
+					}
+
 					const hold = holdFor(open, current.paths, options.topic);
 					if (Option.isSome(hold)) {
 						return Option.some<SubmitOutcome>({
@@ -605,7 +631,6 @@ export const submitCheckouts = Effect.fn("okfit/submit/submitCheckouts")(functio
 						});
 					}
 
-					const shown = path.relative(set.projectRoot, checkout.path).split(path.sep).join("/") || ".";
 					const onLocal = yield* localState(dir, followed, live, shown);
 					if (Option.isSome(onLocal.refusal)) return yield* refused(name, "checkout-moved", onLocal.refusal.value);
 					const published = yield* withGitHub(publishPullRequest(job, onLocal.on));

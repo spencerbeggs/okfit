@@ -202,6 +202,58 @@ const untrustedConfig = (checkout: Pick<CheckoutEntry, "path">, cause: unknown):
 };
 
 /**
+ * The checkout's working tree against `edits.head`, restricted to `edits.paths`: what a replay carries. The checkout's
+ * `HEAD` must still be `edits.head` ({@link ReplayConflict} with no paths otherwise), and an untracked repository among
+ * the edits is refused. The caller has already checked the checkout's config and opened the `inCheckout` scope.
+ */
+const patchOfEdits = (
+	checkout: CheckoutEntry,
+	edits: CheckoutEdits,
+	fail: (operation: string) => (cause: { readonly message: string }) => MountGitError,
+) =>
+	Effect.gen(function* () {
+		const git = yield* Git;
+		const dir = checkout.real ?? checkout.path;
+		const head = yield* git.revParse(dir, "HEAD").pipe(Effect.mapError(fail("replay-head")));
+		if (head !== edits.head) return yield* new ReplayConflict({ checkout: checkout.path, paths: [] });
+		const nested = edits.paths.filter((entry) => entry.endsWith("/"));
+		if (nested.length > 0) {
+			return yield* new MountGitError({
+				checkout: checkout.path,
+				operation: "replay-nested",
+				message: `${nested.map((entry) => entry.slice(0, -1)).join(", ")} is a git repository of its own inside the checkout; its files cannot be carried`,
+			});
+		}
+		const carried = new Set(edits.paths);
+		const changed = yield* git
+			.workingChanges(dir, { relative: true, renames: false })
+			.pipe(Effect.mapError(fail("replay-edits")));
+		const exclude = changed
+			.filter((entry) => !carried.has(entry))
+			.map((entry) => escapePattern(entry.replace(/\/$/, "")));
+		return yield* git.workTreePatch(dir, edits.head, { exclude }).pipe(Effect.mapError(fail("replay-patch")));
+	});
+
+/**
+ * A checkout's edits as the patch a replay carries ({@link withReplayTree}'s), without a worktree: the checkout's own
+ * config must pass the mount plumbing's allow-list first, then the same `HEAD` check, nested-repository refusal and
+ * work-tree patch restricted to `edits.paths`. Every git call runs in the kit's untrusted mode.
+ *
+ * @internal
+ */
+export const editsPatch = (
+	checkout: CheckoutEntry,
+	edits: CheckoutEdits,
+): Effect.Effect<Uint8Array, ReplayConflict | MountGitError, Git> =>
+	Effect.gen(function* () {
+		const dir = checkout.real ?? checkout.path;
+		const fail = (operation: string) => failWith(checkout, dir, "", operation);
+		const refused = yield* refusedConfigKeys(dir).pipe(Effect.mapError(fail("config-list")));
+		if (refused.length > 0) return yield* untrustedConfigError(checkout, refused);
+		return yield* patchOfEdits(checkout, edits, fail);
+	}).pipe(inCheckout);
+
+/**
  * Carries a checkout's edits into a temporary git worktree at `origin/<followed branch>` and runs `use` there.
  *
  * @remarks
@@ -312,28 +364,7 @@ function inTemporaryTree<A, E, R>(
 			// here, while it is still inert. A driver or filter in the user's own global or system config is theirs to run.
 			const refused = yield* refusedConfigKeys(dir).pipe(Effect.mapError(fail("config-list")));
 			if (refused.length > 0) return yield* untrustedConfigError(checkout, refused);
-			const patch =
-				edits === undefined
-					? undefined
-					: yield* Effect.gen(function* () {
-							const head = yield* git.revParse(dir, "HEAD").pipe(Effect.mapError(fail("replay-head")));
-							if (head !== edits.head) return yield* new ReplayConflict({ checkout: checkout.path, paths: [] });
-							const nested = edits.paths.filter((entry) => entry.endsWith("/"));
-							if (nested.length > 0) {
-								return yield* refuse(
-									"replay-nested",
-									`${nested.map((entry) => entry.slice(0, -1)).join(", ")} is a git repository of its own inside the checkout; its files cannot be carried`,
-								);
-							}
-							const carried = new Set(edits.paths);
-							const changed = yield* git
-								.workingChanges(dir, { relative: true, renames: false })
-								.pipe(Effect.mapError(fail("replay-edits")));
-							const exclude = changed
-								.filter((entry) => !carried.has(entry))
-								.map((entry) => escapePattern(entry.replace(/\/$/, "")));
-							return yield* git.workTreePatch(dir, edits.head, { exclude }).pipe(Effect.mapError(fail("replay-patch")));
-						});
+			const patch = edits === undefined ? undefined : yield* patchOfEdits(checkout, edits, fail);
 
 			const branchFree = Effect.gen(function* () {
 				if (yield* git.refExists(dir, `refs/heads/${branch}`).pipe(Effect.mapError(fail("branch-exists")))) {
