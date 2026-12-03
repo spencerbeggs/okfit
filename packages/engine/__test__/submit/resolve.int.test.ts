@@ -15,6 +15,8 @@ import type { SettleGitHub, SettleWorld } from "../utils/settleWorld.js";
 import {
 	CONFLICT_EXAMPLE,
 	LONG,
+	assertChangesHeld,
+	closePull,
 	fetchMain,
 	mergePull,
 	pullOf,
@@ -358,6 +360,7 @@ layer(switchFlakyPlatform)("submitCheckouts: updating a marked entry", (it) => {
 				assert.include(yield* remoteGit(world, ["show", "okf/fix-a:alpha/third.md"]), "Fix two.");
 				const file = yield* readRecord(world);
 				assert.deepStrictEqual(file.retired, [], "the rebuilt HEAD no longer holds the retired commit");
+				yield* assertChangesHeld(world);
 				assert.strictEqual(file.entries[0]?.localCommit, yield* git(world, ["rev-parse", "HEAD"]));
 				assert.strictEqual(yield* world.localCommits, 1);
 				assert.strictEqual(yield* git(world, ["status", "--porcelain"]), "");
@@ -403,6 +406,7 @@ layer(switchFlakyPlatform)("submitCheckouts: updating a marked entry", (it) => {
 			);
 			assert.deepStrictEqual(file.retired, [], "the Land left the retired commit behind");
 			assert.strictEqual(yield* world.localCommits, 1);
+			yield* assertChangesHeld(world);
 		}).pipe(Effect.provide(github.layer));
 	});
 
@@ -449,6 +453,7 @@ layer(switchFlakyPlatform)("submitCheckouts: updating a marked entry", (it) => {
 				file.conflicted.map((item) => item.path),
 				["beta/idea.md"],
 			);
+			yield* assertChangesHeld(world);
 		}).pipe(Effect.provide(github.layer));
 	});
 
@@ -478,5 +483,65 @@ layer(switchFlakyPlatform)("submitCheckouts: updating a marked entry", (it) => {
 				assert.deepStrictEqual(file.conflicted, [], "no path listed that holds no markers");
 			}).pipe(Effect.provide(github.layer));
 		},
+	);
+	// R2-C1, probe F: another entry lands (or is withdrawn) after an update whose checkout move failed. The move must plan
+	// the updated entry from its pushed commit, or the checkout and the next update lose the change PR #1 was opened for.
+	const otherMovesAfterFailedUpdate = (move: "land" | "withdraw") => {
+		const github = fakeGitHub();
+		return Effect.gen(function* () {
+			const world = yield* makeWorld();
+			yield* submittedEntry(world, github);
+			pullOf(github).standing = { review: "REVIEW_REQUIRED" };
+			yield* world.write("beta/idea.md", NOTE("\n\nBeta."));
+			assert.strictEqual(only(yield* submitCheckouts(yield* world.set, optionsFor("fix-b")))._tag, "Submitted");
+			yield* headAt(world, github, "okf/fix-b", 2);
+			github.failedChecks.set(1, ["ci / test"]);
+			yield* settleIn(world, github, "foreground");
+			yield* world.write("alpha/other.md", NOTE("\n\nFix one."));
+			const first = updatedOf(only(yield* withSwitchFailing(submitCheckouts(yield* world.set, optionsFor("fix-a")))));
+			assert.isFalse(first.checkoutMoved);
+			assert.lengthOf((yield* readRecord(world)).retired, 1);
+			yield* headAt(world, github, "okf/fix-a");
+
+			if (move === "land") {
+				yield* upstreamAdds(world, { "beta/idea.md": NOTE("\n\nBeta.") });
+				mergePull(github, 2);
+			} else closePull(github, 2);
+			const reports = yield* settleIn(world, github, "foreground");
+			const outcomes = reports[0]?._tag === "Settled" ? reports[0].outcomes : [];
+			assert.deepStrictEqual(
+				outcomes.map((outcome) => outcome._tag),
+				["NeedsResolution", move === "land" ? "Landed" : "Withdrawn"],
+				JSON.stringify(reports),
+			);
+			// The checkout still holds fix-a's change, now as its own local commit, and the retired commit can go.
+			assert.include(readIn(world, "alpha/idea.md") ?? "", "More.", "the change PR #1 was opened for");
+			const file = yield* readRecord(world);
+			assert.deepStrictEqual(
+				file.entries.map((entry) => entry.topic),
+				["fix-a"],
+			);
+			assert.strictEqual(file.entries[0]?.localCommit, yield* git(world, ["rev-parse", "HEAD"]));
+			assert.deepStrictEqual(file.retired, []);
+			yield* assertChangesHeld(world);
+
+			// The check fails again; the agent adds a second fix; the update still carries the original change.
+			yield* world.write("alpha/third.md", NOTE("\n\nFix two."));
+			const second = updatedOf(only(yield* submitCheckouts(yield* world.set, optionsFor("fix-a"))));
+			assert.isTrue(second.checkoutMoved);
+			yield* oneCommitOnMain(world, "okf/fix-a");
+			assert.include(yield* remoteGit(world, ["show", "okf/fix-a:alpha/idea.md"]), "More.");
+			assert.include(yield* remoteGit(world, ["show", "okf/fix-a:alpha/other.md"]), "Fix one.");
+			assert.include(yield* remoteGit(world, ["show", "okf/fix-a:alpha/third.md"]), "Fix two.");
+			yield* assertChangesHeld(world);
+		}).pipe(Effect.provide(github.layer));
+	};
+
+	it.effect("probe F: another entry lands after a failed update move; the change stays, the next update holds it", () =>
+		otherMovesAfterFailedUpdate("land"),
+	);
+
+	it.effect("probe F, withdraw: another entry is withdrawn after a failed update move; the change stays", () =>
+		otherMovesAfterFailedUpdate("withdraw"),
 	);
 });

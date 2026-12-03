@@ -590,3 +590,27 @@ export const switchFlakyPlatform = Layer.mergeAll(
 	GitFixtureRewrite,
 	InFlightRecord.layer,
 ).pipe(Layer.provideMerge(testEnv), Layer.provideMerge(TestPlatform));
+
+/**
+ * The invariant every successful checkout move keeps, checked against the checkout: each entry with a local commit has
+ * it in `HEAD`'s history, and an entry with none has no retired commit of its topic that `HEAD` has lost (its change is
+ * then working edits, or the retired commit `HEAD` still holds). Throws naming the entry that breaks it.
+ */
+export const assertChangesHeld = (world: SettleWorld) =>
+	Effect.gen(function* () {
+		const file = yield* readRecord(world);
+		const holds = (commit: string) =>
+			GitFixture.git(world.checkout, ["merge-base", "--is-ancestor", commit, "HEAD"]).pipe(
+				Effect.as(true),
+				Effect.orElseSucceed(() => false),
+			);
+		for (const entry of file.entries) {
+			if (entry.localCommit !== "") {
+				if (!(yield* holds(entry.localCommit))) throw new Error(`HEAD lost ${entry.topic}'s local commit`);
+				continue;
+			}
+			for (const item of file.retired.filter((each) => each.topic === entry.topic)) {
+				if (!(yield* holds(item.commit))) throw new Error(`${entry.topic}'s change is in no commit HEAD holds`);
+			}
+		}
+	});

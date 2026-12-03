@@ -209,19 +209,9 @@ export const updateMarked = (input: UpdateInput) =>
 				// The base moved again: the checkout is resolved onto it as settle's Resolve does, so the agent sees where.
 				const paths = rebuilt.paths.map(printable);
 				const base = yield* fetchedBase(job);
-				// The entry carried back is the change as HEAD holds it: its own local commit, a retired one, or the edits.
-				const resolving: InFlightFile = {
-					...file,
-					entries: file.entries.map((each, at) =>
-						at === index
-							? Option.match(source.success, {
-									onNone: () => each,
-									onSome: (commit) => ({ ...each, localCommit: commit }),
-								})
-							: each,
-					),
-				};
-				const moves = Option.isSome(base) ? yield* movesFor(input, resolving, base.value) : undefined;
+				// The entry carried back is the change as HEAD holds it: moves plan an entry with a retired commit from its pushed
+				// commit, and one with its own local commit from that.
+				const moves = Option.isSome(base) ? yield* movesFor(input, file, base.value) : undefined;
 				if (moves !== undefined) yield* moves.run([{ _tag: "Resolve", index, paths }]);
 				if (moves?.done().outcomes.get(index)?._tag !== "NeedsResolution") {
 					return { _tag: "Failed", checkout: name, operation: "checkout", message: NOT_MOVED } satisfies SubmitOutcome;

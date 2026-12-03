@@ -122,6 +122,22 @@ export const checkoutMoves = (
 		outcomes.set(index, { _tag: "Failed", topic: topicAt(index), operation, message });
 	const entryAt = (index: number) => ledger.at(index) as InFlightEntry;
 
+	/**
+	 * The entry at `index` as every move plans it. The invariant every successful move keeps: each entry's change is in
+	 * a recorded local commit `HEAD` holds, or it is working edits. An entry whose `localCommit` is `""` while a commit
+	 * of its topic is retired (a submit pushed its change and could not move the checkout) has its change in neither
+	 * the working edits nor a commit of its own: the retired commit holds the old version and the pull request's pushed
+	 * commit the current one. It is planned as built from that pushed commit (a validated object id, in the object store
+	 * since the submit made it), so the rebuilt checkout holds its change as a local commit and the retired commit can go.
+	 */
+	const plannedAt = (index: number): InFlightEntry => {
+		const entry = entryAt(index);
+		if (entry.localCommit !== "") return entry;
+		const pushed = Option.getOrUndefined(entry.pushedCommit);
+		const retired = ledger.file().retired.some((item) => item.topic === entry.topic);
+		return retired && pushed !== undefined && OBJECT_ID.test(pushed) ? { ...entry, localCommit: pushed } : entry;
+	};
+
 	/** The record's changes after a move switched the checkout. */
 	const record = (move: Move, keep: ReadonlyArray<number>, result: CheckoutResult) =>
 		Effect.gen(function* () {
@@ -215,8 +231,8 @@ export const checkoutMoves = (
 				return;
 			}
 			const plan: CheckoutPlan = {
-				keep: keep.map((index) => (move.kind === "rebuild" && index === move.index ? move.as : entryAt(index))),
-				marked: move.kind === "resolve" ? Option.some(entryAt(move.index)) : Option.none(),
+				keep: keep.map((index) => (move.kind === "rebuild" && index === move.index ? move.as : plannedAt(index))),
+				marked: move.kind === "resolve" ? Option.some(plannedAt(move.index)) : Option.none(),
 				withdraw:
 					move.kind === "withdraw"
 						? Option.some({ entry: entryAt(move.index), patchPath: patchPathFor(job.gitDir, entryAt(move.index)) })
