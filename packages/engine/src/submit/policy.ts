@@ -26,6 +26,14 @@ export const SubmitRefusalCode = Schema.Literals([
 	"needs-approval",
 	"local-remote",
 	"checkout-moved",
+	// Since `okfit bundles settle`: submit settles its checkout first, under the checkout's lock.
+	"busy",
+	"unsettled",
+	"unresolved-conflict",
+	// The update of a pull request settle marked needs-resolution, refused at the lease.
+	"foreign-commit",
+	"in-merge-queue",
+	"pull-request-not-open",
 ]);
 
 /**

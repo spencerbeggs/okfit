@@ -557,3 +557,34 @@ export const pushFlakyPlatform = Layer.mergeAll(
 	GitFixtureRewrite,
 	InFlightRecord.layer,
 ).pipe(Layer.provideMerge(testEnv), Layer.provideMerge(TestPlatform));
+
+/** While `on`, every forced `Git.checkout` (the switch a settle move makes) fails typed before it runs. */
+export const switchFails = { on: false };
+
+/** {@link submitPlatform} with the forced `Git.checkout` wrapped by {@link switchFails}. */
+export const switchFlakyPlatform = Layer.mergeAll(
+	Layer.effect(
+		Git,
+		Effect.gen(function* () {
+			const git = yield* Git;
+			return Git.of({
+				...git,
+				checkout: (cwd, ref, options) =>
+					switchFails.on && options?.force === true
+						? Effect.fail(
+								new GitCommandError({
+									kind: "failed",
+									args: ["checkout"],
+									cwd,
+									exitCode: 1,
+									stderr: "error: the switch was made to fail",
+								}),
+							)
+						: git.checkout(cwd, ref, options),
+			});
+		}),
+	).pipe(Layer.provide(Git.layer)),
+	GitHistory.layer,
+	GitFixtureRewrite,
+	InFlightRecord.layer,
+).pipe(Layer.provideMerge(testEnv), Layer.provideMerge(TestPlatform));

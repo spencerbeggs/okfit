@@ -6,11 +6,15 @@ import { Context, DateTime, Effect, Option, Path, Result } from "effect";
 import type { BundleSet, CheckoutEntry } from "../config/set.js";
 import { MountGitError } from "../mounts/plumbing.js";
 import { UnknownCheckoutError } from "../mounts/run.js";
-import { ReplayConflict, collectEdits, inCheckout as untrusted, untrustedConfigMessage } from "./edits.js";
+import type { SettleReport } from "../settle/outcome.js";
+import type { CheckoutEdits } from "./edits.js";
+import { ReplayConflict, collectEdits, printable, inCheckout as untrusted, untrustedConfigMessage } from "./edits.js";
 import type { PullRequestStanding } from "./github.js";
 import { SubmitGitHub, classify, isPublicRepository } from "./github.js";
-import type { InFlightEntry } from "./inflight.js";
+import type { ConflictedPath, InFlightEntry, InFlightFile } from "./inflight.js";
 import { InFlightRecord } from "./inflight.js";
+import { withCheckoutLock } from "./lock.js";
+import { readConflicted } from "./markers.js";
 import type { SubmitPolicy } from "./policy.js";
 import { SubmitRefusal, isTopic, matchesNeedsApproval, policyOf } from "./policy.js";
 import {
@@ -32,6 +36,7 @@ import {
 	snapshotEdits,
 } from "./publish.js";
 import { githubRepoRef, readRules } from "./rules.js";
+import { settleFirst, unsettledMessage } from "./settleStep.js";
 import { resolveSigning } from "./signing.js";
 import type { TreeVerdict } from "./verifyTree.js";
 
@@ -91,7 +96,27 @@ export type SubmitOutcome =
 			readonly overwrittenGenerated: ReadonlyArray<string>;
 	  }
 	| { readonly _tag: "AlreadyOpen"; readonly checkout: string; readonly pr: number }
-	| { readonly _tag: "Held"; readonly checkout: string; readonly behind: number }
+	| {
+			readonly _tag: "Held";
+			readonly checkout: string;
+			readonly behind: number;
+			/**
+			 * Present when the change waits behind an entry settle marked needs-resolution: that entry's topic, which a
+			 * submit of the same topic resolves. Absent for every other hold.
+			 */
+			readonly resolveTopic?: string;
+	  }
+	| {
+			readonly _tag: "Updated";
+			readonly checkout: string;
+			/** The pull request updated: the one settle marked needs-resolution, its number unchanged. */
+			readonly pr: number;
+			readonly branch: string;
+			/** The checkout-relative paths of the working edits the update carried. */
+			readonly paths: ReadonlyArray<string>;
+			/** Whether the checkout now holds the updated change as one local commit; `false` when it was left as it is. */
+			readonly checkoutMoved: boolean;
+	  }
 	| {
 			readonly _tag: "NothingToSubmit";
 			readonly checkout: string;
@@ -153,8 +178,9 @@ const overlaps = (paths: ReadonlyArray<string>, entry: InFlightEntry): boolean =
 const prNumber = (entry: InFlightEntry): number => Option.getOrElse(entry.pr, () => 0);
 
 /**
- * The one-pull-request-in-flight rule over the open entries: the same topic, a pull request moving without a human, or
- * an approval-waiting one sharing a path holds the change. `None` lets it go out.
+ * The one-pull-request-in-flight rule over the open entries: the same topic, an entry settle marked needs-resolution, a
+ * pull request moving without a human, or an approval-waiting one sharing a path holds the change. `None` lets it go
+ * out.
  */
 const holdFor = (
 	open: ReadonlyArray<{ readonly entry: InFlightEntry; readonly standing: PullRequestStanding }>,
@@ -163,10 +189,19 @@ const holdFor = (
 ): Option.Option<InFlightEntry> => {
 	const same = open.find(({ entry }) => entry.topic === topic);
 	if (same !== undefined) return Option.some(same.entry);
+	// An entry settle marked waits for the agent to resolve it under its own topic: nothing else goes out before.
+	const marked = open.find(({ entry }) => entry.state === "needs-resolution");
+	if (marked !== undefined) return Option.some(marked.entry);
 	const moving = open.find(({ standing }) => standing !== "awaiting-approval");
 	if (moving !== undefined) return Option.some(moving.entry);
 	return Option.fromNullishOr(open.find(({ entry }) => overlaps(paths, entry))?.entry);
 };
+
+/** A `Held` outcome's `resolveTopic`: the topic of a marked entry of another topic it waits behind, when it is a topic. */
+const resolveTopicOf = (hold: InFlightEntry, topic: string): { readonly resolveTopic?: string } =>
+	hold.state === "needs-resolution" && hold.topic !== topic && isTopic(hold.topic) ? { resolveTopic: hold.topic } : {};
+
+const BUSY_MESSAGE = "another okfit run holds this checkout; run okfit bundles submit again once it is done";
 
 /**
  * Whether the checkout sits on `okf/local`, or why a submit must not start (`refusal`). Every in-flight change recorded
@@ -299,14 +334,20 @@ const outcomeOf = (
  * Per checkout, in order, and never failing the run for one checkout: the policy (`policyOf`); the checkout's own git
  * config against the mount allow-list; its `origin` as written against the declared repository; no operation in
  * progress; its edits (`collectEdits`; none is `NothingToSubmit`, or `AlreadyOpen` when an in-flight entry has the
- * same topic); signing (`resolveSigning`); then, unless `check`, the token, the live rules (a mismatch refuses), the
- * in-flight record refreshed against GitHub (merged and closed entries are dropped from the record), the
- * one-in-flight rule (`Held`), the replay, regeneration and validation (`Invalid`), commit, push and pull request. With
+ * same topic); signing (`resolveSigning`); then, unless `check`, the checkout's lock (`withCheckoutLock`; held by
+ * another run is `Refused` `busy`) for the rest of the run: the token, the live rules (a mismatch refuses); for a
+ * pull-request checkout with anything in flight, a foreground settle of it (`settleCheckouts`, which lands merged and
+ * withdraws closed entries) and its edits read again; the record's conflicted paths (one still holding more marker lines
+ * than its baseline is `Refused` `unresolved-conflict`, a resolved one leaves the list); the in-flight record refreshed
+ * against GitHub (an entry still merged or closed is `Refused` `unsettled`: only settle removes an entry), the
+ * one-in-flight rule (`Held`; an entry settle marked needs-resolution holds every other topic), the replay,
+ * regeneration and validation (`Invalid`), commit, push and pull request; the new entry records the commit pushed. With
  * no names, a checkout that is not a candidate (invalid, not present, unmanaged, read-only) is skipped, and one with no
  * usable `[contribute]` is refused only when it has edits.
  *
- * A `check` run reads the record without refreshing it: it holds a change behind an entry of the same topic or one
- * sharing a path, and reports any other as `Submitted` with `pr` none ("would submit").
+ * A `check` run takes no lock, settles nothing and reads the record without refreshing it or writing it: unresolved
+ * markers refuse it, it holds a change behind an entry of the same topic, a marked entry or one sharing a path, and
+ * reports any other as `Submitted` with `pr` none ("would submit").
  *
  * Fails only with `UnknownCheckoutError`, for a name the set does not declare, before anything runs.
  *
@@ -403,11 +444,31 @@ export const submitCheckouts = Effect.fn("okfit/submit/submitCheckouts")(functio
 					);
 				}
 
+				// What a submit carries, for the edits as read now: the job, and the bytes collected (read again after a settle
+				// step moved the checkout).
+				const nothingFor = (now: CheckoutEdits, file: InFlightFile) => {
+					const same = file.entries.find((entry) => entry.topic === options.topic);
+					return Option.some<SubmitOutcome>(
+						same === undefined
+							? { _tag: "NothingToSubmit", checkout: name, notCarried: now.notCarried, alreadyOn: Option.none() }
+							: { _tag: "AlreadyOpen", checkout: name, pr: prNumber(same) },
+					);
+				};
+				const refuseUnresolved = (unresolved: ReadonlyArray<ConflictedPath>) =>
+					refused(
+						name,
+						"unresolved-conflict",
+						`${unresolved.map(({ path }) => printable(path)).join(", ")} still ${unresolved.length === 1 ? "holds" : "hold"} the conflict markers settle wrote (lines starting <<<<<<< or >>>>>>>); resolve the conflict, then submit again`,
+					);
+
 				if (options.check) {
-					const hold = sameTopic ?? entries.find((entry) => overlaps(edits.paths, entry));
+					const markers = yield* readConflicted(dir, inflight.conflicted);
+					if (markers.unresolved.length > 0) return yield* refuseUnresolved(markers.unresolved);
+					const marked = entries.find((entry) => entry.state === "needs-resolution" && entry.topic !== options.topic);
+					const hold = sameTopic ?? marked ?? entries.find((entry) => overlaps(edits.paths, entry));
 					return Option.some<SubmitOutcome>(
 						hold !== undefined
-							? { _tag: "Held", checkout: name, behind: prNumber(hold) }
+							? { _tag: "Held", checkout: name, behind: prNumber(hold), ...resolveTopicOf(hold, options.topic) }
 							: {
 									_tag: "Submitted",
 									checkout: name,
@@ -424,137 +485,173 @@ export const submitCheckouts = Effect.fn("okfit/submit/submitCheckouts")(functio
 					);
 				}
 
-				const followed = yield* followedOf(checkout, dir, url);
-				if (followed === "") {
-					return yield* stop({
-						_tag: "Failed",
-						checkout: name,
-						operation: "follow-state",
-						message: "the remote names no default branch to follow",
-					});
-				}
-				const repo = githubRepoRef(checkout.repo);
-				// Only a GitHub repository needs a token: its pull requests, and the live rules check.
-				const resolvedToken = Option.isSome(repo) ? yield* session.token : Result.fail(undefined);
-				if (policy.flow === "pull-request") {
-					if (Option.isNone(repo)) {
-						return yield* refused(
-							name,
-							"not-github",
-							`${checkout.repo} is not on github.com, so no pull request can be opened; use flow = "push"`,
+				// Everything from here on runs under the checkout's lock: a settle run (the monitor's, say) moving the checkout
+				// or writing the record meanwhile would be measured against nothing.
+				const locked = Effect.gen(function* () {
+					const followed = yield* followedOf(checkout, dir, url);
+					if (followed === "") {
+						return yield* stop({
+							_tag: "Failed",
+							checkout: name,
+							operation: "follow-state",
+							message: "the remote names no default branch to follow",
+						});
+					}
+					const repo = githubRepoRef(checkout.repo);
+					// Only a GitHub repository needs a token: its pull requests, and the live rules check.
+					const resolvedToken = Option.isSome(repo) ? yield* session.token : Result.fail(undefined);
+					if (policy.flow === "pull-request") {
+						if (Option.isNone(repo)) {
+							return yield* refused(
+								name,
+								"not-github",
+								`${checkout.repo} is not on github.com, so no pull request can be opened; use flow = "push"`,
+							);
+						}
+						if (Result.isFailure(resolvedToken)) {
+							return yield* refused(name, "no-token", resolvedToken.failure?.message ?? "no GitHub token");
+						}
+					}
+					const context = Result.isSuccess(resolvedToken)
+						? Option.some(yield* session.services(resolvedToken.success))
+						: Option.none<Context.Context<GitHubClient | PullRequest>>();
+					if (Option.isSome(context)) {
+						const rules = yield* readRules(checkout.repo, followed, { policy }).pipe(
+							Effect.provideService(GitHubClient, Context.get(context.value, GitHubClient)),
 						);
+						if (rules._tag === "Checked" && rules.mismatches.length > 0) {
+							return yield* refused(
+								name,
+								"rules-mismatch",
+								rules.mismatches.map((mismatch) => mismatch.message).join("; "),
+							);
+						}
 					}
-					if (Result.isFailure(resolvedToken)) {
-						return yield* refused(name, "no-token", resolvedToken.failure?.message ?? "no GitHub token");
-					}
-				}
-				const context = Result.isSuccess(resolvedToken)
-					? Option.some(yield* session.services(resolvedToken.success))
-					: Option.none<Context.Context<GitHubClient | PullRequest>>();
-				if (Option.isSome(context)) {
-					const rules = yield* readRules(checkout.repo, followed, { policy }).pipe(
-						Effect.provideService(GitHubClient, Context.get(context.value, GitHubClient)),
-					);
-					if (rules._tag === "Checked" && rules.mismatches.length > 0) {
-						return yield* refused(
-							name,
-							"rules-mismatch",
-							rules.mismatches.map((mismatch) => mismatch.message).join("; "),
-						);
-					}
-				}
 
-				const job: Publish = {
-					checkout,
-					dir,
-					url,
-					edits,
-					set,
-					bytes: yield* snapshotEdits(dir, edits.paths),
-					policy,
-					signing,
-					followed,
-					topic: options.topic,
-					title: options.title,
-					body: options.body,
-					consumer: Option.isSome(context)
-						? yield* consumerFor(Context.get(context.value, GitHubClient))
-						: Option.none<string>(),
-				};
+					// The settle step: a pull request merged or closed since the last submit is landed or withdrawn first, a
+					// conflict resolved into the checkout, a failed check marked. Only a pull-request checkout with something in
+					// flight has anything to settle. It may move the checkout, so the edits are read again after it.
+					let file = yield* record.read(gitDir);
+					let current = edits;
+					let reports: ReadonlyArray<SettleReport> = [];
+					if (policy.flow === "pull-request" && file.entries.length > 0) {
+						reports = yield* settleFirst(set, checkout, options.token);
+						file = yield* record.read(gitDir);
+						current = yield* collectEdits(checkout, set);
+						notCarried = current.notCarried;
+						if (current.paths.length === 0) return nothingFor(current, file);
+					}
 
-				if (policy.flow === "push") {
-					const { pushed, moved, keptBy, overwrittenGenerated } = yield* publishPush(job);
+					// Conflict markers settle wrote refuse every topic until resolved; a resolved path leaves the list.
+					const markers = yield* readConflicted(dir, file.conflicted);
+					if (markers.changed) {
+						file = { entries: file.entries, conflicted: markers.unresolved };
+						yield* record.write(gitDir, file);
+					}
+					if (markers.unresolved.length > 0) return yield* refuseUnresolved(markers.unresolved);
+
+					const job: Publish = {
+						checkout,
+						dir,
+						url,
+						edits: current,
+						set,
+						bytes: yield* snapshotEdits(dir, current.paths),
+						policy,
+						signing,
+						followed,
+						topic: options.topic,
+						title: options.title,
+						body: options.body,
+						consumer: Option.isSome(context)
+							? yield* consumerFor(Context.get(context.value, GitHubClient))
+							: Option.none<string>(),
+					};
+
+					if (policy.flow === "push") {
+						const { pushed, moved, keptBy, overwrittenGenerated } = yield* publishPush(job);
+						return Option.some<SubmitOutcome>({
+							_tag: "Submitted",
+							checkout: name,
+							pr: Option.none(),
+							pushed,
+							waitingOnApproval: false,
+							branch: followed,
+							paths: current.paths,
+							notCarried: current.notCarried,
+							checkoutMoved: moved,
+							keptBy,
+							overwrittenGenerated,
+						});
+					}
+
+					const services = Option.getOrThrow(context);
+					const ref = Option.getOrThrow(repo);
+					const withGitHub = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+						effect.pipe(Effect.provideService(PullRequest, Context.get(services, PullRequest)), Repo.provide(ref));
+
+					// Only settle removes an entry: one still merged or closed after the settle step is one it could not move.
+					const open = yield* withGitHub(refresh(file.entries));
+					const stuck = open.filter(({ standing }) => standing === "merged" || standing === "closed");
+					if (stuck.length > 0) return yield* refused(name, "unsettled", unsettledMessage(name, stuck, reports));
+					const live = file.entries;
+					const hold = holdFor(open, current.paths, options.topic);
+					if (Option.isSome(hold)) {
+						return Option.some<SubmitOutcome>({
+							_tag: "Held",
+							checkout: name,
+							behind: prNumber(hold.value),
+							...resolveTopicOf(hold.value, options.topic),
+						});
+					}
+
+					const shown = path.relative(set.projectRoot, checkout.path).split(path.sep).join("/") || ".";
+					const onLocal = yield* localState(dir, followed, live, shown);
+					if (Option.isSome(onLocal.refusal)) return yield* refused(name, "checkout-moved", onLocal.refusal.value);
+					const published = yield* withGitHub(publishPullRequest(job, onLocal.on));
+					// Recorded before the checkout moves, so a move or a later write that fails never leaves an open PR unrecorded.
+					const entry: InFlightEntry = {
+						topic: options.topic,
+						branch: published.branch,
+						pr: Option.some(published.pullRequest.number),
+						localCommit: "",
+						paths: current.paths,
+						submittedAt: DateTime.formatIso(yield* DateTime.now),
+						// What the remote branch holds: the lease every later rewrite of it is measured against.
+						pushedCommit: Option.some(published.pushed),
+						state: "open",
+						reason: Option.none(),
+						conflictPaths: [],
+						repairs: 0,
+						requeues: 0,
+						rejections: 0,
+					};
+					yield* record.write(gitDir, { entries: [...live, entry], conflicted: file.conflicted });
+					const { moved, keptBy, overwrittenGenerated } = yield* moveCheckout(job, published.branch, published.local);
+					if (Option.isSome(moved)) {
+						yield* record.write(gitDir, {
+							entries: [...live, { ...entry, localCommit: moved.value }],
+							conflicted: file.conflicted,
+						});
+					}
 					return Option.some<SubmitOutcome>({
 						_tag: "Submitted",
 						checkout: name,
-						pr: Option.none(),
-						pushed,
-						waitingOnApproval: false,
-						branch: followed,
-						paths: edits.paths,
-						notCarried: edits.notCarried,
-						checkoutMoved: moved,
+						pr: Option.some({ number: published.pullRequest.number, url: published.pullRequest.url }),
+						pushed: published.pushed,
+						waitingOnApproval: published.waitingOnApproval,
+						branch: published.branch,
+						paths: current.paths,
+						notCarried: current.notCarried,
+						checkoutMoved: Option.isSome(moved),
 						keptBy,
 						overwrittenGenerated,
 					});
-				}
-
-				const services = Option.getOrThrow(context);
-				const ref = Option.getOrThrow(repo);
-				const withGitHub = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-					effect.pipe(Effect.provideService(PullRequest, Context.get(services, PullRequest)), Repo.provide(ref));
-
-				const standings = yield* withGitHub(refresh(entries));
-				const open = standings.filter(({ standing }) => standing !== "merged" && standing !== "closed");
-				const live = open.map(({ entry }) => entry);
-				if (live.length !== entries.length || standings.some(({ entry }, index) => entry !== entries[index])) {
-					yield* record.write(gitDir, { entries: live, conflicted: inflight.conflicted });
-				}
-				const hold = holdFor(open, edits.paths, options.topic);
-				if (Option.isSome(hold))
-					return Option.some<SubmitOutcome>({ _tag: "Held", checkout: name, behind: prNumber(hold.value) });
-
-				const shown = path.relative(set.projectRoot, checkout.path).split(path.sep).join("/") || ".";
-				const onLocal = yield* localState(dir, followed, live, shown);
-				if (Option.isSome(onLocal.refusal)) return yield* refused(name, "checkout-moved", onLocal.refusal.value);
-				const published = yield* withGitHub(publishPullRequest(job, onLocal.on));
-				// Recorded before the checkout moves, so a move or a later write that fails never leaves an open PR unrecorded.
-				const entry: InFlightEntry = {
-					topic: options.topic,
-					branch: published.branch,
-					pr: Option.some(published.pullRequest.number),
-					localCommit: "",
-					paths: edits.paths,
-					submittedAt: DateTime.formatIso(yield* DateTime.now),
-					pushedCommit: Option.none(),
-					state: "open",
-					reason: Option.none(),
-					conflictPaths: [],
-					repairs: 0,
-					requeues: 0,
-					rejections: 0,
-				};
-				yield* record.write(gitDir, { entries: [...live, entry], conflicted: inflight.conflicted });
-				const { moved, keptBy, overwrittenGenerated } = yield* moveCheckout(job, published.branch, published.local);
-				if (Option.isSome(moved)) {
-					yield* record.write(gitDir, {
-						entries: [...live, { ...entry, localCommit: moved.value }],
-						conflicted: inflight.conflicted,
-					});
-				}
-				return Option.some<SubmitOutcome>({
-					_tag: "Submitted",
-					checkout: name,
-					pr: Option.some({ number: published.pullRequest.number, url: published.pullRequest.url }),
-					pushed: published.pushed,
-					waitingOnApproval: published.waitingOnApproval,
-					branch: published.branch,
-					paths: edits.paths,
-					notCarried: edits.notCarried,
-					checkoutMoved: Option.isSome(moved),
-					keptBy,
-					overwrittenGenerated,
 				});
+
+				return yield* withCheckoutLock(gitDir, locked).pipe(
+					Effect.catchTag("CheckoutBusy", () => refused(name, "busy", BUSY_MESSAGE)),
+				);
 			});
 
 			return yield* program.pipe(

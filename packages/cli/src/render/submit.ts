@@ -5,6 +5,7 @@ import { oneLine } from "./text.js";
 /** Every outcome word the JSON envelope carries. */
 const OutcomeName = Schema.Literals([
 	"submitted",
+	"updated",
 	"already-open",
 	"held",
 	"nothing-to-submit",
@@ -132,6 +133,15 @@ const rowOf = (outcome: SubmitOutcome): SubmitRow => {
 				...(outcome.overwrittenGenerated.length === 0 ? {} : { overwritten_generated: outcome.overwrittenGenerated }),
 			};
 		}
+		case "Updated":
+			return {
+				checkout,
+				outcome: "updated",
+				pr: { number: outcome.pr },
+				branch: outcome.branch,
+				paths: outcome.paths,
+				checkout_moved: outcome.checkoutMoved,
+			};
 		case "AlreadyOpen":
 			return { checkout, outcome: "already-open", pr: { number: outcome.pr } };
 		case "Held":
@@ -222,6 +232,8 @@ const humanLine = (outcome: SubmitOutcome): string => {
 			}
 			return `${name}: pushed ${shortSha(oneLine(outcome.pushed))} to ${oneLine(outcome.branch)} (${files})${left}`;
 		}
+		case "Updated":
+			return `${name}: updated #${outcome.pr} on ${oneLine(outcome.branch)}${outcome.checkoutMoved ? "" : " (checkout left as it is)"}`;
 		case "AlreadyOpen":
 			return `${name}: already open as #${outcome.pr}`;
 		case "Held":
