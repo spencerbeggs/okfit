@@ -232,7 +232,7 @@ layer(submitPlatform)("settleCheckouts", (it) => {
 			assert.strictEqual(file.entries[0]?.state, "needs-resolution");
 			assert.strictEqual(file.entries[0]?.localCommit, "");
 			assert.deepStrictEqual(file.entries[0]?.conflictPaths, ["alpha/idea.md"]);
-			assert.include(file.conflicted, "alpha/idea.md");
+			assert.deepStrictEqual(file.conflicted, [{ path: "alpha/idea.md", baseline: 0 }]);
 			assert.include(settledOf(reports).conflicted, "alpha/idea.md");
 			assert.match(readIn(world, "alpha/idea.md") ?? "", /^<{7}/m);
 		}).pipe(Effect.provide(github.layer));

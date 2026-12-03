@@ -14,6 +14,7 @@ import type { InFlightEntry } from "../../src/submit/index.js";
 import { REWRITE_CONFIG } from "../utils/network.js";
 import type { SettleWorld } from "../utils/settleWorld.js";
 import {
+	CONFLICT_EXAMPLE,
 	LONG,
 	checkoutState,
 	entryOf,
@@ -69,6 +70,7 @@ layer(submitPlatform)("rebuildCheckout", (it) => {
 			assert.deepStrictEqual(result, {
 				localCommits: [],
 				conflicted: [],
+				baselines: [],
 				notCarried: [],
 				overwrittenGenerated: [],
 				onFollowed: true,
@@ -191,6 +193,7 @@ layer(submitPlatform)("rebuildCheckout", (it) => {
 			const result = yield* rebuildCheckout(job, plan(world, { marked: Option.some(marked) }));
 			assert.deepStrictEqual(result.localCommits, []);
 			assert.deepStrictEqual(result.conflicted, ["alpha/idea.md"]);
+			assert.deepStrictEqual(result.baselines, [{ path: "alpha/idea.md", baseline: 0 }]);
 			// The entry stays in flight, so the checkout stays on okf/local, now at the base.
 			assert.isFalse(result.onFollowed);
 			assert.strictEqual(yield* branchOf(world), "okf/local");
@@ -201,6 +204,23 @@ layer(submitPlatform)("rebuildCheckout", (it) => {
 			assert.include(text, "Theirs.");
 			assert.strictEqual(yield* staged(world), "");
 			yield* clean(world);
+		}),
+	);
+
+	it.effect("Resolve: a file whose base version shows a conflict example has that many marker lines as baseline", () =>
+		Effect.gen(function* () {
+			const world = yield* makeWorld();
+			yield* seedKnowledge(world, { "alpha/long.md": LONG({ 1: CONFLICT_EXAMPLE }) });
+			const marked = yield* localEntry(world, "fix-a", {
+				"alpha/long.md": LONG({ 1: CONFLICT_EXAMPLE, 11: "Mine eleven." }),
+			});
+			yield* upstreamAdds(world, { "alpha/long.md": LONG({ 1: CONFLICT_EXAMPLE, 11: "Theirs eleven." }) });
+			const result = yield* rebuildCheckout(yield* jobFor(world), plan(world, { marked: Option.some(marked) }));
+			assert.deepStrictEqual(result.conflicted, ["alpha/long.md"]);
+			// The two example lines were there before settle's apply; the conflict added its own.
+			assert.deepStrictEqual(result.baselines, [{ path: "alpha/long.md", baseline: 2 }]);
+			const text = readIn(world, "alpha/long.md") ?? "";
+			assert.strictEqual(text.match(/^(?:<{7}|>{7})(?: |$)/gm)?.length, 4);
 		}),
 	);
 

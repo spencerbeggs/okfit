@@ -44,13 +44,25 @@ export interface InFlightEntry {
 }
 
 /**
+ * A checkout path settle wrote conflict markers into, and `baseline`: how many marker lines (a line starting `<<<<<<<`
+ * or `>>>>>>>`) the file held before settle's apply wrote into it, as the switch checked it out. A document that shows a
+ * conflict as an example holds some of its own; the path is resolved once the file holds no more than `baseline`.
+ *
+ * @public
+ */
+export interface ConflictedPath {
+	readonly path: string;
+	readonly baseline: number;
+}
+
+/**
  * The whole in-flight record: its entries, and the paths of the checkout that settle found conflicted.
  *
  * @public
  */
 export interface InFlightFile {
 	readonly entries: ReadonlyArray<InFlightEntry>;
-	readonly conflicted: ReadonlyArray<string>;
+	readonly conflicted: ReadonlyArray<ConflictedPath>;
 }
 
 /**
@@ -89,13 +101,16 @@ const Envelope = Schema.fromJsonString(
 );
 const EntriesV1 = Schema.Array(EntryV1);
 const EntriesV2 = Schema.Array(EntryV2);
-const Conflicted = Schema.Array(Schema.String);
+// A record written before baselines lists plain paths: each reads with baseline 0.
+const Conflicted = Schema.Array(
+	Schema.Union([Schema.String, Schema.Struct({ path: Schema.String, baseline: Schema.Natural })]),
+);
 
 const VERSION = 2;
 const FILE = "okfit-submit.json";
 
 /**
- * The in-flight record kept in a repository's git directory (`okfit-submit.json`, `{ version: 2, entries, conflicted }`; a version 1 file reads with the settle fields at their defaults). The
+ * The in-flight record kept in a repository's git directory (`okfit-submit.json`, `{ version: 2, entries, conflicted }`; a version 1 file reads with the settle fields at their defaults, and a `conflicted` of plain paths with baseline 0). The
  * caller supplies the git directory; this service runs no git. The file is confined to it and never followed through
  * a link.
  *
@@ -169,8 +184,12 @@ export class InFlightRecord extends Context.Service<
 				}
 				const entries = yield* Schema.decodeUnknownEffect(EntriesV2)(envelope.entries).pipe(Effect.mapError(malformed));
 				if (twice(entries)) return yield* Effect.fail(malformed());
-				const conflicted = yield* Schema.decodeUnknownEffect(Conflicted)(envelope.conflicted ?? []).pipe(
+				const listed = yield* Schema.decodeUnknownEffect(Conflicted)(envelope.conflicted ?? []).pipe(
 					Effect.mapError(malformed),
+				);
+				const conflicted = listed.map(
+					(item): ConflictedPath =>
+						typeof item === "string" ? { path: item, baseline: 0 } : { path: item.path, baseline: item.baseline },
 				);
 				return { entries, conflicted };
 			});
@@ -180,7 +199,8 @@ export class InFlightRecord extends Context.Service<
 				const entries = yield* Schema.encodeEffect(EntriesV2)(value.entries).pipe(
 					Effect.mapError(() => fail(file, "the in-flight entries cannot be encoded")),
 				);
-				const body = `${JSON.stringify({ version: VERSION, entries, conflicted: value.conflicted }, null, "\t")}\n`;
+				const conflicted = value.conflicted.map(({ path, baseline }) => ({ path, baseline }));
+				const body = `${JSON.stringify({ version: VERSION, entries, conflicted }, null, "\t")}\n`;
 				yield* provide(AtomicFile.write(file, body, { confineTo: gitDir })).pipe(
 					Effect.mapError(({ cause }) => fail(file, `cannot write the in-flight record: ${cause.message}`)),
 				);

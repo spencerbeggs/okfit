@@ -255,6 +255,7 @@ export type { StaleRunOptions, StaleRunResult } from "./stale/run.js";
 export { runStale } from "./stale/run.js";
 export type {
 	CheckoutEdits,
+	ConflictedPath,
 	ContributionRulesOptions,
 	HeadChecks,
 	InFlightEntry,

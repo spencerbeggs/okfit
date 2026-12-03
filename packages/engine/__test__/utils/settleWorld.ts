@@ -12,7 +12,7 @@ import type { SettleJob } from "../../src/settle/change.js";
 import type { SettleMode, SettleOptions, SettleOutcome, SettleReport } from "../../src/settle/index.js";
 import { settleCheckouts } from "../../src/settle/index.js";
 import { rebuildEntry } from "../../src/settle/rebuild.js";
-import type { InFlightEntry } from "../../src/submit/index.js";
+import type { ConflictedPath, InFlightEntry } from "../../src/submit/index.js";
 import { InFlightRecord, submitCheckouts } from "../../src/submit/index.js";
 import type { SubmitPolicy } from "../../src/submit/policy.js";
 import type { Signing } from "../../src/submit/signing.js";
@@ -246,6 +246,12 @@ export const LONG = (edits: Readonly<Record<number, string>> = {}): string =>
 			.replace(/\n$/, ""),
 	);
 
+/**
+ * A paragraph that shows a merge conflict in a code fence: two lines starting `<<<<<<<` and `>>>>>>>`, which are
+ * marker lines to the pattern, though no merge wrote them.
+ */
+export const CONFLICT_EXAMPLE = "```text\n<<<<<<< ours\nmine\n=======\ntheirs\n>>>>>>> theirs\n```";
+
 /** An in-flight entry for `topic` in the record's shape, the settle fields at their defaults. */
 export const entryOf = (
 	topic: string,
@@ -410,11 +416,15 @@ export const settleIn = (
 export const writeRecord = (
 	world: SettleWorld,
 	entries: ReadonlyArray<InFlightEntry>,
-	conflicted: ReadonlyArray<string> = [],
+	conflicted: ReadonlyArray<string | ConflictedPath> = [],
 ) =>
 	Effect.gen(function* () {
 		const record = yield* InFlightRecord;
-		yield* record.write(join(world.checkout, ".git"), { entries, conflicted });
+		yield* record.write(join(world.checkout, ".git"), {
+			entries,
+			// A bare path is one listed with baseline 0, as a record written before baselines reads.
+			conflicted: conflicted.map((item) => (typeof item === "string" ? { path: item, baseline: 0 } : item)),
+		});
 	});
 
 /** The checkout's in-flight record as the service reads it. */

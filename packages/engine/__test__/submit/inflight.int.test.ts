@@ -60,7 +60,7 @@ describe("InFlightRecord", () => {
 				Effect.gen(function* () {
 					const file = {
 						entries: [full, { ...entry, topic: "b", pr: Option.none<number>() }],
-						conflicted: ["kb/c.md"],
+						conflicted: [{ path: "kb/c.md", baseline: 2 }],
 					};
 					yield* r.write(dir, file);
 					assert.deepStrictEqual(yield* r.read(dir), file);
@@ -224,6 +224,56 @@ describe("InFlightRecord", () => {
 						const error = yield* run((r) => r.read(dir)).pipe(Effect.flip);
 						assert.strictEqual(error._tag, "InFlightRecordError");
 					}
+				}
+			}),
+		),
+	);
+	it.effect("a conflicted list written before baselines (plain paths) reads each path with baseline 0", () =>
+		withDir("okfit-inflight-", (dir) =>
+			Effect.gen(function* () {
+				const encoded = {
+					...v1,
+					pushedCommit: null,
+					state: "open",
+					reason: null,
+					conflictPaths: [],
+					repairs: 0,
+					requeues: 0,
+				};
+				yield* Effect.promise(() =>
+					writeFile(
+						join(dir, "okfit-submit.json"),
+						JSON.stringify({ version: 2, entries: [encoded], conflicted: ["kb/a.md", "kb/b.md"] }),
+					),
+				);
+				const back = yield* run((r) => r.read(dir));
+				assert.deepStrictEqual(back.conflicted, [
+					{ path: "kb/a.md", baseline: 0 },
+					{ path: "kb/b.md", baseline: 0 },
+				]);
+			}),
+		),
+	);
+
+	it.effect("a hostile conflicted entry is refused: a negative, fractional or string baseline, a non-string path", () =>
+		withDir("okfit-inflight-", (dir) =>
+			Effect.gen(function* () {
+				for (const hostile of [
+					{ path: "kb/a.md", baseline: -1 },
+					{ path: "kb/a.md", baseline: 1.5 },
+					{ path: "kb/a.md", baseline: "2" },
+					{ path: 7, baseline: 0 },
+					{ baseline: 0 },
+					7,
+				]) {
+					yield* Effect.promise(() =>
+						writeFile(
+							join(dir, "okfit-submit.json"),
+							JSON.stringify({ version: 2, entries: [], conflicted: [hostile] }),
+						),
+					);
+					const error = yield* run((r) => r.read(dir)).pipe(Effect.flip);
+					assert.strictEqual(error._tag, "InFlightRecordError", JSON.stringify(hostile));
 				}
 			}),
 		),

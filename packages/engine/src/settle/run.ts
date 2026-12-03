@@ -366,7 +366,7 @@ const settleLocked = (set: BundleSet, checkout: CheckoutEntry, prepared: Prepare
 			behind,
 			pinDrift: yield* pinDriftOf(set, checkout, head),
 			onFollowed: Option.getOrUndefined(branch) === followed,
-			conflicted: run.ledger.file().conflicted.map(printable),
+			conflicted: run.ledger.file().conflicted.map(({ path }) => printable(path)),
 			saved: movedTo?.saved ?? [],
 			unapplied: movedTo?.unapplied ?? [],
 			leftover: movedTo?.leftover ?? [],

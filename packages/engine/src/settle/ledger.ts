@@ -1,5 +1,5 @@
 import { Effect } from "effect";
-import type { InFlightEntry, InFlightFile, InFlightRecordError } from "../submit/inflight.js";
+import type { ConflictedPath, InFlightEntry, InFlightFile, InFlightRecordError } from "../submit/inflight.js";
 import { InFlightRecord } from "../submit/inflight.js";
 
 /**
@@ -21,8 +21,11 @@ export interface Ledger {
 		changes: ReadonlyArray<readonly [index: number, entry: InFlightEntry]>,
 	) => Effect.Effect<void, InFlightRecordError>;
 	readonly remove: (index: number) => Effect.Effect<void, InFlightRecordError>;
-	/** Adds paths to the record's top-level `conflicted` list (a union, sorted). */
-	readonly addConflicted: (paths: ReadonlyArray<string>) => Effect.Effect<void, InFlightRecordError>;
+	/**
+	 * Adds paths to the record's top-level `conflicted` list (a union, sorted by path); a path already listed keeps the
+	 * lower of its two baselines.
+	 */
+	readonly addConflicted: (paths: ReadonlyArray<ConflictedPath>) => Effect.Effect<void, InFlightRecordError>;
 }
 
 /** A ledger over `initial`, the record read from `gitDir`; `write: false` keeps every change in memory. */
@@ -30,7 +33,7 @@ export const makeLedger = (gitDir: string, initial: InFlightFile, write: boolean
 	Effect.gen(function* () {
 		const record = yield* InFlightRecord;
 		const slots: Array<InFlightEntry | undefined> = [...initial.entries];
-		let conflicted: ReadonlyArray<string> = initial.conflicted;
+		let conflicted: ReadonlyArray<ConflictedPath> = initial.conflicted;
 		const file = (): InFlightFile => ({
 			entries: slots.filter((entry): entry is InFlightEntry => entry !== undefined),
 			conflicted,
@@ -58,8 +61,15 @@ export const makeLedger = (gitDir: string, initial: InFlightFile, write: boolean
 				}),
 			addConflicted: (paths) =>
 				Effect.suspend(() => {
-					const next = [...new Set([...conflicted, ...paths])].sort();
-					if (next.length === conflicted.length) return Effect.void;
+					const merged = new Map(conflicted.map((item) => [item.path, item.baseline]));
+					for (const { path, baseline } of paths) merged.set(path, Math.min(merged.get(path) ?? baseline, baseline));
+					const next = [...merged]
+						.map(([path, baseline]) => ({ path, baseline }))
+						.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+					const same =
+						next.length === conflicted.length &&
+						next.every((item, at) => item.path === conflicted[at]?.path && item.baseline === conflicted[at]?.baseline);
+					if (same) return Effect.void;
 					conflicted = next;
 					return persist;
 				}),

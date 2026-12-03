@@ -161,7 +161,7 @@ export const checkoutMoves = (
 					}
 				}
 			}
-			yield* ledger.addConflicted(result.conflicted);
+			yield* ledger.addConflicted(result.baselines);
 		});
 
 	/** One move: the plan, the switch, the record; queues the `notCarried` entries for Resolve. */
@@ -262,6 +262,7 @@ const emptyResult: CheckoutResult = {
 	dropped: [],
 	localCommits: [],
 	conflicted: [],
+	baselines: [],
 	notCarried: [],
 	overwrittenGenerated: [],
 	onFollowed: false,

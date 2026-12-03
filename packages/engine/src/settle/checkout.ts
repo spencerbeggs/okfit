@@ -7,7 +7,7 @@ import { Data, Effect, RegExp as EffectRegExp, FileSystem, Option } from "effect
 import { isAbsence } from "../config/boundary.js";
 import { MountGitError } from "../mounts/plumbing.js";
 import { OBJECT_ID, bundleRootsOf, failWith, inCheckout, isGenerated, printable, withTreeAt } from "../submit/edits.js";
-import type { InFlightEntry } from "../submit/inflight.js";
+import type { ConflictedPath, InFlightEntry } from "../submit/inflight.js";
 import { isTopic } from "../submit/policy.js";
 import { LOCAL_BRANCH, sameBytes, wouldLose } from "../submit/publish.js";
 import type { SettleJob } from "./change.js";
@@ -49,6 +49,11 @@ export interface CheckoutResult {
 	 * conflicted, the apply changed their bytes and they hold marker lines. Their patch stays saved.
 	 */
 	readonly conflicted: ReadonlyArray<string>;
+	/**
+	 * Each of `conflicted` with its baseline: the marker lines the file held as the switch checked it out, before the
+	 * first apply wrote into it. Sorted by path.
+	 */
+	readonly baselines: ReadonlyArray<ConflictedPath>;
 	/** Topics of `keep` entries that did not apply on the base: not committed (the caller sends them to Resolve). */
 	readonly notCarried: ReadonlyArray<string>;
 	/**
@@ -154,10 +159,25 @@ const concat = (parts: ReadonlyArray<Uint8Array>): Uint8Array => {
 };
 
 /**
- * A line git's merge writes to open or close a conflict: the pattern settle's own check uses, which a later scan for
- * unresolved markers (submit's, once it has one) must match.
+ * A line git's merge writes to open or close a conflict: the pattern settle's own check uses, and submit's scan for
+ * unresolved markers ({@link markerLines}).
+ *
+ * @internal
  */
-const MARKER = /^(?:<{7}|>{7})(?: |$)/m;
+export const MARKER = /^(?:<{7}|>{7})(?: |$)/m;
+
+const MARKERS = new RegExp(MARKER.source, "gm");
+
+/**
+ * How many lines of `text` are {@link MARKER} lines.
+ *
+ * @internal
+ */
+export const markerLines = (text: string): number => text.match(MARKERS)?.length ?? 0;
+
+/** The marker lines a reading holds: a regular file's, decoded leniently; anything else holds none. */
+const markersIn = (held: Held | undefined): number =>
+	held?._tag === "File" ? markerLines(new TextDecoder().decode(held.bytes)) : 0;
 
 /** What the checkout holds at a path, never through a link. */
 type Held =
@@ -708,6 +728,7 @@ const reapplyAll = (job: SettleJob, parts: ReadonlyArray<Part>) =>
 			readonly conflicted: ReadonlyArray<string>;
 			readonly unapplied: ReadonlyArray<string>;
 		}> = [];
+		const baselineOf = new Map<string, number>();
 		for (const part of parts) {
 			if (!part.apply) {
 				outcomes.push({ part, conflicted: [], unapplied: part.paths });
@@ -745,6 +766,8 @@ const reapplyAll = (job: SettleJob, parts: ReadonlyArray<Part>) =>
 				(marked ? conflicted : unapplied).push(rel);
 			}
 			outcomes.push({ part, conflicted, unapplied });
+			// The first reading of a conflicted path is the one before settle wrote into it.
+			for (const rel of conflicted) if (!baselineOf.has(rel)) baselineOf.set(rel, markersIn(before.get(rel)));
 		}
 		// The rule, asked once every part has been applied: what the work tree holds now is what the agent keeps.
 		const conflicted = new Set<string>();
@@ -759,7 +782,13 @@ const reapplyAll = (job: SettleJob, parts: ReadonlyArray<Part>) =>
 		}
 		// A path is listed once: a conflicted one is not also unapplied, though another saved patch may touch it.
 		for (const path of conflicted) unappliedPaths.delete(path);
-		return { conflicted: [...conflicted].sort(), unappliedPaths: [...unappliedPaths].sort(), kept };
+		const listed = [...conflicted].sort();
+		return {
+			conflicted: listed,
+			baselines: listed.map((path) => ({ path, baseline: baselineOf.get(path) ?? 0 })),
+			unappliedPaths: [...unappliedPaths].sort(),
+			kept,
+		};
 	});
 
 /**
@@ -889,6 +918,7 @@ export const rebuildCheckout = (
 		return {
 			localCommits: built.localCommits,
 			conflicted: applied.conflicted,
+			baselines: applied.baselines,
 			notCarried: built.notCarried,
 			overwrittenGenerated: regenerated,
 			onFollowed,
