@@ -211,31 +211,6 @@ const OPERAND_READERS: Readonly<Record<string, (args: ReadonlyArray<Arg>) => Kin
 
 const SHELLS: ReadonlySet<string> = new Set(["bash", "sh", "zsh", "dash", "ksh"]);
 
-/** The command string of `bash -c '…'`, when the shell is invoked that way and the string is a plain literal. */
-const shellCommandString = (args: ReadonlyArray<Arg>): string | undefined => {
-	let hasC = false;
-	let i = 0;
-	while (i < args.length) {
-		const arg = args[i];
-		if (arg === undefined) return undefined;
-		if (arg === "--") {
-			i++;
-			break;
-		}
-		if (arg.startsWith("--")) {
-			i += arg === "--rcfile" || arg === "--init-file" ? 2 : 1;
-			continue;
-		}
-		if ((arg.startsWith("-") || arg.startsWith("+")) && arg.length > 1) {
-			if (arg.startsWith("-") && arg.includes("c")) hasC = true;
-			i += arg.endsWith("o") || arg.endsWith("O") ? 2 : 1;
-			continue;
-		}
-		break;
-	}
-	return hasC && !isMarked(args[i]) ? args[i] : undefined;
-};
-
 /**
  * Redirections that name a file: `>`, `>>`, `>|`, `&>`, `&>>`, `<>`, and `>&` when its target is not a descriptor,
  * with the kind of write each one is.
@@ -387,6 +362,8 @@ interface Collector {
 	readonly out: Array<ClassifiedWriteTarget>;
 	readonly root: string;
 	readonly vars: Vars | undefined;
+	/** `vars` as the map the kit's readers take (no key resolves through a prototype). */
+	readonly varMap: ReadonlyMap<string, string>;
 	/** Set for the guard: a glob word is read as what it could match, instead of as unreadable. */
 	readonly globs?: Array<{ readonly dir: string; readonly glob: GlobMatch }>;
 	readonly check: Deadline;
@@ -752,7 +729,9 @@ const collect = (source: string, cwd: Cwd, depth: number, collector: Collector):
 					frames[frames.length - 1] = undefined;
 					dirty[dirty.length - 1] = true;
 				} else if (SHELLS.has(base) || base === "eval") {
-					const text = base === "eval" ? evalString(args) : shellCommandString(args);
+					// The kit reads the shell's options as bash does (`-ec`, `-co pipefail`, `--rcfile x`, `--`) and every word on
+					// the way must have a value; `None` when the script cannot be known.
+					const text = Option.getOrUndefined(ShellCommand.commandString(command, collector.varMap));
 					if (text !== undefined && depth < MAX_NESTING && !collect(text, current, depth + 1, collector)) return false;
 				} else {
 					const reader = OPERAND_READERS[base];
@@ -777,12 +756,6 @@ const collect = (source: string, cwd: Cwd, depth: number, collector: Collector):
 	return true;
 };
 
-/** `eval`'s words joined by spaces, when every one is a plain literal. */
-const evalString = (args: ReadonlyArray<Arg>): string | undefined =>
-	args.length > 0 && args.every((arg): arg is string => arg !== undefined && !isMarked(arg))
-		? args.join(" ")
-		: undefined;
-
 /** The classified targets, or `undefined` when the command could not be read (diagnostics, a truncated walk). */
 const readCommand = (
 	command: string,
@@ -794,6 +767,7 @@ const readCommand = (
 			out: [],
 			root: cwd,
 			vars: options.vars,
+			varMap: new Map(Object.entries(options.vars ?? {})),
 			check: options.deadline ?? noDeadline,
 			...(options.globs === true ? { globs: [] } : {}),
 		};

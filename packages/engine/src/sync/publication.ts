@@ -1,4 +1,3 @@
-import { AtomicFile } from "@effected/files";
 import { MarkdownEdit } from "@effected/markdown";
 import type { YamlParseError } from "@effected/yaml";
 import type { BundleLoadError } from "@okfit/core";
@@ -13,7 +12,7 @@ import type { BundleEntry } from "../config/set.js";
 import { FrontmatterEdits, UnsupportedFrontmatterError } from "../edits/FrontmatterEdits.js";
 import type { BundleReadOnlyError } from "../errors.js";
 import type { PublicationEnvelope } from "../render/sync.js";
-import { writeAtomic } from "./write.js";
+import { readAtomic, writeAtomic } from "./write.js";
 
 /**
  * No concept answers to `id` -- or one of a Publication's `renders` paths
@@ -131,7 +130,7 @@ export const stampPublication = (options: {
 			const path = yield* Path.Path;
 			const target = path.join(bundle.root, concept.path);
 			// The loader's source has no BOM (`readFileString` drops it); give back the one the file had.
-			const { bom } = yield* AtomicFile.readText(target);
+			const { bom } = yield* readAtomic(target);
 			yield* writeAtomic(target, (bom ? "\uFEFF" : "") + next);
 		}
 		return { id, written: true, digests };

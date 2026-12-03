@@ -1,7 +1,7 @@
 import { posix } from "node:path";
 import type { MarkdownDocument } from "@effected/markdown";
-import type { LoadedBundle, OkfitConfig, PathField } from "@okfit/core";
-import { DiagnosticRange, Graph } from "@okfit/core";
+import type { OkfitConfig, PathField } from "@okfit/core";
+import { DiagnosticRange, Graph, LoadedBundle } from "@okfit/core";
 import { ProfileKeys } from "@okfit/profiles";
 
 /**
@@ -288,7 +288,7 @@ const bundleAfterMove = (bundle: LoadedBundle, movedFrom: string, movedTo: strin
 	concepts.delete(fromId as never);
 	if (moved !== undefined) concepts.set(movedTo.slice(0, -3) as never, moved);
 	const files = [...bundle.files.filter((file) => file !== movedFrom), movedTo];
-	const next = { ...bundle, files, concepts } as LoadedBundle;
+	const next = LoadedBundle.make({ ...bundle, files, concepts });
 	const byMove = afterMove.get(bundle) ?? new Map<string, LoadedBundle>();
 	byMove.set(`${movedFrom}\0${movedTo}`, next);
 	afterMove.set(bundle, byMove);

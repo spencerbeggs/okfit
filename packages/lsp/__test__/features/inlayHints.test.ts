@@ -189,7 +189,10 @@ describe("hintsFor", () => {
 			const hints = hintsFor(
 				concept({
 					status: "stable",
-					generated: { by: decodeActor("human:fixture-author"), at: DateTime.makeUnsafe("2026-09-20T00:00:00Z") },
+					generated: Generated.make({
+						by: decodeActor("human:fixture-author"),
+						at: DateTime.makeUnsafe("2026-09-20T00:00:00Z"),
+					}),
 				}),
 				NOW,
 			);
@@ -202,7 +205,10 @@ describe("hintsFor", () => {
 			const hints = hintsFor(
 				concept({
 					status: "stable",
-					generated: { by: decodeActor("human:fixture-author"), at: DateTime.makeUnsafe("2026-09-22T12:00:00Z") },
+					generated: Generated.make({
+						by: decodeActor("human:fixture-author"),
+						at: DateTime.makeUnsafe("2026-09-22T12:00:00Z"),
+					}),
 				}),
 				NOW,
 			);
@@ -215,7 +221,10 @@ describe("hintsFor", () => {
 			const hints = hintsFor(
 				concept({
 					status: "stable",
-					generated: { by: decodeActor("human:fixture-author"), at: DateTime.makeUnsafe("2026-09-22T00:00:00Z") },
+					generated: Generated.make({
+						by: decodeActor("human:fixture-author"),
+						at: DateTime.makeUnsafe("2026-09-22T00:00:00Z"),
+					}),
 				}),
 				NOW,
 			);

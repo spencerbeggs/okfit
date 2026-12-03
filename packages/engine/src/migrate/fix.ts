@@ -84,8 +84,10 @@ const readKeepingBom = (root: string, file: string) =>
 		const path = yield* Path.Path;
 		return yield* AtomicFile.readText(path.join(root, file), { confineTo: root });
 	}).pipe(
-		Effect.catchTag("PlatformError", (error) =>
-			error.reason._tag === "PermissionDenied" && error.reason.module === "AtomicFile"
+		Effect.catchTag("AtomicFileReadError", (error) =>
+			error.operation === "confine" &&
+			error.cause.reason._tag === "PermissionDenied" &&
+			error.cause.reason.module === "AtomicFile"
 				? linkVerdict(root, file).pipe(
 						Effect.map((verdict) =>
 							verdict === undefined
@@ -96,7 +98,7 @@ const readKeepingBom = (root: string, file: string) =>
 						),
 						Effect.orElseSucceed(() => ({ reason: changedWhileRead(file), escaped: false }) as const),
 					)
-				: Effect.fail(error),
+				: Effect.fail(error.cause),
 		),
 	);
 
@@ -479,14 +481,14 @@ export const writeMigrationPlan = Effect.fn("okfit/migrate/writePlan")(function*
 				written.push(edit);
 				return undefined;
 			}
-			const { reason } = outcome.failure;
-			if (reason._tag === "PermissionDenied" && reason.module === "AtomicFile") {
+			const { operation, cause } = outcome.failure;
+			if (operation === "confine" && cause.reason._tag === "PermissionDenied" && cause.reason.module === "AtomicFile") {
 				// The same answers the check before the write gives; when the link is already gone again, say so.
 				return (
 					(yield* withheld(edit)) ?? `${edit.path} was a link while it was written, so it is not written; run it again`
 				);
 			}
-			return yield* Effect.fail(failed(edit.path)(outcome.failure));
+			return yield* Effect.fail(failed(edit.path)(cause));
 		});
 	const refuse = (edit: MigrationFixPlan["edits"][number], reason: string) => {
 		refused.push({ file: edit.path, code: codeOf(edit), reason });

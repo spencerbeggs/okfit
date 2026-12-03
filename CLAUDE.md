@@ -67,7 +67,7 @@ Each package has its own `CLAUDE.md` and `__test__/CLAUDE.md`.
 
 ```bash
 pnpm build        # effected package build per package via Turbo
-pnpm typecheck    # tsc --noEmit per package via Turbo
+pnpm typecheck    # effect-tsgo tsc --noEmit per package via Turbo
 pnpm lint         # Biome
 pnpm lint:md      # markdownlint
 pnpm test         # Vitest across the monorepo (builds dist/prod first)

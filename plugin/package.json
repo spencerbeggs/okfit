@@ -6,7 +6,7 @@
 	"type": "module",
 	"scripts": {
 		"build:hooks": "tsdown",
-		"types:check": "tsc --noEmit"
+		"types:check": "effect-tsgo tsc --noEmit"
 	},
 	"devDependencies": {
 		"@effected/shell": "catalog:effected",

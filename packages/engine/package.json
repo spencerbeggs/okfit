@@ -27,7 +27,7 @@
 	},
 	"scripts": {
 		"build": "effected package build",
-		"types:check": "tsc --noEmit"
+		"types:check": "effect-tsgo tsc --noEmit"
 	},
 	"dependencies": {
 		"@effect/platform-node": "catalog:effected:exact",
@@ -53,6 +53,7 @@
 	},
 	"devDependencies": {
 		"@effect/vitest": "catalog:effected",
+		"@effected/commands": "catalog:effected",
 		"@effected/memfs": "catalog:effected",
 		"@effected/workspaces": "catalog:effected",
 		"@types/node": "catalog:effected",

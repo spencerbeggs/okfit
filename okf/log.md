@@ -1,5 +1,16 @@
 # Log
 
+## 2026-12-03
+
+* Updated A PreToolUse guard denies agent writes into a read-only checkout, from a bundled Node script that caches the CLI's answer
+* Updated Agent plugin hooks contract
+* Updated Git inside a mounted checkout runs untrusted and acts only on a config it can vouch for
+* Updated The PostToolUse hook keeps only conformance blocking and the generated.by check, once the language server delivers lint and profile findings
+* Updated The validate hook fires PostToolUse, not PreToolUse
+* Updated okfit CLI — validate, init, context, verify, query, sync, lint, graph, stale
+* Updated okfit bundles submit carries a checkout's edits to its knowledge repository by the flow it declares, one pull request in flight per checkout
+* Updated Workspace
+
 ## 2026-12-02
 
 * Updated Git inside a mounted checkout runs untrusted and acts only on a config it can vouch for

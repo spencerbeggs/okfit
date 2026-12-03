@@ -9,7 +9,6 @@ import {
 	bundleRootsOf,
 	collectEdits,
 	isGenerated,
-	noRenames,
 	underRoots,
 	inCheckout as untrusted,
 	withReplayTree,
@@ -125,7 +124,7 @@ const commitTree = (job: Publish, tree: string) =>
 		const git = yield* Git;
 		yield* git.add(tree, ["."]).pipe(untrusted);
 		const writable = bundleRootsOf(job.checkout, job.set, { writable: true });
-		const staged = yield* git.stagedChanges(tree, { relative: true }).pipe(noRenames, untrusted);
+		const staged = yield* git.stagedChanges(tree, { relative: true, renames: false }).pipe(untrusted);
 		const lexical = staged.filter((path) => !underRoots(path, writable));
 		// Physically too: what the index holds at each staged path (a deletion holds nothing), by mode.
 		const entries =
@@ -292,8 +291,8 @@ const wouldLose = (job: Publish, target: string) =>
 		const [before, after, staged, unstaged] = yield* Effect.all([
 			git.lsTree(job.dir, job.edits.head),
 			git.lsTree(job.dir, target),
-			git.stagedChanges(job.dir, { relative: true }).pipe(noRenames),
-			git.unstagedChanges(job.dir, { relative: true }).pipe(noRenames),
+			git.stagedChanges(job.dir, { relative: true, renames: false }),
+			git.unstagedChanges(job.dir, { relative: true, renames: false }),
 		]).pipe(untrusted);
 		const head = new Map(before.map((entry) => [entry.path, `${entry.mode} ${entry.oid}`]));
 		const next = new Map(after.map((entry) => [entry.path, `${entry.mode} ${entry.oid}`]));

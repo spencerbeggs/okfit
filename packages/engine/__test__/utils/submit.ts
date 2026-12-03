@@ -1,37 +1,21 @@
+import { ScriptedSpawner } from "@effected/commands";
 import type { PullRequestShape, PullRequestWithMergeState } from "@effected/github";
 import { GitHubError, MergeQueueEntry, PullRequest, PullRequestInfo, PullRequestMergeState } from "@effected/github";
-import { DateTime, Effect, Layer, Option, Sink, Stream } from "effect";
+import { DateTime, Effect, Layer, Option } from "effect";
 import { ChildProcessSpawner } from "effect/process";
 
 /**
- * A `ChildProcessSpawner` whose every command prints `stdout` and exits `code`, or fails to start when `missing`.
- * `commands` records each argv.
+ * A `ChildProcessSpawner` whose every command prints `stdout` and exits `code`: the kit's `ScriptedSpawner`.
+ * `commands` reads each spawned argv, live.
  */
-export const fakeSpawner = (answer: { readonly stdout: string; readonly code: number } | "missing") => {
-	const commands: Array<ReadonlyArray<string>> = [];
-	const spawner = ChildProcessSpawner.make((command) =>
-		Effect.suspend(() => {
-			if (command._tag === "StandardCommand") commands.push([command.command, ...command.args.map(String)]);
-			if (answer === "missing") return Effect.die("missing gh is modelled as a spawn defect only in this double");
-			const bytes = new TextEncoder().encode(answer.stdout);
-			return Effect.succeed(
-				ChildProcessSpawner.makeHandle({
-					pid: ChildProcessSpawner.ProcessId(1),
-					exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(answer.code)),
-					isRunning: Effect.succeed(false),
-					kill: () => Effect.void,
-					stdin: Sink.drain,
-					stdout: Stream.make(bytes),
-					stderr: Stream.empty,
-					all: Stream.make(bytes),
-					getInputFd: () => Sink.drain,
-					getOutputFd: () => Stream.empty,
-					unref: Effect.succeed(Effect.void),
-				}),
-			);
-		}),
-	);
-	return { commands, layer: Layer.succeed(ChildProcessSpawner.ChildProcessSpawner)(spawner) };
+export const fakeSpawner = (answer: { readonly stdout: string; readonly code: number }) => {
+	const spawner = ScriptedSpawner.make(() => ({ stdout: answer.stdout, exit: answer.code }));
+	return {
+		get commands(): ReadonlyArray<ReadonlyArray<string>> {
+			return spawner.spawns.map((spawn) => [spawn.command, ...spawn.args.map(String)]);
+		},
+		layer: spawner.layer,
+	};
 };
 
 /** A pull request as GitHub would project it. */
@@ -167,7 +151,7 @@ export const fakePulls = () => {
  * The ambient `ChildProcessSpawner` with `gh` answered by `answer` (see {@link fakeSpawner}) and every other command run
  * for real, so git still works while no test asks the machine's own `gh` for a token.
  */
-export const withFakeGh = (answer: { readonly stdout: string; readonly code: number } | "missing") =>
+export const withFakeGh = (answer: { readonly stdout: string; readonly code: number }) =>
 	Layer.effect(
 		ChildProcessSpawner.ChildProcessSpawner,
 		Effect.gen(function* () {

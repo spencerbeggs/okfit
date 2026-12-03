@@ -34,8 +34,7 @@ const driftedRepo = (root: string) =>
 		yield* Effect.promise(() => appendFile(join(root, "decisions", "c.md"), "\nA new sentence.\n"));
 	});
 
-const platform = Layer.mergeAll(Git.layer, TestPlatform).pipe(Layer.provide(TestPlatform));
-const layer = Layer.mergeAll(platform, TestPlatform);
+const layer = Git.layer.pipe(Layer.provideMerge(TestPlatform));
 
 const NOW = DateTime.makeUnsafe("2026-10-10T00:00:00Z");
 

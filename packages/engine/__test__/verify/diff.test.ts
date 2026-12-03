@@ -9,8 +9,7 @@ import { commit, initRepo, withDir as withTempDir } from "../utils/git.js";
 
 const withDir = <A, E, R>(body: (dir: string) => Effect.Effect<A, E, R>) => withTempDir("okfit-diff-", body);
 
-const platform = Layer.mergeAll(Git.layer, NodeServices.layer).pipe(Layer.provide(NodeServices.layer));
-const layer = Layer.mergeAll(platform, NodeServices.layer);
+const layer = Git.layer.pipe(Layer.provideMerge(NodeServices.layer));
 
 describe("changeSince", () => {
 	it.effect("diffs the newest commit at or before `at` against the working tree", () =>

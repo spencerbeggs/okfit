@@ -114,10 +114,10 @@ describe("isPublicRepository", () => {
 			return exit.value;
 		});
 
-	it.effect("only a plainly public repository on github.com is public", () =>
+	it.effect("only a repository whose visibility and private fields both say public is public", () =>
 		Effect.gen(function* () {
 			assert.isTrue(yield* ask("github.com/o/app", { private: false, visibility: "public" }), "control");
-			assert.isTrue(yield* ask("github.com/o/app", { private: false }));
+			assert.isFalse(yield* ask("github.com/o/app", { private: false }), "no visibility field is not public");
 			assert.isFalse(yield* ask("github.com/o/app", { private: true, visibility: "private" }));
 			assert.isFalse(yield* ask("github.com/o/app", { private: false, visibility: "internal" }));
 			assert.isFalse(yield* ask("github.com/o/app", { private: "false", visibility: "public" }));

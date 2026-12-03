@@ -13,8 +13,19 @@ import { detectNewline, stripBom } from "../verify/locate.js";
  * @internal
  */
 export const writeAtomic = Effect.fn("okfit/sync/writeAtomic")(function* (target: string, contents: string) {
-	yield* AtomicFile.write(target, contents);
+	// The kit's `AtomicFileWriteError` names the failed step; the published sync and move unions carry the
+	// `PlatformError` it wraps, unchanged.
+	yield* AtomicFile.write(target, contents).pipe(Effect.mapError((error) => error.cause));
 });
+
+/**
+ * `AtomicFile.readText` of a file the caller has already found, failing with the `PlatformError` the kit's
+ * `AtomicFileReadError` wraps: the published sync, move and verify unions carry that error, unchanged. The text keeps a
+ * leading BOM, which `readFileString` drops.
+ *
+ * @internal
+ */
+export const readAtomic = (target: string) => AtomicFile.readText(target).pipe(Effect.mapError((error) => error.cause));
 
 /**
  * A line ending sync can keep: LF or CRLF. A lone CR is not one; a file whose only line breaks are lone CRs counts as
@@ -52,10 +63,11 @@ export const readOptionalOrSkip = (root: string, target: string) =>
 				readonly newline: Newline;
 			};
 		}),
-		Effect.catchTag("PlatformError", (error) => {
-			const absent = error.reason._tag === "NotFound";
-			const refused = error.reason._tag === "PermissionDenied" && error.reason.module === "AtomicFile";
-			if (!absent && !refused) return Effect.fail(error);
+		Effect.catchTag("AtomicFileReadError", ({ operation, cause }) => {
+			const absent = cause.reason._tag === "NotFound";
+			const refused =
+				operation === "confine" && cause.reason._tag === "PermissionDenied" && cause.reason.module === "AtomicFile";
+			if (!absent && !refused) return Effect.fail(cause);
 			// Ask where the path stands now, after the failure so a swap during the read keeps its answer: a place under
 			// the real root (`Absent`, or `Confined` once the file appeared) is absent or changed; a location outside it,
 			// or one that cannot be resolved, is a link out.

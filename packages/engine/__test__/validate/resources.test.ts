@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import { NodeFileSystem, NodePath } from "@effect/platform-node";
 import { assert, describe, it } from "@effect/vitest";
 import { MarkdownDocument, MarkdownParseOptions } from "@effected/markdown";
-import { Concept, ConceptId, EntryPaths, LoadedBundle, LoadedConcept, OkfitConfig } from "@okfit/core";
+import { Concept, ConceptId, EntryPaths, LoadedBundle, LoadedConcept, OkfitConfig, Source } from "@okfit/core";
 import { Effect, Layer, Option, Result } from "effect";
 import { lintResources, resourceValuesOf } from "../../src/validate/resources.js";
 
@@ -70,7 +70,7 @@ describe("validate/resources lintResources", () => {
 				const bundle = bundleOf(
 					root,
 					conceptAt("thing.md", { resource: "../nope.yml" }),
-					conceptAt("nested/other.md", { sources: [{ resource: "../package.json" }] }),
+					conceptAt("nested/other.md", { sources: [Source.make({ resource: "../package.json" })] }),
 				);
 				const diagnostics = yield* lintResources(bundle, OkfitConfig.DEFAULTS, dirname(bundle.root)).pipe(
 					Effect.provide(platform),
@@ -95,7 +95,7 @@ describe("validate/resources lintResources", () => {
 				const bundle = bundleOf(
 					root,
 					conceptAt("thing.md", { resource: "../nope.yml" }, topLevelText),
-					conceptAt("other.md", { sources: [{ resource: "../nope2.yml" }] }, sourcedText),
+					conceptAt("other.md", { sources: [Source.make({ resource: "../nope2.yml" })] }, sourcedText),
 				);
 				const diagnostics = yield* lintResources(bundle, OkfitConfig.DEFAULTS, dirname(bundle.root)).pipe(
 					Effect.provide(platform),
@@ -139,8 +139,8 @@ describe("validate/resources lintResources", () => {
 				yield* Effect.promise(() => writeFile(join(root, "policies", "revenue.md"), "# Revenue\n"));
 				const bundle = bundleOf(
 					root,
-					conceptAt("computations/ytd.md", { sources: [{ resource: "policies/revenue.md" }] }),
-					conceptAt("computations/bad.md", { sources: [{ resource: "./policies/revenue.md" }] }),
+					conceptAt("computations/ytd.md", { sources: [Source.make({ resource: "policies/revenue.md" })] }),
+					conceptAt("computations/bad.md", { sources: [Source.make({ resource: "./policies/revenue.md" })] }),
 				);
 				const diagnostics = yield* lintResources(bundle, OkfitConfig.DEFAULTS, dirname(bundle.root)).pipe(
 					Effect.provide(platform),
@@ -163,7 +163,7 @@ describe("validate/resources lintResources", () => {
 					root,
 					conceptAt("a.md", { resource: "https://x/y" }),
 					conceptAt("b.md", { resource: "src/**" }),
-					conceptAt("c.md", { sources: [{ resource: "the git history" }] }),
+					conceptAt("c.md", { sources: [Source.make({ resource: "the git history" })] }),
 					conceptAt("d.md", { resource: "@(.github|docs)" }),
 				);
 				const diagnostics = yield* lintResources(bundle, OkfitConfig.DEFAULTS, dirname(bundle.root)).pipe(
@@ -178,11 +178,11 @@ describe("validate/resources lintResources", () => {
 
 	it("resourceValuesOf takes a kept source's path from Concept.entryPath after an ignored first entry", () => {
 		const concept = conceptAt("thing.md", {
-			sources: [{ resource: "b.md" }],
+			sources: [Source.make({ resource: "b.md" })],
 			entries: EntryPaths.make({ sources: [["sources", 1]] }),
 		});
 		assert.deepStrictEqual(resourceValuesOf(concept), [{ value: "b.md", path: ["sources", 1, "resource"] }]);
-		const plain = conceptAt("plain.md", { sources: [{ resource: "b.md" }] });
+		const plain = conceptAt("plain.md", { sources: [Source.make({ resource: "b.md" })] });
 		assert.deepStrictEqual(resourceValuesOf(plain), [{ value: "b.md", path: ["sources", 0, "resource"] }]);
 	});
 });

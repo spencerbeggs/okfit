@@ -327,8 +327,7 @@ describe("selectPickerCandidates (picker)", () => {
 });
 
 describe("loadPreviews (verify picker diff preview)", () => {
-	const platform = Layer.mergeAll(Git.layer, TestPlatform).pipe(Layer.provide(TestPlatform));
-	const layer = Layer.mergeAll(platform, TestPlatform);
+	const layer = Git.layer.pipe(Layer.provideMerge(TestPlatform));
 	const candidate = (id: string, path: string, integrity: PickerCandidate["integrity"], boundAt: string | null) =>
 		({
 			id,

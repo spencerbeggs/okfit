@@ -1,5 +1,4 @@
 import { posix } from "node:path";
-import { AtomicFile } from "@effected/files";
 import { MarkdownEdit } from "@effected/markdown";
 import { relativeWithin } from "@effected/walker";
 import type { BundleLoadError, LoadedBundle, OkfitConfig } from "@okfit/core";
@@ -15,7 +14,7 @@ import { rerecordBodyDigest } from "../edits/bodyDigest.js";
 import type { BundleReadOnlyError, TargetResolutionError } from "../errors.js";
 import { MoveError } from "../errors.js";
 import { keyRenamesFor, legacyIntegrity } from "../sync/legacyKeys.js";
-import { writeAtomic } from "../sync/write.js";
+import { readAtomic, writeAtomic } from "../sync/write.js";
 import { Targets } from "../targets/resolve.js";
 import { referencesOf, rewriteReference } from "./references.js";
 import { readMarkdownSources } from "./sources.js";
@@ -269,7 +268,7 @@ export const planMove = Effect.fn("okfit/move/plan")(function* (
 			if (kept.outcome === "unrecordable") drifts.add(id);
 		}
 		// The loader reads through `readFileString`, which drops a leading BOM; give back the one the file had.
-		const { bom } = yield* AtomicFile.readText(path.join(bundle.root, concept.path));
+		const { bom } = yield* readAtomic(path.join(bundle.root, concept.path));
 		edits.push({ path: fromNew, count: pending.length, text: (bom ? "\uFEFF" : "") + text });
 		if (isConcept && pending.length > 0 && signals.get(id)?.integrity === "current") drifts.add(id);
 	}

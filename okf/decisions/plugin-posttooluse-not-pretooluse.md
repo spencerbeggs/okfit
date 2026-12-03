@@ -16,13 +16,15 @@ verified:
     at: 2026-10-11T22:01:13Z
   - by: human:spencer
     at: 2026-11-24T17:12:02Z
+  - by: human:spencer
+    at: 2026-12-03T01:17:02Z
 x-okfit-integrity:
   generated:
     body: a9195e70dcc205fd
   verified:
     by: human:spencer
-    at: 2026-11-24T17:12:02Z
-    content: 28aa68bfacc18933
+    at: 2026-12-03T01:17:02Z
+    content: 94c4cad425c2772a
 ---
 
 # The validate hook fires PostToolUse, not PreToolUse
