@@ -18,7 +18,7 @@ import { isRecord } from "../guard/roots.js";
 import type { WouldSubmit } from "./fingerprint.js";
 import { fingerprint } from "./fingerprint.js";
 import type { InFlightView } from "./record.js";
-import { isClear, markerState, readInFlight } from "./record.js";
+import { CHECKOUT_NAME, isClear, markerState, readInFlight } from "./record.js";
 
 export interface StopRequest {
 	readonly stop_hook_active: boolean;
@@ -62,9 +62,6 @@ const ALLOW: StopVerdict = { decision: "allow" };
 
 const reasonFor = (checkout: string): string =>
 	`okfit: ${checkout} has unsubmitted knowledge edits. Finish the okf-finalize sweep and run \`okfit bundles submit --topic <slug> --title <text>\`.`;
-
-/** The shape of a checkout name okfit accepts; anything else is never put in a submit or settle command. */
-const CHECKOUT_NAME = /^[a-z][a-z0-9-]{1,31}$/;
 
 const submitFor = (checkout: string, topic: string): string =>
 	`\`okfit bundles submit ${checkout} --topic ${topic} --title "<text>"\``;

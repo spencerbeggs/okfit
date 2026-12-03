@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, trunca
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { MARKER_SOURCE, markerState, readInFlight } from "../../src/stop/record.js";
+import { MARKER_SOURCE, hasInFlight, markerState, readInFlight } from "../../src/stop/record.js";
 
 const sandbox = () => {
 	const dir = realpathSync(mkdtempSync(join(tmpdir(), "okfit-rec-")));
@@ -87,6 +87,46 @@ describe("readInFlight", () => {
 		record(big, { version: 2, entries: [entry()] });
 		truncateSync(join(big, ".git", "okfit-submit.json"), 1024 * 1024 + 1);
 		expect(readInFlight(big)).toBeUndefined();
+	});
+});
+
+describe("hasInFlight", () => {
+	it("is false when there is no record, and for anything that is not one", () => {
+		const dir = sandbox();
+		expect(hasInFlight(dir)).toBe(false);
+		writeFileSync(join(dir, ".git", "okfit-submit.json"), "{not json");
+		expect(hasInFlight(dir)).toBe(false);
+		record(dir, [1, 2]);
+		expect(hasInFlight(dir)).toBe(false);
+		record(dir, { version: 2, entries: "no", retired: "no" });
+		expect(hasInFlight(dir)).toBe(false);
+		expect(hasInFlight(join(dir, "missing"))).toBe(false);
+	});
+	it("is false for a record with no entry and no retired item", () => {
+		const dir = sandbox();
+		record(dir, { version: 2, entries: [], conflicted: [], retired: [] });
+		expect(hasInFlight(dir)).toBe(false);
+	});
+	it("is true for an entry in any state, whatever it holds", () => {
+		const dir = sandbox();
+		record(dir, { version: 2, entries: [entry({ state: "open", topic: "Not\na topic", reason: "\u001b[31m" })] });
+		expect(hasInFlight(dir)).toBe(true);
+	});
+	it("is true for a retired item", () => {
+		const dir = sandbox();
+		record(dir, { version: 2, entries: [], retired: [{ topic: "t", commit: "a".repeat(40) }] });
+		expect(hasInFlight(dir)).toBe(true);
+	});
+	it("never reads a record that is a link or larger than 1 MiB", () => {
+		const dir = sandbox();
+		const other = join(dir, "elsewhere.json");
+		writeFileSync(other, JSON.stringify({ version: 2, entries: [entry()] }));
+		symlinkSync(other, join(dir, ".git", "okfit-submit.json"));
+		expect(hasInFlight(dir)).toBe(false);
+		const big = sandbox();
+		record(big, { version: 2, entries: [entry()] });
+		truncateSync(join(big, ".git", "okfit-submit.json"), 1024 * 1024 + 1);
+		expect(hasInFlight(big)).toBe(false);
 	});
 });
 

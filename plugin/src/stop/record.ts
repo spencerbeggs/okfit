@@ -9,7 +9,10 @@ import { isRecord } from "../guard/roots.js";
  */
 
 /** okfit's topic slug shape, as `isTopic` in `packages/engine/src/submit/policy.ts`. */
-const isTopic = (text: string): boolean => text.length <= 60 && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(text);
+export const isTopic = (text: string): boolean => text.length <= 60 && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(text);
+
+/** The shape of a checkout name okfit accepts; anything else is never put in a submit or settle command. */
+export const CHECKOUT_NAME = /^[a-z][a-z0-9-]{1,31}$/;
 
 /**
  * The engine's marker pattern (`MARKER` in `packages/engine/src/settle/checkout.ts`), copied because the plugin's hook
@@ -78,8 +81,8 @@ const validPaths = (value: unknown): ReadonlyArray<string> | undefined =>
 		? (value as ReadonlyArray<string>)
 		: undefined;
 
-/** The checkout's record, reduced to what the reminder may use; `undefined` when there is none or it is unreadable. */
-export const readInFlight = (dir: string): InFlightView | undefined => {
+/** The checkout's record as parsed JSON: an object holding an `entries` array; `undefined` when there is none or it is unreadable. */
+const readRecord = (dir: string): Record<string, unknown> | undefined => {
 	const gitDir = gitDirOf(dir);
 	if (gitDir === undefined) return undefined;
 	const text = readRegular(join(gitDir, "okfit-submit.json"), MAX_RECORD_BYTES);
@@ -90,9 +93,28 @@ export const readInFlight = (dir: string): InFlightView | undefined => {
 	} catch {
 		return undefined;
 	}
-	if (!isRecord(parsed) || !Array.isArray(parsed.entries)) return undefined;
+	return isRecord(parsed) && Array.isArray(parsed.entries) ? parsed : undefined;
+};
+
+/**
+ * Whether the checkout's record holds an entry in any state or a retired item: something settle has to look at. Reads
+ * the record the way `readInFlight` does and keeps nothing of it.
+ */
+export const hasInFlight = (dir: string): boolean => {
+	const parsed = readRecord(dir);
+	return (
+		parsed !== undefined &&
+		((parsed.entries as ReadonlyArray<unknown>).length > 0 ||
+			(Array.isArray(parsed.retired) && parsed.retired.length > 0))
+	);
+};
+
+/** The checkout's record, reduced to what the reminder may use; `undefined` when there is none or it is unreadable. */
+export const readInFlight = (dir: string): InFlightView | undefined => {
+	const parsed = readRecord(dir);
+	if (parsed === undefined) return undefined;
 	const entries: Array<PendingEntry> = [];
-	for (const item of parsed.entries.slice(0, MAX_LISTED) as ReadonlyArray<unknown>) {
+	for (const item of (parsed.entries as ReadonlyArray<unknown>).slice(0, MAX_LISTED)) {
 		if (!isRecord(item) || item.state !== "needs-resolution") continue;
 		const conflictPaths = validPaths(item.conflictPaths);
 		if (typeof item.topic !== "string" || !isTopic(item.topic) || conflictPaths === undefined) continue;

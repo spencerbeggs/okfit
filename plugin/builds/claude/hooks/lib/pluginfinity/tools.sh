@@ -6,5 +6,5 @@ _PF_TOOLS_SERVERS='mcp'
 _PF_TOOLS_UNLISTED=keep
 _PF_HAS_SKILLS='docs-badges docs-detect-shape docs-humanize docs-render docs-templates okf-authoring okf-config okf-context okf-finalize okf-spec okf-upgrade'
 _PF_HAS_AGENTS='okf-docs okf-publisher'
-_PF_HAS_MONITORS=''
+_PF_HAS_MONITORS='settle'
 _PF_HAS_SERVERS='mcp'

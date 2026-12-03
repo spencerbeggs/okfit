@@ -57,6 +57,8 @@ plugin/hooks/pre-tool-use/guard.mjs
 plugin/hooks/stop/remind.mjs
 plugin/hooks/post-tool-use/write-targets.mjs
 plugin/hooks/*/*.LICENSES.txt
+plugin/monitors/settle.mjs
+plugin/monitors/*.LICENSES.txt
 
 # rolldown-pnpm-config sync: the Catalog Sync workflow reads it; never committed
 .changeset/catalog-sync.commit.txt

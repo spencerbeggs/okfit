@@ -25,6 +25,14 @@ export default defineConfig({
 		// Reminds once per distinct set of edits that a writable checkout has unsubmitted knowledge edits.
 		Stop: [{ script: "hooks/stop/remind.sh", timeout: 15 }],
 	},
+	// Claude Code only (Copilot has no monitors; the build drops it). Polls settle while pull requests are in flight.
+	monitors: {
+		settle: {
+			script: "monitors/settle.sh",
+			description: "Watches pull requests okfit submitted to a knowledge repository",
+			when: "always",
+		},
+	},
 	mcpServers: {
 		// biome-ignore lint/suspicious/noTemplateCurlyInString: pluginfinity placeholder
 		mcp: { command: "sh", args: ["${PLUGIN_ROOT}/bin/start-mcp.sh"] },
@@ -48,6 +56,7 @@ export default defineConfig({
 			},
 		},
 	},
-	claude: true,
+	// The monitor script runs the bundled settle.mjs beside it; Copilot builds no monitors, so only Claude ships it.
+	claude: { files: ["monitors/settle.mjs", "monitors/settle.mjs.LICENSES.txt"] },
 	copilot: true,
 });

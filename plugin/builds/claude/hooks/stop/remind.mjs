@@ -65,16 +65,18 @@ const defaultCacheDir = () => {
 	}
 	return join(tmpdir(), `okfit-guard-${who}`);
 };
+const resolveCli = (projectDir, env) => {
+	const override = env.OKFIT_CLI_CMD;
+	if (override !== void 0 && override !== "") {
+		const words = override.split(/\s+/).filter((word) => word !== "");
+		return words.length === 0 ? void 0 : words;
+	}
+	const local = join(projectDir, "node_modules", ".bin", "okfit");
+	return [existsSync(local) ? local : "okfit"];
+};
 const runCli = (projectDir, env, args, timeoutMs) => {
 	try {
-		const override = env.OKFIT_CLI_CMD;
-		let command;
-		if (override !== void 0 && override !== "") command = override.split(/\s+/).filter((word) => word !== "");
-		else {
-			const local = join(projectDir, "node_modules", ".bin", "okfit");
-			command = [existsSync(local) ? local : "okfit"];
-		}
-		const [program, ...lead] = command;
+		const [program, ...lead] = resolveCli(projectDir, env) ?? [];
 		if (program === void 0) return void 0;
 		try {
 			return {
@@ -131,6 +133,7 @@ const fingerprint = (items, projectDir, read = readContained, extra = []) => {
 };
 // src/stop/record.ts
 const isTopic = (text) => text.length <= 60 && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(text);
+const CHECKOUT_NAME = /^[a-z][a-z0-9-]{1,31}$/;
 const MARKERS = /* @__PURE__ */ new RegExp("^(?:<{7}|>{7})(?: |$)", "gm");
 const MAX_RECORD_BYTES = 1048576;
 const MAX_MARKER_FILE_BYTES = 5242880;
@@ -160,7 +163,7 @@ const gitDirOf = (dir) => {
 	}
 };
 const validPaths = (value) => Array.isArray(value) && value.length <= MAX_LISTED && value.every((item) => typeof item === "string") ? value : void 0;
-const readInFlight = (dir) => {
+const readRecord = (dir) => {
 	const gitDir = gitDirOf(dir);
 	if (gitDir === void 0) return void 0;
 	const text = readRegular(join(gitDir, "okfit-submit.json"), MAX_RECORD_BYTES);
@@ -171,7 +174,11 @@ const readInFlight = (dir) => {
 	} catch {
 		return;
 	}
-	if (!isRecord(parsed) || !Array.isArray(parsed.entries)) return void 0;
+	return isRecord(parsed) && Array.isArray(parsed.entries) ? parsed : void 0;
+};
+const readInFlight = (dir) => {
+	const parsed = readRecord(dir);
+	if (parsed === void 0) return void 0;
 	const entries = [];
 	for (const item of parsed.entries.slice(0, MAX_LISTED)) {
 		if (!isRecord(item) || item.state !== "needs-resolution") continue;
@@ -221,7 +228,6 @@ const isClear = (state, baseline) => state === "gone" || state !== "unreadable" 
 // src/stop/main.ts
 const ALLOW = { decision: "allow" };
 const reasonFor = (checkout) => `okfit: ${checkout} has unsubmitted knowledge edits. Finish the okf-finalize sweep and run \`okfit bundles submit --topic <slug> --title <text>\`.`;
-const CHECKOUT_NAME = /^[a-z][a-z0-9-]{1,31}$/;
 const submitFor = (checkout, topic) => `\`okfit bundles submit ${checkout} --topic ${topic} --title "<text>"\``;
 const readRecords = (request, rows, deps) => {
 	const inFlight = deps.inFlight ?? readInFlight;

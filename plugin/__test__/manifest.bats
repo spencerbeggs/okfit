@@ -52,3 +52,13 @@ setup() {
 	grep -qx -- '  - mcp/validate_bundle' "$BUILDS/copilot/com.github.copilot/agents/okf-docs.agent.md"
 	grep -qx -- '  - mcp/validate_bundle' "$BUILDS/copilot/com.github.copilot/agents/okf-publisher.agent.md"
 }
+
+@test "the settle monitor is in the Claude build, with its script and bundle, and absent from the Copilot build" {
+	local monitors="$BUILDS/claude/monitors/monitors.json"
+	[ "$(jq -r '[.[] | select(.name == "settle")] | length' "$monitors")" = 1 ]
+	[ "$(jq -r '.[] | select(.name == "settle") | .when' "$monitors")" = always ]
+	[[ "$(jq -r '.[] | select(.name == "settle") | .command' "$monitors")" == *'${CLAUDE_PLUGIN_ROOT}/monitors/settle.sh'* ]]
+	[ -f "$BUILDS/claude/monitors/settle.sh" ]
+	[ -f "$BUILDS/claude/monitors/settle.mjs" ]
+	[ ! -e "$BUILDS/copilot/monitors" ]
+}

@@ -63,10 +63,10 @@ const thirdPartyLicenses = (name: string): Rolldown.Plugin => ({
 });
 
 /**
- * Where the hook bundles are written: `hooks/` by default. The test helper sets OKFIT_HOOKS_OUT to a private
+ * Where the bundles are written: under the plugin root by default. The test helper sets OKFIT_HOOKS_OUT to a private
  * directory and moves each file into place with a rename, so a reader never sees a half-written bundle.
  */
-const outRoot = process.env.OKFIT_HOOKS_OUT ?? "hooks";
+const outRoot = process.env.OKFIT_HOOKS_OUT ?? ".";
 
 /** One self-contained bundle per hook script: every dependency inlined, one file, at most MAX_BYTES. */
 const hookBundle = (name: string, entry: string, dir: string) => {
@@ -96,7 +96,8 @@ const hookBundle = (name: string, entry: string, dir: string) => {
 };
 
 export default defineConfig([
-	hookBundle("guard", "src/guard/main.ts", "pre-tool-use"),
-	hookBundle("write-targets", "src/validate/write-targets.ts", "post-tool-use"),
-	hookBundle("remind", "src/stop/main.ts", "stop"),
+	hookBundle("guard", "src/guard/main.ts", "hooks/pre-tool-use"),
+	hookBundle("write-targets", "src/validate/write-targets.ts", "hooks/post-tool-use"),
+	hookBundle("remind", "src/stop/main.ts", "hooks/stop"),
+	hookBundle("settle", "src/settle-monitor/main.ts", "monitors"),
 ]);

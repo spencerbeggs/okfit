@@ -1,0 +1,8 @@
+[
+	{
+		"name": "settle",
+		"command": "PLUGINFINITY_MONITOR='settle' bash \"${CLAUDE_PLUGIN_ROOT}/monitors/settle.sh\"",
+		"description": "Watches pull requests okfit submitted to a knowledge repository",
+		"when": "always"
+	}
+]

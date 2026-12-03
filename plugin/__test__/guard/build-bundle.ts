@@ -8,11 +8,12 @@ const pluginDir = fileURLToPath(new URL("../..", import.meta.url));
 const repoRoot = join(pluginDir, "..");
 const lock = join(tmpdir(), "okfit-hook-bundle-build.lock");
 
-/** Each hook bundle, by its path under `hooks/`. */
+/** Each bundle, by its path under the plugin root. */
 const BUNDLES: ReadonlyArray<string> = [
-	join("pre-tool-use", "guard.mjs"),
-	join("post-tool-use", "write-targets.mjs"),
-	join("stop", "remind.mjs"),
+	join("hooks", "pre-tool-use", "guard.mjs"),
+	join("hooks", "post-tool-use", "write-targets.mjs"),
+	join("hooks", "stop", "remind.mjs"),
+	join("monitors", "settle.mjs"),
 ];
 
 /**
@@ -68,7 +69,7 @@ const build = (): void => {
 			env: { ...process.env, NODE_OPTIONS: "", OKFIT_HOOKS_OUT: out },
 			stdio: "pipe",
 		});
-		for (const bundle of BUNDLES) renameSync(join(out, bundle), join(pluginDir, "hooks", bundle));
+		for (const bundle of BUNDLES) renameSync(join(out, bundle), join(pluginDir, bundle));
 	} finally {
 		rmSync(out, { recursive: true, force: true });
 	}
@@ -80,7 +81,7 @@ const build = (): void => {
  * build timeout, and if two builds then overlap, each still publishes whole bundles by rename.
  */
 export const ensureHookBundles = (): void => {
-	const bundles = BUNDLES.map((bundle) => join(pluginDir, "hooks", bundle));
+	const bundles = BUNDLES.map((bundle) => join(pluginDir, bundle));
 	if (!isStale(bundles, BUNDLE_INPUTS)) return;
 	const deadline = Date.now() + 110_000;
 	for (;;) {
