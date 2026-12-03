@@ -2,7 +2,7 @@
 // commits) and switches the checkout to it in one step, then carries the marked entry and the unsubmitted edits back
 // as working changes. Everything before the switch touches only the side tree and the git directory.
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { assert, layer } from "@effect/vitest";
 import { ApplyConflictError, Git, GitCommandError, PatchDoesNotApplyError } from "@effected/git";
@@ -74,6 +74,7 @@ layer(submitPlatform)("rebuildCheckout", (it) => {
 				onFollowed: true,
 				saved: [],
 				unapplied: [],
+				leftover: [],
 			});
 			assert.strictEqual(yield* branchOf(world), "main");
 			assert.strictEqual(yield* headOf(world), job.base);
@@ -251,21 +252,24 @@ layer(submitPlatform)("rebuildCheckout", (it) => {
 		}),
 	);
 
-	it.effect("Resolve of a conflicting entry with no local commit: markers from its working edits, nothing saved", () =>
-		Effect.gen(function* () {
-			const world = yield* makeWorld();
-			const marked = yield* workingEntry(world, "fix-a", { "alpha/idea.md": NOTE("\n\nMine.") });
-			yield* upstreamAdds(world, { "alpha/idea.md": NOTE("\n\nTheirs.") });
-			const job = yield* jobFor(world);
-			const result = yield* rebuildCheckout(job, plan(world, { marked: Option.some(marked) }));
-			assert.deepStrictEqual(result.conflicted, ["alpha/idea.md"]);
-			const text = readIn(world, "alpha/idea.md") ?? "";
-			assert.match(text, /^<<<<<<< /m);
-			assert.include(text, "Mine.");
-			// Its change was applied once, from the working edits: no second copy failed and was saved.
-			const dir = join(job.gitDir, "okfit-settle");
-			assert.deepStrictEqual(existsSync(dir) ? execFileSync("ls", [dir], { encoding: "utf8" }) : "", "");
-		}),
+	it.effect(
+		"Resolve of a conflicting entry with no local commit: markers from its working edits, applied once, saved",
+		() =>
+			Effect.gen(function* () {
+				const world = yield* makeWorld();
+				const marked = yield* workingEntry(world, "fix-a", { "alpha/idea.md": NOTE("\n\nMine.") });
+				yield* upstreamAdds(world, { "alpha/idea.md": NOTE("\n\nTheirs.") });
+				const job = yield* jobFor(world);
+				const result = yield* rebuildCheckout(job, plan(world, { marked: Option.some(marked) }));
+				assert.deepStrictEqual(result.conflicted, ["alpha/idea.md"]);
+				const text = readIn(world, "alpha/idea.md") ?? "";
+				assert.match(text, /^<<<<<<< /m);
+				assert.include(text, "Mine.");
+				// Its change was applied once, from the working edits: one carried patch, kept because it conflicted.
+				assert.strictEqual((text.match(/^<<<<<<< /gm) ?? []).length, 1, "one conflict, not two");
+				assert.strictEqual(result.saved.length, 1, JSON.stringify(result));
+				assert.include(readFileSync(join(job.gitDir, result.saved[0] ?? ""), "utf8"), "Mine.");
+			}),
 	);
 
 	it.effect("a base that names a tag, not a commit, is refused before anything moves", () =>
@@ -715,7 +719,8 @@ layer(submitPlatform)("rebuildCheckout, what the switch must not lose", (it) => 
 			const leftover = join(job.gitDir, "okfit-settle", `unsubmitted-${"a".repeat(40)}.patch`);
 			writeFileSync(leftover, "an earlier run's edits\n");
 			const result = yield* rebuildCheckout(job, plan(world));
-			assert.deepStrictEqual(result.saved, [`okfit-settle/unsubmitted-${"a".repeat(40)}.patch`]);
+			assert.deepStrictEqual(result.leftover, [`okfit-settle/unsubmitted-${"a".repeat(40)}.patch`]);
+			assert.deepStrictEqual(result.saved, []);
 			assert.strictEqual(readFileSync(leftover, "utf8"), "an earlier run's edits\n");
 		}),
 	);
@@ -1027,7 +1032,7 @@ layer(submitPlatform)("rebuildCheckout, what counts as a conflict", (it) => {
 			writeFileSync(join(dir, "unsubmitted-\u001b[31m.patch"), "a control character\n");
 			writeFileSync(join(dir, `unsubmitted-${"c".repeat(40)}-2.patch`), "a real backup\n");
 			const result = yield* rebuildCheckout(job, plan(world));
-			assert.deepStrictEqual(result.saved, [`okfit-settle/unsubmitted-${"c".repeat(40)}-2.patch`]);
+			assert.deepStrictEqual(result.leftover, [`okfit-settle/unsubmitted-${"c".repeat(40)}-2.patch`]);
 		}),
 	);
 });
@@ -1044,35 +1049,32 @@ const withGlobal = (file: string) =>
 
 layer(submitPlatform)("rebuildCheckout, bytes over git's word", (it) => {
 	it.effect(
-		"an edit made after the checks but before the backup is still caught: the last read is right before the switch",
+		"an edit made after the backup is written is still caught by the comparison's own read: nothing moves",
 		() =>
 			Effect.gen(function* () {
 				const { world } = yield* landed;
+				yield* world.write("alpha/new.md", NOTE("\n\nNew."));
 				const job = yield* jobFor(world);
 				const head = yield* headOf(world);
-				let listings = 0;
 				let edited = false;
 				const error = yield* Effect.flip(
 					rebuildCheckout(job, plan(world)).pipe(
 						Effect.updateService(Git, (real) => ({
 							...real,
-							// The second listing of the new tree, after the move checks (`wouldLose` lists it first and would see a
-							// tracked edit itself), is where the agent saves one.
-							lsTree: (cwd, ref, options) =>
-								real.lsTree(cwd, ref, options).pipe(
-									Effect.tap(() =>
-										cwd === job.dir && ref !== head && ++listings === 2
-											? Effect.sync(() => {
-													edited = true;
-													writeFileSync(join(world.checkout, "beta/idea.md"), NOTE("\n\nSaved late."));
-												})
-											: Effect.void,
-									),
-								),
+							// The comparison's own read, the one that runs once the backup is written: the agent saves an
+							// edit right before it.
+							workingChanges: (cwd, options) =>
+								Effect.suspend(() => {
+									if (cwd === job.dir && !edited && backupsIn(job.gitDir).length > 0) {
+										edited = true;
+										writeFileSync(join(world.checkout, "beta/idea.md"), NOTE("\n\nSaved late."));
+									}
+									return real.workingChanges(cwd, options);
+								}),
 						})),
 					),
 				);
-				assert.isTrue(edited, "control: the edit was made during the checks");
+				assert.isTrue(edited, "control: the edit was made after the backup was written");
 				assert.strictEqual(error._tag, "CheckoutNotBuilt");
 				assert.strictEqual(readIn(world, "beta/idea.md"), NOTE("\n\nSaved late."));
 				assert.strictEqual(yield* headOf(world), head, "nothing moved");
@@ -1153,6 +1155,208 @@ layer(submitPlatform)("rebuildCheckout, bytes over git's word", (it) => {
 			);
 			assert.deepStrictEqual(result.unapplied, ["alpha/u.md"]);
 			assert.strictEqual(result.saved.length, 1, JSON.stringify(result.saved));
+		}),
+	);
+});
+
+/** The user's global config for a test: the harness's rewrite, plus a merge driver named `name` running `driver`. */
+const driverConfig = (world: SettleWorld, name: string, driver: string): string => {
+	const file = join(world.dir, `global-${name}.gitconfig`);
+	writeFileSync(file, `[include]\n\tpath = ${REWRITE_CONFIG}\n[merge "${name}"]\n\tdriver = ${driver}\n`);
+	return file;
+};
+
+/** The `unsubmitted-*` backups under the git directory's `okfit-settle/`. */
+const backupsIn = (gitDir: string): ReadonlyArray<string> =>
+	savedIn(gitDir).filter((name) => name.startsWith("unsubmitted-"));
+
+layer(submitPlatform)("rebuildCheckout, the one rule for deleting a backup", (it) => {
+	it.effect("a driver that settles a clash for one side: the edit that did not land is saved, the path unapplied", () =>
+		Effect.gen(function* () {
+			const world = yield* makeWorld();
+			yield* seedKnowledge(world, { ".gitattributes": "alpha/u.md merge=keepmine\n", "alpha/u.md": LONG() });
+			yield* localEntry(world, "fix-a", { "alpha/idea.md": NOTE("\n\nMore.") });
+			yield* upstreamAdds(world, { "alpha/idea.md": NOTE("\n\nMore."), "alpha/u.md": LONG({ 2: "Theirs two." }) });
+			yield* world.write("alpha/u.md", LONG({ 2: "Mine two.", 11: "Mine eleven." }));
+			const job = yield* jobFor(world);
+			const config = driverConfig(world, "keepmine", "git merge-file --ours %A %O %B");
+			const result = yield* rebuildCheckout(job, plan(world)).pipe(withGlobal(config));
+			// Control: the driver merged one hunk and settled the clashing one for upstream.
+			assert.strictEqual(readIn(world, "alpha/u.md"), LONG({ 2: "Theirs two.", 11: "Mine eleven." }), "control");
+			assert.deepStrictEqual(result.conflicted, []);
+			assert.deepStrictEqual(result.unapplied, ["alpha/u.md"]);
+			assert.strictEqual(result.saved.length, 1, JSON.stringify(result));
+			assert.include(readFileSync(join(job.gitDir, result.saved[0] ?? ""), "utf8"), "Mine two.");
+		}),
+	);
+
+	it.effect("a text conflict with markers keeps its patch saved and the path conflicted", () =>
+		Effect.gen(function* () {
+			const { world } = yield* landed;
+			yield* upstreamAdds(world, { "beta/idea.md": NOTE("\n\nBeta upstream.") });
+			yield* world.write("beta/idea.md", NOTE("\n\nBeta mine."));
+			const job = yield* jobFor(world);
+			const result = yield* rebuildCheckout(job, plan(world));
+			assert.deepStrictEqual(result.conflicted, ["beta/idea.md"]);
+			assert.deepStrictEqual(result.unapplied, []);
+			assert.strictEqual(result.saved.length, 1, JSON.stringify(result));
+			assert.include(readFileSync(join(job.gitDir, result.saved[0] ?? ""), "utf8"), "Beta mine.");
+		}),
+	);
+
+	it.effect("a clean apply onto a file upstream did not touch: the bytes are the agent's, the patch is deleted", () =>
+		Effect.gen(function* () {
+			const { world } = yield* landed;
+			yield* world.write("beta/idea.md", NOTE("\n\nBeta mine."));
+			const job = yield* jobFor(world);
+			const result = yield* rebuildCheckout(job, plan(world));
+			assert.strictEqual(readIn(world, "beta/idea.md"), NOTE("\n\nBeta mine."));
+			assert.deepStrictEqual(result.saved, []);
+			assert.deepStrictEqual(result.unapplied, []);
+			assert.deepStrictEqual(backupsIn(job.gitDir), []);
+		}),
+	);
+
+	it.effect("a clean merge onto a file upstream changed elsewhere keeps its patch, the path unapplied", () =>
+		Effect.gen(function* () {
+			const world = yield* makeWorld();
+			yield* seedKnowledge(world, { "alpha/long.md": LONG() });
+			yield* localEntry(world, "fix-a", { "alpha/idea.md": NOTE("\n\nMore.") });
+			yield* upstreamAdds(world, { "alpha/idea.md": NOTE("\n\nMore."), "alpha/long.md": LONG({ 2: "Theirs two." }) });
+			yield* world.write("alpha/long.md", LONG({ 11: "Mine eleven." }));
+			const job = yield* jobFor(world);
+			const result = yield* rebuildCheckout(job, plan(world));
+			// Control: git merged both sides cleanly; the file is not the agent's version, so nothing proves the edit.
+			assert.strictEqual(readIn(world, "alpha/long.md"), LONG({ 2: "Theirs two.", 11: "Mine eleven." }), "control");
+			assert.deepStrictEqual(result.conflicted, []);
+			assert.deepStrictEqual(result.unapplied, ["alpha/long.md"]);
+			assert.strictEqual(result.saved.length, 1, JSON.stringify(result));
+			assert.include(readFileSync(join(job.gitDir, result.saved[0] ?? ""), "utf8"), "Mine eleven.");
+		}),
+	);
+
+	it.effect("a backup an earlier run left is in leftover, not in saved", () =>
+		Effect.gen(function* () {
+			const { world } = yield* landed;
+			yield* world.write("beta/idea.md", NOTE("\n\nBeta mine."));
+			const job = yield* jobFor(world);
+			mkdirSync(join(job.gitDir, "okfit-settle"));
+			const name = `unsubmitted-${"e".repeat(40)}.patch`;
+			writeFileSync(join(job.gitDir, "okfit-settle", name), "an earlier run's edits\n");
+			const result = yield* rebuildCheckout(job, plan(world));
+			assert.deepStrictEqual(result.leftover, [`okfit-settle/${name}`]);
+			assert.deepStrictEqual(result.saved, []);
+			assert.strictEqual(readFileSync(join(job.gitDir, "okfit-settle", name), "utf8"), "an earlier run's edits\n");
+		}),
+	);
+
+	it.effect("an eol=crlf file upstream did not touch reads back as the snapshot's bytes: the patch is deleted", () =>
+		Effect.gen(function* () {
+			const world = yield* makeWorld();
+			yield* seedKnowledge(world, {
+				".gitattributes": "alpha/crlf.md eol=crlf\n",
+				"alpha/crlf.md": NOTE("\n\nPlain."),
+			});
+			yield* localEntry(world, "fix-a", { "alpha/idea.md": NOTE("\n\nMore.") });
+			yield* upstreamAdds(world, { "alpha/idea.md": NOTE("\n\nMore.") });
+			const mine = NOTE("\n\nPlain, edited.").replace(/\n/g, "\r\n");
+			yield* world.write("alpha/crlf.md", mine);
+			const job = yield* jobFor(world);
+			const result = yield* rebuildCheckout(job, plan(world));
+			assert.strictEqual(readIn(world, "alpha/crlf.md"), mine, "control: the work tree holds CRLF after the apply");
+			assert.deepStrictEqual(result.unapplied, []);
+			assert.deepStrictEqual(result.saved, []);
+		}),
+	);
+
+	it.effect("a deletion that did not land (upstream changed the file) keeps its patch, the path unapplied", () =>
+		Effect.gen(function* () {
+			const { world } = yield* landed;
+			yield* upstreamAdds(world, { "beta/idea.md": NOTE("\n\nBeta upstream.") });
+			rmSync(join(world.checkout, "beta/idea.md"));
+			const job = yield* jobFor(world);
+			const result = yield* rebuildCheckout(job, plan(world));
+			assert.isDefined(readIn(world, "beta/idea.md"), "control: the file is still there");
+			assert.deepStrictEqual(result.unapplied, ["beta/idea.md"]);
+			assert.strictEqual(result.saved.length, 1, JSON.stringify(result));
+			assert.include(readFileSync(join(job.gitDir, result.saved[0] ?? ""), "utf8"), "deleted file mode");
+		}),
+	);
+
+	it.effect("a deletion that landed: the path is absent as the snapshot recorded, the patch is deleted", () =>
+		Effect.gen(function* () {
+			const { world } = yield* landed;
+			rmSync(join(world.checkout, "beta/idea.md"));
+			const job = yield* jobFor(world);
+			const result = yield* rebuildCheckout(job, plan(world));
+			assert.isUndefined(readIn(world, "beta/idea.md"));
+			assert.deepStrictEqual(result.unapplied, []);
+			assert.deepStrictEqual(result.saved, []);
+		}),
+	);
+
+	it.effect("an executable bit the apply did not set keeps the patch, though the bytes match", () =>
+		Effect.gen(function* () {
+			const { world } = yield* landed;
+			chmodSync(join(world.checkout, "beta/idea.md"), 0o755);
+			const job = yield* jobFor(world);
+			// The apply in the checkout does nothing: the bytes are upstream's, which are the agent's, the mode is not.
+			const result = yield* rebuildCheckout(job, plan(world)).pipe(
+				Effect.updateService(Git, (git) => ({
+					...git,
+					apply: (cwd, patch, options) => (cwd === job.dir ? Effect.void : git.apply(cwd, patch, options)),
+				})),
+			);
+			assert.deepStrictEqual(result.unapplied, ["beta/idea.md"]);
+			assert.strictEqual(result.saved.length, 1, JSON.stringify(result));
+		}),
+	);
+
+	it.effect("the last read before the switch is one spawn from it: its ls-files runs right before the checkout", () =>
+		Effect.gen(function* () {
+			const { world } = yield* landed;
+			yield* world.write("beta/idea.md", NOTE("\n\nBeta mine."));
+			const job = yield* jobFor(world);
+			const [, spawns] = yield* GitFixture.recordSpawns(rebuildCheckout(job, plan(world)));
+			const own = spawns.filter((spawn) => !spawn.child);
+			// The switch is the forced checkout in the checkout itself (the side tree's `checkout -b` is not it).
+			const at = own.findIndex((spawn) => subcommandOf(spawn.argv) === "checkout" && spawn.argv.includes("--force"));
+			assert.isAbove(at, 0, "control: the switch was recorded");
+			const window = own.slice(at - 1, at + 1).map((spawn) => subcommandOf(spawn.argv));
+			assert.deepStrictEqual(window, ["ls-files", "checkout"], "the comparison's last read, then the switch");
+		}),
+	);
+
+	it.effect("a failed last read keeps the backup and says so, with no path", () =>
+		Effect.gen(function* () {
+			const { world } = yield* landed;
+			yield* world.write("beta/idea.md", NOTE("\n\nBeta mine."));
+			const job = yield* jobFor(world);
+			const head = yield* headOf(world);
+			let failed = false;
+			const error = yield* Effect.flip(
+				rebuildCheckout(job, plan(world)).pipe(
+					Effect.updateService(Git, (real) => ({
+						...real,
+						// The comparison's own read: the one that runs once the backup is written.
+						workingChanges: (cwd, options) =>
+							cwd === job.dir && backupsIn(job.gitDir).length > 0
+								? Effect.suspend(() => {
+										failed = true;
+										return Effect.fail(
+											GitCommandError.make({ kind: "failed", args: ["status"], cwd, exitCode: 1, stderr: "fault\n" }),
+										);
+									})
+								: real.workingChanges(cwd, options),
+					})),
+				),
+			);
+			assert.isTrue(failed, "control: the comparison's read was faulted");
+			assert.strictEqual(error._tag, "CheckoutNotBuilt");
+			assert.include(error.message, "a backup of its edits remains under the git directory's okfit-settle");
+			assert.notInclude(error.message, world.checkout);
+			assert.strictEqual(backupsIn(job.gitDir).length, 1);
+			assert.strictEqual(yield* headOf(world), head, "nothing moved");
 		}),
 	);
 });
