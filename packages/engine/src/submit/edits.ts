@@ -36,15 +36,17 @@ export interface CheckoutEdits {
  * Every git call in a checkout or a worktree of it runs here: the checkout is another repository's content, so the
  * kit's untrusted mode, its discovery read once per wrapped segment. `GIT_NO_LAZY_FETCH` keeps a read over a missing
  * object from fetching it through a promisor remote (the allow-list already refuses one; this is the second wall).
- * `GIT_NO_REPLACE_OBJECTS` and an empty `GIT_GRAFT_FILE` stop the checkout's own `refs/replace/*` and
- * `.git/info/grafts` from substituting a commit (its tree, or its parents) under a worktree, a write-tree or an
- * ancestry check: the kit's untrusted mode does neither.
+ * `GIT_NO_REPLACE_OBJECTS` and a `GIT_GRAFT_FILE` naming a file that does not exist stop the checkout's own
+ * `refs/replace/*` and `.git/info/grafts` from substituting a commit (its tree, or its parents) under a worktree, a
+ * write-tree or an ancestry check, and `core.commitGraph=false` stops a forged `commit-graph` file from answering for
+ * a commit's parents: the kit's untrusted mode does none of these.
  *
  * @internal
  */
 export const inCheckout = Git.withRunOptions({
 	untrusted: { reuse: "scope" },
 	env: { GIT_NO_LAZY_FETCH: "1", GIT_NO_REPLACE_OBJECTS: "1", GIT_GRAFT_FILE: "/nonexistent/okfit-no-grafts" },
+	config: { "core.commitGraph": "false" },
 });
 
 const GENERATED = new Set(["index.md", "log.md"]);
@@ -231,19 +233,28 @@ export const withBaseTree = <A, E, R>(
 	use: (tree: string) => Effect.Effect<A, E, R>,
 ): Effect.Effect<A, E | MountGitError, R | Git | FileSystem.FileSystem | Path.Path> =>
 	// Nothing is carried, so the prepare step cannot conflict (it dies on one, below); `use` keeps its own errors.
-	inTemporaryTree(checkout, undefined, branch, use) as Effect.Effect<
-		A,
-		E | MountGitError,
-		R | Git | FileSystem.FileSystem | Path.Path
-	>;
+	inTemporaryTree(checkout, undefined, branch, use);
 
-const inTemporaryTree = <A, E, R>(
+/** The worktree both entry points share: with `edits` the work-tree patch is carried (and may conflict), without it nothing is. */
+function inTemporaryTree<A, E, R>(
+	checkout: CheckoutEntry,
+	edits: CheckoutEdits,
+	branch: string,
+	use: (tree: string) => Effect.Effect<A, E, R>,
+): Effect.Effect<A, E | ReplayConflict | MountGitError, R | Git | FileSystem.FileSystem | Path.Path>;
+function inTemporaryTree<A, E, R>(
+	checkout: CheckoutEntry,
+	edits: undefined,
+	branch: string,
+	use: (tree: string) => Effect.Effect<A, E, R>,
+): Effect.Effect<A, E | MountGitError, R | Git | FileSystem.FileSystem | Path.Path>;
+function inTemporaryTree<A, E, R>(
 	checkout: CheckoutEntry,
 	edits: CheckoutEdits | undefined,
 	branch: string,
 	use: (tree: string) => Effect.Effect<A, E, R>,
-): Effect.Effect<A, E | ReplayConflict | MountGitError, R | Git | FileSystem.FileSystem | Path.Path> =>
-	Effect.gen(function* () {
+): Effect.Effect<A, E | ReplayConflict | MountGitError, R | Git | FileSystem.FileSystem | Path.Path> {
+	return Effect.gen(function* () {
 		const git = yield* Git;
 		const fs = yield* FileSystem.FileSystem;
 		const path = yield* Path.Path;
@@ -344,6 +355,7 @@ const inTemporaryTree = <A, E, R>(
 		yield* edits === undefined ? prepare.pipe(Effect.catchTag("ReplayConflict", Effect.die)) : prepare;
 		return yield* use(tree);
 	}).pipe(Effect.scoped);
+}
 
 /**
  * A git failure on the checkout, its own paths and the worktree's left out of the message.

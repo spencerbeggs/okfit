@@ -221,6 +221,8 @@ const inCheckout = Git.withRunOptions({
 	untrusted: { reuse: "scope" },
 	// The checkout's own replace refs and grafts file must not substitute a commit under what the plumbing reads.
 	env: { GIT_NO_REPLACE_OBJECTS: "1", GIT_GRAFT_FILE: "/nonexistent/okfit-no-grafts" },
+	// A forged commit-graph file must not answer for a commit's parents.
+	config: { "core.commitGraph": "false" },
 });
 
 /** The gitlink stage runs in the consumer's repository but touches the nested one: no hook and no fsmonitor of either. */

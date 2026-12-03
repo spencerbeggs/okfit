@@ -1,4 +1,4 @@
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { Git } from "@effected/git";
 import { GitFixture } from "@effected/git/testing";
@@ -122,7 +122,12 @@ export const leftovers = (world: SettleWorld) =>
 	});
 
 /** Another clone adds a commit holding `files` on top of the remote `branch` and pushes it: a person's fix. Its sha. */
-export const pushOnBranch = (world: SettleWorld, branch: string, files: Readonly<Record<string, string>>) =>
+export const pushOnBranch = (
+	world: SettleWorld,
+	branch: string,
+	files: Readonly<Record<string, string>>,
+	message = "a person's fix",
+) =>
 	Effect.gen(function* () {
 		const other = join(world.dir, `other-${branch.replace(/\//g, "-")}`);
 		yield* GitFixture.git(world.dir, ["clone", "-q", "-b", branch, world.remote.path, other]);
@@ -131,7 +136,7 @@ export const pushOnBranch = (world: SettleWorld, branch: string, files: Readonly
 			writeFileSync(join(other, rel), text);
 		}
 		yield* GitFixture.git(other, ["add", "-f", "--", ...Object.keys(files)]);
-		yield* GitFixture.git(other, ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "a person's fix"]);
+		yield* GitFixture.git(other, ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", message]);
 		yield* GitFixture.git(other, ["push", "-q", "origin", `HEAD:${branch}`]);
 		const sha = (yield* GitFixture.git(other, ["rev-parse", "HEAD"])).trim();
 		rmSync(other, { recursive: true, force: true });
@@ -158,4 +163,36 @@ export const plantReplacement = (world: SettleWorld, target: string) =>
 		yield* GitFixture.git(world.checkout, ["fetch", "-q", other, "+refs/heads/planted:refs/planted/x"]);
 		yield* GitFixture.git(world.checkout, ["replace", target, "refs/planted/x"]);
 		return target;
+	});
+
+/** The message of a commit okfit's submit made for `topic`, as `commitMessage` writes it. */
+export const okfitMessage = (topic: string): string => `Edit for ${topic}\n\nOkfit-Topic: ${topic}`;
+
+/**
+ * Forges the checkout's commit-graph so it says `commit` has no second parent: writes a graph covering the refs the
+ * checkout holds (`commit` must be reachable from one), then sets that commit's parent-2 field to "none" (0x70000000).
+ */
+export const forgeCommitGraph = (world: SettleWorld, commit: string) =>
+	Effect.gen(function* () {
+		yield* GitFixture.git(world.checkout, ["-c", "core.commitGraph=true", "commit-graph", "write", "--reachable"]);
+		const file = join(world.checkout, ".git", "objects", "info", "commit-graph");
+		chmodSync(file, 0o644);
+		const bytes = readFileSync(file);
+		const hashLength = bytes[5] === 2 ? 32 : 20;
+		const chunks = new Map<string, number>();
+		for (let i = 0, at = 8; i <= (bytes[6] ?? 0); i++, at += 12) {
+			chunks.set(bytes.subarray(at, at + 4).toString("latin1"), Number(bytes.readBigUInt64BE(at + 4)));
+		}
+		const fanout = chunks.get("OIDF") ?? 0;
+		const names = chunks.get("OIDL") ?? 0;
+		const data = chunks.get("CDAT") ?? 0;
+		const count = bytes.readUInt32BE(fanout + 255 * 4);
+		let forged = false;
+		for (let i = 0; i < count; i++) {
+			if (bytes.subarray(names + i * hashLength, names + (i + 1) * hashLength).toString("hex") !== commit) continue;
+			bytes.writeUInt32BE(0x70000000, data + i * (hashLength + 16) + hashLength + 4);
+			forged = true;
+		}
+		if (!forged) return yield* Effect.die("the commit is not in the commit-graph");
+		writeFileSync(file, bytes);
 	});

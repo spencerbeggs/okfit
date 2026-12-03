@@ -59,26 +59,38 @@ const isOurs = (job: SettleJob, entry: InFlightEntry, info: PullRequestInfo): bo
 };
 
 /**
- * Whether `commit` is exactly one commit beyond the followed branch: it has a first parent and no second, and nothing
- * but itself is reachable from it that `origin/<followed>` does not already hold. (A commit with grafts or replace
- * refs applied never gets here: every git call runs with both off.)
+ * Whether `commit` is exactly one commit beyond `base` (the commit the tree was built on, captured by okfit itself): it
+ * has a first parent and no second, and nothing but itself is reachable from it that `base` does not already hold.
+ * Every git call here runs with the checkout's replace refs, grafts file and commit-graph off (`inCheckout`), so none
+ * of them can answer for a commit's parents. A parent that does not exist is the only failure that means "no parent";
+ * any other stays a typed error.
  */
-const isOneCommitBeyond = (job: SettleJob, tree: string, commit: string) =>
+const isOneCommitBeyond = (job: SettleJob, tree: string, commit: string, base: string) =>
 	Effect.gen(function* () {
 		const git = yield* Git;
 		const resolves = (ref: string) =>
 			git.revParse(tree, ref).pipe(
 				Effect.as(true),
-				// `--verify` of a parent that is not there fails as a plain git failure; the commit itself resolved first.
-				Effect.catchTags({
-					UnknownRefError: () => Effect.succeed(false),
-					GitCommandError: (error) => (error.kind === "failed" ? Effect.succeed(false) : Effect.fail(error)),
-				}),
+				// `rev-parse --verify <commit>^N` of a parent that is not there: git's fixed "Needed a single revision"
+				// (the kit captures stderr under LC_ALL=C), exit 128. Anything else is a real failure.
+				Effect.catchTag("GitCommandError", (error) =>
+					error.kind === "failed" && error.exitCode === 128 && error.stderr.includes("Needed a single revision")
+						? Effect.succeed(false)
+						: Effect.fail(error),
+				),
 			);
 		if (!(yield* resolves(`${commit}^1`)) || (yield* resolves(`${commit}^2`))) return false;
-		const counts = yield* git.aheadBehind(tree, `refs/remotes/origin/${job.followed}`, commit);
-		return counts.behind === 1;
+		return (yield* git.aheadBehind(tree, base, commit)).behind === 1;
 	}).pipe(inCheckout, Effect.mapError(failWith(job.checkout, job.dir, tree, "lease-shape")));
+
+/**
+ * Whether a commit message is one okfit's submit wrote for `topic`: a whole line `Okfit-Topic: <topic>` in its last
+ * paragraph, the trailer block (never the title or the body, and never a substring of a line).
+ */
+const hasTopicTrailer = (message: string, topic: string): boolean => {
+	const paragraphs = message.replace(/\s+$/, "").split(/\r?\n[ \t]*\r?\n/);
+	return paragraphs.length >= 2 && (paragraphs.at(-1) ?? "").split(/\r?\n/).includes(`Okfit-Topic: ${topic}`);
+};
 
 type LeaseResult =
 	| { readonly _tag: "Pushed"; readonly info: PullRequestInfo }
@@ -93,12 +105,13 @@ type LeaseResult =
  * names. A bare URL has no tracking ref (git answers every such lease `stale info`), so the push names the URL as a
  * remote the run defines for itself (`-c remote.<url>.fetch=...`), whose fetch refspec maps the branch to
  * `refs/remotes/origin/<branch>`. In order: fetch the branch into that ref and require it to be `pushedCommit`
- * (else `Foreign`), re-read the pull request, which must be this repository's, headed at the entry's branch and based on
+ * (else `Foreign`), require it to be one okfit-made commit on the base (one parent, one commit beyond, an
+ * `Okfit-Topic` trailer for the entry's topic; else `Foreign`), re-read the pull request, which must be this repository's, headed at the entry's branch and based on
  * the followed one (else a refusal), open (else `NotOpen`), out of the merge queue (else `InQueue`) and headed at
  * `pushedCommit` (else `Foreign`), then push. A push the lease refuses (the branch moved after the fetch) is
  * `Foreign`. Never `force: true`. An explicit `--force-with-lease=<ref>:<sha>` is not expressible through the kit.
  */
-const leasePush = (job: SettleJob, entry: InFlightEntry, pushed: string, tree: string) =>
+const leasePush = (job: SettleJob, entry: InFlightEntry, pushed: string, tree: string, base: string) =>
 	Effect.gen(function* () {
 		const git = yield* Git;
 		const pulls = yield* PullRequest;
@@ -114,8 +127,13 @@ const leasePush = (job: SettleJob, entry: InFlightEntry, pushed: string, tree: s
 		if (Option.isNone(tip)) return { _tag: "NotOpen" } as const satisfies LeaseResult;
 		if (tip.value !== pushed) return foreign(tip.value);
 
-		// The branch is okfit's own only if it is one commit on history the followed branch already holds.
-		if (!(yield* isOneCommitBeyond(job, tree, pushed))) return foreign(pushed);
+		// The branch is okfit's own only if it is one commit on history the followed branch already holds, and that
+		// commit is one okfit's submit made for this topic (the namespace comes from a config file an agent can edit).
+		if (!(yield* isOneCommitBeyond(job, tree, pushed, base))) return foreign(pushed);
+		const replaced = yield* git
+			.commitInfo(tree, pushed)
+			.pipe(inCheckout, Effect.mapError(failWith(job.checkout, job.dir, tree, "lease-message")));
+		if (!hasTopicTrailer(replaced.message, entry.topic)) return foreign(pushed);
 
 		const info = yield* pulls.get(entry.pr.value);
 		if (!isOurs(job, entry, info)) {
@@ -212,6 +230,10 @@ export const rebuildEntry = (
 					const tip = yield* fetchTip(job, tree, entry.branch);
 					if (Option.isNone(tip)) return { _tag: "NotOpen" } as const satisfies RebuildResult;
 					if (tip.value !== pushed) return foreign(tip.value);
+					// The commit the tree is built on, as okfit captured it: the shape check measures against this id.
+					const base = yield* git
+						.revParse(tree, "HEAD")
+						.pipe(inCheckout, Effect.mapError(failWith(job.checkout, job.dir, tree, "base")));
 					const { message } = yield* git
 						.commitInfo(tree, pushed)
 						.pipe(inCheckout, Effect.mapError(inTree("commit-info")));
@@ -266,7 +288,7 @@ export const rebuildEntry = (
 					);
 					if ("result" in made) return made.result;
 
-					const lease = yield* leasePush(job, entry, pushed, tree);
+					const lease = yield* leasePush(job, entry, pushed, tree, base);
 					if (lease._tag !== "Pushed") return lease;
 					// The branch moved: a failing re-request must not turn that into a failure the record cannot explain.
 					const autoMerge =
