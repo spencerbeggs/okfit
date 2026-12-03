@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { join } from "node:path";
 import type { AtomicFileWriteError } from "@effected/files";
 import { AtomicFile } from "@effected/files";
@@ -40,8 +39,8 @@ export interface CheckoutResult {
 	/** The local commit each carried `keep` entry now has. */
 	readonly localCommits: ReadonlyArray<{ readonly topic: string; readonly commit: string }>;
 	/**
-	 * Checkout-relative paths now holding conflict markers settle's three-way apply wrote: their bytes differ from the
-	 * new tree's version and hold marker lines. A path whose edit did not land is in `unapplied` instead.
+	 * Checkout-relative paths now holding conflict markers settle's three-way apply wrote: the apply changed their
+	 * bytes and they hold marker lines. A path whose edit did not land is in `unapplied` instead.
 	 */
 	readonly conflicted: ReadonlyArray<string>;
 	/** Topics of `keep` entries that did not apply on the base: not committed (the caller sends them to Resolve). */
@@ -123,16 +122,6 @@ const concat = (parts: ReadonlyArray<Uint8Array>): Uint8Array => {
  * unresolved markers (submit's, once it has one) must match.
  */
 const MARKER = /^(?:<{7}|>{7})(?: |$)/m;
-
-/**
- * The object id git gives `bytes` as a blob, in the repository's hash: SHA-1 for a 40-character id, SHA-256 for a
- * 64-character one (`length`, taken from an id the repository wrote).
- */
-const blobId = (bytes: Uint8Array, length: number): string =>
-	createHash(length === 64 ? "sha256" : "sha1")
-		.update(`blob ${bytes.length}\0`)
-		.update(bytes)
-		.digest("hex");
 
 /** Whether a save failed because the confinement refused it (a link, or a file where a directory goes). */
 const refusedByConfinement = (error: AtomicFileWriteError | PlatformError.PlatformError): boolean => {
@@ -401,9 +390,9 @@ const checkBeforeSwitch = (
 				);
 			}
 		}
-		const target: ReadonlyMap<string, string> = new Map(
+		const target: ReadonlySet<string> = new Set(
 			(yield* git.lsTree(job.dir, built.tip).pipe(inCheckout, Effect.mapError(notBuilt(job, "ls-tree")))).map(
-				(entry) => [entry.path, entry.oid],
+				(entry) => entry.path,
 			),
 		);
 		return { regenerated, target };
@@ -422,7 +411,7 @@ interface Reapply {
  */
 const toReapply = (
 	snapshot: Snapshot,
-	target: ReadonlyMap<string, string>,
+	target: ReadonlySet<string>,
 	marked: { readonly entry: InFlightEntry; readonly patch: Uint8Array } | undefined,
 ): ReadonlyArray<Reapply> => [
 	...(marked === undefined
@@ -496,7 +485,7 @@ const switchTo = (job: SettleJob, tip: string, onFollowed: boolean) =>
  * a marker line is `conflicted`; one with none (a binary conflict keeps theirs), or a patch that did not apply, is
  * `unapplied`, and its patch is kept.
  */
-const reapplyAll = (job: SettleJob, patches: ReadonlyArray<Reapply>, target: ReadonlyMap<string, string>) =>
+const reapplyAll = (job: SettleJob, patches: ReadonlyArray<Reapply>) =>
 	Effect.gen(function* () {
 		const git = yield* Git;
 		const fs = yield* FileSystem.FileSystem;
@@ -504,20 +493,35 @@ const reapplyAll = (job: SettleJob, patches: ReadonlyArray<Reapply>, target: Rea
 		const unappliedPaths = new Set<string>();
 		const unapplied: Array<Uint8Array> = [];
 		/**
-		 * Whether git's three-way apply left a conflict the agent can resolve at `rel`: a regular file whose bytes are
-		 * not the new tree's version (a merge that kept theirs, a binary one or a `-merge` path, wrote nothing of the
-		 * agent's) and that holds a marker line. Marker-like lines the new tree's version already had do not count.
+		 * What the checkout holds at `rel`, never through a link: a regular file's bytes, `"absent"` for nothing there,
+		 * or `"other"` (a link, a directory, a read that failed) for anything a conflict cannot be resolved in.
 		 */
-		const resolvable = (rel: string) =>
+		const holding = (rel: string) =>
 			Effect.gen(function* () {
 				const file = join(job.dir, rel);
-				if ((yield* fs.lstat(file)).type !== "File") return false;
-				const bytes = yield* fs.readFile(file);
-				const theirs = target.get(rel);
-				if (theirs !== undefined && blobId(bytes, theirs.length) === theirs) return false;
-				return MARKER.test(new TextDecoder().decode(bytes));
-			}).pipe(Effect.orElseSucceed(() => false));
+				const info = yield* fs.lstat(file).pipe(
+					Effect.map(Option.some),
+					Effect.catchIf(isAbsence, () => Effect.succeed(Option.none<FileSystem.File.Info>())),
+				);
+				if (Option.isNone(info)) return "absent" as const;
+				if (info.value.type !== "File") return "other" as const;
+				return yield* fs.readFile(file);
+			}).pipe(Effect.orElseSucceed(() => "other" as const));
 		for (const { patch, paths } of patches) {
+			// Theirs as git checked it out (line endings and filters applied), read just before this patch: after a
+			// conflict a path is resolvable only if the apply changed it and left marker lines. Bytes it did not change
+			// mean git kept theirs (a binary or `-merge` path), so nothing of the agent's landed, whatever lines they hold.
+			const before = new Map<string, Uint8Array | "absent" | "other">();
+			for (const rel of paths) before.set(rel, yield* holding(rel));
+			const resolvable = (rel: string) =>
+				Effect.gen(function* () {
+					const was = before.get(rel);
+					if (was === undefined) return false;
+					const now = yield* holding(rel);
+					if (typeof now === "string") return false;
+					if (was instanceof Uint8Array && sameBytes([was], [now])) return false;
+					return was !== "other" && MARKER.test(new TextDecoder().decode(now));
+				});
 			// Whether this patch failed is tracked apart from the paths it is named under, which can be none.
 			const outcome = yield* git.apply(job.dir, patch, { threeWay: true }).pipe(
 				inCheckout,
@@ -614,10 +618,12 @@ const resetIndex = (job: SettleJob, tip: string) =>
  *    local commit and no marked entry remain (then `okf/local` is deleted). Hooks, fsmonitor and repository filters
  *    never run (`inCheckout`).
  * 9. The marked entry's patch (none for an entry with no local commit: its edits are working changes already), then
- *    each carried path's patch, applied three-way. A path git conflicted is `conflicted` only when its bytes differ
- *    from the new tree's version and hold marker lines; one whose bytes are the new tree's version (git kept theirs,
- *    as for a binary or `-merge` path, whatever lines it holds), one with no markers, and every path of a patch that
- *    did not apply are `unapplied`, and that patch stays in the backup, which is otherwise removed. A path neither the index nor the new tree holds was left
+ *    each carried path's patch, applied three-way. A path git conflicted is `conflicted` only when the apply changed
+ *    its bytes (read just before that patch, as git checked theirs out, line endings and filters applied; a path that
+ *    was absent and now exists counts as changed) and it holds marker lines. One the apply left unchanged (git kept
+ *    theirs, as for a binary or `-merge` path, whatever lines it holds), one with no markers, one not read before the
+ *    apply, and every path of a patch that did not apply are `unapplied`, and that patch stays in the backup, which is
+ *    otherwise removed. A path neither the index nor the new tree holds was left
  *    in place by the switch and is not applied again. Last, the index is reset to the new commit.
  *
  * Every failure before step 8 leaves the checkout's files, index, refs and `HEAD` as they were: `CheckoutNotBuilt`
@@ -649,7 +655,7 @@ export const rebuildCheckout = (
 		const parts = [...(markedPatch === undefined ? [] : [markedPatch.patch]), ...snapshot.patches];
 		const backup = parts.length === 0 ? undefined : yield* writeBackup(job, built.tip, parts);
 		yield* switchTo(job, built.tip, onFollowed);
-		const applied = yield* reapplyAll(job, toReapply(snapshot, target, markedPatch), target);
+		const applied = yield* reapplyAll(job, toReapply(snapshot, target, markedPatch));
 		const kept = yield* settleBackup(job, backup, applied.unapplied);
 		yield* resetIndex(job, built.tip);
 		return {

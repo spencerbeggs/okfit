@@ -5,7 +5,7 @@ import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { assert, layer } from "@effect/vitest";
-import { Git, GitCommandError, PatchDoesNotApplyError } from "@effected/git";
+import { ApplyConflictError, Git, GitCommandError, PatchDoesNotApplyError } from "@effected/git";
 import { GitFixture } from "@effected/git/testing";
 import { Effect, Option } from "effect";
 import type { CheckoutPlan } from "../../src/settle/checkout.js";
@@ -873,6 +873,52 @@ layer(submitPlatform)("rebuildCheckout, what counts as a conflict", (it) => {
 			assert.deepStrictEqual(result.unapplied, ["alpha/fence.md"]);
 			assert.strictEqual(result.saved.length, 1);
 			assert.include(readFileSync(join(job.gitDir, result.saved[0] ?? ""), "utf8"), "Plain, edited.");
+		}),
+	);
+
+	it.effect("an eol=crlf path where git kept theirs, marker-like lines and all, is unapplied, its edit saved", () =>
+		Effect.gen(function* () {
+			const world = yield* makeWorld();
+			const example = NOTE("\n\nAn example:\n\n<<<<<<< ours\nmine\n=======\ntheirs\n>>>>>>> theirs");
+			yield* seedKnowledge(world, {
+				".gitattributes": "alpha/crlf.md -merge eol=crlf\n",
+				"alpha/crlf.md": NOTE("\n\nPlain."),
+			});
+			yield* localEntry(world, "fix-a", { "alpha/idea.md": NOTE("\n\nMore.") });
+			yield* upstreamAdds(world, { "alpha/idea.md": NOTE("\n\nMore."), "alpha/crlf.md": example });
+			yield* world.write("alpha/crlf.md", NOTE("\n\nPlain, edited.").replace(/\n/g, "\r\n"));
+			const job = yield* jobFor(world);
+			const result = yield* rebuildCheckout(job, plan(world));
+			// Control: the work tree holds the new tree's version converted, so its bytes are not the blob's.
+			assert.include(readIn(world, "alpha/crlf.md") ?? "", "\r\n<<<<<<< ours", "control: git checked it out as CRLF");
+			assert.deepStrictEqual(result.conflicted, []);
+			assert.deepStrictEqual(result.unapplied, ["alpha/crlf.md"]);
+			assert.strictEqual(result.saved.length, 1);
+			assert.include(readFileSync(join(job.gitDir, result.saved[0] ?? ""), "utf8"), "Plain, edited.");
+		}),
+	);
+
+	it.effect("a conflict that changed a file but left no marker line is unapplied, its edit saved", () =>
+		Effect.gen(function* () {
+			const { world } = yield* landed;
+			yield* world.write("beta/idea.md", NOTE("\n\nBeta mine."));
+			const job = yield* jobFor(world);
+			// git reports a conflict, yet the file it wrote holds no marker line: nothing says where the clash is.
+			const result = yield* rebuildCheckout(job, plan(world)).pipe(
+				Effect.updateService(Git, (git) => ({
+					...git,
+					apply: (cwd, patch, options) =>
+						cwd === job.dir
+							? Effect.sync(() => writeFileSync(join(world.checkout, "beta/idea.md"), "half of a merge\n")).pipe(
+									Effect.andThen(Effect.fail(ApplyConflictError.make({ cwd, paths: ["beta/idea.md"] }))),
+								)
+							: git.apply(cwd, patch, options),
+				})),
+			);
+			assert.deepStrictEqual(result.conflicted, []);
+			assert.deepStrictEqual(result.unapplied, ["beta/idea.md"]);
+			assert.strictEqual(result.saved.length, 1);
+			assert.include(readFileSync(join(job.gitDir, result.saved[0] ?? ""), "utf8"), "Beta mine.");
 		}),
 	);
 
