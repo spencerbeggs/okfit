@@ -107,6 +107,24 @@ Where a step says `okfit <command>`, the SessionStart context's `Run okfit as:` 
    command's flags and outcomes are in the okfit CLI's `bundles submit`
    help.
 
+   A session may also start with an `okfit settle:` line about an earlier pull
+   request, and `okfit bundles settle` reports what became of each one. Act on
+   two of its outcomes here. For `needs-resolution`, run `okfit bundles settle
+   <checkout>` to read the reason and the files: the pull request conflicts with the
+   followed branch (the clashing files now hold conflict markers in the checkout),
+   or a required check failed (the check is named), or okfit's rebuild did not
+   validate. Fix the files, remove every `<<<<<<<` and `>>>>>>>` line okfit left,
+   then run `okfit bundles submit --topic <the same topic> --title <text>`. That
+   updates the same pull request; a submit under another topic is `held` behind it,
+   and `submit` refuses (`unresolved-conflict`) while a listed file still holds the
+   markers. For `needs-foreground`, the change needs a run that may move the
+   checkout: run `okfit bundles settle <checkout>` and report what it prints. Stop
+   and report, never work around it, on `failed`, on a pull request okfit will not
+   touch because its branch holds a commit okfit did not push, and on a capped
+   entry (the reason says so and names the `--drop` command, which is the user's
+   call). Settle changes the mounted checkout and its knowledge repository only;
+   it never touches the consumer repository's submodule pin.
+
 ## Ends by reporting, never committing
 
 This skill never commits in the consumer repository, never pushes it, and
