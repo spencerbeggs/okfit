@@ -40,7 +40,10 @@ plugin/
     stop/remind.mjs                    -- built from src/stop/; reminds once per distinct set of unsubmitted edits; git-ignored
   src/guard/                           -- main, roots, path, targets, patch, deadline, cache: the access guard's TypeScript
   src/validate/write-targets.ts        -- the validate hook's shell reader, on src/guard/targets.ts
-  src/stop/                            -- main, fingerprint: the Stop reminder's TypeScript (runs the CLI through guard/cache.ts)
+  src/stop/                            -- main, fingerprint, record: the Stop reminder's TypeScript (runs the CLI through guard/cache.ts; record.ts reads a checkout's in-flight record, version 2, and is shared with the monitor)
+  src/settle-monitor/                  -- main, lines: the settle monitor (`linesFor` is pure; main polls `okfit bundles settle --remote-only`)
+  monitors/settle.sh                   -- launcher of the Claude-only settle monitor; execs settle.mjs
+  monitors/settle.mjs                  -- built from src/settle-monitor/; git-ignored; shipped to the Claude build only (`claude.files`)
   bin/
     start-mcp.sh, start-lsp.sh         -- launchers on the pluginfinity server library
   builds/{claude,copilot}/             -- generated, committed, never edited
@@ -48,8 +51,9 @@ plugin/
     lib/common.bash                    -- loads pluginfinity's bats helper; render, context_text, assert_stop
     lib/render-fixture.sh              -- __REPO_ROOT__ substitution
     fixtures/                          -- hook stdin envelopes, plus bundles/clean/ for the real-CLI smoke test
-    manifest.bats, launchers.bats, session-start-orientation.bats,
-    post-tool-use-validate.bats, pre-tool-use-guard.bats, agent-skill-registration.bats
+    manifest.bats, launchers.bats, session-start-orientation.bats, session-start-settle.bats,
+    session-start-submit.bats, post-tool-use-validate.bats, pre-tool-use-guard.bats, stop-remind.bats,
+    settle-monitor.bats, agent-skill-registration.bats
 ```
 
 The hook and launcher suites run against `builds/<target>/`, once per host,
@@ -136,7 +140,7 @@ names and emits the host's deny; `src/guard/` decides and is bundled by tsdown
 into `hooks/pre-tool-use/guard.mjs` (`pnpm build:hooks`, which the root
 `plugin:build` runs before `pluginfinity build plugin`; each bundle must stay under
 512000 bytes). The same build writes `hooks/post-tool-use/write-targets.mjs` and
-`hooks/stop/remind.mjs`, each with a `<name>.mjs.LICENSES.txt` beside it. The built
+`hooks/stop/remind.mjs`, and `monitors/settle.mjs`, each with a `<name>.mjs.LICENSES.txt` beside it. The built
 files under `hooks/` are git-ignored and their copies under `builds/` are
 committed. The test helper `__test__/guard/build-bundle.ts` rebuilds when a file under
 `src/`, the tsdown config, `package.json` or the lockfile is newer than a bundle, and
@@ -199,6 +203,16 @@ conflict markers are gone, or an unfinished checkout move; the contract is in
 `OKFIT_MIN_CLI_VERSION` (declared in `pluginfinity.config.ts` from
 `min-cli.ts`) and adds one line when the CLI is older or reports no version
 (`okf/decisions/plugin-declares-minimum-cli.md`).
+
+`pluginfinity.config.ts` also declares the `settle` monitor (`monitors/settle.sh`, Claude Code only; Copilot has none).
+It polls `okfit bundles settle --remote-only --format json` only while a writable checkout's record holds an entry or a
+retired item, and prints one fixed-phrase line per change of an entry's state; every line is composed in
+`src/settle-monitor/lines.ts` from fixed text plus a validated checkout name, topic and pull request number, never a
+reason, check name or path, and the CLI's stderr is discarded. Each call is bounded (`OKFIT_SETTLE_CALL_MS`, default
+120 s, SIGTERM then SIGKILL after a second), a failure doubles the wait up to 5 minutes, and `previous` lives in memory
+only. `OKFIT_SETTLE_IDLE_MS`, `OKFIT_SETTLE_POLL_MS` and `OKFIT_SETTLE_CALL_MS` are test seams. The contract is in
+`okf/interfaces/plugin-hooks-contract.md`. The bundle is written to `monitors/settle.mjs`, so `OKFIT_HOOKS_OUT` holds
+paths relative to the plugin root (`hooks/stop/remind.mjs`, `monitors/settle.mjs`), not to `hooks/`.
 
 Run the BATS suite with `pnpm test:bats` from the repo root, or one file
 with `pnpm exec bats plugin/__test__/<file>`.

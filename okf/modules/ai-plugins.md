@@ -9,10 +9,10 @@ tags:
   - architecture
 generated:
   by: okfit/claude-code
-  at: 2026-12-02T22:45:28Z
+  at: 2026-12-03T21:53:44Z
 x-okfit-integrity:
   generated:
-    body: b446b4238c92f581
+    body: af3b69a19a89333f
 ---
 
 # AI Plugins
@@ -73,9 +73,10 @@ nothing). The guard's logic is TypeScript under `plugin/src/guard/`
 `hooks/pre-tool-use/guard.mjs`, through the package's `build:hooks` script. The
 same build writes `hooks/post-tool-use/write-targets.mjs` (the validate hook's
 shell reader, from `plugin/src/validate/`) and `hooks/stop/remind.mjs` (from
-`plugin/src/stop/`), each with a `<name>.mjs.LICENSES.txt` beside it listing the
+`plugin/src/stop/`) and `monitors/settle.mjs` (the settle monitor, from
+`plugin/src/settle-monitor/`; the Claude build ships it through `claude.files`), each with a `<name>.mjs.LICENSES.txt` beside it listing the
 licences of the third-party packages inlined into it; `OKFIT_HOOKS_OUT` moves the
-output root for the test helper. The
+output root (the plugin root by default) for the test helper. The
 root `plugin:build` and `plugin:check` run `build:hooks` before `pluginfinity`,
 and pluginfinity copies the whole `hooks/` tree, which is how `guard.mjs` reaches
 `plugin/builds` (the config has no `files` entry for it). `guard.mjs` under

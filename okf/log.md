@@ -11,6 +11,7 @@
 * Updated okfit bundles submit carries a checkout's edits to its knowledge repository by the flow it declares, one pull request in flight per checkout
 * Updated Workspace
 * Updated okfit config file schema
+* Updated AI Plugins
 
 ## 2026-12-02
 

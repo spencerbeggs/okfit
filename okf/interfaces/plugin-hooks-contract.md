@@ -1,13 +1,13 @@
 ---
 type: Interface
 title: Agent plugin hooks contract
-description: The four agent plugin hooks (SessionStart, PreToolUse, PostToolUse, Stop) declared in pluginfinity.config.ts and generated per host, the access guard's request, verdict, message and fail-open paths, the Stop reminder's request, verdict and state, their kill switches, and the CLI resolution order.
+description: The four agent plugin hooks (SessionStart, PreToolUse, PostToolUse, Stop) and the settle monitor declared in pluginfinity.config.ts and generated per host, the access guard's request, verdict, message and fail-open paths, the Stop reminder's request, verdict and state, the monitor's polling, bounds and lines, their kill switches, and the CLI resolution order.
 x-okfit-kind: config
 resource: ../../plugin/pluginfinity.config.ts
 status: stable
 generated:
   by: okfit/claude-code
-  at: 2026-12-03T21:16:00Z
+  at: 2026-12-03T21:53:44Z
 tags:
   - architecture
 verified:
@@ -31,7 +31,7 @@ verified:
     at: 2026-12-03T01:17:02Z
 x-okfit-integrity:
   generated:
-    body: 9eb9e2754768d101
+    body: c1763c182d26d65f
   verified:
     by: human:spencer
     at: 2026-12-03T01:17:02Z
@@ -545,9 +545,59 @@ a state file that cannot be written (Copilot sends no `stop_hook_active`, so a r
 input or any exception allows the stop, with a stderr line that starts `okfit:`.
 `OKFIT_HOOKS=off` is a no-op.
 
+## Settle monitor contract
+
+A Claude Code monitor (`monitors/settle.sh`, declared under `monitors.settle` in `pluginfinity.config.ts`, `when:
+"always"`), not a hook: Copilot has no monitors, so the build ships it to the Claude plugin only and the Copilot
+build lists a `monitor-omitted` note. The script `exec`s the bundled `monitors/settle.mjs` (from `plugin/src/settle-monitor/`)
+in the project directory the host starts it in. Each line it prints to stdout reaches the model as a notification, so
+stdout holds only `linesFor`'s lines.
+
+**When it polls.** Each tick runs `okfit context --format json` (resolved as the hooks resolve the CLI) for the
+writable managed checkouts that are present, then reads each one's in-flight record offline (the Stop reminder's
+reader: a regular file of at most 1 MiB in the checkout's git directory, never a link). Only when some record holds an
+entry in any state or a `retired` item does it run `okfit bundles settle --remote-only --format json`; otherwise it waits
+`OKFIT_SETTLE_IDLE_MS` (default 60000). The monitor never runs git and opens no network connection itself. It passes no
+flag for signing in the background: that is the engine's `[settle] sign_in_background`.
+
+**Intervals and bounds.** After a good call it waits `OKFIT_SETTLE_POLL_MS` (default 60000). A failed call (an exit
+other than 0 or 1, a timeout, output that is not an `okfit.bundles.settle/1` document) prints nothing and doubles the
+wait for each failure in a row, up to 300000 ms; a good call resets it. Each call has a deadline of
+`OKFIT_SETTLE_CALL_MS` (default 120000): SIGTERM at the deadline, SIGKILL one second later, on the child's process
+group. One call runs at a time. On SIGTERM, SIGINT or SIGHUP the monitor stops a running child the same way and exits
+0. The three variables are test seams, set only by BATS. `PLUGINFINITY_MONITOR_MAX_TICKS` is honoured (the plugin
+library's contract for a monitor that does not use `monitor_every`). `OKFIT_HOOKS=off` ends the script at once; no
+node ends it quietly.
+
+**State.** The previous poll's per-entry state lives in memory only, so a restart may repeat a line once. The state of
+an entry is its outcome and pull request number, keyed `<checkout>/<topic>`; a line prints when that state differs from
+the last poll's, and an entry absent from a poll is forgotten.
+
+**What a line may hold.** Fixed phrases and three validated values: the checkout name (one `okfit context` reported
+as writable and managed, in okfit's name shape), the topic (okfit's slug shape, anchored) and the pull request number
+(a positive safe integer). Never a reason, path, check name, operation, message or any other string of the document
+or the record. The CLI's stderr is discarded; the monitor's own diagnostics go nowhere a model reads. An entry that
+fails validation prints nothing. Every line names the checkout in its command.
+
+| outcome | line |
+| :-- | :-- |
+| `needs-foreground`, `land` | `okfit: the pull request for <topic> in <checkout> merged (#<pr>); run okfit bundles settle <checkout>` |
+| `needs-foreground`, `withdraw` | `okfit: the pull request for <topic> in <checkout> was closed (#<pr>); run okfit bundles settle <checkout>` |
+| `needs-foreground`, `resolve` | `okfit: the pull request for <topic> in <checkout> (#<pr>) conflicts with the followed branch; run okfit bundles settle <checkout>` |
+| `needs-foreground`, `sign` | `okfit: the repair for <topic> in <checkout> (#<pr>) needs a signature okfit cannot make in the background; run okfit bundles settle <checkout>` |
+| `needs-foreground`, `finish` | `okfit: an earlier update's checkout move for <topic> in <checkout> (#<pr>) is unfinished; run okfit bundles settle <checkout>` |
+| `repaired` | `okfit: okfit rebuilt the pull request for <topic> in <checkout> (#<pr>) on the followed branch and pushed it` |
+| `needs-resolution` | `okfit: the pull request for <topic> in <checkout> (#<pr>) needs your resolution; resolve it, then run okfit bundles submit <checkout> --topic <topic> --title "<text>"` |
+| `waiting` on `approval` | `okfit: the pull request for <topic> in <checkout> (#<pr>) is waiting for a review` |
+| `failed` (with a topic) | `okfit: okfit could not settle <topic> in <checkout>; run okfit bundles settle <checkout>` |
+
+Nothing for any other `waiting`, `requeued`, `landed`, `withdrawn`, `dropped`, an unknown `needs-foreground` action, a
+`busy` or `refused` checkout, or the checkout's `saved`, `unapplied`, `leftover` and `conflicted` lists (a remote-only
+run never produces them).
+
 ## Kill switches and CLI resolution
 
-`OKFIT_HOOKS=off` disables all four hooks, the guard and the Stop reminder included;
+`OKFIT_HOOKS=off` disables all four hooks, the guard and the Stop reminder included, and ends the settle monitor;
 `OKFIT_SESSION_HOOK=off` and
 `OKFIT_VALIDATE_HOOK=off` disable one each, comparison exact-string `off`
 only. The session and validate hooks, and the guard's script, resolve the CLI the same way: `$OKFIT_CLI_CMD` →
