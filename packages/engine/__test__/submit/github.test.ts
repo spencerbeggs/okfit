@@ -2,12 +2,12 @@
 // order is injected, GH_TOKEN, GITHUB_TOKEN, then `gh auth token`; the env doubles are ConfigProviders and gh is a
 // fake spawner, so nothing reads the real environment or runs the real gh.
 import { assert, describe, it } from "@effect/vitest";
-import { GitHubClient, GitHubFixtures } from "@effected/github";
+import { GitHubClient, GitHubFixtures, Repo, RepoRef } from "@effected/github";
 import { ConfigProvider, Effect, Exit, Option, Redacted } from "effect";
-import { isPublicRepository } from "../../src/submit/github.js";
+import { SubmitGitHub, isPublicRepository } from "../../src/submit/github.js";
 import type { PullRequestState } from "../../src/submit/index.js";
-import { classify, resolveToken } from "../../src/submit/index.js";
-import { fakeSpawner, mergeState, pullRequest } from "../utils/submit.js";
+import { checkName, classify, classifyForSettle, resolveToken } from "../../src/submit/index.js";
+import { fakePulls, fakeSpawner, mergeState, pullRequest } from "../utils/submit.js";
 
 const state = (
 	over: Parameters<typeof pullRequest>[0],
@@ -42,6 +42,156 @@ describe("classify", () => {
 		assert.strictEqual(classify(state({}, { review: "APPROVED" })), "awaiting-checks");
 		assert.strictEqual(classify(state({}, { review: "CHANGES_REQUESTED" })), "awaiting-checks");
 	});
+});
+
+describe("classifyForSettle", () => {
+	const none = { failedRequired: [] };
+	const failed = { failedRequired: ["Validate"] };
+
+	const table: ReadonlyArray<{
+		readonly name: string;
+		readonly over?: Parameters<typeof pullRequest>[0];
+		readonly standing?: Parameters<typeof mergeState>[1];
+		readonly checks?: { readonly failedRequired: ReadonlyArray<string> };
+		readonly wants?: boolean;
+		readonly expected: string;
+	}> = [
+		{ name: "merged", over: { state: "closed", merged: true }, standing: { queue: "QUEUED" }, expected: "merged" },
+		{ name: "closed", over: { state: "closed" }, standing: { status: "DIRTY" }, expected: "closed" },
+		{
+			name: "a queue entry awaiting checks",
+			standing: { queue: "AWAITING_CHECKS", status: "DIRTY" },
+			checks: failed,
+			expected: "awaiting-checks",
+		},
+		{
+			name: "any other queue entry wins over a conflict, a failed check and a review",
+			standing: { queue: "QUEUED", status: "DIRTY", review: "REVIEW_REQUIRED" },
+			checks: failed,
+			expected: "queued",
+		},
+		{ name: "a conflict", standing: { status: "DIRTY" }, expected: "conflicting" },
+		{
+			name: "a conflict beats a failed check",
+			standing: { status: "DIRTY" },
+			checks: failed,
+			expected: "conflicting",
+		},
+		{ name: "a failed required check", standing: { status: "BLOCKED" }, checks: failed, expected: "check-failed" },
+		{
+			name: "a failed check beats a required review",
+			standing: { review: "REVIEW_REQUIRED" },
+			checks: failed,
+			expected: "check-failed",
+		},
+		{ name: "a required review", standing: { review: "REVIEW_REQUIRED" }, expected: "awaiting-approval" },
+		{
+			name: "clean, no auto-merge, wanted: dequeued",
+			standing: { status: "CLEAN" },
+			wants: true,
+			expected: "dequeued",
+		},
+		{
+			name: "clean, no auto-merge, not wanted",
+			standing: { status: "CLEAN" },
+			wants: false,
+			expected: "awaiting-checks",
+		},
+		{
+			name: "clean with auto-merge on, wanted",
+			standing: { status: "CLEAN", autoMerge: true },
+			wants: true,
+			expected: "awaiting-checks",
+		},
+		{ name: "unknown", standing: { status: "UNKNOWN" }, wants: true, expected: "awaiting-checks" },
+	];
+
+	for (const row of table) {
+		it(row.name, () => {
+			assert.strictEqual(
+				classifyForSettle(state(row.over ?? {}, row.standing), row.checks ?? none, row.wants ?? false),
+				row.expected,
+			);
+		});
+	}
+});
+
+describe("checkName", () => {
+	it("is one line of at most 80 characters, control characters replaced", () => {
+		const name = checkName(`a\nb\u0007${"x".repeat(200)}`);
+		assert.strictEqual(name.length, 80);
+		assert.strictEqual(name.slice(0, 5), "a?b?x");
+		assert.notMatch(name, /\p{Cc}/u);
+	});
+
+	it("leaves an ordinary name alone", () => {
+		assert.strictEqual(checkName("Validate / lint"), "Validate / lint");
+	});
+});
+
+describe("SubmitGitHub.headChecks", () => {
+	const RULES = "GET /repos/{owner}/{repo}/rules/branches/{branch}";
+	const RUNS = "GET /repos/{owner}/{repo}/commits/{ref}/check-runs";
+	const origin = { ruleset_id: 1, ruleset_source: "o/kb", ruleset_source_type: "Repository" };
+	const required = (...contexts: ReadonlyArray<string>) => ({
+		type: "required_status_checks",
+		...origin,
+		parameters: {
+			strict_required_status_checks_policy: false,
+			required_status_checks: contexts.map((context) => ({ context })),
+		},
+	});
+	const run = (name: string, conclusion: string | null) => ({
+		id: 1,
+		name,
+		status: conclusion === null ? "in_progress" : "completed",
+		conclusion,
+		head_sha: "a".repeat(40),
+	});
+
+	const read = (paginate: Record<string, ReadonlyArray<unknown>>) => {
+		const pulls = fakePulls();
+		pulls.pulls.set(1, { info: pullRequest({ number: 1, base: "main" }), standing: {} });
+		return Effect.gen(function* () {
+			const access = yield* SubmitGitHub;
+			return yield* access.headChecks(1, "a".repeat(40));
+		}).pipe(
+			Effect.provide(SubmitGitHub.layer),
+			Effect.provide(pulls.layer),
+			Effect.provide(GitHubClient.layerFixture({ paginate })),
+			Repo.provide(RepoRef.make({ owner: "o", repo: "kb" })),
+		);
+	};
+
+	it.effect("names the required checks whose latest run failed, sanitized, and no others", () =>
+		Effect.gen(function* () {
+			const checks = yield* read({
+				[RULES]: [required("Validate", "Lint\nline", "Test", "Build")],
+				[RUNS]: [
+					run("Validate", "failure"),
+					run("Lint\nline", "timed_out"),
+					run("Test", "success"),
+					run("Build", null),
+					run("Docs", "failure"),
+				],
+			});
+			assert.deepStrictEqual(checks, { failedRequired: ["Validate", "Lint?line"] });
+		}),
+	);
+
+	it.effect("no required checks reads no runs", () =>
+		Effect.gen(function* () {
+			assert.deepStrictEqual(yield* read({ [RULES]: [], [RUNS]: [run("Validate", "failure")] }), {
+				failedRequired: [],
+			});
+		}),
+	);
+
+	it.effect("a failed read is no failed checks", () =>
+		Effect.gen(function* () {
+			assert.deepStrictEqual(yield* read({ [RULES]: [required("Validate")] }), { failedRequired: [] });
+		}),
+	);
 });
 
 const SENTINEL = "ghp_SENTINEL0123456789abcdefSENTINEL";

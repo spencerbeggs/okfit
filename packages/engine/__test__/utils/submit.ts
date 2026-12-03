@@ -1,6 +1,13 @@
 import { ScriptedSpawner } from "@effected/commands";
 import type { PullRequestShape, PullRequestWithMergeState } from "@effected/github";
-import { GitHubError, MergeQueueEntry, PullRequest, PullRequestInfo, PullRequestMergeState } from "@effected/github";
+import {
+	AutoMergeRequest,
+	GitHubError,
+	MergeQueueEntry,
+	PullRequest,
+	PullRequestInfo,
+	PullRequestMergeState,
+} from "@effected/github";
 import { DateTime, Effect, Layer, Option } from "effect";
 import { ChildProcessSpawner } from "effect/process";
 
@@ -42,13 +49,18 @@ export const mergeState = (
 	over: {
 		readonly review?: "APPROVED" | "CHANGES_REQUESTED" | "REVIEW_REQUIRED";
 		readonly queue?: "AWAITING_CHECKS" | "LOCKED" | "MERGEABLE" | "QUEUED" | "UNMERGEABLE";
+		readonly status?: PullRequestMergeState["mergeStateStatus"];
+		readonly autoMerge?: boolean;
 	} = {},
 ): PullRequestMergeState =>
 	PullRequestMergeState.make({
 		number,
 		reviewDecision: Option.fromNullishOr(over.review),
-		mergeStateStatus: "BLOCKED",
-		autoMergeRequest: Option.none(),
+		mergeStateStatus: over.status ?? "BLOCKED",
+		autoMergeRequest:
+			over.autoMerge === true
+				? Option.some(AutoMergeRequest.make({ mergeMethod: "squash", enabledAt: Option.none() }))
+				: Option.none(),
 		mergeQueueEntry:
 			over.queue === undefined
 				? Option.none()
@@ -58,10 +70,7 @@ export const mergeState = (
 /** One pull request a {@link fakePulls} double holds, and where it stands. */
 export interface FakePull {
 	info: PullRequestInfo;
-	standing: {
-		readonly review?: "APPROVED" | "CHANGES_REQUESTED" | "REVIEW_REQUIRED";
-		readonly queue?: "AWAITING_CHECKS" | "LOCKED" | "MERGEABLE" | "QUEUED" | "UNMERGEABLE";
-	};
+	standing: NonNullable<Parameters<typeof mergeState>[1]>;
 }
 
 /**
