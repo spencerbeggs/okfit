@@ -15,7 +15,7 @@ import { submitCheckouts } from "../../src/submit/index.js";
 import type { SubmitPolicy } from "../../src/submit/policy.js";
 import type { Signing } from "../../src/submit/signing.js";
 import type { fakeGitHub, makeWorld } from "./submitWorld.js";
-import { NOTE, optionsFor } from "./submitWorld.js";
+import { NOTE, optionsFor, repoState } from "./submitWorld.js";
 
 export type SettleWorld = Effect.Success<ReturnType<typeof makeWorld>>;
 export type SettleGitHub = ReturnType<typeof fakeGitHub>;
@@ -229,3 +229,113 @@ export const forgeLooseObject = (world: SettleWorld, from: string, forged: strin
 		mkdirSync(dir, { recursive: true });
 		writeFileSync(join(dir, target.slice(2)), deflateSync(Buffer.concat([Buffer.from(`commit ${raw.length}\0`), raw])));
 	});
+
+/** A concept with paragraphs `P1`..`P12`, each changed to `edits[n]` where given: hunks far enough apart to merge. */
+export const LONG = (edits: Readonly<Record<number, string>> = {}): string =>
+	NOTE(
+		Array.from({ length: 12 }, (_, i) => `\n\n${edits[i + 1] ?? `P${i + 1}.`}`)
+			.join("")
+			.replace(/\n$/, ""),
+	);
+
+/** An in-flight entry for `topic` in the record's shape, the settle fields at their defaults. */
+export const entryOf = (
+	topic: string,
+	localCommit: string,
+	paths: ReadonlyArray<string>,
+	pr: number,
+): InFlightEntry => ({
+	topic,
+	branch: `okf/${topic}`,
+	pr: Option.some(pr),
+	localCommit,
+	paths,
+	submittedAt: `2026-12-03T00:00:0${pr}Z`,
+	pushedCommit: localCommit === "" ? Option.none() : Option.some(localCommit),
+	state: "open",
+	reason: Option.none(),
+	conflictPaths: [],
+	repairs: 0,
+	requeues: 0,
+});
+
+/**
+ * Puts the checkout on `okf/local` (from where it stands) and adds one local commit holding `files`, as submit leaves
+ * one: the entry for `topic` names it. No hook is armed yet when this runs.
+ */
+export const localEntry = (world: SettleWorld, topic: string, files: Readonly<Record<string, string>>, pr = 1) =>
+	Effect.gen(function* () {
+		const branch = (yield* GitFixture.git(world.checkout, ["rev-parse", "--abbrev-ref", "HEAD"])).trim();
+		if (branch !== "okf/local") yield* GitFixture.git(world.checkout, ["checkout", "-q", "-B", "okf/local"]);
+		for (const [rel, text] of Object.entries(files)) yield* world.write(rel, text);
+		yield* GitFixture.git(world.checkout, ["add", "--", ...Object.keys(files)]);
+		yield* GitFixture.git(world.checkout, [
+			"-c",
+			"user.name=t",
+			"-c",
+			"user.email=t@t",
+			"commit",
+			"-q",
+			"-m",
+			`okfit: in flight on okf/${topic}\n\nOkfit-Topic: ${topic}\nOkfit-Branch: okf/${topic}`,
+		]);
+		const sha = (yield* GitFixture.git(world.checkout, ["rev-parse", "HEAD"])).trim();
+		return entryOf(topic, sha, Object.keys(files).sort(), pr);
+	});
+
+/**
+ * An entry whose edits are working changes (`localCommit` empty): its pushed commit, holding `files` on `HEAD`, is in
+ * the checkout's object store but on no branch, and the files are written into the work tree as well.
+ */
+export const workingEntry = (world: SettleWorld, topic: string, files: Readonly<Record<string, string>>, pr = 1) =>
+	Effect.gen(function* () {
+		const head = (yield* GitFixture.git(world.checkout, ["rev-parse", "HEAD"])).trim();
+		const other = join(world.dir, `pushed-${topic}`);
+		yield* GitFixture.git(world.checkout, ["worktree", "add", "-q", "--detach", other, head]);
+		for (const [rel, text] of Object.entries(files)) {
+			mkdirSync(dirname(join(other, rel)), { recursive: true });
+			writeFileSync(join(other, rel), text);
+		}
+		yield* GitFixture.git(other, ["add", "--", ...Object.keys(files)]);
+		yield* GitFixture.git(other, [
+			"-c",
+			"user.name=t",
+			"-c",
+			"user.email=t@t",
+			"commit",
+			"-q",
+			"-m",
+			`Edit for ${topic}\n\nOkfit-Topic: ${topic}`,
+		]);
+		const sha = (yield* GitFixture.git(other, ["rev-parse", "HEAD"])).trim();
+		yield* GitFixture.git(world.checkout, ["worktree", "remove", "--force", other]);
+		for (const [rel, text] of Object.entries(files)) yield* world.write(rel, text);
+		return { ...entryOf(topic, "", Object.keys(files).sort(), pr), pushedCommit: Option.some(sha) };
+	});
+
+/** The checkout's files (hashed), index, refs and `HEAD`, for a byte-identical comparison. */
+export const checkoutState = (world: SettleWorld) => repoState(world.checkout);
+
+/** The checkout's own linked worktrees beyond itself and its `okfit-settle/` and `okfit-submit/` branches: all none. */
+export const settleLeftovers = (world: SettleWorld) =>
+	Effect.gen(function* () {
+		const trees = (yield* GitFixture.git(world.checkout, ["worktree", "list", "--porcelain"]))
+			.split("\n")
+			.filter((line) => line.startsWith("worktree "));
+		const refs = (yield* GitFixture.git(world.checkout, [
+			"for-each-ref",
+			"--format=%(refname)",
+			"refs/heads/okfit-settle/",
+			"refs/heads/okfit-submit/",
+		])).trim();
+		return { extraWorktrees: trees.length - 1, refs };
+	});
+
+/** A file in the checkout as text, `undefined` when absent. */
+export const readIn = (world: SettleWorld, rel: string): string | undefined => {
+	try {
+		return readFileSync(join(world.checkout, rel), "utf8");
+	} catch {
+		return undefined;
+	}
+};

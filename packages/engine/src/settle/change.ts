@@ -146,7 +146,7 @@ const generatedExcludes = (roots: ReadonlyArray<string>): ReadonlyArray<string> 
  * okfit pushed, after fetching its branch from the checkout's origin. The record's names are vetted first
  * ({@link validateEntry}).
  */
-const sourceCommit = (job: SettleJob, entry: InFlightEntry) =>
+const sourceCommit = (job: SettleJob, entry: InFlightEntry, fetch: boolean) =>
 	E.gen(function* () {
 		const valid = yield* validateEntry(job, entry);
 		const refuse = (operation: string, message: string) => refusal(job, operation, message);
@@ -159,6 +159,7 @@ const sourceCommit = (job: SettleJob, entry: InFlightEntry) =>
 		if (Option.isNone(valid.pushed)) {
 			return yield* refuse("entry-commit", "the in-flight entry has no recorded commit");
 		}
+		if (!fetch) return valid.pushed.value;
 		const tip = yield* fetchTip(job, job.dir, valid.branch).pipe(E.ensuring(dropTracking(job, valid.branch)));
 		if (Option.isNone(tip)) return yield* refuse("fetch", "the entry's branch no longer exists on the remote");
 		return valid.pushed.value;
@@ -175,13 +176,15 @@ const sourceCommit = (job: SettleJob, entry: InFlightEntry) =>
  * before anything is fetched. The commit is read in a temporary detached worktree (the kit has no commit-to-parent
  * patch, only the working tree against a ref), removed when this returns; nothing of the checkout's own files or index
  * is read or written. Every git call runs in the kit's untrusted mode after the checkout's own config passes the mount
- * plumbing's allow-list.
+ * plumbing's allow-list. With `fetch: false` nothing is fetched: the pushed commit must already be in the checkout's
+ * object store (a commit that is not fails `MountGitError` `worktree-add`).
  *
  * @internal
  */
 export const entryPatch = (
 	job: SettleJob,
 	entry: InFlightEntry,
+	options: { readonly fetch?: boolean } = {},
 ): Effect.Effect<Uint8Array, MountGitError, Git | FileSystem.FileSystem | Path.Path> =>
 	E.gen(function* () {
 		const git = yield* Git;
@@ -191,7 +194,7 @@ export const entryPatch = (
 
 		yield* assertAllowed(job);
 
-		const commit = yield* sourceCommit(job, entry);
+		const commit = yield* sourceCommit(job, entry, options.fetch !== false);
 		const temp = yield* fs
 			.makeTempDirectoryScoped({ prefix: "okfit-settle-" })
 			.pipe(E.flatMap(fs.realPath), E.mapError(fail("temp-directory")));

@@ -172,8 +172,13 @@ export class ReplayConflict extends Schema.TaggedError<ReplayConflict>()("Replay
 	}
 }
 
-/** A key from the checkout's config, safe to print: its control characters (a terminal escape, a newline) as `?`. */
-const printable = (text: string): string => [...text].map((char) => (CONTROL.test(char) ? "?" : char)).join("");
+/**
+ * Text read from a checkout (a config key, a path), safe to print: its control characters (a terminal escape, a
+ * newline) as `?`.
+ *
+ * @internal
+ */
+export const printable = (text: string): string => [...text].map((char) => (CONTROL.test(char) ? "?" : char)).join("");
 
 /**
  * The `untrusted-config` refusal's message: the refused keys, printable, never their values.
@@ -246,7 +251,25 @@ export const withBaseTree = <A, E, R>(
 	// Nothing is carried, so the prepare step cannot conflict (it dies on one, below); `use` keeps its own errors.
 	inTemporaryTree(checkout, undefined, branch, use);
 
-/** The worktree both entry points share: with `edits` the work-tree patch is carried (and may conflict), without it nothing is. */
+/**
+ * The same temporary worktree as {@link withBaseTree}, built at `at`, a commit okfit already holds by its object id,
+ * with no network call: no remote is read and nothing is fetched. Same allow-list gate first, same `branch-exists` rule
+ * and cleanup; `at` must be a full object id ({@link OBJECT_ID}) that names a commit, else `MountGitError` `base`.
+ *
+ * @internal
+ */
+export const withTreeAt = <A, E, R>(
+	checkout: CheckoutEntry,
+	at: string,
+	branch: string,
+	use: (tree: string, base: string) => Effect.Effect<A, E, R>,
+): Effect.Effect<A, E | MountGitError, R | Git | FileSystem.FileSystem | Path.Path> =>
+	inTemporaryTree(checkout, undefined, branch, use, at);
+
+/**
+ * The worktree every entry point shares: with `edits` the work-tree patch is carried (and may conflict), without it
+ * nothing is. With `at` the tree is built at that commit and nothing is fetched.
+ */
 function inTemporaryTree<A, E, R>(
 	checkout: CheckoutEntry,
 	edits: CheckoutEdits,
@@ -258,12 +281,14 @@ function inTemporaryTree<A, E, R>(
 	edits: undefined,
 	branch: string,
 	use: (tree: string, base: string) => Effect.Effect<A, E, R>,
+	at?: string,
 ): Effect.Effect<A, E | MountGitError, R | Git | FileSystem.FileSystem | Path.Path>;
 function inTemporaryTree<A, E, R>(
 	checkout: CheckoutEntry,
 	edits: CheckoutEdits | undefined,
 	branch: string,
 	use: (tree: string, base: string) => Effect.Effect<A, E, R>,
+	at?: string,
 ): Effect.Effect<A, E | ReplayConflict | MountGitError, R | Git | FileSystem.FileSystem | Path.Path> {
 	return Effect.gen(function* () {
 		const git = yield* Git;
@@ -310,41 +335,57 @@ function inTemporaryTree<A, E, R>(
 							return yield* git.workTreePatch(dir, edits.head, { exclude }).pipe(Effect.mapError(fail("replay-patch")));
 						});
 
-			const url = yield* git.remoteUrl(dir, { asWritten: true }).pipe(Effect.mapError(fail("remote-url")));
-			if (Option.isNone(url)) return yield* refuse("remote-url", "the checkout has no origin remote");
-			const followed = Option.isSome(checkout.branch)
-				? checkout.branch.value
-				: yield* followedDefault(dir, url.value).pipe(Effect.mapError(fail("follow-state")));
-			if (followed === "") return yield* refuse("follow-state", "the remote names no default branch to follow");
-			// A name from config or from the remote's own HEAD goes into a refspec: it must be a plain branch name.
-			if (!GitRef.isBranchName(followed))
-				return yield* refuse("follow-state", "the followed branch is not a valid branch name");
-			yield* git
-				.fetch(dir, {
-					remote: url.value,
-					ref: `+refs/heads/${followed}:refs/remotes/origin/${followed}`,
-					recurseSubmodules: false,
-				})
-				.pipe(
-					Effect.mapError((error) =>
-						error._tag === "UnknownRefError"
-							? refuse("fetch", `the branch "${followed}" no longer exists on the remote`)
-							: fail("fetch")(error),
-					),
-				);
+			const branchFree = Effect.gen(function* () {
+				if (yield* git.refExists(dir, `refs/heads/${branch}`).pipe(Effect.mapError(fail("branch-exists")))) {
+					return yield* refuse(
+						"branch-exists",
+						`the checkout already has a local branch "${branch}"; delete it or pick another topic`,
+					);
+				}
+			});
+			const tip =
+				at !== undefined
+					? yield* Effect.gen(function* () {
+							// A commit okfit already resolved, named only by its object id, never by a ref.
+							if (!OBJECT_ID.test(at)) return yield* refuse("base", "the base is not an object id");
+							const commit = yield* git.revParse(dir, `${at}^{commit}`).pipe(Effect.mapError(fail("base")));
+							if (commit !== at) return yield* refuse("base", "the base is not a commit");
+							yield* branchFree;
+							return at;
+						})
+					: yield* Effect.gen(function* () {
+							const url = yield* git.remoteUrl(dir, { asWritten: true }).pipe(Effect.mapError(fail("remote-url")));
+							if (Option.isNone(url)) return yield* refuse("remote-url", "the checkout has no origin remote");
+							const followed = Option.isSome(checkout.branch)
+								? checkout.branch.value
+								: yield* followedDefault(dir, url.value).pipe(Effect.mapError(fail("follow-state")));
+							if (followed === "") return yield* refuse("follow-state", "the remote names no default branch to follow");
+							// A name from config or from the remote's own HEAD goes into a refspec: it must be a plain branch name.
+							if (!GitRef.isBranchName(followed))
+								return yield* refuse("follow-state", "the followed branch is not a valid branch name");
+							yield* git
+								.fetch(dir, {
+									remote: url.value,
+									ref: `+refs/heads/${followed}:refs/remotes/origin/${followed}`,
+									recurseSubmodules: false,
+								})
+								.pipe(
+									Effect.mapError((error) =>
+										error._tag === "UnknownRefError"
+											? refuse("fetch", `the branch "${followed}" no longer exists on the remote`)
+											: fail("fetch")(error),
+									),
+								);
+							yield* branchFree;
 
-			if (yield* git.refExists(dir, `refs/heads/${branch}`).pipe(Effect.mapError(fail("branch-exists")))) {
-				return yield* refuse(
-					"branch-exists",
-					`the checkout already has a local branch "${branch}"; delete it or pick another topic`,
-				);
-			}
-			// The base by its full ref, as an object id: a short `origin/<followed>` is git's lookup, which ranks a planted
-			// `refs/origin/...`, `refs/tags/origin/...` or `refs/heads/origin/...` above the tracking ref just fetched.
-			const tip = yield* git
-				.revParse(dir, `refs/remotes/origin/${followed}^{commit}`)
-				.pipe(Effect.mapError(fail("base")));
-			if (!OBJECT_ID.test(tip)) return yield* refuse("base", "the fetched followed branch is not a commit");
+							// The base by its full ref, as an object id: a short `origin/<followed>` is git's lookup, which ranks a planted
+							// `refs/origin/...`, `refs/tags/origin/...` or `refs/heads/origin/...` above the tracking ref just fetched.
+							const tip = yield* git
+								.revParse(dir, `refs/remotes/origin/${followed}^{commit}`)
+								.pipe(Effect.mapError(fail("base")));
+							if (!OBJECT_ID.test(tip)) return yield* refuse("base", "the fetched followed branch is not a commit");
+							return tip;
+						});
 			yield* git.worktreeAdd(dir, tree, { ref: tip, detach: true }).pipe(Effect.mapError(fail("worktree-add")));
 			yield* git.branchCreate(tree, branch, { checkout: true }).pipe(Effect.mapError(fail("branch-create")));
 			created = true;

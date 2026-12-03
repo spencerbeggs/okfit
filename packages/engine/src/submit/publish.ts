@@ -301,6 +301,27 @@ export const stillCollected = (job: Publish) =>
 	});
 
 /**
+ * What {@link wouldLose} measures a move by: the checkout's directory, the `HEAD` it moves from, the paths the move's
+ * caller carries over it (exempt at the path itself) and the checkout-relative roots of its writable bundles.
+ *
+ * @internal
+ */
+export interface MoveCheck {
+	readonly dir: string;
+	readonly head: string;
+	readonly carried: ReadonlyArray<string>;
+	readonly writable: ReadonlyArray<string>;
+}
+
+/** A submit's move, as {@link wouldLose} measures it: the paths it collected are what it carries. */
+const moveOf = (job: Publish): MoveCheck => ({
+	dir: job.dir,
+	head: job.edits.head,
+	carried: job.edits.paths,
+	writable: bundleRootsOf(job.checkout, job.set, { writable: true }),
+});
+
+/**
  * What moving the checkout's work tree from `HEAD` to `target` (a forced checkout, a hard reset) would destroy that the
  * submit did not carry, asked of the filesystem rather than predicted from names, so its own folding (case, Unicode
  * normalization) applies: `lost`, empty when the move is safe. Carried paths and generated files of a writable bundle
@@ -316,20 +337,22 @@ export const stillCollected = (job: Publish) =>
  * Anything else the lookup finds (an untracked or ignored file, a case or normalization fold of another name, a
  * directory where a file goes or a file where a directory goes, a link) is named. A lookup that fails other than by
  * absence is named too: what cannot be checked is not moved over.
+ *
+ * @internal
  */
-const wouldLose = (job: Publish, target: string) =>
+export const wouldLose = (move: MoveCheck, target: string) =>
 	Effect.gen(function* () {
 		const git = yield* Git;
 		const fs = yield* FileSystem.FileSystem;
 		const path = yield* Path.Path;
-		const writable = bundleRootsOf(job.checkout, job.set, { writable: true });
-		const carried = new Set(job.edits.paths);
+		const { dir, writable } = move;
+		const carried = new Set(move.carried);
 		const exempt = (rel: string) => carried.has(rel) || isGenerated(rel, writable);
 		const [before, after, staged, unstaged] = yield* Effect.all([
-			git.lsTree(job.dir, job.edits.head),
-			git.lsTree(job.dir, target),
-			git.stagedChanges(job.dir, { relative: true, renames: false }),
-			git.unstagedChanges(job.dir, { relative: true, renames: false }),
+			git.lsTree(dir, move.head),
+			git.lsTree(dir, target),
+			git.stagedChanges(dir, { relative: true, renames: false }),
+			git.unstagedChanges(dir, { relative: true, renames: false }),
 		]).pipe(untrusted);
 		const head = new Map(before.map((entry) => [entry.path, `${entry.mode} ${entry.oid}`]));
 		const next = new Map(after.map((entry) => [entry.path, `${entry.mode} ${entry.oid}`]));
@@ -349,7 +372,7 @@ const wouldLose = (job: Publish, target: string) =>
 
 		/** What the filesystem finds at `rel` (no link followed): its type, none when nothing is there, `undefined` unreadable. */
 		const lookup = (rel: string) =>
-			fs.lstat(path.join(job.dir, rel)).pipe(
+			fs.lstat(path.join(dir, rel)).pipe(
 				Effect.map((info) => Option.some(info.type)),
 				Effect.catchIf(isAbsence, () => Effect.succeed(Option.none<string>())),
 				Effect.orElseSucceed(() => undefined),
@@ -398,7 +421,7 @@ export const moveCheckout = (job: Publish, branch: string, local: Option.Option<
 		if (!(yield* stillCollected(job))) return left([]);
 		const git = yield* Git;
 		if (Option.isSome(local)) {
-			const { lost, regenerated } = yield* wouldLose(job, local.value);
+			const { lost, regenerated } = yield* wouldLose(moveOf(job), local.value);
 			if (lost.length > 0) return left(lost);
 			yield* git.checkout(job.dir, local.value, { force: true, branch: LOCAL_BRANCH }).pipe(untrusted);
 			return { moved: Option.some(local.value), keptBy: [], overwrittenGenerated: regenerated };
@@ -429,7 +452,15 @@ export const snapshotEdits = (dir: string, paths: ReadonlyArray<string>) =>
 		);
 	});
 
-const sameBytes = (a: ReadonlyArray<Uint8Array | undefined>, b: ReadonlyArray<Uint8Array | undefined>): boolean =>
+/**
+ * Whether two {@link snapshotEdits} answers hold the same bytes path for path.
+ *
+ * @internal
+ */
+export const sameBytes = (
+	a: ReadonlyArray<Uint8Array | undefined>,
+	b: ReadonlyArray<Uint8Array | undefined>,
+): boolean =>
 	a.length === b.length &&
 	a.every((left, index) => {
 		const right = b[index];
@@ -470,7 +501,7 @@ export const publishPush = (job: Publish) =>
 			if (Option.isSome(branch) && branch.value !== job.followed) return left([]);
 			const base = yield* git.mergeBaseOption(job.dir, job.edits.head, pushed).pipe(untrusted);
 			if (Option.getOrUndefined(base) !== job.edits.head) return left([]);
-			const { lost, regenerated } = yield* wouldLose(job, pushed);
+			const { lost, regenerated } = yield* wouldLose(moveOf(job), pushed);
 			if (lost.length > 0) return left(lost);
 			yield* git.reset(job.dir, { mode: "hard", ref: pushed }).pipe(untrusted);
 			return { moved: true, keptBy: [], overwrittenGenerated: regenerated };
