@@ -115,6 +115,38 @@ describe("withCheckoutLock", () => {
 		),
 	);
 
+	it.effect("takes over a lock dated more than 60 seconds ahead of now; one within 60 seconds is live", () =>
+		withDir("okfit-lock-", (dir) =>
+			provide(
+				Effect.gen(function* () {
+					yield* TestClock.setTime(20 * 60 * 1000);
+					const write = (at: number) =>
+						Effect.promise(() => writeFile(join(dir, LOCK), JSON.stringify({ pid: 999, at })));
+					yield* write(20 * 60 * 1000 + 30 * 1000);
+					const busy = yield* withCheckoutLock(dir, Effect.void).pipe(running(true), Effect.flip);
+					assert.strictEqual(tagOf(busy), "CheckoutBusy");
+					yield* write(20 * 60 * 1000 + 365 * 24 * 60 * 60 * 1000);
+					assert.strictEqual(yield* withCheckoutLock(dir, Effect.succeed("ran")).pipe(running(true)), "ran");
+					assert.isFalse(yield* exists(join(dir, LOCK)), "released after the takeover");
+				}),
+			),
+		),
+	);
+
+	it.live("an unparsable lock file whose mtime is more than 60 seconds ahead is stale", () =>
+		withDir("okfit-lock-", (dir) =>
+			provide(
+				Effect.gen(function* () {
+					const lock = join(dir, LOCK);
+					yield* Effect.promise(() => writeFile(lock, "not json"));
+					const ahead = new Date(Date.now() + 365 * 24 * 60 * 60 * 1000);
+					yield* Effect.promise(() => utimes(lock, ahead, ahead));
+					assert.strictEqual(yield* withCheckoutLock(dir, Effect.succeed("ran")).pipe(running(true)), "ran");
+				}),
+			),
+		),
+	);
+
 	it.effect("refuses a lock file that is a symbolic link, and never writes through it", () =>
 		withDir("okfit-lock-", (dir) =>
 			provide(

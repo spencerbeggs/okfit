@@ -34,6 +34,13 @@ const fingerprint = (text: string): string => {
 };
 const STALE_AFTER_MILLIS = 15 * 60 * 1000;
 
+/** How far ahead of now a lock's time may be: further, no running okfit wrote it (a clock moved, or a forged file). */
+const AHEAD_TOLERANCE_MILLIS = 60 * 1000;
+
+/** Whether a lock written at `at` is stale at `now`: older than 15 minutes, or dated more than 60 seconds ahead. */
+const staleAt = (at: number, now: number): boolean =>
+	now - at > STALE_AFTER_MILLIS || at - now > AHEAD_TOLERANCE_MILLIS;
+
 const Held = Schema.fromJsonString(
 	Schema.Struct({ pid: Schema.Number, at: Schema.Number, token: Schema.optionalKey(Schema.String) }),
 );
@@ -41,7 +48,8 @@ const Held = Schema.fromJsonString(
 /**
  * Run `effect` while holding the checkout's lock, `okfit-settle.lock` inside `gitDir`. The lock is created
  * exclusively (never through a link), holds `{ pid, at, token }`, and on release is removed only while it still
- * carries this run's token. A lock held by a process that is not running, or older than 15 minutes, is taken over: the
+ * carries this run's token. A lock held by a process that is not running, older than 15 minutes, or dated more than 60
+ * seconds ahead of now (its `at`, or for a file that is not okfit's, its modification time), is taken over: the
  * stale file is first renamed to a name only this run knows, so exactly one taker owns it, and is checked to be the
  * very file that was judged stale; any other fails `CheckoutBusy`. A lock path that is a symbolic link is refused.
  *
@@ -108,7 +116,7 @@ export const withCheckoutLock = <A, E, R>(
 			const now = yield* Clock.currentTimeMillis;
 			const held = Schema.decodeUnknownOption(Held)(text.value);
 			if (Option.isSome(held)) {
-				const stale = now - held.value.at > STALE_AFTER_MILLIS || !proc.isRunning(held.value.pid);
+				const stale = staleAt(held.value.at, now) || !proc.isRunning(held.value.pid);
 				return stale ? ({ _tag: "Stale", raw: text.value } as const) : ({ _tag: "Live" } as const);
 			}
 			// Unreadable or not ours: the file's own age decides.
@@ -122,7 +130,7 @@ export const withCheckoutLock = <A, E, R>(
 			);
 			if (Option.isNone(info)) return { _tag: "Gone" } as const;
 			const modified = info.value.mtime;
-			return Option.isSome(modified) && now - modified.value.getTime() > STALE_AFTER_MILLIS
+			return Option.isSome(modified) && staleAt(modified.value.getTime(), now)
 				? ({ _tag: "Stale", raw: text.value } as const)
 				: ({ _tag: "Live" } as const);
 		});
