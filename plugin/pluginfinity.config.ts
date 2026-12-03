@@ -10,7 +10,7 @@ export default defineConfig({
 	repository: "https://github.com/spencerbeggs/okfit.git",
 	license: "MIT",
 	hooks: {
-		SessionStart: [{ script: "hooks/session-start/orientation.sh", timeout: 10 }],
+		SessionStart: [{ script: "hooks/session-start/orientation.sh", timeout: 20 }],
 		// The matcher lists Claude's names (Write, Edit, MultiEdit, NotebookEdit, Bash) and
 		// Copilot's own (create, edit, bash, apply_patch, str_replace_editor); guard.sh maps
 		// them onto the script's six.

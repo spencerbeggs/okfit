@@ -185,6 +185,16 @@ complete command per line. `okf-authoring` holds the full rule with its
 example; `okf-finalize`, `okf-upgrade` and `okf-docs` point to it, and only
 `okf-publisher` restates it in one sentence.
 
+`orientation.sh` also calls `okfit bundles settle --format json` once when `context`
+reports a writable managed checkout (foreground on `startup`, `--remote-only` on every
+other source, its own 8-second poll-and-kill limit) and adds at most one fixed-phrase line
+per checkout inside that checkout's entry, so the 2,000-byte checkouts cap holds it. Only a
+validated checkout name, topic slug and pull request number reach a line; never a reason,
+check name or path. The `Stop` reminder (`src/stop/record.ts`) reads each checkout's
+in-flight record itself and names an entry settle marked `needs-resolution` once its
+conflict markers are gone, or an unfinished checkout move; the contract is in
+`okf/interfaces/plugin-hooks-contract.md`.
+
 `orientation.sh` also compares the envelope's `cli_version` to
 `OKFIT_MIN_CLI_VERSION` (declared in `pluginfinity.config.ts` from
 `min-cli.ts`) and adds one line when the CLI is older or reports no version
