@@ -1,6 +1,7 @@
 import { lstatSync, readFileSync, realpathSync } from "node:fs";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { isRecord } from "../guard/roots.js";
+import { isBeneath } from "./fingerprint.js";
 
 /**
  * The in-flight record (`<git dir>/okfit-submit.json`, written by `okfit bundles submit` and settle) as the Stop
@@ -39,9 +40,6 @@ export interface InFlightView {
 	/** Whether an earlier update's checkout move is unfinished. */
 	readonly retired: boolean;
 }
-
-const isBeneath = (inside: string): boolean =>
-	inside !== "" && inside !== ".." && !inside.startsWith(`..${sep}`) && !isAbsolute(inside);
 
 /** A plain checkout-relative POSIX path: no empty, `.`-climbing or absolute form, no NUL. */
 const isPlainPath = (path: string): boolean =>

@@ -39,7 +39,7 @@ import { rootFlag } from "../internal/root.js";
 import { ValidateUsageError } from "../internal/validate-usage.js";
 import type { BundlesMode } from "../render/bundles.js";
 import { REASON_WORDS, humanBundles } from "../render/bundles.js";
-import { SettleEnvelope, humanSettle, settleEnvelope, settleExitCode } from "../render/settle.js";
+import { POSITION, SettleEnvelope, humanSettle, settleEnvelope, settleExitCode } from "../render/settle.js";
 import { SubmitEnvelope, humanSubmit, submitEnvelope, submitExitCode } from "../render/submit.js";
 import { oneLine } from "../render/text.js";
 import { CLI_VERSION } from "../version.js";
@@ -794,8 +794,6 @@ const settleFlags = {
 	names: namesArg,
 };
 
-const DROP_POSITION = /^#[1-9][0-9]{0,8}$/;
-
 /**
  * Refuses a settle request that contradicts itself, before any checkout is read (exit 64): `--check` with
  * `--remote-only`; `--drop` with either (a drop changes the checkout); `--drop` without exactly one checkout; a
@@ -822,7 +820,7 @@ export const settleUsage = (input: {
 		if (input.names.length !== 1) {
 			return refuse("okfit bundles settle: --drop forgets entries of one checkout: name exactly one checkout with it");
 		}
-		const bad = input.drop.find((name) => !isTopic(name) && !DROP_POSITION.test(name));
+		const bad = input.drop.find((name) => !isTopic(name) && !POSITION.test(name));
 		if (bad !== undefined) {
 			return refuse(
 				`okfit bundles settle: --drop "${oneLine(bad).slice(0, 80)}" is neither a topic nor a '#<n>' position: write a position quoted, for example '#12' (an unquoted # starts a shell comment)`,

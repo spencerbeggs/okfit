@@ -106,14 +106,14 @@ const runCli = (projectDir, env, args, timeoutMs) => {
 		return;
 	}
 };
-const isBeneath$1 = (inside) => inside !== "" && inside !== ".." && !inside.startsWith(`..${sep}`) && !isAbsolute(inside);
+const isBeneath = (inside) => inside !== "" && inside !== ".." && !inside.startsWith(`..${sep}`) && !isAbsolute(inside);
 const readContained = (dir, file) => {
 	try {
 		const absolute = resolve(dir, file);
-		if (!isBeneath$1(relative(dir, absolute))) return void 0;
+		if (!isBeneath(relative(dir, absolute))) return void 0;
 		const info = lstatSync(absolute);
 		if (!info.isFile() || info.size > 2097152) return void 0;
-		if (!isBeneath$1(relative(realpathSync(dir), realpathSync(absolute)))) return void 0;
+		if (!isBeneath(relative(realpathSync(dir), realpathSync(absolute)))) return void 0;
 		return readFileSync(absolute);
 	} catch {
 		return;
@@ -138,7 +138,6 @@ const MARKERS = /* @__PURE__ */ new RegExp("^(?:<{7}|>{7})(?: |$)", "gm");
 const MAX_RECORD_BYTES = 1048576;
 const MAX_MARKER_FILE_BYTES = 5242880;
 const MAX_LISTED = 1e3;
-const isBeneath = (inside) => inside !== "" && inside !== ".." && !inside.startsWith(`..${sep}`) && !isAbsolute(inside);
 const isPlainPath = (path) => path !== "" && !path.startsWith("/") && !path.includes("\0") && path.split("/").every((segment) => segment !== "" && segment !== "..");
 const readRegular = (file, cap) => {
 	try {
@@ -467,4 +466,4 @@ if (isEntry()) {
 	await run();
 	process.exitCode = 0;
 }
-export { decideStop, defaultStateDir, fileState, readCheckouts, readOutcomes, safeSessionFile };
+export { decideStop, fileState, readOutcomes, safeSessionFile };

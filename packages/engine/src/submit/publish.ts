@@ -290,7 +290,7 @@ export const publishPullRequest = (job: Publish, onLocal: boolean) =>
  *
  * @internal
  */
-export const stillCollected = (job: Publish) =>
+const stillCollected = (job: Publish) =>
 	Effect.gen(function* () {
 		const git = yield* Git;
 		if ((yield* git.revParse(job.dir, "HEAD").pipe(untrusted)) !== job.edits.head) return false;

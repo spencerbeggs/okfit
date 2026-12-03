@@ -191,7 +191,7 @@ export const readOutcomes = (value: unknown, note: (text: string) => void): Read
 };
 
 /** Every checkout a submit check document answered for, whatever the outcome, with its directory when it gave one. */
-export const readCheckouts = (value: unknown): ReadonlyArray<CheckoutRef> => {
+const readCheckouts = (value: unknown): ReadonlyArray<CheckoutRef> => {
 	if (!isRecord(value) || value.schema !== CHECK_SCHEMA || !Array.isArray(value.outcomes)) return [];
 	return (value.outcomes as ReadonlyArray<unknown>).flatMap((entry) =>
 		isRecord(entry) && typeof entry.checkout === "string"
@@ -248,7 +248,7 @@ export const fileState = (dir: string): StopState => ({
 });
 
 /** `<user state dir>/okfit/stop-remind`: $XDG_STATE_HOME when absolute, else ~/.local/state. */
-export const defaultStateDir = (env: NodeJS.ProcessEnv): string => {
+const defaultStateDir = (env: NodeJS.ProcessEnv): string => {
 	const xdg = env.XDG_STATE_HOME;
 	const base = xdg !== undefined && isAbsolute(xdg) ? xdg : join(homedir(), ".local", "state");
 	return join(base, "okfit", "stop-remind");

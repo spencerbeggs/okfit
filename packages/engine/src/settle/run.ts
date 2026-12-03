@@ -11,7 +11,7 @@ import type { InFlightEntry, InFlightFile, InFlightRecordError } from "../submit
 import { InFlightRecord } from "../submit/inflight.js";
 import { withCheckoutLock } from "../submit/lock.js";
 import type { SubmitPolicy } from "../submit/policy.js";
-import { SubmitRefusal, isTopic, policyOf } from "../submit/policy.js";
+import { SubmitRefusal, policyOf } from "../submit/policy.js";
 import { NOT_CANDIDATE, checkoutOrigin, followedOf, githubSession, scrubber } from "../submit/preflight.js";
 import { githubRepoRef } from "../submit/rules.js";
 import type { Signing } from "../submit/signing.js";
@@ -19,7 +19,7 @@ import { resolveSigning } from "../submit/signing.js";
 import type { SettleJob } from "./change.js";
 import { fetchTip } from "./change.js";
 import type { SettleRun, Step } from "./entry.js";
-import { invalidReason, settleEntry, shownPr, shownTopic } from "./entry.js";
+import { invalidIndexes, recordedCommits, settleEntry, shownPr, shownTopic } from "./entry.js";
 import { makeLedger } from "./ledger.js";
 import { checkoutMoves } from "./moves.js";
 import type { SettleOptions, SettleOutcome, SettleRefusalCode, SettleReport } from "./outcome.js";
@@ -320,15 +320,9 @@ const settleLocked = (set: BundleSet, checkout: CheckoutEntry, prepared: Prepare
 					: resolveSigning(policy, dir).pipe(Effect.tap((value) => Effect.sync(() => (signing = Option.some(value))))),
 			),
 		};
-		// Every local commit okfit recorded: the entries' own, and the ones a submit retired that HEAD may still hold.
-		const recorded = new Set([
-			...file.entries.map((entry) => entry.localCommit).filter((commit) => commit !== ""),
-			...file.retired.map((item) => item.commit),
-		]);
-		const invalid = new Set(
-			file.entries.flatMap((entry, index) => (Option.isSome(invalidReason(job, entry)) ? [index] : [])),
-		);
-		const moves = options.mode === "foreground" ? checkoutMoves(run, recorded, invalid) : undefined;
+		// The commits the record names include the ones a submit retired that HEAD may still hold.
+		const moves =
+			options.mode === "foreground" ? checkoutMoves(run, recordedCommits(file), invalidIndexes(job, file)) : undefined;
 		// First the move an earlier update could not finish (the gate above sent any other mode away): only once it is
 		// made does anything else run. Failing, the checkout reports that, and nothing else moves, pushes or is written.
 		if (moves !== undefined && !(yield* moves.finish())) return fail("finish", REASONS.unfinished);
@@ -336,9 +330,7 @@ const settleLocked = (set: BundleSet, checkout: CheckoutEntry, prepared: Prepare
 		// Drops first, so a following move can run: a topic matched exactly, or `#<n>` (by position, from 1) for an entry
 		// whose topic is not a topic. A name that matches nothing is reported, never echoed.
 		const matchesOf = (name: string) =>
-			file.entries.flatMap((entry, index) =>
-				isTopic(entry.topic) ? (entry.topic === name ? [index] : []) : name === `#${index + 1}` ? [index] : [],
-			);
+			file.entries.flatMap((entry, index) => (shownTopic(entry, index) === name ? [index] : []));
 		const drops = new Set((options.drop ?? []).flatMap(matchesOf));
 		const missed = (options.drop ?? []).filter((name) => matchesOf(name).length === 0).length;
 		if (moves !== undefined) yield* moves.drop([...drops].sort((a, b) => a - b));

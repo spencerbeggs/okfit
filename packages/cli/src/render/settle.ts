@@ -14,7 +14,8 @@ const INVALID_TOPIC = "(invalid topic)";
 const UNKNOWN_REASON = "(okfit does not recognise the recorded reason)";
 const OUTSIDE = "<outside the checkout>";
 const KNOWN_REASONS: ReadonlySet<string> = new Set(Object.values(REASONS));
-const POSITION = /^#[1-9][0-9]{0,8}$/;
+/** An entry's position in the record, `#<n>` from 1: what an outcome names an entry whose topic is not a topic, and what `--drop` takes for it. */
+export const POSITION = /^#[1-9][0-9]{0,8}$/;
 const OPERATION = /^[A-Za-z0-9_.-]{1,40}$/;
 /** The checkout-level failure (the fetch, say) has no entry: its topic is empty. */
 const NO_TOPIC = "";
@@ -38,7 +39,8 @@ export interface SettleView {
 const topicOf = (topic: string): string =>
 	topic === NO_TOPIC || isTopic(topic) || POSITION.test(topic) ? topic : INVALID_TOPIC;
 
-const prOf = (pr: number): number => (Number.isSafeInteger(pr) && pr > 0 ? pr : 0);
+/** A count or pull request number as a positive safe integer, else `0`. */
+const positive = (n: number): number => (Number.isSafeInteger(n) && n > 0 ? n : 0);
 
 const reasonOf = (reason: string): string => (KNOWN_REASONS.has(reason) ? reason : UNKNOWN_REASON);
 
@@ -139,21 +141,21 @@ const outcomeRow = (outcome: SettleOutcome, view: SettleView, checkout: string):
 		case "Landed":
 		case "Repaired":
 		case "Requeued":
-			return { ...base, pr: prOf(outcome.pr) };
+			return { ...base, pr: positive(outcome.pr) };
 		case "Waiting":
-			return { ...base, pr: prOf(outcome.pr), on: outcome.on };
+			return { ...base, pr: positive(outcome.pr), on: outcome.on };
 		case "NeedsResolution":
 			return {
 				...base,
-				pr: prOf(outcome.pr),
+				pr: positive(outcome.pr),
 				reason: reasonOf(outcome.reason),
 				paths: outcome.paths.map(pathIn),
 				...Option.match(outcome.check, { onNone: () => ({}), onSome: (name) => ({ check: checkOf(name) }) }),
 			};
 		case "Withdrawn":
-			return { ...base, pr: prOf(outcome.pr), patch: patch(outcome.patch) };
+			return { ...base, pr: positive(outcome.pr), patch: patch(outcome.patch) };
 		case "NeedsForeground":
-			return { ...base, pr: prOf(outcome.pr), action: outcome.action };
+			return { ...base, pr: positive(outcome.pr), action: outcome.action };
 		case "Failed":
 			return { ...base, operation: operationOf(outcome.operation) };
 		case "Dropped":
@@ -183,7 +185,7 @@ const rowOf = (report: SettleReport, view: SettleView): SettleRow => {
 				checkout,
 				status: "settled",
 				outcomes: report.outcomes.map((outcome) => outcomeRow(outcome, view, report.checkout)),
-				behind: Number.isSafeInteger(report.behind) && report.behind > 0 ? report.behind : 0,
+				behind: positive(report.behind),
 				pin_drift: report.pinDrift,
 				on_followed: report.onFollowed,
 				conflicted: paths(report.conflicted),
@@ -249,7 +251,7 @@ export interface HumanSettle {
 const humanOutcome = (outcome: SettleOutcome, name: string, view: SettleView, checkout: string) => {
 	const { path: pathIn, patch } = placed(view, checkout);
 	const topic = topicOf(outcome.topic);
-	const pr = "pr" in outcome ? prOf(outcome.pr) : 0;
+	const pr = "pr" in outcome ? positive(outcome.pr) : 0;
 	const who = [topic, pr > 0 ? `(#${pr})` : ""].filter((part) => part !== "").join(" ");
 	const head = (word: string, text = "") =>
 		`${name}${word}${who === "" ? "" : ` ${who}`}${text === "" ? "" : `: ${text}`}`;
@@ -327,7 +329,7 @@ const humanSettled = (report: Extract<SettleReport, { _tag: "Settled" }>, view: 
 	const paths = (list: ReadonlyArray<string>) => list.map(pathIn).join(", ");
 	const patches = (list: ReadonlyArray<string>) => list.map(patch).join(", ");
 	const parts = report.outcomes.map((outcome) => humanOutcome(outcome, name, view, checkout));
-	const behind = Number.isSafeInteger(report.behind) && report.behind > 0 ? report.behind : 0;
+	const behind = positive(report.behind);
 	return {
 		stdout: [
 			...parts.flatMap((part) => part.stdout),

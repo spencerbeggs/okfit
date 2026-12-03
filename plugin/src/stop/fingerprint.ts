@@ -15,7 +15,7 @@ export interface WouldSubmit {
 export const MAX_HASHED_BYTES = 2 * 1024 * 1024;
 
 /** Whether `inside` (a `path.relative` result) names something strictly beneath its base. */
-const isBeneath = (inside: string): boolean =>
+export const isBeneath = (inside: string): boolean =>
 	inside !== "" && inside !== ".." && !inside.startsWith(`..${sep}`) && !isAbsolute(inside);
 
 /**

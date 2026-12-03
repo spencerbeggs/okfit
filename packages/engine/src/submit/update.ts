@@ -3,7 +3,7 @@ import { Effect, Option, Result } from "effect";
 import type { SettleJob } from "../settle/change.js";
 import { refusal, validateEntry } from "../settle/change.js";
 import type { SettleRun } from "../settle/entry.js";
-import { invalidReason, shownPr } from "../settle/entry.js";
+import { invalidIndexes, recordedCommits, shownPr } from "../settle/entry.js";
 import { makeLedger } from "../settle/ledger.js";
 import { checkoutMoves } from "../settle/moves.js";
 import { rebuildEntry } from "../settle/rebuild.js";
@@ -73,17 +73,11 @@ const beyondBase = (job: SettleJob, base: string) =>
 const sourceOf = (job: SettleJob, file: InFlightFile, entry: InFlightEntry, base: string) =>
 	Effect.gen(function* () {
 		const beyond = new Set(yield* beyondBase(job, base));
-		const known = new Set(recordedOf(file));
+		const known = recordedCommits(file);
 		if ([...beyond].some((commit) => !known.has(commit))) return Result.fail(STRAYS);
 		if (entry.localCommit !== "" && !beyond.has(entry.localCommit)) return Result.fail(NOT_HELD);
 		return Result.succeed(entry.localCommit === "" ? Option.none<string>() : Option.some(entry.localCommit));
 	});
-
-/** Every local commit the record names: the entries' own and the retired ones. */
-const recordedOf = (file: InFlightFile): ReadonlyArray<string> => [
-	...file.entries.map((each) => each.localCommit).filter((commit) => commit !== ""),
-	...file.retired.map((item) => item.commit),
-];
 
 /**
  * Settle's checkout moves over `file`, on `base`: the same rebuild, record writes, retired-commit removal and Resolve of
@@ -102,8 +96,7 @@ const movesFor = (input: UpdateInput, file: InFlightFile, base: string) =>
 			// The moves make no commit that is signed.
 			signing: Effect.succeed(job.signing),
 		};
-		const invalid = new Set(file.entries.flatMap((each, at) => (Option.isSome(invalidReason(job, each)) ? [at] : [])));
-		return checkoutMoves(run, new Set(recordedOf(file)), invalid);
+		return checkoutMoves(run, recordedCommits(file), invalidIndexes(job, file));
 	});
 
 /**

@@ -6,7 +6,7 @@ import { MountGitError } from "../mounts/plumbing.js";
 import { OBJECT_ID, failWith, inCheckout, printable } from "../submit/edits.js";
 import type { HeadChecks, SettleStanding } from "../submit/github.js";
 import { SubmitGitHub, checkName, classifyForSettle } from "../submit/github.js";
-import type { InFlightEntry, InFlightRecordError } from "../submit/inflight.js";
+import type { InFlightEntry, InFlightFile, InFlightRecordError } from "../submit/inflight.js";
 import type { SubmitRefusal } from "../submit/policy.js";
 import { isTopic } from "../submit/policy.js";
 import type { Signing } from "../submit/signing.js";
@@ -18,10 +18,10 @@ import { REASONS } from "./outcome.js";
 import { rebuildEntry } from "./rebuild.js";
 
 /** The cap on rebuild pushes and on auto-merge re-requests, per entry. */
-export const CAP = 3;
+const CAP = 3;
 
 /** The cap on consecutive rebuild attempts that pushed nothing, per entry. */
-export const REJECTION_CAP = 10;
+const REJECTION_CAP = 10;
 
 /**
  * What one settle run of a checkout shares across its entries.
@@ -77,6 +77,17 @@ export const invalidReason = (job: SettleJob, entry: InFlightEntry): Option.Opti
 	if (!hasNamespace(job.policy.branchPattern)) return Option.some(REASONS.noNamespace);
 	return Result.isFailure(checkEntry(job, entry)) ? Option.some(REASONS.badEntry) : Option.none();
 };
+
+/** The indexes of the record's entries that are invalid ({@link invalidReason}): no checkout move is made while any is. */
+export const invalidIndexes = (job: SettleJob, file: InFlightFile): ReadonlySet<number> =>
+	new Set(file.entries.flatMap((entry, index) => (Option.isSome(invalidReason(job, entry)) ? [index] : [])));
+
+/** Every local commit the record names: the entries' own and the retired ones. */
+export const recordedCommits = (file: InFlightFile): ReadonlySet<string> =>
+	new Set([
+		...file.entries.map((entry) => entry.localCommit).filter((commit) => commit !== ""),
+		...file.retired.map((item) => item.commit),
+	]);
 
 /** A mark from Resolve: the entry's edits are working changes with markers, until a submit updates the pull request. */
 const RESOLVE_MARKS: ReadonlySet<string> = new Set<string>([REASONS.conflict, REASONS.notCarried]);
