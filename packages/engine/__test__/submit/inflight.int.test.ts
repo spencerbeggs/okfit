@@ -19,6 +19,7 @@ const entry = {
 	conflictPaths: [] as ReadonlyArray<string>,
 	repairs: 0,
 	requeues: 0,
+	rejections: 0,
 };
 
 const v1 = {
@@ -135,6 +136,7 @@ describe("InFlightRecord", () => {
 										conflictPaths: [],
 										repairs: 0,
 										requeues: 0,
+										rejections: 0,
 									};
 						yield* Effect.promise(() =>
 							writeFile(join(dir, "okfit-submit.json"), JSON.stringify({ version, entries: [raw], conflicted: [] })),
@@ -209,6 +211,7 @@ describe("InFlightRecord", () => {
 					conflictPaths: [],
 					repairs: 0,
 					requeues: 0,
+					rejections: 0,
 				};
 				for (const hostile of [-1, 1.5, 1e308, "9".repeat(400), "3"]) {
 					for (const key of ["repairs", "requeues"]) {

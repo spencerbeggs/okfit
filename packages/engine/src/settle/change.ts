@@ -54,6 +54,8 @@ export const REFUSAL = {
 	notOurs: "not-ours",
 	/** The rebuilt change reaches outside the writable bundles. */
 	outsideRoots: "rebuild-outside-roots",
+	/** The checkout's origin cannot carry a lease: a URL that cannot name a remote, or a repository on this machine. */
+	lease: "lease",
 } as const;
 
 /** A refusal as a `MountGitError`: a fixed message, never record or GitHub text. */

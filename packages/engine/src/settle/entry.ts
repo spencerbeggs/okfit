@@ -17,8 +17,11 @@ import type { SettleMode, SettleOutcome } from "./outcome.js";
 import { REASONS } from "./outcome.js";
 import { rebuildEntry } from "./rebuild.js";
 
-/** The cap on rebuild attempts and on auto-merge re-requests, per entry. */
+/** The cap on rebuild pushes and on auto-merge re-requests, per entry. */
 export const CAP = 3;
+
+/** The cap on consecutive rebuild attempts that pushed nothing, per entry. */
+export const REJECTION_CAP = 10;
 
 /**
  * What one settle run of a checkout shares across its entries.
@@ -220,13 +223,11 @@ export const settleEntry = (run: SettleRun, index: number) =>
 			case "dequeued": {
 				if (!acts) return it.waiting("checks");
 				if (it.entry.requeues >= CAP) return it.report(REASONS.requeueCap);
-				// Counted before it is made, so a crash cannot reset the cap; given back when GitHub refused it, since then no
-				// request was made.
-				const before = it.entry;
-				yield* it.save({ ...before, requeues: before.requeues + 1 });
+				// Counted before it is made, so a crash cannot reset the cap, and kept when GitHub refuses it: a refusing
+				// GitHub does not change by itself, so the cap ends the retries.
+				yield* it.save({ ...it.entry, requeues: it.entry.requeues + 1 });
 				const requested = yield* Effect.result(pulls.setAutoMerge(info, "squash"));
 				if (Result.isSuccess(requested)) return it.outcome("Requeued");
-				yield* it.save(before);
 				return done({
 					_tag: "Failed",
 					topic: it.topic(),
@@ -278,22 +279,36 @@ const repair = (run: SettleRun, it: EntryContext) =>
 	Effect.gen(function* () {
 		const { job, mode } = run;
 		if (mode === "check") return it.waiting("checks");
-		if (it.entry.repairs >= CAP) return it.report(REASONS.repairCap);
+		if (it.entry.repairs >= CAP) {
+			// The cap reached by rebuilds that changed nothing says so: nothing was ever pushed for them.
+			return it.report(
+				Option.contains(it.entry.reason, REASONS.alreadyOnBase) ? REASONS.alreadyOnBase : REASONS.repairCap,
+			);
+		}
+		if (it.entry.rejections >= REJECTION_CAP) return it.report(REASONS.rejectionCap);
 		if (Option.isNone(it.entry.pushedCommit)) return it.report(REASONS.noCommit);
 		if (mode === "remote-only" && job.policy.sign && !run.signInBackground) return it.needsForeground("sign");
 		const signing = yield* run.signing;
 		// Counted before the rebuild can push, so a stop whose outcome is unknown (the process died, a defect) keeps it.
-		// It is given back for an answer that proves no push happened and that a later attempt could succeed: every typed
-		// failure (the push is the attempt's last fallible step) and every typed result but `Pushed` and `Nothing`. A
-		// `Nothing` on an open pull request keeps it: the same rebuild would answer the same every run, so it reaches the
-		// cap instead.
+		// It is given back, and `rejections` rises (but for `Conflict`, below), for an answer that proves no push happened
+		// and that a later attempt could succeed: every typed failure (the push is the attempt's last fallible step, and a failed push the remote
+		// did take is `Pushed`) and every typed result but `Pushed` and `Nothing`. A `Nothing` on an open pull request
+		// keeps it: the same rebuild would answer the same every run, so it reaches the cap, remembered in `reason` (the
+		// entry stays `open`) so the cap says why. `Pushed` sets `rejections` back to 0.
 		const before = it.entry;
 		yield* it.save({ ...before, repairs: before.repairs + 1 });
 		const attempt = yield* Effect.result(
 			rebuildEntry({ ...job, signing }, before, { extra: Option.none(), signTimeoutMillis: run.signTimeoutMillis }),
 		);
+		// The give-back is bookkeeping: a write that fails is logged, and never replaces the answer it was for. A
+		// `Conflict` does not raise `rejections`: the remote refused nothing, and the conflict waits for a foreground run to
+		// resolve it, which ten background runs must not put behind the rejection cap.
+		const giveBack = (rise: boolean) =>
+			it
+				.save({ ...before, rejections: before.rejections + (rise ? 1 : 0), reason: Option.none() })
+				.pipe(Effect.catch((error) => Effect.logWarning(`settle could not give the repair count back: ${error._tag}`)));
 		if (Result.isFailure(attempt)) {
-			yield* it.save(before);
+			yield* giveBack(true);
 			const reason = refusedReason(attempt.failure);
 			return Option.isSome(reason) ? it.report(reason.value) : yield* Effect.fail(attempt.failure);
 		}
@@ -305,17 +320,20 @@ const repair = (run: SettleRun, it: EntryContext) =>
 				...it.entry,
 				pushedCommit: Option.some(rebuilt.pushedCommit),
 				requeues: it.entry.requeues + missed,
+				rejections: 0,
+				reason: Option.none(),
 			});
 			return it.outcome("Repaired");
 		}
-		if (rebuilt._tag !== "Nothing") yield* it.save(before);
+		if (rebuilt._tag === "Nothing") {
+			// The base already holds the change: landed, or about to. The attempt stays counted (above).
+			yield* it.save({ ...it.entry, reason: Option.some(REASONS.alreadyOnBase) });
+			const info = yield* (yield* PullRequest).get(it.pr());
+			if (!info.merged) return it.waiting("checks");
+			return mode === "foreground" ? ({ _tag: "Land", index: it.index } satisfies Step) : it.needsForeground("land");
+		}
+		yield* giveBack(rebuilt._tag !== "Conflict");
 		switch (rebuilt._tag) {
-			case "Nothing": {
-				// The base already holds the change: landed, or about to. The attempt stays counted (above).
-				const info = yield* (yield* PullRequest).get(it.pr());
-				if (!info.merged) return it.waiting("checks");
-				return mode === "foreground" ? ({ _tag: "Land", index: it.index } satisfies Step) : it.needsForeground("land");
-			}
 			case "Conflict":
 				return mode === "foreground"
 					? ({ _tag: "Resolve", index: it.index, paths: rebuilt.paths.map(printable) } satisfies Step)

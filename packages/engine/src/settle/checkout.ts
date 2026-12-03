@@ -251,13 +251,27 @@ const settleDirOf = (job: SettleJob): string => join(job.gitDir, SETTLE_DIR);
 /** `file` under the git directory's `okfit-settle/`, as `CheckoutResult.saved` names it. */
 const savedName = (job: SettleJob, file: string): string => `${SETTLE_DIR}/${file.slice(settleDirOf(job).length + 1)}`;
 
+const PATCH_SUFFIX = ".patch";
+
+/** A patch path without its `.patch`: what {@link saveFresh} names from. Every caller passes a `.patch` path. */
+const stemOf = (file: string): string => file.slice(0, -PATCH_SUFFIX.length);
+
+/** How many names {@link freshName} mints for one stem. */
+const FRESH_MAX = 99;
+
+/** The `n`th name for a patch `stem` under `okfit-settle/`: `<stem>.patch`, then `<stem>-<n>.patch` from 2 on. */
+const freshName = (stem: string, n: number): string => `${stem}${n === 1 ? "" : `-${n}`}${PATCH_SUFFIX}`;
+
+/** Exactly the suffixes {@link freshName} adds (n from 1 to {@link FRESH_MAX}), as a pattern. */
+const FRESH_SUFFIX = `(?:-(?:[2-9]|[1-9][0-9]))?${EffectRegExp.escape(PATCH_SUFFIX)}`;
+
 /**
- * Writes `bytes` to `file` (a `.patch` under `okfit-settle/`), or, when that name is taken, to `<name>-<n>.patch` for
- * the first free `n` from 2 to 99: nothing there is ever overwritten. A name is taken when anything is there, a link
+ * Writes `bytes` to `<stem>.patch` under `okfit-settle/`, or, when that name is taken, to the first free
+ * {@link freshName} of `stem`: nothing there is ever overwritten. A name is taken when anything is there, a link
  * included (`lstat`). Answers the file written; `CheckoutNotBuilt` when all 99 are taken or the save fails. The kit has
  * no exclusive create, so the free name is checked and then written; the caller holds the checkout's lock.
  */
-const saveFresh = (job: SettleJob, file: string, bytes: Uint8Array, what: string) =>
+const saveFresh = (job: SettleJob, stem: string, bytes: Uint8Array, what: string) =>
 	Effect.gen(function* () {
 		const fs = yield* FileSystem.FileSystem;
 		const taken = (candidate: string) =>
@@ -265,9 +279,8 @@ const saveFresh = (job: SettleJob, file: string, bytes: Uint8Array, what: string
 				Effect.as(true),
 				Effect.catchIf(isAbsence, () => Effect.succeed(false)),
 			);
-		const stem = file.endsWith(BACKUP_SUFFIX) ? file.slice(0, -BACKUP_SUFFIX.length) : file;
-		for (let n = 1; n <= 99; n++) {
-			const candidate = n === 1 ? file : `${stem}-${n}${BACKUP_SUFFIX}`;
+		for (let n = 1; n <= FRESH_MAX; n++) {
+			const candidate = freshName(stem, n);
 			if (!(yield* taken(candidate))) {
 				yield* save(job, candidate, bytes);
 				return Option.some(candidate);
@@ -354,18 +367,18 @@ const refuseStrays = (job: SettleJob, recorded: ReadonlyArray<string>) =>
 
 /** The name of the `n`th backup for `tip`: `unsubmitted-<tip>.patch`, then `unsubmitted-<tip>-2.patch` and on. */
 const BACKUP_PREFIX = "unsubmitted-";
-const BACKUP_SUFFIX = ".patch";
-const backupName = (tip: string, n: number): string =>
-	`${BACKUP_PREFIX}${tip}${n === 1 ? "" : `-${n}`}${BACKUP_SUFFIX}`;
 
-/** Exactly the names {@link backupName} mints, for an object id and `n` from 2 to 99, built from the same pieces. */
+/** The stem of the backup for `tip`: {@link freshName} makes its names. */
+const backupStem = (tip: string): string => `${BACKUP_PREFIX}${tip}`;
+
+/** Exactly the names {@link freshName} makes from a {@link backupStem}, built from the same pieces. */
 const BACKUP_NAME = new RegExp(
-	`^${EffectRegExp.escape(BACKUP_PREFIX)}(?:${OBJECT_ID.source.replace(/^\^|\$$/g, "")})(?:-(?:[2-9]|[1-9][0-9]))?${EffectRegExp.escape(BACKUP_SUFFIX)}$`,
+	`^${EffectRegExp.escape(BACKUP_PREFIX)}(?:${OBJECT_ID.source.replace(/^\^|\$$/g, "")})${FRESH_SUFFIX}$`,
 );
 
 /**
  * Backups an earlier run left (it stopped between its switch and its re-apply): every regular file under
- * `okfit-settle/` with a name {@link backupName} mints, reported and never removed or re-applied. An absent directory
+ * `okfit-settle/` with a name {@link freshName} makes from a {@link backupStem}, reported and never removed or re-applied. An absent directory
  * is none; a link or a file where it should be is none too, and the save that would need it refuses later. Any other
  * failure to read it is `CheckoutNotBuilt`.
  */
@@ -465,7 +478,7 @@ const patchOf = (job: SettleJob, entry: InFlightEntry) =>
 /** Step 4, the withdrawn entry's change saved where {@link patchPathFor} puts it. */
 const saveWithdraw = (job: SettleJob, withdraw: { readonly entry: InFlightEntry; readonly patchPath: string }) =>
 	patchOf(job, withdraw.entry).pipe(
-		Effect.flatMap((patch) => saveFresh(job, withdraw.patchPath, patch, "the withdrawn change")),
+		Effect.flatMap((patch) => saveFresh(job, stemOf(withdraw.patchPath), patch, "the withdrawn change")),
 	);
 
 /** Step 4, each dropped entry's local commit saved where {@link dropPatchPathFor} puts it. */
@@ -473,7 +486,7 @@ const saveDrops = (job: SettleJob, drops: NonNullable<CheckoutPlan["drops"]>) =>
 	Effect.forEach(drops, (drop) =>
 		commitPatch(job, drop.entry.localCommit).pipe(
 			Effect.mapError(notBuilt(job, "entry-patch")),
-			Effect.flatMap((patch) => saveFresh(job, drop.patchPath, patch, "the dropped change")),
+			Effect.flatMap((patch) => saveFresh(job, stemOf(drop.patchPath), patch, "the dropped change")),
 		),
 	);
 
@@ -653,7 +666,7 @@ const partsOf = (
  * anything holds, a link included (never followed), is passed over.
  */
 const writeBackup = (job: SettleJob, tip: string, parts: ReadonlyArray<Uint8Array>) =>
-	saveFresh(job, join(settleDirOf(job), backupName(tip, 1)), concat(parts), "the unsubmitted edits");
+	saveFresh(job, join(settleDirOf(job), backupStem(tip)), concat(parts), "the unsubmitted edits");
 
 /**
  * Step 8, the last read and the switch in one `inCheckout` scope: {@link assertUnchanged}, then a forced checkout by

@@ -170,7 +170,7 @@ export const settleCheckouts = Effect.fn("okfit/settle/settleCheckouts")(functio
 			const gitDir = yield* git.gitDir(dir).pipe(inCheckout);
 			const scrub = (text: string) => scrubber(dir, tokenValue)(text.split(gitDir).join("<git-dir>"));
 			const offline = yield* record.read(gitDir);
-			if (offline.entries.length === 0) return Option.none<SettleReport>();
+			if (offline.entries.length === 0) return nothingInFlight(name, options);
 			if (Result.isFailure(decided)) return refused(decided.failure.code, decided.failure.message);
 			if (Result.isFailure(origin)) {
 				const error = origin.failure;
@@ -216,11 +216,26 @@ export const settleCheckouts = Effect.fn("okfit/settle/settleCheckouts")(functio
 	return reports.flatMap((report) => Option.toArray(report));
 }, Effect.scoped);
 
+/** A `drop` name that matched no entry: reported, never echoed. */
+const dropMiss = (): SettleOutcome => ({ _tag: "Failed", topic: "", operation: "drop", message: REASONS.dropMiss });
+
+/**
+ * A checkout with nothing in flight: no report, and no network call; under a `drop` (one named checkout), each name
+ * is a miss.
+ */
+const nothingInFlight = (checkout: string, options: SettleOptions): Option.Option<SettleReport> => {
+	const names = options.drop ?? [];
+	return names.length === 0 ? Option.none() : Option.some(settledWith(checkout, names.map(dropMiss)));
+};
+
 /** A checkout-level failure after its preflight: one `Failed` outcome, nothing else known. */
-const settledFailure = (checkout: string, outcome: SettleOutcome): SettleReport => ({
+const settledFailure = (checkout: string, outcome: SettleOutcome): SettleReport => settledWith(checkout, [outcome]);
+
+/** A `Settled` report holding only `outcomes`: nothing about the checkout itself was read. */
+const settledWith = (checkout: string, outcomes: ReadonlyArray<SettleOutcome>): SettleReport => ({
 	_tag: "Settled",
 	checkout,
-	outcomes: [outcome],
+	outcomes,
 	behind: 0,
 	pinDrift: false,
 	onFollowed: false,
@@ -247,7 +262,7 @@ const settleLocked = (set: BundleSet, checkout: CheckoutEntry, prepared: Prepare
 		const git = yield* Git;
 		const record = yield* InFlightRecord;
 		const file: InFlightFile = yield* record.read(gitDir);
-		if (file.entries.length === 0) return Option.none<SettleReport>();
+		if (file.entries.length === 0) return nothingInFlight(checkout.name, options);
 		const fail = (operation: string, message: string) =>
 			Option.some(settledFailure(checkout.name, { _tag: "Failed", topic: "", operation, message }));
 
@@ -319,10 +334,7 @@ const settleLocked = (set: BundleSet, checkout: CheckoutEntry, prepared: Prepare
 		}
 		if (moves !== undefined) yield* moves.run([...steps.values()]);
 		const movedTo = moves?.done();
-		const misses = Array.from(
-			{ length: missed },
-			(): SettleOutcome => ({ _tag: "Failed", topic: "", operation: "drop", message: REASONS.dropMiss }),
-		);
+		const misses = Array.from({ length: missed }, dropMiss);
 		const outcomes = file.entries.map((entry, index): SettleOutcome => {
 			const moved = movedTo?.outcomes.get(index);
 			if (moved !== undefined) return moved;

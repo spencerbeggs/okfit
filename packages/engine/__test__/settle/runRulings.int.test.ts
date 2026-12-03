@@ -3,7 +3,7 @@
 // Failed.message contract (diagnostic text that may hold what the remote wrote, never in a safe field).
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { assert, layer, it as plain } from "@effect/vitest";
+import { assert, layer } from "@effect/vitest";
 import { GitFixture } from "@effected/git/testing";
 import { PullRequestInfo } from "@effected/github";
 import { Effect, Option } from "effect";
@@ -726,16 +726,7 @@ layer(submitPlatform)("settleCheckouts: rulings", (it) => {
 	});
 
 	// R2-3.
-	plain("the invalid-entry reasons name the remedy in fixed text", () => {
-		assert.strictEqual(
-			REASONS.badEntry,
-			"the in-flight entry does not name okfit's own branch for its topic, so okfit will not act on it; drop it with okfit bundles settle <checkout> --drop <topic or #n>",
-		);
-		assert.strictEqual(
-			REASONS.noNamespace,
-			"the knowledge repository's [contribute] branch pattern needs a prefix ending in `/` before {topic} (such as okf/{topic}) before okfit rewrites a branch; or drop the entry with okfit bundles settle <checkout> --drop <topic or #n>",
-		);
-	});
+	// R2-3: the exact texts are asserted in runRejections.int.test.ts (round 3 changed them).
 
 	// R2-4.
 	it.effect("three rejected pushes, then a healthy remote: Repaired, repairs 1", () => {
@@ -777,16 +768,5 @@ layer(submitPlatform)("settleCheckouts: rulings", (it) => {
 		}).pipe(Effect.provide(github.layer));
 	});
 
-	it.effect("a refused auto-merge request gives the re-request back", () => {
-		const github = fakeGitHub();
-		return Effect.gen(function* () {
-			const world = yield* makeWorld();
-			yield* recordedEntry(world, github);
-			pullOf(github).standing = { status: "CLEAN" };
-			github.pulls.control.failAutoMerge = true;
-			const outcome = onlyOutcome(yield* settleIn(world, github, "remote-only"));
-			assert.strictEqual(outcome._tag, "Failed");
-			assert.strictEqual((yield* readRecord(world)).entries[0]?.requeues, 0);
-		}).pipe(Effect.provide(github.layer));
-	});
+	// A refused auto-merge request: counted and capped, in runRejections.int.test.ts (round 3 reversed round 2).
 });

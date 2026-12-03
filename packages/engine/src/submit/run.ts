@@ -532,6 +532,7 @@ export const submitCheckouts = Effect.fn("okfit/submit/submitCheckouts")(functio
 					conflictPaths: [],
 					repairs: 0,
 					requeues: 0,
+					rejections: 0,
 				};
 				yield* record.write(gitDir, { entries: [...live, entry], conflicted: inflight.conflicted });
 				const { moved, keptBy, overwrittenGenerated } = yield* moveCheckout(job, published.branch, published.local);

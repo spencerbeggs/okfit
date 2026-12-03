@@ -135,10 +135,14 @@ export const REASONS = {
 	notCarried: "the change no longer applies on the followed branch; the clashing files hold conflict markers",
 	repairCap: "the pull request was repaired 3 times, okfit's limit, so okfit leaves it for a person",
 	requeueCap: "okfit asked GitHub to merge this pull request again 3 times, its limit, so okfit leaves it for a person",
+	rejectionCap:
+		"the remote rejected okfit's repair of this pull request 10 times in a row, so okfit no longer tries; fix the pull request by hand, or drop the entry with okfit bundles settle <checkout> --drop <topic or '#n'>",
+	alreadyOnBase:
+		"the followed branch already holds this change but the pull request is still open; close the pull request, or drop the entry with okfit bundles settle <checkout> --drop <topic or '#n'>",
 	dropMiss: "a --drop name matched no in-flight entry in this checkout; nothing was dropped for it",
 	dropNeedsOne: "--drop forgets entries of one checkout: name exactly one checkout with it",
 	blocked:
-		"another in-flight entry in this checkout is invalid, so settle will not move the checkout; drop that entry with okfit bundles settle <checkout> --drop <topic or #n>, then run settle again",
+		"another in-flight entry in this checkout is invalid, so settle will not move the checkout; drop every invalid entry in one run with okfit bundles settle <checkout> --drop <topic or '#n'> (repeat --drop for each), then run settle again",
 	foreign: "the branch holds a commit okfit did not push",
 	noCommit: "the in-flight entry has no recorded commit okfit pushed, so okfit never rewrites its branch",
 	invalid: "the change does not validate on the new base",
@@ -147,7 +151,7 @@ export const REASONS = {
 	noPullRequest: "the in-flight entry records no pull request and none is open from its branch",
 	outsideRoots: "the rebuilt change reaches outside the bundles okfit may write",
 	noNamespace:
-		"the knowledge repository's [contribute] branch pattern needs a prefix ending in `/` before {topic} (such as okf/{topic}) before okfit rewrites a branch; or drop the entry with okfit bundles settle <checkout> --drop <topic or #n>",
+		"the knowledge repository's [contribute] branch pattern needs a prefix ending in `/` before {topic} (such as okf/{topic}) before okfit rewrites a branch; or drop the entry with okfit bundles settle <checkout> --drop <topic or '#n'>, naming every invalid entry of the checkout in the same run (repeat --drop)",
 	badEntry:
-		"the in-flight entry does not name okfit's own branch for its topic, so okfit will not act on it; drop it with okfit bundles settle <checkout> --drop <topic or #n>",
+		"the in-flight entry does not name okfit's own branch for its topic, so okfit will not act on it; drop it with okfit bundles settle <checkout> --drop <topic or '#n'>, naming every invalid entry of the checkout in the same run (repeat --drop)",
 } as const;

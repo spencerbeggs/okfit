@@ -3,7 +3,7 @@ import { Git, GitRemote } from "@effected/git";
 import type { GitHubError, GitHubGraphQLError, PullRequestInfo, Repo } from "@effected/github";
 import { PullRequest } from "@effected/github";
 import type { FileSystem, Path } from "effect";
-import { Effect, Option } from "effect";
+import { Effect, Option, Result } from "effect";
 import type { MountGitError } from "../mounts/plumbing.js";
 import {
 	OBJECT_ID,
@@ -133,9 +133,10 @@ const leasePush = (job: SettleJob, entry: InFlightEntry, pushed: string, tree: s
 		const { branch } = entry;
 		if (Option.isNone(entry.pr)) return yield* refusal(job, REFUSAL.noPullRequest, "the entry records no pull request");
 		// A key is `name=value` to git: a URL holding `=` or a line break cannot be a remote's name in `-c`.
-		if (/[=\n\r\0]/.test(job.url)) return yield* refusal(job, "lease", "the checkout's origin URL cannot name a lease");
+		if (/[=\n\r\0]/.test(job.url))
+			return yield* refusal(job, REFUSAL.lease, "the checkout's origin URL cannot name a lease");
 		if (Option.isSome(Option.flatMap(GitRemote.parse(job.url), GitRemote.localPath))) {
-			return yield* refusal(job, "lease", "refusing to push to a local repository");
+			return yield* refusal(job, REFUSAL.lease, "refusing to push to a local repository");
 		}
 
 		const tip = yield* fetchTip(job, tree, branch);
@@ -161,16 +162,30 @@ const leasePush = (job: SettleJob, entry: InFlightEntry, pushed: string, tree: s
 		if (Option.isSome(state.mergeQueueEntry)) return { _tag: "InQueue" } as const satisfies LeaseResult;
 		if (info.headSha !== pushed) return foreign(info.headSha);
 
-		const refused = yield* git
+		// The commit this push sends: what the remote branch holds afterwards when the push landed.
+		const made = yield* git
+			.revParse(tree, "HEAD")
+			.pipe(inCheckout, Effect.mapError(failWith(job.checkout, job.dir, tree, "push")));
+		const sent = yield* git
 			.push(tree, { remote: job.url, refspec: `HEAD:refs/heads/${branch}`, forceWithLease: true })
 			.pipe(
 				Git.withRunOptions({ config: { [`remote.${job.url}.fetch`]: `+refs/heads/${branch}:${trackingRef(branch)}` } }),
 				inCheckout,
-				Effect.as(false),
-				Effect.catchTag("NonFastForwardError", () => Effect.succeed(true)),
+				Effect.as("pushed" as const),
+				Effect.catchTag("NonFastForwardError", () => Effect.succeed("refused" as const)),
 				Effect.mapError(failWith(job.checkout, job.dir, tree, "push")),
+				Effect.result,
 			);
-		if (refused) {
+		if (Result.isFailure(sent)) {
+			// A failed push is not proof the remote refused it (the connection can drop after the ref moved): the branch
+			// read again by its full ref decides. Holding the commit just made, it was pushed.
+			const head = yield* fetchTip(job, tree, branch).pipe(Effect.orElseSucceed(() => Option.none<string>()));
+			if (Option.contains(head, made) && OBJECT_ID.test(made)) {
+				return { _tag: "Pushed", info } as const satisfies LeaseResult;
+			}
+			return yield* Effect.fail(sent.failure);
+		}
+		if (sent.success === "refused") {
 			const head = yield* fetchTip(job, tree, branch).pipe(Effect.orElseSucceed(() => Option.none<string>()));
 			return foreign(Option.getOrUndefined(head));
 		}

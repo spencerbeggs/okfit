@@ -107,7 +107,6 @@ export const checkoutMoves = (
 	const failed = (index: number, operation: string, message: string) =>
 		outcomes.set(index, { _tag: "Failed", topic: topicAt(index), operation, message });
 	const entryAt = (index: number) => ledger.at(index) as InFlightEntry;
-	const savedName = (file: string) => printable(file.slice(job.gitDir.length + 1));
 
 	/** The record's changes after a move switched the checkout. */
 	const record = (move: Move, keep: ReadonlyArray<number>, result: CheckoutResult) =>
@@ -145,7 +144,8 @@ export const checkoutMoves = (
 						outcomes.set(index, {
 							_tag: "Withdrawn",
 							...base,
-							patch: printable(Option.getOrElse(result.withdrawn, () => savedName(patchPathFor(job.gitDir, entry)))),
+							// A withdraw move always writes its patch (`rebuildCheckout` fails otherwise).
+							patch: printable(Option.getOrThrow(result.withdrawn)),
 						});
 						break;
 					case "resolve": {

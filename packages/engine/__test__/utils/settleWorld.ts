@@ -2,12 +2,12 @@ import { execFileSync } from "node:child_process";
 import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { deflateSync } from "node:zlib";
-import { Git } from "@effected/git";
+import { Git, GitCommandError } from "@effected/git";
 import { GitFixture } from "@effected/git/testing";
 import type { PullRequest } from "@effected/github";
 import { PullRequestInfo, Repo, RepoRef } from "@effected/github";
-import type { Layer } from "effect";
-import { Effect, Option, Redacted } from "effect";
+import { GitHistory } from "@okfit/profiles";
+import { Effect, Layer, Option, Redacted } from "effect";
 import type { SettleJob } from "../../src/settle/change.js";
 import type { SettleMode, SettleOptions, SettleOutcome, SettleReport } from "../../src/settle/index.js";
 import { settleCheckouts } from "../../src/settle/index.js";
@@ -16,6 +16,9 @@ import type { InFlightEntry } from "../../src/submit/index.js";
 import { InFlightRecord, submitCheckouts } from "../../src/submit/index.js";
 import type { SubmitPolicy } from "../../src/submit/policy.js";
 import type { Signing } from "../../src/submit/signing.js";
+import { testEnv } from "./configEnv.js";
+import { GitFixtureRewrite } from "./network.js";
+import { TestPlatform } from "./platform.js";
 import type { FakePull } from "./submit.js";
 import { pullRequest } from "./submit.js";
 import type { fakeGitHub, makeWorld } from "./submitWorld.js";
@@ -60,6 +63,7 @@ export const submittedEntry = (world: SettleWorld, github: SettleGitHub, topic =
 			conflictPaths: [],
 			repairs: 0,
 			requeues: 0,
+			rejections: 0,
 		};
 		return entry;
 	});
@@ -261,6 +265,7 @@ export const entryOf = (
 	conflictPaths: [],
 	repairs: 0,
 	requeues: 0,
+	rejections: 0,
 });
 
 const recordedBy = new WeakMap<SettleWorld, ReadonlyArray<string>>();
@@ -507,3 +512,38 @@ export const addPull = (
 		standing,
 	});
 };
+
+/** While `on`, every `Git.push` runs and then fails typed: a connection that dropped after the remote's ref moved. */
+export const pushReportsFailure = { on: false };
+
+/** {@link submitPlatform} with `Git.push` wrapped by {@link pushReportsFailure}. */
+export const pushFlakyPlatform = Layer.mergeAll(
+	Layer.effect(
+		Git,
+		Effect.gen(function* () {
+			const git = yield* Git;
+			return Git.of({
+				...git,
+				push: (cwd, options) =>
+					pushReportsFailure.on
+						? git.push(cwd, options).pipe(
+								Effect.andThen(
+									Effect.fail(
+										new GitCommandError({
+											kind: "failed",
+											args: ["push"],
+											cwd,
+											exitCode: 128,
+											stderr: "fatal: the remote end hung up unexpectedly",
+										}),
+									),
+								),
+							)
+						: git.push(cwd, options),
+			});
+		}),
+	).pipe(Layer.provide(Git.layer)),
+	GitHistory.layer,
+	GitFixtureRewrite,
+	InFlightRecord.layer,
+).pipe(Layer.provideMerge(testEnv), Layer.provideMerge(TestPlatform));

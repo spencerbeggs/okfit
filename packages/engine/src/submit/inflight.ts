@@ -39,6 +39,8 @@ export interface InFlightEntry {
 	readonly conflictPaths: ReadonlyArray<string>;
 	readonly repairs: number;
 	readonly requeues: number;
+	/** Consecutive rebuild attempts settle made for this entry that pushed nothing; a push resets it. */
+	readonly rejections: number;
 }
 
 /**
@@ -78,6 +80,8 @@ const EntryV2 = Schema.Struct({
 	conflictPaths: Schema.Array(Schema.String),
 	repairs: Schema.Natural,
 	requeues: Schema.Natural,
+	// Added after version 2 shipped: a record written without it reads as 0.
+	rejections: Schema.Natural.pipe(Schema.withDecodingDefaultKey(Effect.succeed(0))),
 });
 
 const Envelope = Schema.fromJsonString(
@@ -157,6 +161,7 @@ export class InFlightRecord extends Context.Service<
 								conflictPaths: [],
 								repairs: 0,
 								requeues: 0,
+								rejections: 0,
 							}),
 						),
 						conflicted: [],
