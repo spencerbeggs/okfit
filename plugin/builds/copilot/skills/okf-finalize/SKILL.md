@@ -108,17 +108,18 @@ Where a step says `okfit <command>`, the SessionStart context's `Run okfit as:` 
    two of its outcomes here. For `needs-resolution`, run `okfit bundles settle
    <checkout>` to read the reason and the files: the pull request conflicts with the
    followed branch (the clashing files now hold conflict markers in the checkout),
+   or the change no longer applies on the followed branch (the files hold markers),
    or a required check failed (the check is named), or okfit's rebuild did not
    validate. Fix the files, remove every `<<<<<<<` and `>>>>>>>` line okfit left,
-   then run `okfit bundles submit --topic <the same topic> --title <text>`. That
+   then run `okfit bundles submit <checkout> --topic <the same topic> --title <text>`. That
    updates the same pull request; a submit under another topic is `held` behind it,
    and `submit` refuses (`unresolved-conflict`) while a listed file still holds the
    markers. For `needs-foreground`, the change needs a run that may move the
    checkout: run `okfit bundles settle <checkout>` and report what it prints. Stop
    and report, never work around it, on `failed`, on a pull request okfit will not
    touch because its branch holds a commit okfit did not push, and on a capped
-   entry (the reason says so and names the `--drop` command, which is the user's
-   call). Settle changes the mounted checkout and its knowledge repository only;
+   entry (the human output adds an `or drop it:` line with the `--drop` command,
+   which is the user's call). Settle changes the mounted checkout and its knowledge repository only;
    it never touches the consumer repository's submodule pin.
 
 ## Ends by reporting, never committing
@@ -133,7 +134,8 @@ mounted checkout, through the flow the knowledge repository declares, and is the
 one write this skill delegates to the CLI. The grants above cover `git diff:*`
 and the five `okfit` subcommands this sweep runs (`validate`, `context`,
 `query`, `sync`, `bundles submit`) in every form `Run okfit as:` can print,
-plus `npx` and `node_modules/.bin/okfit`. There is no bare `Bash(okfit:*)`
+plus `npx` and `node_modules/.bin/okfit`. Step 7 also runs `bundles settle`, which
+the grants do not cover, so the host asks before it runs. There is no bare `Bash(okfit:*)`
 grant: `okfit verify` writes a human's attestation (step 6 defers to a
 human), and a pattern that cannot match it backs up the prose. Running this
 skill to completion means describing what changed and stopping there.

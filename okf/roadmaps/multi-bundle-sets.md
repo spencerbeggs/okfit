@@ -17,10 +17,10 @@ sources:
     title: The bundle set model slice 1 built.
 generated:
   by: okfit/claude-code
-  at: 2026-12-03T22:22:28Z
+  at: 2026-12-03T22:31:31Z
 x-okfit-integrity:
   generated:
-    body: 056e9fd45539ae1f
+    body: 83f89299ad7cdfe7
 ---
 
 # Several bundles, mounted bundles and visibility
@@ -66,9 +66,9 @@ Still open from slice 1: the dogfood step, adding the sandbox knowledge reposito
 as a hand-made submodule of this repository and validating it from its root config,
 waits on the repository being created.
 
-## Slice 2: mounts (built, not yet released)
+## Slice 2: mounts (built and released)
 
-Delivered on `feat/bundle-mounts`; the release is held with slice 1 (issue 447).
+Delivered on `feat/bundle-mounts` and released with `@okfit/cli` 0.19.0 (issue 447).
 `okfit bundles` lists each declared checkout and where it stands and changes
 nothing (offline unless `--fetch`). `bundles mount` makes a managed checkout
 present (a submodule add or init, or a clone kept out of history through
@@ -117,7 +117,8 @@ Slice 3 is three pieces, each with its own design.
    for auto-merge again after a dequeue, and marks a real conflict or a failed
    required check `needs-resolution` for the agent, who fixes the files and
    submits the same topic. Session start runs it on every host, a Claude Code
-   monitor polls its remote half, and `submit` runs it first. See [`okfit bundles
+   monitor polls its remote half, and `submit` runs a foreground settle first for
+   a pull-request checkout with something in flight. See [`okfit bundles
    settle` follows each submitted pull
    request](../decisions/bundles-settle-flow.md); its known limits are in that
    Decision.

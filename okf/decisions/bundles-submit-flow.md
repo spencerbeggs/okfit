@@ -37,11 +37,11 @@ sources:
     title: The consumer trailer only for a public consumer, and submit carrying only files under bundle roots.
 generated:
   by: okfit/claude-code
-  at: 2026-12-03T22:22:28Z
+  at: 2026-12-03T22:31:31Z
 status: draft
 x-okfit-integrity:
   generated:
-    body: bb99c658661cf4fe
+    body: 500c41245281293f
   verified:
     by: human:spencer
     at: 2026-12-03T07:39:15Z
@@ -190,8 +190,8 @@ These are the settled calls.
   state (`open` or `needs-resolution`), the reason and conflicted paths of a mark,
   and the repair, re-request and rejection counts; beside the entries it lists the
   conflicted paths and the retired local commits. A version 1 file still reads. It
-  is read without the network. A submit runs a foreground `settle` for its checkout
-  first and never prunes an entry itself: an entry whose pull request merged or
+  is read without the network. A submit to a pull-request checkout with something in flight runs a foreground
+  `settle` for it first, inside the command and never prunes an entry itself: an entry whose pull request merged or
   closed and that settle could not move refuses the submit `unsettled`. Submit and
   settle hold one lock per checkout for a whole run (`busy`). The record is
   written before the checkout moves, so a failed move never leaves an open pull

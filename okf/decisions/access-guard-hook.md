@@ -20,11 +20,11 @@ sources:
     title: Slice 3, piece 1 of the multi-bundle epic.
 generated:
   by: okfit/claude-code
-  at: 2026-12-03T06:35:27Z
+  at: 2026-12-03T22:31:31Z
 status: draft
 x-okfit-integrity:
   generated:
-    body: 4b0446b8603b7291
+    body: 8d8c860fa41233ac
   verified:
     by: human:spencer
     at: 2026-12-03T07:39:15Z
@@ -45,7 +45,7 @@ read. Before this guard, an agent's edit into a read-only bundle landed, and the
 `PostToolUse` hook said afterwards that it should not have been made. The agent
 then had a change in someone else's repository to undo. This is piece 1 of 3 of
 slice 3 of the multi-bundle epic (issue 448). `okfit bundles submit` is piece 2, built;
-`settle` is piece 3 and is not built.
+`settle` is piece 3, built and not yet released.
 
 ## Decision
 

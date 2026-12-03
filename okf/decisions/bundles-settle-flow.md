@@ -1,6 +1,6 @@
 ---
 type: Decision
-title: okfit bundles settle follows each submitted pull request until it lands, repairing it by a lease-guarded rebuild and handing real conflicts to the agent
+title: okfit bundles settle follows submitted pull requests until they land, repairing by lease-guarded rebuild or handing the conflict to the agent
 description: "okfit bundles settle reads the state of every pull request okfit submitted from a writable checkout and acts on it: it lands a merged one, withdraws a closed one as a saved patch, rebuilds a conflicting one on the new base and pushes it under a lease, asks for auto-merge again after a dequeue, and marks a real conflict or a failed required check needs-resolution so the agent fixes the files and submits the same topic. Hooks run it on every host and a monitor runs the remote half where the host has monitors. Every action is bounded, and a checkout is only ever changed by a foreground run."
 tags:
   - architecture
@@ -35,11 +35,11 @@ sources:
     title: The five calls this Decision records, and the reason for background signing.
 generated:
   by: okfit/claude-code
-  at: 2026-12-03T22:22:28Z
+  at: 2026-12-03T22:31:31Z
 status: draft
 x-okfit-integrity:
   generated:
-    body: f029a29286f1614b
+    body: 583b52a82a5a5091
 ---
 
 # okfit bundles settle follows each submitted pull request until it lands, repairing it by a lease-guarded rebuild and handing real conflicts to the agent
@@ -67,8 +67,9 @@ in the [plugin hooks contract](../interfaces/plugin-hooks-contract.md). These ar
 the settled calls. The five marked "Spencer's call" were his choice among options.
 
 - **Trigger (Spencer's call).** Hooks run it on every host: session start (a
-  foreground run for source `startup`, `--remote-only` for any other source) and
-  the start of every `submit`. A monitor polls the remote half where the host has
+  foreground run for source `startup`, `--remote-only` for any other source). A
+  `submit` to a pull-request checkout with something in flight also runs a foreground
+  settle for it first, as part of the command and not as a hook. A monitor polls the remote half where the host has
   monitors. A host without monitors gets none; the hooks cover it. The hooks are
   the baseline and the monitor is a thin poller over the same command; a monitor
   with its own logic would duplicate trust-sensitive code. A checkout with nothing
@@ -146,12 +147,15 @@ else. It is never `force: true`; the kit's boolean `forceWithLease` is used with
 fetch refspec that maps the branch to its tracking ref for that one command. Each
 guard below is checked, in order, and a failure pushes nothing:
 
+Before the replay: guards 1 and 3 (3 also, again, after it); after the replay,
+validation, commit and signing: the rest.
+
 1. The checkout's git config passes the allow-list, and the record entry is vetted:
    the branch pattern has a namespace (a literal prefix ending in `/`), the topic is
    a topic, the branch is exactly the name okfit gives that topic, and it is not
    the followed branch. The record is a file an agent can edit, so nothing is
    fetched or pushed for an entry that fails.
-2. The origin cannot name a lease through `=` or a line break and is not a local
+2. The entry records a pull request, else a refusal. The origin cannot name a lease through `=` or a line break and is not a local
    repository.
 3. The remote branch holds the recorded `pushedCommit`, else `Foreign`.
 4. That commit is exactly one commit beyond the base the tree was built on, and its
@@ -169,10 +173,13 @@ the entry is reported with a fixed reason and, for a cap or a foreign commit, th
 
 ### Bounds
 
-Three repair pushes, three auto-merge re-requests, and ten repair attempts in a row
-that end without a push (a real conflict does not count; a push resets it). Each
-count is written before the attempt, so a crash cannot reset it. A capped entry is
-reported and left for a person. An unbounded loop of repairs is a failure even when
+Three repair attempts that pushed or found nothing to push, three auto-merge
+re-requests, and ten repair attempts in a row that end without a push (a real
+conflict does not count; a push resets it). `repairs` and `requeues` are written
+before the attempt, so a crash cannot reset them; `repairs` is given back for every
+result but a push or nothing to push. `rejections` is written after the attempt, so
+a crash never counts toward the ten. A capped entry is reported and left for a
+person. An unbounded loop of repairs is a failure even when
 every step works.
 
 ### Resolve and the same-topic submit
@@ -228,13 +235,17 @@ lock is taken over at once, and a lock dated more than 60 seconds ahead is stale
 
 `--drop <topic>` (or `--drop '#<n>'`, the entry's 1-based position, which exists only
 for an entry whose topic is not a valid topic) forgets an entry of exactly one
-named checkout in a foreground run. The pull request is left open and the change is
-saved as a patch first.
+named checkout in a foreground run. The pull request is left open. An entry with a
+local commit has its change saved as a patch first; an entry whose change is working
+edits saves nothing, and those edits stay in the working tree.
 
-Nothing from the record or from GitHub reaches the model as text. The report,
-the session-start line and the monitor print fixed phrases and validated values
-only (a checkout name, a topic, a pull request number, a short check name). A
-diagnostic message goes to stderr and never into JSON. `settle` is a reserved
+Text from the record or GitHub is never printed as it is. The CLI report prints
+okfit's fixed phrases plus validated values: a topic, a pull request number, a
+sanitized one-line check name, and paths made printable and relative to the
+checkout. The session-start line, the Stop reminder and the monitor print fixed
+phrases plus a checkout name, a topic and a pull request number only: no check name,
+reason or path. Diagnostic text goes to the CLI's stderr, never into JSON, and no
+hook or monitor relays it. `settle` is a reserved
 checkout name.
 
 ### Known limits
@@ -245,7 +256,7 @@ flow.
 - A finishing move that keeps failing blocks submits on that checkout until a person
   acts (`okfit bundles settle <checkout>` shows why).
 - Writes to the checkout between settle's last comparison and its forced switch are
-  not protected. The window is short and the backup holds what settle could see.
+  not protected.
 - A hook the host kills can leave a foreground settle running. Settle is safe to
   interrupt: each move builds to the side and switches once, and a run that stops
   is repeated by the next one.
@@ -272,7 +283,9 @@ knowledge repository controls to the model.
 
 A merge returns the checkout to its followed branch with no person, a collision in
 generated files repairs with no agent, and a real conflict reaches the agent as files
-with markers plus one command. Submit and settle share a lock, a record and the
-lease route, so neither can leave the other's state half made. The lease and the
-cap mean a stuck pull request ends in a reported entry, never a loop. Settle is
+with markers plus one command. Submit and settle share a lock, so two runs never
+interleave on one checkout, a record and the lease route. One half-made state can
+exist, an update that pushed before its checkout move finished, and the
+unfinished-move gate finishes it first. The lease and the caps mean a stuck pull
+request ends in a reported entry. Settle is
 built and not yet merged or released; submit, which it extends, is released.
