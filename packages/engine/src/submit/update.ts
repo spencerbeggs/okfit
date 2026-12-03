@@ -11,6 +11,7 @@ import { rebuildEntry } from "../settle/rebuild.js";
 import type { CheckoutEdits } from "./edits.js";
 import { OBJECT_ID, editsPatch, failWith, inCheckout, printable } from "./edits.js";
 import type { InFlightEntry, InFlightFile } from "./inflight.js";
+import { InFlightRecord } from "./inflight.js";
 import type { SubmitOutcome } from "./run.js";
 
 /** The fixed messages of the update route's refusals: okfit's own text, from the vetted checkout name and topic. */
@@ -46,7 +47,7 @@ const fetchedBase = (job: SettleJob) =>
  * entry as `markedAs`, and the conflicted paths with their baselines. Answers whether the checkout moved; a rebuild that
  * fails leaves the checkout and the record as they were.
  */
-const moveCheckout = (
+const moveAndRecord = (
 	input: UpdateInput,
 	base: string,
 	entries: ReadonlyArray<InFlightEntry>,
@@ -140,11 +141,10 @@ export const updateMarked = (input: UpdateInput) =>
 				};
 				const entries = file.entries.map((each, at) => (at === index ? updated : each));
 				// Recorded before the checkout moves: with no local commit the entry's change reads from the pushed commit.
-				const ledger = yield* makeLedger(job.gitDir, { entries, conflicted: file.conflicted }, true);
-				yield* ledger.update(index, updated);
+				yield* (yield* InFlightRecord).write(job.gitDir, { entries, conflicted: file.conflicted });
 				const base = yield* fetchedBase(job);
 				const moved = Option.isSome(base)
-					? yield* moveCheckout(input, base.value, entries, {
+					? yield* moveAndRecord(input, base.value, entries, {
 							keep: entries.map((_, at) => at),
 							// The pushed commit, in the object store already, is the change the new local commit is built from.
 							asKept: (at) =>
@@ -165,7 +165,7 @@ export const updateMarked = (input: UpdateInput) =>
 				const paths = rebuilt.paths.map(printable);
 				const base = yield* fetchedBase(job);
 				if (Option.isSome(base)) {
-					yield* moveCheckout(input, base.value, file.entries, {
+					yield* moveAndRecord(input, base.value, file.entries, {
 						keep: file.entries.flatMap((_, at) => (at === index ? [] : [at])),
 						asKept: (at) => file.entries[at] as InFlightEntry,
 						marked: Option.some({

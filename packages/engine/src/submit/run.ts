@@ -415,14 +415,20 @@ export const submitCheckouts = Effect.fn("okfit/submit/submitCheckouts")(functio
 				const gitDir = yield* git.gitDir(dir).pipe(untrusted);
 				const inflight = yield* record.read(gitDir);
 				const { entries } = inflight;
-				const sameTopic = entries.find((entry) => options.topic !== "" && entry.topic === options.topic);
-				if (edits.paths.length === 0) {
+				const sameTopicIn = (file: InFlightFile) =>
+					file.entries.find((entry) => options.topic !== "" && entry.topic === options.topic);
+				const sameTopic = sameTopicIn(inflight);
+				// No edits to carry (read once, and again after a settle step moved the checkout): already open under this
+				// topic, or nothing to submit.
+				const nothingFor = (now: CheckoutEdits, file: InFlightFile) => {
+					const same = sameTopicIn(file);
 					return Option.some<SubmitOutcome>(
-						sameTopic === undefined
-							? { _tag: "NothingToSubmit", checkout: name, notCarried: edits.notCarried, alreadyOn: Option.none() }
-							: { _tag: "AlreadyOpen", checkout: name, pr: prNumber(sameTopic) },
+						same === undefined
+							? { _tag: "NothingToSubmit", checkout: name, notCarried: now.notCarried, alreadyOn: Option.none() }
+							: { _tag: "AlreadyOpen", checkout: name, pr: prNumber(same) },
 					);
-				}
+				};
+				if (edits.paths.length === 0) return nothingFor(edits, inflight);
 				if (Option.isSome(deferred)) return yield* refused(name, deferred.value.code, deferred.value.message);
 				const policy = Result.getOrThrow(decided) as SubmitPolicy;
 				if (!options.check && !isTopic(options.topic)) {
@@ -446,16 +452,6 @@ export const submitCheckouts = Effect.fn("okfit/submit/submitCheckouts")(functio
 					);
 				}
 
-				// What a submit carries, for the edits as read now: the job, and the bytes collected (read again after a settle
-				// step moved the checkout).
-				const nothingFor = (now: CheckoutEdits, file: InFlightFile) => {
-					const same = file.entries.find((entry) => entry.topic === options.topic);
-					return Option.some<SubmitOutcome>(
-						same === undefined
-							? { _tag: "NothingToSubmit", checkout: name, notCarried: now.notCarried, alreadyOn: Option.none() }
-							: { _tag: "AlreadyOpen", checkout: name, pr: prNumber(same) },
-					);
-				};
 				const refuseUnresolved = (unresolved: ReadonlyArray<ConflictedPath>) =>
 					refused(
 						name,

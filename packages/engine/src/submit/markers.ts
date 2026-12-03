@@ -21,11 +21,10 @@ const isPlainPath = (path: string): boolean =>
  * `baseline`. Gone, or not a regular file any more, is resolved: no file holds the markers. A file that cannot be read,
  * or whose directory leads out of the checkout, counts as unresolved, since nothing shows it is resolved.
  */
-const stillConflicted = (dir: string, item: ConflictedPath) =>
+const stillConflicted = (dir: string, root: string, item: ConflictedPath) =>
 	Effect.gen(function* () {
 		const fs = yield* FileSystem.FileSystem;
 		const file = join(dir, item.path);
-		const root = yield* fs.realPath(dir);
 		const parent = yield* fs.realPath(dirname(file)).pipe(
 			Effect.map(Option.some),
 			Effect.catchIf(isAbsence, () => Effect.succeed(Option.none<string>())),
@@ -52,6 +51,12 @@ const stillConflicted = (dir: string, item: ConflictedPath) =>
 export const readConflicted = (dir: string, listed: ReadonlyArray<ConflictedPath>) =>
 	Effect.gen(function* () {
 		const plain = listed.filter((item) => isPlainPath(item.path));
-		const unresolved = yield* Effect.filter(plain, (item) => stillConflicted(dir, item));
+		if (plain.length === 0) return { unresolved: plain, changed: listed.length > 0 };
+		const fs = yield* FileSystem.FileSystem;
+		// The checkout's real path, once: every listed file's directory must resolve under it. Unresolvable, nothing is
+		// shown resolved.
+		const root = yield* fs.realPath(dir).pipe(Effect.orElseSucceed(() => undefined));
+		const unresolved =
+			root === undefined ? plain : yield* Effect.filter(plain, (item) => stillConflicted(dir, root, item));
 		return { unresolved, changed: unresolved.length !== listed.length };
 	});
