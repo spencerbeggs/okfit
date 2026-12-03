@@ -53,6 +53,7 @@ describe("okfitConfigDocumentFields", () => {
 			"okf_version",
 			"references",
 			"repo",
+			"settle",
 			"submit",
 			"tags",
 			"types",
@@ -91,9 +92,12 @@ describe("okfitConfigDocumentFields", () => {
 		assert.strictEqual(root.additionalProperties, undefined);
 		assert.strictEqual(root.required, undefined);
 		assert.deepStrictEqual(root.allOf, [{ type: "object", additionalProperties: {} }]);
-		for (const key of ["bundle", "concepts", "lifecycle", "actors", "lint"]) {
+		for (const key of ["bundle", "concepts", "lifecycle", "actors", "lint", "submit", "settle"]) {
 			assert.strictEqual(properties()[key]?.additionalProperties, false, key);
 		}
+		const settleProps = properties().settle?.properties as Record<string, Record<string, unknown>>;
+		assert.deepStrictEqual(Object.keys(settleProps), ["sign_in_background"]);
+		assert.strictEqual(settleProps.sign_in_background?.type, "boolean");
 		// J-12: no annotation carries an `identifier`, so nothing is hoisted.
 		assert.strictEqual(root.$defs, undefined);
 		assert.strictEqual(root.definitions, undefined);

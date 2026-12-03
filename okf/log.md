@@ -10,6 +10,7 @@
 * Updated okfit CLI — validate, init, context, verify, query, sync, lint, graph, stale
 * Updated okfit bundles submit carries a checkout's edits to its knowledge repository by the flow it declares, one pull request in flight per checkout
 * Updated Workspace
+* Updated okfit config file schema
 
 ## 2026-12-02
 
