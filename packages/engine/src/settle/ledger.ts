@@ -1,5 +1,11 @@
 import { Effect } from "effect";
-import type { ConflictedPath, InFlightEntry, InFlightFile, InFlightRecordError } from "../submit/inflight.js";
+import type {
+	ConflictedPath,
+	InFlightEntry,
+	InFlightFile,
+	InFlightRecordError,
+	RetiredCommit,
+} from "../submit/inflight.js";
 import { InFlightRecord } from "../submit/inflight.js";
 
 /**
@@ -26,6 +32,8 @@ export interface Ledger {
 	 * lower of its two baselines.
 	 */
 	readonly addConflicted: (paths: ReadonlyArray<ConflictedPath>) => Effect.Effect<void, InFlightRecordError>;
+	/** Keeps only the retired commits `held` answers true for (those `HEAD`'s history still holds); writes on a change. */
+	readonly keepRetired: (held: (commit: string) => boolean) => Effect.Effect<void, InFlightRecordError>;
 }
 
 /** A ledger over `initial`, the record read from `gitDir`; `write: false` keeps every change in memory. */
@@ -34,9 +42,11 @@ export const makeLedger = (gitDir: string, initial: InFlightFile, write: boolean
 		const record = yield* InFlightRecord;
 		const slots: Array<InFlightEntry | undefined> = [...initial.entries];
 		let conflicted: ReadonlyArray<ConflictedPath> = initial.conflicted;
+		let retired: ReadonlyArray<RetiredCommit> = initial.retired;
 		const file = (): InFlightFile => ({
 			entries: slots.filter((entry): entry is InFlightEntry => entry !== undefined),
 			conflicted,
+			retired,
 		});
 		const persist = write ? Effect.suspend(() => record.write(gitDir, file())) : Effect.void;
 		const ledger: Ledger = {
@@ -71,6 +81,13 @@ export const makeLedger = (gitDir: string, initial: InFlightFile, write: boolean
 						next.every((item, at) => item.path === conflicted[at]?.path && item.baseline === conflicted[at]?.baseline);
 					if (same) return Effect.void;
 					conflicted = next;
+					return persist;
+				}),
+			keepRetired: (held) =>
+				Effect.suspend(() => {
+					const kept = retired.filter((item) => held(item.commit));
+					if (kept.length === retired.length) return Effect.void;
+					retired = kept;
 					return persist;
 				}),
 		};

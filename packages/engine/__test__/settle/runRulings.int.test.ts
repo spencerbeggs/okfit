@@ -493,6 +493,43 @@ layer(submitPlatform)("settleCheckouts: rulings", (it) => {
 		}).pipe(Effect.provide(github.layer));
 	});
 
+	it.effect("a retired commit HEAD still holds is no stray: a Land moves past it and drops it from the record", () => {
+		const github = fakeGitHub();
+		return Effect.gen(function* () {
+			const world = yield* makeWorld();
+			// The checkout holds R, a local commit a submit retired (it pushed the change again and could not move).
+			const old = yield* localEntry(world, "fix-a", { "alpha/idea.md": NOTE("\n\nMore.") }, 1);
+			const pushed = yield* world.remote.head("main");
+			addPull(github, 1, "fix-a", pushed);
+			const entry: InFlightEntry = { ...old, localCommit: "", pushedCommit: Option.some(pushed) };
+			yield* writeRecord(world, [entry], [], [{ topic: "fix-a", commit: old.localCommit }]);
+			yield* upstreamAdds(world, { "alpha/idea.md": NOTE("\n\nMore.") });
+			mergePull(github);
+			const reports = yield* settleIn(world, github, "foreground");
+			assert.deepStrictEqual(onlyOutcome(reports), { _tag: "Landed", topic: "fix-a", pr: 1 });
+			const file = yield* readRecord(world);
+			assert.deepStrictEqual(file.entries, []);
+			assert.deepStrictEqual(file.retired, [], "the rebuilt HEAD no longer holds it");
+			assert.strictEqual((yield* world.branch).trim(), "main");
+		}).pipe(Effect.provide(github.layer));
+	});
+
+	it.effect("control: the same commit unrecorded is a stray: the Land is refused and nothing moves", () => {
+		const github = fakeGitHub();
+		return Effect.gen(function* () {
+			const world = yield* makeWorld();
+			const old = yield* localEntry(world, "fix-a", { "alpha/idea.md": NOTE("\n\nMore.") }, 1);
+			const pushed = yield* world.remote.head("main");
+			addPull(github, 1, "fix-a", pushed);
+			yield* writeRecord(world, [{ ...old, localCommit: "", pushedCommit: Option.some(pushed) }]);
+			yield* upstreamAdds(world, { "alpha/idea.md": NOTE("\n\nMore.") });
+			mergePull(github);
+			const outcome = onlyOutcome(yield* settleIn(world, github, "foreground"));
+			assert.strictEqual(outcome._tag, "Failed", JSON.stringify(outcome));
+			assert.strictEqual((yield* world.branch).trim(), "okf/local");
+		}).pipe(Effect.provide(github.layer));
+	});
+
 	it.effect("a named unmanaged checkout: Refused unmanaged", () => {
 		const github = fakeGitHub();
 		return Effect.gen(function* () {

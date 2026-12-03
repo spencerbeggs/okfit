@@ -6,6 +6,7 @@ import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { assert, layer } from "@effect/vitest";
 import { GitFixture } from "@effected/git/testing";
+import { PullRequestInfo } from "@effected/github";
 import { Effect, Option } from "effect";
 import { REASONS } from "../../src/settle/outcome.js";
 import type { InFlightEntry, SubmitOutcome } from "../../src/submit/index.js";
@@ -14,23 +15,19 @@ import type { SettleGitHub, SettleWorld } from "../utils/settleWorld.js";
 import {
 	CONFLICT_EXAMPLE,
 	LONG,
+	fetchMain,
+	mergePull,
 	pullOf,
 	pushOnBranch,
 	readIn,
 	readRecord,
 	settleIn,
 	submittedEntry,
+	switchFails,
+	switchFlakyPlatform,
 	writeRecord,
 } from "../utils/settleWorld.js";
-import {
-	NOTE,
-	fakeGitHub,
-	makeWorld,
-	optionsFor,
-	seedKnowledge,
-	submitPlatform,
-	upstreamAdds,
-} from "../utils/submitWorld.js";
+import { NOTE, fakeGitHub, makeWorld, optionsFor, seedKnowledge, upstreamAdds } from "../utils/submitWorld.js";
 
 const only = (outcomes: ReadonlyArray<SubmitOutcome>): SubmitOutcome => {
 	assert.strictEqual(outcomes.length, 1, JSON.stringify(outcomes));
@@ -81,7 +78,38 @@ const updatedOf = (outcome: SubmitOutcome) => {
 	return outcome;
 };
 
-layer(submitPlatform)("submitCheckouts: updating a marked entry", (it) => {
+/** Runs `effect` with the checkout's forced switch made to fail, then turns the fault off again. */
+const withSwitchFailing = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+	Effect.sync(() => (switchFails.on = true)).pipe(
+		Effect.andThen(effect),
+		Effect.ensuring(Effect.sync(() => (switchFails.on = false))),
+	);
+
+/** Points pull request `n` of the fake at the remote branch's head, as GitHub does after a push. */
+const headAt = (world: SettleWorld, github: SettleGitHub, branch: string, n = 1) =>
+	Effect.gen(function* () {
+		const p = pullOf(github, n);
+		p.info = PullRequestInfo.make({ ...p.info, headSha: yield* world.remote.head(branch) });
+	});
+
+/**
+ * The check-failed route's first update with the checkout move made to fail: the push happened, the checkout still
+ * holds the old local commit (now retired in the record) and the fix as a working edit.
+ */
+const failedMove = (world: SettleWorld, github: SettleGitHub) =>
+	Effect.gen(function* () {
+		const entry = yield* checkFailed(world, github);
+		yield* world.write("alpha/idea.md", NOTE("\n\nMore.\n\nFix one."));
+		const outcome = updatedOf(only(yield* withSwitchFailing(submitCheckouts(yield* world.set, optionsFor("fix-a")))));
+		assert.isFalse(outcome.checkoutMoved);
+		const file = yield* readRecord(world);
+		assert.strictEqual(file.entries[0]?.localCommit, "");
+		assert.deepStrictEqual(file.retired, [{ topic: "fix-a", commit: entry.localCommit }]);
+		assert.strictEqual(yield* git(world, ["rev-parse", "HEAD"]), entry.localCommit, "the checkout did not move");
+		return entry;
+	});
+
+layer(switchFlakyPlatform)("submitCheckouts: updating a marked entry", (it) => {
 	it.effect("the conflict route: the resolved files under the same topic update the pull request", () => {
 		const github = fakeGitHub();
 		return Effect.gen(function* () {
@@ -311,4 +339,144 @@ layer(submitPlatform)("submitCheckouts: updating a marked entry", (it) => {
 			assert.isFalse(existsSync(join(world.checkout, ".git", "okfit-settle")), "nothing moved");
 		}).pipe(Effect.provide(github.layer));
 	});
+	it.effect(
+		"probe A: a failed move after the push, then a second fix: the push still holds the original change",
+		() => {
+			const github = fakeGitHub();
+			return Effect.gen(function* () {
+				const world = yield* makeWorld();
+				yield* failedMove(world, github);
+				yield* headAt(world, github, "okf/fix-a");
+				// The check fails again on the pushed commit; the agent adds a second fix.
+				yield* world.write("alpha/third.md", NOTE("\n\nFix two."));
+				const outcome = updatedOf(only(yield* submitCheckouts(yield* world.set, optionsFor("fix-a"))));
+				assert.isTrue(outcome.checkoutMoved);
+				yield* oneCommitOnMain(world, "okf/fix-a");
+				const idea = yield* remoteGit(world, ["show", "okf/fix-a:alpha/idea.md"]);
+				assert.include(idea, "More.", "the change the pull request was opened for");
+				assert.include(idea, "Fix one.");
+				assert.include(yield* remoteGit(world, ["show", "okf/fix-a:alpha/third.md"]), "Fix two.");
+				const file = yield* readRecord(world);
+				assert.deepStrictEqual(file.retired, [], "the rebuilt HEAD no longer holds the retired commit");
+				assert.strictEqual(file.entries[0]?.localCommit, yield* git(world, ["rev-parse", "HEAD"]));
+				assert.strictEqual(yield* world.localCommits, 1);
+				assert.strictEqual(yield* git(world, ["status", "--porcelain"]), "");
+			}).pipe(Effect.provide(github.layer));
+		},
+	);
+
+	it.effect("probe B: a record that says the change is in the working tree while HEAD holds a commit refuses", () => {
+		const github = fakeGitHub();
+		return Effect.gen(function* () {
+			const world = yield* makeWorld();
+			yield* checkFailed(world, github);
+			const marked = (yield* readRecord(world)).entries[0] as InFlightEntry;
+			yield* writeRecord(world, [{ ...marked, localCommit: "" }]);
+			const before = yield* world.remote.head("okf/fix-a");
+			yield* world.write("alpha/other.md", NOTE("\n\nA fix."));
+			const outcome = only(yield* submitCheckouts(yield* world.set, optionsFor("fix-a")));
+			assert.deepStrictEqual(outcome, {
+				_tag: "Refused",
+				checkout: "kb",
+				code: "checkout-moved",
+				message:
+					"HEAD holds commits okfit did not record, so okfit will not update the pull request: the change it was opened for could be lost; restore okf/local to the commits okfit recorded, then submit again",
+			});
+			assert.strictEqual(yield* world.remote.head("okf/fix-a"), before, "nothing pushed");
+		}).pipe(Effect.provide(github.layer));
+	});
+
+	it.effect("a failed move after the push, then the pull request merges: a submit of another topic goes out", () => {
+		const github = fakeGitHub();
+		return Effect.gen(function* () {
+			const world = yield* makeWorld();
+			yield* failedMove(world, github);
+			yield* upstreamAdds(world, { "alpha/idea.md": NOTE("\n\nMore.\n\nFix one.") });
+			mergePull(github);
+			yield* world.write("beta/idea.md", NOTE("\n\nBeta."));
+			const outcome = only(yield* submitCheckouts(yield* world.set, optionsFor("fix-b")));
+			assert.strictEqual(outcome._tag, "Submitted", JSON.stringify(outcome));
+			const file = yield* readRecord(world);
+			assert.deepStrictEqual(
+				file.entries.map((entry) => entry.topic),
+				["fix-b"],
+			);
+			assert.deepStrictEqual(file.retired, [], "the Land left the retired commit behind");
+			assert.strictEqual(yield* world.localCommits, 1);
+		}).pipe(Effect.provide(github.layer));
+	});
+
+	it.effect("another entry that no longer carries in the update's rebuild is resolved in the same run", () => {
+		const github = fakeGitHub();
+		return Effect.gen(function* () {
+			const world = yield* makeWorld();
+			const first = yield* submittedEntry(world, github);
+			pullOf(github).standing = { review: "REVIEW_REQUIRED" };
+			yield* world.write("beta/idea.md", NOTE("\n\nBeta mine."));
+			assert.strictEqual(only(yield* submitCheckouts(yield* world.set, optionsFor("fix-b")))._tag, "Submitted");
+			yield* headAt(world, github, "okf/fix-b", 2);
+			github.failedChecks.set(1, ["ci / test"]);
+			yield* settleIn(world, github, "foreground");
+			assert.strictEqual((yield* readRecord(world)).entries[0]?.state, "needs-resolution");
+			// The followed branch moves after the push, clashing with fix-b's change: the rebuild finds it on the new base.
+			const step = upstreamAdds(world, { "beta/idea.md": NOTE("\n\nBeta upstream.") }).pipe(
+				Effect.andThen(fetchMain(world)),
+				Effect.asVoid,
+			);
+			const services = yield* Effect.context<Effect.Services<typeof step>>();
+			github.pulls.control.onAutoMerge = step.pipe(Effect.provide(services), Effect.orDie);
+			yield* world.write("alpha/idea.md", NOTE("\n\nMore.\n\nFixed."));
+			const outcome = updatedOf(
+				only(
+					yield* submitCheckouts(yield* world.set, optionsFor("fix-a")).pipe(
+						Effect.ensuring(Effect.sync(() => (github.pulls.control.onAutoMerge = undefined))),
+					),
+				),
+			);
+			assert.isTrue(outcome.checkoutMoved);
+			const file = yield* readRecord(world);
+			const [a, b] = file.entries;
+			assert.strictEqual(a?.state, "open");
+			assert.strictEqual(a?.localCommit, yield* git(world, ["rev-parse", "HEAD"]));
+			assert.notStrictEqual(a?.localCommit, first.localCommit);
+			assert.strictEqual(b?.state, "needs-resolution");
+			assert.deepStrictEqual(b?.reason, Option.some(REASONS.notCarried));
+			assert.strictEqual(b?.localCommit, "", "its change is a working change again");
+			const beta = readIn(world, "beta/idea.md") ?? "";
+			assert.match(beta, /^<{7}/m, "carried back with markers");
+			assert.include(beta, "Beta mine.");
+			assert.deepStrictEqual(
+				file.conflicted.map((item) => item.path),
+				["beta/idea.md"],
+			);
+		}).pipe(Effect.provide(github.layer));
+	});
+
+	it.effect(
+		"the base moved again and the re-resolve cannot move the checkout: Failed, nothing pushed or marked",
+		() => {
+			const github = fakeGitHub();
+			return Effect.gen(function* () {
+				const world = yield* makeWorld();
+				yield* resolved(world, github);
+				const before = yield* world.remote.head("okf/fix-a");
+				const resolution = NOTE("\n\nOther.\n\nMore.");
+				yield* world.write("alpha/idea.md", resolution);
+				yield* upstreamAdds(world, { "alpha/idea.md": NOTE("\n\nOther again.") });
+				const outcome = only(yield* withSwitchFailing(submitCheckouts(yield* world.set, optionsFor("fix-a"))));
+				assert.deepStrictEqual(outcome, {
+					_tag: "Failed",
+					checkout: "kb",
+					operation: "checkout",
+					message:
+						"the change still conflicts with the followed branch, and okfit could not move the checkout onto it to show where; nothing was pushed and the checkout was left as it is: submit again",
+				});
+				assert.strictEqual(yield* world.remote.head("okf/fix-a"), before, "nothing pushed");
+				assert.strictEqual(readIn(world, "alpha/idea.md"), resolution, "no markers written");
+				const file = yield* readRecord(world);
+				assert.strictEqual(file.entries[0]?.state, "needs-resolution");
+				assert.deepStrictEqual(file.conflicted, [], "no path listed that holds no markers");
+			}).pipe(Effect.provide(github.layer));
+		},
+	);
 });

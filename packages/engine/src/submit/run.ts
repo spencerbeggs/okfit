@@ -12,7 +12,7 @@ import type { CheckoutEdits } from "./edits.js";
 import { ReplayConflict, collectEdits, printable, inCheckout as untrusted, untrustedConfigMessage } from "./edits.js";
 import type { PullRequestStanding } from "./github.js";
 import { SubmitGitHub, classify, isPublicRepository } from "./github.js";
-import type { ConflictedPath, InFlightEntry, InFlightFile } from "./inflight.js";
+import type { ConflictedPath, InFlightEntry, InFlightFile, RetiredCommit } from "./inflight.js";
 import { InFlightRecord } from "./inflight.js";
 import { withCheckoutLock } from "./lock.js";
 import { readConflicted } from "./markers.js";
@@ -211,10 +211,17 @@ const BUSY_MESSAGE = "another okfit run holds this checkout; run okfit bundles s
  * drops one); off `okf/local` any recorded one refuses, since the move would reset that branch; and an `okf/local`
  * holding commits beyond `origin/<followed>` is never reset, nor is a `HEAD` off `okf/local` (detached or on a named
  * branch) that holds commits beyond it: the move would orphan them. An entry whose `localCommit` is empty was never
- * moved into the checkout (its edits are still working changes there), so it does not count. `shown` is the checkout
+ * moved into the checkout (its edits are still working changes there), so it does not count; a commit okfit retired
+ * (`retired`) counts as recorded for the move off `okf/local`. `shown` is the checkout
  * as the hint prints it, relative to the project.
  */
-const localState = (dir: string, followed: string, live: ReadonlyArray<InFlightEntry>, shown: string) =>
+const localState = (
+	dir: string,
+	followed: string,
+	live: ReadonlyArray<InFlightEntry>,
+	shown: string,
+	retired: ReadonlyArray<RetiredCommit>,
+) =>
 	Effect.gen(function* () {
 		const git = yield* Git;
 		const current = yield* git.currentBranch(dir);
@@ -236,9 +243,10 @@ const localState = (dir: string, followed: string, live: ReadonlyArray<InFlightE
 			);
 		}
 		if (on) return { on, refusal: Option.none<string>() };
-		if (recorded.length > 0) {
+		// A commit okfit retired counts as recorded too: a move off okf/local would reset the branch that holds it.
+		if (recorded.length + retired.length > 0) {
 			return refuse(
-				`the checkout left ${LOCAL_BRANCH}, where ${recorded.length} in-flight change(s) are recorded; ${back}`,
+				`the checkout left ${LOCAL_BRANCH}, where ${recorded.length + retired.length} in-flight change(s) are recorded; ${back}`,
 			);
 		}
 		// Off okf/local the move resets that branch onto the new change, so a commit HEAD holds beyond origin/<followed>
@@ -543,7 +551,7 @@ export const submitCheckouts = Effect.fn("okfit/submit/submitCheckouts")(functio
 					// Conflict markers settle wrote refuse every topic until resolved; a resolved path leaves the list.
 					const markers = yield* readConflicted(dir, file.conflicted);
 					if (markers.changed) {
-						file = { entries: file.entries, conflicted: markers.unresolved };
+						file = { ...file, conflicted: markers.unresolved };
 						yield* record.write(gitDir, file);
 					}
 					if (markers.unresolved.length > 0) return yield* refuseUnresolved(markers.unresolved);
@@ -598,7 +606,7 @@ export const submitCheckouts = Effect.fn("okfit/submit/submitCheckouts")(functio
 					// The entry of this topic settle marked needs-resolution: its pull request is updated, never a second one opened.
 					const marked = live.findIndex((entry) => entry.state === "needs-resolution" && entry.topic === options.topic);
 					if (marked >= 0) {
-						const onLocal = yield* localState(dir, followed, live, shown);
+						const onLocal = yield* localState(dir, followed, live, shown, file.retired);
 						if (Option.isSome(onLocal.refusal)) return yield* refused(name, "checkout-moved", onLocal.refusal.value);
 						const settleJob: SettleJob = {
 							checkout,
@@ -613,7 +621,7 @@ export const submitCheckouts = Effect.fn("okfit/submit/submitCheckouts")(functio
 							consumer: job.consumer,
 						};
 						return Option.some(
-							yield* withGitHub(updateMarked({ job: settleJob, file, index: marked, edits: current })),
+							yield* withGitHub(updateMarked({ job: settleJob, file, index: marked, edits: current, scrub })),
 						);
 					}
 
@@ -627,7 +635,7 @@ export const submitCheckouts = Effect.fn("okfit/submit/submitCheckouts")(functio
 						});
 					}
 
-					const onLocal = yield* localState(dir, followed, live, shown);
+					const onLocal = yield* localState(dir, followed, live, shown, file.retired);
 					if (Option.isSome(onLocal.refusal)) return yield* refused(name, "checkout-moved", onLocal.refusal.value);
 					const published = yield* withGitHub(publishPullRequest(job, onLocal.on));
 					// Recorded before the checkout moves, so a move or a later write that fails never leaves an open PR unrecorded.
@@ -647,13 +655,10 @@ export const submitCheckouts = Effect.fn("okfit/submit/submitCheckouts")(functio
 						requeues: 0,
 						rejections: 0,
 					};
-					yield* record.write(gitDir, { entries: [...live, entry], conflicted: file.conflicted });
+					yield* record.write(gitDir, { ...file, entries: [...live, entry] });
 					const { moved, keptBy, overwrittenGenerated } = yield* moveCheckout(job, published.branch, published.local);
 					if (Option.isSome(moved)) {
-						yield* record.write(gitDir, {
-							entries: [...live, { ...entry, localCommit: moved.value }],
-							conflicted: file.conflicted,
-						});
+						yield* record.write(gitDir, { ...file, entries: [...live, { ...entry, localCommit: moved.value }] });
 					}
 					return Option.some<SubmitOutcome>({
 						_tag: "Submitted",

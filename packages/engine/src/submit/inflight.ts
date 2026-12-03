@@ -56,13 +56,27 @@ export interface ConflictedPath {
 }
 
 /**
- * The whole in-flight record: its entries, and the paths of the checkout that settle found conflicted.
+ * A local commit okfit retired from an entry (a submit replaced the entry's change and pushed it) while the checkout
+ * still holds it: recorded, so no move treats it as a stray, until a checkout rebuild leaves it out of `HEAD`'s
+ * history. `commit` is a full object id.
+ *
+ * @public
+ */
+export interface RetiredCommit {
+	readonly topic: string;
+	readonly commit: string;
+}
+
+/**
+ * The whole in-flight record: its entries, the paths of the checkout that settle found conflicted, and the local
+ * commits okfit retired that the checkout may still hold.
  *
  * @public
  */
 export interface InFlightFile {
 	readonly entries: ReadonlyArray<InFlightEntry>;
 	readonly conflicted: ReadonlyArray<ConflictedPath>;
+	readonly retired: ReadonlyArray<RetiredCommit>;
 }
 
 /**
@@ -97,10 +111,21 @@ const EntryV2 = Schema.Struct({
 });
 
 const Envelope = Schema.fromJsonString(
-	Schema.Struct({ version: Schema.Number, entries: Schema.Unknown, conflicted: Schema.optionalKey(Schema.Unknown) }),
+	Schema.Struct({
+		version: Schema.Number,
+		entries: Schema.Unknown,
+		conflicted: Schema.optionalKey(Schema.Unknown),
+		retired: Schema.optionalKey(Schema.Unknown),
+	}),
 );
 const EntriesV1 = Schema.Array(EntryV1);
 const EntriesV2 = Schema.Array(EntryV2);
+const Retired = Schema.Array(
+	Schema.Struct({
+		topic: Schema.String,
+		commit: Schema.String.check(Schema.makeFilter((text) => OBJECT_ID.test(text), { expected: "a full object id" })),
+	}),
+);
 // A record written before baselines lists plain paths: each reads with baseline 0.
 const Conflicted = Schema.Array(
 	Schema.Union([Schema.String, Schema.Struct({ path: Schema.String, baseline: Schema.Natural })]),
@@ -110,7 +135,7 @@ const VERSION = 2;
 const FILE = "okfit-submit.json";
 
 /**
- * The in-flight record kept in a repository's git directory (`okfit-submit.json`, `{ version: 2, entries, conflicted }`; a version 1 file reads with the settle fields at their defaults, and a `conflicted` of plain paths with baseline 0). The
+ * The in-flight record kept in a repository's git directory (`okfit-submit.json`, `{ version: 2, entries, conflicted, retired }`; a version 1 file reads with the settle fields at their defaults, and a `conflicted` of plain paths with baseline 0). The
  * caller supplies the git directory; this service runs no git. The file is confined to it and never followed through
  * a link.
  *
@@ -143,7 +168,7 @@ export class InFlightRecord extends Context.Service<
 							: Effect.fail(fail(file, `cannot read the in-flight record: ${cause.message}`)),
 					),
 				);
-				if (Option.isNone(text)) return { entries: [], conflicted: [] };
+				if (Option.isNone(text)) return { entries: [], conflicted: [], retired: [] };
 				const envelope = yield* Schema.decodeUnknownEffect(Envelope)(text.value).pipe(
 					Effect.mapError(() => fail(file, "the in-flight record is not a { version, entries } JSON document")),
 				);
@@ -180,6 +205,7 @@ export class InFlightRecord extends Context.Service<
 							}),
 						),
 						conflicted: [],
+						retired: [],
 					};
 				}
 				const entries = yield* Schema.decodeUnknownEffect(EntriesV2)(envelope.entries).pipe(Effect.mapError(malformed));
@@ -191,7 +217,10 @@ export class InFlightRecord extends Context.Service<
 					(item): ConflictedPath =>
 						typeof item === "string" ? { path: item, baseline: 0 } : { path: item.path, baseline: item.baseline },
 				);
-				return { entries, conflicted };
+				const retired = yield* Schema.decodeUnknownEffect(Retired)(envelope.retired ?? []).pipe(
+					Effect.mapError(malformed),
+				);
+				return { entries, conflicted, retired: retired.map(({ topic, commit }) => ({ topic, commit })) };
 			});
 
 			const write = Effect.fn("InFlightRecord.write")(function* (gitDir: string, value: InFlightFile) {
@@ -200,7 +229,8 @@ export class InFlightRecord extends Context.Service<
 					Effect.mapError(() => fail(file, "the in-flight entries cannot be encoded")),
 				);
 				const conflicted = value.conflicted.map(({ path, baseline }) => ({ path, baseline }));
-				const body = `${JSON.stringify({ version: VERSION, entries, conflicted }, null, "\t")}\n`;
+				const retired = value.retired.map(({ topic, commit }) => ({ topic, commit }));
+				const body = `${JSON.stringify({ version: VERSION, entries, conflicted, retired }, null, "\t")}\n`;
 				yield* provide(AtomicFile.write(file, body, { confineTo: gitDir })).pipe(
 					Effect.mapError(({ cause }) => fail(file, `cannot write the in-flight record: ${cause.message}`)),
 				);

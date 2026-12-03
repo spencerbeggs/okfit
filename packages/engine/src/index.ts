@@ -263,6 +263,7 @@ export type {
 	InFlightState,
 	PullRequestStanding,
 	PullRequestState,
+	RetiredCommit,
 	RulesCheck,
 	RulesMismatch,
 	RulesSummary,

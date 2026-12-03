@@ -302,7 +302,11 @@ const settleLocked = (set: BundleSet, checkout: CheckoutEntry, prepared: Prepare
 					: resolveSigning(policy, dir).pipe(Effect.tap((value) => Effect.sync(() => (signing = Option.some(value))))),
 			),
 		};
-		const recorded = new Set(file.entries.map((entry) => entry.localCommit).filter((commit) => commit !== ""));
+		// Every local commit okfit recorded: the entries' own, and the ones a submit retired that HEAD may still hold.
+		const recorded = new Set([
+			...file.entries.map((entry) => entry.localCommit).filter((commit) => commit !== ""),
+			...file.retired.map((item) => item.commit),
+		]);
 		const invalid = new Set(
 			file.entries.flatMap((entry, index) => (Option.isSome(invalidReason(job, entry)) ? [index] : [])),
 		);

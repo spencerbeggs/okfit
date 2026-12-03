@@ -1,5 +1,6 @@
+import { Git } from "@effected/git";
 import { Effect, Option, Result } from "effect";
-import { printable } from "../submit/edits.js";
+import { OBJECT_ID, inCheckout, printable } from "../submit/edits.js";
 import type { InFlightEntry } from "../submit/inflight.js";
 import type { CheckoutPlan, CheckoutResult } from "./checkout.js";
 import { CheckoutNotBuilt, dropPatchPathFor, patchPathFor, rebuildCheckout } from "./checkout.js";
@@ -8,9 +9,14 @@ import { shownPr, shownTopic } from "./entry.js";
 import type { SettleOutcome } from "./outcome.js";
 import { REASONS } from "./outcome.js";
 
-/** One switch of the checkout: entries dropped, every merged entry landed at once, one withdrawn, or one resolved. */
+/**
+ * One switch of the checkout: entries dropped, every merged entry landed at once, one withdrawn, one resolved, or every
+ * entry kept and rebuilt with one of them read as `as` (submit's update of a pull request: `as` names the pushed commit
+ * as the change its new local commit is built from).
+ */
 type Move =
 	| { readonly kind: "drop"; readonly indexes: ReadonlyArray<number> }
+	| { readonly kind: "rebuild"; readonly index: number; readonly as: InFlightEntry }
 	| { readonly kind: "land"; readonly indexes: ReadonlyArray<number> }
 	| { readonly kind: "withdraw"; readonly index: number }
 	| {
@@ -64,6 +70,14 @@ export interface CheckoutMoves {
 	) => Effect.Effect<void, never, Effect.Services<ReturnType<typeof rebuildCheckout>>>;
 	readonly run: (
 		steps: ReadonlyArray<Step>,
+	) => Effect.Effect<void, never, Effect.Services<ReturnType<typeof rebuildCheckout>>>;
+	/**
+	 * Rebuilds the checkout keeping every entry, the one at `index` built from `as`; an entry that no longer carries is
+	 * resolved in the same run. Only a failure leaves an outcome for `index` (`Failed`).
+	 */
+	readonly rebuild: (
+		index: number,
+		as: InFlightEntry,
 	) => Effect.Effect<void, never, Effect.Services<ReturnType<typeof rebuildCheckout>>>;
 	readonly done: () => MovesDone;
 }
@@ -148,6 +162,9 @@ export const checkoutMoves = (
 							patch: printable(Option.getOrThrow(result.withdrawn)),
 						});
 						break;
+					case "rebuild":
+						// Its new local commit is written with the kept ones above; nothing else changes.
+						break;
 					case "resolve": {
 						const paths = move.paths.length > 0 ? move.paths : result.conflicted.map(printable);
 						yield* ledger.update(index, {
@@ -162,6 +179,9 @@ export const checkoutMoves = (
 				}
 			}
 			yield* ledger.addConflicted(result.baselines);
+			// A retired commit stays recorded only while the rebuilt HEAD's history still holds it.
+			const held = yield* historyOf(job);
+			yield* ledger.keepRetired((commit) => held === undefined || held.has(commit));
 		});
 
 	/** One move: the plan, the switch, the record; queues the `notCarried` entries for Resolve. */
@@ -178,7 +198,7 @@ export const checkoutMoves = (
 				}
 				return;
 			}
-			const keep = ledger.live().filter((index) => !leaving.includes(index));
+			const keep = move.kind === "rebuild" ? ledger.live() : ledger.live().filter((index) => !leaving.includes(index));
 			// A drop of entries whose edits are all working changes moves nothing: they only leave the record.
 			const switching = move.kind !== "drop" || leaving.some((index) => entryAt(index).localCommit !== "");
 			// Rebuilding the checkout vets every entry it keeps, so an invalid one left in place blocks the switch.
@@ -195,7 +215,7 @@ export const checkoutMoves = (
 				return;
 			}
 			const plan: CheckoutPlan = {
-				keep: keep.map(entryAt),
+				keep: keep.map((index) => (move.kind === "rebuild" && index === move.index ? move.as : entryAt(index))),
 				marked: move.kind === "resolve" ? Option.some(entryAt(move.index)) : Option.none(),
 				withdraw:
 					move.kind === "withdraw"
@@ -242,6 +262,7 @@ export const checkoutMoves = (
 	return {
 		drop: (indexes) => (indexes.length === 0 ? Effect.void : drain([{ kind: "drop", indexes }])),
 		run: (steps) => drain(movesOf(steps)),
+		rebuild: (index, as) => drain([{ kind: "rebuild", index, as }]),
 		done: () => {
 			const sorted = (values: ReadonlySet<string>) => [...values].sort();
 			return {
@@ -255,6 +276,21 @@ export const checkoutMoves = (
 		},
 	};
 };
+
+/**
+ * Every commit `HEAD`'s history holds beyond the base (`base..HEAD`, by object id), read after a switch; `undefined`
+ * when it cannot be read, which keeps every retired commit recorded.
+ */
+const historyOf = (job: SettleRun["job"]) =>
+	Effect.gen(function* () {
+		const git = yield* Git;
+		const head = yield* git.revParse(job.dir, "HEAD");
+		if (!OBJECT_ID.test(head)) return undefined;
+		return new Set(yield* git.revList(job.dir, `${job.base}..${head}`));
+	}).pipe(
+		inCheckout,
+		Effect.orElseSucceed(() => undefined),
+	);
 
 /** What a drop that switches nothing records from: no new local commit, nothing conflicted. */
 const emptyResult: CheckoutResult = {
