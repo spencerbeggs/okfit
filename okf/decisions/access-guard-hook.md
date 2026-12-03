@@ -25,6 +25,13 @@ status: draft
 x-okfit-integrity:
   generated:
     body: 9ea6e244c4947f6a
+  verified:
+    by: human:spencer
+    at: 2026-12-03T01:17:02Z
+    content: 81ef58324cd03294
+verified:
+  - by: human:spencer
+    at: 2026-12-03T01:17:02Z
 ---
 
 # A PreToolUse guard denies agent writes into a read-only checkout, from a bundled Node script that caches the CLI's answer
