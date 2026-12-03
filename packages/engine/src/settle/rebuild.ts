@@ -4,14 +4,23 @@ import type { GitHubError, GitHubGraphQLError, PullRequestInfo, Repo } from "@ef
 import { PullRequest } from "@effected/github";
 import type { FileSystem, Path } from "effect";
 import { Effect, Option } from "effect";
-import { MountGitError } from "../mounts/plumbing.js";
+import type { MountGitError } from "../mounts/plumbing.js";
 import { bundleRootsOf, failWith, inCheckout, isGenerated, underRoots, withBaseTree } from "../submit/edits.js";
 import type { InFlightEntry } from "../submit/inflight.js";
 import type { SubmitInvalid, SubmitNothing, SubmitOutsideRoots, SubmitSigningTimeout } from "../submit/publish.js";
 import { REPLAY_PREFIX, commitTree } from "../submit/publish.js";
 import type { TreeVerdict } from "../submit/verifyTree.js";
 import type { SettleJob } from "./change.js";
-import { OBJECT_ID, dropTracking, entryPatch, fetchTip, trackingRef, validateEntry } from "./change.js";
+import {
+	OBJECT_ID,
+	assertAllowed,
+	dropTracking,
+	entryPatch,
+	fetchTip,
+	refusal,
+	trackingRef,
+	validateEntry,
+} from "./change.js";
 
 /**
  * What rebuilding an entry's change on the moved base came to.
@@ -33,13 +42,10 @@ export type RebuildResult =
 	| { readonly _tag: "Nothing" };
 
 /** A `Foreign` answer; the head is carried only when it is an object id (it is read from the remote or GitHub). */
-const foreign = (head: string | undefined): RebuildResult => ({
+const foreign = (head: string | undefined): Extract<RebuildResult, { readonly _tag: "Foreign" }> => ({
 	_tag: "Foreign",
 	...(head !== undefined && OBJECT_ID.test(head) ? { head } : {}),
 });
-
-const refusal = (job: SettleJob, operation: string, message: string) =>
-	new MountGitError({ checkout: job.checkout.path, operation, message });
 
 /** The pull request is the one this checkout's repository holds for okfit's own branch, into the followed branch. */
 const isOurs = (job: SettleJob, entry: InFlightEntry, info: PullRequestInfo): boolean => {
@@ -51,6 +57,28 @@ const isOurs = (job: SettleJob, entry: InFlightEntry, info: PullRequestInfo): bo
 		: [];
 	return kind === "pull" && `${host}/${owner}/${name}`.toLowerCase() === job.checkout.repo.toLowerCase();
 };
+
+/**
+ * Whether `commit` is exactly one commit beyond the followed branch: it has a first parent and no second, and nothing
+ * but itself is reachable from it that `origin/<followed>` does not already hold. (A commit with grafts or replace
+ * refs applied never gets here: every git call runs with both off.)
+ */
+const isOneCommitBeyond = (job: SettleJob, tree: string, commit: string) =>
+	Effect.gen(function* () {
+		const git = yield* Git;
+		const resolves = (ref: string) =>
+			git.revParse(tree, ref).pipe(
+				Effect.as(true),
+				// `--verify` of a parent that is not there fails as a plain git failure; the commit itself resolved first.
+				Effect.catchTags({
+					UnknownRefError: () => Effect.succeed(false),
+					GitCommandError: (error) => (error.kind === "failed" ? Effect.succeed(false) : Effect.fail(error)),
+				}),
+			);
+		if (!(yield* resolves(`${commit}^1`)) || (yield* resolves(`${commit}^2`))) return false;
+		const counts = yield* git.aheadBehind(tree, `refs/remotes/origin/${job.followed}`, commit);
+		return counts.behind === 1;
+	}).pipe(inCheckout, Effect.mapError(failWith(job.checkout, job.dir, tree, "lease-shape")));
 
 type LeaseResult =
 	| { readonly _tag: "Pushed"; readonly info: PullRequestInfo }
@@ -84,7 +112,10 @@ const leasePush = (job: SettleJob, entry: InFlightEntry, pushed: string, tree: s
 
 		const tip = yield* fetchTip(job, tree, branch);
 		if (Option.isNone(tip)) return { _tag: "NotOpen" } as const satisfies LeaseResult;
-		if (tip.value !== pushed) return foreign(tip.value) as LeaseResult;
+		if (tip.value !== pushed) return foreign(tip.value);
+
+		// The branch is okfit's own only if it is one commit on history the followed branch already holds.
+		if (!(yield* isOneCommitBeyond(job, tree, pushed))) return foreign(pushed);
 
 		const info = yield* pulls.get(entry.pr.value);
 		if (!isOurs(job, entry, info)) {
@@ -93,7 +124,7 @@ const leasePush = (job: SettleJob, entry: InFlightEntry, pushed: string, tree: s
 		if (info.merged || info.state === "closed") return { _tag: "NotOpen" } as const satisfies LeaseResult;
 		const state = yield* pulls.mergeState(entry.pr.value);
 		if (Option.isSome(state.mergeQueueEntry)) return { _tag: "InQueue" } as const satisfies LeaseResult;
-		if (info.headSha !== pushed) return foreign(info.headSha) as LeaseResult;
+		if (info.headSha !== pushed) return foreign(info.headSha);
 
 		const refused = yield* git
 			.push(tree, { remote: job.url, refspec: `HEAD:refs/heads/${branch}`, forceWithLease: true })
@@ -106,7 +137,7 @@ const leasePush = (job: SettleJob, entry: InFlightEntry, pushed: string, tree: s
 			);
 		if (refused) {
 			const head = yield* fetchTip(job, tree, branch).pipe(Effect.orElseSucceed(() => Option.none<string>()));
-			return foreign(Option.getOrUndefined(head)) as LeaseResult;
+			return foreign(Option.getOrUndefined(head));
 		}
 		return { _tag: "Pushed", info } as const satisfies LeaseResult;
 	});
@@ -151,6 +182,8 @@ export const rebuildEntry = (
 	Effect.gen(function* () {
 		const git = yield* Git;
 		const pulls = yield* PullRequest;
+		// Before anything network-facing: the checkout's own config must pass the allow-list.
+		yield* assertAllowed(job);
 		const valid = yield* validateEntry(job, entry);
 		if (Option.isNone(valid.pushed)) {
 			return yield* refusal(job, "lease", "the entry records no pushed commit to lease against");

@@ -1,13 +1,14 @@
 // What rebuildEntry refuses before it fetches or pushes: a record is a file in the git directory, so a hostile one
 // must not aim the force push at another branch or pull request, and the rebuild must hold exactly the entry's change.
-import { join } from "node:path";
 import { assert, layer } from "@effect/vitest";
+import type { GitSpawn } from "@effected/git/testing";
 import { GitFixture } from "@effected/git/testing";
 import { PullRequest, PullRequestInfo } from "@effected/github";
 import { Effect, Fiber, Latch, Layer, Option } from "effect";
 import { entryPatch } from "../../src/settle/change.js";
+import { collectEdits } from "../../src/submit/index.js";
 import type { SettleWorld } from "../utils/settleWorld.js";
-import { POLICY, jobFor, leftovers, rebuild, submittedEntry } from "../utils/settleWorld.js";
+import { jobFor, leftovers, rebuild, subcommandOf, submittedEntry } from "../utils/settleWorld.js";
 import { NOTE, fakeGitHub, makeWorld, submitPlatform, upstreamAdds } from "../utils/submitWorld.js";
 
 const MOVE = { "alpha/index.md": "# changed upstream\n" };
@@ -48,14 +49,15 @@ layer(submitPlatform)("rebuildEntry, guards", (it) => {
 		}).pipe(Effect.provide(github.layer));
 	});
 
-	it.effect("a branch that is okfit's own shape but names the followed branch by case is refused", () => {
+	it.effect("a branch that is okfit's own shape but names the followed branch but for case is refused", () => {
 		const github = fakeGitHub();
 		return Effect.gen(function* () {
 			const world = yield* makeWorld();
 			const entry = yield* submittedEntry(world, github);
 			yield* upstreamAdds(world, MOVE);
-			const job = { ...(yield* jobFor(world)), policy: { ...POLICY, branchPattern: "Main" } };
-			const error = yield* Effect.flip(rebuild(github, job, { ...entry, branch: "Main" }));
+			// A followed branch that is okfit's own name for the topic but for its case.
+			const job = { ...(yield* jobFor(world)), followed: "Okf/fix-a" };
+			const error = yield* Effect.flip(rebuild(github, job, entry));
 			assert.strictEqual(error._tag, "MountGitError");
 			assert.include(error.message, "followed branch");
 		}).pipe(Effect.provide(github.layer));
@@ -171,10 +173,6 @@ layer(submitPlatform)("rebuildEntry, guards", (it) => {
 			assert.notInclude(files, "alpha/unsaved.md");
 			const beta = yield* GitFixture.git(world.remote.path, ["show", `${entry.branch}:beta/idea.md`]);
 			assert.notInclude(beta, "Unsaved");
-			assert.strictEqual(
-				(yield* GitFixture.git(world.checkout, ["show-ref", "--hash", "refs/heads/okf/local"])).trim().length > 0,
-				true,
-			);
 		}).pipe(Effect.provide(github.layer));
 	});
 
@@ -201,7 +199,34 @@ layer(submitPlatform)("rebuildEntry, guards", (it) => {
 			);
 			const result = yield* rebuild(github, job, entry);
 			assert.strictEqual(result._tag, "Pushed", JSON.stringify(result));
-			assert.strictEqual(join(dir).length > 0, true);
+			const files = yield* GitFixture.git(world.remote.path, ["ls-tree", "-r", "--name-only", entry.branch]);
+			assert.include(files, "alpha/idea.md");
+			const beta = yield* GitFixture.git(world.remote.path, ["show", `${entry.branch}:beta/idea.md`]);
+			assert.notInclude(beta, "c1", "neither side of the checkout's conflict is carried");
+			assert.notInclude(beta, "c2", "neither side of the checkout's conflict is carried");
+		}).pipe(Effect.provide(github.layer));
+	});
+
+	it.effect("a rebuild reads nothing of the checkout's work tree: no diff, status or ls-files runs in it", () => {
+		const github = fakeGitHub();
+		return Effect.gen(function* () {
+			const world = yield* makeWorld();
+			const entry = yield* submittedEntry(world, github);
+			yield* upstreamAdds(world, MOVE);
+			const job = yield* jobFor(world);
+			yield* world.write("alpha/unsaved.md", NOTE("\n\nUnsaved."));
+			const readers = new Set(["diff", "status", "ls-files"]);
+			const inDir = (spawns: ReadonlyArray<GitSpawn>) =>
+				spawns
+					.filter((spawn) => !spawn.child && spawn.cwd === job.dir)
+					.map((spawn) => subcommandOf(spawn.argv))
+					.filter((name): name is string => name !== undefined && readers.has(name));
+			// Control: submit's own collection of the edits does run them in the checkout.
+			const [, control] = yield* GitFixture.recordSpawns(collectEdits(job.checkout, job.set));
+			assert.isAbove(inDir(control).length, 0, "control: collecting the edits reads the work tree");
+			const [result, spawns] = yield* GitFixture.recordSpawns(rebuild(github, job, entry));
+			assert.strictEqual(result._tag, "Pushed", JSON.stringify(result));
+			assert.deepStrictEqual(inDir(spawns), []);
 		}).pipe(Effect.provide(github.layer));
 	});
 });

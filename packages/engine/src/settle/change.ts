@@ -36,7 +36,8 @@ export interface SettleJob {
 /** A full object id: the only commit name a record may hold, so it can never be read as an option or a ref. */
 export const OBJECT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 
-const refusal = (job: SettleJob, operation: string, message: string) =>
+/** A refusal as a `MountGitError`: a fixed message, never record or GitHub text. */
+export const refusal = (job: SettleJob, operation: string, message: string) =>
 	new MountGitError({ checkout: job.checkout.path, operation, message });
 
 /** What {@link validateEntry} vouches for. */
@@ -47,9 +48,21 @@ export interface ValidEntry {
 }
 
 /**
+ * Whether a branch pattern puts okfit's branches under a namespace: before the first `{topic}` it has a literal,
+ * non-empty prefix that holds no placeholder and ends in `/` (`okf/{topic}`). Without one (`{topic}`, `rel{topic}`) a
+ * record's topic could spell any branch, so settle, which force-pushes, refuses.
+ */
+const hasNamespace = (pattern: string): boolean => {
+	const at = pattern.indexOf("{topic}");
+	if (at < 1) return false;
+	const prefix = pattern.slice(0, at);
+	return prefix.endsWith("/") && !/[{}]/.test(prefix);
+};
+
+/**
  * Whether an in-flight record's entry names okfit's own branch, and nothing else: a record is a file in the git
  * directory, so a hostile one could aim a fetch or a force push at any branch. Refuses (`MountGitError` `entry`, a
- * fixed message, no record text) unless the topic is a topic, the branch is exactly what `branchFor` gives that topic
+ * fixed message, no record text) unless the branch pattern has a namespace, the topic is a topic, the branch is exactly what `branchFor` gives that topic
  * under the policy's pattern (the pattern with `{topic}` replaced, or that name with the `-N` suffix `branchFor` adds
  * from 2 on), it is a valid branch name, it is not the followed branch (compared without case), and a recorded pushed
  * commit is an object id. Nothing is fetched or pushed before this passes.
@@ -58,6 +71,11 @@ export interface ValidEntry {
  */
 export const validateEntry = (job: SettleJob, entry: InFlightEntry): Effect.Effect<ValidEntry, MountGitError> => {
 	const refuse = (message: string) => E.fail(refusal(job, "entry", message));
+	if (!hasNamespace(job.policy.branchPattern)) {
+		return refuse(
+			"the repository's branch pattern has no namespace (a literal prefix ending in `/`), so okfit will not rewrite a branch",
+		);
+	}
 	if (!isTopic(entry.topic)) return refuse("the in-flight entry's topic is not a topic");
 	const base = job.policy.branchPattern.split("{topic}").join(entry.topic);
 	const suffix = entry.branch.startsWith(`${base}-`) ? entry.branch.slice(base.length + 1) : undefined;
@@ -73,6 +91,21 @@ export const validateEntry = (job: SettleJob, entry: InFlightEntry): Effect.Effe
 	}
 	return E.succeed({ branch: entry.branch, pushed: entry.pushedCommit });
 };
+
+/**
+ * The checkout's own config may hold only what git writes for a checkout (the mount plumbing's allow-list): the first
+ * thing settle runs against a checkout, before any other git call, the network-facing ones included.
+ *
+ * @internal
+ */
+export const assertAllowed = (job: SettleJob) =>
+	E.gen(function* () {
+		const refused = yield* refusedConfigKeys(job.dir).pipe(
+			inCheckout,
+			E.mapError(failWith(job.checkout, job.dir, "", "config-list")),
+		);
+		if (refused.length > 0) return yield* untrustedConfigError(job.checkout, refused);
+	});
 
 /** The remote-tracking ref a branch is fetched into, and a push to it is measured against. */
 export const trackingRef = (branch: string): string => `refs/remotes/origin/${branch}`;
@@ -159,9 +192,7 @@ export const entryPatch = (
 		const path = yield* Path.Path;
 		const fail = (operation: string, tree = "") => failWith(job.checkout, job.dir, tree, operation);
 
-		// The first git call: the checkout's own config may hold only what git writes for a checkout.
-		const refused = yield* refusedConfigKeys(job.dir).pipe(inCheckout, E.mapError(fail("config-list")));
-		if (refused.length > 0) return yield* untrustedConfigError(job.checkout, refused);
+		yield* assertAllowed(job);
 
 		const commit = yield* sourceCommit(job, entry);
 		const temp = yield* fs

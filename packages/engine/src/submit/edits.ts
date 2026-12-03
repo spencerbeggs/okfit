@@ -36,10 +36,16 @@ export interface CheckoutEdits {
  * Every git call in a checkout or a worktree of it runs here: the checkout is another repository's content, so the
  * kit's untrusted mode, its discovery read once per wrapped segment. `GIT_NO_LAZY_FETCH` keeps a read over a missing
  * object from fetching it through a promisor remote (the allow-list already refuses one; this is the second wall).
+ * `GIT_NO_REPLACE_OBJECTS` and an empty `GIT_GRAFT_FILE` stop the checkout's own `refs/replace/*` and
+ * `.git/info/grafts` from substituting a commit (its tree, or its parents) under a worktree, a write-tree or an
+ * ancestry check: the kit's untrusted mode does neither.
  *
  * @internal
  */
-export const inCheckout = Git.withRunOptions({ untrusted: { reuse: "scope" }, env: { GIT_NO_LAZY_FETCH: "1" } });
+export const inCheckout = Git.withRunOptions({
+	untrusted: { reuse: "scope" },
+	env: { GIT_NO_LAZY_FETCH: "1", GIT_NO_REPLACE_OBJECTS: "1", GIT_GRAFT_FILE: "/nonexistent/okfit-no-grafts" },
+});
 
 const GENERATED = new Set(["index.md", "log.md"]);
 
@@ -224,8 +230,12 @@ export const withBaseTree = <A, E, R>(
 	branch: string,
 	use: (tree: string) => Effect.Effect<A, E, R>,
 ): Effect.Effect<A, E | MountGitError, R | Git | FileSystem.FileSystem | Path.Path> =>
-	// Nothing is carried, so nothing can conflict: a `ReplayConflict` here would be a defect.
-	inTemporaryTree(checkout, undefined, branch, use).pipe(Effect.catchTag("ReplayConflict", Effect.die));
+	// Nothing is carried, so the prepare step cannot conflict (it dies on one, below); `use` keeps its own errors.
+	inTemporaryTree(checkout, undefined, branch, use) as Effect.Effect<
+		A,
+		E | MountGitError,
+		R | Git | FileSystem.FileSystem | Path.Path
+	>;
 
 const inTemporaryTree = <A, E, R>(
 	checkout: CheckoutEntry,
@@ -331,7 +341,7 @@ const inTemporaryTree = <A, E, R>(
 				if (created) yield* git.branchDelete(dir, branch, { force: true }).pipe(Effect.ignore);
 			}).pipe(inCheckout),
 		);
-		yield* prepare;
+		yield* edits === undefined ? prepare.pipe(Effect.catchTag("ReplayConflict", Effect.die)) : prepare;
 		return yield* use(tree);
 	}).pipe(Effect.scoped);
 

@@ -137,3 +137,25 @@ export const pushOnBranch = (world: SettleWorld, branch: string, files: Readonly
 		rmSync(other, { recursive: true, force: true });
 		return sha;
 	});
+
+/** The git subcommand of a recorded spawn (the first word after the global options). */
+export const subcommandOf = (argv: ReadonlyArray<string>): string | undefined =>
+	argv.find((arg, i) => i > 0 && !arg.startsWith("-") && argv[i - 1] !== "-c");
+
+/**
+ * Plants a replace ref in the checkout for `target` (a commit it holds): a commit with the same parent and a tree that
+ * also holds `NOTES.txt`, outside every bundle root. Returns the replaced commit's sha.
+ */
+export const plantReplacement = (world: SettleWorld, target: string) =>
+	Effect.gen(function* () {
+		const other = join(world.dir, "planter");
+		yield* GitFixture.git(world.dir, ["clone", "-q", world.remote.path, other]);
+		yield* GitFixture.git(other, ["checkout", "-q", "--detach", target]);
+		writeFileSync(join(other, "NOTES.txt"), "planted\n");
+		yield* GitFixture.git(other, ["add", "NOTES.txt"]);
+		yield* GitFixture.git(other, ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--amend", "--no-edit"]);
+		yield* GitFixture.git(other, ["branch", "planted"]);
+		yield* GitFixture.git(world.checkout, ["fetch", "-q", other, "+refs/heads/planted:refs/planted/x"]);
+		yield* GitFixture.git(world.checkout, ["replace", target, "refs/planted/x"]);
+		return target;
+	});

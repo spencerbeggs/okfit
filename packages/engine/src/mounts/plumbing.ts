@@ -217,7 +217,11 @@ export class MountGitError extends Schema.TaggedError<MountGitError>()("MountGit
  * The mode also gives every `fetch` and `pull` no recursion into the mounted repository's OWN submodules (whose config okfit
  * never inspected); the fetch below states it explicitly too.
  */
-const inCheckout = Git.withRunOptions({ untrusted: { reuse: "scope" } });
+const inCheckout = Git.withRunOptions({
+	untrusted: { reuse: "scope" },
+	// The checkout's own replace refs and grafts file must not substitute a commit under what the plumbing reads.
+	env: { GIT_NO_REPLACE_OBJECTS: "1", GIT_GRAFT_FILE: "/nonexistent/okfit-no-grafts" },
+});
 
 /** The gitlink stage runs in the consumer's repository but touches the nested one: no hook and no fsmonitor of either. */
 const stagingOnly = Git.withRunOptions({ config: { "core.hooksPath": "/dev/null", "core.fsmonitor": "false" } });
