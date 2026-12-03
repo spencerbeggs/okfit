@@ -13,6 +13,13 @@ generated:
 x-okfit-integrity:
   generated:
     body: 4f7f5b4754e72c5b
+  verified:
+    by: human:spencer
+    at: 2026-12-03T07:39:15Z
+    content: e31f90858a06aeab
+verified:
+  - by: human:spencer
+    at: 2026-12-03T07:39:15Z
 ---
 
 # Workspace

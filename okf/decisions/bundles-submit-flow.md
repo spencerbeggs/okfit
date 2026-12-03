@@ -44,11 +44,13 @@ x-okfit-integrity:
     body: 15d3592ef51e6c03
   verified:
     by: human:spencer
-    at: 2026-12-03T01:17:04Z
-    content: 125f0d0d94486eb8
+    at: 2026-12-03T07:39:15Z
+    content: 2ee3a8fa2ee9ded6
 verified:
   - by: human:spencer
     at: 2026-12-03T01:17:04Z
+  - by: human:spencer
+    at: 2026-12-03T07:39:15Z
 ---
 
 # okfit bundles submit carries a checkout's edits to its knowledge repository by the flow it declares, one pull request in flight per checkout
