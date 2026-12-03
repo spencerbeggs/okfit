@@ -43,7 +43,7 @@ export const REFUSAL = {
 	/** The branch pattern has no namespace (a literal prefix ending in `/`). */
 	noNamespace: "entry-namespace",
 	/** The entry fails {@link validateEntry} for its topic, branch or pushed commit. */
-	invalidEntry: "entry",
+	invalidEntry: "invalid-entry",
 	/** The entry's local commit is not an object id. */
 	invalidCommit: "entry-commit",
 	/** The entry records no commit okfit pushed (nor a local one, where one is needed). */

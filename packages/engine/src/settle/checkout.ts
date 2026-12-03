@@ -102,12 +102,12 @@ const SIDE_BRANCH = "okfit-settle/checkout";
 
 /**
  * Where a withdrawn entry's change is saved: `<gitDir>/okfit-settle/<topic>-<pr>.patch`. A topic that is not a topic
- * (a hostile record) never reaches the name: it reads `entry`, so the path stays inside the directory.
+ * (a hostile record) never reaches the name: it reads `unnamed`, so the path stays inside the directory.
  *
  * @internal
  */
 export const patchPathFor = (gitDir: string, entry: InFlightEntry): string => {
-	const topic = isTopic(entry.topic) ? entry.topic : "entry";
+	const topic = isTopic(entry.topic) ? entry.topic : "unnamed";
 	const pr = Option.filter(entry.pr, (n) => Number.isSafeInteger(n) && n > 0);
 	return join(gitDir, SETTLE_DIR, `${topic}${Option.match(pr, { onNone: () => "", onSome: (n) => `-${n}` })}.patch`);
 };
@@ -122,7 +122,7 @@ export const patchPathFor = (gitDir: string, entry: InFlightEntry): string => {
 export const dropPatchPathFor = (gitDir: string, entry: InFlightEntry): string =>
 	isTopic(entry.topic)
 		? patchPathFor(gitDir, entry)
-		: join(gitDir, SETTLE_DIR, `_dropped-${OBJECT_ID.test(entry.localCommit) ? entry.localCommit : "entry"}.patch`);
+		: join(gitDir, SETTLE_DIR, `_dropped-${OBJECT_ID.test(entry.localCommit) ? entry.localCommit : "unnamed"}.patch`);
 
 /** The message of a local commit settle rebuilds: okfit's own text, from the vetted topic and branch only. */
 const localMessage = (entry: InFlightEntry): string =>
