@@ -302,7 +302,7 @@ layer(submitPlatform)("settleCheckouts: rulings", (it) => {
 	});
 
 	it.effect(
-		"Nothing on an open pull request: Waiting on checks, the repair given back; at the cap, NeedsResolution",
+		"Nothing on an open pull request: Waiting on checks, counted against repairs (the same rebuild would repeat); at the cap, NeedsResolution",
 		() => {
 			const github = fakeGitHub();
 			return Effect.gen(function* () {
@@ -317,7 +317,11 @@ layer(submitPlatform)("settleCheckouts: rulings", (it) => {
 					pr: 1,
 					on: "checks",
 				});
-				assert.strictEqual((yield* readRecord(world)).entries[0]?.repairs, 0, "no push happened: given back");
+				assert.strictEqual(
+					(yield* readRecord(world)).entries[0]?.repairs,
+					1,
+					"counted: a later attempt would answer the same",
+				);
 				yield* writeRecord(world, [{ ...entry, repairs: 3 }]);
 				assert.deepStrictEqual(
 					onlyOutcome(yield* settleIn(world, github, "remote-only")),

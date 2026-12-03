@@ -283,8 +283,10 @@ const repair = (run: SettleRun, it: EntryContext) =>
 		if (mode === "remote-only" && job.policy.sign && !run.signInBackground) return it.needsForeground("sign");
 		const signing = yield* run.signing;
 		// Counted before the rebuild can push, so a stop whose outcome is unknown (the process died, a defect) keeps it.
-		// Every typed answer but `Pushed`, and every typed failure (the push is the attempt's last fallible step, so a
-		// typed failure means it did not happen), gives it back.
+		// It is given back for an answer that proves no push happened and that a later attempt could succeed: every typed
+		// failure (the push is the attempt's last fallible step) and every typed result but `Pushed` and `Nothing`. A
+		// `Nothing` on an open pull request keeps it: the same rebuild would answer the same every run, so it reaches the
+		// cap instead.
 		const before = it.entry;
 		yield* it.save({ ...before, repairs: before.repairs + 1 });
 		const attempt = yield* Effect.result(
@@ -306,10 +308,10 @@ const repair = (run: SettleRun, it: EntryContext) =>
 			});
 			return it.outcome("Repaired");
 		}
-		yield* it.save(before);
+		if (rebuilt._tag !== "Nothing") yield* it.save(before);
 		switch (rebuilt._tag) {
 			case "Nothing": {
-				// The base already holds the change: landed, or about to.
+				// The base already holds the change: landed, or about to. The attempt stays counted (above).
 				const info = yield* (yield* PullRequest).get(it.pr());
 				if (!info.merged) return it.waiting("checks");
 				return mode === "foreground" ? ({ _tag: "Land", index: it.index } satisfies Step) : it.needsForeground("land");
