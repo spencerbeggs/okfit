@@ -385,7 +385,8 @@ layer(submitPlatform)("settleCheckouts", (it) => {
 		return Effect.gen(function* () {
 			const world = yield* makeWorld();
 			const entry = yield* submittedEntry(world, github);
-			// Submit's own record: no pushed commit.
+			// A version 1 entry: no pushed commit (submit records one since it settles first).
+			yield* writeRecord(world, [{ ...entry, pushedCommit: Option.none() }]);
 			assert.isTrue(Option.isNone((yield* readRecord(world)).entries[0]?.pushedCommit ?? Option.some("")));
 			yield* settleIn(world, github, "remote-only");
 			assert.deepStrictEqual((yield* readRecord(world)).entries[0]?.pushedCommit, entry.pushedCommit);
@@ -397,6 +398,8 @@ layer(submitPlatform)("settleCheckouts", (it) => {
 		return Effect.gen(function* () {
 			const world = yield* makeWorld();
 			const entry = yield* submittedEntry(world, github);
+			// A version 1 entry: no pushed commit.
+			yield* writeRecord(world, [{ ...entry, pushedCommit: Option.none() }]);
 			const theirs = yield* pushOnBranch(world, entry.branch, { "alpha/theirs.md": NOTE("\n\nTheirs.") });
 			const p = pullOf(github);
 			p.info = PullRequestInfo.make({ ...p.info, headSha: theirs });
