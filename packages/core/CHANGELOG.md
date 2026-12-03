@@ -1,5 +1,11 @@
 # @okfit/core
 
+## 0.18.0
+
+### Bug Fixes
+
+- Corrects missing peer dependency in `@okfit/core`
+
 ## 0.17.1
 
 ### Dependencies

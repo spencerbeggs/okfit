@@ -1,5 +1,15 @@
 # @okfit/cli
 
+## 0.20.1
+
+### Dependencies
+
+| Dependency | Type | Action | From | To |
+| --- | --- | --- | --- | --- |
+| @okfit/core | dependency | updated | 0.17.1 | 0.18.0 |
+| @okfit/engine | dependency | updated | 0.25.0 | 0.25.1 |
+| @okfit/profiles | dependency | updated | 0.16.4 | 0.16.5 |
+
 ## 0.20.0
 
 ### Features

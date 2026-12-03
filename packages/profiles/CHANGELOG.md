@@ -1,5 +1,13 @@
 # @okfit/profiles
 
+## 0.16.5
+
+### Dependencies
+
+| Dependency | Type | Action | From | To |
+| --- | --- | --- | --- | --- |
+| @okfit/core | dependency | updated | 0.17.1 | 0.18.0 |
+
 ## 0.16.4
 
 ### Bug Fixes
