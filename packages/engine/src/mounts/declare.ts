@@ -335,7 +335,7 @@ export const declareCheckout = Effect.fn("Checkouts.declare")(function* <E = nev
 			: AtomicFile.readText(lockFile, { confineTo: path.dirname(lockFile) }).pipe(
 					Effect.asVoid,
 					Effect.catchTag(
-						"PlatformError",
+						"AtomicFileReadError",
 						(
 							error,
 						): Effect.Effect<
@@ -343,11 +343,11 @@ export const declareCheckout = Effect.fn("Checkouts.declare")(function* <E = nev
 							CheckoutConfigGoneError | DeclareCheckoutError | CheckoutConfigIoError,
 							FileSystem.FileSystem
 						> =>
-							error.reason._tag === "NotFound"
+							error.cause.reason._tag === "NotFound"
 								? Effect.fail(new CheckoutConfigGoneError({ path: lockFile }))
-								: isRefusal(error)
+								: error.operation === "confine" && isRefusal(error.cause)
 									? Effect.fail(linkRefusal(lockFile))
-									: ioError(lockFile, "read", error),
+									: ioError(lockFile, "read", error.cause),
 					),
 				);
 	const edit = (current: string) =>

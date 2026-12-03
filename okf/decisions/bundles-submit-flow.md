@@ -37,11 +37,11 @@ sources:
     title: The consumer trailer only for a public consumer, and submit carrying only files under bundle roots.
 generated:
   by: okfit/claude-code
-  at: 2026-12-02T22:11:25Z
+  at: 2026-12-03T06:35:27Z
 status: draft
 x-okfit-integrity:
   generated:
-    body: aa9cfdd9d589b782
+    body: 15d3592ef51e6c03
   verified:
     by: human:spencer
     at: 2026-12-03T01:17:04Z
@@ -91,7 +91,10 @@ These are the settled calls.
 - **The consumer is named only when it is public.** The knowledge commit always
   carries `Okfit-Topic: <topic>`, and carries `Okfit-Consumer: <repository>` only
   when GitHub says the consumer's repository (its `repo` key, or the `origin` the
-  set resolved) is public. Private, internal or unknown (no repository resolved,
+  set resolved) is public: the kit's `GitHubRepository.visibility` answers
+  `"public"` only when `visibility` and `private` both say so, so an older GitHub
+  Enterprise answer with no `visibility` field counts as not public. Private,
+  internal or unknown (no repository resolved,
   not on GitHub, no token, a failed or slow read) writes no consumer trailer, so a
   private consumer's name never lands in the knowledge repository's history. The
   visibility is read once per run through the same client; nothing reads the

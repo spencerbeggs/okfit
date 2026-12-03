@@ -94,7 +94,7 @@ export const bindFixtures = (root: string, names: ReadonlyArray<string>) =>
 	}).pipe(Effect.provide(TestPlatform));
 
 /** The real `Git` (history and identity read from the temp repository) over Node's services. */
-export const repoPlatform = Layer.mergeAll(Git.layer, TestPlatform).pipe(Layer.provideMerge(TestPlatform));
+export const repoPlatform = Git.layer.pipe(Layer.provideMerge(TestPlatform));
 
 const GIT_ENV = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", LC_ALL: "C" };
 

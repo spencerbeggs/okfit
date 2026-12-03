@@ -109,7 +109,7 @@ const ensurePatternsIgnored = Effect.fn("okfit/init/ensurePatternsIgnored")(func
 			: // `AtomicFile.readText` keeps a leading BOM in `text`, so the write below gives it back.
 				yield* AtomicFile.readText(target).pipe(
 					Effect.map(({ text }) => text),
-					Effect.catchTag("PlatformError", () => Effect.succeed(null)),
+					Effect.catchTag("AtomicFileReadError", () => Effect.succeed(null)),
 				);
 	if (existing === null) return skipped(".gitignore could not be read");
 
@@ -117,7 +117,7 @@ const ensurePatternsIgnored = Effect.fn("okfit/init/ensurePatternsIgnored")(func
 	if (added.length === 0) return { outcome: "unchanged", path: target, added } satisfies GitignoreStep;
 	const written = yield* AtomicFile.write(target, `${existing ?? ""}${append}`, { links: "replace" }).pipe(
 		Effect.as(true),
-		Effect.catchTag("PlatformError", () => Effect.succeed(false)),
+		Effect.catchTag("AtomicFileWriteError", () => Effect.succeed(false)),
 	);
 	if (!written) return skipped(".gitignore could not be written");
 	return { outcome: existing === undefined ? "created" : "updated", path: target, added } satisfies GitignoreStep;

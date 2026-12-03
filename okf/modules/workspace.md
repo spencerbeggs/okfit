@@ -9,10 +9,10 @@ tags:
   - architecture
 generated:
   by: okfit/claude-code
-  at: 2026-11-21T01:40:31Z
+  at: 2026-12-03T06:35:27Z
 x-okfit-integrity:
   generated:
-    body: f61a85ef2cfdf2aa
+    body: 4f7f5b4754e72c5b
 ---
 
 # Workspace
@@ -65,7 +65,10 @@ okfit's monorepo root holds the seven `packages/*` workspace packages (`core`,
 ## Commands
 
 - `pnpm build` -- `effected package build` per package via Turbo (`--filter=!docs`).
-- `pnpm typecheck` -- `tsc --noEmit` per package via Turbo.
+- `pnpm typecheck` -- `effect-tsgo tsc --noEmit` per package via Turbo: the
+  Effect language service (`@effect/tsgo`) with the kit's rule profile,
+  `@effected/plugin/tsconfig/effect.json`, extended after the kit preset; an
+  Effect error fails it, a warning does not.
 - `pnpm lint` -- Biome.
 - `pnpm lint:md` -- markdownlint.
 - `pnpm test` -- Vitest across the monorepo; builds `dist/prod` first. The

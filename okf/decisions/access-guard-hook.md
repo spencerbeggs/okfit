@@ -20,11 +20,11 @@ sources:
     title: Slice 3, piece 1 of the multi-bundle epic.
 generated:
   by: okfit/claude-code
-  at: 2026-12-02T22:45:28Z
+  at: 2026-12-03T06:35:27Z
 status: draft
 x-okfit-integrity:
   generated:
-    body: 9ea6e244c4947f6a
+    body: 4b0446b8603b7291
   verified:
     by: human:spencer
     at: 2026-12-03T01:17:02Z
@@ -130,8 +130,10 @@ that wants to get round the hook can, including by editing the cache file.
   a loop, a `case`, a function, a brace group) makes the working directory unknown
   for the rest of that script, so relative targets there are not judged. Any
   `case` in a command makes the directory unknown in every script that has a
-  `( ... )` group. The literal string of `-c` on `bash`, `sh`, `zsh`, `dash` and
-  `ksh`, and of `eval`, is read, nested up to 8 levels deep.
+  `( ... )` group. The script of `-c` on `bash`, `sh`, `zsh`, `dash` and `ksh`,
+  and the words of `eval`, are read with `@effected/shell`'s
+  `ShellCommand.commandString` (the shell's options read as bash reads them, every
+  word on the way known), nested up to 8 levels deep.
 - **A `cd` that may not have run** behind `coproc`, a pipeline or `&` does not
   move the tracked directory. One joined by `;`, `||` or a newline, or after `||`,
   may have failed, so what follows is judged against the old and the new

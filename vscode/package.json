@@ -28,7 +28,7 @@
 	"scripts": {
 		"build": "tsdown",
 		"package": "node --experimental-strip-types lib/package-vsix.ts",
-		"types:check": "tsc --noEmit",
+		"types:check": "effect-tsgo tsc --noEmit",
 		"vscode:prepublish": "pnpm run build"
 	},
 	"contributes": {
@@ -181,7 +181,7 @@
 		"tsdown": "^0.23.0",
 		"typescript": "catalog:effected",
 		"vitest": "catalog:vitest",
-		"vscode-languageclient": "^11.0.0"
+		"vscode-languageclient": "^12.0.0"
 	},
 	"engines": {
 		"vscode": "^1.100.0"

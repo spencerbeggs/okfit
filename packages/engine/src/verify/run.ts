@@ -17,6 +17,7 @@ import {
 	VerifyStatusUnknownError,
 	VerifyUnsupportedFrontmatterError,
 } from "../errors.js";
+import { readAtomic } from "../sync/write.js";
 import type { ChangeSince } from "./diff.js";
 import { changeSince } from "./diff.js";
 import { locateIntegrity, removeIntegrityVerified, spliceIntegrityVerified } from "./integrity.js";
@@ -217,8 +218,8 @@ const prepareVerify = Effect.fn("okfit/verify/prepareVerify")(function* (
 	const path = yield* Path.Path;
 	const absolutePath = path.join(bundle.root, concept.path);
 	// `readFileString` decodes without the BOM, which would make `stripBom` a no-op and silently drop it on write-back;
-	// `AtomicFile.readText` keeps it in `text`.
-	const { text: source } = yield* AtomicFile.readText(absolutePath);
+	// `readAtomic` (`AtomicFile.readText`) keeps it in `text`.
+	const { text: source } = yield* readAtomic(absolutePath);
 	const { text, bom } = stripBom(source);
 	const located = yield* locate(text);
 	if (located._tag === "unsupported") {
@@ -287,7 +288,7 @@ const prepareVerify = Effect.fn("okfit/verify/prepareVerify")(function* (
 
 /** The I4/V-16 atomic write: real path, temp beside it, mode preserved, rename. */
 const writeVerified = Effect.fn("okfit/verify/writeVerified")(function* (absolutePath: string, finalText: string) {
-	yield* AtomicFile.write(absolutePath, finalText);
+	yield* AtomicFile.write(absolutePath, finalText).pipe(Effect.mapError((error) => error.cause));
 });
 
 /** Steps 7a-7d of runVerify, shared with `runVerifyIds`: tolerant id, reserved file, located concept. */
@@ -477,7 +478,7 @@ const prepareRevoke = Effect.fn("okfit/verify/prepareRevoke")(function* (
 
 	const path = yield* Path.Path;
 	const absolutePath = path.join(bundle.root, concept.path);
-	const { text: source } = yield* AtomicFile.readText(absolutePath);
+	const { text: source } = yield* readAtomic(absolutePath);
 	const { text, bom } = stripBom(source);
 
 	const entries = yield* locateVerifiedEntries(text, actor);

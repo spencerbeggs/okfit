@@ -305,10 +305,7 @@ export const makeReferenceTransport = (
 			onNotification: <P>(method: string, handler: (params: P) => Effect.Effect<void>) =>
 				Effect.sync(() => void connection.onNotification(method, (params: P) => report(handler(params)))),
 			sendNotification: (method, params) =>
-				Effect.tryPromise({
-					try: () => connection.sendNotification(method, params),
-					catch: (cause) => cause,
-				}).pipe(Effect.catch(() => Effect.void)),
+				Effect.tryPromise(() => connection.sendNotification(method, params)).pipe(Effect.ignore),
 			sendRequest: <P, R>(method: string, params: P) =>
 				Effect.tryPromise({
 					try: () => connection.sendRequest<R>(method, params),

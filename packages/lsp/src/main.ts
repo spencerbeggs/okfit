@@ -89,11 +89,16 @@ export const main = (options: MainOptions = {}): Promise<void> =>
 				return yield* serve(transport, options);
 			}).pipe(
 				Effect.scoped,
-				Effect.provide(Layer.mergeAll(Git.layer, GitHistory.layer).pipe(Layer.provideMerge(OkfitPlatform))),
-				// `consolePretty` honours `LogToStderr`, which `LspStdio.launch`
-				// provides around the whole program, so no log line reaches stdout,
-				// the JSON-RPC wire.
-				Effect.provide(Logger.layer([Logger.consolePretty()])),
+				// One provide: the logger sits under the platform and git layers too,
+				// so their construction logs through it. `consolePretty` honours
+				// `LogToStderr`, which `LspStdio.launch` provides around the whole
+				// program, so no log line reaches stdout, the JSON-RPC wire.
+				Effect.provide(
+					Layer.mergeAll(Git.layer, GitHistory.layer).pipe(
+						Layer.provideMerge(OkfitPlatform),
+						Layer.provideMerge(Logger.layer([Logger.consolePretty()])),
+					),
+				),
 			);
 
 			// `launch` reports a launch failure on stderr (`runMain` would write it

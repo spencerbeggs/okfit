@@ -68,10 +68,10 @@ export class InFlightRecord extends Context.Service<
 				const file = path.join(gitDir, FILE);
 				const text = yield* provide(AtomicFile.readText(file, { confineTo: gitDir })).pipe(
 					Effect.map(({ text }) => Option.some(text)),
-					Effect.catchTag("PlatformError", (error) =>
-						error.reason._tag === "NotFound"
+					Effect.catchTag("AtomicFileReadError", ({ cause }) =>
+						cause.reason._tag === "NotFound"
 							? Effect.succeed(Option.none<string>())
-							: Effect.fail(fail(file, `cannot read the in-flight record: ${error.message}`)),
+							: Effect.fail(fail(file, `cannot read the in-flight record: ${cause.message}`)),
 					),
 				);
 				if (Option.isNone(text)) return [] as ReadonlyArray<InFlightEntry>;
@@ -98,7 +98,7 @@ export class InFlightRecord extends Context.Service<
 				);
 				const body = `${JSON.stringify({ version: VERSION, entries: encoded }, null, "\t")}\n`;
 				yield* provide(AtomicFile.write(file, body, { confineTo: gitDir })).pipe(
-					Effect.mapError((error) => fail(file, `cannot write the in-flight record: ${error.message}`)),
+					Effect.mapError(({ cause }) => fail(file, `cannot write the in-flight record: ${cause.message}`)),
 				);
 			});
 

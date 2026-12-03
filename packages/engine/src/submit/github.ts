@@ -131,14 +131,9 @@ export const isPublicRepository = (repo: string, timeoutMillis = 2000): Effect.E
 		onNone: () => Effect.succeed(false),
 		onSome: (ref) =>
 			Effect.gen(function* () {
-				// The payload is GitHub's raw answer, never decoded: anything but an object that says public is not public.
-				const settings: unknown = yield* (yield* GitHubRepository).settings;
-				if (typeof settings !== "object" || settings === null) return false;
-				const { private: hidden, visibility } = settings as {
-					readonly private?: unknown;
-					readonly visibility?: unknown;
-				};
-				return hidden === false && (visibility === undefined || visibility === "public");
+				// The kit answers public only when both `visibility` and `private` say so; anything else fails or answers
+				// private or internal, and the recovery below turns every failure into "not public".
+				return (yield* (yield* GitHubRepository).visibility) === "public";
 			}).pipe(
 				Effect.provide(GitHubRepository.layer),
 				Repo.provide(ref),

@@ -41,14 +41,6 @@ export interface CheckoutEdits {
  */
 export const inCheckout = Git.withRunOptions({ untrusted: { reuse: "scope" }, env: { GIT_NO_LAZY_FETCH: "1" } });
 
-/**
- * A changed-path read with rename detection off, so a staged rename lists both its sides and each is judged on its
- * own: a rename from outside every bundle root is a deletion there (never carried) and an addition inside.
- *
- * @internal
- */
-export const noRenames = Git.withRunOptions({ config: { "diff.renames": "false" } });
-
 const GENERATED = new Set(["index.md", "log.md"]);
 
 const posix = (path: string): string => (sep === "/" ? path : path.split(sep).join("/"));
@@ -132,7 +124,11 @@ export const collectEdits = (
 				message: "the checkout has no commit yet, so there is nothing to compare against",
 			});
 		}
-		const changed = yield* git.workingChanges(dir, { relative: true }).pipe(noRenames, Effect.mapError(fail("edits")));
+		// Rename detection off (`--no-renames`), so a staged rename lists both its sides and each is judged on its own: a
+		// rename from outside every bundle root is a deletion there (never carried) and an addition inside.
+		const changed = yield* git
+			.workingChanges(dir, { relative: true, renames: false })
+			.pipe(Effect.mapError(fail("edits")));
 		const edited = changed.filter((path) => !isGenerated(path, writable)).sort();
 		const verdicts = yield* Effect.forEach(edited, carried);
 		const paths = edited.filter((_, index) => verdicts[index]);
@@ -246,8 +242,8 @@ export const withReplayTree = <A, E, R>(
 			}
 			const carried = new Set(edits.paths);
 			const changed = yield* git
-				.workingChanges(dir, { relative: true })
-				.pipe(noRenames, Effect.mapError(fail("replay-edits")));
+				.workingChanges(dir, { relative: true, renames: false })
+				.pipe(Effect.mapError(fail("replay-edits")));
 			const exclude = changed
 				.filter((entry) => !carried.has(entry))
 				.map((entry) => escapePattern(entry.replace(/\/$/, "")));
