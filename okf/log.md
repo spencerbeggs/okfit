@@ -12,6 +12,12 @@
 * Updated Workspace
 * Updated okfit config file schema
 * Updated AI Plugins
+* Updated Agents submit per task and generated files are regenerated, not merged
+* Updated CLI
+* Updated Engine
+* Updated Several bundles, mounted bundles and visibility
+* Updated mount holds a submodule's pin, update moves and stages it, and okfit never commits in the consumer repository
+* Added okfit bundles settle follows each submitted pull request until it lands, repairing it by a lease-guarded rebuild and handing real conflicts to the agent
 
 ## 2026-12-02
 

@@ -9,10 +9,10 @@ tags:
   - architecture
 generated:
   by: okfit/claude-code
-  at: 2026-12-02T02:36:27Z
+  at: 2026-12-03T22:22:28Z
 x-okfit-integrity:
   generated:
-    body: b7c076a817eeec76
+    body: 716422d37bfd75bf
 ---
 
 # CLI
@@ -21,7 +21,7 @@ x-okfit-integrity:
 
 `@okfit/cli` is the `okfit` bin: `okfit validate`, `okfit init`,
 `okfit context`, `okfit verify`, `okfit query`, `okfit sync`, `okfit lint`,
-`okfit graph`, `okfit stale`, `okfit mv` and `okfit bundles` (with `add`, `mount`, `update` and `submit`); built on
+`okfit graph`, `okfit stale`, `okfit mv` and `okfit bundles` (with `add`, `mount`, `update`, `settle` and `submit`); built on
 `effect/cli` for the command tree, flags, and help, and
 `@effected/cli-kit`'s `CliRuntime.main`/`CliTheme`/`CliExit` for assembly,
 failure rendering, colour, and exit codes. It
@@ -85,6 +85,19 @@ line (or `render/submit.ts`'s `SubmitEnvelope` row) per checkout. The exit code 
 the worst outcome: `64` for a refusal, `1` for a conflict, an invalid tree or a
 failure, else `0`. The reasoning is in [`okfit bundles submit` carries a checkout's
 edits to its knowledge repository](../decisions/bundles-submit-flow.md).
+
+`bundlesSettleCommand` takes checkout names, `--check`, `--remote-only` and a
+repeatable `--drop`. `settleUsage` refuses a contradiction before any checkout is
+read (exit `64`): `--check` with `--remote-only`, `--drop` with either, `--drop`
+without exactly one checkout, or a `--drop` value that is neither a topic nor a
+`#<n>` position. The command gives the engine the real process id and a liveness
+probe for the checkout lock, runs `settleCheckouts` on the live git and GitHub
+layers, and prints through `render/settle.ts`: a reason only when it is one of
+okfit's fixed ones, a topic only when it is a topic, a pull request as a number, and
+diagnostic text to stderr only, never to stdout or JSON (`okfit.bundles.settle/1`).
+The exit code is `64` for a refusal, `1` for `needs-resolution` or a failed step,
+else `0`; `settle` is a reserved checkout name. The reasoning is in [`okfit bundles
+settle` follows each submitted pull request](../decisions/bundles-settle-flow.md).
 
 ## Verify, revoke and drift
 

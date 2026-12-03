@@ -7,7 +7,7 @@ resource: ../../plugin/pluginfinity.config.ts
 status: stable
 generated:
   by: okfit/claude-code
-  at: 2026-12-03T22:14:14Z
+  at: 2026-12-03T22:22:28Z
 tags:
   - architecture
 verified:
@@ -31,7 +31,7 @@ verified:
     at: 2026-12-03T01:17:02Z
 x-okfit-integrity:
   generated:
-    body: 5a1ec8a8c202fb26
+    body: d4b73333ddf56895
   verified:
     by: human:spencer
     at: 2026-12-03T01:17:02Z
@@ -558,7 +558,7 @@ stdout holds only `linesFor`'s lines.
 writable managed checkouts that are present, then reads each one's in-flight record offline (the Stop reminder's
 reader: a regular file of at most 1 MiB in the checkout's git directory, never a link). Only when some record holds an
 entry in any state or a `retired` item does it run `okfit bundles settle --remote-only --format json`; otherwise it waits
-`OKFIT_SETTLE_IDLE_MS` (default 60000). The monitor never runs git and opens no network connection itself. It passes no
+`OKFIT_SETTLE_IDLE_MS` (default 60000). The bundled script never runs git, and the launcher runs `git rev-parse --show-toplevel` once at start when `CLAUDE_PROJECT_DIR` is unset (pluginfinity's `monitor_project_dir`). The monitor opens no network connection itself. It passes no
 flag for signing in the background: that is the engine's `[settle] sign_in_background`.
 
 A `context` call that fails or times out (30 seconds at most) says nothing about what is in flight: it prints nothing,

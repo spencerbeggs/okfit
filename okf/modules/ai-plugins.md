@@ -9,10 +9,10 @@ tags:
   - architecture
 generated:
   by: okfit/claude-code
-  at: 2026-12-03T22:14:14Z
+  at: 2026-12-03T22:22:28Z
 x-okfit-integrity:
   generated:
-    body: 6284c2488839e839
+    body: 4e047eeff1898534
 ---
 
 # AI Plugins
@@ -153,6 +153,21 @@ for a bundle edited in a writable mounted checkout and reports each outcome, and
 `Stop` hook reminds an agent of unsubmitted knowledge edits ([Agent plugin hooks
 contract](../interfaces/plugin-hooks-contract.md); [the submit
 Decision](../decisions/bundles-submit-flow.md)).
+
+Settle reaches the agent three ways, all through `okfit bundles settle` and none
+printing text the knowledge repository controls. Session start runs it (a
+foreground run for source `startup`, `--remote-only` for every other source, under
+an 8-second bound) and adds one fixed-text line per checkout that needs the agent.
+The `Stop` reminder, which stays off the network, also names an entry settle marked
+`needs-resolution` whose conflicted paths no longer hold more marker lines than
+their baseline (resolved, not yet submitted) and an unfinished checkout move. The
+settle monitor (`monitors/settle.sh` launching `monitors/settle.mjs`, Claude build
+only; Copilot has no monitors and the hooks cover it) polls `--remote-only` while a
+record holds an entry or a retired commit and prints one fixed-text line per change
+of state. The bundled script never runs git; its launcher runs `git rev-parse
+--show-toplevel` once at start, only when `CLAUDE_PROJECT_DIR` is unset. The
+`okf-finalize` skill says what to do with a `needs-resolution` or `needs-foreground`
+outcome. See [the settle Decision](../decisions/bundles-settle-flow.md).
 
 ## Distribution, MCP and LSP
 

@@ -37,11 +37,11 @@ sources:
     title: The consumer trailer only for a public consumer, and submit carrying only files under bundle roots.
 generated:
   by: okfit/claude-code
-  at: 2026-12-03T06:35:27Z
+  at: 2026-12-03T22:22:28Z
 status: draft
 x-okfit-integrity:
   generated:
-    body: 15d3592ef51e6c03
+    body: bb99c658661cf4fe
   verified:
     by: human:spencer
     at: 2026-12-03T07:39:15Z
@@ -82,7 +82,11 @@ These are the settled calls.
   blocks routine concept edits. A change that touches a path the
   approval-waiting pull request also touches is held, not stacked. The same topic
   with new edits is held behind its own pull request and never pushed onto its
-  branch; the same topic with no new edits is `AlreadyOpen`.
+  branch, with one exception: when `settle` marked that pull request's entry
+  `needs-resolution`, a submit under the same topic updates it (`Updated`), through
+  settle's lease push and with the repair caps reset, and a submit under any
+  other topic is `Held` behind the marked entry. The same topic with no new edits
+  is `AlreadyOpen`. See [bundles settle](bundles-settle-flow.md).
 - **Trigger.** The agent runs submit as the last step of its finalize sweep. A Stop
   hook only reminds; it never submits, because Stop fires every turn, not every
   task, and would submit half-done work.
@@ -166,7 +170,9 @@ These are the settled calls.
   error or a touched directory that is no longer a bundle; findings elsewhere are
   notes, because the queue's `Validate` is the full gate. Then commit (signed or
   not), push a new branch (never an existing one, except to reuse a remote branch of
-  the topic that already holds exactly this change), open the pull request with
+  the topic that already holds exactly this change, and except the update of a
+  `needs-resolution` entry, which goes through settle's lease push and is never a
+  plain push), open the pull request with
   `upsert`, and request auto-merge when `merge = "auto-squash"`. Push flow
   commits and pushes to the followed branch itself, rebuilding on a fresh
   `origin/<followed>` up to three times when it loses a race, then reports
@@ -179,11 +185,17 @@ These are the settled calls.
   fast-forwards the checkout to the pushed commit when it still holds exactly the
   submitted edits.
 - **The in-flight record is a file in the checkout's git directory,
-  `okfit-submit.json`,** `{ version: 1, entries }`, one entry per open pull
-  request: topic, branch, pull request number, local commit, paths and the time.
-  It is read without the network; a submit refreshes it against GitHub and drops
-  merged and closed entries. The record is written before the checkout moves, so
-  a failed move never leaves an open pull request unrecorded.
+  `okfit-submit.json`,** version 2, one entry per open pull request: topic, branch,
+  pull request number, local commit, paths, the time, the commit okfit pushed, a
+  state (`open` or `needs-resolution`), the reason and conflicted paths of a mark,
+  and the repair, re-request and rejection counts; beside the entries it lists the
+  conflicted paths and the retired local commits. A version 1 file still reads. It
+  is read without the network. A submit runs a foreground `settle` for its checkout
+  first and never prunes an entry itself: an entry whose pull request merged or
+  closed and that settle could not move refuses the submit `unsettled`. Submit and
+  settle hold one lock per checkout for a whole run (`busy`). The record is
+  written before the checkout moves, so a failed move never leaves an open pull
+  request unrecorded.
 - **`checkout-moved`: never reset what a submit did not collect.** A submit never resets an
   existing `okf/local` that holds commits beyond `origin/<followed>` or an
   in-flight local commit, and never moves a checkout holding anything it did not
@@ -201,11 +213,16 @@ These are the settled calls.
   `read-only`, `unmanaged`, `not-present`, `invalid`, `no-contribute`,
   `invalid-contribute`, `untrusted-config`, `signing-not-set-up`, `no-token`,
   `rules-mismatch`, `origin-mismatch`, `mid-operation`, `invalid-topic`,
-  `not-github`, `needs-approval`, `local-remote`, `checkout-moved`. With no
+  `not-github`, `needs-approval`, `local-remote`, `checkout-moved`, and the six
+  settle added: `busy` (another run holds the checkout's lock), `unsettled`,
+  `unresolved-conflict` (a path settle wrote markers into still holds more marker
+  lines than before), `foreign-commit`, `in-merge-queue` and
+  `pull-request-not-open` (the last three when an update finds the branch not
+  okfit's, queued or no longer open). With no
   checkout named, a checkout that is `invalid`, `not-present`, `unmanaged` or
   `read-only` is skipped rather than refused.
 - **Outcomes**, one per checkout: `Submitted` (pull request number and URL, or the
-  pushed commit), `AlreadyOpen`, `Held`, `NothingToSubmit`, `Refused`, `Conflict`
+  pushed commit), `Updated` (a marked pull request updated), `AlreadyOpen`, `Held`, `NothingToSubmit`, `Refused`, `Conflict`
   (paths), `Invalid` (the findings) and `Failed` (a step's error, with the
   credential, the token and the checkout's path scrubbed). `--check` runs the local
   checks only, with no network and no write, and says what a submit would do.
@@ -223,7 +240,8 @@ rejected as failures even when they work.
 
 ## Consequences
 
-Submit is built and released together with `settle`, not alone. Until `settle`
-exists, a checkout stays on `okf/local` after a merge and a person returns it to
-its followed branch by hand. A submit to a repository on this machine
-(`local-remote`) is refused unless a test harness allows it.
+Submit is released. `settle` extends it on a branch that is not yet merged or
+released: with it, a merged pull request returns the checkout to its followed
+branch and a collision is repaired; without it, a checkout stays on `okf/local`
+after a merge and a person returns it by hand. A submit to a repository on this
+machine (`local-remote`) is refused unless a test harness allows it.

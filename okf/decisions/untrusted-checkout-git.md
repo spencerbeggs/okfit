@@ -1,7 +1,7 @@
 ---
 type: Decision
 title: Git inside a mounted checkout runs untrusted and acts only on a config it can vouch for
-description: "Every git command okfit runs inside an existing checkout uses the kit's untrusted mode, and a checkout whose local git config holds any key outside an allow-list of what git writes for a clone, submodule or sparse checkout is skipped as local-config; the origin must equal the configured URL, nothing recurses into nested submodules and ext:: and fd:: URLs are refused. okfit bundles submit runs the same allow-list first, and adds signing config from global and system scope only. Reads are strict unless the code knows the repository is the consumer's own, which is read in the mode's pin form (only includes and core.sshCommand refused); a local address is refused before any clone."
+description: "Every git command okfit runs inside an existing checkout uses the kit's untrusted mode, and a checkout whose local git config holds any key outside an allow-list of what git writes for a clone, submodule or sparse checkout is skipped as local-config; the origin must equal the configured URL, nothing recurses into nested submodules and ext:: and fd:: URLs are refused. okfit bundles submit and okfit bundles settle run the same allow-list first, and add signing config from global and system scope only; settle's one force push is a lease over okfit's own branch. Reads are strict unless the code knows the repository is the consumer's own, which is read in the mode's pin form (only includes and core.sshCommand refused); a local address is refused before any clone."
 tags:
   - security
   - architecture
@@ -20,11 +20,11 @@ sources:
     title: repositoryTrustFor, the one place a bundle's placement grants the consumer's trust or seals a checkout.
 generated:
   by: okfit/claude-code
-  at: 2026-12-02T20:38:08Z
+  at: 2026-12-03T22:22:28Z
 status: stable
 x-okfit-integrity:
   generated:
-    body: 398bfae93d7d9101
+    body: 89863f30277a269c
   verified:
     by: human:spencer
     at: 2026-12-03T01:17:04Z
@@ -150,6 +150,26 @@ one resolver replaced them.
   path or a `file://` remote is refused (`local-remote`): a local `receive-pack`
   reads its own config and runs its own hooks, which no pin on okfit's side
   reaches. The rest is in [bundles submit](bundles-submit-flow.md).
+- **Settle holds the same line, and adds its own.** `okfit bundles settle` runs
+  the allow-list before any other git call in a checkout and refuses a hostile
+  record: the in-flight record is a file in the git directory, so an entry is
+  vetted (its topic, its branch name, its commit ids) before anything is fetched or
+  pushed for it. Its one force push, a lease over okfit's own branch, runs only
+  after the guards in [bundles settle](bundles-settle-flow.md): the remote branch
+  holds the recorded commit, which is one okfit-made commit on the base, and the
+  pull request is open and out of the queue. The kit's `forceWithLease` is a
+  boolean, so the push names the checkout's origin URL as a remote the run
+  defines for itself on the command line; an origin URL that holds `=` or a line
+  break, or names a local repository, is refused. The three-way apply that leaves
+  conflict markers runs in a side tree for a repair and for a rebuilt checkout, and
+  in the checkout itself only for the working edits carried over the switch; the
+  local commits settle makes run with hooks off. A repair commit takes its signing configuration from global and system
+  scope, as submit does, under a 30-second limit. Every git call near a checkout,
+  for `settle`, `submit` and `mount` alike, ignores replace refs, grafts and the
+  commit-graph file (a planted replace ref could answer for a commit's parents),
+  and resolves the followed branch by its full ref to an object id, not by a name.
+  Settle and submit share a lock in the git directory so two runs never rebuild one
+  checkout at once.
 - **No descent.** okfit passes no recursion to fetch or submodule update, so it
   never runs a mounted repository's own nested submodules, and a nested
   submodule's changes never make the checkout look dirty. A leftover
