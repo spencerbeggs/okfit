@@ -7,7 +7,7 @@ resource: ../../plugin/pluginfinity.config.ts
 status: stable
 generated:
   by: okfit/claude-code
-  at: 2026-12-03T20:59:38Z
+  at: 2026-12-03T21:16:00Z
 tags:
   - architecture
 verified:
@@ -31,7 +31,7 @@ verified:
     at: 2026-12-03T01:17:02Z
 x-okfit-integrity:
   generated:
-    body: 4dfcb6b30c128e26
+    body: 9eb9e2754768d101
   verified:
     by: human:spencer
     at: 2026-12-03T01:17:02Z
@@ -157,13 +157,13 @@ scaffold one (`plugin/README.md:77-87`, `plugin/CLAUDE.md:56-62`).
 read-write checkout, the hook makes one more call, `okfit bundles settle --format json`:
 in the foreground for source `startup`, with `--remote-only` (which never changes a
 checkout's files) for `resume`, `clear`, `compact` and any other source. The call has
-its own 8-second limit, polled in bash because macOS has no `timeout`. Only exit `0` or
+its own 8-second limit, polled in bash because macOS has no `timeout`: past it the hook sends TERM to the call's process group (so a grandchild of a multi-word `OKFIT_CLI_CMD` dies too; where job control is unavailable only the child is signalled), polls one more second, then sends KILL, and never waits on a process that is still alive. Only exit `0` or
 `1` with a document of schema `okfit.bundles.settle/1` is read (exit `1` still prints
 one); any other exit, a timeout, non-JSON or another schema adds nothing and never
 fails the hook, and the CLI's stderr is discarded. Each line is composed in the hook
 from fixed phrases and four validated values: a row's `status` (a fixed word), its
 `checkout` (a name `context` reported for a writable checkout, of the shape
-`[a-z][a-z0-9-]{1,31}`, else the row is skipped), a `topic` (okfit's slug shape, else
+`[a-z][a-z0-9-]{1,31}`, else the row is skipped; every shape test is anchored `\A...\z`, so a valid shape plus a trailing newline is invalid), a `topic` (okfit's slug shape, else
 left out) and a `pr` (digits only). No `reason`, `check`, path, `operation`, `code` or
 other string of the document reaches the context. A checkout gets at most one line, the
 first that applies, placed in its entry so the 2,000-byte checkouts cap holds it:

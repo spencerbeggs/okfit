@@ -306,32 +306,52 @@ if [ -n "$settle_names" ] && [ "$settle_names" != "[]" ]; then
 	[ "$(hook_input source 2>/dev/null || true)" = "startup" ] && settle_mode=""
 	settle_out=$(mktemp 2>/dev/null || true)
 	if [ -n "$settle_out" ]; then
-		# cli_cmd is deliberately unquoted (see the context call above).
+		# cli_cmd is deliberately unquoted (see the context call above). Job control gives the child its own
+		# process group (when the shell cannot, the group kill below fails harmlessly and only the child is
+		# signalled), so a grandchild of a multi-word OKFIT_CLI_CMD dies with it.
+		set -m 2>/dev/null || true
 		# shellcheck disable=SC2086
 		$cli_cmd bundles settle --format json $settle_mode >"$settle_out" 2>/dev/null </dev/null &
 		settle_pid=$!
+		set +m 2>/dev/null || true
 		settle_ticks=0
-		while kill -0 "$settle_pid" 2>/dev/null; do
-			if [ "$settle_ticks" -ge $((SETTLE_LIMIT_SECONDS * 10)) ]; then
-				kill "$settle_pid" 2>/dev/null || true
-				break
-			fi
+		while kill -0 "$settle_pid" 2>/dev/null && [ "$settle_ticks" -lt $((SETTLE_LIMIT_SECONDS * 10)) ]; do
 			sleep 0.1
 			settle_ticks=$((settle_ticks + 1))
 		done
-		settle_rc=0
-		wait "$settle_pid" 2>/dev/null || settle_rc=$?
-		if [ "$settle_ticks" -lt $((SETTLE_LIMIT_SECONDS * 10)) ] && { [ "$settle_rc" -eq 0 ] || [ "$settle_rc" -eq 1 ]; } \
+		settle_ok=1
+		if kill -0 "$settle_pid" 2>/dev/null; then
+			# Over the limit: TERM the group, give it one second, then KILL. Never wait on a live process.
+			settle_ok=0
+			kill -TERM -- "-$settle_pid" 2>/dev/null || true
+			kill -TERM "$settle_pid" 2>/dev/null || true
+			settle_grace=0
+			while kill -0 "$settle_pid" 2>/dev/null && [ "$settle_grace" -lt 10 ]; do
+				sleep 0.1
+				settle_grace=$((settle_grace + 1))
+			done
+			if kill -0 "$settle_pid" 2>/dev/null; then
+				kill -KILL -- "-$settle_pid" 2>/dev/null || true
+				kill -KILL "$settle_pid" 2>/dev/null || true
+				sleep 0.1
+			fi
+		fi
+		settle_rc=137
+		if ! kill -0 "$settle_pid" 2>/dev/null; then
+			settle_rc=0
+			wait "$settle_pid" 2>/dev/null || settle_rc=$?
+		fi
+		if [ "$settle_ok" -eq 1 ] && { [ "$settle_rc" -eq 0 ] || [ "$settle_rc" -eq 1 ]; } \
 			&& [ "$(($(wc -c <"$settle_out" 2>/dev/null || echo 0)))" -le 1000000 ]; then
 			settle_lines=$(jq -c --argjson names "$settle_names" '
-				def topic: if type == "string" and length <= 60 and test("^[a-z0-9]+(-[a-z0-9]+)*$") then . else null end;
+				def topic: if type == "string" and length <= 60 and test("\\A[a-z0-9]+(-[a-z0-9]+)*\\z") then . else null end;
 				def pr: if type == "number" and . == floor and . > 0 and . < 1000000000 then tostring
-					elif type == "string" and test("^[0-9]{1,9}$") and (tonumber > 0) then tostring else null end;
+					elif type == "string" and test("\\A[0-9]{1,9}\\z") and (tonumber > 0) then tostring else null end;
 				def has($k): (.[$k] | type) == "array" and (.[$k] | length) > 0;
 				def count($k): (.[$k] | length | tostring);
 				if type != "object" or .schema != "okfit.bundles.settle/1" or (.checkouts | type) != "array" then {} else
 					[.checkouts[:200][] | . as $row | select(type == "object" and .status == "settled" and (.checkout | type) == "string"
-						and (.checkout | test("^[a-z][a-z0-9-]{1,31}$")) and ($names | index($row.checkout)) != null)
+						and (.checkout | test("\\A[a-z][a-z0-9-]{1,31}\\z")) and ($names | index($row.checkout)) != null)
 						| .checkout as $c
 						| ((.outcomes | if type == "array" then map(select(type == "object")) else [] end)) as $o
 						| (first($o[] | select(.status == "needs-resolution")) // null) as $nr

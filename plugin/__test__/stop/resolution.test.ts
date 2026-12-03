@@ -195,6 +195,21 @@ describe("hostile record content never reaches the reminder", () => {
 		if (verdict.decision !== "block") throw new Error("expected the generic reminder");
 		expect(verdict.reason).not.toContain("--topic fix-a");
 	});
+	it("a checkout name that is a valid name plus a newline is never put in a command", () => {
+		const w = world();
+		w.record({ version: 2, entries: [entry({ conflictPaths: [] })] });
+		const verdict = decideStop(
+			{ ...request, project_dir: w.project },
+			{
+				check: () => [{ checkout: "kb\n", path: "kb", paths: ["a.md"] }],
+				checkouts: () => [{ checkout: "kb\n", path: "kb" }],
+				state: { read: () => undefined, write: () => {} },
+				note: () => {},
+			},
+		);
+		if (verdict.decision !== "block") throw new Error("expected the generic reminder");
+		expect(verdict.reason).not.toContain("--topic fix-a");
+	});
 	it("a path that leaves the checkout is not clear", () => {
 		const w = world();
 		w.record({

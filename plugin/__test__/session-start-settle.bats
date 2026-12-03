@@ -24,7 +24,7 @@ _writable() { # name
 	printf '{"name":"%s","repo":"github.com/o/%s","path":"%s","kind":"clone","managed":true,"access":"read-write","state":"present","declared_in":"project"}' "$1" "$1" "$1"
 }
 
-# _stub_settle settle_json [exit] [sleep] — `context` prints the envelope of _stub_context; `bundles settle`
+# _stub_settle settle_json [exit] [sleep] [ignore-term] — `context` prints the envelope of _stub_context; `bundles settle`
 # records its arguments and prints settle_json, after SLEEP seconds, exiting EXIT.
 _stub_settle() {
 	printf '%s' "$1" >"$STUB_DIR/settle.json"
@@ -34,6 +34,7 @@ echo "\$*" >>"$STUB_DIR/calls"
 case "\$1" in
 context) cat "$STUB_DIR/context.json" ;;
 bundles)
+	[ -n "${4:-}" ] && trap '' TERM
 	[ -n "${3:-}" ] && sleep "${3:-}"
 	cat "$STUB_DIR/settle.json"
 	exit ${2:-0}
@@ -263,4 +264,49 @@ _settle_lines() { context_text | grep '^  okfit settle: ' || true; }
 			esac
 		done <<<"$ctx"
 	done
+}
+
+@test "a child that ignores TERM is killed after the limit: the hook returns within 11 seconds, adds no settle line and keeps the block" {
+	_stub_settle "$(_doc '[{"status":"needs-resolution","topic":"fix-a","pr":12}]')" 0 29.37 ignore
+	local start end
+	start=$SECONDS
+	_run claude startup
+	end=$SECONDS
+	assert_hook_exit 0
+	one_object
+	[ -z "$(_settle_lines)" ]
+	[ $((end - start)) -le 11 ]
+	[[ "$(context_text)" == *"okfit bundle:"* ]]
+	[[ "$(context_text)" == *"Checkouts (declared in config"* ]]
+	# its own child (the stub's sleep) died with it: the process group was signalled
+	! pgrep -f "sleep 29.37" >/dev/null
+}
+
+@test "a valid shape followed by a newline is not valid: topic, pr and checkout; one bad row never drops another's line" {
+	_stub_checkouts "[$(_writable kb),$(_writable kb2)]"
+	_stub_settle "$(jq -nc '{schema:"okfit.bundles.settle/1",checkouts:[
+		{checkout:"kb",status:"settled",outcomes:[{status:"needs-resolution",topic:"fix-a\n",pr:"12\n"}]},
+		{checkout:"kb2",status:"settled",outcomes:[{status:"landed",topic:"fix-b",pr:7}]}]}')"
+	_run claude startup
+	assert_hook_exit 0
+	one_object
+	local lines
+	lines="$(_settle_lines)"
+	[ "$(printf '%s\n' "$lines" | wc -l | tr -d ' ')" = 2 ]
+	[[ "$lines" == *$'  okfit settle: kb has a pull request that needs your resolution; run okfit bundles settle kb\n'* ]]
+	[[ "$lines" == *'  okfit settle: the pull request (#7) for fix-b landed' ]]
+	# each landed topic with a trailing newline is dropped from the phrase
+	_stub_settle "$(jq -nc '{schema:"okfit.bundles.settle/1",checkouts:[{checkout:"kb",status:"settled",outcomes:[{status:"landed",topic:"fix-a\n",pr:"12\n"}]}]}')"
+	_run claude startup
+	[ "$(_settle_lines)" = '  okfit settle: a pull request landed' ]
+}
+
+@test "a checkout name with a trailing newline that context lists never gets a line" {
+	local cs
+	cs="$(jq -nc '[{name:"kb\n",repo:"github.com/o/kb",path:"kb",kind:"clone",managed:true,access:"read-write",state:"present",declared_in:"project"}]')"
+	_stub_checkouts "$cs"
+	_stub_settle "$(jq -nc '{schema:"okfit.bundles.settle/1",checkouts:[{checkout:"kb\n",status:"settled",outcomes:[{status:"landed",topic:"a",pr:1}]}]}')"
+	_run claude startup
+	assert_hook_exit 0
+	[ -z "$(_settle_lines)" ]
 }

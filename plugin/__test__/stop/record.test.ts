@@ -45,6 +45,7 @@ describe("readInFlight", () => {
 				entry({ topic: "open-one", state: "open" }),
 				entry({ topic: "Bad Topic\n$(x)" }),
 				entry({ topic: "x".repeat(5000) }),
+				entry({ topic: "fix-b\n" }),
 				entry({ topic: "no-paths", conflictPaths: [] }),
 				entry({ topic: "bad-paths", conflictPaths: [1] }),
 			],
