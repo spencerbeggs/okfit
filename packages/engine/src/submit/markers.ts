@@ -6,14 +6,14 @@ import type { ConflictedPath } from "./inflight.js";
 
 /**
  * Whether a path the record lists is one settle could have written: a plain checkout-relative POSIX path (not empty,
- * not absolute, no empty, `.` or `..` segment, no NUL or line break). The record is a file in the git directory, so
- * anything else is never read.
+ * not absolute, no empty or `..` segment, no NUL). A backslash or a line break is an ordinary byte of a file name
+ * where git paths come from. The record is a file in the git directory, so anything else is never read.
  */
 const isPlainPath = (path: string): boolean =>
 	path !== "" &&
 	!path.startsWith("/") &&
-	!/[\0\n\r\\]/.test(path) &&
-	path.split("/").every((segment) => segment !== "" && segment !== "." && segment !== "..");
+	!path.includes("\0") &&
+	path.split("/").every((segment) => segment !== "" && segment !== "..");
 
 /**
  * Whether a listed path still holds the conflict settle wrote there: a regular file inside the checkout (its directory

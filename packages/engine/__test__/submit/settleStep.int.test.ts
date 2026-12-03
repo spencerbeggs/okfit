@@ -191,6 +191,38 @@ layer(switchFlakyPlatform)("submitCheckouts: the settle step", (it) => {
 		}).pipe(Effect.provide(github.layer));
 	});
 
+	it.effect("a listed path with a backslash in its name is read like any other: its markers refuse", () => {
+		const github = fakeGitHub();
+		return Effect.gen(function* () {
+			const world = yield* makeWorld();
+			yield* world.write("alpha/a\\b.md", MARKED);
+			yield* world.write("alpha/idea.md", NOTE("\n\nMore."));
+			yield* writeRecord(world, [], [{ path: "alpha/a\\b.md", baseline: 0 }]);
+			const outcome = only(yield* submitCheckouts(yield* world.set, optionsFor("fix-a")));
+			assert.strictEqual(outcome._tag, "Refused", JSON.stringify(outcome));
+			if (outcome._tag === "Refused") {
+				assert.strictEqual(outcome.code, "unresolved-conflict");
+				assert.include(outcome.message, "alpha/a\\b.md");
+			}
+			assert.deepStrictEqual((yield* readRecord(world)).conflicted, [{ path: "alpha/a\\b.md", baseline: 0 }]);
+			assert.deepStrictEqual(yield* world.remoteHeads, ["main"]);
+		}).pipe(Effect.provide(github.layer));
+	});
+
+	it.effect("a lock dated a year ahead is taken over: the submit runs", () => {
+		const github = fakeGitHub();
+		return Effect.gen(function* () {
+			const world = yield* makeWorld();
+			yield* world.write("alpha/idea.md", NOTE("\n\nMore."));
+			writeFileSync(
+				join(world.checkout, ".git", "okfit-settle.lock"),
+				JSON.stringify({ pid: 0, at: 365 * 24 * 60 * 60 * 1000, token: "t" }),
+			);
+			const outcome = only(yield* submitCheckouts(yield* world.set, optionsFor("fix-a")));
+			assert.strictEqual(outcome._tag, "Submitted", JSON.stringify(outcome));
+		}).pipe(Effect.provide(github.layer));
+	});
+
 	it.effect("a listed path that is gone is clear; one the record names outside the checkout is dropped", () => {
 		const github = fakeGitHub();
 		return Effect.gen(function* () {
