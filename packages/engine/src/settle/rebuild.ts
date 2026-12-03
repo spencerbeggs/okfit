@@ -126,7 +126,7 @@ type LeaseResult =
  * `pushedCommit` (else `Foreign`), then push. A push the lease refuses (the branch moved after the fetch) is
  * `Foreign`. Never `force: true`. An explicit `--force-with-lease=<ref>:<sha>` is not expressible through the kit.
  */
-const leasePush = (job: SettleJob, entry: InFlightEntry, pushed: string, tree: string, base: string) =>
+const leasePush = (job: SettleJob, entry: InFlightEntry, pushed: string, tree: string, base: string, made: string) =>
 	Effect.gen(function* () {
 		const git = yield* Git;
 		const pulls = yield* PullRequest;
@@ -162,10 +162,8 @@ const leasePush = (job: SettleJob, entry: InFlightEntry, pushed: string, tree: s
 		if (Option.isSome(state.mergeQueueEntry)) return { _tag: "InQueue" } as const satisfies LeaseResult;
 		if (info.headSha !== pushed) return foreign(info.headSha);
 
-		// The commit this push sends: what the remote branch holds afterwards when the push landed.
-		const made = yield* git
-			.revParse(tree, "HEAD")
-			.pipe(inCheckout, Effect.mapError(failWith(job.checkout, job.dir, tree, "push")));
+		// `made` is the commit this push sends (the one the rebuild just made, never `HEAD` read again): what the remote
+		// branch holds afterwards when the push landed.
 		const sent = yield* git
 			.push(tree, { remote: job.url, refspec: `HEAD:refs/heads/${branch}`, forceWithLease: true })
 			.pipe(
@@ -316,7 +314,7 @@ export const rebuildEntry = (
 					);
 					if ("result" in made) return made.result;
 
-					const lease = yield* leasePush(job, entry, pushed, tree, base);
+					const lease = yield* leasePush(job, entry, pushed, tree, base, made.commit);
 					if (lease._tag !== "Pushed") return lease;
 					// The branch moved: a failing re-request must not turn that into a failure the record cannot explain.
 					const autoMerge =

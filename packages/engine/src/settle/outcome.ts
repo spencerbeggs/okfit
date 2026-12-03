@@ -136,7 +136,7 @@ export const REASONS = {
 	repairCap: "the pull request was repaired 3 times, okfit's limit, so okfit leaves it for a person",
 	requeueCap: "okfit asked GitHub to merge this pull request again 3 times, its limit, so okfit leaves it for a person",
 	rejectionCap:
-		"the remote rejected okfit's repair of this pull request 10 times in a row, so okfit no longer tries; fix the pull request by hand, or drop the entry with okfit bundles settle <checkout> --drop <topic or '#n'>",
+		"okfit's repair of this pull request ended 10 times in a row without a push; fix the pull request by hand, or drop the entry with okfit bundles settle <checkout> --drop <topic>",
 	alreadyOnBase:
 		"the followed branch already holds this change but the pull request is still open; close the pull request, or drop the entry with okfit bundles settle <checkout> --drop <topic or '#n'>",
 	dropMiss: "a --drop name matched no in-flight entry in this checkout; nothing was dropped for it",

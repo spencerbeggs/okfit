@@ -214,7 +214,7 @@ describe("InFlightRecord", () => {
 					rejections: 0,
 				};
 				for (const hostile of [-1, 1.5, 1e308, "9".repeat(400), "3"]) {
-					for (const key of ["repairs", "requeues"]) {
+					for (const key of ["repairs", "requeues", "rejections"]) {
 						yield* Effect.promise(() =>
 							writeFile(
 								join(dir, "okfit-submit.json"),

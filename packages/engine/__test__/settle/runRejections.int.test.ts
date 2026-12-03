@@ -265,6 +265,11 @@ layer(pushFlakyPlatform)("settle remedy texts", (it) => {
 				REASONS.noNamespace,
 				"the knowledge repository's [contribute] branch pattern needs a prefix ending in `/` before {topic} (such as okf/{topic}) before okfit rewrites a branch; or drop the entry with okfit bundles settle <checkout> --drop <topic or '#n'>, naming every invalid entry of the checkout in the same run (repeat --drop)",
 			);
+			// The count rises on local failures too, so the text never says the remote rejected anything.
+			assert.strictEqual(
+				REASONS.rejectionCap,
+				"okfit's repair of this pull request ended 10 times in a row without a push; fix the pull request by hand, or drop the entry with okfit bundles settle <checkout> --drop <topic>",
+			);
 			assert.strictEqual(
 				REASONS.blocked,
 				"another in-flight entry in this checkout is invalid, so settle will not move the checkout; drop every invalid entry in one run with okfit bundles settle <checkout> --drop <topic or '#n'> (repeat --drop for each), then run settle again",
