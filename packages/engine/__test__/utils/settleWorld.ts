@@ -345,3 +345,31 @@ export const readIn = (world: SettleWorld, rel: string): string | undefined => {
 		return undefined;
 	}
 };
+
+/** Another clone commits `files` (bytes or text) on the remote's `main` and pushes it; with `pull`, the checkout follows. */
+export const pushBytes = (
+	world: SettleWorld,
+	files: Readonly<Record<string, Uint8Array | string>>,
+	options: { readonly pull?: boolean } = {},
+) =>
+	Effect.gen(function* () {
+		const other = join(world.dir, `bytes-${Object.keys(files).length}-${Date.now()}`);
+		yield* GitFixture.git(world.dir, ["clone", "-q", world.remote.path, other]);
+		for (const [rel, content] of Object.entries(files)) {
+			mkdirSync(dirname(join(other, rel)), { recursive: true });
+			writeFileSync(join(other, rel), content);
+		}
+		yield* GitFixture.git(other, ["add", "-f", "--", ...Object.keys(files)]);
+		yield* GitFixture.git(other, ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "bytes"]);
+		yield* GitFixture.git(other, ["push", "-q", "origin", "HEAD:main"]);
+		rmSync(other, { recursive: true, force: true });
+		if (options.pull === true) {
+			yield* GitFixture.git(world.checkout, [
+				"fetch",
+				"-q",
+				world.remote.path,
+				"+refs/heads/main:refs/remotes/origin/main",
+			]);
+			yield* GitFixture.git(world.checkout, ["reset", "-q", "--hard", "refs/remotes/origin/main"]);
+		}
+	});
