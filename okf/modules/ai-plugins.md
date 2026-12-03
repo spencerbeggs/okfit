@@ -9,10 +9,10 @@ tags:
   - architecture
 generated:
   by: okfit/claude-code
-  at: 2026-12-03T21:53:44Z
+  at: 2026-12-03T22:14:14Z
 x-okfit-integrity:
   generated:
-    body: af3b69a19a89333f
+    body: 6284c2488839e839
 ---
 
 # AI Plugins
@@ -79,7 +79,7 @@ licences of the third-party packages inlined into it; `OKFIT_HOOKS_OUT` moves th
 output root (the plugin root by default) for the test helper. The
 root `plugin:build` and `plugin:check` run `build:hooks` before `pluginfinity`,
 and pluginfinity copies the whole `hooks/` tree, which is how `guard.mjs` reaches
-`plugin/builds` (the config has no `files` entry for it). `guard.mjs` under
+`plugin/builds` (the guard needs no `files` entry, since the whole `hooks/` tree ships; the monitor bundle lives outside `hooks/`, so the Claude build lists it under `claude.files`). `guard.mjs` under
 `plugin/hooks` is git-ignored; its copies under
 `plugin/builds` are committed like the rest of that directory. The build checks
 the bundle against 512000 bytes (it is 488 KB), so an import that drags in all of

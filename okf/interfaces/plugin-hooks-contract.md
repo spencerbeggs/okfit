@@ -7,7 +7,7 @@ resource: ../../plugin/pluginfinity.config.ts
 status: stable
 generated:
   by: okfit/claude-code
-  at: 2026-12-03T21:53:44Z
+  at: 2026-12-03T22:14:14Z
 tags:
   - architecture
 verified:
@@ -31,7 +31,7 @@ verified:
     at: 2026-12-03T01:17:02Z
 x-okfit-integrity:
   generated:
-    body: c1763c182d26d65f
+    body: 5a1ec8a8c202fb26
   verified:
     by: human:spencer
     at: 2026-12-03T01:17:02Z
@@ -550,7 +550,8 @@ input or any exception allows the stop, with a stderr line that starts `okfit:`.
 A Claude Code monitor (`monitors/settle.sh`, declared under `monitors.settle` in `pluginfinity.config.ts`, `when:
 "always"`), not a hook: Copilot has no monitors, so the build ships it to the Claude plugin only and the Copilot
 build lists a `monitor-omitted` note. The script `exec`s the bundled `monitors/settle.mjs` (from `plugin/src/settle-monitor/`)
-in the project directory the host starts it in. Each line it prints to stdout reaches the model as a notification, so
+from the project directory as pluginfinity's monitor library resolves it (`monitor_project_dir`: `CLAUDE_PROJECT_DIR`,
+else the git root, else the working directory). Each line it prints to stdout reaches the model as a notification, so
 stdout holds only `linesFor`'s lines.
 
 **When it polls.** Each tick runs `okfit context --format json` (resolved as the hooks resolve the CLI) for the
@@ -560,12 +561,17 @@ entry in any state or a `retired` item does it run `okfit bundles settle --remot
 `OKFIT_SETTLE_IDLE_MS` (default 60000). The monitor never runs git and opens no network connection itself. It passes no
 flag for signing in the background: that is the engine's `[settle] sign_in_background`.
 
+A `context` call that fails or times out (30 seconds at most) says nothing about what is in flight: it prints nothing,
+keeps the previous poll's state (so no line repeats) and counts as a failure for the back-off, which doubles the idle
+wait. The state is reset only when `context` succeeded and no record holds anything.
+
 **Intervals and bounds.** After a good call it waits `OKFIT_SETTLE_POLL_MS` (default 60000). A failed call (an exit
 other than 0 or 1, a timeout, output that is not an `okfit.bundles.settle/1` document) prints nothing and doubles the
 wait for each failure in a row, up to 300000 ms; a good call resets it. Each call has a deadline of
 `OKFIT_SETTLE_CALL_MS` (default 120000): SIGTERM at the deadline, SIGKILL one second later, on the child's process
-group. One call runs at a time. On SIGTERM, SIGINT or SIGHUP the monitor stops a running child the same way and exits
-0. The three variables are test seams, set only by BATS. `PLUGINFINITY_MONITOR_MAX_TICKS` is honoured (the plugin
+group. A `settle` call that prints more than 1,000,000 bytes is stopped and counts as a failed call. One call runs at a time.
+On SIGTERM, SIGINT or SIGHUP the monitor stops a running child the same way and exits
+0. A monitor killed with SIGKILL cannot stop its child, so a running `settle` call lives until it ends on its own. The three variables are test seams, set only by BATS. `PLUGINFINITY_MONITOR_MAX_TICKS` is honoured (the plugin
 library's contract for a monitor that does not use `monitor_every`). `OKFIT_HOOKS=off` ends the script at once; no
 node ends it quietly.
 
