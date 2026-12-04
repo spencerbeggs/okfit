@@ -7,3 +7,7 @@ description = "A choice and why it was made."
 [references.infra]
 repo = "acme/knowledge"
 path = "infra"
+
+[references.ghost]
+repo = "acme/ghost"
+path = "ghost"

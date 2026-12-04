@@ -15,7 +15,14 @@ const scrub = (value: unknown, root: string): unknown => JSON.parse(JSON.stringi
 /** Two harnesses and a dozen tool calls each: past vitest's 5 s default when the suite runs in parallel. */
 const TWO_SERVERS_TIMEOUT = 30_000;
 
-const BUNDLE_INPUT_TOOLS = ["describe_vocabulary", "list_concepts", "get_concept", "stale_report", "validate_bundle"];
+const BUNDLE_INPUT_TOOLS = [
+	"describe_vocabulary",
+	"list_concepts",
+	"get_concept",
+	"concept_neighbors",
+	"stale_report",
+	"validate_bundle",
+];
 
 const TOOL_CALLS: ReadonlyArray<readonly [string, Record<string, unknown>]> = [
 	["describe_vocabulary", {}],

@@ -1,18 +1,21 @@
-import { ToolOutcome } from "@effected/mcp-kit";
+import { ErrorText } from "@effected/kit";
+import { ToolOutcome, ToolRefusal } from "@effected/mcp-kit";
+import type { ConceptId } from "@okfit/core";
 import type { ConceptNeighbor } from "@okfit/engine";
-import { ConceptQuery, signalFor } from "@okfit/engine";
-import { DateTime, Effect, Schema } from "effect";
+import { ConceptQuery, referenceValues, resolveReference, signalFor } from "@okfit/engine";
+import { DateTime, Effect } from "effect";
 import { Tool } from "effect/ai";
 import { McpToolError } from "../errors.js";
-import { isBundleRefusal, toToolRefusal } from "../internal/bundleRefusal.js";
+import { isBundleRefusal } from "../internal/bundleRefusal.js";
 import { conceptNotFound } from "../internal/conceptNotFound.js";
-import { loadContext } from "../internal/servedSet.js";
+import { loadContextWithReferences } from "../internal/servedSet.js";
 import { toolSignals } from "../internal/toolSignals.js";
 import { toConceptSummary } from "../schema/ConceptSummary.js";
-import { ConceptNeighborsSuccess } from "../schema/tools.js";
+import type { ConceptNeighborsParams as Params } from "../schema/tools.js";
+import { ConceptNeighborsParams, ConceptNeighborsSuccess } from "../schema/tools.js";
 
 const DESCRIPTION =
-	"Returns the graph neighbours of one concept: everything it links to (outgoing) and everything that links to it (incoming), each with the node kind and, for a concept target, its full summary. Use it after get_concept to walk the bundle's link graph one hop at a time without loading every concept.";
+	"Returns the graph neighbours of one concept: everything it links to (outgoing) and everything that links to it (incoming), each with the node kind and, for a concept target, its full summary. Use it after get_concept to walk the link graph one hop at a time. cross_bundle lists the concept's own references into other bundles of the set and whether each resolved.";
 
 /**
  * No `dependencies`: since Effect 4.1 a declared dependency becomes a
@@ -24,7 +27,7 @@ const DESCRIPTION =
  */
 export const conceptNeighbors = Tool.make("concept_neighbors", {
 	description: DESCRIPTION,
-	parameters: Schema.Struct({ id: Schema.String }),
+	parameters: ConceptNeighborsParams,
 	success: ConceptNeighborsSuccess,
 	failure: McpToolError,
 })
@@ -42,11 +45,10 @@ export const conceptNeighbors = Tool.make("concept_neighbors", {
  *
  * @public
  */
-export const handleConceptNeighbors = (projectRoot: string, params: { readonly id: string }) =>
+export const handleConceptNeighbors = (projectRoot: string, params: Params) =>
 	Effect.gen(function* () {
-		// No `bundle` input yet: the default bundle, and a refusal to choose one is a refused call.
-		const ctx = yield* loadContext(projectRoot, undefined);
-		if (isBundleRefusal(ctx)) return yield* toToolRefusal(ctx);
+		const ctx = yield* loadContextWithReferences(projectRoot, params.bundle);
+		if (isBundleRefusal(ctx)) return ctx;
 		const result = yield* ConceptQuery.neighbors(ctx.bundle, params.id).pipe(
 			ToolOutcome.catchAsEnvelope({ QueryConceptNotFoundError: (e) => conceptNotFound(params.id, e) }),
 		);
@@ -61,8 +63,39 @@ export const handleConceptNeighbors = (projectRoot: string, params: { readonly i
 				neighbor.concept === null ? null : toConceptSummary(neighbor.concept, signalFor(signals, neighbor.concept.id)),
 		});
 
+		// Only this concept's own written references; each is judged by the engine against the whole loaded set.
+		const concept = ctx.bundle.concepts.get(result.id as ConceptId);
+		const crossBundle: Array<{ written: string; bundle: string | null; id: string | null; state: string }> = [];
+		for (const found of referenceValues(ctx.bundle, ctx.config)) {
+			if (found.file !== concept?.path) continue;
+			const resolution = yield* resolveReference(ctx.references, found.value).pipe(
+				Effect.mapError((cause) =>
+					ToolRefusal.refuse(`bundle "${ctx.name}": ${ErrorText.describe(cause)}`, {
+						hint: "A reference root could not be read; check the checkout it names.",
+					}),
+				),
+			);
+			if (resolution._tag === "none") continue;
+			const named =
+				"root" in resolution ? resolution.root.name : resolution._tag === "undeclared" ? resolution.name : null;
+			const landed =
+				resolution._tag === "concept"
+					? resolution.bundle
+					: named !== null && ctx.set.bundles.some((entry) => entry.name === named)
+						? named
+						: null;
+			crossBundle.push({
+				written: found.value,
+				bundle: landed,
+				id: resolution._tag === "concept" ? resolution.id : null,
+				state: resolution._tag,
+			});
+		}
+
 		return {
 			ok: true as const,
+			bundle: ctx.name,
+			cross_bundle: crossBundle,
 			outgoing: result.outgoing.map(project),
 			incoming: result.incoming.map(project),
 		};

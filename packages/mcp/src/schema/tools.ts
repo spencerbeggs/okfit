@@ -195,16 +195,38 @@ export type Neighbor = typeof Neighbor.Type;
 /** `concept_neighbors`' found result (§5.5), the `ok: true` member. @public */
 export const ConceptNeighborsFound = Schema.Struct({
 	...ToolOutcome.ok,
+	bundle: Schema.String,
 	outgoing: Schema.Array(Neighbor),
 	incoming: Schema.Array(Neighbor),
+	/** The concept's own references into other bundles, one per named reference it writes. */
+	cross_bundle: Schema.Array(
+		Schema.Struct({
+			/** The reference as written, e.g. `infra:decisions/shared`. */
+			written: Schema.String,
+			/** The set name of the bundle it lands in; `null` when the name maps to none. */
+			bundle: Schema.NullOr(Schema.String),
+			/** The concept id there; `null` unless it resolved to a concept. */
+			id: Schema.NullOr(Schema.String),
+			/** The engine's `ReferenceResolution` `_tag`, verbatim. */
+			state: Schema.String,
+		}),
+	),
 });
 /** @public */
 export type ConceptNeighborsFound = typeof ConceptNeighborsFound.Type;
 
-/** `concept_neighbors`' result: the neighbours, or `ConceptNotFound`. @public */
-export const ConceptNeighborsSuccess = ToolOutcome.envelope(ConceptNeighborsFound, [ConceptNotFound], {
-	identifier: "ConceptNotFound",
-});
+export const ConceptNeighborsParams = Schema.Struct({ bundle: BundleParam, id: Schema.String });
+/** @public */
+export type ConceptNeighborsParams = typeof ConceptNeighborsParams.Type;
+
+/** `concept_neighbors`' result: the neighbours, `ConceptNotFound`, or the refusal when no one bundle can be chosen. @public */
+export const ConceptNeighborsSuccess = ToolOutcome.envelope(
+	ConceptNeighborsFound,
+	[ConceptNotFound, ...BundleRefusalMembers],
+	{
+		identifier: "ConceptNotFound",
+	},
+);
 /** @public */
 export type ConceptNeighborsSuccess = typeof ConceptNeighborsSuccess.Type;
 
