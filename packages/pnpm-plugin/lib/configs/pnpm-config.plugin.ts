@@ -21,7 +21,7 @@ const plugin: ReturnType<typeof PnpmConfigPlugin> = PnpmConfigPlugin({
 		okfit: {
 			packages: {
 				"@okfit/cli": {
-					dependency: "^0.21.0",
+					dependency: "^0.21.1",
 					peer: { value: "^0.21.0", strategy: "lock-minor" },
 					source: "workspace",
 				},
@@ -31,22 +31,22 @@ const plugin: ReturnType<typeof PnpmConfigPlugin> = PnpmConfigPlugin({
 					source: "workspace",
 				},
 				"@okfit/engine": {
-					dependency: "^0.26.0",
-					peer: { value: "^0.26.0", strategy: "lock-minor" },
+					dependency: "^0.27.0",
+					peer: { value: "^0.27.0", strategy: "lock-minor" },
 					source: "workspace",
 				},
 				"@okfit/lsp": {
-					dependency: "^0.9.5",
+					dependency: "^0.9.6",
 					peer: { value: "^0.9.0", strategy: "lock-minor" },
 					source: "workspace",
 				},
 				"@okfit/mcp": {
-					dependency: "^0.14.6",
-					peer: { value: "^0.14.0", strategy: "lock-minor" },
+					dependency: "^0.15.0",
+					peer: { value: "^0.15.0", strategy: "lock-minor" },
 					source: "workspace",
 				},
 				"@okfit/plugin": {
-					dependency: "^0.6.7",
+					dependency: "^0.6.8",
 					peer: { value: "^0.6.0", strategy: "lock-minor" },
 					source: "workspace",
 				},
