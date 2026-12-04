@@ -3,7 +3,7 @@ import { Git } from "@effected/git";
 import type { Distribution } from "@effected/kit";
 import { CurrentDistribution, ErrorText } from "@effected/kit";
 import { RepoIdentity } from "@okfit/core";
-import type { CheckoutDeclaration, CheckoutReport, SettleMode } from "@okfit/engine";
+import type { BundleSet, CheckoutDeclaration, CheckoutReport, SettleMode } from "@okfit/engine";
 import {
 	BundleSetConfigError,
 	BundlesEnvelope,
@@ -39,6 +39,7 @@ import { rootFlag } from "../internal/root.js";
 import { ValidateUsageError } from "../internal/validate-usage.js";
 import type { BundlesMode } from "../render/bundles.js";
 import { REASON_WORDS, humanBundles } from "../render/bundles.js";
+import type { SettleView } from "../render/settle.js";
 import { POSITION, SettleEnvelope, humanSettle, settleEnvelope, settleExitCode } from "../render/settle.js";
 import { SubmitEnvelope, humanSubmit, submitEnvelope, submitExitCode } from "../render/submit.js";
 import { oneLine } from "../render/text.js";
@@ -717,6 +718,7 @@ const handleSubmit = (input: {
 					token: Option.none(),
 				}),
 			);
+			const view = yield* settleViewOf(project.set);
 			if (json) {
 				const path = yield* Path.Path;
 				const dirs = new Map(
@@ -726,13 +728,13 @@ const handleSubmit = (input: {
 					]),
 				);
 				yield* CliFormat.printJson(
-					Schema.encodeSync(SubmitEnvelope)(submitEnvelope(outcomes, (name) => dirs.get(name))),
+					Schema.encodeSync(SubmitEnvelope)(submitEnvelope(outcomes, (name) => dirs.get(name), view)),
 					{
 						indent: 0,
 					},
 				);
 			} else {
-				for (const text of humanSubmit(outcomes)) yield* Console.log(text);
+				for (const text of humanSubmit(outcomes, view)) yield* Console.log(text);
 			}
 			const code = submitExitCode(outcomes);
 			if (code !== 0) yield* CliExit.set(code);
@@ -833,6 +835,23 @@ export const settleUsage = (input: {
 /** The text a patch path is shown under when the checkout's `.git` is not a directory (a linked work tree). */
 const OTHER_GIT_DIR = "<the checkout's git directory>";
 
+/** Where settle's report places each checkout's paths and patches: its directory, and `.git` or a fixed phrase. */
+const settleViewOf = (set: BundleSet) =>
+	Effect.gen(function* () {
+		const fs = yield* FileSystem.FileSystem;
+		const path = yield* Path.Path;
+		const dirs = new Map(set.checkouts.map((entry) => [entry.name, entry.real ?? entry.path]));
+		const gitDirs = new Map<string, string>();
+		for (const [name, dir] of dirs) {
+			const info = yield* fs.stat(path.join(dir, ".git")).pipe(Effect.option);
+			gitDirs.set(name, Option.isSome(info) && info.value.type === "Directory" ? ".git" : OTHER_GIT_DIR);
+		}
+		return {
+			dir: (name: string) => dirs.get(name),
+			gitDir: (name: string) => gitDirs.get(name) ?? ".git",
+		} satisfies SettleView;
+	});
+
 /** Runs `settleCheckouts`, prints the reports (or one document) and exits with the worst outcome. */
 const handleSettle = (input: {
 	readonly root: Option.Option<string>;
@@ -868,15 +887,7 @@ const handleSettle = (input: {
 				// The token comes from the environment (GH_TOKEN, GITHUB_TOKEN) or `gh auth token`, never from a flag.
 				token: Option.none(),
 			});
-			const fs = yield* FileSystem.FileSystem;
-			const path = yield* Path.Path;
-			const dirs = new Map(project.set.checkouts.map((entry) => [entry.name, entry.real ?? entry.path]));
-			const gitDirs = new Map<string, string>();
-			for (const [name, dir] of dirs) {
-				const info = yield* fs.stat(path.join(dir, ".git")).pipe(Effect.option);
-				gitDirs.set(name, Option.isSome(info) && info.value.type === "Directory" ? ".git" : OTHER_GIT_DIR);
-			}
-			const view = { dir: (name: string) => dirs.get(name), gitDir: (name: string) => gitDirs.get(name) ?? ".git" };
+			const view = yield* settleViewOf(project.set);
 			const human = humanSettle(reports, view);
 			if (json) {
 				yield* CliFormat.printJson(Schema.encodeSync(SettleEnvelope)(settleEnvelope(reports, view)), { indent: 0 });

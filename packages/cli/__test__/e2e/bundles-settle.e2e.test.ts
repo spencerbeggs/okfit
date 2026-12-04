@@ -75,6 +75,7 @@ describe("okfit bundles settle", () => {
 				pr: 12,
 				reason: REASONS.badEntry,
 				paths: [],
+				next: "drop",
 			});
 			assert.isFalse(existsSync(join(world.gitDir, "okfit-settle.lock")), "the taken-over lock was released");
 		}),

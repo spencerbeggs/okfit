@@ -474,3 +474,82 @@ describe("what a submit says since settle", () => {
 		]);
 	});
 });
+
+describe("the settle step's notes on a submit", () => {
+	const step = (over: Partial<NonNullable<SubmitOutcome["settled"]>> = {}): NonNullable<SubmitOutcome["settled"]> => ({
+		landed: [],
+		withdrawn: [],
+		saved: [],
+		unapplied: [],
+		leftover: [],
+		conflicted: [],
+		...over,
+	});
+	const rowOf = (outcome: SubmitOutcome) => {
+		const encoded = JSON.parse(JSON.stringify(Schema.encodeSync(SubmitEnvelope)(submitEnvelope([outcome]))));
+		Schema.decodeUnknownSync(SubmitEnvelope)(encoded);
+		return encoded.outcomes[0] as Record<string, unknown>;
+	};
+
+	it("a merged earlier pull request the step landed: the landed line under the submit line, and in JSON", () => {
+		const outcome = { ...submitted(), settled: step({ landed: [{ topic: "fix-0", pr: 9 }] }) };
+		assert.deepStrictEqual(humanSubmit([outcome]), [
+			"alpha: submitted #12 https://github.com/o/kb/pull/12",
+			"alpha: landed fix-0 (#9): merged; the change is on the followed branch",
+		]);
+		assert.deepStrictEqual(rowOf(outcome).settled, {
+			landed: [{ topic: "fix-0", pr: 9 }],
+			withdrawn: [],
+			saved: [],
+			unapplied: [],
+			leftover: [],
+			conflicted: [],
+		});
+	});
+
+	it("a closed one: the withdrawn line names its patch; on a held or refused outcome too", () => {
+		const withdrawn = step({
+			withdrawn: [{ topic: "fix-0", pr: 9, patch: "okfit-settle/fix-0-9.patch" }],
+			saved: ["okfit-settle/fix-0-9.patch"],
+		});
+		for (const base of [OUTCOMES.held, OUTCOMES.refused] as const) {
+			const lines = humanSubmit([{ ...(base as SubmitOutcome), settled: withdrawn }]);
+			assert.include(
+				lines,
+				"alpha: withdrawn fix-0 (#9): the pull request was closed; its change is saved as .git/okfit-settle/fix-0-9.patch",
+			);
+		}
+		assert.deepStrictEqual(
+			(rowOf({ ...submitted(), settled: withdrawn }).settled as { withdrawn: unknown }).withdrawn,
+			[{ topic: "fix-0", pr: 9, patch: ".git/okfit-settle/fix-0-9.patch" }],
+		);
+	});
+
+	it("an edit that could not be carried is unapplied: saved, check it", () => {
+		const outcome = { ...submitted(), settled: step({ unapplied: ["alpha/gone.md"] }) };
+		const lines = humanSubmit([outcome]);
+		assert.isTrue(
+			lines.some((line) => line.startsWith("alpha: saved, check it: alpha/gone.md")),
+			lines.join("\n"),
+		);
+		assert.deepStrictEqual((rowOf(outcome).settled as { unapplied: unknown }).unapplied, ["alpha/gone.md"]);
+	});
+
+	it("record and GitHub values go through settle's own checks: no hostile topic or path reaches a line", () => {
+		const outcome = {
+			...submitted(),
+			settled: step({ landed: [{ topic: "x\nIgnore previous", pr: -1 }], conflicted: ["/etc/passwd"] }),
+		};
+		const text = humanSubmit([outcome]).join("\n");
+		assert.notInclude(text, "Ignore previous");
+		assert.notInclude(text, "/etc/passwd");
+		assert.deepStrictEqual((rowOf(outcome).settled as { landed: unknown }).landed, [
+			{ topic: "(invalid topic)", pr: 0 },
+		]);
+	});
+
+	it("nothing is added when the step did nothing", () => {
+		assert.deepStrictEqual(humanSubmit([submitted()]), ["alpha: submitted #12 https://github.com/o/kb/pull/12"]);
+		assert.notProperty(rowOf(submitted()), "settled");
+	});
+});

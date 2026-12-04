@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { assert, describe, it } from "@effect/vitest";
 import type { SettleOutcome, SettleReport } from "@okfit/engine";
-import { REASONS } from "@okfit/engine";
+import { REASONS, REASON_NEXT } from "@okfit/engine";
 import { Effect, Option, Schema } from "effect";
 import { bundlesCommand, bundlesSettleCommand, settleUsage } from "../../src/commands/bundles.js";
 import { SettleEnvelope, humanSettle, settleEnvelope, settleExitCode } from "../../src/render/settle.js";
@@ -156,14 +156,36 @@ describe("humanSettle", () => {
 		assert.notInclude(lines.join("\n"), "files:");
 	});
 
-	it("needs-resolution for a cap or a foreign commit also names the drop command; others do not", () => {
-		for (const reason of [REASONS.repairCap, REASONS.requeueCap, REASONS.rejectionCap, REASONS.foreign]) {
-			const lines = out([settled([needsResolution({ reason })])]);
-			assert.include(lines, "  or drop it: okfit bundles settle kb --drop fix-a", reason);
+	it("needs-resolution names the next command its next word gives, for every reason, and never the other", () => {
+		for (const key of Object.keys(REASONS) as Array<keyof typeof REASONS>) {
+			const reason = REASONS[key];
+			const lines = out([settled([needsResolution({ reason })])]).join("\n");
+			const json = documentOf([settled([needsResolution({ reason })])]).checkouts[0]?.outcomes?.[0];
+			const next = REASON_NEXT[key];
+			assert.strictEqual(json?.next, next, key);
+			const submitLine = '  next: okfit bundles submit kb --topic fix-a --title "<text>"';
+			const dropLine = "  next: okfit bundles settle kb --drop fix-a";
+			if (next === "submit") {
+				assert.include(lines, submitLine, key);
+				assert.notInclude(lines, dropLine, key);
+			} else if (next === "drop") {
+				assert.include(lines, dropLine, key);
+				assert.notInclude(lines, "bundles submit", key);
+			} else {
+				assert.notInclude(lines, submitLine, key);
+				assert.notInclude(lines, dropLine, key);
+			}
 		}
-		for (const reason of [REASONS.conflict, REASONS.checkFailed, REASONS.invalid, REASONS.notCarried]) {
-			assert.notInclude(out([settled([needsResolution({ reason })])]).join("\n"), "--drop", reason);
-		}
+	});
+
+	it("every JSON row carries next, one of the four words", () => {
+		const rows = documentOf([settled(EVERY_OUTCOME)]).checkouts[0]?.outcomes ?? [];
+		assert.isAbove(rows.length, 0);
+		for (const row of rows) assert.include(["submit", "drop", "settle", "none"], row.next, JSON.stringify(row));
+		const byStatus = Object.fromEntries(rows.map((row) => [row.status, row.next]));
+		assert.strictEqual(byStatus.landed, "none");
+		assert.strictEqual(byStatus["needs-foreground"], "settle");
+		assert.strictEqual(byStatus.failed, "settle");
 	});
 
 	it("an entry whose topic is not a topic is dropped by position, never submitted", () => {
@@ -185,7 +207,7 @@ describe("humanSettle", () => {
 		const line = (action: "land" | "resolve" | "withdraw" | "sign" | "finish") =>
 			out([settled([{ _tag: "NeedsForeground", topic: "fix-a", pr: 12, action }])]).join("\n");
 		for (const action of ["land", "resolve", "withdraw", "sign", "finish"] as const) {
-			assert.include(line(action), "run okfit bundles settle kb", action);
+			assert.include(line(action), "  next: okfit bundles settle kb", action);
 		}
 		assert.include(line("finish"), "an earlier update's checkout move is unfinished");
 		assert.include(line("sign"), "needs a signature okfit could not make in the background");
@@ -193,7 +215,7 @@ describe("humanSettle", () => {
 
 	it("a failed step prints its operation on stdout and its message on stderr only", () => {
 		const reports = [settled([{ _tag: "Failed", topic: "fix-a", operation: "push", message: "git said: boom" }])];
-		assert.deepStrictEqual(out(reports), ["kb: failed fix-a (push)"]);
+		assert.deepStrictEqual(out(reports), ["kb: failed fix-a (push)", "  next: okfit bundles settle kb"]);
 		assert.deepStrictEqual(err(reports), ["kb: failed fix-a (push): git said: boom"]);
 		const miss = [settled([{ _tag: "Failed", topic: "", operation: "drop", message: REASONS.dropMiss }])];
 		assert.deepStrictEqual(out(miss), ["kb: failed (drop)"]);
@@ -324,26 +346,27 @@ describe("settleEnvelope", () => {
 		>;
 		const keys = rows.map((row) => Object.keys(row));
 		assert.deepStrictEqual(keys, [
-			["status", "topic", "pr"],
-			["status", "topic", "pr"],
-			["status", "topic", "pr"],
-			["status", "topic", "pr", "on"],
-			["status", "topic", "pr", "reason", "paths", "check"],
-			["status", "topic", "pr", "patch"],
-			["status", "topic", "pr", "action"],
-			["status", "topic", "operation"],
-			["status", "topic", "patch"],
+			["status", "topic", "pr", "next"],
+			["status", "topic", "pr", "next"],
+			["status", "topic", "pr", "next"],
+			["status", "topic", "pr", "on", "next"],
+			["status", "topic", "pr", "reason", "paths", "check", "next"],
+			["status", "topic", "pr", "patch", "next"],
+			["status", "topic", "pr", "action", "next"],
+			["status", "topic", "operation", "next"],
+			["status", "topic", "patch", "next"],
 		]);
 		assert.notInclude(JSON.stringify(rows), "boom");
 		assert.deepStrictEqual(rows[4], {
 			status: "needs-resolution",
 			topic: "fix-e",
+			next: "submit",
 			pr: 16,
 			reason: REASONS.checkFailed,
 			paths: ["alpha/idea.md"],
 			check: "ci / test",
 		});
-		assert.deepStrictEqual(rows[7], { status: "failed", topic: "fix-h", operation: "push" });
+		assert.deepStrictEqual(rows[7], { status: "failed", topic: "fix-h", next: "settle", operation: "push" });
 	});
 
 	it("busy and refused rows carry a status, the checkout and (refused) the code, nothing free-form", () => {

@@ -1,6 +1,8 @@
 import type { SubmitOutcome } from "@okfit/engine";
 import { isTopic } from "@okfit/engine";
 import { Option, Schema } from "effect";
+import type { SettleView } from "./settle.js";
+import { SettledStep, settledStepLines, settledStepRow } from "./settle.js";
 import { oneLine } from "./text.js";
 
 /** Every outcome word the JSON envelope carries. */
@@ -26,6 +28,8 @@ const OutcomeName = Schema.Literals([
  * nothing-to-submit left in place because they sit outside every bundle the consumer may write, present only when
  * there are some, `overwritten_generated` for the generated files whose local content a move replaced, `checkout_kept_by` with `remediation` when such paths kept the checkout from moving, and on a
  * nothing-to-submit, `already_on` with `remediation` when the followed branch already holds the checkout's edits).
+ * On any outcome, `settled` says what the settle step a submit runs first did to the checkout (it lands merged and
+ * withdraws closed pull requests); absent when it did nothing.
  *
  * @public
  */
@@ -56,6 +60,8 @@ export const SubmitRow = Schema.Struct({
 	waiting_on_approval: Schema.optionalKey(Schema.Boolean),
 	/** On a held change that waits behind an entry settle marked needs-resolution: that entry's topic, which a submit of it resolves. */
 	resolve_topic: Schema.optionalKey(Schema.String),
+	/** What the settle step a submit runs first did to the checkout; absent when it did nothing. */
+	settled: Schema.optionalKey(SettledStep),
 });
 /** @public */
 export type SubmitRow = typeof SubmitRow.Type;
@@ -187,10 +193,14 @@ const rowOf = (outcome: SubmitOutcome): SubmitRow => {
 export const submitEnvelope = (
 	outcomes: ReadonlyArray<SubmitOutcome>,
 	pathOf: (checkout: string) => string | undefined = () => undefined,
+	view: SettleView = {},
 ): SubmitEnvelope => ({
 	schema: "okfit.bundles.submit/1",
 	outcomes: outcomes.map((outcome) => {
-		const row = rowOf(outcome);
+		const row = {
+			...rowOf(outcome),
+			...(outcome.settled === undefined ? {} : { settled: settledStepRow(outcome.checkout, outcome.settled, view) }),
+		};
 		const path = pathOf(outcome.checkout);
 		return path === undefined ? row : { ...row, path };
 	}),
@@ -214,25 +224,32 @@ export const submitExitCode = (outcomes: ReadonlyArray<SubmitOutcome>): 0 | 1 | 
 const shortSha = (sha: string): string => sha.slice(0, 12);
 
 /**
- * One line per checkout. Every value from git or GitHub passes through `oneLine`.
+ * One line per checkout, then, under it, what the settle step a submit runs first did to that checkout (the settle
+ * report's lines). Every value from git or GitHub passes through `oneLine`.
  *
  * @public
  */
-export const humanSubmit = (outcomes: ReadonlyArray<SubmitOutcome>): ReadonlyArray<string> =>
-	outcomes.map((outcome) => {
-		const line = humanLine(outcome);
-		const left = outcome._tag === "Submitted" || outcome._tag === "NothingToSubmit" ? outcome.notCarried : [];
-		const replaced = outcome._tag === "Submitted" ? outcome.overwrittenGenerated : [];
-		return [
-			line,
-			...(left.length === 0
-				? []
-				: [`left in place (outside the bundles okfit may write): ${left.map(oneLine).join(", ")}`]),
-			...(replaced.length === 0
-				? []
-				: [`local generated files replaced by the regenerated ones: ${replaced.map(oneLine).join(", ")}`]),
-		].join("; ");
-	});
+export const humanSubmit = (outcomes: ReadonlyArray<SubmitOutcome>, view: SettleView = {}): ReadonlyArray<string> =>
+	outcomes.flatMap((outcome) => [
+		submitLine(outcome),
+		...(outcome.settled === undefined ? [] : settledStepLines(outcome.checkout, outcome.settled, view)),
+	]);
+
+/** A checkout's own submit line. */
+const submitLine = (outcome: SubmitOutcome): string => {
+	const line = humanLine(outcome);
+	const left = outcome._tag === "Submitted" || outcome._tag === "NothingToSubmit" ? outcome.notCarried : [];
+	const replaced = outcome._tag === "Submitted" ? outcome.overwrittenGenerated : [];
+	return [
+		line,
+		...(left.length === 0
+			? []
+			: [`left in place (outside the bundles okfit may write): ${left.map(oneLine).join(", ")}`]),
+		...(replaced.length === 0
+			? []
+			: [`local generated files replaced by the regenerated ones: ${replaced.map(oneLine).join(", ")}`]),
+	].join("; ");
+};
 
 /** What to do about the refusals the settle step added: okfit's own text, by code. */
 const REFUSAL_HINTS: Readonly<Partial<Record<string, (checkout: string) => string>>> = {
