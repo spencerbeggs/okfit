@@ -1,5 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
 import { SERVER_INSTRUCTIONS } from "../src/index.js";
+import { BundleRefusalMembers } from "../src/internal/bundleRefusal.js";
 
 /**
  * What the instructions string must tell an agent about the bundle set, in the order the design gives it. The identity
@@ -20,16 +21,10 @@ describe("SERVER_INSTRUCTIONS", () => {
 	});
 
 	it("names every refusal tag and says the own bundle's absence is an isError refusal", () => {
-		for (const tag of [
-			"BundleRequired",
-			"UnknownBundle",
-			"BundleNotMounted",
-			"BundleInvalid",
-			"NoBundles",
-			"ConflictingInputs",
-		]) {
-			at(tag);
-		}
+		// The source of truth: every member of the refusal union, so a tag added there must be documented here.
+		const tags = BundleRefusalMembers.map((member) => member.fields._tag.literal);
+		assert.isAbove(tags.length, 0);
+		for (const tag of tags) at(tag);
 		at("okfit init");
 	});
 

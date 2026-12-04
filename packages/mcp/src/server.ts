@@ -82,7 +82,7 @@ export const SERVER_INSTRUCTIONS: string = [
 	"checked just before its atomic write (refused as data when it is a link, links out or changed since the plan; nothing is written through a link) and the write is confined to the bundle root, which refuses a link that appears before the write's last check, though a link swapped in between that last check and the rename call can still redirect the rename.",
 	"A failed write is isError and names the files already written; nothing is rolled back.",
 	"Start with describe_vocabulary to learn the concept types and tags the bundle's config declares, then",
-	"list_concepts to find ids; get_concept, concept_neighbors, stale_report and validate_bundle take those ids.",
+	"list_concepts to find ids; get_concept and concept_neighbors take those ids.",
 	"Concept ids are bundle-relative paths without the .md extension (for example decisions/cli-exit-codes), and there are no qualified ids: name the bundle with bundle. concept_neighbors lists a link into another bundle in cross_bundle and does not follow it; call again with that bundle.",
 	"Every successful tools/call result carries the typed payload in structuredContent and a JSON rendering in",
 	"content[0].text. An id that names no concept is not a failed call: get_concept and concept_neighbors answer",
