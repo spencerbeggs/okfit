@@ -3,3 +3,7 @@ profile = "none"
 
 [types.Decision]
 description = "A choice and why it was made."
+
+[references.infra]
+repo = "acme/knowledge"
+path = "infra"

@@ -1,18 +1,30 @@
-import { Derive } from "@okfit/core";
-import { signalFor, toTrustDrift } from "@okfit/engine";
-import { DateTime, Effect } from "effect";
+import { ErrorText } from "@effected/kit";
+import { ToolRefusal } from "@effected/mcp-kit";
+import { Derive, OkfVersion } from "@okfit/core";
+import type { Distribution } from "@okfit/engine";
+import {
+	collect,
+	describeBundle,
+	runStale,
+	setDiagnostics,
+	signalFor,
+	staleSetEnvelope,
+	toTrustDrift,
+} from "@okfit/engine";
+import { DateTime, Effect, Option } from "effect";
 import { Tool } from "effect/ai";
 import { McpToolError } from "../errors.js";
-import { isBundleRefusal } from "../internal/bundleRefusal.js";
+import { conflictingInputs, isBundleRefusal } from "../internal/bundleRefusal.js";
 import { resolveNow } from "../internal/resolveNow.js";
-import { loadContext } from "../internal/servedSet.js";
+import { loadContext, resolveSet } from "../internal/servedSet.js";
 import { toolSignals } from "../internal/toolSignals.js";
 import { toConceptSummary } from "../schema/ConceptSummary.js";
 import type { StaleReportParams } from "../schema/tools.js";
 import { StaleReportParams as Params, StaleReportSuccess } from "../schema/tools.js";
+import { MCP_VERSION } from "../version.js";
 
 const DESCRIPTION =
-	"Lists every stale or drifted concept. items: stale_after passed, each with its summary, the date and whole days past. malformed: concepts whose stale_after cannot be read (never fresh), as written. drifted: human-verified concepts whose content changed since (or was never bound), with the reason and last editor. Uses the current time unless now is given (ISO-8601 with an explicit offset).";
+	"Lists stale or drifted concepts of one bundle (bundle, default the project's own), or with all: true of every bundle in `okfit stale --format json`'s shape. items: stale_after passed. malformed: stale_after unreadable. drifted: human-verified, content changed since. now: ISO-8601 with an offset, default the current time.";
 
 /**
  * No `dependencies`: since Effect 4.1 a declared dependency becomes a
@@ -33,9 +45,62 @@ export const staleReport = Tool.make("stale_report", {
 	.annotate(Tool.Idempotent, true)
 	.annotate(Tool.OpenWorld, false);
 
-/** @public */
-export const handleStaleReport = (projectRoot: string, params: StaleReportParams) =>
+/**
+ * The set's stale report: `okfit stale --format json`'s envelope over every present bundle, each item and malformed
+ * value naming its bundle, plus the findings of the set itself. A bundle that fails to load is a refused call naming it.
+ */
+const staleSet = (projectRoot: string, params: StaleReportParams, distribution: Distribution | undefined) =>
 	Effect.gen(function* () {
+		const set = yield* resolveSet(projectRoot);
+		const now = yield* resolveNow(params.now);
+		const ran = yield* Effect.forEach(
+			set.bundles.filter((entry) => entry.state === "present"),
+			(entry) =>
+				runStale({ root: entry.root, now }).pipe(
+					Effect.map((result) => ({ entry, result })),
+					Effect.mapError((cause) =>
+						ToolRefusal.refuse(`bundle "${entry.name}": ${ErrorText.describe(cause)}`, {
+							hint: `The bundle root "${entry.root}" could not be read; check the checkout holding bundle "${entry.name}".`,
+						}),
+					),
+				),
+		);
+		// One bundle in the set: its root, profile and OKF version, as for a single-bundle project.
+		const [sole] = set.bundles.length === 1 ? set.bundles : [];
+		const soleLoaded = ran.find((r) => r.entry === sole)?.result.bundle;
+		const envelope = staleSetEnvelope({
+			okfitVersion: MCP_VERSION,
+			producer: "@okfit/mcp",
+			okfVersion: soleLoaded === undefined ? null : Option.getOrNull(OkfVersion.declared(soleLoaded)),
+			root: sole === undefined ? set.projectRoot : sole.root,
+			profile:
+				sole === undefined || soleLoaded === undefined
+					? null
+					: Option.match(sole.profile, { onNone: () => null, onSome: (p) => p.name }),
+			now,
+			perBundle: ran.map(({ entry, result }) => ({
+				bundle: entry.name,
+				concepts: result.bundle.concepts.size,
+				items: result.items,
+				malformed: result.malformed,
+			})),
+			bundles: set.bundles.map((entry) =>
+				describeBundle(set.projectRoot, entry, ran.find((r) => r.entry === entry)?.result.bundle),
+			),
+			configSources: set.sources,
+			// exactOptionalPropertyTypes: omit the key rather than set it to undefined.
+			...(distribution === undefined ? {} : { distribution }),
+		});
+		return { ...envelope, ...setDiagnostics(collect([], set.issues, [])) };
+	});
+
+/** @public */
+export const handleStaleReport = (projectRoot: string, params: StaleReportParams, distribution?: Distribution) =>
+	Effect.gen(function* () {
+		if (params.all === true) {
+			if (params.bundle !== undefined) return conflictingInputs(["all", "bundle"]);
+			return yield* staleSet(projectRoot, params, distribution);
+		}
 		const ctx = yield* loadContext(projectRoot, params.bundle);
 		if (isBundleRefusal(ctx)) return ctx;
 		const now = yield* resolveNow(params.now);

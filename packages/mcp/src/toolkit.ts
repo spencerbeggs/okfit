@@ -45,9 +45,8 @@ export type ToolServices = FileSystem.FileSystem | Path.Path | AppDirs | Xdg | D
 /**
  * The handler layer. `projectRoot` is closed over from the bin (N-21);
  * the bundle itself reloads on every call inside each handler (N-9).
- * `distribution` (okfit #137) is whatever `ServerLayer` was given -- only
- * `validate_bundle` renders a `JsonEnvelope`, so it is the only handler
- * that needs it.
+ * `distribution` (okfit #137) is whatever `ServerLayer` was given -- the two
+ * handlers that render the CLI's envelope, `validate_bundle` and `stale_report` with `all`, need it.
  *
  * The {@link ToolServices} are captured once, when this layer builds, and
  * provided to every call. Since Effect 4.1 a tool's declared `dependencies`
@@ -70,7 +69,7 @@ export const ToolsLayer = (projectRoot: string, distribution?: Distribution) =>
 				list_concepts: (params) => provide(handleListConcepts(projectRoot, params)),
 				get_concept: (params) => provide(handleGetConcept(projectRoot, params)),
 				concept_neighbors: (params) => provide(handleConceptNeighbors(projectRoot, params)),
-				stale_report: (params) => provide(handleStaleReport(projectRoot, params)),
+				stale_report: (params) => provide(handleStaleReport(projectRoot, params, distribution)),
 				validate_bundle: (params) => provide(handleValidateBundle(projectRoot, params, distribution)),
 				apply_migration_fixes: (params) => provide(handleApplyMigrationFixes(projectRoot, params, lock)),
 			};

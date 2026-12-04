@@ -1,28 +1,19 @@
+import { ErrorText } from "@effected/kit";
 import { ToolRefusal } from "@effected/mcp-kit";
-import { OkfVersion } from "@okfit/core";
 import type { Distribution } from "@okfit/engine";
-import {
-	DocumentPathError,
-	JsonEnvelope,
-	collect,
-	forDiagnostics,
-	json,
-	provideDocuments,
-	repositoryTrustFor,
-	run,
-} from "@okfit/engine";
-import { Effect, Option } from "effect";
+import { DocumentPathError, collectSet, forDiagnostics, provideDocuments, runSet, setEnvelope } from "@okfit/engine";
+import { Effect } from "effect";
 import { Tool } from "effect/ai";
 import { McpToolError } from "../errors.js";
-import { isBundleRefusal, toToolRefusal } from "../internal/bundleRefusal.js";
+import { conflictingInputs, isBundleRefusal } from "../internal/bundleRefusal.js";
 import { resolveNow } from "../internal/resolveNow.js";
 import { resolveSet, selectEntry } from "../internal/servedSet.js";
 import type { ValidateBundleParams } from "../schema/tools.js";
-import { ValidateBundleParams as Params } from "../schema/tools.js";
+import { ValidateBundleParams as Params, ValidateBundleSuccess } from "../schema/tools.js";
 import { MCP_VERSION } from "../version.js";
 
 const DESCRIPTION =
-	"Returns the report `okfit validate --format json` prints, unchanged: each diagnostic's file, code, severity, message and range, the summary counts and the CLI's exit code. Call it after editing any concept file. Optional target \"0.3\" adds migrate diagnostics (never in exit_code). Optional documents: [{ path, text }] (bundle-relative) stand in for disk, a new file included; nothing is written.";
+	'Returns the report `okfit validate --format json` prints: each diagnostic, the summary, the exit code and a bundles array. bundle picks the bundle (default the project\'s own); all: true reports every bundle, each finding naming its bundle (not with bundle or documents). target "0.3" adds migrate diagnostics. documents: [{ path, text }] stand in for disk (nothing is written).';
 
 /**
  * No `dependencies`: since Effect 4.1 a declared dependency becomes a
@@ -42,7 +33,7 @@ const DESCRIPTION =
 export const validateBundle = Tool.make("validate_bundle", {
 	description: DESCRIPTION,
 	parameters: Params,
-	success: JsonEnvelope,
+	success: ValidateBundleSuccess,
 	failure: McpToolError,
 })
 	.annotate(Tool.Title, "Validate the bundle")
@@ -51,44 +42,42 @@ export const validateBundle = Tool.make("validate_bundle", {
 	.annotate(Tool.OpenWorld, false);
 
 /**
- * This tool does not call `loadContext`: `run()` calls `Bundle.load`
- * itself (`packages/engine/src/validate/run.ts:52-56`), so routing through
- * `loadContext` would load the bundle twice. It resolves the set and selects
- * the default bundle, and keeps its root, `config` **and** `profile` --
- * `run()` needs the profile. It has no `bundle` input yet, so a refusal to
- * choose one is a refused call. `success` is `JsonEnvelope`, imported from `@okfit/engine` and used
- * verbatim (N-35's own carve-out: data reuse, not envelope reuse);
- * `JsonErrorEnvelope` is never returned — that is the CLI's stdout
- * convention for an exit-3 infrastructure failure, and here that failure is
- * a typed `McpToolError` instead, so `forDiagnostics`' `0 | 1 | 2` result is
- * always reachable. `okfitVersion` is `MCP_VERSION`, not `CLI_VERSION`
- * (J-2): the field names the package that produced the report, and
- * `producer` says which package that is so a reader comparing this report
- * with `okfit validate --format json` does not read the two versions as
- * drift (okfit #75). `distribution` is whatever `ServerLayer` was given
- * (okfit #137) -- `null` unless the launching bin came through
- * `@okfit/plugin`.
+ * Resolves the set and runs the engine's `runSet` over the one chosen bundle (or, with `all`, every bundle of the set),
+ * as the CLI's `validate` does, so the references into the other bundles are checked and every finding reads as the
+ * CLI's does. The envelope is the engine's `setEnvelope` over `collectSet`, the one builder the CLI's `--format json`
+ * calls too. A selection the set cannot answer is a refusal envelope on the success channel; the project's own bundle
+ * declared but absent, a config that will not load and a bundle that fails to load stay a `ToolRefusal`. `success` is
+ * `JsonEnvelope`, imported from `@okfit/engine` and used verbatim (N-35's own carve-out: data reuse, not envelope
+ * reuse); `JsonErrorEnvelope` is never returned -- that is the CLI's stdout convention for an exit-3 infrastructure
+ * failure, and here that failure is a typed `McpToolError` instead, so `forDiagnostics`' `0 | 1 | 2` result is always
+ * reachable. `okfitVersion` is `MCP_VERSION`, not `CLI_VERSION` (J-2): the field names the package that produced the
+ * report, and `producer` says which package that is so a reader comparing this report with `okfit validate --format
+ * json` does not read the two versions as drift (okfit #75). `distribution` is whatever `ServerLayer` was given
+ * (okfit #137) -- `null` unless the launching bin came through `@okfit/plugin`. A bundle named alone is `named`, so the
+ * findings of the set itself are left out, as for `okfit validate --bundle`.
  *
  * @public
  */
 export const handleValidateBundle = (projectRoot: string, params: ValidateBundleParams, distribution?: Distribution) =>
 	Effect.gen(function* () {
-		// The entry says which declared checkout (if any) holds the bundle: the git trust its reads run under.
-		const entry = yield* selectEntry(yield* resolveSet(projectRoot), undefined);
-		if (isBundleRefusal(entry)) return yield* toToolRefusal(entry);
+		const all = params.all === true;
+		if (all && params.bundle !== undefined) return conflictingInputs(["all", "bundle"]);
+		if (all && params.documents !== undefined) return conflictingInputs(["all", "documents"]);
+		const set = yield* resolveSet(projectRoot);
+		// The entry says which declared checkout (if any) holds the bundle: the git trust `runSet` reads it under.
+		const chosen = all ? undefined : yield* selectEntry(set, params.bundle);
+		if (chosen !== undefined && isBundleRefusal(chosen)) return chosen;
+		const bundles = chosen === undefined ? set.bundles : [chosen];
 		const now = yield* resolveNow(params.now);
-		const result = yield* run({
-			root: entry.root,
-			projectRoot: entry.projectRoot,
-			config: entry.config,
-			profile: entry.profile,
+		const nameOf = (root: string) => set.bundles.find((entry) => entry.root === root)?.name;
+		const result = yield* runSet({
+			set,
+			bundles,
 			now,
-			configPath: entry.configPath,
 			// exactOptionalPropertyTypes: omit the key rather than set it to undefined.
 			...(params.target === undefined ? {} : { target: params.target }),
 		}).pipe(
-			repositoryTrustFor(entry),
-			provideDocuments(entry.root, params.documents ?? []),
+			provideDocuments(chosen === undefined ? set.projectRoot : chosen.root, params.documents ?? []),
 			Effect.mapError((cause) => {
 				if (cause instanceof DocumentPathError) {
 					const remediation = {
@@ -96,28 +85,31 @@ export const handleValidateBundle = (projectRoot: string, params: ValidateBundle
 					};
 					return ToolRefusal.refuse(cause.message, remediation);
 				}
+				// A bundle that fails to load names its root; say which bundle that is.
+				const root = "root" in cause && typeof cause.root === "string" ? cause.root : undefined;
+				const name = root === undefined ? undefined : nameOf(root);
 				const remediation = {
-					hint: `The bundle root "${entry.root}" does not exist or could not be read; check the config's [bundle].path, or run \`okfit init\`.`,
+					hint:
+						root === undefined
+							? "Call the tool again; if it keeps failing, check the project's config and the bundle's files."
+							: `The bundle root "${root}" does not exist or could not be read; check the config's [bundle].path, or run \`okfit init\`, or the checkout holding the bundle.`,
 				};
-				return ToolRefusal.refuse(cause.message, remediation);
+				return ToolRefusal.refuse(
+					name === undefined ? ErrorText.describe(cause) : `bundle "${name}": ${ErrorText.describe(cause)}`,
+					remediation,
+				);
 			}),
 		);
-		const diagnostics = collect(
-			result.report.conformance,
-			result.report.lint,
-			result.profileDiagnostics,
-			result.migration,
-		);
-		const code = forDiagnostics(diagnostics);
-		return json({
+		// Naming one bundle asks about that bundle only, so the findings of the set itself are left out.
+		const collected = collectSet({ ...result, issues: all ? result.issues : [] });
+		return setEnvelope({
 			okfitVersion: MCP_VERSION,
 			producer: "@okfit/mcp",
-			okfVersion: Option.getOrNull(OkfVersion.declared(result.bundle)),
-			root: entry.root,
-			profile: Option.match(entry.profile, { onNone: () => null, onSome: (profile) => profile.name }),
-			exitCode: code,
-			concepts: result.bundle.concepts.size,
-			diagnostics,
+			set,
+			result,
+			collected,
+			diagnostics: collected.diagnostics,
+			exitCode: forDiagnostics(collected.diagnostics),
 			// exactOptionalPropertyTypes: omit the key rather than set it to undefined.
 			...(params.target === undefined ? {} : { target: params.target }),
 			...(distribution === undefined ? {} : { distribution }),

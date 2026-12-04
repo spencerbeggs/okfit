@@ -1,6 +1,6 @@
 import { ToolOutcome } from "@effected/mcp-kit";
 import { DerivedStatus, GraphNodeKind, OKF_SPEC_VERSION, Staleness } from "@okfit/core";
-import { ContextTag, ContextType, JsonFixes, TrustDrift } from "@okfit/engine";
+import { ContextTag, ContextType, JsonEnvelope, JsonFixes, StaleEnvelope, TrustDrift } from "@okfit/engine";
 import { DriftReason, ProfileKeys } from "@okfit/profiles";
 import { Schema } from "effect";
 import { BundleRefusalMembers } from "../internal/bundleRefusal.js";
@@ -39,6 +39,14 @@ export type DocsPreset = typeof DocsPreset.Type;
 const BundleParam = Schema.optionalKey(
 	Schema.String.annotate({
 		description: "A bundle name from list_bundles; default the project's own bundle, or the only present one",
+	}),
+);
+
+/** `all`: report over every bundle of the set instead of one. */
+const AllParam = Schema.optionalKey(
+	Schema.Boolean.annotate({
+		description:
+			"true reports over every bundle of the set as `okfit` prints it for the set; it cannot be combined with bundle or documents",
 	}),
 );
 
@@ -200,8 +208,12 @@ export const ConceptNeighborsSuccess = ToolOutcome.envelope(ConceptNeighborsFoun
 /** @public */
 export type ConceptNeighborsSuccess = typeof ConceptNeighborsSuccess.Type;
 
-/** `stale_report`'s arguments: the bundle, and an optional ISO instant decoded in the handler (J-5). @public */
-export const StaleReportParams = Schema.Struct({ bundle: BundleParam, now: NowParam });
+/**
+ * `stale_report`'s arguments: the bundle or `all` of them, and an optional ISO instant decoded in the handler (J-5).
+ *
+ * @public
+ */
+export const StaleReportParams = Schema.Struct({ bundle: BundleParam, all: AllParam, now: NowParam });
 /** @public */
 export type StaleReportParams = typeof StaleReportParams.Type;
 
@@ -230,10 +242,19 @@ export const StaleReportFound = Schema.Struct({
 /** @public */
 export type StaleReportFound = typeof StaleReportFound.Type;
 
-/** `stale_report`'s result: the report, or the refusal when no one bundle can be chosen. @public */
-export const StaleReportSuccess = ToolOutcome.envelope(StaleReportFound, BundleRefusalMembers, {
-	identifier: "BundleRefusal",
-});
+/**
+ * `stale_report`'s result: the report of one bundle, the set's envelope (`all: true`, the shape
+ * `okfit stale --format json` prints), or the refusal when no one bundle can be chosen.
+ *
+ * @public
+ */
+export const StaleReportSuccess = ToolOutcome.envelope(
+	Schema.Union([StaleReportFound, StaleEnvelope]),
+	BundleRefusalMembers,
+	{
+		identifier: "BundleRefusal",
+	},
+);
 /** @public */
 export type StaleReportSuccess = typeof StaleReportSuccess.Type;
 
@@ -243,12 +264,14 @@ export const ValidateBundleDocument = Schema.Struct({ path: Schema.String, text:
 export type ValidateBundleDocument = typeof ValidateBundleDocument.Type;
 
 /**
- * `validate_bundle`'s arguments: stale_report's `now`, an optional `target` OKF version, plus optional unsaved
- * `documents` (spec 4.5).
+ * `validate_bundle`'s arguments: the `bundle` or `all` of them, stale_report's `now`, an optional `target` OKF
+ * version, plus optional unsaved `documents` (spec 4.5).
  *
  * @public
  */
 export const ValidateBundleParams = Schema.Struct({
+	bundle: BundleParam,
+	all: AllParam,
 	now: NowParam,
 	target: Schema.optionalKey(
 		Schema.Literal(OKF_SPEC_VERSION).annotate({
@@ -260,6 +283,13 @@ export const ValidateBundleParams = Schema.Struct({
 });
 /** @public */
 export type ValidateBundleParams = typeof ValidateBundleParams.Type;
+
+/** `validate_bundle`'s result: the CLI's JSON report, or the refusal when no one bundle can be chosen. @public */
+export const ValidateBundleSuccess = ToolOutcome.envelope(JsonEnvelope, BundleRefusalMembers, {
+	identifier: "BundleRefusal",
+});
+/** @public */
+export type ValidateBundleSuccess = typeof ValidateBundleSuccess.Type;
 
 /**
  * `apply_migration_fixes`' arguments. No `documents` and no `now`: the fixes are planned over disk only, and the

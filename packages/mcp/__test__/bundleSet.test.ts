@@ -15,7 +15,7 @@ const scrub = (value: unknown, root: string): unknown => JSON.parse(JSON.stringi
 /** Two harnesses and a dozen tool calls each: past vitest's 5 s default when the suite runs in parallel. */
 const TWO_SERVERS_TIMEOUT = 30_000;
 
-const BUNDLE_INPUT_TOOLS = ["describe_vocabulary", "list_concepts", "get_concept", "stale_report"];
+const BUNDLE_INPUT_TOOLS = ["describe_vocabulary", "list_concepts", "get_concept", "stale_report", "validate_bundle"];
 
 const TOOL_CALLS: ReadonlyArray<readonly [string, Record<string, unknown>]> = [
 	["describe_vocabulary", {}],
@@ -42,9 +42,14 @@ describe("a project whose config also describes a bundle set", () => {
 					const expected = yield* plain.callTool(name, args);
 					const actual = yield* withSet.callTool(name, args);
 					assert.notOk(actual.isError, `${name} must not fail`);
+					// validate_bundle lists the config files it loaded, as the CLI's report does: the set's local file is one.
+					const same = (content: unknown) =>
+						name === "validate_bundle"
+							? { ...(content as Record<string, unknown>), config_sources: undefined }
+							: content;
 					assert.deepStrictEqual(
-						scrub(actual.structuredContent, setRoot),
-						scrub(expected.structuredContent, plainRoot),
+						scrub(same(actual.structuredContent), setRoot),
+						scrub(same(expected.structuredContent), plainRoot),
 						name,
 					);
 				}

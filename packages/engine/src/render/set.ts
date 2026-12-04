@@ -1,9 +1,13 @@
 import { PosixPath } from "@effected/walker";
+import type { LoadedBundle } from "@okfit/core";
 import { OkfVersion } from "@okfit/core";
 import { Option } from "effect";
+import type { BundleEntry, BundleSet } from "../config/set.js";
 import type { SetRunResult } from "../validate/runSet.js";
 import { diagnosticsOf } from "../validate/runSet.js";
-import type { JsonBundle } from "./json.js";
+import type { Distribution } from "./distribution.js";
+import type { JsonBundle, JsonEnvelope, JsonFixes } from "./json.js";
+import { json } from "./json.js";
 import type { RenderedDiagnostic } from "./sort.js";
 import { collect, sort } from "./sort.js";
 
@@ -21,24 +25,28 @@ export interface CollectedSet {
 	readonly concepts: number;
 }
 
-const describeBundle = (
-	result: SetRunResult,
-	run: SetRunResult["runs"][number],
-	concepts: number,
-	okfVersion: string | null,
+/**
+ * The `bundles` entry of one bundle: its name, path under `projectRoot`, access, state and declaration, and what is
+ * known of it once loaded. `loaded` is `undefined` for a bundle that was not loaded (`not-mounted` or `invalid`), which
+ * reports `concepts: 0` and `null` for `okf_version` and `profile`.
+ *
+ * @public
+ */
+export const describeBundle = (
+	projectRoot: string,
+	entry: BundleEntry,
+	loaded: LoadedBundle | undefined,
 ): JsonBundle => {
-	const { entry } = run;
-	const present = Option.isSome(run.result);
-	const path = PosixPath.relative(result.projectRoot, entry.root);
+	const path = PosixPath.relative(projectRoot, entry.root);
 	return {
 		name: entry.name,
 		path: path === "" ? "." : path,
 		access: entry.access,
 		state: entry.state,
 		declared_in: entry.declaredIn,
-		concepts,
-		okf_version: okfVersion,
-		profile: present ? Option.match(entry.profile, { onNone: () => null, onSome: (p) => p.name }) : null,
+		concepts: loaded === undefined ? 0 : loaded.concepts.size,
+		okf_version: loaded === undefined ? null : Option.getOrNull(OkfVersion.declared(loaded)),
+		profile: loaded === undefined ? null : Option.match(entry.profile, { onNone: () => null, onSome: (p) => p.name }),
 	};
 };
 
@@ -66,13 +74,57 @@ export const collectSet = (result: SetRunResult): CollectedSet => {
 				...collect(ran.report.conformance, ran.report.lint, ran.profileDiagnostics, ran.migration, entry.name),
 			);
 			concepts += ran.bundle.concepts.size;
-			bundles.push(
-				describeBundle(result, run, ran.bundle.concepts.size, Option.getOrNull(OkfVersion.declared(ran.bundle))),
-			);
+			bundles.push(describeBundle(result.projectRoot, entry, ran.bundle));
 		} else {
 			diagnostics.push(...collect([], diagnosticsOf(run), [], [], entry.name));
-			bundles.push(describeBundle(result, run, 0, null));
+			bundles.push(describeBundle(result.projectRoot, entry, undefined));
 		}
 	}
 	return { diagnostics: sort(diagnostics), bundles, concepts };
+};
+
+/**
+ * The JSON envelope of a run over a bundle set, built from the run, its {@link collectSet} pieces and the findings the
+ * caller settled on (`diagnostics`, which may be narrowed from `collected.diagnostics`, and the `exitCode` over them).
+ *
+ * @remarks
+ * One bundle in the run: its root, profile and OKF version, as for a single-bundle project; several (or none): the
+ * project root and nulls. `okfitVersion` and `producer` name the front end that built the report.
+ *
+ * @public
+ */
+export const setEnvelope = (input: {
+	readonly okfitVersion: string;
+	readonly producer: string;
+	readonly set: BundleSet;
+	readonly result: SetRunResult;
+	readonly collected: CollectedSet;
+	readonly diagnostics: ReadonlyArray<RenderedDiagnostic>;
+	readonly exitCode: 0 | 1 | 2;
+	readonly target?: string;
+	readonly fixes?: JsonFixes;
+	readonly distribution?: Distribution;
+}): JsonEnvelope => {
+	const { set, result, collected } = input;
+	const sole = result.runs.length === 1 ? result.runs[0] : undefined;
+	const soleResult = sole === undefined ? undefined : Option.getOrUndefined(sole.result);
+	return json({
+		okfitVersion: input.okfitVersion,
+		producer: input.producer,
+		okfVersion: soleResult === undefined ? null : Option.getOrNull(OkfVersion.declared(soleResult.bundle)),
+		root: sole === undefined ? set.projectRoot : sole.entry.root,
+		profile:
+			soleResult === undefined || sole === undefined
+				? null
+				: Option.match(sole.entry.profile, { onNone: () => null, onSome: (p) => p.name }),
+		exitCode: input.exitCode,
+		concepts: collected.concepts,
+		diagnostics: input.diagnostics,
+		bundles: collected.bundles,
+		configSources: set.sources,
+		// exactOptionalPropertyTypes: omit the key rather than set it to undefined.
+		...(input.target === undefined ? {} : { target: input.target }),
+		...(input.fixes === undefined ? {} : { fixes: input.fixes }),
+		...(input.distribution === undefined ? {} : { distribution: input.distribution }),
+	});
 };

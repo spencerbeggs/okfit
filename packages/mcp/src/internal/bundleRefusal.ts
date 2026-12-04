@@ -133,3 +133,17 @@ const notPresent = (entry: BundleEntry): BundleRefusalEnvelope => {
 		{ bundle: entry.name, checkout },
 	);
 };
+
+/**
+ * The refusal for a call whose inputs contradict each other (`all` with `bundle`, or with `documents`): `inputs` names
+ * them, in the order the message reads.
+ *
+ * @internal
+ */
+export const conflictingInputs = (inputs: readonly [string, string]): BundleRefusalEnvelope =>
+	failure(
+		"ConflictingInputs",
+		`${inputs[0]} and ${inputs[1]} cannot be combined in one call`,
+		{ hint: `Drop ${inputs[0]}, or drop ${inputs[1]}.` },
+		{ inputs },
+	);
