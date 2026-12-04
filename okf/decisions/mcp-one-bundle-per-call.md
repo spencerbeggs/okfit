@@ -7,7 +7,7 @@ tags:
 status: stable
 generated:
   by: okfit/claude-code
-  at: 2026-12-04T20:48:47Z
+  at: 2026-12-04T21:04:09Z
 sources:
   - resource: ../../packages/mcp/src/internal/servedSet.ts
     title: The per-call seam that resolves the set, chooses one bundle and loads it.
@@ -21,7 +21,7 @@ sources:
     title: SERVER_INSTRUCTIONS, the text served to clients.
 x-okfit-integrity:
   generated:
-    body: 8f2d6693f4af54bf
+    body: 4f5b53f4c182d43e
   verified:
     by: human:spencer
     at: 2026-12-04T20:26:35Z
@@ -101,9 +101,10 @@ one, so a deleted concept stays listed and answers `no readable concept file at
 **Text from another repository's files is plain before it reaches an answer.** An issue
 message, an error message or a finding that quotes a mounted bundle's config keys, paths
 or names goes through the engine's `plainLine` and the same 500-character cap as
-`purpose` (the project's own config and own bundle keep their lines and length, and a
-file name an agent passes back loses only line breaks, controls, bidi and TAG
-characters), so a hostile key cannot carry a bidi override, a TAG character or a line
+`purpose` (the project's own config and own bundle keep their lines and length; text of
+the set that cannot be attributed to the project is one plain line cut at 2000
+characters, and an id or path an agent passes back loses only line breaks,
+controls, bidi and TAG characters), so a hostile key cannot carry a bidi override, a TAG character or a line
 break into the agent's context. Concept text is not rewritten; the server instructions
 call it data.
 
