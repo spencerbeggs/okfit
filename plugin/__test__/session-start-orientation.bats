@@ -1004,7 +1004,7 @@ _full_envelope() {
 		assert_hook_exit 0
 		local ctx
 		ctx="$(context_text)"
-		[[ "$ctx" == *"How to work in this project (the okfit MCP server cannot serve it: it serves one bundle of the project's own, and this config has none or its own bundle is invalid; use the okfit CLI)"* ]]
+		[[ "$ctx" == *"How to work in this project (it has no usable bundle of its own, so a call names one: the okfit MCP tools take a bundle after list_bundles, and the okfit CLI works too):"* ]]
 		[[ "$ctx" == *'`okfit context --bundle <name> --format json`'* ]]
 		[[ "$ctx" == *'`okfit query list`, `okfit query get <id>`, `okfit query neighbors <id>`'* ]]
 		[[ "$ctx" == *'`okfit validate`'* ]]
@@ -1027,7 +1027,7 @@ _full_envelope() {
 		assert_hook_exit 0
 		local ctx
 		ctx="$(context_text)"
-		[[ "$ctx" == *"use the okfit CLI"* ]]
+		[[ "$ctx" == *"the okfit CLI works too"* ]]
 		[[ "$ctx" == *'`okfit query list`'* && "$ctx" == *'`okfit validate`'* ]]
 		[[ "$ctx" == *"- okf (invalid, read-write): okf"* ]]
 		[[ "$ctx" != *"describe_vocabulary"* && "$ctx" != *"okf://index"* && "$ctx" != *"mcp__plugin"* ]]

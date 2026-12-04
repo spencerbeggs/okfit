@@ -7,7 +7,7 @@ resource: ../../plugin/pluginfinity.config.ts
 status: stable
 generated:
   by: okfit/claude-code
-  at: 2026-12-04T18:25:28Z
+  at: 2026-12-04T18:38:15Z
 tags:
   - architecture
 verified:
@@ -35,7 +35,7 @@ verified:
     at: 2026-12-04T01:38:40Z
 x-okfit-integrity:
   generated:
-    body: 3601a615dfb66686
+    body: ee84971194c0d796
   verified:
     by: human:spencer
     at: 2026-12-04T01:38:40Z
@@ -86,14 +86,15 @@ checkouts, declared bundles, types, index, tags):
    library's `hook_tool_prefix` (Claude Code `mcp__plugin_okfit_mcp__<tool>`,
    Copilot `mcp-<tool>`), so the sentence is true on both builds, and says the
    tools may be deferred. **The MCP-versus-CLI rule**: the hook keys on the project's
-   own bundle (the MCP server itself now serves every bundle of the set, but the hook
-   does not yet tell an agent so), so when the envelope's `bundle_root` is null (a
+   own bundle, so when the envelope's `bundle_root` is null (a
    config with no bundle of its own, such as a knowledge repository's root, or an
-   own bundle that is `invalid`) the hook prints the CLI instead and says why:
+   own bundle that is `invalid`) it prints the CLI block, and its header says the
+   project has no usable bundle of its own, so a call names one: the MCP tools take
+   a `bundle` after `list_bundles`, and the CLI works too. The block's commands are the CLI's:
    `okfit context --bundle <name> --format json` for a bundle's vocabulary,
    `okfit query list`, `okfit query get <id>`, `okfit query neighbors <id>` to
    read, `okfit validate` after editing, `--bundle <name>` to pick one of
-   several bundles. No MCP tool name appears as an instruction there. The CLI block
+   several bundles. Apart from `list_bundles` in that header, no MCP tool name appears there. The CLI block
    is also printed when the project has a bundle of its own whose path the hook finds
    unusable (the read tools refuse it), with one of three sentences: the directory
    "does not exist" (and `okfit init` creates it; a dangling link counts as missing),

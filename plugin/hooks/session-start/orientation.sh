@@ -424,7 +424,7 @@ elif [ -n "$bundle_root" ]; then
 - To read: \`okfit query list\`, \`okfit query get <id>\`, \`okfit query neighbors <id>\`.
 - After editing, run \`okfit validate\`. Only a human verifies (\`okfit verify\`)."
 else
-	instructions="How to work in this project (the okfit MCP server cannot serve it: it serves one bundle of the project's own, and this config has none or its own bundle is invalid; use the okfit CLI):
+	instructions="How to work in this project (it has no usable bundle of its own, so a call names one: the okfit MCP tools take a bundle after list_bundles, and the okfit CLI works too):
 - Before writing or editing a concept, run \`okfit context --bundle <name> --format json\` for the bundle's types, required fields and authoring guidance.
 - To read: \`okfit query list\`, \`okfit query get <id>\`, \`okfit query neighbors <id>\`.
 - After editing, run \`okfit validate\`.
