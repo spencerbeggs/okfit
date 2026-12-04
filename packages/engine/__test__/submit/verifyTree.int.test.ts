@@ -1,3 +1,7 @@
+/**
+ * @module-tag int
+ */
+
 // verifyTree regenerates and validates a knowledge repository's worktree before a submit commits. The bundles it is
 // told about (`touched`) are bundle ROOT directories relative to the tree; the rest of the tree only reports notes.
 // The worktree is another repository's content, so the armed test names marker-writing programs outside the tree as

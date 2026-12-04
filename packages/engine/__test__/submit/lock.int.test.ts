@@ -1,3 +1,7 @@
+/**
+ * @module-tag int
+ */
+
 import { mkdir, readFile, stat, symlink, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { NodeServices } from "@effect/platform-node";

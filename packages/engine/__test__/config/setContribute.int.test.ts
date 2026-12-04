@@ -1,3 +1,7 @@
+/**
+ * @module-tag int
+ */
+
 import { symlink } from "node:fs/promises";
 import { join } from "node:path";
 import { assert, describe, it } from "@effect/vitest";

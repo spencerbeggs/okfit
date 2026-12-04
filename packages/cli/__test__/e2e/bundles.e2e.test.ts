@@ -1,3 +1,7 @@
+/**
+ * @module-tag e2e
+ */
+
 // `okfit bundles`, `bundles mount` and `bundles update` against the built bin, real git and `file://` remotes in
 // temp directories outside the repository, under an isolated git environment: no network, no host git config.
 

@@ -1,3 +1,7 @@
+/**
+ * @module-tag e2e
+ */
+
 // Acceptance suite for `okfit graph` (issue #17): same handler skeleton as
 // `okfit validate`/`okfit context`, diverging into `@okfit/engine`'s
 // `runGraph`. Spawns the built bin (K-43), never Command.run

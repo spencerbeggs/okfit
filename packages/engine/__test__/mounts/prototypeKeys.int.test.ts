@@ -1,3 +1,7 @@
+/**
+ * @module-tag int
+ */
+
 // A checkout named `constructor` or `prototype` is an ordinary checkout: declared in the project file, the local file
 // or both, it lists, filters by name, mounts and updates over real git and `file://` remotes (no network).
 

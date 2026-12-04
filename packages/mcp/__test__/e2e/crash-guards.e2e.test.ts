@@ -1,3 +1,7 @@
+/**
+ * @module-tag e2e
+ */
+
 import { NodeServices } from "@effect/platform-node";
 import { assert, describe, it } from "@effect/vitest";
 import { McpProcess } from "@effected/mcp-kit/testing";

@@ -1,3 +1,7 @@
+/**
+ * @module-tag int
+ */
+
 // A foreground settle whose checkout move stops at its switch, or just after it, leaves a checkout the next run
 // finishes: before the switch nothing in the checkout changed and the record still holds every entry; after it, the
 // commits the rebuild made were recorded (`built`) before the switch, so the next run never refuses them as strays.

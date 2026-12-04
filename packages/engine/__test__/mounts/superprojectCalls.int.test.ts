@@ -1,3 +1,7 @@
+/**
+ * @module-tag int
+ */
+
 // Which commands in the CONSUMER's repository descend into a nested repository and run its programs. okfit's own
 // superproject-side calls must all be on the quiet side; the descending ones are named here so the list is a fact, not
 // a memory.

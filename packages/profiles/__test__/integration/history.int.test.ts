@@ -1,3 +1,7 @@
+/**
+ * @module-tag int
+ */
+
 import { NodeServices } from "@effect/platform-node";
 import { afterAll, assert, beforeAll, describe, it } from "@effect/vitest";
 import { Effect } from "effect";

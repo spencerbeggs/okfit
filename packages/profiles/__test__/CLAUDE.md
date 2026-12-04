@@ -1,6 +1,6 @@
 # Test Directory
 
-This project uses `@vitest-agent/plugin` for test discovery. Tests live here in
+The root `vitest.config.ts` lists this package as a Vitest project. Tests live here in
 `__test__/`, not co-located in `src/`.
 
 ## Directory Structure
@@ -32,10 +32,11 @@ __test__/
 
 ## Rules
 
-- **Classification is by filename, not location.** `*.int.test.ts` is always
-  integration regardless of which directory it sits in. Everything else is a
-  unit test.
-- **`utils/` and `fixtures/` are excluded from test discovery.** Put shared
+- **A tag comes from the file, not its name.** A `*.e2e.test.ts` or
+  `*.int.test.ts` file starts with a `@module-tag e2e` or `@module-tag int`
+  comment. Without it the tests fall back to the five-second timeout and, for
+  e2e, lose the CI retries. Keep the suffix and the comment in step.
+- **`utils/` and `fixtures/` are excluded from the project's `include`.** Put shared
   helpers in `utils/` and static data in `fixtures/`.
 - **`__test__/utils/git.ts` is shared by the integration suites.** This is a
   recorded exception to the per-category `utils/` rule (P-36, Addendum item
@@ -66,9 +67,8 @@ __test__/
   Vitest project before any test file runs, so `GitHistory.layer` and
   `@effected/git`'s `Git.layer` — which inherit the ambient environment,
   unlike the fixture builder's own explicit per-call env — never read the
-  host's `~/.gitconfig` or a machine-wide system config either. Picked up
-  automatically by `@vitest-agent/plugin`'s `DefaultDiscoverStrategy` as a
-  package-root `vitest.setup.ts`; not under `src/` (P-16 is about
+  host's `~/.gitconfig` or a machine-wide system config either. The root
+  `vitest.config.ts` names it as this project's `setupFiles`; not under `src/` (P-16 is about
   `src/`'s own reads, not the test harness).
 - **`@effect/platform-node` is test-only (P-29).** Integration suites provide
   `Layer.mergeAll(Git.layer, GitHistory.layer).pipe(Layer.provideMerge(NodeServices.layer))`;

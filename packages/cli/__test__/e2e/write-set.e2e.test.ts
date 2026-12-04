@@ -1,3 +1,7 @@
+/**
+ * @module-tag e2e
+ */
+
 // The write commands over a bundle set (multi-bundle slice 1, task 10): `verify`, `mv`, `stale` and
 // `validate --fix` act on the one bundle that holds their target, and refuse a read-only one before any file changes.
 

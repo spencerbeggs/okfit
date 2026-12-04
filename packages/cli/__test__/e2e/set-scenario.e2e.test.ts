@@ -1,3 +1,7 @@
+/**
+ * @module-tag e2e
+ */
+
 // The end-to-end scenario of multi-bundle slice 1: a project with its own `[bundle]`, a checkout whose root config
 // discovers two bundles, and a local file adding a third. Spawns the built bin; each run builds its own temp copy.
 

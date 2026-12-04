@@ -1,3 +1,7 @@
+/**
+ * @module-tag int
+ */
+
 // The base a tree is built on is the followed branch's tip as just fetched, named by its full ref: a ref the checkout
 // plants under a name git's short-name lookup ranks higher (`refs/tags/origin/main`, `refs/heads/origin/main`,
 // `refs/origin/main`) must not become the base of a rebuild or of a submit.

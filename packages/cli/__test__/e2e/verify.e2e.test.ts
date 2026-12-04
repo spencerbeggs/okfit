@@ -1,3 +1,7 @@
+/**
+ * @module-tag e2e
+ */
+
 import { symlinkSync } from "node:fs";
 import { appendFile, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";

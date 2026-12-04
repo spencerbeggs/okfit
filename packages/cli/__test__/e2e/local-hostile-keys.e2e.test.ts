@@ -1,3 +1,7 @@
+/**
+ * @module-tag e2e
+ */
+
 // A local config file whose table names are prototype members (`__proto__`, `constructor`, ...) is ordinary data:
 // the run ends with a finding or a typed config error (a name the name pattern refuses, such as `__proto__`), never a crash, exactly as when the project file holds them.
 

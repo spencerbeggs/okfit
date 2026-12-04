@@ -1,3 +1,7 @@
+/**
+ * @module-tag e2e
+ */
+
 // Acceptance suite for `okfit stale` (issue #17): same handler skeleton as
 // `okfit validate`/`okfit context`, diverging into `@okfit/engine`'s
 // `runStale`. Spawns the built bin (K-43), never Command.run

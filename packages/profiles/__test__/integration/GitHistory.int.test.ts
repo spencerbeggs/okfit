@@ -1,3 +1,7 @@
+/**
+ * @module-tag int
+ */
+
 // Live GitHistory.layer over real git (P-32, P-33, P-34): one temp repository per describe, replayed in
 // beforeAll through group A's builders, removed in afterAll, read-only in tests. The layer composition is
 // the CLI's (P-30).

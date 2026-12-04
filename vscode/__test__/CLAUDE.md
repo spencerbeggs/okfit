@@ -1,6 +1,6 @@
 # Test Directory
 
-This project uses `@vitest-agent/plugin` for test discovery. Tests live here in
+The root `vitest.config.ts` lists this package as a Vitest project. Tests live here in
 `__test__/`, not co-located in `src/` or `server/`.
 
 ## Directory Structure
@@ -24,8 +24,10 @@ __test__/
 
 ## Rules
 
-- **Classification is by filename, not location.** `*.e2e.test.ts` would be
-  e2e regardless of which directory it sits in; none exist yet.
+- **A tag comes from the file, not its name.** A `*.e2e.test.ts` or
+  `*.int.test.ts` file starts with a `@module-tag e2e` or `@module-tag int`
+  comment. Without it the tests fall back to the five-second timeout and, for
+  e2e, lose the CI retries. Keep the suffix and the comment in step.
 - **Never put test files in `src/` or `server/`.** All tests belong in
   `__test__/`.
 - **Never inline large test data in test files.** Extract it to a

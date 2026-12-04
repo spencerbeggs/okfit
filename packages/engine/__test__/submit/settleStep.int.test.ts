@@ -1,3 +1,7 @@
+/**
+ * @module-tag int
+ */
+
 // A pull-request submit settles its checkout first, under the checkout's lock: a merged pull request is landed before
 // the new change goes out, a merged or closed entry settle could not move refuses the submit (nothing is pruned
 // silently any more), conflict markers settle wrote refuse every topic until they are resolved, and a submit under

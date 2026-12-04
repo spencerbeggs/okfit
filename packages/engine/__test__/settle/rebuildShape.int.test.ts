@@ -1,3 +1,7 @@
+/**
+ * @module-tag int
+ */
+
 // The force push is aimed only at a branch that is okfit's own by name (a namespaced pattern) and by shape (one commit on
 // history the followed branch already holds). Grafts and replace refs of the checkout must not change either answer.
 import { writeFileSync } from "node:fs";

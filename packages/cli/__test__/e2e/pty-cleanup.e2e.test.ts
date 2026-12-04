@@ -1,3 +1,7 @@
+/**
+ * @module-tag e2e
+ */
+
 // The pty helper itself. Teardown (#270): a worker killed by SIGINT or SIGTERM must not leave its
 // detached cat/script/node process group behind. Failures (#457): each message says what happened.
 

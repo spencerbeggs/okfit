@@ -1,3 +1,7 @@
+/**
+ * @module-tag e2e
+ */
+
 import type { Buffer } from "node:buffer";
 import { spawn } from "node:child_process";
 import { closeSync, openSync } from "node:fs";

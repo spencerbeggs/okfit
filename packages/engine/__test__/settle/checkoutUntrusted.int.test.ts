@@ -1,3 +1,7 @@
+/**
+ * @module-tag int
+ */
+
 // Armed fixtures for rebuildCheckout: the checkout is another repository's content. Its hooks must not run in the side
 // tree, its commits, the switch or the applies afterwards; an fsmonitor or a smudge filter in its own config refuses
 // the rebuild before either can run. Every marker is written OUTSIDE the checkout, and each test's control first shows

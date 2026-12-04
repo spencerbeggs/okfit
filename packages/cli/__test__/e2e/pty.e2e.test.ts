@@ -1,3 +1,7 @@
+/**
+ * @module-tag e2e
+ */
+
 // pty end-to-end suite (#231): the interactive Ink screens driven through a
 // real pseudo-terminal by the system `script`, plus a no-pty proof that the
 // non-interactive path never resolves `ink` or `react`.

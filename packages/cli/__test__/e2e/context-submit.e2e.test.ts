@@ -1,3 +1,7 @@
+/**
+ * @module-tag e2e
+ */
+
 // `okfit context --format json` over a writable checkout whose repository declares `[contribute]`: the contribution
 // rules are reported, and with no GitHub token the live rules are `not-checked` and the command still succeeds, fast.
 // The sandbox has a fresh HOME and no `GH_TOKEN`, so nothing reaches the network.

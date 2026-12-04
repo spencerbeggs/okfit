@@ -1,3 +1,7 @@
+/**
+ * @module-tag int
+ */
+
 // submitCheckouts end to end over a local bare remote: the knowledge repository is a GitFixture remote, the consumer
 // a real repository declaring a writable clone of it, GitHub a fake PullRequest plus recorded empty branch rules.
 // Every case ends by checking the consumer's own HEAD, index and refs are untouched: submit never writes there.

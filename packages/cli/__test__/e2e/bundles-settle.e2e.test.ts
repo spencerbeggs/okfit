@@ -1,3 +1,7 @@
+/**
+ * @module-tag e2e
+ */
+
 // `okfit bundles settle` against the built bin: usage refusals, nothing in flight, and the checkout lock's process
 // facts (a lock naming a live pid is busy, one naming a dead pid is taken over at once) through the real engine. An
 // in-flight entry that names a branch okfit did not use is reported before any network call, so nothing here reaches

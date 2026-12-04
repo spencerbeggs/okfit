@@ -1,3 +1,7 @@
+/**
+ * @module-tag int
+ */
+
 // rebuildEntry replays an in-flight change onto a moved base and pushes it over okfit's own branch under a lease.
 // Every result leaves the remote exactly as described, and no temporary worktree or okfit-submit/ ref behind.
 import { chmodSync, writeFileSync } from "node:fs";

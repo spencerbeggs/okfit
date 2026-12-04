@@ -1,3 +1,7 @@
+/**
+ * @module-tag e2e
+ */
+
 // Acceptance suite for `okfit context` (contract §9.5), spawning the built
 // built bin (K-43) exactly as validate.e2e.test.ts does -- never
 // Command.run in-process -- so every exit code and every byte of

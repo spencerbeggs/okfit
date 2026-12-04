@@ -1,3 +1,7 @@
+/**
+ * @module-tag int
+ */
+
 // A sparse change that drops a directory must not delete work git hides from `status`: a tracked file flagged
 // skip-worktree or assume-unchanged that exists on disk with a local edit. Files OUTSIDE the cone legitimately carry
 // skip-worktree and are absent from disk: they never block.

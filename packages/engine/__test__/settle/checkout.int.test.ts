@@ -1,3 +1,7 @@
+/**
+ * @module-tag int
+ */
+
 // rebuildCheckout builds a checkout's new state to the side (the fetched base, the remaining entries as local
 // commits) and switches the checkout to it in one step, then carries the marked entry and the unsubmitted edits back
 // as working changes. Everything before the switch touches only the side tree and the git directory.

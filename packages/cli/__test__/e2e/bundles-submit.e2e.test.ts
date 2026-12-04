@@ -1,3 +1,7 @@
+/**
+ * @module-tag e2e
+ */
+
 // `okfit bundles submit` against the built bin: the usage refusals, and a refusal reached through the real engine over a
 // `file://` remote (the CLI never lets a submit push to a local repository). Every run is `--check` or refused before
 // the token is asked for, so nothing here reaches the network or `gh`.

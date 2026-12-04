@@ -1,3 +1,7 @@
+/**
+ * @module-tag int
+ */
+
 // Armed fixtures for submitCheckouts: the checkout is another repository's content. Its local config naming a gpg
 // program or an fsmonitor refuses the submit before any git runs that could start them; its hooks (every name git
 // documents) must not run anywhere a submit reaches: the replay worktree, the commit, the push, the move onto

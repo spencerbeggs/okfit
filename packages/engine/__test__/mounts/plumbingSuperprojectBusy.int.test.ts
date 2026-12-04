@@ -1,3 +1,7 @@
+/**
+ * @module-tag int
+ */
+
 // `update` stages the submodule's new pin in the project's own repository. While that repository is in the middle of a
 // merge, rebase or cherry-pick, or the gitlink itself is in conflict, a `git add` would resolve the conflict with okfit's
 // choice or put the pin into the user's operation: the update is skipped before anything is fetched or moved.

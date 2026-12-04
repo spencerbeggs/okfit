@@ -1,3 +1,7 @@
+/**
+ * @module-tag int
+ */
+
 // A clone whose `.git/config` sets `core.worktree` to another directory is not the top of a work tree of its own: it is
 // left alone, and said so truthfully (not "no git repository").
 

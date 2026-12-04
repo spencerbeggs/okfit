@@ -1,3 +1,7 @@
+/**
+ * @module-tag e2e
+ */
+
 // How a bundle set's failures reach a person and a script (multi-bundle slice 1, task 10): the exit code each gets
 // under `okf/decisions/cli-exit-codes.md`, the message on stderr and the envelope under `--format json`.
 

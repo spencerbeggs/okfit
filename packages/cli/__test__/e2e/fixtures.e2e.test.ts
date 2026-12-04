@@ -1,3 +1,7 @@
+/**
+ * @module-tag e2e
+ */
+
 import { assert, describe, it } from "@effect/vitest";
 import { Effect } from "effect";
 import { V03_PROJECT } from "../../../engine/__test__/fixtures/bundles.js";

@@ -1,3 +1,7 @@
+/**
+ * @module-tag e2e
+ */
+
 // The findings of the set itself (a checkout whose bundles could not be resolved) are shown by every command that runs
 // over the set (Z1): `sync` and `stale` count them toward their exit code, as `validate` does; `graph`, `query list`
 // and `context` are listings and only print them. JSON carries them as `diagnostics` with no `bundle` field.

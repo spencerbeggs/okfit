@@ -1,3 +1,7 @@
+/**
+ * @module-tag e2e
+ */
+
 // `okfit validate` over a bundle set (multi-bundle slice 1, task 10). Spawns the built bin over the shared
 // scenario of `utils/set.ts`: the project's own `okf`, a checkout `shared` holding `kit` and `patterns`, and
 // `private`, declared only in `okfit.local.toml`.

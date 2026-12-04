@@ -14,6 +14,8 @@
 * Updated VS Code Extension
 * Updated okfit-mcp — MCP tool and resource contract
 * Updated AI Plugins
+* Updated Ghost workspace
+* Updated scratchpad
 
 ## 2026-12-03
 

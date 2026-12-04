@@ -1,6 +1,6 @@
 # Test Directory
 
-This project uses `@vitest-agent/plugin` for test discovery. Tests live here in
+The root `vitest.config.ts` lists this package as a Vitest project. Tests live here in
 `__test__/`, not co-located in `src/`.
 
 ## Directory Structure
@@ -24,9 +24,11 @@ __test__/
 
 ## Rules
 
-- **Classification is by filename, not location.** `*.e2e.test.ts` is always
-  e2e regardless of which directory it sits in. Same for `*.int.test.ts`.
-- **`utils/` and `fixtures/` are excluded from test discovery.** Put shared
+- **A tag comes from the file, not its name.** A `*.e2e.test.ts` or
+  `*.int.test.ts` file starts with a `@module-tag e2e` or `@module-tag int`
+  comment. Without it the tests fall back to the five-second timeout and, for
+  e2e, lose the CI retries. Keep the suffix and the comment in step.
+- **`utils/` and `fixtures/` are excluded from the project's `include`.** Put shared
   mocks, test helpers, builder functions, and type utilities in `utils/`. Put
   static data (JSON, fixtures, sample files) in `fixtures/`.
 - **Each test category has its own `utils/` and `fixtures/`.** Unit test

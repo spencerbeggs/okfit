@@ -1,3 +1,7 @@
+/**
+ * @module-tag int
+ */
+
 // What the mount plumbing owes the kit's untrusted mode and its follow-state: the allow-list of a checkout's own git
 // config, the mode on every spawn inside a checkout (and its absence in the superproject), no recursion into a mounted
 // repository's own submodules, a rewritten submodule URL, and "not fetched yet". Every closed vector has a raw-git

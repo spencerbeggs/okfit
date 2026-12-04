@@ -1,3 +1,7 @@
+/**
+ * @module-tag int
+ */
+
 // `Derivation.generatedAt` reads a concept's history from the repository the concept sits in, which can be a declared
 // checkout whose own `.git/config` is not trusted. Every git spawn it makes, `GitHistory.pathLog`'s `git log` included,
 // runs in untrusted mode. `core.fsmonitor` does not fire on a log or a blob read, so the proof is read from git's trace2

@@ -1,3 +1,7 @@
+/**
+ * @module-tag e2e
+ */
+
 // Stored snapshot of what the commands printed for a single-bundle project BEFORE the bundle set reached the CLI
 // (multi-bundle slice 1, task 10). A project with one bundle must keep printing exactly this: the text byte for byte,
 // the JSON apart from the keys the set added (`bundles`, `config_sources`, `cross_edges`, `by_bundle` and a

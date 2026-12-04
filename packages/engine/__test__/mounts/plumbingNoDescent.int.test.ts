@@ -1,3 +1,7 @@
+/**
+ * @module-tag int
+ */
+
 // okfit runs no command in the consumer's repository that descends into a nested repository: `git status` there runs
 // each gitlink's own programs (fsmonitor, post-index-change), including a checkout this very run skipped.
 

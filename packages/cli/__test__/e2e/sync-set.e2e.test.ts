@@ -1,3 +1,7 @@
+/**
+ * @module-tag e2e
+ */
+
 // `okfit sync` over a bundle set (multi-bundle slice 1, task 10): per-bundle runs, the read-only guard and the JSON
 // envelope's `by_bundle`. Spawns the built bin over the scenario of `utils/set.ts` in a git repository.
 

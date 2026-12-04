@@ -26,11 +26,10 @@ Two working areas, both **gitignored and disposable**:
 - `probes/*.ts` — free-form probes. Run: `pnpm scratchpad:probe probes/<name>.ts`
   (from the repo root; tsx handles workspace TS resolution — bare `node` cannot).
 - `__test__/*.test.ts` — test-shaped probes with `@effect/vitest`. Run:
-  `pnpm exec vitest run --project scratchpad --coverage.enabled=false`, or the
+  `pnpm exec vitest run --project scratchpad`, or the
   vitest-agent `run_tests` tool. Results persist to the vitest-agent database
-  like any package's. Without the flag, the repo's global coverage thresholds
-  fail any project-scoped run — and through the MCP `run_tests` tool (which
-  has the same behavior) read the Tests line, not the exit code. The
+  like any package's. Coverage is off unless a run asks for it with
+  `--coverage`, and a missed coverage target never fails a run. The
   vitest-agent reporter owns the TERMINAL output (summary line only;
   `--reporter=*` flags do not change it) — per-test names and console capture
   come from the MCP `run_tests`/`test` tools. A file reporter still writes:

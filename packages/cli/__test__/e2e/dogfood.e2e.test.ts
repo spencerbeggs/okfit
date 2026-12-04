@@ -1,3 +1,7 @@
+/**
+ * @module-tag e2e
+ */
+
 // Acceptance suite for okfit's own dogfooded okf/ bundle (decisions.md
 // F-13): a structural smoke check, not a content gate. Bundle content
 // (warnings, drift, staleness, `okfit sync` having nothing to write) is

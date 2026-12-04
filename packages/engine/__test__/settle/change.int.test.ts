@@ -1,3 +1,7 @@
+/**
+ * @module-tag int
+ */
+
 // entryPatch reads one in-flight entry's change as a patch against its own parent, generated files left out.
 import { assert, layer } from "@effect/vitest";
 import { GitFixture } from "@effected/git/testing";

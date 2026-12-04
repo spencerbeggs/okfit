@@ -1,3 +1,7 @@
+/**
+ * @module-tag int
+ */
+
 // settleCheckouts reads each in-flight pull request's state and does what it calls for, as far as the mode allows:
 // foreground does everything, remote-only never touches the checkout's files, index, HEAD or branches, and check
 // only reads. One case per row of the design's state table, per mode, plus the caps, the record and the preflight.

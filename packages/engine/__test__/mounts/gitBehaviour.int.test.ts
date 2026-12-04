@@ -1,3 +1,7 @@
+/**
+ * @module-tag int
+ */
+
 // The git behaviours the mount code relies on, pinned against real git (Task 1 of slice 2). Each
 // assertion IS the finding: it records what git actually does, whatever the plan assumed. Every test
 // runs real git in a temp directory outside the repository, under `gitEnv` (no host config, fixed

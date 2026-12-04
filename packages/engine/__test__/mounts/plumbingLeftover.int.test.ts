@@ -1,3 +1,7 @@
+/**
+ * @module-tag int
+ */
+
 // Three things the plumbing must not get wrong about repositories it did not create: a module directory left behind by
 // `git submodule deinit` (never initialised over), a checkout that uses submodules itself (their gitlinks are not local
 // changes, and nothing is ever run inside them), and a followed branch that is gone. Every closed vector has a raw-git

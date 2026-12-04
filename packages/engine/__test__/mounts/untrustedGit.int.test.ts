@@ -1,3 +1,7 @@
+/**
+ * @module-tag int
+ */
+
 // A bundle inside a checkout is read from a repository whose own `.git/config` is not trusted: `core.fsmonitor` names a
 // program git runs on every index refresh. The engine's read-only git calls run in untrusted mode, so the program never
 // runs; the control calls the same `Git` member without the mode and shows the program running, so the test can fail.

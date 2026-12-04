@@ -1,3 +1,7 @@
+/**
+ * @module-tag int
+ */
+
 // settleCheckouts, the review's round-3 rulings: attempts that push nothing are bounded on their own (`rejections`,
 // at most 10 in a row), a refused re-request counts, a push that failed after the remote moved is a push, the remedy
 // for several invalid entries names them all in one run, and a give-back that cannot be written never hides why.

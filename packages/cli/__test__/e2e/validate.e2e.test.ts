@@ -1,3 +1,7 @@
+/**
+ * @module-tag e2e
+ */
+
 // Acceptance suite for `okfit validate` (contract §6.2 `validate-*` rows,
 // §6.2 `config-discovery.e2e.test.ts`'s matrix, and the K-9 no-state-files
 // check), all folded into one file per this group's brief. Spawns the built

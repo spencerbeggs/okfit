@@ -1,3 +1,7 @@
+/**
+ * @module-tag int
+ */
+
 // What a submit may carry and what it must keep, over the index as well as the work tree: a staged rename across a
 // bundle root, a staged new file outside every root, a staged gitlink, a symbolic link out of a bundle and a generated
 // file in a read-only bundle. Submit carries only files under a bundle root the consumer may write, and never

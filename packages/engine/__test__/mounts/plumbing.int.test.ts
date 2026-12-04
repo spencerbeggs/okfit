@@ -1,3 +1,7 @@
+/**
+ * @module-tag int
+ */
+
 // The mount plumbing over real git: temp directories outside the repository, the kit's `GitFixture` environment, a
 // local `file://` remote, no network. Every skip is proven by a fingerprint (working tree bytes, HEAD, status) taken
 // before and after.

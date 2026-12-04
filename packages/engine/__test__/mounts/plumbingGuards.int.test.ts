@@ -1,3 +1,7 @@
+/**
+ * @module-tag int
+ */
+
 // What the plumbing refuses to do to a checkout it did not make: ignored files, an operation in progress, a checkout
 // wired to another remote, and the programs a checkout's own config or hooks could run. Every closed vector has a
 // control (raw git, same marker) proving the marker appears without the protection.

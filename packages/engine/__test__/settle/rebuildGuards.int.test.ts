@@ -1,3 +1,7 @@
+/**
+ * @module-tag int
+ */
+
 // What rebuildEntry refuses before it fetches or pushes: a record is a file in the git directory, so a hostile one
 // must not aim the force push at another branch or pull request, and the rebuild must hold exactly the entry's change.
 import { assert, layer } from "@effect/vitest";

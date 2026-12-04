@@ -1,3 +1,7 @@
+/**
+ * @module-tag int
+ */
+
 // A submit whose topic is that of an entry settle marked needs-resolution updates that entry's pull request instead of
 // opening one: the agent's resolution of a conflict, or its fix for a failed check, rebuilt on the followed branch as
 // one commit and pushed under settle's lease, the mark cleared and the checkout left holding the change as one local

@@ -1,3 +1,7 @@
+/**
+ * @module-tag int
+ */
+
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { NodeCrypto, NodeServices } from "@effect/platform-node";

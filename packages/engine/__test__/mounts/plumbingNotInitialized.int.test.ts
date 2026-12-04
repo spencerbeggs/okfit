@@ -1,3 +1,7 @@
+/**
+ * @module-tag int
+ */
+
 // A submodule the consumer's clone registers but has not initialised, with a repository somebody made by hand at its
 // path: `submodule update --init` would run `checkout <pin>` inside THAT repository with its own config (hooks,
 // fsmonitor) and move its HEAD. The plumbing never runs it there: the state is a skip, in `mount` and in `update`.

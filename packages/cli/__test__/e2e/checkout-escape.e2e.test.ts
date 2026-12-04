@@ -1,3 +1,7 @@
+/**
+ * @module-tag e2e
+ */
+
 // A checkout is another repository's content (final review C1): a bundle directory in it that is a link out of the
 // checkout must not be read, listed, queried, validated, graphed, summarised or written by any command. The built bin
 // runs the reviewer's reproduction and the outside directory is compared byte for byte before and after.

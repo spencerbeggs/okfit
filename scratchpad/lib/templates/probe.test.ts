@@ -1,13 +1,11 @@
 /**
  * Test-shaped probe — it.effect + assert.* for Effect-typed probes, plain it
- * for sync ones; discovered as the "scratchpad" vitest project (local only,
+ * for sync ones; listed as the "scratchpad" vitest project (local only,
  * never CI). Disposable — reset reseeds it.
  *
  * Run from the repo root:
- *   pnpm exec vitest run --project scratchpad --coverage.enabled=false
- * (without the flag the repo's global coverage thresholds fail any
- * project-scoped run), or via the vitest-agent MCP run_tests tool — there,
- * read the Tests line, not the exit code.
+ *   pnpm exec vitest run --project scratchpad
+ * or via the vitest-agent MCP run_tests tool.
  */
 import { assert, describe, it } from "@effect/vitest";
 import { MemoryFileSystem } from "@effected/memfs";

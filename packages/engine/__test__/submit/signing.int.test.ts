@@ -1,3 +1,7 @@
+/**
+ * @module-tag int
+ */
+
 // resolveSigning reads the user's global and system git config only. The checkout is another repository's content,
 // so the armed test gives its LOCAL config a gpg.program that writes a marker outside it; a commit made with the
 // returned config and `sign: true` must run the user's program instead. The control is a plain commit that

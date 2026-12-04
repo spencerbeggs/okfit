@@ -1,3 +1,7 @@
+/**
+ * @module-tag int
+ */
+
 // withReplayTree carries a writable checkout's edits into a temporary worktree at origin/<followed branch>. The checkout
 // is another repository's content, so the armed test gives it post-checkout and post-applypatch hooks and an fsmonitor
 // that write markers outside it, with a control that shows git does run them when the untrusted mode is not on.

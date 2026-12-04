@@ -1,3 +1,7 @@
+/**
+ * @module-tag int
+ */
+
 // The two trust levels okfit reads a bundle's repository under (R20, R22). Strict is the default: a read nobody granted
 // the consumer's trust runs under the kit's strict allow-list, so a forgotten grant fails closed. A bundle the
 // resolver placed in no declared checkout sits in the consumer's own repository and is read in the pin form of the

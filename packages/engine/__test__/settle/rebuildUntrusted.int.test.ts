@@ -1,3 +1,7 @@
+/**
+ * @module-tag int
+ */
+
 // Armed fixtures for rebuildEntry: the checkout is another repository's content. Its hooks (every name git documents)
 // must not run in any worktree a rebuild makes, its commit, or its push; its fsmonitor and gpg.program, set in the
 // checkout's own config, refuse the rebuild before they can run. Every marker is written OUTSIDE the checkout, and

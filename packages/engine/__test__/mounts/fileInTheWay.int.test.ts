@@ -1,3 +1,7 @@
+/**
+ * @module-tag int
+ */
+
 // A regular file or a FIFO where a checkout goes is a skip, decided from the inspected state before any clone or
 // submodule command runs: nothing is written and the report says `a file is in the way`.
 

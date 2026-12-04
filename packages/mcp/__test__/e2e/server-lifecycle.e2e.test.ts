@@ -1,3 +1,7 @@
+/**
+ * @module-tag e2e
+ */
+
 import { execFileSync } from "node:child_process";
 import { resolve } from "node:path";
 import { NodeServices } from "@effect/platform-node";

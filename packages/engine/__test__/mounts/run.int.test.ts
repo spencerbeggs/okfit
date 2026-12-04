@@ -1,3 +1,7 @@
+/**
+ * @module-tag int
+ */
+
 // The checkout programs over the REAL plumbing and real git: temp directories outside the repository, the kit's
 // `GitFixture` environment, local bare remotes reached through a network-looking address and the user-scope rewrite
 // (`utils/network.ts`), no network. Each checkout declares its `repo` as `owner/name` (the identity) and that address in

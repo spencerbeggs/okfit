@@ -1,3 +1,7 @@
+/**
+ * @module-tag int
+ */
+
 // A submodule registered with a RELATIVE url (`url = ../sub.git`) names the repository the superproject's own remote
 // implies. okfit resolves it as git does before comparing it with the declared URL, so it is not a url-mismatch.
 

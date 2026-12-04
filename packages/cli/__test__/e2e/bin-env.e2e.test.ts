@@ -1,3 +1,7 @@
+/**
+ * @module-tag e2e
+ */
+
 // Proves the K-13 fix: an unset `HOME` reaches `CliRuntime.reportFailures`'s
 // `exitCode: 3` fallback and `renderFailure`, instead of escaping to
 // `NodeRuntime.runMain`'s own fatal-error path (a stack trace on stdout,

@@ -1,3 +1,7 @@
+/**
+ * @module-tag e2e
+ */
+
 import { chmod, mkdir, readFile, readdir, realpath, symlink, writeFile } from "node:fs/promises";
 import { basename, dirname } from "node:path";
 import * as NodeServices from "@effect/platform-node/NodeServices";

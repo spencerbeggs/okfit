@@ -1,3 +1,7 @@
+/**
+ * @module-tag int
+ */
+
 // collectEdits reads a checkout's pending edits. The checkout is another repository's content, so its config must
 // not run a program: the armed test points core.fsmonitor at a marker-writing script outside the checkout, with a
 // control that shows the same call without the untrusted mode does write it.

@@ -1,3 +1,7 @@
+/**
+ * @module-tag e2e
+ */
+
 // A bundle set that holds no bundle says so (multi-bundle slice 2, P1), and one whose every bundle is not mounted
 // keeps its `not mounted` lines. Spawns the built bin over knowledge repositories in temp directories.
 

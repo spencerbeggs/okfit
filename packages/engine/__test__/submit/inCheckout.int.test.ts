@@ -1,3 +1,7 @@
+/**
+ * @module-tag int
+ */
+
 // inCheckout is the run options every submit git call in a checkout runs under: the kit's untrusted mode plus
 // GIT_NO_LAZY_FETCH=1, so a read over a missing object never fetches it through a promisor remote. The spawner here
 // records each git command's environment and delegates to the real one; the control shows a plain call lacks it.

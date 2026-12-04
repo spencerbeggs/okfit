@@ -1,3 +1,7 @@
+/**
+ * @module-tag e2e
+ */
+
 // The built bin over a bundle in a declared checkout whose own git config holds a key the kit's untrusted mode refuses,
 // one whose name carries a credential (`url.https://alice:<token>@host/.insteadof`). The run fails, naming the key with
 // the credential redacted; the token never reaches stdout or stderr, as a line or as a JSON envelope. The consumer's

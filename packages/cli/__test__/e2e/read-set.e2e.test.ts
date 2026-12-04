@@ -1,3 +1,7 @@
+/**
+ * @module-tag e2e
+ */
+
 // `okfit graph`, `okfit query` and `okfit context` over a bundle set (multi-bundle slice 1, task 10). Spawns the
 // built bin over the scenario of `utils/set.ts`.
 

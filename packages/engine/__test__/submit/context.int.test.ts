@@ -1,3 +1,7 @@
+/**
+ * @module-tag int
+ */
+
 // `contributionRules` over a real checkout (a GitFixture remote cloned beside a consumer repository) with a fake GitHub:
 // the field a session start reports for each writable checkout, and every way it is left off or `not-checked`.
 import { mkdirSync, writeFileSync } from "node:fs";

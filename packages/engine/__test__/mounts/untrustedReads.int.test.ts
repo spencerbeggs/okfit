@@ -1,3 +1,7 @@
+/**
+ * @module-tag int
+ */
+
 // The engine's read-only git calls inside a bundle's repository run in untrusted mode (`Git.withRunOptions`); the write
 // path (the restage `git add` of sync --staged) runs under the repository's own config. Where a call refreshes the
 // working tree, the repository's `.git/config` names a marker-writing `core.fsmonitor` program, the marker must stay

@@ -1,3 +1,7 @@
+/**
+ * @module-tag int
+ */
+
 // settleCheckouts, the review's rulings: which causes persist as a mark and which are re-read every run, when a mark
 // clears, how a move blocked by another entry is reported, `drop`, typed refusals with their exact reasons, and the
 // Failed.message contract (diagnostic text that may hold what the remote wrote, never in a safe field).

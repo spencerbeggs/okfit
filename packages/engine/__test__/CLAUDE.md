@@ -1,6 +1,6 @@
 # Test Directory
 
-This project uses `@vitest-agent/plugin` for test discovery. Tests live here in
+The root `vitest.config.ts` lists this package as a Vitest project. Tests live here in
 `__test__/`, not co-located in `src/`.
 
 ## Directory Structure
@@ -37,10 +37,11 @@ End-to-end coverage of the assembled program lives in `@okfit/cli`'s and
 
 ## Rules
 
-- **Classification is by filename, not location.** A `*.test.ts` file is a
-  unit test regardless of which subdirectory it sits in; there is no
-  `*.e2e.test.ts`/`*.int.test.ts` suffix in this package.
-- **`utils/` and `fixtures/` are excluded from test discovery.** Put shared
+- **A tag comes from the file, not its name.** A `*.e2e.test.ts` or
+  `*.int.test.ts` file starts with a `@module-tag e2e` or `@module-tag int`
+  comment. Without it the tests fall back to the five-second timeout and, for
+  e2e, lose the CI retries. Keep the suffix and the comment in step.
+- **`utils/` and `fixtures/` are excluded from the project's `include`.** Put shared
   mocks, test helpers, builder functions, and type utilities in `utils/`. Put
   static data (fixture bundles, sample config files) in `fixtures/`.
 - **Never put test files in `src/`.** All tests belong in `__test__/`.

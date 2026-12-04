@@ -1,3 +1,7 @@
+/**
+ * @module-tag int
+ */
+
 // The user's GLOBAL `url.<base>.insteadOf` (the recommended ssh or token route) rewrites every URL git fetches. The
 // checkout's `origin` is compared as WRITTEN in its config, so a rewrite never reads as a different remote; a rewrite
 // stored in the checkout's own config is still refused by the allow-list.

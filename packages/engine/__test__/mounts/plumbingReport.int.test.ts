@@ -1,3 +1,7 @@
+/**
+ * @module-tag int
+ */
+
 // What the plumbing says about how current its answer is: `fetchedNow` (this operation fetched, so the counts are current),
 // `fetchProblem` (a requested fetch the remote refused) and `pin.staged` (a new pin staged and not committed). Real git,
 // temp directories outside the repository, a local `file://` remote, no network.

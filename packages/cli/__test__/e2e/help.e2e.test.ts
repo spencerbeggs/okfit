@@ -1,3 +1,7 @@
+/**
+ * @module-tag e2e
+ */
+
 // Contract §6.2 `bin-version.e2e.test.ts` row's --help mentions, and §3.2's
 // help-text table for `validate --help`/`init --help`. Each help invocation
 // exits 0 with the help document on stdout and nothing on stderr.

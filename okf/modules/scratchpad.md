@@ -13,10 +13,10 @@ sources:
     resource: ../../scratchpad/CLAUDE.md
 generated:
   by: "okfit/claude-code"
-  at: 2026-11-08T19:48:20Z
+  at: 2026-12-04T23:23:14Z
 x-okfit-integrity:
   generated:
-    body: 5710c11c731a234c
+    body: be9903278927f827
 ---
 
 # scratchpad
@@ -55,9 +55,8 @@ project runs through the root vitest install, and adding one locally
 would only invite version skew.
 
 Three exclusions make it a "ghost": listed in the `ignore` array of
-`.changeset/config.json`; skipped by the vitest discover strategy when
-`CI` is set (via `DefaultDiscoverStrategy().extend({ buildProject })` in
-the root `vitest.config.ts`); and `scratchpad/**` is in the root coverage
+`.changeset/config.json`; left out of the root `vitest.config.ts` project list when
+`CI` is set; and `scratchpad/**` is in the root coverage
 `exclude`. The manifest itself is committed -- a fully gitignored
 workspace member would cause lockfile importer churn on fresh clones --
 only the probe working areas are gitignored.
@@ -106,13 +105,11 @@ build they read.
   repo root (`pnpm --filter scratchpad probe` under the hood, backed by
   tsx -- bare Node cannot resolve the workspace TS setup).
 - **Test-shaped probes**: `__test__/*.test.ts` with `@effect/vitest`
-  (`assert.*`, never `expect`). The standard `__test__/` shape means the
-  stock discover strategy picks it up as an ordinary project, so probes
+  (`assert.*`, never `expect`). The root `vitest.config.ts` lists it as an ordinary project, so probes
   run through the root vitest CLI and the vitest-agent MCP `run_tests`,
   with persisted results and history. The documented invocation is `pnpm
-  exec vitest run --project scratchpad --coverage.enabled=false` --
-  without the flag, the repo's global coverage thresholds fail any
-  project-scoped run, so read the Tests line, not the exit code. The
+  exec vitest run --project scratchpad`; coverage is off unless a run
+  passes `--coverage`. The
   seeded `probe.test.ts` demonstrates both shapes: `it.effect` for
   Effect-typed probes and plain `it` for sync ones.
 - **Type-check probes**: `pnpm scratchpad:check` (`"check": "tsc
