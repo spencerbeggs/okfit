@@ -33,7 +33,7 @@ export const describeVocabulary = Tool.make("describe_vocabulary", {
 export const handleDescribeVocabulary = (projectRoot: string, params: DescribeVocabularyParams) =>
 	Effect.gen(function* () {
 		// The config and the set are enough: describing a bundle never loads it.
-		const entry = yield* selectEntry(yield* resolveSet(projectRoot), params.bundle);
+		const entry = yield* selectEntry(yield* resolveSet(projectRoot), params.bundle, { allowAbsentOwn: true });
 		if (isBundleRefusal(entry)) return entry;
 		const envelope = contextEnvelope({
 			projectRoot: entry.projectRoot,

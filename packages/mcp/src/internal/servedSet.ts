@@ -76,18 +76,22 @@ export const resolveSet = (
  * The one bundle a call acts on: `bundle` by exact name, else the project's own bundle, else the only present one.
  * A selection the set cannot answer is a `BundleRefusalEnvelope` (data for the agent to branch on); the project's own
  * bundle declared but not present is today's `ToolRefusal`, since the project's own bundle is what the config says
- * this server serves.
+ * this server serves. `allowAbsentOwn` lets a caller that never reads the directory answer for it anyway; an `invalid`
+ * own bundle is refused regardless.
  *
  * @internal
  */
 export const selectEntry = (
 	set: BundleSet,
 	bundle: string | undefined,
+	options?: { readonly allowAbsentOwn?: boolean },
 ): Effect.Effect<BundleEntry | BundleRefusalEnvelope, ToolRefusal> => {
 	const choice = chooseBundle(set, Option.fromNullishOr(bundle), { preferOwn: true });
 	if (choice._tag === "Chosen") return Effect.succeed(choice.entry);
 	if (choice._tag === "NotPresent" && Option.isSome(set.own) && set.own.value.name === choice.entry.name) {
 		const { entry } = choice;
+		// A caller that never reads the directory (describe_vocabulary) answers for an own bundle `okfit init` has yet to create.
+		if (options?.allowAbsentOwn === true && entry.state === "not-mounted") return Effect.succeed(entry);
 		return Effect.fail(
 			entry.state === "invalid"
 				? ToolRefusal.refuse(entry.issues[0]?.message ?? "the bundle's path leaves a checkout", {

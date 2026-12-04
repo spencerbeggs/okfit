@@ -5,16 +5,29 @@ import type { DescribeVocabularyFound } from "../src/index.js";
 import { copyFixtureProject } from "./utils/fixtureProject.js";
 import { makeHarness } from "./utils/harness.js";
 
-const call = (fixture: "project" | "broken-config") =>
+const call = (fixture: "project" | "broken-config" | "missing-bundle", args: Record<string, unknown> = {}) =>
 	Effect.gen(function* () {
 		const root = yield* copyFixtureProject(fixture);
 		const harness = yield* makeHarness(root);
 		yield* harness.initialize;
-		const result = yield* harness.callTool("describe_vocabulary", {});
+		const result = yield* harness.callTool("describe_vocabulary", args);
 		return { root, result };
 	});
 
 describe("describe_vocabulary", () => {
+	it.effect("still answers the vocabulary when the own bundle is declared but its directory is absent", () =>
+		Effect.gen(function* () {
+			for (const args of [{}, { bundle: "no-such-bundle" }]) {
+				const { result } = yield* call("missing-bundle", args);
+				assert.notOk(result.isError, JSON.stringify(args));
+				const data = result.structuredContent as DescribeVocabularyFound;
+				assert.strictEqual(data.bundle, "no-such-bundle");
+				assert.isArray(data.types);
+				assert.isArray(data.tags);
+			}
+		}).pipe(Effect.scoped),
+	);
+
 	it.effect("returns the fixture project root, bundle root, config path, profile, agent, types and tags", () =>
 		Effect.gen(function* () {
 			const { root, result } = yield* call("project");
