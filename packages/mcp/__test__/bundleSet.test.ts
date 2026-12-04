@@ -22,6 +22,7 @@ const BUNDLE_INPUT_TOOLS = [
 	"concept_neighbors",
 	"stale_report",
 	"validate_bundle",
+	"apply_migration_fixes",
 ];
 
 const TOOL_CALLS: ReadonlyArray<readonly [string, Record<string, unknown>]> = [

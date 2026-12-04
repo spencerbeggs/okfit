@@ -3,7 +3,8 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import { Effect, FileSystem, PlatformError } from "effect";
 import { makeHarness } from "./utils/harness.js";
-import { ROOTED, copyRootOnlyProject } from "./utils/migrationProject.js";
+import { MOUNTED_ROOTED, ROOTED, copyMigratableSetProject, copyRootOnlyProject } from "./utils/migrationProject.js";
+import { treeDigest } from "./utils/treeDigest.js";
 
 interface Fixes {
 	readonly root: string;
@@ -204,6 +205,77 @@ describe("apply_migration_fixes", () => {
 			const result = yield* harness.callTool("apply_migration_fixes", { target: "0.3", documents: [] });
 			assert.ok(result.isError);
 			assert.include(result.content[0]?.text ?? "", "documents");
+		}).pipe(Effect.scoped),
+	);
+});
+
+describe("apply_migration_fixes on a chosen bundle", () => {
+	const open = Effect.gen(function* () {
+		const root = yield* copyMigratableSetProject;
+		const harness = yield* makeHarness(root);
+		yield* harness.initialize;
+		return { root, harness };
+	});
+
+	it.effect("rewrites the file of a read-write bundle and nothing under okf/ or knowledge/", () =>
+		Effect.gen(function* () {
+			const { root, harness } = yield* open;
+			const [okf, knowledge] = [yield* treeDigest(`${root}/okf`), yield* treeDigest(`${root}/mounts/knowledge`)];
+			const result = yield* harness.callTool("apply_migration_fixes", { bundle: "api", target: "0.3" });
+			assert.notOk(result.isError, result.content[0]?.text);
+			const data = result.structuredContent as Fixes & { readonly bundle: string };
+			assert.strictEqual(data.bundle, "api");
+			assert.isTrue(data.root.endsWith("mounts/notes/api"));
+			assert.deepStrictEqual(data.applied.find((a) => a.path === MOUNTED_ROOTED.api)?.fixes, ["root-relative-path"]);
+			assert.include(read(`${root}/mounts/notes/api/${MOUNTED_ROOTED.api}`), "](/decisions/shared.md)");
+			assert.strictEqual(yield* treeDigest(`${root}/okf`), okf);
+			assert.strictEqual(yield* treeDigest(`${root}/mounts/knowledge`), knowledge);
+		}).pipe(Effect.scoped),
+	);
+
+	it.effect("refuses a read-only bundle as before and leaves its tree unchanged; a dry run returns a plan", () =>
+		Effect.gen(function* () {
+			const { root, harness } = yield* open;
+			const before = yield* treeDigest(`${root}/mounts/knowledge`);
+			const write = yield* harness.callTool("apply_migration_fixes", { bundle: "infra", target: "0.3" });
+			assert.isTrue(write.isError);
+			assert.include(write.content[0]?.text ?? "", "is read-only");
+			assert.include(write.content[0]?.text ?? "", "no file was written");
+			assert.strictEqual(yield* treeDigest(`${root}/mounts/knowledge`), before);
+			const dry = yield* harness.callTool("apply_migration_fixes", { bundle: "infra", target: "0.3", dry_run: true });
+			assert.notOk(dry.isError, dry.content[0]?.text);
+			const data = dry.structuredContent as Fixes & { readonly bundle: string };
+			assert.strictEqual(data.bundle, "infra");
+			assert.isTrue(data.dry_run);
+			assert.deepStrictEqual(data.applied.find((a) => a.path === MOUNTED_ROOTED.infra)?.fixes, ["root-relative-path"]);
+			assert.strictEqual(yield* treeDigest(`${root}/mounts/knowledge`), before);
+		}).pipe(Effect.scoped),
+	);
+
+	it.effect("a selection the set cannot answer is data, never isError, and writes nothing", () =>
+		Effect.gen(function* () {
+			const { root, harness } = yield* open;
+			const before = yield* treeDigest(`${root}/mounts`);
+			for (const [bundle, tag] of [
+				["nope", "UnknownBundle"],
+				["ghost", "BundleNotMounted"],
+			] as const) {
+				const result = yield* harness.callTool("apply_migration_fixes", { bundle, target: "0.3" });
+				assert.notOk(result.isError, bundle);
+				const out = result.structuredContent as { ok: boolean; error: { _tag: string } };
+				assert.isFalse(out.ok);
+				assert.strictEqual(out.error._tag, tag);
+			}
+			assert.strictEqual(yield* treeDigest(`${root}/mounts`), before);
+		}).pipe(Effect.scoped),
+	);
+
+	it.effect("without a bundle it still acts on the own bundle and names it", () =>
+		Effect.gen(function* () {
+			const { harness } = yield* open;
+			const result = yield* harness.callTool("apply_migration_fixes", { target: "0.3", dry_run: true });
+			assert.notOk(result.isError, result.content[0]?.text);
+			assert.strictEqual((result.structuredContent as { bundle: string }).bundle, "okf");
 		}).pipe(Effect.scoped),
 	);
 });

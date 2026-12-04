@@ -1,0 +1,73 @@
+import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
+import { assert, describe, it } from "@effect/vitest";
+import { Effect } from "effect";
+import { makeHarness } from "./utils/harness.js";
+import { MOUNTED_ROOTED, copyMigratableSetProject } from "./utils/migrationProject.js";
+import { treeDigest } from "./utils/treeDigest.js";
+
+const NOW = "2026-10-01T00:00:00Z";
+
+/** Every tool called with `bundle: "infra"` (the read-only mounted bundle), plus the `all: true` reports. */
+const CALLS: ReadonlyArray<readonly [string, Record<string, unknown>]> = [
+	["describe_vocabulary", { bundle: "infra" }],
+	["list_concepts", { bundle: "infra" }],
+	["get_concept", { bundle: "infra", id: "decisions/shared" }],
+	["concept_neighbors", { bundle: "infra", id: "decisions/shared" }],
+	["stale_report", { bundle: "infra", now: NOW }],
+	["stale_report", { all: true, now: NOW }],
+	["validate_bundle", { bundle: "infra", now: NOW, target: "0.3" }],
+	[
+		"validate_bundle",
+		{
+			bundle: "infra",
+			now: NOW,
+			documents: [{ path: "metrics/unsaved.md", text: "---\ntype: Metric\ntitle: U\ndescription: d\n---\n\n# U\n" }],
+		},
+	],
+	["validate_bundle", { all: true, now: NOW }],
+	["apply_migration_fixes", { bundle: "infra", target: "0.3", dry_run: true }],
+	["apply_migration_fixes", { bundle: "infra", target: "0.3" }],
+];
+
+describe("no tool changes a read-only mounted bundle", () => {
+	it.effect("the digest helper sees a changed byte and an added file (positive control)", () =>
+		Effect.gen(function* () {
+			const root = yield* copyMigratableSetProject;
+			const file = `${root}/mounts/knowledge/infra/${MOUNTED_ROOTED.infra}`;
+			const dir = `${root}/mounts/knowledge`;
+			const before = yield* treeDigest(dir);
+			assert.strictEqual(yield* treeDigest(dir), before, "the digest is stable over an untouched tree");
+			const original = readFileSync(file, "utf8");
+			appendFileSync(file, " ");
+			const changed = yield* treeDigest(dir);
+			assert.notStrictEqual(changed, before, "a one-byte change must change the digest");
+			writeFileSync(file, original);
+			assert.strictEqual(yield* treeDigest(dir), before, "restoring the byte restores the digest");
+			writeFileSync(`${dir}/infra/added.md`, "x");
+			assert.notStrictEqual(yield* treeDigest(dir), before, "an added file must change the digest");
+		}).pipe(Effect.scoped),
+	);
+
+	it.effect(
+		"every tool, called on infra or over all, leaves the read-only checkout byte-identical",
+		() =>
+			Effect.gen(function* () {
+				const root = yield* copyMigratableSetProject;
+				const harness = yield* makeHarness(root);
+				yield* harness.initialize;
+				const dir = `${root}/mounts/knowledge`;
+				const before = yield* treeDigest(dir);
+				for (const [name, args] of CALLS) {
+					const result = yield* harness.callTool(name, args);
+					const label = `${name} ${JSON.stringify(args)}`;
+					const refusedWrite = name === "apply_migration_fixes" && args.dry_run !== true;
+					if (refusedWrite) {
+						assert.isTrue(result.isError, `${label} must be refused`);
+						assert.include(result.content[0]?.text ?? "", "read-only", label);
+					} else assert.notOk(result.isError, `${label}: ${result.content[0]?.text}`);
+					assert.strictEqual(yield* treeDigest(dir), before, `${label} changed the read-only checkout`);
+				}
+			}).pipe(Effect.scoped),
+		30_000,
+	);
+});

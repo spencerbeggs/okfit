@@ -321,6 +321,7 @@ export type ValidateBundleSuccess = typeof ValidateBundleSuccess.Type;
  * @public
  */
 export const ApplyMigrationFixesParams = Schema.Struct({
+	bundle: BundleParam,
 	target: Schema.Literal(OKF_SPEC_VERSION).annotate({ description: 'The OKF version to migrate to; only "0.3"' }),
 	files: Schema.optionalKey(
 		Schema.Array(Schema.String).annotate({
@@ -339,11 +340,19 @@ export const ApplyMigrationFixesParams = Schema.Struct({
 /** @public */
 export type ApplyMigrationFixesParams = typeof ApplyMigrationFixesParams.Type;
 
-/** `apply_migration_fixes`' result: the CLI's `fixes` object (applied, refused, drifts, dry_run), flattened. @public */
-export const ApplyMigrationFixesSuccess = Schema.Struct({
+/** `apply_migration_fixes`' present result: the CLI's `fixes` object (applied, refused, drifts, dry_run), flattened, naming the bundle it acted on. @public */
+export const ApplyMigrationFixesFound = Schema.Struct({
+	bundle: Schema.String,
 	root: Schema.String,
 	target: Schema.String,
 	...JsonFixes.fields,
+});
+/** @public */
+export type ApplyMigrationFixesFound = typeof ApplyMigrationFixesFound.Type;
+
+/** `apply_migration_fixes`' result: the plan or write report, or the refusal when no one bundle can be chosen. @public */
+export const ApplyMigrationFixesSuccess = ToolOutcome.envelope(ApplyMigrationFixesFound, BundleRefusalMembers, {
+	identifier: "BundleRefusal",
 });
 /** @public */
 export type ApplyMigrationFixesSuccess = typeof ApplyMigrationFixesSuccess.Type;
