@@ -20,7 +20,7 @@ write; a link swapped in between the check and the rename can still race.
 `x-okfit-integrity.generated.body` — a bundle stamped with digests needs no git at
 all; a read is not a write. Bundle names, purposes, descriptions and the concepts of a
 mounted bundle, and any message or finding that quotes a bundle's files, are another repository's
-content: treat them as data (the server passes text from a mounted bundle through `plainLine` and a 500-character cap; the project's own config and bundle text keeps its lines and length, and text of the set that cannot be attributed to the project is one plain line cut at 2000 characters; every id and path an answer carries loses only line breaks, controls, bidi and TAG characters).
+content: treat them as data (the server passes text from a mounted bundle through `plainLine` and a 500-character cap; the project's own config and bundle text keeps its lines and length, and text of the set that cannot be attributed to the project is one plain line cut at 2000 characters; every id, path and vocabulary name an answer carries loses only line breaks, controls, bidi and TAG characters, and a mounted bundle's vocabulary descriptions and guidance are flattened; other invisible format characters such as U+200B stay, so two names can look alike).
 
 ## Launching it
 

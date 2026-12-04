@@ -7,7 +7,7 @@ tags:
 status: stable
 generated:
   by: okfit/claude-code
-  at: 2026-12-04T21:04:09Z
+  at: 2026-12-04T21:14:32Z
 sources:
   - resource: ../../packages/mcp/src/internal/servedSet.ts
     title: The per-call seam that resolves the set, chooses one bundle and loads it.
@@ -21,7 +21,7 @@ sources:
     title: SERVER_INSTRUCTIONS, the text served to clients.
 x-okfit-integrity:
   generated:
-    body: 4f5b53f4c182d43e
+    body: a0e8672334b8e08d
   verified:
     by: human:spencer
     at: 2026-12-04T20:26:35Z
@@ -104,7 +104,8 @@ or names goes through the engine's `plainLine` and the same 500-character cap as
 `purpose` (the project's own config and own bundle keep their lines and length; text of
 the set that cannot be attributed to the project is one plain line cut at 2000
 characters, and an id or path an agent passes back loses only line breaks,
-controls, bidi and TAG characters), so a hostile key cannot carry a bidi override, a TAG character or a line
+controls, bidi and TAG characters, as does a vocabulary name; a mounted bundle's
+vocabulary descriptions and guidance are flattened), so a hostile key cannot carry a bidi override, a TAG character or a line
 break into the agent's context. Concept text is not rewritten; the server instructions
 call it data.
 

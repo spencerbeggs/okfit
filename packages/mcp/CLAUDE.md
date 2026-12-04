@@ -155,7 +155,7 @@ and `stale_report` take `all: true` for the set's envelope. `concept_neighbors` 
 `apply_migration_fixes` passes the chosen `entry` to the engine, whose write guard refuses a bundle with
 `access = "read"` (a dry run is allowed). Every one-bundle success carries `ok: true`; `validate_bundle` and `stale_report` with `all`
 return the CLI's envelope with no `ok`. `validate_bundle` keeps the findings of the set itself unless a `bundle` is named. A mounted checkout is untrusted: every path comes from
-`resolveBundleSet`, and text from a mounted bundle reaches an answer through the engine's `plainLine` and a 500-character cap (`bundleText`; the project's own config and bundle text keeps its lines), while every id and path an answer carries (a finding's `file`, a concept id, a root) goes through `withoutUnsafe`, and set-level text goes through `unattributedLine`.
+`resolveBundleSet`, and text from a mounted bundle reaches an answer through the engine's `plainLine` and a 500-character cap (`bundleText`; the project's own config and bundle text keeps its lines), while every id and path an answer carries (a finding's `file`, a concept id, a root) goes through `withoutUnsafe` (as does a vocabulary name, which `list_concepts` filters accept cleaned; a mounted bundle's vocabulary prose is flattened with `untrustedLine` and `unattributedLine`), and set-level text goes through `unattributedLine`. `withoutUnsafe` keeps other invisible format characters (U+200B, U+2060, U+FEFF, U+00AD, ZWJ, ZWNJ).
 
 ## Errors reach the wire as `isError`
 
