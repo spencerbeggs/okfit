@@ -1,5 +1,41 @@
 # @okfit/core
 
+## 0.19.0
+
+### Features
+
+- The config schema gains a `[settle]` table with one key, `sign_in_background` (boolean, default `true`). It lets the background monitor make a signed commit when it repairs a pull request for `okfit bundles settle`; set it to `false` and a repair that needs a signature is left for a foreground run.
+- `[settle]` is read from your merged config only (user, local and project files). A `[settle]` table inside a mounted knowledge repository's own config is ignored with a `config-misplaced-key` warning, so a knowledge repository cannot turn background signing on. [#572][#572]
+
+```toml
+[settle]
+sign_in_background = false
+```
+
+### Dependencies
+
+| Dependency | Type | Action | From | To |
+| --- | --- | --- | --- | --- |
+| @effected/config-file | peerDependency | updated | ^0.35.0 | ^0.36.0 |
+| @effected/git | peerDependency | updated | ^0.39.0 | ^0.40.0 |
+| @effected/glob | peerDependency | updated | ^0.23.0 | ^0.24.0 |
+| @effected/jsonc | peerDependency | updated | ^0.25.0 | ^0.26.0 |
+| @effected/kit | peerDependency | updated | ^0.16.0 | ^0.17.0 |
+| @effected/markdown | peerDependency | updated | ^0.35.0 | ^0.36.0 |
+| @effected/schemastore | peerDependency | updated | ^0.35.0 | ^0.36.0 |
+| @effected/toml | peerDependency | updated | ^0.22.0 | ^0.23.0 |
+| @effected/walker | peerDependency | updated | ^0.33.0 | ^0.34.0 |
+| @effected/yaml | peerDependency | updated | ^0.31.0 | ^0.32.0 |
+| effect | peerDependency | updated | ~4.1.0 | ~4.2.0 |
+
+[#572][#572]
+
+### Thanks
+
+Thanks to [@spencerbeggs](https://github.com/spencerbeggs) for their contributions!
+
+[#572]: https://github.com/spencerbeggs/okfit/pull/572
+
 ## 0.18.1
 
 ### Dependencies
