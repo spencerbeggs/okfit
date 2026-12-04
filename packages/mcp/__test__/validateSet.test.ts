@@ -1,10 +1,11 @@
-import { chmod } from "node:fs/promises";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
 import { assert, describe, it } from "@effect/vitest";
 import { Effect, FileSystem } from "effect";
 import { cliValidateReport } from "./utils/engineReport.js";
 import { copyFixtureProject, copyMountedSetProject, listTree } from "./utils/fixtureProject.js";
 import { makeHarness } from "./utils/harness.js";
+import { git, scratchGitEnv } from "./utils/hostileCheckout.js";
 
 const NodeFs = NodeFileSystem.layer;
 const NOW = "2026-10-01T00:00:00Z";
@@ -114,14 +115,31 @@ describe("validate_bundle over a bundle set", () => {
 	it.effect("a bundle that fails to load under all is a refused call naming it", () =>
 		Effect.gen(function* () {
 			const root = yield* copyMountedSetProject();
-			// A concept the loader cannot read fails the bundle's load.
-			const locked = `${root}/mounts/notes/api/endpoints/orders.md`;
-			yield* Effect.promise(() => chmod(locked, 0));
-			yield* Effect.addFinalizer(() => Effect.promise(() => chmod(locked, 0o755)));
+			// Past Bundle.load's depth limit (256 levels): a content-based load failure that works whoever runs the test.
+			mkdirSync(`${root}/mounts/notes/api/${"d/".repeat(260)}`, { recursive: true });
 			const result = yield* call(root, { all: true, now: NOW });
 			assert.isTrue(result.isError);
 			assert.include(result.content[0]?.text ?? "", 'bundle "api"');
+			// The hint fits what failed: the root is there, the tree under it is too deep.
+			assert.include(result.content[0]?.text ?? "", "nests directories deeper");
+			assert.notInclude(result.content[0]?.text ?? "", "does not exist");
 		}).pipe(Effect.scoped),
+	);
+
+	it.effect(
+		"with no bundle named, the own bundle declared but absent is an isError refusal carrying the okfit init hint",
+		() =>
+			Effect.gen(function* () {
+				const root = yield* copyMountedSetProject();
+				rmSync(`${root}/okf`, { recursive: true });
+				const result = yield* call(root, { now: NOW });
+				assert.isTrue(result.isError);
+				assert.include(result.content[0]?.text ?? "", "okfit init");
+				assert.isUndefined(result.structuredContent);
+				// control: a mounted bundle of the same project still validates, so the refusal is about the own bundle
+				const named = yield* call(root, { bundle: "infra", now: NOW });
+				assert.notOk(named.isError);
+			}).pipe(Effect.scoped),
 	);
 
 	it.effect("a set whose only bundle is not mounted reports the CLI's set envelope, not a refusal", () =>
@@ -148,5 +166,53 @@ describe("validate_bundle over a bundle set", () => {
 			assert.notOk(none.isError);
 			assert.strictEqual((none.structuredContent as Structured).error?._tag, "BundleRequired");
 		}).pipe(Effect.scoped),
+	);
+});
+
+describe("validate_bundle and the findings of the set itself", () => {
+	/** The mounted set in a git repository whose git-ignored local config (a declared scratch checkout) is staged or not. */
+	const project = Effect.gen(function* () {
+		yield* scratchGitEnv;
+		const root = yield* copyMountedSetProject();
+		writeFileSync(
+			`${root}/.config/okfit.local.toml`,
+			'[checkouts.scratch]\nrepo = "acme/scratch"\npath = "mounts/scratch"\nkind = "path"\n',
+		);
+		git(root, ["-c", "init.defaultBranch=main", "init", "-q"]);
+		return root;
+	});
+
+	const codes = (result: { readonly structuredContent?: unknown }) =>
+		(result.structuredContent as { diagnostics: ReadonlyArray<{ code: string; bundle?: string }> }).diagnostics.map(
+			(d) => d.code,
+		);
+
+	it.effect(
+		"reports a tracked local config when no bundle is named or with all: true, not for a named bundle",
+		() =>
+			Effect.gen(function* () {
+				const root = yield* project;
+				const harness = yield* makeHarness(root);
+				yield* harness.initialize;
+				// control: the local file is not tracked yet, so nothing is flagged
+				assert.notInclude(codes(yield* harness.callTool("validate_bundle", { now: NOW })), "config-local-tracked");
+				git(root, ["add", ".config/okfit.local.toml"]);
+				const unnamed = yield* harness.callTool("validate_bundle", { now: NOW });
+				assert.include(codes(unnamed), "config-local-tracked");
+				const finding = (
+					unnamed.structuredContent as { diagnostics: ReadonlyArray<{ code: string; bundle?: string }> }
+				).diagnostics.find((d) => d.code === "config-local-tracked");
+				assert.isUndefined(finding?.bundle, "a finding of the set itself belongs to no bundle");
+				assert.include(
+					codes(yield* harness.callTool("validate_bundle", { all: true, now: NOW })),
+					"config-local-tracked",
+				);
+				// naming one bundle asks about that bundle only, as `okfit validate --bundle` does
+				assert.notInclude(
+					codes(yield* harness.callTool("validate_bundle", { bundle: "okf", now: NOW })),
+					"config-local-tracked",
+				);
+			}).pipe(Effect.scoped),
+		30_000,
 	);
 });

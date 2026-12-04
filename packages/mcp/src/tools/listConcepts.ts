@@ -7,6 +7,7 @@ import { isBundleRefusal } from "../internal/bundleRefusal.js";
 import { resolveNow } from "../internal/resolveNow.js";
 import { loadContext } from "../internal/servedSet.js";
 import { toolSignals } from "../internal/toolSignals.js";
+import { untrustedLine } from "../internal/untrustedText.js";
 import { toConceptSummary } from "../schema/ConceptSummary.js";
 import type { ListConceptsParams } from "../schema/tools.js";
 import { ListConceptsSuccess, ListConceptsParams as Params } from "../schema/tools.js";
@@ -47,7 +48,7 @@ const unknown = (kind: "type" | "tag", requested: string, valid: ReadonlyArray<s
 		hint: "Use one of the listed type names, or call describe_vocabulary.",
 		suggestedTool: "describe_vocabulary",
 	};
-	const rawMessage = `"${ToolFailure.truncate(requested)}" is not a ${kind} declared by this project's okfit config. Valid ${kind}s: ${valid.join(", ")}.`;
+	const rawMessage = `"${ToolFailure.truncate(requested)}" is not a ${kind} declared by this project's okfit config. Valid ${kind}s: ${valid.map(untrustedLine).join(", ")}.`;
 	return ToolRefusal.refuse(rawMessage, remediation);
 };
 
@@ -78,6 +79,7 @@ export const handleListConcepts = (projectRoot: string, params: ListConceptsPara
 		const limit = params.limit ?? 200;
 		const offset = params.offset ?? 0;
 		return {
+			ok: true as const,
 			bundle: ctx.name,
 			items: filtered.slice(offset, offset + limit).map((c) => toConceptSummary(c, signalFor(signals, c.id))),
 			total: filtered.length,

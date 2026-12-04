@@ -32,7 +32,12 @@ export class ConceptRegistry extends Context.Service<
  * `<own root>/<id>.md` confined to that root: no root or path is captured at registration, so a config edit that moves
  * the own bundle moves every concept resource with it.
  *
- * @internal
+ * The toolkit (`ToolsLayer`, which reconciles after a call that loaded the own bundle) and `ConceptResources` (which
+ * registers the boot-time concepts) must share ONE instance of this layer, or each would keep its own set of
+ * registered ids and register a concept twice. `ServerLayer` already builds it once and wires both to it; build it
+ * yourself only to assemble the pieces without `ServerLayer`, and bind the result to a `const` so it memoizes.
+ *
+ * @public
  */
 export const conceptRegistryLayer = (
 	projectRoot: string,
@@ -74,22 +79,25 @@ export const conceptRegistryLayer = (
 			const reconcile = (bundle: LoadedBundle): Effect.Effect<void> =>
 				lock
 					.withPermits(1)(
-						Effect.forEach(
-							[...bundle.concepts.entries()].filter(([id]) => !registered.has(id)),
-							([id, concept]) => {
-								const uri = `okf://concept/${id}`;
-								return McpServer.registerResource({
-									uri,
-									name: id,
-									description: Derive.title(concept),
-									mimeType: "text/markdown",
-									content: content(id, uri),
-								}).pipe(
-									Effect.provideService(McpServer.McpServer, server),
-									Effect.andThen(Effect.sync(() => registered.add(id))),
-								);
-							},
-							{ discard: true },
+						// Suspended: the check of what is registered runs when the permit is held, not when `reconcile` is called.
+						Effect.suspend(() =>
+							Effect.forEach(
+								[...bundle.concepts.entries()].filter(([id]) => !registered.has(id)),
+								([id, concept]) => {
+									const uri = `okf://concept/${id}`;
+									return McpServer.registerResource({
+										uri,
+										name: id,
+										description: Derive.title(concept),
+										mimeType: "text/markdown",
+										content: content(id, uri),
+									}).pipe(
+										Effect.provideService(McpServer.McpServer, server),
+										Effect.andThen(Effect.sync(() => registered.add(id))),
+									);
+								},
+								{ discard: true },
+							),
 						),
 					)
 					.pipe(

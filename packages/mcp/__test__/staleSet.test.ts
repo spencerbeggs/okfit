@@ -1,4 +1,4 @@
-import { chmod } from "node:fs/promises";
+import { mkdirSync } from "node:fs";
 import { assert, describe, it } from "@effect/vitest";
 import { Effect } from "effect";
 import { cliStaleSetReport } from "./utils/engineReport.js";
@@ -62,9 +62,8 @@ describe("stale_report over a bundle set", () => {
 	it.effect("all: true with a present bundle that fails to load is a refused call naming it", () =>
 		Effect.gen(function* () {
 			const root = yield* copyMountedSetProject();
-			const locked = `${root}/mounts/notes/api/endpoints/orders.md`;
-			yield* Effect.promise(() => chmod(locked, 0));
-			yield* Effect.addFinalizer(() => Effect.promise(() => chmod(locked, 0o755)));
+			// Past Bundle.load's depth limit (256 levels): a content-based load failure that works whoever runs the test.
+			mkdirSync(`${root}/mounts/notes/api/${"d/".repeat(260)}`, { recursive: true });
 			const result = yield* call(root, { all: true, now: NOW });
 			assert.isTrue(result.isError);
 			assert.include(result.content[0]?.text ?? "", 'bundle "api"');

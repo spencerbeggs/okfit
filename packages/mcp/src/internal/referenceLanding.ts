@@ -1,11 +1,19 @@
+import { PosixPath } from "@effected/walker";
 import type { BundleEntry, BundleSet, ReferenceRoot } from "@okfit/engine";
 import { Option } from "effect";
+
+/** A repository-relative directory in one spelling: no `.` or empty segment, no trailing `/`, `""` for the repository's own root. */
+const normalized = (path: string): string => {
+	const clean = PosixPath.normalize(path).replace(/\/+$/, "");
+	return clean === "." ? "" : clean;
+};
 
 /**
  * The set bundle a reference root points at, found by location and never by name (a reference name is chosen by each
  * bundle and is not a bundle's name in the set). A present root matches the bundle whose root is that directory; a root
  * the repository does not hold here matches the declared bundle sitting at the same repository and path in a checkout.
- * `null` when no bundle of the set is there.
+ * The two paths are compared as directories, not as written: `infra`, `./infra` and `infra/` are one place. `null` when no
+ * bundle of the set is there.
  *
  * @internal
  */
@@ -20,7 +28,7 @@ export const bundleAtRoot = (set: BundleSet, root: ReferenceRoot): string | null
 		const checkout = set.checkouts.find((candidate) => candidate.name === name);
 		if (checkout === undefined || checkout.repo !== root.repo) return false;
 		const prefix = `${checkout.path}/`;
-		return entry.root.startsWith(prefix) && entry.root.slice(prefix.length) === root.path;
+		return entry.root.startsWith(prefix) && normalized(entry.root.slice(prefix.length)) === normalized(root.path);
 	};
 	return set.bundles.find(declaredAt)?.name ?? null;
 };

@@ -17,6 +17,7 @@ import type { FileSystem, Path } from "effect";
 import { Context, Effect, Option } from "effect";
 import type { BundleRefusalEnvelope } from "./bundleRefusal.js";
 import { isBundleRefusal, refusalFor, toToolRefusal } from "./bundleRefusal.js";
+import { untrustedLine } from "./untrustedText.js";
 
 const CONFIG_HINT =
 	"Check the project's .okfit.toml, okfit.toml, or .config/okfit.toml for a syntax or schema error; remove it to fall back to defaults.";
@@ -64,11 +65,11 @@ export const resolveSet = (
 			provideConfig({ explicitConfigPath: Option.none(), discoveryCwd: projectRoot }),
 			Effect.mapError((cause) => {
 				const remediation = { hint: CONFIG_HINT, suggestedTool: "describe_vocabulary" };
-				return ToolRefusal.refuse(ErrorText.describe(cause), remediation);
+				return ToolRefusal.refuse(untrustedLine(ErrorText.describe(cause)), remediation);
 			}),
 		);
 		return yield* resolveBundleSet(resolved).pipe(
-			Effect.mapError((cause) => ToolRefusal.refuse(ErrorText.describe(cause), { hint: CONFIG_HINT })),
+			Effect.mapError((cause) => ToolRefusal.refuse(untrustedLine(ErrorText.describe(cause)), { hint: CONFIG_HINT })),
 		);
 	});
 
@@ -94,7 +95,7 @@ export const selectEntry = (
 		if (options?.allowAbsentOwn === true && entry.state === "not-mounted") return Effect.succeed(entry);
 		return Effect.fail(
 			entry.state === "invalid"
-				? ToolRefusal.refuse(entry.issues[0]?.message ?? "the bundle's path leaves a checkout", {
+				? ToolRefusal.refuse(untrustedLine(entry.issues[0]?.message ?? "the bundle's path leaves a checkout"), {
 						hint: PLACEMENT_HINT,
 					})
 				: ToolRefusal.refuse(`The bundle root "${entry.root}" does not exist or could not be read.`, {
@@ -106,7 +107,7 @@ export const selectEntry = (
 };
 
 const loadError = (entry: BundleEntry, isOwn: boolean) => (cause: { readonly message: string }) =>
-	ToolRefusal.refuse(cause.message, {
+	ToolRefusal.refuse(untrustedLine(cause.message), {
 		hint: isOwn
 			? `The bundle root "${entry.root}" does not exist or could not be read; check the config's [bundle].path, or run \`okfit init\`.`
 			: `The bundle root "${entry.root}" does not exist or could not be read; check the checkout holding bundle "${entry.name}".`,

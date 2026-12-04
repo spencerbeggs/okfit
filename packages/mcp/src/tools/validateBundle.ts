@@ -2,12 +2,13 @@ import { ErrorText } from "@effected/kit";
 import { ToolRefusal } from "@effected/mcp-kit";
 import type { Distribution } from "@okfit/engine";
 import { DocumentPathError, collectSet, forDiagnostics, provideDocuments, runSet, setEnvelope } from "@okfit/engine";
-import { Effect, Option } from "effect";
+import { Effect, Option, Path } from "effect";
 import { Tool } from "effect/ai";
 import { McpToolError } from "../errors.js";
 import { conflictingInputs, isBundleRefusal } from "../internal/bundleRefusal.js";
 import { resolveNow } from "../internal/resolveNow.js";
 import { OwnBundleLoaded, resolveSet, selectEntry } from "../internal/servedSet.js";
+import { cleanFinding, untrustedLine } from "../internal/untrustedText.js";
 import type { ValidateBundleParams } from "../schema/tools.js";
 import { ValidateBundleParams as Params, ValidateBundleSuccess } from "../schema/tools.js";
 import { MCP_VERSION } from "../version.js";
@@ -42,6 +43,24 @@ export const validateBundle = Tool.make("validate_bundle", {
 	.annotate(Tool.OpenWorld, false);
 
 /**
+ * What to do about a failed run, by what failed: a bundle root that is missing, a file or directory under it that
+ * cannot be read, a tree nested too deep. An error that names no root is a failure of the run itself.
+ */
+const loadHint = (cause: { readonly _tag?: string }, root: string | undefined): string => {
+	if (root === undefined) {
+		return "Call the tool again; if it keeps failing, check the project's config and the bundle's files.";
+	}
+	switch (cause._tag) {
+		case "BundleRootNotFoundError":
+			return `The bundle root "${root}" does not exist; check the config's [bundle].path, or run \`okfit init\`, or the checkout holding the bundle.`;
+		case "BundleDepthExceededError":
+			return `The bundle at "${root}" nests directories deeper than the reader follows; flatten the tree the error names.`;
+		default:
+			return `Something under the bundle root "${root}" could not be read; check the permissions of the file the error names, or the checkout holding the bundle.`;
+	}
+};
+
+/**
  * Resolves the set and runs the engine's `runSet` over the one chosen bundle (or, with `all`, every bundle of the set),
  * as the CLI's `validate` does, so the references into the other bundles are checked and every finding reads as the
  * CLI's does. The envelope is the engine's `setEnvelope` over `collectSet`, the one builder the CLI's `--format json`
@@ -53,8 +72,9 @@ export const validateBundle = Tool.make("validate_bundle", {
  * reachable. `okfitVersion` is `MCP_VERSION`, not `CLI_VERSION` (J-2): the field names the package that produced the
  * report, and `producer` says which package that is so a reader comparing this report with `okfit validate --format
  * json` does not read the two versions as drift (okfit #75). `distribution` is whatever `ServerLayer` was given
- * (okfit #137) -- `null` unless the launching bin came through `@okfit/plugin`. A bundle named alone is `named`, so the
- * findings of the set itself are left out, as for `okfit validate --bundle`.
+ * (okfit #137) -- `null` unless the launching bin came through `@okfit/plugin`. A bundle named is `named`, so the
+ * findings of the set itself (a tracked local config, a checkout that could not be resolved) are left out, as for `okfit
+ * validate --bundle`; with no bundle named, or with `all`, they are reported, as `okfit validate` does.
  *
  * @public
  */
@@ -88,14 +108,11 @@ export const handleValidateBundle = (projectRoot: string, params: ValidateBundle
 				// A bundle that fails to load names its root; say which bundle that is.
 				const root = "root" in cause && typeof cause.root === "string" ? cause.root : undefined;
 				const name = root === undefined ? undefined : nameOf(root);
-				const remediation = {
-					hint:
-						root === undefined
-							? "Call the tool again; if it keeps failing, check the project's config and the bundle's files."
-							: `The bundle root "${root}" does not exist or could not be read; check the config's [bundle].path, or run \`okfit init\`, or the checkout holding the bundle.`,
-				};
+				const remediation = { hint: loadHint(cause, root) };
 				return ToolRefusal.refuse(
-					name === undefined ? ErrorText.describe(cause) : `bundle "${name}": ${ErrorText.describe(cause)}`,
+					untrustedLine(
+						name === undefined ? ErrorText.describe(cause) : `bundle "${name}": ${ErrorText.describe(cause)}`,
+					),
 					remediation,
 				);
 			}),
@@ -108,16 +125,22 @@ export const handleValidateBundle = (projectRoot: string, params: ValidateBundle
 			if (ownRun !== undefined && Option.isSome(ownRun.result))
 				yield* (yield* OwnBundleLoaded)(ownRun.result.value.bundle);
 		}
-		// Naming one bundle asks about that bundle only, so the findings of the set itself are left out.
-		const collected = collectSet({ ...result, issues: all ? result.issues : [] });
+		// Naming one bundle asks about that bundle only, so the findings of the set itself are left out; with none named
+		// (or with `all`) they are reported, as `okfit validate` does.
+		const collected = collectSet(
+			{ ...result, issues: params.bundle === undefined ? result.issues : [] },
+			yield* Path.Path,
+		);
+		// A finding quotes keys, paths and names from the bundle's files: plain, capped text only.
+		const diagnostics = collected.diagnostics.map(cleanFinding);
 		return setEnvelope({
 			okfitVersion: MCP_VERSION,
 			producer: "@okfit/mcp",
 			set,
 			result,
 			collected,
-			diagnostics: collected.diagnostics,
-			exitCode: forDiagnostics(collected.diagnostics),
+			diagnostics,
+			exitCode: forDiagnostics(diagnostics),
 			// exactOptionalPropertyTypes: omit the key rather than set it to undefined.
 			...(params.target === undefined ? {} : { target: params.target }),
 			...(distribution === undefined ? {} : { distribution }),

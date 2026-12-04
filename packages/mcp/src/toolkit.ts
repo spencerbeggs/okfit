@@ -68,8 +68,8 @@ export const ToolsLayer = (projectRoot: string, distribution?: Distribution) =>
 			// One writer at a time: two apply_migration_fixes calls never interleave their plans and writes.
 			const lock = yield* Semaphore.make(1);
 			const registry = yield* ConceptRegistry;
-			// A call that loaded the own bundle (named or by default) adds the resources of the concepts it gained once it
-			// has answered; a call that chose another bundle, or loaded none, leaves the registry alone. Each call gets its
+			// A call that loaded the own bundle (named or by default) adds the resources of the concepts it gained once its
+			// handler has finished, just before the answer is returned; a call that chose another bundle, or loaded none, leaves the registry alone. Each call gets its
 			// own observer, so two calls that finish together never see each other's bundle.
 			const provide = <A, E>(effect: Effect.Effect<A, E, ToolServices>): Effect.Effect<A, E> =>
 				Effect.gen(function* () {

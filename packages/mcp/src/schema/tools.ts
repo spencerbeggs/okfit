@@ -55,8 +55,9 @@ export const DescribeVocabularyParams = Schema.Struct({ bundle: BundleParam });
 /** @public */
 export type DescribeVocabularyParams = typeof DescribeVocabularyParams.Type;
 
-/** `describe_vocabulary`'s found result (§5.2), naming the bundle it describes. @public */
+/** `describe_vocabulary`'s found result (§5.2), the `ok: true` member, naming the bundle it describes. @public */
 export const DescribeVocabularyFound = Schema.Struct({
+	...ToolOutcome.ok,
 	bundle: Schema.String,
 	project_root: Schema.String,
 	bundle_root: Schema.String,
@@ -107,8 +108,9 @@ export const ListConceptsParams = Schema.Struct({
 /** @public */
 export type ListConceptsParams = typeof ListConceptsParams.Type;
 
-/** `list_concepts`' found result: the page, plus the match count before paging. @public */
+/** `list_concepts`' found result, the `ok: true` member: the page, plus the match count before paging. @public */
 export const ListConceptsFound = Schema.Struct({
+	...ToolOutcome.ok,
 	bundle: Schema.String,
 	items: Schema.Array(ConceptSummary),
 	total: Schema.Int,
@@ -224,9 +226,7 @@ export type ConceptNeighborsParams = typeof ConceptNeighborsParams.Type;
 export const ConceptNeighborsSuccess = ToolOutcome.envelope(
 	ConceptNeighborsFound,
 	[ConceptNotFound, ...BundleRefusalMembers],
-	{
-		identifier: "ConceptNotFound",
-	},
+	{ identifier: "ConceptNeighborsError" },
 );
 /** @public */
 export type ConceptNeighborsSuccess = typeof ConceptNeighborsSuccess.Type;
@@ -240,8 +240,9 @@ export const StaleReportParams = Schema.Struct({ bundle: BundleParam, all: AllPa
 /** @public */
 export type StaleReportParams = typeof StaleReportParams.Type;
 
-/** `stale_report`'s found result (§5.6). @public */
+/** `stale_report`'s found result (§5.6) for one bundle, the `ok: true` member. @public */
 export const StaleReportFound = Schema.Struct({
+	...ToolOutcome.ok,
 	bundle: Schema.String,
 	as_of: Schema.String,
 	items: Schema.Array(
@@ -340,8 +341,9 @@ export const ApplyMigrationFixesParams = Schema.Struct({
 /** @public */
 export type ApplyMigrationFixesParams = typeof ApplyMigrationFixesParams.Type;
 
-/** `apply_migration_fixes`' present result: the CLI's `fixes` object (applied, refused, drifts, dry_run), flattened, naming the bundle it acted on. @public */
+/** `apply_migration_fixes`' present result, the `ok: true` member: the CLI's `fixes` object (applied, refused, drifts, dry_run), flattened, naming the bundle it acted on. @public */
 export const ApplyMigrationFixesFound = Schema.Struct({
+	...ToolOutcome.ok,
 	bundle: Schema.String,
 	root: Schema.String,
 	target: Schema.String,

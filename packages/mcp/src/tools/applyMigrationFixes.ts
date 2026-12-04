@@ -56,13 +56,6 @@ export const handleApplyMigrationFixes = (
 			if (isBundleRefusal(ctx)) return ctx;
 			const now = yield* resolveNow(undefined);
 			const dryRun = params.dry_run ?? false;
-			// A bundle a read checkout contains is never written, whoever named it (the CLI's sync refuses the same way).
-			if (!dryRun && ctx.access === "read") {
-				return yield* ToolRefusal.refuse(
-					`the bundle at ${ctx.bundleRoot} is read-only: a declared checkout with access = "read" contains it; no file was written`,
-					{ hint: "Run apply_migration_fixes with dry_run: true to see the plan, or change the checkout's access." },
-				);
-			}
 			const files =
 				params.files === undefined
 					? undefined
@@ -82,18 +75,24 @@ export const handleApplyMigrationFixes = (
 				target: params.target,
 				now,
 				dryRun,
+				// The engine's own write guard: a bundle with `access = "read"` is refused (a dry run is not), as for the CLI.
+				entry: ctx.entry,
 				...(files === undefined ? {} : { files }),
 				...(params.only === undefined ? {} : { only: params.only }),
 			}).pipe(
 				Effect.mapError((cause) =>
-					ToolRefusal.refuse(
-						// `ToolFailure` ends the reason with a period where the hint follows it.
-						cause._tag === "MigrationWriteError" ? cause.message : `${cause.message}; no file was written`,
-						{
-							hint: "Fix the cause, then call apply_migration_fixes again: it plans only what remains.",
-							suggestedTool: "validate_bundle",
-						},
-					),
+					cause._tag === "BundleReadOnlyError"
+						? ToolRefusal.refuse(`${cause.message.replace(/\.$/, "")}; no file was written`, {
+								hint: "Run apply_migration_fixes with dry_run: true to see the plan, or change the checkout's access.",
+							})
+						: ToolRefusal.refuse(
+								// `ToolFailure` ends the reason with a period where the hint follows it.
+								cause._tag === "MigrationWriteError" ? cause.message : `${cause.message}; no file was written`,
+								{
+									hint: "Fix the cause, then call apply_migration_fixes again: it plans only what remains.",
+									suggestedTool: "validate_bundle",
+								},
+							),
 				),
 			);
 			return {

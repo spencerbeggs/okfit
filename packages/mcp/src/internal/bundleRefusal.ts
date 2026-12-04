@@ -2,6 +2,7 @@ import type { Remediation } from "@effected/kit";
 import { ToolFailure, ToolOutcome, ToolRefusal } from "@effected/mcp-kit";
 import type { BundleChoice, BundleEntry } from "@okfit/engine";
 import { Option, Schema } from "effect";
+import { untrustedLine } from "./untrustedText.js";
 
 const LIST_BUNDLES_HINT = (bundles: ReadonlyArray<string>) => ({
 	hint: `Pass bundle: one of ${bundles.join(", ")}; list_bundles describes each.`,
@@ -118,11 +119,13 @@ export const refusalFor = (choice: Exclude<BundleChoice, { readonly _tag: "Chose
 
 const notPresent = (entry: BundleEntry): BundleRefusalEnvelope => {
 	if (entry.state === "invalid") {
+		// The issues quote keys and paths from another repository's files: plain, capped text only.
+		const issues = entry.issues.map((issue) => untrustedLine(issue.message));
 		return failure(
 			"BundleInvalid",
-			`bundle "${entry.name}" cannot be read: ${entry.issues.map((issue) => issue.message).join("; ") || "its config or path is refused"}`,
+			`bundle "${entry.name}" cannot be read: ${issues.join("; ") || "its config or path is refused"}`,
 			{ hint: "Fix the bundle's okfit.toml or the checkout link the issue names." },
-			{ bundle: entry.name, issues: entry.issues.map((issue) => issue.message) },
+			{ bundle: entry.name, issues },
 		);
 	}
 	const checkout = Option.getOrNull(entry.checkout);

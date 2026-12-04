@@ -12,7 +12,7 @@ import {
 	staleSetReport,
 } from "@okfit/engine";
 import { GitHistory } from "@okfit/profiles";
-import { Effect, Layer, Option, Schema } from "effect";
+import { Effect, Layer, Option, Path, Schema } from "effect";
 import { resolveSet } from "../../src/internal/servedSet.js";
 import { PlatformLayer } from "./harness.js";
 
@@ -36,7 +36,7 @@ export const cliValidateReport = (projectRoot: string, options: { readonly bundl
 		const bundles = yield* selectBundles(set, Option.fromNullishOr(options.bundle));
 		const result = yield* runSet({ set, bundles, now });
 		const named = options.bundle !== undefined;
-		const collected = collectSet({ ...result, issues: named ? [] : result.issues });
+		const collected = collectSet({ ...result, issues: named ? [] : result.issues }, yield* Path.Path);
 		const envelope = setEnvelope({
 			okfitVersion: "cli",
 			producer: "okfit",
@@ -69,6 +69,7 @@ export const cliStaleSetReport = (projectRoot: string, nowText: string) =>
 			ran,
 			now,
 			named: false,
+			path: yield* Path.Path,
 		});
 		return withoutProducer(Schema.encodeSync(StaleEnvelope)(envelope) as Record<string, unknown>);
 	}).pipe(Effect.provide(Git.layer), Effect.provide(PlatformLayer), Effect.orDie);

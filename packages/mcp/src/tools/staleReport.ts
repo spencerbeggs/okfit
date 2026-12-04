@@ -3,13 +3,14 @@ import { ToolRefusal } from "@effected/mcp-kit";
 import { Derive } from "@okfit/core";
 import type { Distribution } from "@okfit/engine";
 import { runStale, signalFor, staleSetReport, toTrustDrift } from "@okfit/engine";
-import { DateTime, Effect } from "effect";
+import { DateTime, Effect, Path } from "effect";
 import { Tool } from "effect/ai";
 import { McpToolError } from "../errors.js";
 import { conflictingInputs, isBundleRefusal } from "../internal/bundleRefusal.js";
 import { resolveNow } from "../internal/resolveNow.js";
 import { loadContext, resolveSet } from "../internal/servedSet.js";
 import { toolSignals } from "../internal/toolSignals.js";
+import { cleanFinding, untrustedLine } from "../internal/untrustedText.js";
 import { toConceptSummary } from "../schema/ConceptSummary.js";
 import type { StaleReportParams } from "../schema/tools.js";
 import { StaleReportParams as Params, StaleReportSuccess } from "../schema/tools.js";
@@ -51,13 +52,13 @@ const staleSet = (projectRoot: string, params: StaleReportParams, distribution: 
 				runStale({ root: entry.root, now }).pipe(
 					Effect.map((result) => ({ entry, result })),
 					Effect.mapError((cause) =>
-						ToolRefusal.refuse(`bundle "${entry.name}": ${ErrorText.describe(cause)}`, {
+						ToolRefusal.refuse(`bundle "${entry.name}": ${untrustedLine(ErrorText.describe(cause))}`, {
 							hint: `The bundle root "${entry.root}" could not be read; check the checkout holding bundle "${entry.name}".`,
 						}),
 					),
 				),
 		);
-		return staleSetReport({
+		const report = staleSetReport({
 			okfitVersion: MCP_VERSION,
 			producer: "@okfit/mcp",
 			set,
@@ -65,9 +66,12 @@ const staleSet = (projectRoot: string, params: StaleReportParams, distribution: 
 			ran,
 			now,
 			named: false,
+			path: yield* Path.Path,
 			// exactOptionalPropertyTypes: omit the key rather than set it to undefined.
 			...(distribution === undefined ? {} : { distribution }),
 		});
+		// The findings of the set itself quote keys and paths from the checkouts' files: plain, capped text only.
+		return report.diagnostics === undefined ? report : { ...report, diagnostics: report.diagnostics.map(cleanFinding) };
 	});
 
 /** @public */
@@ -108,5 +112,5 @@ export const handleStaleReport = (projectRoot: string, params: StaleReportParams
 					];
 		});
 		const malformed = Derive.malformedStaleAfter(ctx.bundle).map((entry) => ({ id: entry.id, stale_after: entry.raw }));
-		return { bundle: ctx.name, as_of: DateTime.formatIso(now), items, malformed, drifted };
+		return { ok: true as const, bundle: ctx.name, as_of: DateTime.formatIso(now), items, malformed, drifted };
 	});

@@ -47,6 +47,7 @@ export const handleDescribeVocabulary = (projectRoot: string, params: DescribeVo
 		});
 		const docsPresets = Option.match(entry.profile, { onNone: () => [], onSome: (p) => p.docsPresets });
 		return {
+			ok: true as const,
 			bundle: entry.name,
 			project_root: envelope.project_root,
 			bundle_root: entry.root,

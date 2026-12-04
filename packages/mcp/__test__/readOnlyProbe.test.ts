@@ -1,4 +1,4 @@
-import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { assert, describe, it } from "@effect/vitest";
 import { Effect } from "effect";
 import { makeHarness } from "./utils/harness.js";
@@ -45,6 +45,21 @@ describe("no tool changes a read-only mounted bundle", () => {
 			assert.strictEqual(yield* treeDigest(dir), before, "restoring the byte restores the digest");
 			writeFileSync(`${dir}/infra/added.md`, "x");
 			assert.notStrictEqual(yield* treeDigest(dir), before, "an added file must change the digest");
+			rmSync(`${dir}/infra/added.md`);
+			assert.strictEqual(yield* treeDigest(dir), before, "removing the added file restores the digest");
+			rmSync(file);
+			assert.notStrictEqual(yield* treeDigest(dir), before, "a removed file must change the digest");
+			writeFileSync(file, original);
+			// A link is digested by its target string and never followed.
+			writeFileSync(`${root}/elsewhere.md`, "one");
+			symlinkSync(`${root}/elsewhere.md`, `${dir}/infra/link.md`);
+			const linked = yield* treeDigest(dir);
+			assert.notStrictEqual(linked, before, "an added link must change the digest");
+			writeFileSync(`${root}/elsewhere.md`, "two");
+			assert.strictEqual(yield* treeDigest(dir), linked, "a link's target is not part of the tree");
+			rmSync(`${dir}/infra/link.md`);
+			symlinkSync(`${root}/other.md`, `${dir}/infra/link.md`);
+			assert.notStrictEqual(yield* treeDigest(dir), linked, "a retargeted link must change the digest");
 		}).pipe(Effect.scoped),
 	);
 

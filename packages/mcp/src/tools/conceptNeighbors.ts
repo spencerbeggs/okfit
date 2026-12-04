@@ -11,6 +11,7 @@ import { conceptNotFound } from "../internal/conceptNotFound.js";
 import { bundleAtRoot } from "../internal/referenceLanding.js";
 import { loadContextWithReferences } from "../internal/servedSet.js";
 import { toolSignals } from "../internal/toolSignals.js";
+import { untrustedLine } from "../internal/untrustedText.js";
 import { toConceptSummary } from "../schema/ConceptSummary.js";
 import type { ConceptNeighborsParams as Params } from "../schema/tools.js";
 import { ConceptNeighborsParams, ConceptNeighborsSuccess } from "../schema/tools.js";
@@ -76,7 +77,7 @@ export const handleConceptNeighbors = (projectRoot: string, params: Params) =>
 			if (found.file !== concept.path) continue;
 			const resolution = yield* resolveReference(ctx.references, found.value).pipe(
 				Effect.mapError((cause) =>
-					ToolRefusal.refuse(`bundle "${ctx.name}": ${ErrorText.describe(cause)}`, {
+					ToolRefusal.refuse(`bundle "${ctx.name}": ${untrustedLine(ErrorText.describe(cause))}`, {
 						hint: "A reference root could not be read; check the checkout it names.",
 					}),
 				),

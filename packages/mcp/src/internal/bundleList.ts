@@ -3,28 +3,12 @@ import type { ToolRefusal } from "@effected/mcp-kit";
 import type { AppDirs, Xdg } from "@effected/xdg";
 import { Bundle } from "@okfit/core";
 import type { BundleEntry } from "@okfit/engine";
-import { describeBundle, plainLine, runContextSet } from "@okfit/engine";
-import type { FileSystem, Path } from "effect";
-import { Effect, Option } from "effect";
+import { describeBundle, runContextSet } from "@okfit/engine";
+import type { FileSystem } from "effect";
+import { Effect, Option, Path } from "effect";
 import type { ListBundlesSuccess } from "../schema/tools.js";
 import { resolveSet } from "./servedSet.js";
-
-/**
- * The longest `purpose` or `description` `list_bundles` returns; a longer one is cut and ends with `…`.
- *
- * @internal
- */
-export const DESCRIPTION_CAP = 500;
-
-/** `plainLine`, cut to {@link DESCRIPTION_CAP} characters with a last character of `…` when cut. */
-const capped = (text: string): string => {
-	const line = plainLine(text);
-	if (line.length <= DESCRIPTION_CAP) return line;
-	const cut = line.slice(0, DESCRIPTION_CAP - 1);
-	// Never end on half of a surrogate pair.
-	const last = cut.charCodeAt(cut.length - 1);
-	return `${(last >= 0xd800 && last <= 0xdbff ? cut.slice(0, -1) : cut).trimEnd()}…`;
-};
+import { untrustedLine } from "./untrustedText.js";
 
 /**
  * The bundles of the project's set as `list_bundles` and `okf://bundles` report them. The shared fields come from the
@@ -38,6 +22,7 @@ export const bundleList = (
 	projectRoot: string,
 ): Effect.Effect<ListBundlesSuccess, ToolRefusal, FileSystem.FileSystem | Path.Path | AppDirs | Xdg | Git> =>
 	Effect.gen(function* () {
+		const path = yield* Path.Path;
 		const set = yield* resolveSet(projectRoot);
 		const context = yield* runContextSet({ set });
 		const rows = yield* Effect.forEach(set.bundles, (entry: BundleEntry, index) =>
@@ -46,12 +31,12 @@ export const bundleList = (
 					entry.state === "present"
 						? yield* Bundle.load({ root: entry.root }).pipe(Effect.option, Effect.map(Option.getOrUndefined))
 						: undefined;
-				const shared = describeBundle(set.projectRoot, entry, loaded);
+				const shared = describeBundle(path, set.projectRoot, entry, loaded);
 				const about = context.bundles[index];
 				return {
 					...shared,
-					purpose: about?.purpose === undefined ? null : capped(about.purpose),
-					description: about?.description === undefined ? null : capped(about.description),
+					purpose: about?.purpose === undefined ? null : untrustedLine(about.purpose),
+					description: about?.description === undefined ? null : untrustedLine(about.description),
 					concepts: loaded === undefined ? null : shared.concepts,
 					...(entry.readOnlyBy === undefined ? {} : { read_only_by: [...entry.readOnlyBy] }),
 				};

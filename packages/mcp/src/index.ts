@@ -8,7 +8,7 @@
  */
 
 export { McpToolError, Remediation } from "./errors.js";
-export { ConceptRegistry } from "./internal/conceptRegistry.js";
+export { ConceptRegistry, conceptRegistryLayer } from "./internal/conceptRegistry.js";
 export { BundlesResource } from "./resources/bundlesResource.js";
 export { ConceptResources } from "./resources/conceptResource.js";
 export { IndexResource } from "./resources/indexResource.js";

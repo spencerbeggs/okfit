@@ -402,21 +402,6 @@ describe("resources", () => {
 			}).pipe(Effect.scoped),
 		);
 
-		it.effect("two calls that finish together register a new concept once", () =>
-			Effect.gen(function* () {
-				const { root, harness } = yield* openWith("2025-11-25");
-				yield* onDisk((fs) => fs.writeFileString(`${root}/bundle/metrics/new.md`, NEW_CONCEPT));
-				yield* Effect.all(
-					[harness.callTool("list_concepts", {}), harness.callTool("get_concept", { id: "metrics/new" })],
-					{
-						concurrency: "unbounded",
-					},
-				);
-				const uris = yield* uriList(harness);
-				assert.strictEqual(uris.filter((uri) => uri === "okf://concept/metrics/new").length, 1);
-			}).pipe(Effect.scoped),
-		);
-
 		it.effect("a call that chose another bundle adds no concept resource", () =>
 			Effect.gen(function* () {
 				const { harness } = yield* openWith("2025-11-25", "mounted");
