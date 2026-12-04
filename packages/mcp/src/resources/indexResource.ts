@@ -55,7 +55,7 @@ export const IndexResource = (
 		),
 	);
 
-/** What `okf://index` reads when the project has no bundle of its own. Later tasks rely on this exact text. */
+/** What `okf://index` reads when the project has no bundle of its own. */
 const NO_OWN_BUNDLE =
 	"This project has no bundle of its own. Read okf://bundles or call list_bundles, then pass a bundle name to the tools.";
 
@@ -66,7 +66,7 @@ const indexResource = (
 	McpServer.resource({
 		uri: "okf://index",
 		name: "OKF bundle index",
-		description: "The bundle's root index.md — the entry point for orienting on this OKF bundle.",
+		description: "The project's own bundle's root index.md — the entry point for orienting on it.",
 		mimeType: "text/markdown",
 		content: Effect.gen(function* () {
 			const own = yield* loadOwnContext(projectRoot);

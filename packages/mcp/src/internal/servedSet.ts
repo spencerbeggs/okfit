@@ -137,6 +137,14 @@ export const OwnBundleLoaded = Context.Reference<(bundle: LoadedBundle) => Effec
 
 const isOwn = (set: BundleSet, entry: BundleEntry) => Option.isSome(set.own) && set.own.value.name === entry.name;
 
+/** The set, fresh, and the one bundle of it a call acts on: `selectEntry`'s answer, with the set it chose from. */
+const chooseFrom = (projectRoot: string, bundle: string | undefined) =>
+	Effect.gen(function* () {
+		const set = yield* resolveSet(projectRoot);
+		const entry = yield* selectEntry(set, bundle);
+		return isBundleRefusal(entry) ? entry : { set, entry };
+	});
+
 /**
  * Resolve the set and load the chosen bundle, fresh, for one tool call (N-9). No cache and no `reload` tool: correct
  * under mid-session edits and trivially testable. A refusal envelope comes back unchanged for the caller to return.
@@ -152,9 +160,9 @@ export const loadContext = (
 	FileSystem.FileSystem | Path.Path | AppDirs | Xdg | Git
 > =>
 	Effect.gen(function* () {
-		const set = yield* resolveSet(projectRoot);
-		const entry = yield* selectEntry(set, bundle);
-		if (isBundleRefusal(entry)) return entry;
+		const picked = yield* chooseFrom(projectRoot, bundle);
+		if (isBundleRefusal(picked)) return picked;
+		const { set, entry } = picked;
 		const own = isOwn(set, entry);
 		const loaded = yield* Bundle.load({ root: entry.root }).pipe(Effect.mapError(loadError(entry, own)));
 		if (own) yield* (yield* OwnBundleLoaded)(loaded);
@@ -177,12 +185,13 @@ export const loadContextWithReferences = (
 	FileSystem.FileSystem | Path.Path | AppDirs | Xdg | Git
 > =>
 	Effect.gen(function* () {
-		const set = yield* resolveSet(projectRoot);
-		const entry = yield* selectEntry(set, bundle);
-		if (isBundleRefusal(entry)) return entry;
-		const loaded = yield* loadSet(set).pipe(Effect.mapError(loadError(entry, isOwn(set, entry))));
+		const picked = yield* chooseFrom(projectRoot, bundle);
+		if (isBundleRefusal(picked)) return picked;
+		const { set, entry } = picked;
+		const own = isOwn(set, entry);
+		const loaded = yield* loadSet(set).pipe(Effect.mapError(loadError(entry, own)));
 		const chosen = loaded.loaded.get(entry.root);
-		if (chosen !== undefined && isOwn(set, entry)) yield* (yield* OwnBundleLoaded)(chosen.bundle);
+		if (chosen !== undefined && own) yield* (yield* OwnBundleLoaded)(chosen.bundle);
 		if (chosen === undefined) {
 			return yield* ToolRefusal.refuse(`bundle "${entry.name}" was not loaded`, {
 				hint: "Call the tool again; the bundle changed while the set was read.",
