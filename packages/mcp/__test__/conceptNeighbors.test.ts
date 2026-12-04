@@ -109,9 +109,10 @@ describe("concept_neighbors", () => {
 			assert.deepStrictEqual(
 				[...data.cross_bundle].sort((a, b) => a.written.localeCompare(b.written)),
 				[
-					{ written: "ghost:decisions/elsewhere.md", bundle: "ghost", id: null, state: "not-mounted" },
-					{ written: "infra:metrics/nope.md", bundle: "infra", id: null, state: "missing" },
-					{ written: "infra:metrics/uptime.md", bundle: "infra", id: "metrics/uptime", state: "concept" },
+					{ written: "elsewhere:guide.md", bundle: null, id: null, state: "not-mounted" },
+					{ written: "phantom:decisions/gone.md", bundle: "ghost", id: null, state: "missing" },
+					{ written: "shared:metrics/nope.md", bundle: "infra", id: null, state: "missing" },
+					{ written: "shared:metrics/uptime.md", bundle: "infra", id: "metrics/uptime", state: "concept" },
 				],
 			);
 		}).pipe(Effect.scoped),

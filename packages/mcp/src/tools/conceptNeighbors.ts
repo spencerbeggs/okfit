@@ -8,6 +8,7 @@ import { Tool } from "effect/ai";
 import { McpToolError } from "../errors.js";
 import { isBundleRefusal } from "../internal/bundleRefusal.js";
 import { conceptNotFound } from "../internal/conceptNotFound.js";
+import { bundleAtRoot } from "../internal/referenceLanding.js";
 import { loadContextWithReferences } from "../internal/servedSet.js";
 import { toolSignals } from "../internal/toolSignals.js";
 import { toConceptSummary } from "../schema/ConceptSummary.js";
@@ -65,9 +66,14 @@ export const handleConceptNeighbors = (projectRoot: string, params: Params) =>
 
 		// Only this concept's own written references; each is judged by the engine against the whole loaded set.
 		const concept = ctx.bundle.concepts.get(result.id as ConceptId);
+		if (concept === undefined) {
+			return yield* ToolRefusal.refuse(`concept "${result.id}" left bundle "${ctx.name}" while it was read`, {
+				hint: "Call the tool again; the bundle changed during the call.",
+			});
+		}
 		const crossBundle: Array<{ written: string; bundle: string | null; id: string | null; state: string }> = [];
 		for (const found of referenceValues(ctx.bundle, ctx.config)) {
-			if (found.file !== concept?.path) continue;
+			if (found.file !== concept.path) continue;
 			const resolution = yield* resolveReference(ctx.references, found.value).pipe(
 				Effect.mapError((cause) =>
 					ToolRefusal.refuse(`bundle "${ctx.name}": ${ErrorText.describe(cause)}`, {
@@ -76,13 +82,11 @@ export const handleConceptNeighbors = (projectRoot: string, params: Params) =>
 				),
 			);
 			if (resolution._tag === "none") continue;
-			const named =
-				"root" in resolution ? resolution.root.name : resolution._tag === "undeclared" ? resolution.name : null;
 			const landed =
 				resolution._tag === "concept"
 					? resolution.bundle
-					: named !== null && ctx.set.bundles.some((entry) => entry.name === named)
-						? named
+					: "root" in resolution
+						? bundleAtRoot(ctx.set, resolution.root)
 						: null;
 			crossBundle.push({
 				written: found.value,

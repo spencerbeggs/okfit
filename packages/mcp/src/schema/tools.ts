@@ -215,6 +215,7 @@ export const ConceptNeighborsFound = Schema.Struct({
 /** @public */
 export type ConceptNeighborsFound = typeof ConceptNeighborsFound.Type;
 
+/** `concept_neighbors`' arguments: the bundle and the concept id. @public */
 export const ConceptNeighborsParams = Schema.Struct({ bundle: BundleParam, id: Schema.String });
 /** @public */
 export type ConceptNeighborsParams = typeof ConceptNeighborsParams.Type;

@@ -4,10 +4,14 @@ profile = "none"
 [types.Decision]
 description = "A choice and why it was made."
 
-[references.infra]
+[references.shared]
 repo = "acme/knowledge"
 path = "infra"
 
-[references.ghost]
-repo = "acme/ghost"
+[references.phantom]
+repo = "acme/knowledge"
 path = "ghost"
+
+[references.elsewhere]
+repo = "acme/elsewhere"
+path = "docs"

@@ -3,10 +3,11 @@ type: Endpoint
 title: Orders
 description: The orders endpoint.
 status: draft
-resource: infra:metrics/uptime.md
+resource: shared:metrics/uptime.md
 sources:
-  - resource: infra:metrics/nope.md
-  - resource: ghost:decisions/elsewhere.md
+  - resource: shared:metrics/nope.md
+  - resource: phantom:decisions/gone.md
+  - resource: elsewhere:guide.md
 ---
 
 # Orders
