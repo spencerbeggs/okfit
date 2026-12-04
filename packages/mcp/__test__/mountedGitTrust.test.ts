@@ -1,4 +1,4 @@
-import { cpSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { assert, describe, it } from "@effect/vitest";
 import { Effect } from "effect";
@@ -7,10 +7,20 @@ import { makeHarness } from "./utils/harness.js";
 import type { Armed } from "./utils/hostileCheckout.js";
 import { armCheckout, ranIn, runPlainGit, scratchGitEnv } from "./utils/hostileCheckout.js";
 
-// A mounted checkout is another repository's content: its own git config can name programs (fsmonitor, hooks, a gpg
-// program). validate_bundle runs provenance git inside it under the engine's trust for that checkout; none of them
-// may run. Every marker is written OUTSIDE the project, and a control shows plain git in an identical copy of the
-// checkout DOES write each one. The environment is scratch: no host git config, file transport only.
+// What the server's git does in a repository whose own git config names programs (an fsmonitor, a hooks path, a gpg
+// program). Two states are tested, because the engine treats them differently (`repositoryTrustFor`):
+//
+//   - a bundle in a DECLARED CHECKOUT (another repository's content) runs under the kit's strict allow-list, which
+//     REFUSES a config naming a program: the server answers an error and starts no git. Nothing is neutralised there,
+//     so the first test proves the refusal and that nothing ran, not that a program was neutralised.
+//   - a bundle in the consumer's OWN repository runs in the pin form, which ACCEPTS the config and pins every program
+//     it names (`-c core.fsmonitor=false`, `-c gpg.program=...`): git runs, the findings come back, no program runs.
+//     The second test is the one that fails if the server's git stops being pinned: `log.showSignature` makes every
+//     history query verify the commit's signature through `gpg.program`.
+//
+// Every marker is written OUTSIDE the project, and a control shows plain git in an identical copy DOES write each
+// one. The environment is scratch: no host or system git config, file transport only. No test arms `core.hooksPath`:
+// the server's git is read-only and runs no hook, so no assertion about a hook could fail.
 
 const NOW = "2030-01-01T00:00:00Z";
 
@@ -18,38 +28,47 @@ const NOW = "2030-01-01T00:00:00Z";
 const STAMPED =
 	"---\ntype: Decision\ntitle: Stamped\ndescription: Asks git.\nstatus: stable\ngenerated: { by: human:jsmith@acme, at: 2020-01-01T00:00:00Z }\n---\n\n# Stamped\n\nBody.\n";
 
-/** The mounted set with `infra` on the software-project profile, holding {@link STAMPED}, its checkout armed as `which` says. */
-const armed = (which: ReadonlyArray<Armed>) =>
+/**
+ * The mounted set with {@link STAMPED} in a bundle on the software-project profile, the repository holding it armed as
+ * `which` says: the checkout `knowledge` (a DECLARED checkout, bundle `infra`) or the project itself (the consumer's
+ * OWN repository, bundle `okf`).
+ */
+const armed = (where: "checkout" | "project", which: ReadonlyArray<Armed>) =>
 	Effect.gen(function* () {
 		yield* scratchGitEnv;
 		const root = yield* copyMountedSetProject();
-		const checkout = join(root, "mounts", "knowledge");
-		const config = join(checkout, "infra", "okfit.toml");
+		const repo = where === "checkout" ? join(root, "mounts", "knowledge") : root;
+		const config = where === "checkout" ? join(repo, "infra", "okfit.toml") : join(root, ".config", "okfit.toml");
+		const concept = where === "checkout" ? join(repo, "infra", "decisions") : join(root, "okf", "decisions");
+		// The first `profile = "none"` of the project config is the own bundle's.
 		writeFileSync(config, readFileSync(config, "utf8").replace('profile = "none"', 'profile = "software-project"'));
-		writeFileSync(join(checkout, "infra", "decisions", "stamped.md"), STAMPED);
+		mkdirSync(concept, { recursive: true });
+		writeFileSync(join(concept, "stamped.md"), STAMPED);
 		const markers = join(dirname(root), "markers");
-		armCheckout(checkout, markers, which);
+		armCheckout(repo, markers, which);
 		// Control: plain git in an identical copy runs every armed program, so a quiet run below means something.
-		cpSync(checkout, join(dirname(root), "control"), { recursive: true });
-		runPlainGit(join(dirname(root), "control"));
+		const control = join(dirname(root), "control");
+		cpSync(repo, control, { recursive: true });
+		runPlainGit(control);
 		assert.deepStrictEqual(ranIn(markers), [...which].toSorted(), "plain git must run every armed program");
 		rmSync(markers, { recursive: true });
 		assert.isFalse(existsSync(markers));
 		return { root, markers };
 	});
 
-describe("validate_bundle on a mounted checkout whose own git config is armed", () => {
+describe("validate_bundle in a repository whose own git config names programs", () => {
 	it.effect(
-		"refuses a checkout whose config names an fsmonitor or a gpg program, and runs neither",
+		"refuses a declared checkout that names an fsmonitor or a gpg program, runs no git there and so runs neither",
 		() =>
 			Effect.gen(function* () {
-				const { root, markers } = yield* armed(["fsmonitor", "hook", "gpg"]);
+				const { root, markers } = yield* armed("checkout", ["fsmonitor", "gpg"]);
 				const harness = yield* makeHarness(root);
 				yield* harness.initialize;
 				for (const args of [{ bundle: "infra" }, { all: true }]) {
 					const result = yield* harness.callTool("validate_bundle", { ...args, now: NOW });
 					const label = JSON.stringify(args);
-					// The engine reached the checkout's git config and refused to run git under it.
+					// The engine reached the checkout's git config and refused to run git under it: this is what keeps the
+					// markers absent, not a neutralised program.
 					assert.isTrue(result.isError, label);
 					const text = result.content[0]?.text ?? "";
 					assert.include(text, "core.fsmonitor", label);
@@ -61,27 +80,28 @@ describe("validate_bundle on a mounted checkout whose own git config is armed", 
 	);
 
 	it.effect(
-		"reads a checkout whose config names only a hooks path, runs its history query, and runs no hook",
+		"accepts the consumer's own repository naming an fsmonitor and a gpg program, runs its git queries pinned, and no program runs",
 		() =>
 			Effect.gen(function* () {
-				const { root, markers } = yield* armed(["hook"]);
+				const { root, markers } = yield* armed("project", ["fsmonitor", "gpg"]);
 				const harness = yield* makeHarness(root);
 				yield* harness.initialize;
-				for (const args of [{ bundle: "infra" }, { all: true }]) {
+				for (const args of [{}, { bundle: "okf" }]) {
 					const result = yield* harness.callTool("validate_bundle", { ...args, now: NOW });
 					const label = JSON.stringify(args);
 					assert.notOk(result.isError, result.content[0]?.text);
 					const diagnostics = (
 						result.structuredContent as { diagnostics: ReadonlyArray<{ code: string; file: string; bundle?: string }> }
 					).diagnostics;
-					// Git ran in the checkout: the history query is what produces this finding.
+					// Git ran in the repository (it was not refused): the history query is what produces this finding, and
+					// with `log.showSignature` it is the query that would run `gpg.program` if the server's git were trusted.
 					assert.isTrue(
 						diagnostics.some(
-							(d) => d.code === "generated-at-drift" && d.file === "decisions/stamped.md" && d.bundle === "infra",
+							(d) => d.code === "generated-at-drift" && d.file === "decisions/stamped.md" && d.bundle === "okf",
 						),
 						label,
 					);
-					assert.deepStrictEqual(ranIn(markers), [], `a hook ran for ${label}`);
+					assert.deepStrictEqual(ranIn(markers), [], `an armed program ran for ${label}`);
 				}
 			}).pipe(Effect.scoped),
 		30_000,
