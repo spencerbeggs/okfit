@@ -88,7 +88,7 @@ export const SERVER_INSTRUCTIONS: string = [
 	"Every successful tools/call result carries the typed payload in structuredContent and a JSON rendering in",
 	"content[0].text. An id that names no concept is not a failed call: get_concept and concept_neighbors answer",
 	"structuredContent { ok: false, error: { _tag, id, reason, message, remediation } }, and ok: true otherwise.",
-	"Every result of describe_vocabulary, list_concepts, get_concept, concept_neighbors, apply_migration_fixes and a stale_report for one bundle carries ok: true.",
+	"Every successful result of describe_vocabulary, list_concepts, get_concept, concept_neighbors, apply_migration_fixes and a stale_report for one bundle carries ok: true, and a refusal from the same tools (a bundle that cannot be chosen, an id that names no concept) carries ok: false.",
 	"validate_bundle, and stale_report with all: true, return the report the okfit CLI prints, which has no ok field: for those two a refusal is recognised by ok === false, and a report has no ok.",
 	"A failed call is isError: true with the human message and a remediation hint in",
 	"content[0].text and no structuredContent; read that text before retrying.",

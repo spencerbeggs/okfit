@@ -42,6 +42,14 @@ describe("SERVER_INSTRUCTIONS", () => {
 		at("naming a bundle leaves them out");
 	});
 
+	it("says ok: true marks a success only, and that a refusal from the same tools carries ok: false", () => {
+		const success = at("Every successful result of describe_vocabulary");
+		const refusal = at("a refusal from the same tools");
+		assert.isTrue(success < refusal);
+		assert.notInclude(SERVER_INSTRUCTIONS, "Every result of describe_vocabulary");
+		assert.match(SERVER_INSTRUCTIONS.slice(refusal), /^a refusal from the same tools[^.]*carries ok: false/);
+	});
+
 	it("names the three resources and that they cover the own bundle only", () => {
 		for (const uri of ["okf://index", "okf://concept/<id>", "okf://bundles"]) at(uri);
 		at("own bundle only");
