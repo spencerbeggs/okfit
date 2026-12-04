@@ -4,7 +4,7 @@ title: The MCP server serves the bundle set one bundle per call, chosen by a bun
 description: "okfit-mcp resolves the bundle set on every call and acts on exactly one bundle named by an optional bundle input, defaulting to the project's own; concept ids stay bundle-relative, all: true is only on the two reporting tools, and resources stay the own bundle's."
 tags:
   - architecture
-status: draft
+status: stable
 generated:
   by: okfit/claude-code
   at: 2026-12-04T19:50:17Z
@@ -22,6 +22,13 @@ sources:
 x-okfit-integrity:
   generated:
     body: ba50334d31231536
+  verified:
+    by: human:spencer
+    at: 2026-12-04T20:26:35Z
+    content: 17deeff8d670af23
+verified:
+  - by: human:spencer
+    at: 2026-12-04T20:26:35Z
 ---
 
 # The MCP server serves the bundle set one bundle per call, chosen by a bundle input
