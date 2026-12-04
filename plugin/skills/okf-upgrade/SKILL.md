@@ -6,10 +6,10 @@ description: >-
   okf_version or none, or `okfit validate --target 0.3` reports findings.
   Trigger phrases -- "upgrade the bundle to OKF 0.3", "move okf to v0.3",
   "okf_version 0.3", "what changed in OKF 0.3".
-allowed-tools: Read, Grep, Edit, Bash(okfit validate:*), Bash(okfit sync:*), Bash(pnpm exec okfit validate:*), Bash(pnpm exec okfit sync:*), Bash(npx okfit validate:*), Bash(npx --no-install okfit validate:*), Bash(yarn run okfit validate:*), Bash(bunx --no-install okfit validate:*), Bash(npx okfit sync:*), Bash(npx --no-install okfit sync:*), Bash(yarn run okfit sync:*), Bash(bunx --no-install okfit sync:*), Bash(node_modules/.bin/okfit validate:*), Bash(node_modules/.bin/okfit sync:*), Bash(git status:*), Bash(git diff:*), mcp__plugin_okfit_mcp__validate_bundle, mcp__plugin_okfit_mcp__apply_migration_fixes
+allowed-tools: Read, Grep, Edit, Bash(okfit validate:*), Bash(okfit sync:*), Bash(pnpm exec okfit validate:*), Bash(pnpm exec okfit sync:*), Bash(npx okfit validate:*), Bash(npx --no-install okfit validate:*), Bash(yarn run okfit validate:*), Bash(bunx --no-install okfit validate:*), Bash(npx okfit sync:*), Bash(npx --no-install okfit sync:*), Bash(yarn run okfit sync:*), Bash(bunx --no-install okfit sync:*), Bash(node_modules/.bin/okfit validate:*), Bash(node_modules/.bin/okfit sync:*), Bash(git status:*), Bash(git diff:*), mcp__plugin_okfit_mcp__list_bundles, mcp__plugin_okfit_mcp__validate_bundle, mcp__plugin_okfit_mcp__apply_migration_fixes
 targets:
   copilot:
-    allowed-tools: Read, Grep, Edit, Bash, mcp__plugin_okfit_mcp__validate_bundle, mcp__plugin_okfit_mcp__apply_migration_fixes
+    allowed-tools: Read, Grep, Edit, Bash, mcp__plugin_okfit_mcp__list_bundles, mcp__plugin_okfit_mcp__validate_bundle, mcp__plugin_okfit_mcp__apply_migration_fixes
 ---
 
 # okf-upgrade

@@ -5,10 +5,10 @@ description: >-
   restamps its digests. Use when a Publication drifts (the publication-drift
   lint fires), when asked to "re-render", "refresh" or "update the published
   page" for a Publication, or after a source concept changes.
-allowed-tools: Read, Edit, Write, Skill, Bash(okfit sync:*), Bash(okfit validate:*), Bash(pnpm exec okfit sync:*), Bash(pnpm exec okfit validate:*), Bash(npx okfit sync:*), Bash(npx --no-install okfit sync:*), Bash(yarn run okfit sync:*), Bash(bunx --no-install okfit sync:*), Bash(npx okfit validate:*), Bash(npx --no-install okfit validate:*), Bash(yarn run okfit validate:*), Bash(bunx --no-install okfit validate:*), Bash(node_modules/.bin/okfit sync:*), Bash(node_modules/.bin/okfit validate:*), mcp__plugin_okfit_mcp__get_concept, mcp__plugin_okfit_mcp__list_concepts, mcp__plugin_okfit_mcp__concept_neighbors, mcp__plugin_okfit_mcp__validate_bundle
+allowed-tools: Read, Edit, Write, Skill, Bash(okfit sync:*), Bash(okfit validate:*), Bash(pnpm exec okfit sync:*), Bash(pnpm exec okfit validate:*), Bash(npx okfit sync:*), Bash(npx --no-install okfit sync:*), Bash(yarn run okfit sync:*), Bash(bunx --no-install okfit sync:*), Bash(npx okfit validate:*), Bash(npx --no-install okfit validate:*), Bash(yarn run okfit validate:*), Bash(bunx --no-install okfit validate:*), Bash(node_modules/.bin/okfit sync:*), Bash(node_modules/.bin/okfit validate:*), mcp__plugin_okfit_mcp__list_bundles, mcp__plugin_okfit_mcp__get_concept, mcp__plugin_okfit_mcp__list_concepts, mcp__plugin_okfit_mcp__concept_neighbors, mcp__plugin_okfit_mcp__validate_bundle
 targets:
   copilot:
-    allowed-tools: Read, Edit, Write, Bash, mcp__plugin_okfit_mcp__get_concept, mcp__plugin_okfit_mcp__list_concepts, mcp__plugin_okfit_mcp__concept_neighbors, mcp__plugin_okfit_mcp__validate_bundle
+    allowed-tools: Read, Edit, Write, Bash, mcp__plugin_okfit_mcp__list_bundles, mcp__plugin_okfit_mcp__get_concept, mcp__plugin_okfit_mcp__list_concepts, mcp__plugin_okfit_mcp__concept_neighbors, mcp__plugin_okfit_mcp__validate_bundle
 ---
 
 # docs-render
