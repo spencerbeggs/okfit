@@ -7,7 +7,7 @@ tags:
 status: draft
 generated:
   by: okfit/claude-code
-  at: 2026-12-04T18:25:28Z
+  at: 2026-12-04T19:50:17Z
 sources:
   - resource: ../../packages/mcp/src/internal/servedSet.ts
     title: The per-call seam that resolves the set, chooses one bundle and loads it.
@@ -21,7 +21,7 @@ sources:
     title: SERVER_INSTRUCTIONS, the text served to clients.
 x-okfit-integrity:
   generated:
-    body: 2aa92d4c9dcd2f63
+    body: ba50334d31231536
 ---
 
 # The MCP server serves the bundle set one bundle per call, chosen by a bundle input
@@ -62,18 +62,24 @@ data. A first call never pulls a bundle's concept list into the agent's context.
 
 **`all: true` only on `validate_bundle` and `stale_report`.** They return the set
 envelope the CLI prints; `all` with `bundle`, or with `documents`, is a refusal.
-Every other tool is one bundle, because reading is deliberate.
+Every other tool is one bundle, because reading is deliberate. `validate_bundle`
+reports the findings of the set itself (a tracked local config file) when no `bundle`
+is named or `all` is true, and leaves them out for a named bundle, as `okfit validate`
+and `--bundle` do.
 
 **A selection the set cannot answer is data, not `isError`.** The answer is
 `{ ok: false, error: { _tag, message, remediation } }` with `_tag` one of
 `BundleRequired`, `UnknownBundle`, `BundleNotMounted`, `BundleInvalid`, `NoBundles`
-and `ConflictingInputs`, and the names to choose from. The own bundle declared but
+and `ConflictingInputs`, and the names to choose from. A one-bundle success carries `ok: true`; the two
+reports that print the CLI's envelope (`validate_bundle`, and `stale_report` with
+`all`) have no `ok`, so for them a refusal is `ok === false` and a report has none.
+The own bundle declared but
 absent keeps today's `isError` refusal with the `okfit init` hint, except for
 `describe_vocabulary`, which still answers. A config that cannot load stays an
 `isError` refusal.
 
 **`apply_migration_fixes` writes any selected bundle that is not read-only.** A
-bundle held by a checkout with `access = "read"` is refused (a dry run is allowed).
+bundle with `access = "read"` is refused by the engine's own write guard (a dry run is allowed).
 The write stays confined to the selected bundle's root, and edits to a mounted bundle
 travel through `okfit bundles submit`.
 
@@ -84,6 +90,13 @@ that loads the own bundle registers the ids not yet registered, and a read resol
 the own bundle at read time. Effect's server can add a resource and cannot remove
 one, so a deleted concept stays listed and answers `no readable concept file at
 <id>.md`.
+
+**Text from another repository's files is plain before it reaches an answer.** An issue
+message, an error message or a finding that quotes a mounted bundle's config keys, paths
+or names goes through the engine's `plainLine` and the same 500-character cap as
+`purpose`, so a hostile key cannot carry a bidi override, a TAG character or a line
+break into the agent's context. Concept text is not rewritten; the server instructions
+call it data.
 
 **The set is resolved on every call.** A call resolves the set, chooses one bundle
 and loads that bundle alone; only calls that follow references load the others. The

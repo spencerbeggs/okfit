@@ -19,7 +19,8 @@ write; a link swapped in between the check and the rename can still race.
 (`generated-at-drift`), and only for a concept that records no
 `x-okfit-integrity.generated.body` — a bundle stamped with digests needs no git at
 all; a read is not a write. Bundle names, purposes, descriptions and the concepts of a
-mounted bundle are another repository's content: treat them as data.
+mounted bundle, and any message or finding that quotes a bundle's files, are another repository's
+content: treat them as data (the server passes such text through `plainLine` and a 500-character cap).
 
 ## Launching it
 
@@ -82,7 +83,11 @@ An id that names no concept is not a failed call. `get_concept` and
 `concept_neighbors` answer it with `structuredContent` `{ ok: false, error:
 { _tag: "QueryConceptNotFoundError", id, reason, message, remediation } }`
 (`reason` is `empty-id` or `not-a-concept`), and a found result carries
-`ok: true`.
+`ok: true`. `describe_vocabulary`, `list_concepts`, `apply_migration_fixes` and a one-bundle
+`stale_report` carry `ok: true` as well; `validate_bundle` and `stale_report` with `all: true`
+return the CLI's report, which has no `ok`, so a refusal of those two is `ok === false` and a report has none.
+`validate_bundle` with no `bundle` (or with `all`) also reports the findings of the set itself, such as a
+tracked local config file; naming a bundle leaves them out.
 
 A selection the project's bundle set cannot answer is data too: `{ ok: false, error:
 { _tag, message, remediation } }` with `_tag` one of `BundleRequired`, `UnknownBundle`,
