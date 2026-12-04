@@ -7,7 +7,7 @@ resource: ../../packages/cli/README.md
 status: stable
 generated:
   by: okfit/claude-code
-  at: 2026-12-03T20:22:47Z
+  at: 2026-12-04T00:33:12Z
 tags:
   - architecture
 verified:
@@ -63,7 +63,7 @@ verified:
     at: 2026-12-03T23:14:35Z
 x-okfit-integrity:
   generated:
-    body: 36254d2d7ea0fe50
+    body: 63638004cfac0299
   verified:
     by: human:spencer
     at: 2026-12-03T23:14:35Z
@@ -993,19 +993,24 @@ token`, never a flag. `submit` runs the same step first.
   `approval`), `needs-resolution` (`reason`, `paths`, and a failed `check`), `withdrawn` (`patch`), `needs-foreground`
   (`action`), `failed` (`operation`), `dropped` (`patch` when one was saved). A checkout is `settled`, `busy` or `refused`
   (`code`).
-- **Output.** Human: one line per outcome, `kb: landed fix-a (#12): ...`. A `needs-resolution` entry adds the reason, the
-  files and the next command, `okfit bundles submit <checkout> --topic <topic> --title "<text>"` (for a cap or a commit
-  okfit did not push, also `okfit bundles settle <checkout> --drop <topic>`). `needs-foreground` names `okfit bundles
-  settle <checkout>`; pin drift names `okfit bundles update <checkout>`. Patches this run saved and ones earlier runs
+- **Output.** Human: one line per outcome, `kb: landed fix-a (#12): ...`. A `needs-resolution` entry adds the reason and
+  the files. An outcome whose `next` (below) asks for a step adds it as `next: <command>`: `submit` is `okfit bundles
+  submit <checkout> --topic <topic> --title "<text>"`, `drop` is `okfit bundles settle <checkout> --drop <topic>` (`'#<n>'`
+  for an entry whose topic is not a topic), `settle` is `okfit bundles settle <checkout>`. A failed finishing move names
+  its real failed step, and its unfinished entry's `next` is `drop`. Pin drift names `okfit bundles update <checkout>`. Patches this run saved and ones earlier runs
   left are listed separately with how to take one back (`git apply` from the checkout, then delete the file); an edit okfit
   could not confirm in the working tree is `saved, check it`. Nothing in flight prints `nothing in flight`. Diagnostic
   text (a failed step's message, a refusal's message) goes to stderr only. Everything printed from the in-flight record
   is okfit's own text or a validated value: a reason only when it is one of okfit's fixed reasons, a topic only when it is
   a topic, paths relative to the checkout.
 - **`--format json`** prints `{ "schema": "okfit.bundles.settle/1", "checkouts": [...] }`: per checkout `checkout`,
-  `status`, and for a settled one `outcomes` (each `status` the kebab-case word, `topic`, `pr`, and its own keys),
+  `status`, and for a settled one `outcomes` (each `status` the kebab-case word, `topic`, `pr`, `next`, and its own keys),
   `behind`, `pin_drift`, `on_followed`, `conflicted`, `saved`, `unapplied`, `leftover`, `overwritten_generated`. No
-  free-form message is in the document.
+  free-form message is in the document. `next` is one fixed word okfit decides: `submit` (fix the files and submit the
+  same topic, which updates the pull request: only for an entry settle marked for a conflict, a failed required check or
+  a rebuild that does not validate), `drop` (no submit can fix it: a cap, a commit okfit did not push, a pull request
+  that is not okfit's, no recorded commit, an unfinished update move, an invalid entry), `settle` (run a foreground
+  settle) or `none`.
 - **Exit codes.** `0` for landed, repaired, requeued, waiting, withdrawn, needs-foreground, dropped, busy and nothing in
   flight; `1` for `needs-resolution` or a failed step (a `--drop` that matched nothing included); `64` for a refusal,
   which wins over `1`; `3` for a config that cannot be read.
@@ -1014,7 +1019,10 @@ token`, never a flag. `submit` runs the same step first.
 `checkout_moved`; when the checkout was left as it is the next `okfit bundles settle <checkout>` finishes it), a `held`
 that names `resolve_topic` when the change waits behind a `needs-resolution` entry, and the refusal codes `busy`,
 `unsettled`, `unresolved-conflict`, `foreign-commit`, `in-merge-queue` and `pull-request-not-open` (all `64`).
-`submit --check` with an unfinished update move is refused `unsettled`.
+`submit --check` with an unfinished update move is refused `unsettled`. When the settle step a submit runs first did
+something to the checkout, the outcome carries `settled` in JSON (`landed` and `withdrawn`, each `topic` and `pr`, a
+withdrawn one's `patch`; `saved`, `unapplied`, `leftover`, `conflicted`, each checked and placed as settle's own), and the
+human output prints settle's lines for them under the submit line; nothing is added when it did nothing.
 
 ## Config discovery
 

@@ -1,5 +1,10 @@
 # Log
 
+## 2026-12-04
+
+* Updated Agent plugin hooks contract
+* Updated okfit CLI — validate, init, context, verify, query, sync, lint, graph, stale
+
 ## 2026-12-03
 
 * Updated A PreToolUse guard denies agent writes into a read-only checkout, from a bundled Node script that caches the CLI's answer

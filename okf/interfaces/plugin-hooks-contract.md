@@ -7,7 +7,7 @@ resource: ../../plugin/pluginfinity.config.ts
 status: stable
 generated:
   by: okfit/claude-code
-  at: 2026-12-03T22:22:28Z
+  at: 2026-12-04T00:33:12Z
 tags:
   - architecture
 verified:
@@ -33,7 +33,7 @@ verified:
     at: 2026-12-03T23:14:35Z
 x-okfit-integrity:
   generated:
-    body: d4b73333ddf56895
+    body: ed3243fa88e23cf2
   verified:
     by: human:spencer
     at: 2026-12-03T23:14:35Z
@@ -159,11 +159,13 @@ scaffold one (`plugin/README.md:77-87`, `plugin/CLAUDE.md:56-62`).
 read-write checkout, the hook makes one more call, `okfit bundles settle --format json`:
 in the foreground for source `startup`, with `--remote-only` (which never changes a
 checkout's files) for `resume`, `clear`, `compact` and any other source. The call has
-its own 8-second limit, polled in bash because macOS has no `timeout`: past it the hook sends TERM to the call's process group (so a grandchild of a multi-word `OKFIT_CLI_CMD` dies too; where job control is unavailable only the child is signalled), polls one more second, then sends KILL, and never waits on a process that is still alive. Only exit `0` or
-`1` with a document of schema `okfit.bundles.settle/1` is read (exit `1` still prints
-one); any other exit, a timeout, non-JSON or another schema adds nothing and never
+its own 8-second limit, polled in bash because macOS has no `timeout`: past it the hook sends TERM to the call's process group (so a grandchild of a multi-word `OKFIT_CLI_CMD` dies too; where job control is unavailable only the child is signalled), polls one more second, then sends KILL, and never waits on a process that is still alive. Only exit `0`, `1` or
+`64` with a document of schema `okfit.bundles.settle/1` is read (exit `1` and `64` still
+print one; a `64` that refused one checkout still carries the others' rows, and a refused
+row adds no line); any other exit, a timeout, non-JSON or another schema adds nothing and never
 fails the hook, and the CLI's stderr is discarded. Each line is composed in the hook
-from fixed phrases and four validated values: a row's `status` (a fixed word), its
+from fixed phrases and five validated values: a row's `status` and `next` (fixed words;
+a `next` that is not `submit`, `drop`, `settle` or `none` reads as `settle`), its
 `checkout` (a name `context` reported for a writable checkout, of the shape
 `[a-z][a-z0-9-]{1,31}`, else the row is skipped; every shape test is anchored `\A...\z`, so a valid shape plus a trailing newline is invalid), a `topic` (okfit's slug shape, else
 left out) and a `pr` (digits only). No `reason`, `check`, path, `operation`, `code` or
@@ -172,7 +174,9 @@ first that applies, placed in its entry so the 2,000-byte checkouts cap holds it
 
 | Row holds | Line |
 | --- | --- |
-| a `needs-resolution` outcome | `okfit settle: <checkout> has a pull request (#<pr>) for <topic> that needs your resolution; run okfit bundles submit <checkout> --topic <topic> --title "<text>"` (without a valid topic: `... that needs your resolution; run okfit bundles settle <checkout>`) |
+| a `needs-resolution` outcome, `next` `submit` | `okfit settle: <checkout> has a pull request (#<pr>) for <topic> that needs your resolution; run okfit bundles submit <checkout> --topic <topic> --title "<text>"` |
+| a `needs-resolution` outcome, `next` `drop` | `okfit settle: <checkout> has a pull request (#<pr>) for <topic> that needs your resolution; a submit cannot fix it: run okfit bundles settle <checkout> --drop <topic>` |
+| a `needs-resolution` outcome, any other `next` or no valid topic | `okfit settle: <checkout> has a pull request (#<pr>) that needs your resolution; run okfit bundles settle <checkout>` (with `for <topic>` when the topic is valid) |
 | a `needs-foreground` outcome | `okfit settle: <checkout> needs a foreground update; run okfit bundles settle <checkout>` |
 | a `failed` outcome | `okfit settle: <checkout> could not update a pull request; run okfit bundles settle <checkout> to see why` |
 | `saved` or `unapplied` paths | `okfit settle: okfit saved edits it could not carry (<count>); run okfit bundles settle <checkout>` |
@@ -523,7 +527,7 @@ of its own gets no unsubmitted-edits line):
 ```text
 okfit: <checkout> has a resolved conflict for <topic>. Run `okfit bundles submit <checkout> --topic <topic> --title "<text>"`.
 okfit: <checkout> has a change for <topic> that needs a new submit. Run `okfit bundles submit <checkout> --topic <topic> --title "<text>"`.
-okfit: <checkout>: an earlier update's checkout move is unfinished; run okfit bundles settle <checkout>.
+okfit: <checkout>: an earlier update's checkout move is unfinished; run okfit bundles settle <checkout> to see why, and if it keeps failing drop the entry with okfit bundles settle <checkout> --drop <topic>.
 ```
 
 **State.** `<$XDG_STATE_HOME or ~/.local/state>/okfit/stop-remind/<session_id>.json`
@@ -568,8 +572,9 @@ keeps the previous poll's state (so no line repeats) and counts as a failure for
 wait. The state is reset only when `context` succeeded and no record holds anything.
 
 **Intervals and bounds.** After a good call it waits `OKFIT_SETTLE_POLL_MS` (default 60000). A failed call (an exit
-other than 0 or 1, a timeout, output that is not an `okfit.bundles.settle/1` document) prints nothing and doubles the
-wait for each failure in a row, up to 300000 ms; a good call resets it. Each call has a deadline of
+other than 0, 1 or 64, a timeout, output that is not an `okfit.bundles.settle/1` document) prints nothing and doubles the
+wait for each failure in a row, up to 300000 ms; a good call resets it. A `64` with the settle document (one
+checkout refused) is a good call: the other checkouts' rows print. Each call has a deadline of
 `OKFIT_SETTLE_CALL_MS` (default 120000): SIGTERM at the deadline, SIGKILL one second later, on the child's process
 group. A `settle` call that prints more than 1,000,000 bytes is stopped and counts as a failed call. One call runs at a time.
 On SIGTERM, SIGINT or SIGHUP the monitor stops a running child the same way and exits
@@ -578,10 +583,11 @@ library's contract for a monitor that does not use `monitor_every`). `OKFIT_HOOK
 node ends it quietly.
 
 **State.** The previous poll's per-entry state lives in memory only, so a restart may repeat a line once. The state of
-an entry is its outcome and pull request number, keyed `<checkout>/<topic>`; a line prints when that state differs from
+an entry is its outcome, its `next` word and pull request number, keyed `<checkout>/<topic>`; a line prints when that state differs from
 the last poll's, and an entry absent from a poll is forgotten.
 
-**What a line may hold.** Fixed phrases and three validated values: the checkout name (one `okfit context` reported
+**What a line may hold.** A line is chosen by the row's `status` and its `next` word (one of `submit`, `drop`, `settle`
+or `none`, else read as `settle`), and holds fixed phrases and three validated values: the checkout name (one `okfit context` reported
 as writable and managed, in okfit's name shape), the topic (okfit's slug shape, anchored) and the pull request number
 (a positive safe integer). Never a reason, path, check name, operation, message or any other string of the document
 or the record. The CLI's stderr is discarded; the monitor's own diagnostics go nowhere a model reads. An entry that
@@ -595,7 +601,9 @@ fails validation prints nothing. Every line names the checkout in its command.
 | `needs-foreground`, `sign` | `okfit: the repair for <topic> in <checkout> (#<pr>) needs a signature okfit cannot make in the background; run okfit bundles settle <checkout>` |
 | `needs-foreground`, `finish` | `okfit: an earlier update's checkout move for <topic> in <checkout> (#<pr>) is unfinished; run okfit bundles settle <checkout>` |
 | `repaired` | `okfit: okfit rebuilt the pull request for <topic> in <checkout> (#<pr>) on the followed branch and pushed it` |
-| `needs-resolution` | `okfit: the pull request for <topic> in <checkout> (#<pr>) needs your resolution; resolve it, then run okfit bundles submit <checkout> --topic <topic> --title "<text>"` |
+| `needs-resolution`, `next` `submit` | `okfit: the pull request for <topic> in <checkout> (#<pr>) needs your resolution; resolve it, then run okfit bundles submit <checkout> --topic <topic> --title "<text>"` |
+| `needs-resolution`, `next` `drop` | `okfit: the pull request for <topic> in <checkout> (#<pr>) needs your resolution; a submit cannot fix it: run okfit bundles settle <checkout> --drop <topic>` |
+| `needs-resolution`, any other `next` | `okfit: the pull request for <topic> in <checkout> (#<pr>) needs your resolution; run okfit bundles settle <checkout>` |
 | `waiting` on `approval` | `okfit: the pull request for <topic> in <checkout> (#<pr>) is waiting for a review` |
 | `failed` (with a topic) | `okfit: okfit could not settle <topic> in <checkout>; run okfit bundles settle <checkout>` |
 
