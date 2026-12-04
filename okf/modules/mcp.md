@@ -7,10 +7,10 @@ resource: ../../packages/mcp
 x-okfit-kind: package
 generated:
   by: okfit/claude-code
-  at: 2026-12-04T19:50:17Z
+  at: 2026-12-04T20:48:47Z
 x-okfit-integrity:
   generated:
-    body: 4cb321b13ff3b9a5
+    body: 03d6ec2162210979
 ---
 
 # MCP
@@ -40,7 +40,7 @@ integrity, stale, drift, `raw_status` and the `replacement` of a deprecated
 concept, and `stale_report` lists the drifted concepts and the concepts whose
 `stale_after` is malformed too (see [okfit-mcp](../interfaces/okfit-mcp.md)); the
 trust signals come from [Profiles](profiles.md)' `Trust.evaluate` and are
-computed even when the `verified-drift` lint is off. A mounted checkout's own git config is untrusted: `validate_bundle` runs its git under the engine's trust for that checkout (an fsmonitor or gpg program in it is refused, a hooks path is neutralised) and `__test__/mountedGitTrust.test.ts` arms each and shows none runs. Text from a bundle's files in a refusal or finding is plain and capped, and one-bundle successes carry `ok: true`. The server
+computed even when the `verified-drift` lint is off. A mounted checkout's own git config is untrusted: `validate_bundle` runs its git under the kit's strict allow-list for that checkout, which refuses a config naming an fsmonitor or gpg program without running git there; the consumer's own repository is read with such programs pinned. `__test__/mountedGitTrust.test.ts` shows the refusal runs nothing and that the pinned own repository's gpg and fsmonitor programs do not run. Text from a mounted bundle's files in a refusal or finding is one plain line capped at 500 characters, while the project's own config and bundle text keeps its lines and length; a finding's `file` loses only line breaks, controls, bidi and TAG characters. One-bundle successes carry `ok: true`. The server
 instructions carry a trust paragraph, while the resource descriptions stay
 unchanged because a snapshot taken at registration would mislead later.
 

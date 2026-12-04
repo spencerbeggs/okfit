@@ -74,7 +74,7 @@ src/
     conceptRegistry.ts         -- ConceptRegistry and conceptRegistryLayer (@public: the toolkit and ConceptResources must share one
                                    instance, which ServerLayer wires): the concept resources registered so far and `reconcile`, the one way
                                    to add more (a lock around the check and the registration, a growing set; Effect's server cannot remove one)
-    untrustedText.ts           -- untrustedLine (engine plainLine + a 500-character cap) and cleanFinding: every piece of text that
+    untrustedText.ts           -- untrustedLine (engine plainLine + a 500-character cap), withoutUnsafe (names and paths: only breaks, controls, bidi, TAG removed), bundleText (own text whole, mounted text flattened), unattributedText, cleanFinding: every piece of text that
                                    originates in a bundle's files passes through them before it enters a refusal, an isError text or a finding
     referenceLanding.ts        -- bundleAtRoot: the set bundle a reference root points at, by location, never by name
     resolveNow.ts              -- optional ISO `now` argument else the Effect clock
@@ -155,7 +155,7 @@ and `stale_report` take `all: true` for the set's envelope. `concept_neighbors` 
 `apply_migration_fixes` passes the chosen `entry` to the engine, whose write guard refuses a bundle with
 `access = "read"` (a dry run is allowed). Every one-bundle success carries `ok: true`; `validate_bundle` and `stale_report` with `all`
 return the CLI's envelope with no `ok`. `validate_bundle` keeps the findings of the set itself unless a `bundle` is named. A mounted checkout is untrusted: every path comes from
-`resolveBundleSet`, and text from a bundle reaches an answer through the engine's `plainLine`.
+`resolveBundleSet`, and text from a mounted bundle reaches an answer through the engine's `plainLine` and a 500-character cap (`bundleText`; the project's own config and bundle text keeps its lines), while a name or path an agent passes back (a finding's `file`, a root in a hint) goes through `withoutUnsafe`.
 
 ## Errors reach the wire as `isError`
 
