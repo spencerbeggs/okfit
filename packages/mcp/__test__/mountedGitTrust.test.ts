@@ -19,8 +19,9 @@ import { armCheckout, ranIn, runPlainGit, scratchGitEnv } from "./utils/hostileC
 //     history query verify the commit's signature through `gpg.program`.
 //
 // Every marker is written OUTSIDE the project, and a control shows plain git in an identical copy DOES write each
-// one. The environment is scratch: no host or system git config, file transport only. No test arms `core.hooksPath`:
-// the server's git is read-only and runs no hook, so no assertion about a hook could fail.
+// one. The environment is scratch: no host or system git config, file transport only. A hooks path is only a benign
+// key here (a declared checkout holding one is accepted and read): the server's git is read-only and runs no hook, so
+// no assertion about a hook running could fail.
 
 const NOW = "2030-01-01T00:00:00Z";
 
@@ -74,6 +75,33 @@ describe("validate_bundle in a repository whose own git config names programs", 
 					assert.include(text, "core.fsmonitor", label);
 					assert.include(text, "gpg.program", label);
 					assert.deepStrictEqual(ranIn(markers), [], `an armed program ran for ${label}`);
+				}
+			}).pipe(Effect.scoped),
+		30_000,
+	);
+
+	it.effect(
+		"reads a declared checkout whose config holds only a benign key (a hooks path): not refused, its history query runs",
+		() =>
+			Effect.gen(function* () {
+				const { root } = yield* armed("checkout", ["hook"]);
+				const harness = yield* makeHarness(root);
+				yield* harness.initialize;
+				for (const args of [{ bundle: "infra" }, { all: true }]) {
+					const result = yield* harness.callTool("validate_bundle", { ...args, now: NOW });
+					const label = JSON.stringify(args);
+					assert.notOk(result.isError, result.content[0]?.text);
+					const diagnostics = (
+						result.structuredContent as { diagnostics: ReadonlyArray<{ code: string; file: string; bundle?: string }> }
+					).diagnostics;
+					// Git ran in the checkout (the strict allow-list accepts the key): the history query produces this finding.
+					// No marker is asserted: the server's read-only git runs no hook, so none could fail.
+					assert.isTrue(
+						diagnostics.some(
+							(d) => d.code === "generated-at-drift" && d.file === "decisions/stamped.md" && d.bundle === "infra",
+						),
+						label,
+					);
 				}
 			}).pipe(Effect.scoped),
 		30_000,
