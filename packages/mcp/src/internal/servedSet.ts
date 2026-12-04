@@ -17,7 +17,7 @@ import type { FileSystem, Path } from "effect";
 import { Context, Effect, Option } from "effect";
 import type { BundleRefusalEnvelope } from "./bundleRefusal.js";
 import { isBundleRefusal, refusalFor, toToolRefusal } from "./bundleRefusal.js";
-import { untrustedLine } from "./untrustedText.js";
+import { bundleText, unattributedText, withoutUnsafe } from "./untrustedText.js";
 
 const CONFIG_HINT =
 	"Check the project's .okfit.toml, okfit.toml, or .config/okfit.toml for a syntax or schema error; remove it to fall back to defaults.";
@@ -38,6 +38,8 @@ export interface ToolContext {
 	readonly name: string;
 	/** `entry.root`. */
 	readonly bundleRoot: string;
+	/** Whether the chosen bundle is the project's own: its text reads as written, a mounted bundle's is flattened. */
+	readonly own: boolean;
 	/** The bundle's governing config. */
 	readonly config: OkfitConfig;
 	readonly profile: BundleEntry["profile"];
@@ -65,11 +67,15 @@ export const resolveSet = (
 			provideConfig({ explicitConfigPath: Option.none(), discoveryCwd: projectRoot }),
 			Effect.mapError((cause) => {
 				const remediation = { hint: CONFIG_HINT, suggestedTool: "describe_vocabulary" };
-				return ToolRefusal.refuse(untrustedLine(ErrorText.describe(cause)), remediation);
+				// The project's own config: all its lines and its full length.
+				return ToolRefusal.refuse(ErrorText.describe(cause), remediation);
 			}),
 		);
 		return yield* resolveBundleSet(resolved).pipe(
-			Effect.mapError((cause) => ToolRefusal.refuse(untrustedLine(ErrorText.describe(cause)), { hint: CONFIG_HINT })),
+			// The set's errors quote the project's config and may quote a checkout's root config: unattributable.
+			Effect.mapError((cause) =>
+				ToolRefusal.refuse(unattributedText(ErrorText.describe(cause)), { hint: CONFIG_HINT }),
+			),
 		);
 	});
 
@@ -95,10 +101,10 @@ export const selectEntry = (
 		if (options?.allowAbsentOwn === true && entry.state === "not-mounted") return Effect.succeed(entry);
 		return Effect.fail(
 			entry.state === "invalid"
-				? ToolRefusal.refuse(untrustedLine(entry.issues[0]?.message ?? "the bundle's path leaves a checkout"), {
+				? ToolRefusal.refuse(unattributedText(entry.issues[0]?.message ?? "the bundle's path leaves a checkout"), {
 						hint: PLACEMENT_HINT,
 					})
-				: ToolRefusal.refuse(`The bundle root "${entry.root}" does not exist or could not be read.`, {
+				: ToolRefusal.refuse(`The bundle root "${withoutUnsafe(entry.root)}" does not exist or could not be read.`, {
 						hint: "Check the config's [bundle].path, or run `okfit init`.",
 					}),
 		);
@@ -106,16 +112,20 @@ export const selectEntry = (
 	return Effect.succeed(refusalFor(choice));
 };
 
-const loadError = (entry: BundleEntry, isOwn: boolean) => (cause: { readonly message: string }) =>
-	ToolRefusal.refuse(untrustedLine(cause.message), {
+const loadError = (entry: BundleEntry, isOwn: boolean) => (cause: { readonly message: string }) => {
+	// A path in a hint stays recognisable: only the characters an agent must not read are removed.
+	const root = withoutUnsafe(entry.root);
+	return ToolRefusal.refuse(bundleText(cause.message, isOwn), {
 		hint: isOwn
-			? `The bundle root "${entry.root}" does not exist or could not be read; check the config's [bundle].path, or run \`okfit init\`.`
-			: `The bundle root "${entry.root}" does not exist or could not be read; check the checkout holding bundle "${entry.name}".`,
+			? `The bundle root "${root}" does not exist or could not be read; check the config's [bundle].path, or run \`okfit init\`.`
+			: `The bundle root "${root}" does not exist or could not be read; check the checkout holding bundle "${entry.name}".`,
 	});
+};
 
-const contextOf = (projectRoot: string, entry: BundleEntry, bundle: LoadedBundle): ToolContext => ({
+const contextOf = (projectRoot: string, entry: BundleEntry, bundle: LoadedBundle, own: boolean): ToolContext => ({
 	projectRoot,
 	entry,
+	own,
 	name: entry.name,
 	bundleRoot: entry.root,
 	config: entry.config,
@@ -167,7 +177,7 @@ export const loadContext = (
 		const own = isOwn(set, entry);
 		const loaded = yield* Bundle.load({ root: entry.root }).pipe(Effect.mapError(loadError(entry, own)));
 		if (own) yield* (yield* OwnBundleLoaded)(loaded);
-		return contextOf(projectRoot, entry, loaded);
+		return contextOf(projectRoot, entry, loaded, own);
 	});
 
 /**
@@ -199,7 +209,7 @@ export const loadContextWithReferences = (
 			});
 		}
 		return {
-			...contextOf(projectRoot, entry, chosen.bundle),
+			...contextOf(projectRoot, entry, chosen.bundle, own),
 			set,
 			loaded,
 			references: referenceContextFor(entry, loaded),
@@ -223,5 +233,5 @@ export const loadOwnContext = (
 		// The own bundle is chosen by its name, so it is never a refusal envelope.
 		if (isBundleRefusal(entry)) return yield* toToolRefusal(entry);
 		const loaded = yield* Bundle.load({ root: entry.root }).pipe(Effect.mapError(loadError(entry, true)));
-		return Option.some(contextOf(projectRoot, entry, loaded));
+		return Option.some(contextOf(projectRoot, entry, loaded, true));
 	});

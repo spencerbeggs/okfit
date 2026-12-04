@@ -56,7 +56,7 @@ export const handleConceptNeighbors = (projectRoot: string, params: Params) =>
 		);
 		if (ToolOutcome.isFailure(result)) return result;
 
-		const signals = yield* toolSignals(ctx.bundle, ctx.config, yield* DateTime.now);
+		const signals = yield* toolSignals(ctx.bundle, ctx.config, yield* DateTime.now, ctx.own);
 
 		const project = (neighbor: ConceptNeighbor) => ({
 			id: neighbor.id,

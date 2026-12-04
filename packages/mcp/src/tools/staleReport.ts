@@ -3,14 +3,14 @@ import { ToolRefusal } from "@effected/mcp-kit";
 import { Derive } from "@okfit/core";
 import type { Distribution } from "@okfit/engine";
 import { runStale, signalFor, staleSetReport, toTrustDrift } from "@okfit/engine";
-import { DateTime, Effect, Path } from "effect";
+import { DateTime, Effect, Option, Path } from "effect";
 import { Tool } from "effect/ai";
 import { McpToolError } from "../errors.js";
 import { conflictingInputs, isBundleRefusal } from "../internal/bundleRefusal.js";
 import { resolveNow } from "../internal/resolveNow.js";
 import { loadContext, resolveSet } from "../internal/servedSet.js";
 import { toolSignals } from "../internal/toolSignals.js";
-import { cleanFinding, untrustedLine } from "../internal/untrustedText.js";
+import { bundleText, cleanFinding, withoutUnsafe } from "../internal/untrustedText.js";
 import { toConceptSummary } from "../schema/ConceptSummary.js";
 import type { StaleReportParams } from "../schema/tools.js";
 import { StaleReportParams as Params, StaleReportSuccess } from "../schema/tools.js";
@@ -46,15 +46,19 @@ const staleSet = (projectRoot: string, params: StaleReportParams, distribution: 
 	Effect.gen(function* () {
 		const set = yield* resolveSet(projectRoot);
 		const now = yield* resolveNow(params.now);
+		const ownName = Option.map(set.own, (own) => own.name);
 		const ran = yield* Effect.forEach(
 			set.bundles.filter((entry) => entry.state === "present"),
 			(entry) =>
 				runStale({ root: entry.root, now }).pipe(
 					Effect.map((result) => ({ entry, result })),
 					Effect.mapError((cause) =>
-						ToolRefusal.refuse(`bundle "${entry.name}": ${untrustedLine(ErrorText.describe(cause))}`, {
-							hint: `The bundle root "${entry.root}" could not be read; check the checkout holding bundle "${entry.name}".`,
-						}),
+						ToolRefusal.refuse(
+							`bundle "${entry.name}": ${bundleText(ErrorText.describe(cause), Option.isSome(ownName) && ownName.value === entry.name)}`,
+							{
+								hint: `The bundle root "${withoutUnsafe(entry.root)}" could not be read; check the checkout holding bundle "${entry.name}".`,
+							},
+						),
 					),
 				),
 		);
@@ -70,8 +74,10 @@ const staleSet = (projectRoot: string, params: StaleReportParams, distribution: 
 			// exactOptionalPropertyTypes: omit the key rather than set it to undefined.
 			...(distribution === undefined ? {} : { distribution }),
 		});
-		// The findings of the set itself quote keys and paths from the checkouts' files: plain, capped text only.
-		return report.diagnostics === undefined ? report : { ...report, diagnostics: report.diagnostics.map(cleanFinding) };
+		// The findings of the set itself quote the project's config and may quote keys and paths from the checkouts' files.
+		return report.diagnostics === undefined
+			? report
+			: { ...report, diagnostics: report.diagnostics.map(cleanFinding(Option.getOrUndefined(ownName))) };
 	});
 
 /** @public */
@@ -84,7 +90,7 @@ export const handleStaleReport = (projectRoot: string, params: StaleReportParams
 		const ctx = yield* loadContext(projectRoot, params.bundle);
 		if (isBundleRefusal(ctx)) return ctx;
 		const now = yield* resolveNow(params.now);
-		const signals = yield* toolSignals(ctx.bundle, ctx.config, now);
+		const signals = yield* toolSignals(ctx.bundle, ctx.config, now, ctx.own);
 		const items = Derive.staleReport(ctx.bundle, now).flatMap((entry) => {
 			const concept = ctx.bundle.concepts.get(entry.id);
 			return concept === undefined

@@ -7,7 +7,7 @@ import { isBundleRefusal } from "../internal/bundleRefusal.js";
 import { resolveNow } from "../internal/resolveNow.js";
 import { loadContext } from "../internal/servedSet.js";
 import { toolSignals } from "../internal/toolSignals.js";
-import { untrustedLine } from "../internal/untrustedText.js";
+import { withoutUnsafe } from "../internal/untrustedText.js";
 import { toConceptSummary } from "../schema/ConceptSummary.js";
 import type { ListConceptsParams } from "../schema/tools.js";
 import { ListConceptsSuccess, ListConceptsParams as Params } from "../schema/tools.js";
@@ -48,7 +48,7 @@ const unknown = (kind: "type" | "tag", requested: string, valid: ReadonlyArray<s
 		hint: "Use one of the listed type names, or call describe_vocabulary.",
 		suggestedTool: "describe_vocabulary",
 	};
-	const rawMessage = `"${ToolFailure.truncate(requested)}" is not a ${kind} declared by this project's okfit config. Valid ${kind}s: ${valid.map(untrustedLine).join(", ")}.`;
+	const rawMessage = `"${ToolFailure.truncate(requested)}" is not a ${kind} declared by this project's okfit config. Valid ${kind}s: ${valid.map(withoutUnsafe).join(", ")}.`;
 	return ToolRefusal.refuse(rawMessage, remediation);
 };
 
@@ -58,7 +58,7 @@ export const handleListConcepts = (projectRoot: string, params: ListConceptsPara
 		const ctx = yield* loadContext(projectRoot, params.bundle);
 		if (isBundleRefusal(ctx)) return ctx;
 		const now = yield* resolveNow(params.now);
-		const signals = yield* toolSignals(ctx.bundle, ctx.config, now);
+		const signals = yield* toolSignals(ctx.bundle, ctx.config, now, ctx.own);
 		const filtered = yield* ConceptQuery.list(
 			ctx.bundle,
 			ctx.config,

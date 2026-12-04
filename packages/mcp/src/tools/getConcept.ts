@@ -52,7 +52,7 @@ export const handleGetConcept = (projectRoot: string, params: GetConceptParams) 
 		if (ToolOutcome.isFailure(found)) return found;
 		const { concept, links, replacement } = found;
 
-		const signals = yield* toolSignals(ctx.bundle, ctx.config, yield* DateTime.now);
+		const signals = yield* toolSignals(ctx.bundle, ctx.config, yield* DateTime.now, ctx.own);
 		const signal = signalFor(signals, concept.id);
 
 		return {

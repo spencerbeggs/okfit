@@ -10,6 +10,7 @@ import { McpToolError } from "../errors.js";
 import { isBundleRefusal } from "../internal/bundleRefusal.js";
 import { resolveNow } from "../internal/resolveNow.js";
 import { loadContext } from "../internal/servedSet.js";
+import { bundleText } from "../internal/untrustedText.js";
 import type { ApplyMigrationFixesParams, ApplyMigrationFixesSuccess as Success } from "../schema/tools.js";
 import { ApplyMigrationFixesSuccess, ApplyMigrationFixesParams as Params } from "../schema/tools.js";
 
@@ -62,11 +63,13 @@ export const handleApplyMigrationFixes = (
 					: (yield* Targets.resolve(params.files, ctx.bundle, projectRoot, { files: true }).pipe(
 							Effect.mapError((cause) =>
 								cause instanceof TargetResolutionError
-									? ToolRefusal.refuse(cause.message, {
+									? ToolRefusal.refuse(bundleText(cause.message, ctx.own), {
 											hint: "Give concept ids or project-relative paths of files in the bundle.",
 											suggestedTool: "list_concepts",
 										})
-									: ToolRefusal.refuse(String(cause), { hint: "The targets could not be resolved." }),
+									: ToolRefusal.refuse(bundleText(String(cause), ctx.own), {
+											hint: "The targets could not be resolved.",
+										}),
 							),
 						)).map((target) => target.path);
 			const plan = yield* applyMigrationFixes({
@@ -82,12 +85,15 @@ export const handleApplyMigrationFixes = (
 			}).pipe(
 				Effect.mapError((cause) =>
 					cause._tag === "BundleReadOnlyError"
-						? ToolRefusal.refuse(`${cause.message.replace(/\.$/, "")}; no file was written`, {
+						? ToolRefusal.refuse(`${bundleText(cause.message, ctx.own).replace(/\.$/, "")}; no file was written`, {
 								hint: "Run apply_migration_fixes with dry_run: true to see the plan, or change the checkout's access.",
 							})
 						: ToolRefusal.refuse(
 								// `ToolFailure` ends the reason with a period where the hint follows it.
-								cause._tag === "MigrationWriteError" ? cause.message : `${cause.message}; no file was written`,
+								// The messages name the bundle's files.
+								cause._tag === "MigrationWriteError"
+									? bundleText(cause.message, ctx.own)
+									: `${bundleText(cause.message, ctx.own)}; no file was written`,
 								{
 									hint: "Fix the cause, then call apply_migration_fixes again: it plans only what remains.",
 									suggestedTool: "validate_bundle",

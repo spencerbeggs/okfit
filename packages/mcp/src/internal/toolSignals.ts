@@ -6,7 +6,7 @@ import { Trust } from "@okfit/profiles";
 import type { DateTime } from "effect";
 import { Effect } from "effect";
 import type { Digest } from "effect/crypto";
-import { untrustedLine } from "./untrustedText.js";
+import { bundleText } from "./untrustedText.js";
 
 /**
  * `Trust.signals` with its platform failure (a concept file unreadable while
@@ -18,10 +18,11 @@ export const toolSignals = (
 	bundle: LoadedBundle,
 	config: OkfitConfig,
 	now: DateTime.Utc,
+	own: boolean,
 ): Effect.Effect<Map<string, ConceptSignal>, ToolRefusal, Digest.Digest> =>
 	Trust.signals(bundle, config, now).pipe(
 		Effect.mapError((cause) =>
-			ToolRefusal.refuse(untrustedLine(ErrorText.describe(cause)), {
+			ToolRefusal.refuse(bundleText(ErrorText.describe(cause), own), {
 				hint: "A concept file could not be read to check its verification; retry once the bundle is readable.",
 			}),
 		),

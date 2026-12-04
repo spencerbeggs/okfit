@@ -8,7 +8,7 @@ import { McpToolError } from "../errors.js";
 import { conflictingInputs, isBundleRefusal } from "../internal/bundleRefusal.js";
 import { resolveNow } from "../internal/resolveNow.js";
 import { OwnBundleLoaded, resolveSet, selectEntry } from "../internal/servedSet.js";
-import { cleanFinding, untrustedLine } from "../internal/untrustedText.js";
+import { bundleText, cleanFinding, unattributedText, withoutUnsafe } from "../internal/untrustedText.js";
 import type { ValidateBundleParams } from "../schema/tools.js";
 import { ValidateBundleParams as Params, ValidateBundleSuccess } from "../schema/tools.js";
 import { MCP_VERSION } from "../version.js";
@@ -46,10 +46,12 @@ export const validateBundle = Tool.make("validate_bundle", {
  * What to do about a failed run, by what failed: a bundle root that is missing, a file or directory under it that
  * cannot be read, a tree nested too deep. An error that names no root is a failure of the run itself.
  */
-const loadHint = (cause: { readonly _tag?: string }, root: string | undefined): string => {
-	if (root === undefined) {
+const loadHint = (cause: { readonly _tag?: string }, rawRoot: string | undefined): string => {
+	if (rawRoot === undefined) {
 		return "Call the tool again; if it keeps failing, check the project's config and the bundle's files.";
 	}
+	// A path in a hint stays recognisable: only the characters an agent must not read are removed.
+	const root = withoutUnsafe(rawRoot);
 	switch (cause._tag) {
 		case "BundleRootNotFoundError":
 			return `The bundle root "${root}" does not exist; check the config's [bundle].path, or run \`okfit init\`, or the checkout holding the bundle.`;
@@ -89,6 +91,7 @@ export const handleValidateBundle = (projectRoot: string, params: ValidateBundle
 		if (chosen !== undefined && isBundleRefusal(chosen)) return chosen;
 		const bundles = chosen === undefined ? set.bundles : [chosen];
 		const now = yield* resolveNow(params.now);
+		const ownName = Option.map(set.own, (own) => own.name);
 		const nameOf = (root: string) => set.bundles.find((entry) => entry.root === root)?.name;
 		const result = yield* runSet({
 			set,
@@ -109,10 +112,12 @@ export const handleValidateBundle = (projectRoot: string, params: ValidateBundle
 				const root = "root" in cause && typeof cause.root === "string" ? cause.root : undefined;
 				const name = root === undefined ? undefined : nameOf(root);
 				const remediation = { hint: loadHint(cause, root) };
+				const described = ErrorText.describe(cause);
 				return ToolRefusal.refuse(
-					untrustedLine(
-						name === undefined ? ErrorText.describe(cause) : `bundle "${name}": ${ErrorText.describe(cause)}`,
-					),
+					// An error of a bundle reads by whose it is; one that names none is the run's own and cannot be attributed.
+					name === undefined
+						? unattributedText(described)
+						: `bundle "${name}": ${bundleText(described, Option.isSome(ownName) && ownName.value === name)}`,
 					remediation,
 				);
 			}),
@@ -120,7 +125,6 @@ export const handleValidateBundle = (projectRoot: string, params: ValidateBundle
 		// The own bundle's run already loaded it: tell the server, so a concept added since boot is listed. Stand-in
 		// documents are not on disk, so a run that was given any never reports a bundle that includes them.
 		if (params.documents === undefined) {
-			const ownName = Option.map(set.own, (own) => own.name);
 			const ownRun = result.runs.find((run) => Option.isSome(ownName) && run.entry.name === ownName.value);
 			if (ownRun !== undefined && Option.isSome(ownRun.result))
 				yield* (yield* OwnBundleLoaded)(ownRun.result.value.bundle);
@@ -131,8 +135,8 @@ export const handleValidateBundle = (projectRoot: string, params: ValidateBundle
 			{ ...result, issues: params.bundle === undefined ? result.issues : [] },
 			yield* Path.Path,
 		);
-		// A finding quotes keys, paths and names from the bundle's files: plain, capped text only.
-		const diagnostics = collected.diagnostics.map(cleanFinding);
+		// A finding of a mounted bundle quotes keys, paths and names from another repository's files: plain, capped text only.
+		const diagnostics = collected.diagnostics.map(cleanFinding(Option.getOrUndefined(ownName)));
 		return setEnvelope({
 			okfitVersion: MCP_VERSION,
 			producer: "@okfit/mcp",
