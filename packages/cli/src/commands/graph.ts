@@ -107,7 +107,7 @@ export const graphCommand = Command.make(
 								? null
 								: Option.match(sole.profile, { onNone: () => null, onSome: (p) => p.name }),
 						graph: result.graph,
-						bundles: jsonBundles(set, selected, loaded),
+						bundles: jsonBundles(path, set, selected, loaded),
 						configSources: set.sources,
 						// exactOptionalPropertyTypes: omit the key rather than set it to undefined.
 						...(Option.isSome(distribution) ? { distribution: distribution.value } : {}),

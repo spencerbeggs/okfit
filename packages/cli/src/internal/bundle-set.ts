@@ -210,12 +210,13 @@ export const exitForNamedInvalid = (project: ProjectSet, options: { readonly pri
  * the engine's `describeBundle` per entry, the one builder the validate envelope uses too.
  */
 export const jsonBundles = (
+	path: Path.Path,
 	set: BundleSet,
 	entries: ReadonlyArray<BundleEntry>,
 	loaded: ReadonlyMap<string, LoadedBundle>,
 ): ReadonlyArray<JsonBundle> =>
 	entries.map((entry) =>
-		describeBundle(set.projectRoot, entry, entry.state === "present" ? loaded.get(entry.name) : undefined),
+		describeBundle(path, set.projectRoot, entry, entry.state === "present" ? loaded.get(entry.name) : undefined),
 	);
 
 /** `--verbose`: each loaded config file and its tier, one line each, on stderr. */

@@ -292,7 +292,7 @@ export const syncCommand = Command.make(
 							path,
 						),
 						dryRun: input.dryRun,
-						bundles: jsonBundles(set, selected, loaded),
+						bundles: jsonBundles(path, set, selected, loaded),
 						configSources: set.sources,
 						perBundle: results.map(({ entry, result }) => ({ bundle: entry.name, result })),
 						// exactOptionalPropertyTypes: omit the key rather than set it to undefined.

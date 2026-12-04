@@ -1,5 +1,6 @@
 import type { MalformedStaleAfter, StaleConcept } from "@okfit/core";
 import { OkfVersion } from "@okfit/core";
+import type { Path } from "effect";
 import { DateTime, Option, Schema } from "effect";
 import type { BundleEntry, BundleSet } from "../config/set.js";
 import type { StaleRunResult } from "../stale/run.js";
@@ -184,11 +185,14 @@ export const staleSetReport = (input: {
 	readonly ran: ReadonlyArray<{ readonly entry: BundleEntry; readonly result: StaleRunResult }>;
 	readonly now: DateTime.Utc;
 	readonly named: boolean;
+	/** The platform's `Path`: the `bundles` paths are relative by its rules. */
+	readonly path: Path.Path;
 	readonly distribution?: Distribution;
 }): StaleEnvelope => {
 	const { set, entries, ran } = input;
 	const [sole] = entries.length === 1 ? entries : [];
-	const soleLoaded = ran.find((r) => r.entry === sole)?.result.bundle;
+	const loadedOf = new Map(ran.map((r) => [r.entry, r.result.bundle]));
+	const soleLoaded = sole === undefined ? undefined : loadedOf.get(sole);
 	return {
 		...staleSetEnvelope({
 			okfitVersion: input.okfitVersion,
@@ -206,9 +210,7 @@ export const staleSetReport = (input: {
 				items: result.items,
 				malformed: result.malformed,
 			})),
-			bundles: entries.map((entry) =>
-				describeBundle(set.projectRoot, entry, ran.find((r) => r.entry === entry)?.result.bundle),
-			),
+			bundles: entries.map((entry) => describeBundle(input.path, set.projectRoot, entry, loadedOf.get(entry))),
 			configSources: set.sources,
 			// exactOptionalPropertyTypes: omit the key rather than set it to undefined.
 			...(input.distribution === undefined ? {} : { distribution: input.distribution }),

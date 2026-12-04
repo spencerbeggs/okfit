@@ -1,6 +1,6 @@
-import { PosixPath } from "@effected/walker";
 import type { LoadedBundle } from "@okfit/core";
 import { OkfVersion } from "@okfit/core";
+import type { Path } from "effect";
 import { Option } from "effect";
 import type { BundleEntry, BundleSet } from "../config/set.js";
 import type { SetRunResult } from "../validate/runSet.js";
@@ -26,21 +26,22 @@ export interface CollectedSet {
 }
 
 /**
- * The `bundles` entry of one bundle: its name, path under `projectRoot`, access, state and declaration, and what is
- * known of it once loaded. `loaded` is `undefined` for a bundle that was not loaded (`not-mounted` or `invalid`), which
+ * The `bundles` entry of one bundle: its name, path under `projectRoot` (relative by `path`'s platform rules, joined
+ * with `/` on every platform), access, state and declaration, and what is known of it once loaded. `loaded` is `undefined` for a bundle that was not loaded (`not-mounted` or `invalid`), which
  * reports `concepts: 0` and `null` for `okf_version` and `profile`.
  *
  * @public
  */
 export const describeBundle = (
+	path: Path.Path,
 	projectRoot: string,
 	entry: BundleEntry,
 	loaded: LoadedBundle | undefined,
 ): JsonBundle => {
-	const path = PosixPath.relative(projectRoot, entry.root);
+	const relative = path.relative(projectRoot, entry.root);
 	return {
 		name: entry.name,
-		path: path === "" ? "." : path,
+		path: relative === "" ? "." : relative.split(path.sep).join("/"),
 		access: entry.access,
 		state: entry.state,
 		declared_in: entry.declaredIn,
@@ -62,7 +63,7 @@ export const describeBundle = (
  *
  * @public
  */
-export const collectSet = (result: SetRunResult): CollectedSet => {
+export const collectSet = (result: SetRunResult, path: Path.Path): CollectedSet => {
 	const diagnostics: Array<RenderedDiagnostic> = [...collect([], result.issues, [])];
 	const bundles: Array<JsonBundle> = [];
 	let concepts = 0;
@@ -74,10 +75,10 @@ export const collectSet = (result: SetRunResult): CollectedSet => {
 				...collect(ran.report.conformance, ran.report.lint, ran.profileDiagnostics, ran.migration, entry.name),
 			);
 			concepts += ran.bundle.concepts.size;
-			bundles.push(describeBundle(result.projectRoot, entry, ran.bundle));
+			bundles.push(describeBundle(path, result.projectRoot, entry, ran.bundle));
 		} else {
 			diagnostics.push(...collect([], diagnosticsOf(run), [], [], entry.name));
-			bundles.push(describeBundle(result.projectRoot, entry, undefined));
+			bundles.push(describeBundle(path, result.projectRoot, entry, undefined));
 		}
 	}
 	return { diagnostics: sort(diagnostics), bundles, concepts };

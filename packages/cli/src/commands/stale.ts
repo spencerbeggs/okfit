@@ -118,6 +118,7 @@ export const staleCommand = Command.make(
 						ran,
 						now,
 						named: project.named,
+						path,
 						// exactOptionalPropertyTypes: omit the key rather than set it to undefined.
 						...(Option.isSome(distribution) ? { distribution: distribution.value } : {}),
 					});

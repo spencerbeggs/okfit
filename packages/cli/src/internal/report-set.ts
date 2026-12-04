@@ -1,6 +1,6 @@
 import type { BundleSet, Distribution, JsonFixes, SetRunResult } from "@okfit/engine";
 import { collectSet, forDiagnostics, setEnvelope } from "@okfit/engine";
-import { Effect, Option } from "effect";
+import { Effect, Option, Path } from "effect";
 import { CLI_VERSION } from "../version.js";
 import { scopeSet } from "./bundle-set.js";
 
@@ -22,7 +22,10 @@ export const reportOf = (options: {
 	readonly withoutConformance?: boolean;
 }) =>
 	Effect.gen(function* () {
-		const collected = collectSet({ ...options.result, issues: options.named ? [] : options.result.issues });
+		const collected = collectSet(
+			{ ...options.result, issues: options.named ? [] : options.result.issues },
+			yield* Path.Path,
+		);
 		const ran = options.result.runs.flatMap((run) =>
 			Option.isSome(run.result) ? [{ name: run.entry.name, bundle: run.result.value.bundle }] : [],
 		);

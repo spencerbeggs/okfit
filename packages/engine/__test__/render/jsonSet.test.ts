@@ -13,6 +13,7 @@ import { runSet } from "../../src/validate/runSet.js";
 import { ENGINE_VERSION } from "../../src/version.js";
 import { withDir } from "../utils/git.js";
 import { singleBundleEnvelope } from "../utils/jsonSnapshot.js";
+import { posixPath } from "../utils/nodePath.js";
 import { TestPlatform } from "../utils/platform.js";
 import { setAt, writeTree } from "../utils/set.js";
 
@@ -95,7 +96,7 @@ describe("collectSet", () => {
 		withDir("okfit-jsonset-", (dir) =>
 			Effect.gen(function* () {
 				const { set, result } = yield* runAll(dir);
-				const out = collectSet(result);
+				const out = collectSet(result, posixPath);
 				assert.isAbove(out.diagnostics.length, 0);
 				const bundlesWithDiagnostics = new Set(out.diagnostics.map((d) => d.bundle));
 				assert.deepStrictEqual([...bundlesWithDiagnostics].toSorted(), ["aa", "bb"]);
@@ -130,7 +131,7 @@ describe("collectSet", () => {
 		withDir("okfit-jsonset-", (dir) =>
 			Effect.gen(function* () {
 				const { result } = yield* runAll(dir);
-				const out = collectSet(result);
+				const out = collectSet(result, posixPath);
 				const of = (name: string) => out.diagnostics.filter((d) => d.bundle === name);
 				assert.strictEqual(forDiagnostics(of("aa")), 1);
 				assert.strictEqual(forDiagnostics(of("bb")), 2);
@@ -149,7 +150,7 @@ describe("collectSet", () => {
 					severity: "warning",
 					message: "does not parse",
 				});
-				const out = collectSet({ ...result, issues: [issue] });
+				const out = collectSet({ ...result, issues: [issue] }, posixPath);
 				const first = out.diagnostics[0];
 				assert.strictEqual(first?.code, "bundle-config-invalid");
 				assert.isFalse(Object.hasOwn(first ?? {}, "bundle"));
@@ -165,7 +166,7 @@ describe("collectSet", () => {
 				const { set } = yield* runAll(dir);
 				const only = yield* selectBundles(set, Option.some("bb")).pipe(Effect.provide(platform));
 				const result = yield* runSet({ set, bundles: only, now, ...SKIP }).pipe(Effect.provide(platform));
-				const out = collectSet(result);
+				const out = collectSet(result, posixPath);
 				assert.strictEqual(out.bundles.length, 1);
 				assert.isAbove(out.diagnostics.length, 0);
 				assert.isTrue(out.diagnostics.every((d) => d.bundle === "bb"));
@@ -181,7 +182,7 @@ describe("collectSet", () => {
 					"bad/okfit.toml": "this is [not toml",
 					"bad/index.md": "# Index\n",
 				});
-				const out = collectSet(result);
+				const out = collectSet(result, posixPath);
 				const bad = out.bundles.find((b) => b.name === "bad");
 				assert.deepStrictEqual([bad?.state, bad?.concepts, bad?.okf_version, bad?.profile], ["invalid", 0, null, null]);
 				assert.isAbove(out.diagnostics.length, 0);
@@ -196,7 +197,7 @@ describe("the envelope of a run over a set", () => {
 		withDir("okfit-jsonset-", (dir) =>
 			Effect.gen(function* () {
 				const { set, result } = yield* runAll(dir);
-				const out = collectSet(result);
+				const out = collectSet(result, posixPath);
 				const envelope = json({
 					okfitVersion: "0.1.0",
 					producer: "okfit",
