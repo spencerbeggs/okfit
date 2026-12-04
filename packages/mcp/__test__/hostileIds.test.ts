@@ -11,6 +11,9 @@ import { RLO, TAG_A, UNSAFE, stringsOf } from "./utils/unsafeText.js";
 
 const NOW = "2026-10-01T00:00:00Z";
 const CHECKOUT = `notes${RLO}${TAG_A}`;
+// The bundle's path with the hostile characters removed: the raw path does not hold this text, so an answer that does
+// carries a cleaned hostile field.
+const CLEANED_ROOT = "mounts/notes/api";
 const STALE = `endpoints/h1${RLO}${TAG_A}\nx`;
 const ODD = `endpoints/h2${RLO}`;
 
@@ -45,12 +48,12 @@ describe("ids and paths of a mounted bundle in the answers", () => {
 				["get_concept", { bundle: "api", id: ODD }, "endpoints/h2"],
 				["concept_neighbors", { bundle: "api", id: "endpoints/orders" }, "endpoints/h2"],
 				["stale_report", { bundle: "api", now: NOW }, "endpoints/h1"],
-				["stale_report", { all: true, now: NOW }, CHECKOUT.slice(0, 5)],
-				["validate_bundle", { bundle: "api", now: NOW }, CHECKOUT.slice(0, 5)],
-				["validate_bundle", { all: true, now: NOW }, CHECKOUT.slice(0, 5)],
-				["describe_vocabulary", { bundle: "api" }, CHECKOUT.slice(0, 5)],
-				["list_bundles", {}, CHECKOUT.slice(0, 5)],
-				["apply_migration_fixes", { bundle: "api", target: "0.3", dry_run: true }, CHECKOUT.slice(0, 5)],
+				["stale_report", { all: true, now: NOW }, CLEANED_ROOT],
+				["validate_bundle", { bundle: "api", now: NOW }, CLEANED_ROOT],
+				["validate_bundle", { all: true, now: NOW }, CLEANED_ROOT],
+				["describe_vocabulary", { bundle: "api" }, CLEANED_ROOT],
+				["list_bundles", {}, CLEANED_ROOT],
+				["apply_migration_fixes", { bundle: "api", target: "0.3", dry_run: true }, CLEANED_ROOT],
 			];
 			for (const [tool, args, seen] of calls) {
 				const result = yield* harness.callTool(tool, args);

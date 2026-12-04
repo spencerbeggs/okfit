@@ -107,7 +107,12 @@ export const handleApplyMigrationFixes = (
 				root: withoutUnsafe(ctx.bundleRoot),
 				target: params.target,
 				applied: plan.edits.map((edit) => ({ path: withoutUnsafe(edit.path), fixes: edit.fixes })),
-				refused: plan.refused.map((refusal) => ({ ...refusal, file: withoutUnsafe(refusal.file) })),
+				refused: plan.refused.map((refusal) => ({
+					...refusal,
+					file: withoutUnsafe(refusal.file),
+					// A reason can name the file (a link, a change during the read).
+					reason: bundleText(refusal.reason, ctx.own),
+				})),
 				drifts: plan.drifts.map(withoutUnsafe),
 				dry_run: dryRun,
 			};

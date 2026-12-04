@@ -1,10 +1,11 @@
+import type { ContextTag, ContextType } from "@okfit/engine";
 import { contextEnvelope } from "@okfit/engine";
 import { Effect, Option } from "effect";
 import { Tool } from "effect/ai";
 import { McpToolError } from "../errors.js";
 import { isBundleRefusal } from "../internal/bundleRefusal.js";
-import { resolveSet, selectEntry } from "../internal/servedSet.js";
-import { withoutUnsafe } from "../internal/untrustedText.js";
+import { isOwnName, resolveSet, selectEntry } from "../internal/servedSet.js";
+import { unattributedLine, untrustedLine, withoutUnsafe } from "../internal/untrustedText.js";
 import type { DescribeVocabularyParams } from "../schema/tools.js";
 import { DescribeVocabularySuccess, DescribeVocabularyParams as Params } from "../schema/tools.js";
 
@@ -30,11 +31,47 @@ export const describeVocabulary = Tool.make("describe_vocabulary", {
 	.annotate(Tool.Idempotent, true)
 	.annotate(Tool.OpenWorld, false);
 
+const nullable = <A, B>(value: A | null, map: (value: A) => B): B | null => (value === null ? null : map(value));
+
+/**
+ * The vocabulary a config declares, made safe to hand an agent. Every name (a type, a tag, a field, a required field,
+ * an allowed value) is something an agent passes back, so it goes through `withoutUnsafe`, whichever bundle's config
+ * it is. The prose (descriptions and authoring guidance) of the project's own config stays as written; a mounted
+ * bundle's is another repository's text: descriptions are one plain line of at most 500 characters, guidance one plain
+ * line of at most 2000.
+ */
+const cleanVocabulary = (
+	types: ReadonlyArray<ContextType>,
+	tags: ReadonlyArray<ContextTag>,
+	own: boolean,
+): { readonly types: ReadonlyArray<ContextType>; readonly tags: ReadonlyArray<ContextTag> } => {
+	const description = (text: string): string => (own ? text : untrustedLine(text));
+	return {
+		types: types.map((type) => ({
+			name: withoutUnsafe(type.name),
+			description: nullable(type.description, description),
+			guidance: nullable(type.guidance, (text) => (own ? text : unattributedLine(text))),
+			required: nullable(type.required, (names) => names.map(withoutUnsafe)),
+			require_verified: type.require_verified,
+			fields: type.fields.map((field) => ({
+				name: withoutUnsafe(field.name),
+				description: description(field.description),
+				kind: field.kind,
+				values: nullable(field.values, (values) =>
+					values.map((value) => ({ name: withoutUnsafe(value.name), description: description(value.description) })),
+				),
+			})),
+		})),
+		tags: tags.map((tag) => ({ name: withoutUnsafe(tag.name), description: nullable(tag.description, description) })),
+	};
+};
+
 /** @public */
 export const handleDescribeVocabulary = (projectRoot: string, params: DescribeVocabularyParams) =>
 	Effect.gen(function* () {
 		// The config and the set are enough: describing a bundle never loads it.
-		const entry = yield* selectEntry(yield* resolveSet(projectRoot), params.bundle, { allowAbsentOwn: true });
+		const set = yield* resolveSet(projectRoot);
+		const entry = yield* selectEntry(set, params.bundle, { allowAbsentOwn: true });
 		if (isBundleRefusal(entry)) return entry;
 		const envelope = contextEnvelope({
 			projectRoot: entry.projectRoot,
@@ -46,6 +83,7 @@ export const handleDescribeVocabulary = (projectRoot: string, params: DescribeVo
 			indexExists: false,
 			config: entry.config,
 		});
+		const vocabulary = cleanVocabulary(envelope.types, envelope.tags, isOwnName(set, entry.name));
 		const docsPresets = Option.match(entry.profile, { onNone: () => [], onSome: (p) => p.docsPresets });
 		return {
 			ok: true as const,
@@ -53,11 +91,11 @@ export const handleDescribeVocabulary = (projectRoot: string, params: DescribeVo
 			project_root: withoutUnsafe(envelope.project_root),
 			bundle_root: withoutUnsafe(entry.root),
 			config_path: envelope.config_path === null ? null : withoutUnsafe(envelope.config_path),
-			profile: envelope.profile,
-			profile_requested: envelope.profile_requested,
-			agent: envelope.actors.agent,
-			types: envelope.types,
-			tags: envelope.tags,
+			profile: nullable(envelope.profile, withoutUnsafe),
+			profile_requested: nullable(envelope.profile_requested, withoutUnsafe),
+			agent: nullable(envelope.actors.agent, withoutUnsafe),
+			types: vocabulary.types,
+			tags: vocabulary.tags,
 			docs_presets: docsPresets.map((preset) => ({
 				name: preset.name,
 				description: preset.description,

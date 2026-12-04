@@ -52,6 +52,15 @@ const unknown = (kind: "type" | "tag", requested: string, valid: ReadonlyArray<s
 	return ToolRefusal.refuse(rawMessage, remediation);
 };
 
+/**
+ * The declared key a requested name stands for. An agent only ever sees a vocabulary name cleaned by `withoutUnsafe`
+ * (`describe_vocabulary`, the refusal below), so the request is matched against the cleaned declared names; a
+ * declared key that holds none of those characters is its own cleaned name, and a request that matches nothing is
+ * left as it is for the engine to refuse.
+ */
+const declaredKey = (declared: Readonly<Record<string, unknown>> | undefined, requested: string): string =>
+	Object.keys(declared ?? {}).find((key) => withoutUnsafe(key) === requested) ?? requested;
+
 /** @public */
 export const handleListConcepts = (projectRoot: string, params: ListConceptsParams) =>
 	Effect.gen(function* () {
@@ -63,8 +72,8 @@ export const handleListConcepts = (projectRoot: string, params: ListConceptsPara
 			ctx.bundle,
 			ctx.config,
 			{
-				...(params.type === undefined ? {} : { types: [params.type] }),
-				...(params.tags === undefined ? {} : { tags: params.tags }),
+				...(params.type === undefined ? {} : { types: [declaredKey(ctx.config.types, params.type)] }),
+				...(params.tags === undefined ? {} : { tags: params.tags.map((tag) => declaredKey(ctx.config.tags, tag)) }),
 				...(params.status === undefined ? {} : { statuses: [params.status] }),
 				...(params.verified === undefined
 					? {}
