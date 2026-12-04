@@ -1,5 +1,23 @@
 # @okfit/plugin
 
+## 0.6.7
+
+### Dependencies
+
+| Dependency | Type | Action | From | To |
+| --- | --- | --- | --- | --- |
+| @okfit/cli | dependency | updated | 0.20.1 | 0.21.0 |
+| @okfit/lsp | dependency | updated | 0.9.3 | 0.9.5 |
+| @okfit/mcp | dependency | updated | 0.14.4 | 0.14.6 |
+
+[#572][#572]
+
+### Thanks
+
+Thanks to [@spencerbeggs](https://github.com/spencerbeggs) for their contributions!
+
+[#572]: https://github.com/spencerbeggs/okfit/pull/572
+
 ## 0.6.6
 
 ### Dependencies
