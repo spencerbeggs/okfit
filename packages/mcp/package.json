@@ -34,7 +34,6 @@
 	},
 	"dependencies": {
 		"@effect/platform-node": "catalog:effected:exact",
-		"@effected/cli-kit": "catalog:effected:exact",
 		"@effected/config-file": "catalog:effected:exact",
 		"@effected/git": "catalog:effected:exact",
 		"@effected/glob": "catalog:effected:exact",

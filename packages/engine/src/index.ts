@@ -194,6 +194,7 @@ export {
 	setDiagnostics,
 } from "./render/json.js";
 export { MoveEnvelope, moveEnvelope } from "./render/move.js";
+export { plainLine, stripHidden } from "./render/plainLine.js";
 export {
 	ConceptSummary,
 	QueryGetEnvelope,

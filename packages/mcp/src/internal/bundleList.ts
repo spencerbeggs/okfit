@@ -1,10 +1,9 @@
-import { Fmt } from "@effected/cli-kit";
 import type { Git } from "@effected/git";
 import type { ToolRefusal } from "@effected/mcp-kit";
 import type { AppDirs, Xdg } from "@effected/xdg";
 import { Bundle } from "@okfit/core";
 import type { BundleEntry } from "@okfit/engine";
-import { describeBundle, runContextSet } from "@okfit/engine";
+import { describeBundle, plainLine, runContextSet } from "@okfit/engine";
 import type { FileSystem, Path } from "effect";
 import { Effect, Option } from "effect";
 import type { ListBundlesSuccess } from "../schema/tools.js";
@@ -17,12 +16,9 @@ import { resolveSet } from "./servedSet.js";
  */
 export const DESCRIPTION_CAP = 500;
 
-/** Text on one line: escape sequences and control characters removed, each run of line breaks one space. */
-const oneLine = (text: string): string => Fmt.sanitize(text).replace(/[\r\n\p{Zl}\p{Zp}]+/gu, " ");
-
-/** `oneLine`, cut to {@link DESCRIPTION_CAP} characters with a last character of `…` when cut. */
+/** `plainLine`, cut to {@link DESCRIPTION_CAP} characters with a last character of `…` when cut. */
 const capped = (text: string): string => {
-	const line = oneLine(text);
+	const line = plainLine(text);
 	if (line.length <= DESCRIPTION_CAP) return line;
 	const cut = line.slice(0, DESCRIPTION_CAP - 1);
 	// Never end on half of a surrogate pair.

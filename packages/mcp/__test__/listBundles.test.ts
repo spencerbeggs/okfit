@@ -78,7 +78,9 @@ describe("list_bundles", () => {
 					[l.name, l.path, l.access, l.state, l.declared_in, l.okf_version, l.profile],
 					[v.name, v.path, v.access, v.state, v.declared_in, v.okf_version, v.profile],
 				);
+				// The one difference: the CLI's JsonBundle counts 0 concepts for a bundle that is not present, list_bundles says null.
 				if (l.state === "present") assert.strictEqual(l.concepts, v.concepts);
+				else assert.isNull(l.concepts);
 			}
 		}).pipe(Effect.scoped),
 	);
@@ -99,6 +101,20 @@ describe("list_bundles", () => {
 			assert.isTrue(description.endsWith("…"));
 			// biome-ignore lint/suspicious/noControlCharactersInRegex: the test looks for exactly these
 			assert.notMatch(description, /[\u0000-\u001f\u007f]/);
+		}).pipe(Effect.scoped, Effect.provide(NodeFileSystem.layer)),
+	);
+
+	it.effect("strips zero-width, bidi-override and TAG characters from a description", () =>
+		Effect.gen(function* () {
+			const root = yield* copyMountedSetProject();
+			const fs = yield* FileSystem.FileSystem;
+			const body = "a\u200Bb\u202Ec\u{E0041}d";
+			yield* fs.writeFileString(
+				`${root}/mounts/knowledge/infra/index.md`,
+				`---\ndescription: ${JSON.stringify(body)}\n---\n\n# Infra\n`,
+			);
+			const infra = (yield* list(root)).bundles.find((b) => b.name === "infra") as Row;
+			assert.strictEqual(infra.description, "abcd");
 		}).pipe(Effect.scoped, Effect.provide(NodeFileSystem.layer)),
 	);
 
