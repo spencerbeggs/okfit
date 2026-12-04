@@ -1,13 +1,16 @@
+import type { Git } from "@effected/git";
 import { ToolRefusal } from "@effected/mcp-kit";
+import type { AppDirs, Xdg } from "@effected/xdg";
 import { TargetResolutionError, Targets, applyMigrationFixes } from "@okfit/engine";
-import type { Semaphore } from "effect";
+import type { FileSystem, Path, Semaphore } from "effect";
 import { Effect } from "effect";
 import { Tool } from "effect/ai";
+import type { Digest } from "effect/crypto";
 import { McpToolError } from "../errors.js";
 import { isBundleRefusal } from "../internal/bundleRefusal.js";
 import { resolveNow } from "../internal/resolveNow.js";
 import { loadContext } from "../internal/servedSet.js";
-import type { ApplyMigrationFixesParams } from "../schema/tools.js";
+import type { ApplyMigrationFixesParams, ApplyMigrationFixesSuccess as Success } from "../schema/tools.js";
 import { ApplyMigrationFixesSuccess, ApplyMigrationFixesParams as Params } from "../schema/tools.js";
 
 const DESCRIPTION =
@@ -45,7 +48,7 @@ export const handleApplyMigrationFixes = (
 	projectRoot: string,
 	params: ApplyMigrationFixesParams,
 	lock: Semaphore.Semaphore,
-) =>
+): Effect.Effect<Success, ToolRefusal, FileSystem.FileSystem | Path.Path | AppDirs | Xdg | Git | Digest.Digest> =>
 	lock.withPermit(
 		Effect.gen(function* () {
 			// A selection the set cannot answer is data, as for the read tools; a read-only bundle is refused below.
@@ -94,6 +97,7 @@ export const handleApplyMigrationFixes = (
 				),
 			);
 			return {
+				ok: true as const,
 				bundle: ctx.name,
 				root: ctx.bundleRoot,
 				target: params.target,
