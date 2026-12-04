@@ -4,8 +4,9 @@ import { ConceptQuery, signalFor } from "@okfit/engine";
 import { DateTime, Effect, Schema } from "effect";
 import { Tool } from "effect/ai";
 import { McpToolError } from "../errors.js";
+import { isBundleRefusal, toToolRefusal } from "../internal/bundleRefusal.js";
 import { conceptNotFound } from "../internal/conceptNotFound.js";
-import { loadToolContext } from "../internal/toolContext.js";
+import { loadContext } from "../internal/servedSet.js";
 import { toolSignals } from "../internal/toolSignals.js";
 import { toConceptSummary } from "../schema/ConceptSummary.js";
 import { ConceptNeighborsSuccess } from "../schema/tools.js";
@@ -43,7 +44,9 @@ export const conceptNeighbors = Tool.make("concept_neighbors", {
  */
 export const handleConceptNeighbors = (projectRoot: string, params: { readonly id: string }) =>
 	Effect.gen(function* () {
-		const ctx = yield* loadToolContext(projectRoot);
+		// No `bundle` input yet: the default bundle, and a refusal to choose one is a refused call.
+		const ctx = yield* loadContext(projectRoot, undefined);
+		if (isBundleRefusal(ctx)) return yield* toToolRefusal(ctx);
 		const result = yield* ConceptQuery.neighbors(ctx.bundle, params.id).pipe(
 			ToolOutcome.catchAsEnvelope({ QueryConceptNotFoundError: (e) => conceptNotFound(params.id, e) }),
 		);

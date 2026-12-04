@@ -57,9 +57,13 @@ src/
     projectRoot.ts             -- resolveMcpProjectRoot(env, cwd): @effected/kit's
                                    LaunchContext.projectDir over the env precedence, called
                                    once from main.ts with process.env/process.cwd()
-    toolContext.ts             -- loadToolContext: config + bundle per call; a config that describes a bundle set
-                                   with no `[bundle]` table is refused (`describesOwnBundle`) like any other
-                                   "no bundle here", never served from a default `okf/`
+    servedSet.ts               -- the seam: resolveSet resolves the engine's BundleSet per call, selectEntry
+                                   chooses one bundle (`chooseBundle`, preferOwn), loadContext loads it. The own
+                                   bundle declared but absent stays a `ToolRefusal`; every other selection
+                                   problem is a `BundleRefusalEnvelope`
+    bundleRefusal.ts           -- the selection refusals as data (BundleRequired, UnknownBundle, BundleNotMounted,
+                                   BundleInvalid, NoBundles, ConflictingInputs): an `ok: false` envelope member
+                                   of a tool's `success`, never `isError`
     resolveNow.ts              -- optional ISO `now` argument else the Effect clock
 ```
 

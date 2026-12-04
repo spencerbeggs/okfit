@@ -4,8 +4,9 @@ import type { Semaphore } from "effect";
 import { Effect } from "effect";
 import { Tool } from "effect/ai";
 import { McpToolError } from "../errors.js";
+import { isBundleRefusal, toToolRefusal } from "../internal/bundleRefusal.js";
 import { resolveNow } from "../internal/resolveNow.js";
-import { loadToolContext } from "../internal/toolContext.js";
+import { loadContext } from "../internal/servedSet.js";
 import type { ApplyMigrationFixesParams } from "../schema/tools.js";
 import { ApplyMigrationFixesSuccess, ApplyMigrationFixesParams as Params } from "../schema/tools.js";
 
@@ -47,7 +48,9 @@ export const handleApplyMigrationFixes = (
 ) =>
 	lock.withPermit(
 		Effect.gen(function* () {
-			const ctx = yield* loadToolContext(projectRoot);
+			// No `bundle` input yet: the default bundle, and a refusal to choose one is a refused call.
+			const ctx = yield* loadContext(projectRoot, undefined);
+			if (isBundleRefusal(ctx)) return yield* toToolRefusal(ctx);
 			const now = yield* resolveNow(undefined);
 			const dryRun = params.dry_run ?? false;
 			// A bundle a read checkout contains is never written, whoever named it (the CLI's sync refuses the same way).

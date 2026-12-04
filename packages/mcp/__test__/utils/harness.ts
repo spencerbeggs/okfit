@@ -82,7 +82,8 @@ const NodePlatformLayer = Layer.provideMerge(
 	NodeChildProcessSpawner.layer,
 	Layer.mergeAll(NodeFileSystem.layer, NodeCrypto.layerDigest, NodePath.layer),
 );
-const PlatformLayer = Layer.mergeAll(
+/** The platform layer the harness's server runs on, exported for a test that calls a seam function directly. */
+export const PlatformLayer = Layer.mergeAll(
 	Xdg.layer,
 	AppDirs.layer({ namespace: "okfit" }).pipe(Layer.provide(Xdg.layer)),
 ).pipe(Layer.provideMerge(NodePlatformLayer));

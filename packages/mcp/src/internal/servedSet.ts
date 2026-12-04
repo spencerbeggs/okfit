@@ -1,0 +1,198 @@
+import type { Git } from "@effected/git";
+import { ErrorText } from "@effected/kit";
+import { ToolRefusal } from "@effected/mcp-kit";
+import type { AppDirs, Xdg } from "@effected/xdg";
+import type { LoadedBundle, OkfitConfig } from "@okfit/core";
+import { Bundle } from "@okfit/core";
+import type { BundleEntry, BundleSet, LoadedSet, ReferenceContext } from "@okfit/engine";
+import {
+	chooseBundle,
+	loadSet,
+	provideConfig,
+	referenceContextFor,
+	resolveBundleSet,
+	resolveProjectConfig,
+} from "@okfit/engine";
+import type { FileSystem, Path } from "effect";
+import { Effect, Option } from "effect";
+import type { BundleRefusalEnvelope } from "./bundleRefusal.js";
+import { isBundleRefusal, refusalFor, toToolRefusal } from "./bundleRefusal.js";
+
+const CONFIG_HINT =
+	"Check the project's .okfit.toml, okfit.toml, or .config/okfit.toml for a syntax or schema error; remove it to fall back to defaults.";
+
+const PLACEMENT_HINT =
+	"The project's [bundle] path goes through a link stored in a declared checkout that leaves it; point [bundle] path at the bundle's own directory, or fix the checkout's link.";
+
+/**
+ * Everything a tool needs about the one bundle it acts on, reloaded on every call (N-9).
+ *
+ * @internal
+ */
+export interface ToolContext {
+	readonly projectRoot: string;
+	/** The chosen bundle. */
+	readonly entry: BundleEntry;
+	/** `entry.name`. */
+	readonly name: string;
+	/** `entry.root`. */
+	readonly bundleRoot: string;
+	/** The bundle's governing config. */
+	readonly config: OkfitConfig;
+	readonly profile: BundleEntry["profile"];
+	readonly bundle: LoadedBundle;
+	/** `read` when a declared checkout with `access = "read"` contains the bundle: the write tool refuses it. */
+	readonly access: BundleEntry["access"];
+}
+
+/**
+ * Config resolution and the bundle set it describes, fresh, for one call, with every failure collapsed to a
+ * `ToolRefusal`. The set is the engine's: every path in it was placed by the checkout boundary rule, so nothing here
+ * computes a bundle root another way.
+ *
+ * @internal
+ */
+export const resolveSet = (
+	projectRoot: string,
+): Effect.Effect<BundleSet, ToolRefusal, FileSystem.FileSystem | Path.Path | AppDirs | Xdg | Git> =>
+	Effect.gen(function* () {
+		const resolved = yield* resolveProjectConfig({
+			pathArg: Option.none(),
+			explicitConfigPath: Option.none(),
+			cwd: projectRoot,
+		}).pipe(
+			provideConfig({ explicitConfigPath: Option.none(), discoveryCwd: projectRoot }),
+			Effect.mapError((cause) => {
+				const remediation = { hint: CONFIG_HINT, suggestedTool: "describe_vocabulary" };
+				return ToolRefusal.refuse(ErrorText.describe(cause), remediation);
+			}),
+		);
+		return yield* resolveBundleSet(resolved).pipe(
+			Effect.mapError((cause) => ToolRefusal.refuse(ErrorText.describe(cause), { hint: CONFIG_HINT })),
+		);
+	});
+
+/**
+ * The one bundle a call acts on: `bundle` by exact name, else the project's own bundle, else the only present one.
+ * A selection the set cannot answer is a `BundleRefusalEnvelope` (data for the agent to branch on); the project's own
+ * bundle declared but not present is today's `ToolRefusal`, since the project's own bundle is what the config says
+ * this server serves.
+ *
+ * @internal
+ */
+export const selectEntry = (
+	set: BundleSet,
+	bundle: string | undefined,
+): Effect.Effect<BundleEntry | BundleRefusalEnvelope, ToolRefusal> => {
+	const choice = chooseBundle(set, Option.fromNullishOr(bundle), { preferOwn: true });
+	if (choice._tag === "Chosen") return Effect.succeed(choice.entry);
+	if (choice._tag === "NotPresent" && Option.isSome(set.own) && set.own.value.name === choice.entry.name) {
+		const { entry } = choice;
+		return Effect.fail(
+			entry.state === "invalid"
+				? ToolRefusal.refuse(entry.issues[0]?.message ?? "the bundle's path leaves a checkout", {
+						hint: PLACEMENT_HINT,
+					})
+				: ToolRefusal.refuse(`The bundle root "${entry.root}" does not exist or could not be read.`, {
+						hint: "Check the config's [bundle].path, or run `okfit init`.",
+					}),
+		);
+	}
+	return Effect.succeed(refusalFor(choice));
+};
+
+const loadError = (entry: BundleEntry, isOwn: boolean) => (cause: { readonly message: string }) =>
+	ToolRefusal.refuse(cause.message, {
+		hint: isOwn
+			? `The bundle root "${entry.root}" does not exist or could not be read; check the config's [bundle].path, or run \`okfit init\`.`
+			: `The bundle root "${entry.root}" does not exist or could not be read; check the checkout holding bundle "${entry.name}".`,
+	});
+
+const contextOf = (projectRoot: string, entry: BundleEntry, bundle: LoadedBundle): ToolContext => ({
+	projectRoot,
+	entry,
+	name: entry.name,
+	bundleRoot: entry.root,
+	config: entry.config,
+	profile: entry.profile,
+	bundle,
+	access: entry.access,
+});
+
+const isOwn = (set: BundleSet, entry: BundleEntry) => Option.isSome(set.own) && set.own.value.name === entry.name;
+
+/**
+ * Resolve the set and load the chosen bundle, fresh, for one tool call (N-9). No cache and no `reload` tool: correct
+ * under mid-session edits and trivially testable. A refusal envelope comes back unchanged for the caller to return.
+ *
+ * @internal
+ */
+export const loadContext = (
+	projectRoot: string,
+	bundle: string | undefined,
+): Effect.Effect<
+	ToolContext | BundleRefusalEnvelope,
+	ToolRefusal,
+	FileSystem.FileSystem | Path.Path | AppDirs | Xdg | Git
+> =>
+	Effect.gen(function* () {
+		const set = yield* resolveSet(projectRoot);
+		const entry = yield* selectEntry(set, bundle);
+		if (isBundleRefusal(entry)) return entry;
+		const loaded = yield* Bundle.load({ root: entry.root }).pipe(Effect.mapError(loadError(entry, isOwn(set, entry))));
+		return contextOf(projectRoot, entry, loaded);
+	});
+
+/**
+ * {@link loadContext} for a call whose answer follows references into the other bundles of the set: every present
+ * bundle is loaded once (the chosen one included), and the chosen bundle's reference context is built over them.
+ *
+ * @internal
+ */
+export const loadContextWithReferences = (
+	projectRoot: string,
+	bundle: string | undefined,
+): Effect.Effect<
+	| (ToolContext & { readonly set: BundleSet; readonly loaded: LoadedSet; readonly references: ReferenceContext })
+	| BundleRefusalEnvelope,
+	ToolRefusal,
+	FileSystem.FileSystem | Path.Path | AppDirs | Xdg | Git
+> =>
+	Effect.gen(function* () {
+		const set = yield* resolveSet(projectRoot);
+		const entry = yield* selectEntry(set, bundle);
+		if (isBundleRefusal(entry)) return entry;
+		const loaded = yield* loadSet(set).pipe(Effect.mapError(loadError(entry, isOwn(set, entry))));
+		const chosen = loaded.loaded.get(entry.root);
+		if (chosen === undefined) {
+			return yield* ToolRefusal.refuse(`bundle "${entry.name}" was not loaded`, {
+				hint: "Call the tool again; the bundle changed while the set was read.",
+			});
+		}
+		return {
+			...contextOf(projectRoot, entry, chosen.bundle),
+			set,
+			loaded,
+			references: referenceContextFor(entry, loaded),
+		};
+	});
+
+/**
+ * The project's own bundle, loaded: `None` when the config describes none. An own bundle that is declared but not
+ * present fails as it always did (a `ToolRefusal` naming the root or the link), so the resources keep refusing it with
+ * the same words. For the resources, which serve the own bundle only.
+ *
+ * @internal
+ */
+export const loadOwnContext = (
+	projectRoot: string,
+): Effect.Effect<Option.Option<ToolContext>, ToolRefusal, FileSystem.FileSystem | Path.Path | AppDirs | Xdg | Git> =>
+	Effect.gen(function* () {
+		const set = yield* resolveSet(projectRoot);
+		if (Option.isNone(set.own)) return Option.none();
+		const entry = yield* selectEntry(set, set.own.value.name);
+		// The own bundle is chosen by its name, so it is never a refusal envelope.
+		if (isBundleRefusal(entry)) return yield* toToolRefusal(entry);
+		const loaded = yield* Bundle.load({ root: entry.root }).pipe(Effect.mapError(loadError(entry, true)));
+		return Option.some(contextOf(projectRoot, entry, loaded));
+	});

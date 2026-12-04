@@ -3,8 +3,9 @@ import { signalFor, toTrustDrift } from "@okfit/engine";
 import { DateTime, Effect } from "effect";
 import { Tool } from "effect/ai";
 import { McpToolError } from "../errors.js";
+import { isBundleRefusal } from "../internal/bundleRefusal.js";
 import { resolveNow } from "../internal/resolveNow.js";
-import { loadToolContext } from "../internal/toolContext.js";
+import { loadContext } from "../internal/servedSet.js";
 import { toolSignals } from "../internal/toolSignals.js";
 import { toConceptSummary } from "../schema/ConceptSummary.js";
 import type { StaleReportParams } from "../schema/tools.js";
@@ -35,7 +36,8 @@ export const staleReport = Tool.make("stale_report", {
 /** @public */
 export const handleStaleReport = (projectRoot: string, params: StaleReportParams) =>
 	Effect.gen(function* () {
-		const ctx = yield* loadToolContext(projectRoot);
+		const ctx = yield* loadContext(projectRoot, params.bundle);
+		if (isBundleRefusal(ctx)) return ctx;
 		const now = yield* resolveNow(params.now);
 		const signals = yield* toolSignals(ctx.bundle, ctx.config, now);
 		const items = Derive.staleReport(ctx.bundle, now).flatMap((entry) => {
@@ -65,5 +67,5 @@ export const handleStaleReport = (projectRoot: string, params: StaleReportParams
 					];
 		});
 		const malformed = Derive.malformedStaleAfter(ctx.bundle).map((entry) => ({ id: entry.id, stale_after: entry.raw }));
-		return { as_of: DateTime.formatIso(now), items, malformed, drifted };
+		return { bundle: ctx.name, as_of: DateTime.formatIso(now), items, malformed, drifted };
 	});

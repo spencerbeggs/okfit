@@ -3,8 +3,9 @@ import { ConceptQuery, signalFor } from "@okfit/engine";
 import { Effect } from "effect";
 import { Tool } from "effect/ai";
 import { McpToolError } from "../errors.js";
+import { isBundleRefusal } from "../internal/bundleRefusal.js";
 import { resolveNow } from "../internal/resolveNow.js";
-import { loadToolContext } from "../internal/toolContext.js";
+import { loadContext } from "../internal/servedSet.js";
 import { toolSignals } from "../internal/toolSignals.js";
 import { toConceptSummary } from "../schema/ConceptSummary.js";
 import type { ListConceptsParams } from "../schema/tools.js";
@@ -53,7 +54,8 @@ const unknown = (kind: "type" | "tag", requested: string, valid: ReadonlyArray<s
 /** @public */
 export const handleListConcepts = (projectRoot: string, params: ListConceptsParams) =>
 	Effect.gen(function* () {
-		const ctx = yield* loadToolContext(projectRoot);
+		const ctx = yield* loadContext(projectRoot, params.bundle);
+		if (isBundleRefusal(ctx)) return ctx;
 		const now = yield* resolveNow(params.now);
 		const signals = yield* toolSignals(ctx.bundle, ctx.config, now);
 		const filtered = yield* ConceptQuery.list(
@@ -76,6 +78,7 @@ export const handleListConcepts = (projectRoot: string, params: ListConceptsPara
 		const limit = params.limit ?? 200;
 		const offset = params.offset ?? 0;
 		return {
+			bundle: ctx.name,
 			items: filtered.slice(offset, offset + limit).map((c) => toConceptSummary(c, signalFor(signals, c.id))),
 			total: filtered.length,
 		};

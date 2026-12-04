@@ -14,8 +14,9 @@ import {
 import { Effect, Option } from "effect";
 import { Tool } from "effect/ai";
 import { McpToolError } from "../errors.js";
+import { isBundleRefusal, toToolRefusal } from "../internal/bundleRefusal.js";
 import { resolveNow } from "../internal/resolveNow.js";
-import { resolveServed } from "../internal/toolContext.js";
+import { resolveSet, selectEntry } from "../internal/servedSet.js";
 import type { ValidateBundleParams } from "../schema/tools.js";
 import { ValidateBundleParams as Params } from "../schema/tools.js";
 import { MCP_VERSION } from "../version.js";
@@ -50,11 +51,12 @@ export const validateBundle = Tool.make("validate_bundle", {
 	.annotate(Tool.OpenWorld, false);
 
 /**
- * This tool does not call `loadToolContext`: `run()` calls `Bundle.load`
+ * This tool does not call `loadContext`: `run()` calls `Bundle.load`
  * itself (`packages/engine/src/validate/run.ts:52-56`), so routing through
- * `loadToolContext` would load the bundle twice. It uses `resolveServed`
- * and keeps `bundleRoot`, `config` **and** `profile` — `run()` needs the
- * profile. `success` is `JsonEnvelope`, imported from `@okfit/engine` and used
+ * `loadContext` would load the bundle twice. It resolves the set and selects
+ * the default bundle, and keeps its root, `config` **and** `profile` --
+ * `run()` needs the profile. It has no `bundle` input yet, so a refusal to
+ * choose one is a refused call. `success` is `JsonEnvelope`, imported from `@okfit/engine` and used
  * verbatim (N-35's own carve-out: data reuse, not envelope reuse);
  * `JsonErrorEnvelope` is never returned — that is the CLI's stdout
  * convention for an exit-3 infrastructure failure, and here that failure is
@@ -71,21 +73,22 @@ export const validateBundle = Tool.make("validate_bundle", {
  */
 export const handleValidateBundle = (projectRoot: string, params: ValidateBundleParams, distribution?: Distribution) =>
 	Effect.gen(function* () {
-		// The placement says which declared checkout (if any) holds the bundle: the git trust its reads run under.
-		const { resolved, placement } = yield* resolveServed(projectRoot);
+		// The entry says which declared checkout (if any) holds the bundle: the git trust its reads run under.
+		const entry = yield* selectEntry(yield* resolveSet(projectRoot), undefined);
+		if (isBundleRefusal(entry)) return yield* toToolRefusal(entry);
 		const now = yield* resolveNow(params.now);
 		const result = yield* run({
-			root: resolved.bundleRoot,
-			projectRoot: resolved.projectRoot,
-			config: resolved.config,
-			profile: resolved.profile,
+			root: entry.root,
+			projectRoot: entry.projectRoot,
+			config: entry.config,
+			profile: entry.profile,
 			now,
-			configPath: resolved.configPath,
+			configPath: entry.configPath,
 			// exactOptionalPropertyTypes: omit the key rather than set it to undefined.
 			...(params.target === undefined ? {} : { target: params.target }),
 		}).pipe(
-			repositoryTrustFor(placement),
-			provideDocuments(resolved.bundleRoot, params.documents ?? []),
+			repositoryTrustFor(entry),
+			provideDocuments(entry.root, params.documents ?? []),
 			Effect.mapError((cause) => {
 				if (cause instanceof DocumentPathError) {
 					const remediation = {
@@ -94,7 +97,7 @@ export const handleValidateBundle = (projectRoot: string, params: ValidateBundle
 					return ToolRefusal.refuse(cause.message, remediation);
 				}
 				const remediation = {
-					hint: `The bundle root "${resolved.bundleRoot}" does not exist or could not be read; check the config's [bundle].path, or run \`okfit init\`.`,
+					hint: `The bundle root "${entry.root}" does not exist or could not be read; check the config's [bundle].path, or run \`okfit init\`.`,
 				};
 				return ToolRefusal.refuse(cause.message, remediation);
 			}),
@@ -110,8 +113,8 @@ export const handleValidateBundle = (projectRoot: string, params: ValidateBundle
 			okfitVersion: MCP_VERSION,
 			producer: "@okfit/mcp",
 			okfVersion: Option.getOrNull(OkfVersion.declared(result.bundle)),
-			root: resolved.bundleRoot,
-			profile: Option.match(resolved.profile, { onNone: () => null, onSome: (profile) => profile.name }),
+			root: entry.root,
+			profile: Option.match(entry.profile, { onNone: () => null, onSome: (profile) => profile.name }),
 			exitCode: code,
 			concepts: result.bundle.concepts.size,
 			diagnostics,

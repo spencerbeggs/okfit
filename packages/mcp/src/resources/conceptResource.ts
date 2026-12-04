@@ -1,10 +1,11 @@
+import type { Git } from "@effected/git";
 import type { AppDirs, Xdg } from "@effected/xdg";
 import { Derive } from "@okfit/core";
 import type { FileSystem } from "effect";
-import { Effect, Layer, Path } from "effect";
+import { Effect, Layer, Option, Path } from "effect";
 import { McpServer } from "effect/ai";
 import { readResourceText } from "../internal/confinedText.js";
-import { loadToolContext } from "../internal/toolContext.js";
+import { loadOwnContext } from "../internal/servedSet.js";
 
 /**
  * `okf://concept/<id>` — one static resource per concept in the bundle,
@@ -20,7 +21,7 @@ import { loadToolContext } from "../internal/toolContext.js";
  * router entirely: each concept gets its own literal `uri`, so there is
  * no segment-spanning to fail.
  *
- * The list is fixed at server start (`loadToolContext` runs once, inside
+ * The list is fixed at server start (`loadOwnContext` runs once, inside
  * `Layer.unwrap`, not per read): a concept added after boot is not listed
  * until the server restarts, though editing an already-listed concept's
  * file is picked up live, since `content` re-reads the file from disk on
@@ -54,10 +55,13 @@ import { loadToolContext } from "../internal/toolContext.js";
  */
 export const ConceptResources = (
 	projectRoot: string,
-): Layer.Layer<never, never, FileSystem.FileSystem | Path.Path | AppDirs | Xdg | McpServer.McpServer> =>
+): Layer.Layer<never, never, FileSystem.FileSystem | Path.Path | AppDirs | Xdg | Git | McpServer.McpServer> =>
 	Layer.unwrap(
 		Effect.gen(function* () {
-			const ctx = yield* loadToolContext(projectRoot);
+			// The own bundle only: a project with none registers no concept resources.
+			const own = yield* loadOwnContext(projectRoot);
+			if (Option.isNone(own)) return Layer.empty as Layer.Layer<never, never, McpServer.McpServer>;
+			const ctx = own.value;
 			const path = yield* Path.Path;
 			const services = yield* Effect.context<FileSystem.FileSystem | Path.Path>();
 			const resourceLayers = [...ctx.bundle.concepts.entries()].map(([id, concept]) => {

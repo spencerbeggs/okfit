@@ -3,6 +3,7 @@ import { DerivedStatus, GraphNodeKind, OKF_SPEC_VERSION, Staleness } from "@okfi
 import { ContextTag, ContextType, JsonFixes, TrustDrift } from "@okfit/engine";
 import { DriftReason, ProfileKeys } from "@okfit/profiles";
 import { Schema } from "effect";
+import { BundleRefusalMembers } from "../internal/bundleRefusal.js";
 import { ConceptSummary } from "./ConceptSummary.js";
 
 /** One Surface template inside a docs preset, as `describe_vocabulary` reports it. @public */
@@ -34,8 +35,21 @@ export const DocsPreset = Schema.Struct({
 /** @public */
 export type DocsPreset = typeof DocsPreset.Type;
 
-/** `describe_vocabulary`'s result (§5.2). @public */
-export const DescribeVocabularySuccess = Schema.Struct({
+/** The `bundle` input of the four plain read tools: a bundle name from the set, default the project's own. */
+const BundleParam = Schema.optionalKey(
+	Schema.String.annotate({
+		description: "A bundle name from list_bundles; default the project's own bundle, or the only present one",
+	}),
+);
+
+/** `describe_vocabulary`'s arguments: the bundle to describe. @public */
+export const DescribeVocabularyParams = Schema.Struct({ bundle: BundleParam });
+/** @public */
+export type DescribeVocabularyParams = typeof DescribeVocabularyParams.Type;
+
+/** `describe_vocabulary`'s found result (§5.2), naming the bundle it describes. @public */
+export const DescribeVocabularyFound = Schema.Struct({
+	bundle: Schema.String,
 	project_root: Schema.String,
 	bundle_root: Schema.String,
 	config_path: Schema.NullOr(Schema.String),
@@ -45,6 +59,13 @@ export const DescribeVocabularySuccess = Schema.Struct({
 	types: Schema.Array(ContextType),
 	tags: Schema.Array(ContextTag),
 	docs_presets: Schema.Array(DocsPreset),
+});
+/** @public */
+export type DescribeVocabularyFound = typeof DescribeVocabularyFound.Type;
+
+/** `describe_vocabulary`'s result: the vocabulary, or the refusal when no one bundle can be chosen. @public */
+export const DescribeVocabularySuccess = ToolOutcome.envelope(DescribeVocabularyFound, BundleRefusalMembers, {
+	identifier: "BundleRefusal",
 });
 /** @public */
 export type DescribeVocabularySuccess = typeof DescribeVocabularySuccess.Type;
@@ -59,6 +80,7 @@ const NowParam = Schema.optionalKey(
 
 /** `list_concepts`' arguments (§5.3). @public */
 export const ListConceptsParams = Schema.Struct({
+	bundle: BundleParam,
 	type: Schema.optionalKey(Schema.String),
 	tags: Schema.optionalKey(Schema.Array(Schema.String)),
 	status: Schema.optionalKey(DerivedStatus),
@@ -77,10 +99,18 @@ export const ListConceptsParams = Schema.Struct({
 /** @public */
 export type ListConceptsParams = typeof ListConceptsParams.Type;
 
-/** `list_concepts`' result: the page, plus the match count before paging. @public */
-export const ListConceptsSuccess = Schema.Struct({
+/** `list_concepts`' found result: the page, plus the match count before paging. @public */
+export const ListConceptsFound = Schema.Struct({
+	bundle: Schema.String,
 	items: Schema.Array(ConceptSummary),
 	total: Schema.Int,
+});
+/** @public */
+export type ListConceptsFound = typeof ListConceptsFound.Type;
+
+/** `list_concepts`' result: the page, or the refusal when no one bundle can be chosen. @public */
+export const ListConceptsSuccess = ToolOutcome.envelope(ListConceptsFound, BundleRefusalMembers, {
+	identifier: "BundleRefusal",
 });
 /** @public */
 export type ListConceptsSuccess = typeof ListConceptsSuccess.Type;
@@ -99,9 +129,15 @@ export const ConceptNotFound = ToolOutcome.error("QueryConceptNotFoundError", {
 /** @public */
 export type ConceptNotFound = typeof ConceptNotFound.Type;
 
+/** `get_concept`'s arguments: the concept id, and the bundle to read it from. @public */
+export const GetConceptParams = Schema.Struct({ bundle: BundleParam, id: Schema.String });
+/** @public */
+export type GetConceptParams = typeof GetConceptParams.Type;
+
 /** `get_concept`'s found result (§5.4), the `ok: true` member. @public */
 export const GetConceptFound = Schema.Struct({
 	...ToolOutcome.ok,
+	bundle: Schema.String,
 	id: Schema.String,
 	type: Schema.String,
 	title: Schema.String,
@@ -132,9 +168,9 @@ export const GetConceptFound = Schema.Struct({
 /** @public */
 export type GetConceptFound = typeof GetConceptFound.Type;
 
-/** `get_concept`'s result: the concept, or `ConceptNotFound`. @public */
-export const GetConceptSuccess = ToolOutcome.envelope(GetConceptFound, [ConceptNotFound], {
-	identifier: "ConceptNotFound",
+/** `get_concept`'s result: the concept, `ConceptNotFound`, or the refusal when no one bundle can be chosen. @public */
+export const GetConceptSuccess = ToolOutcome.envelope(GetConceptFound, [ConceptNotFound, ...BundleRefusalMembers], {
+	identifier: "GetConceptError",
 });
 /** @public */
 export type GetConceptSuccess = typeof GetConceptSuccess.Type;
@@ -164,13 +200,14 @@ export const ConceptNeighborsSuccess = ToolOutcome.envelope(ConceptNeighborsFoun
 /** @public */
 export type ConceptNeighborsSuccess = typeof ConceptNeighborsSuccess.Type;
 
-/** `stale_report`'s arguments: an optional ISO instant, decoded in the handler (J-5). @public */
-export const StaleReportParams = Schema.Struct({ now: NowParam });
+/** `stale_report`'s arguments: the bundle, and an optional ISO instant decoded in the handler (J-5). @public */
+export const StaleReportParams = Schema.Struct({ bundle: BundleParam, now: NowParam });
 /** @public */
 export type StaleReportParams = typeof StaleReportParams.Type;
 
-/** `stale_report`'s result (§5.6). @public */
-export const StaleReportSuccess = Schema.Struct({
+/** `stale_report`'s found result (§5.6). @public */
+export const StaleReportFound = Schema.Struct({
+	bundle: Schema.String,
 	as_of: Schema.String,
 	items: Schema.Array(
 		Schema.Struct({
@@ -189,6 +226,13 @@ export const StaleReportSuccess = Schema.Struct({
 			edited_at: Schema.NullOr(Schema.String),
 		}),
 	),
+});
+/** @public */
+export type StaleReportFound = typeof StaleReportFound.Type;
+
+/** `stale_report`'s result: the report, or the refusal when no one bundle can be chosen. @public */
+export const StaleReportSuccess = ToolOutcome.envelope(StaleReportFound, BundleRefusalMembers, {
+	identifier: "BundleRefusal",
 });
 /** @public */
 export type StaleReportSuccess = typeof StaleReportSuccess.Type;

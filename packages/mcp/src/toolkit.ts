@@ -66,7 +66,7 @@ export const ToolsLayer = (projectRoot: string, distribution?: Distribution) =>
 			const provide = <A, E>(effect: Effect.Effect<A, E, ToolServices>): Effect.Effect<A, E> =>
 				Effect.provide(effect, services);
 			return {
-				describe_vocabulary: () => provide(handleDescribeVocabulary(projectRoot)),
+				describe_vocabulary: (params) => provide(handleDescribeVocabulary(projectRoot, params)),
 				list_concepts: (params) => provide(handleListConcepts(projectRoot, params)),
 				get_concept: (params) => provide(handleGetConcept(projectRoot, params)),
 				concept_neighbors: (params) => provide(handleConceptNeighbors(projectRoot, params)),
