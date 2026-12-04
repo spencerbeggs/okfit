@@ -12,6 +12,8 @@ export { assertWritable, readOnlySource, writableOf } from "./config/access.js";
 export type { DiscoveredConfig } from "./config/anchor.js";
 export { resolveBundleRoot, resolveProjectRoot } from "./config/anchor.js";
 export { escapeText } from "./config/boundary.js";
+export type { BundleChoice } from "./config/choose.js";
+export { chooseBundle } from "./config/choose.js";
 export type {
 	ContextBundle,
 	ContextCheckout,

@@ -12,6 +12,7 @@ import type {
 } from "@okfit/engine";
 import {
 	Targets,
+	chooseBundle,
 	collect,
 	forDiagnostics,
 	loadSet,
@@ -377,19 +378,18 @@ export const holdingBundle = (project: ProjectSet, args: ReadonlyArray<string>, 
 export const soleBundle = (project: ProjectSet, what: string, cwd: string) =>
 	Effect.gen(function* () {
 		const named = project.named ? project.selected[0] : undefined;
-		if (named !== undefined) {
-			if (named.state !== "present") return yield* usage(`bundle "${named.name}" is not mounted here (${named.state})`);
-			return named;
+		const choice = chooseBundle(project.set, Option.fromNullishOr(named?.name), { preferOwn: false });
+		switch (choice._tag) {
+			case "Chosen":
+				return choice.entry;
+			case "NotPresent":
+				return yield* usage(`bundle "${choice.entry.name}" is not mounted here (${choice.entry.state})`);
+			case "Ambiguous":
+				return yield* usage(`${what} acts on one bundle; name it with --bundle (${choice.present.join(", ")})`);
+			default:
+				// `Unknown` cannot happen: `selectBundles` already refused a name the set does not hold.
+				return yield* noneAvailable(project, cwd, "to act on");
 		}
-		const candidates = presentOf(project.selected);
-		const [only] = candidates;
-		if (only === undefined) return yield* noneAvailable(project, cwd, "to act on");
-		if (candidates.length > 1) {
-			return yield* usage(
-				`${what} acts on one bundle; name it with --bundle (${candidates.map((entry) => entry.name).join(", ")})`,
-			);
-		}
-		return only;
 	});
 
 /**
