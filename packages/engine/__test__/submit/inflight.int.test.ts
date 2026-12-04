@@ -51,7 +51,7 @@ describe("InFlightRecord", () => {
 	it.effect("reads a missing file as empty", () =>
 		withDir("okfit-inflight-", (dir) =>
 			run((r) => r.read(dir)).pipe(
-				Effect.map((es) => assert.deepStrictEqual(es, { entries: [], conflicted: [], retired: [] })),
+				Effect.map((es) => assert.deepStrictEqual(es, { entries: [], conflicted: [], retired: [], built: [] })),
 			),
 		),
 	);
@@ -64,6 +64,7 @@ describe("InFlightRecord", () => {
 						entries: [full, { ...entry, topic: "b", pr: Option.none<number>() }],
 						conflicted: [{ path: "kb/c.md", baseline: 2 }],
 						retired: [{ topic: "fix-a", commit: "c".repeat(40) }],
+						built: ["d".repeat(40)],
 					};
 					yield* r.write(dir, file);
 					assert.deepStrictEqual(yield* r.read(dir), file);
@@ -83,7 +84,7 @@ describe("InFlightRecord", () => {
 				yield* run((r) =>
 					Effect.gen(function* () {
 						const back = yield* r.read(dir);
-						assert.deepStrictEqual(back, { entries: [entry], conflicted: [], retired: [] });
+						assert.deepStrictEqual(back, { entries: [entry], conflicted: [], retired: [], built: [] });
 						yield* r.write(dir, back);
 					}),
 				);
@@ -195,9 +196,9 @@ describe("InFlightRecord", () => {
 				const gitDir = join(dir, "git");
 				const readError = yield* run((r) => r.read(gitDir)).pipe(Effect.flip);
 				assert.strictEqual(readError._tag, "InFlightRecordError");
-				const writeError = yield* run((r) => r.write(gitDir, { entries: [entry], conflicted: [], retired: [] })).pipe(
-					Effect.flip,
-				);
+				const writeError = yield* run((r) =>
+					r.write(gitDir, { entries: [entry], conflicted: [], retired: [], built: [] }),
+				).pipe(Effect.flip);
 				assert.strictEqual(writeError._tag, "InFlightRecordError");
 				const after = yield* Effect.promise(() => readFile(outside, "utf8"));
 				assert.strictEqual(after, '{"version":1,"entries":[]}');
@@ -299,6 +300,30 @@ describe("InFlightRecord", () => {
 							JSON.stringify({ version: 2, entries: [], conflicted: [], retired: [hostile] }),
 						),
 					);
+					const error = yield* run((r) => r.read(dir)).pipe(Effect.flip);
+					assert.strictEqual(error._tag, "InFlightRecordError", JSON.stringify(hostile));
+				}
+			}),
+		),
+	);
+	it.effect("a hostile built item is refused: anything but a full object id; a list of them reads back", () =>
+		withDir("okfit-inflight-", (dir) =>
+			Effect.gen(function* () {
+				const write = (built: unknown) =>
+					Effect.promise(() =>
+						writeFile(join(dir, "okfit-submit.json"), JSON.stringify({ version: 2, entries: [], built })),
+					);
+				// Control first: a full object id reads.
+				yield* write(["b".repeat(40)]);
+				assert.deepStrictEqual((yield* run((r) => r.read(dir))).built, ["b".repeat(40)]);
+				for (const hostile of [
+					["HEAD~1"],
+					["--output=/tmp/x"],
+					["a".repeat(39)],
+					[{ commit: "a".repeat(40) }],
+					"a".repeat(40),
+				]) {
+					yield* write(hostile);
 					const error = yield* run((r) => r.read(dir)).pipe(Effect.flip);
 					assert.strictEqual(error._tag, "InFlightRecordError", JSON.stringify(hostile));
 				}

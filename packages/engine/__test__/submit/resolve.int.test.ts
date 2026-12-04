@@ -2,13 +2,14 @@
 // opening one: the agent's resolution of a conflict, or its fix for a failed check, rebuilt on the followed branch as
 // one commit and pushed under settle's lease, the mark cleared and the checkout left holding the change as one local
 // commit. Every other answer of the lease is its own outcome, and nothing is pushed.
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { assert, layer } from "@effect/vitest";
 import { GitFixture } from "@effected/git/testing";
 import { PullRequestInfo } from "@effected/github";
 import { Effect, Option } from "effect";
-import { REASONS } from "../../src/settle/outcome.js";
+import type { SettleOutcome } from "../../src/settle/index.js";
+import { REASONS, settleNext } from "../../src/settle/outcome.js";
 import type { InFlightEntry, SubmitOutcome } from "../../src/submit/index.js";
 import { submitCheckouts } from "../../src/submit/index.js";
 import type { SettleGitHub, SettleWorld } from "../utils/settleWorld.js";
@@ -81,11 +82,19 @@ const updatedOf = (outcome: SubmitOutcome) => {
 	return outcome;
 };
 
-/** Runs `effect` with the checkout's forced switch made to fail, then turns the fault off again. */
-const withSwitchFailing = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-	Effect.sync(() => (switchFails.on = true)).pipe(
+/** Runs `effect` with the checkout's forced switch made to fail (the first `times` ones), then turns the fault off. */
+const withSwitchFailing = <A, E, R>(effect: Effect.Effect<A, E, R>, times = Number.POSITIVE_INFINITY) =>
+	Effect.sync(() => {
+		switchFails.on = true;
+		switchFails.times = times;
+	}).pipe(
 		Effect.andThen(effect),
-		Effect.ensuring(Effect.sync(() => (switchFails.on = false))),
+		Effect.ensuring(
+			Effect.sync(() => {
+				switchFails.on = false;
+				switchFails.times = Number.POSITIVE_INFINITY;
+			}),
+		),
 	);
 
 /** Points pull request `n` of the fake at the remote branch's head, as GitHub does after a push. */
@@ -656,7 +665,7 @@ layer(switchFlakyPlatform)("submitCheckouts: updating a marked entry", (it) => {
 	);
 
 	it.effect(
-		"the finishing move fails: Failed with the fixed reason, nothing else ran, every submit is unsettled",
+		"the finishing move fails: the real cause reported, fix-a needs a drop, nothing else ran, every submit is unsettled",
 		() => {
 			const github = fakeGitHub();
 			return Effect.gen(function* () {
@@ -669,12 +678,38 @@ layer(switchFlakyPlatform)("submitCheckouts: updating a marked entry", (it) => {
 				const tips = yield* Effect.forEach(heads, (head) => world.remote.head(head));
 				const merges = github.pulls.autoMerge.length;
 				const reports = yield* withSwitchFailing(settleIn(world, github, "foreground"));
+				const outcomes = reports[0]?._tag === "Settled" ? reports[0].outcomes : [];
+				// The switch's own failure, with its real operation; its message is diagnostic text (stderr only).
+				const cause = outcomes[2];
+				assert.strictEqual(cause?._tag, "Failed", JSON.stringify(outcomes));
+				if (cause?._tag === "Failed") {
+					assert.strictEqual(cause.topic, "");
+					assert.strictEqual(cause.operation, "checkout");
+					assert.include(cause.message, "the switch was made to fail");
+				}
 				assert.deepStrictEqual(reports, [
 					{
 						_tag: "Settled",
 						checkout: "kb",
-						outcomes: [{ _tag: "Failed", topic: "", operation: "finish", message: REASONS.unfinished }],
-						behind: 0,
+						outcomes: [
+							{
+								_tag: "NeedsResolution",
+								topic: "fix-a",
+								pr: 1,
+								reason: REASONS.unfinished,
+								paths: [],
+								check: Option.none(),
+							},
+							{
+								_tag: "Failed",
+								topic: "fix-b",
+								operation: "finish",
+								message: "settle did nothing for this entry while an earlier update's checkout move is unfinished",
+							},
+							cause as SettleOutcome,
+						],
+						// fix-b merged upstream and was not landed.
+						behind: 1,
 						pinDrift: false,
 						onFollowed: false,
 						conflicted: [],
@@ -684,6 +719,7 @@ layer(switchFlakyPlatform)("submitCheckouts: updating a marked entry", (it) => {
 						overwrittenGenerated: [],
 					},
 				]);
+				assert.strictEqual(settleNext(outcomes[0] as SettleOutcome), "drop", "the way out a submit cannot give");
 				assert.strictEqual(recordText(world), text, "the record is byte-identical: fix-b is not landed");
 				assert.deepStrictEqual(yield* Effect.forEach(heads, (head) => world.remote.head(head)), tips, "nothing pushed");
 				assert.strictEqual(github.pulls.autoMerge.length, merges, "no re-request");
@@ -702,6 +738,103 @@ layer(switchFlakyPlatform)("submitCheckouts: updating a marked entry", (it) => {
 			}).pipe(Effect.provide(github.layer));
 		},
 	);
+
+	it.effect(
+		"--drop of the unfinished entry runs though the finish fails: saved from the pushed commit, both records gone, PR open",
+		() => {
+			const github = fakeGitHub();
+			return Effect.gen(function* () {
+				const world = yield* makeWorld();
+				yield* twoInFlightFailedMove(world, github);
+				const heads = yield* world.remoteHeads;
+				const tips = yield* Effect.forEach(heads, (head) => world.remote.head(head));
+				// The finishing move's switch fails; the drop's own switch, the next one, works.
+				const reports = yield* withSwitchFailing(
+					settleIn(world, github, "foreground", { names: ["kb"], drop: ["fix-a"] }),
+					1,
+				);
+				const outcomes = reports[0]?._tag === "Settled" ? reports[0].outcomes : [];
+				assert.deepStrictEqual(
+					outcomes.slice(0, 2),
+					[
+						{ _tag: "Dropped", topic: "fix-a", patch: Option.some("okfit-settle/fix-a-1.patch") },
+						{
+							_tag: "Failed",
+							topic: "fix-b",
+							operation: "finish",
+							message: "settle did nothing for this entry while an earlier update's checkout move is unfinished",
+						},
+					],
+					JSON.stringify(outcomes),
+				);
+				assert.strictEqual(outcomes[2]?._tag, "Failed", "the finishing move's own failure follows");
+				// The pushed commit holds the whole change the pull request has: the first change and the fix.
+				const patch = readFileSync(join(world.checkout, ".git", "okfit-settle", "fix-a-1.patch"), "utf8");
+				assert.include(patch, "More.");
+				assert.include(patch, "Fix one.");
+				const file = yield* readRecord(world);
+				assert.deepStrictEqual(
+					file.entries.map((entry) => entry.topic),
+					["fix-b"],
+				);
+				assert.deepStrictEqual(file.retired, []);
+				assert.deepStrictEqual(file.built, []);
+				assert.notInclude(readIn(world, "alpha/idea.md") ?? "", "More.", "the dropped change left the checkout");
+				assert.strictEqual(pullOf(github, 1).info.state, "open", "the pull request is left open");
+				assert.deepStrictEqual(yield* Effect.forEach(heads, (head) => world.remote.head(head)), tips, "nothing pushed");
+				yield* assertChangesHeld(world);
+
+				// Nothing is left to finish: a submit is no longer refused unsettled.
+				yield* world.write("beta/other.md", NOTE("\n\nAnother topic."));
+				const next = only(yield* submitCheckouts(yield* world.set, optionsFor("fix-c")));
+				assert.notStrictEqual(next._tag === "Refused" ? next.code : next._tag, "unsettled", JSON.stringify(next));
+			}).pipe(Effect.provide(github.layer));
+		},
+	);
+
+	it.effect("--drop of another entry waits while the finish fails: nothing dropped, the record unchanged", () => {
+		const github = fakeGitHub();
+		return Effect.gen(function* () {
+			const world = yield* makeWorld();
+			yield* twoInFlightFailedMove(world, github);
+			const text = recordText(world);
+			// Only the finishing move's switch fails: a drop that ran would switch, and show.
+			const reports = yield* withSwitchFailing(
+				settleIn(world, github, "foreground", { names: ["kb"], drop: ["fix-b"] }),
+				1,
+			);
+			const outcomes = reports[0]?._tag === "Settled" ? reports[0].outcomes : [];
+			assert.deepStrictEqual(
+				outcomes.slice(0, 2).map((outcome) => outcome._tag),
+				["NeedsResolution", "Failed"],
+				JSON.stringify(outcomes),
+			);
+			assert.strictEqual(recordText(world), text);
+			assert.isTrue(existsSync(join(world.checkout, ".git", "okfit-submit.json")));
+			yield* assertChangesHeld(world);
+		}).pipe(Effect.provide(github.layer));
+	});
+
+	it.effect("--drop naming the unfinished entry and another, the finish failing: both go in one move", () => {
+		const github = fakeGitHub();
+		return Effect.gen(function* () {
+			const world = yield* makeWorld();
+			yield* twoInFlightFailedMove(world, github);
+			const reports = yield* withSwitchFailing(
+				settleIn(world, github, "foreground", { names: ["kb"], drop: ["fix-a", "fix-b"] }),
+				1,
+			);
+			const outcomes = reports[0]?._tag === "Settled" ? reports[0].outcomes : [];
+			assert.deepStrictEqual(
+				outcomes.slice(0, 2).map((outcome) => outcome._tag),
+				["Dropped", "Dropped"],
+				JSON.stringify(outcomes),
+			);
+			const file = yield* readRecord(world);
+			assert.deepStrictEqual(file.entries, []);
+			assert.deepStrictEqual(file.retired, []);
+		}).pipe(Effect.provide(github.layer));
+	});
 
 	it.effect("remote-only with an unfinished move: needs a foreground run, no GitHub read, push or record write", () => {
 		const github = fakeGitHub();

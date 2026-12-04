@@ -24,7 +24,12 @@ interface Rebuilt {
  * their pushed commit: the move that finishes an update.
  */
 type Move =
-	| { readonly kind: "drop"; readonly indexes: ReadonlyArray<number> }
+	| {
+			readonly kind: "drop";
+			readonly indexes: ReadonlyArray<number>;
+			/** The commit saved and left out for an entry whose change is not its local commit (an unfinished update's). */
+			readonly sources: ReadonlyMap<number, string>;
+	  }
 	| { readonly kind: "rebuild"; readonly replace: ReadonlyMap<number, Rebuilt> }
 	| { readonly kind: "land"; readonly indexes: ReadonlyArray<number> }
 	| { readonly kind: "withdraw"; readonly index: number }
@@ -79,8 +84,14 @@ const movesOf = (steps: ReadonlyArray<Step>): Array<Move> => {
  * @internal
  */
 export interface CheckoutMoves {
+	/**
+	 * Drops the entries at `indexes` in one move. `sources` names, for an entry whose change is not its local commit
+	 * (one whose update's move is unfinished), the commit saved as its patch and left out of the new state. A drop runs
+	 * after a failed {@link CheckoutMoves.finish} too: that failure stops every other move of the run, not this one.
+	 */
 	readonly drop: (
 		indexes: ReadonlyArray<number>,
+		sources?: ReadonlyMap<number, string>,
 	) => Effect.Effect<void, never, Effect.Services<ReturnType<typeof rebuildCheckout>>>;
 	readonly run: (
 		steps: ReadonlyArray<Step>,
@@ -142,12 +153,20 @@ export const checkoutMoves = (
 	const failed = (index: number, operation: string, message: string) =>
 		outcomes.set(index, { _tag: "Failed", topic: topicAt(index), operation, message });
 	const entryAt = (index: number) => ledger.at(index) as InFlightEntry;
+	/** The commit a move saves and leaves out for the entry at `index`: a drop's source, else its local commit. */
+	const commitOf = (move: Move, index: number) =>
+		(move.kind === "drop" ? move.sources.get(index) : undefined) ?? entryAt(index).localCommit;
 
-	/** The record's changes after a move switched the checkout. */
-	const record = (move: Move, keep: ReadonlyArray<number>, result: CheckoutResult) =>
+	/** The record's changes after a move (`switched`: it switched the checkout). */
+	const record = (move: Move, keep: ReadonlyArray<number>, result: CheckoutResult, switched: boolean) =>
 		Effect.gen(function* () {
-			// A drop's entries whose local commit was saved, in the plan's order: what `result.dropped` names in turn.
-			const saving = move.kind === "drop" ? move.indexes.filter((i) => entryAt(i).localCommit !== "") : [];
+			// A drop's entries whose commit was saved, in the plan's order: what `result.dropped` names in turn.
+			const saving = move.kind === "drop" ? move.indexes.filter((i) => commitOf(move, i) !== "") : [];
+			// A dropped entry's retired commit leaves with it: the drop's own switch left that commit out of `HEAD`.
+			const droppedTopics =
+				move.kind === "drop"
+					? move.indexes.flatMap((i) => Option.toArray(Option.fromNullishOr(ledger.at(i)?.topic)))
+					: [];
 			const commits = result.localCommits.flatMap(({ topic, commit }) => {
 				const index = keep.find((at) => ledger.at(at)?.topic === topic);
 				const entry = index === undefined ? undefined : ledger.at(index);
@@ -155,6 +174,8 @@ export const checkoutMoves = (
 			});
 			for (const [, entry] of commits) known.add(entry.localCommit);
 			yield* ledger.updateAll(commits);
+			// The commits recorded before the switch are now the kept entries' own, and `HEAD` holds no earlier one.
+			if (switched) yield* ledger.clearBuilt();
 			for (const index of indexesOf(move)) {
 				const entry = ledger.at(index);
 				if (entry === undefined) continue;
@@ -211,7 +232,7 @@ export const checkoutMoves = (
 						})
 					: move.kind === "resolve" && move.from !== undefined
 						? Option.toArray(Option.fromNullishOr(ledger.at(move.index)?.topic))
-						: [];
+						: droppedTopics;
 			yield* ledger.dropRetired(finished);
 		});
 
@@ -231,20 +252,22 @@ export const checkoutMoves = (
 			}
 			const keep = move.kind === "rebuild" ? ledger.live() : ledger.live().filter((index) => !leaving.includes(index));
 			// A drop of entries whose edits are all working changes moves nothing: they only leave the record.
-			const switching = move.kind !== "drop" || leaving.some((index) => entryAt(index).localCommit !== "");
+			const switching = move.kind !== "drop" || leaving.some((index) => commitOf(move, index) !== "");
 			// Rebuilding the checkout vets every entry it keeps, so an invalid one left in place blocks the switch.
 			if (switching && (move.kind === "drop" ? keep.some((index) => blocked.has(index)) : blocked.size > 0)) {
 				for (const index of leaving) failed(index, "blocked", REASONS.blocked);
 				return;
 			}
 			if (!switching) {
-				const written = yield* Effect.result(record(move, keep, emptyResult));
+				const written = yield* Effect.result(record(move, keep, emptyResult, false));
 				if (Result.isFailure(written)) {
 					stopped = true;
 					for (const index of leaving) failed(index, "record", printable(scrub(written.failure.message)));
 				}
 				return;
 			}
+			/** The commits this move recorded before its switch. */
+			let pending: ReadonlyArray<string> = [];
 			const plan: CheckoutPlan = {
 				keep: keep.map(
 					(index) => (move.kind === "rebuild" ? move.replace.get(index)?.as : undefined) ?? entryAt(index),
@@ -263,17 +286,29 @@ export const checkoutMoves = (
 				drops:
 					move.kind === "drop"
 						? leaving
-								.map(entryAt)
+								.map((index) => ({ ...entryAt(index), localCommit: commitOf(move, index) }))
 								.filter((entry) => entry.localCommit !== "")
 								.map((entry) => ({ entry, patchPath: dropPatchPathFor(job.gitDir, entry) }))
 						: [],
+				// Recorded before the switch, so a stop after it leaves no commit okfit made unrecorded.
+				recordBuilt: (commits) =>
+					ledger.addBuilt(commits).pipe(
+						Effect.tap(() =>
+							Effect.sync(() => {
+								pending = commits;
+								for (const commit of commits) known.add(commit);
+							}),
+						),
+					),
 			};
 			const attempt = yield* Effect.result(
-				rebuildCheckout(job, plan).pipe(Effect.tap((result) => record(move, keep, result))),
+				rebuildCheckout(job, plan).pipe(Effect.tap((result) => record(move, keep, result, true))),
 			);
 			if (Result.isFailure(attempt)) {
 				stopped = true;
 				const error = attempt.failure;
+				// `CheckoutNotBuilt` is a stop before the switch: `HEAD` never held the commits this move recorded.
+				if (error instanceof CheckoutNotBuilt) yield* ledger.removeBuilt(pending).pipe(Effect.ignore);
 				const operation =
 					error instanceof CheckoutNotBuilt ? "checkout" : error._tag === "MountGitError" ? error.operation : "record";
 				for (const index of leaving) failed(index, operation, printable(scrub(error.message)));
@@ -307,7 +342,13 @@ export const checkoutMoves = (
 		});
 
 	return {
-		drop: (indexes) => (indexes.length === 0 ? Effect.void : drain([{ kind: "drop", indexes }])),
+		drop: (indexes, sources = new Map()) =>
+			Effect.suspend(() => {
+				if (indexes.length === 0) return Effect.void;
+				// A failed finish stops every later move, but not a drop: dropping is the way out of a finish that keeps failing.
+				stopped = false;
+				return drain([{ kind: "drop", indexes, sources }]);
+			}),
 		run: (steps) => drain(movesOf(steps)),
 		rebuild: (index, rebuilt) => drain([{ kind: "rebuild", replace: new Map([[index, rebuilt]]) }]),
 		finish: () =>

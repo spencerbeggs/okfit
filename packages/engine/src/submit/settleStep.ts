@@ -5,7 +5,7 @@ import type { SettleOutcome, SettleReport } from "../settle/outcome.js";
 import { settleCheckouts, signInBackground } from "../settle/run.js";
 import { printable } from "./edits.js";
 import type { PullRequestStanding } from "./github.js";
-import type { InFlightEntry } from "./inflight.js";
+import type { ConflictedPath, InFlightEntry } from "./inflight.js";
 import { isTopic } from "./policy.js";
 
 /**
@@ -25,6 +25,53 @@ export const settleFirst = (set: BundleSet, checkout: CheckoutEntry, token: Opti
 		// The name is the set's own, so it is always declared.
 		Effect.catchTag("UnknownCheckoutError", () => Effect.succeed<ReadonlyArray<SettleReport>>([])),
 	);
+
+/**
+ * What a submit's settle step did to the checkout, from the settle report: the pull requests it landed and withdrew
+ * (with the withdrawn change's patch, relative to the git directory), the patch files it kept (`saved`), the paths whose
+ * edit it could not confirm is in the working tree (`unapplied`: saved, check it), the backups earlier runs left
+ * (`leftover`) and the paths it wrote conflict markers into (`conflicted`). The values are the settle report's own, as
+ * safe to print as it says ({@link SettleReport}).
+ *
+ * @public
+ */
+export interface SubmitSettled {
+	readonly landed: ReadonlyArray<{ readonly topic: string; readonly pr: number }>;
+	readonly withdrawn: ReadonlyArray<{ readonly topic: string; readonly pr: number; readonly patch: string }>;
+	readonly saved: ReadonlyArray<string>;
+	readonly unapplied: ReadonlyArray<string>;
+	readonly leftover: ReadonlyArray<string>;
+	readonly conflicted: ReadonlyArray<string>;
+}
+
+/**
+ * What the settle step did, from its reports and the record's conflicted paths before it ran (a path listed then is
+ * not news); none when it did nothing a submit should report.
+ *
+ * @internal
+ */
+export const settledBy = (
+	reports: ReadonlyArray<SettleReport>,
+	before: ReadonlyArray<ConflictedPath>,
+): Option.Option<SubmitSettled> => {
+	const report = reports[0];
+	if (report?._tag !== "Settled") return Option.none();
+	const listed = new Set(before.map(({ path }) => printable(path)));
+	const settled: SubmitSettled = {
+		landed: report.outcomes.flatMap((outcome) =>
+			outcome._tag === "Landed" ? [{ topic: outcome.topic, pr: outcome.pr }] : [],
+		),
+		withdrawn: report.outcomes.flatMap((outcome) =>
+			outcome._tag === "Withdrawn" ? [{ topic: outcome.topic, pr: outcome.pr, patch: outcome.patch }] : [],
+		),
+		saved: report.saved,
+		unapplied: report.unapplied,
+		leftover: report.leftover,
+		conflicted: report.conflicted.filter((path) => !listed.has(path)),
+	};
+	const empty = Object.values(settled).every((list: ReadonlyArray<unknown>) => list.length === 0);
+	return empty ? Option.none() : Option.some(settled);
+};
 
 /** Why settle left an entry: its own fixed reason, or the step and message of its failure. */
 const reasonOf = (report: SettleReport | undefined, outcome: SettleOutcome | undefined): string => {

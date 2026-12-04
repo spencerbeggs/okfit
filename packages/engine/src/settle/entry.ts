@@ -82,11 +82,12 @@ export const invalidReason = (job: SettleJob, entry: InFlightEntry): Option.Opti
 export const invalidIndexes = (job: SettleJob, file: InFlightFile): ReadonlySet<number> =>
 	new Set(file.entries.flatMap((entry, index) => (Option.isSome(invalidReason(job, entry)) ? [index] : [])));
 
-/** Every local commit the record names: the entries' own and the retired ones. */
+/** Every local commit the record names: the entries' own, the retired ones and the ones a rebuild made (`built`). */
 export const recordedCommits = (file: InFlightFile): ReadonlySet<string> =>
 	new Set([
 		...file.entries.map((entry) => entry.localCommit).filter((commit) => commit !== ""),
 		...file.retired.map((item) => item.commit),
+		...file.built,
 	]);
 
 /** A mark from Resolve: the entry's edits are working changes with markers, until a submit updates the pull request. */

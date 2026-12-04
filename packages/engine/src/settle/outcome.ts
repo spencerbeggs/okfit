@@ -1,5 +1,6 @@
 import type { Option, Redacted } from "effect";
 import type { SubmitRefusal } from "../submit/policy.js";
+import { isTopic } from "../submit/policy.js";
 
 /**
  * How far a settle run may go. `foreground` does everything; `remote-only` (what the monitor runs) never changes the
@@ -145,7 +146,8 @@ export const REASONS = {
 		"okfit's repair of this pull request ended 10 times in a row without a push; fix the pull request by hand, or drop the entry with okfit bundles settle <checkout> --drop <topic>",
 	alreadyOnBase:
 		"the followed branch already holds this change but the pull request is still open; close the pull request, or drop the entry with okfit bundles settle <checkout> --drop <topic or '#n'>",
-	unfinished: "okfit could not finish moving this checkout after an earlier update; nothing else was done",
+	unfinished:
+		"okfit could not finish moving this checkout after an earlier update, so nothing else was done; run okfit bundles settle <checkout> to see the failing step, or drop the entry with okfit bundles settle <checkout> --drop <topic>",
 	dropMiss: "a --drop name matched no in-flight entry in this checkout; nothing was dropped for it",
 	dropNeedsOne: "--drop forgets entries of one checkout: name exactly one checkout with it",
 	blocked:
@@ -162,3 +164,70 @@ export const REASONS = {
 	badEntry:
 		"the in-flight entry does not name okfit's own branch for its topic, so okfit will not act on it; drop it with okfit bundles settle <checkout> --drop <topic or '#n'>, naming every invalid entry of the checkout in the same run (repeat --drop)",
 } as const;
+
+/**
+ * What an outcome asks of the agent next, one fixed word: `submit` (fix the files and submit the same topic, which
+ * updates the pull request: only for an entry settle marked `needs-resolution`, under a topic that is a topic),
+ * `drop` (no submit can fix it: forget the entry with `okfit bundles settle <checkout> --drop <topic>`), `settle` (run
+ * a foreground `okfit bundles settle <checkout>`, which acts or shows why it cannot) or `none`.
+ *
+ * @public
+ */
+export type SettleNext = "submit" | "drop" | "settle" | "none";
+
+/**
+ * The next word of each reason in {@link REASONS}. `submit` only for the causes settle writes as a mark, the ones a
+ * submit of the same topic answers by updating the pull request (the update route): a conflict Resolve carried back,
+ * a failed required check and a rebuild that does not validate. `blocked` is `settle`: the remedy is the drop of
+ * another entry, which that entry's own row names.
+ *
+ * @public
+ */
+export const REASON_NEXT: { readonly [K in keyof typeof REASONS]: SettleNext } = {
+	conflict: "submit",
+	notCarried: "submit",
+	checkFailed: "submit",
+	invalid: "submit",
+	repairCap: "drop",
+	requeueCap: "drop",
+	rejectionCap: "drop",
+	alreadyOnBase: "drop",
+	unfinished: "drop",
+	foreign: "drop",
+	noCommit: "drop",
+	notOurs: "drop",
+	noPullRequest: "drop",
+	outsideRoots: "drop",
+	noNamespace: "drop",
+	badEntry: "drop",
+	blocked: "settle",
+	dropMiss: "none",
+	dropNeedsOne: "none",
+};
+
+const NEXT_BY_REASON: ReadonlyMap<string, SettleNext> = new Map(
+	(Object.keys(REASONS) as Array<keyof typeof REASONS>).map((key) => [REASONS[key], REASON_NEXT[key]]),
+);
+
+/**
+ * The {@link SettleNext} word for an outcome, decided here so every front end picks its line by it. A
+ * `NeedsResolution` takes its reason's word ({@link REASON_NEXT}; a reason okfit does not know is `settle`), and a
+ * `submit` under a topic that is not a topic (an `#<n>` entry) is `drop`; `NeedsForeground` is `settle`; a `Failed`
+ * is `settle`, but `none` for a `--drop` name that matched nothing; every other outcome is `none`.
+ *
+ * @public
+ */
+export const settleNext = (outcome: SettleOutcome): SettleNext => {
+	switch (outcome._tag) {
+		case "NeedsResolution": {
+			const next = NEXT_BY_REASON.get(outcome.reason) ?? "settle";
+			return next === "submit" && !isTopic(outcome.topic) ? "drop" : next;
+		}
+		case "NeedsForeground":
+			return "settle";
+		case "Failed":
+			return outcome.message === REASONS.dropMiss ? "none" : "settle";
+		default:
+			return "none";
+	}
+};

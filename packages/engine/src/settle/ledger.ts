@@ -34,6 +34,12 @@ export interface Ledger {
 	readonly addConflicted: (paths: ReadonlyArray<ConflictedPath>) => Effect.Effect<void, InFlightRecordError>;
 	/** Removes the retired commits of `topics` (their entries' change is in the checkout again); writes on a change. */
 	readonly dropRetired: (topics: ReadonlyArray<string>) => Effect.Effect<void, InFlightRecordError>;
+	/** Adds commits a rebuild made to the record's `built` list, before its switch; writes on a change. */
+	readonly addBuilt: (commits: ReadonlyArray<string>) => Effect.Effect<void, InFlightRecordError>;
+	/** Removes `commits` from `built` (a move that stopped before its switch); writes on a change. */
+	readonly removeBuilt: (commits: ReadonlyArray<string>) => Effect.Effect<void, InFlightRecordError>;
+	/** Empties `built` once a move's switch and record write are done; writes on a change. */
+	readonly clearBuilt: () => Effect.Effect<void, InFlightRecordError>;
 }
 
 /** A ledger over `initial`, the record read from `gitDir`; `write: false` keeps every change in memory. */
@@ -43,10 +49,12 @@ export const makeLedger = (gitDir: string, initial: InFlightFile, write: boolean
 		const slots: Array<InFlightEntry | undefined> = [...initial.entries];
 		let conflicted: ReadonlyArray<ConflictedPath> = initial.conflicted;
 		let retired: ReadonlyArray<RetiredCommit> = initial.retired;
+		let built: ReadonlyArray<string> = initial.built;
 		const file = (): InFlightFile => ({
 			entries: slots.filter((entry): entry is InFlightEntry => entry !== undefined),
 			conflicted,
 			retired,
+			built,
 		});
 		const persist = write ? Effect.suspend(() => record.write(gitDir, file())) : Effect.void;
 		const ledger: Ledger = {
@@ -88,6 +96,26 @@ export const makeLedger = (gitDir: string, initial: InFlightFile, write: boolean
 					const kept = retired.filter((item) => !topics.includes(item.topic));
 					if (kept.length === retired.length) return Effect.void;
 					retired = kept;
+					return persist;
+				}),
+			addBuilt: (commits) =>
+				Effect.suspend(() => {
+					const added = commits.filter((commit) => !built.includes(commit));
+					if (added.length === 0) return Effect.void;
+					built = [...built, ...added];
+					return persist;
+				}),
+			removeBuilt: (commits) =>
+				Effect.suspend(() => {
+					const kept = built.filter((commit) => !commits.includes(commit));
+					if (kept.length === built.length) return Effect.void;
+					built = kept;
+					return persist;
+				}),
+			clearBuilt: () =>
+				Effect.suspend(() => {
+					if (built.length === 0) return Effect.void;
+					built = [];
 					return persist;
 				}),
 		};

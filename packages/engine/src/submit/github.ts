@@ -59,7 +59,7 @@ export const classify = (state: PullRequestState): PullRequestStanding => {
 export type SettleStanding = PullRequestStanding | "conflicting" | "check-failed" | "dequeued";
 
 /**
- * The required checks that failed on a pull request's head commit, by sanitized name (see {@link checkName}).
+ * The required checks that failed on a pull request's head commit, by sanitized name: one line, at most 80 characters, control and format characters replaced.
  *
  * @public
  */

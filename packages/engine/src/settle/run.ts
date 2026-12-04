@@ -19,8 +19,9 @@ import { resolveSigning } from "../submit/signing.js";
 import type { SettleJob } from "./change.js";
 import { fetchTip } from "./change.js";
 import type { SettleRun, Step } from "./entry.js";
-import { invalidIndexes, recordedCommits, settleEntry, shownPr, shownTopic } from "./entry.js";
+import { invalidIndexes, invalidReason, recordedCommits, settleEntry, shownPr, shownTopic } from "./entry.js";
 import { makeLedger } from "./ledger.js";
+import type { CheckoutMoves } from "./moves.js";
 import { checkoutMoves } from "./moves.js";
 import type { SettleOptions, SettleOutcome, SettleRefusalCode, SettleReport } from "./outcome.js";
 import { REASONS } from "./outcome.js";
@@ -228,6 +229,81 @@ const nothingInFlight = (checkout: string, options: SettleOptions): Option.Optio
 	return names.length === 0 ? Option.none() : Option.some(settledWith(checkout, names.map(dropMiss)));
 };
 
+/** Record order. */
+const byIndex = (a: number, b: number): number => a - b;
+
+/** What a retired commit's entry has no pushed commit for: the finishing move could not even be planned. */
+const NOT_PLANNED =
+	"no in-flight entry of a retired commit's topic records the pushed commit okfit rebuilds it from, so the move could not be planned";
+
+/** What the entries an unfinished move holds back get: nothing was done for them. */
+const HELD_BACK = "settle did nothing for this entry while an earlier update's checkout move is unfinished";
+
+/**
+ * The outcomes of a foreground run whose finishing move failed. A `drop` of an unfinished entry (one whose topic has a
+ * retired commit and whose change is its pushed commit) still runs: its change is saved from the pushed commit (the
+ * whole change the pull request holds), else from the retired commit, and the entry and its retired commit leave the
+ * record; when the drop names every unfinished entry the other dropped entries go in the same move, since nothing is
+ * then left to finish, and otherwise they wait for a finish that succeeds. Each unfinished entry not dropped is
+ * `NeedsResolution` `unfinished` (whose `next` is `drop`); every other entry not dropped is `NeedsResolution` with its reason when it is invalid, else `Failed` `finish`. The
+ * failed move's own outcomes (its real operation and diagnostic message) follow as checkout-level `Failed`, or one
+ * `finish` failure when the move could not be planned.
+ */
+const unfinishedReport = (job: SettleJob, file: InFlightFile, moves: CheckoutMoves, drops: ReadonlySet<number>) =>
+	Effect.gen(function* () {
+		const retiredOf = new Map(file.retired.map((item) => [item.topic, item.commit]));
+		const unfinished = file.entries.flatMap((entry, index) =>
+			entry.localCommit === "" && retiredOf.has(entry.topic) ? [index] : [],
+		);
+		const causes = new Map(moves.done().outcomes);
+		const own = [...drops].filter((index) => unfinished.includes(index));
+		if (own.length > 0) {
+			const every = unfinished.every((index) => drops.has(index));
+			const sources = new Map(
+				own.map((index) => {
+					const entry = file.entries[index] as InFlightEntry;
+					const pushed = Option.getOrUndefined(Option.filter(entry.pushedCommit, (commit) => OBJECT_ID.test(commit)));
+					return [index, pushed ?? (retiredOf.get(entry.topic) as string)] as const;
+				}),
+			);
+			yield* moves.drop((every ? [...drops] : own).sort(byIndex), sources);
+		}
+		const after = moves.done().outcomes;
+		const perEntry = file.entries.map((entry, index): SettleOutcome => {
+			const made = after.get(index);
+			// An outcome the drop made (Dropped, or its own failure), never the finishing move's, which follows below.
+			if (made !== undefined && made !== causes.get(index)) return made;
+			const topic = shownTopic(entry, index);
+			const needs = (reason: string): SettleOutcome => ({
+				_tag: "NeedsResolution",
+				topic,
+				pr: shownPr(entry),
+				reason,
+				paths: [],
+				check: Option.none(),
+			});
+			if (unfinished.includes(index)) return needs(REASONS.unfinished);
+			// An invalid entry says so, as a run that gets past the finish does: dropping it with the unfinished ones is the
+			// way out when it is what blocks the finishing move.
+			return Option.match(invalidReason(job, entry), {
+				onSome: needs,
+				onNone: (): SettleOutcome => ({ _tag: "Failed", topic, operation: "finish", message: HELD_BACK }),
+			});
+		});
+		const seen = new Set<string>();
+		const why = [...causes.values()].flatMap((cause): ReadonlyArray<SettleOutcome> => {
+			if (cause._tag !== "Failed") return [];
+			const key = `${cause.operation}\n${cause.message}`;
+			if (seen.has(key)) return [];
+			seen.add(key);
+			return [{ ...cause, topic: "" }];
+		});
+		return [
+			...perEntry,
+			...(why.length > 0 ? why : [{ _tag: "Failed", topic: "", operation: "finish", message: NOT_PLANNED } as const]),
+		];
+	});
+
 /** A checkout-level failure after its preflight: one `Failed` outcome, nothing else known. */
 const settledFailure = (checkout: string, outcome: SettleOutcome): SettleReport => settledWith(checkout, [outcome]);
 
@@ -323,55 +399,69 @@ const settleLocked = (set: BundleSet, checkout: CheckoutEntry, prepared: Prepare
 		// The commits the record names include the ones a submit retired that HEAD may still hold.
 		const moves =
 			options.mode === "foreground" ? checkoutMoves(run, recordedCommits(file), invalidIndexes(job, file)) : undefined;
-		// First the move an earlier update could not finish (the gate above sent any other mode away): only once it is
-		// made does anything else run. Failing, the checkout reports that, and nothing else moves, pushes or is written.
-		if (moves !== undefined && !(yield* moves.finish())) return fail("finish", REASONS.unfinished);
 
-		// Drops first, so a following move can run: a topic matched exactly, or `#<n>` (by position, from 1) for an entry
-		// whose topic is not a topic. A name that matches nothing is reported, never echoed.
+		// Drops are matched first: a topic matched exactly, or `#<n>` (by position, from 1) for an entry whose topic is
+		// not a topic. A name that matches nothing is reported, never echoed.
 		const matchesOf = (name: string) =>
 			file.entries.flatMap((entry, index) => (shownTopic(entry, index) === name ? [index] : []));
 		const drops = new Set((options.drop ?? []).flatMap(matchesOf));
 		const missed = (options.drop ?? []).filter((name) => matchesOf(name).length === 0).length;
-		if (moves !== undefined) yield* moves.drop([...drops].sort((a, b) => a - b));
-
-		// The remote half of every other entry, each on its own: a typed failure is that entry's outcome.
-		const steps = new Map<number, Step>();
-		for (const index of run.ledger.live()) {
-			if (drops.has(index)) continue;
-			const entry = file.entries[index] as InFlightEntry;
-			steps.set(
-				index,
-				yield* settleEntry(run, index).pipe(
-					Effect.catch((error) =>
-						Effect.succeed<Step>({ _tag: "Done", outcome: failure(shownTopic(entry, index), scrub, error) }),
-					),
-				),
-			);
-		}
-		if (moves !== undefined) yield* moves.run([...steps.values()]);
-		const movedTo = moves?.done();
 		const misses = Array.from({ length: missed }, dropMiss);
-		const outcomes = file.entries.map((entry, index): SettleOutcome => {
-			const moved = movedTo?.outcomes.get(index);
-			if (moved !== undefined) return moved;
-			const step = steps.get(index);
-			if (step?._tag === "Done") return step.outcome;
-			// Unreachable: a move step comes only from a foreground run, and every move reports for each of its entries.
-			return {
-				_tag: "Failed",
-				topic: shownTopic(entry, index),
-				operation: "checkout",
-				message: "settle did not move the checkout",
-			};
-		});
 
-		const head = yield* git.revParse(dir, "HEAD").pipe(inCheckout);
-		const behind = yield* git.revList(dir, `${head}..${job.base}`).pipe(
-			inCheckout,
-			Effect.map((commits) => commits.length),
-			Effect.orElseSucceed(() => 0),
-		);
+		// First the move an earlier update could not finish (the gate above sent any other mode away): only once it is
+		// made does anything else run. Failing, nothing else moves, pushes or is written, but a drop of an unfinished
+		// entry itself (the way out of a finish that keeps failing).
+		let outcomes: ReadonlyArray<SettleOutcome>;
+		if (moves !== undefined && !(yield* moves.finish())) {
+			outcomes = yield* unfinishedReport(job, file, moves, drops);
+		} else {
+			if (moves !== undefined) yield* moves.drop([...drops].sort(byIndex));
+
+			// The remote half of every other entry, each on its own: a typed failure is that entry's outcome.
+			const steps = new Map<number, Step>();
+			for (const index of run.ledger.live()) {
+				if (drops.has(index)) continue;
+				const entry = file.entries[index] as InFlightEntry;
+				steps.set(
+					index,
+					yield* settleEntry(run, index).pipe(
+						Effect.catch((error) =>
+							Effect.succeed<Step>({ _tag: "Done", outcome: failure(shownTopic(entry, index), scrub, error) }),
+						),
+					),
+				);
+			}
+			if (moves !== undefined) yield* moves.run([...steps.values()]);
+			const moved = moves?.done().outcomes;
+			outcomes = file.entries.map((entry, index): SettleOutcome => {
+				const made = moved?.get(index);
+				if (made !== undefined) return made;
+				const step = steps.get(index);
+				if (step?._tag === "Done") return step.outcome;
+				// Unreachable: a move step comes only from a foreground run, and every move reports for each of its entries.
+				return {
+					_tag: "Failed",
+					topic: shownTopic(entry, index),
+					operation: "checkout",
+					message: "settle did not move the checkout",
+				};
+			});
+		}
+		const movedTo = moves?.done();
+
+		// The checkout as the run left it. A HEAD that cannot be read keeps every outcome already made and is reported.
+		const read = yield* Effect.result(git.revParse(dir, "HEAD").pipe(inCheckout));
+		const head = Result.isSuccess(read) ? Option.some(read.success) : Option.none<string>();
+		const unread: ReadonlyArray<SettleOutcome> = Result.isFailure(read)
+			? [{ _tag: "Failed", topic: "", operation: "head", message: printable(scrub(read.failure.message)) }]
+			: [];
+		const behind = Option.isNone(head)
+			? 0
+			: yield* git.revList(dir, `${head.value}..${job.base}`).pipe(
+					inCheckout,
+					Effect.map((commits) => commits.length),
+					Effect.orElseSucceed(() => 0),
+				);
 		const branch = yield* git.currentBranch(dir).pipe(
 			inCheckout,
 			Effect.orElseSucceed(() => Option.none<string>()),
@@ -379,9 +469,9 @@ const settleLocked = (set: BundleSet, checkout: CheckoutEntry, prepared: Prepare
 		return Option.some<SettleReport>({
 			_tag: "Settled",
 			checkout: checkout.name,
-			outcomes: [...outcomes, ...misses],
+			outcomes: [...outcomes, ...misses, ...unread],
 			behind,
-			pinDrift: yield* pinDriftOf(set, checkout, head),
+			pinDrift: Option.isNone(head) ? false : yield* pinDriftOf(set, checkout, head.value),
 			onFollowed: Option.getOrUndefined(branch) === followed,
 			conflicted: run.ledger.file().conflicted.map(({ path }) => printable(path)),
 			saved: movedTo?.saved ?? [],

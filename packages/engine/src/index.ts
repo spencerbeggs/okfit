@@ -249,8 +249,15 @@ export { BundleSession } from "./session/BundleSession.js";
 export { conceptFor } from "./session/concept.js";
 export type { DiagnosticsByFile } from "./session/diff.js";
 export { withFallbackRange } from "./session/range.js";
-export type { SettleMode, SettleOptions, SettleOutcome, SettleRefusalCode, SettleReport } from "./settle/index.js";
-export { REASONS, settleCheckouts, signInBackground } from "./settle/index.js";
+export type {
+	SettleMode,
+	SettleNext,
+	SettleOptions,
+	SettleOutcome,
+	SettleRefusalCode,
+	SettleReport,
+} from "./settle/index.js";
+export { REASONS, REASON_NEXT, settleCheckouts, settleNext, signInBackground } from "./settle/index.js";
 export type { StaleRunOptions, StaleRunResult } from "./stale/run.js";
 export { runStale } from "./stale/run.js";
 export type {
@@ -271,12 +278,13 @@ export type {
 	Signing,
 	SubmitOptions,
 	SubmitOutcome,
+	SubmitOutcomeOf,
 	SubmitPolicy,
+	SubmitSettled,
 	TreeFinding,
 	TreeVerdict,
 } from "./submit/index.js";
 export {
-	CheckoutBusy,
 	CheckoutLockProcess,
 	InFlightRecord,
 	InFlightRecordError,
@@ -285,10 +293,8 @@ export {
 	SubmitRefusal,
 	SubmitRefusalCode,
 	branchFor,
-	checkName,
 	checkRules,
 	classify,
-	classifyForSettle,
 	collectEdits,
 	contributionRules,
 	isTopic,
@@ -299,7 +305,6 @@ export {
 	resolveToken,
 	submitCheckouts,
 	verifyTree,
-	withCheckoutLock,
 	withReplayTree,
 } from "./submit/index.js";
 export { NotAPublicationError, PublicationNotFoundError, stampPublication } from "./sync/publication.js";

@@ -7,7 +7,7 @@ import { Data, Effect, RegExp as EffectRegExp, FileSystem, Option } from "effect
 import { isAbsence } from "../config/boundary.js";
 import { MountGitError } from "../mounts/plumbing.js";
 import { OBJECT_ID, bundleRootsOf, failWith, inCheckout, isGenerated, printable, withTreeAt } from "../submit/edits.js";
-import type { ConflictedPath, InFlightEntry } from "../submit/inflight.js";
+import type { ConflictedPath, InFlightEntry, InFlightRecordError } from "../submit/inflight.js";
 import { isTopic } from "../submit/policy.js";
 import { LOCAL_BRANCH, sameBytes, wouldLose } from "../submit/publish.js";
 import type { SettleJob } from "./change.js";
@@ -34,6 +34,12 @@ export interface CheckoutPlan {
 	 * names are not vetted: it may be one that fails `validateEntry`, which is why it is dropped.
 	 */
 	readonly drops?: ReadonlyArray<{ readonly entry: InFlightEntry; readonly patchPath: string }>;
+	/**
+	 * Records the local commits the side tree made (object ids) before the switch, as the record's `built`: a run that
+	 * stops after the switch then leaves `HEAD` holding only commits okfit recorded. A failure stops the move before
+	 * anything in the checkout changes.
+	 */
+	readonly recordBuilt?: (commits: ReadonlyArray<string>) => EffectType.Effect<void, InFlightRecordError>;
 }
 
 /**
@@ -854,7 +860,8 @@ const resetIndex = (job: SettleJob, tip: string) =>
  * 6. Before the switch: the move may destroy nothing the snapshot does not carry (`wouldLose`; generated files are
  *    named in `overwrittenGenerated`), and a move back to the followed branch must not reset a local followed branch
  *    holding a commit the base does not.
- * 7. A backup of the marked patch and of every carried path's patch, `okfit-settle/unsubmitted-<commit>.patch`
+ * 7. The new local commits recorded (`plan.recordBuilt`, when given), then a backup of the marked patch and of every
+ *    carried path's patch, `okfit-settle/unsubmitted-<commit>.patch`
  *    (confined the same way, a taken name passed over): a run that stops after the switch loses nothing.
  * 8. In one `inCheckout` scope, the last read and the switch: the checkout must still hold the snapshot (`HEAD`, the
  *    list of changes, the index, each path's holding), else the move is refused and the backup removed; a read that fails keeps
@@ -902,6 +909,16 @@ export const rebuildCheckout = (
 		const built = yield* buildSide(job, plan.keep);
 		const onFollowed = built.localCommits.length === 0 && marked === undefined;
 		const { regenerated, target } = yield* checkBeforeSwitch(job, snapshot, built, onFollowed, writable);
+		if (plan.recordBuilt !== undefined && built.localCommits.length > 0) {
+			yield* plan.recordBuilt(built.localCommits.map(({ commit }) => commit)).pipe(
+				Effect.mapError(
+					() =>
+						new CheckoutNotBuilt({
+							message: "the in-flight record could not be written before the switch, so nothing moved",
+						}),
+				),
+			);
+		}
 		const parts = partsOf(snapshot, target, markedPatch);
 		const backup =
 			parts.length === 0

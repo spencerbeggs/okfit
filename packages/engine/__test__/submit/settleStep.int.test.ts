@@ -6,16 +6,19 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { assert, layer } from "@effect/vitest";
 import { Effect, Option } from "effect";
-import { REASONS } from "../../src/settle/outcome.js";
+import { REASONS, settleNext } from "../../src/settle/outcome.js";
 import type { SubmitOutcome } from "../../src/submit/index.js";
 import { submitCheckouts } from "../../src/submit/index.js";
 import {
 	CONFLICT_EXAMPLE,
 	LONG,
+	closePull,
 	mergePull,
 	pullOf,
+	pushBytes,
 	readIn,
 	readRecord,
+	recordedEntry,
 	settleIn,
 	submittedEntry,
 	switchFails,
@@ -332,6 +335,90 @@ layer(switchFlakyPlatform)("submitCheckouts: the settle step", (it) => {
 			assert.strictEqual(other._tag, "Submitted", JSON.stringify(other));
 			if (other._tag === "Submitted") assert.strictEqual(other.branch, "okf/fix-a-2");
 			assert.deepStrictEqual(yield* world.remoteHeads, ["main", "okf/fix-a", "okf/fix-a-2"]);
+		}).pipe(Effect.provide(github.layer));
+	});
+
+	it.effect("what the step did rides on the outcome: a merged earlier pull request it landed", () => {
+		const github = fakeGitHub();
+		return Effect.gen(function* () {
+			const world = yield* makeWorld();
+			yield* submittedEntry(world, github);
+			yield* upstreamAdds(world, { "alpha/idea.md": NOTE("\n\nMore.") });
+			mergePull(github);
+			yield* world.write("beta/idea.md", NOTE("\n\nBeta."));
+			const outcome = only(yield* submitCheckouts(yield* world.set, optionsFor("fix-b")));
+			assert.strictEqual(outcome._tag, "Submitted", JSON.stringify(outcome));
+			assert.deepStrictEqual(outcome.settled?.landed, [{ topic: "fix-a", pr: 1 }]);
+			assert.deepStrictEqual(outcome.settled?.withdrawn, []);
+		}).pipe(Effect.provide(github.layer));
+	});
+
+	it.effect("a closed one it withdrew names the patch its change went to, on the outcome", () => {
+		const github = fakeGitHub();
+		return Effect.gen(function* () {
+			const world = yield* makeWorld();
+			yield* submittedEntry(world, github);
+			closePull(github);
+			yield* world.write("beta/idea.md", NOTE("\n\nBeta."));
+			const outcome = only(yield* submitCheckouts(yield* world.set, optionsFor("fix-b")));
+			assert.strictEqual(outcome._tag, "Submitted", JSON.stringify(outcome));
+			assert.deepStrictEqual(outcome.settled?.withdrawn, [
+				{ topic: "fix-a", pr: 1, patch: "okfit-settle/fix-a-1.patch" },
+			]);
+			assert.include(outcome.settled?.saved ?? [], "okfit-settle/fix-a-1.patch");
+			assert.notInclude(readIn(world, "alpha/idea.md") ?? "", "More.", "the withdrawn change left the checkout");
+		}).pipe(Effect.provide(github.layer));
+	});
+
+	it.effect("an edit the landing could not confirm is unapplied on the outcome: saved, to be checked", () => {
+		const github = fakeGitHub();
+		return Effect.gen(function* () {
+			const world = yield* makeWorld();
+			yield* pushBytes(world, { "beta/idea.md": LONG() }, { pull: true });
+			yield* submittedEntry(world, github);
+			// Upstream lands fix-a and changes another paragraph of the file the agent is editing.
+			yield* upstreamAdds(world, { "alpha/idea.md": NOTE("\n\nMore."), "beta/idea.md": LONG({ 12: "Theirs." }) });
+			mergePull(github);
+			yield* world.write("beta/idea.md", LONG({ 1: "Mine." }));
+			const outcome = only(yield* submitCheckouts(yield* world.set, optionsFor("fix-b")));
+			assert.deepStrictEqual(outcome.settled?.landed, [{ topic: "fix-a", pr: 1 }], JSON.stringify(outcome));
+			assert.deepStrictEqual(outcome.settled?.unapplied, ["beta/idea.md"]);
+			assert.lengthOf(outcome.settled?.saved ?? [], 1, "the backup holding the edit stays saved");
+		}).pipe(Effect.provide(github.layer));
+	});
+
+	it.effect("a submit whose step did nothing carries no settled notes", () => {
+		const github = fakeGitHub();
+		return Effect.gen(function* () {
+			const world = yield* makeWorld();
+			yield* submittedEntry(world, github);
+			pullOf(github).standing = { review: "REVIEW_REQUIRED" };
+			yield* world.write("beta/idea.md", NOTE("\n\nBeta."));
+			const outcome = only(yield* submitCheckouts(yield* world.set, optionsFor("fix-b")));
+			assert.notProperty(outcome, "settled", JSON.stringify(outcome));
+		}).pipe(Effect.provide(github.layer));
+	});
+
+	it.effect("a drop-class reason means it: a submit of the capped topic is held, and only the drop frees it", () => {
+		const github = fakeGitHub();
+		return Effect.gen(function* () {
+			const world = yield* makeWorld();
+			yield* recordedEntry(world, github, { repairs: 3 });
+			yield* upstreamAdds(world, { "alpha/index.md": "# changed upstream\n" });
+			pullOf(github).standing = { status: "DIRTY" };
+			const reports = yield* settleIn(world, github, "foreground");
+			const outcome = reports[0]?._tag === "Settled" ? reports[0].outcomes[0] : undefined;
+			assert.strictEqual(outcome?._tag, "NeedsResolution", JSON.stringify(reports));
+			if (outcome?._tag === "NeedsResolution") assert.strictEqual(outcome.reason, REASONS.repairCap);
+			assert.strictEqual(settleNext(outcome as NonNullable<typeof outcome>), "drop");
+			// What a submit line would have promised does not happen: the change is held, no update.
+			yield* world.write("alpha/idea.md", NOTE("\n\nMore.\n\nA fix."));
+			const held = only(yield* submitCheckouts(yield* world.set, optionsFor("fix-a")));
+			assert.strictEqual(held._tag, "Held", JSON.stringify(held));
+			// The drop the line names forgets the entry.
+			const dropped = yield* settleIn(world, github, "foreground", { names: ["kb"], drop: ["fix-a"] });
+			assert.strictEqual(dropped[0]?._tag === "Settled" ? dropped[0].outcomes[0]?._tag : undefined, "Dropped");
+			assert.deepStrictEqual((yield* readRecord(world)).entries, []);
 		}).pipe(Effect.provide(github.layer));
 	});
 });

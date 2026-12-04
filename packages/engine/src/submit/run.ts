@@ -38,7 +38,8 @@ import {
 	snapshotEdits,
 } from "./publish.js";
 import { githubRepoRef, readRules } from "./rules.js";
-import { settleFirst, unsettledMessage } from "./settleStep.js";
+import type { SubmitSettled } from "./settleStep.js";
+import { settleFirst, settledBy, unsettledMessage } from "./settleStep.js";
 import { resolveSigning } from "./signing.js";
 import { updateMarked } from "./update.js";
 import type { TreeVerdict } from "./verifyTree.js";
@@ -68,11 +69,20 @@ export interface SubmitOptions {
  * @remarks
  * `Submitted` with `pr` none and `pushed` empty is a `check` run's "would submit", or a push-flow submit (`pushed` is
  * then the commit). `checkoutMoved` says whether the checkout now holds the submitted change as a commit (`okf/local`
- * for a pull request; a fast-forward for a push). `Held.behind` is the pull request the change waits for.
+ * for a pull request; a fast-forward for a push). `Held.behind` is the pull request the change waits for. `settled`,
+ * on any outcome, is what the settle step a submit runs first did to the checkout (it lands merged and withdraws closed
+ * pull requests): absent when the step did not run or did nothing to report.
  *
  * @public
  */
-export type SubmitOutcome =
+export type SubmitOutcome = SubmitOutcomeOf & { readonly settled?: SubmitSettled };
+
+/**
+ * The outcome kinds of {@link SubmitOutcome}, before the settle step's `settled`.
+ *
+ * @public
+ */
+export type SubmitOutcomeOf =
 	| {
 			readonly _tag: "Submitted";
 			readonly checkout: string;
@@ -406,6 +416,8 @@ export const submitCheckouts = Effect.fn("okfit/submit/submitCheckouts")(functio
 			const scrub = scrubber(dir, tokenValue);
 			// What a replay that changes nothing reports as left in place: the collected not-carried paths.
 			let notCarried: ReadonlyArray<string> = [];
+			// What the settle step did, added to whatever outcome follows it.
+			let settled: Option.Option<SubmitSettled> = Option.none();
 
 			const program = Effect.gen(function* () {
 				const decided = policyOf(checkout, set.config);
@@ -545,6 +557,7 @@ export const submitCheckouts = Effect.fn("okfit/submit/submitCheckouts")(functio
 					let reports: ReadonlyArray<SettleReport> = [];
 					if (policy.flow === "pull-request" && file.entries.length > 0) {
 						reports = yield* settleFirst(set, checkout, options.token);
+						settled = settledBy(reports, file.conflicted);
 						file = yield* record.read(gitDir);
 						current = yield* collectEdits(checkout, set);
 						notCarried = current.notCarried;
@@ -687,6 +700,13 @@ export const submitCheckouts = Effect.fn("okfit/submit/submitCheckouts")(functio
 
 			return yield* program.pipe(
 				Effect.catch((error) => Effect.succeed(Option.some(outcomeOf(name, scrub, error, notCarried)))),
+				Effect.map((found: Option.Option<SubmitOutcome>) =>
+					Option.map(
+						found,
+						(outcome): SubmitOutcome =>
+							Option.match(settled, { onNone: () => outcome, onSome: (step) => ({ ...outcome, settled: step }) }),
+					),
+				),
 			);
 		});
 

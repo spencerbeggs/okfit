@@ -418,12 +418,14 @@ export const writeRecord = (
 	entries: ReadonlyArray<InFlightEntry>,
 	conflicted: ReadonlyArray<string | ConflictedPath> = [],
 	retired: ReadonlyArray<RetiredCommit> = [],
+	built: ReadonlyArray<string> = [],
 ) =>
 	Effect.gen(function* () {
 		const record = yield* InFlightRecord;
 		yield* record.write(join(world.checkout, ".git"), {
 			entries,
 			retired,
+			built,
 			// A bare path is one listed with baseline 0, as a record written before baselines reads.
 			conflicted: conflicted.map((item) => (typeof item === "string" ? { path: item, baseline: 0 } : item)),
 		});
@@ -561,7 +563,7 @@ export const pushFlakyPlatform = Layer.mergeAll(
 ).pipe(Layer.provideMerge(testEnv), Layer.provideMerge(TestPlatform));
 
 /** While `on`, every forced `Git.checkout` (the switch a settle move makes) fails typed before it runs. */
-export const switchFails = { on: false };
+export const switchFails = { on: false, times: Number.POSITIVE_INFINITY };
 
 /** {@link submitPlatform} with the forced `Git.checkout` wrapped by {@link switchFails}. */
 export const switchFlakyPlatform = Layer.mergeAll(
@@ -572,7 +574,7 @@ export const switchFlakyPlatform = Layer.mergeAll(
 			return Git.of({
 				...git,
 				checkout: (cwd, ref, options) =>
-					switchFails.on && options?.force === true
+					switchFails.on && options?.force === true && switchFails.times-- > 0
 						? Effect.fail(
 								new GitCommandError({
 									kind: "failed",
