@@ -4,7 +4,8 @@ import { CHECKOUT_NAME, isTopic } from "../stop/record.js";
 /**
  * The lines the settle monitor prints. The monitor's stdout reaches the model as a notification, so every line is
  * composed here from fixed phrases and three validated values: a checkout name (one `okfit context` reported, in
- * okfit's name shape), a topic (okfit's slug shape) and a pull request number (a positive safe integer). Nothing else
+ * okfit's name shape), a topic (okfit's slug shape) and a pull request number (a positive safe integer), and chosen by
+ * the row's status and its `next` word (one of four fixed words, any other value read as `settle`). Nothing else
  * of the settle document ever reaches a line: not a reason, a path, a check name, an operation, a message or any key
  * this module does not name. An entry that fails validation prints nothing.
  */
@@ -22,6 +23,19 @@ interface Verdict {
 const isPr = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value > 0;
 
 const settleCommand = (checkout: string): string => `run okfit bundles settle ${checkout}`;
+
+/** The four `next` words settle decides; a row's `next` that is not one of them reads as `settle`. */
+type Next = "submit" | "drop" | "settle" | "none";
+const NEXT: ReadonlySet<unknown> = new Set<Next>(["submit", "drop", "settle", "none"]);
+const nextOf = (value: unknown): Next => (NEXT.has(value) ? (value as Next) : "settle");
+
+/** What a needs-resolution entry is told to do, by its `next` word alone. */
+const resolutionStep = (next: Next, topic: string, checkout: string): string =>
+	next === "submit"
+		? `resolve it, then run okfit bundles submit ${checkout} --topic ${topic} --title "<text>"`
+		: next === "drop"
+			? `a submit cannot fix it: run okfit bundles settle ${checkout} --drop ${topic}`
+			: settleCommand(checkout);
 
 const FOREGROUND = {
 	land: (topic: string, checkout: string, pr: number) =>
@@ -79,14 +93,16 @@ const verdictOf = (checkout: string, row: unknown): { topic: string; verdict: Ve
 					line: `okfit: okfit rebuilt the pull request for ${topic} in ${checkout} (#${pr}) on the followed branch and pushed it`,
 				},
 			};
-		case "needs-resolution":
+		case "needs-resolution": {
+			const next = nextOf(row.next);
 			return {
 				topic,
 				verdict: {
-					state: state("needs-resolution"),
-					line: `okfit: the pull request for ${topic} in ${checkout} (#${pr}) needs your resolution; resolve it, then run okfit bundles submit ${checkout} --topic ${topic} --title "<text>"`,
+					state: state(`needs-resolution:${next}`),
+					line: `okfit: the pull request for ${topic} in ${checkout} (#${pr}) needs your resolution; ${resolutionStep(next, topic, checkout)}`,
 				},
 			};
+		}
 		case "waiting":
 			return row.on === "approval"
 				? {

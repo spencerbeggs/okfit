@@ -89,8 +89,8 @@ _settle_lines() { context_text | grep '^  okfit settle: ' || true; }
 	[ "$(_settle_calls)" = 0 ]
 }
 
-@test "needs-resolution adds one line with the checkout, the topic and the submit command" {
-	_stub_settle "$(_doc '[{"status":"needs-resolution","topic":"fix-a","pr":12,"reason":"a conflict","paths":["a.md"]}]')"
+@test "needs-resolution with next submit adds one line with the checkout, the topic and the submit command" {
+	_stub_settle "$(_doc '[{"status":"needs-resolution","topic":"fix-a","pr":12,"reason":"a conflict","paths":["a.md"],"next":"submit"}]')"
 	local target
 	for target in $TARGETS; do
 		_run "$target" startup
@@ -98,6 +98,23 @@ _settle_lines() { context_text | grep '^  okfit settle: ' || true; }
 		one_object
 		[ "$(_settle_lines)" = '  okfit settle: kb has a pull request (#12) for fix-a that needs your resolution; run okfit bundles submit kb --topic fix-a --title "<text>"' ]
 	done
+}
+
+@test "needs-resolution picks its line by next: drop gives the drop command, settle or anything else the settle command" {
+	_stub_settle "$(_doc '[{"status":"needs-resolution","topic":"fix-a","pr":12,"next":"drop"}]')"
+	_run claude startup
+	assert_hook_exit 0
+	[ "$(_settle_lines)" = '  okfit settle: kb has a pull request (#12) for fix-a that needs your resolution; a submit cannot fix it: run okfit bundles settle kb --drop fix-a' ]
+	local next
+	for next in '"settle"' '"none"' '"bogus"' 'null' '7'; do
+		_stub_settle "$(_doc "[{\"status\":\"needs-resolution\",\"topic\":\"fix-a\",\"pr\":12,\"next\":$next}]")"
+		_run claude startup
+		[ "$(_settle_lines)" = '  okfit settle: kb has a pull request (#12) for fix-a that needs your resolution; run okfit bundles settle kb' ]
+	done
+	# no next at all (an older CLI): never the submit command
+	_stub_settle "$(_doc '[{"status":"needs-resolution","topic":"fix-a","pr":12}]')"
+	_run claude startup
+	[ "$(_settle_lines)" = '  okfit settle: kb has a pull request (#12) for fix-a that needs your resolution; run okfit bundles settle kb' ]
 }
 
 @test "landed adds one line, waiting adds none" {
@@ -163,19 +180,30 @@ _settle_lines() { context_text | grep '^  okfit settle: ' || true; }
 	[ -z "$(_settle_lines)" ]
 }
 
-@test "exit 1 still carries a document; 64, 3 and 2 add nothing and never fail the hook" {
+@test "exit 1 and 64 still carry a document; 3, 2 and 130 add nothing and never fail the hook" {
 	local code
-	_stub_settle "$(_doc '[{"status":"needs-resolution","topic":"fix-a","pr":12}]')" 1
-	_run claude startup
-	assert_hook_exit 0
-	[ -n "$(_settle_lines)" ]
-	for code in 64 3 2 130; do
+	for code in 1 64; do
+		_stub_settle "$(_doc '[{"status":"needs-resolution","topic":"fix-a","pr":12}]')" "$code"
+		_run claude startup
+		assert_hook_exit 0
+		[ -n "$(_settle_lines)" ]
+	done
+	for code in 3 2 130; do
 		_stub_settle "$(_doc '[{"status":"needs-resolution","topic":"fix-a","pr":12}]')" "$code"
 		_run claude startup
 		assert_hook_exit 0
 		one_object
 		[ -z "$(_settle_lines)" ]
 	done
+}
+
+@test "one refused checkout (exit 64) beside one whose pull request merged still prints the merged line" {
+	_stub_checkouts "[$(_writable kb),$(_writable notes)]"
+	_stub_settle '{"schema":"okfit.bundles.settle/1","checkouts":[{"checkout":"notes","status":"refused","code":"mid-operation"},{"checkout":"kb","status":"settled","outcomes":[{"status":"landed","topic":"fix-a","pr":12,"next":"none"}]}]}' 64
+	_run claude startup
+	assert_hook_exit 0
+	one_object
+	[ "$(_settle_lines)" = '  okfit settle: the pull request (#12) for fix-a landed' ]
 }
 
 @test "a document that is not the settle document, or not JSON, adds nothing" {
@@ -239,7 +267,7 @@ _settle_lines() { context_text | grep '^  okfit settle: ' || true; }
 	cs="[" doc='{"schema":"okfit.bundles.settle/1","checkouts":['
 	for i in $(seq 1 30); do
 		cs="$cs$(_writable "kb$i"),"
-		doc="$doc{\"checkout\":\"kb$i\",\"status\":\"settled\",\"outcomes\":[{\"status\":\"needs-resolution\",\"topic\":\"fix-$i\",\"pr\":$i}]},"
+		doc="$doc{\"checkout\":\"kb$i\",\"status\":\"settled\",\"outcomes\":[{\"status\":\"needs-resolution\",\"topic\":\"fix-$i\",\"pr\":$i,\"next\":\"submit\"}]},"
 	done
 	_stub_checkouts "${cs%,}]"
 	_stub_settle "${doc%,}]}"

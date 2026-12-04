@@ -62,13 +62,15 @@ describe("checkoutsOf", () => {
 
 describe("settleReports", () => {
 	const doc = JSON.stringify({ schema: "okfit.bundles.settle/1", checkouts: [{ checkout: "kb" }] });
-	it("reads the document of an exit 0 or 1", () => {
+	it("reads the document of an exit 0, 1 or 64 (a refusal of one checkout keeps the others' rows)", () => {
 		expect(settleReports({ status: 0, stdout: doc })).toHaveLength(1);
 		expect(settleReports({ status: 1, stdout: doc })).toHaveLength(1);
+		expect(settleReports({ status: 64, stdout: doc })).toHaveLength(1);
 	});
 	it("is undefined for another exit, another schema, bad JSON, or no run", () => {
-		expect(settleReports({ status: 64, stdout: doc })).toBeUndefined();
 		expect(settleReports({ status: 3, stdout: doc })).toBeUndefined();
+		expect(settleReports({ status: 2, stdout: doc })).toBeUndefined();
+		expect(settleReports({ status: 64, stdout: '{"schema":"x/1","checkouts":[]}' })).toBeUndefined();
 		expect(settleReports({ status: 0, stdout: "{" })).toBeUndefined();
 		expect(settleReports({ status: 0, stdout: '{"schema":"x/1","checkouts":[]}' })).toBeUndefined();
 		expect(settleReports({ status: 0, stdout: '{"schema":"okfit.bundles.settle/1"}' })).toBeUndefined();

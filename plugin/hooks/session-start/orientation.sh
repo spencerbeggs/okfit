@@ -292,11 +292,13 @@ trust_line=$(jq_ctx '
 # managed checkout that is present. `startup` settles in the foreground; every other source
 # (resume, clear, compact, or one this hook does not know) adds --remote-only, which never
 # touches a checkout's files. The call has its own 8-second limit, polled in bash (macOS has
-# no `timeout`), and anything but exit 0 or 1 with the settle document adds nothing and never
-# fails the hook. Each line is composed HERE from fixed phrases plus only: a checkout name
+# no `timeout`), and anything but exit 0, 1 or 64 with the settle document adds nothing and never
+# fails the hook (64 refused one checkout; the document still holds the others' rows, and a
+# refused row adds no line). Each line is composed HERE from fixed phrases plus only: a checkout name
 # `okfit context` reported (and of the declared-name shape), a topic of okfit's slug shape,
-# and a pull request number. No other string of the document (reason, check, paths,
-# operation, code) is read into a line. The lines go into their checkout's entry below, so
+# and a pull request number; a needs-resolution line is chosen by the row's `next` word, one of
+# four fixed words (anything else reads as settle). No other string of the document (reason,
+# check, paths, operation, code) is read into a line. The lines go into their checkout's entry below, so
 # the 2,000-byte checkouts cap covers them.
 SETTLE_LIMIT_SECONDS=8
 settle_lines='{}'
@@ -341,14 +343,14 @@ if [ -n "$settle_names" ] && [ "$settle_names" != "[]" ]; then
 			settle_rc=0
 			wait "$settle_pid" 2>/dev/null || settle_rc=$?
 		fi
-		if [ "$settle_ok" -eq 1 ] && { [ "$settle_rc" -eq 0 ] || [ "$settle_rc" -eq 1 ]; } \
+		if [ "$settle_ok" -eq 1 ] && { [ "$settle_rc" -eq 0 ] || [ "$settle_rc" -eq 1 ] || [ "$settle_rc" -eq 64 ]; } \
 			&& [ "$(($(wc -c <"$settle_out" 2>/dev/null || echo 0)))" -le 1000000 ]; then
 			settle_lines=$(jq -c --argjson names "$settle_names" '
 				def topic: if type == "string" and length <= 60 and test("\\A[a-z0-9]+(-[a-z0-9]+)*\\z") then . else null end;
 				def pr: if type == "number" and . == floor and . > 0 and . < 1000000000 then tostring
 					elif type == "string" and test("\\A[0-9]{1,9}\\z") and (tonumber > 0) then tostring else null end;
-				def has($k): (.[$k] | type) == "array" and (.[$k] | length) > 0;
-				def count($k): (.[$k] | length | tostring);
+				def listed($k): (.[$k] | type) == "array" and (.[$k] | length) > 0;
+				def next: if . == "submit" or . == "drop" or . == "settle" or . == "none" then . else "settle" end;
 				if type != "object" or .schema != "okfit.bundles.settle/1" or (.checkouts | type) != "array" then {} else
 					[.checkouts[:200][] | . as $row | select(type == "object" and .status == "settled" and (.checkout | type) == "string"
 						and (.checkout | test("\\A[a-z][a-z0-9-]{1,31}\\z")) and ($names | index($row.checkout)) != null)
@@ -358,19 +360,17 @@ if [ -n "$settle_names" ] && [ "$settle_names" != "[]" ]; then
 						| (first($o[] | select(.status == "landed")) // null) as $landed
 						| (first($o[] | select(.status == "withdrawn")) // null) as $withdrawn
 						| (if $nr != null then
-								($nr.topic | topic) as $t | ($nr.pr | pr) as $p
-								| if $t != null then
-									"okfit settle: \($c) has a pull request" + (if $p != null then " (#\($p))" else "" end)
-									+ " for \($t) that needs your resolution; run okfit bundles submit \($c) --topic \($t) --title \"<text>\""
-								  else
-									"okfit settle: \($c) has a pull request" + (if $p != null then " (#\($p))" else "" end)
-									+ " that needs your resolution; run okfit bundles settle \($c)"
-								  end
+								($nr.topic | topic) as $t | ($nr.pr | pr) as $p | ($nr.next | next) as $n
+								| "okfit settle: \($c) has a pull request" + (if $p != null then " (#\($p))" else "" end)
+								+ (if $t != null then " for \($t)" else "" end) + " that needs your resolution; "
+								+ (if $t != null and $n == "submit" then "run okfit bundles submit \($c) --topic \($t) --title \"<text>\""
+								   elif $t != null and $n == "drop" then "a submit cannot fix it: run okfit bundles settle \($c) --drop \($t)"
+								   else "run okfit bundles settle \($c)" end)
 						 elif any($o[]; .status == "needs-foreground") then "okfit settle: \($c) needs a foreground update; run okfit bundles settle \($c)"
 						 elif any($o[]; .status == "failed") then "okfit settle: \($c) could not update a pull request; run okfit bundles settle \($c) to see why"
-						 elif (has("saved") or has("unapplied")) then
+						 elif (listed("saved") or listed("unapplied")) then
 							"okfit settle: okfit saved edits it could not carry (\(((.saved // []) + (.unapplied // [])) | length)); run okfit bundles settle \($c)"
-						 elif has("conflicted") then "okfit settle: \($c) has files with conflict markers; run okfit bundles settle \($c)"
+						 elif listed("conflicted") then "okfit settle: \($c) has files with conflict markers; run okfit bundles settle \($c)"
 						 elif $landed != null then
 							($landed.topic | topic) as $t | ($landed.pr | pr) as $p
 							| "okfit settle: " + (if $p != null then "the pull request (#\($p))" else "a pull request" end)

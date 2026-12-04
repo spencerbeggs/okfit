@@ -63,6 +63,14 @@ const MAX_OUTCOMES = 1e3;
 const MAX_ENTRIES = 1e3;
 const isPr = (value) => typeof value === "number" && Number.isSafeInteger(value) && value > 0;
 const settleCommand = (checkout) => `run okfit bundles settle ${checkout}`;
+const NEXT = /* @__PURE__ */ new Set([
+	"submit",
+	"drop",
+	"settle",
+	"none"
+]);
+const nextOf = (value) => NEXT.has(value) ? value : "settle";
+const resolutionStep = (next, topic, checkout) => next === "submit" ? `resolve it, then run okfit bundles submit ${checkout} --topic ${topic} --title "<text>"` : next === "drop" ? `a submit cannot fix it: run okfit bundles settle ${checkout} --drop ${topic}` : settleCommand(checkout);
 const FOREGROUND = {
 	land: (topic, checkout, pr) => `okfit: the pull request for ${topic} in ${checkout} merged (#${pr}); ${settleCommand(checkout)}`,
 	withdraw: (topic, checkout, pr) => `okfit: the pull request for ${topic} in ${checkout} was closed (#${pr}); ${settleCommand(checkout)}`,
@@ -106,13 +114,16 @@ const verdictOf = (checkout, row) => {
 				line: `okfit: okfit rebuilt the pull request for ${topic} in ${checkout} (#${pr}) on the followed branch and pushed it`
 			}
 		};
-		case "needs-resolution": return {
-			topic,
-			verdict: {
-				state: state("needs-resolution"),
-				line: `okfit: the pull request for ${topic} in ${checkout} (#${pr}) needs your resolution; resolve it, then run okfit bundles submit ${checkout} --topic ${topic} --title "<text>"`
-			}
-		};
+		case "needs-resolution": {
+			const next = nextOf(row.next);
+			return {
+				topic,
+				verdict: {
+					state: state(`needs-resolution:${next}`),
+					line: `okfit: the pull request for ${topic} in ${checkout} (#${pr}) needs your resolution; ${resolutionStep(next, topic, checkout)}`
+				}
+			};
+		}
 		case "waiting": return row.on === "approval" ? {
 			topic,
 			verdict: {
@@ -245,7 +256,7 @@ const checkoutsOf = (document, fallbackRoot) => {
 	return found;
 };
 const settleReports = (ran) => {
-	if (ran === void 0 || ran.status !== 0 && ran.status !== 1) return void 0;
+	if (ran === void 0 || ran.status !== 0 && ran.status !== 1 && ran.status !== 64) return void 0;
 	const document = parse(ran.stdout);
 	return isRecord(document) && document.schema === SETTLE_SCHEMA && Array.isArray(document.checkouts) ? document.checkouts : void 0;
 };

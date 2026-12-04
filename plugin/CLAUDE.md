@@ -192,7 +192,9 @@ example; `okf-finalize`, `okf-upgrade` and `okf-docs` point to it, and only
 `orientation.sh` also calls `okfit bundles settle --format json` once when `context`
 reports a writable managed checkout (foreground on `startup`, `--remote-only` on every
 other source, its own 8-second poll-and-kill limit) and adds at most one fixed-phrase line
-per checkout inside that checkout's entry, so the 2,000-byte checkouts cap holds it. Only a
+per checkout inside that checkout's entry, so the 2,000-byte checkouts cap holds it. It reads
+the document on exit 0, 1 and 64 (a refusal of one checkout leaves the others' rows), and a
+`needs-resolution` line follows the row's `next` word (submit, drop or settle). Only a
 validated checkout name, topic slug and pull request number reach a line; never a reason,
 check name or path. The `Stop` reminder (`src/stop/record.ts`) reads each checkout's
 in-flight record itself and names an entry settle marked `needs-resolution` once its
@@ -206,7 +208,8 @@ conflict markers are gone, or an unfinished checkout move; the contract is in
 
 `pluginfinity.config.ts` also declares the `settle` monitor (`monitors/settle.sh`, Claude Code only; Copilot has none).
 It polls `okfit bundles settle --remote-only --format json` only while a writable checkout's record holds an entry or a
-retired item, and prints one fixed-phrase line per change of an entry's state; every line is composed in
+retired item, and prints one fixed-phrase line per change of an entry's state (a `needs-resolution` line by the row's
+`next` word; an exit 64 document still counts as a good call); every line is composed in
 `src/settle-monitor/lines.ts` from fixed text plus a validated checkout name, topic and pull request number, never a
 reason, check name or path, and the CLI's stderr is discarded. Each call is bounded (`OKFIT_SETTLE_CALL_MS`, default
 120 s, SIGTERM then SIGKILL after a second), a failure doubles the wait up to 5 minutes, and `previous` lives in memory

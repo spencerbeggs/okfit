@@ -66,11 +66,31 @@ describe("linesFor: what each outcome says", () => {
 		]);
 	});
 
-	it("gives a needs-resolution entry the submit command in the argument order settle prints", () => {
-		const { lines } = run([row([outcome({ status: "needs-resolution", reason: "anything" })])]);
+	it("gives a needs-resolution entry whose next is submit the submit command in the argument order settle prints", () => {
+		const { lines } = run([row([outcome({ status: "needs-resolution", reason: "anything", next: "submit" })])]);
 		expect(lines).toEqual([
 			'okfit: the pull request for fix-a in kb (#7) needs your resolution; resolve it, then run okfit bundles submit kb --topic fix-a --title "<text>"',
 		]);
+	});
+
+	it("chooses a needs-resolution line by next: drop gives the drop command, anything else the settle command", () => {
+		expect(run([row([outcome({ status: "needs-resolution", next: "drop" })])]).lines).toEqual([
+			"okfit: the pull request for fix-a in kb (#7) needs your resolution; a submit cannot fix it: run okfit bundles settle kb --drop fix-a",
+		]);
+		for (const next of ["settle", "none", "bogus", 7, null, undefined]) {
+			expect(run([row([outcome({ status: "needs-resolution", next })])]).lines, String(next)).toEqual([
+				"okfit: the pull request for fix-a in kb (#7) needs your resolution; run okfit bundles settle kb",
+			]);
+		}
+	});
+
+	it("prints again when only an entry's next word changes", () => {
+		const first = linesFor(new Map(), [row([outcome({ status: "needs-resolution", next: "submit" })])], ALLOWED);
+		const second = linesFor(first.next, [row([outcome({ status: "needs-resolution", next: "drop" })])], ALLOWED);
+		expect(second.lines).toHaveLength(1);
+		expect(
+			linesFor(second.next, [row([outcome({ status: "needs-resolution", next: "drop" })])], ALLOWED).lines,
+		).toEqual([]);
 	});
 
 	it("says a pull request waiting on a review needs one, and nothing for any other wait", () => {
@@ -188,6 +208,7 @@ describe("linesFor: hostile input", () => {
 			status: "needs-resolution",
 			topic: "fix-a",
 			pr: 7,
+			next: "submit",
 			reason: value,
 			paths: [value],
 			check: value,

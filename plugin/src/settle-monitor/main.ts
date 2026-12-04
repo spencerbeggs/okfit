@@ -151,9 +151,12 @@ export const checkoutsOf = (document: unknown, fallbackRoot: string): ReadonlyAr
 	return found;
 };
 
-/** The `checkouts` of a settle document whose exit status was 0 or 1; `undefined` for anything else. */
+/**
+ * The `checkouts` of a settle document whose exit status was 0, 1 or 64 (64 refused one checkout; the document still
+ * holds every other checkout's row, and a refused row prints nothing); `undefined` for anything else.
+ */
 export const settleReports = (ran: Ran | undefined): ReadonlyArray<unknown> | undefined => {
-	if (ran === undefined || (ran.status !== 0 && ran.status !== 1)) return undefined;
+	if (ran === undefined || (ran.status !== 0 && ran.status !== 1 && ran.status !== 64)) return undefined;
 	const document = parse(ran.stdout);
 	return isRecord(document) && document.schema === SETTLE_SCHEMA && Array.isArray(document.checkouts)
 		? (document.checkouts as ReadonlyArray<unknown>)

@@ -100,7 +100,8 @@ Where a step says `okfit <command>`, the SessionStart context's `Run okfit as:` 
 
    A session may also start with an `okfit settle:` line about an earlier pull
    request, and `okfit bundles settle` reports what became of each one. Act on
-   two of its outcomes here. For `needs-resolution`, run `okfit bundles settle
+   two of its outcomes here, by the `next:` line each one prints (`next` in JSON).
+   For `needs-resolution` whose next step is a submit, run `okfit bundles settle
    <checkout>` to read the reason and the files: the pull request conflicts with the
    followed branch (the clashing files now hold conflict markers in the checkout),
    or the change no longer applies on the followed branch (the files hold markers),
@@ -111,10 +112,13 @@ Where a step says `okfit <command>`, the SessionStart context's `Run okfit as:` 
    and `submit` refuses (`unresolved-conflict`) while a listed file still holds the
    markers. For `needs-foreground`, the change needs a run that may move the
    checkout: run `okfit bundles settle <checkout>` and report what it prints. Stop
-   and report, never work around it, on `failed`, on a pull request okfit will not
-   touch because its branch holds a commit okfit did not push, and on a capped
-   entry (the human output adds an `or drop it:` line with the `--drop` command,
-   which is the user's call). Settle changes the mounted checkout and its knowledge repository only;
+   and report, never work around it, on `failed`, and on every entry whose next
+   step is a drop (`next: okfit bundles settle <checkout> --drop <topic>`): a pull
+   request okfit will not touch because its branch holds a commit okfit did not
+   push, a capped entry, an update whose checkout move keeps failing. No submit fixes
+   those, and dropping is the user's call. A submit reports what its settle step did
+   under its own line (a landed or withdrawn pull request, a saved patch, an edit
+   saved to be checked): report those too. Settle changes the mounted checkout and its knowledge repository only;
    it never touches the consumer repository's submodule pin.
 
 ## Ends by reporting, never committing
