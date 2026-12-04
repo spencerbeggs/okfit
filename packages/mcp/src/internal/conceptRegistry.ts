@@ -1,6 +1,6 @@
 import type { Git } from "@effected/git";
 import type { AppDirs, Xdg } from "@effected/xdg";
-import type { LoadedBundle } from "@okfit/core";
+import type { ConceptId, LoadedBundle } from "@okfit/core";
 import { Derive } from "@okfit/core";
 import type { FileSystem } from "effect";
 import { Cause, Context, Effect, Layer, Option, Path, Semaphore } from "effect";
@@ -56,13 +56,18 @@ export const conceptRegistryLayer = (
 					}
 					const path = yield* Path.Path;
 					// Opened, resolved and identity-compared in one step (OKF 0.3 section 3.2), so a file, or a directory
-					// above it, swapped for a link out of the bundle at any moment is refused, never read.
+					// above it, swapped for a link out of the bundle at any moment is refused, never read. That runs first, so a
+					// link, a dangling link and a changed file keep their own messages.
 					const text = yield* readResourceText(
 						own.value.bundleRoot,
 						path.join(own.value.bundleRoot, `${id}.md`),
 						`${id}.md`,
 						unreadable,
 					);
+					// A file that is still there but no longer a concept of the own bundle is not served.
+					if (!own.value.bundle.concepts.has(id as ConceptId)) {
+						return yield* new McpSchema.InternalError({ message: unreadable });
+					}
 					return { contents: [{ uri, mimeType: "text/markdown", text }] };
 				}).pipe(Effect.provide(services));
 

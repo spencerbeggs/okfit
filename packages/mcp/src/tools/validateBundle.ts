@@ -2,12 +2,12 @@ import { ErrorText } from "@effected/kit";
 import { ToolRefusal } from "@effected/mcp-kit";
 import type { Distribution } from "@okfit/engine";
 import { DocumentPathError, collectSet, forDiagnostics, provideDocuments, runSet, setEnvelope } from "@okfit/engine";
-import { Effect } from "effect";
+import { Effect, Option } from "effect";
 import { Tool } from "effect/ai";
 import { McpToolError } from "../errors.js";
 import { conflictingInputs, isBundleRefusal } from "../internal/bundleRefusal.js";
 import { resolveNow } from "../internal/resolveNow.js";
-import { resolveSet, selectEntry } from "../internal/servedSet.js";
+import { OwnBundleLoaded, resolveSet, selectEntry } from "../internal/servedSet.js";
 import type { ValidateBundleParams } from "../schema/tools.js";
 import { ValidateBundleParams as Params, ValidateBundleSuccess } from "../schema/tools.js";
 import { MCP_VERSION } from "../version.js";
@@ -100,6 +100,14 @@ export const handleValidateBundle = (projectRoot: string, params: ValidateBundle
 				);
 			}),
 		);
+		// The own bundle's run already loaded it: tell the server, so a concept added since boot is listed. Stand-in
+		// documents are not on disk, so a run that was given any never reports a bundle that includes them.
+		if (params.documents === undefined) {
+			const ownName = Option.map(set.own, (own) => own.name);
+			const ownRun = result.runs.find((run) => Option.isSome(ownName) && run.entry.name === ownName.value);
+			if (ownRun !== undefined && Option.isSome(ownRun.result))
+				yield* (yield* OwnBundleLoaded)(ownRun.result.value.bundle);
+		}
 		// Naming one bundle asks about that bundle only, so the findings of the set itself are left out.
 		const collected = collectSet({ ...result, issues: all ? result.issues : [] });
 		return setEnvelope({

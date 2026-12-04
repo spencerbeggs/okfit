@@ -468,5 +468,66 @@ describe("resources", () => {
 					);
 				}).pipe(Effect.scoped),
 		);
+
+		it.effect("answers a concept that stopped being one as unreadable, never its file text", () =>
+			Effect.gen(function* () {
+				const { root, harness } = yield* openWith("2025-11-25");
+				yield* onDisk((fs) => fs.writeFileString(`${root}/bundle/metrics/churn.md`, "STRIPPED, no frontmatter\n"));
+				const message = yield* harness.sendRequest("resources/read", { uri: "okf://concept/metrics/churn" });
+				assert.ok(message.error !== undefined);
+				assert.include(JSON.stringify(message), "no readable concept file at metrics/churn.md");
+				assert.notInclude(JSON.stringify(message), "STRIPPED");
+			}).pipe(Effect.scoped),
+		);
+
+		it.effect("answers the okfit init refusal when the own bundle vanished after boot, with no file text", () =>
+			Effect.gen(function* () {
+				const { root, harness } = yield* openWith("2025-11-25");
+				yield* onDisk((fs) => fs.remove(`${root}/bundle`, { recursive: true }));
+				const message = yield* harness.sendRequest("resources/read", { uri: "okf://concept/metrics/churn" });
+				assert.ok(message.error !== undefined);
+				assert.include(JSON.stringify(message), "okfit init");
+				assert.notInclude(JSON.stringify(message), "Churn is the count");
+			}).pipe(Effect.scoped),
+		);
+
+		it.effect("validate_bundle lists a concept added after boot", () =>
+			Effect.gen(function* () {
+				const { root, harness } = yield* openWith("2025-11-25");
+				yield* onDisk((fs) => fs.writeFileString(`${root}/bundle/metrics/new.md`, NEW_CONCEPT));
+				yield* harness.callTool("validate_bundle", {});
+				assert.include(yield* uriList(harness), "okf://concept/metrics/new");
+				const read = yield* harness.readResource("okf://concept/metrics/new");
+				assert.strictEqual(read.contents[0]?.text, NEW_CONCEPT);
+			}).pipe(Effect.scoped),
+		);
+
+		it.effect("validate_bundle with all: true lists the own bundle's new concept", () =>
+			Effect.gen(function* () {
+				const root = yield* copyMountedSetProject();
+				const harness = yield* makeHarness(root);
+				yield* harness.initialize;
+				yield* onDisk((fs) => fs.writeFileString(`${root}/okf/metrics/new.md`, NEW_CONCEPT));
+				yield* harness.callTool("validate_bundle", { all: true });
+				assert.include(yield* uriList(harness), "okf://concept/metrics/new");
+			}).pipe(Effect.scoped),
+		);
+
+		it.effect("validate_bundle with stand-in documents registers nothing for them", () =>
+			Effect.gen(function* () {
+				const { harness } = yield* openWith("2025-11-25");
+				yield* harness.callTool("validate_bundle", { documents: [{ path: "metrics/standin.md", text: NEW_CONCEPT }] });
+				assert.notInclude(yield* uriList(harness), "okf://concept/metrics/standin");
+			}).pipe(Effect.scoped),
+		);
+
+		it.effect("validate_bundle of another bundle registers nothing", () =>
+			Effect.gen(function* () {
+				const { harness } = yield* openWith("2025-11-25", "mounted");
+				const before = yield* uriList(harness);
+				yield* harness.callTool("validate_bundle", { bundle: "api" });
+				assert.deepStrictEqual(yield* uriList(harness), before);
+			}).pipe(Effect.scoped),
+		);
 	});
 });
