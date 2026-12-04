@@ -1,11 +1,14 @@
 import type { Git } from "@effected/git";
 import type { AppDirs, Xdg } from "@effected/xdg";
+import type { LoadedBundle } from "@okfit/core";
 import type { Distribution } from "@okfit/engine";
 import type { GitHistory } from "@okfit/profiles";
 import type { FileSystem, Path } from "effect";
-import { Effect, Semaphore } from "effect";
+import { Effect, Option, Ref, Semaphore } from "effect";
 import { Toolkit } from "effect/ai";
 import type { Digest } from "effect/crypto";
+import { ConceptRegistry } from "./internal/conceptRegistry.js";
+import { OwnBundleLoaded } from "./internal/servedSet.js";
 import { applyMigrationFixesTool, handleApplyMigrationFixes } from "./tools/applyMigrationFixes.js";
 import { conceptNeighbors, handleConceptNeighbors } from "./tools/conceptNeighbors.js";
 import { describeVocabulary, handleDescribeVocabulary } from "./tools/describeVocabulary.js";
@@ -64,8 +67,21 @@ export const ToolsLayer = (projectRoot: string, distribution?: Distribution) =>
 			const services = yield* Effect.context<ToolServices>();
 			// One writer at a time: two apply_migration_fixes calls never interleave their plans and writes.
 			const lock = yield* Semaphore.make(1);
+			const registry = yield* ConceptRegistry;
+			// A call that loaded the own bundle (named or by default) adds the resources of the concepts it gained once it
+			// has answered; a call that chose another bundle, or loaded none, leaves the registry alone. Each call gets its
+			// own observer, so two calls that finish together never see each other's bundle.
 			const provide = <A, E>(effect: Effect.Effect<A, E, ToolServices>): Effect.Effect<A, E> =>
-				Effect.provide(effect, services);
+				Effect.gen(function* () {
+					const loaded = yield* Ref.make(Option.none<LoadedBundle>());
+					return yield* effect.pipe(
+						Effect.provide(services),
+						Effect.provideService(OwnBundleLoaded, (bundle) => Ref.set(loaded, Option.some(bundle))),
+						Effect.ensuring(
+							Effect.flatMap(Ref.get(loaded), Option.match({ onNone: () => Effect.void, onSome: registry.reconcile })),
+						),
+					);
+				});
 			return {
 				list_bundles: () => provide(handleListBundles(projectRoot)),
 				describe_vocabulary: (params) => provide(handleDescribeVocabulary(projectRoot, params)),

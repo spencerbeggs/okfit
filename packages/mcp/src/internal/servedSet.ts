@@ -14,7 +14,7 @@ import {
 	resolveProjectConfig,
 } from "@okfit/engine";
 import type { FileSystem, Path } from "effect";
-import { Effect, Option } from "effect";
+import { Context, Effect, Option } from "effect";
 import type { BundleRefusalEnvelope } from "./bundleRefusal.js";
 import { isBundleRefusal, refusalFor, toToolRefusal } from "./bundleRefusal.js";
 
@@ -123,6 +123,18 @@ const contextOf = (projectRoot: string, entry: BundleEntry, bundle: LoadedBundle
 	access: entry.access,
 });
 
+/**
+ * What a tool call tells the server when it loads the project's own bundle: the toolkit installs a per-call observer
+ * and, after the call answers, adds the resources of any concept the bundle gained. The default does nothing, so a
+ * caller outside a tool call (a resource read, a test) is unaffected.
+ *
+ * @internal
+ */
+export const OwnBundleLoaded = Context.Reference<(bundle: LoadedBundle) => Effect.Effect<void>>(
+	"@okfit/mcp/OwnBundleLoaded",
+	{ defaultValue: () => () => Effect.void },
+);
+
 const isOwn = (set: BundleSet, entry: BundleEntry) => Option.isSome(set.own) && set.own.value.name === entry.name;
 
 /**
@@ -143,7 +155,9 @@ export const loadContext = (
 		const set = yield* resolveSet(projectRoot);
 		const entry = yield* selectEntry(set, bundle);
 		if (isBundleRefusal(entry)) return entry;
-		const loaded = yield* Bundle.load({ root: entry.root }).pipe(Effect.mapError(loadError(entry, isOwn(set, entry))));
+		const own = isOwn(set, entry);
+		const loaded = yield* Bundle.load({ root: entry.root }).pipe(Effect.mapError(loadError(entry, own)));
+		if (own) yield* (yield* OwnBundleLoaded)(loaded);
 		return contextOf(projectRoot, entry, loaded);
 	});
 
@@ -168,6 +182,7 @@ export const loadContextWithReferences = (
 		if (isBundleRefusal(entry)) return entry;
 		const loaded = yield* loadSet(set).pipe(Effect.mapError(loadError(entry, isOwn(set, entry))));
 		const chosen = loaded.loaded.get(entry.root);
+		if (chosen !== undefined && isOwn(set, entry)) yield* (yield* OwnBundleLoaded)(chosen.bundle);
 		if (chosen === undefined) {
 			return yield* ToolRefusal.refuse(`bundle "${entry.name}" was not loaded`, {
 				hint: "Call the tool again; the bundle changed while the set was read.",

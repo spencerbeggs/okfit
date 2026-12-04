@@ -9,6 +9,7 @@ import type { McpServer } from "effect/ai";
 import { McpProtocol } from "effect/ai";
 import type { Digest } from "effect/crypto";
 import type { ChildProcessSpawner } from "effect/process";
+import { conceptRegistryLayer } from "./internal/conceptRegistry.js";
 import { BundlesResource } from "./resources/bundlesResource.js";
 import { ConceptResources } from "./resources/conceptResource.js";
 import { IndexResource } from "./resources/indexResource.js";
@@ -130,14 +131,16 @@ export const SERVER_INSTRUCTIONS: string = [
 export const ServerLayer = (
 	projectRoot: string,
 	options: ServerOptions = {},
-): Layer.Layer<McpServer.McpServer | McpServer.McpRequest<"Requires", Scope.Scope>, never, PlatformServices> =>
-	McpStdio.layer({
+): Layer.Layer<McpServer.McpServer | McpServer.McpRequest<"Requires", Scope.Scope>, never, PlatformServices> => {
+	// One registry for the boot registrations and the toolkit's reconcile hook: the same instance, bound once.
+	const conceptRegistry = conceptRegistryLayer(projectRoot).pipe(Layer.provide(Git.layer));
+	return McpStdio.layer({
 		name: "okfit",
 		version: MCP_VERSION,
 		instructions: SERVER_INSTRUCTIONS,
 		protocols: [McpProtocol.v2026_07_28, McpProtocol.v2025_11_25, McpProtocol.v2025_06_18],
-		// The tool list is fixed for the server's lifetime. Resources stay unhinted:
-		// concept resources are built at boot, and a positive TTL would keep a stale list.
+		// The tool list is fixed for the server's lifetime. Resources stay unhinted: the concept list grows as tool calls
+		// load the own bundle (see ConceptResources), so a positive TTL would keep a stale list.
 		cacheHints: { tools: { ttl: "1 hour", cacheScope: "private" } },
 		registrations: Layer.mergeAll(
 			McpToolkit.layer(OkfitToolkit).pipe(Layer.provide(ToolsLayer(projectRoot, options.distribution))),
@@ -149,6 +152,7 @@ export const ServerLayer = (
 			// `generated-at-drift` check, so `ToolsLayer` captures `Git | GitHistory`.
 			// `Layer.provide`, not `Layer.provideMerge` — nothing downstream needs
 			// `Git`/`GitHistory` themselves, only the discharge.
-			Layer.provide(Layer.mergeAll(Git.layer, GitHistory.layer)),
+			Layer.provide(Layer.mergeAll(Git.layer, GitHistory.layer, conceptRegistry)),
 		),
 	});
+};

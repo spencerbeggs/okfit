@@ -53,7 +53,10 @@ export interface OkfitMcpHarness {
 	readonly protocolVersion: ProtocolVersion;
 	readonly initialize: Effect.Effect<JsonRpcMessage, McpTestFailure>;
 	readonly initializeWith: (protocolVersion: string) => Effect.Effect<JsonRpcMessage, McpTestFailure>;
+	/** Every frame the client wrote to the server's stdin (requests and notifications), not what the server sent. */
 	readonly sentSoFar: Effect.Effect<ReadonlyArray<unknown>>;
+	/** The next server-initiated frame with this method (a notification), skipping and keeping the others. */
+	readonly awaitOutboundMethod: (method: string) => Effect.Effect<JsonRpcMessage, McpTestFailure>;
 	readonly discover: Effect.Effect<JsonRpcMessage, McpTestFailure>;
 	readonly sendRequest: (method: string, params?: unknown) => Effect.Effect<JsonRpcMessage, McpTestFailure>;
 	readonly listTools: Effect.Effect<ReadonlyArray<ServedTool>, McpTestFailure>;
@@ -150,6 +153,7 @@ export const makeHarness = (
 			initialize: harness.initialize,
 			initializeWith: harness.initializeWith,
 			sentSoFar: harness.sentSoFar,
+			awaitOutboundMethod: harness.awaitOutboundMethod,
 			discover: harness.discover,
 			sendRequest: (method, params) => harness.request(method, params),
 			listTools: harness.listTools,
