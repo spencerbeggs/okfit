@@ -1,7 +1,7 @@
 import { CliExit } from "@effected/cli-kit";
 import { Git } from "@effected/git";
 import type { LoadedBundle } from "@okfit/core";
-import { Bundle, OkfVersion } from "@okfit/core";
+import { Bundle } from "@okfit/core";
 import type {
 	BundleEntry,
 	BundleSet,
@@ -14,6 +14,7 @@ import {
 	Targets,
 	chooseBundle,
 	collect,
+	describeBundle,
 	forDiagnostics,
 	loadSet,
 	readOnlySource,
@@ -204,26 +205,18 @@ export const exitForNamedInvalid = (project: ProjectSet, options: { readonly pri
 		if (code > 0) yield* CliExit.set(code);
 	});
 
-/** The `bundles` array of a JSON envelope for `entries`, with each bundle's concept count and OKF version from `loaded`. */
+/**
+ * The `bundles` array of a JSON envelope for `entries`, with each bundle's concept count and OKF version from `loaded`:
+ * the engine's `describeBundle` per entry, the one builder the validate envelope uses too.
+ */
 export const jsonBundles = (
 	set: BundleSet,
 	entries: ReadonlyArray<BundleEntry>,
 	loaded: ReadonlyMap<string, LoadedBundle>,
-	path: Path.Path,
 ): ReadonlyArray<JsonBundle> =>
-	entries.map((entry) => {
-		const bundle = entry.state === "present" ? loaded.get(entry.name) : undefined;
-		return {
-			name: entry.name,
-			path: relativeBundlePath(set, entry, path),
-			access: entry.access,
-			state: entry.state,
-			declared_in: entry.declaredIn,
-			concepts: bundle === undefined ? 0 : bundle.concepts.size,
-			okf_version: bundle === undefined ? null : Option.getOrNull(OkfVersion.declared(bundle)),
-			profile: bundle === undefined ? null : Option.match(entry.profile, { onNone: () => null, onSome: (p) => p.name }),
-		};
-	});
+	entries.map((entry) =>
+		describeBundle(set.projectRoot, entry, entry.state === "present" ? loaded.get(entry.name) : undefined),
+	);
 
 /** `--verbose`: each loaded config file and its tier, one line each, on stderr. */
 export const printSources = (set: BundleSet) =>
