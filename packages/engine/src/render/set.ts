@@ -128,3 +128,12 @@ export const setEnvelope = (input: {
 		...(input.distribution === undefined ? {} : { distribution: input.distribution }),
 	});
 };
+
+/**
+ * The findings of the set itself (a checkout whose bundles could not be resolved, a tracked local config), which belong
+ * to no bundle. Naming one bundle asks about that bundle only, so a `named` run has none.
+ *
+ * @public
+ */
+export const setLevelFindings = (set: BundleSet, named: boolean): ReadonlyArray<RenderedDiagnostic> =>
+	named ? [] : collect([], set.issues, []);

@@ -1,17 +1,9 @@
 import { ErrorText } from "@effected/kit";
 import { ToolRefusal } from "@effected/mcp-kit";
-import { Derive, OkfVersion } from "@okfit/core";
+import { Derive } from "@okfit/core";
 import type { Distribution } from "@okfit/engine";
-import {
-	collect,
-	describeBundle,
-	runStale,
-	setDiagnostics,
-	signalFor,
-	staleSetEnvelope,
-	toTrustDrift,
-} from "@okfit/engine";
-import { DateTime, Effect, Option } from "effect";
+import { runStale, signalFor, staleSetReport, toTrustDrift } from "@okfit/engine";
+import { DateTime, Effect } from "effect";
 import { Tool } from "effect/ai";
 import { McpToolError } from "../errors.js";
 import { conflictingInputs, isBundleRefusal } from "../internal/bundleRefusal.js";
@@ -46,8 +38,8 @@ export const staleReport = Tool.make("stale_report", {
 	.annotate(Tool.OpenWorld, false);
 
 /**
- * The set's stale report: `okfit stale --format json`'s envelope over every present bundle, each item and malformed
- * value naming its bundle, plus the findings of the set itself. A bundle that fails to load is a refused call naming it.
+ * The set's stale report: the engine's `staleSetReport` over every bundle, the builder `okfit stale --format json`
+ * calls too. A bundle that fails to load is a refused call naming it.
  */
 const staleSet = (projectRoot: string, params: StaleReportParams, distribution: Distribution | undefined) =>
 	Effect.gen(function* () {
@@ -65,33 +57,17 @@ const staleSet = (projectRoot: string, params: StaleReportParams, distribution: 
 					),
 				),
 		);
-		// One bundle in the set: its root, profile and OKF version, as for a single-bundle project.
-		const [sole] = set.bundles.length === 1 ? set.bundles : [];
-		const soleLoaded = ran.find((r) => r.entry === sole)?.result.bundle;
-		const envelope = staleSetEnvelope({
+		return staleSetReport({
 			okfitVersion: MCP_VERSION,
 			producer: "@okfit/mcp",
-			okfVersion: soleLoaded === undefined ? null : Option.getOrNull(OkfVersion.declared(soleLoaded)),
-			root: sole === undefined ? set.projectRoot : sole.root,
-			profile:
-				sole === undefined || soleLoaded === undefined
-					? null
-					: Option.match(sole.profile, { onNone: () => null, onSome: (p) => p.name }),
+			set,
+			entries: set.bundles,
+			ran,
 			now,
-			perBundle: ran.map(({ entry, result }) => ({
-				bundle: entry.name,
-				concepts: result.bundle.concepts.size,
-				items: result.items,
-				malformed: result.malformed,
-			})),
-			bundles: set.bundles.map((entry) =>
-				describeBundle(set.projectRoot, entry, ran.find((r) => r.entry === entry)?.result.bundle),
-			),
-			configSources: set.sources,
+			named: false,
 			// exactOptionalPropertyTypes: omit the key rather than set it to undefined.
 			...(distribution === undefined ? {} : { distribution }),
 		});
-		return { ...envelope, ...setDiagnostics(collect([], set.issues, [])) };
 	});
 
 /** @public */

@@ -211,7 +211,7 @@ export {
 	toTrustDrift,
 } from "./render/query.js";
 export type { CollectedSet } from "./render/set.js";
-export { collectSet, describeBundle, setEnvelope } from "./render/set.js";
+export { collectSet, describeBundle, setEnvelope, setLevelFindings } from "./render/set.js";
 export type { DiagnosticSource, RenderedDiagnostic } from "./render/sort.js";
 export { collect, sort } from "./render/sort.js";
 export {
@@ -221,6 +221,7 @@ export {
 	StaleSummary,
 	staleEnvelope,
 	staleSetEnvelope,
+	staleSetReport,
 } from "./render/stale.js";
 export {
 	PublicationEnvelope,

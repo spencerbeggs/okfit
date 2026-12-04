@@ -21,6 +21,7 @@ import {
 	resolveProjectConfig,
 	selectBundles,
 	setDiagnostics,
+	setLevelFindings,
 	writableOf,
 } from "@okfit/engine";
 import type { PlatformError } from "effect";
@@ -173,7 +174,7 @@ export const noBundlesLine = (
  * @internal
  */
 export const setLevel = (project: ProjectSet, cwd: string, path: Path.Path) => {
-	const findings = project.named ? [] : collect([], project.set.issues, []);
+	const findings = setLevelFindings(project.set, project.named);
 	return {
 		findings,
 		lines:

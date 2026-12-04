@@ -42,16 +42,21 @@ describe("a project whose config also describes a bundle set", () => {
 					const expected = yield* plain.callTool(name, args);
 					const actual = yield* withSet.callTool(name, args);
 					assert.notOk(actual.isError, `${name} must not fail`);
-					// validate_bundle lists the config files it loaded, as the CLI's report does: the set's local file is one.
-					const same = (content: unknown) =>
-						name === "validate_bundle"
-							? { ...(content as Record<string, unknown>), config_sources: undefined }
-							: content;
-					assert.deepStrictEqual(
-						scrub(same(actual.structuredContent), setRoot),
-						scrub(same(expected.structuredContent), plainRoot),
-						name,
-					);
+					const scrubbedActual = scrub(actual.structuredContent, setRoot) as Record<string, unknown>;
+					const scrubbedExpected = scrub(expected.structuredContent, plainRoot) as Record<string, unknown>;
+					if (name === "validate_bundle") {
+						// The report lists the config files it loaded, as the CLI's does: the set project's local file is one more.
+						const project = { path: "<root>/.config/okfit.toml", tier: "project" };
+						assert.deepStrictEqual(scrubbedExpected.config_sources, [project], "plain project's config_sources");
+						assert.deepStrictEqual(
+							scrubbedActual.config_sources,
+							[project, { path: "<root>/.config/okfit.local.toml", tier: "local" }],
+							"set project's config_sources",
+						);
+						delete scrubbedActual.config_sources;
+						delete scrubbedExpected.config_sources;
+					}
+					assert.deepStrictEqual(scrubbedActual, scrubbedExpected, name);
 				}
 				const plainResources = (yield* plain.listResources).map((r) => r.uri);
 				const setResources = (yield* withSet.listResources).map((r) => r.uri);

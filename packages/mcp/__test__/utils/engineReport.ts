@@ -3,16 +3,13 @@ import { Timestamp } from "@okfit/core";
 import {
 	JsonEnvelope,
 	StaleEnvelope,
-	collect,
 	collectSet,
-	describeBundle,
 	forDiagnostics,
 	runSet,
 	runStale,
 	selectBundles,
-	setDiagnostics,
 	setEnvelope,
-	staleSetEnvelope,
+	staleSetReport,
 } from "@okfit/engine";
 import { GitHistory } from "@okfit/profiles";
 import { Effect, Layer, Option, Schema } from "effect";
@@ -52,37 +49,26 @@ export const cliValidateReport = (projectRoot: string, options: { readonly bundl
 		return withoutProducer(Schema.encodeSync(JsonEnvelope)(envelope) as Record<string, unknown>);
 	}).pipe(Effect.provide(gitLayer), Effect.provide(PlatformLayer), Effect.orDie);
 
-/** What `okfit stale --format json` prints for the whole set (`staleSetEnvelope` plus the set's own findings). */
+/**
+ * What `okfit stale --format json` prints for the whole set, driven as the CLI's handler drives it: `runStale` for each
+ * present entry of the set, then the engine's `staleSetReport` over them, minus the producer fields.
+ */
 export const cliStaleSetReport = (projectRoot: string, nowText: string) =>
 	Effect.gen(function* () {
 		const now = yield* Schema.decodeUnknownEffect(Timestamp)(nowText);
 		const set = yield* resolveSet(projectRoot);
-		const ran = yield* Effect.forEach(
-			set.bundles.filter((entry) => entry.state === "present"),
-			(entry) => Effect.map(runStale({ root: entry.root, now }), (result) => ({ entry, result })),
-		);
-		const envelope = staleSetEnvelope({
+		const ran = [];
+		for (const entry of set.bundles) {
+			if (entry.state === "present") ran.push({ entry, result: yield* runStale({ root: entry.root, now }) });
+		}
+		const envelope = staleSetReport({
 			okfitVersion: "cli",
 			producer: "okfit",
-			okfVersion: null,
-			root: set.projectRoot,
-			profile: null,
+			set,
+			entries: set.bundles,
+			ran,
 			now,
-			perBundle: ran.map(({ entry, result }) => ({
-				bundle: entry.name,
-				concepts: result.bundle.concepts.size,
-				items: result.items,
-				malformed: result.malformed,
-			})),
-			bundles: set.bundles.map((entry) =>
-				describeBundle(set.projectRoot, entry, ran.find((r) => r.entry === entry)?.result.bundle),
-			),
-			configSources: set.sources,
+			named: false,
 		});
-		return withoutProducer(
-			Schema.encodeSync(StaleEnvelope)({
-				...envelope,
-				...setDiagnostics(collect([], set.issues, [])),
-			}) as Record<string, unknown>,
-		);
+		return withoutProducer(Schema.encodeSync(StaleEnvelope)(envelope) as Record<string, unknown>);
 	}).pipe(Effect.provide(Git.layer), Effect.provide(PlatformLayer), Effect.orDie);

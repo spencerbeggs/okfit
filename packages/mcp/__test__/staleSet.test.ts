@@ -1,3 +1,4 @@
+import { chmod } from "node:fs/promises";
 import { assert, describe, it } from "@effect/vitest";
 import { Effect } from "effect";
 import { cliStaleSetReport } from "./utils/engineReport.js";
@@ -55,6 +56,18 @@ describe("stale_report over a bundle set", () => {
 			const got = result.structuredContent as { readonly ok?: boolean; readonly error?: { readonly _tag: string } };
 			assert.strictEqual(got.ok, false);
 			assert.strictEqual(got.error?._tag, "ConflictingInputs");
+		}).pipe(Effect.scoped),
+	);
+
+	it.effect("all: true with a present bundle that fails to load is a refused call naming it", () =>
+		Effect.gen(function* () {
+			const root = yield* copyMountedSetProject();
+			const locked = `${root}/mounts/notes/api/endpoints/orders.md`;
+			yield* Effect.promise(() => chmod(locked, 0));
+			yield* Effect.addFinalizer(() => Effect.promise(() => chmod(locked, 0o755)));
+			const result = yield* call(root, { all: true, now: NOW });
+			assert.isTrue(result.isError);
+			assert.include(result.content[0]?.text ?? "", 'bundle "api"');
 		}).pipe(Effect.scoped),
 	);
 });

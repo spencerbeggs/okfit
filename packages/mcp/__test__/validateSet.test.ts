@@ -137,4 +137,16 @@ describe("validate_bundle over a bundle set", () => {
 			assert.isTrue((got.bundles ?? []).every((b) => (b as { state?: string }).state !== "present"));
 		}).pipe(Effect.provide(NodeFs), Effect.scoped),
 	);
+
+	it.effect("an unknown bundle, or none named where several are present, is data on the success channel", () =>
+		Effect.gen(function* () {
+			const root = yield* copyMountedSetProject({ own: false });
+			const unknown = yield* call(root, { bundle: "nope" });
+			assert.notOk(unknown.isError);
+			assert.strictEqual((unknown.structuredContent as Structured).error?._tag, "UnknownBundle");
+			const none = yield* call(root, {});
+			assert.notOk(none.isError);
+			assert.strictEqual((none.structuredContent as Structured).error?._tag, "BundleRequired");
+		}).pipe(Effect.scoped),
+	);
 });
