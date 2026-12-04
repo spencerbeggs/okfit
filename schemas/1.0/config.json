@@ -380,6 +380,19 @@
 			"title": "Submit",
 			"description": "How okfit bundles submit behaves for this project."
 		},
+		"settle": {
+			"type": "object",
+			"properties": {
+				"sign_in_background": {
+					"type": "boolean",
+					"title": "Sign in the background",
+					"description": "Let a background monitor make signed commits for okfit bundles settle. Absent means true; false makes the monitor leave work that needs a signature for the foreground."
+				}
+			},
+			"additionalProperties": false,
+			"title": "Settle",
+			"description": "How okfit bundles settle behaves for this project."
+		},
 		"concepts": {
 			"type": "object",
 			"properties": {

@@ -210,8 +210,21 @@ export interface CliRun {
 }
 
 /**
- * Runs the okfit CLI with `args`, resolved as the hooks do: $OKFIT_CLI_CMD (word-split),
- * <projectDir>/node_modules/.bin/okfit, then `okfit` on PATH. A non-zero exit still returns what was printed;
+ * The command that runs the okfit CLI, as the hooks resolve it: $OKFIT_CLI_CMD (word-split),
+ * <projectDir>/node_modules/.bin/okfit, then `okfit` on PATH. `undefined` for an override with no words.
+ */
+export const resolveCli = (projectDir: string, env: NodeJS.ProcessEnv): ReadonlyArray<string> | undefined => {
+	const override = env.OKFIT_CLI_CMD;
+	if (override !== undefined && override !== "") {
+		const words = override.split(/\s+/).filter((word) => word !== "");
+		return words.length === 0 ? undefined : words;
+	}
+	const local = join(projectDir, "node_modules", ".bin", "okfit");
+	return [existsSync(local) ? local : "okfit"];
+};
+
+/**
+ * Runs the okfit CLI with `args`, resolved by `resolveCli`. A non-zero exit still returns what was printed;
  * `undefined` when the CLI could not run at all (not found, timed out, printed nothing). `timeoutMs` is floored at
  * 1, since 0 would mean no timeout at all.
  */
@@ -222,15 +235,7 @@ export const runCli = (
 	timeoutMs: number,
 ): CliRun | undefined => {
 	try {
-		const override = env.OKFIT_CLI_CMD;
-		let command: Array<string>;
-		if (override !== undefined && override !== "") {
-			command = override.split(/\s+/).filter((word) => word !== "");
-		} else {
-			const local = join(projectDir, "node_modules", ".bin", "okfit");
-			command = [existsSync(local) ? local : "okfit"];
-		}
-		const [program, ...lead] = command;
+		const [program, ...lead] = resolveCli(projectDir, env) ?? [];
 		if (program === undefined) return undefined;
 		try {
 			const stdout = execFileSync(program, [...lead, ...args], {

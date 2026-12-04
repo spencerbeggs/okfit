@@ -10,7 +10,7 @@ import { GitHistory } from "@okfit/profiles";
 import { Effect, FileSystem, Layer, Option, Path, Redacted } from "effect";
 import { resolveBundleSet } from "../../src/config/set.js";
 import type { SubmitOptions } from "../../src/submit/index.js";
-import { InFlightRecord, SubmitGitHub } from "../../src/submit/index.js";
+import { InFlightRecord, SubmitGitHub, checkName } from "../../src/submit/index.js";
 import { testEnv } from "./configEnv.js";
 import { GitFixtureRewrite, networkUrl } from "./network.js";
 import { TestPlatform } from "./platform.js";
@@ -51,8 +51,12 @@ export const fakeGitHub = (options: { readonly repository?: unknown } = {}) => {
 	const pulls = fakePulls();
 	const requested: Array<RecordedCall> = [];
 	const counter = { connects: 0 };
+	// Required checks that failed, by pull request number, as GitHub names them: `headChecks` answers them through
+	// `checkName`, as the live one does.
+	const failedChecks = new Map<number, ReadonlyArray<string>>();
 	const request = "repository" in options ? { [REPOSITORY_ROUTE]: options.repository } : {};
 	const layer = Layer.succeed(SubmitGitHub)({
+		headChecks: (pr) => Effect.sync(() => ({ failedRequired: (failedChecks.get(pr) ?? []).map(checkName) })),
 		connect: () => {
 			counter.connects++;
 			return Layer.mergeAll(
@@ -61,7 +65,7 @@ export const fakeGitHub = (options: { readonly repository?: unknown } = {}) => {
 			);
 		},
 	});
-	return { pulls, requested, counter, layer };
+	return { pulls, requested, counter, failedChecks, layer };
 };
 
 /** A hash of every file under `dir` outside `.git`, plus the repository's index, refs and `HEAD`. */

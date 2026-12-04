@@ -1,5 +1,10 @@
 # Log
 
+## 2026-12-04
+
+* Updated Agent plugin hooks contract
+* Updated okfit CLI — validate, init, context, verify, query, sync, lint, graph, stale
+
 ## 2026-12-03
 
 * Updated A PreToolUse guard denies agent writes into a read-only checkout, from a bundled Node script that caches the CLI's answer
@@ -10,6 +15,15 @@
 * Updated okfit CLI — validate, init, context, verify, query, sync, lint, graph, stale
 * Updated okfit bundles submit carries a checkout's edits to its knowledge repository by the flow it declares, one pull request in flight per checkout
 * Updated Workspace
+* Updated okfit config file schema
+* Updated AI Plugins
+* Updated Agents submit per task and generated files are regenerated, not merged
+* Updated CLI
+* Updated Engine
+* Updated Several bundles, mounted bundles and visibility
+* Updated mount holds a submodule's pin, update moves and stages it, and okfit never commits in the consumer repository
+* Added okfit bundles settle follows each submitted pull request until it lands, repairing it by a lease-guarded rebuild and handing real conflicts to the agent
+* Updated okfit bundles settle follows submitted pull requests until they land, repairing by lease-guarded rebuild or handing the conflict to the agent
 
 ## 2026-12-02
 

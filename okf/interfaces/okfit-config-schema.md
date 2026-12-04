@@ -7,7 +7,7 @@ resource: ../../packages/core/src/OkfitConfig.ts
 status: stable
 generated:
   by: okfit/claude-code
-  at: 2026-12-01T18:38:38Z
+  at: 2026-12-03T08:44:15Z
 tags:
   - architecture
 verified:
@@ -41,13 +41,15 @@ verified:
     at: 2026-11-27T22:16:13Z
   - by: human:spencer
     at: 2026-11-30T20:00:57Z
+  - by: human:spencer
+    at: 2026-12-03T23:14:35Z
 x-okfit-integrity:
   generated:
-    body: 7c03eb2214c709fb
+    body: 30e02891cbe36c0b
   verified:
     by: human:spencer
-    at: 2026-11-30T20:00:57Z
-    content: 8dc2b6671d7680ea
+    at: 2026-12-03T23:14:35Z
+    content: fae2ea671b00f672
 ---
 
 # okfit config file schema
@@ -130,6 +132,7 @@ resolves against that config's project root.
 | `[references.<name>]` | What `<name>:` means in this bundle: `repo`, and an optional `path`, a relative directory inside that repository (no leading `/`, drive letter, backslash, `.` or `..` segment). |
 | `[contribute]` | How to contribute to a knowledge repository: `flow` (`pull-request` or `push`), `branch`, `merge` (`auto-squash`, `squash` or `none`), `signed`, `needs_approval`. `okfit bundles submit` reads it from a checkout's root config (`CheckoutEntry.contribute`). |
 | `[submit]` | How `okfit bundles submit` behaves for this project: `sign` (boolean), sign submitted commits even when the knowledge repository does not require it. |
+| `[settle]` | How `okfit bundles settle` behaves for this project: `sign_in_background` (boolean, absent means `true`), whether a background monitor may make signed commits; `false` leaves work that needs a signature for the foreground. |
 
 A key named `constructor`, `prototype` or `__proto__` is ordinary data: the config merge of a project file and its local
 file keeps it as an own key, and okfit reads name-keyed tables by own property, so `[checkouts.constructor]` or a type,
@@ -143,8 +146,8 @@ Which file each belongs in:
 
 | File | Keys |
 | --- | --- |
-| The consumer's config (committed) | `repo`, `[bundle]`, `[bundles]`, `[checkouts]`, `[bundle_set]` (a knowledge repository also keeps it in its root config), `[submit]` |
-| The local file (ignored) | any key, `[submit]` included; typically a checkout or bundle private to one machine |
+| The consumer's config (committed) | `repo`, `[bundle]`, `[bundles]`, `[checkouts]`, `[bundle_set]` (a knowledge repository also keeps it in its root config), `[submit]`, `[settle]` |
+| The local file (ignored) | any key, `[submit]` and `[settle]` included; typically a checkout or bundle private to one machine |
 | A mounted bundle's own `okfit.toml` | `[bundle]` (`path = "."`, `profile`, `non_concepts`), `[lint]`, `[types]`, `[tags]`, `[actors]`, `[lifecycle]`, `[concepts]`, `[references]` |
 | A knowledge repository's root `okfit.toml` | `[bundle_set]`, `[contribute]` |
 

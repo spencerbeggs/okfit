@@ -7,7 +7,7 @@ resource: ../../packages/cli/README.md
 status: stable
 generated:
   by: okfit/claude-code
-  at: 2026-12-02T22:11:25Z
+  at: 2026-12-04T00:33:12Z
 tags:
   - architecture
 verified:
@@ -59,13 +59,17 @@ verified:
     at: 2026-11-30T20:00:57Z
   - by: human:spencer
     at: 2026-12-03T01:17:04Z
+  - by: human:spencer
+    at: 2026-12-03T23:14:35Z
+  - by: human:spencer
+    at: 2026-12-04T01:38:39Z
 x-okfit-integrity:
   generated:
-    body: 7484555ea72fc1cf
+    body: 63638004cfac0299
   verified:
     by: human:spencer
-    at: 2026-12-03T01:17:04Z
-    content: e5f3aa7f3c15d108
+    at: 2026-12-04T01:38:39Z
+    content: 746791e99ef501d7
 ---
 
 # okfit CLI — validate, init, context, verify, query, sync, lint, graph, stale, mv, bundles
@@ -783,9 +787,9 @@ directory exists but is not a git repository`; a regular file or FIFO at the pat
 git's own `fatal:`, `error:`, `remote:` and `ssh:` lines (the command line is left out, and a `fatal:` inside a path on
 it is not git's; the joined lines, or with none of those the text, are cut at 300 code points); `--format json` keeps the whole text in `error`.
 
-A checkout named like a subcommand (`add`, `mount`, `submit`, `update`) is addressed after `--`: `okfit bundles --
+A checkout named like a subcommand (`add`, `mount`, `settle`, `submit`, `update`) is addressed after `--`: `okfit bundles --
 mount` lists the checkout `mount`, and `okfit bundles update -- mount` updates it. `bundles add` refuses those
-four names for a new checkout (use `--name`).
+five names for a new checkout (use `--name`).
 
 A checkout whose path equals the project's own bundle directory (a repository that is the bundle) is legal:
 the checkout's access narrows that bundle's access to the checkout's own, `read` by default, so declare
@@ -967,6 +971,60 @@ is kept through it.
 - **Exit codes.** `0` when every checkout is `submitted`, `already-open`, `held` or `nothing-to-submit`; `1` for a
   `conflict`, `invalid` or `failed` checkout; `64` for a refused one, which wins over `1`; `3` for a config that
   cannot be read.
+
+### okfit bundles settle
+
+`okfit bundles settle [<name>...] [--check] [--remote-only] [--drop <topic|'#n'>]... [--format json] [--root <dir>]
+[--config <file>] [--no-local]` brings the pull requests okfit opened for writable checkouts up to date: a merged one is
+landed into the checkout, a closed one is withdrawn (its change saved as a patch under the checkout's git directory,
+`okfit-settle/`), a conflict or a failed required check is repaired or marked `needs-resolution`, and an auto-merge that
+was dropped is asked for again. Only managed, present, `read-write` checkouts with something in flight are settled; a
+checkout with nothing in flight makes no network call. The GitHub token comes from `GH_TOKEN`, `GITHUB_TOKEN` or `gh auth
+token`, never a flag. `submit` runs the same step first.
+
+- **Modes.** The default is a foreground run, which does everything. `--remote-only` (the background monitor's mode)
+  never changes the checkout's files, index, `HEAD` or branches; what needs the checkout is reported `needs-foreground`.
+  `--check` reads only: no push, no merge request, nothing written. `--check` with `--remote-only` is a usage error
+  (`64`). `--drop <topic>` (repeatable) forgets an in-flight entry of the one named checkout and leaves its pull request
+  open; it is foreground only and needs exactly one checkout, else `64`. An entry whose topic is not a topic is named
+  `#<n>`, its position from 1 as a report shows it; quote it (`--drop '#2'`), since an unquoted `#` starts a shell comment.
+- **Lock.** A checkout is settled under a lock in its git directory. The CLI gives the engine this process's id and a
+  probe (`process.kill(pid, 0)`: `EPERM` is running, `ESRCH` is gone), so a lock whose holder died is taken over at once,
+  for `settle` and `submit` alike; a lock held by a running process is `busy`.
+- **Outcomes**, one per in-flight entry: `landed`, `repaired`, `requeued`, `waiting` (`on`: `queue`, `checks`,
+  `approval`), `needs-resolution` (`reason`, `paths`, and a failed `check`), `withdrawn` (`patch`), `needs-foreground`
+  (`action`), `failed` (`operation`), `dropped` (`patch` when one was saved). A checkout is `settled`, `busy` or `refused`
+  (`code`).
+- **Output.** Human: one line per outcome, `kb: landed fix-a (#12): ...`. A `needs-resolution` entry adds the reason and
+  the files. An outcome whose `next` (below) asks for a step adds it as `next: <command>`: `submit` is `okfit bundles
+  submit <checkout> --topic <topic> --title "<text>"`, `drop` is `okfit bundles settle <checkout> --drop <topic>` (`'#<n>'`
+  for an entry whose topic is not a topic), `settle` is `okfit bundles settle <checkout>`. A failed finishing move names
+  its real failed step, and its unfinished entry's `next` is `drop`. Pin drift names `okfit bundles update <checkout>`. Patches this run saved and ones earlier runs
+  left are listed separately with how to take one back (`git apply` from the checkout, then delete the file); an edit okfit
+  could not confirm in the working tree is `saved, check it`. Nothing in flight prints `nothing in flight`. Diagnostic
+  text (a failed step's message, a refusal's message) goes to stderr only. Everything printed from the in-flight record
+  is okfit's own text or a validated value: a reason only when it is one of okfit's fixed reasons, a topic only when it is
+  a topic, paths relative to the checkout.
+- **`--format json`** prints `{ "schema": "okfit.bundles.settle/1", "checkouts": [...] }`: per checkout `checkout`,
+  `status`, and for a settled one `outcomes` (each `status` the kebab-case word, `topic`, `pr`, `next`, and its own keys),
+  `behind`, `pin_drift`, `on_followed`, `conflicted`, `saved`, `unapplied`, `leftover`, `overwritten_generated`. No
+  free-form message is in the document. `next` is one fixed word okfit decides: `submit` (fix the files and submit the
+  same topic, which updates the pull request: only for an entry settle marked for a conflict, a failed required check or
+  a rebuild that does not validate), `drop` (no submit can fix it: a cap, a commit okfit did not push, a pull request
+  that is not okfit's, no recorded commit, an unfinished update move, an invalid entry), `settle` (run a foreground
+  settle) or `none`.
+- **Exit codes.** `0` for landed, repaired, requeued, waiting, withdrawn, needs-foreground, dropped, busy and nothing in
+  flight; `1` for `needs-resolution` or a failed step (a `--drop` that matched nothing included); `64` for a refusal,
+  which wins over `1`; `3` for a config that cannot be read.
+
+`okfit bundles submit` also reports what settle added: `updated` (a marked pull request updated: `pr`, `branch`, `paths`,
+`checkout_moved`; when the checkout was left as it is the next `okfit bundles settle <checkout>` finishes it), a `held`
+that names `resolve_topic` when the change waits behind a `needs-resolution` entry, and the refusal codes `busy`,
+`unsettled`, `unresolved-conflict`, `foreign-commit`, `in-merge-queue` and `pull-request-not-open` (all `64`).
+`submit --check` with an unfinished update move is refused `unsettled`. When the settle step a submit runs first did
+something to the checkout, the outcome carries `settled` in JSON (`landed` and `withdrawn`, each `topic` and `pr`, a
+withdrawn one's `patch`; `saved`, `unapplied`, `leftover`, `conflicted`, each checked and placed as settle's own), and the
+human output prints settle's lines for them under the submit line; nothing is added when it did nothing.
 
 ## Config discovery
 

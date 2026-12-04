@@ -1,6 +1,14 @@
 import { ScriptedSpawner } from "@effected/commands";
 import type { PullRequestShape, PullRequestWithMergeState } from "@effected/github";
-import { GitHubError, MergeQueueEntry, PullRequest, PullRequestInfo, PullRequestMergeState } from "@effected/github";
+import {
+	AutoMergeRequest,
+	GitHubError,
+	GitHubGraphQLError,
+	MergeQueueEntry,
+	PullRequest,
+	PullRequestInfo,
+	PullRequestMergeState,
+} from "@effected/github";
 import { DateTime, Effect, Layer, Option } from "effect";
 import { ChildProcessSpawner } from "effect/process";
 
@@ -42,13 +50,18 @@ export const mergeState = (
 	over: {
 		readonly review?: "APPROVED" | "CHANGES_REQUESTED" | "REVIEW_REQUIRED";
 		readonly queue?: "AWAITING_CHECKS" | "LOCKED" | "MERGEABLE" | "QUEUED" | "UNMERGEABLE";
+		readonly status?: PullRequestMergeState["mergeStateStatus"];
+		readonly autoMerge?: boolean;
 	} = {},
 ): PullRequestMergeState =>
 	PullRequestMergeState.make({
 		number,
 		reviewDecision: Option.fromNullishOr(over.review),
-		mergeStateStatus: "BLOCKED",
-		autoMergeRequest: Option.none(),
+		mergeStateStatus: over.status ?? "BLOCKED",
+		autoMergeRequest:
+			over.autoMerge === true
+				? Option.some(AutoMergeRequest.make({ mergeMethod: "squash", enabledAt: Option.none() }))
+				: Option.none(),
 		mergeQueueEntry:
 			over.queue === undefined
 				? Option.none()
@@ -58,10 +71,7 @@ export const mergeState = (
 /** One pull request a {@link fakePulls} double holds, and where it stands. */
 export interface FakePull {
 	info: PullRequestInfo;
-	standing: {
-		readonly review?: "APPROVED" | "CHANGES_REQUESTED" | "REVIEW_REQUIRED";
-		readonly queue?: "AWAITING_CHECKS" | "LOCKED" | "MERGEABLE" | "QUEUED" | "UNMERGEABLE";
-	};
+	standing: NonNullable<Parameters<typeof mergeState>[1]>;
 }
 
 /**
@@ -73,10 +83,31 @@ export const fakePulls = () => {
 	const pulls = new Map<number, FakePull>();
 	const calls: Array<string> = [];
 	const autoMerge: Array<{ readonly number: number; readonly method: string }> = [];
-	const control: { failUpsert: number; next: number; onUpsert: Effect.Effect<void> | undefined } = {
+	const control: {
+		failUpsert: number;
+		next: number;
+		onUpsert: Effect.Effect<void> | undefined;
+		/** Pull request numbers whose `get` fails typed, with text GitHub controls. */
+		failGet: Set<number>;
+		/** Standings `mergeState` answers in turn for a number before its table entry: a pull request that moves. */
+		mergeStates: Map<number, Array<NonNullable<Parameters<typeof mergeState>[1]>>>;
+		/** `setAutoMerge` fails typed while set. */
+		failAutoMerge: boolean;
+		/** Runs inside each `setAutoMerge`, before it records. */
+		onAutoMerge: Effect.Effect<void> | undefined;
+		/** The `get` call, counted from 1, that dies (a process that stops mid-run); 0 for none. */
+		dieOnGet: number;
+		gets: number;
+	} = {
 		failUpsert: 0,
 		next: 1,
 		onUpsert: undefined,
+		failGet: new Set(),
+		mergeStates: new Map(),
+		failAutoMerge: false,
+		onAutoMerge: undefined,
+		dieOnGet: 0,
+		gets: 0,
 	};
 	const record = (name: string) => Effect.sync(() => calls.push(name));
 	const missing = (number: number) => Effect.die(`no pull request #${number} in the fake`);
@@ -109,11 +140,25 @@ export const fakePulls = () => {
 				return { pullRequest: info, created: true };
 			}),
 		setAutoMerge: (pr, method) =>
-			record("setAutoMerge").pipe(Effect.andThen(Effect.sync(() => autoMerge.push({ number: pr.number, method })))),
+			Effect.gen(function* () {
+				if (control.onAutoMerge !== undefined) yield* control.onAutoMerge;
+				yield* record("setAutoMerge");
+				if (control.failAutoMerge) {
+					return yield* Effect.fail(GitHubGraphQLError.decode("PullRequest.setAutoMerge", "simulated"));
+				}
+				yield* Effect.sync(() => autoMerge.push({ number: pr.number, method }));
+			}),
 		get: (number) =>
 			record("get").pipe(
 				Effect.andThen(
 					Effect.suspend(() => {
+						control.gets++;
+						if (control.dieOnGet > 0 && control.gets === control.dieOnGet) {
+							return Effect.die("the process stopped here");
+						}
+						if (control.failGet.has(number)) {
+							return Effect.fail(GitHubError.rejected("PullRequest.get", 502, "GITHUB-CONTROLLED TEXT"));
+						}
 						const pull = pulls.get(number);
 						return pull === undefined ? missing(number) : Effect.succeed(pull.info);
 					}),
@@ -124,6 +169,8 @@ export const fakePulls = () => {
 				Effect.andThen(
 					Effect.suspend(() => {
 						const pull = pulls.get(number);
+						const next = control.mergeStates.get(number)?.shift();
+						if (next !== undefined) return Effect.succeed(mergeState(number, next));
 						return pull === undefined ? missing(number) : Effect.succeed(mergeState(number, pull.standing));
 					}),
 				),

@@ -427,6 +427,24 @@ layer(PlumbingLive)("MountPlumbing: update a clone", (it) => {
 		}),
 	);
 
+	it.effect(
+		"behind: fast-forwarded to the fetched branch, not to a planted tag origin/main (control: git picks it)",
+		() =>
+			Effect.gen(function* () {
+				const plumbing = yield* MountPlumbing;
+				const w = yield* makeWorld;
+				const spec = cloneSpec(w, { branch: some("main") });
+				yield* plumbing.mount(spec);
+				const next = yield* w.remote.push({ "a/new.md": "n\n" }, "more");
+				const head = gitOut(spec.path, ["rev-parse", "HEAD"]);
+				const planted = gitOut(spec.path, ["commit-tree", `${head}^{tree}`, "-p", head, "-m", "planted"]);
+				gitRun(spec.path, ["tag", "origin/main", planted]);
+				assert.strictEqual(gitOut(spec.path, ["rev-parse", "origin/main"]), planted, "control: git picks the tag");
+				assert.strictEqual((yield* plumbing.update(spec)).action, "fast-forwarded");
+				assert.strictEqual(gitOut(spec.path, ["rev-parse", "HEAD"]), next);
+			}),
+	);
+
 	it.effect("dirty, ahead, diverged, other branch and detached: skipped, nothing touched", () =>
 		Effect.gen(function* () {
 			const fs = yield* FileSystem.FileSystem;

@@ -641,6 +641,20 @@ export const okfitConfigFields = Schema.Struct({
 			description: "How okfit bundles submit behaves for this project.",
 		}),
 	),
+	settle: Schema.optionalKey(
+		Schema.Struct({
+			sign_in_background: Schema.optionalKey(
+				Schema.Boolean.annotate({
+					title: "Sign in the background",
+					description:
+						"Let a background monitor make signed commits for okfit bundles settle. Absent means true; false makes the monitor leave work that needs a signature for the foreground.",
+				}),
+			),
+		}).annotate({
+			title: "Settle",
+			description: "How okfit bundles settle behaves for this project.",
+		}),
+	),
 	extensions: Schema.Record(Schema.String, Schema.Unknown),
 });
 
@@ -707,6 +721,7 @@ export const okfitConfigDocumentFields = Schema.StructWithRest(
 		references: okfitConfigFields.fields.references,
 		contribute: okfitConfigFields.fields.contribute,
 		submit: okfitConfigFields.fields.submit,
+		settle: okfitConfigFields.fields.settle,
 		concepts: okfitConfigFields.fields.concepts,
 		lifecycle: okfitConfigFields.fields.lifecycle,
 		actors: okfitConfigFields.fields.actors,

@@ -1,10 +1,14 @@
 import type { SubmitOutcome } from "@okfit/engine";
+import { isTopic } from "@okfit/engine";
 import { Option, Schema } from "effect";
+import type { SettleView } from "./settle.js";
+import { SettledStep, settledStepLines, settledStepRow } from "./settle.js";
 import { oneLine } from "./text.js";
 
 /** Every outcome word the JSON envelope carries. */
 const OutcomeName = Schema.Literals([
 	"submitted",
+	"updated",
 	"already-open",
 	"held",
 	"nothing-to-submit",
@@ -24,6 +28,8 @@ const OutcomeName = Schema.Literals([
  * nothing-to-submit left in place because they sit outside every bundle the consumer may write, present only when
  * there are some, `overwritten_generated` for the generated files whose local content a move replaced, `checkout_kept_by` with `remediation` when such paths kept the checkout from moving, and on a
  * nothing-to-submit, `already_on` with `remediation` when the followed branch already holds the checkout's edits).
+ * On any outcome, `settled` says what the settle step a submit runs first did to the checkout (it lands merged and
+ * withdraws closed pull requests); absent when it did nothing.
  *
  * @public
  */
@@ -52,6 +58,10 @@ export const SubmitRow = Schema.Struct({
 	/** On a nothing-to-submit: the followed branch that already holds the checkout's edits, and their paths. */
 	already_on: Schema.optionalKey(Schema.Struct({ branch: Schema.String, paths: Schema.Array(Schema.String) })),
 	waiting_on_approval: Schema.optionalKey(Schema.Boolean),
+	/** On a held change that waits behind an entry settle marked needs-resolution: that entry's topic, which a submit of it resolves. */
+	resolve_topic: Schema.optionalKey(Schema.String),
+	/** What the settle step a submit runs first did to the checkout; absent when it did nothing. */
+	settled: Schema.optionalKey(SettledStep),
 });
 /** @public */
 export type SubmitRow = typeof SubmitRow.Type;
@@ -111,6 +121,17 @@ const alreadyOnOf = (outcome: Nothing) =>
 const keptOf = (outcome: Submitted) =>
 	outcome.keptBy.length === 0 ? {} : { checkout_kept_by: outcome.keptBy, remediation: keptRemediation(outcome) };
 
+type Held = Extract<SubmitOutcome, { readonly _tag: "Held" }>;
+
+/** A held change's `resolveTopic`, only when it is a topic: it is read from the in-flight record. */
+const resolveTopicOf = (outcome: Held): string | undefined =>
+	outcome.resolveTopic !== undefined && isTopic(outcome.resolveTopic) ? outcome.resolveTopic : undefined;
+
+const resolveTopicRow = (outcome: Held) => {
+	const topic = resolveTopicOf(outcome);
+	return topic === undefined ? {} : { resolve_topic: topic };
+};
+
 const rowOf = (outcome: SubmitOutcome): SubmitRow => {
 	const checkout = outcome.checkout;
 	switch (outcome._tag) {
@@ -132,10 +153,24 @@ const rowOf = (outcome: SubmitOutcome): SubmitRow => {
 				...(outcome.overwrittenGenerated.length === 0 ? {} : { overwritten_generated: outcome.overwrittenGenerated }),
 			};
 		}
+		case "Updated":
+			return {
+				checkout,
+				outcome: "updated",
+				pr: { number: outcome.pr },
+				branch: outcome.branch,
+				paths: outcome.paths,
+				checkout_moved: outcome.checkoutMoved,
+			};
 		case "AlreadyOpen":
 			return { checkout, outcome: "already-open", pr: { number: outcome.pr } };
 		case "Held":
-			return { checkout, outcome: "held", pr: { number: outcome.behind } };
+			return {
+				checkout,
+				outcome: "held",
+				pr: { number: outcome.behind },
+				...resolveTopicRow(outcome),
+			};
 		case "NothingToSubmit":
 			return { checkout, outcome: "nothing-to-submit", ...notCarriedOf(outcome.notCarried), ...alreadyOnOf(outcome) };
 		case "Refused":
@@ -158,10 +193,14 @@ const rowOf = (outcome: SubmitOutcome): SubmitRow => {
 export const submitEnvelope = (
 	outcomes: ReadonlyArray<SubmitOutcome>,
 	pathOf: (checkout: string) => string | undefined = () => undefined,
+	view: SettleView = {},
 ): SubmitEnvelope => ({
 	schema: "okfit.bundles.submit/1",
 	outcomes: outcomes.map((outcome) => {
-		const row = rowOf(outcome);
+		const row = {
+			...rowOf(outcome),
+			...(outcome.settled === undefined ? {} : { settled: settledStepRow(outcome.checkout, outcome.settled, view) }),
+		};
 		const path = pathOf(outcome.checkout);
 		return path === undefined ? row : { ...row, path };
 	}),
@@ -185,25 +224,43 @@ export const submitExitCode = (outcomes: ReadonlyArray<SubmitOutcome>): 0 | 1 | 
 const shortSha = (sha: string): string => sha.slice(0, 12);
 
 /**
- * One line per checkout. Every value from git or GitHub passes through `oneLine`.
+ * One line per checkout, then, under it, what the settle step a submit runs first did to that checkout (the settle
+ * report's lines). Every value from git or GitHub passes through `oneLine`.
  *
  * @public
  */
-export const humanSubmit = (outcomes: ReadonlyArray<SubmitOutcome>): ReadonlyArray<string> =>
-	outcomes.map((outcome) => {
-		const line = humanLine(outcome);
-		const left = outcome._tag === "Submitted" || outcome._tag === "NothingToSubmit" ? outcome.notCarried : [];
-		const replaced = outcome._tag === "Submitted" ? outcome.overwrittenGenerated : [];
-		return [
-			line,
-			...(left.length === 0
-				? []
-				: [`left in place (outside the bundles okfit may write): ${left.map(oneLine).join(", ")}`]),
-			...(replaced.length === 0
-				? []
-				: [`local generated files replaced by the regenerated ones: ${replaced.map(oneLine).join(", ")}`]),
-		].join("; ");
-	});
+export const humanSubmit = (outcomes: ReadonlyArray<SubmitOutcome>, view: SettleView = {}): ReadonlyArray<string> =>
+	outcomes.flatMap((outcome) => [
+		submitLine(outcome),
+		...(outcome.settled === undefined ? [] : settledStepLines(outcome.checkout, outcome.settled, view)),
+	]);
+
+/** A checkout's own submit line. */
+const submitLine = (outcome: SubmitOutcome): string => {
+	const line = humanLine(outcome);
+	const left = outcome._tag === "Submitted" || outcome._tag === "NothingToSubmit" ? outcome.notCarried : [];
+	const replaced = outcome._tag === "Submitted" ? outcome.overwrittenGenerated : [];
+	return [
+		line,
+		...(left.length === 0
+			? []
+			: [`left in place (outside the bundles okfit may write): ${left.map(oneLine).join(", ")}`]),
+		...(replaced.length === 0
+			? []
+			: [`local generated files replaced by the regenerated ones: ${replaced.map(oneLine).join(", ")}`]),
+	].join("; ");
+};
+
+/** What to do about the refusals the settle step added: okfit's own text, by code. */
+const REFUSAL_HINTS: Readonly<Partial<Record<string, (checkout: string) => string>>> = {
+	busy: () => "run it again once the other okfit run is done",
+	unsettled: (checkout) => `run okfit bundles settle ${checkout}`,
+	"unresolved-conflict": () => "resolve the conflict markers in those files, then submit again",
+	"foreign-commit": (checkout) =>
+		`a person pushed to the pull request's branch and okfit will not overwrite it: resolve it by hand, or okfit bundles settle ${checkout} --drop <topic>`,
+	"in-merge-queue": () => "the pull request is in the merge queue; submit again once it merges",
+	"pull-request-not-open": (checkout) => `run okfit bundles settle ${checkout} to land or withdraw it`,
+};
 
 const humanLine = (outcome: SubmitOutcome): string => {
 	const name = oneLine(outcome.checkout);
@@ -222,17 +279,30 @@ const humanLine = (outcome: SubmitOutcome): string => {
 			}
 			return `${name}: pushed ${shortSha(oneLine(outcome.pushed))} to ${oneLine(outcome.branch)} (${files})${left}`;
 		}
+		case "Updated": {
+			const files = `${outcome.paths.length} file${outcome.paths.length === 1 ? "" : "s"}`;
+			const left = outcome.checkoutMoved
+				? ""
+				: `; the pull request was updated but the checkout was left as it is: the next okfit bundles settle ${name} finishes it`;
+			return `${name}: updated #${outcome.pr} on ${oneLine(outcome.branch)} (${files})${left}`;
+		}
 		case "AlreadyOpen":
 			return `${name}: already open as #${outcome.pr}`;
-		case "Held":
-			return `${name}: held behind #${outcome.behind} (one change in flight at a time; submit again once it is merged)`;
+		case "Held": {
+			const topic = resolveTopicOf(outcome);
+			return topic === undefined
+				? `${name}: held behind #${outcome.behind} (one change in flight at a time; submit again once it is merged)`
+				: `${name}: held behind #${outcome.behind} (its change needs resolving: edit its files, then okfit bundles submit ${name} --topic ${topic} --title "<text>")`;
+		}
 		case "NothingToSubmit":
 			return Option.match(outcome.alreadyOn, {
 				onNone: () => `${name}: nothing to submit`,
 				onSome: (on) => `${name}: nothing to submit (${mergedRemediation(on)})`,
 			});
-		case "Refused":
-			return `${name}: refused (${outcome.code}): ${oneLine(outcome.message)}`;
+		case "Refused": {
+			const hint = REFUSAL_HINTS[outcome.code]?.(name);
+			return `${name}: refused (${outcome.code}): ${oneLine(outcome.message)}${hint === undefined ? "" : `; ${hint}`}`;
+		}
 		case "Conflict":
 			return outcome.paths.length === 0
 				? `${name}: conflict: the remote branch moved while okfit pushed, so nothing was pushed; submit again later`

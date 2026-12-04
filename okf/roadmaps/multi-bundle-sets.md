@@ -1,7 +1,7 @@
 ---
 type: Roadmap
 title: Several bundles, mounted bundles and visibility
-description: "The epic that lets okfit work on more than one bundle and on a bundle in another repository: slice 1 (the bundle set, the local config and named references), slice 2 (mounts), the access guard hook and okfit bundles submit (with its agent step), pieces 1 and 2 of slice 3, are built, unreleased; settle, front ends and plugin routers, the separate action repository, and code in another repository remain."
+description: "The epic that lets okfit work on more than one bundle and on a bundle in another repository: slice 1 (the bundle set, the local config and named references), slice 2 (mounts), the access guard hook and okfit bundles submit (with its agent step), pieces 1 and 2 of slice 3, are built, and okfit bundles settle, piece 3, is built on its branch and not yet merged or released; front ends and plugin routers, the separate action repository, and code in another repository remain."
 status: draft
 x-okfit-gate: A code repository mounts two bundles from a private knowledge repository, an agent reads both and writes to the one it is allowed to, okfit validate reports on each bundle and on the references between them, and the same repository checked out without the mounts still works.
 stale_after: 2027-02-27T00:00:00Z
@@ -17,10 +17,10 @@ sources:
     title: The bundle set model slice 1 built.
 generated:
   by: okfit/claude-code
-  at: 2026-12-02T22:45:28Z
+  at: 2026-12-03T22:31:31Z
 x-okfit-integrity:
   generated:
-    body: 16486c5ef8b00122
+    body: 83f89299ad7cdfe7
 ---
 
 # Several bundles, mounted bundles and visibility
@@ -66,9 +66,9 @@ Still open from slice 1: the dogfood step, adding the sandbox knowledge reposito
 as a hand-made submodule of this repository and validating it from its root config,
 waits on the repository being created.
 
-## Slice 2: mounts (built, not yet released)
+## Slice 2: mounts (built and released)
 
-Delivered on `feat/bundle-mounts`; the release is held with slice 1 (issue 447).
+Delivered on `feat/bundle-mounts` and released with `@okfit/cli` 0.19.0 (issue 447).
 `okfit bundles` lists each declared checkout and where it stands and changes
 nothing (offline unless `--fetch`). `bundles mount` makes a managed checkout
 present (a submodule add or init, or a clone kept out of history through
@@ -99,19 +99,29 @@ submodules.
 
 Slice 3 is three pieces, each with its own design.
 
-1. **The access guard hook (built, unreleased; issue 448).** A `PreToolUse` hook
+1. **The access guard hook (built; issue 448).** A `PreToolUse` hook
    denies a write into a read-only checkout before it lands, for `Write`, `Edit`
    and shell commands that read as writes. See [A PreToolUse guard denies agent
    writes into a read-only checkout](../decisions/access-guard-hook.md); it sits
    beside [the PostToolUse hook's scope](../decisions/posttooluse-hook-scope.md).
-2. **`okfit bundles submit`** and the `[contribute]` flows (built, awaiting release with piece 3;
+2. **`okfit bundles submit`** and the `[contribute]` flows (built and released;
    issue 451): the engine, the CLI, a session-start line that reports
    each writable checkout's rules, a `Stop` reminder of unsubmitted edits and the
    `okf-finalize` skill's submit step. See [`okfit
    bundles submit` carries a checkout's edits to its knowledge repository by the
    flow it declares](../decisions/bundles-submit-flow.md).
-3. **`settle`**, the generated-file auto-resolution and the monitor that runs it
-   (not built).
+3. **`okfit bundles settle`** and the hooks and monitor that run it (built on its
+   branch, not yet merged or released): it lands a merged pull request and returns
+   the checkout to its followed branch, withdraws a closed one as a saved patch,
+   rebuilds a conflicting one on the new base and pushes it under a lease, asks
+   for auto-merge again after a dequeue, and marks a real conflict or a failed
+   required check `needs-resolution` for the agent, who fixes the files and
+   submits the same topic. Session start runs it on every host, a Claude Code
+   monitor polls its remote half, and `submit` runs a foreground settle first for
+   a pull-request checkout with something in flight. See [`okfit bundles
+   settle` follows each submitted pull
+   request](../decisions/bundles-settle-flow.md); its known limits are in that
+   Decision.
 
 ## Slice 4: front ends and plugin routers
 
@@ -139,8 +149,8 @@ written form and the present or absent checks.
 - MCP, the language server and the VS Code extension serve one bundle ([limitation](../limitations/single-bundle-front-ends.md)).
 - `stale --verify`, batch `verify`, the interactive picker and `sync --publication`
   act on one bundle and need `--bundle` when several are present ([limitation](../limitations/one-bundle-commands.md)).
-- `[contribute]` is acted on only by `okfit bundles submit`, and a checkout's
-  `kind` only by `mount`, `update` and `submit`; the knowledge repository's
+- `[contribute]` is acted on only by `okfit bundles submit` and `okfit bundles settle`,
+  and a checkout's `kind` only by `mount`, `update` and `submit`; the knowledge repository's
   `[contribute]` does not narrow a bundle's access.
 - The engine's writers keep `entry` optional, so a direct engine caller that omits
   it is not guarded; every CLI path passes it.

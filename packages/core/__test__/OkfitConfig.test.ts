@@ -543,6 +543,20 @@ path = "kit"
 		assert.throws(() => decodeConfig({ submit: { sign: "yes" } }), /sign/);
 	});
 
+	it("decodes [settle] sign_in_background = false and leaves it absent by default", () => {
+		assert.deepStrictEqual(decodeConfig({ settle: { sign_in_background: false } }).settle, {
+			sign_in_background: false,
+		});
+		assert.deepStrictEqual(decodeConfig({ settle: {} }).settle, {});
+		// absent means true: the table is not in the defaults, so a reader treats undefined as true
+		assert.isUndefined(OkfitConfig.DEFAULTS.settle);
+		assert.isUndefined(decodeConfig({}).settle);
+	});
+
+	it('rejects [settle] sign_in_background = "no"', () => {
+		assert.throws(() => decodeConfig({ settle: { sign_in_background: "no" } }), /sign_in_background/);
+	});
+
 	it("rejects a repo that does not normalise, at the top level, in a checkout and in a reference", () => {
 		assert.throws(() => decodeConfig({ repo: "not a repo" }), /not a repo/);
 		assert.throws(() => decodeConfig({ checkouts: { kit: { repo: "nonsense", path: "x" } } }), /nonsense/);

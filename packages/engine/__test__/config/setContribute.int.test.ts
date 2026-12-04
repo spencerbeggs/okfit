@@ -114,4 +114,24 @@ describe("resolveBundleSet: a checkout's [contribute]", () => {
 			}),
 		),
 	);
+
+	it.effect("[settle] in a mounted bundle's own config is config-misplaced-key and is not read", () =>
+		withDir("okfit-contribute-", (dir) =>
+			Effect.gen(function* () {
+				yield* writeTree(dir, {
+					"okfit.toml": '[bundles.mm]\npath = "mm"\n',
+					"mm/okfit.toml": '[bundle]\npath = "."\n\n[settle]\nsign_in_background = false\n',
+				});
+				const set = yield* setAt(dir);
+				const entry = set.bundles.find((b) => b.name === "mm");
+				assert.deepStrictEqual(
+					entry?.issues.map((i) => i.code),
+					["config-misplaced-key"],
+				);
+				assert.include(entry?.issues[0]?.message ?? "", "settle");
+				assert.isUndefined(entry?.config.settle);
+				assert.isUndefined(set.config.settle);
+			}),
+		),
+	);
 });

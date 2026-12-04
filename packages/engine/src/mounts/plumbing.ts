@@ -217,7 +217,13 @@ export class MountGitError extends Schema.TaggedError<MountGitError>()("MountGit
  * The mode also gives every `fetch` and `pull` no recursion into the mounted repository's OWN submodules (whose config okfit
  * never inspected); the fetch below states it explicitly too.
  */
-const inCheckout = Git.withRunOptions({ untrusted: { reuse: "scope" } });
+const inCheckout = Git.withRunOptions({
+	untrusted: { reuse: "scope" },
+	// The checkout's own replace refs and grafts file must not substitute a commit under what the plumbing reads.
+	env: { GIT_NO_REPLACE_OBJECTS: "1", GIT_GRAFT_FILE: "/nonexistent/okfit-no-grafts" },
+	// A forged commit-graph file must not answer for a commit's parents.
+	config: { "core.commitGraph": "false" },
+});
 
 /** The gitlink stage runs in the consumer's repository but touches the nested one: no hook and no fsmonitor of either. */
 const stagingOnly = Git.withRunOptions({ config: { "core.hooksPath": "/dev/null", "core.fsmonitor": "false" } });
@@ -1110,7 +1116,8 @@ const make = Effect.gen(function* () {
 			if (now.ahead > 0) return yield* skip("ahead");
 			const moves = now.behind > 0;
 			if (moves) {
-				const merged = yield* git.mergeFastForward(spec.path, `origin/${following.success}`).pipe(
+				// By its full name: git's lookup of a short `origin/<branch>` ranks a planted `refs/tags/origin/<branch>` higher.
+				const merged = yield* git.mergeFastForward(spec.path, `refs/remotes/origin/${following.success}`).pipe(
 					inCheckout,
 					Effect.map(() => ({ stop: false }) as const),
 					Effect.catchTag("FastForwardRefusedError", () =>

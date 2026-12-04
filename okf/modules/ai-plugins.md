@@ -9,10 +9,10 @@ tags:
   - architecture
 generated:
   by: okfit/claude-code
-  at: 2026-12-02T22:45:28Z
+  at: 2026-12-03T22:31:31Z
 x-okfit-integrity:
   generated:
-    body: b446b4238c92f581
+    body: 3a09fed707f778d1
 ---
 
 # AI Plugins
@@ -73,12 +73,13 @@ nothing). The guard's logic is TypeScript under `plugin/src/guard/`
 `hooks/pre-tool-use/guard.mjs`, through the package's `build:hooks` script. The
 same build writes `hooks/post-tool-use/write-targets.mjs` (the validate hook's
 shell reader, from `plugin/src/validate/`) and `hooks/stop/remind.mjs` (from
-`plugin/src/stop/`), each with a `<name>.mjs.LICENSES.txt` beside it listing the
+`plugin/src/stop/`) and `monitors/settle.mjs` (the settle monitor, from
+`plugin/src/settle-monitor/`; the Claude build ships it through `claude.files`), each with a `<name>.mjs.LICENSES.txt` beside it listing the
 licences of the third-party packages inlined into it; `OKFIT_HOOKS_OUT` moves the
-output root for the test helper. The
+output root (the plugin root by default) for the test helper. The
 root `plugin:build` and `plugin:check` run `build:hooks` before `pluginfinity`,
 and pluginfinity copies the whole `hooks/` tree, which is how `guard.mjs` reaches
-`plugin/builds` (the config has no `files` entry for it). `guard.mjs` under
+`plugin/builds` (the guard needs no `files` entry, since the whole `hooks/` tree ships; the monitor bundle lives outside `hooks/`, so the Claude build lists it under `claude.files`). `guard.mjs` under
 `plugin/hooks` is git-ignored; its copies under
 `plugin/builds` are committed like the rest of that directory. The build checks
 the bundle against 512000 bytes (it is 488 KB), so an import that drags in all of
@@ -152,6 +153,22 @@ for a bundle edited in a writable mounted checkout and reports each outcome, and
 `Stop` hook reminds an agent of unsubmitted knowledge edits ([Agent plugin hooks
 contract](../interfaces/plugin-hooks-contract.md); [the submit
 Decision](../decisions/bundles-submit-flow.md)).
+
+Settle reaches the agent three ways, all through `okfit bundles settle` and none
+printing text the knowledge repository controls. Session start runs it (a
+foreground run for source `startup`, `--remote-only` for every other source, under
+an 8-second bound) and adds one fixed-text line per checkout that needs the agent
+or whose pull request landed or was withdrawn.
+The `Stop` reminder, which stays off the network, also names an entry settle marked
+`needs-resolution` whose conflicted paths no longer hold more marker lines than
+their baseline (resolved, not yet submitted) and an unfinished checkout move. The
+settle monitor (`monitors/settle.sh` launching `monitors/settle.mjs`, Claude build
+only; Copilot has no monitors and the hooks cover it) polls `--remote-only` while a
+record holds an entry or a retired commit and prints one fixed-text line per change
+of state (a repair, a needed resolution, a failure, a wait for review, or work for a foreground run). The bundled script never runs git; its launcher runs `git rev-parse
+--show-toplevel` once at start, only when `CLAUDE_PROJECT_DIR` is unset. The
+`okf-finalize` skill says what to do with a `needs-resolution` or `needs-foreground`
+outcome. See [the settle Decision](../decisions/bundles-settle-flow.md).
 
 ## Distribution, MCP and LSP
 

@@ -249,25 +249,43 @@ export { BundleSession } from "./session/BundleSession.js";
 export { conceptFor } from "./session/concept.js";
 export type { DiagnosticsByFile } from "./session/diff.js";
 export { withFallbackRange } from "./session/range.js";
+export type {
+	SettleMode,
+	SettleNext,
+	SettleOptions,
+	SettleOutcome,
+	SettleRefusalCode,
+	SettleReport,
+} from "./settle/index.js";
+export { REASONS, REASON_NEXT, settleCheckouts, settleNext, signInBackground } from "./settle/index.js";
 export type { StaleRunOptions, StaleRunResult } from "./stale/run.js";
 export { runStale } from "./stale/run.js";
 export type {
 	CheckoutEdits,
+	ConflictedPath,
 	ContributionRulesOptions,
+	HeadChecks,
 	InFlightEntry,
+	InFlightFile,
+	InFlightState,
 	PullRequestStanding,
 	PullRequestState,
+	RetiredCommit,
 	RulesCheck,
 	RulesMismatch,
 	RulesSummary,
+	SettleStanding,
 	Signing,
 	SubmitOptions,
 	SubmitOutcome,
+	SubmitOutcomeOf,
 	SubmitPolicy,
+	SubmitSettled,
 	TreeFinding,
 	TreeVerdict,
 } from "./submit/index.js";
 export {
+	CheckoutLockProcess,
 	InFlightRecord,
 	InFlightRecordError,
 	ReplayConflict,

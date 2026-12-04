@@ -36,12 +36,28 @@ export interface CheckoutEdits {
  * Every git call in a checkout or a worktree of it runs here: the checkout is another repository's content, so the
  * kit's untrusted mode, its discovery read once per wrapped segment. `GIT_NO_LAZY_FETCH` keeps a read over a missing
  * object from fetching it through a promisor remote (the allow-list already refuses one; this is the second wall).
+ * `GIT_NO_REPLACE_OBJECTS` and a `GIT_GRAFT_FILE` naming a file that does not exist stop the checkout's own
+ * `refs/replace/*` and `.git/info/grafts` from substituting a commit (its tree, or its parents) under a worktree, a
+ * write-tree or an ancestry check, and `core.commitGraph=false` stops a forged `commit-graph` file from answering for
+ * a commit's parents: the kit's untrusted mode does none of these.
  *
  * @internal
  */
-export const inCheckout = Git.withRunOptions({ untrusted: { reuse: "scope" }, env: { GIT_NO_LAZY_FETCH: "1" } });
+export const inCheckout = Git.withRunOptions({
+	untrusted: { reuse: "scope" },
+	env: { GIT_NO_LAZY_FETCH: "1", GIT_NO_REPLACE_OBJECTS: "1", GIT_GRAFT_FILE: "/nonexistent/okfit-no-grafts" },
+	config: { "core.commitGraph": "false" },
+});
 
 const GENERATED = new Set(["index.md", "log.md"]);
+
+/**
+ * A full object id, SHA-1 or SHA-256: the only commit name okfit hands git near a checkout besides a full ref, so a
+ * ref the checkout plants under a shorter name git's lookup ranks higher can never answer for it.
+ *
+ * @internal
+ */
+export const OBJECT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 
 const posix = (path: string): string => (sep === "/" ? path : path.split(sep).join("/"));
 
@@ -156,8 +172,13 @@ export class ReplayConflict extends Schema.TaggedError<ReplayConflict>()("Replay
 	}
 }
 
-/** A key from the checkout's config, safe to print: its control characters (a terminal escape, a newline) as `?`. */
-const printable = (text: string): string => [...text].map((char) => (CONTROL.test(char) ? "?" : char)).join("");
+/**
+ * Text read from a checkout (a config key, a path), safe to print: its control characters (a terminal escape, a
+ * newline) as `?`.
+ *
+ * @internal
+ */
+export const printable = (text: string): string => [...text].map((char) => (CONTROL.test(char) ? "?" : char)).join("");
 
 /**
  * The `untrusted-config` refusal's message: the refused keys, printable, never their values.
@@ -167,7 +188,8 @@ const printable = (text: string): string => [...text].map((char) => (CONTROL.tes
 export const untrustedConfigMessage = (keys: ReadonlyArray<string>): string =>
 	`the checkout's own git config sets ${keys.map(printable).join(", ")}, which okfit will not run git under`;
 
-const untrustedConfigError = (checkout: Pick<CheckoutEntry, "path">, keys: ReadonlyArray<string>) =>
+/** @internal */
+export const untrustedConfigError = (checkout: Pick<CheckoutEntry, "path">, keys: ReadonlyArray<string>) =>
 	new MountGitError({ checkout: checkout.path, operation: "untrusted-config", message: untrustedConfigMessage(keys) });
 
 /**
@@ -178,6 +200,58 @@ const untrustedConfig = (checkout: Pick<CheckoutEntry, "path">, cause: unknown):
 	const keys = refusedRepositoryKeys(cause);
 	return keys === undefined ? undefined : untrustedConfigError(checkout, keys);
 };
+
+/**
+ * The checkout's working tree against `edits.head`, restricted to `edits.paths`: what a replay carries. The checkout's
+ * `HEAD` must still be `edits.head` ({@link ReplayConflict} with no paths otherwise), and an untracked repository among
+ * the edits is refused. The caller has already checked the checkout's config and opened the `inCheckout` scope.
+ */
+const patchOfEdits = (
+	checkout: CheckoutEntry,
+	edits: CheckoutEdits,
+	fail: (operation: string) => (cause: { readonly message: string }) => MountGitError,
+) =>
+	Effect.gen(function* () {
+		const git = yield* Git;
+		const dir = checkout.real ?? checkout.path;
+		const head = yield* git.revParse(dir, "HEAD").pipe(Effect.mapError(fail("replay-head")));
+		if (head !== edits.head) return yield* new ReplayConflict({ checkout: checkout.path, paths: [] });
+		const nested = edits.paths.filter((entry) => entry.endsWith("/"));
+		if (nested.length > 0) {
+			return yield* new MountGitError({
+				checkout: checkout.path,
+				operation: "replay-nested",
+				message: `${nested.map((entry) => entry.slice(0, -1)).join(", ")} is a git repository of its own inside the checkout; its files cannot be carried`,
+			});
+		}
+		const carried = new Set(edits.paths);
+		const changed = yield* git
+			.workingChanges(dir, { relative: true, renames: false })
+			.pipe(Effect.mapError(fail("replay-edits")));
+		const exclude = changed
+			.filter((entry) => !carried.has(entry))
+			.map((entry) => escapePattern(entry.replace(/\/$/, "")));
+		return yield* git.workTreePatch(dir, edits.head, { exclude }).pipe(Effect.mapError(fail("replay-patch")));
+	});
+
+/**
+ * A checkout's edits as the patch a replay carries ({@link withReplayTree}'s), without a worktree: the checkout's own
+ * config must pass the mount plumbing's allow-list first, then the same `HEAD` check, nested-repository refusal and
+ * work-tree patch restricted to `edits.paths`. Every git call runs in the kit's untrusted mode.
+ *
+ * @internal
+ */
+export const editsPatch = (
+	checkout: CheckoutEntry,
+	edits: CheckoutEdits,
+): Effect.Effect<Uint8Array, ReplayConflict | MountGitError, Git> =>
+	Effect.gen(function* () {
+		const dir = checkout.real ?? checkout.path;
+		const fail = (operation: string) => failWith(checkout, dir, "", operation);
+		const refused = yield* refusedConfigKeys(dir).pipe(Effect.mapError(fail("config-list")));
+		if (refused.length > 0) return yield* untrustedConfigError(checkout, refused);
+		return yield* patchOfEdits(checkout, edits, fail);
+	}).pipe(inCheckout);
 
 /**
  * Carries a checkout's edits into a temporary git worktree at `origin/<followed branch>` and runs `use` there.
@@ -191,8 +265,11 @@ const untrustedConfig = (checkout: Pick<CheckoutEntry, "path">, cause: unknown):
  * working tree against `edits.head` restricted to `edits.paths`, so a generated file, or anything written after the
  * edits were read, is never carried; the followed branch (`CheckoutEntry.branch`, else the remote's default, as
  * `MountPlumbing` resolves it) is fetched from the checkout's `origin` URL as written; the worktree is added in a
- * temporary directory outside the checkout on a new local branch `branch` and the patch applied three-way (a
- * conflict, or a patch that does not apply, is {@link ReplayConflict} naming the paths, and `use` never runs).
+ * temporary directory outside the checkout on a new local branch `branch` at the commit the fetch wrote to
+ * `refs/remotes/origin/<followed>`, read by that full name (never `origin/<followed>`, which a ref the checkout plants as
+ * `refs/tags/origin/<followed>` or `refs/heads/origin/<followed>` would answer for), and the patch applied three-way (a
+ * conflict, or a patch that does not apply, is {@link ReplayConflict} naming the paths, and `use` never runs). `use`
+ * is handed the worktree's directory and that base commit's object id.
  *
  * `branch` must not exist yet in the checkout (`MountGitError` `branch-exists`). `git worktree add` prunes the
  * checkout's stale `.git/worktrees/*` entries (worktrees whose directory is gone), as git always does.
@@ -207,9 +284,65 @@ export const withReplayTree = <A, E, R>(
 	checkout: CheckoutEntry,
 	edits: CheckoutEdits,
 	branch: string,
-	use: (tree: string) => Effect.Effect<A, E, R>,
+	use: (tree: string, base: string) => Effect.Effect<A, E, R>,
 ): Effect.Effect<A, E | ReplayConflict | MountGitError, R | Git | FileSystem.FileSystem | Path.Path> =>
-	Effect.gen(function* () {
+	inTemporaryTree(checkout, edits, branch, use);
+
+/**
+ * The same temporary worktree as {@link withReplayTree}, built at `origin/<followed branch>` with nothing carried: the
+ * checkout's working tree is never read (no `HEAD` comparison, no listing of its changes, no work-tree patch), so only
+ * what `use` writes is in the tree. Same allow-list gate, fetch, cleanup and `branch-exists` rule.
+ *
+ * @internal
+ */
+export const withBaseTree = <A, E, R>(
+	checkout: CheckoutEntry,
+	branch: string,
+	use: (tree: string, base: string) => Effect.Effect<A, E, R>,
+): Effect.Effect<A, E | MountGitError, R | Git | FileSystem.FileSystem | Path.Path> =>
+	// Nothing is carried, so the prepare step cannot conflict (it dies on one, below); `use` keeps its own errors.
+	inTemporaryTree(checkout, undefined, branch, use);
+
+/**
+ * The same temporary worktree as {@link withBaseTree}, built at `at`, a commit okfit already holds by its object id,
+ * with no network call: no remote is read and nothing is fetched. Same allow-list gate first, same `branch-exists` rule
+ * and cleanup; `at` must be a full object id ({@link OBJECT_ID}) that names a commit, else `MountGitError` `base`.
+ *
+ * @internal
+ */
+export const withTreeAt = <A, E, R>(
+	checkout: CheckoutEntry,
+	at: string,
+	branch: string,
+	use: (tree: string, base: string) => Effect.Effect<A, E, R>,
+): Effect.Effect<A, E | MountGitError, R | Git | FileSystem.FileSystem | Path.Path> =>
+	inTemporaryTree(checkout, undefined, branch, use, at);
+
+/**
+ * The worktree every entry point shares: with `edits` the work-tree patch is carried (and may conflict), without it
+ * nothing is. With `at` the tree is built at that commit and nothing is fetched.
+ */
+function inTemporaryTree<A, E, R>(
+	checkout: CheckoutEntry,
+	edits: CheckoutEdits,
+	branch: string,
+	use: (tree: string, base: string) => Effect.Effect<A, E, R>,
+): Effect.Effect<A, E | ReplayConflict | MountGitError, R | Git | FileSystem.FileSystem | Path.Path>;
+function inTemporaryTree<A, E, R>(
+	checkout: CheckoutEntry,
+	edits: undefined,
+	branch: string,
+	use: (tree: string, base: string) => Effect.Effect<A, E, R>,
+	at?: string,
+): Effect.Effect<A, E | MountGitError, R | Git | FileSystem.FileSystem | Path.Path>;
+function inTemporaryTree<A, E, R>(
+	checkout: CheckoutEntry,
+	edits: CheckoutEdits | undefined,
+	branch: string,
+	use: (tree: string, base: string) => Effect.Effect<A, E, R>,
+	at?: string,
+): Effect.Effect<A, E | ReplayConflict | MountGitError, R | Git | FileSystem.FileSystem | Path.Path> {
+	return Effect.gen(function* () {
 		const git = yield* Git;
 		const fs = yield* FileSystem.FileSystem;
 		const path = yield* Path.Path;
@@ -231,58 +364,63 @@ export const withReplayTree = <A, E, R>(
 			// here, while it is still inert. A driver or filter in the user's own global or system config is theirs to run.
 			const refused = yield* refusedConfigKeys(dir).pipe(Effect.mapError(fail("config-list")));
 			if (refused.length > 0) return yield* untrustedConfigError(checkout, refused);
-			const head = yield* git.revParse(dir, "HEAD").pipe(Effect.mapError(fail("replay-head")));
-			if (head !== edits.head) return yield* new ReplayConflict({ checkout: checkout.path, paths: [] });
-			const nested = edits.paths.filter((entry) => entry.endsWith("/"));
-			if (nested.length > 0) {
-				return yield* refuse(
-					"replay-nested",
-					`${nested.map((entry) => entry.slice(0, -1)).join(", ")} is a git repository of its own inside the checkout; its files cannot be carried`,
-				);
-			}
-			const carried = new Set(edits.paths);
-			const changed = yield* git
-				.workingChanges(dir, { relative: true, renames: false })
-				.pipe(Effect.mapError(fail("replay-edits")));
-			const exclude = changed
-				.filter((entry) => !carried.has(entry))
-				.map((entry) => escapePattern(entry.replace(/\/$/, "")));
-			const patch = yield* git.workTreePatch(dir, edits.head, { exclude }).pipe(Effect.mapError(fail("replay-patch")));
+			const patch = edits === undefined ? undefined : yield* patchOfEdits(checkout, edits, fail);
 
-			const url = yield* git.remoteUrl(dir, { asWritten: true }).pipe(Effect.mapError(fail("remote-url")));
-			if (Option.isNone(url)) return yield* refuse("remote-url", "the checkout has no origin remote");
-			const followed = Option.isSome(checkout.branch)
-				? checkout.branch.value
-				: yield* followedDefault(dir, url.value).pipe(Effect.mapError(fail("follow-state")));
-			if (followed === "") return yield* refuse("follow-state", "the remote names no default branch to follow");
-			// A name from config or from the remote's own HEAD goes into a refspec: it must be a plain branch name.
-			if (!GitRef.isBranchName(followed))
-				return yield* refuse("follow-state", "the followed branch is not a valid branch name");
-			yield* git
-				.fetch(dir, {
-					remote: url.value,
-					ref: `+refs/heads/${followed}:refs/remotes/origin/${followed}`,
-					recurseSubmodules: false,
-				})
-				.pipe(
-					Effect.mapError((error) =>
-						error._tag === "UnknownRefError"
-							? refuse("fetch", `the branch "${followed}" no longer exists on the remote`)
-							: fail("fetch")(error),
-					),
-				);
+			const branchFree = Effect.gen(function* () {
+				if (yield* git.refExists(dir, `refs/heads/${branch}`).pipe(Effect.mapError(fail("branch-exists")))) {
+					return yield* refuse(
+						"branch-exists",
+						`the checkout already has a local branch "${branch}"; delete it or pick another topic`,
+					);
+				}
+			});
+			const tip =
+				at !== undefined
+					? yield* Effect.gen(function* () {
+							// A commit okfit already resolved, named only by its object id, never by a ref.
+							if (!OBJECT_ID.test(at)) return yield* refuse("base", "the base is not an object id");
+							const commit = yield* git.revParse(dir, `${at}^{commit}`).pipe(Effect.mapError(fail("base")));
+							if (commit !== at) return yield* refuse("base", "the base is not a commit");
+							yield* branchFree;
+							return at;
+						})
+					: yield* Effect.gen(function* () {
+							const url = yield* git.remoteUrl(dir, { asWritten: true }).pipe(Effect.mapError(fail("remote-url")));
+							if (Option.isNone(url)) return yield* refuse("remote-url", "the checkout has no origin remote");
+							const followed = Option.isSome(checkout.branch)
+								? checkout.branch.value
+								: yield* followedDefault(dir, url.value).pipe(Effect.mapError(fail("follow-state")));
+							if (followed === "") return yield* refuse("follow-state", "the remote names no default branch to follow");
+							// A name from config or from the remote's own HEAD goes into a refspec: it must be a plain branch name.
+							if (!GitRef.isBranchName(followed))
+								return yield* refuse("follow-state", "the followed branch is not a valid branch name");
+							yield* git
+								.fetch(dir, {
+									remote: url.value,
+									ref: `+refs/heads/${followed}:refs/remotes/origin/${followed}`,
+									recurseSubmodules: false,
+								})
+								.pipe(
+									Effect.mapError((error) =>
+										error._tag === "UnknownRefError"
+											? refuse("fetch", `the branch "${followed}" no longer exists on the remote`)
+											: fail("fetch")(error),
+									),
+								);
+							yield* branchFree;
 
-			if (yield* git.refExists(dir, `refs/heads/${branch}`).pipe(Effect.mapError(fail("branch-exists")))) {
-				return yield* refuse(
-					"branch-exists",
-					`the checkout already has a local branch "${branch}"; delete it or pick another topic`,
-				);
-			}
-			yield* git
-				.worktreeAdd(dir, tree, { ref: `origin/${followed}`, detach: true })
-				.pipe(Effect.mapError(fail("worktree-add")));
+							// The base by its full ref, as an object id: a short `origin/<followed>` is git's lookup, which ranks a planted
+							// `refs/origin/...`, `refs/tags/origin/...` or `refs/heads/origin/...` above the tracking ref just fetched.
+							const tip = yield* git
+								.revParse(dir, `refs/remotes/origin/${followed}^{commit}`)
+								.pipe(Effect.mapError(fail("base")));
+							if (!OBJECT_ID.test(tip)) return yield* refuse("base", "the fetched followed branch is not a commit");
+							return tip;
+						});
+			yield* git.worktreeAdd(dir, tree, { ref: tip, detach: true }).pipe(Effect.mapError(fail("worktree-add")));
 			yield* git.branchCreate(tree, branch, { checkout: true }).pipe(Effect.mapError(fail("branch-create")));
 			created = true;
+			if (patch === undefined) return tip;
 			yield* git
 				.apply(tree, patch, { threeWay: true })
 				.pipe(
@@ -292,6 +430,7 @@ export const withReplayTree = <A, E, R>(
 							: fail("apply")(error),
 					),
 				);
+			return tip;
 		}).pipe(inCheckout);
 
 		// Registered before the worktree exists, so a step that fails or is interrupted half way still has its leftovers removed.
@@ -301,12 +440,17 @@ export const withReplayTree = <A, E, R>(
 				if (created) yield* git.branchDelete(dir, branch, { force: true }).pipe(Effect.ignore);
 			}).pipe(inCheckout),
 		);
-		yield* prepare;
-		return yield* use(tree);
+		const base = yield* edits === undefined ? prepare.pipe(Effect.catchTag("ReplayConflict", Effect.die)) : prepare;
+		return yield* use(tree, base);
 	}).pipe(Effect.scoped);
+}
 
-/** A git failure on the checkout, its own paths and the worktree's left out of the message. */
-const failWith =
+/**
+ * A git failure on the checkout, its own paths and the worktree's left out of the message.
+ *
+ * @internal
+ */
+export const failWith =
 	(checkout: Pick<CheckoutEntry, "path">, dir: string, tree: string, operation: string) =>
 	(cause: { readonly message: string }) => {
 		const refused = untrustedConfig(checkout, cause);

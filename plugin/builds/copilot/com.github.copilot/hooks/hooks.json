@@ -13,7 +13,7 @@
 			{
 				"type": "command",
 				"bash": "bash \"${PLUGIN_ROOT}/hooks/session-start/orientation.sh\"",
-				"timeoutSec": 10,
+				"timeoutSec": 20,
 				"env": {
 					"PLUGINFINITY_EVENT": "SessionStart"
 				}

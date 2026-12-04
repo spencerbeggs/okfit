@@ -1,5 +1,13 @@
 import type { PullRequestWithMergeState } from "@effected/github";
-import { GitHubClient, GitHubRepository, PullRequest, Repo } from "@effected/github";
+import {
+	BranchRulesSummary,
+	CheckRun,
+	GitHubClient,
+	GitHubRepository,
+	PullRequest,
+	Repo,
+	Ruleset,
+} from "@effected/github";
 import { Config, Context, Effect, Layer, Option, Redacted, Stream } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { SubmitRefusal } from "./policy.js";
@@ -40,6 +48,70 @@ export const classify = (state: PullRequestState): PullRequestStanding => {
 		? "awaiting-approval"
 		: "awaiting-checks";
 };
+
+/**
+ * Where an in-flight pull request stands for `settle`: a {@link PullRequestStanding}, or one of the three standings that
+ * each call for a different action: `conflicting` (it conflicts with its base), `check-failed` (a required check
+ * failed) and `dequeued` (it fell out of the merge queue).
+ *
+ * @public
+ */
+export type SettleStanding = PullRequestStanding | "conflicting" | "check-failed" | "dequeued";
+
+/**
+ * The required checks that failed on a pull request's head commit, by sanitized name: one line, at most 80 characters, control and format characters replaced.
+ *
+ * @public
+ */
+export interface HeadChecks {
+	readonly failedRequired: ReadonlyArray<string>;
+}
+
+/**
+ * A check's name as okfit may print it: control characters, format characters (bidirectional overrides, zero-width
+ * characters) and line and paragraph separators become `?`, so it is one line that reads as it is stored, and at most
+ * 80 code points. A check name is repository-controlled text, so nothing else from a check is ever
+ * shown. Pure.
+ *
+ * @public
+ */
+export const checkName = (raw: string): string =>
+	Array.from(raw.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, "?"))
+		.slice(0, 80)
+		.join("");
+
+/**
+ * Classify a pull request for `settle`. Pure; {@link classify} is unchanged and answers the in-flight check.
+ *
+ * @remarks
+ * In order: merged, closed, a merge queue entry (`AWAITING_CHECKS` is `awaiting-checks`, any other state `queued`), a
+ * `DIRTY` merge state (`conflicting`), a failed required check (`check-failed`), a required review
+ * (`awaiting-approval`), a `CLEAN` pull request with no auto-merge request when `wantsAutoMerge` (`dequeued`), and
+ * otherwise `awaiting-checks`.
+ *
+ * @public
+ */
+export const classifyForSettle = (
+	state: PullRequestState,
+	checks: HeadChecks,
+	wantsAutoMerge: boolean,
+): SettleStanding => {
+	if (state.pullRequest.merged) return "merged";
+	if (state.pullRequest.state === "closed") return "closed";
+	const { mergeState } = state;
+	if (Option.isSome(mergeState.mergeQueueEntry)) {
+		return mergeState.mergeQueueEntry.value.state === "AWAITING_CHECKS" ? "awaiting-checks" : "queued";
+	}
+	if (mergeState.mergeStateStatus === "DIRTY") return "conflicting";
+	if (checks.failedRequired.length > 0) return "check-failed";
+	if (Option.getOrUndefined(mergeState.reviewDecision) === "REVIEW_REQUIRED") return "awaiting-approval";
+	if (wantsAutoMerge && mergeState.mergeStateStatus === "CLEAN" && Option.isNone(mergeState.autoMergeRequest)) {
+		return "dequeued";
+	}
+	return "awaiting-checks";
+};
+
+const FAILED = new Set(["failure", "timed_out", "cancelled", "action_required"]);
 
 const nonEmpty = (text: string): Option.Option<Redacted.Redacted<string>> => {
 	const trimmed = text.trim();
@@ -111,11 +183,37 @@ export class SubmitGitHub extends Context.Service<
 	{
 		/** The client and pull request services for `token`. Build it once per run. */
 		readonly connect: (token: Redacted.Redacted<string>) => Layer.Layer<GitHubClient | PullRequest>;
+		/**
+		 * The required checks of pull request `pr` whose latest run on `headSha` failed, timed out, was cancelled or needs
+		 * an action, as sanitized names. Runs with the services `connect` built and a `Repo`. Never fails: any read failure
+		 * is `{ failedRequired: [] }`.
+		 */
+		readonly headChecks: (
+			pr: number,
+			headSha: string,
+		) => Effect.Effect<HeadChecks, never, GitHubClient | PullRequest | Repo>;
 	}
 >()("okfit/SubmitGitHub") {
 	/** The live services over `GitHubClient.layerFromToken`. */
 	static readonly layer: Layer.Layer<SubmitGitHub> = Layer.succeed(this)({
 		connect: (token) => PullRequest.layer.pipe(Layer.provideMerge(GitHubClient.layerFromToken({ token }))),
+		headChecks: (pr, headSha) =>
+			Effect.gen(function* () {
+				// The required names come from the rules of the pull request's base branch.
+				const { base } = yield* (yield* PullRequest).get(pr);
+				const required = BranchRulesSummary.fromRules(yield* (yield* Ruleset).branchRules(base)).requiredChecks;
+				if (required.length === 0) return { failedRequired: [] };
+				const runs = yield* (yield* CheckRun).list(headSha, { filter: "latest" });
+				const failed = runs
+					.filter((run) => required.includes(run.name) && run.conclusion != null && FAILED.has(run.conclusion))
+					.map((run) => checkName(run.name));
+				return { failedRequired: [...new Set(failed)] };
+			}).pipe(
+				Effect.provide(Layer.mergeAll(Ruleset.layer, CheckRun.layer)),
+				Effect.timeoutOption("10 seconds"),
+				Effect.map(Option.getOrElse((): HeadChecks => ({ failedRequired: [] }))),
+				Effect.catchCause(() => Effect.succeed<HeadChecks>({ failedRequired: [] })),
+			),
 	});
 }
 

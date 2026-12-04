@@ -3,7 +3,7 @@ import { Git } from "@effected/git";
 import type { Distribution } from "@effected/kit";
 import { CurrentDistribution, ErrorText } from "@effected/kit";
 import { RepoIdentity } from "@okfit/core";
-import type { CheckoutDeclaration, CheckoutReport } from "@okfit/engine";
+import type { BundleSet, CheckoutDeclaration, CheckoutReport, SettleMode } from "@okfit/engine";
 import {
 	BundleSetConfigError,
 	BundlesEnvelope,
@@ -22,12 +22,14 @@ import {
 	mountCheckouts,
 	provideConfig,
 	resolveProjectConfig,
+	settleCheckouts,
+	signInBackground,
 	submitCheckouts,
 	updateCheckouts,
 	validateDeclaration,
 } from "@okfit/engine";
 import { GitHistory } from "@okfit/profiles";
-import { Console, Effect, Layer, Option, Path, Result, Schema } from "effect";
+import { Console, Effect, FileSystem, Layer, Option, Path, Result, Schema } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
 import { noLocalFlag } from "../internal/bundle-flag.js";
 import { resolveSet } from "../internal/bundle-set.js";
@@ -37,9 +39,12 @@ import { rootFlag } from "../internal/root.js";
 import { ValidateUsageError } from "../internal/validate-usage.js";
 import type { BundlesMode } from "../render/bundles.js";
 import { REASON_WORDS, humanBundles } from "../render/bundles.js";
+import type { SettleView } from "../render/settle.js";
+import { POSITION, SettleEnvelope, humanSettle, settleEnvelope, settleExitCode } from "../render/settle.js";
 import { SubmitEnvelope, humanSubmit, submitEnvelope, submitExitCode } from "../render/submit.js";
 import { oneLine } from "../render/text.js";
 import { CLI_VERSION } from "../version.js";
+import { CheckoutLockLayer } from "./checkout-lock.js";
 
 /** K-1: no `mustExist`; `provideConfig` stats the path before any layer is built. */
 const configFlag = Flag.File("config").pipe(
@@ -616,10 +621,17 @@ export const bundlesAddCommand = Command.make(
 );
 
 /**
- * What a submit runs on: git, the profiles' history reader (the validation of the edited tree), the in-flight record
- * and the live GitHub services. Bound once at module scope.
+ * What a submit and a settle run on: git, the profiles' history reader (the validation of the edited tree), the
+ * in-flight record, the live GitHub services, and this process's facts for the checkout lock (so a lock whose holder
+ * died is taken over at once). Bound once at module scope.
  */
-const SubmitLayer = Layer.mergeAll(Git.layer, GitHistory.layer, InFlightRecord.layer, SubmitGitHub.layer);
+const CheckoutLayer = Layer.mergeAll(
+	Git.layer,
+	GitHistory.layer,
+	InFlightRecord.layer,
+	SubmitGitHub.layer,
+	CheckoutLockLayer,
+);
 
 const submitFlags = {
 	root: rootFlag,
@@ -706,6 +718,7 @@ const handleSubmit = (input: {
 					token: Option.none(),
 				}),
 			);
+			const view = yield* settleViewOf(project.set);
 			if (json) {
 				const path = yield* Path.Path;
 				const dirs = new Map(
@@ -715,13 +728,13 @@ const handleSubmit = (input: {
 					]),
 				);
 				yield* CliFormat.printJson(
-					Schema.encodeSync(SubmitEnvelope)(submitEnvelope(outcomes, (name) => dirs.get(name))),
+					Schema.encodeSync(SubmitEnvelope)(submitEnvelope(outcomes, (name) => dirs.get(name), view)),
 					{
 						indent: 0,
 					},
 				);
 			} else {
-				for (const text of humanSubmit(outcomes)) yield* Console.log(text);
+				for (const text of humanSubmit(outcomes, view)) yield* Console.log(text);
 			}
 			const code = submitExitCode(outcomes);
 			if (code !== 0) yield* CliExit.set(code);
@@ -736,7 +749,7 @@ const handleSubmit = (input: {
 					yield* CliExit.set(64);
 				}),
 			),
-			Effect.provide(SubmitLayer),
+			Effect.provide(CheckoutLayer),
 			provideConfig({ explicitConfigPath: input.config, discoveryCwd }),
 		);
 
@@ -760,8 +773,167 @@ export const bundlesSubmitCommand = Command.make(
 	),
 );
 
+const settleFlags = {
+	root: rootFlag,
+	config: configFlag,
+	noLocal: noLocalFlag,
+	check: Flag.Boolean("check").pipe(
+		Flag.withDefault(false),
+		Flag.withDescription("read only: say what a settle would do, with no push, no merge request and nothing written"),
+	),
+	remoteOnly: Flag.Boolean("remote-only").pipe(
+		Flag.withDefault(false),
+		Flag.withDescription(
+			"never change the checkout's files, index, HEAD or branches (what the background monitor runs): it may still push, ask for a merge and write the record",
+		),
+	),
+	drop: Flag.String("drop").pipe(
+		Flag.atLeast(0),
+		Flag.withDescription(
+			"forget an in-flight entry of the one named checkout, by topic or by '#<n>' position quoted (for example '#12'; an unquoted # starts a shell comment); its pull request is left open; repeatable",
+		),
+	),
+	names: namesArg,
+};
+
 /**
- * `okfit bundles [--fetch] [name...]`: where each declared checkout stands. With `add`, `mount`, `submit` and `update` beneath it.
+ * Refuses a settle request that contradicts itself, before any checkout is read (exit 64): `--check` with
+ * `--remote-only`; `--drop` with either (a drop changes the checkout); `--drop` without exactly one checkout; a
+ * `--drop` value that is neither a topic nor a `'#<n>'` position. Answers the mode the run takes.
+ *
+ * @internal
+ */
+export const settleUsage = (input: {
+	readonly check: boolean;
+	readonly remoteOnly: boolean;
+	readonly drop: ReadonlyArray<string>;
+	readonly names: ReadonlyArray<string>;
+}): Effect.Effect<SettleMode, ValidateUsageError> => {
+	const refuse = (reason: string) => Effect.fail(new ValidateUsageError({ reason }));
+	if (input.check && input.remoteOnly) {
+		return refuse(
+			"okfit bundles settle: --check and --remote-only cannot be combined (--check changes nothing, --remote-only may push)",
+		);
+	}
+	if (input.drop.length > 0) {
+		if (input.check || input.remoteOnly) {
+			return refuse("okfit bundles settle: --drop changes the checkout, so leave out --check and --remote-only");
+		}
+		if (input.names.length !== 1) {
+			return refuse("okfit bundles settle: --drop forgets entries of one checkout: name exactly one checkout with it");
+		}
+		const bad = input.drop.find((name) => !isTopic(name) && !POSITION.test(name));
+		if (bad !== undefined) {
+			return refuse(
+				`okfit bundles settle: --drop "${oneLine(bad).slice(0, 80)}" is neither a topic nor a '#<n>' position: write a position quoted, for example '#12' (an unquoted # starts a shell comment)`,
+			);
+		}
+	}
+	return Effect.succeed(input.check ? "check" : input.remoteOnly ? "remote-only" : "foreground");
+};
+
+/** The text a patch path is shown under when the checkout's `.git` is not a directory (a linked work tree). */
+const OTHER_GIT_DIR = "<the checkout's git directory>";
+
+/** Where settle's report places each checkout's paths and patches: its directory, and `.git` or a fixed phrase. */
+const settleViewOf = (set: BundleSet) =>
+	Effect.gen(function* () {
+		const fs = yield* FileSystem.FileSystem;
+		const path = yield* Path.Path;
+		const dirs = new Map(set.checkouts.map((entry) => [entry.name, entry.real ?? entry.path]));
+		const gitDirs = new Map<string, string>();
+		for (const [name, dir] of dirs) {
+			const info = yield* fs.stat(path.join(dir, ".git")).pipe(Effect.option);
+			gitDirs.set(name, Option.isSome(info) && info.value.type === "Directory" ? ".git" : OTHER_GIT_DIR);
+		}
+		return {
+			dir: (name: string) => dirs.get(name),
+			gitDir: (name: string) => gitDirs.get(name) ?? ".git",
+		} satisfies SettleView;
+	});
+
+/** Runs `settleCheckouts`, prints the reports (or one document) and exits with the worst outcome. */
+const handleSettle = (input: {
+	readonly root: Option.Option<string>;
+	readonly config: Option.Option<string>;
+	readonly noLocal: boolean;
+	readonly check: boolean;
+	readonly remoteOnly: boolean;
+	readonly drop: ReadonlyArray<string>;
+	readonly names: ReadonlyArray<string>;
+	readonly format: typeof Format.Service;
+}) =>
+	Effect.gen(function* () {
+		const cwd = process.cwd();
+		const discoveryCwd = Option.getOrElse(input.root, () => cwd);
+		const distribution = yield* CurrentDistribution;
+		const json = input.format === "json";
+
+		const body = Effect.gen(function* () {
+			const mode = yield* settleUsage(input);
+			const project = yield* resolveSet({
+				root: input.root,
+				config: input.config,
+				bundle: Option.none(),
+				noLocal: input.noLocal,
+				cwd,
+				requireRoot: false,
+			});
+			const reports = yield* settleCheckouts(project.set, {
+				names: input.names,
+				mode,
+				signInBackground: signInBackground(project.set),
+				drop: input.drop,
+				// The token comes from the environment (GH_TOKEN, GITHUB_TOKEN) or `gh auth token`, never from a flag.
+				token: Option.none(),
+			});
+			const view = yield* settleViewOf(project.set);
+			const human = humanSettle(reports, view);
+			if (json) {
+				yield* CliFormat.printJson(Schema.encodeSync(SettleEnvelope)(settleEnvelope(reports, view)), { indent: 0 });
+			} else {
+				for (const text of human.stdout) yield* Console.log(text);
+			}
+			for (const text of human.stderr) yield* Console.error(text);
+			const code = settleExitCode(reports);
+			if (code !== 0) yield* CliExit.set(code);
+		}).pipe(
+			// A set that cannot exist is a refused request (64): the error envelope under --format json, as `handle` prints it.
+			Effect.catchTag("BundleSetConfigError", (error) =>
+				Effect.gen(function* () {
+					if (json) yield* CliFormat.printJson(failureDocument(error, distribution), { indent: 0 });
+					yield* Console.error(`error: ${oneLine(error.message)}`);
+					const hint = hintFor(error);
+					if (hint !== undefined) yield* Console.error(hint);
+					yield* CliExit.set(64);
+				}),
+			),
+			Effect.provide(CheckoutLayer),
+			provideConfig({ explicitConfigPath: input.config, discoveryCwd }),
+		);
+
+		return yield* withJsonFailure(body, json, distribution);
+	});
+
+/**
+ * `okfit bundles settle [name...]`: brings the in-flight pull requests of writable checkouts up to date: lands the
+ * merged ones, withdraws the closed ones, repairs conflicts and failed checks.
+ *
+ * @public
+ */
+export const bundlesSettleCommand = Command.make(
+	"settle",
+	settleFlags,
+	withFormat((input) => handleSettle(input)),
+).pipe(
+	Command.withGlobalFlags([Format]),
+	Command.withDescription(
+		"Bring the pull requests okfit opened for writable checkouts up to date: land the merged ones into the checkout, withdraw the closed ones (their change is saved as a patch under the checkout's git directory), and repair a conflict or a failed check. A change that needs a person's edit is marked needs-resolution; edit the files it names, then run okfit bundles submit with the same --topic. --check changes nothing; --remote-only never touches the checkout's files, index, HEAD or branches (the background monitor's mode); --drop <topic> forgets one in-flight entry of the one named checkout and leaves its pull request open (write a position as '#<n>', quoted, since an unquoted # starts a shell comment). The GitHub token comes from GH_TOKEN, GITHUB_TOKEN or `gh auth token`, never a flag. A refused request exits 64, a change that needs resolving or a failed step exits 1.",
+	),
+);
+
+/**
+ * `okfit bundles [--fetch] [name...]`: where each declared checkout stands. With `add`, `mount`, `settle`, `submit` and `update` beneath it.
  *
  * @public
  */
@@ -772,7 +944,13 @@ export const bundlesCommand = Command.make(
 ).pipe(
 	Command.withGlobalFlags([Format]),
 	Command.withDescription(
-		"List the declared checkouts and where each stands (missing, present, behind, dirty): bare `okfit bundles [--fetch] [<name>...]` is the list, and the subcommands add, mount, submit and update follow it. The list changes nothing and runs no network command unless --fetch is given. A checkout named like a subcommand is addressed as `okfit bundles -- <name>`.",
+		"List the declared checkouts and where each stands (missing, present, behind, dirty): bare `okfit bundles [--fetch] [<name>...]` is the list, and the subcommands add, mount, settle, submit and update follow it. The list changes nothing and runs no network command unless --fetch is given. A checkout named like a subcommand is addressed as `okfit bundles -- <name>`.",
 	),
-	Command.withSubcommands([bundlesAddCommand, bundlesMountCommand, bundlesSubmitCommand, bundlesUpdateCommand]),
+	Command.withSubcommands([
+		bundlesAddCommand,
+		bundlesMountCommand,
+		bundlesSettleCommand,
+		bundlesSubmitCommand,
+		bundlesUpdateCommand,
+	]),
 );

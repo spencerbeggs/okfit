@@ -201,16 +201,18 @@ const defaultCacheDir = () => {
 	return join(tmpdir(), `okfit-guard-${who}`);
 };
 const CLI_TIMEOUT_MS = 8e3;
+const resolveCli = (projectDir, env) => {
+	const override = env.OKFIT_CLI_CMD;
+	if (override !== void 0 && override !== "") {
+		const words = override.split(/\s+/).filter((word) => word !== "");
+		return words.length === 0 ? void 0 : words;
+	}
+	const local = join(projectDir, "node_modules", ".bin", "okfit");
+	return [existsSync(local) ? local : "okfit"];
+};
 const runCli = (projectDir, env, args, timeoutMs) => {
 	try {
-		const override = env.OKFIT_CLI_CMD;
-		let command;
-		if (override !== void 0 && override !== "") command = override.split(/\s+/).filter((word) => word !== "");
-		else {
-			const local = join(projectDir, "node_modules", ".bin", "okfit");
-			command = [existsSync(local) ? local : "okfit"];
-		}
-		const [program, ...lead] = command;
+		const [program, ...lead] = resolveCli(projectDir, env) ?? [];
 		if (program === void 0) return void 0;
 		try {
 			return {

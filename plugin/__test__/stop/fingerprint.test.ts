@@ -77,3 +77,12 @@ describe("readContained", () => {
 		expect(readContained(kb, "edge.md")?.length).toBe(MAX_HASHED_BYTES);
 	});
 });
+
+describe("fingerprint extras", () => {
+	it("changes with an extra line, and ignores their order", () => {
+		const base = fingerprint([{ checkout: "kb", path: "kb", paths: ["a.md"] }], project, undefined, []);
+		const withExtra = fingerprint([{ checkout: "kb", path: "kb", paths: ["a.md"] }], project, undefined, ["x"]);
+		expect(withExtra).not.toBe(base);
+		expect(fingerprint([], project, undefined, ["x", "y"])).toBe(fingerprint([], project, undefined, ["y", "x"]));
+	});
+});

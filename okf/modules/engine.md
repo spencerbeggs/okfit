@@ -9,10 +9,10 @@ tags:
   - architecture
 generated:
   by: okfit/claude-code
-  at: 2026-12-02T02:36:27Z
+  at: 2026-12-03T22:22:28Z
 x-okfit-integrity:
   generated:
-    body: 99fd6766f89590fd
+    body: 70d10dad32b9baf8
 ---
 
 # Engine
@@ -470,7 +470,24 @@ and push, `github.ts` talks to GitHub, `followed.ts` names the branch a checkout
 follows, `context.ts` reports each writable checkout's rules for `okfit context`,
 `index.ts` is the module's export surface, and `run.ts` (`submitCheckouts`) maps a
 set's checkouts onto it. Checkout reads and `verifyTree.ts`'s validation of the
-edited tree run strict (sealed as a declared checkout). The outcomes and exit codes are in `okf/interfaces/cli-commands.md`;
+edited tree run strict (sealed as a declared checkout). `inflight.ts` holds the version 2
+record, `lock.ts` the per-checkout lock settle and submit share, `markers.ts` the
+read of a conflicted path against its baseline, `settleStep.ts` the foreground
+settle a submit runs first and `update.ts` the update of a `needs-resolution` entry's pull request.
+
+`settle/` follows each in-flight pull request until it lands:
+`run.ts` (`settleCheckouts`) preflights each writable checkout, takes its lock and
+reports one outcome per entry; `entry.ts` is the state table, the marks and the
+caps; `rebuild.ts` rebuilds an entry's change on the fetched base and makes the one
+lease push; `change.ts` vets a record entry and reads its change as a patch;
+`checkout.ts` builds a checkout's new state to the side, backs up carried edits
+under the git directory's `okfit-settle/` and switches once; `moves.ts` makes Land,
+Withdraw, Resolve and `--drop` over it and gates on an unfinished move;
+`ledger.ts` holds the record's writes (a `--check` run keeps them in memory);
+`outcome.ts` has the outcome and report types and the fixed reasons. The CLI, the
+hooks and the monitor print only those fixed reasons and validated values. The
+reasoning is in [`okfit bundles settle` follows each submitted pull
+request](../decisions/bundles-settle-flow.md). The outcomes and exit codes are in `okf/interfaces/cli-commands.md`;
 the reasoning is in [`okfit bundles submit` carries a checkout's edits to its
 knowledge repository](../decisions/bundles-submit-flow.md).
 

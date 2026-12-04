@@ -68,6 +68,30 @@ export class SubmitOutsideRoots extends Data.TaggedError("SubmitOutsideRoots")<{
 	}
 }
 
+/**
+ * The signing program did not answer within the time a settle gives it: nothing was committed.
+ *
+ * @internal
+ */
+export class SubmitSigningTimeout extends Data.TaggedError("SubmitSigningTimeout")<{
+	readonly timeoutMillis: number;
+}> {}
+
+/**
+ * What the commit step reads of a job: the checkout and set that say which paths may change, the signing choice, the
+ * followed branch and the carried paths with the bundle roots they touch. A {@link Publish} is one; settle's rebuild
+ * builds the same shape from an in-flight entry.
+ *
+ * @internal
+ */
+export interface CommitJob {
+	readonly checkout: CheckoutEntry;
+	readonly set: Pick<BundleSet, "bundles">;
+	readonly signing: Signing;
+	readonly followed: string;
+	readonly edits: Pick<CheckoutEdits, "bundles" | "paths">;
+}
+
 /** Every pathspec a path list gives git matches only that path: a file named `beta/*.md` is not a glob. */
 const literal = Git.withRunOptions({ env: { GIT_LITERAL_PATHSPECS: "1" } });
 
@@ -114,9 +138,12 @@ const pinned = (job: Publish): CheckoutEntry => ({ ...job.checkout, branch: Opti
  * Regenerate and validate the replayed tree, stage everything and commit it, signed per the preflight. Returns the
  * commit. What is staged, read with rename detection off, must lie under the writable bundle roots, hold no gitlink and
  * no link that leaves its bundle ({@link SubmitOutsideRoots} otherwise), and change something besides generated files
- * ({@link SubmitNothing} otherwise).
+ * ({@link SubmitNothing} otherwise). `message` is the commit message. With `signTimeoutMillis` and a signed job, a
+ * signing program that has not answered by then fails {@link SubmitSigningTimeout} and commits nothing.
+ *
+ * @internal
  */
-const commitTree = (job: Publish, tree: string) =>
+export const commitTree = (job: CommitJob, tree: string, message: string, signTimeoutMillis?: number) =>
 	Effect.gen(function* () {
 		const path = yield* Path.Path;
 		const verdict = yield* verifyTree(tree, job.edits.bundles);
@@ -146,8 +173,18 @@ const commitTree = (job: Publish, tree: string) =>
 		if (staged.every((path) => isGenerated(path, writable))) {
 			return yield* new SubmitNothing({ branch: job.followed, paths: job.edits.paths });
 		}
-		const commit = git.commit(tree, commitMessage(job), { sign: job.signing.sign });
-		yield* (job.signing.sign ? Git.withRunOptions(commit, { config: job.signing.config }) : commit).pipe(untrusted);
+		const commit = git.commit(tree, message, { sign: job.signing.sign });
+		const run = (job.signing.sign ? Git.withRunOptions(commit, { config: job.signing.config }) : commit).pipe(
+			untrusted,
+		);
+		yield* signTimeoutMillis !== undefined && job.signing.sign
+			? run.pipe(
+					Effect.timeoutOrElse({
+						duration: signTimeoutMillis,
+						orElse: () => Effect.fail(new SubmitSigningTimeout({ timeoutMillis: signTimeoutMillis })),
+					}),
+				)
+			: run;
 		return yield* git.revParse(tree, "HEAD").pipe(untrusted);
 	});
 
@@ -207,7 +244,7 @@ export const publishPullRequest = (job: Publish, onLocal: boolean) =>
 		const built = yield* withReplayTree(pinned(job), job.edits, `${REPLAY_PREFIX}${job.topic}`, (tree) =>
 			Effect.gen(function* () {
 				const approval = matchesNeedsApproval(job.edits.paths, job.policy.needsApproval);
-				const head = yield* commitTree(job, tree);
+				const head = yield* commitTree(job, tree, commitMessage(job));
 				const reuse = yield* reusable(job, tree, taken);
 				const branch = Option.isSome(reuse)
 					? reuse.value.branch
@@ -253,7 +290,7 @@ export const publishPullRequest = (job: Publish, onLocal: boolean) =>
  *
  * @internal
  */
-export const stillCollected = (job: Publish) =>
+const stillCollected = (job: Publish) =>
 	Effect.gen(function* () {
 		const git = yield* Git;
 		if ((yield* git.revParse(job.dir, "HEAD").pipe(untrusted)) !== job.edits.head) return false;
@@ -262,6 +299,27 @@ export const stillCollected = (job: Publish) =>
 		if (now.notCarried.join("\n") !== job.edits.notCarried.join("\n")) return false;
 		return sameBytes(job.bytes, yield* snapshotEdits(job.dir, job.edits.paths));
 	});
+
+/**
+ * What {@link wouldLose} measures a move by: the checkout's directory, the `HEAD` it moves from, the paths the move's
+ * caller carries over it (exempt at the path itself) and the checkout-relative roots of its writable bundles.
+ *
+ * @internal
+ */
+export interface MoveCheck {
+	readonly dir: string;
+	readonly head: string;
+	readonly carried: ReadonlyArray<string>;
+	readonly writable: ReadonlyArray<string>;
+}
+
+/** A submit's move, as {@link wouldLose} measures it: the paths it collected are what it carries. */
+const moveOf = (job: Publish): MoveCheck => ({
+	dir: job.dir,
+	head: job.edits.head,
+	carried: job.edits.paths,
+	writable: bundleRootsOf(job.checkout, job.set, { writable: true }),
+});
 
 /**
  * What moving the checkout's work tree from `HEAD` to `target` (a forced checkout, a hard reset) would destroy that the
@@ -279,20 +337,22 @@ export const stillCollected = (job: Publish) =>
  * Anything else the lookup finds (an untracked or ignored file, a case or normalization fold of another name, a
  * directory where a file goes or a file where a directory goes, a link) is named. A lookup that fails other than by
  * absence is named too: what cannot be checked is not moved over.
+ *
+ * @internal
  */
-const wouldLose = (job: Publish, target: string) =>
+export const wouldLose = (move: MoveCheck, target: string) =>
 	Effect.gen(function* () {
 		const git = yield* Git;
 		const fs = yield* FileSystem.FileSystem;
 		const path = yield* Path.Path;
-		const writable = bundleRootsOf(job.checkout, job.set, { writable: true });
-		const carried = new Set(job.edits.paths);
+		const { dir, writable } = move;
+		const carried = new Set(move.carried);
 		const exempt = (rel: string) => carried.has(rel) || isGenerated(rel, writable);
 		const [before, after, staged, unstaged] = yield* Effect.all([
-			git.lsTree(job.dir, job.edits.head),
-			git.lsTree(job.dir, target),
-			git.stagedChanges(job.dir, { relative: true, renames: false }),
-			git.unstagedChanges(job.dir, { relative: true, renames: false }),
+			git.lsTree(dir, move.head),
+			git.lsTree(dir, target),
+			git.stagedChanges(dir, { relative: true, renames: false }),
+			git.unstagedChanges(dir, { relative: true, renames: false }),
 		]).pipe(untrusted);
 		const head = new Map(before.map((entry) => [entry.path, `${entry.mode} ${entry.oid}`]));
 		const next = new Map(after.map((entry) => [entry.path, `${entry.mode} ${entry.oid}`]));
@@ -312,7 +372,7 @@ const wouldLose = (job: Publish, target: string) =>
 
 		/** What the filesystem finds at `rel` (no link followed): its type, none when nothing is there, `undefined` unreadable. */
 		const lookup = (rel: string) =>
-			fs.lstat(path.join(job.dir, rel)).pipe(
+			fs.lstat(path.join(dir, rel)).pipe(
 				Effect.map((info) => Option.some(info.type)),
 				Effect.catchIf(isAbsence, () => Effect.succeed(Option.none<string>())),
 				Effect.orElseSucceed(() => undefined),
@@ -361,7 +421,7 @@ export const moveCheckout = (job: Publish, branch: string, local: Option.Option<
 		if (!(yield* stillCollected(job))) return left([]);
 		const git = yield* Git;
 		if (Option.isSome(local)) {
-			const { lost, regenerated } = yield* wouldLose(job, local.value);
+			const { lost, regenerated } = yield* wouldLose(moveOf(job), local.value);
 			if (lost.length > 0) return left(lost);
 			yield* git.checkout(job.dir, local.value, { force: true, branch: LOCAL_BRANCH }).pipe(untrusted);
 			return { moved: Option.some(local.value), keptBy: [], overwrittenGenerated: regenerated };
@@ -392,7 +452,15 @@ export const snapshotEdits = (dir: string, paths: ReadonlyArray<string>) =>
 		);
 	});
 
-const sameBytes = (a: ReadonlyArray<Uint8Array | undefined>, b: ReadonlyArray<Uint8Array | undefined>): boolean =>
+/**
+ * Whether two {@link snapshotEdits} answers hold the same bytes path for path.
+ *
+ * @internal
+ */
+export const sameBytes = (
+	a: ReadonlyArray<Uint8Array | undefined>,
+	b: ReadonlyArray<Uint8Array | undefined>,
+): boolean =>
 	a.length === b.length &&
 	a.every((left, index) => {
 		const right = b[index];
@@ -416,7 +484,7 @@ export const publishPush = (job: Publish) =>
 		const git = yield* Git;
 		const pushed = yield* withReplayTree(pinned(job), job.edits, `${REPLAY_PREFIX}${job.topic}`, (tree) =>
 			Effect.gen(function* () {
-				const head = yield* commitTree(job, tree);
+				const head = yield* commitTree(job, tree, commitMessage(job));
 				yield* git.push(tree, { remote: job.url, refspec: `HEAD:refs/heads/${job.followed}` }).pipe(untrusted);
 				return head;
 			}),
@@ -433,7 +501,7 @@ export const publishPush = (job: Publish) =>
 			if (Option.isSome(branch) && branch.value !== job.followed) return left([]);
 			const base = yield* git.mergeBaseOption(job.dir, job.edits.head, pushed).pipe(untrusted);
 			if (Option.getOrUndefined(base) !== job.edits.head) return left([]);
-			const { lost, regenerated } = yield* wouldLose(job, pushed);
+			const { lost, regenerated } = yield* wouldLose(moveOf(job), pushed);
 			if (lost.length > 0) return left(lost);
 			yield* git.reset(job.dir, { mode: "hard", ref: pushed }).pipe(untrusted);
 			return { moved: true, keptBy: [], overwrittenGenerated: regenerated };

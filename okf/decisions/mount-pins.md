@@ -1,7 +1,7 @@
 ---
 type: Decision
 title: mount holds a submodule's pin, update moves and stages it, and okfit never commits in the consumer repository
-description: "okfit bundles mount makes a checkout present at the commit its pin names and never moves a pin; okfit bundles update fast-forwards and, for a submodule, stages the new gitlink; neither command commits, pushes, resets, cleans or discards local work, and a checkout it cannot vouch for is skipped, not an error. Only okfit bundles submit commits and pushes, in a writable checkout's own repository."
+description: "okfit bundles mount makes a checkout present at the commit its pin names and never moves a pin; okfit bundles update fast-forwards and, for a submodule, stages the new gitlink; neither command commits, pushes, resets, cleans or discards local work, and a checkout it cannot vouch for is skipped, not an error. Only okfit bundles submit and okfit bundles settle commit and push, in a writable checkout's own repository, and settle never moves the consumer's pin."
 tags:
   - architecture
   - security
@@ -16,18 +16,20 @@ sources:
     title: The mounts slice of the multi-bundle epic.
 generated:
   by: okfit/claude-code
-  at: 2026-12-01T21:35:16Z
+  at: 2026-12-03T22:22:28Z
 status: stable
 x-okfit-integrity:
   generated:
-    body: c9e8be3b1bed9f34
+    body: 48a4612043940cd1
   verified:
     by: human:spencer
-    at: 2026-11-30T20:02:32Z
-    content: 1fcc1815272772c8
+    at: 2026-12-03T23:14:35Z
+    content: 3c6224032aeffa0b
 verified:
   - by: human:spencer
     at: 2026-11-30T20:02:32Z
+  - by: human:spencer
+    at: 2026-12-03T23:14:35Z
 ---
 
 # mount holds a submodule's pin, update moves and stages it, and okfit never commits in the consumer repository
@@ -52,12 +54,18 @@ checkout of a project must not silently change what the project's history says.
   For a submodule it stages the new commit as the new pin. The user commits.
 - **okfit never commits, stages or pushes in the consumer repository.** `mount`
   and `update` run no `reset`, `clean`, `stash`, forced checkout, `commit` or
-  `push`, and stage nothing but a pin. The one command that commits and pushes
-  is `okfit bundles submit`, and only inside a writable checkout's own
-  repository (see [bundles submit](bundles-submit-flow.md)): it pushes the
-  submitted change, and it records each in-flight change as a local, unsigned
-  commit on the checkout's `okf/local` branch, so the agent keeps reading what
-  it wrote. A checkout that is dirty, ahead,
+  `push`, and stage nothing but a pin. The two commands that commit and push
+  are `okfit bundles submit` and `okfit bundles settle`, and only inside a
+  writable checkout's own repository (see [bundles
+  submit](bundles-submit-flow.md) and [bundles settle](bundles-settle-flow.md)):
+  submit pushes the submitted change, and records each in-flight change as a
+  local, unsigned commit on the checkout's `okf/local` branch, so the agent keeps
+  reading what it wrote. Settle rebuilds those local commits when a pull request
+  merges, closes or conflicts, and returns the checkout to its followed branch
+  once nothing is in flight. It never moves the consumer's pin: when the
+  checkout's commit differs from the gitlink the consumer records, it reports the
+  drift and names `okfit bundles update`, which stays the only command that moves
+  and stages a pin. A checkout that is dirty, ahead,
   diverged, on another branch, detached, wired to another remote, mid-operation,
   has a leftover module directory, is unborn, has no followed branch, or whose
   own git config okfit cannot vouch for (see [the untrusted-git

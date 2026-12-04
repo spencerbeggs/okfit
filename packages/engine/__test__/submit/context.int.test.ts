@@ -29,11 +29,13 @@ const noEnv = ConfigProvider.layer(ConfigProvider.fromUnknown({}));
 const wire = (type: string) => ({ type, ruleset_id: 1, ruleset_source: "o/kb", ruleset_source_type: "Repository" });
 
 const hanging = Layer.succeed(SubmitGitHub)({
+	headChecks: () => Effect.succeed({ failedRequired: [] }),
 	connect: () => GitHubClient.layerTest({ paginate: () => Effect.never } as never) as never,
 });
 
 const rulesGitHub = (rules: ReadonlyArray<unknown>) =>
 	Layer.succeed(SubmitGitHub)({
+		headChecks: () => Effect.succeed({ failedRequired: [] }),
 		connect: () => GitHubClient.layerFixture({ paginate: { [RULES_ROUTE]: rules } }) as never,
 	});
 
@@ -158,6 +160,7 @@ it.live("one deadline bounds the whole pass: unfinished checkouts get no submit,
 	}).pipe(
 		Effect.provide(
 			Layer.succeed(SubmitGitHub)({
+				headChecks: () => Effect.succeed({ failedRequired: [] }),
 				connect: () =>
 					GitHubClient.layerTest({
 						paginate: (_route: unknown, params: { readonly repo?: string }) =>

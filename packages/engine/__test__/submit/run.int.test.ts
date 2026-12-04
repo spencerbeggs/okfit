@@ -1,12 +1,12 @@
 // submitCheckouts end to end over a local bare remote: the knowledge repository is a GitFixture remote, the consumer
 // a real repository declaring a writable clone of it, GitHub a fake PullRequest plus recorded empty branch rules.
 // Every case ends by checking the consumer's own HEAD, index and refs are untouched: submit never writes there.
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { assert, layer } from "@effect/vitest";
 import { Git } from "@effected/git";
 import { GitFixture } from "@effected/git/testing";
-import { GitHubFixtures, PullRequestInfo } from "@effected/github";
+import { GitHubFixtures } from "@effected/github";
 import { Effect, Layer, Option } from "effect";
 import type { SubmitOutcome } from "../../src/submit/index.js";
 import { submitCheckouts } from "../../src/submit/index.js";
@@ -348,8 +348,12 @@ layer(submitPlatform)("submitCheckouts", (it) => {
 			const world = yield* makeWorld();
 			yield* world.write("alpha/idea.md", NOTE("\n\nMore."));
 			assert.strictEqual(only(yield* submitCheckouts(yield* world.set, optionsFor("fix-a")))._tag, "Submitted");
-			const pull = github.pulls.pulls.get(1);
-			if (pull !== undefined) pull.info = PullRequestInfo.make({ ...pull.info, state: "closed", merged: true });
+			// Nothing in flight any more, though okf/local still holds the commit: the record was emptied by hand. (A merged
+			// entry no longer leaves the record silently; settle lands it and moves the checkout, settleStep.int.test.ts.)
+			writeFileSync(
+				join(world.checkout, ".git", "okfit-submit.json"),
+				JSON.stringify({ version: 2, entries: [], conflicted: [] }),
+			);
 			const local = yield* GitFixture.git(world.checkout, ["rev-parse", "okf/local"]);
 			yield* GitFixture.git(world.checkout, ["switch", "-q", "main"]);
 			yield* world.write("beta/idea.md", NOTE("\n\nBeta."));
@@ -357,7 +361,7 @@ layer(submitPlatform)("submitCheckouts", (it) => {
 			assert.strictEqual(outcome._tag, "Refused", JSON.stringify(outcome));
 			if (outcome._tag === "Refused") assert.strictEqual(outcome.code, "checkout-moved");
 			assert.strictEqual(yield* GitFixture.git(world.checkout, ["rev-parse", "okf/local"]), local, "okf/local kept");
-			assert.deepStrictEqual((yield* world.record).entries, [], "the merged entry was dropped");
+			assert.deepStrictEqual((yield* world.record).entries, []);
 			assert.deepStrictEqual(yield* world.remoteHeads, ["main", "okf/fix-a"]);
 		}).pipe(Effect.provide(github.layer));
 	});

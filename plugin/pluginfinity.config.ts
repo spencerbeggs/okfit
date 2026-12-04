@@ -10,7 +10,7 @@ export default defineConfig({
 	repository: "https://github.com/spencerbeggs/okfit.git",
 	license: "MIT",
 	hooks: {
-		SessionStart: [{ script: "hooks/session-start/orientation.sh", timeout: 10 }],
+		SessionStart: [{ script: "hooks/session-start/orientation.sh", timeout: 20 }],
 		// The matcher lists Claude's names (Write, Edit, MultiEdit, NotebookEdit, Bash) and
 		// Copilot's own (create, edit, bash, apply_patch, str_replace_editor); guard.sh maps
 		// them onto the script's six.
@@ -24,6 +24,14 @@ export default defineConfig({
 		PostToolUse: [{ matcher: "Write|Edit|Bash", script: "hooks/post-tool-use/validate.sh", timeout: 30 }],
 		// Reminds once per distinct set of edits that a writable checkout has unsubmitted knowledge edits.
 		Stop: [{ script: "hooks/stop/remind.sh", timeout: 15 }],
+	},
+	// Claude Code only (Copilot has no monitors; the build drops it). Polls settle while pull requests are in flight.
+	monitors: {
+		settle: {
+			script: "monitors/settle.sh",
+			description: "Watches pull requests okfit submitted to a knowledge repository",
+			when: "always",
+		},
 	},
 	mcpServers: {
 		// biome-ignore lint/suspicious/noTemplateCurlyInString: pluginfinity placeholder
@@ -48,6 +56,7 @@ export default defineConfig({
 			},
 		},
 	},
-	claude: true,
+	// The monitor script runs the bundled settle.mjs beside it; Copilot builds no monitors, so only Claude ships it.
+	claude: { files: ["monitors/settle.mjs", "monitors/settle.mjs.LICENSES.txt"] },
 	copilot: true,
 });

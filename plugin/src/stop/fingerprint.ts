@@ -15,7 +15,7 @@ export interface WouldSubmit {
 export const MAX_HASHED_BYTES = 2 * 1024 * 1024;
 
 /** Whether `inside` (a `path.relative` result) names something strictly beneath its base. */
-const isBeneath = (inside: string): boolean =>
+export const isBeneath = (inside: string): boolean =>
 	inside !== "" && inside !== ".." && !inside.startsWith(`..${sep}`) && !isAbsolute(inside);
 
 /**
@@ -40,12 +40,14 @@ const sha256 = (data: string | Uint8Array): string => createHash("sha256").updat
 /**
  * A digest of what a submit would send: the sorted `checkout:path` lines, each followed by the sha256 of that file's
  * content when `read` returns it. A path `read` declines (unreadable, a link, not a regular file, too big, outside the
- * checkout) and a checkout with no directory keep their line and contribute no content hash.
+ * checkout) and a checkout with no directory keep their line and contribute no content hash. `extra` lines (the
+ * marker state of a record's conflicted paths, say) are mixed in as they are.
  */
 export const fingerprint = (
 	items: ReadonlyArray<WouldSubmit>,
 	projectDir: string,
 	read: (dir: string, file: string) => Uint8Array | undefined = readContained,
+	extra: ReadonlyArray<string> = [],
 ): string => {
 	const lines = items.flatMap((item) => {
 		const dir = item.path === undefined ? undefined : resolve(projectDir, item.path);
@@ -55,5 +57,5 @@ export const fingerprint = (
 			return bytes === undefined ? line : `${line} ${sha256(bytes)}`;
 		});
 	});
-	return sha256(lines.sort().join("\n"));
+	return sha256([...lines, ...extra.map((line) => JSON.stringify(line))].sort().join("\n"));
 };
