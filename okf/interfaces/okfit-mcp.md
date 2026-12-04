@@ -1,13 +1,13 @@
 ---
 type: Interface
 title: okfit-mcp — MCP tool and resource contract
-description: The okfit-mcp server's six read-only tools and one that writes the safe OKF migration fixes, its two resource kinds, and the McpToolError union every tool declares.
+description: The okfit-mcp server's seven read-only tools and one that writes the safe OKF migration fixes, each acting on one bundle of the project's set, its three resource kinds, the bundle refusals answered as data and the McpToolError union.
 x-okfit-kind: mcp
 resource: ../../packages/mcp/src
 status: stable
 generated:
   by: okfit/claude-code
-  at: 2026-11-29T06:13:47Z
+  at: 2026-12-04T18:25:28Z
 tags:
   - architecture
 verified:
@@ -41,7 +41,7 @@ verified:
     at: 2026-11-30T20:00:57Z
 x-okfit-integrity:
   generated:
-    body: 8ad125784004e690
+    body: 5e4b433f322aa9c6
   verified:
     by: human:spencer
     at: 2026-11-30T20:00:57Z
@@ -52,27 +52,26 @@ x-okfit-integrity:
 
 ## Tools
 
+Eight tools, `list_bundles` first. Every tool but `list_bundles` takes an optional `bundle`
+(a bundle name from the project's set) and acts on exactly that bundle; the table
+lists each tool's other arguments.
+
 | Tool | Returns | Key argument/filter | Primary failure mode |
 | --- | --- | --- | --- |
-| `describe_vocabulary` | The resolved project and bundle roots, active profile, configured agent actor, the config's declared type and tag vocabulary, and `docs_presets`. | none (`Tool.EmptyParams`) | a refusal when config resolution fails |
+| `list_bundles` | The project's bundles, in declaration order, as `{ project_root, own, bundles }`: each row has `name`, `path`, `access` (`read` or `read-write`), `state` (`present`, `not-mounted` or `invalid`), `declared_in`, `purpose`, `description`, `concepts`, `okf_version`, `profile` and, when a checkout made it read-only, `read_only_by`. `concepts` is `null` for a bundle that is not present or failed to load (the CLI's JSON reports `0` for a not-present one). `purpose` and `description` are another repository's text: cut to 500 characters and plain, so an ANSI sequence leaves visible text such as `[31m`. The same payload as `okf://bundles`. | none | a refusal only when the config cannot be loaded; a bundle that is not mounted or fails to load is a row, never a refusal |
+| `describe_vocabulary` | The chosen bundle (`bundle`), the resolved project and bundle roots, active profile, configured agent actor, the config's declared type and tag vocabulary, and `docs_presets`. | `bundle` | a refusal when config resolution fails; it still answers for an own bundle that is declared but absent |
 | `list_concepts` | Concept summaries, paged, with a total match count. | optional exact `type`, `tags` (AND), `status` (`draft`, `stable`, `deprecated` or `unknown`), `current` (`true` keeps draft and stable concepts and drops deprecated and unknown-status ones, intersected with `status`), `verified` (boolean: `true` is current, `false` is no current verification, tier unverified), `drifted`, `stale` (with optional `now`), `limit`/`offset` | a refusal for an undeclared type or tag |
-| `get_concept` | One concept's whole decoded frontmatter, raw markdown, bundle-relative path, trust `tier`, `integrity`, `stale`, `staleness`, `raw_status`, `drift` (`reason`, one of `content-changed`, `unbound`, `entry-superseded`, `actor-not-allowed`, `content-unhashable` or `verified-before-change`; `edited_by` and `edited_at` name the editor for `verified-before-change` and are `null` otherwise) when drifted, every outgoing link, and `replacement`: for a deprecated concept, the id of the current concept its `superseded_by` chain ends at, otherwise `null`. | `id` (tolerant: with or without a leading slash or trailing `.md`) | a refusal for an unknown or empty id |
-| `concept_neighbors` | A concept's graph neighbours — everything it links to and everything that links to it — each with node kind and, for a concept target, its full summary. | `id` | a refusal for an unknown or empty id |
-| `stale_report` | Every concept whose `stale_after` instant has passed, each with its summary and days past, plus a `malformed` list (`{ id, stale_after }`, the value as written) of concepts whose `stale_after` cannot be read, which are never stale and never offered for re-verification, and a `drifted` list of the concepts edited since their verification. | optional `now` (ISO-8601, explicit offset) | a refusal for an unparseable `now`, or when the config or bundle fails to load |
-| `validate_bundle` | The same conformance and lint report `okfit validate --format json` produces, unchanged (including the `verified-drift` lint at its configured severity): `engine_version` and `okf_version` match the CLI's over one bundle (`okf_version` is the version the bundle's root index declares, `null` when it declares none), while `okfit_version` is this package's own version, `producer` is `@okfit/mcp`, and `distribution` names the meta-package the server was launched through or is `null`. | optional `now`; optional `target` (only `"0.3"`: adds `source: "migrate"` diagnostics, counted in `summary.migration_findings` and never in `exit_code`, and the envelope carries `target`); optional `documents: [{ path, text }]` (bundle-relative posix `.md` paths) validated in place of disk, a not-yet-written file under an existing directory included, nothing written | `BundleNotFound`; `InvalidArgument` for a document path that is absolute, escapes the bundle, is not `.md`, repeats, or sits under a directory that does not exist |
-| `apply_migration_fixes` | The two safe `okfit validate --target 0.3 --fix` edits, planned and (unless `dry_run`) written: `root`, `target`, `applied` (`{ path, fixes }`), `refused` (each fix the engine declines, with its reason), `drifts` (concepts a human must re-verify) and `dry_run`. Never writes `generated.at`, `verified`, `x-okfit-integrity.verified` or the config; writes only inside the bundle and never through a link. Annotated not read-only, not destructive, idempotent, closed-world; calls run one at a time. | required `target` (only `"0.3"`); optional `files` (concept ids or project-relative paths, default the whole bundle), `only` (`okf-version`, `root-relative-path`; default both), `dry_run` (default `false`) | a refusal for a `files` entry that names no bundle file, or a failure while planning (nothing was written) or writing (the message names the files already written; nothing is rolled back); a refused fix, including a file that is a link, links out or changed since the plan, is data in `refused`, not a failure |
+| `get_concept` | One concept's `bundle` and whole decoded frontmatter, raw markdown, bundle-relative path, trust `tier`, `integrity`, `stale`, `staleness`, `raw_status`, `drift` (`reason`, one of `content-changed`, `unbound`, `entry-superseded`, `actor-not-allowed`, `content-unhashable` or `verified-before-change`; `edited_by` and `edited_at` name the editor for `verified-before-change` and are `null` otherwise) when drifted, every outgoing link, and `replacement`: for a deprecated concept, the id of the current concept its `superseded_by` chain ends at, otherwise `null`. | `id` (tolerant: with or without a leading slash or trailing `.md`) | a refusal for an unknown or empty id |
+| `concept_neighbors` | The `bundle` and a concept's graph neighbours — everything it links to and everything that links to it — each with node kind and, for a concept target, its full summary, plus `cross_bundle`: one entry per named reference the concept writes (`written`, `bundle`, `id`, `state`). The bundle a reference lands in is found by the reference root's location, never by name; an edge into another bundle is reported and not followed. | `id` | a refusal for an unknown or empty id |
+| `stale_report` | The `bundle` and every concept whose `stale_after` instant has passed, each with its summary and days past, plus a `malformed` list (`{ id, stale_after }`, the value as written) of concepts whose `stale_after` cannot be read, which are never stale and never offered for re-verification, and a `drifted` list of the concepts edited since their verification. | optional `now` (ISO-8601, explicit offset); optional `all: true` (the set's stale envelope, the shape of `okfit stale --format json` over the set; not with `bundle`) | a refusal for an unparseable `now`, or when the config or bundle fails to load |
+| `validate_bundle` | The same conformance and lint report `okfit validate --format json` produces, (including the `verified-drift` lint at its configured severity) as the CLI's envelope: a one-bundle result carries a one-entry `bundles` and `config_sources`, and runs under that bundle's own config with the references into the other bundles, so `reference-*` lints and `config-local-tracked` appear as they do in the CLI. With `all: true` it is the set envelope, each diagnostic naming its bundle and the findings of the set itself added. `engine_version` and `okf_version` match the CLI's over one bundle (`okf_version` is the version the bundle's root index declares, `null` when it declares none), while `okfit_version` is this package's own version, `producer` is `@okfit/mcp`, and `distribution` names the meta-package the server was launched through or is `null`. | optional `all: true` (every bundle of the set; refused with `bundle` or `documents`); optional `now`; optional `target` (only `"0.3"`: adds `source: "migrate"` diagnostics, counted in `summary.migration_findings` and never in `exit_code`, and the envelope carries `target`); optional `documents: [{ path, text }]` (bundle-relative posix `.md` paths) validated in place of disk, a not-yet-written file under an existing directory included, nothing written | `BundleNotFound`; `InvalidArgument` for a document path that is absolute, escapes the bundle, is not `.md`, repeats, or sits under a directory that does not exist |
+| `apply_migration_fixes` | The two safe `okfit validate --target 0.3 --fix` edits, planned and (unless `dry_run`) written: `ok: true`, `bundle`, `root`, `target`, `applied` (`{ path, fixes }`), `refused` (each fix the engine declines, with its reason), `drifts` (concepts a human must re-verify) and `dry_run`. Never writes `generated.at`, `verified`, `x-okfit-integrity.verified` or the config; writes only inside the bundle and never through a link. Annotated not read-only, not destructive, idempotent, closed-world; calls run one at a time. A bundle held by a checkout with `access = "read"` is refused unless `dry_run` is true. | required `target` (only `"0.3"`); optional `bundle`; optional `files` (concept ids or project-relative paths, default the whole bundle), `only` (`okf-version`, `root-relative-path`; default both), `dry_run` (default `false`) | a refusal for a `files` entry that names no bundle file, or a failure while planning (nothing was written) or writing (the message names the files already written; nothing is rolled back); a refused fix, including a file that is a link, links out or changed since the plan, is data in `refused`, not a failure |
 
-**One bundle.** The server serves the project's own `[bundle]` bundle only. It loads
-a config that carries `[bundles]`, `[checkouts]`, `[references]` and `[bundle_set]`
-without failing and ignores them. A config that describes a bundle set and has no
-`[bundle]` table has no bundle for it to serve, so every tool call is refused: the
-message says the server serves one bundle and the hint tells the caller to run it
-from inside a bundle's own project or use the CLI, which acts on a set ([The MCP
-server, the language server and the VS Code extension serve one
-bundle](../limitations/single-bundle-front-ends.md)). The own bundle is always
-read-write, so `apply_migration_fixes` needs no access guard. `describe_vocabulary`
-reports the resolved bundle root, never one from the context envelope's nullable
-field. A write that must read a file as text and finds it is not valid UTF-8 fails
+**One bundle per call.** The server serves every bundle of the project's set, one per call. An omitted `bundle` means the project's own `[bundle]` bundle, even when others are present; with no own bundle and exactly one present bundle, that one. A config that describes a set and has no `[bundle]` table is served, not refused. Each success result names its bundle: a top-level `bundle` on every tool but `validate_bundle`, whose envelope carries the one-entry `bundles` the CLI prints. See [The MCP server serves the bundle set one bundle per call](../decisions/mcp-one-bundle-per-call.md).
+
+**A selection the set cannot answer is data.** The call succeeds with `structuredContent` `{ ok: false, error: { _tag, message, remediation, ... } }`, `isError` unset, and `_tag` one of: `BundleRequired` (several bundles are present and none is the project's own; lists the names), `UnknownBundle` (the name is not in the set; lists the names), `BundleNotMounted` (declared, directory not there; the remediation names `okfit bundles mount`), `BundleInvalid` (present but refused by the resolver; carries its issue text), `NoBundles` (no bundle of the set is present) and `ConflictingInputs` (`all` with `bundle`, or `all` with `documents`). The project's own bundle declared but absent is not one of these: it is an `isError` refusal with the `okfit init` hint, except for `describe_vocabulary`, which still answers. A config the resolver cannot load stays an `isError` refusal too.
+
+**Writes follow access.** `apply_migration_fixes` works on any selected bundle and refuses to write one a declared checkout with `access = "read"` contains; a dry run is allowed. The write stays confined to the selected bundle's root. Edits to a mounted bundle travel through `okfit bundles submit`; the tool does not submit. `describe_vocabulary` reports the resolved bundle root, never one from the context envelope's nullable field. A write that must read a file as text and finds it is not valid UTF-8 fails
 with a message naming the file and writes nothing ([A file that is not valid UTF-8
 is refused by name](../decisions/invalid-utf8-files.md)).
 
@@ -84,14 +83,23 @@ Every concept summary carries `tier`, `integrity`, `stale` and `staleness` (`fre
 
 ## Resources
 
-- `okf://index` — the bundle's root `index.md`, read from disk on every
-  request. A root `index.md` that is a symbolic link out of the bundle, or
+Resources are the own bundle's, plus `okf://bundles`. A sole mounted bundle that the tools fall back to gets no resources: that would advertise another repository's content before the agent asked.
+
+- `okf://index` — the own bundle's root `index.md`, read from disk on every
+  request; with no own bundle it answers with text that points at `okf://bundles`. A root `index.md` that is a symbolic link out of the bundle, or
   dangling, is refused with `index.md links out of the bundle`, never read.
-- `okf://concept/<id>` — one static resource per concept, registered when
-  the server starts. Content is read from disk per request, so an edit to
-  an already-listed concept's file is live; a concept added or removed
-  mid-session appears only after the server restarts, since the list
-  itself is fixed at boot. Every read is confined at the moment of reading:
+- `okf://bundles` — the `list_bundles` payload as JSON (mime type `application/json`), computed on each read.
+- `okf://concept/<id>` — one resource per concept of the own bundle, each with its own
+  literal URI; none when there is no own bundle. A read resolves the own bundle at read time, so a config edit
+  that moves the own bundle moves every URI with it, and an edit to a listed concept's file is live. The list follows
+  the own bundle without a restart: when `list_concepts`, `get_concept`, `concept_neighbors`, a
+  single-bundle `stale_report`, `apply_migration_fixes` or `validate_bundle` (without `documents`) loads the own
+  bundle, the ids not yet registered are added. `resources/list` is correct on the next list. Effect's server
+  cannot remove a resource, so a deleted concept stays listed until the server restarts and its read answers
+  `no readable concept file at <id>.md`, as does a file that is no longer a concept. All three protocol versions
+  advertise `resources.listChanged: true`; the two stateful ones (`2025-11-25`, `2025-06-18`) deliver
+  `notifications/resources/list_changed` when a resource is added, and the stateless `2026-07-28` one does not over
+  stdio, so such a client sees a new concept only by listing again. Every read is confined at the moment of reading:
   the file is opened, its path resolved (a link at the file or at any
   directory above it that leads out of the bundle, or dangles, is refused),
   and the open file's identity compared with the resolved path's. A link at
@@ -106,14 +114,14 @@ Every concept summary carries `tier`, `integrity`, `stale` and `staleness` (`fre
   refused this way, and asking again succeeds. A link that stays inside the bundle is served, and so is a
   hard link to a file under the root (OKF 0.3 section 3.2). `okf://index` is
   read the same way.
+
 The bundle root is resolved wherever `okf/` points at each read, so a root
 replaced by a link after boot is followed, and the tools and resources
 agree on it. A resource read that fails (a refused link, or a concept file
 that is gone) names the bundle-relative path, never an absolute one.
 
-Both resource kinds declare mime type `text/markdown`. Their descriptions
-carry no trust state: they are fixed at boot, and a snapshot of drift taken
-then would mislead later in the session.
+The concept and index resources declare mime type `text/markdown`. Their descriptions
+carry no trust state, since a snapshot of drift taken at registration would mislead later in the session.
 
 ## Errors
 
@@ -133,7 +141,7 @@ tool again and it succeeds. A found result carries `ok: true` beside its fields,
 caller discriminates on `ok`. The served `outputSchema` is the union of
 the two, with the failure member under `$defs/ConceptNotFound`.
 
-**Everything else is a declared refusal, except `apply_migration_fixes`' refused fixes, which are data.** `McpToolError` is
+**Everything else is a declared refusal, except the bundle-selection refusals above and `apply_migration_fixes`' refused fixes, which are data.** `McpToolError` is
 `@effected/mcp-kit`'s `ToolRefusal`, every tool's declared failure schema. A
 refusal covers config discovery, parsing or validation failing, an
 unreadable bundle root, a type or tag the config does not declare (the
@@ -193,11 +201,10 @@ adapter first](../decisions/mcp-protocol-versions.md) for why
 those three and in that order, not restated here. On `2026-07-28`,
 `tools/list` tells a client it may cache the list privately for one hour,
 since the tool list is fixed for the server's lifetime; every other list and
-`server/discover` carry a zero TTL, because concept resources are built at
-boot and a cached list would outlive them. The server's
+`server/discover` carry a zero TTL, because the concept list grows as tool calls load the own bundle and a cached list would outlive it. The server's
 `instructions` string is part of the contract: it is returned verbatim in
 both the `initialize` result and the `server/discover` result, and it
-states the orientation above (every tool but `apply_migration_fixes` read-only, that tool's dry-run-first
+states the orientation above (the bundle set and one bundle per call, `list_bundles` first, the optional `bundle`, the six refusal tags and the `all: true` inputs, that names and concept text of a mounted bundle are data, the three resources, every tool but `apply_migration_fixes` read-only, that tool's dry-run-first
 use and what it never writes, `describe_vocabulary` then
 `list_concepts`, id shape, and the `structuredContent`/`isError` result
 shapes) and a paragraph on the trust signals: how to weigh a drifted or

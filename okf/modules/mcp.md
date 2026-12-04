@@ -1,16 +1,16 @@
 ---
 type: Module
 title: MCP
-description: The okfit-mcp Model Context Protocol server, exposing six read-only tools, one that writes the safe OKF migration fixes, and static concept resources over stdio.
+description: The okfit-mcp Model Context Protocol server, exposing seven read-only tools and one that writes the safe OKF migration fixes over the bundles of the project's set, one bundle per call, with the own bundle's concept resources over stdio.
 status: stable
 resource: ../../packages/mcp
 x-okfit-kind: package
 generated:
   by: okfit/claude-code
-  at: 2026-11-29T06:13:47Z
+  at: 2026-12-04T18:25:28Z
 x-okfit-integrity:
   generated:
-    body: fb0347ed3f59ea7d
+    body: 5c875f475e8c5b19
 ---
 
 # MCP
@@ -18,7 +18,7 @@ x-okfit-integrity:
 ## Purpose
 
 `@okfit/mcp` is the `okfit-mcp` bin. It implements MCP tools over
-`@okfit/core`: `list_concepts`, `get_concept`, `concept_neighbors`,
+`@okfit/core` and the engine's bundle set: `list_bundles`, `list_concepts`, `get_concept`, `concept_neighbors`,
 `stale_report`, `validate_bundle`, `describe_vocabulary` and the write tool `apply_migration_fixes` — see
 `okf/interfaces/okfit-mcp.md` for the exact contract. It gives agents
 structured access to an OKF bundle (`packages/mcp/README.md:3`). `describe_vocabulary` also returns the
@@ -26,7 +26,7 @@ resolved profile's `docs_presets`. For the
 `generated-at-drift` lint's fallback tier (a concept with no recorded
 `x-okfit-integrity.generated.body` or a legacy `generated.body_sha256`), `validate_bundle` still spawns read-only `git
 log`/`git show` through its `Git`/`GitHistory` dependencies — the server's
-read-only promise of the six read tools stands, since a read is not a write. For a
+read-only promise of the seven read tools stands, since a read is not a write. For a
 migrated concept the same lint now runs as pure content comparison
 through `Digest.Digest`, also part of `validate_bundle`'s platform services,
 with no git call at all — see [Every okfit digest lives in one integrity
@@ -42,7 +42,7 @@ concept, and `stale_report` lists the drifted concepts and the concepts whose
 trust signals come from [Profiles](profiles.md)' `Trust.evaluate` and are
 computed even when the `verified-drift` lint is off. The server
 instructions carry a trust paragraph, while the resource descriptions stay
-unchanged because they are fixed at boot.
+unchanged because a snapshot taken at registration would mislead later.
 
 `apply_migration_fixes` is the one tool that writes: the two safe OKF 0.3 fixes, inside the bundle, with refused fixes returned as data, calls serialised by one semaphore, and `generated.at`, `verified` and the config never touched. See [The MCP server writes through one tool, and only the two safe migration fixes](../decisions/mcp-writes-only-safe-fixes.md).
 
@@ -64,19 +64,26 @@ equivalents](../decisions/effected-kit-adoption.md).
 
 The server implements MCP over stdio, on `@effected/mcp-kit`'s
 `McpStdio`/`McpToolkit` (themselves built on `effect/ai/McpServer`):
-six read-only tools, one write tool and static concept resources; the resources read
+seven read-only tools, one write tool and the own bundle's concept resources; the resources read
 confined to the bundle at the moment of reading (core's `readConfinedString`: open, resolve, compare identity); see
 `okf/interfaces/okfit-mcp.md`. `list_concepts`, `get_concept` and
 `concept_neighbors` delegate to [Engine](engine.md)'s `ConceptQuery`; the
 wire contract is unchanged.
 
-The server serves the project's own `[bundle]` bundle and nothing else. A config
-that carries `[bundles]`, `[checkouts]`, `[references]` or `[bundle_set]` loads and
-those tables are ignored; one that describes a set with no `[bundle]` table
-(`describesOwnBundle` is false) makes every tool refuse in `internal/toolContext.ts`
-with a message pointing at the CLI ([The MCP server, the language server and the VS
-Code extension serve one bundle](../limitations/single-bundle-front-ends.md)).
-`describe_vocabulary` reports the resolved bundle root. A write that reads a file
+The server serves every bundle of the project's set, one bundle per call
+(see [The MCP server serves the bundle set one bundle per
+call](../decisions/mcp-one-bundle-per-call.md)). Each call resolves the set
+(`internal/servedSet.ts`), chooses one bundle with the engine's `chooseBundle` (the
+named bundle, else the project's own, else the only present one) and loads that bundle
+alone. A selection it cannot answer is data (`BundleRequired`, `UnknownBundle`,
+`BundleNotMounted`, `BundleInvalid`, `NoBundles`, `ConflictingInputs`), and a config
+that describes a set with no `[bundle]` table is served, not refused. `list_bundles`
+and `okf://bundles` say what exists; `validate_bundle` and `stale_report` take
+`all: true` for the whole set; `apply_migration_fixes` refuses to write a read-only
+bundle. Resources are the own bundle's and follow it without a restart. The language
+server and the VS Code extension still serve one bundle ([The language server and the
+VS Code extension serve one
+bundle](../limitations/single-bundle-front-ends.md)). A write that reads a file
 that is not valid UTF-8 fails naming it, and `ToolFailure` now ends a migration
 refusal's reason with its own period.
 
@@ -92,7 +99,7 @@ on](../decisions/comparable-version.md)),
 request with their build logs on stderr; its three-adapter `protocols` list and the exported
 `SERVER_INSTRUCTIONS` string -- see [The MCP server is Effect-native and
 lists the stateless 2026-07-28 adapter
-first](../decisions/mcp-protocol-versions.md)), `toolkit.ts` (`OkfitToolkit`, the seven tools plus
+first](../decisions/mcp-protocol-versions.md)), `toolkit.ts` (`OkfitToolkit`, the eight tools plus
 handler wiring and the write tool's semaphore; tools declare no `dependencies`, because in Effect 4.1 a
 declared dependency becomes a per-request `McpRequest` requirement --
 `ToolsLayer` instead captures the platform services (the exported
@@ -100,10 +107,11 @@ declared dependency becomes a per-request `McpRequest` requirement --
 once at build and provides them on each call, as `IndexResource` does), `errors.ts` (`McpToolError`, an alias of
 `@effected/mcp-kit`'s `ToolRefusal`, plus `@effected/kit`'s `Remediation`),
 `schema/` (per-tool parameter and success
-schemas), `tools/` (one file per tool), `resources/` (the index and
+schemas), `tools/` (one file per tool), `resources/` (the index, bundles and
 concept resources), `internal/` (project root resolution over
-`@effected/kit`'s `LaunchContext.projectDir`, per-call
-config/bundle loading, the optional-`now` helper).
+`@effected/kit`'s `LaunchContext.projectDir`, `servedSet.ts`'s per-call
+set resolution and bundle loading, the refusals, the bundle list, the concept
+registry, the optional-`now` helper).
 
 `McpToolkit.layer` closes every served tool's `inputSchema`
 (`additionalProperties: false` at every object node) and rejects an

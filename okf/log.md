@@ -4,6 +4,15 @@
 
 * Updated Agent plugin hooks contract
 * Updated okfit CLI — validate, init, context, verify, query, sync, lint, graph, stale
+* Updated A missing mount is not mounted, never an error, and a set with no bundle of its own has no bundle to serve
+* Updated Engine
+* Updated LSP
+* Updated MCP
+* Updated Several bundles, mounted bundles and visibility
+* Added The MCP server serves the bundle set one bundle per call, chosen by a bundle input
+* Updated The language server and the VS Code extension serve one bundle
+* Updated VS Code Extension
+* Updated okfit-mcp — MCP tool and resource contract
 
 ## 2026-12-03
 

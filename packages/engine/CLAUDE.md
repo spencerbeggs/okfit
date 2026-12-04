@@ -34,6 +34,9 @@ src/
                               merges the raw tables and decodes the merged document once; returns the local file's own decoded
                               content (partial entries allowed): the paths of the merged value that `ConfigMerge.originOf`
                               attributes to the local source's `document`
+    choose.ts              -- chooseBundle, BundleChoice (pure): the one bundle a call acts on (`name` exactly, else the own bundle
+                              when `preferOwn`, else the only present one), or why none can be chosen (Unknown, NotPresent,
+                              Ambiguous, None); the MCP server maps it to refusals as data
     resolve.ts             -- resolveProjectConfig, DEFAULT_PROFILE_NAME
                               (and mergeWithProfile, `@internal`: DEFAULTS < profile < file, shared with set.ts)
     set.ts                 -- resolveBundleSet, selectBundles, describesOwnBundle (pure: does the config, local overlay
@@ -222,6 +225,9 @@ src/
                                     `checkouts` is omitted when none are declared)
     verify.ts                       -- VerifyEnvelope, verifyEnvelope (envelope half)
     query.ts                         -- ConceptSummary, toConceptSummary, Query{List,Get,Neighbors}Envelope + builders
+    set.ts                           -- collectSet, describeBundle (the `bundles` entry of one bundle), setEnvelope (the JSON envelope of a run
+                                    over a set, shared by the CLI and the MCP server), setLevelFindings (the findings of the set itself)
+    stale.ts                         -- staleSetReport (the stale envelope of a run over entries of a set, as `okfit stale --format json` prints it)
     plainLine.ts                     -- plainLine, stripHidden: untrusted text as one plain line (invisible/bidi/TAG removed, controls and breaks to a space, whitespace collapsed; pure); the CLI's oneLine reuses stripHidden
     sort.ts                          -- RenderedDiagnostic, DiagnosticSource (incl. "migrate"), collect, sort (pure)
     json.ts                           -- JsonDiagnostic/Envelope/ErrorEnvelope/Summary (`fix`, `target`, `migration_findings`), json, jsonError (pure)

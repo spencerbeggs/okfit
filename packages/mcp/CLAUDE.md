@@ -2,8 +2,9 @@
 
 The `okfit-mcp` bin: an MCP server over stdio, built on `@effected/mcp-kit`'s
 `McpStdio`/`McpToolkit` (themselves built on `effect/ai`'s
-`McpServer`), exposing eight tools (seven read-only, plus `apply_migration_fixes`) and the
-bundle index plus one resource per concept against an OKF bundle. Only
+`McpServer`), exposing eight tools (`list_bundles` and six more read-only, plus `apply_migration_fixes`) over the
+bundles of the project's bundle set, one bundle per call, and the own bundle's index and concepts
+as resources, with `okf://bundles` beside them. Only
 `apply_migration_fixes` writes: the two safe OKF 0.3 migration fixes, inside the
 bundle, never `generated.at`, `verified` or the config. Every other tool and
 resource only reads — `validate_bundle` spawns read-only `git log`/`git show` for
@@ -52,7 +53,7 @@ src/
     staleReport.ts
     validateBundle.ts
   resources/
-    conceptResource.ts         -- okf://concept/<id>, one static resource per concept at boot; each read is confined (core readConfinedString)
+    conceptResource.ts         -- okf://concept/<id> for the own bundle: registered at boot through the ConceptRegistry; each read resolves the own bundle then and is confined (core readConfinedString)
     indexResource.ts           -- okf://index, re-read from disk on every call, confined
     bundlesResource.ts         -- okf://bundles, the list_bundles payload as JSON, computed on each read
   internal/
@@ -60,13 +61,19 @@ src/
                                    LaunchContext.projectDir over the env precedence, called
                                    once from main.ts with process.env/process.cwd()
     servedSet.ts               -- the seam: resolveSet resolves the engine's BundleSet per call, selectEntry
-                                   chooses one bundle (`chooseBundle`, preferOwn), loadContext loads it. The own
-                                   bundle declared but absent stays a `ToolRefusal`; every other selection
+                                   chooses one bundle (`chooseBundle`, preferOwn), loadContext loads it,
+                                   loadContextWithReferences also loads the set and the reference context,
+                                   loadOwnContext loads the own bundle alone (resource reads), OwnBundleLoaded is
+                                   the per-call observer the toolkit uses to reconcile the concept resources. The
+                                   own bundle declared but absent stays a `ToolRefusal`; every other selection
                                    problem is a `BundleRefusalEnvelope`
     bundleRefusal.ts           -- the selection refusals as data (BundleRequired, UnknownBundle, BundleNotMounted,
                                    BundleInvalid, NoBundles, ConflictingInputs): an `ok: false` envelope member
                                    of a tool's `success`, never `isError`
     bundleList.ts              -- bundleList: the engine's describeBundle and runContextSet rows, each present bundle loaded on its own; DESCRIPTION_CAP
+    conceptRegistry.ts         -- ConceptRegistry: the concept resources registered so far and `reconcile`, the one way to add more
+                                   (a lock, a growing set; Effect's server cannot remove a resource)
+    referenceLanding.ts        -- bundleAtRoot: the set bundle a reference root points at, by location, never by name
     resolveNow.ts              -- optional ISO `now` argument else the Effect clock
 ```
 
@@ -94,17 +101,33 @@ narrows the plan-to-write window to check-to-rename without closing it (upstream
 spencerbeggs/effected#1452). Every other tool and resource only reads the bundle
 and the config.
 
-## Resources are static, not templated
+## Resources follow the own bundle
 
-`resources/conceptResource.ts` registers one literal `okf://concept/<id>`
-resource per concept **loaded once when the server starts**, plus
-`okf://index`. This amends the original template design: a URI template's
-parametric segment cannot span the `/` every nested concept id contains, so
-each concept gets its own fixed URI instead. Editing an already-listed
-concept's file is picked up live, since `content` re-reads it from disk on
-every call; a concept added or removed after boot is not reflected in
-`resources/list` until the server restarts. Each read is confined at the moment
-of reading (`@okfit/core`'s `readConfinedString`, with the platform services
+Resources are for the project's own bundle only (a sole mounted bundle gets none:
+that would advertise another repository's content before the agent asked), plus
+`okf://bundles`, the `list_bundles` payload computed on each read. `resources/conceptResource.ts`
+registers one literal `okf://concept/<id>` resource per concept of the own bundle
+through the `ConceptRegistry` (`internal/conceptRegistry.ts`), plus `okf://index`.
+A URI template cannot be used: a parametric segment cannot span the `/` every nested
+concept id contains, so each concept gets its own fixed URI.
+
+The list follows the bundle without a restart. The toolkit installs an `OwnBundleLoaded`
+observer for each call; `list_concepts`, `get_concept`, `concept_neighbors`, a
+single-bundle `stale_report`, `apply_migration_fixes` and `validate_bundle` (without
+`documents`) call it when they load the own bundle, and after the call answers the
+registry registers any id it has not registered. Effect's server can add a resource and
+cannot remove one, so the registry only grows: a deleted concept stays listed and its
+read answers `no readable concept file at <id>.md`, as does a file that is no longer a
+concept of the own bundle. All three protocol versions advertise
+`resources.listChanged: true`; the two stateful ones deliver
+`notifications/resources/list_changed` when a resource is added, the stateless
+2026-07-28 adapter over stdio does not, so such a client sees a new concept only by
+listing again. `resources/list` is correct on the next list either way.
+
+A read resolves the own bundle at read time (`loadOwnContext`), never from a root
+captured at registration, so a config edit that moves the own bundle moves every
+concept resource. Each read is confined at the moment of reading
+(`@okfit/core`'s `readConfinedString`, with the platform services
 captured at layer build, as `IndexResource` does): the file is opened, its
 path resolved and the open file's identity compared with it, so a file, or a
 directory above it, that links out of the bundle or dangles is refused with
@@ -112,12 +135,23 @@ directory above it, that links out of the bundle or dangles is refused with
 when it is swapped in during the read; a race through a directory above the file
 can still win (spencerbeggs/okfit#524). A file that changed under the read is
 answered `"<path>" changed while it was read; try again`, never labelled a link.
-A hard link to a file under the root is read. The bundle root is
-resolved wherever `okf/` points at each read, so a root replaced by a link
-after boot is followed, and the tools and resources agree. A resource failure
+A hard link to a file under the root is read. A resource failure
 is a JSON-RPC error, not `isError`, and its message names the bundle-relative
-path. There is no completion,
-since a fixed list needs none.
+path. There is no completion, since a fixed list needs none.
+
+## One bundle per call, refusals as data
+
+Every tool but `list_bundles` takes an optional `bundle`; `internal/servedSet.ts#selectEntry`
+applies the engine's `chooseBundle` with `preferOwn`: the named bundle, else the project's
+own, else the only present one. A selection the set cannot answer is data on the success
+channel (`{ ok: false, error: { _tag, message, remediation } }`, tags in
+`internal/bundleRefusal.ts`), never `isError`; the own bundle declared but absent, a config
+that will not load and a bundle that fails to load stay `ToolRefusal`. `validate_bundle`
+and `stale_report` take `all: true` for the set's envelope. `concept_neighbors` adds
+`cross_bundle` and finds a reference's bundle by `internal/referenceLanding.ts`.
+`apply_migration_fixes` refuses to write a bundle a checkout with `access = "read"`
+contains (a dry run is allowed). A mounted checkout is untrusted: every path comes from
+`resolveBundleSet`, and text from a bundle reaches an answer through the engine's `plainLine`.
 
 ## Errors reach the wire as `isError`
 
