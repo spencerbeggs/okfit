@@ -85,8 +85,8 @@ block that names the MCP tools (`describe_vocabulary` before writing a
 concept, `list_bundles` first when the project has several bundles (then pass `bundle`),
 `list_concepts`, `get_concept` and `concept_neighbors` to read,
 `validate_bundle` after editing, `stale_report`), or the equivalent `okfit`
-CLI commands when the MCP server cannot serve the project (a config with no
-bundle of its own, or an invalid one); one line per type (name and a one-line
+CLI commands when the project has no usable bundle of its own (a config with none,
+or an invalid one), where a call names a bundle after `list_bundles`; one line per type (name and a one-line
 description) and the tag names; the root index's title and description with
 its body fenced line by line (the whole file when it is small, else all its
 headings and their links); the declared checkouts;

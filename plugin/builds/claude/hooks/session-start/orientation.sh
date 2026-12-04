@@ -6,8 +6,8 @@
 # Runs one subprocess, `okfit context --format json --trust` (retried once
 # without --trust only when an older CLI rejects the flag), and turns the
 # result into one additionalContext block: a header, a short "how to work"
-# instruction block naming the MCP tools (or the CLI commands when the MCP
-# server cannot serve this project), a compact map (type names with one-line
+# instruction block naming the MCP tools (or, when the project has no usable
+# bundle of its own, the CLI commands and a header saying a call names a bundle), a compact map (type names with one-line
 # descriptions, tag names, the root index's title and section list), the
 # declared checkouts and, for a set with no bundle of its own, the declared
 # bundles. Deep introspection (a type's required fields and authoring guidance)
@@ -388,10 +388,11 @@ if [ -n "$settle_names" ] && [ "$settle_names" != "[]" ]; then
 fi
 
 # --- "how to work" instructions ---------------------------------------------------
-# The MCP tools serve the project's own bundle. They cannot serve a project with no
-# bundle of its own (a bundle set, such as a knowledge repository's root) or whose own
-# bundle is invalid: both reach this hook as a null bundle_root. They cannot read an own
-# bundle whose directory does not exist either (its read tools refuse). There the CLI is told.
+# The MCP tools take a bundle and default to the project's own. A project with no bundle of
+# its own (a bundle set, such as a knowledge repository's root) or whose own bundle is invalid
+# reaches this hook as a null bundle_root: no call can default there, so the CLI is told and
+# the header says a call names a bundle (list_bundles first). An own bundle whose directory
+# does not exist is refused by every tool that would default to it: the CLI is told there too.
 bundle_state=ok
 if [ -n "$bundle_root" ]; then
 	if [ ! -e "$bundle_root" ]; then
