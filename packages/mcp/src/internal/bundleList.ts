@@ -23,7 +23,7 @@ const capped = (text: string): string => {
 	const cut = line.slice(0, DESCRIPTION_CAP - 1);
 	// Never end on half of a surrogate pair.
 	const last = cut.charCodeAt(cut.length - 1);
-	return `${last >= 0xd800 && last <= 0xdbff ? cut.slice(0, -1) : cut}…`;
+	return `${(last >= 0xd800 && last <= 0xdbff ? cut.slice(0, -1) : cut).trimEnd()}…`;
 };
 
 /**

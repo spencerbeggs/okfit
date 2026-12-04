@@ -118,6 +118,62 @@ describe("list_bundles", () => {
 		}).pipe(Effect.scoped, Effect.provide(NodeFileSystem.layer)),
 	);
 
+	it.effect("a present bundle that fails to load is a row with concepts null, and the other rows still come back", () =>
+		Effect.gen(function* () {
+			const root = yield* copyMountedSetProject();
+			const fs = yield* FileSystem.FileSystem;
+			// Past Bundle.load's depth limit (256 levels): a content-based load failure that needs no permissions.
+			yield* fs.makeDirectory(`${root}/mounts/notes/api/${"d/".repeat(260)}`, { recursive: true });
+			const got = yield* list(root);
+			const api = got.bundles.find((b) => b.name === "api") as Row;
+			assert.strictEqual(api.state, "present");
+			assert.isNull(api.concepts);
+			assert.isNull(api.okf_version);
+			assert.strictEqual(got.bundles.length, 5);
+			assert.isAbove((got.bundles.find((b) => b.name === "infra") as Row).concepts as number, 0);
+		}).pipe(Effect.scoped, Effect.provide(NodeFileSystem.layer)),
+	);
+
+	it.effect("purpose is sanitized and capped like description", () =>
+		Effect.gen(function* () {
+			const root = yield* copyMountedSetProject();
+			const fs = yield* FileSystem.FileSystem;
+			const config = `${root}/.config/okfit.toml`;
+			const text = yield* fs.readFileString(config);
+			const purpose = `a\u200Bb\n${"p".repeat(5000)}`;
+			const edited = text.replace(
+				'repo = "acme/knowledge"',
+				`repo = "acme/knowledge"\npurpose = ${JSON.stringify(purpose)}`,
+			);
+			assert.notStrictEqual(edited, text);
+			yield* fs.writeFileString(config, edited);
+			const infra = (yield* list(root)).bundles.find((b) => b.name === "infra") as Row;
+			const got = infra.purpose as string;
+			assert.strictEqual(got.length, 500);
+			assert.isTrue(got.startsWith("ab ppp"));
+			assert.isTrue(got.endsWith("…"));
+		}).pipe(Effect.scoped, Effect.provide(NodeFileSystem.layer)),
+	);
+
+	it.effect("a cut never leaves half a surrogate pair or whitespace before the ellipsis", () =>
+		Effect.gen(function* () {
+			const root = yield* copyMountedSetProject();
+			const fs = yield* FileSystem.FileSystem;
+			const describe = (body: string) =>
+				fs.writeFileString(
+					`${root}/mounts/knowledge/infra/index.md`,
+					`---\ndescription: ${JSON.stringify(body)}\n---\n\n# Infra\n`,
+				);
+			yield* describe(`${"x".repeat(498)}\u{1F600}${"y".repeat(100)}`);
+			const pair = ((yield* list(root)).bundles.find((b) => b.name === "infra") as Row).description as string;
+			assert.strictEqual(pair, `${"x".repeat(498)}…`);
+			assert.notMatch(pair, /[\ud800-\udbff](?![\udc00-\udfff])/);
+			yield* describe(`${"x".repeat(498)} ${"z".repeat(100)}`);
+			const space = ((yield* list(root)).bundles.find((b) => b.name === "infra") as Row).description as string;
+			assert.strictEqual(space, `${"x".repeat(498)}…`);
+		}).pipe(Effect.scoped, Effect.provide(NodeFileSystem.layer)),
+	);
+
 	it.effect("okf://bundles reads back the tool's payload", () =>
 		Effect.gen(function* () {
 			const root = yield* copyMountedSetProject();
