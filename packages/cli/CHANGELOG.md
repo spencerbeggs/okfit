@@ -1,5 +1,27 @@
 # @okfit/cli
 
+## 0.21.1
+
+### Bug Fixes
+
+- The `path` of each bundle in the JSON output of `validate`, `stale`, `query`, `sync` and `graph` is relative to the project and joined with forward slashes on Windows, where the shared builder had returned `../C:\proj\okf` [#584][#584]
+
+### Refactoring
+
+- The `graph`, `query`, `stale` and `sync` commands now build their bundle-set output with the engine's shared helpers. Command output is unchanged.
+
+### Dependencies
+
+| Dependency | Type | Action | From | To |
+| --- | --- | --- | --- | --- |
+| @okfit/engine | dependency | updated | 0.26.0 | 0.27.0 |
+
+### Thanks
+
+Thanks to [@spencerbeggs](https://github.com/spencerbeggs) for their contributions!
+
+[#584]: https://github.com/spencerbeggs/okfit/pull/584
+
 ## 0.21.0
 
 ### Features
