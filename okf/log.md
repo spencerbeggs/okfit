@@ -13,6 +13,7 @@
 * Updated The language server and the VS Code extension serve one bundle
 * Updated VS Code Extension
 * Updated okfit-mcp — MCP tool and resource contract
+* Updated AI Plugins
 
 ## 2026-12-03
 

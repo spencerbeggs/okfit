@@ -40,7 +40,7 @@ src/
     resolve.ts             -- resolveProjectConfig, DEFAULT_PROFILE_NAME
                               (and mergeWithProfile, `@internal`: DEFAULTS < profile < file, shared with set.ts)
     set.ts                 -- resolveBundleSet, selectBundles, describesOwnBundle (pure: does the config, local overlay
-                              included, describe a `[bundle]` bundle of its own; the one-bundle front ends gate on it), BundleSet/BundleEntry/CheckoutEntry/ReferenceRoot,
+                              included, describe a `[bundle]` bundle of its own; the language server gates on it), BundleSet/BundleEntry/CheckoutEntry/ReferenceRoot,
                               BundleSetConfigError, UnknownBundleError: one resolved config as the bundles and checkouts it
                               describes, each bundle with its own governing okfit.toml (profile, lint, references), project
                               root, access and state; asks `Git` for the origin remote (never an error)
