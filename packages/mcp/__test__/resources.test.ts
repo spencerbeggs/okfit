@@ -34,7 +34,7 @@ const open = (fixture: "project" | "missing-bundle" = "project") =>
 	});
 
 describe("resources", () => {
-	it.effect("lists a static resource for every fixture concept, plus okf://index", () =>
+	it.effect("lists a static resource for every fixture concept, plus okf://index and okf://bundles", () =>
 		Effect.gen(function* () {
 			const { harness } = yield* open();
 			const resources = yield* harness.listResources;
@@ -43,7 +43,7 @@ describe("resources", () => {
 			for (const id of FIXTURE_CONCEPT_IDS) {
 				assert.ok(uris.includes(`okf://concept/${id}`), `missing okf://concept/${id}`);
 			}
-			assert.strictEqual(uris.length, FIXTURE_CONCEPT_IDS.length + 1);
+			assert.strictEqual(uris.length, FIXTURE_CONCEPT_IDS.length + 2);
 		}).pipe(Effect.scoped),
 	);
 
@@ -341,13 +341,13 @@ describe("resources", () => {
 		);
 	});
 
-	it.effect("boots with only okf://index listed when the bundle fails to load", () =>
+	it.effect("boots with only okf://index and okf://bundles listed when the bundle fails to load", () =>
 		Effect.gen(function* () {
 			const { harness } = yield* open("missing-bundle");
 			const resources = yield* harness.listResources;
 			assert.deepStrictEqual(
 				resources.map((resource) => resource.uri),
-				["okf://index"],
+				["okf://index", "okf://bundles"],
 			);
 		}).pipe(Effect.scoped),
 	);

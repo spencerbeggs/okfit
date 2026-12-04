@@ -789,6 +789,9 @@ importers:
       '@effect/platform-node':
         specifier: catalog:effected:exact
         version: 4.2.0(effect@4.2.0)(redis@6.4.0)
+      '@effected/cli-kit':
+        specifier: catalog:effected:exact
+        version: 0.36.0(@effected/env@0.14.0(effect@4.2.0))(@effected/glob@0.24.0(effect@4.2.0))(@effected/walker@0.34.0(@effected/glob@0.24.0(effect@4.2.0))(effect@4.2.0))(@types/react@19.3.3)(effect@4.2.0)(ink@8.0.0(@types/react@19.3.3)(react@19.3.1))(react@19.3.1)
       '@effected/config-file':
         specifier: catalog:effected:exact
         version: 0.36.0(@effected/glob@0.24.0(effect@4.2.0))(@effected/jsonc@0.26.0(effect@4.2.0))(@effected/toml@0.23.0(effect@4.2.0))(@effected/walker@0.34.0(@effected/glob@0.24.0(effect@4.2.0))(effect@4.2.0))(@effected/yaml@0.32.0(effect@4.2.0))(effect@4.2.0)

@@ -2,7 +2,7 @@
 
 The `okfit-mcp` bin: an MCP server over stdio, built on `@effected/mcp-kit`'s
 `McpStdio`/`McpToolkit` (themselves built on `effect/ai`'s
-`McpServer`), exposing seven tools (six read-only, plus `apply_migration_fixes`) and the
+`McpServer`), exposing eight tools (seven read-only, plus `apply_migration_fixes`) and the
 bundle index plus one resource per concept against an OKF bundle. Only
 `apply_migration_fixes` writes: the two safe OKF 0.3 migration fixes, inside the
 bundle, never `generated.at`, `verified` or the config. Every other tool and
@@ -35,7 +35,7 @@ src/
                                    distribution (okf/decisions/comparable-version.md)
   server.ts                    -- ServerLayer: McpToolkit.layer + resource layers passed as
                                    McpStdio.layer's `registrations` (both @effected/mcp-kit)
-  toolkit.ts                   -- OkfitToolkit = Toolkit.make(...seven tools); ToolsLayer captures
+  toolkit.ts                   -- OkfitToolkit = Toolkit.make(...eight tools); ToolsLayer captures
                                    ToolServices and the write tool's Semaphore once at build
   errors.ts                    -- McpToolError = @effected/mcp-kit's ToolRefusal, plus
                                    @effected/kit's Remediation
@@ -45,6 +45,7 @@ src/
   tools/
     describeVocabulary.ts      -- Tool.make + handler, one file per tool
     applyMigrationFixes.ts     -- the one write tool: plans and writes the two safe fixes
+    listBundles.ts             -- list_bundles: the set's bundles as rows (a bundle that is not mounted or fails to load is a row)
     listConcepts.ts
     getConcept.ts
     conceptNeighbors.ts
@@ -53,6 +54,7 @@ src/
   resources/
     conceptResource.ts         -- okf://concept/<id>, one static resource per concept at boot; each read is confined (core readConfinedString)
     indexResource.ts           -- okf://index, re-read from disk on every call, confined
+    bundlesResource.ts         -- okf://bundles, the list_bundles payload as JSON, computed on each read
   internal/
     projectRoot.ts             -- resolveMcpProjectRoot(env, cwd): @effected/kit's
                                    LaunchContext.projectDir over the env precedence, called
@@ -64,6 +66,7 @@ src/
     bundleRefusal.ts           -- the selection refusals as data (BundleRequired, UnknownBundle, BundleNotMounted,
                                    BundleInvalid, NoBundles, ConflictingInputs): an `ok: false` envelope member
                                    of a tool's `success`, never `isError`
+    bundleList.ts              -- bundleList: the engine's describeBundle and runContextSet rows, each present bundle loaded on its own; DESCRIPTION_CAP
     resolveNow.ts              -- optional ISO `now` argument else the Effect clock
 ```
 
@@ -146,7 +149,7 @@ the agent branches on.
 `uncaughtException` and `unhandledRejection`: exit `1` until the server is
 serving, then log to stderr and keep serving (every tool reloads from disk per call and the one write tool writes each file
 atomically, so there is nothing to corrupt, and a dead
-server deregisters all seven tools). `OKFIT_MCP_TEST_INJECT_CRASH=<load|connected>:<kind>`
+server deregisters all eight tools). `OKFIT_MCP_TEST_INJECT_CRASH=<load|connected>:<kind>`
 feeds the guard's `injectCrash`; only `__test__/e2e/crash-guards.e2e.test.ts`
 sets it.
 

@@ -96,21 +96,23 @@ describe("a project whose config describes a bundle set with no bundle of its ow
 		}).pipe(Effect.scoped),
 	);
 
-	it.effect("boots, lists only okf://index, and reads it as the sentence naming where the bundles are", () =>
-		Effect.gen(function* () {
-			const root = yield* copySetOnlyProject;
-			const harness = yield* makeHarness(root);
-			yield* harness.initialize;
-			assert.deepStrictEqual(
-				(yield* harness.listResources).map((r) => r.uri),
-				["okf://index"],
-			);
-			const read = yield* harness.readResource("okf://index");
-			assert.strictEqual(
-				read.contents[0]?.text,
-				"This project has no bundle of its own. Read okf://bundles or call list_bundles, then pass a bundle name to the tools.",
-			);
-		}).pipe(Effect.scoped),
+	it.effect(
+		"boots, lists okf://index and okf://bundles, and reads okf://index as the sentence naming where the bundles are",
+		() =>
+			Effect.gen(function* () {
+				const root = yield* copySetOnlyProject;
+				const harness = yield* makeHarness(root);
+				yield* harness.initialize;
+				assert.deepStrictEqual(
+					(yield* harness.listResources).map((r) => r.uri),
+					["okf://index", "okf://bundles"],
+				);
+				const read = yield* harness.readResource("okf://index");
+				assert.strictEqual(
+					read.contents[0]?.text,
+					"This project has no bundle of its own. Read okf://bundles or call list_bundles, then pass a bundle name to the tools.",
+				);
+			}).pipe(Effect.scoped),
 	);
 });
 

@@ -60,7 +60,7 @@ const readResponse = (server: McpProcess, id: number) =>
 	Effect.map(server.readUntilResponse(id), ({ response }) => response);
 
 describe("server lifecycle", () => {
-	it.effect("completes the initialize handshake and lists seven tools over real stdio", () =>
+	it.effect("completes the initialize handshake and lists eight tools over real stdio", () =>
 		Effect.gen(function* () {
 			const server = yield* spawnMcp(ENV);
 			yield* server.send(INITIALIZE);
@@ -74,7 +74,7 @@ describe("server lifecycle", () => {
 			const listed = (yield* readResponse(server, 2)) as {
 				readonly result: { readonly tools: ReadonlyArray<{ readonly name: string }> };
 			};
-			assert.strictEqual(listed.result.tools.length, 7);
+			assert.strictEqual(listed.result.tools.length, 8);
 			yield* server.closeStdin;
 		}).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 	);

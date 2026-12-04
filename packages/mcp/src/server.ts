@@ -9,6 +9,7 @@ import type { McpServer } from "effect/ai";
 import { McpProtocol } from "effect/ai";
 import type { Digest } from "effect/crypto";
 import type { ChildProcessSpawner } from "effect/process";
+import { BundlesResource } from "./resources/bundlesResource.js";
 import { ConceptResources } from "./resources/conceptResource.js";
 import { IndexResource } from "./resources/indexResource.js";
 import { OkfitToolkit, ToolsLayer } from "./toolkit.js";
@@ -84,7 +85,7 @@ export const SERVER_INSTRUCTIONS: string = [
 	"Each concept carries an okfit trust signal next to its OKF trust tier: integrity is current when a human verified exactly the current content, at or after its last change,",
 	"drifted when it changed since (the reason says why), and none when no human verified it; stale means past stale_after.",
 	"Drifted concepts are safe to edit and read, but weigh them below current ones; only a human re-verifies.",
-	"Resources: okf://index is the bundle's root index.md, and okf://concept/<id> is one static resource per concept.",
+	"Resources: okf://index is the bundle's root index.md, okf://bundles lists the bundles of the project's set (as list_bundles does), and okf://concept/<id> is one static resource per concept.",
 ].join(" ");
 
 /**
@@ -142,6 +143,7 @@ export const ServerLayer = (
 			McpToolkit.layer(OkfitToolkit).pipe(Layer.provide(ToolsLayer(projectRoot, options.distribution))),
 			ConceptResources(projectRoot),
 			IndexResource(projectRoot),
+			BundlesResource(projectRoot),
 		).pipe(
 			// S-16, contract §10.3: `validate_bundle` runs `Provenance.lint`'s
 			// `generated-at-drift` check, so `ToolsLayer` captures `Git | GitHistory`.

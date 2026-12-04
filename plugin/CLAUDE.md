@@ -166,8 +166,8 @@ non-zero exit fails open and is logged under
 log inputs while debugging.
 
 The config registers `mcpServers.mcp`, running `bin/start-mcp.sh`, which
-exposes seven tools: six read-only ones (named in `agents/okf-docs.md`'s `tools:`
-block; `okf-publisher` lists five of them) and one write tool,
+exposes eight tools: seven read-only ones (named in `agents/okf-docs.md`'s `tools:`
+block; `okf-publisher` lists six of them) and one write tool,
 `apply_migration_fixes`, which only the `okf-upgrade` skill names. The agents
 keep read tools only (`mcp__plugin_okfit_mcp__*` on Claude Code, `mcp/<tool>` on Copilot). It
 also registers `lspServers.okfit`, running `bin/start-lsp.sh --stdio`

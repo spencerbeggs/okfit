@@ -10,19 +10,21 @@ import { applyMigrationFixesTool, handleApplyMigrationFixes } from "./tools/appl
 import { conceptNeighbors, handleConceptNeighbors } from "./tools/conceptNeighbors.js";
 import { describeVocabulary, handleDescribeVocabulary } from "./tools/describeVocabulary.js";
 import { getConcept, handleGetConcept } from "./tools/getConcept.js";
+import { handleListBundles, listBundles } from "./tools/listBundles.js";
 import { handleListConcepts, listConcepts } from "./tools/listConcepts.js";
 import { handleStaleReport, staleReport } from "./tools/staleReport.js";
 import { handleValidateBundle, validateBundle } from "./tools/validateBundle.js";
 
 /**
- * The seven tools: six read-only (N-10) and `apply_migration_fixes`, which
+ * The eight tools: seven read-only (N-10) and `apply_migration_fixes`, which
  * writes the two safe OKF migration fixes. The order here is the tool set's
- * own order; `agents/okf-docs.md`'s `tools:` allowlist mirrors the six read
+ * own order; `agents/okf-docs.md`'s `tools:` allowlist mirrors the read
  * tools.
  *
  * @public
  */
 export const OkfitToolkit = Toolkit.make(
+	listBundles,
 	describeVocabulary,
 	listConcepts,
 	getConcept,
@@ -65,6 +67,7 @@ export const ToolsLayer = (projectRoot: string, distribution?: Distribution) =>
 			const provide = <A, E>(effect: Effect.Effect<A, E, ToolServices>): Effect.Effect<A, E> =>
 				Effect.provide(effect, services);
 			return {
+				list_bundles: () => provide(handleListBundles(projectRoot)),
 				describe_vocabulary: (params) => provide(handleDescribeVocabulary(projectRoot, params)),
 				list_concepts: (params) => provide(handleListConcepts(projectRoot, params)),
 				get_concept: (params) => provide(handleGetConcept(projectRoot, params)),

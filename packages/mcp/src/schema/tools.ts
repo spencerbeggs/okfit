@@ -1,5 +1,5 @@
 import { ToolOutcome } from "@effected/mcp-kit";
-import { DerivedStatus, GraphNodeKind, OKF_SPEC_VERSION, Staleness } from "@okfit/core";
+import { Access, DerivedStatus, GraphNodeKind, OKF_SPEC_VERSION, Staleness } from "@okfit/core";
 import { ContextTag, ContextType, JsonEnvelope, JsonFixes, StaleEnvelope, TrustDrift } from "@okfit/engine";
 import { DriftReason, ProfileKeys } from "@okfit/profiles";
 import { Schema } from "effect";
@@ -356,3 +356,31 @@ export const ApplyMigrationFixesSuccess = ToolOutcome.envelope(ApplyMigrationFix
 });
 /** @public */
 export type ApplyMigrationFixesSuccess = typeof ApplyMigrationFixesSuccess.Type;
+
+/** One row of `list_bundles`: a bundle of the set, with the shared fields `okfit validate --format json` reports. @public */
+export const ListedBundle = Schema.Struct({
+	name: Schema.String,
+	path: Schema.String,
+	access: Access,
+	state: Schema.Literals(["present", "not-mounted", "invalid"]),
+	declared_in: Schema.Literals(["project", "local"]),
+	purpose: Schema.NullOr(Schema.String),
+	description: Schema.NullOr(Schema.String),
+	/** `null` when the bundle is not present or failed to load. */
+	concepts: Schema.NullOr(Schema.Number),
+	okf_version: Schema.NullOr(Schema.String),
+	profile: Schema.NullOr(Schema.String),
+	/** The declared checkouts whose `access = "read"` made the bundle read-only; absent when none did. */
+	read_only_by: Schema.optionalKey(Schema.Array(Schema.String)),
+});
+/** @public */
+export type ListedBundle = typeof ListedBundle.Type;
+
+/** `list_bundles`' result: every bundle the config declares, in declaration order. @public */
+export const ListBundlesSuccess = Schema.Struct({
+	project_root: Schema.String,
+	own: Schema.NullOr(Schema.String),
+	bundles: Schema.Array(ListedBundle),
+});
+/** @public */
+export type ListBundlesSuccess = typeof ListBundlesSuccess.Type;
