@@ -8,6 +8,7 @@ import { isBundleRefusal } from "../internal/bundleRefusal.js";
 import { conceptNotFound } from "../internal/conceptNotFound.js";
 import { loadContext } from "../internal/servedSet.js";
 import { toolSignals } from "../internal/toolSignals.js";
+import { withoutUnsafe } from "../internal/untrustedText.js";
 import type { GetConceptParams } from "../schema/tools.js";
 import { GetConceptSuccess, GetConceptParams as Params } from "../schema/tools.js";
 
@@ -58,22 +59,22 @@ export const handleGetConcept = (projectRoot: string, params: GetConceptParams) 
 		return {
 			ok: true as const,
 			bundle: ctx.name,
-			id: concept.id,
+			id: withoutUnsafe(concept.id),
 			type: concept.frontmatter.type,
 			title: Derive.title(concept),
 			description: concept.frontmatter.description ?? null,
 			status: Derive.status(concept.frontmatter),
 			raw_status: rawStatusOf(concept),
 			tags: [...(concept.frontmatter.tags ?? [])],
-			path: concept.path,
+			path: withoutUnsafe(concept.path),
 			frontmatter: concept.frontmatter.raw,
 			raw: concept.document.source,
-			links,
+			links: links.map((link) => ({ ...link, to: withoutUnsafe(link.to) })),
 			tier: signal.tier,
 			integrity: signal.integrity,
 			stale: signal.stale,
 			staleness: signal.staleness,
 			drift: toTrustDrift(signal),
-			replacement,
+			replacement: replacement === null ? null : withoutUnsafe(replacement),
 		};
 	});

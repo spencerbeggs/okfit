@@ -4,6 +4,7 @@ import { Tool } from "effect/ai";
 import { McpToolError } from "../errors.js";
 import { isBundleRefusal } from "../internal/bundleRefusal.js";
 import { resolveSet, selectEntry } from "../internal/servedSet.js";
+import { withoutUnsafe } from "../internal/untrustedText.js";
 import type { DescribeVocabularyParams } from "../schema/tools.js";
 import { DescribeVocabularySuccess, DescribeVocabularyParams as Params } from "../schema/tools.js";
 
@@ -49,9 +50,9 @@ export const handleDescribeVocabulary = (projectRoot: string, params: DescribeVo
 		return {
 			ok: true as const,
 			bundle: entry.name,
-			project_root: envelope.project_root,
-			bundle_root: entry.root,
-			config_path: envelope.config_path,
+			project_root: withoutUnsafe(envelope.project_root),
+			bundle_root: withoutUnsafe(entry.root),
+			config_path: envelope.config_path === null ? null : withoutUnsafe(envelope.config_path),
 			profile: envelope.profile,
 			profile_requested: envelope.profile_requested,
 			agent: envelope.actors.agent,

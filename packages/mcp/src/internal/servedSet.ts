@@ -17,7 +17,7 @@ import type { FileSystem, Path } from "effect";
 import { Context, Effect, Option } from "effect";
 import type { BundleRefusalEnvelope } from "./bundleRefusal.js";
 import { isBundleRefusal, refusalFor, toToolRefusal } from "./bundleRefusal.js";
-import { bundleText, unattributedText, withoutUnsafe } from "./untrustedText.js";
+import { bundleText, unattributedLine, withoutUnsafe } from "./untrustedText.js";
 
 const CONFIG_HINT =
 	"Check the project's .okfit.toml, okfit.toml, or .config/okfit.toml for a syntax or schema error; remove it to fall back to defaults.";
@@ -74,7 +74,7 @@ export const resolveSet = (
 		return yield* resolveBundleSet(resolved).pipe(
 			// The set's errors quote the project's config and may quote a checkout's root config: unattributable.
 			Effect.mapError((cause) =>
-				ToolRefusal.refuse(unattributedText(ErrorText.describe(cause)), { hint: CONFIG_HINT }),
+				ToolRefusal.refuse(unattributedLine(ErrorText.describe(cause)), { hint: CONFIG_HINT }),
 			),
 		);
 	});
@@ -101,7 +101,7 @@ export const selectEntry = (
 		if (options?.allowAbsentOwn === true && entry.state === "not-mounted") return Effect.succeed(entry);
 		return Effect.fail(
 			entry.state === "invalid"
-				? ToolRefusal.refuse(unattributedText(entry.issues[0]?.message ?? "the bundle's path leaves a checkout"), {
+				? ToolRefusal.refuse(unattributedLine(entry.issues[0]?.message ?? "the bundle's path leaves a checkout"), {
 						hint: PLACEMENT_HINT,
 					})
 				: ToolRefusal.refuse(`The bundle root "${withoutUnsafe(entry.root)}" does not exist or could not be read.`, {
@@ -146,7 +146,22 @@ export const OwnBundleLoaded = Context.Reference<(bundle: LoadedBundle) => Effec
 	{ defaultValue: () => () => Effect.void },
 );
 
-const isOwn = (set: BundleSet, entry: BundleEntry) => Option.isSome(set.own) && set.own.value.name === entry.name;
+/**
+ * The name of the project's own bundle in `set`, if it has one.
+ *
+ * @internal
+ */
+export const ownNameOf = (set: BundleSet): string | undefined =>
+	Option.getOrUndefined(Option.map(set.own, (own) => own.name));
+
+/**
+ * Whether the bundle called `name` is the project's own.
+ *
+ * @internal
+ */
+export const isOwnName = (set: BundleSet, name: string): boolean => ownNameOf(set) === name;
+
+const isOwn = (set: BundleSet, entry: BundleEntry) => isOwnName(set, entry.name);
 
 /** The set, fresh, and the one bundle of it a call acts on: `selectEntry`'s answer, with the set it chose from. */
 const chooseFrom = (projectRoot: string, bundle: string | undefined) =>

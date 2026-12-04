@@ -33,10 +33,6 @@ export const untrustedLine = (text: string): string => capped(plainLine(text), D
  */
 const UNSAFE = /[\p{Cc}\u2028\u2029\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069\u{E0000}-\u{E007F}]/gu;
 
-/** {@link UNSAFE} except the line break and the tab a multi-line message keeps. */
-const UNSAFE_KEEPING_LINES =
-	/(?![\n\t])[\p{Cc}\u2028\u2029\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069\u{E0000}-\u{E007F}]/gu;
-
 /**
  * A name or path from a bundle's files, as an agent can pass it back: exactly what the engine reports unless it holds a
  * line break, a C0 or C1 control character, a bidi control or a TAG character, which are removed (to nothing, not to a
@@ -48,15 +44,14 @@ const UNSAFE_KEEPING_LINES =
 export const withoutUnsafe = (text: string): string => text.replace(UNSAFE, "");
 
 /**
- * Text whose source is the project's own config but that may quote a checkout's files too (the findings and errors of
- * the bundle set itself), so it cannot be attributed to one or the other: its line breaks and tabs stay, as the
- * project's own messages are written, every other control, bidi and TAG character is removed, and it is cut at the
- * kit's engine-echo limit (`ToolFailure.ENGINE_ECHO_LIMIT`) with `…`.
+ * Text that cannot be attributed to the project's own config: the errors and findings of the bundle set itself quote the
+ * project's config but also a mounted checkout's root config verbatim, and a run error of a mounted bundle may name none
+ * of its files. It is untrusted like any mounted text, so it is one plain line ({@link untrustedLine}'s `plainLine`), but
+ * is cut at the kit's engine-echo limit (`ToolFailure.ENGINE_ECHO_LIMIT`, 2000) rather than 500.
  *
  * @internal
  */
-export const unattributedText = (text: string): string =>
-	capped(text.replace(UNSAFE_KEEPING_LINES, ""), ToolFailure.ENGINE_ECHO_LIMIT);
+export const unattributedLine = (text: string): string => capped(plainLine(text), ToolFailure.ENGINE_ECHO_LIMIT);
 
 /**
  * The text of an error from loading or running a bundle: the project's own bundle is its own repository's content and
@@ -70,7 +65,7 @@ export const bundleText = (text: string, own: boolean): string => (own ? text : 
 /**
  * A finding of a run over a bundle with the text a bundle's files supplied made safe. `file` (a path inside the bundle,
  * whose name the bundle chose) goes through {@link withoutUnsafe}. `message` is left as the engine wrote it for a finding
- * of the project's own bundle (`ownName`), goes through {@link unattributedText} for a finding of the set itself (no
+ * of the project's own bundle (`ownName`), goes through {@link unattributedLine} for a finding of the set itself (no
  * `bundle`), and through {@link untrustedLine} for a finding of any other bundle.
  *
  * @internal
@@ -83,7 +78,47 @@ export const cleanFinding =
 		...finding,
 		message:
 			finding.bundle === undefined
-				? unattributedText(finding.message)
+				? unattributedLine(finding.message)
 				: bundleText(finding.message, finding.bundle === ownName),
 		file: withoutUnsafe(finding.file),
 	});
+
+/**
+ * A report envelope (`validate_bundle`'s, `stale_report`'s with `all`) with the names it carries passed through
+ * {@link withoutUnsafe}: the paths it names (`root`, each bundle's and config source's `path`) and the ids of its stale
+ * and malformed concepts, which a mounted checkout's directory and file names supply.
+ *
+ * @internal
+ */
+export const cleanEnvelopePaths = <
+	Envelope extends {
+		readonly root: string;
+		readonly bundles?: ReadonlyArray<{ readonly path: string }> | undefined;
+		readonly config_sources?: ReadonlyArray<{ readonly path: string }> | undefined;
+		readonly items?: ReadonlyArray<{ readonly id: string }> | undefined;
+		readonly malformed?: ReadonlyArray<{ readonly id: string; readonly stale_after: string }> | undefined;
+	},
+>(
+	envelope: Envelope,
+): Envelope => ({
+	...envelope,
+	root: withoutUnsafe(envelope.root),
+	...(envelope.bundles === undefined
+		? {}
+		: { bundles: envelope.bundles.map((bundle) => ({ ...bundle, path: withoutUnsafe(bundle.path) })) }),
+	...(envelope.config_sources === undefined
+		? {}
+		: { config_sources: envelope.config_sources.map((source) => ({ ...source, path: withoutUnsafe(source.path) })) }),
+	...(envelope.items === undefined
+		? {}
+		: { items: envelope.items.map((item) => ({ ...item, id: withoutUnsafe(item.id) })) }),
+	...(envelope.malformed === undefined
+		? {}
+		: {
+				malformed: envelope.malformed.map((item) => ({
+					...item,
+					id: withoutUnsafe(item.id),
+					stale_after: withoutUnsafe(item.stale_after),
+				})),
+			}),
+});

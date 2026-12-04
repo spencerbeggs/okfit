@@ -11,7 +11,7 @@ import { conceptNotFound } from "../internal/conceptNotFound.js";
 import { bundleAtRoot } from "../internal/referenceLanding.js";
 import { loadContextWithReferences } from "../internal/servedSet.js";
 import { toolSignals } from "../internal/toolSignals.js";
-import { untrustedLine } from "../internal/untrustedText.js";
+import { untrustedLine, withoutUnsafe } from "../internal/untrustedText.js";
 import { toConceptSummary } from "../schema/ConceptSummary.js";
 import type { ConceptNeighborsParams as Params } from "../schema/tools.js";
 import { ConceptNeighborsParams, ConceptNeighborsSuccess } from "../schema/tools.js";
@@ -59,7 +59,7 @@ export const handleConceptNeighbors = (projectRoot: string, params: Params) =>
 		const signals = yield* toolSignals(ctx.bundle, ctx.config, yield* DateTime.now, ctx.own);
 
 		const project = (neighbor: ConceptNeighbor) => ({
-			id: neighbor.id,
+			id: withoutUnsafe(neighbor.id),
 			kind: neighbor.kind,
 			summary:
 				neighbor.concept === null ? null : toConceptSummary(neighbor.concept, signalFor(signals, neighbor.concept.id)),
@@ -90,9 +90,9 @@ export const handleConceptNeighbors = (projectRoot: string, params: Params) =>
 						? bundleAtRoot(ctx.set, resolution.root)
 						: null;
 			crossBundle.push({
-				written: found.value,
+				written: withoutUnsafe(found.value),
 				bundle: landed,
-				id: resolution._tag === "concept" ? resolution.id : null,
+				id: resolution._tag === "concept" ? withoutUnsafe(resolution.id) : null,
 				state: resolution._tag,
 			});
 		}

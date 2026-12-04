@@ -10,7 +10,7 @@ import { McpToolError } from "../errors.js";
 import { isBundleRefusal } from "../internal/bundleRefusal.js";
 import { resolveNow } from "../internal/resolveNow.js";
 import { loadContext } from "../internal/servedSet.js";
-import { bundleText } from "../internal/untrustedText.js";
+import { bundleText, withoutUnsafe } from "../internal/untrustedText.js";
 import type { ApplyMigrationFixesParams, ApplyMigrationFixesSuccess as Success } from "../schema/tools.js";
 import { ApplyMigrationFixesSuccess, ApplyMigrationFixesParams as Params } from "../schema/tools.js";
 
@@ -104,11 +104,11 @@ export const handleApplyMigrationFixes = (
 			return {
 				ok: true as const,
 				bundle: ctx.name,
-				root: ctx.bundleRoot,
+				root: withoutUnsafe(ctx.bundleRoot),
 				target: params.target,
-				applied: plan.edits.map((edit) => ({ path: edit.path, fixes: edit.fixes })),
-				refused: plan.refused,
-				drifts: plan.drifts,
+				applied: plan.edits.map((edit) => ({ path: withoutUnsafe(edit.path), fixes: edit.fixes })),
+				refused: plan.refused.map((refusal) => ({ ...refusal, file: withoutUnsafe(refusal.file) })),
+				drifts: plan.drifts.map(withoutUnsafe),
 				dry_run: dryRun,
 			};
 		}),
