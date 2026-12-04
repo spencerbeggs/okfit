@@ -8,7 +8,7 @@ description: >-
   inside an okf/ bundle. Trigger phrases -- "write a new concept", "add
   frontmatter to this file", "should I set verified", "can I edit index.md",
   "what actor string do I use", "is generated.at required".
-allowed-tools: Read, Grep, mcp__plugin_okfit_mcp__list_concepts, mcp__plugin_okfit_mcp__get_concept, mcp__plugin_okfit_mcp__concept_neighbors
+allowed-tools: Read, Grep, mcp__plugin_okfit_mcp__list_bundles, mcp__plugin_okfit_mcp__list_concepts, mcp__plugin_okfit_mcp__get_concept, mcp__plugin_okfit_mcp__concept_neighbors
 ---
 
 # OKF Authoring
@@ -67,7 +67,8 @@ that, not the placeholder:
    query tools first (`{{tool mcp__plugin_okfit_mcp__list_concepts}}`,
    `{{tool mcp__plugin_okfit_mcp__get_concept}}`, and
    `{{tool mcp__plugin_okfit_mcp__concept_neighbors}}` for the relationships
-   grep cannot show); grep the bundle only when the server is not connected.
+   grep cannot show); in a project with several bundles call
+   `{{tool mcp__plugin_okfit_mcp__list_bundles}}` first and pass `bundle`; grep the bundle only when the server is not connected.
 2. Never add or edit `verified` or any `x-okfit-integrity` key; editing a verified
    concept is fine, and the edit surfaces as `verified-drift` for a human.
 3. Stamp `generated.by` on meaningful changes; never the legacy

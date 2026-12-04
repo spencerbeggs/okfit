@@ -862,7 +862,7 @@ _full_envelope() {
 		one_object
 		ctx="$(context_text)"
 		[[ "$ctx" == "okfit bundle: $PROJECT_DIR/okf (profile: software-project)"$'\n'"config: $PROJECT_DIR/okfit.toml"$'\n\n'"How to work in this bundle"* ]]
-		for tool in describe_vocabulary list_concepts get_concept concept_neighbors validate_bundle stale_report okf://index; do
+		for tool in describe_vocabulary list_bundles list_concepts get_concept concept_neighbors validate_bundle stale_report okf://index; do
 			[[ "$ctx" == *"$tool"* ]] || {
 				echo "$target: instructions lack $tool" >&2
 				return 1

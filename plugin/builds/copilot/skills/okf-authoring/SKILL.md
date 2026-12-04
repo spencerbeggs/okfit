@@ -4,6 +4,7 @@ description: "Twenty-three imperative rules for writing and editing OKF concept 
 allowed-tools:
   - read
   - grep
+  - mcp/list_bundles
   - mcp/list_concepts
   - mcp/get_concept
   - mcp/concept_neighbors
@@ -65,7 +66,8 @@ that, not the placeholder:
    query tools first (`mcp-list_concepts`,
    `mcp-get_concept`, and
    `mcp-concept_neighbors` for the relationships
-   grep cannot show); grep the bundle only when the server is not connected.
+   grep cannot show); in a project with several bundles call
+   `mcp-list_bundles` first and pass `bundle`; grep the bundle only when the server is not connected.
 2. Never add or edit `verified` or any `x-okfit-integrity` key; editing a verified
    concept is fine, and the edit surfaces as `verified-drift` for a human.
 3. Stamp `generated.by` on meaningful changes; never the legacy
