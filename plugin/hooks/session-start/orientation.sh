@@ -6,8 +6,8 @@
 # Runs one subprocess, `okfit context --format json --trust` (retried once
 # without --trust only when an older CLI rejects the flag), and turns the
 # result into one additionalContext block: a header, a short "how to work"
-# instruction block naming the MCP tools (or the CLI commands when the MCP
-# server cannot serve this project), a compact map (type names with one-line
+# instruction block naming the MCP tools (or, when the project has no usable
+# bundle of its own, the CLI commands and a header saying a call names a bundle), a compact map (type names with one-line
 # descriptions, tag names, the root index's title and section list), the
 # declared checkouts and, for a set with no bundle of its own, the declared
 # bundles. Deep introspection (a type's required fields and authoring guidance)
@@ -388,10 +388,11 @@ if [ -n "$settle_names" ] && [ "$settle_names" != "[]" ]; then
 fi
 
 # --- "how to work" instructions ---------------------------------------------------
-# The MCP tools serve the project's own bundle. They cannot serve a project with no
-# bundle of its own (a bundle set, such as a knowledge repository's root) or whose own
-# bundle is invalid: both reach this hook as a null bundle_root. They cannot read an own
-# bundle whose directory does not exist either (its read tools refuse). There the CLI is told.
+# The MCP tools take a bundle and default to the project's own. A project with no bundle of
+# its own (a bundle set, such as a knowledge repository's root) or whose own bundle is invalid
+# reaches this hook as a null bundle_root: no call can default there, so the CLI is told and
+# the header says a call names a bundle (list_bundles first). An own bundle whose directory
+# does not exist is refused by every tool that would default to it: the CLI is told there too.
 bundle_state=ok
 if [ -n "$bundle_root" ]; then
 	if [ ! -e "$bundle_root" ]; then
@@ -409,9 +410,9 @@ if [ -n "$bundle_root" ] && [ "$bundle_state" = ok ]; then
 	tool_naming=""
 	[ -n "$tool_prefix" ] && tool_naming="; in this host a tool is named ${tool_prefix}<tool>"
 	instructions="How to work in this bundle (tools of the okfit MCP server \"mcp\"${tool_naming}; if they are deferred, load their schemas first):
-- Before writing or editing a concept, call describe_vocabulary: it returns the type's required fields and authoring guidance, which the list below leaves out.
-- To read, prefer list_concepts, get_concept and concept_neighbors over opening files; the resource okf://index is the bundle's map.
-- After editing, call validate_bundle (the post-edit hook also validates).
+- Before writing or editing a concept, call describe_vocabulary: the type's required fields and authoring guidance, which the list below leaves out.
+- To read, prefer list_concepts, get_concept and concept_neighbors over opening files; with several bundles call list_bundles first and pass bundle; okf://index is the bundle's map.
+- After editing, call validate_bundle.
 - stale_report lists what needs re-verifying; only a human verifies."
 elif [ -n "$bundle_root" ]; then
 	case "$bundle_state" in
@@ -424,7 +425,7 @@ elif [ -n "$bundle_root" ]; then
 - To read: \`okfit query list\`, \`okfit query get <id>\`, \`okfit query neighbors <id>\`.
 - After editing, run \`okfit validate\`. Only a human verifies (\`okfit verify\`)."
 else
-	instructions="How to work in this project (the okfit MCP server cannot serve it: it serves one bundle of the project's own, and this config has none or its own bundle is invalid; use the okfit CLI):
+	instructions="How to work in this project (it has no usable bundle of its own, so a call names one: the okfit MCP tools take a bundle after list_bundles, and the okfit CLI works too):
 - Before writing or editing a concept, run \`okfit context --bundle <name> --format json\` for the bundle's types, required fields and authoring guidance.
 - To read: \`okfit query list\`, \`okfit query get <id>\`, \`okfit query neighbors <id>\`.
 - After editing, run \`okfit validate\`.

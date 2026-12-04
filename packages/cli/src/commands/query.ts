@@ -232,7 +232,7 @@ export const queryListCommand = Command.make(
 							okfitVersion: CLI_VERSION,
 							total: items.length,
 							items,
-							bundles: jsonBundles(set, selected, loaded, path),
+							bundles: jsonBundles(path, set, selected, loaded),
 							configSources: set.sources,
 							...distributionOf(distribution),
 						});
@@ -280,7 +280,7 @@ export const queryGetCommand = Command.make(
 	"get",
 	{ targets: targetsArg, root: rootFlag, config: configFlag, bundle: bundleFlag, noLocal: noLocalFlag },
 	withFormat((input) =>
-		run(input, ({ project, now, cwd, path, distribution }) =>
+		run(input, ({ project, now, cwd, distribution }) =>
 			Effect.gen(function* () {
 				const entry = yield* holdingBundle(project, input.targets, cwd);
 				const bundle = yield* Bundle.load({ root: entry.root });
@@ -293,7 +293,7 @@ export const queryGetCommand = Command.make(
 					return { concept, links, replacement, signal, summary: toConceptSummary(concept, signal, entry.name) };
 				});
 				if (input.format === "json") {
-					const bundles = jsonBundles(project.set, [entry], new Map([[entry.name, bundle]]), path);
+					const bundles = jsonBundles(yield* Path.Path, project.set, [entry], new Map([[entry.name, bundle]]));
 					const encoded = views.map(({ concept, links, replacement, signal, summary }) =>
 						Schema.encodeSync(QueryGetEnvelope)(
 							queryGetEnvelope({
@@ -343,7 +343,7 @@ export const queryNeighborsCommand = Command.make(
 	"neighbors",
 	{ id: idArg, root: rootFlag, config: configFlag, bundle: bundleFlag, noLocal: noLocalFlag },
 	withFormat((input) =>
-		run(input, ({ project, now, cwd, path, distribution }) =>
+		run(input, ({ project, now, cwd, distribution }) =>
 			Effect.gen(function* () {
 				const { set } = project;
 				const entry = yield* holdingBundle(project, [input.id], cwd);
@@ -393,7 +393,7 @@ export const queryNeighborsCommand = Command.make(
 						bundle: entry.name,
 						outgoing,
 						incoming,
-						bundles: jsonBundles(set, [entry], graph.present, path),
+						bundles: jsonBundles(yield* Path.Path, set, [entry], graph.present),
 						configSources: set.sources,
 						...distributionOf(distribution),
 					});

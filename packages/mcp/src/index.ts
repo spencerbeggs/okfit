@@ -1,5 +1,5 @@
 /**
- * Model Context Protocol server for okfit: seven tools (six read-only, one that
+ * Model Context Protocol server for okfit: eight tools (seven read-only, one that
  * writes the safe migration fixes) and the
  * bundle index plus one resource per concept, over an OKF bundle, spoken
  * over stdio.
@@ -8,6 +8,8 @@
  */
 
 export { McpToolError, Remediation } from "./errors.js";
+export { ConceptRegistry, conceptRegistryLayer } from "./internal/conceptRegistry.js";
+export { BundlesResource } from "./resources/bundlesResource.js";
 export { ConceptResources } from "./resources/conceptResource.js";
 export { IndexResource } from "./resources/indexResource.js";
 export { ConceptSummary, toConceptSummary } from "./schema/ConceptSummary.js";
@@ -17,14 +19,21 @@ export {
 	ConceptNeighborsFound,
 	ConceptNeighborsSuccess,
 	ConceptNotFound,
+	DescribeVocabularyFound,
+	DescribeVocabularyParams,
 	DescribeVocabularySuccess,
 	DocsPreset,
 	DocsPresetSurface,
 	GetConceptFound,
+	GetConceptParams,
 	GetConceptSuccess,
+	ListBundlesSuccess,
+	ListConceptsFound,
 	ListConceptsParams,
 	ListConceptsSuccess,
+	ListedBundle,
 	Neighbor,
+	StaleReportFound,
 	StaleReportParams,
 	StaleReportSuccess,
 	ValidateBundleParams,
@@ -34,4 +43,5 @@ export { SERVER_INSTRUCTIONS, ServerLayer } from "./server.js";
 export type { ToolServices } from "./toolkit.js";
 export { OkfitToolkit, ToolsLayer } from "./toolkit.js";
 export { applyMigrationFixesTool, handleApplyMigrationFixes } from "./tools/applyMigrationFixes.js";
+export { handleListBundles, listBundles } from "./tools/listBundles.js";
 export { MCP_VERSION } from "./version.js";

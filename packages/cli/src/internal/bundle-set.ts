@@ -1,7 +1,7 @@
 import { CliExit } from "@effected/cli-kit";
 import { Git } from "@effected/git";
 import type { LoadedBundle } from "@okfit/core";
-import { Bundle, OkfVersion } from "@okfit/core";
+import { Bundle } from "@okfit/core";
 import type {
 	BundleEntry,
 	BundleSet,
@@ -12,7 +12,9 @@ import type {
 } from "@okfit/engine";
 import {
 	Targets,
+	chooseBundle,
 	collect,
+	describeBundle,
 	forDiagnostics,
 	loadSet,
 	readOnlySource,
@@ -20,6 +22,7 @@ import {
 	resolveProjectConfig,
 	selectBundles,
 	setDiagnostics,
+	setLevelFindings,
 	writableOf,
 } from "@okfit/engine";
 import type { PlatformError } from "effect";
@@ -172,7 +175,7 @@ export const noBundlesLine = (
  * @internal
  */
 export const setLevel = (project: ProjectSet, cwd: string, path: Path.Path) => {
-	const findings = project.named ? [] : collect([], project.set.issues, []);
+	const findings = setLevelFindings(project.set, project.named);
 	return {
 		findings,
 		lines:
@@ -202,26 +205,19 @@ export const exitForNamedInvalid = (project: ProjectSet, options: { readonly pri
 		if (code > 0) yield* CliExit.set(code);
 	});
 
-/** The `bundles` array of a JSON envelope for `entries`, with each bundle's concept count and OKF version from `loaded`. */
+/**
+ * The `bundles` array of a JSON envelope for `entries`, with each bundle's concept count and OKF version from `loaded`:
+ * the engine's `describeBundle` per entry, the one builder the validate envelope uses too.
+ */
 export const jsonBundles = (
+	path: Path.Path,
 	set: BundleSet,
 	entries: ReadonlyArray<BundleEntry>,
 	loaded: ReadonlyMap<string, LoadedBundle>,
-	path: Path.Path,
 ): ReadonlyArray<JsonBundle> =>
-	entries.map((entry) => {
-		const bundle = entry.state === "present" ? loaded.get(entry.name) : undefined;
-		return {
-			name: entry.name,
-			path: relativeBundlePath(set, entry, path),
-			access: entry.access,
-			state: entry.state,
-			declared_in: entry.declaredIn,
-			concepts: bundle === undefined ? 0 : bundle.concepts.size,
-			okf_version: bundle === undefined ? null : Option.getOrNull(OkfVersion.declared(bundle)),
-			profile: bundle === undefined ? null : Option.match(entry.profile, { onNone: () => null, onSome: (p) => p.name }),
-		};
-	});
+	entries.map((entry) =>
+		describeBundle(path, set.projectRoot, entry, entry.state === "present" ? loaded.get(entry.name) : undefined),
+	);
 
 /** `--verbose`: each loaded config file and its tier, one line each, on stderr. */
 export const printSources = (set: BundleSet) =>
@@ -377,19 +373,18 @@ export const holdingBundle = (project: ProjectSet, args: ReadonlyArray<string>, 
 export const soleBundle = (project: ProjectSet, what: string, cwd: string) =>
 	Effect.gen(function* () {
 		const named = project.named ? project.selected[0] : undefined;
-		if (named !== undefined) {
-			if (named.state !== "present") return yield* usage(`bundle "${named.name}" is not mounted here (${named.state})`);
-			return named;
+		const choice = chooseBundle(project.set, Option.fromNullishOr(named?.name), { preferOwn: false });
+		switch (choice._tag) {
+			case "Chosen":
+				return choice.entry;
+			case "NotPresent":
+				return yield* usage(`bundle "${choice.entry.name}" is not mounted here (${choice.entry.state})`);
+			case "Ambiguous":
+				return yield* usage(`${what} acts on one bundle; name it with --bundle (${choice.present.join(", ")})`);
+			default:
+				// `Unknown` cannot happen: `selectBundles` already refused a name the set does not hold.
+				return yield* noneAvailable(project, cwd, "to act on");
 		}
-		const candidates = presentOf(project.selected);
-		const [only] = candidates;
-		if (only === undefined) return yield* noneAvailable(project, cwd, "to act on");
-		if (candidates.length > 1) {
-			return yield* usage(
-				`${what} acts on one bundle; name it with --bundle (${candidates.map((entry) => entry.name).join(", ")})`,
-			);
-		}
-		return only;
 	});
 
 /**

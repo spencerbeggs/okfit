@@ -12,7 +12,7 @@ const FIXTURES = new URL("../fixtures/", import.meta.url).pathname;
  *
  * @public
  */
-export const copyFixtureProject = (name: "project" | "broken-config" | "missing-bundle") =>
+export const copyFixtureProject = (name: "project" | "broken-config" | "missing-bundle" | "mounted-set") =>
 	Effect.gen(function* () {
 		const fs = yield* FileSystem.FileSystem;
 		const path = yield* Path.Path;
@@ -152,6 +152,26 @@ export const copyCheckoutBundleProject = (shape: "leaves" | "read") =>
 			yield* fs.symlink("../../../outside", `${root}/bundles/shared/kit`);
 		}
 		return { root, outside };
+	}).pipe(Effect.provide(NodeServices.layer), Effect.orDie);
+
+/**
+ * The `mounted-set` fixture in a temp directory: the own bundle `okf`, a read checkout `knowledge` (bundles `infra` and
+ * the absent `ghost`) and a read-write checkout `notes` (bundles `api` and `broken`, whose `okfit.toml` does not
+ * parse). `own: false` removes the `[bundle]` table and `okf/`, leaving a project whose only bundles are mounted.
+ */
+export const copyMountedSetProject = (options?: { readonly own?: boolean }) =>
+	Effect.gen(function* () {
+		const fs = yield* FileSystem.FileSystem;
+		const root = yield* copyFixtureProject("mounted-set");
+		if (options?.own === false) {
+			const config = `${root}/.config/okfit.toml`;
+			const text = yield* fs.readFileString(config);
+			const stripped = text.replace(/\[bundle\]\n(?:[^\n[][^\n]*\n)*\n/, "");
+			if (stripped === text) return yield* Effect.die(new Error(`fixture drift: no [bundle] table in ${config}`));
+			yield* fs.writeFileString(config, stripped);
+			yield* fs.remove(`${root}/okf`, { recursive: true });
+		}
+		return root;
 	}).pipe(Effect.provide(NodeServices.layer), Effect.orDie);
 
 /** Every file under `dir` with its bytes: what "nothing changed" means for a directory a tool must not touch. */

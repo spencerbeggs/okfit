@@ -1,12 +1,14 @@
+import type { Git } from "@effected/git";
 import type { AppDirs, Xdg } from "@effected/xdg";
 import type { Context, FileSystem } from "effect";
-import { Effect, Layer, Path } from "effect";
+import { Effect, Layer, Option, Path } from "effect";
 import { McpServer } from "effect/ai";
 import { readResourceText } from "../internal/confinedText.js";
-import { loadToolContext } from "../internal/toolContext.js";
+import { loadOwnContext } from "../internal/servedSet.js";
 
 /**
- * `okf://index` — the bundle's root `index.md`, read from disk.
+ * `okf://index` — the project's own bundle's root `index.md`, read from disk. A project with no bundle of its own
+ * answers a fixed sentence naming where to find the others.
  *
  * This reads the file from disk, deliberately (J-7): `IndexDocument`
  * carries only `{ path, dir, okfVersion?, sections }` — no raw-source
@@ -46,24 +48,32 @@ import { loadToolContext } from "../internal/toolContext.js";
  */
 export const IndexResource = (
 	projectRoot: string,
-): Layer.Layer<never, never, FileSystem.FileSystem | Path.Path | AppDirs | Xdg | McpServer.McpServer> =>
+): Layer.Layer<never, never, FileSystem.FileSystem | Path.Path | AppDirs | Xdg | Git | McpServer.McpServer> =>
 	Layer.unwrap(
-		Effect.map(Effect.context<FileSystem.FileSystem | Path.Path | AppDirs | Xdg>(), (services) =>
+		Effect.map(Effect.context<FileSystem.FileSystem | Path.Path | AppDirs | Xdg | Git>(), (services) =>
 			indexResource(projectRoot, services),
 		),
 	);
 
+/** What `okf://index` reads when the project has no bundle of its own. */
+const NO_OWN_BUNDLE =
+	"This project has no bundle of its own. Read okf://bundles or call list_bundles, then pass a bundle name to the tools.";
+
 const indexResource = (
 	projectRoot: string,
-	services: Context.Context<FileSystem.FileSystem | Path.Path | AppDirs | Xdg>,
+	services: Context.Context<FileSystem.FileSystem | Path.Path | AppDirs | Xdg | Git>,
 ) =>
 	McpServer.resource({
 		uri: "okf://index",
 		name: "OKF bundle index",
-		description: "The bundle's root index.md — the entry point for orienting on this OKF bundle.",
+		description: "The project's own bundle's root index.md — the entry point for orienting on it.",
 		mimeType: "text/markdown",
 		content: Effect.gen(function* () {
-			const ctx = yield* loadToolContext(projectRoot);
+			const own = yield* loadOwnContext(projectRoot);
+			if (Option.isNone(own)) {
+				return { contents: [{ uri: "okf://index", mimeType: "text/markdown", text: NO_OWN_BUNDLE }] };
+			}
+			const ctx = own.value;
 			const path = yield* Path.Path;
 			const indexPath = path.join(ctx.bundleRoot, "index.md");
 			// Opened, resolved and identity-compared in one step (OKF 0.3 section 3.2): an index.md that is, or becomes,

@@ -6,6 +6,7 @@ allowed-tools:
   - grep
   - edit
   - execute
+  - mcp/list_bundles
   - mcp/validate_bundle
   - mcp/apply_migration_fixes
 ---

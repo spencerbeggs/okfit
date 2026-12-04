@@ -12,6 +12,8 @@ export { assertWritable, readOnlySource, writableOf } from "./config/access.js";
 export type { DiscoveredConfig } from "./config/anchor.js";
 export { resolveBundleRoot, resolveProjectRoot } from "./config/anchor.js";
 export { escapeText } from "./config/boundary.js";
+export type { BundleChoice } from "./config/choose.js";
+export { chooseBundle } from "./config/choose.js";
 export type {
 	ContextBundle,
 	ContextCheckout,
@@ -192,6 +194,7 @@ export {
 	setDiagnostics,
 } from "./render/json.js";
 export { MoveEnvelope, moveEnvelope } from "./render/move.js";
+export { plainLine, stripHidden } from "./render/plainLine.js";
 export {
 	ConceptSummary,
 	QueryGetEnvelope,
@@ -209,7 +212,7 @@ export {
 	toTrustDrift,
 } from "./render/query.js";
 export type { CollectedSet } from "./render/set.js";
-export { collectSet } from "./render/set.js";
+export { collectSet, describeBundle, setEnvelope, setLevelFindings } from "./render/set.js";
 export type { DiagnosticSource, RenderedDiagnostic } from "./render/sort.js";
 export { collect, sort } from "./render/sort.js";
 export {
@@ -219,6 +222,7 @@ export {
 	StaleSummary,
 	staleEnvelope,
 	staleSetEnvelope,
+	staleSetReport,
 } from "./render/stale.js";
 export {
 	PublicationEnvelope,

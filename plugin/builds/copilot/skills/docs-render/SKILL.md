@@ -5,6 +5,7 @@ allowed-tools:
   - read
   - edit
   - execute
+  - mcp/list_bundles
   - mcp/get_concept
   - mcp/list_concepts
   - mcp/concept_neighbors

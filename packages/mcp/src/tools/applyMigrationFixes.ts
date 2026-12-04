@@ -1,16 +1,21 @@
+import type { Git } from "@effected/git";
 import { ToolRefusal } from "@effected/mcp-kit";
+import type { AppDirs, Xdg } from "@effected/xdg";
 import { TargetResolutionError, Targets, applyMigrationFixes } from "@okfit/engine";
-import type { Semaphore } from "effect";
+import type { FileSystem, Path, Semaphore } from "effect";
 import { Effect } from "effect";
 import { Tool } from "effect/ai";
+import type { Digest } from "effect/crypto";
 import { McpToolError } from "../errors.js";
+import { isBundleRefusal } from "../internal/bundleRefusal.js";
 import { resolveNow } from "../internal/resolveNow.js";
-import { loadToolContext } from "../internal/toolContext.js";
-import type { ApplyMigrationFixesParams } from "../schema/tools.js";
+import { loadContext } from "../internal/servedSet.js";
+import { bundleText, withoutUnsafe } from "../internal/untrustedText.js";
+import type { ApplyMigrationFixesParams, ApplyMigrationFixesSuccess as Success } from "../schema/tools.js";
 import { ApplyMigrationFixesSuccess, ApplyMigrationFixesParams as Params } from "../schema/tools.js";
 
 const DESCRIPTION =
-	"Writes the two safe fixes `okfit validate --target 0.3 --fix` makes: references that resolve only from the bundle root, and the okf_version declaration. Call validate_bundle with target first, then this with dry_run: true. Refusals come back with reasons; drifts lists concepts to re-verify. Writes are confined to the bundle root; a link swapped in at the last instant can still redirect one.";
+	"Writes the two safe fixes `okfit validate --target 0.3 --fix` makes to one bundle (bundle, default the project's own; read-only ones allow only dry_run): root-only references and okf_version. Call validate_bundle with target first, then this with dry_run: true. Refusals and drifts come back as data. Writes stay in the bundle root; a link swapped in at the last instant can redirect one.";
 
 /**
  * The one tool that writes. Annotated `Destructive` false explicitly (it defaults to true unless `Readonly`):
@@ -32,7 +37,7 @@ export const applyMigrationFixesTool = Tool.make("apply_migration_fixes", {
 	.annotate(Tool.OpenWorld, false);
 
 /**
- * Plans the fixes over disk and, unless `dry_run`, writes them through the engine's `applyMigrationFixes`, inside
+ * Plans the fixes over disk for the chosen bundle and, unless `dry_run`, writes them through the engine's `applyMigrationFixes`, inside
  * `lock` so two calls never interleave. A refusal (the version hold, a lost computation, a file that links out, a
  * file changed since the plan, a file changed during the load) is data in `refused`, never an `isError`. A bad
  * `files` entry, a failure while planning, and a failure while writing are `isError` failures: a write failure
@@ -44,30 +49,27 @@ export const handleApplyMigrationFixes = (
 	projectRoot: string,
 	params: ApplyMigrationFixesParams,
 	lock: Semaphore.Semaphore,
-) =>
+): Effect.Effect<Success, ToolRefusal, FileSystem.FileSystem | Path.Path | AppDirs | Xdg | Git | Digest.Digest> =>
 	lock.withPermit(
 		Effect.gen(function* () {
-			const ctx = yield* loadToolContext(projectRoot);
+			// A selection the set cannot answer is data, as for the read tools; a read-only bundle is refused below.
+			const ctx = yield* loadContext(projectRoot, params.bundle);
+			if (isBundleRefusal(ctx)) return ctx;
 			const now = yield* resolveNow(undefined);
 			const dryRun = params.dry_run ?? false;
-			// A bundle a read checkout contains is never written, whoever named it (the CLI's sync refuses the same way).
-			if (!dryRun && ctx.access === "read") {
-				return yield* ToolRefusal.refuse(
-					`the bundle at ${ctx.bundleRoot} is read-only: a declared checkout with access = "read" contains it; no file was written`,
-					{ hint: "Run apply_migration_fixes with dry_run: true to see the plan, or change the checkout's access." },
-				);
-			}
 			const files =
 				params.files === undefined
 					? undefined
 					: (yield* Targets.resolve(params.files, ctx.bundle, projectRoot, { files: true }).pipe(
 							Effect.mapError((cause) =>
 								cause instanceof TargetResolutionError
-									? ToolRefusal.refuse(cause.message, {
+									? ToolRefusal.refuse(bundleText(cause.message, ctx.own), {
 											hint: "Give concept ids or project-relative paths of files in the bundle.",
 											suggestedTool: "list_concepts",
 										})
-									: ToolRefusal.refuse(String(cause), { hint: "The targets could not be resolved." }),
+									: ToolRefusal.refuse(bundleText(String(cause), ctx.own), {
+											hint: "The targets could not be resolved.",
+										}),
 							),
 						)).map((target) => target.path);
 			const plan = yield* applyMigrationFixes({
@@ -76,26 +78,42 @@ export const handleApplyMigrationFixes = (
 				target: params.target,
 				now,
 				dryRun,
+				// The engine's own write guard: a bundle with `access = "read"` is refused (a dry run is not), as for the CLI.
+				entry: ctx.entry,
 				...(files === undefined ? {} : { files }),
 				...(params.only === undefined ? {} : { only: params.only }),
 			}).pipe(
 				Effect.mapError((cause) =>
-					ToolRefusal.refuse(
-						// `ToolFailure` ends the reason with a period where the hint follows it.
-						cause._tag === "MigrationWriteError" ? cause.message : `${cause.message}; no file was written`,
-						{
-							hint: "Fix the cause, then call apply_migration_fixes again: it plans only what remains.",
-							suggestedTool: "validate_bundle",
-						},
-					),
+					cause._tag === "BundleReadOnlyError"
+						? ToolRefusal.refuse(`${bundleText(cause.message, ctx.own).replace(/\.$/, "")}; no file was written`, {
+								hint: "Run apply_migration_fixes with dry_run: true to see the plan, or change the checkout's access.",
+							})
+						: ToolRefusal.refuse(
+								// `ToolFailure` ends the reason with a period where the hint follows it.
+								// The messages name the bundle's files.
+								cause._tag === "MigrationWriteError"
+									? bundleText(cause.message, ctx.own)
+									: `${bundleText(cause.message, ctx.own)}; no file was written`,
+								{
+									hint: "Fix the cause, then call apply_migration_fixes again: it plans only what remains.",
+									suggestedTool: "validate_bundle",
+								},
+							),
 				),
 			);
 			return {
-				root: ctx.bundleRoot,
+				ok: true as const,
+				bundle: ctx.name,
+				root: withoutUnsafe(ctx.bundleRoot),
 				target: params.target,
-				applied: plan.edits.map((edit) => ({ path: edit.path, fixes: edit.fixes })),
-				refused: plan.refused,
-				drifts: plan.drifts,
+				applied: plan.edits.map((edit) => ({ path: withoutUnsafe(edit.path), fixes: edit.fixes })),
+				refused: plan.refused.map((refusal) => ({
+					...refusal,
+					file: withoutUnsafe(refusal.file),
+					// A reason can name the file (a link, a change during the read).
+					reason: bundleText(refusal.reason, ctx.own),
+				})),
+				drifts: plan.drifts.map(withoutUnsafe),
 				dry_run: dryRun,
 			};
 		}),

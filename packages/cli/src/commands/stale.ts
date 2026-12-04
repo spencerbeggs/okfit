@@ -1,7 +1,6 @@
 import { CliExit, CliFormat, CliInteractive, Doc } from "@effected/cli-kit";
 import { Git } from "@effected/git";
 import { CurrentDistribution } from "@effected/kit";
-import { OkfVersion } from "@okfit/core";
 import type { BundleEntry, StaleRunResult } from "@okfit/engine";
 import {
 	Now,
@@ -11,7 +10,7 @@ import {
 	provideConfig,
 	runStale,
 	staleEnvelope,
-	staleSetEnvelope,
+	staleSetReport,
 } from "@okfit/engine";
 import { Console, DateTime, Effect, Option, Path, Schema } from "effect";
 import { Command, Flag } from "effect/cli";
@@ -19,7 +18,6 @@ import { bundleFlag, noLocalFlag, verboseFlag } from "../internal/bundle-flag.js
 import {
 	bundleHeading,
 	exitForNamedInvalid,
-	jsonBundles,
 	printSources,
 	resolveSet,
 	setLevel,
@@ -110,34 +108,21 @@ export const staleCommand = Command.make(
 				for (const entry of entries) {
 					if (entry.state === "present") ran.push({ entry, result: yield* runStale({ root: entry.root, now }) });
 				}
-				const loaded = new Map(ran.map(({ entry, result }) => [entry.name, result.bundle]));
 
 				if (input.format === "json") {
-					// One bundle in the run: its root, profile and OKF version, as for a single-bundle project.
-					const [sole] = entries.length === 1 ? entries : [];
-					const soleLoaded = sole === undefined ? undefined : loaded.get(sole.name);
-					const envelope = staleSetEnvelope({
+					const envelope = staleSetReport({
 						okfitVersion: CLI_VERSION,
 						producer: "okfit",
-						okfVersion: soleLoaded === undefined ? null : Option.getOrNull(OkfVersion.declared(soleLoaded)),
-						root: sole === undefined ? set.projectRoot : sole.root,
-						profile:
-							sole === undefined || soleLoaded === undefined
-								? null
-								: Option.match(sole.profile, { onNone: () => null, onSome: (p) => p.name }),
+						set,
+						entries,
+						ran,
 						now,
-						perBundle: ran.map(({ entry, result }) => ({
-							bundle: entry.name,
-							concepts: result.bundle.concepts.size,
-							items: result.items,
-							malformed: result.malformed,
-						})),
-						bundles: jsonBundles(set, entries, loaded, path),
-						configSources: set.sources,
+						named: project.named,
+						path,
 						// exactOptionalPropertyTypes: omit the key rather than set it to undefined.
 						...(Option.isSome(distribution) ? { distribution: distribution.value } : {}),
 					});
-					yield* CliFormat.printJson(Schema.encodeSync(StaleEnvelope)({ ...envelope, ...setFindings.json }), {
+					yield* CliFormat.printJson(Schema.encodeSync(StaleEnvelope)(envelope), {
 						indent: 0,
 					});
 					return;

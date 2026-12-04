@@ -1,8 +1,9 @@
 import { ToolOutcome } from "@effected/mcp-kit";
-import { DerivedStatus, GraphNodeKind, OKF_SPEC_VERSION, Staleness } from "@okfit/core";
-import { ContextTag, ContextType, JsonFixes, TrustDrift } from "@okfit/engine";
+import { Access, DerivedStatus, GraphNodeKind, OKF_SPEC_VERSION, Staleness } from "@okfit/core";
+import { ContextTag, ContextType, JsonEnvelope, JsonFixes, StaleEnvelope, TrustDrift } from "@okfit/engine";
 import { DriftReason, ProfileKeys } from "@okfit/profiles";
 import { Schema } from "effect";
+import { BundleRefusalMembers } from "../internal/bundleRefusal.js";
 import { ConceptSummary } from "./ConceptSummary.js";
 
 /** One Surface template inside a docs preset, as `describe_vocabulary` reports it. @public */
@@ -34,8 +35,30 @@ export const DocsPreset = Schema.Struct({
 /** @public */
 export type DocsPreset = typeof DocsPreset.Type;
 
-/** `describe_vocabulary`'s result (§5.2). @public */
-export const DescribeVocabularySuccess = Schema.Struct({
+/** The `bundle` input of the four plain read tools: a bundle name from the set, default the project's own. */
+const BundleParam = Schema.optionalKey(
+	Schema.String.annotate({
+		description: "A bundle name from list_bundles; default the project's own bundle, or the only present one",
+	}),
+);
+
+/** `all`: report over every bundle of the set instead of one. */
+const AllParam = Schema.optionalKey(
+	Schema.Boolean.annotate({
+		description:
+			"true reports over every bundle of the set as `okfit` prints it for the set; it cannot be combined with bundle or documents",
+	}),
+);
+
+/** `describe_vocabulary`'s arguments: the bundle to describe. @public */
+export const DescribeVocabularyParams = Schema.Struct({ bundle: BundleParam });
+/** @public */
+export type DescribeVocabularyParams = typeof DescribeVocabularyParams.Type;
+
+/** `describe_vocabulary`'s found result (§5.2), the `ok: true` member, naming the bundle it describes. @public */
+export const DescribeVocabularyFound = Schema.Struct({
+	...ToolOutcome.ok,
+	bundle: Schema.String,
 	project_root: Schema.String,
 	bundle_root: Schema.String,
 	config_path: Schema.NullOr(Schema.String),
@@ -45,6 +68,13 @@ export const DescribeVocabularySuccess = Schema.Struct({
 	types: Schema.Array(ContextType),
 	tags: Schema.Array(ContextTag),
 	docs_presets: Schema.Array(DocsPreset),
+});
+/** @public */
+export type DescribeVocabularyFound = typeof DescribeVocabularyFound.Type;
+
+/** `describe_vocabulary`'s result: the vocabulary, or the refusal when no one bundle can be chosen. @public */
+export const DescribeVocabularySuccess = ToolOutcome.envelope(DescribeVocabularyFound, BundleRefusalMembers, {
+	identifier: "BundleRefusal",
 });
 /** @public */
 export type DescribeVocabularySuccess = typeof DescribeVocabularySuccess.Type;
@@ -59,6 +89,7 @@ const NowParam = Schema.optionalKey(
 
 /** `list_concepts`' arguments (§5.3). @public */
 export const ListConceptsParams = Schema.Struct({
+	bundle: BundleParam,
 	type: Schema.optionalKey(Schema.String),
 	tags: Schema.optionalKey(Schema.Array(Schema.String)),
 	status: Schema.optionalKey(DerivedStatus),
@@ -77,10 +108,19 @@ export const ListConceptsParams = Schema.Struct({
 /** @public */
 export type ListConceptsParams = typeof ListConceptsParams.Type;
 
-/** `list_concepts`' result: the page, plus the match count before paging. @public */
-export const ListConceptsSuccess = Schema.Struct({
+/** `list_concepts`' found result, the `ok: true` member: the page, plus the match count before paging. @public */
+export const ListConceptsFound = Schema.Struct({
+	...ToolOutcome.ok,
+	bundle: Schema.String,
 	items: Schema.Array(ConceptSummary),
 	total: Schema.Int,
+});
+/** @public */
+export type ListConceptsFound = typeof ListConceptsFound.Type;
+
+/** `list_concepts`' result: the page, or the refusal when no one bundle can be chosen. @public */
+export const ListConceptsSuccess = ToolOutcome.envelope(ListConceptsFound, BundleRefusalMembers, {
+	identifier: "BundleRefusal",
 });
 /** @public */
 export type ListConceptsSuccess = typeof ListConceptsSuccess.Type;
@@ -99,9 +139,15 @@ export const ConceptNotFound = ToolOutcome.error("QueryConceptNotFoundError", {
 /** @public */
 export type ConceptNotFound = typeof ConceptNotFound.Type;
 
+/** `get_concept`'s arguments: the concept id, and the bundle to read it from. @public */
+export const GetConceptParams = Schema.Struct({ bundle: BundleParam, id: Schema.String });
+/** @public */
+export type GetConceptParams = typeof GetConceptParams.Type;
+
 /** `get_concept`'s found result (§5.4), the `ok: true` member. @public */
 export const GetConceptFound = Schema.Struct({
 	...ToolOutcome.ok,
+	bundle: Schema.String,
 	id: Schema.String,
 	type: Schema.String,
 	title: Schema.String,
@@ -132,9 +178,9 @@ export const GetConceptFound = Schema.Struct({
 /** @public */
 export type GetConceptFound = typeof GetConceptFound.Type;
 
-/** `get_concept`'s result: the concept, or `ConceptNotFound`. @public */
-export const GetConceptSuccess = ToolOutcome.envelope(GetConceptFound, [ConceptNotFound], {
-	identifier: "ConceptNotFound",
+/** `get_concept`'s result: the concept, `ConceptNotFound`, or the refusal when no one bundle can be chosen. @public */
+export const GetConceptSuccess = ToolOutcome.envelope(GetConceptFound, [ConceptNotFound, ...BundleRefusalMembers], {
+	identifier: "GetConceptError",
 });
 /** @public */
 export type GetConceptSuccess = typeof GetConceptSuccess.Type;
@@ -151,26 +197,53 @@ export type Neighbor = typeof Neighbor.Type;
 /** `concept_neighbors`' found result (§5.5), the `ok: true` member. @public */
 export const ConceptNeighborsFound = Schema.Struct({
 	...ToolOutcome.ok,
+	bundle: Schema.String,
 	outgoing: Schema.Array(Neighbor),
 	incoming: Schema.Array(Neighbor),
+	/** The concept's own references into other bundles, one per named reference it writes. */
+	cross_bundle: Schema.Array(
+		Schema.Struct({
+			/** The reference as written, e.g. `infra:decisions/shared`. */
+			written: Schema.String,
+			/** The set name of the bundle it lands in; `null` when the name maps to none. */
+			bundle: Schema.NullOr(Schema.String),
+			/** The concept id there; `null` unless it resolved to a concept. */
+			id: Schema.NullOr(Schema.String),
+			/** The engine's `ReferenceResolution` `_tag`, verbatim. */
+			state: Schema.String,
+		}),
+	),
 });
 /** @public */
 export type ConceptNeighborsFound = typeof ConceptNeighborsFound.Type;
 
-/** `concept_neighbors`' result: the neighbours, or `ConceptNotFound`. @public */
-export const ConceptNeighborsSuccess = ToolOutcome.envelope(ConceptNeighborsFound, [ConceptNotFound], {
-	identifier: "ConceptNotFound",
-});
+/** `concept_neighbors`' arguments: the bundle and the concept id. @public */
+export const ConceptNeighborsParams = Schema.Struct({ bundle: BundleParam, id: Schema.String });
+/** @public */
+export type ConceptNeighborsParams = typeof ConceptNeighborsParams.Type;
+
+/** `concept_neighbors`' result: the neighbours, `ConceptNotFound`, or the refusal when no one bundle can be chosen. @public */
+export const ConceptNeighborsSuccess = ToolOutcome.envelope(
+	ConceptNeighborsFound,
+	[ConceptNotFound, ...BundleRefusalMembers],
+	{ identifier: "ConceptNeighborsError" },
+);
 /** @public */
 export type ConceptNeighborsSuccess = typeof ConceptNeighborsSuccess.Type;
 
-/** `stale_report`'s arguments: an optional ISO instant, decoded in the handler (J-5). @public */
-export const StaleReportParams = Schema.Struct({ now: NowParam });
+/**
+ * `stale_report`'s arguments: the bundle or `all` of them, and an optional ISO instant decoded in the handler (J-5).
+ *
+ * @public
+ */
+export const StaleReportParams = Schema.Struct({ bundle: BundleParam, all: AllParam, now: NowParam });
 /** @public */
 export type StaleReportParams = typeof StaleReportParams.Type;
 
-/** `stale_report`'s result (§5.6). @public */
-export const StaleReportSuccess = Schema.Struct({
+/** `stale_report`'s found result (§5.6) for one bundle, the `ok: true` member. @public */
+export const StaleReportFound = Schema.Struct({
+	...ToolOutcome.ok,
+	bundle: Schema.String,
 	as_of: Schema.String,
 	items: Schema.Array(
 		Schema.Struct({
@@ -191,6 +264,22 @@ export const StaleReportSuccess = Schema.Struct({
 	),
 });
 /** @public */
+export type StaleReportFound = typeof StaleReportFound.Type;
+
+/**
+ * `stale_report`'s result: the report of one bundle, the set's envelope (`all: true`, the shape
+ * `okfit stale --format json` prints), or the refusal when no one bundle can be chosen.
+ *
+ * @public
+ */
+export const StaleReportSuccess = ToolOutcome.envelope(
+	Schema.Union([StaleReportFound, StaleEnvelope]),
+	BundleRefusalMembers,
+	{
+		identifier: "BundleRefusal",
+	},
+);
+/** @public */
 export type StaleReportSuccess = typeof StaleReportSuccess.Type;
 
 /** One unsaved document for `validate_bundle`: bundle-relative posix `path`, full `text`. @public */
@@ -199,12 +288,14 @@ export const ValidateBundleDocument = Schema.Struct({ path: Schema.String, text:
 export type ValidateBundleDocument = typeof ValidateBundleDocument.Type;
 
 /**
- * `validate_bundle`'s arguments: stale_report's `now`, an optional `target` OKF version, plus optional unsaved
- * `documents` (spec 4.5).
+ * `validate_bundle`'s arguments: the `bundle` or `all` of them, stale_report's `now`, an optional `target` OKF
+ * version, plus optional unsaved `documents` (spec 4.5).
  *
  * @public
  */
 export const ValidateBundleParams = Schema.Struct({
+	bundle: BundleParam,
+	all: AllParam,
 	now: NowParam,
 	target: Schema.optionalKey(
 		Schema.Literal(OKF_SPEC_VERSION).annotate({
@@ -217,6 +308,13 @@ export const ValidateBundleParams = Schema.Struct({
 /** @public */
 export type ValidateBundleParams = typeof ValidateBundleParams.Type;
 
+/** `validate_bundle`'s result: the CLI's JSON report, or the refusal when no one bundle can be chosen. @public */
+export const ValidateBundleSuccess = ToolOutcome.envelope(JsonEnvelope, BundleRefusalMembers, {
+	identifier: "BundleRefusal",
+});
+/** @public */
+export type ValidateBundleSuccess = typeof ValidateBundleSuccess.Type;
+
 /**
  * `apply_migration_fixes`' arguments. No `documents` and no `now`: the fixes are planned over disk only, and the
  * clock is the Effect clock.
@@ -224,6 +322,7 @@ export type ValidateBundleParams = typeof ValidateBundleParams.Type;
  * @public
  */
 export const ApplyMigrationFixesParams = Schema.Struct({
+	bundle: BundleParam,
 	target: Schema.Literal(OKF_SPEC_VERSION).annotate({ description: 'The OKF version to migrate to; only "0.3"' }),
 	files: Schema.optionalKey(
 		Schema.Array(Schema.String).annotate({
@@ -242,11 +341,48 @@ export const ApplyMigrationFixesParams = Schema.Struct({
 /** @public */
 export type ApplyMigrationFixesParams = typeof ApplyMigrationFixesParams.Type;
 
-/** `apply_migration_fixes`' result: the CLI's `fixes` object (applied, refused, drifts, dry_run), flattened. @public */
-export const ApplyMigrationFixesSuccess = Schema.Struct({
+/** `apply_migration_fixes`' present result, the `ok: true` member: the CLI's `fixes` object (applied, refused, drifts, dry_run), flattened, naming the bundle it acted on. @public */
+export const ApplyMigrationFixesFound = Schema.Struct({
+	...ToolOutcome.ok,
+	bundle: Schema.String,
 	root: Schema.String,
 	target: Schema.String,
 	...JsonFixes.fields,
 });
 /** @public */
+export type ApplyMigrationFixesFound = typeof ApplyMigrationFixesFound.Type;
+
+/** `apply_migration_fixes`' result: the plan or write report, or the refusal when no one bundle can be chosen. @public */
+export const ApplyMigrationFixesSuccess = ToolOutcome.envelope(ApplyMigrationFixesFound, BundleRefusalMembers, {
+	identifier: "BundleRefusal",
+});
+/** @public */
 export type ApplyMigrationFixesSuccess = typeof ApplyMigrationFixesSuccess.Type;
+
+/** One row of `list_bundles`: a bundle of the set, with the shared fields `okfit validate --format json` reports. @public */
+export const ListedBundle = Schema.Struct({
+	name: Schema.String,
+	path: Schema.String,
+	access: Access,
+	state: Schema.Literals(["present", "not-mounted", "invalid"]),
+	declared_in: Schema.Literals(["project", "local"]),
+	purpose: Schema.NullOr(Schema.String),
+	description: Schema.NullOr(Schema.String),
+	/** `null` when the bundle is not present or failed to load. */
+	concepts: Schema.NullOr(Schema.Number),
+	okf_version: Schema.NullOr(Schema.String),
+	profile: Schema.NullOr(Schema.String),
+	/** The declared checkouts whose `access = "read"` made the bundle read-only; absent when none did. */
+	read_only_by: Schema.optionalKey(Schema.Array(Schema.String)),
+});
+/** @public */
+export type ListedBundle = typeof ListedBundle.Type;
+
+/** `list_bundles`' result: every bundle the config declares, in declaration order. @public */
+export const ListBundlesSuccess = Schema.Struct({
+	project_root: Schema.String,
+	own: Schema.NullOr(Schema.String),
+	bundles: Schema.Array(ListedBundle),
+});
+/** @public */
+export type ListBundlesSuccess = typeof ListBundlesSuccess.Type;

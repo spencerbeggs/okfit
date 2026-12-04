@@ -1,7 +1,7 @@
 ---
 type: Decision
 title: A missing mount is not mounted, never an error, and a set with no bundle of its own has no bundle to serve
-description: A declared bundle that is absent, empty or has no okfit.toml is not mounted, listed with that state, and never changes an exit code; a config that describes a set with no bundle of its own makes okfit context report null bundle fields, makes the MCP server and the language server refuse to serve, and the plugin hooks list the bundles.
+description: A declared bundle that is absent, empty or has no okfit.toml is not mounted, listed with that state, and never changes an exit code; a config that describes a set with no bundle of its own makes okfit context report null bundle fields, makes the language server refuse to serve (the MCP server serves the set), and the plugin hooks list the bundles.
 tags:
   - architecture
   - compat
@@ -10,8 +10,8 @@ sources:
     title: describesOwnBundle and the not-mounted state.
   - resource: ../../packages/engine/src/render/context.ts
     title: The nullable bundle_root and index_path of the context envelope.
-  - resource: ../../packages/mcp/src/internal/toolContext.ts
-    title: The MCP server's refusal.
+  - resource: ../../packages/mcp/src/internal/servedSet.ts
+    title: How the MCP server serves a set with no bundle of its own.
   - resource: ../../packages/lsp/src/session/registry.ts
     title: The language server's no-own-bundle handling.
   - resource: ../../plugin/hooks/session-start/orientation.sh
@@ -20,18 +20,20 @@ sources:
     title: The validate hook over a set.
 generated:
   by: okfit/claude-code
-  at: 2026-11-30T02:54:54Z
+  at: 2026-12-04T18:25:28Z
 status: stable
 x-okfit-integrity:
   generated:
-    body: 94330553f279c3c0
+    body: 2e59d7b9dff96bc8
   verified:
     by: human:spencer
-    at: 2026-11-30T20:02:40Z
-    content: c0d3854501cb7e29
+    at: 2026-12-04T20:26:31Z
+    content: ef7e1ca0a63b6174
 verified:
   - by: human:spencer
     at: 2026-11-30T20:02:40Z
+  - by: human:spencer
+    at: 2026-12-04T20:26:31Z
 ---
 
 # A missing mount is not mounted, never an error, and a set with no bundle of its own has no bundle to serve
@@ -81,9 +83,11 @@ set and no `[bundle]` has none. For it:
   them. Text output says the project declares a bundle set with no bundle of its
   own and lists the bundles. The two fields widen from string to string or null,
   a value existing projects never see.
-- **The MCP server** refuses every tool call with a message that says the server
-  serves one bundle and points to the CLI, rather than falling back to the
-  default `okf/` the config no longer implies.
+- **The MCP server** serves the set: with no bundle of its own, a call that omits
+  `bundle` acts on the only present bundle, and with several it is answered with
+  a `BundleRequired` refusal as data listing the names (see [The MCP server serves
+  the bundle set one bundle per call](mcp-one-bundle-per-call.md)). It never falls
+  back to the default `okf/` the config no longer implies.
 - **The language server** logs the same reason once per folder and serves no
   session and no diagnostics for it.
 - **The session hook** prints "this project declares a bundle set and no bundle
@@ -101,12 +105,10 @@ set and no `[bundle]` has none. For it:
 Failing when a mount is absent would break every checkout without the mounts and
 the public-repository case. Pointing `bundle_root` at the first declared bundle
 would orient an agent on someone else's bundle. Serving the first bundle from MCP
-and the language server was rejected for the same reason; serving every bundle is
-slice 4.
+and the language server was rejected for the same reason; the MCP server now serves
+every bundle, one per call, and the language server is the next piece of slice 4.
 
 ## Consequences
 
 A typed consumer of the context envelope must accept null in two fields. An agent
-that edits a bundle of a set from a front end that serves one bundle gets no
-language-server diagnostics (see [The MCP server, the language server and the VS
-Code extension serve one bundle](../limitations/single-bundle-front-ends.md)).
+that edits a bundle of a set gets no language-server diagnostics, because that front end serves one bundle (see [The language server and the VS Code extension serve one bundle](../limitations/single-bundle-front-ends.md)).

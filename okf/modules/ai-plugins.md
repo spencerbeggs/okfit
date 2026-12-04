@@ -9,10 +9,10 @@ tags:
   - architecture
 generated:
   by: okfit/claude-code
-  at: 2026-12-03T22:31:31Z
+  at: 2026-12-04T18:52:00Z
 x-okfit-integrity:
   generated:
-    body: 3a09fed707f778d1
+    body: c2a6c4fa2018939c
 ---
 
 # AI Plugins
@@ -93,8 +93,8 @@ writes into a read-only checkout](../decisions/access-guard-hook.md).
 `okfit context --format json` once, never `okfit validate` (which would
 load the whole bundle just to learn where it is), turning the result into
 a compact `additionalContext` of at most 6,000 bytes: instructions that name
-the MCP tools (or the CLI commands where the server cannot serve the
-project), one line per type, tag names, the index's section list and the
+the MCP tools (or the CLI commands where the project has no usable bundle of its
+own, with a header saying a call names a bundle), one line per type, tag names, the index's section list and the
 checkouts, and the command an agent's shell runs okfit with (`pnpm exec okfit`,
 `npx --no-install okfit`, `yarn run okfit` (not yet run against yarn) or `bunx --no-install okfit` when the
 project installs okfit, read from the package manager it declares, else `okfit`),

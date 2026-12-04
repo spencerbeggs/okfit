@@ -1,9 +1,14 @@
 import type { MalformedStaleAfter, StaleConcept } from "@okfit/core";
-import { DateTime, Schema } from "effect";
+import { OkfVersion } from "@okfit/core";
+import type { Path } from "effect";
+import { DateTime, Option, Schema } from "effect";
+import type { BundleEntry, BundleSet } from "../config/set.js";
+import type { StaleRunResult } from "../stale/run.js";
 import { ENGINE_VERSION } from "../version.js";
 import type { Distribution } from "./distribution.js";
 import { DistributionField } from "./distribution.js";
-import { JsonBundle, JsonConfigSource, SetDiagnosticsField, copyConfigSources } from "./json.js";
+import { JsonBundle, JsonConfigSource, SetDiagnosticsField, copyConfigSources, setDiagnostics } from "./json.js";
+import { describeBundle, setLevelFindings } from "./set.js";
 
 /** One entry of the `items` array. @public */
 export const StaleItem = Schema.Struct({
@@ -159,5 +164,57 @@ export const staleSetEnvelope = (input: {
 		malformed,
 		bundles: input.bundles,
 		config_sources: copyConfigSources(input.configSources),
+	};
+};
+
+/**
+ * The stale envelope of a run over `entries` of a bundle set, as `okfit stale --format json` prints it: `ran` pairs each
+ * present entry with its {@link StaleRunResult}, and the findings of the set itself are added under `diagnostics`.
+ *
+ * @remarks
+ * One entry in the run: its root, profile and OKF version, as for a single-bundle project; several: the project root
+ * and nulls. `named` means one bundle was asked for by name, which leaves the set's own findings out.
+ *
+ * @public
+ */
+export const staleSetReport = (input: {
+	readonly okfitVersion: string;
+	readonly producer: string;
+	readonly set: BundleSet;
+	readonly entries: ReadonlyArray<BundleEntry>;
+	readonly ran: ReadonlyArray<{ readonly entry: BundleEntry; readonly result: StaleRunResult }>;
+	readonly now: DateTime.Utc;
+	readonly named: boolean;
+	/** The platform's `Path`: the `bundles` paths are relative by its rules. */
+	readonly path: Path.Path;
+	readonly distribution?: Distribution;
+}): StaleEnvelope => {
+	const { set, entries, ran } = input;
+	const [sole] = entries.length === 1 ? entries : [];
+	const loadedOf = new Map(ran.map((r) => [r.entry, r.result.bundle]));
+	const soleLoaded = sole === undefined ? undefined : loadedOf.get(sole);
+	return {
+		...staleSetEnvelope({
+			okfitVersion: input.okfitVersion,
+			producer: input.producer,
+			okfVersion: soleLoaded === undefined ? null : Option.getOrNull(OkfVersion.declared(soleLoaded)),
+			root: sole === undefined ? set.projectRoot : sole.root,
+			profile:
+				sole === undefined || soleLoaded === undefined
+					? null
+					: Option.match(sole.profile, { onNone: () => null, onSome: (p) => p.name }),
+			now: input.now,
+			perBundle: ran.map(({ entry, result }) => ({
+				bundle: entry.name,
+				concepts: result.bundle.concepts.size,
+				items: result.items,
+				malformed: result.malformed,
+			})),
+			bundles: entries.map((entry) => describeBundle(input.path, set.projectRoot, entry, loadedOf.get(entry))),
+			configSources: set.sources,
+			// exactOptionalPropertyTypes: omit the key rather than set it to undefined.
+			...(input.distribution === undefined ? {} : { distribution: input.distribution }),
+		}),
+		...setDiagnostics(setLevelFindings(set, input.named)),
 	};
 };

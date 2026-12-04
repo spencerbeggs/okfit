@@ -7,7 +7,7 @@ resource: ../../plugin/pluginfinity.config.ts
 status: stable
 generated:
   by: okfit/claude-code
-  at: 2026-12-04T00:33:12Z
+  at: 2026-12-04T18:38:15Z
 tags:
   - architecture
 verified:
@@ -33,13 +33,15 @@ verified:
     at: 2026-12-03T23:14:35Z
   - by: human:spencer
     at: 2026-12-04T01:38:40Z
+  - by: human:spencer
+    at: 2026-12-04T20:26:33Z
 x-okfit-integrity:
   generated:
-    body: ed3243fa88e23cf2
+    body: ee84971194c0d796
   verified:
     by: human:spencer
-    at: 2026-12-04T01:38:40Z
-    content: ef9264916982dd15
+    at: 2026-12-04T20:26:33Z
+    content: 5f16e7546b7f6aa6
 ---
 
 # Agent plugin hooks contract
@@ -78,20 +80,23 @@ checkouts, declared bundles, types, index, tags):
 2. **How to work in this bundle**: at most ten lines. Before writing or editing a
    concept, call `describe_vocabulary` (the type's required fields and authoring
    guidance); to read, prefer `list_concepts`, `get_concept` and
-   `concept_neighbors` over opening files, with the resource `okf://index` as the
+   `concept_neighbors` over opening files, with a clause that a project with several
+   bundles calls `list_bundles` first and passes `bundle`, and `okf://index` as the
    bundle's map; after editing, `validate_bundle`; `stale_report` for what needs
    re-verifying, and only a human verifies. It names the server (`mcp`) once and
    gives this host's spelling of a tool name, read from the pluginfinity hook
    library's `hook_tool_prefix` (Claude Code `mcp__plugin_okfit_mcp__<tool>`,
    Copilot `mcp-<tool>`), so the sentence is true on both builds, and says the
-   tools may be deferred. **The MCP-versus-CLI rule**: the server serves the one
-   bundle of the project's own, so when the envelope's `bundle_root` is null (a
+   tools may be deferred. **The MCP-versus-CLI rule**: the hook keys on the project's
+   own bundle, so when the envelope's `bundle_root` is null (a
    config with no bundle of its own, such as a knowledge repository's root, or an
-   own bundle that is `invalid`) the hook prints the CLI instead and says why:
+   own bundle that is `invalid`) it prints the CLI block, and its header says the
+   project has no usable bundle of its own, so a call names one: the MCP tools take
+   a `bundle` after `list_bundles`, and the CLI works too. The block's commands are the CLI's:
    `okfit context --bundle <name> --format json` for a bundle's vocabulary,
    `okfit query list`, `okfit query get <id>`, `okfit query neighbors <id>` to
    read, `okfit validate` after editing, `--bundle <name>` to pick one of
-   several bundles. No MCP tool name appears as an instruction there. The CLI block
+   several bundles. Apart from `list_bundles` in that header, no MCP tool name appears there. The CLI block
    is also printed when the project has a bundle of its own whose path the hook finds
    unusable (the read tools refuse it), with one of three sentences: the directory
    "does not exist" (and `okfit init` creates it; a dangling link counts as missing),

@@ -1,25 +1,38 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import { Effect, FileSystem } from "effect";
-import type { DescribeVocabularySuccess } from "../src/index.js";
+import type { DescribeVocabularyFound } from "../src/index.js";
 import { copyFixtureProject } from "./utils/fixtureProject.js";
 import { makeHarness } from "./utils/harness.js";
 
-const call = (fixture: "project" | "broken-config") =>
+const call = (fixture: "project" | "broken-config" | "missing-bundle", args: Record<string, unknown> = {}) =>
 	Effect.gen(function* () {
 		const root = yield* copyFixtureProject(fixture);
 		const harness = yield* makeHarness(root);
 		yield* harness.initialize;
-		const result = yield* harness.callTool("describe_vocabulary", {});
+		const result = yield* harness.callTool("describe_vocabulary", args);
 		return { root, result };
 	});
 
 describe("describe_vocabulary", () => {
+	it.effect("still answers the vocabulary when the own bundle is declared but its directory is absent", () =>
+		Effect.gen(function* () {
+			for (const args of [{}, { bundle: "no-such-bundle" }]) {
+				const { result } = yield* call("missing-bundle", args);
+				assert.notOk(result.isError, JSON.stringify(args));
+				const data = result.structuredContent as DescribeVocabularyFound;
+				assert.strictEqual(data.bundle, "no-such-bundle");
+				assert.isArray(data.types);
+				assert.isArray(data.tags);
+			}
+		}).pipe(Effect.scoped),
+	);
+
 	it.effect("returns the fixture project root, bundle root, config path, profile, agent, types and tags", () =>
 		Effect.gen(function* () {
 			const { root, result } = yield* call("project");
 			assert.notOk(result.isError);
-			const data = result.structuredContent as DescribeVocabularySuccess;
+			const data = result.structuredContent as DescribeVocabularyFound;
 			assert.strictEqual(data.project_root, root);
 			assert.ok(data.bundle_root.endsWith("/bundle"));
 			assert.ok(data.config_path?.endsWith(".config/okfit.toml"));
@@ -35,7 +48,7 @@ describe("describe_vocabulary", () => {
 	it.effect('profile is null and profile_requested is "none" when the config sets bundle.profile = "none"', () =>
 		Effect.gen(function* () {
 			const { result } = yield* call("project");
-			const data = result.structuredContent as DescribeVocabularySuccess;
+			const data = result.structuredContent as DescribeVocabularyFound;
 			assert.strictEqual(data.profile, null);
 			assert.strictEqual(data.profile_requested, "none");
 		}).pipe(Effect.scoped),
@@ -44,7 +57,7 @@ describe("describe_vocabulary", () => {
 	it.effect("types and tags are sorted by name", () =>
 		Effect.gen(function* () {
 			const { result } = yield* call("project");
-			const data = result.structuredContent as DescribeVocabularySuccess;
+			const data = result.structuredContent as DescribeVocabularyFound;
 			const typeNames = data.types.map((type) => type.name);
 			const tagNames = data.tags.map((tag) => tag.name);
 			assert.deepStrictEqual(typeNames, typeNames.toSorted());
@@ -96,7 +109,7 @@ describe("describe_vocabulary docs_presets", () => {
 			const harness = yield* makeHarness(root);
 			yield* harness.initialize;
 			const result = yield* harness.callTool("describe_vocabulary", {});
-			const data = result.structuredContent as DescribeVocabularySuccess;
+			const data = result.structuredContent as DescribeVocabularyFound;
 			assert.strictEqual(data.profile, "software-project");
 			assert.deepStrictEqual(data.docs_presets.map((p) => p.name).sort(), [
 				"monorepo-router",
@@ -121,7 +134,7 @@ describe("describe_vocabulary docs_presets", () => {
 	it.effect("returns no docs_presets when the profile is none", () =>
 		Effect.gen(function* () {
 			const { result } = yield* call("project");
-			const data = result.structuredContent as DescribeVocabularySuccess;
+			const data = result.structuredContent as DescribeVocabularyFound;
 			assert.strictEqual(data.profile, null);
 			assert.deepStrictEqual(data.docs_presets, []);
 		}).pipe(Effect.scoped),

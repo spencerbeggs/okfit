@@ -10,10 +10,10 @@ tags:
   - dx
 generated:
   by: okfit/claude-code
-  at: 2026-11-29T06:13:47Z
+  at: 2026-12-04T18:25:28Z
 x-okfit-integrity:
   generated:
-    body: 5fe0e03ca41a57a9
+    body: df20383911d56165
 ---
 
 # LSP
@@ -251,7 +251,7 @@ seam](../decisions/lsp-reference-transport.md).
   that shares a root with another live folder clears nothing. `rebuild`
   is keyed by bundle root, not folder, and a lookup for a folder whose
   root is mid-build waits on that build, never on a lock.
-- A config that describes a bundle set and no `[bundle]` table has no bundle for this one-bundle server: the folder is logged once with that reason and gets no session ([The MCP server, the language server and the VS Code extension serve one bundle](../limitations/single-bundle-front-ends.md)). A folder whose config fails to load logs one warning per distinct
+- A config that describes a bundle set and no `[bundle]` table has no bundle for this one-bundle server: the folder is logged once with that reason and gets no session ([The language server and the VS Code extension serve one bundle](../limitations/single-bundle-front-ends.md)). A folder whose config fails to load logs one warning per distinct
   error and is retried on `didOpen`, `didSave` and any watched-file
   change under it, so fixing the config and saving recovers it; its
   diagnostics have already been cleared by the dispose above.

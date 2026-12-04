@@ -1,13 +1,16 @@
 import { ToolOutcome } from "@effected/mcp-kit";
 import { Derive } from "@okfit/core";
 import { ConceptQuery, rawStatusOf, signalFor, toTrustDrift } from "@okfit/engine";
-import { DateTime, Effect, Schema } from "effect";
+import { DateTime, Effect } from "effect";
 import { Tool } from "effect/ai";
 import { McpToolError } from "../errors.js";
+import { isBundleRefusal } from "../internal/bundleRefusal.js";
 import { conceptNotFound } from "../internal/conceptNotFound.js";
-import { loadToolContext } from "../internal/toolContext.js";
+import { loadContext } from "../internal/servedSet.js";
 import { toolSignals } from "../internal/toolSignals.js";
-import { GetConceptSuccess } from "../schema/tools.js";
+import { withoutUnsafe } from "../internal/untrustedText.js";
+import type { GetConceptParams } from "../schema/tools.js";
+import { GetConceptSuccess, GetConceptParams as Params } from "../schema/tools.js";
 
 const DESCRIPTION =
 	"Returns one concept by id: decoded frontmatter, raw markdown, bundle-relative path, every outgoing link (where written; target is a concept, file or missing), its trust signal (tier, integrity, stale, drift) and, when deprecated, the id of its current replacement or null. Accepts a tolerant id, with or without a leading slash or trailing .md.";
@@ -22,7 +25,7 @@ const DESCRIPTION =
  */
 export const getConcept = Tool.make("get_concept", {
 	description: DESCRIPTION,
-	parameters: Schema.Struct({ id: Schema.String }),
+	parameters: Params,
 	success: GetConceptSuccess,
 	failure: McpToolError,
 })
@@ -32,7 +35,7 @@ export const getConcept = Tool.make("get_concept", {
 	.annotate(Tool.OpenWorld, false);
 
 /**
- * An unknown or empty id is an expected outcome, not a wrong call: it is
+ * An unknown or empty id, or a bundle the call cannot choose, is an expected outcome, not a wrong call: it is
  * answered on the success channel as `ToolOutcome`'s `{ ok: false, error }`
  * envelope (`ConceptNotFound`), so the agent reads `_tag`, `reason` and the
  * remediation from `structuredContent`. Infrastructure failures (no config,
@@ -40,36 +43,38 @@ export const getConcept = Tool.make("get_concept", {
  *
  * @public
  */
-export const handleGetConcept = (projectRoot: string, params: { readonly id: string }) =>
+export const handleGetConcept = (projectRoot: string, params: GetConceptParams) =>
 	Effect.gen(function* () {
-		const ctx = yield* loadToolContext(projectRoot);
+		const ctx = yield* loadContext(projectRoot, params.bundle);
+		if (isBundleRefusal(ctx)) return ctx;
 		const found = yield* ConceptQuery.get(ctx.bundle, params.id).pipe(
 			ToolOutcome.catchAsEnvelope({ QueryConceptNotFoundError: (e) => conceptNotFound(params.id, e) }),
 		);
 		if (ToolOutcome.isFailure(found)) return found;
 		const { concept, links, replacement } = found;
 
-		const signals = yield* toolSignals(ctx.bundle, ctx.config, yield* DateTime.now);
+		const signals = yield* toolSignals(ctx.bundle, ctx.config, yield* DateTime.now, ctx.own);
 		const signal = signalFor(signals, concept.id);
 
 		return {
 			ok: true as const,
-			id: concept.id,
+			bundle: ctx.name,
+			id: withoutUnsafe(concept.id),
 			type: concept.frontmatter.type,
 			title: Derive.title(concept),
 			description: concept.frontmatter.description ?? null,
 			status: Derive.status(concept.frontmatter),
 			raw_status: rawStatusOf(concept),
 			tags: [...(concept.frontmatter.tags ?? [])],
-			path: concept.path,
+			path: withoutUnsafe(concept.path),
 			frontmatter: concept.frontmatter.raw,
 			raw: concept.document.source,
-			links,
+			links: links.map((link) => ({ ...link, to: withoutUnsafe(link.to) })),
 			tier: signal.tier,
 			integrity: signal.integrity,
 			stale: signal.stale,
 			staleness: signal.staleness,
 			drift: toTrustDrift(signal),
-			replacement,
+			replacement: replacement === null ? null : withoutUnsafe(replacement),
 		};
 	});

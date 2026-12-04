@@ -15,6 +15,16 @@ const scrub = (value: unknown, root: string): unknown => JSON.parse(JSON.stringi
 /** Two harnesses and a dozen tool calls each: past vitest's 5 s default when the suite runs in parallel. */
 const TWO_SERVERS_TIMEOUT = 30_000;
 
+const BUNDLE_INPUT_TOOLS = [
+	"describe_vocabulary",
+	"list_concepts",
+	"get_concept",
+	"concept_neighbors",
+	"stale_report",
+	"validate_bundle",
+	"apply_migration_fixes",
+];
+
 const TOOL_CALLS: ReadonlyArray<readonly [string, Record<string, unknown>]> = [
 	["describe_vocabulary", {}],
 	["list_concepts", {}],
@@ -40,11 +50,21 @@ describe("a project whose config also describes a bundle set", () => {
 					const expected = yield* plain.callTool(name, args);
 					const actual = yield* withSet.callTool(name, args);
 					assert.notOk(actual.isError, `${name} must not fail`);
-					assert.deepStrictEqual(
-						scrub(actual.structuredContent, setRoot),
-						scrub(expected.structuredContent, plainRoot),
-						name,
-					);
+					const scrubbedActual = scrub(actual.structuredContent, setRoot) as Record<string, unknown>;
+					const scrubbedExpected = scrub(expected.structuredContent, plainRoot) as Record<string, unknown>;
+					if (name === "validate_bundle") {
+						// The report lists the config files it loaded, as the CLI's does: the set project's local file is one more.
+						const project = { path: "<root>/.config/okfit.toml", tier: "project" };
+						assert.deepStrictEqual(scrubbedExpected.config_sources, [project], "plain project's config_sources");
+						assert.deepStrictEqual(
+							scrubbedActual.config_sources,
+							[project, { path: "<root>/.config/okfit.local.toml", tier: "local" }],
+							"set project's config_sources",
+						);
+						delete scrubbedActual.config_sources;
+						delete scrubbedExpected.config_sources;
+					}
+					assert.deepStrictEqual(scrubbedActual, scrubbedExpected, name);
 				}
 				const plainResources = (yield* plain.listResources).map((r) => r.uri);
 				const setResources = (yield* withSet.listResources).map((r) => r.uri);
@@ -56,35 +76,43 @@ describe("a project whose config also describes a bundle set", () => {
 });
 
 describe("a project whose config describes a bundle set with no bundle of its own", () => {
-	it.effect("every tool answers its existing refusal, naming the set and the way out", () =>
+	it.effect("the tools with a bundle input answer NoBundles as data, the others refuse with the same words", () =>
 		Effect.gen(function* () {
 			const root = yield* copySetOnlyProject;
 			const harness = yield* makeHarness(root);
 			yield* harness.initialize;
 			for (const [name, args] of TOOL_CALLS) {
 				const result = yield* harness.callTool(name, args);
-				assert.isTrue(result.isError, `${name} must refuse`);
-				const text = result.content[0]?.text ?? "";
-				assert.include(text, "bundle set with no bundle of its own", name);
-				assert.include(text, "serves one bundle", name);
-				assert.include(text, "CLI", name);
-				assert.notInclude(text, "/okf", name);
+				if (BUNDLE_INPUT_TOOLS.includes(name)) {
+					assert.notOk(result.isError, `${name} must answer as data`);
+					const out = result.structuredContent as { readonly ok?: boolean; readonly error?: { readonly _tag: string } };
+					assert.strictEqual(out.ok, false, name);
+					assert.strictEqual(out.error?._tag, "NoBundles", name);
+				} else {
+					assert.isTrue(result.isError, `${name} must refuse`);
+					assert.include(result.content[0]?.text ?? "", "no bundle is present", name);
+				}
 			}
 		}).pipe(Effect.scoped),
 	);
 
-	it.effect("boots, lists only okf://index, and refuses to read it with the same explanation", () =>
-		Effect.gen(function* () {
-			const root = yield* copySetOnlyProject;
-			const harness = yield* makeHarness(root);
-			yield* harness.initialize;
-			assert.deepStrictEqual(
-				(yield* harness.listResources).map((r) => r.uri),
-				["okf://index"],
-			);
-			const read = yield* harness.sendRequest("resources/read", { uri: "okf://index" });
-			assert.include(JSON.stringify(read), "bundle set with no bundle of its own");
-		}).pipe(Effect.scoped),
+	it.effect(
+		"boots, lists okf://index and okf://bundles, and reads okf://index as the sentence naming where the bundles are",
+		() =>
+			Effect.gen(function* () {
+				const root = yield* copySetOnlyProject;
+				const harness = yield* makeHarness(root);
+				yield* harness.initialize;
+				assert.deepStrictEqual(
+					(yield* harness.listResources).map((r) => r.uri),
+					["okf://index", "okf://bundles"],
+				);
+				const read = yield* harness.readResource("okf://index");
+				assert.strictEqual(
+					read.contents[0]?.text,
+					"This project has no bundle of its own. Read okf://bundles or call list_bundles, then pass a bundle name to the tools.",
+				);
+			}).pipe(Effect.scoped),
 	);
 });
 

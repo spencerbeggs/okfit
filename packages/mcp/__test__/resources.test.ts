@@ -3,7 +3,8 @@ import { join } from "node:path";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import { Effect, FileSystem, Path } from "effect";
-import { copyFixtureProject } from "./utils/fixtureProject.js";
+import { copyFixtureProject, copyMountedSetProject } from "./utils/fixtureProject.js";
+import type { ProtocolVersion } from "./utils/harness.js";
 import { makeHarness } from "./utils/harness.js";
 
 /**
@@ -34,7 +35,7 @@ const open = (fixture: "project" | "missing-bundle" = "project") =>
 	});
 
 describe("resources", () => {
-	it.effect("lists a static resource for every fixture concept, plus okf://index", () =>
+	it.effect("lists a static resource for every fixture concept, plus okf://index and okf://bundles", () =>
 		Effect.gen(function* () {
 			const { harness } = yield* open();
 			const resources = yield* harness.listResources;
@@ -43,7 +44,7 @@ describe("resources", () => {
 			for (const id of FIXTURE_CONCEPT_IDS) {
 				assert.ok(uris.includes(`okf://concept/${id}`), `missing okf://concept/${id}`);
 			}
-			assert.strictEqual(uris.length, FIXTURE_CONCEPT_IDS.length + 1);
+			assert.strictEqual(uris.length, FIXTURE_CONCEPT_IDS.length + 2);
 		}).pipe(Effect.scoped),
 	);
 
@@ -282,8 +283,8 @@ describe("resources", () => {
 	describe("a file replaced between its resolution and the identity compare (#460)", () => {
 		/**
 		 * Boots the server, then lets the `nth` `lstat` of the file ending in `suffix` re-save it first (new inode, and
-		 * text carrying a sentinel an unconfined read would serve). The concept read lstats once; the index read first
-		 * loads the bundle, whose walk and loader lstat the file three times before the resource's own read (the fourth).
+		 * text carrying a sentinel an unconfined read would serve). Both reads first load the
+		 * bundle, whose walk and loader lstat the file three times before the resource's own read (the fourth).
 		 */
 		const RESAVED = "RESAVED-SENTINEL-TEXT";
 		const readWhileResaved = (uri: string, suffix: string, nth = 1) =>
@@ -320,6 +321,7 @@ describe("resources", () => {
 				const { message, fired } = yield* readWhileResaved(
 					"okf://concept/metrics/revenue",
 					"/bundle/metrics/revenue.md",
+					4,
 				);
 				assert.isTrue(fired, "the re-save must have run");
 				assert.ok(message.error !== undefined);
@@ -341,14 +343,176 @@ describe("resources", () => {
 		);
 	});
 
-	it.effect("boots with only okf://index listed when the bundle fails to load", () =>
+	it.effect("boots with only okf://index and okf://bundles listed when the bundle fails to load", () =>
 		Effect.gen(function* () {
 			const { harness } = yield* open("missing-bundle");
 			const resources = yield* harness.listResources;
 			assert.deepStrictEqual(
 				resources.map((resource) => resource.uri),
-				["okf://index"],
+				["okf://index", "okf://bundles"],
 			);
 		}).pipe(Effect.scoped),
 	);
+
+	describe("concept resources follow the own bundle without a restart", () => {
+		const NEW_CONCEPT =
+			"---\ntype: Metric\ntitle: New\ndescription: A metric added after boot.\n---\n\n# New\n\nBody.\n";
+		const openWith = (protocolVersion: ProtocolVersion, fixture: "project" | "mounted" = "project") =>
+			Effect.gen(function* () {
+				const root = fixture === "project" ? yield* copyFixtureProject("project") : yield* copyMountedSetProject();
+				const harness = yield* makeHarness(root, { protocolVersion });
+				yield* harness.initialize;
+				return { root, harness };
+			});
+		const onDisk = <A>(use: (fs: FileSystem.FileSystem) => Effect.Effect<A, unknown, never>) =>
+			Effect.gen(function* () {
+				return yield* use(yield* FileSystem.FileSystem);
+			}).pipe(Effect.provide(NodeServices.layer), Effect.orDie);
+		const uriList = (harness: {
+			readonly listResources: Effect.Effect<ReadonlyArray<{ readonly uri: string }>, unknown>;
+		}) =>
+			harness.listResources.pipe(
+				Effect.map((all) => all.map((resource) => resource.uri)),
+				Effect.orDie,
+			);
+
+		it.effect("lists a concept added after boot once an own-bundle tool call has run, and notifies on 2025-11-25", () =>
+			Effect.gen(function* () {
+				const { root, harness } = yield* openWith("2025-11-25");
+				yield* onDisk((fs) => fs.writeFileString(`${root}/bundle/metrics/new.md`, NEW_CONCEPT));
+				assert.notInclude(yield* uriList(harness), "okf://concept/metrics/new");
+				yield* harness.callTool("list_concepts", {});
+				assert.include(yield* uriList(harness), "okf://concept/metrics/new");
+				const read = yield* harness.readResource("okf://concept/metrics/new");
+				assert.strictEqual(read.contents[0]?.text, NEW_CONCEPT);
+				// The server's own frame, not `sentSoFar` (which is what the client wrote). Only 2025-11-25 sends it: 2026-07-28
+				// advertises `listChanged` but delivers the notification to `subscriptions/listen` streams alone.
+				const notification = yield* harness.awaitOutboundMethod("notifications/resources/list_changed");
+				assert.strictEqual(notification.method, "notifications/resources/list_changed");
+			}).pipe(Effect.scoped),
+		);
+
+		it.effect("lists a concept added after boot once an own-bundle tool call has run, on 2026-07-28", () =>
+			Effect.gen(function* () {
+				const { root, harness } = yield* openWith("2026-07-28");
+				yield* onDisk((fs) => fs.writeFileString(`${root}/bundle/metrics/new.md`, NEW_CONCEPT));
+				assert.notInclude(yield* uriList(harness), "okf://concept/metrics/new");
+				yield* harness.callTool("list_concepts", {});
+				assert.include(yield* uriList(harness), "okf://concept/metrics/new");
+			}).pipe(Effect.scoped),
+		);
+
+		it.effect("a call that chose another bundle adds no concept resource", () =>
+			Effect.gen(function* () {
+				const { harness } = yield* openWith("2025-11-25", "mounted");
+				const before = yield* uriList(harness);
+				yield* harness.callTool("list_concepts", { bundle: "api" });
+				assert.deepStrictEqual(yield* uriList(harness), before);
+			}).pipe(Effect.scoped),
+		);
+
+		it.effect("reads a concept from the own bundle's root as of the read, after the config moves it", () =>
+			Effect.gen(function* () {
+				const { root, harness } = yield* openWith("2025-11-25");
+				yield* onDisk((fs) =>
+					Effect.gen(function* () {
+						yield* fs.copy(`${root}/bundle`, `${root}/bundle2`);
+						yield* fs.writeFileString(`${root}/bundle2/metrics/churn.md`, NEW_CONCEPT.replace("New", "Second root"));
+						const config = `${root}/.config/okfit.toml`;
+						const text = yield* fs.readFileString(config);
+						yield* fs.writeFileString(config, text.replace('path = "bundle"', 'path = "bundle2"'));
+					}),
+				);
+				const read = yield* harness.readResource("okf://concept/metrics/churn");
+				assert.include(read.contents[0]?.text ?? "", "Second root");
+			}).pipe(Effect.scoped),
+		);
+
+		it.effect("answers a deleted concept's resource as unreadable", () =>
+			Effect.gen(function* () {
+				const { root, harness } = yield* openWith("2025-11-25");
+				yield* onDisk((fs) => fs.remove(`${root}/bundle/metrics/churn.md`));
+				const message = yield* harness.sendRequest("resources/read", { uri: "okf://concept/metrics/churn" });
+				assert.ok(message.error !== undefined);
+				assert.include(JSON.stringify(message), "no readable concept file at metrics/churn.md");
+			}).pipe(Effect.scoped),
+		);
+
+		it.effect(
+			"a project with no bundle of its own lists okf://index and okf://bundles, and okf://index points at them",
+			() =>
+				Effect.gen(function* () {
+					const root = yield* copyMountedSetProject({ own: false });
+					const harness = yield* makeHarness(root);
+					yield* harness.initialize;
+					assert.deepStrictEqual(yield* uriList(harness), ["okf://index", "okf://bundles"]);
+					const index = yield* harness.readResource("okf://index");
+					assert.strictEqual(
+						index.contents[0]?.text,
+						"This project has no bundle of its own. Read okf://bundles or call list_bundles, then pass a bundle name to the tools.",
+					);
+				}).pipe(Effect.scoped),
+		);
+
+		it.effect("answers a concept that stopped being one as unreadable, never its file text", () =>
+			Effect.gen(function* () {
+				const { root, harness } = yield* openWith("2025-11-25");
+				yield* onDisk((fs) => fs.writeFileString(`${root}/bundle/metrics/churn.md`, "STRIPPED, no frontmatter\n"));
+				const message = yield* harness.sendRequest("resources/read", { uri: "okf://concept/metrics/churn" });
+				assert.ok(message.error !== undefined);
+				assert.include(JSON.stringify(message), "no readable concept file at metrics/churn.md");
+				assert.notInclude(JSON.stringify(message), "STRIPPED");
+			}).pipe(Effect.scoped),
+		);
+
+		it.effect("answers the okfit init refusal when the own bundle vanished after boot, with no file text", () =>
+			Effect.gen(function* () {
+				const { root, harness } = yield* openWith("2025-11-25");
+				yield* onDisk((fs) => fs.remove(`${root}/bundle`, { recursive: true }));
+				const message = yield* harness.sendRequest("resources/read", { uri: "okf://concept/metrics/churn" });
+				assert.ok(message.error !== undefined);
+				assert.include(JSON.stringify(message), "okfit init");
+				assert.notInclude(JSON.stringify(message), "Churn is the count");
+			}).pipe(Effect.scoped),
+		);
+
+		it.effect("validate_bundle lists a concept added after boot", () =>
+			Effect.gen(function* () {
+				const { root, harness } = yield* openWith("2025-11-25");
+				yield* onDisk((fs) => fs.writeFileString(`${root}/bundle/metrics/new.md`, NEW_CONCEPT));
+				yield* harness.callTool("validate_bundle", {});
+				assert.include(yield* uriList(harness), "okf://concept/metrics/new");
+				const read = yield* harness.readResource("okf://concept/metrics/new");
+				assert.strictEqual(read.contents[0]?.text, NEW_CONCEPT);
+			}).pipe(Effect.scoped),
+		);
+
+		it.effect("validate_bundle with all: true lists the own bundle's new concept", () =>
+			Effect.gen(function* () {
+				const root = yield* copyMountedSetProject();
+				const harness = yield* makeHarness(root);
+				yield* harness.initialize;
+				yield* onDisk((fs) => fs.writeFileString(`${root}/okf/metrics/new.md`, NEW_CONCEPT));
+				yield* harness.callTool("validate_bundle", { all: true });
+				assert.include(yield* uriList(harness), "okf://concept/metrics/new");
+			}).pipe(Effect.scoped),
+		);
+
+		it.effect("validate_bundle with stand-in documents registers nothing for them", () =>
+			Effect.gen(function* () {
+				const { harness } = yield* openWith("2025-11-25");
+				yield* harness.callTool("validate_bundle", { documents: [{ path: "metrics/standin.md", text: NEW_CONCEPT }] });
+				assert.notInclude(yield* uriList(harness), "okf://concept/metrics/standin");
+			}).pipe(Effect.scoped),
+		);
+
+		it.effect("validate_bundle of another bundle registers nothing", () =>
+			Effect.gen(function* () {
+				const { harness } = yield* openWith("2025-11-25", "mounted");
+				const before = yield* uriList(harness);
+				yield* harness.callTool("validate_bundle", { bundle: "api" });
+				assert.deepStrictEqual(yield* uriList(harness), before);
+			}).pipe(Effect.scoped),
+		);
+	});
 });

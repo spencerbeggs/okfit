@@ -3,9 +3,11 @@ import { ConceptQuery, signalFor } from "@okfit/engine";
 import { Effect } from "effect";
 import { Tool } from "effect/ai";
 import { McpToolError } from "../errors.js";
+import { isBundleRefusal } from "../internal/bundleRefusal.js";
 import { resolveNow } from "../internal/resolveNow.js";
-import { loadToolContext } from "../internal/toolContext.js";
+import { loadContext } from "../internal/servedSet.js";
 import { toolSignals } from "../internal/toolSignals.js";
+import { withoutUnsafe } from "../internal/untrustedText.js";
 import { toConceptSummary } from "../schema/ConceptSummary.js";
 import type { ListConceptsParams } from "../schema/tools.js";
 import { ListConceptsSuccess, ListConceptsParams as Params } from "../schema/tools.js";
@@ -46,22 +48,32 @@ const unknown = (kind: "type" | "tag", requested: string, valid: ReadonlyArray<s
 		hint: "Use one of the listed type names, or call describe_vocabulary.",
 		suggestedTool: "describe_vocabulary",
 	};
-	const rawMessage = `"${ToolFailure.truncate(requested)}" is not a ${kind} declared by this project's okfit config. Valid ${kind}s: ${valid.join(", ")}.`;
+	const rawMessage = `"${ToolFailure.truncate(requested)}" is not a ${kind} declared by this project's okfit config. Valid ${kind}s: ${ToolFailure.truncate(valid.map((name) => ToolFailure.truncate(withoutUnsafe(name))).join(", "), ToolFailure.ENGINE_ECHO_LIMIT)}.`;
 	return ToolRefusal.refuse(rawMessage, remediation);
 };
+
+/**
+ * The declared key a requested name stands for. An agent only ever sees a vocabulary name cleaned by `withoutUnsafe`
+ * (`describe_vocabulary`, the refusal below), so the request is matched against the cleaned declared names; a
+ * declared key that holds none of those characters is its own cleaned name, and a request that matches nothing is
+ * left as it is for the engine to refuse.
+ */
+const declaredKey = (declared: Readonly<Record<string, unknown>> | undefined, requested: string): string =>
+	Object.keys(declared ?? {}).find((key) => withoutUnsafe(key) === requested) ?? requested;
 
 /** @public */
 export const handleListConcepts = (projectRoot: string, params: ListConceptsParams) =>
 	Effect.gen(function* () {
-		const ctx = yield* loadToolContext(projectRoot);
+		const ctx = yield* loadContext(projectRoot, params.bundle);
+		if (isBundleRefusal(ctx)) return ctx;
 		const now = yield* resolveNow(params.now);
-		const signals = yield* toolSignals(ctx.bundle, ctx.config, now);
+		const signals = yield* toolSignals(ctx.bundle, ctx.config, now, ctx.own);
 		const filtered = yield* ConceptQuery.list(
 			ctx.bundle,
 			ctx.config,
 			{
-				...(params.type === undefined ? {} : { types: [params.type] }),
-				...(params.tags === undefined ? {} : { tags: params.tags }),
+				...(params.type === undefined ? {} : { types: [declaredKey(ctx.config.types, params.type)] }),
+				...(params.tags === undefined ? {} : { tags: params.tags.map((tag) => declaredKey(ctx.config.tags, tag)) }),
 				...(params.status === undefined ? {} : { statuses: [params.status] }),
 				...(params.verified === undefined
 					? {}
@@ -76,6 +88,8 @@ export const handleListConcepts = (projectRoot: string, params: ListConceptsPara
 		const limit = params.limit ?? 200;
 		const offset = params.offset ?? 0;
 		return {
+			ok: true as const,
+			bundle: ctx.name,
 			items: filtered.slice(offset, offset + limit).map((c) => toConceptSummary(c, signalFor(signals, c.id))),
 			total: filtered.length,
 		};

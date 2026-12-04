@@ -1,7 +1,6 @@
-import { OkfVersion } from "@okfit/core";
 import type { BundleSet, Distribution, JsonFixes, SetRunResult } from "@okfit/engine";
-import { collectSet, forDiagnostics, json } from "@okfit/engine";
-import { Effect, Option } from "effect";
+import { collectSet, forDiagnostics, setEnvelope } from "@okfit/engine";
+import { Effect, Option, Path } from "effect";
 import { CLI_VERSION } from "../version.js";
 import { scopeSet } from "./bundle-set.js";
 
@@ -23,7 +22,10 @@ export const reportOf = (options: {
 	readonly withoutConformance?: boolean;
 }) =>
 	Effect.gen(function* () {
-		const collected = collectSet({ ...options.result, issues: options.named ? [] : options.result.issues });
+		const collected = collectSet(
+			{ ...options.result, issues: options.named ? [] : options.result.issues },
+			yield* Path.Path,
+		);
 		const ran = options.result.runs.flatMap((run) =>
 			Option.isSome(run.result) ? [{ name: run.entry.name, bundle: run.result.value.bundle }] : [],
 		);
@@ -52,23 +54,14 @@ export const reportEnvelope = (options: {
 	readonly target?: string;
 	readonly fixes?: JsonFixes;
 }) => {
-	const { set, result, report } = options;
-	const sole = result.runs.length === 1 ? result.runs[0] : undefined;
-	const soleResult = sole === undefined ? undefined : Option.getOrUndefined(sole.result);
-	return json({
+	return setEnvelope({
 		okfitVersion: CLI_VERSION,
 		producer: "okfit",
-		okfVersion: soleResult === undefined ? null : Option.getOrNull(OkfVersion.declared(soleResult.bundle)),
-		root: sole === undefined ? set.projectRoot : sole.entry.root,
-		profile:
-			soleResult === undefined || sole === undefined
-				? null
-				: Option.match(sole.entry.profile, { onNone: () => null, onSome: (p) => p.name }),
-		exitCode: report.code,
-		concepts: report.collected.concepts,
-		diagnostics: report.diagnostics,
-		bundles: report.collected.bundles,
-		configSources: set.sources,
+		set: options.set,
+		result: options.result,
+		collected: options.report.collected,
+		diagnostics: options.report.diagnostics,
+		exitCode: options.report.code,
 		// exactOptionalPropertyTypes: omit the key rather than set it to undefined.
 		...(options.target === undefined ? {} : { target: options.target }),
 		...(options.fixes === undefined ? {} : { fixes: options.fixes }),

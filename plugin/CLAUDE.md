@@ -70,7 +70,7 @@ never fall back to `npx`.
 
 `orientation.sh` prints instructions and a compact map, never a dump: the
 header, a "how to work" block naming the MCP tools (or the `okfit` CLI commands
-when the server cannot serve the project: `bundle_root` null, or an own bundle
+when the project has no usable bundle of its own, so a call names one: `bundle_root` null, or an own bundle
 whose directory is missing, not a directory or unreadable), the checkouts and
 declared bundles (printed first so a cut never drops their warnings), one line per type (name and a one-line description
 of at most 100 characters cut at a word boundary, shortened to 60 and then dropped
@@ -166,8 +166,8 @@ non-zero exit fails open and is logged under
 log inputs while debugging.
 
 The config registers `mcpServers.mcp`, running `bin/start-mcp.sh`, which
-exposes seven tools: six read-only ones (named in `agents/okf-docs.md`'s `tools:`
-block; `okf-publisher` lists five of them) and one write tool,
+exposes eight tools: seven read-only ones (named in `agents/okf-docs.md`'s `tools:`
+block; `okf-publisher` lists six of them) and one write tool,
 `apply_migration_fixes`, which only the `okf-upgrade` skill names. The agents
 keep read tools only (`mcp__plugin_okfit_mcp__*` on Claude Code, `mcp/<tool>` on Copilot). It
 also registers `lspServers.okfit`, running `bin/start-lsp.sh --stdio`

@@ -1,94 +1,55 @@
+import type { Git } from "@effected/git";
 import type { AppDirs, Xdg } from "@effected/xdg";
-import { Derive } from "@okfit/core";
-import type { FileSystem } from "effect";
-import { Effect, Layer, Path } from "effect";
-import { McpServer } from "effect/ai";
-import { readResourceText } from "../internal/confinedText.js";
-import { loadToolContext } from "../internal/toolContext.js";
+import type { FileSystem, Path } from "effect";
+import { Effect, Layer, Option } from "effect";
+import { ConceptRegistry } from "../internal/conceptRegistry.js";
+import { loadOwnContext } from "../internal/servedSet.js";
 
 /**
- * `okf://concept/<id>` — one static resource per concept in the bundle,
- * built once at server start.
+ * `okf://concept/<id>` — one static resource per concept of the project's own bundle, registered through the
+ * {@link ConceptRegistry}: here at boot, and again after any tool call that loaded the own bundle, so a concept added
+ * later is listed without a restart (the server announces `notifications/resources/list_changed` where its protocol
+ * adapter supports it). The registry only grows: Effect's server cannot remove a resource, so a concept deleted
+ * later stays listed and answers `no readable concept file at metrics/revenue.md` (its own id).
  *
- * Amends N-19 and contract §6.1 (Ruling, task C4): a `McpServer.resource`
- * URI **template** routes a `McpSchema.param` through a single path
- * segment only — `FindMyWay`'s parametric matcher stops a param at the
- * next `/` (`.repos/effect/packages/effect/src/http/FindMyWay/internal/router.ts:460-463`),
- * and every non-root OKF concept id nests under a type directory (D-12),
- * e.g. `metrics/revenue`. A templated `okf://concept/{id}` therefore never
- * routes a real bundle id. Static per-concept resources sidestep the
- * router entirely: each concept gets its own literal `uri`, so there is
- * no segment-spanning to fail.
+ * Amends N-19 and contract section 6.1 (Ruling, task C4): a `McpServer.resource` URI **template** routes a
+ * `McpSchema.param` through a single path segment only (`FindMyWay`'s parametric matcher stops a param at the next
+ * `/`), and every non-root OKF concept id nests under a type directory (D-12), e.g. `metrics/revenue`. A templated
+ * `okf://concept/{id}` therefore never routes a real bundle id. Static per-concept resources sidestep the router: each
+ * concept gets its own literal `uri`.
  *
- * The list is fixed at server start (`loadToolContext` runs once, inside
- * `Layer.unwrap`, not per read): a concept added after boot is not listed
- * until the server restarts, though editing an already-listed concept's
- * file is picked up live, since `content` re-reads the file from disk on
- * every read (same complete text `get_concept`'s `raw` field returns).
- * Each read is confined at the moment of reading (OKF 0.3 section 3.2),
- * through core's `readConfinedString`: the file is opened, its path
- * resolved and the open file's `dev` and `ino` compared with the resolved
- * path's, so a file, or a directory above it, that links out of the bundle
- * (or dangles) is refused with `<path> links out of the bundle`. A link at
- * the file itself is refused even when it is swapped in during the read; a
- * race through a directory above the file can still win
- * (spencerbeggs/okfit#524). A file replaced under the read is answered
- * `"<path>" changed while it was read; try again`, never labelled a link; a
- * removed one answers `no readable concept file at <path>`. A
- * link that stays inside the bundle, and a hard link to a file under the
- * root, are served.
+ * Each read resolves the own bundle at that moment (`loadOwnContext`) and reads the concept's file under that root, so neither a
+ * root nor a path is captured at registration: editing a listed concept, or a config edit that moves the own bundle,
+ * is picked up by the next read. An id the own bundle no longer holds, or a project with no own bundle, answers
+ * `no readable concept file at <id>.md`; an own bundle declared but absent answers its refusal message. Each read is
+ * confined at the moment of reading (OKF 0.3 section 3.2), through core's `readConfinedString`: the file is opened,
+ * its path resolved and the open file's `dev` and `ino` compared with the resolved path's, so a file, or a directory
+ * above it, that links out of the bundle (or dangles) is refused with a `links out of the bundle` message. A link at
+ * the file itself is refused even when swapped in during the read; a race through a directory above the file can still
+ * win (spencerbeggs/okfit#524). A file replaced under the read is answered with a "changed while it was read" message, never
+ * labelled a link. A link that stays inside the bundle, and a hard link to a file under the root, are served.
  *
- * If the bundle fails to load at boot (bad config, missing bundle root),
- * one line is logged and this layer contributes no resources — the
- * tools stay usable; only `okf://index` remains, since it is
- * registered independently and re-resolves the bundle on every read.
+ * If the own bundle fails to load at boot (bad config, missing bundle root), one line is logged and nothing is
+ * registered — the tools stay usable; only `okf://index` and `okf://bundles` remain.
  *
- * `content` builds the full `ReadResourceResult` itself, `mimeType`
- * included, rather than returning a bare string: verified against source
- * (`resolveResourceContent`, `ai/McpServer.ts:2556-2576`), a bare
- * string is wrapped as `{ contents: [{ uri, text }] }` with no `mimeType`
- * at all — the declared `mimeType` option only documents the resource in
- * `resources/list`, it is never merged into a `resources/read` response.
+ * `content` builds the full `ReadResourceResult` itself, `mimeType` included: a bare string is wrapped as
+ * `{ contents: [{ uri, text }] }` with no `mimeType`, and the declared `mimeType` only documents the resource in
+ * `resources/list`.
  *
  * @public
  */
 export const ConceptResources = (
 	projectRoot: string,
-): Layer.Layer<never, never, FileSystem.FileSystem | Path.Path | AppDirs | Xdg | McpServer.McpServer> =>
-	Layer.unwrap(
+): Layer.Layer<never, never, ConceptRegistry | FileSystem.FileSystem | Path.Path | AppDirs | Xdg | Git> =>
+	Layer.effectDiscard(
 		Effect.gen(function* () {
-			const ctx = yield* loadToolContext(projectRoot);
-			const path = yield* Path.Path;
-			const services = yield* Effect.context<FileSystem.FileSystem | Path.Path>();
-			const resourceLayers = [...ctx.bundle.concepts.entries()].map(([id, concept]) => {
-				const uri = `okf://concept/${id}`;
-				const absolutePath = path.join(ctx.bundleRoot, concept.path);
-				return McpServer.resource({
-					uri,
-					name: id,
-					description: Derive.title(concept),
-					mimeType: "text/markdown",
-					content: Effect.gen(function* () {
-						// Opened, resolved and identity-compared in one step (OKF 0.3 section 3.2), so a file, or a directory
-						// above it, swapped for a link out of the bundle at any moment is refused, never read.
-						const text = yield* readResourceText(
-							ctx.bundleRoot,
-							absolutePath,
-							concept.path,
-							`no readable concept file at ${concept.path}`,
-						);
-						return { contents: [{ uri, mimeType: "text/markdown", text }] };
-					}).pipe(Effect.provide(services)),
-				});
-			});
-			return resourceLayers.reduce(
-				(acc, layer) => acc.pipe(Layer.merge(layer)),
-				Layer.empty as Layer.Layer<never, never, McpServer.McpServer>,
-			);
+			const registry = yield* ConceptRegistry;
+			// The own bundle only: a project with none registers no concept resources.
+			const own = yield* loadOwnContext(projectRoot);
+			if (Option.isSome(own)) yield* registry.reconcile(own.value.bundle);
 		}).pipe(
-			Effect.tapError((error) =>
+			Effect.catch((error) =>
 				Effect.logError(`okfit-mcp: could not load the bundle to register concept resources: ${error.message}`),
 			),
-			Effect.orElseSucceed(() => Layer.empty as Layer.Layer<never, never, never>),
 		),
 	);
