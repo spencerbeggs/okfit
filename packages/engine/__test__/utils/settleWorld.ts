@@ -137,21 +137,7 @@ export const pushOnBranch = (
 	branch: string,
 	files: Readonly<Record<string, string>>,
 	message = "a person's fix",
-) =>
-	Effect.gen(function* () {
-		const other = join(world.dir, `other-${branch.replace(/\//g, "-")}`);
-		yield* GitFixture.git(world.dir, ["clone", "-q", "-b", branch, world.remote.path, other]);
-		for (const [rel, text] of Object.entries(files)) {
-			mkdirSync(dirname(join(other, rel)), { recursive: true });
-			writeFileSync(join(other, rel), text);
-		}
-		yield* GitFixture.git(other, ["add", "-f", "--", ...Object.keys(files)]);
-		yield* GitFixture.git(other, ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", message]);
-		yield* GitFixture.git(other, ["push", "-q", "origin", `HEAD:${branch}`]);
-		const sha = (yield* GitFixture.git(other, ["rev-parse", "HEAD"])).trim();
-		rmSync(other, { recursive: true, force: true });
-		return sha;
-	});
+) => world.remote.advance(branch, files, message);
 
 /** The git subcommand of a recorded spawn (the first word after the global options). */
 export const subcommandOf = (argv: ReadonlyArray<string>): string | undefined =>
