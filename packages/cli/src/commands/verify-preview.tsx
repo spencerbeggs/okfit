@@ -1,6 +1,7 @@
 import { Doc } from "@effected/cli-kit";
 import type { MultiSelectItem, PinnedFit, Screen } from "@effected/cli-kit/ui";
 import { DocView, MultiSelect, Styled } from "@effected/cli-kit/ui";
+import { UntrustedText } from "@effected/kit";
 import type { ChangeSince, PickerCandidate } from "@okfit/engine";
 import { Box, Text } from "ink";
 import type { ReactElement, ReactNode } from "react";
@@ -33,19 +34,22 @@ export interface PreviewScreenOptions {
 /**
  * The patch from its first hunk on: the `diff --git`, `index`, `---` and `+++`
  * lines name the one file the row already names, and `---`/`+++` would be
- * painted as a removal and an addition. Each line is cleaned with `oneLine`
- * (the diff text is file content from a repository that may belong to someone
- * else: the kit's `Doc.diffText` only strips escape sequences, so bidi, invisible
- * and TAG characters would reach the frame), and a lone carriage return becomes
- * a space before the lines are counted: the kit would otherwise draw it as a line
- * break the count and the cap never saw. The `+`, `-` and space prefix and the
- * indentation stay.
+ * painted as a removal and an addition. The diff text is file content from a
+ * repository that may belong to someone else, and a diff exists to show what
+ * changed, so it is drawn revealing: the kit's `Doc.diffText` writes each bidi,
+ * invisible, TAG, line-separator and control character as a `<U+XXXX>` marker
+ * (painted as a warning), where removing it would draw a tampered line and the
+ * original alike. Complete escape sequences are removed as units by the kit and
+ * a lone ESC is marked. One thing the kit does not cover: it draws a carriage
+ * return as a line break the line count and the cap never saw, so a trailing
+ * CR (a CRLF file) is dropped and any other becomes its marker here. The `+`,
+ * `-` and space prefix and the indentation stay.
  */
 const hunksOf = (patch: string): ReadonlyArray<string> => {
 	const lines = patch
 		.replace(/\n$/, "")
 		.split("\n")
-		.map((line) => oneLine(line.replace(/\r$/, "")));
+		.map((line) => line.replace(/\r$/, "").replace(/\r/g, () => UntrustedText.marker(0x0d)));
 	const first = lines.findIndex((line) => line.startsWith("@@"));
 	return first === -1 ? (patch.length === 0 ? [] : lines) : lines.slice(first);
 };

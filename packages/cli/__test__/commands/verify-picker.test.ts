@@ -1456,30 +1456,51 @@ describe("pickConcepts: footer, small terminals and hostile diffs", () => {
 			`+cr${"\r".repeat(60)}end`,
 		].join("\n");
 
-		it.effect("draws the patch without bidi, invisible or TAG characters, and no lone CR makes it taller", () =>
+		/** Append `extra` to the drifted concept, open the picker over it and return the frame with the pane showing. */
+		const paneFor = (extra: string, check: (frame: string, raw: string) => void) =>
 			withDriftedRepoBundle((root) =>
 				Effect.scoped(
 					Effect.gen(function* () {
 						const file = `${root}/decisions/c.md`;
-						yield* Effect.promise(async () => writeFile(file, `${await read_(file)}\n${hostilePatch}\n`));
+						yield* Effect.promise(async () => writeFile(file, `${await read_(file)}\n${extra}\n`));
 						const { session, fiber } = yield* startInRepo(root, { columns: 140, rows: 20 });
 						const screen = yield* session.next({ contains: "Attest which concepts?" });
 						yield* screen.press("down", "down");
-						const frame = yield* screen.plainFrame;
-						assert.include(frame, "@@");
-						assert.include(frame, "+bidi");
-						assert.include(frame, "tag");
-						assert.isTrue(frame.split("\n").every(isCleanLine));
-						for (const point of HOSTILE_CODE_POINTS) {
-							if (point !== 0x0a) assert.notInclude(frame, String.fromCodePoint(point));
-						}
-						// Sixty lone CRs once drew sixty lines: the frame must stay under the terminal's twenty rows.
-						assert.isBelow(frame.split("\n").length, 20);
+						check(yield* screen.plainFrame, yield* screen.rawFrame);
 						yield* screen.press("escape");
 						yield* Fiber.join(fiber).pipe(Effect.exit);
 					}),
 				),
-			),
+			);
+
+		it.effect("reveals bidi, invisible and TAG characters as markers, and no lone CR makes the pane taller", () =>
+			paneFor(hostilePatch, (frame) => {
+				assert.include(frame, "@@");
+				assert.include(frame, "+bidi<U+202E>tag<U+E0041>iso<U+2066>end");
+				// Sixty lone CRs: each is its marker on its own line, not a line break.
+				assert.include(frame, `+cr${"<U+000D>".repeat(60)}end`.slice(0, 40));
+				for (const point of HOSTILE_CODE_POINTS) {
+					if (point !== 0x0a) assert.notInclude(frame, String.fromCodePoint(point));
+				}
+				assert.isBelow(frame.split("\n").length, 20);
+			}),
+		);
+
+		it.effect("shows a concept whose only change is an inserted U+202E as a marker on the + line", () =>
+			paneFor(`ordinary text${String.fromCodePoint(0x202e)}`, (frame) => {
+				assert.isTrue(frame.split("\n").some((line) => line.includes("+ordinary text<U+202E>")));
+				assert.notInclude(frame, String.fromCodePoint(0x202e));
+			}),
+		);
+
+		it.effect("never lets an ESC reach the terminal raw, and marks a lone one", () =>
+			paneFor(`esc${String.fromCodePoint(0x1b)}lone and ${String.fromCodePoint(0x1b)}[31mred`, (frame, raw) => {
+				assert.include(frame, "+esc<U+001B>lone");
+				assert.notInclude(frame, String.fromCodePoint(0x1b));
+				// The kit's own colour sequences are the only ESCs in the raw frame; none is the patch's.
+				assert.notInclude(raw, `${String.fromCodePoint(0x1b)}lone`);
+				assert.notInclude(raw, `${String.fromCodePoint(0x1b)}[31mred`);
+			}),
 		);
 
 		it.effect("shows the highlighted row's own bundle's diff when two bundles each hold a drifted row", () =>
