@@ -13,6 +13,7 @@ import { DateTime, Effect, Option, Path, Result } from "effect";
 import { bomAt, toBufferRange } from "../convert/bom.js";
 import { sourceTextOf, toLspDiagnostic } from "../convert/diagnostic.js";
 import { URI_OPTIONS } from "../convert/platform.js";
+import { isUnder } from "../internal/paths.js";
 import type { LspTransportShape } from "../protocol/LspTransport.js";
 import type { OpenDocuments } from "../session/documents.js";
 import { makeDocumentMemory } from "../session/documents.js";
@@ -175,7 +176,7 @@ export const makeRevalidatePublisher = (
 			// URIs last sent as [] are not in `remembered`; drop every entry under the root so none leak.
 			for (const uri of [...sentWithBom.keys()]) {
 				const path = LspUri.toPath(uri, URI_OPTIONS);
-				if (Option.isSome(path) && (path.value === root || path.value.startsWith(`${root}/`))) sentWithBom.delete(uri);
+				if (Option.isSome(path) && isUnder(root, path.value)) sentWithBom.delete(uri);
 			}
 			if (uris === undefined || uris.size === 0) return Effect.void;
 			return Effect.forEach(
