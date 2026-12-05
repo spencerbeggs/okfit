@@ -11,6 +11,7 @@ import { ERROR_PROJECTS, V03_PROJECT } from "../../../engine/__test__/fixtures/b
 import type { Sandbox } from "./utils/fixtures.js";
 import { makeSandbox, removeSandbox, writeSeedInto } from "./utils/fixtures.js";
 import { runOkfit } from "./utils/okfit.js";
+import { setProject } from "./utils/set.js";
 
 const withServices = <A, E>(effect: Effect.Effect<A, E, NodeServices.NodeServices>): Promise<A> =>
 	Effect.runPromise(effect.pipe(Effect.provide(NodeServices.layer)));
@@ -82,6 +83,24 @@ describe("okfit query (e2e)", () => {
 			// No --format: it is a usage error rather than an ignored flag.
 			const json = await run(["query", "browse", "--format", "json"], cwd, env);
 			assert.strictEqual(json.exitCode, 64);
+		} finally {
+			await removeSandbox(sandbox);
+		}
+	});
+
+	it("query browse over several bundles, run non-interactively, is the same exit 64 before any bundle is read", async () => {
+		const sandbox = await makeSandbox("okfit-query-set-");
+		try {
+			await writeSeedInto(sandbox.cwd, setProject());
+			for (const args of [
+				["query", "browse", "--agent"],
+				["query", "browse", "--ci"],
+			]) {
+				const r = await run(args, sandbox.cwd, sandbox.env);
+				assert.strictEqual(r.exitCode, 64);
+				assert.include(r.stderr, "run in a terminal to browse interactively; use okfit query list/get/neighbors");
+				assert.strictEqual(r.stdout, "");
+			}
 		} finally {
 			await removeSandbox(sandbox);
 		}

@@ -3,12 +3,23 @@ import type { ConceptSummary } from "@okfit/engine";
 import { statusText } from "../render/query.js";
 import { oneLine } from "../render/text.js";
 
-/** One concept a concept links to or is linked from; `title` is `null` when the target is not a concept in the bundle. */
+/**
+ * One concept a concept links to or is linked from; `title` is `null` when the target is not a concept in the bundle.
+ * `bundle` is the bundle the target is in, present on every neighbour of a browser over several bundles.
+ */
 export interface BrowserNeighbor {
 	readonly id: string;
 	readonly kind: string;
 	readonly title: string | null;
+	readonly bundle?: string;
 }
+
+/**
+ * The key a row, its detail and a selection go by: the id, or the bundle and the id when the browser spans bundles (two
+ * bundles may hold one id). A bundle name never holds a NUL, so the pair cannot be confused with another.
+ */
+export const rowKey = (row: { readonly id: string; readonly bundle?: string | undefined }): string =>
+	row.bundle === undefined ? row.id : `${row.bundle}\u0000${row.id}`;
 
 /** Everything the screen shows for one concept, read before the screen mounts. */
 export interface BrowserDetail {
@@ -20,10 +31,15 @@ export interface BrowserDetail {
 	readonly incoming: ReadonlyArray<BrowserNeighbor>;
 }
 
-/** The whole bundle as the screen sees it: rows sorted by id, and a detail per row id. */
+/**
+ * The whole bundle as the screen sees it: rows sorted by id, and a detail per row key ({@link rowKey}). Over several
+ * bundles every row names its `bundle`, rows are listed bundle by bundle in the order given, and `headings` holds each
+ * bundle's heading line (already one clean line).
+ */
 export interface BrowserData {
 	readonly rows: ReadonlyArray<ConceptSummary>;
 	readonly details: ReadonlyMap<string, BrowserDetail>;
+	readonly headings?: ReadonlyMap<string, string>;
 }
 
 /** The type and tag filters; `null` shows everything. */
@@ -39,7 +55,7 @@ export interface BrowserState {
 	readonly data: BrowserData;
 	readonly type: string | null;
 	readonly tag: string | null;
-	/** The selected concept id, `undefined` when no row passes the filters. */
+	/** The selected concept's {@link rowKey}, `undefined` when no row passes the filters. */
 	readonly current: string | undefined;
 	readonly tab: BrowserTab;
 	/** The first body line in view. */
@@ -90,9 +106,28 @@ export const groupByType = (
 	return [...byType].map(([type, group]) => ({ type, rows: group }));
 };
 
-/** The rows the list shows, top to bottom: filtered, then grouped by type. */
+/**
+ * Rows grouped by bundle, in order of first appearance, each with its type sections. Rows that name no bundle (a browser
+ * over one bundle) are one group with no bundle.
+ */
+export const groupByBundle = (
+	rows: ReadonlyArray<ConceptSummary>,
+): ReadonlyArray<{
+	readonly bundle: string | undefined;
+	readonly groups: ReturnType<typeof groupByType>;
+}> => {
+	const byBundle = new Map<string | undefined, Array<ConceptSummary>>();
+	for (const row of rows) {
+		const group = byBundle.get(row.bundle);
+		if (group === undefined) byBundle.set(row.bundle, [row]);
+		else group.push(row);
+	}
+	return [...byBundle].map(([bundle, group]) => ({ bundle, groups: groupByType(group) }));
+};
+
+/** The rows the list shows, top to bottom: filtered, then grouped by bundle and, within one, by type. */
 export const visibleRows = (data: BrowserData, filters: BrowserFilters): ReadonlyArray<ConceptSummary> =>
-	groupByType(filterRows(data.rows, filters)).flatMap((group) => group.rows);
+	groupByBundle(filterRows(data.rows, filters)).flatMap((bundle) => bundle.groups.flatMap((group) => group.rows));
 
 const sortedUnique = (values: Iterable<string>): ReadonlyArray<string> => [...new Set(values)].sort();
 
@@ -112,6 +147,9 @@ export const cycle = (current: string | null, options: ReadonlyArray<string>): s
 	return index === -1 || index === options.length - 1 ? null : (options[index + 1] ?? null);
 };
 
+/** The key of the row a neighbour is: see {@link rowKey}. */
+export const neighbourKey = (neighbour: BrowserNeighbor): string => rowKey(neighbour);
+
 /** A neighbours tab's entries: outgoing first, then incoming. */
 export const neighbourEntries = (detail: BrowserDetail | undefined): ReadonlyArray<BrowserNeighbor> =>
 	detail === undefined ? [] : [...detail.outgoing, ...detail.incoming];
@@ -121,12 +159,15 @@ export const browserInit = (data: BrowserData, page = 10): BrowserState => ({
 	data,
 	type: null,
 	tag: null,
-	current: visibleRows(data, { type: null, tag: null })[0]?.id,
+	current: visibleRowKeys(data, { type: null, tag: null })[0],
 	tab: "detail",
 	scroll: 0,
 	neighbour: 0,
 	page,
 });
+
+const visibleRowKeys = (data: BrowserData, filters: BrowserFilters): ReadonlyArray<string> =>
+	visibleRows(data, filters).map(rowKey);
 
 const clamp = (value: number, min: number, max: number): number => Math.max(min, Math.min(max, value));
 
@@ -135,9 +176,9 @@ const select = (state: BrowserState, id: string | undefined): BrowserState =>
 
 /** After the filters change: keep the selection when it still passes, else take the first row that does. */
 const refilter = (state: BrowserState, filters: BrowserFilters): BrowserState => {
-	const visible = visibleRows(state.data, filters);
-	const keep = visible.some((row) => row.id === state.current);
-	return select({ ...state, ...filters }, keep ? state.current : visible[0]?.id);
+	const visible = visibleRowKeys(state.data, filters);
+	const keep = visible.some((key) => key === state.current);
+	return select({ ...state, ...filters }, keep ? state.current : visible[0]);
 };
 
 /**
@@ -168,12 +209,9 @@ export const browserStep = (state: BrowserState, action: BrowserAction): Browser
 		case "end":
 		case "pageup":
 		case "pagedown": {
-			const visible = visibleRows(state.data, state);
+			const visible = visibleRowKeys(state.data, state);
 			if (visible.length === 0) return state;
-			const at = Math.max(
-				0,
-				visible.findIndex((row) => row.id === state.current),
-			);
+			const at = Math.max(0, state.current === undefined ? -1 : visible.indexOf(state.current));
 			const target =
 				action === "up"
 					? at - 1
@@ -186,7 +224,7 @@ export const browserStep = (state: BrowserState, action: BrowserAction): Browser
 								: action === "pageup"
 									? at - state.page
 									: at + state.page;
-			return select(state, visible[clamp(target, 0, visible.length - 1)]?.id);
+			return select(state, visible[clamp(target, 0, visible.length - 1)]);
 		}
 		case "cycleType":
 			return refilter(state, { type: cycle(state.type, typeOptions(state.data.rows)), tag: state.tag });
@@ -197,10 +235,11 @@ export const browserStep = (state: BrowserState, action: BrowserAction): Browser
 		case "follow": {
 			if (state.tab !== "neighbours" || state.current === undefined) return state;
 			const target = neighbourEntries(state.data.details.get(state.current))[state.neighbour];
-			if (target === undefined || !state.data.details.has(target.id)) return state;
+			// A target outside what is browsed (another bundle that was not loaded) is shown and cannot be followed.
+			if (target === undefined || !state.data.details.has(neighbourKey(target))) return state;
 			// A target the filters hide clears them, so the selection is always a visible row.
-			const shown = visibleRows(state.data, state).some((row) => row.id === target.id);
-			return select(shown ? state : { ...state, type: null, tag: null }, target.id);
+			const shown = visibleRowKeys(state.data, state).some((key) => key === neighbourKey(target));
+			return select(shown ? state : { ...state, type: null, tag: null }, neighbourKey(target));
 		}
 	}
 };
@@ -264,7 +303,7 @@ export const detailHeader = (detail: BrowserDetail): ReadonlyArray<string> => {
 	const more = detail.verified.length - shown.length;
 	return [
 		oneLine(summary.title),
-		oneLine(`${summary.id}  (${summary.type})`),
+		oneLine(`${summary.bundle === undefined ? "" : `${summary.bundle}: `}${summary.id}  (${summary.type})`),
 		...(summary.description === null ? [] : [oneLine(summary.description)]),
 		oneLine(
 			`status: ${statusText(summary)}  tier: ${summary.tier}  integrity: ${summary.integrity}  staleness: ${summary.staleness}`,

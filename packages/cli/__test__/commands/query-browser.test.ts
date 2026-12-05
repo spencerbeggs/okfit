@@ -3,7 +3,7 @@ import { CliUi } from "@effected/cli-kit/ui";
 import { CliUiTest } from "@effected/cli-kit/ui/testing";
 import type { ConceptSummary } from "@okfit/engine";
 import { Effect, Exit, Fiber, Option } from "effect";
-import type { BrowserData, BrowserDetail } from "../../src/commands/query-browser-state.js";
+import type { BrowserData, BrowserDetail, BrowserNeighbor } from "../../src/commands/query-browser-state.js";
 import {
 	bodyOf,
 	browserInit,
@@ -13,9 +13,11 @@ import {
 	filterRows,
 	groupByType,
 	markers,
+	rowKey,
 	visibleRows,
 	wrapBody,
 } from "../../src/commands/query-browser-state.js";
+import { HOSTILE, isCleanLine } from "../utils/picker.js";
 
 const summary = (id: string, type: string, extra: Partial<ConceptSummary> = {}): ConceptSummary => ({
 	id,
@@ -319,4 +321,139 @@ describe("markers (#464)", () => {
 		assert.strictEqual(of("current", false, "malformed"), "malformed stale_after");
 		assert.strictEqual(of("drifted", true, "stale"), "drifted  stale");
 	});
+});
+
+/** Two bundles that hold the same id `shared/x`, and a concept of `team` that links into `okf` and into a bundle not browsed. */
+const inBundle = (bundle: string, id: string, type: string, extra: Partial<ConceptSummary> = {}): ConceptSummary =>
+	summary(id, type, { bundle, ...extra });
+
+const OKF_X = inBundle("okf", "shared/x", "Decision");
+const OKF_Y = inBundle("okf", "decisions/y", "Decision");
+const TEAM_X = inBundle("team", "shared/x", "Decision");
+const TEAM_Z = inBundle("team", "modules/z", "Module");
+
+const neighbour = (bundle: string, id: string, title: string | null): BrowserNeighbor => ({
+	id,
+	kind: "concept",
+	title,
+	bundle,
+});
+
+const SET_DATA: BrowserData = {
+	rows: [OKF_X, OKF_Y, TEAM_X, TEAM_Z],
+	headings: new Map([
+		["okf", "bundle okf (okf)"],
+		["team", "bundle team (team)"],
+	]),
+	details: new Map([
+		[rowKey(OKF_X), { ...detail(OKF_X), outgoing: [], incoming: [] }],
+		[rowKey(OKF_Y), { ...detail(OKF_Y), outgoing: [], incoming: [] }],
+		[rowKey(TEAM_X), { ...detail(TEAM_X), outgoing: [], incoming: [] }],
+		[
+			rowKey(TEAM_Z),
+			{
+				...detail(TEAM_Z),
+				// same-bundle neighbour, one into another loaded bundle, one into a bundle that is not browsed
+				outgoing: [neighbour("team", "shared/x", "Title shared/x"), neighbour("okf", "shared/x", "Title shared/x")],
+				incoming: [neighbour("vendor", "far/away", null)],
+			},
+		],
+	]),
+};
+
+describe("browser state over several bundles", () => {
+	it("a row's key is its bundle and its id, so one id in two bundles is two rows", () => {
+		assert.notStrictEqual(rowKey(OKF_X), rowKey(TEAM_X));
+		assert.strictEqual(rowKey(summary("a", "Decision")), "a");
+		const keys = visibleRows(SET_DATA, { type: null, tag: null }).map(rowKey);
+		assert.strictEqual(new Set(keys).size, 4);
+		// bundles in order, each with its types in first-seen order
+		assert.deepStrictEqual(keys, [OKF_X, OKF_Y, TEAM_X, TEAM_Z].map(rowKey));
+	});
+
+	it("moving down crosses from the first bundle's concept to the second bundle's concept of the same id", () => {
+		let state = browserInit(SET_DATA);
+		assert.strictEqual(state.current, rowKey(OKF_X));
+		state = browserStep(state, "down");
+		state = browserStep(state, "down");
+		assert.strictEqual(state.current, rowKey(TEAM_X));
+		assert.strictEqual(browserStep(state, "up").current, rowKey(OKF_Y));
+	});
+
+	it("follows a neighbour into the bundle that is browsed, and not one that is not", () => {
+		let state = browserStep({ ...browserInit(SET_DATA), current: rowKey(TEAM_Z) }, { _tag: "tab", tab: "neighbours" });
+		// outgoing: team's shared/x first, then okf's
+		state = browserStep(state, { _tag: "neighbour", by: 1 });
+		const followed = browserStep(state, "follow");
+		assert.strictEqual(followed.current, rowKey(OKF_X));
+		// incoming into a bundle nobody loaded: shown, not selectable
+		const far = browserStep(state, { _tag: "neighbour", by: 1 });
+		assert.strictEqual(browserStep(far, "follow").current, rowKey(TEAM_Z));
+	});
+
+	it("the detail header names the bundle of an id two bundles hold", () => {
+		assert.include(detailHeader(detail(TEAM_X))[1], "team: shared/x");
+		assert.notInclude(detailHeader(detail(summary("shared/x", "Decision")))[1] ?? "", ": shared");
+	});
+});
+
+describe("browser screen over several bundles", () => {
+	it.effect("groups rows under a heading per bundle and labels a neighbour of another bundle with it", () =>
+		Effect.scoped(
+			Effect.gen(function* () {
+				const { fiber, screen } = yield* start(SET_DATA);
+				const frame = yield* screen.plainFrame;
+				assert.include(frame, "bundle okf (okf)");
+				assert.include(frame, "bundle team (team)");
+				// the same id appears under both headings
+				assert.strictEqual(frame.split("shared/x").length - 1 >= 3, true, frame);
+				yield* screen.press("down", "down", "down", "right");
+				const tab = yield* screen.plainFrame;
+				assert.include(tab, "okf: shared/x  Title shared/x");
+				assert.include(tab, "vendor: far/away");
+				// a neighbour in the concept's own bundle carries no bundle label
+				assert.notInclude(tab, "team: shared/x");
+				yield* screen.press({ char: "q" });
+				yield* Fiber.join(fiber);
+			}),
+		),
+	);
+
+	it.effect("enter on a neighbour of another bundle opens that bundle's concept", () =>
+		Effect.scoped(
+			Effect.gen(function* () {
+				const { fiber, screen } = yield* start(SET_DATA);
+				yield* screen.press("down", "down", "down", "right", { char: "j" }, "enter", "left");
+				const frame = yield* screen.plainFrame;
+				assert.include(frame, "okf: shared/x  (Decision)");
+				yield* screen.press({ char: "q" });
+				yield* Fiber.join(fiber);
+			}),
+		),
+	);
+
+	it.effect("cleans a hostile title, heading, description and body on every line", () =>
+		Effect.scoped(
+			Effect.gen(function* () {
+				const evil = inBundle("okf", "shared/x", "Decision", {
+					title: `T${HOSTILE}`,
+					description: `D${HOSTILE}`,
+				});
+				const data: BrowserData = {
+					rows: [evil],
+					headings: new Map([["okf", `bundle V${HOSTILE.replace(/\s/gu, "")} (okf)`]]),
+					details: new Map([[rowKey(evil), { ...detail(evil, {}, `body${HOSTILE}`), outgoing: [], incoming: [] }]]),
+				};
+				const { fiber, screen } = yield* start(data);
+				const frame = yield* screen.plainFrame;
+				for (const line of frame.split("\n")) assert.isTrue(isCleanLine(line), JSON.stringify(line));
+				// control: the text did reach the screen
+				assert.include(frame, "Tevil");
+				assert.include(frame, "bodyevil");
+				assert.include(frame, "Vevil");
+				yield* screen.press({ char: "q" });
+				yield* Fiber.join(fiber);
+			}),
+		),
+	);
 });

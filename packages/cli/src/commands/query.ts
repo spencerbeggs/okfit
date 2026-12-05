@@ -1,8 +1,9 @@
 import { CliFormat, CliInteractive } from "@effected/cli-kit";
 import { CliUi } from "@effected/cli-kit/ui";
 import { CurrentDistribution } from "@effected/kit";
+import type { LoadedConcept } from "@okfit/core";
 import { Bundle, Timestamp } from "@okfit/core";
-import type { ConceptFilter, Distribution, SetConceptMember } from "@okfit/engine";
+import type { ConceptFilter, ConceptSummary, Distribution, SetConceptMember } from "@okfit/engine";
 import {
 	ConceptQuery,
 	Now,
@@ -30,6 +31,7 @@ import { Argument, CliError, Command, Flag } from "effect/cli";
 import { bundleFlag, noLocalFlag } from "../internal/bundle-flag.js";
 import type { ProjectSet } from "../internal/bundle-set.js";
 import {
+	actingBundles,
 	bundleHeading,
 	exitForNamedInvalid,
 	holdingBundle,
@@ -37,7 +39,6 @@ import {
 	loadedByName,
 	resolveSet,
 	setLevel,
-	soleBundle,
 	unavailableLines,
 } from "../internal/bundle-set.js";
 import { Format, withFormat } from "../internal/format.js";
@@ -46,7 +47,7 @@ import { displayRoot } from "../render/human.js";
 import { humanQueryGet, humanQueryList, humanQueryNeighbors, queryListSummary } from "../render/query.js";
 import { CLI_VERSION } from "../version.js";
 import type { BrowserData, BrowserDetail, BrowserNeighbor } from "./query-browser-state.js";
-import { bodyOf } from "./query-browser-state.js";
+import { bodyOf, rowKey } from "./query-browser-state.js";
 
 const idArg = Argument.String("target").pipe(
 	Argument.withDescription("concept: an id (leading / and trailing .md tolerated) or a path to its file"),
@@ -411,53 +412,124 @@ export const queryNeighborsCommand = Command.make(
 
 const browseNeedsTerminal = () => new QuerySelectionError({ reason: "browse-needs-terminal" });
 
+/** Mounts the browser over `data`; a session that cannot mount a screen is the usage error. */
+const mountBrowser = (data: BrowserData) =>
+	CliUi.prompt(
+		CliUi.lazy(() => import("./query-browser.js").then((module) => ({ default: module.browserScreen(data) }))),
+	).pipe(Effect.catchTag("NotInteractive", () => Effect.fail(browseNeedsTerminal())));
+
 /**
  * The interactive browser's handler. Decides before touching the bundle: a run
  * that cannot mount a screen is a plain usage error (64). The rows, every
  * concept's body and every concept's neighbours are read before the screen
  * mounts, so no Effect runs while a frame is drawn. The screen resolves on Esc
  * or `q` (exit 0); Ctrl-C keeps the kit's 130.
+ *
+ * With one bundle to act on it is the browser it always was. With several (read-only ones included, since it only
+ * reads) the rows are grouped under a heading per bundle, a row is keyed by its bundle and its id, and a neighbour in
+ * another bundle is read from the set graph and shown as `<bundle>: <id>`.
  */
 const browse = (input: Omit<QueryInput, "format">) =>
 	Effect.gen(function* () {
 		if (!(yield* CliInteractive)) return yield* browseNeedsTerminal();
 		yield* run({ ...input, format: "auto" }, ({ project, now, cwd }) =>
 			Effect.gen(function* () {
-				const entry = yield* soleBundle(project, "query browse", cwd);
-				const bundle = yield* Bundle.load({ root: entry.root });
-				const { config } = entry;
-				const signals = yield* Trust.signals(bundle, config, now);
-				const root = displayRoot(cwd, entry.root);
-				const concepts = yield* ConceptQuery.list(bundle, config, {}, signals);
-				if (concepts.length === 0) {
-					yield* Console.log(`no concepts in ${root}`);
+				const acting = yield* actingBundles(project, cwd);
+				const [entry, ...others] = acting;
+				if (entry !== undefined && others.length === 0) {
+					const bundle = yield* Bundle.load({ root: entry.root });
+					const { config } = entry;
+					const signals = yield* Trust.signals(bundle, config, now);
+					const root = displayRoot(cwd, entry.root);
+					const concepts = yield* ConceptQuery.list(bundle, config, {}, signals);
+					if (concepts.length === 0) {
+						yield* Console.log(`no concepts in ${root}`);
+						return;
+					}
+					const rows = concepts.map((c) => toConceptSummary(c, signalFor(signals, c.id)));
+					const titles = new Map(rows.map((row) => [row.id, row.title]));
+					const toNeighbor = (n: { readonly id: string; readonly kind: string }): BrowserNeighbor => ({
+						id: n.id,
+						kind: n.kind,
+						title: titles.get(n.id) ?? null,
+					});
+					const details = new Map<string, BrowserDetail>();
+					for (const [index, concept] of concepts.entries()) {
+						const { outgoing, incoming } = yield* ConceptQuery.neighbors(bundle, concept.id);
+						details.set(concept.id, {
+							summary: rows[index] as (typeof rows)[number],
+							body: bodyOf(concept.document.source),
+							verified: (concept.frontmatter.verified ?? []).map((entry) => ({
+								by: entry.by,
+								at: Schema.encodeSync(Timestamp)(entry.at),
+							})),
+							outgoing: outgoing.map(toNeighbor),
+							incoming: incoming.map(toNeighbor),
+						});
+					}
+					yield* mountBrowser({ rows, details });
 					return;
 				}
-				const rows = concepts.map((c) => toConceptSummary(c, signalFor(signals, c.id)));
-				const titles = new Map(rows.map((row) => [row.id, row.title]));
-				const toNeighbor = (n: { readonly id: string; readonly kind: string }): BrowserNeighbor => ({
+
+				// Several bundles: a bundle that is not mounted or invalid is one note on stderr, as for every command.
+				for (const unavailable of project.selected) {
+					if (unavailable.state === "present") continue;
+					for (const text of unavailableLines(project.set, unavailable)) yield* Console.error(text);
+				}
+				const graph = yield* runSetGraph({ set: project.set, bundles: acting });
+				const rows: Array<ConceptSummary> = [];
+				const members: Array<{
+					readonly name: string;
+					readonly bundle: (typeof graph.loaded)[number]["bundle"];
+					readonly concepts: ReadonlyArray<LoadedConcept>;
+					readonly summaries: ReadonlyArray<ConceptSummary>;
+				}> = [];
+				for (const { entry: member, bundle } of graph.loaded) {
+					const signals = yield* Trust.signals(bundle, member.config, now);
+					const concepts = yield* ConceptQuery.list(bundle, member.config, {}, signals);
+					const summaries = concepts.map((c) => toConceptSummary(c, signalFor(signals, c.id), member.name));
+					rows.push(...summaries);
+					members.push({ name: member.name, bundle, concepts, summaries });
+				}
+				if (rows.length === 0) {
+					yield* Console.log(`no concepts in ${acting.map((e) => displayRoot(cwd, e.root)).join(", ")}`);
+					return;
+				}
+				const titles = new Map(rows.map((row) => [rowKey(row), row.title]));
+				const toNeighbor = (n: {
+					readonly id: string;
+					readonly kind: string;
+					readonly bundle: string;
+				}): BrowserNeighbor => ({
 					id: n.id,
 					kind: n.kind,
-					title: titles.get(n.id) ?? null,
+					title: titles.get(rowKey(n)) ?? null,
+					bundle: n.bundle,
 				});
 				const details = new Map<string, BrowserDetail>();
-				for (const [index, concept] of concepts.entries()) {
-					const { outgoing, incoming } = yield* ConceptQuery.neighbors(bundle, concept.id);
-					details.set(concept.id, {
-						summary: rows[index] as (typeof rows)[number],
-						body: bodyOf(concept.document.source),
-						verified: (concept.frontmatter.verified ?? []).map((entry) => ({
-							by: entry.by,
-							at: Schema.encodeSync(Timestamp)(entry.at),
-						})),
-						outgoing: outgoing.map(toNeighbor),
-						incoming: incoming.map(toNeighbor),
-					});
+				for (const member of members) {
+					for (const [index, concept] of member.concepts.entries()) {
+						const { outgoing, incoming } = yield* ConceptQuery.neighborsInSet(graph, {
+							bundle: member.name,
+							id: concept.id,
+						});
+						const summary = member.summaries[index] as ConceptSummary;
+						details.set(rowKey(summary), {
+							summary,
+							body: bodyOf(concept.document.source),
+							verified: (concept.frontmatter.verified ?? []).map((entry) => ({
+								by: entry.by,
+								at: Schema.encodeSync(Timestamp)(entry.at),
+							})),
+							outgoing: outgoing.map(toNeighbor),
+							incoming: incoming.map(toNeighbor),
+						});
+					}
 				}
-				const data: BrowserData = { rows, details };
-				yield* CliUi.prompt(
-					CliUi.lazy(() => import("./query-browser.js").then((module) => ({ default: module.browserScreen(data) }))),
-				).pipe(Effect.catchTag("NotInteractive", () => Effect.fail(browseNeedsTerminal())));
+				const headings = new Map(
+					graph.loaded.map(({ entry: member }) => [member.name, bundleHeading(project.set, member)]),
+				);
+				yield* mountBrowser({ rows, details, headings });
 			}),
 		);
 	});
