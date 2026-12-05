@@ -277,6 +277,8 @@ export const StaleReportSuccess = ToolOutcome.envelope(
 	BundleRefusalMembers,
 	{
 		identifier: "BundleRefusal",
+		// The `all: true` member is the CLI's envelope, which carries no `ok`.
+		successWithoutOk: true,
 	},
 );
 /** @public */
@@ -311,6 +313,8 @@ export type ValidateBundleParams = typeof ValidateBundleParams.Type;
 /** `validate_bundle`'s result: the CLI's JSON report, or the refusal when no one bundle can be chosen. @public */
 export const ValidateBundleSuccess = ToolOutcome.envelope(JsonEnvelope, BundleRefusalMembers, {
 	identifier: "BundleRefusal",
+	// The success member is the CLI's JSON report, which carries no `ok`.
+	successWithoutOk: true,
 });
 /** @public */
 export type ValidateBundleSuccess = typeof ValidateBundleSuccess.Type;
