@@ -7,7 +7,7 @@ tags:
 status: stable
 generated:
   by: okfit/claude-code
-  at: 2026-12-05T04:19:47Z
+  at: 2026-12-05T06:04:39Z
 sources:
   - resource: ../../packages/mcp/src/internal/servedSet.ts
     title: The per-call seam that resolves the set, chooses one bundle and loads it.
@@ -21,7 +21,7 @@ sources:
     title: SERVER_INSTRUCTIONS, the text served to clients.
 x-okfit-integrity:
   generated:
-    body: 7c269c39ef216c6e
+    body: 7c992955563f7bbb
   verified:
     by: human:spencer
     at: 2026-12-04T21:30:44Z
@@ -66,7 +66,7 @@ makes a second call with that `bundle`.
 each bundle's name, path, access (`read` or `read-write`), state, where it is
 declared, purpose, description, concept count, OKF version and profile. Purposes
 and descriptions come from other repositories, so they are cut to 500 characters
-and run through the engine's `plainLine`, and the server instructions call them
+and run through the kit's `UntrustedText.line`, and the server instructions call them
 data. A first call never pulls a bundle's concept list into the agent's context.
 
 **`all: true` only on `validate_bundle` and `stale_report`.** They return the set
@@ -102,7 +102,7 @@ one, so a deleted concept stays listed and answers `no readable concept file at
 
 **Text from another repository's files is plain before it reaches an answer.** An issue
 message, an error message or a finding that quotes a mounted bundle's config keys, paths
-or names goes through the engine's `plainLine` and the same 500-character cap as
+or names goes through the kit's `UntrustedText.line` and the same 500-character cap as
 `purpose` (the project's own config and own bundle keep their lines and length; text of
 the set that cannot be attributed to the project is one plain line cut at 2000
 characters, and an id or path an agent passes back loses only line breaks,
