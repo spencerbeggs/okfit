@@ -50,7 +50,9 @@ const foreign = (head: string | undefined): Extract<RebuildResult, { readonly _t
 const isOurs = (job: SettleJob, entry: InFlightEntry, info: PullRequestInfo): boolean => {
 	if (Option.isNone(entry.pr) || info.number !== entry.pr.value) return false;
 	if (info.head !== entry.branch || info.base !== job.followed) return false;
-	// The kit reports no head repository: the pull request's own address at least names this repository, not a fork's.
+	// The head is a branch of the pull request's own repository: a fork's (or a deleted head repository) is not okfit's.
+	if (Option.isNone(info.headRepo) || info.headRepo.value.fork) return false;
+	// The address names the repository the pull request lives in: this checkout's.
 	const [host, owner, name, kind] = URL.canParse(info.url)
 		? [new URL(info.url).host, ...new URL(info.url).pathname.split("/").filter((part) => part !== "")]
 		: [];

@@ -6,6 +6,7 @@ import {
 	GitHubGraphQLError,
 	MergeQueueEntry,
 	PullRequest,
+	PullRequestHeadRepo,
 	PullRequestInfo,
 	PullRequestMergeState,
 } from "@effected/github";
@@ -41,6 +42,8 @@ export const pullRequest = (over: Partial<ConstructorParameters<typeof PullReque
 		draft: false,
 		merged: false,
 		mergedAt: Option.none(),
+		// A same-repository pull request: a double that leaves this out reads as one whose head repository is gone.
+		headRepo: Option.some(PullRequestHeadRepo.make({ owner: "o", name: "kb", fork: false })),
 		...over,
 	});
 
