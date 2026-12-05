@@ -7,7 +7,7 @@ resource: ../../packages/cli/README.md
 status: stable
 generated:
   by: okfit/claude-code
-  at: 2026-12-05T22:28:49Z
+  at: 2026-12-05T22:37:45Z
 tags:
   - architecture
 verified:
@@ -65,7 +65,7 @@ verified:
     at: 2026-12-04T01:38:39Z
 x-okfit-integrity:
   generated:
-    body: 1f313713acf95561
+    body: 05590b6ca390c6d0
   verified:
     by: human:spencer
     at: 2026-12-04T01:38:39Z
@@ -433,9 +433,11 @@ without its trailing spaces. (The engine does reindent such a hand-written block
 `stale --verify` act on every present bundle the user may write; `--bundle <name>` narrows
 them to one. A target (`verify <ids>`) acts on the bundle that holds it, and an id several
 bundles hold is exit `64` asking for `--bundle`. The engine plans the run first
-(`planVerifySet`): for each bundle, the identity the user has there (resolved from that
-bundle's own repository, so a mounted checkout with its own `okfit.actor` or `user.email`
-attests as that identity) and whether the bundle accepts it. A bundle that refuses is
+(`planVerifySet`): for each bundle, the identity the user has there (read from that
+bundle's own repository's git config, `okfit.actor` else `user.name` and `user.email`, by a plain
+value read that the checkout trust rules do not gate: only someone who can write that checkout's
+local git config can set it, cloned content cannot, so a checkout whose local config sets
+`okfit.actor` attests as that identity) and whether the bundle accepts it. A bundle that refuses is
 reported with a reason, `read-only`, `no-identity`, `actor-not-allowed` or `unreadable`,
 and never stops the others. The writes are the one-bundle writers, run once per bundle.
 

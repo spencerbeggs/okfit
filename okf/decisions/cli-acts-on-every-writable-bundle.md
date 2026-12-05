@@ -8,7 +8,7 @@ tags:
 status: draft
 generated:
   by: okfit/claude-code
-  at: 2026-12-05T22:03:13Z
+  at: 2026-12-05T22:37:45Z
 sources:
   - resource: ../../packages/engine/src/verify/plan.ts
     title: planVerifySet, the per-bundle plan of a verify run.
@@ -20,7 +20,7 @@ sources:
     title: planFor, verifyPicked and verifyBatched.
 x-okfit-integrity:
   generated:
-    body: 3ca58bed37e9614a
+    body: df7ceb3bee2c919d
 ---
 
 # A CLI command with no target acts on every bundle it may act on, and refuses before anything interactive
@@ -48,8 +48,11 @@ interactive run and a scripted run follow the same rule. A project with one pres
 bundle behaves exactly as it did, byte for byte in JSON.
 
 **The engine plans, the one-bundle writers write.** For verification
-`planVerifySet` says, for each bundle, who the user is there (each bundle resolves its
-identity from its own repository, under the git trust of its own checkout) and whether
+`planVerifySet` says, for each bundle, who the user is there (each bundle's verifying
+identity is read from that bundle's own repository's git config, `okfit.actor` else
+`user.name` and `user.email`, by a plain value read that the checkout trust rules do not
+gate: only someone who can write that checkout's local git config can set it, and cloned
+content cannot) and whether
 the bundle accepts them: `Ready` with the concepts they could verify, or `Refused` with
 a reason (`read-only`, `no-identity`, `actor-not-allowed`, `unreadable`), one cleaned
 line and the exit code the failure carries. It never fails typed, so one bundle's
