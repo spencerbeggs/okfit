@@ -99,9 +99,13 @@ export const relativeBundlePath = (set: BundleSet, entry: BundleEntry, path: Pat
 	return relative === "" ? "." : relative.split(path.sep).join("/");
 };
 
-/** `bundle <name> (<path>)`: the heading of a bundle's group in text output. */
+/**
+ * `bundle <name> (<path>)`: the heading of a bundle's group in text output, on one line. The name and the path come
+ * from config that may belong to another repository, so the whole heading passes through `oneLine`, as every other
+ * bundle name printed from this module does; an ordinary heading is unchanged.
+ */
 export const bundleHeading = (set: BundleSet, entry: BundleEntry, path: Path.Path): string =>
-	`bundle ${entry.name} (${relativeBundlePath(set, entry, path)})`;
+	oneLine(`bundle ${entry.name} (${relativeBundlePath(set, entry, path)})`);
 
 /** The one line a bundle that is not mounted gets in text output. */
 export const notMountedLine = (set: BundleSet, entry: BundleEntry, path: Path.Path): string =>
