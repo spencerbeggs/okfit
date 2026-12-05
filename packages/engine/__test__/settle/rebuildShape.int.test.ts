@@ -155,6 +155,41 @@ layer(submitPlatform)("rebuildEntry, the branch's name and shape", (it) => {
 		},
 	);
 
+	it.effect(
+		"a replace ref in the checkout cannot make a longer branch look like one commit (control: plain git believes it)",
+		() => {
+			const github = fakeGitHub();
+			return Effect.gen(function* () {
+				const world = yield* makeWorld();
+				const entry = yield* submittedEntry(world, github);
+				const tip = yield* pushOnBranch(
+					world,
+					entry.branch,
+					{ "alpha/theirs.md": NOTE("\n\nTheirs.") },
+					okfitMessage("fix-a"),
+				);
+				const recorded = pointAt(github, entry, tip);
+				yield* upstreamAdds(world, MOVE);
+				const job = yield* jobFor(world);
+				const main = (yield* GitFixture.git(world.checkout, ["rev-parse", "refs/remotes/origin/main"])).trim();
+				yield* GitFixture.git(world.checkout, [
+					"fetch",
+					"-q",
+					world.remote.path,
+					`+refs/heads/${entry.branch}:refs/probe/tip`,
+				]);
+				// `refs/replace/<tip>` names a copy of the commit whose one parent is the base: every reader that honours
+				// replace refs sees one commit beyond it.
+				yield* GitFixture.git(world.checkout, ["replace", "--graft", tip, main]);
+				const believed = yield* GitFixture.git(world.checkout, ["rev-list", "--count", `${main}..${tip}`]);
+				assert.strictEqual(believed.trim(), "1", "control: plain git reads the replace ref");
+				const result = yield* rebuild(github, job, recorded);
+				assert.deepStrictEqual(result, { _tag: "Foreign", head: tip });
+				assert.strictEqual(yield* world.remote.head(entry.branch), tip);
+			}).pipe(Effect.provide(github.layer));
+		},
+	);
+
 	it.effect("a forged commit-graph cannot hide a merge tip's second parent (control: plain git believes it)", () => {
 		const github = fakeGitHub();
 		return Effect.gen(function* () {
