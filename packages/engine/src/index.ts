@@ -231,6 +231,7 @@ export {
 	SyncModeEnvelope,
 	syncEnvelope,
 } from "./render/sync.js";
+export type { VerifyEnvelopeRefusalReason } from "./render/verify.js";
 export {
 	RevokeEnvelope,
 	VerifyBatchEnvelope,
@@ -349,7 +350,7 @@ export type {
 	VerifyRefusalReason,
 	VerifySetPlan,
 } from "./verify/plan.js";
-export { planVerifySet } from "./verify/plan.js";
+export { failureExitCode, planVerifySet } from "./verify/plan.js";
 export type {
 	DriftInspection,
 	PickerCandidatesOptions,

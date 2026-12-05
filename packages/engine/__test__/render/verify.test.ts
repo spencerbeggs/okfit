@@ -247,6 +247,7 @@ describe("batch envelope over several bundles", () => {
 			const bad = (value: unknown) => assert.isTrue(Exit.isFailure(decode(value)));
 			ok({ ...base, verified_by: "human:ada", verified_at: "2026-09-16T12:00:00Z" });
 			ok({ ...base, refused });
+			ok({ ...base, refused: { reason: "failed", message: "m" } });
 			bad(base);
 			bad({ ...base, verified_by: "human:ada" });
 			bad({ ...base, verified_at: "2026-09-16T12:00:00Z" });
