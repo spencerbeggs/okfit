@@ -512,6 +512,19 @@ describe.skipIf(!ptyAvailable)("interactive screens under a pty (#231)", () => {
 						lines.some((line) => /changed since /.test(line) && (cols >= 100 || line.startsWith("changed since"))),
 						`changed ${cols}\n${run.output}`,
 					);
+					if (cols < 100) {
+						// Under the list the highlighted row's detail line comes first, directly below the last row, then the pane:
+						// its id, "changed since", and the patch with its hunk header and the edit intact.
+						const last = lines.findLastIndex((line) => /decisions\/b {2}stable/.test(line));
+						assert.isAbove(last, -1, run.output);
+						assert.include(lines[last + 1] ?? "", "Alpha \u2014 Alpha.", `detail ${cols}\n${run.output}`);
+						const rest = lines.slice(last + 2).map((line) => line.trim());
+						const at = (needle: RegExp) => rest.findIndex((line) => needle.test(line));
+						assert.strictEqual(at(/^decisions\/a$/), 0, `pane header ${cols}\n${run.output}`);
+						assert.isAbove(at(/^changed since /), 0);
+						assert.isAbove(at(/^@@ -\d+(,\d+)? \+\d+(,\d+)? @@/), at(/^changed since /));
+						assert.isAbove(at(/^\+An edit after the verification\.$/), at(/^@@/));
+					}
 				}
 			} finally {
 				await removeSandbox(sandbox);
