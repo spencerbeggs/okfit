@@ -3,7 +3,7 @@ import { ToolOutcome, ToolRefusal } from "@effected/mcp-kit";
 import type { ConceptId } from "@okfit/core";
 import type { ConceptNeighbor } from "@okfit/engine";
 import { ConceptQuery, referenceValues, resolveReference, signalFor } from "@okfit/engine";
-import { DateTime, Effect } from "effect";
+import { DateTime, Effect, Path } from "effect";
 import { Tool } from "effect/ai";
 import { McpToolError } from "../errors.js";
 import { isBundleRefusal } from "../internal/bundleRefusal.js";
@@ -72,6 +72,7 @@ export const handleConceptNeighbors = (projectRoot: string, params: Params) =>
 				hint: "Call the tool again; the bundle changed during the call.",
 			});
 		}
+		const path = yield* Path.Path;
 		const crossBundle: Array<{ written: string; bundle: string | null; id: string | null; state: string }> = [];
 		for (const found of referenceValues(ctx.bundle, ctx.config)) {
 			if (found.file !== concept.path) continue;
@@ -87,7 +88,7 @@ export const handleConceptNeighbors = (projectRoot: string, params: Params) =>
 				resolution._tag === "concept"
 					? resolution.bundle
 					: "root" in resolution
-						? bundleAtRoot(ctx.set, resolution.root)
+						? bundleAtRoot(path, ctx.set, resolution.root)
 						: null;
 			crossBundle.push({
 				written: withoutUnsafe(found.value),
