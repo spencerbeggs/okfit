@@ -32,14 +32,18 @@ import { CLI_VERSION } from "../version.js";
 import type { PickedConcepts, PickerSource } from "./verify-picker.js";
 import { pickConcepts } from "./verify-picker.js";
 
-/** What a bundle's batch or id-list write printed, as the human text of a one-bundle run. */
-const printWritten = (result: {
+/** What a bundle's batch or id-list write gave. */
+interface Written {
 	readonly by: string;
 	readonly at: string;
 	readonly dryRun: boolean;
-	readonly verified: ReadonlyArray<{ readonly id: string; readonly fragment: string }>;
+	readonly bundleRoot: string;
+	readonly verified: ReadonlyArray<{ readonly id: string; readonly fragment: string; readonly conceptPath: string }>;
 	readonly skipped: Parameters<typeof humanVerifyBatchDoc>[0]["skipped"];
-}) =>
+}
+
+/** What a bundle's batch or id-list write printed, as the human text of a one-bundle run. */
+const printWritten = (result: Written) =>
 	Doc.print(
 		humanVerifyBatchDoc({
 			by: result.by,
@@ -49,6 +53,36 @@ const printWritten = (result: {
 			skipped: result.skipped,
 		}),
 	);
+
+/** The distribution key of an envelope, omitted rather than set to undefined (exactOptionalPropertyTypes). */
+const distributionKey = (distribution: Distribution | undefined) =>
+	distribution === undefined ? {} : { distribution };
+
+/** The JSON envelope of a bundle's write, encoded; `bundle` names it when the run covers several. */
+const encodedBatchEnvelope = (
+	result: Written,
+	options: { readonly cwd: string; readonly distribution: Distribution | undefined; readonly bundle?: string },
+) => {
+	const root = dataRoot(options.cwd, result.bundleRoot);
+	return Schema.encodeSync(VerifyBatchEnvelope)(
+		verifyBatchEnvelope({
+			okfitVersion: CLI_VERSION,
+			by: result.by,
+			at: result.at,
+			concepts: result.verified.map((verified) => ({ id: verified.id, path: `${root}/${verified.conceptPath}` })),
+			skipped: result.skipped,
+			dryRun: result.dryRun,
+			...(options.bundle === undefined ? {} : { bundle: options.bundle }),
+			...distributionKey(options.distribution),
+		}),
+	);
+};
+
+/** A one-bundle run's result: the bare envelope under `--format json`, else the human text. */
+export const printBatchResult = (
+	result: Written,
+	options: { readonly json: boolean; readonly cwd: string; readonly distribution: Distribution | undefined },
+) => (options.json ? CliFormat.printJson(encodedBatchEnvelope(result, options), { indent: 0 }) : printWritten(result));
 
 /** A bundle of a plan that refuses the user. */
 type RefusedPlan = Extract<VerifyBundlePlan, { readonly _tag: "Refused" }>;
@@ -179,7 +213,6 @@ export const verifyBatched = (options: {
 }) =>
 	Effect.gen(function* () {
 		const many = options.entries.length > 1;
-		const distribution = options.distribution === undefined ? {} : { distribution: options.distribution };
 		const write = (entry: BundleEntry) =>
 			runVerifyBatch({
 				entry,
@@ -191,30 +224,11 @@ export const verifyBatched = (options: {
 				dryRun: options.dryRun,
 				types: options.types,
 			});
-		type Written = Effect.Success<ReturnType<typeof write>>;
-
-		const envelopeOf = (entry: BundleEntry, result: Written) => {
-			const root = dataRoot(options.cwd, result.bundleRoot);
-			return Schema.encodeSync(VerifyBatchEnvelope)(
-				verifyBatchEnvelope({
-					okfitVersion: CLI_VERSION,
-					by: result.by,
-					at: result.at,
-					concepts: result.verified.map((verified) => ({ id: verified.id, path: `${root}/${verified.conceptPath}` })),
-					skipped: result.skipped,
-					dryRun: result.dryRun,
-					// A run over one bundle is today's object, so only a run over several names its bundle.
-					...(many ? { bundle: entry.name } : {}),
-					...distribution,
-				}),
-			);
-		};
 		if (!many) {
 			const [entry] = options.entries;
 			if (entry === undefined) return;
 			const result = yield* write(entry);
-			if (options.json) yield* CliFormat.printJson(envelopeOf(entry, result), { indent: 0 });
-			else yield* printWritten(result);
+			yield* printBatchResult(result, options);
 			return;
 		}
 
@@ -237,7 +251,7 @@ export const verifyBatched = (options: {
 					bundle: entry.name,
 					refused,
 					dryRun: options.dryRun,
-					...distribution,
+					...distributionKey(options.distribution),
 				}),
 			);
 
@@ -257,7 +271,7 @@ export const verifyBatched = (options: {
 				}
 				const outcome = yield* Effect.result(write(bundle.entry));
 				if (outcome._tag === "Success") {
-					envelopes.push(envelopeOf(bundle.entry, outcome.success));
+					envelopes.push(encodedBatchEnvelope(outcome.success, { ...options, bundle: bundle.entry.name }));
 					continue;
 				}
 				// A writer's failure is data too: the bundle could not be verified in, and the others still were.
