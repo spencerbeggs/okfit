@@ -9,10 +9,10 @@ tags:
   - architecture
 generated:
   by: okfit/claude-code
-  at: 2026-12-05T05:40:16Z
+  at: 2026-12-05T22:03:13Z
 x-okfit-integrity:
   generated:
-    body: 2d7a91f59133a1a1
+    body: 65636d7ffba5561b
 ---
 
 # Engine
@@ -135,6 +135,21 @@ optional target status that it splices in the same write as the attestation
 through `FrontmatterEdits.status`; the envelope's `status` field reports
 `{ from, to }`. Writing a concept back keeps a leading UTF-8 byte-order
 mark.
+
+`verify/plan.ts#planVerifySet` plans a verify run over the present bundles of a
+set: per bundle it resolves the user's identity from that bundle's own repository, under
+that bundle's git trust, and answers `Ready` (the identity and the picker or stale
+candidates) or `Refused` (reason `read-only`, `no-identity`, `actor-not-allowed` or
+`unreadable`, one cleaned line, the exit code its failure carries, `0` for read-only).
+It reads and writes nothing, never fails typed (a bundle's failure is its own `Refused`)
+and leaves the writes to the one-bundle writers; `failureExitCode` is the one reader of a
+typed failure's exit code. `VerifyBatchEnvelope` gained an optional `bundle` and an
+optional `refused { reason, message }` (reason also `failed`, for a writer that failed
+after the plan accepted the bundle); `verified_by` and `verified_at` are optional and
+absent exactly when `refused` is present, and `exit_code` is a number. `JsonFixes` gained
+a per-item `bundle` and an optional `by_bundle` (each entry with its own four keys, and
+`failed { message, exit_code, written }` or `skipped: "read-only"`); `drifts` at the top is
+empty over several bundles and `by_bundle` is authoritative.
 
 `verify/run.ts#runVerifyIds` is the explicit-id sibling of
 `runVerifyBatch` (issue 214): it attests the ids it is given,

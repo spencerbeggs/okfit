@@ -16,6 +16,10 @@
 * Updated Engine
 * Updated okfit bundles settle follows submitted pull requests until they land, repairing by lease-guarded rebuild or handing the conflict to the agent
 * Updated Agent plugin hooks contract
+* Added A CLI command with no target acts on every bundle it may act on, and refuses before anything interactive
+* Updated CLI
+* Updated Some commands still need one bundle, and sync --publication reads sources from its own bundle only
+* Updated okfit CLI — validate, init, context, verify, query, sync, lint, graph, stale
 
 ## 2026-12-04
 
