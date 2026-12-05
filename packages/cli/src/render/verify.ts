@@ -2,7 +2,6 @@ import type { Document } from "@effected/cli-kit";
 import { Doc } from "@effected/cli-kit";
 import { GENERATED_AT_TOLERANCE_TEXT, INTEGRITY_KEY } from "@okfit/core";
 import type { BundleSet, NotCurrentDetail, VerifyBundlePlan, VerifySkip } from "@okfit/engine";
-import type { Path } from "effect";
 import { bundleHeading } from "../internal/bundle-set.js";
 /** @public */
 export interface VerifyLines {
@@ -237,12 +236,8 @@ export const humanRevokeDoc = (input: RevokeLines): Document => humanRevoke(inpu
  *
  * @public
  */
-export const refusalLine = (
-	set: BundleSet,
-	plan: Extract<VerifyBundlePlan, { readonly _tag: "Refused" }>,
-	path: Path.Path,
-): string => {
-	const heading = bundleHeading(set, plan.entry, path);
+export const refusalLine = (set: BundleSet, plan: Extract<VerifyBundlePlan, { readonly _tag: "Refused" }>): string => {
+	const heading = bundleHeading(set, plan.entry);
 	if (plan.reason !== "read-only") return `${heading}  cannot verify: ${plan.message}`;
 	return plan.pending === undefined ? `${heading}  read-only` : `${heading}  read-only, ${plan.pending} need verifying`;
 };

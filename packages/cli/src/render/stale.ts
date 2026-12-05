@@ -23,7 +23,7 @@ export const humanStaleDoc = (items: ReadonlyArray<StaleItem>, options?: { reado
 	items.map((item) =>
 		Doc.line(
 			[
-				Doc.link(options?.root === undefined ? undefined : { file: `${options.root}/${item.id}.md` }, item.id, {
+				Doc.link(options?.root === undefined ? undefined : { file: `${item.id}.md`, base: options.root }, item.id, {
 					suffix: false,
 				}),
 				`  ${item.stale_after}  (${item.days_past} days past)`,

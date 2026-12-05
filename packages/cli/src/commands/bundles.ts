@@ -1,4 +1,4 @@
-import { CliExit, CliFormat } from "@effected/cli-kit";
+import { CliExit, CliFormat, CliPath } from "@effected/cli-kit";
 import { Git } from "@effected/git";
 import type { Distribution } from "@effected/kit";
 import { CurrentDistribution, ErrorText } from "@effected/kit";
@@ -720,11 +720,10 @@ const handleSubmit = (input: {
 			);
 			const view = yield* settleViewOf(project.set);
 			if (json) {
-				const path = yield* Path.Path;
 				const dirs = new Map(
 					project.set.checkouts.map((entry) => [
 						entry.name,
-						path.relative(project.set.projectRoot, entry.path).split(path.sep).join("/") || ".",
+						Option.getOrElse(CliPath.relative(project.set.projectRoot, entry.path), () => entry.path),
 					]),
 				);
 				yield* CliFormat.printJson(

@@ -34,7 +34,7 @@ import {
 } from "../internal/bundle-set.js";
 import { Format, withFormat } from "../internal/format.js";
 import { rootFlag } from "../internal/root.js";
-import { displayRoot, line } from "../render/human.js";
+import { dataRoot, line } from "../render/human.js";
 import { humanClockWarning, humanPublication, humanSync } from "../render/sync.js";
 import { CLI_VERSION } from "../version.js";
 import { syncWithConfirm } from "./sync-confirm.js";
@@ -192,7 +192,7 @@ export const syncCommand = Command.make(
 					if (input.format === "json") {
 						const envelope = syncEnvelope({
 							okfitVersion: CLI_VERSION,
-							root: displayRoot(cwd, entry.root, path),
+							root: dataRoot(cwd, entry.root),
 							dryRun: input.dryRun,
 							publication: stamped,
 							// exactOptionalPropertyTypes: omit the key rather than set it to undefined.
@@ -222,7 +222,7 @@ export const syncCommand = Command.make(
 				// An invalid bundle is never written: say why on stderr, as validate does, and exit with its finding's code.
 				// The set's own findings (a checkout whose bundles could not be resolved) are reported the same way and
 				// count toward the exit, so a run that silently lost a checkout's bundles does not read as clean.
-				const setFindings = setLevel(project, cwd, path);
+				const setFindings = setLevel(project, cwd);
 				for (const text of setFindings.lines) yield* Console.error(text);
 				let invalidCode: 0 | 1 | 2 = setFindings.code;
 				// A bundle skipped as read-only is a note, not part of the run: headings only when more than one bundle is.
@@ -232,7 +232,7 @@ export const syncCommand = Command.make(
 				for (const entry of selected) {
 					if (entry.state === "not-mounted") {
 						// A note, like the skipped one: on stderr in every format, so a JSON document is all of stdout.
-						yield* Console.error(notMountedLine(set, entry, path));
+						yield* Console.error(notMountedLine(set, entry));
 						continue;
 					}
 					if (entry.state === "invalid") {
@@ -263,7 +263,7 @@ export const syncCommand = Command.make(
 					results.push({ entry, result });
 
 					if (input.format !== "json") {
-						if (grouped) yield* Console.log(bundleHeading(set, entry, path));
+						if (grouped) yield* Console.log(bundleHeading(set, entry));
 						for (const line of humanSync(result)) {
 							yield* Console.log(line);
 						}
@@ -286,11 +286,7 @@ export const syncCommand = Command.make(
 					const loaded = yield* loadedByName(set);
 					const envelope = syncEnvelope({
 						okfitVersion: CLI_VERSION,
-						root: displayRoot(
-							cwd,
-							selected.length === 1 && only !== undefined ? only.result.bundleRoot : set.projectRoot,
-							path,
-						),
+						root: dataRoot(cwd, selected.length === 1 && only !== undefined ? only.result.bundleRoot : set.projectRoot),
 						dryRun: input.dryRun,
 						bundles: jsonBundles(path, set, selected, loaded),
 						configSources: set.sources,

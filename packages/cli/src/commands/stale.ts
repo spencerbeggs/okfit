@@ -96,7 +96,7 @@ export const staleCommand = Command.make(
 				if (input.verbose) yield* printSources(project.set);
 				yield* exitForNamedInvalid(project, { printFindings: input.format === "json" });
 				// The set's own findings (a checkout whose bundles could not be resolved) count toward stale's exit.
-				const setFindings = setLevel(project, cwd, yield* Path.Path);
+				const setFindings = setLevel(project, cwd);
 				if (setFindings.code > 0) yield* CliExit.set(setFindings.code);
 				const { set } = project;
 				const entries = project.selected;
@@ -131,10 +131,10 @@ export const staleCommand = Command.make(
 				for (const entry of entries) {
 					const found = ran.find((r) => r.entry === entry);
 					if (found === undefined) {
-						for (const text of unavailableLines(set, entry, path)) yield* Console.log(text);
+						for (const text of unavailableLines(set, entry)) yield* Console.log(text);
 						continue;
 					}
-					if (grouped) yield* Console.log(bundleHeading(set, entry, path));
+					if (grouped) yield* Console.log(bundleHeading(set, entry));
 					const envelope = staleEnvelope({
 						okfitVersion: CLI_VERSION,
 						producer: "okfit",
@@ -152,7 +152,7 @@ export const staleCommand = Command.make(
 						staleSummary(
 							envelope.summary.stale,
 							envelope.summary.concepts,
-							displayRoot(cwd, entry.root, path),
+							displayRoot(cwd, entry.root),
 							envelope.summary.malformed,
 						),
 					);

@@ -222,7 +222,7 @@ export const queryListCommand = Command.make(
 					const found = yield* ConceptQuery.listInSet(members, filter);
 					yield* exitForNamedInvalid(project, { printFindings: input.format === "json" });
 					// A listing: the set's own findings are shown and leave the exit code alone.
-					const setFindings = setLevel(project, cwd, path);
+					const setFindings = setLevel(project, cwd);
 					const signals = new Map(members.map((member) => [member.name, member.signals]));
 					const items = found.map(({ bundle, concept }) =>
 						toConceptSummary(concept, signalFor(signals.get(bundle) ?? new Map(), concept.id), bundle),
@@ -246,10 +246,10 @@ export const queryListCommand = Command.make(
 					const grouped = selected.length > 1;
 					for (const entry of selected) {
 						if (entry.state !== "present") {
-							for (const text of unavailableLines(set, entry, path)) yield* Console.log(text);
+							for (const text of unavailableLines(set, entry)) yield* Console.log(text);
 							continue;
 						}
-						if (grouped) yield* Console.log(bundleHeading(set, entry, path));
+						if (grouped) yield* Console.log(bundleHeading(set, entry));
 						for (const line of humanQueryList(items.filter((item) => item.bundle === entry.name))) {
 							yield* Console.log(line);
 						}
@@ -258,7 +258,7 @@ export const queryListCommand = Command.make(
 					yield* Console.error(
 						grouped || only === undefined
 							? `${items.length} ${items.length === 1 ? "concept" : "concepts"} in ${members.length} bundles`
-							: queryListSummary(items.length, displayRoot(cwd, only.root, path)),
+							: queryListSummary(items.length, displayRoot(cwd, only.root)),
 					);
 				}),
 			input.verified && input.unverified
@@ -421,13 +421,13 @@ const browseNeedsTerminal = () => new QuerySelectionError({ reason: "browse-need
 const browse = (input: Omit<QueryInput, "format">) =>
 	Effect.gen(function* () {
 		if (!(yield* CliInteractive)) return yield* browseNeedsTerminal();
-		yield* run({ ...input, format: "auto" }, ({ project, now, cwd, path }) =>
+		yield* run({ ...input, format: "auto" }, ({ project, now, cwd }) =>
 			Effect.gen(function* () {
 				const entry = yield* soleBundle(project, "query browse", cwd);
 				const bundle = yield* Bundle.load({ root: entry.root });
 				const { config } = entry;
 				const signals = yield* Trust.signals(bundle, config, now);
-				const root = displayRoot(cwd, entry.root, path);
+				const root = displayRoot(cwd, entry.root);
 				const concepts = yield* ConceptQuery.list(bundle, config, {}, signals);
 				if (concepts.length === 0) {
 					yield* Console.log(`no concepts in ${root}`);

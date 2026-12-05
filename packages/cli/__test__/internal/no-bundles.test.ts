@@ -1,6 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
 import type { BundleEntry } from "@okfit/engine";
-import { Effect, Path } from "effect";
+import { Effect } from "effect";
 import { describeNoBundles, noBundlesLine } from "../../src/internal/bundle-set.js";
 
 /** The slice of a project `noBundlesLine` reads; `bundles` entries are never looked into, only counted. */
@@ -55,8 +55,7 @@ describe("describeNoBundles", () => {
 });
 
 describe("noBundlesLine", () => {
-	const line = (input: Parameters<typeof project>[0]) =>
-		Effect.map(Path.Path, (path) => noBundlesLine(project(input), "/work/repo", path)).pipe(Effect.provide(Path.layer));
+	const line = (input: Parameters<typeof project>[0]) => Effect.sync(() => noBundlesLine(project(input), "/work/repo"));
 
 	it.effect("says so for a set with no pattern and no bundle", () =>
 		Effect.gen(function* () {

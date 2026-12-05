@@ -1,8 +1,8 @@
 import type { Document } from "@effected/cli-kit";
-import { Doc } from "@effected/cli-kit";
+import { CliPath, Doc } from "@effected/cli-kit";
 import type { RenderedDiagnostic } from "@okfit/engine";
 import { sort } from "@okfit/engine";
-import type { Path } from "effect";
+import { Option } from "effect";
 
 /** The counts the summary line reports. @public */
 export interface Counts {
@@ -69,21 +69,12 @@ export interface HumanDocOptions {
  * `GITHUB_WORKSPACE` when it is set, else to `cwd`. `.` is the base itself;
  * `null` is a bundle outside the base (its path would be absolute or leave
  * it through `..`), where an annotation can name no file. The result is always
- * a forward-slash (POSIX) path, as GitHub expects, even when `path` is win32.
+ * a forward-slash (POSIX) path, as GitHub expects, whichever platform the paths were spelled for.
  *
  * @public
  */
-export const annotationDir = (
-	cwd: string,
-	bundleRoot: string,
-	workspace: string | undefined,
-	path: Path.Path,
-): string | null => {
-	const rel = path.relative(workspace ?? cwd, bundleRoot);
-	if (rel === "") return ".";
-	if (rel === ".." || rel.startsWith(`..${path.sep}`) || rel.startsWith("../") || path.isAbsolute(rel)) return null;
-	return rel.split(path.sep).join("/");
-};
+export const annotationDir = (cwd: string, bundleRoot: string, workspace: string | undefined): string | null =>
+	Option.getOrNull(CliPath.relative(workspace ?? cwd, bundleRoot, { climb: 0 }));
 
 const LEVEL = { error: "error", warning: "warning", info: "notice" } as const;
 
@@ -102,7 +93,7 @@ export const humanDoc = (diagnostics: ReadonlyArray<RenderedDiagnostic>, options
 		const position = d.range === undefined ? undefined : { line: d.range.line + 1, col: d.range.character + 1 };
 		const location = position === undefined ? label : `${label}:${position.line}:${position.col}`;
 		const target =
-			d.file === "" || options?.root === undefined ? undefined : { file: `${options.root}/${d.file}`, ...position };
+			d.file === "" || options?.root === undefined ? undefined : { file: d.file, base: options.root, ...position };
 		const dir = options?.annotationDir;
 		const annotationFile =
 			d.file === "" || dir === null ? undefined : dir === undefined || dir === "." ? d.file : `${dir}/${d.file}`;
@@ -139,21 +130,20 @@ export const summary = (counts: Counts, root: string): string =>
 	`${counts.errors} errors, ${counts.warnings} warnings, ${counts.info} info in ${counts.concepts} concepts (${root})`;
 
 /**
- * The one K-51 display-path rule, shared by both `commands/validate.ts`'s
- * `summary` root and `commands/init.ts`'s success line: `target` relative
- * to `cwd` when it is under it, absolute otherwise. Three cases, in order:
- *
- * 1. `target === cwd` (`path.relative` returns `""`): the literal `.`.
- * 2. The relative form starts with `..`, or is itself absolute (a target on
- *    a different root than `cwd`, where `Path.relative` can return an
- *    absolute path unchanged depending on the platform): `target`
- *    unchanged, absolute.
- * 3. Otherwise: the relative form.
+ * The one K-51 display-path rule, shared by both `commands/validate.ts`'s `summary` root and `commands/init.ts`'s
+ * success line: `target` relative to `cwd` when it is `cwd` or lies under it (`.` for `cwd` itself), otherwise `target`
+ * as given, never a leading `..`. It is text for a person (`CliPath.shown`: control characters and line breaks are
+ * removed), so a field a program reads back uses {@link dataRoot}.
  *
  * @internal
  */
-export const displayRoot = (cwd: string, target: string, path: Path.Path): string => {
-	const relative = path.relative(cwd, target);
-	if (relative === "") return ".";
-	return relative.startsWith("..") || path.isAbsolute(relative) ? target : relative;
-};
+export const displayRoot = (cwd: string, target: string): string => CliPath.shown(cwd, target);
+
+/**
+ * {@link displayRoot}'s rule for a field a program reads back (a JSON `path`): `target` relative to `cwd` when it is
+ * `cwd` or lies under it, otherwise `target` exactly as given, with no character removed.
+ *
+ * @internal
+ */
+export const dataRoot = (cwd: string, target: string): string =>
+	Option.getOrElse(CliPath.relative(cwd, target, { climb: 0 }), () => target);

@@ -21,13 +21,13 @@ import {
 	verifyBatchEnvelope,
 	verifyEnvelope,
 } from "@okfit/engine";
-import { Console, DateTime, Effect, Option, Path, Schema } from "effect";
+import { Console, DateTime, Effect, Option, Schema } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
 import { bundleFlag, noLocalFlag, verboseFlag } from "../internal/bundle-flag.js";
 import { actingBundles, holdingBundle, printSources, resolveSet, unavailableLines } from "../internal/bundle-set.js";
 import { Format, withFormat } from "../internal/format.js";
 import { rootFlag } from "../internal/root.js";
-import { displayRoot } from "../render/human.js";
+import { dataRoot } from "../render/human.js";
 import { humanRevokeDoc, humanVerifyBatchDoc, humanVerifyDoc } from "../render/verify.js";
 import { CLI_VERSION } from "../version.js";
 import { confirmReverify } from "./verify-confirm.js";
@@ -202,7 +202,6 @@ export const verifyCommand = Command.make(
 					if (future !== undefined) return yield* future;
 				}
 
-				const path = yield* Path.Path;
 				const project = yield* resolveSet({
 					root: input.root,
 					config: input.config,
@@ -217,7 +216,7 @@ export const verifyCommand = Command.make(
 					if (input.format !== "json") {
 						for (const unavailable of project.selected) {
 							if (unavailable.state === "present") continue;
-							for (const text of unavailableLines(project.set, unavailable, path)) yield* Console.log(text);
+							for (const text of unavailableLines(project.set, unavailable)) yield* Console.log(text);
 						}
 					}
 					if (batch) {
@@ -295,7 +294,7 @@ export const verifyCommand = Command.make(
 							revokeEnvelope({
 								okfitVersion: CLI_VERSION,
 								id: result.id,
-								path: `${displayRoot(cwd, result.bundleRoot, path)}/${result.conceptPath}`,
+								path: `${dataRoot(cwd, result.bundleRoot)}/${result.conceptPath}`,
 								by: result.by,
 								removed: result.removed,
 								bindingCleared: result.bindingCleared,
@@ -337,7 +336,7 @@ export const verifyCommand = Command.make(
 						dryRun: input.dryRun,
 						ids,
 					});
-					const root = displayRoot(cwd, result.bundleRoot, path);
+					const root = dataRoot(cwd, result.bundleRoot);
 					if (input.format === "json") {
 						const envelope = verifyBatchEnvelope({
 							okfitVersion: CLI_VERSION,
@@ -398,7 +397,7 @@ export const verifyCommand = Command.make(
 					...(status === undefined ? {} : { status }),
 				});
 
-				const displayPath = `${displayRoot(cwd, result.bundleRoot, path)}/${result.conceptPath}`;
+				const displayPath = `${dataRoot(cwd, result.bundleRoot)}/${result.conceptPath}`;
 
 				if (input.format === "json") {
 					const envelope = verifyEnvelope({

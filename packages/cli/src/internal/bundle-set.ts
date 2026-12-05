@@ -1,4 +1,4 @@
-import { CliExit } from "@effected/cli-kit";
+import { CliExit, CliPath } from "@effected/cli-kit";
 import { Git } from "@effected/git";
 import type { LoadedBundle } from "@okfit/core";
 import { Bundle, ConceptId } from "@okfit/core";
@@ -94,34 +94,32 @@ export const resolveSet = (input: {
 	});
 
 /** The path of `entry` relative to the project root, with forward slashes (`.` for the root itself). */
-export const relativeBundlePath = (set: BundleSet, entry: BundleEntry, path: Path.Path): string => {
-	const relative = path.relative(set.projectRoot, entry.root);
-	return relative === "" ? "." : relative.split(path.sep).join("/");
-};
+export const relativeBundlePath = (set: BundleSet, entry: BundleEntry): string =>
+	Option.getOrElse(CliPath.relative(set.projectRoot, entry.root), () => entry.root);
 
 /**
  * `bundle <name> (<path>)`: the heading of a bundle's group in text output, on one line. The name and the path come
  * from config that may belong to another repository, so the whole heading passes through `oneLine`, as every other
  * bundle name printed from this module does; an ordinary heading is unchanged.
  */
-export const bundleHeading = (set: BundleSet, entry: BundleEntry, path: Path.Path): string =>
-	oneLine(`bundle ${entry.name} (${relativeBundlePath(set, entry, path)})`);
+export const bundleHeading = (set: BundleSet, entry: BundleEntry): string =>
+	oneLine(`bundle ${entry.name} (${relativeBundlePath(set, entry)})`);
 
 /** The one line a bundle that is not mounted gets in text output. */
-export const notMountedLine = (set: BundleSet, entry: BundleEntry, path: Path.Path): string =>
-	`${bundleHeading(set, entry, path)}: not mounted`;
+export const notMountedLine = (set: BundleSet, entry: BundleEntry): string =>
+	`${bundleHeading(set, entry)}: not mounted`;
 
 /**
  * What a bundle that cannot be read prints in text output, one string per line: `not mounted`, or `invalid` followed by
  * its findings, as `validate` prints them. Nothing about the bundle is read.
  */
-export const unavailableLines = (set: BundleSet, entry: BundleEntry, path: Path.Path): ReadonlyArray<string> =>
+export const unavailableLines = (set: BundleSet, entry: BundleEntry): ReadonlyArray<string> =>
 	entry.state === "invalid"
 		? [
-				`${bundleHeading(set, entry, path)}: invalid`,
+				`${bundleHeading(set, entry)}: invalid`,
 				...collect([], entry.issues, [], [], entry.name).map((finding) => line(finding)),
 			]
-		: [notMountedLine(set, entry, path)];
+		: [notMountedLine(set, entry)];
 
 /**
  * What a set that holds no bundle at all says, as one line. Pure: the caller hands it the config path as it is to be
@@ -161,13 +159,11 @@ export const noBundlesLine = (
 		readonly named: boolean;
 	},
 	cwd: string,
-	path: Path.Path,
 ): string | undefined =>
 	project.named || project.set.bundles.length > 0
 		? undefined
 		: describeNoBundles({
-				config:
-					project.resolved.configPath === undefined ? undefined : displayRoot(cwd, project.resolved.configPath, path),
+				config: project.resolved.configPath === undefined ? undefined : displayRoot(cwd, project.resolved.configPath),
 				patterns: project.set.config.bundle_set?.discover ?? [],
 				checkouts: project.set.checkouts.length,
 			});
@@ -181,18 +177,18 @@ export const noBundlesLine = (
  *
  * @internal
  */
-export const setLevel = (project: ProjectSet, cwd: string, path: Path.Path) => {
+export const setLevel = (project: ProjectSet, cwd: string) => {
 	const findings = setLevelFindings(project.set, project.named);
 	return {
 		findings,
 		lines:
 			findings.length === 0
 				? []
-				: [`project (${displayRoot(cwd, project.set.projectRoot, path)})`, ...findings.map((finding) => line(finding))],
+				: [`project (${displayRoot(cwd, project.set.projectRoot)})`, ...findings.map((finding) => line(finding))],
 		json: setDiagnostics(findings),
 		code: forDiagnostics(findings),
 		/** The `no bundles: ...` line when the set holds none (see {@link noBundlesLine}); a listing prints it. */
-		noBundles: noBundlesLine(project, cwd, path),
+		noBundles: noBundlesLine(project, cwd),
 	};
 };
 
@@ -273,8 +269,7 @@ const usage = (reason: string) => new ValidateUsageError({ reason });
  */
 const noneAvailable = (project: ProjectSet, cwd: string, purpose: string) =>
 	Effect.gen(function* () {
-		const path = yield* Path.Path;
-		const none = noBundlesLine(project, cwd, path);
+		const none = noBundlesLine(project, cwd);
 		return yield* usage(
 			none === undefined ? "no bundle of this project is mounted" : `there is no bundle ${purpose} (${none})`,
 		);

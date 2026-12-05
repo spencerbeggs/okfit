@@ -197,7 +197,7 @@ export const contextCommand = Command.make(
 				});
 
 				// A listing: the set's own findings are shown and leave the exit code alone.
-				const setFindings = setLevel(project, cwd, path);
+				const setFindings = setLevel(project, cwd);
 				// The own bundle's own finding when it is invalid and not named (a named one is printed on stderr above).
 				const ownFindings =
 					!project.named && primary !== undefined && primary.state === "invalid"
@@ -216,7 +216,7 @@ export const contextCommand = Command.make(
 					// One bundle's context prints no `bundles:` list, so a named bundle that is not mounted is told at the top.
 					const notMounted =
 						project.named && !isOwn && primary !== undefined && primary.state === "not-mounted"
-							? notMountedLine(set, primary, path)
+							? notMountedLine(set, primary)
 							: undefined;
 					for (const contextLine of humanContext(envelope, {
 						...(unloadableLine === undefined ? {} : { unloadable: unloadableLine }),
@@ -227,7 +227,7 @@ export const contextCommand = Command.make(
 					}
 					for (const text of setFindings.lines) yield* Console.log(text);
 					if (ownFindings.length > 0 && primary !== undefined) {
-						for (const text of unavailableLines(set, primary, path)) yield* Console.log(text);
+						for (const text of unavailableLines(set, primary)) yield* Console.log(text);
 					}
 				}
 			}).pipe(provideConfig({ explicitConfigPath: input.config, discoveryCwd }));

@@ -1,6 +1,7 @@
 import { CliExit } from "@effected/cli-kit";
 import type { BundleEntry, BundleSet } from "@okfit/engine";
-import { Console, Effect, Path, Result } from "effect";
+import type { Path } from "effect";
+import { Console, Effect, Result } from "effect";
 import { bundleHeading } from "./bundle-set.js";
 
 /**
@@ -26,11 +27,10 @@ export const perBundle = <A, E, R, RPrint = never, RFail = never>(input: {
 	readonly onFailure: (entry: BundleEntry, error: E) => Effect.Effect<number, never, RFail>;
 }): Effect.Effect<void, never, R | RPrint | RFail | Path.Path | CliExit> =>
 	Effect.gen(function* () {
-		const path = yield* Path.Path;
 		const grouped = input.entries.length > 1;
 		for (const entry of input.entries) {
 			const outcome = yield* Effect.result(input.run(entry));
-			if (grouped) yield* Console.log(bundleHeading(input.set, entry, path));
+			if (grouped) yield* Console.log(bundleHeading(input.set, entry));
 			if (Result.isSuccess(outcome)) {
 				yield* input.print(entry, outcome.success);
 			} else {
