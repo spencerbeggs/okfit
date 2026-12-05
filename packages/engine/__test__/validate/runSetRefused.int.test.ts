@@ -85,4 +85,33 @@ describe("runSet over a set with a refused checkout", () => {
 				}).pipe(Effect.provide(platform)),
 			),
 	);
+
+	for (const level of ["warn", "off"]) {
+		it.effect(`a refused checkout is an error finding even with bundle-config-invalid at "${level}"`, () =>
+			withDir("okfit-runset-refused-level-", (dir) =>
+				Effect.gen(function* () {
+					yield* writeTree(dir, {
+						"okfit.toml": `[bundle]\npath = "okf"\nprofile = "none"\n\n[lint]\nbundle_config_invalid = "${level}"\n\n[checkouts.knowledge]\nrepo = "acme/knowledge"\npath = "mounts/knowledge"\nkind = "path"\nbundles = ["infra"]\n`,
+						"okf/index.md": "# Index\n",
+						"mounts/knowledge/infra/okfit.toml": '[bundle]\nprofile = "software-project"\n',
+						"mounts/knowledge/infra/index.md": "# Index\n",
+						"mounts/knowledge/infra/decisions/stamped.md": STAMPED,
+					});
+					const repo = join(dir, "mounts", "knowledge");
+					yield* Effect.sync(() => {
+						initRepo(repo);
+						commit(repo, "seed", "2020-01-02T00:00:00Z");
+						git(repo, ["config", "core.fsmonitor", "/bin/false"]);
+					});
+					const set = yield* setAt(dir);
+					const bundles = yield* selectBundles(set, Option.none());
+					const out = yield* runSet({ set, bundles, now });
+					assert.isDefined(resultOf(out.runs, "okf"));
+					const findings = diagnosticsOf(getEntry(out.runs, "infra"));
+					assert.strictEqual(findings.length, 1);
+					assert.strictEqual(findings[0]?.severity, "error");
+				}).pipe(Effect.provide(platform)),
+			),
+		);
+	}
 });

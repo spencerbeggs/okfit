@@ -4,6 +4,7 @@
 
 * Updated okfit-mcp — MCP tool and resource contract
 * Updated Several bundles, mounted bundles and visibility
+* Updated Git inside a mounted checkout runs untrusted and acts only on a config it can vouch for
 
 ## 2026-12-04
 
