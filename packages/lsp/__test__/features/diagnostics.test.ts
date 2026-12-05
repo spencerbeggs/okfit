@@ -1,11 +1,12 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { assert, describe, it } from "@effect/vitest";
-import { Effect, Path } from "effect";
+import { Effect } from "effect";
 import { makeDiagnosticsFeature } from "../../src/features/diagnostics.js";
 import { makeFakeRegistry } from "../utils/fakeRegistry.js";
 import type { Published, ServeHarness } from "../utils/harness.js";
 import { makeServeHarness } from "../utils/harness.js";
+import { testPlatform } from "../utils/platform.js";
 
 const ROOT = "/bundle";
 const FILE = "/bundle/modules/alpha.md";
@@ -28,7 +29,7 @@ describe("makeDiagnosticsFeature: document events", () => {
 				{ op: "close", path: FILE },
 				{ op: "schedule", tier: "edit" },
 			]);
-		}).pipe(Effect.provide(Path.layer)),
+		}).pipe(Effect.provide(testPlatform())),
 	);
 
 	it.effect("a document outside every bundle root touches neither session nor scheduler", () =>
@@ -38,7 +39,7 @@ describe("makeDiagnosticsFeature: document events", () => {
 			yield* feature.onDocumentEvent({ kind: "open", path: "/elsewhere/README.md", text: "a", version: 1 });
 			yield* feature.onDocumentEvent({ kind: "save", path: "/elsewhere/README.md" });
 			assert.deepStrictEqual(calls, []);
-		}).pipe(Effect.provide(Path.layer)),
+		}).pipe(Effect.provide(testPlatform())),
 	);
 });
 

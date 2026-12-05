@@ -1,0 +1,6 @@
+[bundle]
+profile = "none"
+
+[types.Decision]
+description = "Type text ![x](https://example.com/p.png) and a bidi \u202E override."
+guidance = "Guidance with a [link](https://example.com)."

@@ -7,7 +7,7 @@
 import { assert, layer } from "@effect/vitest";
 import type { GitSpawn } from "@effected/git/testing";
 import { GitFixture } from "@effected/git/testing";
-import { PullRequest, PullRequestInfo } from "@effected/github";
+import { PullRequest, PullRequestHeadRepo, PullRequestInfo } from "@effected/github";
 import { Effect, Fiber, Latch, Layer, Option } from "effect";
 import { entryPatch } from "../../src/settle/change.js";
 import { collectEdits } from "../../src/submit/index.js";
@@ -90,6 +90,11 @@ layer(submitPlatform)("rebuildEntry, guards", (it) => {
 		["another head branch", { head: "okf/other" }],
 		["another base branch", { base: "release" }],
 		["another repository's address", { url: "https://github.com/evil/kb/pull/1" }],
+		[
+			"a head in a fork",
+			{ headRepo: Option.some(PullRequestHeadRepo.make({ owner: "evil", name: "kb", fork: true })) },
+		],
+		["a head repository that was deleted", { headRepo: Option.none() }],
 	] as const) {
 		it.effect(
 			`a pull request with ${label} is refused after the lease fetch: nothing pushed, nothing left behind`,

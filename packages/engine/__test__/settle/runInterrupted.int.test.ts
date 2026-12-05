@@ -76,13 +76,11 @@ layer(submitPlatform)("settleCheckouts: a move interrupted at or after its switc
 				const reports = yield* settleIn(world, github, "foreground").pipe(
 					Effect.updateService(Git, (real) => ({
 						...real,
-						checkout: (cwd, ref, options) =>
-							options?.force === true
-								? Effect.suspend(() => {
-										asked++;
-										return fault(["checkout", ref], cwd);
-									})
-								: real.checkout(cwd, ref, options),
+						checkoutExpecting: (cwd, ref) =>
+							Effect.suspend(() => {
+								asked++;
+								return fault(["checkout", ref], cwd);
+							}),
 					})),
 				);
 				assert.strictEqual(asked, 1, "the switch was reached");

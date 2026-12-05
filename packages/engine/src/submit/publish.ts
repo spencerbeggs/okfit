@@ -1,7 +1,6 @@
 import { Git } from "@effected/git";
 import { PullRequest } from "@effected/github";
 import { Data, Effect, FileSystem, Option, Path } from "effect";
-import { isAbsence } from "../config/boundary.js";
 import type { BundleSet, CheckoutEntry } from "../config/set.js";
 import { escapesRoot } from "../confinement.js";
 import type { CheckoutEdits } from "./edits.js";
@@ -323,80 +322,54 @@ const moveOf = (job: Publish): MoveCheck => ({
 
 /**
  * What moving the checkout's work tree from `HEAD` to `target` (a forced checkout, a hard reset) would destroy that the
- * submit did not carry, asked of the filesystem rather than predicted from names, so its own folding (case, Unicode
- * normalization) applies: `lost`, empty when the move is safe. Carried paths and generated files of a writable bundle
+ * submit did not carry: `lost`, empty when the move is safe. What the move would overwrite is the kit's
+ * `Git.wouldOverwrite`, asked of the filesystem rather than predicted from names (so its own folding applies); this
+ * only decides which of its entries the submit may overwrite. Carried paths and generated files of a writable bundle
  * are exempt at the path itself (the target holds the one and regenerates the other), never at their parents; a
  * generated file whose local content the move replaces is named in `regenerated`.
  *
  * @remarks
- * Two sources of loss. Every tracked change (staged or not) to any other path, since the move resets it. And every
- * path the two trees differ at (mode or blob, read from both trees so no merge base or rename detection is involved):
- * each of its parent directories that exists on disk must be a real directory (for a path not exempt, one `HEAD`
- * tracks under exactly that name; an exempt path may be new in a new directory), and the path itself, when it is not
- * exempt and the filesystem finds anything there, must be one `HEAD` tracks under exactly that name.
- * Anything else the lookup finds (an untracked or ignored file, a case or normalization fold of another name, a
- * directory where a file goes or a file where a directory goes, a link) is named. A lookup that fails other than by
- * absence is named too: what cannot be checked is not moved over.
+ * A tracked change (staged or not) to any other path is lost, since the move resets it. At a path the move writes, an
+ * entry the target does not track under that kind (untracked, ignored, a fold of another name, a directory where a
+ * file goes or the reverse, a link) is lost unless the path is exempt. A directory above a written path that is a file
+ * or link, or that `HEAD` does not track and holds the user's own files, is lost for a path that is not exempt; a
+ * parent that is not a directory at all is lost for every path. What cannot be looked at is lost too.
  *
  * @internal
  */
 export const wouldLose = (move: MoveCheck, target: string) =>
 	Effect.gen(function* () {
 		const git = yield* Git;
-		const fs = yield* FileSystem.FileSystem;
-		const path = yield* Path.Path;
 		const { dir, writable } = move;
 		const carried = new Set(move.carried);
 		const exempt = (rel: string) => carried.has(rel) || isGenerated(rel, writable);
-		const [before, after, staged, unstaged] = yield* Effect.all([
+		const generated = (rel: string) => !carried.has(rel) && isGenerated(rel, writable);
+		const [entries, before, after] = yield* Effect.all([
+			git.wouldOverwrite(dir, target),
 			git.lsTree(dir, move.head),
 			git.lsTree(dir, target),
-			git.stagedChanges(dir, { relative: true, renames: false }),
-			git.unstagedChanges(dir, { relative: true, renames: false }),
 		]).pipe(untrusted);
 		const head = new Map(before.map((entry) => [entry.path, `${entry.mode} ${entry.oid}`]));
 		const next = new Map(after.map((entry) => [entry.path, `${entry.mode} ${entry.oid}`]));
-		const headDirs = new Set(
-			before.flatMap((entry) =>
-				entry.path
-					.split("/")
-					.slice(0, -1)
-					.map((_, index, parts) => parts.slice(0, index + 1).join("/")),
-			),
-		);
-		const changed = new Set([...staged, ...unstaged]);
-		const lost = new Set([...changed].filter((rel) => !exempt(rel)));
-		const generated = (rel: string) => !carried.has(rel) && isGenerated(rel, writable);
-		// A generated file with a local change is reset by the move whatever the target holds.
-		const regenerated = new Set([...changed].filter(generated));
-
-		/** What the filesystem finds at `rel` (no link followed): its type, none when nothing is there, `undefined` unreadable. */
-		const lookup = (rel: string) =>
-			fs.lstat(path.join(dir, rel)).pipe(
-				Effect.map((info) => Option.some(info.type)),
-				Effect.catchIf(isAbsence, () => Effect.succeed(Option.none<string>())),
-				Effect.orElseSucceed(() => undefined),
-			);
-
 		const written = [...new Set([...head.keys(), ...next.keys()])].filter((rel) => head.get(rel) !== next.get(rel));
-		for (const rel of written) {
-			const parts = rel.split("/");
-			let blocked = false;
-			for (let depth = 1; depth < parts.length && !blocked; depth++) {
-				const dir = parts.slice(0, depth).join("/");
-				const found = yield* lookup(dir);
-				if (found !== undefined && Option.isNone(found)) break;
-				if (found === undefined || found.value !== "Directory" || (!exempt(rel) && !headDirs.has(dir))) {
-					lost.add(dir);
-					blocked = true;
-				}
-			}
-			if (blocked || carried.has(rel)) continue;
-			const found = yield* lookup(rel);
-			if (found === undefined) lost.add(rel);
-			else if (Option.isSome(found) && !head.has(rel)) {
-				// A generated file the move writes over is no loss (sync owns it) but never silent; anything else is one.
-				(generated(rel) ? regenerated : lost).add(rel);
+		const lost = new Set<string>();
+		const regenerated = new Set<string>();
+
+		for (const entry of entries) {
+			const rel = entry.path;
+			const under = written.filter((path) => path.startsWith(`${rel}/`));
+			if (entry.reason === "modified" || entry.reason === "submodule-modified") {
+				if (generated(rel)) regenerated.add(rel);
+				else if (!carried.has(rel)) lost.add(rel);
+			} else if (under.length > 0) {
+				// A directory the move needs: one that is no directory at all (or cannot be read) blocks every path under it;
+				// one that is a real directory `HEAD` does not track blocks only the paths that are not exempt.
+				const notDirectory = entry.reason !== "untracked-parent" && entry.reason !== "ignored-parent";
+				if (notDirectory || under.some((path) => !exempt(path))) lost.add(rel);
+			} else if (!carried.has(rel)) {
+				// A path the move writes (or removes): a generated file it replaces is no loss (sync owns it) but never silent.
+				if (entry.reason !== "unreadable" && generated(rel)) regenerated.add(rel);
+				else lost.add(rel);
 			}
 		}
 		return { lost: [...lost].sort(), regenerated: [...regenerated].sort() };

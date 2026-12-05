@@ -20,7 +20,7 @@ import { DateTime, Effect, FileSystem, Layer, Option, Path } from "effect";
 import { repositoryTrustFor } from "../../src/config/repositoryTrust.js";
 import { selectBundles } from "../../src/config/set.js";
 import { planSync } from "../../src/sync/run.js";
-import { runSet } from "../../src/validate/runSet.js";
+import { diagnosticsOf, runSet } from "../../src/validate/runSet.js";
 import { changeSince } from "../../src/verify/diff.js";
 import { loadPreviews } from "../../src/verify/run.js";
 import { entryOf } from "../utils/entry.js";
@@ -221,8 +221,14 @@ describe("runSet", () => {
 				const ownRun = yield* runSet({ set, bundles: own, now: NOW, skipUntracked: true });
 				assert.strictEqual(ownRun.runs.length, 1, "control: the consumer's bundle validates in pin mode");
 				const theirs = yield* selectBundles(set, Option.some("theirs"));
-				const refused = yield* Effect.flip(runSet({ set, bundles: theirs, now: NOW, skipUntracked: true }));
-				assert.deepStrictEqual(refusedKeysOf(refused), STRICT_REFUSED);
+				// The refusal is that bundle's finding (it has no result), not a failed run, and names every refused key.
+				const refused = yield* runSet({ set, bundles: theirs, now: NOW, skipUntracked: true });
+				const theirRun = refused.runs[0];
+				assert.isTrue(Option.isNone(theirRun?.result ?? Option.some(undefined)));
+				const findings = theirRun === undefined ? [] : diagnosticsOf(theirRun);
+				assert.strictEqual(findings.length, 1);
+				assert.strictEqual(findings[0]?.code, "bundle-config-invalid");
+				for (const key of STRICT_REFUSED) assert.include(findings[0]?.message ?? "", key);
 			}),
 		);
 	});

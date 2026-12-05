@@ -35,11 +35,11 @@ sources:
     title: The five calls this Decision records, and the reason for background signing.
 generated:
   by: okfit/claude-code
-  at: 2026-12-03T22:31:31Z
+  at: 2026-12-05T05:40:16Z
 status: stable
 x-okfit-integrity:
   generated:
-    body: 583b52a82a5a5091
+    body: cbd692bbfeb3aa6c
   verified:
     by: human:spencer
     at: 2026-12-03T23:14:39Z
@@ -150,8 +150,9 @@ by itself.
 ### The lease
 
 The one force push settle makes goes to `refs/heads/<entry.branch>` and nowhere
-else. It is never `force: true`; the kit's boolean `forceWithLease` is used with a
-fetch refspec that maps the branch to its tracking ref for that one command. Each
+else. It is never `force: true`; the kit's explicit lease
+(`--force-with-lease=refs/heads/<branch>:<pushedCommit>`, an expected commit id)
+is used, which needs no tracking ref and so works against a bare URL. Each
 guard below is checked, in order, and a failure pushes nothing:
 
 Before the replay: guards 1 and 3 (3 also, again, after it); after the replay,
@@ -162,15 +163,17 @@ validation, commit and signing: the rest.
    a topic, the branch is exactly the name okfit gives that topic, and it is not
    the followed branch. The record is a file an agent can edit, so nothing is
    fetched or pushed for an entry that fails.
-2. The entry records a pull request, else a refusal. The origin cannot name a lease through `=` or a line break and is not a local
+2. The entry records a pull request, else a refusal. The origin is not a local
    repository.
 3. The remote branch holds the recorded `pushedCommit`, else `Foreign`.
 4. That commit is exactly one commit beyond the base the tree was built on, and its
    message carries `Okfit-Topic: <topic>` as a trailer line.
 5. The pull request is the one okfit opened for that branch into the followed
    branch in this repository, open, out of the merge queue, and headed at
-   `pushedCommit`.
-6. The push is `forceWithLease`. A push the lease refuses is `Foreign`. A push that
+   `pushedCommit`. Its head must be a branch of the pull request's own repository:
+   a pull request whose head is a fork, or a deleted repository (read from
+   `headRepo`), is not okfit's and is refused.
+6. The push is the explicit lease. A push the lease refuses is `Foreign`. A push that
    reports failure is checked against the fetched tip and counted as pushed when
    the tip is the commit okfit made.
 
@@ -200,7 +203,9 @@ file held before settle wrote into it. A path is clear at or below its baseline,
 a document that shows a conflict example is not stuck.
 
 `submit` refuses (`unresolved-conflict`, for any topic) while a listed path holds
-more marker lines than its baseline. A submit under the topic of a
+more marker lines than its baseline. Marker files are read with a bounded, confined
+read; a listed file that is a link, leads out of the checkout or is longer than the
+cap counts as unresolved. A submit under the topic of a
 `needs-resolution` entry, and only that, updates its pull request: the working edits
 (the fix) go on top of the entry's change as one commit, pushed through the same
 lease, and the caps reset (`Updated`). The old local commit joins the record's
@@ -237,8 +242,10 @@ The in-flight record is version 2 (a version 1 file still reads): each entry add
 `rejections`; the file adds `conflicted` and `retired`. Two entries with one valid
 topic fail the decode. Settle and submit each hold a lock in the git directory,
 `okfit-settle.lock`, for a whole run on one checkout; a second run is `busy`. The
+lock is the kit's `AtomicFile.withLock`: the lock file carries a token, and the
 CLI gives the engine the real process id and a liveness probe, so a dead owner's
-lock is taken over at once, and a lock dated more than 60 seconds ahead is stale.
+lock is taken over at once; a lock file that does not parse is judged stale by
+its modification time, and a lock dated more than 60 seconds ahead is stale.
 
 `--drop <topic>` (or `--drop '#<n>'`, the entry's 1-based position, which exists only
 for an entry whose topic is not a valid topic) forgets an entry of exactly one
@@ -262,8 +269,18 @@ flow.
 
 - A finishing move that keeps failing blocks submits on that checkout until a person
   acts (`okfit bundles settle <checkout>` shows why).
-- Writes to the checkout between settle's last comparison and its forced switch are
-  not protected.
+- The switch is the kit's conditional checkout (`checkoutExpecting`), given the blob
+  id of each carried path and each changed `index.md` or `log.md`: a write between
+  settle's last comparison and the switch is refused, nothing moves and the backup
+  of the refused move is removed. A generated file edited after the snapshot refuses
+  the move instead of being replaced, and a path settle cannot hash refuses the
+  switch instead of being overwritten. What remains, as the kit documents it: a
+  write inside that one process between its `lstat` of a path and its write of that
+  path (a plain checkout has the same window); a named file deleted after the
+  comparison (the target's content is written there: the deletion is lost, no
+  content is); a same-size, same-inode write that restores an older mtime within
+  the second of the file's previous ctime; and an ignored file at a path expected
+  absent. Hooks, fsmonitor and repository filters never run.
 - A hook the host kills can leave a foreground settle running. Settle is safe to
   interrupt: each move builds to the side and switches once, and a run that stops
   is repeated by the next one.

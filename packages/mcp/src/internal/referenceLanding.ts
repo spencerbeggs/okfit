@@ -1,5 +1,6 @@
 import { PosixPath } from "@effected/walker";
 import type { BundleEntry, BundleSet, ReferenceRoot } from "@okfit/engine";
+import type { Path } from "effect";
 import { Option } from "effect";
 
 /** A repository-relative directory in one spelling: no `.` or empty segment, no trailing `/`, `""` for the repository's own root. */
@@ -17,7 +18,7 @@ const normalized = (path: string): string => {
  *
  * @internal
  */
-export const bundleAtRoot = (set: BundleSet, root: ReferenceRoot): string | null => {
+export const bundleAtRoot = (path: Path.Path, set: BundleSet, root: ReferenceRoot): string | null => {
 	if (Option.isSome(root.local)) {
 		const local = root.local.value;
 		return set.bundles.find((entry) => entry.root === local || entry.realRoot === local)?.name ?? null;
@@ -27,8 +28,12 @@ export const bundleAtRoot = (set: BundleSet, root: ReferenceRoot): string | null
 		const name = entry.checkout.value;
 		const checkout = set.checkouts.find((candidate) => candidate.name === name);
 		if (checkout === undefined || checkout.repo !== root.repo) return false;
-		const prefix = `${checkout.path}/`;
-		return entry.root.startsWith(prefix) && normalized(entry.root.slice(prefix.length)) === normalized(root.path);
+		// Through the platform `Path`, never string slicing: a win32 root separates with `\`.
+		const inside = path.relative(checkout.path, entry.root);
+		if (inside === "" || path.isAbsolute(inside)) return false;
+		const posixInside = inside.split(path.sep).join("/");
+		if (posixInside === ".." || posixInside.startsWith("../")) return false;
+		return normalized(posixInside) === normalized(root.path);
 	};
 	return set.bundles.find(declaredAt)?.name ?? null;
 };

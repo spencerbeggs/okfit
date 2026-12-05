@@ -1,4 +1,5 @@
-import type { Option } from "effect";
+import type { Option, Path } from "effect";
+import { withinRoot } from "../validate/repository.js";
 import type { BundleEntry, BundleSet } from "./set.js";
 
 /**
@@ -46,4 +47,46 @@ export const chooseBundle = (
 	return present.length === 1
 		? { _tag: "Chosen", entry: only }
 		: { _tag: "Ambiguous", present: present.map((e) => e.name) };
+};
+
+/**
+ * Which bundle of a set contains one document, or why none does.
+ *
+ * @public
+ */
+export type BundlePathChoice =
+	/** `path` is the document's path respelled onto `entry.root` (it differs only when the match was on `realRoot`). */
+	| { readonly _tag: "Chosen"; readonly entry: BundleEntry; readonly path: string }
+	/** An `invalid` bundle contains the path. */
+	| { readonly _tag: "NotPresent"; readonly entry: BundleEntry }
+	/** No bundle root of the set contains the path; `present` names the present bundles in set order. */
+	| { readonly _tag: "Outside"; readonly present: ReadonlyArray<string> };
+
+/** `absolutePath` spelled under `entry.root` when `root` or `realRoot` contains it, else `undefined`. */
+const respell = (entry: BundleEntry, absolutePath: string, path: Path.Path): string | undefined => {
+	if (withinRoot(entry.root, absolutePath, path)) return absolutePath;
+	if (entry.realRoot !== undefined && withinRoot(entry.realRoot, absolutePath, path)) {
+		const rel = path.relative(entry.realRoot, absolutePath);
+		return rel === "" ? entry.root : path.join(entry.root, rel);
+	}
+	return undefined;
+};
+
+/**
+ * The bundle whose root contains `absolutePath`, matched against each entry's `root` and then its `realRoot`.
+ *
+ * @remarks
+ * Pure: it reads the set and never the disk. The set refuses nested bundles, so the first match is the only one. A
+ * `not-mounted` entry has no files and is skipped.
+ *
+ * @public
+ */
+export const bundleForPath = (set: BundleSet, absolutePath: string, path: Path.Path): BundlePathChoice => {
+	for (const entry of set.bundles) {
+		if (entry.state === "not-mounted") continue;
+		const respelled = respell(entry, absolutePath, path);
+		if (respelled === undefined) continue;
+		return entry.state === "present" ? { _tag: "Chosen", entry, path: respelled } : { _tag: "NotPresent", entry };
+	}
+	return { _tag: "Outside", present: set.bundles.filter((e) => e.state === "present").map((e) => e.name) };
 };

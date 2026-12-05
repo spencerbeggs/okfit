@@ -1,3 +1,4 @@
+import { UntrustedText } from "@effected/kit";
 /**
  * `registerConcepts`: the `okfit/concepts` request, answering from every live
  * session's last-loaded bundle with what an editor's concept explorer needs
@@ -20,12 +21,16 @@
  */
 
 import { LspUri } from "@effected/lsp";
+
 import type { DerivedStatus, LoadedBundle, TrustTier } from "@okfit/core";
 import { Derive } from "@okfit/core";
-import { rawStatusOf } from "@okfit/engine";
+
+import { rawStatusOf, untrustedLine } from "@okfit/engine";
 import type { ConceptSignal, IntegrityState } from "@okfit/profiles";
 import { DateTime, Effect, Option, Ref } from "effect";
+
 import { URI_OPTIONS } from "../convert/platform.js";
+
 import type { LspTransportShape } from "../protocol/LspTransport.js";
 import type { SessionHandle, SessionRegistryShape } from "../session/registry.js";
 import { definitionOf } from "./locate.js";
@@ -79,18 +84,22 @@ const summarise = (
 	bundle: LoadedBundle,
 	now: DateTime.Utc,
 	signals: ReadonlyMap<string, ConceptSignal> | undefined,
+	own: boolean,
 ): ReadonlyArray<ConceptSummary> => {
+	// Another repository's text: one plain line, and an id with no control or bidi characters.
+	const line = own ? (value: string) => value : untrustedLine;
 	const out: Array<ConceptSummary> = [];
 	for (const [id, concept] of bundle.concepts) {
 		const location = definitionOf(bundle, id);
 		if (Option.isNone(location)) continue;
+		const rawStatus = rawStatusOf(concept);
 		out.push({
-			id,
+			id: own ? id : UntrustedText.verbatim(id),
 			uri: location.value.uri,
-			title: Derive.title(concept),
-			type: concept.frontmatter.type,
+			title: line(Derive.title(concept)),
+			type: line(concept.frontmatter.type),
 			status: Derive.status(concept.frontmatter),
-			rawStatus: rawStatusOf(concept) ?? undefined,
+			rawStatus: rawStatus === null || rawStatus === undefined ? undefined : line(rawStatus),
 			explicitStatus: Derive.rawStatus(concept.frontmatter) !== undefined,
 			stale: Derive.isStale(concept.frontmatter, now),
 			tier: signals?.get(id)?.tier ?? Derive.trustTier(concept.frontmatter),
@@ -114,7 +123,7 @@ const bundleSummary = (handle: SessionHandle, now: DateTime.Utc): Effect.Effect<
 			root: handle.bundleRoot,
 			rootUri: LspUri.fromPath(handle.bundleRoot, URI_OPTIONS),
 			profile: profileOf(handle),
-			concepts: summarise(loaded, now, signals),
+			concepts: summarise(loaded, now, signals, handle.own),
 		}));
 	});
 
@@ -177,7 +186,7 @@ export const registerConcepts = (
 			Effect.gen(function* () {
 				const now = yield* DateTime.now;
 				const folders = yield* registry.folders;
-				yield* Effect.forEach(folders, (folder) => registry.sessionFor(folder), { discard: true });
+				yield* Effect.forEach(folders, (folder) => registry.warm(folder), { discard: true });
 				const handles = yield* registry.sessions;
 				yield* Effect.forEach(
 					handles,

@@ -10,10 +10,10 @@ tags:
   - release
 generated:
   by: okfit/claude-code
-  at: 2026-12-04T18:25:28Z
+  at: 2026-12-05T04:19:47Z
 x-okfit-integrity:
   generated:
-    body: 14c093301212076c
+    body: a7b67f83c521e489
 ---
 
 # VS Code Extension
@@ -86,8 +86,8 @@ methods).
   (`okfit.local.toml` and its two other spellings): `client.ts` watches it too, so
   the language server reloads when it changes, but it is not an activation event,
   since a project with only a local file has no config to activate on. The
-  extension serves one bundle, as the language server does ([The language server
-  and the VS Code extension serve one
+  extension's views show one bundle although the language server serves the whole set
+  ([The VS Code extension serves one
   bundle](../limitations/single-bundle-front-ends.md)).
 - `src/resolve-server.ts` -- `resolveServer`: the pure, priority-ordered
   candidate-list builder plus the bundled launch's own host-Node check

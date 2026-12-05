@@ -1,0 +1,83 @@
+import { UntrustedText } from "@effected/kit";
+/**
+ * Why a command cannot write the file it was asked to: the bundle is read-only, invalid, absent or the whole set
+ * unresolved. Shared by the commands (a refusal is an `LspError` with structured `data`) and the code actions (a
+ * read-only bundle's actions are withheld or disabled with the same reason).
+ *
+ * @packageDocumentation
+ */
+
+import { BundleReadOnlyError, readOnlySource, untrustedLine } from "@okfit/engine";
+import { Option } from "effect";
+
+import { LspError } from "../errors.js";
+
+import type { SessionHandle, SessionLookup } from "../session/registry.js";
+
+/** The refusal kinds a client can branch on (`LspError.data._tag`). */
+export type RefusalTag = "BundleReadOnly" | "BundleInvalid" | "NotInBundle" | "ConfigInvalid";
+
+/** The `data` of a refusal's `LspError`. */
+export interface RefusalData {
+	readonly _tag: RefusalTag;
+	/** The bundle the file is in, when the refusal names one. */
+	readonly bundle?: string;
+	/** The set's present bundle names (`[]` for `ConfigInvalid`). */
+	readonly bundles: ReadonlyArray<string>;
+}
+
+/** The JSON-RPC "request failed" code every refusal uses. */
+const REQUEST_FAILED = -32803;
+
+/** The text of the `BundleReadOnlyError` for `handle`'s bundle at the access the registry holds for it. */
+export const readOnlyReason = (handle: SessionHandle): string =>
+	new BundleReadOnlyError({
+		bundle: handle.name,
+		root: handle.bundleRoot,
+		...readOnlySource({ ...handle.entry, access: handle.access }),
+	}).message;
+
+const refusal = (message: string, data: RefusalData): LspError => new LspError({ code: REQUEST_FAILED, message, data });
+
+/**
+ * The `LspError` a command answers when the bundle of the file in `lookup` cannot be written, or `null` when it can.
+ *
+ * @internal
+ */
+export const writeRefusal = (lookup: SessionLookup): LspError | null => {
+	const { resolution, choice } = lookup;
+	if (resolution === undefined) {
+		return refusal("the file is not in any bundle of this project; bundles: none", {
+			_tag: "NotInBundle",
+			bundles: [],
+		});
+	}
+	if (resolution._tag === "Failed") {
+		return refusal(UntrustedText.line(resolution.message, { limit: 2000 }), { _tag: "ConfigInvalid", bundles: [] });
+	}
+	const present = resolution.set.bundles.filter((entry) => entry.state === "present").map((entry) => entry.name);
+	if (choice === undefined || choice._tag === "Outside") {
+		return refusal(
+			`the file is not in any bundle of this project; bundles: ${present.length === 0 ? "none" : present.join(", ")}`,
+			{ _tag: "NotInBundle", bundles: present },
+		);
+	}
+	if (choice._tag === "NotPresent") {
+		const issues = choice.entry.issues.map((issue) => untrustedLine(issue.message)).join("; ");
+		return refusal(
+			`bundle "${untrustedLine(choice.entry.name)}" cannot be read: ${issues === "" ? "its config or path is refused" : issues}`,
+			{ _tag: "BundleInvalid", bundle: choice.entry.name, bundles: present },
+		);
+	}
+	if (Option.isNone(lookup.handle)) {
+		return refusal(`bundle "${untrustedLine(choice.entry.name)}" cannot be read: its config or path is refused`, {
+			_tag: "BundleInvalid",
+			bundle: choice.entry.name,
+			bundles: present,
+		});
+	}
+	const handle = lookup.handle.value;
+	return handle.access === "read"
+		? refusal(readOnlyReason(handle), { _tag: "BundleReadOnly", bundle: handle.name, bundles: present })
+		: null;
+};

@@ -281,7 +281,8 @@ export const makeReferenceTransport = (
 			run(effect).then((exit) => {
 				if (exit._tag === "Success") return exit.value;
 				const failure = Cause.findErrorOption(exit.cause);
-				if (Option.isSome(failure)) throw new ResponseError(failure.value.code, failure.value.message);
+				if (Option.isSome(failure))
+					throw new ResponseError(failure.value.code, failure.value.message, failure.value.data);
 				logCause(exit.cause);
 				throw new ResponseError(INTERNAL_ERROR, INTERNAL_ERROR_MESSAGE);
 			});

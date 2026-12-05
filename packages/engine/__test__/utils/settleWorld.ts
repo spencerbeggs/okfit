@@ -137,21 +137,7 @@ export const pushOnBranch = (
 	branch: string,
 	files: Readonly<Record<string, string>>,
 	message = "a person's fix",
-) =>
-	Effect.gen(function* () {
-		const other = join(world.dir, `other-${branch.replace(/\//g, "-")}`);
-		yield* GitFixture.git(world.dir, ["clone", "-q", "-b", branch, world.remote.path, other]);
-		for (const [rel, text] of Object.entries(files)) {
-			mkdirSync(dirname(join(other, rel)), { recursive: true });
-			writeFileSync(join(other, rel), text);
-		}
-		yield* GitFixture.git(other, ["add", "-f", "--", ...Object.keys(files)]);
-		yield* GitFixture.git(other, ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", message]);
-		yield* GitFixture.git(other, ["push", "-q", "origin", `HEAD:${branch}`]);
-		const sha = (yield* GitFixture.git(other, ["rev-parse", "HEAD"])).trim();
-		rmSync(other, { recursive: true, force: true });
-		return sha;
-	});
+) => world.remote.advance(branch, files, message);
 
 /** The git subcommand of a recorded spawn (the first word after the global options). */
 export const subcommandOf = (argv: ReadonlyArray<string>): string | undefined =>
@@ -562,10 +548,10 @@ export const pushFlakyPlatform = Layer.mergeAll(
 	InFlightRecord.layer,
 ).pipe(Layer.provideMerge(testEnv), Layer.provideMerge(TestPlatform));
 
-/** While `on`, every forced `Git.checkout` (the switch a settle move makes) fails typed before it runs. */
+/** While `on`, every `Git.checkoutExpecting` (the switch a settle move makes) fails typed before it runs. */
 export const switchFails = { on: false, times: Number.POSITIVE_INFINITY };
 
-/** {@link submitPlatform} with the forced `Git.checkout` wrapped by {@link switchFails}. */
+/** {@link submitPlatform} with the conditional checkout wrapped by {@link switchFails}. */
 export const switchFlakyPlatform = Layer.mergeAll(
 	Layer.effect(
 		Git,
@@ -573,8 +559,8 @@ export const switchFlakyPlatform = Layer.mergeAll(
 			const git = yield* Git;
 			return Git.of({
 				...git,
-				checkout: (cwd, ref, options) =>
-					switchFails.on && options?.force === true && switchFails.times-- > 0
+				checkoutExpecting: (cwd, ref, expected, options) =>
+					switchFails.on && switchFails.times-- > 0
 						? Effect.fail(
 								new GitCommandError({
 									kind: "failed",
@@ -584,7 +570,7 @@ export const switchFlakyPlatform = Layer.mergeAll(
 									stderr: "error: the switch was made to fail",
 								}),
 							)
-						: git.checkout(cwd, ref, options),
+						: git.checkoutExpecting(cwd, ref, expected, options),
 			});
 		}),
 	).pipe(Layer.provide(Git.layer)),

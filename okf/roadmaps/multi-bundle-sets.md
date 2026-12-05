@@ -1,7 +1,7 @@
 ---
 type: Roadmap
 title: Several bundles, mounted bundles and visibility
-description: "The epic that lets okfit work on more than one bundle and on a bundle in another repository: slice 1 (the bundle set, the local config and named references), slice 2 (mounts) and slice 3 (the access guard hook, okfit bundles submit and okfit bundles settle) are built and released; slice 4 (front ends) is four pieces, of which the MCP server is built on its branch and not yet merged or released, then the language server, the remaining one-bundle CLI paths and the picker, and the VS Code extension after issue 419; the okfit-action repository and code in another repository remain."
+description: "The epic that lets okfit work on more than one bundle and on a bundle in another repository: slice 1 (the bundle set, the local config and named references), slice 2 (mounts) and slice 3 (the access guard hook, okfit bundles submit and okfit bundles settle) are built and released; slice 4 (front ends) is four pieces, of which the MCP server is built and released (pull request 584, release 585), then the language server, the remaining one-bundle CLI paths and the picker, and the VS Code extension after issue 419; the okfit-action repository and code in another repository remain."
 status: draft
 x-okfit-gate: A code repository mounts two bundles from a private knowledge repository, an agent reads both and writes to the one it is allowed to, okfit validate reports on each bundle and on the references between them, and the same repository checked out without the mounts still works.
 stale_after: 2027-02-27T00:00:00Z
@@ -17,10 +17,10 @@ sources:
     title: The bundle set model slice 1 built.
 generated:
   by: okfit/claude-code
-  at: 2026-12-04T18:25:28Z
+  at: 2026-12-05T04:19:47Z
 x-okfit-integrity:
   generated:
-    body: af9da797ac18a507
+    body: 0e10349cd85fe1b1
 ---
 
 # Several bundles, mounted bundles and visibility
@@ -128,15 +128,19 @@ Slice 3 is three pieces, each with its own design.
 
 Slice 4 is four pieces, designed and built one at a time, in this order.
 
-1. **The MCP server serves the set (built on `feat/mcp-bundle-set`, not yet merged or
-   released; issue 450 and the MCP half of issue 538).** Every tool takes a `bundle`,
+1. **The MCP server serves the set (built and released: pull request 584, release 585;
+   issue 450 and the MCP half of issue 538).** Every tool takes a `bundle`,
    `list_bundles` and `okf://bundles` say what exists, `validate_bundle` and
    `stale_report` take `all: true`, a selection the set cannot answer is data, and the
    own bundle's resources follow it without a restart. See [The MCP server serves the
    bundle set one bundle per call](../decisions/mcp-one-bundle-per-call.md) and
    [okfit-mcp](../interfaces/okfit-mcp.md).
-2. **The language server** answers for every bundle, with a rename that does not edit a
-   read-only one.
+2. **The language server serves the set (built on `feat/multi-bundle-lsp`, not yet
+   released; the language server half of issues 450 and 538).** One session per present
+   bundle, a document answered by the bundle its path is in, the reference lints and the
+   set's own findings published, no edit offered into a read-only bundle, and a refused
+   checkout reported as a finding. See [The language server serves every present bundle,
+   one bundle per document, chosen by path](../decisions/lsp-one-bundle-per-document.md).
 3. **The remaining one-bundle CLI paths and the multi-bundle picker** for `verify` and
    `stale --verify`.
 4. **The VS Code extension** shows bundles, access and state, after issue 419.
@@ -161,7 +165,7 @@ written form and the present or absent checks.
 ## Known gaps
 
 - `okfit mv` does not rewrite a reference held by another bundle ([limitation](../limitations/mv-cross-bundle-references.md)).
-- The language server and the VS Code extension serve one bundle ([limitation](../limitations/single-bundle-front-ends.md)).
+- The VS Code extension serves one bundle ([limitation](../limitations/single-bundle-front-ends.md)).
 - `stale --verify`, batch `verify`, the interactive picker and `sync --publication`
   act on one bundle and need `--bundle` when several are present ([limitation](../limitations/one-bundle-commands.md)).
 - `[contribute]` is acted on only by `okfit bundles submit` and `okfit bundles settle`,

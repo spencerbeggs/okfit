@@ -1,5 +1,6 @@
-import { dirname, join, sep } from "node:path";
-import { Effect, FileSystem, Option } from "effect";
+import { join } from "node:path";
+import { AtomicFile } from "@effected/files";
+import { Effect } from "effect";
 import { isAbsence } from "../config/boundary.js";
 import { markerLines } from "../settle/checkout.js";
 import type { ConflictedPath } from "./inflight.js";
@@ -15,31 +16,26 @@ const isPlainPath = (path: string): boolean =>
 	!path.includes("\0") &&
 	path.split("/").every((segment) => segment !== "" && segment !== "..");
 
+/** The most of a listed file read for its marker lines: a longer file is read up to here and stays unresolved. */
+export const MARKER_READ_CAP = 4 * 1024 * 1024;
+
 /**
- * Whether a listed path still holds the conflict settle wrote there: a regular file inside the checkout (its directory
- * resolves under the checkout's real path, and the file itself is no link) with more marker lines than its
- * `baseline`. Gone, or not a regular file any more, is resolved: no file holds the markers. A file that cannot be read,
- * or whose directory leads out of the checkout, counts as unresolved, since nothing shows it is resolved.
+ * Whether a listed path still holds the conflict settle wrote there: a regular file inside the checkout (the kit's
+ * confined, bounded `AtomicFile.readBytes`: no link at the file or in a directory above it, never a FIFO or a device,
+ * read up to {@link MARKER_READ_CAP}) with more marker lines than its `baseline`. Gone, or not a regular file any more,
+ * is resolved: no file holds the markers. A file that cannot be read, that is a link or leads out of the checkout, or that is longer
+ * than the cap (the rest unread) counts as unresolved, since nothing shows it is resolved.
  */
-const stillConflicted = (dir: string, root: string, item: ConflictedPath) =>
-	Effect.gen(function* () {
-		const fs = yield* FileSystem.FileSystem;
-		const file = join(dir, item.path);
-		const parent = yield* fs.realPath(dirname(file)).pipe(
-			Effect.map(Option.some),
-			Effect.catchIf(isAbsence, () => Effect.succeed(Option.none<string>())),
-		);
-		if (Option.isNone(parent)) return false;
-		if (parent.value !== root && !parent.value.startsWith(`${root}${sep}`)) return true;
-		const info = yield* fs.lstat(file).pipe(
-			Effect.map((found) => found.type),
-			Effect.catchIf(isAbsence, () => Effect.succeed("Absent" as const)),
-		);
-		// Only a regular file is read: a FIFO or a device the record points at would block or never end.
-		if (info !== "File") return false;
-		const bytes = yield* fs.readFile(file);
-		return markerLines(new TextDecoder().decode(bytes)) > item.baseline;
-	}).pipe(Effect.orElseSucceed(() => true));
+const stillConflicted = (dir: string, item: ConflictedPath) =>
+	AtomicFile.readBytes(join(dir, item.path), { maxBytes: MARKER_READ_CAP, confineTo: dir }).pipe(
+		Effect.map((found) => found.truncated || markerLines(new TextDecoder().decode(found.bytes)) > item.baseline),
+		Effect.catchTags({
+			AtomicFileNotRegularError: () => Effect.succeed(false),
+			// Absent (the file, or a directory above it) is resolved; a refusal or any other failure is not.
+			AtomicFileBytesError: (error) =>
+				Effect.succeed(!((error.operation === "stat" || error.operation === "confine") && isAbsence(error.cause))),
+		}),
+	);
 
 /**
  * The record's conflicted paths read against the checkout: `unresolved`, the listed paths that still hold more marker
@@ -52,11 +48,6 @@ export const readConflicted = (dir: string, listed: ReadonlyArray<ConflictedPath
 	Effect.gen(function* () {
 		const plain = listed.filter((item) => isPlainPath(item.path));
 		if (plain.length === 0) return { unresolved: plain, changed: listed.length > 0 };
-		const fs = yield* FileSystem.FileSystem;
-		// The checkout's real path, once: every listed file's directory must resolve under it. Unresolvable, nothing is
-		// shown resolved.
-		const root = yield* fs.realPath(dir).pipe(Effect.orElseSucceed(() => undefined));
-		const unresolved =
-			root === undefined ? plain : yield* Effect.filter(plain, (item) => stillConflicted(dir, root, item));
+		const unresolved = yield* Effect.filter(plain, (item) => stillConflicted(dir, item));
 		return { unresolved, changed: unresolved.length !== listed.length };
 	});

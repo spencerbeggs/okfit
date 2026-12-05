@@ -1,11 +1,7 @@
 import type { Git, GitCommandError, UnknownRefError } from "@effected/git";
 import type { BundleLoadError, Diagnostic } from "@okfit/core";
-import type {
-	ConceptOutsideRepositoryError,
-	GitHistory,
-	GitHistoryError,
-	RepositoryConfigRefusedError,
-} from "@okfit/profiles";
+import type { ConceptOutsideRepositoryError, GitHistory, GitHistoryError } from "@okfit/profiles";
+import { RepositoryConfigRefusedError } from "@okfit/profiles";
 import type { DateTime, FileSystem, Path, PlatformError } from "effect";
 import { Effect, Option } from "effect";
 import type { Digest } from "effect/crypto";
@@ -13,6 +9,7 @@ import { localTrackedFindings } from "../config/localTracked.js";
 import { repositoryTrustFor } from "../config/repositoryTrust.js";
 import type { BundleEntry, BundleSet } from "../config/set.js";
 import { loadSet, referenceContextFor } from "./references.js";
+import { refusedCheckoutFinding } from "./refusedCheckout.js";
 import type { RunResult } from "./run.js";
 import { run } from "./run.js";
 
@@ -67,8 +64,10 @@ export const diagnosticsOf = (bundleRun: BundleRun): ReadonlyArray<Diagnostic> =
  *
  * @remarks
  * Loads every present bundle of the set, selected or not, so references can land in any of them, then calls {@link run} once per requested present entry and appends the entry's own findings (`config-misplaced-key`) to its
- * `report.lint`. A `not-mounted` or `invalid` entry is not run and has no result. A bundle that fails to load fails
- * the whole run, as a single bundle does today.
+ * `report.lint`. A `not-mounted` or `invalid` entry is not run and has no result. A bundle in a declared checkout whose
+ * own git config names a key okfit will not run git under has no result either, and carries one `bundle-config-invalid`
+ * error finding (whatever the lint is set to) naming the bundle and the refused keys, so the other bundles still report. A
+ * bundle that fails to load, or a refusal in the consumer's own repository, fails the whole run.
  *
  * @public
  */
@@ -98,7 +97,9 @@ export const runSet = (
 				continue;
 			}
 			const references = referenceContextFor(entry, loadedSet);
-			const result = yield* run({
+			// A checkout whose own git config names a refused key is that bundle's finding, never the run's failure: the
+			// other bundles still report. A refusal in the consumer's own repository still fails the run.
+			const ran = yield* run({
 				root: entry.root,
 				bundle: own.bundle,
 				references,
@@ -110,12 +111,22 @@ export const runSet = (
 				...(options.skipProvenance === undefined ? {} : { skipProvenance: options.skipProvenance }),
 				...(options.skipUntracked === undefined ? {} : { skipUntracked: options.skipUntracked }),
 				...(options.target === undefined ? {} : { target: options.target }),
-			}).pipe(repositoryTrustFor(entry));
+			}).pipe(
+				repositoryTrustFor(entry),
+				Effect.catchTag("RepositoryConfigRefusedError", (refused) =>
+					Option.isSome(entry.checkout) ? Effect.succeed(refused) : Effect.fail(refused),
+				),
+			);
+			if (ran instanceof RepositoryConfigRefusedError) {
+				const finding = refusedCheckoutFinding({ bundle: entry.name, refused: ran });
+				runs.push({ entry: { ...entry, issues: [...entry.issues, finding] }, result: Option.none() });
+				continue;
+			}
 			runs.push({
 				entry,
 				result: Option.some({
-					...result,
-					report: { ...result.report, lint: [...result.report.lint, ...entry.issues] },
+					...ran,
+					report: { ...ran.report, lint: [...ran.report.lint, ...entry.issues] },
 				}),
 			});
 		}

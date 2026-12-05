@@ -213,8 +213,8 @@ src/
   submit/
     inflight.ts               -- InFlightRecord (`okfit-submit.json` in the checkout's git directory, version 2; reads version 1),
                                   InFlightEntry, InFlightFile, InFlightRecordError
-    lock.ts                    -- withCheckoutLock (`okfit-settle.lock` in the git directory: exclusive create, token-checked
-                                  release, serialised takeover of a stale lock), CheckoutBusy, CheckoutLockProcess (the pid and
+    lock.ts                    -- withCheckoutLock (`okfit-settle.lock` in the git directory: the kit's `AtomicFile.withLock`,
+                                  confined to it; a stale lock is taken over by the kit), CheckoutBusy, CheckoutLockProcess (the pid and
                                   is-running seam a front end provides; the default takes over by age alone)
   init/
     scaffold.ts                   -- CONFIG_RELATIVE_PATH, ScaffoldOptions, ScaffoldFile,
@@ -228,7 +228,7 @@ src/
     set.ts                           -- collectSet, describeBundle (the `bundles` entry of one bundle), setEnvelope (the JSON envelope of a run
                                     over a set, shared by the CLI and the MCP server), setLevelFindings (the findings of the set itself)
     stale.ts                         -- staleSetReport (the stale envelope of a run over entries of a set, as `okfit stale --format json` prints it)
-    plainLine.ts                     -- plainLine, stripHidden: untrusted text as one plain line (invisible/bidi/TAG removed, controls and breaks to a space, whitespace collapsed; pure); the CLI's oneLine reuses stripHidden
+    plainLine.ts                     -- plainLine, untrustedLine (500), UNTRUSTED_LINE_CAP: thin wrappers over the kit's `UntrustedText.line` (invisible/bidi/TAG removed, controls, breaks and blank fillers to a space, whitespace collapsed; a joiner between pictographs kept); names and paths use `UntrustedText.verbatim` directly, and the CLI's oneLine cleans each space-separated word with `UntrustedText.line`
     sort.ts                          -- RenderedDiagnostic, DiagnosticSource (incl. "migrate"), collect, sort (pure)
     json.ts                           -- JsonDiagnostic/Envelope/ErrorEnvelope/Summary (`fix`, `target`, `migration_findings`), json, jsonError (pure)
     exit.ts                           -- Tally, tally, forDiagnostics (pure)

@@ -157,6 +157,17 @@ describe("served schema", () => {
 		}).pipe(Effect.scoped),
 	);
 
+	it.effect(
+		"stale_report's description says what an unreadable stale_after means and what a drifted entry carries (#582)",
+		() =>
+			Effect.gen(function* () {
+				const tools = yield* (yield* open()).listTools;
+				const description = tools.find((tool) => tool.name === "stale_report")?.description ?? "";
+				assert.include(description, "never fresh");
+				assert.include(description, "last editor");
+			}).pipe(Effect.scoped),
+	);
+
 	it.effect("every tool serves an output schema", () =>
 		Effect.gen(function* () {
 			const tools = yield* (yield* open()).listTools;

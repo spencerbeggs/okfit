@@ -1,0 +1,17 @@
+[bundle]
+path = "okf"
+profile = "none"
+
+[checkouts.knowledge]
+repo = "acme/knowledge"
+path = "mounts/knowledge"
+kind = "path"
+access = "read"
+bundles = ["infra", "ghost"]
+
+[checkouts.notes]
+repo = "acme/notes"
+path = "mounts/notes"
+kind = "path"
+access = "read-write"
+bundles = ["api", "broken"]

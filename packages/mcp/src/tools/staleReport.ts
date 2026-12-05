@@ -1,23 +1,36 @@
-import { ErrorText } from "@effected/kit";
+import { ErrorText, UntrustedText } from "@effected/kit";
+
 import { ToolRefusal } from "@effected/mcp-kit";
+
 import { Derive } from "@okfit/core";
+
 import type { Distribution } from "@okfit/engine";
 import { runStale, signalFor, staleSetReport, toTrustDrift } from "@okfit/engine";
+
 import { DateTime, Effect, Path } from "effect";
+
 import { Tool } from "effect/ai";
+
 import { McpToolError } from "../errors.js";
+
 import { conflictingInputs, isBundleRefusal } from "../internal/bundleRefusal.js";
+
 import { resolveNow } from "../internal/resolveNow.js";
+
 import { isOwnName, loadContext, ownNameOf, resolveSet } from "../internal/servedSet.js";
+
 import { toolSignals } from "../internal/toolSignals.js";
-import { bundleText, cleanEnvelopePaths, cleanFinding, withoutUnsafe } from "../internal/untrustedText.js";
+
+import { bundleText, cleanEnvelopePaths, cleanFinding } from "../internal/untrustedText.js";
 import { toConceptSummary } from "../schema/ConceptSummary.js";
+
 import type { StaleReportParams } from "../schema/tools.js";
 import { StaleReportParams as Params, StaleReportSuccess } from "../schema/tools.js";
+
 import { MCP_VERSION } from "../version.js";
 
 const DESCRIPTION =
-	"Lists stale or drifted concepts of one bundle (bundle, default the project's own), or with all: true of every bundle in `okfit stale --format json`'s shape. items: stale_after passed. malformed: stale_after unreadable. drifted: human-verified, content changed since. now: ISO-8601 with an offset, default the current time.";
+	"Lists stale or drifted concepts of one bundle (bundle, default the project's own), or with all: true of every bundle in `okfit stale --format json`'s shape. items: stale_after passed. malformed: stale_after unreadable (never fresh). drifted: human-verified, content changed since, with the reason and last editor. now: ISO-8601 with an offset, default the current time.";
 
 /**
  * No `dependencies`: since Effect 4.1 a declared dependency becomes a
@@ -55,7 +68,7 @@ const staleSet = (projectRoot: string, params: StaleReportParams, distribution: 
 						ToolRefusal.refuse(
 							`bundle "${entry.name}": ${bundleText(ErrorText.describe(cause), isOwnName(set, entry.name))}`,
 							{
-								hint: `The bundle root "${withoutUnsafe(entry.root)}" could not be read; check the checkout holding bundle "${entry.name}".`,
+								hint: `The bundle root "${UntrustedText.verbatim(entry.root)}" could not be read; check the checkout holding bundle "${entry.name}".`,
 							},
 						),
 					),
@@ -119,8 +132,8 @@ export const handleStaleReport = (projectRoot: string, params: StaleReportParams
 					];
 		});
 		const malformed = Derive.malformedStaleAfter(ctx.bundle).map((entry) => ({
-			id: withoutUnsafe(entry.id),
-			stale_after: withoutUnsafe(entry.raw),
+			id: UntrustedText.verbatim(entry.id),
+			stale_after: UntrustedText.verbatim(entry.raw),
 		}));
 		return { ok: true as const, bundle: ctx.name, as_of: DateTime.formatIso(now), items, malformed, drifted };
 	});

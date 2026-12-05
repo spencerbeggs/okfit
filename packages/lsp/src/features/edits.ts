@@ -91,7 +91,7 @@ export const conceptSnapshot = (
 	path: string,
 ): Effect.Effect<Option.Option<ConceptSnapshot>> =>
 	Effect.gen(function* () {
-		const owner = yield* registry.sessionFor(path);
+		const owner = yield* registry.sessionAt(path);
 		if (Option.isNone(owner)) return Option.none();
 		const bundle = yield* owner.value.session.bundle();
 		if (Option.isNone(bundle)) return Option.none();
@@ -100,7 +100,7 @@ export const conceptSnapshot = (
 		return Option.some({
 			concept: concept.value,
 			config: owner.value.session.config(),
-			projectRoot: owner.value.folder,
+			projectRoot: owner.value.entry.projectRoot,
 		});
 	});
 
@@ -174,7 +174,7 @@ export const editTarget = (
 	path: string,
 ): Effect.Effect<Option.Option<EditTarget>> =>
 	Effect.gen(function* () {
-		const owner = yield* registry.sessionFor(path);
+		const owner = yield* registry.sessionAt(path);
 		if (Option.isNone(owner)) return Option.none();
 		const bundle = yield* owner.value.session.bundle();
 		if (Option.isNone(bundle)) return Option.none();

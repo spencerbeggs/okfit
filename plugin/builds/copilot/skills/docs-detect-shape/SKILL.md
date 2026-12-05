@@ -7,6 +7,7 @@ allowed-tools:
   - grep
   - edit
   - execute
+  - mcp/list_bundles
   - mcp/describe_vocabulary
   - mcp/list_concepts
   - mcp/get_concept

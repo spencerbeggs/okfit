@@ -82,6 +82,23 @@ describe("ReferenceTransport", () => {
 		}).pipe(Effect.scoped),
 	);
 
+	it.effect("a failure's data reaches the client", () =>
+		Effect.gen(function* () {
+			const { transport, client } = yield* makeHarness;
+			yield* transport.onInitialize(() => Effect.succeed({ capabilities: {} }));
+			yield* transport.onRequest("okfit/boom", () =>
+				Effect.fail(new LspError({ code: -32803, message: "m", data: { _tag: "X" } })),
+			);
+			yield* Effect.forkChild(transport.listen);
+			yield* request(client, "initialize", { processId: null, rootUri: null, capabilities: {} });
+			const failure = yield* Effect.tryPromise({
+				try: () => client.sendRequest("okfit/boom", {}),
+				catch: (error) => error as { readonly data?: unknown },
+			}).pipe(Effect.flip);
+			assert.deepStrictEqual(failure.data, { _tag: "X" });
+		}).pipe(Effect.scoped),
+	);
+
 	it.effect("notifications flow both ways", () =>
 		Effect.gen(function* () {
 			const { transport, client } = yield* makeHarness;

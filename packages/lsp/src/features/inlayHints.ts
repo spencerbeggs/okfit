@@ -25,6 +25,7 @@
 import { LspUri } from "@effected/lsp";
 import type { Concept } from "@okfit/core";
 import { Actor, Derive, DiagnosticRange } from "@okfit/core";
+import { untrustedLine } from "@okfit/engine";
 import type { IntegrityState } from "@okfit/profiles";
 import type { DateTime } from "effect";
 import { DateTime as DateTimeService, Effect, Option } from "effect";
@@ -143,7 +144,7 @@ export const registerInlayHints = (
 			const snapshot = yield* conceptSnapshot(registry, path.value);
 			if (Option.isNone(snapshot)) return [];
 			const { concept } = snapshot.value;
-			const owner = yield* registry.sessionFor(path.value);
+			const owner = yield* registry.sessionAt(path.value);
 			const signals = Option.isSome(owner) ? Option.getOrUndefined(yield* owner.value.session.signals()) : undefined;
 			const integrity = signals?.get(concept.id)?.integrity;
 			const now = yield* DateTimeService.now;
@@ -157,7 +158,8 @@ export const registerInlayHints = (
 				if (range === undefined || isFallback(range, whole)) continue;
 				hints.push({
 					position: toBufferPosition(toLspRange(source, range).end, bom),
-					label: spec.label,
+					// A hint names the verifying actor, which another repository wrote.
+					label: Option.isSome(owner) && !owner.value.own ? untrustedLine(spec.label) : spec.label,
 					kind: INLAY_HINT_KIND_TYPE,
 					paddingLeft: true,
 				});

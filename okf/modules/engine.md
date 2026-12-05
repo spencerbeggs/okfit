@@ -9,10 +9,10 @@ tags:
   - architecture
 generated:
   by: okfit/claude-code
-  at: 2026-12-04T18:25:28Z
+  at: 2026-12-05T05:40:16Z
 x-okfit-integrity:
   generated:
-    body: 56f0de5aede995d9
+    body: 2d7a91f59133a1a1
 ---
 
 # Engine
@@ -471,7 +471,7 @@ follows, `context.ts` reports each writable checkout's rules for `okfit context`
 `index.ts` is the module's export surface, and `run.ts` (`submitCheckouts`) maps a
 set's checkouts onto it. Checkout reads and `verifyTree.ts`'s validation of the
 edited tree run strict (sealed as a declared checkout). `inflight.ts` holds the version 2
-record, `lock.ts` the per-checkout lock settle and submit share, `markers.ts` the
+record, `lock.ts` the per-checkout lock settle and submit share (the kit's `AtomicFile.withLock`), `markers.ts` the
 read of a conflicted path against its baseline, `settleStep.ts` the foreground
 settle a submit runs first and `update.ts` the update of a `needs-resolution` entry's pull request.
 

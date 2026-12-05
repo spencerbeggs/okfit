@@ -82,6 +82,18 @@ describe("no tool changes a read-only mounted bundle", () => {
 					} else assert.notOk(result.isError, `${label}: ${result.content[0]?.text}`);
 					assert.strictEqual(yield* treeDigest(dir), before, `${label} changed the read-only checkout`);
 				}
+				// Resources serve the own bundle only: reading each listed one, and asking for a concept of the mounted bundle, leaves it as it was.
+				for (const resource of yield* harness.listResources) {
+					yield* harness.readResource(resource.uri);
+					assert.strictEqual(yield* treeDigest(dir), before, `reading ${resource.uri} changed the read-only checkout`);
+				}
+				const mounted = yield* harness.sendRequest("resources/read", { uri: "okf://concept/decisions/shared" });
+				assert.isDefined(mounted.error, "a mounted bundle's concept is not a resource");
+				assert.strictEqual(
+					yield* treeDigest(dir),
+					before,
+					"asking for a mounted concept changed the read-only checkout",
+				);
 			}).pipe(Effect.scoped),
 		30_000,
 	);

@@ -214,15 +214,14 @@ export class MountGitError extends Schema.TaggedError<MountGitError>()("MountGit
  * any mutating member run inside clears it, so a write never trusts a stale read. A segment is wrapped once and never
  * nested: a nested `reuse` scope starts its own empty cache.
  *
+ * The mode also pins the object store (replace refs, grafts file and commit-graph), so none of them can answer for a
+ * commit the plumbing reads.
+ *
  * The mode also gives every `fetch` and `pull` no recursion into the mounted repository's OWN submodules (whose config okfit
  * never inspected); the fetch below states it explicitly too.
  */
 const inCheckout = Git.withRunOptions({
 	untrusted: { reuse: "scope" },
-	// The checkout's own replace refs and grafts file must not substitute a commit under what the plumbing reads.
-	env: { GIT_NO_REPLACE_OBJECTS: "1", GIT_GRAFT_FILE: "/nonexistent/okfit-no-grafts" },
-	// A forged commit-graph file must not answer for a commit's parents.
-	config: { "core.commitGraph": "false" },
 });
 
 /** The gitlink stage runs in the consumer's repository but touches the nested one: no hook and no fsmonitor of either. */

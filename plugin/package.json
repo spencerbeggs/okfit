@@ -9,6 +9,7 @@
 		"types:check": "effect-tsgo tsc --noEmit"
 	},
 	"devDependencies": {
+		"@effected/commands": "catalog:effected",
 		"@effected/shell": "catalog:effected",
 		"@types/node": "catalog:effected",
 		"effect": "catalog:effected",

@@ -5,6 +5,7 @@
 import type { Buffer } from "node:buffer";
 import { spawn } from "node:child_process";
 import { closeSync, openSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { NodeServices } from "@effect/platform-node";
 import { assert, describe, it } from "@effect/vitest";
@@ -89,6 +90,77 @@ describe("okfit-lsp over real stdio", () => {
 			yield* server.send({ jsonrpc: "2.0", id: 2, method: "shutdown", params: null });
 			yield* server.send({ jsonrpc: "2.0", method: "exit", params: null });
 		}).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+	);
+
+	it.live(
+		"serves a project's mounted bundles: reference lints, no edit into a read-only bundle",
+		() =>
+			Effect.gen(function* () {
+				const sandbox = yield* makeSandbox("okfit-lsp-set-", { fixture: "mounted-set" });
+				const server = yield* spawnLsp(sandbox.env);
+				yield* server.send({ jsonrpc: "2.0", id: 1, method: "initialize", params: initializeParams(sandbox.cwd) });
+				yield* server.readUntilResponse(1);
+				yield* server.send({ jsonrpc: "2.0", method: "initialized", params: {} });
+
+				const open = (relative: string) =>
+					Effect.gen(function* () {
+						const file = join(sandbox.cwd, relative);
+						const text = yield* Effect.promise(() => readFile(file, "utf8"));
+						const uri = LspUri.fromPath(file, URI_OPTIONS);
+						yield* server.send({
+							jsonrpc: "2.0",
+							method: "textDocument/didOpen",
+							params: { textDocument: { uri, languageId: "markdown", version: 1, text } },
+						});
+						return uri;
+					});
+
+				// 1. A mounted, writable bundle's reference lint reaches the editor.
+				const ordersUri = yield* open("mounts/notes/api/endpoints/orders.md");
+				const published = yield* Effect.gen(function* () {
+					while (true) {
+						const frame = yield* server.nextMessage;
+						if (frame.method === "textDocument/publishDiagnostics") {
+							const params = frame.params as PublishDiagnosticsParams;
+							if (params.uri === ordersUri && params.diagnostics.some((d) => d.code === "reference-missing"))
+								return params;
+						}
+					}
+				}).pipe(
+					Effect.timeoutOrElse({ duration: "20 seconds", orElse: () => Effect.fail("no reference lint" as const) }),
+				);
+				assert.ok(published.diagnostics.some((d) => d.code === "reference-missing"));
+
+				// 2. A read-only bundle is offered no action, and 3. a command into it is refused.
+				const sharedUri = yield* open("mounts/knowledge/infra/decisions/shared.md");
+				yield* Effect.sleep("3 seconds");
+				yield* server.send({
+					jsonrpc: "2.0",
+					id: 2,
+					method: "textDocument/codeAction",
+					params: {
+						textDocument: { uri: sharedUri },
+						range: { start: { line: 0, character: 0 }, end: { line: 2, character: 0 } },
+						context: { diagnostics: [] },
+					},
+				});
+				const actions = (yield* server.readUntilResponse(2)).response as { readonly result?: ReadonlyArray<unknown> };
+				assert.deepStrictEqual(actions.result, []);
+				yield* server.send({
+					jsonrpc: "2.0",
+					id: 3,
+					method: "workspace/executeCommand",
+					params: { command: "okfit.lsp.setStatus", arguments: [sharedUri, "draft"] },
+				});
+				const refused = (yield* server.readUntilResponse(3)).response as {
+					readonly error?: { readonly message: string };
+				};
+				assert.include(refused.error?.message ?? "", "is read-only in this repository");
+
+				yield* server.send({ jsonrpc: "2.0", id: 4, method: "shutdown", params: null });
+				yield* server.send({ jsonrpc: "2.0", method: "exit", params: null });
+			}).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+		60_000,
 	);
 
 	it.live("shutdown then exit exits 0 within two seconds when launched with --clientProcessId", () =>

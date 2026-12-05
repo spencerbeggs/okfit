@@ -94,6 +94,13 @@ export const testPlatformWithIdentity = (): Layer.Layer<SessionRegistryServices>
 	Layer.mergeAll(testEnv(), gitIdentityTest, gitHistoryTest);
 
 /**
+ * As {@link testPlatform}, but over the real `Git` and `GitHistory` (the production layers): the only way a test can
+ * show what a checkout's own git config does. A test using it sets `scratchGitEnv` first.
+ */
+export const testPlatformWithRealGit = (): Layer.Layer<SessionRegistryServices> =>
+	Layer.mergeAll(Git.layer, GitHistory.layer).pipe(Layer.provideMerge(Layer.mergeAll(testEnv(), NodeServices.layer)));
+
+/**
  * As {@link testPlatform}, but `configGet` dies instead of failing typed:
  * the positive control that a `Git` defect (a subprocess crash, say)
  * propagates out of `Derivation.generatedBy` and its callers rather than

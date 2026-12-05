@@ -1,4 +1,4 @@
-import { copyFileSync, mkdirSync, readFileSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, mkdirSync, readFileSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
 import { assert, describe, it } from "@effect/vitest";
 import { Effect } from "effect";
 import { copyMountedSetProject } from "./utils/fixtureProject.js";
@@ -209,5 +209,36 @@ describe("a refusal reason of apply_migration_fixes that names a mounted bundle'
 			assert.isTrue(refused.some((r) => r.reason.includes("is a link to")));
 			for (const text of stringsOf(result.structuredContent)) assert.notMatch(text, UNSAFE);
 		}).pipe(Effect.scoped),
+	);
+});
+
+describe("list_concepts when two declared type names clean to the same name (#581)", () => {
+	const note = (type: string, title: string) =>
+		`---\ntype: ${type}\ntitle: ${title}\ndescription: A ${title}.\n---\n\n# ${title}\n\nBody.\n`;
+
+	it.effect(
+		"a request that matches a declared name exactly reaches that type, not the first one that cleans to it",
+		() =>
+			Effect.gen(function* () {
+				const root = yield* copyMountedSetProject();
+				// The control character is declared first, so the first key that cleans to "Foo" is not "Foo" itself.
+				appendFileSync(
+					`${root}/.config/okfit.toml`,
+					'\n[types."Fo\\u0007o"]\ndescription = "with a control"\n\n[types.Foo]\ndescription = "plain"\n',
+				);
+				mkdirSync(`${root}/okf/things`, { recursive: true });
+				writeFileSync(`${root}/okf/things/plain.md`, note("Foo", "Plain"));
+				writeFileSync(`${root}/okf/things/odd.md`, note('"Fo\\u0007o"', "Odd"));
+				const harness = yield* makeHarness(root);
+				yield* harness.initialize;
+				// control: both concepts are in the bundle
+				const all = yield* harness.callTool("list_concepts", {});
+				const allIds = (all.structuredContent as { items: ReadonlyArray<{ id: string }> }).items.map((item) => item.id);
+				assert.includeMembers(allIds, ["things/plain", "things/odd"]);
+				const result = yield* harness.callTool("list_concepts", { type: "Foo" });
+				assert.notOk(result.isError, result.content[0]?.text);
+				const ids = (result.structuredContent as { items: ReadonlyArray<{ id: string }> }).items.map((item) => item.id);
+				assert.deepStrictEqual(ids, ["things/plain"]);
+			}).pipe(Effect.scoped),
 	);
 });

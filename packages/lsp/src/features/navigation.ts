@@ -10,8 +10,9 @@
  */
 
 import { LspUri } from "@effected/lsp";
-import type { ConceptId, LinkGraph, LoadedBundle } from "@okfit/core";
+import type { ConceptId, LinkGraph, LoadedBundle, OkfitConfig } from "@okfit/core";
 import { DiagnosticRange } from "@okfit/core";
+import type { FileSystem, Path } from "effect";
 import { Effect, Option } from "effect";
 import { bomAt, fromBufferPosition, toBufferLocation, toBufferRange } from "../convert/bom.js";
 import { URI_OPTIONS } from "../convert/platform.js";
@@ -25,7 +26,8 @@ import type {
 	ReferenceParams,
 } from "../protocol/types.js";
 import type { OpenDocuments } from "../session/documents.js";
-import type { SessionRegistryShape } from "../session/registry.js";
+import type { SessionHandle, SessionRegistryShape } from "../session/registry.js";
+import { referenceTargetAt } from "./crossBundle.js";
 import { absolutePathOf, conceptAtPath, definitionOf, edgeAt, offsetOf } from "./locate.js";
 
 /** RFC 3986 scheme or `://` anywhere -- mirrors core's `internal/links.ts` `isUrl` exactly, kept in sync by hand since that helper is `@internal` and not in core's public barrel. */
@@ -33,6 +35,8 @@ const URL_SCHEME_RE = /^[a-z][a-z0-9+.-]+:/i;
 const isUrlLike = (raw: string): boolean => raw.includes("://") || URL_SCHEME_RE.test(raw);
 
 interface OwnedSnapshot {
+	readonly handle: SessionHandle;
+	readonly config: OkfitConfig;
 	readonly bundle: LoadedBundle;
 	readonly graph: LinkGraph;
 }
@@ -40,12 +44,17 @@ interface OwnedSnapshot {
 /** The owning session's last-loaded bundle and graph for `path`; `None` when there is no session or no revalidate has completed yet. */
 const snapshotFor = (registry: SessionRegistryShape, path: string): Effect.Effect<Option.Option<OwnedSnapshot>> =>
 	Effect.gen(function* () {
-		const owner = yield* registry.sessionFor(path);
+		const owner = yield* registry.sessionAt(path);
 		if (Option.isNone(owner)) return Option.none();
 		const bundle = yield* owner.value.session.bundle();
 		const graph = yield* owner.value.session.graph();
 		if (Option.isNone(bundle) || Option.isNone(graph)) return Option.none();
-		return Option.some({ bundle: bundle.value, graph: graph.value });
+		return Option.some({
+			handle: owner.value,
+			config: owner.value.session.config(),
+			bundle: bundle.value,
+			graph: graph.value,
+		});
 	});
 
 /** Every document link in the concept at `path`: graph edges to a `concept`/`file` target, plus raw body links whose URL is a URL (never a graph edge -- `Graph.fromBundle` drops URL, self, external and descriptor links before building edges). */
@@ -102,8 +111,9 @@ export const registerNavigation = (
 	transport: LspTransportShape,
 	registry: SessionRegistryShape,
 	documents: OpenDocuments,
-): Effect.Effect<void> =>
+): Effect.Effect<void, never, FileSystem.FileSystem | Path.Path> =>
 	Effect.gen(function* () {
+		const platform = yield* Effect.context<FileSystem.FileSystem | Path.Path>();
 		yield* transport.onRequest<DocumentLinkParams, ReadonlyArray<DocumentLink>>("textDocument/documentLink", (params) =>
 			Effect.gen(function* () {
 				const path = LspUri.toPath(params.textDocument.uri, URI_OPTIONS);
@@ -121,12 +131,27 @@ export const registerNavigation = (
 				if (Option.isNone(path)) return null;
 				const snapshot = yield* snapshotFor(registry, path.value);
 				if (Option.isNone(snapshot)) return null;
-				const { bundle, graph } = snapshot.value;
+				const { handle, config, bundle, graph } = snapshot.value;
 				const concept = conceptAtPath(bundle, path.value);
 				if (Option.isNone(concept)) return null;
 				const text = concept.value.document.source;
 				const position = fromBufferPosition(params.position, yield* bomAt(documents, path.value));
 				const offset = offsetOf(text, position);
+				// A named reference into another bundle of the set lands in that bundle's file.
+				const crossed = yield* referenceTargetAt(registry, handle, bundle, config, concept.value.path, offset).pipe(
+					Effect.provideContext(platform),
+				);
+				if (Option.isSome(crossed)) {
+					const target = crossed.value;
+					if (target._tag === "file") {
+						return yield* toBufferLocation(documents, {
+							uri: LspUri.fromPath(target.absolute, URI_OPTIONS),
+							range: { start: { line: 0, character: 0 }, end: { line: 0, character: 0 } },
+						});
+					}
+					const location = definitionOf(target.bundle, target.concept.id);
+					return Option.isNone(location) ? null : yield* toBufferLocation(documents, location.value);
+				}
 				const edge = edgeAt(graph, concept.value.path, offset);
 				if (Option.isNone(edge)) return null;
 				const targetNode = graph.node(edge.value.to);

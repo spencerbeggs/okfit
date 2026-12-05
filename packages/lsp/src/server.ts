@@ -27,7 +27,7 @@ import type {
 	InitializeResult,
 } from "./protocol/types.js";
 import type { OpenDocuments } from "./session/documents.js";
-import type { SessionRegistryServices } from "./session/registry.js";
+import type { SessionHandle, SessionRegistryServices, SessionRegistryShape } from "./session/registry.js";
 import { makeSessionRegistry } from "./session/registry.js";
 import { LSP_VERSION } from "./version.js";
 
@@ -113,9 +113,21 @@ export const serve = (
 		// after the registry the publisher is a constructor option of (the same forward reference as `conceptsBox`).
 		// Until it is set nothing is open, so no URI has a BOM.
 		const memoryBox: { documents: OpenDocuments | undefined } = { documents: undefined };
-		const publisher = yield* makeRevalidatePublisher(transport, {
-			get: (path) => memoryBox.documents?.get(path) ?? Effect.succeed(Option.none()),
-		});
+		// Built after the registry and the diagnostics feature the publisher reads from, like `memoryBox`.
+		const linksBox: {
+			registry: SessionRegistryShape | undefined;
+			resync: ((folder: string) => Effect.Effect<void>) | undefined;
+		} = { registry: undefined, resync: undefined };
+		// A rebuilt session is adopted by the diagnostics feature, built after the registry: until then nothing rebuilds.
+		const adoptBox: { adopt: ((handle: SessionHandle) => Effect.Effect<void>) | undefined } = { adopt: undefined };
+		const publisher = yield* makeRevalidatePublisher(
+			transport,
+			{ get: (path) => memoryBox.documents?.get(path) ?? Effect.succeed(Option.none()) },
+			{
+				registry: () => linksBox.registry,
+				resync: (folder) => linksBox.resync?.(folder) ?? Effect.void,
+			},
+		);
 		// `registerConcepts` (built below, after `registry`) needs `registry`
 		// to exist first, but `onDispose` here needs `registerConcepts`'s
 		// `forgetWarmup` -- the same box-a-forward-reference pattern
@@ -128,6 +140,9 @@ export const serve = (
 		const registry = yield* makeSessionRegistry({
 			delay,
 			maxWait,
+			onResolve: publisher.publishSet,
+			onFolderDropped: publisher.clearSet,
+			onRebuilt: (handle) => Effect.suspend(() => adoptBox.adopt?.(handle) ?? Effect.void),
 			onRevalidate: (handle, tier) =>
 				Effect.andThen(
 					publisher.publish(handle, tier),
@@ -144,6 +159,9 @@ export const serve = (
 		});
 		const feature = yield* makeDiagnosticsFeature(registry);
 		memoryBox.documents = feature.documents;
+		linksBox.registry = registry;
+		linksBox.resync = feature.resyncFolder;
+		adoptBox.adopt = feature.adopt;
 
 		const work = yield* Queue.unbounded<Effect.Effect<void>>();
 		yield* Effect.forkScoped(

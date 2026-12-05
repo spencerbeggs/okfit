@@ -1,11 +1,18 @@
+import { UntrustedText } from "@effected/kit";
 import type { ContextTag, ContextType } from "@okfit/engine";
 import { contextEnvelope } from "@okfit/engine";
+
 import { Effect, Option } from "effect";
+
 import { Tool } from "effect/ai";
+
 import { McpToolError } from "../errors.js";
+
 import { isBundleRefusal } from "../internal/bundleRefusal.js";
+
 import { isOwnName, resolveSet, selectEntry } from "../internal/servedSet.js";
-import { unattributedLine, untrustedLine, withoutUnsafe } from "../internal/untrustedText.js";
+
+import { unattributedLine, untrustedLine } from "../internal/untrustedText.js";
 import type { DescribeVocabularyParams } from "../schema/tools.js";
 import { DescribeVocabularySuccess, DescribeVocabularyParams as Params } from "../schema/tools.js";
 
@@ -35,7 +42,7 @@ const nullable = <A, B>(value: A | null, map: (value: A) => B): B | null => (val
 
 /**
  * The vocabulary a config declares, made safe to hand an agent. Every name (a type, a tag, a field, a required field,
- * an allowed value) is something an agent passes back, so it goes through `withoutUnsafe`, whichever bundle's config
+ * an allowed value) is something an agent passes back, so it goes through `UntrustedText.verbatim`, whichever bundle's config
  * it is. The prose (descriptions and authoring guidance) of the project's own config stays as written; a mounted
  * bundle's is another repository's text: descriptions are one plain line of at most 500 characters, guidance one plain
  * line of at most 2000.
@@ -48,21 +55,27 @@ const cleanVocabulary = (
 	const description = (text: string): string => (own ? text : untrustedLine(text));
 	return {
 		types: types.map((type) => ({
-			name: withoutUnsafe(type.name),
+			name: UntrustedText.verbatim(type.name),
 			description: nullable(type.description, description),
 			guidance: nullable(type.guidance, (text) => (own ? text : unattributedLine(text))),
-			required: nullable(type.required, (names) => names.map(withoutUnsafe)),
+			required: nullable(type.required, (names) => names.map(UntrustedText.verbatim)),
 			require_verified: type.require_verified,
 			fields: type.fields.map((field) => ({
-				name: withoutUnsafe(field.name),
+				name: UntrustedText.verbatim(field.name),
 				description: description(field.description),
 				kind: field.kind,
 				values: nullable(field.values, (values) =>
-					values.map((value) => ({ name: withoutUnsafe(value.name), description: description(value.description) })),
+					values.map((value) => ({
+						name: UntrustedText.verbatim(value.name),
+						description: description(value.description),
+					})),
 				),
 			})),
 		})),
-		tags: tags.map((tag) => ({ name: withoutUnsafe(tag.name), description: nullable(tag.description, description) })),
+		tags: tags.map((tag) => ({
+			name: UntrustedText.verbatim(tag.name),
+			description: nullable(tag.description, description),
+		})),
 	};
 };
 
@@ -88,12 +101,12 @@ export const handleDescribeVocabulary = (projectRoot: string, params: DescribeVo
 		return {
 			ok: true as const,
 			bundle: entry.name,
-			project_root: withoutUnsafe(envelope.project_root),
-			bundle_root: withoutUnsafe(entry.root),
-			config_path: envelope.config_path === null ? null : withoutUnsafe(envelope.config_path),
-			profile: nullable(envelope.profile, withoutUnsafe),
-			profile_requested: nullable(envelope.profile_requested, withoutUnsafe),
-			agent: nullable(envelope.actors.agent, withoutUnsafe),
+			project_root: UntrustedText.verbatim(envelope.project_root),
+			bundle_root: UntrustedText.verbatim(entry.root),
+			config_path: envelope.config_path === null ? null : UntrustedText.verbatim(envelope.config_path),
+			profile: nullable(envelope.profile, UntrustedText.verbatim),
+			profile_requested: nullable(envelope.profile_requested, UntrustedText.verbatim),
+			agent: nullable(envelope.actors.agent, UntrustedText.verbatim),
 			types: vocabulary.types,
 			tags: vocabulary.tags,
 			docs_presets: docsPresets.map((preset) => ({

@@ -69,6 +69,7 @@ import {
 	versionedEdit,
 } from "./edits.js";
 import { MIGRATION_TITLES } from "./names.js";
+import { readOnlyReason } from "./refusals.js";
 
 /** `Status`'s own literal order: `draft`, `stable`, `deprecated` (D-28's `Schema.Literals` declaration order). */
 const STATUSES: ReadonlyArray<Status> = Status.literals;
@@ -195,6 +196,7 @@ export const registerCodeActions = (
 			params: CodeActionParams,
 			uri: string,
 			path: string,
+			disabledSupport: boolean,
 		): Effect.Effect<ReadonlyArray<CodeAction>> =>
 			Effect.gen(function* () {
 				const only = params.context.only;
@@ -210,8 +212,21 @@ export const registerCodeActions = (
 					byKind.set(kind, [...(byKind.get(kind) ?? []), diagnostic]);
 				}
 				if (byKind.size === 0) return [];
-				const owner = yield* registry.sessionFor(path);
+				const owner = yield* registry.sessionAt(path);
 				if (Option.isNone(owner)) return [];
+				if (owner.value.access === "read") {
+					// A read-only bundle gets no fix, only (for a client that can show them) the reason.
+					if (!disabledSupport) return [];
+					const reason = readOnlyReason(owner.value);
+					return [...byKind].map(
+						([kind, diagnostics]): CodeAction => ({
+							title: MIGRATION_TITLES[kind],
+							kind: CODE_ACTION_KIND_QUICKFIX,
+							diagnostics,
+							disabled: { reason },
+						}),
+					);
+				}
 				const signals = Option.getOrUndefined(yield* owner.value.session.signals());
 				const relative = path.slice(owner.value.bundleRoot.length + 1);
 				const id = ConceptId.fromPath(relative);
@@ -232,7 +247,8 @@ export const registerCodeActions = (
 				const uri = params.textDocument.uri;
 				const path = LspUri.toPath(uri, URI_OPTIONS);
 				if (Option.isNone(path)) return [];
-				const migration = yield* migrationActions(params, uri, path.value);
+				const disabledSupport = options?.disabledSupport?.() === true;
+				const migration = yield* migrationActions(params, uri, path.value, disabledSupport);
 				const found = yield* editTarget(registry, documents, path.value);
 				if (Option.isNone(found)) return migration;
 				const target = found.value;
@@ -243,7 +259,17 @@ export const registerCodeActions = (
 				const inFrontmatter = intersects(params.range, target.frontmatter);
 				const offer = (kind: string): boolean => (only === undefined ? inFrontmatter : named(only, kind));
 
-				const disabledSupport = options?.disabledSupport?.() === true;
+				if (target.handle.access === "read") {
+					// Nothing is offered into a read-only bundle, and the actor is never resolved. A client that can show
+					// disabled actions is told why, once per kind the request would have reached.
+					if (!disabledSupport) return migration;
+					const reason = readOnlyReason(target.handle);
+					return [
+						...migration,
+						...(offer("okfit.status") ? [{ title: "Set status", kind: "okfit.status", disabled: { reason } }] : []),
+						...(offer("okfit.verify") ? [{ title: "Mark verified", kind: "okfit.verify", disabled: { reason } }] : []),
+					];
+				}
 				const actions: Array<CodeAction> = [...migration];
 				const statusMissing = diagnosticWith(params.context.diagnostics, "status-missing");
 				const quickFixes =

@@ -1,0 +1,194 @@
+import { assert, describe, it } from "@effect/vitest";
+import type { BundleSet } from "@okfit/engine";
+import { Effect, Logger, Option } from "effect";
+import type { SessionHandle, SetResolution } from "../../src/session/registry.js";
+import { makeSessionRegistry } from "../../src/session/registry.js";
+import { testPlatform } from "../utils/platform.js";
+import { entryAt, presentEntry, setOf } from "../utils/sets.js";
+
+const platform = testPlatform();
+
+const resolved = (set: BundleSet): SetResolution => ({ _tag: "Resolved", set });
+
+/** A registry over `resolveSet` doubles: `folders` answer whatever `answers` holds now, and every call is counted. */
+const makeRegistry = (answers: Map<string, SetResolution>) =>
+	Effect.gen(function* () {
+		const resolves: Array<string> = [];
+		const disposed: Array<string> = [];
+		const registry = yield* makeSessionRegistry({
+			delay: "10 millis",
+			maxWait: "10 seconds",
+			onRevalidate: () => Effect.void,
+			onDispose: (handle) => Effect.sync(() => void disposed.push(handle.name)),
+			resolveSet: (folder) =>
+				Effect.sync(() => {
+					resolves.push(folder);
+					return answers.get(folder) ?? { _tag: "Failed", message: "no double", configPath: Option.none() };
+				}),
+		});
+		return { registry, resolves, disposed };
+	});
+
+const okf = presentEntry("okf", "/p/okf");
+const infra = presentEntry("infra", "/p/mounts/k/infra", "read");
+const api = presentEntry("api", "/p/mounts/n/api");
+const broken = presentEntry("broken", "/p/mounts/n/broken", "read-write", "invalid");
+
+describe("SessionRegistry over a bundle set", () => {
+	it.effect("serves the own bundle, with its name, ownership and access", () =>
+		Effect.gen(function* () {
+			const { registry } = yield* makeRegistry(new Map([["/p", resolved(setOf([okf], "okf"))]]));
+			yield* registry.setFolders(["/p"]);
+			const found = yield* registry.sessionFor("/p/okf/a.md", { resolve: true });
+			const handle = Option.getOrThrow(found.handle);
+			assert.strictEqual(handle.name, "okf");
+			assert.isTrue(handle.own);
+			assert.strictEqual(handle.access, "read-write");
+			assert.strictEqual(found.choice?._tag, "Chosen");
+		}).pipe(Effect.scoped, Effect.provide(platform)),
+	);
+
+	it.effect("serves a set with no own bundle, one session per bundle with that bundle's access", () =>
+		Effect.gen(function* () {
+			const { registry } = yield* makeRegistry(new Map([["/p", resolved(setOf([infra, api]))]]));
+			yield* registry.setFolders(["/p"]);
+			const a = Option.getOrThrow((yield* registry.sessionFor("/p/mounts/k/infra/x.md", { resolve: true })).handle);
+			const b = Option.getOrThrow((yield* registry.sessionFor("/p/mounts/n/api/x.md", { resolve: true })).handle);
+			assert.deepStrictEqual([a.name, a.access, a.own], ["infra", "read", false]);
+			assert.deepStrictEqual([b.name, b.access, b.own], ["api", "read-write", false]);
+			assert.strictEqual((yield* registry.sessions).length, 2);
+		}).pipe(Effect.scoped, Effect.provide(platform)),
+	);
+
+	it.effect("a file in an invalid bundle is NotPresent and one outside every root is Outside", () =>
+		Effect.gen(function* () {
+			const { registry } = yield* makeRegistry(new Map([["/p", resolved(setOf([okf, broken], "okf"))]]));
+			yield* registry.setFolders(["/p"]);
+			const invalid = yield* registry.sessionFor("/p/mounts/n/broken/x.md", { resolve: true });
+			assert.isTrue(Option.isNone(invalid.handle));
+			assert.strictEqual(invalid.choice?._tag, "NotPresent");
+			const outside = yield* registry.sessionFor("/p/README.md", { resolve: true });
+			assert.isTrue(Option.isNone(outside.handle));
+			assert.strictEqual(outside.choice?._tag, "Outside");
+		}).pipe(Effect.scoped, Effect.provide(platform)),
+	);
+
+	it.effect("a failed resolution answers Failed and is logged once across calls with the same message", () => {
+		const warnings: Array<string> = [];
+		const logger = Logger.make<unknown, void>((options) => {
+			if (options.logLevel === "Warn") warnings.push(String(options.message));
+		});
+		return Effect.gen(function* () {
+			const { registry } = yield* makeRegistry(
+				new Map([["/p", { _tag: "Failed", message: "bad config", configPath: Option.none() }]]),
+			);
+			yield* registry.setFolders(["/p"]);
+			const first = yield* registry.sessionFor("/p/okf/a.md", { resolve: true });
+			yield* registry.sessionFor("/p/okf/a.md", { resolve: true });
+			assert.isTrue(Option.isNone(first.handle));
+			assert.strictEqual(first.resolution?._tag, "Failed");
+			assert.strictEqual(warnings.filter((line) => line.includes("bad config")).length, 1);
+		}).pipe(Effect.scoped, Effect.provide(platform), Effect.provide(Logger.layer([logger])));
+	});
+
+	it.effect("a second resolve that flips an entry's access rebuilds that session once", () =>
+		Effect.gen(function* () {
+			const answers = new Map([["/p", resolved(setOf([okf, infra], "okf"))]]);
+			const { registry, disposed } = yield* makeRegistry(answers);
+			yield* registry.setFolders(["/p"]);
+			yield* registry.sessionFor("/p/mounts/k/infra/x.md", { resolve: true });
+			answers.set("/p", resolved(setOf([okf, presentEntry("infra", "/p/mounts/k/infra", "read-write")], "okf")));
+			const { rebuilt } = yield* registry.refreshFolder("/p");
+			assert.strictEqual(rebuilt.length, 1);
+			assert.strictEqual(rebuilt[0]?.access, "read-write");
+			assert.deepStrictEqual(disposed, ["infra"]);
+		}).pipe(Effect.scoped, Effect.provide(platform)),
+	);
+
+	it.effect("a second resolve that unmounts a bundle disposes its session", () =>
+		Effect.gen(function* () {
+			const answers = new Map([["/p", resolved(setOf([okf, infra], "okf"))]]);
+			const { registry, disposed } = yield* makeRegistry(answers);
+			yield* registry.setFolders(["/p"]);
+			yield* registry.sessionFor("/p/mounts/k/infra/x.md", { resolve: true });
+			answers.set(
+				"/p",
+				resolved(setOf([okf, presentEntry("infra", "/p/mounts/k/infra", "read", "not-mounted")], "okf")),
+			);
+			const { rebuilt } = yield* registry.refreshFolder("/p");
+			assert.deepStrictEqual(rebuilt, []);
+			assert.deepStrictEqual(disposed, ["infra"]);
+			assert.isTrue(Option.isNone(yield* registry.sessionAt("/p/mounts/k/infra/x.md")));
+		}).pipe(Effect.scoped, Effect.provide(platform)),
+	);
+
+	it.effect("two folders resolving one root keep the narrowest access while both are live", () =>
+		Effect.gen(function* () {
+			const inner = presentEntry("infra", "/p/mounts/k/infra", "read-write");
+			const answers = new Map([
+				["/p", resolved(setOf([okf, infra], "okf"))],
+				["/p/mounts/k/infra", resolved(setOf([inner], "infra"))],
+			]);
+			const { registry } = yield* makeRegistry(answers);
+			yield* registry.setFolders(["/p", "/p/mounts/k/infra"]);
+			const handle = Option.getOrThrow(
+				(yield* registry.sessionFor("/p/mounts/k/infra/x.md", { resolve: true })).handle,
+			);
+			assert.strictEqual(handle.access, "read");
+			yield* registry.removeFolders(["/p"]);
+			assert.strictEqual(handle.access, "read-write");
+		}).pipe(Effect.scoped, Effect.provide(platform)),
+	);
+
+	it.effect("a file reached by the real root is served by the right session and opened at the root's spelling", () =>
+		Effect.gen(function* () {
+			const linked = entryAt("/p/mounts/k/infra", { name: "infra", access: "read", realRoot: "/p/real/k/infra" });
+			const { registry } = yield* makeRegistry(new Map([["/p", resolved(setOf([linked]))]]));
+			yield* registry.setFolders(["/p"]);
+			const found = yield* registry.sessionFor("/p/real/k/infra/x.md", { resolve: true });
+			const handle: SessionHandle = Option.getOrThrow(found.handle);
+			assert.strictEqual(handle.name, "infra");
+			assert.deepStrictEqual(found.choice?._tag === "Chosen" ? found.choice.path : undefined, "/p/mounts/k/infra/x.md");
+			assert.isTrue(Option.isSome(yield* registry.sessionAt("/p/real/k/infra/x.md")));
+		}).pipe(Effect.scoped, Effect.provide(platform)),
+	);
+
+	it.effect("sessionAt never resolves a set", () =>
+		Effect.gen(function* () {
+			const { registry, resolves } = yield* makeRegistry(new Map([["/p", resolved(setOf([okf], "okf"))]]));
+			yield* registry.setFolders(["/p"]);
+			assert.isTrue(Option.isNone(yield* registry.sessionAt("/p/okf/a.md")));
+			yield* registry.sessionFor("/p/okf/a.md", { resolve: true });
+			const before = resolves.length;
+			assert.isTrue(Option.isSome(yield* registry.sessionAt("/p/okf/a.md")));
+			assert.strictEqual(resolves.length, before);
+		}).pipe(Effect.scoped, Effect.provide(platform)),
+	);
+
+	// Two workspace folders whose sets place different roots over one file: /p serves the read-only bundle
+	// /p/k/infra, and /p/k (a folder opened on the checkout itself) serves the whole checkout as a read-write bundle.
+	for (const order of [
+		["/p", "/p/k"],
+		["/p/k", "/p"],
+	] as const) {
+		it.effect(
+			`sessionAt gives a file in a read-only bundle the read-only session, whichever folder warmed first (${order.join(", ")})`,
+			() =>
+				Effect.gen(function* () {
+					const readOnly = presentEntry("infra", "/p/k/infra", "read");
+					const whole = presentEntry("k", "/p/k", "read-write");
+					const { registry } = yield* makeRegistry(
+						new Map([
+							["/p", resolved(setOf([readOnly]))],
+							["/p/k", resolved(setOf([whole], "k"))],
+						]),
+					);
+					yield* registry.setFolders(["/p", "/p/k"]);
+					for (const folder of order) yield* registry.warm(folder);
+					const found = Option.getOrThrow(yield* registry.sessionAt("/p/k/infra/x.md"));
+					assert.strictEqual(found.access, "read");
+					assert.strictEqual(found.name, "infra");
+				}).pipe(Effect.scoped, Effect.provide(platform)),
+		);
+	}
+});

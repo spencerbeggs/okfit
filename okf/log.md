@@ -1,5 +1,21 @@
 # Log
 
+## 2026-12-05
+
+* Updated okfit-mcp — MCP tool and resource contract
+* Updated Several bundles, mounted bundles and visibility
+* Updated Git inside a mounted checkout runs untrusted and acts only on a config it can vouch for
+* Updated A missing mount is not mounted, never an error, and a set with no bundle of its own has no bundle to serve
+* Updated Access is read or read-write, and okfit's own writers refuse a read-only bundle
+* Updated LSP
+* Updated MCP
+* Updated The MCP server serves the bundle set one bundle per call, chosen by a bundle input
+* Updated The VS Code extension serves one bundle
+* Added The language server serves every present bundle, one bundle per document, chosen by path
+* Updated VS Code Extension
+* Updated Engine
+* Updated okfit bundles settle follows submitted pull requests until they land, repairing by lease-guarded rebuild or handing the conflict to the agent
+
 ## 2026-12-04
 
 * Updated Agent plugin hooks contract

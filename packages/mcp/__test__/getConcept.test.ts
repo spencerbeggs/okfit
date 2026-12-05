@@ -47,7 +47,7 @@ const getFrom = (project: Effect.Effect<string, never, Scope.Scope>, id: string)
 		};
 	});
 
-describe("get_concept on a status outside the vocabulary (OKF 0.3 5.4)", () => {
+describe("get_concept on a status outside the vocabulary (OKF 0.3 5.4)", { timeout: 30_000 }, () => {
 	const statusOf = (id: string) =>
 		Effect.gen(function* () {
 			const root = yield* copyUnknownStatusProject;
@@ -85,7 +85,8 @@ describe("get_concept on a status outside the vocabulary (OKF 0.3 5.4)", () => {
 	);
 });
 
-describe("get_concept", () => {
+// Each test boots a server and loads a bundle; under machine load that has passed the default 5 seconds (#582).
+describe("get_concept", { timeout: 30_000 }, () => {
 	it.effect("reports the replacement of a deprecated concept and null for a current one (OKF 0.3 5.4)", () =>
 		Effect.gen(function* () {
 			assert.strictEqual(

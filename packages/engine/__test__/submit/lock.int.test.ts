@@ -95,7 +95,9 @@ describe("withCheckoutLock", () => {
 			provide(
 				Effect.gen(function* () {
 					yield* TestClock.setTime(1_000_000);
-					yield* Effect.promise(() => writeFile(join(dir, LOCK), JSON.stringify({ pid: 999, at: 1_000_000 })));
+					yield* Effect.promise(() =>
+						writeFile(join(dir, LOCK), JSON.stringify({ pid: 999, at: 1_000_000, token: "other" })),
+					);
 					assert.strictEqual(yield* withCheckoutLock(dir, Effect.succeed("ran")).pipe(running(false)), "ran");
 				}),
 			),
@@ -108,7 +110,7 @@ describe("withCheckoutLock", () => {
 				Effect.gen(function* () {
 					yield* TestClock.setTime(20 * 60 * 1000);
 					const write = (at: number) =>
-						Effect.promise(() => writeFile(join(dir, LOCK), JSON.stringify({ pid: 999, at })));
+						Effect.promise(() => writeFile(join(dir, LOCK), JSON.stringify({ pid: 999, at, token: "other" })));
 					yield* write(10 * 60 * 1000);
 					const busy = yield* withCheckoutLock(dir, Effect.void).pipe(running(true), Effect.flip);
 					assert.strictEqual(tagOf(busy), "CheckoutBusy");
@@ -125,7 +127,7 @@ describe("withCheckoutLock", () => {
 				Effect.gen(function* () {
 					yield* TestClock.setTime(20 * 60 * 1000);
 					const write = (at: number) =>
-						Effect.promise(() => writeFile(join(dir, LOCK), JSON.stringify({ pid: 999, at })));
+						Effect.promise(() => writeFile(join(dir, LOCK), JSON.stringify({ pid: 999, at, token: "other" })));
 					yield* write(20 * 60 * 1000 + 30 * 1000);
 					const busy = yield* withCheckoutLock(dir, Effect.void).pipe(running(true), Effect.flip);
 					assert.strictEqual(tagOf(busy), "CheckoutBusy");

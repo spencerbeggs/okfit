@@ -428,6 +428,31 @@ describe("resources", () => {
 			}).pipe(Effect.scoped),
 		);
 
+		it.effect("refreshes a listed concept's title once an own-bundle tool call has run after it changed (#583)", () =>
+			Effect.gen(function* () {
+				const { root, harness } = yield* openWith("2025-11-25");
+				const descriptionOf = Effect.gen(function* () {
+					const listed = yield* harness.listResources.pipe(Effect.orDie);
+					return listed.filter((resource) => resource.uri === "okf://concept/metrics/churn");
+				});
+				const before = yield* descriptionOf;
+				assert.strictEqual(before.length, 1);
+				assert.strictEqual(before[0]?.description, "Churn");
+				yield* onDisk((fs) =>
+					Effect.gen(function* () {
+						const file = `${root}/bundle/metrics/churn.md`;
+						const text = yield* fs.readFileString(file);
+						yield* fs.writeFileString(file, text.replace("title: Churn", "title: Customer churn"));
+					}),
+				);
+				yield* harness.callTool("list_concepts", {});
+				const after = yield* descriptionOf;
+				// Replaced in place: one entry, never a second one beside the stale title.
+				assert.strictEqual(after.length, 1);
+				assert.strictEqual(after[0]?.description, "Customer churn");
+			}).pipe(Effect.scoped),
+		);
+
 		it.effect("answers a deleted concept's resource as unreadable", () =>
 			Effect.gen(function* () {
 				const { root, harness } = yield* openWith("2025-11-25");
