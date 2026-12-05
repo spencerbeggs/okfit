@@ -1,6 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
-import { Option } from "effect";
-import { chooseBundle } from "../../src/config/choose.js";
+import { Effect, Option, Path } from "effect";
+import { bundleForPath, chooseBundle } from "../../src/config/choose.js";
 import type { BundleEntry, BundleState } from "../../src/config/set.js";
 import { entryOf, setOf } from "../utils/entry.js";
 
@@ -65,4 +65,53 @@ describe("chooseBundle: named", () => {
 			if (choice._tag === "NotPresent") assert.strictEqual(choice.entry.state, "invalid");
 		});
 	}
+});
+
+describe("bundleForPath", () => {
+	const own = entryOf("/p/okf", "read-write", { name: "okf" });
+	const infra = entryOf("/p/mounts/k/infra", "read", { name: "infra", realRoot: "/real/k/infra" });
+	const broken = entryOf("/p/mounts/n/broken", "read-write", { name: "broken", state: "invalid" });
+	const ghost = entryOf("/p/mounts/k/ghost", "read-write", { name: "ghost", state: "not-mounted" });
+
+	it.effect("chooses the bundle whose root contains the path", () =>
+		Effect.gen(function* () {
+			const path = yield* Path.Path;
+			const set = setOf([own], "okf");
+			assert.deepStrictEqual(bundleForPath(set, "/p/okf/a.md", path), {
+				_tag: "Chosen",
+				entry: own,
+				path: "/p/okf/a.md",
+			});
+			assert.strictEqual(bundleForPath(set, "/p/okf", path)._tag, "Chosen");
+			assert.deepStrictEqual(bundleForPath(set, "/p/okf2/a.md", path), { _tag: "Outside", present: ["okf"] });
+		}).pipe(Effect.provide(Path.layer)),
+	);
+
+	it.effect("matches the real root and respells the path onto the root", () =>
+		Effect.gen(function* () {
+			const path = yield* Path.Path;
+			const choice = bundleForPath(setOf([own, infra], "okf"), "/real/k/infra/x.md", path);
+			assert.deepStrictEqual(choice, { _tag: "Chosen", entry: infra, path: "/p/mounts/k/infra/x.md" });
+		}).pipe(Effect.provide(Path.layer)),
+	);
+
+	it.effect("says NotPresent for an invalid bundle and Outside for a not-mounted one", () =>
+		Effect.gen(function* () {
+			const path = yield* Path.Path;
+			const set = setOf([own, broken, ghost], "okf");
+			assert.deepStrictEqual(bundleForPath(set, "/p/mounts/n/broken/x.md", path), {
+				_tag: "NotPresent",
+				entry: broken,
+			});
+			assert.deepStrictEqual(bundleForPath(set, "/p/mounts/k/ghost/x.md", path), { _tag: "Outside", present: ["okf"] });
+		}).pipe(Effect.provide(Path.layer)),
+	);
+
+	it.effect("lists every present bundle in set order when outside all", () =>
+		Effect.gen(function* () {
+			const path = yield* Path.Path;
+			const choice = bundleForPath(setOf([own, infra], "okf"), "/p/README.md", path);
+			assert.deepStrictEqual(choice, { _tag: "Outside", present: ["okf", "infra"] });
+		}).pipe(Effect.provide(Path.layer)),
+	);
 });

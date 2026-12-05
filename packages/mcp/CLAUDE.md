@@ -74,7 +74,7 @@ src/
     conceptRegistry.ts         -- ConceptRegistry and conceptRegistryLayer (@public: the toolkit and ConceptResources must share one
                                    instance, which ServerLayer wires): the concept resources registered so far and `reconcile`, the one way
                                    to add more (a lock around the check and the registration, a growing set; Effect's server cannot remove one)
-    untrustedText.ts           -- untrustedLine (engine plainLine + a 500-character cap), withoutUnsafe (names and paths: only breaks, controls, bidi, TAG removed), bundleText (own text whole, mounted text flattened), unattributedLine (set-level text: one plain line, 2000), cleanEnvelopePaths, cleanFinding: every piece of text that
+    untrustedText.ts           -- untrustedLine and withoutUnsafe (both re-exported from the engine's `render/plainLine.ts`, where `cappedLine` and `UNTRUSTED_LINE_CAP` also live), bundleText (own text whole, mounted text flattened), unattributedLine (set-level text: one plain line, 2000), cleanEnvelopePaths, cleanFinding: every piece of text that
                                    originates in a bundle's files passes through them before it enters a refusal, an isError text or a finding
     referenceLanding.ts        -- bundleAtRoot: the set bundle a reference root points at, by location, never by name
     resolveNow.ts              -- optional ISO `now` argument else the Effect clock

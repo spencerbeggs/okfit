@@ -12,8 +12,8 @@ export { assertWritable, readOnlySource, writableOf } from "./config/access.js";
 export type { DiscoveredConfig } from "./config/anchor.js";
 export { resolveBundleRoot, resolveProjectRoot } from "./config/anchor.js";
 export { escapeText } from "./config/boundary.js";
-export type { BundleChoice } from "./config/choose.js";
-export { chooseBundle } from "./config/choose.js";
+export type { BundleChoice, BundlePathChoice } from "./config/choose.js";
+export { bundleForPath, chooseBundle } from "./config/choose.js";
 export type {
 	ContextBundle,
 	ContextCheckout,
@@ -194,7 +194,14 @@ export {
 	setDiagnostics,
 } from "./render/json.js";
 export { MoveEnvelope, moveEnvelope } from "./render/move.js";
-export { plainLine, stripHidden } from "./render/plainLine.js";
+export {
+	UNTRUSTED_LINE_CAP,
+	cappedLine,
+	plainLine,
+	stripHidden,
+	untrustedLine,
+	withoutUnsafe,
+} from "./render/plainLine.js";
 export {
 	ConceptSummary,
 	QueryGetEnvelope,

@@ -1,5 +1,5 @@
 import { ToolFailure } from "@effected/mcp-kit";
-import { plainLine } from "@okfit/engine";
+import { UNTRUSTED_LINE_CAP, cappedLine, plainLine, untrustedLine, withoutUnsafe } from "@okfit/engine";
 
 /**
  * The longest piece of text from a bundle's files an answer carries (`purpose`, `description`, an issue or an error
@@ -7,41 +7,22 @@ import { plainLine } from "@okfit/engine";
  *
  * @internal
  */
-export const DESCRIPTION_CAP = 500;
+export const DESCRIPTION_CAP = UNTRUSTED_LINE_CAP;
 
-/** `text` cut to `limit` characters with a last character of `…`, never ending on half of a surrogate pair. */
-const capped = (text: string, limit: number): string => {
-	if (text.length <= limit) return text;
-	const cut = text.slice(0, limit - 1);
-	const last = cut.charCodeAt(cut.length - 1);
-	return `${(last >= 0xd800 && last <= 0xdbff ? cut.slice(0, -1) : cut).trimEnd()}…`;
-};
+const capped = cappedLine;
 
 /**
- * Text that originates in a bundle's files (another repository's config keys, file names, front matter), as one
- * plain line for an answer: the engine's `plainLine` (invisible, bidi and TAG characters removed, line breaks and
- * controls to a space), cut to {@link DESCRIPTION_CAP} characters with a last character of `…` when cut.
+ * Text that originates in a bundle's files, as one plain line for an answer: the engine's `untrustedLine`.
  *
  * @internal
  */
-export const untrustedLine = (text: string): string => capped(plainLine(text), DESCRIPTION_CAP);
-
 /**
- * What an answer never carries from a bundle's files: line breaks, C0 and C1 controls, the bidi controls (U+202A-U+202E,
- * U+2066-U+2069, U+200E, U+200F, U+061C) and the TAG block (U+E0000-U+E007F). Every other character, whitespace and the
- * joiners ZWJ and ZWNJ included, belongs to a real name.
- */
-const UNSAFE = /[\p{Cc}\u2028\u2029\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069\u{E0000}-\u{E007F}]/gu;
-
-/**
- * A name or path from a bundle's files, as an agent can pass it back: exactly what the engine reports unless it holds a
- * line break, a C0 or C1 control character, a bidi control or a TAG character, which are removed (to nothing, not to a
- * space). No whitespace is collapsed or trimmed, and the joiners ZWJ and ZWNJ stay, so a real file name is never
- * rewritten into another one. Use it for a `file`, an id or a path; use {@link untrustedLine} for prose.
+ * A name or path from a bundle's files, as an agent can pass it back: the engine's `withoutUnsafe`. Use it for a
+ * `file`, an id or a path; use {@link untrustedLine} for prose.
  *
  * @internal
  */
-export const withoutUnsafe = (text: string): string => text.replace(UNSAFE, "");
+export { untrustedLine, withoutUnsafe };
 
 /**
  * Text that cannot be attributed to the project's own config: the errors and findings of the bundle set itself quote the

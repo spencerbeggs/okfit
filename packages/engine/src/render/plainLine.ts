@@ -27,3 +27,47 @@ export const stripHidden = (text: string): string => text.replace(INVISIBLE, "")
  * @public
  */
 export const plainLine = (text: string): string => stripHidden(text).replace(BREAKS, " ").replace(/\s+/gu, " ").trim();
+
+/**
+ * The longest piece of prose from a bundle's files an answer carries; a longer one is cut and ends with `…`.
+ *
+ * @public
+ */
+export const UNTRUSTED_LINE_CAP = 500;
+
+/**
+ * `text` cut to `limit` characters ending in `…`, never ending on half a surrogate pair; unchanged when not longer.
+ *
+ * @public
+ */
+export const cappedLine = (text: string, limit: number): string => {
+	if (text.length <= limit) return text;
+	const cut = text.slice(0, limit - 1);
+	const last = cut.charCodeAt(cut.length - 1);
+	return `${(last >= 0xd800 && last <= 0xdbff ? cut.slice(0, -1) : cut).trimEnd()}…`;
+};
+
+/**
+ * Text that originates in a bundle's files as one plain line: {@link plainLine}, cut to {@link UNTRUSTED_LINE_CAP}
+ * characters with a last character of `…` when cut.
+ *
+ * @public
+ */
+export const untrustedLine = (text: string): string => cappedLine(plainLine(text), UNTRUSTED_LINE_CAP);
+
+/**
+ * What an answer never carries from a bundle's files: line breaks, C0 and C1 controls, the bidi controls (U+202A-U+202E,
+ * U+2066-U+2069, U+200E, U+200F, U+061C) and the TAG block (U+E0000-U+E007F). Every other character, whitespace and the
+ * joiners ZWJ and ZWNJ included, belongs to a real name.
+ */
+const UNSAFE = /[\p{Cc}\u2028\u2029\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069\u{E0000}-\u{E007F}]/gu;
+
+/**
+ * A name or path from a bundle's files, as a caller can pass it back: exactly what the engine reports unless it holds a
+ * line break, a control character, a bidi control or a TAG character, which are removed (to nothing, not to a space).
+ * No whitespace is collapsed or trimmed, and the joiners ZWJ and ZWNJ stay. Use it for a file, an id or a path; use
+ * {@link untrustedLine} for prose.
+ *
+ * @public
+ */
+export const withoutUnsafe = (text: string): string => text.replace(UNSAFE, "");
