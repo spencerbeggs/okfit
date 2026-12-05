@@ -8,10 +8,13 @@ import { TestClock } from "effect/testing";
 import { URI_OPTIONS } from "../../src/convert/platform.js";
 import { makeDiagnosticsFeature, makeRevalidatePublisher } from "../../src/features/diagnostics.js";
 import { makeDocumentMemory } from "../../src/session/documents.js";
+import type { SessionHandle } from "../../src/session/registry.js";
 import { makeSessionRegistry } from "../../src/session/registry.js";
 import type { RecordedNotification } from "../utils/fakeTransport.js";
 import { makeBlockingTransport, makeRecordingTransport } from "../utils/fakeTransport.js";
 import { copyFixtureProject } from "../utils/fixture.js";
+import type { Published } from "../utils/harness.js";
+import { notify } from "../utils/harness.js";
 import { testPlatform } from "../utils/platform.js";
 import { makeSetHarness } from "../utils/setHarness.js";
 
@@ -56,10 +59,12 @@ const setup = (foldersOf: (root: string) => ReadonlyArray<string> = (root) => [r
 		const { transport, notifications } = makeRecordingTransport();
 		const publisher = yield* makeRevalidatePublisher(transport, yield* makeDocumentMemory());
 		const disposed: Array<string> = [];
+		const adoptBox: { adopt: ((handle: SessionHandle) => Effect.Effect<void>) | undefined } = { adopt: undefined };
 		const registry = yield* makeSessionRegistry({
 			delay: "10 millis",
 			maxWait: "10 seconds",
 			onRevalidate: publisher.publish,
+			onRebuilt: (handle) => Effect.suspend(() => adoptBox.adopt?.(handle) ?? Effect.void),
 			onDispose: (handle) =>
 				Effect.andThen(
 					Effect.sync(() => void disposed.push(handle.bundleRoot)),
@@ -67,6 +72,7 @@ const setup = (foldersOf: (root: string) => ReadonlyArray<string> = (root) => [r
 				),
 		});
 		const feature = yield* makeDiagnosticsFeature(registry);
+		adoptBox.adopt = feature.adopt;
 		yield* registry.setFolders(foldersOf(root));
 		return {
 			root,
@@ -569,6 +575,43 @@ describe("following a bundle set's changes", () => {
 				yield* h.nextNotification(droppedFor("mounts/notes/api"), "5 seconds");
 				const other = yield* Effect.flip(h.nextNotification(droppedFor("okf"), "500 millis"));
 				assert.strictEqual(other, "no notification");
+			}).pipe(Effect.scoped),
+		30_000,
+	);
+
+	it.live(
+		"a command that finds a bundle's entry changed carries its open buffers into the rebuilt session and republishes it",
+		() =>
+			Effect.gen(function* () {
+				const INFRA = "mounts/knowledge/infra/decisions/shared.md";
+				const h = yield* makeSetHarness;
+				yield* h.open(INFRA);
+				yield* h.loaded("mounts/knowledge/infra");
+				// An unsaved buffer with a dangling link: only the session's overlay has it, the disk does not.
+				const unsaved = `${yield* h.read(INFRA)}\nSee [Nowhere](nowhere.md).\n`;
+				yield* notify(h.client, "textDocument/didChange", {
+					textDocument: { uri: h.uriOf(INFRA), version: 2 },
+					contentChanges: [{ text: unsaved }],
+				});
+				const isBroken = (p: Published) =>
+					p.uri === h.uriOf(INFRA) && p.diagnostics.some((d) => d.code === "broken-links");
+				yield* h.drainUntil(isBroken, "20 seconds");
+				// The access changes on disk with no watched-file event; the next command resolves the set and sees it.
+				const config = yield* h.read(".config/okfit.toml");
+				yield* Effect.promise(() =>
+					writeFile(join(h.root, ".config/okfit.toml"), config.replace('access = "read"', 'access = "read-write"')),
+				);
+				yield* Effect.exit(
+					Effect.tryPromise(() =>
+						h.client.sendRequest("workspace/executeCommand", {
+							command: "okfit.lsp.setStatus",
+							arguments: [h.uriOf("mounts/notes/broken/x.md"), "draft"],
+						}),
+					),
+				);
+				// The old session's diagnostics are cleared, then the rebuilt one revalidates the unsaved buffer again.
+				yield* h.drainUntil((p) => p.uri === h.uriOf(INFRA) && p.diagnostics.length === 0, "20 seconds");
+				yield* h.drainUntil(isBroken, "20 seconds");
 			}).pipe(Effect.scoped),
 		30_000,
 	);

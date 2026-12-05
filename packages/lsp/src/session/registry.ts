@@ -202,6 +202,13 @@ export interface SessionRegistryOptions {
 	readonly onResolve?: (folder: string, resolution: SetResolution) => Effect.Effect<void>;
 	/** Called when a workspace folder is dropped (its set report is cleared from it). */
 	readonly onFolderDropped?: (folder: string) => Effect.Effect<void>;
+	/**
+	 * Called with every fresh handle a rebuild installs, after the session it replaces is disposed, whichever call
+	 * caused the rebuild (an open, a command, a warm-up, a full revalidate's re-sync): the caller carries the open
+	 * documents under its root into it and schedules its full revalidate. Without it a rebuilt session starts with no
+	 * overlay and publishes nothing until the next event schedules it.
+	 */
+	readonly onRebuilt?: (handle: SessionHandle) => Effect.Effect<void>;
 }
 
 /**
@@ -493,6 +500,7 @@ export const makeSessionRegistry = (
 				}
 				yield* disposeEntry(old);
 				yield* syncAccess;
+				if (options.onRebuilt !== undefined) yield* options.onRebuilt(built.handle);
 				return [built.handle];
 			});
 
@@ -621,8 +629,13 @@ export const makeSessionRegistry = (
 				const wasFailed = (yield* Ref.get(failedFolders)).has(folder);
 				const resolution = yield* resolveFolder(folder);
 				const rebuilt = [...(yield* reconcile(folder, resolution, refreshOptions?.force ?? []))];
-				// A folder whose set could not be resolved before and now can recovers: its bundles are served again.
-				if (wasFailed && resolution._tag === "Resolved") rebuilt.push(...(yield* warmSet(folder, resolution.set)));
+				// A folder whose set could not be resolved before and now can recovers: its bundles are served again, each
+				// handed to `onRebuilt` like a rebuilt session so its open documents are carried in and it revalidates.
+				if (wasFailed && resolution._tag === "Resolved") {
+					const recovered = yield* warmSet(folder, resolution.set);
+					if (options.onRebuilt !== undefined) yield* Effect.forEach(recovered, options.onRebuilt, { discard: true });
+					rebuilt.push(...recovered);
+				}
 				return { resolution, rebuilt };
 			});
 

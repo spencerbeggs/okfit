@@ -27,7 +27,7 @@ import type {
 	InitializeResult,
 } from "./protocol/types.js";
 import type { OpenDocuments } from "./session/documents.js";
-import type { SessionRegistryServices, SessionRegistryShape } from "./session/registry.js";
+import type { SessionHandle, SessionRegistryServices, SessionRegistryShape } from "./session/registry.js";
 import { makeSessionRegistry } from "./session/registry.js";
 import { LSP_VERSION } from "./version.js";
 
@@ -118,6 +118,8 @@ export const serve = (
 			registry: SessionRegistryShape | undefined;
 			resync: ((folder: string) => Effect.Effect<void>) | undefined;
 		} = { registry: undefined, resync: undefined };
+		// A rebuilt session is adopted by the diagnostics feature, built after the registry: until then nothing rebuilds.
+		const adoptBox: { adopt: ((handle: SessionHandle) => Effect.Effect<void>) | undefined } = { adopt: undefined };
 		const publisher = yield* makeRevalidatePublisher(
 			transport,
 			{ get: (path) => memoryBox.documents?.get(path) ?? Effect.succeed(Option.none()) },
@@ -140,6 +142,7 @@ export const serve = (
 			maxWait,
 			onResolve: publisher.publishSet,
 			onFolderDropped: publisher.clearSet,
+			onRebuilt: (handle) => Effect.suspend(() => adoptBox.adopt?.(handle) ?? Effect.void),
 			onRevalidate: (handle, tier) =>
 				Effect.andThen(
 					publisher.publish(handle, tier),
@@ -158,6 +161,7 @@ export const serve = (
 		memoryBox.documents = feature.documents;
 		linksBox.registry = registry;
 		linksBox.resync = feature.resyncFolder;
+		adoptBox.adopt = feature.adopt;
 
 		const work = yield* Queue.unbounded<Effect.Effect<void>>();
 		yield* Effect.forkScoped(

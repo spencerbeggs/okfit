@@ -44,8 +44,14 @@ export interface DiagnosticsFeature {
 	 * scheduled if it now builds.
 	 */
 	readonly onWatchedFiles: (paths: ReadonlyArray<string>) => Effect.Effect<void>;
-	/** Re-resolves `folder`'s bundle set, rebuilding or releasing the sessions that changed and carrying every open document into the rebuilt ones. */
+	/** Re-resolves `folder`'s bundle set, rebuilding or releasing the sessions that changed (each rebuilt one reaches `adopt` through the registry's `onRebuilt`). */
 	readonly resyncFolder: (folder: string) => Effect.Effect<void>;
+	/**
+	 * Carries every open document under a rebuilt session's root into it, then schedules its full revalidate: what a
+	 * registry's `onRebuilt` calls, so a rebuild caused by any call (a command or a warm-up included) keeps the open
+	 * buffers and republishes.
+	 */
+	readonly adopt: (handle: SessionHandle) => Effect.Effect<void>;
 	/** The open-document memory `onDocumentEvent` records into: each open buffer's current text and version, for the features that compute edits against it. */
 	readonly documents: OpenDocuments;
 }
@@ -373,21 +379,16 @@ export const makeDiagnosticsFeature = (
 		const unserved = new Set<string>();
 
 		/** Carries every open document under a rebuilt session's root into it, then schedules its full revalidate. */
-		const adopt = (handles: ReadonlyArray<SessionHandle>): Effect.Effect<void> =>
-			Effect.forEach(
-				handles,
-				(handle) =>
-					Effect.gen(function* () {
-						const overlays = yield* documents.openUnder(handle.bundleRoot);
-						yield* Effect.forEach(
-							overlays,
-							([documentPath, document]) => handle.session.open(documentPath, document.text, document.version),
-							{ discard: true },
-						);
-						yield* handle.scheduler.schedule("full");
-					}),
-				{ discard: true },
-			);
+		const adopt = (handle: SessionHandle): Effect.Effect<void> =>
+			Effect.gen(function* () {
+				const overlays = yield* documents.openUnder(handle.bundleRoot);
+				yield* Effect.forEach(
+					overlays,
+					([documentPath, document]) => handle.session.open(documentPath, document.text, document.version),
+					{ discard: true },
+				);
+				yield* handle.scheduler.schedule("full");
+			});
 
 		const onDocumentEvent = (event: DocumentEvent): Effect.Effect<void> =>
 			Effect.gen(function* () {
@@ -395,7 +396,6 @@ export const makeDiagnosticsFeature = (
 					// The full-tier triggers resolve the folder's bundle set afresh, so a fixed config recovers on the next one.
 					unserved.delete(event.path);
 					const found = yield* registry.sessionFor(event.path, { resolve: true });
-					yield* adopt(found.rebuilt);
 					if (Option.isNone(found.handle)) return;
 					const { session, scheduler } = found.handle.value;
 					// One file, one key: a document reached through a link is kept under the bundle root's spelling.
@@ -410,7 +410,6 @@ export const makeDiagnosticsFeature = (
 					// A document the folder set gained after it was opened, or a first edit of a file nothing resolved yet:
 					// resolve once. A document no bundle serves is remembered, so a keystroke burst in one resolves no set.
 					const found = yield* registry.sessionFor(event.path, { resolve: true });
-					yield* adopt(found.rebuilt);
 					owner = found.handle;
 					if (Option.isNone(owner) && found.resolution !== undefined) unserved.add(event.path);
 				}
@@ -461,7 +460,6 @@ export const makeDiagnosticsFeature = (
 						const { rebuilt } = yield* registry.refreshFolder(folder, {
 							force: changedRoots.filter((root) => !rebuiltRoots.has(root)),
 						});
-						yield* adopt(rebuilt);
 						for (const handle of rebuilt) rebuiltRoots.add(handle.bundleRoot);
 					}
 				}
@@ -473,8 +471,7 @@ export const makeDiagnosticsFeature = (
 				);
 			});
 
-		const resyncFolder = (folder: string): Effect.Effect<void> =>
-			Effect.flatMap(registry.refreshFolder(folder), ({ rebuilt }) => adopt(rebuilt));
+		const resyncFolder = (folder: string): Effect.Effect<void> => Effect.asVoid(registry.refreshFolder(folder));
 
-		return { onDocumentEvent, onWatchedFiles, resyncFolder, documents };
+		return { onDocumentEvent, onWatchedFiles, resyncFolder, adopt, documents };
 	});
