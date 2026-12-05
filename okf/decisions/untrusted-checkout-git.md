@@ -27,8 +27,8 @@ x-okfit-integrity:
     body: e2b6614907d56147
   verified:
     by: human:spencer
-    at: 2026-12-03T23:14:35Z
-    content: fc4c03eac43230bd
+    at: 2026-12-05T23:44:29Z
+    content: d8a01041e4db56e6
 verified:
   - by: human:spencer
     at: 2026-11-30T20:02:35Z
@@ -36,6 +36,8 @@ verified:
     at: 2026-12-03T01:17:04Z
   - by: human:spencer
     at: 2026-12-03T23:14:35Z
+  - by: human:spencer
+    at: 2026-12-05T23:44:29Z
 ---
 
 # Git inside a mounted checkout runs untrusted and acts only on a config it can vouch for
