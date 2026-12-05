@@ -302,6 +302,29 @@ describe("okfit sync over a bundle set", () => {
 		}).pipe(Effect.provide(TestPlatform)),
 	);
 
+	it.effect("a renders entry naming a missing id with hostile characters prints one clean stderr line", () =>
+		Effect.gen(function* () {
+			// YAML double-quoted escapes: an escape sequence, a bidi override and a TAG character in the missing id.
+			const hostileId = "ev\\e[31m\\u202e\\U000E0041il";
+			const seed = withPublication("kit");
+			const pub = seed["bundles/shared/kit/publications/p.md"] ?? "";
+			const sandbox = yield* repoWith({
+				...seed,
+				"bundles/shared/kit/publications/p.md": pub.replace(
+					"  - path: ../modules/x.md",
+					`  - path: "../modules/${hostileId}.md"`,
+				),
+			});
+			const result = yield* runOkfit(["sync", "--publication", "publications/p"], sandbox);
+			assert.strictEqual(result.exitCode, 64, result.stderr);
+			assert.include(result.stderr, "points at");
+			assert.include(result.stderr, "evil");
+			for (const line of `${result.stdout}\n${result.stderr}`.split("\n")) {
+				assert.isTrue(isCleanLine(line), JSON.stringify(line));
+			}
+		}).pipe(Effect.provide(TestPlatform)),
+	);
+
 	it.effect("an id two bundles hold as Publications is exit 64 naming both, and --bundle chooses", () =>
 		Effect.gen(function* () {
 			const sandbox = yield* repoWith({ ...withPublication("kit"), ...publicationIn("patterns") });
