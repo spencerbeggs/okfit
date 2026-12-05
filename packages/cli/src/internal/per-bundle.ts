@@ -18,13 +18,13 @@ import { bundleHeading } from "./bundle-set.js";
  *
  * @internal
  */
-export const perBundle = <A, E, R>(input: {
+export const perBundle = <A, E, R, RPrint = never, RFail = never>(input: {
 	readonly set: BundleSet;
 	readonly entries: ReadonlyArray<BundleEntry>;
 	readonly run: (entry: BundleEntry) => Effect.Effect<A, E, R>;
-	readonly print: (entry: BundleEntry, result: A) => Effect.Effect<void, never, R>;
-	readonly onFailure: (entry: BundleEntry, error: E) => Effect.Effect<number, never, R>;
-}): Effect.Effect<void, never, R | Path.Path | CliExit> =>
+	readonly print: (entry: BundleEntry, result: A) => Effect.Effect<void, never, RPrint>;
+	readonly onFailure: (entry: BundleEntry, error: E) => Effect.Effect<number, never, RFail>;
+}): Effect.Effect<void, never, R | RPrint | RFail | Path.Path | CliExit> =>
 	Effect.gen(function* () {
 		const path = yield* Path.Path;
 		const grouped = input.entries.length > 1;

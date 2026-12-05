@@ -7,6 +7,8 @@ import { BIN, TSX_IMPORT } from "./okfit.js";
 export interface PtyStep {
 	readonly waitFor: string | RegExp;
 	readonly send: string;
+	/** Runs once the text has appeared and just before the keys are written: change the world under a screen that is open. */
+	readonly before?: () => void | Promise<void>;
 }
 
 export interface PtyOptions {
@@ -203,7 +205,12 @@ export const runPty = (args: ReadonlyArray<string>, options: PtyOptions): Promis
 			const send = step.send;
 			const t = setTimeout(() => {
 				sends.delete(t);
-				if (!done && child.stdin.writable) child.stdin.write(send);
+				Promise.resolve(step.before?.()).then(
+					() => {
+						if (!done && child.stdin.writable) child.stdin.write(send);
+					},
+					(error: unknown) => failWith(`a step's before hook failed: ${String(error)}`),
+				);
 			}, SETTLE_MS);
 			sends.add(t);
 		};
