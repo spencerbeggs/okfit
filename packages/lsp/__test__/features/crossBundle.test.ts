@@ -19,18 +19,6 @@ const positionOf = (text: string, needle: string, from = 0) => {
 	return { line: lines.length - 1, character: (lines.at(-1) ?? "").length + 1 };
 };
 
-const loaded = (h: SetHarness, relativeRoot: string) =>
-	h.nextNotification(
-		(n) =>
-			n.method === "okfit/bundleChanged" &&
-			(n.params as { rootUri: string; reason: string }).rootUri === h.uriOf(relativeRoot) &&
-			(n.params as { reason: string }).reason === "revalidated",
-		"20 seconds",
-	);
-
-const textOf = (h: SetHarness, relative: string) =>
-	Effect.promise(() => import("node:fs/promises").then((fs) => fs.readFile(`${h.root}/${relative}`, "utf8")));
-
 /** The markdown of a hover answer, or the empty string. */
 const hoverText = (hover: Hover | null): string => {
 	const contents = hover?.contents;
@@ -51,8 +39,8 @@ describe("references into another bundle", () => {
 				const h = yield* makeSetHarness;
 				yield* h.open(UPTIME);
 				yield* h.open(ORDERS);
-				yield* loaded(h, API_ROOT);
-				const text = yield* textOf(h, ORDERS);
+				yield* h.loaded(API_ROOT);
+				const text = yield* h.read(ORDERS);
 				const hover = yield* hoverAt(h, ORDERS, positionOf(text, "shared:metrics/uptime.md"));
 				const value = hoverText(hover);
 				assert.include(value, "bundle: infra");
@@ -68,8 +56,8 @@ describe("references into another bundle", () => {
 				const h = yield* makeSetHarness;
 				yield* h.open(UPTIME);
 				yield* h.open(ORDERS);
-				yield* loaded(h, API_ROOT);
-				const text = yield* textOf(h, ORDERS);
+				yield* h.loaded(API_ROOT);
+				const text = yield* h.read(ORDERS);
 				const location = yield* definitionAt(
 					h,
 					ORDERS,
@@ -86,8 +74,8 @@ describe("references into another bundle", () => {
 			Effect.gen(function* () {
 				const h = yield* makeSetHarness;
 				yield* h.open(ORDERS);
-				yield* loaded(h, API_ROOT);
-				const text = yield* textOf(h, ORDERS);
+				yield* h.loaded(API_ROOT);
+				const text = yield* h.read(ORDERS);
 				assert.isNull(yield* hoverAt(h, ORDERS, positionOf(text, "phantom:decisions/gone.md")));
 			}).pipe(Effect.scoped),
 		30_000,

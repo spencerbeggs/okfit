@@ -20,13 +20,16 @@ export interface SetHarness extends Harness {
 	readonly uriOf: (relative: string) => string;
 	/** `textDocument/didOpen` of `relative`, read from disk. */
 	readonly open: (relative: string) => Effect.Effect<void>;
+	/** Waits for the next completed revalidate of the bundle at `relativeRoot`: before it no concept is loaded. */
+	readonly loaded: (relativeRoot: string) => Effect.Effect<unknown, "no notification">;
+	/** `relative` as it is on disk now. */
+	readonly read: (relative: string) => Effect.Effect<string>;
 	/** `workspace/didChangeWatchedFiles` for `relative` paths (type 2, changed). */
 	readonly watch: (...relative: ReadonlyArray<string>) => Effect.Effect<void>;
 	/** `workspace/didChangeWorkspaceFolders` removing the one folder. */
 	readonly removeFolder: Effect.Effect<void>;
 }
 
-/** Copies the mounted-set fixture, forks `serve` over it and initializes with `root` as the one workspace folder. */
 /** Options for {@link makeSetHarnessWith}. */
 export interface SetHarnessOptions {
 	/** The platform `serve` runs under; defaults to `testPlatform()`. */
@@ -42,6 +45,7 @@ export interface SetHarnessOptions {
 /** {@link makeSetHarnessWith} with the defaults. */
 export const makeSetHarness: Effect.Effect<SetHarness, never, Scope.Scope> = Effect.suspend(() => makeSetHarnessWith());
 
+/** Copies the fixture, forks `serve` over it and initializes with `root` as the one workspace folder. */
 export const makeSetHarnessWith = (options: SetHarnessOptions = {}): Effect.Effect<SetHarness, never, Scope.Scope> =>
 	Effect.gen(function* () {
 		const { root } = yield* copyMountedSet(options.fixture);
@@ -64,11 +68,20 @@ export const makeSetHarnessWith = (options: SetHarnessOptions = {}): Effect.Effe
 		const uriOf = (relative: string): string => LspUri.fromPath(join(root, relative), URI_OPTIONS);
 		const open = (relative: string) =>
 			Effect.gen(function* () {
-				const text = yield* Effect.promise(() => readFile(join(root, relative), "utf8"));
+				const text = yield* read(relative);
 				yield* notify(harness.client, "textDocument/didOpen", {
 					textDocument: { uri: uriOf(relative), languageId: "markdown", version: 1, text },
 				});
 			});
+		const loaded = (relativeRoot: string) =>
+			harness.nextNotification(
+				(n) =>
+					n.method === "okfit/bundleChanged" &&
+					(n.params as { rootUri: string; reason: string }).rootUri === uriOf(relativeRoot) &&
+					(n.params as { reason: string }).reason === "revalidated",
+				"20 seconds",
+			);
+		const read = (relative: string) => Effect.promise(() => readFile(join(root, relative), "utf8"));
 		const watch = (...relative: ReadonlyArray<string>) =>
 			notify(harness.client, "workspace/didChangeWatchedFiles", {
 				changes: relative.map((entry) => ({ uri: uriOf(entry), type: 2 })),
@@ -76,5 +89,5 @@ export const makeSetHarnessWith = (options: SetHarnessOptions = {}): Effect.Effe
 		const removeFolder = notify(harness.client, "workspace/didChangeWorkspaceFolders", {
 			event: { added: [], removed: [{ uri: folder, name: "set" }] },
 		});
-		return { ...harness, root, uriOf, open, watch, removeFolder };
+		return { ...harness, root, uriOf, open, loaded, read, watch, removeFolder };
 	});

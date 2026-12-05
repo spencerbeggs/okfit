@@ -20,15 +20,6 @@ const OUTSIDE = "README.md";
 const DISABLED = { textDocument: { codeAction: { disabledSupport: true } } } as const;
 const WHOLE_FILE = { start: { line: 0, character: 0 }, end: { line: 2, character: 0 } };
 
-/** Waits for the first revalidate of the bundle at `relativeRoot`: before it no concept is loaded, so no action can be computed. */
-const loaded = (h: SetHarness, relativeRoot: string) =>
-	h.nextNotification(
-		(n) =>
-			n.method === "okfit/bundleChanged" &&
-			(n.params as { rootUri: string; reason: string }).rootUri === h.uriOf(relativeRoot) &&
-			(n.params as { reason: string }).reason === "revalidated",
-		"20 seconds",
-	);
 const INFRA_ROOT = "mounts/knowledge/infra";
 const API_ROOT = "mounts/notes/api";
 
@@ -61,7 +52,7 @@ describe("a read-only bundle", () => {
 				const counter = { email: 0 };
 				const h = yield* makeSetHarnessWith({ platform: testPlatformCountingIdentity(counter) });
 				yield* h.open(INFRA);
-				yield* loaded(h, INFRA_ROOT);
+				yield* h.loaded(INFRA_ROOT);
 				assert.deepStrictEqual(yield* actionsOf(h, INFRA), []);
 				assert.strictEqual(counter.email, 0);
 			}).pipe(Effect.scoped),
@@ -74,7 +65,7 @@ describe("a read-only bundle", () => {
 			Effect.gen(function* () {
 				const h = yield* makeSetHarnessWith({ clientCapabilities: DISABLED });
 				yield* h.open(INFRA);
-				yield* loaded(h, INFRA_ROOT);
+				yield* h.loaded(INFRA_ROOT);
 				const actions = yield* actionsOf(h, INFRA);
 				assert.isTrue(actions.length > 0);
 				for (const action of actions) {
@@ -93,7 +84,7 @@ describe("a read-only bundle", () => {
 			Effect.gen(function* () {
 				const h = yield* makeSetHarnessWith();
 				yield* h.open(API);
-				yield* loaded(h, API_ROOT);
+				yield* h.loaded(API_ROOT);
 				const actions = yield* actionsOf(h, API);
 				assert.isTrue(actions.some((action) => action.kind === "okfit.status" && action.edit !== undefined));
 			}).pipe(Effect.scoped),
@@ -107,7 +98,7 @@ describe("a read-only bundle", () => {
 				Effect.gen(function* () {
 					const h = yield* makeSetHarnessWith();
 					yield* h.open(INFRA);
-					yield* loaded(h, INFRA_ROOT);
+					yield* h.loaded(INFRA_ROOT);
 					const failure = yield* failureOf(h, command, args(h.uriOf(INFRA)));
 					assert.strictEqual(failure.code, -32803);
 					assert.deepStrictEqual((failure.data as { _tag: string; bundle: string })._tag, "BundleReadOnly");
@@ -140,7 +131,7 @@ describe("a read-only bundle", () => {
 			Effect.gen(function* () {
 				const h = yield* makeSetHarnessWith();
 				yield* h.open(INFRA);
-				yield* loaded(h, INFRA_ROOT);
+				yield* h.loaded(INFRA_ROOT);
 				assert.deepStrictEqual(yield* actionsOf(h, INFRA), []);
 				const config = yield* Effect.promise(() =>
 					import("node:fs/promises").then((fs) => fs.readFile(join(h.root, ".config/okfit.toml"), "utf8")),
@@ -153,13 +144,13 @@ describe("a read-only bundle", () => {
 				yield* h.watch(".config/okfit.toml");
 				yield* Effect.sleep("500 millis");
 				yield* h.open(INFRA);
-				yield* loaded(h, INFRA_ROOT);
+				yield* h.loaded(INFRA_ROOT);
 				assert.isTrue((yield* actionsOf(h, INFRA)).some((action) => action.kind === "okfit.status"));
 				yield* write(config);
 				yield* h.watch(".config/okfit.toml");
 				yield* Effect.sleep("500 millis");
 				yield* h.open(INFRA);
-				yield* loaded(h, INFRA_ROOT);
+				yield* h.loaded(INFRA_ROOT);
 				assert.deepStrictEqual(yield* actionsOf(h, INFRA), []);
 			}).pipe(Effect.scoped),
 		30_000,
@@ -188,7 +179,7 @@ describe("a read-only bundle", () => {
 				yield* h.watch(".config/okfit.toml");
 				yield* Effect.sleep("500 millis");
 				yield* h.open(INFRA);
-				yield* loaded(h, "k-link/infra");
+				yield* h.loaded("k-link/infra");
 				assert.deepStrictEqual(yield* actionsOf(h, INFRA), []);
 			}).pipe(Effect.scoped),
 		30_000,

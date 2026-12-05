@@ -15,18 +15,6 @@ const OWN_ROOT = "okf";
 const BIDI = "‮";
 const TAG = "\u{E0041}";
 
-const loaded = (h: SetHarness, relativeRoot: string) =>
-	h.nextNotification(
-		(n) =>
-			n.method === "okfit/bundleChanged" &&
-			(n.params as { rootUri: string; reason: string }).rootUri === h.uriOf(relativeRoot) &&
-			(n.params as { reason: string }).reason === "revalidated",
-		"20 seconds",
-	);
-
-const readText = (h: SetHarness, relative: string) =>
-	Effect.promise(() => import("node:fs/promises").then((fs) => fs.readFile(`${h.root}/${relative}`, "utf8")));
-
 /** The markdown of a hover answer, or the empty string. */
 const hoverText = (hover: Hover | null): string => {
 	const contents = hover?.contents;
@@ -63,8 +51,8 @@ describe("a mounted bundle's text", () => {
 				const h = yield* makeSetHarnessWith({ fixture: "hostile-mount" });
 				yield* h.open(EVIL);
 				yield* h.open(MINE);
-				yield* loaded(h, OWN_ROOT);
-				const text = yield* readText(h, MINE);
+				yield* h.loaded(OWN_ROOT);
+				const text = yield* h.read(MINE);
 				const hover = yield* hoverAt(h, MINE, positionOf(text, "evil:concepts/evil.md"));
 				const value = hoverText(hover);
 				assertClean(value);
@@ -80,7 +68,7 @@ describe("a mounted bundle's text", () => {
 			Effect.gen(function* () {
 				const h = yield* makeSetHarnessWith({ fixture: "hostile-mount" });
 				yield* h.open(EVIL);
-				yield* loaded(h, EVIL_ROOT);
+				yield* h.loaded(EVIL_ROOT);
 				const symbols = yield* request<ReadonlyArray<SymbolInformation>>(h.client, "workspace/symbol", {
 					query: "evil",
 				});
@@ -106,8 +94,8 @@ describe("a mounted bundle's text", () => {
 			Effect.gen(function* () {
 				const h = yield* makeSetHarnessWith({ fixture: "hostile-mount" });
 				yield* h.open(EVIL);
-				yield* loaded(h, EVIL_ROOT);
-				const text = yield* readText(h, EVIL);
+				yield* h.loaded(EVIL_ROOT);
+				const text = yield* h.read(EVIL);
 				const hover = yield* hoverAt(h, EVIL, positionOf(text, "Decision"));
 				const value = hoverText(hover);
 				assertClean(value);
