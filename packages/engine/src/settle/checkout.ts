@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import type { AtomicFileWriteError } from "@effected/files";
 import { AtomicFile } from "@effected/files";
+import type { CheckoutExpectation } from "@effected/git";
 import { ConflictMarker, Git, GitRef } from "@effected/git";
 import type { Effect as EffectType, Path, PlatformError } from "effect";
 import { Data, Effect, RegExp as EffectRegExp, FileSystem, Option } from "effect";
@@ -144,6 +145,12 @@ interface Snapshot {
 	 * (read after, so it is never older than what the last read compares).
 	 */
 	readonly items: ReadonlyArray<{ readonly rel: string; readonly held: Held; readonly patch: Uint8Array }>;
+	/**
+	 * What the switch holds the work tree to: each carried path with the blob id and mode `git add` would record for what
+	 * was read there (nothing expected where it was absent), and each changed generated file with its id. A path that was
+	 * a directory or unreadable is left out: the kit then carries it, or refuses when the move would write it.
+	 */
+	readonly expected: ReadonlyArray<CheckoutExpectation>;
 	/** The paths `head` tracks. */
 	readonly tracked: ReadonlySet<string>;
 	/** The paths the index holds: a staged new file or a rename target is one, though `head` does not track it. */
@@ -448,6 +455,21 @@ const readStateIn = (job: SettleJob) =>
 		return { head, changed, index, indexed: new Set(entries.map((entry) => entry.path)) };
 	});
 
+/**
+ * What the kit's conditional checkout holds `rel` to: the blob id `git add` would record for what was read there and
+ * its mode, or nothing for an absence. `undefined` for a directory or an unreadable path, which is not named.
+ */
+const expectationFor = (job: SettleJob, rel: string, held: Held) =>
+	Effect.gen(function* () {
+		if (held._tag === "Absent") return { path: rel, oid: Option.none<string>() } satisfies CheckoutExpectation;
+		if (held._tag === "Other") return undefined;
+		const git = yield* Git;
+		const oid = yield* git.hashFile(job.dir, rel).pipe(Effect.orElseSucceed(() => Option.none<string>()));
+		if (Option.isNone(oid)) return undefined;
+		const mode = held._tag === "Link" ? "120000" : held.executable ? "100755" : "100644";
+		return { path: rel, oid, mode } satisfies CheckoutExpectation;
+	});
+
 /** Whether every carried path still holds what the snapshot read there: its bytes, kind, executable bit or link target. */
 const holdsSnapshot = (job: SettleJob, snapshot: Snapshot) =>
 	Effect.forEach(snapshot.items, (item) =>
@@ -472,10 +494,22 @@ const readSnapshot = (job: SettleJob, writable: ReadonlyArray<string>) =>
 			const reads = yield* Effect.forEach(carried, (rel) =>
 				holding(job, rel).pipe(Effect.map((held) => ({ rel, held }))),
 			);
+			const carriedExpectations = yield* Effect.forEach(reads, ({ rel, held }) => expectationFor(job, rel, held));
+			const generatedExpectations = yield* Effect.forEach(
+				first.changed.filter((rel) => !rel.endsWith("/") && isGenerated(rel, writable)),
+				(rel) =>
+					git.hashFile(job.dir, rel).pipe(
+						Effect.map((oid): CheckoutExpectation | undefined => ({ path: rel, oid })),
+						Effect.orElseSucceed(() => undefined),
+					),
+			);
+			const expected = [...carriedExpectations, ...generatedExpectations].filter(
+				(entry): entry is CheckoutExpectation => entry !== undefined,
+			);
 			const items = yield* Effect.forEach(reads, ({ rel, held }) =>
 				git.workTreePatch(job.dir, first.head, { include: [rel] }).pipe(Effect.map((patch) => ({ rel, held, patch }))),
 			);
-			return { ...first, carried, items, tracked } satisfies Snapshot;
+			return { ...first, carried, items, expected, tracked } satisfies Snapshot;
 		}).pipe(inCheckout, Effect.mapError(notBuilt(job, "snapshot")));
 		if (!(yield* holdsSnapshot(job, snapshot))) {
 			return yield* stop("the checkout changed while settle read its edits; nothing moved, run settle again");
@@ -631,7 +665,6 @@ const withBackupNote = (error: Failure): Failure =>
  */
 const assertUnchanged = (job: SettleJob, snapshot: Snapshot, backup: string | undefined) =>
 	Effect.gen(function* () {
-		const fs = yield* FileSystem.FileSystem;
 		const now = yield* readStateIn(job).pipe(
 			Effect.mapError(notBuilt(job, "recheck")),
 			Effect.mapError((error) => (backup === undefined ? error : withBackupNote(error))),
@@ -642,15 +675,22 @@ const assertUnchanged = (job: SettleJob, snapshot: Snapshot, backup: string | un
 			now.index === snapshot.index &&
 			(yield* holdsSnapshot(job, snapshot));
 		if (unchanged) return;
+		return yield* refuseMove(backup, CHANGED_WHILE_BUILDING);
+	});
+
+const CHANGED_WHILE_BUILDING = "the checkout changed while settle built its new state; run settle again";
+
+/** Refuse the move with `message`: nothing was reset, so the backup written for it is removed (or its remaining is said). */
+const refuseMove = (backup: string | undefined, message: string) =>
+	Effect.gen(function* () {
+		const fs = yield* FileSystem.FileSystem;
 		const removed =
 			backup === undefined ||
 			(yield* fs.remove(backup).pipe(
 				Effect.as(true),
 				Effect.orElseSucceed(() => false),
 			));
-		return yield* stop(
-			`the checkout changed while settle built its new state; run settle again${removed ? "" : BACKUP_REMAINS}`,
-		);
+		return yield* stop(`${message}${removed ? "" : BACKUP_REMAINS}`);
 	});
 
 /**
@@ -678,7 +718,7 @@ const partsOf = (
 ): ReadonlyArray<Part> => [
 	...(marked === undefined ? [] : [{ patch: marked.patch, paths: marked.paths, apply: true, expected: undefined }]),
 	...snapshot.items.map(({ rel, held, patch }) => {
-		// Asked of the index, not of HEAD: a forced checkout removes what the index holds that the new tree does not.
+		// Asked of the index, not of HEAD: the switch removes what the index holds that the new tree does not.
 		const leftInPlace = !snapshot.indexed.has(rel) && !target.has(rel);
 		const nothing = held._tag === "Absent" && !target.has(rel);
 		// Only a regular file or an absence can be confirmed; a link or anything else keeps its patch.
@@ -696,7 +736,7 @@ const writeBackup = (job: SettleJob, tip: string, parts: ReadonlyArray<Uint8Arra
 	saveFresh(job, join(settleDirOf(job), backupStem(tip)), concat(parts), "the unsubmitted edits");
 
 /**
- * Step 8, the last read and the switch in one `inCheckout` scope: {@link assertUnchanged}, then a forced checkout by
+ * Step 8, the last read and the switch in one `inCheckout` scope: {@link assertUnchanged}, then a conditional checkout (the kit's `checkoutExpecting`) by
  * object id onto `okf/local` or, with nothing left in flight, the followed branch. The scope's discovery runs before
  * the read, so the checkout is the next spawn after it.
  */
@@ -706,9 +746,21 @@ const switchTo = (job: SettleJob, snapshot: Snapshot, backup: string | undefined
 		yield* Effect.gen(function* () {
 			yield* assertUnchanged(job, snapshot, backup);
 			// The backup stays on a failed switch: a checkout git left half moved still has every edit in it.
+			// The kit compares each named path's blob id inside the one process that rewrites the files, so a write after
+			// the read above is refused (nothing moved) instead of overwritten.
 			yield* git
-				.checkout(job.dir, tip, { force: true, branch: onFollowed ? job.followed : LOCAL_BRANCH })
-				.pipe(Effect.mapError(notBuilt(job, "switch")));
+				.checkoutExpecting(job.dir, tip, snapshot.expected, { branch: onFollowed ? job.followed : LOCAL_BRANCH })
+				.pipe(
+					Effect.catchTags({
+						CheckoutExpectationError: () => refuseMove(backup, CHANGED_WHILE_BUILDING),
+						CheckoutWouldOverwriteError: (error) =>
+							refuseMove(
+								backup,
+								`moving the checkout would overwrite ${printable(error.path)}, which settle cannot carry; move or remove it and run settle again`,
+							),
+					}),
+					Effect.mapError((error) => (error instanceof CheckoutNotBuilt ? error : notBuilt(job, "switch")(error))),
+				);
 		}).pipe(inCheckout);
 		if (onFollowed) {
 			// Best effort: the checkout is on the followed branch either way; a left-over okf/local holds nothing new.
@@ -866,9 +918,15 @@ const resetIndex = (job: SettleJob, tip: string) =>
  *    (confined the same way, a taken name passed over): a run that stops after the switch loses nothing.
  * 8. In one `inCheckout` scope, the last read and the switch: the checkout must still hold the snapshot (`HEAD`, the
  *    list of changes, the index, each path's holding), else the move is refused and the backup removed; a read that fails keeps
- *    the backup and says so. Then a forced checkout of the new commit by object id on `okf/local`, or on the followed
- *    branch when no local commit and no marked entry remain (then `okf/local` is deleted). Hooks, fsmonitor and
- *    repository filters never run.
+ *    the backup and says so. Then the kit's conditional checkout of the new commit by object id on `okf/local`, or on
+ *    the followed branch when no local commit and no marked entry remain (then `okf/local` is deleted): git compares
+ *    every carried path and changed generated file with the blob id and mode the snapshot hashed, inside the one process
+ *    that rewrites the files, so a write after the last read is refused (nothing moved, the backup removed), not lost.
+ *    What remains, as the kit documents it: a write inside that one process between its `lstat` of a path and its write
+ *    of that path (a plain checkout has the same window); a named file deleted after the comparison (the target's
+ *    content is written there: the deletion is lost, no content is); a same-size, same-inode write that restores an
+ *    older mtime within the second of the file's previous ctime; and an ignored file at a path expected absent. Hooks,
+ *    fsmonitor and repository filters never run.
  * 9. The marked entry's patch (none for an entry with no local commit: its edits are working changes already), then
  *    each carried path's patch, applied three-way; a path neither the index nor the new tree holds was left in place
  *    by the switch and is not applied again. One rule decides what leaves the backup: a carried path's patch does only

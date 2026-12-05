@@ -440,7 +440,7 @@ layer(submitPlatform)("rebuildCheckout", (it) => {
 				rebuildCheckout(job, plan(world, { keep: [keep] })).pipe(
 					Effect.updateService(Git, (real) => ({
 						...real,
-						checkout: (cwd, ref) =>
+						checkoutExpecting: (cwd, ref) =>
 							Effect.suspend(() => {
 								asked++;
 								return Effect.fail(
@@ -1341,19 +1341,27 @@ layer(submitPlatform)("rebuildCheckout, the one rule for deleting a backup", (it
 		}),
 	);
 
-	it.effect("the last read before the switch is one spawn from it: its ls-files runs right before the checkout", () =>
-		Effect.gen(function* () {
-			const { world } = yield* landed;
-			yield* world.write("beta/idea.md", NOTE("\n\nBeta mine."));
-			const job = yield* jobFor(world);
-			const [, spawns] = yield* GitFixture.recordSpawns(rebuildCheckout(job, plan(world)));
-			const own = spawns.filter((spawn) => !spawn.child);
-			// The switch is the forced checkout in the checkout itself (the side tree's `checkout -b` is not it).
-			const at = own.findIndex((spawn) => subcommandOf(spawn.argv) === "checkout" && spawn.argv.includes("--force"));
-			assert.isAbove(at, 0, "control: the switch was recorded");
-			const window = own.slice(at - 1, at + 1).map((spawn) => subcommandOf(spawn.argv));
-			assert.deepStrictEqual(window, ["ls-files", "checkout"], "the comparison's last read, then the switch");
-		}),
+	it.effect(
+		"the last read before the switch is one spawn from it: its ls-files runs right before the conditional checkout",
+		() =>
+			Effect.gen(function* () {
+				const { world } = yield* landed;
+				yield* world.write("beta/idea.md", NOTE("\n\nBeta mine."));
+				const job = yield* jobFor(world);
+				const [, spawns] = yield* GitFixture.recordSpawns(rebuildCheckout(job, plan(world)));
+				const own = spawns.filter((spawn) => !spawn.child);
+				// The switch is the kit's conditional checkout: its own `read-tree` is the first spawn that can write the work tree.
+				// Between the comparison's last read and it there is only git's own discovery (`rev-parse`, `config`, `cat-file`).
+				const subs = own.map((spawn) => subcommandOf(spawn.argv));
+				// The member reads the expected tree into a private index first (its first `read-tree`), then switches (its last).
+				const at = subs.lastIndexOf("read-tree", subs.lastIndexOf("read-tree") - 1);
+				assert.isAbove(at, 0, "control: the switch was recorded");
+				assert.isAbove(subs.lastIndexOf("read-tree"), at, "the member's switch follows its first read");
+				assert.isTrue(subs.slice(at).includes("checkout"), "the switch ends in the plain checkout that moves HEAD");
+				let before = at - 1;
+				while (before >= 0 && ["rev-parse", "config", "cat-file"].includes(subs[before] ?? "")) before--;
+				assert.strictEqual(subs[before], "ls-files", "the comparison's last read, then the switch");
+			}),
 	);
 
 	it.effect("a failed last read keeps the backup and says so, with no path", () =>
@@ -1420,6 +1428,39 @@ layer(submitPlatform)("rebuildCheckout, the snapshot's order of reads", (it) => 
 			assert.strictEqual(error._tag, "CheckoutNotBuilt");
 			assert.strictEqual(readIn(world, "beta/idea.md"), NOTE("\n\nLate."));
 			assert.strictEqual(yield* headOf(world), head, "nothing moved");
+		}),
+	);
+
+	it.effect("an edit saved after the last comparison and before the switch is refused by the switch, never lost", () =>
+		Effect.gen(function* () {
+			const { world } = yield* landed;
+			yield* world.write("beta/idea.md", NOTE("\n\nBeta mine."));
+			const job = yield* jobFor(world);
+			const head = yield* headOf(world);
+			let late = false;
+			const error = yield* Effect.flip(
+				rebuildCheckout(job, plan(world)).pipe(
+					Effect.updateService(Git, (real) => ({
+						...real,
+						// The comparison has passed: the agent saves just before the kit's conditional checkout runs.
+						checkoutExpecting: (cwd, ref, expected, options) =>
+							Effect.suspend(() => {
+								if (cwd === job.dir && !late) {
+									late = true;
+									writeFileSync(join(world.checkout, "beta/idea.md"), NOTE("\n\nLate."));
+								}
+								return real.checkoutExpecting(cwd, ref, expected, options);
+							}),
+					})),
+				),
+			);
+			assert.isTrue(late, "control: the edit was saved between the last comparison and the switch");
+			assert.strictEqual(error._tag, "CheckoutNotBuilt");
+			assert.include(error.message, "the checkout changed while settle built its new state");
+			assert.notInclude(error.message, "a backup of its edits remains");
+			assert.strictEqual(readIn(world, "beta/idea.md"), NOTE("\n\nLate."));
+			assert.strictEqual(yield* headOf(world), head, "nothing moved");
+			assert.strictEqual(backupsIn(job.gitDir).length, 0, "the backup of a refused move is removed");
 		}),
 	);
 
