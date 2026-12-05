@@ -130,7 +130,7 @@ describe("no ink or react on the non-interactive path (#231)", () => {
 					nodeArgs: ["--import", TRACER],
 					steps: [{ waitFor: "Attest which concepts?", send: KEYS.esc }],
 				});
-				assert.strictEqual(run.exitCode, 130, run.output);
+				assert.strictEqual(run.exitCode, 130, `exit ${run.exitCode}`);
 				const specifiers = (await readFile(trace, "utf8")).split("\n");
 				assert.ok(
 					specifiers.some((s) => s === "ink" || s.startsWith("ink/")),
@@ -387,7 +387,7 @@ describe.skipIf(!ptyAvailable)("interactive screens under a pty (#231)", () => {
 					env,
 					steps: [{ waitFor: "Attest which concepts?", send: KEYS.esc }],
 				});
-				assert.strictEqual(run.exitCode, 130, run.output);
+				assert.strictEqual(run.exitCode, 130, `exit ${run.exitCode}`);
 				assert.include(
 					run.output,
 					"left out decisions/blocked: generated.at 2026-10-10T00:00:00Z is later than now, and okfit sync will not re-stamp it, because the verification dated 2026-10-09T18:00:00Z would then count without a re-verification; a human must correct generated.at or that verification",
@@ -474,6 +474,50 @@ describe.skipIf(!ptyAvailable)("interactive screens under a pty (#231)", () => {
 	);
 
 	it(
+		"verify picker with a drifted concept draws the kit's aside beside the list in a real terminal, and under it on a narrow one",
+		async () => {
+			const { sandbox, env, files } = await verifyFixture();
+			try {
+				const file = files[0] as string;
+				await initRepo(sandbox.cwd, env);
+				await commit(sandbox.cwd, { message: "scaffold", authoredAt: "2026-10-01T00:00:00+00:00" }, env);
+				const first = await runPty(["verify", "decisions/a", "--human"], { cwd: sandbox.cwd, env, steps: [] });
+				assert.strictEqual(first.exitCode, 0, first.output);
+				await writeFile(file, `${await readFile(file, "utf8")}\nAn edit after the verification.\n`, "utf8");
+				for (const [cols, rows] of [
+					[140, 30],
+					[80, 30],
+				] as const) {
+					const run = await runPty(["verify", "--human", "--dry-run"], {
+						cwd: sandbox.cwd,
+						env,
+						cols,
+						rows,
+						steps: [{ waitFor: /@@ -\d+(,\d+)? \+\d+(,\d+)? @@/, send: KEYS.esc }],
+					});
+					assert.strictEqual(run.exitCode, 130, `exit ${run.exitCode}`);
+					const lines = run.output.split("\n");
+					// The patch is drawn: the kit's pane clipped to the room it was given, not cut or garbled by the real terminal.
+					assert.isTrue(
+						lines.some((line) => /\+An edit after the verification\./.test(line)),
+						`patch ${cols}\n${run.output}`,
+					);
+					const beside = lines.some((line) => /decisions\/a {2}stable {2}drifted.*changed since/.test(line));
+					// Wide: the pane shares the list's rows. Narrow: the same text sits under the list, never on its row.
+					assert.strictEqual(beside, cols >= 100, `${cols} columns\n${run.output}`);
+					assert.isTrue(
+						lines.some((line) => /changed since /.test(line) && (cols >= 100 || line.startsWith("changed since"))),
+						`changed ${cols}\n${run.output}`,
+					);
+				}
+			} finally {
+				await removeSandbox(sandbox);
+			}
+		},
+		TIMEOUT,
+	);
+
+	it(
 		"init wizard: Enter through both screens writes the default config; Esc on screen 2 writes none",
 		async () => {
 			// One registered profile means no profile screen: the wizard asks for the bundle directory and the config location.
@@ -544,7 +588,7 @@ describe.skipIf(!ptyAvailable)("interactive screens under a pty (#231)", () => {
 					rows: 0,
 					steps: [{ waitFor: "Attest which concepts?", send: KEYS.esc }],
 				});
-				assert.strictEqual(run.exitCode, 130, run.output);
+				assert.strictEqual(run.exitCode, 130, `exit ${run.exitCode}`);
 				assert.match(run.output, /^→ ◯ decisions\/a {2}stable$/m);
 				assert.match(run.output, /^↑\/↓ move · space toggle · a toggle section · enter continue · q\/esc cancel$/m);
 				assert.match(run.output, /cancelled; nothing written/);
@@ -575,7 +619,7 @@ describe.skipIf(!ptyAvailable)("interactive screens under a pty (#231)", () => {
 					env: ptyEnv(sandbox),
 					steps: [{ waitFor: "Re-verify which stale concepts?", send: KEYS.esc }],
 				});
-				assert.strictEqual(run.exitCode, 130, run.output);
+				assert.strictEqual(run.exitCode, 130, `exit ${run.exitCode}`);
 				assert.match(run.output, /modules\/core/);
 				assert.match(run.output, /cancelled; nothing written/);
 				assert.strictEqual(await readFile(concept, "utf8"), stamped);
@@ -678,7 +722,7 @@ describe.skipIf(!ptyAvailable)("sync confirm shows the clock warning once (#509)
 					env,
 					steps: [{ waitFor: /Write \d+ file\(s\)\?/, send: KEYS.esc }],
 				});
-				assert.strictEqual(run.exitCode, 130, run.output);
+				assert.strictEqual(run.exitCode, 130, `exit ${run.exitCode}`);
 				assert.strictEqual(occurrences(run.output), 1, run.output);
 				assert.strictEqual(await readFile(decisionFile, "utf8"), before);
 			} finally {

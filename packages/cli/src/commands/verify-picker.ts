@@ -10,7 +10,7 @@ import type {
 	VerifySetPlan,
 } from "@okfit/engine";
 import { loadPreviews, repositoryTrustFor } from "@okfit/engine";
-import { Console, Effect, Path } from "effect";
+import { Console, Effect } from "effect";
 import { bundleHeading } from "../internal/bundle-set.js";
 import { oneLine } from "../render/text.js";
 import { notCurrentReason, refusalLine } from "../render/verify.js";
@@ -58,11 +58,16 @@ export interface PickerRow {
 	readonly id: string;
 }
 
-/** Joins a bundle's name and a concept id into a row key: two bundles may hold the same id. */
-const KEY_SEPARATOR = String.fromCharCode(0);
-
-/** The key of the row for `id` in `entry`. */
-const rowKey = (entry: BundleEntry, id: string): string => `${entry.name}${KEY_SEPARATOR}${id}`;
+/**
+ * How many of a footer's `total` entries the kit's `MultiSelect` draws when `useTerminalSize` reports `rows` rows (one
+ * fewer than the terminal has). The kit gives the
+ * footer a quarter of the rows, one line at least, and a footer that does not fit gives up its last line to a count of
+ * what it left out: all but one of the allowed lines are drawn (none when only one is allowed).
+ */
+export const footerLinesShown = (total: number, rows: number): number => {
+	const allowed = Math.max(1, Math.floor(rows / 4));
+	return total <= allowed ? total : allowed - 1;
+};
 
 /** One compact row: id, status, how many other actors already attested it, then `drifted` (its verification no longer binds) and `stale` markers. */
 export const pickerLabel = (candidate: PickerCandidate): string => {
@@ -83,10 +88,10 @@ const detailOf = (candidate: PickerCandidate): string | undefined => {
 };
 
 /**
- * A bundle's candidates grouped into one section per type, in candidate order. Without `headings` a section is titled
- * by its type alone (the one-bundle picker). With them it is `<type> · <heading>`: the type comes first so a narrow
- * terminal, which cuts a title at its end, still tells two sections of one bundle apart, and the one header the list
- * keeps in view when it scrolls still names the bundle.
+ * A bundle's candidates grouped into one section per type, in candidate order, each titled by its type and scoped to
+ * its bundle by `id` (the bundle's name), so the same concept id in two bundles is two rows. With `headings` each
+ * section also names its bundle as its `group`: the kit draws the heading once above that bundle's sections and again
+ * when it scrolls off the top. Without them (the one-bundle picker) a section is its type alone.
  */
 export const pickerSections = (
 	ready: ReadonlyArray<ReadyPlan>,
@@ -100,11 +105,13 @@ export const pickerSections = (
 			else rows.push(candidate);
 		}
 		return [...byType].map(([type, rows]) => ({
-			title: headings === undefined ? oneLine(type) : `${oneLine(type)} · ${headings[index] ?? ""}`,
+			title: oneLine(type),
+			id: bundle.entry.name,
+			...(headings === undefined ? {} : { group: oneLine(headings[index] ?? "") }),
 			items: rows.map((candidate) => {
 				const detail = detailOf(candidate);
 				return {
-					key: rowKey(bundle.entry, candidate.id),
+					key: candidate.id,
 					label: pickerLabel(candidate),
 					value: { bundle: index, id: candidate.id },
 					...(detail === undefined ? {} : { detail }),
@@ -115,8 +122,8 @@ export const pickerSections = (
 
 /**
  * The list screen over `sections`. A list with no line to pin and no diff to preview is the kit's stock
- * `MultiSelect.screen`, exactly as before there were several bundles. Any other list is this package's screen
- * (`verify-preview.tsx`), the one that can pin lines under the list and draw a diff preview beside it.
+ * `MultiSelect.screen`, exactly as before there were several bundles. Any other list is the same screen with the
+ * footer lines pinned and, when a row is drifted, the highlighted row's diff in its `aside` (`verify-preview.tsx`).
  *
  * @remarks
  * The previews of every `Ready` bundle are read before the first frame, each under its own bundle's repository trust,
@@ -136,14 +143,17 @@ const screenPrompt = (input: {
 		if (input.footer.length === 0 && !input.pane) {
 			return yield* CliUi.prompt(MultiSelect.screen({ message: input.message, sections: input.sections }));
 		}
-		const candidates = new Map<string, PickerCandidate>();
-		const previews = new Map<string, ChangeSince>();
 		const interactive = yield* CliInteractive;
+		const candidates = input.ready.map(
+			(bundle) => new Map(bundle.candidates.map((candidate) => [candidate.id, candidate] as const)),
+		);
+		const previews: Array<ReadonlyMap<string, ChangeSince>> = [];
 		for (const bundle of input.ready) {
-			for (const candidate of bundle.candidates) candidates.set(rowKey(bundle.entry, candidate.id), candidate);
-			if (!input.pane || !interactive) continue;
-			const loaded = yield* loadPreviews(bundle.candidates).pipe(repositoryTrustFor(bundle.entry));
-			for (const [id, preview] of loaded) previews.set(rowKey(bundle.entry, id), preview);
+			previews.push(
+				input.pane && interactive
+					? yield* loadPreviews(bundle.candidates).pipe(repositoryTrustFor(bundle.entry))
+					: new Map(),
+			);
 		}
 		return yield* CliUi.prompt(
 			CliUi.lazy(() =>
@@ -182,7 +192,6 @@ const screenPrompt = (input: {
  */
 export const pickConcepts = <E, R>(input: { readonly set: BundleSet }, source: PickerSource<E, R>) =>
 	Effect.gen(function* () {
-		const path = yield* Path.Path;
 		const plan = yield* source.plan;
 		const ready = plan.bundles.filter((bundle): bundle is ReadyPlan => bundle._tag === "Ready");
 		const refused = plan.bundles.filter(
@@ -190,7 +199,7 @@ export const pickConcepts = <E, R>(input: { readonly set: BundleSet }, source: P
 		);
 		const grouped = ready.length > 1 || refused.length > 0;
 		const headings = ready.map(
-			(bundle) => `${bundleHeading(input.set, bundle.entry, path)}  (verifying as ${oneLine(bundle.by)})`,
+			(bundle) => `${bundleHeading(input.set, bundle.entry)}  (verifying as ${oneLine(bundle.by)})`,
 		);
 
 		for (const bundle of ready) {
@@ -204,7 +213,7 @@ export const pickConcepts = <E, R>(input: { readonly set: BundleSet }, source: P
 		const keys = new Set<string>();
 		for (const bundle of ready) {
 			for (const candidate of bundle.candidates) {
-				const key = rowKey(bundle.entry, candidate.id);
+				const key = JSON.stringify([bundle.entry.name, candidate.id]);
 				if (keys.has(key)) {
 					return yield* Effect.die(
 						new Error(
@@ -219,7 +228,7 @@ export const pickConcepts = <E, R>(input: { readonly set: BundleSet }, source: P
 		const offering = ready.filter((bundle) => bundle.candidates.length > 0);
 		if (offering.length === 0) {
 			for (const bundle of ready) {
-				if (grouped) yield* Console.log(bundleHeading(input.set, bundle.entry, path));
+				if (grouped) yield* Console.log(bundleHeading(input.set, bundle.entry));
 				// Rows that exist but were all left out: the source's "nothing to do" wording would be false.
 				yield* Console.log(
 					oneLine(
@@ -229,13 +238,13 @@ export const pickConcepts = <E, R>(input: { readonly set: BundleSet }, source: P
 					),
 				);
 			}
-			for (const bundle of refused) yield* Console.error(refusalLine(input.set, bundle, path));
+			for (const bundle of refused) yield* Console.error(refusalLine(input.set, bundle));
 			return undefined;
 		}
 
 		const sections = pickerSections(ready, grouped ? headings : undefined);
 		// Refusals come first: a short terminal cuts the footer from its end, and a refusal matters more than an empty bundle.
-		const refusals = refused.map((bundle) => refusalLine(input.set, bundle, path));
+		const refusals = refused.map((bundle) => refusalLine(input.set, bundle));
 		const footer = [
 			...refusals,
 			...ready.flatMap((bundle, index) =>
@@ -277,20 +286,20 @@ export const pickConcepts = <E, R>(input: { readonly set: BundleSet }, source: P
 			0,
 		);
 		const total = picks.length;
-		if (grouped) {
-			// The confirm question is one line the terminal may cut: name every bundle that will be written, in full.
-			for (const { bundle, ids } of chosen) {
-				yield* Console.log(
-					`${bundleHeading(input.set, bundle.entry, path)}: ${ids.length} concept(s) as ${oneLine(bundle.by)}`,
-				);
-			}
-		}
+		// The confirm question is one line the terminal may cut: the screen's detail lines name every bundle that will be
+		// written, in full.
+		const detail = grouped
+			? chosen.map(({ bundle, ids }) =>
+					oneLine(`${bundleHeading(input.set, bundle.entry)}: ${ids.length} concept(s) as ${bundle.by}`),
+				)
+			: [];
 		const answer = yield* CliUi.prompt(
 			Confirm.screen({
 				message: grouped
 					? `Attest ${total} concept(s) in ${chosen.length} bundle(s)?`
 					: `Attest ${total} concept(s) as ${oneLine(chosen[0]?.bundle.by ?? "")}?`,
 				initial: true,
+				...(detail.length === 0 ? {} : { detail }),
 				toggles: drafts > 0 ? [{ key: "promote", label: `promote ${drafts} draft(s) to stable`, value: true }] : [],
 			}),
 		);
