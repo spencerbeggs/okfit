@@ -618,13 +618,20 @@ export const makeSessionRegistry = (
 
 		const sessionAt = (path: string): Effect.Effect<Option.Option<SessionHandle>> =>
 			Effect.map(Ref.get(state), (current) => {
-				for (const entry of current.roots.values()) {
-					const { bundleRoot, entry: bundle } = entry.handle;
-					if (isUnder(bundleRoot, path) || (bundle.realRoot !== undefined && isUnder(bundle.realRoot, path))) {
-						return Option.some(entry.handle);
-					}
-				}
-				return Option.none();
+				// Two folders' sets can place different roots over one file. Which session answers must not depend on which was
+				// built first: the narrowest access wins (a read-only bundle's file never gets a writable session), then the
+				// deepest root.
+				const holding = [...current.roots.values()]
+					.map((entry) => entry.handle)
+					.filter(
+						({ bundleRoot, entry }) =>
+							isUnder(bundleRoot, path) || (entry.realRoot !== undefined && isUnder(entry.realRoot, path)),
+					)
+					.sort(
+						(a, b) =>
+							Number(b.access === "read") - Number(a.access === "read") || b.bundleRoot.length - a.bundleRoot.length,
+					);
+				return Option.fromNullishOr(holding[0]);
 			});
 
 		const refreshFolder: SessionRegistryShape["refreshFolder"] = (folder, refreshOptions) =>

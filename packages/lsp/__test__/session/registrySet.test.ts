@@ -164,4 +164,31 @@ describe("SessionRegistry over a bundle set", () => {
 			assert.strictEqual(resolves.length, before);
 		}).pipe(Effect.scoped, Effect.provide(platform)),
 	);
+
+	// Two workspace folders whose sets place different roots over one file: /p serves the read-only bundle
+	// /p/k/infra, and /p/k (a folder opened on the checkout itself) serves the whole checkout as a read-write bundle.
+	for (const order of [
+		["/p", "/p/k"],
+		["/p/k", "/p"],
+	] as const) {
+		it.effect(
+			`sessionAt gives a file in a read-only bundle the read-only session, whichever folder warmed first (${order.join(", ")})`,
+			() =>
+				Effect.gen(function* () {
+					const readOnly = presentEntry("infra", "/p/k/infra", "read");
+					const whole = presentEntry("k", "/p/k", "read-write");
+					const { registry } = yield* makeRegistry(
+						new Map([
+							["/p", resolved(setOf([readOnly]))],
+							["/p/k", resolved(setOf([whole], "k"))],
+						]),
+					);
+					yield* registry.setFolders(["/p", "/p/k"]);
+					for (const folder of order) yield* registry.warm(folder);
+					const found = Option.getOrThrow(yield* registry.sessionAt("/p/k/infra/x.md"));
+					assert.strictEqual(found.access, "read");
+					assert.strictEqual(found.name, "infra");
+				}).pipe(Effect.scoped, Effect.provide(platform)),
+		);
+	}
 });
