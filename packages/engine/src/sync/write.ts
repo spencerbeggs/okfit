@@ -63,10 +63,10 @@ export const readOptionalOrSkip = (root: string, target: string) =>
 				readonly newline: Newline;
 			};
 		}),
-		Effect.catchTag("AtomicFileReadError", ({ operation, cause }) => {
+		Effect.catchTag("AtomicFileReadError", (error) => {
+			const { cause } = error;
 			const absent = cause.reason._tag === "NotFound";
-			const refused =
-				operation === "confine" && cause.reason._tag === "PermissionDenied" && cause.reason.module === "AtomicFile";
+			const refused = error.isConfinementRefusal;
 			if (!absent && !refused) return Effect.fail(cause);
 			// Ask where the path stands now, after the failure so a swap during the read keeps its answer: a place under
 			// the real root (`Absent`, or `Confined` once the file appeared) is absent or changed; a location outside it,

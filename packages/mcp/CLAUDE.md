@@ -239,6 +239,10 @@ Classified by filename suffix, as the root `vitest.config.ts` already does:
 - `.test.ts` — in-process against `Stdio.layerTest`, no child process;
   `__test__/utils/harness.ts` wraps `@effected/mcp-kit/testing`'s
   `McpHarness` rather than hand-porting the request/response plumbing.
+  A count of what the server sent on its own (`list_changed`) is the harness's
+  `receivedCount(method)`: cumulative since the harness was made, so assert running
+  totals, and keep a control beside every "exactly one" or "none" (it sees what the
+  server had queued, not work it starts later by itself).
 - `.e2e.test.ts` — spawns the real built bin,
   `dist/prod/npm/pkg/bin/okfit-mcp.js` (under `e2e/utils/bins.ts`'s
   `TSX_IMPORT`, since its siblings load from source), through `@effected/mcp-kit/testing`'s

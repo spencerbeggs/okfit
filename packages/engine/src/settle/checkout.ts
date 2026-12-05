@@ -238,8 +238,7 @@ const holdsExactly = (now: Held, expected: Held): boolean =>
 
 /** Whether a save failed because the confinement refused it (a link, or a file where a directory goes). */
 const refusedByConfinement = (error: AtomicFileWriteError | PlatformError.PlatformError): boolean => {
-	const cause = error._tag === "AtomicFileWriteError" ? error.cause : error;
-	return cause.reason._tag === "PermissionDenied" && cause.reason.module === "AtomicFile";
+	return error._tag === "AtomicFileWriteError" ? error.isConfinementRefusal : AtomicFile.isConfinementRefusal(error);
 };
 
 /** A save's failure as okfit's own text: why, never the path. */

@@ -240,9 +240,6 @@ export const declareCheckoutText = (
 	}
 };
 
-const isRefusal = (error: PlatformError.PlatformError): boolean =>
-	error.reason._tag === "PermissionDenied" && error.reason.module === "AtomicFile";
-
 /** A confined read or write refused the file: it is a symbolic link (anything above it that is a link is followed). */
 const linkRefusal = (file: string) =>
 	refused(
@@ -345,7 +342,7 @@ export const declareCheckout = Effect.fn("Checkouts.declare")(function* <E = nev
 						> =>
 							error.cause.reason._tag === "NotFound"
 								? Effect.fail(new CheckoutConfigGoneError({ path: lockFile }))
-								: error.operation === "confine" && isRefusal(error.cause)
+								: error.isConfinementRefusal
 									? Effect.fail(linkRefusal(lockFile))
 									: ioError(lockFile, "read", error.cause),
 					),
@@ -386,7 +383,7 @@ export const declareCheckout = Effect.fn("Checkouts.declare")(function* <E = nev
 			AtomicFileLockConflictError: (error) =>
 				Effect.fail(new CheckoutConfigLockedError({ path: input.file, lock: error.lock })),
 			AtomicFileStepError: (error) =>
-				isRefusal(error.cause)
+				error.isConfinementRefusal
 					? Effect.fail(
 							error.operation === "lock"
 								? new CheckoutConfigLockedError({ path: input.file, lock })

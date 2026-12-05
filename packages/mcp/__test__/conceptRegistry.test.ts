@@ -7,7 +7,6 @@ import { Deferred, Effect, Layer } from "effect";
 import { ConceptRegistry, conceptRegistryLayer } from "../src/index.js";
 import { copyFixtureProject } from "./utils/fixtureProject.js";
 import { PlatformLayer } from "./utils/harness.js";
-import { listChangedCount } from "./utils/listChanged.js";
 
 /** A server whose only resources are the concept registry's, and the registry itself for reconciles made outside a request. */
 const serve = (root: string) =>
@@ -42,34 +41,25 @@ describe("conceptRegistryLayer", () => {
 			// Two reconciles of the same bundle together: one registration per concept, never two.
 			yield* Effect.all([registry.reconcile(full), registry.reconcile(full)], { concurrency: "unbounded" });
 			assert.deepStrictEqual(yield* listed, everyUri);
-			assert.isAbove(
-				yield* listChangedCount({ awaitOutboundMethod: harness.awaitOutboundMethod, ping: harness.request("ping") }),
-				0,
-			);
+			// The harness counts cumulatively since it was made: each assertion below is a running total.
+			const announced = harness.receivedCount("notifications/resources/list_changed");
+			const afterFirst = yield* announced;
+			assert.isAbove(afterFirst, 0, "control: the registrations announced, so the counter sees a real notification");
 
 			// A bundle that lost concepts drops them from the list; the kept ones stay.
 			yield* registry.reconcile(subset);
 			assert.deepStrictEqual(yield* listed, subsetUris);
-			assert.strictEqual(
-				yield* listChangedCount({ awaitOutboundMethod: harness.awaitOutboundMethod, ping: harness.request("ping") }),
-				1,
-			);
+			assert.strictEqual(yield* announced, afterFirst + 1, "a list that shrank is one announcement");
 
 			// The same bundle again changes nothing, and announces nothing.
 			yield* registry.reconcile(subset);
 			assert.deepStrictEqual(yield* listed, subsetUris);
-			assert.strictEqual(
-				yield* listChangedCount({ awaitOutboundMethod: harness.awaitOutboundMethod, ping: harness.request("ping") }),
-				0,
-			);
+			assert.strictEqual(yield* announced, afterFirst + 1, "the same bundle again announces nothing more");
 
 			// The concepts come back.
 			yield* registry.reconcile(full);
 			assert.deepStrictEqual(yield* listed, everyUri);
-			assert.strictEqual(
-				yield* listChangedCount({ awaitOutboundMethod: harness.awaitOutboundMethod, ping: harness.request("ping") }),
-				1,
-			);
+			assert.strictEqual(yield* announced, afterFirst + 2, "the concepts coming back is one more announcement");
 		}).pipe(Effect.scoped, Effect.provide(PlatformLayer), Effect.orDie),
 	);
 });

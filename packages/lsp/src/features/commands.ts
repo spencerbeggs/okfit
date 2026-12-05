@@ -299,10 +299,10 @@ const handleApplyMigrationFix = (
 		// is sorted by what stands at the path now.
 		if (Option.isNone(current)) {
 			const onDisk = yield* AtomicFile.readText(path.value, { confineTo: handle.bundleRoot }).pipe(
-				Effect.catchTag("AtomicFileReadError", ({ operation, cause }) =>
-					operation === "confine" && cause.reason._tag === "PermissionDenied" && cause.reason.module === "AtomicFile"
+				Effect.catchTag("AtomicFileReadError", (error) =>
+					error.isConfinementRefusal
 						? refusedReadReason(handle.bundleRoot, relative).pipe(Effect.flatMap((message) => failWith(message)))
-						: failWith(cause.message),
+						: failWith(error.cause.message),
 				),
 			);
 			if (withoutBom(onDisk.text) !== edit.before) {

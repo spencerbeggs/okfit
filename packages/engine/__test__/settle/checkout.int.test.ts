@@ -366,6 +366,11 @@ layer(submitPlatform)("rebuildCheckout", (it) => {
 			);
 			assert.strictEqual(error._tag, "CheckoutNotBuilt");
 			assert.notInclude(error.message, world.checkout, "no absolute checkout path");
+			// `isConfinementRefusal` is false for a file where the directory goes: the plain wording, not the link one.
+			assert.strictEqual(
+				error.message,
+				"the withdrawn change could not be saved under the git directory's okfit-settle",
+			);
 			assert.deepStrictEqual(yield* checkoutState(world), before);
 			yield* clean(world);
 		}),
@@ -385,6 +390,11 @@ layer(submitPlatform)("rebuildCheckout", (it) => {
 				rebuildCheckout(job, plan(world, { withdraw: Option.some({ entry: closed, patchPath }) })),
 			);
 			assert.strictEqual(error._tag, "CheckoutNotBuilt");
+			// The confinement's refusal of the link is worded as one.
+			assert.strictEqual(
+				error.message,
+				"the withdrawn change could not be saved: the git directory's okfit-settle, or an entry in it, is a symbolic link or not a directory",
+			);
 			assert.deepStrictEqual(execFileSync("ls", [outside], { encoding: "utf8" }), "");
 			assert.deepStrictEqual(yield* checkoutState(world), before);
 		}),
