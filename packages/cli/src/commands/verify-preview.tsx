@@ -40,10 +40,12 @@ export interface PreviewScreenOptions {
  * an escape sequence as a `<U+XXXX>` marker (painted as a warning), where removing it would draw a tampered line and
  * the original alike. The patch is split here at LF only and every CR stays where it was, so the kit reads the same
  * line ends this count does (a CR directly before an LF is the end of a CRLF line, any other CR is marked), and the
- * line count and the cap see the lines the screen draws. The `+`, `-` and space prefix and the indentation stay.
+ * line count and the cap see the lines the screen draws. The patch's final break is stripped as `\n` alone: stripping
+ * `\r?\n` would take the CR of a CRLF line end and leave the last line's own CR at the very end of the text, where the
+ * kit drops one trailing CR unseen. The `+`, `-` and space prefix and the indentation stay.
  */
 const hunksOf = (patch: string): ReadonlyArray<string> => {
-	const lines = patch.replace(/\r?\n$/, "").split("\n");
+	const lines = patch.replace(/\n$/, "").split("\n");
 	const first = lines.findIndex((line) => line.startsWith("@@"));
 	return first === -1 ? (patch.length === 0 ? [] : lines) : lines.slice(first);
 };

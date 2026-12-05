@@ -1272,46 +1272,105 @@ describe("pickConcepts: footer, small terminals and hostile diffs", () => {
 			),
 	);
 
-	it.effect("a confirm whose summary a short terminal cuts prints the cut lines on stderr before it resolves", () =>
+	/** Six bundles with one row each, picked and submitted: the confirm screen's session, its frame and the fiber. */
+	const startConfirm = (names: ReadonlyArray<string>, rows: number) =>
+		Effect.gen(function* () {
+			const entries = names.map((name) => bundleEntry(`/work/${name}`, name));
+			const { session, fiber } = yield* startPlan(
+				entries.map((entry) => ready(entry, [candidate("x")])),
+				entries,
+				{ columns: 100, rows },
+			);
+			const list = yield* session.next({ contains: "Attest which concepts?" });
+			// One row per bundle: pick each, the highlight stepping over the bundle headings.
+			yield* list.press(...names.flatMap(() => ["space", "down"] as const), "enter");
+			const confirm = yield* session.next({ contains: `concept(s) in ${names.length} bundle(s)?` });
+			return { session, fiber, confirm };
+		});
+
+	const summaryLine = (name: string) => `bundle ${name} (${name}): 1 concept(s) as human:ada`;
+
+	it.effect("a confirm whose summary a short terminal cuts scrolls it, and yes waits for its last line", () =>
+		Effect.scoped(
+			Effect.gen(function* () {
+				const names = ["b1", "b2", "b3", "b4", "b5", "b6"];
+				const { session, fiber, confirm } = yield* startConfirm(names, 8);
+				const first = yield* confirm.plainFrame;
+				// Control: the summary is cut, so the last bundle's line is not on screen yet.
+				assert.include(first, summaryLine("b1"));
+				assert.notInclude(first, summaryLine("b6"));
+				// A premature yes does nothing, now or later.
+				yield* confirm.press({ char: "y" });
+				assert.isUndefined(fiber.pollUnsafe());
+				// Page to the end: the last line is drawn and yes is available.
+				let frame = first;
+				for (let page = 0; page < 6 && !frame.includes(summaryLine("b6")); page++) {
+					yield* confirm.press({ char: "d" });
+					frame = yield* confirm.plainFrame;
+				}
+				assert.include(frame, summaryLine("b6"));
+				yield* confirm.press({ char: "y" }, "enter");
+				const picked = yield* Fiber.join(fiber);
+				assert.deepStrictEqual(
+					picked?.bundles.map((bundle) => bundle.entry.name),
+					names,
+				);
+				// The summary is shown on the screen, never printed after the answer: stderr and stdout stay empty.
+				assert.strictEqual(yield* session.stderr, "");
+				assert.strictEqual(yield* session.stdout, "");
+			}),
+		),
+	);
+
+	it.effect(
+		"enter on a locked confirm answers no and writes nothing; the question is no until the last line is drawn",
+		() =>
+			Effect.scoped(
+				Effect.gen(function* () {
+					const names = ["b1", "b2", "b3", "b4", "b5", "b6"];
+					const { session, fiber, confirm } = yield* startConfirm(names, 8);
+					// Control: the screen is locked, and says which line must be shown.
+					assert.include(yield* confirm.plainFrame, "yes after line 6 is shown");
+					yield* confirm.press("enter");
+					const exit = yield* Fiber.await(fiber);
+					assert.isTrue(Exit.isFailure(exit));
+					assert.strictEqual(yield* session.stderr, "");
+					assert.strictEqual(yield* session.stdout, "");
+				}),
+			),
+	);
+
+	it.effect("a summary that fits is drawn whole and confirmed at once, at every height that fits it", () =>
 		Effect.gen(function* () {
 			const names = ["b1", "b2", "b3", "b4", "b5", "b6"];
-			const line = (name: string) => `bundle ${name} (${name}): 1 concept(s) as human:ada`;
 			let cut = 0;
 			for (const rows of [6, 8, 10, 14, 40]) {
 				yield* Effect.scoped(
 					Effect.gen(function* () {
-						const entries = names.map((name) => bundleEntry(`/work/${name}`, name));
-						const { session, fiber } = yield* startPlan(
-							entries.map((entry) => ready(entry, [candidate("x")])),
-							entries,
-							{ columns: 100, rows },
-						);
-						const list = yield* session.next({ contains: "Attest which concepts?" });
-						// One row per bundle: pick each, the highlight stepping over the bundle headings.
-						yield* list.press(...names.flatMap(() => ["space", "down"] as const), "enter");
-						const confirm = yield* session.next({ contains: "concept(s) in 6 bundle(s)?" });
+						const { session, fiber, confirm } = yield* startConfirm(names, rows);
 						const frame = yield* confirm.plainFrame;
 						const { shown, more } = Confirm.detailFit(names.length, rows - 1);
-						assert.deepStrictEqual(
-							names.filter((name) => frame.includes(line(name))),
-							names.slice(0, shown),
-							`${rows} rows`,
-						);
-						// Nothing is written until the picker resolves, and the cut lines are said before that.
-						yield* confirm.press("enter");
-						const picked = yield* Fiber.join(fiber);
-						assert.deepStrictEqual(
-							picked?.bundles.map((bundle) => bundle.entry.name),
-							names,
-						);
-						assert.deepStrictEqual(
-							(yield* session.stderr).split("\n").filter((text) => text !== ""),
-							names.slice(shown).map(line),
-							`${rows} rows`,
-						);
-						// The summary is for the person at the screen: never on stdout, where results go.
+						if (more === 0) {
+							assert.deepStrictEqual(
+								names.filter((name) => frame.includes(summaryLine(name))),
+								names,
+								`${rows} rows`,
+							);
+							yield* confirm.press("enter");
+							const picked = yield* Fiber.join(fiber);
+							assert.deepStrictEqual(
+								picked?.bundles.map((bundle) => bundle.entry.name),
+								names,
+							);
+						} else {
+							cut++;
+							assert.isBelow(shown, names.length);
+							assert.notInclude(frame, summaryLine("b6"), `${rows} rows`);
+							yield* confirm.press("enter");
+							assert.isTrue(Exit.isFailure(yield* Fiber.await(fiber)), `${rows} rows`);
+						}
+						assert.strictEqual(yield* session.stderr, "");
 						assert.strictEqual(yield* session.stdout, "");
-						if (more > 0) cut++;
 					}),
 				);
 			}
@@ -1509,6 +1568,24 @@ describe("pickConcepts: footer, small terminals and hostile diffs", () => {
 				// The kit's own colour sequences are the only ESCs in the raw frame; none is the patch's.
 				assert.notInclude(raw, `added${String.fromCodePoint(0x1b)}[31m`);
 			}),
+		);
+
+		it.effect(
+			"shows the CR that ends a changed line's own content before its CRLF, and none of a plain CRLF line",
+			() =>
+				paneFor(`own${"\r"}${"\r"}`, (frame) => {
+					// The line is `own\r\r\n`: the second CR is the line end, the first is the line's own and is marked.
+					assert.isTrue(
+						frame.split("\n").some((line) => line.includes("+own<U+000D>") && !line.includes("<U+000D><U+000D>")),
+					);
+				}).pipe(
+					Effect.andThen(
+						paneFor(`plain${"\r"}`, (frame) => {
+							assert.isTrue(frame.split("\n").some((line) => line.includes("+plain")));
+							assert.notInclude(frame, "<U+000D>");
+						}),
+					),
+				),
 		);
 
 		it.effect("shows a no-break space edit as <U+00A0> on the + line", () =>
