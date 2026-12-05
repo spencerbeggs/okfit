@@ -1,7 +1,7 @@
 import { CliExit } from "@effected/cli-kit";
 import { Git } from "@effected/git";
 import type { LoadedBundle } from "@okfit/core";
-import { Bundle } from "@okfit/core";
+import { Bundle, ConceptId } from "@okfit/core";
 import type {
 	BundleEntry,
 	BundleSet,
@@ -19,15 +19,18 @@ import {
 	loadSet,
 	readOnlySource,
 	resolveBundleSet,
+	resolveDocumentPath,
 	resolveProjectConfig,
 	selectBundles,
 	setDiagnostics,
 	setLevelFindings,
 	writableOf,
 } from "@okfit/engine";
+import { PUBLICATION_TYPE } from "@okfit/profiles";
 import type { PlatformError } from "effect";
-import { Console, Effect, FileSystem, Option, Path } from "effect";
+import { Console, Effect, FileSystem, Option, Path, Result } from "effect";
 import { displayRoot, line } from "../render/human.js";
+import { oneLine } from "../render/text.js";
 import { scopeTo } from "./scope.js";
 import { ValidateUsageError } from "./validate-usage.js";
 
@@ -385,6 +388,102 @@ export const soleBundle = (project: ProjectSet, what: string, cwd: string) =>
 				// `Unknown` cannot happen: `selectBundles` already refused a name the set does not hold.
 				return yield* noneAvailable(project, cwd, "to act on");
 		}
+	});
+
+/** The usage error for a `--bundle` that names a bundle which is not present. */
+const notMountedHere = (named: BundleEntry) =>
+	usage(`bundle "${oneLine(named.name)}" is not mounted here (${named.state})`);
+
+/**
+ * The bundles a command with no target acts on: the one `--bundle` names, which must be present, or every present
+ * bundle of the selection, read-only ones included (a writer splits them off with {@link writablePresent}).
+ *
+ * @remarks
+ * A bundle that is not mounted or invalid is never returned: the command reports it with {@link unavailableLines}.
+ * With none present it is the usage error {@link noneAvailable} gives.
+ */
+export const actingBundles = (project: ProjectSet, cwd: string) =>
+	Effect.gen(function* () {
+		const named = project.named ? project.selected[0] : undefined;
+		if (named !== undefined) {
+			if (named.state !== "present") return yield* notMountedHere(named);
+			return [named];
+		}
+		const present = presentOf(project.selected);
+		if (present.length === 0) return yield* noneAvailable(project, cwd, "to act on");
+		return present;
+	});
+
+/**
+ * The bundle that holds the Publication `id` names: the one `--bundle` names, else the one present bundle whose concept
+ * at `id` has type `Publication`.
+ *
+ * @remarks
+ * A concept of another type at that id does not make its bundle a holder. A bundle that cannot be loaded is not a
+ * holder either; when no bundle holds the id, the error says which could not be read.
+ */
+export const publicationHolder = (project: ProjectSet, id: string, cwd: string) =>
+	Effect.gen(function* () {
+		const named = project.named ? project.selected[0] : undefined;
+		if (named !== undefined) {
+			if (named.state !== "present") return yield* notMountedHere(named);
+			return named;
+		}
+		const candidates = presentOf(project.selected);
+		if (candidates.length === 0) return yield* noneAvailable(project, cwd, "to find the publication in");
+		const key = ConceptId.normalize(id);
+		const holders: Array<BundleEntry> = [];
+		const unreadable: Array<string> = [];
+		for (const entry of candidates) {
+			const loaded = yield* Effect.result(Bundle.load({ root: entry.root }));
+			if (Result.isFailure(loaded)) {
+				unreadable.push(oneLine(entry.name));
+				continue;
+			}
+			const concept = Option.isSome(key) ? loaded.success.concepts.get(key.value) : undefined;
+			if (concept?.frontmatter.type === PUBLICATION_TYPE) holders.push(entry);
+		}
+		const [holder] = holders;
+		if (holder !== undefined && holders.length === 1) return holder;
+		if (holders.length > 1) {
+			return yield* usage(
+				`${id} is held by bundles ${holders.map((h) => oneLine(h.name)).join(", ")}; name one with --bundle`,
+			);
+		}
+		return yield* usage(
+			`${id} is held by no bundle${unreadable.length === 0 ? "" : ` (could not read bundle ${unreadable.join(", ")})`}`,
+		);
+	});
+
+/**
+ * The bundle a `--document` path belongs to: the one `--bundle` names, else the one acting bundle that has a file at
+ * `<root>/<documentPath>`.
+ *
+ * @remarks
+ * `documentPath` is bundle-relative text, so it cannot name a bundle by itself. None or several matches is a usage
+ * error that asks for `--bundle`. A path that is not a plain relative path inside a bundle (absolute, a backslash, a
+ * `..` that leaves it) matches nothing; the document overlay reports the path itself once a bundle is named.
+ */
+export const documentBundle = (project: ProjectSet, documentPath: string, cwd: string) =>
+	Effect.gen(function* () {
+		const acting = yield* actingBundles(project, cwd);
+		const [first] = acting;
+		if (project.named && first !== undefined) return first;
+		const fs = yield* FileSystem.FileSystem;
+		const path = yield* Path.Path;
+		const matches: Array<BundleEntry> = [];
+		for (const entry of acting) {
+			const resolved = resolveDocumentPath(path, entry.root, documentPath);
+			if (Result.isFailure(resolved)) continue;
+			if (yield* fs.exists(resolved.success).pipe(Effect.orElseSucceed(() => false))) matches.push(entry);
+		}
+		const [match] = matches;
+		if (match !== undefined && matches.length === 1) return match;
+		return yield* usage(
+			`--document ${documentPath} matches ${
+				matches.length === 0 ? "no bundle" : `bundles ${matches.map((m) => oneLine(m.name)).join(", ")}`
+			}; name one with --bundle`,
+		);
 	});
 
 /**
