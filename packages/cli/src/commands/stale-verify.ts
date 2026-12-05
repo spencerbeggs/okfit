@@ -31,7 +31,7 @@ export const reverifyStale = (options: {
 	Effect.gen(function* () {
 		const { bundleRoot, projectRoot, config } = options;
 		const picked = yield* pickConcepts(
-			{ set: options.set, at: options.at, now: options.now },
+			{ set: options.set },
 			{
 				plan: readyPlan(
 					options.entry,

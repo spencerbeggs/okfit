@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { Git } from "@effected/git";
+import { UntrustedText } from "@effected/kit";
 import type { Access, ActorPattern, BundleLoadError } from "@okfit/core";
 import { Bundle, OkfitConfig } from "@okfit/core";
 import type { BundleEntry, BundleSet } from "@okfit/engine";
@@ -153,20 +154,47 @@ export const unverifiedSource = (
 	message: "Attest which concepts?",
 });
 
-/** Text a mounted bundle could carry: an escape sequence, a bidi override, a line break and a Unicode line separator. */
-export const HOSTILE = `evil${String.fromCharCode(0x1b)}[31m${String.fromCodePoint(0x202e)}\nforged${String.fromCharCode(0x2028)}second`;
+/**
+ * Text a mounted bundle could carry, one of each kind the kit's `UntrustedText` removes or turns into a space: an
+ * escape sequence, a bidi override and isolate, a TAG character, a byte order mark, a word joiner, a zero-width space,
+ * a wide space, a line break and a Unicode line separator.
+ */
+export const HOSTILE = [
+	"evil",
+	String.fromCharCode(0x1b),
+	"[31m",
+	String.fromCodePoint(0x202e),
+	String.fromCodePoint(0xe0041),
+	String.fromCodePoint(0x2066),
+	String.fromCodePoint(0xfeff),
+	String.fromCodePoint(0x2060),
+	String.fromCodePoint(0x200b),
+	String.fromCodePoint(0x3000),
+	"\nforged",
+	String.fromCodePoint(0x2028),
+	"second",
+].join("");
 
-/** No escape or other control character, bidi override, or line separator survives in `text` (a newline ends a line, so none is left). */
+/** The characters of {@link HOSTILE} that are not letters, as code points. */
+export const HOSTILE_CODE_POINTS: ReadonlyArray<number> = [
+	0x1b, 0x202e, 0xe0041, 0x2066, 0xfeff, 0x2060, 0x200b, 0x3000, 0x0a, 0x2028,
+];
+
+/**
+ * No character the kit's `UntrustedText` removes or turns into a space survives in `text`: no control, line break,
+ * bidi control, TAG, invisible or blank-filler character, and no white space but an ASCII space.
+ */
 export const isCleanLine = (text: string): boolean =>
 	[...text].every((char) => {
 		const code = char.codePointAt(0) ?? 0;
 		return (
-			code > 0x1f &&
-			code !== 0x7f &&
-			!(code >= 0x80 && code <= 0x9f) &&
-			!(code >= 0x200b && code <= 0x200f) &&
-			!(code >= 0x2028 && code <= 0x202e) &&
-			!(code >= 0x2066 && code <= 0x2069)
+			!UntrustedText.isControl(code) &&
+			!UntrustedText.isLineBreak(code) &&
+			!UntrustedText.isBidiControl(code) &&
+			!UntrustedText.isTag(code) &&
+			!UntrustedText.isInvisible(code) &&
+			!UntrustedText.isBlankFiller(code) &&
+			(char === " " || !/\s/u.test(char))
 		);
 	});
 

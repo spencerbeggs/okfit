@@ -1,6 +1,6 @@
 import { Cancelled, CliInteractive } from "@effected/cli-kit";
 import type { MultiSelectSection } from "@effected/cli-kit/ui";
-import { CliUi, Confirm } from "@effected/cli-kit/ui";
+import { CliUi, Confirm, MultiSelect } from "@effected/cli-kit/ui";
 import type {
 	BundleEntry,
 	BundleSet,
@@ -10,7 +10,6 @@ import type {
 	VerifySetPlan,
 } from "@okfit/engine";
 import { loadPreviews, repositoryTrustFor } from "@okfit/engine";
-import type { DateTime } from "effect";
 import { Console, Effect, Path } from "effect";
 import { bundleHeading } from "../internal/bundle-set.js";
 import { oneLine } from "../render/text.js";
@@ -94,9 +93,10 @@ const detailOf = (candidate: PickerCandidate): string | undefined => {
 };
 
 /**
- * A bundle's candidates grouped into one section per type, in candidate order. `heading` is the section title's
- * prefix: without it a section is titled by its type alone (the one-bundle picker), with it
- * `<heading> · <type>`, so the one header the list keeps in view when it scrolls still names the bundle.
+ * A bundle's candidates grouped into one section per type, in candidate order. Without `headings` a section is titled
+ * by its type alone (the one-bundle picker). With them it is `<type> · <heading>`: the type comes first so a narrow
+ * terminal, which cuts a title at its end, still tells two sections of one bundle apart, and the one header the list
+ * keeps in view when it scrolls still names the bundle.
  */
 export const pickerSections = (
 	ready: ReadonlyArray<ReadyPlan>,
@@ -110,7 +110,7 @@ export const pickerSections = (
 			else rows.push(candidate);
 		}
 		return [...byType].map(([type, rows]) => ({
-			title: headings === undefined ? oneLine(type) : `${headings[index] ?? ""} · ${oneLine(type)}`,
+			title: headings === undefined ? oneLine(type) : `${oneLine(type)} · ${headings[index] ?? ""}`,
 			items: rows.map((candidate) => {
 				const detail = detailOf(candidate);
 				return {
@@ -124,11 +124,15 @@ export const pickerSections = (
 	});
 
 /**
- * The picker screen over `sections`. It is the one screen that can pin lines under the list and draw a diff preview
- * beside it, so it serves a list with a drifted row or with lines to pin; any other list is the kit's stock one. The
- * previews are read before the screen mounts (git runs no process while a frame is drawn), each under its own
- * bundle's repository trust, and only when the run is interactive, since otherwise the prompt fails `NotInteractive`
- * without mounting. The screen's module, and with it React and Ink, loads only when it mounts.
+ * The list screen over `sections`. A list with no line to pin and no diff to preview is the kit's stock
+ * `MultiSelect.screen`, exactly as before there were several bundles. Any other list is this package's screen
+ * (`verify-preview.tsx`), the one that can pin lines under the list and draw a diff preview beside it.
+ *
+ * @remarks
+ * The previews of every `Ready` bundle are read before the first frame, each under its own bundle's repository trust,
+ * and only when the run is interactive, since otherwise the prompt fails `NotInteractive` without mounting. They are
+ * not loaded as the highlight moves: git runs no process while a frame is drawn, and loading on demand needs live
+ * plumbing this screen does not have. The screen's module, and with it React and Ink, loads only when it mounts.
  */
 const screenPrompt = (input: {
 	readonly message: string;
@@ -136,8 +140,12 @@ const screenPrompt = (input: {
 	readonly ready: ReadonlyArray<ReadyPlan>;
 	readonly footer: ReadonlyArray<string>;
 	readonly pane: boolean;
+	readonly onFooterShown: (lines: number) => void;
 }) =>
 	Effect.gen(function* () {
+		if (input.footer.length === 0 && !input.pane) {
+			return yield* CliUi.prompt(MultiSelect.screen({ message: input.message, sections: input.sections }));
+		}
 		const candidates = new Map<string, PickerCandidate>();
 		const previews = new Map<string, ChangeSince>();
 		const interactive = yield* CliInteractive;
@@ -157,6 +165,7 @@ const screenPrompt = (input: {
 						previews,
 						footer: input.footer,
 						pane: input.pane,
+						onFooterShown: input.onFooterShown,
 					}),
 				})),
 			),
@@ -168,24 +177,20 @@ const screenPrompt = (input: {
  *
  * @remarks
  * With one `Ready` bundle and no `Refused` one this is the one-bundle picker: sections by type, no bundle heading.
- * Otherwise each `Ready` bundle's sections are titled `<bundle heading>  (verifying as <by>) · <type>`, and a bundle
- * that refuses the user, or has nothing to offer, is one line pinned under the list: it has no rows, so it cannot be
- * focused or selected. A row's key is its bundle's name and its id, so the same id in two bundles is two rows. When a
- * row is drifted the list gains a preview pane showing the highlighted row's diff since its verification was bound.
- * `at` and `now` are the times `source.plan` was made with; the picker reads neither.
+ * Otherwise each `Ready` bundle's sections are titled `<type> · <bundle heading>  (verifying as <by>)`, and a bundle
+ * that refuses the user, or has nothing to offer, is one line pinned under the list (refusals first): it has no rows,
+ * so it cannot be focused or selected. When the terminal is too short for every pinned line, the cut refusal lines
+ * are printed to stderr once the list closes, whether it was confirmed or cancelled. A row's key is its bundle's name
+ * and its id, so the same id in two bundles is two rows; a plan that repeats a bundle is a defect and dies before
+ * anything mounts. When a row is drifted the list gains a preview pane showing the highlighted row's diff since its
+ * verification was bound. Text that came from a bundle is cleaned where this module builds a string from it and again
+ * where the screen draws it; cleaning is idempotent, so the second pass changes nothing.
  *
  * Resolves to `undefined` (after printing why) when there is nothing to do, with no screen mounted: each `Ready`
  * bundle's `source.empty` line (under its heading when there are several) on stdout and each refusal on stderr. Fails
  * `Cancelled` on Esc, `q`, Ctrl-C or a "no" answer, and `NotInteractive` when no screen can mount. Writes nothing.
  */
-export const pickConcepts = <E, R>(
-	input: {
-		readonly set: BundleSet;
-		readonly at?: DateTime.Utc;
-		readonly now?: DateTime.Utc;
-	},
-	source: PickerSource<E, R>,
-) =>
+export const pickConcepts = <E, R>(input: { readonly set: BundleSet }, source: PickerSource<E, R>) =>
 	Effect.gen(function* () {
 		const path = yield* Path.Path;
 		const plan = yield* source.plan;
@@ -206,10 +211,25 @@ export const pickConcepts = <E, R>(
 			}
 		}
 
+		const keys = new Set<string>();
+		for (const bundle of ready) {
+			for (const candidate of bundle.candidates) {
+				const key = rowKey(bundle.entry, candidate.id);
+				if (keys.has(key)) {
+					return yield* Effect.die(
+						new Error(
+							`verify picker: two rows share a key: concept "${oneLine(candidate.id)}" of bundle "${oneLine(bundle.entry.name)}" appears twice in the plan, so the plan names that bundle more than once`,
+						),
+					);
+				}
+				keys.add(key);
+			}
+		}
+
 		const offering = ready.filter((bundle) => bundle.candidates.length > 0);
 		if (offering.length === 0) {
 			for (const bundle of ready) {
-				if (ready.length > 1) yield* Console.log(bundleHeading(input.set, bundle.entry, path));
+				if (grouped) yield* Console.log(bundleHeading(input.set, bundle.entry, path));
 				// Rows that exist but were all left out: the source's "nothing to do" wording would be false.
 				yield* Console.log(
 					oneLine(
@@ -224,15 +244,33 @@ export const pickConcepts = <E, R>(
 		}
 
 		const sections = pickerSections(ready, grouped ? headings : undefined);
+		// Refusals come first: a short terminal cuts the footer from its end, and a refusal matters more than an empty bundle.
+		const refusals = refused.map((bundle) => refusalLine(input.set, bundle, path));
 		const footer = [
+			...refusals,
 			...ready.flatMap((bundle, index) =>
 				bundle.candidates.length === 0 && grouped ? [`${headings[index] ?? ""}: nothing to verify`] : [],
 			),
-			...refused.map((bundle) => refusalLine(input.set, bundle, path)),
 		];
 		const drifted = ready.some((bundle) => bundle.candidates.some((candidate) => candidate.integrity === "drifted"));
-		// A drifted row gets the diff preview and a list with lines to pin gets its footer; any other list is the stock one.
-		const picks = yield* screenPrompt({ message: source.message, sections, ready, footer, pane: drifted });
+		const footerShown = { lines: 0 };
+		// Whatever the screen could not draw of the refusals is said on stderr once it closes, however it closes.
+		const picks = yield* screenPrompt({
+			message: source.message,
+			sections,
+			ready,
+			footer,
+			pane: drifted,
+			onFooterShown: (lines) => {
+				footerShown.lines = lines;
+			},
+		}).pipe(
+			Effect.ensuring(
+				Effect.suspend(() =>
+					Effect.forEach(refusals.slice(footerShown.lines), (text) => Console.error(text), { discard: true }),
+				),
+			),
+		);
 		if (picks.length === 0) {
 			yield* Console.log("nothing selected; nothing written");
 			return undefined;

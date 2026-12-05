@@ -36,6 +36,8 @@ export interface PreviewScreenOptions {
 	readonly footer: ReadonlyArray<string>;
 	/** Draw the highlighted row's diff beside (or under) the list; without it the list uses the whole screen. */
 	readonly pane: boolean;
+	/** Told how many of `footer`'s lines the screen draws, now and whenever the terminal is resized. */
+	readonly onFooterShown?: (lines: number) => void;
 }
 
 /** At this many usable columns or more the preview sits beside the list; below it, under the list. */
@@ -49,12 +51,37 @@ const GAP = 2;
 const footerLimit = (height: number): number => Math.max(1, Math.floor(height / 4));
 
 /**
+ * Fits `lines` in `allowed` terminal lines. All of them when they fit; otherwise all but one of the allowed lines
+ * (none when only one is allowed) and a last line counting what is not drawn. `shown` is how many of `lines` are
+ * drawn, from the first.
+ */
+const fitFooter = (
+	lines: ReadonlyArray<string>,
+	allowed: number,
+): { readonly drawn: ReadonlyArray<string>; readonly shown: number } => {
+	if (lines.length <= allowed) return { drawn: lines, shown: lines.length };
+	if (allowed < 1) return { drawn: [], shown: 0 };
+	const shown = allowed - 1;
+	const hidden = lines.length - shown;
+	return { drawn: [...lines.slice(0, shown), `and ${hidden} more line(s) not shown`], shown };
+};
+
+/**
  * The patch from its first hunk on: the `diff --git`, `index`, `---` and `+++`
  * lines name the one file the row already names, and `---`/`+++` would be
- * painted as a removal and an addition.
+ * painted as a removal and an addition. Each line is cleaned with `oneLine`
+ * (the diff text is file content from a repository that may belong to someone
+ * else: the kit's `Doc.diffText` only strips escape sequences, so bidi, invisible
+ * and TAG characters would reach the frame), and a lone carriage return becomes
+ * a space before the lines are counted: the kit would otherwise draw it as a line
+ * break the count and the cap never saw. The `+`, `-` and space prefix and the
+ * indentation stay.
  */
 const hunksOf = (patch: string): ReadonlyArray<string> => {
-	const lines = patch.replace(/\n$/, "").split("\n");
+	const lines = patch
+		.replace(/\n$/, "")
+		.split("\n")
+		.map((line) => oneLine(line.replace(/\r$/, "")));
 	const first = lines.findIndex((line) => line.startsWith("@@"));
 	return first === -1 ? (patch.length === 0 ? [] : lines) : lines.slice(first);
 };
@@ -127,11 +154,6 @@ export const PickerPreviewScreen = (
 	const glyphs = useGlyphs();
 	const { columns, rows: height } = useTerminalSize();
 	const items = useMemo(() => sections.flatMap((section) => section.items), [sections]);
-	const footer = useMemo(() => {
-		const limit = footerLimit(height);
-		if (props.footer.length <= limit) return props.footer;
-		return [...props.footer.slice(0, limit - 1), `and ${props.footer.length - limit + 1} more bundles not shown`];
-	}, [props.footer, height]);
 	const listRows = useMemo<ReadonlyArray<ViewportRow>>(
 		() =>
 			sections.flatMap((section) => [
@@ -141,11 +163,27 @@ export const PickerPreviewScreen = (
 		[sections],
 	);
 
+	// The list needs two lines (the kit's view draws one fewer than it is given); the footer and the detail line use
+	// what is left, the footer first, so a terminal too short for them draws the list alone.
+	const room = Math.max(0, height - CHROME);
+	const spare = Math.max(0, room - 2);
+	const fitted = useMemo(
+		() => fitFooter(props.footer, Math.min(footerLimit(height), spare)),
+		[props.footer, height, spare],
+	);
+	const footer = fitted.drawn;
+	const detailLines = !pane && spare - footer.length >= 1 ? 1 : 0;
+	const space = Math.max(2, room - footer.length - detailLines);
 	const wide = pane && columns >= SIDE_BY_SIDE;
-	// The detail line the stock list draws under itself takes the preview's place when there is no pane.
-	const space = Math.max(2, height - CHROME - footer.length - (pane ? 0 : 1));
-	const listLines = !pane || wide ? space : Math.max(1, Math.min(listRows.length, Math.floor(space / 2)));
-	const previewLines = wide ? space : Math.max(2, space - listLines);
+	const stackedList = Math.max(1, Math.min(listRows.length, Math.floor(space / 2)));
+	// A pane needs its header and one line of content; below that it is left out rather than overflow the terminal.
+	const showPane = pane && (wide ? space >= 2 : space - stackedList >= 2);
+	const listLines = showPane && !wide ? stackedList : space;
+	const previewLines = wide ? space : space - listLines;
+	const { onFooterShown } = props;
+	useEffect(() => {
+		onFooterShown?.(fitted.shown);
+	}, [fitted.shown, onFooterShown]);
 	const listWidth = wide ? Math.floor(columns * LIST_SHARE) : columns;
 
 	// The handler steps from this ref, never from render state: one stdin read can carry several keys.
@@ -194,7 +232,7 @@ export const PickerPreviewScreen = (
 	};
 
 	const highlighted = items[state.viewport.cursor];
-	const preview = pane ? (
+	const preview = showPane ? (
 		<Preview
 			id={highlighted?.value.id}
 			detail={highlighted?.detail}
@@ -202,7 +240,7 @@ export const PickerPreviewScreen = (
 			preview={highlighted === undefined ? undefined : props.previews.get(highlighted.key)}
 			lines={previewLines}
 		/>
-	) : highlighted?.detail === undefined ? (
+	) : detailLines === 0 ? null : highlighted?.detail === undefined ? (
 		<Text> </Text>
 	) : (
 		<Styled token="muted">{Fmt.truncate(oneLine(highlighted.detail), columns, ellipsis)}</Styled>
@@ -222,8 +260,8 @@ export const PickerPreviewScreen = (
 				{pane ? preview : null}
 			</Box>
 			{pane ? null : preview}
-			{footer.map((text) => (
-				<Styled key={text} token="muted">
+			{footer.map((text, index) => (
+				<Styled key={index} token="muted">
 					{Fmt.truncate(oneLine(text), columns, ellipsis)}
 				</Styled>
 			))}
