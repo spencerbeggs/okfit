@@ -3,6 +3,7 @@
 ## 2026-12-05
 
 * Updated okfit-mcp — MCP tool and resource contract
+* Updated Several bundles, mounted bundles and visibility
 
 ## 2026-12-04
 

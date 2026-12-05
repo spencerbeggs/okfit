@@ -1,7 +1,7 @@
 ---
 type: Roadmap
 title: Several bundles, mounted bundles and visibility
-description: "The epic that lets okfit work on more than one bundle and on a bundle in another repository: slice 1 (the bundle set, the local config and named references), slice 2 (mounts) and slice 3 (the access guard hook, okfit bundles submit and okfit bundles settle) are built and released; slice 4 (front ends) is four pieces, of which the MCP server is built on its branch and not yet merged or released, then the language server, the remaining one-bundle CLI paths and the picker, and the VS Code extension after issue 419; the okfit-action repository and code in another repository remain."
+description: "The epic that lets okfit work on more than one bundle and on a bundle in another repository: slice 1 (the bundle set, the local config and named references), slice 2 (mounts) and slice 3 (the access guard hook, okfit bundles submit and okfit bundles settle) are built and released; slice 4 (front ends) is four pieces, of which the MCP server is built and released (pull request 584, release 585), then the language server, the remaining one-bundle CLI paths and the picker, and the VS Code extension after issue 419; the okfit-action repository and code in another repository remain."
 status: draft
 x-okfit-gate: A code repository mounts two bundles from a private knowledge repository, an agent reads both and writes to the one it is allowed to, okfit validate reports on each bundle and on the references between them, and the same repository checked out without the mounts still works.
 stale_after: 2027-02-27T00:00:00Z
@@ -17,10 +17,10 @@ sources:
     title: The bundle set model slice 1 built.
 generated:
   by: okfit/claude-code
-  at: 2026-12-04T18:25:28Z
+  at: 2026-12-05T02:35:42Z
 x-okfit-integrity:
   generated:
-    body: af9da797ac18a507
+    body: 19460b8b7a467568
 ---
 
 # Several bundles, mounted bundles and visibility
@@ -128,8 +128,8 @@ Slice 3 is three pieces, each with its own design.
 
 Slice 4 is four pieces, designed and built one at a time, in this order.
 
-1. **The MCP server serves the set (built on `feat/mcp-bundle-set`, not yet merged or
-   released; issue 450 and the MCP half of issue 538).** Every tool takes a `bundle`,
+1. **The MCP server serves the set (built and released: pull request 584, release 585;
+   issue 450 and the MCP half of issue 538).** Every tool takes a `bundle`,
    `list_bundles` and `okf://bundles` say what exists, `validate_bundle` and
    `stale_report` take `all: true`, a selection the set cannot answer is data, and the
    own bundle's resources follow it without a restart. See [The MCP server serves the
