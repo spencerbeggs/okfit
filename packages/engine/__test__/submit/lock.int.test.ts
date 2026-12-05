@@ -90,35 +90,35 @@ describe("withCheckoutLock", () => {
 		),
 	);
 
-	it.effect("takes over a lock whose process is not running", () =>
+	it.effect("takes over a { pid, at } lock of a dead process at once, though its file is fresh", () =>
 		withDir("okfit-lock-", (dir) =>
 			provide(
 				Effect.gen(function* () {
 					yield* TestClock.setTime(1_000_000);
-					yield* Effect.promise(() =>
-						writeFile(join(dir, LOCK), JSON.stringify({ pid: 999, at: 1_000_000, token: "other" })),
-					);
+					yield* Effect.promise(() => writeFile(join(dir, LOCK), JSON.stringify({ pid: 999, at: 1_000_000 })));
 					assert.strictEqual(yield* withCheckoutLock(dir, Effect.succeed("ran")).pipe(running(false)), "ran");
 				}),
 			),
 		),
 	);
 
-	it.effect("takes over a lock older than 15 minutes, and refuses a younger one of a running process", () =>
-		withDir("okfit-lock-", (dir) =>
-			provide(
-				Effect.gen(function* () {
-					yield* TestClock.setTime(20 * 60 * 1000);
-					const write = (at: number) =>
-						Effect.promise(() => writeFile(join(dir, LOCK), JSON.stringify({ pid: 999, at, token: "other" })));
-					yield* write(10 * 60 * 1000);
-					const busy = yield* withCheckoutLock(dir, Effect.void).pipe(running(true), Effect.flip);
-					assert.strictEqual(tagOf(busy), "CheckoutBusy");
-					yield* write(4 * 60 * 1000);
-					assert.strictEqual(yield* withCheckoutLock(dir, Effect.succeed("ran")).pipe(running(true)), "ran");
-				}),
+	it.effect(
+		"ages a { pid, at } lock from its `at`, not its fresh file: past 15 minutes taken, younger one of a live process refused",
+		() =>
+			withDir("okfit-lock-", (dir) =>
+				provide(
+					Effect.gen(function* () {
+						yield* TestClock.setTime(20 * 60 * 1000);
+						const write = (at: number) =>
+							Effect.promise(() => writeFile(join(dir, LOCK), JSON.stringify({ pid: 999, at })));
+						yield* write(10 * 60 * 1000);
+						const busy = yield* withCheckoutLock(dir, Effect.void).pipe(running(true), Effect.flip);
+						assert.strictEqual(tagOf(busy), "CheckoutBusy");
+						yield* write(4 * 60 * 1000);
+						assert.strictEqual(yield* withCheckoutLock(dir, Effect.succeed("ran")).pipe(running(true)), "ran");
+					}),
+				),
 			),
-		),
 	);
 
 	it.effect("takes over a lock dated more than 60 seconds ahead of now; one within 60 seconds is live", () =>
@@ -127,7 +127,7 @@ describe("withCheckoutLock", () => {
 				Effect.gen(function* () {
 					yield* TestClock.setTime(20 * 60 * 1000);
 					const write = (at: number) =>
-						Effect.promise(() => writeFile(join(dir, LOCK), JSON.stringify({ pid: 999, at, token: "other" })));
+						Effect.promise(() => writeFile(join(dir, LOCK), JSON.stringify({ pid: 999, at })));
 					yield* write(20 * 60 * 1000 + 30 * 1000);
 					const busy = yield* withCheckoutLock(dir, Effect.void).pipe(running(true), Effect.flip);
 					assert.strictEqual(tagOf(busy), "CheckoutBusy");
@@ -177,7 +177,7 @@ describe("withCheckoutLock", () => {
 			provide(
 				Effect.gen(function* () {
 					for (let round = 0; round < 10; round += 1) {
-						yield* Effect.promise(() => writeFile(join(dir, LOCK), JSON.stringify({ pid: 999, at: 0, token: "old" })));
+						yield* Effect.promise(() => writeFile(join(dir, LOCK), JSON.stringify({ pid: 999, at: 0 })));
 						const active = yield* Ref.make(0);
 						const peak = yield* Ref.make(0);
 						const body = Effect.gen(function* () {
