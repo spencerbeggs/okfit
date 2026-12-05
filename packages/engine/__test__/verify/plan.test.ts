@@ -5,7 +5,8 @@ import { assert, describe, it } from "@effect/vitest";
 import { Git } from "@effected/git";
 import type { ActorPattern } from "@okfit/core";
 import { OkfitConfig } from "@okfit/core";
-import { DateTime, Effect, Layer, Option } from "effect";
+import { RepositoryTrust } from "@okfit/profiles";
+import { Cause, DateTime, Effect, Exit, Layer, Option, Runtime } from "effect";
 import type { BundleEntry } from "../../src/config/set.js";
 import { planVerifySet } from "../../src/verify/plan.js";
 import { loadPickerCandidates, loadStaleCandidates } from "../../src/verify/run.js";
@@ -244,17 +245,137 @@ describe("planVerifySet", () => {
 		).pipe(Effect.provide(gitOf(identities)));
 	});
 
-	it.effect("bundles come back in entries order", () =>
-		withRoots(3, FILES, (roots) =>
+	it.effect("bundles come back in entries order, whatever their names and outcomes", () =>
+		withRoots(4, FILES, ([zeta, alpha, mid, beta]) =>
 			Effect.gen(function* () {
-				const entries = roots.map((root, i) => entry(root, `b${i}`));
+				const entries = [
+					entry(zeta as string, "zeta"),
+					entryOf(alpha as string, "read", { name: "alpha", config }),
+					entry(mid as string, "mid"),
+					entry(beta as string, "beta", { config: strict }),
+				];
 				const plan = yield* planVerifySet({ ...base, set: setOf(entries), entries });
 				assert.deepStrictEqual(
-					plan.bundles.map((bundle) => bundle.entry.name),
-					["b0", "b1", "b2"],
+					plan.bundles.map((bundle) => [bundle.entry.name, bundle._tag === "Refused" ? bundle.reason : bundle._tag]),
+					[
+						["zeta", "Ready"],
+						["alpha", "read-only"],
+						["mid", "Ready"],
+						["beta", "actor-not-allowed"],
+					],
 				);
-			}).pipe(Effect.provide(gitOf({}))),
+			}).pipe(
+				Effect.provide(
+					gitOf({ [zeta as string]: ada, [alpha as string]: ada, [mid as string]: ada, [beta as string]: ada }),
+				),
+			),
 		),
+	);
+
+	it.effect("no entries plan to no bundles", () =>
+		Effect.gen(function* () {
+			const plan = yield* planVerifySet({ ...base, set: setOf([]), entries: [] });
+			assert.deepStrictEqual(plan.bundles, []);
+		}).pipe(Effect.provide(gitOf({}))),
+	);
+
+	it.effect('candidates: "none" under dryRun is Ready for a read-only bundle', () =>
+		withRoots(1, FILES, ([root]) =>
+			Effect.gen(function* () {
+				const e = entryOf(root as string, "read", { name: "vendor", config });
+				const plan = yield* planVerifySet({ ...base, candidates: "none", dryRun: true, set: setOf([e]), entries: [e] });
+				const [only] = plan.bundles;
+				assert.strictEqual(only?._tag, "Ready");
+				if (only?._tag !== "Ready") return;
+				assert.strictEqual(only.by, "human:ada");
+				assert.deepStrictEqual(only.candidates, []);
+			}).pipe(Effect.provide(gitOf({ [root as string]: ada }))),
+		),
+	);
+
+	it.effect('candidates: "none" on a read-only bundle is Refused read-only with no pending', () =>
+		withRoots(1, FILES, ([root]) =>
+			Effect.gen(function* () {
+				const e = entryOf(root as string, "read", { name: "vendor", config });
+				const plan = yield* planVerifySet({ ...base, candidates: "none", set: setOf([e]), entries: [e] });
+				const [only] = plan.bundles;
+				assert.strictEqual(only?._tag, "Refused");
+				if (only?._tag !== "Refused") return;
+				assert.strictEqual(only.reason, "read-only");
+				assert.strictEqual(only.exitCode, 0);
+				assert.isUndefined(only.pending);
+			}).pipe(Effect.provide(gitOf({ [root as string]: ada }))),
+		),
+	);
+
+	/** A fake git whose identity read fails with `failure`, for a failure no real loader raises today. */
+	const failingGit = (failure: Effect.Effect<never>) =>
+		Layer.mergeAll(Git.layerTest({ configGet: () => failure }), TestPlatform);
+
+	it.effect("a typed failure that carries an exit-code marker keeps it", () =>
+		withRoots(1, FILES, ([root]) =>
+			Effect.gen(function* () {
+				class MarkedFailure extends Error {
+					readonly _tag = "MarkedFailure";
+					readonly [Runtime.errorExitCode] = 64;
+				}
+				const e = entry(root as string, "kb");
+				const plan = yield* planVerifySet({ ...base, set: setOf([e]), entries: [e] }).pipe(
+					Effect.provide(failingGit(Effect.fail(new MarkedFailure("marked")) as unknown as Effect.Effect<never>)),
+				);
+				const [only] = plan.bundles;
+				assert.strictEqual(only?._tag, "Refused");
+				if (only?._tag !== "Refused") return;
+				// no error a loader raises today carries a marker, so this one is injected through the fake git
+				assert.strictEqual(only.reason, "unreadable");
+				assert.strictEqual(only.exitCode, 64);
+				assert.strictEqual(only.message, "marked");
+			}),
+		),
+	);
+
+	it.effect("a defect propagates and is not demoted to an unreadable bundle", () =>
+		withRoots(1, FILES, ([root]) =>
+			Effect.gen(function* () {
+				const e = entry(root as string, "kb");
+				const exit = yield* Effect.exit(planVerifySet({ ...base, set: setOf([e]), entries: [e] })).pipe(
+					Effect.provide(failingGit(Effect.die("boom"))),
+				);
+				assert.isTrue(Exit.isFailure(exit));
+				if (!Exit.isFailure(exit)) return;
+				assert.isTrue(Cause.hasDies(exit.cause));
+				assert.isFalse(Cause.hasFails(exit.cause));
+			}),
+		),
+	);
+
+	it.effect(
+		"each bundle's git reads run under its own trust: the consumer's pinned, a declared checkout's sealed",
+		() => {
+			// what the identity read of each repository saw; nothing in the fake git depends on trust, so this is the only witness
+			const seen = new Map<string, { readonly consumer: boolean; readonly sealed: boolean }>();
+			const git = Layer.mergeAll(
+				Git.layerTest({
+					configGet: (cwd, key) =>
+						Effect.gen(function* () {
+							seen.set(cwd, yield* RepositoryTrust);
+							return Option.fromNullishOr(
+								key === "user.name" ? ada.name : key === "user.email" ? ada.email : undefined,
+							);
+						}),
+				}),
+				TestPlatform,
+			);
+			return withRoots(2, FILES, ([own, theirs]) =>
+				Effect.gen(function* () {
+					const a = entry(own as string, "own");
+					const b = entry(theirs as string, "theirs", { checkout: Option.some("pa") });
+					yield* planVerifySet({ ...base, set: setOf([a, b]), entries: [a, b] });
+					assert.deepStrictEqual(seen.get(own as string), { consumer: true, sealed: false });
+					assert.deepStrictEqual(seen.get(theirs as string), { consumer: false, sealed: true });
+				}).pipe(Effect.provide(git)),
+			);
+		},
 	);
 
 	it.effect("a refusal message is one clean line", () =>
