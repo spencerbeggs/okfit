@@ -6,6 +6,7 @@ import { Effect, FileSystem, Path } from "effect";
 import { copyFixtureProject, copyMountedSetProject } from "./utils/fixtureProject.js";
 import type { ProtocolVersion } from "./utils/harness.js";
 import { makeHarness } from "./utils/harness.js";
+import { listChangedCount } from "./utils/listChanged.js";
 
 /**
  * The fixture bundle's concept ids, one static resource each (Ruling,
@@ -453,13 +454,114 @@ describe("resources", () => {
 			}).pipe(Effect.scoped),
 		);
 
-		it.effect("answers a deleted concept's resource as unreadable", () =>
+		it.effect("answers a deleted concept's resource as unreadable until an own-bundle call has reloaded the list", () =>
 			Effect.gen(function* () {
 				const { root, harness } = yield* openWith("2025-11-25");
 				yield* onDisk((fs) => fs.remove(`${root}/bundle/metrics/churn.md`));
+				// Still listed: nothing has reloaded the bundle since the file went.
+				assert.include(yield* uriList(harness), "okf://concept/metrics/churn");
 				const message = yield* harness.sendRequest("resources/read", { uri: "okf://concept/metrics/churn" });
 				assert.ok(message.error !== undefined);
 				assert.include(JSON.stringify(message), "no readable concept file at metrics/churn.md");
+			}).pipe(Effect.scoped),
+		);
+
+		// A removed concept leaves the list and reads as a URI that was never registered, on every revision: the kit's
+		// `McpResourceSet` answers a removed URI as core answers an unknown one, whose shape differs by revision.
+		for (const version of ["2025-06-18", "2025-11-25", "2026-07-28"] as const) {
+			it.effect(
+				`a concept deleted from the bundle leaves the list and reads as never registered, and comes back (${version})`,
+				() =>
+					Effect.gen(function* () {
+						const { root, harness } = yield* openWith(version);
+						const file = `${root}/bundle/metrics/churn.md`;
+						const uri = "okf://concept/metrics/churn";
+						const original = readFileSync(file, "utf8");
+						const neverRegistered = (yield* harness.sendRequest("resources/read", {
+							uri: "okf://concept/metrics/never-registered",
+						})).error;
+						assert.ok(neverRegistered !== undefined, "control: an unknown URI is an error");
+						// The same error with the URI swapped: what a never-registered URI answers.
+						const asNeverRegistered = (error: unknown) =>
+							JSON.stringify(error).split("metrics/never-registered").join("metrics/churn");
+
+						// Control: listed and readable before the file goes.
+						assert.include(yield* uriList(harness), uri);
+						assert.strictEqual((yield* harness.readResource(uri)).contents[0]?.text, original);
+
+						yield* onDisk((fs) => fs.remove(file));
+						yield* harness.callTool("list_concepts", {});
+						assert.notInclude(yield* uriList(harness), uri);
+						const gone = yield* harness.sendRequest("resources/read", { uri });
+						assert.ok(gone.error !== undefined);
+						assert.strictEqual(JSON.stringify(gone.error), asNeverRegistered(neverRegistered));
+						assert.notInclude(JSON.stringify(gone), "no readable concept file");
+						// The rest of the bundle is untouched.
+						assert.include(yield* uriList(harness), "okf://concept/metrics/revenue");
+
+						yield* onDisk((fs) => fs.writeFileString(file, original));
+						yield* harness.callTool("list_concepts", {});
+						assert.include(yield* uriList(harness), uri);
+						assert.strictEqual((yield* harness.readResource(uri)).contents[0]?.text, original);
+					}).pipe(Effect.scoped),
+			);
+		}
+
+		it.effect("announces one list_changed when the list changed and none when it did not (2025-11-25)", () =>
+			Effect.gen(function* () {
+				const { root, harness } = yield* openWith("2025-11-25");
+				const file = `${root}/bundle/metrics/churn.md`;
+				const original = readFileSync(file, "utf8");
+				// Control: the counter sees nothing at boot, so a count of one below is the call's own announcement.
+				assert.strictEqual(
+					yield* listChangedCount({
+						awaitOutboundMethod: harness.awaitOutboundMethod,
+						ping: harness.sendRequest("ping"),
+					}),
+					0,
+				);
+
+				yield* harness.callTool("list_concepts", {});
+				assert.strictEqual(
+					yield* listChangedCount({
+						awaitOutboundMethod: harness.awaitOutboundMethod,
+						ping: harness.sendRequest("ping"),
+					}),
+					0,
+					"an own-bundle call that changed nothing announces nothing",
+				);
+
+				yield* onDisk((fs) => fs.remove(file));
+				yield* harness.callTool("list_concepts", {});
+				assert.strictEqual(
+					yield* listChangedCount({
+						awaitOutboundMethod: harness.awaitOutboundMethod,
+						ping: harness.sendRequest("ping"),
+					}),
+					1,
+					"a removed concept is one announcement",
+				);
+
+				yield* harness.callTool("list_concepts", {});
+				assert.strictEqual(
+					yield* listChangedCount({
+						awaitOutboundMethod: harness.awaitOutboundMethod,
+						ping: harness.sendRequest("ping"),
+					}),
+					0,
+					"the same bundle again announces nothing",
+				);
+
+				yield* onDisk((fs) => fs.writeFileString(file, original));
+				yield* harness.callTool("list_concepts", {});
+				assert.strictEqual(
+					yield* listChangedCount({
+						awaitOutboundMethod: harness.awaitOutboundMethod,
+						ping: harness.sendRequest("ping"),
+					}),
+					1,
+					"a concept put back is one announcement",
+				);
 			}).pipe(Effect.scoped),
 		);
 

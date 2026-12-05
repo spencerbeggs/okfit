@@ -1,41 +1,75 @@
 import { assert, describe, it } from "@effect/vitest";
 import { Git } from "@effected/git";
-import { Bundle } from "@okfit/core";
-import { Effect, Layer } from "effect";
-import { McpServer } from "effect/ai";
+import { McpStdio } from "@effected/mcp-kit";
+import { McpHarness } from "@effected/mcp-kit/testing";
+import { Bundle, LoadedBundle } from "@okfit/core";
+import { Deferred, Effect, Layer } from "effect";
 import { ConceptRegistry, conceptRegistryLayer } from "../src/index.js";
 import { copyFixtureProject } from "./utils/fixtureProject.js";
 import { PlatformLayer } from "./utils/harness.js";
+import { listChangedCount } from "./utils/listChanged.js";
 
-/** An `McpServer` that only counts the resources registered with it: the one member the registry calls. */
-const recordingServer = (uris: Array<string>) =>
-	Layer.succeed(McpServer.McpServer, {
-		// Yields before it records, so a second reconcile that is not held back by the lock runs its own check meanwhile.
-		addResource: (options: { readonly resource: { readonly uri: string } }) =>
-			Effect.yieldNow.pipe(Effect.andThen(Effect.sync(() => void uris.push(options.resource.uri)))),
-	} as never);
+/** A server whose only resources are the concept registry's, and the registry itself for reconciles made outside a request. */
+const serve = (root: string) =>
+	Effect.gen(function* () {
+		const made = yield* Deferred.make<ConceptRegistry["Service"]>();
+		const Registry = conceptRegistryLayer(root).pipe(Layer.provide(Git.layer));
+		const Grab = Layer.effectDiscard(
+			Effect.gen(function* () {
+				yield* Deferred.succeed(made, yield* ConceptRegistry);
+			}),
+		).pipe(Layer.provide(Registry));
+		const harness = yield* McpHarness.make(
+			McpStdio.layer({ name: "registry", version: "0.0.0", registrations: Grab }).pipe(Layer.provide(PlatformLayer)),
+		).pipe(Effect.orDie);
+		yield* harness.initialize;
+		const listed = Effect.map(harness.listResources, (all) => all.map((resource) => resource.uri).sort());
+		return { harness, registry: yield* Deferred.await(made), listed };
+	});
 
 describe("conceptRegistryLayer", () => {
-	it.effect("registers each concept once when two reconciles of the same bundle run together", () =>
+	it.effect("lists exactly the concepts of the bundle it was last given, each once", () =>
 		Effect.gen(function* () {
 			const root = yield* copyFixtureProject("project");
-			const uris: Array<string> = [];
-			const bundle = yield* Bundle.load({ root: `${root}/bundle` });
-			const registry = yield* ConceptRegistry.pipe(
-				Effect.provide(
-					conceptRegistryLayer(root).pipe(
-						Layer.provide(Layer.mergeAll(recordingServer(uris), Git.layer).pipe(Layer.provideMerge(PlatformLayer))),
-					),
-				),
+			const full = yield* Bundle.load({ root: `${root}/bundle` });
+			const kept = [...full.concepts].slice(0, 3);
+			const subset = LoadedBundle.make({ ...full, concepts: new Map(kept) });
+			assert.isAbove(full.concepts.size, kept.length, "control: the subset is a real subset");
+			const everyUri = [...full.concepts.keys()].map((id) => `okf://concept/${id}`).sort();
+			const subsetUris = kept.map(([id]) => `okf://concept/${id}`).sort();
+			const { harness, registry, listed } = yield* serve(root);
+
+			// Two reconciles of the same bundle together: one registration per concept, never two.
+			yield* Effect.all([registry.reconcile(full), registry.reconcile(full)], { concurrency: "unbounded" });
+			assert.deepStrictEqual(yield* listed, everyUri);
+			assert.isAbove(
+				yield* listChangedCount({ awaitOutboundMethod: harness.awaitOutboundMethod, ping: harness.request("ping") }),
+				0,
 			);
-			yield* Effect.all([registry.reconcile(bundle), registry.reconcile(bundle)], { concurrency: "unbounded" });
-			assert.isAbove(bundle.concepts.size, 0);
-			// One registration per concept, not two: without the lock both reconciles see the same unregistered ids.
-			assert.strictEqual(uris.length, bundle.concepts.size);
-			assert.strictEqual(new Set(uris).size, bundle.concepts.size);
-			// A later reconcile of the same bundle registers nothing.
-			yield* registry.reconcile(bundle);
-			assert.strictEqual(uris.length, bundle.concepts.size);
-		}).pipe(Effect.provide(PlatformLayer), Effect.orDie),
+
+			// A bundle that lost concepts drops them from the list; the kept ones stay.
+			yield* registry.reconcile(subset);
+			assert.deepStrictEqual(yield* listed, subsetUris);
+			assert.strictEqual(
+				yield* listChangedCount({ awaitOutboundMethod: harness.awaitOutboundMethod, ping: harness.request("ping") }),
+				1,
+			);
+
+			// The same bundle again changes nothing, and announces nothing.
+			yield* registry.reconcile(subset);
+			assert.deepStrictEqual(yield* listed, subsetUris);
+			assert.strictEqual(
+				yield* listChangedCount({ awaitOutboundMethod: harness.awaitOutboundMethod, ping: harness.request("ping") }),
+				0,
+			);
+
+			// The concepts come back.
+			yield* registry.reconcile(full);
+			assert.deepStrictEqual(yield* listed, everyUri);
+			assert.strictEqual(
+				yield* listChangedCount({ awaitOutboundMethod: harness.awaitOutboundMethod, ping: harness.request("ping") }),
+				1,
+			);
+		}).pipe(Effect.scoped, Effect.provide(PlatformLayer), Effect.orDie),
 	);
 });

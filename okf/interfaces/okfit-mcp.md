@@ -7,7 +7,7 @@ resource: ../../packages/mcp/src
 status: stable
 generated:
   by: okfit/claude-code
-  at: 2026-12-05T02:33:11Z
+  at: 2026-12-05T17:26:09Z
 tags:
   - architecture
 verified:
@@ -45,7 +45,7 @@ verified:
     at: 2026-12-04T21:30:43Z
 x-okfit-integrity:
   generated:
-    body: 053cebe2167df0d6
+    body: 6a6ddb45a920feeb
   verified:
     by: human:spencer
     at: 2026-12-04T21:30:43Z
@@ -100,12 +100,15 @@ Resources are the own bundle's, plus `okf://bundles`. A sole mounted bundle that
   that moves the own bundle moves every URI with it, and an edit to a listed concept's file is live. The list follows
   the own bundle without a restart: when `list_concepts`, `get_concept`, `concept_neighbors`, a
   single-bundle `stale_report`, `apply_migration_fixes` or `validate_bundle` (without `documents`) loads the own
-  bundle, the ids not yet registered are added. `resources/list` is correct on the next list. Effect's server
-  cannot remove a resource, so a deleted concept stays listed until the server restarts and its read answers
-  `no readable concept file at <id>.md`, as does a file that is no longer a concept. All three protocol versions
+  bundle, the list is made to match it: the ids it gained are added, the ids it lost are dropped and a changed title
+  is renamed in place (the kit's `McpResourceSet`). A deleted concept leaves `resources/list` and its read answers
+  as a URI that was never registered (`-32002` `Resource '<uri>' not found` on the two stateful revisions, `-32602`
+  with `data.uri` on `2026-07-28`); put back, it is listed and readable again. Until a call reloads the bundle, a
+  concept deleted meanwhile is still listed and its read answers `no readable concept file at <id>.md`, as does a
+  file that is no longer a concept. All three protocol versions
   advertise `resources.listChanged: true`; the two stateful ones (`2025-11-25`, `2025-06-18`) deliver
-  `notifications/resources/list_changed` when a resource is added, and the stateless `2026-07-28` one does not over
-  stdio, so such a client sees a new concept only by listing again. Every read is confined at the moment of reading:
+  `notifications/resources/list_changed` when the list changed (none when it did not), and the stateless `2026-07-28` one does not over
+  stdio, so such a client sees a change only by listing again. Every read is confined at the moment of reading:
   the file is opened, its path resolved (a link at the file or at any
   directory above it that leads out of the bundle, or dangles, is refused),
   and the open file's identity compared with the resolved path's. A link at
