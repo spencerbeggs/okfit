@@ -38,3 +38,9 @@ __test__/
 - **Never inline large test data in test files.** Extract it to `fixtures/`.
 - **Never define shared mocks or helper functions in test files.** Extract them
   to the appropriate `utils/` directory so other tests can reuse them.
+
+## Set tests
+
+- `fixtures/mounted-set/` (an own bundle `okf`, read checkout `knowledge` with `infra`, read-write checkout `notes` with `api` and an unparseable `broken`) and `fixtures/hostile-mount/` are copied per test by `utils/sets.ts`; `utils/setHarness.ts` serves one (`makeSetHarnessWith`, with `platform`, `fixture`, `prepare`) and `loaded` waits for a bundle's first revalidate.
+- `features/armedCheckout.int.test.ts` runs the real `Git` (`testPlatformWithRealGit`) under `utils/armedCheckout.ts`'s `scratchGitEnv` over a checkout armed with `core.fsmonitor` and `core.hooksPath`; it carries a positive control. Any test that runs git sets `scratchGitEnv` first and never touches the real global git config.
+- `e2e/utils/sandbox.ts`'s `makeSandbox(prefix, { fixture: "mounted-set" })` copies the set fixture.

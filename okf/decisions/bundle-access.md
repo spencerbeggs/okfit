@@ -18,11 +18,11 @@ sources:
     title: The design questions this Decision answers.
 generated:
   by: okfit/claude-code
-  at: 2026-12-01T21:35:16Z
+  at: 2026-12-05T04:19:47Z
 status: draft
 x-okfit-integrity:
   generated:
-    body: 8a7215489d787795
+    body: 6045f80cc094884a
 ---
 
 # Access is read or read-write, and okfit's own writers refuse a read-only bundle
@@ -65,10 +65,11 @@ Access is `read` or `read-write`.
   against.** Running okfit with a root inside a checkout (`--root`, `--config`
   or the working directory) treats that directory as the project: its files are
   then the consumer's, and the checkout that holds them is not consulted.
-- **One limit remains by design.** The language server offers edits (code
-  actions, quick fixes) on the project's own bundle even when a `read` checkout
-  contains it, because the editor, not okfit, applies those edits; access is not
-  enforced in the editor yet.
+- **The language server withholds edits into a read-only bundle.** The editor,
+  not okfit, applies an edit, so the server offers no code action or quick fix in a
+  bundle whose access is `read` (a client that supports disabled actions gets one
+  naming why) and refuses a command into it. See [The language server serves every
+  present bundle](lsp-one-bundle-per-document.md).
 - **okfit's own writers refuse a read-only bundle before any write.** `sync`,
   `verify` (and `--revoke`), the migration fixes (`validate --fix`) and `mv` call
   one guard on the bundle's entry. A run over every bundle **skips** a

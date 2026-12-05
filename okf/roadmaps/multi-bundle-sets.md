@@ -17,10 +17,10 @@ sources:
     title: The bundle set model slice 1 built.
 generated:
   by: okfit/claude-code
-  at: 2026-12-05T02:35:42Z
+  at: 2026-12-05T04:19:47Z
 x-okfit-integrity:
   generated:
-    body: 19460b8b7a467568
+    body: 0e10349cd85fe1b1
 ---
 
 # Several bundles, mounted bundles and visibility
@@ -135,8 +135,12 @@ Slice 4 is four pieces, designed and built one at a time, in this order.
    own bundle's resources follow it without a restart. See [The MCP server serves the
    bundle set one bundle per call](../decisions/mcp-one-bundle-per-call.md) and
    [okfit-mcp](../interfaces/okfit-mcp.md).
-2. **The language server** answers for every bundle, with a rename that does not edit a
-   read-only one.
+2. **The language server serves the set (built on `feat/multi-bundle-lsp`, not yet
+   released; the language server half of issues 450 and 538).** One session per present
+   bundle, a document answered by the bundle its path is in, the reference lints and the
+   set's own findings published, no edit offered into a read-only bundle, and a refused
+   checkout reported as a finding. See [The language server serves every present bundle,
+   one bundle per document, chosen by path](../decisions/lsp-one-bundle-per-document.md).
 3. **The remaining one-bundle CLI paths and the multi-bundle picker** for `verify` and
    `stale --verify`.
 4. **The VS Code extension** shows bundles, access and state, after issue 419.
@@ -161,7 +165,7 @@ written form and the present or absent checks.
 ## Known gaps
 
 - `okfit mv` does not rewrite a reference held by another bundle ([limitation](../limitations/mv-cross-bundle-references.md)).
-- The language server and the VS Code extension serve one bundle ([limitation](../limitations/single-bundle-front-ends.md)).
+- The VS Code extension serves one bundle ([limitation](../limitations/single-bundle-front-ends.md)).
 - `stale --verify`, batch `verify`, the interactive picker and `sync --publication`
   act on one bundle and need `--bundle` when several are present ([limitation](../limitations/one-bundle-commands.md)).
 - `[contribute]` is acted on only by `okfit bundles submit` and `okfit bundles settle`,

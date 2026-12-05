@@ -1,8 +1,10 @@
 # @okfit/lsp
 
 The `okfit-lsp` bin: an LSP server over stdio that publishes engine
-diagnostics for a discovered bundle in any LSP client, Claude Code
-included; the server writes nothing, ever, to the bundle.
+diagnostics for every present bundle of the project's bundle set in any LSP
+client, Claude Code included; a document is answered by the bundle its path is
+in (`okf/decisions/lsp-one-bundle-per-document.md`). The server writes nothing,
+ever, to a bundle.
 
 ## Layout
 
@@ -49,6 +51,8 @@ src/
                       to the editor's coordinates (line 0 one character
                       right for a buffer that starts with a BOM) and incoming
                       positions back; @internal, not in the barrel
+    markdown.ts    -- escapeMarkdown, plain-text rendering of text from a bundle that is not the
+                      project's own (hover, symbols); @internal
   protocol/
     LspTransport.ts -- the seam: LspTransportShape, ListenOutcome, the
                        LspTransport service tag
@@ -153,6 +157,12 @@ src/
                        -- no mutable box, since the publisher exists in
                        full before the registry needs either of its
                        members.
+    setReport.ts    -- setReportFor (@internal): the findings of the bundle set itself, grouped by the
+                       file each is published on (the config file when none is named)
+    refusals.ts     -- writeRefusal, readOnlyReason (@internal): the typed `LspError`
+                       (code -32803, data `{ _tag, bundle?, bundles }`) a command answers for a file
+                       in no bundle, in an invalid or not-mounted bundle, or in a read-only one
+    crossBundle.ts  -- following a named reference into another bundle for hover and definition
     locate.ts       -- position and identity helpers navigation.ts,
                        hover.ts and symbols.ts share (all @internal, not in
                        the barrel):
@@ -259,7 +269,25 @@ Tests live in `__test__/`, never in `src/`; see `__test__/CLAUDE.md`.
   the next revalidate. A fixable finding's diagnostic carries `data: { source:
   "migrate", fix }` with the fix kind, for a client to act on; a finding with
   nothing to fix (an undeclared bundle with no root index, say) carries no `fix`.
-- A revalidate that fails logs one warning naming the bundle root and
+- **The bundle set.** The registry resolves the set per workspace folder and keeps
+  one session per present bundle, keyed by bundle root. The set is resolved on
+  open, save, watched changes, full revalidates and commands; an **edit
+  revalidate reuses** the reference context the last full one built
+  (`SessionHandle.references`) and never resolves. Each session is validated by
+  its own config with its named-reference lints.
+- **The set report.** The findings of the set itself (an unparseable bundle
+  config, a tracked local config) publish on the file they name, else on the
+  consumer's config; per folder, resent only when changed, cleared with the
+  folder. An unresolvable set is one `config-invalid` error on the config file.
+- **A refused checkout.** A `RepositoryConfigRefusedError` from a revalidate of a
+  bundle in a declared checkout publishes one `bundle-config-invalid` error
+  (engine `refusedCheckoutFinding`, always an error, one plain line) on that
+  bundle's root `index.md`, keeps the session, and the next successful
+  revalidate resends the file and so clears it. Without a checkout the failure
+  stays a logged warning.
+- Text from a bundle that is not the project's own is `untrustedLine` before it
+  is published.
+- A revalidate that fails otherwise logs one warning naming the bundle root and
   publishes nothing.
 - A non-`file:` URI (`untitled:`, ...) is ignored. So is a document outside
   every bundle root (a workspace folder's `README.md`, or any file while no
@@ -362,7 +390,8 @@ specification reserves `$/` for its own and leaves vendor prefixes to
 implementations. `INITIALIZE_RESULT.capabilities.experimental` advertises
 `{ okfitConcepts: true }` so a client can feature-detect.
 
-- **`okfit/concepts`** first warms up: every current workspace folder
+- **`okfit/concepts`** (over the whole set: every present bundle is warmed up and
+  answered) first warms up: every current workspace folder
   (`registry.folders`) gets its session built via `registry.sessionFor` if it
   has never been resolved, and every live session (`registry.sessions`) whose
   `bundle()` is still `None` **and** whose `bundleRoot` has never been warmed
@@ -505,6 +534,13 @@ once per handle, never to stdout. `registerCodeActions` requires `Git` in
 its own `R`; it captures its context once, the same pattern
 `session/registry.ts` uses, so the handler passed to `transport.onRequest`
 itself needs none.
+
+## Read-only bundles
+
+An edit is applied by the client, so access is enforced by what the server
+offers: a bundle whose access is `read` gets no code action or quick fix (a
+client with `disabledSupport` gets a disabled one naming why), and every command
+re-checks through `writeRefusal` before it computes an edit.
 
 ## Commands
 

@@ -20,11 +20,11 @@ sources:
     title: The validate hook over a set.
 generated:
   by: okfit/claude-code
-  at: 2026-12-04T18:25:28Z
+  at: 2026-12-05T04:19:47Z
 status: stable
 x-okfit-integrity:
   generated:
-    body: 2e59d7b9dff96bc8
+    body: 2543a9f94fe5c850
   verified:
     by: human:spencer
     at: 2026-12-04T20:26:31Z
@@ -110,5 +110,6 @@ every bundle, one per call, and the language server is the next piece of slice 4
 
 ## Consequences
 
-A typed consumer of the context envelope must accept null in two fields. An agent
-that edits a bundle of a set gets no language-server diagnostics, because that front end serves one bundle (see [The language server and the VS Code extension serve one bundle](../limitations/single-bundle-front-ends.md)).
+A typed consumer of the context envelope must accept null in two fields. The
+language server (not the VS Code extension's views) serves every present bundle of
+the set (see [The language server serves every present bundle](lsp-one-bundle-per-document.md)).

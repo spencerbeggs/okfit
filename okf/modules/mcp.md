@@ -7,10 +7,10 @@ resource: ../../packages/mcp
 x-okfit-kind: package
 generated:
   by: okfit/claude-code
-  at: 2026-12-04T21:14:32Z
+  at: 2026-12-05T04:19:47Z
 x-okfit-integrity:
   generated:
-    body: 6f525028fd18cbe1
+    body: 5e07a14d24fb6c5f
 ---
 
 # MCP
@@ -81,8 +81,8 @@ that describes a set with no `[bundle]` table is served, not refused. `list_bund
 and `okf://bundles` say what exists; `validate_bundle` and `stale_report` take
 `all: true` for the whole set; `apply_migration_fixes` refuses to write a read-only
 bundle. Resources are the own bundle's and follow it without a restart. The language
-server and the VS Code extension still serve one bundle ([The language server and the
-VS Code extension serve one
+server serves the set too ([decision](../decisions/lsp-one-bundle-per-document.md)); the
+VS Code extension still shows one bundle ([The VS Code extension serves one
 bundle](../limitations/single-bundle-front-ends.md)). A write that reads a file
 that is not valid UTF-8 fails naming it, and `ToolFailure` now ends a migration
 refusal's reason with its own period.

@@ -10,10 +10,10 @@ tags:
   - dx
 generated:
   by: okfit/claude-code
-  at: 2026-12-04T18:25:28Z
+  at: 2026-12-05T04:19:47Z
 x-okfit-integrity:
   generated:
-    body: df20383911d56165
+    body: 00e2608631994ded
 ---
 
 # LSP
@@ -56,6 +56,22 @@ because `vscode-languageclient` registers every advertised id as a VS Code
 command: an id the extension also contributes (its own `okfit.setStatus`,
 `okfit.markVerified`) throws "command already exists" while the client
 initializes, and the server never starts.
+
+## The bundle set
+
+The server resolves the project's bundle set (`resolveBundleSet`) per workspace folder
+and keeps one session per present bundle, keyed by bundle root; two folders that resolve
+to one root share it. A document belongs to the bundle whose root contains its path
+(`bundleForPath`); a path in no bundle gets no answer, and a command on it fails with a
+typed refusal. The set is resolved on open, save, watched changes, full revalidates and
+commands; an edit revalidate reuses the last reference context. Each bundle is validated
+by its own config with its named-reference lints; the findings of the set itself are
+published on the file they name (`features/setReport.ts`); a refused checkout is one
+`bundle-config-invalid` error on its bundle's root `index.md`. A read-only bundle is
+offered no code action and its commands are refused (`features/refusals.ts`). Text from a
+bundle that is not the project's own is one plain line, and hover and symbols escape
+Markdown (`convert/markdown.ts`). Hover and definition follow a reference into another
+bundle. See [the decision](../decisions/lsp-one-bundle-per-document.md).
 
 ## Code actions, commands, and inlay hints
 
@@ -251,7 +267,7 @@ seam](../decisions/lsp-reference-transport.md).
   that shares a root with another live folder clears nothing. `rebuild`
   is keyed by bundle root, not folder, and a lookup for a folder whose
   root is mid-build waits on that build, never on a lock.
-- A config that describes a bundle set and no `[bundle]` table has no bundle for this one-bundle server: the folder is logged once with that reason and gets no session ([The language server and the VS Code extension serve one bundle](../limitations/single-bundle-front-ends.md)). A folder whose config fails to load logs one warning per distinct
+- A config that describes a bundle set with no `[bundle]` table is served like any other: one session per present bundle, a document answered by the bundle its path is in ([The language server serves every present bundle](../decisions/lsp-one-bundle-per-document.md)). A folder whose config fails to load logs one warning per distinct
   error and is retried on `didOpen`, `didSave` and any watched-file
   change under it, so fixing the config and saving recovers it; its
   diagnostics have already been cleared by the dispose above.
