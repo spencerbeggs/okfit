@@ -20,6 +20,7 @@
 * Updated CLI
 * Updated Some commands still need one bundle, and sync --publication reads sources from its own bundle only
 * Updated okfit CLI — validate, init, context, verify, query, sync, lint, graph, stale
+* Updated okfit bundles submit carries a checkout's edits to its knowledge repository by the flow it declares, one pull request in flight per checkout
 
 ## 2026-12-04
 
