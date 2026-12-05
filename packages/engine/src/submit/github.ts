@@ -9,6 +9,7 @@ import {
 	Ruleset,
 } from "@effected/github";
 import { Config, Context, Effect, Layer, Option, Redacted, Stream } from "effect";
+import { FetchHttpClient } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { SubmitRefusal } from "./policy.js";
 import { githubRepoRef } from "./rules.js";
@@ -194,9 +195,13 @@ export class SubmitGitHub extends Context.Service<
 		) => Effect.Effect<HeadChecks, never, GitHubClient | PullRequest | Repo>;
 	}
 >()("okfit/SubmitGitHub") {
-	/** The live services over `GitHubClient.layerFromToken`. */
+	/** The live services over `GitHubClient.layerFromToken`, sending requests through the global `fetch`. */
 	static readonly layer: Layer.Layer<SubmitGitHub> = Layer.succeed(this)({
-		connect: (token) => PullRequest.layer.pipe(Layer.provideMerge(GitHubClient.layerFromToken({ token }))),
+		connect: (token) =>
+			PullRequest.layer.pipe(
+				Layer.provideMerge(GitHubClient.layerFromToken({ token })),
+				Layer.provide(FetchHttpClient.layer),
+			),
 		headChecks: (pr, headSha) =>
 			Effect.gen(function* () {
 				// The required names come from the rules of the pull request's base branch.
