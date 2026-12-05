@@ -295,7 +295,7 @@ export const verifyBatched = (options: {
 							: Console.error(refusalLine(options.set, error.plan));
 					return Effect.as(line, error.plan.exitCode);
 				}
-				return Effect.andThen(heading === undefined ? Effect.void : Console.error(heading), reportFailure(error));
+				return reportFailure(error, heading);
 			},
 		});
 	});

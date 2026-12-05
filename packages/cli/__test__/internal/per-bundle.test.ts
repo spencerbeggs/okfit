@@ -17,7 +17,7 @@ const set = { projectRoot: "/work", bundles: [] } as never;
 const entry = (name: string, root = `/work/${name}`): BundleEntry => entryOf(root, "read-write", { name });
 
 /** Runs `program` with a fresh exit cell and returns the printed lines and the recorded exit code. */
-const observe = <E, R>(program: Effect.Effect<void, E, R | CliExit | Path.Path>) =>
+const observe = <E, R>(program: Effect.Effect<unknown, E, R | CliExit | Path.Path>) =>
 	Effect.gen(function* () {
 		const exit = yield* CliExit;
 		yield* program;
@@ -111,6 +111,31 @@ describe("perBundle", () => {
 					}),
 				);
 				assert.strictEqual(code, 64);
+			}),
+		),
+	);
+
+	it.effect("answers each bundle's outcome in order, failures included", () =>
+		provide(
+			Effect.gen(function* () {
+				const outcomes = yield* perBundle({
+					set,
+					entries: [entry("a"), entry("b")],
+					run: (e) => (e.name === "b" ? Effect.fail("boom") : Effect.succeed(e.name)),
+					print: () => Effect.void,
+					onFailure: () => Effect.succeed(1),
+				});
+				assert.deepStrictEqual(
+					outcomes.map(({ entry: e, result }) => [
+						e.name,
+						result._tag,
+						result._tag === "Success" ? result.success : result.failure,
+					]),
+					[
+						["a", "Success", "a"],
+						["b", "Failure", "boom"],
+					],
+				);
 			}),
 		),
 	);
