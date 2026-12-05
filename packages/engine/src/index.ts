@@ -342,6 +342,7 @@ export {
 	referenceValues,
 	resolveReference,
 } from "./validate/references.js";
+export { refusedCheckoutFinding } from "./validate/refusedCheckout.js";
 export type { RunOptions, RunResult } from "./validate/run.js";
 export { Now, run } from "./validate/run.js";
 export type { BundleRun, SetRunOptions, SetRunResult } from "./validate/runSet.js";

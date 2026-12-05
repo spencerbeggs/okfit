@@ -1,6 +1,5 @@
 import type { Git, GitCommandError, UnknownRefError } from "@effected/git";
-import type { BundleLoadError } from "@okfit/core";
-import { Diagnostic } from "@okfit/core";
+import type { BundleLoadError, Diagnostic } from "@okfit/core";
 import type { ConceptOutsideRepositoryError, GitHistory, GitHistoryError } from "@okfit/profiles";
 import { RepositoryConfigRefusedError } from "@okfit/profiles";
 import type { DateTime, FileSystem, Path, PlatformError } from "effect";
@@ -9,8 +8,8 @@ import type { Digest } from "effect/crypto";
 import { localTrackedFindings } from "../config/localTracked.js";
 import { repositoryTrustFor } from "../config/repositoryTrust.js";
 import type { BundleEntry, BundleSet } from "../config/set.js";
-import { plainLine } from "../render/plainLine.js";
 import { loadSet, referenceContextFor } from "./references.js";
+import { refusedCheckoutFinding } from "./refusedCheckout.js";
 import type { RunResult } from "./run.js";
 import { run } from "./run.js";
 
@@ -119,15 +118,7 @@ export const runSet = (
 				),
 			);
 			if (ran instanceof RepositoryConfigRefusedError) {
-				// Always an error, whatever `bundle-config-invalid` is set to: a checkout okfit refused to read was not validated,
-				// and a run must never pass over it.
-				const finding = Diagnostic.make({
-					file: "",
-					code: "bundle-config-invalid",
-					severity: "error",
-					// The refused key names come from the checkout's own git config: one plain line, like every text from another repository.
-					message: plainLine(`bundle "${entry.name}" was not validated: ${ran.message}`),
-				});
+				const finding = refusedCheckoutFinding({ bundle: entry.name, refused: ran });
 				runs.push({ entry: { ...entry, issues: [...entry.issues, finding] }, result: Option.none() });
 				continue;
 			}

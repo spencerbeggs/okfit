@@ -9,7 +9,7 @@
 import { ErrorText } from "@effected/kit";
 import { LspUri } from "@effected/lsp";
 import type { ReferenceContext, RevalidateTier } from "@okfit/engine";
-import { loadSet, referenceContextFor, untrustedLine } from "@okfit/engine";
+import { loadSet, referenceContextFor, refusedCheckoutFinding, untrustedLine } from "@okfit/engine";
 import { DateTime, Effect, FileSystem, Option, Path, Ref, Result } from "effect";
 import { bomAt, toBufferRange } from "../convert/bom.js";
 import { sourceTextOf, toLspDiagnostic } from "../convert/diagnostic.js";
@@ -175,6 +175,31 @@ export const makeRevalidatePublisher = (
 				return context;
 			});
 
+		// Bundle roots whose last revalidate was refused: their root `index.md` carries the refusal finding.
+		const refusedRoots = new Set<string>();
+
+		/**
+		 * Sends one file's whole set (already in the editor's coordinates) and remembers it. Uninterruptible as one unit:
+		 * the send must land before `remember` is updated, or a `Scope.close` (a rebuild/dispose) interrupting this fiber
+		 * between the two could delete a URI from the remembered set without the client ever having received the `[]` that
+		 * justified the deletion -- `clear` would then never re-send it, leaving the client with a stale diagnostic forever.
+		 */
+		const sendDiagnostics = (
+			root: string,
+			target: string,
+			diagnostics: ReadonlyArray<LspDiagnostic>,
+			bom: boolean,
+		): Effect.Effect<void> => {
+			const uri = LspUri.fromPath(target, URI_OPTIONS);
+			return Effect.uninterruptible(
+				Effect.gen(function* () {
+					yield* transport.sendNotification("textDocument/publishDiagnostics", { uri, diagnostics });
+					remember(root, uri, diagnostics.length === 0);
+					sentWithBom.set(uri, bom);
+				}),
+			);
+		};
+
 		const publish: RevalidatePublisher = (handle, tier) =>
 			Effect.gen(function* () {
 				const references = yield* referencesFor(handle, tier);
@@ -188,6 +213,26 @@ export const makeRevalidatePublisher = (
 					}),
 				);
 				if (Result.isFailure(result)) {
+					const failure = result.failure;
+					// A checkout whose own git config is refused is that bundle's finding on its root `index.md`, not a failed
+					// revalidate: the next successful one clears it through the normal diff. The session stays.
+					if (failure._tag === "RepositoryConfigRefusedError" && Option.isSome(handle.entry.checkout)) {
+						const target = path.join(handle.bundleRoot, "index.md");
+						const finding = refusedCheckoutFinding({ bundle: handle.name, refused: failure });
+						const lsp = toLspDiagnostic(
+							{ ...finding, source: "core.lint", message: untrustedLine(finding.message) },
+							undefined,
+						);
+						const bom = yield* bomAt(documents, target);
+						yield* sendDiagnostics(
+							handle.bundleRoot,
+							target,
+							[bom ? { ...lsp, range: toBufferRange(lsp.range, bom) } : lsp],
+							bom,
+						);
+						refusedRoots.add(handle.bundleRoot);
+						return;
+					}
 					yield* Effect.logWarning(
 						`okfit-lsp: revalidate failed for ${handle.bundleRoot}: ${ErrorText.describe(result.failure)}`,
 					);
@@ -198,15 +243,16 @@ export const makeRevalidatePublisher = (
 				// every engine key that lands on it: a bundle-level diagnostic ("") shares the root
 				// index.md's URI with that file's own, and either one changing must resend both.
 				const rootIndex = path.join(handle.bundleRoot, "index.md");
-				const targets = new Map<string, { readonly uri: string; readonly keys: ReadonlyArray<string> }>();
+				const targets = new Map<string, { readonly keys: ReadonlyArray<string> }>();
 				const addTarget = (file: string): void => {
 					const target = file === "" ? rootIndex : path.join(handle.bundleRoot, file);
 					targets.set(target, {
-						uri: LspUri.fromPath(target, URI_OPTIONS),
 						keys: target === rootIndex ? ["index.md", ""] : [file],
 					});
 				};
 				for (const file of changed.keys()) addTarget(file);
+				// The refusal finding is still on the root `index.md` until this revalidate resends it.
+				if (refusedRoots.delete(handle.bundleRoot)) addTarget("");
 				// A file whose buffer gained or lost a BOM since it was last sent: its ranges moved though its set did not.
 				for (const [file, entries] of current) {
 					if (entries.length === 0) continue;
@@ -217,7 +263,7 @@ export const makeRevalidatePublisher = (
 				}
 				yield* Effect.forEach(
 					targets.entries(),
-					([target, { uri, keys }]) =>
+					([target, { keys }]) =>
 						Effect.gen(function* () {
 							const bom = yield* bomAt(documents, target);
 							const diagnostics = keys.flatMap((key) => {
@@ -231,20 +277,7 @@ export const makeRevalidatePublisher = (
 									return bom ? { ...lsp, range: toBufferRange(lsp.range, bom) } : lsp;
 								});
 							});
-							const isEmpty = diagnostics.length === 0;
-							// Uninterruptible as one unit: the send must land before `remember` is updated, or a
-							// `Scope.close` (a rebuild/dispose) interrupting this fiber between the two could delete a
-							// URI from the remembered set without the client ever having received the `[]` that
-							// justified the deletion -- `clear` would then never re-send it, leaving the client with a
-							// stale diagnostic forever. `Effect.uninterruptible` defers that interrupt until this
-							// per-URI step (send, then remember) has completed.
-							yield* Effect.uninterruptible(
-								Effect.gen(function* () {
-									yield* transport.sendNotification("textDocument/publishDiagnostics", { uri, diagnostics });
-									remember(handle.bundleRoot, uri, isEmpty);
-									sentWithBom.set(uri, bom);
-								}),
-							);
+							yield* sendDiagnostics(handle.bundleRoot, target, diagnostics, bom);
 						}),
 					{ discard: true },
 				);

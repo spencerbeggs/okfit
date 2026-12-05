@@ -35,6 +35,8 @@ export interface SetHarnessOptions {
 	readonly clientCapabilities?: ClientCapabilities;
 	/** The fixture to copy; defaults to `mounted-set`. */
 	readonly fixture?: SetFixture;
+	/** Runs on the copied fixture root before the server starts (arming a checkout, say). */
+	readonly prepare?: (root: string) => Effect.Effect<void>;
 }
 
 /** {@link makeSetHarnessWith} with the defaults. */
@@ -43,6 +45,7 @@ export const makeSetHarness: Effect.Effect<SetHarness, never, Scope.Scope> = Eff
 export const makeSetHarnessWith = (options: SetHarnessOptions = {}): Effect.Effect<SetHarness, never, Scope.Scope> =>
 	Effect.gen(function* () {
 		const { root } = yield* copyMountedSet(options.fixture);
+		if (options.prepare !== undefined) yield* options.prepare(root);
 		const harness = yield* makeHarness;
 		yield* Effect.forkScoped(
 			serve(harness.transport, { delay: "10 millis" }).pipe(

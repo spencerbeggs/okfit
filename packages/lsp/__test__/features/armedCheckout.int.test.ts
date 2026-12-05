@@ -1,0 +1,75 @@
+// @module-tag int
+import { rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { assert, describe, it } from "@effect/vitest";
+import { Effect } from "effect";
+import { armCheckout, git, makeMarkerDir, ranIn, runPlainGit, scratchGitEnv } from "../utils/armedCheckout.js";
+import { testPlatformWithRealGit } from "../utils/platform.js";
+import { makeSetHarnessWith } from "../utils/setHarness.js";
+
+/**
+ * A declared checkout whose own git config arms `core.fsmonitor` and `core.hooksPath` is refused: no program it names
+ * runs, and the bundle in it carries one error finding on its root `index.md`. The own bundle still reports.
+ */
+
+const INFRA = "mounts/knowledge/infra/decisions/shared.md";
+const INFRA_INDEX = "mounts/knowledge/infra/index.md";
+const OWN = "okf/index.md";
+const ERROR = 1;
+const STAMPED =
+	"---\ntype: Decision\ntitle: Stamped\ndescription: Asks git.\nstatus: stable\ngenerated: { by: human:jsmith@acme, at: 2020-01-01T00:00:00Z }\n---\n\n# Stamped\n\nBody.\n";
+
+describe("a refused checkout in the language server", () => {
+	it.live(
+		"is a finding on its bundle, runs no armed program, and leaves the own bundle reporting",
+		() =>
+			Effect.gen(function* () {
+				yield* scratchGitEnv;
+				const markers = makeMarkerDir();
+				const h = yield* makeSetHarnessWith({
+					platform: testPlatformWithRealGit(),
+					prepare: (root) =>
+						Effect.sync(() => {
+							const checkout = join(root, "mounts", "knowledge");
+							// A concept with `generated.at` and no digest: the provenance lint of a full revalidate asks git for its history.
+							writeFileSync(join(checkout, "infra", "decisions", "stamped.md"), STAMPED);
+							armCheckout(checkout, markers);
+							// Positive control: plain git in the armed checkout does run the program.
+							runPlainGit(checkout);
+							assert.include(ranIn(markers), "fsmonitor");
+							for (const marker of ranIn(markers)) rmSync(join(markers, marker));
+						}),
+				});
+				assert.deepStrictEqual(ranIn(markers), []);
+				yield* h.open(INFRA);
+				yield* h.open(OWN);
+				const finding = yield* h.drainUntil(
+					(p) => p.uri === h.uriOf(INFRA_INDEX) && p.diagnostics.some((d) => d.code === "bundle-config-invalid"),
+					"30 seconds",
+				);
+				const refused = finding.diagnostics.find((d) => d.code === "bundle-config-invalid");
+				assert.strictEqual(refused?.severity, ERROR);
+				assert.include(refused?.message ?? "", "core.fsmonitor");
+				// The own bundle was revalidated in the same session.
+				yield* h.nextNotification(
+					(n) =>
+						n.method === "okfit/bundleChanged" &&
+						(n.params as { rootUri: string; reason: string }).rootUri === h.uriOf("okf") &&
+						(n.params as { reason: string }).reason === "revalidated",
+					"20 seconds",
+				);
+				assert.deepStrictEqual(ranIn(markers), []);
+				// Disarmed, the next full revalidate clears the finding through the normal diff.
+				const checkout = join(h.root, "mounts", "knowledge");
+				git(checkout, ["config", "--unset", "core.fsmonitor"]);
+				git(checkout, ["config", "--unset", "core.hooksPath"]);
+				yield* h.watch(INFRA);
+				const cleared = yield* h.drainUntil(
+					(p) => p.uri === h.uriOf(INFRA_INDEX) && !p.diagnostics.some((d) => d.code === "bundle-config-invalid"),
+					"30 seconds",
+				);
+				assert.isFalse(cleared.diagnostics.some((d) => d.code === "bundle-config-invalid"));
+			}).pipe(Effect.scoped),
+		60_000,
+	);
+});
