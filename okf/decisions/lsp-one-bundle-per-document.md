@@ -8,7 +8,7 @@ tags:
 status: draft
 generated:
   by: okfit/claude-code
-  at: 2026-12-05T04:48:32Z
+  at: 2026-12-05T05:14:00Z
 sources:
   - resource: ../../packages/lsp/src/session/registry.ts
     title: The registry of sessions keyed by bundle root, the set resolution and the access it holds.
@@ -20,7 +20,7 @@ sources:
     title: The publisher, the set report and the refused-checkout finding.
 x-okfit-integrity:
   generated:
-    body: 3566d13b2d324f0d
+    body: 89708600f9d2e14b
 ---
 
 # The language server serves every present bundle, one bundle per document, chosen by path
@@ -91,10 +91,13 @@ reports). The session stays; the next revalidate that succeeds clears it.
 
 ## Cost
 
-Measured with `scratchpad/__test__/lspTimings.test.ts` over the `mounted-set` fixture,
-median of 20 revalidates of `mounts/notes/api/endpoints/orders.md` on one machine, from
-the notification to the matching `okfit/bundleChanged`, so it includes the 10 ms
-debounce:
+Measured once, on one machine, with the server driven in process over the language
+server's `mounted-set` test fixture (an own bundle and two mounted ones, one of which
+declares three `[references]` into the other). The probe opened a file of that bundle, then
+sent 20 saves (full revalidates) and 20 changes (edit revalidates) of it, timing each from
+the notification to the matching `okfit/bundleChanged`, so every figure includes the 10 ms
+debounce. The table gives the median of 20; the second row is the same bundle with its
+`[references]` removed:
 
 | Bundle's config | Full revalidate | Edit revalidate |
 | --- | --- | --- |
