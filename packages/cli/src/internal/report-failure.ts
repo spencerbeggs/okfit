@@ -1,6 +1,8 @@
+import { ErrorText } from "@effected/kit";
 import { failureExitCode } from "@okfit/engine";
 import { Cause, Console, Effect } from "effect";
 import { renderFailure } from "../errors.js";
+import { oneLine } from "../render/text.js";
 
 /**
  * Renders a bundle writer's typed failure on stderr through {@link renderFailure}, as the program's own failure report
@@ -29,3 +31,12 @@ export const reportFailure = (error: unknown, heading?: string): Effect.Effect<n
 		for (const line of lines) yield* Console.error(line);
 		return exitCode;
 	});
+
+/**
+ * The one line a failure is reported as where it is data rather than a rendered failure (a JSON envelope's message): the
+ * kit's own description of the error, cleaned. The verify batch envelope and `validate --fix`'s `by_bundle.failed` both
+ * build their message here.
+ *
+ * @internal
+ */
+export const failureMessage = (error: unknown): string => oneLine(ErrorText.describe(error));

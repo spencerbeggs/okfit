@@ -100,10 +100,12 @@ export const staleCommand = Command.make(
 				const setFindings = setLevel(project, cwd);
 				if (setFindings.code > 0) yield* CliExit.set(setFindings.code);
 				const { set } = project;
-				const entries = project.selected;
 				// `--verify` writes, so it needs a bundle to write: a set where none is readable is a usage error, as it
 				// was before the run covered several bundles (and a named bundle that is not mounted is one too).
 				const acting = input.verify ? yield* actingBundles(project, cwd) : [];
+				// `--verify` over one bundle to act on reports that bundle alone, as it always did; the lines for the set's
+				// other bundles belong to a report over several.
+				const entries = input.verify && acting.length === 1 ? acting : project.selected;
 
 				const ran: Array<{ readonly entry: BundleEntry; readonly result: StaleRunResult }> = [];
 				for (const entry of entries) {
