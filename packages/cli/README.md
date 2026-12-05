@@ -378,7 +378,8 @@ Bare `okfit verify` in a terminal opens a picker: every concept of a
 `require_verified` type whose verification by you is not held (see above), plus every drifted concept of
 any type, drafts included and deprecated and unknown-status excluded, grouped by type (↑/↓ move, space toggles, `a` toggles a
 section, Enter continues). A confirm step follows, with a "promote K drafts
-to stable" toggle that is on by default. The picked concepts are attested in
+to stable" toggle that is on by default. With several bundles the confirm lists each bundle it
+will write; on a short terminal that list scrolls (`u`/`d`) and yes is unavailable until its last line has been shown. The picked concepts are attested in
 one all-or-nothing write; a concept whose `generated.at` is later than the verification time is left out, and one `left out <id>: ...` line per concept names it and the next step. When a candidate is drifted, the picker shows a
 two-pane screen that previews its diff since the last verification (or why
 there is no baseline to diff against). Esc, `q`, Ctrl-C or answering no exits `130` with

@@ -7,7 +7,7 @@ resource: ../../packages/cli/README.md
 status: stable
 generated:
   by: okfit/claude-code
-  at: 2026-12-05T23:00:33Z
+  at: 2026-12-05T23:33:28Z
 tags:
   - architecture
 verified:
@@ -65,7 +65,7 @@ verified:
     at: 2026-12-04T01:38:39Z
 x-okfit-integrity:
   generated:
-    body: 218a48e795c96579
+    body: 95cc79e8c11f1845
   verified:
     by: human:spencer
     at: 2026-12-04T01:38:39Z
@@ -450,8 +450,9 @@ and never stops the others. The writes are the one-bundle writers, run once per 
   rather than removing them, as it does a non-ASCII space look-alike, the control character of an
   escape sequence and a lone carriage return, so a tampered
   line never reads like the original. The confirm screen summarises each bundle; any
-  summary lines it cut are printed to stderr after the answer is yes and before the
-  first write. The same id in two bundles is two rows and is written in its own bundle.
+  summary is scrolled when the terminal is too short for it (`u`/`d` page), and yes is
+  unavailable until its last line has been shown; enter before then answers no and
+  writes nothing. The same id in two bundles is two rows and is written in its own bundle.
   A read-only bundle that is named, or is the only one, is refused with exit `64` before
   the screen opens. If every bundle refuses, no screen opens, the refusal lines print and
   the exit is the highest refusal code.
