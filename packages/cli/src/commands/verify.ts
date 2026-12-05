@@ -11,14 +11,12 @@ import {
 	VerifySelectionError,
 	futureAtRefusal,
 	jsonError,
-	loadPickerCandidates,
 	provideConfig,
 	repositoryTrustFor,
 	revokeEnvelope,
 	runRevoke,
 	runRevokeIds,
 	runVerify,
-	runVerifyBatch,
 	runVerifyIds,
 	verifyBatchEnvelope,
 	verifyEnvelope,
@@ -26,14 +24,14 @@ import {
 import { Console, DateTime, Effect, Option, Path, Schema } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
 import { bundleFlag, noLocalFlag, verboseFlag } from "../internal/bundle-flag.js";
-import { holdingBundle, printSources, resolveSet, soleBundle } from "../internal/bundle-set.js";
+import { actingBundles, holdingBundle, printSources, resolveSet, unavailableLines } from "../internal/bundle-set.js";
 import { Format, withFormat } from "../internal/format.js";
 import { rootFlag } from "../internal/root.js";
 import { displayRoot } from "../render/human.js";
 import { humanRevokeDoc, humanVerifyBatchDoc, humanVerifyDoc } from "../render/verify.js";
 import { CLI_VERSION } from "../version.js";
 import { confirmReverify } from "./verify-confirm.js";
-import { pickConcepts, readyPlan } from "./verify-picker.js";
+import { planFor, verifyBatched, verifyPicked } from "./verify-set.js";
 
 /** Concept targets: ids, cwd-relative paths or absolute paths, mixed (spec section 13). */
 const targetsArg = Argument.String("targets").pipe(
@@ -213,11 +211,58 @@ export const verifyCommand = Command.make(
 					cwd,
 				});
 				if (input.verbose) yield* printSources(project.set);
-				// The bundle that holds the targets (or, with none, the one `--bundle` names or the only one present).
-				// Every write below hands its entry to the engine, which refuses a read-only bundle before any file changes.
-				const entry = yield* input.targets.length > 0
-					? holdingBundle(project, input.targets, cwd)
-					: soleBundle(project, "verify", cwd);
+				if (input.targets.length === 0) {
+					// Bare `verify` (the picker) and `--all` / `--type` (the batch) act on every bundle they may write.
+					const entries = yield* actingBundles(project, cwd);
+					if (input.format !== "json") {
+						for (const unavailable of project.selected) {
+							if (unavailable.state === "present") continue;
+							for (const text of unavailableLines(project.set, unavailable, path)) yield* Console.log(text);
+						}
+					}
+					if (batch) {
+						return yield* verifyBatched({
+							set: project.set,
+							entries,
+							types: input.type,
+							at,
+							now,
+							dryRun: input.dryRun,
+							json: input.format === "json",
+							cwd,
+							distribution: Option.getOrUndefined(distribution),
+						});
+					}
+					// Without `otherwise`, a run that cannot mount a screen (agent/ci audience, pipe, --format json) fails
+					// `NotInteractive`, which is the 64 below, not a prompt. Decide before any bundle is read, so a
+					// non-interactive run is a plain 64 whatever state a bundle or git identity is in.
+					if (!(yield* CliInteractive)) return yield* new VerifySelectionError({ reason: "no-selection" });
+					const plan = yield* planFor({
+						set: project.set,
+						entries,
+						candidates: "unverified",
+						dryRun: input.dryRun,
+						at,
+						now,
+					});
+					return yield* verifyPicked({
+						set: project.set,
+						plan,
+						source: {
+							empty: (by) => `nothing to verify: every require_verified concept is already attested by ${by}`,
+							message: "Attest which concepts?",
+						},
+						at,
+						now,
+						dryRun: input.dryRun,
+						refreshStaleAfter: false,
+					}).pipe(
+						Effect.catchTag("NotInteractive", () => Effect.fail(new VerifySelectionError({ reason: "no-selection" }))),
+					);
+				}
+				// The bundle that holds the targets. Every write below hands its entry to the engine, which refuses a
+				// read-only bundle before any file changes.
+				const entry = yield* holdingBundle(project, input.targets, cwd);
 				const resolved = { bundleRoot: entry.root, projectRoot: entry.projectRoot, config: entry.config };
 
 				// Every target resolves before anything runs; any bad one fails them all (exit 64).
@@ -281,36 +326,7 @@ export const verifyCommand = Command.make(
 
 				const status = input.stable ? "stable" : input.draft ? "draft" : undefined;
 
-				// Bare `verify`: pick interactively. Without `otherwise`, a run that
-				// cannot mount a screen (agent/ci audience, pipe, --format json)
-				// fails `NotInteractive`, which is the 64 below, not a prompt.
-				if (ids.length === 0 && !batch) {
-					// Decide before touching the bundle, so a non-interactive run is a
-					// plain 64 whatever state the bundle or git identity is in.
-					if (!(yield* CliInteractive)) return yield* new VerifySelectionError({ reason: "no-selection" });
-					const picked = yield* pickConcepts(
-						{ set: project.set },
-						{
-							plan: readyPlan(
-								entry,
-								loadPickerCandidates({
-									bundleRoot: resolved.bundleRoot,
-									projectRoot: resolved.projectRoot,
-									config: resolved.config,
-									at,
-									now,
-								}),
-							),
-							empty: (by) => `nothing to verify: every require_verified concept is already attested by ${by}`,
-							message: "Attest which concepts?",
-						},
-					).pipe(
-						// The previews read git in the bundle's repository: the pin form only for a bundle in no declared checkout.
-						repositoryTrustFor(entry),
-						Effect.catchTag("NotInteractive", () => Effect.fail(new VerifySelectionError({ reason: "no-selection" }))),
-					);
-					const first = picked?.bundles[0];
-					if (picked === undefined || first === undefined) return;
+				if (ids.length > 1) {
 					const result = yield* runVerifyIds({
 						entry,
 						bundleRoot: resolved.bundleRoot,
@@ -319,45 +335,8 @@ export const verifyCommand = Command.make(
 						at,
 						now,
 						dryRun: input.dryRun,
-						ids: first.ids,
-						promote: picked.promote,
+						ids,
 					});
-					// --format json never reaches here: it makes the run non-interactive.
-					yield* Doc.print(
-						humanVerifyBatchDoc({
-							by: result.by,
-							at: result.at,
-							dryRun: result.dryRun,
-							verified: result.verified,
-							skipped: result.skipped,
-						}),
-					);
-					return;
-				}
-
-				if (batch || ids.length > 1) {
-					const result =
-						ids.length > 1
-							? yield* runVerifyIds({
-									entry,
-									bundleRoot: resolved.bundleRoot,
-									projectRoot: resolved.projectRoot,
-									config: resolved.config,
-									at,
-									now,
-									dryRun: input.dryRun,
-									ids,
-								})
-							: yield* runVerifyBatch({
-									entry,
-									bundleRoot: resolved.bundleRoot,
-									projectRoot: resolved.projectRoot,
-									config: resolved.config,
-									at,
-									now,
-									dryRun: input.dryRun,
-									types: input.type,
-								});
 					const root = displayRoot(cwd, result.bundleRoot, path);
 					if (input.format === "json") {
 						const envelope = verifyBatchEnvelope({

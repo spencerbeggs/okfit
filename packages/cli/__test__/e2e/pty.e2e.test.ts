@@ -18,6 +18,7 @@ import { BIN, TSX_IMPORT } from "./utils/okfit.js";
 import { KEYS, limitPtyWaits, ptyAvailable, runPty } from "./utils/pty.js";
 import { commit, initRepo } from "./utils/repo.js";
 import { OWN_CONFIG, note, setProject } from "./utils/set.js";
+import { ACTORS_REFUSE_ADA, REQUIRE_VERIFIED, twoBundles, verifyEnv, verifySandbox } from "./utils/verify-set.js";
 
 const execFileAsync = promisify(execFile);
 const TRACER = resolve(import.meta.dirname, "utils", "resolve-tracer.mjs");
@@ -770,6 +771,108 @@ describe.skipIf(!ptyAvailable)("usage-error help on a redirected stderr (#343)",
 				const stderr = await readFile(stderrFile, "utf8");
 				assert.include(stderr, "--nonexistent-flag");
 				assert.notInclude(stderr, ESCAPE);
+			} finally {
+				await removeSandbox(sandbox);
+			}
+		},
+		TIMEOUT,
+	);
+});
+
+describe.skipIf(!ptyAvailable)("the verify pickers over several bundles", () => {
+	/** A sandbox of two writable bundles, `okf` and `team`, that both hold a note called `same`. */
+	const twoBundleSandbox = async (over: Record<string, string> = {}) => {
+		const sandbox = await verifySandbox(twoBundles(over), "okfit-pty-set-");
+		return { sandbox, env: verifyEnv(sandbox) };
+	};
+
+	/**
+	 * The steps that mark the `same` row of each bundle and confirm. The rows run `only-okf`, `same`, `only-team`,
+	 * `same`, with the cursor on the first; `confirmText` is the question to wait for.
+	 */
+	const markBoth = (confirmText: string | RegExp, title: string, before?: () => Promise<void>) => [
+		{ waitFor: title, send: KEYS.down },
+		{ waitFor: /→ ◯ same/, send: KEYS.space },
+		{ waitFor: /→ ◉ same/, send: KEYS.down },
+		{ waitFor: /→ ◯ only-team/, send: KEYS.down },
+		{ waitFor: /→ ◯ same/, send: KEYS.space },
+		{ waitFor: /→ ◉ same/, send: KEYS.enter },
+		{ waitFor: confirmText, send: KEYS.enter, ...(before === undefined ? {} : { before }) },
+	];
+
+	it(
+		"bare verify over two bundles writes each selection in its own bundle, the same id in both",
+		async () => {
+			const { sandbox, env } = await twoBundleSandbox();
+			try {
+				const run = await runPty(["verify", "--human"], {
+					cwd: sandbox.cwd,
+					env,
+					steps: markBoth(/Attest 2 concept\(s\) in 2 bundle\(s\)\?/, "Attest which concepts?"),
+				});
+				assert.strictEqual(run.exitCode, 0, run.output);
+				assert.include(run.output, "bundle okf (okf)  (verifying as human:ada)");
+				assert.include(run.output, "bundle team (team)  (verifying as human:ada)");
+				const lines = run.output.split("\n").filter((line) => line.startsWith("bundle "));
+				assert.isAtLeast(lines.length, 2);
+				for (const file of ["okf/same.md", "team/same.md"]) {
+					assert.include(await readFile(join(sandbox.cwd, file), "utf8"), "human:ada", file);
+				}
+				for (const file of ["okf/only-okf.md", "team/only-team.md"]) {
+					assert.notInclude(await readFile(join(sandbox.cwd, file), "utf8"), "human:ada", file);
+				}
+			} finally {
+				await removeSandbox(sandbox);
+			}
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a concept deleted after the list was drawn fails only its bundle; the later bundle is still written",
+		async () => {
+			const { sandbox, env } = await twoBundleSandbox();
+			try {
+				const run = await runPty(["verify", "--human"], {
+					cwd: sandbox.cwd,
+					env,
+					steps: markBoth(/Attest 2 concept\(s\) in 2 bundle\(s\)\?/, "Attest which concepts?", () =>
+						rm(join(sandbox.cwd, "okf/same.md")),
+					),
+				});
+				// the first bundle fails (exit 3, its typed failure under its heading); the second is written
+				assert.strictEqual(run.exitCode, 3, run.output);
+				assert.include(await readFile(join(sandbox.cwd, "team/same.md"), "utf8"), "human:ada");
+				assert.include(run.output, "verified same by human:ada");
+				assert.match(run.output, /bundle okf \(okf\)\nerror: /);
+				assert.include(run.output, "bundle team (team)\nverified same by human:ada");
+			} finally {
+				await removeSandbox(sandbox);
+			}
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a bundle that refuses the user is a line below the list, the others are written, and its code is the exit",
+		async () => {
+			const { sandbox, env } = await twoBundleSandbox({
+				"team/okfit.toml": `${OWN_CONFIG}${REQUIRE_VERIFIED}${ACTORS_REFUSE_ADA}`,
+			});
+			try {
+				const run = await runPty(["verify", "--human"], {
+					cwd: sandbox.cwd,
+					env,
+					steps: [
+						{ waitFor: "Attest which concepts?", send: KEYS.space },
+						{ waitFor: /→ ◉ only-okf/, send: KEYS.enter },
+						{ waitFor: /Attest 1 concept\(s\) in 1 bundle\(s\)\?/, send: KEYS.enter },
+					],
+				});
+				assert.strictEqual(run.exitCode, 3, run.output);
+				assert.include(run.output, "bundle team (team)  cannot verify: human:ada is not in [actors].humans");
+				assert.include(await readFile(join(sandbox.cwd, "okf/only-okf.md"), "utf8"), "human:ada");
+				assert.notInclude(await readFile(join(sandbox.cwd, "team/same.md"), "utf8"), "human:ada");
 			} finally {
 				await removeSandbox(sandbox);
 			}

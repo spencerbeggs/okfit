@@ -76,28 +76,15 @@ describe("write commands over a bundle set", () => {
 		}),
 	);
 
-	it.effect(
-		"--bundle must agree with a path argument, and a batch needs --bundle when several bundles are present",
-		() =>
-			Effect.gen(function* () {
-				const { run } = yield* scenario();
-				const disagree = yield* run(["verify", "bundles/shared/kit/x.md", "--bundle", "okf"]);
-				assert.strictEqual(disagree.exitCode, 64, disagree.stderr);
-				assert.include(
-					disagree.stderr,
-					"--bundle okf disagrees with bundles/shared/kit/x.md, which lies in bundle kit",
-				);
-				const mvDisagree = yield* run(["mv", "bundles/shared/kit/x.md", "y", "--bundle", "patterns"]);
-				assert.strictEqual(mvDisagree.exitCode, 64, mvDisagree.stderr);
-				const batch = yield* run(["verify", "--all"]);
-				assert.strictEqual(batch.exitCode, 64, batch.stderr);
-				assert.include(batch.stderr, "verify acts on one bundle; name it with --bundle (okf, private, kit, patterns)");
-				// a report reads, so it runs over every present bundle; --verify writes, so it needs one
-				const stale = yield* run(["stale"]);
-				assert.strictEqual(stale.exitCode, 0, stale.stderr);
-				const verifyStale = yield* run(["stale", "--verify"]);
-				assert.strictEqual(verifyStale.exitCode, 64, verifyStale.stderr);
-			}),
+	it.effect("--bundle must agree with a path argument", () =>
+		Effect.gen(function* () {
+			const { run } = yield* scenario();
+			const disagree = yield* run(["verify", "bundles/shared/kit/x.md", "--bundle", "okf"]);
+			assert.strictEqual(disagree.exitCode, 64, disagree.stderr);
+			assert.include(disagree.stderr, "--bundle okf disagrees with bundles/shared/kit/x.md, which lies in bundle kit");
+			const mvDisagree = yield* run(["mv", "bundles/shared/kit/x.md", "y", "--bundle", "patterns"]);
+			assert.strictEqual(mvDisagree.exitCode, 64, mvDisagree.stderr);
+		}),
 	);
 
 	it.effect("mv moves within the bundle that holds the concept and refuses a read-only one", () =>
