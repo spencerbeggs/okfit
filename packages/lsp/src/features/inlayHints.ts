@@ -143,7 +143,7 @@ export const registerInlayHints = (
 			const snapshot = yield* conceptSnapshot(registry, path.value);
 			if (Option.isNone(snapshot)) return [];
 			const { concept } = snapshot.value;
-			const owner = yield* registry.sessionFor(path.value);
+			const owner = yield* registry.sessionAt(path.value);
 			const signals = Option.isSome(owner) ? Option.getOrUndefined(yield* owner.value.session.signals()) : undefined;
 			const integrity = signals?.get(concept.id)?.integrity;
 			const now = yield* DateTimeService.now;

@@ -75,7 +75,7 @@ describe("SessionRegistry", () => {
 	);
 
 	it.effect(
-		"a folder whose config is malformed yields none; once fixed, a plain lookup still answers from the cached failure and a retrying lookup recovers",
+		"a folder whose config is malformed yields none; once fixed, the next lookup resolves the set afresh and recovers",
 		() =>
 			Effect.gen(function* () {
 				const { root } = yield* copyFixtureProject();
@@ -84,15 +84,13 @@ describe("SessionRegistry", () => {
 				yield* registry.setFolders([root]);
 				const file = join(root, "okf", "modules", "alpha.md");
 				assert.isTrue(Option.isNone(yield* registry.sessionFor(file)));
-				assert.isTrue(Option.isNone(yield* registry.sessionFor(file, { retryFailed: true })));
 				yield* Effect.promise(() => writeFile(join(root, ".okfit.toml"), FIXED_CONFIG, "utf8"));
-				assert.isTrue(Option.isNone(yield* registry.sessionFor(file)));
-				assert.isTrue(Option.isSome(yield* registry.sessionFor(file, { retryFailed: true })));
+				assert.isTrue(Option.isSome(yield* registry.sessionFor(file)));
 			}).pipe(Effect.scoped, Effect.provide(platform)),
 	);
 
 	it.effect(
-		"rebuilding a live root into a config that fails to load caches the failure; once fixed, a retrying lookup recovers",
+		"rebuilding a live root into a config that fails to load releases it; once fixed, the next lookup recovers",
 		() =>
 			Effect.gen(function* () {
 				const { root } = yield* copyFixtureProject();
@@ -105,7 +103,7 @@ describe("SessionRegistry", () => {
 				assert.isTrue(Option.isNone(yield* registry.sessionFor(file)));
 				assert.strictEqual((yield* registry.sessions).length, 0);
 				yield* Effect.promise(() => writeFile(join(root, ".okfit.toml"), FIXED_CONFIG, "utf8"));
-				assert.isTrue(Option.isSome(yield* registry.sessionFor(file, { retryFailed: true })));
+				assert.isTrue(Option.isSome(yield* registry.sessionFor(file)));
 			}).pipe(Effect.scoped, Effect.provide(platform)),
 	);
 
@@ -200,25 +198,6 @@ describe("SessionRegistry", () => {
 			}).pipe(Effect.scoped, Effect.provide(platform)),
 	);
 
-	it.effect(
-		"retryFailed rebuilds a failed folder containing a changed path and returns it; a path outside it rebuilds nothing",
-		() =>
-			Effect.gen(function* () {
-				const { root } = yield* copyFixtureProject();
-				yield* Effect.promise(() => writeFile(join(root, ".okfit.toml"), BROKEN_CONFIG, "utf8"));
-				const registry = yield* make();
-				yield* registry.setFolders([root]);
-				assert.isTrue(Option.isNone(yield* registry.sessionFor(join(root, "okf", "modules", "alpha.md"))));
-				yield* Effect.promise(() => writeFile(join(root, ".okfit.toml"), FIXED_CONFIG, "utf8"));
-				assert.deepStrictEqual(yield* registry.retryFailed([join(root, "..", "elsewhere", ".okfit.toml")]), []);
-				assert.strictEqual((yield* registry.sessions).length, 0);
-				const recovered = yield* registry.retryFailed([join(root, ".okfit.toml")]);
-				assert.strictEqual(recovered.length, 1);
-				assert.strictEqual(recovered[0].folder, root);
-				assert.strictEqual((yield* registry.sessions).length, 1);
-			}).pipe(Effect.scoped, Effect.provide(platform)),
-	);
-
 	it.effect("the longest matching folder owns a nested document", () =>
 		Effect.gen(function* () {
 			const outer = yield* copyFixtureProject();
@@ -232,7 +211,7 @@ describe("SessionRegistry", () => {
 		}).pipe(Effect.scoped, Effect.provide(platform)),
 	);
 
-	it.effect("a malformed folder's config error is logged exactly once across repeated lookups and retries", () => {
+	it.effect("a malformed folder's config error is logged exactly once across repeated lookups", () => {
 		const entries: Array<CapturedLog> = [];
 		const capturingLogger = Logger.make<unknown, void>((options) => {
 			entries.push({ level: options.logLevel, message: options.message as ReadonlyArray<unknown> });
@@ -247,8 +226,7 @@ describe("SessionRegistry", () => {
 			const file = join(root, "okf", "modules", "alpha.md");
 			yield* registry.sessionFor(file);
 			yield* registry.sessionFor(file);
-			yield* registry.sessionFor(file, { retryFailed: true });
-			yield* registry.retryFailed([join(root, ".okfit.toml")]);
+			yield* registry.sessionFor(file);
 
 			const warnings = entries.filter(
 				(entry) => entry.level === "Warn" && entry.message.some((part) => String(part).includes(root)),
@@ -271,7 +249,7 @@ describe("SessionRegistry", () => {
 			const file = join(root, "okf", "modules", "alpha.md");
 			yield* registry.sessionFor(file);
 			yield* Effect.promise(() => writeFile(join(root, ".okfit.toml"), OTHER_BROKEN_CONFIG, "utf8"));
-			yield* registry.sessionFor(file, { retryFailed: true });
+			yield* registry.sessionFor(file);
 
 			const warnings = entries.filter(
 				(entry) => entry.level === "Warn" && entry.message.some((part) => String(part).includes(root)),
@@ -355,31 +333,19 @@ describe("SessionRegistry config details (#499, #501)", () => {
 		}).pipe(Effect.scoped, Effect.provide(platform)),
 	);
 
-	it.effect("a set with no [bundle] table builds no session and logs the explanation exactly once", () => {
-		const entries: Array<CapturedLog> = [];
-		const capturingLogger = Logger.make<unknown, void>((options) => {
-			entries.push({ level: options.logLevel, message: options.message as ReadonlyArray<unknown> });
-		});
-
-		return Effect.gen(function* () {
+	it.effect("a set with no [bundle] table is resolved, not refused: the undeclared okf/ is outside every bundle", () =>
+		Effect.gen(function* () {
 			const { root } = yield* copyFixtureProject();
 			yield* addSetTables(root, { own: false });
 			const registry = yield* make();
 			yield* registry.setFolders([root]);
-			// the default okf/ directory exists on disk, and still must not be served
-			const file = join(root, "okf", "modules", "alpha.md");
-			assert.isTrue(Option.isNone(yield* registry.sessionFor(file)));
-			assert.isTrue(Option.isNone(yield* registry.sessionFor(file, { retryFailed: true })));
-			yield* registry.retryFailed([join(root, ".okfit.toml")]);
-			assert.strictEqual((yield* registry.sessions).length, 0);
-
-			const warnings = entries.filter(
-				(entry) => entry.level === "Warn" && entry.message.some((part) => String(part).includes(root)),
-			);
-			assert.strictEqual(warnings.length, 1);
-			assert.include(warnings.flatMap((w) => w.message.map(String)).join(" "), "bundle set with no bundle of its own");
-		}).pipe(Effect.scoped, Effect.provide(platform), Effect.provide(Logger.layer([capturingLogger])));
-	});
+			// the default okf/ directory exists on disk, but the set does not describe it
+			const own = yield* registry.sessionFor(join(root, "okf", "modules", "alpha.md"), { resolve: true });
+			assert.isTrue(Option.isNone(own.handle));
+			assert.strictEqual(own.choice?._tag, "Outside");
+			assert.strictEqual(own.resolution?._tag, "Resolved");
+		}).pipe(Effect.scoped, Effect.provide(platform)),
+	);
 });
 
 describe("the checkout boundary", () => {

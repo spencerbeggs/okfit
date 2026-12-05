@@ -177,7 +177,7 @@ export const registerConcepts = (
 			Effect.gen(function* () {
 				const now = yield* DateTime.now;
 				const folders = yield* registry.folders;
-				yield* Effect.forEach(folders, (folder) => registry.sessionFor(folder), { discard: true });
+				yield* Effect.forEach(folders, (folder) => registry.warm(folder), { discard: true });
 				const handles = yield* registry.sessions;
 				yield* Effect.forEach(
 					handles,

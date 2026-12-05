@@ -13,7 +13,7 @@ import { DateTime, Effect, Option, Path, Result } from "effect";
 import { bomAt, toBufferRange } from "../convert/bom.js";
 import { sourceTextOf, toLspDiagnostic } from "../convert/diagnostic.js";
 import { URI_OPTIONS } from "../convert/platform.js";
-import { isUnder } from "../internal/paths.js";
+import { isUnder, respellUnder } from "../internal/paths.js";
 import type { LspTransportShape } from "../protocol/LspTransport.js";
 import type { OpenDocuments } from "../session/documents.js";
 import { makeDocumentMemory } from "../session/documents.js";
@@ -202,68 +202,99 @@ export const makeRevalidatePublisher = (
 export const makeDiagnosticsFeature = (registry: SessionRegistryShape): Effect.Effect<DiagnosticsFeature> =>
 	Effect.gen(function* () {
 		const documents = yield* makeDocumentMemory();
+		/** Paths under a workspace folder that no served bundle contains, as of the last resolve; cleared by a watched change. */
+		const unserved = new Set<string>();
+
+		/** Carries every open document under a rebuilt session's root into it, then schedules its full revalidate. */
+		const adopt = (handles: ReadonlyArray<SessionHandle>): Effect.Effect<void> =>
+			Effect.forEach(
+				handles,
+				(handle) =>
+					Effect.gen(function* () {
+						const overlays = yield* documents.openUnder(handle.bundleRoot);
+						yield* Effect.forEach(
+							overlays,
+							([documentPath, document]) => handle.session.open(documentPath, document.text, document.version),
+							{ discard: true },
+						);
+						yield* handle.scheduler.schedule("full");
+					}),
+				{ discard: true },
+			);
 
 		const onDocumentEvent = (event: DocumentEvent): Effect.Effect<void> =>
 			Effect.gen(function* () {
-				// The full-tier triggers retry a folder whose config failed, so fixing the config and saving recovers it.
-				const retryFailed = event.kind === "open" || event.kind === "save";
-				const owner = yield* registry.sessionFor(event.path, { retryFailed });
+				if (event.kind === "open" || event.kind === "save") {
+					// The full-tier triggers resolve the folder's bundle set afresh, so a fixed config recovers on the next one.
+					unserved.delete(event.path);
+					const found = yield* registry.sessionFor(event.path, { resolve: true });
+					yield* adopt(found.rebuilt);
+					if (Option.isNone(found.handle)) return;
+					const { session, scheduler } = found.handle.value;
+					// One file, one key: a document reached through a link is kept under the bundle root's spelling.
+					const path = found.choice?._tag === "Chosen" ? found.choice.path : event.path;
+					if (event.kind === "save") return yield* scheduler.schedule("full");
+					yield* session.open(path, event.text, event.version);
+					yield* documents.record(path, event.text, event.version);
+					return yield* scheduler.schedule("full");
+				}
+				let owner = yield* registry.sessionAt(event.path);
+				if (Option.isNone(owner) && !unserved.has(event.path)) {
+					// A document the folder set gained after it was opened, or a first edit of a file nothing resolved yet:
+					// resolve once. A document no bundle serves is remembered, so a keystroke burst in one resolves no set.
+					const found = yield* registry.sessionFor(event.path, { resolve: true });
+					yield* adopt(found.rebuilt);
+					owner = found.handle;
+					if (Option.isNone(owner) && found.resolution !== undefined) unserved.add(event.path);
+				}
 				if (Option.isNone(owner)) return;
 				const { session, scheduler } = owner.value;
-				switch (event.kind) {
-					case "open":
-						yield* session.open(event.path, event.text, event.version);
-						yield* documents.record(event.path, event.text, event.version);
-						return yield* scheduler.schedule("full");
-					case "change":
-						yield* session.change(event.path, event.text, event.version);
-						yield* documents.record(event.path, event.text, event.version);
-						return yield* scheduler.schedule("edit");
-					case "save":
-						return yield* scheduler.schedule("full");
-					case "close":
-						yield* session.close(event.path);
-						yield* documents.forget(event.path);
-						return yield* scheduler.schedule("edit");
+				const path = respellUnder(owner.value.bundleRoot, owner.value.entry.realRoot, event.path);
+				if (event.kind === "change") {
+					yield* session.change(path, event.text, event.version);
+					yield* documents.record(path, event.text, event.version);
+					return yield* scheduler.schedule("edit");
 				}
+				yield* session.close(path);
+				yield* documents.forget(path);
+				return yield* scheduler.schedule("edit");
 			});
 
 		const onWatchedFiles = (paths: ReadonlyArray<string>): Effect.Effect<void> =>
 			Effect.gen(function* () {
 				// One handle per bundle root, however many workspace folders share it, so a config change
-				// rebuilds each root exactly once; distinct roots are independent (their own entry, scheduler
-				// and publisher memory), so one root's rebuild (I/O) never waits behind another's.
-				const handles = yield* registry.sessions;
+				// rebuilds each root exactly once.
+				const before = yield* registry.sessions;
+				const changedRoots: Array<string> = [];
+				for (const handle of before) {
+					const { configChanged } = yield* handle.session.watchedFilesChanged(paths);
+					if (configChanged) changedRoots.push(handle.bundleRoot);
+				}
+				const rebuiltRoots = new Set<string>();
+				unserved.clear();
+				const failed = yield* registry.failed;
+				if (changedRoots.length > 0 || failed.length > 0) {
+					// A config change can change the set itself: re-resolve each folder over a changed path, rebuilding
+					// the roots whose own config changed or whose entry differs and releasing roots no longer served.
+					// A folder whose set failed to resolve is retried, so fixing its config recovers it.
+					const folders = (yield* registry.folders).filter(
+						(folder) =>
+							(changedRoots.length > 0 || failed.includes(folder)) && paths.some((path) => isUnder(folder, path)),
+					);
+					for (const folder of folders) {
+						const { rebuilt } = yield* registry.refreshFolder(folder, {
+							force: changedRoots.filter((root) => !rebuiltRoots.has(root)),
+						});
+						yield* adopt(rebuilt);
+						for (const handle of rebuilt) rebuiltRoots.add(handle.bundleRoot);
+					}
+				}
+				const live = yield* registry.sessions;
 				yield* Effect.forEach(
-					handles,
-					(handle) =>
-						Effect.gen(function* () {
-							const { configChanged } = yield* handle.session.watchedFilesChanged(paths);
-							if (!configChanged) {
-								yield* handle.scheduler.schedule("full");
-								return;
-							}
-							const rebuilt = yield* registry.rebuild(handle.bundleRoot);
-							yield* Effect.forEach(
-								rebuilt,
-								(newHandle) =>
-									Effect.gen(function* () {
-										const overlays = yield* documents.openUnder(newHandle.bundleRoot);
-										yield* Effect.forEach(
-											overlays,
-											([documentPath, document]) =>
-												newHandle.session.open(documentPath, document.text, document.version),
-											{ discard: true },
-										);
-										yield* newHandle.scheduler.schedule("full");
-									}),
-								{ discard: true },
-							);
-						}),
-					{ concurrency: "unbounded", discard: true },
+					live.filter((handle) => !rebuiltRoots.has(handle.bundleRoot)),
+					(handle) => handle.scheduler.schedule("full"),
+					{ discard: true },
 				);
-				const recovered = yield* registry.retryFailed(paths);
-				yield* Effect.forEach(recovered, (handle) => handle.scheduler.schedule("full"), { discard: true });
 			});
 
 		return { onDocumentEvent, onWatchedFiles, documents };

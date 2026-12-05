@@ -134,7 +134,7 @@ const onTypeValue = (concept: LoadedConcept, position: HoverParams["position"]):
 /** The owning session's last-loaded bundle, graph and config for `path`; `None` when there is no session or no revalidate has completed yet. */
 const snapshotFor = (registry: SessionRegistryShape, path: string): Effect.Effect<Option.Option<Snapshot>> =>
 	Effect.gen(function* () {
-		const owner = yield* registry.sessionFor(path);
+		const owner = yield* registry.sessionAt(path);
 		if (Option.isNone(owner)) return Option.none();
 		const bundle = yield* owner.value.session.bundle();
 		const graph = yield* owner.value.session.graph();

@@ -40,7 +40,7 @@ interface OwnedSnapshot {
 /** The owning session's last-loaded bundle and graph for `path`; `None` when there is no session or no revalidate has completed yet. */
 const snapshotFor = (registry: SessionRegistryShape, path: string): Effect.Effect<Option.Option<OwnedSnapshot>> =>
 	Effect.gen(function* () {
-		const owner = yield* registry.sessionFor(path);
+		const owner = yield* registry.sessionAt(path);
 		if (Option.isNone(owner)) return Option.none();
 		const bundle = yield* owner.value.session.bundle();
 		const graph = yield* owner.value.session.graph();

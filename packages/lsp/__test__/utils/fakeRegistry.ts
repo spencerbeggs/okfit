@@ -1,5 +1,5 @@
-import type { BundleSessionShape, RevalidateTier } from "@okfit/engine";
-import { Effect, Option } from "effect";
+import type { BundleEntry, BundleSessionShape, RevalidateTier } from "@okfit/engine";
+import { Effect, Option, Ref } from "effect";
 import type { SessionHandle, SessionRegistryShape } from "../../src/session/registry.js";
 
 /** One recorded call on the fake session or scheduler, in call order. */
@@ -34,24 +34,44 @@ export const makeFakeRegistry = (
 			throw new Error("fake: config is not used by this test");
 		},
 	} as unknown as BundleSessionShape;
+	const entry = { name: "fake", root: bundleRoot, projectRoot: bundleRoot } as unknown as BundleEntry;
 	const handle: SessionHandle = {
 		folder: bundleRoot,
 		bundleRoot,
+		name: "fake",
+		own: true,
+		access: "read-write",
+		entry,
 		session,
 		scheduler: {
 			schedule: (tier) => Effect.sync(() => void calls.push({ op: "schedule", tier })),
 			settle: Effect.void,
 		},
+		references: Ref.makeUnsafe(Option.none()),
 	};
+	const owns = (path: string) => path === bundleRoot || path.startsWith(`${bundleRoot}/`);
+	const sessionFor = ((path: string, options?: { readonly resolve?: boolean }) =>
+		options?.resolve === true
+			? Effect.succeed({
+					handle: owns(path) ? Option.some(handle) : Option.none<SessionHandle>(),
+					choice: owns(path) ? { _tag: "Chosen" as const, entry, path } : undefined,
+					resolution: undefined,
+					rebuilt: [],
+				})
+			: Effect.succeed(
+					owns(path) ? Option.some(handle) : Option.none<SessionHandle>(),
+				)) as SessionRegistryShape["sessionFor"];
 	const registry: SessionRegistryShape = {
 		setFolders: unused("setFolders"),
 		addFolders: unused("addFolders"),
 		removeFolders: unused("removeFolders"),
-		sessionFor: (path) =>
-			Effect.succeed(path.startsWith(`${bundleRoot}/`) ? Option.some(handle) : Option.none<SessionHandle>()),
+		sessionFor,
+		sessionAt: (path) => Effect.succeed(owns(path) ? Option.some(handle) : Option.none<SessionHandle>()),
 		sessions: Effect.succeed([handle]),
 		folders: unused("folders")(),
-		retryFailed: () => Effect.succeed([]),
+		refreshFolder: unused("refreshFolder"),
+		warm: unused("warm"),
+		failed: Effect.succeed([]),
 		rebuild: unused("rebuild"),
 	};
 	return { registry, calls };

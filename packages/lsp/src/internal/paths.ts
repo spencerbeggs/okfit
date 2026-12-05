@@ -4,7 +4,7 @@
  *
  * @internal
  */
-import { isAbsolute, relative, sep } from "node:path";
+import { isAbsolute, join, relative, sep } from "node:path";
 
 /**
  * The path functions containment needs: `node:path`'s posix or win32 object, or Effect's `Path` service.
@@ -36,3 +36,14 @@ const HOST: PathRules = { relative, isAbsolute, sep };
  * @internal
  */
 export const isUnder = (root: string, path: string): boolean => isUnderWith(HOST, root, path);
+
+/**
+ * `path` spelled under `root` when it is under `realRoot` instead (an editor sends the real path of a file reached
+ * through a link); any other path is returned as it is.
+ *
+ * @internal
+ */
+export const respellUnder = (root: string, realRoot: string | undefined, path: string): string =>
+	isUnder(root, path) || realRoot === undefined || !isUnder(realRoot, path)
+		? path
+		: join(root, relative(realRoot, path));

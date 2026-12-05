@@ -210,7 +210,7 @@ export const registerCodeActions = (
 					byKind.set(kind, [...(byKind.get(kind) ?? []), diagnostic]);
 				}
 				if (byKind.size === 0) return [];
-				const owner = yield* registry.sessionFor(path);
+				const owner = yield* registry.sessionAt(path);
 				if (Option.isNone(owner)) return [];
 				const signals = Option.getOrUndefined(yield* owner.value.session.signals());
 				const relative = path.slice(owner.value.bundleRoot.length + 1);
