@@ -15,16 +15,27 @@ import { Box, Text } from "ink";
 import type { ReactElement } from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { oneLine } from "../render/text.js";
+import type { PickerRow } from "./verify-picker.js";
 
 /**
- * What the preview screen draws: the picker's sections (item values are
- * concept ids), the candidates behind them, and the drifted rows' previews.
+ * What the picker screen draws: the picker's sections (item values name a bundle and a concept id), the candidate
+ * behind each row and the drifted rows' previews (both by the row's key), the lines pinned under the list, and whether
+ * the diff pane is drawn at all.
  */
 export interface PreviewScreenOptions {
 	readonly message: string;
-	readonly sections: ReadonlyArray<MultiSelectSection<string>>;
-	readonly candidates: ReadonlyArray<PickerCandidate>;
+	readonly sections: ReadonlyArray<MultiSelectSection<PickerRow>>;
+	/** The candidate behind each row, by the row's key. */
+	readonly candidates: ReadonlyMap<string, PickerCandidate>;
+	/** The diff of each drifted row, by the row's key. */
 	readonly previews: ReadonlyMap<string, ChangeSince>;
+	/**
+	 * Lines drawn under the list, outside its scrolling window: a bundle that refused the user, or one with nothing to
+	 * offer. They are not rows, so the cursor never stops on them and a long list never scrolls them away.
+	 */
+	readonly footer: ReadonlyArray<string>;
+	/** Draw the highlighted row's diff beside (or under) the list; without it the list uses the whole screen. */
+	readonly pane: boolean;
 }
 
 /** At this many usable columns or more the preview sits beside the list; below it, under the list. */
@@ -34,6 +45,8 @@ const LIST_SHARE = 0.45;
 /** The message line above and the key help below. */
 const CHROME = 2;
 const GAP = 2;
+/** The footer shows at most a quarter of the screen's height: the rest is a count. */
+const footerLimit = (height: number): number => Math.max(1, Math.floor(height / 4));
 
 /**
  * The patch from its first hunk on: the `diff --git`, `index`, `---` and `+++`
@@ -99,19 +112,26 @@ const Preview = (props: {
 };
 
 /**
- * The verify picker with a diff preview: the sections list on the left (below
- * on a narrow terminal, the preview under it), driven by `MultiSelect`'s own
- * reducer and keys, and the highlighted row's preview beside it: the patch since
- * its verification was bound, why there is no baseline, or `not drifted`.
- * Resolves the selected ids exactly as `MultiSelect.screen` does.
+ * The verify picker screen: the sections list on the left (below on a narrow
+ * terminal, the preview under it), driven by `MultiSelect`'s own reducer and
+ * keys, and the highlighted row's preview beside it: the patch since its
+ * verification was bound, why there is no baseline, or `not drifted`. Without
+ * `pane` the list takes the screen and the highlighted row's detail sits under
+ * it, as in the stock list; `footer` lines are pinned under the list either way.
+ * Resolves the selected rows exactly as `MultiSelect.screen` does.
  */
 export const PickerPreviewScreen = (
-	props: PreviewScreenOptions & { readonly control: ScreenControl<ReadonlyArray<string>> },
+	props: PreviewScreenOptions & { readonly control: ScreenControl<ReadonlyArray<PickerRow>> },
 ): ReactElement => {
-	const { sections, control } = props;
+	const { sections, control, pane } = props;
 	const glyphs = useGlyphs();
 	const { columns, rows: height } = useTerminalSize();
 	const items = useMemo(() => sections.flatMap((section) => section.items), [sections]);
+	const footer = useMemo(() => {
+		const limit = footerLimit(height);
+		if (props.footer.length <= limit) return props.footer;
+		return [...props.footer.slice(0, limit - 1), `and ${props.footer.length - limit + 1} more bundles not shown`];
+	}, [props.footer, height]);
 	const listRows = useMemo<ReadonlyArray<ViewportRow>>(
 		() =>
 			sections.flatMap((section) => [
@@ -120,19 +140,16 @@ export const PickerPreviewScreen = (
 			]),
 		[sections],
 	);
-	const byId = useMemo(
-		() => new Map(props.candidates.map((candidate) => [candidate.id, candidate])),
-		[props.candidates],
-	);
 
-	const wide = columns >= SIDE_BY_SIDE;
-	const space = Math.max(2, height - CHROME);
-	const listLines = wide ? space : Math.max(1, Math.min(listRows.length, Math.floor(space / 2)));
+	const wide = pane && columns >= SIDE_BY_SIDE;
+	// The detail line the stock list draws under itself takes the preview's place when there is no pane.
+	const space = Math.max(2, height - CHROME - footer.length - (pane ? 0 : 1));
+	const listLines = !pane || wide ? space : Math.max(1, Math.min(listRows.length, Math.floor(space / 2)));
 	const previewLines = wide ? space : Math.max(2, space - listLines);
 	const listWidth = wide ? Math.floor(columns * LIST_SHARE) : columns;
 
 	// The handler steps from this ref, never from render state: one stdin read can carry several keys.
-	const current = useRef<MultiSelectState<string> | undefined>(undefined);
+	const current = useRef<MultiSelectState<PickerRow> | undefined>(undefined);
 	const [state, setState] = useState(() => {
 		const initial = MultiSelect.init(sections, { height: listLines });
 		current.current = initial;
@@ -177,14 +194,18 @@ export const PickerPreviewScreen = (
 	};
 
 	const highlighted = items[state.viewport.cursor];
-	const preview = (
+	const preview = pane ? (
 		<Preview
-			id={highlighted?.value}
+			id={highlighted?.value.id}
 			detail={highlighted?.detail}
-			candidate={highlighted === undefined ? undefined : byId.get(highlighted.value)}
-			preview={highlighted === undefined ? undefined : props.previews.get(highlighted.value)}
+			candidate={highlighted === undefined ? undefined : props.candidates.get(highlighted.key)}
+			preview={highlighted === undefined ? undefined : props.previews.get(highlighted.key)}
 			lines={previewLines}
 		/>
+	) : highlighted?.detail === undefined ? (
+		<Text> </Text>
+	) : (
+		<Styled token="muted">{Fmt.truncate(oneLine(highlighted.detail), columns, ellipsis)}</Styled>
 	);
 	return (
 		<Box flexDirection="column">
@@ -198,18 +219,24 @@ export const PickerPreviewScreen = (
 				>
 					<Viewport.View rows={listRows} state={state.viewport} renderRow={renderRow} reserved={height - listLines} />
 				</Box>
-				{preview}
+				{pane ? preview : null}
 			</Box>
+			{pane ? null : preview}
+			{footer.map((text) => (
+				<Styled key={text} token="muted">
+					{Fmt.truncate(oneLine(text), columns, ellipsis)}
+				</Styled>
+			))}
 			<KeyHelp tables={[MultiSelect.keys]} />
 		</Box>
 	);
 };
 
 /**
- * The preview screen for `CliUi.run`, resolving with the selected ids (`[]`
+ * The picker screen for `CliUi.run`, resolving with the selected rows (`[]`
  * when none are). Load this module through `CliUi.lazy` so React and Ink load
  * only when the screen mounts.
  */
 export const previewScreen =
-	(options: PreviewScreenOptions): Screen<ReadonlyArray<string>> =>
+	(options: PreviewScreenOptions): Screen<ReadonlyArray<PickerRow>> =>
 	(control) => <PickerPreviewScreen {...options} control={control} />;
