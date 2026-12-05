@@ -1,0 +1,172 @@
+import { assert, describe, it } from "@effect/vitest";
+import { CliExit } from "@effected/cli-kit";
+import type { BundleEntry } from "@okfit/engine";
+import { Console, Effect, MutableRef, Path } from "effect";
+import { TestConsole } from "effect/testing";
+import { perBundle } from "../../src/internal/per-bundle.js";
+import { entryOf } from "../utils/entry.js";
+
+/** No control character, bidi override or line break survives in `text`. */
+const isClean = (text: string): boolean =>
+	[...text].every((char) => {
+		const code = char.codePointAt(0) ?? 0;
+		return code > 0x1f && code !== 0x7f && code !== 0x202e;
+	});
+
+const set = { projectRoot: "/work", bundles: [] } as never;
+const entry = (name: string, root = `/work/${name}`): BundleEntry => entryOf(root, "read-write", { name });
+
+/** Runs `program` with a fresh exit cell and returns the printed lines and the recorded exit code. */
+const observe = <E, R>(program: Effect.Effect<void, E, R | CliExit | Path.Path>) =>
+	Effect.gen(function* () {
+		const exit = yield* CliExit;
+		yield* program;
+		const logs = (yield* TestConsole.logLines).map(String);
+		return { logs, code: MutableRef.get(exit.code) };
+	});
+
+const provide = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+	effect.pipe(Effect.provide(CliExit.layer), Effect.provide(Path.layer));
+
+describe("perBundle", () => {
+	it.effect("prints no heading for one entry", () =>
+		provide(
+			Effect.gen(function* () {
+				const { logs, code } = yield* observe(
+					perBundle({
+						set,
+						entries: [entry("a")],
+						run: (e) => Effect.succeed(e.name),
+						print: (_e, result) => Console.log(`result ${result}`),
+						onFailure: () => Effect.succeed(1),
+					}),
+				);
+				assert.deepStrictEqual(logs, ["result a"]);
+				assert.strictEqual(code, 0);
+			}),
+		),
+	);
+
+	it.effect("prints a heading before each result when there are several entries, in order", () =>
+		provide(
+			Effect.gen(function* () {
+				const { logs } = yield* observe(
+					perBundle({
+						set,
+						entries: [entry("a"), entry("b")],
+						run: (e) => Effect.succeed(e.name),
+						print: (_e, result) => Console.log(`result ${result}`),
+						onFailure: () => Effect.succeed(1),
+					}),
+				);
+				assert.deepStrictEqual(logs, ["bundle a (a)", "result a", "bundle b (b)", "result b"]);
+			}),
+		),
+	);
+
+	it.effect("keeps going after a bundle fails and reports the failure under its own heading", () =>
+		provide(
+			Effect.gen(function* () {
+				const ran: Array<string> = [];
+				const { logs, code } = yield* observe(
+					perBundle({
+						set,
+						entries: [entry("a"), entry("b"), entry("c")],
+						run: (e) => {
+							ran.push(e.name);
+							return e.name === "b" ? Effect.fail("boom") : Effect.succeed(e.name);
+						},
+						print: (_e, result) => Console.log(`result ${result}`),
+						onFailure: (e, error) => Console.log(`failed ${e.name}: ${error}`).pipe(Effect.as(3)),
+					}),
+				);
+				assert.deepStrictEqual(ran, ["a", "b", "c"]);
+				assert.deepStrictEqual(logs, [
+					"bundle a (a)",
+					"result a",
+					"bundle b (b)",
+					"failed b: boom",
+					"bundle c (c)",
+					"result c",
+				]);
+				assert.strictEqual(code, 3);
+			}),
+		),
+	);
+
+	it.effect("yields the highest code of several failures, whatever their order", () =>
+		provide(
+			Effect.gen(function* () {
+				const codes = new Map([
+					["a", 64],
+					["b", 3],
+					["c", 0],
+				]);
+				const { code } = yield* observe(
+					perBundle({
+						set,
+						entries: [entry("a"), entry("b"), entry("c")],
+						run: (e) => Effect.fail(e.name),
+						print: () => Effect.void,
+						onFailure: (_e, name) => Effect.succeed(codes.get(name) ?? 0),
+					}),
+				);
+				assert.strictEqual(code, 64);
+			}),
+		),
+	);
+
+	it.effect("leaves the exit at 0 when every bundle succeeds", () =>
+		provide(
+			Effect.gen(function* () {
+				const { code } = yield* observe(
+					perBundle({
+						set,
+						entries: [entry("a"), entry("b")],
+						run: () => Effect.succeed(1),
+						print: () => Effect.void,
+						onFailure: () => Effect.succeed(3),
+					}),
+				);
+				assert.strictEqual(code, 0);
+			}),
+		),
+	);
+
+	it.effect("prints a hostile bundle name's heading on one clean line", () =>
+		provide(
+			Effect.gen(function* () {
+				const hostile = `evil\u001b[31m${String.fromCodePoint(0x202e)}\nforged`;
+				const { logs } = yield* observe(
+					perBundle({
+						set,
+						entries: [entry(hostile, "/work/x"), entry("b")],
+						run: () => Effect.succeed(1),
+						print: () => Effect.void,
+						onFailure: () => Effect.succeed(0),
+					}),
+				);
+				const [heading] = logs;
+				assert.isTrue(isClean(heading ?? ""));
+				assert.include(heading ?? "", "forged");
+			}),
+		),
+	);
+
+	it.effect("does not catch a defect", () =>
+		provide(
+			Effect.gen(function* () {
+				const exit = yield* Effect.exit(
+					perBundle({
+						set,
+						entries: [entry("a")],
+						run: () => Effect.die("defect"),
+						print: () => Effect.void,
+						onFailure: () => Effect.succeed(1),
+					}),
+				);
+				assert.isTrue(exit._tag === "Failure");
+			}),
+		),
+	);
+});
