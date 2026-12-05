@@ -16,6 +16,7 @@ import { Console, DateTime, Effect, Option, Path, Schema } from "effect";
 import { Command, Flag } from "effect/cli";
 import { bundleFlag, noLocalFlag, verboseFlag } from "../internal/bundle-flag.js";
 import {
+	actingBundles,
 	bundleHeading,
 	exitForNamedInvalid,
 	printSources,
@@ -100,6 +101,9 @@ export const staleCommand = Command.make(
 				if (setFindings.code > 0) yield* CliExit.set(setFindings.code);
 				const { set } = project;
 				const entries = project.selected;
+				// `--verify` writes, so it needs a bundle to write: a set where none is readable is a usage error, as it
+				// was before the run covered several bundles (and a named bundle that is not mounted is one too).
+				const acting = input.verify ? yield* actingBundles(project, cwd) : [];
 
 				const ran: Array<{ readonly entry: BundleEntry; readonly result: StaleRunResult }> = [];
 				for (const entry of entries) {
@@ -157,11 +161,11 @@ export const staleCommand = Command.make(
 						),
 					);
 				}
-				if (input.verify && ran.length > 0) {
+				if (input.verify) {
 					yield* reverifyStale({
 						set,
 						// The bundles the report just covered and could read, each written (or refused) on its own.
-						entries: ran.map(({ entry }) => entry),
+						entries: acting,
 						now,
 						// Whole seconds: the attestation `at` is written without fractional digits, like every other `at`.
 						at: DateTime.startOf(now, "second"),

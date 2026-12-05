@@ -49,3 +49,26 @@ export const verifySandbox = async (seed: ProjectSeed, prefix = "okfit-verify-se
 	);
 	return sandbox;
 };
+
+/** A note of another type, for a bundle that may or may not declare that type. */
+export const scrap = (): string => note().replace("type: Note", "type: Scrap");
+
+/** A bundle's own config that declares `Scrap` as a type whose concepts need verifying. */
+export const DECLARES_SCRAP = `${OWN_CONFIG}${REQUIRE_VERIFIED}\n[types.Scrap]\nrequire_verified = true\n`;
+
+/**
+ * Three writable bundles that all hold a `Scrap`: `okf` and `vendor` declare the type, `team` does not, so
+ * `verify --type Scrap` plans `team` as ready and its writer then fails with a usage error (exit 64). `over` replaces
+ * any file, for example to make `vendor` refuse the user (exit 3).
+ */
+export const threeBundles = (over: ProjectSeed = {}): ProjectSeed => ({
+	...twoBundles(),
+	"okfit.toml": `[bundle]\npath = "okf"\nprofile = "none"\n${REQUIRE_VERIFIED}\n[types.Scrap]\nrequire_verified = true\n`,
+	"okfit.local.toml": '[bundles.team]\npath = "team"\n\n[bundles.vendor]\npath = "vendor"\n',
+	"okf/a.md": scrap(),
+	"team/b.md": scrap(),
+	"vendor/okfit.toml": DECLARES_SCRAP,
+	"vendor/index.md": "# Index\n",
+	"vendor/c.md": scrap(),
+	...over,
+});

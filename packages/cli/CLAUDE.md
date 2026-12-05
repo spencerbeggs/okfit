@@ -44,8 +44,20 @@ act on one bundle and need `--bundle` when several are present and the target do
 through the engine's one-bundle writer: the engine's `planVerifySet` says per bundle who the user is and whether it
 refuses them, a refused bundle is a line (and its exit code), never a stop, and `commands/verify-set.ts` holds the shared
 flow (`planFor`, `verifyPicked`, `verifyBatched`). With one acting bundle they behave exactly as before, so a writer's
-failure is the program's failure; with several, `internal/per-bundle.ts` heads each bundle and keeps going after one
-fails. JSON: one bundle is today's object, several are an array of batch envelopes, each with `bundle`. Every helper here that leads to a write takes a
+failure is the program's failure; with several, `internal/per-bundle.ts` heads each bundle's *result* on stdout and keeps
+going after one fails. Stdout is for results: a bundle refused by the plan or skipped as read-only is ONE line on stderr
+(`refusalLine`, `printSkipped`) and nothing on stdout; a writer that failed after the plan accepted the bundle prints its
+heading and its failure on stderr (`perBundle` hands `onFailure` the heading). The process exits with the highest code of
+any bundle (`CliExit` keeps the maximum). `planFor` for one bundle loads once, so an identity or load failure is that
+typed failure; the read-only guard (`assertWritable`, skipped under `--dry-run`) then refuses BEFORE a picker opens, for a
+`--bundle`-named or lone read-only bundle (`64`); the batch paths keep `64` for a named read-only bundle and skip an
+unnamed one. `stale --verify` over a set with no readable bundle is the `actingBundles` usage error, as before.
+JSON: one present bundle is today's bare object (no `bundle` key), several are an array of batch envelopes in plan
+order, each with `bundle`; a not-mounted bundle is absent from the JSON (it is a human-mode line only); a several-bundle
+JSON run prints once, at the end. A writer failure after the plan is a refused envelope with reason `"failed"` (the
+envelope's own literal; the plan's `VerifyRefusalReason` is unchanged) and the bundle's own `exit_code`. Failure text that
+can carry untrusted data goes through `oneLine` in `renderFailure`/`printSkipped`; the engine's `failureExitCode` is the
+one exit-code reader. Every helper here that leads to a write takes a
 required `entry` (the engine's own options leave it optional). `config-local-tracked` comes from the engine's `runSet`.
 
 Exit codes: `0` clean, `1` lint/profile errors, `2` conformance errors, `3`

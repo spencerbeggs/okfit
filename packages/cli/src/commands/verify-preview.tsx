@@ -6,8 +6,8 @@ import { Box, Text } from "ink";
 import type { ReactElement, ReactNode } from "react";
 import { useEffect, useMemo } from "react";
 import { oneLine } from "../render/text.js";
-import type { PickerRow } from "./verify-picker.js";
-import { footerLinesShown } from "./verify-picker.js";
+import type { PickerRow } from "./verify-layout.js";
+import { footerLinesShown } from "./verify-layout.js";
 
 /**
  * What the picker screen draws on top of the kit's `MultiSelect`: the rows' candidates and the drifted rows' previews

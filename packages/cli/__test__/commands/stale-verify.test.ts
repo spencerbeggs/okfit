@@ -93,20 +93,37 @@ describe("reverifyStale", () => {
 		),
 	);
 
-	it.effect("a read-only bundle is refused after the pick: BundleReadOnlyError, the file byte-identical", () =>
+	it.effect(
+		"a read-only bundle is refused before the list opens: BundleReadOnlyError, nothing mounted, the file byte-identical",
+		() =>
+			withBundle(FILES, (root) =>
+				Effect.scoped(
+					Effect.gen(function* () {
+						const before = yield* read(root, "decisions/old.md");
+						const { session, fiber } = yield* start(root, false, "read");
+						const exit = yield* Fiber.await(fiber);
+						assert.isTrue(Exit.isFailure(exit));
+						assert.include(String(exit), "BundleReadOnlyError");
+						assert.strictEqual(yield* session.mounts, 0);
+						assert.strictEqual(yield* read(root, "decisions/old.md"), before);
+					}),
+				),
+			),
+	);
+
+	it.effect("a read-only bundle under --dry-run is planned Ready: the list opens and nothing is written", () =>
 		withBundle(FILES, (root) =>
 			Effect.scoped(
 				Effect.gen(function* () {
 					const before = yield* read(root, "decisions/old.md");
-					const { session, fiber } = yield* start(root, false, "read");
+					const { session, fiber } = yield* start(root, true, "read");
 					const list = yield* session.next({ contains: "Re-verify which stale concepts?" });
 					yield* list.press("space", "enter");
 					const confirm = yield* session.next({ contains: "Attest 1 concept(s)" });
 					yield* confirm.press("enter");
-					const exit = yield* Fiber.await(fiber);
-					assert.isTrue(Exit.isFailure(exit));
-					assert.include(String(exit), "BundleReadOnlyError");
+					yield* Fiber.join(fiber);
 					assert.strictEqual(yield* read(root, "decisions/old.md"), before);
+					assert.include(yield* session.stdout, "would verify decisions/old");
 				}),
 			),
 		),

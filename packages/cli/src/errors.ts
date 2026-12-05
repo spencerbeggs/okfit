@@ -148,11 +148,11 @@ export const renderFailure = (error: unknown, details: FailureDetails): Readonly
 	// backing out is not an error (exit 130). The flags hold on either channel.
 	if (details.isCancelled || details.isNotInteractive) return details.defaultLines;
 	if (error instanceof ConfigPathNotFoundError) return [`error: ${error.message}`];
-	if (error instanceof ConfigMalformedError) return [`error: ${error.message}`];
+	if (error instanceof ConfigMalformedError) return [`error: ${oneLine(error.message)}`];
 	// A refused request (exit 64): the caller named a bundle that is unknown or read-only, or the config describes
 	// a bundle set that cannot exist. Each message already names the bundles or declarations involved.
 	if (error instanceof UnknownBundleError) return [`error: ${error.message}`];
-	if (error instanceof BundleReadOnlyError) return [`error: ${error.message}`];
+	if (error instanceof BundleReadOnlyError) return [`error: ${oneLine(error.message)}`];
 	if (error instanceof BundleSetConfigError) return [`error: ${oneLine(error.message)}`];
 	// `okfit bundles mount|update` named a checkout the set does not declare (exit 64): the message lists the declared ones.
 	// Git could not be asked about the project's own repository (exit 1): git's own message.
@@ -221,5 +221,5 @@ export const renderFailure = (error: unknown, details: FailureDetails): Readonly
 		const [first = String(error), ...rest] = details.lines({ status: false });
 		return [`error: ${first}`, ...rest, `Please report at ${ISSUE_URL}`];
 	}
-	return [`error: ${String(error)}`];
+	return [`error: ${oneLine(String(error))}`];
 };

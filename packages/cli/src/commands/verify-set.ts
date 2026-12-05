@@ -1,8 +1,16 @@
 import { CliExit, CliFormat, Doc } from "@effected/cli-kit";
 import type { Distribution } from "@effected/kit";
-import type { BundleEntry, BundleSet, VerifyBundlePlan, VerifySetPlan } from "@okfit/engine";
+import type {
+	BundleEntry,
+	BundleSet,
+	VerifyBundlePlan,
+	VerifyEnvelopeRefusalReason,
+	VerifySetPlan,
+} from "@okfit/engine";
 import {
 	VerifyBatchEnvelope,
+	assertWritable,
+	failureExitCode,
 	loadPickerCandidates,
 	loadStaleCandidates,
 	planVerifySet,
@@ -10,15 +18,15 @@ import {
 	repositoryTrustFor,
 	runVerifyBatch,
 	runVerifyIds,
+	untrustedLine,
 	verifyBatchEnvelope,
 } from "@okfit/engine";
 import type { DateTime } from "effect";
-import { Cause, Console, Effect, Predicate, Runtime, Schema } from "effect";
+import { Cause, Console, Effect, Schema } from "effect";
 import { renderFailure } from "../errors.js";
-import { bundleHeading, printSkipped } from "../internal/bundle-set.js";
+import { printSkipped } from "../internal/bundle-set.js";
 import { perBundle } from "../internal/per-bundle.js";
 import { dataRoot } from "../render/human.js";
-import { oneLine } from "../render/text.js";
 import { humanVerifyBatchDoc, refusalLine } from "../render/verify.js";
 import { CLI_VERSION } from "../version.js";
 import type { PickedConcepts, PickerSource } from "./verify-picker.js";
@@ -45,22 +53,13 @@ const printWritten = (result: {
 /** A bundle of a plan that refuses the user. */
 type RefusedPlan = Extract<VerifyBundlePlan, { readonly _tag: "Refused" }>;
 
-/** The longest message a refused envelope carries, as the engine's own plan messages are capped. */
-const MESSAGE_CAP = 500;
-
-/** The code a typed failure exits with: its own marker, else `3`, the CLI's fallback for a typed failure. */
-const exitCodeOf = (error: unknown): number => {
-	const code = Predicate.hasProperty(error, Runtime.errorExitCode) ? error[Runtime.errorExitCode] : undefined;
-	return typeof code === "number" ? code : 3;
-};
-
 /**
  * Renders a bundle writer's typed failure on stderr through {@link renderFailure}, as the program's own failure report
  * does for a one-bundle run, and answers the exit code it deserves.
  */
 const reportFailure = (error: unknown): Effect.Effect<number> =>
 	Effect.gen(function* () {
-		const exitCode = exitCodeOf(error);
+		const exitCode = failureExitCode(error);
 		const lines = renderFailure(error, {
 			cause: Cause.fail(error),
 			isDefect: false,
@@ -78,10 +77,10 @@ const reportFailure = (error: unknown): Effect.Effect<number> =>
  * What a run with no target plans over `entries`: who the user is in each bundle and what they could verify.
  *
  * @remarks
- * One bundle is the one-bundle run it always was: the plan is made as a dry run, so access never refuses it (a
- * read-only bundle is refused by its writer after the pick, as before), and a bundle whose identity or load fails
- * fails the run with that typed failure and its exit code, not with a refusal line. Several bundles are planned for
- * real: one that refuses the user is `Refused` and the others go on.
+ * One bundle is the one-bundle run it always was, in the order it always failed in: the rows are read once, so an
+ * identity or load failure is that typed failure with its exit code (never a refusal line); then, unless this is a
+ * dry run, the read-only guard refuses a bundle the user may not write, before any screen opens. Several bundles are
+ * planned for real by the engine: one that refuses the user is `Refused` and the others go on.
  */
 export const planFor = (options: {
 	readonly set: BundleSet;
@@ -94,9 +93,6 @@ export const planFor = (options: {
 	Effect.gen(function* () {
 		const [only, ...others] = options.entries;
 		if (only === undefined || others.length > 0) return yield* planVerifySet(options);
-		const plan = yield* planVerifySet({ ...options, dryRun: true });
-		if (plan.bundles[0]?._tag !== "Refused") return plan;
-		// The plan keeps a message, not the failure: read the rows once more and let that failure out as it always did.
 		const input = {
 			bundleRoot: only.root,
 			projectRoot: only.projectRoot,
@@ -104,10 +100,11 @@ export const planFor = (options: {
 			now: options.now,
 			at: options.at,
 		};
-		yield* (options.candidates === "stale" ? loadStaleCandidates(input) : loadPickerCandidates(input)).pipe(
-			repositoryTrustFor(only),
-		);
-		return yield* Effect.die(new Error(`verify plan refused bundle "${only.name}" but its rows then read`));
+		const rows = yield* (
+			options.candidates === "stale" ? loadStaleCandidates(input) : loadPickerCandidates(input)
+		).pipe(repositoryTrustFor(only));
+		if (!options.dryRun) yield* assertWritable(only);
+		return { bundles: [{ _tag: "Ready", entry: only, ...rows }] } satisfies VerifySetPlan;
 	});
 
 /**
@@ -157,16 +154,16 @@ export const verifyPicked = (options: {
 			yield* printWritten(yield* write(only.entry, only.ids));
 			return;
 		}
-		// `perBundle` heads a result only when several bundles were picked; a plan over several still names its one.
-		const lone = picked.bundles.length === 1;
-		const heading = (entry: BundleEntry) => (lone ? Console.log(bundleHeading(options.set, entry)) : Effect.void);
-		const byEntry = new Map(picked.bundles.map((bundle) => [bundle.entry, bundle]));
+		// Each picked bundle carries its own ids, so a write can never run with another bundle's (or no) ids.
 		yield* perBundle({
 			set: options.set,
-			entries: picked.bundles.map((bundle) => bundle.entry),
-			run: (entry) => write(entry, byEntry.get(entry)?.ids ?? []),
-			print: (entry, result) => Effect.andThen(heading(entry), printWritten(result)),
-			onFailure: (entry, error) => Effect.andThen(heading(entry), reportFailure(error)),
+			entries: picked.bundles.map((bundle) => ({ ...bundle.entry, ids: bundle.ids })),
+			// A plan over several names its bundle even when one was picked.
+			grouped: options.plan.bundles.length > 1,
+			run: (job) => write(job, job.ids),
+			print: (_job, result) => printWritten(result),
+			onFailure: (_job, error, heading) =>
+				Effect.andThen(heading === undefined ? Effect.void : Console.error(heading), reportFailure(error)),
 		});
 	});
 
@@ -252,7 +249,7 @@ export const verifyBatched = (options: {
 		const planOf = new Map(plan.bundles.map((bundle) => [bundle.entry, bundle]));
 		const refusedEnvelope = (
 			entry: BundleEntry,
-			refused: { reason: RefusedPlan["reason"]; message: string; exitCode: number },
+			refused: { reason: VerifyEnvelopeRefusalReason; message: string; exitCode: number },
 		) =>
 			Schema.encodeSync(VerifyBatchEnvelope)(
 				refusedBatchEnvelope({
@@ -284,11 +281,11 @@ export const verifyBatched = (options: {
 					continue;
 				}
 				// A writer's failure is data too: the bundle could not be verified in, and the others still were.
-				const exitCode = exitCodeOf(outcome.failure);
+				const exitCode = failureExitCode(outcome.failure);
 				envelopes.push(
 					refusedEnvelope(bundle.entry, {
-						reason: "unreadable",
-						message: oneLine(String(outcome.failure)).slice(0, MESSAGE_CAP),
+						reason: "failed",
+						message: untrustedLine(String(outcome.failure)),
 						exitCode,
 					}),
 				);
@@ -308,11 +305,17 @@ export const verifyBatched = (options: {
 					return yield* write(entry);
 				}),
 			print: (_entry, result) => printWritten(result),
-			onFailure: (entry, error) =>
-				error instanceof Refusal
-					? error.plan.reason === "read-only"
-						? Effect.as(printSkipped([entry]), error.plan.exitCode)
-						: Effect.as(Console.error(refusalLine(options.set, error.plan)), error.plan.exitCode)
-					: reportFailure(error),
+			onFailure: (entry, error, heading) => {
+				// A bundle refused before it was written is one line on stderr that names it; a writer's failure is
+				// rendered under its heading, also on stderr.
+				if (error instanceof Refusal) {
+					const line =
+						error.plan.reason === "read-only"
+							? printSkipped([entry])
+							: Console.error(refusalLine(options.set, error.plan));
+					return Effect.as(line, error.plan.exitCode);
+				}
+				return Effect.andThen(heading === undefined ? Effect.void : Console.error(heading), reportFailure(error));
+			},
 		});
 	});

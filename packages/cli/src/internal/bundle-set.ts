@@ -234,11 +234,11 @@ export const printSkipped = (skipped: ReadonlyArray<BundleEntry>) =>
 			const source = readOnlySource(entry);
 			const where =
 				source.checkouts !== undefined
-					? ` (checkouts ${source.checkouts.map((name) => `"${name}"`).join(", ")})`
+					? ` (checkouts ${source.checkouts.map((name) => `"${oneLine(name)}"`).join(", ")})`
 					: source.checkout !== undefined
-						? ` (checkout "${source.checkout}")`
+						? ` (checkout "${oneLine(source.checkout)}")`
 						: "";
-			return Console.error(`note: skipped bundle "${entry.name}": read-only${where}`);
+			return Console.error(`note: skipped bundle "${oneLine(entry.name)}": read-only${where}`);
 		},
 		{ discard: true },
 	);

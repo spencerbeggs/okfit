@@ -14,6 +14,10 @@ import { Console, Effect } from "effect";
 import { bundleHeading } from "../internal/bundle-set.js";
 import { oneLine } from "../render/text.js";
 import { notCurrentReason, refusalLine } from "../render/verify.js";
+import type { PickerRow } from "./verify-layout.js";
+
+export type { PickerRow } from "./verify-layout.js";
+export { footerLinesShown } from "./verify-layout.js";
 
 /** One bundle's part of what the picker decided: attest exactly these ids in `entry`, as `by`. */
 export interface PickedBundle {
@@ -51,23 +55,6 @@ export interface PickerSource<E = never, R = never> {
 
 /** A bundle of a plan that accepts the user. */
 type ReadyPlan = Extract<VerifyBundlePlan, { readonly _tag: "Ready" }>;
-
-/** What a picker row stands for: a bundle (its place among the plan's `Ready` bundles) and a concept id of it. */
-export interface PickerRow {
-	readonly bundle: number;
-	readonly id: string;
-}
-
-/**
- * How many of a footer's `total` entries the kit's `MultiSelect` draws when `useTerminalSize` reports `rows` rows (one
- * fewer than the terminal has). The kit gives the
- * footer a quarter of the rows, one line at least, and a footer that does not fit gives up its last line to a count of
- * what it left out: all but one of the allowed lines are drawn (none when only one is allowed).
- */
-export const footerLinesShown = (total: number, rows: number): number => {
-	const allowed = Math.max(1, Math.floor(rows / 4));
-	return total <= allowed ? total : allowed - 1;
-};
 
 /** One compact row: id, status, how many other actors already attested it, then `drifted` (its verification no longer binds) and `stale` markers. */
 export const pickerLabel = (candidate: PickerCandidate): string => {

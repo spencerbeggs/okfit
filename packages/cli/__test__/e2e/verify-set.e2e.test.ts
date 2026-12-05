@@ -6,7 +6,7 @@
 // user, a refused bundle skipped and reported, the highest exit code at the end, and the JSON of one bundle or several.
 
 import { execFileSync } from "node:child_process";
-import { readFile } from "node:fs/promises";
+import { chmod, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { assert, describe, it } from "@effect/vitest";
 import { Effect } from "effect";
@@ -16,7 +16,15 @@ import { removeSandbox, writeSeedInto } from "./utils/fixtures.js";
 import { runOkfit } from "./utils/okfit.js";
 import { TestPlatform } from "./utils/platform.js";
 import { OWN_CONFIG, note, setProject } from "./utils/set.js";
-import { ACTORS_REFUSE_ADA, REQUIRE_VERIFIED, twoBundles, verifyEnv, verifySandbox } from "./utils/verify-set.js";
+import {
+	ACTORS_REFUSE_ADA,
+	DECLARES_SCRAP,
+	REQUIRE_VERIFIED,
+	threeBundles,
+	twoBundles,
+	verifyEnv,
+	verifySandbox,
+} from "./utils/verify-set.js";
 
 const run = (sandbox: Sandbox, args: ReadonlyArray<string>, extra: Readonly<Record<string, string>> = {}) =>
 	runOkfit(args, { cwd: sandbox.cwd, env: verifyEnv(sandbox, extra) }).pipe(Effect.provide(TestPlatform));
@@ -86,6 +94,9 @@ describe("verify --all and --type over several bundles", () => {
 					assert.strictEqual(yield* read(sandbox, "team/same.md"), before);
 					assert.include(result.stderr, "bundle team (team)  cannot verify: human:ada is not in [actors].humans");
 					assert.notInclude(result.stdout, "cannot verify");
+					// stdout is for results: a refused bundle is one line on stderr and nothing on stdout
+					assert.notInclude(result.stdout, "bundle team");
+					assert.strictEqual(result.stderr.split("bundle team (team)").length - 1, 1, result.stderr);
 				}),
 			),
 	);
@@ -173,6 +184,8 @@ describe("verify --all and --type over several bundles", () => {
 					const result = yield* run(sandbox, ["verify", "--all"]);
 					assert.strictEqual(result.exitCode, 0, result.stderr);
 					assert.include(result.stderr, 'note: skipped bundle "kit": read-only');
+					assert.notInclude(result.stdout, "bundle kit");
+					assert.strictEqual(result.stderr.split("kit").length - 1, 1, result.stderr);
 					assert.strictEqual(yield* read(sandbox, "bundles/shared/kit/x.md"), kit);
 					assert.include(yield* read(sandbox, "okf/idea.md"), "human:ada");
 					// The spec's table: a read-only bundle named with --bundle is refused, as today, exit 64.
@@ -264,6 +277,195 @@ describe("a run that cannot mount a picker, over several bundles", () => {
 					yield* Effect.all([read(sandbox, "okf/same.md"), read(sandbox, "team/same.md")]),
 					before,
 				);
+			}),
+		),
+	);
+});
+
+describe("a bundle whose write fails after the plan accepted it", () => {
+	/** `team` holds a file the process cannot read: planned ready (the plan reads no bundle), failed by its writer. */
+	const unreadable = (sandbox: Sandbox) =>
+		Effect.acquireRelease(
+			Effect.promise(() => chmod(join(sandbox.cwd, "team/same.md"), 0o000)),
+			() => Effect.promise(() => chmod(join(sandbox.cwd, "team/same.md"), 0o644)),
+		);
+
+	it.effect(
+		"human: its heading and failure are on stderr, nothing for it on stdout, and the later bundle is written",
+		() =>
+			within(threeBundles(), (sandbox) =>
+				Effect.scoped(
+					Effect.gen(function* () {
+						yield* unreadable(sandbox);
+						const result = yield* run(sandbox, ["verify", "--all"]);
+						assert.strictEqual(result.exitCode, 3, result.stderr);
+						assert.notInclude(result.stdout, "bundle team");
+						assert.include(result.stderr, "bundle team (team)\nerror: ");
+						assert.include(yield* read(sandbox, "vendor/c.md"), "human:ada");
+						assert.include(result.stdout, "bundle vendor (vendor)");
+					}),
+				),
+			),
+	);
+
+	it.effect(
+		"json: a refused envelope with reason failed, the bundle's own exit code, and the later bundle written",
+		() =>
+			within(threeBundles(), (sandbox) =>
+				Effect.scoped(
+					Effect.gen(function* () {
+						yield* unreadable(sandbox);
+						const result = yield* run(sandbox, ["verify", "--all", "--format", "json"]);
+						assert.strictEqual(result.exitCode, 3, result.stderr);
+						const envelopes = JSON.parse(result.stdout) as ReadonlyArray<{
+							readonly bundle: string;
+							readonly exit_code: number;
+							readonly refused?: { readonly reason: string; readonly message: string };
+						}>;
+						assert.deepStrictEqual(
+							envelopes.map((envelope) => envelope.bundle),
+							["okf", "team", "vendor"],
+						);
+						const team = envelopes[1];
+						assert.strictEqual(team?.refused?.reason, "failed");
+						assert.strictEqual(team?.exit_code, 3);
+						assert.strictEqual(envelopes[2]?.exit_code, 0);
+						assert.include(yield* read(sandbox, "vendor/c.md"), "human:ada");
+					}),
+				),
+			),
+	);
+
+	it.effect("the exit is the highest of different codes, whichever bundle comes first", () =>
+		Effect.gen(function* () {
+			// `team` does not declare Scrap: its writer fails with a usage error (64). A refusal is exit 3.
+			const failsFirst = threeBundles({ "vendor/okfit.toml": `${DECLARES_SCRAP}${ACTORS_REFUSE_ADA}` });
+			const refusesFirst = threeBundles({
+				"team/okfit.toml": `${DECLARES_SCRAP}${ACTORS_REFUSE_ADA}`,
+				"vendor/okfit.toml": `${OWN_CONFIG}${REQUIRE_VERIFIED}`,
+			});
+			for (const seed of [failsFirst, refusesFirst]) {
+				yield* within(seed, (sandbox) =>
+					Effect.gen(function* () {
+						const human = yield* run(sandbox, ["verify", "--type", "Scrap"]);
+						assert.strictEqual(human.exitCode, 64, human.stderr);
+						assert.include(human.stderr, "cannot verify:");
+						assert.include(human.stderr, 'type "Scrap" is not declared');
+						const json = yield* run(sandbox, ["verify", "--type", "Scrap", "--format", "json"]);
+						assert.strictEqual(json.exitCode, 64, json.stderr);
+						const codes = (JSON.parse(json.stdout) as ReadonlyArray<{ readonly exit_code: number }>).map(
+							(envelope) => envelope.exit_code,
+						);
+						assert.deepStrictEqual([...codes].sort(), [0, 3, 64]);
+					}),
+				);
+			}
+		}),
+	);
+
+	it.effect(
+		"a bundle in the consumer's own repository with a local git config the plan does not trust still verifies",
+		() =>
+			within(twoBundles(), (sandbox) =>
+				Effect.gen(function* () {
+					const team = join(sandbox.cwd, "team");
+					yield* Effect.sync(() => {
+						const git = (...args: ReadonlyArray<string>) =>
+							execFileSync("git", [...args], { cwd: team, env: verifyEnv(sandbox), stdio: "pipe" });
+						git("init", "-q");
+						// A key outside the allow-list: a refusing read of this repository's config would stop the bundle.
+						git("config", "core.sshCommand", "sh -c 'exit 1'");
+						git("config", "core.fsmonitor", "false");
+					});
+					const result = yield* run(sandbox, ["verify", "--all"]);
+					assert.strictEqual(result.exitCode, 0, result.stderr);
+					assert.include(yield* read(sandbox, "team/same.md"), "human:ada");
+				}),
+			),
+	);
+});
+
+describe("read-only bundles and untrusted text", () => {
+	// The config refuses control characters in a path, so a checkout's directory carries the rest of the hostile text.
+	const inPath = [...HOSTILE].filter((char) => ![0x1b, 0x0a, 0x2028].includes(char.codePointAt(0) ?? 0)).join("");
+	const hostileDir = `vile${inPath}`;
+	const closed = setProject({ sharedAccess: "read" });
+	/** `setProject`'s read-only checkout, moved into a directory with a hostile name, its bundles needing verification. */
+	const readOnlySeed = {
+		...Object.fromEntries(
+			Object.entries(closed)
+				.filter(([key]) => !key.startsWith("bundles/shared/"))
+				.map(([key, text]) => [key, text.replace("bundles/shared", `bundles/${hostileDir}`)]),
+		),
+		"okfit.toml": `${closed["okfit.toml"]?.replace("bundles/shared", `bundles/${hostileDir}`)}${REQUIRE_VERIFIED}`,
+		...Object.fromEntries(
+			Object.entries(closed)
+				.filter(([key]) => key.startsWith("bundles/shared/"))
+				.map(([key, text]) => [key.replace("bundles/shared/", `bundles/${hostileDir}/`), text]),
+		),
+		[`bundles/${hostileDir}/kit/okfit.toml`]: `${OWN_CONFIG}${REQUIRE_VERIFIED}`,
+	};
+
+	it.effect("a read-only bundle in a checkout with a hostile path is skipped on a clean line under verify --all", () =>
+		within(readOnlySeed, (sandbox) =>
+			Effect.gen(function* () {
+				const result = yield* run(sandbox, ["verify", "--all"]);
+				assert.strictEqual(result.exitCode, 0, result.stderr);
+				assert.include(result.stderr, 'note: skipped bundle "kit": read-only');
+				for (const line of `${result.stdout}\n${result.stderr}`.split("\n")) {
+					assert.isTrue(isCleanLine(line), JSON.stringify(line));
+				}
+			}),
+		),
+	);
+
+	it.effect("a hostile path inside a BundleReadError is cleaned where the failure is reported", () =>
+		within(twoBundles({ [`team/${hostileDir}/x.md`]: note() }), (sandbox) =>
+			Effect.scoped(
+				Effect.gen(function* () {
+					const file = join(sandbox.cwd, "team", hostileDir, "x.md");
+					yield* Effect.acquireRelease(
+						Effect.promise(() => chmod(file, 0o000)),
+						() => Effect.promise(() => chmod(file, 0o644)),
+					);
+					const result = yield* run(sandbox, ["verify", "--all"]);
+					assert.strictEqual(result.exitCode, 3, result.stderr);
+					assert.include(result.stderr, "BundleReadError");
+					for (const line of `${result.stdout}\n${result.stderr}`.split("\n")) {
+						assert.isTrue(isCleanLine(line), JSON.stringify(line));
+					}
+				}),
+			),
+		),
+	);
+
+	it.effect("a read-only bundle under --dry-run is planned ready: it is previewed, not skipped, on clean lines", () =>
+		within(readOnlySeed, (sandbox) =>
+			Effect.gen(function* () {
+				const result = yield* run(sandbox, ["verify", "--all", "--dry-run"]);
+				assert.strictEqual(result.exitCode, 0, result.stderr);
+				assert.include(result.stdout, "would verify x by human:ada");
+				assert.notInclude(result.stderr, "skipped bundle");
+				for (const line of `${result.stdout}\n${result.stderr}`.split("\n")) {
+					assert.isTrue(isCleanLine(line), JSON.stringify(line));
+				}
+				assert.include(result.stdout, "vilevil".slice(0, 4));
+			}),
+		),
+	);
+});
+
+describe("plain stale and stale --verify over several bundles", () => {
+	it.effect("plain stale reports every bundle under a heading, exit 0", () =>
+		within(twoBundles(), (sandbox) =>
+			Effect.gen(function* () {
+				const result = yield* run(sandbox, ["stale"]);
+				assert.strictEqual(result.exitCode, 0, result.stderr);
+				assert.deepStrictEqual(
+					result.stdout.split("\n").filter((line) => line.startsWith("bundle ")),
+					["bundle okf (okf)", "bundle team (team)"],
+				);
+				assert.include(result.stderr, "stale concepts of");
 			}),
 		),
 	);
