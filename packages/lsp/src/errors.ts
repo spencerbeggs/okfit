@@ -12,4 +12,6 @@ import { Schema } from "effect";
 export class LspError extends Schema.TaggedError<LspError>()("LspError", {
 	code: Schema.Number,
 	message: Schema.String,
+	/** Structured detail the client may read (`ResponseError.data`), such as a refusal's `_tag`. */
+	data: Schema.optionalKey(Schema.Unknown),
 }) {}

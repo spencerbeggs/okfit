@@ -638,7 +638,7 @@ describe("okfit.lsp.applyMigrationFix (#489)", () => {
 			const none = yield* executeCommandFailure(h.client, COMMAND, [h.uriOf(ALPHA), "root-relative-path"]);
 			assert.include(none.message, "nothing left to fix");
 			const outside = yield* executeCommandFailure(h.client, COMMAND, ["file:///elsewhere/a.md", "root-relative-path"]);
-			assert.include(outside.message, "not in a bundle");
+			assert.include(outside.message, "is not in any bundle of this project");
 			const bad = yield* executeCommandFailure(h.client, COMMAND, [h.uriOf(ALPHA), "nope"]);
 			assert.strictEqual(bad.code, -32602);
 		}).pipe(Effect.scoped),

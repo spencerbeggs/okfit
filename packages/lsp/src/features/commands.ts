@@ -65,6 +65,7 @@ import {
 	versionedEdit,
 } from "./edits.js";
 import { MIGRATION_TITLES } from "./names.js";
+import { writeRefusal } from "./refusals.js";
 
 /** `[uri, status]` for `okfit.lsp.setStatus`. */
 const SetStatusArgs = Schema.Tuple([Schema.String, Status]);
@@ -114,6 +115,19 @@ const applyConceptEdit = (
 		edit: versionedEdit(uri, target, edits),
 	});
 
+/**
+ * Resolves the file's bundle set fresh and fails with the refusal (`refusals.ts`) when its bundle cannot be written: a
+ * read-only, invalid or absent bundle, a file in none, or a set that did not resolve. Runs before anything else a
+ * write command does.
+ */
+const guardWrite = (registry: SessionRegistryShape, uri: string): Effect.Effect<void, LspError> =>
+	Effect.gen(function* () {
+		const path = LspUri.toPath(uri, URI_OPTIONS);
+		if (Option.isNone(path)) return yield* Effect.fail(notAConcept);
+		const refusal = writeRefusal(yield* registry.sessionFor(path.value, { resolve: true }));
+		if (refusal !== null) return yield* Effect.fail(refusal);
+	});
+
 /** The concept at `uri` as the editor currently holds it, or `notAConcept`. */
 const targetFor = (
 	registry: SessionRegistryShape,
@@ -136,6 +150,7 @@ const handleSetStatus = (
 ): Effect.Effect<ApplyWorkspaceEditResult, LspError> =>
 	Effect.gen(function* () {
 		const [uri, status] = yield* decodeArgs(SetStatusArgs, args, "okfit.lsp.setStatus expects [uri, status]");
+		yield* guardWrite(registry, uri);
 		const target = yield* targetFor(registry, documents, uri);
 		const edits = yield* statusTextEdits(target, status).pipe(Effect.mapError(toLspError));
 		return yield* applyConceptEdit(transport, uri, target, `Set status: ${status}`, edits);
@@ -149,6 +164,7 @@ const handleMarkVerified = (
 ): Effect.Effect<ApplyWorkspaceEditResult, LspError, Git | Digest.Digest> =>
 	Effect.gen(function* () {
 		const [uri] = yield* decodeArgs(MarkVerifiedArgs, args, "okfit.lsp.markVerified expects [uri]");
+		yield* guardWrite(registry, uri);
 		const target = yield* targetFor(registry, documents, uri);
 		const derived = derivedStatusOf(target.status);
 		if (derived === "draft") return yield* Effect.fail(toLspError({ _tag: "DraftCannotBeVerified" }));
@@ -172,6 +188,7 @@ const handleVerifyAndMarkStable = (
 ): Effect.Effect<ApplyWorkspaceEditResult, LspError, Git | Digest.Digest> =>
 	Effect.gen(function* () {
 		const [uri] = yield* decodeArgs(VerifyAndMarkStableArgs, args, "okfit.lsp.verifyAndMarkStable expects [uri]");
+		yield* guardWrite(registry, uri);
 		const target = yield* targetFor(registry, documents, uri);
 		const derived = derivedStatusOf(target.status);
 		if (derived === "unknown") {
@@ -246,6 +263,7 @@ const handleApplyMigrationFix = (
 			"okfit.lsp.applyMigrationFix expects [uri, kind]",
 		);
 		const failWith = (message: string) => Effect.fail(new LspError({ code: -32803, message }));
+		yield* guardWrite(registry, uri);
 		const path = LspUri.toPath(uri, URI_OPTIONS);
 		const owner = Option.isSome(path) ? yield* registry.sessionFor(path.value) : Option.none();
 		if (Option.isNone(path) || Option.isNone(owner)) return yield* failWith("the file is not in a bundle");
