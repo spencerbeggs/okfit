@@ -1,7 +1,224 @@
-import { spawn } from "node:child_process";
 import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { spawn } from "node:child_process";
+import process$1 from "node:process";
+// ../node_modules/.pnpm/@effected+commands@file+..+effected+packages+commands+dist+prod+npm+pkg_effect@4.2.0/node_modules/@effected/commands/node-bounded.js
+const MAX_TIMER_MS = 0x7fffffff;
+const DEFAULT_GRACE_MS = 1e3;
+const DEFAULT_MAX_OUTPUT_BYTES = 1e6;
+const globalTimer = (callback, ms) => {
+	const timer = setTimeout(callback, ms);
+	return () => clearTimeout(timer);
+};
+const spawnFailed = (error) => {
+	const failure = error instanceof Error ? error : new Error(String(error));
+	const code = failure.code;
+	return {
+		_tag: "SpawnFailed",
+		error: failure,
+		code: typeof code === "string" ? code : void 0
+	};
+};
+const count = (name, value, fallback) => {
+	if (value === void 0) return fallback;
+	if (typeof value === "number" && Number.isFinite(value) && value >= 0) return value;
+	throw Object.assign(/* @__PURE__ */ new RangeError(`runBounded: ${name} must be a finite number of zero or more`), { code: "ERR_OUT_OF_RANGE" });
+};
+const capture = (max, onOverflow) => {
+	const chunks = [];
+	let kept = 0;
+	let truncated = false;
+	return {
+		push: (chunk) => {
+			const room = max - kept;
+			if (chunk.length <= room) {
+				chunks.push(chunk);
+				kept += chunk.length;
+				return;
+			}
+			if (room > 0) {
+				chunks.push(chunk.subarray(0, room));
+				kept = max;
+			}
+			if (!truncated) {
+				truncated = true;
+				onOverflow();
+			}
+		},
+		text: () => Buffer.concat(chunks).toString("utf8"),
+		truncated: () => truncated
+	};
+};
+const runBounded$1 = (command, args, options) => new Promise((resolve) => {
+	let timeoutMs;
+	let graceMs;
+	let maxOutputBytes;
+	try {
+		timeoutMs = Math.min(count("timeoutMs", options.timeoutMs ?? NaN, 0), MAX_TIMER_MS);
+		graceMs = Math.min(count("graceMs", options.graceMs, DEFAULT_GRACE_MS), MAX_TIMER_MS);
+		maxOutputBytes = count("maxOutputBytes", options.maxOutputBytes, DEFAULT_MAX_OUTPUT_BYTES);
+	} catch (error) {
+		return resolve(spawnFailed(error));
+	}
+	const host = options.host ?? process$1;
+	const setTimer = host.setTimer ?? globalTimer;
+	const abort = options.signal;
+	const grouped = process$1.platform !== "win32";
+	if (abort?.aborted) return resolve({
+		_tag: "Stopped",
+		reason: "aborted",
+		parentSignal: null,
+		escalated: false,
+		code: null,
+		signal: null,
+		stdout: "",
+		stderr: "",
+		stdoutTruncated: false,
+		stderrTruncated: false
+	});
+	let stopped;
+	let escalated = false;
+	let settled = false;
+	let ended;
+	let received;
+	const cancels = [];
+	const stdout = capture(maxOutputBytes, () => overflow());
+	const stderr = capture(maxOutputBytes, () => overflow());
+	let child;
+	try {
+		child = spawn(command, [...args], {
+			stdio: [
+				"ignore",
+				"pipe",
+				options.stderr ?? "pipe"
+			],
+			detached: grouped,
+			windowsHide: true,
+			...options.cwd === void 0 ? {} : { cwd: options.cwd },
+			...options.env === void 0 ? {} : { env: options.env }
+		});
+	} catch (error) {
+		return resolve(spawnFailed(error));
+	}
+	const send = (signal) => {
+		const pid = child.pid;
+		if (pid === void 0) return;
+		try {
+			if (grouped) process$1.kill(-pid, signal);
+			else child.kill(signal);
+		} catch {
+			try {
+				child.kill(signal);
+			} catch {}
+		}
+	};
+	const finish = (result) => {
+		if (settled) return;
+		settled = true;
+		for (const cancel of cancels) cancel();
+		resolve(result);
+		if (received !== void 0 && host.listenerCount(received) === 0) try {
+			host.kill(host.pid, received);
+		} catch {}
+	};
+	const close = () => {
+		const output = {
+			stdout: stdout.text(),
+			stderr: stderr.text(),
+			stdoutTruncated: stdout.truncated(),
+			stderrTruncated: stderr.truncated()
+		};
+		const code = ended?.code ?? null;
+		const signal = ended?.signal ?? null;
+		if (stopped === "deadline") finish({
+			_tag: "TimedOut",
+			escalated,
+			code,
+			signal,
+			...output
+		});
+		else if (stopped !== void 0) finish({
+			_tag: "Stopped",
+			...stopped,
+			escalated,
+			code,
+			signal,
+			...output
+		});
+		else if (signal !== null) finish({
+			_tag: "Killed",
+			signal,
+			...output
+		});
+		else finish({
+			_tag: "Exited",
+			code: code ?? -1,
+			...output
+		});
+	};
+	const escalate = () => {
+		if (escalated || settled) return;
+		escalated = true;
+		send("SIGKILL");
+		cancels.push(setTimer(() => {
+			child.stdout?.destroy();
+			child.stderr?.destroy();
+			close();
+		}, graceMs));
+	};
+	const terminate = (why) => {
+		if (stopped !== void 0 || settled) return;
+		stopped = why;
+		send("SIGTERM");
+		cancels.push(setTimer(escalate, graceMs));
+	};
+	function overflow() {
+		if (options.onOverflow === "terminate") terminate({
+			reason: "output-limit",
+			parentSignal: null
+		});
+	}
+	cancels.push(setTimer(() => terminate("deadline"), timeoutMs));
+	if (abort !== void 0) {
+		const onAbort = () => terminate({
+			reason: "aborted",
+			parentSignal: null
+		});
+		abort.addEventListener("abort", onAbort, { once: true });
+		cancels.push(() => abort.removeEventListener("abort", onAbort));
+	}
+	for (const parentSignal of new Set(options.parentSignals ?? ["SIGTERM", "SIGINT"])) {
+		const onSignal = () => {
+			received ??= parentSignal;
+			if (stopped === void 0) terminate({
+				reason: "parent-signal",
+				parentSignal
+			});
+			else escalate();
+		};
+		host.on(parentSignal, onSignal);
+		cancels.push(() => host.off(parentSignal, onSignal));
+	}
+	child.stdout?.on("data", stdout.push);
+	child.stderr?.on("data", stderr.push);
+	child.on("error", (error) => {
+		if (child.pid === void 0) finish(spawnFailed(error));
+	});
+	child.on("exit", (code, signal) => {
+		ended = {
+			code,
+			signal
+		};
+	});
+	child.on("close", (code, signal) => {
+		ended ??= {
+			code,
+			signal
+		};
+		close();
+	});
+});
 // src/guard/roots.ts
 const isRecord = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 // src/guard/cache.ts
@@ -164,80 +381,26 @@ const DEFAULT_IDLE_MS = 6e4;
 const DEFAULT_POLL_MS = 6e4;
 const DEFAULT_CALL_MS = 12e4;
 const MAX_BACKOFF_MS = 3e5;
-const GRACE_MS = 1e3;
-const MAX_OUTPUT_BYTES = 1e6;
 const SETTLE_SCHEMA = "okfit.bundles.settle/1";
 const millis = (value, fallback) => value !== void 0 && /^[1-9][0-9]{0,8}$/.test(value) ? Number(value) : fallback;
 const waitAfter = (pollMs, failures) => failures <= 0 ? pollMs : Math.min(pollMs * 2 ** Math.min(failures, 30), Math.max(MAX_BACKOFF_MS, pollMs));
-const runBounded = (command, args, cwd, env, limitMs, stop) => new Promise((done) => {
+const runBounded = async (command, args, cwd, env, limitMs, stop) => {
 	const [program, ...lead] = command;
-	if (program === void 0 || stop.aborted) return done(void 0);
-	let child;
-	try {
-		child = spawn(program, [...lead, ...args], {
-			cwd,
-			env,
-			stdio: [
-				"ignore",
-				"pipe",
-				"ignore"
-			],
-			detached: true
-		});
-	} catch {
-		return done(void 0);
-	}
-	const chunks = [];
-	let size = 0;
-	let failed = false;
-	let settled = false;
-	const timers = [];
-	const signalGroup = (signal) => {
-		try {
-			if (child.pid !== void 0) process.kill(-child.pid, signal);
-		} catch {
-			try {
-				child.kill(signal);
-			} catch {}
-		}
-	};
-	const finish = (result) => {
-		if (settled) return;
-		settled = true;
-		for (const timer of timers) clearTimeout(timer);
-		stop.removeEventListener("abort", terminate);
-		done(failed ? void 0 : result);
-	};
-	function terminate() {
-		failed = true;
-		signalGroup("SIGTERM");
-		timers.push(setTimeout(() => {
-			signalGroup("SIGKILL");
-			timers.push(setTimeout(() => {
-				child.stdout?.destroy();
-				finish(void 0);
-			}, GRACE_MS));
-		}, GRACE_MS));
-	}
-	timers.push(setTimeout(terminate, limitMs));
-	stop.addEventListener("abort", terminate, { once: true });
-	child.stdout?.on("data", (chunk) => {
-		size += chunk.length;
-		if (size > MAX_OUTPUT_BYTES) {
-			if (!failed) terminate();
-			return;
-		}
-		chunks.push(chunk);
+	if (program === void 0 || stop.aborted) return void 0;
+	const result = await runBounded$1(program, [...lead, ...args], {
+		timeoutMs: limitMs,
+		cwd,
+		env,
+		stderr: "ignore",
+		onOverflow: "terminate",
+		signal: stop,
+		parentSignals: []
 	});
-	child.on("error", () => {
-		failed = true;
-		finish(void 0);
-	});
-	child.on("close", (code) => finish({
-		status: code ?? -1,
-		stdout: Buffer.concat(chunks).toString("utf8")
-	}));
-});
+	return result._tag === "Exited" ? {
+		status: result.code,
+		stdout: result.stdout
+	} : void 0;
+};
 const parse = (text) => {
 	try {
 		return JSON.parse(text);

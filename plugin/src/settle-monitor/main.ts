@@ -1,8 +1,7 @@
-import type { ChildProcess } from "node:child_process";
-import { spawn } from "node:child_process";
 import { realpathSync } from "node:fs";
 import { isAbsolute, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { runBounded as runBoundedChild } from "@effected/commands/node-bounded";
 import { resolveCli } from "../guard/cache.js";
 import { isRecord } from "../guard/roots.js";
 import { CHECKOUT_NAME, hasInFlight } from "../stop/record.js";
@@ -20,9 +19,6 @@ const DEFAULT_IDLE_MS = 60_000;
 const DEFAULT_POLL_MS = 60_000;
 const DEFAULT_CALL_MS = 120_000;
 const MAX_BACKOFF_MS = 300_000;
-/** How long a child gets between SIGTERM and SIGKILL, and then to be reaped. */
-const GRACE_MS = 1000;
-const MAX_OUTPUT_BYTES = 1_000_000;
 const SETTLE_SCHEMA = "okfit.bundles.settle/1";
 
 /** A positive whole number of milliseconds from the environment, else the default. */
@@ -44,79 +40,33 @@ interface Ran {
 	readonly stdout: string;
 }
 
-/** Runs `command` with `args`, never longer than `limitMs`: SIGTERM at the limit, SIGKILL a second later, on the child's own process group. */
-const runBounded = (
+/**
+ * Runs `command` with `args`, never longer than `limitMs`, through the kit's dependency-free `runBounded`: SIGTERM at the
+ * limit, SIGKILL a second later, on the child's own process group; over a megabyte of output, or an abort of `stop`,
+ * ends it too. Only a child that exited answers, with its status and standard output; the rest answer `undefined`.
+ */
+const runBounded = async (
 	command: ReadonlyArray<string>,
 	args: ReadonlyArray<string>,
 	cwd: string,
 	env: NodeJS.ProcessEnv,
 	limitMs: number,
 	stop: AbortSignal,
-): Promise<Ran | undefined> =>
-	new Promise((done) => {
-		const [program, ...lead] = command;
-		if (program === undefined || stop.aborted) return done(undefined);
-		let child: ChildProcess;
-		try {
-			child = spawn(program, [...lead, ...args], { cwd, env, stdio: ["ignore", "pipe", "ignore"], detached: true });
-		} catch {
-			return done(undefined);
-		}
-		const chunks: Array<Buffer> = [];
-		let size = 0;
-		let failed = false;
-		let settled = false;
-		const timers: Array<NodeJS.Timeout> = [];
-		const signalGroup = (signal: NodeJS.Signals) => {
-			try {
-				if (child.pid !== undefined) process.kill(-child.pid, signal);
-			} catch {
-				try {
-					child.kill(signal);
-				} catch {
-					// already gone
-				}
-			}
-		};
-		const finish = (result: Ran | undefined) => {
-			if (settled) return;
-			settled = true;
-			for (const timer of timers) clearTimeout(timer);
-			stop.removeEventListener("abort", terminate);
-			done(failed ? undefined : result);
-		};
-		function terminate() {
-			failed = true;
-			signalGroup("SIGTERM");
-			timers.push(
-				setTimeout(() => {
-					signalGroup("SIGKILL");
-					// A grandchild holding the pipe open must not keep the monitor waiting for a close that never comes.
-					timers.push(
-						setTimeout(() => {
-							child.stdout?.destroy();
-							finish(undefined);
-						}, GRACE_MS),
-					);
-				}, GRACE_MS),
-			);
-		}
-		timers.push(setTimeout(terminate, limitMs));
-		stop.addEventListener("abort", terminate, { once: true });
-		child.stdout?.on("data", (chunk: Buffer) => {
-			size += chunk.length;
-			if (size > MAX_OUTPUT_BYTES) {
-				if (!failed) terminate();
-				return;
-			}
-			chunks.push(chunk);
-		});
-		child.on("error", () => {
-			failed = true;
-			finish(undefined);
-		});
-		child.on("close", (code) => finish({ status: code ?? -1, stdout: Buffer.concat(chunks).toString("utf8") }));
+): Promise<Ran | undefined> => {
+	const [program, ...lead] = command;
+	if (program === undefined || stop.aborted) return undefined;
+	const result = await runBoundedChild(program, [...lead, ...args], {
+		timeoutMs: limitMs,
+		cwd,
+		env,
+		stderr: "ignore",
+		onOverflow: "terminate",
+		signal: stop,
+		// The monitor owns its signals (it aborts `stop` on them), so the kit re-raises none.
+		parentSignals: [],
 	});
+	return result._tag === "Exited" ? { status: result.code, stdout: result.stdout } : undefined;
+};
 
 const parse = (text: string): unknown => {
 	try {
