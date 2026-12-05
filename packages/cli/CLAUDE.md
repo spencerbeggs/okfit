@@ -133,7 +133,7 @@ src/
                                     a refusal skipped with refusalLine and its code, JSON array for several bundles)
     verify-preview.tsx          -- previewScreen: the kit's MultiSelect.screen with `footer` (refusals, then empty bundles) and,
                                     when a row is drifted, an `aside` drawing the highlighted row's diff (Preview: DocView over
-                                    the patch cleaned line by line, or why there is no baseline) with `height: "fill"` (the list and the
+                                    the patch, or why there is no baseline; the diff REVEALS: `Doc.diffText` writes each bidi, invisible, TAG, line-separator and control character as a `<U+XXXX>` marker painted as a warning, so a tampered line and the original never read alike, and `hunksOf` marks a lone CR, which the kit would draw as a line break) with `height: "fill"` (the list and the
                                     pane take every line the terminal has left; the footer-only list uses it too). The kit draws the
                                     highlighted row's detail line directly under the list, above an under-the-list pane. The previews of
                                     every Ready bundle are read before the first frame, since a lazy
@@ -170,7 +170,8 @@ src/
                                       line first after mount/update), REASON_WORDS (one phrase per reason, closed over the union)
     text.ts                        -- oneLine: text on one terminal line (Fmt.sanitize, each run of line breaks as one space, then
                                       UntrustedText.line in whitespace "preserve" mode: padded columns keep their spaces, uncapped);
-                                      the verify-family refusals in errors.ts, the query browser and the verify preview
+                                      the verify-family refusals in errors.ts, the query browser and the verify preview's header (prose
+                                      removes invisible characters; only the diff body reveals them)
   internal/
     bundle-flag.ts                -- bundleFlag (--bundle), noLocalFlag (--no-local), verboseFlag (--verbose): on every command
                                       that reads config
