@@ -1,23 +1,26 @@
+import { UntrustedText } from "@effected/kit";
 import { ToolFailure } from "@effected/mcp-kit";
-import { cappedLine, plainLine, untrustedLine, withoutUnsafe } from "@okfit/engine";
+
+import { untrustedLine } from "@okfit/engine";
 
 /**
- * The engine's `untrustedLine` (prose from a bundle's files as one plain line) and `withoutUnsafe` (a name or path as
- * an agent can pass it back: use it for a `file`, an id or a path, and `untrustedLine` for prose).
+ * The engine's `untrustedLine` (prose from a bundle's files as one plain line, 500 characters). A name or path as an
+ * agent can pass it back (a `file`, an id, a path) goes through the kit's `UntrustedText.verbatim` instead.
  *
  * @internal
  */
-export { untrustedLine, withoutUnsafe };
+export { untrustedLine };
 
 /**
  * Text that cannot be attributed to the project's own config: the errors and findings of the bundle set itself quote the
  * project's config but also a mounted checkout's root config verbatim, and a run error of a mounted bundle may name none
- * of its files. It is untrusted like any mounted text, so it is one plain line ({@link untrustedLine}'s `plainLine`), but
+ * of its files. It is untrusted like any mounted text, so it is one plain line (`UntrustedText.line`), but
  * is cut at the kit's engine-echo limit (`ToolFailure.ENGINE_ECHO_LIMIT`, 2000) rather than 500.
  *
  * @internal
  */
-export const unattributedLine = (text: string): string => cappedLine(plainLine(text), ToolFailure.ENGINE_ECHO_LIMIT);
+export const unattributedLine = (text: string): string =>
+	UntrustedText.line(text, { limit: ToolFailure.ENGINE_ECHO_LIMIT });
 
 /**
  * The text of an error from loading or running a bundle: the project's own bundle is its own repository's content and
@@ -30,7 +33,7 @@ export const bundleText = (text: string, own: boolean): string => (own ? text : 
 
 /**
  * A finding of a run over a bundle with the text a bundle's files supplied made safe. `file` (a path inside the bundle,
- * whose name the bundle chose) goes through {@link withoutUnsafe}. `message` is left as the engine wrote it for a finding
+ * whose name the bundle chose) goes through `UntrustedText.verbatim`. `message` is left as the engine wrote it for a finding
  * of the project's own bundle (`ownName`), goes through {@link unattributedLine} for a finding of the set itself (no
  * `bundle`), and through {@link untrustedLine} for a finding of any other bundle.
  *
@@ -46,12 +49,12 @@ export const cleanFinding =
 			finding.bundle === undefined
 				? unattributedLine(finding.message)
 				: bundleText(finding.message, finding.bundle === ownName),
-		file: withoutUnsafe(finding.file),
+		file: UntrustedText.verbatim(finding.file),
 	});
 
 /**
  * A report envelope (`validate_bundle`'s, `stale_report`'s with `all`) with the names it carries passed through
- * {@link withoutUnsafe}: the paths it names (`root`, each bundle's and config source's `path`) and the ids of its stale
+ * `UntrustedText.verbatim`: the paths it names (`root`, each bundle's and config source's `path`) and the ids of its stale
  * and malformed concepts, which a mounted checkout's directory and file names supply.
  *
  * @internal
@@ -68,23 +71,28 @@ export const cleanEnvelopePaths = <
 	envelope: Envelope,
 ): Envelope => ({
 	...envelope,
-	root: withoutUnsafe(envelope.root),
+	root: UntrustedText.verbatim(envelope.root),
 	...(envelope.bundles === undefined
 		? {}
-		: { bundles: envelope.bundles.map((bundle) => ({ ...bundle, path: withoutUnsafe(bundle.path) })) }),
+		: { bundles: envelope.bundles.map((bundle) => ({ ...bundle, path: UntrustedText.verbatim(bundle.path) })) }),
 	...(envelope.config_sources === undefined
 		? {}
-		: { config_sources: envelope.config_sources.map((source) => ({ ...source, path: withoutUnsafe(source.path) })) }),
+		: {
+				config_sources: envelope.config_sources.map((source) => ({
+					...source,
+					path: UntrustedText.verbatim(source.path),
+				})),
+			}),
 	...(envelope.items === undefined
 		? {}
-		: { items: envelope.items.map((item) => ({ ...item, id: withoutUnsafe(item.id) })) }),
+		: { items: envelope.items.map((item) => ({ ...item, id: UntrustedText.verbatim(item.id) })) }),
 	...(envelope.malformed === undefined
 		? {}
 		: {
 				malformed: envelope.malformed.map((item) => ({
 					...item,
-					id: withoutUnsafe(item.id),
-					stale_after: withoutUnsafe(item.stale_after),
+					id: UntrustedText.verbatim(item.id),
+					stale_after: UntrustedText.verbatim(item.stale_after),
 				})),
 			}),
 });

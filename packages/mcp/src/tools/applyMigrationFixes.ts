@@ -1,16 +1,25 @@
 import type { Git } from "@effected/git";
+import { UntrustedText } from "@effected/kit";
 import { ToolRefusal } from "@effected/mcp-kit";
+
 import type { AppDirs, Xdg } from "@effected/xdg";
 import { TargetResolutionError, Targets, applyMigrationFixes } from "@okfit/engine";
+
 import type { FileSystem, Path, Semaphore } from "effect";
 import { Effect } from "effect";
+
 import { Tool } from "effect/ai";
+
 import type { Digest } from "effect/crypto";
 import { McpToolError } from "../errors.js";
+
 import { isBundleRefusal } from "../internal/bundleRefusal.js";
+
 import { resolveNow } from "../internal/resolveNow.js";
+
 import { loadContext } from "../internal/servedSet.js";
-import { bundleText, withoutUnsafe } from "../internal/untrustedText.js";
+
+import { bundleText } from "../internal/untrustedText.js";
 import type { ApplyMigrationFixesParams, ApplyMigrationFixesSuccess as Success } from "../schema/tools.js";
 import { ApplyMigrationFixesSuccess, ApplyMigrationFixesParams as Params } from "../schema/tools.js";
 
@@ -104,16 +113,16 @@ export const handleApplyMigrationFixes = (
 			return {
 				ok: true as const,
 				bundle: ctx.name,
-				root: withoutUnsafe(ctx.bundleRoot),
+				root: UntrustedText.verbatim(ctx.bundleRoot),
 				target: params.target,
-				applied: plan.edits.map((edit) => ({ path: withoutUnsafe(edit.path), fixes: edit.fixes })),
+				applied: plan.edits.map((edit) => ({ path: UntrustedText.verbatim(edit.path), fixes: edit.fixes })),
 				refused: plan.refused.map((refusal) => ({
 					...refusal,
-					file: withoutUnsafe(refusal.file),
+					file: UntrustedText.verbatim(refusal.file),
 					// A reason can name the file (a link, a change during the read).
 					reason: bundleText(refusal.reason, ctx.own),
 				})),
-				drifts: plan.drifts.map(withoutUnsafe),
+				drifts: plan.drifts.map(UntrustedText.verbatim),
 				dry_run: dryRun,
 			};
 		}),

@@ -1,3 +1,4 @@
+import { UntrustedText } from "@effected/kit";
 /**
  * Why a command cannot write the file it was asked to: the bundle is read-only, invalid, absent or the whole set
  * unresolved. Shared by the commands (a refusal is an `LspError` with structured `data`) and the code actions (a
@@ -6,9 +7,11 @@
  * @packageDocumentation
  */
 
-import { BundleReadOnlyError, cappedLine, plainLine, readOnlySource, untrustedLine } from "@okfit/engine";
+import { BundleReadOnlyError, readOnlySource, untrustedLine } from "@okfit/engine";
 import { Option } from "effect";
+
 import { LspError } from "../errors.js";
+
 import type { SessionHandle, SessionLookup } from "../session/registry.js";
 
 /** The refusal kinds a client can branch on (`LspError.data._tag`). */
@@ -50,7 +53,7 @@ export const writeRefusal = (lookup: SessionLookup): LspError | null => {
 		});
 	}
 	if (resolution._tag === "Failed") {
-		return refusal(cappedLine(plainLine(resolution.message), 2000), { _tag: "ConfigInvalid", bundles: [] });
+		return refusal(UntrustedText.line(resolution.message, { limit: 2000 }), { _tag: "ConfigInvalid", bundles: [] });
 	}
 	const present = resolution.set.bundles.filter((entry) => entry.state === "present").map((entry) => entry.name);
 	if (choice === undefined || choice._tag === "Outside") {

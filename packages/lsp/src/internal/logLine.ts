@@ -1,4 +1,4 @@
-import { cappedLine, plainLine } from "@okfit/engine";
+import { UntrustedText } from "@effected/kit";
 import { Effect } from "effect";
 
 /** The longest log line the server writes: more than a path and a reason need, less than a whole config file. */
@@ -10,7 +10,7 @@ const LOG_LINE_CAP = 2000;
  *
  * @internal
  */
-export const logLine = (message: string): string => cappedLine(plainLine(message), LOG_LINE_CAP);
+export const logLine = (message: string): string => UntrustedText.line(message, { limit: LOG_LINE_CAP });
 
 /**
  * `Effect.logWarning` of {@link logLine}.

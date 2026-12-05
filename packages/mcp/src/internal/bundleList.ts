@@ -1,14 +1,19 @@
 import type { Git } from "@effected/git";
+import { UntrustedText } from "@effected/kit";
 import type { ToolRefusal } from "@effected/mcp-kit";
 import type { AppDirs, Xdg } from "@effected/xdg";
 import { Bundle } from "@okfit/core";
+
 import type { BundleEntry } from "@okfit/engine";
 import { describeBundle, runContextSet } from "@okfit/engine";
+
 import type { FileSystem } from "effect";
 import { Effect, Option, Path } from "effect";
+
 import type { ListBundlesSuccess } from "../schema/tools.js";
 import { resolveSet } from "./servedSet.js";
-import { untrustedLine, withoutUnsafe } from "./untrustedText.js";
+
+import { untrustedLine } from "./untrustedText.js";
 
 /**
  * The bundles of the project's set as `list_bundles` and `okf://bundles` report them. The shared fields come from the
@@ -35,7 +40,7 @@ export const bundleList = (
 				const about = context.bundles[index];
 				return {
 					...shared,
-					path: withoutUnsafe(shared.path),
+					path: UntrustedText.verbatim(shared.path),
 					purpose: about?.purpose === undefined ? null : untrustedLine(about.purpose),
 					description: about?.description === undefined ? null : untrustedLine(about.description),
 					concepts: loaded === undefined ? null : shared.concepts,
@@ -44,7 +49,7 @@ export const bundleList = (
 			}),
 		);
 		return {
-			project_root: withoutUnsafe(set.projectRoot),
+			project_root: UntrustedText.verbatim(set.projectRoot),
 			own: Option.match(set.own, { onNone: () => null, onSome: (entry) => entry.name }),
 			bundles: rows,
 		};

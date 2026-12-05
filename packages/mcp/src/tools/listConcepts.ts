@@ -1,14 +1,24 @@
+import { UntrustedText } from "@effected/kit";
 import { ToolFailure, ToolRefusal } from "@effected/mcp-kit";
+
 import { ConceptQuery, signalFor } from "@okfit/engine";
+
 import { Effect } from "effect";
+
 import { Tool } from "effect/ai";
+
 import { McpToolError } from "../errors.js";
+
 import { isBundleRefusal } from "../internal/bundleRefusal.js";
+
 import { resolveNow } from "../internal/resolveNow.js";
+
 import { loadContext } from "../internal/servedSet.js";
+
 import { toolSignals } from "../internal/toolSignals.js";
-import { withoutUnsafe } from "../internal/untrustedText.js";
+
 import { toConceptSummary } from "../schema/ConceptSummary.js";
+
 import type { ListConceptsParams } from "../schema/tools.js";
 import { ListConceptsSuccess, ListConceptsParams as Params } from "../schema/tools.js";
 
@@ -48,12 +58,12 @@ const unknown = (kind: "type" | "tag", requested: string, valid: ReadonlyArray<s
 		hint: "Use one of the listed type names, or call describe_vocabulary.",
 		suggestedTool: "describe_vocabulary",
 	};
-	const rawMessage = `"${ToolFailure.truncate(requested)}" is not a ${kind} declared by this project's okfit config. Valid ${kind}s: ${ToolFailure.truncate(valid.map((name) => ToolFailure.truncate(withoutUnsafe(name))).join(", "), ToolFailure.ENGINE_ECHO_LIMIT)}.`;
+	const rawMessage = `"${ToolFailure.truncate(requested)}" is not a ${kind} declared by this project's okfit config. Valid ${kind}s: ${ToolFailure.truncate(valid.map((name) => ToolFailure.truncate(UntrustedText.verbatim(name))).join(", "), ToolFailure.ENGINE_ECHO_LIMIT)}.`;
 	return ToolRefusal.refuse(rawMessage, remediation);
 };
 
 /**
- * The declared key a requested name stands for. An agent only ever sees a vocabulary name cleaned by `withoutUnsafe`
+ * The declared key a requested name stands for. An agent only ever sees a vocabulary name cleaned by `UntrustedText.verbatim`
  * (`describe_vocabulary`, the refusal below), so the request is matched against the cleaned declared names; a
  * declared key that holds none of those characters is its own cleaned name, and a request that matches nothing is
  * left as it is for the engine to refuse.
@@ -61,7 +71,9 @@ const unknown = (kind: "type" | "tag", requested: string, valid: ReadonlyArray<s
 const declaredKey = (declared: Readonly<Record<string, unknown>> | undefined, requested: string): string => {
 	const keys = Object.keys(declared ?? {});
 	// A declared name that is exactly the request wins over an earlier one that only cleans to it.
-	return keys.includes(requested) ? requested : (keys.find((key) => withoutUnsafe(key) === requested) ?? requested);
+	return keys.includes(requested)
+		? requested
+		: (keys.find((key) => UntrustedText.verbatim(key) === requested) ?? requested);
 };
 
 /** @public */

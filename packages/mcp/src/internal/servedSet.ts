@@ -1,9 +1,12 @@
 import type { Git } from "@effected/git";
-import { ErrorText } from "@effected/kit";
+import { ErrorText, UntrustedText } from "@effected/kit";
+
 import { ToolRefusal } from "@effected/mcp-kit";
+
 import type { AppDirs, Xdg } from "@effected/xdg";
 import type { LoadedBundle, OkfitConfig } from "@okfit/core";
 import { Bundle } from "@okfit/core";
+
 import type { BundleEntry, BundleSet, LoadedSet, ReferenceContext } from "@okfit/engine";
 import {
 	chooseBundle,
@@ -13,11 +16,14 @@ import {
 	resolveBundleSet,
 	resolveProjectConfig,
 } from "@okfit/engine";
+
 import type { FileSystem, Path } from "effect";
 import { Context, Effect, Option } from "effect";
+
 import type { BundleRefusalEnvelope } from "./bundleRefusal.js";
 import { isBundleRefusal, refusalFor, toToolRefusal } from "./bundleRefusal.js";
-import { bundleText, unattributedLine, withoutUnsafe } from "./untrustedText.js";
+
+import { bundleText, unattributedLine } from "./untrustedText.js";
 
 const CONFIG_HINT =
 	"Check the project's .okfit.toml, okfit.toml, or .config/okfit.toml for a syntax or schema error; remove it to fall back to defaults.";
@@ -104,9 +110,12 @@ export const selectEntry = (
 				? ToolRefusal.refuse(unattributedLine(entry.issues[0]?.message ?? "the bundle's path leaves a checkout"), {
 						hint: PLACEMENT_HINT,
 					})
-				: ToolRefusal.refuse(`The bundle root "${withoutUnsafe(entry.root)}" does not exist or could not be read.`, {
-						hint: "Check the config's [bundle].path, or run `okfit init`.",
-					}),
+				: ToolRefusal.refuse(
+						`The bundle root "${UntrustedText.verbatim(entry.root)}" does not exist or could not be read.`,
+						{
+							hint: "Check the config's [bundle].path, or run `okfit init`.",
+						},
+					),
 		);
 	}
 	return Effect.succeed(refusalFor(choice));
@@ -114,7 +123,7 @@ export const selectEntry = (
 
 const loadError = (entry: BundleEntry, isOwn: boolean) => (cause: { readonly message: string }) => {
 	// A path in a hint stays recognisable: only the characters an agent must not read are removed.
-	const root = withoutUnsafe(entry.root);
+	const root = UntrustedText.verbatim(entry.root);
 	return ToolRefusal.refuse(bundleText(cause.message, isOwn), {
 		hint: isOwn
 			? `The bundle root "${root}" does not exist or could not be read; check the config's [bundle].path, or run \`okfit init\`.`

@@ -1,22 +1,26 @@
-import { ErrorText } from "@effected/kit";
+import { ErrorText, UntrustedText } from "@effected/kit";
+
 import { ToolRefusal } from "@effected/mcp-kit";
+
 import type { Distribution } from "@okfit/engine";
 import { DocumentPathError, collectSet, forDiagnostics, provideDocuments, runSet, setEnvelope } from "@okfit/engine";
+
 import { Effect, Option, Path } from "effect";
+
 import { Tool } from "effect/ai";
+
 import { McpToolError } from "../errors.js";
+
 import { conflictingInputs, isBundleRefusal } from "../internal/bundleRefusal.js";
+
 import { resolveNow } from "../internal/resolveNow.js";
+
 import { OwnBundleLoaded, isOwnName, ownNameOf, resolveSet, selectEntry } from "../internal/servedSet.js";
-import {
-	bundleText,
-	cleanEnvelopePaths,
-	cleanFinding,
-	unattributedLine,
-	withoutUnsafe,
-} from "../internal/untrustedText.js";
+
+import { bundleText, cleanEnvelopePaths, cleanFinding, unattributedLine } from "../internal/untrustedText.js";
 import type { ValidateBundleParams } from "../schema/tools.js";
 import { ValidateBundleParams as Params, ValidateBundleSuccess } from "../schema/tools.js";
+
 import { MCP_VERSION } from "../version.js";
 
 const DESCRIPTION =
@@ -57,7 +61,7 @@ const loadHint = (cause: { readonly _tag?: string }, rawRoot: string | undefined
 		return "Call the tool again; if it keeps failing, check the project's config and the bundle's files.";
 	}
 	// A path in a hint stays recognisable: only the characters an agent must not read are removed.
-	const root = withoutUnsafe(rawRoot);
+	const root = UntrustedText.verbatim(rawRoot);
 	switch (cause._tag) {
 		case "BundleRootNotFoundError":
 			return `The bundle root "${root}" does not exist; check the config's [bundle].path, or run \`okfit init\`, or the checkout holding the bundle.`;

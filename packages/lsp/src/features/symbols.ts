@@ -1,3 +1,4 @@
+import { UntrustedText } from "@effected/kit";
 /**
  * `registerWorkspaceSymbols`: `workspace/symbol` over every live session's
  * last-loaded snapshot (decision 4 and decision 7 of the phase 4 plan --
@@ -8,12 +9,16 @@
  */
 import type { ConceptId, LoadedBundle } from "@okfit/core";
 import { Derive } from "@okfit/core";
-import { untrustedLine, withoutUnsafe } from "@okfit/engine";
+
+import { untrustedLine } from "@okfit/engine";
 import { Effect, Option } from "effect";
+
 import { toBufferLocation } from "../convert/bom.js";
+
 import type { LspTransportShape } from "../protocol/LspTransport.js";
 import type { SymbolInformation, WorkspaceSymbolParams } from "../protocol/types.js";
 import { SYMBOL_KIND_OBJECT } from "../protocol/types.js";
+
 import type { OpenDocuments } from "../session/documents.js";
 import type { SessionRegistryShape } from "../session/registry.js";
 import { definitionOf } from "./locate.js";
@@ -46,7 +51,7 @@ const symbolsOf = (
 		// Another repository's text: one plain line, and an id with no control or bidi characters (the sort key).
 		const line = own ? (value: string) => value : untrustedLine;
 		out.push([
-			own ? id : (withoutUnsafe(id) as ConceptId),
+			own ? id : (UntrustedText.verbatim(id) as ConceptId),
 			{
 				name: line(title),
 				containerName: line(concept.frontmatter.type),

@@ -194,14 +194,7 @@ export {
 	setDiagnostics,
 } from "./render/json.js";
 export { MoveEnvelope, moveEnvelope } from "./render/move.js";
-export {
-	UNTRUSTED_LINE_CAP,
-	cappedLine,
-	plainLine,
-	stripHidden,
-	untrustedLine,
-	withoutUnsafe,
-} from "./render/plainLine.js";
+export { UNTRUSTED_LINE_CAP, plainLine, untrustedLine } from "./render/plainLine.js";
 export {
 	ConceptSummary,
 	QueryGetEnvelope,

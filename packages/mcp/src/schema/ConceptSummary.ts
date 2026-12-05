@@ -1,7 +1,8 @@
+import { UntrustedText } from "@effected/kit";
 import type { LoadedConcept } from "@okfit/core";
 import { ConceptSummary as EngineConceptSummary, toConceptSummary as engineSummary } from "@okfit/engine";
+
 import type { ConceptSignal } from "@okfit/profiles";
-import { withoutUnsafe } from "../internal/untrustedText.js";
 
 /**
  * The summary every list-like tool result carries. Defined in `@okfit/engine` so the CLI's `query` command and these
@@ -21,5 +22,5 @@ export type ConceptSummary = typeof ConceptSummary.Type;
  */
 export const toConceptSummary = (concept: LoadedConcept, signal: ConceptSignal, bundle?: string): ConceptSummary => {
 	const summary = engineSummary(concept, signal, bundle);
-	return { ...summary, id: withoutUnsafe(summary.id), path: withoutUnsafe(summary.path) };
+	return { ...summary, id: UntrustedText.verbatim(summary.id), path: UntrustedText.verbatim(summary.path) };
 };

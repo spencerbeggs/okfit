@@ -1,3 +1,4 @@
+import { UntrustedText } from "@effected/kit";
 /**
  * The findings of a bundle set itself, grouped by the file each is published on.
  *
@@ -5,10 +6,12 @@
  */
 
 import type { RenderedDiagnostic } from "@okfit/engine";
-import { cappedLine, collect, plainLine, setLevelFindings } from "@okfit/engine";
+import { collect, setLevelFindings } from "@okfit/engine";
 import type { Path } from "effect";
 import { Option } from "effect";
+
 import { isUnder } from "../internal/paths.js";
+
 import type { SetResolution } from "../session/registry.js";
 
 /** The longest set-level message sent: a checkout's refusal names a path and a reason. */
@@ -35,7 +38,7 @@ export const setReportFor = (
 ): ReadonlyMap<string, ReadonlyArray<RenderedDiagnostic>> => {
 	const report = new Map<string, Array<RenderedDiagnostic>>();
 	const place = (target: string, finding: RenderedDiagnostic): void => {
-		const message = cappedLine(plainLine(finding.message), SET_MESSAGE_CAP);
+		const message = UntrustedText.line(finding.message, { limit: SET_MESSAGE_CAP });
 		const list = report.get(target) ?? [];
 		list.push({ ...finding, message });
 		report.set(target, list);

@@ -1,3 +1,4 @@
+import { UntrustedText } from "@effected/kit";
 /**
  * `registerConcepts`: the `okfit/concepts` request, answering from every live
  * session's last-loaded bundle with what an editor's concept explorer needs
@@ -20,12 +21,16 @@
  */
 
 import { LspUri } from "@effected/lsp";
+
 import type { DerivedStatus, LoadedBundle, TrustTier } from "@okfit/core";
 import { Derive } from "@okfit/core";
-import { rawStatusOf, untrustedLine, withoutUnsafe } from "@okfit/engine";
+
+import { rawStatusOf, untrustedLine } from "@okfit/engine";
 import type { ConceptSignal, IntegrityState } from "@okfit/profiles";
 import { DateTime, Effect, Option, Ref } from "effect";
+
 import { URI_OPTIONS } from "../convert/platform.js";
+
 import type { LspTransportShape } from "../protocol/LspTransport.js";
 import type { SessionHandle, SessionRegistryShape } from "../session/registry.js";
 import { definitionOf } from "./locate.js";
@@ -89,7 +94,7 @@ const summarise = (
 		if (Option.isNone(location)) continue;
 		const rawStatus = rawStatusOf(concept);
 		out.push({
-			id: own ? id : withoutUnsafe(id),
+			id: own ? id : UntrustedText.verbatim(id),
 			uri: location.value.uri,
 			title: line(Derive.title(concept)),
 			type: line(concept.frontmatter.type),

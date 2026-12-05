@@ -1,12 +1,13 @@
 import { assert, describe, it } from "@effect/vitest";
-import { bundleText, cleanFinding, unattributedLine, withoutUnsafe } from "../src/internal/untrustedText.js";
+import { UntrustedText } from "@effected/kit";
+import { bundleText, cleanFinding, unattributedLine } from "../src/internal/untrustedText.js";
 import { BEL, LINE_BREAK, NBSP, RLO, TAG_A, ZWNJ } from "./utils/unsafeText.js";
 
 describe("the text neutralisers", () => {
-	it("withoutUnsafe keeps whitespace, NBSP and joiners and removes only breaks, controls, bidi and TAG characters", () => {
+	it("UntrustedText.verbatim keeps whitespace, NBSP and joiners and removes only breaks, controls, bidi and TAG characters", () => {
 		const real = `a  b${NBSP}c${ZWNJ}d `;
-		assert.strictEqual(withoutUnsafe(real), real);
-		assert.strictEqual(withoutUnsafe(`x${RLO}\ny${TAG_A}${BEL}z`), "xyz");
+		assert.strictEqual(UntrustedText.verbatim(real), real);
+		assert.strictEqual(UntrustedText.verbatim(`x${RLO}\ny${TAG_A}${BEL}z`), "xyz");
 	});
 
 	it("unattributedLine is one plain line cut at 2000 characters", () => {

@@ -1,14 +1,24 @@
+import { UntrustedText } from "@effected/kit";
 import { ToolOutcome } from "@effected/mcp-kit";
+
 import { Derive } from "@okfit/core";
+
 import { ConceptQuery, rawStatusOf, signalFor, toTrustDrift } from "@okfit/engine";
+
 import { DateTime, Effect } from "effect";
+
 import { Tool } from "effect/ai";
+
 import { McpToolError } from "../errors.js";
+
 import { isBundleRefusal } from "../internal/bundleRefusal.js";
+
 import { conceptNotFound } from "../internal/conceptNotFound.js";
+
 import { loadContext } from "../internal/servedSet.js";
+
 import { toolSignals } from "../internal/toolSignals.js";
-import { withoutUnsafe } from "../internal/untrustedText.js";
+
 import type { GetConceptParams } from "../schema/tools.js";
 import { GetConceptSuccess, GetConceptParams as Params } from "../schema/tools.js";
 
@@ -59,22 +69,22 @@ export const handleGetConcept = (projectRoot: string, params: GetConceptParams) 
 		return {
 			ok: true as const,
 			bundle: ctx.name,
-			id: withoutUnsafe(concept.id),
+			id: UntrustedText.verbatim(concept.id),
 			type: concept.frontmatter.type,
 			title: Derive.title(concept),
 			description: concept.frontmatter.description ?? null,
 			status: Derive.status(concept.frontmatter),
 			raw_status: rawStatusOf(concept),
 			tags: [...(concept.frontmatter.tags ?? [])],
-			path: withoutUnsafe(concept.path),
+			path: UntrustedText.verbatim(concept.path),
 			frontmatter: concept.frontmatter.raw,
 			raw: concept.document.source,
-			links: links.map((link) => ({ ...link, to: withoutUnsafe(link.to) })),
+			links: links.map((link) => ({ ...link, to: UntrustedText.verbatim(link.to) })),
 			tier: signal.tier,
 			integrity: signal.integrity,
 			stale: signal.stale,
 			staleness: signal.staleness,
 			drift: toTrustDrift(signal),
-			replacement: replacement === null ? null : withoutUnsafe(replacement),
+			replacement: replacement === null ? null : UntrustedText.verbatim(replacement),
 		};
 	});
