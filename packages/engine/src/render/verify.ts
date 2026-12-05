@@ -1,6 +1,15 @@
 import { DriftReason } from "@okfit/profiles";
 import { Schema } from "effect";
 import type { VerifyRefusalReason } from "../verify/plan.js";
+
+/**
+ * Why a bundle of a several-bundle run has no verification in its envelope: a reason the plan refused the user
+ * ({@link VerifyRefusalReason}), or `failed`, a bundle the plan accepted whose write then failed.
+ *
+ * @public
+ */
+export type VerifyEnvelopeRefusalReason = VerifyRefusalReason | "failed";
+
 import type { VerifyBatchSkipReason } from "../verify/select.js";
 import { ENGINE_VERSION } from "../version.js";
 import type { Distribution } from "./distribution.js";
@@ -109,7 +118,7 @@ export const VerifyBatchEnvelope = Schema.Struct({
 	/** Why the bundle refused the user; absent when it accepted them. */
 	refused: Schema.optionalKey(
 		Schema.Struct({
-			reason: Schema.Literals(["read-only", "no-identity", "actor-not-allowed", "unreadable"]),
+			reason: Schema.Literals(["read-only", "no-identity", "actor-not-allowed", "unreadable", "failed"]),
 			message: Schema.String,
 		}),
 	),
@@ -145,7 +154,7 @@ export const verifyBatchEnvelope = (input: {
 	readonly distribution?: Distribution;
 	readonly bundle?: string;
 	readonly refused?: {
-		readonly reason: VerifyRefusalReason;
+		readonly reason: VerifyEnvelopeRefusalReason;
 		readonly message: string;
 		readonly exitCode: number;
 	};
@@ -173,7 +182,7 @@ export const refusedBatchEnvelope = (input: {
 	readonly okfitVersion: string;
 	readonly bundle: string;
 	readonly refused: {
-		readonly reason: VerifyRefusalReason;
+		readonly reason: VerifyEnvelopeRefusalReason;
 		readonly message: string;
 		readonly exitCode: number;
 	};

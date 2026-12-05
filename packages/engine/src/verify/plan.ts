@@ -1,5 +1,5 @@
 import { Derivation } from "@okfit/profiles";
-import { DateTime, Effect, Result, Runtime } from "effect";
+import { DateTime, Effect, Predicate, Result, Runtime } from "effect";
 import { guardWrite } from "../config/access.js";
 import { repositoryTrustFor } from "../config/repositoryTrust.js";
 import type { BundleEntry, BundleSet } from "../config/set.js";
@@ -94,9 +94,14 @@ export interface PlanVerifySetOptions {
 /** Every typed failure a bundle's rows can end in, as the loaders declare it. */
 type PlanFailure = Effect.Error<ReturnType<typeof rowsOf>>;
 
-/** The code a typed failure exits with: its own marker, else the CLI's fallback for a typed failure. */
-const exitCodeOf = (error: PlanFailure): number => {
-	const code = Runtime.errorExitCode in error ? error[Runtime.errorExitCode] : undefined;
+/**
+ * The code a typed failure exits with: its own `Runtime.errorExitCode` marker, else `3`, the CLI's fallback for a typed
+ * failure that carries none.
+ *
+ * @public
+ */
+export const failureExitCode = (error: unknown): number => {
+	const code = Predicate.hasProperty(error, Runtime.errorExitCode) ? error[Runtime.errorExitCode] : undefined;
 	return typeof code === "number" ? code : 3;
 };
 
@@ -164,7 +169,8 @@ const planBundle = Effect.fn("okfit/verify/planBundle")(function* (
 			options.candidates !== "none" && Result.isSuccess(rows) ? rows.success.candidates.length : undefined;
 		return refused(entry, "read-only", readOnly.failure, 0, pending);
 	}
-	if (Result.isFailure(rows)) return refused(entry, reasonOf(rows.failure), rows.failure, exitCodeOf(rows.failure));
+	if (Result.isFailure(rows))
+		return refused(entry, reasonOf(rows.failure), rows.failure, failureExitCode(rows.failure));
 	const ready: VerifyBundlePlan = { _tag: "Ready", entry, ...rows.success };
 	return ready;
 });
