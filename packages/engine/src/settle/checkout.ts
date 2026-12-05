@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import type { AtomicFileWriteError } from "@effected/files";
 import { AtomicFile } from "@effected/files";
-import { Git, GitRef } from "@effected/git";
+import { ConflictMarker, Git, GitRef } from "@effected/git";
 import type { Effect as EffectType, Path, PlatformError } from "effect";
 import { Data, Effect, RegExp as EffectRegExp, FileSystem, Option } from "effect";
 import { isAbsence } from "../config/boundary.js";
@@ -165,21 +165,22 @@ const concat = (parts: ReadonlyArray<Uint8Array>): Uint8Array => {
 };
 
 /**
- * A line git's merge writes to open or close a conflict: the pattern settle's own check uses, and submit's scan for
- * unresolved markers ({@link markerLines}).
+ * A line git's merge writes to open or close a conflict, as the plugin's stop hook copies it (the hook is a separate
+ * bundle and cannot import the kit; `plugin/__test__/stop/record.test.ts` pins its copy to this one). Settle's own
+ * counts use {@link markerLines}, which asks the kit's `ConflictMarker.scan` (git's own rule).
  *
  * @internal
  */
 export const MARKER = /^(?:<{7}|>{7})(?: |$)/m;
 
-const MARKERS = new RegExp(MARKER.source, "gm");
-
 /**
- * How many lines of `text` are {@link MARKER} lines.
+ * How many lines of `text` open or close a conflict: the `ours` and `theirs` marker lines of the kit's
+ * `ConflictMarker.scan` (the `=======` line is also a Markdown heading underline, so it is not counted).
  *
  * @internal
  */
-export const markerLines = (text: string): number => text.match(MARKERS)?.length ?? 0;
+export const markerLines = (text: string): number =>
+	ConflictMarker.scan(text).filter((marker) => marker.kind === "ours" || marker.kind === "theirs").length;
 
 /** The marker lines a reading holds: a regular file's, decoded leniently; anything else holds none. */
 const markersIn = (held: Held | undefined): number =>
@@ -768,7 +769,7 @@ const reapplyAll = (job: SettleJob, parts: ReadonlyArray<Part>) =>
 					was._tag !== "Other" &&
 					!sameHeld(was, now) &&
 					now._tag === "File" &&
-					MARKER.test(new TextDecoder().decode(now.bytes));
+					markerLines(new TextDecoder().decode(now.bytes)) > 0;
 				(marked ? conflicted : unapplied).push(rel);
 			}
 			outcomes.push({ part, conflicted, unapplied });

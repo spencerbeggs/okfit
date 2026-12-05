@@ -296,7 +296,7 @@ layer(submitPlatform)("rebuildEntry, the branch's name and shape", (it) => {
 		},
 	);
 
-	it.effect("a parent check that fails for another reason is a typed error, and nothing is pushed", () => {
+	it.effect("a commit read that fails is a typed error, and nothing is pushed", () => {
 		const github = fakeGitHub();
 		return Effect.gen(function* () {
 			const world = yield* makeWorld();
@@ -309,28 +309,62 @@ layer(submitPlatform)("rebuildEntry, the branch's name and shape", (it) => {
 				rebuild(github, job, entry).pipe(
 					Effect.updateService(Git, (git) => ({
 						...git,
-						revParse: (cwd, ref) =>
-							ref === `${pushed}^2`
+						readObject: (cwd, oid) =>
+							oid === pushed
 								? Effect.suspend(() => {
 										asked++;
 										return Effect.fail(
 											GitCommandError.make({
 												kind: "failed",
-												args: ["rev-parse", "--verify", ref],
+												args: ["cat-file", "--batch"],
 												cwd,
 												exitCode: 128,
 												stderr: "fatal: unable to read tree object\n",
 											}),
 										);
 									})
-								: git.revParse(cwd, ref),
+								: git.readObject(cwd, oid),
 					})),
 				),
 			);
-			assert.isAbove(asked, 0, "the second-parent read ran");
+			assert.isAbove(asked, 0, "the commit read ran");
 			assert.strictEqual(error._tag, "MountGitError");
 			if (error._tag === "MountGitError") assert.strictEqual(error.operation, "lease-shape");
 			assert.strictEqual(yield* world.remote.head(entry.branch), pushed, "not pushed");
+		}).pipe(Effect.provide(github.layer));
+	});
+
+	it.effect("the push carries an explicit lease on the branch at the commit okfit pushed, and no fetch mapping", () => {
+		const github = fakeGitHub();
+		return Effect.gen(function* () {
+			const world = yield* makeWorld();
+			const entry = yield* submittedEntry(world, github);
+			const pushed = entry.pushedCommit._tag === "Some" ? entry.pushedCommit.value : "";
+			yield* upstreamAdds(world, MOVE);
+			const job = yield* jobFor(world);
+			const asked: Array<
+				| {
+						readonly expect?: { readonly ref: string; readonly sha?: string };
+						readonly forceWithLease?: boolean;
+						readonly force?: boolean;
+				  }
+				| undefined
+			> = [];
+			const seen: Array<unknown> = [];
+			const result = yield* rebuild(github, job, entry).pipe(
+				Effect.updateService(Git, (git) => ({
+					...git,
+					push: (cwd, options) => {
+						asked.push(options);
+						return git.push(cwd, options).pipe(Effect.tap(() => Effect.sync(() => seen.push(true))));
+					},
+				})),
+			);
+			assert.strictEqual(result._tag, "Pushed", JSON.stringify(result));
+			assert.strictEqual(asked.length, 1);
+			assert.deepStrictEqual(asked[0]?.expect, { ref: `refs/heads/${entry.branch}`, sha: pushed });
+			assert.isUndefined(asked[0]?.forceWithLease);
+			assert.isUndefined(asked[0]?.force);
 		}).pipe(Effect.provide(github.layer));
 	});
 });

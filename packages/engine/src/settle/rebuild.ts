@@ -19,16 +19,7 @@ import type { SubmitInvalid, SubmitNothing, SubmitOutsideRoots, SubmitSigningTim
 import { REPLAY_PREFIX, commitTree } from "../submit/publish.js";
 import type { TreeVerdict } from "../submit/verifyTree.js";
 import type { SettleJob } from "./change.js";
-import {
-	REFUSAL,
-	assertAllowed,
-	dropTracking,
-	entryPatch,
-	fetchTip,
-	refusal,
-	trackingRef,
-	validateEntry,
-} from "./change.js";
+import { REFUSAL, assertAllowed, dropTracking, entryPatch, fetchTip, refusal, validateEntry } from "./change.js";
 
 /**
  * What rebuilding an entry's change on the moved base came to.
@@ -67,36 +58,41 @@ const isOurs = (job: SettleJob, entry: InFlightEntry, info: PullRequestInfo): bo
 };
 
 /**
- * Whether `commit` is exactly one commit beyond `base` (the commit the tree was built on, captured by okfit itself): it
- * has a first parent and no second, and nothing but itself is reachable from it that `base` does not already hold.
- * Every git call here runs with the checkout's replace refs, grafts file and commit-graph off (`inCheckout`), so none
- * of them can answer for a commit's parents. A parent that does not exist is the only failure that means "no parent";
- * any other stays a typed error.
- *
- * It is also the check that the checkout holds the real `commit`: the ancestry count runs first, and git's
- * symmetric-difference walk (`rev-list --left-right base...commit`) checks each starting object's bytes against its id,
- * so a forged loose object planted under `commit`'s name fails it (`hash mismatch`, a typed error). `rev-parse` of a
- * parent, `git log` and `cat-file` do not check (probed, git 2.56): every read of `commit`'s message or parents runs
- * after this, and the kit has no raw object read to verify them from the bytes themselves.
+ * What the checkout's object store holds under `commit`, proven to hash to that id (the kit's `readObject` re-hashes
+ * the bytes it reads): its parents and its message, read from those bytes and never from `git log` or `rev-parse`, which
+ * trust a forged commit-graph, grafts or replace refs. `Option.none` when the id names no commit.
+ */
+const verifiedCommit = (job: SettleJob, tree: string, commit: string) =>
+	Effect.gen(function* () {
+		const git = yield* Git;
+		const object = yield* git.readObject(tree, commit);
+		if (Option.isNone(object) || object.value.type !== "commit") return Option.none();
+		const text = object.value.text;
+		const split = text.indexOf("\n\n");
+		const headers = (split === -1 ? text : text.slice(0, split)).split("\n");
+		return Option.some({
+			parents: headers.filter((line) => line.startsWith("parent ")).length,
+			message: split === -1 ? "" : text.slice(split + 2),
+		});
+	}).pipe(inCheckout, Effect.mapError(failWith(job.checkout, job.dir, tree, "lease-shape")));
+
+/**
+ * Whether `commit` is exactly one commit beyond `base` (the commit the tree was built on, captured by okfit itself): its
+ * verified bytes name one parent ({@link verifiedCommit}), and nothing but itself is reachable from it that `base` does
+ * not already hold. Every git call here runs with the checkout's replace refs, grafts file and commit-graph off
+ * (`inCheckout`). Any failure to read is a typed error, never "no parent".
  */
 const isOneCommitBeyond = (job: SettleJob, tree: string, commit: string, base: string) =>
 	Effect.gen(function* () {
 		const git = yield* Git;
-		const resolves = (ref: string) =>
-			git.revParse(tree, ref).pipe(
-				Effect.as(true),
-				// `rev-parse --verify <commit>^N` of a parent that is not there: git's fixed "Needed a single revision"
-				// (the kit captures stderr under LC_ALL=C), exit 128. Anything else is a real failure.
-				Effect.catchTag("GitCommandError", (error) =>
-					error.kind === "failed" && error.exitCode === 128 && error.stderr.includes("Needed a single revision")
-						? Effect.succeed(false)
-						: Effect.fail(error),
-				),
-			);
-		// First: the walk that verifies `commit`'s bytes (above), before anything reads its parents.
-		if ((yield* git.aheadBehind(tree, base, commit)).behind !== 1) return false;
-		return (yield* resolves(`${commit}^1`)) && !(yield* resolves(`${commit}^2`));
-	}).pipe(inCheckout, Effect.mapError(failWith(job.checkout, job.dir, tree, "lease-shape")));
+		const found = yield* verifiedCommit(job, tree, commit);
+		if (Option.isNone(found) || found.value.parents !== 1) return false;
+		return (
+			(yield* git
+				.aheadBehind(tree, base, commit)
+				.pipe(inCheckout, Effect.mapError(failWith(job.checkout, job.dir, tree, "lease-shape")))).behind === 1
+		);
+	});
 
 /**
  * Whether a commit message is one okfit's submit wrote for `topic`: a whole line `Okfit-Topic: <topic>` in its last
@@ -116,15 +112,14 @@ type LeaseResult =
  * module: it trusts that {@link validateEntry} has passed for `entry`, which `rebuildEntry` ensures.
  *
  * @remarks
- * The kit's `forceWithLease` is a boolean: git then measures the push against the remote-tracking ref of the remote it
- * names. A bare URL has no tracking ref (git answers every such lease `stale info`), so the push names the URL as a
- * remote the run defines for itself (`-c remote.<url>.fetch=...`), whose fetch refspec maps the branch to
- * `refs/remotes/origin/<branch>`. In order: fetch the branch into that ref and require it to be `pushedCommit`
+ * The push carries an explicit lease, `--force-with-lease=refs/heads/<branch>:<pushedCommit>` (the kit's `expect`), which
+ * needs no tracking ref and so works against a bare URL. In order: fetch the branch into okfit's own tracking ref
+ * (`trackingRef`) and require it to be `pushedCommit`
  * (else `Foreign`), require it to be one okfit-made commit on the base (one parent, one commit beyond, an
  * `Okfit-Topic` trailer for the entry's topic; else `Foreign`), re-read the pull request, which must be this repository's, headed at the entry's branch and based on
  * the followed one (else a refusal), open (else `NotOpen`), out of the merge queue (else `InQueue`) and headed at
  * `pushedCommit` (else `Foreign`), then push. A push the lease refuses (the branch moved after the fetch) is
- * `Foreign`. Never `force: true`. An explicit `--force-with-lease=<ref>:<sha>` is not expressible through the kit.
+ * `Foreign`. Never `force: true`.
  */
 const leasePush = (job: SettleJob, entry: InFlightEntry, pushed: string, tree: string, base: string, made: string) =>
 	Effect.gen(function* () {
@@ -132,9 +127,6 @@ const leasePush = (job: SettleJob, entry: InFlightEntry, pushed: string, tree: s
 		const pulls = yield* PullRequest;
 		const { branch } = entry;
 		if (Option.isNone(entry.pr)) return yield* refusal(job, REFUSAL.noPullRequest, "the entry records no pull request");
-		// A key is `name=value` to git: a URL holding `=` or a line break cannot be a remote's name in `-c`.
-		if (/[=\n\r\0]/.test(job.url))
-			return yield* refusal(job, REFUSAL.lease, "the checkout's origin URL cannot name a lease");
 		if (Option.isSome(Option.flatMap(GitRemote.parse(job.url), GitRemote.localPath))) {
 			return yield* refusal(job, REFUSAL.lease, "refusing to push to a local repository");
 		}
@@ -146,12 +138,10 @@ const leasePush = (job: SettleJob, entry: InFlightEntry, pushed: string, tree: s
 		// The branch is okfit's own only if it is one commit on history the followed branch already holds, and that
 		// commit is one okfit's submit made for this topic (the namespace comes from a config file an agent can edit).
 		if (!(yield* isOneCommitBeyond(job, tree, pushed, base))) return foreign(pushed);
-		// `git log` does not check the commit's bytes against its id: this read is trusted only because the shape check
-		// above verified them (`isOneCommitBeyond`). Keep it after that check.
-		const replaced = yield* git
-			.commitInfo(tree, pushed)
-			.pipe(inCheckout, Effect.mapError(failWith(job.checkout, job.dir, tree, "lease-message")));
-		if (!hasTopicTrailer(replaced.message, entry.topic)) return foreign(pushed);
+		// The message is read from the commit's hash-verified bytes, never from `git log`.
+		const replaced = yield* verifiedCommit(job, tree, pushed);
+		if (Option.isNone(replaced)) return foreign(pushed);
+		if (!hasTopicTrailer(replaced.value.message, entry.topic)) return foreign(pushed);
 
 		const info = yield* pulls.get(entry.pr.value);
 		if (!isOurs(job, entry, info)) {
@@ -165,9 +155,12 @@ const leasePush = (job: SettleJob, entry: InFlightEntry, pushed: string, tree: s
 		// `made` is the commit this push sends (the one the rebuild just made, never `HEAD` read again): what the remote
 		// branch holds afterwards when the push landed.
 		const sent = yield* git
-			.push(tree, { remote: job.url, refspec: `HEAD:refs/heads/${branch}`, forceWithLease: true })
+			.push(tree, {
+				remote: job.url,
+				refspec: `HEAD:refs/heads/${branch}`,
+				expect: { ref: `refs/heads/${branch}`, sha: pushed },
+			})
 			.pipe(
-				Git.withRunOptions({ config: { [`remote.${job.url}.fetch`]: `+refs/heads/${branch}:${trackingRef(branch)}` } }),
 				inCheckout,
 				Effect.as("pushed" as const),
 				Effect.catchTag("NonFastForwardError", () => Effect.succeed("refused" as const)),
@@ -271,12 +264,11 @@ export const rebuildEntry = (
 					const tip = yield* fetchTip(job, tree, entry.branch);
 					if (Option.isNone(tip)) return { _tag: "NotOpen" } as const satisfies RebuildResult;
 					if (tip.value !== pushed) return foreign(tip.value);
-					// Before the message is read: the shape check verifies the commit's bytes (`git log` does not), and a branch
-					// that is not okfit's shape is answered before anything is built.
+					// A branch that is not okfit's shape is answered before anything is built.
 					if (!(yield* isOneCommitBeyond(job, tree, pushed, base))) return foreign(pushed);
-					const { message } = yield* git
-						.commitInfo(tree, pushed)
-						.pipe(inCheckout, Effect.mapError(inTree("commit-info")));
+					const verified = yield* verifiedCommit(job, tree, pushed);
+					if (Option.isNone(verified)) return foreign(pushed);
+					const { message } = verified.value;
 
 					const conflicts = yield* Effect.gen(function* () {
 						if (patch !== undefined) yield* git.apply(tree, patch, { threeWay: true });
