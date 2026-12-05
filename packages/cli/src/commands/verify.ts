@@ -6,7 +6,6 @@ import {
 	Now,
 	RevokeEnvelope,
 	Targets,
-	VerifyBatchEnvelope,
 	VerifyEnvelope,
 	VerifySelectionError,
 	futureAtRefusal,
@@ -18,7 +17,6 @@ import {
 	runRevokeIds,
 	runVerify,
 	runVerifyIds,
-	verifyBatchEnvelope,
 	verifyEnvelope,
 } from "@okfit/engine";
 import { Console, DateTime, Effect, Option, Schema } from "effect";
@@ -28,10 +26,10 @@ import { actingBundles, holdingBundle, printSources, resolveSet, unavailableLine
 import { Format, withFormat } from "../internal/format.js";
 import { rootFlag } from "../internal/root.js";
 import { dataRoot } from "../render/human.js";
-import { humanRevokeDoc, humanVerifyBatchDoc, humanVerifyDoc } from "../render/verify.js";
+import { humanRevokeDoc, humanVerifyDoc } from "../render/verify.js";
 import { CLI_VERSION } from "../version.js";
 import { confirmReverify } from "./verify-confirm.js";
-import { planFor, verifyBatched, verifyPicked } from "./verify-set.js";
+import { planFor, printBatchResult, verifyBatched, verifyPicked } from "./verify-set.js";
 
 /** Concept targets: ids, cwd-relative paths or absolute paths, mixed (spec section 13). */
 const targetsArg = Argument.String("targets").pipe(
@@ -336,30 +334,11 @@ export const verifyCommand = Command.make(
 						dryRun: input.dryRun,
 						ids,
 					});
-					const root = dataRoot(cwd, result.bundleRoot);
-					if (input.format === "json") {
-						const envelope = verifyBatchEnvelope({
-							okfitVersion: CLI_VERSION,
-							by: result.by,
-							at: result.at,
-							concepts: result.verified.map((entry) => ({ id: entry.id, path: `${root}/${entry.conceptPath}` })),
-							skipped: result.skipped,
-							dryRun: result.dryRun,
-							// exactOptionalPropertyTypes: omit the key rather than set it to undefined.
-							...(Option.isSome(distribution) ? { distribution: distribution.value } : {}),
-						});
-						yield* CliFormat.printJson(Schema.encodeSync(VerifyBatchEnvelope)(envelope), { indent: 0 });
-					} else {
-						yield* Doc.print(
-							humanVerifyBatchDoc({
-								by: result.by,
-								at: result.at,
-								dryRun: result.dryRun,
-								verified: result.verified,
-								skipped: result.skipped,
-							}),
-						);
-					}
+					yield* printBatchResult(result, {
+						json: input.format === "json",
+						cwd,
+						distribution: Option.getOrUndefined(distribution),
+					});
 					return;
 				}
 
