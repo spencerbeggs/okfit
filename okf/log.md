@@ -13,6 +13,8 @@
 * Updated The VS Code extension serves one bundle
 * Added The language server serves every present bundle, one bundle per document, chosen by path
 * Updated VS Code Extension
+* Updated Engine
+* Updated okfit bundles settle follows submitted pull requests until they land, repairing by lease-guarded rebuild or handing the conflict to the agent
 
 ## 2026-12-04
 

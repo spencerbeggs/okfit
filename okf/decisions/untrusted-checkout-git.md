@@ -20,11 +20,11 @@ sources:
     title: repositoryTrustFor, the one place a bundle's placement grants the consumer's trust or seals a checkout.
 generated:
   by: okfit/claude-code
-  at: 2026-12-05T03:28:20Z
+  at: 2026-12-05T05:59:45Z
 status: stable
 x-okfit-integrity:
   generated:
-    body: c2c997bba400d91a
+    body: e2b6614907d56147
   verified:
     by: human:spencer
     at: 2026-12-03T23:14:35Z
@@ -162,19 +162,20 @@ one resolver replaced them.
   pushed for it. Its one force push, a lease over okfit's own branch, runs only
   after the guards in [bundles settle](bundles-settle-flow.md): the remote branch
   holds the recorded commit, which is one okfit-made commit on the base, and the
-  pull request is open and out of the queue. The kit's `forceWithLease` is a
-  boolean, so the push names the checkout's origin URL as a remote the run
-  defines for itself on the command line; an origin URL that holds `=` or a line
-  break, or names a local repository, is refused. The three-way apply that leaves
+  pull request is open and out of the queue. The push carries the kit's
+  explicit lease (`--force-with-lease=refs/heads/<branch>:<pushedCommit>`, an
+  expected commit id), which needs no tracking ref and so works against a bare
+  URL; an origin URL that names a local repository is refused. The three-way apply that leaves
   conflict markers runs in a side tree for a repair and for a rebuilt checkout, and
   in the checkout itself only for the working edits carried over the switch; the
   local commits settle makes run with hooks off. A repair commit takes its signing configuration from global and system
   scope, as submit does, under a 30-second limit. Every git call near a checkout,
-  for `settle`, `submit` and `mount` alike, ignores replace refs, grafts and the
-  commit-graph file (a planted replace ref could answer for a commit's parents),
-  and resolves the followed branch by its full ref to an object id, not by a name.
-  Settle and submit share a lock in the git directory so two runs never rebuild one
-  checkout at once.
+  for `settle`, `submit` and `mount` alike, ignores replace refs, grafts, the
+  commit-graph file and merge drivers (a planted replace ref could answer for a
+  commit's parents); the kit's untrusted mode sets those pins on every untrusted
+  spawn, and okfit sets none of its own. Each such call resolves the followed branch by its full ref to an object id, not by a name.
+  Settle and submit share a lock in the git directory (the kit's
+  `AtomicFile.withLock`) so two runs never rebuild one checkout at once.
 - **No descent.** okfit passes no recursion to fetch or submodule update, so it
   never runs a mounted repository's own nested submodules, and a nested
   submodule's changes never make the checkout look dirty. A leftover

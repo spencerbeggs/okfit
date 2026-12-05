@@ -211,7 +211,7 @@ It polls `okfit bundles settle --remote-only --format json` only while a writabl
 retired item, and prints one fixed-phrase line per change of an entry's state (a `needs-resolution` line by the row's
 `next` word; an exit 64 document still counts as a good call); every line is composed in
 `src/settle-monitor/lines.ts` from fixed text plus a validated checkout name, topic and pull request number, never a
-reason, check name or path, and the CLI's stderr is discarded. Each call is bounded (`OKFIT_SETTLE_CALL_MS`, default
+reason, check name or path, and the CLI's stderr is discarded. Each call runs through the kit's bounded runner (`OKFIT_SETTLE_CALL_MS`, default
 120 s, SIGTERM then SIGKILL after a second), a failure doubles the wait up to 5 minutes, and `previous` lives in memory
 only. `OKFIT_SETTLE_IDLE_MS`, `OKFIT_SETTLE_POLL_MS` and `OKFIT_SETTLE_CALL_MS` are test seams. The contract is in
 `okf/interfaces/plugin-hooks-contract.md`. The bundle is written to `monitors/settle.mjs`, so `OKFIT_HOOKS_OUT` holds
