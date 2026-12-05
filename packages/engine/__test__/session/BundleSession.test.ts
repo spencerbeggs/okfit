@@ -7,6 +7,7 @@ import { TestClock } from "effect/testing";
 import type { RenderedDiagnostic } from "../../src/render/sort.js";
 import type { RevalidateOptions } from "../../src/session/BundleSession.js";
 import { BundleSession } from "../../src/session/BundleSession.js";
+import type { ReferenceContext } from "../../src/validate/references.js";
 import { UNDECLARED_PROJECT, V02_PROJECT, V03_PROJECT } from "../fixtures/bundles.js";
 import {
 	ROOT,
@@ -223,6 +224,42 @@ describe("BundleSession configPath (#499)", () => {
 			});
 			assert.include(yield* staleMessage(session), 'okf_version in the config is "0.2"');
 		}).pipe(Effect.provide(sessionPlatform(staleSeed))),
+	);
+});
+
+describe("BundleSession references", () => {
+	const referring = {
+		[`${ROOT}/a.md`]: "---\ntype: Module\ntitle: A\nresource: shared:x.md\n---\n\n# A\n\nBody.\n",
+	};
+	const context: ReferenceContext = {
+		references: new Map([
+			["shared", { name: "shared", repo: "acme/knowledge", path: "", local: Option.none(), missing: false }],
+		]),
+		loaded: new Map(),
+		localOnly: new Set(),
+		declaredIn: "project",
+	};
+	const referenceCodes = (result: {
+		readonly current: ReadonlyMap<string, ReadonlyArray<{ readonly code: string }>>;
+	}) =>
+		[...result.current.values()]
+			.flat()
+			.filter((d) => d.code.startsWith("reference-"))
+			.map((d) => d.code);
+
+	it.effect("a revalidate given a reference context reports the reference lints", () =>
+		Effect.gen(function* () {
+			const session = yield* make();
+			const result = yield* session.revalidate({ ...full, references: context });
+			assert.deepStrictEqual(referenceCodes(result), ["reference-not-mounted"]);
+		}).pipe(Effect.provide(sessionPlatform(referring))),
+	);
+
+	it.effect("a revalidate without one reports none (control)", () =>
+		Effect.gen(function* () {
+			const session = yield* make();
+			assert.deepStrictEqual(referenceCodes(yield* session.revalidate(full)), []);
+		}).pipe(Effect.provide(sessionPlatform(referring))),
 	);
 });
 

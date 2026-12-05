@@ -23,6 +23,7 @@ import { readMarkdownSources } from "../move/sources.js";
 import { OverlayDocuments, makeOverlayFileSystem } from "../overlay/layer.js";
 import type { RenderedDiagnostic } from "../render/sort.js";
 import { collect, sort } from "../render/sort.js";
+import type { ReferenceContext } from "../validate/references.js";
 import { run } from "../validate/run.js";
 import type { DiagnosticsByFile } from "./diff.js";
 import { diffDiagnostics, groupByFile } from "./diff.js";
@@ -70,6 +71,11 @@ export interface RevalidateOptions {
 	/** Read once by the caller per revalidate; the engine never reads a Clock. */
 	readonly now: DateTime.Utc;
 	readonly tier: RevalidateTier;
+	/**
+	 * What the bundle's named references (`<name>:<path>`) resolve against, as `referenceContextFor` builds it from a
+	 * loaded set. Absent means no reference lints run, which is exactly a bundle that declares none.
+	 */
+	readonly references?: ReferenceContext;
 }
 
 /** @public */
@@ -196,6 +202,7 @@ export class BundleSession extends Context.Service<BundleSession, BundleSessionS
 					now: revalidate.now,
 					skipProvenance: revalidate.tier === "edit",
 					skipUntracked: true,
+					...(revalidate.references === undefined ? {} : { references: revalidate.references }),
 				}).pipe(
 					repositoryTrustFor(options.checkout === undefined ? undefined : { checkout: options.checkout }),
 					Effect.provideService(FileSystem.FileSystem, fileSystem),

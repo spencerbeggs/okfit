@@ -130,6 +130,19 @@ export interface SessionRegistryShape {
 		folder: string,
 		options?: { readonly force?: ReadonlyArray<string> },
 	) => Effect.Effect<{ readonly resolution: SetResolution; readonly rebuilt: ReadonlyArray<SessionHandle> }>;
+	/**
+	 * Re-resolves the set `handle`'s root is served from and says whether the session still matches it: `current` is
+	 * `false` when its entry changed, the set no longer serves the root or the set failed to resolve. `entry` is the
+	 * resolved entry of the root. Changes nothing; `None` when the handle is no longer the live session of its root.
+	 */
+	readonly check: (handle: SessionHandle) => Effect.Effect<
+		Option.Option<{
+			readonly folder: string;
+			readonly resolution: SetResolution;
+			readonly entry: Option.Option<BundleEntry>;
+			readonly current: boolean;
+		}>
+	>;
 	/** The workspace folders whose last bundle set resolution failed (a config that will not load, a set that will not resolve). */
 	readonly failed: Effect.Effect<ReadonlyArray<string>>;
 	/** Resolves `folder`'s set and builds a session for every present bundle that has none; answers every live session of the set. */
@@ -612,6 +625,29 @@ export const makeSessionRegistry = (
 				return handles;
 			});
 
+		const check: SessionRegistryShape["check"] = (handle) =>
+			Effect.gen(function* () {
+				const current = yield* Ref.get(state);
+				const live = current.roots.get(handle.bundleRoot);
+				if (live === undefined || live.handle !== handle) return Option.none();
+				const folder = [...live.folders.keys()].find((candidate) => current.folders.has(candidate));
+				if (folder === undefined) return Option.none();
+				const resolution = yield* resolveFolder(folder);
+				if (resolution._tag === "Failed")
+					return Option.some({ folder, resolution, entry: Option.none(), current: false });
+				const next = resolution.set.bundles.find(
+					(entry) => servable(resolution.set, entry) && entry.root === handle.bundleRoot,
+				);
+				const before = live.folders.get(folder);
+				const own = next === undefined ? false : isOwn(resolution.set, next);
+				const matches =
+					next !== undefined &&
+					before !== undefined &&
+					handle.own === own &&
+					fingerprint(before, own) === fingerprint(next, own);
+				return Option.some({ folder, resolution, entry: Option.fromNullishOr(next), current: matches });
+			});
+
 		const warm = (folder: string): Effect.Effect<ReadonlyArray<SessionHandle>> =>
 			Effect.gen(function* () {
 				const resolution = yield* resolveFolder(folder);
@@ -704,6 +740,7 @@ export const makeSessionRegistry = (
 			folders,
 			refreshFolder,
 			warm,
+			check,
 			failed: Effect.map(Ref.get(failedFolders), (set) => [...set]),
 			rebuild,
 		};

@@ -72,6 +72,7 @@ export const makeFakeRegistry = (
 		refreshFolder: unused("refreshFolder"),
 		warm: unused("warm"),
 		failed: Effect.succeed([]),
+		check: unused("check"),
 		rebuild: unused("rebuild"),
 	};
 	return { registry, calls };

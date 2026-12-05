@@ -8,8 +8,10 @@
 
 import { ErrorText } from "@effected/kit";
 import { LspUri } from "@effected/lsp";
-import type { RevalidateTier } from "@okfit/engine";
-import { DateTime, Effect, Option, Path, Result } from "effect";
+import type { ReferenceContext, RevalidateTier } from "@okfit/engine";
+import { loadSet, referenceContextFor, untrustedLine } from "@okfit/engine";
+import type { FileSystem } from "effect";
+import { DateTime, Effect, Option, Path, Ref, Result } from "effect";
 import { bomAt, toBufferRange } from "../convert/bom.js";
 import { sourceTextOf, toLspDiagnostic } from "../convert/diagnostic.js";
 import { URI_OPTIONS } from "../convert/platform.js";
@@ -41,6 +43,8 @@ export interface DiagnosticsFeature {
 	 * scheduled if it now builds.
 	 */
 	readonly onWatchedFiles: (paths: ReadonlyArray<string>) => Effect.Effect<void>;
+	/** Re-resolves `folder`'s bundle set, rebuilding or releasing the sessions that changed and carrying every open document into the rebuilt ones. */
+	readonly resyncFolder: (folder: string) => Effect.Effect<void>;
 	/** The open-document memory `onDocumentEvent` records into: each open buffer's current text and version, for the features that compute edits against it. */
 	readonly documents: OpenDocuments;
 }
@@ -67,6 +71,19 @@ export interface DiagnosticsPublisher {
 }
 
 /**
+ * What a publisher needs from the registry and the diagnostics feature, both built after it (the registry takes the
+ * publisher as a constructor option): read lazily, so a publisher built without them reports no reference lints.
+ *
+ * @public
+ */
+export interface PublisherLinks {
+	/** The session registry, once built. */
+	readonly registry: () => SessionRegistryShape | undefined;
+	/** Re-resolves `folder`'s set and carries every open document into the sessions that changed (`DiagnosticsFeature.resyncFolder`). */
+	readonly resync: (folder: string) => Effect.Effect<void>;
+}
+
+/**
  * Builds a `DiagnosticsPublisher` a `SessionRegistry` is constructed
  * with (`publish` as `onRevalidate`, `clear` composed into `onDispose`). Per
  * session root, remembers the URIs last published non-empty -- added when a
@@ -89,9 +106,11 @@ export interface DiagnosticsPublisher {
 export const makeRevalidatePublisher = (
 	transport: LspTransportShape,
 	documents: OpenDocuments,
-): Effect.Effect<DiagnosticsPublisher, never, Path.Path> =>
+	links?: PublisherLinks,
+): Effect.Effect<DiagnosticsPublisher, never, Path.Path | FileSystem.FileSystem> =>
 	Effect.gen(function* () {
 		const path = yield* Path.Path;
+		const platform = yield* Effect.context<Path.Path | FileSystem.FileSystem>();
 		// Mutated only from synchronous, no-yield-point blocks (`remember`, `clear`'s read), so concurrent
 		// publishes for different bundle roots never interleave a read with a write.
 		const remembered = new Map<string, Set<string>>();
@@ -106,10 +125,56 @@ export const makeRevalidatePublisher = (
 			else remembered.set(root, current);
 		};
 
+		/**
+		 * The reference context a revalidate of `handle` runs with. A full revalidate resolves the set fresh: when the
+		 * session no longer matches it, the folder is re-synced out of band and this revalidate stops (the rebuilt
+		 * session schedules its own); a bundle that declares references loads the set and stores the context. An edit
+		 * revalidate never resolves: it reuses the last full revalidate's context. `undefined` stops the revalidate.
+		 */
+		const referencesFor = (
+			handle: SessionHandle,
+			tier: RevalidateTier,
+		): Effect.Effect<Option.Option<ReferenceContext> | undefined> =>
+			Effect.gen(function* () {
+				const registry = links?.registry();
+				if (registry === undefined) return Option.none();
+				if (tier === "edit") return yield* Ref.get(handle.references);
+				const checked = yield* registry.check(handle);
+				if (Option.isNone(checked)) return undefined;
+				const { folder, resolution, entry, current } = checked.value;
+				if (!current) {
+					// Re-syncing replaces or releases this very session, which waits on this revalidate to finish: fork it.
+					if (links !== undefined) yield* Effect.forkDetach(links.resync(folder));
+					return undefined;
+				}
+				if (Option.isNone(entry) || resolution._tag !== "Resolved" || entry.value.references.size === 0) {
+					yield* Ref.set(handle.references, Option.none());
+					return Option.none();
+				}
+				const loaded = yield* Effect.result(loadSet(resolution.set).pipe(Effect.provideContext(platform)));
+				if (Result.isFailure(loaded)) {
+					yield* Effect.logWarning(
+						`okfit-lsp: a bundle of the set for ${folder} failed to load, so its references are not checked: ${ErrorText.describe(loaded.failure)}`,
+					);
+					return yield* Ref.get(handle.references);
+				}
+				const context = Option.some(referenceContextFor(entry.value, loaded.success));
+				yield* Ref.set(handle.references, context);
+				return context;
+			});
+
 		const publish: RevalidatePublisher = (handle, tier) =>
 			Effect.gen(function* () {
+				const references = yield* referencesFor(handle, tier);
+				if (references === undefined) return;
 				const now = yield* DateTime.now;
-				const result = yield* Effect.result(handle.session.revalidate({ now, tier }));
+				const result = yield* Effect.result(
+					handle.session.revalidate({
+						now,
+						tier,
+						...(Option.isSome(references) ? { references: references.value } : {}),
+					}),
+				);
 				if (Result.isFailure(result)) {
 					yield* Effect.logWarning(
 						`okfit-lsp: revalidate failed for ${handle.bundleRoot}: ${ErrorText.describe(result.failure)}`,
@@ -146,7 +211,11 @@ export const makeRevalidatePublisher = (
 							const diagnostics = keys.flatMap((key) => {
 								const text = sourceTextOf(bundle, key);
 								return (current.get(key) ?? []).map((diagnostic) => {
-									const lsp = toLspDiagnostic(diagnostic, text);
+									// Another repository's text: one plain line, never a client's Markdown or a bidi override.
+									const lsp = toLspDiagnostic(
+										handle.own ? diagnostic : { ...diagnostic, message: untrustedLine(diagnostic.message) },
+										text,
+									);
 									return bom ? { ...lsp, range: toBufferRange(lsp.range, bom) } : lsp;
 								});
 							});
@@ -297,5 +366,8 @@ export const makeDiagnosticsFeature = (registry: SessionRegistryShape): Effect.E
 				);
 			});
 
-		return { onDocumentEvent, onWatchedFiles, documents };
+		const resyncFolder = (folder: string): Effect.Effect<void> =>
+			Effect.flatMap(registry.refreshFolder(folder), ({ rebuilt }) => adopt(rebuilt));
+
+		return { onDocumentEvent, onWatchedFiles, resyncFolder, documents };
 	});
