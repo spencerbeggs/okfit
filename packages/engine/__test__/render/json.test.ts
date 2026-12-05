@@ -299,6 +299,17 @@ describe("jsonError", () => {
 			assert.deepStrictEqual(Schema.decodeUnknownSync(JsonEnvelope)(wire), built);
 			// control: no fixes input, no `fixes` key
 			assert.isFalse(Object.hasOwn(json(base), "fixes"));
+			// a run over several bundles also names what each did, and round-trips with `by_bundle` intact
+			const perBundle = {
+				...fixes,
+				by_bundle: [{ bundle: "kit", ...fixes }],
+			};
+			const several = json({ ...base, fixes: perBundle });
+			const severalWire: unknown = JSON.parse(JSON.stringify(Schema.encodeSync(JsonEnvelope)(several)));
+			assert.deepStrictEqual(Schema.decodeUnknownSync(JsonEnvelope)(severalWire), several);
+			assert.deepStrictEqual((severalWire as { fixes: { by_bundle: unknown } }).fixes.by_bundle, perBundle.by_bundle);
+			// a run over one bundle has no `by_bundle` on the wire
+			assert.isFalse(Object.hasOwn((wire as { fixes: object }).fixes, "by_bundle"));
 		}),
 	);
 });

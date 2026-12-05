@@ -38,8 +38,14 @@ skips it), on every present bundle by default and on one with `--bundle <name>`.
 it always printed (pinned by `__test__/e2e/single-bundle-output.snapshot.json`); the JSON envelopes only gain keys
 (`bundles`, `config_sources`, `checkouts` on `context` only when the config declares some, `bundle`, `cross_edges`, `by_bundle`). Writes go through the engine's access guard: a run
 over every bundle skips a read-only one with a note on stderr, a run that names one (or a file in it) is refused, exit
-`64`, as are an unknown `--bundle` and a bundle set that cannot exist. `mv`, `validate --fix` and `sync --publication`
-act on one bundle and need `--bundle` when several are present and the target does not name one. Bare `verify`, batch
+`64`, as are an unknown `--bundle` and a bundle set that cannot exist. `mv` and `sync --publication`
+act on one bundle and need `--bundle` when several are present and the target does not name one. `validate --fix`
+fixes every writable bundle it ran over, each through `applyMigrationFixes` (a read-only one is skipped with its
+`printSkipped` note and is still validated; one bundle's write failure is rendered by `internal/report-failure.ts` under
+its heading on stderr and the others go on; a positional target narrows the bundle that holds it and leaves the others
+out, `targetScopes` in `internal/bundle-set.ts`); with one bundle to fix it is the one-bundle run it always was. Its
+JSON `fixes` gains `by_bundle` for several (the top-level keys are then the concatenation over the fixed bundles).
+`validate --document` overlays the bundle `documentBundle` chooses and still runs over every selected bundle. Bare `verify`, batch
 `verify` (`--all`, `--type`) and `stale --verify` act on every present bundle they may write (`actingBundles`), each
 through the engine's one-bundle writer: the engine's `planVerifySet` says per bundle who the user is and whether it
 refuses them, a refused bundle is a line (and its exit code), never a stop, and `commands/verify-set.ts` holds the shared

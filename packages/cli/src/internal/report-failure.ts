@@ -1,0 +1,29 @@
+import { failureExitCode } from "@okfit/engine";
+import { Cause, Console, Effect } from "effect";
+import { renderFailure } from "../errors.js";
+
+/**
+ * Renders a bundle writer's typed failure on stderr through {@link renderFailure}, as the program's own failure report
+ * does for a one-bundle run, and answers the exit code it deserves.
+ *
+ * @remarks
+ * For a run over several bundles, where one bundle's failure must not stop the others: the failure is reported as it
+ * would be for a single bundle and the caller sets the code.
+ *
+ * @internal
+ */
+export const reportFailure = (error: unknown): Effect.Effect<number> =>
+	Effect.gen(function* () {
+		const exitCode = failureExitCode(error);
+		const lines = renderFailure(error, {
+			cause: Cause.fail(error),
+			isDefect: false,
+			isCancelled: false,
+			isNotInteractive: false,
+			defaultLines: [],
+			lines: () => [],
+			exitCode,
+		});
+		for (const line of lines) yield* Console.error(line);
+		return exitCode;
+	});

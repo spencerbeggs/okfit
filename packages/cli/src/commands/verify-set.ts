@@ -22,10 +22,10 @@ import {
 	verifyBatchEnvelope,
 } from "@okfit/engine";
 import type { DateTime } from "effect";
-import { Cause, Console, Effect, Schema } from "effect";
-import { renderFailure } from "../errors.js";
+import { Console, Effect, Schema } from "effect";
 import { printSkipped } from "../internal/bundle-set.js";
 import { perBundle } from "../internal/per-bundle.js";
+import { reportFailure } from "../internal/report-failure.js";
 import { dataRoot } from "../render/human.js";
 import { humanVerifyBatchDoc, refusalLine } from "../render/verify.js";
 import { CLI_VERSION } from "../version.js";
@@ -52,26 +52,6 @@ const printWritten = (result: {
 
 /** A bundle of a plan that refuses the user. */
 type RefusedPlan = Extract<VerifyBundlePlan, { readonly _tag: "Refused" }>;
-
-/**
- * Renders a bundle writer's typed failure on stderr through {@link renderFailure}, as the program's own failure report
- * does for a one-bundle run, and answers the exit code it deserves.
- */
-const reportFailure = (error: unknown): Effect.Effect<number> =>
-	Effect.gen(function* () {
-		const exitCode = failureExitCode(error);
-		const lines = renderFailure(error, {
-			cause: Cause.fail(error),
-			isDefect: false,
-			isCancelled: false,
-			isNotInteractive: false,
-			defaultLines: [],
-			lines: () => [],
-			exitCode,
-		});
-		for (const line of lines) yield* Console.error(line);
-		return exitCode;
-	});
 
 /**
  * What a run with no target plans over `entries`: who the user is in each bundle and what they could verify.

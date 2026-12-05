@@ -66,3 +66,14 @@ export const setProject = (options?: { readonly sharedAccess?: "read" | "read-wr
 	"private/index.md": "# Index\n",
 	"private/plan.md": note(),
 });
+
+/** `text` as the body of a TOML basic string: every character outside plain ASCII letters and digits as a unicode escape. */
+export const tomlEscaped = (text: string): string =>
+	[...text]
+		.map((char) => {
+			const code = char.codePointAt(0) ?? 0;
+			return /[a-z0-9]/i.test(char)
+				? char
+				: `${String.fromCharCode(92)}${code > 0xffff ? "U" : "u"}${code.toString(16).padStart(code > 0xffff ? 8 : 4, "0")}`;
+		})
+		.join("");
