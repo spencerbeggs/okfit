@@ -1,7 +1,7 @@
 ---
 name: docs-detect-shape
 description: Detects a repo's shape and metadata (single package, monorepo root, sub-package, website, docs folder) and sets up its Surface concepts under okf/surfaces/. Use when starting docs work in a repo that has no Surface concepts yet, when asked "what shape is this repo", "which docs presets apply", "set up documentation surfaces", or before writing a README or docs page whose shape is unknown.
-allowed-tools: Read, Glob, Grep, Write, Bash(okfit validate:*), Bash(pnpm exec okfit validate:*), Bash(npx okfit validate:*), Bash(npx --no-install okfit validate:*), Bash(yarn run okfit validate:*), Bash(bunx --no-install okfit validate:*), Bash(node_modules/.bin/okfit validate:*), Bash(ls *), mcp__plugin_okfit_mcp__describe_vocabulary, mcp__plugin_okfit_mcp__list_concepts, mcp__plugin_okfit_mcp__get_concept, mcp__plugin_okfit_mcp__validate_bundle
+allowed-tools: Read, Glob, Grep, Write, Bash(okfit validate:*), Bash(pnpm exec okfit validate:*), Bash(npx okfit validate:*), Bash(npx --no-install okfit validate:*), Bash(yarn run okfit validate:*), Bash(bunx --no-install okfit validate:*), Bash(node_modules/.bin/okfit validate:*), Bash(ls *), mcp__plugin_okfit_mcp__list_bundles, mcp__plugin_okfit_mcp__describe_vocabulary, mcp__plugin_okfit_mcp__list_concepts, mcp__plugin_okfit_mcp__get_concept, mcp__plugin_okfit_mcp__validate_bundle
 ---
 
 # docs-detect-shape

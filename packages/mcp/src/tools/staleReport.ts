@@ -17,7 +17,7 @@ import { StaleReportParams as Params, StaleReportSuccess } from "../schema/tools
 import { MCP_VERSION } from "../version.js";
 
 const DESCRIPTION =
-	"Lists stale or drifted concepts of one bundle (bundle, default the project's own), or with all: true of every bundle in `okfit stale --format json`'s shape. items: stale_after passed. malformed: stale_after unreadable. drifted: human-verified, content changed since. now: ISO-8601 with an offset, default the current time.";
+	"Lists stale or drifted concepts of one bundle (bundle, default the project's own), or with all: true of every bundle in `okfit stale --format json`'s shape. items: stale_after passed. malformed: stale_after unreadable (never fresh). drifted: human-verified, content changed since, with the reason and last editor. now: ISO-8601 with an offset, default the current time.";
 
 /**
  * No `dependencies`: since Effect 4.1 a declared dependency becomes a

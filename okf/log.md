@@ -1,5 +1,9 @@
 # Log
 
+## 2026-12-05
+
+* Updated okfit-mcp — MCP tool and resource contract
+
 ## 2026-12-04
 
 * Updated Agent plugin hooks contract
