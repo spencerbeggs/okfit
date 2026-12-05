@@ -80,13 +80,7 @@ export const JsonSummary = Schema.Struct({
 /** @public */
 export type JsonSummary = typeof JsonSummary.Type;
 
-/**
- * What `validate --target --fix` did: the files written (`applied`, each with the fix kinds it carried), each fix it
- * refused with its reason, the ids whose integrity drifted, and whether nothing was written (`dry_run`).
- *
- * @public
- */
-export const JsonFixes = Schema.Struct({
+const FixesBody = {
 	applied: Schema.Array(
 		Schema.Struct({
 			path: Schema.String,
@@ -109,6 +103,22 @@ export const JsonFixes = Schema.Struct({
 	),
 	drifts: Schema.Array(Schema.String),
 	dry_run: Schema.Boolean,
+};
+
+/**
+ * What `validate --target --fix` did: the files written (`applied`, each with the fix kinds it carried), each fix it
+ * refused with its reason, the ids whose integrity drifted, and whether nothing was written (`dry_run`).
+ *
+ * @remarks
+ * A run that fixed several bundles carries the same four keys as the concatenation over the bundles that were fixed
+ * (a path is relative to its own bundle), and `by_bundle`: one entry per fixed bundle, in set order, with that bundle's
+ * own four keys. A run over one bundle has no `by_bundle`.
+ *
+ * @public
+ */
+export const JsonFixes = Schema.Struct({
+	...FixesBody,
+	by_bundle: Schema.optionalKey(Schema.Array(Schema.Struct({ bundle: Schema.String, ...FixesBody }))),
 });
 /** @public */
 export type JsonFixes = typeof JsonFixes.Type;

@@ -513,24 +513,21 @@ export const documentBundle = (project: ProjectSet, documentPath: string, cwd: s
 	});
 
 /**
- * Narrows `diagnostics` to the named targets, each resolved in the bundles that ran.
+ * The files each bundle of `ran` holds of the named `targets`, by bundle name (bundle-relative paths): a bundle that holds
+ * none of them has no entry.
  *
  * @remarks
- * With one bundle this is the single-bundle narrowing unchanged. With several, a finding survives when its bundle
- * resolved a target to its file; a target no bundle holds fails with the error the first bundle gives for it, as
- * the single-bundle run does.
+ * A target no bundle holds fails with the error the first bundle gives for it, as the single-bundle run does.
  */
-export const scopeSet = (
-	diagnostics: ReadonlyArray<RenderedDiagnostic>,
+export const targetScopes = (
 	targets: ReadonlyArray<string>,
 	ran: ReadonlyArray<{ readonly name: string; readonly bundle: LoadedBundle }>,
 	cwd: string,
 ) =>
 	Effect.gen(function* () {
 		const [only] = ran;
-		if (targets.length === 0 || only === undefined) return targets.length === 0 ? diagnostics : [];
-		if (ran.length === 1) return yield* scopeTo(diagnostics, targets, only.bundle, cwd);
 		const scopes = new Map<string, Set<string>>();
+		if (only === undefined) return scopes;
 		for (const target of targets) {
 			let held = false;
 			for (const { name, bundle } of ran) {
@@ -544,6 +541,27 @@ export const scopeSet = (
 			// A target none holds is the single-bundle error, from the first bundle.
 			if (!held) yield* Targets.resolve([target], only.bundle, cwd, { files: true });
 		}
+		return scopes;
+	});
+
+/**
+ * Narrows `diagnostics` to the named targets, each resolved in the bundles that ran.
+ *
+ * @remarks
+ * With one bundle this is the single-bundle narrowing unchanged. With several, a finding survives when its bundle
+ * resolved a target to its file (see {@link targetScopes}).
+ */
+export const scopeSet = (
+	diagnostics: ReadonlyArray<RenderedDiagnostic>,
+	targets: ReadonlyArray<string>,
+	ran: ReadonlyArray<{ readonly name: string; readonly bundle: LoadedBundle }>,
+	cwd: string,
+) =>
+	Effect.gen(function* () {
+		const [only] = ran;
+		if (targets.length === 0 || only === undefined) return targets.length === 0 ? diagnostics : [];
+		if (ran.length === 1) return yield* scopeTo(diagnostics, targets, only.bundle, cwd);
+		const scopes = yield* targetScopes(targets, ran, cwd);
 		return diagnostics.filter(
 			(diagnostic) => diagnostic.bundle !== undefined && scopes.get(diagnostic.bundle)?.has(diagnostic.file) === true,
 		);

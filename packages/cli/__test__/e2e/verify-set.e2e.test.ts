@@ -15,7 +15,7 @@ import type { Sandbox } from "./utils/fixtures.js";
 import { removeSandbox, writeSeedInto } from "./utils/fixtures.js";
 import { runOkfit } from "./utils/okfit.js";
 import { TestPlatform } from "./utils/platform.js";
-import { OWN_CONFIG, note, setProject } from "./utils/set.js";
+import { OWN_CONFIG, note, setProject, tomlEscaped } from "./utils/set.js";
 import {
 	ACTORS_REFUSE_ADA,
 	DECLARES_SCRAP,
@@ -41,17 +41,6 @@ const within = <A, E, R>(
 		body,
 		(sandbox) => Effect.promise(() => removeSandbox(sandbox)),
 	);
-
-/** `text` as the body of a TOML basic string: every character outside plain ASCII letters and digits as a unicode escape. */
-const tomlEscaped = (text: string): string =>
-	[...text]
-		.map((char) => {
-			const code = char.codePointAt(0) ?? 0;
-			return /[a-z0-9]/i.test(char)
-				? char
-				: `${String.fromCharCode(92)}${code > 0xffff ? "U" : "u"}${code.toString(16).padStart(code > 0xffff ? 8 : 4, "0")}`;
-		})
-		.join("");
 
 const TEAM_REFUSES = { "team/okfit.toml": `${OWN_CONFIG}${REQUIRE_VERIFIED}${ACTORS_REFUSE_ADA}` };
 

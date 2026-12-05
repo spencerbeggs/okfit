@@ -2,7 +2,7 @@ import { CliExit, CliFormat } from "@effected/cli-kit";
 import { Git } from "@effected/git";
 import { CurrentDistribution } from "@effected/kit";
 import { OKF_SPEC_VERSION } from "@okfit/core";
-import type { JsonFixes, MigrationFixKind } from "@okfit/engine";
+import type { BundleEntry, JsonFixes, MigrationFixKind } from "@okfit/engine";
 import {
 	JsonEnvelope,
 	Now,
@@ -19,20 +19,27 @@ import { Console, Effect, Layer, Option, Schema } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
 import { bundleFlag, noLocalFlag, verboseFlag } from "../internal/bundle-flag.js";
 import {
+	bundleHeading,
+	documentBundle,
 	noBundlesLine,
 	presentOf,
+	printSkipped,
 	printSources,
 	resolveSet,
-	soleBundle,
+	targetScopes,
 	targetsAgree,
+	writablePresent,
 } from "../internal/bundle-set.js";
 import { Format, withFormat } from "../internal/format.js";
 import { summaryRefusals } from "../internal/migrationSummary.js";
+import { perBundle } from "../internal/per-bundle.js";
 import { printSetText } from "../internal/print-set.js";
+import { reportFailure } from "../internal/report-failure.js";
 import { reportEnvelope, reportOf } from "../internal/report-set.js";
 import { rootFlag } from "../internal/root.js";
 import { readDocumentText } from "../internal/stdin.js";
 import { ValidateUsageError } from "../internal/validate-usage.js";
+import { oneLine } from "../render/text.js";
 import { CLI_VERSION } from "../version.js";
 
 /** K-1: no `mustExist` — the handler stats the path itself, before building any layer. */
@@ -107,6 +114,31 @@ const checkUsage = (input: {
 	return Effect.void;
 };
 
+/** What `--fix` did in one bundle: the keys of the envelope's `fixes` without `by_bundle`. */
+type BundleFixes = Omit<JsonFixes, "by_bundle">;
+
+/** The text `--fix` prints for one bundle, before the report. Every name in it may come from the bundle, so each is cleaned. */
+const printFixes = (fixes: BundleFixes) =>
+	Effect.gen(function* () {
+		const count = fixes.applied.reduce((sum, edit) => sum + edit.fixes.length, 0);
+		yield* Console.log(
+			`${fixes.dry_run ? "Would fix" : "Fixed"} ${count} finding(s) in ${fixes.applied.length} file(s)`,
+		);
+		for (const edit of fixes.applied) {
+			// One line per file: each fix kind in first-appearance order, with a count when it repeats (#482).
+			const counts = new Map<string, number>();
+			for (const kind of edit.fixes) counts.set(kind, (counts.get(kind) ?? 0) + 1);
+			const parts = [...counts].map(([kind, n]) => (n > 1 ? `${kind} (${n})` : kind));
+			yield* Console.log(`  ${oneLine(edit.path)}: ${parts.join(", ")}`);
+		}
+		for (const refusal of fixes.refused) {
+			yield* Console.log(`refused: ${oneLine(refusal.file)}: ${oneLine(refusal.reason)}`);
+		}
+		if (fixes.drifts.length > 0) {
+			yield* Console.log(`Integrity drifted (re-verify with okfit verify): ${fixes.drifts.map(oneLine).join(", ")}`);
+		}
+	});
+
 /**
  * `okfit validate [targets...] [--root <dir>] [--config <file>] [--format human|json] [--skip-provenance] [--document <bundle-path>]
  * [--target 0.3 [--fix [--only okf-version|root-relative-path]... [--dry-run]]]`.
@@ -155,14 +187,16 @@ export const validateCommand = Command.make(
 					cwd,
 				});
 				const { set, selected } = project;
-				// A bundle is rewritten or overlaid one at a time: with several present, the caller names it.
-				if (!project.named && (input.fix || Option.isSome(input.document))) {
-					yield* soleBundle(project, "--fix and --document", cwd);
-				}
+				// `--document` overlays one bundle: `--bundle`'s, or the one that holds the path. With none present nothing
+				// is overlaid on a bundle (the project root stands in, as it always did).
+				const documentRoot = Option.isSome(input.document)
+					? presentOf(selected).length === 0
+						? set.projectRoot
+						: (yield* documentBundle(project, input.document.value, cwd)).root
+					: set.projectRoot;
 				yield* targetsAgree(project, input.targets, cwd);
 				if (input.verbose) yield* printSources(set);
 
-				const documentEntry = presentOf(selected)[0];
 				const documents = Option.isSome(input.document)
 					? [{ path: input.document.value, text: yield* readDocumentText(input.document.value) }]
 					: [];
@@ -174,38 +208,95 @@ export const validateCommand = Command.make(
 					skipProvenance: input.skipProvenance,
 					// exactOptionalPropertyTypes: omit the key rather than set it to undefined.
 					...(target === undefined ? {} : { target }),
-				}).pipe(
-					provideDocuments(documentEntry?.root ?? set.projectRoot, documents),
-					Effect.provide(Layer.mergeAll(Git.layer, GitHistory.layer)),
-				);
+				}).pipe(provideDocuments(documentRoot, documents), Effect.provide(Layer.mergeAll(Git.layer, GitHistory.layer)));
 				let result = yield* runOnce;
 
 				// R38: plan and apply, then reload and report what remains. Positional targets narrow the fixes too.
 				let fixes: JsonFixes | undefined;
-				const fixRun = result.runs.find((run) => Option.isSome(run.result));
-				if (input.fix && target !== undefined && fixRun !== undefined && Option.isSome(fixRun.result)) {
-					const fixBundle = fixRun.result.value.bundle;
-					const files =
-						input.targets.length === 0
-							? undefined
-							: (yield* Targets.resolve(input.targets, fixBundle, cwd, { files: true })).map((t) => t.path);
-					const plan = yield* applyMigrationFixes({
-						bundle: fixBundle,
-						config: fixRun.entry.config,
-						target,
-						now,
-						dryRun: input.dryRun,
-						entry: fixRun.entry,
-						...(files === undefined ? {} : { files }),
-						...(input.only.length === 0 ? {} : { only: input.only }),
-					});
-					fixes = {
-						applied: plan.edits.map((edit) => ({ path: edit.path, fixes: edit.fixes })),
-						refused: plan.refused,
-						drifts: plan.drifts,
-						dry_run: input.dryRun,
-					};
-					if (!input.dryRun && plan.edits.length > 0) result = yield* runOnce;
+				const fixRuns = result.runs.flatMap((run) =>
+					Option.isSome(run.result) ? [{ entry: run.entry, bundle: run.result.value.bundle }] : [],
+				);
+				const json = input.format === "json";
+				if (input.fix && target !== undefined && fixRuns.length > 0) {
+					const fixOne = (
+						entry: BundleEntry,
+						bundle: (typeof fixRuns)[number]["bundle"],
+						files?: ReadonlyArray<string>,
+					) =>
+						Effect.map(
+							applyMigrationFixes({
+								bundle,
+								config: entry.config,
+								target,
+								now,
+								dryRun: input.dryRun,
+								entry,
+								...(files === undefined ? {} : { files }),
+								...(input.only.length === 0 ? {} : { only: input.only }),
+							}),
+							(plan): BundleFixes => ({
+								applied: plan.edits.map((edit) => ({ path: edit.path, fixes: edit.fixes })),
+								refused: plan.refused,
+								drifts: plan.drifts,
+								dry_run: input.dryRun,
+							}),
+						);
+					const [only, ...others] = fixRuns;
+					if (only !== undefined && others.length === 0) {
+						// One bundle to fix is the one-bundle run it always was: its failure is the program's failure.
+						const files =
+							input.targets.length === 0
+								? undefined
+								: (yield* Targets.resolve(input.targets, only.bundle, cwd, { files: true })).map((t) => t.path);
+						const one = yield* fixOne(only.entry, only.bundle, files);
+						fixes = one;
+						if (!json) yield* printFixes(one);
+						if (!input.dryRun && one.applied.length > 0) result = yield* runOnce;
+					} else {
+						// Several: each writable bundle is fixed on its own and one's failure does not stop the others. A
+						// read-only bundle is skipped with its note and is still validated below. A positional target narrows
+						// the bundle that holds it and leaves the others out; one no bundle holds is today's error.
+						const { writable, skipped } = writablePresent(fixRuns.map((run) => run.entry));
+						yield* printSkipped(skipped);
+						const scopes =
+							input.targets.length === 0
+								? undefined
+								: yield* targetScopes(
+										input.targets,
+										fixRuns.map((run) => ({ name: run.entry.name, bundle: run.bundle })),
+										cwd,
+									);
+						const bundles = new Map(fixRuns.map((run) => [run.entry.name, run.bundle]));
+						const done: Array<{ readonly bundle: string; readonly fixes: BundleFixes }> = [];
+						yield* perBundle({
+							set,
+							entries: writable.filter((entry) => scopes === undefined || scopes.has(entry.name)),
+							// A JSON document is all of stdout, so no heading goes there.
+							grouped: !json,
+							run: (entry) => {
+								const files = scopes?.get(entry.name);
+								const bundle = bundles.get(entry.name);
+								return bundle === undefined
+									? Effect.die(new Error(`no loaded bundle for ${entry.name}`))
+									: fixOne(entry, bundle, files === undefined ? undefined : [...files]);
+							},
+							print: (entry, one) =>
+								Effect.andThen(
+									Effect.sync(() => done.push({ bundle: entry.name, fixes: one })),
+									json ? Effect.void : printFixes(one),
+								),
+							onFailure: (entry, error) =>
+								Effect.andThen(Console.error(bundleHeading(set, entry)), reportFailure(error)),
+						});
+						fixes = {
+							applied: done.flatMap((d) => d.fixes.applied),
+							refused: done.flatMap((d) => d.fixes.refused),
+							drifts: done.flatMap((d) => d.fixes.drifts),
+							dry_run: input.dryRun,
+							by_bundle: done.map((d) => ({ bundle: d.bundle, ...d.fixes })),
+						};
+						if (!input.dryRun && done.some((d) => d.fixes.applied.length > 0)) result = yield* runOnce;
+					}
 				}
 
 				const report = yield* reportOf({
@@ -216,7 +307,7 @@ export const validateCommand = Command.make(
 				});
 				const { diagnostics, code } = report;
 
-				if (input.format === "json") {
+				if (json) {
 					const envelope = reportEnvelope({
 						set,
 						result,
@@ -227,23 +318,6 @@ export const validateCommand = Command.make(
 					});
 					yield* CliFormat.printJson(Schema.encodeSync(JsonEnvelope)(envelope), { indent: 0 });
 				} else {
-					if (fixes !== undefined) {
-						const count = fixes.applied.reduce((sum, edit) => sum + edit.fixes.length, 0);
-						yield* Console.log(
-							`${fixes.dry_run ? "Would fix" : "Fixed"} ${count} finding(s) in ${fixes.applied.length} file(s)`,
-						);
-						for (const edit of fixes.applied) {
-							// One line per file: each fix kind in first-appearance order, with a count when it repeats (#482).
-							const counts = new Map<string, number>();
-							for (const kind of edit.fixes) counts.set(kind, (counts.get(kind) ?? 0) + 1);
-							const parts = [...counts].map(([kind, n]) => (n > 1 ? `${kind} (${n})` : kind));
-							yield* Console.log(`  ${edit.path}: ${parts.join(", ")}`);
-						}
-						for (const refusal of fixes.refused) yield* Console.log(`refused: ${refusal.file}: ${refusal.reason}`);
-						if (fixes.drifts.length > 0) {
-							yield* Console.log(`Integrity drifted (re-verify with okfit verify): ${fixes.drifts.join(", ")}`);
-						}
-					}
 					// The summary counts what an un-narrowed --fix would refuse, planned over the final bundle and the same
 					// overlay the findings came from (#498). A report never fails because this plan did: it falls back to no refusals.
 					const refused =
@@ -260,7 +334,7 @@ export const validateCommand = Command.make(
 															config: run.entry.config,
 															target,
 															now,
-														}).pipe(provideDocuments(run.entry.root, documents)),
+														}).pipe(provideDocuments(run.entry.root, run.entry.root === documentRoot ? documents : [])),
 													),
 													(refusals) => [run.entry.name, refusals] as const,
 												),
