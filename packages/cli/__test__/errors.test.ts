@@ -8,11 +8,14 @@ import {
 	ConfigPathNotFoundError,
 	DocumentPathError,
 	InitOverwriteError,
+	NotAPublicationError,
 	ProjectGitError,
 	PublicationNotFoundError,
 	QueryConceptNotFoundError,
 	QuerySelectionError,
 	QueryUnknownVocabularyError,
+	SyncPlanStaleError,
+	SyncPublicationConflictError,
 	UnknownBundleError,
 	UnknownCheckoutError,
 	VerifyConceptNotFoundError,
@@ -25,6 +28,10 @@ import {
 } from "@okfit/engine";
 import { Cause, Option, PlatformError, Result, Runtime, Schema, SchemaIssue } from "effect";
 import { renderFailure } from "../src/errors.js";
+import { InitAddBundleError, InitUsageError } from "../src/internal/init-usage.js";
+import { InitBundleDirError } from "../src/internal/initWizard.js";
+import { DocumentStdinIsTerminalError } from "../src/internal/stdin.js";
+import { ValidateUsageError } from "../src/internal/validate-usage.js";
 import { detailsOf, renderDefect, renderTyped } from "./utils/failureDetails.js";
 
 describe("renderFailure", () => {
@@ -267,5 +274,73 @@ describe("renderFailure for the verify errors", () => {
 	it("renders DocumentPathError as one error line", () => {
 		const error = new DocumentPathError({ path: "../x.md", reason: "escapes-bundle" });
 		assert.deepStrictEqual(renderTyped(error), ['error: document path "../x.md" resolves outside the bundle root']);
+	});
+});
+
+describe("renderFailure cleans every branch of what a bundle or a repository could have written", () => {
+	const ESC = String.fromCodePoint(0x1b);
+	const BIDI = String.fromCodePoint(0x202e);
+	const TAG = String.fromCodePoint(0xe0041);
+	/** An escape sequence, a bidi override and a TAG character around a word, so each is visible once cleaned. */
+	const hostile = `evil${ESC}[31m${BIDI}${TAG}name`;
+	/** No control, format, line or paragraph separator character survives on any line. */
+	const clean = (lines: ReadonlyArray<string>) => {
+		for (const line of lines) assert.notMatch(line, /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u, JSON.stringify(line));
+	};
+
+	const cases: ReadonlyArray<readonly [string, unknown]> = [
+		["ConfigPathNotFoundError", new ConfigPathNotFoundError({ path: hostile })],
+		["UnknownBundleError", new UnknownBundleError({ name: hostile, declared: [hostile] })],
+		["InitBundleDirError", new InitBundleDirError({ value: hostile, reason: hostile })],
+		["InitUsageError", new InitUsageError({ flag: hostile, other: hostile })],
+		["InitAddBundleError", new InitAddBundleError({ name: hostile, reason: hostile })],
+		["ValidateUsageError", new ValidateUsageError({ reason: hostile })],
+		["SyncPlanStaleError", new SyncPlanStaleError({ paths: [hostile] })],
+		["SyncPublicationConflictError", new SyncPublicationConflictError({ flags: [hostile] })],
+		["PublicationNotFoundError", new PublicationNotFoundError({ id: hostile })],
+		["PublicationNotFoundError (entry)", new PublicationNotFoundError({ id: hostile, publication: hostile })],
+		["NotAPublicationError", new NotAPublicationError({ id: hostile, type: hostile })],
+		["QueryConceptNotFoundError", new QueryConceptNotFoundError({ id: hostile, reason: "not-a-concept" })],
+		[
+			"QueryUnknownVocabularyError",
+			new QueryUnknownVocabularyError({ kind: "type", requested: hostile, valid: [hostile] }),
+		],
+		["DocumentPathError", new DocumentPathError({ path: hostile, reason: "not-markdown" })],
+		["DocumentStdinIsTerminalError", new DocumentStdinIsTerminalError({ path: hostile })],
+		["InitOverwriteError", new InitOverwriteError({ cwd: "/p", paths: [`/p/${hostile}`] })],
+	];
+	for (const [name, error] of cases) {
+		it(`${name}: a hostile field prints on clean lines`, () => {
+			const lines = renderTyped(error);
+			clean(lines);
+			assert.include(lines.join("\n"), "evil", name);
+			assert.include(lines.join("\n"), "name", name);
+		});
+	}
+
+	it("a ConfigValidationError whose path holds hostile text prints on clean lines", () => {
+		const decoded = Schema.decodeUnknownResult(Schema.Struct({ [hostile]: Schema.String }))({ [hostile]: 42 });
+		const issue = Result.isFailure(decoded)
+			? decoded.failure.issue
+			: (() => {
+					throw new Error("expected the decode to fail");
+				})();
+		const lines = renderTyped(new ConfigValidationError({ path: Option.some(hostile), issue }));
+		clean(lines);
+		assert.include(lines.join("\n"), "evil");
+	});
+
+	it("keeps the line structure of a multi-line message, cleaning each line", () => {
+		const lines = renderTyped(new ValidateUsageError({ reason: `first ${hostile}\nsecond ${hostile}` }));
+		assert.strictEqual(lines.length, 2);
+		assert.strictEqual(lines[0], "error: first evilname");
+		assert.strictEqual(lines[1], "second evilname");
+		clean(lines);
+	});
+
+	it("leaves ordinary one-line text as it was", () => {
+		assert.deepStrictEqual(renderTyped(new ValidateUsageError({ reason: "a  padded   reason: 1, 2" })), [
+			"error: a  padded   reason: 1, 2",
+		]);
 	});
 });
