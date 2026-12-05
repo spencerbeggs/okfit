@@ -7,11 +7,15 @@
 // temp directories outside the repository, a local `file://` remote, no network.
 
 import { join } from "node:path";
-import { assert, layer } from "@effect/vitest";
+import { NodeServices } from "@effect/platform-node";
+import { assert, layer, it as plainIt } from "@effect/vitest";
+import { Git, GitCommandError, UnknownRefError } from "@effected/git";
+import { GitFixture } from "@effected/git/testing";
 import type { MountState } from "@okfit/engine";
 import { MountPlumbing } from "@okfit/engine";
-import { Effect, FileSystem, Option } from "effect";
+import { Effect, FileSystem, Layer, Option } from "effect";
 import { PlumbingLive, cloneSpec, makeWorld, submoduleSpec } from "../utils/mounts.js";
+import { GitFixtureRewrite } from "../utils/network.js";
 import { gitOut } from "../utils/remotes.js";
 
 type RepoState = Extract<MountState, { _tag: "Repository" }>;
@@ -192,4 +196,55 @@ layer(PlumbingLive)("MountPlumbing: update of something that is not mounted", (i
 			assert.strictEqual(gitOut(fresh, ["status", "--porcelain"]), before);
 		}),
 	);
+});
+
+// What the superproject's HEAD records for a pin is read with `revParse`, which fails `UnknownRefError` for a path HEAD
+// does not hold. Outside `layer(...)`: a nested provide would reuse the outer, already-built plumbing instead of the faulty one.
+plainIt.describe("MountPlumbing: reading what the superproject's HEAD records for a pin", () => {
+	const withRevParse = (
+		revParse: (cwd: string, ref: string) => Effect.Effect<never, UnknownRefError | GitCommandError>,
+	) => {
+		const calls: Array<string> = [];
+		const faults = GitFixture.faults({
+			revParse: (original, cwd, ref) =>
+				ref.startsWith("HEAD:")
+					? Effect.suspend(() => {
+							calls.push(ref);
+							return revParse(cwd, ref);
+						})
+					: original(cwd, ref),
+		});
+		const Faulty = MountPlumbing.layer.pipe(
+			Layer.provide(faults.layer.pipe(Layer.provide(Git.layer))),
+			Layer.provideMerge(Layer.mergeAll(GitFixtureRewrite, NodeServices.layer)),
+		);
+		return { calls, Faulty };
+	};
+
+	plainIt.effect("a ref that names nothing reads as nothing committed: the pin is staged", () => {
+		const { calls, Faulty } = withRevParse((cwd, ref) => Effect.fail(new UnknownRefError({ ref, cwd })));
+		return Effect.gen(function* () {
+			const plumbing = yield* MountPlumbing;
+			const w = yield* makeWorld;
+			const state = repo((yield* plumbing.mount(submoduleSpec(w))).state);
+			assert.isAbove(calls.length, 0, "the fault ran");
+			assert.strictEqual(Option.getOrThrow(state.pin).staged, true);
+		}).pipe(Effect.scoped, Effect.provide(Faulty));
+	});
+
+	plainIt.effect("any other failure of the read is a failure, not 'nothing committed'", () => {
+		const { calls, Faulty } = withRevParse((cwd, ref) =>
+			Effect.fail(
+				new GitCommandError({ kind: "failed", args: ["rev-parse", ref], cwd, stderr: "fatal: boom", detail: "boom" }),
+			),
+		);
+		return Effect.gen(function* () {
+			const plumbing = yield* MountPlumbing;
+			const w = yield* makeWorld;
+			const failure = yield* Effect.flip(plumbing.mount(submoduleSpec(w)));
+			assert.isAbove(calls.length, 0, "the fault ran");
+			assert.strictEqual(failure._tag, "MountGitError");
+			assert.strictEqual(failure.operation, "superproject-pin");
+		}).pipe(Effect.scoped, Effect.provide(Faulty));
+	});
 });

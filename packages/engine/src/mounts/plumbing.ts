@@ -695,13 +695,15 @@ const make = Effect.gen(function* () {
 					if (sub.value.recorded !== undefined) {
 						const recorded = sub.value.recorded;
 						// One read in the superproject (the consumer's own repository, so not under the untrusted mode): what its HEAD
-						// records for the path. A ref git cannot resolve (no such path in HEAD, or no commit yet) means nothing is committed.
+						// records for the path. A ref that names nothing (no such path in HEAD, or no commit yet) means nothing is committed;
+						// any other failure of the read is a failure, not that answer.
 						const committed = yield* Option.match(relativeInside(spec), {
 							onNone: () => Effect.succeed(Option.none<string>()),
 							onSome: (relative) =>
 								git.revParse(spec.superproject, `HEAD:${relative}`).pipe(
 									Effect.map(Option.some),
-									Effect.catch(() => Effect.succeed(Option.none<string>())),
+									Effect.catchTag("UnknownRefError", () => Effect.succeed(Option.none<string>())),
+									Effect.mapError(fail(spec, "superproject-pin")),
 								),
 						});
 						pin = Option.some({
