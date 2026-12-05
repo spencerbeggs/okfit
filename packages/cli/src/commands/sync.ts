@@ -27,9 +27,9 @@ import {
 	presentOf,
 	printSkipped,
 	printSources,
+	publicationHolder,
 	resolveSet,
 	setLevel,
-	soleBundle,
 	writablePresent,
 } from "../internal/bundle-set.js";
 import { Format, withFormat } from "../internal/format.js";
@@ -181,7 +181,7 @@ export const syncCommand = Command.make(
 						...(Option.isSome(input.since) ? ["--since"] : []),
 					];
 					if (conflicts.length > 0) return yield* new SyncPublicationConflictError({ flags: conflicts });
-					const entry = yield* soleBundle(project, "--publication", cwd);
+					const entry = yield* publicationHolder(project, input.publication.value, cwd);
 					// A dry run writes nothing, so it is never refused; any other run needs a bundle that may be written.
 					if (!input.dryRun) yield* assertWritable(entry);
 					const stamped = yield* stampPublication({

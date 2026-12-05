@@ -5,10 +5,11 @@
 // `okfit sync` over a bundle set (multi-bundle slice 1, task 10): per-bundle runs, the read-only guard and the JSON
 // envelope's `by_bundle`. Spawns the built bin over the scenario of `utils/set.ts` in a git repository.
 
-import { readFile, rm } from "node:fs/promises";
+import { chmod, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { assert, describe, it } from "@effect/vitest";
 import { Effect } from "effect";
+import { HOSTILE, isCleanLine } from "../utils/picker.js";
 import { makeSandbox, writeSeedInto } from "./utils/fixtures.js";
 import { runOkfit } from "./utils/okfit.js";
 import { TestPlatform } from "./utils/platform.js";
@@ -44,6 +45,47 @@ const repoWith = (seed: Record<string, string>) =>
 
 const read = (sandbox: { readonly cwd: string }, file: string) =>
 	Effect.promise(() => readFile(join(sandbox.cwd, file), "utf8"));
+
+/** A Publication (and the surface and source it renders) in one bundle of the scenario, as seed files. */
+const publicationIn = (bundle: "kit" | "patterns"): Record<string, string> => {
+	const root = `bundles/shared/${bundle}`;
+	return {
+		"bundles/shared/README.md": "# page\n",
+		[`${root}/surfaces/docs.md`]: [
+			"---",
+			"type: Surface",
+			"title: Docs",
+			"description: The docs site.",
+			"x-okfit-kind: site",
+			"x-okfit-audience: users",
+			"resource: ../README.md",
+			"---",
+			"",
+			"# Docs",
+			"",
+		].join("\n"),
+		[`${root}/modules/x.md`]: note(),
+		[`${root}/publications/p.md`]: [
+			"---",
+			"type: Publication",
+			"title: PR",
+			"description: The page.",
+			"resource: ../README.md",
+			"x-okfit-surface: ../surfaces/docs.md",
+			"x-okfit-renders:",
+			"  - path: ../modules/x.md",
+			"---",
+			"",
+			"Notes.",
+			"",
+		].join("\n"),
+	};
+};
+
+const withPublication = (bundle: "kit" | "patterns"): Record<string, string> => ({
+	...setProject(),
+	...publicationIn(bundle),
+});
 
 describe("okfit sync over a bundle set", () => {
 	it.effect("skips a read-only bundle with a note and writes the others", () =>
@@ -236,19 +278,95 @@ describe("okfit sync over a bundle set", () => {
 			assert.include(two.stdout, "bundle private (private)");
 		}).pipe(Effect.provide(TestPlatform)),
 	);
-	it.effect("--publication acts on one bundle: with several present it names them and asks for --bundle", () =>
+	it.effect("--publication stamps the Publication in the one bundle that holds it", () =>
 		Effect.gen(function* () {
-			const sandbox = yield* repoWith(setProject());
+			const sandbox = yield* repoWith(withPublication("kit"));
+			const result = yield* runOkfit(["sync", "--publication", "publications/p"], sandbox);
+			assert.strictEqual(result.exitCode, 0, result.stderr);
+			assert.match(yield* read(sandbox, "bundles/shared/kit/publications/p.md"), / body: [0-9a-f]{16}/);
+			assert.include(result.stdout, "publications/p");
+			// nothing is printed to say which bundle held it, and no other bundle was touched
+			assert.strictEqual(yield* read(sandbox, "okf/idea.md"), note("resource: kit:x.md\n"));
+			assert.strictEqual(result.stderr, "");
+			const json = yield* runOkfit(["sync", "--publication", "publications/p", "--format", "json"], sandbox);
+			assert.strictEqual(json.exitCode, 0, json.stderr);
+			const parsed = JSON.parse(json.stdout) as {
+				readonly publication: { readonly id: string; readonly written: boolean };
+			};
+			assert.strictEqual(parsed.publication.id, "publications/p");
+			// the dry run is read-only and never refused
+			assert.strictEqual(
+				(yield* runOkfit(["sync", "--publication", "publications/p", "--dry-run"], sandbox)).exitCode,
+				0,
+			);
+		}).pipe(Effect.provide(TestPlatform)),
+	);
+
+	it.effect("an id two bundles hold as Publications is exit 64 naming both, and --bundle chooses", () =>
+		Effect.gen(function* () {
+			const sandbox = yield* repoWith({ ...withPublication("kit"), ...publicationIn("patterns") });
 			const result = yield* runOkfit(["sync", "--publication", "publications/p"], sandbox);
 			assert.strictEqual(result.exitCode, 64, result.stderr);
-			assert.include(
-				result.stderr,
-				"--publication acts on one bundle; name it with --bundle (okf, private, kit, patterns)",
-			);
-			const closed = yield* repoWith(setProject({ sharedAccess: "read" }));
-			const refused = yield* runOkfit(["sync", "--publication", "publications/p", "--bundle", "kit"], closed);
+			assert.include(result.stderr, "publications/p is held by bundles kit, patterns; name one with --bundle");
+			assert.notMatch(yield* read(sandbox, "bundles/shared/kit/publications/p.md"), / body: [0-9a-f]{16}/);
+			const chosen = yield* runOkfit(["sync", "--publication", "publications/p", "--bundle", "patterns"], sandbox);
+			assert.strictEqual(chosen.exitCode, 0, chosen.stderr);
+			assert.match(yield* read(sandbox, "bundles/shared/patterns/publications/p.md"), / body: [0-9a-f]{16}/);
+			assert.notMatch(yield* read(sandbox, "bundles/shared/kit/publications/p.md"), / body: [0-9a-f]{16}/);
+		}).pipe(Effect.provide(TestPlatform)),
+	);
+
+	it.effect("a concept of another type at the id in another bundle does not count as a holder", () =>
+		Effect.gen(function* () {
+			const sandbox = yield* repoWith({
+				...withPublication("kit"),
+				"bundles/shared/patterns/publications/p.md": note(),
+			});
+			const result = yield* runOkfit(["sync", "--publication", "publications/p"], sandbox);
+			assert.strictEqual(result.exitCode, 0, result.stderr);
+			assert.match(yield* read(sandbox, "bundles/shared/kit/publications/p.md"), / body: [0-9a-f]{16}/);
+			// and with no Publication at all it is held by no bundle
+			const none = yield* repoWith(setProject());
+			const missing = yield* runOkfit(["sync", "--publication", "publications/p"], none);
+			assert.strictEqual(missing.exitCode, 64, missing.stderr);
+			assert.include(missing.stderr, "publications/p is held by no bundle");
+		}).pipe(Effect.provide(TestPlatform)),
+	);
+
+	it.effect("a read-only holder is refused (64) unless --dry-run, and nothing is written", () =>
+		Effect.gen(function* () {
+			const sandbox = yield* repoWith({ ...setProject({ sharedAccess: "read" }), ...publicationIn("kit") });
+			const refused = yield* runOkfit(["sync", "--publication", "publications/p"], sandbox);
 			assert.strictEqual(refused.exitCode, 64, refused.stderr);
 			assert.include(refused.stderr, 'Bundle "kit" is read-only');
+			assert.notMatch(yield* read(sandbox, "bundles/shared/kit/publications/p.md"), / body: [0-9a-f]{16}/);
+			const dry = yield* runOkfit(["sync", "--publication", "publications/p", "--dry-run"], sandbox);
+			assert.strictEqual(dry.exitCode, 0, dry.stderr);
+			// a named read-only bundle is refused as before
+			const named = yield* runOkfit(["sync", "--publication", "publications/p", "--bundle", "kit"], sandbox);
+			assert.strictEqual(named.exitCode, 64, named.stderr);
+			assert.include(named.stderr, 'Bundle "kit" is read-only');
+		}).pipe(Effect.provide(TestPlatform)),
+	);
+
+	it.effect("a bundle that cannot be read is a note while the holder is found, and a hostile id is cleaned", () =>
+		Effect.gen(function* () {
+			const sandbox = yield* repoWith(withPublication("kit"));
+			const locked = join(sandbox.cwd, "bundles", "shared", "patterns", "a.md");
+			yield* Effect.promise(() => chmod(locked, 0o000));
+			const result = yield* runOkfit(["sync", "--publication", "publications/p"], sandbox).pipe(
+				Effect.ensuring(Effect.promise(() => chmod(locked, 0o644))),
+			);
+			assert.strictEqual(result.exitCode, 0, result.stderr);
+			assert.include(result.stderr, 'note: could not read bundle "patterns"');
+			assert.match(yield* read(sandbox, "bundles/shared/kit/publications/p.md"), / body: [0-9a-f]{16}/);
+			// a hostile id is cleaned wherever it is echoed
+			const hostile = yield* runOkfit(["sync", "--publication", `publications/p${HOSTILE}`], sandbox);
+			assert.strictEqual(hostile.exitCode, 64, hostile.stderr);
+			assert.include(hostile.stderr, "publications/pevil");
+			for (const line of `${hostile.stdout}\n${hostile.stderr}`.split("\n")) {
+				assert.isTrue(isCleanLine(line), JSON.stringify(line));
+			}
 		}).pipe(Effect.provide(TestPlatform)),
 	);
 

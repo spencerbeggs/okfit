@@ -38,8 +38,9 @@ skips it), on every present bundle by default and on one with `--bundle <name>`.
 it always printed (pinned by `__test__/e2e/single-bundle-output.snapshot.json`); the JSON envelopes only gain keys
 (`bundles`, `config_sources`, `checkouts` on `context` only when the config declares some, `bundle`, `cross_edges`, `by_bundle`). Writes go through the engine's access guard: a run
 over every bundle skips a read-only one with a note on stderr, a run that names one (or a file in it) is refused, exit
-`64`, as are an unknown `--bundle` and a bundle set that cannot exist. `mv` and `sync --publication`
-act on one bundle and need `--bundle` when several are present and the target does not name one. `validate --fix`
+`64`, as are an unknown `--bundle` and a bundle set that cannot exist. `mv` acts on the one bundle its target lies in; `sync --publication <id>` finds the bundle that holds the id as a
+Publication (`publicationHolder`: one holder is used, several are a usage error naming them and asking for `--bundle`,
+a read-only holder is refused unless `--dry-run`). An id several bundles hold needs `--bundle` wherever it is a target. `validate --fix`
 fixes every writable bundle it ran over, each through `applyMigrationFixes` (a read-only one is skipped with its
 `printSkipped` note and is still validated; one bundle's write failure is rendered by `internal/report-failure.ts` under
 its heading on stderr and the others go on; a positional target narrows the bundle that holds it and leaves the others
@@ -174,8 +175,10 @@ src/
     bundle-flag.ts                -- bundleFlag (--bundle), noLocalFlag (--no-local), verboseFlag (--verbose): on every command
                                       that reads config
     bundle-set.ts                 -- the ONE path from flags to bundles: resolveSet (config with --no-local, the engine's
-                                      bundle set, --bundle selection), holdingBundle / soleBundle (the one bundle a write
-                                      acts on; --bundle must agree with a path argument), scopeSet (positional targets over
+                                      bundle set, --bundle selection), actingBundles (the bundles a command with no target
+                                      acts on), holdingBundle (the one bundle a target lies in; --bundle must agree with a path
+                                      argument), publicationHolder (the bundle that holds a Publication id), documentBundle (the
+                                      bundle a --document path belongs to), scopeSet / targetScopes (positional targets over
                                       several bundles), targetsAgree (--bundle X vs a target in another bundle),
                                       destinationStays (mv), jsonBundles, printSkipped / printSources. Commands never re-derive any of it
     report-set.ts                 -- reportOf / reportEnvelope: the findings, exit code and JSON envelope validate and lint share
