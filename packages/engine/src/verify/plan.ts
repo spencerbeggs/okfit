@@ -2,7 +2,7 @@ import { Derivation } from "@okfit/profiles";
 import { DateTime, Effect, Predicate, Result, Runtime } from "effect";
 import { guardWrite } from "../config/access.js";
 import { repositoryTrustFor } from "../config/repositoryTrust.js";
-import type { BundleEntry, BundleSet } from "../config/set.js";
+import type { BundleEntry } from "../config/set.js";
 import type { BundleReadOnlyError } from "../errors.js";
 import { untrustedLine } from "../render/plainLine.js";
 import { loadPickerCandidates, loadStaleCandidates } from "./run.js";
@@ -69,11 +69,6 @@ export interface VerifySetPlan {
  * @public
  */
 export interface PlanVerifySetOptions {
-	/**
-	 * The set the entries come from. Reserved: the plan reads each entry on its own and nothing of the set, so it is not
-	 * consulted today; a caller still passes the set it resolved.
-	 */
-	readonly set: BundleSet;
 	/** Present entries only, in set order. */
 	readonly entries: ReadonlyArray<BundleEntry>;
 	/**
@@ -105,17 +100,40 @@ export const failureExitCode = (error: unknown): number => {
 	return typeof code === "number" ? code : 3;
 };
 
-/** Maps a loader failure onto its refusal reason by tag; a tag the compiler no longer finds is a compile error. */
-const reasonOf = (error: PlanFailure): VerifyRefusalReason => {
-	switch (error._tag) {
+/** The reason a failure that is about who the user is gives, by tag; `undefined` for any other failure. */
+const identityReasonOf = (tag: string): VerifyRefusalReason | undefined => {
+	switch (tag) {
 		case "HumanActorNotAllowedError":
 			return "actor-not-allowed";
 		case "HumanActorUnresolvedError":
 		case "ActorConfigInvalidError":
 			return "no-identity";
 		default:
-			return "unreadable";
+			return undefined;
 	}
+};
+
+/** Maps a loader failure onto its refusal reason by tag: anything that is not about the identity is `unreadable`. */
+const reasonOf = (error: PlanFailure): VerifyRefusalReason => identityReasonOf(error._tag) ?? "unreadable";
+
+/** The failures of loading a bundle (`Bundle.load`): the bundle could not be read. */
+const LOAD_FAILURE_TAGS: ReadonlySet<string> = new Set([
+	"BundleRootNotFoundError",
+	"BundleReadError",
+	"BundleDepthExceededError",
+]);
+
+/**
+ * The reason a failure of a bundle's writer carries in the verify batch envelope, where the plan (which did not load the
+ * bundle) accepted the bundle first: the plan's own classification of a failure about the identity, `unreadable` for a
+ * failure of loading the bundle, and `failed` for anything else, a write that failed.
+ *
+ * @public
+ */
+export const writerFailureReason = (error: unknown): VerifyRefusalReason | "failed" => {
+	const tag = Predicate.hasProperty(error, "_tag") && typeof error._tag === "string" ? error._tag : undefined;
+	if (tag === undefined) return "failed";
+	return identityReasonOf(tag) ?? (LOAD_FAILURE_TAGS.has(tag) ? "unreadable" : "failed");
 };
 
 const messageOf = (error: PlanFailure | BundleReadOnlyError): string => untrustedLine(error.message);
@@ -181,8 +199,11 @@ const planBundle = Effect.fn("okfit/verify/planBundle")(function* (
  * known to accept the user, so a front end can refuse a bundle before it draws anything.
  *
  * @remarks
- * Each bundle runs under its own git trust ({@link repositoryTrustFor}) and resolves its own identity from its own
- * repository. A typed failure of one bundle is that bundle's `Refused` entry and never stops the others (see
+ * Each bundle's verifying identity is read from that bundle's own repository's git config (`okfit.actor`, else
+ * `user.name` and `user.email`), by a plain value read that the checkout trust rules ({@link repositoryTrustFor}) do
+ * not gate: only someone who can write that checkout's local git config can set it, and cloned content cannot. The
+ * plan still runs each bundle inside its trust scope, so a read that opts into `inBundleRepository` runs under the
+ * bundle's own trust. A typed failure of one bundle is that bundle's `Refused` entry and never stops the others (see
  * {@link VerifyRefusalReason} for the mapping); a defect still dies. Bundles are planned in sequence. With
  * `candidates: "none"` only the identity is resolved: the bundle is not loaded, so an unreadable bundle surfaces in the
  * writer that loads it.

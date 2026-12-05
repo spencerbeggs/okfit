@@ -10,7 +10,7 @@ import { Cause, DateTime, Effect, Exit, Layer, Option, Runtime } from "effect";
 import type { BundleEntry } from "../../src/config/set.js";
 import { planVerifySet } from "../../src/verify/plan.js";
 import { loadPickerCandidates, loadStaleCandidates } from "../../src/verify/run.js";
-import { entryOf, setOf } from "../utils/entry.js";
+import { entryOf } from "../utils/entry.js";
 import { TestPlatform } from "../utils/platform.js";
 
 describe("planVerifySet", () => {
@@ -49,20 +49,20 @@ describe("planVerifySet", () => {
 		files: ReadonlyArray<readonly [string, string]>,
 		body: (roots: ReadonlyArray<string>) => Effect.Effect<A, E, R>,
 	) =>
-		Effect.gen(function* () {
-			const roots: Array<string> = [];
-			try {
+		Effect.acquireUseRelease(
+			Effect.promise(async () => {
+				const roots: Array<string> = [];
 				for (let i = 0; i < count; i++) {
-					const root = yield* Effect.promise(() => mkdtemp(join(tmpdir(), "okfit-plan-")));
+					const root = await mkdtemp(join(tmpdir(), "okfit-plan-"));
 					roots.push(root);
-					yield* Effect.promise(() => mkdir(join(root, "decisions")));
-					for (const [name, text] of files) yield* Effect.promise(() => writeFile(join(root, name), text));
+					await mkdir(join(root, "decisions"));
+					for (const [name, text] of files) await writeFile(join(root, name), text);
 				}
-				return yield* body(roots);
-			} finally {
-				for (const root of roots) yield* Effect.promise(() => rm(root, { recursive: true, force: true }));
-			}
-		});
+				return roots;
+			}),
+			body,
+			(roots) => Effect.promise(() => Promise.all(roots.map((root) => rm(root, { recursive: true, force: true })))),
+		);
 
 	const entry = (root: string, name: string, over: Partial<BundleEntry> = {}): BundleEntry =>
 		entryOf(root, "read-write", { name, config, ...over });
@@ -81,7 +81,7 @@ describe("planVerifySet", () => {
 		withRoots(1, FILES, ([root]) =>
 			Effect.gen(function* () {
 				const e = entry(root as string, "kb");
-				const plan = yield* planVerifySet({ ...base, set: setOf([e]), entries: [e] });
+				const plan = yield* planVerifySet({ ...base, entries: [e] });
 				const expected = yield* loadPickerCandidates({
 					bundleRoot: e.root,
 					projectRoot: e.projectRoot,
@@ -104,7 +104,7 @@ describe("planVerifySet", () => {
 		withRoots(1, FILES, ([root]) =>
 			Effect.gen(function* () {
 				const e = entry(root as string, "kb");
-				const plan = yield* planVerifySet({ ...base, candidates: "stale", set: setOf([e]), entries: [e] });
+				const plan = yield* planVerifySet({ ...base, candidates: "stale", entries: [e] });
 				const expected = yield* loadStaleCandidates({
 					bundleRoot: e.root,
 					projectRoot: e.projectRoot,
@@ -127,7 +127,7 @@ describe("planVerifySet", () => {
 		withRoots(1, FILES, ([root]) =>
 			Effect.gen(function* () {
 				const e = entry(root as string, "kb");
-				const plan = yield* planVerifySet({ ...base, candidates: "none", set: setOf([e]), entries: [e] });
+				const plan = yield* planVerifySet({ ...base, candidates: "none", entries: [e] });
 				const [only] = plan.bundles;
 				assert.strictEqual(only?._tag, "Ready");
 				if (only?._tag !== "Ready") return;
@@ -142,7 +142,7 @@ describe("planVerifySet", () => {
 		withRoots(1, FILES, ([root]) =>
 			Effect.gen(function* () {
 				const e = entryOf(root as string, "read", { name: "vendor", config });
-				const plan = yield* planVerifySet({ ...base, set: setOf([e]), entries: [e] });
+				const plan = yield* planVerifySet({ ...base, entries: [e] });
 				const [only] = plan.bundles;
 				assert.strictEqual(only?._tag, "Refused");
 				if (only?._tag !== "Refused") return;
@@ -158,7 +158,7 @@ describe("planVerifySet", () => {
 		withRoots(1, FILES, ([root]) =>
 			Effect.gen(function* () {
 				const e = entryOf(root as string, "read", { name: "vendor", config });
-				const plan = yield* planVerifySet({ ...base, set: setOf([e]), entries: [e] });
+				const plan = yield* planVerifySet({ ...base, entries: [e] });
 				const [only] = plan.bundles;
 				assert.strictEqual(only?._tag, "Refused");
 				if (only?._tag !== "Refused") return;
@@ -172,7 +172,7 @@ describe("planVerifySet", () => {
 		withRoots(1, FILES, ([root]) =>
 			Effect.gen(function* () {
 				const e = entryOf(root as string, "read", { name: "vendor", config });
-				const plan = yield* planVerifySet({ ...base, dryRun: true, set: setOf([e]), entries: [e] });
+				const plan = yield* planVerifySet({ ...base, dryRun: true, entries: [e] });
 				assert.strictEqual(plan.bundles[0]?._tag, "Ready");
 			}).pipe(Effect.provide(gitOf({ [root as string]: ada }))),
 		),
@@ -182,7 +182,7 @@ describe("planVerifySet", () => {
 		withRoots(1, FILES, ([root]) =>
 			Effect.gen(function* () {
 				const e = entry(root as string, "kb", { config: strict });
-				const plan = yield* planVerifySet({ ...base, set: setOf([e]), entries: [e] });
+				const plan = yield* planVerifySet({ ...base, entries: [e] });
 				const [only] = plan.bundles;
 				assert.strictEqual(only?._tag, "Refused");
 				if (only?._tag !== "Refused") return;
@@ -199,7 +199,7 @@ describe("planVerifySet", () => {
 		withRoots(1, FILES, ([root]) =>
 			Effect.gen(function* () {
 				const e = entry(root as string, "kb");
-				const plan = yield* planVerifySet({ ...base, set: setOf([e]), entries: [e] });
+				const plan = yield* planVerifySet({ ...base, entries: [e] });
 				const [only] = plan.bundles;
 				assert.strictEqual(only?._tag, "Refused");
 				if (only?._tag !== "Refused") return;
@@ -216,7 +216,7 @@ describe("planVerifySet", () => {
 				const gone = join(first as string, "missing");
 				const a = entry(gone, "gone", { projectRoot: first as string });
 				const b = entry(second as string, "kb");
-				const plan = yield* planVerifySet({ ...base, set: setOf([a, b]), entries: [a, b] });
+				const plan = yield* planVerifySet({ ...base, entries: [a, b] });
 				assert.deepStrictEqual(
 					plan.bundles.map((bundle) => (bundle._tag === "Refused" ? bundle.reason : bundle._tag)),
 					["unreadable", "Ready"],
@@ -236,7 +236,7 @@ describe("planVerifySet", () => {
 				identities[second as string] = ada;
 				const a = entry(first as string, "one");
 				const b = entry(second as string, "two");
-				const plan = yield* planVerifySet({ ...base, set: setOf([a, b]), entries: [a, b] });
+				const plan = yield* planVerifySet({ ...base, entries: [a, b] });
 				assert.deepStrictEqual(
 					plan.bundles.map((bundle) => (bundle._tag === "Ready" ? bundle.by : bundle._tag)),
 					["human:grace", "human:ada"],
@@ -254,7 +254,7 @@ describe("planVerifySet", () => {
 					entry(mid as string, "mid"),
 					entry(beta as string, "beta", { config: strict }),
 				];
-				const plan = yield* planVerifySet({ ...base, set: setOf(entries), entries });
+				const plan = yield* planVerifySet({ ...base, entries });
 				assert.deepStrictEqual(
 					plan.bundles.map((bundle) => [bundle.entry.name, bundle._tag === "Refused" ? bundle.reason : bundle._tag]),
 					[
@@ -274,7 +274,7 @@ describe("planVerifySet", () => {
 
 	it.effect("no entries plan to no bundles", () =>
 		Effect.gen(function* () {
-			const plan = yield* planVerifySet({ ...base, set: setOf([]), entries: [] });
+			const plan = yield* planVerifySet({ ...base, entries: [] });
 			assert.deepStrictEqual(plan.bundles, []);
 		}).pipe(Effect.provide(gitOf({}))),
 	);
@@ -283,7 +283,7 @@ describe("planVerifySet", () => {
 		withRoots(1, FILES, ([root]) =>
 			Effect.gen(function* () {
 				const e = entryOf(root as string, "read", { name: "vendor", config });
-				const plan = yield* planVerifySet({ ...base, candidates: "none", dryRun: true, set: setOf([e]), entries: [e] });
+				const plan = yield* planVerifySet({ ...base, candidates: "none", dryRun: true, entries: [e] });
 				const [only] = plan.bundles;
 				assert.strictEqual(only?._tag, "Ready");
 				if (only?._tag !== "Ready") return;
@@ -297,7 +297,7 @@ describe("planVerifySet", () => {
 		withRoots(1, FILES, ([root]) =>
 			Effect.gen(function* () {
 				const e = entryOf(root as string, "read", { name: "vendor", config });
-				const plan = yield* planVerifySet({ ...base, candidates: "none", set: setOf([e]), entries: [e] });
+				const plan = yield* planVerifySet({ ...base, candidates: "none", entries: [e] });
 				const [only] = plan.bundles;
 				assert.strictEqual(only?._tag, "Refused");
 				if (only?._tag !== "Refused") return;
@@ -320,7 +320,7 @@ describe("planVerifySet", () => {
 					readonly [Runtime.errorExitCode] = 64;
 				}
 				const e = entry(root as string, "kb");
-				const plan = yield* planVerifySet({ ...base, set: setOf([e]), entries: [e] }).pipe(
+				const plan = yield* planVerifySet({ ...base, entries: [e] }).pipe(
 					Effect.provide(failingGit(Effect.fail(new MarkedFailure("marked")) as unknown as Effect.Effect<never>)),
 				);
 				const [only] = plan.bundles;
@@ -338,7 +338,7 @@ describe("planVerifySet", () => {
 		withRoots(1, FILES, ([root]) =>
 			Effect.gen(function* () {
 				const e = entry(root as string, "kb");
-				const exit = yield* Effect.exit(planVerifySet({ ...base, set: setOf([e]), entries: [e] })).pipe(
+				const exit = yield* Effect.exit(planVerifySet({ ...base, entries: [e] })).pipe(
 					Effect.provide(failingGit(Effect.die("boom"))),
 				);
 				assert.isTrue(Exit.isFailure(exit));
@@ -350,9 +350,12 @@ describe("planVerifySet", () => {
 	);
 
 	it.effect(
-		"each bundle's git reads run under its own trust: the consumer's pinned, a declared checkout's sealed",
+		"the plan runs each bundle inside its own trust scope: the consumer's pinned, a declared checkout's sealed",
 		() => {
-			// what the identity read of each repository saw; nothing in the fake git depends on trust, so this is the only witness
+			// This witnesses the SCOPE `repositoryTrustFor` opens around a bundle's plan, which a read that opts into
+			// `inBundleRepository` would honour. It says nothing about the identity read: the plan makes no such read today,
+			// and the real `configGet` of the identity never consults `RepositoryTrust` (plan.int.test.ts pins that against
+			// real git). The fake records the ambient trust only because it runs inside the scope.
 			const seen = new Map<string, { readonly consumer: boolean; readonly sealed: boolean }>();
 			const git = Layer.mergeAll(
 				Git.layerTest({
@@ -370,7 +373,7 @@ describe("planVerifySet", () => {
 				Effect.gen(function* () {
 					const a = entry(own as string, "own");
 					const b = entry(theirs as string, "theirs", { checkout: Option.some("pa") });
-					yield* planVerifySet({ ...base, set: setOf([a, b]), entries: [a, b] });
+					yield* planVerifySet({ ...base, entries: [a, b] });
 					assert.deepStrictEqual(seen.get(own as string), { consumer: true, sealed: false });
 					assert.deepStrictEqual(seen.get(theirs as string), { consumer: false, sealed: true });
 				}).pipe(Effect.provide(git)),
@@ -383,7 +386,7 @@ describe("planVerifySet", () => {
 			Effect.gen(function* () {
 				const hostile = "evil\u001b[31m\u202Ename\nsecond";
 				const e = entryOf(root as string, "read", { name: hostile, config });
-				const plan = yield* planVerifySet({ ...base, set: setOf([e]), entries: [e] });
+				const plan = yield* planVerifySet({ ...base, entries: [e] });
 				const [only] = plan.bundles;
 				assert.strictEqual(only?._tag, "Refused");
 				if (only?._tag !== "Refused") return;

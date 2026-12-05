@@ -62,7 +62,7 @@ const startInRepo = (
 			candidates === "unverified"
 				? unverifiedSource(entries)
 				: {
-						plan: planVerifySet({ set: setOf(entries), entries, candidates, dryRun: false, now: AT }),
+						plan: planVerifySet({ entries, candidates, dryRun: false, now: AT }),
 						empty: () => "nothing stale",
 						message: "Re-verify which stale concepts?",
 					};
@@ -431,7 +431,6 @@ describe("pickConcepts", () => {
 						);
 						// What the stock screen draws over the very sections the picker builds.
 						const plan = yield* planVerifySet({
-							set: setOf(entries),
 							entries,
 							candidates: "unverified",
 							dryRun: false,

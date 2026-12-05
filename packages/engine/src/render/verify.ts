@@ -1,15 +1,5 @@
 import { DriftReason } from "@okfit/profiles";
 import { Schema } from "effect";
-import type { VerifyRefusalReason } from "../verify/plan.js";
-
-/**
- * Why a bundle of a several-bundle run has no verification in its envelope: a reason the plan refused the user
- * ({@link VerifyRefusalReason}), or `failed`, a bundle the plan accepted whose write then failed.
- *
- * @public
- */
-export type VerifyEnvelopeRefusalReason = VerifyRefusalReason | "failed";
-
 import type { VerifyBatchSkipReason } from "../verify/select.js";
 import { ENGINE_VERSION } from "../version.js";
 import type { Distribution } from "./distribution.js";
@@ -137,10 +127,18 @@ export const VerifyBatchEnvelope = Schema.Struct({
 export type VerifyBatchEnvelope = typeof VerifyBatchEnvelope.Type;
 
 /**
+ * Why a bundle of a several-bundle run has no verification in its envelope: a reason the plan refused the user
+ * (`VerifyRefusalReason`), or `failed`, a bundle the plan accepted whose write then failed. Derived from the
+ * envelope's own `refused.reason` literals, the one place they are spelled.
+ *
+ * @public
+ */
+export type VerifyEnvelopeRefusalReason = NonNullable<VerifyBatchEnvelope["refused"]>["reason"];
+
+/**
  * `concepts[].path` is already the display form, the same convention
- * {@link verifyEnvelope} uses for its own `path`. With `refused`, `concepts`
- * and `skipped` come out empty and `exit_code` is `refused.exitCode`; without
- * `bundle` and `refused` the output is the one-bundle envelope, unchanged.
+ * {@link verifyEnvelope} uses for its own `path`. Without `bundle` the output is the one-bundle envelope, unchanged;
+ * a bundle that refused the user is {@link refusedBatchEnvelope}.
  *
  * @public
  */
