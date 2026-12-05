@@ -419,6 +419,24 @@ describe("browser screen over several bundles", () => {
 		),
 	);
 
+	it.effect("draws a neighbour that cannot be followed dim, and one that can be followed plain", () =>
+		Effect.scoped(
+			Effect.gen(function* () {
+				const { fiber, screen } = yield* start(SET_DATA);
+				yield* screen.press("down", "down", "down", "right");
+				const raw = (yield* screen.rawFrame).split("\n");
+				const lineOf = (text: string) => raw.find((line) => line.includes(text)) ?? "";
+				const styled = (text: string) => new RegExp(`${String.fromCodePoint(0x1b)}\\[[0-9;]*m {2}${text}`, "u");
+				// `vendor` has no row in the browser: Enter does nothing there, so it is styled; `okf` has one, and is plain.
+				// A styled label has a colour code right before it; a plain one has only the pane's padding.
+				assert.match(lineOf("vendor: far/away"), styled("vendor: far/away"));
+				assert.notMatch(lineOf("okf: shared/x"), styled("okf: shared/x"));
+				yield* screen.press({ char: "q" });
+				yield* Fiber.join(fiber);
+			}),
+		),
+	);
+
 	it.effect("enter on a neighbour of another bundle opens that bundle's concept", () =>
 		Effect.scoped(
 			Effect.gen(function* () {
