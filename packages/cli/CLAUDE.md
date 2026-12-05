@@ -125,7 +125,8 @@ src/
     stale.ts                       -- humanStale / humanStaleDoc (ids link to their concept file), humanMalformed, staleSummary
     bundles.ts                     -- humanBundles (human half of @okfit/engine's BundlesEnvelope: a block per checkout, outcome
                                       line first after mount/update), REASON_WORDS (one phrase per reason, closed over the union)
-    text.ts                        -- oneLine: text on one terminal line (Fmt.sanitize, then line breaks as spaces);
+    text.ts                        -- oneLine: text on one terminal line (Fmt.sanitize, each run of line breaks as one space, then
+                                      UntrustedText.line in whitespace "preserve" mode: padded columns keep their spaces, uncapped);
                                       the verify-family refusals in errors.ts, the query browser and the verify preview
   internal/
     bundle-flag.ts                -- bundleFlag (--bundle), noLocalFlag (--no-local), verboseFlag (--verbose): on every command
