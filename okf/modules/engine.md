@@ -9,10 +9,10 @@ tags:
   - architecture
 generated:
   by: okfit/claude-code
-  at: 2026-12-05T22:03:13Z
+  at: 2026-12-05T22:37:45Z
 x-okfit-integrity:
   generated:
-    body: 65636d7ffba5561b
+    body: d309f566dd70f212
 ---
 
 # Engine
@@ -137,8 +137,10 @@ through `FrontmatterEdits.status`; the envelope's `status` field reports
 mark.
 
 `verify/plan.ts#planVerifySet` plans a verify run over the present bundles of a
-set: per bundle it resolves the user's identity from that bundle's own repository, under
-that bundle's git trust, and answers `Ready` (the identity and the picker or stale
+set: per bundle it reads the user's identity from that bundle's own repository's git
+config (`okfit.actor`, else `user.name` and `user.email`) by a plain value read that the checkout trust
+rules do not gate (only someone who can write that checkout's local git config can set it; cloned
+content cannot), and answers `Ready` (the identity and the picker or stale
 candidates) or `Refused` (reason `read-only`, `no-identity`, `actor-not-allowed` or
 `unreadable`, one cleaned line, the exit code its failure carries, `0` for read-only).
 It reads and writes nothing, never fails typed (a bundle's failure is its own `Refused`)
