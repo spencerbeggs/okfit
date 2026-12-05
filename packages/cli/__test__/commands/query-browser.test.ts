@@ -380,13 +380,13 @@ describe("browser state over several bundles", () => {
 		assert.strictEqual(browserStep(state, "up").current, rowKey(OKF_Y));
 	});
 
-	it("follows a neighbour into the bundle that is browsed, and not one that is not", () => {
+	it("follows a neighbour into a bundle that is browsed, and refuses a target with no row (a state the command never produces)", () => {
 		let state = browserStep({ ...browserInit(SET_DATA), current: rowKey(TEAM_Z) }, { _tag: "tab", tab: "neighbours" });
 		// outgoing: team's shared/x first, then okf's
 		state = browserStep(state, { _tag: "neighbour", by: 1 });
 		const followed = browserStep(state, "follow");
 		assert.strictEqual(followed.current, rowKey(OKF_X));
-		// incoming into a bundle nobody loaded: shown, not selectable
+		// a target with no row: the command browses every present bundle, so this only guards a hand-built data set
 		const far = browserStep(state, { _tag: "neighbour", by: 1 });
 		assert.strictEqual(browserStep(far, "follow").current, rowKey(TEAM_Z));
 	});

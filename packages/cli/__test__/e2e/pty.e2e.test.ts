@@ -7,7 +7,7 @@
 // non-interactive path never resolves `ink` or `react`.
 
 import { execFile } from "node:child_process";
-import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { access, chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
@@ -204,6 +204,36 @@ describe.skipIf(!ptyAvailable)("interactive screens under a pty (#231)", () => {
 				// the id two bundles hold is listed under each, and the open one names its bundle
 				assert.isAtLeast(browse.output.split("same  Idea").length - 1, 2, browse.output);
 			} finally {
+				await removeSandbox(sandbox);
+			}
+		},
+		TIMEOUT,
+	);
+
+	it.skipIf(process.getuid?.() === 0)(
+		"query browse over several bundles: browses the ones that load and notes the one that does not, before the screen",
+		async () => {
+			const sandbox = await makeSandbox("okfit-pty-browse-unreadable-");
+			await writeIdentity(sandbox);
+			await writeSeedInto(sandbox.cwd, setProject());
+			const locked = join(sandbox.cwd, "bundles", "shared", "patterns", "a.md");
+			await chmod(locked, 0o000);
+			try {
+				const browse = await runPty(["query", "browse", "--human"], {
+					cwd: sandbox.cwd,
+					env: ptyEnv(sandbox),
+					steps: [{ waitFor: /type: all/, send: "q" }],
+				});
+				assert.strictEqual(browse.exitCode, 0, browse.output);
+				const note = browse.output.indexOf('note: could not read bundle "patterns"');
+				assert.isAbove(note, -1, browse.output);
+				// the readable bundles are browsed, and the note came before the first frame
+				assert.include(browse.output, "bundle okf (okf)");
+				assert.include(browse.output, "bundle kit (bundles/shared/kit)");
+				assert.notInclude(browse.output, "bundle patterns (");
+				assert.isBelow(note, browse.output.indexOf("bundle okf (okf)"));
+			} finally {
+				await chmod(locked, 0o644);
 				await removeSandbox(sandbox);
 			}
 		},

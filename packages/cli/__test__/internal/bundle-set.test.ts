@@ -8,7 +8,10 @@ import {
 	bundleHeading,
 	documentBundle,
 	printSkipped,
+	printUnavailable,
+	printUnreadable,
 	publicationHolder,
+	readableBundles,
 	relativeBundlePath,
 } from "../../src/internal/bundle-set.js";
 import { ValidateUsageError } from "../../src/internal/validate-usage.js";
@@ -435,5 +438,68 @@ describe("printSkipped", () => {
 			assert.include(lines[0] ?? "", "forged");
 			assert.strictEqual(lines[1], 'note: skipped bundle "kit": read-only (checkout "shared")');
 		}),
+	);
+});
+
+describe("readableBundles", () => {
+	it.effect("keeps the bundles that load, drops the ones that do not, and says which", () =>
+		withBundle([["a.md", module("A")]], (rootA) =>
+			withBundle([["b.md", module("B")]], (rootB) =>
+				Effect.gen(function* () {
+					const a = entryOf(rootA, "read-write", { name: "a" });
+					const gone = entryOf("/nowhere/at/all", "read-write", { name: "gone" });
+					const b = entryOf(rootB, "read-write", { name: "b" });
+					const project = projectOf([a, gone, b]);
+					const found = yield* readableBundles(project.set, [a, gone, b]);
+					assert.deepStrictEqual(
+						found.acting.map((e) => e.name),
+						["a", "b"],
+					);
+					// the set the graph is built over no longer holds the unreadable bundle
+					assert.deepStrictEqual(
+						found.set.bundles.map((e) => e.name),
+						["a", "b"],
+					);
+					assert.deepStrictEqual(
+						found.unreadable.map((e) => e.name),
+						["gone"],
+					);
+					// control: the project's own set is untouched
+					assert.strictEqual(project.set.bundles.length, 3);
+				}).pipe(Effect.provide(TestPlatform)),
+			),
+		),
+	);
+
+	it.effect("finds nothing unreadable when every bundle loads", () =>
+		withBundle([["a.md", module("A")]], (rootA) =>
+			Effect.gen(function* () {
+				const a = entryOf(rootA, "read-write", { name: "a" });
+				const found = yield* readableBundles(projectOf([a]).set, [a]);
+				assert.deepStrictEqual(found.unreadable, []);
+				assert.strictEqual(found.acting.length, 1);
+			}).pipe(Effect.provide(TestPlatform)),
+		),
+	);
+});
+
+describe("printUnavailable and printUnreadable", () => {
+	const hostile = `evil\u001b[31m${String.fromCodePoint(0x202e)}\nforged`;
+
+	it.effect("prints a not-mounted bundle's line on stdout, cleaned, and one stderr note per unreadable bundle", () =>
+		Effect.gen(function* () {
+			const absent = entryOf("/work/absent", "read-write", { name: hostile, state: "not-mounted" });
+			const gone = entryOf("/nowhere", "read-write", { name: hostile });
+			const project = projectOf([absent, gone]);
+			yield* printUnavailable(project.set, [absent, gone]);
+			yield* printUnreadable([gone]);
+			const out = (yield* TestConsole.logLines).map(String);
+			const err = (yield* TestConsole.errorLines).map(String);
+			assert.strictEqual(out.length, 1);
+			assert.include(out[0], ": not mounted");
+			assert.strictEqual(err.length, 1);
+			assert.isTrue(err[0]?.startsWith('note: could not read bundle "'));
+			for (const line of [...out, ...err]) assert.isTrue(isCleanLine(line), JSON.stringify(line));
+		}).pipe(Effect.provide(TestPlatform)),
 	);
 });
