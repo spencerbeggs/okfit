@@ -1,5 +1,6 @@
 import { DriftReason } from "@okfit/profiles";
 import { Schema } from "effect";
+import type { VerifyRefusalReason } from "../verify/plan.js";
 import type { VerifyBatchSkipReason } from "../verify/select.js";
 import { ENGINE_VERSION } from "../version.js";
 import type { Distribution } from "./distribution.js";
@@ -74,6 +75,10 @@ export const verifyEnvelope = (input: {
  * convention as `VerifyEnvelope`. `concepts` carries every concept
  * `okfit verify --all`/`--type` attested (or would attest under a dry run),
  * in write order; `skipped` carries every candidate it declined, with why.
+ * A run over several bundles prints one envelope per bundle: `bundle` names it,
+ * and a bundle that refused the user carries `refused` (its `reason` and one
+ * plain `message`), empty `concepts` and `skipped`, no `verified_by` or
+ * `verified_at` (it never resolved them), and that bundle's own `exit_code`.
  *
  * @public
  */
@@ -82,8 +87,10 @@ export const VerifyBatchEnvelope = Schema.Struct({
 	okfit_version: Schema.String,
 	engine_version: Schema.String,
 	distribution: DistributionField,
-	verified_by: Schema.String,
-	verified_at: Schema.String,
+	/** The bundle this envelope covers; absent for a one-bundle run. */
+	bundle: Schema.optionalKey(Schema.String),
+	verified_by: Schema.optionalKey(Schema.String),
+	verified_at: Schema.optionalKey(Schema.String),
 	concepts: Schema.Array(Schema.Struct({ id: Schema.String, path: Schema.String })),
 	skipped: Schema.Array(
 		Schema.Struct({
@@ -98,15 +105,24 @@ export const VerifyBatchEnvelope = Schema.Struct({
 			]),
 		}),
 	),
+	/** Why the bundle refused the user; absent when it accepted them. */
+	refused: Schema.optionalKey(
+		Schema.Struct({
+			reason: Schema.Literals(["read-only", "no-identity", "actor-not-allowed", "unreadable"]),
+			message: Schema.String,
+		}),
+	),
 	dry_run: Schema.Boolean,
-	exit_code: Schema.Literal(0),
+	exit_code: Schema.Number,
 });
 /** @public */
 export type VerifyBatchEnvelope = typeof VerifyBatchEnvelope.Type;
 
 /**
  * `concepts[].path` is already the display form, the same convention
- * {@link verifyEnvelope} uses for its own `path`.
+ * {@link verifyEnvelope} uses for its own `path`. With `refused`, `concepts`
+ * and `skipped` come out empty and `exit_code` is `refused.exitCode`; without
+ * `bundle` and `refused` the output is the one-bundle envelope, unchanged.
  *
  * @public
  */
@@ -118,17 +134,54 @@ export const verifyBatchEnvelope = (input: {
 	readonly skipped: ReadonlyArray<{ readonly id: string; readonly reason: VerifyBatchSkipReason }>;
 	readonly dryRun: boolean;
 	readonly distribution?: Distribution;
+	readonly bundle?: string;
+	readonly refused?: {
+		readonly reason: VerifyRefusalReason;
+		readonly message: string;
+		readonly exitCode: number;
+	};
 }): VerifyBatchEnvelope => ({
 	schema: 1,
 	okfit_version: input.okfitVersion,
 	engine_version: ENGINE_VERSION,
 	distribution: input.distribution ?? null,
+	...(input.bundle === undefined ? {} : { bundle: input.bundle }),
 	verified_by: input.by,
 	verified_at: input.at,
-	concepts: input.concepts,
-	skipped: input.skipped.map(({ id, reason }) => ({ id, reason })),
+	concepts: input.refused === undefined ? input.concepts : [],
+	skipped: input.refused === undefined ? input.skipped.map(({ id, reason }) => ({ id, reason })) : [],
+	...(input.refused === undefined ? {} : { refused: { reason: input.refused.reason, message: input.refused.message } }),
 	dry_run: input.dryRun,
-	exit_code: 0,
+	exit_code: input.refused?.exitCode ?? 0,
+});
+
+/**
+ * The envelope of a bundle that refused the user before it resolved a `by` or an
+ * `at`, so it carries neither `verified_by` nor `verified_at`.
+ *
+ * @public
+ */
+export const refusedBatchEnvelope = (input: {
+	readonly okfitVersion: string;
+	readonly bundle: string;
+	readonly refused: {
+		readonly reason: VerifyRefusalReason;
+		readonly message: string;
+		readonly exitCode: number;
+	};
+	readonly dryRun: boolean;
+	readonly distribution?: Distribution;
+}): VerifyBatchEnvelope => ({
+	schema: 1,
+	okfit_version: input.okfitVersion,
+	engine_version: ENGINE_VERSION,
+	distribution: input.distribution ?? null,
+	bundle: input.bundle,
+	concepts: [],
+	skipped: [],
+	refused: { reason: input.refused.reason, message: input.refused.message },
+	dry_run: input.dryRun,
+	exit_code: input.refused.exitCode,
 });
 
 /**
