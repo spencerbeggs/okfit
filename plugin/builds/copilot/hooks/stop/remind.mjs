@@ -131,10 +131,43 @@ const fingerprint = (items, projectDir, read = readContained, extra = []) => {
 	});
 	return sha256([...lines, ...extra.map((line) => JSON.stringify(line))].sort().join("\n"));
 };
+// ../node_modules/.pnpm/@effected+git@file+..+effected+packages+git+dist+prod+npm+pkg_effect@4.2.0/node_modules/@effected/git/conflict-marker.js
+const MARKER_KINDS = {
+	"<": "ours",
+	"|": "base",
+	"=": "separator",
+	">": "theirs"
+};
+const MARKER_SIZE = 7;
+const isMarkerSpace = (char) => char === void 0 || char === " " || char === "	" || char === "\r" || char === "\n" || char === "\v" || char === "\f";
+const conflictMarkerKind = (line) => {
+	const char = line[0];
+	if (char !== "<" && char !== "|" && char !== "=" && char !== ">") return void 0;
+	for (let index = 1; index < MARKER_SIZE; index++) if (line[index] !== char) return void 0;
+	return isMarkerSpace(line[MARKER_SIZE]) ? MARKER_KINDS[char] : void 0;
+};
+const scanConflictMarkers = (text) => {
+	const found = [];
+	let line = 1;
+	let start = 0;
+	while (start <= text.length) {
+		const feed = text.indexOf("\n", start);
+		const end = feed === -1 ? text.length : feed;
+		const kind = conflictMarkerKind(text.slice(start, Math.min(end, start + MARKER_SIZE + 1)));
+		if (kind !== void 0) found.push({
+			line,
+			kind
+		});
+		if (feed === -1) break;
+		start = feed + 1;
+		line++;
+	}
+	return found;
+};
 // src/stop/record.ts
 const isTopic = (text) => text.length <= 60 && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(text);
 const CHECKOUT_NAME = /^[a-z][a-z0-9-]{1,31}$/;
-const MARKERS = /* @__PURE__ */ new RegExp("^(?:<{7}|>{7})(?: |$)", "gm");
+const markerLines = (text) => scanConflictMarkers(text).filter((marker) => marker.kind === "ours" || marker.kind === "theirs").length;
 const MAX_RECORD_BYTES = 1048576;
 const MAX_MARKER_FILE_BYTES = 5242880;
 const MAX_LISTED = 1e3;
@@ -218,7 +251,8 @@ const markerState = (dir, path) => {
 		const root = realpathSync(dir);
 		const parent = relative(root, realpathSync(dirname(file)));
 		if (parent !== "" && !isBeneath(parent)) return "unreadable";
-		return new TextDecoder().decode(readFileSync(file)).match(MARKERS)?.length ?? 0;
+		const text = new TextDecoder().decode(readFileSync(file));
+		return markerLines(text);
 	} catch {
 		return "unreadable";
 	}
