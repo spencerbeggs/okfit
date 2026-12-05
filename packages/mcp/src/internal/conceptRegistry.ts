@@ -12,7 +12,8 @@ import { loadOwnContext } from "./servedSet.js";
  * The `okf://concept/<id>` resources the server has registered so far, and the one way to add more.
  *
  * Effect's server can add a resource to a running server, never remove one, so the registry only grows: a concept
- * deleted from the bundle stays listed and answers `no readable concept file at <id>.md` when read.
+ * deleted from the bundle stays listed and answers `no readable concept file at <id>.md` when read. A concept whose
+ * title changed is registered again under the same URI, which replaces the listed entry.
  *
  * @public
  */
@@ -20,7 +21,8 @@ export class ConceptRegistry extends Context.Service<
 	ConceptRegistry,
 	{
 		/**
-		 * Registers a resource for every id of the own bundle not yet registered. Never fails: a problem is logged to
+		 * Registers a resource for every id of the own bundle not yet registered, and again for one whose title changed
+		 * (the new title replaces the listed one). Never fails: a problem is logged to
 		 * stderr (the server's logger, never the protocol wire) and swallowed, so a reconcile never changes a call's answer.
 		 */
 		readonly reconcile: (bundle: LoadedBundle) => Effect.Effect<void>;
@@ -48,7 +50,8 @@ export const conceptRegistryLayer = (
 			const services = yield* Effect.context<FileSystem.FileSystem | Path.Path | AppDirs | Xdg | Git>();
 			// One reconcile at a time: two tool calls that finish together never interleave their check and register.
 			const lock = yield* Semaphore.make(1);
-			const registered = new Set<string>();
+			// Each registered id with the title it is listed under.
+			const registered = new Map<string, string>();
 
 			const content = (id: string, uri: string) =>
 				Effect.gen(function* () {
@@ -82,18 +85,21 @@ export const conceptRegistryLayer = (
 						// Suspended: the check of what is registered runs when the permit is held, not when `reconcile` is called.
 						Effect.suspend(() =>
 							Effect.forEach(
-								[...bundle.concepts.entries()].filter(([id]) => !registered.has(id)),
-								([id, concept]) => {
+								// A new id, or a registered one whose title changed: the same URI registered again replaces its entry.
+								[...bundle.concepts.entries()]
+									.map(([id, concept]) => [id, Derive.title(concept)] as const)
+									.filter(([id, title]) => registered.get(id) !== title),
+								([id, title]) => {
 									const uri = `okf://concept/${id}`;
 									return McpServer.registerResource({
 										uri,
 										name: id,
-										description: Derive.title(concept),
+										description: title,
 										mimeType: "text/markdown",
 										content: content(id, uri),
 									}).pipe(
 										Effect.provideService(McpServer.McpServer, server),
-										Effect.andThen(Effect.sync(() => registered.add(id))),
+										Effect.andThen(Effect.sync(() => registered.set(id, title))),
 									);
 								},
 								{ discard: true },

@@ -118,7 +118,8 @@ The list follows the bundle without a restart. The toolkit installs an `OwnBundl
 observer for each call; `list_concepts`, `get_concept`, `concept_neighbors`, a
 single-bundle `stale_report`, `apply_migration_fixes` and `validate_bundle` (without
 `documents`) call it when they load the own bundle, and after the call answers the
-registry registers any id it has not registered. Effect's server can add a resource and
+registry registers any id it has not registered, and registers an id again when its title changed
+(the same URI replaces the listed entry, so a renamed concept's title follows). Effect's server can add a resource and
 cannot remove one, so the registry only grows: a deleted concept stays listed and its
 read answers `no readable concept file at <id>.md`, as does a file that is no longer a
 concept of the own bundle. All three protocol versions advertise
