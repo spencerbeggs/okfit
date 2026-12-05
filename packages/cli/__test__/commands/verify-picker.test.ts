@@ -5,8 +5,8 @@ import { CliUiTest } from "@effected/cli-kit/ui/testing";
 import type { Actor } from "@okfit/core";
 import type { BundleEntry, VerifyBundlePlan } from "@okfit/engine";
 import { planVerifySet, runVerifyIds } from "@okfit/engine";
-import { DateTime, Effect, Exit, Fiber, Option, Path } from "effect";
-import { pickConcepts, pickerLabel, pickerSections } from "../../src/commands/verify-picker.js";
+import { DateTime, Effect, Exit, Fiber, Option } from "effect";
+import { footerLinesShown, pickConcepts, pickerLabel, pickerSections } from "../../src/commands/verify-picker.js";
 import { refusalLine } from "../../src/render/verify.js";
 import {
 	AT,
@@ -632,34 +632,32 @@ describe("refusalLine", () => {
 	const set = setOf([entry]);
 
 	it.effect("says read-only with how many it would have offered, or without a count", () =>
-		Effect.gen(function* () {
-			const path = yield* Path.Path;
+		Effect.sync(() => {
 			assert.strictEqual(
-				refusalLine(set, refused(entry, "read-only", "x", { exitCode: 0, pending: 4 }), path),
+				refusalLine(set, refused(entry, "read-only", "x", { exitCode: 0, pending: 4 })),
 				"bundle vendor (vendor)  read-only, 4 need verifying",
 			);
 			assert.strictEqual(
-				refusalLine(set, refused(entry, "read-only", "x", { exitCode: 0 }), path),
+				refusalLine(set, refused(entry, "read-only", "x", { exitCode: 0 })),
 				"bundle vendor (vendor)  read-only",
 			);
-		}).pipe(Effect.provide(Path.layer)),
+		}),
 	);
 
 	it.effect("says cannot verify with the plan's message for every other reason", () =>
-		Effect.gen(function* () {
-			const path = yield* Path.Path;
+		Effect.sync(() => {
 			for (const reason of ["no-identity", "actor-not-allowed", "unreadable"] as const) {
 				assert.strictEqual(
-					refusalLine(set, refused(entry, reason, "your identity is not allowed"), path),
+					refusalLine(set, refused(entry, reason, "your identity is not allowed")),
 					"bundle vendor (vendor)  cannot verify: your identity is not allowed",
 				);
 			}
-		}).pipe(Effect.provide(Path.layer)),
+		}),
 	);
 });
 
 describe("pickerSections", () => {
-	it.effect("builds today's sections for a one-bundle plan and keys a row by its bundle and id", () =>
+	it.effect("builds today's sections for a one-bundle plan, scoped to the bundle by the section's id", () =>
 		Effect.gen(function* () {
 			const entry = bundleEntry("/work/a", "a");
 			const sections = pickerSections([
@@ -683,21 +681,37 @@ describe("pickerSections", () => {
 				],
 			);
 			assert.deepStrictEqual(sections[0]?.items[0]?.value, { bundle: 0, id: "decisions/a" });
-			assert.strictEqual(sections[0]?.items[0]?.key, `a${String.fromCharCode(0)}decisions/a`);
+			// The row's key is the concept id: the section's `id` (the bundle's name) is what scopes it.
+			assert.strictEqual(sections[0]?.items[0]?.key, "decisions/a");
+			assert.deepStrictEqual(
+				sections.map((section) => [section.id, section.group]),
+				[
+					["a", undefined],
+					["a", undefined],
+				],
+			);
 		}),
 	);
 
-	it.effect("gives one id in two bundles two keys, and titles each section by its bundle when asked", () =>
+	it.effect("gives one id in two bundles two scopes, and names each section's bundle as its group when asked", () =>
 		Effect.gen(function* () {
 			const a = bundleEntry("/work/a", "a");
 			const b = bundleEntry("/work/b", "b");
 			const sections = pickerSections([ready(a, [candidate("x")]), ready(b, [candidate("x")])], ["HA", "HB"]);
 			assert.deepStrictEqual(
-				sections.map((section) => section.title),
-				["Decision · HA", "Decision · HB"],
+				sections.map((section) => [section.group, section.title]),
+				[
+					["HA", "Decision"],
+					["HB", "Decision"],
+				],
 			);
+			// The two rows share a key and differ in scope: the kit keeps them apart.
 			const keys = sections.flatMap((section) => section.items.map((item) => item.key));
-			assert.strictEqual(new Set(keys).size, 2);
+			assert.deepStrictEqual(keys, ["x", "x"]);
+			assert.deepStrictEqual(
+				sections.map((section) => section.id),
+				["a", "b"],
+			);
 		}),
 	);
 });
@@ -726,8 +740,10 @@ describe("pickConcepts over several bundles", () => {
 					const teamDecision = at("bundle team (");
 					assert.isAbove(okfDecision, -1);
 					assert.isAbove(teamDecision, okfDecision);
-					assert.include(lines[okfDecision] ?? "", "Decision · bundle okf (");
+					// The kit draws the bundle's heading once, and each type's title indented under it.
 					assert.include(lines[okfDecision] ?? "", "(verifying as human:ada)");
+					assert.strictEqual(lines[okfDecision + 1], "  Decision");
+					assert.strictEqual(lines.filter((line) => line.includes("bundle okf (")).length, 1);
 					// The refused bundle is one line with its reason and the count, below every group.
 					const refusal = at("read-only, 3 need verifying");
 					assert.include(lines[refusal] ?? "", "bundle vendor (");
@@ -803,7 +819,9 @@ describe("pickConcepts over several bundles", () => {
 								// Rows: okf decisions/a, b, modules/m, then team decisions/a, b, modules/m.
 								yield* list.press(...keys, "enter");
 								const confirm = yield* session.next({ contains: "concept(s)" });
-								assert.include(yield* session.stdout, "concept(s) as human:ada");
+								// The per-bundle summary is the confirm screen's detail, not a line printed before it.
+								assert.include(yield* confirm.plainFrame, "concept(s) as human:ada");
+								assert.notInclude(yield* session.stdout, "concept(s) as human:ada");
 								yield* confirm.press("enter");
 								return yield* Fiber.join(fiber);
 							});
@@ -881,7 +899,8 @@ describe("pickConcepts over several bundles", () => {
 					const list = yield* session.next({ contains: "Attest which concepts?" });
 					const frame = yield* list.plainFrame;
 					assert.include(frame, "bundle a (a)  (verifying as human:ada): nothing to verify");
-					assert.include(frame, "Decision · bundle b (b)  (verifying as human:ada)");
+					assert.include(frame, "bundle b (b)  (verifying as human:ada)");
+					assert.notInclude(frame, "bundle a (a)  (verifying as human:ada)\n");
 					assert.strictEqual(highlighted(frame).length, 1);
 					yield* list.press("escape");
 					yield* Fiber.join(fiber).pipe(Effect.exit);
@@ -915,10 +934,11 @@ describe("pickConcepts over several bundles", () => {
 				assert.isTrue(frame.split("\n").some((line) => line.includes("evil") && line.includes("forged")));
 				yield* list.press("space", "enter");
 				const confirm = yield* session.next({ contains: "concept(s)" });
-				// The summary lines printed before the confirm are one clean line each too.
-				const written = (yield* session.stdout).split("\n");
+				// The summary lines on the confirm screen are one clean line each too, and nothing was printed before it.
+				const written = (yield* confirm.plainFrame).split("\n");
 				assert.isTrue(written.every(isCleanLine));
 				assert.isTrue(written.some((line) => line.includes("evil") && line.includes("forged")));
+				assert.strictEqual(yield* session.stdout, "");
 				yield* confirm.press("escape");
 				yield* Fiber.join(fiber).pipe(Effect.exit);
 			}),
@@ -1046,7 +1066,7 @@ describe("pickConcepts: footer, small terminals and hostile diffs", () => {
 				// Three lines do not fit in two: the first refusal and a count of the rest.
 				assert.notInclude(frame, "bundle denied");
 				assert.notInclude(frame, "nothing to verify");
-				assert.include(frame, "and 2 more line(s) not shown");
+				assert.include(frame, "2 more not shown");
 				yield* list.press("escape");
 				const exit = yield* Fiber.await(fiber);
 				assert.isTrue(Exit.isFailure(exit));
@@ -1085,6 +1105,74 @@ describe("pickConcepts: footer, small terminals and hostile diffs", () => {
 				assert.strictEqual(yield* session.stderr, "");
 			}),
 		),
+	);
+
+	// The kit decides how many footer lines it draws; `footerLinesShown` restates its documented rule so that what it
+	// could not show is said on stderr. A frame of the kit's own screen is the ground truth for that rule at every height.
+	it.effect("footerLinesShown matches the footer lines the kit's own screen draws at every height", () =>
+		Effect.gen(function* () {
+			const footer = Array.from({ length: 6 }, (_, index) => `pinned ${index + 1}`);
+			for (let rows = 5; rows <= 40; rows++) {
+				yield* Effect.scoped(
+					Effect.gen(function* () {
+						const session = yield* CliUiTest.session({ columns: 60, rows });
+						const fiber = yield* Effect.forkScoped(
+							CliUi.prompt(
+								MultiSelect.screen({
+									message: "Pick",
+									sections: [{ title: "T", items: [{ key: "a", label: "a", value: "a" }] }],
+									footer,
+								}),
+							).pipe(Effect.provide(session.layer)),
+						);
+						const list = yield* session.next({ contains: "Pick" });
+						const drawn = (yield* list.plainFrame).split("\n").filter((line) => /^pinned \d$/.test(line)).length;
+						// `useTerminalSize` reports one row fewer than the terminal has, and the kit reads the footer room from it.
+						assert.strictEqual(footerLinesShown(footer.length, rows - 1), drawn, `${rows} rows`);
+						yield* list.press("escape");
+						yield* Fiber.await(fiber);
+					}),
+				);
+			}
+			// Control: the rule is not a constant. A short terminal cuts and a tall one does not.
+			assert.isBelow(footerLinesShown(6, 7), 6);
+			assert.strictEqual(footerLinesShown(6, 39), 6);
+		}),
+	);
+
+	it.effect("at every height each refusal is drawn or printed on stderr, exactly once", () =>
+		Effect.gen(function* () {
+			const names = ["r1", "r2", "r3", "r4", "r5"];
+			for (const rows of [6, 8, 10, 12, 16, 20, 24, 40]) {
+				yield* Effect.scoped(
+					Effect.gen(function* () {
+						const offer = bundleEntry("/work/offer", "offer");
+						const denied = names.map((name) => bundleEntry(`/work/${name}`, name));
+						const { session, fiber } = yield* startPlan(
+							[
+								ready(offer, [candidate("x")]),
+								...denied.map((entry) => refused(entry, "no-identity", "no git identity")),
+							],
+							[offer, ...denied],
+							{ columns: 100, rows },
+						);
+						const list = yield* session.next({ contains: "Attest which concepts?" });
+						const frame = yield* list.plainFrame;
+						yield* list.press("escape");
+						yield* Fiber.await(fiber);
+						const printed = yield* session.stderr;
+						for (const name of names) {
+							const inFrame = frame.includes(`bundle ${name} (${name})`);
+							const onStderr = printed.includes(`bundle ${name} (${name})`);
+							assert.isTrue(inFrame !== onStderr, `${name} at ${rows} rows: drawn ${inFrame}, printed ${onStderr}`);
+						}
+						// Control: a tall terminal draws all of them and prints none; a short one prints some.
+						if (rows === 40) assert.strictEqual(printed, "");
+						if (rows === 6) assert.notStrictEqual(printed, "");
+					}),
+				);
+			}
+		}),
 	);
 
 	it.effect(
@@ -1126,7 +1214,7 @@ describe("pickConcepts: footer, small terminals and hostile diffs", () => {
 		}),
 	);
 
-	it.effect("keeps a section's type at a narrow width, so two sections of one bundle never read alike", () =>
+	it.effect("keeps a section's type under its bundle's heading at a narrow width", () =>
 		withBundles([FILES, FILES], ([a, b]) =>
 			Effect.scoped(
 				Effect.gen(function* () {
@@ -1140,8 +1228,10 @@ describe("pickConcepts: footer, small terminals and hostile diffs", () => {
 					);
 					const list = yield* session.next({ contains: "Attest which concepts?" });
 					const frame = yield* list.plainFrame;
-					assert.strictEqual(frame.split("\n").filter((line) => line.startsWith("Decision · bundle")).length, 2);
-					assert.strictEqual(frame.split("\n").filter((line) => line.startsWith("Module · bundle")).length, 2);
+					// Each bundle's heading stands once and its two types sit under it, so two sections never read alike.
+					assert.strictEqual(frame.split("\n").filter((line) => line.startsWith("bundle ")).length, 2);
+					assert.strictEqual(frame.split("\n").filter((line) => line === "  Decision").length, 2);
+					assert.strictEqual(frame.split("\n").filter((line) => line === "  Module").length, 2);
 					yield* list.press("escape");
 					yield* Fiber.join(fiber).pipe(Effect.exit);
 				}),
