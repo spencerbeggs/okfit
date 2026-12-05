@@ -69,12 +69,26 @@ describe("validate_bundle in a repository whose own git config names programs", 
 					const result = yield* harness.callTool("validate_bundle", { ...args, now: NOW });
 					const label = JSON.stringify(args);
 					// The engine reached the checkout's git config and refused to run git under it: this is what keeps the
-					// markers absent, not a neutralised program.
-					assert.isTrue(result.isError, label);
-					const text = result.content[0]?.text ?? "";
-					assert.include(text, "core.fsmonitor", label);
-					assert.include(text, "gpg.program", label);
+					// markers absent, not a neutralised program. The refusal is a finding of that bundle, not a failed
+					// call, so the rest of the set still reports.
+					assert.notOk(result.isError, `${label}: ${result.content[0]?.text}`);
+					const report = result.structuredContent as {
+						diagnostics: ReadonlyArray<{ code: string; message: string; bundle?: string }>;
+					};
+					const refusal = report.diagnostics.find((d) => d.code === "bundle-config-invalid" && d.bundle === "infra");
+					assert.isDefined(refusal, label);
+					assert.include(refusal?.message, "core.fsmonitor", label);
+					assert.include(refusal?.message, "gpg.program", label);
 					assert.deepStrictEqual(ranIn(markers), [], `an armed program ran for ${label}`);
+					if ("all" in args) {
+						// The own bundle still reported: it is in the envelope's bundles beside the refused checkout's.
+						const bundles = (result.structuredContent as { bundles: ReadonlyArray<{ name: string }> }).bundles;
+						assert.includeMembers(
+							bundles.map((b) => b.name),
+							["okf", "infra"],
+							label,
+						);
+					}
 				}
 			}).pipe(Effect.scoped),
 		30_000,

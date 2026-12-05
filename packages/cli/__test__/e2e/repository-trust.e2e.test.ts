@@ -55,12 +55,18 @@ describe("a refused repository config never prints a credential", () => {
 			assert.strictEqual(control.exitCode, 0, `${control.stdout}${control.stderr}`);
 
 			const human = yield* run(sandbox, ["validate", "--bundle", "theirs"]);
-			assert.notStrictEqual(human.exitCode, 0, `${human.stdout}${human.stderr}`);
-			assert.include(human.stderr, "example.invalid");
-			assert.include(human.stderr, "which okfit will not run git under");
+			// The refusal is that bundle's finding (exit 1), not a failed run (exit 3).
+			assert.strictEqual(human.exitCode, 1, `${human.stdout}${human.stderr}`);
+			assert.include(`${human.stdout}${human.stderr}`, "example.invalid");
+			assert.include(`${human.stdout}${human.stderr}`, "which okfit will not run git under");
 			const json = yield* run(sandbox, ["validate", "--bundle", "theirs", "--format", "json"]);
-			assert.notStrictEqual(json.exitCode, 0);
+			assert.strictEqual(json.exitCode, 1);
 			assert.include(`${json.stdout}${json.stderr}`, "example.invalid");
+			// Over the whole set the consumer's own bundle still reports beside the refused checkout.
+			const all = yield* run(sandbox, ["validate", "--format", "json"]);
+			assert.strictEqual(all.exitCode, 1, `${all.stdout}${all.stderr}`);
+			const names = (JSON.parse(all.stdout) as { bundles: ReadonlyArray<{ name: string }> }).bundles.map((b) => b.name);
+			assert.includeMembers(names, ["own", "theirs"]);
 			for (const result of [human, json]) {
 				assert.notInclude(`${result.stdout}${result.stderr}`, TOKEN, "the credential never prints");
 				assert.notInclude(`${result.stdout}${result.stderr}`, "git config --list", "the kit's own text never prints");
