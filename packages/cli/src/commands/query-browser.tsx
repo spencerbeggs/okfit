@@ -195,6 +195,9 @@ export const QueryBrowserScreen = (props: {
 		const label =
 			n === undefined ? "" : oneLine(n.title === null ? `${where}${n.id}  (${n.kind})` : `${where}${n.id}  ${n.title}`);
 		const text = Fmt.truncate(`${highlighted ? glyphs.arrow : blank} ${label}`, paneWidth, ellipsis);
+		// Over several bundles, a neighbour in a bundle that has no row here (not browsed, or one that did not load) cannot
+		// be followed, so Enter does nothing on it: it is drawn dim. A browser over one bundle draws every neighbour as before.
+		if (n?.bundle !== undefined && !data.details.has(neighbourKey(n))) return <Styled token="muted">{text}</Styled>;
 		return highlighted ? <Styled token="accent">{text}</Styled> : <Text wrap="truncate-end">{text}</Text>;
 	};
 
