@@ -423,8 +423,13 @@ export const actingBundles = (project: ProjectSet, cwd: string) =>
  * at `id` has type `Publication`.
  *
  * @remarks
- * A concept of another type at that id does not make its bundle a holder. A bundle that cannot be loaded is not a
- * holder either; when no bundle holds the id, the error says which could not be read.
+ * With exactly one candidate it is returned without loading anything, so a one-bundle project keeps the engine's own
+ * report for a mistyped or non-Publication id. With several, each bundle is loaded on its own (the set loader
+ * {@link loadSet} fails the whole call on one unreadable bundle, so it cannot be used here). A concept of another type at
+ * that id does not make its bundle a holder. A bundle that cannot be loaded is not a holder either; when no bundle holds
+ * the id, the error says which could not be read. When exactly one bundle holds the id and another could not be read,
+ * the holder is returned and one `note: could not read bundle "<name>"` line per unreadable bundle goes to stderr: the
+ * target finds its bundle, and the failure is reported as data, not swallowed.
  */
 export const publicationHolder = (project: ProjectSet, id: string, cwd: string) =>
 	Effect.gen(function* () {
@@ -434,57 +439,79 @@ export const publicationHolder = (project: ProjectSet, id: string, cwd: string) 
 			return named;
 		}
 		const candidates = presentOf(project.selected);
-		if (candidates.length === 0) return yield* noneAvailable(project, cwd, "to find the publication in");
+		const first = candidates[0];
+		if (first === undefined) return yield* noneAvailable(project, cwd, "to find the publication in");
+		if (candidates.length === 1) return first;
 		const key = ConceptId.normalize(id);
+		const shown = oneLine(id);
 		const holders: Array<BundleEntry> = [];
-		const unreadable: Array<string> = [];
+		const unreadable: Array<BundleEntry> = [];
 		for (const entry of candidates) {
 			const loaded = yield* Effect.result(Bundle.load({ root: entry.root }));
 			if (Result.isFailure(loaded)) {
-				unreadable.push(oneLine(entry.name));
+				unreadable.push(entry);
 				continue;
 			}
 			const concept = Option.isSome(key) ? loaded.success.concepts.get(key.value) : undefined;
 			if (concept?.frontmatter.type === PUBLICATION_TYPE) holders.push(entry);
 		}
 		const [holder] = holders;
-		if (holder !== undefined && holders.length === 1) return holder;
+		if (holder !== undefined && holders.length === 1) {
+			for (const entry of unreadable) yield* Console.error(`note: could not read bundle "${oneLine(entry.name)}"`);
+			return holder;
+		}
 		if (holders.length > 1) {
 			return yield* usage(
-				`${id} is held by bundles ${holders.map((h) => oneLine(h.name)).join(", ")}; name one with --bundle`,
+				`${shown} is held by bundles ${holders.map((h) => oneLine(h.name)).join(", ")}; name one with --bundle`,
 			);
 		}
 		return yield* usage(
-			`${id} is held by no bundle${unreadable.length === 0 ? "" : ` (could not read bundle ${unreadable.join(", ")})`}`,
+			`${shown} is held by no bundle${
+				unreadable.length === 0 ? "" : ` (could not read bundle ${unreadable.map((e) => oneLine(e.name)).join(", ")})`
+			}`,
 		);
 	});
 
 /**
- * The bundle a `--document` path belongs to: the one `--bundle` names, else the one acting bundle that has a file at
- * `<root>/<documentPath>`.
+ * The bundle a `--document` path belongs to: the one `--bundle` names, else the only acting bundle, else the one the
+ * path points into.
  *
  * @remarks
- * `documentPath` is bundle-relative text, so it cannot name a bundle by itself. None or several matches is a usage
- * error that asks for `--bundle`. A path that is not a plain relative path inside a bundle (absolute, a backslash, a
- * `..` that leaves it) matches nothing; the document overlay reports the path itself once a bundle is named.
+ * With several acting bundles the path is matched among those where {@link resolveDocumentPath} accepts it: the one
+ * where the file exists; if none has it (an unsaved buffer), the one whose parent directory exists. Anything else is a
+ * usage error that asks for `--bundle`, naming the bundles when several match. With exactly one acting bundle nothing is
+ * checked, so a document that is not on disk yet validates as it always did.
+ *
+ * This is a selection decision only: the path check is lexical, and existence follows links. The document overlay
+ * applies its own checks (`provideDocuments`) to the bundle chosen.
  */
 export const documentBundle = (project: ProjectSet, documentPath: string, cwd: string) =>
 	Effect.gen(function* () {
 		const acting = yield* actingBundles(project, cwd);
 		const [first] = acting;
-		if (project.named && first !== undefined) return first;
+		if (first !== undefined && (project.named || acting.length === 1)) return first;
 		const fs = yield* FileSystem.FileSystem;
 		const path = yield* Path.Path;
-		const matches: Array<BundleEntry> = [];
+		const resolvable: Array<{ readonly entry: BundleEntry; readonly absolute: string }> = [];
 		for (const entry of acting) {
 			const resolved = resolveDocumentPath(path, entry.root, documentPath);
-			if (Result.isFailure(resolved)) continue;
-			if (yield* fs.exists(resolved.success).pipe(Effect.orElseSucceed(() => false))) matches.push(entry);
+			if (Result.isSuccess(resolved)) resolvable.push({ entry, absolute: resolved.success });
+		}
+		const holding: Array<BundleEntry> = [];
+		for (const { entry, absolute } of resolvable) {
+			if (yield* fs.exists(absolute).pipe(Effect.orElseSucceed(() => false))) holding.push(entry);
+		}
+		const matches = holding;
+		if (matches.length === 0) {
+			for (const { entry, absolute } of resolvable) {
+				const parent = yield* fs.stat(path.dirname(absolute)).pipe(Effect.option);
+				if (Option.isSome(parent) && parent.value.type === "Directory") matches.push(entry);
+			}
 		}
 		const [match] = matches;
 		if (match !== undefined && matches.length === 1) return match;
 		return yield* usage(
-			`--document ${documentPath} matches ${
+			`--document ${oneLine(documentPath)} matches ${
 				matches.length === 0 ? "no bundle" : `bundles ${matches.map((m) => oneLine(m.name)).join(", ")}`
 			}; name one with --bundle`,
 		);

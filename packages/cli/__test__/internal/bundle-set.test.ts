@@ -1,6 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
 import type { BundleEntry } from "@okfit/engine";
 import { Effect, Option, Path } from "effect";
+import { TestConsole } from "effect/testing";
 import type { ProjectSet } from "../../src/internal/bundle-set.js";
 import { actingBundles, bundleHeading, documentBundle, publicationHolder } from "../../src/internal/bundle-set.js";
 import { ValidateUsageError } from "../../src/internal/validate-usage.js";
@@ -65,6 +66,21 @@ describe("bundleHeading", () => {
 			assert.notInclude(heading, "\u2028");
 			assert.include(heading, "forged");
 			assert.isTrue(heading.startsWith("bundle evil"));
+		}).pipe(Effect.provide(Path.layer)),
+	);
+});
+
+describe("bundleHeading, hostile directory", () => {
+	it.effect("prints an ordinary name over a hostile parent directory on one clean line", () =>
+		Effect.gen(function* () {
+			const path = yield* Path.Path;
+			const hostile = `evil${String.fromCharCode(0x1b)}[31m${String.fromCodePoint(0x202e)}\nforged\u2028second`;
+			const entry = entryOf(`/work/${hostile}/okf`, "read-write", { name: "kb" });
+			const heading = bundleHeading(projectOf([]).set, entry, path);
+			assert.isTrue(isClean(heading));
+			assert.notInclude(heading, "\u2028");
+			assert.isTrue(heading.startsWith("bundle kb ("));
+			assert.include(heading, "forged");
 		}).pipe(Effect.provide(Path.layer)),
 	);
 });
@@ -197,6 +213,56 @@ describe("publicationHolder", () => {
 	);
 });
 
+describe("publicationHolder, one candidate and unreadable bundles", () => {
+	it.effect("returns the only candidate without loading it, whatever the id", () =>
+		Effect.gen(function* () {
+			const a = entryOf("/nowhere/at/all", "read-write", { name: "a" });
+			const holder = yield* publicationHolder(projectOf([a]), "no/such/id", "/work");
+			assert.strictEqual(holder.name, "a");
+		}).pipe(Effect.provide(TestPlatform)),
+	);
+
+	it.effect("chooses the one holder and notes the unreadable bundle on stderr", () =>
+		withBundle([["publications/readme.md", publication("Readme")]], (rootB) =>
+			Effect.gen(function* () {
+				const a = entryOf("/nowhere/at/all", "read-write", { name: "a" });
+				const b = entryOf(rootB, "read-write", { name: "b" });
+				const holder = yield* publicationHolder(projectOf([a, b]), "publications/readme", "/work");
+				assert.strictEqual(holder.name, "b");
+				assert.deepStrictEqual((yield* TestConsole.errorLines).map(String), ['note: could not read bundle "a"']);
+			}).pipe(Effect.provide(TestPlatform)),
+		),
+	);
+
+	it.effect("names the unreadable bundle when no bundle holds the id", () =>
+		withBundle([["other.md", module("Other")]], (rootB) =>
+			Effect.gen(function* () {
+				const a = entryOf("/nowhere/at/all", "read-write", { name: "a" });
+				const b = entryOf(rootB, "read-write", { name: "b" });
+				assert.strictEqual(
+					yield* reasonOf(publicationHolder(projectOf([a, b]), "publications/readme", "/work")),
+					"publications/readme is held by no bundle (could not read bundle a)",
+				);
+			}).pipe(Effect.provide(TestPlatform)),
+		),
+	);
+
+	it.effect("prints a hostile id on one clean line", () =>
+		withBundle([["other.md", module("Other")]], (rootA) =>
+			withBundle([["other.md", module("Other")]], (rootB) =>
+				Effect.gen(function* () {
+					const a = entryOf(rootA, "read-write", { name: "a" });
+					const b = entryOf(rootB, "read-write", { name: "b" });
+					const hostile = `evil\u001b[31m${String.fromCodePoint(0x202e)}\nforged`;
+					const reason = yield* reasonOf(publicationHolder(projectOf([a, b]), hostile, "/work"));
+					assert.isTrue(isClean(reason));
+					assert.include(reason, "forged");
+				}).pipe(Effect.provide(TestPlatform)),
+			),
+		),
+	);
+});
+
 describe("documentBundle", () => {
 	it.effect("resolves to the one bundle that has the file", () =>
 		withBundle([["decisions/a.md", module("A")]], (rootA) =>
@@ -211,7 +277,30 @@ describe("documentBundle", () => {
 		),
 	);
 
-	it.effect("refuses a path no bundle holds", () =>
+	it.effect("returns the only acting bundle for a file that is not on disk yet, with no existence check", () =>
+		withBundle([["decisions/a.md", module("A")]], (rootA) =>
+			Effect.gen(function* () {
+				const a = entryOf(rootA, "read-write", { name: "a" });
+				assert.strictEqual((yield* documentBundle(projectOf([a]), "decisions/new.md", "/work")).name, "a");
+				assert.strictEqual((yield* documentBundle(projectOf([a]), "nodir/new.md", "/work")).name, "a");
+			}).pipe(Effect.provide(TestPlatform)),
+		),
+	);
+
+	it.effect("falls back to the one bundle whose parent directory exists when no bundle has the file", () =>
+		withBundle([["decisions/a.md", module("A")]], (rootA) =>
+			withBundle([["other/b.md", module("B")]], (rootB) =>
+				Effect.gen(function* () {
+					const a = entryOf(rootA, "read-write", { name: "a" });
+					const b = entryOf(rootB, "read-write", { name: "b" });
+					const found = yield* documentBundle(projectOf([a, b]), "decisions/new.md", "/work");
+					assert.strictEqual(found.name, "a");
+				}).pipe(Effect.provide(TestPlatform)),
+			),
+		),
+	);
+
+	it.effect("refuses a new file when both bundles have the parent directory, naming both", () =>
 		withBundle([["decisions/a.md", module("A")]], (rootA) =>
 			withBundle([["decisions/b.md", module("B")]], (rootB) =>
 				Effect.gen(function* () {
@@ -219,7 +308,22 @@ describe("documentBundle", () => {
 					const b = entryOf(rootB, "read-write", { name: "b" });
 					assert.strictEqual(
 						yield* reasonOf(documentBundle(projectOf([a, b]), "decisions/z.md", "/work")),
-						"--document decisions/z.md matches no bundle; name one with --bundle",
+						"--document decisions/z.md matches bundles a, b; name one with --bundle",
+					);
+				}).pipe(Effect.provide(TestPlatform)),
+			),
+		),
+	);
+
+	it.effect("refuses a new file when neither bundle has the parent directory", () =>
+		withBundle([["decisions/a.md", module("A")]], (rootA) =>
+			withBundle([["decisions/b.md", module("B")]], (rootB) =>
+				Effect.gen(function* () {
+					const a = entryOf(rootA, "read-write", { name: "a" });
+					const b = entryOf(rootB, "read-write", { name: "b" });
+					assert.strictEqual(
+						yield* reasonOf(documentBundle(projectOf([a, b]), "missing/z.md", "/work")),
+						"--document missing/z.md matches no bundle; name one with --bundle",
 					);
 				}).pipe(Effect.provide(TestPlatform)),
 			),
@@ -241,15 +345,33 @@ describe("documentBundle", () => {
 		),
 	);
 
-	it.effect("refuses a path that leaves the bundle", () =>
+	it.effect("matches no bundle for a path that leaves the bundle when several are acting", () =>
 		withBundle([["decisions/x.md", module("X")]], (rootA) =>
-			Effect.gen(function* () {
-				const a = entryOf(rootA, "read-write", { name: "a" });
-				assert.strictEqual(
-					yield* reasonOf(documentBundle(projectOf([a]), "../escape.md", "/work")),
-					"--document ../escape.md matches no bundle; name one with --bundle",
-				);
-			}).pipe(Effect.provide(TestPlatform)),
+			withBundle([["decisions/y.md", module("Y")]], (rootB) =>
+				Effect.gen(function* () {
+					const a = entryOf(rootA, "read-write", { name: "a" });
+					const b = entryOf(rootB, "read-write", { name: "b" });
+					assert.strictEqual(
+						yield* reasonOf(documentBundle(projectOf([a, b]), "../escape.md", "/work")),
+						"--document ../escape.md matches no bundle; name one with --bundle",
+					);
+				}).pipe(Effect.provide(TestPlatform)),
+			),
+		),
+	);
+
+	it.effect("prints a hostile document path on one clean line", () =>
+		withBundle([["decisions/x.md", module("X")]], (rootA) =>
+			withBundle([["decisions/y.md", module("Y")]], (rootB) =>
+				Effect.gen(function* () {
+					const a = entryOf(rootA, "read-write", { name: "a" });
+					const b = entryOf(rootB, "read-write", { name: "b" });
+					const hostile = `evil\u001b[31m${String.fromCodePoint(0x202e)}\nforged.md`;
+					const reason = yield* reasonOf(documentBundle(projectOf([a, b]), hostile, "/work"));
+					assert.isTrue(isClean(reason));
+					assert.include(reason, "forged");
+				}).pipe(Effect.provide(TestPlatform)),
+			),
 		),
 	);
 
