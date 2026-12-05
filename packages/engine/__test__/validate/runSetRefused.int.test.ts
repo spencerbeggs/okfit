@@ -7,6 +7,7 @@ import { Git } from "@effected/git";
 import { GitHistory } from "@okfit/profiles";
 import { DateTime, Effect, Layer, Option } from "effect";
 import { selectBundles } from "../../src/config/set.js";
+import { plainLine } from "../../src/render/plainLine.js";
 import { diagnosticsOf, runSet } from "../../src/validate/runSet.js";
 import { commit, git, initRepo, withDir } from "../utils/git.js";
 import { TestPlatform } from "../utils/platform.js";
@@ -52,5 +53,36 @@ describe("runSet over a set with a refused checkout", () => {
 				assert.include(findings[0]?.message ?? "", "infra");
 			}).pipe(Effect.provide(platform)),
 		),
+	);
+
+	it.effect(
+		"the finding's text never carries an escape, a line break or a bidi control from the checkout's config",
+		() =>
+			withDir("okfit-runset-refused-text-", (dir) =>
+				Effect.gen(function* () {
+					yield* writeTree(dir, {
+						"okfit.toml":
+							'[bundle]\npath = "okf"\nprofile = "none"\n\n[checkouts.knowledge]\nrepo = "acme/knowledge"\npath = "mounts/knowledge"\nkind = "path"\nbundles = ["infra"]\n',
+						"okf/index.md": "# Index\n",
+						"mounts/knowledge/infra/okfit.toml": '[bundle]\nprofile = "software-project"\n',
+						"mounts/knowledge/infra/index.md": "# Index\n",
+						"mounts/knowledge/infra/decisions/stamped.md": STAMPED,
+					});
+					const repo = join(dir, "mounts", "knowledge");
+					yield* Effect.sync(() => {
+						initRepo(repo);
+						commit(repo, "seed", "2020-01-02T00:00:00Z");
+						git(repo, ["config", "url.a\u001b[31mred\u202Eb.insteadof", "x"]);
+					});
+					const set = yield* setAt(dir);
+					const bundles = yield* selectBundles(set, Option.none());
+					const out = yield* runSet({ set, bundles, now });
+					const message = diagnosticsOf(getEntry(out.runs, "infra"))[0]?.message ?? "";
+					assert.include(message, "red", "control: the refused key is named");
+					assert.strictEqual(message, plainLine(message), "already one plain line");
+					assert.notInclude(message, "\u001b");
+					assert.notInclude(message, "\u202e");
+				}).pipe(Effect.provide(platform)),
+			),
 	);
 });

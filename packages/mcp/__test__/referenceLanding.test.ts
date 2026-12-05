@@ -49,4 +49,12 @@ describe("bundleAtRoot, a reference root whose repository is not present here", 
 		assert.isNull(bundleAtRoot(POSIX, outside, root("infra")));
 		assert.isNull(bundleAtRoot(POSIX, outside, root("../elsewhere/infra")));
 	});
+
+	it("treats a directory named ..foo as inside the checkout, and another drive as outside", () => {
+		const dotted = setAt("/p/mounts/knowledge", "/p/mounts/knowledge/..foo/infra");
+		assert.strictEqual(bundleAtRoot(POSIX, dotted, root("..foo/infra")), "infra");
+		const drives = setAt("C:\\p\\knowledge", "D:\\p\\knowledge\\infra");
+		assert.isNull(bundleAtRoot(WIN32, drives, root("infra")));
+		assert.isNull(bundleAtRoot(POSIX, setAt("/p/k", "/p/k"), root("")));
+	});
 });

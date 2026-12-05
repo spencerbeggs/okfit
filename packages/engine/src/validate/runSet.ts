@@ -9,6 +9,7 @@ import type { Digest } from "effect/crypto";
 import { localTrackedFindings } from "../config/localTracked.js";
 import { repositoryTrustFor } from "../config/repositoryTrust.js";
 import type { BundleEntry, BundleSet } from "../config/set.js";
+import { plainLine } from "../render/plainLine.js";
 import { loadSet, referenceContextFor } from "./references.js";
 import type { RunResult } from "./run.js";
 import { run } from "./run.js";
@@ -127,7 +128,8 @@ export const runSet = (
 									file: "",
 									code: "bundle-config-invalid",
 									severity,
-									message: `bundle "${entry.name}" was not validated: ${ran.message}`,
+									// The refused key names come from the checkout's own git config: one plain line, like every text from another repository.
+									message: plainLine(`bundle "${entry.name}" was not validated: ${ran.message}`),
 								}),
 							];
 				runs.push({ entry: { ...entry, issues: [...entry.issues, ...finding] }, result: Option.none() });
