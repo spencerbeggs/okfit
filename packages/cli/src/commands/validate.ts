@@ -266,20 +266,19 @@ export const validateCommand = Command.make(
 										fixRuns.map((run) => ({ name: run.entry.name, bundle: run.bundle })),
 										cwd,
 									);
-						const bundles = new Map(fixRuns.map((run) => [run.entry.name, run.bundle]));
+						// Each job carries its own loaded bundle and files, so a write can never run with another bundle's.
+						const jobs = fixRuns.flatMap((run) =>
+							writable.includes(run.entry) && (scopes === undefined || scopes.has(run.entry.name))
+								? [{ ...run.entry, loaded: run.bundle, files: scopes?.get(run.entry.name) }]
+								: [],
+						);
 						const done: Array<{ readonly bundle: string; readonly fixes: BundleFixes }> = [];
 						yield* perBundle({
 							set,
-							entries: writable.filter((entry) => scopes === undefined || scopes.has(entry.name)),
+							entries: jobs,
 							// A JSON document is all of stdout, so no heading goes there.
 							grouped: !json,
-							run: (entry) => {
-								const files = scopes?.get(entry.name);
-								const bundle = bundles.get(entry.name);
-								return bundle === undefined
-									? Effect.die(new Error(`no loaded bundle for ${entry.name}`))
-									: fixOne(entry, bundle, files === undefined ? undefined : [...files]);
-							},
+							run: (job) => fixOne(job, job.loaded, job.files === undefined ? undefined : [...job.files]),
 							print: (entry, one) =>
 								Effect.andThen(
 									Effect.sync(() => done.push({ bundle: entry.name, fixes: one })),
