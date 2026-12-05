@@ -879,4 +879,37 @@ describe.skipIf(!ptyAvailable)("the verify pickers over several bundles", () => 
 		},
 		TIMEOUT,
 	);
+
+	it(
+		"stale --verify reports every bundle and re-verifies a stale concept in each, rolling stale_after in both",
+		async () => {
+			const stale = (title: string) =>
+				`---\ntype: Note\ntitle: ${title}\nstale_after: 2026-01-01T00:00:00Z\n---\n\n# ${title}\n`;
+			const { sandbox, env } = await twoBundleSandbox({ "okf/old.md": stale("Old"), "team/older.md": stale("Older") });
+			try {
+				const run = await runPty(["stale", "--verify", "--human"], {
+					cwd: sandbox.cwd,
+					env,
+					steps: [
+						{ waitFor: "Re-verify which stale concepts?", send: KEYS.space },
+						{ waitFor: /→ ◉ old/, send: KEYS.down },
+						{ waitFor: /→ ◯ older/, send: KEYS.space },
+						{ waitFor: /→ ◉ older/, send: KEYS.enter },
+						{ waitFor: /Attest 2 concept\(s\) in 2 bundle\(s\)\?/, send: KEYS.enter },
+					],
+				});
+				assert.strictEqual(run.exitCode, 0, run.output);
+				assert.include(run.output, "bundle okf (okf)");
+				assert.include(run.output, "bundle team (team)");
+				for (const file of ["okf/old.md", "team/older.md"]) {
+					const text = await readFile(join(sandbox.cwd, file), "utf8");
+					assert.include(text, "human:ada", file);
+					assert.notInclude(text, "stale_after: 2026-01-01T00:00:00Z", file);
+				}
+			} finally {
+				await removeSandbox(sandbox);
+			}
+		},
+		TIMEOUT,
+	);
 });

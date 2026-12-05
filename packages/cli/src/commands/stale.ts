@@ -21,7 +21,6 @@ import {
 	printSources,
 	resolveSet,
 	setLevel,
-	soleBundle,
 	unavailableLines,
 } from "../internal/bundle-set.js";
 import { Format, withFormat } from "../internal/format.js";
@@ -99,10 +98,8 @@ export const staleCommand = Command.make(
 				// The set's own findings (a checkout whose bundles could not be resolved) count toward stale's exit.
 				const setFindings = setLevel(project, cwd, yield* Path.Path);
 				if (setFindings.code > 0) yield* CliExit.set(setFindings.code);
-				// `--verify` writes, so it acts on one bundle; the report alone runs over every present bundle selected.
-				const verifyEntry = input.verify ? yield* soleBundle(project, "stale --verify", cwd) : undefined;
 				const { set } = project;
-				const entries = verifyEntry === undefined ? project.selected : [verifyEntry];
+				const entries = project.selected;
 
 				const ran: Array<{ readonly entry: BundleEntry; readonly result: StaleRunResult }> = [];
 				for (const entry of entries) {
@@ -160,13 +157,11 @@ export const staleCommand = Command.make(
 						),
 					);
 				}
-				if (verifyEntry !== undefined) {
+				if (input.verify && ran.length > 0) {
 					yield* reverifyStale({
 						set,
-						bundleRoot: verifyEntry.root,
-						projectRoot: verifyEntry.projectRoot,
-						config: verifyEntry.config,
-						entry: verifyEntry,
+						// The bundles the report just covered and could read, each written (or refused) on its own.
+						entries: ran.map(({ entry }) => entry),
 						now,
 						// Whole seconds: the attestation `at` is written without fractional digits, like every other `at`.
 						at: DateTime.startOf(now, "second"),

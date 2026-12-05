@@ -38,9 +38,14 @@ skips it), on every present bundle by default and on one with `--bundle <name>`.
 it always printed (pinned by `__test__/e2e/single-bundle-output.snapshot.json`); the JSON envelopes only gain keys
 (`bundles`, `config_sources`, `checkouts` on `context` only when the config declares some, `bundle`, `cross_edges`, `by_bundle`). Writes go through the engine's access guard: a run
 over every bundle skips a read-only one with a note on stderr, a run that names one (or a file in it) is refused, exit
-`64`, as are an unknown `--bundle` and a bundle set that cannot exist. `verify`, `mv`, `validate --fix`, `stale --verify`,
-batch `verify` and `sync --publication` act on one bundle and need `--bundle` when several are present and the target
-does not name one; `stale` alone reports over every present bundle. Every helper here that leads to a write takes a
+`64`, as are an unknown `--bundle` and a bundle set that cannot exist. `mv`, `validate --fix` and `sync --publication`
+act on one bundle and need `--bundle` when several are present and the target does not name one. Bare `verify`, batch
+`verify` (`--all`, `--type`) and `stale --verify` act on every present bundle they may write (`actingBundles`), each
+through the engine's one-bundle writer: the engine's `planVerifySet` says per bundle who the user is and whether it
+refuses them, a refused bundle is a line (and its exit code), never a stop, and `commands/verify-set.ts` holds the shared
+flow (`planFor`, `verifyPicked`, `verifyBatched`). With one acting bundle they behave exactly as before, so a writer's
+failure is the program's failure; with several, `internal/per-bundle.ts` heads each bundle and keeps going after one
+fails. JSON: one bundle is today's object, several are an array of batch envelopes, each with `bundle`. Every helper here that leads to a write takes a
 required `entry` (the engine's own options leave it optional). `config-local-tracked` comes from the engine's `runSet`.
 
 Exit codes: `0` clean, `1` lint/profile errors, `2` conformance errors, `3`
@@ -94,8 +99,11 @@ src/
                                     under a heading per Ready bundle (none for one Ready bundle and no Refused one); a
                                     Refused bundle is a pinned line (render/verify.ts#refusalLine), never a row; a Confirm
                                     with one promote-drafts toggle; resolves PickedConcepts (the bundles with a selection). With no
-                                    footer line and no drifted row it mounts the kit's stock MultiSelect.screen.
-                                    readyPlan wraps one entry's rows in a plan for the commands not yet over the set
+                                    footer line and no drifted row it mounts the kit's stock MultiSelect.screen
+    verify-set.ts               -- planFor (the plan a no-target run draws from: a lone bundle is planned as a dry run and its typed
+                                    failure surfaces as it always did), verifyPicked (pick, then runVerifyIds per picked bundle through
+                                    perBundle, refusal codes set here), verifyBatched (--all/--type: one runVerifyBatch per Ready bundle,
+                                    a refusal skipped with refusalLine and its code, JSON array for several bundles)
     verify-preview.tsx          -- PickerPreviewScreen/previewScreen: the picker list (MultiSelect's reducer and
                                     keys over Viewport) with the pinned footer lines, and, when a row is drifted, the
                                     highlighted row's diff preview (DocView) beside it (the previews of every Ready bundle are read before the first

@@ -1,10 +1,9 @@
 import { assert, describe, it } from "@effect/vitest";
-import { CliEnv, CliLinks } from "@effected/cli-kit";
+import { CliEnv, CliExit, CliLinks } from "@effected/cli-kit";
 import { CliUiTest } from "@effected/cli-kit/ui/testing";
 import { DateTime, Effect, Exit, Fiber, Layer, Option } from "effect";
 import { reverifyStale } from "../../src/commands/stale-verify.js";
-import { entryOf } from "../utils/entry.js";
-import { config, platform, read, setOf, withBundle } from "../utils/picker.js";
+import { bundleEntry, platform, read, setOf, withBundle } from "../utils/picker.js";
 
 const NOW = DateTime.makeUnsafe("2026-10-09T00:00:00Z");
 
@@ -19,21 +18,20 @@ const FILES: ReadonlyArray<readonly [string, string]> = [
 const start = (root: string, dryRun = false, access: "read" | "read-write" = "read-write") =>
 	Effect.gen(function* () {
 		const session = yield* CliUiTest.session({ interactive: true });
-		const entry = entryOf(root, access);
+		const entry = bundleEntry(root, "kb", access);
 		const fiber = yield* Effect.forkScoped(
 			reverifyStale({
 				set: setOf([entry]),
-				bundleRoot: root,
-				projectRoot: root,
-				config,
-				entry,
+				entries: [entry],
 				now: NOW,
 				at: NOW,
 				dryRun,
 			}).pipe(
 				Effect.provide(session.layer),
 				Effect.provide(platform),
-				Effect.provide(Layer.mergeAll(CliEnv.layerTest({ audience: "agent" }), CliLinks.layerTest("off"))),
+				Effect.provide(
+					Layer.mergeAll(CliEnv.layerTest({ audience: "agent" }), CliLinks.layerTest("off"), CliExit.layer),
+				),
 			),
 		);
 		return { session, fiber };
