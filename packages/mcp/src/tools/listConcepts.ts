@@ -58,8 +58,11 @@ const unknown = (kind: "type" | "tag", requested: string, valid: ReadonlyArray<s
  * declared key that holds none of those characters is its own cleaned name, and a request that matches nothing is
  * left as it is for the engine to refuse.
  */
-const declaredKey = (declared: Readonly<Record<string, unknown>> | undefined, requested: string): string =>
-	Object.keys(declared ?? {}).find((key) => withoutUnsafe(key) === requested) ?? requested;
+const declaredKey = (declared: Readonly<Record<string, unknown>> | undefined, requested: string): string => {
+	const keys = Object.keys(declared ?? {});
+	// A declared name that is exactly the request wins over an earlier one that only cleans to it.
+	return keys.includes(requested) ? requested : (keys.find((key) => withoutUnsafe(key) === requested) ?? requested);
+};
 
 /** @public */
 export const handleListConcepts = (projectRoot: string, params: ListConceptsParams) =>
