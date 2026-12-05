@@ -93,11 +93,13 @@ src/
                                     planVerifySet): one MultiSelect row per candidate, keyed by bundle name + id, grouped
                                     under a heading per Ready bundle (none for one Ready bundle and no Refused one); a
                                     Refused bundle is a pinned line (render/verify.ts#refusalLine), never a row; a Confirm
-                                    with one promote-drafts toggle; resolves PickedConcepts (the bundles with a selection).
+                                    with one promote-drafts toggle; resolves PickedConcepts (the bundles with a selection). With no
+                                    footer line and no drifted row it mounts the kit's stock MultiSelect.screen.
                                     readyPlan wraps one entry's rows in a plan for the commands not yet over the set
     verify-preview.tsx          -- PickerPreviewScreen/previewScreen: the picker list (MultiSelect's reducer and
                                     keys over Viewport) with the pinned footer lines, and, when a row is drifted, the
-                                    highlighted row's diff preview (DocView) beside it; loaded
+                                    highlighted row's diff preview (DocView) beside it (the previews of every Ready bundle are read before the first
+                                    frame, since a lazy load needs live plumbing the screen does not have); loaded
                                     through CliUi.lazy so React/Ink load only when it mounts; the only .tsx
                                     module (tsconfig sets jsx react-jsx)
     sync.ts                     -- syncCommand: flags/argument, the full handler

@@ -289,7 +289,7 @@ export const verifyCommand = Command.make(
 					// plain 64 whatever state the bundle or git identity is in.
 					if (!(yield* CliInteractive)) return yield* new VerifySelectionError({ reason: "no-selection" });
 					const picked = yield* pickConcepts(
-						{ set: project.set, at, now },
+						{ set: project.set },
 						{
 							plan: readyPlan(
 								entry,
