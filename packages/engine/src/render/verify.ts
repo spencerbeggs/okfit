@@ -78,7 +78,7 @@ export const verifyEnvelope = (input: {
  * A run over several bundles prints one envelope per bundle: `bundle` names it,
  * and a bundle that refused the user carries `refused` (its `reason` and one
  * plain `message`), empty `concepts` and `skipped`, no `verified_by` or
- * `verified_at` (it never resolved them), and that bundle's own `exit_code`.
+ * `verified_at` (it never resolved them), and a decoded envelope holds either `refused` or both of those, and that bundle's own `exit_code`.
  *
  * @public
  */
@@ -114,7 +114,13 @@ export const VerifyBatchEnvelope = Schema.Struct({
 	),
 	dry_run: Schema.Boolean,
 	exit_code: Schema.Number,
-});
+}).check(
+	Schema.makeFilter(
+		(envelope) =>
+			envelope.refused !== undefined || (envelope.verified_by !== undefined && envelope.verified_at !== undefined),
+		{ expected: "a `refused` object, or both `verified_by` and `verified_at`" },
+	),
+);
 /** @public */
 export type VerifyBatchEnvelope = typeof VerifyBatchEnvelope.Type;
 
@@ -146,8 +152,7 @@ export const verifyBatchEnvelope = (input: {
 	engine_version: ENGINE_VERSION,
 	distribution: input.distribution ?? null,
 	...(input.bundle === undefined ? {} : { bundle: input.bundle }),
-	verified_by: input.by,
-	verified_at: input.at,
+	...(input.refused === undefined ? { verified_by: input.by, verified_at: input.at } : {}),
 	concepts: input.refused === undefined ? input.concepts : [],
 	skipped: input.refused === undefined ? input.skipped.map(({ id, reason }) => ({ id, reason })) : [],
 	...(input.refused === undefined ? {} : { refused: { reason: input.refused.reason, message: input.refused.message } }),

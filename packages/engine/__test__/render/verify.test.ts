@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import { Effect, Schema } from "effect";
+import { Effect, Exit, Schema } from "effect";
 import {
 	VerifyBatchEnvelope,
 	VerifyEnvelope,
@@ -224,6 +224,33 @@ describe("batch envelope over several bundles", () => {
 			assert.deepStrictEqual(built.skipped, []);
 			assert.deepStrictEqual(built.refused, { reason: "read-only", message: "docs is read-only" });
 			assert.strictEqual(built.exit_code, 64);
+			assert.isFalse("verified_by" in built);
+			assert.isFalse("verified_at" in built);
+		}),
+	);
+
+	it.effect("the schema accepts each valid shape and rejects the others", () =>
+		Effect.sync(() => {
+			const base = {
+				schema: 1 as const,
+				okfit_version: "0.1.0",
+				engine_version: "0.1.0",
+				distribution: null,
+				concepts: [],
+				skipped: [],
+				dry_run: false,
+				exit_code: 0,
+			};
+			const refused = { reason: "unreadable", message: "m" };
+			const decode = Schema.decodeUnknownExit(VerifyBatchEnvelope);
+			const ok = (value: unknown) => assert.isTrue(Exit.isSuccess(decode(value)));
+			const bad = (value: unknown) => assert.isTrue(Exit.isFailure(decode(value)));
+			ok({ ...base, verified_by: "human:ada", verified_at: "2026-09-16T12:00:00Z" });
+			ok({ ...base, refused });
+			bad(base);
+			bad({ ...base, verified_by: "human:ada" });
+			bad({ ...base, refused: { reason: "nope", message: "m" } });
+			bad({ ...base, refused, exit_code: "64" });
 		}),
 	);
 
