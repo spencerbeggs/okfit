@@ -249,6 +249,10 @@ describe("batch envelope over several bundles", () => {
 			ok({ ...base, refused });
 			bad(base);
 			bad({ ...base, verified_by: "human:ada" });
+			bad({ ...base, verified_at: "2026-09-16T12:00:00Z" });
+			bad({ ...base, refused, verified_by: "human:ada" });
+			bad({ ...base, refused, verified_at: "2026-09-16T12:00:00Z" });
+			bad({ ...base, refused, verified_by: "human:ada", verified_at: "2026-09-16T12:00:00Z" });
 			bad({ ...base, refused: { reason: "nope", message: "m" } });
 			bad({ ...base, refused, exit_code: "64" });
 		}),
