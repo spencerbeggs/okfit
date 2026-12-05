@@ -164,7 +164,8 @@ const screenPrompt = (input: {
  *
  * @remarks
  * With one `Ready` bundle and no `Refused` one this is the one-bundle picker: sections by type, no bundle heading.
- * Otherwise each `Ready` bundle's sections are titled `<type> · <bundle heading>  (verifying as <by>)`, and a bundle
+ * Otherwise each section is titled by its type and carries its bundle as the kit's `group` (the bundle's heading and the
+ * identity it will attest as), which the kit draws above that bundle's sections; and a bundle
  * that refuses the user, or has nothing to offer, is one line pinned under the list (refusals first): it has no rows,
  * so it cannot be focused or selected. When the terminal is too short for every pinned line, the cut refusal lines
  * (read from the kit's `onFooterDrawn`) are printed to stderr once the list closes, whether it was confirmed or
