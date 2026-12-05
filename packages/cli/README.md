@@ -527,7 +527,13 @@ down to the JSON bytes.
   read) appears in the footer, never as a row. The drift preview shows invisible, bidi and
   control characters as `<U+XXXX>` markers instead of hiding them. A read-only bundle you
   name with `--bundle`, or the only one, is a usage error (exit `64`) before the picker
-  opens; among several it is skipped with a note on stderr. With `--format json`, one
+  opens; among several, `--all` and `--type` skip it with a note on stderr, and the picker
+  shows it as a footer line (only the footer lines the screen had to cut are printed to stderr
+  when it closes). With `--type`, a bundle that does not declare the type is skipped with
+  `note: skipped bundle "<name>": type "<T>" is not declared`, and it is exit `64` only when none
+  declares it. A lone read-only bundle is `64`; several read-only bundles are skipped with exit
+  `0`. Ctrl-C between bundles leaves the earlier bundles written and the later ones untouched
+  (exit `130`), and the picker attests a concept as it is when written, not as previewed. With `--format json`, one
   bundle prints the usual `VerifyBatchEnvelope`; several print an array with one envelope
   per bundle, each naming its `bundle`, and a bundle that refused or failed carries
   `refused` (`reason`, `message`) in place of `verified_by` and `verified_at`, with its own
@@ -541,15 +547,17 @@ down to the JSON bytes.
   else the one bundle where the file exists, else the one where its directory exists;
   otherwise it is exit `64` asking for `--bundle`.
 - `query browse` opens one browser over every bundle; a neighbour in another bundle shows
-  as `<bundle>: <id>` and Enter follows it.
+  as `<bundle>: <id>` and Enter follows it when that bundle is browsed; otherwise it is drawn dim
+  and nothing happens.
 - `sync --publication <id>` acts on the bundle that holds the id as a Publication, and
   resolves the publication's render sources inside that bundle only. Several holders are
   exit `64` asking for `--bundle`.
 - An id several bundles hold (`verify <ids>`, `query get`, `query neighbors`) is exit `64`
   asking for `--bundle`; `mv` acts on the bundle its target lies in.
 
-The exit code is the highest across bundles. Stdout holds results; a skipped or refused
-bundle is one line on stderr.
+The exit code is the highest across bundles. Stdout holds results; in text output a skipped
+or refused bundle is one line on stderr (`--format json` carries a refused bundle as an
+envelope on stdout).
 
 ## Config discovery
 

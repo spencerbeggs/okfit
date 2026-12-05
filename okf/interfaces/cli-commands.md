@@ -7,7 +7,7 @@ resource: ../../packages/cli/README.md
 status: stable
 generated:
   by: okfit/claude-code
-  at: 2026-12-05T22:37:45Z
+  at: 2026-12-05T23:00:33Z
 tags:
   - architecture
 verified:
@@ -65,7 +65,7 @@ verified:
     at: 2026-12-04T01:38:39Z
 x-okfit-integrity:
   generated:
-    body: 05590b6ca390c6d0
+    body: 218a48e795c96579
   verified:
     by: human:spencer
     at: 2026-12-04T01:38:39Z
@@ -455,16 +455,24 @@ and never stops the others. The writes are the one-bundle writers, run once per 
   A read-only bundle that is named, or is the only one, is refused with exit `64` before
   the screen opens. If every bundle refuses, no screen opens, the refusal lines print and
   the exit is the highest refusal code.
-- *Batch.* Each accepting bundle runs the batch writer in set order. A bundle that
+- *Batch.* With `--type`, a bundle whose config does not declare a named type is skipped with
+  `note: skipped bundle "<name>": type "<T>" is not declared` on stderr (no JSON envelope) and the
+  rest are acted on; it is exit `64` only when no acting bundle declares it, and one bundle (or
+  `--bundle`) keeps the one-bundle message and `64`. Each accepting bundle runs the batch writer in set order. A bundle that
   refuses is skipped: a read-only one with the `note: skipped bundle` line, any other
   with one `<bundle>  cannot verify: <message>` line, both on stderr; a bundle whose
-  writer fails after the plan accepted it is reported on stderr under its heading, and
+  writer fails after the plan accepted it is reported on stderr under its heading (its JSON envelope's
+  `refused.reason` is `unreadable` when the bundle could not be loaded, `failed` when its write failed), and
   the later bundles still run. Each written bundle's result is printed on stdout under its
   heading when the run covers several. Not-mounted bundles are lines on stdout in human
-  output and absent from JSON.
+  output when the run acts on several bundles (a run over one bundle prints none) and absent from JSON.
 - *Exit code.* The highest code of any bundle. A read-only skip is `0`; a refusal carries
   the code its failure carries (`3` for an unresolved identity or an unreadable bundle,
-  `64` for a usage-tier failure).
+  `64` for a usage-tier failure). A lone read-only bundle is `64` (refused before the picker
+  opens), while several read-only bundles are skipped and the run exits `0`: read-only is a
+  declared state, not a failure. Ctrl-C between bundles leaves the earlier bundles written and
+  the later ones untouched, and exits `130`. The picker attests a concept's content as it is when
+  written, not as it was previewed (a follow-up will carry the previewed digest).
 - *JSON* (`--format json`, batch only; the picker needs a terminal). One present bundle
   prints the bare `VerifyBatchEnvelope` it always did. Several print one array with an
   envelope per bundle in set order, once, at the end. Each names its `bundle`. A bundle
@@ -509,7 +517,8 @@ exits `130`. It needs a terminal: when the run is not interactive it exits
 list/get/neighbors"). Bare `okfit query` opens the browser on a terminal
 and otherwise prints help. With several bundles the rows are grouped under each bundle's
 heading and a row is a bundle and an id, the detail header names the bundle, and a neighbour
-that lies in another bundle shows as `<bundle>: <id>` and Enter follows it. Read-only
+that lies in another bundle shows as `<bundle>: <id>` and Enter follows it when that bundle is
+browsed (otherwise it is drawn dim and nothing happens). Read-only
 bundles are browsed too. A bundle that is not mounted or invalid is a line on stdout; a
 bundle that cannot be read is skipped with `note: could not read bundle "<name>"` on
 stderr before the screen opens, and when none can be read the failure is the one a

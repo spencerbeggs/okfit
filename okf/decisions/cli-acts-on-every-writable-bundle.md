@@ -8,7 +8,7 @@ tags:
 status: draft
 generated:
   by: okfit/claude-code
-  at: 2026-12-05T22:37:45Z
+  at: 2026-12-05T23:00:33Z
 sources:
   - resource: ../../packages/engine/src/verify/plan.ts
     title: planVerifySet, the per-bundle plan of a verify run.
@@ -20,7 +20,7 @@ sources:
     title: planFor, verifyPicked and verifyBatched.
 x-okfit-integrity:
   generated:
-    body: df7ceb3bee2c919d
+    body: 302f48a3ac9d53ad
 ---
 
 # A CLI command with no target acts on every bundle it may act on, and refuses before anything interactive
@@ -64,8 +64,9 @@ one-bundle ones.
 
 **Refuse before anything interactive.** A read-only bundle that is named, or is the only
 bundle, is refused with exit `64` before the picker opens, so a person never fills in a
-screen that cannot be written. Among several bundles a refused bundle is a line in the
-picker's footer (and on stderr once the picker closes), never a row.
+screen that cannot be written. Among several bundles, in the picker a refused bundle is a
+footer line, never a row, and only the footer lines the screen had to cut are printed to
+stderr when it closes; "skipped with a note on stderr" is the batch (`--all`, `--type`).
 
 **Stdout is for results.** A bundle skipped as read-only or refused by the plan is one
 line on stderr and nothing on stdout; a bundle written is introduced by its heading on
@@ -110,6 +111,17 @@ ask for `--bundle`, because the id alone does not say which bundle is meant.
 - `sync --publication` resolves a publication's render sources only inside the bundle
   that holds it, so a source in another bundle fails as not found.
 - The picker reads the drift previews of every `Ready` bundle before its first frame.
+- `verify --type <T>` over several bundles skips a bundle whose config does not declare
+  `T` with one `note: skipped bundle "<name>": type "<T>" is not declared` line on stderr
+  (and no JSON envelope), acts on the others and exits by them; it is a usage error (`64`)
+  only when no acting bundle declares `T`. One bundle, or `--bundle`, keeps the one-bundle
+  message and `64`.
+- Ctrl-C between bundles leaves the earlier bundles written and the later ones untouched,
+  and exits `130`.
+- The picker attests a concept's content as it is when written, not as it was previewed;
+  a follow-up will carry the previewed digest into the write.
+- A lone read-only bundle is a usage error (`64`), while several read-only bundles are
+  skipped and the run exits `0`: read-only is a declared state, not a failure.
 
 See [okfit CLI](../interfaces/cli-commands.md) for the behaviour per command and
 [Some commands still need one bundle](../limitations/one-bundle-commands.md) for what

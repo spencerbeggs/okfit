@@ -42,7 +42,9 @@ over every bundle skips a read-only one with a note on stderr, a run that names 
 `64`, as are an unknown `--bundle` and a bundle set that cannot exist. `mv` acts on the one bundle its target lies in; `sync --publication <id>` finds the bundle that holds the id as a
 Publication (`publicationHolder`: one holder is used, several are a usage error naming them and asking for `--bundle`,
 a read-only holder is refused unless `--dry-run`). An id several bundles hold needs `--bundle` wherever it is a target. `validate --fix`
-fixes every bundle in its scope, each through `applyMigrationFixes`. The scope is first computed from the positional
+fixes every bundle in its scope, each through `applyMigrationFixes`; it takes the several-bundle form (`by_bundle`) by how
+many present bundles the run acts on, so a present bundle that did not load (a checkout whose git config okfit will not run
+git under) is a `failed` entry there (exit_code 2) instead of the run becoming a one-bundle run. The scope is first computed from the positional
 targets (`targetScopes` in `internal/bundle-set.ts`): a bundle that holds none of them is not fixed and gets no note; with
 no target every bundle that loaded is in scope. Of those, a read-only one is skipped with its `printSkipped` note and is
 still validated, except under `--dry-run`, which plans every in-scope bundle, read-only ones included, with no note (the
@@ -74,10 +76,18 @@ any bundle (`CliExit` keeps the maximum). `planFor` for one bundle loads once, s
 typed failure; the read-only guard (`assertWritable`, skipped under `--dry-run`) then refuses BEFORE a picker opens, for a
 `--bundle`-named or lone read-only bundle (`64`); the batch paths keep `64` for a named read-only bundle and skip an
 unnamed one. `stale --verify` over a set with no readable bundle is the `actingBundles` usage error, as before.
+A run that acts on one bundle prints no not-mounted or invalid line for the set's other bundles (as before several bundles
+existed), and bare `verify` decides interactivity before printing anything, so a non-interactive run is the 64 alone; with
+several acting bundles `printUnavailable` prints them on stdout (text output only). `verify --type <T>` over several bundles
+skips (`declaringBundles` in `verify-set.ts`) a bundle whose config does not declare `T` with `note: skipped bundle "<name>":
+type "<T>" is not declared` on stderr and no JSON envelope, acts on the rest, and is a usage error (64) only when none
+declares it; one bundle or `--bundle` keeps the engine's message and 64.
 JSON: one present bundle is today's bare object (no `bundle` key), several are an array of batch envelopes in plan
 order, each with `bundle`; a not-mounted bundle is absent from the JSON (it is a human-mode line only); a several-bundle
-JSON run prints once, at the end. A writer failure after the plan is a refused envelope with reason `"failed"` (the
-envelope's own literal; the plan's `VerifyRefusalReason` is unchanged) and the bundle's own `exit_code`. Failure text that
+JSON run prints once, at the end. A writer failure after the plan is a refused envelope and the bundle's own `exit_code`, with reason `"unreadable"` when the
+bundle could not be loaded and `"failed"` (the envelope's own literal) when its write failed (the engine's
+`writerFailureReason`); its message is `failureMessage` (the kit's `ErrorText.describe`, cleaned), the one builder
+`validate --fix`'s `by_bundle.failed.message` uses too. Failure text that
 can carry untrusted data goes through `oneLine` in `renderFailure`/`printSkipped`; the engine's `failureExitCode` is the
 one exit-code reader. Every helper here that leads to a write takes a
 required `entry` (the engine's own options leave it optional). `config-local-tracked` comes from the engine's `runSet`.
