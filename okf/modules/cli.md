@@ -13,6 +13,13 @@ generated:
 x-okfit-integrity:
   generated:
     body: c849f055914c38ec
+  verified:
+    by: human:spencer
+    at: 2026-12-05T23:43:49Z
+    content: c469867066e780e0
+verified:
+  - by: human:spencer
+    at: 2026-12-05T23:43:49Z
 ---
 
 # CLI

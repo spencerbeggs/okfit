@@ -5,7 +5,7 @@ description: "verify, stale --verify, validate --fix and --document, query brows
 tags:
   - architecture
   - dx
-status: draft
+status: stable
 generated:
   by: okfit/claude-code
   at: 2026-12-05T23:33:28Z
@@ -21,6 +21,13 @@ sources:
 x-okfit-integrity:
   generated:
     body: bd7037fe7ce41d87
+  verified:
+    by: human:spencer
+    at: 2026-12-05T23:43:57Z
+    content: c7a60160e9381520
+verified:
+  - by: human:spencer
+    at: 2026-12-05T23:43:57Z
 ---
 
 # A CLI command with no target acts on every bundle it may act on, and refuses before anything interactive

@@ -13,6 +13,13 @@ generated:
 x-okfit-integrity:
   generated:
     body: d309f566dd70f212
+  verified:
+    by: human:spencer
+    at: 2026-12-05T23:43:50Z
+    content: c2b15b42337f457f
+verified:
+  - by: human:spencer
+    at: 2026-12-05T23:43:50Z
 ---
 
 # Engine
