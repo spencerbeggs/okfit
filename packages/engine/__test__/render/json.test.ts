@@ -310,6 +310,31 @@ describe("jsonError", () => {
 			assert.deepStrictEqual((severalWire as { fixes: { by_bundle: unknown } }).fixes.by_bundle, perBundle.by_bundle);
 			// a run over one bundle has no `by_bundle` on the wire
 			assert.isFalse(Object.hasOwn((wire as { fixes: object }).fixes, "by_bundle"));
+
+			// a bundle whose write failed, and one skipped as read-only, are entries too; the items of the concatenated
+			// keys name their bundle
+			const empty = { applied: [], refused: [], drifts: [], dry_run: false };
+			const withFailures = {
+				applied: [{ bundle: "kit", path: "index.md", fixes: ["okf-version" as const] }],
+				refused: [{ bundle: "kit", file: "a.md", code: "root-relative-path" as const, reason: "x" }],
+				drifts: [],
+				dry_run: false,
+				by_bundle: [
+					{ bundle: "kit", ...empty, failed: { message: "disk full", exit_code: 3, written: ["sub1/x.md"] } },
+					{ bundle: "patterns", ...empty, skipped: "read-only" as const },
+				],
+			};
+			const failedBuilt = json({ ...base, fixes: withFailures });
+			const failedWire: unknown = JSON.parse(JSON.stringify(Schema.encodeSync(JsonEnvelope)(failedBuilt)));
+			assert.deepStrictEqual(Schema.decodeUnknownSync(JsonEnvelope)(failedWire), failedBuilt);
+			assert.deepStrictEqual((failedWire as { fixes: { by_bundle: unknown } }).fixes.by_bundle, withFailures.by_bundle);
+			// control: an unknown skip reason is not an entry
+			assert.throws(() =>
+				Schema.decodeUnknownSync(JsonEnvelope)({
+					...(failedWire as object),
+					fixes: { ...empty, by_bundle: [{ bundle: "kit", ...empty, skipped: "elsewhere" }] },
+				}),
+			);
 		}),
 	);
 });
