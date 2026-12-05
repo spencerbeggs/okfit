@@ -70,7 +70,7 @@ src/
     bundleRefusal.ts           -- the selection refusals as data (BundleRequired, UnknownBundle, BundleNotMounted,
                                    BundleInvalid, NoBundles, ConflictingInputs): an `ok: false` envelope member
                                    of a tool's `success`, never `isError`
-    bundleList.ts              -- bundleList: the engine's describeBundle and runContextSet rows, each present bundle loaded on its own; DESCRIPTION_CAP
+    bundleList.ts              -- bundleList: the engine's describeBundle and runContextSet rows, each present bundle loaded on its own
     conceptRegistry.ts         -- ConceptRegistry and conceptRegistryLayer (@public: the toolkit and ConceptResources must share one
                                    instance, which ServerLayer wires): the concept resources registered so far and `reconcile`, the one way
                                    to add more (a lock around the check and the registration, a growing set; Effect's server cannot remove one)

@@ -291,6 +291,7 @@ export const makeRevalidatePublisher = (
 		const clear = (root: string): Effect.Effect<void> => {
 			const uris = remembered.get(root);
 			remembered.delete(root);
+			refusedRoots.delete(root);
 			for (const uri of uris ?? []) sentWithBom.delete(uri);
 			// URIs last sent as [] are not in `remembered`; drop every entry under the root so none leak.
 			for (const uri of [...sentWithBom.keys()]) {

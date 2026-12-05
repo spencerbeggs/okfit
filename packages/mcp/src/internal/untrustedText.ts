@@ -1,24 +1,9 @@
 import { ToolFailure } from "@effected/mcp-kit";
-import { UNTRUSTED_LINE_CAP, cappedLine, plainLine, untrustedLine, withoutUnsafe } from "@okfit/engine";
+import { cappedLine, plainLine, untrustedLine, withoutUnsafe } from "@okfit/engine";
 
 /**
- * The longest piece of text from a bundle's files an answer carries (`purpose`, `description`, an issue or an error
- * message); a longer one is cut and ends with `…`.
- *
- * @internal
- */
-export const DESCRIPTION_CAP = UNTRUSTED_LINE_CAP;
-
-const capped = cappedLine;
-
-/**
- * Text that originates in a bundle's files, as one plain line for an answer: the engine's `untrustedLine`.
- *
- * @internal
- */
-/**
- * A name or path from a bundle's files, as an agent can pass it back: the engine's `withoutUnsafe`. Use it for a
- * `file`, an id or a path; use {@link untrustedLine} for prose.
+ * The engine's `untrustedLine` (prose from a bundle's files as one plain line) and `withoutUnsafe` (a name or path as
+ * an agent can pass it back: use it for a `file`, an id or a path, and `untrustedLine` for prose).
  *
  * @internal
  */
@@ -32,7 +17,7 @@ export { untrustedLine, withoutUnsafe };
  *
  * @internal
  */
-export const unattributedLine = (text: string): string => capped(plainLine(text), ToolFailure.ENGINE_ECHO_LIMIT);
+export const unattributedLine = (text: string): string => cappedLine(plainLine(text), ToolFailure.ENGINE_ECHO_LIMIT);
 
 /**
  * The text of an error from loading or running a bundle: the project's own bundle is its own repository's content and
