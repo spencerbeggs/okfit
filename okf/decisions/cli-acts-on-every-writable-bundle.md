@@ -8,7 +8,7 @@ tags:
 status: draft
 generated:
   by: okfit/claude-code
-  at: 2026-12-05T23:00:33Z
+  at: 2026-12-05T23:33:28Z
 sources:
   - resource: ../../packages/engine/src/verify/plan.ts
     title: planVerifySet, the per-bundle plan of a verify run.
@@ -20,7 +20,7 @@ sources:
     title: planFor, verifyPicked and verifyBatched.
 x-okfit-integrity:
   generated:
-    body: 302f48a3ac9d53ad
+    body: bd7037fe7ce41d87
 ---
 
 # A CLI command with no target acts on every bundle it may act on, and refuses before anything interactive
@@ -80,8 +80,9 @@ by bundle, each heading carrying the identity that bundle will attest as. Its dr
 preview comes from a bundle that may be another repository, so it shows invisible, bidi
 and control characters as `<U+XXXX>` markers instead of removing them: a person
 attesting a changed concept must be able to see a character that would otherwise be
-hidden. A confirm screen summarises each bundle, and what the screen had to cut is
-printed to stderr before any write.
+hidden. A confirm screen summarises each bundle; when the terminal is too short for the
+summary it scrolls, and yes is unavailable until its last line has been shown, so nothing
+is written without having been seen.
 
 **What stays one-bundle.** An id that several bundles hold (`verify <ids>`, `query get`,
 `query neighbors`), `mv`, and the `--document` and `--publication` ambiguity errors still

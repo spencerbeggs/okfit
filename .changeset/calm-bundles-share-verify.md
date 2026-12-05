@@ -25,7 +25,7 @@ annotationDir(cwd, bundleRoot, workspace);
 
 A command given no target now acts on every present bundle it may act on. `--bundle` narrows it to one.
 
-* `okfit verify` verifies every bundle it may write, each in turn, and its picker groups candidates by bundle.
+* `okfit verify` verifies every bundle it may write, each in turn, and its picker groups candidates by bundle. Its confirm step lists each bundle it will write; on a short terminal that list scrolls (`u`/`d`) and yes is unavailable until its last line has been shown.
 * `okfit stale --verify` re-verifies stale concepts across bundles.
 * `okfit validate --fix` and `okfit validate --document` apply fixes and documents across bundles. `--document` picks the bundle that holds the file even when the file does not exist yet.
 * `okfit query browse` browses concepts across bundles. A bundle that fails to load is reported and the rest are still browsed.

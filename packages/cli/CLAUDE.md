@@ -147,9 +147,10 @@ src/
                                     toggle; resolves PickedConcepts (the bundles with a selection). The kit reports what it drew:
                                     `onFooterDrawn` gives the footer lines shown, and the refusals past them are printed to stderr
                                     when the list closes (resolved, cancelled or interrupted; every refusal when no frame was
-                                    committed, as when the prompt fails NotInteractive); `onDetailDrawn` does the same for the
-                                    confirm's per-bundle summary, whose cut lines go to stderr (never stdout, which is for results)
-                                    once the answer is yes, before anything is written. okfit restates no part of the kit's footer
+                                    committed, as when the prompt fails NotInteractive); the confirm's per-bundle summary is
+                                    `detail` with `requireDetail: true`, so when a short terminal cuts it the kit scrolls it (`u`/`d`)
+                                    and yes is unavailable until its last line has been drawn (enter answers no); okfit prints no
+                                    summary line anywhere and keeps no `onDetailDrawn` state. okfit restates no part of the kit's footer
                                     rule. With no footer line and no drifted row it mounts the kit's stock MultiSelect.screen
                                     (no `height`)
     verify-set.ts               -- planFor (the plan a no-target run draws from: a lone bundle is planned as a dry run and its typed
@@ -158,7 +159,7 @@ src/
                                     a refusal skipped with refusalLine and its code, JSON array for several bundles)
     verify-preview.tsx          -- previewScreen: the kit's MultiSelect.screen with `footer` (refusals, then empty bundles) and,
                                     when a row is drifted, an `aside` drawing the highlighted row's diff (Preview: DocView over
-                                    the patch, or why there is no baseline; the diff REVEALS: `Doc.diffText` writes each bidi, invisible, TAG, line-separator and control character as a `<U+XXXX>` marker painted as a warning, so a tampered line and the original never read alike; `escapes: "reveal"` also marks an escape sequence's control character and the kit marks a non-ASCII space look-alike and a lone CR; `hunksOf` splits at LF only and cleans nothing) with `height: "fill"` (the list and the
+                                    the patch, or why there is no baseline; the diff REVEALS: `Doc.diffText` writes each bidi, invisible, TAG, line-separator and control character as a `<U+XXXX>` marker painted as a warning, so a tampered line and the original never read alike; `escapes: "reveal"` also marks an escape sequence's control character and the kit marks a non-ASCII space look-alike and a lone CR; `hunksOf` splits at LF only, strips the patch's final break as `\n` alone (never `\r?\n`: the kit drops one trailing CR unseen, so the CR of a CRLF end must stay on the line) and cleans nothing) with `height: "fill"` (the list and the
                                     pane take every line the terminal has left; the footer-only list uses it too). The kit draws the
                                     highlighted row's detail line directly under the list, above an under-the-list pane. The previews of
                                     every Ready bundle are read before the first frame, since a lazy
