@@ -10,6 +10,7 @@ import { serve } from "../../src/server.js";
 import type { Harness } from "./harness.js";
 import { makeHarness, notify, request } from "./harness.js";
 import { testPlatform } from "./platform.js";
+import type { SetFixture } from "./sets.js";
 import { copyMountedSet } from "./sets.js";
 
 /** A running server over a copied `mounted-set` fixture, the one workspace folder being `root`. */
@@ -32,6 +33,8 @@ export interface SetHarnessOptions {
 	readonly platform?: Layer.Layer<ServeServices>;
 	/** The client capabilities `initialize` sends. */
 	readonly clientCapabilities?: ClientCapabilities;
+	/** The fixture to copy; defaults to `mounted-set`. */
+	readonly fixture?: SetFixture;
 }
 
 /** {@link makeSetHarnessWith} with the defaults. */
@@ -39,7 +42,7 @@ export const makeSetHarness: Effect.Effect<SetHarness, never, Scope.Scope> = Eff
 
 export const makeSetHarnessWith = (options: SetHarnessOptions = {}): Effect.Effect<SetHarness, never, Scope.Scope> =>
 	Effect.gen(function* () {
-		const { root } = yield* copyMountedSet();
+		const { root } = yield* copyMountedSet(options.fixture);
 		const harness = yield* makeHarness;
 		yield* Effect.forkScoped(
 			serve(harness.transport, { delay: "10 millis" }).pipe(

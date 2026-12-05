@@ -7,17 +7,25 @@ import { Effect, Option } from "effect";
 import { acquireTempDir } from "./tempDir.js";
 
 /** `__test__/fixtures/mounted-set`, resolved relative to this file rather than `process.cwd()`. */
-const MOUNTED_SET = fileURLToPath(new URL("../fixtures/mounted-set", import.meta.url));
+const FIXTURES = {
+	"mounted-set": fileURLToPath(new URL("../fixtures/mounted-set", import.meta.url)),
+	"hostile-mount": fileURLToPath(new URL("../fixtures/hostile-mount", import.meta.url)),
+} as const;
+
+/** The set fixtures a test can copy. */
+export type SetFixture = keyof typeof FIXTURES;
 
 /**
  * Copies `__test__/fixtures/mounted-set` into a fresh `realpath`-resolved temp directory, removed in a scope
  * finalizer: the own bundle `okf`, a read checkout `knowledge` (bundles `infra` and the absent `ghost`) and a
  * read-write checkout `notes` (bundles `api` and `broken`, whose `okfit.toml` does not parse).
  */
-export const copyMountedSet = (): Effect.Effect<{ readonly root: string }, never, Scope.Scope> =>
+export const copyMountedSet = (
+	fixture: SetFixture = "mounted-set",
+): Effect.Effect<{ readonly root: string }, never, Scope.Scope> =>
 	Effect.gen(function* () {
 		const root = yield* acquireTempDir("okfit-lsp-set-");
-		yield* Effect.promise(() => cp(MOUNTED_SET, root, { recursive: true }));
+		yield* Effect.promise(() => cp(FIXTURES[fixture], root, { recursive: true }));
 		return { root };
 	});
 

@@ -1,0 +1,14 @@
+[bundle]
+path = "okf"
+profile = "none"
+
+[checkouts.hostile]
+repo = "acme/hostile"
+path = "mounts/hostile"
+kind = "path"
+access = "read-write"
+bundles = ["evil"]
+
+[references.evil]
+repo = "acme/hostile"
+path = "evil"

@@ -8,9 +8,9 @@
 
 import { LspUri } from "@effected/lsp";
 import { LineIndex } from "@effected/source";
-import type { GraphLink, LinkGraph, LoadedBundle, LoadedConcept } from "@okfit/core";
+import type { GraphLink, LinkGraph, LoadedBundle, LoadedConcept, OkfitConfig } from "@okfit/core";
 import { ConceptId, DiagnosticRange } from "@okfit/core";
-import { conceptFor } from "@okfit/engine";
+import { conceptFor, referenceValues } from "@okfit/engine";
 import { Option } from "effect";
 import { URI_OPTIONS } from "../convert/platform.js";
 import { toLspLocation } from "../convert/range.js";
@@ -94,6 +94,29 @@ export const edgeAt = (graph: LinkGraph, bundleRelativePath: string, offset: num
 		}
 	}
 	return best === undefined ? Option.none() : Option.some(best);
+};
+
+/**
+ * The written reference (a frontmatter path field or a body link destination) of the concept at `conceptPath` whose
+ * range contains `offset`: the values `okfit validate` reads as possible named references, found by the engine's own
+ * enumeration. `None` when `offset` is on none of them.
+ *
+ * @internal
+ */
+export const referenceAt = (
+	bundle: LoadedBundle,
+	config: OkfitConfig,
+	conceptPath: string,
+	offset: number,
+): Option.Option<{ readonly value: string }> => {
+	const found = referenceValues(bundle, config).find(
+		(entry) =>
+			entry.file === conceptPath &&
+			entry.range !== undefined &&
+			offset >= entry.range.offset &&
+			offset < entry.range.offset + entry.range.length,
+	);
+	return found === undefined ? Option.none() : Option.some({ value: found.value });
 };
 
 /**
