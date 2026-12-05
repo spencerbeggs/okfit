@@ -64,7 +64,7 @@ describe("perBundle", () => {
 		),
 	);
 
-	it.effect("keeps going after a bundle fails and reports the failure under its own heading", () =>
+	it.effect("keeps going after a bundle fails: no heading on stdout for the failed one, onFailure is handed it", () =>
 		provide(
 			Effect.gen(function* () {
 				const ran: Array<string> = [];
@@ -77,15 +77,14 @@ describe("perBundle", () => {
 							return e.name === "b" ? Effect.fail("boom") : Effect.succeed(e.name);
 						},
 						print: (_e, result) => Console.log(`result ${result}`),
-						onFailure: (e, error) => Console.log(`failed ${e.name}: ${error}`).pipe(Effect.as(3)),
+						onFailure: (e, error, heading) => Console.log(`failed ${e.name}: ${error} [${heading}]`).pipe(Effect.as(3)),
 					}),
 				);
 				assert.deepStrictEqual(ran, ["a", "b", "c"]);
 				assert.deepStrictEqual(logs, [
 					"bundle a (a)",
 					"result a",
-					"bundle b (b)",
-					"failed b: boom",
+					"failed b: boom [bundle b (b)]",
 					"bundle c (c)",
 					"result c",
 				]);
@@ -170,7 +169,7 @@ describe("perBundle", () => {
 		),
 	);
 
-	it.effect("writes the heading before print sees its bundle, and before onFailure", () =>
+	it.effect("writes the heading before print sees its bundle, and none for a failure", () =>
 		provide(
 			Effect.gen(function* () {
 				const seen: Array<string> = [];
@@ -181,12 +180,38 @@ describe("perBundle", () => {
 					run: (e) => (e.name === "b" ? Effect.fail("boom") : Effect.succeed(e.name)),
 					print: (e) =>
 						Effect.flatMap(last(), (heading) => Effect.sync(() => void seen.push(`print ${e.name} after ${heading}`))),
-					onFailure: (e) =>
-						Effect.flatMap(last(), (heading) =>
-							Effect.sync(() => void seen.push(`failure ${e.name} after ${heading}`)),
-						).pipe(Effect.as(1)),
+					onFailure: (e, _error, heading) =>
+						Effect.sync(() => void seen.push(`failure ${e.name} ${heading}`)).pipe(Effect.as(1)),
 				});
-				assert.deepStrictEqual(seen, ["print a after bundle a (a)", "failure b after bundle b (b)"]);
+				assert.deepStrictEqual(seen, ["print a after bundle a (a)", "failure b bundle b (b)"]);
+				assert.deepStrictEqual((yield* TestConsole.logLines).map(String), ["bundle a (a)"]);
+			}),
+		),
+	);
+
+	it.effect("`grouped` names a lone bundle's result and hands onFailure no heading for one entry", () =>
+		provide(
+			Effect.gen(function* () {
+				const { logs } = yield* observe(
+					perBundle({
+						set,
+						entries: [entry("a")],
+						grouped: true,
+						run: () => Effect.succeed(1),
+						print: () => Console.log("result"),
+						onFailure: () => Effect.succeed(0),
+					}),
+				);
+				assert.deepStrictEqual(logs, ["bundle a (a)", "result"]);
+				const headings: Array<string | undefined> = [];
+				yield* perBundle({
+					set,
+					entries: [entry("a")],
+					run: () => Effect.fail("x"),
+					print: () => Effect.void,
+					onFailure: (_e, _x, heading) => Effect.sync(() => void headings.push(heading)).pipe(Effect.as(0)),
+				});
+				assert.deepStrictEqual(headings, [undefined]);
 			}),
 		),
 	);

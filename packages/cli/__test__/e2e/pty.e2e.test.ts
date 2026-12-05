@@ -210,7 +210,7 @@ describe.skipIf(!ptyAvailable)("interactive screens under a pty (#231)", () => {
 	);
 
 	it(
-		"verify picker on a read-only bundle: a confirmed pick ends in the read-only refusal and writes nothing",
+		"verify picker on a read-only bundle: refused before the list opens (64), nothing written; a dry run still opens it",
 		async () => {
 			const sandbox = await makeSandbox("okfit-pty-");
 			try {
@@ -227,14 +227,17 @@ describe.skipIf(!ptyAvailable)("interactive screens under a pty (#231)", () => {
 				const run = await runPty(["verify", "--human", "--bundle", "kit"], {
 					cwd: sandbox.cwd,
 					env,
-					steps: [
-						{ waitFor: "Attest which concepts?", send: KEYS.space },
-						{ waitFor: /◉ /, send: KEYS.enter },
-						{ waitFor: /Attest 1 concept\(s\) as human:ada\?/, send: KEYS.enter },
-					],
+					steps: [],
 				});
 				assert.strictEqual(run.exitCode, 64, run.output);
 				assert.include(run.output, 'Bundle "kit" is read-only');
+				assert.notInclude(run.output, "Attest which concepts?");
+				const dry = await runPty(["verify", "--human", "--bundle", "kit", "--dry-run"], {
+					cwd: sandbox.cwd,
+					env,
+					steps: [{ waitFor: "Attest which concepts?", send: KEYS.esc }],
+				});
+				assert.strictEqual(dry.exitCode, 130, dry.output);
 				assert.deepStrictEqual(await Promise.all(files.map((f) => readFile(f, "utf8"))), before);
 			} finally {
 				await removeSandbox(sandbox);
@@ -950,6 +953,100 @@ describe.skipIf(!ptyAvailable)("the verify pickers over several bundles", () => 
 					assert.include(text, "human:ada", file);
 					assert.notInclude(text, "stale_after: 2026-01-01T00:00:00Z", file);
 				}
+			} finally {
+				await removeSandbox(sandbox);
+			}
+		},
+		TIMEOUT,
+	);
+});
+
+describe.skipIf(!ptyAvailable)("cancelling and refusing in the several-bundle picker", () => {
+	it(
+		"q and Esc write nothing in any bundle and exit 130, even with a refused bundle in the list",
+		async () => {
+			const sandbox = await verifySandbox(
+				twoBundles({ "team/okfit.toml": `${OWN_CONFIG}${REQUIRE_VERIFIED}${ACTORS_REFUSE_ADA}` }),
+				"okfit-pty-cancel-",
+			);
+			const env = verifyEnv(sandbox);
+			try {
+				const files = ["okf/same.md", "okf/only-okf.md", "team/same.md", "team/only-team.md"];
+				const before = await Promise.all(files.map((f) => readFile(join(sandbox.cwd, f), "utf8")));
+				for (const key of ["q", KEYS.esc]) {
+					const run = await runPty(["verify", "--human"], {
+						cwd: sandbox.cwd,
+						env,
+						steps: [
+							{ waitFor: "Attest which concepts?", send: KEYS.space },
+							{ waitFor: /→ ◉ only-okf/, send: key },
+						],
+					});
+					assert.strictEqual(run.exitCode, 130, run.output);
+					assert.include(run.output, "cancelled; nothing written");
+					assert.deepStrictEqual(await Promise.all(files.map((f) => readFile(join(sandbox.cwd, f), "utf8"))), before);
+				}
+			} finally {
+				await removeSandbox(sandbox);
+			}
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"stale --verify: a bundle whose [actors] refuses the user is a line in the picker; the other is written; the exit is its code",
+		async () => {
+			const stale = (title: string) =>
+				`---\ntype: Note\ntitle: ${title}\nstale_after: 2026-01-01T00:00:00Z\n---\n\n# ${title}\n`;
+			const sandbox = await verifySandbox(
+				twoBundles({
+					"okf/old.md": stale("Old"),
+					"team/older.md": stale("Older"),
+					"team/okfit.toml": `${OWN_CONFIG}${REQUIRE_VERIFIED}${ACTORS_REFUSE_ADA}`,
+				}),
+				"okfit-pty-stale-refuse-",
+			);
+			try {
+				const run = await runPty(["stale", "--verify", "--human"], {
+					cwd: sandbox.cwd,
+					env: verifyEnv(sandbox),
+					steps: [
+						{ waitFor: "Re-verify which stale concepts?", send: KEYS.space },
+						{ waitFor: /→ ◉ old/, send: KEYS.enter },
+						{ waitFor: /Attest 1 concept\(s\)/, send: KEYS.enter },
+					],
+				});
+				assert.strictEqual(run.exitCode, 3, run.output);
+				assert.include(run.output, "bundle team (team)  cannot verify: human:ada is not in [actors].humans");
+				const old = await readFile(join(sandbox.cwd, "okf/old.md"), "utf8");
+				assert.include(old, "human:ada");
+				assert.notInclude(old, "stale_after: 2026-01-01T00:00:00Z");
+				assert.notInclude(await readFile(join(sandbox.cwd, "team/older.md"), "utf8"), "human:ada");
+			} finally {
+				await removeSandbox(sandbox);
+			}
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"stale --verify where no bundle is readable is the usage error (64), not exit 0 with only the unavailable lines",
+		async () => {
+			const sandbox = await verifySandbox(
+				{
+					"okfit.toml": '[bundle]\npath = "missing"\nprofile = "none"\n',
+					"okfit.local.toml": '[bundles.other]\npath = "also-missing"\n',
+				},
+				"okfit-pty-stale-none-",
+			);
+			try {
+				const run = await runPty(["stale", "--verify", "--human"], {
+					cwd: sandbox.cwd,
+					env: verifyEnv(sandbox),
+					steps: [],
+				});
+				assert.strictEqual(run.exitCode, 64, run.output);
+				assert.include(run.output, "no bundle of this project is mounted");
 			} finally {
 				await removeSandbox(sandbox);
 			}

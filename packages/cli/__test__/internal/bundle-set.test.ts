@@ -7,12 +7,13 @@ import {
 	actingBundles,
 	bundleHeading,
 	documentBundle,
+	printSkipped,
 	publicationHolder,
 	relativeBundlePath,
 } from "../../src/internal/bundle-set.js";
 import { ValidateUsageError } from "../../src/internal/validate-usage.js";
 import { entryOf } from "../utils/entry.js";
-import { withBundle } from "../utils/picker.js";
+import { isCleanLine, withBundle } from "../utils/picker.js";
 import { TestPlatform } from "../utils/platform.js";
 
 /** The slice of a project these helpers read: the set's bundles, the selection and whether `--bundle` was given. */
@@ -417,5 +418,22 @@ describe("documentBundle", () => {
 				}).pipe(Effect.provide(TestPlatform)),
 			),
 		),
+	);
+});
+
+describe("printSkipped", () => {
+	it.effect("prints a hostile bundle and checkout name on one clean line, and an ordinary note unchanged", () =>
+		Effect.gen(function* () {
+			const hostile = `evil\u001b[31m${String.fromCodePoint(0x202e)}${String.fromCodePoint(0xe0041)}\nforged`;
+			yield* printSkipped([
+				entryOf("/work/a", "read", { name: hostile, checkout: Option.some(hostile) }),
+				entryOf("/work/b", "read", { name: "kit", checkout: Option.some("shared") }),
+			]);
+			const lines = (yield* TestConsole.errorLines).map(String);
+			assert.strictEqual(lines.length, 2);
+			assert.isTrue(isCleanLine(lines[0] ?? ""));
+			assert.include(lines[0] ?? "", "forged");
+			assert.strictEqual(lines[1], 'note: skipped bundle "kit": read-only (checkout "shared")');
+		}),
 	);
 });
