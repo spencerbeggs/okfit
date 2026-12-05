@@ -25,7 +25,12 @@ export {
 	notifyBundleChanged,
 	registerConcepts,
 } from "./features/concepts.js";
-export type { DiagnosticsFeature, DiagnosticsPublisher, RevalidatePublisher } from "./features/diagnostics.js";
+export type {
+	DiagnosticsFeature,
+	DiagnosticsPublisher,
+	PublisherLinks,
+	RevalidatePublisher,
+} from "./features/diagnostics.js";
 export { makeDiagnosticsFeature, makeRevalidatePublisher } from "./features/diagnostics.js";
 export type { DocumentEvent } from "./features/documentSync.js";
 export { registerDocumentSync } from "./features/documentSync.js";
@@ -86,9 +91,11 @@ export type { OpenDocument, OpenDocuments } from "./session/documents.js";
 export type {
 	SessionForOptions,
 	SessionHandle,
+	SessionLookup,
 	SessionRegistryOptions,
 	SessionRegistryServices,
 	SessionRegistryShape,
+	SetResolution,
 } from "./session/registry.js";
 export { SessionRegistry, makeSessionRegistry } from "./session/registry.js";
 export type { Scheduler, SchedulerOptions } from "./session/scheduler.js";
