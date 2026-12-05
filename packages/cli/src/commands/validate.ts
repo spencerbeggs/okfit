@@ -1,13 +1,15 @@
 import { CliExit, CliFormat } from "@effected/cli-kit";
 import { Git } from "@effected/git";
-import { CurrentDistribution } from "@effected/kit";
+import { CurrentDistribution, ErrorText } from "@effected/kit";
 import { OKF_SPEC_VERSION } from "@okfit/core";
 import type { BundleEntry, JsonFixes, MigrationFixKind } from "@okfit/engine";
 import {
 	JsonEnvelope,
+	MigrationWriteError,
 	Now,
 	Targets,
 	applyMigrationFixes,
+	failureExitCode,
 	jsonError,
 	planMigrationFixes,
 	provideConfig,
@@ -117,13 +119,19 @@ const checkUsage = (input: {
 /** What `--fix` did in one bundle: the keys of the envelope's `fixes` without `by_bundle`. */
 type BundleFixes = Omit<JsonFixes, "by_bundle">;
 
-/** The text `--fix` prints for one bundle, before the report. Every name in it may come from the bundle, so each is cleaned. */
-const printFixes = (fixes: BundleFixes) =>
+/** One entry of the envelope's `fixes.by_bundle`. */
+type BundleEntryFixes = NonNullable<JsonFixes["by_bundle"]>[number];
+
+/**
+ * The text `--fix` prints for one bundle, before the report. Every name in it may come from the bundle, so each is
+ * cleaned. Over several bundles `heading` is the bundle's own heading, which the first line carries (the report prints
+ * the bare heading again, so the summary must not).
+ */
+const printFixes = (fixes: BundleFixes, heading?: string) =>
 	Effect.gen(function* () {
 		const count = fixes.applied.reduce((sum, edit) => sum + edit.fixes.length, 0);
-		yield* Console.log(
-			`${fixes.dry_run ? "Would fix" : "Fixed"} ${count} finding(s) in ${fixes.applied.length} file(s)`,
-		);
+		const summary = `${fixes.dry_run ? "Would fix" : "Fixed"} ${count} finding(s) in ${fixes.applied.length} file(s)`;
+		yield* Console.log(heading === undefined ? summary : `${heading}: ${summary}`);
 		for (const edit of fixes.applied) {
 			// One line per file: each fix kind in first-appearance order, with a count when it repeats (#482).
 			const counts = new Map<string, number>();
@@ -138,6 +146,15 @@ const printFixes = (fixes: BundleFixes) =>
 			yield* Console.log(`Integrity drifted (re-verify with okfit verify): ${fixes.drifts.map(oneLine).join(", ")}`);
 		}
 	});
+
+/** A bundle's `by_bundle` entry when nothing was changed in it. */
+const idleFixes = (bundle: string, dryRun: boolean): BundleEntryFixes => ({
+	bundle,
+	applied: [],
+	refused: [],
+	drifts: [],
+	dry_run: dryRun,
+});
 
 /**
  * `okfit validate [targets...] [--root <dir>] [--config <file>] [--format human|json] [--skip-provenance] [--document <bundle-path>]
@@ -188,9 +205,10 @@ export const validateCommand = Command.make(
 				});
 				const { set, selected } = project;
 				// `--document` overlays one bundle: `--bundle`'s, or the one that holds the path. With none present nothing
-				// is overlaid on a bundle (the project root stands in, as it always did).
+				// is overlaid on a bundle (the project root stands in, as it always did); a named bundle that is not mounted is a
+				// usage error, never the project root.
 				const documentRoot = Option.isSome(input.document)
-					? presentOf(selected).length === 0
+					? presentOf(selected).length === 0 && !project.named
 						? set.projectRoot
 						: (yield* documentBundle(project, input.document.value, cwd)).root
 					: set.projectRoot;
@@ -253,11 +271,10 @@ export const validateCommand = Command.make(
 						if (!json) yield* printFixes(one);
 						if (!input.dryRun && one.applied.length > 0) result = yield* runOnce;
 					} else {
-						// Several: each writable bundle is fixed on its own and one's failure does not stop the others. A
-						// read-only bundle is skipped with its note and is still validated below. A positional target narrows
-						// the bundle that holds it and leaves the others out; one no bundle holds is today's error.
-						const { writable, skipped } = writablePresent(fixRuns.map((run) => run.entry));
-						yield* printSkipped(skipped);
+						// Several: each bundle in scope is fixed on its own and one's failure does not stop the others. A positional
+						// target narrows the fixes to the bundles that hold one (a bundle that holds none is not fixed and gets no note;
+						// a target no bundle holds is today's error). Scope first, so nothing is noted or written for a bundle the run
+						// does not cover.
 						const scopes =
 							input.targets.length === 0
 								? undefined
@@ -266,35 +283,67 @@ export const validateCommand = Command.make(
 										fixRuns.map((run) => ({ name: run.entry.name, bundle: run.bundle })),
 										cwd,
 									);
+						const inScope = fixRuns.filter((run) => scopes === undefined || scopes.has(run.entry.name));
+						// A dry run writes nothing, so it plans a read-only bundle too (the engine's guard allows it).
+						const { writable, skipped } = input.dryRun
+							? { writable: inScope.map((run) => run.entry), skipped: [] }
+							: writablePresent(inScope.map((run) => run.entry));
+						if (scopes !== undefined && inScope.length > 0 && writable.length === 0) {
+							return yield* new ValidateUsageError({
+								reason: `--fix cannot write ${skipped.map((entry) => oneLine(entry.name)).join(", ")}: the bundle(s) that hold the target(s) are read-only (--dry-run shows the plan)`,
+							});
+						}
+						yield* printSkipped(skipped);
 						// Each job carries its own loaded bundle and files, so a write can never run with another bundle's.
-						const jobs = fixRuns.flatMap((run) =>
-							writable.includes(run.entry) && (scopes === undefined || scopes.has(run.entry.name))
+						const jobs = inScope.flatMap((run) =>
+							writable.includes(run.entry)
 								? [{ ...run.entry, loaded: run.bundle, files: scopes?.get(run.entry.name) }]
 								: [],
 						);
-						const done: Array<{ readonly bundle: string; readonly fixes: BundleFixes }> = [];
+						const done = new Map<string, BundleEntryFixes>();
 						yield* perBundle({
 							set,
 							entries: jobs,
-							// A JSON document is all of stdout, so no heading goes there.
-							grouped: !json,
+							// The heading rides on the summary line (and is no part of JSON), so perBundle prints none.
+							grouped: false,
 							run: (job) => fixOne(job, job.loaded, job.files === undefined ? undefined : [...job.files]),
 							print: (entry, one) =>
 								Effect.andThen(
-									Effect.sync(() => done.push({ bundle: entry.name, fixes: one })),
-									json ? Effect.void : printFixes(one),
+									Effect.sync(() => done.set(entry.name, { bundle: entry.name, ...one })),
+									json ? Effect.void : printFixes(one, bundleHeading(set, entry)),
 								),
 							onFailure: (entry, error) =>
-								Effect.andThen(Console.error(bundleHeading(set, entry)), reportFailure(error)),
+								Effect.gen(function* () {
+									done.set(entry.name, {
+										...idleFixes(entry.name, input.dryRun),
+										failed: {
+											message: oneLine(ErrorText.describe(error)),
+											exit_code: failureExitCode(error),
+											written: error instanceof MigrationWriteError ? [...error.written] : [],
+										},
+									});
+									yield* Console.error(bundleHeading(set, entry));
+									return yield* reportFailure(error);
+								}),
 						});
+						// One entry per bundle the run covered, in set order: fixed, failed, or skipped as read-only.
+						const byBundle = inScope.map(
+							(run): BundleEntryFixes =>
+								done.get(run.entry.name) ?? { ...idleFixes(run.entry.name, input.dryRun), skipped: "read-only" },
+						);
+						const fixed = byBundle.filter((entry) => entry.failed === undefined && entry.skipped === undefined);
 						fixes = {
-							applied: done.flatMap((d) => d.fixes.applied),
-							refused: done.flatMap((d) => d.fixes.refused),
-							drifts: done.flatMap((d) => d.fixes.drifts),
+							applied: fixed.flatMap((entry) => entry.applied.map((edit) => ({ bundle: entry.bundle, ...edit }))),
+							refused: fixed.flatMap((entry) => entry.refused.map((item) => ({ bundle: entry.bundle, ...item }))),
+							// A drifted id is bare, so it names no bundle: each entry of `by_bundle` carries its own.
+							drifts: [],
 							dry_run: input.dryRun,
-							by_bundle: done.map((d) => ({ bundle: d.bundle, ...d.fixes })),
+							by_bundle: byBundle,
 						};
-						if (!input.dryRun && done.some((d) => d.fixes.applied.length > 0)) result = yield* runOnce;
+						// Re-validate after any attempted write: a bundle whose write failed may have written files before it did.
+						if (!input.dryRun && byBundle.some((entry) => entry.applied.length > 0 || entry.failed !== undefined)) {
+							result = yield* runOnce;
+						}
 					}
 				}
 

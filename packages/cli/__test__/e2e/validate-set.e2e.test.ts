@@ -373,14 +373,24 @@ describe("okfit validate over a bundle set", () => {
 
 interface FixEnvelope extends Envelope {
 	readonly fixes?: {
-		readonly applied: ReadonlyArray<{ readonly path: string; readonly fixes: ReadonlyArray<string> }>;
-		readonly refused: ReadonlyArray<unknown>;
+		readonly applied: ReadonlyArray<{
+			readonly bundle?: string;
+			readonly path: string;
+			readonly fixes: ReadonlyArray<string>;
+		}>;
+		readonly refused: ReadonlyArray<{ readonly bundle?: string; readonly file: string }>;
 		readonly drifts: ReadonlyArray<string>;
 		readonly dry_run: boolean;
 		readonly by_bundle?: ReadonlyArray<{
 			readonly bundle: string;
-			readonly applied: ReadonlyArray<{ readonly path: string }>;
+			readonly applied: ReadonlyArray<{ readonly bundle?: string; readonly path: string }>;
 			readonly dry_run: boolean;
+			readonly failed?: {
+				readonly message: string;
+				readonly exit_code: number;
+				readonly written: ReadonlyArray<string>;
+			};
+			readonly skipped?: string;
 		}>;
 	};
 }
@@ -426,25 +436,27 @@ describe("okfit validate --fix over a bundle set", () => {
 		}),
 	);
 
-	it.effect("a bundle whose write fails is reported and the others are still fixed", () =>
-		Effect.gen(function* () {
-			const sandbox = yield* Effect.promise(() => makeSandbox());
-			yield* Effect.promise(() => writeSeedInto(sandbox.cwd, v02Set()));
-			const locked = join(sandbox.cwd, "bundles", "shared", "kit");
-			yield* Effect.promise(() => chmod(locked, 0o555));
-			const result = yield* runOkfit(["validate", "--target", "0.3", "--fix"], sandbox).pipe(
-				Effect.ensuring(Effect.promise(() => chmod(locked, 0o755))),
-			);
-			assert.notStrictEqual(result.exitCode, 0, "the failed write sets the exit code");
-			assert.strictEqual(result.exitCode, 3, result.stderr);
-			assert.include(yield* read(sandbox, "bundles/shared/kit/index.md"), '"0.2"');
-			for (const root of ["okf", "private", "bundles/shared/patterns"]) {
-				assert.notInclude(yield* read(sandbox, `${root}/index.md`), '"0.2"', `${root} was still fixed`);
-			}
-			// the failure is stderr's, under the heading of its bundle; stdout holds only results
-			assert.include(result.stderr, "bundle kit (bundles/shared/kit)");
-			assert.notInclude(result.stdout, "bundle kit (bundles/shared/kit)\nFixed");
-		}).pipe(Effect.provide(TestPlatform)),
+	it.effect.skipIf(process.getuid?.() === 0)(
+		"a bundle whose write fails is reported and the others are still fixed",
+		() =>
+			Effect.gen(function* () {
+				const sandbox = yield* Effect.promise(() => makeSandbox());
+				yield* Effect.promise(() => writeSeedInto(sandbox.cwd, v02Set()));
+				const locked = join(sandbox.cwd, "bundles", "shared", "kit");
+				yield* Effect.promise(() => chmod(locked, 0o555));
+				const result = yield* runOkfit(["validate", "--target", "0.3", "--fix"], sandbox).pipe(
+					Effect.ensuring(Effect.promise(() => chmod(locked, 0o755))),
+				);
+				assert.notStrictEqual(result.exitCode, 0, "the failed write sets the exit code");
+				assert.strictEqual(result.exitCode, 3, result.stderr);
+				assert.include(yield* read(sandbox, "bundles/shared/kit/index.md"), '"0.2"');
+				for (const root of ["okf", "private", "bundles/shared/patterns"]) {
+					assert.notInclude(yield* read(sandbox, `${root}/index.md`), '"0.2"', `${root} was still fixed`);
+				}
+				// the failure is stderr's, under the heading of its bundle; stdout holds only results
+				assert.include(result.stderr, "bundle kit (bundles/shared/kit)");
+				assert.notInclude(result.stdout, "bundle kit (bundles/shared/kit)\nFixed");
+			}).pipe(Effect.provide(TestPlatform)),
 	);
 
 	it.effect("a positional target narrows the fixes to its own bundle", () =>
@@ -480,16 +492,27 @@ describe("okfit validate --fix over a bundle set", () => {
 			]);
 			assert.strictEqual(several.result.exitCode, 0, several.result.stderr);
 			const envelope = JSON.parse(several.result.stdout) as FixEnvelope;
+			// one entry per bundle the run covered for fixing, in set order; a read-only bundle is one that was skipped
 			assert.deepStrictEqual(
-				envelope.fixes?.by_bundle?.map((b) => [b.bundle, b.applied.length, b.dry_run]),
+				envelope.fixes?.by_bundle?.map((b) => [b.bundle, b.applied.length, b.dry_run, b.skipped ?? null]),
 				[
-					["okf", 1, false],
-					["private", 1, false],
+					["okf", 1, false, null],
+					["private", 1, false, null],
+					["kit", 0, false, "read-only"],
+					["patterns", 0, false, "read-only"],
 				],
 			);
-			// the sums cover the bundles that were fixed
-			assert.strictEqual(envelope.fixes?.applied.length, 2);
+			// the top-level keys are the concatenation over the bundles fixed, each item naming its bundle
+			assert.deepStrictEqual(
+				envelope.fixes?.applied.map((a) => [a.bundle, a.path]),
+				[
+					["okf", "index.md"],
+					["private", "index.md"],
+				],
+			);
 			assert.strictEqual(envelope.fixes?.dry_run, false);
+			// the entries of by_bundle do not repeat the bundle on their items
+			assert.isUndefined(envelope.fixes?.by_bundle?.[0]?.applied[0]?.bundle);
 
 			const one = yield* inSandbox(v02Set(), [
 				"validate",
@@ -546,6 +569,196 @@ describe("okfit validate --fix over a bundle set", () => {
 				// control: the hostile text did reach the output, cleaned
 				assert.include(result.stdout, "vileevil");
 			}
+		}),
+	);
+});
+
+/** A bundle declaring OKF 0.3 with nothing to fix. */
+const V03_INDEX = '---\nokf_version: "0.3"\n---\n\n# Index\n';
+
+/** A concept that links to its own path, which resolves only from the bundle root: one `root-relative-path` fix. */
+const rootRelative = (path: string): string => note("", `See [self](${path}).\n`);
+
+describe("okfit validate --fix over a bundle set, review fixes", () => {
+	const lines = (text: string) => text.split("\n");
+
+	it.effect("prints each bundle's heading once, the fix summary carrying it", () =>
+		Effect.gen(function* () {
+			const { result } = yield* inSandbox(v02Set(), ["validate", "--target", "0.3", "--fix"]);
+			assert.strictEqual(result.exitCode, 0, result.stderr);
+			for (const [name, path] of [
+				["okf", "okf"],
+				["private", "private"],
+				["kit", "bundles/shared/kit"],
+				["patterns", "bundles/shared/patterns"],
+			] as const) {
+				const heading = `bundle ${name} (${path})`;
+				assert.strictEqual(lines(result.stdout).filter((l) => l === heading).length, 1, result.stdout);
+				assert.include(lines(result.stdout), `${heading}: Fixed 1 finding(s) in 1 file(s)`);
+			}
+			// the detail lines keep today's indented form under that line
+			const at = lines(result.stdout).indexOf("bundle okf (okf): Fixed 1 finding(s) in 1 file(s)");
+			assert.strictEqual(lines(result.stdout)[at + 1], "  index.md: okf-version");
+			// one bundle keeps today's bare line
+			const one = yield* inSandbox(v02Set(), ["validate", "--bundle", "okf", "--target", "0.3", "--fix"]);
+			assert.include(lines(one.result.stdout), "Fixed 1 finding(s) in 1 file(s)");
+			assert.notInclude(one.result.stdout, ": Fixed");
+		}),
+	);
+
+	it.effect("reports the fixed bundle as it is after the fix, and a read-only one as it was", () =>
+		Effect.gen(function* () {
+			const { result } = yield* inSandbox(v02Set({ sharedAccess: "read" }), ["validate", "--target", "0.3", "--fix"]);
+			const out = lines(result.stdout);
+			const report = (name: string, path: string) => {
+				const start = out.indexOf(`bundle ${name} (${path})`);
+				assert.isAbove(start, -1, result.stdout);
+				const next = out.findIndex((l, i) => i > start && l.startsWith("bundle "));
+				return out.slice(start, next === -1 ? undefined : next).join("\n");
+			};
+			assert.notInclude(report("okf", "okf"), "okf-version-older");
+			assert.include(report("kit", "bundles/shared/kit"), "okf-version-older");
+		}),
+	);
+
+	it.effect.skipIf(process.getuid?.() === 0)(
+		"--format json: a bundle whose write failed carries failed, with the files it had written, and the report is post-fix",
+		() =>
+			Effect.gen(function* () {
+				const sandbox = yield* Effect.promise(() => makeSandbox());
+				// kit is the only bundle with anything to fix: two root-relative references in two directories, the second locked
+				yield* Effect.promise(() =>
+					writeSeedInto(sandbox.cwd, {
+						...setProject(),
+						"okf/index.md": V03_INDEX,
+						"private/index.md": V03_INDEX,
+						"bundles/shared/patterns/index.md": V03_INDEX,
+						"bundles/shared/kit/index.md": V03_INDEX,
+						"bundles/shared/kit/sub1/x.md": rootRelative("sub1/x.md"),
+						"bundles/shared/kit/sub2/y.md": rootRelative("sub2/y.md"),
+					}),
+				);
+				const locked = join(sandbox.cwd, "bundles", "shared", "kit", "sub2");
+				yield* Effect.promise(() => chmod(locked, 0o555));
+				const result = yield* runOkfit(["validate", "--target", "0.3", "--fix", "--format", "json"], sandbox).pipe(
+					Effect.ensuring(Effect.promise(() => chmod(locked, 0o755))),
+					Effect.provide(TestPlatform),
+				);
+				// stdout is exactly one document; the process exit is the failure's, the envelope's own code is the report's
+				const envelope = JSON.parse(result.stdout) as FixEnvelope;
+				assert.strictEqual(result.exitCode, 3, result.stderr);
+				assert.strictEqual(envelope.exit_code, 0);
+				const kit = envelope.fixes?.by_bundle?.find((b) => b.bundle === "kit");
+				assert.strictEqual(kit?.failed?.exit_code, 3);
+				assert.isAbove(kit?.failed?.message.length ?? 0, 0);
+				assert.notInclude(kit?.failed?.message ?? "", "\n");
+				assert.deepStrictEqual(kit?.failed?.written, ["sub1/x.md"]);
+				assert.deepStrictEqual(
+					envelope.fixes?.by_bundle?.map((b) => [b.bundle, b.failed === undefined ? "ok" : "failed"]),
+					[
+						["okf", "ok"],
+						["private", "ok"],
+						["kit", "failed"],
+						["patterns", "ok"],
+					],
+				);
+				// the only bundle that wrote anything is the one that failed, and the report is still post-fix:
+				// sub1/x.md no longer has its finding, sub2/y.md still does
+				const files = envelope.diagnostics.filter((d) => d.code === "root-relative-path").map((d) => d.file);
+				assert.deepStrictEqual(files, ["sub2/y.md"]);
+				assert.notInclude(yield* read(sandbox, "bundles/shared/kit/sub1/x.md"), "(sub1/x.md)");
+			}),
+	);
+
+	it.effect("--dry-run plans a read-only bundle too, without a skip note", () =>
+		Effect.gen(function* () {
+			const { sandbox, result } = yield* inSandbox(v02Set({ sharedAccess: "read" }), [
+				"validate",
+				"--target",
+				"0.3",
+				"--fix",
+				"--dry-run",
+			]);
+			assert.strictEqual(result.exitCode, 0, result.stderr);
+			assert.strictEqual(result.stdout.match(/Would fix 1 finding\(s\) in 1 file\(s\)/gu)?.length, 4, result.stdout);
+			assert.notInclude(result.stderr, "skipped bundle");
+			assert.include(yield* read(sandbox, "bundles/shared/kit/index.md"), '"0.2"');
+			const json = yield* inSandbox(v02Set({ sharedAccess: "read" }), [
+				"validate",
+				"--target",
+				"0.3",
+				"--fix",
+				"--dry-run",
+				"--format",
+				"json",
+			]);
+			const envelope = JSON.parse(json.result.stdout) as FixEnvelope;
+			assert.deepStrictEqual(
+				envelope.fixes?.by_bundle?.map((b) => [b.bundle, b.applied.length, b.skipped ?? null]),
+				[
+					["okf", 1, null],
+					["private", 1, null],
+					["kit", 1, null],
+					["patterns", 1, null],
+				],
+			);
+		}),
+	);
+
+	it.effect(
+		"positional targets: a bundle that holds none is not fixed and not noted; the note is for a read-only one in scope",
+		() =>
+			Effect.gen(function* () {
+				const seed = v02Set({ sharedAccess: "read" });
+				const { sandbox, result } = yield* inSandbox(seed, [
+					"validate",
+					"--target",
+					"0.3",
+					"--fix",
+					"okf/index.md",
+					"bundles/shared/kit/index.md",
+				]);
+				assert.strictEqual(result.exitCode, 0, result.stderr);
+				assert.notInclude(yield* read(sandbox, "okf/index.md"), '"0.2"');
+				assert.include(yield* read(sandbox, "bundles/shared/kit/index.md"), '"0.2"');
+				// kit is read-only and in scope: its note. patterns is read-only and holds neither target: no note.
+				assert.include(result.stderr, 'skipped bundle "kit"');
+				assert.notInclude(result.stderr, 'skipped bundle "patterns"');
+				// only the bundle that holds a target and is writable has a fix summary
+				assert.include(result.stdout, "bundle okf (okf): Fixed 1 finding(s) in 1 file(s)");
+				assert.notInclude(result.stdout, "bundle private (private): Fixed");
+				// one named bundle that holds a target and is writable: no note at all for the read-only ones
+				const only = yield* inSandbox(seed, ["validate", "--target", "0.3", "--fix", "okf/index.md"]);
+				assert.notInclude(only.result.stderr, "skipped bundle");
+			}),
+	);
+
+	it.effect("positional targets that lie only in read-only bundles are refused (64) before any write", () =>
+		Effect.gen(function* () {
+			const { sandbox, result } = yield* inSandbox(v02Set({ sharedAccess: "read" }), [
+				"validate",
+				"--target",
+				"0.3",
+				"--fix",
+				"bundles/shared/kit/index.md",
+			]);
+			assert.strictEqual(result.exitCode, 64, result.stderr);
+			assert.include(result.stderr, "kit");
+			assert.include(result.stderr, "read-only");
+			for (const root of ["okf", "private", "bundles/shared/kit", "bundles/shared/patterns"]) {
+				assert.include(yield* read(sandbox, `${root}/index.md`), '"0.2"', `${root} is untouched`);
+			}
+			assert.strictEqual(result.stdout, "");
+			// control: --dry-run is allowed on the same targets
+			const dry = yield* inSandbox(v02Set({ sharedAccess: "read" }), [
+				"validate",
+				"--target",
+				"0.3",
+				"--fix",
+				"--dry-run",
+				"bundles/shared/kit/index.md",
+			]);
+			assert.strictEqual(dry.result.exitCode, 0, dry.result.stderr);
 		}),
 	);
 });
@@ -627,6 +840,31 @@ describe("okfit validate --document over a bundle set", () => {
 			const envelope = JSON.parse(result.stdout) as Envelope;
 			assert.deepStrictEqual([...new Set(envelope.diagnostics.map((d) => d.bundle))], ["okf"]);
 		}),
+	);
+
+	it.effect("a --document path that climbs out of every bundle is exit 64", () =>
+		Effect.gen(function* () {
+			const { result } = yield* draft(["--document", "../escape.md"]);
+			assert.strictEqual(result.exitCode, 64, result.stderr);
+			assert.include(result.stderr, "--document ../escape.md matches no bundle; name one with --bundle");
+		}),
+	);
+
+	it.effect(
+		"--bundle naming a declared bundle that is not mounted is exit 64 naming it, not an overlay on the root",
+		() =>
+			Effect.gen(function* () {
+				const sandbox = yield* Effect.promise(() => makeSandbox());
+				yield* Effect.promise(() => writeSeedInto(sandbox.cwd, setProject()));
+				yield* Effect.promise(() => rm(join(sandbox.cwd, "private"), { recursive: true }));
+				const result = yield* runOkfit(["validate", "--format", "json", "--bundle", "private", "--document", "a.md"], {
+					...sandbox,
+					stdin: DRAFT,
+				}).pipe(Effect.provide(TestPlatform));
+				assert.strictEqual(result.exitCode, 64, result.stderr);
+				assert.include(result.stderr, '"private"');
+				assert.include(result.stderr, "not mounted");
+			}),
 	);
 
 	it.effect("a hostile document path never reaches stderr uncleaned", () =>
