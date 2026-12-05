@@ -1,6 +1,6 @@
 import { CliExit, CliFormat } from "@effected/cli-kit";
 import { Git } from "@effected/git";
-import { CurrentDistribution, ErrorText } from "@effected/kit";
+import { CurrentDistribution } from "@effected/kit";
 import { OKF_SPEC_VERSION } from "@okfit/core";
 import type { BundleEntry, JsonFixes, MigrationFixKind } from "@okfit/engine";
 import {
@@ -36,7 +36,7 @@ import { Format, withFormat } from "../internal/format.js";
 import { summaryRefusals } from "../internal/migrationSummary.js";
 import { perBundle } from "../internal/per-bundle.js";
 import { printSetText } from "../internal/print-set.js";
-import { reportFailure } from "../internal/report-failure.js";
+import { failureMessage, reportFailure } from "../internal/report-failure.js";
 import { reportEnvelope, reportOf } from "../internal/report-set.js";
 import { rootFlag } from "../internal/root.js";
 import { readDocumentText } from "../internal/stdin.js";
@@ -260,7 +260,10 @@ export const validateCommand = Command.make(
 							}),
 						);
 					const [only, ...others] = fixRuns;
-					if (only !== undefined && others.length === 0) {
+					// The form follows the bundles the run acts on (the present ones), not how many of them loaded: a bundle
+					// that did not load is still a bundle of the run and shows in `by_bundle`.
+					const several = result.runs.filter((run) => run.entry.state === "present").length > 1;
+					if (only !== undefined && others.length === 0 && !several) {
 						// One bundle to fix is the one-bundle run it always was: its failure is the program's failure.
 						const files =
 							input.targets.length === 0
@@ -317,18 +320,37 @@ export const validateCommand = Command.make(
 									: {
 											...idleFixes(entry.name, input.dryRun),
 											failed: {
-												message: oneLine(ErrorText.describe(result.failure)),
+												message: failureMessage(result.failure),
 												exit_code: failureExitCode(result.failure),
 												written: result.failure instanceof MigrationWriteError ? [...result.failure.written] : [],
 											},
 										},
 							]),
 						);
-						// One entry per bundle the run covered, in set order: fixed, failed, or skipped as read-only.
-						const byBundle = inScope.map(
-							(run): BundleEntryFixes =>
-								done.get(run.entry.name) ?? { ...idleFixes(run.entry.name, input.dryRun), skipped: "read-only" },
-						);
+						// One entry per bundle the run covered, in set order: fixed, failed, or skipped as read-only. A present
+						// bundle that did not load (a checkout whose git config okfit will not run git under) failed with the
+						// finding the report carries for it, code 2 as that finding makes the report; with positional targets it
+						// holds none of them and is not covered.
+						const byBundle = result.runs.flatMap((run): ReadonlyArray<BundleEntryFixes> => {
+							if (run.entry.state !== "present") return [];
+							if (Option.isNone(run.result)) {
+								const finding = run.entry.issues.at(-1);
+								return scopes === undefined
+									? [
+											{
+												...idleFixes(run.entry.name, input.dryRun),
+												failed: {
+													message: oneLine(finding?.message ?? "the bundle could not be loaded"),
+													exit_code: 2,
+													written: [],
+												},
+											},
+										]
+									: [];
+							}
+							if (!inScope.some((scoped) => scoped.entry.name === run.entry.name)) return [];
+							return [done.get(run.entry.name) ?? { ...idleFixes(run.entry.name, input.dryRun), skipped: "read-only" }];
+						});
 						const fixed = byBundle.filter((entry) => entry.failed === undefined && entry.skipped === undefined);
 						fixes = {
 							applied: fixed.flatMap((entry) => entry.applied.map((edit) => ({ bundle: entry.bundle, ...edit }))),
@@ -339,7 +361,12 @@ export const validateCommand = Command.make(
 							by_bundle: byBundle,
 						};
 						// Re-validate after any attempted write: a bundle whose write failed may have written files before it did.
-						if (!input.dryRun && byBundle.some((entry) => entry.applied.length > 0 || entry.failed !== undefined)) {
+						if (
+							!input.dryRun &&
+							byBundle.some(
+								(entry) => entry.applied.length > 0 || (entry.failed !== undefined && done.has(entry.bundle)),
+							)
+						) {
 							result = yield* runOnce;
 						}
 					}

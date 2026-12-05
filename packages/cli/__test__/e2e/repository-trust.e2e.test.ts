@@ -75,6 +75,65 @@ describe("a refused repository config never prints a credential", () => {
 	);
 });
 
+describe("validate --fix over a present bundle that could not be loaded", () => {
+	const V02_INDEX = '---\nokf_version: "0.2"\n---\n\n# Index\n';
+
+	it.effect("takes the several-bundle form by the bundles it acts on, the refused one shown as failed", () =>
+		Effect.gen(function* () {
+			const sandbox = yield* Effect.promise(() => makeSandbox("okfit-trust-fix-"));
+			yield* Effect.promise(() =>
+				writeSeedInto(sandbox.cwd, {
+					"okfit.toml": PROJECT,
+					".gitignore": "co/\n",
+					"own/okfit.toml": OWN,
+					"own/index.md": V02_INDEX,
+					"own/idea.md": STAMPED,
+					"co/pa/kb/okfit.toml": OWN,
+					"co/pa/kb/index.md": V02_INDEX,
+					"co/pa/kb/idea.md": STAMPED,
+				}),
+			);
+			for (const repo of [sandbox.cwd, join(sandbox.cwd, "co", "pa")]) {
+				git(repo, ["init", "-q", "-b", "main"]);
+				git(repo, ["add", "-A"]);
+				git(repo, ["commit", "-qm", "seed"]);
+			}
+			git(join(sandbox.cwd, "co", "pa"), [
+				"config",
+				"--local",
+				`url.https://alice:${TOKEN}@example.invalid/.insteadof`,
+				"x",
+			]);
+			const result = yield* run(sandbox, ["validate", "--target", "0.3", "--fix", "--format", "json"]);
+			assert.strictEqual(result.exitCode, 1, `${result.stdout}${result.stderr}`);
+			const envelope = JSON.parse(result.stdout) as {
+				readonly fixes: {
+					readonly by_bundle?: ReadonlyArray<{
+						readonly bundle: string;
+						readonly applied: ReadonlyArray<unknown>;
+						readonly failed?: { readonly message: string; readonly exit_code: number };
+					}>;
+				};
+			};
+			const byBundle = envelope.fixes.by_bundle ?? [];
+			assert.deepStrictEqual(
+				byBundle.map((entry) => entry.bundle),
+				["own", "theirs"],
+			);
+			assert.isAbove(byBundle[0]?.applied.length ?? 0, 0);
+			assert.isUndefined(byBundle[0]?.failed);
+			assert.isDefined(byBundle[1]?.failed);
+			assert.include(byBundle[1]?.failed?.message ?? "", "which okfit will not run git under");
+			assert.notInclude(result.stdout, TOKEN);
+			// one present bundle is the one-bundle form it always was: no by_bundle
+			const one = yield* run(sandbox, ["validate", "--target", "0.3", "--fix", "--bundle", "own", "--format", "json"]);
+			assert.isUndefined(
+				(JSON.parse(one.stdout) as { readonly fixes: { readonly by_bundle?: unknown } }).fixes.by_bundle,
+			);
+		}),
+	);
+});
+
 // `okfit init` self-validates what it wrote. Over an existing bundle whose committed concept carries a repository
 // `resource`, that validate runs git in the bundle's repository, so its trust comes from where the boundary step placed
 // the bundle: the consumer's own repository reads its config in the pin form (a local `commit.template` is fine); a
