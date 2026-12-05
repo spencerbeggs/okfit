@@ -73,7 +73,7 @@ src/
     bundleList.ts              -- bundleList: the engine's describeBundle and runContextSet rows, each present bundle loaded on its own
     conceptRegistry.ts         -- ConceptRegistry and conceptRegistryLayer (@public: the toolkit and ConceptResources must share one
                                    instance, which ServerLayer wires): the concept resources registered so far and `reconcile`, the one way
-                                   to add more (a lock around the check and the registration, a growing set; Effect's server cannot remove one)
+                                   to change them (a `McpResourceSet` that follows the own bundle in both directions)
     untrustedText.ts           -- untrustedLine (re-exported from the engine's `render/plainLine.ts`, a wrapper over the kit's `UntrustedText.line`; names and paths use `UntrustedText.verbatim` directly), bundleText (own text whole, mounted text flattened), unattributedLine (set-level text: one plain line, 2000), cleanEnvelopePaths, cleanFinding: every piece of text that
                                    originates in a bundle's files passes through them before it enters a refusal, an isError text or a finding
     referenceLanding.ts        -- bundleAtRoot: the set bundle a reference root points at, by location, never by name
@@ -118,15 +118,21 @@ The list follows the bundle without a restart. The toolkit installs an `OwnBundl
 observer for each call; `list_concepts`, `get_concept`, `concept_neighbors`, a
 single-bundle `stale_report`, `apply_migration_fixes` and `validate_bundle` (without
 `documents`) call it when they load the own bundle, and after the call answers the
-registry registers any id it has not registered, and registers an id again when its title changed
-(the same URI replaces the listed entry, so a renamed concept's title follows). Effect's server can add a resource and
-cannot remove one, so the registry only grows: a deleted concept stays listed and its
-read answers `no readable concept file at <id>.md`, as does a file that is no longer a
-concept of the own bundle. All three protocol versions advertise
-`resources.listChanged: true`; the two stateful ones deliver
-`notifications/resources/list_changed` when a resource is added, the stateless
-2026-07-28 adapter over stdio does not, so such a client sees a new concept only by
-listing again. `resources/list` is correct on the next list either way.
+registry hands the bundle's concepts to the kit's `McpResourceSet.reconcile`, which makes the
+listed resources exactly those: an id it gained is added, an id it lost is dropped, and a
+changed title replaces the listed entry in place. A deleted concept leaves `resources/list` and
+reads as a URI that was never registered (`-32002` `Resource '<uri>' not found` on the stateful
+revisions, `-32602` with `data.uri` on 2026-07-28); put back, it is listed and readable
+again. Until a call reloads the bundle, a concept deleted meanwhile is still listed and its read
+answers `no readable concept file at <id>.md`, as does a file that is no longer a concept of the own
+bundle. `name` and `description` go to the set exactly as the own bundle holds them, the same way
+on every reconcile (only the own bundle reaches the registry; the set cleans nothing, so text of a
+mounted bundle must never be handed to it). The `McpServer` layer must outlive the
+reconciles, which `ServerLayer` guarantees by building both in one scope. All three
+protocol versions advertise `resources.listChanged: true`; the two stateful ones deliver
+`notifications/resources/list_changed` when a reconcile changed the list (none when it
+changed nothing), the stateless 2026-07-28 adapter over stdio does not, so such a client sees a
+change only by listing again. `resources/list` is correct on the next list either way.
 
 A read resolves the own bundle at read time (`loadOwnContext`), never from a root
 captured at registration, so a config edit that moves the own bundle moves every

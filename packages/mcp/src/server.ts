@@ -95,7 +95,7 @@ export const SERVER_INSTRUCTIONS: string = [
 	"Each concept carries an okfit trust signal next to its OKF trust tier: integrity is current when a human verified exactly the current content, at or after its last change,",
 	"drifted when it changed since (the reason says why), and none when no human verified it; stale means past stale_after.",
 	"Drifted concepts are safe to edit and read, but weigh them below current ones; only a human re-verifies.",
-	"Resources cover the own bundle only: okf://index is its root index.md and okf://concept/<id> is one resource per concept (new concepts are listed after a tool call that loads the bundle; a deleted one stays listed and answers that it is unreadable); okf://bundles is the list_bundles payload.",
+	"Resources cover the own bundle only: okf://index is its root index.md and okf://concept/<id> is one resource per concept (the list follows the bundle after a tool call that loads it: a new concept is listed, a deleted one is dropped and reads as a resource that does not exist); okf://bundles is the list_bundles payload.",
 ].join(" ");
 
 /**

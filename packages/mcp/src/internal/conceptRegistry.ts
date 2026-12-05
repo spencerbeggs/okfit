@@ -1,19 +1,22 @@
 import type { Git } from "@effected/git";
+import type { McpResourceEntry } from "@effected/mcp-kit";
+import { McpResourceSet } from "@effected/mcp-kit";
 import type { AppDirs, Xdg } from "@effected/xdg";
 import type { ConceptId, LoadedBundle } from "@okfit/core";
 import { Derive } from "@okfit/core";
 import type { FileSystem } from "effect";
-import { Cause, Context, Effect, Layer, Option, Path, Semaphore } from "effect";
-import { McpSchema, McpServer } from "effect/ai";
+import { Cause, Context, Effect, Layer, Option, Path } from "effect";
+import type { McpServer } from "effect/ai";
+import { McpSchema } from "effect/ai";
 import { readResourceText } from "./confinedText.js";
 import { loadOwnContext } from "./servedSet.js";
 
 /**
- * The `okf://concept/<id>` resources the server has registered so far, and the one way to add more.
+ * The `okf://concept/<id>` resources the server lists, and the one way to change them.
  *
- * Effect's server can add a resource to a running server, never remove one, so the registry only grows: a concept
- * deleted from the bundle stays listed and answers `no readable concept file at <id>.md` when read. A concept whose
- * title changed is registered again under the same URI, which replaces the listed entry.
+ * The registry follows the bundle in both directions, through the kit's `McpResourceSet`: a concept deleted from the
+ * bundle leaves `resources/list` and reads exactly as a URI that was never registered, and one that comes back is
+ * listed and readable again. A concept whose title changed keeps its URI and its listed entry takes the new title.
  *
  * @public
  */
@@ -21,9 +24,11 @@ export class ConceptRegistry extends Context.Service<
 	ConceptRegistry,
 	{
 		/**
-		 * Registers a resource for every id of the own bundle not yet registered, and again for one whose title changed
-		 * (the new title replaces the listed one). Never fails: a problem is logged to
-		 * stderr (the server's logger, never the protocol wire) and swallowed, so a reconcile never changes a call's answer.
+		 * Makes the listed concept resources exactly the concepts of the own bundle: adds the ids it gained, drops the
+		 * ids it lost and renames the ones whose title changed. A reconcile that changes the list announces
+		 * `notifications/resources/list_changed` (where the protocol adapter delivers it); one that changes nothing
+		 * announces nothing. Never fails: a problem is logged to stderr (the server's logger, never the protocol wire)
+		 * and swallowed, so a reconcile never changes a call's answer.
 		 */
 		readonly reconcile: (bundle: LoadedBundle) => Effect.Effect<void>;
 	}
@@ -35,8 +40,8 @@ export class ConceptRegistry extends Context.Service<
  * the own bundle moves every concept resource with it.
  *
  * The toolkit (`ToolsLayer`, which reconciles after a call that loaded the own bundle) and `ConceptResources` (which
- * registers the boot-time concepts) must share ONE instance of this layer, or each would keep its own set of
- * registered ids and register a concept twice. `ServerLayer` already builds it once and wires both to it; build it
+ * registers the boot-time concepts) must share ONE instance of this layer, or each would keep its own set and the
+ * second reconcile would drop what the first listed. `ServerLayer` already builds it once and wires both to it; build it
  * yourself only to assemble the pieces without `ServerLayer`, and bind the result to a `const` so it memoizes.
  *
  * @public
@@ -46,12 +51,10 @@ export const conceptRegistryLayer = (
 ): Layer.Layer<ConceptRegistry, never, FileSystem.FileSystem | Path.Path | AppDirs | Xdg | Git | McpServer.McpServer> =>
 	Layer.effect(ConceptRegistry)(
 		Effect.gen(function* () {
-			const server = yield* McpServer.McpServer;
 			const services = yield* Effect.context<FileSystem.FileSystem | Path.Path | AppDirs | Xdg | Git>();
-			// One reconcile at a time: two tool calls that finish together never interleave their check and register.
-			const lock = yield* Semaphore.make(1);
-			// Each registered id with the title it is listed under.
-			const registered = new Map<string, string>();
+			// The kit's set keeps what is listed and serializes reconciles. It holds the `McpServer` it was made under, so the
+			// server's layer must outlive every reconcile: `ServerLayer` builds both in one scope.
+			const set = yield* McpResourceSet.make();
 
 			const content = (id: string, uri: string) =>
 				Effect.gen(function* () {
@@ -79,38 +82,23 @@ export const conceptRegistryLayer = (
 					return { contents: [{ uri, mimeType: "text/markdown", text }] };
 				}).pipe(Effect.provide(services));
 
+			/**
+			 * One entry per concept. `name` and `description` are handed over exactly as the own bundle holds them, the same
+			 * way on every reconcile: the set lists and compares the text it is given and cleans none. Only the own bundle
+			 * reaches this registry, never a mounted one, whose text is untrusted.
+			 */
+			const entryOf = (id: string, title: string): McpResourceEntry => {
+				const uri = `okf://concept/${id}`;
+				return { uri, name: id, description: title, mimeType: "text/markdown", content: content(id, uri) };
+			};
+
 			const reconcile = (bundle: LoadedBundle): Effect.Effect<void> =>
-				lock
-					.withPermits(1)(
-						// Suspended: the check of what is registered runs when the permit is held, not when `reconcile` is called.
-						Effect.suspend(() =>
-							Effect.forEach(
-								// A new id, or a registered one whose title changed: the same URI registered again replaces its entry.
-								[...bundle.concepts.entries()]
-									.map(([id, concept]) => [id, Derive.title(concept)] as const)
-									.filter(([id, title]) => registered.get(id) !== title),
-								([id, title]) => {
-									const uri = `okf://concept/${id}`;
-									return McpServer.registerResource({
-										uri,
-										name: id,
-										description: title,
-										mimeType: "text/markdown",
-										content: content(id, uri),
-									}).pipe(
-										Effect.provideService(McpServer.McpServer, server),
-										Effect.andThen(Effect.sync(() => registered.set(id, title))),
-									);
-								},
-								{ discard: true },
-							),
-						),
-					)
-					.pipe(
-						Effect.catchCause((cause) =>
-							Effect.logError(`okfit-mcp: could not register concept resources: ${Cause.pretty(cause)}`),
-						),
-					);
+				set.reconcile([...bundle.concepts.entries()].map(([id, concept]) => entryOf(id, Derive.title(concept)))).pipe(
+					Effect.asVoid,
+					Effect.catchCause((cause) =>
+						Effect.logError(`okfit-mcp: could not register concept resources: ${Cause.pretty(cause)}`),
+					),
+				);
 
 			return ConceptRegistry.of({ reconcile });
 		}),

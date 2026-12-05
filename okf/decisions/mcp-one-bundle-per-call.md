@@ -7,7 +7,7 @@ tags:
 status: stable
 generated:
   by: okfit/claude-code
-  at: 2026-12-05T06:04:39Z
+  at: 2026-12-05T17:26:09Z
 sources:
   - resource: ../../packages/mcp/src/internal/servedSet.ts
     title: The per-call seam that resolves the set, chooses one bundle and loads it.
@@ -16,12 +16,12 @@ sources:
   - resource: ../../packages/engine/src/config/choose.ts
     title: chooseBundle, the selection rule shared with the CLI's outcomes.
   - resource: ../../packages/mcp/src/internal/conceptRegistry.ts
-    title: The growing set of concept resources.
+    title: The concept resources, kept equal to the own bundle through the kit's McpResourceSet.
   - resource: ../../packages/mcp/src/server.ts
     title: SERVER_INSTRUCTIONS, the text served to clients.
 x-okfit-integrity:
   generated:
-    body: 7c992955563f7bbb
+    body: 146135c81e84eb1f
   verified:
     by: human:spencer
     at: 2026-12-04T21:30:44Z
@@ -95,10 +95,10 @@ travel through `okfit bundles submit`.
 **Resources stay the own bundle's, plus `okf://bundles`.** A sole mounted bundle gets
 no resources, because that would advertise another repository's content before the
 agent asked. The concept list follows the own bundle without a restart: a tool call
-that loads the own bundle registers the ids not yet registered, and a read resolves
-the own bundle at read time. Effect's server can add a resource and cannot remove
-one, so a deleted concept stays listed and answers `no readable concept file at
-<id>.md`.
+that loads the own bundle makes the list match it (ids gained are added, ids lost are
+dropped, a changed title is renamed), and a read resolves the own bundle at read time. A deleted concept
+leaves `resources/list` and reads as a URI that was never registered, through the kit's
+`McpResourceSet`.
 
 **Text from another repository's files is plain before it reaches an answer.** An issue
 message, an error message or a finding that quotes a mounted bundle's config keys, paths
@@ -134,7 +134,7 @@ tool.
 Every call runs `resolveBundleSet`, which runs git per checkout; that cost is
 accepted for this piece. `resources.listChanged` is advertised on all three protocol
 versions, the two stateful ones deliver the notification, and the stateless
-2026-07-28 adapter over stdio does not, so such a client sees a new concept by
+2026-07-28 adapter over stdio does not, so such a client sees a change by
 listing again. The language server now serves the set too ([The language server serves
 every present bundle](lsp-one-bundle-per-document.md)); the VS Code extension still shows
 one bundle ([limitation](../limitations/single-bundle-front-ends.md)).

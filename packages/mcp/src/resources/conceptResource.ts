@@ -7,10 +7,11 @@ import { loadOwnContext } from "../internal/servedSet.js";
 
 /**
  * `okf://concept/<id>` — one static resource per concept of the project's own bundle, registered through the
- * {@link ConceptRegistry}: here at boot, and again after any tool call that loaded the own bundle, so a concept added
- * later is listed without a restart (the server announces `notifications/resources/list_changed` where its protocol
- * adapter supports it). The registry only grows: Effect's server cannot remove a resource, so a concept deleted
- * later stays listed and answers `no readable concept file at metrics/revenue.md` (its own id).
+ * {@link ConceptRegistry}: here at boot, and again after any tool call that loaded the own bundle, so the list follows
+ * the bundle without a restart (the server announces `notifications/resources/list_changed` where its protocol adapter
+ * supports it, once per reconcile that changed the list). The list follows in both directions: a concept deleted
+ * later leaves `resources/list` and reads as a URI that was never registered (`Resource 'okf://concept/metrics/revenue'
+ * not found`), and one put back is listed and readable again.
  *
  * Amends N-19 and contract section 6.1 (Ruling, task C4): a `McpServer.resource` URI **template** routes a
  * `McpSchema.param` through a single path segment only (`FindMyWay`'s parametric matcher stops a param at the next
@@ -20,7 +21,8 @@ import { loadOwnContext } from "../internal/servedSet.js";
  *
  * Each read resolves the own bundle at that moment (`loadOwnContext`) and reads the concept's file under that root, so neither a
  * root nor a path is captured at registration: editing a listed concept, or a config edit that moves the own bundle,
- * is picked up by the next read. An id the own bundle no longer holds, or a project with no own bundle, answers
+ * is picked up by the next read. An id still listed that the own bundle no longer holds (a read between the deletion and
+ * the next tool call that reloads the bundle), or a project with no own bundle, answers
  * `no readable concept file at <id>.md`; an own bundle declared but absent answers its refusal message. Each read is
  * confined at the moment of reading (OKF 0.3 section 3.2), through core's `readConfinedString`: the file is opened,
  * its path resolved and the open file's `dev` and `ino` compared with the resolved path's, so a file, or a directory
