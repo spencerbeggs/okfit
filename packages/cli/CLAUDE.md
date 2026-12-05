@@ -41,12 +41,26 @@ over every bundle skips a read-only one with a note on stderr, a run that names 
 `64`, as are an unknown `--bundle` and a bundle set that cannot exist. `mv` acts on the one bundle its target lies in; `sync --publication <id>` finds the bundle that holds the id as a
 Publication (`publicationHolder`: one holder is used, several are a usage error naming them and asking for `--bundle`,
 a read-only holder is refused unless `--dry-run`). An id several bundles hold needs `--bundle` wherever it is a target. `validate --fix`
-fixes every writable bundle it ran over, each through `applyMigrationFixes` (a read-only one is skipped with its
-`printSkipped` note and is still validated; one bundle's write failure is rendered by `internal/report-failure.ts` under
-its heading on stderr and the others go on; a positional target narrows the bundle that holds it and leaves the others
-out, `targetScopes` in `internal/bundle-set.ts`); with one bundle to fix it is the one-bundle run it always was. Its
-JSON `fixes` gains `by_bundle` for several (the top-level keys are then the concatenation over the fixed bundles).
-`validate --document` overlays the bundle `documentBundle` chooses and still runs over every selected bundle. `query browse` opens one browser over every present acting bundle (read-only ones too, it only reads): with one it is the browser it always was; with several the rows are grouped under `bundleHeading` and a row's key is its bundle and id (`rowKey` in `query-browser-state.ts`), the detail header names the bundle, and a neighbour in another bundle is read from the set graph (`neighborsInSet`) and labelled `<bundle>: <id>`, selectable only when that bundle is one of the browsed. Bare `verify`, batch
+fixes every bundle in its scope, each through `applyMigrationFixes`. The scope is first computed from the positional
+targets (`targetScopes` in `internal/bundle-set.ts`): a bundle that holds none of them is not fixed and gets no note; with
+no target every bundle that loaded is in scope. Of those, a read-only one is skipped with its `printSkipped` note and is
+still validated, except under `--dry-run`, which plans every in-scope bundle, read-only ones included, with no note (the
+engine's guard allows a dry run, as `verify --dry-run` does). When targets were given and every bundle that holds one is
+read-only (and it is not a dry run) the run is a usage error (64) before any write, as `--bundle <read-only> --fix` is. One
+bundle's write failure is rendered by `internal/report-failure.ts` under its heading on stderr and the others go on; the
+process exits with the highest code. After any attempted write (a bundle that wrote, or one whose write failed, which may
+have written files first) the bundles are validated again, so the report is post-fix. With one bundle to fix it is the
+one-bundle run it always was (a bare `Fixed ...` line, today's four `fixes` keys). With several, the fix summary is one
+line that carries the bundle's heading (`bundle okf (okf): Fixed 1 finding(s) in 1 file(s)`, then the indented detail
+lines), since the report prints the bare heading again. JSON `fixes` then gains `by_bundle`: one entry per bundle the run
+covered for fixing, in set order, each with its own four keys and, when it applies, `failed: { message, exit_code,
+written }` (the message cleaned by `oneLine`; `written` the files the typed `MigrationWriteError` says were written before
+the failure, nothing is rolled back) or `skipped: "read-only"`. `by_bundle` is authoritative: the top-level `applied` and
+`refused` are the concatenation over the bundles that were fixed with each item carrying `bundle`, and the top-level
+`drifts` is empty (an id is bare, so only an entry's own `drifts` says whose it is). The envelope's own `exit_code` stays
+the report's `0 | 1 | 2`; the process exit is the highest of any bundle. `validate --document` overlays the bundle
+`documentBundle` chooses and still runs over every selected bundle; `--bundle X` with `X` declared but not mounted is a
+usage error naming it (only a project with no bundle at all keeps the project root as the overlay). `query browse` opens one browser over every present acting bundle (read-only ones too, it only reads): with one it is the browser it always was; with several the rows are grouped under `bundleHeading` and a row's key is its bundle and id (`rowKey` in `query-browser-state.ts`), the detail header names the bundle, and a neighbour in another bundle is read from the set graph (`neighborsInSet`) and labelled `<bundle>: <id>`. Every present bundle is browsed, so a neighbour is always selectable (the state machine still refuses a target with no row, defensively). Not-mounted and invalid bundles are lines on stdout (`printUnavailable`). The set graph loads all bundles or none, so when it fails `readableBundles` probes each bundle: the ones that load are browsed, each one that does not is a `note: could not read bundle "<name>"` line on stderr before the screen opens (`printUnreadable`), and when none loads the failure is the one it always was (the engine is unchanged). `sync --publication <id>` resolves a publication's render sources only inside the holder bundle (known gap: a source in another bundle fails as not found; the engine is unchanged in this piece). Bare `verify`, batch
 `verify` (`--all`, `--type`) and `stale --verify` act on every present bundle they may write (`actingBundles`), each
 through the engine's one-bundle writer: the engine's `planVerifySet` says per bundle who the user is and whether it
 refuses them, a refused bundle is a line (and its exit code), never a stop, and `commands/verify-set.ts` holds the shared

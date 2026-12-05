@@ -26,7 +26,7 @@ import {
 import type { ConceptSignal } from "@okfit/profiles";
 import { Trust } from "@okfit/profiles";
 import type { DateTime } from "effect";
-import { Console, Effect, Option, Path, Schema } from "effect";
+import { Console, Effect, Option, Path, Result, Schema } from "effect";
 import { Argument, CliError, Command, Flag } from "effect/cli";
 import { bundleFlag, noLocalFlag } from "../internal/bundle-flag.js";
 import type { ProjectSet } from "../internal/bundle-set.js";
@@ -37,6 +37,9 @@ import {
 	holdingBundle,
 	jsonBundles,
 	loadedByName,
+	printUnavailable,
+	printUnreadable,
+	readableBundles,
 	resolveSet,
 	setLevel,
 	unavailableLines,
@@ -471,12 +474,20 @@ const browse = (input: Omit<QueryInput, "format">) =>
 					return;
 				}
 
-				// Several bundles: a bundle that is not mounted or invalid is one note on stderr, as for every command.
-				for (const unavailable of project.selected) {
-					if (unavailable.state === "present") continue;
-					for (const text of unavailableLines(project.set, unavailable)) yield* Console.error(text);
-				}
-				const graph = yield* runSetGraph({ set: project.set, bundles: acting });
+				// Several bundles: a bundle that is not mounted or invalid is a line on stdout, as for every command that lists.
+				yield* printUnavailable(project.set, project.selected);
+				// The set loads all or none, so one unreadable bundle would stop the browser. When the set does not load, the
+				// bundles that do are browsed and each one that does not is a note on stderr, before the screen opens; when
+				// none loads (or the failure is not a bundle's), the failure is the one it always was.
+				const whole = yield* Effect.result(runSetGraph({ set: project.set, bundles: acting }));
+				const graph = Result.isSuccess(whole)
+					? whole.success
+					: yield* Effect.gen(function* () {
+							const readable = yield* readableBundles(project.set, acting);
+							if (readable.unreadable.length === 0 || readable.acting.length === 0) return yield* whole.failure;
+							yield* printUnreadable(readable.unreadable);
+							return yield* runSetGraph({ set: readable.set, bundles: readable.acting });
+						});
 				const rows: Array<ConceptSummary> = [];
 				const members: Array<{
 					readonly name: string;

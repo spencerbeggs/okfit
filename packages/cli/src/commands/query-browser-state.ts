@@ -235,7 +235,8 @@ export const browserStep = (state: BrowserState, action: BrowserAction): Browser
 		case "follow": {
 			if (state.tab !== "neighbours" || state.current === undefined) return state;
 			const target = neighbourEntries(state.data.details.get(state.current))[state.neighbour];
-			// A target outside what is browsed (another bundle that was not loaded) is shown and cannot be followed.
+			// A target with no row cannot be followed. The command browses every present bundle, so a neighbour always has one;
+			// this guards a data set built by hand.
 			if (target === undefined || !state.data.details.has(neighbourKey(target))) return state;
 			// A target the filters hide clears them, so the selection is always a visible row.
 			const shown = visibleRowKeys(state.data, state).some((key) => key === neighbourKey(target));

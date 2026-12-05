@@ -392,6 +392,47 @@ export const actingBundles = (project: ProjectSet, cwd: string) =>
 	});
 
 /**
+ * A browse over several bundles reads them all or none (the set loader fails on one unreadable bundle). This probes each
+ * of `acting` on its own and answers the set and the acting bundles without the ones that do not load, and those that
+ * do not.
+ *
+ * @remarks
+ * Only the answer's `set` is narrowed (a copy; `set` itself is untouched), so the graph built over it holds no edge into
+ * a bundle that could not be read. Engine semantics are unchanged: callers that want the whole set to load keep calling
+ * the engine as before.
+ */
+export const readableBundles = (set: BundleSet, acting: ReadonlyArray<BundleEntry>) =>
+	Effect.gen(function* () {
+		const unreadable: Array<BundleEntry> = [];
+		for (const entry of presentOf(set.bundles)) {
+			if (Result.isFailure(yield* Effect.result(Bundle.load({ root: entry.root })))) unreadable.push(entry);
+		}
+		const keep = (entry: BundleEntry) => !unreadable.includes(entry);
+		return {
+			set: { ...set, bundles: set.bundles.filter(keep) } satisfies BundleSet,
+			acting: acting.filter(keep),
+			unreadable,
+		};
+	});
+
+/** One `note: could not read bundle "<name>"` line per bundle on stderr, the wording {@link publicationHolder} uses. */
+export const printUnreadable = (unreadable: ReadonlyArray<BundleEntry>) =>
+	Effect.forEach(unreadable, (entry) => Console.error(`note: could not read bundle "${oneLine(entry.name)}"`), {
+		discard: true,
+	});
+
+/**
+ * The line each bundle of `entries` that is not present gets in text output (`not mounted`, or `invalid` and its
+ * findings), on stdout like every other command's: it is a result about the set, not a refusal.
+ */
+export const printUnavailable = (set: BundleSet, entries: ReadonlyArray<BundleEntry>) =>
+	Effect.forEach(
+		entries.filter((entry) => entry.state !== "present"),
+		(entry) => Effect.forEach(unavailableLines(set, entry), (text) => Console.log(text), { discard: true }),
+		{ discard: true },
+	);
+
+/**
  * The bundle that holds the Publication `id` names: the one `--bundle` names, else the one present bundle whose concept
  * at `id` has type `Publication`.
  *
