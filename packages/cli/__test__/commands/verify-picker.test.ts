@@ -1503,6 +1503,22 @@ describe("pickConcepts: footer, small terminals and hostile diffs", () => {
 			}),
 		);
 
+		it.effect("shows a diff that adds a colour sequence as <U+001B>[31m, with no ESC in the frame", () =>
+			paneFor(`added${String.fromCodePoint(0x1b)}[31mred`, (frame, raw) => {
+				assert.isTrue(frame.split("\n").some((line) => line.includes("+added<U+001B>[31mred")));
+				assert.notInclude(frame, String.fromCodePoint(0x1b));
+				// The kit's own colour sequences are the only ESCs in the raw frame; none is the patch's.
+				assert.notInclude(raw, `added${String.fromCodePoint(0x1b)}[31m`);
+			}),
+		);
+
+		it.effect("shows a no-break space edit as <U+00A0> on the + line", () =>
+			paneFor(`no${String.fromCodePoint(0xa0)}break`, (frame) => {
+				assert.isTrue(frame.split("\n").some((line) => line.includes("+no<U+00A0>break")));
+				assert.notInclude(frame, String.fromCodePoint(0xa0));
+			}),
+		);
+
 		it.effect("shows the highlighted row's own bundle's diff when two bundles each hold a drifted row", () =>
 			withDriftedRepoBundle((a) =>
 				withDriftedRepoBundle((b) =>

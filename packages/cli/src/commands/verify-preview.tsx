@@ -1,7 +1,6 @@
 import { Doc } from "@effected/cli-kit";
 import type { MultiSelectItem, PinnedFit, Screen } from "@effected/cli-kit/ui";
 import { DocView, MultiSelect, Styled } from "@effected/cli-kit/ui";
-import { UntrustedText } from "@effected/kit";
 import type { ChangeSince, PickerCandidate } from "@okfit/engine";
 import { Box, Text } from "ink";
 import type { ReactElement, ReactNode } from "react";
@@ -36,20 +35,15 @@ export interface PreviewScreenOptions {
  * lines name the one file the row already names, and `---`/`+++` would be
  * painted as a removal and an addition. The diff text is file content from a
  * repository that may belong to someone else, and a diff exists to show what
- * changed, so it is drawn revealing: the kit's `Doc.diffText` writes each bidi,
- * invisible, TAG, line-separator and control character as a `<U+XXXX>` marker
- * (painted as a warning), where removing it would draw a tampered line and the
- * original alike. Complete escape sequences are removed as units by the kit and
- * a lone ESC is marked. One thing the kit does not cover: it draws a carriage
- * return as a line break the line count and the cap never saw, so a trailing
- * CR (a CRLF file) is dropped and any other becomes its marker here. The `+`,
- * `-` and space prefix and the indentation stay.
+ * changed, so it is drawn revealing: the kit's `Doc.diffText` writes each bidi, invisible, TAG, line-separator and
+ * control character, each non-ASCII space look-alike (an NBSP) and, with `escapes: "reveal"`, the control character of
+ * an escape sequence as a `<U+XXXX>` marker (painted as a warning), where removing it would draw a tampered line and
+ * the original alike. The patch is split here at LF only and every CR stays where it was, so the kit reads the same
+ * line ends this count does (a CR directly before an LF is the end of a CRLF line, any other CR is marked), and the
+ * line count and the cap see the lines the screen draws. The `+`, `-` and space prefix and the indentation stay.
  */
 const hunksOf = (patch: string): ReadonlyArray<string> => {
-	const lines = patch
-		.replace(/\n$/, "")
-		.split("\n")
-		.map((line) => line.replace(/\r$/, "").replace(/\r/g, () => UntrustedText.marker(0x0d)));
+	const lines = patch.replace(/\r?\n$/, "").split("\n");
 	const first = lines.findIndex((line) => line.startsWith("@@"));
 	return first === -1 ? (patch.length === 0 ? [] : lines) : lines.slice(first);
 };
@@ -75,7 +69,12 @@ const Preview = (props: {
 		const hunks = hunksOf(preview.patch);
 		if (hunks.length === 0) return undefined;
 		const budget = Math.max(1, body - 1);
-		return [Doc.diffText(hunks.join("\n"), hunks.length > budget ? { cap: Math.max(1, budget - 1) } : {})];
+		return [
+			Doc.diffText(hunks.join("\n"), {
+				escapes: "reveal",
+				...(hunks.length > budget ? { cap: Math.max(1, budget - 1) } : {}),
+			}),
+		];
 	}, [preview, body]);
 	let content: ReactElement;
 	if (candidate === undefined) content = <Text> </Text>;

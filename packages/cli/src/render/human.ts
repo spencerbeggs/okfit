@@ -3,7 +3,6 @@ import { CliPath, Doc } from "@effected/cli-kit";
 import type { RenderedDiagnostic } from "@okfit/engine";
 import { sort } from "@okfit/engine";
 import { Option } from "effect";
-import { oneLine } from "./text.js";
 
 /** The counts the summary line reports. @public */
 export interface Counts {
@@ -133,13 +132,14 @@ export const summary = (counts: Counts, root: string): string =>
 /**
  * The one K-51 display-path rule, shared by both `commands/validate.ts`'s `summary` root and `commands/init.ts`'s
  * success line: `target` relative to `cwd` when it is `cwd` or lies under it (`.` for `cwd` itself), otherwise `target`
- * as given, never a leading `..`. It is text for a person (`CliPath.shown` removes control characters and line breaks;
- * `oneLine` then removes the bidi, TAG and invisible characters it keeps, so a path from a mounted bundle cannot reorder
- * or hide what is printed beside it), so a field a program reads back uses {@link dataRoot}.
+ * as given, never a leading `..`. It is text for a person (`CliPath.shown` in `strict` mode removes control characters,
+ * line breaks, bidi, TAG, invisible and private-use characters and turns look-alike spaces into U+0020, so a path from a
+ * mounted bundle cannot reorder or hide what is printed beside it; spaces the path holds stay and nothing is cut), so
+ * a field a program reads back uses {@link dataRoot}.
  *
  * @internal
  */
-export const displayRoot = (cwd: string, target: string): string => oneLine(CliPath.shown(cwd, target));
+export const displayRoot = (cwd: string, target: string): string => CliPath.shown(cwd, target, { strict: true });
 
 /**
  * {@link displayRoot}'s rule for a field a program reads back (a JSON `path`): `target` relative to `cwd` when it is
