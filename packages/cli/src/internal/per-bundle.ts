@@ -1,7 +1,6 @@
 import { CliExit } from "@effected/cli-kit";
 import type { BundleEntry, BundleSet } from "@okfit/engine";
 import { Console, Effect, Path, Result } from "effect";
-import { oneLine } from "../render/text.js";
 import { bundleHeading } from "./bundle-set.js";
 
 /**
@@ -12,7 +11,7 @@ import { bundleHeading } from "./bundle-set.js";
  * the exit code it deserves, which goes to `CliExit.set`, and the later bundles still run. `CliExit` keeps the highest
  * code set, so the process exits with the highest code of any bundle once all have run; a code of `0` changes nothing.
  * A defect is not caught. With a single entry nothing is printed that the command did not print before. The heading
- * passes through `oneLine`, as a bundle name comes from config that may belong to another repository.
+ * is `bundleHeading`, which is already one clean line.
  *
  * @internal
  */
@@ -28,7 +27,7 @@ export const perBundle = <A, E, R>(input: {
 		const grouped = input.entries.length > 1;
 		for (const entry of input.entries) {
 			const outcome = yield* Effect.result(input.run(entry));
-			if (grouped) yield* Console.log(oneLine(bundleHeading(input.set, entry, path)));
+			if (grouped) yield* Console.log(bundleHeading(input.set, entry, path));
 			if (Result.isSuccess(outcome)) {
 				yield* input.print(entry, outcome.success);
 			} else {

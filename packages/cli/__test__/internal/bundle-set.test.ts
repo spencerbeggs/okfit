@@ -1,8 +1,8 @@
 import { assert, describe, it } from "@effect/vitest";
 import type { BundleEntry } from "@okfit/engine";
-import { Effect, Option } from "effect";
+import { Effect, Option, Path } from "effect";
 import type { ProjectSet } from "../../src/internal/bundle-set.js";
-import { actingBundles, documentBundle, publicationHolder } from "../../src/internal/bundle-set.js";
+import { actingBundles, bundleHeading, documentBundle, publicationHolder } from "../../src/internal/bundle-set.js";
 import { ValidateUsageError } from "../../src/internal/validate-usage.js";
 import { entryOf } from "../utils/entry.js";
 import { withBundle } from "../utils/picker.js";
@@ -43,6 +43,31 @@ const reasonOf = <A, R>(effect: Effect.Effect<A, ValidateUsageError, R>) =>
 		assert.instanceOf(error, ValidateUsageError);
 		return error.reason;
 	});
+
+describe("bundleHeading", () => {
+	const set = projectOf([]).set;
+
+	it.effect("prints an ordinary bundle as it always did", () =>
+		Effect.gen(function* () {
+			const path = yield* Path.Path;
+			const entry = entryOf("/work/okf", "read-write", { name: "kb" });
+			assert.strictEqual(bundleHeading(set, entry, path), "bundle kb (okf)");
+		}).pipe(Effect.provide(Path.layer)),
+	);
+
+	it.effect("prints a hostile name and path on one clean line", () =>
+		Effect.gen(function* () {
+			const path = yield* Path.Path;
+			const hostile = `evil${String.fromCharCode(0x1b)}[31m${String.fromCodePoint(0x202e)}\nforged\u2028second`;
+			const entry = entryOf(`/work/${hostile}`, "read-write", { name: hostile });
+			const heading = bundleHeading(set, entry, path);
+			assert.isTrue(isClean(heading));
+			assert.notInclude(heading, "\u2028");
+			assert.include(heading, "forged");
+			assert.isTrue(heading.startsWith("bundle evil"));
+		}).pipe(Effect.provide(Path.layer)),
+	);
+});
 
 describe("actingBundles", () => {
 	const a = entryOf("/work/a", "read-write", { name: "a" });
