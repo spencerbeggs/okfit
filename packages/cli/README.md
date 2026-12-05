@@ -509,6 +509,48 @@ its frontmatter (both key spellings present, an old key that `sync` cannot renam
 bundle, a reserved file, an unlocatable link) are exit `64` with nothing
 written.
 
+## Several bundles
+
+A project whose config describes several bundles (a bundle set, with bundles of its own
+or mounted from another repository) takes `--bundle <name>` on every command that reads
+config, plus `--no-local` and `--verbose`. A command with no target acts on every present
+bundle it may act on, and `--bundle <name>` narrows it to one; a command with a target acts
+on the bundle that holds the target. A project with one bundle behaves as it always did,
+down to the JSON bytes.
+
+- `validate`, `lint`, `stale` and `query list` report every bundle under a `bundle <name>
+  (<path>)` heading.
+- `verify` (bare and `--all`/`--type`) and `stale --verify` act on every bundle you may
+  write. The picker lists them in one screen grouped by bundle, each heading naming the
+  identity that bundle will attest as; a bundle that refuses you (read-only, no usable
+  git identity, an identity its `[actors].humans` does not list, or one that cannot be
+  read) appears in the footer, never as a row. The drift preview shows invisible, bidi and
+  control characters as `<U+XXXX>` markers instead of hiding them. A read-only bundle you
+  name with `--bundle`, or the only one, is a usage error (exit `64`) before the picker
+  opens; among several it is skipped with a note on stderr. With `--format json`, one
+  bundle prints the usual `VerifyBatchEnvelope`; several print an array with one envelope
+  per bundle, each naming its `bundle`, and a bundle that refused or failed carries
+  `refused` (`reason`, `message`) in place of `verified_by` and `verified_at`, with its own
+  `exit_code`.
+- `validate --target 0.3 --fix` fixes every bundle in scope (positional targets scope it);
+  a read-only bundle is skipped with a note, and `--dry-run` plans it too. Under
+  `--format json` the `fixes` object gains `by_bundle`, one entry per bundle with its own
+  `applied`, `refused`, `drifts` and `dry_run`, and `failed` or `skipped: "read-only"`
+  where it applies; read `by_bundle`, because the top-level `drifts` is empty.
+- `validate --document <path>` overlays the bundle `--bundle` names, else the only bundle,
+  else the one bundle where the file exists, else the one where its directory exists;
+  otherwise it is exit `64` asking for `--bundle`.
+- `query browse` opens one browser over every bundle; a neighbour in another bundle shows
+  as `<bundle>: <id>` and Enter follows it.
+- `sync --publication <id>` acts on the bundle that holds the id as a Publication, and
+  resolves the publication's render sources inside that bundle only. Several holders are
+  exit `64` asking for `--bundle`.
+- An id several bundles hold (`verify <ids>`, `query get`, `query neighbors`) is exit `64`
+  asking for `--bundle`; `mv` acts on the bundle its target lies in.
+
+The exit code is the highest across bundles. Stdout holds results; a skipped or refused
+bundle is one line on stderr.
+
 ## Config discovery
 
 With no `--config` flag, `okfit` walks upward from `--root` (default:

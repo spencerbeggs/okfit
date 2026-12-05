@@ -9,10 +9,10 @@ tags:
   - architecture
 generated:
   by: okfit/claude-code
-  at: 2026-12-03T22:22:28Z
+  at: 2026-12-05T22:03:13Z
 x-okfit-integrity:
   generated:
-    body: 716422d37bfd75bf
+    body: c849f055914c38ec
 ---
 
 # CLI
@@ -51,8 +51,14 @@ Every command that reads config also takes `--bundle <name>`, `--no-local` and
 (all but `query`) `--verbose`, and acts on every present bundle of the project's
 bundle set by default. `internal/bundle-flag.ts` declares the three flags;
 `internal/bundle-set.ts` is the one path to the bundles (`resolveSet`: resolve the
-config, resolve the set, select with `--bundle`) and holds `holdingBundle` and
-`soleBundle`, the two ways a command that acts on one bundle finds it;
+config, resolve the set, select with `--bundle`) and holds the four ways a command finds
+its bundles: `actingBundles` (a command with no target: the bundle `--bundle` names, else
+every present one), `holdingBundle` (the one bundle a target lies in),
+`publicationHolder` (the bundle that holds a Publication id) and `documentBundle` (the bundle
+a `--document` path belongs to); `internal/per-bundle.ts` is the shared run-per-bundle loop
+(a heading per bundle, the highest exit code, a failed bundle reported while the others
+go on) and `commands/verify-set.ts` the plan-then-write flow of `verify` and
+`stale --verify`;
 `internal/report-set.ts` and `internal/print-set.ts` build the `validate` and `lint`
 report and its grouped text; `errors.ts` renders `UnknownBundleError`,
 `BundleReadOnlyError` and `BundleSetConfigError` (exit 64) and a file that is not

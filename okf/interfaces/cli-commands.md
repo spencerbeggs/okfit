@@ -7,7 +7,7 @@ resource: ../../packages/cli/README.md
 status: stable
 generated:
   by: okfit/claude-code
-  at: 2026-12-04T00:33:12Z
+  at: 2026-12-05T22:03:13Z
 tags:
   - architecture
 verified:
@@ -65,7 +65,7 @@ verified:
     at: 2026-12-04T01:38:39Z
 x-okfit-integrity:
   generated:
-    body: 63638004cfac0299
+    body: 39cac64ef2ca8c08
   verified:
     by: human:spencer
     at: 2026-12-04T01:38:39Z
@@ -115,17 +115,16 @@ Per command, over several bundles:
   a `project` heading. A bundle that is not mounted is the line `bundle <name>
   (<path>): not mounted`. Positional targets narrow the findings to the bundle
   that holds them. The exit code is the worst across bundles, and a not-mounted
-  bundle never changes it. One rule holds every checkout: a symbolic link that physically lives inside a declared checkout may not lead outside that checkout, and a symbolic link that lives anywhere else belongs to the consumer and is followed. A bundle whose path (from any table, the own `[bundle]` included, through any alias) or `okfit.toml` goes through a link that leaves its checkout is `invalid`: it is not loaded, and it carries one `bundle-config-invalid` finding (default `error`, so exit `1`) that names the checkout and the link. A checkout whose own path goes through another checkout's link out contributes no bundles and puts one such finding under `project`. A path inside a checkout that cannot be read (a permission failure on a directory the checkout controls) makes that bundle, or that checkout, `invalid` the same way, never a failed command; the same failure in the consumer's own files is still exit `3`. A checkout whose directory is the project root or contains it (`path = "."`) is a config error, exit `64`, naming the checkout. The boundary and access are judged from the project root okfit is run against; running okfit with a root inside a checkout treats that directory as the project. `--fix` and `--document` act on one bundle, so with
-  several present they need `--bundle`.
+  bundle never changes it. One rule holds every checkout: a symbolic link that physically lives inside a declared checkout may not lead outside that checkout, and a symbolic link that lives anywhere else belongs to the consumer and is followed. A bundle whose path (from any table, the own `[bundle]` included, through any alias) or `okfit.toml` goes through a link that leaves its checkout is `invalid`: it is not loaded, and it carries one `bundle-config-invalid` finding (default `error`, so exit `1`) that names the checkout and the link. A checkout whose own path goes through another checkout's link out contributes no bundles and puts one such finding under `project`. A path inside a checkout that cannot be read (a permission failure on a directory the checkout controls) makes that bundle, or that checkout, `invalid` the same way, never a failed command; the same failure in the consumer's own files is still exit `3`. A checkout whose directory is the project root or contains it (`path = "."`) is a config error, exit `64`, naming the checkout. The boundary and access are judged from the project root okfit is run against; running okfit with a root inside a checkout treats that directory as the project. `validate --fix` and `--document` over several bundles are described under [okfit validate](#okfit-validate).
 - **`graph`** draws each bundle's graph and then the edges that cross bundles
   (named references and relative sibling links), as comments in Mermaid and DOT
   output; with several bundles each is introduced by a comment heading.
 - **`query list|get|neighbors`** read every present bundle; `get` and `neighbors`
   find the bundle that holds the id or path and name the bundles when several
-  hold an id (use `--bundle`). `query browse` opens one bundle and needs
-  `--bundle` when several are present.
-- **`stale`** reports every present selected bundle. `stale --verify` acts on
-  one bundle and needs `--bundle` with several.
+  hold an id (use `--bundle`). `query browse` opens one browser over every present
+  bundle, read-only ones included (see [okfit query](#okfit-query)).
+- **`stale`** reports every present selected bundle. `stale --verify` opens one
+  picker over every bundle it may write (see [okfit stale](#okfit-stale)).
 - **A named `invalid` bundle** (`--bundle <name>`): `stale`, `graph`, `query
   list` and `context` print its finding (on stderr for JSON output and for
   `context`) and exit with the code that finding's severity gives, as `validate`
@@ -153,17 +152,25 @@ Per command, over several bundles:
   fails it exactly as `validate` fails on it, before anything is written.
 - **`sync`** regenerates each writable bundle and prints each under its heading;
   a read-only bundle is skipped with a stderr note (`note: skipped bundle "<name>":
-  read-only (checkout "<checkout>")`) and does not fail the run. An `invalid` bundle is never written: its findings are printed on stderr and `sync` exits with the code they give (`1` for the default `error`). `--publication`
-  needs one bundle.
+  read-only (checkout "<checkout>")`) and does not fail the run. An `invalid` bundle is never written: its findings are printed on stderr and `sync` exits with the code they give (`1` for the default `error`). `--publication <id>` acts on the one bundle that holds the id as a Publication.
 - **`verify <target>`** and **`mv <from>`** write to the bundle that holds the
-  target. Batch `verify` (`--all`, `--type`) and the interactive picker need
-  `--bundle` with several present. A `mv` destination that lies in another bundle
-  is a usage error. See [Some commands act on one
+  target. Batch `verify` (`--all`, `--type`) and the picker act on every bundle
+  they may write (see [okfit verify](#okfit-verify)). A `mv` destination that lies
+  in another bundle is a usage error. See [Some commands still need one
   bundle](../limitations/one-bundle-commands.md) and [okfit mv does not rewrite
   references held by other bundles](../limitations/mv-cross-bundle-references.md).
+- **The rule for a command with no target.** It acts on every present bundle it may
+  act on, and `--bundle <name>` narrows it to one; a command with a target acts on the
+  bundle that holds the target. A bundle that is not mounted or invalid is never
+  acted on (a line on stdout in human output). A read-only bundle is skipped with one
+  stderr note in a run over several bundles, and is refused with exit `64` when
+  `--bundle` names it or it is the only present bundle, before any picker opens.
+  Stdout holds results; a refused or skipped bundle is one line on stderr. The exit
+  code is the highest across bundles. See [A CLI command with no target acts on every
+  bundle it may act on](../decisions/cli-acts-on-every-writable-bundle.md).
 - **Text output for a bundle that cannot be read** is `bundle <name> (<path>): not mounted`, or for an `invalid` one `bundle <name> (<path>): invalid` followed by its findings, in `validate`, `lint`, `stale`, `graph` and `query list` alike. `context` never stats or loads such a bundle: named, it reports `index_exists: false`, no trust and no vocabulary, with its state in `bundles`.
 
-- **A set that holds no bundle at all** (a knowledge repository whose root config declares or discovers none, as right after `init --knowledge-repo`) says so, in the one line `no bundles: <config> declares none and its discovery patterns "<glob>" match nothing`. The tail follows the cause: `sets no discovery patterns` when the config names none, `its checkouts hold none` when it declares checkouts that hold no bundle. The line is built in one place (`describeNoBundles`, `noBundlesLine` in `internal/bundle-set.ts`) and goes to stdout in human output of `validate`, `lint`, `sync`, `stale`, `query list` and `context`, as a comment inside an otherwise empty graph in `graph` (`flowchart TD` then `%% no bundles: ...`, or `digraph "G" {`, `// no bundles: ...`, `}`), and in `context` directly under the "no bundle of its own" sentence; it is not a finding and the exit code stays `0`. A JSON envelope carries `bundles: []` and no note. A command that needs one bundle (`verify <path>`, `mv`, `query get`, `query neighbors`, `sync --publication`) is a usage error, exit `64`, saying there is no bundle to resolve the target in (or act on) and why. A set whose bundles are all declared and not mounted is not this case: each keeps its `not mounted` line.
+- **A set that holds no bundle at all** (a knowledge repository whose root config declares or discovers none, as right after `init --knowledge-repo`) says so, in the one line `no bundles: <config> declares none and its discovery patterns "<glob>" match nothing`. The tail follows the cause: `sets no discovery patterns` when the config names none, `its checkouts hold none` when it declares checkouts that hold no bundle. The line is built in one place (`describeNoBundles`, `noBundlesLine` in `internal/bundle-set.ts`) and goes to stdout in human output of `validate`, `lint`, `sync`, `stale`, `query list` and `context`, as a comment inside an otherwise empty graph in `graph` (`flowchart TD` then `%% no bundles: ...`, or `digraph "G" {`, `// no bundles: ...`, `}`), and in `context` directly under the "no bundle of its own" sentence; it is not a finding and the exit code stays `0`. A JSON envelope carries `bundles: []` and no note. A command that needs one bundle (`verify <path>`, `mv`, `query get`, `query neighbors`, `sync --publication`) or acts on the bundles that are present (`verify`, `stale --verify`, `validate --fix`, `query browse`) is a usage error, exit `64`, saying there is no bundle to resolve the target in (or act on) and why. A set whose bundles are all declared and not mounted is not this case: each keeps its `not mounted` line.
 - **`context`** lists the declared bundles with their `description` (the root
   `index.md`'s) and `purpose` (the checkout's). The single-bundle fields
   (`bundle_root`, `profile`, the vocabulary) describe the project's own bundle,
@@ -188,8 +195,10 @@ file in it, refused before any file changes ([access](../decisions/bundle-access
 a bundle set that cannot exist (two bundles with one name or one real directory,
 one bundle inside another, whatever its access, or an unusable discovery glob),
 which names the clashing declarations and says which to move; `--bundle`
-disagreeing with a target that lies in another bundle; and a command that acts on
-one bundle when several are present and `--bundle` was not given. An unreadable
+disagreeing with a target that lies in another bundle; an id several bundles hold
+(`verify <ids>`, `query get`, `query neighbors`), a Publication id several bundles hold
+or a `--document` path that fits several or none, each asking for `--bundle`; and a
+read-only bundle named by `--bundle` or alone in the run, for a command that writes. An unreadable
 local config file is exit `3`, and so is a file that is not valid UTF-8 where a
 command must read it as text (`error: <path> is not valid UTF-8, so it was not
 read as text and was not changed`; see [A file that is not valid UTF-8 is refused
@@ -239,7 +248,13 @@ read from stdin and stands in for that file (bundle-relative, posix, a
 like any other), and nothing is written. A path that is absolute, escapes
 the bundle, is not `.md`, or sits under a directory that does not exist,
 and a terminal stdin, are usage errors (exit `64`). The MCP
-`validate_bundle` tool's `documents` input is the same overlay.
+`validate_bundle` tool's `documents` input is the same overlay. With several present
+bundles the overlay goes to one of them: the bundle `--bundle` names, else the only
+bundle (nothing is checked, so a document not yet on disk validates as it always did),
+else the one bundle where the file exists, else the one whose parent directory exists.
+Anything else is exit `64` asking for `--bundle` and naming the bundles that fit. A
+`--bundle` that is declared but not mounted is exit `64` too. The run still validates
+every selected bundle.
 
 `--target <version>` adds the migration report: a fourth diagnostic source,
 `migrate`, listing what reads differently under that OKF version (codes
@@ -276,7 +291,28 @@ edit, is listed as drifted. The human run prints `Fixed <n> finding(s) in <m> fi
 `Would fix` under `--dry-run`), a `refused:` line per refusal and an
 `Integrity drifted` line. A human `validate` run also prints one `hint:` line on stderr when any concept still uses okfit's old frontmatter key names, pointing at `okfit sync`; it counts the whole bundle even when positional targets narrow the report, and it is not a finding and never changes the exit code. `--fix` without `--target`, `--only` or
 `--dry-run` without `--fix`, and `--fix` with `--document` are exit `64`
-(under `--format json` they also print the error envelope). See [Migration
+(under `--format json` they also print the error envelope).
+
+Over several bundles `--fix` fixes every present bundle in its scope, each through the
+engine's one-bundle fixer. The positional targets scope first: a bundle that holds none
+of them is not fixed, and with no target every bundle that loaded is in scope. A
+read-only bundle in scope is skipped with the stderr note and is still validated;
+`--dry-run` plans it too, with no note, since a dry run writes nothing. Targets held
+only by read-only bundles, outside a dry run, are exit `64` before any write, as is
+`--bundle <read-only> --fix`. One bundle's write failure is printed under its heading on
+stderr and the others go on; the process exits with the highest code. The bundles are
+validated again after any attempted write, so the report is post-fix. With one bundle to
+fix the output is unchanged. With several, the fix summary is one line that carries the
+bundle heading (`bundle okf (okf): Fixed 1 finding(s) in 1 file(s)`) followed by the
+indented detail lines. Under `--format json`, `fixes` gains `by_bundle`: one entry per
+bundle covered, in set order, each with its own `applied`, `refused`, `drifts` and
+`dry_run`, plus `failed: { message, exit_code, written }` when its write failed
+(`written` lists the files written first, nothing is rolled back) or
+`skipped: "read-only"`. `by_bundle` is authoritative: the top-level `applied` and
+`refused` are the concatenation over the bundles that were fixed, each item carrying its
+`bundle`, and the top-level `drifts` is empty, because an id is bare and only an
+entry's own `drifts` says which bundle it is in. The envelope's `exit_code` stays the
+report's `0`, `1` or `2`; the process exit is the highest code of any bundle. See [Migration
 to a newer OKF version is a report on validate, with two safe
 fixes](../decisions/migration-is-a-report.md).
 
@@ -393,6 +429,46 @@ verbatim lines and the Doc IR trims a whitespace-only line to empty, so a
 hand-written `verified:` block containing a blank interior line prints it
 without its trailing spaces. (The engine does reindent such a hand-written block into the fragment, so this edge is reachable.)
 
+**Over several bundles.** Bare `verify`, batch `verify` (`--all`, `--type`) and
+`stale --verify` act on every present bundle the user may write; `--bundle <name>` narrows
+them to one. A target (`verify <ids>`) acts on the bundle that holds it, and an id several
+bundles hold is exit `64` asking for `--bundle`. The engine plans the run first
+(`planVerifySet`): for each bundle, the identity the user has there (resolved from that
+bundle's own repository, so a mounted checkout with its own `okfit.actor` or `user.email`
+attests as that identity) and whether the bundle accepts it. A bundle that refuses is
+reported with a reason, `read-only`, `no-identity`, `actor-not-allowed` or `unreadable`,
+and never stops the others. The writes are the one-bundle writers, run once per bundle.
+
+- *Picker.* One screen lists every writable bundle, grouped by bundle, each heading
+  naming the identity that bundle will attest as (no headings when one bundle is
+  offered and none refused). A refused bundle is a footer line (`<bundle>  cannot
+  verify: <message>`, or `<bundle>  read-only, <n> need verifying`), never a row; the
+  footer lines the screen had no room for are printed to stderr when it closes. The
+  drift preview shows invisible, bidi and control characters as `<U+XXXX>` markers
+  rather than removing them, and a lone carriage return is marked too, so a tampered
+  line never reads like the original. The confirm screen summarises each bundle; any
+  summary lines it cut are printed to stderr after the answer is yes and before the
+  first write. The same id in two bundles is two rows and is written in its own bundle.
+  A read-only bundle that is named, or is the only one, is refused with exit `64` before
+  the screen opens. If every bundle refuses, no screen opens, the refusal lines print and
+  the exit is the highest refusal code.
+- *Batch.* Each accepting bundle runs the batch writer in set order. A bundle that
+  refuses is skipped: a read-only one with the `note: skipped bundle` line, any other
+  with one `<bundle>  cannot verify: <message>` line, both on stderr; a bundle whose
+  writer fails after the plan accepted it is reported on stderr under its heading, and
+  the later bundles still run. Each written bundle's result is printed on stdout under its
+  heading when the run covers several. Not-mounted bundles are lines on stdout in human
+  output and absent from JSON.
+- *Exit code.* The highest code of any bundle. A read-only skip is `0`; a refusal carries
+  the code its failure carries (`3` for an unresolved identity or an unreadable bundle,
+  `64` for a usage-tier failure).
+- *JSON* (`--format json`, batch only; the picker needs a terminal). One present bundle
+  prints the bare `VerifyBatchEnvelope` it always did. Several print one array with an
+  envelope per bundle in set order, once, at the end. Each names its `bundle`. A bundle
+  that refused, or whose write failed, carries `refused: { reason, message }` (`reason` is
+  one of the four refusal reasons or `failed`), empty `concepts` and `skipped`, no
+  `verified_by` or `verified_at`, and that bundle's own `exit_code`.
+
 On a drifted concept, for a human audience on an interactive terminal,
 `okfit verify <id>` prints the git diff of the concept file from the last
 commit at or before the bound `at` to the working tree and asks to confirm;
@@ -417,7 +493,7 @@ draft|stable|deprecated|unknown]... [--verified|--unverified] [--drifted]
 neighbors <target> [--root <dir>]` are read-only lookups over the bundle, backed by the
 engine's `ConceptQuery` layer that the MCP `list_concepts`, `get_concept` and
 `concept_neighbors` tools share. `okfit query browse [--root <dir>] [--config <file>]`
-opens an interactive, read-only browser (it takes no `--format`): concepts
+opens an interactive, read-only browser over every present bundle (it takes no `--format`; see below for several): concepts
 grouped by type on the left, filterable by type (`t` cycles) and tag (`g`
 cycles, `c` clears), and for the selected concept a Detail tab (title,
 description, status, tier, integrity, stale, tags, verified entries and a
@@ -428,7 +504,13 @@ Quitting exits `0` (a read-only browser has nothing to cancel); Ctrl-C
 exits `130`. It needs a terminal: when the run is not interactive it exits
 `64` ("run in a terminal to browse interactively; use okfit query
 list/get/neighbors"). Bare `okfit query` opens the browser on a terminal
-and otherwise prints help. Exit `0`;
+and otherwise prints help. With several bundles the rows are grouped under each bundle's
+heading and a row is a bundle and an id, the detail header names the bundle, and a neighbour
+that lies in another bundle shows as `<bundle>: <id>` and Enter follows it. Read-only
+bundles are browsed too. A bundle that is not mounted or invalid is a line on stdout; a
+bundle that cannot be read is skipped with `note: could not read bundle "<name>"` on
+stderr before the screen opens, and when none can be read the failure is the one a
+single bundle gives. Exit `0`;
 `get` takes one or more concepts (ids or paths) and prints a JSON array for
 more than one, a bare object for one; `64` for an unknown target, an undeclared type or tag or for
 `--verified` with `--unverified`. `--verified` keeps concepts whose verification is current, `--unverified`
@@ -551,7 +633,13 @@ of the index set, so its `index.md` is neither listed nor written; run `okfit sy
 config's `okf_version` when the config sets one and is otherwise left
 undeclared.
 
-`--publication <id>` restamps one Publication's `x-okfit-renders` digests from the
+`--publication <id>` acts on the one bundle that holds the id as a Publication (a concept of
+another type at that id does not count; with `--bundle` it is that bundle). Several holders
+are exit `64` naming them and asking for `--bundle`; a holder that is read-only is refused
+with `64` unless the run is a `--dry-run`. A bundle that cannot be read is not a holder,
+and when exactly one other holds the id a `note: could not read bundle "<name>"` line goes
+to stderr. A publication's render sources are resolved only inside the holder bundle, so a
+source held by another bundle fails as not found. It restamps one Publication's `x-okfit-renders` digests from the
 current bodies of its source concepts, after its page has been
 re-rendered, and runs nothing else (`--dry-run` and `--format` still
 apply). Combining it with `--only`, `--staged` or `--since` is a usage
@@ -631,7 +719,11 @@ same actor overwrites that actor's own `verified[].at` instead of appending a
 second entry. `--dry-run` prints what would be written and writes nothing. A
 non-interactive `stale --verify` is exit `64`, as is `--dry-run` without
 `--verify`; Esc, `q`, Ctrl-C or answering no exits `130` with nothing
-written. Bare `okfit stale` is unchanged, a report that always exits `0`. See
+written. Bare `okfit stale` is unchanged, a report that always exits `0`. Over several
+bundles `--verify` opens one picker over the stale concepts of every bundle it may write,
+under the rules in [okfit verify](#okfit-verify) (grouped by bundle, refusals in the
+footer and on stderr, the highest exit code), and each picked concept is written in its own
+bundle. See
 [stale --verify rolls stale_after
 forward](../decisions/stale-verify.md); like
 `verify`, this is a human-run command.
@@ -1142,7 +1234,10 @@ the plugin declares and treats a missing value as an outdated CLI
 `dry_run`, `exit_code`. `okfit verify --all`/`--type
 --format json` prints a distinct `VerifyBatchEnvelope` instead, with
 `schema`, `okfit_version`, `engine_version`, `distribution`, `verified_by`,
-`verified_at`, `concepts`, `skipped`, `dry_run`, `exit_code`.
+`verified_at`, `concepts`, `skipped`, `dry_run`, `exit_code`. A run over several bundles
+prints an array of them, each with a `bundle`; an entry for a bundle that refused or
+failed has `refused` (`reason`, `message`) instead of `verified_by` and `verified_at`,
+and `exit_code` is that bundle's own.
 `okfit query list --format json` prints `QueryListEnvelope` (`schema`,
 `okfit_version`, `engine_version`, `distribution`, `total`, `items`);
 `query get` prints `QueryGetEnvelope` (same header, `concept`: the summary
