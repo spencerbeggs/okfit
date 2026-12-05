@@ -12,7 +12,6 @@ import type {
 } from "@okfit/engine";
 import {
 	Targets,
-	chooseBundle,
 	collect,
 	describeBundle,
 	forDiagnostics,
@@ -366,27 +365,6 @@ export const holdingBundle = (project: ProjectSet, args: ReadonlyArray<string>, 
 		}
 		if (failure !== undefined) return yield* failure;
 		return yield* usage(`${args.join(", ")} is held by no bundle`);
-	});
-
-/**
- * The one bundle a command with no target writes to: the one `--bundle` names, or the only present one. More than one
- * present bundle and no `--bundle` is a usage error naming `what`.
- */
-export const soleBundle = (project: ProjectSet, what: string, cwd: string) =>
-	Effect.gen(function* () {
-		const named = project.named ? project.selected[0] : undefined;
-		const choice = chooseBundle(project.set, Option.fromNullishOr(named?.name), { preferOwn: false });
-		switch (choice._tag) {
-			case "Chosen":
-				return choice.entry;
-			case "NotPresent":
-				return yield* usage(`bundle "${choice.entry.name}" is not mounted here (${choice.entry.state})`);
-			case "Ambiguous":
-				return yield* usage(`${what} acts on one bundle; name it with --bundle (${choice.present.join(", ")})`);
-			default:
-				// `Unknown` cannot happen: `selectBundles` already refused a name the set does not hold.
-				return yield* noneAvailable(project, cwd, "to act on");
-		}
 	});
 
 /** The usage error for a `--bundle` that names a bundle which is not present. */

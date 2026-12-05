@@ -96,14 +96,14 @@ export const graphCommand = Command.make(
 				if (input.format === "json") {
 					// One bundle in the run: its root, profile and OKF version, as for a single-bundle project.
 					const [sole] = selected.length === 1 ? selected : [];
-					const soleBundle = sole === undefined ? undefined : loaded.get(sole.name);
+					const soleLoaded = sole === undefined ? undefined : loaded.get(sole.name);
 					const envelope = graphSetEnvelope({
 						okfitVersion: CLI_VERSION,
 						producer: "okfit",
-						okfVersion: soleBundle === undefined ? null : Option.getOrNull(OkfVersion.declared(soleBundle)),
+						okfVersion: soleLoaded === undefined ? null : Option.getOrNull(OkfVersion.declared(soleLoaded)),
 						root: sole === undefined ? set.projectRoot : sole.root,
 						profile:
-							sole === undefined || soleBundle === undefined
+							sole === undefined || soleLoaded === undefined
 								? null
 								: Option.match(sole.profile, { onNone: () => null, onSome: (p) => p.name }),
 						graph: result.graph,
