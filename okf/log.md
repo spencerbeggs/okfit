@@ -15,6 +15,7 @@
 * Updated VS Code Extension
 * Updated Engine
 * Updated okfit bundles settle follows submitted pull requests until they land, repairing by lease-guarded rebuild or handing the conflict to the agent
+* Updated Agent plugin hooks contract
 
 ## 2026-12-04
 

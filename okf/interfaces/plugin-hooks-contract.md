@@ -7,7 +7,7 @@ resource: ../../plugin/pluginfinity.config.ts
 status: stable
 generated:
   by: okfit/claude-code
-  at: 2026-12-04T18:38:15Z
+  at: 2026-12-05T17:25:59Z
 tags:
   - architecture
 verified:
@@ -37,7 +37,7 @@ verified:
     at: 2026-12-04T20:26:33Z
 x-okfit-integrity:
   generated:
-    body: ee84971194c0d796
+    body: 7beb77b700435e85
   verified:
     by: human:spencer
     at: 2026-12-04T20:26:33Z
@@ -514,8 +514,8 @@ link or over 1 MiB is not read, an entry counts only when its `state` is exactly
 `reason` or path is ever kept for a reminder. A checkout name that does not match
 `[a-z][a-z0-9-]{1,31}` is never put in a command.
 
-- A conflict path is clear when the file is gone, or its marker-line count (lines starting
-  `<<<<<<<` or `>>>>>>>`, the engine's `MARKER` pattern copied with a test that the two agree) is at or
+- A conflict path is clear when the file is gone, or its marker-line count (`ours` and `theirs` marker lines by git's own rule, counted with the kit's
+  `@effected/git/conflict-marker`, which has no imports and is inlined into the hook bundle; settle counts with the same function) is at or
   below the baseline the record's top-level `conflicted` list gives for that path (0 when it is not
   listed; a record written by the released version lists plain strings, baseline 0). A path is read only when
   it is a plain relative path (not absolute, no `..` or empty segment, no NUL) that resolves under the

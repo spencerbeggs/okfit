@@ -1,5 +1,6 @@
 import { lstatSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
+import { scanConflictMarkers } from "@effected/git/conflict-marker";
 import { isRecord } from "../guard/roots.js";
 import { isBeneath } from "./fingerprint.js";
 
@@ -16,11 +17,12 @@ export const isTopic = (text: string): boolean => text.length <= 60 && /^[a-z0-9
 export const CHECKOUT_NAME = /^[a-z][a-z0-9-]{1,31}$/;
 
 /**
- * The engine's marker pattern (`MARKER` in `packages/engine/src/settle/checkout.ts`), copied because the plugin's hook
- * bundles import nothing from `@okfit/engine`; a test compares this source with the engine's.
+ * How many lines of `text` open or close a conflict: the `ours` and `theirs` marker lines of the kit's scan (git's own
+ * rule, the one settle counts with). The `=======` line is also a Markdown heading underline, so it is not counted. The
+ * kit's `conflict-marker` entry imports nothing, so it inlines into the hook bundle.
  */
-export const MARKER_SOURCE = "^(?:<{7}|>{7})(?: |$)";
-const MARKERS = new RegExp(MARKER_SOURCE, "gm");
+const markerLines = (text: string): number =>
+	scanConflictMarkers(text).filter((marker) => marker.kind === "ours" || marker.kind === "theirs").length;
 
 const MAX_RECORD_BYTES = 1024 * 1024;
 const MAX_MARKER_FILE_BYTES = 5 * 1024 * 1024;
@@ -155,7 +157,7 @@ export const markerState = (dir: string, path: string): number | "gone" | "unrea
 		const parent = relative(root, realpathSync(dirname(file)));
 		if (parent !== "" && !isBeneath(parent)) return "unreadable";
 		const text = new TextDecoder().decode(readFileSync(file));
-		return text.match(MARKERS)?.length ?? 0;
+		return markerLines(text);
 	} catch {
 		return "unreadable";
 	}

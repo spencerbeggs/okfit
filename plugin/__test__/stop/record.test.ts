@@ -1,8 +1,8 @@
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { MARKER_SOURCE, hasInFlight, markerState, readInFlight } from "../../src/stop/record.js";
+import { hasInFlight, markerState, readInFlight } from "../../src/stop/record.js";
 
 const sandbox = () => {
 	const dir = realpathSync(mkdtempSync(join(tmpdir(), "okfit-rec-")));
@@ -143,6 +143,15 @@ describe("markerState", () => {
 		expect(markerState(dir, "b.md")).toBe(0);
 		expect(markerState(dir, "nope.md")).toBe("gone");
 	});
+	it("counts a marker the way git does: a tab or a CRLF after it, not a line of eight, not the separator or the base", () => {
+		const dir = sandbox();
+		put(dir, "tab.md", "<<<<<<<\tours\n||||||| base\n=======\n>>>>>>>\ttheirs\n");
+		put(dir, "crlf.md", "<<<<<<< ours\r\n=======\r\n>>>>>>> theirs\r\n");
+		put(dir, "eight.md", "<<<<<<<< x\n>>>>>>>>\n=======x\n");
+		expect(markerState(dir, "tab.md")).toBe(2);
+		expect(markerState(dir, "crlf.md")).toBe(2);
+		expect(markerState(dir, "eight.md")).toBe(0);
+	});
 	it("is unreadable for a path that is not plain, a link, a directory or a file over 5 MiB", () => {
 		const dir = sandbox();
 		put(dir, "a.md", "<<<<<<< x\n");
@@ -167,14 +176,5 @@ describe("markerState", () => {
 		]) {
 			expect(markerState(dir, path), path).toBe("unreadable");
 		}
-	});
-});
-
-describe("the marker pattern", () => {
-	it("is the engine's, character for character", () => {
-		const engine = readFileSync(join(__dirname, "../../../packages/engine/src/settle/checkout.ts"), "utf8");
-		const found = /export const MARKER = \/(.+)\/m;/.exec(engine)?.[1];
-		expect(found).toBeDefined();
-		expect(MARKER_SOURCE).toBe(found);
 	});
 });
