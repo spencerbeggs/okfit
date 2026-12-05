@@ -6,7 +6,6 @@ import { Effect, FileSystem, Path } from "effect";
 import { copyFixtureProject, copyMountedSetProject } from "./utils/fixtureProject.js";
 import type { ProtocolVersion } from "./utils/harness.js";
 import { makeHarness } from "./utils/harness.js";
-import { listChangedCount } from "./utils/listChanged.js";
 
 /**
  * The fixture bundle's concept ids, one static resource each (Ruling,
@@ -512,56 +511,28 @@ describe("resources", () => {
 				const { root, harness } = yield* openWith("2025-11-25");
 				const file = `${root}/bundle/metrics/churn.md`;
 				const original = readFileSync(file, "utf8");
-				// Control: the counter sees nothing at boot, so a count of one below is the call's own announcement.
+				// The harness counts cumulatively since it was made, so each assertion below is a running total. Control: the
+				// total is zero at boot, so a later total of one is the call's own announcement.
+				const announced = harness.receivedCount("notifications/resources/list_changed");
 				assert.strictEqual(
-					yield* listChangedCount({
-						awaitOutboundMethod: harness.awaitOutboundMethod,
-						ping: harness.sendRequest("ping"),
-					}),
+					yield* announced,
 					0,
+					"control: nothing is announced at boot, so a later count is the calls' own",
 				);
 
 				yield* harness.callTool("list_concepts", {});
-				assert.strictEqual(
-					yield* listChangedCount({
-						awaitOutboundMethod: harness.awaitOutboundMethod,
-						ping: harness.sendRequest("ping"),
-					}),
-					0,
-					"an own-bundle call that changed nothing announces nothing",
-				);
+				assert.strictEqual(yield* announced, 0, "an own-bundle call that changed nothing announces nothing");
 
 				yield* onDisk((fs) => fs.remove(file));
 				yield* harness.callTool("list_concepts", {});
-				assert.strictEqual(
-					yield* listChangedCount({
-						awaitOutboundMethod: harness.awaitOutboundMethod,
-						ping: harness.sendRequest("ping"),
-					}),
-					1,
-					"a removed concept is one announcement",
-				);
+				assert.strictEqual(yield* announced, 1, "a removed concept is one announcement");
 
 				yield* harness.callTool("list_concepts", {});
-				assert.strictEqual(
-					yield* listChangedCount({
-						awaitOutboundMethod: harness.awaitOutboundMethod,
-						ping: harness.sendRequest("ping"),
-					}),
-					0,
-					"the same bundle again announces nothing",
-				);
+				assert.strictEqual(yield* announced, 1, "the same bundle again announces nothing");
 
 				yield* onDisk((fs) => fs.writeFileString(file, original));
 				yield* harness.callTool("list_concepts", {});
-				assert.strictEqual(
-					yield* listChangedCount({
-						awaitOutboundMethod: harness.awaitOutboundMethod,
-						ping: harness.sendRequest("ping"),
-					}),
-					1,
-					"a concept put back is one announcement",
-				);
+				assert.strictEqual(yield* announced, 2, "a concept put back is one announcement");
 			}).pipe(Effect.scoped),
 		);
 

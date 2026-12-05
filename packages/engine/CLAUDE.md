@@ -301,4 +301,8 @@ Tests live in `__test__/`, never in `src/`; see `__test__/CLAUDE.md`.
   `suppressed` array is non-empty. A rule list replaces the bundler's
   default, so `_base` is restated beside `"Now"`. `@okfit/cli`'s own
   `effected.toml` carries no rules: both symbols now live here.
+- "Was this a confinement refusal?" is the kit's `isConfinementRefusal` (the getter on an
+  `AtomicFile*Error`, `AtomicFile.isConfinementRefusal` on an unwrapped `PlatformError`), never
+  `operation === "confine"` or a hand-matched `PermissionDenied`: a missing root is a "confine"
+  failure that is no refusal, and `update` reports a refused lock path as `operation: "lock"`.
 - Commits are conventional, DCO signed, and never on `main`.

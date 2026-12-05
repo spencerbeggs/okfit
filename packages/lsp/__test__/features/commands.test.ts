@@ -1,4 +1,4 @@
-import { mkdirSync, realpathSync, renameSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, realpathSync, renameSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { assert, describe, it } from "@effect/vitest";
@@ -731,6 +731,32 @@ describe("okfit.lsp.applyMigrationFix (#489)", () => {
 			const failure = yield* executeCommandFailure(h.client, COMMAND, [h.uriOf(ALPHA), "root-relative-path"]);
 			assert.isTrue(race.fired, "the swap must land at the command's own re-read, after the plan's read");
 			assert.strictEqual(failure.message, "modules/alpha.md links out of the bundle, so it is not edited");
+			assert.strictEqual(h.serverRequests.length, 0);
+		}).pipe(Effect.scoped),
+	);
+
+	// `isConfinementRefusal` is the test for a refusal: a `PermissionDenied` the file system itself raised (another
+	// module) is no confinement refusal, so the re-read is not worded as a link or as a change of the file.
+	it.live("a re-read the file system denies is the engine's own failure text, not a link out or a changed file", () =>
+		Effect.gen(function* () {
+			const { race, platform } = makeReadRace();
+			const h = yield* makeServeHarness({ okfVersion: "0.2", platform });
+			yield* seedAlpha(h);
+			race.target = realOf(join(h.root, ALPHA));
+			yield* h.initialize;
+			yield* h.open(ALPHA);
+			yield* h.nextPublish();
+			yield* h.close(ALPHA);
+			yield* executeCommand(h.client, "okfit.lsp.revalidate", []);
+			race.swap = (path) => chmodSync(path, 0o000);
+			race.fireAt = FIRE_AT_REREAD;
+			race.armed = true;
+			const failure = yield* executeCommandFailure(h.client, COMMAND, [h.uriOf(ALPHA), "root-relative-path"]);
+			assert.isTrue(race.fired, "the denial must land at the command's own re-read");
+			assert.include(failure.message, "PermissionDenied", "the platform's own text is said, as for any other failure");
+			assert.notInclude(failure.message, "links out of the bundle");
+			assert.notInclude(failure.message, "is a link to");
+			assert.notInclude(failure.message, "changed while it was read");
 			assert.strictEqual(h.serverRequests.length, 0);
 		}).pipe(Effect.scoped),
 	);

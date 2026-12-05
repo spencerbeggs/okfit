@@ -7,7 +7,7 @@ import type { LoadedBundle } from "@okfit/core";
 import { Bundle, ConceptId, OkfitConfig } from "@okfit/core";
 import { Derivation, Trust } from "@okfit/profiles";
 import type { PlatformError } from "effect";
-import { DateTime, Effect, FileSystem, Option } from "effect";
+import { DateTime, Effect, FileSystem, Option, Result } from "effect";
 import * as PlatformErrorMod from "effect/PlatformError";
 import type { BundleReadOnlyError, MigrationWriteError } from "../../src/errors.js";
 import type { MigrationFixKind } from "../../src/migrate/findings.js";
@@ -982,6 +982,36 @@ describe("migration fixes", () => {
 				assert.strictEqual(error.file, order[1]);
 				assert.include(error.message, `already written: ${order[0]}`);
 				assert.include(yield* text(dir, "okf/index.md"), 'okf_version: "0.2"');
+			}).pipe(Effect.scoped, Effect.provide(TestPlatform)),
+		);
+
+		// `isConfinementRefusal` is the one test for a refusal: a root that is gone is a "confine" failure too (the
+		// `realPath` of the root), but it is no link and no refusal, so it is an error and not a `refused` entry.
+		it.effect("a bundle root that is gone at write time fails the write: it is not a refused link", () =>
+			Effect.gen(function* () {
+				const dir = yield* onDisk(seed);
+				const bundle = yield* Bundle.load({ root: join(dir, "okf") });
+				const plan = yield* planMigrationFixes(optionsFor(bundle));
+				assert.isAbove(plan.edits.length, 0, "control: the plan has edits to write");
+				yield* Effect.promise(() => rm(join(dir, "okf"), { recursive: true }));
+				const exit = yield* writeMigrationPlan(bundle, plan, false).pipe(Effect.result);
+				if (Result.isSuccess(exit)) {
+					assert.fail(`expected the write to fail, got refused ${JSON.stringify(exit.success.refused)}`);
+				} else {
+					assert.strictEqual(exit.failure._tag, "MigrationWriteError");
+				}
+			}).pipe(Effect.scoped, Effect.provide(TestPlatform)),
+		);
+
+		it.effect("a bundle root that is gone when the plan reads the root index is not a link out", () =>
+			Effect.gen(function* () {
+				const dir = yield* onDisk(seed);
+				const bundle = yield* Bundle.load({ root: join(dir, "okf") });
+				yield* Effect.promise(() => rm(join(dir, "okf"), { recursive: true }));
+				const error = yield* Effect.flip(planMigrationFixes(optionsFor(bundle)));
+				// The plan fails with the file-system error itself, not a `refused` entry worded as a link.
+				assert.strictEqual(error._tag, "PlatformError");
+				assert.strictEqual(error.reason._tag, "NotFound");
 			}).pipe(Effect.scoped, Effect.provide(TestPlatform)),
 		);
 

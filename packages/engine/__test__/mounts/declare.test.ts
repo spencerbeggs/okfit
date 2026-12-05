@@ -6,6 +6,8 @@ import { assert, describe, it } from "@effect/vitest";
 import type { Git } from "@effected/git";
 import type { CheckoutDeclaration, MountPlumbing } from "@okfit/engine";
 import {
+	CheckoutConfigIoError,
+	CheckoutConfigLockedError,
 	DeclareCheckoutError,
 	declarationHoldsCredential,
 	declareCheckout,
@@ -213,6 +215,65 @@ describe("the write", () => {
 			}).pipe(Effect.provide(GitLayer)),
 		),
 	);
+
+	// The kit's `isConfinementRefusal` is the test for "the confinement refused this path", on the read and on the
+	// update alike. `operation === "confine"` is wider (a root that does not exist is a "confine" failure too) and
+	// `update` reports a refused lock path as `operation: "lock"`: each direction is pinned at both call sites.
+	describe("what counts as a confinement refusal", () => {
+		const setup = (dir: string) =>
+			Effect.promise(async () => {
+				await mkdir(join(dir, "project"));
+				await mkdir(join(dir, "outside"));
+				await writeFile(join(dir, "outside", "real.toml"), PROJECT);
+			});
+
+		it.effect("the read of a project config that is a link is a refusal: config-link, nothing written", () =>
+			withDir("okfit-declare-", (dir) =>
+				Effect.gen(function* () {
+					yield* setup(dir);
+					const project = join(dir, "project", "okfit.toml");
+					yield* Effect.promise(() => symlink(join(dir, "outside", "real.toml"), project));
+					const local = join(dir, "project", "okfit.local.toml");
+					const error = yield* Effect.flip(
+						declareCheckout({ file: local, lockFile: project, declaration: declaration() }),
+					);
+					assert.instanceOf(error, DeclareCheckoutError);
+					if (error instanceof DeclareCheckoutError) assert.strictEqual(error.code, "config-link");
+					assert.deepStrictEqual(yield* Effect.promise(() => readdir(join(dir, "project"))), ["okfit.toml"]);
+				}).pipe(Effect.provide(GitLayer)),
+			),
+		);
+
+		it.effect("a lock path the confinement refuses is the update's refusal at the lock: locked, not config-link", () =>
+			withDir("okfit-declare-", (dir) =>
+				Effect.gen(function* () {
+					yield* setup(dir);
+					// The lock lives beside the project config, outside the local file's directory, which is the confinement root.
+					const project = join(dir, "outside", "okfit.toml");
+					yield* Effect.promise(() => writeFile(project, PROJECT));
+					const local = join(dir, "project", "okfit.local.toml");
+					const error = yield* Effect.flip(
+						declareCheckout({ file: local, lockFile: project, declaration: declaration() }),
+					);
+					assert.instanceOf(error, CheckoutConfigLockedError);
+					assert.deepStrictEqual(yield* Effect.promise(() => readdir(join(dir, "project"))), []);
+				}).pipe(Effect.provide(GitLayer)),
+			),
+		);
+
+		it.effect(
+			"a directory that does not exist is not a refusal, at the lock or the write: an I/O failure, not config-link or locked",
+			() =>
+				withDir("okfit-declare-", (dir) =>
+					Effect.gen(function* () {
+						const file = join(dir, "missing", "okfit.local.toml");
+						const error = yield* Effect.flip(declareCheckout({ file, declaration: declaration() }));
+						assert.instanceOf(error, CheckoutConfigIoError);
+						assert.isFalse(error instanceof CheckoutConfigLockedError);
+					}).pipe(Effect.provide(GitLayer)),
+				),
+		);
+	});
 });
 
 describe("validateDeclaration: refusals leave a config the engine would accept untouched", () => {

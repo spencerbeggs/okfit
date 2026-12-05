@@ -57,6 +57,12 @@ export interface OkfitMcpHarness {
 	readonly sentSoFar: Effect.Effect<ReadonlyArray<unknown>>;
 	/** The next server-initiated frame with this method (a notification), skipping and keeping the others. */
 	readonly awaitOutboundMethod: (method: string) => Effect.Effect<JsonRpcMessage, McpTestFailure>;
+	/**
+	 * How many frames with this method the server has sent on its own since the harness was made, after it settles
+	 * (the kit's `receivedCount`). Cumulative and consuming nothing: assert a running total. It sees what the server
+	 * had queued, so wait for any work the server starts by itself (a timer, a fiber on I/O) before asserting "none".
+	 */
+	readonly receivedCount: (method: string) => Effect.Effect<number, McpTestFailure>;
 	readonly discover: Effect.Effect<JsonRpcMessage, McpTestFailure>;
 	readonly sendRequest: (method: string, params?: unknown) => Effect.Effect<JsonRpcMessage, McpTestFailure>;
 	readonly listTools: Effect.Effect<ReadonlyArray<ServedTool>, McpTestFailure>;
@@ -154,6 +160,7 @@ export const makeHarness = (
 			initializeWith: harness.initializeWith,
 			sentSoFar: harness.sentSoFar,
 			awaitOutboundMethod: harness.awaitOutboundMethod,
+			receivedCount: harness.receivedCount,
 			discover: harness.discover,
 			sendRequest: (method, params) => harness.request(method, params),
 			listTools: harness.listTools,
