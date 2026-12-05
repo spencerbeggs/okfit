@@ -1,12 +1,12 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { assert, describe, it, vi } from "@effect/vitest";
-import { CliUi, MultiSelect } from "@effected/cli-kit/ui";
+import { CliUi, Confirm, MultiSelect } from "@effected/cli-kit/ui";
 import { CliUiTest } from "@effected/cli-kit/ui/testing";
 import type { Actor } from "@okfit/core";
 import type { BundleEntry, VerifyBundlePlan } from "@okfit/engine";
 import { planVerifySet, runVerifyIds } from "@okfit/engine";
 import { DateTime, Effect, Exit, Fiber, Option } from "effect";
-import { footerLinesShown, pickConcepts, pickerLabel, pickerSections } from "../../src/commands/verify-picker.js";
+import { pickConcepts, pickerLabel, pickerSections } from "../../src/commands/verify-picker.js";
 import { refusalLine } from "../../src/render/verify.js";
 import {
 	AT,
@@ -1107,37 +1107,76 @@ describe("pickConcepts: footer, small terminals and hostile diffs", () => {
 		),
 	);
 
-	// The kit decides how many footer lines it draws; `footerLinesShown` restates its documented rule so that what it
-	// could not show is said on stderr. A frame of the kit's own screen is the ground truth for that rule at every height.
-	it.effect("footerLinesShown matches the footer lines the kit's own screen draws at every height", () =>
+	// The kit decides how many footer lines it draws and says so through `onFooterDrawn`; `MultiSelect.footerFit` is its
+	// own rule as a function, used here only to predict the frame. What the picker prints is checked against the frame.
+	it.effect("the footer lines drawn follow the kit's footerFit at every height, and the picker prints the rest", () =>
 		Effect.gen(function* () {
-			const footer = Array.from({ length: 6 }, (_, index) => `pinned ${index + 1}`);
+			const names = ["r1", "r2", "r3", "r4", "r5", "r6"];
+			let cut = 0;
 			for (let rows = 5; rows <= 40; rows++) {
 				yield* Effect.scoped(
 					Effect.gen(function* () {
-						const session = yield* CliUiTest.session({ columns: 60, rows });
-						const fiber = yield* Effect.forkScoped(
-							CliUi.prompt(
-								MultiSelect.screen({
-									message: "Pick",
-									sections: [{ title: "T", items: [{ key: "a", label: "a", value: "a" }] }],
-									footer,
-								}),
-							).pipe(Effect.provide(session.layer)),
+						const offer = bundleEntry("/work/offer", "offer");
+						const denied = names.map((name) => bundleEntry(`/work/${name}`, name));
+						const { session, fiber } = yield* startPlan(
+							[
+								ready(offer, [candidate("x")]),
+								...denied.map((entry) => refused(entry, "no-identity", "no git identity")),
+							],
+							[offer, ...denied],
+							{ columns: 100, rows },
 						);
-						const list = yield* session.next({ contains: "Pick" });
-						const drawn = (yield* list.plainFrame).split("\n").filter((line) => /^pinned \d$/.test(line)).length;
-						// `useTerminalSize` reports one row fewer than the terminal has, and the kit reads the footer room from it.
-						assert.strictEqual(footerLinesShown(footer.length, rows - 1), drawn, `${rows} rows`);
+						const list = yield* session.next({ contains: "Attest which concepts?" });
+						const frame = (yield* list.plainFrame).split("\n");
+						// `useTerminalSize` reports one row fewer than the terminal has.
+						const { shown, more } = MultiSelect.footerFit(names.length, rows - 1);
+						const drawn = names.filter((name) => frame.some((line) => line.includes(`bundle ${name} (${name})`)));
+						assert.deepStrictEqual(drawn, names.slice(0, shown), `${rows} rows`);
+						assert.strictEqual(
+							frame.some((line) => line.includes(`${more} more not shown`)),
+							more > 0,
+							`${rows} rows`,
+						);
 						yield* list.press("escape");
 						yield* Fiber.await(fiber);
+						const printed = (yield* session.stderr).split("\n").filter((line) => line !== "");
+						assert.deepStrictEqual(
+							printed,
+							names.slice(shown).map((name) => `bundle ${name} (${name})  cannot verify: no git identity`),
+							`${rows} rows`,
+						);
+						if (more > 0) cut++;
 					}),
 				);
 			}
-			// Control: the rule is not a constant. A short terminal cuts and a tall one does not.
-			assert.isBelow(footerLinesShown(6, 7), 6);
-			assert.strictEqual(footerLinesShown(6, 39), 6);
+			// Control: the rule is not a constant. Short terminals cut and tall ones do not.
+			assert.isAbove(cut, 0);
+			assert.isBelow(cut, 36);
 		}),
+	);
+
+	it.effect("a prompt that closes before its first frame prints every refusal, once", () =>
+		Effect.scoped(
+			Effect.gen(function* () {
+				// A session that cannot mount fails `NotInteractive` before any frame: `onFooterDrawn` never fires.
+				const offer = bundleEntry("/work/offer", "offer");
+				const denied = bundleEntry("/work/denied", "denied");
+				const session = yield* CliUiTest.session({ interactive: false, columns: 100, rows: 40 });
+				const exit = yield* pickConcepts(
+					{ set: setOf([offer, denied]) },
+					{
+						plan: Effect.succeed({
+							bundles: [ready(offer, [candidate("x")]), refused(denied, "no-identity", "no git identity")],
+						}),
+						empty: (by) => `nothing for ${by}`,
+						message: "Attest which concepts?",
+					},
+				).pipe(Effect.provide(session.layer), Effect.provide(platform), Effect.exit);
+				assert.isTrue(Exit.isFailure(exit));
+				assert.strictEqual(yield* session.mounts, 0);
+				assert.strictEqual(yield* session.stderr, "bundle denied (denied)  cannot verify: no git identity\n");
+			}),
+		),
 	);
 
 	it.effect("at every height each refusal is drawn or printed on stderr, exactly once", () =>
@@ -1175,6 +1214,45 @@ describe("pickConcepts: footer, small terminals and hostile diffs", () => {
 		}),
 	);
 
+	it.effect("across several resizes each refusal is drawn or printed exactly once, by the last height", () =>
+		Effect.gen(function* () {
+			const names = ["r1", "r2", "r3", "r4", "r5"];
+			for (const last of [40, 12, 8, 6]) {
+				yield* Effect.scoped(
+					Effect.gen(function* () {
+						const offer = bundleEntry("/work/offer", "offer");
+						const denied = names.map((name) => bundleEntry(`/work/${name}`, name));
+						const { session, fiber } = yield* startPlan(
+							[
+								ready(offer, [candidate("x")]),
+								...denied.map((entry) => refused(entry, "no-identity", "no git identity")),
+							],
+							[offer, ...denied],
+							{ columns: 100, rows: 30 },
+						);
+						const list = yield* session.next({ contains: "Attest which concepts?" });
+						let frame = "";
+						for (const rows of [30, 6, 40, 10, last]) {
+							if (rows !== 30) yield* list.resize(100, rows);
+							frame = yield* list.plainFrame;
+							const { shown } = MultiSelect.footerFit(names.length, rows - 1);
+							const drawn = names.filter((name) => frame.includes(`bundle ${name} (${name})`));
+							assert.deepStrictEqual(drawn, names.slice(0, shown), `${rows} rows`);
+						}
+						yield* list.press("escape");
+						yield* Fiber.await(fiber);
+						const printed = (yield* session.stderr).split("\n").filter((line) => line !== "");
+						for (const name of names) {
+							const inFrame = frame.includes(`bundle ${name} (${name})`);
+							const count = printed.filter((line) => line.startsWith(`bundle ${name} (${name})`)).length;
+							assert.strictEqual(count, inFrame ? 0 : 1, `${name}, last ${last} rows`);
+						}
+					}),
+				);
+			}
+		}),
+	);
+
 	it.effect(
 		"a resize while the list is mounted fits the footer to the new height, and the last height decides what prints",
 		() =>
@@ -1193,6 +1271,75 @@ describe("pickConcepts: footer, small terminals and hostile diffs", () => {
 					assert.strictEqual(yield* session.stderr, "bundle denied (denied)  cannot verify: not in the allow-list\n");
 				}),
 			),
+	);
+
+	it.effect("a confirm whose summary a short terminal cuts prints the cut lines on stderr before it resolves", () =>
+		Effect.gen(function* () {
+			const names = ["b1", "b2", "b3", "b4", "b5", "b6"];
+			const line = (name: string) => `bundle ${name} (${name}): 1 concept(s) as human:ada`;
+			let cut = 0;
+			for (const rows of [6, 8, 10, 14, 40]) {
+				yield* Effect.scoped(
+					Effect.gen(function* () {
+						const entries = names.map((name) => bundleEntry(`/work/${name}`, name));
+						const { session, fiber } = yield* startPlan(
+							entries.map((entry) => ready(entry, [candidate("x")])),
+							entries,
+							{ columns: 100, rows },
+						);
+						const list = yield* session.next({ contains: "Attest which concepts?" });
+						// One row per bundle: pick each, the highlight stepping over the bundle headings.
+						yield* list.press(...names.flatMap(() => ["space", "down"] as const), "enter");
+						const confirm = yield* session.next({ contains: "concept(s) in 6 bundle(s)?" });
+						const frame = yield* confirm.plainFrame;
+						const { shown, more } = Confirm.detailFit(names.length, rows - 1);
+						assert.deepStrictEqual(
+							names.filter((name) => frame.includes(line(name))),
+							names.slice(0, shown),
+							`${rows} rows`,
+						);
+						// Nothing is written until the picker resolves, and the cut lines are said before that.
+						yield* confirm.press("enter");
+						const picked = yield* Fiber.join(fiber);
+						assert.deepStrictEqual(
+							picked?.bundles.map((bundle) => bundle.entry.name),
+							names,
+						);
+						assert.deepStrictEqual(
+							(yield* session.stderr).split("\n").filter((text) => text !== ""),
+							names.slice(shown).map(line),
+							`${rows} rows`,
+						);
+						// The summary is for the person at the screen: never on stdout, where results go.
+						assert.strictEqual(yield* session.stdout, "");
+						if (more > 0) cut++;
+					}),
+				);
+			}
+			// Control: some heights cut and the tallest does not.
+			assert.isAbove(cut, 0);
+			assert.isBelow(cut, 5);
+		}),
+	);
+
+	it.effect("a cancelled confirm prints no summary line: nothing is going to be written", () =>
+		Effect.scoped(
+			Effect.gen(function* () {
+				const names = ["b1", "b2", "b3", "b4", "b5", "b6"];
+				const entries = names.map((name) => bundleEntry(`/work/${name}`, name));
+				const { session, fiber } = yield* startPlan(
+					entries.map((entry) => ready(entry, [candidate("x")])),
+					entries,
+					{ columns: 100, rows: 8 },
+				);
+				const list = yield* session.next({ contains: "Attest which concepts?" });
+				yield* list.press(...names.flatMap(() => ["space", "down"] as const), "enter");
+				const confirm = yield* session.next({ contains: "concept(s) in 6 bundle(s)?" });
+				yield* confirm.press({ char: "n" }, "enter");
+				assert.isTrue(Exit.isFailure(yield* Fiber.await(fiber)));
+				assert.strictEqual(yield* session.stderr, "");
+			}),
+		),
 	);
 
 	it.effect("keeps every frame inside the terminal from four to seven rows, below it from five", () =>

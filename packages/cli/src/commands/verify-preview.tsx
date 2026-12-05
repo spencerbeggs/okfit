@@ -1,13 +1,12 @@
 import { Doc } from "@effected/cli-kit";
-import type { MultiSelectItem, Screen } from "@effected/cli-kit/ui";
-import { DocView, MultiSelect, Styled, useTerminalSize } from "@effected/cli-kit/ui";
+import type { MultiSelectItem, PinnedFit, Screen } from "@effected/cli-kit/ui";
+import { DocView, MultiSelect, Styled } from "@effected/cli-kit/ui";
 import type { ChangeSince, PickerCandidate } from "@okfit/engine";
 import { Box, Text } from "ink";
 import type { ReactElement, ReactNode } from "react";
-import { useEffect, useMemo } from "react";
+import { useMemo } from "react";
 import { oneLine } from "../render/text.js";
 import type { PickerRow } from "./verify-layout.js";
-import { footerLinesShown } from "./verify-layout.js";
 
 /**
  * What the picker screen draws on top of the kit's `MultiSelect`: the rows' candidates and the drifted rows' previews
@@ -22,20 +21,14 @@ export interface PreviewScreenOptions {
 	readonly previews: ReadonlyArray<ReadonlyMap<string, ChangeSince>>;
 	/**
 	 * Lines drawn under the list, outside its scrolling window: a bundle that refused the user, or one with nothing to
-	 * offer. The kit draws them (it cuts them to a quarter of the terminal's height, the last line counting the rest).
+	 * offer. The kit draws them and reports what it cut through `onFooterDrawn`.
 	 */
 	readonly footer: ReadonlyArray<string>;
 	/** Draw the highlighted row's diff beside (or under) the list; without it the list uses the whole screen. */
 	readonly pane: boolean;
-	/** Told how many of `footer`'s lines the kit draws, now and whenever the terminal is resized. */
-	readonly onFooterShown?: (lines: number) => void;
+	/** Told how many of `footer`'s lines the kit drew and how many it left out, at mount and when a resize changes either. */
+	readonly onFooterDrawn?: (fit: PinnedFit) => void;
 }
-
-/**
- * The list's room, with a pane. The kit gives the list `min(height, terminal rows - what it reserves)`, so a height
- * no terminal reaches lets the list and the pane fill the screen.
- */
-const FILL_TERMINAL = 200;
 
 /**
  * The patch from its first hunk on: the `diff --git`, `index`, `---` and `+++`
@@ -104,29 +97,11 @@ const Preview = (props: {
 };
 
 /**
- * Reports how many of the footer's entries the kit draws at the terminal's current height, from the kit's documented
- * rule, and draws what it is given. The kit gives the footer a quarter of the terminal's rows (one line at least): all
- * of it when it fits, else all but one of those lines and a last line counting the rest.
- */
-const ReportFooter = (props: {
-	readonly total: number;
-	readonly onShown: ((lines: number) => void) | undefined;
-	readonly children: ReactNode;
-}): ReactElement => {
-	const { rows } = useTerminalSize();
-	const shown = footerLinesShown(props.total, rows);
-	const { onShown } = props;
-	useEffect(() => {
-		onShown?.(shown);
-	}, [shown, onShown]);
-	return <>{props.children}</>;
-};
-
-/**
- * The picker screen for `CliUi.run`: the kit's `MultiSelect` with the footer pinned and, when a row is drifted, the
- * highlighted row's preview in its `aside` (the patch since its verification was bound, why there is no baseline, or
- * `not drifted`). Resolves the selected rows exactly as `MultiSelect.screen` does. Load this module through
- * `CliUi.lazy` so React and Ink load only when the screen mounts.
+ * The picker screen for `CliUi.run`: the kit's `MultiSelect` with the footer pinned, the list taking every line the
+ * terminal has left (`height: "fill"`) and, when a row is drifted, the highlighted row's preview in its `aside` (the
+ * patch since its verification was bound, why there is no baseline, or `not drifted`). Resolves the selected rows
+ * exactly as `MultiSelect.screen` does. Load this module through `CliUi.lazy` so React and Ink load only when the
+ * screen mounts.
  */
 export const previewScreen = (options: PreviewScreenOptions): Screen<ReadonlyArray<PickerRow>> => {
 	const aside = (item: MultiSelectItem<PickerRow>, size: { readonly rows: number }): ReactNode => (
@@ -137,15 +112,12 @@ export const previewScreen = (options: PreviewScreenOptions): Screen<ReadonlyArr
 			lines={size.rows}
 		/>
 	);
-	const screen = MultiSelect.screen<PickerRow>({
+	return MultiSelect.screen<PickerRow>({
 		message: options.message,
 		sections: options.sections,
 		footer: options.footer,
-		...(options.pane ? { height: FILL_TERMINAL, aside } : {}),
+		height: "fill",
+		...(options.pane ? { aside } : {}),
+		...(options.onFooterDrawn === undefined ? {} : { onFooterDrawn: options.onFooterDrawn }),
 	});
-	return (control) => (
-		<ReportFooter total={options.footer.length} onShown={options.onFooterShown}>
-			{screen(control)}
-		</ReportFooter>
-	);
 };

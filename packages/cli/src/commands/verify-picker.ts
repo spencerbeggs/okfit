@@ -1,5 +1,5 @@
 import { Cancelled, CliInteractive } from "@effected/cli-kit";
-import type { MultiSelectSection } from "@effected/cli-kit/ui";
+import type { MultiSelectSection, PinnedFit } from "@effected/cli-kit/ui";
 import { CliUi, Confirm, MultiSelect } from "@effected/cli-kit/ui";
 import type {
 	BundleEntry,
@@ -17,7 +17,6 @@ import { notCurrentReason, refusalLine } from "../render/verify.js";
 import type { PickerRow } from "./verify-layout.js";
 
 export type { PickerRow } from "./verify-layout.js";
-export { footerLinesShown } from "./verify-layout.js";
 
 /** One bundle's part of what the picker decided: attest exactly these ids in `entry`, as `by`. */
 export interface PickedBundle {
@@ -110,7 +109,8 @@ export const pickerSections = (
 /**
  * The list screen over `sections`. A list with no line to pin and no diff to preview is the kit's stock
  * `MultiSelect.screen`, exactly as before there were several bundles. Any other list is the same screen with the
- * footer lines pinned and, when a row is drifted, the highlighted row's diff in its `aside` (`verify-preview.tsx`).
+ * footer lines pinned, the list filling the terminal and, when a row is drifted, the highlighted row's diff in its
+ * `aside` (`verify-preview.tsx`).
  *
  * @remarks
  * The previews of every `Ready` bundle are read before the first frame, each under its own bundle's repository trust,
@@ -124,7 +124,7 @@ const screenPrompt = (input: {
 	readonly ready: ReadonlyArray<ReadyPlan>;
 	readonly footer: ReadonlyArray<string>;
 	readonly pane: boolean;
-	readonly onFooterShown: (lines: number) => void;
+	readonly onFooterDrawn: (fit: PinnedFit) => void;
 }) =>
 	Effect.gen(function* () {
 		if (input.footer.length === 0 && !input.pane) {
@@ -152,7 +152,7 @@ const screenPrompt = (input: {
 						previews,
 						footer: input.footer,
 						pane: input.pane,
-						onFooterShown: input.onFooterShown,
+						onFooterDrawn: input.onFooterDrawn,
 					}),
 				})),
 			),
@@ -167,7 +167,9 @@ const screenPrompt = (input: {
  * Otherwise each `Ready` bundle's sections are titled `<type> · <bundle heading>  (verifying as <by>)`, and a bundle
  * that refuses the user, or has nothing to offer, is one line pinned under the list (refusals first): it has no rows,
  * so it cannot be focused or selected. When the terminal is too short for every pinned line, the cut refusal lines
- * are printed to stderr once the list closes, whether it was confirmed or cancelled. A row's key is its bundle's name
+ * (read from the kit's `onFooterDrawn`) are printed to stderr once the list closes, whether it was confirmed or
+ * cancelled. The confirm's summary of each bundle that will be written is cut the same way on a short terminal: the
+ * lines the kit did not draw (`onDetailDrawn`) are printed to stderr when the answer is yes, before this resolves. A row's key is its bundle's name
  * and its id, so the same id in two bundles is two rows; a plan that repeats a bundle is a defect and dies before
  * anything mounts. When a row is drifted the list gains a preview pane showing the highlighted row's diff since its
  * verification was bound. Text that came from a bundle is cleaned where this module builds a string from it and again
@@ -239,7 +241,9 @@ export const pickConcepts = <E, R>(input: { readonly set: BundleSet }, source: P
 			),
 		];
 		const drifted = ready.some((bundle) => bundle.candidates.some((candidate) => candidate.integrity === "drifted"));
-		const footerShown = { lines: 0 };
+		// How many footer lines the kit drew on the frame the screen closed on. Until its first frame is committed it has
+		// drawn none (a prompt that fails `NotInteractive` never mounts), so every refusal is then said below.
+		const drawn = { footer: 0 };
 		// Whatever the screen could not draw of the refusals is said on stderr once it closes, however it closes.
 		const picks = yield* screenPrompt({
 			message: source.message,
@@ -247,13 +251,13 @@ export const pickConcepts = <E, R>(input: { readonly set: BundleSet }, source: P
 			ready,
 			footer,
 			pane: drifted,
-			onFooterShown: (lines) => {
-				footerShown.lines = lines;
+			onFooterDrawn: (fit) => {
+				drawn.footer = fit.shown;
 			},
 		}).pipe(
 			Effect.ensuring(
 				Effect.suspend(() =>
-					Effect.forEach(refusals.slice(footerShown.lines), (text) => Console.error(text), { discard: true }),
+					Effect.forEach(refusals.slice(drawn.footer), (text) => Console.error(text), { discard: true }),
 				),
 			),
 		);
@@ -280,17 +284,29 @@ export const pickConcepts = <E, R>(input: { readonly set: BundleSet }, source: P
 					oneLine(`${bundleHeading(input.set, bundle.entry)}: ${ids.length} concept(s) as ${bundle.by}`),
 				)
 			: [];
+		// How many detail lines the kit drew on the frame the confirm closed on; none until its first frame is committed.
+		const detailDrawn = { lines: 0 };
 		const answer = yield* CliUi.prompt(
 			Confirm.screen({
 				message: grouped
 					? `Attest ${total} concept(s) in ${chosen.length} bundle(s)?`
 					: `Attest ${total} concept(s) as ${oneLine(chosen[0]?.bundle.by ?? "")}?`,
 				initial: true,
-				...(detail.length === 0 ? {} : { detail }),
+				...(detail.length === 0
+					? {}
+					: {
+							detail,
+							onDetailDrawn: (fit: PinnedFit) => {
+								detailDrawn.lines = fit.shown;
+							},
+						}),
 				toggles: drafts > 0 ? [{ key: "promote", label: `promote ${drafts} draft(s) to stable`, value: true }] : [],
 			}),
 		);
 		if (!answer.confirmed) return yield* new Cancelled({ reason: "escape" });
+		// A short terminal cuts the summary of what is about to be written. Say the cut lines on stderr, as the footer's
+		// are, before the caller writes anything: nothing is written without having been said.
+		for (const line of detail.slice(detailDrawn.lines)) yield* Console.error(line);
 		return {
 			bundles: chosen.map(({ bundle, ids }) => ({ entry: bundle.entry, by: bundle.by, ids })),
 			promote: answer.toggles.promote ?? false,

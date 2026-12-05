@@ -112,19 +112,24 @@ src/
                                     per type under a `group` heading per Ready bundle (none for one Ready bundle and no
                                     Refused one); a Refused bundle is a footer line (render/verify.ts#refusalLine), never a
                                     row; a Confirm whose `detail` lines name each bundle written, with one promote-drafts
-                                    toggle; resolves PickedConcepts (the bundles with a selection). footerLinesShown restates the
-                                    kit's documented footer rule (a quarter of the usable rows, the last line a count) so the
-                                    refusals the footer could not draw are printed to stderr when the list closes. With no
-                                    footer line and no drifted row it mounts the kit's stock MultiSelect.screen
+                                    toggle; resolves PickedConcepts (the bundles with a selection). The kit reports what it drew:
+                                    `onFooterDrawn` gives the footer lines shown, and the refusals past them are printed to stderr
+                                    when the list closes (resolved, cancelled or interrupted; every refusal when no frame was
+                                    committed, as when the prompt fails NotInteractive); `onDetailDrawn` does the same for the
+                                    confirm's per-bundle summary, whose cut lines go to stderr (never stdout, which is for results)
+                                    once the answer is yes, before anything is written. okfit restates no part of the kit's footer
+                                    rule. With no footer line and no drifted row it mounts the kit's stock MultiSelect.screen
+                                    (no `height`)
     verify-set.ts               -- planFor (the plan a no-target run draws from: a lone bundle is planned as a dry run and its typed
                                     failure surfaces as it always did), verifyPicked (pick, then runVerifyIds per picked bundle through
                                     perBundle, refusal codes set here), verifyBatched (--all/--type: one runVerifyBatch per Ready bundle,
                                     a refusal skipped with refusalLine and its code, JSON array for several bundles)
     verify-preview.tsx          -- previewScreen: the kit's MultiSelect.screen with `footer` (refusals, then empty bundles) and,
                                     when a row is drifted, an `aside` drawing the highlighted row's diff (Preview: DocView over
-                                    the patch cleaned line by line, or why there is no baseline) with a `height` that fills the
-                                    terminal; ReportFooter tells the picker how many footer lines the kit drew (it follows a
-                                    resize). The previews of every Ready bundle are read before the first frame, since a lazy
+                                    the patch cleaned line by line, or why there is no baseline) with `height: "fill"` (the list and the
+                                    pane take every line the terminal has left; the footer-only list uses it too). The kit draws the
+                                    highlighted row's detail line directly under the list, above an under-the-list pane. The previews of
+                                    every Ready bundle are read before the first frame, since a lazy
                                     load needs live plumbing the screen does not have; loaded through CliUi.lazy so React/Ink
                                     load only when it mounts; the only .tsx module (tsconfig sets jsx react-jsx)
     sync.ts                     -- syncCommand: flags/argument, the full handler
