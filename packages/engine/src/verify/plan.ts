@@ -1,0 +1,179 @@
+import { Derivation } from "@okfit/profiles";
+import { DateTime, Effect, Result, Runtime } from "effect";
+import { guardWrite } from "../config/access.js";
+import { repositoryTrustFor } from "../config/repositoryTrust.js";
+import type { BundleEntry, BundleSet } from "../config/set.js";
+import { plainLine } from "../render/plainLine.js";
+import { loadPickerCandidates, loadStaleCandidates } from "./run.js";
+import type { PickerCandidate, VerifySkip } from "./select.js";
+
+/**
+ * Why a bundle refuses a verify run, as a closed set. The failures of the loaders map onto it as follows:
+ *
+ * - `read-only`: the bundle's access is `read` (`BundleReadOnlyError`) and the run is not a dry run.
+ * - `no-identity`: the repository gives no usable git identity (`HumanActorUnresolvedError`, or an `okfit.actor` that
+ *   is not a usable `human:` actor, `ActorConfigInvalidError`).
+ * - `actor-not-allowed`: the identity is not in the bundle's non-empty `[actors].humans`
+ *   (`HumanActorNotAllowedError`).
+ * - `unreadable`: anything else typed: the bundle failed to load (`BundleRootNotFoundError`, `BundleReadError`,
+ *   `BundleDepthExceededError`), git could not be asked (`GitCommandError`, `NotARepositoryError`, `UnknownRefError`,
+ *   `RepositoryConfigRefusedError`), or a read failed (`PlatformError`).
+ *
+ * @public
+ */
+export type VerifyRefusalReason = "read-only" | "no-identity" | "actor-not-allowed" | "unreadable";
+
+/**
+ * One bundle's part of a {@link VerifySetPlan}: either it accepts the user (`Ready`, with who they are there and what
+ * they could verify) or it refuses them (`Refused`, with why).
+ *
+ * @remarks
+ * `exitCode` of a refusal is the code the failure exits with when it is raised for a single bundle: the typed failure's
+ * `Runtime.errorExitCode`, else `3` (the CLI's fallback for a typed failure that carries none); a `read-only` refusal is
+ * `0`, since a declared read-only state is not a failure. `message` is one plain line, cleaned of anything a mounted
+ * bundle could have put in it, fit to print as it is. `pending` is how many candidates a `read-only` bundle would have
+ * offered; it is absent when the bundle's identity does not resolve or the plan asked for no candidates.
+ *
+ * @public
+ */
+export type VerifyBundlePlan =
+	| {
+			readonly _tag: "Ready";
+			readonly entry: BundleEntry;
+			readonly by: string;
+			readonly candidates: ReadonlyArray<PickerCandidate>;
+			readonly leftOut: ReadonlyArray<VerifySkip>;
+	  }
+	| {
+			readonly _tag: "Refused";
+			readonly entry: BundleEntry;
+			readonly reason: VerifyRefusalReason;
+			readonly message: string;
+			readonly exitCode: number;
+			readonly pending?: number;
+	  };
+
+/**
+ * What a verify run would do in each bundle of a set, in the order of the entries it was asked about.
+ *
+ * @public
+ */
+export interface VerifySetPlan {
+	readonly bundles: ReadonlyArray<VerifyBundlePlan>;
+}
+
+/**
+ * Options for {@link planVerifySet}.
+ *
+ * @public
+ */
+export interface PlanVerifySetOptions {
+	readonly set: BundleSet;
+	/** Present entries only, in set order. */
+	readonly entries: ReadonlyArray<BundleEntry>;
+	/**
+	 * `"unverified"` offers what {@link loadPickerCandidates} selects, `"stale"` what {@link loadStaleCandidates}
+	 * selects, and `"none"` offers nothing: the plan then only decides `Ready` or `Refused` (a batch makes its own
+	 * selection).
+	 */
+	readonly candidates: "unverified" | "stale" | "none";
+	/** A dry run is never refused for access, as the engine's writers treat it. */
+	readonly dryRun: boolean;
+	/** The verification time a row's `generated.at` is checked against; absent: `now`. */
+	readonly at?: DateTime.Utc;
+	/** The clock; absent: read once. */
+	readonly now?: DateTime.Utc;
+}
+
+/** The code a typed failure exits with: its own marker, else the CLI's fallback for a typed failure. */
+const exitCodeOf = (error: unknown): number => {
+	const code = typeof error === "object" && error !== null ? (error as Error)[Runtime.errorExitCode] : undefined;
+	return typeof code === "number" ? code : 3;
+};
+
+/** Maps a loader failure onto its refusal reason by tag; anything not named is `unreadable`. */
+const reasonOf = (error: unknown): VerifyRefusalReason => {
+	const tag = typeof error === "object" && error !== null ? (error as { readonly _tag?: unknown })._tag : undefined;
+	return tag === "HumanActorNotAllowedError"
+		? "actor-not-allowed"
+		: tag === "HumanActorUnresolvedError" || tag === "ActorConfigInvalidError"
+			? "no-identity"
+			: "unreadable";
+};
+
+const messageOf = (error: unknown): string => plainLine(error instanceof Error ? error.message : String(error));
+
+/** The rows a bundle offers, or just who the user is there when no candidates were asked for. */
+const rowsOf = (options: PlanVerifySetOptions, entry: BundleEntry, now: DateTime.Utc) => {
+	if (options.candidates === "none") {
+		return Derivation.verifier({ cwd: entry.projectRoot, config: entry.config }).pipe(
+			Effect.map((by) => ({
+				by,
+				candidates: [] as ReadonlyArray<PickerCandidate>,
+				leftOut: [] as ReadonlyArray<VerifySkip>,
+			})),
+		);
+	}
+	const input = {
+		bundleRoot: entry.root,
+		projectRoot: entry.projectRoot,
+		config: entry.config,
+		now,
+		...(options.at === undefined ? {} : { at: options.at }),
+	};
+	return options.candidates === "stale" ? loadStaleCandidates(input) : loadPickerCandidates(input);
+};
+
+const refused = (
+	entry: BundleEntry,
+	reason: VerifyRefusalReason,
+	error: unknown,
+	exitCode: number,
+	pending?: number,
+): VerifyBundlePlan => ({
+	_tag: "Refused",
+	entry,
+	reason,
+	message: messageOf(error),
+	exitCode,
+	...(pending === undefined ? {} : { pending }),
+});
+
+const planBundle = Effect.fn("okfit/verify/planBundle")(function* (
+	options: PlanVerifySetOptions,
+	entry: BundleEntry,
+	now: DateTime.Utc,
+) {
+	const rows = yield* Effect.result(rowsOf(options, entry, now).pipe(repositoryTrustFor(entry)));
+	const readOnly = yield* Effect.result(guardWrite(entry, options.dryRun));
+	if (Result.isFailure(readOnly)) {
+		// The count is a courtesy: when the identity does not resolve it is left out.
+		const pending =
+			options.candidates !== "none" && Result.isSuccess(rows) ? rows.success.candidates.length : undefined;
+		return refused(entry, "read-only", readOnly.failure, 0, pending);
+	}
+	if (Result.isFailure(rows)) return refused(entry, reasonOf(rows.failure), rows.failure, exitCodeOf(rows.failure));
+	const ready: VerifyBundlePlan = { _tag: "Ready", entry, ...rows.success };
+	return ready;
+});
+
+/**
+ * Plans a verify run over the bundles of a set: for each bundle, who the user is there and whether the bundle accepts
+ * them, plus the concepts they could verify. Reads only; nothing is written, and nothing is asked before a bundle is
+ * known to accept the user, so a front end can refuse a bundle before it draws anything.
+ *
+ * @remarks
+ * Each bundle runs under its own git trust ({@link repositoryTrustFor}) and resolves its own identity from its own
+ * repository. A typed failure of one bundle is that bundle's `Refused` entry and never stops the others (see
+ * {@link VerifyRefusalReason} for the mapping); a defect still dies. Bundles are planned in sequence. With
+ * `candidates: "none"` only the identity is resolved: the bundle is not loaded, so an unreadable bundle surfaces in the
+ * writer that loads it.
+ *
+ * @public
+ */
+export const planVerifySet = Effect.fn("okfit/verify/planVerifySet")(function* (options: PlanVerifySetOptions) {
+	const now = options.now ?? (yield* DateTime.now);
+	const bundles: Array<VerifyBundlePlan> = [];
+	for (const entry of options.entries) bundles.push(yield* planBundle(options, entry, now));
+	return { bundles } satisfies VerifySetPlan;
+});

@@ -172,6 +172,11 @@ src/
                                  PickerCandidate, selectPickerCandidates (pure)
     splice.ts                -- SpliceTarget, VerifyEntry, splice, spliceTopLevelScalar
                                  (pure, never a YAML serialiser)
+    plan.ts                   -- planVerifySet, VerifySetPlan, VerifyBundlePlan (Ready: identity, candidates, leftOut; Refused: reason,
+                                  one plain line, exitCode, pending), VerifyRefusalReason (read-only, no-identity, actor-not-allowed,
+                                  unreadable), PlanVerifySetOptions: per bundle of a set, who the user is there and whether it accepts
+                                  them, over the picker and stale loaders under `repositoryTrustFor`; a bundle's typed failure is its
+                                  Refused entry, never the run's; reads only
     run.ts                    -- VerifyOptions, VerifyResult, runVerify: loads the bundle,
                                   resolves the actor, splices, and writes atomically; also
                                   runVerifyBatch, runVerifyIds (explicit ids, optional promote),

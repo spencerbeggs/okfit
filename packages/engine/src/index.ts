@@ -343,6 +343,13 @@ export { diagnosticsOf, runSet } from "./validate/runSet.js";
 export type { ChangeSince } from "./verify/diff.js";
 export { changeSince } from "./verify/diff.js";
 export type {
+	PlanVerifySetOptions,
+	VerifyBundlePlan,
+	VerifyRefusalReason,
+	VerifySetPlan,
+} from "./verify/plan.js";
+export { planVerifySet } from "./verify/plan.js";
+export type {
 	DriftInspection,
 	PickerCandidatesOptions,
 	RevokeIdsOptions,
