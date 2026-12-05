@@ -175,8 +175,10 @@ src/
     plan.ts                   -- planVerifySet, VerifySetPlan, VerifyBundlePlan (Ready: identity, candidates, leftOut; Refused: reason,
                                   one plain line cut at 500, exitCode, pending), VerifyRefusalReason (read-only, no-identity, actor-not-allowed,
                                   unreadable), PlanVerifySetOptions: per bundle of a set, who the user is there and whether it accepts
-                                  them, over the picker and stale loaders under `repositoryTrustFor`; a bundle's typed failure is its
-                                  Refused entry, never the run's; reads only
+                                  them, over the picker and stale loaders inside `repositoryTrustFor`'s scope; the identity (`okfit.actor`, else
+                                  `user.name`/`user.email`) is a plain `configGet` of that bundle's own repository that the checkout
+                                  trust rules do not gate (only a writer of that checkout's local git config sets it); a bundle's
+                                  typed failure is its Refused entry, never the run's; reads only
     run.ts                    -- VerifyOptions, VerifyResult, runVerify: loads the bundle,
                                   resolves the actor, splices, and writes atomically; also
                                   runVerifyBatch, runVerifyIds (explicit ids, optional promote),

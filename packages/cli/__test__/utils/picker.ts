@@ -149,7 +149,7 @@ export const unverifiedSource = (
 	entries: ReadonlyArray<BundleEntry>,
 	over: { readonly at?: DateTime.Utc; readonly now?: DateTime.Utc } = {},
 ) => ({
-	plan: planVerifySet({ set: setOf(entries), entries, candidates: "unverified", dryRun: false, ...over }),
+	plan: planVerifySet({ entries, candidates: "unverified", dryRun: false, ...over }),
 	empty: (by: string) => `nothing to verify: every require_verified concept is already attested by ${by}`,
 	message: "Attest which concepts?",
 });

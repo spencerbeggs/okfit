@@ -350,7 +350,7 @@ export type {
 	VerifyRefusalReason,
 	VerifySetPlan,
 } from "./verify/plan.js";
-export { failureExitCode, planVerifySet } from "./verify/plan.js";
+export { failureExitCode, planVerifySet, writerFailureReason } from "./verify/plan.js";
 export type {
 	DriftInspection,
 	PickerCandidatesOptions,

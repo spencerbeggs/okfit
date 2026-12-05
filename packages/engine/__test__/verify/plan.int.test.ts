@@ -2,14 +2,15 @@
  * @module-tag int
  */
 
-// planVerifySet reads each bundle's identity from its own repository under that bundle's git trust, and turns a
-// hostile repository into a clean refusal. The trust each read runs under is witnessed in plan.test.ts. Real git in temp directories, under the kit's `GitFixture` environment.
+// planVerifySet reads each bundle's identity from that bundle's own repository's git config, by a plain value read the
+// checkout trust rules do not gate, and turns a hostile identity into a clean refusal. Real git in temp directories,
+// under the kit's `GitFixture` environment (a scratch global config, `GIT_ALLOW_PROTOCOL=file`).
 
 import { assert, layer } from "@effect/vitest";
 import { GitFixture } from "@effected/git/testing";
 import { DateTime, Effect, FileSystem, Option, Path } from "effect";
 import { planVerifySet } from "../../src/verify/plan.js";
-import { entryOf, setOf } from "../utils/entry.js";
+import { entryOf } from "../utils/entry.js";
 import { GitFixtureLayer } from "../utils/spawns.js";
 
 const CONCEPT = "---\ntype: Module\ntitle: A\n---\n\n# A\n";
@@ -38,7 +39,6 @@ const repoWith = (keys: ReadonlyArray<readonly [string, string]>) =>
 const planOf = (repo: string, checkout: Option.Option<string>) => {
 	const entry = entryOf(repo, "read-write", { name: "kb", checkout });
 	return planVerifySet({
-		set: setOf([entry]),
 		entries: [entry],
 		candidates: "none",
 		dryRun: false,
@@ -71,5 +71,52 @@ layer(GitFixtureLayer)("planVerifySet under each bundle's own git trust", (it) =
 			assert.isAtMost(plan.message.length, 500);
 			assert.isTrue(plan.message.endsWith("…"));
 		}),
+	);
+
+	it.effect(
+		"each bundle carries the identity its own repository's local git config gives, a declared checkout's included",
+		() =>
+			Effect.gen(function* () {
+				const consumer = yield* repoWith(ADA);
+				const checkout = yield* repoWith([["okfit.actor", "human:mallory"]]);
+				const plan = yield* planVerifySet({
+					entries: [
+						entryOf(consumer, "read-write", { name: "own" }),
+						entryOf(checkout, "read-write", { name: "theirs", checkout: Option.some("pa") }),
+					],
+					candidates: "unverified",
+					dryRun: false,
+					now: NOW,
+				});
+				const [own, theirs] = plan.bundles;
+				assert.strictEqual(own?._tag, "Ready");
+				assert.strictEqual(theirs?._tag, "Ready");
+				if (own?._tag !== "Ready" || theirs?._tag !== "Ready") return;
+				assert.strictEqual(own.by, "human:ada");
+				// The checkout's own local config set the identity: the plain value read is not gated by the checkout trust rules.
+				assert.strictEqual(theirs.by, "human:mallory");
+			}),
+	);
+
+	it.effect(
+		"a declared checkout's user.email gives its identity too, and the consumer's bundle keeps the consumer's",
+		() =>
+			Effect.gen(function* () {
+				const consumer = yield* repoWith(ADA);
+				const checkout = yield* repoWith([["user.email", "grace@example.com"]]);
+				const plan = yield* planVerifySet({
+					entries: [
+						entryOf(checkout, "read-write", { name: "theirs", checkout: Option.some("pa") }),
+						entryOf(consumer, "read-write", { name: "own" }),
+					],
+					candidates: "none",
+					dryRun: false,
+					now: NOW,
+				});
+				assert.deepStrictEqual(
+					plan.bundles.map((bundle) => (bundle._tag === "Ready" ? bundle.by : bundle.reason)),
+					["human:grace", "human:ada"],
+				);
+			}),
 	);
 });
