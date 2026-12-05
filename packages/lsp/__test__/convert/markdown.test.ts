@@ -7,9 +7,16 @@ describe("escapeMarkdown", () => {
 	});
 
 	it("backslash-escapes every markdown-significant character", () => {
-		const specials = "\\`*_{}[]()#+-.!|<>";
+		const specials = "\\`*_{}[]()#+-.!|<>:";
 		const expected = [...specials].map((character) => `\\${character}`).join("");
 		assert.strictEqual(escapeMarkdown(specials), expected);
+	});
+
+	it("breaks a bare URL so a client cannot autolink it", () => {
+		const escaped = escapeMarkdown("see https://evil.example/login and www.evil.example");
+		assert.notMatch(escaped, /(?<!\\):\/\//u);
+		assert.notInclude(escaped, "www.");
+		assert.include(escaped, "https\\://");
 	});
 
 	it("leaves plain text alone", () => {
