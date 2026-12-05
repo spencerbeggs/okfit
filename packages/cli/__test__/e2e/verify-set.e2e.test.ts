@@ -298,7 +298,7 @@ describe("a bundle whose write fails after the plan accepted it", () => {
 	);
 
 	it.effect(
-		"json: a refused envelope with reason failed, the bundle's own exit code, and the later bundle written",
+		"json: a bundle that cannot load is a refused envelope with reason unreadable, its own exit code, and the later bundle written",
 		() =>
 			within(threeBundles(), (sandbox) =>
 				Effect.scoped(
@@ -316,7 +316,8 @@ describe("a bundle whose write fails after the plan accepted it", () => {
 							["okf", "team", "vendor"],
 						);
 						const team = envelopes[1];
-						assert.strictEqual(team?.refused?.reason, "failed");
+						// The bundle could not be loaded: it is unreadable, as the plan calls a bundle it could not read.
+						assert.strictEqual(team?.refused?.reason, "unreadable");
 						assert.strictEqual(team?.exit_code, 3);
 						assert.strictEqual(envelopes[2]?.exit_code, 0);
 						assert.include(yield* read(sandbox, "vendor/c.md"), "human:ada");
@@ -325,27 +326,58 @@ describe("a bundle whose write fails after the plan accepted it", () => {
 			),
 	);
 
-	it.effect("the exit is the highest of different codes, whichever bundle comes first", () =>
+	it.effect("json: a write that failed is a refused envelope with reason failed, and the later bundle is written", () =>
+		within(threeBundles(), (sandbox) =>
+			Effect.scoped(
+				Effect.gen(function* () {
+					// `team` loads (it is readable) but its directory takes no new file, so the atomic write fails.
+					yield* Effect.acquireRelease(
+						Effect.promise(() => chmod(join(sandbox.cwd, "team"), 0o555)),
+						() => Effect.promise(() => chmod(join(sandbox.cwd, "team"), 0o755)),
+					);
+					const result = yield* run(sandbox, ["verify", "--all", "--format", "json"]);
+					assert.strictEqual(result.exitCode, 3, result.stderr);
+					const envelopes = JSON.parse(result.stdout) as ReadonlyArray<{
+						readonly bundle: string;
+						readonly exit_code: number;
+						readonly refused?: { readonly reason: string; readonly message: string };
+					}>;
+					const team = envelopes.find((envelope) => envelope.bundle === "team");
+					assert.strictEqual(team?.refused?.reason, "failed");
+					assert.strictEqual(team?.exit_code, 3);
+					assert.notMatch(team?.refused?.message ?? "", /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u);
+					assert.include(yield* read(sandbox, "vendor/c.md"), "human:ada");
+				}),
+			),
+		),
+	);
+
+	it.effect("the exit is the highest code of the bundles that were acted on, whichever comes first", () =>
 		Effect.gen(function* () {
-			// `team` does not declare Scrap: its writer fails with a usage error (64). A refusal is exit 3.
+			// `team` does not declare Scrap, so `--type Scrap` skips it. A refusal is exit 3.
 			const failsFirst = threeBundles({ "vendor/okfit.toml": `${DECLARES_SCRAP}${ACTORS_REFUSE_ADA}` });
 			const refusesFirst = threeBundles({
-				"team/okfit.toml": `${DECLARES_SCRAP}${ACTORS_REFUSE_ADA}`,
-				"vendor/okfit.toml": `${OWN_CONFIG}${REQUIRE_VERIFIED}`,
+				"okfit.toml": `[bundle]\npath = "okf"\nprofile = "none"\n${REQUIRE_VERIFIED}\n[types.Scrap]\nrequire_verified = true\n${ACTORS_REFUSE_ADA}`,
 			});
 			for (const seed of [failsFirst, refusesFirst]) {
 				yield* within(seed, (sandbox) =>
 					Effect.gen(function* () {
 						const human = yield* run(sandbox, ["verify", "--type", "Scrap"]);
-						assert.strictEqual(human.exitCode, 64, human.stderr);
+						assert.strictEqual(human.exitCode, 3, human.stderr);
 						assert.include(human.stderr, "cannot verify:");
-						assert.include(human.stderr, 'type "Scrap" is not declared');
+						assert.include(human.stderr, 'note: skipped bundle "team": type "Scrap" is not declared');
 						const json = yield* run(sandbox, ["verify", "--type", "Scrap", "--format", "json"]);
-						assert.strictEqual(json.exitCode, 64, json.stderr);
-						const codes = (JSON.parse(json.stdout) as ReadonlyArray<{ readonly exit_code: number }>).map(
-							(envelope) => envelope.exit_code,
+						assert.strictEqual(json.exitCode, 3, json.stderr);
+						const envelopes = JSON.parse(json.stdout) as ReadonlyArray<{
+							readonly bundle: string;
+							readonly exit_code: number;
+						}>;
+						// No envelope for the skipped bundle: its note is on stderr.
+						assert.notInclude(
+							envelopes.map((envelope) => envelope.bundle),
+							"team",
 						);
-						assert.deepStrictEqual([...codes].sort(), [0, 3, 64]);
+						assert.deepStrictEqual(envelopes.map((envelope) => envelope.exit_code).sort(), [0, 3]);
 					}),
 				);
 			}
@@ -455,6 +487,114 @@ describe("plain stale and stale --verify over several bundles", () => {
 					["bundle okf (okf)", "bundle team (team)"],
 				);
 				assert.include(result.stderr, "stale concepts of");
+			}),
+		),
+	);
+});
+
+describe("a project with one present bundle and one declared but not mounted", () => {
+	/** `okf` is present and holds a note to verify; `team` is declared in the local config and has no directory. */
+	const oneAndGhost = (): Parameters<typeof verifySandbox>[0] => {
+		const {
+			"team/okfit.toml": _a,
+			"team/index.md": _b,
+			"team/same.md": _c,
+			"team/only-team.md": _d,
+			...rest
+		} = twoBundles();
+		return rest;
+	};
+	/** The same project with no `team` at all: what a one-bundle project prints. */
+	const oneBundle = (): Parameters<typeof verifySandbox>[0] => {
+		const { "okfit.local.toml": _local, ...rest } = oneAndGhost();
+		return rest;
+	};
+
+	for (const args of [["verify", "--all"], ["verify"], ["verify", "--all", "--dry-run"]] as const) {
+		it.effect(`${args.join(" ")}: stdout, stderr and exit code are those of the one-bundle project`, () =>
+			Effect.gen(function* () {
+				const withGhost = yield* within(oneAndGhost(), (sandbox) => run(sandbox, args));
+				const alone = yield* within(oneBundle(), (sandbox) => run(sandbox, args));
+				assert.strictEqual(withGhost.stdout, alone.stdout);
+				assert.strictEqual(withGhost.stderr, alone.stderr);
+				assert.strictEqual(withGhost.exitCode, alone.exitCode);
+				assert.notInclude(withGhost.stdout, "not mounted");
+			}),
+		);
+	}
+
+	it.effect("verify --all over two present bundles and a ghost prints the ghost's line", () =>
+		within(
+			twoBundles({ "okfit.local.toml": '[bundles.team]\npath = "team"\n\n[bundles.ghost]\npath = "ghost"\n' }),
+			(sandbox) =>
+				Effect.gen(function* () {
+					const result = yield* run(sandbox, ["verify", "--all"]);
+					assert.strictEqual(result.exitCode, 0, result.stderr);
+					assert.include(result.stdout, "not mounted");
+				}),
+		),
+	);
+
+	it.effect("stale --verify reports the one bundle alone, as the one-bundle project does", () =>
+		Effect.gen(function* () {
+			const withGhost = yield* within(oneAndGhost(), (sandbox) => run(sandbox, ["stale", "--verify"]));
+			const alone = yield* within(oneBundle(), (sandbox) => run(sandbox, ["stale", "--verify"]));
+			assert.strictEqual(withGhost.stdout, alone.stdout);
+			assert.strictEqual(withGhost.stderr, alone.stderr);
+			assert.strictEqual(withGhost.exitCode, alone.exitCode);
+		}),
+	);
+});
+
+describe("verify --type over bundles that do not all declare the type", () => {
+	it.effect("skips the bundle that does not declare it with one note, acts on the rest, exits by the rest", () =>
+		within(threeBundles(), (sandbox) =>
+			Effect.gen(function* () {
+				const result = yield* run(sandbox, ["verify", "--type", "Scrap"]);
+				assert.strictEqual(result.exitCode, 0, result.stderr);
+				assert.strictEqual(
+					result.stderr
+						.split("\n")
+						.filter((line) => line.startsWith("note: skipped bundle"))
+						.join("\n"),
+					'note: skipped bundle "team": type "Scrap" is not declared',
+				);
+				assert.notInclude(result.stdout, "bundle team");
+				assert.include(result.stdout, "bundle okf (okf)");
+				assert.include(result.stdout, "bundle vendor (vendor)");
+				assert.include(yield* read(sandbox, "okf/a.md"), "human:ada");
+				assert.include(yield* read(sandbox, "vendor/c.md"), "human:ada");
+				assert.notInclude(yield* read(sandbox, "team/b.md"), "human:ada");
+			}),
+		),
+	);
+
+	it.effect("json: no envelope for the skipped bundle, the note on stderr, stdout one document", () =>
+		within(threeBundles(), (sandbox) =>
+			Effect.gen(function* () {
+				const result = yield* run(sandbox, ["verify", "--type", "Scrap", "--format", "json"]);
+				assert.strictEqual(result.exitCode, 0, result.stderr);
+				const envelopes = JSON.parse(result.stdout) as ReadonlyArray<{ readonly bundle: string }>;
+				assert.deepStrictEqual(
+					envelopes.map((envelope) => envelope.bundle),
+					["okf", "vendor"],
+				);
+				assert.include(result.stderr, 'note: skipped bundle "team": type "Scrap" is not declared');
+			}),
+		),
+	);
+
+	it.effect("is a usage error (64) only when no acting bundle declares the type, with today's message", () =>
+		within(threeBundles(), (sandbox) =>
+			Effect.gen(function* () {
+				const none = yield* run(sandbox, ["verify", "--type", "Nope"]);
+				assert.strictEqual(none.exitCode, 64, none.stderr);
+				assert.include(none.stderr, 'type "Nope" is not declared in the config');
+				assert.notInclude(none.stderr, "skipped bundle");
+				// One bundle, named: today's message and code.
+				const one = yield* run(sandbox, ["verify", "--type", "Scrap", "--bundle", "team"]);
+				assert.strictEqual(one.exitCode, 64, one.stderr);
+				assert.include(one.stderr, 'type "Scrap" is not declared in the config');
 			}),
 		),
 	);

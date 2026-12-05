@@ -9,6 +9,7 @@ import type {
 } from "@okfit/engine";
 import {
 	VerifyBatchEnvelope,
+	VerifySelectionError,
 	assertWritable,
 	failureExitCode,
 	loadPickerCandidates,
@@ -18,15 +19,16 @@ import {
 	repositoryTrustFor,
 	runVerifyBatch,
 	runVerifyIds,
-	untrustedLine,
 	verifyBatchEnvelope,
+	writerFailureReason,
 } from "@okfit/engine";
 import type { DateTime } from "effect";
 import { Console, Effect, Schema } from "effect";
 import { printSkipped } from "../internal/bundle-set.js";
 import { perBundle } from "../internal/per-bundle.js";
-import { reportFailure } from "../internal/report-failure.js";
+import { failureMessage, reportFailure } from "../internal/report-failure.js";
 import { dataRoot } from "../render/human.js";
+import { oneLine } from "../render/text.js";
 import { humanVerifyBatchDoc, refusalLine } from "../render/verify.js";
 import { CLI_VERSION } from "../version.js";
 import type { PickedConcepts, PickerSource } from "./verify-picker.js";
@@ -181,6 +183,31 @@ export const verifyPicked = (options: {
 		});
 	});
 
+/** The first of `types` that `entry`'s config does not declare, else `undefined`. */
+const undeclaredType = (entry: BundleEntry, types: ReadonlyArray<string>): string | undefined =>
+	types.find((type) => !Object.hasOwn(entry.config.types ?? {}, type));
+
+/**
+ * The bundles of a several-bundle `--type` run that declare every named type. A bundle that does not is skipped with
+ * one `note: skipped bundle "<name>": type "<T>" is not declared` line on stderr (and has no JSON envelope), and the
+ * rest are acted on; when none declares them the run is the usage error a one-bundle run gives (exit 64).
+ */
+const declaringBundles = (entries: ReadonlyArray<BundleEntry>, types: ReadonlyArray<string>) =>
+	Effect.gen(function* () {
+		const missing = entries.map((entry) => ({ entry, type: undeclaredType(entry, types) }));
+		const kept = missing.flatMap(({ entry, type }) => (type === undefined ? [entry] : []));
+		if (kept.length === entries.length) return entries;
+		if (kept.length === 0) {
+			return yield* new VerifySelectionError({ reason: "unknown-type", detail: missing[0]?.type ?? "" });
+		}
+		for (const { entry, type } of missing) {
+			if (type !== undefined) {
+				yield* Console.error(`note: skipped bundle "${oneLine(entry.name)}": type "${oneLine(type)}" is not declared`);
+			}
+		}
+		return kept;
+	});
+
 /** The marker `verifyBatched` fails a bundle's run with when the plan refused that bundle. */
 class Refusal {
 	readonly _tag = "Refusal";
@@ -231,10 +258,10 @@ export const verifyBatched = (options: {
 			yield* printBatchResult(result, options);
 			return;
 		}
+		const entries = yield* declaringBundles(options.entries, options.types);
 
 		const plan = yield* planVerifySet({
-			set: options.set,
-			entries: options.entries,
+			entries,
 			candidates: "none",
 			dryRun: options.dryRun,
 			at: options.at,
@@ -278,8 +305,8 @@ export const verifyBatched = (options: {
 				const exitCode = failureExitCode(outcome.failure);
 				envelopes.push(
 					refusedEnvelope(bundle.entry, {
-						reason: "failed",
-						message: untrustedLine(String(outcome.failure)),
+						reason: writerFailureReason(outcome.failure),
+						message: failureMessage(outcome.failure),
 						exitCode,
 					}),
 				);
@@ -291,7 +318,9 @@ export const verifyBatched = (options: {
 
 		yield* perBundle({
 			set: options.set,
-			entries: options.entries,
+			entries,
+			// The run covers several bundles even when `--type` leaves one of them.
+			grouped: true,
 			run: (entry) =>
 				Effect.gen(function* () {
 					const planned = planOf.get(entry);

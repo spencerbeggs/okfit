@@ -22,7 +22,7 @@ import {
 import { Console, DateTime, Effect, Option, Schema } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
 import { bundleFlag, noLocalFlag, verboseFlag } from "../internal/bundle-flag.js";
-import { actingBundles, holdingBundle, printSources, resolveSet, unavailableLines } from "../internal/bundle-set.js";
+import { actingBundles, holdingBundle, printSources, printUnavailable, resolveSet } from "../internal/bundle-set.js";
 import { Format, withFormat } from "../internal/format.js";
 import { rootFlag } from "../internal/root.js";
 import { dataRoot } from "../render/human.js";
@@ -211,13 +211,14 @@ export const verifyCommand = Command.make(
 				if (input.targets.length === 0) {
 					// Bare `verify` (the picker) and `--all` / `--type` (the batch) act on every bundle they may write.
 					const entries = yield* actingBundles(project, cwd);
-					if (input.format !== "json") {
-						for (const unavailable of project.selected) {
-							if (unavailable.state === "present") continue;
-							for (const text of unavailableLines(project.set, unavailable)) yield* Console.log(text);
-						}
-					}
+					// A project with one bundle to act on prints what it always printed: the not-mounted and invalid lines for
+					// the set's other bundles belong to a run over several, and to text output only.
+					const printUnavailableLines =
+						entries.length > 1 && input.format !== "json"
+							? printUnavailable(project.set, project.selected)
+							: Effect.void;
 					if (batch) {
+						yield* printUnavailableLines;
 						return yield* verifyBatched({
 							set: project.set,
 							entries,
@@ -231,9 +232,11 @@ export const verifyCommand = Command.make(
 						});
 					}
 					// Without `otherwise`, a run that cannot mount a screen (agent/ci audience, pipe, --format json) fails
-					// `NotInteractive`, which is the 64 below, not a prompt. Decide before any bundle is read, so a
-					// non-interactive run is a plain 64 whatever state a bundle or git identity is in.
+					// `NotInteractive`, which is the 64 below, not a prompt. Decide before any bundle is read and before
+					// anything is printed, so a non-interactive run is a plain 64 and nothing else, whatever state a bundle
+					// or git identity is in.
 					if (!(yield* CliInteractive)) return yield* new VerifySelectionError({ reason: "no-selection" });
+					yield* printUnavailableLines;
 					const plan = yield* planFor({
 						set: project.set,
 						entries,
