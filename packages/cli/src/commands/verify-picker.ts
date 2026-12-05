@@ -49,16 +49,6 @@ export interface PickerSource<E = never, R = never> {
 	readonly message: string;
 }
 
-/**
- * A plan of one `Ready` bundle from the rows its loader read, with no access check and no refusal: the route the
- * commands that still act on one bundle take until they plan over the set (`planVerifySet`).
- */
-export const readyPlan = <E, R>(
-	entry: BundleEntry,
-	rows: Effect.Effect<Omit<ReadyPlan, "_tag" | "entry">, E, R>,
-): Effect.Effect<VerifySetPlan, E, R> =>
-	Effect.map(rows, (loaded) => ({ bundles: [{ _tag: "Ready", entry, ...loaded }] }));
-
 /** A bundle of a plan that accepts the user. */
 type ReadyPlan = Extract<VerifyBundlePlan, { readonly _tag: "Ready" }>;
 
