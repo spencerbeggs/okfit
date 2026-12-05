@@ -1,5 +1,51 @@
 # @okfit/engine
 
+## 0.28.0
+
+### Features
+
+- `bundleForPath` chooses the bundle of a set that contains a document's path (matched by its root or its real root, or why none does), and `BundleSession.revalidate` takes the reference context to validate named references with
+- The untrusted-text helpers (`plainLine`, `untrustedLine`, `withoutUnsafe`, `cappedLine`, `UNTRUSTED_LINE_CAP`) are exported for every front end, and `refusedCheckoutFinding` builds the one error finding a refused checkout gets, as `runSet` reports it [#588][#588]
+
+### Bug Fixes
+
+- A pull request whose head is a fork, or whose head repository was deleted, is refused instead of rebuilt
+- A conflict file that is a link counts as unresolved, so settle does not call it resolved
+- Settle refuses the move instead of losing a write made to a carried path before the switch: the checkout is switched with git's conditional checkout, which compares each carried path with what settle read, and a path it cannot hash refuses the move
+
+* A mounted checkout whose own git config names a key okfit will not run git under no longer fails the whole set run. `runSet` reports every other bundle and gives the refused bundle one `bundle-config-invalid` finding that names it and the refused keys, so `okfit validate` exits 1 (it used to exit 3) and the MCP `validate_bundle` with `all: true` reports instead of failing. The finding is always an error: setting `bundle-config-invalid` to `warn` or `off` does not turn it down [#588][#588]
+
+### Refactoring
+
+- The checkout lock, the conflict-marker count, the lease push, the commit reads and the check of what a checkout move would overwrite now come from the kit's `@effected/files` and `@effected/git`
+- Text from another repository is cleaned by the kit's `UntrustedText`: a joiner between pictographs is kept, a lone surrogate becomes U+FFFD, the blank fillers become a space, and `cappedLine`, `stripHidden` and `withoutUnsafe` are gone from the exports [#588][#588]
+
+### Dependencies
+
+| Dependency | Type | Action | From | To |
+| --- | --- | --- | --- | --- |
+| @effected/app | dependency | updated | 0.42.0 | 0.43.0 |
+| @effected/config-file | dependency | updated | 0.37.0 | 0.38.0 |
+| @effected/files | dependency | updated | 0.10.0 | 0.11.0 |
+| @effected/git | dependency | updated | 0.41.0 | 0.42.0 |
+| @effected/github | dependency | updated | 0.37.0 | 0.38.0 |
+| @effected/kit | dependency | updated | 0.18.0 | 0.19.0 |
+| @effected/schemastore | dependency | updated | 0.37.0 | 0.37.1 |
+| @effected/walker | dependency | updated | 0.35.0 | 0.36.0 |
+| @effected/xdg | dependency | updated | 0.30.0 | 0.31.0 |
+| @okfit/core | dependency | updated | 0.19.1 | 0.19.2 |
+| @okfit/profiles | dependency | updated | 0.16.8 | 0.16.9 |
+| @effected/commands | devDependency | updated | ^0.24.0 | ^0.25.0 |
+| @effected/workspaces | devDependency | updated | ^0.51.0 | ^0.51.1 |
+
+[#588][#588]
+
+### Thanks
+
+Thanks to [@spencerbeggs](https://github.com/spencerbeggs) for their contributions!
+
+[#588]: https://github.com/spencerbeggs/okfit/pull/588
+
 ## 0.27.1
 
 ### Dependencies
