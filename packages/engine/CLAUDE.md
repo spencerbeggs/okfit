@@ -213,8 +213,8 @@ src/
   submit/
     inflight.ts               -- InFlightRecord (`okfit-submit.json` in the checkout's git directory, version 2; reads version 1),
                                   InFlightEntry, InFlightFile, InFlightRecordError
-    lock.ts                    -- withCheckoutLock (`okfit-settle.lock` in the git directory: exclusive create, token-checked
-                                  release, serialised takeover of a stale lock), CheckoutBusy, CheckoutLockProcess (the pid and
+    lock.ts                    -- withCheckoutLock (`okfit-settle.lock` in the git directory: the kit's `AtomicFile.withLock`,
+                                  confined to it; a stale lock is taken over by the kit), CheckoutBusy, CheckoutLockProcess (the pid and
                                   is-running seam a front end provides; the default takes over by age alone)
   init/
     scaffold.ts                   -- CONFIG_RELATIVE_PATH, ScaffoldOptions, ScaffoldFile,
