@@ -7,6 +7,10 @@ describe("oneLine", () => {
 		assert.strictEqual(oneLine("a\n\n\r\u2028\u2029b"), "a b");
 	});
 
+	it("turns a vertical tab, a form feed and a next line into one space each", () => {
+		assert.strictEqual(oneLine("a\u000bb\u000cc\u0085d"), "a b c d");
+	});
+
 	it("keeps the spaces of a padded column, and neither end is trimmed", () => {
 		assert.strictEqual(oneLine("id   name  "), "id   name  ");
 		assert.strictEqual(oneLine("  lead"), "  lead");
