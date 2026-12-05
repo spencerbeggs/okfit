@@ -8,12 +8,14 @@ import { renderFailure } from "../errors.js";
  *
  * @remarks
  * For a run over several bundles, where one bundle's failure must not stop the others: the failure is reported as it
- * would be for a single bundle and the caller sets the code.
+ * would be for a single bundle and the caller sets the code. `heading`, when the run is grouped, is printed on stderr
+ * above the failure.
  *
  * @internal
  */
-export const reportFailure = (error: unknown): Effect.Effect<number> =>
+export const reportFailure = (error: unknown, heading?: string): Effect.Effect<number> =>
 	Effect.gen(function* () {
+		if (heading !== undefined) yield* Console.error(heading);
 		const exitCode = failureExitCode(error);
 		const lines = renderFailure(error, {
 			cause: Cause.fail(error),

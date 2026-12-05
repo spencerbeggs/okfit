@@ -17,7 +17,7 @@ import {
 	runSet,
 } from "@okfit/engine";
 import { GitHistory } from "@okfit/profiles";
-import { Console, Effect, Layer, Option, Schema } from "effect";
+import { Console, Effect, Layer, Option, Result, Schema } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
 import { bundleFlag, noLocalFlag, verboseFlag } from "../internal/bundle-flag.js";
 import {
@@ -300,32 +300,30 @@ export const validateCommand = Command.make(
 								? [{ ...run.entry, loaded: run.bundle, files: scopes?.get(run.entry.name) }]
 								: [],
 						);
-						const done = new Map<string, BundleEntryFixes>();
-						yield* perBundle({
+						const outcomes = yield* perBundle({
 							set,
 							entries: jobs,
 							// The heading rides on the summary line (and is no part of JSON), so perBundle prints none.
 							grouped: false,
 							run: (job) => fixOne(job, job.loaded, job.files === undefined ? undefined : [...job.files]),
-							print: (entry, one) =>
-								Effect.andThen(
-									Effect.sync(() => done.set(entry.name, { bundle: entry.name, ...one })),
-									json ? Effect.void : printFixes(one, bundleHeading(set, entry)),
-								),
-							onFailure: (entry, error) =>
-								Effect.gen(function* () {
-									done.set(entry.name, {
-										...idleFixes(entry.name, input.dryRun),
-										failed: {
-											message: oneLine(ErrorText.describe(error)),
-											exit_code: failureExitCode(error),
-											written: error instanceof MigrationWriteError ? [...error.written] : [],
-										},
-									});
-									yield* Console.error(bundleHeading(set, entry));
-									return yield* reportFailure(error);
-								}),
+							print: (entry, one) => (json ? Effect.void : printFixes(one, bundleHeading(set, entry))),
+							onFailure: (entry, error) => reportFailure(error, bundleHeading(set, entry)),
 						});
+						const done = new Map(
+							outcomes.map(({ entry, result }): [string, BundleEntryFixes] => [
+								entry.name,
+								Result.isSuccess(result)
+									? { bundle: entry.name, ...result.success }
+									: {
+											...idleFixes(entry.name, input.dryRun),
+											failed: {
+												message: oneLine(ErrorText.describe(result.failure)),
+												exit_code: failureExitCode(result.failure),
+												written: result.failure instanceof MigrationWriteError ? [...result.failure.written] : [],
+											},
+										},
+							]),
+						);
 						// One entry per bundle the run covered, in set order: fixed, failed, or skipped as read-only.
 						const byBundle = inScope.map(
 							(run): BundleEntryFixes =>
