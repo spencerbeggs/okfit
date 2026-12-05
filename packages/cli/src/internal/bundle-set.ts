@@ -50,6 +50,9 @@ export interface ProjectSet {
 	readonly own: Option.Option<BundleEntry>;
 }
 
+/** The one bundle `--bundle` names, when it was given. */
+const namedOf = (project: ProjectSet): BundleEntry | undefined => (project.named ? project.selected[0] : undefined);
+
 /**
  * The one path every command takes to its bundles: resolve the config (`--no-local` skips the local file), resolve the
  * bundle set it describes, and select with `--bundle`.
@@ -199,7 +202,7 @@ export const setLevel = (project: ProjectSet, cwd: string) => {
  */
 export const exitForNamedInvalid = (project: ProjectSet, options: { readonly printFindings: boolean }) =>
 	Effect.gen(function* () {
-		const named = project.named ? project.selected[0] : undefined;
+		const named = namedOf(project);
 		if (named === undefined || named.state !== "invalid") return;
 		const findings = collect([], named.issues, [], [], named.name);
 		if (options.printFindings) for (const finding of findings) yield* Console.error(line(finding));
@@ -246,10 +249,7 @@ export const printSkipped = (skipped: ReadonlyArray<BundleEntry>) =>
  * Splits `entries` for a command that writes: the present ones it may change and the read-only ones it skips (each
  * of which gets a note). A bundle that is not mounted is neither: the caller reports it.
  */
-export const writablePresent = (entries: ReadonlyArray<BundleEntry>) => {
-	const present = presentOf(entries);
-	return writableOf(present);
-};
+export const writablePresent = (entries: ReadonlyArray<BundleEntry>) => writableOf(presentOf(entries));
 
 /**
  * The entries a front end may load, stat or read: the `present` ones. A bundle that is `invalid` or `not-mounted` may
@@ -321,7 +321,7 @@ export const holdingBundle = (project: ProjectSet, args: ReadonlyArray<string>, 
 			);
 		}
 		const byPath = [...owners.values()][0];
-		const named = project.named ? project.selected[0] : undefined;
+		const named = namedOf(project);
 		if (named !== undefined) {
 			if (byPath !== undefined && byPath.entry.name !== named.name) {
 				return yield* disagreement(named, byPath.arg, byPath.entry);
@@ -381,7 +381,7 @@ const notMountedHere = (named: BundleEntry) =>
  */
 export const actingBundles = (project: ProjectSet, cwd: string) =>
 	Effect.gen(function* () {
-		const named = project.named ? project.selected[0] : undefined;
+		const named = namedOf(project);
 		if (named !== undefined) {
 			if (named.state !== "present") return yield* notMountedHere(named);
 			return [named];
@@ -447,7 +447,7 @@ export const printUnavailable = (set: BundleSet, entries: ReadonlyArray<BundleEn
  */
 export const publicationHolder = (project: ProjectSet, id: string, cwd: string) =>
 	Effect.gen(function* () {
-		const named = project.named ? project.selected[0] : undefined;
+		const named = namedOf(project);
 		if (named !== undefined) {
 			if (named.state !== "present") return yield* notMountedHere(named);
 			return named;
@@ -471,7 +471,7 @@ export const publicationHolder = (project: ProjectSet, id: string, cwd: string) 
 		}
 		const [holder] = holders;
 		if (holder !== undefined && holders.length === 1) {
-			for (const entry of unreadable) yield* Console.error(`note: could not read bundle "${oneLine(entry.name)}"`);
+			yield* printUnreadable(unreadable);
 			return holder;
 		}
 		if (holders.length > 1) {
@@ -511,11 +511,10 @@ export const documentBundle = (project: ProjectSet, documentPath: string, cwd: s
 			const resolved = resolveDocumentPath(path, entry.root, documentPath);
 			if (Result.isSuccess(resolved)) resolvable.push({ entry, absolute: resolved.success });
 		}
-		const holding: Array<BundleEntry> = [];
+		const matches: Array<BundleEntry> = [];
 		for (const { entry, absolute } of resolvable) {
-			if (yield* fs.exists(absolute).pipe(Effect.orElseSucceed(() => false))) holding.push(entry);
+			if (yield* fs.exists(absolute).pipe(Effect.orElseSucceed(() => false))) matches.push(entry);
 		}
-		const matches = holding;
 		if (matches.length === 0) {
 			for (const { entry, absolute } of resolvable) {
 				const parent = yield* fs.stat(path.dirname(absolute)).pipe(Effect.option);
@@ -596,10 +595,10 @@ export const loadedByName = (set: BundleSet) =>
  */
 export const targetsAgree = (project: ProjectSet, targets: ReadonlyArray<string>, cwd: string) =>
 	Effect.gen(function* () {
-		const named = project.named ? project.selected[0] : undefined;
+		const named = namedOf(project);
 		if (named === undefined || named.state !== "present" || targets.length === 0) return;
-		const others = presentOf(project.set.bundles).filter((entry) => entry.name !== named.name);
 		const everyone = presentOf(project.set.bundles);
+		const others = everyone.filter((entry) => entry.name !== named.name);
 		const loaded = yield* loadSet(project.set);
 		const own = loaded.loaded.get(named.root)?.bundle;
 		for (const target of targets) {
