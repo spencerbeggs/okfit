@@ -8,7 +8,7 @@ tags:
 status: draft
 generated:
   by: okfit/claude-code
-  at: 2026-12-05T04:19:47Z
+  at: 2026-12-05T04:48:32Z
 sources:
   - resource: ../../packages/lsp/src/session/registry.ts
     title: The registry of sessions keyed by bundle root, the set resolution and the access it holds.
@@ -20,7 +20,7 @@ sources:
     title: The publisher, the set report and the refused-checkout finding.
 x-okfit-integrity:
   generated:
-    body: 55f4ba74b466618d
+    body: 3566d13b2d324f0d
 ---
 
 # The language server serves every present bundle, one bundle per document, chosen by path
@@ -39,9 +39,9 @@ of slice 4 of [the multi-bundle roadmap](../roadmaps/multi-bundle-sets.md).
 
 **One bundle per document, chosen by the document's path.** The server keeps one
 session per present bundle of the set, keyed by bundle root, and a document belongs to
-the bundle whose root contains it (the engine's `bundleForPath`, the nearest root when
-roots nest). A path in no bundle is answered as outside, never guessed. Concept ids stay
-bundle-relative, so there are no qualified ids.
+the bundle whose root contains it (the engine's `bundleForPath`; the set refuses nested
+bundles, so at most one root does). A path in no bundle is answered as outside, never
+guessed. Concept ids stay bundle-relative, so there are no qualified ids.
 
 **The set is resolved at the moments it can have changed.** On open, save, a watched
 file change, a full revalidate and a command the folder's set is resolved again, and
@@ -69,9 +69,9 @@ This replaces the earlier note that access was not enforced in the editor.
 
 **Mounted text is another repository's content.** A message, name or path from a
 bundle that is not the project's own is cut to one plain line (no escapes, no bidi or
-tag characters, no line breaks) before it is published, and anything rendered as Markdown
-(hover, symbols) has its Markdown escaped, so a mounted concept cannot paint or inject
-into the editor.
+tag characters, no line breaks) before it is published, and the hover, which is rendered
+as Markdown, has its Markdown escaped (the colon included, so no bare URL autolinks), so
+a mounted concept cannot paint or inject into the editor.
 
 **A refused checkout is a finding on its bundle.** When a checkout's own git config names
 a key okfit will not run git under (`core.fsmonitor`, `core.hooksPath`), no program it

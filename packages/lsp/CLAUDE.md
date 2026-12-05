@@ -96,33 +96,28 @@ src/
                        it forks the interrupt into the scheduler's scope
                        instead and returns
     registry.ts     -- makeSessionRegistry: workspace folders -> one
-                       BundleSession per resolved bundle root, lazily, with
-                       config discovery per folder. State is one Ref of
-                       { folders: folder -> slot, roots: bundleRoot ->
-                       entry }: a folder slot is Unbuilt, Building (a
-                       Deferred concurrent callers await), Failed, or Live
-                       (pointing at a root); a root entry holds the handle,
-                       its scope and the set of folders resolving to it (the
-                       refcount). Two folders resolving to one root (/repo
-                       and /repo/okf) share one session; removing a folder
-                       disposes the root entry only when its last folder
-                       goes. SessionRegistryShape.rebuild(bundleRoot)
-                       re-resolves every folder of that root once, builds
-                       the fresh session(s), swaps them in, then disposes
-                       exactly the entry the swap replaced (onDispose runs
-                       once per session, never per folder); a folder whose
-                       config now fails is recorded as Failed and retried
-                       later like any other failed build. `sessions` lists
-                       each root once. Lock order: every transition is one
-                       synchronous Ref.modify, so nothing holds a lock
-                       across I/O -- config resolution, BundleSession.make,
-                       Scope.close and onDispose all run outside it, and a
-                       first request for an unbuilt folder stalls only
-                       callers for that same folder (they await its
-                       Building Deferred). Folders keep pointing at the
-                       outgoing session until the rebuild's swap, so a
-                       sessionFor racing a rebuild finds a valid session,
-                       never a miss
+                       BundleSession per present bundle of each folder's
+                       bundle set, keyed by bundle root, built lazily. State is
+                       one Ref of { folders, roots: bundleRoot -> entry }; a
+                       root entry holds the handle, its scope and the entry
+                       each folder resolving to it saw (the refcount, and the
+                       narrowest access any of them resolved). sessionFor
+                       resolves the owning folder's set fresh (bundleForPath)
+                       and gets or builds the session; sessionAt answers the
+                       live session whose root (or real root) holds a path and
+                       never resolves. A fresh resolution whose entry for a
+                       live root changed (its fingerprint) rebuilds that root,
+                       and a root the folder no longer serves is released;
+                       every rebuilt session (and every session of a folder
+                       that recovers from a failed resolution) goes to
+                       `onRebuilt`, which serve wires to the diagnostics
+                       feature's `adopt` (open overlays carried in, full
+                       revalidate scheduled). onResolve publishes the set
+                       report, onFolderDropped clears it. Every transition is
+                       one synchronous Ref.modify: set resolution,
+                       BundleSession.make, Scope.close and onDispose run
+                       outside it, and a replacement is swapped in before the
+                       old entry is disposed
   features/
     documentSync.ts -- DocumentEvent, registerDocumentSync: the four
                        textDocument/did* notifications as events on
@@ -244,11 +239,11 @@ Tests live in `__test__/`, never in `src/`; see `__test__/CLAUDE.md`.
   then forgets it. A URI a normal publish already emptied (and so already
   dropped from the remembered set) does not get a second `[]` from a later
   dispose.
-- A folder whose config failed to load is retried on `didOpen`,
-  `didSave` (`sessionFor(path, { retryFailed: true })`) and on any
-  watched-file change under it (`registry.retryFailed`, which schedules
-  `full` on each folder that now builds). The failure is logged again
-  only when its message differs from the last one logged for the folder.
+- A folder whose set failed to resolve is resolved again on `didOpen`,
+  `didSave`, a command and any watched-file change under it (`registry.failed`
+  lists them); a folder that now resolves serves every present bundle again. The
+  failure is logged again only when its message differs from the last one
+  logged for the folder.
 - One `textDocument/publishDiagnostics` per URI with a key in the engine's
   `changed` map, and nothing else: a URI whose set did not change is not
   republished, one whose set became empty publishes `[]`, and a file
@@ -307,7 +302,7 @@ Tests live in `__test__/`, never in `src/`; see `__test__/CLAUDE.md`.
 transport's own request fiber, never the notification queue: a request is
 answered synchronously from whatever the owning session's last revalidate
 produced, and never schedules or waits on one (decision 4 of the phase 4
-plan). `registry.sessionFor(path)` then `session.bundle()`/`session.graph()`
+plan). `registry.sessionAt(path)` then `session.bundle()`/`session.graph()`
 gives that snapshot; a missing session, a bundle or graph that has never
 loaded (before the first revalidate), a non-`file:` URI, or a path outside
 every bundle root all answer `null`/`[]` -- never a hang.
