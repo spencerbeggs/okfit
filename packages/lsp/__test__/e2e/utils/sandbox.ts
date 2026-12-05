@@ -8,6 +8,9 @@ import { Effect } from "effect";
 /** `__test__/fixtures/project`, resolved relative to this file rather than `process.cwd()`. */
 const FIXTURE_ROOT = fileURLToPath(new URL("../../fixtures/project", import.meta.url));
 
+/** `__test__/fixtures/mounted-set`: an own bundle plus bundles mounted from two declared checkouts. */
+const MOUNTED_SET_ROOT = fileURLToPath(new URL("../../fixtures/mounted-set", import.meta.url));
+
 /**
  * One hermetic per-test filesystem: an isolated `cwd` (the fixture project
  * copied into it) and an `env` pointing `HOME` and all four `XDG_*`
@@ -67,12 +70,12 @@ export const copyFixtureInto = (from: string, to: string): Promise<void> => cp(f
  */
 export const makeSandbox = (
 	prefix = "okfit-lsp-",
-	options?: { readonly home?: boolean },
+	options?: { readonly home?: boolean; readonly fixture?: "project" | "mounted-set" },
 ): Effect.Effect<Sandbox, never, Scope.Scope> =>
 	Effect.acquireRelease(
 		Effect.promise(async () => {
 			const sandbox = await buildSandbox(prefix, options);
-			await copyFixtureInto(FIXTURE_ROOT, sandbox.cwd);
+			await copyFixtureInto(options?.fixture === "mounted-set" ? MOUNTED_SET_ROOT : FIXTURE_ROOT, sandbox.cwd);
 			return sandbox;
 		}),
 		(sandbox) => Effect.promise(() => removeSandbox(sandbox)),
