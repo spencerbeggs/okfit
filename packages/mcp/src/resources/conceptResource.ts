@@ -10,8 +10,8 @@ import { loadOwnContext } from "../internal/servedSet.js";
  * {@link ConceptRegistry}: here at boot, and again after any tool call that loaded the own bundle, so the list follows
  * the bundle without a restart (the server announces `notifications/resources/list_changed` where its protocol adapter
  * supports it, once per reconcile that changed the list). The list follows in both directions: a concept deleted
- * later leaves `resources/list` and reads as a URI that was never registered (`Resource 'okf://concept/metrics/revenue'
- * not found`), and one put back is listed and readable again.
+ * later leaves `resources/list` and reads as a URI that was never registered
+ * (`Resource 'okf://concept/metrics/revenue' not found`), and one put back is listed and readable again.
  *
  * Amends N-19 and contract section 6.1 (Ruling, task C4): a `McpServer.resource` URI **template** routes a
  * `McpSchema.param` through a single path segment only (`FindMyWay`'s parametric matcher stops a param at the next
