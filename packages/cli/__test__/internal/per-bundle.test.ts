@@ -1,7 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
 import { CliExit } from "@effected/cli-kit";
 import type { BundleEntry } from "@okfit/engine";
-import { Console, Effect, MutableRef, Path } from "effect";
+import { Console, Effect, Exit, MutableRef, Path } from "effect";
 import { TestConsole } from "effect/testing";
 import { perBundle } from "../../src/internal/per-bundle.js";
 import { entryOf } from "../utils/entry.js";
@@ -166,6 +166,51 @@ describe("perBundle", () => {
 					}),
 				);
 				assert.isTrue(exit._tag === "Failure");
+			}),
+		),
+	);
+
+	it.effect("writes the heading before print sees its bundle, and before onFailure", () =>
+		provide(
+			Effect.gen(function* () {
+				const seen: Array<string> = [];
+				const last = () => TestConsole.logLines.pipe(Effect.map((lines) => String(lines[lines.length - 1])));
+				yield* perBundle({
+					set,
+					entries: [entry("a"), entry("b")],
+					run: (e) => (e.name === "b" ? Effect.fail("boom") : Effect.succeed(e.name)),
+					print: (e) =>
+						Effect.flatMap(last(), (heading) => Effect.sync(() => void seen.push(`print ${e.name} after ${heading}`))),
+					onFailure: (e) =>
+						Effect.flatMap(last(), (heading) =>
+							Effect.sync(() => void seen.push(`failure ${e.name} after ${heading}`)),
+						).pipe(Effect.as(1)),
+				});
+				assert.deepStrictEqual(seen, ["print a after bundle a (a)", "failure b after bundle b (b)"]);
+			}),
+		),
+	);
+
+	it.effect("does not swallow an interrupt: later bundles do not run and onFailure is not called", () =>
+		provide(
+			Effect.gen(function* () {
+				const ran: Array<string> = [];
+				let failures = 0;
+				const exit = yield* Effect.exit(
+					perBundle({
+						set,
+						entries: [entry("a"), entry("b")],
+						run: (e) => {
+							ran.push(e.name);
+							return Effect.interrupt;
+						},
+						print: () => Effect.void,
+						onFailure: () => Effect.sync(() => ++failures),
+					}),
+				);
+				assert.isTrue(Exit.hasInterrupts(exit));
+				assert.deepStrictEqual(ran, ["a"]);
+				assert.strictEqual(failures, 0);
 			}),
 		),
 	);

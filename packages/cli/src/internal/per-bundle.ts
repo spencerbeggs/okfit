@@ -10,8 +10,11 @@ import { bundleHeading } from "./bundle-set.js";
  * One bundle's typed failure is that bundle's outcome: `onFailure` renders it (after the bundle's heading) and returns
  * the exit code it deserves, which goes to `CliExit.set`, and the later bundles still run. `CliExit` keeps the highest
  * code set, so the process exits with the highest code of any bundle once all have run; a code of `0` changes nothing.
- * A defect is not caught. With a single entry nothing is printed that the command did not print before. The heading
- * is `bundleHeading`, which is already one clean line.
+ * A defect is not caught, and neither is an interrupt. With a single entry nothing is printed that the command did not
+ * print before. The heading is `bundleHeading`, which is already one clean line.
+ *
+ * `run` must not print: the heading is written after `run` and before `print` or `onFailure`, so anything `run` prints
+ * would land above its own bundle's heading.
  *
  * @internal
  */
