@@ -162,6 +162,7 @@ export const staleCommand = Command.make(
 				}
 				if (verifyEntry !== undefined) {
 					yield* reverifyStale({
+						set,
 						bundleRoot: verifyEntry.root,
 						projectRoot: verifyEntry.projectRoot,
 						config: verifyEntry.config,

@@ -1,11 +1,11 @@
 import { Doc } from "@effected/cli-kit";
 import type { OkfitConfig } from "@okfit/core";
-import type { BundleEntry } from "@okfit/engine";
+import type { BundleEntry, BundleSet } from "@okfit/engine";
 import { loadStaleCandidates, repositoryTrustFor, runVerifyIds } from "@okfit/engine";
 import type { DateTime } from "effect";
 import { Effect } from "effect";
 import { humanVerifyBatchDoc } from "../render/verify.js";
-import { pickConcepts } from "./verify-picker.js";
+import { pickConcepts, readyPlan } from "./verify-picker.js";
 
 /**
  * Issue #228: the interactive half of `okfit stale --verify`. Opens the verify
@@ -17,6 +17,8 @@ import { pickConcepts } from "./verify-picker.js";
  * @public
  */
 export const reverifyStale = (options: {
+	/** The set the bundle belongs to, for the picker's headings. */
+	readonly set: BundleSet;
 	readonly bundleRoot: string;
 	readonly projectRoot: string;
 	readonly config: OkfitConfig;
@@ -29,14 +31,18 @@ export const reverifyStale = (options: {
 	Effect.gen(function* () {
 		const { bundleRoot, projectRoot, config } = options;
 		const picked = yield* pickConcepts(
-			{ bundleRoot, projectRoot, config, at: options.at },
+			{ set: options.set, at: options.at, now: options.now },
 			{
-				load: loadStaleCandidates({ bundleRoot, projectRoot, config, now: options.now, at: options.at }),
+				plan: readyPlan(
+					options.entry,
+					loadStaleCandidates({ bundleRoot, projectRoot, config, now: options.now, at: options.at }),
+				),
 				empty: () => "nothing to re-verify: no stale concepts",
 				message: "Re-verify which stale concepts?",
 			},
 		).pipe(repositoryTrustFor(options.entry));
-		if (picked === undefined) return;
+		const first = picked?.bundles[0];
+		if (picked === undefined || first === undefined) return;
 		const result = yield* runVerifyIds({
 			bundleRoot,
 			projectRoot,
@@ -44,7 +50,7 @@ export const reverifyStale = (options: {
 			at: options.at,
 			now: options.now,
 			dryRun: options.dryRun,
-			ids: picked.ids,
+			ids: first.ids,
 			promote: picked.promote,
 			refreshStaleAfter: true,
 			entry: options.entry,

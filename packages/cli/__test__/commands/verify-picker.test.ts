@@ -2,19 +2,26 @@ import { writeFile } from "node:fs/promises";
 import { assert, describe, it } from "@effect/vitest";
 import { CliUiTest } from "@effected/cli-kit/ui/testing";
 import type { Actor } from "@okfit/core";
-import { loadStaleCandidates, repositoryTrustFor, runVerifyIds } from "@okfit/engine";
-import { DateTime, Effect, Exit, Fiber, Option } from "effect";
-import type { PickerSource } from "../../src/commands/verify-picker.js";
-import { pickConcepts, pickerLabel } from "../../src/commands/verify-picker.js";
+import type { BundleEntry, VerifyBundlePlan } from "@okfit/engine";
+import { planVerifySet, runVerifyIds } from "@okfit/engine";
+import { DateTime, Effect, Exit, Fiber, Option, Path } from "effect";
+import { pickConcepts, pickerLabel, pickerSections } from "../../src/commands/verify-picker.js";
+import { refusalLine } from "../../src/render/verify.js";
 import {
 	AT,
 	DRIFT_EDIT,
 	FILES,
+	HOSTILE,
+	bundleEntry,
 	config,
+	isCleanLine,
 	platform,
 	read,
 	repoPlatform,
+	setOf,
+	unverifiedSource,
 	withBundle,
+	withBundles,
 	withDriftedRepoBundle,
 } from "../utils/picker.js";
 
@@ -25,28 +32,40 @@ const options = (root: string, at?: DateTime.Utc) => ({
 	...(at === undefined ? {} : { at }),
 });
 
-/** Fork `pickConcepts` on a fresh session; the caller drives the screens and joins. */
+/** Fork `pickConcepts` over one bundle on a fresh session; the caller drives the screens and joins. */
 const start = (root: string, interactive = true, at?: DateTime.Utc) =>
 	Effect.gen(function* () {
 		const session = yield* CliUiTest.session({ interactive });
+		const entries = [bundleEntry(root, "kb")];
 		const fiber = yield* Effect.forkScoped(
-			pickConcepts(options(root, at)).pipe(Effect.provide(session.layer), Effect.provide(platform)),
+			pickConcepts({ set: setOf(entries) }, unverifiedSource(entries, at === undefined ? {} : { at })).pipe(
+				Effect.provide(session.layer),
+				Effect.provide(platform),
+			),
 		);
 		return { session, fiber };
 	});
 
 /** As {@link start}, over a git repository (real history, so drifted rows preview a diff). */
-const startInRepo = (root: string, size: { readonly columns: number; readonly rows: number }, source?: PickerSource) =>
+const startInRepo = (
+	root: string,
+	size: { readonly columns: number; readonly rows: number },
+	candidates: "unverified" | "stale" = "unverified",
+) =>
 	Effect.gen(function* () {
 		yield* Effect.promise(() => import("../../src/commands/verify-preview.js"));
 		const session = yield* CliUiTest.session(size);
+		const entries = [bundleEntry(root, "kb")];
+		const source =
+			candidates === "unverified"
+				? unverifiedSource(entries)
+				: {
+						plan: planVerifySet({ set: setOf(entries), entries, candidates, dryRun: false, now: AT }),
+						empty: () => "nothing stale",
+						message: "Re-verify which stale concepts?",
+					};
 		const fiber = yield* Effect.forkScoped(
-			// The command grants a bundle in no declared checkout the consumer's trust (`repositoryTrustFor`); so does this.
-			pickConcepts(options(root), source).pipe(
-				repositoryTrustFor({ checkout: Option.none() }),
-				Effect.provide(session.layer),
-				Effect.provide(repoPlatform),
-			),
+			pickConcepts({ set: setOf(entries) }, source).pipe(Effect.provide(session.layer), Effect.provide(repoPlatform)),
 		);
 		return { session, fiber };
 	});
@@ -162,8 +181,7 @@ describe("pickConcepts", () => {
 					yield* confirm.press("enter");
 					const picked = yield* Fiber.join(fiber);
 					assert.deepStrictEqual(picked, {
-						by: "human:ada" as Actor,
-						ids: ["decisions/a", "modules/m"],
+						bundles: [{ entry: bundleEntry(root, "kb"), by: "human:ada" as Actor, ids: ["decisions/a", "modules/m"] }],
 						promote: true,
 					});
 					assert.strictEqual(yield* session.mounts, 2);
@@ -437,8 +455,7 @@ describe("pickConcepts", () => {
 						assert.notInclude(yield* confirm.plainFrame, "promote");
 						yield* confirm.press("enter");
 						assert.deepStrictEqual(yield* Fiber.join(fiber), {
-							by: "human:ada" as Actor,
-							ids: ["decisions/c"],
+							bundles: [{ entry: bundleEntry(root, "kb"), by: "human:ada" as Actor, ids: ["decisions/c"] }],
 							promote: false,
 						});
 					}),
@@ -465,8 +482,13 @@ describe("pickConcepts", () => {
 						assert.include(yield* confirm.plainFrame, "promote 1 draft(s) to stable");
 						yield* confirm.press("enter");
 						assert.deepStrictEqual(yield* Fiber.join(fiber), {
-							by: "human:ada" as Actor,
-							ids: ["decisions/a", "decisions/b", "decisions/c"],
+							bundles: [
+								{
+									entry: bundleEntry(root, "kb"),
+									by: "human:ada" as Actor,
+									ids: ["decisions/a", "decisions/b", "decisions/c"],
+								},
+							],
 							promote: true,
 						});
 					}),
@@ -493,18 +515,13 @@ describe("pickConcepts", () => {
 			withDriftedRepoBundle((root) =>
 				Effect.scoped(
 					Effect.gen(function* () {
-						const source: PickerSource = {
-							load: loadStaleCandidates({ ...options(root), now: AT }),
-							empty: () => "nothing stale",
-							message: "Re-verify which stale concepts?",
-						};
 						// The stale set is empty here, so add a stale_after to the drifted concept.
 						const file = `${root}/decisions/c.md`;
 						const text = yield* read(root, "decisions/c.md");
 						yield* Effect.promise(() =>
 							writeFile(file, text.replace("title: Gamma\n", "title: Gamma\nstale_after: 2026-01-01T00:00:00Z\n")),
 						);
-						const { session, fiber } = yield* startInRepo(root, { columns: 140, rows: 30 }, source);
+						const { session, fiber } = yield* startInRepo(root, { columns: 140, rows: 30 }, "stale");
 						const screen = yield* session.next({ contains: "Re-verify which stale concepts?" });
 						const frame = yield* screen.plainFrame;
 						assert.include(frame, "decisions/c  stable  drifted  stale");
@@ -516,4 +533,442 @@ describe("pickConcepts", () => {
 			),
 		);
 	});
+});
+
+type Ready = Extract<VerifyBundlePlan, { readonly _tag: "Ready" }>;
+type Refused = Extract<VerifyBundlePlan, { readonly _tag: "Refused" }>;
+
+const candidate = (id: string, over: Partial<Ready["candidates"][number]> = {}): Ready["candidates"][number] => ({
+	id,
+	type: "Decision",
+	status: "stable",
+	title: null,
+	description: null,
+	otherAttestations: 0,
+	integrity: "none",
+	stale: false,
+	path: `/b/${id}.md`,
+	boundAt: null,
+	...over,
+});
+
+const ready = (entry: BundleEntry, candidates: Ready["candidates"], by = "human:ada"): Ready => ({
+	_tag: "Ready",
+	entry,
+	by: by as Ready["by"],
+	candidates,
+	leftOut: [],
+});
+
+const refused = (
+	entry: BundleEntry,
+	reason: Refused["reason"],
+	message: string,
+	over: Partial<Refused> = {},
+): Refused => ({ _tag: "Refused", entry, reason, message, exitCode: 3, ...over });
+
+/** Runs `pickConcepts` over a hand-built plan on a fresh interactive session. */
+const startPlan = (
+	bundles: ReadonlyArray<VerifyBundlePlan>,
+	entries: ReadonlyArray<BundleEntry>,
+	size: { readonly columns: number; readonly rows: number } = { columns: 100, rows: 40 },
+) =>
+	Effect.gen(function* () {
+		const session = yield* CliUiTest.session(size);
+		const fiber = yield* Effect.forkScoped(
+			pickConcepts(
+				{ set: setOf(entries) },
+				{ plan: Effect.succeed({ bundles }), empty: (by) => `nothing for ${by}`, message: "Attest which concepts?" },
+			).pipe(Effect.provide(session.layer), Effect.provide(platform)),
+		);
+		return { session, fiber };
+	});
+
+/** The lines of a frame that start with the highlight arrow. */
+const highlighted = (frame: string): ReadonlyArray<string> => frame.split("\n").filter((line) => line.startsWith("→ "));
+
+describe("refusalLine", () => {
+	const entry = bundleEntry("/work/vendor", "vendor");
+	const set = setOf([entry]);
+
+	it.effect("says read-only with how many it would have offered, or without a count", () =>
+		Effect.gen(function* () {
+			const path = yield* Path.Path;
+			assert.strictEqual(
+				refusalLine(set, refused(entry, "read-only", "x", { exitCode: 0, pending: 4 }), path),
+				"bundle vendor (vendor)  read-only, 4 need verifying",
+			);
+			assert.strictEqual(
+				refusalLine(set, refused(entry, "read-only", "x", { exitCode: 0 }), path),
+				"bundle vendor (vendor)  read-only",
+			);
+		}).pipe(Effect.provide(Path.layer)),
+	);
+
+	it.effect("says cannot verify with the plan's message for every other reason", () =>
+		Effect.gen(function* () {
+			const path = yield* Path.Path;
+			for (const reason of ["no-identity", "actor-not-allowed", "unreadable"] as const) {
+				assert.strictEqual(
+					refusalLine(set, refused(entry, reason, "your identity is not allowed"), path),
+					"bundle vendor (vendor)  cannot verify: your identity is not allowed",
+				);
+			}
+		}).pipe(Effect.provide(Path.layer)),
+	);
+});
+
+describe("pickerSections", () => {
+	it.effect("builds today's sections for a one-bundle plan and keys a row by its bundle and id", () =>
+		Effect.gen(function* () {
+			const entry = bundleEntry("/work/a", "a");
+			const sections = pickerSections([
+				ready(entry, [
+					candidate("decisions/a", { status: "draft", title: "Alpha", description: "first choice" }),
+					candidate("modules/m", { type: "Module", otherAttestations: 1 }),
+					candidate("decisions/b"),
+				]),
+			]);
+			assert.deepStrictEqual(
+				sections.map((section) => [section.title, section.items.map((item) => [item.label, item.detail])]),
+				[
+					[
+						"Decision",
+						[
+							["decisions/a  draft", "Alpha — first choice"],
+							["decisions/b  stable", undefined],
+						],
+					],
+					["Module", [["modules/m  stable  1 other attestation(s)", undefined]]],
+				],
+			);
+			assert.deepStrictEqual(sections[0]?.items[0]?.value, { bundle: 0, id: "decisions/a" });
+			assert.strictEqual(sections[0]?.items[0]?.key, `a${String.fromCharCode(0)}decisions/a`);
+		}),
+	);
+
+	it.effect("gives one id in two bundles two keys, and titles each section by its bundle when asked", () =>
+		Effect.gen(function* () {
+			const a = bundleEntry("/work/a", "a");
+			const b = bundleEntry("/work/b", "b");
+			const sections = pickerSections([ready(a, [candidate("x")]), ready(b, [candidate("x")])], ["HA", "HB"]);
+			assert.deepStrictEqual(
+				sections.map((section) => section.title),
+				["HA · Decision", "HB · Decision"],
+			);
+			const keys = sections.flatMap((section) => section.items.map((item) => item.key));
+			assert.strictEqual(new Set(keys).size, 2);
+		}),
+	);
+});
+
+describe("pickConcepts over several bundles", () => {
+	it.effect("groups the rows under a heading per bundle and pins a refused bundle's line under the list", () =>
+		withBundles([FILES, FILES, FILES], ([a, b, c]) =>
+			Effect.scoped(
+				Effect.gen(function* () {
+					const entries = [
+						bundleEntry(a as string, "okf"),
+						bundleEntry(b as string, "team"),
+						bundleEntry(c as string, "vendor", "read"),
+					];
+					const session = yield* CliUiTest.session({ columns: 100, rows: 40 });
+					const fiber = yield* Effect.forkScoped(
+						pickConcepts({ set: setOf(entries) }, unverifiedSource(entries)).pipe(
+							Effect.provide(session.layer),
+							Effect.provide(platform),
+						),
+					);
+					const list = yield* session.next({ contains: "Attest which concepts?" });
+					const lines = (yield* list.plainFrame).split("\n");
+					const at = (needle: string) => lines.findIndex((line) => line.includes(needle));
+					const okfDecision = at("bundle okf (");
+					const teamDecision = at("bundle team (");
+					assert.isAbove(okfDecision, -1);
+					assert.isAbove(teamDecision, okfDecision);
+					assert.include(lines[okfDecision] ?? "", "(verifying as human:ada) · Decision");
+					// The refused bundle is one line with its reason and the count, below every group.
+					const refusal = at("read-only, 3 need verifying");
+					assert.include(lines[refusal] ?? "", "bundle vendor (");
+					assert.isAbove(refusal, teamDecision);
+					assert.notInclude(lines.join("\n"), "bundle vendor (okfit-picker-undefined");
+					yield* list.press("escape");
+					yield* Fiber.join(fiber).pipe(Effect.exit);
+				}),
+			),
+		),
+	);
+
+	it.effect("a refused bundle's line cannot be focused: the focus runs over rows only, to both ends", () =>
+		withBundles([FILES, FILES, FILES], ([a, b, c]) =>
+			Effect.scoped(
+				Effect.gen(function* () {
+					const entries = [
+						bundleEntry(a as string, "okf"),
+						bundleEntry(b as string, "team"),
+						bundleEntry(c as string, "vendor", "read"),
+					];
+					const session = yield* CliUiTest.session({ columns: 100, rows: 40 });
+					const fiber = yield* Effect.forkScoped(
+						pickConcepts({ set: setOf(entries) }, unverifiedSource(entries)).pipe(
+							Effect.provide(session.layer),
+							Effect.provide(platform),
+						),
+					);
+					const list = yield* session.next({ contains: "Attest which concepts?" });
+					const seen: Array<string> = [];
+					for (let step = 0; step < 12; step++) {
+						const [line, ...extra] = highlighted(yield* list.plainFrame);
+						assert.strictEqual(extra.length, 0);
+						seen.push(line ?? "");
+						yield* list.press("down");
+					}
+					// Six rows (two bundles of three); the cursor stops at the last row and never reaches a heading.
+					assert.isTrue(seen.every((line) => /decisions\/|modules\//.test(line)));
+					assert.include(seen[5] ?? "", "modules/m");
+					assert.strictEqual(seen[11], seen[5]);
+					yield* list.press("home");
+					assert.include(highlighted(yield* list.plainFrame)[0] ?? "", "decisions/a");
+					yield* list.press("end", "space", "enter");
+					const confirm = yield* session.next({ contains: "Attest 1 concept(s) in 1 bundle(s)?" });
+					yield* confirm.press("enter");
+					const picked = yield* Fiber.join(fiber);
+					assert.deepStrictEqual(
+						picked?.bundles.map((bundle) => [bundle.entry.name, bundle.ids]),
+						[["team", ["modules/m"]]],
+					);
+				}),
+			),
+		),
+	);
+
+	it.effect(
+		"the same id in two bundles is two rows: selecting one leaves the other, and each pick names its bundle",
+		() =>
+			withBundles([FILES, FILES], ([a, b]) =>
+				Effect.scoped(
+					Effect.gen(function* () {
+						const entries = [bundleEntry(a as string, "okf"), bundleEntry(b as string, "team")];
+						const run = (keys: ReadonlyArray<"space" | "down">) =>
+							Effect.gen(function* () {
+								const session = yield* CliUiTest.session({ columns: 100, rows: 40 });
+								const fiber = yield* Effect.forkScoped(
+									pickConcepts({ set: setOf(entries) }, unverifiedSource(entries)).pipe(
+										Effect.provide(session.layer),
+										Effect.provide(platform),
+									),
+								);
+								const list = yield* session.next({ contains: "Attest which concepts?" });
+								// Rows: okf decisions/a, b, modules/m, then team decisions/a, b, modules/m.
+								yield* list.press(...keys, "enter");
+								const confirm = yield* session.next({ contains: "concept(s)" });
+								assert.include(yield* session.stdout, "concept(s) as human:ada");
+								yield* confirm.press("enter");
+								return yield* Fiber.join(fiber);
+							});
+						const one = yield* run(["space"]);
+						assert.deepStrictEqual(
+							one?.bundles.map((bundle) => [bundle.entry.name, bundle.ids]),
+							[["okf", ["decisions/a"]]],
+						);
+						const both = yield* run(["space", "down", "down", "down", "space"]);
+						assert.deepStrictEqual(
+							both?.bundles.map((bundle) => [bundle.entry.name, bundle.ids]),
+							[
+								["okf", ["decisions/a"]],
+								["team", ["decisions/a"]],
+							],
+						);
+						assert.strictEqual(both?.promote, true);
+					}),
+				),
+			),
+	);
+
+	it.effect("every bundle refused: no screen mounts, each refusal prints on stderr and the result is undefined", () =>
+		Effect.scoped(
+			Effect.gen(function* () {
+				const a = bundleEntry("/work/a", "a", "read");
+				const b = bundleEntry("/work/b", "b");
+				const { session, fiber } = yield* startPlan(
+					[
+						refused(a, "read-only", "read-only", { exitCode: 0, pending: 2 }),
+						refused(b, "actor-not-allowed", "your identity is not allowed"),
+					],
+					[a, b],
+				);
+				assert.isUndefined(yield* Fiber.join(fiber));
+				assert.strictEqual(yield* session.mounts, 0);
+				assert.strictEqual(yield* session.stdout, "");
+				assert.strictEqual(
+					yield* session.stderr,
+					"bundle a (a)  read-only, 2 need verifying\nbundle b (b)  cannot verify: your identity is not allowed\n",
+				);
+			}),
+		),
+	);
+
+	it.effect("no candidates anywhere: one empty line per Ready bundle under its heading, the refusal on stderr", () =>
+		Effect.scoped(
+			Effect.gen(function* () {
+				const a = bundleEntry("/work/a", "a");
+				const b = bundleEntry("/work/b", "b");
+				const c = bundleEntry("/work/c", "c");
+				const { session, fiber } = yield* startPlan(
+					[ready(a, []), ready(b, [], "human:bob"), refused(c, "unreadable", "cannot read it")],
+					[a, b, c],
+				);
+				assert.isUndefined(yield* Fiber.join(fiber));
+				assert.strictEqual(yield* session.mounts, 0);
+				assert.strictEqual(
+					yield* session.stdout,
+					"bundle a (a)\nnothing for human:ada\nbundle b (b)\nnothing for human:bob\n",
+				);
+				assert.strictEqual(yield* session.stderr, "bundle c (c)  cannot verify: cannot read it\n");
+			}),
+		),
+	);
+
+	it.effect(
+		"a Ready bundle with nothing to offer beside one that offers rows is a pinned line, not a heading with rows",
+		() =>
+			Effect.scoped(
+				Effect.gen(function* () {
+					const a = bundleEntry("/work/a", "a");
+					const b = bundleEntry("/work/b", "b");
+					const { session, fiber } = yield* startPlan([ready(a, []), ready(b, [candidate("x")])], [a, b]);
+					const list = yield* session.next({ contains: "Attest which concepts?" });
+					const frame = yield* list.plainFrame;
+					assert.include(frame, "bundle a (a)  (verifying as human:ada): nothing to verify");
+					assert.include(frame, "bundle b (b)  (verifying as human:ada) · Decision");
+					assert.strictEqual(highlighted(frame).length, 1);
+					yield* list.press("escape");
+					yield* Fiber.join(fiber).pipe(Effect.exit);
+				}),
+			),
+	);
+
+	it.effect("a hostile bundle name, title, id and refusal message stay on one line each and inject no line", () =>
+		Effect.scoped(
+			Effect.gen(function* () {
+				const evil = bundleEntry("/work/evil", HOSTILE);
+				const gone = bundleEntry("/work/gone", HOSTILE, "read");
+				const good = bundleEntry("/work/good", "good");
+				const { session, fiber } = yield* startPlan(
+					[
+						ready(evil, [candidate(HOSTILE, { title: HOSTILE, description: HOSTILE })], HOSTILE),
+						refused(gone, "unreadable", "refusal text"),
+						ready(good, [candidate("ok")]),
+					],
+					[evil, gone, good],
+					{ columns: 200, rows: 40 },
+				);
+				const list = yield* session.next({ contains: "Attest which concepts?" });
+				const raw = yield* list.rawFrame;
+				const frame = yield* list.plainFrame;
+				// Nothing of the hostile text survives as a control; the visible words stay on their own line.
+				assert.isTrue(frame.split("\n").every(isCleanLine));
+				assert.notInclude(raw, String.fromCodePoint(0x202e));
+				assert.notInclude(frame, "[31m");
+				assert.isFalse(frame.split("\n").some((line) => line.startsWith("forged") || line.startsWith("second")));
+				assert.isTrue(frame.split("\n").some((line) => line.includes("evil") && line.includes("forged")));
+				yield* list.press("space", "enter");
+				const confirm = yield* session.next({ contains: "concept(s)" });
+				// The summary lines printed before the confirm are one clean line each too.
+				const written = (yield* session.stdout).split("\n");
+				assert.isTrue(written.every(isCleanLine));
+				assert.isTrue(written.some((line) => line.includes("evil") && line.includes("forged")));
+				yield* confirm.press("escape");
+				yield* Fiber.join(fiber).pipe(Effect.exit);
+			}),
+		),
+	);
+
+	it.effect("a hostile name in a plan with no screen prints one clean line on stdout and stderr", () =>
+		Effect.scoped(
+			Effect.gen(function* () {
+				const evil = bundleEntry("/work/evil", HOSTILE);
+				const gone = bundleEntry("/work/gone", HOSTILE, "read");
+				const other = bundleEntry("/work/other", "other");
+				const { session, fiber } = yield* startPlan(
+					[ready(evil, []), ready(other, []), refused(gone, "unreadable", "refusal text")],
+					[evil, gone, other],
+				);
+				assert.isUndefined(yield* Fiber.join(fiber));
+				const lines = [...(yield* session.stdout).split("\n"), ...(yield* session.stderr).split("\n")];
+				assert.isTrue(lines.every(isCleanLine));
+				assert.isFalse(lines.some((line) => line.startsWith("forged") || line.startsWith("second")));
+			}),
+		),
+	);
+
+	it.effect(
+		"a long list scrolls, and the focus skips every heading in both directions, first and last rows included",
+		() =>
+			withBundles(
+				[
+					Array.from({ length: 6 }, (_, i): readonly [string, string] => [
+						`decisions/a${i}.md`,
+						`---\ntype: Decision\ntitle: A${i}\n---\n\n# A${i}\n`,
+					]),
+					Array.from({ length: 6 }, (_, i): readonly [string, string] => [
+						`modules/b${i}.md`,
+						`---\ntype: Module\ntitle: B${i}\n---\n\n# B${i}\n`,
+					]),
+				],
+				([a, b]) =>
+					Effect.scoped(
+						Effect.gen(function* () {
+							const entries = [bundleEntry(a as string, "okf"), bundleEntry(b as string, "team")];
+							const session = yield* CliUiTest.session({ columns: 100, rows: 12 });
+							const fiber = yield* Effect.forkScoped(
+								pickConcepts({ set: setOf(entries) }, unverifiedSource(entries)).pipe(
+									Effect.provide(session.layer),
+									Effect.provide(platform),
+								),
+							);
+							const list = yield* session.next({ contains: "Attest which concepts?" });
+							const rows = (frame: string) =>
+								frame.split("\n").filter((line) => /decisions\/a|modules\/b/.test(line)).length;
+							// Twelve rows do not fit in twelve terminal lines: the list scrolls.
+							assert.isBelow(rows(yield* list.plainFrame), 12);
+							const down: Array<string> = [];
+							for (let step = 0; step < 14; step++) {
+								const [line, ...extra] = highlighted(yield* list.plainFrame);
+								assert.strictEqual(extra.length, 0);
+								assert.match(line ?? "", /decisions\/a\d|modules\/b\d/);
+								down.push(
+									(line ?? "")
+										.slice(2)
+										.split(" ")
+										.filter((word) => word.includes("/"))[0] ?? "",
+								);
+								yield* list.press("down");
+							}
+							assert.strictEqual(down[0], "decisions/a0");
+							assert.strictEqual(down[11], "modules/b5");
+							assert.strictEqual(down[13], "modules/b5");
+							// Back up over the bundle boundary: the row before modules/b0 is decisions/a5, never a heading.
+							const up: Array<string> = [];
+							for (let step = 0; step < 14; step++) {
+								const [line] = highlighted(yield* list.plainFrame);
+								assert.match(line ?? "", /decisions\/a\d|modules\/b\d/);
+								up.push(
+									(line ?? "")
+										.slice(2)
+										.split(" ")
+										.filter((word) => word.includes("/"))[0] ?? "",
+								);
+								yield* list.press("up");
+							}
+							assert.strictEqual(up[5], "modules/b0");
+							assert.strictEqual(up[6], "decisions/a5");
+							assert.strictEqual(up[11], "decisions/a0");
+							assert.strictEqual(up[13], "decisions/a0");
+							yield* list.press("escape");
+							yield* Fiber.join(fiber).pipe(Effect.exit);
+						}),
+					),
+			),
+	);
 });

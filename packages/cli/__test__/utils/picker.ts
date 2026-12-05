@@ -1,12 +1,16 @@
 import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { Git } from "@effected/git";
-import type { ActorPattern } from "@okfit/core";
+import type { Access, ActorPattern, BundleLoadError } from "@okfit/core";
 import { Bundle, OkfitConfig } from "@okfit/core";
+import type { BundleEntry, BundleSet } from "@okfit/engine";
+import { planVerifySet } from "@okfit/engine";
+import type { ContentUnhashableError } from "@okfit/profiles";
 import { Derivation } from "@okfit/profiles";
 import { DateTime, Effect, Layer, Option } from "effect";
+import { entryOf } from "./entry.js";
 import { TestPlatform } from "./platform.js";
 
 export const AT = DateTime.makeUnsafe("2026-09-16T12:00:00Z");
@@ -130,3 +134,49 @@ export const withDriftedRepoBundle = <A, E, R>(body: (root: string) => Effect.Ef
 			return yield* body(root);
 		}),
 	);
+
+/** A bundle of the picker tests: `root` is also its project root, and the actor rules are {@link config}'s. */
+export const bundleEntry = (root: string, name: string, access: Access = "read-write"): BundleEntry =>
+	entryOf(root, access, { name, config });
+
+/** The slice of a set the picker reads: where relative paths start. Every temp bundle sits beside the others. */
+export const setOf = (entries: ReadonlyArray<BundleEntry>): BundleSet =>
+	({ projectRoot: dirname(entries[0]?.root ?? "/"), bundles: entries, checkouts: [] }) as unknown as BundleSet;
+
+/** What bare `okfit verify` lists over `entries`: the engine's plan with its own empty line and title. */
+export const unverifiedSource = (
+	entries: ReadonlyArray<BundleEntry>,
+	over: { readonly at?: DateTime.Utc; readonly now?: DateTime.Utc } = {},
+) => ({
+	plan: planVerifySet({ set: setOf(entries), entries, candidates: "unverified", dryRun: false, ...over }),
+	empty: (by: string) => `nothing to verify: every require_verified concept is already attested by ${by}`,
+	message: "Attest which concepts?",
+});
+
+/** Text a mounted bundle could carry: an escape sequence, a bidi override, a line break and a Unicode line separator. */
+export const HOSTILE = `evil${String.fromCharCode(0x1b)}[31m${String.fromCodePoint(0x202e)}\nforged${String.fromCharCode(0x2028)}second`;
+
+/** No escape or other control character, bidi override, or line separator survives in `text` (a newline ends a line, so none is left). */
+export const isCleanLine = (text: string): boolean =>
+	[...text].every((char) => {
+		const code = char.codePointAt(0) ?? 0;
+		return (
+			code > 0x1f &&
+			code !== 0x7f &&
+			!(code >= 0x80 && code <= 0x9f) &&
+			!(code >= 0x200b && code <= 0x200f) &&
+			!(code >= 0x2028 && code <= 0x202e) &&
+			!(code >= 0x2066 && code <= 0x2069)
+		);
+	});
+
+/** Several temp bundles at once, one per file list, removed afterwards. */
+export const withBundles = <A, E, R>(
+	fileSets: ReadonlyArray<ReadonlyArray<readonly [string, string]>>,
+	body: (roots: ReadonlyArray<string>) => Effect.Effect<A, E, R>,
+	roots: ReadonlyArray<string> = [],
+): Effect.Effect<A, E | ContentUnhashableError | BundleLoadError, R> => {
+	const [files, ...rest] = fileSets;
+	if (files === undefined) return body(roots);
+	return withBundle(files, (root) => withBundles(rest, body, [...roots, root]));
+};

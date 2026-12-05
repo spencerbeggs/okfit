@@ -4,7 +4,7 @@ import { CliUiTest } from "@effected/cli-kit/ui/testing";
 import { DateTime, Effect, Exit, Fiber, Layer, Option } from "effect";
 import { reverifyStale } from "../../src/commands/stale-verify.js";
 import { entryOf } from "../utils/entry.js";
-import { config, platform, read, withBundle } from "../utils/picker.js";
+import { config, platform, read, setOf, withBundle } from "../utils/picker.js";
 
 const NOW = DateTime.makeUnsafe("2026-10-09T00:00:00Z");
 
@@ -19,12 +19,14 @@ const FILES: ReadonlyArray<readonly [string, string]> = [
 const start = (root: string, dryRun = false, access: "read" | "read-write" = "read-write") =>
 	Effect.gen(function* () {
 		const session = yield* CliUiTest.session({ interactive: true });
+		const entry = entryOf(root, access);
 		const fiber = yield* Effect.forkScoped(
 			reverifyStale({
+				set: setOf([entry]),
 				bundleRoot: root,
 				projectRoot: root,
 				config,
-				entry: entryOf(root, access),
+				entry,
 				now: NOW,
 				at: NOW,
 				dryRun,

@@ -11,6 +11,7 @@ import {
 	VerifySelectionError,
 	futureAtRefusal,
 	jsonError,
+	loadPickerCandidates,
 	provideConfig,
 	repositoryTrustFor,
 	revokeEnvelope,
@@ -32,7 +33,7 @@ import { displayRoot } from "../render/human.js";
 import { humanRevokeDoc, humanVerifyBatchDoc, humanVerifyDoc } from "../render/verify.js";
 import { CLI_VERSION } from "../version.js";
 import { confirmReverify } from "./verify-confirm.js";
-import { pickConcepts } from "./verify-picker.js";
+import { pickConcepts, readyPlan } from "./verify-picker.js";
 
 /** Concept targets: ids, cwd-relative paths or absolute paths, mixed (spec section 13). */
 const targetsArg = Argument.String("targets").pipe(
@@ -287,18 +288,29 @@ export const verifyCommand = Command.make(
 					// Decide before touching the bundle, so a non-interactive run is a
 					// plain 64 whatever state the bundle or git identity is in.
 					if (!(yield* CliInteractive)) return yield* new VerifySelectionError({ reason: "no-selection" });
-					const picked = yield* pickConcepts({
-						bundleRoot: resolved.bundleRoot,
-						projectRoot: resolved.projectRoot,
-						config: resolved.config,
-						at,
-						now,
-					}).pipe(
+					const picked = yield* pickConcepts(
+						{ set: project.set, at, now },
+						{
+							plan: readyPlan(
+								entry,
+								loadPickerCandidates({
+									bundleRoot: resolved.bundleRoot,
+									projectRoot: resolved.projectRoot,
+									config: resolved.config,
+									at,
+									now,
+								}),
+							),
+							empty: (by) => `nothing to verify: every require_verified concept is already attested by ${by}`,
+							message: "Attest which concepts?",
+						},
+					).pipe(
 						// The previews read git in the bundle's repository: the pin form only for a bundle in no declared checkout.
 						repositoryTrustFor(entry),
 						Effect.catchTag("NotInteractive", () => Effect.fail(new VerifySelectionError({ reason: "no-selection" }))),
 					);
-					if (picked === undefined) return;
+					const first = picked?.bundles[0];
+					if (picked === undefined || first === undefined) return;
 					const result = yield* runVerifyIds({
 						entry,
 						bundleRoot: resolved.bundleRoot,
@@ -307,7 +319,7 @@ export const verifyCommand = Command.make(
 						at,
 						now,
 						dryRun: input.dryRun,
-						ids: picked.ids,
+						ids: first.ids,
 						promote: picked.promote,
 					});
 					// --format json never reaches here: it makes the run non-interactive.

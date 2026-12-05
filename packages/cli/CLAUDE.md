@@ -89,11 +89,15 @@ src/
     init.ts                 -- initCommand: flags/argument, the full handler
     context.ts                -- contextCommand: flags/argument, the full handler
     verify.ts                  -- verifyCommand: flags/argument, the full handler
-    verify-picker.ts            -- the interactive picker bare `okfit verify` opens (MultiSelect by type, Confirm
-                                    with a promote-drafts toggle, then engine's runVerifyIds); with a drifted row
-                                    it mounts verify-preview.tsx instead of the stock MultiSelect screen
+    verify-picker.ts            -- the interactive picker bare `okfit verify` opens, drawn from a VerifySetPlan (engine's
+                                    planVerifySet): one MultiSelect row per candidate, keyed by bundle name + id, grouped
+                                    under a heading per Ready bundle (none for one Ready bundle and no Refused one); a
+                                    Refused bundle is a pinned line (render/verify.ts#refusalLine), never a row; a Confirm
+                                    with one promote-drafts toggle; resolves PickedConcepts (the bundles with a selection).
+                                    readyPlan wraps one entry's rows in a plan for the commands not yet over the set
     verify-preview.tsx          -- PickerPreviewScreen/previewScreen: the picker list (MultiSelect's reducer and
-                                    keys over Viewport) beside the highlighted row's diff preview (DocView), loaded
+                                    keys over Viewport) with the pinned footer lines, and, when a row is drifted, the
+                                    highlighted row's diff preview (DocView) beside it; loaded
                                     through CliUi.lazy so React/Ink load only when it mounts; the only .tsx
                                     module (tsconfig sets jsx react-jsx)
     sync.ts                     -- syncCommand: flags/argument, the full handler

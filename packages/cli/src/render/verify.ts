@@ -1,7 +1,9 @@
 import type { Document } from "@effected/cli-kit";
 import { Doc } from "@effected/cli-kit";
 import { GENERATED_AT_TOLERANCE_TEXT, INTEGRITY_KEY } from "@okfit/core";
-import type { NotCurrentDetail, VerifySkip } from "@okfit/engine";
+import type { BundleSet, NotCurrentDetail, VerifyBundlePlan, VerifySkip } from "@okfit/engine";
+import type { Path } from "effect";
+import { bundleHeading } from "../internal/bundle-set.js";
 /** @public */
 export interface VerifyLines {
 	readonly id: string;
@@ -227,3 +229,20 @@ export const humanRevoke = (input: RevokeLines): ReadonlyArray<string> => {
  * @public
  */
 export const humanRevokeDoc = (input: RevokeLines): Document => humanRevoke(input).map(fact);
+
+/**
+ * The one line a bundle that refuses the user gets, in the picker and on stderr: its heading, then why. A read-only
+ * bundle says so, with how many concepts it would have offered when the plan counted them; any other refusal says
+ * `cannot verify:` and the plan's own message, which the engine already cleaned and capped.
+ *
+ * @public
+ */
+export const refusalLine = (
+	set: BundleSet,
+	plan: Extract<VerifyBundlePlan, { readonly _tag: "Refused" }>,
+	path: Path.Path,
+): string => {
+	const heading = bundleHeading(set, plan.entry, path);
+	if (plan.reason !== "read-only") return `${heading}  cannot verify: ${plan.message}`;
+	return plan.pending === undefined ? `${heading}  read-only` : `${heading}  read-only, ${plan.pending} need verifying`;
+};
