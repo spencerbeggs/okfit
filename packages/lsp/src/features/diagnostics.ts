@@ -10,17 +10,18 @@ import { ErrorText } from "@effected/kit";
 import { LspUri } from "@effected/lsp";
 import type { ReferenceContext, RevalidateTier } from "@okfit/engine";
 import { loadSet, referenceContextFor, untrustedLine } from "@okfit/engine";
-import type { FileSystem } from "effect";
-import { DateTime, Effect, Option, Path, Ref, Result } from "effect";
+import { DateTime, Effect, FileSystem, Option, Path, Ref, Result } from "effect";
 import { bomAt, toBufferRange } from "../convert/bom.js";
 import { sourceTextOf, toLspDiagnostic } from "../convert/diagnostic.js";
 import { URI_OPTIONS } from "../convert/platform.js";
 import { isUnder, respellUnder } from "../internal/paths.js";
 import type { LspTransportShape } from "../protocol/LspTransport.js";
+import type { LspDiagnostic } from "../protocol/types.js";
 import type { OpenDocuments } from "../session/documents.js";
 import { makeDocumentMemory } from "../session/documents.js";
-import type { SessionHandle, SessionRegistryShape } from "../session/registry.js";
+import type { SessionHandle, SessionRegistryShape, SetResolution } from "../session/registry.js";
 import type { DocumentEvent } from "./documentSync.js";
+import { UNPLACED, setReportFor } from "./setReport.js";
 
 /**
  * The diagnostics feature a server wires onto document sync and
@@ -68,7 +69,18 @@ export interface DiagnosticsPublisher {
 	readonly publish: RevalidatePublisher;
 	/** Publishes `[]` for every URI `root`'s session last published non-empty, then forgets `root`. A root with nothing remembered is a no-op. */
 	readonly clear: (root: string) => Effect.Effect<void>;
+	/**
+	 * Publishes the findings of `folder`'s bundle set itself (`setReportFor`) on the files they name, sending only the
+	 * URIs whose set changed and `[]` for a URI that no longer has one. Remembered under `set:<folder>`, apart from the
+	 * bundle roots, so a bundle's `clear` never clears it and it never clears a bundle's.
+	 */
+	readonly publishSet: (folder: string, resolution: SetResolution) => Effect.Effect<void>;
+	/** Publishes `[]` for every URI `folder`'s set report last published and forgets the folder. */
+	readonly clearSet: (folder: string) => Effect.Effect<void>;
 }
+
+/** A config file name okfit reads: a project config, a bundle's own, or the git-ignored local overlay of either. */
+const CONFIG_FILE = /^\.?okfit(\.local)?\.toml$/u;
 
 /**
  * What a publisher needs from the registry and the diagnostics feature, both built after it (the registry takes the
@@ -255,7 +267,56 @@ export const makeRevalidatePublisher = (
 			);
 		};
 
-		return { publish, clear };
+		// The set report per folder: the JSON last sent for each URI, so only a changed set is resent.
+		const setSent = new Map<string, Map<string, string>>();
+
+		const publishSet = (folder: string, resolution: SetResolution): Effect.Effect<void> =>
+			Effect.gen(function* () {
+				const report = setReportFor(folder, resolution, path);
+				const unplaced = report.get(UNPLACED);
+				if (unplaced !== undefined) {
+					yield* Effect.logWarning(
+						`okfit-lsp: ${unplaced.length} finding(s) of the bundle set for ${folder} name no file to publish on: ${unplaced.map((finding) => finding.message).join("; ")}`,
+					);
+				}
+				const before = setSent.get(folder) ?? new Map<string, string>();
+				const after = new Map<string, string>();
+				const sends: Array<{ readonly uri: string; readonly diagnostics: ReadonlyArray<LspDiagnostic> }> = [];
+				for (const [target, findings] of report) {
+					if (target === UNPLACED) continue;
+					const uri = LspUri.fromPath(target, URI_OPTIONS);
+					const diagnostics = findings.map((finding) => toLspDiagnostic(finding, undefined));
+					const signature = JSON.stringify(diagnostics);
+					after.set(uri, signature);
+					if (before.get(uri) !== signature) sends.push({ uri, diagnostics });
+				}
+				for (const uri of before.keys()) if (!after.has(uri)) sends.push({ uri, diagnostics: [] });
+				// Remember what was sent in the same uninterruptible step as the send, as the bundle publish does.
+				yield* Effect.uninterruptible(
+					Effect.gen(function* () {
+						yield* Effect.forEach(
+							sends,
+							(send) => transport.sendNotification("textDocument/publishDiagnostics", send),
+							{ discard: true },
+						);
+						if (after.size === 0) setSent.delete(folder);
+						else setSent.set(folder, after);
+					}),
+				);
+			});
+
+		const clearSet = (folder: string): Effect.Effect<void> => {
+			const before = setSent.get(folder);
+			setSent.delete(folder);
+			if (before === undefined) return Effect.void;
+			return Effect.forEach(
+				[...before.keys()],
+				(uri) => transport.sendNotification("textDocument/publishDiagnostics", { uri, diagnostics: [] }),
+				{ discard: true },
+			);
+		};
+
+		return { publish, clear, publishSet, clearSet };
 	});
 
 /**
@@ -268,8 +329,12 @@ export const makeRevalidatePublisher = (
  *
  * @public
  */
-export const makeDiagnosticsFeature = (registry: SessionRegistryShape): Effect.Effect<DiagnosticsFeature> =>
+export const makeDiagnosticsFeature = (
+	registry: SessionRegistryShape,
+): Effect.Effect<DiagnosticsFeature, never, FileSystem.FileSystem | Path.Path> =>
 	Effect.gen(function* () {
+		const fs = yield* FileSystem.FileSystem;
+		const path = yield* Path.Path;
 		const documents = yield* makeDocumentMemory();
 		/** Paths under a workspace folder that no served bundle contains, as of the last resolve; cleared by a watched change. */
 		const unserved = new Set<string>();
@@ -342,13 +407,22 @@ export const makeDiagnosticsFeature = (registry: SessionRegistryShape): Effect.E
 				const rebuiltRoots = new Set<string>();
 				unserved.clear();
 				const failed = yield* registry.failed;
-				if (changedRoots.length > 0 || failed.length > 0) {
+				// A set can change without any session's own config changing: a config file anywhere under the folder (a
+				// checkout's or the consumer's), or a bundle root that is gone. Those re-resolve the folder too.
+				const configLike = paths.some((changed) => CONFIG_FILE.test(path.basename(changed)));
+				const vanished = new Set<string>();
+				for (const handle of before) {
+					if (!paths.some((changed) => isUnder(handle.bundleRoot, changed))) continue;
+					if (!(yield* Effect.orElseSucceed(fs.exists(handle.bundleRoot), () => true))) vanished.add(handle.folder);
+				}
+				if (changedRoots.length > 0 || failed.length > 0 || configLike || vanished.size > 0) {
 					// A config change can change the set itself: re-resolve each folder over a changed path, rebuilding
 					// the roots whose own config changed or whose entry differs and releasing roots no longer served.
 					// A folder whose set failed to resolve is retried, so fixing its config recovers it.
 					const folders = (yield* registry.folders).filter(
 						(folder) =>
-							(changedRoots.length > 0 || failed.includes(folder)) && paths.some((path) => isUnder(folder, path)),
+							(changedRoots.length > 0 || configLike || failed.includes(folder) || vanished.has(folder)) &&
+							paths.some((changed) => isUnder(folder, changed)),
 					);
 					for (const folder of folders) {
 						const { rebuilt } = yield* registry.refreshFolder(folder, {

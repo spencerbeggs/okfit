@@ -228,7 +228,7 @@ describe("serve", () => {
 	);
 
 	it.live(
-		"a folder whose config failed recovers on save once the config is fixed: nothing publishes while broken, the save publishes",
+		"a folder whose config failed recovers on save once the config is fixed: only the config finding publishes while broken, the save publishes",
 		() =>
 			Effect.gen(function* () {
 				const h = yield* makeServeHarness();
@@ -240,7 +240,11 @@ describe("serve", () => {
 				yield* writeFixture(h.root, "okf/modules/alpha.md", BROKEN(alpha));
 				yield* h.open("okf/modules/alpha.md");
 				yield* Effect.sleep("100 millis");
-				assert.deepStrictEqual(yield* h.drainPublished, []);
+				// no concept diagnostic while the config is broken: only the finding on the config file itself
+				assert.deepStrictEqual(
+					(yield* h.drainPublished).map((p) => [p.uri, p.diagnostics.map((d) => d.code)]),
+					[[h.uriOf(".okfit.toml"), ["config-invalid"]]],
+				);
 				yield* writeFixture(h.root, ".okfit.toml", config);
 				yield* h.save("okf/modules/alpha.md");
 				const published = yield* h.drainUntil((p) => p.uri === h.uriOf("okf/modules/alpha.md"), "2 seconds");
@@ -258,7 +262,10 @@ describe("serve", () => {
 			yield* writeFixture(h.root, "okf/modules/alpha.md", BROKEN(alpha));
 			yield* h.open("okf/modules/alpha.md");
 			yield* Effect.sleep("100 millis");
-			assert.deepStrictEqual(yield* h.drainPublished, []);
+			assert.deepStrictEqual(
+				(yield* h.drainPublished).map((p) => [p.uri, p.diagnostics.map((d) => d.code)]),
+				[[h.uriOf(".okfit.toml"), ["config-invalid"]]],
+			);
 			yield* writeFixture(h.root, ".okfit.toml", config);
 			yield* notify(h.client, "workspace/didChangeWatchedFiles", {
 				changes: [{ uri: h.uriOf(".okfit.toml"), type: 2 }],

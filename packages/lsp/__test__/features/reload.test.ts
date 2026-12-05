@@ -1,4 +1,4 @@
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { assert, describe, it } from "@effect/vitest";
@@ -13,6 +13,7 @@ import type { RecordedNotification } from "../utils/fakeTransport.js";
 import { makeBlockingTransport, makeRecordingTransport } from "../utils/fakeTransport.js";
 import { copyFixtureProject } from "../utils/fixture.js";
 import { testPlatform } from "../utils/platform.js";
+import { makeSetHarness } from "../utils/setHarness.js";
 
 /**
  * Config-reload and dropped-session cleanup, task 4 of the phase 4 plan
@@ -513,5 +514,62 @@ describe("config reload and dropped-session cleanup", () => {
 					),
 				);
 			}).pipe(Effect.scoped, Effect.provide(platform)),
+	);
+});
+
+describe("following a bundle set's changes", () => {
+	const ORDERS = "mounts/notes/api/endpoints/orders.md";
+	const API_CONFIG = "mounts/notes/api/okfit.toml";
+	const referenceCodes = (p: { readonly diagnostics: ReadonlyArray<{ readonly code?: string | number }> }) =>
+		p.diagnostics.map((d) => String(d.code)).filter((code) => code.startsWith("reference-"));
+
+	it.live(
+		"deleting a mounted bundle releases its session",
+		() =>
+			Effect.gen(function* () {
+				const h = yield* makeSetHarness;
+				yield* h.open("mounts/knowledge/infra/metrics/uptime.md");
+				yield* h.open(ORDERS);
+				yield* h.drainUntil((p) => referenceCodes(p).length > 0, "20 seconds");
+				yield* Effect.promise(() => rm(join(h.root, "mounts/knowledge/infra"), { recursive: true, force: true }));
+				yield* h.watch("mounts/knowledge/infra/okfit.toml");
+				const dropped = yield* h.nextNotification(
+					(n) =>
+						n.method === "okfit/bundleChanged" &&
+						(n.params as { rootUri: string; reason: string }).reason === "dropped" &&
+						(n.params as { rootUri: string }).rootUri === h.uriOf("mounts/knowledge/infra"),
+					"20 seconds",
+				);
+				assert.strictEqual(dropped.method, "okfit/bundleChanged");
+			}).pipe(Effect.scoped),
+		30_000,
+	);
+
+	it.live(
+		"dropping a reference from a mounted bundle's config clears its lint, rebuilding only that bundle",
+		() =>
+			Effect.gen(function* () {
+				const h = yield* makeSetHarness;
+				yield* h.open(ORDERS);
+				const first = yield* h.drainUntil((p) => referenceCodes(p).includes("reference-not-mounted"), "20 seconds");
+				assert.strictEqual(first.uri, h.uriOf(ORDERS));
+				const config = yield* Effect.promise(() => readFile(join(h.root, API_CONFIG), "utf8"));
+				const without = config.replace(/\[references\.phantom\][^[]*/u, "");
+				yield* Effect.promise(() => writeFile(join(h.root, API_CONFIG), without, "utf8"));
+				yield* h.watch(API_CONFIG);
+				const after = yield* h.drainUntil(
+					(p) => p.uri === h.uriOf(ORDERS) && !referenceCodes(p).includes("reference-not-mounted"),
+					"20 seconds",
+				);
+				assert.isFalse(referenceCodes(after).includes("reference-not-mounted"));
+				const droppedFor = (relative: string) => (n: { readonly method: string; readonly params: unknown }) =>
+					n.method === "okfit/bundleChanged" &&
+					(n.params as { reason: string }).reason === "dropped" &&
+					(n.params as { rootUri: string }).rootUri === h.uriOf(relative);
+				yield* h.nextNotification(droppedFor("mounts/notes/api"), "5 seconds");
+				const other = yield* Effect.flip(h.nextNotification(droppedFor("okf"), "500 millis"));
+				assert.strictEqual(other, "no notification");
+			}).pipe(Effect.scoped),
+		30_000,
 	);
 });

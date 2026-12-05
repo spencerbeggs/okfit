@@ -198,6 +198,10 @@ export interface SessionRegistryOptions {
 	 * from the folder; a test supplies set doubles.
 	 */
 	readonly resolveSet?: (folder: string) => Effect.Effect<SetResolution>;
+	/** Called after every fresh resolution of a folder's set, resolved or failed (the set report is published from it). */
+	readonly onResolve?: (folder: string, resolution: SetResolution) => Effect.Effect<void>;
+	/** Called when a workspace folder is dropped (its set report is cleared from it). */
+	readonly onFolderDropped?: (folder: string) => Effect.Effect<void>;
 }
 
 /**
@@ -361,7 +365,13 @@ export const makeSessionRegistry = (
 					}).pipe(provideConfig({ explicitConfigPath: Option.none(), discoveryCwd: folder })),
 				);
 				if (Result.isFailure(resolved)) {
-					return { _tag: "Failed", message: ErrorText.describe(resolved.failure), configPath: Option.none() } as const;
+					// A config that will not read or parse names its file: the set report puts its finding there.
+					const named = "path" in resolved.failure ? resolved.failure.path : undefined;
+					return {
+						_tag: "Failed",
+						message: ErrorText.describe(resolved.failure),
+						configPath: typeof named === "string" ? Option.some(named) : Option.none(),
+					} as const;
 				}
 				const set = yield* Effect.result(resolveBundleSet(resolved.success));
 				if (Result.isFailure(set)) {
@@ -384,6 +394,7 @@ export const makeSessionRegistry = (
 					yield* logOnce(folder, `okfit-lsp: bundle set for ${folder}: ${resolution.message}`);
 					yield* Ref.update(failedFolders, (set) => new Set(set).add(folder));
 				}
+				if (options.onResolve !== undefined) yield* options.onResolve(folder, resolution);
 				return resolution;
 			});
 
@@ -703,6 +714,9 @@ export const makeSessionRegistry = (
 				yield* syncAccess;
 				yield* Effect.forEach(disposed, disposeEntry, { discard: true });
 				yield* Effect.forEach(dropped, forgetLogged, { discard: true });
+				if (options.onFolderDropped !== undefined) {
+					yield* Effect.forEach(dropped, options.onFolderDropped, { discard: true });
+				}
 			});
 
 		const addFolders = (added: ReadonlyArray<string>): Effect.Effect<void> =>

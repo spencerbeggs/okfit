@@ -138,6 +138,8 @@ export const serve = (
 		const registry = yield* makeSessionRegistry({
 			delay,
 			maxWait,
+			onResolve: publisher.publishSet,
+			onFolderDropped: publisher.clearSet,
 			onRevalidate: (handle, tier) =>
 				Effect.andThen(
 					publisher.publish(handle, tier),
