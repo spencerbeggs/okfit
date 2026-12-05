@@ -1,5 +1,17 @@
 # @okfit/ai-plugins
 
+## 0.19.1
+
+### Build System
+
+- Rebuilt the Claude Code and GitHub Copilot hook bundles (`pre-tool-use/guard.mjs`, `post-tool-use/write-targets.mjs`) on `@effected/shell` 0.5.0 with pluginfinity 0.8.0. Hook behavior is unchanged. [#586][#586]
+
+### Thanks
+
+Thanks to [@spencerbeggs](https://github.com/spencerbeggs) for their contributions!
+
+[#586]: https://github.com/spencerbeggs/okfit/pull/586
+
 ## 0.19.0
 
 ### Features
