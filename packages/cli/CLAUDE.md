@@ -148,7 +148,7 @@ src/
                                     a refusal skipped with refusalLine and its code, JSON array for several bundles)
     verify-preview.tsx          -- previewScreen: the kit's MultiSelect.screen with `footer` (refusals, then empty bundles) and,
                                     when a row is drifted, an `aside` drawing the highlighted row's diff (Preview: DocView over
-                                    the patch, or why there is no baseline; the diff REVEALS: `Doc.diffText` writes each bidi, invisible, TAG, line-separator and control character as a `<U+XXXX>` marker painted as a warning, so a tampered line and the original never read alike, and `hunksOf` marks a lone CR, which the kit would draw as a line break) with `height: "fill"` (the list and the
+                                    the patch, or why there is no baseline; the diff REVEALS: `Doc.diffText` writes each bidi, invisible, TAG, line-separator and control character as a `<U+XXXX>` marker painted as a warning, so a tampered line and the original never read alike; `escapes: "reveal"` also marks an escape sequence's control character and the kit marks a non-ASCII space look-alike and a lone CR; `hunksOf` splits at LF only and cleans nothing) with `height: "fill"` (the list and the
                                     pane take every line the terminal has left; the footer-only list uses it too). The kit draws the
                                     highlighted row's detail line directly under the list, above an under-the-list pane. The previews of
                                     every Ready bundle are read before the first frame, since a lazy
@@ -270,8 +270,8 @@ Tests live in `__test__/`, never in `src/`; see `__test__/CLAUDE.md`.
   core's and profiles' Convention A dependency chain terminates, since a CLI
   bin is installed, never depended on.
 - `--format` is `CliFormat.flag(["json"], { aliases: { human: "auto" }, default: "human" })` declared once as the `Format` `GlobalFlag.Setting` (`internal/format.ts`) and attached with `Command.withGlobalFlags([Format])` to the eight commands that take it; handlers get the value through `withFormat` as `input.format`, and `main.ts`'s `renderUsageError` asks `setting(Format)` for the #485 envelope. `init` and the bare `query` group declare nothing, so `--format` there is an ordinary usage error. `graph` keeps a local flag (`custom: ["mermaid", "dot"]`, default `mermaid`) because effect 4.1.6 rejects two global settings with one flag name (spencerbeggs/effected#1435); `main.ts` checks its argv narrowly. JSON prints through `CliFormat.printJson(value, { indent: 0 })`, the same single-line bytes as before. Pass the explicit type arguments: `default` also feeds inference of the built-in set, which otherwise widens to include `human`.
-- **Paths are the kit's `CliPath`** (pure strings, no `Path` service). `render/human.ts#displayRoot` (`CliPath.shown`) is text for a
-  person and strips control characters; a field a program reads back (a JSON `path` or `root`) uses `dataRoot`
+- **Paths are the kit's `CliPath`** (pure strings, no `Path` service). `render/human.ts#displayRoot` (`CliPath.shown` with `strict: true`, no `oneLine` wrap) is text for a
+  person and strips control, bidi, invisible and private-use characters and turns look-alike spaces into spaces; a field a program reads back (a JSON `path` or `root`) uses `dataRoot`
   (`CliPath.relative` with `climb: 0`, else the path as given) so the bytes do not change. A file link is
   `{ file, base }`, which the kit confines: a file that leaves its base gets no link. Use `CliPath.resolve` for an
   unconfined one (no okfit link needs it).

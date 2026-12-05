@@ -7,7 +7,7 @@ resource: ../../packages/cli/README.md
 status: stable
 generated:
   by: okfit/claude-code
-  at: 2026-12-05T22:03:13Z
+  at: 2026-12-05T22:28:49Z
 tags:
   - architecture
 verified:
@@ -65,7 +65,7 @@ verified:
     at: 2026-12-04T01:38:39Z
 x-okfit-integrity:
   generated:
-    body: 39cac64ef2ca8c08
+    body: 1f313713acf95561
   verified:
     by: human:spencer
     at: 2026-12-04T01:38:39Z
@@ -445,7 +445,8 @@ and never stops the others. The writes are the one-bundle writers, run once per 
   verify: <message>`, or `<bundle>  read-only, <n> need verifying`), never a row; the
   footer lines the screen had no room for are printed to stderr when it closes. The
   drift preview shows invisible, bidi and control characters as `<U+XXXX>` markers
-  rather than removing them, and a lone carriage return is marked too, so a tampered
+  rather than removing them, as it does a non-ASCII space look-alike, the control character of an
+  escape sequence and a lone carriage return, so a tampered
   line never reads like the original. The confirm screen summarises each bundle; any
   summary lines it cut are printed to stderr after the answer is yes and before the
   first write. The same id in two bundles is two rows and is written in its own bundle.
