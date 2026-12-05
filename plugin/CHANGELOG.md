@@ -1,5 +1,21 @@
 # @okfit/ai-plugins
 
+## 0.19.2
+
+### Bug Fixes
+
+- The `docs-detect-shape` skill may call the `list_bundles` MCP tool, so it can choose a bundle in a project with several [#588][#588]
+
+### Maintenance
+
+- The settle monitor runs its child through the kit's `runBounded`, with the same one-megabyte output cap and the same SIGTERM then SIGKILL on the child's process group [#588][#588]
+
+### Thanks
+
+Thanks to [@spencerbeggs](https://github.com/spencerbeggs) for their contributions!
+
+[#588]: https://github.com/spencerbeggs/okfit/pull/588
+
 ## 0.19.1
 
 ### Build System

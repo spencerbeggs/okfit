@@ -1,5 +1,46 @@
 # @okfit/mcp
 
+## 0.15.2
+
+### Bug Fixes
+
+- `list_concepts` filters by a declared type or tag name that matches the request exactly before one that only cleans to it, so two declared names that clean to the same text no longer hide the second [#588][#588]
+
+* `concept_neighbors` finds the bundle a reference lands in when the checkout's paths use backslashes (Windows), instead of reporting `cross_bundle[].bundle` as `null` [#588][#588]
+
+- A concept's `okf://concept/<id>` resource follows a changed title: after any call that loads the own bundle, `resources/list` shows the current title instead of the one from boot [#588][#588]
+
+* `stale_report`'s served description says again that a concept with an unreadable `stale_after` is never fresh, and that a drifted entry carries the reason and the last editor [#588][#588]
+
+### Dependencies
+
+| Dependency | Type | Action | From | To |
+| --- | --- | --- | --- | --- |
+| @effected/config-file | dependency | updated | 0.37.0 | 0.38.0 |
+| @effected/git | dependency | updated | 0.41.0 | 0.42.0 |
+| @effected/kit | dependency | updated | 0.18.0 | 0.19.0 |
+| @effected/mcp-kit | dependency | updated | 0.19.0 | 0.20.0 |
+| @effected/schemastore | dependency | updated | 0.37.0 | 0.37.1 |
+| @effected/walker | dependency | updated | 0.35.0 | 0.36.0 |
+| @effected/xdg | dependency | updated | 0.30.0 | 0.31.0 |
+| @okfit/core | dependency | updated | 0.19.1 | 0.19.2 |
+| @okfit/engine | dependency | updated | 0.27.1 | 0.28.0 |
+| @okfit/profiles | dependency | updated | 0.16.8 | 0.16.9 |
+| @effected/workspaces | devDependency | updated | ^0.51.0 | ^0.51.1 |
+
+[#588][#588]
+
+### Maintenance
+
+- The text cleaning of a mounted bundle's names and messages now comes from the kit's `UntrustedText`, shared with the language server: a joiner between pictographs is kept, a lone surrogate becomes U+FFFD and the blank fillers become a space; ids and paths still lose only breaks, controls, bidi and TAG characters
+- The two envelopes of `validate_bundle` and `stale_report` that carry no `ok` are declared so [#588][#588]
+
+### Thanks
+
+Thanks to [@spencerbeggs](https://github.com/spencerbeggs) for their contributions!
+
+[#588]: https://github.com/spencerbeggs/okfit/pull/588
+
 ## 0.15.1
 
 ### Dependencies

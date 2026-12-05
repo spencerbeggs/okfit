@@ -1,5 +1,40 @@
 # @okfit/lsp
 
+## 0.10.0
+
+### Features
+
+- The language server serves every present bundle of the project's bundle set, not only the project's own: a document is answered by the bundle its path is in, so a mounted bundle gets diagnostics, hover, navigation and symbols, and a config that describes a set with no bundle of its own is served instead of ignored
+- Each bundle reports its named-reference lints, and hover and go to definition follow a reference into another bundle. The findings of the set itself, such as a bundle whose `okfit.toml` does not parse, appear on the file they name
+- A bundle in a read-only checkout is offered no code action or quick fix, and a command into it fails naming why; text from a mounted bundle is shown as one plain line and escaped in hover
+- A mounted checkout whose own git config names a key okfit will not run git under now shows one `bundle-config-invalid` error on that bundle's root `index.md`, and none of the programs the config names run [#588][#588]
+
+### Dependencies
+
+| Dependency | Type | Action | From | To |
+| --- | --- | --- | --- | --- |
+| @effected/config-file | dependency | updated | 0.37.0 | 0.38.0 |
+| @effected/files | dependency | updated | 0.10.0 | 0.11.0 |
+| @effected/git | dependency | updated | 0.41.0 | 0.42.0 |
+| @effected/kit | dependency | updated | 0.18.0 | 0.19.0 |
+| @effected/schemastore | dependency | updated | 0.37.0 | 0.37.1 |
+| @effected/walker | dependency | updated | 0.35.0 | 0.36.0 |
+| @effected/xdg | dependency | updated | 0.30.0 | 0.31.0 |
+| @okfit/core | dependency | updated | 0.19.1 | 0.19.2 |
+| @okfit/engine | dependency | updated | 0.27.1 | 0.28.0 |
+| @okfit/profiles | dependency | updated | 0.16.8 | 0.16.9 |
+| @effected/workspaces | devDependency | updated | ^0.51.0 | ^0.51.1 |
+
+### Maintenance
+
+- Log lines, refusals and set messages that quote another repository's files are cleaned by the kit's `UntrustedText`, with the caps they had [#588][#588]
+
+### Thanks
+
+Thanks to [@spencerbeggs](https://github.com/spencerbeggs) for their contributions!
+
+[#588]: https://github.com/spencerbeggs/okfit/pull/588
+
 ## 0.9.7
 
 ### Dependencies
