@@ -21,6 +21,13 @@ generated:
 x-okfit-integrity:
   generated:
     body: 121f5b00475c63dc
+  verified:
+    by: human:spencer
+    at: 2026-12-05T23:43:52Z
+    content: 66b764042b5068bf
+verified:
+  - by: human:spencer
+    at: 2026-12-05T23:43:52Z
 ---
 
 # Several bundles, mounted bundles and visibility
