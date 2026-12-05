@@ -235,6 +235,7 @@ export {
 	RevokeEnvelope,
 	VerifyBatchEnvelope,
 	VerifyEnvelope,
+	refusedBatchEnvelope,
 	revokeEnvelope,
 	verifyBatchEnvelope,
 	verifyEnvelope,

@@ -1,6 +1,12 @@
 import { assert, describe, it } from "@effect/vitest";
 import { Effect, Schema } from "effect";
-import { VerifyBatchEnvelope, VerifyEnvelope, verifyBatchEnvelope, verifyEnvelope } from "../../src/render/verify.js";
+import {
+	VerifyBatchEnvelope,
+	VerifyEnvelope,
+	refusedBatchEnvelope,
+	verifyBatchEnvelope,
+	verifyEnvelope,
+} from "../../src/render/verify.js";
 import { ENGINE_VERSION } from "../../src/version.js";
 
 describe("verifyEnvelope", () => {
@@ -159,6 +165,110 @@ describe("verifyBatchEnvelope", () => {
 			const encoded = Schema.encodeSync(VerifyBatchEnvelope)(built);
 			const decoded = Schema.decodeUnknownSync(VerifyBatchEnvelope)(encoded);
 			assert.deepStrictEqual(decoded, built);
+		}),
+	);
+});
+
+describe("batch envelope over several bundles", () => {
+	const input = {
+		okfitVersion: "0.1.0",
+		by: "human:ada",
+		at: "2026-09-16T12:00:00Z",
+		concepts: [{ id: "decisions/a", path: "okf/decisions/a.md" }],
+		skipped: [],
+		dryRun: false,
+	} as const;
+
+	it.effect("without bundle the envelope is unchanged", () =>
+		Effect.sync(() => {
+			const built = verifyBatchEnvelope(input);
+			assert.strictEqual(
+				JSON.stringify(Schema.encodeSync(VerifyBatchEnvelope)(built)),
+				JSON.stringify({
+					schema: 1,
+					okfit_version: "0.1.0",
+					engine_version: ENGINE_VERSION,
+					distribution: null,
+					verified_by: "human:ada",
+					verified_at: "2026-09-16T12:00:00Z",
+					concepts: [{ id: "decisions/a", path: "okf/decisions/a.md" }],
+					skipped: [],
+					dry_run: false,
+					exit_code: 0,
+				}),
+			);
+		}),
+	);
+
+	it.effect("bundle is carried", () =>
+		Effect.sync(() => {
+			const built = verifyBatchEnvelope({ ...input, bundle: "docs" });
+			assert.strictEqual(built.bundle, "docs");
+			assert.isFalse("refused" in built);
+			assert.strictEqual(built.exit_code, 0);
+			assert.deepStrictEqual(
+				Schema.decodeUnknownSync(VerifyBatchEnvelope)(Schema.encodeSync(VerifyBatchEnvelope)(built)),
+				built,
+			);
+		}),
+	);
+
+	it.effect("a refused envelope has empty concepts, the reason and the bundle's exit code", () =>
+		Effect.sync(() => {
+			const built = verifyBatchEnvelope({
+				...input,
+				bundle: "docs",
+				refused: { reason: "read-only", message: "docs is read-only", exitCode: 64 },
+			});
+			assert.deepStrictEqual(built.concepts, []);
+			assert.deepStrictEqual(built.skipped, []);
+			assert.deepStrictEqual(built.refused, { reason: "read-only", message: "docs is read-only" });
+			assert.strictEqual(built.exit_code, 64);
+		}),
+	);
+
+	it.effect("refusedBatchEnvelope carries no by or at", () =>
+		Effect.sync(() => {
+			const built = refusedBatchEnvelope({
+				okfitVersion: "0.1.0",
+				bundle: "docs",
+				refused: { reason: "no-identity", message: "no identity", exitCode: 64 },
+				dryRun: true,
+			});
+			assert.deepStrictEqual(built, {
+				schema: 1,
+				okfit_version: "0.1.0",
+				engine_version: ENGINE_VERSION,
+				distribution: null,
+				bundle: "docs",
+				concepts: [],
+				skipped: [],
+				refused: { reason: "no-identity", message: "no identity" },
+				dry_run: true,
+				exit_code: 64,
+			});
+			assert.deepStrictEqual(
+				Schema.decodeUnknownSync(VerifyBatchEnvelope)(Schema.encodeSync(VerifyBatchEnvelope)(built)),
+				built,
+			);
+		}),
+	);
+
+	it.effect("the schema still decodes an envelope written before this change", () =>
+		Effect.sync(() => {
+			const old = {
+				schema: 1 as const,
+				okfit_version: "0.1.0",
+				engine_version: "0.1.0",
+				distribution: null,
+				verified_by: "human:ada",
+				verified_at: "2026-09-16T12:00:00Z",
+				concepts: [],
+				skipped: [],
+				dry_run: false,
+				exit_code: 0,
+			};
+			assert.deepStrictEqual(Schema.decodeUnknownSync(VerifyBatchEnvelope)(old), old);
 		}),
 	);
 });
