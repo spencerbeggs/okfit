@@ -1,6 +1,5 @@
 import { Doc } from "@effected/cli-kit";
 import type { RenderedDiagnostic } from "@okfit/engine";
-import type { Path } from "effect";
 import { Console, Effect } from "effect";
 import type { Counts } from "../render/human.js";
 import { annotationDir, displayRoot, humanDoc, summary } from "../render/human.js";
@@ -17,7 +16,6 @@ export const printDiagnostics = Effect.fn("okfit/cli/printDiagnostics")(function
 	readonly diagnostics: ReadonlyArray<RenderedDiagnostic>;
 	readonly cwd: string;
 	readonly bundleRoot: string;
-	readonly path: Path.Path;
 	/** `GITHUB_WORKSPACE` as the run read it (once): the base annotation files resolve against, else `cwd`. */
 	readonly workspace: string | undefined;
 	readonly concepts: number;
@@ -28,13 +26,13 @@ export const printDiagnostics = Effect.fn("okfit/cli/printDiagnostics")(function
 	/** `--fix` was given: the refusals are printed above the summary, so it does not point at `--fix --dry-run`. */
 	readonly fix?: boolean;
 }) {
-	const { diagnostics, cwd, bundleRoot, path } = options;
+	const { diagnostics, cwd, bundleRoot } = options;
 	const migrate = diagnostics.filter((d) => d.source === "migrate");
 	const checked = diagnostics.filter((d) => d.source !== "migrate");
 	yield* Doc.print(
 		humanDoc(diagnostics, {
 			root: bundleRoot,
-			annotationDir: annotationDir(cwd, bundleRoot, options.workspace, path),
+			annotationDir: annotationDir(cwd, bundleRoot, options.workspace),
 		}),
 	);
 	const counts: Counts = {
@@ -43,7 +41,7 @@ export const printDiagnostics = Effect.fn("okfit/cli/printDiagnostics")(function
 		info: checked.filter((d) => d.severity === "info").length,
 		concepts: options.concepts,
 	};
-	yield* Console.error(summary(counts, displayRoot(cwd, bundleRoot, path)));
+	yield* Console.error(summary(counts, displayRoot(cwd, bundleRoot)));
 	if (options.target !== undefined) {
 		const refusals = options.refused ?? [];
 		const withFix = migrate.filter((d) => d.fix !== undefined);

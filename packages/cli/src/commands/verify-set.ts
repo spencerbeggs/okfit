@@ -13,11 +13,11 @@ import {
 	verifyBatchEnvelope,
 } from "@okfit/engine";
 import type { DateTime } from "effect";
-import { Cause, Console, Effect, Path, Predicate, Runtime, Schema } from "effect";
+import { Cause, Console, Effect, Predicate, Runtime, Schema } from "effect";
 import { renderFailure } from "../errors.js";
 import { bundleHeading, printSkipped } from "../internal/bundle-set.js";
 import { perBundle } from "../internal/per-bundle.js";
-import { displayRoot } from "../render/human.js";
+import { dataRoot } from "../render/human.js";
 import { oneLine } from "../render/text.js";
 import { humanVerifyBatchDoc, refusalLine } from "../render/verify.js";
 import { CLI_VERSION } from "../version.js";
@@ -157,10 +157,9 @@ export const verifyPicked = (options: {
 			yield* printWritten(yield* write(only.entry, only.ids));
 			return;
 		}
-		const path = yield* Path.Path;
 		// `perBundle` heads a result only when several bundles were picked; a plan over several still names its one.
 		const lone = picked.bundles.length === 1;
-		const heading = (entry: BundleEntry) => (lone ? Console.log(bundleHeading(options.set, entry, path)) : Effect.void);
+		const heading = (entry: BundleEntry) => (lone ? Console.log(bundleHeading(options.set, entry)) : Effect.void);
 		const byEntry = new Map(picked.bundles.map((bundle) => [bundle.entry, bundle]));
 		yield* perBundle({
 			set: options.set,
@@ -202,7 +201,6 @@ export const verifyBatched = (options: {
 	readonly distribution: Distribution | undefined;
 }) =>
 	Effect.gen(function* () {
-		const path = yield* Path.Path;
 		const many = options.entries.length > 1;
 		const distribution = options.distribution === undefined ? {} : { distribution: options.distribution };
 		const write = (entry: BundleEntry) =>
@@ -219,7 +217,7 @@ export const verifyBatched = (options: {
 		type Written = Effect.Success<ReturnType<typeof write>>;
 
 		const envelopeOf = (entry: BundleEntry, result: Written) => {
-			const root = displayRoot(options.cwd, result.bundleRoot, path);
+			const root = dataRoot(options.cwd, result.bundleRoot);
 			return Schema.encodeSync(VerifyBatchEnvelope)(
 				verifyBatchEnvelope({
 					okfitVersion: CLI_VERSION,
@@ -314,7 +312,7 @@ export const verifyBatched = (options: {
 				error instanceof Refusal
 					? error.plan.reason === "read-only"
 						? Effect.as(printSkipped([entry]), error.plan.exitCode)
-						: Effect.as(Console.error(refusalLine(options.set, error.plan, path)), error.plan.exitCode)
+						: Effect.as(Console.error(refusalLine(options.set, error.plan)), error.plan.exitCode)
 					: reportFailure(error),
 		});
 	});

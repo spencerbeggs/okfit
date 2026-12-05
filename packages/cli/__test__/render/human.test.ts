@@ -1,18 +1,11 @@
-import { NodePath } from "@effect/platform-node";
 import { assert, describe, it } from "@effect/vitest";
-import { CliTheme, Render } from "@effected/cli-kit";
+import { CliLinks, CliTheme, Render } from "@effected/cli-kit";
 import { DiagnosticRange } from "@okfit/core";
 import type { RenderedDiagnostic } from "@okfit/engine";
-import { Effect, Path } from "effect";
-import { annotationDir, displayRoot, human, humanDoc, line, summary } from "../../src/render/human.js";
+import { Effect } from "effect";
+import { annotationDir, dataRoot, displayRoot, human, humanDoc, line, summary } from "../../src/render/human.js";
 
 const ESC = String.fromCharCode(27);
-
-// effect's own POSIX Path layer needs no FileSystem and no Node import (EF/Path.ts:867);
-// same precedent as @okfit/engine's __test__/config/anchor.test.ts.
-const path: Path.Path = Effect.runSync(Effect.provide(Path.Path, Path.layer));
-
-const win32: Path.Path = Effect.runSync(Effect.provide(Path.Path, NodePath.layerWin32));
 
 const base: RenderedDiagnostic = {
 	source: "core.lint",
@@ -118,7 +111,7 @@ describe("summary", () => {
 describe("displayRoot", () => {
 	it.effect("target under cwd renders relative (K-51)", () =>
 		Effect.sync(() => {
-			assert.strictEqual(displayRoot("/repo", "/repo/okf", path), "okf");
+			assert.strictEqual(displayRoot("/repo", "/repo/okf"), "okf");
 		}),
 	);
 
@@ -126,19 +119,19 @@ describe("displayRoot", () => {
 		"target equal to cwd renders the literal . (the dropped case that caused the init/validate divergence)",
 		() =>
 			Effect.sync(() => {
-				assert.strictEqual(displayRoot("/repo", "/repo", path), ".");
+				assert.strictEqual(displayRoot("/repo", "/repo"), ".");
 			}),
 	);
 
 	it.effect("target outside cwd renders absolute, never a leading ..", () =>
 		Effect.sync(() => {
-			assert.strictEqual(displayRoot("/repo/sub", "/repo/other", path), "/repo/other");
+			assert.strictEqual(displayRoot("/repo/sub", "/repo/other"), "/repo/other");
 		}),
 	);
 
 	it.effect("an absolute target on a different root renders absolute unchanged", () =>
 		Effect.sync(() => {
-			assert.strictEqual(displayRoot("/repo", "/elsewhere/okf", path), "/elsewhere/okf");
+			assert.strictEqual(displayRoot("/repo", "/elsewhere/okf"), "/elsewhere/okf");
 		}),
 	);
 });
@@ -190,31 +183,81 @@ describe("humanDoc", () => {
 	);
 });
 
+describe("dataRoot", () => {
+	const hostile = `evil${String.fromCharCode(0x1b)}[31m${String.fromCodePoint(0x202e)}`;
+
+	it.effect("is displayRoot's rule for a field a program reads back: the same answers for an ordinary path", () =>
+		Effect.sync(() => {
+			assert.strictEqual(dataRoot("/repo", "/repo/okf"), "okf");
+			assert.strictEqual(dataRoot("/repo", "/repo"), ".");
+			assert.strictEqual(dataRoot("/repo/sub", "/repo/other"), "/repo/other");
+			assert.strictEqual(dataRoot("/repo", "/elsewhere/okf"), "/elsewhere/okf");
+		}),
+	);
+
+	it.effect("keeps every character of the path, where displayRoot (text for a person) removes the unsafe ones", () =>
+		Effect.sync(() => {
+			// A control character and a bidi override in a name: the JSON field is the path byte for byte, the line is clean.
+			assert.strictEqual(dataRoot("/repo", `/repo/${hostile}`), hostile);
+			assert.strictEqual(dataRoot("/repo", `/elsewhere/${hostile}`), `/elsewhere/${hostile}`);
+			assert.notInclude(displayRoot("/repo", `/elsewhere/${hostile}`), String.fromCharCode(0x1b));
+			assert.notStrictEqual(displayRoot("/repo", `/repo/${hostile}`), hostile);
+		}),
+	);
+});
+
+describe("humanDoc file links", () => {
+	// The kit's own link service resolves a `{ file, base }` target and confines it, as in production.
+	const rendered = (file: string) =>
+		Effect.gen(function* () {
+			const links = yield* CliLinks;
+			return Render.ansi(
+				humanDoc([{ ...base, file }], { root: "/repo/okf" }),
+				Render.contextOf({ audience: "human", color: "basic", links }),
+			);
+		}).pipe(Effect.provide(CliLinks.layerTest("file")));
+
+	it.effect("a diagnostic's file links under the bundle root", () =>
+		Effect.gen(function* () {
+			assert.include(yield* rendered("modules/web.md"), "file:///repo/okf/modules/web.md");
+		}),
+	);
+
+	it.effect("a file that climbs out of the bundle root gets no link, where it used to get one outside it", () =>
+		Effect.gen(function* () {
+			const out = yield* rendered("../secret.md");
+			assert.notInclude(out, "file://");
+			// Control: the label is still written, so the finding is not lost with its link.
+			assert.include(out, "../secret.md");
+		}),
+	);
+});
+
 describe("annotationDir", () => {
 	it.effect("GITHUB_WORKSPACE set: the bundle root relative to it, even when cwd is a subdirectory", () =>
 		Effect.sync(() => {
-			assert.strictEqual(annotationDir("/ws/pkg", "/ws/okf", "/ws", path), "okf");
-			assert.strictEqual(annotationDir("/ws/pkg", "/ws", "/ws", path), ".");
+			assert.strictEqual(annotationDir("/ws/pkg", "/ws/okf", "/ws"), "okf");
+			assert.strictEqual(annotationDir("/ws/pkg", "/ws", "/ws"), ".");
 		}),
 	);
 
 	it.effect("GITHUB_WORKSPACE set: a bundle outside it has no annotation dir", () =>
 		Effect.sync(() => {
-			assert.strictEqual(annotationDir("/ws", "/elsewhere/okf", "/ws", path), null);
-			assert.strictEqual(annotationDir("/ws", "/ws-other/okf", "/ws", path), null);
+			assert.strictEqual(annotationDir("/ws", "/elsewhere/okf", "/ws"), null);
+			assert.strictEqual(annotationDir("/ws", "/ws-other/okf", "/ws"), null);
 		}),
 	);
 
 	it.effect("unset: relative to cwd when under it", () =>
 		Effect.sync(() => {
-			assert.strictEqual(annotationDir("/repo", "/repo/okf", undefined, path), "okf");
-			assert.strictEqual(annotationDir("/repo", "/repo", undefined, path), ".");
+			assert.strictEqual(annotationDir("/repo", "/repo/okf", undefined), "okf");
+			assert.strictEqual(annotationDir("/repo", "/repo", undefined), ".");
 		}),
 	);
 
 	it.effect("unset: absolute (outside cwd) has no annotation dir", () =>
 		Effect.sync(() => {
-			assert.strictEqual(annotationDir("/repo/sub", "/repo/other", undefined, path), null);
+			assert.strictEqual(annotationDir("/repo/sub", "/repo/other", undefined), null);
 		}),
 	);
 });
@@ -222,30 +265,30 @@ describe("annotationDir", () => {
 describe("annotationDir on win32", () => {
 	it.effect("workspace-relative bundle roots come back with forward slashes", () =>
 		Effect.sync(() => {
-			assert.strictEqual(annotationDir("C:\\ws\\pkg", "C:\\ws\\okf", "C:\\ws", win32), "okf");
-			assert.strictEqual(annotationDir("C:\\ws\\pkg", "C:\\ws\\docs\\okf", "C:\\ws", win32), "docs/okf");
-			assert.strictEqual(annotationDir("C:\\ws\\pkg", "C:\\ws", "C:\\ws", win32), ".");
+			assert.strictEqual(annotationDir("C:\\ws\\pkg", "C:\\ws\\okf", "C:\\ws"), "okf");
+			assert.strictEqual(annotationDir("C:\\ws\\pkg", "C:\\ws\\docs\\okf", "C:\\ws"), "docs/okf");
+			assert.strictEqual(annotationDir("C:\\ws\\pkg", "C:\\ws", "C:\\ws"), ".");
 		}),
 	);
 
 	it.effect("a bundle outside the workspace has no annotation dir", () =>
 		Effect.sync(() => {
-			assert.strictEqual(annotationDir("C:\\ws", "C:\\elsewhere\\okf", "C:\\ws", win32), null);
-			assert.strictEqual(annotationDir("C:\\ws", "C:\\ws-other\\okf", "C:\\ws", win32), null);
-			assert.strictEqual(annotationDir("C:\\ws", "D:\\okf", "C:\\ws", win32), null);
+			assert.strictEqual(annotationDir("C:\\ws", "C:\\elsewhere\\okf", "C:\\ws"), null);
+			assert.strictEqual(annotationDir("C:\\ws", "C:\\ws-other\\okf", "C:\\ws"), null);
+			assert.strictEqual(annotationDir("C:\\ws", "D:\\okf", "C:\\ws"), null);
 		}),
 	);
 
 	it.effect("unset workspace: falls back to cwd", () =>
 		Effect.sync(() => {
-			assert.strictEqual(annotationDir("C:\\repo", "C:\\repo\\okf", undefined, win32), "okf");
-			assert.strictEqual(annotationDir("C:\\repo\\sub", "C:\\repo\\other", undefined, win32), null);
+			assert.strictEqual(annotationDir("C:\\repo", "C:\\repo\\okf", undefined), "okf");
+			assert.strictEqual(annotationDir("C:\\repo\\sub", "C:\\repo\\other", undefined), null);
 		}),
 	);
 
 	it.effect("the annotation file is a POSIX path", () =>
 		Effect.sync(() => {
-			const dir = annotationDir("C:\\ws", "C:\\ws\\docs\\okf", "C:\\ws", win32);
+			const dir = annotationDir("C:\\ws", "C:\\ws\\docs\\okf", "C:\\ws");
 			const out = Render.githubLog(humanDoc([base], { annotationDir: dir }), Render.contextOf({ audience: "ci" }));
 			assert.include(out, "file=docs/okf/modules/router.md");
 		}),

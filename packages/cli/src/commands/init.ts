@@ -231,7 +231,7 @@ export const initProgram = (input: InitInput, cwd: string) =>
 					if (existing.length > 0) return yield* new InitOverwriteError({ paths: existing, cwd });
 					yield* fs.makeDirectory(projectRoot, { recursive: true });
 					yield* fs.writeFileString(file.path, file.contents);
-					yield* Console.log(`Initialized a knowledge repository at ${displayRoot(cwd, projectRoot, path)}`);
+					yield* Console.log(`Initialized a knowledge repository at ${displayRoot(cwd, projectRoot)}`);
 					yield* reportGitignore(cwd, projectRoot);
 					yield* reportShadow(shadowed);
 					return;
@@ -335,7 +335,7 @@ export const initProgram = (input: InitInput, cwd: string) =>
 					yield* fs.writeFileString(file.path, file.contents);
 				}
 
-				yield* Console.log(`Initialized ${displayRoot(cwd, bundleRoot, path)} with the ${profileName} profile`);
+				yield* Console.log(`Initialized ${displayRoot(cwd, bundleRoot)} with the ${profileName} profile`);
 
 				yield* reportGitignore(cwd, projectRoot);
 				yield* reportShadow(shadowed);
@@ -351,9 +351,7 @@ export const initProgram = (input: InitInput, cwd: string) =>
 				for (const line of human(diagnostics, { paint: theme.paint })) {
 					yield* Console.log(line);
 				}
-				yield* Console.error(
-					summary(countsOf(diagnostics, result.bundle.concepts.size), displayRoot(cwd, bundleRoot, path)),
-				);
+				yield* Console.error(summary(countsOf(diagnostics, result.bundle.concepts.size), displayRoot(cwd, bundleRoot)));
 				yield* CliExit.set(forDiagnostics(diagnostics));
 			}),
 		);
@@ -469,14 +467,13 @@ const reportShadow = (shadowed: { readonly config: string; readonly root: string
 /** The local config override is personal to one checkout: keep it out of git. A skipped step warns and init carries on. */
 const reportGitignore = (cwd: string, projectRoot: string) =>
 	Effect.gen(function* () {
-		const path = yield* Path.Path;
 		const ignored = yield* ensureLocalConfigIgnored(projectRoot);
 		if (ignored.outcome === "created" || ignored.outcome === "updated") {
 			yield* Console.log(
-				`${ignored.outcome === "created" ? "Created" : "Updated"} ${displayRoot(cwd, ignored.path, path)} to ignore the local config files`,
+				`${ignored.outcome === "created" ? "Created" : "Updated"} ${displayRoot(cwd, ignored.path)} to ignore the local config files`,
 			);
 		} else if (ignored.outcome === "skipped") {
-			yield* Console.error(`warning: skipped ${displayRoot(cwd, ignored.path, path)}: ${ignored.reason}`);
+			yield* Console.error(`warning: skipped ${displayRoot(cwd, ignored.path)}: ${ignored.reason}`);
 		}
 	});
 

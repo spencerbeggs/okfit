@@ -95,21 +95,26 @@ src/
     context.ts                -- contextCommand: flags/argument, the full handler
     verify.ts                  -- verifyCommand: flags/argument, the full handler
     verify-picker.ts            -- the interactive picker bare `okfit verify` opens, drawn from a VerifySetPlan (engine's
-                                    planVerifySet): one MultiSelect row per candidate, keyed by bundle name + id, grouped
-                                    under a heading per Ready bundle (none for one Ready bundle and no Refused one); a
-                                    Refused bundle is a pinned line (render/verify.ts#refusalLine), never a row; a Confirm
-                                    with one promote-drafts toggle; resolves PickedConcepts (the bundles with a selection). With no
+                                    planVerifySet): one MultiSelect row per candidate (key = the concept id, scoped by its
+                                    section's `id`, the bundle's name, so the same id in two bundles is two rows), a section
+                                    per type under a `group` heading per Ready bundle (none for one Ready bundle and no
+                                    Refused one); a Refused bundle is a footer line (render/verify.ts#refusalLine), never a
+                                    row; a Confirm whose `detail` lines name each bundle written, with one promote-drafts
+                                    toggle; resolves PickedConcepts (the bundles with a selection). footerLinesShown restates the
+                                    kit's documented footer rule (a quarter of the usable rows, the last line a count) so the
+                                    refusals the footer could not draw are printed to stderr when the list closes. With no
                                     footer line and no drifted row it mounts the kit's stock MultiSelect.screen
     verify-set.ts               -- planFor (the plan a no-target run draws from: a lone bundle is planned as a dry run and its typed
                                     failure surfaces as it always did), verifyPicked (pick, then runVerifyIds per picked bundle through
                                     perBundle, refusal codes set here), verifyBatched (--all/--type: one runVerifyBatch per Ready bundle,
                                     a refusal skipped with refusalLine and its code, JSON array for several bundles)
-    verify-preview.tsx          -- PickerPreviewScreen/previewScreen: the picker list (MultiSelect's reducer and
-                                    keys over Viewport) with the pinned footer lines, and, when a row is drifted, the
-                                    highlighted row's diff preview (DocView) beside it (the previews of every Ready bundle are read before the first
-                                    frame, since a lazy load needs live plumbing the screen does not have); loaded
-                                    through CliUi.lazy so React/Ink load only when it mounts; the only .tsx
-                                    module (tsconfig sets jsx react-jsx)
+    verify-preview.tsx          -- previewScreen: the kit's MultiSelect.screen with `footer` (refusals, then empty bundles) and,
+                                    when a row is drifted, an `aside` drawing the highlighted row's diff (Preview: DocView over
+                                    the patch cleaned line by line, or why there is no baseline) with a `height` that fills the
+                                    terminal; ReportFooter tells the picker how many footer lines the kit drew (it follows a
+                                    resize). The previews of every Ready bundle are read before the first frame, since a lazy
+                                    load needs live plumbing the screen does not have; loaded through CliUi.lazy so React/Ink
+                                    load only when it mounts; the only .tsx module (tsconfig sets jsx react-jsx)
     sync.ts                     -- syncCommand: flags/argument, the full handler
     sync-confirm.ts             -- syncWithConfirm: the interactive plan-and-confirm; carries the clock warning on the screen
     mv.ts                        -- mvCommand: moves a concept and rewrites every reference (engine's runMove)
@@ -223,6 +228,11 @@ Tests live in `__test__/`, never in `src/`; see `__test__/CLAUDE.md`.
   core's and profiles' Convention A dependency chain terminates, since a CLI
   bin is installed, never depended on.
 - `--format` is `CliFormat.flag(["json"], { aliases: { human: "auto" }, default: "human" })` declared once as the `Format` `GlobalFlag.Setting` (`internal/format.ts`) and attached with `Command.withGlobalFlags([Format])` to the eight commands that take it; handlers get the value through `withFormat` as `input.format`, and `main.ts`'s `renderUsageError` asks `setting(Format)` for the #485 envelope. `init` and the bare `query` group declare nothing, so `--format` there is an ordinary usage error. `graph` keeps a local flag (`custom: ["mermaid", "dot"]`, default `mermaid`) because effect 4.1.6 rejects two global settings with one flag name (spencerbeggs/effected#1435); `main.ts` checks its argv narrowly. JSON prints through `CliFormat.printJson(value, { indent: 0 })`, the same single-line bytes as before. Pass the explicit type arguments: `default` also feeds inference of the built-in set, which otherwise widens to include `human`.
+- **Paths are the kit's `CliPath`** (pure strings, no `Path` service). `render/human.ts#displayRoot` (`CliPath.shown`) is text for a
+  person and strips control characters; a field a program reads back (a JSON `path` or `root`) uses `dataRoot`
+  (`CliPath.relative` with `climb: 0`, else the path as given) so the bytes do not change. A file link is
+  `{ file, base }`, which the kit confines: a file that leaves its base gets no link. Use `CliPath.resolve` for an
+  unconfined one (no okfit link needs it).
 - Tests live in `__test__/`, never in `src/`.
 - Relative imports use `.js` extensions; built-ins use `node:`. Type imports
   are separate `import type` statements. TSDoc `@public` on every `src/`

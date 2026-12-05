@@ -2,13 +2,13 @@ import { CliFormat, Doc } from "@effected/cli-kit";
 import { CurrentDistribution } from "@effected/kit";
 import { MoveEnvelope, Now, jsonError, moveEnvelope, provideConfig, runMove } from "@okfit/engine";
 import { ProfileKeys } from "@okfit/profiles";
-import { Effect, Option, Path, Schema } from "effect";
+import { Effect, Option, Schema } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
 import { bundleFlag, noLocalFlag, verboseFlag } from "../internal/bundle-flag.js";
 import { destinationStays, holdingBundle, printSources, resolveSet } from "../internal/bundle-set.js";
 import { Format, withFormat } from "../internal/format.js";
 import { rootFlag } from "../internal/root.js";
-import { displayRoot } from "../render/human.js";
+import { dataRoot } from "../render/human.js";
 import { humanMoveDoc } from "../render/move.js";
 import { CLI_VERSION } from "../version.js";
 
@@ -53,7 +53,6 @@ export const mvCommand = Command.make(
 			const distribution = yield* CurrentDistribution;
 
 			const body = Effect.gen(function* () {
-				const path = yield* Path.Path;
 				const project = yield* resolveSet({
 					root: input.root,
 					config: input.config,
@@ -84,7 +83,7 @@ export const mvCommand = Command.make(
 						okfitVersion: CLI_VERSION,
 						from: plan.from,
 						to: plan.to,
-						path: `${displayRoot(cwd, result.bundleRoot, path)}/${plan.to}`,
+						path: `${dataRoot(cwd, result.bundleRoot)}/${plan.to}`,
 						dryRun: result.dryRun,
 						edits: plan.edits.map(({ path: editPath, count }) => ({ path: editPath, count })),
 						drifts: plan.drifts,

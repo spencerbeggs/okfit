@@ -1,6 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
-import { Render } from "@effected/cli-kit";
-import { Option } from "effect";
+import { CliLinks, Render } from "@effected/cli-kit";
+import { Effect } from "effect";
 import { humanStale, humanStaleDoc, staleSummary } from "../../src/render/stale.js";
 
 const items = [
@@ -20,18 +20,18 @@ describe("humanStaleDoc", () => {
 		assert.strictEqual(Render.plain(humanStaleDoc([]), Render.contextOf({ audience: "agent" })), "");
 	});
 
-	it("links each id to its concept file when a root is given, and only the id", () => {
-		const out = Render.ansi(
-			humanStaleDoc(items, { root: "/repo/okf" }),
-			Render.contextOf({
-				audience: "human",
-				color: "basic",
-				links: { mode: "file", target: (t) => Option.some("file" in t ? `file://${t.file}` : t.url) },
-			}),
-		);
-		assert.include(out, "file:///repo/okf/decisions/a.md");
-		assert.include(out, "file:///repo/okf/project.md");
-	});
+	// The kit's own link service resolves a `{ file, base }` target, as in production.
+	it.effect("links each id to its concept file when a root is given, and only the id", () =>
+		Effect.gen(function* () {
+			const links = yield* CliLinks;
+			const out = Render.ansi(
+				humanStaleDoc(items, { root: "/repo/okf" }),
+				Render.contextOf({ audience: "human", color: "basic", links }),
+			);
+			assert.include(out, "file:///repo/okf/decisions/a.md");
+			assert.include(out, "file:///repo/okf/project.md");
+		}).pipe(Effect.provide(CliLinks.layerTest("file"))),
+	);
 });
 
 describe("humanStaleDoc at a finite width", () => {

@@ -89,7 +89,7 @@ export const graphCommand = Command.make(
 				yield* exitForNamedInvalid(project, { printFindings: input.format === "json" });
 
 				// A listing: the set's own findings are shown and leave the exit code alone.
-				const setFindings = setLevel(project, cwd, path);
+				const setFindings = setLevel(project, cwd);
 				const result = yield* runSetGraph({ set, bundles: selected });
 				const loaded = new Map(result.loaded.map(({ entry, bundle }) => [entry.name, bundle]));
 
@@ -128,12 +128,12 @@ export const graphCommand = Command.make(
 				const grouped = selected.length > 1;
 				for (const entry of selected) {
 					if (entry.state !== "present") {
-						for (const text of unavailableLines(set, entry, path)) yield* Console.log(`${comment} ${text}`);
+						for (const text of unavailableLines(set, entry)) yield* Console.log(`${comment} ${text}`);
 						continue;
 					}
 					const graph = result.graph.graphs.get(entry.name);
 					if (graph === undefined) continue;
-					if (grouped) yield* Console.log(`${comment} ${bundleHeading(set, entry, path)}`);
+					if (grouped) yield* Console.log(`${comment} ${bundleHeading(set, entry)}`);
 					yield* Console.log(input.format === "dot" ? graph.toGraphViz() : graph.toMermaid());
 				}
 				if (result.graph.cross.length > 0) {

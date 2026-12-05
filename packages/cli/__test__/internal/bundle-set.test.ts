@@ -1,9 +1,15 @@
 import { assert, describe, it } from "@effect/vitest";
 import type { BundleEntry } from "@okfit/engine";
-import { Effect, Option, Path } from "effect";
+import { Effect, Option } from "effect";
 import { TestConsole } from "effect/testing";
 import type { ProjectSet } from "../../src/internal/bundle-set.js";
-import { actingBundles, bundleHeading, documentBundle, publicationHolder } from "../../src/internal/bundle-set.js";
+import {
+	actingBundles,
+	bundleHeading,
+	documentBundle,
+	publicationHolder,
+	relativeBundlePath,
+} from "../../src/internal/bundle-set.js";
 import { ValidateUsageError } from "../../src/internal/validate-usage.js";
 import { entryOf } from "../utils/entry.js";
 import { withBundle } from "../utils/picker.js";
@@ -49,39 +55,49 @@ describe("bundleHeading", () => {
 	const set = projectOf([]).set;
 
 	it.effect("prints an ordinary bundle as it always did", () =>
-		Effect.gen(function* () {
-			const path = yield* Path.Path;
+		Effect.sync(() => {
 			const entry = entryOf("/work/okf", "read-write", { name: "kb" });
-			assert.strictEqual(bundleHeading(set, entry, path), "bundle kb (okf)");
-		}).pipe(Effect.provide(Path.layer)),
+			assert.strictEqual(bundleHeading(set, entry), "bundle kb (okf)");
+		}),
 	);
 
 	it.effect("prints a hostile name and path on one clean line", () =>
-		Effect.gen(function* () {
-			const path = yield* Path.Path;
+		Effect.sync(() => {
 			const hostile = `evil${String.fromCharCode(0x1b)}[31m${String.fromCodePoint(0x202e)}\nforged\u2028second`;
 			const entry = entryOf(`/work/${hostile}`, "read-write", { name: hostile });
-			const heading = bundleHeading(set, entry, path);
+			const heading = bundleHeading(set, entry);
 			assert.isTrue(isClean(heading));
 			assert.notInclude(heading, "\u2028");
 			assert.include(heading, "forged");
 			assert.isTrue(heading.startsWith("bundle evil"));
-		}).pipe(Effect.provide(Path.layer)),
+		}),
+	);
+});
+
+describe("relativeBundlePath", () => {
+	it.effect("is the bundle's path from the project root with forward slashes, `.` for the root, a `..` kept", () =>
+		Effect.sync(() => {
+			const at = (root: string) => relativeBundlePath(projectOf([]).set, entryOf(root, "read-write", { name: "kb" }));
+			const projectRoot = projectOf([]).set.projectRoot;
+			assert.strictEqual(at(`${projectRoot}/okf`), "okf");
+			assert.strictEqual(at(`${projectRoot}/docs/okf`), "docs/okf");
+			assert.strictEqual(at(projectRoot), ".");
+			assert.strictEqual(at(`${projectRoot}/../sibling`), "../sibling");
+		}),
 	);
 });
 
 describe("bundleHeading, hostile directory", () => {
 	it.effect("prints an ordinary name over a hostile parent directory on one clean line", () =>
-		Effect.gen(function* () {
-			const path = yield* Path.Path;
+		Effect.sync(() => {
 			const hostile = `evil${String.fromCharCode(0x1b)}[31m${String.fromCodePoint(0x202e)}\nforged\u2028second`;
 			const entry = entryOf(`/work/${hostile}/okf`, "read-write", { name: "kb" });
-			const heading = bundleHeading(projectOf([]).set, entry, path);
+			const heading = bundleHeading(projectOf([]).set, entry);
 			assert.isTrue(isClean(heading));
 			assert.notInclude(heading, "\u2028");
 			assert.isTrue(heading.startsWith("bundle kb ("));
 			assert.include(heading, "forged");
-		}).pipe(Effect.provide(Path.layer)),
+		}),
 	);
 });
 

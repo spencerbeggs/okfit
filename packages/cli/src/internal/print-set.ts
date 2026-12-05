@@ -1,6 +1,5 @@
 import { Doc } from "@effected/cli-kit";
 import type { BundleEntry, BundleRun, BundleSet, RenderedDiagnostic } from "@okfit/engine";
-import type { Path } from "effect";
 import { Config, Console, Effect, Option } from "effect";
 import { annotationDir, displayRoot, humanDoc } from "../render/human.js";
 import { bundleHeading, notMountedLine } from "./bundle-set.js";
@@ -24,7 +23,6 @@ export const printSetText = Effect.fn("okfit/cli/printSetText")(function* (optio
 	readonly diagnostics: ReadonlyArray<RenderedDiagnostic>;
 	readonly named: boolean;
 	readonly cwd: string;
-	readonly path: Path.Path;
 	readonly target?: string;
 	readonly fix?: boolean;
 	/** The `no bundles: ...` line of a set that holds no bundle (see `noBundlesLine`), printed in place of the bundles. */
@@ -32,7 +30,7 @@ export const printSetText = Effect.fn("okfit/cli/printSetText")(function* (optio
 	/** The refusals an un-narrowed `--fix` would report, by bundle name. */
 	readonly refused?: ReadonlyMap<string, ReadonlyArray<{ readonly file: string; readonly code: string }>>;
 }) {
-	const { set, runs, diagnostics, cwd, path } = options;
+	const { set, runs, diagnostics, cwd } = options;
 	// An empty value counts as unset; read once for the whole run.
 	const workspace = Option.getOrUndefined(
 		(yield* Config.String("GITHUB_WORKSPACE").pipe(Config.option)).pipe(Option.filter((value) => value !== "")),
@@ -45,25 +43,24 @@ export const printSetText = Effect.fn("okfit/cli/printSetText")(function* (optio
 			const mine = diagnostics.filter((d) => d.bundle === entry.name);
 			if (Option.isNone(run.result)) {
 				if (entry.state === "not-mounted") {
-					yield* Console.log(notMountedLine(set, entry, path));
+					yield* Console.log(notMountedLine(set, entry));
 					return;
 				}
-				if (grouped) yield* Console.log(bundleHeading(set, entry, path));
+				if (grouped) yield* Console.log(bundleHeading(set, entry));
 				yield* Doc.print(
 					humanDoc(mine, {
 						root: entry.root,
-						annotationDir: annotationDir(cwd, entry.root, workspace, path),
+						annotationDir: annotationDir(cwd, entry.root, workspace),
 					}),
 				);
 				return;
 			}
-			if (grouped) yield* Console.log(bundleHeading(set, entry, path));
+			if (grouped) yield* Console.log(bundleHeading(set, entry));
 			const refused = options.refused?.get(entry.name) ?? [];
 			yield* printDiagnostics({
 				diagnostics: mine,
 				cwd,
 				bundleRoot: entry.root,
-				path,
 				workspace,
 				concepts: run.result.value.bundle.concepts.size,
 				refused,
@@ -73,7 +70,7 @@ export const printSetText = Effect.fn("okfit/cli/printSetText")(function* (optio
 		});
 
 	if (grouped && setLevel.length > 0) {
-		yield* Console.log(`project (${displayRoot(cwd, set.projectRoot, path)})`);
+		yield* Console.log(`project (${displayRoot(cwd, set.projectRoot)})`);
 		yield* Doc.print(humanDoc(setLevel));
 	}
 	for (const run of runs) yield* printRun(run.entry, run);

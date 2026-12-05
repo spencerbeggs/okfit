@@ -3,7 +3,7 @@ import { Git } from "@effected/git";
 import { CurrentDistribution } from "@effected/kit";
 import { JsonEnvelope, Now, jsonError, provideConfig, runSet } from "@okfit/engine";
 import { GitHistory } from "@okfit/profiles";
-import { Effect, Layer, Option, Path, Schema } from "effect";
+import { Effect, Layer, Option, Schema } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
 import { bundleFlag, noLocalFlag, verboseFlag } from "../internal/bundle-flag.js";
 import { noBundlesLine, printSources, resolveSet, targetsAgree } from "../internal/bundle-set.js";
@@ -66,7 +66,6 @@ export const lintCommand = Command.make(
 			const cwd = process.cwd();
 			const discoveryCwd = Option.getOrElse(input.root, () => cwd);
 			const now = yield* Now;
-			const path = yield* Path.Path;
 			const distribution = yield* CurrentDistribution;
 
 			const body = Effect.gen(function* () {
@@ -105,8 +104,7 @@ export const lintCommand = Command.make(
 						diagnostics: report.diagnostics,
 						named: project.named,
 						cwd,
-						path,
-						noBundles: noBundlesLine(project, cwd, path),
+						noBundles: noBundlesLine(project, cwd),
 					});
 				}
 
