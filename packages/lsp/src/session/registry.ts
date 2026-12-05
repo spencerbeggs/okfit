@@ -22,6 +22,7 @@ import type { GitHistory } from "@okfit/profiles";
 import type { Duration, FileSystem } from "effect";
 import { Context, Effect, Exit, Option, Path, Ref, Result, Scope } from "effect";
 import type { Digest } from "effect/crypto";
+import { logLine } from "../internal/logLine.js";
 import { isUnder } from "../internal/paths.js";
 import type { Scheduler } from "./scheduler.js";
 import { makeScheduler } from "./scheduler.js";
@@ -343,9 +344,11 @@ export const makeSessionRegistry = (
 		/** Logs `message` as a warning unless it is the last one logged for `folder`. */
 		const logOnce = (folder: string, message: string): Effect.Effect<void> =>
 			Effect.gen(function* () {
-				if ((yield* Ref.get(lastLogged)).get(folder) === message) return;
-				yield* Effect.logWarning(message);
-				yield* Ref.update(lastLogged, (map) => new Map(map).set(folder, message));
+				// A message can quote another repository's files (a config key, a bundle name): one plain, capped line.
+				const line = logLine(message);
+				if ((yield* Ref.get(lastLogged)).get(folder) === line) return;
+				yield* Effect.logWarning(line);
+				yield* Ref.update(lastLogged, (map) => new Map(map).set(folder, line));
 			});
 
 		/** Recomputes every root's access from the folders now resolving to it. */

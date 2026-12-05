@@ -14,6 +14,7 @@ import { DateTime, Effect, FileSystem, Option, Path, Ref, Result } from "effect"
 import { bomAt, toBufferRange } from "../convert/bom.js";
 import { sourceTextOf, toLspDiagnostic } from "../convert/diagnostic.js";
 import { URI_OPTIONS } from "../convert/platform.js";
+import { warn } from "../internal/logLine.js";
 import { isUnder, respellUnder } from "../internal/paths.js";
 import type { LspTransportShape } from "../protocol/LspTransport.js";
 import type { LspDiagnostic } from "../protocol/types.js";
@@ -171,7 +172,7 @@ export const makeRevalidatePublisher = (
 				}
 				const loaded = yield* Effect.result(loadSet(resolution.set).pipe(Effect.provideContext(platform)));
 				if (Result.isFailure(loaded)) {
-					yield* Effect.logWarning(
+					yield* warn(
 						`okfit-lsp: a bundle of the set for ${folder} failed to load, so its references are not checked: ${ErrorText.describe(loaded.failure)}`,
 					);
 					return yield* Ref.get(handle.references);
@@ -239,9 +240,7 @@ export const makeRevalidatePublisher = (
 						refusedRoots.add(handle.bundleRoot);
 						return;
 					}
-					yield* Effect.logWarning(
-						`okfit-lsp: revalidate failed for ${handle.bundleRoot}: ${ErrorText.describe(result.failure)}`,
-					);
+					yield* warn(`okfit-lsp: revalidate failed for ${handle.bundleRoot}: ${ErrorText.describe(result.failure)}`);
 					return;
 				}
 				const { changed, current, bundle } = result.success;
@@ -314,7 +313,7 @@ export const makeRevalidatePublisher = (
 				const report = setReportFor(folder, resolution, path);
 				const unplaced = report.get(UNPLACED);
 				if (unplaced !== undefined) {
-					yield* Effect.logWarning(
+					yield* warn(
 						`okfit-lsp: ${unplaced.length} finding(s) of the bundle set for ${folder} name no file to publish on: ${unplaced.map((finding) => finding.message).join("; ")}`,
 					);
 				}
