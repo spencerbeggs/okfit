@@ -45,7 +45,7 @@ fixes every writable bundle it ran over, each through `applyMigrationFixes` (a r
 its heading on stderr and the others go on; a positional target narrows the bundle that holds it and leaves the others
 out, `targetScopes` in `internal/bundle-set.ts`); with one bundle to fix it is the one-bundle run it always was. Its
 JSON `fixes` gains `by_bundle` for several (the top-level keys are then the concatenation over the fixed bundles).
-`validate --document` overlays the bundle `documentBundle` chooses and still runs over every selected bundle. Bare `verify`, batch
+`validate --document` overlays the bundle `documentBundle` chooses and still runs over every selected bundle. `query browse` opens one browser over every present acting bundle (read-only ones too, it only reads): with one it is the browser it always was; with several the rows are grouped under `bundleHeading` and a row's key is its bundle and id (`rowKey` in `query-browser-state.ts`), the detail header names the bundle, and a neighbour in another bundle is read from the set graph (`neighborsInSet`) and labelled `<bundle>: <id>`, selectable only when that bundle is one of the browsed. Bare `verify`, batch
 `verify` (`--all`, `--type`) and `stale --verify` act on every present bundle they may write (`actingBundles`), each
 through the engine's one-bundle writer: the engine's `planVerifySet` says per bundle who the user is and whether it
 refuses them, a refused bundle is a line (and its exit code), never a stop, and `commands/verify-set.ts` holds the shared
@@ -141,7 +141,7 @@ src/
     sync.ts                     -- syncCommand: flags/argument, the full handler
     sync-confirm.ts             -- syncWithConfirm: the interactive plan-and-confirm; carries the clock warning on the screen
     mv.ts                        -- mvCommand: moves a concept and rewrites every reference (engine's runMove)
-    query.ts                     -- queryCommand (list/get/neighbors subcommands over @okfit/engine's ConceptQuery)
+    query.ts                     -- queryCommand (list/get/neighbors subcommands over @okfit/engine's ConceptQuery; browse over every acting bundle)
     bundles.ts                    -- bundlesCommand (the list) with bundlesAddCommand / bundlesMountCommand / bundlesUpdateCommand beneath it, over the
                                     engine's inspectCheckouts / mountCheckouts / updateCheckouts; MountLayer (MountPlumbing on Git,
                                     bound once, provided to this group only); mergeFresh (after a write: the set is resolved again and

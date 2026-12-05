@@ -175,6 +175,42 @@ describe.skipIf(!ptyAvailable)("interactive screens under a pty (#231)", () => {
 	);
 
 	it(
+		"query browse over several bundles: opens a concept of another bundle and follows a link back to the first",
+		async () => {
+			const sandbox = await makeSandbox("okfit-pty-browse-set-");
+			await writeIdentity(sandbox);
+			await writeSeedInto(sandbox.cwd, {
+				...setProject(),
+				"private/same.md": note(),
+				"bundles/shared/kit/same.md": note(),
+			});
+			try {
+				// Rows run bundle by bundle: okf (idea), private (plan, same), kit (same, x), patterns (a). `okf`'s idea cites `kit:x.md`.
+				const browse = await runPty(["query", "browse", "--human"], {
+					cwd: sandbox.cwd,
+					env: ptyEnv(sandbox),
+					steps: [
+						{ waitFor: /type: all/, send: `${KEYS.down}${KEYS.down}${KEYS.down}${KEYS.down}${KEYS.right}` },
+						{ waitFor: /incoming \(1\)/, send: KEYS.enter },
+						{ waitFor: /outgoing \(1\)/, send: "q" },
+					],
+				});
+				assert.strictEqual(browse.exitCode, 0, browse.output);
+				// kit's `x` shows the okf concept that points at it, labelled with its bundle; following it lands on idea,
+				// whose own neighbour is kit's x
+				assert.include(browse.output, "okf: idea");
+				assert.include(browse.output, "kit: x");
+				assert.include(browse.output, "bundle okf (okf)");
+				// the id two bundles hold is listed under each, and the open one names its bundle
+				assert.isAtLeast(browse.output.split("same  Idea").length - 1, 2, browse.output);
+			} finally {
+				await removeSandbox(sandbox);
+			}
+		},
+		TIMEOUT,
+	);
+
+	it(
 		"verify picker: Space, Enter, Enter attests (dry run); Esc cancels with 130 and writes nothing",
 		async () => {
 			const { sandbox, env, files } = await verifyFixture();
