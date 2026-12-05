@@ -36,17 +36,14 @@ export interface CheckoutEdits {
  * Every git call in a checkout or a worktree of it runs here: the checkout is another repository's content, so the
  * kit's untrusted mode, its discovery read once per wrapped segment. `GIT_NO_LAZY_FETCH` keeps a read over a missing
  * object from fetching it through a promisor remote (the allow-list already refuses one; this is the second wall).
- * `GIT_NO_REPLACE_OBJECTS` and a `GIT_GRAFT_FILE` naming a file that does not exist stop the checkout's own
- * `refs/replace/*` and `.git/info/grafts` from substituting a commit (its tree, or its parents) under a worktree, a
- * write-tree or an ancestry check, and `core.commitGraph=false` stops a forged `commit-graph` file from answering for
- * a commit's parents: the kit's untrusted mode does none of these.
+ * The mode itself pins the object store (replace refs, the grafts file, the commit-graph), so a checkout's own
+ * `refs/replace/*`, `.git/info/grafts` and forged `commit-graph` cannot answer for a commit.
  *
  * @internal
  */
 export const inCheckout = Git.withRunOptions({
 	untrusted: { reuse: "scope" },
-	env: { GIT_NO_LAZY_FETCH: "1", GIT_NO_REPLACE_OBJECTS: "1", GIT_GRAFT_FILE: "/nonexistent/okfit-no-grafts" },
-	config: { "core.commitGraph": "false" },
+	env: { GIT_NO_LAZY_FETCH: "1" },
 });
 
 const GENERATED = new Set(["index.md", "log.md"]);
