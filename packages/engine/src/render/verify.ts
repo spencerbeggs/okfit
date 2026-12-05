@@ -78,7 +78,8 @@ export const verifyEnvelope = (input: {
  * A run over several bundles prints one envelope per bundle: `bundle` names it,
  * and a bundle that refused the user carries `refused` (its `reason` and one
  * plain `message`), empty `concepts` and `skipped`, no `verified_by` or
- * `verified_at` (it never resolved them), and a decoded envelope holds either `refused` or both of those, and that bundle's own `exit_code`.
+ * `verified_at` (it never resolved them), and that bundle's own `exit_code`.
+ * A decoded envelope holds either `refused` and neither verifier field, or both verifier fields and no `refused`.
  *
  * @public
  */
@@ -117,8 +118,10 @@ export const VerifyBatchEnvelope = Schema.Struct({
 }).check(
 	Schema.makeFilter(
 		(envelope) =>
-			envelope.refused !== undefined || (envelope.verified_by !== undefined && envelope.verified_at !== undefined),
-		{ expected: "a `refused` object, or both `verified_by` and `verified_at`" },
+			envelope.refused !== undefined
+				? envelope.verified_by === undefined && envelope.verified_at === undefined
+				: envelope.verified_by !== undefined && envelope.verified_at !== undefined,
+		{ expected: "a `refused` object alone, or both `verified_by` and `verified_at` without `refused`" },
 	),
 );
 /** @public */
