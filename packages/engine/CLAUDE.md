@@ -173,7 +173,7 @@ src/
     splice.ts                -- SpliceTarget, VerifyEntry, splice, spliceTopLevelScalar
                                  (pure, never a YAML serialiser)
     plan.ts                   -- planVerifySet, VerifySetPlan, VerifyBundlePlan (Ready: identity, candidates, leftOut; Refused: reason,
-                                  one plain line, exitCode, pending), VerifyRefusalReason (read-only, no-identity, actor-not-allowed,
+                                  one plain line cut at 500, exitCode, pending), VerifyRefusalReason (read-only, no-identity, actor-not-allowed,
                                   unreadable), PlanVerifySetOptions: per bundle of a set, who the user is there and whether it accepts
                                   them, over the picker and stale loaders under `repositoryTrustFor`; a bundle's typed failure is its
                                   Refused entry, never the run's; reads only

@@ -3,7 +3,8 @@ import { DateTime, Effect, Result, Runtime } from "effect";
 import { guardWrite } from "../config/access.js";
 import { repositoryTrustFor } from "../config/repositoryTrust.js";
 import type { BundleEntry, BundleSet } from "../config/set.js";
-import { plainLine } from "../render/plainLine.js";
+import type { BundleReadOnlyError } from "../errors.js";
+import { untrustedLine } from "../render/plainLine.js";
 import { loadPickerCandidates, loadStaleCandidates } from "./run.js";
 import type { PickerCandidate, VerifySkip } from "./select.js";
 
@@ -31,8 +32,8 @@ export type VerifyRefusalReason = "read-only" | "no-identity" | "actor-not-allow
  * `exitCode` of a refusal is the code the failure exits with when it is raised for a single bundle: the typed failure's
  * `Runtime.errorExitCode`, else `3` (the CLI's fallback for a typed failure that carries none); a `read-only` refusal is
  * `0`, since a declared read-only state is not a failure. `message` is one plain line, cleaned of anything a mounted
- * bundle could have put in it, fit to print as it is. `pending` is how many candidates a `read-only` bundle would have
- * offered; it is absent when the bundle's identity does not resolve or the plan asked for no candidates.
+ * bundle could have put in it and cut at 500 characters, fit to print as it is. `pending` is how many candidates a
+ * `read-only` bundle would have offered; it is absent when the bundle's identity does not resolve or the plan asked for no candidates.
  *
  * @public
  */
@@ -68,13 +69,18 @@ export interface VerifySetPlan {
  * @public
  */
 export interface PlanVerifySetOptions {
+	/**
+	 * The set the entries come from. Reserved: the plan reads each entry on its own and nothing of the set, so it is not
+	 * consulted today; a caller still passes the set it resolved.
+	 */
 	readonly set: BundleSet;
 	/** Present entries only, in set order. */
 	readonly entries: ReadonlyArray<BundleEntry>;
 	/**
 	 * `"unverified"` offers what {@link loadPickerCandidates} selects, `"stale"` what {@link loadStaleCandidates}
 	 * selects, and `"none"` offers nothing: the plan then only decides `Ready` or `Refused` (a batch makes its own
-	 * selection).
+	 * selection). With `"none"` the bundle is not loaded, so `Ready` does not mean the bundle is readable: the caller
+	 * handles the load failure of the writer it runs next, per bundle.
 	 */
 	readonly candidates: "unverified" | "stale" | "none";
 	/** A dry run is never refused for access, as the engine's writers treat it. */
@@ -85,23 +91,29 @@ export interface PlanVerifySetOptions {
 	readonly now?: DateTime.Utc;
 }
 
+/** Every typed failure a bundle's rows can end in, as the loaders declare it. */
+type PlanFailure = Effect.Error<ReturnType<typeof rowsOf>>;
+
 /** The code a typed failure exits with: its own marker, else the CLI's fallback for a typed failure. */
-const exitCodeOf = (error: unknown): number => {
-	const code = typeof error === "object" && error !== null ? (error as Error)[Runtime.errorExitCode] : undefined;
+const exitCodeOf = (error: PlanFailure): number => {
+	const code = Runtime.errorExitCode in error ? error[Runtime.errorExitCode] : undefined;
 	return typeof code === "number" ? code : 3;
 };
 
-/** Maps a loader failure onto its refusal reason by tag; anything not named is `unreadable`. */
-const reasonOf = (error: unknown): VerifyRefusalReason => {
-	const tag = typeof error === "object" && error !== null ? (error as { readonly _tag?: unknown })._tag : undefined;
-	return tag === "HumanActorNotAllowedError"
-		? "actor-not-allowed"
-		: tag === "HumanActorUnresolvedError" || tag === "ActorConfigInvalidError"
-			? "no-identity"
-			: "unreadable";
+/** Maps a loader failure onto its refusal reason by tag; a tag the compiler no longer finds is a compile error. */
+const reasonOf = (error: PlanFailure): VerifyRefusalReason => {
+	switch (error._tag) {
+		case "HumanActorNotAllowedError":
+			return "actor-not-allowed";
+		case "HumanActorUnresolvedError":
+		case "ActorConfigInvalidError":
+			return "no-identity";
+		default:
+			return "unreadable";
+	}
 };
 
-const messageOf = (error: unknown): string => plainLine(error instanceof Error ? error.message : String(error));
+const messageOf = (error: PlanFailure | BundleReadOnlyError): string => untrustedLine(error.message);
 
 /** The rows a bundle offers, or just who the user is there when no candidates were asked for. */
 const rowsOf = (options: PlanVerifySetOptions, entry: BundleEntry, now: DateTime.Utc) => {
@@ -127,7 +139,7 @@ const rowsOf = (options: PlanVerifySetOptions, entry: BundleEntry, now: DateTime
 const refused = (
 	entry: BundleEntry,
 	reason: VerifyRefusalReason,
-	error: unknown,
+	error: PlanFailure | BundleReadOnlyError,
 	exitCode: number,
 	pending?: number,
 ): VerifyBundlePlan => ({
