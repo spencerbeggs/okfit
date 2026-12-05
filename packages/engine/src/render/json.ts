@@ -83,12 +83,16 @@ export type JsonSummary = typeof JsonSummary.Type;
 const FixesBody = {
 	applied: Schema.Array(
 		Schema.Struct({
+			/** The bundle the file is in; set only on the top-level keys of a run over several bundles. */
+			bundle: Schema.optionalKey(Schema.String),
 			path: Schema.String,
 			fixes: Schema.Array(FixKind),
 		}),
 	),
 	refused: Schema.Array(
 		Schema.Struct({
+			/** The bundle the file is in; set only on the top-level keys of a run over several bundles. */
+			bundle: Schema.optionalKey(Schema.String),
 			file: Schema.String,
 			code: Schema.Literals([
 				"okf-version-undeclared",
@@ -110,15 +114,32 @@ const FixesBody = {
  * refused with its reason, the ids whose integrity drifted, and whether nothing was written (`dry_run`).
  *
  * @remarks
- * A run that fixed several bundles carries the same four keys as the concatenation over the bundles that were fixed
- * (a path is relative to its own bundle), and `by_bundle`: one entry per fixed bundle, in set order, with that bundle's
- * own four keys. A run over one bundle has no `by_bundle`.
+ * A run that covered several bundles also carries `by_bundle`: one entry per bundle the run covered for fixing (a
+ * bundle with no edit has one too), in set order, each with that bundle's own four keys. `by_bundle` is authoritative:
+ * the top-level `applied` and `refused` are the concatenation over the bundles that were fixed, each item naming its
+ * `bundle` (a path is relative to that bundle), and the top-level `drifts` is empty (an id is bare, so only an entry's
+ * own `drifts` says which bundle it is in). An entry carries `failed` when the bundle's write failed (`message` is one
+ * clean line, `exit_code` the code that failure exits with, `written` the files already written, which nothing rolls
+ * back), or `skipped: "read-only"` when the run left a read-only bundle alone. The envelope's own `exit_code` stays the
+ * report's `0 | 1 | 2`; the process exit is the highest code of any bundle. A run over one bundle has no `by_bundle` and
+ * its items have no `bundle`.
  *
  * @public
  */
 export const JsonFixes = Schema.Struct({
 	...FixesBody,
-	by_bundle: Schema.optionalKey(Schema.Array(Schema.Struct({ bundle: Schema.String, ...FixesBody }))),
+	by_bundle: Schema.optionalKey(
+		Schema.Array(
+			Schema.Struct({
+				bundle: Schema.String,
+				...FixesBody,
+				failed: Schema.optionalKey(
+					Schema.Struct({ message: Schema.String, exit_code: Schema.Number, written: Schema.Array(Schema.String) }),
+				),
+				skipped: Schema.optionalKey(Schema.Literal("read-only")),
+			}),
+		),
+	),
 });
 /** @public */
 export type JsonFixes = typeof JsonFixes.Type;
