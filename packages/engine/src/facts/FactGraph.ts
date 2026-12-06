@@ -51,7 +51,10 @@ export type Compute<A> = (read: Read) => A;
  * @internal
  */
 export interface NodeOptions<A> {
-	/** Replaces `Equal.equals` as the test that a new value is the old one. */
+	/**
+	 * Replaces `Equal.equals` as the test that a new value is the old one. It must not throw: a throw is counted as
+	 * "not equal", so the new value propagates and the cutoff for that step is lost, and the error itself is dropped.
+	 */
 	readonly equals?: (previous: A, next: A) => boolean;
 }
 
@@ -85,6 +88,10 @@ export interface Family<A> {
 	readonly get: (key: string) => Fact<A>;
 	/** Drops the fact for `key`. `false` when there was none. */
 	readonly remove: (key: string) => boolean;
+	/**
+	 * The keys of the members held now. Refused inside a compute (`get-inside-compute`): it reads without recording a
+	 * dependency, so the fact would be memoized stale. Membership a fact needs must come from a source.
+	 */
 	readonly keys: () => ReadonlyArray<string>;
 }
 
@@ -120,16 +127,33 @@ export interface FactGraph {
 	 * outside any compute, so a throw escapes `family.get` raw instead of becoming a failure value.
 	 */
 	readonly family: <A>(name: string, build: (key: string) => Compute<A>, options?: NodeOptions<A>) => Family<A>;
+	/**
+	 * Applies the changes in one batch. A commit never throws because a compute or an `equals` did. A fact that closed
+	 * a cycle has no dependency on the fact it tried to read, so once the batch has settled each such fact is
+	 * evaluated again, reading the now-memoized target and recording the missing dependency: a later change to
+	 * anything the loop read then recovers it. The closing fact can therefore appear twice in `recomputed`.
+	 */
 	readonly commit: (changes: ReadonlyArray<Change>) => CommitResult;
 	/**
 	 * The fact's value, computed on first use. A compute that threw, a failed dependency (the root failure, not a new
 	 * one) and a cycle all arrive as the `Failure` side of the result. A usage error is thrown outside a compute;
 	 * called from inside one it is recorded as that fact's failure instead.
+	 *
+	 * A fact that closed a cycle is evaluated a second time before `get` returns (see `commit`), so it appears twice in
+	 * the run log of the read that found the loop.
 	 */
 	readonly get: <A>(fact: Fact<A>) => Result.Result<A, FactFailure>;
+	/**
+	 * A source's current value. Refused inside a compute (`get-inside-compute`): it reads without recording a
+	 * dependency, so the fact would be memoized stale. Read the source through `read` there.
+	 */
 	readonly current: <A>(source: Source<A>) => A;
+	/** A source's revision. Refused inside a compute (`get-inside-compute`), for the same reason as `current`. */
 	readonly revision: (source: Source<unknown>) => number;
-	/** Facts computed outside a commit (a first `get`) since the last call; clears them. */
+	/**
+	 * Facts computed outside a commit (a first `get`) since the last call; clears them. Refused inside a compute
+	 * (`get-inside-compute`): it would swap out the buffer of a commit that is running.
+	 */
 	readonly takeLog: () => ReadonlyArray<Recomputed>;
 	/**
 	 * The live graph as an Effect `Graph`, for inspection and Mermaid output: every declared source, and every fact
@@ -138,6 +162,7 @@ export interface FactGraph {
 	 * removed with `family.remove` can still appear until the registry's next scheduler turn.
 	 */
 	readonly snapshot: () => Graph.DirectedGraph<SnapshotNode, "feeds">;
+	/** Releases the registry. Refused inside a compute and inside a running commit (`nested-commit`). */
 	readonly dispose: () => void;
 }
 
@@ -166,8 +191,19 @@ export const set = <A>(source: Source<A>, value: A): Change => ({ source, value 
 
 const defaultEquals: Equals = (previous, next) => Equal.equals(previous, next);
 
-/** A node's own equality, or `Equal.equals`, with `A` erased the way the atoms hold it. */
-const equalsOf = <A>(options: NodeOptions<A> | undefined): Equals => (options?.equals ?? defaultEquals) as Equals;
+/**
+ * A node's own equality, or `Equal.equals`, with `A` erased the way the atoms hold it. A throw counts as "not equal":
+ * upstream marks a node valid before it compares, so a comparison that threw would leave the old value in place.
+ */
+const equalsOf =
+	<A>(options: NodeOptions<A> | undefined): Equals =>
+	(previous, next) => {
+		try {
+			return ((options?.equals ?? defaultEquals) as Equals)(previous, next);
+		} catch {
+			return false;
+		}
+	};
 
 /** Two successes compare by the fact's equality, two failures only when they are the same object. */
 const resultEquals =
@@ -214,6 +250,10 @@ export const make = (): FactGraph => {
 	let buffer: Array<Recomputed> = [];
 	let disposed = false;
 
+	/** The facts that closed a cycle since the last settle: they hold no dependency on the fact they tried to read. */
+	const closers = new Set<FactRecord>();
+	let settling = false;
+
 	// Annotated, not inferred: TypeScript narrows after a call only when the callee's type is written out.
 	const usage: (reason: UsageReason, detail: string) => never = (reason, detail) => {
 		const error = new FactGraphUsageError({ reason, detail });
@@ -225,6 +265,11 @@ export const make = (): FactGraph => {
 	};
 	const live = (): void => {
 		if (disposed) usage("disposed", "the graph was disposed");
+	};
+	/** Refuses a call that reads without recording a dependency, or swaps a commit's buffer, inside a compute. */
+	const outsideCompute = (call: string, why: string): void => {
+		if (computing.length > 0)
+			usage("get-inside-compute", `${call} was called inside a fact's compute function; ${why}`);
 	};
 	const claim = (name: string): void => {
 		live();
@@ -286,6 +331,8 @@ export const make = (): FactGraph => {
 					if (computingRecords.has(target)) {
 						const loop = computing.findIndex((entry) => entry.record === target);
 						const path = [...computing.slice(loop).map((entry) => entry.record.name), target.name];
+						// A fact that reads itself has nothing else to depend on, so it is never evaluated again.
+						if (target !== record && !settling) closers.add(record);
 						return fail(new FactFailure({ fact: name, key, cause: new FactCycle({ path }) }));
 					}
 					const held = get(target.atom);
@@ -312,6 +359,29 @@ export const make = (): FactGraph => {
 		return { record, handle };
 	};
 
+	/**
+	 * Once the outermost read or commit has unwound, evaluates again each fact that closed a cycle. The loop's other
+	 * facts are memoized by then, so the closer now reads its target through the registry and records the dependency
+	 * it could not record while the target was still computing. A change to anything the loop read then reaches the
+	 * closer through its target, and the loop recovers when it is broken. The refresh runs inside one `Atom.batch`: a
+	 * closer that comes out equal (the loop still exists) then leaves its dependents alone, where a refresh outside a
+	 * batch would invalidate them. A closer found while settling is dropped, so a loop that still exists settles once
+	 * and never retries.
+	 */
+	const settle = (): void => {
+		if (settling || computing.length > 0 || closers.size === 0) return;
+		const pending = [...closers];
+		closers.clear();
+		settling = true;
+		try {
+			Atom.batch(() => {
+				for (const record of pending) registry.refresh(record.atom);
+			});
+		} finally {
+			settling = false;
+		}
+	};
+
 	const fact = <A>(name: string, compute: Compute<A>, options?: NodeOptions<A>): Fact<A> => {
 		claim(name);
 		return build(name, undefined, compute, options, true).handle;
@@ -332,6 +402,7 @@ export const make = (): FactGraph => {
 				const entry = { handle, release: () => {} };
 				members.set(key, entry);
 				entry.release = registry.mount(record.atom);
+				settle();
 				return handle;
 			},
 			remove: (key) => {
@@ -345,6 +416,7 @@ export const make = (): FactGraph => {
 			},
 			keys: () => {
 				live();
+				outsideCompute("keys", "membership a fact needs must come from a source");
 				return [...members.keys()];
 			},
 		};
@@ -372,6 +444,7 @@ export const make = (): FactGraph => {
 					changed.push(record.name);
 				}
 			});
+			settle();
 			return { changed, recomputed: buffer };
 		} finally {
 			committing = false;
@@ -384,6 +457,9 @@ export const make = (): FactGraph => {
 		if (computing.length > 0) usage("get-inside-compute", "get was called inside a fact's compute function; use read");
 		const record = recordOf(node);
 		if (record.kind !== "fact") usage("foreign-node", `"${record.name}" is not a fact`);
+		registry.get(record.atom);
+		// Settled before the value is returned, so a closer's second evaluation is what the caller sees.
+		settle();
 		return registry.get(record.atom) as Result.Result<A, FactFailure>;
 	};
 
@@ -406,21 +482,26 @@ export const make = (): FactGraph => {
 		get,
 		current: <A>(node: Source<A>): A => {
 			live();
+			outsideCompute("current", "read the source through read");
 			return registry.get(sourceOf(node).atom) as A;
 		},
 		revision: (node) => {
 			live();
+			outsideCompute("revision", "a revision read inside a compute records no dependency");
 			return sourceOf(node).revision;
 		},
 		snapshot,
 		takeLog: () => {
 			live();
+			outsideCompute("takeLog", "it would swap out the buffer of a running commit");
 			const out = buffer;
 			buffer = [];
 			return out;
 		},
 		dispose: () => {
 			if (disposed) return;
+			if (committing) usage("nested-commit", "dispose was called while a commit was running");
+			if (computing.length > 0) usage("nested-commit", "dispose was called inside a fact's compute function");
 			disposed = true;
 			registry.dispose();
 		},

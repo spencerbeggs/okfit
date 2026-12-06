@@ -176,6 +176,102 @@ describe("FactGraph failures, cycles and usage guards", () => {
 		assert.strictEqual(failureUsageReason(failed(g.get(crossReader))), "get-inside-compute");
 	});
 
+	/** Runs `use` inside a compute that swallows what it throws: the fact must still fail with the usage reason. */
+	const guardedInside = (use: (g: FactGraph.FactGraph, s: FactGraph.Source<number>) => unknown): string => {
+		const g = FactGraph.make();
+		const s = g.source("s", 1);
+		const f = g.fact("f", () => {
+			try {
+				use(g, s);
+			} catch {
+				// swallowed on purpose
+			}
+			return 0;
+		});
+		return failureUsageReason(failed(g.get(f)));
+	};
+
+	it("current is refused inside a compute and works outside one", () => {
+		assert.strictEqual(
+			guardedInside((g, s) => g.current(s)),
+			"get-inside-compute",
+		);
+		const g = FactGraph.make();
+		const s = g.source("s", 7);
+		assert.strictEqual(g.current(s), 7);
+	});
+
+	it("revision is refused inside a compute and works outside one", () => {
+		assert.strictEqual(
+			guardedInside((g, s) => g.revision(s)),
+			"get-inside-compute",
+		);
+		const g = FactGraph.make();
+		const s = g.source("s", 7);
+		assert.strictEqual(g.revision(s), 0);
+	});
+
+	it("family.keys is refused inside a compute and works outside one", () => {
+		const g = FactGraph.make();
+		const fam = g.family("fam", () => () => 1);
+		fam.get("k");
+		const f = g.fact("f", () => {
+			try {
+				fam.keys();
+			} catch {
+				// swallowed on purpose
+			}
+			return 0;
+		});
+		assert.strictEqual(failureUsageReason(failed(g.get(f))), "get-inside-compute");
+		assert.deepStrictEqual(fam.keys(), ["k"]);
+	});
+
+	it("takeLog is refused inside a compute, so a running commit keeps its run log", () => {
+		assert.strictEqual(
+			guardedInside((g) => g.takeLog()),
+			"get-inside-compute",
+		);
+		const g = FactGraph.make();
+		const s = g.source("s", 1);
+		const f = g.fact("f", (read) => {
+			const value = read(s);
+			if (value > 1) {
+				try {
+					g.takeLog();
+				} catch {
+					// swallowed on purpose
+				}
+			}
+			return value;
+		});
+		assert.strictEqual(ok(g.get(f)), 1);
+		assert.deepStrictEqual(g.takeLog(), [{ name: "f", key: undefined }]);
+		const result = g.commit([FactGraph.set(s, 2)]);
+		assert.deepStrictEqual(result.recomputed, [{ name: "f", key: undefined }]);
+		assert.strictEqual(failureUsageReason(failed(g.get(f))), "get-inside-compute");
+	});
+
+	it("dispose is refused inside a compute and inside a running commit", () => {
+		assert.strictEqual(
+			guardedInside((g) => g.dispose()),
+			"nested-commit",
+		);
+		const g = FactGraph.make();
+		let reason = "none";
+		const s = g.source<number>("s", 1, {
+			equals: () => {
+				// A user callback that runs inside the commit.
+				reason = usageReason(() => g.dispose());
+				return false;
+			},
+		});
+		g.commit([FactGraph.set(s, 2)]);
+		assert.strictEqual(reason, "nested-commit");
+		// Not disposed: the graph still answers.
+		assert.strictEqual(g.current(s), 2);
+	});
+
 	it("a commit to another graph from inside a compute is refused", () => {
 		const g1 = FactGraph.make();
 		const g2 = FactGraph.make();

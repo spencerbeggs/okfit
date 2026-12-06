@@ -132,6 +132,93 @@ describe("effect/reactivity pins", () => {
 		assert.isFalse(registry.getNodes().has(member));
 	});
 
+	it("pin: mounting an atom computes it at once", () => {
+		const registry = makeRegistry();
+		let runs = 0;
+		const member = Atom.readable(() => {
+			runs++;
+			return runs;
+		});
+		// The control: an atom that is only declared computes nothing.
+		assert.strictEqual(runs, 0);
+		registry.mount(member);
+		assert.strictEqual(runs, 1);
+	});
+
+	it("pin: refresh inside Atom.batch rebuilds a keepAlive atom and an equal result leaves its dependents alone", () => {
+		const registry = makeRegistry();
+		let runs = 0;
+		let dependent = 0;
+		const refreshed = Atom.keepAlive(
+			Atom.withEquality(Equal.equals)(
+				Atom.readable(() => {
+					runs++;
+					return { constant: true };
+				}),
+			),
+		);
+		const reader = Atom.keepAlive(
+			Atom.readable((get) => {
+				dependent++;
+				return get(refreshed).constant;
+			}),
+		);
+		assert.isTrue(registry.get(reader));
+		assert.deepStrictEqual([runs, dependent], [1, 1]);
+		Atom.batch(() => registry.refresh(refreshed));
+		assert.deepStrictEqual([runs, dependent], [2, 1]);
+		assert.isTrue(registry.get(reader));
+		assert.deepStrictEqual([runs, dependent], [2, 1]);
+	});
+
+	it("pin: refresh outside Atom.batch also invalidates the dependents of the refreshed atom", () => {
+		const registry = makeRegistry();
+		let runs = 0;
+		let dependent = 0;
+		const refreshed = Atom.keepAlive(
+			Atom.withEquality(Equal.equals)(
+				Atom.readable(() => {
+					runs++;
+					return { constant: true };
+				}),
+			),
+		);
+		const reader = Atom.keepAlive(
+			Atom.readable((get) => {
+				dependent++;
+				return get(refreshed).constant;
+			}),
+		);
+		registry.get(reader);
+		registry.refresh(refreshed);
+		// The dependent is stale whether or not the refreshed value will turn out equal: that is why the fact graph
+		// refreshes a cycle's closing fact only inside a batch.
+		registry.get(reader);
+		assert.deepStrictEqual([runs, dependent], [2, 2]);
+	});
+
+	it("pin: an atom that reads a parent for the first time on a refresh is rebuilt when that parent changes", () => {
+		const registry = makeRegistry();
+		const parent = Atom.keepAlive(writableAtom(1));
+		let readsParent = false;
+		let runs = 0;
+		const late = Atom.keepAlive(
+			Atom.readable((get) => {
+				runs++;
+				return readsParent ? get(parent) : 0;
+			}),
+		);
+		assert.strictEqual(registry.get(late), 0);
+		// Control: before the refresh the atom reads nothing, so a change of the parent does not reach it.
+		Atom.batch(() => registry.set(parent, 2));
+		assert.deepStrictEqual([registry.get(late), runs], [0, 1]);
+		readsParent = true;
+		Atom.batch(() => registry.refresh(late));
+		assert.deepStrictEqual([registry.get(late), runs], [2, 2]);
+		Atom.batch(() => registry.set(parent, 3));
+		assert.deepStrictEqual([registry.get(late), runs], [3, 3]);
+	});
+
 	it("pin: a keepAlive writable holds a written value across a scheduler turn", async () => {
 		const registry = makeRegistry();
 		const held = Atom.keepAlive(writableAtom(1));

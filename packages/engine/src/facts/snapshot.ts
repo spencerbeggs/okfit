@@ -29,7 +29,6 @@ export const buildSnapshot = (
 		const indices = new Map<object, Graph.NodeIndex>();
 		const known: Array<{ readonly from: Graph.NodeIndex; readonly node: AtomRegistry.Node<unknown> }> = [];
 		for (const node of nodes) {
-			if (indices.has(node.atom)) continue;
 			const data = lookup(node.atom);
 			if (data === undefined) continue;
 			const from = Graph.addNode(mutable, data);

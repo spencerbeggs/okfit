@@ -77,6 +77,48 @@ describe("FactGraph", () => {
 		assert.strictEqual(g.revision(s), 1);
 	});
 
+	it("a source whose equality throws still commits: the throw counts as not equal", () => {
+		const g = FactGraph.make();
+		const s = g.source("s", 1, {
+			equals: () => {
+				throw new Error("equals blew up");
+			},
+		});
+		const f = g.fact("f", (read) => read(s) * 2);
+		assert.strictEqual(ok(g.get(f)), 2);
+		g.takeLog();
+		const result = g.commit([FactGraph.set(s, 5)]);
+		assert.deepStrictEqual(result, { changed: ["s"], recomputed: [{ name: "f", key: undefined }] });
+		assert.strictEqual(g.revision(s), 1);
+		assert.strictEqual(g.current(s), 5);
+		assert.strictEqual(ok(g.get(f)), 10);
+	});
+
+	it("a fact whose equality throws recomputes its dependents with the new value and leaves other graphs alone", () => {
+		const g = FactGraph.make();
+		const s = g.source("s", 1);
+		const f1 = g.fact("f1", (read) => ({ value: read(s) }), {
+			equals: () => {
+				throw new Error("equals blew up");
+			},
+		});
+		const f2 = g.fact("f2", (read) => read(f1).value + 1);
+		assert.strictEqual(ok(g.get(f2)), 2);
+		g.takeLog();
+		const other = FactGraph.make();
+		const t = other.source("t", 1);
+		const otherFact = other.fact("f", (read) => read(t));
+		assert.strictEqual(ok(other.get(otherFact)), 1);
+		const result = g.commit([FactGraph.set(s, 4)]);
+		assert.deepStrictEqual(result.recomputed, [
+			{ name: "f1", key: undefined },
+			{ name: "f2", key: undefined },
+		]);
+		assert.strictEqual(ok(g.get(f2)), 5);
+		assert.deepStrictEqual(other.commit([FactGraph.set(t, 2)]).changed, ["t"]);
+		assert.strictEqual(ok(other.get(otherFact)), 2);
+	});
+
 	it("a fact stops depending on what it no longer reads", () => {
 		const g = FactGraph.make();
 		const flag = g.source("flag", true);
