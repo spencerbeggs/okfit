@@ -71,6 +71,20 @@ export interface Recomputed {
 	readonly key: string | undefined;
 }
 
+/**
+ * Facts of one shape, one per key, each created on first use and removed explicitly.
+ *
+ * @internal
+ */
+export interface Family<A> {
+	readonly name: string;
+	/** The fact for `key`, created on first use. Its `name` is the family's and its `key` is `key`. */
+	readonly get: (key: string) => Fact<A>;
+	/** Drops the fact for `key`. `false` when there was none. */
+	readonly remove: (key: string) => boolean;
+	readonly keys: () => ReadonlyArray<string>;
+}
+
 /** The change `set` builds: the opaque {@link Change} plus the value it carries. */
 interface ValuedChange extends Change {
 	readonly value: unknown;
@@ -96,6 +110,7 @@ export interface CommitResult {
 export interface FactGraph {
 	readonly source: <A>(name: string, initial: A, options?: NodeOptions<A>) => Source<A>;
 	readonly fact: <A>(name: string, compute: Compute<A>, options?: NodeOptions<A>) => Fact<A>;
+	readonly family: <A>(name: string, build: (key: string) => Compute<A>, options?: NodeOptions<A>) => Family<A>;
 	readonly commit: (changes: ReadonlyArray<Change>) => CommitResult;
 	readonly get: <A>(fact: Fact<A>) => Result.Result<A, FactFailure>;
 	readonly current: <A>(source: Source<A>) => A;
@@ -210,48 +225,92 @@ export const make = (): FactGraph => {
 		return handle;
 	};
 
-	const fact = <A>(name: string, compute: Compute<A>, options?: NodeOptions<A>): Fact<A> => {
-		claim(name);
-		const key = undefined;
+	/**
+	 * Builds the atom and handle of one fact: a plain fact (`keepAlive`, no key) or one member of a family (not kept
+	 * alive: the family decides how long it lives).
+	 */
+	const build = <A>(
+		name: string,
+		key: string | undefined,
+		compute: Compute<A>,
+		options: NodeOptions<A> | undefined,
+		keepAlive: boolean,
+	): { readonly record: FactRecord; readonly handle: Fact<A> } => {
 		const equals = (options?.equals ?? defaultEquals) as (previous: unknown, next: unknown) => boolean;
-		const atom = Atom.keepAlive(
-			Atom.withEquality(resultEquals(equals))(
-				Atom.readable((get): Result.Result<unknown, FactFailure> => {
-					const frame: Frame = { record, key, failure: undefined };
-					// Recorded on the frame as well as thrown: a compute that catches the throw is failed all the same.
-					const fail = (failure: FactFailure): never => {
-						frame.failure ??= failure;
-						throw failure;
-					};
-					const read = ((node) => {
-						const target = recordOf(node);
-						if (target.kind === "source") return get(target.atom);
-						const loop = computing.findIndex((entry) => entry.record === target);
-						if (loop >= 0) {
-							const path = [...computing.slice(loop).map((entry) => entry.record.name), target.name];
-							return fail(new FactFailure({ fact: name, key, cause: new FactCycle({ path }) }));
-						}
-						const held = get(target.atom);
-						if (held._tag === "Failure") return fail(held.failure);
-						return held.success;
-					}) as Read;
-					buffer.push({ name, key });
-					computing.push(frame);
-					try {
-						const value = compute(read);
-						return frame.failure === undefined ? Result.succeed(value) : Result.fail(frame.failure);
-					} catch (error) {
-						return Result.fail(frame.failure ?? new FactFailure({ fact: name, key, cause: error }));
-					} finally {
-						computing.pop();
+		const readable = Atom.withEquality(resultEquals(equals))(
+			Atom.readable((get): Result.Result<unknown, FactFailure> => {
+				const frame: Frame = { record, key, failure: undefined };
+				// Recorded on the frame as well as thrown: a compute that catches the throw is failed all the same.
+				const fail = (failure: FactFailure): never => {
+					frame.failure ??= failure;
+					throw failure;
+				};
+				const read = ((node) => {
+					const target = recordOf(node);
+					if (target.kind === "source") return get(target.atom);
+					const loop = computing.findIndex((entry) => entry.record === target);
+					if (loop >= 0) {
+						const path = [...computing.slice(loop).map((entry) => entry.record.name), target.name];
+						return fail(new FactFailure({ fact: name, key, cause: new FactCycle({ path }) }));
 					}
-				}),
-			),
+					const held = get(target.atom);
+					if (held._tag === "Failure") return fail(held.failure);
+					return held.success;
+				}) as Read;
+				buffer.push({ name, key });
+				computing.push(frame);
+				try {
+					const value = compute(read);
+					return frame.failure === undefined ? Result.succeed(value) : Result.fail(frame.failure);
+				} catch (error) {
+					return Result.fail(frame.failure ?? new FactFailure({ fact: name, key, cause: error }));
+				} finally {
+					computing.pop();
+				}
+			}),
 		);
-		const record: FactRecord = { kind: "fact", name, atom };
+		const record: FactRecord = { kind: "fact", name, atom: keepAlive ? Atom.keepAlive(readable) : readable };
 		const handle: Fact<A> = { kind: "fact", name, key };
 		records.set(handle, record);
-		return handle;
+		return { record, handle };
+	};
+
+	const fact = <A>(name: string, compute: Compute<A>, options?: NodeOptions<A>): Fact<A> => {
+		claim(name);
+		return build(name, undefined, compute, options, true).handle;
+	};
+
+	const family = <A>(name: string, member: (key: string) => Compute<A>, options?: NodeOptions<A>): Family<A> => {
+		claim(name);
+		// The family's own hold on each member: `mount` keeps the node, and so its value, until `release` runs.
+		const members = new Map<string, { readonly handle: Fact<A>; release: () => void }>();
+		return {
+			name,
+			get: (key) => {
+				live();
+				const held = members.get(key);
+				if (held !== undefined) return held.handle;
+				const { record, handle } = build(name, key, member(key), options, false);
+				// Registered before `mount`: mounting computes the member, and a compute that asks for its own key finds it.
+				const entry = { handle, release: () => {} };
+				members.set(key, entry);
+				entry.release = registry.mount(record.atom);
+				return handle;
+			},
+			remove: (key) => {
+				live();
+				if (computing.length > 0) usage("nested-commit", "remove was called inside a fact's compute function");
+				const held = members.get(key);
+				if (held === undefined) return false;
+				members.delete(key);
+				held.release();
+				return true;
+			},
+			keys: () => {
+				live();
+				return [...members.keys()];
+			},
+		};
 	};
 
 	const commit = (changes: ReadonlyArray<Change>): CommitResult => {
@@ -294,6 +353,7 @@ export const make = (): FactGraph => {
 	return {
 		source,
 		fact,
+		family,
 		commit,
 		get,
 		current: <A>(node: Source<A>): A => {

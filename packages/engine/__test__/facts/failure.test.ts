@@ -192,10 +192,15 @@ describe("FactGraph failures, cycles and usage guards", () => {
 		const g = FactGraph.make();
 		const s = g.source("s", 1);
 		const f = g.fact("f", (read) => read(s));
+		const fam = g.family("fam", () => () => 1);
 		g.dispose();
 		const calls: ReadonlyArray<() => unknown> = [
 			() => g.source("t", 1),
 			() => g.fact("u", () => 1),
+			() => g.family("v", () => () => 1),
+			() => fam.get("k"),
+			() => fam.remove("k"),
+			() => fam.keys(),
 			() => g.commit([]),
 			() => g.get(f),
 			() => g.current(s),
