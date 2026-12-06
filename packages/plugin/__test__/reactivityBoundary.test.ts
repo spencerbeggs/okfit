@@ -1,12 +1,13 @@
-import { existsSync, readdirSync } from "node:fs";
-import { join, relative, resolve } from "node:path";
+import { existsSync } from "node:fs";
+import { join, relative } from "node:path";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
+import { findWorkspaceRootSync, getWorkspacePackagesSync } from "@effected/workspaces";
+import { nodeSyncOps } from "@effected/workspaces/node-sync";
 import { SourceBoundary } from "@effected/workspaces/testing";
 import { Effect } from "effect";
 
-const PACKAGES = resolve(import.meta.dirname, "..", "..");
-const WORKSPACE = resolve(PACKAGES, "..");
+const WORKSPACE = findWorkspaceRootSync(import.meta.dirname, nodeSyncOps) ?? assert.fail("no workspace root found");
 
 /** `effect/reactivity` is the fact graph's own business: no other `src/` in the workspace may import it. */
 const REACTIVITY_RULE = { forbidImports: ["effect/reactivity"] };
@@ -14,27 +15,53 @@ const REACTIVITY_RULE = { forbidImports: ["effect/reactivity"] };
 /** The two files of the fact graph that may import it, relative to the engine's `src`. */
 const WAIVED = ["facts/FactGraph.ts", "facts/snapshot.ts"];
 
-/** The `src` root of every workspace package that ships one: each `packages/*` and the agent plugin's own `plugin/`. */
-const srcRoots = (): ReadonlyArray<string> =>
-	[
-		...readdirSync(PACKAGES, { withFileTypes: true })
-			.filter((e) => e.isDirectory())
-			.map((e) => join(PACKAGES, e.name)),
-		join(WORKSPACE, "plugin"),
-	]
-		.map((dir) => join(dir, "src"))
-		.filter((dir) => existsSync(dir));
+/**
+ * The one member left out on purpose: `scratchpad` is the ghost probe workspace (`scratchpad/CLAUDE.md`), where
+ * `effect/reactivity` experiments are allowed.
+ */
+const GHOST = ["scratchpad"];
+
+/** Members with no `src/` to scan, besides the root and the ghost: the documentation site (`website`) is all pages. */
+const WITHOUT_SRC = ["website"];
+
+/** The roots a scan must cover at minimum, relative to the workspace root. */
+const REQUIRED = ["packages/engine/src", "plugin/src", "vscode/src"];
+
+/** Every workspace member (read from the workspace's own `packages:` globs, root excluded) with its `src/` directory. */
+const members = () =>
+	getWorkspacePackagesSync(WORKSPACE, nodeSyncOps)
+		.filter((member) => !member.isRootWorkspace)
+		.map((member) => ({ path: member.relativePath, src: join(member.path, "src") }));
 
 describe("effect/reactivity is confined to the fact graph", () => {
 	it.effect("no src/ in the workspace imports effect/reactivity, except the two fact graph files", () =>
 		Effect.gen(function* () {
 			assert.deepStrictEqual(SourceBoundary.verifyFixtures(), []);
-			const roots = srcRoots();
-			const engineRoot = join(PACKAGES, "engine", "src");
-			// Non-vacuity: the engine's `src` must be among the roots, or the waiver below could match nothing and
-			// every other package could be skipped without a failure.
-			assert.isTrue(roots.includes(engineRoot), "expected packages/engine/src among the scanned roots");
-			assert.isAtLeast(roots.length, 6);
+			const all = members();
+			assert.deepStrictEqual(
+				all.filter((member) => GHOST.includes(member.path)).map((member) => member.path),
+				GHOST,
+				"the ghost workspace is no longer a member: drop it from GHOST",
+			);
+			// Every member is scanned unless it is the ghost workspace or one of the few with no `src/`; a new member
+			// without a `src/` fails here, so leaving it out is a decision made in this file.
+			assert.deepStrictEqual(
+				all.filter((member) => !GHOST.includes(member.path) && !existsSync(member.src)).map((member) => member.path),
+				WITHOUT_SRC,
+			);
+			const roots = all
+				.filter((member) => !GHOST.includes(member.path) && existsSync(member.src))
+				.map((member) => member.src);
+			// Non-vacuity: a member list that lost the engine, the plugin or the extension would otherwise pass by
+			// scanning less, and the waiver below could match nothing.
+			const covered = roots.map((root) => relative(WORKSPACE, root));
+			for (const required of REQUIRED) {
+				assert.isTrue(
+					covered.includes(required),
+					`expected ${required} among the scanned roots: ${covered.join(", ")}`,
+				);
+			}
+			const engineRoot = join(WORKSPACE, "packages/engine/src");
 			const scans = yield* Effect.forEach(roots, (root) =>
 				SourceBoundary.scan({
 					root,
