@@ -10,6 +10,8 @@ __test__/
   config/              # config/anchor.ts, config/layer.ts, config/resolve.ts
   context/             # context/run.ts
   external/            # external/ExternalReferences.ts
+  facts/               # facts/{FactGraph,failure,family,snapshot}.test.ts, facts/registryPins.test.ts (one pin per
+                        # upstream effect/reactivity behaviour the contract relies on), facts/scale.test.ts (counts, never time)
   init/                # init/scaffold.ts
   migrate/             # migrate/characterization.test.ts pins today's root-fallback reading and report sources
                         # migrate/{findings,fix}.test.ts: the report and the two safe fixes

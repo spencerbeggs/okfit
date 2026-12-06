@@ -9,10 +9,10 @@ tags:
   - architecture
 generated:
   by: okfit/claude-code
-  at: 2026-12-05T22:37:45Z
+  at: 2026-12-06T22:22:30Z
 x-okfit-integrity:
   generated:
-    body: d309f566dd70f212
+    body: da232e79e6dfc1b7
   verified:
     by: human:spencer
     at: 2026-12-05T23:43:50Z
@@ -599,6 +599,18 @@ see [Frontmatter splices are a shared engine surface for the CLI's verify
 and the language server's
 actions](../decisions/frontmatter-edits.md), which
 supersedes the CLI-private splice decision.
+
+## The fact graph
+
+`src/facts/` (`FactGraph.ts`, `snapshot.ts`, `errors.ts`) is a dependency
+graph of sources and memoized facts with early cutoff, families keyed by a
+string, a run log and a snapshot of the live graph as an Effect `Graph`. It is
+okfit's own contract over Effect's unstable `effect/reactivity`, internal to
+the package: `src/index.ts` exports nothing from it and no engine code uses it
+yet. Computes are synchronous, failures come back as `Result` values, and only
+this folder may import `effect/reactivity`. See [The fact graph is okfit's own
+contract over effect/reactivity](../decisions/fact-graph-on-effect-reactivity.md)
+for the fixed settings, the failure rules and the known edges.
 
 ## Process boundary
 
