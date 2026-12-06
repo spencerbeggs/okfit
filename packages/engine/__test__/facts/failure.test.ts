@@ -32,6 +32,50 @@ describe("FactGraph failures, cycles and usage guards", () => {
 		assert.strictEqual(reached, false);
 	});
 
+	it("a compute that catches the failure of a fact it read still fails with the root failure", () => {
+		const g = FactGraph.make();
+		const bad = g.fact("bad", () => {
+			throw new Error("boom");
+		});
+		const dep = g.fact("dep", (read) => {
+			try {
+				read(bad);
+			} catch {
+				return 0;
+			}
+			return 1;
+		});
+		const failure = failed(g.get(dep));
+		assert.strictEqual(failure.fact, "bad");
+		assert.strictEqual(failure, failed(g.get(bad)));
+
+		const a: FactGraph.Fact<number> = g.fact("a", (read) => read(b));
+		const b: FactGraph.Fact<number> = g.fact("b", (read) => {
+			try {
+				return read(a);
+			} catch {
+				return 0;
+			}
+		});
+		assert.instanceOf(failed(g.get(a)).cause, FactCycle);
+		assert.instanceOf(failed(g.get(b)).cause, FactCycle);
+	});
+
+	it("a usage error that a compute catches still fails the fact", () => {
+		const g = FactGraph.make();
+		const s = g.source("s", 1);
+		const f = g.fact("f", () => {
+			try {
+				g.commit([FactGraph.set(s, 9)]);
+			} catch {
+				// swallowed on purpose
+			}
+			return 0;
+		});
+		assert.strictEqual(failureUsageReason(failed(g.get(f))), "nested-commit");
+		assert.strictEqual(g.current(s), 1);
+	});
+
 	it("an unrelated fact still reads", () => {
 		const g = FactGraph.make();
 		const s = g.source("s", 4);

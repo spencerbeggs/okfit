@@ -137,16 +137,21 @@ const resultEquals =
 		return next._tag === "Failure" && previous.failure === next.failure;
 	};
 
-/** Thrown by `read` of a failed fact, carrying the root failure the reading fact then serves as its own. Private. */
-class FailedRead {
-	constructor(readonly failure: FactFailure) {}
+/**
+ * One compute in progress. `failure` is the root failure the graph itself raised inside it (a failed dependency, a
+ * cycle, a usage error): the compute is failed with it even when its own code catches the throw.
+ */
+interface Frame {
+	readonly record: FactRecord;
+	readonly key: string | undefined;
+	failure: FactFailure | undefined;
 }
 
 // Module-level, shared by every graph: `Atom.batch` and a running compute are process-wide, so a fact on one graph
 // that reaches into another graph is caught too. Both are restored in `finally`, so a throw never poisons the process.
 let committing = false;
-/** The facts being computed, outermost first: the cycle path, and "a compute is running" for `get` and `commit`. */
-const computing: Array<FactRecord> = [];
+/** The computes in progress, outermost first: the cycle path, and "a compute is running" for `get` and `commit`. */
+const computing: Array<Frame> = [];
 
 /**
  * Makes an empty graph over its own registry.
@@ -161,7 +166,12 @@ export const make = (): FactGraph => {
 	let disposed = false;
 
 	const usage = (reason: UsageReason, detail: string): never => {
-		throw new FactGraphUsageError({ reason, detail });
+		const error = new FactGraphUsageError({ reason, detail });
+		const frame = computing[computing.length - 1];
+		if (frame !== undefined) {
+			frame.failure ??= new FactFailure({ fact: frame.record.name, key: frame.key, cause: error });
+		}
+		throw error;
 	};
 	const live = (): void => {
 		if (disposed) usage("disposed", "the graph was disposed");
@@ -207,25 +217,31 @@ export const make = (): FactGraph => {
 		const atom = Atom.keepAlive(
 			Atom.withEquality(resultEquals(equals))(
 				Atom.readable((get): Result.Result<unknown, FactFailure> => {
+					const frame: Frame = { record, key, failure: undefined };
+					// Recorded on the frame as well as thrown: a compute that catches the throw is failed all the same.
+					const fail = (failure: FactFailure): never => {
+						frame.failure ??= failure;
+						throw failure;
+					};
 					const read = ((node) => {
 						const target = recordOf(node);
 						if (target.kind === "source") return get(target.atom);
-						const loop = computing.indexOf(target);
+						const loop = computing.findIndex((entry) => entry.record === target);
 						if (loop >= 0) {
-							throw new FactCycle({ path: [...computing.slice(loop).map((entry) => entry.name), target.name] });
+							const path = [...computing.slice(loop).map((entry) => entry.record.name), target.name];
+							return fail(new FactFailure({ fact: name, key, cause: new FactCycle({ path }) }));
 						}
 						const held = get(target.atom);
-						if (held._tag === "Failure") throw new FailedRead(held.failure);
+						if (held._tag === "Failure") return fail(held.failure);
 						return held.success;
 					}) as Read;
 					buffer.push({ name, key });
-					computing.push(record);
+					computing.push(frame);
 					try {
-						return Result.succeed(compute(read));
+						const value = compute(read);
+						return frame.failure === undefined ? Result.succeed(value) : Result.fail(frame.failure);
 					} catch (error) {
-						return Result.fail(
-							error instanceof FailedRead ? error.failure : new FactFailure({ fact: name, key, cause: error }),
-						);
+						return Result.fail(frame.failure ?? new FactFailure({ fact: name, key, cause: error }));
 					} finally {
 						computing.pop();
 					}
