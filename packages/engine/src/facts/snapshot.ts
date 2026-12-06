@@ -27,17 +27,16 @@ export const buildSnapshot = (
 ): Graph.DirectedGraph<SnapshotNode, "feeds"> =>
 	Graph.directed<SnapshotNode, "feeds">((mutable) => {
 		const indices = new Map<object, Graph.NodeIndex>();
-		const known: Array<AtomRegistry.Node<unknown>> = [];
+		const known: Array<{ readonly from: Graph.NodeIndex; readonly node: AtomRegistry.Node<unknown> }> = [];
 		for (const node of nodes) {
 			if (indices.has(node.atom)) continue;
 			const data = lookup(node.atom);
 			if (data === undefined) continue;
-			indices.set(node.atom, Graph.addNode(mutable, data));
-			known.push(node);
+			const from = Graph.addNode(mutable, data);
+			indices.set(node.atom, from);
+			known.push({ from, node });
 		}
-		for (const node of known) {
-			const from = indices.get(node.atom);
-			if (from === undefined) continue;
+		for (const { from, node } of known) {
 			for (const child of node.children) {
 				const to = indices.get(child.atom);
 				if (to !== undefined) Graph.addEdge(mutable, from, to, "feeds");

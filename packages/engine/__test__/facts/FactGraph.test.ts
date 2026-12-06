@@ -1,8 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
 import * as FactGraph from "../../src/facts/FactGraph.js";
-import { ok, usageReason } from "../utils/factGraph.js";
-
-const macrotask = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
+import { macrotask, ok, usageReason } from "../utils/factGraph.js";
 
 describe("FactGraph", () => {
 	it("a fact recomputes when a source it read changes, and the commit says so", () => {

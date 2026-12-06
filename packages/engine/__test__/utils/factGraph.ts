@@ -1,13 +1,12 @@
 import { assert } from "@effect/vitest";
-import type { Result } from "effect";
-import { Graph } from "effect";
+import { Graph, Result } from "effect";
 import type { FactFailure } from "../../src/facts/errors.js";
 import { FactGraphUsageError } from "../../src/facts/errors.js";
 import type { SnapshotNode } from "../../src/facts/snapshot.js";
 
 /** Unwraps a fact read that must have succeeded; a failure fails the test with the failure's fact name and cause. */
 export const ok = <A>(result: Result.Result<A, FactFailure>): A => {
-	if (result._tag === "Failure") {
+	if (Result.isFailure(result)) {
 		assert.fail(`expected a success, got a failure of ${result.failure.fact}: ${String(result.failure.cause)}`);
 	}
 	return result.success;
@@ -15,11 +14,14 @@ export const ok = <A>(result: Result.Result<A, FactFailure>): A => {
 
 /** Unwraps a fact read that must have failed; a success fails the test. */
 export const failed = <A>(result: Result.Result<A, FactFailure>): FactFailure => {
-	if (result._tag === "Success") {
+	if (Result.isSuccess(result)) {
 		assert.fail(`expected a failure, got the success ${String(result.success)}`);
 	}
 	return result.failure;
 };
+
+/** One turn of the event loop, enough for the registry's own scheduler to drop what nothing holds. */
+export const macrotask = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
 
 /** The reason of the `FactGraphUsageError` that `run` throws; any other outcome fails the test. */
 export const usageReason = (run: () => unknown): string => {

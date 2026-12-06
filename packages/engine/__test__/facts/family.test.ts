@@ -1,9 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
 import { FactCycle } from "../../src/facts/errors.js";
 import * as FactGraph from "../../src/facts/FactGraph.js";
-import { failed, failureUsageReason, ok, usageReason } from "../utils/factGraph.js";
-
-const macrotask = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
+import { failed, failureUsageReason, macrotask, ok, usageReason } from "../utils/factGraph.js";
 
 const KEYS = ["a", "b", "c"] as const;
 

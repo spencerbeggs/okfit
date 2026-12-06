@@ -24,7 +24,10 @@ export class FactGraphUsageError extends Data.TaggedError("FactGraphUsageError")
  * @internal
  */
 export class FactFailure extends Data.TaggedError("FactFailure")<{
-	/** The fact whose compute threw: the root, not the fact that was asked for. */
+	/**
+	 * The fact whose compute threw: the root, not the fact that was asked for. For a cycle it is the fact that closed
+	 * the loop, which depends on where the read started. A family member is named by its family; `key` tells it apart.
+	 */
 	readonly fact: string;
 	readonly key: string | undefined;
 	/** What was thrown; for a cycle, a {@link FactCycle}. */
@@ -38,6 +41,9 @@ export class FactFailure extends Data.TaggedError("FactFailure")<{
  * @internal
  */
 export class FactCycle extends Data.TaggedError("FactCycle")<{
-	/** Fact names from the first repeated fact back to itself, e.g. `["a", "b", "a"]`. */
+	/**
+	 * Fact names from the first repeated fact back to itself, e.g. `["a", "b", "a"]`. A family member appears under
+	 * the family's name.
+	 */
 	readonly path: ReadonlyArray<string>;
 }> {}

@@ -3,6 +3,17 @@ import { FactCycle } from "../../src/facts/errors.js";
 import * as FactGraph from "../../src/facts/FactGraph.js";
 import { failed, failureUsageReason, ok, usageReason } from "../utils/factGraph.js";
 
+/** Another graph is untouched by a failure on `broken`: it computes, commits and recomputes, and `broken` still commits. */
+const assertGraphsIndependent = (broken: FactGraph.FactGraph): void => {
+	const b = FactGraph.make();
+	const t = b.source("t", 1);
+	const f = b.fact("f", (read) => read(t));
+	assert.strictEqual(ok(b.get(f)), 1);
+	assert.deepStrictEqual(b.commit([FactGraph.set(t, 2)]).changed, ["t"]);
+	assert.strictEqual(ok(b.get(f)), 2);
+	assert.deepStrictEqual(broken.commit([]), { changed: [], recomputed: [] });
+};
+
 describe("FactGraph failures, cycles and usage guards", () => {
 	it("a compute that throws is served as a failure that names the fact", () => {
 		const g = FactGraph.make();
@@ -74,6 +85,18 @@ describe("FactGraph failures, cycles and usage guards", () => {
 		});
 		assert.strictEqual(failureUsageReason(failed(g.get(f))), "nested-commit");
 		assert.strictEqual(g.current(s), 1);
+
+		// A second reason through the same recording line: a `get` the compute swallows.
+		const inner = g.fact("inner", (read) => read(s));
+		const peeking = g.fact("peeking", () => {
+			try {
+				g.get(inner);
+			} catch {
+				// swallowed on purpose
+			}
+			return 0;
+		});
+		assert.strictEqual(failureUsageReason(failed(g.get(peeking))), "get-inside-compute");
 	});
 
 	it("an unrelated fact still reads", () => {
@@ -220,13 +243,7 @@ describe("FactGraph failures, cycles and usage guards", () => {
 			throw new Error("boom");
 		});
 		failed(a.get(bad));
-		const b = FactGraph.make();
-		const t = b.source("t", 1);
-		const f = b.fact("f", (read) => read(t));
-		assert.strictEqual(ok(b.get(f)), 1);
-		assert.deepStrictEqual(b.commit([FactGraph.set(t, 2)]).changed, ["t"]);
-		assert.strictEqual(ok(b.get(f)), 2);
-		assert.deepStrictEqual(a.commit([]), { changed: [], recomputed: [] });
+		assertGraphsIndependent(a);
 	});
 
 	it("a cycle leaves another graph usable", () => {
@@ -234,12 +251,6 @@ describe("FactGraph failures, cycles and usage guards", () => {
 		const x: FactGraph.Fact<number> = a.fact("x", (read) => read(y));
 		const y: FactGraph.Fact<number> = a.fact("y", (read) => read(x));
 		failed(a.get(x));
-		const b = FactGraph.make();
-		const t = b.source("t", 1);
-		const f = b.fact("f", (read) => read(t));
-		assert.strictEqual(ok(b.get(f)), 1);
-		assert.deepStrictEqual(b.commit([FactGraph.set(t, 2)]).changed, ["t"]);
-		assert.strictEqual(ok(b.get(f)), 2);
-		assert.deepStrictEqual(a.commit([]), { changed: [], recomputed: [] });
+		assertGraphsIndependent(a);
 	});
 });

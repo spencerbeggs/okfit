@@ -88,6 +88,8 @@ export interface Family<A> {
 	readonly keys: () => ReadonlyArray<string>;
 }
 
+type Equals = (previous: unknown, next: unknown) => boolean;
+
 /** The change `set` builds: the opaque {@link Change} plus the value it carries. */
 interface ValuedChange extends Change {
 	readonly value: unknown;
@@ -113,8 +115,17 @@ export interface CommitResult {
 export interface FactGraph {
 	readonly source: <A>(name: string, initial: A, options?: NodeOptions<A>) => Source<A>;
 	readonly fact: <A>(name: string, compute: Compute<A>, options?: NodeOptions<A>) => Fact<A>;
+	/**
+	 * A family named `name`, whose member for each key is computed by `build(key)`. `build` must not throw: it runs
+	 * outside any compute, so a throw escapes `family.get` raw instead of becoming a failure value.
+	 */
 	readonly family: <A>(name: string, build: (key: string) => Compute<A>, options?: NodeOptions<A>) => Family<A>;
 	readonly commit: (changes: ReadonlyArray<Change>) => CommitResult;
+	/**
+	 * The fact's value, computed on first use. A compute that threw, a failed dependency (the root failure, not a new
+	 * one) and a cycle all arrive as the `Failure` side of the result. A usage error is thrown outside a compute;
+	 * called from inside one it is recorded as that fact's failure instead.
+	 */
 	readonly get: <A>(fact: Fact<A>) => Result.Result<A, FactFailure>;
 	readonly current: <A>(source: Source<A>) => A;
 	readonly revision: (source: Source<unknown>) => number;
@@ -123,7 +134,8 @@ export interface FactGraph {
 	/**
 	 * The live graph as an Effect `Graph`, for inspection and Mermaid output: every declared source, and every fact
 	 * (or family member) that has been computed and not yet dropped; an edge runs from what is read to the fact that
-	 * reads it. Read-only, and a copy: a later commit does not change a snapshot already taken.
+	 * reads it. Read-only, and a copy: a later commit does not change a snapshot already taken. A family member
+	 * removed with `family.remove` can still appear until the registry's next scheduler turn.
 	 */
 	readonly snapshot: () => Graph.DirectedGraph<SnapshotNode, "feeds">;
 	readonly dispose: () => void;
@@ -133,7 +145,7 @@ interface SourceRecord {
 	readonly kind: "source";
 	readonly name: string;
 	readonly atom: Atom.Writable<unknown, unknown>;
-	readonly equals: (previous: unknown, next: unknown) => boolean;
+	readonly equals: Equals;
 	revision: number;
 }
 
@@ -152,11 +164,14 @@ interface FactRecord {
  */
 export const set = <A>(source: Source<A>, value: A): Change => ({ source, value }) as ValuedChange;
 
-const defaultEquals = (previous: unknown, next: unknown): boolean => Equal.equals(previous, next);
+const defaultEquals: Equals = (previous, next) => Equal.equals(previous, next);
+
+/** A node's own equality, or `Equal.equals`, with `A` erased the way the atoms hold it. */
+const equalsOf = <A>(options: NodeOptions<A> | undefined): Equals => (options?.equals ?? defaultEquals) as Equals;
 
 /** Two successes compare by the fact's equality, two failures only when they are the same object. */
 const resultEquals =
-	(equals: (previous: unknown, next: unknown) => boolean) =>
+	(equals: Equals) =>
 	(previous: Result.Result<unknown, FactFailure>, next: Result.Result<unknown, FactFailure>): boolean => {
 		if (previous._tag === "Success") return next._tag === "Success" && equals(previous.success, next.success);
 		return next._tag === "Failure" && previous.failure === next.failure;
@@ -168,7 +183,6 @@ const resultEquals =
  */
 interface Frame {
 	readonly record: FactRecord;
-	readonly key: string | undefined;
 	failure: FactFailure | undefined;
 }
 
@@ -177,6 +191,8 @@ interface Frame {
 let committing = false;
 /** The computes in progress, outermost first: the cycle path, and "a compute is running" for `get` and `commit`. */
 const computing: Array<Frame> = [];
+/** The records of `computing`, kept in step with it: the constant-time test that a read closes a cycle. */
+const computingRecords = new Set<FactRecord>();
 
 /**
  * Makes an empty graph over its own registry.
@@ -186,17 +202,24 @@ const computing: Array<Frame> = [];
 export const make = (): FactGraph => {
 	const registry = AtomRegistry.make();
 	const names = new Set<string>();
+	/** The record of each handle this graph issued. Kept apart from `byAtom` so that a handle lookup never accepts an atom. */
 	const records = new WeakMap<object, SourceRecord | FactRecord>();
 	/** The record of each atom this graph declared, for the snapshot: a registry node whose atom is not here is not ours. */
 	const byAtom = new WeakMap<object, SourceRecord | FactRecord>();
+	/** The one place a node is entered in both maps, so a new kind of node cannot be left out of the snapshot. */
+	const register = (handle: object, record: SourceRecord | FactRecord): void => {
+		records.set(handle, record);
+		byAtom.set(record.atom, record);
+	};
 	let buffer: Array<Recomputed> = [];
 	let disposed = false;
 
-	const usage = (reason: UsageReason, detail: string): never => {
+	// Annotated, not inferred: TypeScript narrows after a call only when the callee's type is written out.
+	const usage: (reason: UsageReason, detail: string) => never = (reason, detail) => {
 		const error = new FactGraphUsageError({ reason, detail });
 		const frame = computing[computing.length - 1];
 		if (frame !== undefined) {
-			frame.failure ??= new FactFailure({ fact: frame.record.name, key: frame.key, cause: error });
+			frame.failure ??= new FactFailure({ fact: frame.record.name, key: frame.record.key, cause: error });
 		}
 		throw error;
 	};
@@ -211,17 +234,17 @@ export const make = (): FactGraph => {
 	const recordOf = (node: object): SourceRecord | FactRecord => {
 		const record = records.get(node);
 		if (record === undefined) usage("foreign-node", "the node was not declared on this graph");
-		return record as SourceRecord | FactRecord;
+		return record;
 	};
 	const sourceOf = (node: object): SourceRecord => {
 		const record = recordOf(node);
 		if (record.kind !== "source") usage("foreign-node", `"${record.name}" is not a source`);
-		return record as SourceRecord;
+		return record;
 	};
 
 	const source = <A>(name: string, initial: A, options?: NodeOptions<A>): Source<A> => {
 		claim(name);
-		const equals = (options?.equals ?? defaultEquals) as (previous: unknown, next: unknown) => boolean;
+		const equals = equalsOf(options);
 		// Not Atom.make: it reads a function value as a read function and an Effect as asynchronous.
 		const atom = Atom.keepAlive(
 			Atom.withEquality(equals)(
@@ -234,8 +257,7 @@ export const make = (): FactGraph => {
 		registry.get(atom);
 		const handle: Source<A> = { kind: "source", name };
 		const record: SourceRecord = { kind: "source", name, atom, equals, revision: 0 };
-		records.set(handle, record);
-		byAtom.set(atom, record);
+		register(handle, record);
 		return handle;
 	};
 
@@ -250,10 +272,9 @@ export const make = (): FactGraph => {
 		options: NodeOptions<A> | undefined,
 		keepAlive: boolean,
 	): { readonly record: FactRecord; readonly handle: Fact<A> } => {
-		const equals = (options?.equals ?? defaultEquals) as (previous: unknown, next: unknown) => boolean;
-		const readable = Atom.withEquality(resultEquals(equals))(
+		const readable = Atom.withEquality(resultEquals(equalsOf(options)))(
 			Atom.readable((get): Result.Result<unknown, FactFailure> => {
-				const frame: Frame = { record, key, failure: undefined };
+				const frame: Frame = { record, failure: undefined };
 				// Recorded on the frame as well as thrown: a compute that catches the throw is failed all the same.
 				const fail = (failure: FactFailure): never => {
 					frame.failure ??= failure;
@@ -262,8 +283,8 @@ export const make = (): FactGraph => {
 				const read = ((node) => {
 					const target = recordOf(node);
 					if (target.kind === "source") return get(target.atom);
-					const loop = computing.findIndex((entry) => entry.record === target);
-					if (loop >= 0) {
+					if (computingRecords.has(target)) {
+						const loop = computing.findIndex((entry) => entry.record === target);
 						const path = [...computing.slice(loop).map((entry) => entry.record.name), target.name];
 						return fail(new FactFailure({ fact: name, key, cause: new FactCycle({ path }) }));
 					}
@@ -273,6 +294,7 @@ export const make = (): FactGraph => {
 				}) as Read;
 				buffer.push({ name, key });
 				computing.push(frame);
+				computingRecords.add(record);
 				try {
 					const value = compute(read);
 					return frame.failure === undefined ? Result.succeed(value) : Result.fail(frame.failure);
@@ -280,13 +302,13 @@ export const make = (): FactGraph => {
 					return Result.fail(frame.failure ?? new FactFailure({ fact: name, key, cause: error }));
 				} finally {
 					computing.pop();
+					computingRecords.delete(record);
 				}
 			}),
 		);
 		const record: FactRecord = { kind: "fact", name, key, atom: keepAlive ? Atom.keepAlive(readable) : readable };
 		const handle: Fact<A> = { kind: "fact", name, key };
-		records.set(handle, record);
-		byAtom.set(record.atom, record);
+		register(handle, record);
 		return { record, handle };
 	};
 

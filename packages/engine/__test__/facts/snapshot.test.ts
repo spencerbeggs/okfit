@@ -4,9 +4,7 @@ import { Atom, AtomRegistry } from "effect/reactivity";
 import * as FactGraph from "../../src/facts/FactGraph.js";
 import type { SnapshotNode } from "../../src/facts/snapshot.js";
 import { buildSnapshot } from "../../src/facts/snapshot.js";
-import { failed, ok, snapshotEdges, snapshotLabel, snapshotNodes } from "../utils/factGraph.js";
-
-const macrotask = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
+import { failed, macrotask, ok, snapshotEdges, snapshotLabel, snapshotNodes } from "../utils/factGraph.js";
 
 const labels = (graph: Graph.Graph<SnapshotNode, "feeds">): ReadonlyArray<string> =>
 	snapshotNodes(graph).map(snapshotLabel);
@@ -117,6 +115,8 @@ describe("FactGraph snapshot", () => {
 				`no line for ${name}`,
 			);
 		}
+		// One `-->` line per edge of the diamond: `Graph.toMermaid` renders an edge as `0 -->|"feeds"| 1`.
+		assert.strictEqual(lines.filter((line) => line.includes("-->")).length, 3);
 	});
 
 	it("is a snapshot: a later commit does not change the graph already taken", () => {
