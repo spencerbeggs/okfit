@@ -206,6 +206,7 @@ describe("FactGraph failures, cycles and usage guards", () => {
 			() => g.current(s),
 			() => g.revision(s),
 			() => g.takeLog(),
+			() => g.snapshot(),
 		];
 		for (const call of calls) {
 			assert.strictEqual(usageReason(call), "disposed");

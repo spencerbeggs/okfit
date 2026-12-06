@@ -1,7 +1,10 @@
+import type { Graph } from "effect";
 import { Equal, Result } from "effect";
 import { Atom, AtomRegistry } from "effect/reactivity";
 import type { UsageReason } from "./errors.js";
 import { FactCycle, FactFailure, FactGraphUsageError } from "./errors.js";
+import type { SnapshotNode } from "./snapshot.js";
+import { buildSnapshot } from "./snapshot.js";
 
 /**
  * A named input of the graph. `A` is carried as a phantom type.
@@ -117,6 +120,12 @@ export interface FactGraph {
 	readonly revision: (source: Source<unknown>) => number;
 	/** Facts computed outside a commit (a first `get`) since the last call; clears them. */
 	readonly takeLog: () => ReadonlyArray<Recomputed>;
+	/**
+	 * The live graph as an Effect `Graph`, for inspection and Mermaid output: every declared source, and every fact
+	 * (or family member) that has been computed and not yet dropped; an edge runs from what is read to the fact that
+	 * reads it. Read-only, and a copy: a later commit does not change a snapshot already taken.
+	 */
+	readonly snapshot: () => Graph.DirectedGraph<SnapshotNode, "feeds">;
 	readonly dispose: () => void;
 }
 
@@ -131,6 +140,7 @@ interface SourceRecord {
 interface FactRecord {
 	readonly kind: "fact";
 	readonly name: string;
+	readonly key: string | undefined;
 	/** Holds a `Result<A, FactFailure>`: a compute that threw is a failure value, never an exception. */
 	readonly atom: Atom.Atom<Result.Result<unknown, FactFailure>>;
 }
@@ -177,6 +187,8 @@ export const make = (): FactGraph => {
 	const registry = AtomRegistry.make();
 	const names = new Set<string>();
 	const records = new WeakMap<object, SourceRecord | FactRecord>();
+	/** The record of each atom this graph declared, for the snapshot: a registry node whose atom is not here is not ours. */
+	const byAtom = new WeakMap<object, SourceRecord | FactRecord>();
 	let buffer: Array<Recomputed> = [];
 	let disposed = false;
 
@@ -221,7 +233,9 @@ export const make = (): FactGraph => {
 		);
 		registry.get(atom);
 		const handle: Source<A> = { kind: "source", name };
-		records.set(handle, { kind: "source", name, atom, equals, revision: 0 });
+		const record: SourceRecord = { kind: "source", name, atom, equals, revision: 0 };
+		records.set(handle, record);
+		byAtom.set(atom, record);
 		return handle;
 	};
 
@@ -269,9 +283,10 @@ export const make = (): FactGraph => {
 				}
 			}),
 		);
-		const record: FactRecord = { kind: "fact", name, atom: keepAlive ? Atom.keepAlive(readable) : readable };
+		const record: FactRecord = { kind: "fact", name, key, atom: keepAlive ? Atom.keepAlive(readable) : readable };
 		const handle: Fact<A> = { kind: "fact", name, key };
 		records.set(handle, record);
+		byAtom.set(record.atom, record);
 		return { record, handle };
 	};
 
@@ -350,6 +365,17 @@ export const make = (): FactGraph => {
 		return registry.get(record.atom) as Result.Result<A, FactFailure>;
 	};
 
+	const snapshot = (): Graph.DirectedGraph<SnapshotNode, "feeds"> => {
+		live();
+		return buildSnapshot(registry.getNodes().values(), (atom) => {
+			const record = byAtom.get(atom);
+			if (record === undefined) return undefined;
+			return record.kind === "source"
+				? { kind: "source", name: record.name, key: undefined, revision: record.revision }
+				: { kind: "fact", name: record.name, key: record.key, revision: undefined };
+		});
+	};
+
 	return {
 		source,
 		fact,
@@ -364,6 +390,7 @@ export const make = (): FactGraph => {
 			live();
 			return sourceOf(node).revision;
 		},
+		snapshot,
 		takeLog: () => {
 			live();
 			const out = buffer;
