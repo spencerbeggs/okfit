@@ -18,7 +18,7 @@ sources:
   - resource: ../../packages/engine/__test__/facts/scale.test.ts
     title: The 2,000-source count and the 500-fact chain.
   - resource: ../../packages/engine/__test__/boundaries.test.ts
-    title: The fact graph imports only effect, effect/reactivity and its own files.
+    title: The fact graph imports nothing but effect, its subpaths and its own files.
   - resource: ../../packages/plugin/__test__/reactivityBoundary.test.ts
     title: The workspace-wide scan that confines effect/reactivity to the fact graph.
   - resource: https://github.com/spencerbeggs/okfit/issues/594
@@ -27,11 +27,11 @@ sources:
     title: The later port of the fact graph into the effected kit.
 generated:
   by: okfit/claude-code
-  at: 2026-12-06T23:13:49Z
+  at: 2026-12-06T23:55:07Z
 status: stable
 x-okfit-integrity:
   generated:
-    body: 4430ce34a882b2f2
+    body: ad554f3e4faac831
   verified:
     by: human:spencer
     at: 2026-12-06T22:28:00Z
@@ -77,13 +77,31 @@ the epic spencerbeggs/okfit#591.
   reads a failed fact, or closes a cycle yields a `FactFailure` that names the
   root fact. A commit never throws because a compute did. The next commit that
   changes what the fact read recovers it.
-- **A cycle recovers when it is broken.** A fact that closes a cycle fails
-  before it reads its target, so it records no dependency on it. Once the
-  outermost `get`, `commit` or `family.get` has unwound, each such fact is
-  evaluated again inside one batch, now reading the memoized target. A later
-  change to anything the loop read then recovers it. The closing fact appears
-  twice in the run log of the call that found the loop. A fact that reads
-  itself is not evaluated again.
+- **A loop is detected however it arises.** Facts that read each other on their
+  first computation are caught by the compute stack. A commit can also create a
+  loop between facts that are already memoized, and the stack never holds that
+  one. For it, a fact that reads a computed fact over an edge the registry does
+  not hold yet walks up that fact's dependency edges, and fails with a
+  `FactCycle` when the walk reaches the reader. The walk runs only when the
+  reader has dependents, and it runs after the read, which records the edge.
+  A loop whose values converge is caught the same way. Two cycle failures
+  compare equal, so facts that chase each other round a loop settle, and a fact
+  that is failed with a cycle looks again at every read.
+- **The walk is cheap in the steady state.** An edge the registry already holds,
+  a first computation and a fact nothing reads never walk, so a commit over
+  2,000 sources and a cold 500-deep chain walk nothing. The worst case is one
+  pass over a large aggregate's inputs when a new edge is added onto it, which
+  `scale.test.ts` counts at 2,001 visits for 2,000 inputs. The walk reads the
+  registry's public node fields (`parents`, `children`, `currentState()`), which
+  `registryPins.test.ts` pins.
+- **A cycle recovers when it is broken.** A fact that closes a cycle has no
+  dependency on the fact it tried to read. Once the outermost `get`, `commit` or
+  `family.get` has unwound, each such fact is evaluated again inside one batch,
+  now reading the memoized target. A later change to anything the loop read
+  then recovers it. The closing fact appears twice in the run log of the call
+  that found a loop through the stack, and three times in the commit that
+  created a loop between memoized facts. A fact that reads itself is not
+  evaluated again.
 - **A user `equals` that throws counts as "not equal".** The new value
   propagates, the cutoff for that step is lost, and the error is dropped. A
   commit never throws because of it. A family's `build` must not throw: it runs
@@ -106,8 +124,9 @@ the epic spencerbeggs/okfit#591.
   process.** They are module-level because `Atom.batch` state is shared by every
   registry. A commit, or a `get`, on one graph from inside another graph's
   compute is refused.
-- **Families.** `family.get(key)` is allowed inside a compute and may create a
-  member there. `family.remove` inside a compute is refused as `nested-commit`.
+- **Families.** `family.get(key)` is allowed inside a compute of its own graph
+  and may create a member there. From inside another graph's compute it is
+  refused as `get-inside-compute`. `family.remove` inside a compute is refused as `nested-commit`.
   A family's name shares the one namespace of sources and facts.
 - **Only `src/facts/` imports `effect/reactivity`.** A scan over every
   workspace member's `src/` in `@okfit/plugin`'s tests enforces it, with
