@@ -1,5 +1,17 @@
 # @okfit/ai-plugins
 
+## 0.19.3
+
+### Bug Fixes
+
+- The stop hook counts conflict markers the way git and settle do, using the kit's scan instead of its own copy of the pattern. [#608][#608]
+
+### Thanks
+
+Thanks to [@spencerbeggs](https://github.com/spencerbeggs) for their contributions!
+
+[#608]: https://github.com/spencerbeggs/okfit/pull/608
+
 ## 0.19.2
 
 ### Bug Fixes
