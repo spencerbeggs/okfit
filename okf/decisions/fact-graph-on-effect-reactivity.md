@@ -28,10 +28,17 @@ sources:
 generated:
   by: okfit/claude-code
   at: 2026-12-06T22:22:30Z
-status: draft
+status: stable
 x-okfit-integrity:
   generated:
     body: e6709cf36e13fd09
+  verified:
+    by: human:spencer
+    at: 2026-12-06T22:28:00Z
+    content: 884f3192da04cac4
+verified:
+  - by: human:spencer
+    at: 2026-12-06T22:28:00Z
 ---
 
 # The fact graph is okfit's own contract over effect/reactivity, kept inside one folder
