@@ -128,6 +128,11 @@ export const set = <A>(source: Source<A>, value: A): Change => ({ source, value 
 
 const defaultEquals = (previous: unknown, next: unknown): boolean => Equal.equals(previous, next);
 
+// Module-level, shared by every graph: `Atom.batch` and a running compute are process-wide, so a fact on one graph
+// that reaches into another graph is caught too. Both are restored in `finally`, so a throw never poisons the process.
+let committing = false;
+let computing = 0;
+
 /**
  * Makes an empty graph over its own registry.
  *
@@ -138,8 +143,6 @@ export const make = (): FactGraph => {
 	const names = new Set<string>();
 	const records = new WeakMap<object, SourceRecord | FactRecord>();
 	let buffer: Array<Recomputed> = [];
-	let committing = false;
-	let computing = 0;
 	let disposed = false;
 
 	const usage = (reason: UsageReason, detail: string): never => {

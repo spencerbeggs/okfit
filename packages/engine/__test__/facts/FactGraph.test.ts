@@ -206,6 +206,38 @@ describe("FactGraph", () => {
 		);
 	});
 
+	it("a fact on one graph cannot commit to or get from another graph", () => {
+		const b = FactGraph.make();
+		const bSource = b.source("s", 1);
+		const bFact = b.fact("f", (read) => read(bSource));
+		const a = FactGraph.make();
+		const committer = a.fact("committer", () => b.commit([]));
+		const getter = a.fact("getter", () => b.get(bFact));
+		assert.strictEqual(
+			usageReason(() => a.get(committer)),
+			"nested-commit",
+		);
+		assert.strictEqual(
+			usageReason(() => a.get(getter)),
+			"get-inside-compute",
+		);
+	});
+
+	it("a compute that throws leaves both graphs usable", () => {
+		const a = FactGraph.make();
+		const s = a.source("s", 1);
+		const boom = a.fact("boom", (read) => {
+			if (read(s) === 1) throw new Error("boom");
+			return 0;
+		});
+		assert.throws(() => a.get(boom), "boom");
+		const b = FactGraph.make();
+		const t = b.source("t", 1);
+		const f = b.fact("f", (read) => read(t));
+		assert.strictEqual(ok(b.get(f)), 1);
+		assert.deepStrictEqual(b.commit([FactGraph.set(t, 2)]).changed, ["t"]);
+	});
+
 	it("a disposed graph refuses further use", () => {
 		const g = FactGraph.make();
 		const s = g.source("s", 1);
