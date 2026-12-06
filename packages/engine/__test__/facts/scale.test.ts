@@ -45,6 +45,8 @@ describe("FactGraph at scale", () => {
 		assert.deepStrictEqual(unprojected.recomputed, [{ name: "kind", key: "7" }]);
 		assert.deepStrictEqual(ok(g.get(summary)), { note: COUNT - 1, guide: 1 });
 		assert.deepStrictEqual(g.takeLog(), []);
+		// Loop detection walked nothing: no new edge was added to a fact that already had dependents.
+		assert.deepStrictEqual(g.walkStats(), { walks: 0, visits: 0 });
 		g.dispose();
 	});
 
@@ -78,6 +80,32 @@ describe("FactGraph at scale", () => {
 		assert.strictEqual(new Set(changed.recomputed.map((entry) => entry.name)).size, DEPTH);
 		assert.strictEqual(ok(g.get(tail)), 0);
 		assert.deepStrictEqual(g.takeLog(), []);
+		// The cold first read and both commits walked nothing.
+		assert.deepStrictEqual(g.walkStats(), { walks: 0, visits: 0 });
+		g.dispose();
+	});
+
+	it("a new edge onto a fact over 2,000 inputs costs one walk over those inputs, and nothing after it", () => {
+		const COUNT = 2_000;
+		const g = FactGraph.make();
+		const inputs = Array.from({ length: COUNT }, (_, index) => g.source(`input:${index}`, 1));
+		const aggregate = g.fact("aggregate", (read) => inputs.reduce((sum, input) => sum + read(input), 0));
+		const useIt = g.source("useIt", false);
+		const consumer = g.fact("consumer", (read) => (read(useIt) ? read(aggregate) : 0));
+		const top = g.fact("top", (read) => read(consumer) + 1);
+		assert.strictEqual(ok(g.get(aggregate)), COUNT);
+		assert.strictEqual(ok(g.get(top)), 1);
+		assert.deepStrictEqual(g.walkStats(), { walks: 0, visits: 0 });
+
+		// `consumer` has a dependent and now reads a computed fact it never read: one walk, the aggregate and its inputs.
+		g.commit([FactGraph.set(useIt, true)]);
+		assert.strictEqual(ok(g.get(top)), COUNT + 1);
+		assert.deepStrictEqual(g.walkStats(), { walks: 1, visits: COUNT + 1 });
+
+		// The edge exists now: later recomputes of either side walk nothing.
+		g.commit([FactGraph.set(inputs[3] as (typeof inputs)[number], 5)]);
+		assert.strictEqual(ok(g.get(top)), COUNT + 5);
+		assert.deepStrictEqual(g.walkStats(), { walks: 1, visits: COUNT + 1 });
 		g.dispose();
 	});
 });

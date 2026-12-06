@@ -84,7 +84,10 @@ export interface Recomputed {
  */
 export interface Family<A> {
 	readonly name: string;
-	/** The fact for `key`, created on first use. Its `name` is the family's and its `key` is `key`. */
+	/**
+	 * The fact for `key`, created on first use. Its `name` is the family's and its `key` is `key`. Refused inside the
+	 * compute of another graph (`get-inside-compute`); inside its own graph's compute it is allowed.
+	 */
 	readonly get: (key: string) => Fact<A>;
 	/** Drops the fact for `key`. `false` when there was none. */
 	readonly remove: (key: string) => boolean;
@@ -128,10 +131,15 @@ export interface FactGraph {
 	 */
 	readonly family: <A>(name: string, build: (key: string) => Compute<A>, options?: NodeOptions<A>) => Family<A>;
 	/**
-	 * Applies the changes in one batch. A commit never throws because a compute or an `equals` did. A fact that closed
-	 * a cycle has no dependency on the fact it tried to read, so once the batch has settled each such fact is
-	 * evaluated again, reading the now-memoized target and recording the missing dependency: a later change to
-	 * anything the loop read then recovers it. The closing fact can therefore appear twice in `recomputed`.
+	 * Applies the changes in one batch. A commit never throws because a compute or an `equals` did.
+	 *
+	 * A loop is a `FactCycle` failure however it arises. One found through nested first computations has a closing
+	 * fact with no dependency on the fact it tried to read. One that this commit creates between memoized facts is
+	 * found by a walk over the registry's dependency edges when a fact first reads a computed fact (see `loopThrough`).
+	 * Once the batch has settled, each closing fact is evaluated again, reading the now-memoized target and recording
+	 * the missing dependency: a later change to anything the loop read then recovers it. The closing fact can
+	 * therefore appear twice in `recomputed`, and three times in the commit that created the loop (the flush, a
+	 * rebuild, and the settle).
 	 */
 	readonly commit: (changes: ReadonlyArray<Change>) => CommitResult;
 	/**
@@ -164,6 +172,18 @@ export interface FactGraph {
 	readonly snapshot: () => Graph.DirectedGraph<SnapshotNode, "feeds">;
 	/** Releases the registry. Refused inside a compute and inside a running commit (`nested-commit`). */
 	readonly dispose: () => void;
+	/** How much loop detection has walked so far. For tests that pin its cost; nothing else reads it. */
+	readonly walkStats: () => WalkStats;
+}
+
+/**
+ * The cost of loop detection on one graph: the reachability walks made, and the nodes they visited in all.
+ *
+ * @internal
+ */
+export interface WalkStats {
+	readonly walks: number;
+	readonly visits: number;
 }
 
 interface SourceRecord {
@@ -205,12 +225,20 @@ const equalsOf =
 		}
 	};
 
-/** Two successes compare by the fact's equality, two failures only when they are the same object. */
+/**
+ * Two successes compare by the fact's equality. Two failures are equal when they are the same object, or when both are
+ * cycles: a loop is found from more than one fact, and facts that chase each other round it with different cycle
+ * failures would never settle, where one that is already failed with a cycle has nothing new to tell its dependents.
+ */
 const resultEquals =
 	(equals: Equals) =>
 	(previous: Result.Result<unknown, FactFailure>, next: Result.Result<unknown, FactFailure>): boolean => {
 		if (previous._tag === "Success") return next._tag === "Success" && equals(previous.success, next.success);
-		return next._tag === "Failure" && previous.failure === next.failure;
+		if (next._tag !== "Failure") return false;
+		return (
+			previous.failure === next.failure ||
+			(previous.failure.cause instanceof FactCycle && next.failure.cause instanceof FactCycle)
+		);
 	};
 
 /**
@@ -219,6 +247,8 @@ const resultEquals =
  */
 interface Frame {
 	readonly record: FactRecord;
+	/** The graph the compute belongs to: a call on another graph from inside it is refused. */
+	readonly owner: object;
 	failure: FactFailure | undefined;
 }
 
@@ -237,6 +267,8 @@ const computingRecords = new Set<FactRecord>();
  */
 export const make = (): FactGraph => {
 	const registry = AtomRegistry.make();
+	/** Identifies this graph on the frames of its computes. */
+	const owner = {};
 	const names = new Set<string>();
 	/** The record of each handle this graph issued. Kept apart from `byAtom` so that a handle lookup never accepts an atom. */
 	const records = new WeakMap<object, SourceRecord | FactRecord>();
@@ -253,6 +285,10 @@ export const make = (): FactGraph => {
 	/** The facts that closed a cycle since the last settle: they hold no dependency on the fact they tried to read. */
 	const closers = new Set<FactRecord>();
 	let settling = false;
+	/** The facts whose last outcome is a cycle failure: each looks for a loop at every read, see `read`. */
+	const looped = new Set<FactRecord>();
+	let walks = 0;
+	let visits = 0;
 
 	// Annotated, not inferred: TypeScript narrows after a call only when the callee's type is written out.
 	const usage: (reason: UsageReason, detail: string) => never = (reason, detail) => {
@@ -307,6 +343,54 @@ export const make = (): FactGraph => {
 	};
 
 	/**
+	 * Whether a read of `target` by `reader` adds an edge that could close a loop the compute stack cannot see: the
+	 * reader has dependents, the target has been computed, and the registry does not hold the edge yet. A steady-state
+	 * recompute, a first computation and a fact nothing reads all answer false, so they never pay for a walk.
+	 */
+	const edgeIsNew = (reader: FactRecord, target: FactRecord): boolean => {
+		const nodes = registry.getNodes();
+		const readerNode = nodes.get(reader.atom);
+		if (readerNode === undefined || readerNode.children.size === 0) return false;
+		const targetNode = nodes.get(target.atom);
+		if (targetNode === undefined || targetNode.currentState() === "uninitialized") return false;
+		return !readerNode.parents.has(targetNode);
+	};
+
+	/**
+	 * The cycle path `[reader, target, …, reader]` when `target` already depends on `reader` through the registry's
+	 * edges, else `undefined`. A breadth-first walk up the parents of `target`, run only after the read has recorded the
+	 * new edge. Conservative: a stale node keeps the parents of its last build, so it can report a loop that a rebuild
+	 * in the same flush is about to drop (`settle` heals that), and it never misses one.
+	 */
+	const loopThrough = (reader: FactRecord, target: FactRecord): ReadonlyArray<string> | undefined => {
+		const nodes = registry.getNodes();
+		const readerNode = nodes.get(reader.atom);
+		const targetNode = nodes.get(target.atom);
+		if (readerNode === undefined || targetNode === undefined) return undefined;
+		walks++;
+		/** For each node reached, the node it was reached from: the way back to `target`. */
+		const via = new Map<AtomRegistry.Node<unknown>, AtomRegistry.Node<unknown> | undefined>([[targetNode, undefined]]);
+		const queue: Array<AtomRegistry.Node<unknown>> = [targetNode];
+		for (let index = 0; index < queue.length; index++) {
+			const node = queue[index] as AtomRegistry.Node<unknown>;
+			visits++;
+			if (node === readerNode) {
+				const chain: Array<string> = [];
+				for (let at: AtomRegistry.Node<unknown> | undefined = node; at !== undefined; at = via.get(at)) {
+					chain.push(byAtom.get(at.atom)?.name ?? "?");
+				}
+				return [reader.name, ...chain.reverse()];
+			}
+			for (const parent of node.parents) {
+				if (via.has(parent)) continue;
+				via.set(parent, node);
+				queue.push(parent);
+			}
+		}
+		return undefined;
+	};
+
+	/**
 	 * Builds the atom and handle of one fact: a plain fact (`keepAlive`, no key) or one member of a family (not kept
 	 * alive: the family decides how long it lives).
 	 */
@@ -319,7 +403,7 @@ export const make = (): FactGraph => {
 	): { readonly record: FactRecord; readonly handle: Fact<A> } => {
 		const readable = Atom.withEquality(resultEquals(equalsOf(options)))(
 			Atom.readable((get): Result.Result<unknown, FactFailure> => {
-				const frame: Frame = { record, failure: undefined };
+				const frame: Frame = { record, owner, failure: undefined };
 				// Recorded on the frame as well as thrown: a compute that catches the throw is failed all the same.
 				const fail = (failure: FactFailure): never => {
 					frame.failure ??= failure;
@@ -335,18 +419,38 @@ export const make = (): FactGraph => {
 						if (target !== record && !settling) closers.add(record);
 						return fail(new FactFailure({ fact: name, key, cause: new FactCycle({ path }) }));
 					}
+					// A fact that is failed with a cycle looks again at every read: the facts around it may still hold the
+					// values they had before the loop, and reading one of those must not undo the failure. The walk comes
+					// after the read: the read records the edge and may rebuild the target, which drops edges that a walk
+					// made first would have crossed.
+					const fresh = looped.has(record) || edgeIsNew(record, target);
 					const held = get(target.atom);
 					if (held._tag === "Failure") return fail(held.failure);
+					if (fresh) {
+						// A loop a commit created between memoized facts: the compute stack never held it.
+						const path = loopThrough(record, target);
+						if (path !== undefined) {
+							// Handed to `settle`, which looks again once every node is valid and so heals a transient find.
+							if (!settling) closers.add(record);
+							return fail(new FactFailure({ fact: name, key, cause: new FactCycle({ path }) }));
+						}
+					}
 					return held.success;
 				}) as Read;
+				/** Notes whether the fact is now failed with a cycle, which is what makes it look for a loop at every read. */
+				const outcome = (result: Result.Result<unknown, FactFailure>): Result.Result<unknown, FactFailure> => {
+					if (result._tag === "Failure" && result.failure.cause instanceof FactCycle) looped.add(record);
+					else looped.delete(record);
+					return result;
+				};
 				buffer.push({ name, key });
 				computing.push(frame);
 				computingRecords.add(record);
 				try {
 					const value = compute(read);
-					return frame.failure === undefined ? Result.succeed(value) : Result.fail(frame.failure);
+					return outcome(frame.failure === undefined ? Result.succeed(value) : Result.fail(frame.failure));
 				} catch (error) {
-					return Result.fail(frame.failure ?? new FactFailure({ fact: name, key, cause: error }));
+					return outcome(Result.fail(frame.failure ?? new FactFailure({ fact: name, key, cause: error })));
 				} finally {
 					computing.pop();
 					computingRecords.delete(record);
@@ -395,6 +499,10 @@ export const make = (): FactGraph => {
 			name,
 			get: (key) => {
 				live();
+				const top = computing[computing.length - 1];
+				if (top !== undefined && top.owner !== owner) {
+					usage("get-inside-compute", "family.get was called inside another graph's compute function");
+				}
 				const held = members.get(key);
 				if (held !== undefined) return held.handle;
 				const { record, handle } = build(name, key, member(key), options, false);
@@ -411,6 +519,7 @@ export const make = (): FactGraph => {
 				const held = members.get(key);
 				if (held === undefined) return false;
 				members.delete(key);
+				looped.delete(recordOf(held.handle) as FactRecord);
 				held.release();
 				return true;
 			},
@@ -491,6 +600,7 @@ export const make = (): FactGraph => {
 			return sourceOf(node).revision;
 		},
 		snapshot,
+		walkStats: () => ({ walks, visits }),
 		takeLog: () => {
 			live();
 			outsideCompute("takeLog", "it would swap out the buffer of a running commit");

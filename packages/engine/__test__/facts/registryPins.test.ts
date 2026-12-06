@@ -219,6 +219,59 @@ describe("effect/reactivity pins", () => {
 		assert.deepStrictEqual([registry.get(late), runs], [3, 3]);
 	});
 
+	it("pin: a stale node keeps the parents of its last build, and a node's parents and children are public", () => {
+		const registry = makeRegistry();
+		const input = Atom.keepAlive(writableAtom(1));
+		const derived = Atom.keepAlive(Atom.readable((get) => get(input) + 1));
+		registry.get(derived);
+		const nodes = registry.getNodes();
+		const inputNode = nodes.get(input);
+		const derivedNode = nodes.get(derived);
+		assert.isDefined(inputNode);
+		assert.isDefined(derivedNode);
+		assert.isTrue(derivedNode?.parents.has(inputNode as never));
+		assert.isTrue(inputNode?.children.has(derivedNode as never));
+		assert.strictEqual(derivedNode?.currentState(), "valid");
+		// Invalidated and not yet rebuilt: stale, and still holding the parent it last read.
+		registry.refresh(derived);
+		assert.strictEqual(derivedNode?.currentState(), "stale");
+		assert.isTrue(derivedNode?.parents.has(inputNode as never));
+		// The control: a node that never read the input holds no such edge.
+		const other = Atom.keepAlive(Atom.readable(() => 0));
+		registry.get(other);
+		assert.isFalse(nodes.get(other)?.parents.has(inputNode as never));
+	});
+
+	it("pin: the edge to a parent is recorded before the parent computes", () => {
+		const registry = makeRegistry();
+		let edgeDuringParentBuild: boolean | undefined;
+		const parent: Atom.Atom<number> = Atom.keepAlive(
+			Atom.readable(() => {
+				const nodes = registry.getNodes();
+				edgeDuringParentBuild = nodes.get(child)?.parents.has(nodes.get(parent) as never);
+				return 1;
+			}),
+		);
+		const child = Atom.keepAlive(Atom.readable((get) => get(parent)));
+		registry.get(child);
+		assert.isTrue(edgeDuringParentBuild);
+	});
+
+	it("pin: a node that was never computed has no entry, and its entry reads uninitialized during its first build", () => {
+		const registry = makeRegistry();
+		let stateDuringBuild: string | undefined;
+		const fresh: Atom.Atom<number> = Atom.keepAlive(
+			Atom.readable(() => {
+				stateDuringBuild = registry.getNodes().get(fresh)?.currentState();
+				return 1;
+			}),
+		);
+		assert.isFalse(registry.getNodes().has(fresh));
+		registry.get(fresh);
+		assert.strictEqual(stateDuringBuild, "uninitialized");
+		assert.strictEqual(registry.getNodes().get(fresh)?.currentState(), "valid");
+	});
+
 	it("pin: a keepAlive writable holds a written value across a scheduler turn", async () => {
 		const registry = makeRegistry();
 		const held = Atom.keepAlive(writableAtom(1));

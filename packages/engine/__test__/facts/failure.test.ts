@@ -285,6 +285,24 @@ describe("FactGraph failures, cycles and usage guards", () => {
 		assert.strictEqual(g2.revision(g2Source), 0);
 	});
 
+	it("family.get from inside another graph's compute is refused and creates nothing", () => {
+		const g1 = FactGraph.make();
+		const g2 = FactGraph.make();
+		const fam = g2.family("fam", () => () => 1);
+		const f = g1.fact("f", () => {
+			fam.get("k");
+			return 0;
+		});
+		assert.strictEqual(failureUsageReason(failed(g1.get(f))), "get-inside-compute");
+		assert.deepStrictEqual(fam.keys(), []);
+		assert.deepStrictEqual(g2.takeLog(), []);
+		// Inside its own graph's compute the call stays allowed.
+		const own = g2.fact("own", () => ok(g2.get(fam.get("k"))));
+		assert.strictEqual(failureUsageReason(failed(g2.get(own))), "get-inside-compute");
+		const reads = g2.fact("reads", (read) => read(fam.get("j")));
+		assert.strictEqual(ok(g2.get(reads)), 1);
+	});
+
 	it("a handle from another graph is refused", () => {
 		const g1 = FactGraph.make();
 		const g2 = FactGraph.make();

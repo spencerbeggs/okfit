@@ -1,8 +1,32 @@
 import { assert } from "@effect/vitest";
 import { Graph, Result } from "effect";
 import type { FactFailure } from "../../src/facts/errors.js";
-import { FactGraphUsageError } from "../../src/facts/errors.js";
+import { FactCycle, FactGraphUsageError } from "../../src/facts/errors.js";
+import type { Compute } from "../../src/facts/FactGraph.js";
 import type { SnapshotNode } from "../../src/facts/snapshot.js";
+
+/** The most runs a compute under test may make before it stops reading: a regression then fails, it does not hang. */
+export const RUN_CAP = 200;
+
+/**
+ * A compute that counts its runs under `name` in `runs` and, past {@link RUN_CAP}, returns 0 without reading anything.
+ * Every test of a case that might not terminate builds its facts with this, so a loop that never settles ends in a
+ * failed count assertion.
+ */
+export const bounded =
+	(runs: Record<string, number>, name: string, compute: Compute<number>): Compute<number> =>
+	(read) => {
+		const count = (runs[name] ?? 0) + 1;
+		runs[name] = count;
+		return count > RUN_CAP ? 0 : compute(read);
+	};
+
+/** The path of the `FactCycle` a failed read carries; any other outcome fails the test. */
+export const cyclePath = (result: Result.Result<unknown, FactFailure>): ReadonlyArray<string> => {
+	const failure = failed(result);
+	if (failure.cause instanceof FactCycle) return failure.cause.path;
+	return assert.fail(`expected a FactCycle, got ${String(failure.cause)}`);
+};
 
 /** Unwraps a fact read that must have succeeded; a failure fails the test with the failure's fact name and cause. */
 export const ok = <A>(result: Result.Result<A, FactFailure>): A => {
