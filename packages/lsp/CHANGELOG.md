@@ -1,5 +1,35 @@
 # @okfit/lsp
 
+## 0.10.1
+
+### Dependencies
+
+| Dependency | Type | Action | From | To |
+| --- | --- | --- | --- | --- |
+| @effected/config-file | dependency | updated | 0.38.0 | 0.39.0 |
+| @effected/files | dependency | updated | 0.11.0 | 0.12.0 |
+| @effected/git | dependency | updated | 0.42.0 | 0.43.0 |
+| @effected/kit | dependency | updated | 0.19.0 | 0.20.0 |
+| @effected/markdown | dependency | updated | 0.37.0 | 0.38.0 |
+| @effected/schemastore | dependency | updated | 0.37.1 | 0.37.2 |
+| @effected/xdg | dependency | updated | 0.31.0 | 0.32.0 |
+| @effected/yaml | dependency | updated | 0.33.0 | 0.34.0 |
+| @okfit/core | dependency | updated | 0.19.2 | 0.19.3 |
+| @okfit/engine | dependency | updated | 0.28.0 | 0.29.0 |
+| @okfit/profiles | dependency | updated | 0.16.9 | 0.16.10 |
+
+[#608][#608]
+
+### Maintenance
+
+- A migration fix refused for writing outside the bundle root is now detected with the kit's confinement predicate. The refusal message is unchanged. [#608][#608]
+
+### Thanks
+
+Thanks to [@spencerbeggs](https://github.com/spencerbeggs) for their contributions!
+
+[#608]: https://github.com/spencerbeggs/okfit/pull/608
+
 ## 0.10.0
 
 ### Features
