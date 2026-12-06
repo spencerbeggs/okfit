@@ -1,0 +1,182 @@
+import { assert, describe, it } from "@effect/vitest";
+import { Equal } from "effect";
+import { Atom, AtomRegistry } from "effect/reactivity";
+
+/**
+ * Pins on `effect/reactivity` itself, with no `FactGraph`: each one is a behaviour the fact graph's contract relies
+ * on, so an Effect upgrade that changes it fails here and names it, rather than as a stray count in a graph test.
+ */
+
+/**
+ * One turn of the registry's own scheduler. It queues removals with `setImmediate`, and this `setImmediate` is queued
+ * after any the registry made, so by the time it resolves the registry's removals have run.
+ */
+const turn = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
+
+/** A writable atom the way `FactGraph.source` builds one: `Atom.make` would read a function value as a read function. */
+const writableAtom = <A>(initial: A) =>
+	Atom.writable<A, A>(
+		() => initial,
+		(ctx, value) => ctx.setSelf(value),
+	);
+
+describe("effect/reactivity pins", () => {
+	it("pin: Equal.equals is structural for plain objects and arrays", () => {
+		assert.isTrue(Equal.equals({ a: 1, b: [1, { c: 2 }] }, { a: 1, b: [1, { c: 2 }] }));
+		// The control: a structural comparison that says yes to everything proves nothing.
+		assert.isFalse(Equal.equals({ a: 1, b: [1, { c: 2 }] }, { a: 1, b: [1, { c: 3 }] }));
+		assert.isFalse(Equal.equals({ a: 1, b: [1, 2] }, { a: 1, b: [1, 2, 3] }));
+	});
+
+	it("pin: an atom's default equality is Object.is", () => {
+		const registry = AtomRegistry.make();
+		const input = Atom.keepAlive(writableAtom(1));
+		// The derived atom returns a fresh, structurally equal object each time it runs.
+		let dependent = 0;
+		const derived = Atom.keepAlive(Atom.readable((get) => ({ parity: get(input) % 2 })));
+		const reader = Atom.keepAlive(
+			Atom.readable((get) => {
+				dependent++;
+				return get(derived).parity;
+			}),
+		);
+		assert.strictEqual(registry.get(reader), 1);
+		assert.strictEqual(dependent, 1);
+		// 1 -> 3 leaves the parity as it was: the derived value is a new object, equal in structure and not in identity.
+		Atom.batch(() => registry.set(input, 3));
+		assert.strictEqual(registry.get(reader), 1);
+		assert.strictEqual(dependent, 2);
+		registry.dispose();
+	});
+
+	it("pin: inside Atom.batch an unobserved keepAlive chain is rebuilt with cutoff", () => {
+		const registry = AtomRegistry.make();
+		const input = Atom.keepAlive(writableAtom(1));
+		let derivedRuns = 0;
+		let dependent = 0;
+		const derived = Atom.keepAlive(
+			Atom.withEquality(Equal.equals)(
+				Atom.readable((get) => {
+					derivedRuns++;
+					return { parity: get(input) % 2 };
+				}),
+			),
+		);
+		const reader = Atom.keepAlive(
+			Atom.readable((get) => {
+				dependent++;
+				return get(derived).parity;
+			}),
+		);
+		assert.strictEqual(registry.get(reader), 1);
+		assert.deepStrictEqual([derivedRuns, dependent], [1, 1]);
+		// 1 -> 3: the derived atom reruns and says "equal", so its dependent does not.
+		Atom.batch(() => registry.set(input, 3));
+		assert.deepStrictEqual([derivedRuns, dependent], [2, 1]);
+		assert.strictEqual(registry.get(reader), 1);
+		assert.deepStrictEqual([derivedRuns, dependent], [2, 1]);
+		// 3 -> 4 changes the parity: the cutoff is not a stuck value.
+		Atom.batch(() => registry.set(input, 4));
+		assert.strictEqual(registry.get(reader), 0);
+		assert.deepStrictEqual([derivedRuns, dependent], [3, 2]);
+		registry.dispose();
+	});
+
+	it("pin: a keepAlive atom keeps its value across a scheduler turn", async () => {
+		const registry = AtomRegistry.make();
+		let runs = 0;
+		const kept = Atom.keepAlive(
+			Atom.readable(() => {
+				runs++;
+				return runs;
+			}),
+		);
+		assert.strictEqual(registry.get(kept), 1);
+		await turn();
+		assert.strictEqual(registry.get(kept), 1);
+		assert.strictEqual(runs, 1);
+		registry.dispose();
+	});
+
+	it("pin: an atom nothing holds is dropped on a scheduler turn, so the keepAlive pins can fail", async () => {
+		const registry = AtomRegistry.make();
+		let runs = 0;
+		const loose = Atom.readable(() => {
+			runs++;
+			return runs;
+		});
+		assert.strictEqual(registry.get(loose), 1);
+		await turn();
+		assert.isFalse(registry.getNodes().has(loose));
+		assert.strictEqual(registry.get(loose), 2);
+		registry.dispose();
+	});
+
+	it("pin: releasing a mount drops the node from getNodes() after a scheduler turn", async () => {
+		const registry = AtomRegistry.make();
+		const member = Atom.readable(() => "value");
+		const release = registry.mount(member);
+		await turn();
+		// Held: a turn with the mount still in place drops nothing.
+		assert.isTrue(registry.getNodes().has(member));
+		release();
+		await turn();
+		assert.isFalse(registry.getNodes().has(member));
+		registry.dispose();
+	});
+
+	it("pin: a keepAlive writable holds a written value across a scheduler turn", async () => {
+		const registry = AtomRegistry.make();
+		const held = Atom.keepAlive(writableAtom(1));
+		registry.get(held);
+		registry.set(held, 5);
+		await turn();
+		assert.strictEqual(registry.get(held), 5);
+		registry.dispose();
+	});
+
+	it("pin: a writable that is not keepAlive loses a written value on a scheduler turn", async () => {
+		const registry = AtomRegistry.make();
+		const loose = writableAtom(1);
+		registry.get(loose);
+		registry.set(loose, 5);
+		await turn();
+		assert.strictEqual(registry.get(loose), 1);
+		registry.dispose();
+	});
+
+	it("pin: Atom.batch state is shared by every registry", () => {
+		const one = AtomRegistry.make();
+		const other = AtomRegistry.make();
+		const input = Atom.keepAlive(writableAtom(1));
+		let runs = 0;
+		const doubled = Atom.keepAlive(
+			Atom.readable((get) => {
+				runs++;
+				return get(input) * 2;
+			}),
+		);
+		// Observed, so a write outside any batch rebuilds it at once: that is what the batch below must defer.
+		const seen: Array<number> = [];
+		const stop = other.subscribe(doubled, (value) => seen.push(value), { immediate: true });
+		assert.deepStrictEqual([runs, seen], [1, [2]]);
+		other.set(input, 2);
+		assert.deepStrictEqual([runs, seen], [2, [2, 4]]);
+
+		let during: ReadonlyArray<number> = [];
+		let runsDuring = 0;
+		Atom.batch(() => {
+			// The batch is the one `one` writes under; `other` is another registry and a second write inside it.
+			one.set(input, 10);
+			other.set(input, 3);
+			during = [...seen];
+			runsDuring = runs;
+		});
+		assert.deepStrictEqual(during, [2, 4]);
+		assert.strictEqual(runsDuring, 2);
+		assert.deepStrictEqual([runs, seen], [3, [2, 4, 6]]);
+		stop();
+		one.dispose();
+		other.dispose();
+	});
+});
