@@ -1,7 +1,7 @@
 import { Equal, Result } from "effect";
 import { Atom, AtomRegistry } from "effect/reactivity";
-import type { FactFailure, UsageReason } from "./errors.js";
-import { FactGraphUsageError } from "./errors.js";
+import type { UsageReason } from "./errors.js";
+import { FactCycle, FactFailure, FactGraphUsageError } from "./errors.js";
 
 /**
  * A named input of the graph. `A` is carried as a phantom type.
@@ -116,7 +116,8 @@ interface SourceRecord {
 interface FactRecord {
 	readonly kind: "fact";
 	readonly name: string;
-	readonly atom: Atom.Atom<unknown>;
+	/** Holds a `Result<A, FactFailure>`: a compute that threw is a failure value, never an exception. */
+	readonly atom: Atom.Atom<Result.Result<unknown, FactFailure>>;
 }
 
 /**
@@ -128,10 +129,24 @@ export const set = <A>(source: Source<A>, value: A): Change => ({ source, value 
 
 const defaultEquals = (previous: unknown, next: unknown): boolean => Equal.equals(previous, next);
 
+/** Two successes compare by the fact's equality, two failures only when they are the same object. */
+const resultEquals =
+	(equals: (previous: unknown, next: unknown) => boolean) =>
+	(previous: Result.Result<unknown, FactFailure>, next: Result.Result<unknown, FactFailure>): boolean => {
+		if (previous._tag === "Success") return next._tag === "Success" && equals(previous.success, next.success);
+		return next._tag === "Failure" && previous.failure === next.failure;
+	};
+
+/** Thrown by `read` of a failed fact, carrying the root failure the reading fact then serves as its own. Private. */
+class FailedRead {
+	constructor(readonly failure: FactFailure) {}
+}
+
 // Module-level, shared by every graph: `Atom.batch` and a running compute are process-wide, so a fact on one graph
 // that reaches into another graph is caught too. Both are restored in `finally`, so a throw never poisons the process.
 let committing = false;
-let computing = 0;
+/** The facts being computed, outermost first: the cycle path, and "a compute is running" for `get` and `commit`. */
+const computing: Array<FactRecord> = [];
 
 /**
  * Makes an empty graph over its own registry.
@@ -190,27 +205,43 @@ export const make = (): FactGraph => {
 		const key = undefined;
 		const equals = (options?.equals ?? defaultEquals) as (previous: unknown, next: unknown) => boolean;
 		const atom = Atom.keepAlive(
-			Atom.withEquality(equals)(
-				Atom.readable((get) => {
+			Atom.withEquality(resultEquals(equals))(
+				Atom.readable((get): Result.Result<unknown, FactFailure> => {
+					const read = ((node) => {
+						const target = recordOf(node);
+						if (target.kind === "source") return get(target.atom);
+						const loop = computing.indexOf(target);
+						if (loop >= 0) {
+							throw new FactCycle({ path: [...computing.slice(loop).map((entry) => entry.name), target.name] });
+						}
+						const held = get(target.atom);
+						if (held._tag === "Failure") throw new FailedRead(held.failure);
+						return held.success;
+					}) as Read;
 					buffer.push({ name, key });
-					computing++;
+					computing.push(record);
 					try {
-						return compute(((node) => get(recordOf(node).atom)) as Read);
+						return Result.succeed(compute(read));
+					} catch (error) {
+						return Result.fail(
+							error instanceof FailedRead ? error.failure : new FactFailure({ fact: name, key, cause: error }),
+						);
 					} finally {
-						computing--;
+						computing.pop();
 					}
 				}),
 			),
 		);
+		const record: FactRecord = { kind: "fact", name, atom };
 		const handle: Fact<A> = { kind: "fact", name, key };
-		records.set(handle, { kind: "fact", name, atom });
+		records.set(handle, record);
 		return handle;
 	};
 
 	const commit = (changes: ReadonlyArray<Change>): CommitResult => {
 		live();
 		if (committing) usage("nested-commit", "commit was called while another commit was running");
-		if (computing > 0) usage("nested-commit", "commit was called inside a fact's compute function");
+		if (computing.length > 0) usage("nested-commit", "commit was called inside a fact's compute function");
 		// Last write per source wins; the order is that of the first mention.
 		const pending = new Map<SourceRecord, unknown>();
 		for (const change of changes) {
@@ -238,10 +269,10 @@ export const make = (): FactGraph => {
 
 	const get = <A>(node: Fact<A>): Result.Result<A, FactFailure> => {
 		live();
-		if (computing > 0) usage("get-inside-compute", "get was called inside a fact's compute function; use read");
+		if (computing.length > 0) usage("get-inside-compute", "get was called inside a fact's compute function; use read");
 		const record = recordOf(node);
 		if (record.kind !== "fact") usage("foreign-node", `"${record.name}" is not a fact`);
-		return Result.succeed(registry.get(record.atom) as A);
+		return registry.get(record.atom) as Result.Result<A, FactFailure>;
 	};
 
 	return {

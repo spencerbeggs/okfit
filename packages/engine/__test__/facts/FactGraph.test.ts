@@ -1,19 +1,8 @@
 import { assert, describe, it } from "@effect/vitest";
-import { FactGraphUsageError } from "../../src/facts/errors.js";
 import * as FactGraph from "../../src/facts/FactGraph.js";
-import { ok } from "../utils/factGraph.js";
+import { ok, usageReason } from "../utils/factGraph.js";
 
 const macrotask = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
-
-const usageReason = (run: () => unknown): string => {
-	try {
-		run();
-	} catch (error) {
-		if (error instanceof FactGraphUsageError) return error.reason;
-		throw error;
-	}
-	return assert.fail("expected a FactGraphUsageError");
-};
 
 describe("FactGraph", () => {
 	it("a fact recomputes when a source it read changes, and the commit says so", () => {
@@ -173,79 +162,5 @@ describe("FactGraph", () => {
 			usageReason(() => g.source("x", 2)),
 			"duplicate-name",
 		);
-	});
-
-	it("a node of another graph is refused", () => {
-		const other = FactGraph.make();
-		const foreign = other.source("s", 1);
-		const g = FactGraph.make();
-		g.source("s", 1);
-		assert.strictEqual(
-			usageReason(() => g.current(foreign)),
-			"foreign-node",
-		);
-		assert.strictEqual(
-			usageReason(() => g.commit([FactGraph.set(foreign, 2)])),
-			"foreign-node",
-		);
-	});
-
-	it("get inside a compute function and commit inside one are refused", () => {
-		const g = FactGraph.make();
-		const s = g.source("s", 1);
-		const inner = g.fact("inner", (read) => read(s));
-		const reader = g.fact("reader", () => g.get(inner));
-		assert.strictEqual(
-			usageReason(() => g.get(reader)),
-			"get-inside-compute",
-		);
-		const committer = g.fact("committer", () => g.commit([]));
-		assert.strictEqual(
-			usageReason(() => g.get(committer)),
-			"nested-commit",
-		);
-	});
-
-	it("a fact on one graph cannot commit to or get from another graph", () => {
-		const b = FactGraph.make();
-		const bSource = b.source("s", 1);
-		const bFact = b.fact("f", (read) => read(bSource));
-		const a = FactGraph.make();
-		const committer = a.fact("committer", () => b.commit([]));
-		const getter = a.fact("getter", () => b.get(bFact));
-		assert.strictEqual(
-			usageReason(() => a.get(committer)),
-			"nested-commit",
-		);
-		assert.strictEqual(
-			usageReason(() => a.get(getter)),
-			"get-inside-compute",
-		);
-	});
-
-	it("a compute that throws leaves both graphs usable", () => {
-		const a = FactGraph.make();
-		const s = a.source("s", 1);
-		const boom = a.fact("boom", (read) => {
-			if (read(s) === 1) throw new Error("boom");
-			return 0;
-		});
-		assert.throws(() => a.get(boom), "boom");
-		const b = FactGraph.make();
-		const t = b.source("t", 1);
-		const f = b.fact("f", (read) => read(t));
-		assert.strictEqual(ok(b.get(f)), 1);
-		assert.deepStrictEqual(b.commit([FactGraph.set(t, 2)]).changed, ["t"]);
-	});
-
-	it("a disposed graph refuses further use", () => {
-		const g = FactGraph.make();
-		const s = g.source("s", 1);
-		g.dispose();
-		assert.strictEqual(
-			usageReason(() => g.current(s)),
-			"disposed",
-		);
-		g.dispose();
 	});
 });

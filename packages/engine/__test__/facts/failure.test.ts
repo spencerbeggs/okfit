@@ -1,0 +1,195 @@
+import { assert, describe, it } from "@effect/vitest";
+import { FactCycle } from "../../src/facts/errors.js";
+import * as FactGraph from "../../src/facts/FactGraph.js";
+import { failed, failureUsageReason, ok, usageReason } from "../utils/factGraph.js";
+
+describe("FactGraph failures, cycles and usage guards", () => {
+	it("a compute that throws is served as a failure that names the fact", () => {
+		const g = FactGraph.make();
+		const bad = g.fact("bad", () => {
+			throw new Error("boom");
+		});
+		const failure = failed(g.get(bad));
+		assert.strictEqual(failure.fact, "bad");
+		assert.strictEqual(failure.key, undefined);
+		assert.strictEqual((failure.cause as Error).message, "boom");
+	});
+
+	it("a dependent fails with the same root failure and its compute does not continue", () => {
+		const g = FactGraph.make();
+		const bad = g.fact("bad", () => {
+			throw new Error("boom");
+		});
+		let reached = false;
+		const dep = g.fact("dep", (read) => {
+			read(bad);
+			reached = true;
+			return 1;
+		});
+		const failure = failed(g.get(dep));
+		assert.strictEqual(failure.fact, "bad");
+		assert.strictEqual(failure, failed(g.get(bad)));
+		assert.strictEqual(reached, false);
+	});
+
+	it("an unrelated fact still reads", () => {
+		const g = FactGraph.make();
+		const s = g.source("s", 4);
+		const bad = g.fact("bad", () => {
+			throw new Error("boom");
+		});
+		const other = g.fact("other", (read) => read(s) + 1);
+		failed(g.get(bad));
+		assert.strictEqual(ok(g.get(other)), 5);
+	});
+
+	it("a commit never throws because a compute did", () => {
+		const g = FactGraph.make();
+		const s = g.source("s", 1);
+		const f = g.fact("f", (read) => {
+			if (read(s) < 0) throw new Error("negative");
+			return read(s);
+		});
+		assert.strictEqual(ok(g.get(f)), 1);
+		g.takeLog();
+		const result = g.commit([FactGraph.set(s, -1)]);
+		assert.deepStrictEqual(result.recomputed, [{ name: "f", key: undefined }]);
+		const failure = failed(g.get(f));
+		assert.strictEqual(failure.fact, "f");
+		assert.strictEqual((failure.cause as Error).message, "negative");
+	});
+
+	it("the next commit that changes what the fact read recovers it", () => {
+		const g = FactGraph.make();
+		const s = g.source("s", 1);
+		const f = g.fact("f", (read) => {
+			if (read(s) < 0) throw new Error("negative");
+			return read(s);
+		});
+		const dependent = g.fact("dependent", (read) => read(f) + 10);
+		assert.strictEqual(ok(g.get(dependent)), 11);
+		g.commit([FactGraph.set(s, -1)]);
+		assert.strictEqual(failed(g.get(dependent)).fact, "f");
+		g.commit([FactGraph.set(s, 2)]);
+		assert.strictEqual(ok(g.get(f)), 2);
+		assert.strictEqual(ok(g.get(dependent)), 12);
+	});
+
+	it("a fact that reads itself fails with the cycle's path", () => {
+		const g = FactGraph.make();
+		const a: FactGraph.Fact<number> = g.fact("a", (read) => read(b));
+		const b: FactGraph.Fact<number> = g.fact("b", (read) => read(a));
+		const failure = failed(g.get(a));
+		if (!(failure.cause instanceof FactCycle)) return assert.fail(`expected a FactCycle, got ${String(failure.cause)}`);
+		assert.deepStrictEqual(failure.cause.path, ["a", "b", "a"]);
+	});
+
+	it("a commit from inside a compute is refused and applies nothing", () => {
+		const g = FactGraph.make();
+		const s = g.source("s", 1);
+		const f = g.fact("f", () => {
+			g.commit([FactGraph.set(s, 9)]);
+			return 0;
+		});
+		assert.strictEqual(failureUsageReason(failed(g.get(f))), "nested-commit");
+		assert.strictEqual(g.current(s), 1);
+		assert.strictEqual(g.revision(s), 0);
+	});
+
+	it("get from inside a compute is refused", () => {
+		const g = FactGraph.make();
+		const s = g.source("s", 1);
+		const inner = g.fact("inner", (read) => read(s));
+		const reader = g.fact("reader", () => ok(g.get(inner)));
+		assert.strictEqual(failureUsageReason(failed(g.get(reader))), "get-inside-compute");
+
+		const other = FactGraph.make();
+		const otherFact = other.fact("f", () => 1);
+		const crossReader = g.fact("crossReader", () => ok(other.get(otherFact)));
+		assert.strictEqual(failureUsageReason(failed(g.get(crossReader))), "get-inside-compute");
+	});
+
+	it("a commit to another graph from inside a compute is refused", () => {
+		const g1 = FactGraph.make();
+		const g2 = FactGraph.make();
+		const g2Source = g2.source("s", 0);
+		const f = g1.fact("f", () => {
+			g2.commit([FactGraph.set(g2Source, 1)]);
+			return 0;
+		});
+		assert.strictEqual(failureUsageReason(failed(g1.get(f))), "nested-commit");
+		assert.strictEqual(g2.current(g2Source), 0);
+		assert.strictEqual(g2.revision(g2Source), 0);
+	});
+
+	it("a handle from another graph is refused", () => {
+		const g1 = FactGraph.make();
+		const g2 = FactGraph.make();
+		const g2Source = g2.source("s", 0);
+		const g2Fact = g2.fact("f", (read) => read(g2Source));
+		assert.strictEqual(
+			usageReason(() => g1.get(g2Fact)),
+			"foreign-node",
+		);
+		assert.strictEqual(
+			usageReason(() => g1.current(g2Source)),
+			"foreign-node",
+		);
+		assert.strictEqual(
+			usageReason(() => g1.commit([FactGraph.set(g2Source, 1)])),
+			"foreign-node",
+		);
+		const reader = g1.fact("reader", (read) => read(g2Fact));
+		assert.strictEqual(failureUsageReason(failed(g1.get(reader))), "foreign-node");
+		assert.strictEqual(g2.current(g2Source), 0);
+	});
+
+	it("every method throws after dispose", () => {
+		const g = FactGraph.make();
+		const s = g.source("s", 1);
+		const f = g.fact("f", (read) => read(s));
+		g.dispose();
+		const calls: ReadonlyArray<() => unknown> = [
+			() => g.source("t", 1),
+			() => g.fact("u", () => 1),
+			() => g.commit([]),
+			() => g.get(f),
+			() => g.current(s),
+			() => g.revision(s),
+			() => g.takeLog(),
+		];
+		for (const call of calls) {
+			assert.strictEqual(usageReason(call), "disposed");
+		}
+		g.dispose();
+	});
+
+	it("a compute that throws leaves another graph usable", () => {
+		const a = FactGraph.make();
+		const bad = a.fact("bad", () => {
+			throw new Error("boom");
+		});
+		failed(a.get(bad));
+		const b = FactGraph.make();
+		const t = b.source("t", 1);
+		const f = b.fact("f", (read) => read(t));
+		assert.strictEqual(ok(b.get(f)), 1);
+		assert.deepStrictEqual(b.commit([FactGraph.set(t, 2)]).changed, ["t"]);
+		assert.strictEqual(ok(b.get(f)), 2);
+		assert.deepStrictEqual(a.commit([]), { changed: [], recomputed: [] });
+	});
+
+	it("a cycle leaves another graph usable", () => {
+		const a = FactGraph.make();
+		const x: FactGraph.Fact<number> = a.fact("x", (read) => read(y));
+		const y: FactGraph.Fact<number> = a.fact("y", (read) => read(x));
+		failed(a.get(x));
+		const b = FactGraph.make();
+		const t = b.source("t", 1);
+		const f = b.fact("f", (read) => read(t));
+		assert.strictEqual(ok(b.get(f)), 1);
+		assert.deepStrictEqual(b.commit([FactGraph.set(t, 2)]).changed, ["t"]);
+		assert.strictEqual(ok(b.get(f)), 2);
+		assert.deepStrictEqual(a.commit([]), { changed: [], recomputed: [] });
+	});
+});

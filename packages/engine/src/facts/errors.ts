@@ -18,13 +18,26 @@ export class FactGraphUsageError extends Data.TaggedError("FactGraphUsageError")
 }> {}
 
 /**
- * A fact whose compute function failed, named by the fact and its family key. Returned on the failure side of the
- * `Result` a fact read gives, never thrown.
+ * A fact whose compute function threw, or read a fact that had failed. Returned on the failure side of the `Result` a
+ * fact read gives, never thrown at a caller.
  *
  * @internal
  */
 export class FactFailure extends Data.TaggedError("FactFailure")<{
+	/** The fact whose compute threw: the root, not the fact that was asked for. */
 	readonly fact: string;
 	readonly key: string | undefined;
+	/** What was thrown; for a cycle, a {@link FactCycle}. */
 	readonly cause: unknown;
+}> {}
+
+/**
+ * A fact that reads itself, directly or through other facts. The `cause` of the {@link FactFailure} of the fact that
+ * closed the loop.
+ *
+ * @internal
+ */
+export class FactCycle extends Data.TaggedError("FactCycle")<{
+	/** Fact names from the first repeated fact back to itself, e.g. `["a", "b", "a"]`. */
+	readonly path: ReadonlyArray<string>;
 }> {}
