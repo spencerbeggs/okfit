@@ -27,11 +27,11 @@ sources:
     title: The later port of the fact graph into the effected kit.
 generated:
   by: okfit/claude-code
-  at: 2026-12-06T22:22:30Z
+  at: 2026-12-06T23:13:49Z
 status: stable
 x-okfit-integrity:
   generated:
-    body: e6709cf36e13fd09
+    body: 4430ce34a882b2f2
   verified:
     by: human:spencer
     at: 2026-12-06T22:28:00Z
@@ -77,6 +77,17 @@ the epic spencerbeggs/okfit#591.
   reads a failed fact, or closes a cycle yields a `FactFailure` that names the
   root fact. A commit never throws because a compute did. The next commit that
   changes what the fact read recovers it.
+- **A cycle recovers when it is broken.** A fact that closes a cycle fails
+  before it reads its target, so it records no dependency on it. Once the
+  outermost `get`, `commit` or `family.get` has unwound, each such fact is
+  evaluated again inside one batch, now reading the memoized target. A later
+  change to anything the loop read then recovers it. The closing fact appears
+  twice in the run log of the call that found the loop. A fact that reads
+  itself is not evaluated again.
+- **A user `equals` that throws counts as "not equal".** The new value
+  propagates, the cutoff for that step is lost, and the error is dropped. A
+  commit never throws because of it. A family's `build` must not throw: it runs
+  outside any compute, so a throw escapes `family.get`.
 - **A failure the graph raised inside a compute wins over the return value.** A
   fact that read a failed fact stays failed even when its compute catches the
   throw, because the failure is recorded on the compute's frame. The same holds
@@ -85,6 +96,12 @@ the epic spencerbeggs/okfit#591.
   reasons: `duplicate-name`, `nested-commit`, `get-inside-compute`,
   `foreign-node` and `disposed`. Inside a compute the same error becomes the
   computing fact's failure.
+- **Calls that read without a dependency are refused inside a compute.**
+  `current`, `revision`, `family.keys` and `takeLog` fail as
+  `get-inside-compute`. The first three would let the fact be memoized stale,
+  because nothing records what it read, and `takeLog` would erase the run log of
+  a running commit. Membership a fact needs must come from a source.
+  `dispose` is refused inside a compute or a commit as `nested-commit`.
 - **The compute stack and the commit flag are shared by every graph in the
   process.** They are module-level because `Atom.batch` state is shared by every
   registry. A commit, or a `get`, on one graph from inside another graph's
@@ -95,8 +112,10 @@ the epic spencerbeggs/okfit#591.
 - **Only `src/facts/` imports `effect/reactivity`.** A scan over every
   workspace member's `src/` in `@okfit/plugin`'s tests enforces it, with
   `scratchpad` left out as the probe workspace. The folder itself imports only
-  `effect`, `effect/reactivity` and its own files, which the engine's
-  `boundaries.test.ts` enforces. `registryPins.test.ts` pins each upstream
+  `effect`, its subpaths and its own files. The engine's `boundaries.test.ts`
+  collects every import specifier in the folder and requires each to be
+  `effect`, to start with `effect/`, or to start with `./` and hold no `..`. A
+  control shows that a third-party specifier is flagged. `registryPins.test.ts` pins each upstream
   behaviour the contract relies on, so an Effect upgrade that changes one fails
   there by name.
 
@@ -122,12 +141,18 @@ Each of these is a known edge, stated as the code stands.
   first `family.get` appears in the run log.
 - A removed family member leaves the registry on its next scheduler turn, so a
   snapshot taken at once can still show it.
+- A removed member that a reader still holds lives on beside the re-created one
+  under the same label until the reader recomputes and the registry's next
+  scheduler turn, so the run log and a snapshot can show two entries for one
+  `(name, key)`.
 - A cycle's path names facts by name. A family member appears under the family's
   name, and the failure's own `key` carries the member's key.
-- A cold first read of a chain roughly 900 or more facts deep ends as a
-  `FactFailure` whose cause is a `RangeError` (stack overflow). There is no depth
-  guard. okfit's chains are a handful of facts deep, and `scale.test.ts`
-  exercises 500.
+- A cold first read of a long chain ends as a `FactFailure` whose cause is a
+  `RangeError` (stack overflow). The limit is on the order of 1,000 facts and
+  varies with stack size and JIT state: cold runs measured between about 900 and
+  1,300. The failure is memoized until a source the chain read changes. There is
+  no depth guard. okfit's chains are a handful of facts deep, and
+  `scale.test.ts` exercises 500.
 - Measured, by count: with 2,000 sources and one family member per source, a
   commit that changes one projected value recomputes exactly 2 facts, the member
   and the summary over all of them (`scale.test.ts`).
