@@ -9,10 +9,10 @@ tags:
   - architecture
 generated:
   by: okfit/claude-code
-  at: 2026-12-06T22:22:30Z
+  at: 2026-12-07T11:04:29Z
 x-okfit-integrity:
   generated:
-    body: da232e79e6dfc1b7
+    body: 4d9f9d04d27e6bad
   verified:
     by: human:spencer
     at: 2026-12-06T22:28:01Z
@@ -623,3 +623,5 @@ front end's own boundary test carries, because this package is a library
 both a CLI and an MCP server import: a `process` read here would bake a
 runtime environment read into whichever front end imports it first
 (`packages/engine/CLAUDE.md`).
+
+The engine holds the pieces the three front ends share for telemetry: `telemetryRequested` (whether the environment asks for export) and `telemetryOffLine` (the stderr line for a malformed `OTEL_*` variable), both public exports, and `RunOptions.bundleName`, which `runSet` passes so the `Validate.run` span records the bundle's name. The contract is [Telemetry export at the three entry points](../interfaces/telemetry.md).

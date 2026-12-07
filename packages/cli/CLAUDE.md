@@ -295,3 +295,4 @@ Tests live in `__test__/`, never in `src/`; see `__test__/CLAUDE.md`.
   needs; `"Now"` moved to `@okfit/engine` with the symbol, and
   `dist/prod/issues.json`'s `warnings` array stays empty.
 - Commits are conventional, DCO signed, and never on `main`.
+- Telemetry: `okf/interfaces/telemetry.md` is the contract for OTLP export at the three entry points (the `OTEL_*` variables, `OKFIT_TRACE_LEVEL`, the span naming and attribute rules, when spans are delivered). `src/telemetry.ts` is the only file here that imports `effect/observability`, and `main.ts` loads it only with a dynamic import.
