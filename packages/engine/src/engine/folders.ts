@@ -141,6 +141,13 @@ export const isFolderChange = (change: EngineChange): boolean =>
 	change._tag === "ConfigChanged" ||
 	change._tag === "ConfigRemoved";
 
+/**
+ * Whether two states are the same failure: both `Failed`, with the same kind of error and the same message (which names
+ * the path of a config file). A folder that fails the same way again keeps its state object, so it is not a change.
+ */
+const sameFailure = (a: FolderState, b: FolderState): boolean =>
+	a._tag === "Failed" && b._tag === "Failed" && a.error._tag === b.error._tag && a.error.message === b.error.message;
+
 // -- the component -----------------------------------------------------------------------------------------------------
 
 /** One bundle root as the folders reach it. */
@@ -365,7 +372,8 @@ export const makeFolders = (env: FoldersEnv): FoldersShape => {
 			if (Option.isSome(settled.lastProject)) lastProjects.set(key, settled.lastProject.value);
 			else lastProjects.delete(key);
 			// A resolution that came to the state already in force keeps its object and publishes nothing.
-			if (states.get(key) === settled.state) continue;
+			const prior = states.get(key);
+			if (prior === settled.state || (prior !== undefined && sameFailure(prior, settled.state))) continue;
 			states.set(key, settled.state);
 			resolvedNow.set(key, settled.state);
 			changes.push(set(folderSource(key), Option.some(settled.state)));

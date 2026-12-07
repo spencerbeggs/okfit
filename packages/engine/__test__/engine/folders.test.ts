@@ -936,4 +936,36 @@ describe("the engine's folders when a resolution fails or the files disagree", (
 			}),
 		).pipe(Effect.provide(foldersPlatform)),
 	);
+
+	it.effect("a folder that stays failed does not make the bundles of the other folders validate again", () =>
+		withDir("okfit-folders-", (dir) =>
+			Effect.gen(function* () {
+				const good = join(dir, "good");
+				const bad = join(dir, "bad");
+				yield* writeTree(dir, {
+					...Object.fromEntries(Object.entries(PROJECT_TREE).map(([file, text]) => [`good/${file}`, text])),
+					"bad/okfit.toml": BROKEN,
+				});
+				const engine = yield* build();
+				yield* send(engine, [added(folderAt(good)), added(folderAt(bad))]);
+				const failed = failedOf(yield* engine.folder(bad));
+				const roots = (yield* engine.bundles()).map((bundle) => bundle.root);
+				assert.strictEqual(roots.length, 2);
+				yield* send(engine, [], { validate: roots, tier: "full" });
+
+				// A config event for a path no folder holds resolves every folder again; the broken one fails the same way.
+				const outcome = yield* send(engine, [changed(join(dir, "elsewhere/okfit.toml"))], { validate: "touched" });
+				assert.strictEqual(outcome.folders.size, 0);
+				assert.strictEqual(outcome.bundles.size, 0);
+				assert.strictEqual(failedOf(yield* engine.folder(bad)), failed);
+
+				// Positive control: a different failure is a new state, and the bundles that have run validate again.
+				yield* writeTree(dir, { "bad/okfit.toml": '[lint]\nbroken_links = "loud"\n' });
+				const moved = yield* send(engine, [changed(join(bad, "okfit.toml"))], { validate: "touched" });
+				assert.strictEqual(moved.folders.size, 1);
+				assert.notStrictEqual(failedOf(yield* engine.folder(bad)), failed);
+				assert.strictEqual(moved.bundles.size, 2);
+			}),
+		).pipe(Effect.provide(foldersPlatform)),
+	);
 });

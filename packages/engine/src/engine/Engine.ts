@@ -128,7 +128,10 @@ export interface EngineShape {
 	 * The folder's last run in `runSet`'s shape, for the entries asked for, in order: each bundle's last result with
 	 * the entry's own issues appended to `report.lint`, `None` for an entry that is not `present`, was refused, or has
 	 * not run; and the set's own findings. What `collectSet` and `setEnvelope` take. `None` for a folder that is unknown
-	 * or not `Resolved`. A read of what the last steps published: it runs nothing.
+	 * or not `Resolved`. A read of what the last steps published: it runs nothing, but it waits its turn in the event
+	 * queue, so it never answers in the middle of a step event (the new set beside the old findings, a root with no result
+	 * yet, or some bundles' new results beside the rest's old ones): it answers what the event in flight published, or what
+	 * the last one did.
 	 *
 	 * A bundle reached by several folders has one result, from the first folder that holds it present, so a second
 	 * folder's run carries that result with its own entry's issues. A bundle a pin owns keeps the pin's inputs and step:
@@ -585,7 +588,7 @@ const build = (
 						{ kind: "documents", path: "", revision: facts.revision(documents), rejection: Option.none() },
 					],
 				),
-			setRun: (folder, entries) => Effect.sync(() => steps.setRun(folder, entries)),
+			setRun: (folder, entries) => queue.withPermit(Effect.sync(() => steps.setRun(folder, entries))),
 			diagnosticsFor: (file) =>
 				Effect.sync((): ReadonlyArray<RenderedDiagnostic> => {
 					const absolute = path.resolve(file);

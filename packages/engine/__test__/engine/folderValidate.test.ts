@@ -2,7 +2,7 @@ import { join } from "node:path";
 import { assert, describe, it } from "@effect/vitest";
 import { Git, LsFilesEntry } from "@effected/git";
 import { Bundle, Diagnostic } from "@okfit/core";
-import { Effect, Option } from "effect";
+import { Deferred, Effect, Fiber, Option } from "effect";
 import { makeForFolders } from "../../src/engine/Engine.js";
 import { runSet } from "../../src/validate/runSet.js";
 import { V02_PROJECT } from "../fixtures/bundles.js";
@@ -17,10 +17,11 @@ import {
 } from "../fixtures/folderValidate.js";
 import { sessionConfig } from "../utils/bundle.js";
 import { NOW, eventOf, inputsAt, pinned } from "../utils/engine.js";
-import { added, changed, failedOf, folderAt } from "../utils/folders.js";
+import { added, changed, failedOf, folderAt, readGate } from "../utils/folders.js";
 import {
 	addAndValidateAll,
 	committing,
+	gatedOpen,
 	lintCodesOf,
 	platformOver,
 	realGitPlatform,
@@ -795,5 +796,49 @@ describe("the engine validates a folder's bundles", () => {
 				assert.deepStrictEqual(lintCodesOf(yield* setRunOf(engine, dir), "aa"), ["reference-local-only"]);
 			}),
 		).pipe(Effect.provide(unopenable(blocked)));
+	});
+});
+
+describe("a read of the set's last run waits for the step in flight", () => {
+	it.live("setRun answers what the event published, never a mix of it and the run before", () => {
+		const gate = readGate("");
+		return withDir("okfit-fv-", (dir) =>
+			Effect.gen(function* () {
+				yield* writeTree(dir, SET_TREE);
+				const engine = yield* build();
+				const { roots } = yield* addAndValidateAll(engine, dir);
+				const bb = join(dir, "cc/bb");
+				assert.isTrue(roots.includes(bb));
+				assert.notInclude(lintCodesOf(yield* setRunOf(engine, dir), "bb"), "broken-links");
+
+				// An open buffer of `bb` with a broken link; the event's step is held while it loads `bb`.
+				gate.target = join(bb, "index.md");
+				gate.armed = true;
+				const text = note("", "See [gone](missing.md).");
+				const event = yield* Effect.forkChild(
+					engine.dispatch(
+						eventOf([{ _tag: "DocumentOpened", path: join(bb, "new.md"), text, version: 1 }], {
+							tier: "full",
+							validate: [bb],
+						}),
+					),
+				);
+				yield* Deferred.await(gate.arrived);
+
+				const finished = yield* Deferred.make<void>();
+				const read = yield* Effect.forkChild(
+					setRunOf(engine, dir).pipe(Effect.tap(() => Deferred.succeed(finished, undefined))),
+				);
+				for (let turn = 0; turn < 50; turn++) yield* Effect.yieldNow;
+				// The step has not published yet, and the read does not answer from before it.
+				assert.isFalse(yield* Deferred.isDone(finished));
+
+				yield* Deferred.succeed(gate.release, undefined);
+				yield* Fiber.join(event);
+				const during = yield* Fiber.join(read);
+				assert.include(lintCodesOf(during, "bb"), "broken-links");
+				assert.deepStrictEqual(withoutBundles(during), withoutBundles(yield* setRunOf(engine, dir)));
+			}),
+		).pipe(Effect.provide(gatedOpen(gate)));
 	});
 });

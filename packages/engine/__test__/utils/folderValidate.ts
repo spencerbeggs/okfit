@@ -4,7 +4,7 @@ import { MemoryFileSystem } from "@effected/memfs";
 import type { LoadedBundle } from "@okfit/core";
 import { OkfVersion } from "@okfit/core";
 import { GitHistory } from "@okfit/profiles";
-import { Effect, Graph, Layer, Option, PlatformError } from "effect";
+import { Deferred, Effect, Graph, Layer, Option, PlatformError } from "effect";
 import type { BundleSet } from "../../src/config/set.js";
 import type { makeForFolders } from "../../src/engine/Engine.js";
 import type { EngineChange, EngineEvent } from "../../src/engine/events.js";
@@ -13,7 +13,7 @@ import type { RevalidateTier } from "../../src/session/tier.js";
 import type { BundleRun, SetRunResult } from "../../src/validate/runSet.js";
 import { testEnv } from "./configEnv.js";
 import { eventOf } from "./engine.js";
-import type { foldersPlatform } from "./folders.js";
+import type { ReadGate, foldersPlatform } from "./folders.js";
 import { added, folderAt, resolvedOf } from "./folders.js";
 import { TestPlatform } from "./platform.js";
 import { recordedFileSystem } from "./references.js";
@@ -49,6 +49,24 @@ export const unopenable = (blocked: ReadonlySet<string>): typeof foldersPlatform
 						)
 					: undefined,
 		}),
+		platformOver(),
+	);
+
+/**
+ * {@link platformOver} where `open` of `gate.target` stops at the gate while it is armed: it says it arrived, waits to be
+ * released, then carries on. A bundle load opens its `index.md`, so a gate on one holds that bundle's step.
+ */
+export const gatedOpen = (gate: ReadGate): typeof foldersPlatform =>
+	Layer.provideMerge(
+		MemoryFileSystem.layerFaulty((base) => ({
+			open: (path, options) =>
+				gate.armed && path === gate.target
+					? Deferred.succeed(gate.arrived, undefined).pipe(
+							Effect.andThen(Deferred.await(gate.release)),
+							Effect.andThen(base.open(path, options)),
+						)
+					: undefined,
+		})),
 		platformOver(),
 	);
 
