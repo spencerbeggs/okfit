@@ -8,10 +8,12 @@ import { runSet } from "../../src/validate/runSet.js";
 import { V02_PROJECT } from "../fixtures/bundles.js";
 import { BROKEN, PROJECT, PROJECT_TREE } from "../fixtures/folders.js";
 import {
+	BB_REFERENCING,
 	LOCAL_REFERENCE_TREE,
 	NESTED_TREE,
 	REFUSED_TREE,
 	SET_TREE,
+	STALE_CONTEXT_TREE,
 	TWO_REFERENCING_TREE,
 	note,
 } from "../fixtures/folderValidate.js";
@@ -841,4 +843,28 @@ describe("a read of the set's last run waits for the step in flight", () => {
 			}),
 		).pipe(Effect.provide(gatedOpen(gate)));
 	});
+});
+
+describe("a context kept on the edit tier", () => {
+	it.effect("is stored only for a bundle that declares a reference", () =>
+		withDir("okfit-fv-", (dir) =>
+			Effect.gen(function* () {
+				yield* writeTree(dir, STALE_CONTEXT_TREE);
+				const engine = yield* build();
+				const aa = join(dir, "aa");
+				const bb = join(dir, "bb");
+				yield* committing(engine, [added(folderAt(dir))]);
+				// The first event, on the edit tier: `aa` declares a reference and has no context, so the set loads once for it;
+				// `bb` declares nothing and takes no context from that load.
+				yield* validating(engine, [aa, bb], "edit");
+
+				// A concept `pv` did not have then, and `bb` now declares the reference that names it.
+				yield* writeTree(dir, { "pv/decisions/y.md": note(), "bb/okfit.toml": BB_REFERENCING });
+				yield* engine.dispatch(eventOf([changed(join(bb, "okfit.toml"))], { tier: "edit", validate: [bb] }));
+				// `bb` has no context of its own to reuse, so its first event with a reference loads the set again and sees `y`.
+				const codes = lintCodesOf(yield* setRunOf(engine, dir), "bb");
+				assert.include(codes, "reference-local-only");
+			}),
+		).pipe(Effect.provide(platformOver())),
+	);
 });

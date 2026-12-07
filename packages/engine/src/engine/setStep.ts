@@ -80,7 +80,11 @@ export interface SetSteps {
 	 * and builds the contexts. The `full` tier builds a context for every bundle to validate. On the `edit` tier a context
 	 * a bundle already has is reused under the entry's current declarations and never rebuilt; a bundle that declares a
 	 * reference and has none (its first event) makes the set load once, and the contexts missing are built from that
-	 * load and kept, while a bundle that had one keeps it. The `edit` tier never asks git about the local file.
+	 * load and kept, while a bundle that had one keeps it. Only a bundle that declares a reference keeps a context: one
+	 * that declares none takes the load's context for that event and stores nothing, so when it later gains a reference
+	 * it loads afresh on its first event instead of reusing a snapshot from before. A kept context's `loaded` and
+	 * `localOnly` snapshot stays as old as the bundle's last `full`-tier event or first load (the language server's own
+	 * rule on the `edit` tier). The `edit` tier never asks git about the local file.
 	 */
 	readonly prepare: (request: {
 		readonly event: EngineEvent;
@@ -238,7 +242,9 @@ export const makeSetSteps = (env: SetStepEnv): SetSteps => {
 						continue;
 					}
 					const context = referenceContextFor(member.entry, loaded.success);
-					lastContexts.set(member.root, context);
+					// Only a bundle that declares a reference keeps one: a bundle that declares none would reuse, once it gains a
+					// reference, a snapshot from before; with none kept it loads fresh on its first event that needs one.
+					if (member.entry.references.size > 0) lastContexts.set(member.root, context);
 					prepared.set(member.root, rootPrep(member, { references: context, bundle }));
 				}
 			}

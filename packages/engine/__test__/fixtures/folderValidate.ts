@@ -41,6 +41,21 @@ export const LOCAL_REFERENCE_TREE: Readonly<Record<string, string>> = {
 	"pv/decisions/x.md": note(),
 };
 
+/** `bb`'s own config once it declares the reference `pvt`, which {@link STALE_CONTEXT_TREE} starts without. */
+export const BB_REFERENCING = OWN('\n[references.pvt]\nrepo = "o/n"\npath = "pv"\n');
+
+/**
+ * {@link LOCAL_REFERENCE_TREE} with a second bundle, `bb`, that declares no reference although its concept refers to
+ * `pvt:decisions/y.md`, a concept `pv` does not have yet: `pv`'s `decisions/y.md` is written after the first event.
+ */
+export const STALE_CONTEXT_TREE: Readonly<Record<string, string>> = {
+	...LOCAL_REFERENCE_TREE,
+	"okfit.toml": '[bundle]\npath = "okf"\nprofile = "none"\n\n[bundles.aa]\npath = "aa"\n\n[bundles.bb]\npath = "bb"\n',
+	"bb/okfit.toml": OWN(),
+	"bb/index.md": "# Index\n",
+	"bb/idea.md": note("resource: pvt:decisions/y.md\n"),
+};
+
 /** The checkout of {@link REFUSED_TREE}'s `infra` bundle: its git config is made to name a key okfit will not run git under. */
 export const STAMPED =
 	"---\ntype: Decision\ntitle: Stamped\ndescription: Asks git.\nstatus: stable\ngenerated: { by: human:jsmith@acme, at: 2020-01-01T00:00:00Z }\n---\n\n# Stamped\n\nBody.\n";
