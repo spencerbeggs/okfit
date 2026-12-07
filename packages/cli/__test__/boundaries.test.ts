@@ -17,9 +17,13 @@ const TELEMETRY_RULE = { forbidImports: ["./telemetry.js", "../telemetry.js", ".
 const dynamicTelemetryImports = (text: string): number =>
 	text.match(/\bimport\(\s*["']\.\/telemetry\.js["']\s*\)/g)?.length ?? 0;
 
-/** A static `import`/`export … from "./telemetry.js"` or side-effect `import "./telemetry.js"` in `text`. */
+/**
+ * A static import of `./telemetry.js` in `text` (comments already stripped): any `from "./telemetry.js"` clause, on one
+ * line or after a multi-line named-import list, and the side-effect `import "./telemetry.js"`. The dynamic
+ * `import("./telemetry.js")` has a parenthesis between `import` and the specifier, so neither alternative matches it.
+ */
 const staticTelemetryImport = (text: string): boolean =>
-	/^\s*(?:(?:import|export)\b[^(\n]*\bfrom\s*|import\s*)["']\.\/telemetry\.js["']/m.test(text);
+	/\bfrom\s*["']\.\/telemetry\.js["']|\bimport\s*["']\.\/telemetry\.js["']/.test(text);
 
 describe("src boundaries (K-9, K-39)", () => {
 	// `@effected/workspaces/testing`'s `SourceBoundary` replaces this
@@ -151,6 +155,11 @@ describe("src boundaries (K-9, K-39)", () => {
 			assert.isTrue(staticTelemetryImport(source), source);
 			assert.strictEqual(dynamicTelemetryImports(source), 0, source);
 		}
+		// A named-import list that wraps over several lines, the form a formatter produces for a long list.
+		const multiLine = 'import {\n\tlayer,\n\tother,\n} from "./telemetry.js";';
+		assert.isTrue(staticTelemetryImport(multiLine));
+		assert.isTrue(staticTelemetryImport('export {\n\tlayer,\n} from "./telemetry.js";'));
+		assert.isFalse(staticTelemetryImport(SourceBoundary.stripComments('// import { layer } from "./telemetry.js";')));
 		const dynamic = 'Effect.promise(() => import("./telemetry.js"))';
 		assert.strictEqual(dynamicTelemetryImports(dynamic), 1);
 		assert.isFalse(staticTelemetryImport(`const telemetry = ${dynamic};`));

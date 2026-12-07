@@ -9,16 +9,21 @@
 // Every delivery assertion sets `OTEL_BSP_SCHEDULE_DELAY` to ten minutes and reads the collector the moment the
 // process has exited: the periodic export cannot have fired, so only the flush at the end of the run can have shipped
 // the spans.
+//
+// The child's environment is the sandbox's and nothing else: `runOkfit` never sets `extendEnv`, so an `OTEL_*` or
+// `OKFIT_TRACE_LEVEL` exported in the shell that runs the suite is not inherited. Only what a test passes reaches the bin.
 
+import { readFileSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { assert, describe, it } from "@effect/vitest";
 import { Effect } from "effect";
 import type { Collector } from "./utils/collector.js";
 import { collectedSpans, startCollector } from "./utils/collector.js";
 import type { Sandbox } from "./utils/fixtures.js";
 import { copyFixtureInto, makeSandbox } from "./utils/fixtures.js";
-import { runOkfit } from "./utils/okfit.js";
+import { BIN, runOkfit } from "./utils/okfit.js";
 import { TestPlatform } from "./utils/platform.js";
 
 const PROFILES_FIXTURES = resolve(import.meta.dirname, "..", "..", "..", "profiles", "__test__", "fixtures");
@@ -30,6 +35,11 @@ const TEN_MINUTES_MS = "600000";
 
 /** A fixed clock, so two runs of the same bundle print the same bytes. */
 const FIXED_NOW = "2026-09-05T00:00:00Z";
+
+/** The preload that records every module the child loads, and the built files the run and the exporter live in. */
+const LOAD_OBSERVER = pathToFileURL(resolve(import.meta.dirname, "utils", "loadObserver.mjs")).href;
+const BUILT_MAIN = pathToFileURL(resolve(dirname(BIN), "..", "main.js")).href;
+const BUILT_TELEMETRY = pathToFileURL(resolve(dirname(BIN), "..", "telemetry.js")).href;
 
 /** The variables that turn export on for a collector at `url`. */
 const exportEnv = (url: string): Record<string, string> => ({
@@ -199,8 +209,81 @@ describe("okfit telemetry export", () => {
 		),
 	);
 
+	it.effect("does not load the exporter module unless an OTLP endpoint is set", () =>
+		Effect.gen(function* () {
+			const sandbox = yield* cleanSandbox;
+			const loaded = (env: Record<string, string>, name: string) =>
+				Effect.gen(function* () {
+					const log = join(dirname(sandbox.cwd), `loads-${name}.log`);
+					const result = yield* runOkfit(["validate", "--format", "json"], {
+						cwd: sandbox.cwd,
+						env: { ...sandbox.env, ...env, OKFIT_TEST_LOAD_LOG: log },
+						nodeArgs: ["--import", LOAD_OBSERVER],
+					});
+					assert.strictEqual(result.exitCode, 0);
+					return readFileSync(log, "utf8").split("\n");
+				});
+
+			// The cases that must not load it: nothing set, a blank endpoint, an endpoint with the SDK disabled.
+			const absent: ReadonlyArray<Record<string, string>> = [
+				{},
+				{ OTEL_EXPORTER_OTLP_ENDPOINT: "   ", OTEL_TRACES_EXPORTER: "otlp" },
+				{ OTEL_EXPORTER_OTLP_ENDPOINT: "http://127.0.0.1:1", OTEL_TRACES_EXPORTER: "otlp", OTEL_SDK_DISABLED: "true" },
+			];
+			for (const [index, env] of absent.entries()) {
+				const urls = yield* loaded(env, `absent-${index}`);
+				// The observer saw the run: the program loaded, so a missing telemetry.js is a real absence.
+				assert.include(urls, BUILT_MAIN, JSON.stringify(env));
+				assert.notInclude(urls, BUILT_TELEMETRY, JSON.stringify(env));
+			}
+
+			// The positive control: an endpoint loads it, whether or not a signal exporter is named.
+			const present: ReadonlyArray<Record<string, string>> = [
+				{ OTEL_EXPORTER_OTLP_ENDPOINT: "http://127.0.0.1:1" },
+				{ OTEL_EXPORTER_OTLP_ENDPOINT: "http://127.0.0.1:1", OTEL_TRACES_EXPORTER: "otlp" },
+			];
+			for (const [index, env] of present.entries()) {
+				const urls = yield* loaded(env, `present-${index}`);
+				assert.include(urls, BUILT_MAIN, JSON.stringify(env));
+				assert.include(urls, BUILT_TELEMETRY, JSON.stringify(env));
+			}
+		}).pipe(Effect.provide(TestPlatform)),
+	);
+
+	// An observability typo must not stop the command: the exporter fails to build (core reads the variables with
+	// `Config` and dies), the run proceeds without telemetry, and stderr gets one line that names the variable and
+	// never its value. `--format json` keeps the run's own stderr empty, so that line is all of it.
+	for (const [variable, value] of [
+		["OTEL_EXPORTER_OTLP_ENDPOINT", "not a url SECRET"],
+		["OTEL_BSP_SCHEDULE_DELAY", "not-a-number-SECRET"],
+		["OTEL_SDK_DISABLED", "maybe-SECRET"],
+	] as const) {
+		it.effect(`a malformed ${variable} turns telemetry off and changes neither stdout nor the exit code`, () =>
+			withCollector((collector) =>
+				Effect.gen(function* () {
+					const sandbox = yield* cleanSandbox;
+					const base = { ...sandbox.env, OKFIT_NOW: FIXED_NOW };
+					const plain = yield* runOkfit(["validate", "--format", "json"], { cwd: sandbox.cwd, env: base });
+					const result = yield* runOkfit(["validate", "--format", "json"], {
+						cwd: sandbox.cwd,
+						// The endpoint is a real collector unless it is the variable under test.
+						env: { ...base, ...exportEnv(collector.url), [variable]: value },
+					});
+					assert.isAbove(plain.stdout.length, 0);
+					assert.strictEqual(result.exitCode, plain.exitCode);
+					assert.strictEqual(result.stdout, plain.stdout);
+					assert.strictEqual(plain.stderr, "");
+					assert.strictEqual(result.stderr, `okfit: telemetry is off: ${variable} is not valid\n`);
+					assert.notInclude(result.stderr, "SECRET");
+					assert.deepStrictEqual(collector.requests, []);
+				}),
+			),
+		);
+	}
+
 	// No span on the validate path is a Debug span after Task 1 (every span is at its default level), so there is none
 	// for `OKFIT_TRACE_LEVEL=info` to drop and the test would pass whatever the variable does. Un-skip it with the first
 	// Debug-level span: assert the delivered names lack it under `info` and hold it without the variable.
-	it.skip("OKFIT_TRACE_LEVEL=info drops debug spans", () => undefined);
+	it.skip("OKFIT_TRACE_LEVEL=info drops debug spans (skipped: no span is Debug-level yet, so nothing can be dropped)", () =>
+		undefined);
 });

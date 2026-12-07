@@ -27,6 +27,12 @@ describe("telemetryRequested", () => {
 		it(`is false for an undefined ${name}`, () => {
 			assert.isFalse(telemetryRequested({ [name]: undefined }));
 		});
+
+		it(`is false for a whitespace-only ${name}`, () => {
+			for (const blank of [" ", "   ", "\t", " \n "]) {
+				assert.isFalse(telemetryRequested({ [name]: blank }), JSON.stringify(blank));
+			}
+		});
 	}
 
 	it("ignores variables that name no endpoint", () => {
@@ -37,6 +43,15 @@ describe("telemetryRequested", () => {
 		assert.isFalse(telemetryRequested({ OTEL_EXPORTER_OTLP_ENDPOINT: URL, OTEL_SDK_DISABLED: "true" }));
 		assert.isFalse(telemetryRequested({ OTEL_EXPORTER_OTLP_ENDPOINT: URL, OTEL_SDK_DISABLED: "TRUE" }));
 		assert.isFalse(telemetryRequested({ OTEL_EXPORTER_OTLP_ENDPOINT: URL, OTEL_SDK_DISABLED: "True" }));
+	});
+
+	it("is false when a blank endpoint is the only one set, and true when another endpoint is real", () => {
+		assert.isFalse(telemetryRequested({ OTEL_EXPORTER_OTLP_ENDPOINT: "  ", OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: "" }));
+		assert.isTrue(telemetryRequested({ OTEL_EXPORTER_OTLP_ENDPOINT: "  ", OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: URL }));
+	});
+
+	it("is false when OTEL_SDK_DISABLED is true with surrounding whitespace", () => {
+		assert.isFalse(telemetryRequested({ OTEL_EXPORTER_OTLP_ENDPOINT: URL, OTEL_SDK_DISABLED: " true " }));
 	});
 
 	it("is true when OTEL_SDK_DISABLED is false or anything else", () => {

@@ -61,11 +61,17 @@ export interface OkfitRun {
  */
 export const runOkfit = (
 	args: ReadonlyArray<string>,
-	options: { readonly cwd: string; readonly env: Readonly<Record<string, string>>; readonly stdin?: string },
+	options: {
+		readonly cwd: string;
+		readonly env: Readonly<Record<string, string>>;
+		readonly stdin?: string;
+		/** Extra `node` arguments after the tsx loader and before the bin, such as a test-owned `--import` preload. */
+		readonly nodeArgs?: ReadonlyArray<string>;
+	},
 ): Effect.Effect<OkfitRun, CommandFailedError | CommandOutputError, ChildProcessSpawner.ChildProcessSpawner> =>
 	Run.collect(
 		ChildProcess.setCwd(
-			ChildProcess.make(process.execPath, [...TSX_IMPORT, BIN, ...args], {
+			ChildProcess.make(process.execPath, [...TSX_IMPORT, ...(options.nodeArgs ?? []), BIN, ...args], {
 				// FORCE_COLOR=0 first so a caller's env still wins: it beats NO_COLOR and the TTY check
 				// since @effected/cli-kit 0.11, and the sandbox env alone only sets NO_COLOR (okfit #232).
 				env: { FORCE_COLOR: "0", ...options.env },

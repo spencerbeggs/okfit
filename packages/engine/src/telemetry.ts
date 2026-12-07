@@ -13,8 +13,8 @@ const ENDPOINT_VARIABLES = [
 ] as const;
 
 /**
- * Whether `env` asks for OpenTelemetry export: `OTEL_SDK_DISABLED` is not `true` (in any case) and at least one OTLP
- * endpoint variable is a non-empty string.
+ * Whether `env` asks for OpenTelemetry export: `OTEL_SDK_DISABLED` is not `true` (in any case, ignoring surrounding
+ * whitespace) and at least one OTLP endpoint variable holds something other than whitespace.
  *
  * @remarks
  * A pure predicate over the environment a front end passes in, so a program that needs no telemetry never loads the
@@ -26,8 +26,5 @@ const ENDPOINT_VARIABLES = [
  * @public
  */
 export const telemetryRequested = (env: Readonly<Record<string, string | undefined>>): boolean =>
-	env.OTEL_SDK_DISABLED?.toLowerCase() !== "true" &&
-	ENDPOINT_VARIABLES.some((name) => {
-		const value = env[name];
-		return value !== undefined && value !== "";
-	});
+	env.OTEL_SDK_DISABLED?.trim().toLowerCase() !== "true" &&
+	ENDPOINT_VARIABLES.some((name) => (env[name]?.trim() ?? "") !== "");

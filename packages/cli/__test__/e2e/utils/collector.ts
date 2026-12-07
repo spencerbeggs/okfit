@@ -51,11 +51,18 @@ const parseJson = (text: string): unknown => {
 export const startCollector = async (): Promise<Collector> => {
 	const requests: Array<CollectedRequest> = [];
 	const server = createServer((request, response) => {
-		void readBody(request).then((text) => {
-			requests.push({ path: request.url ?? "", body: parseJson(text) });
-			response.writeHead(200, { "content-type": "application/json" });
-			response.end("{}");
-		});
+		readBody(request).then(
+			(text) => {
+				requests.push({ path: request.url ?? "", body: parseJson(text) });
+				response.writeHead(200, { "content-type": "application/json" });
+				response.end("{}");
+			},
+			// A stream error while reading the body is answered, not left as an unhandled rejection; nothing is recorded.
+			() => {
+				response.writeHead(400);
+				response.end();
+			},
+		);
 	});
 	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
 	const { port } = server.address() as AddressInfo;

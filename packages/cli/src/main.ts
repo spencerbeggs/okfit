@@ -11,6 +11,7 @@ import { Now, OkfitPlatform, telemetryRequested } from "@okfit/engine";
 import { DateTime, Effect, Layer, Option } from "effect";
 import { rootCommand } from "./commands/root.js";
 import { renderFailure } from "./errors.js";
+import { errorTypeOf } from "./internal/error-type.js";
 import { Format } from "./internal/format.js";
 import { isGraphPath, usageEnvelope, wantsJson } from "./internal/usageEnvelope.js";
 import { versionFormatter } from "./internal/versionFormatter.js";
@@ -26,12 +27,6 @@ const nowEffect = Option.fromNullishOr(process.env.OKFIT_NOW).pipe(
 	Option.flatMap((iso) => DateTime.make(iso)),
 	Option.match({ onNone: () => DateTime.now, onSome: Effect.succeed }),
 );
-
-/** The tag of a tagged error, the `error.type` a failed span records; an untagged failure is `"UnknownError"`. */
-const errorTypeOf = (error: unknown): string =>
-	typeof error === "object" && error !== null && "_tag" in error && typeof error._tag === "string"
-		? error._tag
-		: "UnknownError";
 
 /**
  * Options `@okfit/plugin`'s bin shims (and only they, today) pass to
@@ -67,8 +62,12 @@ export const main = (options: MainOptions = {}): void => {
 		const now = yield* nowEffect;
 		return yield* CliAudience.run(rootCommand, { version: CLI_VERSION }).pipe(Effect.provideService(Now, now));
 	}).pipe(
-		// A typed failure ends the span as an error; `error.type` (the OpenTelemetry semantic-convention key) names which.
-		Effect.tapError((error) => Effect.annotateCurrentSpan("error.type", errorTypeOf(error))),
+		// A failure or defect ends the span as an error; `error.type` (the OpenTelemetry semantic-convention key) names
+		// its class, never its message. An interrupt is not a failure and is left unannotated.
+		Effect.tapCause((cause) => {
+			const type = errorTypeOf(cause);
+			return type === undefined ? Effect.void : Effect.annotateCurrentSpan("error.type", type);
+		}),
 		Effect.withSpan("Okfit.run"),
 	);
 

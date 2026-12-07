@@ -9,10 +9,22 @@
  * @packageDocumentation
  */
 
-import { Layer } from "effect";
+import { Cause, Console, Layer } from "effect";
 import { FetchHttpClient } from "effect/http";
 import { Otlp, OtlpSerialization } from "effect/observability";
 import { CLI_VERSION } from "./version.js";
+
+/** The exporter as core builds it: it reads the `OTEL_*` variables through `Config` and dies on a value it cannot read. */
+const exporter = Otlp.layerFromConfig({
+	resource: { serviceName: "okfit", serviceVersion: CLI_VERSION },
+}).pipe(Layer.provide(Layer.mergeAll(OtlpSerialization.layerJson, FetchHttpClient.layer)));
+
+/** A `Config` failure names its variable as `at ["OTEL_X"]`; only a name of that shape is taken, never a value. */
+const VARIABLE_PATH = /at \["(OTEL_[A-Z0-9_]+)"\]/;
+
+/** The variable a failed build names, or a generic phrase when the failure names none. */
+const invalidVariable = (cause: Cause.Cause<unknown>): string =>
+	VARIABLE_PATH.exec(Cause.pretty(cause))?.[1] ?? "an OTEL_* variable";
 
 /**
  * The exporter, configured from the standard `OTEL_*` variables: it posts spans to the OTLP endpoint only when
@@ -23,8 +35,18 @@ import { CLI_VERSION } from "./version.js";
  * serialization, so `CliRuntime.main` needs no HTTP service on the platform for it. It keeps the CLI's logger: core's
  * OTLP logger merges with the loggers already installed.
  *
+ * A telemetry setting that cannot be read (an endpoint that is not a URL, a delay that is not a number) turns
+ * telemetry off for the run instead of failing it: core builds the exporter with `Effect.orDie`, and `CliRuntime.main`
+ * builds this layer before the program, so a defect would stop the command. The run proceeds and stderr gets one
+ * line that names the variable and never its value. `CliRuntime.main` reads nothing from this layer, so the fallback
+ * is an empty layer.
+ *
  * @public
  */
-export const layer: Layer.Layer<never> = Otlp.layerFromConfig({
-	resource: { serviceName: "okfit", serviceVersion: CLI_VERSION },
-}).pipe(Layer.provide(Layer.mergeAll(OtlpSerialization.layerJson, FetchHttpClient.layer)));
+export const layer: Layer.Layer<never> = exporter.pipe(
+	Layer.catchCause((cause) =>
+		Cause.hasInterruptsOnly(cause)
+			? Layer.empty
+			: Layer.effectDiscard(Console.error(`okfit: telemetry is off: ${invalidVariable(cause)} is not valid`)),
+	),
+);
