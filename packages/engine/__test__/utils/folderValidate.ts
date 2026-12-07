@@ -1,6 +1,8 @@
 import { NodeCrypto } from "@effect/platform-node";
 import { Git } from "@effected/git";
 import { MemoryFileSystem } from "@effected/memfs";
+import type { LoadedBundle } from "@okfit/core";
+import { OkfVersion } from "@okfit/core";
 import { GitHistory } from "@okfit/profiles";
 import { Effect, Graph, Layer, Option, PlatformError } from "effect";
 import type { BundleSet } from "../../src/config/set.js";
@@ -94,20 +96,38 @@ export const setOf = (engine: Engine, dir: string) =>
 		return state.value.set;
 	});
 
-/** A {@link SetRunResult} with each loaded bundle replaced by its concept ids, so two runs compare structurally. */
+/** What of a loaded bundle two runs must agree on: where it is, what it declares, and what the loader saw of it. */
+const viewOf = (bundle: LoadedBundle) => ({
+	root: bundle.root,
+	version: OkfVersion.declared(bundle),
+	files: [...bundle.files].sort(),
+	directories: [...bundle.directories].sort(),
+	concepts: [...bundle.concepts.keys()].sort(),
+	indexes: [...bundle.indexes.keys()].sort(),
+	logs: [...bundle.logs.keys()].sort(),
+	diagnostics: bundle.diagnostics,
+});
+
+/** A {@link SetRunResult} with each loaded bundle replaced by {@link viewOf} it, so two runs compare structurally. */
 export const withoutBundles = (run: SetRunResult) => ({
 	projectRoot: run.projectRoot,
 	issues: run.issues,
 	runs: run.runs.map((entry: BundleRun) => ({
 		entry: entry.entry,
-		result: Option.map(entry.result, (result) => ({ ...result, bundle: [...result.bundle.concepts.keys()].sort() })),
+		result: Option.map(entry.result, (result) => ({ ...result, bundle: viewOf(result.bundle) })),
 	})),
 });
 
-/** The codes of the lint findings of a bundle's last result, by bundle name. */
-export const lintCodesOf = (run: SetRunResult, name: string): ReadonlyArray<string> => {
+/** The run of the entry named `name`, failing the test when the set has none. */
+export const runNamed = (run: SetRunResult, name: string): BundleRun => {
 	const found = run.runs.find((entry) => entry.entry.name === name);
 	if (found === undefined) throw new Error(`no run for ${name}`);
+	return found;
+};
+
+/** The codes of the lint findings of a bundle's last result, by bundle name. */
+export const lintCodesOf = (run: SetRunResult, name: string): ReadonlyArray<string> => {
+	const found = runNamed(run, name);
 	return Option.match(found.result, { onNone: () => [], onSome: (result) => result.report.lint.map((d) => d.code) });
 };
 

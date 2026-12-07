@@ -1,15 +1,16 @@
 import { join } from "node:path";
 import { assert, describe, it } from "@effect/vitest";
-import { Git } from "@effected/git";
-import { Bundle } from "@okfit/core";
+import { Git, LsFilesEntry } from "@effected/git";
+import { Bundle, Diagnostic } from "@okfit/core";
 import { Effect, Option } from "effect";
 import { makeForFolders } from "../../src/engine/Engine.js";
 import { runSet } from "../../src/validate/runSet.js";
 import { V02_PROJECT } from "../fixtures/bundles.js";
-import { PROJECT, PROJECT_TREE } from "../fixtures/folders.js";
-import { LOCAL_REFERENCE_TREE, REFUSED_TREE, SET_TREE, note } from "../fixtures/folderValidate.js";
-import { NOW, eventOf } from "../utils/engine.js";
-import { added, changed, folderAt } from "../utils/folders.js";
+import { BROKEN, PROJECT, PROJECT_TREE } from "../fixtures/folders.js";
+import { LOCAL_REFERENCE_TREE, NESTED_TREE, REFUSED_TREE, SET_TREE, note } from "../fixtures/folderValidate.js";
+import { sessionConfig } from "../utils/bundle.js";
+import { NOW, eventOf, inputsAt, pinned } from "../utils/engine.js";
+import { added, changed, failedOf, folderAt } from "../utils/folders.js";
 import {
 	addAndValidateAll,
 	committing,
@@ -18,6 +19,7 @@ import {
 	realGitPlatform,
 	recordingPlatform,
 	revisionOfSource,
+	runNamed,
 	setOf,
 	unopenable,
 	validating,
@@ -42,7 +44,9 @@ const askingGit = (tracked: boolean) => {
 		lsFiles: (_cwd, options) =>
 			Effect.sync(() => {
 				asked.push(options?.pathspec ?? []);
-				return (tracked ? [{ path: "okfit.local.toml" }] : []) as never;
+				return tracked
+					? [LsFilesEntry.make({ mode: "100644", oid: "0".repeat(40), stage: 0, path: "okfit.local.toml" })]
+					: [];
 			}),
 	});
 	return { layer, asked };
@@ -66,13 +70,14 @@ describe("the engine validates a folder's bundles", () => {
 				const mine = Option.getOrThrow(yield* engine.setRun(dir, set.bundles));
 				const direct = yield* runSet({ set, bundles: set.bundles, now: NOW, skipUntracked: true });
 				assert.deepStrictEqual(withoutBundles(mine), withoutBundles(direct));
-				// Non-vacuity: three bundles ran, the own one reports its broken link, and the reference found its target.
+				// Non-vacuity: three bundles ran, the own one reports its broken link, and `aa` reports the reference that is
+				// not there beside the one that is.
 				assert.deepStrictEqual(
 					[...outcome.bundles.values()].map((one) => one._tag),
 					["Validated", "Validated", "Validated"],
 				);
 				assert.deepStrictEqual(lintCodesOf(mine, "okf"), ["broken-links"]);
-				assert.deepStrictEqual(lintCodesOf(mine, "aa"), []);
+				assert.deepStrictEqual(lintCodesOf(mine, "aa"), ["reference-missing"]);
 				assert.isTrue(mine.runs.every((entry) => Option.isSome(entry.result)));
 			}),
 		).pipe(Effect.provide(platformOver())),
@@ -177,19 +182,17 @@ describe("the engine validates a folder's bundles", () => {
 				assert.isTrue(Option.isNone(yield* engine.result(infra)));
 
 				const run = yield* setRunOf(engine, dir);
-				const own = run.runs.find((entry) => entry.entry.name === "okf");
-				const theirs = run.runs.find((entry) => entry.entry.name === "infra");
-				assert.isTrue(Option.isSome(own?.result ?? Option.none()));
-				assert.isTrue(Option.isNone(theirs?.result ?? Option.some(undefined as never)));
-				assert.deepStrictEqual(theirs?.entry.issues, finding === undefined ? [] : [finding]);
+				assert.isTrue(Option.isSome(runNamed(run, "okf").result));
+				assert.isTrue(Option.isNone(runNamed(run, "infra").result));
+				assert.deepStrictEqual(runNamed(run, "infra").entry.issues, finding === undefined ? [] : [finding]);
 
 				// Control: with the key gone the same bundle validates and its refusal goes.
 				yield* Effect.sync(() => git(checkout, ["config", "--unset", "core.fsmonitor"]));
 				const again = yield* validating(engine, [infra], "full");
 				assert.strictEqual(again.bundles.get(infra)?._tag, "Validated");
-				const recovered = (yield* setRunOf(engine, dir)).runs.find((entry) => entry.entry.name === "infra");
-				assert.isTrue(Option.isSome(recovered?.result ?? Option.none()));
-				assert.deepStrictEqual(recovered?.entry.issues, []);
+				const recovered = runNamed(yield* setRunOf(engine, dir), "infra");
+				assert.isTrue(Option.isSome(recovered.result));
+				assert.deepStrictEqual(recovered.entry.issues, []);
 			}),
 		).pipe(Effect.provide(realGitPlatform)),
 	);
@@ -278,9 +281,9 @@ describe("the engine validates a folder's bundles", () => {
 
 				// It is in the set again but was never asked for: no mark, no refusal, nothing validated for it.
 				assert.isFalse(back.bundles.has(infra));
-				const theirs = (yield* setRunOf(engine, dir)).runs.find((entry) => entry.entry.name === "infra");
-				assert.isTrue(Option.isNone(theirs?.result ?? Option.some(undefined as never)));
-				assert.deepStrictEqual(theirs?.entry.issues, []);
+				const theirs = runNamed(yield* setRunOf(engine, dir), "infra");
+				assert.isTrue(Option.isNone(theirs.result));
+				assert.deepStrictEqual(theirs.entry.issues, []);
 			}),
 		).pipe(Effect.provide(realGitPlatform)),
 	);
@@ -445,11 +448,7 @@ describe("the engine validates a folder's bundles", () => {
 				assert.strictEqual(failed.bundles.get(kit)?._tag, "Failed");
 				// The last result stands, in the engine and in the set's run.
 				assert.strictEqual(Option.getOrThrow(yield* engine.result(kit)), kept);
-				assert.isTrue(
-					Option.isSome(
-						(yield* setRunOf(engine, dir)).runs.find((entry) => entry.entry.name === "kit")?.result ?? Option.none(),
-					),
-				);
+				assert.isTrue(Option.isSome(runNamed(yield* setRunOf(engine, dir), "kit").result));
 
 				blocked.clear();
 				const recovered = yield* validating(engine, [kit], "full");
@@ -458,4 +457,204 @@ describe("the engine validates a folder's bundles", () => {
 			}),
 		).pipe(Effect.provide(unopenable(blocked)));
 	});
+
+	it.effect("diagnosticsFor gives the nearest enclosing bundle's diagnostics under nested roots", () =>
+		withDir("okfit-fv-", (dir) =>
+			Effect.gen(function* () {
+				yield* writeTree(dir, NESTED_TREE);
+				const sub = join(dir, "sub");
+				const engine = yield* build();
+				yield* committing(engine, [added(folderAt(dir)), added(folderAt(sub))]);
+				const roots = (yield* engine.bundles()).map((bundle) => bundle.root);
+				assert.deepStrictEqual([...roots].sort(), [dir, sub].sort());
+				yield* validating(engine, roots, "full");
+				// Control: the outer bundle reads the inner file too, under its own relative path.
+				assert.isTrue((yield* engine.bundleDiagnostics(dir)).has("sub/idea.md"));
+
+				const label = (list: ReadonlyArray<{ readonly code: string; readonly file: string }>) =>
+					list.map((diagnostic) => [diagnostic.code, diagnostic.file]);
+				assert.deepStrictEqual(label(yield* engine.diagnosticsFor(join(sub, "idea.md"))), [
+					["broken-links", "idea.md"],
+				]);
+				assert.deepStrictEqual(label(yield* engine.diagnosticsFor(join(dir, "top.md"))), [["broken-links", "top.md"]]);
+			}),
+		).pipe(Effect.provide(platformOver())),
+	);
+
+	it.effect("a root that leaves the set and comes back reuses no reference context", () =>
+		withDir("okfit-fv-", (dir) =>
+			Effect.gen(function* () {
+				yield* writeTree(dir, LOCAL_REFERENCE_TREE);
+				const engine = yield* build();
+				const aa = join(dir, "aa");
+				const project = join(dir, "okfit.toml");
+				const buffer = {
+					_tag: "DocumentOpened",
+					path: join(aa, "idea.md"),
+					text: note("resource: nope:x.md\n"),
+				} as const;
+				yield* committing(engine, [added(folderAt(dir))]);
+				yield* validating(engine, [aa], "full");
+				// Control: the edit tier reuses the context the full tier built, so the undeclared name is reported.
+				yield* engine.dispatch(eventOf([buffer], { tier: "edit" }));
+				assert.deepStrictEqual(lintCodesOf(yield* setRunOf(engine, dir), "aa"), ["reference-undeclared"]);
+
+				yield* writeTree(dir, { "okfit.toml": '[bundle]\npath = "okf"\nprofile = "none"\n' });
+				yield* committing(engine, [changed(project)]);
+				assert.isTrue(Option.isNone(yield* engine.result(aa)));
+				yield* writeTree(dir, { "okfit.toml": LOCAL_REFERENCE_TREE["okfit.toml"] ?? "" });
+				yield* committing(engine, [changed(project)]);
+
+				// Back in the set, `aa` has no context from before: the edit tier resolves nothing for it.
+				yield* validating(engine, [aa], "edit");
+				assert.deepStrictEqual(lintCodesOf(yield* setRunOf(engine, dir), "aa"), []);
+			}),
+		).pipe(Effect.provide(platformOver())),
+	);
+
+	it.effect("setRun is None for a folder that is unknown or failed", () =>
+		withDir("okfit-fv-", (dir) =>
+			Effect.gen(function* () {
+				yield* writeTree(dir, { ...PROJECT_TREE, "okfit.toml": BROKEN });
+				const engine = yield* build();
+				yield* committing(engine, [added(folderAt(dir))]);
+				failedOf(yield* engine.folder(dir));
+				assert.isTrue(Option.isNone(yield* engine.setRun(dir, [])));
+				assert.isTrue(Option.isNone(yield* engine.setRun(join(dir, "elsewhere"), [])));
+
+				// Control: once the folder resolves it answers.
+				yield* writeTree(dir, PROJECT_TREE);
+				yield* committing(engine, [changed(join(dir, "okfit.toml"))]);
+				assert.isTrue(Option.isSome(yield* engine.setRun(dir, [])));
+			}),
+		).pipe(Effect.provide(platformOver())),
+	);
+
+	it.effect("a root held by two folders has one result, carried with each folder's own entry issues", () =>
+		withDir("okfit-fv-", (dir) =>
+			Effect.gen(function* () {
+				yield* writeTree(dir, { ...SET_TREE, "sub/keep.txt": "" });
+				const sub = join(dir, "sub");
+				const engine = yield* build();
+				const explicit = Option.some(join(dir, "okfit.toml"));
+				yield* committing(engine, [added(folderAt(sub, { explicitConfigPath: explicit }))]);
+				const { roots } = yield* addAndValidateAll(engine, dir);
+				assert.strictEqual(roots.length, 3);
+				assert.isTrue((yield* engine.bundles()).every((bundle) => bundle.folders.length === 2));
+
+				const marker = Diagnostic.make({
+					file: "",
+					code: "bundle-config-invalid",
+					severity: "warning",
+					message: "marker",
+				});
+				const first = yield* setRunOf(engine, dir);
+				const second = Option.getOrThrow(
+					yield* engine.setRun(
+						sub,
+						(yield* setOf(engine, sub)).bundles.map((entry) =>
+							entry.name === "okf" ? { ...entry, issues: [marker] } : entry,
+						),
+					),
+				);
+				const one = Option.getOrThrow(runNamed(first, "okf").result);
+				const other = Option.getOrThrow(runNamed(second, "okf").result);
+				assert.strictEqual(other.bundle, one.bundle);
+				assert.deepStrictEqual(other.report.lint, [...one.report.lint, marker]);
+			}),
+		).pipe(Effect.provide(platformOver())),
+	);
+
+	it.effect("a root a pin owns keeps the pin's result in the folder's run", () =>
+		withDir("okfit-fv-", (dir) =>
+			Effect.gen(function* () {
+				const broken = note("", "See [gone](missing.md).");
+				yield* writeTree(dir, {
+					...PROJECT_TREE,
+					"bundles/shared/kit/idea.md": broken,
+					"bundles/shared/patterns/idea.md": broken,
+				});
+				const engine = yield* build();
+				const kit = join(dir, "bundles/shared/kit");
+				const patterns = join(dir, "bundles/shared/patterns");
+				yield* committing(engine, [added(folderAt(dir))]);
+				const config = sessionConfig({ broken_links: "off" });
+				yield* engine.dispatch(
+					eventOf([pinned(inputsAt(kit, { projectRoot: dir, config }))], { validate: [kit, patterns], tier: "full" }),
+				);
+
+				const run = yield* setRunOf(engine, dir);
+				const pin = Option.getOrThrow(yield* engine.result(kit));
+				const mine = Option.getOrThrow(runNamed(run, "kit").result);
+				assert.strictEqual(mine.bundle, pin.bundle);
+				assert.deepStrictEqual(mine.report.lint, pin.report.lint);
+				assert.notInclude(lintCodesOf(run, "kit"), "broken-links");
+				// Control: the folder's own config reports the same broken link in the bundle it owns.
+				assert.include(lintCodesOf(run, "patterns"), "broken-links");
+			}),
+		).pipe(Effect.provide(platformOver())),
+	);
+
+	it.effect("validating only a pinned bundle that declares a reference loads no folder set", () => {
+		const calls: Array<string> = [];
+		const reads = (root: string) => calls.filter((call) => call === `open ${join(root, "index.md")}`).length;
+		return withDir("okfit-fv-", (dir) =>
+			Effect.gen(function* () {
+				yield* writeTree(dir, SET_TREE);
+				const engine = yield* build();
+				const aa = join(dir, "cc/aa");
+				const bb = join(dir, "cc/bb");
+				yield* committing(engine, [added(folderAt(dir))]);
+
+				// Control: not pinned, `aa` declares a reference, so the set is loaded and `bb` is read though not validated.
+				calls.length = 0;
+				yield* validating(engine, [aa], "full");
+				assert.strictEqual(reads(bb), 1);
+
+				yield* engine.dispatch(eventOf([pinned(inputsAt(aa, { projectRoot: dir }))], { validate: "none" }));
+				calls.length = 0;
+				const outcome = yield* validating(engine, [aa], "full");
+				assert.strictEqual(outcome.bundles.get(aa)?._tag, "Validated");
+				assert.deepStrictEqual([reads(aa), reads(bb), reads(join(dir, "okf"))], [1, 0, 0]);
+			}),
+		).pipe(Effect.provide(recordingPlatform(calls)));
+	});
+
+	it.effect("a pinned bundle whose first step failed runs again after a folder change", () =>
+		withDir("okfit-fv-", (dir) =>
+			Effect.gen(function* () {
+				yield* writeTree(dir, PROJECT_TREE);
+				const engine = yield* build();
+				const root = join(dir, "pinned");
+				const first = yield* engine.dispatch(
+					eventOf([pinned(inputsAt(root, { projectRoot: dir }))], { validate: [root], tier: "full" }),
+				);
+				assert.strictEqual(first.bundles.get(root)?._tag, "Failed");
+				assert.isTrue(Option.isNone(yield* engine.result(root)));
+
+				yield* writeTree(dir, { "pinned/index.md": "# Pinned\n" });
+				const outcome = yield* engine.dispatch(eventOf([added(folderAt(dir))], { tier: "full" }));
+				assert.strictEqual(outcome.bundles.get(root)?._tag, "Validated");
+			}),
+		).pipe(Effect.provide(platformOver())),
+	);
+
+	it.effect("an edit-tier event after a config change reports per the new declarations", () =>
+		withDir("okfit-fv-", (dir) =>
+			Effect.gen(function* () {
+				yield* writeTree(dir, LOCAL_REFERENCE_TREE);
+				const engine = yield* build();
+				const aa = join(dir, "aa");
+				yield* committing(engine, [added(folderAt(dir))]);
+				yield* validating(engine, [aa], "full");
+				assert.deepStrictEqual(lintCodesOf(yield* setRunOf(engine, dir), "aa"), ["reference-local-only"]);
+
+				// `aa` stops declaring the reference; an edit-tier event reuses its context under the new declarations.
+				yield* writeTree(dir, { "aa/okfit.toml": '[bundle]\npath = "."\nprofile = "none"\n' });
+				const outcome = yield* engine.dispatch(eventOf([changed(join(aa, "okfit.toml"))], { tier: "edit" }));
+				assert.strictEqual(outcome.bundles.get(aa)?._tag, "Validated");
+				assert.deepStrictEqual(lintCodesOf(yield* setRunOf(engine, dir), "aa"), []);
+			}),
+		).pipe(Effect.provide(platformOver())),
+	);
 });

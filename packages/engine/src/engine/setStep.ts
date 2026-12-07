@@ -155,7 +155,7 @@ export const makeSetSteps = (env: SetStepEnv): SetSteps => {
 			facts.commit([set(findingsSource(folder), [...bundleSet.issues, ...tracked])]);
 		});
 
-	const prep = (owner: FolderOwner, parts: Partial<Omit<RootPrep, "owner">>): RootPrep => ({
+	const rootPrep = (owner: FolderOwner, parts: Partial<Omit<RootPrep, "owner">>): RootPrep => ({
 		owner,
 		references: parts.references,
 		bundle: parts.bundle,
@@ -170,9 +170,10 @@ export const makeSetSteps = (env: SetStepEnv): SetSteps => {
 			for (const root of roots) {
 				const owner = owners.get(root);
 				if (owner === undefined) continue;
-				const members = byFolder.get(owner.folder);
-				if (members === undefined) byFolder.set(owner.folder, [{ ...owner, root }]);
-				else members.push({ ...owner, root });
+				const members = byFolder.get(owner.folder) ?? [];
+				byFolder.set(owner.folder, members);
+				// A pinned bundle owns its inputs and its step: it makes its folder's set step run, and nothing more.
+				if (!env.isPinned(root)) members.push({ ...owner, root });
 			}
 			for (const [folder, state] of resolved) {
 				if (state._tag === "Resolved" && !byFolder.has(folder)) byFolder.set(folder, []);
@@ -182,12 +183,18 @@ export const makeSetSteps = (env: SetStepEnv): SetSteps => {
 				if (Option.isNone(state) || state.value._tag !== "Resolved") continue;
 				const bundleSet = state.value.set;
 				yield* publishFindings(folder, bundleSet, event);
-				// The edit tier reuses the last context and loads nothing; the full tier builds it only for a set that references.
+				// The edit tier loads and resolves nothing: it reuses the last context under the entry's current declarations. The
+				// full tier builds contexts only for a set in which a bundle to validate declares a reference.
 				const references = members.some((member) => member.entry.references.size > 0);
 				if (event.tier === "edit" || !references) {
 					for (const member of members) {
 						if (event.tier === "full") lastContexts.delete(member.root);
-						prepared.set(member.root, prep(member, { references: lastContexts.get(member.root) }));
+						const last = lastContexts.get(member.root);
+						const reused =
+							last === undefined
+								? undefined
+								: { ...last, references: member.entry.references, declaredIn: member.entry.declaredIn };
+						prepared.set(member.root, rootPrep(member, { references: reused }));
 					}
 					continue;
 				}
@@ -200,14 +207,14 @@ export const makeSetSteps = (env: SetStepEnv): SetSteps => {
 				);
 				for (const member of members) {
 					if (Result.isFailure(loaded)) {
-						prepared.set(member.root, prep(member, { failure: loaded.failure }));
+						prepared.set(member.root, rootPrep(member, { failure: loaded.failure }));
 						continue;
 					}
 					const context = referenceContextFor(member.entry, loaded.success);
 					lastContexts.set(member.root, context);
 					prepared.set(
 						member.root,
-						prep(member, { references: context, bundle: loaded.success.loaded.get(member.entry.root)?.bundle }),
+						rootPrep(member, { references: context, bundle: loaded.success.loaded.get(member.entry.root)?.bundle }),
 					);
 				}
 			}
@@ -217,7 +224,8 @@ export const makeSetSteps = (env: SetStepEnv): SetSteps => {
 	const run: SetSteps["run"] = ({ root, inputs, event, references, prepared }) =>
 		Effect.gen(function* () {
 			attempts.add(root);
-			const prep = env.isPinned(root) ? undefined : prepared.get(root);
+			// A pinned root is never prepared (see `prepare`): it runs on the pin's own references and loads its own bundle.
+			const prep = prepared.get(root);
 			if (prep?.failure !== undefined) return { _tag: "Failed", error: prep.failure } as const;
 			const step = yield* Effect.result(
 				bundleStep({

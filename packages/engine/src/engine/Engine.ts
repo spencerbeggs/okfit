@@ -130,15 +130,21 @@ export interface EngineShape {
 	 * or not `Resolved`. A read of what the last steps published: it runs nothing.
 	 *
 	 * A bundle reached by several folders has one result, from the first folder that holds it present, so a second
-	 * folder's run carries that result with its own entry's issues.
+	 * folder's run carries that result with its own entry's issues. A bundle a pin owns keeps the pin's inputs and step:
+	 * the folder's run for its entry carries the pin's result, whatever the folder's own config would have said.
+	 *
+	 * The set's findings are those of the last event that ran the set step: an edit-tier event publishes `set.issues`
+	 * alone, so it drops a `config-local-tracked` finding a full-tier event published, as `runSet` does with
+	 * `skipProvenance`.
 	 */
 	readonly setRun: (folder: string, entries: ReadonlyArray<BundleEntry>) => Effect.Effect<Option.Option<SetRunResult>>;
 	/**
 	 * The current diagnostics of one file by absolute path: those of the nearest bundle root that encloses it (its
 	 * `file` is bundle-relative), then the rejection of a config file at that path, served only while a last good value is
 	 * in force for it (a file with none is reported by the folder's or the entry's own failure; its `file` is the
-	 * absolute path). The rejection quotes the file, so for a mounted bundle's config it is another repository's content,
-	 * held raw: a front end sanitises it where it places it.
+	 * absolute path). No finding a run reports names a config file (the config's own findings are bundle-level), so a
+	 * path today carries one list or the other. The rejection quotes the file, so for a mounted bundle's config it is
+	 * another repository's content, held raw: a front end sanitises it where it places it.
 	 */
 	readonly diagnosticsFor: (file: string) => Effect.Effect<ReadonlyArray<RenderedDiagnostic>>;
 	/** The live graph, for tests and debugging. */

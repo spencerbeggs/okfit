@@ -11,15 +11,15 @@ export const SET_PROJECT =
 
 /**
  * A project with an own bundle whose concept has a broken link, and a checkout of two bundles: `aa` references a
- * concept of `bb` by name.
+ * concept of `bb` by name that is there, and one that is not (`reference-missing`).
  */
 export const SET_TREE: Readonly<Record<string, string>> = {
 	"okfit.toml": SET_PROJECT,
-	"okf/index.md": "# Index\n",
+	"okf/index.md": '---\nokf_version: "0.3"\n---\n\n# Index\n',
 	"okf/idea.md": note("", "See [gone](missing.md)."),
 	"cc/aa/okfit.toml": OWN('\n[references.bb]\nrepo = "o/n"\npath = "bb"\n'),
 	"cc/aa/index.md": "# Index\n",
-	"cc/aa/idea.md": note("resource: bb:ideas/x.md\n"),
+	"cc/aa/idea.md": note("resource: bb:ideas/x.md\nsources:\n  - resource: bb:ideas/gone.md\n"),
 	"cc/bb/okfit.toml": OWN(),
 	"cc/bb/index.md": "# Index\n",
 	"cc/bb/ideas/x.md": note(),
@@ -53,4 +53,18 @@ export const REFUSED_TREE: Readonly<Record<string, string>> = {
 	"mounts/knowledge/infra/okfit.toml": '[bundle]\nprofile = "software-project"\n',
 	"mounts/knowledge/infra/index.md": "# Index\n",
 	"mounts/knowledge/infra/decisions/stamped.md": STAMPED,
+};
+
+/**
+ * Two folders, one under the other, each with an own bundle at its root: the inner bundle's root lies inside the
+ * outer one's. A set cannot hold nested bundles, so the nesting is across folders. Each of `top.md` and `sub/idea.md`
+ * has one broken link.
+ */
+export const NESTED_TREE: Readonly<Record<string, string>> = {
+	"okfit.toml": OWN(),
+	"index.md": "# Top\n",
+	"top.md": note("", "See [gone](missing.md)."),
+	"sub/okfit.toml": OWN(),
+	"sub/index.md": "# Sub\n",
+	"sub/idea.md": note("", "See [gone](missing.md)."),
 };
