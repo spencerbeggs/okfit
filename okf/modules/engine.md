@@ -9,10 +9,10 @@ tags:
   - architecture
 generated:
   by: okfit/claude-code
-  at: 2026-12-07T11:21:13Z
+  at: 2026-12-07T12:08:35Z
 x-okfit-integrity:
   generated:
-    body: 58e2d2839d66529e
+    body: 346ce253b99af742
   verified:
     by: human:spencer
     at: 2026-12-06T22:28:01Z
@@ -624,4 +624,4 @@ both a CLI and an MCP server import: a `process` read here would bake a
 runtime environment read into whichever front end imports it first
 (`packages/engine/CLAUDE.md`).
 
-Telemetry: `telemetryRequested`, `telemetryOffLine` and `RunOptions.bundleName` serve [Telemetry export at the three entry points](../interfaces/telemetry.md).
+Telemetry: the engine's part of OTLP export follows [Telemetry export at the three entry points](../interfaces/telemetry.md).

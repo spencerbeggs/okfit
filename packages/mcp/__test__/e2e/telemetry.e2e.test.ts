@@ -177,9 +177,11 @@ describe("okfit-mcp telemetry", () => {
 	);
 
 	// Catches: spans lost when the client ends the server with `SIGTERM` instead of closing stdin (the other end a server
-	// meets): the signal interrupts the program, the telemetry layer is released on the way out, and the lifecycle suite's
-	// exit code for the signal, 0, holds. A preload writes the child's pid, since `McpProcess` has no way to signal it.
-	it.live("a SIGTERM flushes the spans of the call it interrupted", () =>
+	// meets): the signal interrupts the program, the telemetry layer is released on the way out, and the exit code for the
+	// signal is 0. The call has finished before the signal, so this pins the flush, not an interrupted call. The lifecycle
+	// suite only has a comment about the exit code: this test is the one that pins it. A preload writes the child's pid,
+	// since `McpProcess` has no way to signal it.
+	it.live("a SIGTERM flushes the spans of a finished call and exits 0", () =>
 		Effect.gen(function* () {
 			const pidFile = join(yield* scopedTempDir, "pid");
 			const { started, server } = yield* exporting({ OKFIT_TEST_PID_FILE: pidFile }, ["--import", PID_FILE]);

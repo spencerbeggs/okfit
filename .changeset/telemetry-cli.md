@@ -17,12 +17,12 @@
 
 ### What does not change
 
-* With no endpoint set, stdout, stderr and exit codes are as before and the exporter is never loaded. The one visible difference is a defect report's `in:` line, which now starts with `Okfit.run`.
+* With no endpoint set, the exporter is never loaded. A defect report's `in:` line now starts with `Okfit.run`.
 * With a collector that is down, stdout and the exit code are unchanged.
 * A variable the exporter cannot read, such as an endpoint that is not a URL, turns telemetry off for the run instead of failing it. stderr gets one line that names the variable and never its value, for example `okfit: telemetry is off: OTEL_EXPORTER_OTLP_ENDPOINT is not valid`. All three signals are off for that run.
 
 ### What the spans carry
 
-okfit's own spans are named `Module.operation` and record counts, ids and the bundle name. They never record document text, config text, an environment value or an absolute path. Spans the kit's libraries emit are named `effected.*`, are not okfit's, and carry file paths: wherever git runs, the git spans carry the repository's absolute path and can carry a ref and a relative file path.
+okfit's own spans are named `Module.operation`. Their attributes hold counts, ids and the bundle name. Spans the kit's libraries emit are named `effected.*`, are not okfit's, and carry file paths: wherever git runs, the git spans carry the repository's absolute path and can carry a ref and a relative file path.
 
 Individual span names and attributes are not a contract and may change between releases. The CLI's own spans were renamed to this form, for example `okfit/cli/printDiagnostics` is now `Cli.printDiagnostics`.

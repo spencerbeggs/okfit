@@ -12,7 +12,7 @@
 
 ### Spans
 
-The engine now emits spans for a bundle validation (`Validate.run`, `Validate.runSet`) and for resolving the project config and the bundle set (`ProjectConfig.resolve`, `BundleSet.resolve`). They record counts, ids and the bundle name, never document text, config text, an environment value or an absolute path.
+The engine now emits spans for a bundle validation (`Validate.run`, `Validate.runSet`) and for resolving the project config and the bundle set (`ProjectConfig.resolve`, `BundleSet.resolve`). Their attributes hold counts, ids and the bundle name.
 
 ## Refactoring
 

@@ -17,11 +17,11 @@
 ### What does not change
 
 * With no endpoint set, stdout, stderr and exit codes are as before and the exporter is never loaded.
-* Stdout stays the framed language server wire. With a collector that is down, stdout and the exit code are unchanged and the exporter's complaint goes to stderr.
+* Stdout stays the framed language server wire. With a collector that is down, stdout and the exit code are unchanged, and the exporter may log a line of its own on stderr.
 * A variable the exporter cannot read, such as an endpoint that is not a URL, turns telemetry off and the server serves normally. stderr gets one line that names the variable and never its value, for example `okfit: telemetry is off: OTEL_EXPORTER_OTLP_ENDPOINT is not valid`. All three signals are off then. The client is sent no message for it.
 
 ### What the spans carry
 
-The server has no per-request span, so each document revalidation and each workspace resolve is a root span of its own. okfit's own spans are named `Module.operation` and record counts, ids and the bundle name. They never record document text, a document URI, a workspace folder name, config text, an environment value or an absolute path. Spans the kit's libraries emit are named `effected.*`, are not okfit's, and carry file paths: wherever git runs, the git spans carry the repository's absolute path and can carry a ref and a relative file path.
+The server has no per-request span, so each document revalidation and each workspace resolve is a root span of its own. okfit's own spans are named `Module.operation`. Their attributes hold counts, ids and the bundle name, and no document text, document URI, workspace folder name or path. Spans the kit's libraries emit are named `effected.*`, are not okfit's, and carry file paths: wherever git runs, the git spans carry the repository's absolute path and can carry a ref and a relative file path.
 
 Individual span names and attributes are not a contract and may change between releases.
