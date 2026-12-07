@@ -12,7 +12,7 @@ import { detectNewline, stripBom } from "../verify/locate.js";
  *
  * @internal
  */
-export const writeAtomic = Effect.fn("okfit/sync/writeAtomic")(function* (target: string, contents: string) {
+export const writeAtomic = Effect.fn("Sync.writeAtomic")(function* (target: string, contents: string) {
 	// The kit's `AtomicFileWriteError` names the failed step; the published sync and move unions carry the
 	// `PlatformError` it wraps, unchanged.
 	yield* AtomicFile.write(target, contents).pipe(Effect.mapError((error) => error.cause));

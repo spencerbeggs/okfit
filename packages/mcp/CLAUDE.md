@@ -262,3 +262,5 @@ protection the previous hand-rolled `??` chain did not have, against a
 launch path that leaves `CLAUDE_PROJECT_DIR` unexpanded.
 
 Tests live in `__test__/`, never in `src/`.
+
+Telemetry: `okf/interfaces/telemetry.md` is the contract for OTLP export at the three entry points.

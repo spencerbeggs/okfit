@@ -174,7 +174,7 @@ const refused = (
 	...(pending === undefined ? {} : { pending }),
 });
 
-const planBundle = Effect.fn("okfit/verify/planBundle")(function* (
+const planBundle = Effect.fn("Verify.planBundle")(function* (
 	options: PlanVerifySetOptions,
 	entry: BundleEntry,
 	now: DateTime.Utc,
@@ -210,7 +210,7 @@ const planBundle = Effect.fn("okfit/verify/planBundle")(function* (
  *
  * @public
  */
-export const planVerifySet = Effect.fn("okfit/verify/planVerifySet")(function* (options: PlanVerifySetOptions) {
+export const planVerifySet = Effect.fn("Verify.planVerifySet")(function* (options: PlanVerifySetOptions) {
 	const now = options.now ?? (yield* DateTime.now);
 	const bundles: Array<VerifyBundlePlan> = [];
 	for (const entry of options.entries) bundles.push(yield* planBundle(options, entry, now));

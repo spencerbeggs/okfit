@@ -147,7 +147,7 @@ const shortDetail = (message: string): string => {
 };
 
 /** Splice the declaration into the root index's real text, or say why it cannot be done in place. */
-const declareVersion = Effect.fn("okfit/migrate/declareVersion")(function* (source: string, target: string) {
+const declareVersion = Effect.fn("Migrate.declareVersion")(function* (source: string, target: string) {
 	const { text, bom } = stripBom(source);
 	const split = FrontmatterSource.split(text).frontmatter;
 	if (split === undefined) {
@@ -216,7 +216,7 @@ const declareVersion = Effect.fn("okfit/migrate/declareVersion")(function* (sour
  *
  * @public
  */
-export const planMigrationFixes = Effect.fn("okfit/migrate/plan")(function* (
+export const planMigrationFixes = Effect.fn("Migrate.plan")(function* (
 	options: MigrationFixOptions,
 ): Effect.fn.Return<MigrationFixPlan, PlatformError.PlatformError, FileSystem.FileSystem | Path.Path | Digest.Digest> {
 	const { bundle, config, target, files, only, now } = options;
@@ -428,7 +428,7 @@ export const planMigrationFixes = Effect.fn("okfit/migrate/plan")(function* (
  *
  * @internal
  */
-export const writeMigrationPlan = Effect.fn("okfit/migrate/writePlan")(function* (
+export const writeMigrationPlan = Effect.fn("Migrate.writePlan")(function* (
 	bundle: LoadedBundle,
 	plan: MigrationFixPlan,
 	dryRun: boolean,
@@ -540,7 +540,7 @@ export const writeMigrationPlan = Effect.fn("okfit/migrate/writePlan")(function*
  *
  * @public
  */
-export const applyMigrationFixes = Effect.fn("okfit/migrate/apply")(function* (
+export const applyMigrationFixes = Effect.fn("Migrate.apply")(function* (
 	options: MigrationFixOptions & { readonly dryRun: boolean },
 ): Effect.fn.Return<
 	MigrationFixPlan,

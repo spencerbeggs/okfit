@@ -194,7 +194,7 @@ export interface SyncLogResult {
  *
  * @internal
  */
-export const syncLog = Effect.fn("okfit/sync/syncLog")(function* (
+export const syncLog = Effect.fn("Sync.syncLog")(function* (
 	bundle: LoadedBundle,
 	provenance: ReadonlyMap<ConceptId, LogProvenance>,
 	dryRun: boolean,

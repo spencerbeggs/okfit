@@ -45,7 +45,7 @@ const indexUnreadable = (bundle: LoadedBundle, file: string): boolean =>
 		(d) => d.file === file && (d.code === "frontmatter-unclosed" || d.code === "frontmatter-unparseable"),
 	);
 
-const writeOrCompare = Effect.fn("okfit/sync/index/writeOrCompare")(function* (
+const writeOrCompare = Effect.fn("SyncIndex.writeOrCompare")(function* (
 	root: string,
 	targetPath: string,
 	relativeId: string,
@@ -114,7 +114,7 @@ const writeOrCompare = Effect.fn("okfit/sync/index/writeOrCompare")(function* (
  *
  * @internal
  */
-export const syncIndex = Effect.fn("okfit/sync/syncIndex")(function* (
+export const syncIndex = Effect.fn("Sync.syncIndex")(function* (
 	bundle: LoadedBundle,
 	dryRun: boolean,
 	pending?: Array<PendingWrite>,

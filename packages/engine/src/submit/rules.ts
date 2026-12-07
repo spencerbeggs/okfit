@@ -98,7 +98,7 @@ const failureReason = (error: GitHubError): RulesCheck =>
  *
  * @public
  */
-export const readRules = Effect.fn("readRules")(function* (
+export const readRules = Effect.fn("SubmitRules.read")(function* (
 	repo: string,
 	branch: string,
 	options: {

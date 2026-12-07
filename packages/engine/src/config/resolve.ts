@@ -193,4 +193,4 @@ export const resolveProjectConfig = (
 			fileConfig,
 			localConfig,
 		};
-	});
+	}).pipe(Effect.withSpan("ProjectConfig.resolve"));

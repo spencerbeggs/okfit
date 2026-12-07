@@ -849,3 +849,4 @@ Classified by filename suffix, as the root `vitest.config.ts` already does:
   barrel export; an implementation helper shared across files but kept out
   of the barrel is `@internal`. Tab indentation.
 - Commits are conventional, DCO signed, and never on `main`.
+- Telemetry: `okf/interfaces/telemetry.md` is the contract for OTLP export at the three entry points.

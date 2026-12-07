@@ -374,10 +374,7 @@ const outcomeOf = (
  *
  * @public
  */
-export const submitCheckouts = Effect.fn("okfit/submit/submitCheckouts")(function* (
-	set: BundleSet,
-	options: SubmitOptions,
-) {
+export const submitCheckouts = Effect.fn("Submit.submitCheckouts")(function* (set: BundleSet, options: SubmitOptions) {
 	const declared = set.checkouts.map((entry) => entry.name);
 	for (const name of options.names) {
 		if (!declared.includes(name)) return yield* new UnknownCheckoutError({ name, declared });

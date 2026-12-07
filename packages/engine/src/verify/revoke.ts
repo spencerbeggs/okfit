@@ -44,7 +44,7 @@ const byActor =
  *
  * @internal
  */
-export const locateVerifiedEntries = Effect.fn("okfit/verify/locateVerifiedEntries")(function* (
+export const locateVerifiedEntries = Effect.fn("Verify.locateVerifiedEntries")(function* (
 	source: string,
 	actor: string,
 ): Generator<

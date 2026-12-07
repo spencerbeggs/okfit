@@ -65,10 +65,7 @@ const isError = (d: { readonly severity: string }): boolean => d.severity === "e
  *
  * @public
  */
-export const verifyTree = Effect.fn("okfit/submit/verifyTree")(function* (
-	tree: string,
-	touched: ReadonlyArray<string>,
-) {
+export const verifyTree = Effect.fn("Submit.verifyTree")(function* (tree: string, touched: ReadonlyArray<string>) {
 	const fs = yield* FileSystem.FileSystem;
 	const path = yield* Path.Path;
 	const realTree = yield* fs.realPath(tree);

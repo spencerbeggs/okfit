@@ -186,7 +186,7 @@ const keyName = (pair: Pair): string | undefined =>
  *
  * @internal
  */
-export const planKeyRenames = E.fn("okfit/sync/planKeyRenames")(function* (
+export const planKeyRenames = E.fn("Sync.planKeyRenames")(function* (
 	text: string,
 	concept: LoadedConcept,
 	renames: KeyRenames,

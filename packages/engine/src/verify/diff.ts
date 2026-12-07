@@ -38,7 +38,7 @@ export type ChangeSince =
  *   time the binding recorded.
  * @public
  */
-export const changeSince = Effect.fn("okfit/verify/changeSince")(function* (options: {
+export const changeSince = Effect.fn("Verify.changeSince")(function* (options: {
 	readonly file: string;
 	readonly at: DateTime.Utc;
 }) {

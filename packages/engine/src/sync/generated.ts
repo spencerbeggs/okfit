@@ -267,7 +267,7 @@ const stampInstant = (
  *
  * @internal
  */
-export const syncGenerated = Effect.fn("okfit/sync/syncGenerated")(function* (
+export const syncGenerated = Effect.fn("Sync.syncGenerated")(function* (
 	bundle: LoadedBundle,
 	options: SyncGeneratedOptions,
 ) {

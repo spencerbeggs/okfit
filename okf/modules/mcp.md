@@ -7,10 +7,10 @@ resource: ../../packages/mcp
 x-okfit-kind: package
 generated:
   by: okfit/claude-code
-  at: 2026-12-05T04:19:47Z
+  at: 2026-12-07T11:21:13Z
 x-okfit-integrity:
   generated:
-    body: 5e07a14d24fb6c5f
+    body: 0747a9c97c9942d0
 ---
 
 # MCP
@@ -121,3 +121,5 @@ JSON-RPC `-32700` and valid JSON that is not a JSON-RPC message with
 `-32600`, in both cases without dropping the connection. See
 `okf/interfaces/okfit-mcp.md` for the tool and resource contract this
 holds for.
+
+Telemetry: the `okfit-mcp` bin's OTLP export follows [Telemetry export at the three entry points](../interfaces/telemetry.md).

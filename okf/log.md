@@ -3,6 +3,11 @@
 ## 2026-12-07
 
 * Updated The fact graph is okfit's own contract over effect/reactivity, kept inside one folder
+* Updated CLI
+* Updated Engine
+* Updated LSP
+* Updated MCP
+* Added Telemetry export at the three entry points
 
 ## 2026-12-06
 

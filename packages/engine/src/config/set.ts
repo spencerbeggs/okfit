@@ -1457,7 +1457,7 @@ export const resolveBundleSet = (
 			sources: resolved.sources,
 			issues,
 		};
-	});
+	}).pipe(Effect.withSpan("BundleSet.resolve"));
 
 /**
  * Picks the bundles a command acts on: every one when `name` is `None`, else the one named.

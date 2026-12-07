@@ -16,7 +16,7 @@ import { printDiagnostics } from "./print-diagnostics.js";
  *
  * @internal
  */
-export const printSetText = Effect.fn("okfit/cli/printSetText")(function* (options: {
+export const printSetText = Effect.fn("Cli.printSetText")(function* (options: {
 	readonly set: BundleSet;
 	readonly runs: ReadonlyArray<BundleRun>;
 	/** Every finding of the run, after any narrowing to targets; each names its bundle (or none). */

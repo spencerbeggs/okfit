@@ -34,7 +34,7 @@ export interface MarkdownSources {
  *
  * @public
  */
-export const readMarkdownSources = Effect.fn("okfit/move/sources")(function* (
+export const readMarkdownSources = Effect.fn("Move.sources")(function* (
 	bundle: LoadedBundle,
 	options: { readonly reserved: boolean },
 ): Effect.fn.Return<MarkdownSources, PlatformError.PlatformError, FileSystem.FileSystem | Path.Path> {

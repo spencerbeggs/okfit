@@ -9,10 +9,10 @@ tags:
   - architecture
 generated:
   by: okfit/claude-code
-  at: 2026-12-05T22:03:13Z
+  at: 2026-12-07T11:21:13Z
 x-okfit-integrity:
   generated:
-    body: c849f055914c38ec
+    body: fa649b22174c7fe8
   verified:
     by: human:spencer
     at: 2026-12-05T23:43:49Z
@@ -233,3 +233,5 @@ profiles' peers, need -- not a list to "clean up" for apparently-unused
 entries (`packages/cli/CLAUDE.md`, K-35). `@okfit/engine` declares no
 `peerDependencies` of its own, so nothing here satisfies one on engine's
 behalf.
+
+Telemetry: the `okfit` bin's OTLP export follows [Telemetry export at the three entry points](../interfaces/telemetry.md).

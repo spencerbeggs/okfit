@@ -102,6 +102,7 @@ export const runSet = (
 			const ran = yield* run({
 				root: entry.root,
 				bundle: own.bundle,
+				bundleName: entry.name,
 				references,
 				projectRoot: entry.projectRoot,
 				config: entry.config,
@@ -134,4 +135,4 @@ export const runSet = (
 		const tracked =
 			options.skipProvenance === true || options.skipUntracked === true ? [] : yield* localTrackedFindings(options.set);
 		return { projectRoot: options.set.projectRoot, runs, issues: [...options.set.issues, ...tracked] };
-	});
+	}).pipe(Effect.withSpan("Validate.runSet", { attributes: { "okfit.bundles.count": options.bundles.length } }));

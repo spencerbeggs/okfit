@@ -106,10 +106,7 @@ const pinDriftOf = (set: BundleSet, checkout: CheckoutEntry, head: string) =>
  *
  * @public
  */
-export const settleCheckouts = Effect.fn("okfit/settle/settleCheckouts")(function* (
-	set: BundleSet,
-	options: SettleOptions,
-) {
+export const settleCheckouts = Effect.fn("Settle.settleCheckouts")(function* (set: BundleSet, options: SettleOptions) {
 	const dropping = (options.drop ?? []).length > 0;
 	// A drop forgets entries of one checkout, chosen by name: refused before anything else otherwise.
 	if (dropping && options.names.length !== 1) {
