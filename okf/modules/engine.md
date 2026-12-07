@@ -9,10 +9,10 @@ tags:
   - architecture
 generated:
   by: okfit/claude-code
-  at: 2026-12-07T16:36:55Z
+  at: 2026-12-07T17:32:43Z
 x-okfit-integrity:
   generated:
-    body: e453d353e7a054fc
+    body: 79f3167def403a04
   verified:
     by: human:spencer
     at: 2026-12-06T22:28:01Z
@@ -671,9 +671,21 @@ validation step runs, so an edit never waits on a running validation. A step
 reads each file when it reaches it, so the next step sees an edit that landed
 in between.
 
-`BundleUnpinned` on a pinned root clears the root's result. A folder that
-reaches the root with a `present` entry takes its inputs over in the same
-event's commit; with none, the inputs and the root's derived facts go too.
+`BundleUnpinned` on a pinned root clears the root's result and its derived
+facts, whether or not a folder reaches it. A folder that reaches the root with a
+`present` entry takes its inputs over in the same event's commit; with none, the
+inputs go too. The pins and unpins of an event are applied after its document
+changes, in the same synchronous turn as the commit, so a query never sees a pin
+set that no commit produced.
+
+An interrupted `dispatch` may have applied none or all of its changes and
+validated any prefix of its roots. The changes are applied in one turn that
+cannot be interrupted, and the event's sequence number is taken inside it, so
+the numbers stay consecutive. A folder or config change that is still being
+resolved when the interruption comes is lost, not half applied: the resolution
+records nothing until that turn. A front end therefore sends its changes from a
+fiber it never interrupts (`validate: "none"`, as `BundleSession` does) and
+interrupts only events that validate.
 
 ### The outcome of an event
 
@@ -683,9 +695,9 @@ event's commit; with none, the inputs and the root's derived facts go too.
 | --- | --- |
 | `sequence` | 1 for the first event whose changes the engine applied, then 2, 3 and so on, in the order the changes landed. |
 | `bundles` | One `BundleOutcome` per bundle validated, keyed by root. |
-| `accepted`, `rejected`, `decoded` | The config paths this event recorded a value for, recorded a rejection for, and decoded. |
+| `accepted`, `rejected`, `decoded` | The config paths this event recorded a value for, recorded a rejection for, and decoded. `accepted` and `rejected` are net of the record: a file the event read and that no folder holds after it is not listed. `decoded` is gross: every file the event decoded, including one it did not record. |
 | `folders` | The folders this event resolved to a new state, by key. A folder that kept its state is absent. |
-| `recomputed` | Every fact the event's commits recomputed, in order. |
+| `recomputed` | Every fact the event's commits recomputed, and the ones its own steps computed when they were read, in order. A fact a query computed between events is not the event's. |
 
 A `Validated` outcome carries `changed` (only the files whose diagnostics
 differ from the bundle's last validation, keyed by bundle-relative posix path,
@@ -715,23 +727,45 @@ a TOML syntax error, a range. Rejected project and local files render as
 `config-invalid` errors, a rejected bundle file as `bundle-config-invalid` at
 that code's default severity.
 
+Rule 2 has one exception. A bundle file whose text decoded but whose set cannot
+exist is rejected and marked, and the next resolution that reaches it decodes
+its text again (the set may be able to exist now). A file rejected for its own
+parse or decode failure is never judged again while its text stays.
+
 ### Folders
 
 A project folder resolves to its bundle set from the last good values of its
 config files. A resolution reads the disk, never the overlay, under the step
-queue and returns a plan that holds no effect; the plan is published only in
-the apply turn. A set that cannot exist rejects the files whose text is new,
-and the folder resolves again from the last good values. A resolution equal to
-the state in force keeps that state and changes nothing. Every query answers
-from the last commit, never from a resolution under way.
+queue and returns a plan that holds no effect. It stages the config files it
+reads and records none of them: every accept, rejection, removal and `decoded`
+it came to is an action in the plan, applied in the apply turn with the folder
+commit. A resolution that is interrupted or fails therefore leaves the record,
+and the lists of the next event, as they were. The one write left is a config
+file that has vanished, which leaves the record at once because the disk has
+settled it. A resolution equal to the state in force keeps that state and
+changes nothing, and so does one that fails again with the same kind of error
+and message. Every query answers from the last commit, never from a resolution
+under way.
 
-A failure that is not a rejection, such as a filesystem or read error or a
-missing config path, leaves a folder that had resolved as it was. A set that
-cannot exist with no new config text to reject, or a project file with no last
-good value, makes the folder `Failed`, and so does a second attempt that still
-fails. One edge remains: a resolution that is interrupted or dies leaves what it
-read on the config record, so the next folder or config event reports
-`accepted`, `rejected` and `decoded` for files it did not touch.
+A file is accepted only if the set it makes can exist, and that covers every
+config file the set reads: the project and local files, a checkout's root
+config and a bundle's own. A set that cannot exist rejects the consumer's own
+files whose text is new, and the folder resolves again from the last good
+values. A bundle file whose text was new answers that retry with its last good
+value and is rejected only if the retry reaches it; one the retry does not reach
+is dropped and leaves no record. A failure that is not a rejection, such as a
+filesystem or read error or a missing config path, leaves a folder that had
+resolved as it was. A set that cannot exist with no new own text to reject, or
+a project file with no last good value, makes the folder `Failed`, and so does
+a second attempt that still fails with a set error.
+
+Accepted costs. When an own file and a checkout file are both new and only one
+is at fault, both are rejected and the folder runs on the last good values of
+both until the set can exist. When a new own text hides a checkout in the first
+attempt while that checkout's new file is at fault in the retry, the folder is
+`Failed` where a third attempt could have kept the last good set; the files
+first read in the retry are neither recorded nor rejected. A folder seen for
+the first time fails as it did before the rule.
 
 The roots a folder reaches become bundles with inputs taken from the first
 `present` entry that holds them. A pin keeps its inputs over a folder's. A root
@@ -762,8 +796,11 @@ reference; a pinned bundle is never prepared. Then:
 - On the `edit` tier a bundle's last context is reused under the entry's
   current declarations and never rebuilt. When a bundle that declares a
   reference has none, the set loads once and every bundle to validate without a
-  context takes one, whether or not it declares a reference; one that has a
-  context keeps it.
+  context takes one for that event; one that has a context keeps it. Only a
+  bundle that declares a reference stores the context it took, so one that
+  declares none loads afresh when it later gains a reference. A kept context's
+  snapshot of the set stays as old as the bundle's last `full`-tier event or
+  first load.
 
 A set that fails to load fails the bundles to validate with it. On the `full`
 tier that is every one of them. On the `edit` tier it is only those that needed
@@ -786,9 +823,15 @@ threw, stays a defect.
 
 ### Queries
 
-Every query but `planMigration` reads committed state and runs nothing:
+Every query but `setRun` and `planMigration` reads committed state at once and
+runs nothing. `setRun` and `planMigration` wait their turn in the step queue, so
+`setRun` never answers in the middle of a step event (the new set beside the
+old findings, or some bundles' new results beside the rest's old ones):
 
-- `setRun(folder, entries)`: the folder's last run in `runSet`'s shape. The
+- `setRun(folder, entries)`: the folder's last run in `runSet`'s shape. A
+  bundle's result is the last that succeeded, so it is served after a later step
+  `Failed` too (a front end reads `outcome.bundles` for that); a pinned root is
+  never `Refused`. The
   caller passes the entries (a resolved folder's set bundles), and the answer
   has one run per entry, in order, with `None` for an entry that is not
   `present`, was refused, or has not run. The whole answer is `None` for a
@@ -796,7 +839,11 @@ Every query but `planMigration` reads committed state and runs nothing:
 - `diagnosticsFor(file)`: the diagnostics of the nearest enclosing bundle (the
   `file` of each is bundle-relative), plus the rejection of a config file at
   that path, only while a last good value is in force for it (the `file` of
-  that one is absolute).
+  that one is absolute). A run's findings are bundle-relative and seldom name a
+  config file, so a path ordinarily carries one list or the other. The list is
+  empty when the nearest root has no result: it does not fall back to an outer
+  root. After a refusal there are no bundle diagnostics, but a config rejection
+  at the path is still served.
 - `bundleDiagnostics(root)`, `result(root)`, `bundle(root)`, `graph(root)`,
   `signals(root)`: one bundle's last step.
 - `folder(folder)`, `bundles()`, `sources()`: what folders resolve to, the roots
@@ -804,15 +851,19 @@ Every query but `planMigration` reads committed state and runs nothing:
   plus one `documents` entry (path `""`) at the revision of the open
   documents.
 - `configRevision(root)`, `snapshot()`: the input revision and the live graph.
-- `planMigration(root, options)`: waits its turn in the step queue, writes
-  nothing, and answers `None` for a bundle with no inputs, no migration target
-  or a reading that is not older than it.
+- `planMigration(root, options)`: writes nothing, and answers `None` for a
+  root with no inputs, no migration target (a pin's own, or the engine's for a
+  folder bundle) or a reading that is not older than it.
 
 ### Rejection text is untrusted
 
-A mounted bundle's rejection message quotes another repository's config. The
-engine serves it raw, through `sources()` and `diagnosticsFor`. A front end
-sanitises it where it places it. The language server does not read either query
+Every rejection message may quote another repository's content, whatever the
+role of the file it is recorded against: a mounted bundle's own text, and the
+message of a set that cannot exist, which names directories and bundles from
+mounted checkouts even when it is recorded against the consumer's own project
+file. The message of a `Failed` folder is the same. The engine serves them raw,
+through `sources()` and `diagnosticsFor`. A front end sanitises every one where
+it places it. The language server does not read either query
 yet. For the messages it publishes today,
 `packages/lsp/src/features/diagnostics.ts` does this for a bundle that is not
 the project's own: it passes the message through `untrustedLine`, which the
