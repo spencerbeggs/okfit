@@ -120,6 +120,23 @@ describe("the engine's validate report equals runSet's", () => {
 		).pipe(Effect.provide(realGitPlatform)),
 	);
 
+	it.effect("a set with the git-backed lints skipped: equal, and the references are still linted", () =>
+		withDir("okfit-parity-skip-", (dir) =>
+			Effect.gen(function* () {
+				yield* seedRepo(dir, { ...PARITY_SET_FILES, ...PARITY_SET_LOCAL_FILE });
+				const options = { now: NOW, skipProvenance: true } as const;
+				const mine = yield* engineReport(dir, options);
+				const theirs = yield* referenceReport(dir, options);
+				assert.deepStrictEqual(mine, theirs);
+				// Non-vacuity: `runSet` loads the set under `skipProvenance` and lints the reference whose target is not there,
+				// so the engine's first edit-tier event must too; the tracked-local check is off on both sides.
+				assert.include(JSON.stringify(theirs), "reference-missing");
+				assert.include(JSON.stringify(mine), "reference-missing");
+				assert.notInclude(JSON.stringify(mine), "config-local-tracked");
+			}),
+		).pipe(Effect.provide(realGitPlatform)),
+	);
+
 	it.effect("the exit code is equal", () =>
 		withDir("okfit-parity-exit-", (dir) =>
 			Effect.gen(function* () {
