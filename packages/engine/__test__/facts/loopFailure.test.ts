@@ -138,18 +138,22 @@ describe("FactGraph steady-state cost of a persisting loop", () => {
 });
 
 describe("FactGraph hard recompute bound", () => {
-	/** `a` reads `b` once `flag` is set and `b` reads `a`: with the walk off, nothing but the bound ends the loop. */
+	/**
+	 * `a` reads `b` once `flag` is set and `b` reads `a`: with the walk off, nothing but the bound ends the loop. `b`
+	 * also reads `bump` after `a`, a source that stands for anything `b` reads besides the loop.
+	 */
 	const loop = (g: FactGraph.FactGraph, runs: Record<string, number>) => {
 		const flag = g.source("flag", false);
+		const bump = g.source("bump", 0);
 		const a: FactGraph.Fact<number> = g.fact(
 			"a",
 			bounded(runs, "a", (read) => (read(flag) ? read(b) + 1 : 1)),
 		);
 		const b: FactGraph.Fact<number> = g.fact(
 			"b",
-			bounded(runs, "b", (read) => read(a) + 100),
+			bounded(runs, "b", (read) => read(a) + read(bump) + 100),
 		);
-		return { flag, a, b };
+		return { flag, bump, a, b };
 	};
 
 	it(
@@ -162,7 +166,7 @@ describe("FactGraph hard recompute bound", () => {
 
 			const runs: Record<string, number> = {};
 			const g = FactGraph.make({ loopWalk: false });
-			const { flag, a, b } = loop(g, runs);
+			const { flag, bump, a, b } = loop(g, runs);
 			assert.strictEqual(ok(g.get(b)), 101);
 			assert.deepStrictEqual(runs, { a: 1, b: 1 });
 
@@ -175,10 +179,18 @@ describe("FactGraph hard recompute bound", () => {
 			assert.deepStrictEqual(cyclePath(g.get(a)), ["a"]);
 			assert.instanceOf(failed(g.get(b)).cause, FactCycle);
 
-			// The graph still answers: the fact that reads the flag recovers once the loop is broken. A safety net that
-			// had to stop a loop does not promise more than that: `b` can be left with no dependency on `a`.
+			// The graph still answers: the fact that reads the flag recovers once the loop is broken.
 			g.commit([FactGraph.set(flag, false)]);
 			assert.strictEqual(ok(g.get(a)), 1);
+
+			// KNOWN LIMIT of the safety net, pinned so a change to it is noticed, not a goal: `b` tripped in the settle
+			// pass without reading, so it holds no dependencies. It stays a cycle failure after the loop is broken, and
+			// after the source it used to read changes, and it never runs again.
+			const bRuns = runs.b;
+			assert.deepStrictEqual(cyclePath(g.get(b)), ["b"]);
+			g.commit([FactGraph.set(bump, 1)]);
+			assert.deepStrictEqual(cyclePath(g.get(b)), ["b"]);
+			assert.strictEqual(runs.b, bRuns);
 
 			// Another graph is untouched, and the module's shared state is clean.
 			other.commit([FactGraph.set(otherSource, 4)]);

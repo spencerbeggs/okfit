@@ -148,8 +148,9 @@ export interface FactGraph {
 	 * to that many in the settle that follows. Past it the fact does not run its function and fails with a `FactCycle`
 	 * whose path is its own name. That is a safety net, not the detection mechanism: detection never comes near it, and
 	 * it exists so that a loop detection missed ends in a value whatever order the registry rebuilds in. The settle
-	 * evaluates a fact it stopped again, but a loop that is still there can leave that fact with fewer dependencies than
-	 * it needs, so it may stay failed until a source it does read changes.
+	 * evaluates a fact it stopped again, but a fact that trips in that pass returns without reading, so it may hold no
+	 * dependencies at all and can then stay failed for the life of the graph. The bound guarantees a call that returns
+	 * and a failure value, not recovery.
 	 */
 	readonly commit: (changes: ReadonlyArray<Change>) => CommitResult;
 	/**
