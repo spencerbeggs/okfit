@@ -21,8 +21,8 @@ __test__/
   render/              # render/{context,exit,json,sort,sync}.ts (context.ts and sync.ts
                         # cover only the envelope halves this package owns)
   sync/                # sync/{generated,index,log,write}.ts, sync/run.ts
-  validate/            # validate/run.ts; validate/spans.test.ts pins the validate path's spans (utils/captureSpans.ts
-                        # is the capturing tracer: provide `tracer`, read `ended`)
+  validate/            # validate/run.ts; validate/spans.test.ts pins the validate path's spans with the kit's
+                        # `SpanCapture` (`@effected/plugin/testing`); never hand-write a capturing tracer
   verify/              # verify/{locate,splice}.ts; verify/currency.test.ts pins today's verify-then-sync
                         # sequence (generated.at lands after the verification; Tasks 2, 5, 7 flip marked lines)
   utils/               # Shared mocks, helpers, and type utilities (platform.ts: TestPlatform =

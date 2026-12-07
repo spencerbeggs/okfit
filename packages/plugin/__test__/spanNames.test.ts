@@ -25,8 +25,13 @@ describe("every span is named Module.operation", () => {
 		Effect.gen(function* () {
 			const fs = yield* FileSystem.FileSystem;
 			const path = yield* Path.Path;
-			const files = yield* fs.glob("packages/*/src/**/*.ts", { root: WORKSPACE });
+			const files = yield* fs.glob("packages/*/src/**/*.{ts,tsx}", { root: WORKSPACE });
 			assert.isAbove(files.length, 100, "the glob found too few source files to prove anything");
+			// The braces matched both extensions: the CLI's Ink screens are `.tsx`.
+			assert.isTrue(
+				files.some((file) => file.endsWith(".tsx")),
+				"the glob found no .tsx file",
+			);
 			const found: Array<{ readonly file: string; readonly name: string }> = [];
 			for (const file of files) {
 				const source = yield* fs.readFileString(path.join(WORKSPACE, file));
@@ -37,7 +42,7 @@ describe("every span is named Module.operation", () => {
 			// Joined, so a failure prints each offending name beside its file instead of an elided array.
 			assert.strictEqual(
 				found
-					.filter(({ name }) => !SPAN_NAME.test(name))
+					.filter(({ name }) => misnamed([name]).length > 0)
 					.map(({ file, name }) => `${file}: ${name}`)
 					.join("\n"),
 				"",
