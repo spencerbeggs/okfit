@@ -9,10 +9,10 @@ tags:
   - architecture
 generated:
   by: okfit/claude-code
-  at: 2026-12-06T22:22:30Z
+  at: 2026-12-07T16:11:47Z
 x-okfit-integrity:
   generated:
-    body: da232e79e6dfc1b7
+    body: fd6ed495af43e892
   verified:
     by: human:spencer
     at: 2026-12-06T22:28:01Z
@@ -551,7 +551,7 @@ removing it brings them back; with the option absent, or for a current
 bundle, the non-concept Markdown is not read. `planMigration` plans the safe
 fixes over the open buffers (`None` without a target or an older reading) and
 writes nothing; it loads its bundle afresh through the overlay under the
-session's semaphore, so the bundle and the sources it reads come from the same
+engine's step queue, so the bundle and the sources it reads come from the same
 moment and a link typed since the last revalidate still holds the version fix. A range-less
 finding is anchored on the concept's frontmatter block
 (`session/range.ts#withFallbackRange`), which now calls the public
@@ -608,11 +608,165 @@ supersedes the CLI-private splice decision.
 graph of sources and memoized facts with early cutoff, families keyed by a
 string, a run log and a snapshot of the live graph as an Effect `Graph`. It is
 okfit's own contract over Effect's unstable `effect/reactivity`, internal to
-the package: `src/index.ts` exports nothing from it and no engine code uses it
-yet. Computes are synchronous, failures come back as `Result` values, and only
-this folder may import `effect/reactivity`. See [The fact graph is okfit's own
-contract over effect/reactivity](../decisions/fact-graph-on-effect-reactivity.md)
-for the fixed settings, the failure rules and the known edges.
+the package: `src/index.ts` exports nothing from it, and [the engine](#the-engine)
+below is its one user. Computes are synchronous, failures come back as `Result`
+values, and only this folder may import `effect/reactivity`. See [The fact graph
+is okfit's own contract over
+effect/reactivity](../decisions/fact-graph-on-effect-reactivity.md) for the
+fixed settings, the failure rules and the known edges.
+
+The graph's registry is made with no idle time-to-live (`AtomRegistry.make()`
+in `FactGraph.ts`), and nothing under `src/facts/` or `src/engine/` sets a timer
+or a finalization registry. A dropped engine is therefore collectable, and
+`BundleSession` relies on that. An idle time-to-live added to the registry
+later would add a timer that retains the graph, so a dropped engine would stay
+alive until the timer is cleared.
+
+## The engine
+
+`src/engine/` (`Engine.ts`, `events.ts`, `bundleStep.ts`, `setStep.ts`,
+`configFiles.ts`, `folders.ts`, `resolveFolder.ts`, `render.ts`, `same.ts`) is
+an in-memory service over the fact graph. It takes events, applies their
+changes to the graph, runs validation steps and answers queries from committed
+state. Every step runs outside the graph, and its result goes in as a source.
+Nothing under `src/engine/` is exported: it is internal and off the package
+barrel. The CLI, the MCP server and the language server move onto it in
+issue 593.
+
+Two constructors build it. `make` builds an engine for bundles with fixed
+inputs: a `BundlePinned` change gives a root its `BundleInputs` (project root,
+config, profile, optional config path, migration target and checkout). `makeForFolders`
+builds an engine that also takes `FolderAdded`, `FolderRemoved`,
+`ConfigChanged` and `ConfigRemoved`; a folder or config change dispatched to
+the first is a defect. The scope that builds an engine disposes its graph when
+it closes.
+
+An `EngineEvent` holds the changes, a `now` the caller read once (the engine
+never reads a clock), the tier, and optionally which bundles to validate
+(`touched` by default, `none`, or a list of roots), reference contexts for
+pinned bundles and a migration `target`. The document changes are
+`DocumentOpened`, `DocumentChanged` and `DocumentClosed`; a pin is `BundlePinned`
+or `BundleUnpinned`.
+
+### Two lanes
+
+An event that validates nothing and holds only document changes (or none) takes
+the edit lane. Every other event takes the step queue, one at a time in arrival
+order. Both lanes take a second lock, the apply turn, only while the event
+applies its changes and commits them to the graph in one batch. A step-queue
+event takes the apply turn after the queue and releases it before any
+validation step runs, so an edit never waits on a running validation. A step
+reads each file when it reaches it, so the next step sees an edit that landed
+in between. `EventOutcome.sequence` numbers events in the order their changes
+landed.
+
+### The commit rule
+
+A config file is accepted whole or rejected whole (`configFiles.ts`). For one
+file:
+
+1. A file that is not there is a removal (rule 5).
+2. Text identical to the text on record, accepted or rejected, decodes
+   nothing and answers what is on record.
+3. Text that decodes is recorded with its value, moves the revision and clears
+   any rejection.
+4. Text that fails to parse or decode records only the rejection. The last good
+   value and the revision stay.
+5. A removal clears the value, the text and the rejection.
+
+A rejected file with no last good value answers the failed read, so the
+resolver still sees it as `invalid`. A file that changes while it is decoded
+records nothing. A rejection carries its text, its message and, for a TOML
+syntax error, a range. Rejected project and local files render as `config-invalid`
+errors, a rejected bundle file as `bundle-config-invalid` at that code's
+default severity.
+
+### Folders
+
+A project folder resolves to its bundle set from the last good values of its
+config files. A resolution reads the disk, never the overlay, under the step
+queue and returns a plan that holds no effect; the plan is published only in
+the apply turn, so an interrupted resolution leaves the folders as they were.
+A set that cannot exist rejects the files whose text is new, and the folder
+resolves again from the last good values. A resolution equal to the state in
+force keeps that state and changes nothing. A failed resolution of a folder that
+had resolved leaves it as it was. Every query answers from the last commit,
+never from a resolution under way.
+
+The roots a folder reaches become bundles with inputs taken from the first
+`present` entry that holds them. A pin keeps its inputs over a folder's. A root
+no folder reaches any more loses its inputs and its result.
+
+### Validation
+
+`bundleStep.ts` runs `validate/run.ts#run` over the overlay file system. The
+`full` tier runs every tier, with the git-backed untracked-resource lint when
+the engine was built with `untracked`. The `edit` tier skips the provenance
+lint. The step adds the session-style migration findings when the bundle's
+`migrationTarget` is set and the bundle reads as older.
+
+A pinned bundle runs from its pin's inputs and the reference context the event
+passes. A folder bundle runs from its folder entry's inputs, with the loaded
+bundle and reference context the set step prepared. The set step (`setStep.ts`)
+runs once per folder per event, for a folder the event resolved or that holds a
+bundle the event validates. It publishes the folder's own findings (the set's
+issues and, on the `full` tier with `untracked` on, the tracked-local-config
+check) and loads the
+set once when a bundle to validate declares a reference. On the `full` tier it
+builds a reference context for every bundle to validate. On the `edit` tier it
+reuses a bundle's last context under the entry's current declarations, and
+builds one only for a bundle that declares a reference and has none.
+
+A checkout whose own git config names a refused key is a finding, not a
+failure: the bundle's result is cleared, its outcome is `Refused`, and `setRun`
+appends the finding to the entry's issues. A refusal in the consumer's own
+repository, or for a pinned bundle, is a failure.
+
+### A step failure is a value
+
+`dispatch` never fails. `BundleOutcome` is `Validated`, `Failed` or `Refused`,
+and a typed failure of a step is the `Failed` value on the event's outcome. A
+bundle that stops loading keeps its last result. A defect, such as a compute that
+threw, stays a defect.
+
+### Queries
+
+Each query reads committed state and runs nothing:
+
+- `setRun(folder, entries)`: the folder's last run in `runSet`'s shape.
+- `diagnosticsFor(file)`: the file's diagnostics from its nearest enclosing
+  bundle, plus the rejection of a config file at that path.
+- `bundleDiagnostics(root)`, `result(root)`, `bundle(root)`, `graph(root)`,
+  `signals(root)`: one bundle's last step.
+- `folder(folder)`, `bundles()`, `sources()`: what folders resolve to, the roots
+  known, and the config files on record with their revisions and rejections.
+- `configRevision(root)`, `snapshot()`: the input revision and the live graph.
+- `planMigration(root, options)`: waits its turn in the step queue and writes
+  nothing.
+
+### Rejection text is untrusted
+
+A mounted bundle's rejection message quotes another repository's config. The
+engine serves it raw, through `sources()` and `diagnosticsFor`. A front end
+sanitises it where it places it. `packages/lsp/src/features/diagnostics.ts`
+does this for a bundle that is not the project's own: it passes the message
+through `untrustedLine`, which the package barrel exports from
+`render/plainLine.ts`. `untrustedLine` is the kit's `UntrustedText.line` cut to
+`UNTRUSTED_LINE_CAP` characters.
+
+### Session and parity
+
+`BundleSession` runs on the engine. `BundleSession.make` builds an engine with
+`make` in a scope it never closes, pins its bundle with one event, and sends
+each `open`, `change` and `close` as an `edit` event that validates nothing.
+`revalidate` is one event that validates its root. The result maps onto the
+session's `changed`, `current` and `bundle`.
+
+`__test__/engine/parity.int.test.ts` pins the engine's `okfit validate --format json`
+report to today's: for the same project it builds the envelope from the engine
+and from `runSet` and requires them equal. For a single bundle and for a set
+with mounted bundles it also compares the engine's with a stored report under
+`__test__/fixtures/json/`.
 
 ## Process boundary
 

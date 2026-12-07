@@ -106,6 +106,21 @@ src/
     bodyDigest.ts           -- rerecordBodyDigest (internal): re-record `x-okfit-integrity.generated.body` after a
                                writer changed the body, only when it matched the text before; an integrity block it
                                cannot edit is `unrecordable`, never forged
+  engine/                   -- the engine over the fact graph: internal, not in the barrel; the front ends move onto it in
+                                issue 593 (see `okf/modules/engine.md#the-engine`)
+    Engine.ts               -- make, makeForFolders, EngineShape: events in, two lanes (the edit lane and the step
+                                queue, one apply turn for both), queries from committed state
+    events.ts               -- EngineEvent, EngineChange, BundleInputs, FolderInput, FolderState, BundleOutcome,
+                                EventOutcome
+    bundleStep.ts           -- bundleStep, StepResult: one bundle's validation over the overlay file system
+    setStep.ts              -- makeSetSteps: the set step (once per folder per event), reference contexts,
+                                refused checkouts, setRun
+    configFiles.ts          -- makeConfigFiles: the commit rule over config files (accepted or rejected whole),
+                                Rejection, SourceState, ConfigDelta
+    folders.ts              -- makeFolders: which folders are known, what each resolves to, the roots they reach
+    resolveFolder.ts        -- resolveFolder: one folder's resolution from last good config values, as a plan
+    render.ts               -- renderDiagnostics, rejectionDiagnostics (a rejection's text is untrusted)
+    same.ts                 -- sameOption, identical: the equality a source uses
   facts/                    -- the fact graph (FactGraph.ts, snapshot.ts, errors.ts): internal, not in the barrel; the only
                                 code that may import `effect/reactivity`; see `okf/decisions/fact-graph-on-effect-reactivity.md`
   external/
