@@ -1,4 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
+import { FactCycle } from "../../src/facts/errors.js";
 import * as FactGraph from "../../src/facts/FactGraph.js";
 import { RUN_CAP } from "../utils/factGraph.js";
 
@@ -14,63 +15,157 @@ const FACTS = 12;
 const DENSITIES = [0.08, 0.12, 0.2, 0.3] as const;
 
 /**
- * Fact `i` reads fact `j` when the source `edge:i:j` is on, so a commit that flips edges makes and breaks loops
- * between memoized facts in every shape. Each compute stops reading past {@link RUN_CAP} runs: a loop that never
- * settles ends in a failed assertion, not a hang.
+ * The most runs of one fact that a commit and the reads after it may make. The most the fuzz has seen is 4, a long way
+ * under the hard bound, so a regression the bound would hide still fails here.
  */
-const build = (edges: ReadonlyArray<boolean>, runs: Array<number>) => {
+const MAX_RUNS_PER_COMMIT = 4;
+
+/** A fact that can throw does so before it reads anything (`early`) or after it has read everything (`late`). */
+type Mode = "none" | "early" | "late";
+
+/**
+ * Fact `i` reads fact `j` when the source `edge:i:j` is on, so a commit that flips edges makes and breaks loops
+ * between memoized facts in every shape. About one fact in ten can throw, switched by its `throw:i` source, so loops
+ * form and break while some of their facts are failing. Each compute stops reading past {@link RUN_CAP} runs: a loop
+ * that never settles ends in a failed assertion, not a hang.
+ */
+const build = (
+	edges: ReadonlyArray<boolean>,
+	modes: ReadonlyArray<Mode>,
+	throwing: ReadonlyArray<boolean>,
+	runs: Array<number>,
+) => {
 	const g = FactGraph.make();
 	const sources = edges.map((on, index) => g.source(`edge:${Math.floor(index / FACTS)}:${index % FACTS}`, on));
+	const throwSources = throwing.map((on, index) => g.source(`throw:${index}`, on));
 	const facts: Array<FactGraph.Fact<number>> = [];
 	for (let i = 0; i < FACTS; i++) {
 		facts.push(
 			g.fact(`x${i}`, (read) => {
 				runs[i] = (runs[i] ?? 0) + 1;
 				if ((runs[i] ?? 0) > RUN_CAP) return 0;
+				const mode = modes[i];
+				const thrown = () => {
+					if (read(throwSources[i] as FactGraph.Source<boolean>)) throw new Error(`x${i} threw`);
+				};
+				if (mode === "early") thrown();
 				let sum = i + 1;
 				for (let j = 0; j < FACTS; j++) {
 					if (read(sources[i * FACTS + j] as FactGraph.Source<boolean>))
 						sum += read(facts[j] as FactGraph.Fact<number>);
 				}
+				if (mode === "late") thrown();
 				return sum % 1000;
 			}),
 		);
 	}
-	return { g, sources, facts };
+	return { g, sources, throwSources, facts };
 };
 
-describe("FactGraph loop detection against a fresh graph", () => {
-	it("after every random commit, each fact is a success or a failure exactly as in a graph built from scratch", () => {
+/**
+ * The facts that sit on a loop of the edge set, and the facts that reach one: found by a plain strongly-connected-
+ * components pass over the flags, with no help from the graph under test. An `early` thrower that is throwing reads
+ * nothing, so it has no edges.
+ */
+const analyse = (edges: ReadonlyArray<boolean>, modes: ReadonlyArray<Mode>, throwing: ReadonlyArray<boolean>) => {
+	const out = (i: number): ReadonlyArray<number> =>
+		modes[i] === "early" && throwing[i] === true
+			? []
+			: Array.from({ length: FACTS }, (_, j) => j).filter((j) => edges[i * FACTS + j] === true);
+	const reach = (from: number): Set<number> => {
+		const seen = new Set<number>();
+		const stack = [from];
+		while (stack.length > 0) {
+			const node = stack.pop() as number;
+			for (const next of out(node)) {
+				if (seen.has(next)) continue;
+				seen.add(next);
+				stack.push(next);
+			}
+		}
+		return seen;
+	};
+	const reached = Array.from({ length: FACTS }, (_, i) => reach(i));
+	// A fact is on a loop exactly when it can reach itself.
+	const onLoop = reached.map((set, i) => set.has(i));
+	const downstream = reached.map((set) => [...set].some((j) => onLoop[j] === true));
+	// A throwing fact in its own cone can fail it with an ordinary error before the loop is read, so the cause of a
+	// failure there is not pinned down; elsewhere it is.
+	const hasThrower = reached.map((set, i) => [i, ...set].some((j) => modes[j] !== "none" && throwing[j] === true));
+	return { onLoop, downstream, hasThrower };
+};
+
+describe("FactGraph loop detection against a fresh graph and an independent loop check", () => {
+	it("after every random commit, each fact matches a fresh graph, the loop check, and a small recompute budget", () => {
 		let failures = 0;
+		const bad = { mismatch: 0, oracle: 0, runaway: 0, tripped: 0 };
+		let maxRuns = 0;
+		let first = "";
 		for (let seed = 1; seed <= 2000; seed++) {
 			const next = random(seed);
-			const edges = Array.from({ length: FACTS * FACTS }, () => next() < DENSITIES[seed % DENSITIES.length]);
+			const density = DENSITIES[seed % DENSITIES.length] as number;
+			const edges = Array.from({ length: FACTS * FACTS }, () => next() < density);
+			const modes = Array.from({ length: FACTS }, (): Mode => {
+				if (next() >= 0.1) return "none";
+				return next() < 0.5 ? "early" : "late";
+			});
+			const throwing = modes.map(() => false);
+			const throwers = modes.flatMap((mode, i) => (mode === "none" ? [] : [i]));
 			const runs: Array<number> = [];
-			const live = build(edges, runs);
+			const live = build(edges, modes, throwing, runs);
 			for (const fact of live.facts) live.g.get(fact);
 			for (let step = 0; step < 25; step++) {
 				const changes: Array<FactGraph.Change> = [];
 				for (let flips = 1 + Math.floor(next() * 3); flips > 0; flips--) {
-					const index = Math.floor(next() * edges.length);
-					edges[index] = !edges[index];
-					changes.push(FactGraph.set(live.sources[index] as FactGraph.Source<boolean>, edges[index] as boolean));
+					if (throwers.length > 0 && next() < 0.25) {
+						const i = throwers[Math.floor(next() * throwers.length)] as number;
+						throwing[i] = !throwing[i];
+						changes.push(FactGraph.set(live.throwSources[i] as FactGraph.Source<boolean>, throwing[i] as boolean));
+					} else {
+						const index = Math.floor(next() * edges.length);
+						edges[index] = !edges[index];
+						changes.push(FactGraph.set(live.sources[index] as FactGraph.Source<boolean>, edges[index] as boolean));
+					}
 				}
+				runs.length = 0;
 				live.g.commit(changes);
-				const fresh = build(edges, []);
+				const results = live.facts.map((fact) => live.g.get(fact));
+				const most = runs.reduce((top, count) => Math.max(top, count), 0);
+				maxRuns = Math.max(maxRuns, most);
+				const fresh = build(edges, modes, throwing, []);
+				const { onLoop, downstream, hasThrower } = analyse(edges, modes, throwing);
+				const note = (kind: keyof typeof bad, label: string) => {
+					bad[kind]++;
+					if (first === "") first = `${kind}: seed ${seed} step ${step} ${label}`;
+				};
+				if (most > MAX_RUNS_PER_COMMIT) note("runaway", "runs");
 				for (let i = 0; i < FACTS; i++) {
-					const left = live.g.get(live.facts[i] as FactGraph.Fact<number>);
+					const left = results[i] as (typeof results)[number];
 					const right = fresh.g.get(fresh.facts[i] as FactGraph.Fact<number>);
-					const label = `seed ${seed} step ${step} fact ${i}`;
-					assert.strictEqual(left._tag, right._tag, label);
+					const label = `fact ${i}`;
+					if (left._tag !== right._tag) note("mismatch", label);
+					if (left._tag === "Success" && right._tag === "Success" && left.success !== right.success) {
+						note("mismatch", `${label} value`);
+					}
 					if (left._tag === "Failure") failures++;
-					if (left._tag === "Success" && right._tag === "Success")
-						assert.strictEqual(left.success, right.success, label);
+					const cycle = left._tag === "Failure" && left.failure.cause instanceof FactCycle;
+					// The bound is a safety net: it must never be what ends a loop here.
+					if (
+						left._tag === "Failure" &&
+						left.failure.cause instanceof FactCycle &&
+						left.failure.cause.path.length === 1
+					) {
+						note("tripped", label);
+					}
+					if (!downstream[i] && cycle) note("oracle", `${label} has a cycle cause outside every loop`);
+					if (onLoop[i] && !hasThrower[i] && !cycle) note("oracle", `${label} is on a loop and is not a cycle failure`);
 				}
-				assert.isBelow(Math.max(...runs), 100, `seed ${seed} step ${step}: the most runs of one fact`);
 				fresh.g.dispose();
 			}
 			live.g.dispose();
 		}
+		assert.deepStrictEqual(bad, { mismatch: 0, oracle: 0, runaway: 0, tripped: 0 }, first);
+		assert.isAtMost(maxRuns, MAX_RUNS_PER_COMMIT);
 		// Non-vacuity: the random graphs do contain loops.
 		assert.isAbove(failures, 1_000);
 	}, 60_000);

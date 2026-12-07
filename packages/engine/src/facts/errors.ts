@@ -36,14 +36,17 @@ export class FactFailure extends Data.TaggedError("FactFailure")<{
 
 /**
  * A fact that reads itself, directly or through other facts. The `cause` of the {@link FactFailure} of the fact that
- * closed the loop.
+ * closed the loop. Also the failure of a fact stopped by the recompute bound, with its own name as the whole path.
+ *
+ * Any two cycle failures compare equal, so the `fact` of the failure and the `path` here name a loop the fact was
+ * found in, possibly an earlier one: they are diagnostic only.
  *
  * @internal
  */
 export class FactCycle extends Data.TaggedError("FactCycle")<{
 	/**
 	 * Fact names from the first repeated fact back to itself, e.g. `["a", "b", "a"]`. A family member appears under
-	 * the family's name.
+	 * the family's name. Diagnostic only.
 	 */
 	readonly path: ReadonlyArray<string>;
 }> {}
