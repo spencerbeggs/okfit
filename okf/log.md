@@ -1,5 +1,14 @@
 # Log
 
+## 2026-12-07
+
+* Updated The fact graph is okfit's own contract over effect/reactivity, kept inside one folder
+
+## 2026-12-06
+
+* Updated Engine
+* Added The fact graph is okfit's own contract over effect/reactivity, kept inside one folder
+
 ## 2026-12-05
 
 * Updated okfit-mcp — MCP tool and resource contract

@@ -1,0 +1,692 @@
+import type { Graph } from "effect";
+import { Equal, Result } from "effect";
+import { Atom, AtomRegistry } from "effect/reactivity";
+import type { UsageReason } from "./errors.js";
+import { FactCycle, FactFailure, FactGraphUsageError } from "./errors.js";
+import type { SnapshotNode } from "./snapshot.js";
+import { buildSnapshot } from "./snapshot.js";
+
+/**
+ * A named input of the graph. `A` is carried as a phantom type.
+ *
+ * @internal
+ */
+export interface Source<A> {
+	readonly kind: "source";
+	readonly name: string;
+	/** Never set; keeps `A` in the type. */
+	readonly phantom?: A;
+}
+
+/**
+ * A named derived value of the graph. `A` is carried as a phantom type.
+ *
+ * @internal
+ */
+export interface Fact<A> {
+	readonly kind: "fact";
+	readonly name: string;
+	readonly key: string | undefined;
+	/** Never set; keeps `A` in the type. */
+	readonly phantom?: A;
+}
+
+/**
+ * Reads a node from inside a fact's compute function, recording the dependency.
+ *
+ * @internal
+ */
+export type Read = <A>(node: Source<A> | Fact<A>) => A;
+
+/**
+ * A fact's compute function: synchronous, reading only through `read`.
+ *
+ * @internal
+ */
+export type Compute<A> = (read: Read) => A;
+
+/**
+ * Options of a source or a fact.
+ *
+ * @internal
+ */
+export interface NodeOptions<A> {
+	/**
+	 * Replaces `Equal.equals` as the test that a new value is the old one. It must not throw: a throw is counted as
+	 * "not equal", so the new value propagates and the cutoff for that step is lost, and the error itself is dropped.
+	 */
+	readonly equals?: (previous: A, next: A) => boolean;
+}
+
+/**
+ * One source set to one value. Opaque; built only by {@link set}.
+ *
+ * @internal
+ */
+export interface Change {
+	readonly source: Source<unknown>;
+}
+
+/**
+ * One fact computation, named by the fact and its family key.
+ *
+ * @internal
+ */
+export interface Recomputed {
+	readonly name: string;
+	readonly key: string | undefined;
+}
+
+/**
+ * Facts of one shape, one per key, each created on first use and removed explicitly.
+ *
+ * @internal
+ */
+export interface Family<A> {
+	readonly name: string;
+	/**
+	 * The fact for `key`, created on first use. Its `name` is the family's and its `key` is `key`. Refused inside the
+	 * compute of another graph (`get-inside-compute`); inside its own graph's compute it is allowed.
+	 */
+	readonly get: (key: string) => Fact<A>;
+	/** Drops the fact for `key`. `false` when there was none. */
+	readonly remove: (key: string) => boolean;
+	/**
+	 * The keys of the members held now. Refused inside a compute (`get-inside-compute`): it reads without recording a
+	 * dependency, so the fact would be memoized stale. Membership a fact needs must come from a source.
+	 */
+	readonly keys: () => ReadonlyArray<string>;
+}
+
+type Equals = (previous: unknown, next: unknown) => boolean;
+
+/** The change `set` builds: the opaque {@link Change} plus the value it carries. */
+interface ValuedChange extends Change {
+	readonly value: unknown;
+}
+
+/**
+ * What a commit did.
+ *
+ * @internal
+ */
+export interface CommitResult {
+	/** Names of the sources whose revision moved, in the order given. */
+	readonly changed: ReadonlyArray<string>;
+	/** Every fact the commit recomputed, in the order computed. */
+	readonly recomputed: ReadonlyArray<Recomputed>;
+}
+
+/**
+ * A dependency graph of sources and memoized facts, with early cutoff.
+ *
+ * @internal
+ */
+export interface FactGraph {
+	readonly source: <A>(name: string, initial: A, options?: NodeOptions<A>) => Source<A>;
+	readonly fact: <A>(name: string, compute: Compute<A>, options?: NodeOptions<A>) => Fact<A>;
+	/**
+	 * A family named `name`, whose member for each key is computed by `build(key)`. `build` must not throw: it runs
+	 * outside any compute, so a throw escapes `family.get` raw instead of becoming a failure value.
+	 */
+	readonly family: <A>(name: string, build: (key: string) => Compute<A>, options?: NodeOptions<A>) => Family<A>;
+	/**
+	 * Applies the changes in one batch. A commit never throws because a compute or an `equals` did.
+	 *
+	 * A loop is a `FactCycle` failure however it arises. One found through nested first computations has a closing
+	 * fact with no dependency on the fact it tried to read. One that this commit creates between memoized facts is
+	 * found by a walk over the registry's dependency edges when a fact first reads a computed fact (see `loopThrough`).
+	 * Once the batch has settled, each closing fact is evaluated again, reading the now-memoized target and recording
+	 * the missing dependency: a later change to anything the loop read then recovers it. The closing fact can
+	 * therefore appear twice in `recomputed`, and three times in the commit that created the loop (the flush, a
+	 * rebuild, and the settle).
+	 *
+	 * A loop that closes through a fact that is failing is still a loop: the new edge is walked even when the read finds
+	 * an ordinary failure, and the cycle failure replaces it. A cycle failure's `fact` and `path` are diagnostic only.
+	 *
+	 * Each fact computes at most `MAX_RECOMPUTES` (64) times inside one `commit`, `get` or `family.get`, and again up
+	 * to that many in the settle that follows. Past it the fact does not run its function and fails with a `FactCycle`
+	 * whose path is its own name. That is a safety net, not the detection mechanism: detection never comes near it, and
+	 * it exists so that a loop detection missed ends in a value whatever order the registry rebuilds in. The settle
+	 * evaluates a fact it stopped again, but a fact that trips in that pass returns without reading, so it may hold no
+	 * dependencies at all and can then stay failed for the life of the graph. The bound guarantees a call that returns
+	 * and a failure value, not recovery.
+	 */
+	readonly commit: (changes: ReadonlyArray<Change>) => CommitResult;
+	/**
+	 * The fact's value, computed on first use. A compute that threw, a failed dependency (the root failure, not a new
+	 * one) and a cycle all arrive as the `Failure` side of the result. A usage error is thrown outside a compute;
+	 * called from inside one it is recorded as that fact's failure instead.
+	 *
+	 * A fact that closed a cycle is evaluated a second time before `get` returns (see `commit`), so it appears twice in
+	 * the run log of the read that found the loop.
+	 */
+	readonly get: <A>(fact: Fact<A>) => Result.Result<A, FactFailure>;
+	/**
+	 * A source's current value. Refused inside a compute (`get-inside-compute`): it reads without recording a
+	 * dependency, so the fact would be memoized stale. Read the source through `read` there.
+	 */
+	readonly current: <A>(source: Source<A>) => A;
+	/** A source's revision. Refused inside a compute (`get-inside-compute`), for the same reason as `current`. */
+	readonly revision: (source: Source<unknown>) => number;
+	/**
+	 * Facts computed outside a commit (a first `get`) since the last call; clears them. Refused inside a compute
+	 * (`get-inside-compute`): it would swap out the buffer of a commit that is running.
+	 */
+	readonly takeLog: () => ReadonlyArray<Recomputed>;
+	/**
+	 * The live graph as an Effect `Graph`, for inspection and Mermaid output: every declared source, and every fact
+	 * (or family member) that has been computed and not yet dropped; an edge runs from what is read to the fact that
+	 * reads it. Read-only, and a copy: a later commit does not change a snapshot already taken. A family member
+	 * removed with `family.remove` can still appear until the registry's next scheduler turn.
+	 */
+	readonly snapshot: () => Graph.DirectedGraph<SnapshotNode, "feeds">;
+	/** Releases the registry. Refused inside a compute and inside a running commit (`nested-commit`). */
+	readonly dispose: () => void;
+	/** How much loop detection has walked so far. For tests that pin its cost; nothing else reads it. */
+	readonly walkStats: () => WalkStats;
+}
+
+/**
+ * The cost of loop detection on one graph: the reachability walks made, and the nodes they visited in all.
+ *
+ * @internal
+ */
+export interface WalkStats {
+	readonly walks: number;
+	readonly visits: number;
+}
+
+interface SourceRecord {
+	readonly kind: "source";
+	readonly name: string;
+	readonly atom: Atom.Writable<unknown, unknown>;
+	readonly equals: Equals;
+	revision: number;
+}
+
+interface FactRecord {
+	readonly kind: "fact";
+	readonly name: string;
+	readonly key: string | undefined;
+	/** Holds a `Result<A, FactFailure>`: a compute that threw is a failure value, never an exception. */
+	readonly atom: Atom.Atom<Result.Result<unknown, FactFailure>>;
+}
+
+/**
+ * Sets a source to a value, for a commit.
+ *
+ * @internal
+ */
+export const set = <A>(source: Source<A>, value: A): Change => ({ source, value }) as ValuedChange;
+
+const defaultEquals: Equals = (previous, next) => Equal.equals(previous, next);
+
+/**
+ * A node's own equality, or `Equal.equals`, with `A` erased the way the atoms hold it. A throw counts as "not equal":
+ * upstream marks a node valid before it compares, so a comparison that threw would leave the old value in place.
+ */
+const equalsOf =
+	<A>(options: NodeOptions<A> | undefined): Equals =>
+	(previous, next) => {
+		try {
+			return ((options?.equals ?? defaultEquals) as Equals)(previous, next);
+		} catch {
+			return false;
+		}
+	};
+
+/**
+ * Two successes compare by the fact's equality. Two failures are equal when they are the same object, or when both are
+ * cycles: a loop is found from more than one fact, and facts that chase each other round it with different cycle
+ * failures would never settle, where one that is already failed with a cycle has nothing new to tell its dependents.
+ * A cycle failure's `fact` and `path` therefore name a loop the fact was found in, possibly an earlier one: they are
+ * diagnostic only, and a caller must not branch on them.
+ */
+const resultEquals =
+	(equals: Equals) =>
+	(previous: Result.Result<unknown, FactFailure>, next: Result.Result<unknown, FactFailure>): boolean => {
+		if (previous._tag === "Success") return next._tag === "Success" && equals(previous.success, next.success);
+		if (next._tag !== "Failure") return false;
+		return (
+			previous.failure === next.failure ||
+			(previous.failure.cause instanceof FactCycle && next.failure.cause instanceof FactCycle)
+		);
+	};
+
+/**
+ * One compute in progress. `failure` is the root failure the graph itself raised inside it (a failed dependency, a
+ * cycle, a usage error): the compute is failed with it even when its own code catches the throw.
+ */
+interface Frame {
+	readonly record: FactRecord;
+	/** The graph the compute belongs to: a call on another graph from inside it is refused. */
+	readonly owner: object;
+	failure: FactFailure | undefined;
+}
+
+/**
+ * The most times one fact's compute may run inside one outermost call (`get`, `commit`, `family.get`, or the settle
+ * that follows one). Past it the fact does not run its function: it is failed with a `FactCycle` whose path is its own
+ * name. A safety net, not the detection mechanism: no graph that detection handles comes near it (the most runs of one
+ * fact seen in a commit is 4), and it exists so that a loop detection missed ends in a value instead of a hang,
+ * whatever order the registry rebuilds in.
+ *
+ * @internal
+ */
+export const MAX_RECOMPUTES = 64;
+
+// Module-level, shared by every graph: `Atom.batch` and a running compute are process-wide, so a fact on one graph
+// that reaches into another graph is caught too. Both are restored in `finally`, so a throw never poisons the process.
+let committing = false;
+/** The computes in progress, outermost first: the cycle path, and "a compute is running" for `get` and `commit`. */
+const computing: Array<Frame> = [];
+/** The records of `computing`, kept in step with it: the constant-time test that a read closes a cycle. */
+const computingRecords = new Set<FactRecord>();
+
+/**
+ * Options of {@link make}.
+ *
+ * @internal
+ */
+export interface MakeOptions {
+	/** Turns the reachability walk off (default on). For tests that need the recompute bound to be what ends a loop. */
+	readonly loopWalk?: boolean;
+}
+
+/**
+ * Makes an empty graph over its own registry.
+ *
+ * @internal
+ */
+export const make = (options?: MakeOptions): FactGraph => {
+	const walkEnabled = options?.loopWalk !== false;
+	const registry = AtomRegistry.make();
+	/** Identifies this graph on the frames of its computes. */
+	const owner = {};
+	const names = new Set<string>();
+	/** The record of each handle this graph issued. Kept apart from `byAtom` so that a handle lookup never accepts an atom. */
+	const records = new WeakMap<object, SourceRecord | FactRecord>();
+	/** The record of each atom this graph declared, for the snapshot: a registry node whose atom is not here is not ours. */
+	const byAtom = new WeakMap<object, SourceRecord | FactRecord>();
+	/** The one place a node is entered in both maps, so a new kind of node cannot be left out of the snapshot. */
+	const register = (handle: object, record: SourceRecord | FactRecord): void => {
+		records.set(handle, record);
+		byAtom.set(record.atom, record);
+	};
+	let buffer: Array<Recomputed> = [];
+	let disposed = false;
+
+	/** The facts that closed a cycle since the last settle: they hold no dependency on the fact they tried to read. */
+	const closers = new Set<FactRecord>();
+	let settling = false;
+	/** The facts whose last outcome is a cycle failure: each looks for a loop at every read, see `read`. */
+	const looped = new Set<FactRecord>();
+	let walks = 0;
+	let visits = 0;
+	/** How often each fact has computed inside the outermost call in progress; see {@link MAX_RECOMPUTES}. */
+	const callRuns = new Map<FactRecord, number>();
+	let depth = 0;
+	/** Runs `body` as part of a call on this graph; the outermost one starts every fact's run count from zero. */
+	const call = <T>(body: () => T): T => {
+		if (depth++ === 0) callRuns.clear();
+		try {
+			return body();
+		} finally {
+			depth--;
+		}
+	};
+
+	// Annotated, not inferred: TypeScript narrows after a call only when the callee's type is written out.
+	const usage: (reason: UsageReason, detail: string) => never = (reason, detail) => {
+		const error = new FactGraphUsageError({ reason, detail });
+		const frame = computing[computing.length - 1];
+		if (frame !== undefined) {
+			frame.failure ??= new FactFailure({ fact: frame.record.name, key: frame.record.key, cause: error });
+		}
+		throw error;
+	};
+	const live = (): void => {
+		if (disposed) usage("disposed", "the graph was disposed");
+	};
+	/** Refuses a call that reads without recording a dependency, or swaps a commit's buffer, inside a compute. */
+	const outsideCompute = (call: string, why: string): void => {
+		if (computing.length > 0)
+			usage("get-inside-compute", `${call} was called inside a fact's compute function; ${why}`);
+	};
+	const claim = (name: string): void => {
+		live();
+		if (names.has(name)) usage("duplicate-name", `a node named "${name}" already exists`);
+		names.add(name);
+	};
+	const recordOf = (node: object): SourceRecord | FactRecord => {
+		const record = records.get(node);
+		if (record === undefined) usage("foreign-node", "the node was not declared on this graph");
+		return record;
+	};
+	const sourceOf = (node: object): SourceRecord => {
+		const record = recordOf(node);
+		if (record.kind !== "source") usage("foreign-node", `"${record.name}" is not a source`);
+		return record;
+	};
+
+	const source = <A>(name: string, initial: A, options?: NodeOptions<A>): Source<A> => {
+		claim(name);
+		const equals = equalsOf(options);
+		// Not Atom.make: it reads a function value as a read function and an Effect as asynchronous.
+		const atom = Atom.keepAlive(
+			Atom.withEquality(equals)(
+				Atom.writable<unknown, unknown>(
+					() => initial,
+					(ctx, value) => ctx.setSelf(value),
+				),
+			),
+		);
+		registry.get(atom);
+		const handle: Source<A> = { kind: "source", name };
+		const record: SourceRecord = { kind: "source", name, atom, equals, revision: 0 };
+		register(handle, record);
+		return handle;
+	};
+
+	/** Whether anything reads `record` now: a fact nothing reads cannot close a loop. */
+	const hasDependents = (record: FactRecord): boolean => (registry.getNodes().get(record.atom)?.children.size ?? 0) > 0;
+
+	/**
+	 * Whether a read of `target` by `reader` adds an edge that could close a loop the compute stack cannot see: the
+	 * reader has dependents, the target has been computed, and the registry does not hold the edge yet. A steady-state
+	 * recompute, a first computation and a fact nothing reads all answer false, so they never pay for a walk.
+	 */
+	const edgeIsNew = (reader: FactRecord, target: FactRecord): boolean => {
+		const nodes = registry.getNodes();
+		const readerNode = nodes.get(reader.atom);
+		if (readerNode === undefined || readerNode.children.size === 0) return false;
+		const targetNode = nodes.get(target.atom);
+		if (targetNode === undefined || targetNode.currentState() === "uninitialized") return false;
+		return !readerNode.parents.has(targetNode);
+	};
+
+	/**
+	 * The cycle path `[reader, target, …, reader]` when `target` already depends on `reader` through the registry's
+	 * edges, else `undefined`. A breadth-first walk up the parents of `target`, run only after the read has recorded the
+	 * new edge. Conservative: a stale node keeps the parents of its last build, so it can report a loop that a rebuild
+	 * in the same flush is about to drop (`settle` heals that), and it never misses one.
+	 */
+	const loopThrough = (reader: FactRecord, target: FactRecord): ReadonlyArray<string> | undefined => {
+		if (!walkEnabled) return undefined;
+		const nodes = registry.getNodes();
+		const readerNode = nodes.get(reader.atom);
+		const targetNode = nodes.get(target.atom);
+		if (readerNode === undefined || targetNode === undefined) return undefined;
+		walks++;
+		/** For each node reached, the node it was reached from: the way back to `target`. */
+		const via = new Map<AtomRegistry.Node<unknown>, AtomRegistry.Node<unknown> | undefined>([[targetNode, undefined]]);
+		const queue: Array<AtomRegistry.Node<unknown>> = [targetNode];
+		for (let index = 0; index < queue.length; index++) {
+			const node = queue[index] as AtomRegistry.Node<unknown>;
+			visits++;
+			if (node === readerNode) {
+				const chain: Array<string> = [];
+				for (let at: AtomRegistry.Node<unknown> | undefined = node; at !== undefined; at = via.get(at)) {
+					chain.push(byAtom.get(at.atom)?.name ?? "?");
+				}
+				return [reader.name, ...chain.reverse()];
+			}
+			for (const parent of node.parents) {
+				if (via.has(parent)) continue;
+				via.set(parent, node);
+				queue.push(parent);
+			}
+		}
+		return undefined;
+	};
+
+	/**
+	 * Builds the atom and handle of one fact: a plain fact (`keepAlive`, no key) or one member of a family (not kept
+	 * alive: the family decides how long it lives).
+	 */
+	const build = <A>(
+		name: string,
+		key: string | undefined,
+		compute: Compute<A>,
+		options: NodeOptions<A> | undefined,
+		keepAlive: boolean,
+	): { readonly record: FactRecord; readonly handle: Fact<A> } => {
+		const readable = Atom.withEquality(resultEquals(equalsOf(options)))(
+			Atom.readable((get): Result.Result<unknown, FactFailure> => {
+				const frame: Frame = { record, owner, failure: undefined };
+				// Recorded on the frame as well as thrown: a compute that catches the throw is failed all the same.
+				const fail = (failure: FactFailure): never => {
+					frame.failure ??= failure;
+					throw failure;
+				};
+				const read = ((node) => {
+					const target = recordOf(node);
+					if (target.kind === "source") return get(target.atom);
+					if (computingRecords.has(target)) {
+						const loop = computing.findIndex((entry) => entry.record === target);
+						const path = [...computing.slice(loop).map((entry) => entry.record.name), target.name];
+						// A fact that reads itself has nothing else to depend on, so it is never evaluated again.
+						if (target !== record && !settling) closers.add(record);
+						return fail(new FactFailure({ fact: name, key, cause: new FactCycle({ path }) }));
+					}
+					// A fact that is failed with a cycle and has dependents looks again at every read: the facts around it may
+					// still hold the values they had before the loop, and reading one of those must not undo the failure. One
+					// that nothing reads cannot close a loop. The walk comes after the read: the read records the edge and may
+					// rebuild the target, which drops edges that a walk made first would have crossed.
+					const fresh = (looped.has(record) && hasDependents(record)) || edgeIsNew(record, target);
+					const held = get(target.atom);
+					// An ordinary failure on a new edge still gets the walk: the edge may be the one that closes a loop, and the
+					// loop is then the better answer. A cycle failure is already the answer, and needs no second walk.
+					if (held._tag === "Failure" && held.failure.cause instanceof FactCycle) return fail(held.failure);
+					if (fresh) {
+						// A loop a commit created between memoized facts: the compute stack never held it.
+						const path = loopThrough(record, target);
+						if (path !== undefined) {
+							// Handed to `settle`, which looks again once every node is valid and so heals a transient find.
+							if (!settling) closers.add(record);
+							return fail(new FactFailure({ fact: name, key, cause: new FactCycle({ path }) }));
+						}
+					}
+					if (held._tag === "Failure") return fail(held.failure);
+					return held.success;
+				}) as Read;
+				/** Notes whether the fact is now failed with a cycle, which is what makes it look for a loop at every read. */
+				const outcome = (result: Result.Result<unknown, FactFailure>): Result.Result<unknown, FactFailure> => {
+					if (result._tag === "Failure" && result.failure.cause instanceof FactCycle) looped.add(record);
+					else looped.delete(record);
+					return result;
+				};
+				// The hard bound: past MAX_RECOMPUTES runs inside one call the function does not run. Only inside a call, so a
+				// rebuild the registry schedules by itself never meets a count left over from an earlier one.
+				if (depth > 0) {
+					const runs = (callRuns.get(record) ?? 0) + 1;
+					callRuns.set(record, runs);
+					if (runs > MAX_RECOMPUTES) {
+						// With no reads, the fact has no dependencies left: `settle` evaluates it again with a fresh count.
+						if (!settling) closers.add(record);
+						return outcome(Result.fail(new FactFailure({ fact: name, key, cause: new FactCycle({ path: [name] }) })));
+					}
+				}
+				buffer.push({ name, key });
+				computing.push(frame);
+				computingRecords.add(record);
+				try {
+					const value = compute(read);
+					return outcome(frame.failure === undefined ? Result.succeed(value) : Result.fail(frame.failure));
+				} catch (error) {
+					return outcome(Result.fail(frame.failure ?? new FactFailure({ fact: name, key, cause: error })));
+				} finally {
+					computing.pop();
+					computingRecords.delete(record);
+				}
+			}),
+		);
+		const record: FactRecord = { kind: "fact", name, key, atom: keepAlive ? Atom.keepAlive(readable) : readable };
+		const handle: Fact<A> = { kind: "fact", name, key };
+		register(handle, record);
+		return { record, handle };
+	};
+
+	/**
+	 * Once the outermost read or commit has unwound, evaluates again each fact that closed a cycle. The loop's other
+	 * facts are memoized by then, so the closer now reads its target through the registry and records the dependency
+	 * it could not record while the target was still computing. A change to anything the loop read then reaches the
+	 * closer through its target, and the loop recovers when it is broken. The refresh runs inside one `Atom.batch`: a
+	 * closer that comes out equal (the loop still exists) then leaves its dependents alone, where a refresh outside a
+	 * batch would invalidate them. A closer found while settling is dropped, so a loop that still exists settles once
+	 * and never retries.
+	 */
+	const settle = (): void => {
+		if (settling || computing.length > 0 || closers.size === 0) return;
+		const pending = [...closers];
+		closers.clear();
+		settling = true;
+		// The settle has its own count, so a fact the bound stopped is evaluated afresh.
+		callRuns.clear();
+		try {
+			Atom.batch(() => {
+				for (const record of pending) registry.refresh(record.atom);
+			});
+		} finally {
+			settling = false;
+		}
+	};
+
+	const fact = <A>(name: string, compute: Compute<A>, options?: NodeOptions<A>): Fact<A> => {
+		claim(name);
+		return build(name, undefined, compute, options, true).handle;
+	};
+
+	const family = <A>(name: string, member: (key: string) => Compute<A>, options?: NodeOptions<A>): Family<A> => {
+		claim(name);
+		// The family's own hold on each member: `mount` keeps the node, and so its value, until `release` runs.
+		const members = new Map<string, { readonly handle: Fact<A>; release: () => void }>();
+		return {
+			name,
+			get: (key) => {
+				live();
+				const top = computing[computing.length - 1];
+				if (top !== undefined && top.owner !== owner) {
+					usage("get-inside-compute", "family.get was called inside another graph's compute function");
+				}
+				const held = members.get(key);
+				if (held !== undefined) return held.handle;
+				const { record, handle } = build(name, key, member(key), options, false);
+				// Registered before `mount`: mounting computes the member, and a compute that asks for its own key finds it.
+				const entry = { handle, release: () => {} };
+				members.set(key, entry);
+				call(() => {
+					entry.release = registry.mount(record.atom);
+					settle();
+				});
+				return handle;
+			},
+			remove: (key) => {
+				live();
+				if (computing.length > 0) usage("nested-commit", "remove was called inside a fact's compute function");
+				const held = members.get(key);
+				if (held === undefined) return false;
+				members.delete(key);
+				looped.delete(recordOf(held.handle) as FactRecord);
+				held.release();
+				return true;
+			},
+			keys: () => {
+				live();
+				outsideCompute("keys", "membership a fact needs must come from a source");
+				return [...members.keys()];
+			},
+		};
+	};
+
+	const commit = (changes: ReadonlyArray<Change>): CommitResult => {
+		live();
+		if (committing) usage("nested-commit", "commit was called while another commit was running");
+		if (computing.length > 0) usage("nested-commit", "commit was called inside a fact's compute function");
+		// Last write per source wins; the order is that of the first mention.
+		const pending = new Map<SourceRecord, unknown>();
+		for (const change of changes) {
+			pending.set(sourceOf(change.source), (change as ValuedChange).value);
+		}
+		const changed: Array<string> = [];
+		const outside = buffer;
+		buffer = [];
+		committing = true;
+		try {
+			call(() => {
+				Atom.batch(() => {
+					for (const [record, value] of pending) {
+						if (record.equals(registry.get(record.atom), value)) continue;
+						registry.set(record.atom, value);
+						record.revision++;
+						changed.push(record.name);
+					}
+				});
+				settle();
+			});
+			return { changed, recomputed: buffer };
+		} finally {
+			committing = false;
+			buffer = outside;
+		}
+	};
+
+	const get = <A>(node: Fact<A>): Result.Result<A, FactFailure> => {
+		live();
+		if (computing.length > 0) usage("get-inside-compute", "get was called inside a fact's compute function; use read");
+		const record = recordOf(node);
+		if (record.kind !== "fact") usage("foreign-node", `"${record.name}" is not a fact`);
+		return call(() => {
+			registry.get(record.atom);
+			// Settled before the value is returned, so a closer's second evaluation is what the caller sees.
+			settle();
+			return registry.get(record.atom) as Result.Result<A, FactFailure>;
+		});
+	};
+
+	const snapshot = (): Graph.DirectedGraph<SnapshotNode, "feeds"> => {
+		live();
+		return buildSnapshot(registry.getNodes().values(), (atom) => {
+			const record = byAtom.get(atom);
+			if (record === undefined) return undefined;
+			return record.kind === "source"
+				? { kind: "source", name: record.name, key: undefined, revision: record.revision }
+				: { kind: "fact", name: record.name, key: record.key, revision: undefined };
+		});
+	};
+
+	return {
+		source,
+		fact,
+		family,
+		commit,
+		get,
+		current: <A>(node: Source<A>): A => {
+			live();
+			outsideCompute("current", "read the source through read");
+			return registry.get(sourceOf(node).atom) as A;
+		},
+		revision: (node) => {
+			live();
+			outsideCompute("revision", "a revision read inside a compute records no dependency");
+			return sourceOf(node).revision;
+		},
+		snapshot,
+		walkStats: () => ({ walks, visits }),
+		takeLog: () => {
+			live();
+			outsideCompute("takeLog", "it would swap out the buffer of a running commit");
+			const out = buffer;
+			buffer = [];
+			return out;
+		},
+		dispose: () => {
+			if (disposed) return;
+			if (committing) usage("nested-commit", "dispose was called while a commit was running");
+			if (computing.length > 0) usage("nested-commit", "dispose was called inside a fact's compute function");
+			disposed = true;
+			registry.dispose();
+		},
+	};
+};

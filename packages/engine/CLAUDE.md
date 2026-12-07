@@ -103,6 +103,8 @@ src/
     bodyDigest.ts           -- rerecordBodyDigest (internal): re-record `x-okfit-integrity.generated.body` after a
                                writer changed the body, only when it matched the text before; an integrity block it
                                cannot edit is `unrecordable`, never forged
+  facts/                    -- the fact graph (FactGraph.ts, snapshot.ts, errors.ts): internal, not in the barrel; the only
+                                code that may import `effect/reactivity`; see `okf/decisions/fact-graph-on-effect-reactivity.md`
   external/
     ExternalReferences.ts    -- ReferenceState, ReferenceCheck, ExternalReferences.layerNoop
                                  (phase 7 adds layerHttp)
