@@ -16,6 +16,7 @@ import { telemetryOffLine } from "@okfit/engine";
 import { Cause, Console, Layer } from "effect";
 import { FetchHttpClient } from "effect/http";
 import { Otlp, OtlpExporter, OtlpSerialization } from "effect/observability";
+import { serverLogger } from "./internal/serverLogger.js";
 import { LSP_VERSION } from "./version.js";
 
 /** The exporter as core builds it: it reads the `OTEL_*` variables through `Config` and dies on a value it cannot read. */
@@ -46,8 +47,16 @@ const exporterOrOff = exporter.pipe(
  * One build of the exporter. With no endpoint core installs a flusher and no exporter, so a server launched without
  * the variables makes no network call. The trace level comes from `OKFIT_TRACE_LEVEL`, the variable the other entry
  * points read.
+ *
+ * @remarks
+ * The server's own logger is provided beneath the exporter. `ProcessTelemetry` builds this layer on a runtime of its
+ * own, whose logger set starts as Effect's default (the default logger and the tracer logger), and the OTLP logger
+ * merges with the set it finds: without `serverLogger` here, exporting logs would swap the server's logger for that
+ * default set.
  */
-const layer = Layer.mergeAll(exporterOrOff, TraceLevel.layerFromEnv("OKFIT_TRACE_LEVEL"));
+const layer = Layer.mergeAll(exporterOrOff, TraceLevel.layerFromEnv("OKFIT_TRACE_LEVEL")).pipe(
+	Layer.provideMerge(serverLogger),
+);
 
 /**
  * The program's `layer` (provided beneath every layer that emits spans) and the `beforeExit` hook (handed to

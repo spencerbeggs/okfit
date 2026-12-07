@@ -71,7 +71,8 @@ export const main = (options: MainOptions = {}): Promise<void> =>
 				{ OkfitPlatform, telemetryRequested },
 				{ Git },
 				{ GitHistory },
-				{ Effect, Layer, Logger },
+				{ Effect, Layer },
+				{ serverLogger },
 				{ makeReferenceTransport },
 				{ serve },
 			] = await Promise.all([
@@ -81,6 +82,7 @@ export const main = (options: MainOptions = {}): Promise<void> =>
 				import("@effected/git"),
 				import("@okfit/profiles"),
 				import("effect"),
+				import("./internal/serverLogger.js"),
 				import("./protocol/reference.js"),
 				import("./server.js"),
 			]);
@@ -108,14 +110,16 @@ export const main = (options: MainOptions = {}): Promise<void> =>
 				// so their construction logs through it. `consolePretty` honours
 				// `LogToStderr`, which `LspStdio.launch` provides around the whole
 				// program, so no log line reaches stdout, the JSON-RPC wire. Telemetry
-				// is built right after the logger (its OTLP logger merges with the one
-				// installed, where `Logger.layer` alone would replace it) and before
-				// every layer that emits spans.
+				// is built right after the logger and before every layer that emits
+				// spans. Its exporter is built on a runtime of its own, so the logger
+				// installed here does not reach it: `telemetry.ts` provides the same
+				// `serverLogger` beneath the exporter, and the OTLP logger merges with
+				// that one. This provide is the logger of a server that exports nothing.
 				Effect.provide(
 					Layer.mergeAll(Git.layer, GitHistory.layer).pipe(
 						Layer.provideMerge(OkfitPlatform),
 						Layer.provideMerge(telemetry?.layer ?? Layer.empty),
-						Layer.provideMerge(Logger.layer([Logger.consolePretty()])),
+						Layer.provideMerge(serverLogger),
 					),
 				),
 			);
