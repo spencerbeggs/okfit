@@ -2,7 +2,7 @@ import { assert, describe, it } from "@effect/vitest";
 import { Cause, Config, ConfigProvider, Effect, Schema, SchemaIssue } from "effect";
 import { telemetryOffLine } from "../src/telemetryOff.js";
 
-const GENERIC = "okfit: telemetry is off: an OTEL_* variable is not valid";
+const GENERIC = "okfit: telemetry is off: the exporter could not start";
 
 /** The cause core's exporter dies with when `read` cannot read a variable: `Config` read through `orDie`. */
 const unreadable = (variable: string, value: string, read: (name: string) => Config.Config<unknown>) =>

@@ -61,15 +61,18 @@ const failedVariable = (cause: Cause.Cause<unknown>): string | undefined => {
 
 /**
  * The line a front end writes to stderr when its telemetry exporter failed to build, so the run goes on without
- * telemetry instead of failing: `okfit: telemetry is off: OTEL_X is not valid`.
+ * telemetry instead of failing: `okfit: telemetry is off: OTEL_X is not valid`, or
+ * `okfit: telemetry is off: the exporter could not start` when no variable is at fault.
  *
  * @remarks
  * Core builds the exporter with `Effect.orDie`, so a variable it cannot read (an endpoint that is not a URL, a delay
  * that is not a number) arrives as a `ConfigError` defect. The variable is named from that error's structure, the
  * first element of its schema issue's path, and only when it is one of the `OTEL_*` names core's exporter layers read
- * (a closed list taken from the installed effect source); the line otherwise says `an OTEL_* variable`. It never
- * carries the variable's value. A value cannot name a variable: the name comes from the config key, never from text,
- * so the worst a hostile value can do is fail the read of a real variable, which the line then names. It writes
+ * (a closed list taken from the installed effect source). A cause that is not a `ConfigError` on one of those
+ * variables (an exporter that failed for another reason, or a read of a variable the exporter does not read) blames no
+ * variable: the line then says `the exporter could not start`. It never carries the variable's value. A value cannot
+ * name a variable: the name comes from the config key, never from text, so the worst a hostile value can do is fail
+ * the read of a real variable, which the line then names. It writes
  * nothing itself and is free of `effect/observability`: each entry point wraps its own exporter layer and writes the
  * line to its own stderr.
  *
@@ -77,5 +80,9 @@ const failedVariable = (cause: Cause.Cause<unknown>): string | undefined => {
  *
  * @public
  */
-export const telemetryOffLine = (cause: Cause.Cause<unknown>): string =>
-	`okfit: telemetry is off: ${failedVariable(cause) ?? "an OTEL_* variable"} is not valid`;
+export const telemetryOffLine = (cause: Cause.Cause<unknown>): string => {
+	const variable = failedVariable(cause);
+	return variable === undefined
+		? "okfit: telemetry is off: the exporter could not start"
+		: `okfit: telemetry is off: ${variable} is not valid`;
+};
