@@ -7,10 +7,10 @@ resource: ../../packages/mcp
 x-okfit-kind: package
 generated:
   by: okfit/claude-code
-  at: 2026-12-07T11:04:29Z
+  at: 2026-12-07T11:21:13Z
 x-okfit-integrity:
   generated:
-    body: c1f2fdfb93693b47
+    body: 0747a9c97c9942d0
 ---
 
 # MCP
@@ -122,4 +122,4 @@ JSON-RPC `-32700` and valid JSON that is not a JSON-RPC message with
 `okf/interfaces/okfit-mcp.md` for the tool and resource contract this
 holds for.
 
-The `okfit-mcp` bin exports traces, metrics and logs over OTLP when the standard `OTEL_*` variables ask. The exporter lives in `src/telemetry.ts`, loaded by a dynamic import only then. The contract is [Telemetry export at the three entry points](../interfaces/telemetry.md).
+Telemetry: the `okfit-mcp` bin's OTLP export follows [Telemetry export at the three entry points](../interfaces/telemetry.md).

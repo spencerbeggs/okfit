@@ -310,4 +310,4 @@ Tests live in `__test__/`, never in `src/`; see `__test__/CLAUDE.md`.
   `operation === "confine"` or a hand-matched `PermissionDenied`: a missing root is a "confine"
   failure that is no refusal, and `update` reports a refused lock path as `operation: "lock"`.
 - Commits are conventional, DCO signed, and never on `main`.
-- Telemetry: `okf/interfaces/telemetry.md` is the contract for OTLP export at the three entry points (the `OTEL_*` variables, `OKFIT_TRACE_LEVEL`, the span naming and attribute rules, when spans are delivered). `telemetryRequested` and `telemetryOffLine` are public exports; this package never imports `effect/observability`. `RunOptions.bundleName` names the bundle on the `Validate.run` span.
+- Telemetry: `okf/interfaces/telemetry.md` is the contract for OTLP export at the three entry points.

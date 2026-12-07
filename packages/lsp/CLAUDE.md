@@ -849,4 +849,4 @@ Classified by filename suffix, as the root `vitest.config.ts` already does:
   barrel export; an implementation helper shared across files but kept out
   of the barrel is `@internal`. Tab indentation.
 - Commits are conventional, DCO signed, and never on `main`.
-- Telemetry: `okf/interfaces/telemetry.md` is the contract for OTLP export at the three entry points (the `OTEL_*` variables, `OKFIT_TRACE_LEVEL`, the span naming and attribute rules, when spans are delivered). `src/telemetry.ts` is the only file here that imports `effect/observability`, and `main.ts` loads it only with a dynamic import.
+- Telemetry: `okf/interfaces/telemetry.md` is the contract for OTLP export at the three entry points.

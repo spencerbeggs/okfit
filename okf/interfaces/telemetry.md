@@ -7,7 +7,7 @@ resource: ../../packages/engine/src/telemetry.ts
 status: draft
 generated:
   by: okfit/claude-code
-  at: 2026-12-07T11:04:29Z
+  at: 2026-12-07T11:21:13Z
 tags:
   - observability
 sources:
@@ -31,7 +31,7 @@ sources:
     title: The language server telemetry e2e suite
 x-okfit-integrity:
   generated:
-    body: 47e189ec47da2127
+    body: 25914ec5e94124bd
 ---
 
 # Telemetry export at the three entry points
@@ -49,15 +49,15 @@ Export needs two things.
 
 `OTEL_EXPORTER_OTLP_HEADERS` carries a collector's key. `OTEL_SDK_DISABLED=true` turns export off, in any case and ignoring surrounding whitespace.
 
-`OKFIT_TRACE_LEVEL` sets the trace level. `error` exports no spans in the MCP server and the language server. An unrecognised value warns once on stderr and does not stop either one. Today no span on the validate path is below Info, so `info` and `debug` export the same spans.[^mcp-e2e]
+`OKFIT_TRACE_LEVEL` sets the trace level. `error` exports no spans in the MCP server and the language server. An unrecognised value warns once on stderr and does not stop either one. As things stand no span okfit emits is below Info, so `info` and `debug` export the same spans; that describes the code today, not a promise.[^mcp-e2e]
 
-The service names are `okfit`, `okfit-mcp` and `okfit-lsp`. The service version is the version of the package that ships the bin. Each e2e suite asserts it equals that package's `package.json` version.
+The service names are `okfit`, `okfit-mcp` and `okfit-lsp`. Each bin passes its name in code, so `OTEL_SERVICE_NAME` does not rename it. The service version is the version of the package that ships the bin, and each e2e suite asserts it equals that package's `package.json` version.
 
 ## What does not change
 
 With no endpoint set, stdout, stderr and exit codes are as before, and the telemetry module is not loaded. Each e2e suite loads the built bin under a preload that records every module it imports, and asserts `telemetry.js` is absent.[^lsp-e2e]
 
-With a collector that is down, stdout and the exit code are unchanged. The exporter's complaint goes to stderr.
+With a collector that is down, stdout and the exit code are unchanged. The exporter may log a line of its own on stderr when a batch fails while the process is running, for example `Disabling exporter for 60 seconds`. A short CLI run delivers once, at exit, and the run measured for this contract printed nothing on stderr.
 
 Stdout stays the JSON-RPC wire in the MCP server and the framed wire in the language server. In the MCP server and the language server, the e2e suites assert every byte of stdout is a message or a frame while the exporter fails. In the CLI they assert stdout and the exit code equal those of a run without export.
 
@@ -88,13 +88,13 @@ Individual span names and attributes are not a contract and may change between r
 ## When spans are delivered
 
 - The CLI flushes at exit, for failing runs too. A run that exits `1` on findings and a run that exits `3` on a malformed config both deliver their spans.[^cli-e2e]
-- The MCP server flushes on a clean shutdown, on stdin closing and on `SIGTERM`. On a guard exit it flushes only what ended before the server connected. A crash once the server is serving is logged, not flushed.[^mcp-e2e]
+- The MCP server flushes when the client closes stdin and on `SIGTERM`, which exits `0`. On a guard exit it flushes only what ended before the server connected. A crash once the server is serving is logged, not flushed.[^mcp-e2e]
 - The language server flushes on `shutdown` then `exit`, on `exit` without `shutdown` (which exits `1`) and on stdin closing. No crash flush is claimed for it: no span ends before the server connects, so a guard exit has nothing to send. A crash once it is serving is logged, not flushed.[^lsp-e2e]
 
 ## Known limits
 
-- Spans the kit's libraries emit are named `effected.*`. They are not okfit's and some carry file paths. The git spans carry the absolute repository path (`effected.git.cwd`) in the CLI and the MCP server. In the MCP server the git spans also carry relative file paths, on every request. A kit config-file span can carry the config file's path.
-- Effect core's MCP request spans carry the method, the tool name and the request id. They carry no arguments and no results.
+- Spans the kit's libraries emit are named `effected.*`. They are not okfit's and some carry file paths. Wherever the git tier runs, in all three entry points, the git spans carry the absolute repository path (`effected.git.cwd`) and can carry a ref (`effected.git.ref`) and a relative file path (`effected.git.path`). The kit's config-file read span carries the config file's path as `file.path`.
+- Effect core's MCP request spans carry the protocol, transport, method, tool name and request id. They carry no arguments and no results.
 - The language server has no per-request span, so its spans are roots.
 - A defect report's `in:` trail names okfit's spans, for example `in: Okfit.run > Validate.run`.
 - The VS Code extension bundles the language server. A VS Code window whose environment sets `OTEL_*` exports.
@@ -105,9 +105,7 @@ Individual span names and attributes are not a contract and may change between r
 - `packages/cli/src/telemetry.ts`, `packages/mcp/src/telemetry.ts` and `packages/lsp/src/telemetry.ts`: the only files that import `effect/observability`. Each `bin` loads its file with a dynamic import, never a static one.
 - `telemetryRequested` and `telemetryOffLine` in `@okfit/engine`.
 - `RunOptions.bundleName` in `@okfit/engine`, recorded on the `Validate.run` span.
-- The boundary tests in each package (`packages/cli/__test__/boundaries.test.ts`, and the same file in `mcp` and `lsp`) pin the import rules and that no e2e file sets `extendEnv`.
-- The three e2e suites above pin delivery, the clean wire, the malformed-variable line and the privacy rule.
-- `packages/plugin/__test__/spanNames.test.ts` pins the span-name rule across every package's source.
+- The three e2e suites and the span-name scan in the sources pin delivery, the clean wire, the malformed-variable line, the privacy rule and the naming rule. The boundary tests in each package pin the import rules.
 
 [^engine-telemetry]: `packages/engine/src/telemetry.ts`
 [^engine-telemetry-off]: `packages/engine/src/telemetryOff.ts`

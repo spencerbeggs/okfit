@@ -10,10 +10,10 @@ tags:
   - dx
 generated:
   by: okfit/claude-code
-  at: 2026-12-07T11:04:29Z
+  at: 2026-12-07T11:21:13Z
 x-okfit-integrity:
   generated:
-    body: 8f857765e0fd880c
+    body: e6415bf65fcefa2d
 ---
 
 # LSP
@@ -359,6 +359,4 @@ The concepts wire (`features/concepts.ts`) sends the derived status, so a concep
   closed](../limitations/lsp-registry-interrupt-windows.md) — the
   `rebuild` swap-then-dispose gap and a folder build's make-then-install
   gap, both accepted rather than fixed.
-- [Telemetry export at the three entry points](../interfaces/telemetry.md) —
-  the `okfit-lsp` bin exports over OTLP when the standard `OTEL_*` variables
-  ask, and which spans it delivers on `shutdown`, `exit` and stdin closing.
+- Telemetry: the `okfit-lsp` bin's OTLP export follows [Telemetry export at the three entry points](../interfaces/telemetry.md).

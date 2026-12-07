@@ -9,10 +9,10 @@ tags:
   - architecture
 generated:
   by: okfit/claude-code
-  at: 2026-12-07T11:04:29Z
+  at: 2026-12-07T11:21:13Z
 x-okfit-integrity:
   generated:
-    body: ce0a6acfb841b6a4
+    body: fa649b22174c7fe8
   verified:
     by: human:spencer
     at: 2026-12-05T23:43:49Z
@@ -234,4 +234,4 @@ entries (`packages/cli/CLAUDE.md`, K-35). `@okfit/engine` declares no
 `peerDependencies` of its own, so nothing here satisfies one on engine's
 behalf.
 
-The `okfit` bin exports traces, metrics and logs over OTLP when the standard `OTEL_*` variables ask. The exporter lives in `src/telemetry.ts`, loaded by a dynamic import only then. The contract is [Telemetry export at the three entry points](../interfaces/telemetry.md).
+Telemetry: the `okfit` bin's OTLP export follows [Telemetry export at the three entry points](../interfaces/telemetry.md).

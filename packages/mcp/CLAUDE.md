@@ -263,4 +263,4 @@ launch path that leaves `CLAUDE_PROJECT_DIR` unexpanded.
 
 Tests live in `__test__/`, never in `src/`.
 
-Telemetry: `okf/interfaces/telemetry.md` is the contract for OTLP export at the three entry points (the `OTEL_*` variables, `OKFIT_TRACE_LEVEL`, the span naming and attribute rules, when spans are delivered). `src/telemetry.ts` is the only file here that imports `effect/observability`, and `main.ts` loads it only with a dynamic import.
+Telemetry: `okf/interfaces/telemetry.md` is the contract for OTLP export at the three entry points.
