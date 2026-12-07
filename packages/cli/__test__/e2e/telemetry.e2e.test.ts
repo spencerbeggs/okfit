@@ -217,6 +217,43 @@ describe("okfit telemetry export", () => {
 		),
 	);
 
+	// Catches: the contract and the changesets saying a failed span exports no error text. Effect's exporter records a
+	// failure as the span's status message and as an `exception` event with the message and a stack trace, and okfit does
+	// not strip either, so a run that fails on a malformed config exports the config file's absolute path (and install
+	// paths in the stack). The bad line carries a sentinel: the TOML parser's message names a position, not the line, so
+	// the config's own text is not in what leaves the machine for this error. That is a fact about this parser's message,
+	// pinned here, not a promise about every error.
+	it.effect("a failed run's spans carry the error message and its path", () =>
+		withCollector((collector) =>
+			Effect.gen(function* () {
+				const malformed = yield* Effect.promise(async (): Promise<Sandbox> => {
+					const sandbox = await makeSandbox();
+					await writeFile(join(sandbox.cwd, "bad.toml"), `[bundle\npath = "okf"\nCONFIG_SENTINEL_77 = \n`, "utf8");
+					return sandbox;
+				});
+				const configPath = join(malformed.cwd, "bad.toml");
+				const broken = yield* runOkfit(["validate", "--config", configPath], {
+					cwd: malformed.cwd,
+					env: { ...malformed.env, ...exportEnv(collector.url) },
+				});
+				assert.strictEqual(broken.exitCode, 3);
+
+				const run = collectedSpans(collector.requests).find((span) => span.name === "Okfit.run");
+				assert.isDefined(run);
+				// `error.type` is the name of the error; the message is in the status beside it.
+				assert.strictEqual(run?.attributes["error.type"], "ConfigMalformedError");
+				assert.include(run?.statusMessage ?? "", configPath);
+				const exception = run?.events.find((event) => event.name === "exception");
+				assert.isDefined(exception);
+				assert.include(String(exception?.attributes["exception.message"]), configPath);
+				const stack = String(exception?.attributes["exception.stacktrace"]);
+				assert.include(stack, "ConfigMalformedError");
+				assert.include(stack, "\n    at ");
+				assert.notInclude(JSON.stringify(collector.requests), "CONFIG_SENTINEL_77");
+			}),
+		),
+	);
+
 	it.effect("does not load the exporter module unless an OTLP endpoint is set", () =>
 		Effect.gen(function* () {
 			const sandbox = yield* cleanSandbox;

@@ -155,3 +155,12 @@ export const collectedSpans = (requests: ReadonlyArray<CollectedRequest>): Reado
 			),
 		);
 	});
+
+/**
+ * Every span in the `/v1/traces` requests as the exporter sent it, name and all, before the reduction `collectedSpans`
+ * makes: a test that must see the whole span (status and events included) scans these.
+ */
+export const rawSpans = (requests: ReadonlyArray<CollectedRequest>): ReadonlyArray<{ readonly name: string }> =>
+	resourceSpansOf(requests).flatMap((resourceSpan) =>
+		(resourceSpan.scopeSpans ?? []).flatMap((scopeSpan) => scopeSpan.spans ?? []),
+	);

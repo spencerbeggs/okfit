@@ -26,7 +26,7 @@ import { Effect } from "effect";
 import { ChildProcess } from "effect/process";
 import { MCP_BIN, TSX_IMPORT } from "./utils/bins.js";
 import type { CollectedSpan } from "./utils/collector.js";
-import { closedCollectorUrl, collectedSpans, startCollector } from "./utils/collector.js";
+import { closedCollectorUrl, collectedSpans, rawSpans, startCollector } from "./utils/collector.js";
 
 const FIXTURE_PROJECT = resolve(import.meta.dirname, "..", "fixtures", "project");
 const BOOT_CRASH = pathToFileURL(resolve(import.meta.dirname, "utils", "bootCrash.mjs")).href;
@@ -399,6 +399,10 @@ describe("okfit-mcp telemetry", () => {
 					assert.isTrue(requestKeys.has(key), `${span.name} records ${key}`);
 				}
 			}
+			// Every span of okfit's own and core's request spans, whole: the status and the events hold no project path
+			// either. This is a session that succeeds: a span that fails records the error's message (see the CLI suite).
+			const nonKitRaw = JSON.stringify(rawSpans(started.requests).filter((span) => !span.name.startsWith("effected.")));
+			assert.notInclude(nonKitRaw, FIXTURE_PROJECT);
 			const looksLikeAPath = /^(?:\/|[A-Za-z]:[\\/])/;
 			for (const span of spans.filter((candidate) => !candidate.name.startsWith("effected."))) {
 				for (const [key, value] of Object.entries(span.attributes)) {

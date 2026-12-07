@@ -160,9 +160,9 @@ describe("okfit-lsp telemetry", () => {
 	// A guard exit has nothing to flush from this bin: the policy is `exitBeforeConnect`, so a crash once serving is
 	// only logged and runs no hook, and no span ends before the server connects (the first span of a session starts
 	// after `initialize` is answered: `serve` runs after `markConnected`, and nothing before it opens a span). A crash
-	// test cannot show a flush that has nothing to send. The wiring is held anyway: `boundaries.test.ts` fails when
-	// `guard.useBeforeExit(telemetry.beforeExit)` leaves `main.ts` or moves after the server starts.
-	it.skip("a guard exit flushes: skipped, no span ends before the language server connects, so a guard exit has nothing to send", () => {});
+	// test cannot show a flush that has nothing to send, so none is written. The wiring is held anyway:
+	// `boundaries.test.ts` fails when `guard.useBeforeExit(telemetry.beforeExit)` leaves `main.ts` or moves after the
+	// server starts.
 
 	// Catches: the exit hanging on telemetry, or an export from a server that never started. A guard exit before `load`
 	// runs exits 1 at once: `beforeExit` is registered inside `load`, so a crash before it flushes nothing, and there is
@@ -322,7 +322,21 @@ describe("okfit-lsp telemetry", () => {
 			for (const root of roots) {
 				const brackets = root.startNanos <= sessionStart + SLACK_NANOS && root.endNanos >= shutdownSent - SLACK_NANOS;
 				assert.isFalse(brackets, `root ${root.name} lives as long as the session`);
+				// A long-lived root opened lazily after the `initialize` answer does not bracket the session by the
+				// test above, since it began after it. It still ends only when the layer is released, which is after
+				// `shutdown` was sent: every root has ended by then, give or take the slack. The slack is wider than
+				// the round trip of `shutdown` and `exit`, so on its own this catches little; the check below does not
+				// depend on a clock the test shares with the server.
+				assert.isTrue(
+					root.endNanos <= shutdownSent + SLACK_NANOS,
+					`root ${root.name} ended after shutdown was sent, so it outlived the work it names`,
+				);
 			}
+			// All the ends below are the exporter's own clock. A root that lives until the layer is released ends after
+			// every revalidate, which the client saw published before it sent `shutdown`: the root that ends last is a
+			// revalidate.
+			const lastEnding = roots.reduce((latest, root) => (root.endNanos > latest.endNanos ? root : latest));
+			assert.strictEqual(lastEnding.name, SESSION_SPAN, `root ${lastEnding.name} ends after the last revalidate`);
 			// One revalidate per `didOpen` and per `didChange`, and the engine's spans hang under it.
 			assert.strictEqual(namesOf(roots).filter((name) => name === SESSION_SPAN).length, 2);
 			const ancestors = (span: CollectedSpan): ReadonlyArray<string> => {
@@ -357,6 +371,9 @@ describe("okfit-lsp telemetry", () => {
 			for (const sentinel of ["BUFFERSENTINEL", "CHANGESENTINEL", "FOLDERSENTINEL", "PATHSENTINEL"]) {
 				assert.notInclude(ownRaw, sentinel);
 			}
+			// The same text holds each span's status and events, so no sandbox path is there either. This is a session
+			// that succeeds: a span that fails records the error's message (see the CLI suite).
+			assert.notInclude(ownRaw, sandbox.cwd);
 			// An okfit span is named `Module.operation`, and records only `okfit.*` keys (counts here).
 			const okfitSpans = spans.filter((span) => !span.name.startsWith("effected."));
 			assert.isAbove(okfitSpans.length, 0);
@@ -369,6 +386,36 @@ describe("okfit-lsp telemetry", () => {
 					assert.notInclude(String(value), sandbox.cwd, `${span.name} records the sandbox path in ${key}`);
 				}
 			}
+		}).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+	);
+
+	// Catches: exporting logs changing how the server writes its own lines or what reaches the wire. The exporter is built
+	// on a runtime of its own, so without the server's logger beneath it the OTLP logger would merge with Effect's
+	// default set and replace the server's. The startup line is a plain string, which both loggers print as the same
+	// text, so this holds the observable half: the line keeps its shape on stderr, stdout stays frames, and the collector
+	// receives the line as a log record. The logger set itself is held by `__test__/telemetryLogger.test.ts`.
+	it.live("exporting logs keeps the stderr line and the wire, and the collector receives the line", () =>
+		Effect.gen(function* () {
+			const shape = (line: string) => line.replace(/^\[[\d:.]+\]/, "[time]").replace(/\(#\d+\)/, "(#id)");
+			const linesOf = (stderr: string) => stderr.split("\n").filter((line) => line !== "");
+
+			const plainSandbox = yield* makeSandbox();
+			const plain = yield* spawnLsp(plainSandbox.env);
+			assert.strictEqual(yield* runOneSession(plain, plainSandbox), 0);
+			const plainLines = linesOf(yield* plain.stderrFinal);
+			assert.strictEqual(plainLines.length, 1);
+			assert.match(plainLines[0] ?? "", STARTUP_LINE);
+
+			const { started, sandbox, server } = yield* exporting({
+				OTEL_LOGS_EXPORTER: "otlp",
+				OTEL_BLRP_SCHEDULE_DELAY: "600000",
+			});
+			assert.strictEqual(yield* runOneSession(server, sandbox), 0);
+			yield* server.assertOnlyFrames;
+			assert.deepStrictEqual(linesOf(yield* server.stderrFinal).map(shape), plainLines.map(shape));
+			const logRequests = started.requests.filter((request) => request.path.endsWith("/v1/logs"));
+			assert.isAbove(logRequests.length, 0);
+			assert.include(JSON.stringify(logRequests), "okfit-lsp ");
 		}).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 	);
 

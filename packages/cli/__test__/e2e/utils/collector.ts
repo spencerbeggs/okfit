@@ -30,6 +30,10 @@ export interface CollectedSpan {
 	readonly attributes: Readonly<Record<string, unknown>>;
 	/** The OTLP status code: `1` ok, `2` error, `0` or absent unset. */
 	readonly statusCode: number;
+	/** The status message the exporter recorded: for a failed span, the error's message. */
+	readonly statusMessage: string | undefined;
+	/** The span's events, each reduced to its name and attributes: a failed span carries an `exception` event. */
+	readonly events: ReadonlyArray<{ readonly name: string; readonly attributes: Readonly<Record<string, unknown>> }>;
 }
 
 const readBody = (request: IncomingMessage): Promise<string> =>
@@ -94,7 +98,8 @@ interface OtlpTraces {
 			readonly spans?: ReadonlyArray<{
 				readonly name: string;
 				readonly attributes?: ReadonlyArray<OtlpAttribute>;
-				readonly status?: { readonly code?: number };
+				readonly status?: { readonly code?: number; readonly message?: string };
+				readonly events?: ReadonlyArray<{ readonly name: string; readonly attributes?: ReadonlyArray<OtlpAttribute> }>;
 			}>;
 		}>;
 	}>;
@@ -128,6 +133,11 @@ export const collectedSpans = (requests: ReadonlyArray<CollectedRequest>): Reado
 					serviceVersion,
 					attributes: Object.fromEntries((span.attributes ?? []).map((a) => [a.key, attributeValue(a.value)])),
 					statusCode: span.status?.code ?? 0,
+					statusMessage: span.status?.message,
+					events: (span.events ?? []).map((event) => ({
+						name: event.name,
+						attributes: Object.fromEntries((event.attributes ?? []).map((a) => [a.key, attributeValue(a.value)])),
+					})),
 				}),
 			),
 		);
