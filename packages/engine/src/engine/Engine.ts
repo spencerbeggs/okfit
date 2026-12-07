@@ -49,9 +49,11 @@ export type EngineServices = FileSystem.FileSystem | Path.Path | Git | GitHistor
  */
 export interface EngineShape {
 	/**
-	 * Handles one event. Events run one at a time, in arrival order, except that an event which only changes open
-	 * documents and validates nothing does not wait for a step in flight, so an editor's keystroke never waits for a
-	 * validation; those run one at a time among themselves. Never fails: a failure is a value on the outcome.
+	 * Handles one event. Steps run one at a time, in arrival order, except that an event whose changes are all document
+	 * changes (or none) and that validates nothing does not wait for a step in flight, so an editor's keystroke never
+	 * waits for a validation. The changes of every event, on either path, are applied one event at a time in the order
+	 * the events reach that point, and `EventOutcome.sequence` numbers them in that order. Never fails: a failure is a
+	 * value on the outcome.
 	 */
 	readonly dispatch: (event: EngineEvent) => Effect.Effect<EventOutcome>;
 	readonly bundle: (root: string) => Effect.Effect<Option.Option<LoadedBundle>>;
@@ -107,9 +109,9 @@ const sameOption = <A>(previous: Option.Option<A>, next: Option.Option<A>): bool
 	Option.isSome(previous) ? Option.isSome(next) && previous.value === next.value : Option.isNone(next);
 
 /**
- * An event that only changes open documents and validates nothing. It touches the overlay and the document source, and
- * no step's result, so it can land while a step is in flight: that step reads each file when it reaches it, and the
- * next step reads the new text.
+ * An event whose changes are all document changes (an event with none counts) and that validates nothing. It touches
+ * the overlay and the document source, and no step's result, so it can land while a step is in flight: that step reads
+ * each file when it reaches it, and the next step reads the new text. It still takes its turn to apply its changes.
  */
 const isBufferEdit = (event: EngineEvent): boolean =>
 	event.validate === "none" &&
@@ -133,8 +135,13 @@ export const make = (options: EngineOptions): Effect.Effect<EngineShape, never, 
 		const context = yield* Effect.context<EngineServices>();
 		const overlay = OverlayDocuments.make();
 		const fileSystem = makeOverlayFileSystem(underlying, overlay);
+		/** Held by an event for the whole of its step: one validation at a time. */
 		const queue = yield* Semaphore.make(1);
-		const buffers = yield* Semaphore.make(1);
+		/**
+		 * Held by an event while it applies its changes, on either path, and never while a step runs. A step event takes
+		 * it after `queue`, never before, so the two cannot wait on each other.
+		 */
+		const applying = yield* Semaphore.make(1);
 
 		const facts = makeFactGraph();
 		yield* Effect.addFinalizer(() => Effect.sync(() => facts.dispose()));
@@ -317,8 +324,6 @@ export const make = (options: EngineOptions): Effect.Effect<EngineShape, never, 
 			});
 
 		const dispatchNow = Effect.fn("Engine.dispatch")(function* (event: EngineEvent): Effect.fn.Return<EventOutcome> {
-			// Taken here, not read at the end: an edit that lands during a step takes the next number.
-			const mine = ++sequence;
 			// Set first, so a defect in a step still leaves the span with what the event asked for.
 			yield* Effect.annotateCurrentSpan({ tier: event.tier, changes: event.changes.length });
 			// A validate root is resolved, so the references are looked up by the same resolved root whatever the caller wrote.
@@ -326,7 +331,14 @@ export const make = (options: EngineOptions): Effect.Effect<EngineShape, never, 
 				event.references === undefined
 					? undefined
 					: new Map([...event.references].map(([root, context]) => [path.resolve(root), context] as const));
-			const applied = yield* apply(event);
+			// Applying changes reads shared state, yields, and commits, so no two events apply at once. The number is taken
+			// in the same turn, so the order of the numbers is the order the changes landed.
+			const { applied, mine } = yield* applying.withPermit(
+				Effect.gen(function* () {
+					const number = ++sequence;
+					return { applied: yield* apply(event), mine: number };
+				}),
+			);
 			const recomputed: Array<Recomputed> = [...applied.recomputed];
 			const outcomes = new Map<string, BundleOutcome>();
 			for (const root of selectRoots(event, applied.touched)) {
@@ -357,7 +369,7 @@ export const make = (options: EngineOptions): Effect.Effect<EngineShape, never, 
 		};
 
 		return {
-			dispatch: (event) => (isBufferEdit(event) ? buffers : queue).withPermit(dispatchNow(event)),
+			dispatch: (event) => (isBufferEdit(event) ? dispatchNow(event) : queue.withPermit(dispatchNow(event))),
 			bundle: (root) => Effect.sync(() => Option.map(resultOf(root), (step) => step.run.bundle)),
 			graph: (root) => Effect.sync(() => Option.map(resultOf(root), (step) => linkGraphOf(step.run.bundle))),
 			signals: (root) => Effect.sync(() => Option.map(resultOf(root), (step) => step.run.signals)),

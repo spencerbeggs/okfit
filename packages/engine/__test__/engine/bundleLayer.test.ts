@@ -2,11 +2,11 @@ import { assert, describe, it } from "@effect/vitest";
 import { MemoryFileSystem } from "@effected/memfs";
 import { SpanCapture } from "@effected/plugin/testing";
 import { Bundle } from "@okfit/core";
-import { Cause, Effect, Exit, Fiber, FileSystem, Graph, Option } from "effect";
+import { Cause, Effect, Exit, Fiber, FileSystem, Graph, Option, Scheduler } from "effect";
 import { make as makeEngine } from "../../src/engine/Engine.js";
-import type { EngineEvent } from "../../src/engine/events.js";
+import type { EngineChange, EngineEvent } from "../../src/engine/events.js";
 import type { ReferenceContext } from "../../src/validate/references.js";
-import { ROOT, SEED, moduleConcept, sessionConfig } from "../utils/bundle.js";
+import { ROOT, SEED, moduleConcept, sessionConfig, sourceOf } from "../utils/bundle.js";
 import {
 	BROKEN_SEED,
 	NOW,
@@ -209,6 +209,36 @@ describe("the engine's bundle layer", () => {
 				assert.isAtLeast(probe.entries, 3);
 				assert.strictEqual(probe.max, 1);
 			}).pipe(Effect.provide(enginePlatform(SEED, { faults })));
+		});
+
+		it.effect("the changes of two events never interleave, whichever lane each takes", () => {
+			const FILES = ["a.md", "b.md", "c.md"];
+			// One event writes the files in order and the other in reverse, so two events that take turns leave a mix.
+			const written = (writer: string, files: ReadonlyArray<string>): ReadonlyArray<EngineChange> =>
+				files.map((file) => ({
+					_tag: "DocumentOpened",
+					path: `${ROOT}/${file}`,
+					text: moduleConcept(file, writer),
+				}));
+			// A fiber yields after every operation, so two events that are not held apart take turns between changes.
+			return Effect.gen(function* () {
+				const engine = yield* make();
+				// The mixed event pins a bundle, so it takes the step queue; the other only edits buffers.
+				const mixed = yield* Effect.forkChild(
+					engine.dispatch(eventOf([...written("mixed", FILES), pinned(inputsAt())], { validate: "none" })),
+				);
+				const edit = yield* Effect.forkChild(
+					engine.dispatch(eventOf(written("edit", [...FILES].reverse()), { validate: "none" })),
+				);
+				yield* Fiber.join(mixed);
+				yield* Fiber.join(edit);
+				const outcome = yield* engine.dispatch(eventOf([], { validate: [ROOT] }));
+				const bundle = validatedOf(outcome.bundles.get(ROOT)).bundle;
+				const writers = FILES.map((file) => ((sourceOf(bundle, file) ?? "").includes("mixed") ? "mixed" : "edit"));
+				// Non-vacuity: the files have a writer each, and it is one of the two.
+				assert.strictEqual(writers.length, 3);
+				assert.strictEqual(new Set(writers).size, 1, `files written by ${writers.join(", ")}`);
+			}).pipe(Effect.provideService(Scheduler.MaxOpsBeforeYield, 1), Effect.provide(enginePlatform(SEED)));
 		});
 
 		it.effect("a document change does not wait for a step in flight, and a validation does", () => {

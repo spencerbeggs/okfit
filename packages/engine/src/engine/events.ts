@@ -71,7 +71,7 @@ export interface EngineEvent {
 	 * document. `"none"`: commit only. Roots: exactly those that are pinned.
 	 */
 	readonly validate?: "touched" | "none" | ReadonlyArray<string>;
-	/** Reference contexts for pinned bundles, keyed by root. */
+	/** Reference contexts for pinned bundles, keyed by root; keys are resolved, and when two resolve to one root the last wins. */
 	readonly references?: ReadonlyMap<string, ReferenceContext>;
 	/** `validate --target`: adds `RunResult.migration`. */
 	readonly target?: string;
@@ -100,7 +100,7 @@ export type BundleOutcome =
  * @internal
  */
 export interface EventOutcome {
-	/** 1 for the first event the engine handled, then 2, 3, ... in the order handled. */
+	/** 1 for the first event whose changes the engine applied, then 2, 3, ... in the order applied. */
 	readonly sequence: number;
 	/** One entry per bundle validated in this event, keyed by root. */
 	readonly bundles: ReadonlyMap<string, BundleOutcome>;
