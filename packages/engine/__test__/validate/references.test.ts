@@ -790,7 +790,11 @@ describe("a reference root that escapes its checkout", () => {
 				});
 				yield* Effect.promise(() => symlink(join(dir, "outside"), join(dir, "sb", "out")));
 				const fsCalls: Array<string> = [];
-				const recorder = GitFixture.recorder();
+				// The origin lookups of resolving the set are not the git tier of the untracked check this asserts on, so the
+				// recorder watches the other members only.
+				const recorder = GitFixture.recorder({
+					members: ["repoRoot", "submoduleStatus", "lsFiles", "checkIgnore"],
+				});
 				const git = recorder.layerTest({
 					remoteUrl: () => Effect.succeed(Option.none()),
 					repoRoot: (cwd) => Effect.succeed(cwd),
@@ -829,8 +833,7 @@ describe("a reference root that escapes its checkout", () => {
 					untracked.map((d) => d.message.match(/"([^"]+)"/)?.[1]),
 					["ok:a.md"],
 				);
-				// The origin lookups of resolving the set are not the git tier of the untracked check this asserts on.
-				const tierCalls = recorder.calls.filter((call) => call.member !== "remoteUrl");
+				const tierCalls = recorder.calls;
 				assert.isAbove(tierCalls.length, 0);
 				// the control: the recorder saw the run, including the one permitted resolution of the in-checkout root
 				assert.isAbove(fsCalls.length, 0);

@@ -175,7 +175,7 @@ describe("runSync: lazy provenance walk (issue #21)", () => {
 
 describe("runSync --staged (issue #140)", () => {
 	const STAMP = DateTime.makeUnsafe("2026-09-16T10:00:00Z");
-	const gitEnv = { ...process.env, ...GitFixture.env };
+	const gitEnv = GitFixture.envOver(process.env);
 	const git = (cwd: string, args: ReadonlyArray<string>): string =>
 		execFileSync("git", [...args], { cwd, env: gitEnv, encoding: "utf8" });
 	const live = Layer.mergeAll(Git.layer, GitHistory.layer).pipe(Layer.provideMerge(TestPlatform));
