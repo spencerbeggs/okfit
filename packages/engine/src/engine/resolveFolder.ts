@@ -387,6 +387,11 @@ export const resolveFolder = (
 				record: recordNow(),
 				lastProject: prior.lastProject,
 			});
+			// A folder that fails has no set in force: the bundle files staged so far are only listed as decoded.
+			const failedUnrecorded = (error: FolderError): SettledFolder => {
+				actions.push(...bundleActions(undefined, NOT_REJECTED));
+				return failed(error);
+			};
 
 			/**
 			 * One attempt at the set. `reads` collects the bundle files it read, the failed attempt's included.
@@ -448,10 +453,7 @@ export const resolveFolder = (
 				const found = staged.get(file);
 				if (found?._tag === "Judged" && found.decode.ok) candidates.set(file, error);
 			}
-			if (changedFiles.length === 0 && candidates.size === 0) {
-				actions.push(...bundleActions(undefined, NOT_REJECTED));
-				return failed(error);
-			}
+			if (changedFiles.length === 0 && candidates.size === 0) return failedUnrecorded(error);
 			for (const verdict of changedFiles) {
 				if (Option.isSome(verdict.text)) {
 					actions.push({
@@ -466,10 +468,7 @@ export const resolveFolder = (
 			}
 			const demotedProject = changedFiles.some((verdict) => verdict.role === "project");
 			const fallback = projectFile(demotedProject);
-			if (demotedProject && Option.isNone(fallback)) {
-				actions.push(...bundleActions(undefined, NOT_REJECTED));
-				return failed(error);
-			}
+			if (demotedProject && Option.isNone(fallback)) return failedUnrecorded(error);
 			const secondReads = new Set<string>();
 			const second = yield* Effect.result(
 				attempt(fallback, localFile(changedFiles.some((verdict) => verdict.role === "local")), secondReads, candidates),
@@ -480,10 +479,7 @@ export const resolveFolder = (
 				actions.push(...bundleActions(second.success.reads, reached));
 				return resolved(second.success, fallback);
 			}
-			if (second.failure instanceof BundleSetConfigError) {
-				actions.push(...bundleActions(undefined, NOT_REJECTED));
-				return failed(second.failure);
-			}
+			if (second.failure instanceof BundleSetConfigError) return failedUnrecorded(second.failure);
 			return yield* Effect.fail(second.failure);
 		});
 
