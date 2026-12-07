@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { NodeCrypto } from "@effect/platform-node";
 import { assert, describe, it } from "@effect/vitest";
 import { MarkdownDocument, MarkdownEdit } from "@effected/markdown";
+import { MemoryFileSystem } from "@effected/memfs";
 import type { Actor, ActorPattern } from "@okfit/core";
 import {
 	Bundle,
@@ -503,8 +504,8 @@ describe("syncGenerated: body-digest design (issue #19)", () => {
 				renames: RENAMES,
 				dryRun: false,
 			}).pipe(
-				// Fails any file read/write (the noop is last, so it shadows NodeServices' FileSystem): proves the unchanged branch never reaches step 7 at all.
-				Effect.provide([TestPlatform, FileSystem.layerNoop({}), Path.layer]),
+				// Fails any file read/write (the dying layer is last, so it shadows NodeServices' FileSystem): proves the unchanged branch never reaches step 7 at all.
+				Effect.provide([TestPlatform, MemoryFileSystem.layerDying, Path.layer]),
 			);
 			assert.deepStrictEqual(result.written, []);
 			assert.deepStrictEqual(result.unchanged, [concept.id]);
@@ -812,7 +813,7 @@ describe("syncGenerated: body-digest design (issue #19)", () => {
 				provenance: new Map([[concept.id, committed]]),
 				renames: RENAMES,
 				dryRun: false,
-			}).pipe(Effect.provide([TestPlatform, FileSystem.layerNoop({}), Path.layer]));
+			}).pipe(Effect.provide([TestPlatform, MemoryFileSystem.layerDying, Path.layer]));
 			assert.deepStrictEqual(result.skipped, [{ id: concept.id, reason: "generated-missing" }]);
 		}),
 	);
@@ -835,7 +836,7 @@ describe("syncGenerated: body-digest design (issue #19)", () => {
 					provenance: new Map([[concept.id, untracked]]),
 					renames: RENAMES,
 					dryRun: false,
-				}).pipe(Effect.provide([TestPlatform, FileSystem.layerNoop({}), Path.layer]));
+				}).pipe(Effect.provide([TestPlatform, MemoryFileSystem.layerDying, Path.layer]));
 				assert.deepStrictEqual(result.skipped, [{ id: concept.id, reason: "generated-missing" }]);
 				assert.deepStrictEqual(result.written, []);
 				assert.deepStrictEqual(result.migrated, []);
@@ -850,7 +851,7 @@ describe("syncGenerated: body-digest design (issue #19)", () => {
 					renames: RENAMES,
 					dryRun: false,
 					agent: "okfit/claude-code" as Actor,
-				}).pipe(Effect.provide([TestPlatform, FileSystem.layerNoop({}), Path.layer]));
+				}).pipe(Effect.provide([TestPlatform, MemoryFileSystem.layerDying, Path.layer]));
 				assert.deepStrictEqual(result.skipped, [{ id: concept.id, reason: "untracked" }]);
 				assert.deepStrictEqual(result.written, []);
 			}),
@@ -869,7 +870,7 @@ describe("syncGenerated: body-digest design (issue #19)", () => {
 				provenance: new Map(),
 				renames: RENAMES,
 				dryRun: false,
-			}).pipe(Effect.provide([TestPlatform, FileSystem.layerNoop({}), Path.layer]));
+			}).pipe(Effect.provide([TestPlatform, MemoryFileSystem.layerDying, Path.layer]));
 			assert.deepStrictEqual(result.unchanged, [concept.id]);
 		}),
 	);
@@ -882,7 +883,7 @@ describe("syncGenerated: body-digest design (issue #19)", () => {
 				renames: RENAMES,
 				dryRun: true,
 				scope: new Set(),
-			}).pipe(Effect.provide([TestPlatform, FileSystem.layerNoop({}), Path.layer]));
+			}).pipe(Effect.provide([TestPlatform, MemoryFileSystem.layerDying, Path.layer]));
 			assert.deepStrictEqual(result, { written: [], unchanged: [], migrated: [], skipped: [], ahead: [] });
 		}),
 	);

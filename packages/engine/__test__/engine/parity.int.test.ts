@@ -10,7 +10,7 @@
 // The repository tests read this checkout's own `okf/` twice, once through each path, so a concurrent edit to it can fail
 // them; they hold no stored report, because the bundle changes with the repository.
 //
-// Git runs isolated from the machine's configuration (`ISOLATED_GIT`), so the untracked and tracked-local findings of the
+// Git runs isolated from the machine's configuration (`GitFixture.layerIsolated`), so the untracked and tracked-local findings of the
 // stored reports do not depend on a global ignore file.
 //
 // The stored reports are `fixtures/json/engine-parity-{single,set}.json`. `OKFIT_WRITE_SNAPSHOT=1` rewrites them from

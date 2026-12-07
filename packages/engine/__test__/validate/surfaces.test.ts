@@ -288,7 +288,7 @@ describe("validate/surfaces lintSurfaces", () => {
 			};
 			const bundle = bundleOf("/does/not/exist", surfaceAt("surfaces/pkgs.md", "../../packages/*"));
 			const diagnostics = yield* lintSurfaces(bundle, config, dirname(bundle.root)).pipe(
-				Effect.provide(Layer.mergeAll(FileSystem.layerNoop({}), NodePath.layer)),
+				Effect.provide(Layer.mergeAll(MemoryFileSystem.layerDying, NodePath.layer)),
 			);
 			assert.deepStrictEqual(diagnostics, []);
 		}),

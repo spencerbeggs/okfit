@@ -1,6 +1,7 @@
 import { rm, symlink } from "node:fs/promises";
 import { join } from "node:path";
 import { assert, describe, it } from "@effect/vitest";
+import { MemoryFileSystem } from "@effected/memfs";
 import { SpanCapture } from "@effected/plugin/testing";
 import { OkfitConfig } from "@okfit/core";
 import { Deferred, Effect, Exit, Fiber, Option } from "effect";
@@ -29,7 +30,6 @@ import {
 	folderAt,
 	foldersPlatform,
 	gatedFolders,
-	readGate,
 	recordingFolders,
 	removed,
 	resolvedOf,
@@ -777,7 +777,10 @@ describe("the engine's folders publish what they decided in one commit", () => {
 	);
 
 	it.live("a query during a resolution answers from the last commit", () => {
-		const gate = readGate("");
+		// The gate holds a read of `held` while `armed`; the test sets both once the resolution it stages is about to start.
+		let armed = false;
+		let held = "";
+		const gate = MemoryFileSystem.gate({ when: (paths) => armed && paths.includes(held) });
 		return withDir("okfit-folders-", (dir) =>
 			Effect.gen(function* () {
 				const kitFile = join(dir, KIT);
@@ -789,8 +792,8 @@ describe("the engine's folders publish what they decided in one commit", () => {
 
 				// The resolution reads the kit file, takes its new text, then waits at the next bundle file's read.
 				yield* writeTree(dir, { [KIT]: '[bundle]\npath = "."\nprofile = "none"\n\n[lint]\nbroken_links = "off"\n' });
-				gate.target = join(dir, "bundles/shared/patterns/okfit.toml");
-				gate.armed = true;
+				held = join(dir, "bundles/shared/patterns/okfit.toml");
+				armed = true;
 				const fiber = yield* Effect.forkChild(send(engine, [changed(kitFile)]));
 				yield* Deferred.await(gate.arrived);
 

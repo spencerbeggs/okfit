@@ -3,7 +3,6 @@ import type { MemoryFileSystemFaults } from "@effected/memfs";
 import { MemoryFileSystem } from "@effected/memfs";
 import { Bundle, OkfitConfig } from "@okfit/core";
 import { DateTime, Deferred, Effect, Exit, Fiber, FileSystem, Option } from "effect";
-import { TestClock } from "effect/testing";
 import type { RenderedDiagnostic } from "../../src/render/sort.js";
 import type { RevalidateOptions } from "../../src/session/BundleSession.js";
 import { BundleSession } from "../../src/session/BundleSession.js";
@@ -19,7 +18,6 @@ import {
 	sessionPlatform,
 	sourceOf,
 } from "../utils/bundle.js";
-import { heldRealPath } from "../utils/engine.js";
 
 const now = DateTime.makeUnsafe("2026-09-22T00:00:00Z");
 const edit: RevalidateOptions = { now, tier: "edit" };
@@ -139,26 +137,21 @@ describe("BundleSession", () => {
 
 	it.effect("a slower revalidate that started on older text cannot land after a newer one", () => {
 		// The first underlying `realPath` of b.md (the confined read of a file that is not open resolves it, so it
-		// reaches memfs) signals `stalled` and then sleeps on the TestClock. a.md is open, so the overlay serves it
-		// without touching memfs: the older run has already read a.md's older text when it stalls on b.md.
-		const stalled = Deferred.makeUnsafe<void>();
-		let bReads = 0;
-		const faults: MemoryFileSystemFaults = {
-			realPath: (file) =>
-				file !== `${ROOT}/b.md` || bReads++ > 0
-					? undefined
-					: Deferred.succeed(stalled, undefined).pipe(Effect.andThen(Effect.sleep("1 second")), Effect.as(file)),
-		};
+		// reaches memfs) is held at the gate: it says it arrived and waits to be released. `times: 1` holds that one call and
+		// lets any other through. a.md is open, so the overlay serves it without touching memfs: the older run has already
+		// read a.md's older text when it stalls on b.md.
+		const gate = MemoryFileSystem.gate({ path: `${ROOT}/b.md`, times: 1 });
+		const faults: MemoryFileSystemFaults = { realPath: gate };
 		return Effect.gen(function* () {
 			const session = yield* make();
 			yield* session.open(`${ROOT}/a.md`, moduleConcept("A", "See [B](b.md)."));
 			const older = yield* Effect.forkChild(session.revalidate(edit));
-			yield* Deferred.await(stalled);
+			yield* Deferred.await(gate.arrived);
 			yield* session.change(`${ROOT}/a.md`, moduleConcept("A", "NEWER See [C](c.md)."));
 			const newer = yield* Effect.forkChild(session.revalidate(edit));
 			// Give the newer run every chance to finish first if nothing holds it back.
 			for (let i = 0; i < 100; i++) yield* Effect.yieldNow;
-			yield* TestClock.adjust("1 second");
+			yield* Deferred.succeed(gate.release, undefined);
 			const results = [yield* Fiber.join(older), yield* Fiber.join(newer)];
 			const latest = Option.getOrThrow(yield* session.bundle());
 			assert.include(sourceOf(latest, "a.md") ?? "", "NEWER");
@@ -185,17 +178,19 @@ describe("BundleSession", () => {
 	);
 
 	it.effect("a revalidate interrupted mid-step publishes nothing: the next one reports the change exactly once", () => {
-		const { faults, arrived, gate } = heldRealPath(`${ROOT}/b.md`);
+		let armed = false;
+		const gate = MemoryFileSystem.gate({ path: `${ROOT}/b.md`, when: () => armed });
+		const faults: MemoryFileSystemFaults = { realPath: gate };
 		return Effect.gen(function* () {
-			gate.armed = false;
 			const session = yield* make();
 			yield* session.revalidate(edit);
 			yield* session.open(`${ROOT}/a.md`, moduleConcept("A", "See [C](c.md)."));
-			gate.armed = true;
+			armed = true;
 			// The step is held on b.md's first read, after it has read a.md's broken link.
 			const held = yield* Effect.forkChild(session.revalidate(edit));
-			yield* Deferred.await(arrived);
+			yield* Deferred.await(gate.arrived);
 			yield* Fiber.interrupt(held);
+			armed = false;
 			const again = yield* session.revalidate(edit);
 			assert.deepStrictEqual([...again.changed.keys()], ["a.md"]);
 			assert.deepStrictEqual(codesOf(again.changed, "a.md"), ["broken-links"]);

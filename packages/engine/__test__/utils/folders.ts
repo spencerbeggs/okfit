@@ -1,10 +1,11 @@
 import { NodeCrypto } from "@effect/platform-node";
 import type { Git } from "@effected/git";
+import type { MemoryFileSystemGate } from "@effected/memfs";
 import { MemoryFileSystem } from "@effected/memfs";
 import type { AppDirs, Xdg } from "@effected/xdg";
 import { GitHistory } from "@okfit/profiles";
 import type { FileSystem, Path } from "effect";
-import { Deferred, Effect, Layer, Option, PlatformError } from "effect";
+import { Effect, Layer, Option, PlatformError } from "effect";
 import type { Digest } from "effect/crypto";
 import { makeForFolders } from "../../src/engine/Engine.js";
 import type { EngineChange, EngineEvent, FolderInput, FolderState } from "../../src/engine/events.js";
@@ -41,36 +42,13 @@ export const unreadableFolders = (blocked: ReadonlySet<string>): typeof foldersP
 	);
 };
 
-/** A latch on one read: while `armed`, the first read of `target` says it arrived, then waits to be released. */
-export interface ReadGate {
-	armed: boolean;
-	target: string;
-	readonly arrived: Deferred.Deferred<void>;
-	readonly release: Deferred.Deferred<void>;
-}
-
-/** A gate on `target`, disarmed. */
-export const readGate = (target: string): ReadGate => ({
-	armed: false,
-	target,
-	arrived: Deferred.makeUnsafe<void>(),
-	release: Deferred.makeUnsafe<void>(),
-});
-
-/** {@link foldersPlatform} where the read of `gate.target` stops at the gate while it is armed, then carries on. */
-export const gatedFolders = (gate: ReadGate): typeof foldersPlatform =>
-	Layer.provideMerge(
-		MemoryFileSystem.layerFaulty((base) => ({
-			readFileString: (path, encoding) =>
-				gate.armed && path === gate.target
-					? Deferred.succeed(gate.arrived, undefined).pipe(
-							Effect.andThen(Deferred.await(gate.release)),
-							Effect.andThen(base.readFileString(path, encoding)),
-						)
-					: undefined,
-		})),
-		foldersPlatform,
-	);
+/**
+ * {@link foldersPlatform} where a read the `gate` holds stops at it, then carries on once the gate is released. The gate
+ * is on `readFileString`, the member the config reads go through: build it with `MemoryFileSystem.gate({ when })`, the
+ * predicate reading a flag the test flips to arm it.
+ */
+export const gatedFolders = (gate: MemoryFileSystemGate): typeof foldersPlatform =>
+	Layer.provideMerge(MemoryFileSystem.layerFaulty({ readFileString: gate }), foldersPlatform);
 
 /** The folder at `dir`, resolved the way a command resolves the project it runs in: discovery walks up from `cwd`. */
 export const folderAt = (cwd: string, overrides: Partial<FolderInput["resolve"]> = {}): FolderInput => ({

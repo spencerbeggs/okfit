@@ -1,12 +1,12 @@
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { NodeCrypto } from "@effect/platform-node";
 import { Git } from "@effected/git";
+import { GitFixture } from "@effected/git/testing";
+import type { MemoryFileSystemGate } from "@effected/memfs";
 import { MemoryFileSystem } from "@effected/memfs";
 import type { LoadedBundle } from "@okfit/core";
 import { OkfVersion } from "@okfit/core";
 import { GitHistory } from "@okfit/profiles";
-import { Deferred, Effect, Graph, Layer, Option, PlatformError } from "effect";
+import { Effect, Graph, Layer, Option, PlatformError } from "effect";
 import type { BundleSet } from "../../src/config/set.js";
 import type { makeForFolders } from "../../src/engine/Engine.js";
 import type { EngineChange, EngineEvent } from "../../src/engine/events.js";
@@ -15,7 +15,7 @@ import type { RevalidateTier } from "../../src/session/tier.js";
 import type { BundleRun, SetRunResult } from "../../src/validate/runSet.js";
 import { testEnv } from "./configEnv.js";
 import { eventOf } from "./engine.js";
-import type { ReadGate, foldersPlatform } from "./folders.js";
+import type { foldersPlatform } from "./folders.js";
 import { added, folderAt, resolvedOf } from "./folders.js";
 import { TestPlatform } from "./platform.js";
 import { recordedFileSystem } from "./references.js";
@@ -55,46 +55,21 @@ export const unopenable = (blocked: ReadonlySet<string>): typeof foldersPlatform
 	);
 
 /**
- * {@link platformOver} where `open` of `gate.target` stops at the gate while it is armed: it says it arrived, waits to be
- * released, then carries on. A bundle load opens its `index.md`, so a gate on one holds that bundle's step.
+ * {@link platformOver} where an `open` the `gate` holds stops at it, then carries on once the gate is released. A bundle
+ * load opens its `index.md`, so a gate on one holds that bundle's step. Build the gate with
+ * `MemoryFileSystem.gate({ when })`, the predicate reading a flag the test flips to arm it.
  */
-export const gatedOpen = (gate: ReadGate): typeof foldersPlatform =>
-	Layer.provideMerge(
-		MemoryFileSystem.layerFaulty((base) => ({
-			open: (path, options) =>
-				gate.armed && path === gate.target
-					? Deferred.succeed(gate.arrived, undefined).pipe(
-							Effect.andThen(Deferred.await(gate.release)),
-							Effect.andThen(base.open(path, options)),
-						)
-					: undefined,
-		})),
-		platformOver(),
-	);
-
-/** A home no one has: git looks there for a global config, a global ignore file and the XDG config, and finds none. */
-const NO_GIT_HOME = join(tmpdir(), "okfit-no-git-home");
-
-/**
- * Run options for every command the real `Git` layer spawns: no system, global or XDG git config, so what git reports
- * (untracked and ignored files, the tracked-local check) does not depend on the machine's own `core.excludesFile` or
- * `.gitconfig`. The setup git of `utils/git.ts` is isolated the same way.
- */
-export const ISOLATED_GIT = Git.layerRunOptions({
-	env: {
-		GIT_CONFIG_GLOBAL: "/dev/null",
-		GIT_CONFIG_SYSTEM: "/dev/null",
-		GIT_CONFIG_NOSYSTEM: "1",
-		HOME: NO_GIT_HOME,
-		XDG_CONFIG_HOME: NO_GIT_HOME,
-	},
-});
+export const gatedOpen = (gate: MemoryFileSystemGate): typeof foldersPlatform =>
+	Layer.provideMerge(MemoryFileSystem.layerFaulty({ open: gate }), platformOver());
 
 /**
  * The platform of a test that runs real git: the project is a real repository the test made, and git reads none of the
- * user's configuration ({@link ISOLATED_GIT}).
+ * user's configuration (the kit's `GitFixture.layerIsolated`: no system, global or XDG config, a scratch home).
  */
-export const realGitPlatform: typeof foldersPlatform = Layer.mergeAll(Git.layer, ISOLATED_GIT, GitHistory.layer).pipe(
+export const realGitPlatform: Layer.Layer<
+	Layer.Success<typeof foldersPlatform>,
+	PlatformError.PlatformError
+> = Layer.mergeAll(Git.layer, GitFixture.layerIsolated, GitHistory.layer).pipe(
 	Layer.provideMerge(Layer.mergeAll(testEnv, TestPlatform)),
 );
 

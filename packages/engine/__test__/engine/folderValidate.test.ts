@@ -2,6 +2,8 @@ import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { assert, describe, it } from "@effect/vitest";
 import { Git, LsFilesEntry } from "@effected/git";
+import { GitFixture } from "@effected/git/testing";
+import { MemoryFileSystem } from "@effected/memfs";
 import { Bundle, Diagnostic } from "@okfit/core";
 import { Deferred, Effect, Fiber, Option } from "effect";
 import { makeForFolders } from "../../src/engine/Engine.js";
@@ -20,7 +22,7 @@ import {
 } from "../fixtures/folderValidate.js";
 import { sessionConfig } from "../utils/bundle.js";
 import { NOW, eventOf, inputsAt, pinned } from "../utils/engine.js";
-import { added, changed, failedOf, folderAt, readGate } from "../utils/folders.js";
+import { added, changed, failedOf, folderAt } from "../utils/folders.js";
 import {
 	addAndValidateAll,
 	committing,
@@ -47,20 +49,31 @@ const setRunOf = (engine: Effect.Success<ReturnType<typeof build>>, dir: string)
 		return Option.getOrThrow(yield* engine.setRun(dir, (yield* setOf(engine, dir)).bundles));
 	});
 
-/** A `Git` double that counts how often it is asked whether the local config file is tracked, and says it is when `tracked`. */
+/**
+ * A `Git` double that records how often it is asked whether the local config file is tracked, and says it is when
+ * `tracked`. `asked` is the pathspec of each `lsFiles` call, oldest first.
+ */
 const askingGit = (tracked: boolean, remote?: string) => {
-	const asked: Array<ReadonlyArray<string>> = [];
-	const layer = Git.layerTest({
+	const recorder = GitFixture.recorder();
+	const layer = recorder.layerTest({
 		remoteUrl: () => Effect.succeed(remote === undefined ? Option.none() : Option.some(remote)),
-		lsFiles: (_cwd, options) =>
-			Effect.sync(() => {
-				asked.push(options?.pathspec ?? []);
-				return tracked
-					? [LsFilesEntry.make({ mode: "100644", oid: "0".repeat(40), stage: 0, path: "okfit.local.toml" })]
-					: [];
-			}),
+		lsFiles: () =>
+			Effect.succeed(
+				tracked ? [LsFilesEntry.make({ mode: "100644", oid: "0".repeat(40), stage: 0, path: "okfit.local.toml" })] : [],
+			),
 	});
-	return { layer, asked };
+	return {
+		layer,
+		get asked(): ReadonlyArray<ReadonlyArray<string>> {
+			return recorder
+				.callsTo("lsFiles")
+				.map(([, options]) =>
+					typeof options === "object" && options !== null && "pathspec" in options && Array.isArray(options.pathspec)
+						? options.pathspec
+						: [],
+				);
+		},
+	};
 };
 
 /** The tree of three bundles of the shared checkout: `kit`, `patterns` and `extra`. */
@@ -804,7 +817,10 @@ describe("the engine validates a folder's bundles", () => {
 
 describe("a read of the set's last run waits for the step in flight", () => {
 	it.live("setRun answers what the event published, never a mix of it and the run before", () => {
-		const gate = readGate("");
+		// The gate holds a read of `held` while `armed`; the test sets both once the resolution it stages is about to start.
+		let armed = false;
+		let held = "";
+		const gate = MemoryFileSystem.gate({ when: (paths) => armed && paths.includes(held) });
 		return withDir("okfit-fv-", (dir) =>
 			Effect.gen(function* () {
 				yield* writeTree(dir, SET_TREE);
@@ -815,8 +831,8 @@ describe("a read of the set's last run waits for the step in flight", () => {
 				assert.notInclude(lintCodesOf(yield* setRunOf(engine, dir), "bb"), "broken-links");
 
 				// An open buffer of `bb` with a broken link; the event's step is held while it loads `bb`.
-				gate.target = join(bb, "index.md");
-				gate.armed = true;
+				held = join(bb, "index.md");
+				armed = true;
 				const text = note("", "See [gone](missing.md).");
 				const event = yield* Effect.forkChild(
 					engine.dispatch(
@@ -828,13 +844,10 @@ describe("a read of the set's last run waits for the step in flight", () => {
 				);
 				yield* Deferred.await(gate.arrived);
 
-				const finished = yield* Deferred.make<void>();
-				const read = yield* Effect.forkChild(
-					setRunOf(engine, dir).pipe(Effect.tap(() => Deferred.succeed(finished, undefined))),
-				);
+				const read = yield* Effect.forkChild(setRunOf(engine, dir));
 				for (let turn = 0; turn < 50; turn++) yield* Effect.yieldNow;
 				// The step has not published yet, and the read does not answer from before it.
-				assert.isFalse(yield* Deferred.isDone(finished));
+				assert.isUndefined(read.pollUnsafe());
 
 				yield* Deferred.succeed(gate.release, undefined);
 				yield* Fiber.join(event);

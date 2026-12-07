@@ -1,5 +1,6 @@
 import { NodeCrypto } from "@effect/platform-node";
 import { Git } from "@effected/git";
+import { GitFixture } from "@effected/git/testing";
 import type { MemoryFileSystemFaults, MemoryFileSystemSeed } from "@effected/memfs";
 import { MemoryFileSystem } from "@effected/memfs";
 import { GitHistory } from "@okfit/profiles";
@@ -100,23 +101,26 @@ export const enginePlatform = (
 
 /**
  * `Git` and `GitHistory` doubles that count every call made to either and then die, so a step that reaches the git
- * tier is counted and then stopped.
+ * tier is counted and then stopped. The `Git` half is the kit's recorder with nothing stubbed: every member records its
+ * call and dies naming itself.
  */
 export const countingGit = (): {
 	readonly git: Layer.Layer<Git>;
 	readonly history: Layer.Layer<GitHistory>;
 	readonly calls: () => number;
 } => {
-	let calls = 0;
-	const reached = (what: string) =>
-		Effect.suspend(() => {
-			calls += 1;
-			return Effect.die(`${what} was reached`);
-		});
+	const recorder = GitFixture.recorder();
+	let historyCalls = 0;
 	return {
-		git: Git.layerTest({ repoRoot: () => reached("Git.repoRoot") }),
-		history: Layer.succeed(GitHistory, { pathLog: () => reached("GitHistory.pathLog") }),
-		calls: () => calls,
+		git: recorder.layerTest(),
+		history: Layer.succeed(GitHistory, {
+			pathLog: () =>
+				Effect.suspend(() => {
+					historyCalls += 1;
+					return Effect.die("GitHistory.pathLog was reached");
+				}),
+		}),
+		calls: () => recorder.calls.length + historyCalls,
 	};
 };
 

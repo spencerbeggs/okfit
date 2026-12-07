@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import { assert, describe, it } from "@effect/vitest";
+import { MemoryFileSystem } from "@effected/memfs";
 import { Effect, Layer, Option, Path } from "effect";
 import { buildConfigLayer } from "../../src/config/layer.js";
 import type { ResolveProjectConfigInput } from "../../src/config/resolve.js";
@@ -11,7 +12,6 @@ import {
 	resolveProjectConfigFrom,
 } from "../../src/config/resolve.js";
 import { testEnv } from "../utils/configEnv.js";
-import { dyingFileSystem } from "../utils/dyingFileSystem.js";
 import { withDir } from "../utils/git.js";
 import { writeTree } from "../utils/set.js";
 
@@ -43,7 +43,7 @@ const byHand = (input: ResolveProjectConfigInput) =>
 
 const PROJECT = 'bundle.profile = "none"\n';
 const LOCAL = '[bundle]\npath = "elsewhere"\n';
-const offlineLayer = Layer.merge(Path.layer, dyingFileSystem);
+const offlineLayer = Layer.merge(Path.layer, MemoryFileSystem.layerDying);
 
 describe("resolveProjectConfig is a composition", () => {
 	it.effect("the composition equals resolveProjectConfig", () =>

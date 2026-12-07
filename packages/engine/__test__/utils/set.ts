@@ -1,6 +1,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { Git } from "@effected/git";
+import { GitFixture } from "@effected/git/testing";
 import { Effect, Layer, Option } from "effect";
 import { buildConfigLayer } from "../../src/config/layer.js";
 import type { ResolvedProjectConfig } from "../../src/config/resolve.js";
@@ -79,26 +80,20 @@ export const resultOf = (runs: ReadonlyArray<BundleRun>, name: string) => {
 
 /**
  * Resolves the bundle set of the project at `projectRoot` over the recording filesystem and a recording `Git`:
- * `calls` holds every `<method> <path>` the filesystem was asked about, `gitCalls` every `Git` method the set asked.
+ * `calls` holds every `<method> <path>` the filesystem was asked about, `gitCalls` the name of every `Git` member the set
+ * asked, in order.
  */
 export const recordedSetAt = (projectRoot: string, origin: string | undefined = undefined) =>
 	Effect.gen(function* () {
 		const calls: Array<string> = [];
-		const gitCalls: Array<string> = [];
-		const git = Git.layerTest({
-			remoteUrl: () =>
-				Effect.sync(() => {
-					gitCalls.push("remoteUrl");
-					return origin === undefined ? Option.none() : Option.some(origin);
-				}),
-			repoRoot: ((p: string) => {
-				gitCalls.push(`repoRoot ${p}`);
-				return Effect.succeed(p);
-			}) as never,
+		const recorder = GitFixture.recorder();
+		const git = recorder.layerTest({
+			remoteUrl: () => Effect.succeed(origin === undefined ? Option.none() : Option.some(origin)),
+			repoRoot: (cwd) => Effect.succeed(cwd),
 		});
 		const resolved = yield* resolvedAt(projectRoot);
 		const set = yield* resolveBundleSet(resolved).pipe(Effect.provide(Layer.merge(recordingPlatform(calls), git)));
-		return { set, calls, gitCalls };
+		return { set, calls, gitCalls: recorder.calls.map((call) => call.member) };
 	});
 
 /**

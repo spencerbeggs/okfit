@@ -4,6 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { assert, describe, it } from "@effect/vitest";
 import { Git } from "@effected/git";
+import type { GitRecorder } from "@effected/git/testing";
+import { GitFixture } from "@effected/git/testing";
 import { OkfitConfig } from "@okfit/core";
 import { Derivation, GitHistory } from "@okfit/profiles";
 import { ConfigProvider, DateTime, Effect, FileSystem, Layer, Option } from "effect";
@@ -12,17 +14,17 @@ import { TestPlatform } from "../utils/platform.js";
 
 const AT = "2026-06-01T08:00:00Z";
 
-/** A Git fake whose `show` answers HEAD with the on-disk body and counts every call. */
-const fakes = (root: string, calls: { repoRoot: number; show: number; pathLog: number }) => {
-	const git = Git.layerTest({
-		repoRoot: () =>
-			Effect.sync(() => {
-				calls.repoRoot += 1;
-				return root;
-			}),
-		show: (_cwd: string, _ref: string, path: string) =>
+/** The `GitHistory` half of {@link fakes}: how many path logs the run walked. */
+interface HistoryCalls {
+	pathLog: number;
+}
+
+/** A Git fake whose `show` answers HEAD with the on-disk body; `recorder` holds every call made to it. */
+const fakes = (root: string, recorder: GitRecorder, calls: HistoryCalls) => {
+	const git = recorder.layerTest({
+		repoRoot: () => Effect.succeed(root),
+		show: (_cwd, _ref, path) =>
 			Effect.gen(function* () {
-				calls.show += 1;
 				const fs = yield* FileSystem.FileSystem;
 				return Option.some(yield* fs.readFileString(join(root, path)));
 			}).pipe(Effect.provide(TestPlatform), Effect.orDie),
@@ -71,7 +73,8 @@ describe("runSync: lazy provenance walk (issue #21)", () => {
 	it.effect("walks no concept when every concept is stamped and already logged", () =>
 		Effect.gen(function* () {
 			const root = yield* Effect.promise(() => mkdtemp(join(tmpdir(), "okfit-sync-run-")));
-			const calls = { repoRoot: 0, show: 0, pathLog: 0 };
+			const recorder = GitFixture.recorder();
+			const calls: HistoryCalls = { pathLog: 0 };
 			try {
 				yield* Effect.promise(() => stamped(root, "a.md", "A"));
 				yield* Effect.promise(() => stamped(root, "b.md", "B"));
@@ -84,10 +87,10 @@ describe("runSync: lazy provenance walk (issue #21)", () => {
 					config: OkfitConfig.DEFAULTS,
 					modes: new Set(["generated", "index", "log"]),
 					dryRun: true,
-				}).pipe(Effect.provide(fakes(root, calls)));
+				}).pipe(Effect.provide(fakes(root, recorder, calls)));
 				assert.deepStrictEqual([...result.generated.unchanged].sort(), ["a", "b"]);
 				assert.strictEqual(calls.pathLog, 0);
-				assert.strictEqual(calls.show, 0);
+				assert.deepStrictEqual(recorder.callsTo("show"), []);
 			} finally {
 				yield* Effect.promise(() => rm(root, { recursive: true, force: true }));
 			}
@@ -97,7 +100,8 @@ describe("runSync: lazy provenance walk (issue #21)", () => {
 	it.effect("walks only the stamped concept the log still wants, plus every unstamped one", () =>
 		Effect.gen(function* () {
 			const root = yield* Effect.promise(() => mkdtemp(join(tmpdir(), "okfit-sync-run-")));
-			const calls = { repoRoot: 0, show: 0, pathLog: 0 };
+			const recorder = GitFixture.recorder();
+			const calls: HistoryCalls = { pathLog: 0 };
 			try {
 				yield* Effect.promise(() => stamped(root, "a.md", "A"));
 				yield* Effect.promise(() => stamped(root, "b.md", "B"));
@@ -111,7 +115,7 @@ describe("runSync: lazy provenance walk (issue #21)", () => {
 					config: OkfitConfig.DEFAULTS,
 					modes: new Set(["generated", "index", "log"]),
 					dryRun: true,
-				}).pipe(Effect.provide(fakes(root, calls)));
+				}).pipe(Effect.provide(fakes(root, recorder, calls)));
 				// b (stamped, unlogged) and c (unstamped) walk; a does not.
 				assert.strictEqual(calls.pathLog, 2);
 				assert.deepStrictEqual(result.generated.written, ["c"]);
@@ -125,7 +129,8 @@ describe("runSync: lazy provenance walk (issue #21)", () => {
 	it.effect("--dry-run lists the legacy-key migration it would write and writes nothing", () =>
 		Effect.gen(function* () {
 			const root = yield* Effect.promise(() => mkdtemp(join(tmpdir(), "okfit-sync-run-")));
-			const calls = { repoRoot: 0, show: 0, pathLog: 0 };
+			const recorder = GitFixture.recorder();
+			const calls: HistoryCalls = { pathLog: 0 };
 			try {
 				const before = yield* Effect.promise(() => legacyConcept(root, "a.md", "A"));
 				yield* Effect.promise(() => legacyConcept(root, "b.md", "B"));
@@ -134,7 +139,7 @@ describe("runSync: lazy provenance walk (issue #21)", () => {
 					config: OkfitConfig.DEFAULTS,
 					modes: new Set(["generated"]),
 					dryRun: true,
-				}).pipe(Effect.provide(fakes(root, calls)));
+				}).pipe(Effect.provide(fakes(root, recorder, calls)));
 				assert.deepStrictEqual([...result.generated.migrated].sort(), ["a", "b"]);
 				assert.deepStrictEqual(result.generated.written, []);
 				assert.strictEqual(calls.pathLog, 0);
@@ -148,7 +153,8 @@ describe("runSync: lazy provenance walk (issue #21)", () => {
 	it.effect("--only index makes no git call at all", () =>
 		Effect.gen(function* () {
 			const root = yield* Effect.promise(() => mkdtemp(join(tmpdir(), "okfit-sync-run-")));
-			const calls = { repoRoot: 0, show: 0, pathLog: 0 };
+			const recorder = GitFixture.recorder();
+			const calls: HistoryCalls = { pathLog: 0 };
 			try {
 				yield* Effect.promise(() => writeFile(join(root, "c.md"), "---\ntype: Module\ntitle: C\n---\n\n# C\n"));
 				yield* Effect.promise(() => writeFile(join(root, "index.md"), "# Index\n"));
@@ -157,8 +163,9 @@ describe("runSync: lazy provenance walk (issue #21)", () => {
 					config: OkfitConfig.DEFAULTS,
 					modes: new Set(["index"]),
 					dryRun: true,
-				}).pipe(Effect.provide(fakes(root, calls)));
-				assert.deepStrictEqual(calls, { repoRoot: 0, show: 0, pathLog: 0 });
+				}).pipe(Effect.provide(fakes(root, recorder, calls)));
+				assert.deepStrictEqual(recorder.calls, []);
+				assert.strictEqual(calls.pathLog, 0);
 			} finally {
 				yield* Effect.promise(() => rm(root, { recursive: true, force: true }));
 			}
@@ -168,7 +175,7 @@ describe("runSync: lazy provenance walk (issue #21)", () => {
 
 describe("runSync --staged (issue #140)", () => {
 	const STAMP = DateTime.makeUnsafe("2026-09-16T10:00:00Z");
-	const gitEnv = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
+	const gitEnv = { ...process.env, ...GitFixture.env };
 	const git = (cwd: string, args: ReadonlyArray<string>): string =>
 		execFileSync("git", [...args], { cwd, env: gitEnv, encoding: "utf8" });
 	const live = Layer.mergeAll(Git.layer, GitHistory.layer).pipe(Layer.provideMerge(TestPlatform));
@@ -945,7 +952,7 @@ describe("runSync: the clock warning (#509)", () => {
 			modes: new Set(modes),
 			dryRun: true,
 			now: NOW,
-		}).pipe(Effect.provide(fakes(root, { repoRoot: 0, show: 0, pathLog: 0 })));
+		}).pipe(Effect.provide(fakes(root, GitFixture.recorder(), { pathLog: 0 })));
 
 	it.effect("sets clockBehind once for the run, and keeps ahead out of the mode result", () =>
 		Effect.gen(function* () {

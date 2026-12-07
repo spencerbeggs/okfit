@@ -3,6 +3,8 @@ import { chmod, symlink } from "node:fs/promises";
 import { join } from "node:path";
 import { assert, describe, it } from "@effect/vitest";
 import { Git } from "@effected/git";
+import type { GitRecorder } from "@effected/git/testing";
+import { GitFixture } from "@effected/git/testing";
 import type { Diagnostic } from "@okfit/core";
 import { Bundle, OkfitConfig } from "@okfit/core";
 import { GitHistory } from "@okfit/profiles";
@@ -627,27 +629,18 @@ describe("lintUntrackedResources with references", () => {
 					),
 				).pipe(Effect.provide(platform));
 				const fsCalls: Array<string> = [];
-				const gitCalls: Array<string> = [];
-				const record =
-					(name: string) =>
-					(...args: ReadonlyArray<unknown>) => {
-						gitCalls.push(`${name} ${String(args[0])} ${JSON.stringify(args[1] ?? "")}`);
-						return Effect.succeed([] as never);
-					};
-				const git = Git.layerTest({
-					repoRoot: ((p: string) => {
-						gitCalls.push(`repoRoot ${p}`);
-						return Effect.succeed(p);
-					}) as never,
-					submoduleStatus: record("submoduleStatus") as never,
-					lsFiles: record("lsFiles") as never,
-					checkIgnore: record("checkIgnore") as never,
+				const recorder = GitFixture.recorder();
+				const git = recorder.layerTest({
+					repoRoot: (cwd) => Effect.succeed(cwd),
+					submoduleStatus: () => Effect.succeed([]),
+					lsFiles: () => Effect.succeed([]),
+					checkIgnore: () => Effect.succeed([]),
 				});
 				const found = yield* lintUntrackedResources(bb, config, join(dir, "bb"), context).pipe(
 					Effect.provide(Layer.merge(recordingPlatform(fsCalls), git)),
 				);
 				assert.deepStrictEqual(found, []);
-				assert.deepStrictEqual(gitCalls, []);
+				assert.deepStrictEqual(recorder.calls, []);
 				assert.deepStrictEqual(
 					fsCalls.filter((call) => call.includes("outside") || call.includes("secrets.md")),
 					[],
@@ -797,22 +790,13 @@ describe("a reference root that escapes its checkout", () => {
 				});
 				yield* Effect.promise(() => symlink(join(dir, "outside"), join(dir, "sb", "out")));
 				const fsCalls: Array<string> = [];
-				const gitCalls: Array<string> = [];
-				const note_ =
-					(name: string) =>
-					(...args: ReadonlyArray<unknown>) => {
-						gitCalls.push(`${name} ${String(args[0])}`);
-						return Effect.succeed([] as never);
-					};
-				const git = Git.layerTest({
+				const recorder = GitFixture.recorder();
+				const git = recorder.layerTest({
 					remoteUrl: () => Effect.succeed(Option.none()),
-					repoRoot: ((p: string) => {
-						gitCalls.push(`repoRoot ${p}`);
-						return Effect.succeed(p);
-					}) as never,
-					submoduleStatus: note_("submoduleStatus") as never,
-					lsFiles: note_("lsFiles") as never,
-					checkIgnore: note_("checkIgnore") as never,
+					repoRoot: (cwd) => Effect.succeed(cwd),
+					submoduleStatus: () => Effect.succeed([]),
+					lsFiles: () => Effect.succeed([]),
+					checkIgnore: () => Effect.succeed([]),
 				});
 				const resolved = yield* resolvedAt(dir);
 				const layer = Layer.merge(recordingPlatform(fsCalls), git);
@@ -845,7 +829,9 @@ describe("a reference root that escapes its checkout", () => {
 					untracked.map((d) => d.message.match(/"([^"]+)"/)?.[1]),
 					["ok:a.md"],
 				);
-				assert.isAbove(gitCalls.length, 0);
+				// The origin lookups of resolving the set are not the git tier of the untracked check this asserts on.
+				const tierCalls = recorder.calls.filter((call) => call.member !== "remoteUrl");
+				assert.isAbove(tierCalls.length, 0);
 				// the control: the recorder saw the run, including the one permitted resolution of the in-checkout root
 				assert.isAbove(fsCalls.length, 0);
 				const outside = join(dir, "outside");
@@ -859,7 +845,10 @@ describe("a reference root that escapes its checkout", () => {
 					[],
 				);
 				assert.deepStrictEqual(
-					gitCalls.filter((call) => call.includes("sb/out") || call.includes(outside)),
+					tierCalls.filter((call) => {
+						const text = JSON.stringify(call.args);
+						return text.includes("sb/out") || text.includes(outside);
+					}),
 					[],
 				);
 			}),
@@ -913,16 +902,13 @@ describe("a hostile reference root cannot abort the set", () => {
 	const OWN = (extra: string): string => `[bundle]\npath = "."\nprofile = "none"\n${extra}`;
 	const refs = (names: ReadonlyArray<string>): string =>
 		names.map((n) => `[references.${n}]\nrepo = "o/sb"\npath = "${n}"\n`).join("");
-	const gitDouble = (gitCalls: Array<string>) =>
-		Git.layerTest({
+	const gitDouble = (recorder: GitRecorder) =>
+		recorder.layerTest({
 			remoteUrl: () => Effect.succeed(Option.none()),
-			repoRoot: ((p: string) => {
-				gitCalls.push(`repoRoot ${p}`);
-				return Effect.succeed(p);
-			}) as never,
+			repoRoot: (cwd) => Effect.succeed(cwd),
 		});
 
-	const mountedSet = (dir: string, names: ReadonlyArray<string>, calls: Array<string>, gitCalls: Array<string>) =>
+	const mountedSet = (dir: string, names: ReadonlyArray<string>, calls: Array<string>, recorder: GitRecorder) =>
 		Effect.gen(function* () {
 			yield* writeTree(dir, {
 				"okfit.toml": '[bundles.mm]\npath = "mm"\n[checkouts.sb]\nrepo = "o/sb"\npath = "sb"\n',
@@ -937,7 +923,7 @@ describe("a hostile reference root cannot abort the set", () => {
 				"sb/index.md": "x",
 			});
 			const resolved = yield* resolvedAt(dir);
-			const layer = Layer.merge(recordingPlatform(calls), gitDouble(gitCalls));
+			const layer = Layer.merge(recordingPlatform(calls), gitDouble(recorder));
 			const set = yield* resolveBundleSet(resolved).pipe(Effect.provide(layer));
 			return { set, layer, entry: set.bundles.find((b) => b.name === "mm") };
 		});
@@ -953,8 +939,8 @@ describe("a hostile reference root cannot abort the set", () => {
 						await chmod(join(dir, "outside", "locked"), 0);
 					});
 					const calls: Array<string> = [];
-					const gitCalls: Array<string> = [];
-					const { entry, layer } = yield* mountedSet(dir, ["evil"], calls, gitCalls).pipe(
+					const recorder = GitFixture.recorder();
+					const { entry, layer } = yield* mountedSet(dir, ["evil"], calls, recorder).pipe(
 						Effect.ensuring(Effect.promise(() => chmod(join(dir, "outside", "locked"), 0o755))),
 					);
 					assert.isTrue(Option.isNone(entry?.references.get("evil")?.local ?? Option.some("wrong")));
@@ -979,7 +965,7 @@ describe("a hostile reference root cannot abort the set", () => {
 						),
 						[],
 					);
-					assert.deepStrictEqual(gitCalls, []);
+					assert.deepStrictEqual(recorder.callsTo("repoRoot"), []);
 				}),
 			),
 	);
@@ -993,11 +979,11 @@ describe("a hostile reference root cannot abort the set", () => {
 					await symlink(join(dir, "sb", "loop"), join(dir, "sb", "loop-b"));
 				});
 				const calls: Array<string> = [];
-				const gitCalls: Array<string> = [];
-				const { entry } = yield* mountedSet(dir, ["loop"], calls, gitCalls);
+				const recorder = GitFixture.recorder();
+				const { entry } = yield* mountedSet(dir, ["loop"], calls, recorder);
 				assert.isTrue(Option.isNone(entry?.references.get("loop")?.local ?? Option.some("wrong")));
 				assert.strictEqual(entry?.state, "present");
-				assert.deepStrictEqual(gitCalls, []);
+				assert.deepStrictEqual(recorder.callsTo("repoRoot"), []);
 			}),
 		),
 	);

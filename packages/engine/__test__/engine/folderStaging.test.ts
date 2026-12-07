@@ -1,6 +1,7 @@
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { assert, describe, it } from "@effect/vitest";
+import { MemoryFileSystem } from "@effected/memfs";
 import { Deferred, Effect, Fiber, Option } from "effect";
 import type { BundleSet } from "../../src/config/set.js";
 import {
@@ -28,7 +29,6 @@ import {
 	folderAt,
 	foldersPlatform,
 	gatedFolders,
-	readGate,
 	removed,
 	resolvedOf,
 	send,
@@ -299,7 +299,10 @@ describe("a resolution that does not finish leaves the record and the next event
 	const EDITED = '[bundle]\npath = "."\nprofile = "none"\n\n[lint]\nbroken_links = "off"\n';
 
 	it.live("an interrupted resolution records and reports nothing", () => {
-		const gate = readGate("");
+		// The gate holds a read of `held` while `armed`; the test sets both once the resolution it stages is about to start.
+		let armed = false;
+		let held = "";
+		const gate = MemoryFileSystem.gate({ when: (paths) => armed && paths.includes(held) });
 		return withDir("okfit-staging-", (dir) =>
 			Effect.gen(function* () {
 				const kit = join(dir, KIT);
@@ -310,12 +313,12 @@ describe("a resolution that does not finish leaves the record and the next event
 
 				// The resolution reads and decodes the kit file, then waits at the next bundle file's read, and is interrupted there.
 				yield* writeTree(dir, { [KIT]: EDITED });
-				gate.target = join(dir, PATTERNS);
-				gate.armed = true;
+				held = join(dir, PATTERNS);
+				armed = true;
 				const fiber = yield* Effect.forkChild(send(engine, [changed(kit)]));
 				yield* Deferred.await(gate.arrived);
 				yield* Fiber.interrupt(fiber);
-				gate.armed = false;
+				armed = false;
 
 				assert.strictEqual((yield* sourceAt(engine, kit))?.revision, 1);
 				// The next event touches no config file of the folder: it has nothing of the interrupted one to report.
@@ -335,7 +338,10 @@ describe("a resolution that does not finish leaves the record and the next event
 	});
 
 	it.live("an interrupted ConfigRemoved leaves the record", () => {
-		const gate = readGate("");
+		// The gate holds a read of `held` while `armed`; the test sets both once the resolution it stages is about to start.
+		let armed = false;
+		let held = "";
+		const gate = MemoryFileSystem.gate({ when: (paths) => armed && paths.includes(held) });
 		return withDir("okfit-staging-", (dir) =>
 			Effect.gen(function* () {
 				const kit = join(dir, KIT);
@@ -347,12 +353,12 @@ describe("a resolution that does not finish leaves the record and the next event
 
 				// The file is gone from the disk; the resolution waits at the next bundle file's read, and is interrupted there.
 				yield* Effect.promise(() => rm(kit));
-				gate.target = join(dir, PATTERNS);
-				gate.armed = true;
+				held = join(dir, PATTERNS);
+				armed = true;
 				const fiber = yield* Effect.forkChild(send(engine, [removed(kit)]));
 				yield* Deferred.await(gate.arrived);
 				yield* Fiber.interrupt(fiber);
-				gate.armed = false;
+				armed = false;
 
 				assert.strictEqual((yield* sourceAt(engine, kit))?.revision, 1);
 				assert.strictEqual(Option.getOrThrow(yield* engine.folder(dir)), before);

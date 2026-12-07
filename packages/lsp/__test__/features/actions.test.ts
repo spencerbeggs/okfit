@@ -1,13 +1,19 @@
 import { appendFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { assert, describe, it } from "@effect/vitest";
+import { GitFixture } from "@effected/git/testing";
 import { Effect } from "effect";
 import { describeFailure } from "../../src/features/edits.js";
 import type { CodeAction, CodeActionParams, LspDiagnostic, Range } from "../../src/protocol/types.js";
 import { withBinding } from "../utils/digest.js";
 import type { ServeHarness } from "../utils/harness.js";
 import { makeServeHarness, request } from "../utils/harness.js";
-import { testPlatform, testPlatformCountingIdentity, testPlatformWithIdentity } from "../utils/platform.js";
+import {
+	identityReads,
+	testPlatform,
+	testPlatformCountingIdentity,
+	testPlatformWithIdentity,
+} from "../utils/platform.js";
 import { applyDocumentEdits, applyTextEdit, documentVersion, singleDocumentEdit } from "../utils/textEdits.js";
 
 /**
@@ -427,18 +433,18 @@ describe("registerCodeActions", () => {
 		"the human actor is resolved once for the first frontmatter request, cached after, and never for a body request",
 		() =>
 			Effect.gen(function* () {
-				const counter = { email: 0 };
-				const h = yield* makeServeHarness({ platform: testPlatformCountingIdentity(counter) });
+				const recorder = GitFixture.recorder();
+				const h = yield* makeServeHarness({ platform: testPlatformCountingIdentity(recorder) });
 				const uri = yield* openConcept(h, "okf/modules/stable.md", STABLE_SOURCE);
-				const before = counter.email;
+				const before = identityReads(recorder);
 
 				yield* requestCodeAction(h.client, uri, { range: BODY });
-				assert.strictEqual(counter.email - before, 0);
+				assert.strictEqual(identityReads(recorder) - before, 0);
 				const first = yield* requestCodeAction(h.client, uri);
 				assert.isTrue(first.some((action) => action.kind === "okfit.verify"));
-				assert.strictEqual(counter.email - before, 1);
+				assert.strictEqual(identityReads(recorder) - before, 1);
 				yield* requestCodeAction(h.client, uri);
-				assert.strictEqual(counter.email - before, 1);
+				assert.strictEqual(identityReads(recorder) - before, 1);
 			}).pipe(Effect.scoped),
 	);
 
