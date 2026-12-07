@@ -293,7 +293,8 @@ describe("okfit-lsp telemetry", () => {
 
 	// What the server exports for one session (`initialize`, one `didOpen`, one `didChange`, `shutdown`), and how it nests.
 	// The server records no request or notification span of its own (`@effected/lsp` opens none), so a session's roots
-	// are okfit's own: the workspace resolves and each document's revalidate. A span that lives as long as the server
+	// are okfit's own: the workspace resolves, one `Engine.dispatch` per session built (the pin, a step-queue event) and
+	// each document's revalidate. A span that lives as long as the server
 	// is the failure this guards: it ends only when the layer is released, so its children would name a parent that
 	// had not ended, or it would arrive as a root that began before the server answered `initialize` and ended after the
 	// client asked for `shutdown`. So every parent is an exported span, and no root brackets the session: the session
@@ -318,6 +319,16 @@ describe("okfit-lsp telemetry", () => {
 			}
 			const roots = spans.filter((span) => span.parentSpanId === undefined);
 			assert.isAbove(roots.length, 0);
+			// The exact set of root names: a new root cannot appear unnoticed. The workspace resolves (`ProjectConfig.resolve`,
+			// `BundleSet.resolve`), the pin that building the session dispatches (`Engine.dispatch`, one per session built, and
+			// this script builds one) and each document's revalidate.
+			assert.deepStrictEqual([...new Set(namesOf(roots))].sort(), [
+				"BundleSession.revalidate",
+				"BundleSet.resolve",
+				"Engine.dispatch",
+				"ProjectConfig.resolve",
+			]);
+			assert.strictEqual(namesOf(roots).filter((name) => name === "Engine.dispatch").length, 1);
 			const SLACK_NANOS = 20_000_000n;
 			for (const root of roots) {
 				const brackets = root.startNanos <= sessionStart + SLACK_NANOS && root.endNanos >= shutdownSent - SLACK_NANOS;

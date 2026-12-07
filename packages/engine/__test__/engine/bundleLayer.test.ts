@@ -458,6 +458,35 @@ describe("the engine's bundle layer", () => {
 			);
 		}).pipe(Effect.provide(enginePlatform(SEED))),
 	);
+
+	// A buffer edit opens no span of its own, so nothing it does may annotate: `annotateCurrentSpan` there would land on
+	// whatever span the caller has open. The caller's span is the only one, with no attribute and no child. The step
+	// event beside it annotates its own span, never the caller's.
+	it.effect("a buffer edit adds no attribute and no child to the caller's span", () =>
+		Effect.gen(function* () {
+			const engine = yield* make();
+			const open: EngineEvent = eventOf(
+				[{ _tag: "DocumentOpened", path: `${ROOT}/a.md`, text: moduleConcept("A", "See [C](c.md).") }],
+				{ validate: "none" },
+			);
+			const edit = yield* SpanCapture.run(engine.dispatch(open).pipe(Effect.withSpan("Caller")));
+			assert.deepStrictEqual(
+				edit.spans.map((span) => span.name),
+				["Caller"],
+			);
+			assert.strictEqual(edit.spans[0]?.attributes.size, 0);
+			// Positive control: a step event under the same caller gains a child, and the caller still gains no attribute.
+			const step = yield* SpanCapture.run(
+				engine.dispatch(eventOf([pinned(inputsAt())], { validate: "none" })).pipe(Effect.withSpan("Caller")),
+			);
+			assert.deepStrictEqual(
+				step.spans.map((span) => span.name),
+				["Caller", "Engine.dispatch"],
+			);
+			assert.strictEqual(step.spans[0]?.attributes.size, 0);
+			assert.isAbove(step.spans[1]?.attributes.size ?? 0, 0);
+		}).pipe(Effect.provide(enginePlatform(SEED))),
+	);
 });
 
 describe("migration", () => {

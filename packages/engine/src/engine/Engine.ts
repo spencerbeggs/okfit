@@ -88,8 +88,9 @@ export interface EngineShape {
 	 * stays until the next event that commits a folder, config or pin change). A front end therefore sends its changes
 	 * from a fiber it never interrupts (`validate: "none"`, as `BundleSession` does) and interrupts only events that validate.
 	 *
-	 * An event on the step queue opens an `Engine.dispatch` span; a buffer edit (the event above that does not wait for a
-	 * step) opens none, so a document session's `open`, `change` and `close` add no span of their own.
+	 * An event on the step queue opens an `Engine.dispatch` span, a session's pin included; a buffer edit (document
+	 * changes only, validating nothing: the event that does not wait for a step) opens none, so a document session's
+	 * `open`, `change` and `close` add no span of their own.
 	 */
 	readonly dispatch: (event: EngineEvent) => Effect.Effect<EventOutcome>;
 	readonly bundle: (root: string) => Effect.Effect<Option.Option<LoadedBundle>>;
@@ -494,7 +495,7 @@ const build = (
 				return { _tag: "Validated", changed, current, bundle: step.step.run.bundle } as const;
 			});
 
-		const dispatchNow = Effect.fn(function* (event: EngineEvent): Effect.fn.Return<EventOutcome> {
+		const dispatchNow = Effect.fnUntraced(function* (event: EngineEvent): Effect.fn.Return<EventOutcome> {
 			// A validate root is resolved, so the references are looked up by the same resolved root whatever the caller wrote.
 			const references =
 				event.references === undefined

@@ -38,6 +38,20 @@ describe("a session is one engine with one pinned bundle", () => {
 		}).pipe(Effect.provide(sessionPlatform(SEED))),
 	);
 
+	// Building a session dispatches the bundle's pin, a step-queue event: one root `Engine.dispatch` span per session
+	// built, in a language server with no span open. It validates nothing, so no bundle step runs.
+	it.effect("building a session opens one root Engine.dispatch span for the pin and no bundle step", () =>
+		Effect.gen(function* () {
+			const { spans } = yield* SpanCapture.run(make());
+			assert.deepStrictEqual(
+				spans.map((span) => span.name),
+				["Engine.dispatch"],
+			);
+			assert.deepStrictEqual(spans[0]?.parent, Option.none());
+			assert.strictEqual(spans[0]?.attributes.get("okfit.changes.count"), 1);
+		}).pipe(Effect.provide(sessionPlatform(SEED))),
+	);
+
 	it.effect("a buffer edit opens no span and validates nothing", () =>
 		Effect.gen(function* () {
 			const session = yield* make();
