@@ -9,10 +9,10 @@ tags:
   - architecture
 generated:
   by: okfit/claude-code
-  at: 2026-12-07T18:33:58Z
+  at: 2026-12-07T18:43:13Z
 x-okfit-integrity:
   generated:
-    body: eacd0bea1bad5dd2
+    body: 6b4bc2343025a74b
   verified:
     by: human:spencer
     at: 2026-12-07T17:43:23Z
@@ -688,6 +688,12 @@ resolved when the interruption comes is lost, not half applied: the resolution
 records nothing until that turn. A front end therefore sends its changes from a
 fiber it never interrupts (`validate: "none"`, as `BundleSession` does) and
 interrupts only events that validate.
+
+An event on the step queue opens an `Engine.dispatch` span, with `Engine.bundleStep`
+under it for each bundle it validates, and `BundleSession.revalidate` wraps it
+in the language server. A buffer edit (`open`, `change` or `close`) opens no
+span. The span names and attribute keys are in [Telemetry export at the three
+entry points](../interfaces/telemetry.md).
 
 ### The outcome of an event
 
