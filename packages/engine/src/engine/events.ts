@@ -1,5 +1,5 @@
 import type { ConfigReadError } from "@effected/config-file";
-import type { Access, Diagnostic, LoadedBundle, OkfitConfig } from "@okfit/core";
+import type { Access, Diagnostic, DiagnosticRange, LoadedBundle, OkfitConfig } from "@okfit/core";
 import type { Profile } from "@okfit/profiles";
 import type { DateTime, Option, PlatformError } from "effect";
 import type { ResolveProjectConfigInput, ResolvedProjectConfig } from "../config/resolve.js";
@@ -59,13 +59,26 @@ export type FolderError =
 	| PlatformError.PlatformError;
 
 /**
- * What a folder resolves to now: its resolved config and bundle set, or the error that kept it from resolving.
+ * Where a failed folder's error points: the config file and, when the parser gives one, the range in it. The range is
+ * `DiagnosticRange.fromOffset` over the text the resolution read, so a failure that moves inside the same file is another
+ * site.
+ *
+ * @internal
+ */
+export interface FailureSite {
+	readonly path: string;
+	readonly range: Option.Option<DiagnosticRange>;
+}
+
+/**
+ * What a folder resolves to now: its resolved config and bundle set, or the error that kept it from resolving and where
+ * it points (`Some` for a `ConfigMalformedError` and a `ConfigPathNotFoundError`, `None` for every other error).
  *
  * @internal
  */
 export type FolderState =
 	| { readonly _tag: "Resolved"; readonly resolved: ResolvedProjectConfig; readonly set: BundleSet }
-	| { readonly _tag: "Failed"; readonly error: FolderError };
+	| { readonly _tag: "Failed"; readonly error: FolderError; readonly site: Option.Option<FailureSite> };
 
 /**
  * One bundle root the engine knows: the folders that reach it, the narrowest of their access, the entry of the first

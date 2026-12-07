@@ -95,3 +95,42 @@ export const BELL_TREE: Readonly<Record<string, string>> = {
 	[`bundles/shared/outer/${BELL_DIR}/inner/okfit.toml`]: OWN,
 	[`bundles/shared/outer/${BELL_DIR}/inner/index.md`]: "# Inner\n",
 };
+
+/** The project file of one folder of {@link SHARED_TREE}: its own bundle `<name>` and the one checkout every folder shares. */
+export const sharedProject = (name: string): string =>
+	`[bundle]\npath = "okf"\nname = "${name}"\n\n[checkouts.shared]\nrepo = "savvy-web/okf-sandbox"\npath = "../bundles/shared"\n`;
+
+/**
+ * Two folders, `a` and `b`, that each declare the one checkout beside them, so its root config is a file both read. `a`'s
+ * own bundle is `own` and `b`'s is `kit`, so {@link ROOT_ALL} (which also discovers a `kit`) makes a set only `a` can have.
+ */
+export const SHARED_TREE: Readonly<Record<string, string>> = {
+	"a/okfit.toml": sharedProject("own"),
+	"a/okf/index.md": "# Own\n",
+	"b/okfit.toml": sharedProject("kit"),
+	"b/okf/index.md": "# Kit\n",
+	"bundles/shared/okfit.toml": ROOT_PATTERNS,
+	"bundles/shared/kit/okfit.toml": OWN,
+	"bundles/shared/kit/index.md": "# Kit\n",
+	"bundles/shared/patterns/okfit.toml": OWN,
+	"bundles/shared/patterns/index.md": "# Patterns\n",
+};
+
+/** The project file two folders share: its own bundle and a second one, `extra`, in a directory of its own. */
+export const SHARED_PROJECT_GOOD = '[bundle]\npath = "okf"\nname = "own"\n\n[bundles.extra]\npath = "other"\n';
+
+/** {@link SHARED_PROJECT_GOOD} with `extra` moved onto the own bundle's directory: bundles share one directory, wherever the project root is. */
+export const SHARED_PROJECT_BAD = '[bundle]\npath = "okf"\nname = "own"\n\n[bundles.extra]\npath = "okf"\n';
+
+/** The tree of the folders that share one project file: the file sits above both, and each root has its own `okf`. */
+export const SHARED_PROJECT_TREE: Readonly<Record<string, string>> = {
+	"okfit.toml": SHARED_PROJECT_GOOD,
+	"okf/index.md": "# Own\n",
+	"b/okf/index.md": "# Own\n",
+};
+
+/** A project file that is not TOML, with the syntax error on its first line. */
+export const SYNTAX_LINE_1 = "[oops\n";
+
+/** A project file with the same syntax error on its third line. */
+export const SYNTAX_LINE_3 = 'a = 1\nb = 2\n[oops\n';

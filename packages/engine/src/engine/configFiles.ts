@@ -134,12 +134,12 @@ export interface ConfigDelta {
 }
 
 /**
- * The commit rule over config files: a file is accepted whole or rejected whole, and a rejection leaves the last good
- * value in force. Plain state behind synchronous methods, apart from `stage` and `differs`, which read the file.
+ * What a resolution reads of the record: staging a file, comparing its text, the last good values and the rejections.
+ * Nothing here writes.
  *
  * @internal
  */
-export interface ConfigFilesShape {
+export interface ConfigReads {
 	/**
 	 * Reads one file the kit's one-shot reader can decode, and answers what a resolution reads it by. Records nothing:
 	 * the file's fate is applied through {@link ConfigFilesShape.apply} (see {@link stagedActions}) once the outcome of the
@@ -151,17 +151,30 @@ export interface ConfigFilesShape {
 	) => Effect.Effect<Staged, PlatformError.PlatformError, FileSystem.FileSystem>;
 	/** Whether `file`'s text now differs from the text on record. A file that appeared or vanished differs. */
 	readonly differs: (file: string) => Effect.Effect<boolean, PlatformError.PlatformError, FileSystem.FileSystem>;
-	/** Records what an action says. */
-	readonly apply: (action: ConfigAction) => void;
-	/** Rule 3 for a file something else decoded: records `value` for `text`. */
-	readonly accept: (role: ConfigRole, file: string, text: string, value: OkfitConfig) => void;
-	/** Rule 4 for such a file: records the rejection; the last good value stays. */
-	readonly reject: (role: ConfigRole, file: string, text: string, message: string, cause: unknown) => void;
-	/** Rule 5. */
-	readonly remove: (file: string) => void;
 	readonly lastGood: (file: string) => Option.Option<OkfitConfig>;
 	readonly rejection: (file: string) => Option.Option<Rejection>;
 	readonly states: () => ReadonlyArray<SourceState>;
+}
+
+/**
+ * The commit rule over config files: a file is accepted whole or rejected whole, and a rejection leaves the last good
+ * value in force. Plain state behind synchronous methods, apart from `stage` and `differs`, which read the file.
+ *
+ * @internal
+ */
+export interface ConfigFilesShape extends ConfigReads {
+	/** Records what an action says: rules 3 and 4 for a file something else decoded, rule 5 and the `decoded` listing. */
+	readonly apply: (action: ConfigAction) => void;
+	/** Records the actions of one event, in order, after {@link judgedTogether} has judged them against one record. */
+	readonly applyAll: (actions: ReadonlyArray<ConfigAction>) => void;
+	/** Rule 5. */
+	readonly remove: (file: string) => void;
+	/**
+	 * The reads of the record with the files in `hidden` treated as not on record, whatever the record holds. `hidden` is
+	 * read at every call, so a resolution that finds a file gone adds it and its later reads no longer see the file, while
+	 * the record itself is left for the apply turn to change.
+	 */
+	readonly without: (hidden: ReadonlySet<string>) => ConfigReads;
 	readonly drain: () => ConfigDelta;
 }
 
@@ -183,8 +196,10 @@ const isRecord = (value: unknown, tag: string): value is Readonly<Record<string,
  * The first diagnostic's `offset` and `length` of a TOML parse failure: a `ConfigCodecError` whose `cause` is a
  * `TomlParseError`; `None` for any other cause. Both are detected by `_tag`, as `config/issues.ts` does, so this module
  * imports no class from the kit.
+ *
+ * @internal
  */
-const locationOf = (cause: unknown): Option.Option<Location> => {
+export const locationOf = (cause: unknown): Option.Option<Location> => {
 	if (!isRecord(cause, "ConfigCodecError") || !isRecord(cause.cause, "TomlParseError")) return Option.none();
 	const { diagnostics } = cause.cause;
 	const first: unknown = Array.isArray(diagnostics) ? diagnostics[0] : undefined;
@@ -287,6 +302,32 @@ export const stagedActions = (file: string, staged: Staged, fate: Fate): Readonl
 };
 
 /**
+ * The actions of one event as the record is to take them, judged against the record as it stood before the event: the
+ * folders of one event each staged the files against that record, so one folder's action is never the record another
+ * folder's rejection is judged by.
+ *
+ * - A text one folder accepts and another rejects is rejected: the accept is dropped, so the rejection keeps the value
+ *   that was on record before the event as the last good one (whichever folder came first).
+ * - A text rejected by several folders is rejected once, with the message of the first.
+ *
+ * @internal
+ */
+export const judgedTogether = (actions: ReadonlyArray<ConfigAction>): ReadonlyArray<ConfigAction> => {
+	const keyOf = (file: string, text: string) => `${file}\0${text}`;
+	const rejected = new Set<string>();
+	for (const action of actions) if (action._tag === "reject") rejected.add(keyOf(action.path, action.text));
+	const kept = new Set<string>();
+	return actions.filter((action) => {
+		if (action._tag === "accept") return !rejected.has(keyOf(action.path, action.text));
+		if (action._tag !== "reject") return true;
+		const key = keyOf(action.path, action.text);
+		if (kept.has(key)) return false;
+		kept.add(key);
+		return true;
+	});
+};
+
+/**
  * The component. A decode is `readConfigFile`, the kit's one-shot reader.
  *
  * @remarks
@@ -312,12 +353,18 @@ export const stagedActions = (file: string, staged: Staged, fate: Fate): Readonl
  *   cannot exist is marked, and `stage` judges it again on every resolution that reaches it, because the decode was
  *   never at fault, only the set around it, and the set is what changed. A rejection for a parse or decode failure is
  *   not marked: the same text fails the same way.
- * - `accept` and `reject` are idempotent. `accept` of the text on record does nothing unless the file is rejected, and
- *   then it clears the rejection (and the mark) and moves the revision. `accept` of the recorded text ignores a
- *   different value. `reject` of the text on record with the message on record does nothing; another message replaces the
- *   rejection, and `reject` of the recorded text and message ignores a different role or cause.
+ * - The `accept` and `reject` actions are idempotent. `accept` of the text on record does nothing unless the file is
+ *   rejected, and then it clears the rejection (and the mark) and moves the revision. `accept` of the recorded text
+ *   ignores a different value. `reject` of the text on record with the message on record does nothing; another message
+ *   replaces the rejection, and `reject` of the recorded text and message ignores a different role or cause.
+ * - `apply` takes one action. `applyAll` takes the actions of one event: {@link judgedTogether} first, because the folders
+ *   of one event staged their files against the record as it stood before the event, and `apply` one by one would judge
+ *   one folder's rejection against another folder's accept.
+ * - `without(hidden)` reads the record as if the hidden files were not on it: a resolution hides a file it found gone, so
+ *   what it reads after that is what the record will say once the plan's removal is applied, though nothing is removed
+ *   until then.
  * - `delta.decoded` lists only files a `decoded` action named.
- * - `accept`'s `role` is not kept: only a rejection carries one.
+ * - An `accept` action's `role` is not kept: only a rejection carries one.
  * - The messages and `Rejection.text` of a mounted bundle are another repository's content, and are not sanitised here;
  *   the message of a rejection for a set, whatever the file's role, may quote another repository's content too.
  *
@@ -384,77 +431,89 @@ export const makeConfigFiles = (): ConfigFilesShape => {
 		if (held.delete(file)) removed.add(file);
 	};
 
-	return {
-		stage: (role, file) =>
-			Effect.gen(function* () {
-				const text = yield* readText(file);
-				if (Result.isFailure(text)) {
+	/** The reads of the record, with the files in `hidden` read as if they were not on it. */
+	const readsWithout = (hidden: ReadonlySet<string>): ConfigReads => {
+		const recordOf = (file: string): Held | undefined => (hidden.has(file) ? undefined : held.get(file));
+		return {
+			stage: (role, file) =>
+				Effect.gen(function* () {
+					const text = yield* readText(file);
+					if (Result.isFailure(text)) {
+						return {
+							_tag: "Gone",
+							answer: { ok: false, message: `config file ${file} is not there`, cause: text.failure },
+						} as const;
+					}
+					const record = recordOf(file);
+					if (record !== undefined && record.text === text.success && !record.again) {
+						return { _tag: "Held", answer: record.answer } as const;
+					}
+					// The decode read the file itself. If the file moved meanwhile, what it decoded is not the text compared.
+					const { answer, text: settled } = yield* decodeWhileSettled(
+						file,
+						text.success,
+						readConfigFile(file).pipe(
+							Effect.withSpan("Engine.decodeConfig", { attributes: { "okfit.config.role": role } }),
+						),
+					);
+					if (Option.isNone(settled)) return { _tag: "Moved", answer: record?.answer ?? answer } as const;
 					return {
-						_tag: "Gone",
-						answer: { ok: false, message: `config file ${file} is not there`, cause: text.failure },
+						_tag: "Judged",
+						role,
+						text: settled.value,
+						decode: answer,
+						answer: !answer.ok && record !== undefined && record.answer.ok ? record.answer : answer,
 					} as const;
-				}
-				const record = held.get(file);
-				if (record !== undefined && record.text === text.success && !record.again) {
-					return { _tag: "Held", answer: record.answer } as const;
-				}
-				// The decode read the file itself. If the file moved meanwhile, what it decoded is not the text compared.
-				const { answer, text: settled } = yield* decodeWhileSettled(
-					file,
-					text.success,
-					readConfigFile(file).pipe(
-						Effect.withSpan("Engine.decodeConfig", { attributes: { "okfit.config.role": role } }),
-					),
-				);
-				if (Option.isNone(settled)) return { _tag: "Moved", answer: record?.answer ?? answer } as const;
-				return {
-					_tag: "Judged",
-					role,
-					text: settled.value,
-					decode: answer,
-					answer: !answer.ok && record !== undefined && record.answer.ok ? record.answer : answer,
-				} as const;
-			}),
-		differs: (file) =>
-			Effect.map(readText(file), (text) => {
-				const record = held.get(file);
-				return Result.isFailure(text) ? record !== undefined : record === undefined || record.text !== text.success;
-			}),
-		apply: (action) => {
-			switch (action._tag) {
-				case "accept":
-					accept(action.path, action.text, action.value);
-					break;
-				case "reject":
-					reject(action.role, action.path, action.text, action.message, action.cause, action.setFailure === true);
-					break;
-				case "remove":
-					remove(action.path);
-					break;
-				case "decoded":
-					decoded.add(action.path);
-					break;
-			}
-		},
-		accept: (_role, file, text, value) => {
-			accept(file, text, value);
-		},
-		reject: (role, file, text, message, cause) => {
-			reject(role, file, text, message, cause, false);
+				}),
+			differs: (file) =>
+				Effect.map(readText(file), (text) => {
+					const record = recordOf(file);
+					return Result.isFailure(text) ? record !== undefined : record === undefined || record.text !== text.success;
+				}),
+			lastGood: (file) => {
+				const answer = recordOf(file)?.answer;
+				return answer?.ok ? Option.some(answer.config) : Option.none();
+			},
+			rejection: (file) => recordOf(file)?.rejection ?? Option.none(),
+			states: () =>
+				[...held]
+					.filter(([path]) => !hidden.has(path))
+					.map(([path, record]) => ({
+						kind: "config" as const,
+						path,
+						revision: record.revision,
+						rejection: record.rejection,
+					})),
+		};
+	};
+
+	const NOTHING_HIDDEN: ReadonlySet<string> = new Set();
+
+	const apply = (action: ConfigAction): void => {
+		switch (action._tag) {
+			case "accept":
+				accept(action.path, action.text, action.value);
+				break;
+			case "reject":
+				reject(action.role, action.path, action.text, action.message, action.cause, action.setFailure === true);
+				break;
+			case "remove":
+				remove(action.path);
+				break;
+			case "decoded":
+				decoded.add(action.path);
+				break;
+		}
+	};
+
+	return {
+		...readsWithout(NOTHING_HIDDEN),
+		without: readsWithout,
+		apply,
+		applyAll: (actions) => {
+			for (const action of judgedTogether(actions)) apply(action);
 		},
 		remove,
-		lastGood: (file) => {
-			const answer = held.get(file)?.answer;
-			return answer?.ok ? Option.some(answer.config) : Option.none();
-		},
-		rejection: (file) => held.get(file)?.rejection ?? Option.none(),
-		states: () =>
-			[...held].map(([path, record]) => ({
-				kind: "config" as const,
-				path,
-				revision: record.revision,
-				rejection: record.rejection,
-			})),
 		drain: () => {
 			const delta: ConfigDelta = {
 				accepted: [...accepted],

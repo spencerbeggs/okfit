@@ -83,9 +83,8 @@ export interface EngineShape {
 	 * An interrupted dispatch may have applied none or all of its changes, and validated any prefix of its roots. The
 	 * changes are applied in one turn that cannot be interrupted, and the sequence number is taken inside it, so the
 	 * numbers stay consecutive; a folder or config change still being resolved when the interruption comes is lost, not
-	 * half applied (the resolution records nothing until the turn, except that it removes the record of a config file
-	 * that has vanished at once, so an interrupted `ConfigRemoved` can leave the record removed while the folder's state
-	 * stays until the next event that commits a folder, config or pin change). A front end therefore sends its changes
+	 * half applied (the resolution records nothing until the turn, a config file that has vanished included, so an
+	 * interrupted `ConfigRemoved` leaves the record and the folder's state as they were). A front end therefore sends its changes
 	 * from a fiber it never interrupts (`validate: "none"`, as `BundleSession` does) and interrupts only events that validate.
 	 *
 	 * An event on the step queue opens an `Engine.dispatch` span, a session's pin included; a buffer edit (document

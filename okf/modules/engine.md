@@ -9,10 +9,10 @@ tags:
   - architecture
 generated:
   by: okfit/claude-code
-  at: 2026-12-07T18:57:05Z
+  at: 2026-12-07T21:00:44Z
 x-okfit-integrity:
   generated:
-    body: e3a81c0d78f1f31f
+    body: f9cda759799a0f59
   verified:
     by: human:spencer
     at: 2026-12-07T19:19:27Z
@@ -754,15 +754,30 @@ commit. A resolution that is interrupted therefore leaves the record, and the
 lists of the next event, as they were. One that fails with a read error still
 records the rejections of the consumer's own files (project and local) it had
 already judged, including the set rejections of a first attempt whose retry
-then hit the read error, and drops every bundle file it staged. The one write
-left is a config file that has vanished, which leaves the record at once
-because the disk has settled it. It happens on a `ConfigChanged` that finds the
-file gone and on any `ConfigRemoved`, so an interrupted `ConfigRemoved` can
-leave the record removed while the folder's state and the graph's config source
-stay until the next event that commits a folder, config or pin change. A
-resolution equal to the state in force keeps that state and changes nothing,
-and so does one that fails again with the same kind of error and message. Every query answers from the last commit, never from a resolution
-under way.
+then hit the read error, and drops every bundle file it staged. A config file
+that has vanished, on a `ConfigChanged` that finds the file gone or on any
+`ConfigRemoved`, is a removal action in the plan like the rest. The resolution
+only reads the record as if the file were not on it, so an interrupted
+`ConfigRemoved` leaves the record, the folder's state and the graph's config
+source as they were. A resolution equal to the state in force keeps that state
+and changes nothing, and so does one that fails again with the same kind of
+error, the same message and the same site. Every query answers from the last
+commit, never from a resolution under way.
+
+A `Failed` folder says where its error points, as `site`: the config file of a
+`ConfigMalformedError` or a `ConfigPathNotFoundError` and, for a TOML syntax
+error, the range of the parser's position over the text the resolution read.
+Every other error has no site. A syntax error's message carries no position, so
+the site is what makes a syntax error that moves a new failure.
+
+The folders of one event stage their config files against the record as it stood
+before the event, and the commit judges their actions as a whole. A text one
+folder's set takes and another folder's set cannot use is rejected against the
+value on record before the event, whichever folder came first, so the second
+folder keeps its set and its next resolution still falls back to that value. A
+text several folders reject is rejected once, with the first message. The folder
+that took the text keeps the set it made, and its next resolution judges the
+file again.
 
 A file is accepted only if the set it makes can exist, and that covers every
 config file the set reads: the project and local files, a checkout's root
@@ -783,21 +798,6 @@ attempt while that checkout's new file is at fault in the retry, the folder is
 `Failed` where a third attempt could have kept the last good set; the files
 first read in the retry are neither recorded nor rejected. A folder seen for
 the first time fails as it did before the rule.
-
-Two limits follow from how the plans are applied and compared. First, two
-folders that share one bundle-role config file each stage it against the
-committed record, and their actions are applied in folder order. If one folder's
-set takes the file's new text and the other's set cannot exist with it, the
-file is accepted and rejected in one event, and the rejection's last good value
-is the value just accepted. The second folder's next resolution then reaches
-the same set error where a lone folder would stay resolved. No front end runs
-folders on the engine yet; this is a follow-up for the front-end piece.
-
-Second, a folder that fails again is kept as the same state when the failure's
-`_tag` and message match. A TOML syntax error's message carries no position
-(`toml parse failed`), so a syntax error that moves keeps the earlier failure
-object, with the earlier cause and its offset, and the event reports no change
-for that folder.
 
 The roots a folder reaches become bundles with inputs taken from the first
 `present` entry that holds them. A pin keeps its inputs over a folder's. A root

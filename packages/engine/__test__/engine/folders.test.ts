@@ -10,7 +10,16 @@ import type { BundleSet } from "../../src/config/set.js";
 import { resolveBundleSet } from "../../src/config/set.js";
 import { make as makeEngine } from "../../src/engine/Engine.js";
 import { rejectionDiagnostics } from "../../src/engine/render.js";
-import { BROKEN, COLLIDING, COLLIDING_TREE, OWN, PROJECT, PROJECT_TREE } from "../fixtures/folders.js";
+import {
+	BROKEN,
+	COLLIDING,
+	COLLIDING_TREE,
+	OWN,
+	PROJECT,
+	PROJECT_TREE,
+	SYNTAX_LINE_1,
+	SYNTAX_LINE_3,
+} from "../fixtures/folders.js";
 import { enginePlatform, eventOf, inputsAt, pinned } from "../utils/engine.js";
 import {
 	added,
@@ -142,6 +151,34 @@ describe("the engine's folders", () => {
 				assert.strictEqual(source?.revision, 0);
 				assert.isTrue(Option.isSome(source?.rejection ?? Option.none()));
 				assert.deepStrictEqual(yield* engine.diagnosticsFor(file), []);
+			}),
+		).pipe(Effect.provide(foldersPlatform)),
+	);
+
+	it.effect("a TOML syntax error that moves is a new failure", () =>
+		withDir("okfit-folders-", (dir) =>
+			Effect.gen(function* () {
+				const file = join(dir, "okfit.toml");
+				yield* writeTree(dir, { "okfit.toml": SYNTAX_LINE_1 });
+				const engine = yield* build();
+				const first = yield* send(engine, [added(folderAt(dir))]);
+				const site1 = Option.getOrThrow(failedOf(yield* engine.folder(dir)).site);
+				assert.strictEqual(site1.path, file);
+				assert.strictEqual(Option.getOrThrow(site1.range).line, 0);
+				assert.strictEqual(first.folders.get(dir)?._tag, "Failed");
+
+				// The config was never good and is still broken, with the same message, but the error moved.
+				yield* writeTree(dir, { "okfit.toml": SYNTAX_LINE_3 });
+				const second = yield* send(engine, [changed(file)]);
+				assert.strictEqual(second.folders.get(dir)?._tag, "Failed");
+				const site2 = Option.getOrThrow(failedOf(yield* engine.folder(dir)).site);
+				assert.strictEqual(site2.path, file);
+				assert.strictEqual(Option.getOrThrow(site2.range).line, 2);
+				assert.notStrictEqual(Option.getOrThrow(site2.range).offset, Option.getOrThrow(site1.range).offset);
+
+				// Positive control: the same text again is the same failure, and publishes nothing.
+				const same = yield* send(engine, [changed(file)]);
+				assert.strictEqual(same.folders.size, 0);
 			}),
 		).pipe(Effect.provide(foldersPlatform)),
 	);

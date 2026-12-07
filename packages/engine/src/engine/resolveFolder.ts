@@ -1,5 +1,6 @@
 import type { ConfigReadError } from "@effected/config-file";
 import type { OkfitConfig } from "@okfit/core";
+import { DiagnosticRange } from "@okfit/core";
 import type { PlatformError } from "effect";
 import { Effect, Equal, FileSystem, Option, Path, Result } from "effect";
 import { provideConfig } from "../config/layer.js";
@@ -15,10 +16,10 @@ import type { ConfigRead, ConfigReader } from "../config/set.js";
 import { BundleSetConfigError, resolveBundleSetWith } from "../config/set.js";
 import type { ConfigPathNotFoundError } from "../errors.js";
 import { ConfigMalformedError } from "../errors.js";
-import type { ConfigAction, ConfigFilesShape, Fate, Staged } from "./configFiles.js";
-import { decodeWhileSettled, stagedActions, textOf } from "./configFiles.js";
+import type { ConfigAction, ConfigReads, Fate, Staged } from "./configFiles.js";
+import { decodeWhileSettled, locationOf, stagedActions, textOf } from "./configFiles.js";
 import type { FolderServices } from "./Engine.js";
-import type { FolderError, FolderInput, FolderState } from "./events.js";
+import type { FailureSite, FolderError, FolderInput, FolderState } from "./events.js";
 
 /**
  * The files one folder's resolution read: the config files it answers for.
@@ -138,10 +139,14 @@ const bad = (error: ConfigMalformedError): Decoded => ({ ok: false, error });
  *
  * A read that fails with anything else (a `PlatformError`) drops every staged bundle file.
  *
+ * A `Failed` state says where its error points (`site`): the file a `ConfigMalformedError` or `ConfigPathNotFoundError`
+ * names and, for a TOML syntax error, the range of the parser's own position over the text this resolution read.
+ * Resolutions only read the record (`ConfigReads`); a file the event found gone is hidden from it by the caller.
+ *
  * @internal
  */
 export const resolveFolder = (
-	configFiles: ConfigFilesShape,
+	configFiles: ConfigReads,
 	input: FolderInput,
 	prior: Prior,
 ): Effect.Effect<
@@ -171,6 +176,26 @@ export const resolveFolder = (
 				}
 				return yield* settled(file, run);
 			});
+
+		/**
+		 * Where a failure points: the file of a `ConfigMalformedError` or a `ConfigPathNotFoundError`, and for a malformed
+		 * one the parser's own position in the text this resolution read of it (the text of the rejection it just judged,
+		 * else the one on record). No text, or a failure with no position (a schema failure), leaves the range out.
+		 */
+		const siteOf = (error: FolderError): Option.Option<FailureSite> => {
+			if (error._tag === "ConfigPathNotFoundError") {
+				return Option.some({ path: absolute(error.path), range: Option.none() });
+			}
+			if (error._tag !== "ConfigMalformedError") return Option.none();
+			const file = absolute(error.path);
+			const judged = actions.findLast((action) => action._tag === "reject" && action.path === file);
+			const text =
+				judged?._tag === "reject" ? Option.some(judged.text) : Option.map(configFiles.rejection(file), (r) => r.text);
+			const range = Option.flatMap(locationOf(error.cause), ({ offset, length }) =>
+				Option.map(text, (read) => DiagnosticRange.fromOffset(read, offset, length)),
+			);
+			return Option.some({ path: file, range });
+		};
 
 		const rejectIfBad = (verdict: Verdict) => {
 			if (!verdict.decoded.ok && Option.isSome(verdict.text)) {
@@ -383,7 +408,7 @@ export const resolveFolder = (
 				};
 			};
 			const failed = (error: FolderError): SettledFolder => ({
-				state: { _tag: "Failed", error },
+				state: { _tag: "Failed", error, site: siteOf(error) },
 				record: recordNow(),
 				lastProject: prior.lastProject,
 			});
@@ -491,7 +516,7 @@ export const resolveFolder = (
 			settled: stays
 				? Option.none()
 				: Option.some<SettledFolder>({
-						state: { _tag: "Failed", error: done.failure },
+						state: { _tag: "Failed", error: done.failure, site: siteOf(done.failure) },
 						record: recordNow(),
 						lastProject: prior.lastProject,
 					}),
