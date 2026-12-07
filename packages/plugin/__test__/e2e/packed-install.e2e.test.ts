@@ -11,6 +11,7 @@ import { Workspaces } from "@effected/workspaces";
 import type { PackedInstallOptions } from "@effected/workspaces/testing";
 import { PackedInstall } from "@effected/workspaces/testing";
 import { Duration, Effect, FileSystem, Layer } from "effect";
+import { withoutTelemetryEnv } from "./utils/env.js";
 
 const ROOT = resolve(import.meta.dirname, "..", "..", "..", "..");
 
@@ -34,7 +35,7 @@ const RUN: PackedInstallOptions = {
 	allowSharedBins: true,
 	// FORCE_COLOR beats NO_COLOR and the TTY check since @effected/cli-kit 0.11; a CI
 	// runner exporting it would colour the output asserted below (okfit #232).
-	env: { ...process.env, FORCE_COLOR: "0", NO_COLOR: "1" },
+	env: { ...withoutTelemetryEnv(process.env), FORCE_COLOR: "0", NO_COLOR: "1" },
 	// A missing manager fails in CI; locally any one that is installed is enough.
 	require: process.env.CI ? "all" : "any",
 	installTimeout: "3 minutes",

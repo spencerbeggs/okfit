@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { assert, beforeEach, describe, it } from "@effect/vitest";
+import { withoutTelemetryEnv } from "./utils/env.js";
 import type { Sandbox } from "./utils/fixtures.js";
 import { copyFixtureInto, makeSandbox, removeSandbox, writeSeedInto } from "./utils/fixtures.js";
 import { BIN, TSX_IMPORT } from "./utils/okfit.js";
@@ -81,7 +82,7 @@ describe("no ink or react on the non-interactive path (#231)", () => {
 			const trace = join(dir, "trace.txt");
 			try {
 				await execFileAsync(process.execPath, [...TSX_IMPORT, "--import", TRACER, BIN, "--help"], {
-					env: { ...process.env, OKFIT_TRACE_FILE: trace },
+					env: { ...withoutTelemetryEnv(process.env), OKFIT_TRACE_FILE: trace },
 				});
 				const specifiers = (await readFile(trace, "utf8")).split("\n").filter((line) => line !== "");
 				assert.ok(specifiers.length > 0, "the tracer recorded nothing");
@@ -105,7 +106,7 @@ describe("no ink or react on the non-interactive path (#231)", () => {
 					["--import", TRACER, "--input-type=module", "-e", 'await import("ink")'],
 					{
 						cwd: CLI_ROOT,
-						env: { ...process.env, OKFIT_TRACE_FILE: trace },
+						env: { ...withoutTelemetryEnv(process.env), OKFIT_TRACE_FILE: trace },
 					},
 				);
 				const specifiers = (await readFile(trace, "utf8")).split("\n");

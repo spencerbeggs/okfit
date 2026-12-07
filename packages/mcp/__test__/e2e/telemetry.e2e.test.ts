@@ -14,7 +14,7 @@
 // so an `OTEL_*` or `OKFIT_TRACE_LEVEL` exported in the shell that runs the suite is not inherited. Only what a test
 // passes reaches the bin.
 
-import { mkdtemp, readFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -53,6 +53,12 @@ const spawnMcp = (env: Readonly<Record<string, string>>, preload: ReadonlyArray<
 const collector = Effect.acquireRelease(
 	Effect.promise(() => startCollector()),
 	(started) => Effect.promise(() => started.close()),
+);
+
+/** A temporary directory for the test's scope, removed when the scope closes. */
+const scopedTempDir = Effect.acquireRelease(
+	Effect.promise(() => mkdtemp(join(tmpdir(), "okfit-mcp-loads-"))),
+	(dir) => Effect.promise(() => rm(dir, { recursive: true, force: true })),
 );
 
 /** The environment that turns the OTLP traces exporter on, with a batch delay that never fires inside a test. */
@@ -141,14 +147,15 @@ describe("okfit-mcp telemetry", () => {
 			const server = yield* spawnMcp({ ...exportTo(down), OTEL_BSP_SCHEDULE_DELAY: "100" });
 			yield* server.handshake();
 			yield* callTool(server, 2, "validate_bundle");
-			// The exporter has tried, failed and logged by now; its line is on stderr.
-			const stderr = yield* server.stderrUntil((text) => text.includes("Disabling exporter"), {
-				timeout: "10 seconds",
-			});
-			assert.include(stderr, "Disabling exporter");
+			// The exporter has tried, failed and logged by now. "Disabling exporter" is core's own wording for a failed
+			// export, so the wait is for core's text and a reworded line times it out and says so; the invariant below
+			// does not depend on it.
+			yield* server.stderrUntil((text) => text.includes("Disabling exporter"), { timeout: "10 seconds" });
 			yield* server.closeStdin;
 			assert.strictEqual(yield* exitedWithin(server), 0);
+			// The invariant: every byte of stdout is JSON-RPC, and the exporter's complaint went to stderr.
 			assertJsonRpc(yield* allStdoutLines(server));
+			assert.notStrictEqual((yield* server.stderrFinal).trim(), "");
 		}).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 	);
 
@@ -203,7 +210,7 @@ describe("okfit-mcp telemetry", () => {
 	it.live("imports nothing without an endpoint", () =>
 		Effect.gen(function* () {
 			const started = yield* collector;
-			const logDir = yield* Effect.promise(() => mkdtemp(join(tmpdir(), "okfit-mcp-loads-")));
+			const logDir = yield* scopedTempDir;
 			const loaded = (env: Record<string, string>, name: string) =>
 				Effect.gen(function* () {
 					const log = join(logDir, `${name}.log`);
@@ -369,6 +376,22 @@ describe("okfit-mcp telemetry", () => {
 				for (const [key, value] of Object.entries(span.attributes)) {
 					assert.isFalse(looksLikeAPath.test(String(value)), `${span.name} records a path in ${key}`);
 					assert.notInclude(String(value), FIXTURE_PROJECT, `${span.name} records the project path in ${key}`);
+				}
+			}
+			// The values above can hide a leak under a harmless-looking key, so the shape is held too: a span of okfit's own
+			// (neither a kit span, nor core's request span or registration notice) is named `Module.operation`, and records
+			// only `okfit.<snake_case>` keys. No semantic-convention key is allowed on them: the allowlist is empty.
+			const isOwn = (span: CollectedSpan) =>
+				!span.name.startsWith("effected.") &&
+				!span.name.startsWith("tools/call ") &&
+				!span.name.startsWith("McpServer/") &&
+				span.name !== "initialize";
+			const own = spans.filter(isOwn);
+			assert.isAbove(own.length, 0);
+			for (const span of own) {
+				assert.match(span.name, /^[A-Z][A-Za-z0-9]*\.[a-z][A-Za-z0-9]*$/);
+				for (const key of Object.keys(span.attributes)) {
+					assert.match(key, /^okfit(?:\.[a-z][a-z0-9_]*)+$/, `${span.name} records ${key}`);
 				}
 			}
 		}).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),

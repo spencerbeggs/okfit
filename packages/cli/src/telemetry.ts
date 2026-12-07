@@ -33,7 +33,8 @@ const exporter = Otlp.layerFromConfig({
  * telemetry off for the run instead of failing it: core builds the exporter with `Effect.orDie`, and `CliRuntime.main`
  * builds this layer before the program, so a defect would stop the command. The run proceeds and stderr gets one
  * line that names the variable and never its value. `CliRuntime.main` reads nothing from this layer, so the fallback
- * is an empty layer.
+ * is an empty layer. The fallback replaces the whole of `Otlp.layerFromConfig`, so it drops all three signals'
+ * exporters: a logs or metrics exporter that had already built goes with the traces one.
  *
  * @public
  */

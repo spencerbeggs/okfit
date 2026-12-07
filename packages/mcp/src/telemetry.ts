@@ -31,7 +31,9 @@ const exporter = Otlp.layerFromConfig({
  * @remarks
  * The fallback writes one line to stderr, never stdout (the JSON-RPC wire), naming the variable and never its value.
  * It provides the same `OtlpExporter.Flusher` the no-endpoint path of core installs, because `flush` and `beforeExit`
- * read it: an empty flusher flushes nothing. An interrupt falls back to that flusher silently.
+ * read it: an empty flusher flushes nothing. An interrupt falls back to that flusher silently. The fallback replaces
+ * the whole of `Otlp.layerFromConfig`, so it drops all three signals' exporters: a logs or metrics exporter that had
+ * already built goes with the traces one.
  */
 const exporterOrOff = exporter.pipe(
 	Layer.catchCause((cause) =>
