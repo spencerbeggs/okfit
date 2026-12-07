@@ -87,13 +87,16 @@ export const referenceReport = (
 	});
 
 /**
- * The same envelope built from one engine batch: `FolderAdded` for the project, `validate` the roots of the selected
- * entries, then `setRun` for those entries. `skipProvenance` is the `edit` tier; the engine runs the git-backed lints
- * (`untracked: true`) on the `full` tier, so `referenceReport` passes `runSet` no skip.
+ * The same envelope built from the engine: `FolderAdded` for the project in one event, then `validate` of the roots of
+ * the selected entries in a second, then `setRun` for those entries. `skipProvenance` is the `edit` tier; the engine runs
+ * the git-backed lints (`untracked: true`) on the `full` tier, so `referenceReport` passes `runSet` no skip.
  *
  * @remarks
  * The roots are not known before the folder resolves, so the folder is added in its own event (nothing validated), the
- * selection is made over the resolved set, and the second event validates the selected roots.
+ * selection is made over the resolved set, and the second event validates the selected roots. Both events run on the
+ * run's tier: the set's own findings (`config-local-tracked`) are published by the event that resolves the folder, which
+ * on the `full` tier asks git. A front end that adds a folder and validates in one dispatch gets the same by naming
+ * the run's tier on it.
  */
 export const engineReport = (
 	projectRoot: string,
@@ -103,14 +106,15 @@ export const engineReport = (
 		Effect.gen(function* () {
 			const engine = yield* makeForFolders({ untracked: true });
 			const now = DateTime.makeUnsafe(options.now);
-			yield* engine.dispatch({ ...eventOf([added(folderAt(projectRoot))], { tier: "edit", validate: "none" }), now });
+			const tier = options.skipProvenance === true ? "edit" : "full";
+			yield* engine.dispatch({ ...eventOf([added(folderAt(projectRoot))], { tier, validate: "none" }), now });
 			const state = Option.getOrUndefined(yield* engine.folder(projectRoot));
 			if (state === undefined) return yield* Effect.die(new Error("the engine holds no state for the folder"));
 			if (state._tag === "Failed") return yield* Effect.fail(state.error);
 			const selected = yield* selectBundles(state.set, Option.fromNullishOr(options.bundle));
 			const outcome = yield* engine.dispatch({
 				...eventOf([], {
-					tier: options.skipProvenance === true ? "edit" : "full",
+					tier,
 					validate: selected.flatMap((entry) => (entry.state === "present" ? [entry.root] : [])),
 					...(options.target === undefined ? {} : { target: options.target }),
 				}),

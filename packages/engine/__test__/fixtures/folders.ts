@@ -71,3 +71,27 @@ export const TWO_BUNDLES_TREE: Readonly<Record<string, string>> = {
 	"beta/okfit.toml": OWN,
 	"beta/index.md": "# Beta\n",
 };
+
+/** A directory name with a control character in it: another repository can name a directory anything its file system allows. */
+export const BELL_DIR = "mid\u0007dle";
+
+/** The project file of {@link BELL_TREE} before it declares the checkout: its own bundle only. */
+export const BELL_PROJECT_OWN = '[bundle]\npath = "okf"\nname = "own"\n';
+
+/** The project file of {@link BELL_TREE} once it declares the checkout. */
+export const BELL_PROJECT_WITH_CHECKOUT = `${BELL_PROJECT_OWN}\n[checkouts.shared]\nrepo = "savvy-web/okf-sandbox"\npath = "bundles/shared"\n`;
+
+/**
+ * A project and a checkout whose root config discovers two bundles, `outer` and `inner`, the second under a directory
+ * named {@link BELL_DIR} inside the first: declaring the checkout makes a set that cannot exist, and the reason names both
+ * real paths, the nested one with the control character in it.
+ */
+export const BELL_TREE: Readonly<Record<string, string>> = {
+	"okfit.toml": BELL_PROJECT_OWN,
+	"okf/index.md": "# Own\n",
+	"bundles/shared/okfit.toml": '[bundle_set]\ndiscover = ["*/okfit.toml", "*/*/*/okfit.toml"]\n',
+	"bundles/shared/outer/okfit.toml": OWN,
+	"bundles/shared/outer/index.md": "# Outer\n",
+	[`bundles/shared/outer/${BELL_DIR}/inner/okfit.toml`]: OWN,
+	[`bundles/shared/outer/${BELL_DIR}/inner/index.md`]: "# Inner\n",
+};

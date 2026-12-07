@@ -1,3 +1,5 @@
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { NodeCrypto } from "@effect/platform-node";
 import { Git } from "@effected/git";
 import { MemoryFileSystem } from "@effected/memfs";
@@ -70,8 +72,29 @@ export const gatedOpen = (gate: ReadGate): typeof foldersPlatform =>
 		platformOver(),
 	);
 
-/** The platform of a test that runs real git: the project is a real repository the test made. */
-export const realGitPlatform: typeof foldersPlatform = Layer.mergeAll(Git.layer, GitHistory.layer).pipe(
+/** A home no one has: git looks there for a global config, a global ignore file and the XDG config, and finds none. */
+const NO_GIT_HOME = join(tmpdir(), "okfit-no-git-home");
+
+/**
+ * Run options for every command the real `Git` layer spawns: no system, global or XDG git config, so what git reports
+ * (untracked and ignored files, the tracked-local check) does not depend on the machine's own `core.excludesFile` or
+ * `.gitconfig`. The setup git of `utils/git.ts` is isolated the same way.
+ */
+export const ISOLATED_GIT = Git.layerRunOptions({
+	env: {
+		GIT_CONFIG_GLOBAL: "/dev/null",
+		GIT_CONFIG_SYSTEM: "/dev/null",
+		GIT_CONFIG_NOSYSTEM: "1",
+		HOME: NO_GIT_HOME,
+		XDG_CONFIG_HOME: NO_GIT_HOME,
+	},
+});
+
+/**
+ * The platform of a test that runs real git: the project is a real repository the test made, and git reads none of the
+ * user's configuration ({@link ISOLATED_GIT}).
+ */
+export const realGitPlatform: typeof foldersPlatform = Layer.mergeAll(Git.layer, ISOLATED_GIT, GitHistory.layer).pipe(
 	Layer.provideMerge(Layer.mergeAll(testEnv, TestPlatform)),
 );
 

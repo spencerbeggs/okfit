@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { assert, describe, it } from "@effect/vitest";
 import { Git, LsFilesEntry } from "@effected/git";
@@ -866,5 +867,64 @@ describe("a context kept on the edit tier", () => {
 				assert.include(codes, "reference-local-only");
 			}),
 		).pipe(Effect.provide(platformOver())),
+	);
+});
+
+describe("planMigration of a folder bundle", () => {
+	// The bundle declares no `okf_version`, so it reads as older than the target.
+	const OLDER_TREE = {
+		"okfit.toml": '[bundle]\npath = "okf"\nprofile = "none"\n',
+		"okf/index.md": "# Index\n\n- [A](a.md)\n",
+		"okf/a.md": note(),
+	};
+
+	it.effect("follows the engine's migrationTarget, and is None without one", () =>
+		withDir("okfit-fv-", (dir) =>
+			Effect.gen(function* () {
+				yield* writeTree(dir, OLDER_TREE);
+				const okf = join(dir, "okf");
+				const targeted = yield* makeForFolders({ untracked: false, migrationTarget: "0.3" });
+				yield* addAndValidateAll(targeted, dir);
+				const plan = Option.getOrThrow(yield* targeted.planMigration(okf, { now: NOW }));
+				assert.deepStrictEqual(
+					plan.edits.map((edit) => edit.path),
+					["index.md"],
+				);
+				// Control: the same folder under an engine with no target plans nothing.
+				const untargeted = yield* build();
+				yield* addAndValidateAll(untargeted, dir);
+				assert.isTrue(Option.isNone(yield* untargeted.planMigration(okf, { now: NOW })));
+				// A root no folder reaches and no pin names has no inputs, so nothing to plan either.
+				assert.isTrue(Option.isNone(yield* targeted.planMigration(join(dir, "elsewhere"), { now: NOW })));
+			}),
+		).pipe(Effect.provide(platformOver())),
+	);
+});
+
+describe("the real git platform", () => {
+	it.effect("reads none of the user's git configuration", () =>
+		withDir("okfit-fv-iso-", (dir) =>
+			Effect.gen(function* () {
+				initRepo(dir);
+				const global = join(dir, "global.gitconfig");
+				yield* writeTree(dir, { "global.gitconfig": "[okfit]\n\tprobe = leaked\n" });
+				const git = yield* Git;
+				const read = () => git.configGet(dir, "okfit.probe");
+				// Control: a global config that git is pointed at is read by a plain `git config`.
+				const previous = process.env.GIT_CONFIG_GLOBAL;
+				process.env.GIT_CONFIG_GLOBAL = global;
+				try {
+					assert.deepStrictEqual(
+						execFileSync("git", ["config", "okfit.probe"], { cwd: dir }).toString().trim(),
+						"leaked",
+					);
+					// The layer's own run options override the process environment the command inherits.
+					assert.isTrue(Option.isNone(yield* read()));
+				} finally {
+					if (previous === undefined) delete process.env.GIT_CONFIG_GLOBAL;
+					else process.env.GIT_CONFIG_GLOBAL = previous;
+				}
+			}),
+		).pipe(Effect.provide(realGitPlatform)),
 	);
 });

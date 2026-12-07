@@ -2,7 +2,7 @@ import { assert, describe, it } from "@effect/vitest";
 import { MemoryFileSystem } from "@effected/memfs";
 import { SpanCapture } from "@effected/plugin/testing";
 import { Bundle } from "@okfit/core";
-import { Cause, Effect, Exit, Fiber, FileSystem, Graph, Option, Scheduler } from "effect";
+import { Cause, Deferred, Effect, Exit, Fiber, FileSystem, Graph, Option, Scheduler } from "effect";
 import { make as makeEngine } from "../../src/engine/Engine.js";
 import type { EngineChange, EngineEvent } from "../../src/engine/events.js";
 import type { ReferenceContext } from "../../src/validate/references.js";
@@ -15,6 +15,7 @@ import {
 	directDiagnostics,
 	enginePlatform,
 	eventOf,
+	heldRealPath,
 	inputsAt,
 	pinned,
 	slowRealPath,
@@ -234,6 +235,8 @@ describe("the engine's bundle layer", () => {
 				yield* Fiber.join(edit);
 				const outcome = yield* engine.dispatch(eventOf([], { validate: [ROOT] }));
 				const bundle = validatedOf(outcome.bundles.get(ROOT)).bundle;
+				// Non-vacuity: every file has a source to read the writer from.
+				for (const file of FILES) assert.isDefined(sourceOf(bundle, file), file);
 				const writers = FILES.map((file) => ((sourceOf(bundle, file) ?? "").includes("mixed") ? "mixed" : "edit"));
 				// Non-vacuity: the files have a writer each, and it is one of the two.
 				assert.strictEqual(writers.length, 3);
@@ -242,25 +245,28 @@ describe("the engine's bundle layer", () => {
 		});
 
 		it.effect("a document change does not wait for a step in flight, and a validation does", () => {
-			const { faults, probe } = slowRealPath(ROOT, 400);
+			const { faults, probe, arrived, release } = heldRealPath(ROOT);
 			return Effect.gen(function* () {
 				const engine = yield* make();
 				const stepping = yield* Effect.forkChild(engine.dispatch(eventOf([pinned(inputsAt())], { validate: [ROOT] })));
-				// Bounded: the step is in flight once the probe sees its call.
-				for (let turn = 0; turn < 10_000 && probe.current === 0; turn++) yield* Effect.yieldNow;
+				// The step is in flight once it is held at the gate.
+				yield* Deferred.await(arrived);
 				assert.strictEqual(probe.current, 1);
 				const buffered = yield* engine.dispatch(
 					eventOf([{ _tag: "DocumentOpened", path: `${ROOT}/a.md`, text: moduleConcept("A") }], { validate: "none" }),
 				);
-				// Non-vacuity: the step was still in flight when the edit returned.
+				// Non-vacuity: the step was still held when the edit returned.
 				assert.strictEqual(probe.current, 1);
+				assert.isFalse(yield* Deferred.isDone(release));
 				assert.strictEqual(buffered.bundles.size, 0);
 				const waiting = yield* Effect.forkChild(engine.dispatch(eventOf([], { validate: [ROOT] })));
+				yield* Deferred.succeed(release, undefined);
 				const outcomes = [yield* Fiber.join(stepping), yield* Fiber.join(waiting)];
 				assert.deepStrictEqual(
 					outcomes.map((outcome) => outcome.sequence),
 					[1, 3],
 				);
+				// The waiting validation began its own load only after the held one ended.
 				assert.strictEqual(probe.max, 1);
 			}).pipe(Effect.provide(enginePlatform(SEED, { faults })));
 		});

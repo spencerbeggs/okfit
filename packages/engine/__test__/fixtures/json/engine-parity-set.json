@@ -80,7 +80,7 @@
 	"summary": {
 		"conformance_errors": 0,
 		"lint_errors": 1,
-		"lint_warnings": 4,
+		"lint_warnings": 5,
 		"lint_info": 0,
 		"profile_errors": 0,
 		"migration_findings": 0,
@@ -115,6 +115,14 @@
 			"severity": "error",
 			"message": "malformed config <root>/cc/bad/okfit.toml: toml parse failed",
 			"bundle": "bad"
+		},
+		{
+			"source": "core.lint",
+			"file": "<root>/cc/bb/okfit.toml",
+			"code": "config-misplaced-key",
+			"severity": "warning",
+			"message": "\"repo\" in <root>/cc/bb/okfit.toml is ignored; it belongs in the consumer's config (the project's okfit.toml)",
+			"bundle": "bb"
 		},
 		{
 			"source": "core.lint",

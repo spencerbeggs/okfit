@@ -3,6 +3,9 @@ import { assert, describe, it } from "@effect/vitest";
 import { Deferred, Effect, Fiber, Option } from "effect";
 import type { BundleSet } from "../../src/config/set.js";
 import {
+	BELL_DIR,
+	BELL_PROJECT_WITH_CHECKOUT,
+	BELL_TREE,
 	BROKEN,
 	COLLIDING,
 	COLLIDING_TREE,
@@ -290,4 +293,29 @@ describe("a resolution that does not finish leaves the record and the next event
 			}),
 		).pipe(Effect.provide(unreadableFolders(blocked)));
 	});
+});
+
+describe("the message of a rejection quotes another repository's directory names", () => {
+	it.effect("the project file's rejection carries a control character from a directory inside a checkout", () =>
+		withDir("okfit-staging-", (dir) =>
+			Effect.gen(function* () {
+				const project = join(dir, "okfit.toml");
+				yield* writeTree(dir, BELL_TREE);
+				const engine = yield* build();
+				yield* send(engine, [added(folderAt(dir))]);
+				assert.deepStrictEqual(names(resolvedOf(yield* engine.folder(dir)).set), ["own"]);
+
+				// The project file now declares the checkout, whose discovery nests one bundle in another.
+				yield* writeTree(dir, { "okfit.toml": BELL_PROJECT_WITH_CHECKOUT });
+				const outcome = yield* send(engine, [changed(project)]);
+				assert.deepStrictEqual(outcome.rejected, [project]);
+				const rejection = Option.getOrThrow((yield* sourceAt(engine, project))?.rejection ?? Option.none());
+				// Non-vacuity: the set is the nested one (a rejection for another reason would not name a path).
+				assert.include(rejection.message, "bundles may not be nested");
+				// The premise of the docs: the project's own file carries text that is another repository's.
+				assert.include(rejection.message, BELL_DIR);
+				assert.include(rejection.message, "\u0007");
+			}),
+		).pipe(Effect.provide(foldersPlatform)),
+	);
 });

@@ -842,6 +842,10 @@ describe("the engine's folders when a resolution fails or the files disagree", (
 					const failed = failedOf(yield* fresh.folder(dir));
 					// The kit's config discovery wraps the failed read.
 					assert.strictEqual(failed.error._tag, "ConfigFileReadError");
+					// The cause is the read's own `PlatformError`: the refusal is kept, not flattened to a message.
+					const cause = Reflect.get(failed.error, "cause");
+					assert.strictEqual(Reflect.get(Object(cause), "_tag"), "PlatformError");
+					assert.strictEqual(Reflect.get(Object(Reflect.get(Object(cause), "reason")), "_tag"), "PermissionDenied");
 				}),
 			).pipe(Effect.provide(unreadableFolders(blocked)));
 		},
