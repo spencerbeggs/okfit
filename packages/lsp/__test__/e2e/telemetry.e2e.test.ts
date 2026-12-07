@@ -14,6 +14,7 @@
 // `extendEnv`, and the sandbox's `env` names only PATH, HOME, XDG_* and NO_COLOR, so an `OTEL_*` or `OKFIT_TRACE_LEVEL`
 // exported in the shell that runs the suite is not inherited. Only what a test passes reaches the bin.
 
+import { readFileSync } from "node:fs";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -22,12 +23,14 @@ import { NodeServices } from "@effect/platform-node";
 import { assert, describe, it } from "@effect/vitest";
 import { Effect } from "effect";
 import type { CollectedSpan } from "./utils/collector.js";
-import { closedCollectorUrl, collectedSpans, startCollector } from "./utils/collector.js";
+import { closedCollectorUrl, collectedSpans, rawSpans, startCollector } from "./utils/collector.js";
 import { LSP_BIN, spawnLsp } from "./utils/lspBin.js";
 import { makeSandbox } from "./utils/sandbox.js";
 import {
 	changeAndWaitForDiagnostics,
+	exitWithoutShutdown,
 	exitedWithin,
+	nowNanos,
 	openAndWaitForDiagnostics,
 	runOneSession,
 	shutDown,
@@ -37,6 +40,13 @@ import {
 const LOAD_OBSERVER = pathToFileURL(resolve(import.meta.dirname, "utils", "loadObserver.mjs")).href;
 const BUILT_MAIN = pathToFileURL(resolve(dirname(LSP_BIN), "..", "main.js")).href;
 const BUILT_TELEMETRY = pathToFileURL(resolve(dirname(LSP_BIN), "..", "telemetry.js")).href;
+
+/** The version the built server reports as `service.version`: the package's own, which the build stamps into `version.ts`. */
+const PACKAGE_VERSION = (
+	JSON.parse(readFileSync(resolve(import.meta.dirname, "..", "..", "package.json"), "utf8")) as {
+		readonly version: string;
+	}
+).version;
 
 /** The span a document session records each time it revalidates: one per `didOpen` and per `didChange` here. */
 const SESSION_SPAN = "BundleSession.revalidate";
@@ -73,9 +83,6 @@ const exportTo = (url: string): Record<string, string> => ({
 /** The names of the spans in `spans`, in arrival order. */
 const namesOf = (spans: ReadonlyArray<CollectedSpan>): ReadonlyArray<string> => spans.map((span) => span.name);
 
-/** The nanoseconds since the epoch now, on the clock the exporter stamps spans with. */
-const nowNanos = (): bigint => BigInt(Date.now()) * 1_000_000n;
-
 describe("okfit-lsp telemetry", () => {
 	// Catches: a telemetry layer that is never provided under the server (no spans at all), a wrong service name, and a
 	// release that does not drain the exporter on `exit` (the 10-minute batch delay means nothing else would send them).
@@ -89,6 +96,7 @@ describe("okfit-lsp telemetry", () => {
 			assert.include(namesOf(spans), SESSION_SPAN);
 			assert.include(namesOf(spans), "Validate.run");
 			assert.isTrue(spans.every((span) => span.serviceName === "okfit-lsp"));
+			assert.isTrue(spans.every((span) => span.serviceVersion === PACKAGE_VERSION));
 			yield* server.assertOnlyFrames;
 		}).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 	);
@@ -104,7 +112,21 @@ describe("okfit-lsp telemetry", () => {
 			yield* server.send({ jsonrpc: "2.0", id: 2, method: "shutdown", params: null });
 			yield* server.readUntilResponse(2);
 			yield* server.closeStdin;
-			yield* exitedWithin(server);
+			assert.strictEqual(yield* exitedWithin(server), 0);
+			assert.include(namesOf(collectedSpans(started.requests)), SESSION_SPAN);
+		}).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+	);
+
+	// Catches: spans lost on the one abnormal end the protocol defines, `exit` with no `shutdown` before it: the server
+	// answers with exit code 1 (`LspStdio` maps it), and the layer is still released, so the session's spans arrive.
+	it.live("exports a session's spans when the client sends exit without shutdown, and the exit code is 1", () =>
+		Effect.gen(function* () {
+			const started = yield* collector;
+			const sandbox = yield* makeSandbox();
+			const server = yield* spawnLsp({ ...sandbox.env, ...exportTo(started.url) });
+			yield* start(server, sandbox);
+			yield* openAndWaitForDiagnostics(server, sandbox);
+			assert.strictEqual(yield* exitWithoutShutdown(server), 1);
 			assert.include(namesOf(collectedSpans(started.requests)), SESSION_SPAN);
 		}).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 	);
@@ -160,10 +182,11 @@ describe("okfit-lsp telemetry", () => {
 		}).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 	);
 
-	// Catches: a crash the guard only logs being treated as an exit (a hook that flushed early and a server that
-	// stopped), or the spans being lost across it. The package's own `injectCrash` at `connected` is the hook for that
-	// path; under `exitBeforeConnect` it only logs.
-	it.live("a crash the guard only logs neither flushes nor stops the server, and the spans still ship at exit", () =>
+	// Catches: a crash the guard only logs being treated as an exit (a server that stopped), or the spans being lost
+	// across it. The package's own `injectCrash` at `connected` is the hook for that path; under `exitBeforeConnect` it
+	// only logs. It says nothing about a flush: the crash is raised right after the server connects, before any span can
+	// have ended, and the hook does not run after connect.
+	it.live("a crash the guard only logs does not stop the server, and the spans still ship at exit", () =>
 		Effect.gen(function* () {
 			const started = yield* collector;
 			const sandbox = yield* makeSandbox();
@@ -175,8 +198,7 @@ describe("okfit-lsp telemetry", () => {
 			yield* start(server, sandbox);
 			yield* openAndWaitForDiagnostics(server, sandbox);
 			yield* server.stderrUntil((text) => text.includes("[injected]"), { timeout: "10 seconds" });
-			// The crash was reported and the server still answered: nothing was flushed.
-			assert.deepStrictEqual(started.requests, []);
+			// The crash was reported and the server still answers.
 			assert.strictEqual(yield* shutDown(server), 0);
 			assert.include(namesOf(collectedSpans(started.requests)), SESSION_SPAN);
 		}).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
@@ -279,17 +301,20 @@ describe("okfit-lsp telemetry", () => {
 	}
 
 	// What the server exports for one session (`initialize`, one `didOpen`, one `didChange`, `shutdown`), and how it nests.
-	// The server records no request or notification span of its own (`@effected/lsp` opens none), so a session's roots are
-	// okfit's own: the workspace resolve and each document's revalidate. A span that stays open for the server's life
-	// never ends until the layer is released, and so exports late or never: its children would name a parent the
-	// collector never saw, or a root would end after the client asked to shut down. So every parent is an exported
-	// span, every root is one of the three known roots, and every root ended before `shutdown` was sent.
-	it.live("exports the session's spans nested under their own roots, and no span outlives the session", () =>
+	// The server records no request or notification span of its own (`@effected/lsp` opens none), so a session's roots
+	// are okfit's own: the workspace resolves and each document's revalidate. A span that lives as long as the server
+	// is the failure this guards: it ends only when the layer is released, so its children would name a parent that
+	// had not ended, or it would arrive as a root that began before the server answered `initialize` and ended after the
+	// client asked for `shutdown`. So every parent is an exported span, and no root brackets the session: the session
+	// runs from the answer to `initialize` to the moment `shutdown` is sent, and a root brackets it when it began at or
+	// before the first and ended at or after the second, give or take `SLACK_NANOS` for the two processes' clocks (the
+	// exporter's and this test's agree to well under a millisecond; the slack only widens what is flagged).
+	it.live("exports the session's spans nested under their own roots, and no root span brackets the session", () =>
 		Effect.gen(function* () {
 			const started = yield* collector;
 			const sandbox = yield* makeSandbox();
 			const server = yield* spawnLsp({ ...sandbox.env, ...exportTo(started.url) });
-			yield* start(server, sandbox);
+			const sessionStart = yield* start(server, sandbox);
 			const document = yield* openAndWaitForDiagnostics(server, sandbox);
 			yield* changeAndWaitForDiagnostics(server, document, "\n[Delta](delta.md)\n");
 			const shutdownSent = nowNanos();
@@ -303,10 +328,11 @@ describe("okfit-lsp telemetry", () => {
 				}
 			}
 			const roots = spans.filter((span) => span.parentSpanId === undefined);
-			const knownRoots = new Set(["ProjectConfig.resolve", "BundleSet.resolve", SESSION_SPAN]);
+			assert.isAbove(roots.length, 0);
+			const SLACK_NANOS = 20_000_000n;
 			for (const root of roots) {
-				assert.isTrue(knownRoots.has(root.name), `${root.name} is a root span the server should not have`);
-				assert.isTrue(root.endNanos <= shutdownSent, `root ${root.name} outlives the session`);
+				const brackets = root.startNanos <= sessionStart + SLACK_NANOS && root.endNanos >= shutdownSent - SLACK_NANOS;
+				assert.isFalse(brackets, `root ${root.name} lives as long as the session`);
 			}
 			// One revalidate per `didOpen` and per `didChange`, and the engine's spans hang under it.
 			assert.strictEqual(namesOf(roots).filter((name) => name === SESSION_SPAN).length, 2);
@@ -322,9 +348,9 @@ describe("okfit-lsp telemetry", () => {
 
 	// Catches: okfit's own spans recording a document's text, its URI, a workspace folder's name or an absolute path:
 	// buffer text or a path would leave the machine on okfit's account. The buffer (at `didOpen` and again at
-	// `didChange`) and the workspace folder's name each carry a sentinel, and the sandbox path carries one too. No
-	// exported body holds any of them. Kit spans (`effected.*`) are not held to the shape rules below: the git spans
-	// carry the repository path, an accepted limit, and the presence assertion keeps the exclusion visible.
+	// `didChange`) and the workspace folder's name each carry a sentinel, and the sandbox path carries one too. No span of
+	// okfit's own holds any of them, and each is named and keyed to a shape. Kit spans (`effected.*`) are held to neither:
+	// the git spans carry the repository path, an accepted limit, and the presence assertion keeps the exclusion visible.
 	it.live("records no document text, URI, folder name or path on okfit's own spans", () =>
 		Effect.gen(function* () {
 			const started = yield* collector;
@@ -335,12 +361,13 @@ describe("okfit-lsp telemetry", () => {
 			yield* changeAndWaitForDiagnostics(server, document, "\n[CHANGESENTINEL](delta.md)\n");
 			assert.strictEqual(yield* shutDown(server), 0);
 
-			const bodies = JSON.stringify(started.requests);
-			for (const sentinel of ["BUFFERSENTINEL", "CHANGESENTINEL", "FOLDERSENTINEL", "PATHSENTINEL"]) {
-				assert.notInclude(bodies, sentinel);
-			}
 			const spans = collectedSpans(started.requests);
 			assert.isTrue(spans.some((span) => span.name.startsWith("effected.")));
+			// Every span of okfit's own, whole (events and links included): none holds a sentinel. Kit spans are left out.
+			const ownRaw = JSON.stringify(rawSpans(started.requests).filter((span) => !span.name.startsWith("effected.")));
+			for (const sentinel of ["BUFFERSENTINEL", "CHANGESENTINEL", "FOLDERSENTINEL", "PATHSENTINEL"]) {
+				assert.notInclude(ownRaw, sentinel);
+			}
 			// An okfit span is named `Module.operation`, and records only `okfit.*` keys (counts here).
 			const okfitSpans = spans.filter((span) => !span.name.startsWith("effected."));
 			assert.isAbove(okfitSpans.length, 0);

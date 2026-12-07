@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
@@ -276,5 +276,20 @@ describe("@okfit/lsp telemetry boundaries", () => {
 		assert.match("guard.useBeforeExit(\n\ttelemetry.beforeExit\n);", REGISTRATION);
 		assert.notMatch("guard.useBeforeExit(other.beforeExit);", REGISTRATION);
 		assert.notMatch(SourceBoundary.stripComments("// guard.useBeforeExit(telemetry.beforeExit);"), REGISTRATION);
+	});
+});
+
+describe("@okfit/lsp e2e hermeticity", () => {
+	// The e2e spawn helpers hand the child an explicit `env` and nothing else, which is what keeps an `OTEL_*` or
+	// `OKFIT_TRACE_LEVEL` exported in a developer's shell out of every run. `extendEnv` would merge the parent's
+	// environment back in, so no e2e file may set it (comments, which explain the rule, are stripped first).
+	it("no e2e file sets extendEnv", () => {
+		const root = join(import.meta.dirname, "e2e");
+		const files = readdirSync(root, { recursive: true, encoding: "utf8" }).filter((file) => /\.(?:ts|mjs)$/.test(file));
+		assert.isAbove(files.length, 0);
+		for (const file of files) {
+			const code = SourceBoundary.stripComments(readFileSync(join(root, file), "utf8"));
+			assert.notMatch(code, /\bextendEnv\b/, `${file} sets extendEnv`);
+		}
 	});
 });

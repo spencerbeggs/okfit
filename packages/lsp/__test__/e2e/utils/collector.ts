@@ -25,6 +25,7 @@ export interface Collector {
 export interface CollectedSpan {
 	readonly name: string;
 	readonly serviceName: string | undefined;
+	readonly serviceVersion: string | undefined;
 	/** Every attribute, its value as the OTLP value object's one populated field. */
 	readonly attributes: Readonly<Record<string, unknown>>;
 	/** The OTLP status code: `1` ok, `2` error, `0` or absent unset. */
@@ -129,11 +130,15 @@ export const collectedSpans = (requests: ReadonlyArray<CollectedRequest>): Reado
 			((request.body as OtlpTraces).resourceSpans ?? []).flatMap((resourceSpan) => {
 				const serviceName = resourceSpan.resource?.attributes?.find((attribute) => attribute.key === "service.name")
 					?.value?.stringValue;
+				const serviceVersion = resourceSpan.resource?.attributes?.find(
+					(attribute) => attribute.key === "service.version",
+				)?.value?.stringValue;
 				return (resourceSpan.scopeSpans ?? []).flatMap((scopeSpan) =>
 					(scopeSpan.spans ?? []).map(
 						(span): CollectedSpan => ({
 							name: span.name,
 							serviceName: typeof serviceName === "string" ? serviceName : undefined,
+							serviceVersion: typeof serviceVersion === "string" ? serviceVersion : undefined,
 							attributes: Object.fromEntries((span.attributes ?? []).map((a) => [a.key, attributeValue(a.value)])),
 							statusCode: span.status?.code ?? 0,
 							spanId: span.spanId,
@@ -144,4 +149,17 @@ export const collectedSpans = (requests: ReadonlyArray<CollectedRequest>): Reado
 					),
 				);
 			}),
+		);
+
+/**
+ * Every span in the `/v1/traces` requests as the exporter sent it, name and all, before the reduction `collectedSpans`
+ * makes: a test that must see the whole span (events and links included) scans these.
+ */
+export const rawSpans = (requests: ReadonlyArray<CollectedRequest>): ReadonlyArray<{ readonly name: string }> =>
+	requests
+		.filter((request) => request.path.endsWith("/v1/traces"))
+		.flatMap((request) =>
+			((request.body as OtlpTraces).resourceSpans ?? []).flatMap((resourceSpan) =>
+				(resourceSpan.scopeSpans ?? []).flatMap((scopeSpan) => scopeSpan.spans ?? []),
+			),
 		);

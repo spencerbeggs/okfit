@@ -16,13 +16,20 @@ const OPENED_FILE = ["okf", "modules", "alpha.md"] as const;
 const WORKING_LINK = "See [Beta](beta.md).";
 const BROKEN_LINK = "See [Gamma](gamma.md).";
 
-/** A document the client has open: its URI, the buffer it last sent and the version it sent it as. */
+/** A document the client has open: its URI, the buffer it last sent, its version and how many diagnostics it holds. */
 export interface OpenDocument {
 	readonly file: string;
 	readonly uri: string;
 	readonly text: string;
 	readonly version: number;
+	readonly diagnostics: number;
 }
+
+/**
+ * Nanoseconds since the epoch now, to sub-millisecond resolution and on the clock the exporter stamps spans with
+ * (`performance.timeOrigin` plus `performance.now()`), so a span's time and a client's mark compare directly.
+ */
+export const nowNanos = (): bigint => BigInt(Math.round((performance.timeOrigin + performance.now()) * 1_000_000));
 
 /** The server's exit code, or a failure when it has not exited in ten seconds. */
 export const exitedWithin = (server: LspProcess) =>
@@ -30,12 +37,18 @@ export const exitedWithin = (server: LspProcess) =>
 		Effect.timeoutOrElse({ duration: "10 seconds", orElse: () => Effect.fail("did not exit" as const) }),
 	);
 
-/** Waits for the next `publishDiagnostics` for `uri`, and fails if none arrives. */
-const nextDiagnosticsFor = (server: LspProcess, uri: string) =>
+/**
+ * Waits for a `publishDiagnostics` for `uri` that `accept` takes (every one by default), and returns how many
+ * diagnostics it carried; fails if none arrives. The server publishes no document version, so a wait that must not end
+ * on a re-publish of the old set accepts only a changed count.
+ */
+const nextDiagnosticsFor = (server: LspProcess, uri: string, accept: (count: number) => boolean = () => true) =>
 	Effect.gen(function* () {
 		while (true) {
 			const frame = yield* server.nextMessage;
-			if (frame.method === "textDocument/publishDiagnostics" && (frame.params as { uri: string }).uri === uri) return;
+			if (frame.method !== "textDocument/publishDiagnostics") continue;
+			const params = frame.params as { readonly uri: string; readonly diagnostics: ReadonlyArray<unknown> };
+			if (params.uri === uri && accept(params.diagnostics.length)) return params.diagnostics.length;
 		}
 	}).pipe(Effect.timeoutOrElse({ duration: "10 seconds", orElse: () => Effect.fail("no diagnostics" as const) }));
 
@@ -47,7 +60,7 @@ const initializeParams = (cwd: string, folderName: string = DEFAULT_FOLDER_NAME)
 	workspaceFolders: [{ uri: LspUri.fromPath(cwd, URI_OPTIONS), name: folderName }],
 });
 
-/** `initialize` (answered) and `initialized`. */
+/** `initialize` (answered) and `initialized`. Returns the instant the answer was read, by {@link nowNanos}. */
 export const start = (server: LspProcess, sandbox: Sandbox, folderName: string = DEFAULT_FOLDER_NAME) =>
 	Effect.gen(function* () {
 		yield* server.send({
@@ -57,7 +70,9 @@ export const start = (server: LspProcess, sandbox: Sandbox, folderName: string =
 			params: initializeParams(sandbox.cwd, folderName),
 		});
 		yield* server.readUntilResponse(1);
+		const answered = nowNanos();
 		yield* server.send({ jsonrpc: "2.0", method: "initialized", params: {} });
+		return answered;
 	});
 
 /**
@@ -75,11 +90,14 @@ export const openAndWaitForDiagnostics = (server: LspProcess, sandbox: Sandbox, 
 			method: "textDocument/didOpen",
 			params: { textDocument: { uri, languageId: "markdown", version: 1, text } },
 		});
-		yield* nextDiagnosticsFor(server, uri);
-		return { file, uri, text, version: 1 } satisfies OpenDocument;
+		const diagnostics = yield* nextDiagnosticsFor(server, uri);
+		return { file, uri, text, version: 1, diagnostics } satisfies OpenDocument;
 	});
 
-/** Sends a full-text `didChange` that appends `trailer` to the buffer, and waits for the diagnostics it produces. */
+/**
+ * Sends a full-text `didChange` that appends `trailer` to the buffer, and waits for the diagnostics it produces: a
+ * publish for the document whose count differs from the one it held, so the trailer must change the count.
+ */
 export const changeAndWaitForDiagnostics = (server: LspProcess, document: OpenDocument, trailer: string) =>
 	Effect.gen(function* () {
 		const version = document.version + 1;
@@ -89,8 +107,8 @@ export const changeAndWaitForDiagnostics = (server: LspProcess, document: OpenDo
 			method: "textDocument/didChange",
 			params: { textDocument: { uri: document.uri, version }, contentChanges: [{ text }] },
 		});
-		yield* nextDiagnosticsFor(server, document.uri);
-		return { ...document, text, version } satisfies OpenDocument;
+		const diagnostics = yield* nextDiagnosticsFor(server, document.uri, (count) => count !== document.diagnostics);
+		return { ...document, text, version, diagnostics } satisfies OpenDocument;
 	});
 
 /** `shutdown`, then `exit`; the exit code. */
@@ -98,6 +116,13 @@ export const shutDown = (server: LspProcess) =>
 	Effect.gen(function* () {
 		yield* server.send({ jsonrpc: "2.0", id: 2, method: "shutdown", params: null });
 		yield* server.readUntilResponse(2);
+		yield* server.send({ jsonrpc: "2.0", method: "exit", params: null });
+		return yield* exitedWithin(server);
+	});
+
+/** `exit` with no `shutdown` before it; the exit code, which the protocol makes `1`. */
+export const exitWithoutShutdown = (server: LspProcess) =>
+	Effect.gen(function* () {
 		yield* server.send({ jsonrpc: "2.0", method: "exit", params: null });
 		return yield* exitedWithin(server);
 	});

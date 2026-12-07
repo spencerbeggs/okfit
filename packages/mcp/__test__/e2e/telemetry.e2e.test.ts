@@ -14,6 +14,7 @@
 // so an `OTEL_*` or `OKFIT_TRACE_LEVEL` exported in the shell that runs the suite is not inherited. Only what a test
 // passes reaches the bin.
 
+import { readFileSync } from "node:fs";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -32,6 +33,13 @@ const BOOT_CRASH = pathToFileURL(resolve(import.meta.dirname, "utils", "bootCras
 const LOAD_OBSERVER = pathToFileURL(resolve(import.meta.dirname, "utils", "loadObserver.mjs")).href;
 const BUILT_MAIN = pathToFileURL(resolve(dirname(MCP_BIN), "..", "main.js")).href;
 const BUILT_TELEMETRY = pathToFileURL(resolve(dirname(MCP_BIN), "..", "telemetry.js")).href;
+
+/** The version the built bin reports as `service.version`: the package's own, which the build stamps into `version.ts`. */
+const PACKAGE_VERSION = (
+	JSON.parse(readFileSync(resolve(import.meta.dirname, "..", "..", "package.json"), "utf8")) as {
+		readonly version: string;
+	}
+).version;
 
 /** The span core's `McpServer` opens for one tool call: the request span, wrapped around no handler of ours. */
 const TOOL_CALL_SPAN = "tools/call validate_bundle";
@@ -135,6 +143,7 @@ describe("okfit-mcp telemetry", () => {
 			assert.include(names, TOOL_CALL_SPAN);
 			assert.include(names, "Validate.run");
 			assert.isTrue(spans.every((span) => span.serviceName === "okfit-mcp"));
+			assert.isTrue(spans.every((span) => span.serviceVersion === PACKAGE_VERSION));
 		}).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 	);
 

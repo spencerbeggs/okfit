@@ -30,6 +30,13 @@ const PROFILES_FIXTURES = resolve(import.meta.dirname, "..", "..", "..", "profil
 const CLEAN_FIXTURE = join(PROFILES_FIXTURES, "software-project");
 const PROFILE_BAD_FIXTURE = join(PROFILES_FIXTURES, "bad", "no-project");
 
+/** The version the built bin reports as `service.version`: the package's own, which the build stamps into `version.ts`. */
+const PACKAGE_VERSION = (
+	JSON.parse(readFileSync(resolve(import.meta.dirname, "..", "..", "package.json"), "utf8")) as {
+		readonly version: string;
+	}
+).version;
+
 /** The exporter's periodic flush, ten minutes: far beyond any test, so the exit-time flush is the one under test. */
 const TEN_MINUTES_MS = "600000";
 
@@ -81,6 +88,7 @@ describe("okfit telemetry export", () => {
 				assert.include(names, "Okfit.run");
 				assert.include(names, "Validate.run");
 				assert.deepStrictEqual([...new Set(spans.map((span) => span.serviceName))], ["okfit"]);
+				assert.deepStrictEqual([...new Set(spans.map((span) => span.serviceVersion))], [PACKAGE_VERSION]);
 			}),
 		),
 	);
