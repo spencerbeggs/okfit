@@ -9,10 +9,10 @@ tags:
   - architecture
 generated:
   by: okfit/claude-code
-  at: 2026-12-07T22:14:27Z
+  at: 2026-12-07T22:50:55Z
 x-okfit-integrity:
   generated:
-    body: 74517dc975acf936
+    body: 58f8a964f0865fb1
   verified:
     by: human:spencer
     at: 2026-12-07T19:19:27Z
@@ -757,7 +757,8 @@ file:
 
 A bundle or checkout file that is rejected with no last good value answers the
 failed read, so the set resolver makes that bundle `invalid`. A project file
-with no last good value fails its folder instead. A file that changes while it
+with no last good value fails its folder instead, and so does a local file in a
+folder that has no set in force. A file that changes while it
 is decoded records nothing. A rejection carries its text, its message and, for
 a TOML syntax error, the parser's offset and length. Rejected project and local files render as
 `config-invalid` errors, a rejected bundle file as `bundle-config-invalid` at
@@ -814,7 +815,13 @@ is dropped and leaves no record. A failure that is not a rejection, such as a
 filesystem or read error or a missing config path, leaves a folder that had
 resolved as it was. A set that cannot exist with no new own text to reject, or
 a project file with no last good value, makes the folder `Failed`, and so does
-a second attempt that still fails with a set error.
+a second attempt that still fails with a set error. A folder with no set in
+force (none yet, or `Failed`) has nothing to fall back to for either own file: a
+local file with no last good value that does not decode fails the folder with its
+own `ConfigMalformedError`, and one whose text makes a set that cannot exist fails
+it with the set's `BundleSetConfigError`, with no retry without the file. A folder
+that is already resolved keeps its set and rejects the file, which then counts as
+absent.
 
 Accepted costs. When an own file and a checkout file are both new and only one
 is at fault, both are rejected and the folder runs on the last good values of

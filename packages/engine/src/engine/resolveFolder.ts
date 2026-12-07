@@ -135,7 +135,11 @@ const bad = (error: ConfigMalformedError): Decoded => ({ ok: false, error });
  *   record. A bundle file rejected for the set is marked so the next resolution that reaches it judges its text again.
  * - The retry fails again: the folder is `Failed`, and the bundle files first read in the retry are neither recorded nor
  *   rejected. (A known limit: a third attempt that rejected them could have kept the last good set.)
- * - First sight is unchanged: an own file with no last good value still fails its folder.
+ * - A folder with no resolved state (none yet, or `Failed`) has nothing to fall back to: when either own file (the
+ *   project file or its local override) is rejected with no last good value, the folder fails with that file's own
+ *   error, a `ConfigMalformedError` for a text that does not decode and the set's `BundleSetConfigError` for a text that
+ *   makes a set that cannot exist, with no retry without the file. A resolved folder keeps its set: the file is
+ *   rejected, and a local file that never had a good value counts as absent.
  *
  * A read that fails with anything else (a `PlatformError`) drops every staged bundle file.
  *
@@ -211,8 +215,12 @@ export const resolveFolder = (
 			}
 		};
 
+		/** Whether the folder has a set in force from before: only then are the last good values a fallback. */
+		const resolvedBefore = Option.isSome(prior.state) && prior.state.value._tag === "Resolved";
 		let projectVerdict: ProjectVerdict | undefined;
 		let localVerdict: Verdict | undefined;
+		/** The error of a local file that does not decode itself (not one the merged decode blames on the project file). */
+		let localFailure: ConfigMalformedError | undefined;
 		/** The record of the files read now: the bundle files are those of the one attempt whose set is in force, if any. */
 		const recordNow = (reads: ReadonlySet<string> = NO_READS): FolderRecord => ({
 			project: Option.fromNullishOr(projectVerdict?.path),
@@ -367,6 +375,7 @@ export const resolveFolder = (
 								text: examined.text,
 								tentative: false,
 							};
+							localFailure = failure;
 							rejectIfBad(localVerdict);
 						} else if (blamed === projectPath) {
 							// The merged decode blames the project file. A project file already rejected keeps its rejection; a
@@ -445,7 +454,16 @@ export const resolveFolder = (
 					return { resolved: config, set: yield* resolveBundleSetWith(config, reader), reads } satisfies Made;
 				});
 
-			const missing = projectFailure();
+			// The same for a local override that does not decode, in a folder that has no set to fall back to.
+			const localMissing = (): Option.Option<ConfigMalformedError> =>
+				!resolvedBefore &&
+				localFailure !== undefined &&
+				localVerdict !== undefined &&
+				Option.isNone(configFiles.lastGood(localVerdict.path))
+					? Option.some(localFailure)
+					: Option.none();
+
+			const missing = Option.orElse(projectFailure(), localMissing);
 			if (Option.isSome(missing)) return failed(missing.value);
 
 			// 3. The set the files in force describe.
@@ -494,6 +512,13 @@ export const resolveFolder = (
 			const demotedProject = changedFiles.some((verdict) => verdict.role === "project");
 			const fallback = projectFile(demotedProject);
 			if (demotedProject && Option.isNone(fallback)) return failedUnrecorded(error);
+			// A local override with no last good value, in a folder with no set in force, has nothing to retry without.
+			if (
+				!resolvedBefore &&
+				changedFiles.some((verdict) => verdict.role === "local" && Option.isNone(configFiles.lastGood(verdict.path)))
+			) {
+				return failedUnrecorded(error);
+			}
 			const secondReads = new Set<string>();
 			const second = yield* Effect.result(
 				attempt(fallback, localFile(changedFiles.some((verdict) => verdict.role === "local")), secondReads, candidates),
@@ -511,9 +536,8 @@ export const resolveFolder = (
 		const done = yield* Effect.result(body);
 		if (Result.isSuccess(done)) return { settled: Option.some(done.success), actions };
 		// 5. Not a rejection: a folder that was resolved stays as it was, one that was not fails with the error.
-		const stays = Option.isSome(prior.state) && prior.state.value._tag === "Resolved";
 		return {
-			settled: stays
+			settled: resolvedBefore
 				? Option.none()
 				: Option.some<SettledFolder>({
 						state: { _tag: "Failed", error: done.failure, site: siteOf(done.failure) },

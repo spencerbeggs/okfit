@@ -155,6 +155,104 @@ describe("the engine's folders", () => {
 		).pipe(Effect.provide(foldersPlatform)),
 	);
 
+	it.effect(
+		"a first resolution with a local file that does not decode fails the folder with the local file's error",
+		() =>
+			withDir("okfit-folders-", (dir) =>
+				Effect.gen(function* () {
+					const local = join(dir, "okfit.local.toml");
+					yield* writeTree(dir, { ...PROJECT_TREE, "okfit.local.toml": BROKEN });
+					const engine = yield* build();
+					const outcome = yield* send(engine, [added(folderAt(dir))]);
+					const failed = failedOf(yield* engine.folder(dir));
+					assert.strictEqual(outcome.folders.get(dir)?._tag, "Failed");
+					if (failed.error._tag !== "ConfigMalformedError")
+						return assert.fail(`expected ConfigMalformedError, got ${failed.error._tag}`);
+					assert.strictEqual(failed.error.path, local);
+					assert.strictEqual(Option.getOrThrow(failed.site).path, local);
+
+					const direct = yield* Effect.flip(
+						resolveProjectConfig(folderAt(dir).resolve).pipe(
+							provideConfig({ explicitConfigPath: Option.none(), discoveryCwd: dir }),
+						),
+					).pipe(Effect.provide(foldersPlatform));
+					assert.strictEqual(failed.error.message, direct.message);
+					// The file is rejected on record, so its diagnostic is not lost with the folder.
+					assert.isTrue(Option.isSome((yield* sourceAt(engine, local))?.rejection ?? Option.none()));
+				}),
+			).pipe(Effect.provide(foldersPlatform)),
+	);
+
+	it.effect("a first resolution with a local file the set cannot take fails the folder with the set's error", () =>
+		withDir("okfit-folders-", (dir) =>
+			Effect.gen(function* () {
+				yield* writeTree(dir, {
+					...COLLIDING_TREE,
+					"okfit.toml": '[bundle]\npath = "okf"\nname = "dup"\n',
+					"okfit.local.toml": '[bundles.dup]\npath = "other"\n',
+				});
+				const engine = yield* build();
+				const outcome = yield* send(engine, [added(folderAt(dir))]);
+				assert.strictEqual(outcome.folders.get(dir)?._tag, "Failed");
+				const failed = failedOf(yield* engine.folder(dir));
+				assert.strictEqual(failed.error._tag, "BundleSetConfigError");
+
+				const direct = yield* Effect.flip(
+					resolveProjectConfig(folderAt(dir).resolve).pipe(
+						Effect.flatMap(resolveBundleSet),
+						provideConfig({ explicitConfigPath: Option.none(), discoveryCwd: dir }),
+					),
+				).pipe(Effect.provide(foldersPlatform));
+				assert.strictEqual(failed.error.message, direct.message);
+			}),
+		).pipe(Effect.provide(foldersPlatform)),
+	);
+
+	it.effect(
+		"a folder first resolved over a project file already on record fails on a local file the set cannot take",
+		() =>
+			withDir("okfit-folders-", (dir) =>
+				Effect.gen(function* () {
+					const project = join(dir, "okfit.toml");
+					const other = join(dir, "other-folder");
+					yield* writeTree(dir, { ...COLLIDING_TREE, "okfit.toml": '[bundle]\npath = "okf"\nname = "dup"\n' });
+					const engine = yield* build();
+					// The project file is accepted by the first folder, so for the second it is not new: only the local file is.
+					yield* send(engine, [added(folderAt(dir))]);
+					yield* writeTree(dir, { "okfit.local.toml": '[bundles.dup]\npath = "other"\n' });
+					const outcome = yield* send(engine, [added(folderAt(other, { explicitConfigPath: Option.some(project) }))]);
+					assert.strictEqual(outcome.folders.get(other)?._tag, "Failed");
+					assert.strictEqual(failedOf(yield* engine.folder(other)).error._tag, "BundleSetConfigError");
+					// The first folder is untouched: nothing re-resolved it.
+					resolvedOf(yield* engine.folder(dir));
+				}),
+			).pipe(Effect.provide(foldersPlatform)),
+	);
+
+	for (const [label, local] of [
+		["does not decode", BROKEN],
+		["makes a set that cannot exist", '[bundles.dup]\npath = "other"\n'],
+	] as const) {
+		it.effect(`a resolved folder that gains a local file that ${label} keeps its set, and the file is rejected`, () =>
+			withDir("okfit-folders-", (dir) =>
+				Effect.gen(function* () {
+					const file = join(dir, "okfit.local.toml");
+					yield* writeTree(dir, { ...COLLIDING_TREE, "okfit.toml": '[bundle]\npath = "okf"\nname = "dup"\n' });
+					const engine = yield* build();
+					yield* send(engine, [added(folderAt(dir))]);
+					const before = resolvedOf(yield* engine.folder(dir));
+
+					yield* writeTree(dir, { "okfit.local.toml": local });
+					const outcome = yield* send(engine, [changed(file)]);
+					assert.deepStrictEqual(outcome.rejected, [file]);
+					// The very state object stays in force: the file that never had a good value counts as absent.
+					assert.strictEqual(resolvedOf(yield* engine.folder(dir)), before);
+					assert.isTrue(Option.isSome((yield* sourceAt(engine, file))?.rejection ?? Option.none()));
+				}),
+			).pipe(Effect.provide(foldersPlatform)),
+		);
+	}
+
 	it.effect("a TOML syntax error that moves is a new failure", () =>
 		withDir("okfit-folders-", (dir) =>
 			Effect.gen(function* () {

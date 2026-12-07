@@ -22,7 +22,7 @@ import { assert, describe, it } from "@effect/vitest";
 import { Effect } from "effect";
 import { PARITY_SET_FILES, PARITY_SET_LOCAL_FILE } from "../fixtures/engine/set.js";
 import { CLEAN_TREE, SINGLE_TREE } from "../fixtures/engine/single.js";
-import { COLLIDING, COLLIDING_TREE } from "../fixtures/folders.js";
+import { BROKEN, COLLIDING, COLLIDING_TREE } from "../fixtures/folders.js";
 import { realGitPlatform } from "../utils/folderValidate.js";
 import { withDir } from "../utils/git.js";
 import { engineReport, failureOf, referenceReport, seedRepo, withoutRoot } from "../utils/parity.js";
@@ -187,6 +187,43 @@ describe("the engine's validate report equals runSet's", () => {
 					assert.deepStrictEqual(mine, theirs);
 					assert.strictEqual(theirs.tag, "ConfigMalformedError");
 					assert.strictEqual(theirs.exitCode, 3);
+				}),
+			).pipe(Effect.provide(realGitPlatform)),
+		FIXTURE_TIMEOUT,
+	);
+
+	it.effect(
+		"with no previous state a malformed local file is today's failure",
+		() =>
+			withDir("okfit-parity-local-malformed-", (dir) =>
+				Effect.gen(function* () {
+					yield* writeTree(dir, { ...CLEAN_TREE, "okfit.local.toml": BROKEN });
+					const mine = failureOf(yield* Effect.flip(engineReport(dir, { now: NOW })));
+					const theirs = failureOf(yield* Effect.flip(referenceReport(dir, { now: NOW })));
+					assert.deepStrictEqual(mine, theirs);
+					assert.strictEqual(theirs.tag, "ConfigMalformedError");
+					assert.include(String(theirs.message), "okfit.local.toml");
+					assert.strictEqual(theirs.exitCode, 3);
+				}),
+			).pipe(Effect.provide(realGitPlatform)),
+		FIXTURE_TIMEOUT,
+	);
+
+	it.effect(
+		"with no previous state a local file that makes a set that cannot exist is today's failure",
+		() =>
+			withDir("okfit-parity-local-collide-", (dir) =>
+				Effect.gen(function* () {
+					yield* writeTree(dir, {
+						...COLLIDING_TREE,
+						"okfit.toml": '[bundle]\npath = "okf"\nname = "dup"\n',
+						"okfit.local.toml": '[bundles.dup]\npath = "other"\n',
+					});
+					const mine = failureOf(yield* Effect.flip(engineReport(dir, { now: NOW })));
+					const theirs = failureOf(yield* Effect.flip(referenceReport(dir, { now: NOW })));
+					assert.deepStrictEqual(mine, theirs);
+					assert.strictEqual(theirs.tag, "BundleSetConfigError");
+					assert.strictEqual(theirs.exitCode, 64);
 				}),
 			).pipe(Effect.provide(realGitPlatform)),
 		FIXTURE_TIMEOUT,
