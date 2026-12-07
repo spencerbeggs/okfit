@@ -289,15 +289,32 @@ const fileExists = (fs: FileSystem.FileSystem, target: string) => fs.exists(targ
 const NAME_RULE =
 	"a bundle name is a lower-case letter then lower-case letters, digits or hyphens, 2 to 32 characters, and not a URL scheme such as http or file";
 
-type ConfigRead =
+/**
+ * What reading one config file of the set answered: the decoded config, or the message naming the file that did not
+ * decode or validate, with the error it caught.
+ *
+ * @internal
+ */
+export type ConfigRead =
 	| { readonly ok: true; readonly config: OkfitConfig }
-	| { readonly ok: false; readonly message: string };
+	| { readonly ok: false; readonly message: string; readonly cause: unknown };
+
+/**
+ * Reads and decodes one config file of the set: a checkout's root `okfit.toml`, or a bundle's governing one.
+ *
+ * @internal
+ */
+export type ConfigReader = (
+	file: string,
+) => Effect.Effect<ConfigRead, PlatformError.PlatformError, FileSystem.FileSystem>;
 
 /**
  * Reads a config file. A file that does not decode or validate is `ok: false` with the message naming it; a
  * filesystem failure (not NotFound, which callers have excluded) propagates as a `PlatformError`.
+ *
+ * @internal
  */
-const readConfigFile = (file: string): Effect.Effect<ConfigRead, PlatformError.PlatformError, FileSystem.FileSystem> =>
+export const readConfigFile: ConfigReader = (file) =>
 	OkfitConfig.read(file).pipe(
 		Effect.map((config): ConfigRead => ({ ok: true, config })),
 		Effect.catch((error) =>
@@ -309,6 +326,7 @@ const readConfigFile = (file: string): Effect.Effect<ConfigRead, PlatformError.P
 							path: file,
 							cause: error,
 						}).message,
+						cause: error,
 					}),
 		),
 	);
@@ -513,6 +531,7 @@ const escapeIssue = (
  * never read. A bundle no checkout contains keeps the trusted read: its links are the consumer's.
  */
 const readGoverning = (
+	read: ConfigReader,
 	root: string,
 	real: string,
 	options: {
@@ -564,7 +583,7 @@ const readGoverning = (
 		}
 		const fetched = yield* Effect.result(
 			Effect.flatMap(fileExists(fs, file), (exists) =>
-				exists ? Effect.map(readConfigFile(file), Option.some) : Effect.succeed(Option.none<ConfigRead>()),
+				exists ? Effect.map(read(file), Option.some) : Effect.succeed(Option.none<ConfigRead>()),
 			),
 		);
 		if (fetched._tag === "Failure") {
@@ -572,16 +591,16 @@ const readGoverning = (
 			return unreadable("okfit.toml", file);
 		}
 		if (Option.isNone(fetched.success)) return absent;
-		const read = fetched.success.value;
-		if (!read.ok) {
+		const answer = fetched.success.value;
+		if (!answer.ok) {
 			return {
 				...absent,
 				state: "invalid",
 				configPath: file,
-				issues: severityIssue(defaults.config, "bundle-config-invalid", file, read.message),
+				issues: severityIssue(defaults.config, "bundle-config-invalid", file, answer.message),
 			};
 		}
-		const parsed = read.config;
+		const parsed = answer.config;
 		const own = Struct.omit(
 			parsed,
 			MISPLACED_KEYS.map(([key]) => key),
@@ -1035,10 +1054,27 @@ export const placePaths = (input: {
  * leaves is `invalid` and nothing under its target is touched; a bundle's access is the narrowest of its entry's and
  * every declared checkout containing it.
  *
+ * It is {@link resolveBundleSetWith} over {@link readConfigFile}.
+ *
  * @public
  */
 export const resolveBundleSet = (
 	resolved: ResolvedProjectConfig,
+): Effect.Effect<
+	BundleSet,
+	BundleSetConfigError | PlatformError.PlatformError,
+	FileSystem.FileSystem | Path.Path | Git
+> => resolveBundleSetWith(resolved, readConfigFile);
+
+/**
+ * {@link resolveBundleSet} with the reading of every config file of the set (a checkout's root `okfit.toml`, a bundle's
+ * governing one) handed to `read`, so a caller that already holds a decoded file can answer for it.
+ *
+ * @internal
+ */
+export const resolveBundleSetWith = (
+	resolved: ResolvedProjectConfig,
+	read: ConfigReader,
 ): Effect.Effect<
 	BundleSet,
 	BundleSetConfigError | PlatformError.PlatformError,
@@ -1162,9 +1198,7 @@ export const resolveBundleSet = (
 			} else if (rootPlaced?._tag === "resolved") {
 				const rootRead = yield* Effect.result(
 					Effect.flatMap(fileExists(fs, rootConfigFile), (exists) =>
-						exists
-							? Effect.map(readConfigFile(rootConfigFile), Option.some)
-							: Effect.succeed(Option.none<ConfigRead>()),
+						exists ? Effect.map(read(rootConfigFile), Option.some) : Effect.succeed(Option.none<ConfigRead>()),
 					),
 				);
 				const rootConfig: ConfigRead | undefined =
@@ -1363,10 +1397,10 @@ export const resolveBundleSet = (
 							issues: Option.isSome(draft.blocked) ? draft.blocked.value.issues : [],
 						}
 					: innermost === undefined
-						? yield* readGoverning(draft.root, draft.real.value, { issueConfig: consumerConfig })
+						? yield* readGoverning(read, draft.root, draft.real.value, { issueConfig: consumerConfig })
 						: // A read the checkout makes fail (an unreadable directory or config) cannot be judged: the bundle is
 							// invalid with the finding and the rest of the set goes on.
-							yield* readGoverning(draft.root, draft.real.value, {
+							yield* readGoverning(read, draft.root, draft.real.value, {
 								issueConfig: consumerConfig,
 								untrusted: { checkout: innermost, bundle: draft.name, checkouts: known },
 							}).pipe(

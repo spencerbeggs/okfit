@@ -38,8 +38,11 @@ src/
                               when `preferOwn`, else the only present one), or why none can be chosen (Unknown, NotPresent,
                               Ambiguous, None); the MCP server maps it to refusals as data
     resolve.ts             -- resolveProjectConfig, DEFAULT_PROFILE_NAME
-                              (and mergeWithProfile, `@internal`: DEFAULTS < profile < file, shared with set.ts)
-    set.ts                 -- resolveBundleSet, selectBundles, describesOwnBundle (pure: does the config, local overlay
+                              (and mergeWithProfile, `@internal`: DEFAULTS < profile < file, shared with set.ts; resolveProjectConfig
+                              is `readProjectConfigFile`, then `readLocalConfigFile` when `projectFilePathOf` names a file and
+                              `noLocal` is not set, then `resolveProjectConfigFrom`, which reads no file; all `@internal`)
+    set.ts                 -- resolveBundleSet (`resolveBundleSetWith(resolved, readConfigFile)`; `@internal` `ConfigReader`/`ConfigRead`
+                              answer for every config file of the set), selectBundles, describesOwnBundle (pure: does the config, local overlay
                               included, describe a `[bundle]` bundle of its own; the language server gates on it), BundleSet/BundleEntry/CheckoutEntry/ReferenceRoot,
                               BundleSetConfigError, UnknownBundleError: one resolved config as the bundles and checkouts it
                               describes, each bundle with its own governing okfit.toml (profile, lint, references), project
