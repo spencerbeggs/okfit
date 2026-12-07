@@ -54,12 +54,44 @@ export interface ProjectSet {
 const namedOf = (project: ProjectSet): BundleEntry | undefined => (project.named ? project.selected[0] : undefined);
 
 /**
- * The one path every command takes to its bundles: resolve the config (`--no-local` skips the local file), resolve the
- * bundle set it describes, and select with `--bundle`.
+ * Selects from a resolved `set` what `--bundle` names, and builds the {@link ProjectSet} every command takes from there.
  *
  * @remarks
  * A project whose only bundle is its own `[bundle]` and whose root is missing keeps today's failure (the load error
  * naming the root) instead of becoming a "not mounted" note: nothing declared a set, so nothing is optional.
+ * {@link resolveSet} is this after the CLI's own resolution; a command that gets its set from the engine's folder
+ * recipe calls this with what the recipe resolved.
+ *
+ * @internal
+ */
+export const selectSet = (
+	resolved: ResolvedProjectConfig,
+	set: BundleSet,
+	input: {
+		readonly bundle: Option.Option<string>;
+		/** Fail as a single-bundle project always did when its only bundle's root is missing (default). `context` reads no bundle and passes `false`. */
+		readonly requireRoot?: boolean;
+	},
+) =>
+	Effect.gen(function* () {
+		const selected = yield* selectBundles(set, input.bundle);
+		const own = set.own;
+		const only = selected[0];
+		if (
+			input.requireRoot !== false &&
+			set.bundles.length === 1 &&
+			only !== undefined &&
+			only.state === "not-mounted" &&
+			Option.isSome(own)
+		) {
+			yield* Bundle.load({ root: only.root });
+		}
+		return { resolved, set, selected, named: Option.isSome(input.bundle), own } satisfies ProjectSet;
+	});
+
+/**
+ * The one path every command takes to its bundles: resolve the config (`--no-local` skips the local file), resolve the
+ * bundle set it describes, and select with `--bundle` ({@link selectSet}).
  *
  * @internal
  */
@@ -80,19 +112,7 @@ export const resolveSet = (input: {
 			noLocal: input.noLocal,
 		});
 		const set = yield* resolveBundleSet(resolved).pipe(Effect.provide(Git.layer));
-		const selected = yield* selectBundles(set, input.bundle);
-		const own = set.own;
-		const only = selected[0];
-		if (
-			input.requireRoot !== false &&
-			set.bundles.length === 1 &&
-			only !== undefined &&
-			only.state === "not-mounted" &&
-			Option.isSome(own)
-		) {
-			yield* Bundle.load({ root: only.root });
-		}
-		return { resolved, set, selected, named: Option.isSome(input.bundle), own } satisfies ProjectSet;
+		return yield* selectSet(resolved, set, input);
 	});
 
 /** The path of `entry` relative to the project root, with forward slashes (`.` for the root itself). */

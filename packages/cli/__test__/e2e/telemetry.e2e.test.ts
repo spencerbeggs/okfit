@@ -87,6 +87,10 @@ describe("okfit telemetry export", () => {
 				const names = spans.map((span) => span.name);
 				assert.include(names, "Okfit.run");
 				assert.include(names, "Validate.run");
+				// `validate` runs on the engine: its events and bundle steps are spans, and the set run's span is gone.
+				assert.include(names, "Engine.dispatch");
+				assert.include(names, "Engine.bundleStep");
+				assert.notInclude(names, "Validate.runSet");
 				assert.deepStrictEqual([...new Set(spans.map((span) => span.serviceName))], ["okfit"]);
 				assert.deepStrictEqual([...new Set(spans.map((span) => span.serviceVersion))], [PACKAGE_VERSION]);
 			}),
