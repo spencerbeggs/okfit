@@ -27,11 +27,11 @@ sources:
     title: The later port of the fact graph into the effected kit.
 generated:
   by: okfit/claude-code
-  at: 2026-12-06T23:55:07Z
+  at: 2026-12-07T00:24:01Z
 status: stable
 x-okfit-integrity:
   generated:
-    body: ad554f3e4faac831
+    body: dddd38cba4da6ee4
   verified:
     by: human:spencer
     at: 2026-12-06T22:28:00Z
@@ -83,17 +83,30 @@ the epic spencerbeggs/okfit#591.
   one. For it, a fact that reads a computed fact over an edge the registry does
   not hold yet walks up that fact's dependency edges, and fails with a
   `FactCycle` when the walk reaches the reader. The walk runs only when the
-  reader has dependents, and it runs after the read, which records the edge.
+  reader has dependents, and it runs after the read, which records the edge. It
+  also runs when the read finds an ordinary failure, so a loop that closes
+  through a fact that is failing is a cycle failure and not that fact's error.
   A loop whose values converge is caught the same way. Two cycle failures
   compare equal, so facts that chase each other round a loop settle, and a fact
-  that is failed with a cycle looks again at every read.
-- **The walk is cheap in the steady state.** An edge the registry already holds,
+  that is failed with a cycle and has dependents looks again at every read. The
+  `fact` and `path` of a cycle failure can therefore be stale: they name a loop
+  the fact was found in, possibly an earlier one, and are diagnostic only.
+- **A hard bound ends a loop that detection misses.** Each fact computes at most
+  `MAX_RECOMPUTES` (64) times inside one outermost `get`, `commit` or
+  `family.get`, and again in the settle that follows. Past that it does not run
+  its function and fails with a `FactCycle` whose path is its own name, which
+  equality then absorbs. It is a safety net, not the detection mechanism, and
+  termination does not depend on the order the registry rebuilds in. The most
+  runs of one fact seen in a commit is 4, which the fuzz asserts.
+- **The walk is cheap in a healthy graph.** An edge the registry already holds,
   a first computation and a fact nothing reads never walk, so a commit over
-  2,000 sources and a cold 500-deep chain walk nothing. The worst case is one
-  pass over a large aggregate's inputs when a new edge is added onto it, which
-  `scale.test.ts` counts at 2,001 visits for 2,000 inputs. The walk reads the
-  registry's public node fields (`parents`, `children`, `currentState()`), which
-  `registryPins.test.ts` pins.
+  2,000 sources and a cold 500-deep chain walk nothing. A loop that persists
+  costs one walk per successful read by each looped fact that has dependents; a
+  looped fact nothing reads walks nothing. The worst case in a healthy graph is
+  one pass over a large aggregate's inputs when a new edge is added onto it,
+  which `scale.test.ts` counts at 2,001 visits for 2,000 inputs. The walk reads
+  the registry's public node fields (`parents`, `children`, `currentState()`),
+  which `registryPins.test.ts` pins.
 - **A cycle recovers when it is broken.** A fact that closes a cycle has no
   dependency on the fact it tried to read. Once the outermost `get`, `commit` or
   `family.get` has unwound, each such fact is evaluated again inside one batch,
