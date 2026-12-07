@@ -1,4 +1,5 @@
 import type { ConfigReadError } from "@effected/config-file";
+import { AtomicFile } from "@effected/files";
 import type { OkfitConfig } from "@okfit/core";
 import { DiagnosticRange } from "@okfit/core";
 import type { PlatformError } from "effect";
@@ -17,7 +18,7 @@ import { BundleSetConfigError, resolveBundleSetWith } from "../config/set.js";
 import type { ConfigPathNotFoundError } from "../errors.js";
 import { ConfigMalformedError } from "../errors.js";
 import type { ConfigAction, ConfigReads, Fate, Staged } from "./configFiles.js";
-import { decodeWhileSettled, locationOf, stagedActions, textOf } from "./configFiles.js";
+import { decodeWhileSettled, locationOf, stagedActions } from "./configFiles.js";
 import type { EngineFolderServices } from "./Engine.js";
 import type { FailureSite, FolderError, FolderInput, FolderState } from "./events.js";
 
@@ -113,7 +114,7 @@ export interface Prior {
  */
 const settled = <A, R>(file: string, decode: Effect.Effect<A, never, R>) =>
 	Effect.gen(function* () {
-		const before = yield* textOf(file);
+		const before = yield* AtomicFile.readFileStringOption(file);
 		if (Option.isNone(before)) return { answer: yield* decode, text: Option.none<string>() };
 		return yield* decodeWhileSettled(file, before.value, decode);
 	});
@@ -385,7 +386,7 @@ export const resolveFolder = (
 							if (projectVerdict?.decoded.ok === true) {
 								const text = Option.isSome(projectVerdict.text)
 									? projectVerdict.text
-									: yield* textOf(projectVerdict.path);
+									: yield* AtomicFile.readFileStringOption(projectVerdict.path);
 								projectVerdict = { ...projectVerdict, decoded: bad(failure), text, tentative: false };
 								rejectIfBad(projectVerdict);
 							}

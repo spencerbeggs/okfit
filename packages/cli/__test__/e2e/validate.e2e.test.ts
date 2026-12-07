@@ -579,7 +579,10 @@ describe("okfit validate: config discovery", () => {
 			// round 1), so this asserts the exact, pinned message the wrapped
 			// error renders (captured this session by running the CLI directly
 			// against this fixture — see task report).
-			assert.strictEqual(result.stderr, `error: malformed config ${badConfigPath}: toml parse failed\n`);
+			assert.strictEqual(
+				result.stderr,
+				`error: malformed config ${badConfigPath}: toml parse failed: ExpectedTableHeaderClose at 1:8\n`,
+			);
 		}).pipe(Effect.provide(TestPlatform)),
 	);
 

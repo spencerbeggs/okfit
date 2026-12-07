@@ -155,21 +155,14 @@ describe("@okfit/lsp boundaries", () => {
 /** `telemetry.ts` is the one file of this package that may import the exporter. */
 const EXPORTER_RULE = { forbidImports: ["effect/observability"] };
 
-/** `telemetry.ts` is loaded by a dynamic import from `main.ts` only: no static import of it anywhere. */
-const TELEMETRY_RULE = { forbidImports: ["./telemetry.js", "../telemetry.js", "../../telemetry.js"] };
+/** Where `telemetry.ts` can be named from this package's folders: here, one folder up and two up. */
+const TELEMETRY_SPECIFIERS = ["./telemetry.js", "../telemetry.js", "../../telemetry.js"];
 
-/** The `import("./telemetry.js")` calls in `text`: the dynamic form, which `forbidImports` flags like a static one. */
-const dynamicTelemetryImports = (text: string): number =>
-	text.match(/\bimport\(\s*["']\.\/telemetry\.js["']\s*\)/g)?.length ?? 0;
+/** `telemetry.ts` is loaded by a dynamic import from `main.ts` only: no file imports it statically. */
+const STATIC_TELEMETRY_RULE = { forbidImports: TELEMETRY_SPECIFIERS, forms: ["static"] } as const;
 
-/**
- * A static import of `telemetry.js` in `text` (comments already stripped), from this folder or a nested one (`./`, `../`):
- * any `from "./telemetry.js"` clause, on one line or after a multi-line named-import list, and the side-effect
- * `import "./telemetry.js"`. The dynamic `import("./telemetry.js")` has a parenthesis between `import` and the
- * specifier, so neither alternative matches it.
- */
-const staticTelemetryImport = (text: string): boolean =>
-	/\bfrom\s*["'](?:\.{1,2}\/)+telemetry\.js["']|\bimport\s*["'](?:\.{1,2}\/)+telemetry\.js["']/.test(text);
+/** The inverse: a dynamic `import("./telemetry.js")` is allowed in `main.ts` and nowhere else. */
+const DYNAMIC_TELEMETRY_RULE = { forbidImports: TELEMETRY_SPECIFIERS, forms: ["dynamic"] } as const;
 
 /** The registration of the telemetry's exit hook with the guard, however the call is wrapped. */
 const REGISTRATION = /guard\.useBeforeExit\(\s*telemetry\.beforeExit\s*\)/;
@@ -202,24 +195,31 @@ describe("@okfit/lsp telemetry boundaries", () => {
 		assert.lengthOf(SourceBoundary.check("a.ts", 'import { FetchHttpClient } from "effect/http";', [EXPORTER_RULE]), 0);
 	});
 
-	// `forbidImports` also flags the dynamic `import("./telemetry.js")`, so `main.ts` is exempt from the rule and its own
-	// text is held separately: no static form, exactly one dynamic call.
+	// Two scans, because `allowRules` waives a key for every `{ forbidImports }` rule at once: no file imports
+	// `./telemetry.js` statically, `main.ts` included, and no file but `main.ts` imports it dynamically. The waived
+	// offences of the second scan are the dynamic imports `main.ts` makes, so `main.ts` loads it exactly once.
 	it.effect("no file imports ./telemetry.js statically, and main.ts loads it with exactly one dynamic import", () =>
 		Effect.gen(function* () {
-			const scan = yield* SourceBoundary.scan({
+			const statics = yield* SourceBoundary.scan({ root: SRC_ROOT, rules: [STATIC_TELEMETRY_RULE] });
+			assert.isAbove(statics.files.length, 0);
+			assert.deepStrictEqual(statics.violations, []);
+			const dynamics = yield* SourceBoundary.scan({
 				root: SRC_ROOT,
-				rules: [TELEMETRY_RULE],
+				rules: [DYNAMIC_TELEMETRY_RULE],
 				allowRules: { forbidImports: ["main.ts"] },
 			});
-			assert.isAbove(scan.files.length, 0);
-			assert.deepStrictEqual(scan.violations, []);
-			const main = SourceBoundary.stripComments(readSrc("main.ts"));
-			assert.isFalse(staticTelemetryImport(main));
-			assert.strictEqual(dynamicTelemetryImports(main), 1);
+			assert.isAbove(dynamics.files.length, 0);
+			assert.deepStrictEqual(dynamics.violations, []);
+			assert.deepStrictEqual(
+				dynamics.waived.map((offence) => offence.file),
+				["main.ts"],
+			);
 		}).pipe(Effect.provide(NodeServices.layer)),
 	);
 
-	it("the telemetry rule flags every static form of ./telemetry.js, and the dynamic form is told apart", () => {
+	it("each rule flags its own form of ./telemetry.js and spares the other", () => {
+		const flagged = (source: string, rule: typeof STATIC_TELEMETRY_RULE | typeof DYNAMIC_TELEMETRY_RULE): number =>
+			SourceBoundary.check("features/x.ts", source, [rule]).length;
 		for (const source of [
 			'import { telemetry } from "./telemetry.js";',
 			'import * as Telemetry from "./telemetry.js";',
@@ -227,21 +227,18 @@ describe("@okfit/lsp telemetry boundaries", () => {
 			'export { telemetry } from "./telemetry.js";',
 			'import { telemetry } from "../telemetry.js";',
 			'import { telemetry } from "../../telemetry.js";',
+			// A named-import list that wraps over several lines, the form a formatter produces for a long list.
+			'import {\n\ttelemetry,\n\tother,\n} from "./telemetry.js";',
 		]) {
-			assert.isAbove(SourceBoundary.check("features/x.ts", source, [TELEMETRY_RULE]).length, 0, source);
-			assert.isTrue(staticTelemetryImport(source), source);
-			assert.strictEqual(dynamicTelemetryImports(source), 0, source);
+			assert.isAbove(flagged(source, STATIC_TELEMETRY_RULE), 0, source);
+			assert.strictEqual(flagged(source, DYNAMIC_TELEMETRY_RULE), 0, source);
 		}
-		// A named-import list that wraps over several lines, the form a formatter produces for a long list.
-		assert.isTrue(staticTelemetryImport('import {\n\ttelemetry,\n\tother,\n} from "./telemetry.js";'));
-		assert.isTrue(staticTelemetryImport('export {\n\ttelemetry,\n} from "./telemetry.js";'));
-		assert.isFalse(
-			staticTelemetryImport(SourceBoundary.stripComments('// import { telemetry } from "./telemetry.js";')),
-		);
 		const dynamic = 'const { telemetry } = await import("./telemetry.js");';
-		assert.strictEqual(dynamicTelemetryImports(dynamic), 1);
-		assert.isFalse(staticTelemetryImport(dynamic));
-		assert.lengthOf(SourceBoundary.check("a.ts", 'import { x } from "./telemetry-other.js";', [TELEMETRY_RULE]), 0);
+		assert.isAbove(flagged(dynamic, DYNAMIC_TELEMETRY_RULE), 0);
+		assert.strictEqual(flagged(dynamic, STATIC_TELEMETRY_RULE), 0);
+		// A comment names neither, and a neighbouring file name is not the module.
+		assert.strictEqual(flagged('// import { telemetry } from "./telemetry.js";', STATIC_TELEMETRY_RULE), 0);
+		assert.strictEqual(flagged('import { x } from "./telemetry-other.js";', STATIC_TELEMETRY_RULE), 0);
 	});
 
 	// A guard exit runs no finalizer, so `guard.useBeforeExit(telemetry.beforeExit)` is the only thing that flushes the

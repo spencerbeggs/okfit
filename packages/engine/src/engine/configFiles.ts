@@ -1,3 +1,5 @@
+import { ConfigCodecError } from "@effected/config-file";
+import { AtomicFile } from "@effected/files";
 import type { OkfitConfig } from "@okfit/core";
 import type { PlatformError } from "effect";
 import { Effect, FileSystem, Option, Result } from "effect";
@@ -189,29 +191,16 @@ interface Held {
 	readonly again: boolean;
 }
 
-const isRecord = (value: unknown, tag: string): value is Readonly<Record<string, unknown>> =>
-	typeof value === "object" && value !== null && "_tag" in value && value._tag === tag;
-
 /**
- * The first diagnostic's `offset` and `length` of a TOML parse failure: a `ConfigCodecError` whose `cause` is a
- * `TomlParseError`; `None` for any other cause. Both are detected by `_tag`, as `config/issues.ts` does, so this module
- * imports no class from the kit.
+ * The first diagnostic's `offset` and `length` of a config file's parse failure: what a `ConfigCodecError` reports as its
+ * `diagnostic`; `None` for any other cause, and for a failure that names no position.
  *
  * @internal
  */
-export const locationOf = (cause: unknown): Option.Option<Location> => {
-	if (!isRecord(cause, "ConfigCodecError") || !isRecord(cause.cause, "TomlParseError")) return Option.none();
-	const { diagnostics } = cause.cause;
-	const first: unknown = Array.isArray(diagnostics) ? diagnostics[0] : undefined;
-	return typeof first === "object" &&
-		first !== null &&
-		"offset" in first &&
-		"length" in first &&
-		typeof first.offset === "number" &&
-		typeof first.length === "number"
-		? Option.some({ offset: first.offset, length: first.length })
+export const locationOf = (cause: unknown): Option.Option<Location> =>
+	cause instanceof ConfigCodecError
+		? Option.map(cause.diagnostic, ({ offset, length }) => ({ offset, length }))
 		: Option.none();
-};
 
 /**
  * Reads `file`'s text: the text, or the `NotFound` failure as a value. Any other failure fails the effect.
@@ -231,16 +220,6 @@ const readText = (
 	});
 
 /**
- * `file`'s text: `None` when the file is not there. Any other failure fails the effect.
- *
- * @internal
- */
-export const textOf = (
-	file: string,
-): Effect.Effect<Option.Option<string>, PlatformError.PlatformError, FileSystem.FileSystem> =>
-	Effect.map(readText(file), (read) => (Result.isSuccess(read) ? Option.some(read.success) : Option.none<string>()));
-
-/**
  * Runs `decode` of `file`, whose text was `before` when it began, then reads the text again: `text` is `Some(before)`
  * when both reads agree, and `None` when the file moved (or went) meanwhile, so a decode of one text is never recorded
  * under another. The one guard `read` and a caller that decodes a file on its own share.
@@ -258,7 +237,7 @@ export const decodeWhileSettled = <A, E, R>(
 > =>
 	Effect.gen(function* () {
 		const answer = yield* decode;
-		const after = yield* textOf(file);
+		const after = yield* AtomicFile.readFileStringOption(file);
 		return {
 			answer,
 			text: Option.isSome(after) && after.value === before ? Option.some(before) : Option.none<string>(),

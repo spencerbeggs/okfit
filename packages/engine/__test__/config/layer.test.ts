@@ -365,7 +365,7 @@ describe("provideConfig", () => {
 				assert.strictEqual((result as ConfigMalformedError).path, badConfigPath);
 				assert.strictEqual(
 					(result as ConfigMalformedError).message,
-					`malformed config ${badConfigPath}: toml parse failed`,
+					`malformed config ${badConfigPath}: toml parse failed: ExpectedTableHeaderClose at 1:8`,
 				);
 			}).pipe(Effect.scoped),
 	);
@@ -388,7 +388,7 @@ describe("provideConfig", () => {
 				assert.strictEqual((result as ConfigMalformedError).path, badConfigPath);
 				assert.strictEqual(
 					(result as ConfigMalformedError).message,
-					`malformed config ${badConfigPath}: toml parse failed`,
+					`malformed config ${badConfigPath}: toml parse failed: ExpectedTableHeaderClose at 1:8`,
 				);
 			}).pipe(Effect.scoped),
 	);
@@ -431,7 +431,10 @@ describe("provideConfig", () => {
 			const result = yield* program
 				.pipe(provideConfig({ explicitConfigPath: Option.some(path), discoveryCwd: dir }))
 				.pipe(Effect.provide(testEnv), Effect.flip);
-			assert.strictEqual((result as ConfigMalformedError).message, `malformed config ${path}: toml parse failed`);
+			assert.strictEqual(
+				(result as ConfigMalformedError).message,
+				`malformed config ${path}: toml parse failed: ExpectedTableHeaderClose at 1:8`,
+			);
 		}).pipe(Effect.scoped),
 	);
 

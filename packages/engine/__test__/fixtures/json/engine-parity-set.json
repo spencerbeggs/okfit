@@ -113,7 +113,7 @@
 			"file": "<root>/cc/bad/okfit.toml",
 			"code": "bundle-config-invalid",
 			"severity": "error",
-			"message": "malformed config <root>/cc/bad/okfit.toml: toml parse failed",
+			"message": "malformed config <root>/cc/bad/okfit.toml: toml parse failed: ExpectedTableHeaderClose at 1:6",
 			"bundle": "bad"
 		},
 		{
