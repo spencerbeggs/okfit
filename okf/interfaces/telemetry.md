@@ -7,7 +7,7 @@ resource: ../../packages/engine/src/telemetry.ts
 status: draft
 generated:
   by: okfit/claude-code
-  at: 2026-12-07T18:57:05Z
+  at: 2026-12-07T22:11:51Z
 tags:
   - observability
 sources:
@@ -52,7 +52,7 @@ sources:
     title: The BundleSession span tests
 x-okfit-integrity:
   generated:
-    body: 7c393a7acd944a8e
+    body: 331ed81f2129e110
   verified:
     by: human:spencer
     at: 2026-12-07T19:19:28Z
@@ -70,7 +70,7 @@ The three entry points, `okfit`, `okfit-mcp` and `okfit-lsp`, export traces, met
 
 okfit defines no metric of its own: the metrics signal carries what Effect core and the kit's libraries emit, and no okfit test runs the metrics exporter. The e2e suites exercise the traces exporter, and the language-server suite also exports logs, so a statement below about delivery is about traces unless it says otherwise.
 
-Read [What an export carries](#what-an-export-carries) before pointing okfit at a collector you do not own: a failed span and the log lines carry error messages and paths.
+Read [What an export carries](#what-an-export-carries) before pointing okfit at a collector you do not own: a failed span exports the error's tag and nothing else of it, but the log lines okfit writes still carry messages and paths.
 
 ## Turning it on
 
@@ -99,13 +99,13 @@ Stdout stays the JSON-RPC wire in the MCP server and the framed wire in the lang
 
 ## What an export carries
 
-okfit does not redact what the exporter records. What follows is what leaves the machine.
+okfit redacts the error detail a failed span or a logged cause carries, and nothing else the exporter records. What follows is what leaves the machine.
 
-**A span that fails.** Effect's exporter records the error's message in the span's status and adds an `exception` event with the message and a stack trace. It does this for okfit's own spans as well as the kit's, and okfit does not strip it. The messages name absolute paths (the config file, the bundle root) and whatever else the error message quotes, and the stack traces name the install location. `error.type` beside the status is a tag or a class name; the message is in the status. The CLI suite pins this for a run that fails on a malformed config: the `Okfit.run` status message and the `exception` event's message hold the config file's path, and the event holds a stack trace.[^cli-e2e]
+**A span that fails.** Effect's exporter records the error's message in the span's status and adds an `exception` event with the message and a stack trace, for okfit's own spans and the kit's. Each entry point wraps its finished telemetry layer in the kit's `TelemetryRedaction.layer` with the default redactor, so the exporter reads the error's tag in their place. The status message is the tag (`ConfigMalformedError`), the `exception` event's type and message are the tag, its stack trace is the one line `ConfigMalformedError: ConfigMalformedError`, and the cause chain is dropped. A span that succeeds, one only interrupted, the span names, parents, attributes and sampling are untouched. `error.type` beside the status is the same tag or class name. The CLI suite pins this for a run that fails on a malformed config: the `Okfit.run` status message and the `exception` event hold the tag and no path, nothing the collector received holds the config file's path, and the CLI's own stderr still names the file.[^cli-e2e] The MCP server and the language server wrap the same way in their own `telemetry.ts`; no server test forces a failing span.
 
-The probe behind this contract planted a marker where each parser reports its error. In a malformed `okfit.toml` it is `[bundle CONFIG_SENTINEL_77` on line 1, and the parser reports `ExpectedTableHeaderClose at 1:9`, the column of the marker. In a concept whose frontmatter is not YAML it is `type: [unterminated FRONTMATTER_SENTINEL_88`, reported as `MalformedFlowCollection at 1:7`, with a second marker in the body. No marker appeared in any exported status, event or attribute: the TOML and YAML parse errors name a position and a count, not the text. The CLI suite pins the TOML case, including the reported position.[^cli-e2e] That describes those two messages and is not a promise about other errors: an error whose message quotes text exports it. The MCP server and the language server run the same exporter code, so a failing span there records the same; no server test pins it.
+The redaction rewrites causes, not the text of a log line: an error message that okfit or a library puts into a log message still exports with `OTEL_LOGS_EXPORTER=otlp`. A custom redactor sees the name, the message, the full stack and the original value, and if it throws only the name is exported; okfit uses none.
 
-**Logs.** With `OTEL_LOGS_EXPORTER=otlp`, okfit's own log lines are exported, and some of them name paths. The CLI writes its failure report through the logger, so a line such as `error: malformed config /abs/path/okfit.toml: …` goes out as a log record. The language server's warnings name bundle roots and workspace folders. The MCP server's error line the probe produced named a config path. A probe saw each of these arrive at a loopback collector as a log record. The language-server suite pins that the startup line arrives as a log record while stdout stays frames; on stderr that line prints the same with the server's logger beneath the exporter or without it, so the suite does not tell the two apart.[^lsp-e2e]
+**Logs.** With `OTEL_LOGS_EXPORTER=otlp`, okfit's own log lines are exported, and some of them name paths. The OTLP logger gets the redacted cause of a logged failure, and the CLI hands it one line built from the redacted cause (`[FAIL] ConfigMalformedError`, no span trail) in place of its failure report, while its stderr is the same bytes as an unredacted run. A log line's own message is not rewritten, so a line that puts an error's message in its text still exports it. The language server's warnings name bundle roots and workspace folders. The MCP server's error line the probe produced named a config path. A probe saw each of these arrive at a loopback collector as a log record. The language-server suite pins that the startup line arrives as a log record while stdout stays frames; on stderr that line prints the same with the server's logger beneath the exporter or without it, so the suite does not tell the two apart.[^lsp-e2e]
 
 Effect's default logger set includes a tracer logger, which turns a log line written inside a live span into a span event carrying the message. The CLI and the MCP server run on that default set. The language server's own logger sits beneath its exporter, so its set is that logger and the OTLP one, with no tracer logger, and a test holds that set.[^lsp-logger] In the probes no log line was written inside a live span, so none became a span event.
 
@@ -158,8 +158,8 @@ Delivery can delay exit. The exporter's finalizer drains for up to its shutdown 
 
 ## Known limits
 
-- A failed span exports the error's message and a stack trace, and exported logs carry okfit's own lines, paths included: see [What an export carries](#what-an-export-carries).
-- Spans the kit's libraries emit are named `effected.*`. They are not okfit's and some carry file paths. Wherever the git tier runs, in all three entry points, the git spans carry the absolute repository path (`effected.git.cwd`) and can carry a ref (`effected.git.ref`) and a relative file path (`effected.git.path`). The kit's `effected.config_file.ConfigFile.read` span can carry the config file's path as `file.path`. No okfit test shows either on a run.
+- A failed span exports the error's tag and no message, but exported logs carry okfit's own lines, paths included: see [What an export carries](#what-an-export-carries).
+- Spans the kit's libraries emit are named `effected.*`. They are not okfit's. The kit's rule is that a span attribute records no filesystem location, so the git spans carry no repository path and can carry a ref (`effected.git.ref`) and a repository-relative file path (`effected.git.path`).
 - Effect core's MCP request spans carry the protocol, transport, method, tool name and request id. They carry no arguments and no results.[^mcp-e2e]
 - The language server has no per-request span, so its roots are the workspace resolves, one `Engine.dispatch` per session built (the pin) and each `BundleSession.revalidate`, with the engine's other spans nested under a revalidate.[^session-spans-test][^lsp-e2e]
 - A defect report's `in:` trail names okfit's spans, for example `in: Okfit.run > Validate.run`.

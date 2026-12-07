@@ -22,8 +22,8 @@
 
 ### What the export carries
 
-A span that fails records the error's message in its status and an `exception` event with the message and a stack trace. Those name absolute paths (the config file, the bundle root) and the install location, and okfit does not strip them. With `OTEL_LOGS_EXPORTER=otlp`, okfit's own log lines are exported too, and some of them name paths. Read this before pointing okfit at a collector you do not own.
+A span that fails exports the error's tag in its status and in an `exception` event, with no message, no cause chain and no stack frames, so a config file path or an install location in an error message does not leave the machine. The kit's `TelemetryRedaction.layer` does this around the exporter, and the program's own stderr is unchanged. A log line's own text is not rewritten: with `OTEL_LOGS_EXPORTER=otlp`, okfit's own log lines are exported, and some of them name paths. Read this before pointing okfit at a collector you do not own.
 
-okfit's own spans are named `Module.operation`. Their attributes hold counts, ids and the bundle name, and on a run that succeeds no document text and no project path appears on okfit's own spans or core's request spans. A tool call's request span carries the protocol, transport, method, tool name and request id, and no arguments or results. Spans the kit's libraries emit are named `effected.*`, are not okfit's, and carry file paths: wherever git runs, the git spans carry the repository's absolute path and can carry a ref and a relative file path.
+okfit's own spans are named `Module.operation`. Their attributes hold counts, ids and the bundle name, and on a run that succeeds no document text and no project path appears on okfit's own spans or core's request spans. A tool call's request span carries the protocol, transport, method, tool name and request id, and no arguments or results. Spans the kit's libraries emit are named `effected.*`, are not okfit's, and record no filesystem location: the git spans can carry a ref and a repository-relative file path.
 
 Individual span names and attributes are not a contract and may change between releases.

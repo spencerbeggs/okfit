@@ -217,14 +217,14 @@ describe("okfit telemetry export", () => {
 		),
 	);
 
-	// Catches: the contract and the changesets saying a failed span exports no error text. Effect's exporter records a
-	// failure as the span's status message and as an `exception` event with the message and a stack trace, and okfit does
-	// not strip either, so a run that fails on a malformed config exports the config file's absolute path (and install
-	// paths in the stack). The sentinel sits on line 1, where the parser reports `ExpectedTableHeaderClose at 1:9` (the
-	// column of the sentinel's first character), so it is inside the text a quoting message would quote. The parser's
-	// message names a position and not the text, so the sentinel is not in what leaves the machine for this error. That is
-	// a fact about this parser's message, pinned here, not a promise about every error.
-	it.effect("a failed run's spans carry the error message and its path", () =>
+	// Catches: a failed span exporting the error's message or stack trace. Effect's exporter records a failure as the
+	// span's status message and as an `exception` event with the message and a stack trace, and the kit's
+	// `TelemetryRedaction.layer` (wrapped around the exporter in `telemetry.ts`) rewrites each to the error's tag, so a run
+	// that fails on a malformed config exports no config file path and no install path. The CLI's own stderr is not
+	// redacted: it still names the file. The sentinel sits on line 1, where the parser reports
+	// `ExpectedTableHeaderClose at 1:9`; it is in neither the exported text nor the stderr, because that parser's message
+	// names a position and not the text. That is a fact about this parser's message, not a promise about every error.
+	it.effect("a failed run's spans carry the error's tag and no message, path or stack", () =>
 		withCollector((collector) =>
 			Effect.gen(function* () {
 				const malformed = yield* Effect.promise(async (): Promise<Sandbox> => {
@@ -238,22 +238,29 @@ describe("okfit telemetry export", () => {
 					env: { ...malformed.env, ...exportEnv(collector.url) },
 				});
 				assert.strictEqual(broken.exitCode, 3);
+				// Control: the program's own stderr keeps the full message, so the path is there to be redacted.
+				assert.include(broken.stderr, configPath);
 
 				const run = collectedSpans(collector.requests).find((span) => span.name === "Okfit.run");
 				assert.isDefined(run);
-				// `error.type` is the name of the error; the message is in the status beside it.
+				// `error.type` is the name of the error; the status message is the tag too, and no path.
 				assert.strictEqual(run?.attributes["error.type"], "ConfigMalformedError");
-				assert.include(run?.statusMessage ?? "", configPath);
+				assert.strictEqual(run?.statusMessage, "ConfigMalformedError");
 				const exception = run?.events.find((event) => event.name === "exception");
 				assert.isDefined(exception);
-				assert.include(String(exception?.attributes["exception.message"]), configPath);
-				const stack = String(exception?.attributes["exception.stacktrace"]);
-				assert.include(stack, "ConfigMalformedError");
-				assert.include(stack, "\n    at ");
-				// The control for the check below: the parse error is exported and reports the sentinel's own line and column.
+				assert.strictEqual(exception?.attributes["exception.type"], "ConfigMalformedError");
+				assert.strictEqual(exception?.attributes["exception.message"], "ConfigMalformedError");
+				assert.strictEqual(exception?.attributes["exception.stacktrace"], "ConfigMalformedError: ConfigMalformedError");
+				// The control for the checks below: the parse span failed and was exported, with its tag in place of the
+				// parser's text.
 				const parse = collectedSpans(collector.requests).find((span) => span.name === "effected.toml.Toml.parse");
-				assert.include(parse?.statusMessage ?? "", "ExpectedTableHeaderClose at 1:9");
-				assert.notInclude(JSON.stringify(collector.requests), "CONFIG_SENTINEL_77");
+				assert.isDefined(parse);
+				assert.notInclude(parse?.statusMessage ?? "", "ExpectedTableHeaderClose");
+				// Nothing that left the machine holds the config path, the sandbox or the sentinel.
+				const exported = JSON.stringify(collector.requests);
+				assert.notInclude(exported, configPath);
+				assert.notInclude(exported, malformed.cwd);
+				assert.notInclude(exported, "CONFIG_SENTINEL_77");
 			}),
 		),
 	);

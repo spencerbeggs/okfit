@@ -378,7 +378,7 @@ describe("okfit-lsp telemetry", () => {
 				assert.notInclude(ownRaw, sentinel);
 			}
 			// The same text holds each span's status and events, so no sandbox path is there either. This is a session
-			// that succeeds: a span that fails records the error's message (see the CLI suite).
+			// that succeeds: a span that fails exports the error's tag and no message (see the CLI suite).
 			assert.notInclude(ownRaw, sandbox.cwd);
 			// An okfit span is named `Module.operation`, and records only `okfit.*` keys (counts here).
 			const okfitSpans = spans.filter((span) => !span.name.startsWith("effected."));

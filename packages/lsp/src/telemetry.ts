@@ -11,7 +11,7 @@
  * @packageDocumentation
  */
 
-import { ProcessTelemetry, TraceLevel } from "@effected/kit";
+import { ProcessTelemetry, TelemetryRedaction, TraceLevel } from "@effected/kit";
 import { telemetryOffLine } from "@okfit/engine";
 import { Cause, Console, Layer } from "effect";
 import { FetchHttpClient } from "effect/http";
@@ -53,10 +53,15 @@ const exporterOrOff = exporter.pipe(
  * own, whose logger set starts as Effect's default (the default logger and the tracer logger), and the OTLP logger
  * merges with the set it finds: without `serverLogger` here, exporting logs would swap the server's logger for that
  * default set.
+ *
+ * The kit's `TelemetryRedaction.layer` wraps the exporter and the trace level but not `serverLogger`: it rewrites the
+ * loggers its own layer adds, so wrapping the server's logger too would redact the server's stderr. A failed span
+ * exports the error's tag where it would export the message and the stack trace, and the OTLP logger gets the
+ * redacted cause.
  */
-const layer = Layer.mergeAll(exporterOrOff, TraceLevel.layerFromEnv("OKFIT_TRACE_LEVEL")).pipe(
-	Layer.provideMerge(serverLogger),
-);
+const layer = TelemetryRedaction.layer(
+	Layer.mergeAll(exporterOrOff, TraceLevel.layerFromEnv("OKFIT_TRACE_LEVEL")),
+).pipe(Layer.provideMerge(serverLogger));
 
 /**
  * The program's `layer` (provided beneath every layer that emits spans) and the `beforeExit` hook (handed to

@@ -400,7 +400,7 @@ describe("okfit-mcp telemetry", () => {
 				}
 			}
 			// Every span of okfit's own and core's request spans, whole: the status and the events hold no project path
-			// either. This is a session that succeeds: a span that fails records the error's message (see the CLI suite).
+			// either. This is a session that succeeds: a span that fails exports the error's tag and no message (see the CLI suite).
 			const nonKitRaw = JSON.stringify(rawSpans(started.requests).filter((span) => !span.name.startsWith("effected.")));
 			assert.notInclude(nonKitRaw, FIXTURE_PROJECT);
 			const looksLikeAPath = /^(?:\/|[A-Za-z]:[\\/])/;
