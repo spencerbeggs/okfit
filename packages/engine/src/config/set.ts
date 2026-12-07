@@ -268,7 +268,12 @@ const narrower = (a: Access, b: Access): Access => (a === "read" || b === "read"
 /** A repository's normalised identity (the raw text when it does not normalise). */
 const normalised = (repo: string): string => Option.getOrElse(RepoIdentity.normalize(repo), () => repo);
 
-const isNotFound = (error: PlatformError.PlatformError): boolean => error.reason._tag === "NotFound";
+/**
+ * Whether a filesystem failure is "the file is not there".
+ *
+ * @internal
+ */
+export const isNotFound = (error: PlatformError.PlatformError): boolean => error.reason._tag === "NotFound";
 
 /** Whether `target` is a directory: an absent path is `false`; any other failure (permissions, I/O) propagates. */
 const isDirectory = (fs: FileSystem.FileSystem, target: string) =>

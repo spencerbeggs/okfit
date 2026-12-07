@@ -6,7 +6,7 @@ import { SpanCapture } from "@effected/plugin/testing";
 import { LineIndex } from "@effected/source";
 import { TomlParseError } from "@effected/toml";
 import { DiagnosticRange, OkfitConfig } from "@okfit/core";
-import { Effect, FileSystem, Option } from "effect";
+import { Effect, FileSystem, Option, PlatformError } from "effect";
 import type { ConfigReader } from "../../src/config/set.js";
 import { readConfigFile } from "../../src/config/set.js";
 import type { ConfigFilesShape } from "../../src/engine/configFiles.js";
@@ -198,7 +198,12 @@ describe("config files", () => {
 			assert.isTrue(Option.isSome(files.rejection(PATH)));
 			files.drain();
 			yield* fs.remove(PATH);
-			yield* files.read("bundle", PATH);
+			const gone = yield* files.read("bundle", PATH);
+			// The answer for a file that is not there: a failed read naming it, with the `NotFound` error as its cause.
+			if (gone.ok) return assert.fail("a missing file should not answer a config");
+			assert.strictEqual(gone.message, `config file ${PATH} is not there`);
+			assert.isTrue(PlatformError.isPlatformError(gone.cause));
+			assert.strictEqual((gone.cause as PlatformError.PlatformError).reason._tag, "NotFound");
 			assert.deepStrictEqual(files.drain(), { accepted: [], rejected: [], decoded: [], removed: [PATH] });
 			assert.deepStrictEqual(files.states(), []);
 			assert.isTrue(Option.isNone(files.lastGood(PATH)));
@@ -298,6 +303,221 @@ describe("config files", () => {
 			assert.strictEqual(again.spans.filter((span) => span.name === "Engine.decodeConfig").length, 0);
 		}).pipe(Effect.provide(volume(GOOD))),
 	);
+
+	it("accept and reject of the text on record do nothing", () => {
+		const files = makeConfigFiles();
+		const value = { extensions: {} } satisfies OkfitConfig;
+		const other = { extensions: {} } satisfies OkfitConfig;
+
+		// `accept` of the accepted text: no revision, no listing, the first value stays.
+		files.accept("project", PATH, GOOD, value);
+		files.drain();
+		files.accept("project", PATH, GOOD, other);
+		assert.deepStrictEqual(files.drain(), NO_DELTA);
+		assert.strictEqual(stateOf(files)?.revision, 1);
+		assert.strictEqual(Option.getOrThrow(files.lastGood(PATH)), value);
+
+		// `reject` of a text with the message on record: the rejection keeps its identity, nothing is listed.
+		files.reject("project", PATH, BAD, "msg", new Error("boom"));
+		files.drain();
+		const rejection = Option.getOrThrow(files.rejection(PATH));
+		files.reject("project", PATH, BAD, "msg", new Error("again"));
+		assert.deepStrictEqual(files.drain(), NO_DELTA);
+		assert.strictEqual(Option.getOrThrow(files.rejection(PATH)), rejection);
+		assert.strictEqual(stateOf(files)?.revision, 1);
+
+		// Another message for the same text replaces the rejection and lists the path.
+		files.reject("project", PATH, BAD, "another message", new Error("again"));
+		assert.deepStrictEqual(files.drain(), { accepted: [], rejected: [PATH], decoded: [], removed: [] });
+		const replaced = Option.getOrThrow(files.rejection(PATH));
+		assert.notStrictEqual(replaced, rejection);
+		assert.strictEqual(replaced.message, "another message");
+
+		// `accept` with the rejected text itself still accepts: the rejection clears and the revision moves.
+		files.accept("project", PATH, BAD, other);
+		assert.deepStrictEqual(files.drain(), { accepted: [PATH], rejected: [], decoded: [], removed: [] });
+		assert.isTrue(Option.isNone(files.rejection(PATH)));
+		assert.strictEqual(stateOf(files)?.revision, 2);
+		assert.strictEqual(Option.getOrThrow(files.lastGood(PATH)), other);
+		// Control: once accepted, the same text is again a no-op.
+		files.accept("project", PATH, BAD, value);
+		assert.deepStrictEqual(files.drain(), NO_DELTA);
+	});
+
+	it.effect("a rejected file with no last good value answers the new failure when its text changes", () =>
+		Effect.gen(function* () {
+			const files = makeConfigFiles();
+			const first = yield* files.read("bundle", PATH);
+			files.drain();
+			yield* write(SCHEMA_BAD);
+			const second = yield* files.read("bundle", PATH);
+			if (first.ok || second.ok) return assert.fail("both reads should fail");
+			// The two failures read differently, so the answer following the new text is observable.
+			assert.notStrictEqual(first.message, second.message);
+			assert.include(second.message, "lint.broken_links");
+			const rejection = Option.getOrThrow(files.rejection(PATH));
+			assert.strictEqual(rejection.message, second.message);
+			assert.strictEqual(rejection.text, SCHEMA_BAD);
+			assert.strictEqual(stateOf(files)?.revision, 0);
+			assert.deepStrictEqual(files.drain(), { accepted: [], rejected: [PATH], decoded: [PATH], removed: [] });
+		}).pipe(Effect.provide(volume(BAD))),
+	);
+
+	it.effect("a file removed and recreated with the text that was on record is decoded again", () =>
+		Effect.gen(function* () {
+			const fs = yield* FileSystem.FileSystem;
+			const counter = counting();
+			const files = makeConfigFiles(counter.decode);
+			yield* files.read("bundle", PATH);
+			files.drain();
+			yield* fs.remove(PATH);
+			yield* files.read("bundle", PATH);
+			assert.deepStrictEqual(files.drain(), { accepted: [], rejected: [], decoded: [], removed: [PATH] });
+			yield* write(GOOD);
+			const answer = yield* files.read("bundle", PATH);
+			assert.isTrue(answer.ok);
+			assert.strictEqual(counter.calls(), 2);
+			assert.deepStrictEqual(files.drain(), { accepted: [PATH], rejected: [], decoded: [PATH], removed: [] });
+			// A fresh record: the revision starts again.
+			assert.strictEqual(stateOf(files)?.revision, 1);
+		}).pipe(Effect.provide(volume(GOOD))),
+	);
+
+	describe("a file that moves during the decode", () => {
+		/** A decoder that runs `during` on its `onCall`th call, before it reads the file through the kit's reader. */
+		const moving = (
+			during: Effect.Effect<void, PlatformError.PlatformError, FileSystem.FileSystem>,
+			onCall: number,
+		) => {
+			let calls = 0;
+			const decode: ConfigReader = (file) =>
+				Effect.gen(function* () {
+					calls += 1;
+					if (calls === onCall) yield* during;
+					return yield* readConfigFile(file);
+				});
+			return { decode, calls: () => calls };
+		};
+
+		it.effect("is not recorded when the file had no record, and is decoded again next time", () =>
+			Effect.gen(function* () {
+				const mover = moving(write(OTHER_GOOD), 1);
+				const files = makeConfigFiles(mover.decode);
+				// The text compared is GOOD; the decoder sees OTHER_GOOD.
+				const answer = yield* files.read("bundle", PATH);
+				if (!answer.ok) return assert.fail("the decode should answer a config");
+				assert.strictEqual(answer.config.lint?.broken_links, "info");
+				assert.deepStrictEqual(files.drain(), { accepted: [], rejected: [], decoded: [PATH], removed: [] });
+				assert.deepStrictEqual(files.states(), []);
+				assert.isTrue(Option.isNone(files.lastGood(PATH)));
+				// The next read sees a file with no record: it decodes and records the settled text.
+				const next = yield* files.read("bundle", PATH);
+				assert.strictEqual(mover.calls(), 2);
+				if (!next.ok) return assert.fail("the settled file should decode");
+				assert.strictEqual(next.config.lint?.broken_links, "info");
+				assert.deepStrictEqual(files.drain(), { accepted: [PATH], rejected: [], decoded: [PATH], removed: [] });
+				assert.strictEqual(stateOf(files)?.revision, 1);
+				// Control: with the file settled, the text is on record and is not decoded again.
+				yield* files.read("bundle", PATH);
+				assert.strictEqual(mover.calls(), 2);
+			}).pipe(Effect.provide(volume(GOOD))),
+		);
+
+		it.effect("answers what is on record when the file had one, and is decoded again next time", () =>
+			Effect.gen(function* () {
+				const mover = moving(write('[lint]\nbroken_links = "error"\n'), 2);
+				const files = makeConfigFiles(mover.decode);
+				const first = yield* files.read("bundle", PATH);
+				files.drain();
+				// The text compared is OTHER_GOOD; the decoder sees the `error` text, which settles.
+				yield* write(OTHER_GOOD);
+				const during = yield* files.read("bundle", PATH);
+				if (!first.ok || !during.ok) return assert.fail("both reads should answer a config");
+				assert.strictEqual(mover.calls(), 2);
+				assert.strictEqual(during.config, first.config);
+				assert.deepStrictEqual(files.drain(), { accepted: [], rejected: [], decoded: [PATH], removed: [] });
+				assert.strictEqual(stateOf(files)?.revision, 1);
+				// The next read decodes the settled text and records it.
+				const next = yield* files.read("bundle", PATH);
+				assert.strictEqual(mover.calls(), 3);
+				if (!next.ok) return assert.fail("the settled file should decode");
+				assert.strictEqual(next.config.lint?.broken_links, "error");
+				assert.deepStrictEqual(files.drain(), { accepted: [PATH], rejected: [], decoded: [PATH], removed: [] });
+				assert.strictEqual(stateOf(files)?.revision, 2);
+			}).pipe(Effect.provide(volume(GOOD))),
+		);
+
+		it.effect("is not recorded when the file is gone, and the next read records the removal", () =>
+			Effect.gen(function* () {
+				const fs = yield* FileSystem.FileSystem;
+				// The second decode reads the file, which is then removed before the text is read a third time.
+				let calls = 0;
+				const decode: ConfigReader = (file) =>
+					Effect.gen(function* () {
+						calls += 1;
+						const read = yield* readConfigFile(file);
+						if (calls === 2) yield* fs.remove(file);
+						return read;
+					});
+				const files = makeConfigFiles(decode);
+				const first = yield* files.read("bundle", PATH);
+				files.drain();
+				yield* write(OTHER_GOOD);
+				const during = yield* files.read("bundle", PATH);
+				if (!first.ok || !during.ok) return assert.fail("both reads should answer a config");
+				assert.strictEqual(during.config, first.config);
+				assert.deepStrictEqual(files.drain(), { accepted: [], rejected: [], decoded: [PATH], removed: [] });
+				assert.strictEqual(stateOf(files)?.revision, 1);
+				// The next read finds nothing there and records the removal.
+				yield* files.read("bundle", PATH);
+				assert.deepStrictEqual(files.drain(), { accepted: [], rejected: [], decoded: [], removed: [PATH] });
+			}).pipe(Effect.provide(volume(GOOD))),
+		);
+	});
+
+	describe("a filesystem failure other than not-there", () => {
+		const denied = PlatformError.systemError({
+			_tag: "PermissionDenied",
+			module: "FileSystem",
+			method: "readFileString",
+			pathOrDescriptor: PATH,
+		});
+		/** A volume whose text read of `PATH` fails once `broken.on` is set. */
+		const faulty = (broken: { on: boolean }) =>
+			MemoryFileSystem.layerWith(
+				{ [PATH]: GOOD },
+				{ faults: { readFileString: (file) => (broken.on && file === PATH ? Effect.fail(denied) : undefined) } },
+			);
+
+		it.effect("fails read and differs with that error and records nothing", () => {
+			const broken = { on: false };
+			return Effect.gen(function* () {
+				const files = makeConfigFiles();
+				// Control: the same volume reads while the fault is off.
+				assert.isTrue((yield* files.read("bundle", PATH)).ok);
+				files.drain();
+				broken.on = true;
+				const read = yield* Effect.flip(files.read("bundle", PATH));
+				assert.strictEqual(read, denied);
+				const differs = yield* Effect.flip(files.differs(PATH));
+				assert.strictEqual(differs, denied);
+				// Nothing was dropped: the file is still held, not removed.
+				assert.deepStrictEqual(files.drain(), NO_DELTA);
+				assert.strictEqual(stateOf(files)?.revision, 1);
+				assert.isTrue(Option.isSome(files.lastGood(PATH)));
+			}).pipe(Effect.provide(faulty(broken)));
+		});
+
+		it.effect("fails read with the decoder's error", () =>
+			Effect.gen(function* () {
+				const files = makeConfigFiles(() => Effect.fail(denied));
+				const failure = yield* Effect.flip(files.read("bundle", PATH));
+				assert.strictEqual(failure, denied);
+				assert.deepStrictEqual(files.states(), []);
+				assert.deepStrictEqual(files.drain(), NO_DELTA);
+			}).pipe(Effect.provide(volume(GOOD))),
+		);
+	});
 });
 
 describe("a rejection as a diagnostic", () => {
@@ -341,6 +561,27 @@ describe("a rejection as a diagnostic", () => {
 			assert.deepStrictEqual(local[0]?.range, FILE_START);
 
 			assert.deepStrictEqual(rejectionDiagnostics(Option.none()), []);
+		}),
+	);
+
+	it.effect("a rendered range is core's range for the parser's own offset and length, whatever the line ending", () =>
+		Effect.gen(function* () {
+			for (const text of ["[lint\nx = 1\n", "[lint\r\nx = 1\r\n", "[lint"]) {
+				const files = makeConfigFiles();
+				const cause = yield* parseFailure(text);
+				const diagnostic = firstDiagnostic(cause);
+				files.reject("project", PATH, text, "bad toml", cause);
+				const [rendered] = rejectionDiagnostics(files.rejection(PATH));
+				const label = JSON.stringify(text);
+				// Non-vacuity: the parser reports a failure with a length, which the range must keep.
+				assert.isAbove(diagnostic.length, 0, label);
+				assert.deepStrictEqual(
+					rendered?.range,
+					DiagnosticRange.fromOffset(text, diagnostic.offset, diagnostic.length),
+					label,
+				);
+				assert.strictEqual(rendered?.range?.length, diagnostic.length, label);
+			}
 		}),
 	);
 });

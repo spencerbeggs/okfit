@@ -1,12 +1,10 @@
-import { ConfigCodecError } from "@effected/config-file";
 import type { SourceSpan } from "@effected/source";
 import { LineIndex } from "@effected/source";
-import { TomlParseError } from "@effected/toml";
 import type { OkfitConfig } from "@okfit/core";
 import type { PlatformError } from "effect";
 import { Effect, FileSystem, Option, Result } from "effect";
 import type { ConfigRead, ConfigReader } from "../config/set.js";
-import { readConfigFile } from "../config/set.js";
+import { isNotFound, readConfigFile } from "../config/set.js";
 
 /**
  * Which config file of a project a path is: the project's own, its local override, or a bundle's governing file.
@@ -37,6 +35,18 @@ export interface Rejection {
 	readonly message: string;
 	/** Present when the parser gave a position (a TOML syntax error); absent for a schema failure. */
 	readonly range: Option.Option<TextRange>;
+	/** The parser's own `offset` and `length` into `text` (UTF-16 code units) when `range` is present: `range` loses the length at a line break or the end of the text. */
+	readonly location: Option.Option<Location>;
+}
+
+/**
+ * Where a parser says a text went wrong: an offset into the text and a length, in UTF-16 code units.
+ *
+ * @internal
+ */
+export interface Location {
+	readonly offset: number;
+	readonly length: number;
 }
 
 /**
@@ -104,6 +114,28 @@ interface Held {
 	readonly rejection: Option.Option<Rejection>;
 }
 
+const isRecord = (value: unknown, tag: string): value is Readonly<Record<string, unknown>> =>
+	typeof value === "object" && value !== null && "_tag" in value && value._tag === tag;
+
+/**
+ * The first diagnostic's `offset` and `length` of a TOML parse failure: a `ConfigCodecError` whose `cause` is a
+ * `TomlParseError`; `None` for any other cause. Both are detected by `_tag`, as `config/issues.ts` does, so this module
+ * imports no class from the kit.
+ */
+const locationOf = (cause: unknown): Option.Option<Location> => {
+	if (!isRecord(cause, "ConfigCodecError") || !isRecord(cause.cause, "TomlParseError")) return Option.none();
+	const { diagnostics } = cause.cause;
+	const first: unknown = Array.isArray(diagnostics) ? diagnostics[0] : undefined;
+	return typeof first === "object" &&
+		first !== null &&
+		"offset" in first &&
+		"length" in first &&
+		typeof first.offset === "number" &&
+		typeof first.length === "number"
+		? Option.some({ offset: first.offset, length: first.length })
+		: Option.none();
+};
+
 /**
  * The range of a TOML parse failure, from the first diagnostic of `ConfigCodecError.cause`; `None` for any other cause.
  *
@@ -112,13 +144,8 @@ interface Held {
  *
  * @internal
  */
-export const rangeOf = (cause: unknown, text: string): Option.Option<TextRange> => {
-	if (!(cause instanceof ConfigCodecError) || !(cause.cause instanceof TomlParseError)) return Option.none();
-	const first = cause.cause.diagnostics[0];
-	return first === undefined
-		? Option.none()
-		: Option.some(LineIndex.make(text).spanOf({ offset: first.offset, length: first.length }));
-};
+export const rangeOf = (cause: unknown, text: string): Option.Option<TextRange> =>
+	Option.map(locationOf(cause), (location) => LineIndex.make(text).spanOf(location));
 
 /**
  * Reads `file`'s text: the text, or the `NotFound` failure as a value. Any other failure fails the effect.
@@ -133,7 +160,7 @@ const readText = (
 	Effect.gen(function* () {
 		const fs = yield* FileSystem.FileSystem;
 		const read = yield* Effect.result(fs.readFileString(file));
-		if (Result.isFailure(read) && read.failure.reason._tag !== "NotFound") return yield* Effect.fail(read.failure);
+		if (Result.isFailure(read) && !isNotFound(read.failure)) return yield* Effect.fail(read.failure);
 		return read;
 	});
 
@@ -142,9 +169,26 @@ const readText = (
  * reader passes.
  *
  * @remarks
+ * For serial use: the engine calls it from one queue. Two concurrent `read`s of one file can both decode and move the
+ * revision twice.
+ *
  * `read` and `differs` read the file's text to compare it with the text on record; `read` then calls `decode` only when
- * the text differs, so a decode reads the file a second time. The text on record is the text compared, never the text
- * the decoder saw: a file that changes between the two reads is decoded again on the next call.
+ * the text differs, so a decode reads the file a second time, and then reads the text a third time. The text on record
+ * is the text compared. If the third read differs from it (or the file is gone), the file moved during the decode, so
+ * nothing from that decode is recorded: a file with a record answers what is on record, one without answers the
+ * decode's result unrecorded, and either way the path is listed in `decoded` and nowhere else. The next `read` or
+ * `differs` sees a difference and decodes again. The guard cannot see a change and revert that fall entirely between
+ * the second and third reads: both texts are then the one recorded, so the value is right for it.
+ *
+ * Contract for a caller:
+ * - `read` on a missing file answers `ok: false` (`config file <path> is not there`, the `NotFound` error as `cause`) and
+ *   records the removal; any other filesystem failure propagates.
+ * - `accept` and `reject` are idempotent. `accept` of the text on record does nothing unless the file is rejected, and
+ *   then it clears the rejection and moves the revision. `reject` of the text on record with the message on record does
+ *   nothing; another message replaces the rejection.
+ * - `delta.decoded` lists only files `read` decoded.
+ * - `accept`'s `role` is not kept: only a rejection carries one.
+ * - The messages and `Rejection.text` of a mounted bundle are another repository's content, and are not sanitised here.
  *
  * @internal
  */
@@ -156,9 +200,11 @@ export const makeConfigFiles = (decode: ConfigReader = readConfigFile): ConfigFi
 	const removed = new Set<string>();
 
 	const accept = (file: string, text: string, config: OkfitConfig): Held => {
+		const previous = held.get(file);
+		if (previous !== undefined && previous.text === text && Option.isNone(previous.rejection)) return previous;
 		const next: Held = {
 			text,
-			revision: (held.get(file)?.revision ?? 0) + 1,
+			revision: (previous?.revision ?? 0) + 1,
 			answer: { ok: true, config },
 			rejection: Option.none(),
 		};
@@ -169,11 +215,26 @@ export const makeConfigFiles = (decode: ConfigReader = readConfigFile): ConfigFi
 
 	const reject = (role: ConfigRole, file: string, text: string, message: string, cause: unknown): Held => {
 		const previous = held.get(file);
+		if (
+			previous !== undefined &&
+			previous.text === text &&
+			Option.isSome(previous.rejection) &&
+			previous.rejection.value.message === message
+		) {
+			return previous;
+		}
 		const next: Held = {
 			text,
 			revision: previous?.revision ?? 0,
 			answer: previous?.answer.ok ? previous.answer : { ok: false, message, cause },
-			rejection: Option.some({ path: file, role, text, message, range: rangeOf(cause, text) }),
+			rejection: Option.some({
+				path: file,
+				role,
+				text,
+				message,
+				range: rangeOf(cause, text),
+				location: locationOf(cause),
+			}),
 		};
 		held.set(file, next);
 		rejected.add(file);
@@ -196,6 +257,9 @@ export const makeConfigFiles = (decode: ConfigReader = readConfigFile): ConfigFi
 				if (record !== undefined && record.text === text.success) return record.answer;
 				const answer = yield* decode(file).pipe(Effect.withSpan("Engine.decodeConfig", { attributes: { role } }));
 				decoded.add(file);
+				// The decode read the file itself. If the file moved meanwhile, what it decoded is not the text compared.
+				const settled = yield* readText(file);
+				if (Result.isFailure(settled) || settled.success !== text.success) return record?.answer ?? answer;
 				return (
 					answer.ok
 						? accept(file, text.success, answer.config)
