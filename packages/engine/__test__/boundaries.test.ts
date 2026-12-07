@@ -201,6 +201,29 @@ describe("@okfit/engine boundaries", () => {
 	});
 });
 
+/**
+ * What the fact graph names and the public engine surface must not: a type from `src/facts/` in the built entry. `Source<`
+ * is bounded on the left so a name that merely ends in it (`ConfigSource<...>`, in a comment) is not one.
+ */
+const FACT_GRAPH_NAMES = /\bSource<|\bSnapshotNode\b|\bRecomputed\b|\bFactFailure\b|\bAtomRegistry\b/g;
+
+/** The built entry declaration: `pnpm build` writes it, and `pnpm test` builds first. */
+const BUILT_ENTRY = join(import.meta.dirname, "..", "dist", "prod", "npm", "pkg", "index.d.ts");
+
+describe("@okfit/engine public surface", () => {
+	it("the built entry names no type of the fact graph", () => {
+		const text = readFileSync(BUILT_ENTRY, "utf8");
+		// Controls: the entry is the engine's own, and the search fires on what it looks for.
+		assert.include(text, "makeEngine");
+		assert.deepStrictEqual("a: Source<A>; SnapshotNode; Recomputed".match(FACT_GRAPH_NAMES), [
+			"Source<",
+			"SnapshotNode",
+			"Recomputed",
+		]);
+		assert.deepStrictEqual(text.match(FACT_GRAPH_NAMES) ?? [], []);
+	});
+});
+
 describe("@okfit/engine telemetry boundary", () => {
 	// A library never installs an exporter: the front end that starts the process does (`@okfit/cli`'s `telemetry.ts`).
 	const NO_EXPORTER = [{ forbidImports: ["effect/observability"] }];

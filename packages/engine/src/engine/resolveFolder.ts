@@ -18,7 +18,7 @@ import type { ConfigPathNotFoundError } from "../errors.js";
 import { ConfigMalformedError } from "../errors.js";
 import type { ConfigAction, ConfigReads, Fate, Staged } from "./configFiles.js";
 import { decodeWhileSettled, locationOf, stagedActions, textOf } from "./configFiles.js";
-import type { FolderServices } from "./Engine.js";
+import type { EngineFolderServices } from "./Engine.js";
 import type { FailureSite, FolderError, FolderInput, FolderState } from "./events.js";
 
 /**
@@ -152,7 +152,7 @@ export const resolveFolder = (
 ): Effect.Effect<
 	{ readonly settled: Option.Option<SettledFolder>; readonly actions: ReadonlyArray<ConfigAction> },
 	never,
-	FolderServices
+	EngineFolderServices
 > =>
 	Effect.gen(function* () {
 		const fs = yield* FileSystem.FileSystem;
@@ -165,7 +165,7 @@ export const resolveFolder = (
 		);
 
 		/** Whether the text of `file` is new or has a rejection on record; `text` is what a record of it would use. */
-		const examine = <A>(file: string, first: Option.Option<A>, run: Effect.Effect<A, never, FolderServices>) =>
+		const examine = <A>(file: string, first: Option.Option<A>, run: Effect.Effect<A, never, EngineFolderServices>) =>
 			Effect.gen(function* () {
 				const rejection = configFiles.rejection(file);
 				if (!(yield* configFiles.differs(file))) {

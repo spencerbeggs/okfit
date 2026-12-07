@@ -52,6 +52,22 @@ export { classifyLink, escapesBundle, escapesRoot } from "./confinement.js";
 export type { ContextResult, ContextRunOptions } from "./context/run.js";
 export { runContext } from "./context/run.js";
 export { FrontmatterEdits, UnsupportedFrontmatterError } from "./edits/FrontmatterEdits.js";
+export type { ConfigRole, Location, Rejection, SourceState } from "./engine/configFiles.js";
+export type { Engine, EngineFolderServices, EngineOptions } from "./engine/Engine.js";
+export { makeEngine } from "./engine/Engine.js";
+export type {
+	BundleInputs,
+	BundleOutcome,
+	EngineBundle,
+	EngineChange,
+	EngineEvent,
+	EngineOutcome,
+	FailureSite,
+	FolderError,
+	FolderInput,
+	FolderState,
+} from "./engine/events.js";
+export { resolveFolderSet, runEntries } from "./engine/run.js";
 export {
 	BundleReadOnlyError,
 	ConfigMalformedError,

@@ -30,6 +30,7 @@ import type {
 	EngineBundle,
 	EngineChange,
 	EngineEvent,
+	EngineOutcome,
 	EventOutcome,
 	FolderState,
 } from "./events.js";
@@ -43,7 +44,7 @@ import { makeSetSteps } from "./setStep.js";
 /**
  * What the engine is built with.
  *
- * @internal
+ * @public
  */
 export interface EngineOptions {
 	/** Run the git-backed untracked-resource lint and the tracked-local-config check on the `full` tier. */
@@ -63,21 +64,21 @@ export type EngineServices = FileSystem.FileSystem | Path.Path | Git | GitHistor
  * What an engine that resolves project folders captures once, when it is built: the engine's own services and the
  * directories config discovery reads.
  *
- * @internal
+ * @public
  */
-export type FolderServices = EngineServices | AppDirs | Xdg;
+export type EngineFolderServices = FileSystem.FileSystem | Path.Path | Git | GitHistory | Digest.Digest | AppDirs | Xdg;
 
 /**
- * The engine: sources and derived facts in one fact graph, every effectful step run outside it.
+ * The engine: events in, committed state out. Build one with {@link makeEngine}.
  *
- * @internal
+ * @public
  */
-export interface EngineShape {
+export interface Engine {
 	/**
 	 * Handles one event. Steps run one at a time, in arrival order, except that an event whose changes are all document
 	 * changes (or none) and that validates nothing does not wait for a step in flight, so an editor's keystroke never
 	 * waits for a validation. The changes of every event, on either path, are applied one event at a time in the order
-	 * the events reach that point, and `EventOutcome.sequence` numbers them in that order. Never fails: a failure is a
+	 * the events reach that point, and `EngineOutcome.sequence` numbers them in that order. Never fails: a failure is a
 	 * value on the outcome.
 	 *
 	 * An interrupted dispatch may have applied none or all of its changes, and validated any prefix of its roots. The
@@ -91,7 +92,7 @@ export interface EngineShape {
 	 * changes only, validating nothing: the event that does not wait for a step) opens none, so a document session's
 	 * `open`, `change` and `close` add no span of their own.
 	 */
-	readonly dispatch: (event: EngineEvent) => Effect.Effect<EventOutcome>;
+	readonly dispatch: (event: EngineEvent) => Effect.Effect<EngineOutcome>;
 	readonly bundle: (root: string) => Effect.Effect<Option.Option<LoadedBundle>>;
 	readonly graph: (root: string) => Effect.Effect<Option.Option<LinkGraph>>;
 	readonly signals: (root: string) => Effect.Effect<Option.Option<ReadonlyMap<string, ConceptSignal>>>;
@@ -171,6 +172,16 @@ export interface EngineShape {
 	 * places it.
 	 */
 	readonly diagnosticsFor: (file: string) => Effect.Effect<ReadonlyArray<RenderedDiagnostic>>;
+}
+
+/**
+ * The engine as its own tests see it: the public {@link Engine}, whose `dispatch` also answers the facts the event
+ * recomputed, and the live fact graph.
+ *
+ * @internal
+ */
+export interface EngineShape extends Engine {
+	readonly dispatch: (event: EngineEvent) => Effect.Effect<EventOutcome>;
 	/** The live graph, for tests and debugging. */
 	readonly snapshot: () => Effect.Effect<EffectGraph.DirectedGraph<SnapshotNode, "feeds">>;
 }
@@ -227,7 +238,7 @@ const isBufferEdit = (event: EngineEvent): boolean => event.validate === "none" 
  */
 const build = (
 	options: EngineOptions,
-	folderContext: Option.Option<Context.Context<FolderServices>>,
+	folderContext: Option.Option<Context.Context<EngineFolderServices>>,
 ): Effect.Effect<EngineShape, never, EngineServices | Scope.Scope> =>
 	Effect.gen(function* () {
 		const path = yield* Path.Path;
@@ -666,8 +677,19 @@ export const make = (options: EngineOptions): Effect.Effect<EngineShape, never, 
  */
 export const makeForFolders = (
 	options: EngineOptions,
-): Effect.Effect<EngineShape, never, FolderServices | Scope.Scope> =>
+): Effect.Effect<EngineShape, never, EngineFolderServices | Scope.Scope> =>
 	Effect.gen(function* () {
-		const captured = yield* Effect.context<FolderServices>();
+		const captured = yield* Effect.context<EngineFolderServices>();
 		return yield* build(options, Option.some(captured));
 	});
+
+/**
+ * Builds the engine a front end runs on: it takes every change, `FolderAdded`, `FolderRemoved` and project and local
+ * config changes included, resolves each folder's bundle set from the last good values of its config files, and keeps
+ * the roots the sets reach as bundles. It captures the services it needs once, when it is built, and the scope's
+ * finalizer disposes its fact graph.
+ *
+ * @public
+ */
+export const makeEngine = (options: EngineOptions): Effect.Effect<Engine, never, EngineFolderServices | Scope.Scope> =>
+	makeForFolders(options);

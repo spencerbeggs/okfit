@@ -1,0 +1,73 @@
+import type { DateTime } from "effect";
+import { Effect, Option } from "effect";
+import type { ResolvedProjectConfig } from "../config/resolve.js";
+import type { BundleEntry, BundleSet } from "../config/set.js";
+import type { RevalidateError, RevalidateTier } from "../session/tier.js";
+import type { SetRunResult } from "../validate/runSet.js";
+import type { Engine } from "./Engine.js";
+import type { EngineOutcome, FolderError, FolderInput } from "./events.js";
+
+/**
+ * Adds `folder` to the engine, or resolves it again, in one event that validates nothing, and answers what it resolved
+ * to.
+ *
+ * @remarks
+ * The event runs on `tier`, and the tier matters: on the `full` tier the event that resolves the folder is the one that
+ * publishes the set's own findings (`config-local-tracked`), which a later `runEntries` on the same tier reads back. The
+ * roots of the set are not known until the folder resolves, so a front end selects its entries (`selectBundles`) over
+ * the `set` this returns and hands them to {@link runEntries}. Fails with the folder's own error when it is `Failed`.
+ *
+ * @public
+ */
+export const resolveFolderSet = (
+	engine: Engine,
+	folder: FolderInput,
+	options: { readonly now: DateTime.Utc; readonly tier: RevalidateTier },
+): Effect.Effect<
+	{ readonly resolved: ResolvedProjectConfig; readonly set: BundleSet; readonly outcome: EngineOutcome },
+	FolderError
+> =>
+	Effect.gen(function* () {
+		const outcome = yield* engine.dispatch({
+			changes: [{ _tag: "FolderAdded", folder }],
+			now: options.now,
+			tier: options.tier,
+			validate: "none",
+		});
+		const state = Option.getOrUndefined(yield* engine.folder(folder.folder));
+		if (state === undefined) return yield* Effect.die(new Error("the engine holds no state for the folder"));
+		if (state._tag === "Failed") return yield* Effect.fail(state.error);
+		return { resolved: state.resolved, set: state.set, outcome };
+	});
+
+/**
+ * Validates the present `entries` of a resolved folder in one event, and reads the folder's run for all of `entries`.
+ *
+ * @remarks
+ * The event changes nothing and validates the roots of the entries whose `state` is `present`, on `tier` and against
+ * `target` when given. A bundle that fails fails the run with its error, the first in the order of `entries`, as `runSet`
+ * does. A bundle the engine refused is not a failure: its finding is already in the folder's run. The folder must have
+ * been resolved on the same engine ({@link resolveFolderSet}); an engine that holds no run for it is a defect.
+ *
+ * @public
+ */
+export const runEntries = (
+	engine: Engine,
+	folder: string,
+	entries: ReadonlyArray<BundleEntry>,
+	options: { readonly now: DateTime.Utc; readonly tier: RevalidateTier; readonly target?: string },
+): Effect.Effect<SetRunResult, RevalidateError> =>
+	Effect.gen(function* () {
+		const outcome = yield* engine.dispatch({
+			changes: [],
+			now: options.now,
+			tier: options.tier,
+			validate: entries.flatMap((entry) => (entry.state === "present" ? [entry.root] : [])),
+			// exactOptionalPropertyTypes: omit the key rather than set it to undefined.
+			...(options.target === undefined ? {} : { target: options.target }),
+		});
+		for (const one of outcome.bundles.values()) if (one._tag === "Failed") return yield* Effect.fail(one.error);
+		const run = Option.getOrUndefined(yield* engine.setRun(folder, entries));
+		if (run === undefined) return yield* Effect.die(new Error("the engine gave no run for the folder"));
+		return run;
+	});

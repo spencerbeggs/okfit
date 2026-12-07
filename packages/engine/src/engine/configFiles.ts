@@ -7,14 +7,14 @@ import { isNotFound, readConfigFile } from "../config/set.js";
 /**
  * Which config file of a project a path is: the project's own, its local override, or a bundle's governing file.
  *
- * @internal
+ * @public
  */
 export type ConfigRole = "project" | "local" | "bundle";
 
 /**
  * Why a config file's text was not accepted. An ordinary value, never an error.
  *
- * @internal
+ * @public
  */
 export interface Rejection {
 	readonly path: string;
@@ -33,7 +33,7 @@ export interface Rejection {
 /**
  * Where a parser says a text went wrong: an offset into the text and a length, in UTF-16 code units.
  *
- * @internal
+ * @public
  */
 export interface Location {
 	readonly offset: number;
@@ -104,7 +104,7 @@ export type Fate =
 /**
  * What the engine reports for one source: a config file on record, or the open documents.
  *
- * @internal
+ * @public
  */
 export interface SourceState {
 	readonly kind: "config" | "documents";

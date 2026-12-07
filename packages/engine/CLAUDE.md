@@ -106,12 +106,17 @@ src/
     bodyDigest.ts           -- rerecordBodyDigest (internal): re-record `x-okfit-integrity.generated.body` after a
                                writer changed the body, only when it matched the text before; an integrity block it
                                cannot edit is `unrecordable`, never forged
-  engine/                   -- the engine over the fact graph: internal, not in the barrel; the front ends move onto it in
-                                issue 593 (see `okf/modules/engine.md#the-engine`)
-    Engine.ts               -- make, makeForFolders, EngineShape: events in, two lanes (the edit lane and the step
+  engine/                   -- the engine over the fact graph; its public surface (makeEngine, Engine, resolveFolderSet,
+                                runEntries and the event and state types) is in the barrel, the rest is internal (see
+                                `okf/modules/engine.md#the-engine`)
+    Engine.ts               -- makeEngine (public; `makeForFolders` under its public name), Engine, EngineOptions,
+                                EngineFolderServices (public); make, makeForFolders, EngineShape (internal: Engine plus `snapshot`
+                                and a `dispatch` that answers `recomputed`): events in, two lanes (the edit lane and the step
                                 queue, one apply turn for both), queries from committed state
-    events.ts               -- EngineEvent, EngineChange, BundleInputs, FolderInput, FolderState, BundleOutcome,
-                                EventOutcome
+    events.ts               -- EngineEvent, EngineChange, BundleInputs, FolderInput, FolderState, FailureSite, FolderError,
+                                BundleOutcome, EngineBundle, EngineOutcome (public); EventOutcome (internal: adds `recomputed`)
+    run.ts                  -- resolveFolderSet, runEntries: the folder run recipe the CLI and the MCP server share (add the
+                                folder, validate the present entries, read the run); adds no span, `Engine.dispatch` covers it
     bundleStep.ts           -- bundleStep, StepResult: one bundle's validation over the overlay file system
     setStep.ts              -- makeSetSteps: the set step (once per folder per event), reference contexts,
                                 refused checkouts, setRun

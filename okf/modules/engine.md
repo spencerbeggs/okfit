@@ -9,10 +9,10 @@ tags:
   - architecture
 generated:
   by: okfit/claude-code
-  at: 2026-12-07T21:00:44Z
+  at: 2026-12-07T21:29:04Z
 x-okfit-integrity:
   generated:
-    body: f9cda759799a0f59
+    body: 964faf456808d2e3
   verified:
     by: human:spencer
     at: 2026-12-07T19:19:27Z
@@ -628,22 +628,40 @@ alive until the timer is cleared.
 
 ## The engine
 
-`src/engine/` (`Engine.ts`, `events.ts`, `bundleStep.ts`, `setStep.ts`,
+`src/engine/` (`Engine.ts`, `events.ts`, `run.ts`, `bundleStep.ts`, `setStep.ts`,
 `configFiles.ts`, `folders.ts`, `resolveFolder.ts`, `render.ts`, `same.ts`) is
 an in-memory service over the fact graph. It takes events, applies their
 changes to the graph, runs validation steps and answers queries from committed
 state. Every step runs outside the graph, and its result goes in as a source.
-Nothing under `src/engine/` is exported: it is internal and off the package
-barrel. The CLI, the MCP server and the language server move onto it in
-issue 593.
+
+The package barrel exports the engine's public surface and nothing else from
+`src/engine/`: `makeEngine`, the `Engine` interface, `EngineOptions` and
+`EngineFolderServices`; the event and state types (`EngineEvent`,
+`EngineChange`, `EngineOutcome`, `BundleOutcome`, `BundleInputs`, `FolderInput`,
+`FolderState`, `FailureSite`, `FolderError`, `EngineBundle`, `SourceState`,
+`Rejection`, with `ConfigRole` and `Location` which `Rejection` names); and the
+run recipe `resolveFolderSet` and `runEntries` (`run.ts`). The public `Engine`
+has no `snapshot` and its `dispatch` answers an `EngineOutcome` without
+`recomputed`, so no type from `src/facts/` reaches a front end. The internal
+`EngineShape` extends `Engine` with `snapshot` and a `dispatch` that answers
+the `EventOutcome` with `recomputed`, for the engine's own tests; `make`,
+`makeForFolders`, `EngineShape` and `EventOutcome` stay off the barrel. The CLI,
+the MCP server and the language server move onto the public surface in issue
+593.
+
+`resolveFolderSet(engine, folder, { now, tier })` adds or re-resolves one folder
+in an event that validates nothing, on the given tier, and answers its
+`resolved` config, its `set` and the event's `outcome`; a `Failed` folder fails
+with the folder's own error. The tier matters: on the `full` tier that event
+publishes the set's own findings (`config-local-tracked`).
+`runEntries(engine, folder, entries, { now, tier, target? })` validates the
+`present` entries in one event with no changes, fails with the first bundle's
+`RevalidateError` as `runSet` does (a `Refused` bundle is not a failure), and
+reads the folder's run for all of `entries`. The CLI and the MCP server both
+call the pair, with `selectBundles` between them.
 
 Two constructors build it, and each captures its services once, when it is
 built:
-
-| Constructor | Takes | Needs |
-| --- | --- | --- |
-| `make(options)` | Pins: a `BundlePinned` change gives a root its `BundleInputs` (project root, config, profile, optional config path, migration target and checkout). | `EngineServices` (`FileSystem`, `Path`, `Git`, `GitHistory`, `Digest`) and a `Scope`. |
-| `makeForFolders(options)` | Pins, and also `FolderAdded`, `FolderRemoved`, `ConfigChanged` and `ConfigRemoved`. | `FolderServices`: `EngineServices` plus `AppDirs` and `Xdg`, and a `Scope`. |
 
 A folder or config change dispatched to an engine built by `make` is a defect.
 The scope that builds an engine disposes its graph when it closes.
@@ -700,7 +718,7 @@ entry points](../interfaces/telemetry.md).
 
 ### The outcome of an event
 
-`dispatch` answers an `EventOutcome`:
+`dispatch` answers an `EngineOutcome` (the engine's own tests read an `EventOutcome`, which adds `recomputed`):
 
 | Field | Holds |
 | --- | --- |

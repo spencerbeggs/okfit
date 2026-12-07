@@ -10,7 +10,7 @@ import type { RenderedDiagnostic } from "../render/sort.js";
 import type { StepResult } from "./bundleStep.js";
 import type { ConfigAction, ConfigDelta, Rejection, SourceState } from "./configFiles.js";
 import { makeConfigFiles } from "./configFiles.js";
-import type { BundleSources, FolderServices } from "./Engine.js";
+import type { BundleSources, EngineFolderServices } from "./Engine.js";
 import type { BundleInputs, EngineBundle, EngineChange, FailureSite, FolderInput, FolderState } from "./events.js";
 import { rejectionDiagnostics } from "./render.js";
 import type { FolderRecord, SettledFolder } from "./resolveFolder.js";
@@ -25,7 +25,7 @@ import { sameOption } from "./same.js";
 export interface FoldersEnv {
 	readonly facts: FactGraph;
 	/** The services a resolution runs over: the real filesystem, never the overlay. */
-	readonly context: Context.Context<FolderServices>;
+	readonly context: Context.Context<EngineFolderServices>;
 	readonly path: Path.Path;
 	readonly migrationTarget: string | undefined;
 	/** The two sources a bundle root owns, created on first use. */

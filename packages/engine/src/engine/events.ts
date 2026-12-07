@@ -14,7 +14,7 @@ import type { ReferenceContext } from "../validate/references.js";
 /**
  * One bundle's fixed inputs. `BundleSessionOptions` is assignable to it.
  *
- * @internal
+ * @public
  */
 export interface BundleInputs {
 	readonly root: string;
@@ -36,7 +36,7 @@ export interface BundleInputs {
 /**
  * One project folder to resolve: what `resolveProjectConfig` and `provideConfig` take today.
  *
- * @internal
+ * @public
  */
 export interface FolderInput {
 	/** The engine's key for the folder: an absolute path. */
@@ -49,7 +49,7 @@ export interface FolderInput {
 /**
  * Why a folder cannot be resolved: the typed error today's resolution raises, unchanged.
  *
- * @internal
+ * @public
  */
 export type FolderError =
 	| ConfigPathNotFoundError
@@ -63,7 +63,7 @@ export type FolderError =
  * `DiagnosticRange.fromOffset` over the text the resolution read, so a failure that moves inside the same file is another
  * site.
  *
- * @internal
+ * @public
  */
 export interface FailureSite {
 	readonly path: string;
@@ -74,7 +74,7 @@ export interface FailureSite {
  * What a folder resolves to now: its resolved config and bundle set, or the error that kept it from resolving and where
  * it points (`Some` for a `ConfigMalformedError` and a `ConfigPathNotFoundError`, `None` for every other error).
  *
- * @internal
+ * @public
  */
 export type FolderState =
 	| { readonly _tag: "Resolved"; readonly resolved: ResolvedProjectConfig; readonly set: BundleSet }
@@ -84,7 +84,7 @@ export type FolderState =
  * One bundle root the engine knows: the folders that reach it, the narrowest of their access, the entry of the first
  * folder that reaches it (`None` for a root only a pin names), and whether it has a result.
  *
- * @internal
+ * @public
  */
 export interface EngineBundle {
 	readonly root: string;
@@ -95,10 +95,10 @@ export interface EngineBundle {
 }
 
 /**
- * One thing that changed. The config and folder changes need an engine built by `makeForFolders`: any other engine
- * treats one as a defect.
+ * One thing that changed. The config and folder changes need an engine that resolves folders, as `makeEngine` builds:
+ * any other engine treats one as a defect.
  *
- * @internal
+ * @public
  */
 export type EngineChange =
 	| { readonly _tag: "DocumentOpened"; readonly path: string; readonly text: string; readonly version?: number }
@@ -114,7 +114,7 @@ export type EngineChange =
 /**
  * What a caller hands the engine: the changes to commit, then which bundles to validate.
  *
- * @internal
+ * @public
  */
 export interface EngineEvent {
 	readonly changes: ReadonlyArray<EngineChange>;
@@ -141,7 +141,7 @@ export interface EngineEvent {
 /**
  * What validating one bundle came to.
  *
- * @internal
+ * @public
  */
 export type BundleOutcome =
 	| {
@@ -158,9 +158,9 @@ export type BundleOutcome =
 /**
  * What one event came to.
  *
- * @internal
+ * @public
  */
-export interface EventOutcome {
+export interface EngineOutcome {
 	/** 1 for the first event whose changes the engine applied, then 2, 3, ... in the order applied. */
 	readonly sequence: number;
 	/** One entry per bundle validated in this event, keyed by root. */
@@ -177,6 +177,15 @@ export interface EventOutcome {
 	readonly decoded: ReadonlyArray<string>;
 	/** The folders this event resolved to a new state, by folder key. A folder that kept its state is absent. */
 	readonly folders: ReadonlyMap<string, FolderState>;
+}
+
+/**
+ * What one event came to, with the facts it recomputed: {@link EngineOutcome} for the engine's own tests, which read the
+ * fact graph. The public engine answers `EngineOutcome`.
+ *
+ * @internal
+ */
+export interface EventOutcome extends EngineOutcome {
 	/**
 	 * Every fact the event's commits recomputed, and the ones its own steps computed when they were read, in order. The
 	 * facts a query computed between events are not the event's.

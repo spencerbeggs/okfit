@@ -9,10 +9,11 @@ The root `vitest.config.ts` lists this package as a Vitest project. Tests live h
 __test__/
   config/              # config/anchor.ts, config/layer.ts, config/resolve.ts
   context/             # context/run.ts
-  engine/              # engine/{configFiles,bundleLayer,folders,folderStaging,folderValidate,render}.test.ts
+  engine/              # engine/{configFiles,bundleLayer,folders,folderStaging,folderValidate,render,run}.test.ts
                         # (folderStaging.test.ts: a resolution stages its config reads and records them only once its outcome
                         # is known);
-                        # engine/parity.int.test.ts pins the engine's validate report to runSet's
+                        # engine/parity.int.test.ts pins the engine's validate report to runSet's; engine/run.test.ts
+                        # pins the folder run recipe (resolveFolderSet, runEntries) to runSet, in value and in failure
   external/            # external/ExternalReferences.ts
   facts/               # facts/{FactGraph,cycleRecovery,failure,family,loopDetection,loopFailure,loopFuzz,snapshot}.test.ts,
                         # facts/registryPins.test.ts (one pin per
@@ -39,7 +40,8 @@ __test__/
                         # undeclared and one-defect ERROR_PROJECTS seeds; mount with utils/bundle.ts's mountProject;
                         # folders.ts, folderValidate.ts and engine/ hold the folder and set trees;
                         # json/engine-parity-*.json are the stored reports parity.int.test.ts compares)
-  *.test.ts            # Package-level tests (fixtures.test.ts pins what each seed means; boundaries.test.ts, errors.test.ts,
+  *.test.ts            # Package-level tests (fixtures.test.ts pins what each seed means; boundaries.test.ts (it also reads
+                        # the built `dist/prod/npm/pkg/index.d.ts`, so `pnpm build` first), errors.test.ts,
                         # platform.test.ts, smoke.test.ts)
 ```
 
