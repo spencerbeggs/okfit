@@ -1054,7 +1054,7 @@ export const placePaths = (input: {
  * leaves is `invalid` and nothing under its target is touched; a bundle's access is the narrowest of its entry's and
  * every declared checkout containing it.
  *
- * It is {@link resolveBundleSetWith} over {@link readConfigFile}.
+ * It is `resolveBundleSetWith` over `readConfigFile`.
  *
  * @public
  */

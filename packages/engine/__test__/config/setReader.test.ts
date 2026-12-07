@@ -80,7 +80,7 @@ describe("readConfigFile", () => {
 				if (read.ok) return;
 				assert.strictEqual((read.cause as { readonly _tag?: string } | null)?._tag, "ConfigCodecError");
 				assert.strictEqual(read.message, new ConfigMalformedError({ path: file, cause: read.cause }).message);
-				assert.include(read.message, file);
+				assert.isTrue(read.message.startsWith(`malformed config ${file}: `));
 			}),
 		),
 	);
