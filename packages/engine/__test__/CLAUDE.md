@@ -9,15 +9,20 @@ The root `vitest.config.ts` lists this package as a Vitest project. Tests live h
 __test__/
   config/              # config/anchor.ts, config/layer.ts, config/resolve.ts
   context/             # context/run.ts
+  engine/              # engine/{configFiles,bundleLayer,folders,folderStaging,folderValidate,render}.test.ts
+                        # (folderStaging.test.ts: a resolution stages its config reads and records them only once its outcome
+                        # is known);
+                        # engine/parity.int.test.ts pins the engine's validate report to runSet's
   external/            # external/ExternalReferences.ts
-  facts/               # facts/{FactGraph,failure,family,snapshot}.test.ts, facts/registryPins.test.ts (one pin per
+  facts/               # facts/{FactGraph,cycleRecovery,failure,family,loopDetection,loopFailure,loopFuzz,snapshot}.test.ts,
+                        # facts/registryPins.test.ts (one pin per
                         # upstream effect/reactivity behaviour the contract relies on), facts/scale.test.ts (counts, never time)
   init/                # init/scaffold.ts
   migrate/             # migrate/characterization.test.ts pins today's root-fallback reading and report sources
                         # migrate/{findings,fix}.test.ts: the report and the two safe fixes
                         # (phase 4; Tasks 3, 5, 6, 8 flip the marked lines)
   overlay/             # overlay/{layer,documents}.ts
-  session/             # session/{BundleSession,diff,range}.ts
+  session/             # session/{BundleSession,adapter,concept,diff,range}.ts
   render/              # render/{context,exit,json,sort,sync}.ts (context.ts and sync.ts
                         # cover only the envelope halves this package owns)
   sync/                # sync/{generated,index,log,write}.ts, sync/run.ts
@@ -26,9 +31,14 @@ __test__/
   verify/              # verify/{locate,splice}.ts; verify/currency.test.ts pins today's verify-then-sync
                         # sequence (generated.at lands after the verification; Tasks 2, 5, 7 flip marked lines)
   utils/               # Shared mocks, helpers, and type utilities (platform.ts: TestPlatform =
-                        # NodeServices.layer + NodeCrypto.layerDigest, since NodeServices carries no crypto)
+                        # NodeServices.layer + NodeCrypto.layerDigest, since NodeServices carries no crypto;
+                        # engine.ts, folders.ts, folderValidate.ts and parity.ts build engines and reports;
+                        # configFiles.ts: makeReadingFiles, a config-files component whose read stages one file and applies
+                        # it as a resolution would, and watchedVolume, which counts reads of a file)
   fixtures/            # Static test data and fixture files (bundles.ts: the in-memory v0.3, v0.2,
-                        # undeclared and one-defect ERROR_PROJECTS seeds; mount with utils/bundle.ts's mountProject)
+                        # undeclared and one-defect ERROR_PROJECTS seeds; mount with utils/bundle.ts's mountProject;
+                        # folders.ts, folderValidate.ts and engine/ hold the folder and set trees;
+                        # json/engine-parity-*.json are the stored reports parity.int.test.ts compares)
   *.test.ts            # Package-level tests (fixtures.test.ts pins what each seed means; boundaries.test.ts, errors.test.ts,
                         # platform.test.ts, smoke.test.ts)
 ```

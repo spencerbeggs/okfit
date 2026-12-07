@@ -27,11 +27,11 @@ sources:
     title: The later port of the fact graph into the effected kit.
 generated:
   by: okfit/claude-code
-  at: 2026-12-07T00:32:35Z
+  at: 2026-12-07T17:39:00Z
 status: stable
 x-okfit-integrity:
   generated:
-    body: 0afd417108427da0
+    body: 6d512dcaf9b4189b
   verified:
     by: human:spencer
     at: 2026-12-06T22:28:00Z
@@ -98,9 +98,11 @@ the epic spencerbeggs/okfit#591.
   equality then absorbs. It is a safety net, not the detection mechanism, and
   termination does not depend on the order the registry rebuilds in. The most
   runs of one fact seen in a commit is 4, which the fuzz asserts. A fact the
-  bound tripped may hold no dependencies and can then stay failed for the life
-  of the graph: the bound guarantees a returning call and a failure value, not
-  recovery.
+  bound tripped is a closer like any other: the settle evaluates it again with a
+  fresh count, so it reads what it reads and a change to any of that recovers
+  it. One commit that breaks the loop is enough. A fact that trips inside the
+  settle itself is not collected again, and may then hold no dependencies and
+  stay failed.
 - **The walk is cheap in a healthy graph.** An edge the registry already holds,
   a first computation and a fact nothing reads never walk, so a commit over
   2,000 sources and a cold 500-deep chain walk nothing. A loop that persists
@@ -112,16 +114,22 @@ the epic spencerbeggs/okfit#591.
   which `registryPins.test.ts` pins.
 - **A cycle recovers when it is broken.** A fact that closes a cycle has no
   dependency on the fact it tried to read. Once the outermost `get`, `commit` or
-  `family.get` has unwound, each such fact is evaluated again inside one batch,
-  now reading the memoized target. A later change to anything the loop read
+  `family.get` has unwound, each such fact is evaluated again, each in its own
+  batch, now reading the memoized target. One batch for all of them would
+  rebuild one closer inside another's build, with its target still on the stack,
+  and that closer would record no dependency. A later change to anything the loop read
   then recovers it. The closing fact appears twice in the run log of the call
   that found a loop through the stack, and three times in the commit that
   created a loop between memoized facts. A fact that reads itself is not
   evaluated again.
 - **A user `equals` that throws counts as "not equal".** The new value
   propagates, the cutoff for that step is lost, and the error is dropped. A
-  commit never throws because of it. A family's `build` must not throw: it runs
-  outside any compute, so a throw escapes `family.get`.
+  commit never throws because of it. A family's `build` runs outside any
+  compute, and a throw from it does not escape `family.get`: the member is made
+  with a compute that rethrows it, so it fails as a `FactFailure` with the
+  family's name, the member's key and the thrown value as its cause. That
+  failure is permanent for the key: `build` is not called again, and the member
+  stays failed until `remove(key)` drops it.
 - **A failure the graph raised inside a compute wins over the return value.** A
   fact that read a failed fact stays failed even when its compute catches the
   throw, because the failure is recorded on the compute's frame. The same holds
@@ -180,8 +188,10 @@ Each of these is a known edge, stated as the code stands.
   under the same label until the reader recomputes and the registry's next
   scheduler turn, so the run log and a snapshot can show two entries for one
   `(name, key)`.
-- A cycle's path names facts by name. A family member appears under the family's
-  name, and the failure's own `key` carries the member's key.
+- A cycle's path names facts by name, and a family member as `name[key]`, so a
+  loop through two members of one family reads `m[1]`, `m[2]`, `m[1]`. The
+  path of a fact the bound stopped is its own label. The failure's own `key`
+  still carries the member's key.
 - A cold first read of a long chain ends as a `FactFailure` whose cause is a
   `RangeError` (stack overflow). The limit is on the order of 1,000 facts and
   varies with stack size and JIT state: cold runs measured between about 900 and

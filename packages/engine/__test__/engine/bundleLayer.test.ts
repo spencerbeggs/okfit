@@ -1,0 +1,530 @@
+import { assert, describe, it } from "@effect/vitest";
+import { MemoryFileSystem } from "@effected/memfs";
+import { SpanCapture } from "@effected/plugin/testing";
+import { Bundle } from "@okfit/core";
+import { Cause, Deferred, Effect, Exit, Fiber, FileSystem, Graph, Option, Scheduler } from "effect";
+import { make as makeEngine } from "../../src/engine/Engine.js";
+import type { EngineChange, EngineEvent } from "../../src/engine/events.js";
+import type { ReferenceContext } from "../../src/validate/references.js";
+import { ROOT, SEED, moduleConcept, sessionConfig, sourceOf } from "../utils/bundle.js";
+import {
+	BROKEN_SEED,
+	NOW,
+	TWO_BROKEN_SEED,
+	countingGit,
+	directDiagnostics,
+	enginePlatform,
+	eventOf,
+	heldRealPath,
+	inputsAt,
+	pinned,
+	slowRealPath,
+	validatedOf,
+} from "../utils/engine.js";
+import { macrotask, snapshotNodes } from "../utils/factGraph.js";
+
+const OTHER = "/repo/other";
+const make = () => makeEngine({ untracked: false });
+const names = (outcome: {
+	readonly recomputed: ReadonlyArray<{ readonly name: string; readonly key?: string | undefined }>;
+}) => outcome.recomputed.map((fact) => (fact.key === undefined ? fact.name : `${fact.name}[${fact.key}]`));
+
+describe("the engine's bundle layer", () => {
+	it.effect("a pinned bundle validates to the diagnostics run gives", () =>
+		Effect.gen(function* () {
+			const engine = yield* make();
+			const inputs = inputsAt();
+			const outcome = yield* engine.dispatch(eventOf([pinned(inputs)], { validate: [ROOT] }));
+			const expected = yield* directDiagnostics(inputs, "full");
+			// Non-vacuity: the bundle has a finding to compare.
+			assert.isAbove(expected.size, 0);
+			assert.deepStrictEqual(yield* engine.bundleDiagnostics(ROOT), expected);
+			const validated = validatedOf(outcome.bundles.get(ROOT));
+			assert.deepStrictEqual(validated.current, expected);
+			assert.deepStrictEqual([...validated.changed.keys()], ["a.md"]);
+			assert.strictEqual(validated.bundle.concepts.size, 2);
+			assert.isTrue(Option.isSome(yield* engine.bundle(ROOT)));
+			assert.isTrue(Option.isSome(yield* engine.graph(ROOT)));
+			assert.strictEqual(Option.getOrThrow(yield* engine.signals(ROOT)).size, 2);
+			assert.strictEqual(Option.getOrThrow(yield* engine.result(ROOT)).bundle, validated.bundle);
+		}).pipe(Effect.provide(enginePlatform(BROKEN_SEED()))),
+	);
+
+	it.effect("an untouched bundle is not loaded", () =>
+		Effect.gen(function* () {
+			const engine = yield* make();
+			const outcome = yield* engine.dispatch(
+				eventOf([pinned(inputsAt()), pinned(inputsAt(OTHER))], { validate: [ROOT] }),
+			);
+			assert.deepStrictEqual([...outcome.bundles.keys()], [ROOT]);
+			assert.isTrue(Option.isNone(yield* engine.result(OTHER)));
+			assert.strictEqual((yield* engine.bundleDiagnostics(OTHER)).size, 0);
+			const log = names(outcome);
+			assert.include(log, `rendered[${ROOT}]`);
+			assert.isFalse(log.includes(`rendered[${OTHER}]`));
+			assert.isFalse(log.includes(`byFile[${OTHER}]`));
+		}).pipe(Effect.provide(enginePlatform({ ...BROKEN_SEED(), ...BROKEN_SEED(OTHER) }))),
+	);
+
+	it.effect("a document change reaches the next step", () =>
+		Effect.gen(function* () {
+			const engine = yield* make();
+			yield* engine.dispatch(eventOf([pinned(inputsAt())], { validate: [ROOT] }));
+			assert.strictEqual((yield* engine.bundleDiagnostics(ROOT)).size, 0);
+
+			// Committed but not validated: the outcome names no bundle.
+			const buffered = yield* engine.dispatch(
+				eventOf([{ _tag: "DocumentOpened", path: `${ROOT}/a.md`, text: moduleConcept("A", "See [C](c.md).") }], {
+					validate: "none",
+				}),
+			);
+			assert.strictEqual(buffered.bundles.size, 0);
+			assert.strictEqual((yield* engine.bundleDiagnostics(ROOT)).size, 0);
+
+			// "touched" with no change touches nothing.
+			const idle = yield* engine.dispatch(eventOf([], { validate: "touched" }));
+			assert.strictEqual(idle.bundles.size, 0);
+			assert.strictEqual((yield* engine.bundleDiagnostics(ROOT)).size, 0);
+
+			// The next step reads the buffer.
+			const reported = validatedOf((yield* engine.dispatch(eventOf([], { validate: [ROOT] }))).bundles.get(ROOT));
+			assert.deepStrictEqual([...reported.changed.keys()], ["a.md"]);
+			assert.deepStrictEqual(
+				reported.changed.get("a.md")?.map((diagnostic) => diagnostic.code),
+				["broken-links"],
+			);
+
+			// A change with the default `validate` validates the document's own bundle in the same event.
+			const fixed = yield* engine.dispatch(
+				eventOf([{ _tag: "DocumentChanged", path: `${ROOT}/a.md`, text: moduleConcept("A", "See [B](b.md).") }]),
+			);
+			assert.deepStrictEqual([...validatedOf(fixed.bundles.get(ROOT)).changed.entries()], [["a.md", []]]);
+
+			// A document outside every pinned bundle touches none.
+			const outside = yield* engine.dispatch(
+				eventOf([{ _tag: "DocumentChanged", path: "/elsewhere/x.md", text: "x" }]),
+			);
+			assert.strictEqual(outside.bundles.size, 0);
+
+			// Closing the buffer reverts to disk, and the closed document's own bundle is validated.
+			const closed = yield* engine.dispatch(eventOf([{ _tag: "DocumentClosed", path: `${ROOT}/a.md` }]));
+			assert.deepStrictEqual([...validatedOf(closed.bundles.get(ROOT)).changed.keys()], []);
+		}).pipe(Effect.provide(enginePlatform(SEED))),
+	);
+
+	it.effect("an unchanged result recomputes nothing downstream", () =>
+		Effect.gen(function* () {
+			const engine = yield* make();
+			const first = yield* engine.dispatch(eventOf([pinned(inputsAt())], { validate: [ROOT] }));
+			// Positive control: the first step computes both facts, so the second event's log could have held byFile.
+			assert.include(names(first), `rendered[${ROOT}]`);
+			assert.include(names(first), `byFile[${ROOT}]`);
+			const second = yield* engine.dispatch(eventOf([], { validate: [ROOT] }));
+			assert.include(names(second), `rendered[${ROOT}]`);
+			assert.isFalse(names(second).includes(`byFile[${ROOT}]`));
+			// And a step that does change the list reaches byFile again.
+			yield* engine.dispatch(
+				eventOf([{ _tag: "DocumentOpened", path: `${ROOT}/b.md`, text: moduleConcept("B", "See [Z](z.md).") }], {
+					validate: "none",
+				}),
+			);
+			const third = yield* engine.dispatch(eventOf([], { validate: [ROOT] }));
+			assert.include(names(third), `byFile[${ROOT}]`);
+		}).pipe(Effect.provide(enginePlatform(BROKEN_SEED()))),
+	);
+
+	it.effect("changed lists only the files whose diagnostics differ", () =>
+		Effect.gen(function* () {
+			const engine = yield* make();
+			const first = validatedOf(
+				(yield* engine.dispatch(eventOf([pinned(inputsAt())], { validate: [ROOT] }))).bundles.get(ROOT),
+			);
+			assert.deepStrictEqual([...first.changed.keys()].sort(), ["a.md", "b.md"]);
+			const second = validatedOf(
+				(yield* engine.dispatch(
+					eventOf([{ _tag: "DocumentOpened", path: `${ROOT}/a.md`, text: moduleConcept("A", "See [B](b.md).") }]),
+				)).bundles.get(ROOT),
+			);
+			assert.deepStrictEqual([...second.changed.entries()], [["a.md", []]]);
+			assert.deepStrictEqual([...second.current.keys()], ["b.md"]);
+		}).pipe(Effect.provide(enginePlatform(TWO_BROKEN_SEED))),
+	);
+
+	it.effect("a step that fails is a value and keeps the last result", () =>
+		Effect.gen(function* () {
+			const engine = yield* make();
+			const fs = yield* FileSystem.FileSystem;
+			yield* engine.dispatch(eventOf([pinned(inputsAt())], { validate: [ROOT] }));
+			const before = yield* engine.bundleDiagnostics(ROOT);
+			assert.isAbove(before.size, 0);
+
+			yield* fs.remove(ROOT, { recursive: true });
+			const failed = yield* engine.dispatch(eventOf([], { validate: [ROOT] }));
+			const outcome = failed.bundles.get(ROOT);
+			assert.strictEqual(outcome?._tag, "Failed");
+			if (outcome?._tag === "Failed") assert.strictEqual(outcome.error._tag, "BundleRootNotFoundError");
+			assert.deepStrictEqual(yield* engine.bundleDiagnostics(ROOT), before);
+			assert.isTrue(Option.isSome(yield* engine.bundle(ROOT)));
+
+			for (const [file, text] of Object.entries(BROKEN_SEED())) {
+				yield* fs.makeDirectory(ROOT, { recursive: true });
+				yield* fs.writeFileString(file, text as string);
+			}
+			const restored = validatedOf((yield* engine.dispatch(eventOf([], { validate: [ROOT] }))).bundles.get(ROOT));
+			assert.strictEqual(restored.changed.size, 0);
+			assert.deepStrictEqual(yield* engine.bundleDiagnostics(ROOT), before);
+		}).pipe(Effect.provide(enginePlatform(BROKEN_SEED()))),
+	);
+
+	it.effect("a defect in a step is still a defect, and the queue moves on", () =>
+		Effect.gen(function* () {
+			const engine = yield* make();
+			yield* engine.dispatch(eventOf([pinned(inputsAt())], { validate: "none" }));
+			const exit = yield* Effect.exit(engine.dispatch(eventOf([], { validate: [ROOT] })));
+			assert.isTrue(Exit.isFailure(exit));
+			if (Exit.isFailure(exit)) assert.isTrue(Cause.hasDies(exit.cause));
+			const next = yield* engine.dispatch(eventOf([], { validate: "none" }));
+			assert.strictEqual(next.sequence, 3);
+		}).pipe(
+			Effect.provide(
+				enginePlatform(SEED, { faults: { realPath: MemoryFileSystem.die("the probed filesystem was called") } }),
+			),
+		),
+	);
+
+	describe("the queue", () => {
+		it.effect("events run one at a time in arrival order", () => {
+			const { faults, probe } = slowRealPath(ROOT);
+			return Effect.gen(function* () {
+				const engine = yield* make();
+				const first = yield* Effect.forkChild(engine.dispatch(eventOf([pinned(inputsAt())], { validate: [ROOT] })));
+				const second = yield* Effect.forkChild(engine.dispatch(eventOf([], { validate: [ROOT] })));
+				const third = yield* Effect.forkChild(engine.dispatch(eventOf([], { validate: [ROOT] })));
+				const outcomes = [yield* Fiber.join(first), yield* Fiber.join(second), yield* Fiber.join(third)];
+				assert.deepStrictEqual(
+					outcomes.map((outcome) => outcome.sequence),
+					[1, 2, 3],
+				);
+				for (const outcome of outcomes) validatedOf(outcome.bundles.get(ROOT));
+				// Non-vacuity: every step went through the probe.
+				assert.isAtLeast(probe.entries, 3);
+				assert.strictEqual(probe.max, 1);
+			}).pipe(Effect.provide(enginePlatform(SEED, { faults })));
+		});
+
+		it.effect("the changes of two events never interleave, whichever lane each takes", () => {
+			const FILES = ["a.md", "b.md", "c.md"];
+			// One event writes the files in order and the other in reverse, so two events that take turns leave a mix.
+			const written = (writer: string, files: ReadonlyArray<string>): ReadonlyArray<EngineChange> =>
+				files.map((file) => ({
+					_tag: "DocumentOpened",
+					path: `${ROOT}/${file}`,
+					text: moduleConcept(file, writer),
+				}));
+			// A fiber yields after every operation, so two events that are not held apart take turns between changes.
+			return Effect.gen(function* () {
+				const engine = yield* make();
+				// The mixed event pins a bundle, so it takes the step queue; the other only edits buffers.
+				const mixed = yield* Effect.forkChild(
+					engine.dispatch(eventOf([...written("mixed", FILES), pinned(inputsAt())], { validate: "none" })),
+				);
+				const edit = yield* Effect.forkChild(
+					engine.dispatch(eventOf(written("edit", [...FILES].reverse()), { validate: "none" })),
+				);
+				yield* Fiber.join(mixed);
+				yield* Fiber.join(edit);
+				const outcome = yield* engine.dispatch(eventOf([], { validate: [ROOT] }));
+				const bundle = validatedOf(outcome.bundles.get(ROOT)).bundle;
+				// Non-vacuity: every file has a source to read the writer from.
+				for (const file of FILES) assert.isDefined(sourceOf(bundle, file), file);
+				const writers = FILES.map((file) => ((sourceOf(bundle, file) ?? "").includes("mixed") ? "mixed" : "edit"));
+				// Non-vacuity: the files have a writer each, and it is one of the two.
+				assert.strictEqual(writers.length, 3);
+				assert.strictEqual(new Set(writers).size, 1, `files written by ${writers.join(", ")}`);
+			}).pipe(Effect.provideService(Scheduler.MaxOpsBeforeYield, 1), Effect.provide(enginePlatform(SEED)));
+		});
+
+		it.effect("a document change does not wait for a step in flight, and a validation does", () => {
+			const { faults, probe, arrived, release } = heldRealPath(ROOT);
+			return Effect.gen(function* () {
+				const engine = yield* make();
+				const stepping = yield* Effect.forkChild(engine.dispatch(eventOf([pinned(inputsAt())], { validate: [ROOT] })));
+				// The step is in flight once it is held at the gate.
+				yield* Deferred.await(arrived);
+				assert.strictEqual(probe.current, 1);
+				const buffered = yield* engine.dispatch(
+					eventOf([{ _tag: "DocumentOpened", path: `${ROOT}/a.md`, text: moduleConcept("A") }], { validate: "none" }),
+				);
+				// Non-vacuity: the step was still held when the edit returned.
+				assert.strictEqual(probe.current, 1);
+				assert.isFalse(yield* Deferred.isDone(release));
+				assert.strictEqual(buffered.bundles.size, 0);
+				const waiting = yield* Effect.forkChild(engine.dispatch(eventOf([], { validate: [ROOT] })));
+				yield* Deferred.succeed(release, undefined);
+				const outcomes = [yield* Fiber.join(stepping), yield* Fiber.join(waiting)];
+				assert.deepStrictEqual(
+					outcomes.map((outcome) => outcome.sequence),
+					[1, 3],
+				);
+				// The waiting validation began its own load only after the held one ended.
+				assert.strictEqual(probe.max, 1);
+			}).pipe(Effect.provide(enginePlatform(SEED, { faults })));
+		});
+
+		it.effect("the probe sees two loads that overlap (control)", () => {
+			const { faults, probe } = slowRealPath(ROOT);
+			return Effect.gen(function* () {
+				yield* Effect.all([Bundle.load({ root: ROOT }), Bundle.load({ root: ROOT })], { concurrency: "unbounded" });
+				assert.strictEqual(probe.max, 2);
+			}).pipe(Effect.provide(enginePlatform(SEED, { faults })));
+		});
+	});
+
+	describe("the git tier", () => {
+		const legacy = `---\ntype: Module\ntitle: L\ngenerated:\n  by: human:okfit-test\n  at: 2020-01-01T00:00:00Z\n---\n\n# L\n\nBody.\n`;
+		const seed = { ...SEED, [`${ROOT}/legacy.md`]: legacy };
+		const driftOn = inputsAt(ROOT, { config: sessionConfig({ generated_at_drift: "info" }) });
+
+		it.effect("the edit tier skips the git tier", () => {
+			const counting = countingGit();
+			return Effect.gen(function* () {
+				const engine = yield* make();
+				const outcome = yield* engine.dispatch(eventOf([pinned(driftOn)], { validate: [ROOT], tier: "edit" }));
+				assert.strictEqual(validatedOf(outcome.bundles.get(ROOT)).bundle.concepts.size, 3);
+				assert.strictEqual(counting.calls(), 0);
+			}).pipe(Effect.provide(enginePlatform(seed, counting)));
+		});
+
+		it.effect("the full tier reaches it (control)", () => {
+			const counting = countingGit();
+			return Effect.gen(function* () {
+				const engine = yield* make();
+				const exit = yield* Effect.exit(
+					engine.dispatch(eventOf([pinned(driftOn)], { validate: [ROOT], tier: "full" })),
+				);
+				assert.isTrue(Exit.isFailure(exit));
+				assert.isAbove(counting.calls(), 0);
+			}).pipe(Effect.provide(enginePlatform(seed, counting)));
+		});
+	});
+
+	it.effect("unpinning clears the bundle", () =>
+		Effect.gen(function* () {
+			const engine = yield* make();
+			yield* engine.dispatch(eventOf([pinned(inputsAt())], { validate: [ROOT] }));
+			assert.isAbove((yield* engine.bundleDiagnostics(ROOT)).size, 0);
+			assert.strictEqual(yield* engine.configRevision(ROOT), 1);
+			const outcome = yield* engine.dispatch(eventOf([{ _tag: "BundleUnpinned", root: ROOT }], { validate: [ROOT] }));
+			assert.strictEqual(outcome.bundles.size, 0);
+			assert.isTrue(Option.isNone(yield* engine.result(ROOT)));
+			assert.isTrue(Option.isNone(yield* engine.bundle(ROOT)));
+			assert.strictEqual((yield* engine.bundleDiagnostics(ROOT)).size, 0);
+			// The members the bundle held are gone from the graph (the registry drops them on its next turn), and pinning
+			// again starts clean.
+			yield* Effect.promise(macrotask);
+			const held = snapshotNodes(yield* engine.snapshot()).filter((node) => node.key === ROOT);
+			assert.deepStrictEqual(held, []);
+			const again = validatedOf(
+				(yield* engine.dispatch(eventOf([pinned(inputsAt())], { validate: [ROOT] }))).bundles.get(ROOT),
+			);
+			assert.deepStrictEqual([...again.changed.keys()], ["a.md"]);
+			assert.strictEqual(yield* engine.configRevision(ROOT), 3);
+		}).pipe(Effect.provide(enginePlatform(BROKEN_SEED()))),
+	);
+
+	it.effect("a pin that changes nothing leaves the revision where it was", () =>
+		Effect.gen(function* () {
+			const engine = yield* make();
+			const inputs = inputsAt();
+			yield* engine.dispatch(eventOf([pinned(inputs)], { validate: "none" }));
+			yield* engine.dispatch(eventOf([pinned(inputs)], { validate: "none" }));
+			assert.strictEqual(yield* engine.configRevision(ROOT), 1);
+			yield* engine.dispatch(eventOf([pinned({ ...inputs })], { validate: "none" }));
+			assert.strictEqual(yield* engine.configRevision(ROOT), 2);
+			assert.strictEqual(yield* engine.configRevision("/repo/never-pinned"), 0);
+		}).pipe(Effect.provide(enginePlatform(SEED))),
+	);
+
+	it.effect("reference contexts are found whichever way the caller spells the root", () => {
+		const referring = {
+			[`${ROOT}/a.md`]: "---\ntype: Module\ntitle: A\nresource: shared:x.md\n---\n\n# A\n\nBody.\n",
+		};
+		const context: ReferenceContext = {
+			references: new Map([
+				["shared", { name: "shared", repo: "acme/knowledge", path: "", local: Option.none(), missing: false }],
+			]),
+			loaded: new Map(),
+			localOnly: new Set(),
+			declaredIn: "project",
+		};
+		const codesFor = (key: string) =>
+			Effect.gen(function* () {
+				const engine = yield* make();
+				const outcome = yield* engine.dispatch(
+					eventOf([pinned(inputsAt())], { validate: [ROOT], references: new Map([[key, context]]) }),
+				);
+				return [...validatedOf(outcome.bundles.get(ROOT)).current.values()]
+					.flat()
+					.map((diagnostic) => diagnostic.code)
+					.filter((code) => code.startsWith("reference-"));
+			});
+		return Effect.gen(function* () {
+			const spellings = [
+				// Control: the root spelled the way the engine resolves it.
+				[ROOT, ["reference-not-mounted"]],
+				[`${ROOT}/`, ["reference-not-mounted"]],
+				["/repo/./okf", ["reference-not-mounted"]],
+				// A key naming another bundle reaches nothing.
+				["/repo/other", []],
+			] as const;
+			for (const [key, expected] of spellings) {
+				assert.deepStrictEqual(yield* codesFor(key), [...expected], `references keyed "${key}"`);
+			}
+		}).pipe(Effect.provide(enginePlatform(referring)));
+	});
+
+	it.effect("a root that is not pinned is not validated", () =>
+		Effect.gen(function* () {
+			const engine = yield* make();
+			const outcome = yield* engine.dispatch(eventOf([], { validate: [ROOT] }));
+			assert.strictEqual(outcome.bundles.size, 0);
+			assert.strictEqual(outcome.sequence, 1);
+		}).pipe(Effect.provide(enginePlatform(SEED))),
+	);
+
+	it.effect("the snapshot is acyclic and names the sources", () =>
+		Effect.gen(function* () {
+			const engine = yield* make();
+			yield* engine.dispatch(eventOf([pinned(inputsAt())], { validate: [ROOT] }));
+			const snapshot = yield* engine.snapshot();
+			assert.isTrue(Graph.isAcyclic(snapshot));
+			const labels = snapshotNodes(snapshot).map((node) =>
+				node.key === undefined ? node.name : `${node.name}[${node.key}]`,
+			);
+			for (const label of [`inputs:${ROOT}`, `result:${ROOT}`, "documents", `rendered[${ROOT}]`, `byFile[${ROOT}]`]) {
+				assert.include(labels, label);
+			}
+		}).pipe(Effect.provide(enginePlatform(SEED))),
+	);
+
+	it.effect("a dispatch emits Engine.dispatch and Engine.bundleStep spans without a path", () =>
+		Effect.gen(function* () {
+			const engine = yield* make();
+			const event: EngineEvent = eventOf([pinned(inputsAt())], { validate: [ROOT], tier: "edit" });
+			const { spans } = yield* SpanCapture.run(engine.dispatch(event));
+			const dispatch = spans.find((span) => span.name === "Engine.dispatch");
+			const step = spans.find((span) => span.name === "Engine.bundleStep");
+			assert.isDefined(dispatch);
+			assert.isDefined(step);
+			assert.deepStrictEqual(step?.parent, Option.some("Engine.dispatch"));
+			// Positive control: the attributes are there to be read.
+			assert.strictEqual(dispatch?.attributes.get("okfit.tier"), "edit");
+			assert.strictEqual(dispatch?.attributes.get("okfit.changes.count"), 1);
+			assert.strictEqual(dispatch?.attributes.get("okfit.bundles.count"), 1);
+			assert.strictEqual(dispatch?.attributes.get("okfit.rejected.count"), 0);
+			assert.isAbove(Number(dispatch?.attributes.get("okfit.recomputed.count")), 0);
+			assert.strictEqual(step?.attributes.get("okfit.tier"), "edit");
+			for (const span of [dispatch, step]) {
+				for (const [key, value] of span?.attributes ?? []) {
+					// The telemetry contract: an okfit span's keys are okfit.<name>, lower case.
+					assert.match(key, /^okfit(\.[a-z][a-z0-9_]*)+$/, `${span?.name} attribute ${key}`);
+					assert.isTrue(typeof value === "number" || key === "okfit.tier", `${span?.name} attribute ${key}`);
+					assert.isFalse(String(value).includes(ROOT), `${span?.name} attribute ${key}`);
+				}
+			}
+		}).pipe(Effect.provide(enginePlatform(SEED))),
+	);
+
+	// The lane decides the span: a buffer edit (document changes, validating nothing) takes the edit lane and opens
+	// none, so a language server's keystrokes add no root span; a step-queue event opens `Engine.dispatch`. The
+	// first half fails if the edit lane starts a span again, the second if the step queue stops opening one.
+	it.effect("a buffer edit opens no span and an event on the step queue opens Engine.dispatch", () =>
+		Effect.gen(function* () {
+			const engine = yield* make();
+			const open: EngineEvent = eventOf(
+				[{ _tag: "DocumentOpened", path: `${ROOT}/a.md`, text: moduleConcept("A", "See [C](c.md).") }],
+				{ validate: "none" },
+			);
+			const edit = yield* SpanCapture.run(engine.dispatch(open));
+			assert.deepStrictEqual(
+				edit.spans.map((span) => span.name),
+				[],
+			);
+			// Positive control: the same engine opens the span for a pin change, which is a step event.
+			const step = yield* SpanCapture.run(engine.dispatch(eventOf([pinned(inputsAt())], { validate: "none" })));
+			assert.deepStrictEqual(
+				step.spans.map((span) => span.name),
+				["Engine.dispatch"],
+			);
+		}).pipe(Effect.provide(enginePlatform(SEED))),
+	);
+
+	// A buffer edit opens no span of its own, so nothing it does may annotate: `annotateCurrentSpan` there would land on
+	// whatever span the caller has open. The caller's span is the only one, with no attribute and no child. The step
+	// event beside it annotates its own span, never the caller's.
+	it.effect("a buffer edit adds no attribute and no child to the caller's span", () =>
+		Effect.gen(function* () {
+			const engine = yield* make();
+			const open: EngineEvent = eventOf(
+				[{ _tag: "DocumentOpened", path: `${ROOT}/a.md`, text: moduleConcept("A", "See [C](c.md).") }],
+				{ validate: "none" },
+			);
+			const edit = yield* SpanCapture.run(engine.dispatch(open).pipe(Effect.withSpan("Caller")));
+			assert.deepStrictEqual(
+				edit.spans.map((span) => span.name),
+				["Caller"],
+			);
+			assert.strictEqual(edit.spans[0]?.attributes.size, 0);
+			// Positive control: a step event under the same caller gains a child, and the caller still gains no attribute.
+			const step = yield* SpanCapture.run(
+				engine.dispatch(eventOf([pinned(inputsAt())], { validate: "none" })).pipe(Effect.withSpan("Caller")),
+			);
+			assert.deepStrictEqual(
+				step.spans.map((span) => span.name),
+				["Caller", "Engine.dispatch"],
+			);
+			assert.strictEqual(step.spans[0]?.attributes.size, 0);
+			assert.isAbove(step.spans[1]?.attributes.size ?? 0, 0);
+		}).pipe(Effect.provide(enginePlatform(SEED))),
+	);
+});
+
+describe("migration", () => {
+	const undeclared = { ...SEED, [`${ROOT}/index.md`]: "# Index\n\n- [A](a.md)\n- [B](b.md)\n" };
+	const target = inputsAt(ROOT, { migrationTarget: "0.3" });
+	const declaring = '---\nokf_version: "0.3"\n---\n\n# Index\n\n- [A](a.md)\n- [B](b.md)\n';
+
+	it.effect("planMigration plans over the open buffers, and is None without a target or a pin", () =>
+		Effect.gen(function* () {
+			const engine = yield* make();
+			assert.isTrue(Option.isNone(yield* engine.planMigration(ROOT, { now: NOW })));
+			yield* engine.dispatch(eventOf([pinned(target)], { validate: "none" }));
+			const plan = Option.getOrThrow(yield* engine.planMigration(ROOT, { now: NOW }));
+			assert.deepStrictEqual(
+				plan.edits.map((edit) => edit.path),
+				["index.md"],
+			);
+			// A buffer that declares the version is read in place of the disk: nothing is left to plan.
+			yield* engine.dispatch(
+				eventOf([{ _tag: "DocumentOpened", path: `${ROOT}/index.md`, text: declaring }], { validate: "none" }),
+			);
+			assert.isTrue(Option.isNone(yield* engine.planMigration(ROOT, { now: NOW })));
+			yield* engine.dispatch(eventOf([pinned(inputsAt())], { validate: "none" }));
+			assert.isTrue(Option.isNone(yield* engine.planMigration(ROOT, { now: NOW })));
+		}).pipe(Effect.provide(enginePlatform(undeclared))),
+	);
+
+	it.effect("the migration findings of a step follow the pinned target", () =>
+		Effect.gen(function* () {
+			const engine = yield* make();
+			const outcome = yield* engine.dispatch(eventOf([pinned(target)], { validate: [ROOT] }));
+			const codes = [...validatedOf(outcome.bundles.get(ROOT)).current.values()].flat().map((d) => d.source);
+			assert.include(codes, "migrate");
+			const event = yield* engine.dispatch(
+				eventOf([{ _tag: "DocumentOpened", path: `${ROOT}/index.md`, text: declaring }]),
+			);
+			const after = [...validatedOf(event.bundles.get(ROOT)).current.values()].flat().map((d) => d.source);
+			assert.isFalse(after.includes("migrate"));
+		}).pipe(Effect.provide(enginePlatform(undeclared))),
+	);
+});

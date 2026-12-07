@@ -38,8 +38,11 @@ src/
                               when `preferOwn`, else the only present one), or why none can be chosen (Unknown, NotPresent,
                               Ambiguous, None); the MCP server maps it to refusals as data
     resolve.ts             -- resolveProjectConfig, DEFAULT_PROFILE_NAME
-                              (and mergeWithProfile, `@internal`: DEFAULTS < profile < file, shared with set.ts)
-    set.ts                 -- resolveBundleSet, selectBundles, describesOwnBundle (pure: does the config, local overlay
+                              (and mergeWithProfile, `@internal`: DEFAULTS < profile < file, shared with set.ts; resolveProjectConfig
+                              is `readProjectConfigFile`, then `readLocalConfigFile` when `projectFilePathOf` names a file and
+                              `noLocal` is not set, then `resolveProjectConfigFrom`, which reads no file; all `@internal`)
+    set.ts                 -- resolveBundleSet (`resolveBundleSetWith(resolved, readConfigFile)`; `@internal` `ConfigReader`/`ConfigRead`
+                              answer for every config file of the set), selectBundles, describesOwnBundle (pure: does the config, local overlay
                               included, describe a `[bundle]` bundle of its own; the language server gates on it), BundleSet/BundleEntry/CheckoutEntry/ReferenceRoot,
                               BundleSetConfigError, UnknownBundleError: one resolved config as the bundles and checkouts it
                               describes, each bundle with its own governing okfit.toml (profile, lint, references), project
@@ -103,6 +106,23 @@ src/
     bodyDigest.ts           -- rerecordBodyDigest (internal): re-record `x-okfit-integrity.generated.body` after a
                                writer changed the body, only when it matched the text before; an integrity block it
                                cannot edit is `unrecordable`, never forged
+  engine/                   -- the engine over the fact graph: internal, not in the barrel; the front ends move onto it in
+                                issue 593 (see `okf/modules/engine.md#the-engine`)
+    Engine.ts               -- make, makeForFolders, EngineShape: events in, two lanes (the edit lane and the step
+                                queue, one apply turn for both), queries from committed state
+    events.ts               -- EngineEvent, EngineChange, BundleInputs, FolderInput, FolderState, BundleOutcome,
+                                EventOutcome
+    bundleStep.ts           -- bundleStep, StepResult: one bundle's validation over the overlay file system
+    setStep.ts              -- makeSetSteps: the set step (once per folder per event), reference contexts,
+                                refused checkouts, setRun
+    configFiles.ts          -- makeConfigFiles, stagedActions: the commit rule over config files (accepted or rejected whole).
+                                `stage` reads a file and records nothing; the ConfigActions its Fate yields are applied in the
+                                apply turn. Staged, Fate, ConfigAction, Rejection, SourceState, ConfigDelta
+    folders.ts              -- makeFolders: which folders are known, what each resolves to, the roots they reach
+    resolveFolder.ts        -- resolveFolder: one folder's resolution from last good config values, as a plan of ConfigActions
+                                that records nothing until the resolution's outcome is known
+    render.ts               -- renderDiagnostics, rejectionDiagnostics (a rejection's text is untrusted)
+    same.ts                 -- sameOption, identical: the equality a source uses
   facts/                    -- the fact graph (FactGraph.ts, snapshot.ts, errors.ts): internal, not in the barrel; the only
                                 code that may import `effect/reactivity`; see `okf/decisions/fact-graph-on-effect-reactivity.md`
   external/
@@ -130,7 +150,7 @@ src/
     documents.ts           -- DocumentInput, resolveDocumentPath, provideDocuments: the one
                                combinator the CLI --document flag and MCP documents input share
   session/
-    BundleSession.ts        -- BundleSession (Context.Service): overlay + whole-bundle revalidate
+    BundleSession.ts        -- BundleSession (Context.Service), running on `engine/Engine.ts`: overlay + whole-bundle revalidate
                                 with per-file diagnostic diffs (`changed`) and every file's current
                                 list (`current`); no debounce (the LSP server schedules). The fixed
                                 `migrationTarget` option adds `migrate` findings on each revalidate only while the

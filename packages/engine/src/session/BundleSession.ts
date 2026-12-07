@@ -1,33 +1,21 @@
-import type { Git, GitCommandError, UnknownRefError } from "@effected/git";
+import type { Git } from "@effected/git";
 import type { BundleLoadError, LinkGraph, LoadedBundle, OkfitConfig } from "@okfit/core";
-import { Bundle, Graph } from "@okfit/core";
-import type {
-	ConceptOutsideRepositoryError,
-	ConceptSignal,
-	GitHistory,
-	GitHistoryError,
-	Profile,
-	RepositoryConfigRefusedError,
-} from "@okfit/profiles";
-import type { DateTime, PlatformError } from "effect";
-import { Context, Effect, FileSystem, Option, Path, Ref, Semaphore } from "effect";
+import type { ConceptSignal, GitHistory, Profile } from "@okfit/profiles";
+import type { FileSystem, Option, PlatformError } from "effect";
+import { Context, DateTime, Effect, Path, Scope } from "effect";
 import type { Digest } from "effect/crypto";
 import { localConfigPath } from "../config/local.js";
-import { repositoryTrustFor } from "../config/repositoryTrust.js";
+import { make as makeEngine } from "../engine/Engine.js";
+import type { EngineChange, EngineEvent } from "../engine/events.js";
 import { PROJECT_CONFIG_NAMES } from "../init/scaffold.js";
 import type { MigrationFixKind } from "../migrate/findings.js";
-import { migrationFindings, readsOlderThan } from "../migrate/findings.js";
 import type { MigrationFixPlan } from "../migrate/fix.js";
-import { planMigrationFixes } from "../migrate/fix.js";
-import { readMarkdownSources } from "../move/sources.js";
-import { OverlayDocuments, makeOverlayFileSystem } from "../overlay/layer.js";
 import type { RenderedDiagnostic } from "../render/sort.js";
-import { collect, sort } from "../render/sort.js";
 import type { ReferenceContext } from "../validate/references.js";
-import { run } from "../validate/run.js";
 import type { DiagnosticsByFile } from "./diff.js";
-import { diffDiagnostics, groupByFile } from "./diff.js";
-import { withFallbackRange } from "./range.js";
+import type { RevalidateError, RevalidateTier } from "./tier.js";
+
+export type { RevalidateError, RevalidateTier } from "./tier.js";
 
 /**
  * One bundle root's fixed inputs; `config` and `profile` come from the caller's
@@ -59,13 +47,6 @@ export interface BundleSessionOptions {
 	readonly checkout?: Option.Option<string> | undefined;
 }
 
-/**
- * `edit` skips the git tier of the provenance lint (`skipProvenance: true`); `full` runs every tier.
- *
- * @public
- */
-export type RevalidateTier = "edit" | "full";
-
 /** @public */
 export interface RevalidateOptions {
 	/** Read once by the caller per revalidate; the engine never reads a Clock. */
@@ -94,20 +75,6 @@ export interface RevalidateResult {
 	readonly current: DiagnosticsByFile;
 	readonly bundle: LoadedBundle;
 }
-
-/**
- * Exactly `run`'s failure union.
- *
- * @public
- */
-export type RevalidateError =
-	| BundleLoadError
-	| GitHistoryError
-	| GitCommandError
-	| UnknownRefError
-	| ConceptOutsideRepositoryError
-	| RepositoryConfigRefusedError
-	| PlatformError.PlatformError;
 
 /** @public */
 export interface WatchedFilesOutcome {
@@ -142,7 +109,7 @@ export interface BundleSessionShape {
 	readonly config: () => OkfitConfig;
 	/**
 	 * Plan the safe migration fixes (`planMigrationFixes`) toward `migrationTarget`, reading the open buffers rather than
-	 * disk. Writes nothing. It loads the bundle afresh through the overlay, under the session's semaphore, so the bundle
+	 * disk. Writes nothing. It loads the bundle afresh through the overlay, in turn with the revalidates, so the bundle
 	 * and every source the plan reads (non-concept Markdown, the root index) come from the same moment: a buffer typed
 	 * since the last revalidate is planned, never half-seen. `None` when no `migrationTarget` is set or the bundle so
 	 * loaded does not read as older than the target. It does not publish or store that load, and needs no revalidate first.
@@ -154,17 +121,17 @@ export interface BundleSessionShape {
 	}) => Effect.Effect<Option.Option<MigrationFixPlan>, PlatformError.PlatformError | BundleLoadError>;
 }
 
-interface Loaded {
-	readonly bundle: LoadedBundle;
-	readonly graph: LinkGraph;
-	readonly signals: ReadonlyMap<string, ConceptSignal>;
-}
-
 const CONFIG_BASENAMES: ReadonlySet<string> = new Set(
 	PROJECT_CONFIG_NAMES.flatMap((name) => [name, localConfigPath(name)]).map((name) =>
 		name.slice(name.lastIndexOf("/") + 1),
 	),
 );
+
+/**
+ * The clock of an event that validates nothing: a document change reads no time, and the engine never reads a clock
+ * of its own, so a fixed value stands in.
+ */
+const UNUSED_NOW = DateTime.makeUnsafe(0);
 
 /**
  * One bundle root's editor state (spec 4): open-document overlay, last loaded
@@ -181,107 +148,55 @@ export class BundleSession extends Context.Service<BundleSession, BundleSessionS
 	): Effect.Effect<BundleSessionShape, never, BundleSessionServices> =>
 		Effect.gen(function* () {
 			const path = yield* Path.Path;
-			const underlying = yield* FileSystem.FileSystem;
-			const context = yield* Effect.context<BundleSessionServices>();
 			const root = path.resolve(options.root);
-			const projectRoot = path.resolve(options.projectRoot);
-			const overlay = OverlayDocuments.make();
-			const fileSystem = makeOverlayFileSystem(underlying, overlay);
-			const semaphore = yield* Semaphore.make(1);
-			const published = yield* Ref.make<DiagnosticsByFile>(new Map());
-			const loaded = yield* Ref.make<Option.Option<Loaded>>(Option.none());
-			const target = options.migrationTarget;
+			// `make` takes no `Scope`, so the engine is built in one that is never closed, as the session never released its
+			// refs before; the engine's fact graph is garbage once the session is dropped.
+			const scope = yield* Scope.make();
+			const engine = yield* Scope.provide(scope)(makeEngine({ untracked: false }));
 
-			const revalidateNow = Effect.fn("BundleSession.revalidate")(function* (revalidate: RevalidateOptions) {
-				const result = yield* run({
-					root,
-					projectRoot,
-					config: options.config,
-					profile: options.profile,
-					...(options.configPath === undefined ? {} : { configPath: options.configPath }),
-					now: revalidate.now,
-					skipProvenance: revalidate.tier === "edit",
-					skipUntracked: true,
-					...(revalidate.references === undefined ? {} : { references: revalidate.references }),
-				}).pipe(
-					repositoryTrustFor(options.checkout === undefined ? undefined : { checkout: options.checkout }),
-					Effect.provideService(FileSystem.FileSystem, fileSystem),
-					Effect.provideContext(context),
-				);
-				// Recomputed from the bundle just loaded, so a buffer edit to the root index flips the report on or off.
-				const markdown =
-					target !== undefined && readsOlderThan(result.bundle, target)
-						? yield* readMarkdownSources(result.bundle, { reserved: true }).pipe(
-								Effect.provideService(FileSystem.FileSystem, fileSystem),
-								Effect.provideContext(context),
-							)
-						: undefined;
-				const migration =
-					target !== undefined && markdown !== undefined
-						? migrationFindings(result.bundle, options.config, target, markdown.sources, markdown.escaped)
-						: [];
-				const rendered = sort(
-					collect(result.report.conformance, result.report.lint, result.profileDiagnostics, migration).map(
-						(diagnostic) => withFallbackRange(result.bundle, diagnostic),
-					),
-				);
-				const next = groupByFile(rendered);
-				// One atomic read-diff-write: exactly-once reporting holds by construction.
-				// The semaphore (below) is what keeps an older, slower run from landing last.
-				const changed = yield* Ref.modify(published, (previous) => [diffDiagnostics(previous, next), next] as const);
-				yield* Ref.set(
-					loaded,
-					Option.some({ bundle: result.bundle, graph: Graph.fromBundle(result.bundle), signals: result.signals }),
-				);
-				return { changed, current: next, bundle: result.bundle };
+			/** Commits one change and validates nothing, so no step runs and no diagnostics move. */
+			const commit = (change: EngineChange): Effect.Effect<void> =>
+				Effect.asVoid(engine.dispatch({ changes: [change], now: UNUSED_NOW, tier: "edit", validate: "none" }));
+			const buffer = (file: string, text: string, version: number | undefined) => ({
+				path: file,
+				text,
+				...(version === undefined ? {} : { version }),
 			});
+
+			yield* commit({ _tag: "BundlePinned", inputs: options });
 
 			return BundleSession.of({
 				root,
-				open: (file, text, version) => overlay.open(path.resolve(file), text, version),
-				change: (file, text, version) => overlay.change(path.resolve(file), text, version),
-				close: (file) => overlay.close(path.resolve(file)),
+				open: (file, text, version) => commit({ _tag: "DocumentOpened", ...buffer(file, text, version) }),
+				change: (file, text, version) => commit({ _tag: "DocumentChanged", ...buffer(file, text, version) }),
+				close: (file) => commit({ _tag: "DocumentClosed", path: file }),
 				watchedFilesChanged: (paths) =>
 					Effect.succeed({ configChanged: paths.some((file) => CONFIG_BASENAMES.has(path.basename(file))) }),
-				revalidate: (revalidate) => semaphore.withPermit(revalidateNow(revalidate)),
-				bundle: () =>
-					Effect.map(
-						Ref.get(loaded),
-						Option.map((state) => state.bundle),
-					),
-				graph: () =>
-					Effect.map(
-						Ref.get(loaded),
-						Option.map((state) => state.graph),
-					),
-				signals: () =>
-					Effect.map(
-						Ref.get(loaded),
-						Option.map((state) => state.signals),
-					),
+				revalidate: Effect.fn("BundleSession.revalidate")(function* (revalidate: RevalidateOptions) {
+					const event: EngineEvent = {
+						changes: [],
+						now: revalidate.now,
+						tier: revalidate.tier,
+						validate: [root],
+						...(revalidate.references === undefined ? {} : { references: new Map([[root, revalidate.references]]) }),
+					};
+					const outcome = (yield* engine.dispatch(event)).bundles.get(root);
+					if (outcome === undefined) return yield* Effect.die(new Error("the session's bundle was not validated"));
+					switch (outcome._tag) {
+						case "Validated":
+							return { changed: outcome.changed, current: outcome.current, bundle: outcome.bundle };
+						case "Failed":
+							return yield* Effect.fail(outcome.error);
+						case "Refused":
+							// A pinned bundle is never refused (its step has no checkout): a fixed message, never a mounted repository's text.
+							return yield* Effect.die(new Error("the session's pinned bundle was refused"));
+					}
+				}),
+				bundle: () => engine.bundle(root),
+				graph: () => engine.graph(root),
+				signals: () => engine.signals(root),
 				config: () => options.config,
-				planMigration: (plan) =>
-					semaphore.withPermit(
-						Effect.gen(function* () {
-							if (target === undefined) return Option.none<MigrationFixPlan>();
-							// Loaded here, not taken from the last revalidate: the sources the plan reads come from the live overlay.
-							const bundle = yield* Bundle.load({ root }).pipe(
-								Effect.provideService(FileSystem.FileSystem, fileSystem),
-								Effect.provideContext(context),
-							);
-							if (!readsOlderThan(bundle, target)) return Option.none<MigrationFixPlan>();
-							return Option.some(
-								yield* planMigrationFixes({
-									bundle,
-									config: options.config,
-									target,
-									now: plan.now,
-									...(plan.files === undefined ? {} : { files: plan.files }),
-									...(plan.only === undefined ? {} : { only: plan.only }),
-								}).pipe(Effect.provideService(FileSystem.FileSystem, fileSystem), Effect.provideContext(context)),
-							);
-						}),
-					),
+				planMigration: (plan) => engine.planMigration(root, plan),
 			});
 		});
 }

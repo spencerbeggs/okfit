@@ -9,19 +9,21 @@ tags:
   - architecture
 generated:
   by: okfit/claude-code
-  at: 2026-12-07T12:08:35Z
+  at: 2026-12-07T18:57:05Z
 x-okfit-integrity:
   generated:
-    body: 346ce253b99af742
+    body: e3a81c0d78f1f31f
   verified:
     by: human:spencer
-    at: 2026-12-06T22:28:01Z
-    content: 62540ea16f73f73f
+    at: 2026-12-07T17:43:23Z
+    content: 1311718f7d16e98f
 verified:
   - by: human:spencer
     at: 2026-12-05T23:43:50Z
   - by: human:spencer
     at: 2026-12-06T22:28:01Z
+  - by: human:spencer
+    at: 2026-12-07T17:43:23Z
 ---
 
 # Engine
@@ -551,7 +553,7 @@ removing it brings them back; with the option absent, or for a current
 bundle, the non-concept Markdown is not read. `planMigration` plans the safe
 fixes over the open buffers (`None` without a target or an older reading) and
 writes nothing; it loads its bundle afresh through the overlay under the
-session's semaphore, so the bundle and the sources it reads come from the same
+engine's step queue, so the bundle and the sources it reads come from the same
 moment and a link typed since the last revalidate still holds the version fix. A range-less
 finding is anchored on the concept's frontmatter block
 (`session/range.ts#withFallbackRange`), which now calls the public
@@ -608,11 +610,320 @@ supersedes the CLI-private splice decision.
 graph of sources and memoized facts with early cutoff, families keyed by a
 string, a run log and a snapshot of the live graph as an Effect `Graph`. It is
 okfit's own contract over Effect's unstable `effect/reactivity`, internal to
-the package: `src/index.ts` exports nothing from it and no engine code uses it
-yet. Computes are synchronous, failures come back as `Result` values, and only
-this folder may import `effect/reactivity`. See [The fact graph is okfit's own
-contract over effect/reactivity](../decisions/fact-graph-on-effect-reactivity.md)
-for the fixed settings, the failure rules and the known edges.
+the package: `src/index.ts` exports nothing from it, and [the engine](#the-engine)
+below is its one user. Computes are synchronous, failures come back as `Result`
+values, and only this folder may import `effect/reactivity`. See [The fact graph
+is okfit's own contract over
+effect/reactivity](../decisions/fact-graph-on-effect-reactivity.md) for the
+fixed settings, the failure rules and the known edges.
+
+The graph's registry is made with no idle time-to-live (`AtomRegistry.make()`
+in `FactGraph.ts`), and nothing under `src/facts/` or `src/engine/` sets a timer
+or a finalization registry. A dropped engine is therefore collectable, and
+`BundleSession` relies on that. An idle time-to-live added to the registry
+later would add a timer that retains the graph, so a dropped engine would stay
+alive until the timer is cleared.
+
+## The engine
+
+`src/engine/` (`Engine.ts`, `events.ts`, `bundleStep.ts`, `setStep.ts`,
+`configFiles.ts`, `folders.ts`, `resolveFolder.ts`, `render.ts`, `same.ts`) is
+an in-memory service over the fact graph. It takes events, applies their
+changes to the graph, runs validation steps and answers queries from committed
+state. Every step runs outside the graph, and its result goes in as a source.
+Nothing under `src/engine/` is exported: it is internal and off the package
+barrel. The CLI, the MCP server and the language server move onto it in
+issue 593.
+
+Two constructors build it, and each captures its services once, when it is
+built:
+
+| Constructor | Takes | Needs |
+| --- | --- | --- |
+| `make(options)` | Pins: a `BundlePinned` change gives a root its `BundleInputs` (project root, config, profile, optional config path, migration target and checkout). | `EngineServices` (`FileSystem`, `Path`, `Git`, `GitHistory`, `Digest`) and a `Scope`. |
+| `makeForFolders(options)` | Pins, and also `FolderAdded`, `FolderRemoved`, `ConfigChanged` and `ConfigRemoved`. | `FolderServices`: `EngineServices` plus `AppDirs` and `Xdg`, and a `Scope`. |
+
+A folder or config change dispatched to an engine built by `make` is a defect.
+The scope that builds an engine disposes its graph when it closes.
+`EngineOptions` has two fields: `untracked` runs the git-backed
+untracked-resource lint and the tracked-local-config check on the `full` tier,
+and `migrationTarget` is the target of every folder bundle (a pinned bundle
+carries its own).
+
+An `EngineEvent` holds the changes, a `now` the caller read once (the engine
+never reads a clock), the tier, and optionally which bundles to validate
+(`touched` by default, `none`, or a list of roots), reference contexts for
+pinned bundles and a migration `target`. The document changes are
+`DocumentOpened`, `DocumentChanged` and `DocumentClosed`; a pin is `BundlePinned`
+or `BundleUnpinned`. The tier is `full` or `edit` and says how much a
+validation runs. It is not the edit lane below, which is the queue an event
+takes. A `FolderInput` registers a folder with three fields: `folder` (the
+engine's key, an absolute path), `resolve` (what `resolveProjectConfig` takes:
+`pathArg`, `explicitConfigPath`, `cwd` and optional `noLocal`) and
+`discoveryCwd` (`provideConfig`'s).
+
+### Two lanes
+
+An event that validates nothing and holds only document changes (or none) takes
+the edit lane. Every other event takes the step queue, one at a time in arrival
+order. Both lanes take a second lock, the apply turn, only while the event
+applies its changes and commits them to the graph in one batch. A step-queue
+event takes the apply turn after the queue and releases it before any
+validation step runs, so an edit never waits on a running validation. A step
+reads each file when it reaches it, so the next step sees an edit that landed
+in between.
+
+`BundleUnpinned` on a pinned root clears the root's result and its derived
+facts, whether or not a folder reaches it. A folder that reaches the root with a
+`present` entry takes its inputs over in the same event's commit; with none, the
+inputs go too. The pins and unpins of an event are applied after its document
+changes, in the same synchronous turn as the commit, so a query never sees a pin
+set that no commit produced.
+
+An interrupted `dispatch` may have applied none or all of its changes and
+validated any prefix of its roots. The changes are applied in one turn that
+cannot be interrupted, and the event's sequence number is taken inside it, so
+the numbers stay consecutive. A folder or config change that is still being
+resolved when the interruption comes is lost, not half applied: the resolution
+records nothing until that turn. A front end therefore sends its changes from a
+fiber it never interrupts (`validate: "none"`, as `BundleSession` does) and
+interrupts only events that validate.
+
+An event on the step queue opens an `Engine.dispatch` span, with `Engine.bundleStep`
+under it for each bundle it validates, and `BundleSession.revalidate` wraps it
+in the language server. A session's pin is a step-queue event too, so building a
+session opens a root `Engine.dispatch` span. A buffer edit (`open`, `change` or
+`close`) opens no span. The span names and attribute keys are in [Telemetry export at the three
+entry points](../interfaces/telemetry.md).
+
+### The outcome of an event
+
+`dispatch` answers an `EventOutcome`:
+
+| Field | Holds |
+| --- | --- |
+| `sequence` | 1 for the first event whose changes the engine applied, then 2, 3 and so on, in the order the changes landed. |
+| `bundles` | One `BundleOutcome` per bundle validated, keyed by root. |
+| `accepted`, `rejected`, `decoded` | The config paths this event recorded a value for, recorded a rejection for, and decoded. `accepted` and `rejected` are net of the record: a file the event read and that no folder holds after it is not listed. `decoded` is gross: every file the event decoded, including one it did not record. A resolution that fails with a read error lists none of its decodes. |
+| `folders` | The folders this event resolved to a new state, by key. A folder that kept its state is absent. |
+| `recomputed` | Every fact the event's commits recomputed, and the ones its own steps computed when they were read, in order. A fact a query computed between events is not the event's. |
+
+A `Validated` outcome carries `changed` (only the files whose diagnostics
+differ from the bundle's last validation, keyed by bundle-relative posix path,
+`""` for bundle-level), `current` (every file's diagnostics) and `bundle` (the
+loaded bundle). A `Failed` outcome carries the `error`, a `Refused` one the
+`finding`.
+
+### The commit rule
+
+A config file is accepted whole or rejected whole (`configFiles.ts`). For one
+file:
+
+1. A file that is not there is a removal (rule 5).
+2. Text identical to the text on record, accepted or rejected, decodes
+   nothing and answers what is on record.
+3. Text that decodes is recorded with its value, moves the revision and clears
+   any rejection.
+4. Text that fails to parse or decode records only the rejection. The last good
+   value and the revision stay.
+5. A removal clears the value, the text and the rejection.
+
+A bundle or checkout file that is rejected with no last good value answers the
+failed read, so the set resolver makes that bundle `invalid`. A project file
+with no last good value fails its folder instead. A file that changes while it
+is decoded records nothing. A rejection carries its text, its message and, for
+a TOML syntax error, the parser's offset and length. Rejected project and local files render as
+`config-invalid` errors, a rejected bundle file as `bundle-config-invalid` at
+that code's default severity.
+
+Rule 2 has one exception. A bundle file whose text decoded but whose set cannot
+exist is rejected and marked, and the next resolution that reaches it decodes
+its text again (the set may be able to exist now). A file rejected for its own
+parse or decode failure is never judged again while its text stays.
+
+### Folders
+
+A project folder resolves to its bundle set from the last good values of its
+config files. A resolution reads the disk, never the overlay, under the step
+queue and returns a plan that holds no effect. It stages the config files it
+reads and records none of them: every accept, rejection, removal and `decoded`
+it came to is an action in the plan, applied in the apply turn with the folder
+commit. A resolution that is interrupted therefore leaves the record, and the
+lists of the next event, as they were. One that fails with a read error still
+records the rejections of the consumer's own files (project and local) it had
+already judged, including the set rejections of a first attempt whose retry
+then hit the read error, and drops every bundle file it staged. The one write
+left is a config file that has vanished, which leaves the record at once
+because the disk has settled it. It happens on a `ConfigChanged` that finds the
+file gone and on any `ConfigRemoved`, so an interrupted `ConfigRemoved` can
+leave the record removed while the folder's state and the graph's config source
+stay until the next event that commits a folder, config or pin change. A
+resolution equal to the state in force keeps that state and changes nothing,
+and so does one that fails again with the same kind of error and message. Every query answers from the last commit, never from a resolution
+under way.
+
+A file is accepted only if the set it makes can exist, and that covers every
+config file the set reads: the project and local files, a checkout's root
+config and a bundle's own. A set that cannot exist rejects the consumer's own
+files whose text is new, and the folder resolves again from the last good
+values. A bundle file whose text was new answers that retry with its last good
+value and is rejected only if the retry reaches it; one the retry does not reach
+is dropped and leaves no record. A failure that is not a rejection, such as a
+filesystem or read error or a missing config path, leaves a folder that had
+resolved as it was. A set that cannot exist with no new own text to reject, or
+a project file with no last good value, makes the folder `Failed`, and so does
+a second attempt that still fails with a set error.
+
+Accepted costs. When an own file and a checkout file are both new and only one
+is at fault, both are rejected and the folder runs on the last good values of
+both until the set can exist. When a new own text hides a checkout in the first
+attempt while that checkout's new file is at fault in the retry, the folder is
+`Failed` where a third attempt could have kept the last good set; the files
+first read in the retry are neither recorded nor rejected. A folder seen for
+the first time fails as it did before the rule.
+
+Two limits follow from how the plans are applied and compared. First, two
+folders that share one bundle-role config file each stage it against the
+committed record, and their actions are applied in folder order. If one folder's
+set takes the file's new text and the other's set cannot exist with it, the
+file is accepted and rejected in one event, and the rejection's last good value
+is the value just accepted. The second folder's next resolution then reaches
+the same set error where a lone folder would stay resolved. No front end runs
+folders on the engine yet; this is a follow-up for the front-end piece.
+
+Second, a folder that fails again is kept as the same state when the failure's
+`_tag` and message match. A TOML syntax error's message carries no position
+(`toml parse failed`), so a syntax error that moves keeps the earlier failure
+object, with the earlier cause and its offset, and the event reports no change
+for that folder.
+
+The roots a folder reaches become bundles with inputs taken from the first
+`present` entry that holds them. A pin keeps its inputs over a folder's. A root
+no folder reaches any more loses its inputs and its result.
+
+### Validation
+
+`bundleStep.ts` runs `validate/run.ts#run` over the overlay file system. The
+`edit` tier skips the git tier of the provenance lint and the
+untracked-resource lint; the comparison of the recorded body digest still runs,
+so `generated-at-drift` is still reported. The `full` tier runs both, the
+untracked-resource lint only when the engine was built with `untracked`. The
+step adds the session-style migration findings when the bundle's
+`migrationTarget` is set and the bundle reads as older.
+
+A pinned bundle runs from its pin's inputs and the reference context the event
+passes. A folder bundle runs from its folder entry's inputs, with the loaded
+bundle and reference context the set step prepared. The set step (`setStep.ts`)
+runs once per folder per event, for a folder the event resolved or that holds a
+bundle the event validates. It publishes the folder's own findings (the set's
+issues and, on the `full` tier with `untracked` on, the tracked-local-config
+check). It loads the set once when a folder bundle to validate declares a
+reference; a pinned bundle is never prepared. Then:
+
+- On the `full` tier, when any folder bundle to validate declares a reference,
+  every one of them takes a freshly built reference context. When none
+  declares one there is no load and no context.
+- On the `edit` tier a bundle's last context is reused under the entry's
+  current declarations and never rebuilt. When a bundle that declares a
+  reference has none, the set loads once and every bundle to validate without a
+  context takes one for that event; one that has a context keeps it. Only a
+  bundle that declares a reference stores the context it took, so one that
+  declares none loads afresh when it later gains a reference. A kept context's
+  snapshot of the set stays as old as the bundle's last `full`-tier event or
+  first load.
+
+The event that adds a folder runs the set step too, on its own tier, even when
+it validates nothing: it publishes the folder's own findings, and the
+tracked-local-config check is among them only on the `full` tier. A front end
+adds a folder on the run's tier (the CLI does so in issue 593), so those
+findings are the ones a `full` run reports.
+
+A set that fails to load fails the bundles to validate with it. On the `full`
+tier that is every one of them. On the `edit` tier it is only those that needed
+the load; one with a context carries on.
+
+A checkout whose own git config names a refused key is a finding, not a
+failure: the outcome is `Refused`, and `setRun` appends the finding to the
+entry's issues. A refusal in the consumer's own repository, or for a pinned
+bundle, is a failure. A refusal clears the bundle's result, so `bundle`,
+`graph`, `signals` and `result` answer `None`, `bundleDiagnostics` and
+`diagnosticsFor` answer nothing for it, and its next validation reports every
+file as changed. `BundleSession` treats a refusal as a defect.
+
+### A step failure is a value
+
+`dispatch` never fails. `BundleOutcome` is `Validated`, `Failed` or `Refused`,
+and a typed failure of a step is the `Failed` value on the event's outcome. A
+bundle that stops loading keeps its last result. A defect, such as a compute that
+threw, stays a defect.
+
+### Queries
+
+Every query but `setRun` and `planMigration` reads committed state at once and
+runs nothing. `setRun` and `planMigration` wait their turn in the step queue, so
+`setRun` never answers in the middle of a step event (the new set beside the
+old findings, or some bundles' new results beside the rest's old ones):
+
+- `setRun(folder, entries)`: the folder's last run in `runSet`'s shape. A
+  bundle's result is the last that succeeded, so it is served after a later step
+  `Failed` too (a front end reads `outcome.bundles` for that); a pinned root is
+  never `Refused`. The
+  caller passes the entries (a resolved folder's set bundles), and the answer
+  has one run per entry, in order, with `None` for an entry that is not
+  `present`, was refused, or has not run. The whole answer is `None` for a
+  folder the engine does not know or that is not `Resolved`.
+- `diagnosticsFor(file)`: the diagnostics of the nearest enclosing bundle (the
+  `file` of each is bundle-relative), plus the rejection of a config file at
+  that path, only while a last good value is in force for it (the `file` of
+  that one is absolute). A run's findings are bundle-relative and seldom name a
+  config file, so a path ordinarily carries one list or the other. The list is
+  empty when the nearest root has no result: it does not fall back to an outer
+  root. After a refusal there are no bundle diagnostics, but a config rejection
+  at the path is still served.
+- `bundleDiagnostics(root)`, `result(root)`, `bundle(root)`, `graph(root)`,
+  `signals(root)`: one bundle's last step.
+- `folder(folder)`, `bundles()`, `sources()`: what folders resolve to, the roots
+  known, and the config files on record with their revisions and rejections,
+  plus one `documents` entry (path `""`) at the revision of the open
+  documents.
+- `configRevision(root)`, `snapshot()`: the input revision and the live graph.
+- `planMigration(root, options)`: writes nothing, and answers `None` for a
+  root with no inputs, no migration target (a pin's own, or the engine's for a
+  folder bundle) or a reading that is not older than it. It is the only query
+  with a failure channel, `PlatformError | BundleLoadError`.
+
+### Rejection text is untrusted
+
+Every rejection message may quote another repository's content, whatever the
+role of the file it is recorded against: a mounted bundle's own text, and the
+message of a set that cannot exist, which names directories and bundles from
+mounted checkouts even when it is recorded against the consumer's own project
+file. The message of a `Failed` folder is the same. The engine serves them raw,
+through `sources()` and `diagnosticsFor`. A front end sanitises every one where
+it places it. The language server does not read either query
+yet. For the messages it publishes today,
+`packages/lsp/src/features/diagnostics.ts` does this for a bundle that is not
+the project's own: it passes the message through `untrustedLine`, which the
+package barrel exports from `render/plainLine.ts`. `untrustedLine` is the
+kit's `UntrustedText.line` cut to `UNTRUSTED_LINE_CAP` characters.
+
+### Session and parity
+
+`BundleSession` runs on the engine. `BundleSession.make` builds an engine with
+`make` in a scope it never closes, pins its bundle with one event, and sends
+each `open`, `change` and `close` as an event on the edit lane. `revalidate` is
+one event that validates its root. The result maps onto the session's
+`changed`, `current` and `bundle`.
+
+`__test__/engine/parity.int.test.ts` pins the engine's `okfit validate --format json`
+report to today's: for the same project it builds the envelope from the engine
+and from `runSet`, without `okfit_version`, `producer` and `distribution`, and
+requires them equal. It covers this repository's own bundle (whole, with
+`--bundle`, with the git-backed lints skipped and with `--target`), a single
+bundle, a set with mounted bundles, and the exit code. A malformed config and
+a set that cannot exist fail as today's resolution does. For a single bundle
+and for a set with mounted bundles it also compares the engine's report with a
+stored one under `__test__/fixtures/json/`.
 
 ## Process boundary
 

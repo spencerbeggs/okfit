@@ -98,54 +98,97 @@ export const mergeWithProfile = (
 	});
 
 /**
- * The config-resolution step byte-identical between `validate` and
- * `context`'s handlers (A2 review finding): discover, pick `sources[0]`,
- * default `{ extensions: {} }`, resolve the profile name and the K-4
- * unknown-profile warning, merge `DEFAULTS < profile < file` (D-28), then
- * resolve the project and bundle roots (K-12). Every message string and the
- * merge order are unchanged from the two commands' former inline copies.
+ * The winning discovered config file, decoded.
  *
- * @public
+ * @internal
  */
-export const resolveProjectConfig = (
-	input: ResolveProjectConfigInput,
+export interface ProjectConfigFile {
+	/** The path as discovery reported it (`--config` may be relative). */
+	readonly path: string;
+	readonly resolver: string;
+	readonly dir?: string;
+	readonly value: OkfitConfig;
+}
+
+/**
+ * Discovers the config file and decodes the winner; `None` when discovery found no config file.
+ *
+ * @internal
+ */
+export const readProjectConfigFile: Effect.Effect<
+	Option.Option<ProjectConfigFile>,
+	ConfigReadError,
+	OkfitConfigFile
+> = Effect.gen(function* () {
+	const okfitConfigFile = yield* OkfitConfigFile;
+	const sources = yield* okfitConfigFile.discover;
+	const source = sources[0];
+	return source === undefined
+		? Option.none()
+		: Option.some({
+				path: source.path,
+				resolver: source.resolver,
+				...(source.match?.dir !== undefined ? { dir: source.match.dir } : {}),
+				value: source.value,
+			});
+});
+
+/**
+ * The local override beside `projectFilePath`, decoded merged with the project file: `None` when the file is not
+ * there. Only "the file is not there" is silent: `exists` maps NotFound to false and re-fails every other reason (a
+ * PlatformError), and a read failure (a directory, no permission) stays a read error naming the path, never
+ * "malformed".
+ *
+ * @internal
+ */
+export const readLocalConfigFile = (
+	projectFilePath: string,
 ): Effect.Effect<
-	ResolvedProjectConfig,
-	ConfigReadError | ConfigMalformedError | BundleSetConfigError | PlatformError.PlatformError,
-	OkfitConfigFile | Path.Path | FileSystem.FileSystem
+	Option.Option<{ readonly path: string; readonly value: OkfitConfig }>,
+	ConfigMalformedError | ConfigReadError | PlatformError.PlatformError,
+	FileSystem.FileSystem | Path.Path
 > =>
 	Effect.gen(function* () {
-		const path = yield* Path.Path;
 		const fs = yield* FileSystem.FileSystem;
-		const okfitConfigFile = yield* OkfitConfigFile;
-		const sources = yield* okfitConfigFile.discover;
-		const discoveredSource = sources[0];
-		const fileConfig: OkfitConfig = discoveredSource === undefined ? { extensions: {} } : discoveredSource.value;
+		const candidate = localConfigPath(projectFilePath);
+		if (!(yield* fs.exists(candidate))) return Option.none();
+		return Option.some({ path: candidate, value: yield* readLocalOverlay(projectFilePath, candidate) });
+	});
 
-		// The overlay applies only when the winning source is a project file (discovered by the
-		// "project" resolver, or named with --config), and sits beside that file.
-		// The path comes from the discovered source (absolute) rather than the raw `--config` value.
-		// `--config` may be relative (the explicit resolver reports it as given), so `sources` is made absolute
-		// against the caller's cwd.
+/**
+ * Which file, if any, takes a local override: the absolute path of a project-tier or `--config` winner. The path comes
+ * from the discovered source (absolute) rather than the raw `--config` value, which may be relative (the explicit
+ * resolver reports it as given), so it is made absolute against the caller's cwd.
+ *
+ * @internal
+ */
+export const projectFilePathOf = (
+	input: ResolveProjectConfigInput,
+	file: Option.Option<ProjectConfigFile>,
+	path: Path.Path,
+): string | undefined =>
+	Option.isSome(file) && (Option.isSome(input.explicitConfigPath) || file.value.resolver === "project")
+		? path.resolve(input.cwd, file.value.path)
+		: undefined;
+
+/**
+ * Everything {@link resolveProjectConfig} does after its two reads: merge the local override, resolve the profile and
+ * the K-4 unknown-profile warning, merge `DEFAULTS < profile < file` (D-28), then resolve the project and bundle roots
+ * (K-12). Reads no file.
+ *
+ * @internal
+ */
+export const resolveProjectConfigFrom = (
+	input: ResolveProjectConfigInput,
+	file: Option.Option<ProjectConfigFile>,
+	local: Option.Option<{ readonly path: string; readonly value: OkfitConfig }>,
+): Effect.Effect<ResolvedProjectConfig, never, Path.Path> =>
+	Effect.gen(function* () {
+		const path = yield* Path.Path;
+		const discoveredSource = Option.getOrUndefined(file);
+		const fileConfig: OkfitConfig = discoveredSource === undefined ? { extensions: {} } : discoveredSource.value;
 		const discoveredPath = discoveredSource === undefined ? undefined : path.resolve(input.cwd, discoveredSource.path);
-		const projectFilePath: string | undefined =
-			discoveredSource !== undefined &&
-			(Option.isSome(input.explicitConfigPath) || discoveredSource.resolver === "project")
-				? discoveredPath
-				: undefined;
-		let localConfig: Option.Option<OkfitConfig> = Option.none();
-		let localPath: string | undefined;
-		if (projectFilePath !== undefined && input.noLocal !== true) {
-			const candidate = localConfigPath(projectFilePath);
-			// Only "the file is not there" is silent: `exists` maps NotFound to false and re-fails every other
-			// reason (a PlatformError), and a read failure (a directory, no permission) stays a read error
-			// naming the path, never "malformed".
-			if (yield* fs.exists(candidate)) {
-				const read = yield* readLocalOverlay(projectFilePath, candidate);
-				localConfig = Option.some(read);
-				localPath = candidate;
-			}
-		}
+		const localConfig: Option.Option<OkfitConfig> = Option.map(local, (found) => found.value);
 		const loaded: ReadonlyArray<ConfigSourceInfo> = [
 			...(discoveredSource === undefined
 				? []
@@ -155,11 +198,14 @@ export const resolveProjectConfig = (
 							tier: Option.isSome(input.explicitConfigPath) ? "project" : tierOfResolver(discoveredSource.resolver),
 						} as const,
 					]),
-			...(localPath === undefined ? [] : [{ path: localPath, tier: "local" } as const]),
+			...Option.match(local, {
+				onNone: () => [],
+				onSome: (found) => [{ path: found.path, tier: "local" } as const],
+			}),
 		];
 		const effectiveFile: OkfitConfig = Option.match(localConfig, {
 			onNone: () => fileConfig,
-			onSome: (local) => OkfitConfig.merge(fileConfig, local),
+			onSome: (overlay) => OkfitConfig.merge(fileConfig, overlay),
 		});
 
 		const { config: merged, profile, profileName } = yield* mergeWithProfile(effectiveFile);
@@ -170,7 +216,7 @@ export const resolveProjectConfig = (
 				: Option.some({
 						path: discoveredSource.path,
 						resolver: discoveredSource.resolver,
-						...(discoveredSource.match?.dir !== undefined ? { dir: discoveredSource.match.dir } : {}),
+						...(discoveredSource.dir !== undefined ? { dir: discoveredSource.dir } : {}),
 					});
 		const projectRoot = resolveProjectRoot({
 			pathArg: input.pathArg,
@@ -193,4 +239,37 @@ export const resolveProjectConfig = (
 			fileConfig,
 			localConfig,
 		};
+	});
+
+/**
+ * The config-resolution step byte-identical between `validate` and
+ * `context`'s handlers (A2 review finding): discover, pick `sources[0]`,
+ * default `{ extensions: {} }`, resolve the profile name and the K-4
+ * unknown-profile warning, merge `DEFAULTS < profile < file` (D-28), then
+ * resolve the project and bundle roots (K-12). Every message string and the
+ * merge order are unchanged from the two commands' former inline copies.
+ *
+ * It is `readProjectConfigFile`, then `readLocalConfigFile` when `projectFilePathOf` names a file and `noLocal` is not
+ * set, then `resolveProjectConfigFrom`.
+ *
+ * @public
+ */
+export const resolveProjectConfig = (
+	input: ResolveProjectConfigInput,
+): Effect.Effect<
+	ResolvedProjectConfig,
+	ConfigReadError | ConfigMalformedError | BundleSetConfigError | PlatformError.PlatformError,
+	OkfitConfigFile | Path.Path | FileSystem.FileSystem
+> =>
+	Effect.gen(function* () {
+		const path = yield* Path.Path;
+		const file = yield* readProjectConfigFile;
+		// The overlay applies only when the winning source is a project file (discovered by the "project" resolver, or
+		// named with --config), and sits beside that file.
+		const projectFilePath = projectFilePathOf(input, file, path);
+		const local =
+			projectFilePath !== undefined && input.noLocal !== true
+				? yield* readLocalConfigFile(projectFilePath)
+				: Option.none();
+		return yield* resolveProjectConfigFrom(input, file, local);
 	}).pipe(Effect.withSpan("ProjectConfig.resolve"));

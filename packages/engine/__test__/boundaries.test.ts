@@ -154,6 +154,29 @@ describe("@okfit/engine boundaries", () => {
 		assert.strictEqual(flagged('import { Atom, AtomRegistry } from "effect/reactivity";'), 0);
 	});
 
+	// `make({ loopWalk })` is for the fact graph's own tests: it turns loop detection off so the recompute bound is
+	// what ends a loop. No engine code may reach for it. The control below proves the rule matches the option key.
+	const LOOP_WALK_RULE = { forbidTokens: ["loopWalk"] };
+
+	it.effect("no file outside facts names loopWalk", () =>
+		Effect.gen(function* () {
+			const scan = yield* SourceBoundary.scan({ root: SRC_ROOT, rules: [LOOP_WALK_RULE], allow: ["facts/**"] });
+			// Non-vacuity: files were scanned, and the facts folder is what the allowance exempted.
+			assert.isAbove(scan.files.length, 0);
+			assert.isAbove(scan.allowed.length, 0);
+			assert.isTrue(scan.allowed.every((file) => file.startsWith("facts/")));
+			assert.strictEqual(scan.violations.join("\n"), "");
+		}).pipe(Effect.provide(NodeServices.layer)),
+	);
+
+	it("the loopWalk rule flags the option and spares a neighbouring name", () => {
+		const flagged = (source: string) => SourceBoundary.check("engine/x.ts", source, [LOOP_WALK_RULE]).length;
+		assert.isAbove(flagged("const g = make({ loopWalk: false });"), 0);
+		assert.isAbove(flagged("options.loopWalk;"), 0);
+		assert.strictEqual(flagged("const g = make({ walk: false });"), 0);
+		assert.strictEqual(flagged("// loopWalk is for tests"), 0);
+	});
+
 	it("src/index.ts names no ./facts specifier", () => {
 		const text = readFileSync(join(SRC_ROOT, "index.ts"), "utf8");
 		// Non-vacuity: an emptied or moved barrel would otherwise pass for free.

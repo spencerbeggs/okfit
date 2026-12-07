@@ -125,12 +125,12 @@ describe("FactGraph steady-state cost of a persisting loop", () => {
 		assert.strictEqual(ok(g.get(summary)), COUNT * 4);
 
 		g.commit([FactGraph.set(gate, true)]);
-		assert.deepStrictEqual(cyclePath(g.get(summary)), [`kind`, "peer", "kind"]);
+		assert.deepStrictEqual(cyclePath(g.get(summary)), [`kind[${last}]`, "peer", `kind[${last}]`]);
 
 		const before = g.walkStats();
 		for (let round = 0; round < 3; round++) {
 			g.commit([FactGraph.set(sources[round] as FactGraph.Source<string>, `guide${round}`)]);
-			assert.deepStrictEqual(cyclePath(g.get(summary)), [`kind`, "peer", "kind"]);
+			assert.deepStrictEqual(cyclePath(g.get(summary)), [`kind[${last}]`, "peer", `kind[${last}]`]);
 		}
 		assert.deepStrictEqual(g.walkStats(), before);
 		g.dispose();
@@ -179,24 +179,43 @@ describe("FactGraph hard recompute bound", () => {
 			assert.deepStrictEqual(cyclePath(g.get(a)), ["a"]);
 			assert.instanceOf(failed(g.get(b)).cause, FactCycle);
 
-			// The graph still answers: the fact that reads the flag recovers once the loop is broken.
+			// The graph still answers: both facts recover once the loop is broken. The bound stopped `a`, so it is a closer:
+			// the settle evaluates it again with a fresh count and it records the dependencies it reads, so `b` is
+			// recomputed through `a`, and a change to anything either read reaches it.
 			g.commit([FactGraph.set(flag, false)]);
 			assert.strictEqual(ok(g.get(a)), 1);
-
-			// KNOWN LIMIT of the safety net, pinned so a change to it is noticed, not a goal: `b` tripped in the settle
-			// pass without reading, so it holds no dependencies. It stays a cycle failure after the loop is broken, and
-			// after the source it used to read changes, and it never runs again.
-			const bRuns = runs.b;
-			assert.deepStrictEqual(cyclePath(g.get(b)), ["b"]);
+			assert.strictEqual(ok(g.get(b)), 101);
 			g.commit([FactGraph.set(bump, 1)]);
-			assert.deepStrictEqual(cyclePath(g.get(b)), ["b"]);
-			assert.strictEqual(runs.b, bRuns);
+			assert.strictEqual(ok(g.get(b)), 102);
 
 			// Another graph is untouched, and the module's shared state is clean.
 			other.commit([FactGraph.set(otherSource, 4)]);
 			assert.strictEqual(ok(other.get(otherFact)), 8);
 			g.dispose();
 			other.dispose();
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a fact the recompute bound tripped recovers once the loop is broken",
+		() => {
+			const runs: Record<string, number> = {};
+			const g = FactGraph.make({ loopWalk: false });
+			const { flag, a, b } = loop(g, runs);
+			assert.strictEqual(ok(g.get(b)), 101);
+			g.commit([FactGraph.set(flag, true)]);
+			// The bound ended the loop: both facts are failed, and each ran far more than a healthy commit needs.
+			assert.instanceOf(failed(g.get(a)).cause, FactCycle);
+			assert.instanceOf(failed(g.get(b)).cause, FactCycle);
+			assert.isAtLeast(runs.a ?? 0, FactGraph.MAX_RECOMPUTES);
+			assert.isAtLeast(runs.b ?? 0, FactGraph.MAX_RECOMPUTES);
+
+			// One commit breaks the loop, and nothing else is committed: both facts hold their values again.
+			g.commit([FactGraph.set(flag, false)]);
+			assert.strictEqual(ok(g.get(a)), 1);
+			assert.strictEqual(ok(g.get(b)), 101);
+			g.dispose();
 		},
 		TIMEOUT,
 	);

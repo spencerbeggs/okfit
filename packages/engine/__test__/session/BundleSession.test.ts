@@ -19,6 +19,7 @@ import {
 	sessionPlatform,
 	sourceOf,
 } from "../utils/bundle.js";
+import { heldRealPath } from "../utils/engine.js";
 
 const now = DateTime.makeUnsafe("2026-09-22T00:00:00Z");
 const edit: RevalidateOptions = { now, tier: "edit" };
@@ -162,6 +163,44 @@ describe("BundleSession", () => {
 			const latest = Option.getOrThrow(yield* session.bundle());
 			assert.include(sourceOf(latest, "a.md") ?? "", "NEWER");
 			assert.strictEqual(results.filter((result) => result.changed.has("a.md")).length, 1);
+		}).pipe(Effect.provide(sessionPlatform(SEED, faults)));
+	});
+
+	it.effect(
+		"a bundle that cannot load fails the revalidate with a typed BundleLoadError and keeps the last result",
+		() =>
+			Effect.gen(function* () {
+				const session = yield* make();
+				const first = yield* session.revalidate(edit);
+				const fs = yield* FileSystem.FileSystem;
+				yield* fs.remove(ROOT, { recursive: true });
+				const error = yield* Effect.flip(session.revalidate(edit));
+				// One member of the `BundleLoadError` union: a typed failure on the error channel, never a defect.
+				assert.strictEqual(error._tag, "BundleRootNotFoundError");
+				// The failure leaves what the session last published: the bundle, its signals and its graph are still there.
+				assert.strictEqual(Option.getOrThrow(yield* session.bundle()), first.bundle);
+				assert.strictEqual(Option.getOrThrow(yield* session.signals()).size, first.bundle.concepts.size);
+				assert.isTrue(Option.isSome(yield* session.graph()));
+			}).pipe(Effect.provide(sessionPlatform(SEED))),
+	);
+
+	it.effect("a revalidate interrupted mid-step publishes nothing: the next one reports the change exactly once", () => {
+		const { faults, arrived, gate } = heldRealPath(`${ROOT}/b.md`);
+		return Effect.gen(function* () {
+			gate.armed = false;
+			const session = yield* make();
+			yield* session.revalidate(edit);
+			yield* session.open(`${ROOT}/a.md`, moduleConcept("A", "See [C](c.md)."));
+			gate.armed = true;
+			// The step is held on b.md's first read, after it has read a.md's broken link.
+			const held = yield* Effect.forkChild(session.revalidate(edit));
+			yield* Deferred.await(arrived);
+			yield* Fiber.interrupt(held);
+			const again = yield* session.revalidate(edit);
+			assert.deepStrictEqual([...again.changed.keys()], ["a.md"]);
+			assert.deepStrictEqual(codesOf(again.changed, "a.md"), ["broken-links"]);
+			// Non-vacuity: a revalidate that follows reports nothing new, so the first report was the only one.
+			assert.deepStrictEqual([...(yield* session.revalidate(edit)).changed.keys()], []);
 		}).pipe(Effect.provide(sessionPlatform(SEED, faults)));
 	});
 
