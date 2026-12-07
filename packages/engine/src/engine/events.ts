@@ -26,7 +26,10 @@ export interface BundleInputs {
 	readonly configPath?: string | undefined;
 	/** The OKF version whose migration report the bundle adds, only while it reads as older; omit for none. */
 	readonly migrationTarget?: string | undefined;
-	/** The declared checkout the bundle sits in; `None` reads its repository as the consumer's own. Omit for strict reads. */
+	/**
+	 * The declared checkout the bundle sits in; `None` reads its repository as the consumer's own. Omit for strict
+	 * reads.
+	 */
 	readonly checkout?: Option.Option<string> | undefined;
 }
 
@@ -149,12 +152,20 @@ export interface EventOutcome {
 	readonly sequence: number;
 	/** One entry per bundle validated in this event, keyed by root. */
 	readonly bundles: ReadonlyMap<string, BundleOutcome>;
-	/** Config paths this event accepted, rejected, and decoded. */
+	/**
+	 * Config paths this event accepted, rejected, and decoded. `accepted` and `rejected` are net of the record: a file
+	 * the event read and that no folder holds after it is not listed. `decoded` is gross: every file the event decoded,
+	 * including one it did not record (a file that moved while it was decoded, a file the retry did not reach, a
+	 * resolution that came to nothing) and one a later resolution judges again.
+	 */
 	readonly accepted: ReadonlyArray<string>;
 	readonly rejected: ReadonlyArray<string>;
 	readonly decoded: ReadonlyArray<string>;
 	/** The folders this event resolved to a new state, by folder key. A folder that kept its state is absent. */
 	readonly folders: ReadonlyMap<string, FolderState>;
-	/** Every fact the event's commits recomputed, in order. */
+	/**
+	 * Every fact the event's commits recomputed, and the ones its own steps computed when they were read, in order. The
+	 * facts a query computed between events are not the event's.
+	 */
 	readonly recomputed: ReadonlyArray<Recomputed>;
 }

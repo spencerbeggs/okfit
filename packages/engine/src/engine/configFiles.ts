@@ -35,7 +35,10 @@ export interface Rejection {
 	readonly message: string;
 	/** Present when the parser gave a position (a TOML syntax error); absent for a schema failure. */
 	readonly range: Option.Option<TextRange>;
-	/** The parser's own `offset` and `length` into `text` (UTF-16 code units) when `range` is present: `range` loses the length at a line break or the end of the text. */
+	/**
+	 * The parser's own `offset` and `length` into `text` (UTF-16 code units), when it gave a position. `range` loses the
+	 * length at a line break or the end of the text.
+	 */
 	readonly location: Option.Option<Location>;
 }
 
@@ -129,7 +132,9 @@ export interface SourceState {
  *
  * `accepted` and `rejected` list every file a value or a rejection was recorded for; `decoded` lists the files an
  * applied `decoded` action names (the ones staging decoded); `removed` the files that held a record and lost it. The
- * lists are independent: a file accepted and then removed is in both.
+ * lists are independent: a file accepted and then removed is in both. This is the component's own count; the one an
+ * event reports is net for `accepted`, `rejected` and `removed` (a file read and pruned within the event was never
+ * there) and gross for `decoded`.
  *
  * @internal
  */

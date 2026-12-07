@@ -79,6 +79,12 @@ export interface EngineShape {
 	 * waits for a validation. The changes of every event, on either path, are applied one event at a time in the order
 	 * the events reach that point, and `EventOutcome.sequence` numbers them in that order. Never fails: a failure is a
 	 * value on the outcome.
+	 *
+	 * An interrupted dispatch may have applied none or all of its changes, and validated any prefix of its roots. The
+	 * changes are applied in one turn that cannot be interrupted, and the sequence number is taken inside it, so the
+	 * numbers stay consecutive; a folder or config change still being resolved when the interruption comes is lost, not
+	 * half applied (the resolution records nothing until the turn). A front end therefore sends its changes from a fiber it
+	 * never interrupts (`validate: "none"`, as `BundleSession` does) and interrupts only events that validate.
 	 */
 	readonly dispatch: (event: EngineEvent) => Effect.Effect<EventOutcome>;
 	readonly bundle: (root: string) => Effect.Effect<Option.Option<LoadedBundle>>;
@@ -97,9 +103,10 @@ export interface EngineShape {
 	/** How many times the bundle's inputs have changed. */
 	readonly configRevision: (root: string) => Effect.Effect<number>;
 	/**
-	 * Plans the safe migration fixes of one bundle toward its pinned `migrationTarget`, reading the open buffers rather
-	 * than disk and waiting its turn in the event queue. `None` for a bundle that is not pinned, has no target, or does
-	 * not read as older than it. Writes nothing.
+	 * Plans the safe migration fixes of one bundle toward its `migrationTarget`, reading the open buffers rather than disk
+	 * and waiting its turn in the event queue. `None` for a root with no inputs, no `migrationTarget` (a pin's own, or the
+	 * engine's for a folder bundle), or a bundle that does not read as older than it. Writes nothing. The one query with a
+	 * failure channel: `PlatformError | BundleLoadError`.
 	 */
 	readonly planMigration: (
 		root: string,
@@ -119,9 +126,13 @@ export interface EngineShape {
 	readonly bundles: () => Effect.Effect<ReadonlyArray<EngineBundle>>;
 	/**
 	 * Every config file on record as the last commit left it (a resolution under way is not seen), with the revision it
-	 * is at and its rejection, and one `documents` entry at the revision of the documents source. A rejection's text and message quote the file: for a mounted bundle's config that
-	 * is another repository's content, held as it was read and never sanitised here. A front end sanitises it where it
-	 * places it.
+	 * is at and its rejection, and one `documents` entry at the revision of the documents source.
+	 *
+	 * A rejection's text and message quote the file: for a mounted bundle's config that is another repository's content,
+	 * held as it was read. The message of a rejection for a set that cannot exist may quote another repository's content
+	 * too, whatever the role of the file it is recorded against (even the consumer's own project file), because it names
+	 * directories and bundles from mounted checkouts. Nothing here is sanitised: a front end sanitises every rejection
+	 * message and text where it places it.
 	 */
 	readonly sources: () => Effect.Effect<ReadonlyArray<SourceState>>;
 	/**
@@ -131,7 +142,8 @@ export interface EngineShape {
 	 * or not `Resolved`. A read of what the last steps published: it runs nothing, but it waits its turn in the event
 	 * queue, so it never answers in the middle of a step event (the new set beside the old findings, a root with no result
 	 * yet, or some bundles' new results beside the rest's old ones): it answers what the event in flight published, or what
-	 * the last one did.
+	 * the last one did. A bundle's result is the last that succeeded: it is served after a later step `Failed` too (a front
+	 * end reads `outcome.bundles` for that), and a bundle that a pin owns is never `Refused`.
 	 *
 	 * A bundle reached by several folders has one result, from the first folder that holds it present, so a second
 	 * folder's run carries that result with its own entry's issues. A bundle a pin owns keeps the pin's inputs and step:
@@ -146,9 +158,12 @@ export interface EngineShape {
 	 * The current diagnostics of one file by absolute path: those of the nearest bundle root that encloses it (its
 	 * `file` is bundle-relative), then the rejection of a config file at that path, served only while a last good value is
 	 * in force for it (a file with none is reported by the folder's or the entry's own failure; its `file` is the
-	 * absolute path). No finding a run reports names a config file (the config's own findings are bundle-level), so a
-	 * path today carries one list or the other. The rejection quotes the file, so for a mounted bundle's config it is
-	 * another repository's content, held raw: a front end sanitises it where it places it.
+	 * absolute path). A run's findings are bundle-relative and seldom name a config file (the config's own findings are
+	 * bundle-level; an `okfit.toml` that is a link leaving the bundle is the exception, and `Bundle.load` reports it
+	 * bundle-relative), so a path ordinarily carries one list or the other. The list is empty when the nearest root has no
+	 * result: it does not fall back to an outer root. The rejection quotes the file, and the message of one for a set that
+	 * cannot exist may quote another repository's content whatever the file's role, so a front end sanitises it where it
+	 * places it.
 	 */
 	readonly diagnosticsFor: (file: string) => Effect.Effect<ReadonlyArray<RenderedDiagnostic>>;
 	/** The live graph, for tests and debugging. */
@@ -167,6 +182,8 @@ export interface BundleSources {
 
 /** What `apply` leaves for the rest of the event. */
 interface Applied {
+	/** The event's number among the events whose changes were applied. */
+	readonly sequence: number;
 	readonly recomputed: ReadonlyArray<Recomputed>;
 	/** The absolute path of every document this event opened, changed or closed, in order. */
 	readonly touched: ReadonlyArray<string>;
@@ -309,11 +326,13 @@ const build = (
 
 		/**
 		 * Puts the event's changes into the overlay and commits every source change in one batch. Not interruptible, so a
-		 * commit and the overlay it mirrors never part.
+		 * commit and the overlay it mirrors never part, and the event's sequence number, taken first, is never taken for
+		 * changes that do not land.
 		 */
 		const apply = (event: EngineEvent, plan: FolderPlan): Effect.Effect<Applied> =>
 			Effect.uninterruptible(
 				Effect.gen(function* () {
+					const number = ++sequence;
 					const changes: Array<Change> = [];
 					const touched: Array<string> = [];
 					const openDocuments = new Map(facts.current(documents));
@@ -340,6 +359,14 @@ const build = (
 								touched.push(file);
 								break;
 							}
+							default:
+								break;
+						}
+					}
+					// Pins come after the overlay, with no yield between them and the commit, so a query never sees a pin set
+					// that no commit produced.
+					for (const change of event.changes) {
+						switch (change._tag) {
 							case "BundlePinned": {
 								const root = path.resolve(change.inputs.root);
 								const projectRoot = path.resolve(change.inputs.projectRoot);
@@ -364,10 +391,7 @@ const build = (
 								break;
 							}
 							// The folders component answers for these: the plan holds what they came to.
-							case "ConfigChanged":
-							case "ConfigRemoved":
-							case "FolderAdded":
-							case "FolderRemoved":
+							default:
 								break;
 						}
 					}
@@ -397,6 +421,7 @@ const build = (
 						steps.forget(root);
 					}
 					return {
+						sequence: number,
 						recomputed: committed.recomputed,
 						touched,
 						folders: folderCommit?.folders ?? new Map(),
@@ -412,8 +437,8 @@ const build = (
 			resolvedFolders: boolean,
 		): ReadonlyArray<string> => {
 			const choice = event.validate ?? "touched";
-			const withInputs = rootsWithInputs();
 			if (choice === "none") return [];
+			const withInputs = rootsWithInputs();
 			if (choice === "touched") {
 				// A config or folder change that resolved a folder may have moved the inputs of any bundle that has run or failed.
 				const reached = resolvedFolders ? withInputs.filter((root) => steps.attempted(root)) : [];
@@ -443,6 +468,8 @@ const build = (
 					references: references?.get(root),
 					prepared,
 				});
+				// Facts a query computed since the last take are not this event's: drop them, so the log read below is the step's own.
+				facts.takeLog();
 				const changes = steps.publish(root, held, step);
 				if (changes.length > 0) recomputed.push(...facts.commit(changes).recomputed);
 				// A failed step leaves the last result as it was.
@@ -477,13 +504,8 @@ const build = (
 			}
 			const plan = folders === undefined ? NO_PLAN : yield* folders.resolve(event.changes);
 			// Applying changes reads shared state, yields, and commits, so no two events apply at once. The number is taken
-			// in the same turn, so the order of the numbers is the order the changes landed.
-			const { applied, mine } = yield* applying.withPermit(
-				Effect.gen(function* () {
-					const number = ++sequence;
-					return { applied: yield* apply(event, plan), mine: number };
-				}),
-			);
+			// inside the apply, which cannot be interrupted, so the order of the numbers is the order the changes landed.
+			const applied = yield* applying.withPermit(apply(event, plan));
 			const recomputed: Array<Recomputed> = [...applied.recomputed];
 			const outcomes = new Map<string, BundleOutcome>();
 			const roots = selectRoots(event, applied.touched, applied.folders.size > 0);
@@ -493,7 +515,7 @@ const build = (
 				outcomes.set(root, yield* validate(root, event, references, prepared, recomputed));
 			}
 			const outcome: EventOutcome = {
-				sequence: mine,
+				sequence: applied.sequence,
 				bundles: outcomes,
 				accepted: applied.delta.accepted,
 				rejected: applied.delta.rejected,
@@ -594,10 +616,12 @@ const build = (
 					const absolute = path.resolve(file);
 					// The nearest enclosing root owns the file; a root with no result has nothing to say about it.
 					const [root] = ownersOf(absolute).toSorted((a, b) => b.length - a.length);
+					const inside = root === undefined ? undefined : relativeInside(path, root, absolute);
+					// A file that is not inside the root has no diagnostics of the bundle (never the bundle-level ones).
 					const inBundle =
-						root === undefined || Option.isNone(resultOf(root))
+						root === undefined || inside === undefined || Option.isNone(resultOf(root))
 							? []
-							: (readByFile(root).get(relativeInside(path, root, absolute) ?? "") ?? []);
+							: (readByFile(root).get(inside) ?? []);
 					const rejection = folders?.rejectionDiagnostics(absolute) ?? Result.succeed([]);
 					// A compute that threw is a bug in the engine, not a result.
 					if (Result.isFailure(rejection)) throw rejection.failure;

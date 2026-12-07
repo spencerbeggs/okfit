@@ -40,7 +40,10 @@ export interface RootPrep {
 	readonly references: ReferenceContext | undefined;
 	/** The bundle as the set load read it, so the step does not load it again. */
 	readonly bundle: LoadedBundle | undefined;
-	/** Why the set could not be loaded: it fails every bundle that was to be validated. */
+	/**
+	 * Why the set could not be loaded: on the `full` tier it fails every bundle that was to be validated; on the `edit`
+	 * tier only the bundles that needed the load (the others go on with the context they have).
+	 */
 	readonly failure: BundleLoadError | undefined;
 }
 

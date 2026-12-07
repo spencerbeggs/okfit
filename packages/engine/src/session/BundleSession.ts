@@ -188,7 +188,8 @@ export class BundleSession extends Context.Service<BundleSession, BundleSessionS
 						case "Failed":
 							return yield* Effect.fail(outcome.error);
 						case "Refused":
-							return yield* Effect.die(new Error(outcome.finding.message));
+							// A pinned bundle is never refused (its step has no checkout): a fixed message, never a mounted repository's text.
+							return yield* Effect.die(new Error("the session's pinned bundle was refused"));
 					}
 				}),
 				bundle: () => engine.bundle(root),
