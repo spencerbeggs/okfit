@@ -1,0 +1,27 @@
+---
+"@okfit/mcp": minor
+---
+
+## Features
+
+### Export traces, metrics and logs over OTLP
+
+`okfit-mcp` exports its traces, metrics and logs over OTLP when the standard OpenTelemetry environment variables ask for it. There is no okfit config key and no flag.
+
+* Set an endpoint, `OTEL_EXPORTER_OTLP_ENDPOINT` or a per-signal one such as `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`, and name the exporter for each signal you want, for example `OTEL_TRACES_EXPORTER=otlp`. An endpoint alone exports nothing.
+* `OTEL_EXPORTER_OTLP_HEADERS` carries a collector's key. `OTEL_SDK_DISABLED=true` turns export off.
+* The service name is `okfit-mcp` and the service version is the server's own version.
+* Spans are delivered when the client closes stdin. A server that exits through its crash guard delivers only what ended before it connected. A crash once the server is serving is logged, not flushed.
+* `OKFIT_TRACE_LEVEL` sets the trace level: `error` exports no spans, and an unrecognised value warns once on stderr and does not stop the server.
+
+### What does not change
+
+* With no endpoint set, stdout, stderr and exit codes are as before and the exporter is never loaded.
+* Stdout stays the JSON-RPC wire. With a collector that is down, stdout and the exit code are unchanged and the exporter's complaint goes to stderr.
+* A variable the exporter cannot read, such as an endpoint that is not a URL, turns telemetry off and the server serves normally. stderr gets one line that names the variable and never its value, for example `okfit: telemetry is off: OTEL_BSP_SCHEDULE_DELAY is not valid`. All three signals are off then.
+
+### What the spans carry
+
+okfit's own spans are named `Module.operation` and record counts, ids and the bundle name. They never record document text, config text, an environment value or an absolute path. A tool call's request span carries the protocol, transport, method, tool name and request id, and no arguments or results. Spans the kit's libraries emit are named `effected.*`, are not okfit's, and carry file paths: wherever git runs, the git spans carry the repository's absolute path and can carry a ref and a relative file path.
+
+Individual span names and attributes are not a contract and may change between releases.
