@@ -77,7 +77,7 @@ describe("FactGraph loops that a commit creates between memoized facts", () => {
 	);
 
 	it(
-		"the same loop through two family members",
+		"a cycle through family members names each member by key",
 		() => {
 			const runs: Record<string, number> = {};
 			const g = FactGraph.make();
@@ -89,8 +89,8 @@ describe("FactGraph loops that a commit creates between memoized facts", () => {
 			);
 			assert.strictEqual(ok(g.get(members.get("2"))), 101);
 			g.commit([FactGraph.set(flag, true)]);
-			assert.deepStrictEqual(cyclePath(g.get(members.get("1"))), ["m", "m", "m"]);
-			assert.deepStrictEqual(cyclePath(g.get(members.get("2"))), ["m", "m", "m"]);
+			assert.deepStrictEqual(cyclePath(g.get(members.get("1"))), ["m[1]", "m[2]", "m[1]"]);
+			assert.deepStrictEqual(cyclePath(g.get(members.get("2"))), ["m[1]", "m[2]", "m[1]"]);
 			assert.isBelow(Math.max(...Object.values(runs)), 10);
 			g.commit([FactGraph.set(flag, false)]);
 			assert.strictEqual(ok(g.get(members.get("1"))), 1);

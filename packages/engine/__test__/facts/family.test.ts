@@ -37,6 +37,24 @@ describe("FactGraph families", () => {
 		assert.deepStrictEqual(ok(g.get(a)), { title: "title a" });
 	});
 
+	it("a build callback that throws becomes the member's failure", () => {
+		const g = FactGraph.make();
+		const boom = new Error("boom");
+		const members = g.family("m", (key) => {
+			if (key === "bad") throw boom;
+			return () => 1;
+		});
+		const bad = members.get("bad");
+		const failure = failed(g.get(bad));
+		assert.strictEqual(failure.fact, "m");
+		assert.strictEqual(failure.key, "bad");
+		assert.strictEqual(failure.cause, boom);
+		assert.strictEqual(ok(g.get(members.get("ok"))), 1);
+		assert.strictEqual(members.get("bad"), bad);
+		assert.deepStrictEqual(members.keys(), ["bad", "ok"]);
+		g.dispose();
+	});
+
 	it("the run log names the key", () => {
 		const { g, docs, setText } = setup();
 		const a = docs.get("a");
@@ -186,7 +204,7 @@ describe("FactGraph families", () => {
 		const back: FactGraph.Fact<number> = g.fact("back", (read) => read(docs.get("a")));
 		const failure = failed(g.get(docs.get("a")));
 		if (!(failure.cause instanceof FactCycle)) return assert.fail(`expected a FactCycle, got ${String(failure.cause)}`);
-		assert.deepStrictEqual(failure.cause.path, ["parse", "back", "parse"]);
+		assert.deepStrictEqual(failure.cause.path, ["parse[a]", "back", "parse[a]"]);
 	});
 
 	it("a member that reads itself fails with a cycle", () => {

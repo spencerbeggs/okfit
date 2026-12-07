@@ -126,15 +126,16 @@ export interface FactGraph {
 	readonly source: <A>(name: string, initial: A, options?: NodeOptions<A>) => Source<A>;
 	readonly fact: <A>(name: string, compute: Compute<A>, options?: NodeOptions<A>) => Fact<A>;
 	/**
-	 * A family named `name`, whose member for each key is computed by `build(key)`. `build` must not throw: it runs
-	 * outside any compute, so a throw escapes `family.get` raw instead of becoming a failure value.
+	 * A family named `name`, whose member for each key is computed by `build(key)`. `build` runs outside any compute,
+	 * and a throw from it does not escape `family.get`: the member is created all the same, and fails with that throw
+	 * as its `FactFailure` (`fact` the family's name, `key` the member's key), the way a throw in a compute does.
 	 */
 	readonly family: <A>(name: string, build: (key: string) => Compute<A>, options?: NodeOptions<A>) => Family<A>;
 	/**
 	 * Applies the changes in one batch. A commit never throws because a compute or an `equals` did.
 	 *
-	 * A loop is a `FactCycle` failure however it arises. One found through nested first computations has a closing
-	 * fact with no dependency on the fact it tried to read. One that this commit creates between memoized facts is
+	 * A loop is a `FactCycle` failure however it arises, and its path names a family member as `name[key]`. One found
+	 * through nested first computations has a closing fact with no dependency on the fact it tried to read. One that this commit creates between memoized facts is
 	 * found by a walk over the registry's dependency edges when a fact first reads a computed fact (see `loopThrough`).
 	 * Once the batch has settled, each closing fact is evaluated again, reading the now-memoized target and recording
 	 * the missing dependency: a later change to anything the loop read then recovers it. The closing fact can
@@ -146,11 +147,11 @@ export interface FactGraph {
 	 *
 	 * Each fact computes at most `MAX_RECOMPUTES` (64) times inside one `commit`, `get` or `family.get`, and again up
 	 * to that many in the settle that follows. Past it the fact does not run its function and fails with a `FactCycle`
-	 * whose path is its own name. That is a safety net, not the detection mechanism: detection never comes near it, and
-	 * it exists so that a loop detection missed ends in a value whatever order the registry rebuilds in. The settle
-	 * evaluates a fact it stopped again, but a fact that trips in that pass returns without reading, so it may hold no
-	 * dependencies at all and can then stay failed for the life of the graph. The bound guarantees a call that returns
-	 * and a failure value, not recovery.
+	 * whose path is its own label. That is a safety net, not the detection mechanism: detection never comes near it, and
+	 * it exists so that a loop detection missed ends in a value whatever order the registry rebuilds in. A fact the
+	 * bound stopped is a closer: the settle evaluates it again with a fresh count, one closer at a time, so it reads
+	 * what it reads and a change to any of that recovers it, with the loop broken by one commit and nothing else. A fact
+	 * that trips inside the settle itself is not collected again, and may then hold no dependencies and stay failed.
 	 */
 	readonly commit: (changes: ReadonlyArray<Change>) => CommitResult;
 	/**
@@ -220,6 +221,10 @@ interface FactRecord {
  */
 export const set = <A>(source: Source<A>, value: A): Change => ({ source, value }) as ValuedChange;
 
+/** How a fact is named in a cycle path: its name, and its family key in brackets when it has one. */
+const labelOf = (record: SourceRecord | FactRecord): string =>
+	record.kind === "fact" && record.key !== undefined ? `${record.name}[${record.key}]` : record.name;
+
 const defaultEquals: Equals = (previous, next) => Equal.equals(previous, next);
 
 /**
@@ -268,9 +273,10 @@ interface Frame {
 /**
  * The most times one fact's compute may run inside one outermost call (`get`, `commit`, `family.get`, or the settle
  * that follows one). Past it the fact does not run its function: it is failed with a `FactCycle` whose path is its own
- * name. A safety net, not the detection mechanism: no graph that detection handles comes near it (the most runs of one
- * fact seen in a commit is 4), and it exists so that a loop detection missed ends in a value instead of a hang,
- * whatever order the registry rebuilds in.
+ * label (its name, and its key in brackets for a family member). A safety net, not the detection mechanism: no graph
+ * that detection handles comes near it (the most runs of one fact seen in a commit is 4), and it exists so that a loop
+ * detection missed ends in a value instead of a hang, whatever order the registry rebuilds in. The settle evaluates the
+ * fact again, so it recovers when the loop is broken.
  *
  * @internal
  */
@@ -428,9 +434,10 @@ export const make = (options?: MakeOptions): FactGraph => {
 			if (node === readerNode) {
 				const chain: Array<string> = [];
 				for (let at: AtomRegistry.Node<unknown> | undefined = node; at !== undefined; at = via.get(at)) {
-					chain.push(byAtom.get(at.atom)?.name ?? "?");
+					const found = byAtom.get(at.atom);
+					chain.push(found === undefined ? "?" : labelOf(found));
 				}
-				return [reader.name, ...chain.reverse()];
+				return [labelOf(reader), ...chain.reverse()];
 			}
 			for (const parent of node.parents) {
 				if (via.has(parent)) continue;
@@ -465,7 +472,7 @@ export const make = (options?: MakeOptions): FactGraph => {
 					if (target.kind === "source") return get(target.atom);
 					if (computingRecords.has(target)) {
 						const loop = computing.findIndex((entry) => entry.record === target);
-						const path = [...computing.slice(loop).map((entry) => entry.record.name), target.name];
+						const path = [...computing.slice(loop).map((entry) => labelOf(entry.record)), labelOf(target)];
 						// A fact that reads itself has nothing else to depend on, so it is never evaluated again.
 						if (target !== record && !settling) closers.add(record);
 						return fail(new FactFailure({ fact: name, key, cause: new FactCycle({ path }) }));
@@ -503,9 +510,12 @@ export const make = (options?: MakeOptions): FactGraph => {
 					const runs = (callRuns.get(record) ?? 0) + 1;
 					callRuns.set(record, runs);
 					if (runs > MAX_RECOMPUTES) {
-						// With no reads, the fact has no dependencies left: `settle` evaluates it again with a fresh count.
+						// With no reads, the fact has no dependencies left: `settle` evaluates it again with a fresh count, which
+						// reads what it reads and gives the registry its edges back.
 						if (!settling) closers.add(record);
-						return outcome(Result.fail(new FactFailure({ fact: name, key, cause: new FactCycle({ path: [name] }) })));
+						return outcome(
+							Result.fail(new FactFailure({ fact: name, key, cause: new FactCycle({ path: [labelOf(record)] }) })),
+						);
 					}
 				}
 				buffer.push({ name, key });
@@ -532,10 +542,12 @@ export const make = (options?: MakeOptions): FactGraph => {
 	 * Once the outermost read or commit has unwound, evaluates again each fact that closed a cycle. The loop's other
 	 * facts are memoized by then, so the closer now reads its target through the registry and records the dependency
 	 * it could not record while the target was still computing. A change to anything the loop read then reaches the
-	 * closer through its target, and the loop recovers when it is broken. The refresh runs inside one `Atom.batch`: a
+	 * closer through its target, and the loop recovers when it is broken. Each refresh runs inside its own `Atom.batch`: a
 	 * closer that comes out equal (the loop still exists) then leaves its dependents alone, where a refresh outside a
-	 * batch would invalidate them. A closer found while settling is dropped, so a loop that still exists settles once
-	 * and never retries.
+	 * batch would invalidate them. The batches are separate, not one, because one batch rebuilds every stale closer
+	 * in a single pass, and a closer rebuilt inside another's build meets its target still on the stack: it records no
+	 * dependency on it, and the loop never recovers through it. A closer found while settling is dropped, so
+	 * a loop that still exists settles once and never retries.
 	 */
 	const settle = (): void => {
 		if (settling || computing.length > 0 || closers.size === 0) return;
@@ -545,9 +557,7 @@ export const make = (options?: MakeOptions): FactGraph => {
 		// The settle has its own count, so a fact the bound stopped is evaluated afresh.
 		callRuns.clear();
 		try {
-			Atom.batch(() => {
-				for (const record of pending) registry.refresh(record.atom);
-			});
+			for (const record of pending) Atom.batch(() => registry.refresh(record.atom));
 		} finally {
 			settling = false;
 		}
@@ -572,7 +582,17 @@ export const make = (options?: MakeOptions): FactGraph => {
 				}
 				const held = members.get(key);
 				if (held !== undefined) return held.handle;
-				const { record, handle } = build(name, key, member(key), options, false);
+				// `member` runs outside any compute, so a throw is made the member's own failure, the way a throw in a
+				// compute is, instead of escaping this call.
+				let compute: Compute<A>;
+				try {
+					compute = member(key);
+				} catch (error) {
+					compute = () => {
+						throw error;
+					};
+				}
+				const { record, handle } = build(name, key, compute, options, false);
 				// Registered before `mount`: mounting computes the member, and a compute that asks for its own key finds it.
 				const entry = { handle, release: () => {} };
 				members.set(key, entry);
