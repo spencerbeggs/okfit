@@ -12,14 +12,15 @@ __test__/
   engine/              # engine/{configFiles,bundleLayer,folders,folderValidate,render}.test.ts;
                         # engine/parity.int.test.ts pins the engine's validate report to runSet's
   external/            # external/ExternalReferences.ts
-  facts/               # facts/{FactGraph,failure,family,snapshot}.test.ts, facts/registryPins.test.ts (one pin per
+  facts/               # facts/{FactGraph,cycleRecovery,failure,family,loopDetection,loopFailure,loopFuzz,snapshot}.test.ts,
+                        # facts/registryPins.test.ts (one pin per
                         # upstream effect/reactivity behaviour the contract relies on), facts/scale.test.ts (counts, never time)
   init/                # init/scaffold.ts
   migrate/             # migrate/characterization.test.ts pins today's root-fallback reading and report sources
                         # migrate/{findings,fix}.test.ts: the report and the two safe fixes
                         # (phase 4; Tasks 3, 5, 6, 8 flip the marked lines)
   overlay/             # overlay/{layer,documents}.ts
-  session/             # session/{BundleSession,adapter,diff,range}.ts
+  session/             # session/{BundleSession,adapter,concept,diff,range}.ts
   render/              # render/{context,exit,json,sort,sync}.ts (context.ts and sync.ts
                         # cover only the envelope halves this package owns)
   sync/                # sync/{generated,index,log,write}.ts, sync/run.ts

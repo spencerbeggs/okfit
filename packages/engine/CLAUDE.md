@@ -148,7 +148,7 @@ src/
     documents.ts           -- DocumentInput, resolveDocumentPath, provideDocuments: the one
                                combinator the CLI --document flag and MCP documents input share
   session/
-    BundleSession.ts        -- BundleSession (Context.Service): overlay + whole-bundle revalidate
+    BundleSession.ts        -- BundleSession (Context.Service), running on `engine/Engine.ts`: overlay + whole-bundle revalidate
                                 with per-file diagnostic diffs (`changed`) and every file's current
                                 list (`current`); no debounce (the LSP server schedules). The fixed
                                 `migrationTarget` option adds `migrate` findings on each revalidate only while the
