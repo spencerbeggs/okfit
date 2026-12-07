@@ -9,6 +9,7 @@
  * @packageDocumentation
  */
 
+import { telemetryOffLine } from "@okfit/engine";
 import { Cause, Console, Layer } from "effect";
 import { FetchHttpClient } from "effect/http";
 import { Otlp, OtlpSerialization } from "effect/observability";
@@ -18,13 +19,6 @@ import { CLI_VERSION } from "./version.js";
 const exporter = Otlp.layerFromConfig({
 	resource: { serviceName: "okfit", serviceVersion: CLI_VERSION },
 }).pipe(Layer.provide(Layer.mergeAll(OtlpSerialization.layerJson, FetchHttpClient.layer)));
-
-/** A `Config` failure names its variable as `at ["OTEL_X"]`; only a name of that shape is taken, never a value. */
-const VARIABLE_PATH = /at \["(OTEL_[A-Z0-9_]+)"\]/;
-
-/** The variable a failed build names, or a generic phrase when the failure names none. */
-const invalidVariable = (cause: Cause.Cause<unknown>): string =>
-	VARIABLE_PATH.exec(Cause.pretty(cause))?.[1] ?? "an OTEL_* variable";
 
 /**
  * The exporter, configured from the standard `OTEL_*` variables: it posts spans to the OTLP endpoint only when
@@ -45,8 +39,6 @@ const invalidVariable = (cause: Cause.Cause<unknown>): string =>
  */
 export const layer: Layer.Layer<never> = exporter.pipe(
 	Layer.catchCause((cause) =>
-		Cause.hasInterruptsOnly(cause)
-			? Layer.empty
-			: Layer.effectDiscard(Console.error(`okfit: telemetry is off: ${invalidVariable(cause)} is not valid`)),
+		Cause.hasInterruptsOnly(cause) ? Layer.empty : Layer.effectDiscard(Console.error(telemetryOffLine(cause))),
 	),
 );

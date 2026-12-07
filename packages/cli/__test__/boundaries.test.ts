@@ -18,12 +18,13 @@ const dynamicTelemetryImports = (text: string): number =>
 	text.match(/\bimport\(\s*["']\.\/telemetry\.js["']\s*\)/g)?.length ?? 0;
 
 /**
- * A static import of `./telemetry.js` in `text` (comments already stripped): any `from "./telemetry.js"` clause, on one
- * line or after a multi-line named-import list, and the side-effect `import "./telemetry.js"`. The dynamic
- * `import("./telemetry.js")` has a parenthesis between `import` and the specifier, so neither alternative matches it.
+ * A static import of `telemetry.js` in `text` (comments already stripped), from this folder or a nested one (`./`, `../`):
+ * any `from "./telemetry.js"` clause, on one line or after a multi-line named-import list, and the side-effect
+ * `import "./telemetry.js"`. The dynamic `import("./telemetry.js")` has a parenthesis between `import` and the
+ * specifier, so neither alternative matches it.
  */
 const staticTelemetryImport = (text: string): boolean =>
-	/\bfrom\s*["']\.\/telemetry\.js["']|\bimport\s*["']\.\/telemetry\.js["']/.test(text);
+	/\bfrom\s*["'](?:\.{1,2}\/)+telemetry\.js["']|\bimport\s*["'](?:\.{1,2}\/)+telemetry\.js["']/.test(text);
 
 describe("src boundaries (K-9, K-39)", () => {
 	// `@effected/workspaces/testing`'s `SourceBoundary` replaces this
@@ -150,6 +151,8 @@ describe("src boundaries (K-9, K-39)", () => {
 			'import * as Telemetry from "./telemetry.js";',
 			'import "./telemetry.js";',
 			'export { layer } from "./telemetry.js";',
+			'import { layer } from "../telemetry.js";',
+			'import { layer } from "../../telemetry.js";',
 		]) {
 			assert.isAbove(SourceBoundary.check("commands/x.ts", source, [TELEMETRY_RULE]).length, 0, source);
 			assert.isTrue(staticTelemetryImport(source), source);
