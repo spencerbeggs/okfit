@@ -58,4 +58,13 @@ describe("telemetryRequested", () => {
 		assert.isTrue(telemetryRequested({ OTEL_EXPORTER_OTLP_ENDPOINT: URL, OTEL_SDK_DISABLED: "false" }));
 		assert.isTrue(telemetryRequested({ OTEL_EXPORTER_OTLP_ENDPOINT: URL, OTEL_SDK_DISABLED: "" }));
 	});
+
+	// Only `true` keeps the exporter module from loading. The other spellings of a true boolean that Effect's `Config`
+	// accepts (`1`, `yes`, `on`) load it: the exporter then reads the variable as disabled and exports nothing, which is
+	// the exporter's reading and not this predicate's.
+	it("is true when OTEL_SDK_DISABLED is spelled 1, yes or on", () => {
+		for (const spelling of ["1", "yes", "on"]) {
+			assert.isTrue(telemetryRequested({ OTEL_EXPORTER_OTLP_ENDPOINT: URL, OTEL_SDK_DISABLED: spelling }), spelling);
+		}
+	});
 });
