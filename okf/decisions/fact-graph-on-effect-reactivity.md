@@ -27,11 +27,11 @@ sources:
     title: The later port of the fact graph into the effected kit.
 generated:
   by: okfit/claude-code
-  at: 2026-12-07T08:42:21Z
+  at: 2026-12-07T17:39:00Z
 status: stable
 x-okfit-integrity:
   generated:
-    body: b902b013bafb2b9a
+    body: 6d512dcaf9b4189b
   verified:
     by: human:spencer
     at: 2026-12-06T22:28:00Z
@@ -127,7 +127,9 @@ the epic spencerbeggs/okfit#591.
   commit never throws because of it. A family's `build` runs outside any
   compute, and a throw from it does not escape `family.get`: the member is made
   with a compute that rethrows it, so it fails as a `FactFailure` with the
-  family's name, the member's key and the thrown value as its cause.
+  family's name, the member's key and the thrown value as its cause. That
+  failure is permanent for the key: `build` is not called again, and the member
+  stays failed until `remove(key)` drops it.
 - **A failure the graph raised inside a compute wins over the return value.** A
   fact that read a failed fact stays failed even when its compute catches the
   throw, because the failure is recorded on the compute's frame. The same holds

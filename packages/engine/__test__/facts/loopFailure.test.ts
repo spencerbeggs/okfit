@@ -179,8 +179,9 @@ describe("FactGraph hard recompute bound", () => {
 			assert.deepStrictEqual(cyclePath(g.get(a)), ["a"]);
 			assert.instanceOf(failed(g.get(b)).cause, FactCycle);
 
-			// The graph still answers: both facts recover once the loop is broken. A fact the bound stopped keeps what it
-			// read last, so `b` is recomputed through `a`, and a change to anything it read reaches it.
+			// The graph still answers: both facts recover once the loop is broken. The bound stopped `a`, so it is a closer:
+			// the settle evaluates it again with a fresh count and it records the dependencies it reads, so `b` is
+			// recomputed through `a`, and a change to anything either read reaches it.
 			g.commit([FactGraph.set(flag, false)]);
 			assert.strictEqual(ok(g.get(a)), 1);
 			assert.strictEqual(ok(g.get(b)), 101);

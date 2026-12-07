@@ -55,6 +55,29 @@ describe("FactGraph families", () => {
 		g.dispose();
 	});
 
+	it("a member whose build threw stays failed until it is removed, and builds afresh after", () => {
+		const g = FactGraph.make();
+		let builds = 0;
+		let healthy = false;
+		const members = g.family("m", () => {
+			builds += 1;
+			if (!healthy) throw new Error("not yet");
+			return () => 1;
+		});
+		const first = members.get("k");
+		assert.instanceOf(failed(g.get(first)).cause, Error);
+		// The cause is gone, but the member is cached failed: `build` is not called again.
+		healthy = true;
+		assert.strictEqual(members.get("k"), first);
+		failed(g.get(first));
+		assert.strictEqual(builds, 1);
+		// Removed, the key builds afresh.
+		assert.isTrue(members.remove("k"));
+		assert.strictEqual(ok(g.get(members.get("k"))), 1);
+		assert.strictEqual(builds, 2);
+		g.dispose();
+	});
+
 	it("the run log names the key", () => {
 		const { g, docs, setText } = setup();
 		const a = docs.get("a");

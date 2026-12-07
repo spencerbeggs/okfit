@@ -128,15 +128,18 @@ export interface FactGraph {
 	/**
 	 * A family named `name`, whose member for each key is computed by `build(key)`. `build` runs outside any compute,
 	 * and a throw from it does not escape `family.get`: the member is created all the same, and fails with that throw
-	 * as its `FactFailure` (`fact` the family's name, `key` the member's key), the way a throw in a compute does.
+	 * as its `FactFailure` (`fact` the family's name, `key` the member's key), the way a throw in a compute does. The
+	 * failure is permanent for that key: `build` is not called again, and the member stays failed until `remove(key)`
+	 * drops it and the next `family.get` builds it afresh.
 	 */
 	readonly family: <A>(name: string, build: (key: string) => Compute<A>, options?: NodeOptions<A>) => Family<A>;
 	/**
 	 * Applies the changes in one batch. A commit never throws because a compute or an `equals` did.
 	 *
 	 * A loop is a `FactCycle` failure however it arises, and its path names a family member as `name[key]`. One found
-	 * through nested first computations has a closing fact with no dependency on the fact it tried to read. One that this commit creates between memoized facts is
-	 * found by a walk over the registry's dependency edges when a fact first reads a computed fact (see `loopThrough`).
+	 * through nested first computations has a closing fact with no dependency on the fact it tried to read. One that this
+	 * commit creates between memoized facts is found by a walk over the registry's dependency edges when a fact first
+	 * reads a computed fact (see `loopThrough`).
 	 * Once the batch has settled, each closing fact is evaluated again, reading the now-memoized target and recording
 	 * the missing dependency: a later change to anything the loop read then recovers it. The closing fact can
 	 * therefore appear twice in `recomputed`, and three times in the commit that created the loop (the flush, a
@@ -151,7 +154,9 @@ export interface FactGraph {
 	 * it exists so that a loop detection missed ends in a value whatever order the registry rebuilds in. A fact the
 	 * bound stopped is a closer: the settle evaluates it again with a fresh count, one closer at a time, so it reads
 	 * what it reads and a change to any of that recovers it, with the loop broken by one commit and nothing else. A fact
-	 * that trips inside the settle itself is not collected again, and may then hold no dependencies and stay failed.
+	 * that trips inside the settle itself is not collected again, and may then hold no dependencies and stay failed. The
+	 * trade-off of one closer at a time: each closer's refresh is its own batch, so a closer that comes out different
+	 * invalidates its dependents once for itself rather than once for the whole settle.
 	 */
 	readonly commit: (changes: ReadonlyArray<Change>) => CommitResult;
 	/**
