@@ -27,11 +27,11 @@ sources:
     title: The later port of the fact graph into the effected kit.
 generated:
   by: okfit/claude-code
-  at: 2026-12-07T00:24:01Z
+  at: 2026-12-07T00:32:35Z
 status: stable
 x-okfit-integrity:
   generated:
-    body: dddd38cba4da6ee4
+    body: 0afd417108427da0
   verified:
     by: human:spencer
     at: 2026-12-06T22:28:00Z
@@ -97,7 +97,10 @@ the epic spencerbeggs/okfit#591.
   its function and fails with a `FactCycle` whose path is its own name, which
   equality then absorbs. It is a safety net, not the detection mechanism, and
   termination does not depend on the order the registry rebuilds in. The most
-  runs of one fact seen in a commit is 4, which the fuzz asserts.
+  runs of one fact seen in a commit is 4, which the fuzz asserts. A fact the
+  bound tripped may hold no dependencies and can then stay failed for the life
+  of the graph: the bound guarantees a returning call and a failure value, not
+  recovery.
 - **The walk is cheap in a healthy graph.** An edge the registry already holds,
   a first computation and a fact nothing reads never walk, so a commit over
   2,000 sources and a cold 500-deep chain walk nothing. A loop that persists
