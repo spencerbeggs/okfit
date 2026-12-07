@@ -9,10 +9,10 @@ tags:
   - architecture
 generated:
   by: okfit/claude-code
-  at: 2026-12-07T17:32:43Z
+  at: 2026-12-07T17:37:25Z
 x-okfit-integrity:
   generated:
-    body: 79f3167def403a04
+    body: a783dd096153d278
   verified:
     by: human:spencer
     at: 2026-12-06T22:28:01Z
@@ -723,7 +723,7 @@ A bundle or checkout file that is rejected with no last good value answers the
 failed read, so the set resolver makes that bundle `invalid`. A project file
 with no last good value fails its folder instead. A file that changes while it
 is decoded records nothing. A rejection carries its text, its message and, for
-a TOML syntax error, a range. Rejected project and local files render as
+a TOML syntax error, the parser's offset and length. Rejected project and local files render as
 `config-invalid` errors, a rejected bundle file as `bundle-config-invalid` at
 that code's default severity.
 

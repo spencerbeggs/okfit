@@ -1,9 +1,7 @@
-import type { SourceSpan } from "@effected/source";
-import { LineIndex } from "@effected/source";
 import type { OkfitConfig } from "@okfit/core";
 import type { PlatformError } from "effect";
 import { Effect, FileSystem, Option, Result } from "effect";
-import type { ConfigRead, ConfigReader } from "../config/set.js";
+import type { ConfigRead } from "../config/set.js";
 import { isNotFound, readConfigFile } from "../config/set.js";
 
 /**
@@ -12,14 +10,6 @@ import { isNotFound, readConfigFile } from "../config/set.js";
  * @internal
  */
 export type ConfigRole = "project" | "local" | "bundle";
-
-/**
- * A range of a text as a start and an end position, zero-based, `character` in UTF-16 code units: the language-server
- * convention, and `@effected/source`'s `SourceSpan`.
- *
- * @internal
- */
-export type TextRange = SourceSpan;
 
 /**
  * Why a config file's text was not accepted. An ordinary value, never an error.
@@ -33,11 +23,9 @@ export interface Rejection {
 	readonly text: string;
 	/** `ConfigMalformedError.message` for a parse or decode failure; the resolver's message for a set that cannot exist. */
 	readonly message: string;
-	/** Present when the parser gave a position (a TOML syntax error); absent for a schema failure. */
-	readonly range: Option.Option<TextRange>;
 	/**
-	 * The parser's own `offset` and `length` into `text` (UTF-16 code units), when it gave a position. `range` loses the
-	 * length at a line break or the end of the text.
+	 * The parser's own `offset` and `length` into `text` (UTF-16 code units), when it gave a position (a TOML syntax
+	 * error); absent for a schema failure.
 	 */
 	readonly location: Option.Option<Location>;
 }
@@ -211,17 +199,6 @@ const locationOf = (cause: unknown): Option.Option<Location> => {
 };
 
 /**
- * The range of a TOML parse failure, from the first diagnostic of `ConfigCodecError.cause`; `None` for any other cause.
- *
- * The kit's `TomlDiagnostic` carries `offset` and `length` (UTF-16 code units into the text it parsed); the span is
- * computed over `text`, which must be that text.
- *
- * @internal
- */
-export const rangeOf = (cause: unknown, text: string): Option.Option<TextRange> =>
-	Option.map(locationOf(cause), (location) => LineIndex.make(text).spanOf(location));
-
-/**
  * Reads `file`'s text: the text, or the `NotFound` failure as a value. Any other failure fails the effect.
  */
 const readText = (
@@ -310,8 +287,7 @@ export const stagedActions = (file: string, staged: Staged, fate: Fate): Readonl
 };
 
 /**
- * The component. `decode` defaults to `readConfigFile`, the kit's one-shot reader; it is the seam a caller with its own
- * reader passes.
+ * The component. A decode is `readConfigFile`, the kit's one-shot reader.
  *
  * @remarks
  * For serial use: the engine calls it from one queue.
@@ -345,7 +321,7 @@ export const stagedActions = (file: string, staged: Staged, fate: Fate): Readonl
  *
  * @internal
  */
-export const makeConfigFiles = (decode: ConfigReader = readConfigFile): ConfigFilesShape => {
+export const makeConfigFiles = (): ConfigFilesShape => {
 	const held = new Map<string, Held>();
 	const accepted = new Set<string>();
 	const rejected = new Set<string>();
@@ -393,7 +369,6 @@ export const makeConfigFiles = (decode: ConfigReader = readConfigFile): ConfigFi
 				role,
 				text,
 				message,
-				range: rangeOf(cause, text),
 				location: locationOf(cause),
 			}),
 			again,
@@ -425,7 +400,7 @@ export const makeConfigFiles = (decode: ConfigReader = readConfigFile): ConfigFi
 				const { answer, text: settled } = yield* decodeWhileSettled(
 					file,
 					text.success,
-					decode(file).pipe(Effect.withSpan("Engine.decodeConfig", { attributes: { role } })),
+					readConfigFile(file).pipe(Effect.withSpan("Engine.decodeConfig", { attributes: { role } })),
 				);
 				if (Option.isNone(settled)) return { _tag: "Moved", answer: record?.answer ?? answer } as const;
 				return {

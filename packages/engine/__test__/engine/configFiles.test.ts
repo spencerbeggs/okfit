@@ -3,17 +3,15 @@ import type { ConfigCodecError } from "@effected/config-file";
 import { TomlCodec } from "@effected/config-file/toml";
 import { MemoryFileSystem } from "@effected/memfs";
 import { SpanCapture } from "@effected/plugin/testing";
-import { LineIndex } from "@effected/source";
 import { TomlParseError } from "@effected/toml";
 import { DiagnosticRange, OkfitConfig } from "@okfit/core";
 import { Effect, FileSystem, Option, PlatformError } from "effect";
-import type { ConfigReader } from "../../src/config/set.js";
 import { readConfigFile } from "../../src/config/set.js";
 import type { ConfigFilesShape } from "../../src/engine/configFiles.js";
-import { rangeOf, stagedActions } from "../../src/engine/configFiles.js";
+import { stagedActions } from "../../src/engine/configFiles.js";
 import { rejectionDiagnostics } from "../../src/engine/render.js";
 import { ConfigMalformedError } from "../../src/errors.js";
-import { makeReadingFiles } from "../utils/configFiles.js";
+import { COMPARED, DECODED, makeReadingFiles, watchedVolume } from "../utils/configFiles.js";
 
 const PATH = "/repo/okfit.toml";
 const GOOD = '[lint]\nbroken_links = "warn"\n';
@@ -24,16 +22,6 @@ const SCHEMA_BAD = '[lint]\nbroken_links = "loud"\n';
 /** A volume with `PATH` seeded; the program inside one `Effect.provide` shares it. */
 const volume = (text: string | undefined = undefined) =>
 	MemoryFileSystem.layerWith(text === undefined ? { "/repo/.keep": "" } : { [PATH]: text });
-
-/** The `readConfigFile` reader, counting how many times it is asked to decode. */
-const counting = () => {
-	let calls = 0;
-	const decode: ConfigReader = (file) => {
-		calls += 1;
-		return readConfigFile(file);
-	};
-	return { decode, calls: () => calls };
-};
 
 const stateOf = (files: ConfigFilesShape, path = PATH) => files.states().find((state) => state.path === path);
 
@@ -90,14 +78,15 @@ describe("config files", () => {
 			// The message is the one `ConfigMalformedError` gives the error the kit raised.
 			const raised = yield* Effect.flip(OkfitConfig.read(PATH));
 			assert.strictEqual(rejection.message, new ConfigMalformedError({ path: PATH, cause: raised }).message);
-			const range = Option.getOrThrow(rejection.range);
-			assert.strictEqual(range.start.line, 0);
+			const location = Option.getOrThrow(rejection.location);
+			assert.isAtLeast(location.offset, 0);
+			assert.isAbove(location.length, 0);
 			// Non-vacuity: the good value is still the one in force.
 			assert.strictEqual(Option.getOrThrow(files.lastGood(PATH)), first.config);
 		}).pipe(Effect.provide(volume(GOOD))),
 	);
 
-	it.effect("a schema failure has no range", () =>
+	it.effect("a schema failure has no location", () =>
 		Effect.gen(function* () {
 			const files = makeReadingFiles();
 			yield* files.read("bundle", PATH);
@@ -105,38 +94,40 @@ describe("config files", () => {
 			yield* write(SCHEMA_BAD);
 			yield* files.read("bundle", PATH);
 			const rejection = Option.getOrThrow(files.rejection(PATH));
-			assert.isTrue(Option.isNone(rejection.range));
+			assert.isTrue(Option.isNone(rejection.location));
 			assert.include(rejection.message, "lint.broken_links");
 			assert.strictEqual(rejection.text, SCHEMA_BAD);
 		}).pipe(Effect.provide(volume(GOOD))),
 	);
 
-	it.effect("the same rejected text is not decoded again", () =>
-		Effect.gen(function* () {
-			const counter = counting();
-			const files = makeReadingFiles(counter.decode);
+	it.effect("the same rejected text is not decoded again", () => {
+		const watched = watchedVolume({ [PATH]: BAD }, PATH);
+		return Effect.gen(function* () {
+			const files = makeReadingFiles();
 			yield* files.read("project", PATH);
 			files.drain();
 			const rejected = Option.getOrThrow(files.rejection(PATH));
+			assert.strictEqual(watched.reads(), DECODED);
 			yield* files.read("project", PATH);
-			assert.strictEqual(counter.calls(), 1);
+			// Only the text was read to compare it with the record.
+			assert.strictEqual(watched.reads(), DECODED + COMPARED);
 			assert.deepStrictEqual(files.drain(), NO_DELTA);
 			assert.strictEqual(Option.getOrThrow(files.rejection(PATH)), rejected);
 			// Control: new text is decoded.
 			yield* write(BAD.replace("lint", "lint2"));
 			yield* files.read("project", PATH);
-			assert.strictEqual(counter.calls(), 2);
-		}).pipe(Effect.provide(volume(BAD))),
-	);
+			assert.strictEqual(watched.reads(), 2 * DECODED + COMPARED);
+		}).pipe(Effect.provide(watched.layer));
+	});
 
-	it.effect("the same accepted text is not decoded again", () =>
-		Effect.gen(function* () {
-			const counter = counting();
-			const files = makeReadingFiles(counter.decode);
+	it.effect("the same accepted text is not decoded again", () => {
+		const watched = watchedVolume({ [PATH]: GOOD }, PATH);
+		return Effect.gen(function* () {
+			const files = makeReadingFiles();
 			const first = yield* files.read("local", PATH);
 			files.drain();
 			const second = yield* files.read("local", PATH);
-			assert.strictEqual(counter.calls(), 1);
+			assert.strictEqual(watched.reads(), DECODED + COMPARED);
 			assert.deepStrictEqual(files.drain(), NO_DELTA);
 			if (!first.ok || !second.ok) return assert.fail("both reads should answer a config");
 			assert.strictEqual(second.config, first.config);
@@ -144,13 +135,13 @@ describe("config files", () => {
 			// A rewrite of the same text is still the same text.
 			yield* write(GOOD);
 			yield* files.read("local", PATH);
-			assert.strictEqual(counter.calls(), 1);
+			assert.strictEqual(watched.reads(), DECODED + 2 * COMPARED);
 			// Control: other text is decoded.
 			yield* write(OTHER_GOOD);
 			yield* files.read("local", PATH);
-			assert.strictEqual(counter.calls(), 2);
-		}).pipe(Effect.provide(volume(GOOD))),
-	);
+			assert.strictEqual(watched.reads(), 2 * DECODED + 2 * COMPARED);
+		}).pipe(Effect.provide(watched.layer));
+	});
 
 	it.effect("fixing the file clears the rejection", () =>
 		Effect.gen(function* () {
@@ -364,11 +355,11 @@ describe("config files", () => {
 		}).pipe(Effect.provide(volume(BAD))),
 	);
 
-	it.effect("a file removed and recreated with the text that was on record is decoded again", () =>
-		Effect.gen(function* () {
+	it.effect("a file removed and recreated with the text that was on record is decoded again", () => {
+		const watched = watchedVolume({ [PATH]: GOOD }, PATH);
+		return Effect.gen(function* () {
 			const fs = yield* FileSystem.FileSystem;
-			const counter = counting();
-			const files = makeReadingFiles(counter.decode);
+			const files = makeReadingFiles();
 			yield* files.read("bundle", PATH);
 			files.drain();
 			yield* fs.remove(PATH);
@@ -377,34 +368,27 @@ describe("config files", () => {
 			yield* write(GOOD);
 			const answer = yield* files.read("bundle", PATH);
 			assert.isTrue(answer.ok);
-			assert.strictEqual(counter.calls(), 2);
+			// Two decodes, and the one read that found the file gone.
+			assert.strictEqual(watched.reads(), 2 * DECODED + COMPARED);
 			assert.deepStrictEqual(files.drain(), { accepted: [PATH], rejected: [], decoded: [PATH], removed: [] });
 			// A fresh record: the revision starts again.
 			assert.strictEqual(stateOf(files)?.revision, 1);
-		}).pipe(Effect.provide(volume(GOOD))),
-	);
+		}).pipe(Effect.provide(watched.layer));
+	});
 
 	describe("a file that moves during the decode", () => {
-		/** A decoder that runs `during` on its `onCall`th call, before it reads the file through the kit's reader. */
-		const moving = (
-			during: Effect.Effect<void, PlatformError.PlatformError, FileSystem.FileSystem>,
-			onCall: number,
-		) => {
-			let calls = 0;
-			const decode: ConfigReader = (file) =>
-				Effect.gen(function* () {
-					calls += 1;
-					if (calls === onCall) yield* during;
-					return yield* readConfigFile(file);
-				});
-			return { decode, calls: () => calls };
-		};
+		// A stage reads the file three times when it decodes: the text compared, the decode's own read, and the text again to
+		// settle. The change lands in the decode's read, the second of the stage.
+		const OVERWRITTEN = '[lint]\nbroken_links = "error"\n';
 
-		it.effect("is not recorded when the file had no record, and is decoded again next time", () =>
-			Effect.gen(function* () {
-				const mover = moving(write(OTHER_GOOD), 1);
-				const files = makeReadingFiles(mover.decode);
-				// The text compared is GOOD; the decoder sees OTHER_GOOD.
+		it.effect("is not recorded when the file had no record, and is decoded again next time", () => {
+			const watched = watchedVolume({ [PATH]: GOOD }, PATH, {
+				nth: 2,
+				run: (base, read) => base.writeFileString(PATH, OTHER_GOOD).pipe(Effect.andThen(read)),
+			});
+			return Effect.gen(function* () {
+				const files = makeReadingFiles();
+				// The text compared is GOOD; the decode sees OTHER_GOOD.
 				const answer = yield* files.read("bundle", PATH);
 				if (!answer.ok) return assert.fail("the decode should answer a config");
 				assert.strictEqual(answer.config.lint?.broken_links, "info");
@@ -413,54 +397,53 @@ describe("config files", () => {
 				assert.isTrue(Option.isNone(files.lastGood(PATH)));
 				// The next read sees a file with no record: it decodes and records the settled text.
 				const next = yield* files.read("bundle", PATH);
-				assert.strictEqual(mover.calls(), 2);
+				assert.strictEqual(watched.reads(), 2 * DECODED);
 				if (!next.ok) return assert.fail("the settled file should decode");
 				assert.strictEqual(next.config.lint?.broken_links, "info");
 				assert.deepStrictEqual(files.drain(), { accepted: [PATH], rejected: [], decoded: [PATH], removed: [] });
 				assert.strictEqual(stateOf(files)?.revision, 1);
 				// Control: with the file settled, the text is on record and is not decoded again.
 				yield* files.read("bundle", PATH);
-				assert.strictEqual(mover.calls(), 2);
-			}).pipe(Effect.provide(volume(GOOD))),
-		);
+				assert.strictEqual(watched.reads(), 2 * DECODED + COMPARED);
+			}).pipe(Effect.provide(watched.layer));
+		});
 
-		it.effect("answers what is on record when the file had one, and is decoded again next time", () =>
-			Effect.gen(function* () {
-				const mover = moving(write('[lint]\nbroken_links = "error"\n'), 2);
-				const files = makeReadingFiles(mover.decode);
+		it.effect("answers what is on record when the file had one, and is decoded again next time", () => {
+			// The second stage's decode read is the fifth read of the file.
+			const watched = watchedVolume({ [PATH]: GOOD }, PATH, {
+				nth: DECODED + 2,
+				run: (base, read) => base.writeFileString(PATH, OVERWRITTEN).pipe(Effect.andThen(read)),
+			});
+			return Effect.gen(function* () {
+				const files = makeReadingFiles();
 				const first = yield* files.read("bundle", PATH);
 				files.drain();
-				// The text compared is OTHER_GOOD; the decoder sees the `error` text, which settles.
+				// The text compared is OTHER_GOOD; the decode sees the `error` text, which settles.
 				yield* write(OTHER_GOOD);
 				const during = yield* files.read("bundle", PATH);
 				if (!first.ok || !during.ok) return assert.fail("both reads should answer a config");
-				assert.strictEqual(mover.calls(), 2);
+				assert.strictEqual(watched.reads(), 2 * DECODED);
 				assert.strictEqual(during.config, first.config);
 				assert.deepStrictEqual(files.drain(), { accepted: [], rejected: [], decoded: [PATH], removed: [] });
 				assert.strictEqual(stateOf(files)?.revision, 1);
 				// The next read decodes the settled text and records it.
 				const next = yield* files.read("bundle", PATH);
-				assert.strictEqual(mover.calls(), 3);
+				assert.strictEqual(watched.reads(), 3 * DECODED);
 				if (!next.ok) return assert.fail("the settled file should decode");
 				assert.strictEqual(next.config.lint?.broken_links, "error");
 				assert.deepStrictEqual(files.drain(), { accepted: [PATH], rejected: [], decoded: [PATH], removed: [] });
 				assert.strictEqual(stateOf(files)?.revision, 2);
-			}).pipe(Effect.provide(volume(GOOD))),
-		);
+			}).pipe(Effect.provide(watched.layer));
+		});
 
-		it.effect("is not recorded when the file is gone, and the next read records the removal", () =>
-			Effect.gen(function* () {
-				const fs = yield* FileSystem.FileSystem;
-				// The second decode reads the file, which is then removed before the text is read a third time.
-				let calls = 0;
-				const decode: ConfigReader = (file) =>
-					Effect.gen(function* () {
-						calls += 1;
-						const read = yield* readConfigFile(file);
-						if (calls === 2) yield* fs.remove(file);
-						return read;
-					});
-				const files = makeReadingFiles(decode);
+		it.effect("is not recorded when the file is gone, and the next read records the removal", () => {
+			// The second stage's decode reads the file, which is then removed before the text is read a third time.
+			const watched = watchedVolume({ [PATH]: GOOD }, PATH, {
+				nth: DECODED + 2,
+				run: (base, read) => read.pipe(Effect.tap(() => base.remove(PATH))),
+			});
+			return Effect.gen(function* () {
+				const files = makeReadingFiles();
 				const first = yield* files.read("bundle", PATH);
 				files.drain();
 				yield* write(OTHER_GOOD);
@@ -472,8 +455,8 @@ describe("config files", () => {
 				// The next read finds nothing there and records the removal.
 				yield* files.read("bundle", PATH);
 				assert.deepStrictEqual(files.drain(), { accepted: [], rejected: [], decoded: [], removed: [PATH] });
-			}).pipe(Effect.provide(volume(GOOD))),
-		);
+			}).pipe(Effect.provide(watched.layer));
+		});
 	});
 
 	describe("a filesystem failure other than not-there", () => {
@@ -509,15 +492,17 @@ describe("config files", () => {
 			}).pipe(Effect.provide(faulty(broken)));
 		});
 
-		it.effect("fails read with the decoder's error", () =>
-			Effect.gen(function* () {
-				const files = makeReadingFiles(() => Effect.fail(denied));
+		it.effect("fails read with the error of the decode's own read", () => {
+			// The text compared reads; the decode's read, the second, is refused.
+			const watched = watchedVolume({ [PATH]: GOOD }, PATH, { nth: 2, run: () => Effect.fail(denied) });
+			return Effect.gen(function* () {
+				const files = makeReadingFiles();
 				const failure = yield* Effect.flip(files.read("bundle", PATH));
 				assert.strictEqual(failure, denied);
 				assert.deepStrictEqual(files.states(), []);
 				assert.deepStrictEqual(files.drain(), NO_DELTA);
-			}).pipe(Effect.provide(volume(GOOD))),
-		);
+			}).pipe(Effect.provide(watched.layer));
+		});
 	});
 });
 
@@ -580,10 +565,10 @@ describe("staging a file", () => {
 		}).pipe(Effect.provide(volume(BAD))),
 	);
 
-	it.effect("a text rejected for the set it makes is judged again, and a text rejected for itself is not", () =>
-		Effect.gen(function* () {
-			const counter = counting();
-			const files = makeReadingFiles(counter.decode);
+	it.effect("a text rejected for the set it makes is judged again, and a text rejected for itself is not", () => {
+		const watched = watchedVolume({ [PATH]: GOOD }, PATH);
+		return Effect.gen(function* () {
+			const files = makeReadingFiles();
 			const value = { extensions: {} } satisfies OkfitConfig;
 			files.accept("bundle", PATH, GOOD, value);
 			// The same text, rejected because the set around it cannot exist: the mark makes the next stage decode it.
@@ -598,19 +583,19 @@ describe("staging a file", () => {
 			});
 			const again = yield* files.stage("bundle", PATH);
 			assert.strictEqual(again._tag, "Judged");
-			assert.strictEqual(counter.calls(), 1);
+			assert.strictEqual(watched.reads(), DECODED);
 			// Accepting it clears the rejection and the mark: the text is on record and is not decoded again.
 			for (const action of stagedActions(PATH, again, { _tag: "Stands" })) files.apply(action);
 			assert.isTrue(Option.isNone(files.rejection(PATH)));
 			assert.strictEqual((yield* files.stage("bundle", PATH))._tag, "Held");
-			assert.strictEqual(counter.calls(), 1);
+			assert.strictEqual(watched.reads(), DECODED + COMPARED);
 
 			// Control: a rejection for the text itself carries no mark, so the same text is not decoded again.
 			files.reject("bundle", PATH, GOOD, "itself", new Error("decode"));
 			assert.strictEqual((yield* files.stage("bundle", PATH))._tag, "Held");
-			assert.strictEqual(counter.calls(), 1);
-		}).pipe(Effect.provide(volume(GOOD))),
-	);
+			assert.strictEqual(watched.reads(), DECODED + 2 * COMPARED);
+		}).pipe(Effect.provide(watched.layer));
+	});
 
 	it.effect("a file that is not there stages as gone, and its fate is a removal", () =>
 		Effect.gen(function* () {
@@ -691,49 +676,6 @@ describe("a rejection as a diagnostic", () => {
 				);
 				assert.strictEqual(rendered?.range?.length, diagnostic.length, label);
 			}
-		}),
-	);
-});
-
-describe("rangeOf", () => {
-	it.effect("rangeOf turns an offset and length into a range", () =>
-		Effect.gen(function* () {
-			const text = "a = 1\nb = 2\n[lint\n";
-			const cause = yield* parseFailure(text);
-			// The kit's own diagnostic is the control: the failure is on the last line.
-			const diagnostic = firstDiagnostic(cause);
-			assert.strictEqual(diagnostic.line, 2);
-			const range = Option.getOrThrow(rangeOf(cause, text));
-			assert.strictEqual(range.start.line, diagnostic.line);
-			assert.strictEqual(range.start.character, diagnostic.character);
-			// Zero-based: `[lint` is five characters, and the failure is at the line break after it.
-			assert.strictEqual(range.start.character, 5);
-			// The end is computed from the offset and the length, over the text.
-			assert.deepStrictEqual(
-				range,
-				LineIndex.make(text).spanOf({ offset: diagnostic.offset, length: diagnostic.length }),
-			);
-			assert.isTrue(range.end.line > range.start.line || range.end.character > range.start.character);
-
-			// Not a TOML parse error: no range.
-			assert.isTrue(Option.isNone(rangeOf(new Error("x"), text)));
-			assert.isTrue(Option.isNone(rangeOf(undefined, text)));
-			assert.isTrue(Option.isNone(rangeOf({ _tag: "ConfigValidationError" }, text)));
-		}),
-	);
-
-	it.effect("rangeOf counts UTF-16 code units after a non-ASCII character", () =>
-		Effect.gen(function* () {
-			// `x = "é😀" y`: the failure is at `y`, after a two-byte and an astral character on the same line.
-			const text = 'x = "é😀" y\n';
-			const cause = yield* parseFailure(text);
-			const range = Option.getOrThrow(rangeOf(cause, text));
-			const offset = text.indexOf("y");
-			assert.strictEqual(range.start.line, 0);
-			// UTF-16 code units: the emoji counts two, so this is neither the code point count nor the byte count.
-			assert.strictEqual(range.start.character, offset);
-			assert.notStrictEqual(range.start.character, Array.from(text.slice(0, offset)).length);
-			assert.notStrictEqual(range.start.character, Buffer.byteLength(text.slice(0, offset)));
 		}),
 	);
 });

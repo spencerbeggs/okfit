@@ -110,7 +110,7 @@ describe("the engine's folders", () => {
 				assert.strictEqual(source?.revision, 1);
 				const rejection = Option.getOrThrow(source?.rejection ?? Option.none());
 				assert.include(rejection.message, "malformed config");
-				assert.isTrue(Option.isSome(rejection.range));
+				assert.isTrue(Option.isSome(rejection.location));
 				// A last good value is in force, so the rejection is served as the one diagnostic on the file.
 				const served = yield* engine.diagnosticsFor(file);
 				assert.deepStrictEqual(served, rejectionDiagnostics(Option.some(rejection)));
@@ -230,7 +230,7 @@ describe("the engine's folders", () => {
 				const source = yield* sourceAt(engine, file);
 				const rejection = Option.getOrThrow(source?.rejection ?? Option.none());
 				assert.include(rejection.message, "dup");
-				assert.isTrue(Option.isNone(rejection.range));
+				assert.isTrue(Option.isNone(rejection.location));
 				assert.isTrue(Option.isNone(rejection.location));
 				assert.strictEqual(source?.revision, 1);
 				const served = yield* engine.diagnosticsFor(file);
