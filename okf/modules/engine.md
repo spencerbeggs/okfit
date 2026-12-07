@@ -9,10 +9,10 @@ tags:
   - architecture
 generated:
   by: okfit/claude-code
-  at: 2026-12-07T21:29:04Z
+  at: 2026-12-07T22:14:27Z
 x-okfit-integrity:
   generated:
-    body: 964faf456808d2e3
+    body: 74517dc975acf936
   verified:
     by: human:spencer
     at: 2026-12-07T19:19:27Z
@@ -660,11 +660,18 @@ publishes the set's own findings (`config-local-tracked`).
 reads the folder's run for all of `entries`. The CLI and the MCP server both
 call the pair, with `selectBundles` between them.
 
-Two constructors build it, and each captures its services once, when it is
-built:
+`makeEngine(options)` is the public constructor. It takes pins, and also
+`FolderAdded`, `FolderRemoved`, `ConfigChanged` and `ConfigRemoved`. It needs
+`EngineFolderServices` (`FileSystem`, `Path`, `Git`, `GitHistory`, `Digest`,
+`AppDirs` and `Xdg`) and a `Scope`, and captures them once, when it is built. A
+pin (`BundlePinned`) gives a root its `BundleInputs` (project root, config,
+profile, optional config path, migration target and checkout).
 
-A folder or config change dispatched to an engine built by `make` is a defect.
-The scope that builds an engine disposes its graph when it closes.
+`make(options)` is an internal pin-only constructor, off the barrel, that the
+`BundleSession` adapter and the engine's own tests use. It takes pins but no
+folder or config change, and needs the same services without `AppDirs` and
+`Xdg`. A folder or config change dispatched to an engine built by `make` is a
+defect. The scope that builds an engine disposes its graph when it closes.
 `EngineOptions` has two fields: `untracked` runs the git-backed
 untracked-resource lint and the tracked-local-config check on the `full` tier,
 and `migrationTarget` is the target of every folder bundle (a pinned bundle
