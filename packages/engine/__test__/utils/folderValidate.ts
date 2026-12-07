@@ -14,8 +14,9 @@ import type { BundleRun, SetRunResult } from "../../src/validate/runSet.js";
 import { testEnv } from "./configEnv.js";
 import { eventOf } from "./engine.js";
 import type { foldersPlatform } from "./folders.js";
-import { added, folderAt } from "./folders.js";
+import { added, folderAt, resolvedOf } from "./folders.js";
 import { TestPlatform } from "./platform.js";
+import { recordedFileSystem } from "./references.js";
 import { gitAnswering } from "./set.js";
 
 type Engine = Effect.Success<ReturnType<typeof makeForFolders>>;
@@ -26,16 +27,7 @@ export const platformOver = (git: Layer.Layer<Git> = gitAnswering("o/n")): typeo
 
 /** {@link platformOver} with its `FileSystem` observed: `calls` holds every `<method> <path>` asked of it. */
 export const recordingPlatform = (calls: Array<string>, git?: Layer.Layer<Git>): typeof foldersPlatform =>
-	Layer.provideMerge(
-		MemoryFileSystem.layerSpied(
-			MemoryFileSystem.recorder({
-				onCall: (method, paths) => {
-					for (const path of paths) calls.push(`${method} ${path}`);
-				},
-			}).spies,
-		),
-		platformOver(git),
-	);
+	Layer.provideMerge(recordedFileSystem(calls), platformOver(git));
 
 /**
  * {@link platformOver} where `open` of any path in `blocked` fails with a `PermissionDenied` `PlatformError`, so a bundle
@@ -91,10 +83,7 @@ export const addAndValidateAll = (engine: Engine, dir: string, overrides: Partia
 
 /** The bundle set a folder resolved to, failing the test when it is not resolved. */
 export const setOf = (engine: Engine, dir: string) =>
-	Effect.map(engine.folder(dir), (state): BundleSet => {
-		if (Option.isNone(state) || state.value._tag !== "Resolved") throw new Error("the folder is not resolved");
-		return state.value.set;
-	});
+	Effect.map(engine.folder(dir), (state): BundleSet => resolvedOf(state).set);
 
 /** What of a loaded bundle two runs must agree on: where it is, what it declares, and what the loader saw of it. */
 const viewOf = (bundle: LoadedBundle) => ({

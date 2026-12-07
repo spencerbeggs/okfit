@@ -1,11 +1,11 @@
 import { note } from "../folderValidate.js";
 
 /** The project file of {@link SINGLE_TREE}: one own bundle at `okf/`, no profile, `Note` concepts that require an `owner`. */
-export const SINGLE_PROJECT =
+const SINGLE_PROJECT =
 	'[bundle]\npath = "okf"\nprofile = "none"\n\n[types.Note]\nrequired = ["owner"]\n\n[lint]\nbroken_links = "error"\n';
 
 /** A clean concept: it declares its `owner`. */
-export const CLEAN_NOTE = note("owner: team-a\n", "A clean idea.");
+const CLEAN_NOTE = note("owner: team-a\n", "A clean idea.");
 
 /**
  * A project with one bundle of four concepts: one clean, one whose body links to a file that is not there

@@ -18,6 +18,7 @@ import { OverlayDocuments, makeOverlayFileSystem } from "../overlay/layer.js";
 import type { RenderedDiagnostic } from "../render/sort.js";
 import type { DiagnosticsByFile } from "../session/diff.js";
 import { diffDiagnostics, groupByFile } from "../session/diff.js";
+import { relativeInside } from "../targets/inside.js";
 import type { ReferenceContext } from "../validate/references.js";
 import type { RunResult } from "../validate/run.js";
 import type { SetRunResult } from "../validate/runSet.js";
@@ -174,21 +175,16 @@ interface Applied {
 
 const NO_DELTA: ConfigDelta = { accepted: [], rejected: [], decoded: [], removed: [] };
 
+/** Whether a change is not an edit of a document: a pin, or a config or folder change. */
+const isStructural = (change: EngineChange): boolean =>
+	change._tag !== "DocumentOpened" && change._tag !== "DocumentChanged" && change._tag !== "DocumentClosed";
+
 /**
  * An event whose changes are all document changes (an event with none counts) and that validates nothing. It touches
  * the overlay and the document source, and no step's result, so it can land while a step is in flight: that step reads
  * each file when it reaches it, and the next step reads the new text. It still takes its turn to apply its changes.
  */
-const isBufferEdit = (event: EngineEvent): boolean =>
-	event.validate === "none" &&
-	event.changes.every(
-		(change) =>
-			change._tag === "DocumentOpened" || change._tag === "DocumentChanged" || change._tag === "DocumentClosed",
-	);
-
-/** Whether a change is not an edit of a document: a pin, or a config or folder change. */
-const isStructural = (change: EngineChange): boolean =>
-	change._tag !== "DocumentOpened" && change._tag !== "DocumentChanged" && change._tag !== "DocumentClosed";
+const isBufferEdit = (event: EngineEvent): boolean => event.validate === "none" && !event.changes.some(isStructural);
 
 /**
  * The engine over one fact graph; `folderContext` is `Some` for an engine that resolves project folders. Two lanes
@@ -270,7 +266,7 @@ const build = (
 		/** The roots a `BundlePinned` owns the inputs of. A folder never replaces or clears the inputs of one. */
 		const pinSet = new Set<string>();
 		/** The roots that have inputs, from a pin or from a folder: the ones a step can validate. */
-		const pinnedRoots = (): ReadonlyArray<string> =>
+		const rootsWithInputs = (): ReadonlyArray<string> =>
 			[...bundles].filter(([, held]) => Option.isSome(facts.current(held.inputs))).map(([root]) => root);
 		const resultOf = (root: string): Option.Option<StepResult> => {
 			const held = bundles.get(path.resolve(root));
@@ -289,14 +285,13 @@ const build = (
 					resultOf,
 				}),
 		});
+		/** Whether `file` lies strictly inside `root`: the root itself is not a file it owns. */
 		const owns = (root: string, file: string): boolean => {
-			const relative = path.relative(root, file);
-			return (
-				relative !== "" && relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative)
-			);
+			const relative = relativeInside(path, root, file);
+			return relative !== undefined && relative !== "";
 		};
 		/** Every root with inputs that encloses the file, in the order the roots were first seen. */
-		const ownersOf = (file: string): ReadonlyArray<string> => pinnedRoots().filter((root) => owns(root, file));
+		const ownersOf = (file: string): ReadonlyArray<string> => rootsWithInputs().filter((root) => owns(root, file));
 		const steps = makeSetSteps({
 			facts,
 			path,
@@ -407,21 +402,21 @@ const build = (
 				}),
 			);
 
-		/** The pinned bundles an event validates, in order. */
+		/** The bundles with inputs that an event validates, in order. */
 		const selectRoots = (
 			event: EngineEvent,
 			touched: ReadonlyArray<string>,
 			resolvedFolders: boolean,
 		): ReadonlyArray<string> => {
 			const choice = event.validate ?? "touched";
-			const pinned = pinnedRoots();
+			const withInputs = rootsWithInputs();
 			if (choice === "none") return [];
 			if (choice === "touched") {
 				// A config or folder change that resolved a folder may have moved the inputs of any bundle that has run or failed.
-				const reached = resolvedFolders ? pinned.filter((root) => steps.attempted(root)) : [];
+				const reached = resolvedFolders ? withInputs.filter((root) => steps.attempted(root)) : [];
 				return [...new Set([...touched.flatMap(ownersOf), ...reached])];
 			}
-			return [...new Set(choice.map((root) => path.resolve(root)))].filter((root) => pinned.includes(root));
+			return [...new Set(choice.map((root) => path.resolve(root)))].filter((root) => withInputs.includes(root));
 		};
 
 		/** Validates one bundle and, when its step succeeds, commits its result. */
@@ -551,10 +546,7 @@ const build = (
 						const { migrationTarget: target, config } = inputs.value;
 						if (target === undefined) return Option.none<MigrationFixPlan>();
 						// Loaded here, not taken from the last step: the sources the plan reads come from the live overlay.
-						const bundle = yield* Bundle.load({ root: inputs.value.root }).pipe(
-							Effect.provideService(FileSystem.FileSystem, fileSystem),
-							Effect.provideContext(context),
-						);
+						const bundle = yield* Bundle.load({ root: inputs.value.root });
 						if (!readsOlderThan(bundle, target)) return Option.none<MigrationFixPlan>();
 						return Option.some(
 							yield* planMigrationFixes({
@@ -564,9 +556,9 @@ const build = (
 								now: plan.now,
 								...(plan.files === undefined ? {} : { files: plan.files }),
 								...(plan.only === undefined ? {} : { only: plan.only }),
-							}).pipe(Effect.provideService(FileSystem.FileSystem, fileSystem), Effect.provideContext(context)),
+							}),
 						);
-					}),
+					}).pipe(Effect.provideService(FileSystem.FileSystem, fileSystem), Effect.provideContext(context)),
 				),
 			folder: (folder) => Effect.sync(() => folders?.folder(folder) ?? Option.none()),
 			bundles: () =>
@@ -602,7 +594,7 @@ const build = (
 					const inBundle =
 						root === undefined || Option.isNone(resultOf(root))
 							? []
-							: (readByFile(root).get(path.relative(root, absolute).split(path.sep).join("/")) ?? []);
+							: (readByFile(root).get(relativeInside(path, root, absolute) ?? "") ?? []);
 					const rejection = folders?.rejectionDiagnostics(absolute) ?? Result.succeed([]);
 					// A compute that threw is a bug in the engine, not a result.
 					if (Result.isFailure(rejection)) throw rejection.failure;

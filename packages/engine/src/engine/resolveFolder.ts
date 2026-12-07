@@ -20,7 +20,11 @@ import { decodeWhileSettled, textOf } from "./configFiles.js";
 import type { FolderServices } from "./Engine.js";
 import type { FolderError, FolderInput, FolderState } from "./events.js";
 
-/** What one event does to the config files on record, applied in the event's one apply turn. */
+/**
+ * What one event does to the config files on record, applied in the event's one apply turn.
+ *
+ * @internal
+ */
 export type ConfigAction =
 	| {
 			readonly _tag: "accept";
@@ -39,7 +43,11 @@ export type ConfigAction =
 	  }
 	| { readonly _tag: "remove"; readonly path: string };
 
-/** The files one folder's resolution read: the config files it answers for. */
+/**
+ * The files one folder's resolution read: the config files it answers for.
+ *
+ * @internal
+ */
 export interface FolderRecord {
 	/** The project file in force, and the local override beside it: the consumer's own files. */
 	readonly project: Option.Option<string>;
@@ -48,10 +56,19 @@ export interface FolderRecord {
 	readonly reads: ReadonlySet<string>;
 }
 
+/**
+ * Every file a record names: the project file, the local override and the bundle files read.
+ *
+ * @internal
+ */
 export const pathsOf = (record: FolderRecord): ReadonlySet<string> =>
 	new Set([...Option.toArray(record.project), ...Option.toArray(record.local), ...record.reads]);
 
-/** What resolving one folder came to: the state, the record behind it, and the project file it was resolved from. */
+/**
+ * What resolving one folder came to: the state, the record behind it, and the project file it was resolved from.
+ *
+ * @internal
+ */
 export interface SettledFolder {
 	readonly state: FolderState;
 	readonly record: FolderRecord;
@@ -101,6 +118,11 @@ interface Made {
 
 const NO_READS: ReadonlySet<string> = new Set();
 
+/**
+ * What a folder was resolved to before: its state and the project file that state was resolved from.
+ *
+ * @internal
+ */
 export interface Prior {
 	readonly state: Option.Option<FolderState>;
 	readonly lastProject: Option.Option<ProjectConfigFile>;
@@ -122,6 +144,8 @@ const bad = (error: ConfigMalformedError): Decoded => ({ ok: false, error });
 /**
  * Resolves one folder from the last good values of its config files. Every failure that is not a rejection is the
  * effect's failure; a rejection is an action on the record, and the folder falls back to last good values.
+ *
+ * @internal
  */
 export const resolveFolder = (
 	configFiles: ConfigFilesShape,

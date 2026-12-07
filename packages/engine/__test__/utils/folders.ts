@@ -8,6 +8,7 @@ import { Deferred, Effect, Layer, Option, PlatformError } from "effect";
 import type { Digest } from "effect/crypto";
 import type { EngineChange, FolderInput, FolderState } from "../../src/engine/events.js";
 import { testEnv } from "./configEnv.js";
+import { recordedFileSystem } from "./references.js";
 import { gitAnswering } from "./set.js";
 
 /** The services a folders engine is built over: real Node files, the test XDG paths, and `Git` and `GitHistory` doubles. */
@@ -20,16 +21,7 @@ export const foldersPlatform: Layer.Layer<
  * `<method> <path>` for every member that is called.
  */
 export const recordingFolders = (calls: Array<string>): typeof foldersPlatform =>
-	Layer.provideMerge(
-		MemoryFileSystem.layerSpied(
-			MemoryFileSystem.recorder({
-				onCall: (method, paths) => {
-					for (const path of paths) calls.push(`${method} ${path}`);
-				},
-			}).spies,
-		),
-		foldersPlatform,
-	);
+	Layer.provideMerge(recordedFileSystem(calls), foldersPlatform);
 
 /**
  * {@link foldersPlatform} where a read of any path in `blocked` fails with a `PermissionDenied` `PlatformError` (not a
@@ -94,18 +86,23 @@ export const changed = (path: string): EngineChange => ({ _tag: "ConfigChanged",
 /** A `ConfigRemoved` change. */
 export const removed = (path: string): EngineChange => ({ _tag: "ConfigRemoved", path });
 
-/** The state of a folder that must be `Resolved`; any other state fails the test with what it was. */
-export const resolvedOf = (state: Option.Option<FolderState> | FolderState | undefined) => {
+/** The state a folder is in, failing the test when it has none. */
+const stateFound = (state: Option.Option<FolderState> | FolderState | undefined): FolderState => {
 	const found = state === undefined ? undefined : Option.isOption(state) ? Option.getOrUndefined(state) : state;
 	if (found === undefined) throw new Error("the folder has no state");
+	return found;
+};
+
+/** The state of a folder that must be `Resolved`; any other state fails the test with what it was. */
+export const resolvedOf = (state: Option.Option<FolderState> | FolderState | undefined) => {
+	const found = stateFound(state);
 	if (found._tag !== "Resolved") throw new Error(`expected Resolved, got Failed with ${found.error._tag}`);
 	return found;
 };
 
 /** The state of a folder that must be `Failed`; any other state fails the test with what it was. */
 export const failedOf = (state: Option.Option<FolderState> | FolderState | undefined) => {
-	const found = state === undefined ? undefined : Option.isOption(state) ? Option.getOrUndefined(state) : state;
-	if (found === undefined) throw new Error("the folder has no state");
+	const found = stateFound(state);
 	if (found._tag !== "Failed") throw new Error("expected Failed, got Resolved");
 	return found;
 };

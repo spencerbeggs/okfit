@@ -36,16 +36,18 @@ export const contextOf = (
 });
 
 /**
- * The live test platform with its `FileSystem` observed by the kit's recorder, mirrored into `calls` as
- * `<method> <path>` (one entry per path argument, in call order) for every member that is called: a test asserts that
- * no call names a path that must never be touched. A member core derives from another records both (`readFileString`,
- * then `readFile`).
+ * A `FileSystem` observed by the kit's recorder, mirrored into `calls` as `<method> <path>` (one entry per path
+ * argument, in call order) for every member that is called: a test asserts that no call names a path that must never be
+ * touched. A member core derives from another records both (`readFileString`, then `readFile`).
  */
-export const recordingPlatform = (calls: Array<string>) => {
-	const recorder = MemoryFileSystem.recorder({
-		onCall: (method, paths) => {
-			for (const path of paths) calls.push(`${method} ${path}`);
-		},
-	});
-	return Layer.provideMerge(MemoryFileSystem.layerSpied(recorder.spies), TestPlatform);
-};
+export const recordedFileSystem = (calls: Array<string>) =>
+	MemoryFileSystem.layerSpied(
+		MemoryFileSystem.recorder({
+			onCall: (method, paths) => {
+				for (const path of paths) calls.push(`${method} ${path}`);
+			},
+		}).spies,
+	);
+
+/** The live test platform with its `FileSystem` observed: see {@link recordedFileSystem}. */
+export const recordingPlatform = (calls: Array<string>) => Layer.provideMerge(recordedFileSystem(calls), TestPlatform);

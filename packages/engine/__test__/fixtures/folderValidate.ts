@@ -6,7 +6,7 @@ export const note = (extra = "", body = "An idea."): string =>
 export const OWN = (extra = ""): string => `[bundle]\npath = "."\nprofile = "none"\n${extra}`;
 
 /** The project file of {@link SET_TREE}: an own bundle `okf` and a checkout `cc` that holds `aa` and `bb`. */
-export const SET_PROJECT =
+const SET_PROJECT =
 	'[bundle]\npath = "okf"\nprofile = "none"\n\n[checkouts.cc]\nrepo = "o/n"\npath = "cc"\nkind = "path"\nbundles = ["aa", "bb"]\n';
 
 /**

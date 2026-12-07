@@ -1,15 +1,15 @@
 import { OWN, note } from "../folderValidate.js";
 
 /**
- * The project file of {@link PARITY_SET_TREE}: an own bundle `okf` and a `kind = "path"` checkout `cc` that declares
+ * The project file of {@link PARITY_SET_FILES}: an own bundle `okf` and a `kind = "path"` checkout `cc` that declares
  * four bundles: `aa` and `bb` are good, `bad` has a config that is not TOML (it is `invalid`), and `ghost` has no
  * directory (it is `not-mounted`).
  */
-export const PARITY_SET_PROJECT =
+const PARITY_SET_PROJECT =
 	'[bundle]\npath = "okf"\nprofile = "none"\n\n[checkouts.cc]\nrepo = "o/n"\npath = "cc"\nkind = "path"\nbundles = ["aa", "bb", "bad", "ghost"]\n';
 
-/** The git-ignored local file of {@link PARITY_SET_TREE}: it declares a bundle, `extra`, the project file does not. */
-export const PARITY_SET_LOCAL = '[bundles.extra]\npath = "extra"\n';
+/** The git-ignored local file of {@link PARITY_SET_FILES}: it declares a bundle, `extra`, the project file does not. */
+const PARITY_SET_LOCAL = '[bundles.extra]\npath = "extra"\n';
 
 /**
  * A set of every kind of entry: an own bundle with a broken link, a checkout whose `aa` references a concept of `bb`

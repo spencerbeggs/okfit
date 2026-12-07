@@ -50,7 +50,7 @@ export interface Location {
 }
 
 /**
- * What the component holds for one source: a config file today, the open documents later.
+ * What the engine reports for one source: a config file on record, or the open documents.
  *
  * @internal
  */

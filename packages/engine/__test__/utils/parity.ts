@@ -124,7 +124,7 @@ export const engineReport = (
 	);
 
 /** The commit date of every seeded repository: pinned, so no report depends on when the test ran. */
-export const SEED_DATE = "2026-09-02T00:00:00Z";
+const SEED_DATE = "2026-09-02T00:00:00Z";
 
 /**
  * A real git repository at `dir` whose `origin` is `o/n` (the repository the fixtures' references name): `committed` is

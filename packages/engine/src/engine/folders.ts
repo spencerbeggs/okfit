@@ -121,7 +121,11 @@ export interface FolderOwner {
 	readonly entry: BundleEntry;
 }
 
-/** Whether a change belongs to the folders component. */
+/**
+ * Whether a change belongs to the folders component.
+ *
+ * @internal
+ */
 export const isFolderChange = (change: EngineChange): boolean =>
 	change._tag === "FolderAdded" ||
 	change._tag === "FolderRemoved" ||
@@ -136,10 +140,8 @@ interface Reach {
 	readonly folders: Array<string>;
 	/** The first entry any folder holds for the root. */
 	readonly entry: BundleEntry;
-	/** The first entry that is `present`: the one a folder bundle's inputs are built from. */
-	readonly present: Option.Option<BundleEntry>;
-	/** The folder that entry belongs to. */
-	readonly presentIn: Option.Option<string>;
+	/** The first entry that is `present` and the folder it belongs to: what a folder bundle's inputs are built from. */
+	readonly present: Option.Option<FolderOwner>;
 	access: Access;
 }
 
@@ -198,8 +200,7 @@ export const makeFolders = (env: FoldersEnv): FoldersShape => {
 						root,
 						folders: [key],
 						entry,
-						present: entry.state === "present" ? Option.some(entry) : Option.none(),
-						presentIn: entry.state === "present" ? Option.some(key) : Option.none(),
+						present: entry.state === "present" ? Option.some({ folder: key, entry }) : Option.none(),
 						access: entry.access,
 					});
 					continue;
@@ -207,7 +208,7 @@ export const makeFolders = (env: FoldersEnv): FoldersShape => {
 				if (!held.folders.includes(key)) held.folders.push(key);
 				if (entry.access === "read") held.access = "read";
 				if (Option.isNone(held.present) && entry.state === "present") {
-					reached.set(root, { ...held, present: Option.some(entry), presentIn: Option.some(key) });
+					reached.set(root, { ...held, present: Option.some({ folder: key, entry }) });
 				}
 			}
 		}
@@ -391,7 +392,7 @@ export const makeFolders = (env: FoldersEnv): FoldersShape => {
 		for (const [root, held] of reached) {
 			if (env.isPinned(root) || Option.isNone(held.present)) continue;
 			const sources = env.sourcesOf(root);
-			const next = inputsFrom(root, held.present.value);
+			const next = inputsFrom(root, held.present.value.entry);
 			const current = facts.current(sources.inputs);
 			owned.add(root);
 			if (Option.isSome(current) && Equal.equals(current.value, next)) continue;
@@ -435,9 +436,7 @@ export const makeFolders = (env: FoldersEnv): FoldersShape => {
 		owners: () => {
 			const owners = new Map<string, FolderOwner>();
 			for (const [root, held] of reach()) {
-				if (Option.isSome(held.present) && Option.isSome(held.presentIn)) {
-					owners.set(root, { folder: held.presentIn.value, entry: held.present.value });
-				}
+				if (Option.isSome(held.present)) owners.set(root, held.present.value);
 			}
 			return owners;
 		},
