@@ -122,7 +122,7 @@ describe("the engine's folders", () => {
 				assert.include(rejection.message, "malformed config");
 				assert.isTrue(Option.isSome(rejection.range));
 				// A last good value is in force, so the rejection is served as the one diagnostic on the file.
-				const served = yield* engine.rejectionDiagnostics(file);
+				const served = yield* engine.diagnosticsFor(file);
 				assert.deepStrictEqual(served, rejectionDiagnostics(Option.some(rejection)));
 				assert.strictEqual(served[0]?.code, "config-invalid");
 			}),
@@ -151,7 +151,7 @@ describe("the engine's folders", () => {
 				const source = yield* sourceAt(engine, file);
 				assert.strictEqual(source?.revision, 0);
 				assert.isTrue(Option.isSome(source?.rejection ?? Option.none()));
-				assert.deepStrictEqual(yield* engine.rejectionDiagnostics(file), []);
+				assert.deepStrictEqual(yield* engine.diagnosticsFor(file), []);
 			}),
 		).pipe(Effect.provide(foldersPlatform)),
 	);
@@ -243,7 +243,7 @@ describe("the engine's folders", () => {
 				assert.isTrue(Option.isNone(rejection.range));
 				assert.isTrue(Option.isNone(rejection.location));
 				assert.strictEqual(source?.revision, 1);
-				const served = yield* engine.rejectionDiagnostics(file);
+				const served = yield* engine.diagnosticsFor(file);
 				assert.strictEqual(served.length, 1);
 				assert.strictEqual(served[0]?.message, rejection.message);
 
@@ -257,7 +257,7 @@ describe("the engine's folders", () => {
 				yield* send(fresh, [added(folderAt(dir))]);
 				const failed = failedOf(yield* fresh.folder(dir));
 				assert.strictEqual(failed.error._tag, "BundleSetConfigError");
-				assert.deepStrictEqual(yield* fresh.rejectionDiagnostics(file), []);
+				assert.deepStrictEqual(yield* fresh.diagnosticsFor(file), []);
 			}),
 		).pipe(Effect.provide(foldersPlatform)),
 	);
@@ -287,7 +287,7 @@ describe("the engine's folders", () => {
 				const source = yield* sourceAt(engine, local);
 				assert.strictEqual(source?.revision, 1);
 				assert.isTrue(Option.isNone(source?.rejection ?? Option.none()));
-				assert.deepStrictEqual(yield* engine.rejectionDiagnostics(local), []);
+				assert.deepStrictEqual(yield* engine.diagnosticsFor(local), []);
 			}),
 		).pipe(Effect.provide(foldersPlatform)),
 	);
@@ -305,7 +305,7 @@ describe("the engine's folders", () => {
 				const entryOf = (state: ReturnType<typeof resolvedOf>) =>
 					state.set.bundles.find((entry) => entry.name === "kit");
 				assert.strictEqual(entryOf(resolvedOf(yield* engine.folder(dir)))?.state, "present");
-				assert.deepStrictEqual(yield* engine.rejectionDiagnostics(kit), []);
+				assert.deepStrictEqual(yield* engine.diagnosticsFor(kit), []);
 
 				yield* writeTree(dir, { "bundles/shared/kit/okfit.toml": BROKEN });
 				const outcome = yield* send(engine, [changed(kit)]);
@@ -313,7 +313,7 @@ describe("the engine's folders", () => {
 				const kept = entryOf(resolvedOf(yield* engine.folder(dir)));
 				assert.strictEqual(kept?.state, "present");
 				assert.strictEqual(kept?.profileName, "none");
-				const served = yield* engine.rejectionDiagnostics(kit);
+				const served = yield* engine.diagnosticsFor(kit);
 				assert.strictEqual(served.length, 1);
 				assert.strictEqual(served[0]?.code, "bundle-config-invalid");
 				assert.strictEqual(served[0]?.file, kit);
@@ -322,7 +322,7 @@ describe("the engine's folders", () => {
 				const first = yield* build();
 				yield* send(first, [added(folderAt(dir))]);
 				assert.strictEqual(entryOf(resolvedOf(yield* first.folder(dir)))?.state, "invalid");
-				assert.deepStrictEqual(yield* first.rejectionDiagnostics(kit), []);
+				assert.deepStrictEqual(yield* first.diagnosticsFor(kit), []);
 			}),
 		).pipe(Effect.provide(foldersPlatform)),
 	);
@@ -379,7 +379,7 @@ describe("the engine's folders", () => {
 				assert.isTrue(Option.isNone(state.resolved.localConfig));
 				assert.notStrictEqual(state.resolved.config.lint?.missing_index, "error");
 				assert.isUndefined(yield* sourceAt(engine, local));
-				assert.deepStrictEqual(yield* engine.rejectionDiagnostics(local), []);
+				assert.deepStrictEqual(yield* engine.diagnosticsFor(local), []);
 			}),
 		).pipe(Effect.provide(foldersPlatform)),
 	);
@@ -407,7 +407,7 @@ describe("the engine's folders", () => {
 					[["okf", "not-mounted"]],
 				);
 				assert.isUndefined(yield* sourceAt(engine, project));
-				assert.deepStrictEqual(yield* engine.rejectionDiagnostics(project), []);
+				assert.deepStrictEqual(yield* engine.diagnosticsFor(project), []);
 			}),
 		).pipe(Effect.provide(foldersPlatform)),
 	);
@@ -911,8 +911,8 @@ describe("the engine's folders when a resolution fails or the files disagree", (
 				assert.strictEqual(localSource?.revision, 0);
 				assert.isTrue(Option.isSome(localSource?.rejection ?? Option.none()));
 				// The project file has a last good value, so its rejection is a diagnostic; the local file has none.
-				assert.strictEqual((yield* engine.rejectionDiagnostics(project)).length, 1);
-				assert.deepStrictEqual(yield* engine.rejectionDiagnostics(local), []);
+				assert.strictEqual((yield* engine.diagnosticsFor(project)).length, 1);
+				assert.deepStrictEqual(yield* engine.diagnosticsFor(local), []);
 			}),
 		).pipe(Effect.provide(foldersPlatform)),
 	);

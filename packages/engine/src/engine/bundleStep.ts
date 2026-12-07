@@ -1,3 +1,4 @@
+import type { LoadedBundle } from "@okfit/core";
 import type { DateTime } from "effect";
 import { Effect } from "effect";
 import { repositoryTrustFor } from "../config/repositoryTrust.js";
@@ -34,6 +35,8 @@ export interface StepRequest {
 	/** Whether the full tier runs the git-backed untracked-resource lint. */
 	readonly untracked: boolean;
 	readonly references?: ReferenceContext | undefined;
+	/** An already loaded bundle of `inputs.root`, so a caller that loaded a whole set does not load it twice. */
+	readonly bundle?: LoadedBundle | undefined;
 	/** `validate --target`: `RunResult.migration` lists what reads differently under it. */
 	readonly target?: string | undefined;
 }
@@ -59,6 +62,7 @@ export const bundleStep = Effect.fn("Engine.bundleStep")(function* (
 		now: request.now,
 		skipProvenance: request.tier === "edit",
 		skipUntracked: !request.untracked,
+		...(request.bundle === undefined ? {} : { bundle: request.bundle }),
 		...(request.references === undefined ? {} : { references: request.references }),
 		...(request.target === undefined ? {} : { target: request.target }),
 	}).pipe(repositoryTrustFor(inputs.checkout === undefined ? undefined : { checkout: inputs.checkout }));

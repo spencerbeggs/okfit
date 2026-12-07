@@ -107,13 +107,18 @@ export interface EngineEvent {
 	readonly tier: RevalidateTier;
 	/**
 	 * Which bundles to validate after the commit. `"touched"` (the default): the bundle that owns each changed
-	 * document and, when the event resolved a folder to a new state, every bundle that already has a result. `"none"`:
-	 * commit only. Roots: exactly those that have inputs.
+	 * document and, when the event resolved a folder to a new state, every bundle that has run or failed before (a bundle
+	 * whose first step failed has no result but runs again). `"none"`: commit only. Roots: exactly those that have
+	 * inputs; a bundle no step has run for is loaded by being named here.
 	 */
 	readonly validate?: "touched" | "none" | ReadonlyArray<string>;
-	/** Reference contexts for pinned bundles, keyed by root; keys are resolved, and when two resolve to one root the last wins. */
+	/**
+	 * Reference contexts for pinned bundles, keyed by root; keys are resolved, and when two resolve to one root the last
+	 * wins. A folder bundle's context is the engine's own: built from its folder's set on the `full` tier, reused on the
+	 * `edit` tier.
+	 */
 	readonly references?: ReadonlyMap<string, ReferenceContext>;
-	/** `validate --target`: adds `RunResult.migration`. */
+	/** `validate --target`: adds `RunResult.migration`, for pinned and folder bundles alike. */
 	readonly target?: string;
 }
 

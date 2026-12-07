@@ -1,0 +1,119 @@
+import { NodeCrypto } from "@effect/platform-node";
+import { Git } from "@effected/git";
+import { MemoryFileSystem } from "@effected/memfs";
+import { GitHistory } from "@okfit/profiles";
+import { Effect, Graph, Layer, Option, PlatformError } from "effect";
+import type { BundleSet } from "../../src/config/set.js";
+import type { makeForFolders } from "../../src/engine/Engine.js";
+import type { EngineChange, EngineEvent } from "../../src/engine/events.js";
+import type { SnapshotNode } from "../../src/facts/snapshot.js";
+import type { RevalidateTier } from "../../src/session/tier.js";
+import type { BundleRun, SetRunResult } from "../../src/validate/runSet.js";
+import { testEnv } from "./configEnv.js";
+import { eventOf } from "./engine.js";
+import type { foldersPlatform } from "./folders.js";
+import { added, folderAt } from "./folders.js";
+import { TestPlatform } from "./platform.js";
+import { gitAnswering } from "./set.js";
+
+type Engine = Effect.Success<ReturnType<typeof makeForFolders>>;
+
+/** {@link foldersPlatform} over `git`: the project's repository answers `o/n`, the name the fixtures' references use. */
+export const platformOver = (git: Layer.Layer<Git> = gitAnswering("o/n")): typeof foldersPlatform =>
+	Layer.mergeAll(testEnv, NodeCrypto.layerDigest, git, GitHistory.layerTest({}));
+
+/** {@link platformOver} with its `FileSystem` observed: `calls` holds every `<method> <path>` asked of it. */
+export const recordingPlatform = (calls: Array<string>, git?: Layer.Layer<Git>): typeof foldersPlatform =>
+	Layer.provideMerge(
+		MemoryFileSystem.layerSpied(
+			MemoryFileSystem.recorder({
+				onCall: (method, paths) => {
+					for (const path of paths) calls.push(`${method} ${path}`);
+				},
+			}).spies,
+		),
+		platformOver(git),
+	);
+
+/**
+ * {@link platformOver} where `open` of any path in `blocked` fails with a `PermissionDenied` `PlatformError`, so a bundle
+ * whose `index.md` is blocked fails to load. The set is read at each call: a test arms and disarms a path by adding and
+ * deleting it.
+ */
+export const unopenable = (blocked: ReadonlySet<string>): typeof foldersPlatform =>
+	Layer.provideMerge(
+		MemoryFileSystem.layerFaulty({
+			open: (path) =>
+				blocked.has(path)
+					? Effect.fail(
+							PlatformError.systemError({
+								_tag: "PermissionDenied",
+								module: "FileSystem",
+								method: "open",
+								pathOrDescriptor: path,
+							}),
+						)
+					: undefined,
+		}),
+		platformOver(),
+	);
+
+/** The platform of a test that runs real git: the project is a real repository the test made. */
+export const realGitPlatform: typeof foldersPlatform = Layer.mergeAll(Git.layer, GitHistory.layer).pipe(
+	Layer.provideMerge(Layer.mergeAll(testEnv, TestPlatform)),
+);
+
+/** An event that changes nothing and validates exactly `roots`. */
+export const validating = (
+	engine: Engine,
+	roots: ReadonlyArray<string>,
+	tier: RevalidateTier,
+	overrides: Partial<EngineEvent> = {},
+) => engine.dispatch(eventOf([], { tier, validate: roots, ...overrides }));
+
+/** One event of changes that validates nothing, on the `edit` tier: what resolving a folder or a config costs. */
+export const committing = (
+	engine: Engine,
+	changes: ReadonlyArray<EngineChange>,
+	overrides: Partial<EngineEvent> = {},
+) => engine.dispatch(eventOf(changes, { tier: "edit", validate: "none", ...overrides }));
+
+/** Adds the folder at `dir` and validates every bundle of its set on the `full` tier: the roots are returned in order. */
+export const addAndValidateAll = (engine: Engine, dir: string, overrides: Partial<EngineEvent> = {}) =>
+	Effect.gen(function* () {
+		yield* committing(engine, [added(folderAt(dir))]);
+		const roots = (yield* engine.bundles()).map((bundle) => bundle.root);
+		const outcome = yield* validating(engine, roots, "full", overrides);
+		return { roots, outcome };
+	});
+
+/** The bundle set a folder resolved to, failing the test when it is not resolved. */
+export const setOf = (engine: Engine, dir: string) =>
+	Effect.map(engine.folder(dir), (state): BundleSet => {
+		if (Option.isNone(state) || state.value._tag !== "Resolved") throw new Error("the folder is not resolved");
+		return state.value.set;
+	});
+
+/** A {@link SetRunResult} with each loaded bundle replaced by its concept ids, so two runs compare structurally. */
+export const withoutBundles = (run: SetRunResult) => ({
+	projectRoot: run.projectRoot,
+	issues: run.issues,
+	runs: run.runs.map((entry: BundleRun) => ({
+		entry: entry.entry,
+		result: Option.map(entry.result, (result) => ({ ...result, bundle: [...result.bundle.concepts.keys()].sort() })),
+	})),
+});
+
+/** The codes of the lint findings of a bundle's last result, by bundle name. */
+export const lintCodesOf = (run: SetRunResult, name: string): ReadonlyArray<string> => {
+	const found = run.runs.find((entry) => entry.entry.name === name);
+	if (found === undefined) throw new Error(`no run for ${name}`);
+	return Option.match(found.result, { onNone: () => [], onSome: (result) => result.report.lint.map((d) => d.code) });
+};
+
+/** The revision of the named source in the engine's live graph; `undefined` when no such node is live. */
+export const revisionOfSource = (engine: Engine, name: string) =>
+	Effect.map(engine.snapshot(), (graph) => {
+		const nodes: ReadonlyArray<SnapshotNode> = Array.from(Graph.values(Graph.nodes(graph)));
+		return nodes.find((node) => node.kind === "source" && node.name === name)?.revision;
+	});

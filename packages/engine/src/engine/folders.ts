@@ -95,6 +95,11 @@ export interface FoldersShape {
 	readonly folder: (key: string) => Option.Option<FolderState>;
 	/** Every root a folder reaches, in the order first reached. */
 	readonly reached: () => ReadonlyArray<EngineBundle>;
+	/**
+	 * The folder and entry each folder bundle's inputs are built from, by root: the first `present` entry any folder
+	 * holds for it. A root only a pin names, or that no folder holds present, is absent.
+	 */
+	readonly owners: () => ReadonlyMap<string, FolderOwner>;
 	/** A pin on `root` ended: takes the root back for the folders that reach it. `true` when one does. */
 	readonly adopt: (root: string) => boolean;
 	/** Every config file on record as the last commit left it. */
@@ -104,6 +109,16 @@ export interface FoldersShape {
 	 * otherwise. Quotes the file's own content, so a mounted bundle's is untrusted text.
 	 */
 	readonly rejectionDiagnostics: (file: string) => Result.Result<ReadonlyArray<RenderedDiagnostic>, FactFailure>;
+}
+
+/**
+ * Where a folder bundle's inputs come from.
+ *
+ * @internal
+ */
+export interface FolderOwner {
+	readonly folder: string;
+	readonly entry: BundleEntry;
 }
 
 /** Whether a change belongs to the folders component. */
@@ -123,6 +138,8 @@ interface Reach {
 	readonly entry: BundleEntry;
 	/** The first entry that is `present`: the one a folder bundle's inputs are built from. */
 	readonly present: Option.Option<BundleEntry>;
+	/** The folder that entry belongs to. */
+	readonly presentIn: Option.Option<string>;
 	access: Access;
 }
 
@@ -182,6 +199,7 @@ export const makeFolders = (env: FoldersEnv): FoldersShape => {
 						folders: [key],
 						entry,
 						present: entry.state === "present" ? Option.some(entry) : Option.none(),
+						presentIn: entry.state === "present" ? Option.some(key) : Option.none(),
 						access: entry.access,
 					});
 					continue;
@@ -189,7 +207,7 @@ export const makeFolders = (env: FoldersEnv): FoldersShape => {
 				if (!held.folders.includes(key)) held.folders.push(key);
 				if (entry.access === "read") held.access = "read";
 				if (Option.isNone(held.present) && entry.state === "present") {
-					reached.set(root, { ...held, present: Option.some(entry) });
+					reached.set(root, { ...held, present: Option.some(entry), presentIn: Option.some(key) });
 				}
 			}
 		}
@@ -414,6 +432,15 @@ export const makeFolders = (env: FoldersEnv): FoldersShape => {
 				entry: Option.some(held.entry),
 				loaded: Option.isSome(env.resultOf(held.root)),
 			})),
+		owners: () => {
+			const owners = new Map<string, FolderOwner>();
+			for (const [root, held] of reach()) {
+				if (Option.isSome(held.present) && Option.isSome(held.presentIn)) {
+					owners.set(root, { folder: held.presentIn.value, entry: held.present.value });
+				}
+			}
+			return owners;
+		},
 		adopt: (root) => {
 			const held = reach().get(root);
 			if (held === undefined || Option.isNone(held.present)) return false;

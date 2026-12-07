@@ -6,6 +6,7 @@ import type { ConceptSignal, GitHistory } from "@okfit/profiles";
 import type { Context, DateTime, Graph as EffectGraph, PlatformError, Scope } from "effect";
 import { Effect, FileSystem, Option, Path, Result, Semaphore } from "effect";
 import type { Digest } from "effect/crypto";
+import type { BundleEntry } from "../config/set.js";
 import type { Change, Recomputed, Source } from "../facts/FactGraph.js";
 import { make as makeFactGraph, set } from "../facts/FactGraph.js";
 import type { SnapshotNode } from "../facts/snapshot.js";
@@ -19,8 +20,8 @@ import type { DiagnosticsByFile } from "../session/diff.js";
 import { diffDiagnostics, groupByFile } from "../session/diff.js";
 import type { ReferenceContext } from "../validate/references.js";
 import type { RunResult } from "../validate/run.js";
+import type { SetRunResult } from "../validate/runSet.js";
 import type { StepResult } from "./bundleStep.js";
-import { bundleStep } from "./bundleStep.js";
 import type { ConfigDelta, SourceState } from "./configFiles.js";
 import type {
 	BundleInputs,
@@ -35,6 +36,8 @@ import type { FolderPlan, FoldersShape } from "./folders.js";
 import { NO_PLAN, isFolderChange, makeFolders } from "./folders.js";
 import { renderDiagnostics } from "./render.js";
 import { identical, sameOption } from "./same.js";
+import type { RootPrep } from "./setStep.js";
+import { makeSetSteps } from "./setStep.js";
 
 /**
  * What the engine is built with.
@@ -42,7 +45,7 @@ import { identical, sameOption } from "./same.js";
  * @internal
  */
 export interface EngineOptions {
-	/** Run the git-backed untracked-resource lint on the `full` tier. */
+	/** Run the git-backed untracked-resource lint and the tracked-local-config check on the `full` tier. */
 	readonly untracked: boolean;
 	/** The migration target of every folder bundle; a pinned bundle carries its own. */
 	readonly migrationTarget?: string;
@@ -121,11 +124,23 @@ export interface EngineShape {
 	 */
 	readonly sources: () => Effect.Effect<ReadonlyArray<SourceState>>;
 	/**
-	 * The diagnostics of a config file's rejection, served only while a last good value is in force for the file (a file
-	 * with none is reported by the folder's or the entry's own failure). They quote the file, so for a mounted bundle's
-	 * config they are untrusted text.
+	 * The folder's last run in `runSet`'s shape, for the entries asked for, in order: each bundle's last result with
+	 * the entry's own issues appended to `report.lint`, `None` for an entry that is not `present`, was refused, or has
+	 * not run; and the set's own findings. What `collectSet` and `setEnvelope` take. `None` for a folder that is unknown
+	 * or not `Resolved`. A read of what the last steps published: it runs nothing.
+	 *
+	 * A bundle reached by several folders has one result, from the first folder that holds it present, so a second
+	 * folder's run carries that result with its own entry's issues.
 	 */
-	readonly rejectionDiagnostics: (file: string) => Effect.Effect<ReadonlyArray<RenderedDiagnostic>>;
+	readonly setRun: (folder: string, entries: ReadonlyArray<BundleEntry>) => Effect.Effect<Option.Option<SetRunResult>>;
+	/**
+	 * The current diagnostics of one file by absolute path: those of the nearest bundle root that encloses it (its
+	 * `file` is bundle-relative), then the rejection of a config file at that path, served only while a last good value is
+	 * in force for it (a file with none is reported by the folder's or the entry's own failure; its `file` is the
+	 * absolute path). The rejection quotes the file, so for a mounted bundle's config it is another repository's content,
+	 * held raw: a front end sanitises it where it places it.
+	 */
+	readonly diagnosticsFor: (file: string) => Effect.Effect<ReadonlyArray<RenderedDiagnostic>>;
 	/** The live graph, for tests and debugging. */
 	readonly snapshot: () => Effect.Effect<EffectGraph.DirectedGraph<SnapshotNode, "feeds">>;
 }
@@ -178,6 +193,10 @@ const isStructural = (change: EngineChange): boolean =>
  * - `applying`: held by either lane while an event applies its changes, and by nothing else. Every mutation of the
  *   overlay, the `documents` source, the bundle and source maps, the pins, the folders' bookkeeping and the counters
  *   is made under it, inside `apply`.
+ *
+ * The set step and each folder bundle's step (`setStep.ts`) run under `queue` and outside `applying`, like a pinned
+ * bundle's step. What they remember for themselves is written under `queue` alone and read by no query; what a query
+ * reads (`setFindings:<folder>`, `refusal:<root>`, the results) is published in one synchronous graph commit.
  */
 const build = (
 	options: EngineOptions,
@@ -270,6 +289,19 @@ const build = (
 				relative !== "" && relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative)
 			);
 		};
+		/** Every root with inputs that encloses the file, in the order the roots were first seen. */
+		const ownersOf = (file: string): ReadonlyArray<string> => pinnedRoots().filter((root) => owns(root, file));
+		const steps = makeSetSteps({
+			facts,
+			path,
+			fileSystem,
+			context,
+			options,
+			isPinned: (root) => pinSet.has(root),
+			owners: () => folders?.owners() ?? new Map(),
+			stateOf: (folder) => folders?.folder(folder) ?? Option.none(),
+			resultOf,
+		});
 
 		/**
 		 * Puts the event's changes into the overlay and commits every source change in one batch. Not interruptible, so a
@@ -341,6 +373,13 @@ const build = (
 						folders !== undefined && event.changes.some(isStructural) ? folders.commit(plan) : undefined;
 					if (folderCommit !== undefined) {
 						changes.push(...folderCommit.changes);
+						changes.push(
+							...steps.clearing({
+								retired: folderCommit.retired,
+								resolved: folderCommit.folders,
+								removed: plan.removed,
+							}),
+						);
 						unpinned.push(...folderCommit.retired);
 					}
 					const committed = changes.length === 0 ? { changed: [], recomputed: [] } : facts.commit(changes);
@@ -351,6 +390,7 @@ const build = (
 						byFile.remove(root);
 						rendered.remove(root);
 						published.delete(root);
+						steps.forget(root);
 					}
 					return {
 						recomputed: committed.recomputed,
@@ -371,18 +411,19 @@ const build = (
 			const pinned = pinnedRoots();
 			if (choice === "none") return [];
 			if (choice === "touched") {
-				// A config or folder change that resolved a folder may have moved the inputs of any bundle with a result.
-				const reached = resolvedFolders ? pinned.filter((root) => Option.isSome(resultOf(root))) : [];
-				return [...new Set([...touched.flatMap((file) => pinned.filter((root) => owns(root, file))), ...reached])];
+				// A config or folder change that resolved a folder may have moved the inputs of any bundle that has run or failed.
+				const reached = resolvedFolders ? pinned.filter((root) => steps.attempted(root)) : [];
+				return [...new Set([...touched.flatMap(ownersOf), ...reached])];
 			}
 			return [...new Set(choice.map((root) => path.resolve(root)))].filter((root) => pinned.includes(root));
 		};
 
-		/** Validates one pinned bundle and, when the step succeeds, commits its result. */
+		/** Validates one bundle and, when its step succeeds, commits its result. */
 		const validate = (
 			root: string,
 			event: EngineEvent,
 			references: ReadonlyMap<string, ReferenceContext> | undefined,
+			prepared: ReadonlyMap<string, RootPrep>,
 			recomputed: Array<Recomputed>,
 		): Effect.Effect<BundleOutcome> =>
 			Effect.gen(function* () {
@@ -391,19 +432,21 @@ const build = (
 				if (held === undefined || Option.isNone(inputs)) {
 					return yield* Effect.die(new Error(`bundle "${root}" is not pinned`));
 				}
-				const step = yield* Effect.result(
-					bundleStep({
-						inputs: inputs.value,
-						now: event.now,
-						tier: event.tier,
-						untracked: options.untracked,
-						references: references?.get(root),
-						target: event.target,
-					}).pipe(Effect.provideService(FileSystem.FileSystem, fileSystem), Effect.provideContext(context)),
-				);
+				const step = yield* steps.run({
+					root,
+					inputs: inputs.value,
+					event,
+					references: references?.get(root),
+					prepared,
+				});
+				const changes = steps.publish(root, held, step);
+				if (changes.length > 0) recomputed.push(...facts.commit(changes).recomputed);
 				// A failed step leaves the last result as it was.
-				if (Result.isFailure(step)) return { _tag: "Failed", error: step.failure } as const;
-				recomputed.push(...facts.commit([set(held.result, Option.some(step.success))]).recomputed);
+				if (step._tag === "Failed") return { _tag: "Failed", error: step.error } as const;
+				if (step._tag === "Refused") {
+					published.delete(root);
+					return { _tag: "Refused", finding: step.finding } as const;
+				}
 				const fact = byFile.get(root);
 				const read = facts.get(fact);
 				recomputed.push(...facts.takeLog());
@@ -412,7 +455,7 @@ const build = (
 				const current = read.success;
 				const changed = diffDiagnostics(published.get(root) ?? new Map(), current);
 				published.set(root, current);
-				return { _tag: "Validated", changed, current, bundle: step.success.run.bundle } as const;
+				return { _tag: "Validated", changed, current, bundle: step.step.run.bundle } as const;
 			});
 
 		const dispatchNow = Effect.fn("Engine.dispatch")(function* (event: EngineEvent): Effect.fn.Return<EventOutcome> {
@@ -439,8 +482,11 @@ const build = (
 			);
 			const recomputed: Array<Recomputed> = [...applied.recomputed];
 			const outcomes = new Map<string, BundleOutcome>();
-			for (const root of selectRoots(event, applied.touched, applied.folders.size > 0)) {
-				outcomes.set(root, yield* validate(root, event, references, recomputed));
+			const roots = selectRoots(event, applied.touched, applied.folders.size > 0);
+			// The set step: once per folder that this event resolved or whose bundles it validates, before any of them runs.
+			const prepared = yield* steps.prepare({ event, roots, resolved: applied.folders });
+			for (const root of roots) {
+				outcomes.set(root, yield* validate(root, event, references, prepared, recomputed));
 			}
 			const outcome: EventOutcome = {
 				sequence: mine,
@@ -459,6 +505,13 @@ const build = (
 			return outcome;
 		});
 
+		/** Every file's current diagnostics for a root that has a result. A compute that threw is a bug in the engine: a defect. */
+		const readByFile = (root: string): DiagnosticsByFile => {
+			const read = facts.get(byFile.get(root));
+			if (Result.isFailure(read)) throw read.failure;
+			return read.success;
+		};
+
 		const linkGraphOf = (bundle: LoadedBundle): LinkGraph => {
 			const held = linkGraphs.get(bundle);
 			if (held !== undefined) return held;
@@ -473,12 +526,9 @@ const build = (
 			graph: (root) => Effect.sync(() => Option.map(resultOf(root), (step) => linkGraphOf(step.run.bundle))),
 			signals: (root) => Effect.sync(() => Option.map(resultOf(root), (step) => step.run.signals)),
 			bundleDiagnostics: (root) =>
-				Effect.suspend((): Effect.Effect<DiagnosticsByFile> => {
+				Effect.sync((): DiagnosticsByFile => {
 					const key = path.resolve(root);
-					if (Option.isNone(resultOf(key))) return Effect.succeed(new Map());
-					const read = facts.get(byFile.get(key));
-					// A compute that threw is a bug in the engine, not a result.
-					return Result.isSuccess(read) ? Effect.succeed(read.success) : Effect.die(read.failure);
+					return Option.isNone(resultOf(key)) ? new Map() : readByFile(key);
 				}),
 			result: (root) => Effect.sync(() => Option.map(resultOf(root), (step) => step.run)),
 			configRevision: (root) =>
@@ -537,11 +587,20 @@ const build = (
 						{ kind: "documents", path: "", revision: facts.revision(documents), rejection: Option.none() },
 					],
 				),
-			rejectionDiagnostics: (file) =>
-				Effect.suspend((): Effect.Effect<ReadonlyArray<RenderedDiagnostic>> => {
-					const read = folders?.rejectionDiagnostics(path.resolve(file)) ?? Result.succeed([]);
+			setRun: (folder, entries) => Effect.sync(() => steps.setRun(folder, entries)),
+			diagnosticsFor: (file) =>
+				Effect.sync((): ReadonlyArray<RenderedDiagnostic> => {
+					const absolute = path.resolve(file);
+					// The nearest enclosing root owns the file; a root with no result has nothing to say about it.
+					const [root] = ownersOf(absolute).toSorted((a, b) => b.length - a.length);
+					const inBundle =
+						root === undefined || Option.isNone(resultOf(root))
+							? []
+							: (readByFile(root).get(path.relative(root, absolute).split(path.sep).join("/")) ?? []);
+					const rejection = folders?.rejectionDiagnostics(absolute) ?? Result.succeed([]);
 					// A compute that threw is a bug in the engine, not a result.
-					return Result.isSuccess(read) ? Effect.succeed(read.success) : Effect.die(read.failure);
+					if (Result.isFailure(rejection)) throw rejection.failure;
+					return [...inBundle, ...rejection.success];
 				}),
 			snapshot: () => Effect.sync(() => facts.snapshot()),
 		};
