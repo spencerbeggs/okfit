@@ -11,7 +11,7 @@
 * Set an endpoint, `OTEL_EXPORTER_OTLP_ENDPOINT` or a per-signal one such as `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`, and name the exporter for each signal you want, for example `OTEL_TRACES_EXPORTER=otlp`. An endpoint alone exports nothing.
 * `OTEL_EXPORTER_OTLP_HEADERS` carries a collector's key. `OTEL_SDK_DISABLED=true` turns export off.
 * The service name is `okfit-mcp` and the service version is the server's own version.
-* Spans are delivered when the client closes stdin. A server that exits through its crash guard delivers only what ended before it connected. A crash once the server is serving is logged, not flushed.
+* Spans are delivered when the client closes stdin and on `SIGTERM`. A server that exits through its crash guard delivers only what ended before it connected. A crash once the server is serving is logged, not flushed.
 * `OKFIT_TRACE_LEVEL` sets the trace level: `error` exports no spans, and an unrecognised value warns once on stderr and does not stop the server.
 
 ### What does not change
