@@ -75,9 +75,13 @@ export interface FolderCommit {
  * Two phases. `resolve` reads the disk (never the overlay, and git through the set resolver) and holds no lock but the
  * step queue's, and answers a plain {@link FolderPlan}. It decodes config files and records none of them: every
  * accept, reject, removal and `decoded` it came to is an action in the plan, applied by `commit`, so a resolution that
- * is interrupted or fails leaves the record, and the lists of the next event, as they were. (One write remains: a config
- * file that has vanished leaves the record at once, in `resolve`, because the disk has already settled it; an interrupted
- * resolution can therefore list that removal in the next event's `removed`, which no outcome reports.) `commit` is
+ * is interrupted leaves the record, and the lists of the next event, as they were. A resolution that fails with a read
+ * error still returns the rejections of the consumer's own files (project and local) it had already judged, and
+ * the plan applies them, but drops every bundle file it staged and lists none of its decodes. (One write remains: a
+ * config file that has vanished leaves the record at once, in `resolve`, because the disk has already settled it, on a
+ * `ConfigChanged` that finds the file gone and on any `ConfigRemoved`; an interrupted resolution can therefore list that
+ * removal in the next event's `removed`, which no outcome reports, while the folder's state and the graph's config
+ * source stay as they were until the next event that commits a folder, config or pin change.) `commit` is
  * synchronous and runs in the event's apply turn: it applies the plan's config actions, drains the config files once,
  * answers the changes of the event's one batch, and takes the snapshot of the record that `configStates` serves, so
  * every query answers from one committed moment. The folders' own maps are written in `commit` alone.
@@ -164,7 +168,8 @@ interface Reach {
 /**
  * Builds the folders component of an engine. Every mutable value here is written only in `commit`, which runs in the
  * event's apply turn, under the step queue; `resolve` reads them under the step queue alone. The one exception is the
- * config record behind `configFiles`, which `resolve` writes under the queue and `commit` publishes.
+ * config record behind `configFiles`: `resolve` writes only the removal of a file that has vanished, under the queue,
+ * and `commit` applies the plan's actions and publishes the record.
  *
  * @internal
  */

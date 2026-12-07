@@ -303,7 +303,9 @@ export const stagedActions = (file: string, staged: Staged, fate: Fate): Readonl
  * Contract for a caller:
  * - `stage` records nothing, not even that it decoded. A resolution stages the files it reads, learns whether the set
  *   they make can exist, and only then applies {@link stagedActions} (in the apply turn of its event). A resolution
- *   that is interrupted or fails leaves the component as it was.
+ *   that is interrupted records nothing. One that fails with a read error still records the rejections of the consumer's
+ *   own files (project and local) it had already judged, including the set rejections of a first attempt whose retry
+ *   then hit the read error, and drops every bundle file it staged.
  * - `stage` of a file that is not there answers `ok: false` (`config file <path> is not there`, the `NotFound` error as
  *   `cause`); any other filesystem failure propagates.
  * - Identical text decodes nothing, with one exception: a text that decoded and was rejected because the set it makes

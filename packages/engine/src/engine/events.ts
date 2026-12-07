@@ -156,7 +156,8 @@ export interface EventOutcome {
 	 * Config paths this event accepted, rejected, and decoded. `accepted` and `rejected` are net of the record: a file
 	 * the event read and that no folder holds after it is not listed. `decoded` is gross: every file the event decoded,
 	 * including one it did not record (a file that moved while it was decoded, a file the retry did not reach, a
-	 * resolution that came to nothing) and one a later resolution judges again.
+	 * resolution that failed with a set error) and one a later resolution judges again. A resolution that fails with a
+	 * read error lists none of its decodes.
 	 */
 	readonly accepted: ReadonlyArray<string>;
 	readonly rejected: ReadonlyArray<string>;

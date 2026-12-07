@@ -9,10 +9,10 @@ tags:
   - architecture
 generated:
   by: okfit/claude-code
-  at: 2026-12-07T17:52:59Z
+  at: 2026-12-07T18:04:34Z
 x-okfit-integrity:
   generated:
-    body: 7e8d8a87c831e693
+    body: d3884ce15da4c876
   verified:
     by: human:spencer
     at: 2026-12-07T17:43:23Z
@@ -697,7 +697,7 @@ interrupts only events that validate.
 | --- | --- |
 | `sequence` | 1 for the first event whose changes the engine applied, then 2, 3 and so on, in the order the changes landed. |
 | `bundles` | One `BundleOutcome` per bundle validated, keyed by root. |
-| `accepted`, `rejected`, `decoded` | The config paths this event recorded a value for, recorded a rejection for, and decoded. `accepted` and `rejected` are net of the record: a file the event read and that no folder holds after it is not listed. `decoded` is gross: every file the event decoded, including one it did not record. |
+| `accepted`, `rejected`, `decoded` | The config paths this event recorded a value for, recorded a rejection for, and decoded. `accepted` and `rejected` are net of the record: a file the event read and that no folder holds after it is not listed. `decoded` is gross: every file the event decoded, including one it did not record. A resolution that fails with a read error lists none of its decodes. |
 | `folders` | The folders this event resolved to a new state, by key. A folder that kept its state is absent. |
 | `recomputed` | Every fact the event's commits recomputed, and the ones its own steps computed when they were read, in order. A fact a query computed between events is not the event's. |
 
@@ -741,12 +741,18 @@ config files. A resolution reads the disk, never the overlay, under the step
 queue and returns a plan that holds no effect. It stages the config files it
 reads and records none of them: every accept, rejection, removal and `decoded`
 it came to is an action in the plan, applied in the apply turn with the folder
-commit. A resolution that is interrupted or fails therefore leaves the record,
-and the lists of the next event, as they were. The one write left is a config
-file that has vanished, which leaves the record at once because the disk has
-settled it. A resolution equal to the state in force keeps that state and
-changes nothing, and so does one that fails again with the same kind of error
-and message. Every query answers from the last commit, never from a resolution
+commit. A resolution that is interrupted therefore leaves the record, and the
+lists of the next event, as they were. One that fails with a read error still
+records the rejections of the consumer's own files (project and local) it had
+already judged, including the set rejections of a first attempt whose retry
+then hit the read error, and drops every bundle file it staged. The one write
+left is a config file that has vanished, which leaves the record at once
+because the disk has settled it. It happens on a `ConfigChanged` that finds the
+file gone and on any `ConfigRemoved`, so an interrupted `ConfigRemoved` can
+leave the record removed while the folder's state and the graph's config source
+stay until the next event that commits a folder, config or pin change. A
+resolution equal to the state in force keeps that state and changes nothing,
+and so does one that fails again with the same kind of error and message. Every query answers from the last commit, never from a resolution
 under way.
 
 A file is accepted only if the set it makes can exist, and that covers every
@@ -768,6 +774,21 @@ attempt while that checkout's new file is at fault in the retry, the folder is
 `Failed` where a third attempt could have kept the last good set; the files
 first read in the retry are neither recorded nor rejected. A folder seen for
 the first time fails as it did before the rule.
+
+Two limits follow from how the plans are applied and compared. First, two
+folders that share one bundle-role config file each stage it against the
+committed record, and their actions are applied in folder order. If one folder's
+set takes the file's new text and the other's set cannot exist with it, the
+file is accepted and rejected in one event, and the rejection's last good value
+is the value just accepted. The second folder's next resolution then reaches
+the same set error where a lone folder would stay resolved. No front end runs
+folders on the engine yet; this is a follow-up for the front-end piece.
+
+Second, a folder that fails again is kept as the same state when the failure's
+`_tag` and message match. A TOML syntax error's message carries no position
+(`toml parse failed`), so a syntax error that moves keeps the earlier failure
+object, with the earlier cause and its offset, and the event reports no change
+for that folder.
 
 The roots a folder reaches become bundles with inputs taken from the first
 `present` entry that holds them. A pin keeps its inputs over a folder's. A root
@@ -861,7 +882,8 @@ old findings, or some bundles' new results beside the rest's old ones):
 - `configRevision(root)`, `snapshot()`: the input revision and the live graph.
 - `planMigration(root, options)`: writes nothing, and answers `None` for a
   root with no inputs, no migration target (a pin's own, or the engine's for a
-  folder bundle) or a reading that is not older than it.
+  folder bundle) or a reading that is not older than it. It is the only query
+  with a failure channel, `PlatformError | BundleLoadError`.
 
 ### Rejection text is untrusted
 
