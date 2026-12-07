@@ -1,7 +1,10 @@
-import type { Diagnostic, LoadedBundle, OkfitConfig } from "@okfit/core";
+import type { ConfigReadError } from "@effected/config-file";
+import type { Access, Diagnostic, LoadedBundle, OkfitConfig } from "@okfit/core";
 import type { Profile } from "@okfit/profiles";
-import type { DateTime, Option } from "effect";
-import type { ResolveProjectConfigInput } from "../config/resolve.js";
+import type { DateTime, Option, PlatformError } from "effect";
+import type { ResolveProjectConfigInput, ResolvedProjectConfig } from "../config/resolve.js";
+import type { BundleEntry, BundleSet, BundleSetConfigError } from "../config/set.js";
+import type { ConfigMalformedError, ConfigPathNotFoundError } from "../errors.js";
 import type { Recomputed } from "../facts/FactGraph.js";
 import type { RenderedDiagnostic } from "../render/sort.js";
 import type { DiagnosticsByFile } from "../session/diff.js";
@@ -41,7 +44,43 @@ export interface FolderInput {
 }
 
 /**
- * One thing that changed. The config and folder changes are accepted and do nothing yet.
+ * Why a folder cannot be resolved: the typed error today's resolution raises, unchanged.
+ *
+ * @internal
+ */
+export type FolderError =
+	| ConfigPathNotFoundError
+	| ConfigMalformedError
+	| ConfigReadError
+	| BundleSetConfigError
+	| PlatformError.PlatformError;
+
+/**
+ * What a folder resolves to now: its resolved config and bundle set, or the error that kept it from resolving.
+ *
+ * @internal
+ */
+export type FolderState =
+	| { readonly _tag: "Resolved"; readonly resolved: ResolvedProjectConfig; readonly set: BundleSet }
+	| { readonly _tag: "Failed"; readonly error: FolderError };
+
+/**
+ * One bundle root the engine knows: the folders that reach it, the narrowest of their access, the entry of the first
+ * folder that reaches it (`None` for a root only a pin names), and whether it has a result.
+ *
+ * @internal
+ */
+export interface EngineBundle {
+	readonly root: string;
+	readonly folders: ReadonlyArray<string>;
+	readonly access: Access;
+	readonly entry: Option.Option<BundleEntry>;
+	readonly loaded: boolean;
+}
+
+/**
+ * One thing that changed. The config and folder changes need an engine built by `makeForFolders`: any other engine
+ * treats one as a defect.
  *
  * @internal
  */
@@ -68,7 +107,8 @@ export interface EngineEvent {
 	readonly tier: RevalidateTier;
 	/**
 	 * Which bundles to validate after the commit. `"touched"` (the default): the bundle that owns each changed
-	 * document. `"none"`: commit only. Roots: exactly those that are pinned.
+	 * document and, when the event resolved a folder to a new state, every bundle that already has a result. `"none"`:
+	 * commit only. Roots: exactly those that have inputs.
 	 */
 	readonly validate?: "touched" | "none" | ReadonlyArray<string>;
 	/** Reference contexts for pinned bundles, keyed by root; keys are resolved, and when two resolve to one root the last wins. */
@@ -108,6 +148,8 @@ export interface EventOutcome {
 	readonly accepted: ReadonlyArray<string>;
 	readonly rejected: ReadonlyArray<string>;
 	readonly decoded: ReadonlyArray<string>;
+	/** The folders this event resolved to a new state, by folder key. A folder that kept its state is absent. */
+	readonly folders: ReadonlyMap<string, FolderState>;
 	/** Every fact the event's commits recomputed, in order. */
 	readonly recomputed: ReadonlyArray<Recomputed>;
 }

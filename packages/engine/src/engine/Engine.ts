@@ -1,8 +1,9 @@
 import type { Git } from "@effected/git";
+import type { AppDirs, Xdg } from "@effected/xdg";
 import type { BundleLoadError, LinkGraph, LoadedBundle } from "@okfit/core";
 import { Bundle, Graph } from "@okfit/core";
 import type { ConceptSignal, GitHistory } from "@okfit/profiles";
-import type { DateTime, Graph as EffectGraph, PlatformError, Scope } from "effect";
+import type { Context, DateTime, Graph as EffectGraph, PlatformError, Scope } from "effect";
 import { Effect, FileSystem, Option, Path, Result, Semaphore } from "effect";
 import type { Digest } from "effect/crypto";
 import type { Change, Recomputed, Source } from "../facts/FactGraph.js";
@@ -20,8 +21,20 @@ import type { ReferenceContext } from "../validate/references.js";
 import type { RunResult } from "../validate/run.js";
 import type { StepResult } from "./bundleStep.js";
 import { bundleStep } from "./bundleStep.js";
-import type { BundleInputs, BundleOutcome, EngineEvent, EventOutcome } from "./events.js";
+import type { ConfigDelta, SourceState } from "./configFiles.js";
+import type {
+	BundleInputs,
+	BundleOutcome,
+	EngineBundle,
+	EngineChange,
+	EngineEvent,
+	EventOutcome,
+	FolderState,
+} from "./events.js";
+import type { FolderPlan, FoldersShape } from "./folders.js";
+import { NO_PLAN, isFolderChange, makeFolders } from "./folders.js";
 import { renderDiagnostics } from "./render.js";
+import { identical, sameOption } from "./same.js";
 
 /**
  * What the engine is built with.
@@ -41,6 +54,14 @@ export interface EngineOptions {
  * @internal
  */
 export type EngineServices = FileSystem.FileSystem | Path.Path | Git | GitHistory | Digest.Digest;
+
+/**
+ * What an engine that resolves project folders captures once, when it is built: the engine's own services and the
+ * directories config discovery reads.
+ *
+ * @internal
+ */
+export type FolderServices = EngineServices | AppDirs | Xdg;
 
 /**
  * The engine: sources and derived facts in one fact graph, every effectful step run outside it.
@@ -84,12 +105,37 @@ export interface EngineShape {
 			readonly now: DateTime.Utc;
 		},
 	) => Effect.Effect<Option.Option<MigrationFixPlan>, PlatformError.PlatformError | BundleLoadError>;
+	/** What a project folder resolves to now; `None` for a folder the engine does not know. */
+	readonly folder: (folder: string) => Effect.Effect<Option.Option<FolderState>>;
+	/**
+	 * Every bundle root the engine knows: those the folders reach, with the folders that reach each and the narrowest of
+	 * their access, then those only a pin names (no folder, no entry, `read-write`). `loaded` is whether the root has a
+	 * result; resolving a folder never loads a bundle.
+	 */
+	readonly bundles: () => Effect.Effect<ReadonlyArray<EngineBundle>>;
+	/**
+	 * Every config file on record, with the revision it is at and its rejection, and one `documents` entry at the
+	 * revision of the documents source. A rejection's text and message quote the file: for a mounted bundle's config that
+	 * is another repository's content, held as it was read and never sanitised here. A front end sanitises it where it
+	 * places it.
+	 */
+	readonly sources: () => Effect.Effect<ReadonlyArray<SourceState>>;
+	/**
+	 * The diagnostics of a config file's rejection, served only while a last good value is in force for the file (a file
+	 * with none is reported by the folder's or the entry's own failure). They quote the file, so for a mounted bundle's
+	 * config they are untrusted text.
+	 */
+	readonly rejectionDiagnostics: (file: string) => Effect.Effect<ReadonlyArray<RenderedDiagnostic>>;
 	/** The live graph, for tests and debugging. */
 	readonly snapshot: () => Effect.Effect<EffectGraph.DirectedGraph<SnapshotNode, "feeds">>;
 }
 
-/** The two sources one bundle owns. */
-interface BundleSources {
+/**
+ * The two sources one bundle owns.
+ *
+ * @internal
+ */
+export interface BundleSources {
 	readonly inputs: Source<Option.Option<BundleInputs>>;
 	readonly result: Source<Option.Option<StepResult>>;
 }
@@ -99,14 +145,13 @@ interface Applied {
 	readonly recomputed: ReadonlyArray<Recomputed>;
 	/** The absolute path of every document this event opened, changed or closed, in order. */
 	readonly touched: ReadonlyArray<string>;
+	/** The folders this event resolved to a new state. */
+	readonly folders: ReadonlyMap<string, FolderState>;
+	/** What the config files on record did in this event. */
+	readonly delta: ConfigDelta;
 }
 
-/**
- * Two options are the same when both are `None` or both hold the very same value. A source holds a value that is
- * replaced whole, never edited, so a new value is a change and a new wrapper around the old one is not.
- */
-const sameOption = <A>(previous: Option.Option<A>, next: Option.Option<A>): boolean =>
-	Option.isSome(previous) ? Option.isSome(next) && previous.value === next.value : Option.isNone(next);
+const NO_DELTA: ConfigDelta = { accepted: [], rejected: [], decoded: [], removed: [] };
 
 /**
  * An event whose changes are all document changes (an event with none counts) and that validates nothing. It touches
@@ -120,15 +165,24 @@ const isBufferEdit = (event: EngineEvent): boolean =>
 			change._tag === "DocumentOpened" || change._tag === "DocumentChanged" || change._tag === "DocumentClosed",
 	);
 
-/** Two values are the same when they are the same object. */
-const identical = <A>(previous: A, next: A): boolean => previous === next;
+/** Whether a change is not an edit of a document: a pin, or a config or folder change. */
+const isStructural = (change: EngineChange): boolean =>
+	change._tag !== "DocumentOpened" && change._tag !== "DocumentChanged" && change._tag !== "DocumentClosed";
 
 /**
- * Builds an engine over one fact graph. The scope's finalizer disposes the graph.
+ * The engine over one fact graph; `folderContext` is `Some` for an engine that resolves project folders. Two lanes
+ * and two locks keep its state in order:
  *
- * @internal
+ * - `queue`: one step event at a time. Everything only a step event touches (the config files on record, the
+ *   folders' bookkeeping read by a resolution) stays under it.
+ * - `applying`: held by either lane while an event applies its changes, and by nothing else. Every mutation of the
+ *   overlay, the `documents` source, the bundle and source maps, the pins, the folders' bookkeeping and the counters
+ *   is made under it, inside `apply`.
  */
-export const make = (options: EngineOptions): Effect.Effect<EngineShape, never, EngineServices | Scope.Scope> =>
+const build = (
+	options: EngineOptions,
+	folderContext: Option.Option<Context.Context<FolderServices>>,
+): Effect.Effect<EngineShape, never, EngineServices | Scope.Scope> =>
 	Effect.gen(function* () {
 		const path = yield* Path.Path;
 		const underlying = yield* FileSystem.FileSystem;
@@ -188,12 +242,28 @@ export const make = (options: EngineOptions): Effect.Effect<EngineShape, never, 
 		let documentCounter = 0;
 		let sequence = 0;
 
+		/** The roots a `BundlePinned` owns the inputs of. A folder never replaces or clears the inputs of one. */
+		const pinSet = new Set<string>();
+		/** The roots that have inputs, from a pin or from a folder: the ones a step can validate. */
 		const pinnedRoots = (): ReadonlyArray<string> =>
 			[...bundles].filter(([, held]) => Option.isSome(facts.current(held.inputs))).map(([root]) => root);
 		const resultOf = (root: string): Option.Option<StepResult> => {
 			const held = bundles.get(path.resolve(root));
 			return held === undefined ? Option.none() : facts.current(held.result);
 		};
+		const folders: FoldersShape | undefined = Option.match(folderContext, {
+			onNone: () => undefined,
+			onSome: (captured) =>
+				makeFolders({
+					facts,
+					context: captured,
+					path,
+					migrationTarget: options.migrationTarget,
+					sourcesOf,
+					isPinned: (root) => pinSet.has(root),
+					resultOf,
+				}),
+		});
 		const owns = (root: string, file: string): boolean => {
 			const relative = path.relative(root, file);
 			return (
@@ -205,7 +275,7 @@ export const make = (options: EngineOptions): Effect.Effect<EngineShape, never, 
 		 * Puts the event's changes into the overlay and commits every source change in one batch. Not interruptible, so a
 		 * commit and the overlay it mirrors never part.
 		 */
-		const apply = (event: EngineEvent): Effect.Effect<Applied> =>
+		const apply = (event: EngineEvent, plan: FolderPlan): Effect.Effect<Applied> =>
 			Effect.uninterruptible(
 				Effect.gen(function* () {
 					const changes: Array<Change> = [];
@@ -242,18 +312,22 @@ export const make = (options: EngineOptions): Effect.Effect<EngineShape, never, 
 										? change.inputs
 										: { ...change.inputs, root, projectRoot };
 								changes.push(set(sourcesOf(root).inputs, Option.some(inputs)));
+								pinSet.add(root);
 								break;
 							}
 							case "BundleUnpinned": {
 								const root = path.resolve(change.root);
 								const held = bundles.get(root);
-								if (held !== undefined) {
-									changes.push(set(held.inputs, Option.none()), set(held.result, Option.none()));
+								if (held !== undefined && pinSet.delete(root)) {
+									// A folder that reaches the root takes its inputs over in this event's folder commit.
+									const adopted = folders?.adopt(root) ?? false;
+									changes.push(set(held.result, Option.none()));
+									if (!adopted) changes.push(set(held.inputs, Option.none()));
 									unpinned.push(root);
 								}
 								break;
 							}
-							// Accepted, and nothing to do yet.
+							// The folders component answers for these: the plan holds what they came to.
 							case "ConfigChanged":
 							case "ConfigRemoved":
 							case "FolderAdded":
@@ -262,26 +336,44 @@ export const make = (options: EngineOptions): Effect.Effect<EngineShape, never, 
 						}
 					}
 					if (documentsMoved) changes.push(set(documents, openDocuments));
+					// Pins and folder changes reach the roots the folders own; a document edit never does, so the hot path skips it.
+					const folderCommit =
+						folders !== undefined && event.changes.some(isStructural) ? folders.commit(plan) : undefined;
+					if (folderCommit !== undefined) {
+						changes.push(...folderCommit.changes);
+						unpinned.push(...folderCommit.retired);
+					}
 					const committed = changes.length === 0 ? { changed: [], recomputed: [] } : facts.commit(changes);
+					folderCommit?.afterCommit();
 					// A bundle pinned again in the same event is still pinned: only the ones left unpinned lose their facts.
 					for (const root of unpinned) {
-						const held = bundles.get(root);
-						if (held === undefined || Option.isSome(facts.current(held.inputs))) continue;
+						if (!bundles.has(root) || pinSet.has(root)) continue;
 						byFile.remove(root);
 						rendered.remove(root);
 						published.delete(root);
 					}
-					return { recomputed: committed.recomputed, touched };
+					return {
+						recomputed: committed.recomputed,
+						touched,
+						folders: folderCommit?.folders ?? new Map(),
+						delta: folderCommit?.delta ?? NO_DELTA,
+					};
 				}),
 			);
 
 		/** The pinned bundles an event validates, in order. */
-		const selectRoots = (event: EngineEvent, touched: ReadonlyArray<string>): ReadonlyArray<string> => {
+		const selectRoots = (
+			event: EngineEvent,
+			touched: ReadonlyArray<string>,
+			resolvedFolders: boolean,
+		): ReadonlyArray<string> => {
 			const choice = event.validate ?? "touched";
 			const pinned = pinnedRoots();
 			if (choice === "none") return [];
 			if (choice === "touched") {
-				return [...new Set(touched.flatMap((file) => pinned.filter((root) => owns(root, file))))];
+				// A config or folder change that resolved a folder may have moved the inputs of any bundle with a result.
+				const reached = resolvedFolders ? pinned.filter((root) => Option.isSome(resultOf(root))) : [];
+				return [...new Set([...touched.flatMap((file) => pinned.filter((root) => owns(root, file))), ...reached])];
 			}
 			return [...new Set(choice.map((root) => path.resolve(root)))].filter((root) => pinned.includes(root));
 		};
@@ -331,25 +423,32 @@ export const make = (options: EngineOptions): Effect.Effect<EngineShape, never, 
 				event.references === undefined
 					? undefined
 					: new Map([...event.references].map(([root, context]) => [path.resolve(root), context] as const));
+			// A folder or config change is a step event, so this runs under `queue`: the resolution reads the disk (never the
+			// overlay) outside `applying`, and answers a plan that holds no effect. The one apply turn below puts it in.
+			if (folders === undefined && event.changes.some(isFolderChange)) {
+				return yield* Effect.die(new Error("a folder or config change needs an engine built by makeForFolders"));
+			}
+			const plan = folders === undefined ? NO_PLAN : yield* folders.resolve(event.changes);
 			// Applying changes reads shared state, yields, and commits, so no two events apply at once. The number is taken
 			// in the same turn, so the order of the numbers is the order the changes landed.
 			const { applied, mine } = yield* applying.withPermit(
 				Effect.gen(function* () {
 					const number = ++sequence;
-					return { applied: yield* apply(event), mine: number };
+					return { applied: yield* apply(event, plan), mine: number };
 				}),
 			);
 			const recomputed: Array<Recomputed> = [...applied.recomputed];
 			const outcomes = new Map<string, BundleOutcome>();
-			for (const root of selectRoots(event, applied.touched)) {
+			for (const root of selectRoots(event, applied.touched, applied.folders.size > 0)) {
 				outcomes.set(root, yield* validate(root, event, references, recomputed));
 			}
 			const outcome: EventOutcome = {
 				sequence: mine,
 				bundles: outcomes,
-				accepted: [],
-				rejected: [],
-				decoded: [],
+				accepted: applied.delta.accepted,
+				rejected: applied.delta.rejected,
+				decoded: applied.delta.decoded,
+				folders: applied.folders,
 				recomputed,
 			};
 			yield* Effect.annotateCurrentSpan({
@@ -413,6 +512,60 @@ export const make = (options: EngineOptions): Effect.Effect<EngineShape, never, 
 						);
 					}),
 				),
+			folder: (folder) => Effect.sync(() => folders?.folder(folder) ?? Option.none()),
+			bundles: () =>
+				Effect.sync((): ReadonlyArray<EngineBundle> => {
+					const reached = folders?.reached() ?? [];
+					const known = new Set(reached.map((bundle) => bundle.root));
+					const pinnedOnly = [...pinSet]
+						.filter((root) => !known.has(root))
+						.map(
+							(root): EngineBundle => ({
+								root,
+								folders: [],
+								access: "read-write",
+								entry: Option.none(),
+								loaded: Option.isSome(resultOf(root)),
+							}),
+						);
+					return [...reached, ...pinnedOnly];
+				}),
+			sources: () =>
+				Effect.sync(
+					(): ReadonlyArray<SourceState> => [
+						...(folders?.configStates() ?? []),
+						{ kind: "documents", path: "", revision: facts.revision(documents), rejection: Option.none() },
+					],
+				),
+			rejectionDiagnostics: (file) =>
+				Effect.suspend((): Effect.Effect<ReadonlyArray<RenderedDiagnostic>> => {
+					const read = folders?.rejectionDiagnostics(path.resolve(file)) ?? Result.succeed([]);
+					// A compute that threw is a bug in the engine, not a result.
+					return Result.isSuccess(read) ? Effect.succeed(read.success) : Effect.die(read.failure);
+				}),
 			snapshot: () => Effect.sync(() => facts.snapshot()),
 		};
+	});
+
+/**
+ * Builds an engine for bundles with fixed inputs over one fact graph. The scope's finalizer disposes the graph. A folder
+ * or config change dispatched to it is a defect: build it with {@link makeForFolders}.
+ *
+ * @internal
+ */
+export const make = (options: EngineOptions): Effect.Effect<EngineShape, never, EngineServices | Scope.Scope> =>
+	build(options, Option.none());
+
+/**
+ * Builds an engine that also takes `FolderAdded`, `FolderRemoved` and project and local config changes: it resolves each
+ * folder's bundle set from the last good values of its config files, and keeps the roots the sets reach as bundles.
+ *
+ * @internal
+ */
+export const makeForFolders = (
+	options: EngineOptions,
+): Effect.Effect<EngineShape, never, FolderServices | Scope.Scope> =>
+	Effect.gen(function* () {
+		const captured = yield* Effect.context<FolderServices>();
+		return yield* build(options, Option.some(captured));
 	});
