@@ -16,6 +16,7 @@ import { OverlayDocuments, makeOverlayFileSystem } from "../overlay/layer.js";
 import type { RenderedDiagnostic } from "../render/sort.js";
 import type { DiagnosticsByFile } from "../session/diff.js";
 import { diffDiagnostics, groupByFile } from "../session/diff.js";
+import type { ReferenceContext } from "../validate/references.js";
 import type { RunResult } from "../validate/run.js";
 import type { StepResult } from "./bundleStep.js";
 import { bundleStep } from "./bundleStep.js";
@@ -47,14 +48,24 @@ export type EngineServices = FileSystem.FileSystem | Path.Path | Git | GitHistor
  * @internal
  */
 export interface EngineShape {
-	/** Handles one event. Events run one at a time, in arrival order. Never fails: a failure is a value on the outcome. */
+	/**
+	 * Handles one event. Events run one at a time, in arrival order, except that an event which only changes open
+	 * documents and validates nothing does not wait for a step in flight, so an editor's keystroke never waits for a
+	 * validation; those run one at a time among themselves. Never fails: a failure is a value on the outcome.
+	 */
 	readonly dispatch: (event: EngineEvent) => Effect.Effect<EventOutcome>;
 	readonly bundle: (root: string) => Effect.Effect<Option.Option<LoadedBundle>>;
 	readonly graph: (root: string) => Effect.Effect<Option.Option<LinkGraph>>;
 	readonly signals: (root: string) => Effect.Effect<Option.Option<ReadonlyMap<string, ConceptSignal>>>;
-	/** Every file's current diagnostics for a bundle, keyed by bundle-relative posix path (`""` is bundle-level). */
+	/**
+	 * Every file's current diagnostics for a bundle, keyed by bundle-relative posix path (`""` is bundle-level). Like
+	 * `result`, it reflects the last step that succeeded, not the bundle's current pin.
+	 */
 	readonly bundleDiagnostics: (root: string) => Effect.Effect<DiagnosticsByFile>;
-	/** The last step result of a bundle, as `run` returned it. */
+	/**
+	 * The last step result of a bundle, as `run` returned it. It reflects the last step that succeeded, not the
+	 * bundle's current pin: a pin whose bundle has not been validated since leaves the earlier result in place.
+	 */
 	readonly result: (root: string) => Effect.Effect<Option.Option<RunResult>>;
 	/** How many times the bundle's inputs have changed. */
 	readonly configRevision: (root: string) => Effect.Effect<number>;
@@ -95,6 +106,18 @@ interface Applied {
 const sameOption = <A>(previous: Option.Option<A>, next: Option.Option<A>): boolean =>
 	Option.isSome(previous) ? Option.isSome(next) && previous.value === next.value : Option.isNone(next);
 
+/**
+ * An event that only changes open documents and validates nothing. It touches the overlay and the document source, and
+ * no step's result, so it can land while a step is in flight: that step reads each file when it reaches it, and the
+ * next step reads the new text.
+ */
+const isBufferEdit = (event: EngineEvent): boolean =>
+	event.validate === "none" &&
+	event.changes.every(
+		(change) =>
+			change._tag === "DocumentOpened" || change._tag === "DocumentChanged" || change._tag === "DocumentClosed",
+	);
+
 /** Two values are the same when they are the same object. */
 const identical = <A>(previous: A, next: A): boolean => previous === next;
 
@@ -111,6 +134,7 @@ export const make = (options: EngineOptions): Effect.Effect<EngineShape, never, 
 		const overlay = OverlayDocuments.make();
 		const fileSystem = makeOverlayFileSystem(underlying, overlay);
 		const queue = yield* Semaphore.make(1);
+		const buffers = yield* Semaphore.make(1);
 
 		const facts = makeFactGraph();
 		yield* Effect.addFinalizer(() => Effect.sync(() => facts.dispose()));
@@ -256,21 +280,25 @@ export const make = (options: EngineOptions): Effect.Effect<EngineShape, never, 
 		};
 
 		/** Validates one pinned bundle and, when the step succeeds, commits its result. */
-		const validate = (root: string, event: EngineEvent, recomputed: Array<Recomputed>): Effect.Effect<BundleOutcome> =>
+		const validate = (
+			root: string,
+			event: EngineEvent,
+			references: ReadonlyMap<string, ReferenceContext> | undefined,
+			recomputed: Array<Recomputed>,
+		): Effect.Effect<BundleOutcome> =>
 			Effect.gen(function* () {
 				const held = bundles.get(root);
 				const inputs = held === undefined ? Option.none() : facts.current(held.inputs);
 				if (held === undefined || Option.isNone(inputs)) {
 					return yield* Effect.die(new Error(`bundle "${root}" is not pinned`));
 				}
-				const references = event.references?.get(root);
 				const step = yield* Effect.result(
 					bundleStep({
 						inputs: inputs.value,
 						now: event.now,
 						tier: event.tier,
 						untracked: options.untracked,
-						references,
+						references: references?.get(root),
 						target: event.target,
 					}).pipe(Effect.provideService(FileSystem.FileSystem, fileSystem), Effect.provideContext(context)),
 				);
@@ -289,15 +317,23 @@ export const make = (options: EngineOptions): Effect.Effect<EngineShape, never, 
 			});
 
 		const dispatchNow = Effect.fn("Engine.dispatch")(function* (event: EngineEvent): Effect.fn.Return<EventOutcome> {
-			sequence += 1;
+			// Taken here, not read at the end: an edit that lands during a step takes the next number.
+			const mine = ++sequence;
+			// Set first, so a defect in a step still leaves the span with what the event asked for.
+			yield* Effect.annotateCurrentSpan({ tier: event.tier, changes: event.changes.length });
+			// A validate root is resolved, so the references are looked up by the same resolved root whatever the caller wrote.
+			const references =
+				event.references === undefined
+					? undefined
+					: new Map([...event.references].map(([root, context]) => [path.resolve(root), context] as const));
 			const applied = yield* apply(event);
 			const recomputed: Array<Recomputed> = [...applied.recomputed];
 			const outcomes = new Map<string, BundleOutcome>();
 			for (const root of selectRoots(event, applied.touched)) {
-				outcomes.set(root, yield* validate(root, event, recomputed));
+				outcomes.set(root, yield* validate(root, event, references, recomputed));
 			}
 			const outcome: EventOutcome = {
-				sequence,
+				sequence: mine,
 				bundles: outcomes,
 				accepted: [],
 				rejected: [],
@@ -305,8 +341,6 @@ export const make = (options: EngineOptions): Effect.Effect<EngineShape, never, 
 				recomputed,
 			};
 			yield* Effect.annotateCurrentSpan({
-				tier: event.tier,
-				changes: event.changes.length,
 				bundles: outcomes.size,
 				recomputed: recomputed.length,
 				rejected: outcome.rejected.length,
@@ -323,7 +357,7 @@ export const make = (options: EngineOptions): Effect.Effect<EngineShape, never, 
 		};
 
 		return {
-			dispatch: (event) => queue.withPermit(dispatchNow(event)),
+			dispatch: (event) => (isBufferEdit(event) ? buffers : queue).withPermit(dispatchNow(event)),
 			bundle: (root) => Effect.sync(() => Option.map(resultOf(root), (step) => step.run.bundle)),
 			graph: (root) => Effect.sync(() => Option.map(resultOf(root), (step) => linkGraphOf(step.run.bundle))),
 			signals: (root) => Effect.sync(() => Option.map(resultOf(root), (step) => step.run.signals)),

@@ -5,6 +5,7 @@ import { Bundle } from "@okfit/core";
 import { Cause, Effect, Exit, Fiber, FileSystem, Graph, Option } from "effect";
 import { make as makeEngine } from "../../src/engine/Engine.js";
 import type { EngineEvent } from "../../src/engine/events.js";
+import type { ReferenceContext } from "../../src/validate/references.js";
 import { ROOT, SEED, moduleConcept, sessionConfig } from "../utils/bundle.js";
 import {
 	BROKEN_SEED,
@@ -210,6 +211,30 @@ describe("the engine's bundle layer", () => {
 			}).pipe(Effect.provide(enginePlatform(SEED, { faults })));
 		});
 
+		it.effect("a document change does not wait for a step in flight, and a validation does", () => {
+			const { faults, probe } = slowRealPath(ROOT, 400);
+			return Effect.gen(function* () {
+				const engine = yield* make();
+				const stepping = yield* Effect.forkChild(engine.dispatch(eventOf([pinned(inputsAt())], { validate: [ROOT] })));
+				// Bounded: the step is in flight once the probe sees its call.
+				for (let turn = 0; turn < 10_000 && probe.current === 0; turn++) yield* Effect.yieldNow;
+				assert.strictEqual(probe.current, 1);
+				const buffered = yield* engine.dispatch(
+					eventOf([{ _tag: "DocumentOpened", path: `${ROOT}/a.md`, text: moduleConcept("A") }], { validate: "none" }),
+				);
+				// Non-vacuity: the step was still in flight when the edit returned.
+				assert.strictEqual(probe.current, 1);
+				assert.strictEqual(buffered.bundles.size, 0);
+				const waiting = yield* Effect.forkChild(engine.dispatch(eventOf([], { validate: [ROOT] })));
+				const outcomes = [yield* Fiber.join(stepping), yield* Fiber.join(waiting)];
+				assert.deepStrictEqual(
+					outcomes.map((outcome) => outcome.sequence),
+					[1, 3],
+				);
+				assert.strictEqual(probe.max, 1);
+			}).pipe(Effect.provide(enginePlatform(SEED, { faults })));
+		});
+
 		it.effect("the probe sees two loads that overlap (control)", () => {
 			const { faults, probe } = slowRealPath(ROOT);
 			return Effect.gen(function* () {
@@ -283,6 +308,44 @@ describe("the engine's bundle layer", () => {
 			assert.strictEqual(yield* engine.configRevision("/repo/never-pinned"), 0);
 		}).pipe(Effect.provide(enginePlatform(SEED))),
 	);
+
+	it.effect("reference contexts are found whichever way the caller spells the root", () => {
+		const referring = {
+			[`${ROOT}/a.md`]: "---\ntype: Module\ntitle: A\nresource: shared:x.md\n---\n\n# A\n\nBody.\n",
+		};
+		const context: ReferenceContext = {
+			references: new Map([
+				["shared", { name: "shared", repo: "acme/knowledge", path: "", local: Option.none(), missing: false }],
+			]),
+			loaded: new Map(),
+			localOnly: new Set(),
+			declaredIn: "project",
+		};
+		const codesFor = (key: string) =>
+			Effect.gen(function* () {
+				const engine = yield* make();
+				const outcome = yield* engine.dispatch(
+					eventOf([pinned(inputsAt())], { validate: [ROOT], references: new Map([[key, context]]) }),
+				);
+				return [...validatedOf(outcome.bundles.get(ROOT)).current.values()]
+					.flat()
+					.map((diagnostic) => diagnostic.code)
+					.filter((code) => code.startsWith("reference-"));
+			});
+		return Effect.gen(function* () {
+			const spellings = [
+				// Control: the root spelled the way the engine resolves it.
+				[ROOT, ["reference-not-mounted"]],
+				[`${ROOT}/`, ["reference-not-mounted"]],
+				["/repo/./okf", ["reference-not-mounted"]],
+				// A key naming another bundle reaches nothing.
+				["/repo/other", []],
+			] as const;
+			for (const [key, expected] of spellings) {
+				assert.deepStrictEqual(yield* codesFor(key), [...expected], `references keyed "${key}"`);
+			}
+		}).pipe(Effect.provide(enginePlatform(referring)));
+	});
 
 	it.effect("a root that is not pinned is not validated", () =>
 		Effect.gen(function* () {
