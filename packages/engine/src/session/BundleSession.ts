@@ -1,14 +1,7 @@
-import type { Git, GitCommandError, UnknownRefError } from "@effected/git";
+import type { Git } from "@effected/git";
 import type { BundleLoadError, LinkGraph, LoadedBundle, OkfitConfig } from "@okfit/core";
 import { Bundle, Graph } from "@okfit/core";
-import type {
-	ConceptOutsideRepositoryError,
-	ConceptSignal,
-	GitHistory,
-	GitHistoryError,
-	Profile,
-	RepositoryConfigRefusedError,
-} from "@okfit/profiles";
+import type { ConceptSignal, GitHistory, Profile } from "@okfit/profiles";
 import type { DateTime, PlatformError } from "effect";
 import { Context, Effect, FileSystem, Option, Path, Ref, Semaphore } from "effect";
 import type { Digest } from "effect/crypto";
@@ -28,6 +21,9 @@ import { run } from "../validate/run.js";
 import type { DiagnosticsByFile } from "./diff.js";
 import { diffDiagnostics, groupByFile } from "./diff.js";
 import { withFallbackRange } from "./range.js";
+import type { RevalidateError, RevalidateTier } from "./tier.js";
+
+export type { RevalidateError, RevalidateTier } from "./tier.js";
 
 /**
  * One bundle root's fixed inputs; `config` and `profile` come from the caller's
@@ -59,13 +55,6 @@ export interface BundleSessionOptions {
 	readonly checkout?: Option.Option<string> | undefined;
 }
 
-/**
- * `edit` skips the git tier of the provenance lint (`skipProvenance: true`); `full` runs every tier.
- *
- * @public
- */
-export type RevalidateTier = "edit" | "full";
-
 /** @public */
 export interface RevalidateOptions {
 	/** Read once by the caller per revalidate; the engine never reads a Clock. */
@@ -94,20 +83,6 @@ export interface RevalidateResult {
 	readonly current: DiagnosticsByFile;
 	readonly bundle: LoadedBundle;
 }
-
-/**
- * Exactly `run`'s failure union.
- *
- * @public
- */
-export type RevalidateError =
-	| BundleLoadError
-	| GitHistoryError
-	| GitCommandError
-	| UnknownRefError
-	| ConceptOutsideRepositoryError
-	| RepositoryConfigRefusedError
-	| PlatformError.PlatformError;
 
 /** @public */
 export interface WatchedFilesOutcome {
