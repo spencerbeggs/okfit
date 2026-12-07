@@ -15,11 +15,13 @@ x-okfit-integrity:
     body: c849f055914c38ec
   verified:
     by: human:spencer
-    at: 2026-12-05T23:43:49Z
+    at: 2026-12-07T17:43:21Z
     content: c469867066e780e0
 verified:
   - by: human:spencer
     at: 2026-12-05T23:43:49Z
+  - by: human:spencer
+    at: 2026-12-07T17:43:21Z
 ---
 
 # CLI

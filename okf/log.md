@@ -4,6 +4,7 @@
 
 * Updated The fact graph is okfit's own contract over effect/reactivity, kept inside one folder
 * Updated Engine
+* Updated CLI
 
 ## 2026-12-06
 
