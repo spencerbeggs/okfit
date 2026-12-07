@@ -4,7 +4,13 @@ import { Option } from "effect";
 import type { RenderedDiagnostic } from "../render/sort.js";
 import { conceptFor } from "./concept.js";
 
-const FILE_START = DiagnosticRange.make({ offset: 0, length: 0, line: 0, character: 0 });
+/**
+ * The zero-length range at the start of a file: where a finding that names no place points when its file has no
+ * frontmatter block to point at.
+ *
+ * @internal
+ */
+export const FILE_START = DiagnosticRange.make({ offset: 0, length: 0, line: 0, character: 0 });
 
 /**
  * Give a range-less diagnostic somewhere to point (spec 4.3): the concept's
