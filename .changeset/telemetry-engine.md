@@ -7,7 +7,7 @@
 ### Telemetry helpers for front ends
 
 * `telemetryRequested(env)` says whether an environment asks for OpenTelemetry export: `OTEL_SDK_DISABLED` is not `true` and at least one OTLP endpoint variable is not blank. A front end uses it to load an exporter only when one is wanted.
-* `telemetryOffLine(cause)` builds the one stderr line a front end prints when its exporter cannot be built, for example `okfit: telemetry is off: OTEL_BSP_SCHEDULE_DELAY is not valid`. It names the variable, only when it is one of the `OTEL_*` variables Effect's exporter reads, and never its value.
+* `telemetryOffLine(cause)` builds the one stderr line a front end prints when its exporter cannot be built, for example `okfit: telemetry is off: OTEL_BSP_SCHEDULE_DELAY is not valid`. It names the variable, only when it is one of the `OTEL_*` variables Effect's exporter reads, and never its value. When no variable is at fault it says `okfit: telemetry is off: the exporter could not start`.
 * `RunOptions.bundleName` names the bundle a validation run covers. The run's `Validate.run` span records it as `okfit.bundle.name`; without it the span carries the config's bundle name, or none.
 
 ### Spans

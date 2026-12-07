@@ -7,7 +7,7 @@ resource: ../../packages/engine/src/telemetry.ts
 status: draft
 generated:
   by: okfit/claude-code
-  at: 2026-12-07T12:08:35Z
+  at: 2026-12-07T15:47:30Z
 tags:
   - observability
 sources:
@@ -23,6 +23,9 @@ sources:
   - id: engine-telemetry-off-test
     resource: ../../packages/engine/__test__/telemetryOff.test.ts
     title: The telemetryOffLine tests
+  - id: lsp-logger
+    resource: ../../packages/lsp/__test__/telemetryLogger.test.ts
+    title: The language server logger-set test
   - id: span-names
     resource: ../../packages/plugin/__test__/spanNames.test.ts
     title: The span-name scan
@@ -37,7 +40,7 @@ sources:
     title: The language server telemetry e2e suite
 x-okfit-integrity:
   generated:
-    body: 8166d3ac7fafdab8
+    body: f4ffb1f70097f51f
 ---
 
 # Telemetry export at the three entry points
@@ -46,7 +49,9 @@ x-okfit-integrity:
 
 The three entry points, `okfit`, `okfit-mcp` and `okfit-lsp`, export traces, metrics and logs over OTLP when the standard `OTEL_*` environment variables ask for it. The exporter is Effect's own, and okfit has no config key and no flag for it.
 
-okfit defines no metric of its own: the metrics and logs signals carry what Effect core and the kit's libraries emit. The e2e suites exercise the traces exporter only, so every statement below about delivery is about traces. The metrics and logs exporters are Effect core's and no okfit test runs them.
+okfit defines no metric of its own: the metrics signal carries what Effect core and the kit's libraries emit, and no okfit test runs the metrics exporter. The e2e suites exercise the traces exporter, and the language-server suite also exports logs, so a statement below about delivery is about traces unless it says otherwise.
+
+Read [What an export carries](#what-an-export-carries) before pointing okfit at a collector you do not own: a failed span and the log lines carry error messages and paths.
 
 ## Turning it on
 
@@ -73,31 +78,43 @@ With a collector that is down, stdout and the exit code are unchanged.[^cli-e2e]
 
 Stdout stays the JSON-RPC wire in the MCP server and the framed wire in the language server. Their e2e suites assert every byte of stdout is a message or a frame while the exporter fails.[^mcp-e2e][^lsp-e2e] The CLI test compares stdout and the exit code with those of a run without export.[^cli-e2e]
 
+## What an export carries
+
+okfit does not redact what the exporter records. What follows is what leaves the machine.
+
+**A span that fails.** Effect's exporter records the error's message in the span's status and adds an `exception` event with the message and a stack trace. It does this for okfit's own spans as well as the kit's, and okfit does not strip it. The messages name absolute paths (the config file, the bundle root) and whatever else the error message quotes, and the stack traces name install paths under the home directory. `error.type` beside the status is a tag or a class name; the message is in the status. The CLI suite pins this for a run that fails on a malformed config: the `Okfit.run` status message and the `exception` event's message hold the config file's path, and the event holds a stack trace.[^cli-e2e]
+
+The probe behind this contract put a marker string on the bad line of a malformed `okfit.toml`, and in the frontmatter and body of a concept whose frontmatter is not YAML. No marker appeared in any exported status, event or attribute: the TOML and YAML parse errors name a position and a count, not the text. The CLI suite pins the TOML case.[^cli-e2e] That describes those two messages and is not a promise about other errors: an error whose message quotes text exports it. The MCP server and the language server run the same exporter code, so a failing span there records the same; no server test pins it.
+
+**Logs.** With `OTEL_LOGS_EXPORTER=otlp`, okfit's own log lines are exported, and some of them name paths. The CLI writes its failure report through the logger, so a line such as `error: malformed config /abs/path/okfit.toml: …` goes out as a log record. The language server's warnings name bundle roots and workspace folders, and the MCP server's error lines name them too. A probe saw each of these arrive at a loopback collector as a log record. The language-server suite pins that the startup line arrives as a log record and keeps its shape on stderr while the wire stays frames.[^lsp-e2e]
+
+Effect's default logger set includes a tracer logger, which turns a log line written inside a live span into a span event carrying the message. The CLI and the MCP server run on that default set. The language server's own logger sits beneath its exporter, so its set has no tracer logger, and a test holds that.[^lsp-logger] In the probes no log line was written inside a live span, so none became a span event.
+
+**Attributes.** The values of okfit's own attributes are counts, ids and the bundle name. `okfit.bundle.name` is the bundle's declared name, or the bundle directory's basename when the project's own bundle declares none, so a directory name can identify a project. On runs that succeed, the MCP suite asserts no document text and no project path appears on okfit's own spans or core's request spans, status and events included, and the language-server suite asserts no document text, document URI, workspace folder name or path appears on okfit's own spans, status and events included.[^mcp-e2e][^lsp-e2e] The tool-argument check is on core's request-span keys, which the MCP suite holds to an allowlist. The CLI has no such test, and config text and environment values on attributes are kept off by construction only.
+
 ## A malformed variable
 
-A value the exporter cannot read, such as an endpoint that is not a URL or a delay that is not a number, does not stop the run or the server. The run proceeds without telemetry. The entry point prints one line on stderr that names the variable and never its value:[^cli-e2e][^mcp-e2e][^lsp-e2e]
+A value the exporter cannot read, such as an endpoint that is not a URL or a delay that is not a number, does not stop the run or the server. The run proceeds without telemetry. The entry point prints one line on stderr that names the variable and never its value.[^cli-e2e][^mcp-e2e][^lsp-e2e] The language server sends its client no message for it.[^lsp-e2e] The line:
 
 ```text
 okfit: telemetry is off: OTEL_BSP_SCHEDULE_DELAY is not valid
 ```
 
-The three entry points print the same form, with a trailing newline, through `telemetryOffLine` in `@okfit/engine`.[^engine-telemetry-off] The name comes from the structure of the configuration error, never from text, and only when it is one of the `OTEL_*` variables Effect's exporter reads. When no known variable can be named, the line is the generic form:[^engine-telemetry-off-test]
+The three entry points print the same form, with a trailing newline, through `telemetryOffLine` in `@okfit/engine`.[^engine-telemetry-off] The name comes from the structure of the configuration error, never from text, and only when it is one of the `OTEL_*` variables Effect's exporter reads. When the cause is not a configuration error on one of those variables, the line blames no variable:[^engine-telemetry-off-test]
 
 ```text
-okfit: telemetry is off: an OTEL_* variable is not valid
+okfit: telemetry is off: the exporter could not start
 ```
 
 The fallback drops all three signals, not only the one whose variable was malformed. That holds by construction, not by a test: the fallback replaces the whole exporter layer in each bin's `telemetry.ts`.
 
 ## Spans
 
-okfit's spans are named `Module.operation`, for example `Validate.run`. The plugin's scan checks the name of every span in every package's source.[^span-names] The MCP and language-server e2e suites check the same shape on the okfit spans they receive.[^mcp-e2e][^lsp-e2e]
+okfit's spans are named `Module.operation`, for example `Validate.run`. The plugin's scan reads the string-literal names passed to `.fn(` and `withSpan(` under `packages/*/src`.[^span-names] The MCP and language-server e2e suites check the same shape on the okfit spans they receive.[^mcp-e2e][^lsp-e2e]
 
 The attribute keys on okfit's own spans match `^okfit(\.[a-z][a-z0-9_]*)+$`, for example `okfit.bundle.name` and `okfit.documents.count`. The MCP and language-server e2e suites assert this for every okfit span they receive, and allow no semantic-convention key on them.[^mcp-e2e][^lsp-e2e] The CLI has no such test.
 
 `error.type` is set on the CLI's run span, `Okfit.run`, only. A run that fails records it, and a run that exits `1` on findings records none; the CLI suite pins `ConfigMalformedError` for a malformed config.[^cli-e2e] Its value is the tag of a tagged error, the name of an error class or `UnknownError`, never a message.
-
-Values on okfit's own spans are counts, ids and the bundle name. The MCP e2e suite asserts no document text, tool argument or path appears on them, and the language-server suite asserts no document text, document URI, workspace folder name or path does.[^mcp-e2e][^lsp-e2e] Config text and environment values are kept off by construction, and the CLI has no test for any of it.
 
 Individual span names and attributes are not a contract and may change between releases. The naming rule and the attribute rule are.
 
@@ -107,26 +124,31 @@ Individual span names and attributes are not a contract and may change between r
 - The MCP server flushes when the client closes stdin and on `SIGTERM`.[^mcp-e2e] It exits `0` on `SIGTERM`.[^mcp-e2e] On a guard exit it flushes only what ended before the server connected. A crash once the server is serving is logged, not flushed.[^mcp-e2e]
 - The language server flushes on `shutdown` then `exit`, on `exit` without `shutdown` (which exits `1`) and on stdin closing.[^lsp-e2e] No flush on a crash is promised for it. A crash the guard only logs does not stop the server.[^lsp-e2e]
 
+Delivery can delay exit. The exporter's finalizer drains for up to its shutdown timeout for each enabled signal, 3 seconds by default; for traces `OTEL_EXPORTER_OTLP_TRACES_TIMEOUT`, `OTEL_EXPORTER_OTLP_TIMEOUT` or `OTEL_BSP_EXPORT_TIMEOUT` sets it (in that order), and logs and metrics have their own (`OTEL_EXPORTER_OTLP_LOGS_TIMEOUT`, `OTEL_BLRP_EXPORT_TIMEOUT`, `OTEL_EXPORTER_OTLP_METRICS_TIMEOUT`, `OTEL_METRIC_EXPORT_TIMEOUT`). A flush on a guard exit is bounded by the kit at 2 seconds. This is read from the installed `effect` and `@effected/kit` source and no test pins it; no total is stated, because the source read does not show whether the per-signal finalizers run in series.
+
 ## Known limits
 
+- A failed span exports the error's message and a stack trace, and exported logs carry okfit's own lines, paths included: see [What an export carries](#what-an-export-carries).
 - Spans the kit's libraries emit are named `effected.*`. They are not okfit's and some carry file paths. Wherever the git tier runs, in all three entry points, the git spans carry the absolute repository path (`effected.git.cwd`) and can carry a ref (`effected.git.ref`) and a relative file path (`effected.git.path`). The kit's `effected.config_file.ConfigFile.read` span can carry the config file's path as `file.path`. No okfit test shows either on a run.
 - Effect core's MCP request spans carry the protocol, transport, method, tool name and request id. They carry no arguments and no results.[^mcp-e2e]
 - The language server has no per-request span, so its spans are roots.[^lsp-e2e]
 - A defect report's `in:` trail names okfit's spans, for example `in: Okfit.run > Validate.run`.
 - The VS Code extension bundles the language server. A VS Code window whose environment sets `OTEL_*` exports.
-- `OTEL_SDK_DISABLED` spelled `1`, `yes` or `on` loads the telemetry module and exports nothing. Only `true` keeps the module from loading.[^engine-telemetry-test]
+- `OTEL_SDK_DISABLED` spelled `1`, `yes` or `on` loads the telemetry module: `telemetryRequested` is true for them.[^engine-telemetry-test] Effect's exporter reads those spellings as disabled and exports nothing, which is the exporter's reading of the variable and no okfit test pins it. Only `true`, in any case and ignoring surrounding whitespace, keeps the module from loading.
 
 ## Where it lives
 
 - `packages/cli/src/telemetry.ts`, `packages/mcp/src/telemetry.ts` and `packages/lsp/src/telemetry.ts`: the only files that import `effect/observability`. Each `bin` loads its file with a dynamic import, never a static one. The boundary tests in each package pin both rules.
+- The MCP and language-server `telemetry.ts` files are deliberately alike: each is its package's only importer of `effect/observability`. The language server's also provides its own logger beneath the exporter.
 - `telemetryRequested` in `@okfit/engine`, and `telemetryOffLine`.[^engine-telemetry][^engine-telemetry-off]
 - `RunOptions.bundleName` in `@okfit/engine`, recorded on the `Validate.run` span.
-- What the tests pin, exactly. Delivery, the not-loaded rule, the service name and version, and the malformed-variable line are pinned by all three e2e suites. The clean wire is pinned for the two servers, and the CLI test compares stdout and the exit code. The privacy rule and the attribute rule are pinned for the MCP server and the language server only. The span-name rule is pinned by the plugin's scan.
+- What the tests pin, exactly. Delivery, the not-loaded rule, the service name and version, and the malformed-variable line are pinned by all three e2e suites. The clean wire is pinned for the two servers, and the CLI test compares stdout and the exit code. The attribute rule and the privacy of okfit's spans on success paths are pinned for the MCP server and the language server only. What a failed span carries is pinned for the CLI only. The language server's logger set is pinned by its own test. The span-name rule is pinned by the plugin's scan.
 
 [^engine-telemetry]: `packages/engine/src/telemetry.ts`
 [^engine-telemetry-off]: `packages/engine/src/telemetryOff.ts`
 [^engine-telemetry-test]: `packages/engine/__test__/telemetry.test.ts`
 [^engine-telemetry-off-test]: `packages/engine/__test__/telemetryOff.test.ts`
+[^lsp-logger]: `packages/lsp/__test__/telemetryLogger.test.ts`
 [^span-names]: `packages/plugin/__test__/spanNames.test.ts`
 [^cli-e2e]: `packages/cli/__test__/e2e/telemetry.e2e.test.ts`
 [^mcp-e2e]: `packages/mcp/__test__/e2e/telemetry.e2e.test.ts`

@@ -4,7 +4,7 @@
 
 ## Bug Fixes
 
-* The span around reading a config file no longer records the file's path, so an exported trace does not carry a location on your disk.
+* The span around reading a config file no longer records the file's path as an attribute.
 
 ## Refactoring
 

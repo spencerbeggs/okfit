@@ -18,10 +18,12 @@
 
 * With no endpoint set, stdout, stderr and exit codes are as before and the exporter is never loaded.
 * Stdout stays the framed language server wire. With a collector that is down, stdout and the exit code are unchanged, and the exporter may log a line of its own on stderr.
-* A variable the exporter cannot read, such as an endpoint that is not a URL, turns telemetry off and the server serves normally. stderr gets one line that names the variable and never its value, for example `okfit: telemetry is off: OTEL_EXPORTER_OTLP_ENDPOINT is not valid`. All three signals are off then. The client is sent no message for it.
+* A variable the exporter cannot read, such as an endpoint that is not a URL, turns telemetry off and the server serves normally. stderr gets one line that names the variable and never its value, for example `okfit: telemetry is off: OTEL_EXPORTER_OTLP_ENDPOINT is not valid`, or `okfit: telemetry is off: the exporter could not start` when no variable is at fault. All three signals are off then. The client is sent no message for it.
 
-### What the spans carry
+### What the export carries
 
-The server has no per-request span, so each document revalidation and each workspace resolve is a root span of its own. okfit's own spans are named `Module.operation`. Their attributes hold counts, ids and the bundle name, and no document text, document URI, workspace folder name or path. Spans the kit's libraries emit are named `effected.*`, are not okfit's, and carry file paths: wherever git runs, the git spans carry the repository's absolute path and can carry a ref and a relative file path.
+A span that fails records the error's message in its status and an `exception` event with the message and a stack trace. Those name absolute paths (the config file, the bundle root) and the install location, and okfit does not strip them. With `OTEL_LOGS_EXPORTER=otlp`, okfit's own log lines are exported too, and some of them name paths. Read this before pointing okfit at a collector you do not own. The server's warnings name bundle roots and workspace folders. With logs exported the server keeps its own log format on stderr.
+
+The server has no per-request span, so each document revalidation and each workspace resolve is a root span of its own. okfit's own spans are named `Module.operation`. Their attributes hold counts, ids and the bundle name, and on a session that succeeds no document text, document URI, workspace folder name or path appears on okfit's own spans. Spans the kit's libraries emit are named `effected.*`, are not okfit's, and carry file paths: wherever git runs, the git spans carry the repository's absolute path and can carry a ref and a relative file path.
 
 Individual span names and attributes are not a contract and may change between releases.
