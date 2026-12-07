@@ -165,6 +165,41 @@ const readText = (
 	});
 
 /**
+ * `file`'s text: `None` when the file is not there. Any other failure fails the effect.
+ *
+ * @internal
+ */
+export const textOf = (
+	file: string,
+): Effect.Effect<Option.Option<string>, PlatformError.PlatformError, FileSystem.FileSystem> =>
+	Effect.map(readText(file), (read) => (Result.isSuccess(read) ? Option.some(read.success) : Option.none<string>()));
+
+/**
+ * Runs `decode` of `file`, whose text was `before` when it began, then reads the text again: `text` is `Some(before)`
+ * when both reads agree, and `None` when the file moved (or went) meanwhile, so a decode of one text is never recorded
+ * under another. The one guard `read` and a caller that decodes a file on its own share.
+ *
+ * @internal
+ */
+export const decodeWhileSettled = <A, E, R>(
+	file: string,
+	before: string,
+	decode: Effect.Effect<A, E, R>,
+): Effect.Effect<
+	{ readonly answer: A; readonly text: Option.Option<string> },
+	E | PlatformError.PlatformError,
+	R | FileSystem.FileSystem
+> =>
+	Effect.gen(function* () {
+		const answer = yield* decode;
+		const after = yield* textOf(file);
+		return {
+			answer,
+			text: Option.isSome(after) && after.value === before ? Option.some(before) : Option.none<string>(),
+		};
+	});
+
+/**
  * The component. `decode` defaults to `readConfigFile`, the kit's one-shot reader; it is the seam a caller with its own
  * reader passes.
  *
@@ -255,15 +290,20 @@ export const makeConfigFiles = (decode: ConfigReader = readConfigFile): ConfigFi
 				}
 				const record = held.get(file);
 				if (record !== undefined && record.text === text.success) return record.answer;
-				const answer = yield* decode(file).pipe(Effect.withSpan("Engine.decodeConfig", { attributes: { role } }));
-				decoded.add(file);
 				// The decode read the file itself. If the file moved meanwhile, what it decoded is not the text compared.
-				const settled = yield* readText(file);
-				if (Result.isFailure(settled) || settled.success !== text.success) return record?.answer ?? answer;
+				const { answer, text: settled } = yield* decodeWhileSettled(
+					file,
+					text.success,
+					decode(file).pipe(
+						Effect.withSpan("Engine.decodeConfig", { attributes: { role } }),
+						Effect.tap(() => Effect.sync(() => decoded.add(file))),
+					),
+				);
+				if (Option.isNone(settled)) return record?.answer ?? answer;
 				return (
 					answer.ok
-						? accept(file, text.success, answer.config)
-						: reject(role, file, text.success, answer.message, answer.cause)
+						? accept(file, settled.value, answer.config)
+						: reject(role, file, settled.value, answer.message, answer.cause)
 				).answer;
 			}),
 		differs: (file) =>

@@ -114,8 +114,8 @@ export interface EngineShape {
 	 */
 	readonly bundles: () => Effect.Effect<ReadonlyArray<EngineBundle>>;
 	/**
-	 * Every config file on record, with the revision it is at and its rejection, and one `documents` entry at the
-	 * revision of the documents source. A rejection's text and message quote the file: for a mounted bundle's config that
+	 * Every config file on record as the last commit left it (a resolution under way is not seen), with the revision it
+	 * is at and its rejection, and one `documents` entry at the revision of the documents source. A rejection's text and message quote the file: for a mounted bundle's config that
 	 * is another repository's content, held as it was read and never sanitised here. A front end sanitises it where it
 	 * places it.
 	 */

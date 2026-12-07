@@ -1,30 +1,20 @@
-import type { ConfigReadError } from "@effected/config-file";
 import type { Access, OkfitConfig } from "@okfit/core";
-import type { Context, PlatformError } from "effect";
-import { Effect, Equal, FileSystem, Option, Path, Result } from "effect";
-import { provideConfig } from "../config/layer.js";
-import { localConfigPath } from "../config/local.js";
+import type { Context, Path } from "effect";
+import { Effect, Equal, FileSystem, Option, Result } from "effect";
 import type { ProjectConfigFile } from "../config/resolve.js";
-import {
-	projectFilePathOf,
-	readLocalConfigFile,
-	readProjectConfigFile,
-	resolveProjectConfigFrom,
-} from "../config/resolve.js";
-import type { BundleEntry, ConfigReader } from "../config/set.js";
-import { BundleSetConfigError, isNotFound, resolveBundleSetWith } from "../config/set.js";
-import type { ConfigPathNotFoundError } from "../errors.js";
-import { ConfigMalformedError } from "../errors.js";
+import type { BundleEntry } from "../config/set.js";
 import type { FactFailure } from "../facts/errors.js";
 import type { Change, FactGraph, Source } from "../facts/FactGraph.js";
 import { set } from "../facts/FactGraph.js";
 import type { RenderedDiagnostic } from "../render/sort.js";
 import type { StepResult } from "./bundleStep.js";
-import type { ConfigDelta, ConfigFilesShape, ConfigRole, Rejection, SourceState } from "./configFiles.js";
+import type { ConfigDelta, Rejection, SourceState } from "./configFiles.js";
 import { makeConfigFiles } from "./configFiles.js";
 import type { BundleSources, FolderServices } from "./Engine.js";
-import type { BundleInputs, EngineBundle, EngineChange, FolderError, FolderInput, FolderState } from "./events.js";
+import type { BundleInputs, EngineBundle, EngineChange, FolderInput, FolderState } from "./events.js";
 import { rejectionDiagnostics } from "./render.js";
+import type { ConfigAction, FolderRecord, SettledFolder } from "./resolveFolder.js";
+import { pathsOf, resolveFolder } from "./resolveFolder.js";
 import { sameOption } from "./same.js";
 
 /**
@@ -43,44 +33,6 @@ export interface FoldersEnv {
 	/** Whether a pin owns the root's inputs. */
 	readonly isPinned: (root: string) => boolean;
 	readonly resultOf: (root: string) => Option.Option<StepResult>;
-}
-
-/** What one event does to the config files on record, applied in the event's one apply turn. */
-type ConfigAction =
-	| {
-			readonly _tag: "accept";
-			readonly role: ConfigRole;
-			readonly path: string;
-			readonly text: string;
-			readonly value: OkfitConfig;
-	  }
-	| {
-			readonly _tag: "reject";
-			readonly role: ConfigRole;
-			readonly path: string;
-			readonly text: string;
-			readonly message: string;
-			readonly cause: unknown;
-	  }
-	| { readonly _tag: "remove"; readonly path: string };
-
-/** The files one folder's resolution read: the config files it answers for. */
-interface FolderRecord {
-	/** The project file in force, and the local override beside it: the consumer's own files. */
-	readonly project: Option.Option<string>;
-	readonly local: Option.Option<string>;
-	/** The files of the set (checkout roots, bundles' own) that the set resolver read, after it placed them. */
-	readonly reads: ReadonlySet<string>;
-}
-
-const pathsOf = (record: FolderRecord): ReadonlySet<string> =>
-	new Set([...Option.toArray(record.project), ...Option.toArray(record.local), ...record.reads]);
-
-/** What resolving one folder came to: the state, the record behind it, and the project file it was resolved from. */
-interface SettledFolder {
-	readonly state: FolderState;
-	readonly record: FolderRecord;
-	readonly lastProject: Option.Option<ProjectConfigFile>;
 }
 
 /**
@@ -121,9 +73,16 @@ export interface FolderCommit {
  *
  * @remarks
  * Two phases. `resolve` reads the disk (never the overlay, and git through the set resolver) and holds no lock but the
- * step queue's; it touches no state the graph or a query reads, and answers a plain {@link FolderPlan}. `commit` is
- * synchronous and runs in the event's apply turn: it applies the plan's config actions, drains the config files once,
- * and answers the changes of the event's one batch.
+ * step queue's, and answers a plain {@link FolderPlan}. It does write the config record, under the queue only: the set
+ * resolver's reader accepts or rejects each bundle file the moment it decodes it, and a vanished file leaves the record.
+ * Nothing but `commit` publishes that record. `commit` is synchronous and runs in the event's apply turn: it applies the
+ * plan's config actions, drains the config files once, answers the changes of the event's one batch, and takes the
+ * snapshot of the record that `configStates` serves, so every query answers from one committed moment. The folders'
+ * own maps are written in `commit` alone.
+ *
+ * A known edge: a resolution that is interrupted or dies leaves what it wrote to the record. The next event that holds a
+ * folder or config change drains it, so that event reports `accepted`, `rejected` and `decoded` for files it did not
+ * touch; the reader's contract (it records on the spot) is what makes this so.
  *
  * The text of a mounted bundle's rejection quotes another repository's config: it is held unsanitised, and a front end
  * sanitises it where it places it.
@@ -138,7 +97,7 @@ export interface FoldersShape {
 	readonly reached: () => ReadonlyArray<EngineBundle>;
 	/** A pin on `root` ended: takes the root back for the folders that reach it. `true` when one does. */
 	readonly adopt: (root: string) => boolean;
-	/** Every config file on record. */
+	/** Every config file on record as the last commit left it. */
 	readonly configStates: () => ReadonlyArray<SourceState>;
 	/**
 	 * What the rejection of a config file reads as: its one diagnostic while a last good value is in force, none
@@ -153,353 +112,6 @@ export const isFolderChange = (change: EngineChange): boolean =>
 	change._tag === "FolderRemoved" ||
 	change._tag === "ConfigChanged" ||
 	change._tag === "ConfigRemoved";
-
-// -- one folder's resolution ------------------------------------------------------------------------------------------
-
-type DiscoveryError = ConfigReadError | ConfigPathNotFoundError | ConfigMalformedError | PlatformError.PlatformError;
-type Discovery = Result.Result<Option.Option<ProjectConfigFile>, DiscoveryError>;
-
-type Decoded =
-	| { readonly ok: true; readonly value: OkfitConfig }
-	| { readonly ok: false; readonly error: ConfigMalformedError };
-
-/** What one of the consumer's own config files (the project file, its local override) said about itself. */
-interface Verdict {
-	readonly role: "project" | "local";
-	readonly path: string;
-	readonly decoded: Decoded;
-	/**
-	 * The text this read can be recorded under: `Some` for a read of text that is new, or that has a rejection on record;
-	 * `None` when the text is already on record, or the file moved while it was read (so nothing from the read is
-	 * recorded).
-	 */
-	readonly text: Option.Option<string>;
-	/** Decodes, and is accepted only if the set it makes can exist. */
-	readonly tentative: boolean;
-}
-
-interface ProjectVerdict extends Verdict {
-	readonly file: Option.Option<ProjectConfigFile>;
-}
-
-/** What discovery answered for one file. */
-interface ProjectAnswer {
-	readonly decoded: Decoded;
-	readonly file: Option.Option<ProjectConfigFile>;
-}
-
-interface Prior {
-	readonly state: Option.Option<FolderState>;
-	readonly lastProject: Option.Option<ProjectConfigFile>;
-}
-
-/**
- * Reads `file`'s text: `None` when the file is not there. Any other failure fails the effect.
- */
-const textOf = (file: string) =>
-	Effect.gen(function* () {
-		const fs = yield* FileSystem.FileSystem;
-		return yield* fs.readFileString(file).pipe(
-			Effect.map(Option.some),
-			Effect.catchIf(isNotFound, () => Effect.succeed(Option.none<string>())),
-		);
-	});
-
-/**
- * Runs `decode` between two reads of `file`: the text it decoded, when both reads agree, and `None` when the file
- * moved (or went) meanwhile, so a decode of one text is never recorded under another.
- */
-const settled = <A, R>(file: string, decode: Effect.Effect<A, never, R>) =>
-	Effect.gen(function* () {
-		const before = yield* textOf(file);
-		const answer = yield* decode;
-		const after = yield* textOf(file);
-		const text =
-			Option.isSome(before) && Option.isSome(after) && before.value === after.value ? before : Option.none<string>();
-		return { answer, text };
-	});
-
-const bad = (error: ConfigMalformedError): Decoded => ({ ok: false, error });
-
-/**
- * Resolves one folder from the last good values of its config files. Every failure that is not a rejection is the
- * effect's failure; a rejection is an action on the record, and the folder falls back to last good values.
- */
-const resolveFolder = (
-	configFiles: ConfigFilesShape,
-	input: FolderInput,
-	prior: Prior,
-): Effect.Effect<
-	{ readonly settled: Option.Option<SettledFolder>; readonly actions: ReadonlyArray<ConfigAction> },
-	never,
-	FolderServices
-> =>
-	Effect.gen(function* () {
-		const fs = yield* FileSystem.FileSystem;
-		const path = yield* Path.Path;
-		const resolveInput = input.resolve;
-		const absolute = (file: string) => path.resolve(resolveInput.cwd, file);
-		const reads = new Set<string>();
-		const reader: ConfigReader = (file) => {
-			reads.add(file);
-			return configFiles.read("bundle", file);
-		};
-		const actions: Array<ConfigAction> = [];
-		const discover = readProjectConfigFile.pipe(
-			provideConfig({ explicitConfigPath: resolveInput.explicitConfigPath, discoveryCwd: input.discoveryCwd }),
-		);
-
-		/** Whether the text of `file` is new or has a rejection on record; `text` is what a record of it would use. */
-		const examine = <A>(file: string, first: Option.Option<A>, run: Effect.Effect<A, never, FolderServices>) =>
-			Effect.gen(function* () {
-				const rejection = configFiles.rejection(file);
-				if (!(yield* configFiles.differs(file))) {
-					return {
-						answer: Option.isSome(first) ? first.value : yield* run,
-						text: Option.map(rejection, (r) => r.text),
-					};
-				}
-				return yield* settled(file, run);
-			});
-
-		const rejectIfBad = (verdict: Verdict) => {
-			if (!verdict.decoded.ok && Option.isSome(verdict.text)) {
-				const { error } = verdict.decoded;
-				actions.push({
-					_tag: "reject",
-					role: verdict.role,
-					path: verdict.path,
-					text: verdict.text.value,
-					message: error.message,
-					cause: error.cause,
-				});
-			}
-		};
-
-		let projectVerdict: ProjectVerdict | undefined;
-		let localVerdict: Verdict | undefined;
-		const recordNow = (): FolderRecord => ({
-			project: Option.fromNullishOr(projectVerdict?.path),
-			local: Option.fromNullishOr(localVerdict?.path),
-			reads,
-		});
-
-		const body = Effect.gen(function* () {
-			// 1. The project file.
-			const probe: Discovery = yield* Effect.result(discover);
-			const malformed =
-				Result.isFailure(probe) && probe.failure instanceof ConfigMalformedError ? probe.failure : undefined;
-			if (Result.isFailure(probe) && malformed === undefined) return yield* Effect.fail(probe.failure);
-			/** What discovery answered for the file at `at`; `None` when it answered for another file, or for none. */
-			const projectAnswer = (found: Discovery, at: string): Option.Option<ProjectAnswer> => {
-				if (Result.isSuccess(found)) {
-					const file = found.success;
-					return Option.isSome(file) && absolute(file.value.path) === at
-						? Option.some({ decoded: { ok: true, value: file.value.value }, file })
-						: Option.none();
-				}
-				const { failure } = found;
-				return failure instanceof ConfigMalformedError && absolute(failure.path) === at
-					? Option.some({ decoded: bad(failure), file: Option.none() })
-					: Option.none();
-			};
-			const projectAt: Option.Option<string> =
-				malformed !== undefined
-					? Option.some(absolute(malformed.path))
-					: Result.isSuccess(probe)
-						? Option.map(probe.success, (file) => absolute(file.path))
-						: Option.none();
-			if (Option.isSome(projectAt)) {
-				const at = projectAt.value;
-				const first = projectAnswer(probe, at);
-				const examined = yield* examine(at, Option.some<Discovery>(probe), Effect.result(discover));
-				// A decode that found another file, or none, under a changed file is a file that moved: the first read stands.
-				const second = projectAnswer(examined.answer, at);
-				const mine = Option.isSome(second) ? second : first;
-				const text = Option.isSome(second) ? examined.text : Option.none<string>();
-				if (Option.isSome(mine)) {
-					projectVerdict = {
-						role: "project",
-						path: at,
-						decoded: mine.value.decoded,
-						text,
-						tentative: mine.value.decoded.ok && Option.isSome(text),
-						file: mine.value.file,
-					};
-					rejectIfBad(projectVerdict);
-				}
-			}
-
-			/**
-			 * What is in force for a file: its decode when that is good and either not yet judged or the only value there is,
-			 * else the last good value. `demoted`: the set the decode makes cannot exist, so the decode does not count.
-			 */
-			const inForce = (verdict: Verdict, demoted: boolean): Option.Option<OkfitConfig> => {
-				const good = configFiles.lastGood(verdict.path);
-				const { decoded } = verdict;
-				return decoded.ok && !demoted && (verdict.tentative || Option.isNone(good)) ? Option.some(decoded.value) : good;
-			};
-			const fallbackProject = (): Option.Option<ProjectConfigFile> =>
-				Option.map(prior.lastProject, (last) => ({
-					...last,
-					value: Option.getOrElse(configFiles.lastGood(absolute(last.path)), () => last.value),
-				}));
-			const projectFile = (demoted: boolean): Option.Option<ProjectConfigFile> => {
-				const verdict = projectVerdict;
-				if (verdict === undefined) return Option.none();
-				const value = inForce(verdict, demoted);
-				return verdict.decoded.ok && Option.isSome(verdict.file) && Option.isSome(value)
-					? Option.some({ ...verdict.file.value, value: value.value })
-					: fallbackProject();
-			};
-			const localFile = (demoted: boolean): Option.Option<{ readonly path: string; readonly value: OkfitConfig }> => {
-				const verdict = localVerdict;
-				return verdict === undefined
-					? Option.none()
-					: Option.map(inForce(verdict, demoted), (value) => ({ path: verdict.path, value }));
-			};
-
-			// Without a last good project file there is nothing to fall back to: the folder fails with today's error.
-			const projectFailure = (): Option.Option<ConfigMalformedError> => {
-				const decoded = projectVerdict?.decoded;
-				return decoded !== undefined && !decoded.ok && Option.isNone(projectFile(false))
-					? Option.some(decoded.error)
-					: Option.none();
-			};
-
-			// 2. The local override beside the project file in force.
-			const projectPath = projectFilePathOf(resolveInput, projectFile(false), path);
-			if (projectPath !== undefined && resolveInput.noLocal !== true) {
-				const at = localConfigPath(projectPath);
-				if (yield* fs.exists(at)) {
-					const examined = yield* examine(at, Option.none(), Effect.result(readLocalConfigFile(projectPath)));
-					const { answer } = examined;
-					if (Result.isSuccess(answer)) {
-						if (Option.isSome(answer.success)) {
-							localVerdict = {
-								role: "local",
-								path: at,
-								decoded: { ok: true, value: answer.success.value.value },
-								text: examined.text,
-								tentative: Option.isSome(examined.text),
-							};
-						}
-					} else if (answer.failure instanceof ConfigMalformedError) {
-						const { failure } = answer;
-						if (failure.path === at) {
-							localVerdict = {
-								role: "local",
-								path: at,
-								decoded: bad(failure),
-								text: examined.text,
-								tentative: false,
-							};
-							rejectIfBad(localVerdict);
-						} else if (failure.path === projectPath) {
-							// The merged decode blames the project file. A project file already rejected keeps its rejection; a
-							// project file that decoded alone is rejected for what the merge says. The local file is not
-							// rejected: its last good value stays.
-							localVerdict = { role: "local", path: at, decoded: bad(failure), text: Option.none(), tentative: false };
-							if (projectVerdict?.decoded.ok === true) {
-								const text = Option.isSome(projectVerdict.text)
-									? projectVerdict.text
-									: yield* textOf(projectVerdict.path);
-								projectVerdict = { ...projectVerdict, decoded: bad(failure), text, tentative: false };
-								rejectIfBad(projectVerdict);
-							}
-						} else {
-							return yield* Effect.fail(failure);
-						}
-					} else {
-						return yield* Effect.fail(answer.failure);
-					}
-				}
-			}
-			const verdicts = [projectVerdict, localVerdict].filter((verdict): verdict is Verdict => verdict !== undefined);
-			const resolved = (state: FolderState, project: Option.Option<ProjectConfigFile>): SettledFolder => ({
-				state,
-				record: recordNow(),
-				lastProject: project,
-			});
-			const failed = (error: FolderError): SettledFolder => ({
-				state: { _tag: "Failed", error },
-				record: recordNow(),
-				lastProject: prior.lastProject,
-			});
-
-			const attempt = (
-				project: Option.Option<ProjectConfigFile>,
-				local: Option.Option<{ readonly path: string; readonly value: OkfitConfig }>,
-			) =>
-				Effect.gen(function* () {
-					const config = yield* resolveProjectConfigFrom(resolveInput, project, local);
-					return { resolved: config, set: yield* resolveBundleSetWith(config, reader) };
-				});
-
-			const missing = projectFailure();
-			if (Option.isSome(missing)) return failed(missing.value);
-
-			// 3. The set the files in force describe.
-			const project = projectFile(false);
-			const first = yield* Effect.result(attempt(project, localFile(false)));
-			if (Result.isSuccess(first)) {
-				for (const verdict of verdicts) {
-					if (verdict.decoded.ok && verdict.tentative && Option.isSome(verdict.text)) {
-						actions.push({
-							_tag: "accept",
-							role: verdict.role,
-							path: verdict.path,
-							text: verdict.text.value,
-							value: verdict.decoded.value,
-						});
-					}
-				}
-				return resolved({ _tag: "Resolved", ...first.success }, project);
-			}
-			if (!(first.failure instanceof BundleSetConfigError)) return yield* Effect.fail(first.failure);
-
-			// 4. A set that cannot exist: the files whose text is new are rejected whole, and the last good values stand.
-			const error = first.failure;
-			const changedFiles = verdicts.filter((verdict) => verdict.tentative && Option.isSome(verdict.text));
-			if (changedFiles.length === 0) return failed(error);
-			for (const verdict of changedFiles) {
-				if (Option.isSome(verdict.text)) {
-					actions.push({
-						_tag: "reject",
-						role: verdict.role,
-						path: verdict.path,
-						text: verdict.text.value,
-						message: error.message,
-						cause: error,
-					});
-				}
-			}
-			const demotedProject = changedFiles.some((verdict) => verdict.role === "project");
-			const fallback = projectFile(demotedProject);
-			if (demotedProject && Option.isNone(fallback)) return failed(error);
-			const second = yield* Effect.result(
-				attempt(fallback, localFile(changedFiles.some((verdict) => verdict.role === "local"))),
-			);
-			if (Result.isSuccess(second)) return resolved({ _tag: "Resolved", ...second.success }, fallback);
-			if (second.failure instanceof BundleSetConfigError) return failed(second.failure);
-			return yield* Effect.fail(second.failure);
-		});
-
-		const done = yield* Effect.result(body);
-		if (Result.isSuccess(done)) return { settled: Option.some(done.success), actions };
-		// 5. Not a rejection: a folder that was resolved stays as it was, one that was not fails with the error.
-		const stays = Option.isSome(prior.state) && prior.state.value._tag === "Resolved";
-		return {
-			settled: stays
-				? Option.none()
-				: Option.some<SettledFolder>({
-						state: { _tag: "Failed", error: done.failure },
-						record: recordNow(),
-						lastProject: prior.lastProject,
-					}),
-			actions,
-		};
-	});
 
 // -- the component -----------------------------------------------------------------------------------------------------
 
@@ -516,7 +128,8 @@ interface Reach {
 
 /**
  * Builds the folders component of an engine. Every mutable value here is written only in `commit`, which runs in the
- * event's apply turn, under the step queue; `resolve` reads them under the step queue alone.
+ * event's apply turn, under the step queue; `resolve` reads them under the step queue alone. The one exception is the
+ * config record behind `configFiles`, which `resolve` writes under the queue and `commit` publishes.
  *
  * @internal
  */
@@ -531,6 +144,8 @@ export const makeFolders = (env: FoldersEnv): FoldersShape => {
 	const lastProjects = new Map<string, ProjectConfigFile>();
 	/** The roots whose inputs the folders set: a root a pin owns is never in it. */
 	const owned = new Set<string>();
+	/** The config record as the last commit left it: what `configStates` answers, whatever a resolution has read since. */
+	let committedStates: ReadonlyArray<SourceState> = [];
 
 	const folderSources = new Map<string, Source<Option.Option<FolderState>>>();
 	const configSources = new Map<string, Source<Option.Option<OkfitConfig>>>();
@@ -678,16 +293,14 @@ export const makeFolders = (env: FoldersEnv): FoldersShape => {
 				if (Option.isSome(answer.settled)) results.set(key, answer.settled.value);
 			}
 
-			// A file no folder reads any more leaves the record.
+			// A file no folder holds any more leaves the record: one a folder stopped reading, and one only a failed attempt, or
+			// a resolution that left its folder as it was, read.
 			const left = new Map(records);
 			for (const key of removed) left.delete(key);
 			for (const [key, settled] of results) left.set(key, settled.record);
 			const inUse = new Set([...left.values()].flatMap((record) => [...pathsOf(record)]));
-			const was = [...removed, ...results.keys()].flatMap((key) => {
-				const record = records.get(key);
-				return record === undefined ? [] : [...pathsOf(record)];
-			});
-			for (const file of new Set(was)) if (!inUse.has(file)) actions.push({ _tag: "remove", path: file });
+			for (const { path: file } of configFiles.states())
+				if (!inUse.has(file)) actions.push({ _tag: "remove", path: file });
 
 			return { added, removed: [...removed], results, actions } satisfies FolderPlan;
 		}).pipe(Effect.provideContext(env.context));
@@ -710,7 +323,17 @@ export const makeFolders = (env: FoldersEnv): FoldersShape => {
 					break;
 			}
 		}
-		const delta = configFiles.drain();
+		const drained = configFiles.drain();
+		// What the event reports is its net effect on the record: a file read in the event and pruned in it (an attempt's
+		// read that no folder holds) was never there as far as the event's reader can tell.
+		const live = new Set(configFiles.states().map((state) => state.path));
+		const before = new Set(committedStates.map((state) => state.path));
+		const delta: ConfigDelta = {
+			accepted: drained.accepted.filter((file) => live.has(file)),
+			rejected: drained.rejected.filter((file) => live.has(file)),
+			decoded: drained.decoded,
+			removed: drained.removed.filter((file) => before.has(file)),
+		};
 
 		for (const key of plan.removed) {
 			inputs.delete(key);
@@ -722,16 +345,18 @@ export const makeFolders = (env: FoldersEnv): FoldersShape => {
 		for (const [key, folder] of plan.added) inputs.set(key, folder);
 		for (const [key, settled] of plan.results) {
 			if (!inputs.has(key)) continue;
-			states.set(key, settled.state);
 			records.set(key, settled.record);
 			if (Option.isSome(settled.lastProject)) lastProjects.set(key, settled.lastProject.value);
 			else lastProjects.delete(key);
+			// A resolution that came to the state already in force keeps its object and publishes nothing.
+			if (states.get(key) === settled.state) continue;
+			states.set(key, settled.state);
 			resolvedNow.set(key, settled.state);
 			changes.push(set(folderSource(key), Option.some(settled.state)));
 		}
 
 		// Every file the event touched is read back as it is on record now, so the graph holds what the record holds.
-		const touched = [...new Set([...delta.accepted, ...delta.rejected, ...delta.removed])];
+		const touched = [...new Set([...drained.accepted, ...drained.rejected, ...drained.removed])];
 		for (const file of touched) {
 			const good = configFiles.lastGood(file);
 			changes.push(
@@ -763,13 +388,16 @@ export const makeFolders = (env: FoldersEnv): FoldersShape => {
 			retired.push(root);
 		}
 
+		// What every query answers from until the next commit: the config record as it stands now.
+		committedStates = configFiles.states();
+
 		return {
 			changes,
 			retired,
 			folders: resolvedNow,
 			delta,
 			afterCommit: () => {
-				for (const file of delta.removed) diagnostics.remove(file);
+				for (const file of drained.removed) diagnostics.remove(file);
 			},
 		};
 	};
@@ -792,7 +420,7 @@ export const makeFolders = (env: FoldersEnv): FoldersShape => {
 			owned.add(root);
 			return true;
 		},
-		configStates: () => configFiles.states(),
+		configStates: () => committedStates,
 		rejectionDiagnostics: (file) =>
 			rejectionSources.has(file) ? facts.get(diagnostics.get(file)) : Result.succeed([]),
 	};

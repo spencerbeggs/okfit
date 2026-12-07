@@ -4,7 +4,7 @@ import { MemoryFileSystem } from "@effected/memfs";
 import type { AppDirs, Xdg } from "@effected/xdg";
 import { GitHistory } from "@okfit/profiles";
 import type { FileSystem, Path } from "effect";
-import { Layer, Option } from "effect";
+import { Deferred, Effect, Layer, Option, PlatformError } from "effect";
 import type { Digest } from "effect/crypto";
 import type { EngineChange, FolderInput, FolderState } from "../../src/engine/events.js";
 import { testEnv } from "./configEnv.js";
@@ -28,6 +28,53 @@ export const recordingFolders = (calls: Array<string>): typeof foldersPlatform =
 				},
 			}).spies,
 		),
+		foldersPlatform,
+	);
+
+/**
+ * {@link foldersPlatform} where a read of any path in `blocked` fails with a `PermissionDenied` `PlatformError` (not a
+ * `NotFound`): the set is read at each call, so a test arms and disarms a path by adding and deleting it.
+ */
+export const unreadableFolders = (blocked: ReadonlySet<string>): typeof foldersPlatform => {
+	const denied = (method: string, path: string) =>
+		PlatformError.systemError({ _tag: "PermissionDenied", module: "FileSystem", method, pathOrDescriptor: path });
+	return Layer.provideMerge(
+		MemoryFileSystem.layerFaulty({
+			readFile: (path) => (blocked.has(path) ? Effect.fail(denied("readFile", path)) : undefined),
+			readFileString: (path) => (blocked.has(path) ? Effect.fail(denied("readFileString", path)) : undefined),
+		}),
+		foldersPlatform,
+	);
+};
+
+/** A latch on one read: while `armed`, the first read of `target` says it arrived, then waits to be released. */
+export interface ReadGate {
+	armed: boolean;
+	target: string;
+	readonly arrived: Deferred.Deferred<void>;
+	readonly release: Deferred.Deferred<void>;
+}
+
+/** A gate on `target`, disarmed. */
+export const readGate = (target: string): ReadGate => ({
+	armed: false,
+	target,
+	arrived: Deferred.makeUnsafe<void>(),
+	release: Deferred.makeUnsafe<void>(),
+});
+
+/** {@link foldersPlatform} where the read of `gate.target` stops at the gate while it is armed, then carries on. */
+export const gatedFolders = (gate: ReadGate): typeof foldersPlatform =>
+	Layer.provideMerge(
+		MemoryFileSystem.layerFaulty((base) => ({
+			readFileString: (path, encoding) =>
+				gate.armed && path === gate.target
+					? Deferred.succeed(gate.arrived, undefined).pipe(
+							Effect.andThen(Deferred.await(gate.release)),
+							Effect.andThen(base.readFileString(path, encoding)),
+						)
+					: undefined,
+		})),
 		foldersPlatform,
 	);
 
