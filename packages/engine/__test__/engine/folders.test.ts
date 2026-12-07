@@ -8,13 +8,13 @@ import { provideConfig } from "../../src/config/layer.js";
 import { mergeWithProfile, resolveProjectConfig } from "../../src/config/resolve.js";
 import type { BundleSet } from "../../src/config/set.js";
 import { resolveBundleSet } from "../../src/config/set.js";
-import { make as makeEngine, makeForFolders } from "../../src/engine/Engine.js";
-import type { EngineChange, EngineEvent } from "../../src/engine/events.js";
+import { make as makeEngine } from "../../src/engine/Engine.js";
 import { rejectionDiagnostics } from "../../src/engine/render.js";
 import { BROKEN, COLLIDING, COLLIDING_TREE, OWN, PROJECT, PROJECT_TREE } from "../fixtures/folders.js";
 import { enginePlatform, eventOf, inputsAt, pinned } from "../utils/engine.js";
 import {
 	added,
+	build,
 	changed,
 	failedOf,
 	folderAt,
@@ -24,24 +24,14 @@ import {
 	recordingFolders,
 	removed,
 	resolvedOf,
+	send,
+	sourceAt,
 	unreadableFolders,
 } from "../utils/folders.js";
 import { withDir } from "../utils/git.js";
 import { touching, writeTree } from "../utils/set.js";
 
-const build = () => makeForFolders({ untracked: false });
-
-type Engine = Effect.Success<ReturnType<typeof build>>;
-
-/** One event of folder or config changes: committed, and nothing validated unless `overrides` says so. */
-const send = (engine: Engine, changes: ReadonlyArray<EngineChange>, overrides: Partial<EngineEvent> = {}) =>
-	engine.dispatch(eventOf(changes, { tier: "edit", validate: "none", ...overrides }));
-
 const names = (set: BundleSet) => set.bundles.map((entry) => entry.name).sort();
-
-/** The sources of one config file, failing the test when the engine does not list it. */
-const sourceAt = (engine: Engine, file: string) =>
-	Effect.map(engine.sources(), (all) => all.find((source) => source.kind === "config" && source.path === file));
 
 const gone = (dir: string, rel: string) => Effect.promise(() => rm(join(dir, rel)));
 

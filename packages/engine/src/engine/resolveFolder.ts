@@ -11,37 +11,14 @@ import {
 	readProjectConfigFile,
 	resolveProjectConfigFrom,
 } from "../config/resolve.js";
-import type { ConfigReader } from "../config/set.js";
+import type { ConfigRead, ConfigReader } from "../config/set.js";
 import { BundleSetConfigError, resolveBundleSetWith } from "../config/set.js";
 import type { ConfigPathNotFoundError } from "../errors.js";
 import { ConfigMalformedError } from "../errors.js";
-import type { ConfigFilesShape, ConfigRole } from "./configFiles.js";
-import { decodeWhileSettled, textOf } from "./configFiles.js";
+import type { ConfigAction, ConfigFilesShape, Fate, Staged } from "./configFiles.js";
+import { decodeWhileSettled, stagedActions, textOf } from "./configFiles.js";
 import type { FolderServices } from "./Engine.js";
 import type { FolderError, FolderInput, FolderState } from "./events.js";
-
-/**
- * What one event does to the config files on record, applied in the event's one apply turn.
- *
- * @internal
- */
-export type ConfigAction =
-	| {
-			readonly _tag: "accept";
-			readonly role: ConfigRole;
-			readonly path: string;
-			readonly text: string;
-			readonly value: OkfitConfig;
-	  }
-	| {
-			readonly _tag: "reject";
-			readonly role: ConfigRole;
-			readonly path: string;
-			readonly text: string;
-			readonly message: string;
-			readonly cause: unknown;
-	  }
-	| { readonly _tag: "remove"; readonly path: string };
 
 /**
  * The files one folder's resolution read: the config files it answers for.
@@ -117,6 +94,7 @@ interface Made {
 }
 
 const NO_READS: ReadonlySet<string> = new Set();
+const NOT_REJECTED: ReadonlyMap<string, BundleSetConfigError> = new Map();
 
 /**
  * What a folder was resolved to before: its state and the project file that state was resolved from.
@@ -144,6 +122,21 @@ const bad = (error: ConfigMalformedError): Decoded => ({ ok: false, error });
 /**
  * Resolves one folder from the last good values of its config files. Every failure that is not a rejection is the
  * effect's failure; a rejection is an action on the record, and the folder falls back to last good values.
+ *
+ * Nothing is recorded here. The project and local files and each bundle file the set resolver reads are staged, and the
+ * answer is a set of {@link ConfigAction}s for the event's apply turn, once the outcome is known:
+ * - The set the files make exists: every file whose text is new is accepted (a text that failed to decode is rejected
+ *   for itself, and the last good value stays).
+ * - The set cannot exist (`BundleSetConfigError`): the consumer's own files whose text is new are rejected, and the
+ *   retry runs from last good values. A bundle file whose text was new in the first attempt answers the retry with its last
+ *   good value (with none, as the failed read, so the set sees that bundle or checkout as `invalid`, as a decode
+ *   rejection does), and is rejected only if the retry reads it; one the retry does not reach is dropped and leaves no
+ *   record. A bundle file rejected for the set is marked so the next resolution that reaches it judges its text again.
+ * - The retry fails again: the folder is `Failed`, and the bundle files first read in the retry are neither recorded nor
+ *   rejected. (A known limit: a third attempt that rejected them could have kept the last good set.)
+ * - First sight is unchanged: an own file with no last good value still fails its folder.
+ *
+ * A read that fails with anything else (a `PlatformError`) drops every staged bundle file.
  *
  * @internal
  */
@@ -201,6 +194,40 @@ export const resolveFolder = (
 			local: Option.fromNullishOr(localVerdict?.path),
 			reads,
 		});
+
+		/**
+		 * The bundle files this resolution has staged. Each is read once, so every attempt sees one read of it, and nothing
+		 * is recorded until the outcome is known: an interrupted or failed resolution drops the lot.
+		 */
+		const staged = new Map<string, Staged>();
+		const stageBundleFile = (file: string): Effect.Effect<Staged, PlatformError.PlatformError, FileSystem.FileSystem> =>
+			Effect.gen(function* () {
+				const known = staged.get(file);
+				if (known !== undefined) return known;
+				const found = yield* configFiles.stage("bundle", file);
+				staged.set(file, found);
+				return found;
+			});
+		/**
+		 * What the record is told of the staged bundle files once the resolution is settled. `stands` is the files the set
+		 * in force read (`undefined`: no set is in force, nothing is recorded but that they were decoded and that a file that
+		 * is not there is gone); `rejectedForSet` the ones the retry reached that were rejected for the set that cannot
+		 * exist.
+		 */
+		const bundleActions = (
+			stands: ReadonlySet<string> | undefined,
+			rejectedForSet: ReadonlyMap<string, BundleSetConfigError>,
+		): ReadonlyArray<ConfigAction> =>
+			[...staged].flatMap(([file, found]) => {
+				const error = rejectedForSet.get(file);
+				const fate: Fate =
+					stands === undefined || !stands.has(file)
+						? { _tag: "Dropped" }
+						: error === undefined
+							? { _tag: "Stands" }
+							: { _tag: "RejectedForSet", message: error.message, cause: error };
+				return stagedActions(file, found, fate);
+			});
 
 		const body = Effect.gen(function* () {
 			// 1. The project file.
@@ -361,17 +388,29 @@ export const resolveFolder = (
 				lastProject: prior.lastProject,
 			});
 
+			/**
+			 * One attempt at the set. `reads` collects the bundle files it read, the failed attempt's included.
+			 * `rejectedForSet` are files the first attempt found new and the set could not take: the retry reads them by
+			 * their last good value, or, with none, as the failed read.
+			 */
 			const attempt = (
 				project: Option.Option<ProjectConfigFile>,
 				local: Option.Option<{ readonly path: string; readonly value: OkfitConfig }>,
+				reads: Set<string>,
+				rejectedForSet: ReadonlyMap<string, BundleSetConfigError>,
 			) =>
 				Effect.gen(function* () {
-					// The files this attempt reads are its own: a folder records them only if its set is the one in force.
-					const reads = new Set<string>();
-					const reader: ConfigReader = (file) => {
-						reads.add(file);
-						return configFiles.read("bundle", file);
-					};
+					const reader: ConfigReader = (file) =>
+						Effect.gen(function* () {
+							reads.add(file);
+							const found = yield* stageBundleFile(file);
+							const error = rejectedForSet.get(file);
+							if (found._tag !== "Judged" || error === undefined) return found.answer;
+							const good = configFiles.lastGood(file);
+							return Option.isSome(good)
+								? ({ ok: true, config: good.value } satisfies ConfigRead)
+								: ({ ok: false, message: error.message, cause: error } satisfies ConfigRead);
+						});
 					const config = yield* resolveProjectConfigFrom(resolveInput, project, local);
 					return { resolved: config, set: yield* resolveBundleSetWith(config, reader), reads } satisfies Made;
 				});
@@ -381,7 +420,8 @@ export const resolveFolder = (
 
 			// 3. The set the files in force describe.
 			const project = projectFile(false);
-			const first = yield* Effect.result(attempt(project, localFile(false)));
+			const firstReads = new Set<string>();
+			const first = yield* Effect.result(attempt(project, localFile(false), firstReads, NOT_REJECTED));
 			if (Result.isSuccess(first)) {
 				for (const verdict of verdicts) {
 					if (verdict.decoded.ok && verdict.tentative && Option.isSome(verdict.text)) {
@@ -394,14 +434,24 @@ export const resolveFolder = (
 						});
 					}
 				}
+				actions.push(...bundleActions(first.success.reads, NOT_REJECTED));
 				return resolved(first.success, project);
 			}
 			if (!(first.failure instanceof BundleSetConfigError)) return yield* Effect.fail(first.failure);
 
-			// 4. A set that cannot exist: the files whose text is new are rejected whole, and the last good values stand.
+			// 4. A set that cannot exist: the consumer's own files whose text is new are rejected whole, and so is each
+			// bundle file whose new text the retry still reads; the last good values stand.
 			const error = first.failure;
 			const changedFiles = verdicts.filter((verdict) => verdict.tentative && Option.isSome(verdict.text));
-			if (changedFiles.length === 0) return failed(error);
+			const candidates = new Map<string, BundleSetConfigError>();
+			for (const file of firstReads) {
+				const found = staged.get(file);
+				if (found?._tag === "Judged" && found.decode.ok) candidates.set(file, error);
+			}
+			if (changedFiles.length === 0 && candidates.size === 0) {
+				actions.push(...bundleActions(undefined, NOT_REJECTED));
+				return failed(error);
+			}
 			for (const verdict of changedFiles) {
 				if (Option.isSome(verdict.text)) {
 					actions.push({
@@ -416,12 +466,24 @@ export const resolveFolder = (
 			}
 			const demotedProject = changedFiles.some((verdict) => verdict.role === "project");
 			const fallback = projectFile(demotedProject);
-			if (demotedProject && Option.isNone(fallback)) return failed(error);
+			if (demotedProject && Option.isNone(fallback)) {
+				actions.push(...bundleActions(undefined, NOT_REJECTED));
+				return failed(error);
+			}
+			const secondReads = new Set<string>();
 			const second = yield* Effect.result(
-				attempt(fallback, localFile(changedFiles.some((verdict) => verdict.role === "local"))),
+				attempt(fallback, localFile(changedFiles.some((verdict) => verdict.role === "local")), secondReads, candidates),
 			);
-			if (Result.isSuccess(second)) return resolved(second.success, fallback);
-			if (second.failure instanceof BundleSetConfigError) return failed(second.failure);
+			if (Result.isSuccess(second)) {
+				// A file the retry does not reach belongs to no set in force: it is dropped, and leaves no record.
+				const reached = new Map([...candidates].filter(([file]) => secondReads.has(file)));
+				actions.push(...bundleActions(second.success.reads, reached));
+				return resolved(second.success, fallback);
+			}
+			if (second.failure instanceof BundleSetConfigError) {
+				actions.push(...bundleActions(undefined, NOT_REJECTED));
+				return failed(second.failure);
+			}
 			return yield* Effect.fail(second.failure);
 		});
 

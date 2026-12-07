@@ -10,9 +10,10 @@ import { Effect, FileSystem, Option, PlatformError } from "effect";
 import type { ConfigReader } from "../../src/config/set.js";
 import { readConfigFile } from "../../src/config/set.js";
 import type { ConfigFilesShape } from "../../src/engine/configFiles.js";
-import { makeConfigFiles, rangeOf } from "../../src/engine/configFiles.js";
+import { rangeOf, stagedActions } from "../../src/engine/configFiles.js";
 import { rejectionDiagnostics } from "../../src/engine/render.js";
 import { ConfigMalformedError } from "../../src/errors.js";
+import { makeReadingFiles } from "../utils/configFiles.js";
 
 const PATH = "/repo/okfit.toml";
 const GOOD = '[lint]\nbroken_links = "warn"\n';
@@ -59,7 +60,7 @@ const firstDiagnostic = (error: ConfigCodecError) => {
 describe("config files", () => {
 	it.effect("a file that decodes is accepted", () =>
 		Effect.gen(function* () {
-			const files = makeConfigFiles();
+			const files = makeReadingFiles();
 			const answer = yield* files.read("bundle", PATH);
 			assert.isTrue(answer.ok);
 			assert.deepStrictEqual(files.drain(), { accepted: [PATH], rejected: [], decoded: [PATH], removed: [] });
@@ -73,7 +74,7 @@ describe("config files", () => {
 
 	it.effect("a file that fails to parse is rejected and the last good value stays", () =>
 		Effect.gen(function* () {
-			const files = makeConfigFiles();
+			const files = makeReadingFiles();
 			const first = yield* files.read("bundle", PATH);
 			files.drain();
 			yield* write(BAD);
@@ -98,7 +99,7 @@ describe("config files", () => {
 
 	it.effect("a schema failure has no range", () =>
 		Effect.gen(function* () {
-			const files = makeConfigFiles();
+			const files = makeReadingFiles();
 			yield* files.read("bundle", PATH);
 			files.drain();
 			yield* write(SCHEMA_BAD);
@@ -113,7 +114,7 @@ describe("config files", () => {
 	it.effect("the same rejected text is not decoded again", () =>
 		Effect.gen(function* () {
 			const counter = counting();
-			const files = makeConfigFiles(counter.decode);
+			const files = makeReadingFiles(counter.decode);
 			yield* files.read("project", PATH);
 			files.drain();
 			const rejected = Option.getOrThrow(files.rejection(PATH));
@@ -131,7 +132,7 @@ describe("config files", () => {
 	it.effect("the same accepted text is not decoded again", () =>
 		Effect.gen(function* () {
 			const counter = counting();
-			const files = makeConfigFiles(counter.decode);
+			const files = makeReadingFiles(counter.decode);
 			const first = yield* files.read("local", PATH);
 			files.drain();
 			const second = yield* files.read("local", PATH);
@@ -153,7 +154,7 @@ describe("config files", () => {
 
 	it.effect("fixing the file clears the rejection", () =>
 		Effect.gen(function* () {
-			const files = makeConfigFiles();
+			const files = makeReadingFiles();
 			yield* files.read("bundle", PATH);
 			yield* write(BAD);
 			yield* files.read("bundle", PATH);
@@ -171,7 +172,7 @@ describe("config files", () => {
 
 	it.effect("a rejected file with no last good value answers the failed read", () =>
 		Effect.gen(function* () {
-			const files = makeConfigFiles();
+			const files = makeReadingFiles();
 			const answer = yield* files.read("bundle", PATH);
 			const direct = yield* readConfigFile(PATH);
 			assert.isFalse(answer.ok);
@@ -191,7 +192,7 @@ describe("config files", () => {
 	it.effect("a file that is gone is a removal", () =>
 		Effect.gen(function* () {
 			const fs = yield* FileSystem.FileSystem;
-			const files = makeConfigFiles();
+			const files = makeReadingFiles();
 			yield* files.read("bundle", PATH);
 			yield* write(BAD);
 			yield* files.read("bundle", PATH);
@@ -228,7 +229,7 @@ describe("config files", () => {
 	it.effect("differs sees a change, an appearance and a disappearance, and not a rewrite of the same text", () =>
 		Effect.gen(function* () {
 			const fs = yield* FileSystem.FileSystem;
-			const files = makeConfigFiles();
+			const files = makeReadingFiles();
 			// Not there and never held: nothing differs.
 			assert.isFalse(yield* files.differs(PATH));
 			// Appeared.
@@ -257,7 +258,7 @@ describe("config files", () => {
 
 	it.effect("accept and reject record a file something else decoded", () =>
 		Effect.gen(function* () {
-			const files = makeConfigFiles();
+			const files = makeReadingFiles();
 			const value = { extensions: {} } satisfies OkfitConfig;
 			files.reject("project", PATH, BAD, "msg", new Error("boom"));
 			const rejection = Option.getOrThrow(files.rejection(PATH));
@@ -290,7 +291,7 @@ describe("config files", () => {
 
 	it.effect("a decode emits an Engine.decodeConfig span with a role and no path", () =>
 		Effect.gen(function* () {
-			const files = makeConfigFiles();
+			const files = makeReadingFiles();
 			const { spans } = yield* SpanCapture.run(files.read("local", PATH));
 			const decode = spans.filter((span) => span.name === "Engine.decodeConfig");
 			assert.strictEqual(decode.length, 1);
@@ -305,7 +306,7 @@ describe("config files", () => {
 	);
 
 	it("accept and reject of the text on record do nothing", () => {
-		const files = makeConfigFiles();
+		const files = makeReadingFiles();
 		const value = { extensions: {} } satisfies OkfitConfig;
 		const other = { extensions: {} } satisfies OkfitConfig;
 
@@ -346,7 +347,7 @@ describe("config files", () => {
 
 	it.effect("a rejected file with no last good value answers the new failure when its text changes", () =>
 		Effect.gen(function* () {
-			const files = makeConfigFiles();
+			const files = makeReadingFiles();
 			const first = yield* files.read("bundle", PATH);
 			files.drain();
 			yield* write(SCHEMA_BAD);
@@ -367,7 +368,7 @@ describe("config files", () => {
 		Effect.gen(function* () {
 			const fs = yield* FileSystem.FileSystem;
 			const counter = counting();
-			const files = makeConfigFiles(counter.decode);
+			const files = makeReadingFiles(counter.decode);
 			yield* files.read("bundle", PATH);
 			files.drain();
 			yield* fs.remove(PATH);
@@ -402,7 +403,7 @@ describe("config files", () => {
 		it.effect("is not recorded when the file had no record, and is decoded again next time", () =>
 			Effect.gen(function* () {
 				const mover = moving(write(OTHER_GOOD), 1);
-				const files = makeConfigFiles(mover.decode);
+				const files = makeReadingFiles(mover.decode);
 				// The text compared is GOOD; the decoder sees OTHER_GOOD.
 				const answer = yield* files.read("bundle", PATH);
 				if (!answer.ok) return assert.fail("the decode should answer a config");
@@ -426,7 +427,7 @@ describe("config files", () => {
 		it.effect("answers what is on record when the file had one, and is decoded again next time", () =>
 			Effect.gen(function* () {
 				const mover = moving(write('[lint]\nbroken_links = "error"\n'), 2);
-				const files = makeConfigFiles(mover.decode);
+				const files = makeReadingFiles(mover.decode);
 				const first = yield* files.read("bundle", PATH);
 				files.drain();
 				// The text compared is OTHER_GOOD; the decoder sees the `error` text, which settles.
@@ -459,7 +460,7 @@ describe("config files", () => {
 						if (calls === 2) yield* fs.remove(file);
 						return read;
 					});
-				const files = makeConfigFiles(decode);
+				const files = makeReadingFiles(decode);
 				const first = yield* files.read("bundle", PATH);
 				files.drain();
 				yield* write(OTHER_GOOD);
@@ -492,7 +493,7 @@ describe("config files", () => {
 		it.effect("fails read and differs with that error and records nothing", () => {
 			const broken = { on: false };
 			return Effect.gen(function* () {
-				const files = makeConfigFiles();
+				const files = makeReadingFiles();
 				// Control: the same volume reads while the fault is off.
 				assert.isTrue((yield* files.read("bundle", PATH)).ok);
 				files.drain();
@@ -510,7 +511,7 @@ describe("config files", () => {
 
 		it.effect("fails read with the decoder's error", () =>
 			Effect.gen(function* () {
-				const files = makeConfigFiles(() => Effect.fail(denied));
+				const files = makeReadingFiles(() => Effect.fail(denied));
 				const failure = yield* Effect.flip(files.read("bundle", PATH));
 				assert.strictEqual(failure, denied);
 				assert.deepStrictEqual(files.states(), []);
@@ -520,12 +521,120 @@ describe("config files", () => {
 	});
 });
 
+describe("staging a file", () => {
+	it.effect("stage records and lists nothing, whatever it found", () =>
+		Effect.gen(function* () {
+			const files = makeReadingFiles();
+			const staged = yield* files.stage("bundle", PATH);
+			assert.strictEqual(staged._tag, "Judged");
+			assert.deepStrictEqual(files.states(), []);
+			assert.deepStrictEqual(files.drain(), NO_DELTA);
+			// Nothing was recorded, so the same file is judged again; only applying the actions records it.
+			assert.strictEqual((yield* files.stage("bundle", PATH))._tag, "Judged");
+			for (const action of stagedActions(PATH, staged, { _tag: "Stands" })) files.apply(action);
+			assert.deepStrictEqual(files.drain(), { accepted: [PATH], rejected: [], decoded: [PATH], removed: [] });
+			assert.strictEqual((yield* files.stage("bundle", PATH))._tag, "Held");
+		}).pipe(Effect.provide(volume(GOOD))),
+	);
+
+	it.effect("the actions of a staged file follow its fate", () =>
+		Effect.gen(function* () {
+			const files = makeReadingFiles();
+			const good = yield* files.stage("bundle", PATH);
+			const set = new Error("set");
+			assert.deepStrictEqual(
+				stagedActions(PATH, good, { _tag: "Stands" }).map((action) => action._tag),
+				["decoded", "accept"],
+			);
+			const rejected = stagedActions(PATH, good, { _tag: "RejectedForSet", message: "no set", cause: set });
+			assert.deepStrictEqual(
+				rejected.map((action) => action._tag),
+				["decoded", "reject"],
+			);
+			const [, reject] = rejected;
+			assert.isTrue(reject?._tag === "reject" && reject.setFailure === true && reject.message === "no set");
+			// A file that belongs to no set in force is only listed as decoded.
+			assert.deepStrictEqual(stagedActions(PATH, good, { _tag: "Dropped" }), [{ _tag: "decoded", path: PATH }]);
+		}).pipe(Effect.provide(volume(GOOD))),
+	);
+
+	it.effect("a text that failed to decode is rejected for itself, whatever the set does", () =>
+		Effect.gen(function* () {
+			const files = makeReadingFiles();
+			const bad = yield* files.stage("bundle", PATH);
+			for (const fate of [
+				{ _tag: "Stands" },
+				{ _tag: "RejectedForSet", message: "no set", cause: new Error("set") },
+			] as const) {
+				const actions = stagedActions(PATH, bad, fate);
+				assert.deepStrictEqual(
+					actions.map((action) => action._tag),
+					["decoded", "reject"],
+				);
+				const [, reject] = actions;
+				assert.isTrue(
+					reject?._tag === "reject" && reject.setFailure === undefined && reject.message.includes("malformed"),
+				);
+			}
+			assert.deepStrictEqual(stagedActions(PATH, bad, { _tag: "Dropped" }), [{ _tag: "decoded", path: PATH }]);
+		}).pipe(Effect.provide(volume(BAD))),
+	);
+
+	it.effect("a text rejected for the set it makes is judged again, and a text rejected for itself is not", () =>
+		Effect.gen(function* () {
+			const counter = counting();
+			const files = makeReadingFiles(counter.decode);
+			const value = { extensions: {} } satisfies OkfitConfig;
+			files.accept("bundle", PATH, GOOD, value);
+			// The same text, rejected because the set around it cannot exist: the mark makes the next stage decode it.
+			files.apply({
+				_tag: "reject",
+				role: "bundle",
+				path: PATH,
+				text: GOOD,
+				message: "no set",
+				cause: new Error("set"),
+				setFailure: true,
+			});
+			const again = yield* files.stage("bundle", PATH);
+			assert.strictEqual(again._tag, "Judged");
+			assert.strictEqual(counter.calls(), 1);
+			// Accepting it clears the rejection and the mark: the text is on record and is not decoded again.
+			for (const action of stagedActions(PATH, again, { _tag: "Stands" })) files.apply(action);
+			assert.isTrue(Option.isNone(files.rejection(PATH)));
+			assert.strictEqual((yield* files.stage("bundle", PATH))._tag, "Held");
+			assert.strictEqual(counter.calls(), 1);
+
+			// Control: a rejection for the text itself carries no mark, so the same text is not decoded again.
+			files.reject("bundle", PATH, GOOD, "itself", new Error("decode"));
+			assert.strictEqual((yield* files.stage("bundle", PATH))._tag, "Held");
+			assert.strictEqual(counter.calls(), 1);
+		}).pipe(Effect.provide(volume(GOOD))),
+	);
+
+	it.effect("a file that is not there stages as gone, and its fate is a removal", () =>
+		Effect.gen(function* () {
+			const files = makeReadingFiles();
+			files.accept("bundle", PATH, GOOD, { extensions: {} } satisfies OkfitConfig);
+			files.drain();
+			const staged = yield* files.stage("bundle", PATH);
+			assert.strictEqual(staged._tag, "Gone");
+			assert.isFalse(staged.answer.ok);
+			// Staging removed nothing.
+			assert.strictEqual(files.states().length, 1);
+			for (const fate of [{ _tag: "Stands" }, { _tag: "Dropped" }] as const) {
+				assert.deepStrictEqual(stagedActions(PATH, staged, fate), [{ _tag: "remove", path: PATH }]);
+			}
+		}).pipe(Effect.provide(volume())),
+	);
+});
+
 describe("a rejection as a diagnostic", () => {
 	const FILE_START = DiagnosticRange.make({ offset: 0, length: 0, line: 0, character: 0 });
 
 	it.effect("a rejection renders as one diagnostic on the file", () =>
 		Effect.gen(function* () {
-			const files = makeConfigFiles();
+			const files = makeReadingFiles();
 			const text = "a = 1\n[lint\n";
 			const cause = yield* parseFailure(text);
 			files.reject("bundle", PATH, text, "bad toml", cause);
@@ -567,7 +676,7 @@ describe("a rejection as a diagnostic", () => {
 	it.effect("a rendered range is core's range for the parser's own offset and length, whatever the line ending", () =>
 		Effect.gen(function* () {
 			for (const text of ["[lint\nx = 1\n", "[lint\r\nx = 1\r\n", "[lint"]) {
-				const files = makeConfigFiles();
+				const files = makeReadingFiles();
 				const cause = yield* parseFailure(text);
 				const diagnostic = firstDiagnostic(cause);
 				files.reject("project", PATH, text, "bad toml", cause);

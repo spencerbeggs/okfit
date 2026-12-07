@@ -6,8 +6,10 @@ import { GitHistory } from "@okfit/profiles";
 import type { FileSystem, Path } from "effect";
 import { Deferred, Effect, Layer, Option, PlatformError } from "effect";
 import type { Digest } from "effect/crypto";
-import type { EngineChange, FolderInput, FolderState } from "../../src/engine/events.js";
+import { makeForFolders } from "../../src/engine/Engine.js";
+import type { EngineChange, EngineEvent, FolderInput, FolderState } from "../../src/engine/events.js";
 import { testEnv } from "./configEnv.js";
+import { eventOf } from "./engine.js";
 import { recordedFileSystem } from "./references.js";
 import { gitAnswering } from "./set.js";
 
@@ -106,3 +108,20 @@ export const failedOf = (state: Option.Option<FolderState> | FolderState | undef
 	if (found._tag !== "Failed") throw new Error("expected Failed, got Resolved");
 	return found;
 };
+
+/** An engine over folders that resolve no bundle's references from git. */
+export const build = () => makeForFolders({ untracked: false });
+
+/** The engine {@link build} makes. */
+export type FoldersEngine = Effect.Success<ReturnType<typeof build>>;
+
+/** One event of folder or config changes: committed, and nothing validated unless `overrides` says so. */
+export const send = (
+	engine: FoldersEngine,
+	changes: ReadonlyArray<EngineChange>,
+	overrides: Partial<EngineEvent> = {},
+) => engine.dispatch(eventOf(changes, { tier: "edit", validate: "none", ...overrides }));
+
+/** The source of one config file, `undefined` when the engine does not list it. */
+export const sourceAt = (engine: FoldersEngine, file: string) =>
+	Effect.map(engine.sources(), (all) => all.find((source) => source.kind === "config" && source.path === file));

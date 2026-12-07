@@ -50,6 +50,67 @@ export interface Location {
 }
 
 /**
+ * What one event does to the config files on record, applied in the event's one apply turn.
+ *
+ * @internal
+ */
+export type ConfigAction =
+	| {
+			readonly _tag: "accept";
+			readonly role: ConfigRole;
+			readonly path: string;
+			readonly text: string;
+			readonly value: OkfitConfig;
+	  }
+	| {
+			readonly _tag: "reject";
+			readonly role: ConfigRole;
+			readonly path: string;
+			readonly text: string;
+			readonly message: string;
+			readonly cause: unknown;
+			/** The text decoded and the set it makes cannot exist: a later resolution judges the same text again. */
+			readonly setFailure?: boolean;
+	  }
+	| { readonly _tag: "remove"; readonly path: string }
+	/** The file was decoded in this event: it is listed in `ConfigDelta.decoded`. */
+	| { readonly _tag: "decoded"; readonly path: string };
+
+/**
+ * What staging one file found, before anything is recorded: the answer the resolution reads it by, and what the record
+ * is to be told once the resolution's outcome is known.
+ *
+ * @internal
+ */
+export type Staged =
+	/** The text is on record (and not marked to be judged again): the record's answer. */
+	| { readonly _tag: "Held"; readonly answer: ConfigRead }
+	/** The file is not there: the failed read. A record of it is to be removed. */
+	| { readonly _tag: "Gone"; readonly answer: ConfigRead }
+	/** The file moved while it was decoded: the record's answer, or the decode's when there is none; nothing to record. */
+	| { readonly _tag: "Moved"; readonly answer: ConfigRead }
+	/**
+	 * The text is new, or is marked to be judged again, and was decoded. `answer` is what the resolution reads while it
+	 * does not know the set can exist: the decode when it is good, the last good value (or the failed decode) when not.
+	 */
+	| {
+			readonly _tag: "Judged";
+			readonly role: ConfigRole;
+			readonly text: string;
+			readonly decode: ConfigRead;
+			readonly answer: ConfigRead;
+	  };
+
+/** What becomes of a staged file once the resolution that read it is settled. */
+export type Fate =
+	/** The set it was read for is in force: the file is accepted (a decode failure is a rejection of its own). */
+	| { readonly _tag: "Stands" }
+	/** The set it was read for cannot exist, and this file is among the ones rejected for it. */
+	| { readonly _tag: "RejectedForSet"; readonly message: string; readonly cause: unknown }
+	/** Nothing is recorded: the file belongs to no set in force. */
+	| { readonly _tag: "Dropped" };
+
+/**
  * What the engine reports for one source: a config file on record, or the open documents.
  *
  * @internal
@@ -66,9 +127,9 @@ export interface SourceState {
 /**
  * What the component did since the last `drain`: paths, each at most once, in the order first touched.
  *
- * `accepted` and `rejected` list every file a value or a rejection was recorded for, whether `read` decoded it or
- * `accept` and `reject` were told of it; `decoded` lists only the files `read` decoded; `removed` the files that held a
- * record and lost it. The lists are independent: a file accepted and then removed is in both.
+ * `accepted` and `rejected` list every file a value or a rejection was recorded for; `decoded` lists the files an
+ * applied `decoded` action names (the ones staging decoded); `removed` the files that held a record and lost it. The
+ * lists are independent: a file accepted and then removed is in both.
  *
  * @internal
  */
@@ -81,19 +142,25 @@ export interface ConfigDelta {
 
 /**
  * The commit rule over config files: a file is accepted whole or rejected whole, and a rejection leaves the last good
- * value in force. Plain state behind synchronous methods, apart from `read` and `differs`, which read the file.
+ * value in force. Plain state behind synchronous methods, apart from `stage` and `differs`, which read the file.
  *
  * @internal
  */
 export interface ConfigFilesShape {
-	/** Applies the commit rule to one file the kit's one-shot reader can decode, and answers what is in force for it. */
-	readonly read: (
+	/**
+	 * Reads one file the kit's one-shot reader can decode, and answers what a resolution reads it by. Records nothing:
+	 * the file's fate is applied through {@link ConfigFilesShape.apply} (see {@link stagedActions}) once the outcome of the
+	 * resolution that read it is known.
+	 */
+	readonly stage: (
 		role: ConfigRole,
 		file: string,
-	) => Effect.Effect<ConfigRead, PlatformError.PlatformError, FileSystem.FileSystem>;
+	) => Effect.Effect<Staged, PlatformError.PlatformError, FileSystem.FileSystem>;
 	/** Whether `file`'s text now differs from the text on record. A file that appeared or vanished differs. */
 	readonly differs: (file: string) => Effect.Effect<boolean, PlatformError.PlatformError, FileSystem.FileSystem>;
-	/** Rule 3 for a file something else decoded (the project and local files): records `value` for `text`. */
+	/** Records what an action says. */
+	readonly apply: (action: ConfigAction) => void;
+	/** Rule 3 for a file something else decoded: records `value` for `text`. */
 	readonly accept: (role: ConfigRole, file: string, text: string, value: OkfitConfig) => void;
 	/** Rule 4 for such a file: records the rejection; the last good value stays. */
 	readonly reject: (role: ConfigRole, file: string, text: string, message: string, cause: unknown) => void;
@@ -112,6 +179,8 @@ interface Held {
 	/** What is in force: the accepted value, the last good one under a rejection, or the failed read of a file never accepted. */
 	readonly answer: ConfigRead;
 	readonly rejection: Option.Option<Rejection>;
+	/** The text decoded and the set it made could not exist: a resolution that reaches the file judges it again. */
+	readonly again: boolean;
 }
 
 const isRecord = (value: unknown, tag: string): value is Readonly<Record<string, unknown>> =>
@@ -200,30 +269,74 @@ export const decodeWhileSettled = <A, E, R>(
 	});
 
 /**
+ * The actions that record what staging one file found, once the resolution that read it is settled.
+ *
+ * - `Held`: nothing. `Gone`: the removal of a record, whatever the fate. `Moved`: the file is listed as decoded and
+ *   nothing is recorded.
+ * - `Judged` and `Stands`: a good decode is accepted, a failed one is rejected for its own text (the last good value
+ *   stays). `RejectedForSet`: a good decode is rejected for the set it makes, marked to be judged again; a failed decode
+ *   is still a rejection of its own text. `Dropped`: the file is only listed as decoded.
+ *
+ * @internal
+ */
+export const stagedActions = (file: string, staged: Staged, fate: Fate): ReadonlyArray<ConfigAction> => {
+	switch (staged._tag) {
+		case "Held":
+			return [];
+		case "Gone":
+			return [{ _tag: "remove", path: file }];
+		case "Moved":
+			return [{ _tag: "decoded", path: file }];
+		case "Judged": {
+			const decoded: ConfigAction = { _tag: "decoded", path: file };
+			if (fate._tag === "Dropped") return [decoded];
+			const { role, text, decode } = staged;
+			if (!decode.ok) {
+				return [decoded, { _tag: "reject", role, path: file, text, message: decode.message, cause: decode.cause }];
+			}
+			return fate._tag === "Stands"
+				? [decoded, { _tag: "accept", role, path: file, text, value: decode.config }]
+				: [
+						decoded,
+						{ _tag: "reject", role, path: file, text, message: fate.message, cause: fate.cause, setFailure: true },
+					];
+		}
+	}
+};
+
+/**
  * The component. `decode` defaults to `readConfigFile`, the kit's one-shot reader; it is the seam a caller with its own
  * reader passes.
  *
  * @remarks
- * For serial use: the engine calls it from one queue. Two concurrent `read`s of one file can both decode and move the
- * revision twice.
+ * For serial use: the engine calls it from one queue.
  *
- * `read` and `differs` read the file's text to compare it with the text on record; `read` then calls `decode` only when
- * the text differs, so a decode reads the file a second time, and then reads the text a third time. The text on record
- * is the text compared. If the third read differs from it (or the file is gone), the file moved during the decode, so
- * nothing from that decode is recorded: a file with a record answers what is on record, one without answers the
- * decode's result unrecorded, and either way the path is listed in `decoded` and nowhere else. The next `read` or
- * `differs` sees a difference and decodes again. The guard cannot see a change and revert that fall entirely between
- * the second and third reads: both texts are then the one recorded, so the value is right for it.
+ * `stage` and `differs` read the file's text to compare it with the text on record; `stage` then calls `decode` only
+ * when the text differs, so a decode reads the file a second time, and then the text is read a third time. The text on
+ * record is the text compared. If the third read differs from it (or the file is gone), the file moved during the
+ * decode, so nothing from that decode may be recorded: the staging is `Moved`, a file with a record answers what is on
+ * record, one without answers the decode's result, and the next `stage` or `differs` sees a difference and decodes
+ * again. The guard cannot see a change and revert that fall entirely between the second and third reads: both texts are
+ * then the one recorded, so the value is right for it.
  *
  * Contract for a caller:
- * - `read` on a missing file answers `ok: false` (`config file <path> is not there`, the `NotFound` error as `cause`) and
- *   records the removal; any other filesystem failure propagates.
+ * - `stage` records nothing, not even that it decoded. A resolution stages the files it reads, learns whether the set
+ *   they make can exist, and only then applies {@link stagedActions} (in the apply turn of its event). A resolution
+ *   that is interrupted or fails leaves the component as it was.
+ * - `stage` of a file that is not there answers `ok: false` (`config file <path> is not there`, the `NotFound` error as
+ *   `cause`); any other filesystem failure propagates.
+ * - Identical text decodes nothing, with one exception: a text that decoded and was rejected because the set it makes
+ *   cannot exist is marked, and `stage` judges it again on every resolution that reaches it, because the decode was
+ *   never at fault, only the set around it, and the set is what changed. A rejection for a parse or decode failure is
+ *   not marked: the same text fails the same way.
  * - `accept` and `reject` are idempotent. `accept` of the text on record does nothing unless the file is rejected, and
- *   then it clears the rejection and moves the revision. `reject` of the text on record with the message on record does
- *   nothing; another message replaces the rejection.
- * - `delta.decoded` lists only files `read` decoded.
+ *   then it clears the rejection (and the mark) and moves the revision. `accept` of the recorded text ignores a
+ *   different value. `reject` of the text on record with the message on record does nothing; another message replaces the
+ *   rejection, and `reject` of the recorded text and message ignores a different role or cause.
+ * - `delta.decoded` lists only files a `decoded` action named.
  * - `accept`'s `role` is not kept: only a rejection carries one.
- * - The messages and `Rejection.text` of a mounted bundle are another repository's content, and are not sanitised here.
+ * - The messages and `Rejection.text` of a mounted bundle are another repository's content, and are not sanitised here;
+ *   the message of a rejection for a set, whatever the file's role, may quote another repository's content too.
  *
  * @internal
  */
@@ -242,13 +355,21 @@ export const makeConfigFiles = (decode: ConfigReader = readConfigFile): ConfigFi
 			revision: (previous?.revision ?? 0) + 1,
 			answer: { ok: true, config },
 			rejection: Option.none(),
+			again: false,
 		};
 		held.set(file, next);
 		accepted.add(file);
 		return next;
 	};
 
-	const reject = (role: ConfigRole, file: string, text: string, message: string, cause: unknown): Held => {
+	const reject = (
+		role: ConfigRole,
+		file: string,
+		text: string,
+		message: string,
+		cause: unknown,
+		again: boolean,
+	): Held => {
 		const previous = held.get(file);
 		if (
 			previous !== undefined &&
@@ -270,6 +391,7 @@ export const makeConfigFiles = (decode: ConfigReader = readConfigFile): ConfigFi
 				range: rangeOf(cause, text),
 				location: locationOf(cause),
 			}),
+			again,
 		};
 		held.set(file, next);
 		rejected.add(file);
@@ -281,41 +403,60 @@ export const makeConfigFiles = (decode: ConfigReader = readConfigFile): ConfigFi
 	};
 
 	return {
-		read: (role, file) =>
+		stage: (role, file) =>
 			Effect.gen(function* () {
 				const text = yield* readText(file);
 				if (Result.isFailure(text)) {
-					remove(file);
-					return { ok: false, message: `config file ${file} is not there`, cause: text.failure };
+					return {
+						_tag: "Gone",
+						answer: { ok: false, message: `config file ${file} is not there`, cause: text.failure },
+					} as const;
 				}
 				const record = held.get(file);
-				if (record !== undefined && record.text === text.success) return record.answer;
+				if (record !== undefined && record.text === text.success && !record.again) {
+					return { _tag: "Held", answer: record.answer } as const;
+				}
 				// The decode read the file itself. If the file moved meanwhile, what it decoded is not the text compared.
 				const { answer, text: settled } = yield* decodeWhileSettled(
 					file,
 					text.success,
-					decode(file).pipe(
-						Effect.withSpan("Engine.decodeConfig", { attributes: { role } }),
-						Effect.tap(() => Effect.sync(() => decoded.add(file))),
-					),
+					decode(file).pipe(Effect.withSpan("Engine.decodeConfig", { attributes: { role } })),
 				);
-				if (Option.isNone(settled)) return record?.answer ?? answer;
-				return (
-					answer.ok
-						? accept(file, settled.value, answer.config)
-						: reject(role, file, settled.value, answer.message, answer.cause)
-				).answer;
+				if (Option.isNone(settled)) return { _tag: "Moved", answer: record?.answer ?? answer } as const;
+				return {
+					_tag: "Judged",
+					role,
+					text: settled.value,
+					decode: answer,
+					answer: !answer.ok && record !== undefined && record.answer.ok ? record.answer : answer,
+				} as const;
 			}),
 		differs: (file) =>
 			Effect.map(readText(file), (text) => {
 				const record = held.get(file);
 				return Result.isFailure(text) ? record !== undefined : record === undefined || record.text !== text.success;
 			}),
+		apply: (action) => {
+			switch (action._tag) {
+				case "accept":
+					accept(action.path, action.text, action.value);
+					break;
+				case "reject":
+					reject(action.role, action.path, action.text, action.message, action.cause, action.setFailure === true);
+					break;
+				case "remove":
+					remove(action.path);
+					break;
+				case "decoded":
+					decoded.add(action.path);
+					break;
+			}
+		},
 		accept: (_role, file, text, value) => {
 			accept(file, text, value);
 		},
 		reject: (role, file, text, message, cause) => {
-			reject(role, file, text, message, cause);
+			reject(role, file, text, message, cause, false);
 		},
 		remove,
 		lastGood: (file) => {

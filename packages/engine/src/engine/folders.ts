@@ -8,12 +8,12 @@ import type { Change, FactGraph, Source } from "../facts/FactGraph.js";
 import { set } from "../facts/FactGraph.js";
 import type { RenderedDiagnostic } from "../render/sort.js";
 import type { StepResult } from "./bundleStep.js";
-import type { ConfigDelta, Rejection, SourceState } from "./configFiles.js";
+import type { ConfigAction, ConfigDelta, Rejection, SourceState } from "./configFiles.js";
 import { makeConfigFiles } from "./configFiles.js";
 import type { BundleSources, FolderServices } from "./Engine.js";
 import type { BundleInputs, EngineBundle, EngineChange, FolderInput, FolderState } from "./events.js";
 import { rejectionDiagnostics } from "./render.js";
-import type { ConfigAction, FolderRecord, SettledFolder } from "./resolveFolder.js";
+import type { FolderRecord, SettledFolder } from "./resolveFolder.js";
 import { pathsOf, resolveFolder } from "./resolveFolder.js";
 import { sameOption } from "./same.js";
 
@@ -73,19 +73,28 @@ export interface FolderCommit {
  *
  * @remarks
  * Two phases. `resolve` reads the disk (never the overlay, and git through the set resolver) and holds no lock but the
- * step queue's, and answers a plain {@link FolderPlan}. It does write the config record, under the queue only: the set
- * resolver's reader accepts or rejects each bundle file the moment it decodes it, and a vanished file leaves the record.
- * Nothing but `commit` publishes that record. `commit` is synchronous and runs in the event's apply turn: it applies the
- * plan's config actions, drains the config files once, answers the changes of the event's one batch, and takes the
- * snapshot of the record that `configStates` serves, so every query answers from one committed moment. The folders'
- * own maps are written in `commit` alone.
+ * step queue's, and answers a plain {@link FolderPlan}. It decodes config files and records none of them: every
+ * accept, reject, removal and `decoded` it came to is an action in the plan, applied by `commit`, so a resolution that
+ * is interrupted or fails leaves the record, and the lists of the next event, as they were. (One write remains: a config
+ * file that has vanished leaves the record at once, in `resolve`, because the disk has already settled it; an interrupted
+ * resolution can therefore list that removal in the next event's `removed`, which no outcome reports.) `commit` is
+ * synchronous and runs in the event's apply turn: it applies the plan's config actions, drains the config files once,
+ * answers the changes of the event's one batch, and takes the snapshot of the record that `configStates` serves, so
+ * every query answers from one committed moment. The folders' own maps are written in `commit` alone.
  *
- * A known edge: a resolution that is interrupted or dies leaves what it wrote to the record. The next event that holds a
- * folder or config change drains it, so that event reports `accepted`, `rejected` and `decoded` for files it did not
- * touch; the reader's contract (it records on the spot) is what makes this so.
+ * The rule a resolution applies to the files it reads (see `resolveFolder`): a file is accepted only if the set it
+ * makes can exist. When it cannot, the consumer's own files whose text is new are rejected, the retry runs from last good
+ * values, and a bundle file (a checkout's root config, a bundle's own) whose text was new is rejected only if the retry
+ * reads it; one the retry does not reach is dropped and leaves no record. A bundle file rejected for the set is judged
+ * again by the next resolution that reaches it. Accepted costs: when an own file and a checkout file are both new and
+ * only one is at fault, both are rejected and the folder runs on the last good values of both until the set can exist; and
+ * when a new own text hides a checkout in the first attempt while that checkout's new file is at fault in the retry, the
+ * folder is `Failed` where a third attempt could have kept the last good set.
  *
- * The text of a mounted bundle's rejection quotes another repository's config: it is held unsanitised, and a front end
- * sanitises it where it places it.
+ * The text and message of any rejection may quote another repository's config: a bundle file's own text, or the message of a
+ * set that cannot exist, which names directories and bundles from mounted checkouts whatever the role of the file it
+ * is recorded against. They are held unsanitised, and a front end sanitises every one where it places it (so does the
+ * message of a `Failed` folder).
  *
  * @internal
  */
@@ -329,19 +338,7 @@ export const makeFolders = (env: FoldersEnv): FoldersShape => {
 		const changes: Array<Change> = [];
 		const resolvedNow = new Map<string, FolderState>();
 
-		for (const action of plan.actions) {
-			switch (action._tag) {
-				case "accept":
-					configFiles.accept(action.role, action.path, action.text, action.value);
-					break;
-				case "reject":
-					configFiles.reject(action.role, action.path, action.text, action.message, action.cause);
-					break;
-				case "remove":
-					configFiles.remove(action.path);
-					break;
-			}
-		}
+		for (const action of plan.actions) configFiles.apply(action);
 		const drained = configFiles.drain();
 		// What the event reports is its net effect on the record: a file read in the event and pruned in it (an attempt's
 		// read that no folder holds) was never there as far as the event's reader can tell.
