@@ -31,6 +31,7 @@ import { closedCollectorUrl, collectedSpans, startCollector } from "./utils/coll
 const FIXTURE_PROJECT = resolve(import.meta.dirname, "..", "fixtures", "project");
 const BOOT_CRASH = pathToFileURL(resolve(import.meta.dirname, "utils", "bootCrash.mjs")).href;
 const LOAD_OBSERVER = pathToFileURL(resolve(import.meta.dirname, "utils", "loadObserver.mjs")).href;
+const PID_FILE = pathToFileURL(resolve(import.meta.dirname, "utils", "pidFile.mjs")).href;
 const BUILT_MAIN = pathToFileURL(resolve(dirname(MCP_BIN), "..", "main.js")).href;
 const BUILT_TELEMETRY = pathToFileURL(resolve(dirname(MCP_BIN), "..", "telemetry.js")).href;
 
@@ -172,6 +173,23 @@ describe("okfit-mcp telemetry", () => {
 			// The invariant: every byte of stdout is JSON-RPC, and the exporter's complaint went to stderr.
 			assertJsonRpc(yield* allStdoutLines(server));
 			assert.notStrictEqual((yield* server.stderrFinal).trim(), "");
+		}).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+	);
+
+	// Catches: spans lost when the client ends the server with `SIGTERM` instead of closing stdin (the other end a server
+	// meets): the signal interrupts the program, the telemetry layer is released on the way out, and the lifecycle suite's
+	// exit code for the signal, 0, holds. A preload writes the child's pid, since `McpProcess` has no way to signal it.
+	it.live("a SIGTERM flushes the spans of the call it interrupted", () =>
+		Effect.gen(function* () {
+			const pidFile = join(yield* scopedTempDir, "pid");
+			const { started, server } = yield* exporting({ OKFIT_TEST_PID_FILE: pidFile }, ["--import", PID_FILE]);
+			yield* server.handshake();
+			yield* callTool(server, 2, "validate_bundle");
+			// The batch delay is ten minutes: nothing has shipped, so what arrives was sent by the flush.
+			assert.deepStrictEqual(started.requests, []);
+			process.kill(Number(yield* Effect.promise(() => readFile(pidFile, "utf8"))), "SIGTERM");
+			assert.strictEqual(yield* exitedWithin(server), 0);
+			assert.include(namesOf(collectedSpans(started.requests)), TOOL_CALL_SPAN);
 		}).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 	);
 
