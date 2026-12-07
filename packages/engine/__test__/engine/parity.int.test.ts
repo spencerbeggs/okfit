@@ -1,0 +1,160 @@
+/**
+ * @module-tag int
+ */
+
+// The engine's validate report against `runSet`'s: for the same project, the envelope `okfit validate --format json`
+// prints (minus the keys that name the program) built from one engine batch must equal the one built from `runSet`.
+// A difference is an engine defect, never a reason to loosen the comparison.
+//
+// The stored reports are `fixtures/json/engine-parity-{single,set}.json`. `OKFIT_WRITE_SNAPSHOT=1` rewrites them from
+// the engine's current report; never do that to make a failing run pass.
+
+import { readFileSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { assert, describe, it } from "@effect/vitest";
+import { Effect } from "effect";
+import { PARITY_SET_FILES, PARITY_SET_LOCAL_FILE } from "../fixtures/engine/set.js";
+import { CLEAN_TREE, SINGLE_TREE } from "../fixtures/engine/single.js";
+import { COLLIDING, COLLIDING_TREE } from "../fixtures/folders.js";
+import { realGitPlatform } from "../utils/folderValidate.js";
+import { withDir } from "../utils/git.js";
+import { engineReport, failureOf, referenceReport, seedRepo, withoutRoot } from "../utils/parity.js";
+import { writeTree } from "../utils/set.js";
+
+const REPO_ROOT = resolve(import.meta.dirname, "..", "..", "..", "..");
+const NOW = "2026-10-01T00:00:00Z";
+const WRITE = process.env.OKFIT_WRITE_SNAPSHOT === "1";
+const STORED_SINGLE = join(import.meta.dirname, "..", "fixtures", "json", "engine-parity-single.json");
+const STORED_SET = join(import.meta.dirname, "..", "fixtures", "json", "engine-parity-set.json");
+
+/** The stored report at `path`, or `undefined` while the stored files are being written. */
+const storedAt = (path: string): unknown => (WRITE ? undefined : JSON.parse(readFileSync(path, "utf8")));
+
+/** Writes `report` to `path` when the stored files are being rewritten; otherwise nothing. */
+const rewrite = (path: string, report: unknown): void => {
+	if (WRITE) writeFileSync(path, `${JSON.stringify(report, null, "\t")}\n`);
+};
+
+/** The report of the key `key` of `report`, which must be an object. */
+const summaryOf = (report: unknown): Readonly<Record<string, unknown>> => {
+	const found = typeof report === "object" && report !== null ? Reflect.get(report, "summary") : undefined;
+	if (typeof found !== "object" || found === null) throw new Error("the report has no summary");
+	return Object.fromEntries(Object.entries(found));
+};
+
+/** `exit_code` of a report. */
+const exitCodeOf = (report: unknown): unknown =>
+	typeof report === "object" && report !== null ? Reflect.get(report, "exit_code") : undefined;
+
+/** Both reports for one project and one set of options, which must be equal; the engine's is returned. */
+const bothFor = (projectRoot: string, options: Parameters<typeof engineReport>[1]) =>
+	Effect.gen(function* () {
+		const engine = yield* engineReport(projectRoot, options);
+		const reference = yield* referenceReport(projectRoot, options);
+		assert.deepStrictEqual(engine, reference);
+		return engine;
+	});
+
+describe("the engine's validate report equals runSet's", () => {
+	const repository = (name: string, options: Omit<Parameters<typeof engineReport>[1], "now">) =>
+		it.effect(
+			name,
+			() =>
+				Effect.gen(function* () {
+					const report = yield* bothFor(REPO_ROOT, { now: NOW, ...options });
+					assert.strictEqual(summaryOf(report).conformance_errors, 0);
+					// Non-vacuity: the report is of a real bundle.
+					assert.isAbove(Number(summaryOf(report).concepts), 0);
+				}).pipe(Effect.provide(realGitPlatform)),
+			120_000,
+		);
+
+	repository("this repository's bundle: the engine's report equals runSet's", {});
+	repository("this repository's bundle: one bundle named", { bundle: "okf" });
+	repository("this repository's bundle: with the git-backed lints skipped", { skipProvenance: true });
+	repository("this repository's bundle: read against a target", { target: "0.3" });
+
+	it.effect("a single bundle: equal, and equal to the stored report", () =>
+		withDir("okfit-parity-single-", (dir) =>
+			Effect.gen(function* () {
+				yield* seedRepo(dir, SINGLE_TREE);
+				const report = withoutRoot(yield* bothFor(dir, { now: NOW }), dir);
+				rewrite(STORED_SINGLE, report);
+				if (!WRITE) assert.deepStrictEqual(report, storedAt(STORED_SINGLE));
+			}),
+		).pipe(Effect.provide(realGitPlatform)),
+	);
+
+	it.effect("a set with mounted bundles: equal, and equal to the stored report", () =>
+		withDir("okfit-parity-set-", (dir) =>
+			Effect.gen(function* () {
+				// The local file is tracked, so the set's own `config-local-tracked` finding is in both reports.
+				yield* seedRepo(dir, { ...PARITY_SET_FILES, ...PARITY_SET_LOCAL_FILE });
+				const report = withoutRoot(yield* bothFor(dir, { now: NOW }), dir);
+				assert.include(JSON.stringify(report), "config-local-tracked");
+				rewrite(STORED_SET, report);
+				if (!WRITE) assert.deepStrictEqual(report, storedAt(STORED_SET));
+			}),
+		).pipe(Effect.provide(realGitPlatform)),
+	);
+
+	it.effect("a set whose local file is not tracked: equal, and without the tracked-local finding", () =>
+		withDir("okfit-parity-local-", (dir) =>
+			Effect.gen(function* () {
+				yield* seedRepo(dir, PARITY_SET_FILES, PARITY_SET_LOCAL_FILE);
+				const report = yield* bothFor(dir, { now: NOW });
+				assert.notInclude(JSON.stringify(report), "config-local-tracked");
+				// Non-vacuity: the local file's bundle is in the set.
+				assert.include(JSON.stringify(report), "extra");
+			}),
+		).pipe(Effect.provide(realGitPlatform)),
+	);
+
+	it.effect("a set: one bundle named, and read against a target", () =>
+		withDir("okfit-parity-options-", (dir) =>
+			Effect.gen(function* () {
+				yield* seedRepo(dir, { ...PARITY_SET_FILES, ...PARITY_SET_LOCAL_FILE });
+				yield* bothFor(dir, { now: NOW, bundle: "aa" });
+				yield* bothFor(dir, { now: NOW, target: "0.3" });
+			}),
+		).pipe(Effect.provide(realGitPlatform)),
+	);
+
+	it.effect("the exit code is equal", () =>
+		withDir("okfit-parity-exit-", (dir) =>
+			Effect.gen(function* () {
+				yield* seedRepo(dir, SINGLE_TREE);
+				assert.strictEqual(exitCodeOf(yield* bothFor(dir, { now: NOW })), 2);
+				const clean = join(dir, "clean");
+				yield* seedRepo(clean, CLEAN_TREE);
+				assert.strictEqual(exitCodeOf(yield* bothFor(clean, { now: NOW })), 0);
+			}),
+		).pipe(Effect.provide(realGitPlatform)),
+	);
+
+	it.effect("with no previous state a malformed config is today's failure", () =>
+		withDir("okfit-parity-malformed-", (dir) =>
+			Effect.gen(function* () {
+				yield* writeTree(dir, { "okfit.toml": "[lint\n" });
+				const mine = failureOf(yield* Effect.flip(engineReport(dir, { now: NOW })));
+				const theirs = failureOf(yield* Effect.flip(referenceReport(dir, { now: NOW })));
+				assert.deepStrictEqual(mine, theirs);
+				assert.strictEqual(theirs.tag, "ConfigMalformedError");
+				assert.strictEqual(theirs.exitCode, 3);
+			}),
+		).pipe(Effect.provide(realGitPlatform)),
+	);
+
+	it.effect("with no previous state a set that cannot exist is today's failure", () =>
+		withDir("okfit-parity-collide-", (dir) =>
+			Effect.gen(function* () {
+				yield* writeTree(dir, { "okfit.toml": COLLIDING, ...COLLIDING_TREE });
+				const mine = failureOf(yield* Effect.flip(engineReport(dir, { now: NOW })));
+				const theirs = failureOf(yield* Effect.flip(referenceReport(dir, { now: NOW })));
+				assert.deepStrictEqual(mine, theirs);
+				assert.strictEqual(theirs.tag, "BundleSetConfigError");
+				assert.strictEqual(theirs.exitCode, 64);
+			}),
+		).pipe(Effect.provide(realGitPlatform)),
+	);
+});

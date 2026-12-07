@@ -1,0 +1,142 @@
+{
+	"schema": 1,
+	"engine_version": "0.0.0",
+	"okf_version": null,
+	"root": "<root>",
+	"profile": null,
+	"bundles": [
+		{
+			"name": "okf",
+			"path": "okf",
+			"access": "read-write",
+			"state": "present",
+			"declared_in": "project",
+			"concepts": 1,
+			"okf_version": "0.3",
+			"profile": null
+		},
+		{
+			"name": "extra",
+			"path": "extra",
+			"access": "read-write",
+			"state": "present",
+			"declared_in": "local",
+			"concepts": 1,
+			"okf_version": null,
+			"profile": null
+		},
+		{
+			"name": "aa",
+			"path": "cc/aa",
+			"access": "read",
+			"state": "present",
+			"declared_in": "project",
+			"concepts": 1,
+			"okf_version": null,
+			"profile": null
+		},
+		{
+			"name": "bb",
+			"path": "cc/bb",
+			"access": "read",
+			"state": "present",
+			"declared_in": "project",
+			"concepts": 1,
+			"okf_version": null,
+			"profile": null
+		},
+		{
+			"name": "bad",
+			"path": "cc/bad",
+			"access": "read",
+			"state": "invalid",
+			"declared_in": "project",
+			"concepts": 0,
+			"okf_version": null,
+			"profile": null
+		},
+		{
+			"name": "ghost",
+			"path": "cc/ghost",
+			"access": "read",
+			"state": "not-mounted",
+			"declared_in": "project",
+			"concepts": 0,
+			"okf_version": null,
+			"profile": null
+		}
+	],
+	"config_sources": [
+		{
+			"path": "<root>/okfit.toml",
+			"tier": "project"
+		},
+		{
+			"path": "<root>/okfit.local.toml",
+			"tier": "local"
+		}
+	],
+	"exit_code": 1,
+	"summary": {
+		"conformance_errors": 0,
+		"lint_errors": 1,
+		"lint_warnings": 4,
+		"lint_info": 0,
+		"profile_errors": 0,
+		"migration_findings": 0,
+		"concepts": 4
+	},
+	"diagnostics": [
+		{
+			"source": "core.lint",
+			"file": "okfit.local.toml",
+			"code": "config-local-tracked",
+			"severity": "warning",
+			"message": "okfit.local.toml is tracked by git, but it names bundles private to this machine; untrack it (git rm --cached okfit.local.toml) and add it to .gitignore"
+		},
+		{
+			"source": "core.lint",
+			"file": "idea.md",
+			"code": "reference-missing",
+			"severity": "warning",
+			"message": "Reference \"bb:ideas/gone.md\" does not exist under \"bb\" (github.com/o/n, bb)",
+			"range": {
+				"offset": 111,
+				"length": 16,
+				"line": 7,
+				"character": 14
+			},
+			"bundle": "aa"
+		},
+		{
+			"source": "core.lint",
+			"file": "<root>/cc/bad/okfit.toml",
+			"code": "bundle-config-invalid",
+			"severity": "error",
+			"message": "malformed config <root>/cc/bad/okfit.toml: toml parse failed",
+			"bundle": "bad"
+		},
+		{
+			"source": "core.lint",
+			"file": "ideas/index.md",
+			"code": "missing-index",
+			"severity": "warning",
+			"message": "Directory \"ideas\" has no index.md",
+			"bundle": "bb"
+		},
+		{
+			"source": "core.lint",
+			"file": "idea.md",
+			"code": "broken-links",
+			"severity": "warning",
+			"message": "Link target \"missing.md\" does not exist in the bundle",
+			"range": {
+				"offset": 81,
+				"length": 18,
+				"line": 9,
+				"character": 4
+			},
+			"bundle": "okf"
+		}
+	]
+}

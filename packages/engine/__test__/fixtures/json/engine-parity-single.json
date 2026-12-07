@@ -1,0 +1,79 @@
+{
+	"schema": 1,
+	"engine_version": "0.0.0",
+	"okf_version": "0.3",
+	"root": "<root>/okf",
+	"profile": null,
+	"bundles": [
+		{
+			"name": "okf",
+			"path": "okf",
+			"access": "read-write",
+			"state": "present",
+			"declared_in": "project",
+			"concepts": 3,
+			"okf_version": "0.3",
+			"profile": null
+		}
+	],
+	"config_sources": [
+		{
+			"path": "<root>/okfit.toml",
+			"tier": "project"
+		}
+	],
+	"exit_code": 2,
+	"summary": {
+		"conformance_errors": 1,
+		"lint_errors": 2,
+		"lint_warnings": 0,
+		"lint_info": 0,
+		"profile_errors": 0,
+		"migration_findings": 0,
+		"concepts": 3
+	},
+	"diagnostics": [
+		{
+			"source": "core.lint",
+			"file": "broken.md",
+			"code": "broken-links",
+			"severity": "error",
+			"message": "Link target \"missing.md\" does not exist in the bundle",
+			"range": {
+				"offset": 95,
+				"length": 18,
+				"line": 10,
+				"character": 4
+			},
+			"bundle": "okf"
+		},
+		{
+			"source": "core.lint",
+			"file": "lacking.md",
+			"code": "required-key-missing",
+			"severity": "error",
+			"message": "Required key \"owner\" is missing",
+			"range": {
+				"offset": 0,
+				"length": 67,
+				"line": 0,
+				"character": 0
+			},
+			"bundle": "okf"
+		},
+		{
+			"source": "core.conformance",
+			"file": "unclosed.md",
+			"code": "frontmatter-unclosed",
+			"severity": "error",
+			"message": "frontmatter opens with --- but never closes",
+			"range": {
+				"offset": 0,
+				"length": 3,
+				"line": 0,
+				"character": 0
+			},
+			"bundle": "okf"
+		}
+	]
+}
