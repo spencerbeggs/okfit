@@ -68,3 +68,22 @@ export const NESTED_TREE: Readonly<Record<string, string>> = {
 	"sub/index.md": "# Sub\n",
 	"sub/idea.md": note("", "See [gone](missing.md)."),
 };
+
+/**
+ * Two bundles, `aa` and `cc`, that both reference a concept `y` of `pv`, a bundle only the git-ignored local file
+ * declares. `y` is not there yet: a test writes it after the first context is built.
+ */
+export const TWO_REFERENCING_TREE: Readonly<Record<string, string>> = {
+	"okfit.toml": '[bundle]\npath = "okf"\nprofile = "none"\n\n[bundles.aa]\npath = "aa"\n\n[bundles.cc]\npath = "cc"\n',
+	"okfit.local.toml": '[bundles.pv]\npath = "pv"\n',
+	"okf/index.md": "# Index\n",
+	"aa/okfit.toml": OWN('\n[references.pvt]\nrepo = "o/n"\npath = "pv"\n'),
+	"aa/index.md": "# Index\n",
+	"aa/idea.md": note("resource: pvt:decisions/y.md\n"),
+	"cc/okfit.toml": OWN('\n[references.pvt]\nrepo = "o/n"\npath = "pv"\n'),
+	"cc/index.md": "# Index\n",
+	"cc/idea.md": note("resource: pvt:decisions/y.md\n"),
+	"pv/okfit.toml": OWN(),
+	"pv/index.md": "# Index\n",
+	"pv/decisions/x.md": note(),
+};

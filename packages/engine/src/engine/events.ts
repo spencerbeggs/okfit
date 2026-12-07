@@ -115,7 +115,7 @@ export interface EngineEvent {
 	/**
 	 * Reference contexts for pinned bundles, keyed by root; keys are resolved, and when two resolve to one root the last
 	 * wins. A folder bundle's context is the engine's own: built from its folder's set on the `full` tier, reused on the
-	 * `edit` tier.
+	 * `edit` tier, and built on the `edit` tier too for a bundle that declares a reference and has no context yet.
 	 */
 	readonly references?: ReadonlyMap<string, ReferenceContext>;
 	/** `validate --target`: adds `RunResult.migration`, for pinned and folder bundles alike. */

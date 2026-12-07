@@ -76,9 +76,11 @@ export interface SetStepEnv {
 export interface SetSteps {
 	/**
 	 * The set step: once per folder that an event resolved or that holds a bundle the event validates, publishes the
-	 * folder's own findings and, on the `full` tier when a bundle to validate declares a reference, loads the set once and
-	 * builds each such bundle's reference context. On the `edit` tier the last context is reused and nothing is loaded,
-	 * resolved or asked of git.
+	 * folder's own findings and, when a bundle to validate declares a reference and needs a context, loads the set once
+	 * and builds the contexts. The `full` tier builds a context for every bundle to validate. On the `edit` tier a context
+	 * a bundle already has is reused under the entry's current declarations and never rebuilt; a bundle that declares a
+	 * reference and has none (its first event) makes the set load once, and the contexts missing are built from that
+	 * load and kept, while a bundle that had one keeps it. The `edit` tier never asks git about the local file.
 	 */
 	readonly prepare: (request: {
 		readonly event: EngineEvent;
@@ -162,11 +164,13 @@ export const makeSetSteps = (env: SetStepEnv): SetSteps => {
 		failure: parts.failure,
 	});
 
+	type Member = FolderOwner & { readonly root: string };
+
 	const prepare: SetSteps["prepare"] = ({ event, roots, resolved }) =>
 		Effect.gen(function* () {
 			const prepared = new Map<string, RootPrep>();
 			const owners = env.owners();
-			const byFolder = new Map<string, Array<FolderOwner & { readonly root: string }>>();
+			const byFolder = new Map<string, Array<Member>>();
 			for (const root of roots) {
 				const owner = owners.get(root);
 				if (owner === undefined) continue;
@@ -183,22 +187,29 @@ export const makeSetSteps = (env: SetStepEnv): SetSteps => {
 				if (Option.isNone(state) || state.value._tag !== "Resolved") continue;
 				const bundleSet = state.value.set;
 				yield* publishFindings(folder, bundleSet, event);
-				// The edit tier loads and resolves nothing: it reuses the last context under the entry's current declarations. The
-				// full tier builds contexts only for a set in which a bundle to validate declares a reference.
-				const references = members.some((member) => member.entry.references.size > 0);
-				if (event.tier === "edit" || !references) {
-					for (const member of members) {
-						if (event.tier === "full") lastContexts.delete(member.root);
-						const last = lastContexts.get(member.root);
-						const reused =
-							last === undefined
-								? undefined
-								: { ...last, references: member.entry.references, declaredIn: member.entry.declaredIn };
-						prepared.set(member.root, rootPrep(member, { references: reused }));
-					}
+				// A context a bundle already has is reused on the edit tier under the entry's current declarations, never rebuilt
+				// there. A bundle to validate that declares a reference needs a load when it is on the `full` tier, or on the
+				// `edit` tier with no last context (its first event): then the set is loaded once through the overlay, as
+				// `runSet` does, and the contexts that are missing are built from that one load and kept for later events.
+				const needsLoad = (member: Member) =>
+					member.entry.references.size > 0 && (event.tier === "full" || !lastContexts.has(member.root));
+				const reused = (member: Member) => {
+					const last = lastContexts.get(member.root);
+					return last === undefined
+						? undefined
+						: { ...last, references: member.entry.references, declaredIn: member.entry.declaredIn };
+				};
+				const withoutLoad = (member: Member) => {
+					if (event.tier === "full") lastContexts.delete(member.root);
+					prepared.set(member.root, rootPrep(member, { references: reused(member) }));
+				};
+				if (!members.some(needsLoad)) {
+					for (const member of members) withoutLoad(member);
 					continue;
 				}
-				// A bundle that fails to load fails the whole load, as `runSet` does: each bundle to validate fails with it.
+				// A bundle that fails to load fails the whole load, as `runSet` does: on the `full` tier each bundle to validate
+				// fails with it; on the `edit` tier only the bundles that needed the load do, and one that has a context (or
+				// declares nothing) goes on as it would without a load.
 				const loaded = yield* Effect.result(
 					loadSet(bundleSet).pipe(
 						Effect.provideService(FileSystem.FileSystem, env.fileSystem),
@@ -207,15 +218,28 @@ export const makeSetSteps = (env: SetStepEnv): SetSteps => {
 				);
 				for (const member of members) {
 					if (Result.isFailure(loaded)) {
-						prepared.set(member.root, rootPrep(member, { failure: loaded.failure }));
+						if (event.tier === "full" || needsLoad(member)) {
+							prepared.set(member.root, rootPrep(member, { failure: loaded.failure }));
+						} else {
+							withoutLoad(member);
+						}
+						continue;
+					}
+					// Every bundle to validate takes its loaded bundle from this one load, so none loads twice. "No last context"
+					// is per root: on the `edit` tier a member that has one KEEPS it and only the members without one take the
+					// fresh one, so an edit-tier event never changes what a bundle with a context sees of the other bundles.
+					// Mixing the two in one event cannot make a wrong finding: a context is read by its own bundle's step only
+					// (it holds that bundle's declarations and a snapshot of the set), so one member's context never feeds
+					// another's finding, and a kept one is exactly as stale as it was before this event.
+					const bundle = loaded.success.loaded.get(member.entry.root)?.bundle;
+					const kept = event.tier === "edit" ? reused(member) : undefined;
+					if (kept !== undefined) {
+						prepared.set(member.root, rootPrep(member, { references: kept, bundle }));
 						continue;
 					}
 					const context = referenceContextFor(member.entry, loaded.success);
 					lastContexts.set(member.root, context);
-					prepared.set(
-						member.root,
-						rootPrep(member, { references: context, bundle: loaded.success.loaded.get(member.entry.root)?.bundle }),
-					);
+					prepared.set(member.root, rootPrep(member, { references: context, bundle }));
 				}
 			}
 			return prepared;
