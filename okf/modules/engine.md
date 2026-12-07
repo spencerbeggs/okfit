@@ -9,10 +9,10 @@ tags:
   - architecture
 generated:
   by: okfit/claude-code
-  at: 2026-12-07T18:43:13Z
+  at: 2026-12-07T18:57:05Z
 x-okfit-integrity:
   generated:
-    body: 6b4bc2343025a74b
+    body: e3a81c0d78f1f31f
   verified:
     by: human:spencer
     at: 2026-12-07T17:43:23Z
@@ -691,8 +691,9 @@ interrupts only events that validate.
 
 An event on the step queue opens an `Engine.dispatch` span, with `Engine.bundleStep`
 under it for each bundle it validates, and `BundleSession.revalidate` wraps it
-in the language server. A buffer edit (`open`, `change` or `close`) opens no
-span. The span names and attribute keys are in [Telemetry export at the three
+in the language server. A session's pin is a step-queue event too, so building a
+session opens a root `Engine.dispatch` span. A buffer edit (`open`, `change` or
+`close`) opens no span. The span names and attribute keys are in [Telemetry export at the three
 entry points](../interfaces/telemetry.md).
 
 ### The outcome of an event
