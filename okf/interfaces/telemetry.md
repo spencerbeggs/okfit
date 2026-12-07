@@ -7,7 +7,7 @@ resource: ../../packages/engine/src/telemetry.ts
 status: draft
 generated:
   by: okfit/claude-code
-  at: 2026-12-07T15:47:30Z
+  at: 2026-12-07T16:33:23Z
 tags:
   - observability
 sources:
@@ -40,7 +40,7 @@ sources:
     title: The language server telemetry e2e suite
 x-okfit-integrity:
   generated:
-    body: f4ffb1f70097f51f
+    body: 2894b7f2b20438b4
 ---
 
 # Telemetry export at the three entry points
@@ -82,15 +82,15 @@ Stdout stays the JSON-RPC wire in the MCP server and the framed wire in the lang
 
 okfit does not redact what the exporter records. What follows is what leaves the machine.
 
-**A span that fails.** Effect's exporter records the error's message in the span's status and adds an `exception` event with the message and a stack trace. It does this for okfit's own spans as well as the kit's, and okfit does not strip it. The messages name absolute paths (the config file, the bundle root) and whatever else the error message quotes, and the stack traces name install paths under the home directory. `error.type` beside the status is a tag or a class name; the message is in the status. The CLI suite pins this for a run that fails on a malformed config: the `Okfit.run` status message and the `exception` event's message hold the config file's path, and the event holds a stack trace.[^cli-e2e]
+**A span that fails.** Effect's exporter records the error's message in the span's status and adds an `exception` event with the message and a stack trace. It does this for okfit's own spans as well as the kit's, and okfit does not strip it. The messages name absolute paths (the config file, the bundle root) and whatever else the error message quotes, and the stack traces name the install location. `error.type` beside the status is a tag or a class name; the message is in the status. The CLI suite pins this for a run that fails on a malformed config: the `Okfit.run` status message and the `exception` event's message hold the config file's path, and the event holds a stack trace.[^cli-e2e]
 
-The probe behind this contract put a marker string on the bad line of a malformed `okfit.toml`, and in the frontmatter and body of a concept whose frontmatter is not YAML. No marker appeared in any exported status, event or attribute: the TOML and YAML parse errors name a position and a count, not the text. The CLI suite pins the TOML case.[^cli-e2e] That describes those two messages and is not a promise about other errors: an error whose message quotes text exports it. The MCP server and the language server run the same exporter code, so a failing span there records the same; no server test pins it.
+The probe behind this contract planted a marker where each parser reports its error. In a malformed `okfit.toml` it is `[bundle CONFIG_SENTINEL_77` on line 1, and the parser reports `ExpectedTableHeaderClose at 1:9`, the column of the marker. In a concept whose frontmatter is not YAML it is `type: [unterminated FRONTMATTER_SENTINEL_88`, reported as `MalformedFlowCollection at 1:7`, with a second marker in the body. No marker appeared in any exported status, event or attribute: the TOML and YAML parse errors name a position and a count, not the text. The CLI suite pins the TOML case, including the reported position.[^cli-e2e] That describes those two messages and is not a promise about other errors: an error whose message quotes text exports it. The MCP server and the language server run the same exporter code, so a failing span there records the same; no server test pins it.
 
-**Logs.** With `OTEL_LOGS_EXPORTER=otlp`, okfit's own log lines are exported, and some of them name paths. The CLI writes its failure report through the logger, so a line such as `error: malformed config /abs/path/okfit.toml: …` goes out as a log record. The language server's warnings name bundle roots and workspace folders, and the MCP server's error lines name them too. A probe saw each of these arrive at a loopback collector as a log record. The language-server suite pins that the startup line arrives as a log record and keeps its shape on stderr while the wire stays frames.[^lsp-e2e]
+**Logs.** With `OTEL_LOGS_EXPORTER=otlp`, okfit's own log lines are exported, and some of them name paths. The CLI writes its failure report through the logger, so a line such as `error: malformed config /abs/path/okfit.toml: …` goes out as a log record. The language server's warnings name bundle roots and workspace folders. The MCP server's error line the probe produced named a config path. A probe saw each of these arrive at a loopback collector as a log record. The language-server suite pins that the startup line arrives as a log record while stdout stays frames; on stderr that line prints the same with the server's logger beneath the exporter or without it, so the suite does not tell the two apart.[^lsp-e2e]
 
-Effect's default logger set includes a tracer logger, which turns a log line written inside a live span into a span event carrying the message. The CLI and the MCP server run on that default set. The language server's own logger sits beneath its exporter, so its set has no tracer logger, and a test holds that.[^lsp-logger] In the probes no log line was written inside a live span, so none became a span event.
+Effect's default logger set includes a tracer logger, which turns a log line written inside a live span into a span event carrying the message. The CLI and the MCP server run on that default set. The language server's own logger sits beneath its exporter, so its set is that logger and the OTLP one, with no tracer logger, and a test holds that set.[^lsp-logger] In the probes no log line was written inside a live span, so none became a span event.
 
-**Attributes.** The values of okfit's own attributes are counts, ids and the bundle name. `okfit.bundle.name` is the bundle's declared name, or the bundle directory's basename when the project's own bundle declares none, so a directory name can identify a project. On runs that succeed, the MCP suite asserts no document text and no project path appears on okfit's own spans or core's request spans, status and events included, and the language-server suite asserts no document text, document URI, workspace folder name or path appears on okfit's own spans, status and events included.[^mcp-e2e][^lsp-e2e] The tool-argument check is on core's request-span keys, which the MCP suite holds to an allowlist. The CLI has no such test, and config text and environment values on attributes are kept off by construction only.
+**Attributes.** The values of okfit's own attributes are counts, ids and the bundle name. `okfit.bundle.name` is the bundle's declared name, or the bundle directory's basename when the project's own bundle declares none, so a directory name can identify a project. On runs that succeed, the MCP suite asserts no document text and no project path appears on okfit's own spans or core's request spans, status and events included, and the language-server suite asserts no document text, document URI, workspace folder name or path appears on okfit's own spans, status and events included.[^mcp-e2e][^lsp-e2e] The tool-argument check is on core's request-span keys, which the MCP suite holds to an allowlist. The CLI has no such test, and apart from the bundle name, config text and environment values are kept off attributes by construction only.
 
 ## A malformed variable
 
@@ -124,7 +124,7 @@ Individual span names and attributes are not a contract and may change between r
 - The MCP server flushes when the client closes stdin and on `SIGTERM`.[^mcp-e2e] It exits `0` on `SIGTERM`.[^mcp-e2e] On a guard exit it flushes only what ended before the server connected. A crash once the server is serving is logged, not flushed.[^mcp-e2e]
 - The language server flushes on `shutdown` then `exit`, on `exit` without `shutdown` (which exits `1`) and on stdin closing.[^lsp-e2e] No flush on a crash is promised for it. A crash the guard only logs does not stop the server.[^lsp-e2e]
 
-Delivery can delay exit. The exporter's finalizer drains for up to its shutdown timeout for each enabled signal, 3 seconds by default; for traces `OTEL_EXPORTER_OTLP_TRACES_TIMEOUT`, `OTEL_EXPORTER_OTLP_TIMEOUT` or `OTEL_BSP_EXPORT_TIMEOUT` sets it (in that order), and logs and metrics have their own (`OTEL_EXPORTER_OTLP_LOGS_TIMEOUT`, `OTEL_BLRP_EXPORT_TIMEOUT`, `OTEL_EXPORTER_OTLP_METRICS_TIMEOUT`, `OTEL_METRIC_EXPORT_TIMEOUT`). A flush on a guard exit is bounded by the kit at 2 seconds. This is read from the installed `effect` and `@effected/kit` source and no test pins it; no total is stated, because the source read does not show whether the per-signal finalizers run in series.
+Delivery can delay exit. The exporter's finalizer drains for up to its shutdown timeout for each enabled signal, 3 seconds by default; for traces `OTEL_EXPORTER_OTLP_TRACES_TIMEOUT`, `OTEL_EXPORTER_OTLP_TIMEOUT` or `OTEL_BSP_EXPORT_TIMEOUT` sets it (in that order), and logs and metrics have their own (`OTEL_EXPORTER_OTLP_LOGS_TIMEOUT`, `OTEL_BLRP_EXPORT_TIMEOUT`, `OTEL_EXPORTER_OTLP_METRICS_TIMEOUT`, `OTEL_METRIC_EXPORT_TIMEOUT`). The timeout variables are in milliseconds, and `OTEL_EXPORTER_OTLP_TIMEOUT` also applies to logs and metrics. A flush on a guard exit is bounded by the kit at 2 seconds. This is read from the installed `effect` and `@effected/kit` source and no test pins it; no total is stated, because the source read does not show whether the per-signal finalizers run in series.
 
 ## Known limits
 

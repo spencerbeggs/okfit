@@ -39,6 +39,7 @@ const scopedEnv = (env: Record<string, string>) =>
 			}),
 	);
 
+// One test, because `ProcessTelemetry` builds its exporter once per process.
 describe("the language server's loggers when logs are exported", () => {
 	// Catches: the exporter replacing the server's logger with Effect's default set. Without `serverLogger` beneath the
 	// exporter, the set is the default logger, the tracer logger and the OTLP logger: the server's logger is gone, and
@@ -63,6 +64,8 @@ describe("the language server's loggers when logs are exported", () => {
 				),
 			);
 
+			// The set is exactly the server's logger and the OTLP one, so an empty `serverLogger` fails here as well.
+			assert.strictEqual(loggers.size, 2, "the set is not the server's logger and the OTLP logger");
 			assert.isFalse(loggers.has(Logger.defaultLogger), "the default logger replaced the server's");
 			assert.isFalse(loggers.has(Logger.tracerLogger), "the tracer logger is installed");
 			// The layer was released when the scope closed, which flushed what it held.

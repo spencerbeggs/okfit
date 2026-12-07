@@ -322,19 +322,12 @@ describe("okfit-lsp telemetry", () => {
 			for (const root of roots) {
 				const brackets = root.startNanos <= sessionStart + SLACK_NANOS && root.endNanos >= shutdownSent - SLACK_NANOS;
 				assert.isFalse(brackets, `root ${root.name} lives as long as the session`);
-				// A long-lived root opened lazily after the `initialize` answer does not bracket the session by the
-				// test above, since it began after it. It still ends only when the layer is released, which is after
-				// `shutdown` was sent: every root has ended by then, give or take the slack. The slack is wider than
-				// the round trip of `shutdown` and `exit`, so on its own this catches little; the check below does not
-				// depend on a clock the test shares with the server.
-				assert.isTrue(
-					root.endNanos <= shutdownSent + SLACK_NANOS,
-					`root ${root.name} ended after shutdown was sent, so it outlived the work it names`,
-				);
 			}
-			// All the ends below are the exporter's own clock. A root that lives until the layer is released ends after
-			// every revalidate, which the client saw published before it sent `shutdown`: the root that ends last is a
-			// revalidate.
+			// A long-lived root opened lazily after the `initialize` answer does not bracket the session by the check
+			// above, since it began after it. It still ends only when the layer is released, which is after every
+			// revalidate, so the root that ends last must be a revalidate. This reads the exporter's clock alone. It
+			// depends on this script ending with a `didChange`: a legitimate later root (a debounced re-resolve, a
+			// shutdown span) would need this check updated.
 			const lastEnding = roots.reduce((latest, root) => (root.endNanos > latest.endNanos ? root : latest));
 			assert.strictEqual(lastEnding.name, SESSION_SPAN, `root ${lastEnding.name} ends after the last revalidate`);
 			// One revalidate per `didOpen` and per `didChange`, and the engine's spans hang under it.
@@ -389,11 +382,10 @@ describe("okfit-lsp telemetry", () => {
 		}).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 	);
 
-	// Catches: exporting logs changing how the server writes its own lines or what reaches the wire. The exporter is built
-	// on a runtime of its own, so without the server's logger beneath it the OTLP logger would merge with Effect's
-	// default set and replace the server's. The startup line is a plain string, which both loggers print as the same
-	// text, so this holds the observable half: the line keeps its shape on stderr, stdout stays frames, and the collector
-	// receives the line as a log record. The logger set itself is held by `__test__/telemetryLogger.test.ts`.
+	// Catches: log export putting anything but frames on stdout, or the startup line not reaching the collector as a log
+	// record. It does not catch the unfixed logger wiring: the startup line is a plain string, which Effect's default
+	// logger and the server's print as the same text, so this test is green with and without the server's logger beneath
+	// the exporter. That wiring is held by `__test__/telemetryLogger.test.ts`, which fails on it.
 	it.live("exporting logs keeps the stderr line and the wire, and the collector receives the line", () =>
 		Effect.gen(function* () {
 			const shape = (line: string) => line.replace(/^\[[\d:.]+\]/, "[time]").replace(/\(#\d+\)/, "(#id)");

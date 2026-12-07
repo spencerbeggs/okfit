@@ -220,15 +220,16 @@ describe("okfit telemetry export", () => {
 	// Catches: the contract and the changesets saying a failed span exports no error text. Effect's exporter records a
 	// failure as the span's status message and as an `exception` event with the message and a stack trace, and okfit does
 	// not strip either, so a run that fails on a malformed config exports the config file's absolute path (and install
-	// paths in the stack). The bad line carries a sentinel: the TOML parser's message names a position, not the line, so
-	// the config's own text is not in what leaves the machine for this error. That is a fact about this parser's message,
-	// pinned here, not a promise about every error.
+	// paths in the stack). The sentinel sits on line 1, where the parser reports `ExpectedTableHeaderClose at 1:9` (the
+	// column of the sentinel's first character), so it is inside the text a quoting message would quote. The parser's
+	// message names a position and not the text, so the sentinel is not in what leaves the machine for this error. That is
+	// a fact about this parser's message, pinned here, not a promise about every error.
 	it.effect("a failed run's spans carry the error message and its path", () =>
 		withCollector((collector) =>
 			Effect.gen(function* () {
 				const malformed = yield* Effect.promise(async (): Promise<Sandbox> => {
 					const sandbox = await makeSandbox();
-					await writeFile(join(sandbox.cwd, "bad.toml"), `[bundle\npath = "okf"\nCONFIG_SENTINEL_77 = \n`, "utf8");
+					await writeFile(join(sandbox.cwd, "bad.toml"), `[bundle CONFIG_SENTINEL_77\npath = "okf"\n`, "utf8");
 					return sandbox;
 				});
 				const configPath = join(malformed.cwd, "bad.toml");
@@ -249,6 +250,9 @@ describe("okfit telemetry export", () => {
 				const stack = String(exception?.attributes["exception.stacktrace"]);
 				assert.include(stack, "ConfigMalformedError");
 				assert.include(stack, "\n    at ");
+				// The control for the check below: the parse error is exported and reports the sentinel's own line and column.
+				const parse = collectedSpans(collector.requests).find((span) => span.name === "effected.toml.Toml.parse");
+				assert.include(parse?.statusMessage ?? "", "ExpectedTableHeaderClose at 1:9");
 				assert.notInclude(JSON.stringify(collector.requests), "CONFIG_SENTINEL_77");
 			}),
 		),
