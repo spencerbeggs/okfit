@@ -7,7 +7,7 @@ resource: ../../packages/engine/src/telemetry.ts
 status: draft
 generated:
   by: okfit/claude-code
-  at: 2026-12-07T22:11:51Z
+  at: 2026-12-07T23:44:40Z
 tags:
   - observability
 sources:
@@ -25,7 +25,10 @@ sources:
     title: The telemetryOffLine tests
   - id: lsp-logger
     resource: ../../packages/lsp/__test__/telemetryLogger.test.ts
-    title: The language server logger-set test
+    title: The language server logger-set and redaction test
+  - id: mcp-redaction
+    resource: ../../packages/mcp/__test__/telemetryRedaction.test.ts
+    title: The MCP server redaction test
   - id: span-names
     resource: ../../packages/plugin/__test__/spanNames.test.ts
     title: The span-name scan
@@ -52,7 +55,7 @@ sources:
     title: The BundleSession span tests
 x-okfit-integrity:
   generated:
-    body: 331ed81f2129e110
+    body: 75edf90cce397cce
   verified:
     by: human:spencer
     at: 2026-12-07T19:19:28Z
@@ -101,13 +104,13 @@ Stdout stays the JSON-RPC wire in the MCP server and the framed wire in the lang
 
 okfit redacts the error detail a failed span or a logged cause carries, and nothing else the exporter records. What follows is what leaves the machine.
 
-**A span that fails.** Effect's exporter records the error's message in the span's status and adds an `exception` event with the message and a stack trace, for okfit's own spans and the kit's. Each entry point wraps its finished telemetry layer in the kit's `TelemetryRedaction.layer` with the default redactor, so the exporter reads the error's tag in their place. The status message is the tag (`ConfigMalformedError`), the `exception` event's type and message are the tag, its stack trace is the one line `ConfigMalformedError: ConfigMalformedError`, and the cause chain is dropped. A span that succeeds, one only interrupted, the span names, parents, attributes and sampling are untouched. `error.type` beside the status is the same tag or class name. The CLI suite pins this for a run that fails on a malformed config: the `Okfit.run` status message and the `exception` event hold the tag and no path, nothing the collector received holds the config file's path, and the CLI's own stderr still names the file.[^cli-e2e] The MCP server and the language server wrap the same way in their own `telemetry.ts`; no server test forces a failing span.
+**A span that fails.** Effect's exporter records the error's message in the span's status and adds an `exception` event with the message and a stack trace, for okfit's own spans and the kit's. Each entry point wraps its finished telemetry layer in the kit's `TelemetryRedaction.layer` with the default redactor, so the exporter reads the error's tag in their place. The status message is the tag (`ConfigMalformedError`), the `exception` event's type and message are the tag, its stack trace is the one line `ConfigMalformedError: ConfigMalformedError`, and the cause chain is dropped. A span that succeeds, one only interrupted, the span names, parents, attributes and sampling are untouched. `error.type` beside the status is the same tag or class name. The CLI suite pins this for a run that fails on a malformed config: the status message and the `exception` event of the CLI's run span and of `Okfit.run` hold the tag and no path, nothing the collector received holds the config file's path, and the CLI's own stderr still names the file.[^cli-e2e] The MCP server and the language server wrap the same way in their own `telemetry.ts`. A unit test of each builds that exported layer against a loopback collector, fails a span whose message holds a path, and asserts the collector received the tag and not the path; neither server's e2e suite forces a failing span.[^mcp-redaction][^lsp-logger]
 
 The redaction rewrites causes, not the text of a log line: an error message that okfit or a library puts into a log message still exports with `OTEL_LOGS_EXPORTER=otlp`. A custom redactor sees the name, the message, the full stack and the original value, and if it throws only the name is exported; okfit uses none.
 
 **Logs.** With `OTEL_LOGS_EXPORTER=otlp`, okfit's own log lines are exported, and some of them name paths. The OTLP logger gets the redacted cause of a logged failure, and the CLI hands it one line built from the redacted cause (`[FAIL] ConfigMalformedError`, no span trail) in place of its failure report, while its stderr is the same bytes as an unredacted run. A log line's own message is not rewritten, so a line that puts an error's message in its text still exports it. The language server's warnings name bundle roots and workspace folders. The MCP server's error line the probe produced named a config path. A probe saw each of these arrive at a loopback collector as a log record. The language-server suite pins that the startup line arrives as a log record while stdout stays frames; on stderr that line prints the same with the server's logger beneath the exporter or without it, so the suite does not tell the two apart.[^lsp-e2e]
 
-Effect's default logger set includes a tracer logger, which turns a log line written inside a live span into a span event carrying the message. The CLI and the MCP server run on that default set. The language server's own logger sits beneath its exporter, so its set is that logger and the OTLP one, with no tracer logger, and a test holds that set.[^lsp-logger] In the probes no log line was written inside a live span, so none became a span event.
+Effect's default logger set includes a tracer logger, which turns a log line written inside a live span into a span event carrying the message. The CLI and the MCP server run on that default set. The language server hands its own logger to `ProcessTelemetry.make` as `loggers`, which installs it beneath its exporter, so its set is that logger and the OTLP one, with no tracer logger, and a test holds that set. The redaction wraps only the loggers its layer adds, so the server's logger is in the set as it was handed over and its stderr line keeps the full cause; the test holds that too.[^lsp-logger] In the probes no log line was written inside a live span, so none became a span event.
 
 **Attributes.** The values of okfit's own attributes are counts, ids and the bundle name. `okfit.bundle.name` is the bundle's declared name, or the bundle directory's basename when the project's own bundle declares none, so a directory name can identify a project. On runs that succeed, the MCP suite asserts no document text and no project path appears on okfit's own spans or core's request spans, status and events included, and the language-server suite asserts no document text, document URI, workspace folder name or path appears on okfit's own spans, status and events included.[^mcp-e2e][^lsp-e2e] The tool-argument check is on core's request-span keys, which the MCP suite holds to an allowlist. The CLI has no such test, and apart from the bundle name, config text and environment values are kept off attributes by construction only.
 
@@ -133,7 +136,9 @@ okfit's spans are named `Module.operation`, for example `Validate.run`. The plug
 
 The attribute keys on okfit's own spans match `^okfit(\.[a-z][a-z0-9_]*)+$`, for example `okfit.bundle.name` and `okfit.documents.count`. The MCP and language-server e2e suites assert this for every okfit span they receive, and allow no semantic-convention key on them.[^mcp-e2e][^lsp-e2e] The CLI has no such test.
 
-`error.type` is set on the CLI's run span, `Okfit.run`, only. A run that fails records it, and a run that exits `1` on findings records none; the CLI suite pins `ConfigMalformedError` for a malformed config.[^cli-e2e] Its value is the tag of a tagged error, the name of an error class or `UnknownError`, never a message.
+The CLI's trace has one root, `effected.cli_kit.CliRuntime.main`, which the kit's `CliRuntime.main` opens around the whole run, and `Okfit.run` is its child. The kit's span name is not an okfit name and the span-name rule does not apply to it.[^cli-e2e]
+
+`error.type` is set on that root span only, by the kit. A run that fails records it, and a run that exits `1` on findings records none, as does a bare `--help`; the CLI suite pins `ConfigMalformedError` for a malformed config, and that `Okfit.run` sets none of its own.[^cli-e2e] Its value is the tag of a tagged error, else the name of an error class, else `_OTHER`, never a message.
 
 **The engine's spans.** The engine's step queue, `BundleSession` and config decoding emit these. Each key matches the attribute rule above, and each value is a count, a tier or a role: the engine records no path, text or name.[^engine-spans-test][^engine-decode-test]
 
@@ -162,24 +167,25 @@ Delivery can delay exit. The exporter's finalizer drains for up to its shutdown 
 - Spans the kit's libraries emit are named `effected.*`. They are not okfit's. The kit's rule is that a span attribute records no filesystem location, so the git spans carry no repository path and can carry a ref (`effected.git.ref`) and a repository-relative file path (`effected.git.path`).
 - Effect core's MCP request spans carry the protocol, transport, method, tool name and request id. They carry no arguments and no results.[^mcp-e2e]
 - The language server has no per-request span, so its roots are the workspace resolves, one `Engine.dispatch` per session built (the pin) and each `BundleSession.revalidate`, with the engine's other spans nested under a revalidate.[^session-spans-test][^lsp-e2e]
-- A defect report's `in:` trail names okfit's spans, for example `in: Okfit.run > Validate.run`.
+- A defect report's `in:` trail names okfit's spans, for example `in: Okfit.run > Validate.run`. The kit's run span is not in it.
 - The VS Code extension bundles the language server. A VS Code window whose environment sets `OTEL_*` exports.
 - `OTEL_SDK_DISABLED` spelled `1`, `yes` or `on` loads the telemetry module: `telemetryRequested` is true for them.[^engine-telemetry-test] Effect's exporter reads those spellings as disabled and exports nothing, which is the exporter's reading of the variable and no okfit test pins it. Only `true`, in any case and ignoring surrounding whitespace, keeps the module from loading.
 
 ## Where it lives
 
 - `packages/cli/src/telemetry.ts`, `packages/mcp/src/telemetry.ts` and `packages/lsp/src/telemetry.ts`: the only files that import `effect/observability`. Each `bin` loads its file with a dynamic import, never a static one. The boundary tests in each package pin both rules.
-- The MCP and language-server `telemetry.ts` files are deliberately alike: each is its package's only importer of `effect/observability`. The language server's also provides its own logger beneath the exporter.
+- The MCP and language-server `telemetry.ts` files are deliberately alike: each is its package's only importer of `effect/observability`. The language server's also hands its own logger to `ProcessTelemetry.make` as `loggers`. The CLI's `main.ts` passes `CliRuntime.main` an effect that yields its `telemetry.ts` layer or nothing, so the dynamic import runs only where the layer is built.
 - `telemetryRequested` in `@okfit/engine`, and `telemetryOffLine`.[^engine-telemetry][^engine-telemetry-off]
 - `RunOptions.bundleName` in `@okfit/engine`, recorded on the `Validate.run` span.
 - The engine's spans: `dispatch` in `packages/engine/src/engine/Engine.ts`, `bundleStep.ts`, the decode in `configFiles.ts` and `BundleSession.revalidate` in `packages/engine/src/session/BundleSession.ts`.
-- What the tests pin, exactly. Delivery, the not-loaded rule, the service name and version, and the malformed-variable line are pinned by all three e2e suites. The clean wire is pinned for the two servers, and the CLI test compares stdout and the exit code. The attribute rule and the privacy of okfit's spans on success paths are pinned for the MCP server and the language server only. What a failed span carries is pinned for the CLI only. The language server's logger set is pinned by its own test. The span-name rule is pinned by the plugin's scan.
+- What the tests pin, exactly. Delivery, the not-loaded rule, the service name and version, and the malformed-variable line are pinned by all three e2e suites. The clean wire is pinned for the two servers, and the CLI test compares stdout and the exit code. The attribute rule and the privacy of okfit's spans on success paths are pinned for the MCP server and the language server only. What a failed span carries is pinned in the CLI e2e suite, and for the other two bins by one unit test each that builds the exported layer. The language server's logger set is pinned by its own test. The span-name rule is pinned by the plugin's scan.
 
 [^engine-telemetry]: `packages/engine/src/telemetry.ts`
 [^engine-telemetry-off]: `packages/engine/src/telemetryOff.ts`
 [^engine-telemetry-test]: `packages/engine/__test__/telemetry.test.ts`
 [^engine-telemetry-off-test]: `packages/engine/__test__/telemetryOff.test.ts`
 [^lsp-logger]: `packages/lsp/__test__/telemetryLogger.test.ts`
+[^mcp-redaction]: `packages/mcp/__test__/telemetryRedaction.test.ts`
 [^span-names]: `packages/plugin/__test__/spanNames.test.ts`
 [^cli-e2e]: `packages/cli/__test__/e2e/telemetry.e2e.test.ts`
 [^mcp-e2e]: `packages/mcp/__test__/e2e/telemetry.e2e.test.ts`

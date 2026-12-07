@@ -112,9 +112,9 @@ export const main = (options: MainOptions = {}): Promise<void> =>
 				// program, so no log line reaches stdout, the JSON-RPC wire. Telemetry
 				// is built right after the logger and before every layer that emits
 				// spans. Its exporter is built on a runtime of its own, so the logger
-				// installed here does not reach it: `telemetry.ts` provides the same
-				// `serverLogger` beneath the exporter, and the OTLP logger merges with
-				// that one. This provide is the logger of a server that exports nothing.
+				// installed here does not reach it: `telemetry.ts` hands the same loggers
+				// to `ProcessTelemetry.make` as `loggers`, and the OTLP logger merges with
+				// those. This provide is the logger of a server that exports nothing.
 				Effect.provide(
 					Layer.mergeAll(Git.layer, GitHistory.layer).pipe(
 						Layer.provideMerge(OkfitPlatform),

@@ -40,6 +40,9 @@ const PACKAGE_VERSION = (
 /** The exporter's periodic flush, ten minutes: far beyond any test, so the exit-time flush is the one under test. */
 const TEN_MINUTES_MS = "600000";
 
+/** The span `CliRuntime.main` opens around the whole run: the root of every trace the CLI exports. */
+const RUN_SPAN = "effected.cli_kit.CliRuntime.main";
+
 /** A fixed clock, so two runs of the same bundle print the same bytes. */
 const FIXED_NOW = "2026-09-05T00:00:00Z";
 
@@ -85,6 +88,7 @@ describe("okfit telemetry export", () => {
 				assert.isAbove(traces.length, 0, `no POST to /v1/traces; saw [${collector.requests.map((r) => r.path)}]`);
 				const spans = collectedSpans(collector.requests);
 				const names = spans.map((span) => span.name);
+				assert.include(names, RUN_SPAN);
 				assert.include(names, "Okfit.run");
 				assert.include(names, "Validate.run");
 				// `validate` runs on the engine: its events and bundle steps are spans, and the set run's span is gone.
@@ -93,6 +97,15 @@ describe("okfit telemetry export", () => {
 				assert.notInclude(names, "Validate.runSet");
 				assert.deepStrictEqual([...new Set(spans.map((span) => span.serviceName))], ["okfit"]);
 				assert.deepStrictEqual([...new Set(spans.map((span) => span.serviceVersion))], [PACKAGE_VERSION]);
+				// The kit's run span is the one root, and the application's own root, `Okfit.run`, is its child.
+				const roots = spans.filter((span) => span.parentSpanId === undefined);
+				assert.deepStrictEqual(
+					roots.map((span) => span.name),
+					[RUN_SPAN],
+				);
+				const run = spans.find((span) => span.name === "Okfit.run");
+				assert.isDefined(run?.parentSpanId);
+				assert.strictEqual(run?.parentSpanId, roots[0]?.spanId);
 			}),
 		),
 	);
@@ -190,12 +203,15 @@ describe("okfit telemetry export", () => {
 					findingsSpans.map((span) => span.name),
 					"Validate.run",
 				);
-				// Findings are a result, not a failure: `Okfit.run` ends without an error status or an `error.type`.
-				const findingsRun = findingsSpans.find((span) => span.name === "Okfit.run");
-				assert.deepStrictEqual(findingsRun && [findingsRun.statusCode, "error.type" in findingsRun.attributes], [
-					0,
-					false,
-				]);
+				// Findings are a result, not a failure: the run span and `Okfit.run` end without an error status or an
+				// `error.type`, though the exit code is 1.
+				for (const name of [RUN_SPAN, "Okfit.run"]) {
+					const findingsRun = findingsSpans.find((span) => span.name === name);
+					assert.deepStrictEqual(findingsRun && [findingsRun.statusCode, "error.type" in findingsRun.attributes], [
+						0,
+						false,
+					]);
+				}
 
 				// Exit 3: a config that does not parse.
 				const malformed = yield* Effect.promise(async (): Promise<Sandbox> => {
@@ -211,12 +227,16 @@ describe("okfit telemetry export", () => {
 				assert.strictEqual(broken.exitCode, 3);
 				const delivered = collectedSpans(collector.requests).slice(before);
 				assert.isAbove(delivered.length, 0, "the failing run delivered no span");
-				// The whole run is one `Okfit.run` span: a typed failure ends it as an error and names the error.
-				const brokenRun = delivered.find((span) => span.name === "Okfit.run");
-				assert.deepStrictEqual(brokenRun && [brokenRun.statusCode, brokenRun.attributes["error.type"]], [
+				// A typed failure ends the kit's run span as an error and names the error; `Okfit.run`, its child, ends as an
+				// error too and sets no `error.type` of its own.
+				const brokenMain = delivered.find((span) => span.name === RUN_SPAN);
+				assert.deepStrictEqual(brokenMain && [brokenMain.statusCode, brokenMain.attributes["error.type"]], [
 					2,
 					"ConfigMalformedError",
 				]);
+				const brokenRun = delivered.find((span) => span.name === "Okfit.run");
+				assert.deepStrictEqual(brokenRun && [brokenRun.statusCode, "error.type" in brokenRun.attributes], [2, false]);
+				assert.strictEqual(brokenRun?.parentSpanId, brokenMain?.spanId);
 			}),
 		),
 	);
@@ -245,10 +265,17 @@ describe("okfit telemetry export", () => {
 				// Control: the program's own stderr keeps the full message, so the path is there to be redacted.
 				assert.include(broken.stderr, configPath);
 
-				const run = collectedSpans(collector.requests).find((span) => span.name === "Okfit.run");
+				const spans = collectedSpans(collector.requests);
+				// The kit's run span carries `error.type`, the name of the error, and is the parent of `Okfit.run`.
+				const main = spans.find((span) => span.name === RUN_SPAN);
+				assert.strictEqual(main?.attributes["error.type"], "ConfigMalformedError");
+				assert.strictEqual(main?.statusMessage, "ConfigMalformedError");
+				const mainException = main?.events.find((event) => event.name === "exception");
+				assert.strictEqual(mainException?.attributes["exception.message"], "ConfigMalformedError");
+				const run = spans.find((span) => span.name === "Okfit.run");
 				assert.isDefined(run);
-				// `error.type` is the name of the error; the status message is the tag too, and no path.
-				assert.strictEqual(run?.attributes["error.type"], "ConfigMalformedError");
+				assert.strictEqual(run?.parentSpanId, main?.spanId);
+				// The status message is the tag too, and no path.
 				assert.strictEqual(run?.statusMessage, "ConfigMalformedError");
 				const exception = run?.events.find((event) => event.name === "exception");
 				assert.isDefined(exception);

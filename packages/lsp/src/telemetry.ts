@@ -16,7 +16,7 @@ import { telemetryOffLine } from "@okfit/engine";
 import { Cause, Console, Layer } from "effect";
 import { FetchHttpClient } from "effect/http";
 import { Otlp, OtlpExporter, OtlpSerialization } from "effect/observability";
-import { serverLogger } from "./internal/serverLogger.js";
+import { serverLoggers } from "./internal/serverLogger.js";
 import { LSP_VERSION } from "./version.js";
 
 /** The exporter as core builds it: it reads the `OTEL_*` variables through `Config` and dies on a value it cannot read. */
@@ -49,27 +49,27 @@ const exporterOrOff = exporter.pipe(
  * points read.
  *
  * @remarks
- * The server's own logger is provided beneath the exporter. `ProcessTelemetry` builds this layer on a runtime of its
- * own, whose logger set starts as Effect's default (the default logger and the tracer logger), and the OTLP logger
- * merges with the set it finds: without `serverLogger` here, exporting logs would swap the server's logger for that
- * default set.
- *
- * The kit's `TelemetryRedaction.layer` wraps the exporter and the trace level but not `serverLogger`: it rewrites the
- * loggers its own layer adds, so wrapping the server's logger too would redact the server's stderr. A failed span
- * exports the error's tag where it would export the message and the stack trace, and the OTLP logger gets the
- * redacted cause.
+ * The kit's `TelemetryRedaction.layer` wraps the exporter and the trace level: a failed span exports the error's tag
+ * where it would export the message and the stack trace, and the OTLP logger gets the redacted cause. It rewrites the
+ * loggers its own layer adds and no others, so the server's own logger, handed to `ProcessTelemetry.make` as `loggers`
+ * below, stays outside the wrap and its stderr line keeps the full cause.
  */
-const layer = TelemetryRedaction.layer(
-	Layer.mergeAll(exporterOrOff, TraceLevel.layerFromEnv("OKFIT_TRACE_LEVEL")),
-).pipe(Layer.provideMerge(serverLogger));
+const layer = TelemetryRedaction.layer(Layer.mergeAll(exporterOrOff, TraceLevel.layerFromEnv("OKFIT_TRACE_LEVEL")));
 
 /**
  * The program's `layer` (provided beneath every layer that emits spans) and the `beforeExit` hook (handed to
  * `guard.useBeforeExit`). Bound once, at module level: a second build of `layer` dies.
+ *
+ * @remarks
+ * `ProcessTelemetry` builds `layer` on a runtime of its own, whose logger set starts as Effect's default (the default
+ * logger and the tracer logger), and the OTLP logger merges with the set it finds: without `loggers`, exporting logs
+ * would swap the server's logger for that default set. With `serverLoggers` installed beneath the layer, the set is
+ * the server's logger and the OTLP one.
  *
  * @public
  */
 export const telemetry = ProcessTelemetry.make({
 	layer,
 	flush: OtlpExporter.Flusher.use((flusher) => flusher.flush),
+	loggers: serverLoggers,
 });

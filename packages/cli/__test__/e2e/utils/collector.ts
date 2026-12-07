@@ -24,6 +24,9 @@ export interface Collector {
 /** A span as the OTLP/JSON traces payload carries it, reduced to what the tests assert on. */
 export interface CollectedSpan {
 	readonly name: string;
+	/** The span's own id, and its parent's: `undefined` for a root span (the payload omits it or leaves it empty). */
+	readonly spanId: string | undefined;
+	readonly parentSpanId: string | undefined;
 	readonly serviceName: string | undefined;
 	readonly serviceVersion: string | undefined;
 	/** Every attribute, its value as the OTLP value object's one populated field. */
@@ -97,6 +100,8 @@ interface OtlpTraces {
 		readonly scopeSpans?: ReadonlyArray<{
 			readonly spans?: ReadonlyArray<{
 				readonly name: string;
+				readonly spanId?: string;
+				readonly parentSpanId?: string;
 				readonly attributes?: ReadonlyArray<OtlpAttribute>;
 				readonly status?: { readonly code?: number; readonly message?: string };
 				readonly events?: ReadonlyArray<{ readonly name: string; readonly attributes?: ReadonlyArray<OtlpAttribute> }>;
@@ -129,6 +134,8 @@ export const collectedSpans = (requests: ReadonlyArray<CollectedRequest>): Reado
 			(scopeSpan.spans ?? []).map(
 				(span): CollectedSpan => ({
 					name: span.name,
+					spanId: span.spanId === "" ? undefined : span.spanId,
+					parentSpanId: span.parentSpanId === "" ? undefined : span.parentSpanId,
 					serviceName,
 					serviceVersion,
 					attributes: Object.fromEntries((span.attributes ?? []).map((a) => [a.key, attributeValue(a.value)])),

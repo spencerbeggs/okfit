@@ -13,7 +13,7 @@
 * The service name is `okfit` and the service version is the CLI's own version.
 * Spans are delivered when the run ends, including a run that exits `1` on findings or `3` on a failure.
 * `OKFIT_TRACE_LEVEL` sets the trace level.
-* A failed run's top span, `Okfit.run`, records `error.type`, the name of the error. The span's status holds the error's tag, see below.
+* A failed run's top span, `effected.cli_kit.CliRuntime.main`, which the kit opens around the whole run and which parents `Okfit.run`, records `error.type`, the error's tag or class name. The span's status holds the error's tag, see below.
 
 ### What does not change
 
