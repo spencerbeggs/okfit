@@ -330,3 +330,4 @@ Tests live in `__test__/`, never in `src/`; see `__test__/CLAUDE.md`.
   `operation === "confine"` or a hand-matched `PermissionDenied`: a missing root is a "confine"
   failure that is no refusal, and `update` reports a refused lock path as `operation: "lock"`.
 - Commits are conventional, DCO signed, and never on `main`.
+- Telemetry: `okf/interfaces/telemetry.md` is the contract for OTLP export at the three entry points.

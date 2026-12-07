@@ -272,4 +272,4 @@ export const resolveProjectConfig = (
 				? yield* readLocalConfigFile(projectFilePath)
 				: Option.none();
 		return yield* resolveProjectConfigFrom(input, file, local);
-	});
+	}).pipe(Effect.withSpan("ProjectConfig.resolve"));

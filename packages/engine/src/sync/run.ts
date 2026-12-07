@@ -187,7 +187,7 @@ export const planSync: (
 	SyncPlan,
 	BundleLoadError | GeneratedAtError,
 	Git | GitHistory | FileSystem.FileSystem | Path.Path | Digest.Digest
-> = Effect.fn("okfit/sync/planSync")(
+> = Effect.fn("Sync.planSync")(
 	function* (options: SyncOptions) {
 		const bundle: LoadedBundle = yield* Bundle.load({ root: options.bundleRoot });
 
@@ -450,7 +450,7 @@ export const planSync: (
  *
  * @public
  */
-export const applySyncPlan = Effect.fn("okfit/sync/applySyncPlan")(function* (plan: SyncPlan) {
+export const applySyncPlan = Effect.fn("Sync.applySyncPlan")(function* (plan: SyncPlan) {
 	yield* guardWrite(plan.entry, false);
 	const fs = yield* FileSystem.FileSystem;
 	const changed: Array<string> = [];
@@ -478,7 +478,7 @@ export const runSync: (
 	SyncResult,
 	BundleLoadError | GeneratedAtError | SyncPlanStaleError | BundleReadOnlyError,
 	Git | GitHistory | FileSystem.FileSystem | Path.Path | Digest.Digest
-> = Effect.fn("okfit/sync/runSync")(function* (options: SyncOptions) {
+> = Effect.fn("Sync.runSync")(function* (options: SyncOptions) {
 	yield* guardWrite(options.entry, options.dryRun);
 	const plan = yield* planSync(options);
 	if (options.dryRun) return { ...plan.result, dryRun: true } satisfies SyncResult;

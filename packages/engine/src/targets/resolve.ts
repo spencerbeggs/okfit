@@ -45,7 +45,7 @@ const inside = (path: Path.Path, root: string, absolute: string): string | undef
 	return relative === "" ? undefined : relative;
 };
 
-const resolve = Effect.fn("okfit/targets/resolve")(function* (
+const resolve = Effect.fn("Targets.resolve")(function* (
 	args: ReadonlyArray<string>,
 	bundle: LoadedBundle,
 	cwd: string,

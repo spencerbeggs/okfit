@@ -25,7 +25,7 @@ export interface RerecordedBody {
  *
  * @internal
  */
-export const rerecordBodyDigest = Effect.fn("okfit/edits/rerecordBodyDigest")(function* (input: {
+export const rerecordBodyDigest = Effect.fn("Edits.rerecordBodyDigest")(function* (input: {
 	readonly recorded: string | undefined;
 	readonly before: string;
 	readonly after: string;

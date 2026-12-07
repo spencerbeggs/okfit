@@ -118,7 +118,7 @@ export interface LocateIntegrityOptions {
  *
  * @internal
  */
-export const locateIntegrity = Effect.fn("okfit/verify/locateIntegrity")(function* (
+export const locateIntegrity = Effect.fn("Verify.locateIntegrity")(function* (
 	source: string,
 	options?: LocateIntegrityOptions,
 ): Generator<
@@ -401,7 +401,7 @@ export type LegacyBodyLocated =
  *
  * @internal
  */
-export const locateLegacyBodySha256 = Effect.fn("okfit/verify/locateLegacyBodySha256")(function* (
+export const locateLegacyBodySha256 = Effect.fn("Verify.locateLegacyBodySha256")(function* (
 	source: string,
 ): Generator<
 	Effect.Effect<YamlDocument, YamlParseError> | Effect.Effect<ParsedTopLevelMapping, YamlParseError>,

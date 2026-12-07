@@ -22,7 +22,7 @@ import { unstagedPaths } from "./unstaged.js";
  *
  * @internal
  */
-export const committedView = Effect.fn("okfit/sync/committedView")(function* (
+export const committedView = Effect.fn("Sync.committedView")(function* (
 	bundle: LoadedBundle,
 	repoRoot: string,
 	rels: ReadonlyMap<ConceptId, string>,

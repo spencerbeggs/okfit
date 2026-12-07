@@ -49,13 +49,27 @@ export const main = (options: MainOptions = {}): Promise<void> =>
 		load: async () => {
 			// No static imports of the server graph above this line.
 			const NodeRuntime = await import("@effect/platform-node/NodeRuntime");
-			const { OkfitPlatform } = await import("@okfit/engine");
+			const { OkfitPlatform, telemetryRequested } = await import("@okfit/engine");
 			const { Layer } = await import("effect");
 			const { resolveMcpProjectRoot } = await import("./internal/projectRoot.js");
 			const { ServerLayer } = await import("./server.js");
 
 			const projectRoot = resolveMcpProjectRoot(process.env, process.cwd());
 			const layer = ServerLayer(projectRoot, options).pipe(Layer.provide(OkfitPlatform));
-			return { layer, runMain: NodeRuntime.runMain };
+			// Export spans over OTLP only when the standard `OTEL_*` variables ask for it. The exporter module
+			// is loaded by a dynamic import, so a server that asks for nothing never loads it (`boundaries.test.ts`
+			// holds that `./telemetry.js` is imported nowhere else, and an e2e that the built server loads it only
+			// with an endpoint).
+			if (!telemetryRequested(process.env)) {
+				return { layer, runMain: NodeRuntime.runMain };
+			}
+			const { telemetry } = await import("./telemetry.js");
+			// Telemetry goes beneath the server, so every handler fiber sees the tracer; `beforeExit` flushes the
+			// same exporter when the guard exits.
+			return {
+				layer: layer.pipe(Layer.provide(telemetry.layer)),
+				runMain: NodeRuntime.runMain,
+				beforeExit: telemetry.beforeExit,
+			};
 		},
 	});

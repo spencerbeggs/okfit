@@ -10,6 +10,7 @@ import { Workspaces } from "@effected/workspaces";
 import type { PackedInstallOptions } from "@effected/workspaces/testing";
 import { PackedInstall } from "@effected/workspaces/testing";
 import { Duration, Effect, Layer } from "effect";
+import { withoutTelemetryEnv } from "./utils/env.js";
 
 const ROOT = resolve(import.meta.dirname, "..", "..", "..", "..");
 
@@ -31,7 +32,7 @@ const RUN: PackedInstallOptions = {
 	// The kit supports npm, pnpm and bun (it dropped yarn in @effected/workspaces 0.48); CI provisions all three (root devEngines).
 	managers: ["npm", "pnpm", "bun"],
 	bins: ["okfit-mcp"],
-	env: { ...process.env, FORCE_COLOR: "0", NO_COLOR: "1" },
+	env: { ...withoutTelemetryEnv(process.env), FORCE_COLOR: "0", NO_COLOR: "1" },
 	// A missing manager fails in CI; locally any one that is installed is enough.
 	require: process.env.CI ? "all" : "any",
 	installTimeout: "3 minutes",

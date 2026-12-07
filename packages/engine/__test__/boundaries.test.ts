@@ -200,3 +200,28 @@ describe("@okfit/engine boundaries", () => {
 		assert.strictEqual(flagged('export * from "./factsheet.js";'), 0);
 	});
 });
+
+describe("@okfit/engine telemetry boundary", () => {
+	// A library never installs an exporter: the front end that starts the process does (`@okfit/cli`'s `telemetry.ts`).
+	const NO_EXPORTER = [{ forbidImports: ["effect/observability"] }];
+
+	it.effect("no file under src/ imports effect/observability", () =>
+		Effect.gen(function* () {
+			const scan = yield* SourceBoundary.scan({ root: SRC_ROOT, rules: NO_EXPORTER });
+			assert.isAbove(scan.files.length, 0);
+			assert.deepStrictEqual(scan.violations, []);
+		}).pipe(Effect.provide(NodeServices.layer)),
+	);
+
+	it("the exporter rule flags the module and its subpaths, and spares the rest of effect", () => {
+		for (const source of [
+			'import { Otlp } from "effect/observability";',
+			'import * as Otlp from "effect/observability/Otlp";',
+			'const m = await import("effect/observability");',
+		]) {
+			assert.isAbove(SourceBoundary.check("a.ts", source, NO_EXPORTER).length, 0, source);
+		}
+		assert.lengthOf(SourceBoundary.check("a.ts", 'import { Effect } from "effect";', NO_EXPORTER), 0);
+		assert.lengthOf(SourceBoundary.check("a.ts", 'import { Atom } from "effect/reactivity";', NO_EXPORTER), 0);
+	});
+});

@@ -58,10 +58,7 @@ const CHUNK = 64 * 1024;
  *
  * @public
  */
-export const readConfinedBytes = Effect.fn("okfit/ConfinedRead/readConfinedBytes")(function* (
-	root: string,
-	target: string,
-) {
+export const readConfinedBytes = Effect.fn("ConfinedRead.readConfinedBytes")(function* (root: string, target: string) {
 	const fs = yield* FileSystem.FileSystem;
 	const refuse = (reason: ConfinementError["reason"]) => new ConfinementError({ root, path: target, reason });
 	return yield* Effect.scoped(
@@ -117,7 +114,7 @@ export const readConfinedBytes = Effect.fn("okfit/ConfinedRead/readConfinedBytes
  *
  * @public
  */
-export const readConfinedString = Effect.fn("okfit/ConfinedRead/readConfinedString")(function* (
+export const readConfinedString = Effect.fn("ConfinedRead.readConfinedString")(function* (
 	root: string,
 	target: string,
 ) {

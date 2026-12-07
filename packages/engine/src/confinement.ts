@@ -15,7 +15,7 @@ import { Effect, Path } from "effect";
  *
  * @public
  */
-export const escapesRoot = Effect.fn("okfit/confinement/escapesRoot")(function* (root: string, relative: string) {
+export const escapesRoot = Effect.fn("Confinement.escapesRoot")(function* (root: string, relative: string) {
 	const path = yield* Path.Path;
 	return yield* confineReal(root, path.join(root, relative)).pipe(
 		Effect.match({ onFailure: () => true, onSuccess: () => false }),
@@ -30,10 +30,7 @@ export const escapesRoot = Effect.fn("okfit/confinement/escapesRoot")(function* 
  *
  * @public
  */
-export const escapesBundle = Effect.fn("okfit/confinement/escapesBundle")(function* (
-	bundle: LoadedBundle,
-	relative: string,
-) {
+export const escapesBundle = Effect.fn("Confinement.escapesBundle")(function* (bundle: LoadedBundle, relative: string) {
 	if (bundle.diagnostics.some((entry) => entry.code === "symlink-escape" && entry.file === relative)) return true;
 	return yield* escapesRoot(bundle.root, relative);
 });
@@ -72,7 +69,7 @@ export type LinkClassification =
  *
  * @public
  */
-export const classifyLink = Effect.fn("okfit/confinement/classifyLink")(function* (root: string, file: string) {
+export const classifyLink = Effect.fn("Confinement.classifyLink")(function* (root: string, file: string) {
 	const path = yield* Path.Path;
 	const absolute = path.join(root, file);
 	const confinement = yield* AtomicFile.checkConfined(absolute, { confineTo: root });

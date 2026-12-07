@@ -9,10 +9,10 @@ tags:
   - architecture
 generated:
   by: okfit/claude-code
-  at: 2026-12-07T18:04:34Z
+  at: 2026-12-07T18:33:58Z
 x-okfit-integrity:
   generated:
-    body: d3884ce15da4c876
+    body: eacd0bea1bad5dd2
   verified:
     by: human:spencer
     at: 2026-12-07T17:43:23Z
@@ -927,3 +927,5 @@ front end's own boundary test carries, because this package is a library
 both a CLI and an MCP server import: a `process` read here would bake a
 runtime environment read into whichever front end imports it first
 (`packages/engine/CLAUDE.md`).
+
+Telemetry: the engine's part of OTLP export follows [Telemetry export at the three entry points](../interfaces/telemetry.md).
