@@ -9,10 +9,10 @@ tags:
   - architecture
 generated:
   by: okfit/claude-code
-  at: 2026-12-07T17:37:25Z
+  at: 2026-12-07T17:52:59Z
 x-okfit-integrity:
   generated:
-    body: a783dd096153d278
+    body: 7e8d8a87c831e693
   verified:
     by: human:spencer
     at: 2026-12-07T17:43:23Z
@@ -803,6 +803,12 @@ reference; a pinned bundle is never prepared. Then:
   declares none loads afresh when it later gains a reference. A kept context's
   snapshot of the set stays as old as the bundle's last `full`-tier event or
   first load.
+
+The event that adds a folder runs the set step too, on its own tier, even when
+it validates nothing: it publishes the folder's own findings, and the
+tracked-local-config check is among them only on the `full` tier. A front end
+adds a folder on the run's tier (the CLI does so in issue 593), so those
+findings are the ones a `full` run reports.
 
 A set that fails to load fails the bundles to validate with it. On the `full`
 tier that is every one of them. On the `edit` tier it is only those that needed

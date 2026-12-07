@@ -115,10 +115,12 @@ src/
     bundleStep.ts           -- bundleStep, StepResult: one bundle's validation over the overlay file system
     setStep.ts              -- makeSetSteps: the set step (once per folder per event), reference contexts,
                                 refused checkouts, setRun
-    configFiles.ts          -- makeConfigFiles: the commit rule over config files (accepted or rejected whole; a
-                                resolution stages, stagedActions are applied in the apply turn), Rejection, SourceState, ConfigDelta
+    configFiles.ts          -- makeConfigFiles, stagedActions: the commit rule over config files (accepted or rejected whole).
+                                `stage` reads a file and records nothing; the ConfigActions its Fate yields are applied in the
+                                apply turn. Staged, Fate, ConfigAction, Rejection, SourceState, ConfigDelta
     folders.ts              -- makeFolders: which folders are known, what each resolves to, the roots they reach
-    resolveFolder.ts        -- resolveFolder: one folder's resolution from last good config values, as a plan
+    resolveFolder.ts        -- resolveFolder: one folder's resolution from last good config values, as a plan of ConfigActions
+                                that records nothing until the resolution's outcome is known
     render.ts               -- renderDiagnostics, rejectionDiagnostics (a rejection's text is untrusted)
     same.ts                 -- sameOption, identical: the equality a source uses
   facts/                    -- the fact graph (FactGraph.ts, snapshot.ts, errors.ts): internal, not in the barrel; the only

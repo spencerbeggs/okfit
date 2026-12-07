@@ -9,7 +9,9 @@ The root `vitest.config.ts` lists this package as a Vitest project. Tests live h
 __test__/
   config/              # config/anchor.ts, config/layer.ts, config/resolve.ts
   context/             # context/run.ts
-  engine/              # engine/{configFiles,bundleLayer,folders,folderValidate,render}.test.ts;
+  engine/              # engine/{configFiles,bundleLayer,folders,folderStaging,folderValidate,render}.test.ts
+                        # (folderStaging.test.ts: a resolution stages its config reads and records them only once its outcome
+                        # is known);
                         # engine/parity.int.test.ts pins the engine's validate report to runSet's
   external/            # external/ExternalReferences.ts
   facts/               # facts/{FactGraph,cycleRecovery,failure,family,loopDetection,loopFailure,loopFuzz,snapshot}.test.ts,
@@ -29,7 +31,9 @@ __test__/
                         # sequence (generated.at lands after the verification; Tasks 2, 5, 7 flip marked lines)
   utils/               # Shared mocks, helpers, and type utilities (platform.ts: TestPlatform =
                         # NodeServices.layer + NodeCrypto.layerDigest, since NodeServices carries no crypto;
-                        # engine.ts, folders.ts, folderValidate.ts and parity.ts build engines and reports)
+                        # engine.ts, folders.ts, folderValidate.ts and parity.ts build engines and reports;
+                        # configFiles.ts: makeReadingFiles, a config-files component whose read stages one file and applies
+                        # it as a resolution would, and watchedVolume, which counts reads of a file)
   fixtures/            # Static test data and fixture files (bundles.ts: the in-memory v0.3, v0.2,
                         # undeclared and one-defect ERROR_PROJECTS seeds; mount with utils/bundle.ts's mountProject;
                         # folders.ts, folderValidate.ts and engine/ hold the folder and set trees;
