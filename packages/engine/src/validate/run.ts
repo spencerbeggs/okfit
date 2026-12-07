@@ -94,6 +94,11 @@ export interface RunOptions {
 	 * the run is exactly what it was before references existed.
 	 */
 	readonly references?: ReferenceContext;
+	/**
+	 * The name this bundle goes by, recorded on the `Validate.run` span (`okfit.bundle.name`). `runSet` passes the entry's
+	 * name; absent, the span carries the config's `[bundle].name`, or no name when it declares none.
+	 */
+	readonly bundleName?: string;
 }
 
 /** @public */
@@ -113,6 +118,10 @@ export interface RunResult {
 	 */
 	readonly legacyKeys: ReadonlyArray<string>;
 }
+
+/** The `Validate.run` span's name attribute: a bundle name is an id, never a path, and a run without one records none. */
+const bundleNameAttribute = (name: string | undefined): Record<string, string> =>
+	name === undefined ? {} : { "okfit.bundle.name": name };
 
 /**
  * Load, validate both tiers, run the profile check, then — UNLESS the
@@ -220,4 +229,15 @@ export const run = (
 					? []
 					: migrationFindings(bundle, options.config, options.target, markdown.sources, markdown.escaped),
 		};
-	});
+	}).pipe(
+		Effect.tap((result) =>
+			Effect.annotateCurrentSpan({
+				"okfit.documents.count": result.bundle.concepts.size,
+				"okfit.diagnostics.count":
+					result.report.conformance.length + result.report.lint.length + result.profileDiagnostics.length,
+			}),
+		),
+		Effect.withSpan("Validate.run", {
+			attributes: bundleNameAttribute(options.bundleName ?? options.config.bundle?.name),
+		}),
+	);

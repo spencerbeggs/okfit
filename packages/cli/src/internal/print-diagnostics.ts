@@ -12,7 +12,7 @@ import { annotationDir, displayRoot, humanDoc, summary } from "../render/human.j
  *
  * @internal
  */
-export const printDiagnostics = Effect.fn("okfit/cli/printDiagnostics")(function* (options: {
+export const printDiagnostics = Effect.fn("Cli.printDiagnostics")(function* (options: {
 	readonly diagnostics: ReadonlyArray<RenderedDiagnostic>;
 	readonly cwd: string;
 	readonly bundleRoot: string;

@@ -192,7 +192,7 @@ const notCurrentRefusal = (
 };
 
 /** Steps 9-14 of runVerify: read, locate (fail closed), splice; no write. */
-const prepareVerify = Effect.fn("okfit/verify/prepareVerify")(function* (
+const prepareVerify = Effect.fn("Verify.prepareVerify")(function* (
 	bundle: LoadedBundle,
 	concept: LoadedConcept,
 	actor: Actor,
@@ -287,7 +287,7 @@ const prepareVerify = Effect.fn("okfit/verify/prepareVerify")(function* (
 });
 
 /** The I4/V-16 atomic write: real path, temp beside it, mode preserved, rename. */
-const writeVerified = Effect.fn("okfit/verify/writeVerified")(function* (absolutePath: string, finalText: string) {
+const writeVerified = Effect.fn("Verify.writeVerified")(function* (absolutePath: string, finalText: string) {
 	yield* AtomicFile.write(absolutePath, finalText).pipe(Effect.mapError((error) => error.cause));
 });
 
@@ -340,7 +340,7 @@ const resolveConcept = (bundle: LoadedBundle, rawId: string) =>
  *
  * @internal
  */
-export const runVerify = Effect.fn("okfit/verify/runVerify")(function* (options: VerifyOptions) {
+export const runVerify = Effect.fn("Verify.runVerify")(function* (options: VerifyOptions) {
 	yield* guardWrite(options.entry, options.dryRun);
 	yield* failIfAtFuture(options.at, options.now);
 	// Step 6 (V-10): Bundle.load only — no validate pass, no single-concept
@@ -409,7 +409,7 @@ export interface DriftInspection {
  *
  * @internal
  */
-export const inspectDrift = Effect.fn("okfit/verify/inspectDrift")(function* (options: {
+export const inspectDrift = Effect.fn("Verify.inspectDrift")(function* (options: {
 	readonly id: string;
 	readonly bundleRoot: string;
 	readonly config: OkfitConfig;
@@ -469,11 +469,7 @@ export interface RevokeResult {
 	readonly dryRun: boolean;
 }
 
-const prepareRevoke = Effect.fn("okfit/verify/prepareRevoke")(function* (
-	bundle: LoadedBundle,
-	rawId: string,
-	actor: string,
-) {
+const prepareRevoke = Effect.fn("Verify.prepareRevoke")(function* (bundle: LoadedBundle, rawId: string, actor: string) {
 	const { id, concept } = yield* resolveConcept(bundle, rawId);
 
 	const path = yield* Path.Path;
@@ -536,7 +532,7 @@ const prepareRevoke = Effect.fn("okfit/verify/prepareRevoke")(function* (
  *
  * @internal
  */
-export const runRevoke = Effect.fn("okfit/verify/runRevoke")(function* (options: RevokeOptions) {
+export const runRevoke = Effect.fn("Verify.runRevoke")(function* (options: RevokeOptions) {
 	yield* guardWrite(options.entry, options.dryRun);
 	const bundle = yield* Bundle.load({ root: options.bundleRoot });
 	const actor = yield* Derivation.verifier({ cwd: options.projectRoot, config: options.config });
@@ -568,7 +564,7 @@ export interface RevokeIdsOptions {
  *
  * @internal
  */
-export const runRevokeIds = Effect.fn("okfit/verify/runRevokeIds")(function* (options: RevokeIdsOptions) {
+export const runRevokeIds = Effect.fn("Verify.runRevokeIds")(function* (options: RevokeIdsOptions) {
 	yield* guardWrite(options.entry, options.dryRun);
 	const bundle = yield* Bundle.load({ root: options.bundleRoot });
 	const actor = yield* Derivation.verifier({ cwd: options.projectRoot, config: options.config });
@@ -594,7 +590,7 @@ export const runRevokeIds = Effect.fn("okfit/verify/runRevokeIds")(function* (op
  *
  * @public
  */
-export const runVerifyBatch = Effect.fn("okfit/verify/runVerifyBatch")(function* (options: VerifyBatchOptions) {
+export const runVerifyBatch = Effect.fn("Verify.runVerifyBatch")(function* (options: VerifyBatchOptions) {
 	yield* guardWrite(options.entry, options.dryRun);
 	yield* failIfAtFuture(options.at, options.now);
 	const bundle = yield* Bundle.load({ root: options.bundleRoot });
@@ -686,7 +682,7 @@ export interface VerifyIdsOptions {
  *
  * @public
  */
-export const runVerifyIds = Effect.fn("okfit/verify/runVerifyIds")(function* (options: VerifyIdsOptions) {
+export const runVerifyIds = Effect.fn("Verify.runVerifyIds")(function* (options: VerifyIdsOptions) {
 	yield* guardWrite(options.entry, options.dryRun);
 	yield* failIfAtFuture(options.at, options.now);
 	const bundle = yield* Bundle.load({ root: options.bundleRoot });
@@ -802,7 +798,7 @@ const absolutePaths = (
  *
  * @public
  */
-export const loadPickerCandidates = Effect.fn("okfit/verify/loadPickerCandidates")(function* (
+export const loadPickerCandidates = Effect.fn("Verify.loadPickerCandidates")(function* (
 	options: PickerCandidatesOptions,
 ) {
 	const bundle = yield* Bundle.load({ root: options.bundleRoot });
@@ -830,7 +826,7 @@ export const loadPickerCandidates = Effect.fn("okfit/verify/loadPickerCandidates
  *
  * @public
  */
-export const loadStaleCandidates = Effect.fn("okfit/verify/loadStaleCandidates")(function* (
+export const loadStaleCandidates = Effect.fn("Verify.loadStaleCandidates")(function* (
 	options: PickerCandidatesOptions & { readonly now: DateTime.Utc },
 ) {
 	const bundle = yield* Bundle.load({ root: options.bundleRoot });
@@ -860,9 +856,7 @@ export const loadStaleCandidates = Effect.fn("okfit/verify/loadStaleCandidates")
  *
  * @public
  */
-export const loadPreviews = Effect.fn("okfit/verify/loadPreviews")(function* (
-	candidates: ReadonlyArray<PickerCandidate>,
-) {
+export const loadPreviews = Effect.fn("Verify.loadPreviews")(function* (candidates: ReadonlyArray<PickerCandidate>) {
 	const previews = new Map<string, ChangeSince>();
 	for (const candidate of candidates) {
 		if (candidate.integrity !== "drifted") continue;

@@ -77,13 +77,11 @@ export const planGitignore = (
  *
  * @public
  */
-export const ensureLocalConfigIgnored = Effect.fn("okfit/init/ensureLocalConfigIgnored")(function* (
-	projectRoot: string,
-) {
+export const ensureLocalConfigIgnored = Effect.fn("Init.ensureLocalConfigIgnored")(function* (projectRoot: string) {
 	return yield* ensurePatternsIgnored(projectRoot, LOCAL_CONFIG_IGNORE_PATTERNS);
 });
 
-const ensurePatternsIgnored = Effect.fn("okfit/init/ensurePatternsIgnored")(function* (
+const ensurePatternsIgnored = Effect.fn("Init.ensurePatternsIgnored")(function* (
 	projectRoot: string,
 	patterns: ReadonlyArray<string>,
 ) {
@@ -133,7 +131,7 @@ const ensurePatternsIgnored = Effect.fn("okfit/init/ensurePatternsIgnored")(func
  *
  * @public
  */
-export const ensureConfigFileIgnored = Effect.fn("okfit/init/ensureConfigFileIgnored")(function* (
+export const ensureConfigFileIgnored = Effect.fn("Init.ensureConfigFileIgnored")(function* (
 	projectRoot: string,
 	file: string,
 ) {

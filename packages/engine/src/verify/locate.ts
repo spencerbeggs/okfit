@@ -183,7 +183,7 @@ export type ParsedTopLevelMapping =
  *
  * @internal
  */
-export const parseTopLevelMapping = Effect.fn("okfit/verify/parseTopLevelMapping")(function* (
+export const parseTopLevelMapping = Effect.fn("Verify.parseTopLevelMapping")(function* (
 	source: string,
 ): Generator<Effect.Effect<YamlDocument, YamlParseError>, ParsedTopLevelMapping> {
 	const block = FrontmatterSource.split(source).frontmatter;
@@ -212,7 +212,7 @@ export const parseTopLevelMapping = Effect.fn("okfit/verify/parseTopLevelMapping
  *
  * @internal
  */
-export const locate = Effect.fn("okfit/verify/locate")(function* (
+export const locate = Effect.fn("Verify.locate")(function* (
 	source: string,
 ): Generator<
 	Effect.Effect<YamlDocument, YamlParseError> | Effect.Effect<ParsedTopLevelMapping, YamlParseError>,
@@ -322,7 +322,7 @@ export type GeneratedLocated =
  *
  * @internal
  */
-const locateGeneratedField = Effect.fn("okfit/verify/locateGeneratedField")(function* (
+const locateGeneratedField = Effect.fn("Verify.locateGeneratedField")(function* (
 	source: string,
 	field: "at",
 ): Generator<
@@ -410,7 +410,7 @@ export type TopLevelScalarLocated =
  *
  * @internal
  */
-export const locateTopLevelScalar = Effect.fn("okfit/verify/locateTopLevelScalar")(function* (
+export const locateTopLevelScalar = Effect.fn("Verify.locateTopLevelScalar")(function* (
 	source: string,
 	key: string,
 ): Generator<
@@ -480,7 +480,7 @@ export type GeneratedBlockLocated =
 	| { readonly _tag: "unsupported"; readonly shape: string };
 
 /** @internal */
-export const locateGeneratedBlock = Effect.fn("okfit/verify/locateGeneratedBlock")(function* (
+export const locateGeneratedBlock = Effect.fn("Verify.locateGeneratedBlock")(function* (
 	source: string,
 ): Generator<
 	Effect.Effect<YamlDocument, YamlParseError> | Effect.Effect<ParsedTopLevelMapping, YamlParseError>,
@@ -538,7 +538,7 @@ export type VerifiedAtLocated =
 	| { readonly _tag: "none" };
 
 /** @internal */
-export const locateVerifiedAt = Effect.fn("okfit/verify/locateVerifiedAt")(function* (
+export const locateVerifiedAt = Effect.fn("Verify.locateVerifiedAt")(function* (
 	source: string,
 	actor: string,
 ): Generator<

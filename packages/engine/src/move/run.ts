@@ -75,7 +75,7 @@ const withMd = (value: string): string => (value.endsWith(".md") ? value : `${va
  * means "into that directory, keeping the source's basename". Every candidate must lie inside the
  * bundle; `undefined` when none does.
  */
-const resolveDestination = Effect.fn("okfit/move/destination")(function* (
+const resolveDestination = Effect.fn("Move.destination")(function* (
 	to: string,
 	cwd: string,
 	bundle: LoadedBundle,
@@ -156,7 +156,7 @@ const resolveDestination = Effect.fn("okfit/move/destination")(function* (
  *
  * @public
  */
-export const planMove = Effect.fn("okfit/move/plan")(function* (
+export const planMove = Effect.fn("Move.plan")(function* (
 	options: PlanMoveOptions,
 ): Effect.fn.Return<MovePlan, PlanError, FileSystem.FileSystem | Path.Path | Digest.Digest> {
 	const fs = yield* FileSystem.FileSystem;
@@ -290,7 +290,7 @@ export const planMove = Effect.fn("okfit/move/plan")(function* (
  *
  * @public
  */
-export const runMove = Effect.fn("okfit/move/run")(function* (
+export const runMove = Effect.fn("Move.run")(function* (
 	options: RunMoveOptions,
 ): Effect.fn.Return<
 	{ readonly plan: MovePlan; readonly bundleRoot: string; readonly dryRun: boolean },
