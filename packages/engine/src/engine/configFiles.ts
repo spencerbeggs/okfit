@@ -402,7 +402,9 @@ export const makeConfigFiles = (): ConfigFilesShape => {
 				const { answer, text: settled } = yield* decodeWhileSettled(
 					file,
 					text.success,
-					readConfigFile(file).pipe(Effect.withSpan("Engine.decodeConfig", { attributes: { role } })),
+					readConfigFile(file).pipe(
+						Effect.withSpan("Engine.decodeConfig", { attributes: { "okfit.config.role": role } }),
+					),
 				);
 				if (Option.isNone(settled)) return { _tag: "Moved", answer: record?.answer ?? answer } as const;
 				return {

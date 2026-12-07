@@ -287,8 +287,8 @@ describe("config files", () => {
 			const decode = spans.filter((span) => span.name === "Engine.decodeConfig");
 			assert.strictEqual(decode.length, 1);
 			// Positive control: the attribute is there to be read, and it is the only one.
-			assert.strictEqual(decode[0]?.attributes.get("role"), "local");
-			assert.deepStrictEqual([...(decode[0]?.attributes.keys() ?? [])], ["role"]);
+			assert.strictEqual(decode[0]?.attributes.get("okfit.config.role"), "local");
+			assert.deepStrictEqual([...(decode[0]?.attributes.keys() ?? [])], ["okfit.config.role"]);
 			for (const value of decode[0]?.attributes.values() ?? []) assert.isFalse(String(value).includes(PATH));
 			// An unchanged file is not decoded, so it has no span.
 			const again = yield* SpanCapture.run(files.read("local", PATH));

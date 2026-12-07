@@ -87,6 +87,9 @@ export interface EngineShape {
 	 * that has vanished at once, so an interrupted `ConfigRemoved` can leave the record removed while the folder's state
 	 * stays until the next event that commits a folder, config or pin change). A front end therefore sends its changes
 	 * from a fiber it never interrupts (`validate: "none"`, as `BundleSession` does) and interrupts only events that validate.
+	 *
+	 * An event on the step queue opens an `Engine.dispatch` span; a buffer edit (the event above that does not wait for a
+	 * step) opens none, so a document session's `open`, `change` and `close` add no span of their own.
 	 */
 	readonly dispatch: (event: EngineEvent) => Effect.Effect<EventOutcome>;
 	readonly bundle: (root: string) => Effect.Effect<Option.Option<LoadedBundle>>;
@@ -491,9 +494,7 @@ const build = (
 				return { _tag: "Validated", changed, current, bundle: step.step.run.bundle } as const;
 			});
 
-		const dispatchNow = Effect.fn("Engine.dispatch")(function* (event: EngineEvent): Effect.fn.Return<EventOutcome> {
-			// Set first, so a defect in a step still leaves the span with what the event asked for.
-			yield* Effect.annotateCurrentSpan({ tier: event.tier, changes: event.changes.length });
+		const dispatchNow = Effect.fn(function* (event: EngineEvent): Effect.fn.Return<EventOutcome> {
 			// A validate root is resolved, so the references are looked up by the same resolved root whatever the caller wrote.
 			const references =
 				event.references === undefined
@@ -525,13 +526,28 @@ const build = (
 				folders: applied.folders,
 				recomputed,
 			};
-			yield* Effect.annotateCurrentSpan({
-				bundles: outcomes.size,
-				recomputed: recomputed.length,
-				rejected: outcome.rejected.length,
-			});
 			return outcome;
 		});
+
+		/**
+		 * `dispatchNow` in an `Engine.dispatch` span, for an event on the step queue. A buffer edit opens none: a language
+		 * server sends one per keystroke, and a root span for each would flood its trace, where a revalidation is the unit.
+		 * The event's own attributes are set when the span opens, so a defect in a step still leaves the span with what the
+		 * event asked for; the outcome's are added when it ends well.
+		 */
+		const dispatchTraced = (event: EngineEvent): Effect.Effect<EventOutcome> =>
+			dispatchNow(event).pipe(
+				Effect.tap((outcome) =>
+					Effect.annotateCurrentSpan({
+						"okfit.bundles.count": outcome.bundles.size,
+						"okfit.recomputed.count": outcome.recomputed.length,
+						"okfit.rejected.count": outcome.rejected.length,
+					}),
+				),
+				Effect.withSpan("Engine.dispatch", {
+					attributes: { "okfit.tier": event.tier, "okfit.changes.count": event.changes.length },
+				}),
+			);
 
 		/** Every file's current diagnostics for a root that has a result. A compute that threw is a bug in the engine: a defect. */
 		const readByFile = (root: string): DiagnosticsByFile => {
@@ -549,7 +565,7 @@ const build = (
 		};
 
 		return {
-			dispatch: (event) => (isBufferEdit(event) ? dispatchNow(event) : queue.withPermit(dispatchNow(event))),
+			dispatch: (event) => (isBufferEdit(event) ? dispatchNow(event) : queue.withPermit(dispatchTraced(event))),
 			bundle: (root) => Effect.sync(() => Option.map(resultOf(root), (step) => step.run.bundle)),
 			graph: (root) => Effect.sync(() => Option.map(resultOf(root), (step) => linkGraphOf(step.run.bundle))),
 			signals: (root) => Effect.sync(() => Option.map(resultOf(root), (step) => step.run.signals)),

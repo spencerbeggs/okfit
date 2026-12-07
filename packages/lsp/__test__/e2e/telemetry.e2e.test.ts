@@ -330,7 +330,9 @@ describe("okfit-lsp telemetry", () => {
 			// shutdown span) would need this check updated.
 			const lastEnding = roots.reduce((latest, root) => (root.endNanos > latest.endNanos ? root : latest));
 			assert.strictEqual(lastEnding.name, SESSION_SPAN, `root ${lastEnding.name} ends after the last revalidate`);
-			// One revalidate per `didOpen` and per `didChange`, and the engine's spans hang under it.
+			// One revalidate per `didOpen` and per `didChange`, and the engine's `Engine.dispatch` and `Engine.bundleStep`
+			// spans hang under it, with the validation under them. A buffer edit opens no span of its own, so no other root
+			// appears for the keystrokes.
 			assert.strictEqual(namesOf(roots).filter((name) => name === SESSION_SPAN).length, 2);
 			const ancestors = (span: CollectedSpan): ReadonlyArray<string> => {
 				const parent = span.parentSpanId === undefined ? undefined : byId.get(span.parentSpanId);
@@ -338,7 +340,7 @@ describe("okfit-lsp telemetry", () => {
 			};
 			const run = spans.find((span) => span.name === "Validate.run");
 			assert.isDefined(run);
-			assert.deepStrictEqual(run && ancestors(run), [SESSION_SPAN]);
+			assert.deepStrictEqual(run && ancestors(run), ["Engine.bundleStep", "Engine.dispatch", SESSION_SPAN]);
 		}).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 	);
 

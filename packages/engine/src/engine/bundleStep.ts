@@ -51,7 +51,7 @@ export interface StepRequest {
 export const bundleStep = Effect.fn("Engine.bundleStep")(function* (
 	request: StepRequest,
 ): Effect.fn.Return<StepResult, RevalidateError, EngineServices> {
-	yield* Effect.annotateCurrentSpan("tier", request.tier);
+	yield* Effect.annotateCurrentSpan("okfit.tier", request.tier);
 	const { inputs } = request;
 	const result = yield* run({
 		root: inputs.root,

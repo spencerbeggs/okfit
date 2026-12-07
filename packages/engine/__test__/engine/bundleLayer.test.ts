@@ -418,18 +418,44 @@ describe("the engine's bundle layer", () => {
 			assert.isDefined(step);
 			assert.deepStrictEqual(step?.parent, Option.some("Engine.dispatch"));
 			// Positive control: the attributes are there to be read.
-			assert.strictEqual(dispatch?.attributes.get("tier"), "edit");
-			assert.strictEqual(dispatch?.attributes.get("changes"), 1);
-			assert.strictEqual(dispatch?.attributes.get("bundles"), 1);
-			assert.strictEqual(dispatch?.attributes.get("rejected"), 0);
-			assert.isAbove(Number(dispatch?.attributes.get("recomputed")), 0);
-			assert.strictEqual(step?.attributes.get("tier"), "edit");
+			assert.strictEqual(dispatch?.attributes.get("okfit.tier"), "edit");
+			assert.strictEqual(dispatch?.attributes.get("okfit.changes.count"), 1);
+			assert.strictEqual(dispatch?.attributes.get("okfit.bundles.count"), 1);
+			assert.strictEqual(dispatch?.attributes.get("okfit.rejected.count"), 0);
+			assert.isAbove(Number(dispatch?.attributes.get("okfit.recomputed.count")), 0);
+			assert.strictEqual(step?.attributes.get("okfit.tier"), "edit");
 			for (const span of [dispatch, step]) {
 				for (const [key, value] of span?.attributes ?? []) {
-					assert.isTrue(typeof value === "number" || key === "tier", `${span?.name} attribute ${key}`);
+					// The telemetry contract: an okfit span's keys are okfit.<name>, lower case.
+					assert.match(key, /^okfit(\.[a-z][a-z0-9_]*)+$/, `${span?.name} attribute ${key}`);
+					assert.isTrue(typeof value === "number" || key === "okfit.tier", `${span?.name} attribute ${key}`);
 					assert.isFalse(String(value).includes(ROOT), `${span?.name} attribute ${key}`);
 				}
 			}
+		}).pipe(Effect.provide(enginePlatform(SEED))),
+	);
+
+	// The lane decides the span: a buffer edit (document changes, validating nothing) takes the edit lane and opens
+	// none, so a language server's keystrokes add no root span; a step-queue event opens `Engine.dispatch`. The
+	// first half fails if the edit lane starts a span again, the second if the step queue stops opening one.
+	it.effect("a buffer edit opens no span and an event on the step queue opens Engine.dispatch", () =>
+		Effect.gen(function* () {
+			const engine = yield* make();
+			const open: EngineEvent = eventOf(
+				[{ _tag: "DocumentOpened", path: `${ROOT}/a.md`, text: moduleConcept("A", "See [C](c.md).") }],
+				{ validate: "none" },
+			);
+			const edit = yield* SpanCapture.run(engine.dispatch(open));
+			assert.deepStrictEqual(
+				edit.spans.map((span) => span.name),
+				[],
+			);
+			// Positive control: the same engine opens the span for a pin change, which is a step event.
+			const step = yield* SpanCapture.run(engine.dispatch(eventOf([pinned(inputsAt())], { validate: "none" })));
+			assert.deepStrictEqual(
+				step.spans.map((span) => span.name),
+				["Engine.dispatch"],
+			);
 		}).pipe(Effect.provide(enginePlatform(SEED))),
 	);
 });

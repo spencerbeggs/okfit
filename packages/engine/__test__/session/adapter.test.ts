@@ -38,7 +38,7 @@ describe("a session is one engine with one pinned bundle", () => {
 		}).pipe(Effect.provide(sessionPlatform(SEED))),
 	);
 
-	it.effect("a buffer edit is one dispatch that validates nothing", () =>
+	it.effect("a buffer edit opens no span and validates nothing", () =>
 		Effect.gen(function* () {
 			const session = yield* make();
 			const { spans } = yield* SpanCapture.run(
@@ -49,7 +49,8 @@ describe("a session is one engine with one pinned bundle", () => {
 				}),
 			);
 			const count = (name: string) => spans.filter((span) => span.name === name).length;
-			assert.strictEqual(count("Engine.dispatch"), 3);
+			// The positive control is the test above: a revalidation opens one of each.
+			assert.strictEqual(count("Engine.dispatch"), 0);
 			assert.strictEqual(count("Engine.bundleStep"), 0);
 			assert.strictEqual(count("BundleSession.revalidate"), 0);
 		}).pipe(Effect.provide(sessionPlatform(SEED))),
