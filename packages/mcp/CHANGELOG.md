@@ -1,5 +1,27 @@
 # @okfit/mcp
 
+## 0.16.1
+
+### Dependencies
+
+| Dependency | Type | Action | From | To |
+| --- | --- | --- | --- | --- |
+| @effect/platform-node | dependency | updated | 4.2.0 | 4.2.1 |
+| @effected/kit | dependency | updated | 0.20.0 | 0.21.0 |
+| @effected/mcp-kit | dependency | updated | 0.21.0 | 0.22.0 |
+| @okfit/core | dependency | updated | 0.19.3 | 0.19.4 |
+| @okfit/engine | dependency | updated | 0.29.0 | 0.29.1 |
+| @okfit/profiles | dependency | updated | 0.16.10 | 0.16.10 |
+| effect | dependency | updated | 4.2.0 | 4.2.1 |
+
+[#616][#616]
+
+### Thanks
+
+Thanks to [@spencerbeggs](https://github.com/apps/spencerbeggs) for their contributions!
+
+[#616]: https://github.com/spencerbeggs/okfit/pull/616
+
 ## 0.16.0
 
 ### Features

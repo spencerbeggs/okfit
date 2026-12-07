@@ -1,5 +1,21 @@
 # @okfit/core
 
+## 0.19.4
+
+### Dependencies
+
+| Dependency | Type | Action | From | To |
+| --- | --- | --- | --- | --- |
+| @effected/kit | peerDependency | updated | ^0.20.0 | ^0.21.0 |
+
+[#616][#616]
+
+### Thanks
+
+Thanks to [@spencerbeggs](https://github.com/apps/spencerbeggs) for their contributions!
+
+[#616]: https://github.com/spencerbeggs/okfit/pull/616
+
 ## 0.19.3
 
 ### Dependencies
