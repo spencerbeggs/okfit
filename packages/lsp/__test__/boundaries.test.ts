@@ -151,3 +151,130 @@ describe("@okfit/lsp boundaries", () => {
 		);
 	});
 });
+
+/** `telemetry.ts` is the one file of this package that may import the exporter. */
+const EXPORTER_RULE = { forbidImports: ["effect/observability"] };
+
+/** `telemetry.ts` is loaded by a dynamic import from `main.ts` only: no static import of it anywhere. */
+const TELEMETRY_RULE = { forbidImports: ["./telemetry.js", "../telemetry.js", "../../telemetry.js"] };
+
+/** The `import("./telemetry.js")` calls in `text`: the dynamic form, which `forbidImports` flags like a static one. */
+const dynamicTelemetryImports = (text: string): number =>
+	text.match(/\bimport\(\s*["']\.\/telemetry\.js["']\s*\)/g)?.length ?? 0;
+
+/**
+ * A static import of `telemetry.js` in `text` (comments already stripped), from this folder or a nested one (`./`, `../`):
+ * any `from "./telemetry.js"` clause, on one line or after a multi-line named-import list, and the side-effect
+ * `import "./telemetry.js"`. The dynamic `import("./telemetry.js")` has a parenthesis between `import` and the
+ * specifier, so neither alternative matches it.
+ */
+const staticTelemetryImport = (text: string): boolean =>
+	/\bfrom\s*["'](?:\.{1,2}\/)+telemetry\.js["']|\bimport\s*["'](?:\.{1,2}\/)+telemetry\.js["']/.test(text);
+
+/** The registration of the telemetry's exit hook with the guard, however the call is wrapped. */
+const REGISTRATION = /guard\.useBeforeExit\(\s*telemetry\.beforeExit\s*\)/;
+
+describe("@okfit/lsp telemetry boundaries", () => {
+	// The exporter is confined to `telemetry.ts`, and `telemetry.ts` is never imported statically, so a run that asks
+	// for no export never loads it. Both are `forbidImports` rules: a token rule never matches inside a string.
+	it.effect("effect/observability is imported only by telemetry.ts", () =>
+		Effect.gen(function* () {
+			const scan = yield* SourceBoundary.scan({
+				root: SRC_ROOT,
+				rules: [EXPORTER_RULE],
+				allowRules: { forbidImports: ["telemetry.ts"] },
+			});
+			assert.isAbove(scan.files.length, 0);
+			assert.deepStrictEqual(scan.violations, []);
+			// Non-vacuity: the file the exemption names exists and does import the exporter.
+			assert.isAbove(SourceBoundary.check("telemetry.ts", readSrc("telemetry.ts"), [EXPORTER_RULE]).length, 0);
+		}).pipe(Effect.provide(NodeServices.layer)),
+	);
+
+	it("the exporter rule flags the module and its subpaths, and spares the rest of effect", () => {
+		for (const source of [
+			'import { Otlp } from "effect/observability";',
+			'import * as Otlp from "effect/observability/Otlp";',
+			'const m = await import("effect/observability");',
+		]) {
+			assert.isAbove(SourceBoundary.check("features/hover.ts", source, [EXPORTER_RULE]).length, 0, source);
+		}
+		assert.lengthOf(SourceBoundary.check("a.ts", 'import { FetchHttpClient } from "effect/http";', [EXPORTER_RULE]), 0);
+	});
+
+	// `forbidImports` also flags the dynamic `import("./telemetry.js")`, so `main.ts` is exempt from the rule and its own
+	// text is held separately: no static form, exactly one dynamic call.
+	it.effect("no file imports ./telemetry.js statically, and main.ts loads it with exactly one dynamic import", () =>
+		Effect.gen(function* () {
+			const scan = yield* SourceBoundary.scan({
+				root: SRC_ROOT,
+				rules: [TELEMETRY_RULE],
+				allowRules: { forbidImports: ["main.ts"] },
+			});
+			assert.isAbove(scan.files.length, 0);
+			assert.deepStrictEqual(scan.violations, []);
+			const main = SourceBoundary.stripComments(readSrc("main.ts"));
+			assert.isFalse(staticTelemetryImport(main));
+			assert.strictEqual(dynamicTelemetryImports(main), 1);
+		}).pipe(Effect.provide(NodeServices.layer)),
+	);
+
+	it("the telemetry rule flags every static form of ./telemetry.js, and the dynamic form is told apart", () => {
+		for (const source of [
+			'import { telemetry } from "./telemetry.js";',
+			'import * as Telemetry from "./telemetry.js";',
+			'import "./telemetry.js";',
+			'export { telemetry } from "./telemetry.js";',
+			'import { telemetry } from "../telemetry.js";',
+			'import { telemetry } from "../../telemetry.js";',
+		]) {
+			assert.isAbove(SourceBoundary.check("features/x.ts", source, [TELEMETRY_RULE]).length, 0, source);
+			assert.isTrue(staticTelemetryImport(source), source);
+			assert.strictEqual(dynamicTelemetryImports(source), 0, source);
+		}
+		// A named-import list that wraps over several lines, the form a formatter produces for a long list.
+		assert.isTrue(staticTelemetryImport('import {\n\ttelemetry,\n\tother,\n} from "./telemetry.js";'));
+		assert.isTrue(staticTelemetryImport('export {\n\ttelemetry,\n} from "./telemetry.js";'));
+		assert.isFalse(
+			staticTelemetryImport(SourceBoundary.stripComments('// import { telemetry } from "./telemetry.js";')),
+		);
+		const dynamic = 'const { telemetry } = await import("./telemetry.js");';
+		assert.strictEqual(dynamicTelemetryImports(dynamic), 1);
+		assert.isFalse(staticTelemetryImport(dynamic));
+		assert.lengthOf(SourceBoundary.check("a.ts", 'import { x } from "./telemetry-other.js";', [TELEMETRY_RULE]), 0);
+	});
+
+	// A guard exit runs no finalizer, so `guard.useBeforeExit(telemetry.beforeExit)` is the only thing that flushes the
+	// exporter on one. No e2e can show that flush today (no span ends before the server connects, and a crash once
+	// serving is only logged), so the wiring is held in the source: the gate, the dynamic import, the registration and
+	// the server start are all in `main.ts`, in that order, with one registration. A mutant that drops the line, or
+	// moves it after `runMain`, fails; so does one that stops providing the layer.
+	it("main.ts registers telemetry.beforeExit with the guard once, behind the gate and before the server starts", () => {
+		const main = SourceBoundary.stripComments(readSrc("main.ts"));
+		const gate = main.search(/telemetryRequested\(process\.env\)/);
+		const load = main.search(/\bimport\(\s*["']\.\/telemetry\.js["']\s*\)/);
+		const register = main.search(REGISTRATION);
+		const start = main.search(/NodeRuntime\.runMain\(/);
+		for (const [name, index] of [
+			["the gate", gate],
+			["the dynamic import", load],
+			["the registration", register],
+			["the server start", start],
+		] as const) {
+			assert.isAtLeast(index, 0, `${name} is missing from main.ts`);
+		}
+		assert.strictEqual(main.match(/guard\.useBeforeExit\(/g)?.length, 1);
+		assert.isTrue(gate < load, "the import sits behind the gate");
+		assert.isTrue(load < register, "the hook comes from the loaded module");
+		assert.isTrue(register < start, "the hook is registered before the server starts");
+		// A registered hook with no layer provided flushes nothing.
+		assert.match(main, /Layer\.provideMerge\(\s*telemetry\?\.layer\b/);
+	});
+
+	it("the registration pattern tells a registration from its neighbours", () => {
+		assert.match("guard.useBeforeExit(telemetry.beforeExit);", REGISTRATION);
+		assert.match("guard.useBeforeExit(\n\ttelemetry.beforeExit\n);", REGISTRATION);
+		assert.notMatch("guard.useBeforeExit(other.beforeExit);", REGISTRATION);
+		assert.notMatch(SourceBoundary.stripComments("// guard.useBeforeExit(telemetry.beforeExit);"), REGISTRATION);
+	});
+});

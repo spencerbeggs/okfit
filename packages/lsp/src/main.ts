@@ -37,6 +37,12 @@ export interface MainOptions {
  * and keeps serving. A `load()` that rejects is `startup failed`, exit `1`,
  * whatever the policy.
  *
+ * Telemetry is opt-in: when the standard `OTEL_*` variables ask for OTLP export (`telemetryRequested`), `main`
+ * loads `./telemetry.js` with a dynamic import, provides its layer beneath the program's span-emitting layers
+ * and registers its `beforeExit` flush with the guard. With no endpoint nothing is loaded and nothing is
+ * written. A value the exporter cannot read turns telemetry off with one line on stderr; it never stops the
+ * server and never reaches stdout, the JSON-RPC wire.
+ *
  * `makeReferenceTransport` is built with `streams` set to `process.stdin`
  * and `process.stdout` explicitly: without `streams` the library falls
  * back to its own node-entry argv handling and calls `process.exit` itself
@@ -62,7 +68,7 @@ export const main = (options: MainOptions = {}): Promise<void> =>
 			const [
 				NodeRuntime,
 				{ LspStdio },
-				{ OkfitPlatform },
+				{ OkfitPlatform, telemetryRequested },
 				{ Git },
 				{ GitHistory },
 				{ Effect, Layer, Logger },
@@ -79,6 +85,15 @@ export const main = (options: MainOptions = {}): Promise<void> =>
 				import("./server.js"),
 			]);
 
+			// Export spans over OTLP only when the standard `OTEL_*` variables ask for it. The exporter module is
+			// loaded by a dynamic import, so a server that asks for nothing never loads it (`boundaries.test.ts`
+			// holds that `./telemetry.js` is imported nowhere else, and an e2e that the built server loads it
+			// only with an endpoint).
+			const telemetry = telemetryRequested(process.env) ? (await import("./telemetry.js")).telemetry : undefined;
+			// Before the server starts: a guard exit skips every finalizer, so this is the only thing that
+			// flushes the exporter on one.
+			if (telemetry !== undefined) guard.useBeforeExit(telemetry.beforeExit);
+
 			const program = Effect.gen(function* () {
 				const transport = yield* makeReferenceTransport({ streams: { input: process.stdin, output: process.stdout } });
 				// The transport owns stdin/stdout from here: a stray error now is a
@@ -92,10 +107,14 @@ export const main = (options: MainOptions = {}): Promise<void> =>
 				// One provide: the logger sits under the platform and git layers too,
 				// so their construction logs through it. `consolePretty` honours
 				// `LogToStderr`, which `LspStdio.launch` provides around the whole
-				// program, so no log line reaches stdout, the JSON-RPC wire.
+				// program, so no log line reaches stdout, the JSON-RPC wire. Telemetry
+				// is built right after the logger (its OTLP logger merges with the one
+				// installed, where `Logger.layer` alone would replace it) and before
+				// every layer that emits spans.
 				Effect.provide(
 					Layer.mergeAll(Git.layer, GitHistory.layer).pipe(
 						Layer.provideMerge(OkfitPlatform),
+						Layer.provideMerge(telemetry?.layer ?? Layer.empty),
 						Layer.provideMerge(Logger.layer([Logger.consolePretty()])),
 					),
 				),

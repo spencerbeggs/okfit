@@ -33,11 +33,20 @@ export const TSX_IMPORT: ReadonlyArray<string> = [
 /**
  * Spawn the built LSP bin as a long-lived server with `--stdio` (accepted and
  * ignored; see `protocol/reference.ts`) over the kit's `LspProcess`, with an
- * explicit `env`. `extraArgs` follow `--stdio` (for example
- * `--clientProcessId=<pid>`).
+ * explicit `env` (`ChildProcess.make` is never given `extendEnv`, so nothing of the
+ * parent's environment, an `OTEL_*` variable included, reaches the child). `extraArgs`
+ * follow `--stdio` (for example `--clientProcessId=<pid>`); `preload` is a list of
+ * `--import` specifiers, each a URL, loaded before the bin.
  */
 export const spawnLsp = (
 	env: Readonly<Record<string, string>>,
 	extraArgs: ReadonlyArray<string> = [],
+	preload: ReadonlyArray<string> = [],
 ): Effect.Effect<LspProcess, PlatformError.PlatformError, ChildProcessSpawner.ChildProcessSpawner | Scope.Scope> =>
-	LspProcess.spawn(ChildProcess.make(process.execPath, [...TSX_IMPORT, LSP_BIN, "--stdio", ...extraArgs], { env }));
+	LspProcess.spawn(
+		ChildProcess.make(
+			process.execPath,
+			[...TSX_IMPORT, ...preload.flatMap((url) => ["--import", url]), LSP_BIN, "--stdio", ...extraArgs],
+			{ env },
+		),
+	);
