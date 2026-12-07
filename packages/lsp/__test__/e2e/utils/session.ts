@@ -26,8 +26,10 @@ export interface OpenDocument {
 }
 
 /**
- * Nanoseconds since the epoch now, to sub-millisecond resolution and on the clock the exporter stamps spans with
- * (`performance.timeOrigin` plus `performance.now()`), so a span's time and a client's mark compare directly.
+ * Nanoseconds since the epoch now, to sub-millisecond resolution (`performance.timeOrigin` plus
+ * `performance.now()`). The exporter stamps spans from a `Date.now()`-anchored `hrtime` clock; both read the same
+ * machine wall clock and agree within about a millisecond, so a span's time and a client's mark compare directly
+ * given the 20 ms slack the nesting test allows.
  */
 export const nowNanos = (): bigint => BigInt(Math.round((performance.timeOrigin + performance.now()) * 1_000_000));
 

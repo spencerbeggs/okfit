@@ -122,31 +122,36 @@ interface OtlpTraces {
 const attributeValue = (value: OtlpValue | undefined): unknown =>
 	value === undefined ? undefined : Object.values(value)[0];
 
-/** Every span in the `/v1/traces` requests, flattened, in arrival order. */
-export const collectedSpans = (requests: ReadonlyArray<CollectedRequest>): ReadonlyArray<CollectedSpan> =>
+/** The `resourceSpans` of every `/v1/traces` request, in arrival order. */
+const resourceSpansOf = (requests: ReadonlyArray<CollectedRequest>) =>
 	requests
 		.filter((request) => request.path.endsWith("/v1/traces"))
-		.flatMap((request) =>
-			((request.body as OtlpTraces).resourceSpans ?? []).flatMap((resourceSpan) => {
-				const serviceName = resourceSpan.resource?.attributes?.find((attribute) => attribute.key === "service.name")
-					?.value?.stringValue;
-				const serviceVersion = resourceSpan.resource?.attributes?.find(
-					(attribute) => attribute.key === "service.version",
-				)?.value?.stringValue;
-				return (resourceSpan.scopeSpans ?? []).flatMap((scopeSpan) =>
-					(scopeSpan.spans ?? []).map(
-						(span): CollectedSpan => ({
-							name: span.name,
-							serviceName: typeof serviceName === "string" ? serviceName : undefined,
-							serviceVersion: typeof serviceVersion === "string" ? serviceVersion : undefined,
-							attributes: Object.fromEntries((span.attributes ?? []).map((a) => [a.key, attributeValue(a.value)])),
-							statusCode: span.status?.code ?? 0,
-							spanId: span.spanId,
-							parentSpanId: span.parentSpanId === undefined || span.parentSpanId === "" ? undefined : span.parentSpanId,
-							startNanos: BigInt(span.startTimeUnixNano),
-							endNanos: BigInt(span.endTimeUnixNano),
-						}),
-					),
-				);
-			}),
+		.flatMap((request) => (request.body as OtlpTraces).resourceSpans ?? []);
+
+/** A string attribute of a span's resource, or `undefined` when it is absent or not a string. */
+const resourceString = (resourceSpan: NonNullable<OtlpTraces["resourceSpans"]>[number], key: string) => {
+	const value = resourceSpan.resource?.attributes?.find((attribute) => attribute.key === key)?.value?.stringValue;
+	return typeof value === "string" ? value : undefined;
+};
+
+/** Every span in the `/v1/traces` requests, flattened, in arrival order. */
+export const collectedSpans = (requests: ReadonlyArray<CollectedRequest>): ReadonlyArray<CollectedSpan> =>
+	resourceSpansOf(requests).flatMap((resourceSpan) => {
+		const serviceName = resourceString(resourceSpan, "service.name");
+		const serviceVersion = resourceString(resourceSpan, "service.version");
+		return (resourceSpan.scopeSpans ?? []).flatMap((scopeSpan) =>
+			(scopeSpan.spans ?? []).map(
+				(span): CollectedSpan => ({
+					name: span.name,
+					serviceName,
+					serviceVersion,
+					attributes: Object.fromEntries((span.attributes ?? []).map((a) => [a.key, attributeValue(a.value)])),
+					statusCode: span.status?.code ?? 0,
+					spanId: span.spanId,
+					parentSpanId: span.parentSpanId === undefined || span.parentSpanId === "" ? undefined : span.parentSpanId,
+					startNanos: BigInt(span.startTimeUnixNano),
+					endNanos: BigInt(span.endTimeUnixNano),
+				}),
+			),
 		);
+	});

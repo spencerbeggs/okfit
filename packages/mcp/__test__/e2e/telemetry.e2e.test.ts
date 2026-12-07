@@ -76,6 +76,14 @@ const exportTo = (url: string): Record<string, string> => ({
 	OTEL_BSP_SCHEDULE_DELAY: "600000",
 });
 
+/** A collector and a server exporting to it, with `extra` added to the server's environment. */
+const exporting = (extra: Record<string, string> = {}, preload: ReadonlyArray<string> = []) =>
+	Effect.gen(function* () {
+		const started = yield* collector;
+		const server = yield* spawnMcp({ ...exportTo(started.url), ...extra }, preload);
+		return { started, server };
+	});
+
 const exitedWithin = (server: McpProcess) =>
 	server.exitCode.pipe(
 		Effect.timeoutOrElse({ duration: "10 seconds", orElse: () => Effect.fail("did not exit" as const) }),
@@ -134,8 +142,7 @@ describe("okfit-mcp telemetry", () => {
 	// would send them).
 	it.live("exports a tool call's spans", () =>
 		Effect.gen(function* () {
-			const started = yield* collector;
-			const server = yield* spawnMcp(exportTo(started.url));
+			const { started, server } = yield* exporting();
 			assert.strictEqual(yield* runOneToolCall(server), 0);
 			const spans = collectedSpans(started.requests);
 			const names = namesOf(spans);
@@ -174,8 +181,7 @@ describe("okfit-mcp telemetry", () => {
 	// raises one uncaught exception there, after the telemetry layer is built and its first spans have ended.
 	it.live("a guard exit flushes", () =>
 		Effect.gen(function* () {
-			const started = yield* collector;
-			const server = yield* spawnMcp(exportTo(started.url), ["--import", BOOT_CRASH]);
+			const { started, server } = yield* exporting({}, ["--import", BOOT_CRASH]);
 			assert.strictEqual(yield* exitedWithin(server), 1);
 			const stderr = yield* server.stderrFinal;
 			assert.include(stderr, "okfit-mcp: uncaughtException");
@@ -198,11 +204,7 @@ describe("okfit-mcp telemetry", () => {
 		"a crash the guard only logs neither flushes nor stops the server, and the spans still ship at shutdown",
 		() =>
 			Effect.gen(function* () {
-				const started = yield* collector;
-				const server = yield* spawnMcp({
-					...exportTo(started.url),
-					OKFIT_MCP_TEST_INJECT_CRASH: "connected:uncaughtException",
-				});
+				const { started, server } = yield* exporting({ OKFIT_MCP_TEST_INJECT_CRASH: "connected:uncaughtException" });
 				yield* server.handshake();
 				yield* callTool(server, 2, "validate_bundle");
 				yield* server.stderrUntil((text) => text.includes("[injected]"), { timeout: "10 seconds" });
@@ -290,8 +292,7 @@ describe("okfit-mcp telemetry", () => {
 	] as const) {
 		it.live(`a malformed ${variable} turns telemetry off and the server serves normally`, () =>
 			Effect.gen(function* () {
-				const started = yield* collector;
-				const server = yield* spawnMcp({ ...exportTo(started.url), [variable]: value });
+				const { started, server } = yield* exporting({ [variable]: value });
 				// `initialize` and a tool call are both answered.
 				assert.strictEqual(yield* runOneToolCall(server), 0);
 				assert.strictEqual(yield* server.stderrFinal, `okfit: telemetry is off: ${variable} is not valid\n`);
@@ -307,8 +308,7 @@ describe("okfit-mcp telemetry", () => {
 	// request span or ended before the server connected.
 	it.live("exports the request's spans nested under it, and no span outlives its request", () =>
 		Effect.gen(function* () {
-			const started = yield* collector;
-			const server = yield* spawnMcp(exportTo(started.url));
+			const { started, server } = yield* exporting();
 			assert.strictEqual(yield* runOneToolCall(server), 0);
 			const spans = collectedSpans(started.requests);
 			const byId = new Map(spans.map((span) => [span.spanId, span]));
@@ -351,8 +351,7 @@ describe("okfit-mcp telemetry", () => {
 	// spans carry the repository path, an accepted limit, and the presence assertion below keeps the exclusion visible.
 	it.live("records no document text, arguments or paths on the request span or okfit's own spans", () =>
 		Effect.gen(function* () {
-			const started = yield* collector;
-			const server = yield* spawnMcp(exportTo(started.url));
+			const { started, server } = yield* exporting();
 			yield* server.handshake();
 			yield* callTool(server, 2, "validate_bundle", {
 				documents: [{ path: "metrics/revenue.md", text: "DOCUMENT-TEXT-SENTINEL" }],
@@ -410,8 +409,7 @@ describe("okfit-mcp telemetry", () => {
 	// tracer): at `error` no span is sampled, so nothing is sent.
 	it.live("OKFIT_TRACE_LEVEL=error exports no spans, where the same run without it exports them", () =>
 		Effect.gen(function* () {
-			const started = yield* collector;
-			const server = yield* spawnMcp({ ...exportTo(started.url), OKFIT_TRACE_LEVEL: "ERROR" });
+			const { started, server } = yield* exporting({ OKFIT_TRACE_LEVEL: "ERROR" });
 			assert.strictEqual(yield* runOneToolCall(server), 0);
 			assert.strictEqual((yield* server.stderrFinal).trim(), "");
 			assert.deepStrictEqual(collectedSpans(started.requests), []);
@@ -421,8 +419,7 @@ describe("okfit-mcp telemetry", () => {
 	// Catches: a valid spelling being rejected, or `info` dropping the spans an Info run must keep.
 	it.live("OKFIT_TRACE_LEVEL=info is accepted and the tool call's span still ships", () =>
 		Effect.gen(function* () {
-			const started = yield* collector;
-			const server = yield* spawnMcp({ ...exportTo(started.url), OKFIT_TRACE_LEVEL: "info" });
+			const { started, server } = yield* exporting({ OKFIT_TRACE_LEVEL: "info" });
 			assert.strictEqual(yield* runOneToolCall(server), 0);
 			assert.strictEqual((yield* server.stderrFinal).trim(), "");
 			assert.include(namesOf(collectedSpans(started.requests)), TOOL_CALL_SPAN);
@@ -433,8 +430,7 @@ describe("okfit-mcp telemetry", () => {
 	// the spans ship at core's `All`.
 	it.live("an invalid OKFIT_TRACE_LEVEL warns once on stderr and does not stop the server or its export", () =>
 		Effect.gen(function* () {
-			const started = yield* collector;
-			const server = yield* spawnMcp({ ...exportTo(started.url), OKFIT_TRACE_LEVEL: "loud" });
+			const { started, server } = yield* exporting({ OKFIT_TRACE_LEVEL: "loud" });
 			assert.strictEqual(yield* runOneToolCall(server), 0);
 			const stderr = yield* server.stderrFinal;
 			assert.strictEqual(stderr.split("OKFIT_TRACE_LEVEL=loud is not a trace level").length - 1, 1);

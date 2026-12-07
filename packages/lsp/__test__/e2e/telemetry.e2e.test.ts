@@ -80,6 +80,15 @@ const exportTo = (url: string): Record<string, string> => ({
 	OTEL_BSP_SCHEDULE_DELAY: "600000",
 });
 
+/** A collector, a sandbox and a server exporting to it, with `extra` added to the server's environment. */
+const exporting = (extra: Record<string, string> = {}) =>
+	Effect.gen(function* () {
+		const started = yield* collector;
+		const sandbox = yield* makeSandbox();
+		const server = yield* spawnLsp({ ...sandbox.env, ...exportTo(started.url), ...extra });
+		return { started, sandbox, server };
+	});
+
 /** The names of the spans in `spans`, in arrival order. */
 const namesOf = (spans: ReadonlyArray<CollectedSpan>): ReadonlyArray<string> => spans.map((span) => span.name);
 
@@ -88,9 +97,7 @@ describe("okfit-lsp telemetry", () => {
 	// release that does not drain the exporter on `exit` (the 10-minute batch delay means nothing else would send them).
 	it.live("exports a session's spans", () =>
 		Effect.gen(function* () {
-			const started = yield* collector;
-			const sandbox = yield* makeSandbox();
-			const server = yield* spawnLsp({ ...sandbox.env, ...exportTo(started.url) });
+			const { started, sandbox, server } = yield* exporting();
 			assert.strictEqual(yield* runOneSession(server, sandbox), 0);
 			const spans = collectedSpans(started.requests);
 			assert.include(namesOf(spans), SESSION_SPAN);
@@ -104,9 +111,7 @@ describe("okfit-lsp telemetry", () => {
 	// Catches: spans lost when stdin closes with no `exit` frame, the other normal end `LspStdio.teardown` handles.
 	it.live("exports a session's spans when the client closes stdin instead of sending exit", () =>
 		Effect.gen(function* () {
-			const started = yield* collector;
-			const sandbox = yield* makeSandbox();
-			const server = yield* spawnLsp({ ...sandbox.env, ...exportTo(started.url) });
+			const { started, sandbox, server } = yield* exporting();
 			yield* start(server, sandbox);
 			yield* openAndWaitForDiagnostics(server, sandbox);
 			yield* server.send({ jsonrpc: "2.0", id: 2, method: "shutdown", params: null });
@@ -121,9 +126,7 @@ describe("okfit-lsp telemetry", () => {
 	// answers with exit code 1 (`LspStdio` maps it), and the layer is still released, so the session's spans arrive.
 	it.live("exports a session's spans when the client sends exit without shutdown, and the exit code is 1", () =>
 		Effect.gen(function* () {
-			const started = yield* collector;
-			const sandbox = yield* makeSandbox();
-			const server = yield* spawnLsp({ ...sandbox.env, ...exportTo(started.url) });
+			const { started, sandbox, server } = yield* exporting();
 			yield* start(server, sandbox);
 			yield* openAndWaitForDiagnostics(server, sandbox);
 			assert.strictEqual(yield* exitWithoutShutdown(server), 1);
@@ -166,13 +169,7 @@ describe("okfit-lsp telemetry", () => {
 	// no telemetry layer built yet either.
 	it.live("a guard exit before load exits 1 at once and exports nothing", () =>
 		Effect.gen(function* () {
-			const started = yield* collector;
-			const sandbox = yield* makeSandbox();
-			const server = yield* spawnLsp({
-				...sandbox.env,
-				...exportTo(started.url),
-				OKFIT_LSP_TEST_INJECT_CRASH: "load:uncaughtException",
-			});
+			const { started, server } = yield* exporting({ OKFIT_LSP_TEST_INJECT_CRASH: "load:uncaughtException" });
 			assert.strictEqual(yield* exitedWithin(server), 1);
 			const stderr = yield* server.stderrFinal;
 			assert.include(stderr, "okfit-lsp: uncaughtException");
@@ -188,11 +185,7 @@ describe("okfit-lsp telemetry", () => {
 	// have ended, and the hook does not run after connect.
 	it.live("a crash the guard only logs does not stop the server, and the spans still ship at exit", () =>
 		Effect.gen(function* () {
-			const started = yield* collector;
-			const sandbox = yield* makeSandbox();
-			const server = yield* spawnLsp({
-				...sandbox.env,
-				...exportTo(started.url),
+			const { started, sandbox, server } = yield* exporting({
 				OKFIT_LSP_TEST_INJECT_CRASH: "connected:uncaughtException",
 			});
 			yield* start(server, sandbox);
@@ -284,9 +277,7 @@ describe("okfit-lsp telemetry", () => {
 	] as const) {
 		it.live(`a malformed ${variable} turns telemetry off and the server serves normally`, () =>
 			Effect.gen(function* () {
-				const started = yield* collector;
-				const sandbox = yield* makeSandbox();
-				const server = yield* spawnLsp({ ...sandbox.env, ...exportTo(started.url), [variable]: value });
+				const { started, sandbox, server } = yield* exporting({ [variable]: value });
 				// `initialize`, one `didOpen` with its diagnostics and `shutdown` are all answered.
 				assert.strictEqual(yield* runOneSession(server, sandbox), 0);
 				const frames = yield* server.assertOnlyFrames;
@@ -308,12 +299,10 @@ describe("okfit-lsp telemetry", () => {
 	// client asked for `shutdown`. So every parent is an exported span, and no root brackets the session: the session
 	// runs from the answer to `initialize` to the moment `shutdown` is sent, and a root brackets it when it began at or
 	// before the first and ended at or after the second, give or take `SLACK_NANOS` for the two processes' clocks (the
-	// exporter's and this test's agree to well under a millisecond; the slack only widens what is flagged).
+	// exporter's and this test's agree to within about a millisecond; the slack only widens what is flagged).
 	it.live("exports the session's spans nested under their own roots, and no root span brackets the session", () =>
 		Effect.gen(function* () {
-			const started = yield* collector;
-			const sandbox = yield* makeSandbox();
-			const server = yield* spawnLsp({ ...sandbox.env, ...exportTo(started.url) });
+			const { started, sandbox, server } = yield* exporting();
 			const sessionStart = yield* start(server, sandbox);
 			const document = yield* openAndWaitForDiagnostics(server, sandbox);
 			yield* changeAndWaitForDiagnostics(server, document, "\n[Delta](delta.md)\n");
@@ -387,9 +376,7 @@ describe("okfit-lsp telemetry", () => {
 	// tracer): at `error` no span is sampled, so nothing is sent.
 	it.live("OKFIT_TRACE_LEVEL=error exports no spans, where the same run without it exports them", () =>
 		Effect.gen(function* () {
-			const started = yield* collector;
-			const sandbox = yield* makeSandbox();
-			const server = yield* spawnLsp({ ...sandbox.env, ...exportTo(started.url), OKFIT_TRACE_LEVEL: "ERROR" });
+			const { started, sandbox, server } = yield* exporting({ OKFIT_TRACE_LEVEL: "ERROR" });
 			assert.strictEqual(yield* runOneSession(server, sandbox), 0);
 			assert.deepStrictEqual(otherStderrLines(yield* server.stderrFinal), []);
 			assert.deepStrictEqual(collectedSpans(started.requests), []);
@@ -399,9 +386,7 @@ describe("okfit-lsp telemetry", () => {
 	// Catches: a valid spelling being rejected, or `info` dropping the spans an Info run must keep.
 	it.live("OKFIT_TRACE_LEVEL=info is accepted and the session's span still ships", () =>
 		Effect.gen(function* () {
-			const started = yield* collector;
-			const sandbox = yield* makeSandbox();
-			const server = yield* spawnLsp({ ...sandbox.env, ...exportTo(started.url), OKFIT_TRACE_LEVEL: "info" });
+			const { started, sandbox, server } = yield* exporting({ OKFIT_TRACE_LEVEL: "info" });
 			assert.strictEqual(yield* runOneSession(server, sandbox), 0);
 			assert.deepStrictEqual(otherStderrLines(yield* server.stderrFinal), []);
 			assert.include(namesOf(collectedSpans(started.requests)), SESSION_SPAN);
@@ -412,9 +397,7 @@ describe("okfit-lsp telemetry", () => {
 	// the spans ship at core's `All`.
 	it.live("an invalid OKFIT_TRACE_LEVEL warns once on stderr and does not stop the server or its export", () =>
 		Effect.gen(function* () {
-			const started = yield* collector;
-			const sandbox = yield* makeSandbox();
-			const server = yield* spawnLsp({ ...sandbox.env, ...exportTo(started.url), OKFIT_TRACE_LEVEL: "loud" });
+			const { started, sandbox, server } = yield* exporting({ OKFIT_TRACE_LEVEL: "loud" });
 			assert.strictEqual(yield* runOneSession(server, sandbox), 0);
 			const stderr = yield* server.stderrFinal;
 			assert.strictEqual(stderr.split("OKFIT_TRACE_LEVEL=loud is not a trace level").length - 1, 1);
