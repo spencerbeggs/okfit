@@ -1,7 +1,7 @@
-import { chmodSync, mkdirSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { assert, describe, it } from "@effect/vitest";
-import { Effect, Fiber } from "effect";
+import { Effect, Exit, Fiber } from "effect";
 import { makeServeHarness, notify, request } from "./utils/harness.js";
 import { captureLogs, chainFailures } from "./utils/logs.js";
 
@@ -528,16 +528,13 @@ describe("serve", () => {
 				yield* request(h.client, "okfit/concepts", {});
 				assert.strictEqual(yield* Effect.flip(h.nextNotification(bundleChanged, "1 second")), "no notification");
 
-				// The directory appears, and cannot be read, so every load of it still fails and the root has no bundle. No
-				// watched-file event is sent: a command resolves the set afresh and finds the entry's state changed.
-				yield* Effect.acquireRelease(
-					Effect.sync(() => {
-						mkdirSync(okf);
-						chmodSync(okf, 0o000);
-					}),
-					() => Effect.sync(() => chmodSync(okf, 0o755)),
-				);
-				yield* Effect.exit(
+				// The directory appears nested past Bundle.load's depth limit (256 levels), so every load of it still fails and
+				// the root has no bundle; no file mode changes, so it works whoever runs the test. No watched-file event is
+				// sent: a command resolves the set afresh and finds the entry's state changed.
+				yield* Effect.sync(() => mkdirSync(`${okf}/${"d/".repeat(260)}`, { recursive: true }));
+				// The command reaches the engine (it resolves the set to find the file's bundle) and then refuses, because the
+				// bundle holds no concept at the path: a failure, so nothing is written to the fixture.
+				const command = yield* Effect.exit(
 					Effect.tryPromise(() =>
 						h.client.sendRequest("workspace/executeCommand", {
 							command: "okfit.lsp.setStatus",
@@ -545,6 +542,7 @@ describe("serve", () => {
 						}),
 					),
 				);
+				assert.isTrue(Exit.isFailure(command));
 				// The registry's own full revalidate of the fresh handle; it is not the evidence this test needs.
 				yield* h.nextNotification(bundleChanged, "5 seconds");
 				assert.strictEqual(yield* Effect.flip(h.nextNotification(bundleChanged, "1 second")), "no notification");

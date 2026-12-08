@@ -4,6 +4,9 @@ export const OWN = '[bundle]\npath = "."\nprofile = "none"\n';
 /** A config file that is not TOML. */
 export const BROKEN = "this = is = not toml\n";
 
+/** Where the codec puts the syntax error of {@link BROKEN}: the second word of the first line, `is` (UTF-16 offsets). */
+export const BROKEN_RANGE = { offset: 7, length: 2, line: 0, character: 7 };
+
 /** The project file of {@link PROJECT_TREE}: one checkout whose root config discovers its bundles. */
 export const PROJECT = `[checkouts.shared]
 repo = "savvy-web/okf-sandbox"

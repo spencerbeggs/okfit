@@ -57,11 +57,11 @@ export const forgeSignature = (dir: string): void => {
 };
 
 /** The pathspec of each `lsFiles` call a recorder saw, oldest first; a call that named none gives `[]`. */
-export const lsFilesPathspecs = (recorder: GitRecorder): ReadonlyArray<ReadonlyArray<unknown>> =>
+export const lsFilesPathspecs = (recorder: GitRecorder): ReadonlyArray<ReadonlyArray<string>> =>
 	recorder
 		.callsTo("lsFiles")
 		.map(([, options]) =>
 			typeof options === "object" && options !== null && "pathspec" in options && Array.isArray(options.pathspec)
-				? options.pathspec
+				? options.pathspec.filter((entry): entry is string => typeof entry === "string")
 				: [],
 		);

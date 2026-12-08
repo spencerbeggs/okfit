@@ -18,6 +18,7 @@ import { make as makeEngine } from "../../src/engine/Engine.js";
 import { rejectionDiagnostics } from "../../src/engine/render.js";
 import {
 	BROKEN,
+	BROKEN_RANGE,
 	COLLIDING,
 	COLLIDING_TREE,
 	LOCAL,
@@ -220,7 +221,7 @@ describe("the engine's folders", () => {
 					const site = Option.getOrThrow(failed.site);
 					assert.strictEqual(site.path, local);
 					// The syntax error is on the file's first line, and the site says so.
-					assert.strictEqual(Option.getOrThrow(site.range).line, 0);
+					assert.deepStrictEqual({ ...Option.getOrThrow(site.range) }, BROKEN_RANGE);
 
 					const direct = yield* Effect.flip(
 						resolveProjectConfig(folderAt(dir).resolve).pipe(
@@ -270,7 +271,7 @@ describe("the engine's folders", () => {
 					assert.strictEqual(after.error.path, local);
 					const site = Option.getOrThrow(after.site);
 					assert.strictEqual(site.path, local);
-					assert.strictEqual(Option.getOrThrow(site.range).line, 0);
+					assert.deepStrictEqual({ ...Option.getOrThrow(site.range) }, BROKEN_RANGE);
 					assert.isTrue(Option.isSome((yield* sourceAt(engine, local))?.rejection ?? Option.none()));
 
 					// Positive control: the local file put right resolves the folder.
@@ -844,7 +845,8 @@ describe("the engine's folders", () => {
 describe("the engine's folder services", () => {
 	it("EngineFolderServices is exactly the engine's services and the two directories a folder's config discovery reads", () => {
 		type Services = FileSystem.FileSystem | Path.Path | Git | GitHistory | Digest.Digest;
-		// Compile-time: the union written by hand in `Engine.ts` drifts from this one, and typecheck fails.
+		// Compile-time only: this body asserts nothing at run time, so a green vitest run proves nothing here. `pnpm typecheck`
+		// runs it (it covers `__test__`): the union written by hand in `Engine.ts` drifting from this one fails there.
 		assertTrue<Same<EngineFolderServices, Services | AppDirs | Xdg>>();
 		// Control: the same check says no for a union that leaves a directory out.
 		assertFalse<Same<EngineFolderServices, Services | AppDirs>>();

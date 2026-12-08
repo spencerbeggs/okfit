@@ -224,7 +224,9 @@ describe("runEntries over what the entries are", () => {
 					if (Exit.isSuccess(referencing)) return assert.fail("the run of a referencing bundle did not fail");
 					const failure = failureOf(Option.getOrThrow(Cause.findErrorOption(referencing.cause)));
 					assert.strictEqual(failure.tag, "BundleReadError");
-					assert.include(String(failure.message), "cl");
+					// The message names the file and the bundle directory that could not be read, not just any text with "cl" in it.
+					assert.include(String(failure.message), 'bundle file "index.md" under "');
+					assert.include(String(failure.message), 'cc/cl" could not be read');
 
 					// Control: the block is what fails it. With the bundle readable the referencing bundle validates too.
 					blocked.clear();
