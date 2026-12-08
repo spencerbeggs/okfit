@@ -43,6 +43,9 @@ const TEN_MINUTES_MS = "600000";
 /** The span `CliRuntime.main` opens around the whole run: the root of every trace the CLI exports. */
 const RUN_SPAN = "effected.cli_kit.CliRuntime.main";
 
+/** The kit's span for one config file read, opened at `Debug`. */
+const CONFIG_READ_SPAN = "effected.files.AtomicFile.readFileStringOption";
+
 /** A fixed clock, so two runs of the same bundle print the same bytes. */
 const FIXED_NOW = "2026-09-05T00:00:00Z";
 
@@ -381,9 +384,35 @@ describe("okfit telemetry export", () => {
 		);
 	}
 
-	// No span on the validate path is a Debug span after Task 1 (every span is at its default level), so there is none
-	// for `OKFIT_TRACE_LEVEL=info` to drop and the test would pass whatever the variable does. Un-skip it with the first
-	// Debug-level span: assert the delivered names lack it under `info` and hold it without the variable.
-	it.skip("OKFIT_TRACE_LEVEL=info drops debug spans (skipped: no span is Debug-level yet, so nothing can be dropped)", () =>
-		undefined);
+	// Catches: `OKFIT_TRACE_LEVEL` not reaching the program's spans: the kit opens one `Debug` span for each config file
+	// the engine reads (`effected.files.AtomicFile.readFileStringOption`), so a project with a config file exports it at
+	// the default level and not at `info`, while the run's own spans ship at both. The clean fixture carries no config
+	// file of its own, so the sandbox gets a minimal one.
+	it.effect("OKFIT_TRACE_LEVEL=info drops the Debug span of a config read", () =>
+		Effect.gen(function* () {
+			const exportedNames = (extra: Record<string, string>) =>
+				withCollector((collector) =>
+					Effect.gen(function* () {
+						const sandbox = yield* Effect.promise(async (): Promise<Sandbox> => {
+							const one = await makeSandbox();
+							await copyFixtureInto(CLEAN_FIXTURE, one.cwd);
+							await writeFile(join(one.cwd, ".okfit.toml"), '[bundle]\npath = "okf"\n', "utf8");
+							return one;
+						});
+						const result = yield* runOkfit(["validate"], {
+							cwd: sandbox.cwd,
+							env: { ...sandbox.env, ...exportEnv(collector.url), ...extra },
+						});
+						assert.strictEqual(result.exitCode, 0);
+						return collectedSpans(collector.requests).map((span) => span.name);
+					}),
+				);
+			const byDefault = yield* exportedNames({});
+			assert.include(byDefault, "Validate.run");
+			assert.include(byDefault, CONFIG_READ_SPAN);
+			const atInfo = yield* exportedNames({ OKFIT_TRACE_LEVEL: "info" });
+			assert.include(atInfo, "Validate.run");
+			assert.notInclude(atInfo, CONFIG_READ_SPAN);
+		}),
+	);
 });

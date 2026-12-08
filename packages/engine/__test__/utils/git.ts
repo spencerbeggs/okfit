@@ -7,7 +7,7 @@ import { GitFixture } from "@effected/git/testing";
 import { Effect } from "effect";
 
 /** A git environment that ignores the host's global and system config: the kit's fixture environment over `process.env`, which also drops a hook's `GIT_DIR`. */
-const GIT_ENV = GitFixture.envOver(process.env);
+const GIT_ENV = GitFixture.envOver(process.env, { strict: true });
 
 /** Runs git in `cwd`, with both commit dates pinned to `date` when given. */
 export const git = (cwd: string, args: ReadonlyArray<string>, date?: string): void => {

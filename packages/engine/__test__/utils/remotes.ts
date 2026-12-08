@@ -13,13 +13,7 @@ import { REWRITE_CONFIG, rewriteRunOptions } from "./network.js";
  * over what remains, so `PATH` and the rest of the host's environment still reach git.
  */
 export const gitEnv: Record<string, string> = {
-	...Object.fromEntries(
-		Object.entries(process.env).filter((entry): entry is [string, string] => {
-			const [key, value] = entry;
-			return value !== undefined && !key.startsWith("GIT_") && !/^(http|https|all)_proxy$/i.test(key);
-		}),
-	),
-	...GitFixture.env,
+	...GitFixture.envOver(process.env, { strict: true }),
 	// The user scope is the network rewrite (`network.ts`), not `/dev/null`: a checkout wired to its
 	// `https://example.invalid/...` address reaches the local bare repository.
 	GIT_CONFIG_GLOBAL: REWRITE_CONFIG,

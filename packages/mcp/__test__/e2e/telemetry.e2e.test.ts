@@ -44,6 +44,12 @@ const PACKAGE_VERSION = (
 
 /** The span core's `McpServer` opens for one tool call: the request span, wrapped around no handler of ours. */
 const TOOL_CALL_SPAN = "tools/call validate_bundle";
+
+/**
+ * The kit's span for one config file read. It is opened at `Debug`, so it is sampled at core's default level (`All`) and
+ * left out once `OKFIT_TRACE_LEVEL` is `info` or above.
+ */
+const CONFIG_READ_SPAN = "effected.files.AtomicFile.readFileStringOption";
 /** The names of the root spans the server's boot exports, sorted: nothing from the engine. */
 const BOOT_ROOTS: ReadonlyArray<string> = [
 	"Bundle.load",
@@ -158,6 +164,8 @@ describe("okfit-mcp telemetry", () => {
 			// Core's request span and okfit's own engine span, in the one export.
 			assert.include(names, TOOL_CALL_SPAN);
 			assert.include(names, "Validate.run");
+			// The config read is a `Debug` span, sampled at the default level.
+			assert.include(names, CONFIG_READ_SPAN);
 			assert.isTrue(spans.every((span) => span.serviceName === "okfit-mcp"));
 			assert.isTrue(spans.every((span) => span.serviceVersion === PACKAGE_VERSION));
 		}).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
@@ -467,6 +475,19 @@ describe("okfit-mcp telemetry", () => {
 			assert.strictEqual(yield* runOneToolCall(server), 0);
 			assert.strictEqual((yield* server.stderrFinal).trim(), "");
 			assert.include(namesOf(collectedSpans(started.requests)), TOOL_CALL_SPAN);
+		}).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+	);
+
+	// Catches: the level not reaching a span the kit opens at `Debug`: `info` samples the tool call's own spans and leaves
+	// the config read out, where the same run at the default level exports it (the first test).
+	it.live("OKFIT_TRACE_LEVEL=info leaves out the Debug span of a config read", () =>
+		Effect.gen(function* () {
+			const { started, server } = yield* exporting({ OKFIT_TRACE_LEVEL: "info" });
+			assert.strictEqual(yield* runOneToolCall(server), 0);
+			const names = namesOf(collectedSpans(started.requests));
+			assert.include(names, TOOL_CALL_SPAN);
+			assert.include(names, "Validate.run");
+			assert.notInclude(names, CONFIG_READ_SPAN);
 		}).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 	);
 

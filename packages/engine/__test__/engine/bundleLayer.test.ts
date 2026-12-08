@@ -195,7 +195,6 @@ describe("the engine's bundle layer", () => {
 		it.effect("events run one at a time in arrival order", () => {
 			// The gate parks the first step's root lookup; a step that did not wait its turn would reach the lookup meanwhile.
 			const gate = MemoryFileSystem.gate({ path: ROOT, times: 1 });
-			const recorder = MemoryFileSystem.recorder();
 			return Effect.gen(function* () {
 				const engine = yield* make();
 				// Each fork runs until it parks at the gate or waits its turn, so the later ones have had their chance.
@@ -208,8 +207,10 @@ describe("the engine's bundle layer", () => {
 				const third = yield* Effect.forkChild(engine.dispatch(eventOf([], { validate: [ROOT] })), {
 					startImmediately: true,
 				});
-				// Non-vacuity: the first step is parked at the gate while the other two have been sent.
+				// Non-vacuity: the first step is parked at the gate while the other two have been sent, and only its lookup
+				// has reached the member.
 				assert.isTrue(yield* Deferred.isDone(gate.arrived));
+				assert.strictEqual(gate.calls, 1);
 				yield* Deferred.succeed(gate.release, undefined);
 				const outcomes = [yield* Fiber.join(first), yield* Fiber.join(second), yield* Fiber.join(third)];
 				assert.deepStrictEqual(
@@ -219,10 +220,12 @@ describe("the engine's bundle layer", () => {
 				for (const outcome of outcomes) validatedOf(outcome.bundles.get(ROOT));
 				assert.deepStrictEqual(gate.arrivedWhileHolding, []);
 				assert.strictEqual(gate.peak, 1);
-				// Non-vacuity: the later events did reach the lookup. The gate counts no calls, and a step that never arrived
-				// would leave the two checks above holding for nothing; each load looks the root up twice, three events load.
-				assert.strictEqual(recorder.paths("realPath").filter((path) => path === ROOT).length, 3 * 2);
-			}).pipe(Effect.provide(enginePlatform(SEED, { faults: { realPath: gate }, spies: recorder.spies })));
+				// Non-vacuity: the later events did reach the lookup. Without it the two checks above also hold when a step
+				// never arrived. Each of the three events loads the bundle, and a load looks the root up at least once, so
+				// three is the least the gate can have seen; it counts every call to the member, so an unrelated extra lookup
+				// cannot break a floor.
+				assert.isAtLeast(gate.calls, 3);
+			}).pipe(Effect.provide(enginePlatform(SEED, { faults: { realPath: gate } })));
 		});
 
 		it.effect("the changes of two events never interleave, whichever lane each takes", () => {

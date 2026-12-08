@@ -52,6 +52,12 @@ const PACKAGE_VERSION = (
 const SESSION_SPAN = "Engine.dispatch";
 
 /**
+ * The kit's span for one config file read. It is opened at `Debug`, so it is sampled at core's default level (`All`) and
+ * left out once `OKFIT_TRACE_LEVEL` is `info` or above.
+ */
+const CONFIG_READ_SPAN = "effected.files.AtomicFile.readFileStringOption";
+
+/**
  * The server's startup line, which it writes on every run, telemetry or not. A test that holds stderr to "nothing
  * else" filters it out first.
  */
@@ -102,6 +108,8 @@ describe("okfit-lsp telemetry", () => {
 			const spans = collectedSpans(started.requests);
 			assert.include(namesOf(spans), SESSION_SPAN);
 			assert.include(namesOf(spans), "Validate.run");
+			// The config read is a `Debug` span, sampled at the default level.
+			assert.include(namesOf(spans), CONFIG_READ_SPAN);
 			assert.isTrue(spans.every((span) => span.serviceName === "okfit-lsp"));
 			assert.isTrue(spans.every((span) => span.serviceVersion === PACKAGE_VERSION));
 			yield* server.assertOnlyFrames;
@@ -372,8 +380,9 @@ describe("okfit-lsp telemetry", () => {
 			const resolves = spans.filter((span) => span.name === "BundleSet.resolve");
 			assert.strictEqual(resolves.length, 2);
 			for (const resolve of resolves) assert.deepStrictEqual(ancestors(resolve), [SESSION_SPAN]);
-			// A config file the engine reads is one kit span with no attributes, under the dispatch that resolved the folder.
-			const reads = spans.filter((span) => span.name === "effected.files.AtomicFile.readFileStringOption");
+			// A config file the engine reads is one kit span with no attributes (opened at `Debug`, so sampled here at the
+			// default level), under the dispatch that resolved the folder.
+			const reads = spans.filter((span) => span.name === CONFIG_READ_SPAN);
 			assert.isAbove(reads.length, 0);
 			for (const read of reads) {
 				assert.deepStrictEqual(read.attributes, {});
@@ -469,6 +478,19 @@ describe("okfit-lsp telemetry", () => {
 			assert.strictEqual(yield* runOneSession(server, sandbox), 0);
 			assert.deepStrictEqual(otherStderrLines(yield* server.stderrFinal), []);
 			assert.include(namesOf(collectedSpans(started.requests)), SESSION_SPAN);
+		}).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+	);
+
+	// Catches: the level not reaching a span the kit opens at `Debug`: `info` samples the session's own spans and leaves
+	// the config read out, where the same run at the default level exports it (the first test).
+	it.live("OKFIT_TRACE_LEVEL=info leaves out the Debug span of a config read", () =>
+		Effect.gen(function* () {
+			const { started, sandbox, server } = yield* exporting({ OKFIT_TRACE_LEVEL: "info" });
+			assert.strictEqual(yield* runOneSession(server, sandbox), 0);
+			const names = namesOf(collectedSpans(started.requests));
+			assert.include(names, SESSION_SPAN);
+			assert.include(names, "Validate.run");
+			assert.notInclude(names, CONFIG_READ_SPAN);
 		}).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 	);
 
