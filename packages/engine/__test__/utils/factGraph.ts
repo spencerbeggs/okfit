@@ -44,8 +44,15 @@ export const failed = <A>(result: Result.Result<A, FactFailure>): FactFailure =>
 	return result.failure;
 };
 
-/** One turn of the event loop, enough for the registry's own scheduler to drop what nothing holds. */
-export const macrotask = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
+/**
+ * Waits until the registry's own scheduler has dropped what nothing holds. The registry queues a removal with
+ * `setImmediate`, and a zero timer has no fixed order against an immediate queued in the same turn: on a loaded host
+ * the timer fires first, before the removal has run. So the wait takes the timer's turn and then queues its own
+ * `setImmediate` from inside it. Immediates run in the order they were queued, so the registry's, queued earlier, has
+ * run by the time this one resolves. One turn is enough: removing a node removes the parents nothing else holds in the
+ * same call.
+ */
+export const macrotask = (): Promise<void> => new Promise((resolve) => setTimeout(() => setImmediate(resolve), 0));
 
 /** The reason of the `FactGraphUsageError` that `run` throws; any other outcome fails the test. */
 export const usageReason = (run: () => unknown): string => {

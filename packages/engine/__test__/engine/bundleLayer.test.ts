@@ -31,7 +31,7 @@ const OTHER = "/repo/other";
  * but only for a concept with a `resource` value, and `SEED` has none): a probe with a third concept counted nine
  * lookups over three events, not six. The number moves with the bundle's concept count or with the loader's lookups.
  */
-const ROOT_LOOKUPS_PER_LOAD = 2;
+const ROOT_LOOKUPS_PER_VALIDATION = 2;
 const make = () => makeEngine({ untracked: false });
 const names = (outcome: {
 	readonly recomputed: ReadonlyArray<{ readonly name: string; readonly key?: string | undefined }>;
@@ -231,9 +231,9 @@ describe("the engine's bundle layer", () => {
 				assert.strictEqual(gate.peak, 1);
 				// Non-vacuity: every later event did reach the lookup. `gate.calls` counts every `realPath` call on any path, so it
 				// cannot show that each event looked the root up; `gate.callsTo(ROOT)` can. Each of the three events validates
-				// the bundle, and a validation looks the root up `ROOT_LOOKUPS_PER_LOAD` times, so a step that never arrived
+				// the bundle, and a validation looks the root up `ROOT_LOOKUPS_PER_VALIDATION` times, so a step that never arrived
 				// leaves the two checks above holding for nothing and this count short.
-				assert.strictEqual(gate.callsTo(ROOT), 3 * ROOT_LOOKUPS_PER_LOAD);
+				assert.strictEqual(gate.callsTo(ROOT), 3 * ROOT_LOOKUPS_PER_VALIDATION);
 			}).pipe(Effect.provide(enginePlatform(SEED, { faults: { realPath: gate } })));
 		});
 
