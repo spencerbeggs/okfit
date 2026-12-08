@@ -63,7 +63,9 @@ src/
     servedSet.ts               -- the seam: resolveSet resolves the engine's BundleSet per call, selectEntry
                                    chooses one bundle (`chooseBundle`, preferOwn), loadContext loads it,
                                    loadContextWithReferences also loads the set and the reference context,
-                                   loadOwnContext loads the own bundle alone (resource reads), OwnBundleLoaded is
+                                   resolveServedFolder resolves the project folder once on an engine (`resolveFolderSet`),
+                                   loadOwnContext loads the own bundle alone (resource reads) on a scoped
+                                   `makeEngine({ untracked: true })` at the engine's `edit` tier, OwnBundleLoaded is
                                    the per-call observer the toolkit uses to reconcile the concept resources. The
                                    own bundle declared but absent stays a `ToolRefusal`; every other selection
                                    problem is a `BundleRefusalEnvelope`
@@ -79,6 +81,16 @@ src/
     referenceLanding.ts        -- bundleAtRoot: the set bundle a reference root points at, by location, never by name
     resolveNow.ts              -- optional ISO `now` argument else the Effect clock
 ```
+
+`validate_bundle` and the resource reads run on the engine's folder recipe, as `okfit validate` does: one
+`makeEngine({ untracked: true })` per call, built in the call's scope; the folder resolved once
+(`resolveServedFolder`), the bundle chosen with `selectEntry`, any `documents` opened as buffers by the engine's
+`openDocuments`, then `runEntries`. A call's spans read `tools/call validate_bundle` > `Engine.dispatch` >
+`Engine.bundleStep` > `Validate.run`; the boot opens two root `Engine.dispatch` spans of its own (folder resolution
+and the own bundle's load for the concept resources). `loadOwnContext`, `conceptRegistryLayer`, `ConceptResources` and
+`IndexResource` need the engine's `EngineFolderServices`, so they need `GitHistory` and `Digest.Digest` too (`server.ts` provides
+`Git.layer` and `GitHistory.layer` to the registry). `__test__/tools/validateEngine.test.ts` pins the report to the
+CLI's for the same tree.
 
 No tool declares `dependencies`: since Effect 4.1 a declared dependency
 becomes a per-request `McpRequest<"Requires", S>` requirement that a plain

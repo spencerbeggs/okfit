@@ -353,15 +353,35 @@ describe("okfit-mcp telemetry", () => {
 				const parent = span.parentSpanId === undefined ? undefined : byId.get(span.parentSpanId);
 				return parent === undefined ? [] : [parent.name, ...ancestors(parent)];
 			};
-			const run = spans.find((span) => span.name === "Validate.run");
+			// `validate_bundle` runs on the engine: the request's `Validate.run` sits under a bundle step, under a dispatch,
+			// under the tool call. The own bundle's load at boot has a `Validate.run` of its own, which is not the request's.
+			const run = spans.find((span) => span.name === "Validate.run" && ancestors(span).includes(TOOL_CALL_SPAN));
 			assert.isDefined(run);
-			assert.deepStrictEqual(run && ancestors(run), ["Validate.runSet", TOOL_CALL_SPAN]);
-			// The resolves of the request are under it; the one at boot is a root that ended before `initialize`.
+			assert.deepStrictEqual(run && ancestors(run), ["Engine.bundleStep", "Engine.dispatch", TOOL_CALL_SPAN]);
+			assert.isFalse(spans.some((span) => span.name === "Validate.runSet"));
+			// What is left outside the request is the boot's own work: core's list-changed notices, and the dispatches that
+			// resolve the folder and load the own bundle for the concept resources, roots that ended before `initialize`.
+			const boot = spans.filter((span) => span.parentSpanId === undefined && !isRequest(span));
+			assert.deepStrictEqual([...new Set(boot.map((span) => span.name))].sort(), [
+				"Engine.dispatch",
+				"McpServer/Notifications.notifications/resources/list_changed",
+				"McpServer/Notifications.notifications/tools/list_changed",
+			]);
+			assert.strictEqual(boot.filter((span) => span.name === "Engine.dispatch").length, 2);
+			// The resolves of the request are under it; the ones at boot are under a root `Engine.dispatch` that ended before
+			// `initialize`.
 			const resolves = spans.filter(
 				(span) => span.name === "ProjectConfig.resolve" || span.name === "BundleSet.resolve",
 			);
 			assert.isTrue(resolves.some((span) => ancestors(span).includes(TOOL_CALL_SPAN)));
-			assert.isTrue(resolves.some((span) => span.parentSpanId === undefined && span.endNanos <= initialize.startNanos));
+			assert.isTrue(
+				resolves.some(
+					(span) =>
+						!ancestors(span).includes(TOOL_CALL_SPAN) &&
+						ancestors(span).includes("Engine.dispatch") &&
+						span.endNanos <= initialize.startNanos,
+				),
+			);
 		}).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 	);
 

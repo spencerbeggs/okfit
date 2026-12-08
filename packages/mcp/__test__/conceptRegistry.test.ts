@@ -3,6 +3,7 @@ import { Git } from "@effected/git";
 import { McpStdio } from "@effected/mcp-kit";
 import { McpHarness } from "@effected/mcp-kit/testing";
 import { Bundle, LoadedBundle } from "@okfit/core";
+import { GitHistory } from "@okfit/profiles";
 import { Deferred, Effect, Layer } from "effect";
 import { ConceptRegistry, conceptRegistryLayer } from "../src/index.js";
 import { copyFixtureProject } from "./utils/fixtureProject.js";
@@ -12,7 +13,7 @@ import { PlatformLayer } from "./utils/harness.js";
 const serve = (root: string) =>
 	Effect.gen(function* () {
 		const made = yield* Deferred.make<ConceptRegistry["Service"]>();
-		const Registry = conceptRegistryLayer(root).pipe(Layer.provide(Git.layer));
+		const Registry = conceptRegistryLayer(root).pipe(Layer.provide(Layer.mergeAll(Git.layer, GitHistory.layer)));
 		const Grab = Layer.effectDiscard(
 			Effect.gen(function* () {
 				yield* Deferred.succeed(made, yield* ConceptRegistry);

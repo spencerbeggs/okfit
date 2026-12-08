@@ -1,6 +1,5 @@
-import type { Git } from "@effected/git";
-import type { AppDirs, Xdg } from "@effected/xdg";
-import type { Context, FileSystem } from "effect";
+import type { EngineFolderServices } from "@okfit/engine";
+import type { Context } from "effect";
 import { Effect, Layer, Option, Path } from "effect";
 import { McpServer } from "effect/ai";
 import { readResourceText } from "../internal/confinedText.js";
@@ -48,21 +47,14 @@ import { loadOwnContext } from "../internal/servedSet.js";
  */
 export const IndexResource = (
 	projectRoot: string,
-): Layer.Layer<never, never, FileSystem.FileSystem | Path.Path | AppDirs | Xdg | Git | McpServer.McpServer> =>
-	Layer.unwrap(
-		Effect.map(Effect.context<FileSystem.FileSystem | Path.Path | AppDirs | Xdg | Git>(), (services) =>
-			indexResource(projectRoot, services),
-		),
-	);
+): Layer.Layer<never, never, EngineFolderServices | McpServer.McpServer> =>
+	Layer.unwrap(Effect.map(Effect.context<EngineFolderServices>(), (services) => indexResource(projectRoot, services)));
 
 /** What `okf://index` reads when the project has no bundle of its own. */
 const NO_OWN_BUNDLE =
 	"This project has no bundle of its own. Read okf://bundles or call list_bundles, then pass a bundle name to the tools.";
 
-const indexResource = (
-	projectRoot: string,
-	services: Context.Context<FileSystem.FileSystem | Path.Path | AppDirs | Xdg | Git>,
-) =>
+const indexResource = (projectRoot: string, services: Context.Context<EngineFolderServices>) =>
 	McpServer.resource({
 		uri: "okf://index",
 		name: "OKF bundle index",

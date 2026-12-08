@@ -4,6 +4,8 @@
 
 * Updated CLI
 * Updated Engine
+* Updated MCP
+* Updated Telemetry export at the three entry points
 
 ## 2026-12-07
 

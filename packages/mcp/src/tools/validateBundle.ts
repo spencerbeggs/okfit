@@ -2,10 +2,10 @@ import { ErrorText, UntrustedText } from "@effected/kit";
 
 import { ToolRefusal } from "@effected/mcp-kit";
 
-import type { Distribution } from "@okfit/engine";
-import { DocumentPathError, collectSet, forDiagnostics, provideDocuments, runSet, setEnvelope } from "@okfit/engine";
+import type { BundleSet, Distribution, RevalidateError } from "@okfit/engine";
+import { collectSet, forDiagnostics, makeEngine, openDocuments, runEntries, setEnvelope } from "@okfit/engine";
 
-import { Effect, Option, Path } from "effect";
+import { DateTime, Effect, Option, Path } from "effect";
 
 import { Tool } from "effect/ai";
 
@@ -15,7 +15,7 @@ import { conflictingInputs, isBundleRefusal } from "../internal/bundleRefusal.js
 
 import { resolveNow } from "../internal/resolveNow.js";
 
-import { OwnBundleLoaded, isOwnName, ownNameOf, resolveSet, selectEntry } from "../internal/servedSet.js";
+import { OwnBundleLoaded, isOwnName, ownNameOf, resolveServedFolder, selectEntry } from "../internal/servedSet.js";
 
 import { bundleText, cleanEnvelopePaths, cleanFinding, unattributedLine } from "../internal/untrustedText.js";
 import type { ValidateBundleParams } from "../schema/tools.js";
@@ -72,9 +72,26 @@ const loadHint = (cause: { readonly _tag?: string }, rawRoot: string | undefined
 	}
 };
 
+/** A failed run as the refusal that names the bundle it came from, when it names one. */
+const runRefusal = (set: BundleSet) => (cause: RevalidateError) => {
+	// A bundle that fails to load names its root; say which bundle that is.
+	const root = "root" in cause && typeof cause.root === "string" ? cause.root : undefined;
+	const name = root === undefined ? undefined : set.bundles.find((entry) => entry.root === root)?.name;
+	const remediation = { hint: loadHint(cause, root) };
+	const described = ErrorText.describe(cause);
+	return ToolRefusal.refuse(
+		// An error of a bundle reads by whose it is; one that names none is the run's own and cannot be attributed.
+		name === undefined
+			? unattributedLine(described)
+			: `bundle "${name}": ${bundleText(described, isOwnName(set, name))}`,
+		remediation,
+	);
+};
+
 /**
- * Resolves the set and runs the engine's `runSet` over the one chosen bundle (or, with `all`, every bundle of the set),
- * as the CLI's `validate` does, so the references into the other bundles are checked and every finding reads as the
+ * Resolves the project's folder on a fresh engine, hands any `documents` to it as open buffers and runs the chosen bundle
+ * (or, with `all`, every bundle of the set) through it (`resolveFolderSet`, `openDocuments`, `runEntries`: the recipe the
+ * CLI's `validate` runs), so the references into the other bundles are checked and every finding reads as the
  * CLI's does. The envelope is the engine's `setEnvelope` over `collectSet`, the one builder the CLI's `--format json`
  * calls too. A selection the set cannot answer is a refusal envelope on the success channel; the project's own bundle
  * declared but absent, a config that will not load and a bundle that fails to load stay a `ToolRefusal`. `success` is
@@ -95,42 +112,31 @@ export const handleValidateBundle = (projectRoot: string, params: ValidateBundle
 		const all = params.all === true;
 		if (all && params.bundle !== undefined) return conflictingInputs(["all", "bundle"]);
 		if (all && params.documents !== undefined) return conflictingInputs(["all", "documents"]);
-		const set = yield* resolveSet(projectRoot);
-		// The entry says which declared checkout (if any) holds the bundle: the git trust `runSet` reads it under.
+		// One engine for the call, built in its scope: it holds no last good value, so a rejected config fails the call as
+		// the CLI's run does. The folder is resolved once; the documents are then handed to the engine as open buffers.
+		const engine = yield* makeEngine({ untracked: true });
+		const { set } = yield* resolveServedFolder(engine, projectRoot, { now: yield* DateTime.now, tier: "full" });
+		// The entry says which declared checkout (if any) holds the bundle: the git trust the run reads it under.
 		const chosen = all ? undefined : yield* selectEntry(set, params.bundle);
 		if (chosen !== undefined && isBundleRefusal(chosen)) return chosen;
 		const bundles = chosen === undefined ? set.bundles : [chosen];
 		const now = yield* resolveNow(params.now);
-		const nameOf = (root: string) => set.bundles.find((entry) => entry.root === root)?.name;
-		const result = yield* runSet({
-			set,
-			bundles,
+		yield* openDocuments(engine, chosen === undefined ? set.projectRoot : chosen.root, params.documents ?? [], {
 			now,
-			// exactOptionalPropertyTypes: omit the key rather than set it to undefined.
-			...(params.target === undefined ? {} : { target: params.target }),
 		}).pipe(
-			provideDocuments(chosen === undefined ? set.projectRoot : chosen.root, params.documents ?? []),
 			Effect.mapError((cause) => {
-				if (cause instanceof DocumentPathError) {
-					const remediation = {
-						hint: "Give each document path relative to the bundle root, in posix form, naming a .md file once (for example metrics/churn.md).",
-					};
-					return ToolRefusal.refuse(cause.message, remediation);
-				}
-				// A bundle that fails to load names its root; say which bundle that is.
-				const root = "root" in cause && typeof cause.root === "string" ? cause.root : undefined;
-				const name = root === undefined ? undefined : nameOf(root);
-				const remediation = { hint: loadHint(cause, root) };
-				const described = ErrorText.describe(cause);
-				return ToolRefusal.refuse(
-					// An error of a bundle reads by whose it is; one that names none is the run's own and cannot be attributed.
-					name === undefined
-						? unattributedLine(described)
-						: `bundle "${name}": ${bundleText(described, isOwnName(set, name))}`,
-					remediation,
-				);
+				const remediation = {
+					hint: "Give each document path relative to the bundle root, in posix form, naming a .md file once (for example metrics/churn.md).",
+				};
+				return ToolRefusal.refuse(cause.message, remediation);
 			}),
 		);
+		const result = yield* runEntries(engine, projectRoot, bundles, {
+			now,
+			tier: "full",
+			// exactOptionalPropertyTypes: omit the key rather than set it to undefined.
+			...(params.target === undefined ? {} : { target: params.target }),
+		}).pipe(Effect.mapError(runRefusal(set)));
 		// The own bundle's run already loaded it: tell the server, so a concept added since boot is listed. Stand-in
 		// documents are not on disk, so a run that was given any never reports a bundle that includes them.
 		if (params.documents === undefined) {
@@ -159,4 +165,4 @@ export const handleValidateBundle = (projectRoot: string, params: ValidateBundle
 			...(distribution === undefined ? {} : { distribution }),
 		});
 		return cleanEnvelopePaths(envelope);
-	});
+	}).pipe(Effect.scoped);

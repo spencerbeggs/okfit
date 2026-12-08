@@ -7,18 +7,31 @@ import type { AppDirs, Xdg } from "@effected/xdg";
 import type { LoadedBundle, OkfitConfig } from "@okfit/core";
 import { Bundle } from "@okfit/core";
 
-import type { BundleEntry, BundleSet, LoadedSet, ReferenceContext } from "@okfit/engine";
+import type {
+	BundleEntry,
+	BundleSet,
+	Engine,
+	EngineFolderServices,
+	FolderError,
+	FolderInput,
+	LoadedSet,
+	ReferenceContext,
+	RevalidateTier,
+} from "@okfit/engine";
 import {
 	chooseBundle,
 	loadSet,
+	makeEngine,
 	provideConfig,
 	referenceContextFor,
 	resolveBundleSet,
+	resolveFolderSet,
 	resolveProjectConfig,
+	runEntries,
 } from "@okfit/engine";
 
 import type { FileSystem, Path } from "effect";
-import { Context, Effect, Option } from "effect";
+import { Context, DateTime, Effect, Option } from "effect";
 
 import type { BundleRefusalEnvelope } from "./bundleRefusal.js";
 import { isBundleRefusal, refusalFor, toToolRefusal } from "./bundleRefusal.js";
@@ -84,6 +97,35 @@ export const resolveSet = (
 			),
 		);
 	});
+
+/**
+ * A folder's failure as the refusal {@link resolveSet} gives for the same cause: the project's own config files read in
+ * full, the set's errors (which quote other repositories' config) as one plain line.
+ */
+const folderRefusal = (cause: FolderError): ToolRefusal =>
+	cause._tag === "BundleSetConfigError" || cause._tag === "PlatformError"
+		? ToolRefusal.refuse(unattributedLine(ErrorText.describe(cause)), { hint: CONFIG_HINT })
+		: ToolRefusal.refuse(ErrorText.describe(cause), { hint: CONFIG_HINT, suggestedTool: "describe_vocabulary" });
+
+/**
+ * Resolves the project's folder on `engine` (config discovered from `projectRoot`, no `--config`, the local file merged)
+ * in one event that validates nothing, and answers what it resolved to; a failure is the `ToolRefusal` {@link resolveSet}
+ * gives for the same cause. A call resolves its folder once: the engine it is given is the call's own, built in its scope.
+ *
+ * @internal
+ */
+export const resolveServedFolder = (
+	engine: Engine,
+	projectRoot: string,
+	options: { readonly now: DateTime.Utc; readonly tier: RevalidateTier },
+) => {
+	const folder: FolderInput = {
+		folder: projectRoot,
+		resolve: { pathArg: Option.none(), explicitConfigPath: Option.none(), cwd: projectRoot },
+		discoveryCwd: projectRoot,
+	};
+	return resolveFolderSet(engine, folder, options).pipe(Effect.mapError(folderRefusal));
+};
 
 /**
  * The one bundle a call acts on: `bundle` by exact name, else the project's own bundle, else the only present one.
@@ -243,19 +285,33 @@ export const loadContextWithReferences = (
 /**
  * The project's own bundle, loaded: `None` when the config describes none. An own bundle that is declared but not
  * present fails as it always did (a `ToolRefusal` naming the root or the link), so the resources keep refusing it with
- * the same words. For the resources, which serve the own bundle only.
+ * the same words. For the resources, which serve the own bundle only. It reads the bundle through the engine: a fresh
+ * engine of the call's own, the folder resolved once, the own bundle validated on the `edit` tier (no git) and taken from
+ * the engine.
  *
  * @internal
  */
 export const loadOwnContext = (
 	projectRoot: string,
-): Effect.Effect<Option.Option<ToolContext>, ToolRefusal, FileSystem.FileSystem | Path.Path | AppDirs | Xdg | Git> =>
-	Effect.gen(function* () {
-		const set = yield* resolveSet(projectRoot);
-		if (Option.isNone(set.own)) return Option.none();
-		const entry = yield* selectEntry(set, set.own.value.name);
-		// The own bundle is chosen by its name, so it is never a refusal envelope.
-		if (isBundleRefusal(entry)) return yield* toToolRefusal(entry);
-		const loaded = yield* Bundle.load({ root: entry.root }).pipe(Effect.mapError(loadError(entry, true)));
-		return Option.some(contextOf(projectRoot, entry, loaded, true));
-	});
+): Effect.Effect<Option.Option<ToolContext>, ToolRefusal, EngineFolderServices> =>
+	Effect.scoped(
+		Effect.gen(function* () {
+			const engine = yield* makeEngine({ untracked: true });
+			const now = yield* DateTime.now;
+			const { set } = yield* resolveServedFolder(engine, projectRoot, { now, tier: "edit" });
+			if (Option.isNone(set.own)) return Option.none();
+			const entry = yield* selectEntry(set, set.own.value.name);
+			// The own bundle is chosen by its name, so it is never a refusal envelope.
+			if (isBundleRefusal(entry)) return yield* toToolRefusal(entry);
+			yield* runEntries(engine, projectRoot, [entry], { now, tier: "edit" }).pipe(
+				Effect.mapError(loadError(entry, true)),
+			);
+			const loaded = yield* engine.bundle(entry.root);
+			if (Option.isNone(loaded)) {
+				return yield* ToolRefusal.refuse(`bundle "${entry.name}" was not loaded`, {
+					hint: "Call the tool again; the bundle changed while it was read.",
+				});
+			}
+			return Option.some(contextOf(projectRoot, entry, loaded.value, true));
+		}),
+	);

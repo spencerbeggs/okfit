@@ -7,10 +7,10 @@ resource: ../../packages/mcp
 x-okfit-kind: package
 generated:
   by: okfit/claude-code
-  at: 2026-12-07T11:21:13Z
+  at: 2026-12-08T01:05:01Z
 x-okfit-integrity:
   generated:
-    body: 0747a9c97c9942d0
+    body: f9a31674d3d418f9
 ---
 
 # MCP
@@ -45,6 +45,15 @@ instructions carry a trust paragraph, while the resource descriptions stay
 unchanged because a snapshot taken at registration would mislead later.
 
 `apply_migration_fixes` is the one tool that writes: the two safe OKF 0.3 fixes, inside the bundle, with refused fixes returned as data, calls serialised by one semaphore, and `generated.at`, `verified` and the config never touched. See [The MCP server writes through one tool, and only the two safe migration fixes](../decisions/mcp-writes-only-safe-fixes.md).
+
+`validate_bundle` and the resource reads run on the engine's folder recipe, as `okfit validate` does: each call
+builds one `makeEngine({ untracked: true })` in its own scope, resolves the project folder once, selects the
+bundle, hands any `documents` to the engine as open buffers (`openDocuments`) and validates through `runEntries`,
+so the report equals the CLI's for the same tree (`__test__/tools/validateEngine.test.ts`). `loadOwnContext`
+(the resources and the concept registry) validates the own bundle on the engine's `edit` tier on every read and at boot, so
+`conceptRegistryLayer`, `ConceptResources` and `IndexResource` need `GitHistory` and `Digest.Digest` beside the services they
+needed before (`EngineFolderServices`). A call's spans read `tools/call validate_bundle` > `Engine.dispatch` >
+`Engine.bundleStep` > `Validate.run`.
 
 This package depends on [Engine](engine.md) directly -- for the platform
 layer (`OkfitPlatform`), the config/bundle loading `validate_bundle`
