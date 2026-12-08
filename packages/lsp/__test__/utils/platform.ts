@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { Git } from "@effected/git";
+import { Git, NotARepositoryError } from "@effected/git";
 import type { GitRecorder } from "@effected/git/testing";
 import type { AppDirs as AppDirsType, Xdg as XdgType } from "@effected/xdg";
 import { AppDirs, Xdg, XdgPaths } from "@effected/xdg";
@@ -93,6 +93,20 @@ export const testPlatform = (): Layer.Layer<SessionRegistryServices> =>
  */
 export const testPlatformWithIdentity = (): Layer.Layer<SessionRegistryServices> =>
 	Layer.mergeAll(testEnv(), gitIdentityTest, gitHistoryTest);
+
+/** `repoRoot` fails `NotARepositoryError` as `git rev-parse` does outside a work tree: a bundle in a temp directory. */
+const gitOutsideRepositoryTest = Git.layerTest({
+	configGet: () => Effect.succeed(Option.none()),
+	repoRoot: (cwd) => Effect.fail(new NotARepositoryError({ cwd })),
+});
+
+/**
+ * As {@link testPlatform}, but `repoRoot` fails `NotARepositoryError` instead of dying unstubbed: the shape of a
+ * bundle outside any git work tree, so a full-tier validation that reaches the git-derived provenance lint (a concept
+ * with `generated` and no recorded digest) finds nothing to derive, as it does in a temp directory.
+ */
+export const testPlatformOutsideRepository = (): Layer.Layer<SessionRegistryServices> =>
+	Layer.mergeAll(testEnv(), gitOutsideRepositoryTest, gitHistoryTest);
 
 /**
  * As {@link testPlatform}, but over the real `Git` and `GitHistory` (the production layers): the only way a test can
