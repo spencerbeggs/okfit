@@ -11,6 +11,7 @@ import { Concept, ConceptId, LoadedBundle, LoadedConcept, OkfitConfig } from "@o
 import { Effect, FileSystem, Layer, Option, Result } from "effect";
 import { lintUntrackedResources } from "../../src/validate/untracked.js";
 import { denyAccess, seedPlatform } from "../utils/bundle.js";
+import { lsFilesPathspecs } from "../utils/git.js";
 import { TestPlatform } from "../utils/platform.js";
 import { ConsumerTrust } from "../utils/trust.js";
 
@@ -233,15 +234,6 @@ describe("lintUntrackedResources containment (R1)", () => {
 				lsFiles: () => Effect.succeed([]),
 				checkIgnore: () => Effect.succeed([]),
 			});
-			/** The pathspec of each `lsFiles` call the run made, oldest first. */
-			const lsFilesCalls = () =>
-				recorder
-					.callsTo("lsFiles")
-					.map(([, options]) =>
-						typeof options === "object" && options !== null && "pathspec" in options && Array.isArray(options.pathspec)
-							? options.pathspec
-							: [],
-					);
 			const platform = Layer.mergeAll(
 				seedPlatform(
 					{
@@ -259,12 +251,12 @@ describe("lintUntrackedResources containment (R1)", () => {
 			return Effect.gen(function* () {
 				const fs = yield* FileSystem.FileSystem;
 				assert.deepStrictEqual(yield* run("../link"), []);
-				assert.deepStrictEqual(lsFilesCalls(), []);
+				assert.deepStrictEqual(lsFilesPathspecs(recorder), []);
 				assert.deepStrictEqual(recorder.callsTo("repoRoot"), []);
 				assert.deepStrictEqual(touched, []);
 				// control: an in-repo path the double answers as untracked is reported and reaches git
 				assert.deepStrictEqual(summary(yield* run("../link", "../loose.md")), ["resource-untracked:warning"]);
-				assert.deepStrictEqual(lsFilesCalls(), [["loose.md"]]);
+				assert.deepStrictEqual(lsFilesPathspecs(recorder), [["loose.md"]]);
 				// a value that leaves the project lexically is silent here too (lintResources reports it)
 				assert.deepStrictEqual(yield* run("../../elsewhere/real"), []);
 				// the guard is armed

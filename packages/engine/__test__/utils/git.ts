@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { GitRecorder } from "@effected/git/testing";
 import { GitFixture } from "@effected/git/testing";
 import { Effect } from "effect";
 
@@ -54,3 +55,13 @@ export const forgeSignature = (dir: string): void => {
 	const forged = `${raw.slice(0, split)}\n${signature}${raw.slice(split)}`;
 	run(["update-ref", "HEAD", run(["hash-object", "-t", "commit", "-w", "--stdin"], forged)]);
 };
+
+/** The pathspec of each `lsFiles` call a recorder saw, oldest first; a call that named none gives `[]`. */
+export const lsFilesPathspecs = (recorder: GitRecorder): ReadonlyArray<ReadonlyArray<unknown>> =>
+	recorder
+		.callsTo("lsFiles")
+		.map(([, options]) =>
+			typeof options === "object" && options !== null && "pathspec" in options && Array.isArray(options.pathspec)
+				? options.pathspec
+				: [],
+		);

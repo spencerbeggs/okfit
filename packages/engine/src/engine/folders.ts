@@ -156,7 +156,8 @@ export const isFolderChange = (change: EngineChange): boolean =>
 
 /**
  * Whether two sites are the same: both `None`, or the same file and the same range (or both without one). A TOML syntax
- * error's message carries no position, so the range is what tells one failure from another.
+ * error's message ends `<Code> at <line>:<column>`, so a moved error usually differs there already; the range is compared
+ * as well because it holds the offset and length, which a line and column do not.
  */
 const sameSite = (a: Option.Option<FailureSite>, b: Option.Option<FailureSite>): boolean => {
 	if (Option.isNone(a) || Option.isNone(b)) return Option.isNone(a) && Option.isNone(b);

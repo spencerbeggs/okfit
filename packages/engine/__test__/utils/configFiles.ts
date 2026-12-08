@@ -19,7 +19,11 @@ export interface ReadingFiles extends ConfigFilesShape {
 	) => Effect.Effect<ConfigRead, PlatformError.PlatformError, FileSystem.FileSystem>;
 	/** Applies an `accept` action: records `value` for `text`. */
 	readonly accept: (role: ConfigRole, file: string, text: string, value: OkfitConfig) => void;
-	/** Applies a `reject` action: records the rejection; the last good value stays. */
+	/**
+	 * Applies a `reject` action: records the rejection; the last good value stays. It never sets `setFailure`, so it
+	 * cannot make the rejection of a set that cannot exist (the mark that has a later resolution judge the text again):
+	 * a test of that mark applies `{ _tag: "reject", ..., setFailure: true }` through `apply` itself.
+	 */
 	readonly reject: (role: ConfigRole, file: string, text: string, message: string, cause: unknown) => void;
 }
 

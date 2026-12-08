@@ -72,6 +72,22 @@ export const TWO_BUNDLES_TREE: Readonly<Record<string, string>> = {
 	"beta/index.md": "# Beta\n",
 };
 
+/**
+ * A project of its own bundle and a `kind = "path"` checkout of three bundles: `aa` declares no references, `bb` declares
+ * one to `aa`, and `cl` is a bundle a test makes fail to load (by blocking the read of its `index.md`).
+ */
+export const REFERENCING_TREE: Readonly<Record<string, string>> = {
+	"okfit.toml":
+		'[bundle]\npath = "okf"\nname = "own"\nprofile = "none"\n\n[checkouts.cc]\nrepo = "o/n"\npath = "cc"\nkind = "path"\nbundles = ["aa", "bb", "cl"]\n',
+	"okf/index.md": "# Own\n",
+	"cc/aa/okfit.toml": OWN,
+	"cc/aa/index.md": "# Aa\n",
+	"cc/bb/okfit.toml": `${OWN}\n[references.aa]\nrepo = "o/n"\npath = "aa"\n`,
+	"cc/bb/index.md": "# Bb\n",
+	"cc/cl/okfit.toml": OWN,
+	"cc/cl/index.md": "# Cl\n",
+};
+
 /** A directory name with a control character in it: another repository can name a directory anything its file system allows. */
 export const BELL_DIR = "mid\u0007dle";
 

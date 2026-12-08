@@ -79,8 +79,10 @@ export const openDocuments = (
  * The event changes nothing and validates the roots of the entries whose `state` is `present`, on `tier` and against
  * `target` when given. A bundle that fails fails the run with its error, the first in the order of `entries`, as `runSet`
  * does. A bundle the engine refused is not a failure: its finding is already in the folder's run. The folder must have
- * been resolved on the same engine ({@link resolveFolderSet}), and `folder` must resolve to the same absolute path as the
- * `FolderInput.folder` given to it; an engine that holds no run for it is a defect.
+ * been resolved on the same engine ({@link resolveFolderSet}), and `folder` must be the same folder given to it: the
+ * engine keys its folders through `path.resolve`, so a relative spelling resolves against the process's working
+ * directory, and a spelling that resolves elsewhere names a folder the engine does not hold. An engine that holds no run
+ * for it is a defect.
  *
  * @public
  */

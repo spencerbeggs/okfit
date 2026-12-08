@@ -50,6 +50,27 @@ export const unreadableFolders = (blocked: ReadonlySet<string>): typeof foldersP
 export const gatedFolders = (gate: MemoryFileSystemGate): typeof foldersPlatform =>
 	Layer.provideMerge(MemoryFileSystem.layerFaulty({ readFileString: gate }), foldersPlatform);
 
+/**
+ * A gate that holds a read of one path, once the test arms it: it is built unarmed, `arm(path)` names the path whose read
+ * it holds from then on, and `disarm()` stops holding. Arm it once the resolution the test stages is about to start, so
+ * the reads of its setup pass; the held read completes `gate.arrived`, then waits for `gate.release`.
+ */
+export const armableGate = () => {
+	let armed = false;
+	let held = "";
+	const gate = MemoryFileSystem.gate({ when: (paths) => armed && paths.includes(held) });
+	return {
+		gate,
+		arm: (path: string): void => {
+			held = path;
+			armed = true;
+		},
+		disarm: (): void => {
+			armed = false;
+		},
+	};
+};
+
 /** The folder at `dir`, resolved the way a command resolves the project it runs in: discovery walks up from `cwd`. */
 export const folderAt = (cwd: string, overrides: Partial<FolderInput["resolve"]> = {}): FolderInput => ({
 	folder: cwd,

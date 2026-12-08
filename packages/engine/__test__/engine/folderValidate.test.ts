@@ -3,7 +3,6 @@ import { join } from "node:path";
 import { assert, describe, it } from "@effect/vitest";
 import { Git, LsFilesEntry } from "@effected/git";
 import { GitFixture } from "@effected/git/testing";
-import { MemoryFileSystem } from "@effected/memfs";
 import { Bundle, Diagnostic } from "@okfit/core";
 import { Deferred, Effect, Fiber, Option } from "effect";
 import { makeForFolders } from "../../src/engine/Engine.js";
@@ -23,7 +22,7 @@ import {
 import { sessionConfig } from "../utils/bundle.js";
 import { NOW, eventOf, inputsAt, pinned } from "../utils/engine.js";
 import { macrotask } from "../utils/factGraph.js";
-import { added, changed, failedOf, folderAt } from "../utils/folders.js";
+import { added, armableGate, changed, failedOf, folderAt } from "../utils/folders.js";
 import {
 	addAndValidateAll,
 	committing,
@@ -40,7 +39,7 @@ import {
 	validating,
 	withoutBundles,
 } from "../utils/folderValidate.js";
-import { commit, git, initRepo, withDir } from "../utils/git.js";
+import { commit, git, initRepo, lsFilesPathspecs, withDir } from "../utils/git.js";
 import { writeTree } from "../utils/set.js";
 
 const build = () => makeForFolders({ untracked: false });
@@ -66,14 +65,8 @@ const askingGit = (tracked: boolean, remote?: string) => {
 	});
 	return {
 		layer,
-		get asked(): ReadonlyArray<ReadonlyArray<string>> {
-			return recorder
-				.callsTo("lsFiles")
-				.map(([, options]) =>
-					typeof options === "object" && options !== null && "pathspec" in options && Array.isArray(options.pathspec)
-						? options.pathspec
-						: [],
-				);
+		get asked(): ReadonlyArray<ReadonlyArray<unknown>> {
+			return lsFilesPathspecs(recorder);
 		},
 	};
 };
@@ -406,6 +399,82 @@ describe("the engine validates a folder's bundles", () => {
 				assert.deepStrictEqual(yield* codes(), ["broken-links"]);
 			}),
 		).pipe(Effect.provide(platformOver())),
+	);
+
+	it.effect("removing one of two folders that share a root and a config file keeps what the other still holds", () =>
+		withDir("okfit-fv-", (dir) =>
+			Effect.gen(function* () {
+				yield* writeTree(dir, { ...PROJECT_TREE, "sub/.keep": "" });
+				const engine = yield* build();
+				const sub = join(dir, "sub");
+				const kit = join(dir, "bundles/shared/kit");
+				const project = join(dir, "okfit.toml");
+				// `sub` finds the project file above it: both folders read it, and both reach the checkout's two bundles.
+				yield* committing(engine, [added(folderAt(dir)), added(folderAt(sub))]);
+				assert.isTrue((yield* engine.bundles()).every((bundle) => bundle.folders.length === 2));
+				yield* validating(engine, [kit], "full");
+				const nodes = [
+					`inputs:${kit}`,
+					`result:${kit}`,
+					`rendered[${kit}]`,
+					`byFile[${kit}]`,
+					`config:${project}`,
+					`rejection:${project}`,
+					`folder:${dir}`,
+				];
+				const before = yield* heldNodes(engine);
+				for (const node of nodes) assert.include(before, node, "before the removal");
+
+				yield* committing(engine, [{ _tag: "FolderRemoved", folder: sub }]);
+				yield* Effect.promise(macrotask);
+				const after = yield* heldNodes(engine);
+				for (const node of nodes) assert.include(after, node, "after the removal");
+				// Non-vacuity: the removal did release the removed folder's own node.
+				assert.include(before, `folder:${sub}`);
+				assert.notInclude(after, `folder:${sub}`);
+				assert.isTrue(Option.isSome(yield* engine.result(kit)));
+				assert.deepStrictEqual(
+					(yield* engine.bundles()).map((bundle) => [bundle.root, bundle.folders]),
+					[
+						[kit, [dir]],
+						[join(dir, "bundles/shared/patterns"), [dir]],
+					],
+				);
+			}),
+		).pipe(Effect.provide(platformOver())),
+	);
+
+	it.effect(
+		"an open buffer under a root a remaining folder still reaches is still read after another folder leaves",
+		() =>
+			withDir("okfit-fv-", (dir) =>
+				Effect.gen(function* () {
+					yield* writeTree(dir, { ...PROJECT_TREE, "sub/.keep": "", "bundles/shared/kit/idea.md": note() });
+					const engine = yield* build();
+					const sub = join(dir, "sub");
+					const kit = join(dir, "bundles/shared/kit");
+					const idea = join(kit, "idea.md");
+					const codes = () => Effect.map(engine.diagnosticsFor(idea), (list) => list.map((d) => d.code));
+					yield* committing(engine, [added(folderAt(dir)), added(folderAt(sub))]);
+					// The buffer has a broken link the file on disk does not.
+					yield* engine.dispatch(
+						eventOf([{ _tag: "DocumentOpened", path: idea, text: note("", "See [gone](missing.md)."), version: 1 }], {
+							tier: "full",
+							validate: [kit],
+						}),
+					);
+					assert.deepStrictEqual(yield* codes(), ["broken-links"]);
+
+					yield* committing(engine, [{ _tag: "FolderRemoved", folder: sub }]);
+					yield* Effect.promise(macrotask);
+					// The root is still reached by `dir`: its result is kept, and the buffer is still what the findings come from.
+					assert.isTrue(Option.isSome(yield* engine.result(kit)));
+					assert.deepStrictEqual(yield* codes(), ["broken-links"]);
+					// And a step that reads it again reads the buffer, not the file on disk.
+					yield* validating(engine, [kit], "full");
+					assert.deepStrictEqual(yield* codes(), ["broken-links"]);
+				}),
+			).pipe(Effect.provide(platformOver())),
 	);
 
 	it.effect("diagnosticsFor merges a config file's rejection", () =>
@@ -914,10 +983,7 @@ describe("the engine validates a folder's bundles", () => {
 
 describe("a read of the set's last run waits for the step in flight", () => {
 	it.live("setRun answers what the event published, never a mix of it and the run before", () => {
-		// The gate holds a read of `held` while `armed`; the test sets both once the resolution it stages is about to start.
-		let armed = false;
-		let held = "";
-		const gate = MemoryFileSystem.gate({ when: (paths) => armed && paths.includes(held) });
+		const { gate, arm } = armableGate();
 		return withDir("okfit-fv-", (dir) =>
 			Effect.gen(function* () {
 				yield* writeTree(dir, SET_TREE);
@@ -928,8 +994,7 @@ describe("a read of the set's last run waits for the step in flight", () => {
 				assert.notInclude(lintCodesOf(yield* setRunOf(engine, dir), "bb"), "broken-links");
 
 				// An open buffer of `bb` with a broken link; the event's step is held while it loads `bb`.
-				held = join(bb, "index.md");
-				armed = true;
+				arm(join(bb, "index.md"));
 				const text = note("", "See [gone](missing.md).");
 				const event = yield* Effect.forkChild(
 					engine.dispatch(
@@ -1021,19 +1086,27 @@ describe("the real git platform", () => {
 				const git = yield* Git;
 				const read = () => git.configGet(dir, "okfit.probe");
 				// Control: a global config that git is pointed at is read by a plain `git config`.
-				const previous = process.env.GIT_CONFIG_GLOBAL;
-				process.env.GIT_CONFIG_GLOBAL = global;
-				try {
-					assert.deepStrictEqual(
-						execFileSync("git", ["config", "okfit.probe"], { cwd: dir }).toString().trim(),
-						"leaked",
-					);
-					// The layer's own run options override the process environment the command inherits.
-					assert.isTrue(Option.isNone(yield* read()));
-				} finally {
-					if (previous === undefined) delete process.env.GIT_CONFIG_GLOBAL;
-					else process.env.GIT_CONFIG_GLOBAL = previous;
-				}
+				yield* Effect.acquireUseRelease(
+					Effect.sync(() => {
+						const previous = process.env.GIT_CONFIG_GLOBAL;
+						process.env.GIT_CONFIG_GLOBAL = global;
+						return previous;
+					}),
+					() =>
+						Effect.gen(function* () {
+							assert.deepStrictEqual(
+								execFileSync("git", ["config", "okfit.probe"], { cwd: dir }).toString().trim(),
+								"leaked",
+							);
+							// The layer's own run options override the process environment the command inherits.
+							assert.isTrue(Option.isNone(yield* read()));
+						}),
+					(previous) =>
+						Effect.sync(() => {
+							if (previous === undefined) delete process.env.GIT_CONFIG_GLOBAL;
+							else process.env.GIT_CONFIG_GLOBAL = previous;
+						}),
+				);
 			}),
 		).pipe(Effect.provide(realGitPlatform)),
 	);

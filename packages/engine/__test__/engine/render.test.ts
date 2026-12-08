@@ -1,9 +1,10 @@
 import { assert, describe, it } from "@effect/vitest";
 import type { LoadedBundle } from "@okfit/core";
 import { Bundle, Diagnostic, DiagnosticRange } from "@okfit/core";
-import { Effect } from "effect";
+import { Effect, Option } from "effect";
 import type { StepResult } from "../../src/engine/bundleStep.js";
-import { renderDiagnostics } from "../../src/engine/render.js";
+import type { Rejection } from "../../src/engine/configFiles.js";
+import { rejectionDiagnostics, renderDiagnostics } from "../../src/engine/render.js";
 import type { MigrationFinding } from "../../src/migrate/findings.js";
 import { collect, sort } from "../../src/render/sort.js";
 import { withFallbackRange } from "../../src/session/range.js";
@@ -86,4 +87,38 @@ describe("rendered", () => {
 			assert.deepStrictEqual(migrate({ run: resultFor(bundle, []), migration: [] }), []);
 		}).pipe(Effect.provide(enginePlatform(SEED))),
 	);
+});
+
+describe("a rejection rendered", () => {
+	const rejectionAt = (text: string, offset: number): Rejection => ({
+		path: "/p/okfit.toml",
+		role: "project",
+		text,
+		message: "malformed config",
+		location: Option.some({ offset, length: 1 }),
+	});
+
+	it("a rejection's range after a non-ASCII character counts UTF-16 units", () => {
+		// "😀" is one code point and two UTF-16 units; "é" is one of each. The parser's offset is in UTF-16 units.
+		const first = "a😀b = = 1\n";
+		const [onFirstLine] = rejectionDiagnostics(Option.some(rejectionAt(first, first.indexOf("b"))));
+		assert.strictEqual(first.indexOf("b"), 3);
+		assert.deepStrictEqual(
+			[onFirstLine?.range?.offset, onFirstLine?.range?.line, onFirstLine?.range?.character],
+			[3, 0, 3],
+		);
+
+		// A later line: the character counts from that line's start, and units before it do not.
+		const later = "é😀\né😀x = = 1\n";
+		const [onLaterLine] = rejectionDiagnostics(Option.some(rejectionAt(later, later.indexOf("x"))));
+		assert.deepStrictEqual(
+			[onLaterLine?.range?.offset, onLaterLine?.range?.line, onLaterLine?.range?.character],
+			[later.indexOf("x"), 1, 3],
+		);
+
+		// Control: with ASCII alone, the character is the plain count of characters before the offset.
+		const ascii = "ab = = 1\n";
+		const [plain] = rejectionDiagnostics(Option.some(rejectionAt(ascii, ascii.indexOf("b"))));
+		assert.deepStrictEqual([plain?.range?.line, plain?.range?.character], [0, 1]);
+	});
 });

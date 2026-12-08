@@ -1,14 +1,19 @@
 import { rm, symlink } from "node:fs/promises";
 import { join } from "node:path";
 import { assert, describe, it } from "@effect/vitest";
-import { MemoryFileSystem } from "@effected/memfs";
+import type { Git } from "@effected/git";
 import { SpanCapture } from "@effected/plugin/testing";
+import type { AppDirs, Xdg } from "@effected/xdg";
 import { OkfitConfig } from "@okfit/core";
+import type { GitHistory } from "@okfit/profiles";
+import type { FileSystem, Path } from "effect";
 import { Deferred, Effect, Exit, Fiber, Graph, Option } from "effect";
+import type { Digest } from "effect/crypto";
 import { provideConfig } from "../../src/config/layer.js";
 import { mergeWithProfile, resolveProjectConfig } from "../../src/config/resolve.js";
 import type { BundleSet } from "../../src/config/set.js";
 import { resolveBundleSet } from "../../src/config/set.js";
+import type { EngineFolderServices } from "../../src/engine/Engine.js";
 import { make as makeEngine } from "../../src/engine/Engine.js";
 import { rejectionDiagnostics } from "../../src/engine/render.js";
 import {
@@ -26,6 +31,7 @@ import { ancestorNames, enginePlatform, eventOf, inputsAt, pinned } from "../uti
 import { macrotask } from "../utils/factGraph.js";
 import {
 	added,
+	armableGate,
 	build,
 	changed,
 	failedOf,
@@ -42,6 +48,8 @@ import {
 import { heldNodes } from "../utils/folderValidate.js";
 import { withDir } from "../utils/git.js";
 import { touching, writeTree } from "../utils/set.js";
+import type { Same } from "../utils/types.js";
+import { assertFalse, assertTrue } from "../utils/types.js";
 
 const names = (set: BundleSet) => set.bundles.map((entry) => entry.name).sort();
 
@@ -125,6 +133,15 @@ describe("the engine's folders", () => {
 				for (const span of spans.filter((candidate) => candidate.name.startsWith("Engine."))) {
 					assert.notInclude(ancestorNames(spans, span), "Outer.build", span.name);
 				}
+				// The set resolver's span is not `Engine.*` either, and takes its parent from the same capture. (The folder's
+				// resolution reads its config files through the staged reads, so `ProjectConfig.resolve` is not part of it.)
+				const resolves = spans.filter((span) => span.name === "BundleSet.resolve");
+				// Positive control: the set was resolved under the dispatch, so there is a parent chain to read.
+				assert.isAbove(resolves.length, 0);
+				for (const span of resolves) {
+					assert.include(ancestorNames(spans, span), "Engine.dispatch", span.name);
+					assert.notInclude(ancestorNames(spans, span), "Outer.build", span.name);
+				}
 			}),
 		).pipe(Effect.provide(foldersPlatform)),
 	);
@@ -200,7 +217,10 @@ describe("the engine's folders", () => {
 					if (failed.error._tag !== "ConfigMalformedError")
 						return assert.fail(`expected ConfigMalformedError, got ${failed.error._tag}`);
 					assert.strictEqual(failed.error.path, local);
-					assert.strictEqual(Option.getOrThrow(failed.site).path, local);
+					const site = Option.getOrThrow(failed.site);
+					assert.strictEqual(site.path, local);
+					// The syntax error is on the file's first line, and the site says so.
+					assert.strictEqual(Option.getOrThrow(site.range).line, 0);
 
 					const direct = yield* Effect.flip(
 						resolveProjectConfig(folderAt(dir).resolve).pipe(
@@ -210,6 +230,53 @@ describe("the engine's folders", () => {
 					assert.strictEqual(failed.error.message, direct.message);
 					// The file is rejected on record, so its diagnostic is not lost with the folder.
 					assert.isTrue(Option.isSome((yield* sourceAt(engine, local))?.rejection ?? Option.none()));
+				}),
+			).pipe(Effect.provide(foldersPlatform)),
+	);
+
+	it.effect(
+		"a failed folder reads a local file it never placed only once the project file is right, and fails with it",
+		() =>
+			withDir("okfit-folders-", (dir) =>
+				Effect.gen(function* () {
+					const project = join(dir, "okfit.toml");
+					const local = join(dir, "okfit.local.toml");
+					const bare = Object.fromEntries(Object.entries(PROJECT_TREE).filter(([file]) => file !== "okfit.local.toml"));
+					yield* writeTree(dir, { ...bare, "okfit.toml": TYPO });
+					const engine = yield* build();
+					yield* send(engine, [added(folderAt(dir))]);
+					const before = failedOf(yield* engine.folder(dir));
+					assert.strictEqual(before.error._tag, "ConfigMalformedError");
+					assert.strictEqual(Option.getOrThrow(before.site).path, project);
+					assert.isUndefined(yield* sourceAt(engine, local));
+
+					// The folder never got as far as the local file, so no folder has it placed: its event reads nothing and changes nothing.
+					yield* writeTree(dir, { "okfit.local.toml": BROKEN });
+					const idle = yield* send(engine, [changed(local)]);
+					assert.strictEqual(idle.folders.size, 0);
+					assert.deepStrictEqual(idle.rejected, []);
+					assert.strictEqual(failedOf(yield* engine.folder(dir)), before);
+					assert.isUndefined(yield* sourceAt(engine, local));
+
+					// Once the project file is right the local file is read, and with no set to fall back to its error is the failure.
+					yield* writeTree(dir, { "okfit.toml": PROJECT });
+					const outcome = yield* send(engine, [changed(project)]);
+					assert.strictEqual(outcome.folders.get(dir)?._tag, "Failed");
+					assert.include(outcome.rejected, local);
+					const after = failedOf(yield* engine.folder(dir));
+					assert.notStrictEqual(after, before);
+					if (after.error._tag !== "ConfigMalformedError")
+						return assert.fail(`expected ConfigMalformedError, got ${after.error._tag}`);
+					assert.strictEqual(after.error.path, local);
+					const site = Option.getOrThrow(after.site);
+					assert.strictEqual(site.path, local);
+					assert.strictEqual(Option.getOrThrow(site.range).line, 0);
+					assert.isTrue(Option.isSome((yield* sourceAt(engine, local))?.rejection ?? Option.none()));
+
+					// Positive control: the local file put right resolves the folder.
+					yield* writeTree(dir, { "okfit.local.toml": LOCAL });
+					yield* send(engine, [changed(local)]);
+					assert.strictEqual(resolvedOf(yield* engine.folder(dir)).resolved.config.lint?.missing_index, "error");
 				}),
 			).pipe(Effect.provide(foldersPlatform)),
 	);
@@ -416,7 +483,6 @@ describe("the engine's folders", () => {
 				const source = yield* sourceAt(engine, file);
 				const rejection = Option.getOrThrow(source?.rejection ?? Option.none());
 				assert.include(rejection.message, "dup");
-				assert.isTrue(Option.isNone(rejection.location));
 				assert.isTrue(Option.isNone(rejection.location));
 				assert.strictEqual(source?.revision, 1);
 				const served = yield* engine.diagnosticsFor(file);
@@ -775,6 +841,17 @@ describe("the engine's folders", () => {
 	);
 });
 
+describe("the engine's folder services", () => {
+	it("EngineFolderServices is exactly the engine's services and the two directories a folder's config discovery reads", () => {
+		type Services = FileSystem.FileSystem | Path.Path | Git | GitHistory | Digest.Digest;
+		// Compile-time: the union written by hand in `Engine.ts` drifts from this one, and typecheck fails.
+		assertTrue<Same<EngineFolderServices, Services | AppDirs | Xdg>>();
+		// Control: the same check says no for a union that leaves a directory out.
+		assertFalse<Same<EngineFolderServices, Services | AppDirs>>();
+		assertFalse<Same<EngineFolderServices, Services>>();
+	});
+});
+
 describe("the engine's folders beside pins and validation", () => {
 	it.effect("a root that is pinned and reached by a folder stays owned by its pin", () =>
 		withDir("okfit-folders-", (dir) =>
@@ -926,10 +1003,7 @@ describe("the engine's folders publish what they decided in one commit", () => {
 	);
 
 	it.live("a query during a resolution answers from the last commit", () => {
-		// The gate holds a read of `held` while `armed`; the test sets both once the resolution it stages is about to start.
-		let armed = false;
-		let held = "";
-		const gate = MemoryFileSystem.gate({ when: (paths) => armed && paths.includes(held) });
+		const { gate, arm } = armableGate();
 		return withDir("okfit-folders-", (dir) =>
 			Effect.gen(function* () {
 				const kitFile = join(dir, KIT);
@@ -941,8 +1015,7 @@ describe("the engine's folders publish what they decided in one commit", () => {
 
 				// The resolution reads the kit file, takes its new text, then waits at the next bundle file's read.
 				yield* writeTree(dir, { [KIT]: '[bundle]\npath = "."\nprofile = "none"\n\n[lint]\nbroken_links = "off"\n' });
-				held = join(dir, "bundles/shared/patterns/okfit.toml");
-				armed = true;
+				arm(join(dir, "bundles/shared/patterns/okfit.toml"));
 				const fiber = yield* Effect.forkChild(send(engine, [changed(kitFile)]));
 				yield* Deferred.await(gate.arrived);
 

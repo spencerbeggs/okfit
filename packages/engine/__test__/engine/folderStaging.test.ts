@@ -1,7 +1,6 @@
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { assert, describe, it } from "@effect/vitest";
-import { MemoryFileSystem } from "@effected/memfs";
 import { Deferred, Effect, Fiber, Option } from "effect";
 import type { BundleSet } from "../../src/config/set.js";
 import {
@@ -23,6 +22,7 @@ import {
 } from "../fixtures/folders.js";
 import {
 	added,
+	armableGate,
 	build,
 	changed,
 	failedOf,
@@ -237,8 +237,9 @@ describe("two folders that read one config file judge it against the record befo
 					yield* writeTree(dir, SHARED_TREE);
 					const engine = yield* build();
 					yield* send(engine, [added(folderAt(a)), added(folderAt(b))]);
+					const beforeA = Option.getOrThrow(yield* engine.folder(a));
 					const before = Option.getOrThrow(yield* engine.folder(b));
-					assert.deepStrictEqual(names(resolvedOf(yield* engine.folder(a)).set), ["own", "patterns"]);
+					assert.deepStrictEqual(names(resolvedOf(beforeA).set), ["own", "patterns"]);
 					assert.deepStrictEqual(names(resolvedOf(before).set), ["kit", "patterns"]);
 
 					// `a` can take the new text, `b` would declare `kit` twice: the file is rejected, and `b` keeps its set.
@@ -246,6 +247,9 @@ describe("two folders that read one config file judge it against the record befo
 					const outcome = yield* send(engine, [changed(root)]);
 					assert.deepStrictEqual(outcome.rejected, [root]);
 					assert.strictEqual(Option.getOrThrow(yield* engine.folder(b)), before);
+					// The folder that took the text keeps the set it made, though the file is rejected: it is judged again next time.
+					assert.notStrictEqual(Option.getOrThrow(yield* engine.folder(a)), beforeA);
+					assert.deepStrictEqual(names(resolvedOf(yield* engine.folder(a)).set), ["kit", "own", "patterns"]);
 					const source = yield* sourceAt(engine, root);
 					assert.strictEqual(source?.revision, 1);
 					assert.include(Option.getOrThrow(source?.rejection ?? Option.none()).message, TWICE);
@@ -299,10 +303,7 @@ describe("a resolution that does not finish leaves the record and the next event
 	const EDITED = '[bundle]\npath = "."\nprofile = "none"\n\n[lint]\nbroken_links = "off"\n';
 
 	it.live("an interrupted resolution records and reports nothing", () => {
-		// The gate holds a read of `held` while `armed`; the test sets both once the resolution it stages is about to start.
-		let armed = false;
-		let held = "";
-		const gate = MemoryFileSystem.gate({ when: (paths) => armed && paths.includes(held) });
+		const { gate, arm, disarm } = armableGate();
 		return withDir("okfit-staging-", (dir) =>
 			Effect.gen(function* () {
 				const kit = join(dir, KIT);
@@ -313,12 +314,11 @@ describe("a resolution that does not finish leaves the record and the next event
 
 				// The resolution reads and decodes the kit file, then waits at the next bundle file's read, and is interrupted there.
 				yield* writeTree(dir, { [KIT]: EDITED });
-				held = join(dir, PATTERNS);
-				armed = true;
+				arm(join(dir, PATTERNS));
 				const fiber = yield* Effect.forkChild(send(engine, [changed(kit)]));
 				yield* Deferred.await(gate.arrived);
 				yield* Fiber.interrupt(fiber);
-				armed = false;
+				disarm();
 
 				assert.strictEqual((yield* sourceAt(engine, kit))?.revision, 1);
 				// The next event touches no config file of the folder: it has nothing of the interrupted one to report.
@@ -338,10 +338,7 @@ describe("a resolution that does not finish leaves the record and the next event
 	});
 
 	it.live("an interrupted ConfigRemoved leaves the record", () => {
-		// The gate holds a read of `held` while `armed`; the test sets both once the resolution it stages is about to start.
-		let armed = false;
-		let held = "";
-		const gate = MemoryFileSystem.gate({ when: (paths) => armed && paths.includes(held) });
+		const { gate, arm, disarm } = armableGate();
 		return withDir("okfit-staging-", (dir) =>
 			Effect.gen(function* () {
 				const kit = join(dir, KIT);
@@ -353,12 +350,11 @@ describe("a resolution that does not finish leaves the record and the next event
 
 				// The file is gone from the disk; the resolution waits at the next bundle file's read, and is interrupted there.
 				yield* Effect.promise(() => rm(kit));
-				held = join(dir, PATTERNS);
-				armed = true;
+				arm(join(dir, PATTERNS));
 				const fiber = yield* Effect.forkChild(send(engine, [removed(kit)]));
 				yield* Deferred.await(gate.arrived);
 				yield* Fiber.interrupt(fiber);
-				armed = false;
+				disarm();
 
 				assert.strictEqual((yield* sourceAt(engine, kit))?.revision, 1);
 				assert.strictEqual(Option.getOrThrow(yield* engine.folder(dir)), before);

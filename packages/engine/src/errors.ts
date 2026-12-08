@@ -190,10 +190,11 @@ export class VerifyNothingToRevokeError extends Schema.TaggedError<VerifyNothing
 /**
  * A config file at a KNOWN path failed to parse or validate (K-46's own
  * intent — "each class' message already names the offending path" does not
- * hold for `@effected/config-file`'s `ConfigCodecError`, which carries no
- * `path` field at all; this wraps it, and `ConfigValidationError`, with the
- * path the caller already knows). `cause` is the original config-file error,
- * preserved structurally, never stringified early.
+ * hold for `@effected/config-file`'s `ConfigCodecError`: its `path` field is
+ * optional, set only when the error came through `ConfigFile`'s read pipeline,
+ * and its `message` never names the file; this wraps it, and
+ * `ConfigValidationError`, with the path the caller already knows). `cause` is
+ * the original config-file error, preserved structurally, never stringified early.
  *
  * @public
  */

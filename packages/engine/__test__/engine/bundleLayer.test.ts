@@ -195,6 +195,7 @@ describe("the engine's bundle layer", () => {
 		it.effect("events run one at a time in arrival order", () => {
 			// The gate parks the first step's root lookup; a step that did not wait its turn would reach the lookup meanwhile.
 			const gate = MemoryFileSystem.gate({ path: ROOT, times: 1 });
+			const recorder = MemoryFileSystem.recorder();
 			return Effect.gen(function* () {
 				const engine = yield* make();
 				// Each fork runs until it parks at the gate or waits its turn, so the later ones have had their chance.
@@ -218,7 +219,10 @@ describe("the engine's bundle layer", () => {
 				for (const outcome of outcomes) validatedOf(outcome.bundles.get(ROOT));
 				assert.deepStrictEqual(gate.arrivedWhileHolding, []);
 				assert.strictEqual(gate.peak, 1);
-			}).pipe(Effect.provide(enginePlatform(SEED, { faults: { realPath: gate } })));
+				// Non-vacuity: the later events did reach the lookup. The gate counts no calls, and a step that never arrived
+				// would leave the two checks above holding for nothing; each load looks the root up twice, three events load.
+				assert.strictEqual(recorder.paths("realPath").filter((path) => path === ROOT).length, 3 * 2);
+			}).pipe(Effect.provide(enginePlatform(SEED, { faults: { realPath: gate }, spies: recorder.spies })));
 		});
 
 		it.effect("the changes of two events never interleave, whichever lane each takes", () => {
@@ -264,9 +268,9 @@ describe("the engine's bundle layer", () => {
 				const buffered = yield* engine.dispatch(
 					eventOf([{ _tag: "DocumentOpened", path: `${ROOT}/a.md`, text: moduleConcept("A") }], { validate: "none" }),
 				);
-				// Non-vacuity: the step was still held when the edit returned.
+				// Non-vacuity: the step was still held when the edit returned, so it had committed no validation either.
 				assert.isUndefined(stepping.pollUnsafe());
-				assert.isFalse(yield* Deferred.isDone(gate.release));
+				assert.isTrue(Option.isNone(yield* engine.result(ROOT)));
 				assert.strictEqual(buffered.bundles.size, 0);
 				const waiting = yield* Effect.forkChild(engine.dispatch(eventOf([], { validate: [ROOT] })), {
 					startImmediately: true,

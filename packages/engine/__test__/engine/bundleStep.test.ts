@@ -3,7 +3,7 @@ import type { MemoryFileSystemFaults } from "@effected/memfs";
 import { MemoryFileSystem } from "@effected/memfs";
 import { Bundle, OkfitConfig } from "@okfit/core";
 import { Deferred, Effect, Fiber, FileSystem, Option } from "effect";
-import { make as makeEngine } from "../../src/engine/Engine.js";
+import { make as makePinned } from "../../src/engine/Engine.js";
 import type { RenderedDiagnostic } from "../../src/render/sort.js";
 import { UNDECLARED_PROJECT, V02_PROJECT, V03_PROJECT } from "../fixtures/bundles.js";
 import {
@@ -30,7 +30,7 @@ import {
 // What a document session over one pinned bundle (the engine's pin and buffer events, a step per revalidation) pins
 // beyond bundleLayer.test.ts: the cases the retired `BundleSession` adapter tests held, run through `dispatch`.
 
-const make = () => makeEngine({ untracked: false });
+const make = () => makePinned({ untracked: false });
 const A = `${ROOT}/a.md`;
 const B = `${ROOT}/b.md`;
 const codesOf = (changed: ReadonlyMap<string, ReadonlyArray<{ readonly code: string }>>, file: string) =>
