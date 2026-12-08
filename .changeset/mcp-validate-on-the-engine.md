@@ -5,6 +5,7 @@
 ## Refactoring
 
 * `validate_bundle` runs on the shared engine, one engine per call, as `okfit validate` does. Its report equals the CLI's for the same tree. A config that does not load still fails the call.
+* `validate_bundle` now checks `now` before it reads the folder's config or chooses a bundle, so a call with a malformed `now` is refused for the `now` first. Before, the other fault was reported instead: a config that does not load was refused with the config's message, an unknown, ambiguous or not-present `bundle` was answered with an `ok: false` result, and an absent own bundle was refused with the missing bundle's message. Each of these calls now fails with the refusal for `now`.
 
 ## Bug Fixes
 

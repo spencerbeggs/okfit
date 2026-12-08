@@ -8,7 +8,7 @@ tags:
 status: draft
 generated:
   by: okfit/claude-code
-  at: 2026-12-08T17:43:44Z
+  at: 2026-12-08T18:29:54Z
 sources:
   - resource: ../../packages/lsp/src/session/window.ts
     title: The window engine, one Engine over every workspace folder, and its rejections.
@@ -24,7 +24,7 @@ sources:
     title: validate_bundle builds one engine per call.
 x-okfit-integrity:
   generated:
-    body: 3df6204dbb118156
+    body: eb3ecd1b5562957a
 ---
 
 # The language server keeps serving from the last good config, and the CLI and the MCP server fail on a config that does not load
@@ -63,7 +63,14 @@ for a config change and `dropped` only for a root that stops being served.
 serve from. The folder is `Failed`, serves no bundle and shows one `config-invalid` on its
 config file, at the file start when the failure is a set that cannot exist, such as a
 nested bundle or a name clash. When a file's folders disagree (one resolved, one failed),
-the failed folder's own `config-invalid` is the one diagnostic and the rejection adds none.
+the rejection adds no diagnostic, and the failed folder's own `config-invalid` stands on
+the file that folder's failure names. A set that cannot exist names the project config
+file, so a local file that never loaded, and is held by such a folder, carries no
+diagnostic of its own while the project file carries `config-invalid`. A folder's set
+report is built when that folder resolves. When a second folder that holds the same file
+is added and fails, or is removed, the first folder's published rejection is not
+refreshed until that folder's next save, open or watched-file event, so for that while the
+file can carry a stale rejection beside the failed folder's diagnostic.
 
 **The CLI and the MCP server fail as before.** `okfit validate` builds one engine per run,
 and `validate_bundle` builds one per call. Neither engine has an earlier good state, so a

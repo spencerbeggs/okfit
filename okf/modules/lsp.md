@@ -10,10 +10,10 @@ tags:
   - dx
 generated:
   by: okfit/claude-code
-  at: 2026-12-08T17:43:44Z
+  at: 2026-12-08T18:29:54Z
 x-okfit-integrity:
   generated:
-    body: bdeed8709e6d4ae9
+    body: 67f4fb0e69835c9e
 ---
 
 # LSP
@@ -91,8 +91,13 @@ its config file, at the file start when the failure is a set that cannot exist
 reports `revalidated` for a config change, and `dropped` only when a root stops
 being served. A known limit: when two workspace folders share one config file
 and an edit is usable by one folder and not the other, the folder that can use
-the new text serves from it while the file is still recorded as rejected. The
-CLI and the MCP server fail on the same edit instead, because a run has no last
+the new text serves from it while the file is still recorded as rejected. Another
+known limit: the rejection of a mounted bundle's own config file, one that was good
+before the edit, is shown at the default severity of `bundle-config-invalid`
+(`error`), not the severity the consumer's `[lint]` table sets, so a project with
+`bundle_config_invalid = "off"` still sees an editor error. A mounted bundle's
+config that never loaded is reported at the configured severity, as `okfit validate`
+reports it. The CLI and the MCP server fail on the same edit instead, because a run has no last
 good config to fall back on. See [The language server keeps serving from the
 last good config](../decisions/lsp-keeps-last-good-config.md).
 
