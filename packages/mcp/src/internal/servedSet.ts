@@ -11,7 +11,6 @@ import type {
 	BundleEntry,
 	BundleSet,
 	Engine,
-	EngineFolderServices,
 	FolderError,
 	FolderInput,
 	LoadedSet,
@@ -21,17 +20,15 @@ import type {
 import {
 	chooseBundle,
 	loadSet,
-	makeEngine,
 	provideConfig,
 	referenceContextFor,
 	resolveBundleSet,
 	resolveFolderSet,
 	resolveProjectConfig,
-	runEntries,
 } from "@okfit/engine";
 
-import type { FileSystem, Path } from "effect";
-import { Context, DateTime, Effect, Option } from "effect";
+import type { DateTime, FileSystem, Path } from "effect";
+import { Context, Effect, Option } from "effect";
 
 import type { BundleRefusalEnvelope } from "./bundleRefusal.js";
 import { isBundleRefusal, refusalFor, toToolRefusal } from "./bundleRefusal.js";
@@ -68,6 +65,24 @@ export interface ToolContext {
 }
 
 /**
+ * Which step of resolving a call's bundle set raised an error: reading the project's own config files (`project`), or
+ * placing the set the config describes, which reads checkouts' files too (`set`). The engine's folder error does not
+ * say which, so a folder resolution passes `unknown`.
+ */
+type ResolvePhase = "project" | "set" | "unknown";
+
+/**
+ * A failed config resolution as the one refusal every tool gives for it. The project's own config files read in full,
+ * with the tool that shows the vocabulary the config declares; the set's errors quote the project's config and may quote
+ * a checkout's root config, so they are one plain line with no tool. A `PlatformError` or a `BundleSetConfigError` of
+ * an `unknown` phase might be a checkout's, so it reads as the set's; any other error is the project's.
+ */
+const configRefusal = (cause: FolderError, phase: ResolvePhase): ToolRefusal =>
+	phase === "set" || (phase === "unknown" && (cause._tag === "BundleSetConfigError" || cause._tag === "PlatformError"))
+		? ToolRefusal.refuse(unattributedLine(ErrorText.describe(cause)), { hint: CONFIG_HINT })
+		: ToolRefusal.refuse(ErrorText.describe(cause), { hint: CONFIG_HINT, suggestedTool: "describe_vocabulary" });
+
+/**
  * Config resolution and the bundle set it describes, fresh, for one call, with every failure collapsed to a
  * `ToolRefusal`. The set is the engine's: every path in it was placed by the checkout boundary rule, so nothing here
  * computes a bundle root another way.
@@ -84,33 +99,17 @@ export const resolveSet = (
 			cwd: projectRoot,
 		}).pipe(
 			provideConfig({ explicitConfigPath: Option.none(), discoveryCwd: projectRoot }),
-			Effect.mapError((cause) => {
-				const remediation = { hint: CONFIG_HINT, suggestedTool: "describe_vocabulary" };
-				// The project's own config: all its lines and its full length.
-				return ToolRefusal.refuse(ErrorText.describe(cause), remediation);
-			}),
+			Effect.mapError((cause) => configRefusal(cause, "project")),
 		);
-		return yield* resolveBundleSet(resolved).pipe(
-			// The set's errors quote the project's config and may quote a checkout's root config: unattributable.
-			Effect.mapError((cause) =>
-				ToolRefusal.refuse(unattributedLine(ErrorText.describe(cause)), { hint: CONFIG_HINT }),
-			),
-		);
+		return yield* resolveBundleSet(resolved).pipe(Effect.mapError((cause) => configRefusal(cause, "set")));
 	});
-
-/**
- * A folder's failure as the refusal {@link resolveSet} gives for the same cause: the project's own config files read in
- * full, the set's errors (which quote other repositories' config) as one plain line.
- */
-const folderRefusal = (cause: FolderError): ToolRefusal =>
-	cause._tag === "BundleSetConfigError" || cause._tag === "PlatformError"
-		? ToolRefusal.refuse(unattributedLine(ErrorText.describe(cause)), { hint: CONFIG_HINT })
-		: ToolRefusal.refuse(ErrorText.describe(cause), { hint: CONFIG_HINT, suggestedTool: "describe_vocabulary" });
 
 /**
  * Resolves the project's folder on `engine` (config discovered from `projectRoot`, no `--config`, the local file merged)
  * in one event that validates nothing, and answers what it resolved to; a failure is the `ToolRefusal` {@link resolveSet}
- * gives for the same cause. A call resolves its folder once: the engine it is given is the call's own, built in its scope.
+ * gives for the same cause, except that the engine's folder error does not say which file raised a `PlatformError`, so
+ * that one reads as the set's (one plain line, no tool). A call resolves its folder once: the engine it is given is the
+ * call's own, built in its scope.
  *
  * @internal
  */
@@ -124,7 +123,7 @@ export const resolveServedFolder = (
 		resolve: { pathArg: Option.none(), explicitConfigPath: Option.none(), cwd: projectRoot },
 		discoveryCwd: projectRoot,
 	};
-	return resolveFolderSet(engine, folder, options).pipe(Effect.mapError(folderRefusal));
+	return resolveFolderSet(engine, folder, options).pipe(Effect.mapError((cause) => configRefusal(cause, "unknown")));
 };
 
 /**
@@ -285,33 +284,21 @@ export const loadContextWithReferences = (
 /**
  * The project's own bundle, loaded: `None` when the config describes none. An own bundle that is declared but not
  * present fails as it always did (a `ToolRefusal` naming the root or the link), so the resources keep refusing it with
- * the same words. For the resources, which serve the own bundle only. It reads the bundle through the engine: a fresh
- * engine of the call's own, the folder resolved once, the own bundle validated on the `edit` tier (no git) and taken from
- * the engine.
+ * the same words. For the resources, which serve the own bundle only. It loads the bundle alone, not through the
+ * engine: an engine of the call's own would hold no bundle from an earlier read, and would validate the whole bundle,
+ * and load every bundle the own bundle references, to hand back what one `Bundle.load` reads.
  *
  * @internal
  */
 export const loadOwnContext = (
 	projectRoot: string,
-): Effect.Effect<Option.Option<ToolContext>, ToolRefusal, EngineFolderServices> =>
-	Effect.scoped(
-		Effect.gen(function* () {
-			const engine = yield* makeEngine({ untracked: true });
-			const now = yield* DateTime.now;
-			const { set } = yield* resolveServedFolder(engine, projectRoot, { now, tier: "edit" });
-			if (Option.isNone(set.own)) return Option.none();
-			const entry = yield* selectEntry(set, set.own.value.name);
-			// The own bundle is chosen by its name, so it is never a refusal envelope.
-			if (isBundleRefusal(entry)) return yield* toToolRefusal(entry);
-			yield* runEntries(engine, projectRoot, [entry], { now, tier: "edit" }).pipe(
-				Effect.mapError(loadError(entry, true)),
-			);
-			const loaded = yield* engine.bundle(entry.root);
-			if (Option.isNone(loaded)) {
-				return yield* ToolRefusal.refuse(`bundle "${entry.name}" was not loaded`, {
-					hint: "Call the tool again; the bundle changed while it was read.",
-				});
-			}
-			return Option.some(contextOf(projectRoot, entry, loaded.value, true));
-		}),
-	);
+): Effect.Effect<Option.Option<ToolContext>, ToolRefusal, FileSystem.FileSystem | Path.Path | AppDirs | Xdg | Git> =>
+	Effect.gen(function* () {
+		const set = yield* resolveSet(projectRoot);
+		if (Option.isNone(set.own)) return Option.none();
+		const entry = yield* selectEntry(set, set.own.value.name);
+		// The own bundle is chosen by its name, so it is never a refusal envelope.
+		if (isBundleRefusal(entry)) return yield* toToolRefusal(entry);
+		const loaded = yield* Bundle.load({ root: entry.root }).pipe(Effect.mapError(loadError(entry, true)));
+		return Option.some(contextOf(projectRoot, entry, loaded, true));
+	});

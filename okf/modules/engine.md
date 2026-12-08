@@ -9,10 +9,10 @@ tags:
   - architecture
 generated:
   by: okfit/claude-code
-  at: 2026-12-08T00:50:40Z
+  at: 2026-12-08T01:32:13Z
 x-okfit-integrity:
   generated:
-    body: 6df02a549ee4815c
+    body: bf095290f824c790
   verified:
     by: human:spencer
     at: 2026-12-07T19:19:27Z
@@ -649,9 +649,13 @@ has no `snapshot` and its `dispatch` answers an `EngineOutcome` without
 `recomputed`, so no type from `src/facts/` reaches a front end. The internal
 `EngineShape` extends `Engine` with `snapshot` and a `dispatch` that answers
 the `EventOutcome` with `recomputed`, for the engine's own tests; `make`,
-`makeForFolders`, `EngineShape` and `EventOutcome` stay off the barrel. The CLI,
-the MCP server and the language server move onto the public surface in issue
-593.
+`makeForFolders`, `EngineShape` and `EventOutcome` stay off the barrel. Two
+front-end paths use the public surface so far: `okfit validate` and the MCP
+server's `validate_bundle`. The other CLI commands and the other MCP tools and
+resources still resolve a set and call `runSet` or a loader; the resources stay
+off the engine until an engine outlives a call. The language server runs on an
+engine through `BundleSession`, not on the public surface (issue 593 moves the
+rest).
 
 `resolveFolderSet(engine, folder, { now, tier })` adds or re-resolves one folder
 in an event that validates nothing, on the given tier, and answers its

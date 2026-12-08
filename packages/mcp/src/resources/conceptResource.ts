@@ -1,4 +1,6 @@
-import type { EngineFolderServices } from "@okfit/engine";
+import type { Git } from "@effected/git";
+import type { AppDirs, Xdg } from "@effected/xdg";
+import type { FileSystem, Path } from "effect";
 import { Effect, Layer, Option } from "effect";
 import { ConceptRegistry } from "../internal/conceptRegistry.js";
 import { loadOwnContext } from "../internal/servedSet.js";
@@ -40,7 +42,7 @@ import { loadOwnContext } from "../internal/servedSet.js";
  */
 export const ConceptResources = (
 	projectRoot: string,
-): Layer.Layer<never, never, ConceptRegistry | EngineFolderServices> =>
+): Layer.Layer<never, never, ConceptRegistry | FileSystem.FileSystem | Path.Path | AppDirs | Xdg | Git> =>
 	Layer.effectDiscard(
 		Effect.gen(function* () {
 			const registry = yield* ConceptRegistry;

@@ -143,9 +143,7 @@ export const ServerLayer = (
 	options: ServerOptions = {},
 ): Layer.Layer<McpServer.McpServer | McpServer.McpRequest<"Requires", Scope.Scope>, never, PlatformServices> => {
 	// One registry for the boot registrations and the toolkit's reconcile hook: the same instance, bound once.
-	const conceptRegistry = conceptRegistryLayer(projectRoot).pipe(
-		Layer.provide(Layer.mergeAll(Git.layer, GitHistory.layer)),
-	);
+	const conceptRegistry = conceptRegistryLayer(projectRoot).pipe(Layer.provide(Git.layer));
 	return McpStdio.layer({
 		name: "okfit",
 		version: MCP_VERSION,

@@ -44,6 +44,14 @@ const PACKAGE_VERSION = (
 
 /** The span core's `McpServer` opens for one tool call: the request span, wrapped around no handler of ours. */
 const TOOL_CALL_SPAN = "tools/call validate_bundle";
+/** The names of the root spans the server's boot exports, sorted: nothing from the engine. */
+const BOOT_ROOTS: ReadonlyArray<string> = [
+	"Bundle.load",
+	"BundleSet.resolve",
+	"McpServer/Notifications.notifications/resources/list_changed",
+	"McpServer/Notifications.notifications/tools/list_changed",
+	"ProjectConfig.resolve",
+];
 
 const spawnMcp = (env: Readonly<Record<string, string>>, preload: ReadonlyArray<string> = []) =>
 	McpProcess.spawn(
@@ -353,35 +361,27 @@ describe("okfit-mcp telemetry", () => {
 				const parent = span.parentSpanId === undefined ? undefined : byId.get(span.parentSpanId);
 				return parent === undefined ? [] : [parent.name, ...ancestors(parent)];
 			};
-			// `validate_bundle` runs on the engine: the request's `Validate.run` sits under a bundle step, under a dispatch,
-			// under the tool call. The own bundle's load at boot has a `Validate.run` of its own, which is not the request's.
-			const run = spans.find((span) => span.name === "Validate.run" && ancestors(span).includes(TOOL_CALL_SPAN));
-			assert.isDefined(run);
-			assert.deepStrictEqual(run && ancestors(run), ["Engine.bundleStep", "Engine.dispatch", TOOL_CALL_SPAN]);
-			assert.isFalse(spans.some((span) => span.name === "Validate.runSet"));
-			// What is left outside the request is the boot's own work: core's list-changed notices, and the dispatches that
-			// resolve the folder and load the own bundle for the concept resources, roots that ended before `initialize`.
-			const boot = spans.filter((span) => span.parentSpanId === undefined && !isRequest(span));
-			assert.deepStrictEqual([...new Set(boot.map((span) => span.name))].sort(), [
+			// `validate_bundle` runs on the engine: its `Validate.run` sits under a bundle step, under a dispatch, under the
+			// tool call. The boot work (the concept resources load the own bundle) does not run on the engine, so the request's
+			// is the only `Validate.run`, and `Validate.runSet` is gone.
+			const runs = spans.filter((span) => span.name === "Validate.run");
+			assert.strictEqual(runs.length, 1);
+			assert.deepStrictEqual(ancestors(runs[0] as CollectedSpan), [
+				"Engine.bundleStep",
 				"Engine.dispatch",
-				"McpServer/Notifications.notifications/resources/list_changed",
-				"McpServer/Notifications.notifications/tools/list_changed",
+				TOOL_CALL_SPAN,
 			]);
-			assert.strictEqual(boot.filter((span) => span.name === "Engine.dispatch").length, 2);
-			// The resolves of the request are under it; the ones at boot are under a root `Engine.dispatch` that ended before
-			// `initialize`.
+			assert.isFalse(spans.some((span) => span.name === "Validate.runSet"));
+			// What is left outside the request is the boot's own work, roots that ended before `initialize`: core's
+			// list-changed notices and the own bundle's resolves. No engine span is among them.
+			const boot = spans.filter((span) => span.parentSpanId === undefined && !isRequest(span));
+			assert.deepStrictEqual([...new Set(boot.map((span) => span.name))].sort(), BOOT_ROOTS);
+			// The resolves of the request are under it; the one at boot is a root that ended before `initialize`.
 			const resolves = spans.filter(
 				(span) => span.name === "ProjectConfig.resolve" || span.name === "BundleSet.resolve",
 			);
 			assert.isTrue(resolves.some((span) => ancestors(span).includes(TOOL_CALL_SPAN)));
-			assert.isTrue(
-				resolves.some(
-					(span) =>
-						!ancestors(span).includes(TOOL_CALL_SPAN) &&
-						ancestors(span).includes("Engine.dispatch") &&
-						span.endNanos <= initialize.startNanos,
-				),
-			);
+			assert.isTrue(resolves.some((span) => span.parentSpanId === undefined && span.endNanos <= initialize.startNanos));
 		}).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 	);
 

@@ -1,17 +1,12 @@
 import { assert, describe, it } from "@effect/vitest";
 import { Git } from "@effected/git";
-import { GitHistory } from "@okfit/profiles";
 import { Effect, Layer, Option } from "effect";
 import { isBundleRefusal } from "../src/internal/bundleRefusal.js";
 import { loadContext, loadContextWithReferences, loadOwnContext } from "../src/internal/servedSet.js";
 import { copyMountedSetProject } from "./utils/fixtureProject.js";
 import { PlatformLayer } from "./utils/harness.js";
 
-const ServicesLayer = Layer.mergeAll(
-	PlatformLayer,
-	Git.layer.pipe(Layer.provide(PlatformLayer)),
-	GitHistory.layer.pipe(Layer.provide(PlatformLayer)),
-);
+const ServicesLayer = Layer.mergeAll(PlatformLayer, Git.layer.pipe(Layer.provide(PlatformLayer)));
 
 const ALL_FIVE = ["api", "broken", "ghost", "infra", "okf"];
 

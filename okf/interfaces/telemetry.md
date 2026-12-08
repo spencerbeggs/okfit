@@ -7,7 +7,7 @@ resource: ../../packages/engine/src/telemetry.ts
 status: draft
 generated:
   by: okfit/claude-code
-  at: 2026-12-08T01:05:01Z
+  at: 2026-12-08T01:32:13Z
 tags:
   - observability
 sources:
@@ -55,7 +55,7 @@ sources:
     title: The BundleSession span tests
 x-okfit-integrity:
   generated:
-    body: f43ed13c2d965fba
+    body: 7710a6c4ade94855
   verified:
     by: human:spencer
     at: 2026-12-07T19:19:28Z
@@ -149,7 +149,7 @@ The CLI's trace has one root, `effected.cli_kit.CliRuntime.main`, which the kit'
 | `Engine.decodeConfig` | When a config file is decoded, not when its text is already on record. It runs while a folder or config change is resolved, so under `Engine.dispatch`.[^engine-decode-test] | `okfit.config.role` (`project`, `local` or `bundle`).[^engine-decode-test] |
 | `BundleSession.revalidate` | Once per revalidate; a root in the language server. Its duration includes the wait in the step queue for the revalidation in front of it.[^session-spans-test] | None. |
 
-A buffer edit (`open`, `change` or `close`: a document-only event that validates nothing) opens no span, so a keystroke adds no root.[^engine-spans-test][^session-spans-test][^lsp-e2e] In the language server one revalidation reads `BundleSession.revalidate` > `Engine.dispatch` > `Engine.bundleStep` > `Validate.run`.[^lsp-e2e] `okfit validate` and the MCP server's `validate_bundle` and resources run on the engine, so the CLI's trace holds `Engine.dispatch` > `Engine.bundleStep` > `Validate.run` under `Okfit.run`, and a `validate_bundle` call holds the same chain under its `tools/call validate_bundle` span.[^cli-e2e][^mcp-e2e] An engine's steps run under the dispatch that asked for them, never under the span the engine was built in.[^engine-spans-test] The MCP server's boot opens root `Engine.dispatch` spans of its own (the folder resolution and the own bundle's load that registers the concept resources); they end before `initialize`.[^mcp-e2e] The other commands do not run on the engine yet, so they emit none of these.
+A buffer edit (`open`, `change` or `close`: a document-only event that validates nothing) opens no span, so a keystroke adds no root.[^engine-spans-test][^session-spans-test][^lsp-e2e] In the language server one revalidation reads `BundleSession.revalidate` > `Engine.dispatch` > `Engine.bundleStep` > `Validate.run`.[^lsp-e2e] `okfit validate` and the MCP server's `validate_bundle` run on the engine, so the CLI's trace holds `Engine.dispatch` > `Engine.bundleStep` > `Validate.run` under `Okfit.run`, and a `validate_bundle` call holds the same chain under its `tools/call validate_bundle` span.[^cli-e2e][^mcp-e2e] An engine's steps run under the dispatch that asked for them, never under the span the engine was built in.[^engine-spans-test] The other CLI commands, the other MCP tools and the MCP resources do not run on the engine yet (an engine built per call holds nothing between calls), so they emit none of these, and the MCP server's boot emits no engine span.[^mcp-e2e]
 
 Individual span names and attributes are not a contract and may change between releases. The naming rule and the attribute rule are.
 
