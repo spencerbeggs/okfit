@@ -10,10 +10,10 @@ tags:
   - dx
 generated:
   by: okfit/claude-code
-  at: 2026-12-08T07:42:29Z
+  at: 2026-12-08T07:51:11Z
 x-okfit-integrity:
   generated:
-    body: 6a39ff593f845a97
+    body: 1c792463f1619161
 ---
 
 # LSP
@@ -60,7 +60,7 @@ initializes, and the server never starts.
 ## The bundle set
 
 The server resolves the project's bundle set (`resolveBundleSet`) per workspace folder
-and keeps one session per present bundle, keyed by bundle root; two folders that resolve
+and keeps one handle per present bundle, over a `RootSession`, keyed by bundle root; two folders that resolve
 to one root share it. A document belongs to the bundle whose root contains its path
 (`bundleForPath`); a path in no bundle gets no answer, and a command on it fails with a
 typed refusal. The set is resolved on open, save, watched changes, full revalidates and
@@ -294,7 +294,7 @@ seam](../decisions/lsp-reference-transport.md).
   set no longer holds it, or when the folder cannot be resolved at all; its
   `onDispose` then runs once and every URI the root last published non-empty
   receives `[]` exactly once.
-- A config that describes a bundle set with no `[bundle]` table is served like any other: one session per present bundle, a document answered by the bundle its path is in ([The language server serves every present bundle](../decisions/lsp-one-bundle-per-document.md)). A folder whose
+- A config that describes a bundle set with no `[bundle]` table is served like any other: one handle per present bundle, a document answered by the bundle its path is in ([The language server serves every present bundle](../decisions/lsp-one-bundle-per-document.md)). A folder whose
   config has never loaded logs one warning per distinct error, shows it as one
   `config-invalid` on its config file, serves no bundle, and is resolved again
   on `didOpen`, `didSave`, a command and any watched-file change under it, so

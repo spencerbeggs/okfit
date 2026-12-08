@@ -9,10 +9,10 @@ tags:
   - architecture
 generated:
   by: okfit/claude-code
-  at: 2026-12-08T07:42:29Z
+  at: 2026-12-08T07:51:11Z
 x-okfit-integrity:
   generated:
-    body: e4c22cfb66ee6b31
+    body: de12a014aca3a94b
   verified:
     by: human:spencer
     at: 2026-12-07T19:19:27Z
@@ -449,7 +449,7 @@ holds `assertWritable`, `writableOf` and the `guardWrite` each writer (`sync`,
 for `context`.
 
 `validate/runSet.ts#runSet` loads every present bundle once (`validate/references.ts#loadSet`,
-so a reference can land in any bundle even when `--bundle` selected one), then calls
+so a reference can land in any bundle even when `--bundle` selected one; `lint` and the submit tree check still use it, while the engine's set step loads the set only when a bundle to validate declares a reference), then calls
 `run` once per selected present bundle with that bundle's own config, profile and
 project root, appends its own findings, and adds the set-level findings.
 `validate/references.ts` holds `resolveReference` (the four outcomes, with the

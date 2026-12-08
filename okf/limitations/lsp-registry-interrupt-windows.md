@@ -10,11 +10,11 @@ sources:
     resource: ../../packages/lsp/src/session/registry.ts
 generated:
   by: okfit/claude-code
-  at: 2026-12-08T07:42:29Z
+  at: 2026-12-08T07:51:11Z
 status: draft
 x-okfit-integrity:
   generated:
-    body: cf3387d6be8ff3f9
+    body: 946f20abcef92fba
 ---
 
 # Two narrow interrupt windows in the LSP session registry are documented, not closed
@@ -53,10 +53,8 @@ handle in `state`, or a released root whose `onDispose` did not run.
 
 Phase 4's final review weighed the cost of closing either window against a
 symptom nothing produces and chose to record the edges here rather than add
-the mechanism. That review predates the window engine; the two windows were
-re-read against the registry as it is now, and both are still present in the
-forms above. Whether the same trade still holds is for the owner of the
-registry to decide.
+the mechanism. Both windows are present in the registry as it is now: window 1
+in `replaceRoot` and `dropFolders`, window 2 in `ensure`.
 
 ## The fix
 
