@@ -1,5 +1,90 @@
 # @okfit/lsp
 
+## 0.11.0
+
+### Breaking Changes
+
+#### The registry's session API is the window engine's
+
+- The server now runs one engine per editor window, and the exported registry is bookkeeping over it. Code that embeds the registry changes as follows.
+
+- `SessionHandle.session` is a `RootSession` (new, exported with `RootOutcome`) in place of `BundleSessionShape`. `SessionHandle.references` is gone: ask `registry.referenceContext(handle)` for what a handle's named references resolve against.
+
+- `SessionRegistryShape.rebuild` and `check` are removed, and `refreshFolder` takes no `force` option. `refreshFolder` and `SessionLookup` report `changed` handles where they reported `rebuilt` ones.
+
+- `SessionRegistryOptions.onRebuilt` is now `onEntryChanged`. `onConfigAccepted` is new, and `onResolve` receives the window's config rejections as a third argument. `SetResolution`'s `Failed` case carries a `range` (an `Option`).
+
+- `SessionRegistryShape` gains `configChanged` and `refreshRoot`.
+
+- `DiagnosticsFeature` loses `resyncFolder` and `adopt`, `PublisherLinks` loses `resync`, and `DiagnosticsPublisher.publishSet` takes the rejections as a third argument.
+
+- **Migration:** a handle whose root's entry changed is now replaced in place and announced to `onEntryChanged`; nothing is disposed. `onDispose` runs only when a root stops being served.
+
+### Features
+
+#### A config edit that does not load keeps the last good config
+
+- When a config file changes to text that does not load, the server no longer clears diagnostics. The last good config keeps serving every document, and the rejection is one diagnostic on the config file: `config-invalid` for a project or local config, `bundle-config-invalid` for a mounted bundle's own config. Fixing the file clears it. A new local config file that does not load, in a folder that already resolved, is shown the same way and the folder keeps its set. A folder that never had a good config shows one `config-invalid` on its config file and serves no bundle.
+
+- `okfit/bundleChanged` reports `revalidated` for a config change. It reports `dropped` only when a root stops being served.
+
+- When two workspace folders share one config file and an edit is usable by one folder and not the other, the folder that can use the new text serves from it while the file is still recorded as rejected.
+
+- A config edit that loads and changes a bundle's entry replaces the root's handle and runs a full revalidate. Open buffers are kept. [#638][#638]
+
+#### Export traces, metrics and logs over OTLP
+
+- `okfit-lsp` exports its traces, metrics and logs over OTLP when the standard OpenTelemetry environment variables ask for it. There is no okfit config key and no flag.
+
+- Set an endpoint, `OTEL_EXPORTER_OTLP_ENDPOINT` or a per-signal one such as `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`, and name the exporter for each signal you want, for example `OTEL_TRACES_EXPORTER=otlp`. An endpoint alone exports nothing.
+
+- `OTEL_EXPORTER_OTLP_HEADERS` carries a collector's key. `OTEL_SDK_DISABLED=true` turns export off.
+
+- The service name is `okfit-lsp` and the service version is the server's own version.
+
+- Spans are delivered on `shutdown` then `exit`, on `exit` without `shutdown` (which still exits `1`) and when stdin closes. A crash once the server is serving is logged, and no flush is promised for it.
+
+- `OKFIT_TRACE_LEVEL` sets the trace level: `error` exports no spans, and an unrecognised value warns once on stderr and does not stop the server.
+
+#### What does not change
+
+- With no endpoint set, stdout, stderr and exit codes are as before and the exporter is never loaded.
+- Stdout stays the framed language server wire. With a collector that is down, stdout and the exit code are unchanged, and the exporter may log a line of its own on stderr.
+- A variable the exporter cannot read, such as an endpoint that is not a URL, turns telemetry off and the server serves normally. stderr gets one line that names the variable and never its value, for example `okfit: telemetry is off: OTEL_EXPORTER_OTLP_ENDPOINT is not valid`, or `okfit: telemetry is off: the exporter could not start` when no variable is at fault. All three signals are off then. The client is sent no message for it.
+
+#### What the export carries
+
+- A span that fails exports the error's tag in its status and in an `exception` event, with no message, no cause chain and no stack frames, so a config file path or an install location in an error message does not leave the machine. The kit's `TelemetryRedaction.layer` does this around the exporter, and the program's own stderr is unchanged. A log line's own text is not rewritten: with `OTEL_LOGS_EXPORTER=otlp`, okfit's own log lines are exported, and some of them name paths. Read this before pointing okfit at a collector you do not own. The server's warnings name bundle roots and workspace folders. With logs exported the server keeps its own log format on stderr.
+
+- The server has no per-request span, so each document revalidation and each workspace resolve is a root span of its own. okfit's own spans are named `Module.operation`. Their attributes hold counts, ids and the bundle name, and on a session that succeeds no document text, document URI, workspace folder name or path appears on okfit's own spans. Spans the kit's libraries emit are named `effected.*`, are not okfit's, and record no filesystem location: the git spans can carry a ref and a repository-relative file path.
+
+- Individual span names and attributes are not a contract and may change between releases. [#618][#618]
+
+### Dependencies
+
+| Dependency | Type | Action | From | To |
+| --- | --- | --- | --- | --- |
+| @effected/config-file | dependency | updated | 0.39.0 | 0.40.0 |
+| @effected/files | dependency | updated | 0.12.0 | 0.13.0 |
+| @effected/git | dependency | updated | 0.43.0 | 0.44.0 |
+| @effected/kit | dependency | updated | 0.21.0 | 0.22.0 |
+| @effected/schemastore | dependency | updated | 0.37.2 | 0.37.3 |
+| @effected/source | dependency | updated | 0.5.0 | 0.5.1 |
+| @effected/xdg | dependency | updated | 0.32.0 | 0.33.0 |
+| @okfit/core | dependency | updated | 0.19.4 | 0.19.5 |
+| @okfit/engine | dependency | updated | 0.29.1 | 0.30.0 |
+| @okfit/profiles | dependency | updated | 0.16.10 | 0.16.11 |
+
+[#638][#638]
+
+### Thanks
+
+Thanks to [@spencerbeggs](https://github.com/spencerbeggs) for their contributions!
+
+[#618]: https://github.com/spencerbeggs/okfit/pull/618
+
+[#638]: https://github.com/spencerbeggs/okfit/pull/638
+
 ## 0.10.2
 
 ### Dependencies

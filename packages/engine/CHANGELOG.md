@@ -1,5 +1,72 @@
 # @okfit/engine
 
+## 0.30.0
+
+### Breaking Changes
+
+#### `BundleSession` is removed
+
+- `BundleSession` and the types that went with it are no longer exported: `BundleSessionOptions`, `BundleSessionServices`, `BundleSessionShape`, `RevalidateOptions`, `RevalidateResult` and `WatchedFilesOutcome`. `RevalidateError` and `RevalidateTier` stay.
+
+- **Migration:** build an engine with `makeEngine` and send it events. A buffer that opens, changes or closes is a `DocumentOpened`, `DocumentChanged` or `DocumentClosed` change. A revalidation is a `dispatch` whose `validate` names the bundle roots to run, and the root's `Validated` outcome carries `changed` (the files whose diagnostics moved) and `current` (every file's diagnostics), as `RevalidateResult` did.
+
+### Features
+
+#### The engine is public
+
+- `makeEngine` builds an in-memory engine that applies document, config and folder changes to a fact graph and answers queries from committed state. The `Engine`, `EngineOptions` and `EngineFolderServices` types and the event and state types come with it.
+- `resolveFolderSet` adds a project folder to an engine and answers its resolved config and bundle set, failing with the folder's own error when it cannot resolve. `openDocuments` hands documents to the engine as open buffers, with the same path checks as `--document`. `runEntries` validates the present bundles of the folder in one event and answers the run `runSet` answers.
+- A config file is accepted whole or rejected whole. A folder that has already resolved keeps its set when a config edit does not load, and the rejection is on the engine's record. A folder with no earlier good state fails.
+- A `Failed` folder's `site` names the config file for a malformed config, a missing config path and, when a project config file was found, a set that cannot exist.
+- The engine releases the sources of folders and bundle roots that nothing reaches any more.
+
+#### Validation spans
+
+- A bundle's `Validate.run` span is nested under `Engine.bundleStep` and `Engine.dispatch`. A buffer edit emits no span. Individual span names are not a contract and may change between releases.
+
+#### Parser position in a malformed config message
+
+- The message of `ConfigMalformedError` for a TOML syntax error now ends `toml parse failed: <Code> at <line>:<column>`, for example `toml parse failed: ExpectedTableHeaderClose at 1:8`. [#638][#638]
+
+#### Telemetry helpers for front ends
+
+- `telemetryRequested(env)` says whether an environment asks for OpenTelemetry export: `OTEL_SDK_DISABLED` is not `true` and at least one OTLP endpoint variable is not blank. A front end uses it to load an exporter only when one is wanted.
+- `telemetryOffLine(cause)` builds the one stderr line a front end prints when its exporter cannot be built, for example `okfit: telemetry is off: OTEL_BSP_SCHEDULE_DELAY is not valid`. It names the variable, only when it is one of the `OTEL_*` variables Effect's exporter reads, and never its value. When no variable is at fault it says `okfit: telemetry is off: the exporter could not start`.
+- `RunOptions.bundleName` names the bundle a validation run covers. The run's `Validate.run` span records it as `okfit.bundle.name`; without it the span carries the config's bundle name, or none.
+
+#### Spans
+
+- The engine now emits spans for a bundle validation (`Validate.run`, `Validate.runSet`) and for resolving the project config and the bundle set (`ProjectConfig.resolve`, `BundleSet.resolve`). Their attributes hold counts, ids and the bundle name.
+
+### Refactoring
+
+- Every span the engine names is now `Module.operation`. Spans that were `okfit/<area>/<name>` are renamed to match, for example `okfit/verify/runVerify` is now `Verify.runVerify` and `okfit/sync/syncGenerated` is now `Sync.syncGenerated`. Individual span names and attributes are not a contract and may change between releases. [#618][#618]
+
+### Dependencies
+
+| Dependency | Type | Action | From | To |
+| --- | --- | --- | --- | --- |
+| @effected/app | dependency | updated | 0.44.0 | 0.45.0 |
+| @effected/config-file | dependency | updated | 0.39.0 | 0.40.0 |
+| @effected/files | dependency | updated | 0.12.0 | 0.13.0 |
+| @effected/git | dependency | updated | 0.43.0 | 0.44.0 |
+| @effected/kit | dependency | updated | 0.21.0 | 0.22.0 |
+| @effected/schemastore | dependency | updated | 0.37.2 | 0.37.3 |
+| @effected/source | dependency | updated | 0.5.0 | 0.5.1 |
+| @effected/xdg | dependency | updated | 0.32.0 | 0.33.0 |
+| @okfit/core | dependency | updated | 0.19.4 | 0.19.5 |
+| @okfit/profiles | dependency | updated | 0.16.10 | 0.16.11 |
+
+[#638][#638]
+
+### Thanks
+
+Thanks to [@spencerbeggs](https://github.com/spencerbeggs) for their contributions!
+
+[#618]: https://github.com/spencerbeggs/okfit/pull/618
+
+[#638]: https://github.com/spencerbeggs/okfit/pull/638
+
 ## 0.29.1
 
 ### Dependencies

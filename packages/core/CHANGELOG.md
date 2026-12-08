@@ -1,5 +1,33 @@
 # @okfit/core
 
+## 0.19.5
+
+### Bug Fixes
+
+- The span around reading a config file no longer records the file's path as an attribute.
+
+### Refactoring
+
+- The spans around confined reads are renamed to `Module.operation`: `okfit/ConfinedRead/readConfinedBytes` is now `ConfinedRead.readConfinedBytes`, and `readConfinedString` likewise. Individual span names are not a contract and may change between releases. [#618][#618]
+
+### Dependencies
+
+| Dependency | Type | Action | From | To |
+| --- | --- | --- | --- | --- |
+| @effected/config-file | peerDependency | updated | ^0.39.0 | ^0.40.0 |
+| @effected/git | peerDependency | updated | ^0.43.0 | ^0.44.0 |
+| @effected/kit | peerDependency | updated | ^0.21.0 | ^0.22.0 |
+
+[#638][#638]
+
+### Thanks
+
+Thanks to [@spencerbeggs](https://github.com/spencerbeggs) for their contributions!
+
+[#618]: https://github.com/spencerbeggs/okfit/pull/618
+
+[#638]: https://github.com/spencerbeggs/okfit/pull/638
+
 ## 0.19.4
 
 ### Dependencies
