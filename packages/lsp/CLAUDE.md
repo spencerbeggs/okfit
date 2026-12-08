@@ -110,8 +110,9 @@ src/
                        they run only where a folder is resolved or dropped
                        (never in a fiber that must cancel promptly). A config
                        edit that does not load keeps the last good value in
-                       force and is a rejection (`rejections()`); a file that
-                       was never good is not one. `RootSession` is what a
+                       force and is a rejection (`rejections()`); so is a project or
+                       local file that never was good, while every folder that
+                       holds it is resolved. `RootSession` is what a
                        handle holds (buffers, the last bundle/graph/signals,
                        `config()`, `planMigration`, `revalidate`)
     registry.ts     -- makeSessionRegistry: bookkeeping over one window engine.
@@ -329,9 +330,10 @@ Tests live in `__test__/`, never in `src/`; see `__test__/CLAUDE.md`.
   engine's finding, published on its own file when it is under the folder, else on
   the consumer's config, with the engine's range, as one capped plain line. A
   folder that cannot use the new text keeps its last good set; the file carries
-  one diagnostic, and fixing it clears it once. A file that was never good has
-  no last good value: its folder is `Failed` and the `config-invalid` is the
-  set report's, with no document diagnostic. A mounted bundle's own config
+  one diagnostic, and fixing it clears it once. A project or local file that
+  was never good (a new local file that does not parse) is shown the same way
+  while its folder is resolved. A folder with no earlier good config is `Failed`
+  and the `config-invalid` is the set report's, with no document diagnostic. A mounted bundle's own config
   rejected while the consumer's loads is published as `bundle-config-invalid`
   on that file, and the bundle keeps validating by its last good config.
 - **A refused checkout.** A bundle in a declared checkout whose own git config

@@ -809,6 +809,125 @@ describe("config reload and dropped-session cleanup", () => {
 	);
 });
 
+describe("a config file that never loaded, in a folder that serves a set", () => {
+	/** The URI and codes of every publish, in order. */
+	const codesOf = (notifications: ReadonlyArray<RecordedNotification>) =>
+		published(notifications).map((p) => [p.uri, p.diagnostics.map((d) => d.code)]);
+
+	it.effect("a new local file that does not parse is one config-invalid on it, and none on a document", () =>
+		Effect.gen(function* () {
+			const { registry, feature, notifications, alphaPath, root } = yield* setup();
+			const alphaUri = LspUri.fromPath(alphaPath, URI_OPTIONS);
+			const localPath = join(root, ".okfit.local.toml");
+			const localUri = LspUri.fromPath(localPath, URI_OPTIONS);
+			const alphaBroken = BROKEN_LINK(yield* Effect.promise(() => readFile(alphaPath, "utf8")));
+			yield* feature.onDocumentEvent({ kind: "open", path: alphaPath, text: alphaBroken, version: 1 });
+			let handle = Option.getOrThrow(yield* registry.sessionFor(alphaPath));
+			yield* TestClock.adjust("20 millis");
+			yield* handle.scheduler.settle;
+			assert.isTrue(
+				published(notifications).some(
+					(p) => p.uri === alphaUri && p.diagnostics.some((d) => d.code === "broken-links"),
+				),
+			);
+
+			// The new file never had a good value, and its folder keeps serving: the file is where the user is told.
+			notifications.length = 0;
+			yield* Effect.promise(() => writeFile(localPath, "[lint\n", "utf8"));
+			yield* feature.onWatchedFiles([localPath]);
+			handle = Option.getOrThrow(yield* registry.sessionFor(alphaPath));
+			yield* TestClock.adjust("20 millis");
+			yield* handle.scheduler.settle;
+			assert.deepStrictEqual(codesOf(notifications), [[localUri, ["config-invalid"]]]);
+			const [first] = published(notifications);
+			assert.strictEqual(first?.diagnostics[0]?.severity, 1);
+			assert.strictEqual(first?.diagnostics[0]?.range?.start.line, 0);
+
+			// Made valid: one empty publish for the file clears it, and nothing for a document.
+			notifications.length = 0;
+			yield* Effect.promise(() => writeFile(localPath, '[lint]\nstatus_missing = "off"\n', "utf8"));
+			yield* feature.onWatchedFiles([localPath]);
+			handle = Option.getOrThrow(yield* registry.sessionFor(alphaPath));
+			yield* TestClock.adjust("20 millis");
+			yield* handle.scheduler.settle;
+			assert.deepStrictEqual(codesOf(notifications), [[localUri, []]]);
+		}).pipe(Effect.scoped, Effect.provide(platform), guarded),
+	);
+
+	it.effect("a new local file that makes the set impossible is one config-invalid on it, cleared once fixed", () =>
+		Effect.gen(function* () {
+			const { registry, feature, notifications, alphaPath, root } = yield* setup(undefined, (dir) =>
+				Effect.promise(async () => {
+					await mkdir(join(dir, "other"));
+					await writeFile(join(dir, "other", "okfit.toml"), '[bundle]\npath = "."\nprofile = "none"\n', "utf8");
+					await writeFile(join(dir, "other", "index.md"), "# Other\n", "utf8");
+					const base = await readFile(join(dir, ".okfit.toml"), "utf8");
+					await writeFile(join(dir, ".okfit.toml"), `[bundle]\npath = "okf"\nname = "dup"\n\n${base}`, "utf8");
+				}),
+			);
+			const localPath = join(root, ".okfit.local.toml");
+			const localUri = LspUri.fromPath(localPath, URI_OPTIONS);
+			yield* feature.onDocumentEvent({
+				kind: "open",
+				path: alphaPath,
+				text: yield* Effect.promise(() => readFile(alphaPath, "utf8")),
+				version: 1,
+			});
+			let handle = Option.getOrThrow(yield* registry.sessionFor(alphaPath));
+			yield* TestClock.adjust("20 millis");
+			yield* handle.scheduler.settle;
+
+			notifications.length = 0;
+			yield* Effect.promise(() => writeFile(localPath, '[bundles.dup]\npath = "other"\n', "utf8"));
+			yield* feature.onWatchedFiles([localPath]);
+			handle = Option.getOrThrow(yield* registry.sessionFor(alphaPath));
+			yield* TestClock.adjust("20 millis");
+			yield* handle.scheduler.settle;
+			assert.deepStrictEqual(codesOf(notifications), [[localUri, ["config-invalid"]]]);
+
+			notifications.length = 0;
+			yield* Effect.promise(() => writeFile(localPath, '[lint]\nstatus_missing = "off"\n', "utf8"));
+			yield* feature.onWatchedFiles([localPath]);
+			handle = Option.getOrThrow(yield* registry.sessionFor(alphaPath));
+			yield* TestClock.adjust("20 millis");
+			yield* handle.scheduler.settle;
+			assert.deepStrictEqual(codesOf(notifications), [[localUri, []]]);
+		}).pipe(Effect.scoped, Effect.provide(platform), guarded),
+	);
+
+	it.effect("a higher-ranked project file that does not parse is one config-invalid on it", () =>
+		Effect.gen(function* () {
+			// The folder resolves over `okfit.toml`; `.okfit.toml` outranks it when it appears.
+			const { registry, feature, notifications, alphaPath, root } = yield* setup(undefined, (dir) =>
+				Effect.promise(async () => {
+					const text = await readFile(join(dir, ".okfit.toml"), "utf8");
+					await writeFile(join(dir, "okfit.toml"), text, "utf8");
+					await rm(join(dir, ".okfit.toml"));
+				}),
+			);
+			const higherPath = join(root, ".okfit.toml");
+			const higherUri = LspUri.fromPath(higherPath, URI_OPTIONS);
+			yield* feature.onDocumentEvent({
+				kind: "open",
+				path: alphaPath,
+				text: yield* Effect.promise(() => readFile(alphaPath, "utf8")),
+				version: 1,
+			});
+			let handle = Option.getOrThrow(yield* registry.sessionFor(alphaPath));
+			yield* TestClock.adjust("20 millis");
+			yield* handle.scheduler.settle;
+
+			notifications.length = 0;
+			yield* Effect.promise(() => writeFile(higherPath, BROKEN_CONFIG, "utf8"));
+			yield* feature.onWatchedFiles([higherPath]);
+			handle = Option.getOrThrow(yield* registry.sessionFor(alphaPath));
+			yield* TestClock.adjust("20 millis");
+			yield* handle.scheduler.settle;
+			assert.deepStrictEqual(codesOf(notifications), [[higherUri, ["config-invalid"]]]);
+		}).pipe(Effect.scoped, Effect.provide(platform), guarded),
+	);
+});
+
 describe("following a bundle set's changes", () => {
 	const ORDERS = "mounts/notes/api/endpoints/orders.md";
 	const API_CONFIG = "mounts/notes/api/okfit.toml";

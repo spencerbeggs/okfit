@@ -10,10 +10,10 @@ tags:
   - dx
 generated:
   by: okfit/claude-code
-  at: 2026-12-08T07:51:11Z
+  at: 2026-12-08T17:43:44Z
 x-okfit-integrity:
   generated:
-    body: 1c792463f1619161
+    body: bdeed8709e6d4ae9
 ---
 
 # LSP
@@ -83,6 +83,8 @@ diagnostic on the config file, `config-invalid` for the project's and local
 files and `bundle-config-invalid` for a mounted bundle's own, and it clears when
 the file is fixed. It sits on the file's own path when that is under the
 workspace folder and otherwise on the consumer's config, at the file start. A
+project or local file that never had a good value (a new local file that does not
+parse) shows the same diagnostic while its folder is resolved and keeps its set. A
 folder with no earlier good config is `Failed` instead: one `config-invalid` on
 its config file, at the file start when the failure is a set that cannot exist
 (a nested bundle, a name clash), and no bundle served. `okfit/bundleChanged`

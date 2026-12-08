@@ -8,7 +8,7 @@ tags:
 status: draft
 generated:
   by: okfit/claude-code
-  at: 2026-12-08T07:42:29Z
+  at: 2026-12-08T17:43:44Z
 sources:
   - resource: ../../packages/lsp/src/session/window.ts
     title: The window engine, one Engine over every workspace folder, and its rejections.
@@ -24,7 +24,7 @@ sources:
     title: validate_bundle builds one engine per call.
 x-okfit-integrity:
   generated:
-    body: f5c7cbc569c617e2
+    body: 3df6204dbb118156
 ---
 
 # The language server keeps serving from the last good config, and the CLI and the MCP server fail on a config that does not load
@@ -51,7 +51,10 @@ The folder keeps its last good set, every document keeps its diagnostics, and th
 rejection is one diagnostic on the config file: `config-invalid` for a project or local
 file, `bundle-config-invalid` for a mounted bundle's own config. It sits on the file's
 own path when that is under the workspace folder, otherwise on the consumer's config at
-the file start, and it clears once when the file is fixed. A root's handle is replaced in
+the file start, and it clears once when the file is fixed. A project or local file that
+never had a good value (a new local file that does not parse) is shown the same way while
+every folder that holds it is resolved: the folder keeps its set, and the file carries
+the one diagnostic. A root's handle is replaced in
 place when its entry changes; `onDispose` runs only when a root stops being served, so a
 config edit never publishes `[]` for a root. `okfit/bundleChanged` reports `revalidated`
 for a config change and `dropped` only for a root that stops being served.
@@ -59,7 +62,8 @@ for a config change and `dropped` only for a root that stops being served.
 **A folder that was never good fails.** With no last good config there is nothing to
 serve from. The folder is `Failed`, serves no bundle and shows one `config-invalid` on its
 config file, at the file start when the failure is a set that cannot exist, such as a
-nested bundle or a name clash.
+nested bundle or a name clash. When a file's folders disagree (one resolved, one failed),
+the failed folder's own `config-invalid` is the one diagnostic and the rejection adds none.
 
 **The CLI and the MCP server fail as before.** `okfit validate` builds one engine per run,
 and `validate_bundle` builds one per call. Neither engine has an earlier good state, so a

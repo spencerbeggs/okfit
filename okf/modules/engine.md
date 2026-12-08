@@ -9,10 +9,10 @@ tags:
   - architecture
 generated:
   by: okfit/claude-code
-  at: 2026-12-08T07:51:11Z
+  at: 2026-12-08T17:43:44Z
 x-okfit-integrity:
   generated:
-    body: de12a014aca3a94b
+    body: bf5cc51860e4dcbf
   verified:
     by: human:spencer
     at: 2026-12-07T19:19:27Z
@@ -842,7 +842,7 @@ local file with no last good value that does not decode fails the folder with it
 own `ConfigMalformedError`, and one whose text makes a set that cannot exist fails
 it with the set's `BundleSetConfigError`, with no retry without the file. A folder
 that is already resolved keeps its set and rejects the file, which then counts as
-absent.
+absent; the rejection is still the file's diagnostic (`diagnosticsFor`).
 
 Accepted costs. When an own file and a checkout file are both new and only one
 is at fault, both are rejected and the folder runs on the last good values of
@@ -932,8 +932,11 @@ old findings, or some bundles' new results beside the rest's old ones):
   folder the engine does not know or that is not `Resolved`.
 - `diagnosticsFor(file)`: the diagnostics of the nearest enclosing bundle (the
   `file` of each is bundle-relative), plus the rejection of a config file at
-  that path, only while a last good value is in force for it (the `file` of
-  that one is absolute). A run's findings are bundle-relative and seldom name a
+  that path: while a last good value is in force for it, and, for the project
+  file or its local override with none, while every folder that holds the file is
+  `Resolved` (a `Failed` folder's own failure is the finding, and a bundle file with
+  none makes its entry `invalid`, which the set reports). The `file` of that one is
+  absolute. A run's findings are bundle-relative and seldom name a
   config file, so a path ordinarily carries one list or the other. The list is
   empty when the nearest root has no result: it does not fall back to an outer
   root. After a refusal there are no bundle diagnostics, but a config rejection

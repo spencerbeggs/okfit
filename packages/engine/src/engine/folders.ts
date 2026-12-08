@@ -127,7 +127,9 @@ export interface FoldersShape {
 	/** Every config file on record as the last commit left it. */
 	readonly configStates: () => ReadonlyArray<SourceState>;
 	/**
-	 * What the rejection of a config file reads as: its one diagnostic while a last good value is in force, none
+	 * What the rejection of a config file reads as: its one diagnostic while a last good value is in force, or, for the
+	 * consumer's own file with none, while every folder that holds it is `Resolved` (a folder that failed on the file says so
+	 * itself, from its failed state, and a bundle file with none makes its entry `invalid`, which the set reports), none
 	 * otherwise. Quotes the file's own content, so a mounted bundle's is untrusted text.
 	 */
 	readonly rejectionDiagnostics: (file: string) => Result.Result<ReadonlyArray<RenderedDiagnostic>, FactFailure>;
@@ -389,6 +391,27 @@ export const makeFolders = (env: FoldersEnv): FoldersShape => {
 		}).pipe(Effect.provideContext(env.context));
 	};
 
+	/**
+	 * The rejection a file's rejection source holds. A file with a last good value serves its rejection: the value in force
+	 * is not the text the user wrote. A consumer's own file (the project file or its local override) with none has no
+	 * value in force, and its rejection is served only where no folder says so itself: when every folder that holds the
+	 * file is `Resolved`, since a `Failed` folder publishes its own error at the file and a second diagnostic would double
+	 * it. A bundle file with none makes its entry `invalid`, which the set reports, so it serves nothing. A file no folder
+	 * holds serves nothing.
+	 */
+	const rejectionServed = (file: string): Option.Option<Rejection> => {
+		const rejection = configFiles.rejection(file);
+		if (Option.isSome(configFiles.lastGood(file)) || Option.isNone(rejection)) return rejection;
+		if (rejection.value.role === "bundle") return Option.none();
+		let held = false;
+		for (const [key, record] of records) {
+			if (!pathsOf(record).has(file)) continue;
+			if (states.get(key)?._tag !== "Resolved") return Option.none();
+			held = true;
+		}
+		return held ? rejection : Option.none();
+	};
+
 	const commit: FoldersShape["commit"] = (plan) => {
 		const changes: Array<Change> = [];
 		const resolvedNow = new Map<string, FolderState>();
@@ -435,11 +458,19 @@ export const makeFolders = (env: FoldersEnv): FoldersShape => {
 				leaving.push(file);
 				continue;
 			}
-			const good = configFiles.lastGood(file);
 			changes.push(
-				set(configSource(file), good),
-				set(rejectionSource(file), Option.isSome(good) ? configFiles.rejection(file) : Option.none()),
+				set(configSource(file), configFiles.lastGood(file)),
+				set(rejectionSource(file), rejectionServed(file)),
 			);
+		}
+		// A file the event did not touch can change what it shows too: a folder that holds it became `Failed` or resolved,
+		// or went, and `rejectionServed` reads those states.
+		const read = new Set(touched);
+		for (const file of live) {
+			if (read.has(file)) continue;
+			const source = rejectionSource(file);
+			const next = rejectionServed(file);
+			if (!sameOption(facts.current(source), next)) changes.push(set(source, next));
 		}
 
 		// The roots: a root a pin owns keeps its pin; any other root a folder reaches takes the inputs of its entry, and a

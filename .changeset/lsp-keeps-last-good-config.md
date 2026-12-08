@@ -20,7 +20,7 @@ The server now runs one engine per editor window, and the exported registry is b
 
 ### A config edit that does not load keeps the last good config
 
-When a config file changes to text that does not load, the server no longer clears diagnostics. The last good config keeps serving every document, and the rejection is one diagnostic on the config file: `config-invalid` for a project or local config, `bundle-config-invalid` for a mounted bundle's own config. Fixing the file clears it. A folder that never had a good config shows one `config-invalid` on its config file and serves no bundle.
+When a config file changes to text that does not load, the server no longer clears diagnostics. The last good config keeps serving every document, and the rejection is one diagnostic on the config file: `config-invalid` for a project or local config, `bundle-config-invalid` for a mounted bundle's own config. Fixing the file clears it. A new local config file that does not load, in a folder that already resolved, is shown the same way and the folder keeps its set. A folder that never had a good config shows one `config-invalid` on its config file and serves no bundle.
 
 * `okfit/bundleChanged` reports `revalidated` for a config change. It reports `dropped` only when a root stops being served.
 * When two workspace folders share one config file and an edit is usable by one folder and not the other, the folder that can use the new text serves from it while the file is still recorded as rejected.
