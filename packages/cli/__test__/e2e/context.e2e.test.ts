@@ -202,9 +202,11 @@ describe("okfit context: malformed config", () => {
 
 			assert.strictEqual(result.exitCode, 3);
 			// Same pinned message validate.e2e.test.ts's own malformed-TOML case
-			// asserts: @effected/config-file's ConfigCodecError carries no path
-			// of its own, so @okfit/engine's config/layer.ts#provideConfig wraps it with the
-			// KNOWN --config path (K-46 fix round 1), reused unchanged by context.
+			// asserts: @effected/config-file's ConfigCodecError message never names
+			// the file, and ends `<code> at <line>:<column>` for a parse failure
+			// with a position, so @okfit/engine's config/layer.ts#provideConfig
+			// wraps it with the KNOWN --config path (K-46 fix round 1), reused
+			// unchanged by context.
 			assert.strictEqual(
 				result.stderr,
 				`error: malformed config ${badConfigPath}: toml parse failed: ExpectedTableHeaderClose at 1:8\n`,

@@ -123,6 +123,41 @@ describe("okfit validate over a bundle set", () => {
 		}),
 	);
 
+	// The engine's set step loads the other bundles only when a bundle it validates declares a reference, so a named
+	// bundle with none is validated alone, whatever another present bundle is. `runSet` loaded every present bundle and
+	// failed this run (exit 3) with the one it could not read.
+	it.effect.skipIf(process.getuid?.() === 0)(
+		"--bundle <name> validates a bundle with no references though another present bundle cannot be read",
+		() =>
+			Effect.gen(function* () {
+				const sandbox = yield* Effect.promise(() => makeSandbox());
+				yield* Effect.promise(() => writeSeedInto(sandbox.cwd, setProject()));
+				const unreadable = join(sandbox.cwd, "bundles", "shared", "kit", "index.md");
+				yield* Effect.promise(() => chmod(unreadable, 0o000));
+				yield* Effect.gen(function* () {
+					const named = yield* runOkfit(["validate", "--bundle", "patterns", "--format", "json"], sandbox);
+					assert.strictEqual(named.exitCode, 0, named.stderr);
+					const envelope = JSON.parse(named.stdout) as Envelope;
+					assert.deepStrictEqual(
+						envelope.bundles.map((b) => b.name),
+						["patterns"],
+					);
+					assert.deepStrictEqual(envelope.diagnostics, []);
+
+					// Control: `okf` declares a reference to `kit`, so it needs the set loaded and fails with the bundle it cannot read.
+					const referencing = yield* runOkfit(["validate", "--bundle", "okf"], sandbox);
+					assert.strictEqual(referencing.exitCode, 3, referencing.stderr);
+					assert.include(referencing.stderr, "kit");
+					// Control: the run over every bundle reads `kit` itself and fails the same way.
+					const all = yield* runOkfit(["validate"], sandbox);
+					assert.strictEqual(all.exitCode, 3, all.stderr);
+				}).pipe(Effect.ensuring(Effect.promise(() => chmod(unreadable, 0o644))));
+				// Control: the read permission is what fails them. Restored, the run that needs the set succeeds.
+				const restored = yield* runOkfit(["validate", "--bundle", "okf"], sandbox);
+				assert.strictEqual(restored.exitCode, 0, restored.stderr);
+			}).pipe(Effect.provide(TestPlatform)),
+	);
+
 	it.effect("--bundle kit reports only kit", () =>
 		Effect.gen(function* () {
 			const { sandbox, result } = yield* inSandbox(failing, ["validate", "--bundle", "kit", "--format", "json"]);

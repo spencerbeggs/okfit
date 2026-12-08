@@ -611,14 +611,15 @@ describe("okfit validate: config discovery", () => {
 			const result = yield* runOkfit(["validate", "--config", badConfigPath], sandbox);
 
 			assert.strictEqual(result.exitCode, 3);
-			// `@effected/config-file`'s `ConfigCodecError` carries no `path` field
-			// of its own (verified against its installed `.d.ts`/`.js`: `codec`,
-			// `operation`, `cause` only, `message` is `${codec} ${operation}
-			// failed`) — `@okfit/engine`'s `config/layer.ts#provideConfig` now wraps it into
-			// `ConfigMalformedError` with the KNOWN `--config` path (K-46 fix
-			// round 1), so this asserts the exact, pinned message the wrapped
-			// error renders (captured this session by running the CLI directly
-			// against this fixture — see task report).
+			// `@effected/config-file`'s `ConfigCodecError` never names the file in
+			// its `message` (its optional `path` field is read, not rendered), and
+			// for a parse failure that carries a position the message is
+			// `<codec> parse failed: <code> at <line>:<column>` (columns from 1,
+			// read from the installed `.d.ts`). `@okfit/engine`'s
+			// `config/layer.ts#provideConfig` wraps it into `ConfigMalformedError`
+			// with the KNOWN `--config` path (K-46 fix round 1), so this asserts
+			// the exact message the wrapped error renders: the path, then the
+			// codec's own message with its code and position.
 			assert.strictEqual(
 				result.stderr,
 				`error: malformed config ${badConfigPath}: toml parse failed: ExpectedTableHeaderClose at 1:8\n`,
