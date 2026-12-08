@@ -93,9 +93,9 @@ export interface Engine {
 	 * numbers stay consecutive; a folder or config change still being resolved when the interruption comes is lost, not
 	 * half applied (the resolution records nothing until the turn, a config file that has vanished included, so an
 	 * interrupted `ConfigRemoved` leaves the record and the folder's state as they were). A front end therefore sends its changes
-	 * from a fiber it never interrupts (`validate: "none"`, as `BundleSession` does) and interrupts only events that validate.
+	 * from a fiber it never interrupts (`validate: "none"`) and interrupts only events that validate.
 	 *
-	 * An event on the step queue opens an `Engine.dispatch` span, a session's pin included; a buffer edit (document
+	 * An event on the step queue opens an `Engine.dispatch` span, a pin included; a buffer edit (document
 	 * changes only, validating nothing: the event that does not wait for a step) opens none, so a document session's
 	 * `open`, `change` and `close` add no span of their own.
 	 */
@@ -452,6 +452,10 @@ const build = (
 							rendered.remove(root);
 							continue;
 						}
+						// `removeSource` refuses before it removes anything, and only while a node outside the source's own family
+						// members still reads it. `rendered[root]` (and `byFile[root]` through it) read `result` alone and go with
+						// it, and nothing reads `inputs` but this engine, through `current`. So the second call cannot be refused
+						// once the first has gone through: a root is never half released.
 						facts.removeSource(held.result);
 						facts.removeSource(held.inputs);
 						bundles.delete(root);
@@ -538,7 +542,7 @@ const build = (
 			// A folder or config change is a step event, so this runs under `queue`: the resolution reads the disk (never the
 			// overlay) outside `applying`, and answers a plan that holds no effect. The one apply turn below puts it in.
 			if (folders === undefined && event.changes.some(isFolderChange)) {
-				return yield* Effect.die(new Error("a folder or config change needs an engine built by makeForFolders"));
+				return yield* Effect.die(new Error("a folder or config change needs an engine built by makeEngine"));
 			}
 			const plan = folders === undefined ? NO_PLAN : yield* folders.resolve(event.changes);
 			// Applying changes reads shared state, yields, and commits, so no two events apply at once. The number is taken
@@ -685,8 +689,10 @@ const build = (
 	});
 
 /**
- * Builds an engine for bundles with fixed inputs over one fact graph. The scope's finalizer disposes the graph. A folder
- * or config change dispatched to it is a defect: build it with {@link makeForFolders}.
+ * Builds an engine for bundles with fixed inputs (`BundlePinned`) over one fact graph, with no folder component and so no
+ * `AppDirs` or `Xdg` to provide. No front end builds one: the engine's own tests do, to drive a bundle layer with no
+ * config discovery. The scope's finalizer disposes the graph. A folder or config change dispatched to it is a defect:
+ * build it with {@link makeEngine}.
  *
  * @internal
  */

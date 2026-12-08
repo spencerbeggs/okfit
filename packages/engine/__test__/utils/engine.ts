@@ -8,6 +8,7 @@ import { GitHistory } from "@okfit/profiles";
 import type { FileSystem } from "effect";
 import { DateTime, Effect, Layer, Option, Path } from "effect";
 import type { Digest } from "effect/crypto";
+import type { EngineShape } from "../../src/engine/Engine.js";
 import type { BundleInputs, BundleOutcome, EngineChange, EngineEvent } from "../../src/engine/events.js";
 import { collect, sort } from "../../src/render/sort.js";
 import type { DiagnosticsByFile } from "../../src/session/diff.js";
@@ -54,6 +55,29 @@ export const validatedOf = (outcome: BundleOutcome | undefined) => {
 	if (outcome._tag !== "Validated") throw new Error(`expected Validated, got ${outcome._tag}`);
 	return outcome;
 };
+
+/** A `DocumentOpened` change. */
+export const opened = (path: string, text: string): EngineChange => ({ _tag: "DocumentOpened", path, text });
+
+/** A `DocumentChanged` change. */
+export const edited = (path: string, text: string): EngineChange => ({ _tag: "DocumentChanged", path, text });
+
+/** A `DocumentClosed` change. */
+export const closed = (path: string): EngineChange => ({ _tag: "DocumentClosed", path });
+
+/** Commits `changes` and validates nothing: a buffer edit when they are all document changes. */
+export const committing = (engine: EngineShape, changes: ReadonlyArray<EngineChange>) =>
+	engine.dispatch(eventOf(changes, { validate: "none" }));
+
+/** Commits `changes`, then validates the shared test bundle once and answers its `Validated` outcome. */
+export const validating = (
+	engine: EngineShape,
+	changes: ReadonlyArray<EngineChange> = [],
+	tier: RevalidateTier = "edit",
+) =>
+	Effect.map(engine.dispatch(eventOf(changes, { validate: [ROOT], tier })), (outcome) =>
+		validatedOf(outcome.bundles.get(ROOT)),
+	);
 
 /** A bundle of two concepts whose `a.md` links to `c.md`, which does not exist: one `broken-links` finding. */
 export const BROKEN_SEED = (at = ROOT): MemoryFileSystemSeed => ({

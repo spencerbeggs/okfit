@@ -43,7 +43,7 @@ export interface ResolvedProjectConfig {
 	readonly discovered: Option.Option<DiscoveredConfig>;
 	/**
 	 * `discovered`'s path, or `undefined` when no config file was found; what `RunOptions.configPath` and
-	 * `BundleSessionOptions.configPath` take.
+	 * `BundleInputs.configPath` take.
 	 */
 	readonly configPath: string | undefined;
 	/** Every config file that was loaded, in load order (later overrides earlier). */

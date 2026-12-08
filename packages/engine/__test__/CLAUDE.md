@@ -9,7 +9,9 @@ The root `vitest.config.ts` lists this package as a Vitest project. Tests live h
 __test__/
   config/              # config/anchor.ts, config/layer.ts, config/resolve.ts
   context/             # context/run.ts
-  engine/              # engine/{configFiles,bundleLayer,folders,folderStaging,folderValidate,render,run}.test.ts
+  engine/              # engine/{configFiles,bundleLayer,bundleStep,folders,folderStaging,folderValidate,render,run}.test.ts
+                        # (bundleStep.test.ts: a pinned bundle driven as a document session, through `dispatch`: buffers, disk changes,
+                        # supersession, interruption, `configPath`, and the `migrationTarget` report and `planMigration`)
                         # (folderStaging.test.ts: a resolution stages its config reads and records them only once its outcome
                         # is known);
                         # engine/parity.int.test.ts pins the engine's validate report to runSet's; engine/run.test.ts
@@ -27,7 +29,7 @@ __test__/
                         # migrate/{findings,fix}.test.ts: the report and the two safe fixes
                         # (phase 4; Tasks 3, 5, 6, 8 flip the marked lines)
   overlay/             # overlay/{layer,documents}.ts
-  session/             # session/{BundleSession,adapter,concept,diff,range}.ts
+  session/             # session/{concept,diff,range}.ts
   render/              # render/{context,exit,json,sort,sync}.ts (context.ts and sync.ts
                         # cover only the envelope halves this package owns)
   sync/                # sync/{generated,index,log,write}.ts, sync/run.ts

@@ -1,6 +1,6 @@
 import { posix, win32 } from "node:path";
 import { assert, describe, it } from "@effect/vitest";
-import { isUnderWith } from "../../src/internal/paths.js";
+import { isConfigFileName, isUnderWith } from "../../src/internal/paths.js";
 
 describe("isUnderWith over posix rules", () => {
 	it("holds for the root itself and for a path under it", () => {
@@ -26,5 +26,26 @@ describe("isUnderWith over win32 rules", () => {
 
 	it("holds under a UNC root", () => {
 		assert.isTrue(isUnderWith(win32, "\\\\server\\share\\okf", "\\\\server\\share\\okf\\a.md"));
+	});
+});
+
+describe("isConfigFileName", () => {
+	it("holds for each config discovery name and the local overlay beside it", () => {
+		for (const path of [
+			"/repo/okfit.toml",
+			"/repo/.okfit.toml",
+			"/repo/.config/okfit.toml",
+			"/repo/okfit.local.toml",
+			"/repo/.okfit.local.toml",
+			"/repo/.config/okfit.local.toml",
+		]) {
+			assert.isTrue(isConfigFileName(path), path);
+		}
+	});
+
+	it("does not hold for a file that only looks like one", () => {
+		for (const path of ["/repo/okf/a.md", "/repo/okfit.toml.bak", "/repo/my-okfit.toml", "/repo/okfit.toml/x.md"]) {
+			assert.isFalse(isConfigFileName(path), path);
+		}
 	});
 });

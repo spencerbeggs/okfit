@@ -75,8 +75,8 @@ export interface RunOptions {
 	readonly skipProvenance?: boolean;
 	/**
 	 * Issue #279: skip the git-backed `resource-ignored` / `resource-untracked`
-	 * lint. `skipProvenance` implies it; the LSP's `BundleSession` sets it on
-	 * every tier. Defaults to `false`.
+	 * lint. `skipProvenance` implies it; the language server's engine (built with
+	 * `untracked: false`) sets it on every tier. Defaults to `false`.
 	 */
 	readonly skipUntracked?: boolean;
 	/**

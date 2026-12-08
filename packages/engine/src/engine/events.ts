@@ -12,7 +12,7 @@ import type { RevalidateError, RevalidateTier } from "../session/tier.js";
 import type { ReferenceContext } from "../validate/references.js";
 
 /**
- * One bundle's fixed inputs. `BundleSessionOptions` is assignable to it.
+ * One bundle's fixed inputs: what a pin (`BundlePinned`) holds.
  *
  * @public
  */

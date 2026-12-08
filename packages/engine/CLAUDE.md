@@ -110,7 +110,7 @@ src/
                                 runEntries and the event and state types) is in the barrel, the rest is internal (see
                                 `okf/modules/engine.md#the-engine`)
     Engine.ts               -- makeEngine (public; `makeForFolders` under its public name), Engine, EngineOptions,
-                                EngineFolderServices (public); make, makeForFolders, EngineShape (internal: Engine plus `snapshot`
+                                EngineFolderServices (public); make (internal, pins only: the engine's own tests build it), makeForFolders, EngineShape (internal: Engine plus `snapshot`
                                 and a `dispatch` that answers `recomputed`): events in, two lanes (the edit lane and the step
                                 queue, one apply turn for both), queries from committed state. Both capture the building fiber's
                                 services without its `Tracer.ParentSpan` (`capturedServices`), so a step's spans sit under the
@@ -159,12 +159,7 @@ src/
                                path checks the CLI --document flag and MCP documents input share, through `provideDocuments` and
                                the engine's `openDocuments`
   session/
-    BundleSession.ts        -- BundleSession (Context.Service), running on `engine/Engine.ts`: overlay + whole-bundle revalidate
-                                with per-file diagnostic diffs (`changed`) and every file's current
-                                list (`current`); no debounce (the LSP server schedules). The fixed
-                                `migrationTarget` option adds `migrate` findings on each revalidate only while the
-                                loaded bundle reads as older than it; `planMigration` plans the safe fixes over the
-                                open buffers and writes nothing
+    tier.ts                 -- RevalidateTier, RevalidateError (public types the step and its callers share)
     concept.ts                -- conceptFor: the loaded concept at an absolute path under bundle.root
     diff.ts                  -- groupByFile, diffDiagnostics (pure, engine-internal)
     range.ts                  -- withFallbackRange: range-less finding -> frontmatter block

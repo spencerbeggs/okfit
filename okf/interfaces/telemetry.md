@@ -7,7 +7,7 @@ resource: ../../packages/engine/src/telemetry.ts
 status: draft
 generated:
   by: okfit/claude-code
-  at: 2026-12-08T01:32:13Z
+  at: 2026-12-08T07:15:01Z
 tags:
   - observability
 sources:
@@ -50,12 +50,9 @@ sources:
   - id: engine-decode-test
     resource: ../../packages/engine/__test__/engine/configFiles.test.ts
     title: The decodeConfig span test
-  - id: session-spans-test
-    resource: ../../packages/engine/__test__/session/adapter.test.ts
-    title: The BundleSession span tests
 x-okfit-integrity:
   generated:
-    body: 7710a6c4ade94855
+    body: 2b64b645047512d6
   verified:
     by: human:spencer
     at: 2026-12-07T19:19:28Z
@@ -108,7 +105,7 @@ okfit redacts the error detail a failed span or a logged cause carries, and noth
 
 The redaction rewrites causes, not the text of a log line: an error message that okfit or a library puts into a log message still exports with `OTEL_LOGS_EXPORTER=otlp`. A custom redactor sees the name, the message, the full stack and the original value, and if it throws only the name is exported; okfit uses none.
 
-**Logs.** With `OTEL_LOGS_EXPORTER=otlp`, okfit's own log lines are exported, and some of them name paths. The OTLP logger gets the redacted cause of a logged failure, and the CLI hands it one line built from the redacted cause (`[FAIL] ConfigMalformedError`, no span trail) in place of its failure report, while its stderr is the same bytes as an unredacted run. A log line's own message is not rewritten, so a line that puts an error's message in its text still exports it. The language server's warnings name bundle roots and workspace folders. The MCP server's error line the probe produced named a config path. A probe saw each of these arrive at a loopback collector as a log record. The language-server suite pins that the startup line arrives as a log record while stdout stays frames; on stderr that line prints the same with the server's logger beneath the exporter or without it, so the suite does not tell the two apart.[^lsp-e2e]
+**Logs.** With `OTEL_LOGS_EXPORTER=otlp`, okfit's own log lines are exported, and some of them name paths. The OTLP logger gets the redacted cause of a logged failure. In the CLI that is the kit's `CliRuntime.main`: it hands the exporter's loggers the plain failure report of the redacted cause, with no span trail, in place of the report its own stderr prints. No okfit test exports the CLI's logs, so neither that report's text nor the claim that the CLI's stderr is unchanged by export is pinned here; the CLI suite pins only that its stderr still names the config file the redaction keeps out of spans.[^cli-e2e] A log line's own message is not rewritten, so a line that puts an error's message in its text still exports it. The language server's warnings name bundle roots and workspace folders. The MCP server's error line the probe produced named a config path. A probe saw each of these arrive at a loopback collector as a log record. The language-server suite pins that the startup line arrives as a log record while stdout stays frames; on stderr that line prints the same with the server's logger beneath the exporter or without it, so the suite does not tell the two apart.[^lsp-e2e]
 
 Effect's default logger set includes a tracer logger, which turns a log line written inside a live span into a span event carrying the message. The CLI and the MCP server run on that default set. The language server hands its own logger to `ProcessTelemetry.make` as `loggers`, which installs it beneath its exporter, so its set is that logger and the OTLP one, with no tracer logger, and a test holds that set. The redaction wraps only the loggers its layer adds, so the server's logger is in the set as it was handed over and its stderr line keeps the full cause; the test holds that too.[^lsp-logger] In the probes no log line was written inside a live span, so none became a span event.
 
@@ -138,18 +135,21 @@ The attribute keys on okfit's own spans match `^okfit(\.[a-z][a-z0-9_]*)+$`, for
 
 The CLI's trace has one root, `effected.cli_kit.CliRuntime.main`, which the kit's `CliRuntime.main` opens around the whole run, and `Okfit.run` is its child. The kit's span name is not an okfit name and the span-name rule does not apply to it.[^cli-e2e]
 
-`error.type` is set on that root span only, by the kit. A run that fails records it, and a run that exits `1` on findings records none, as does a bare `--help`; the CLI suite pins `ConfigMalformedError` for a malformed config, and that `Okfit.run` sets none of its own.[^cli-e2e] Its value is the tag of a tagged error, else the name of an error class, else `_OTHER`, never a message.
+`error.type` is set on that root span only, by the kit. A run that fails records it, and a run that exits `1` on findings records none and sets no error status, as does a bare `--help`; the CLI suite pins `ConfigMalformedError` for a malformed config, and that `Okfit.run` sets none of its own.[^cli-e2e] Its value is the error's tag, else its constructor's name (`Object` for a plain object), and `_OTHER` only for a value that is not an object, never a message. That order is the kit's own code; the CLI suite pins the tag case alone.
 
-**The engine's spans.** The engine's step queue, `BundleSession` and config decoding emit these. Each key matches the attribute rule above, and each value is a count, a tier or a role: the engine records no path, text or name.[^engine-spans-test][^engine-decode-test]
+**The engine's spans.** The engine's step queue and config decoding emit these. Each key matches the attribute rule above, and each value is a count, a tier or a role: the engine records no path, text or name.[^engine-spans-test][^engine-decode-test]
 
 | Span | Opens | Attributes |
 | --- | --- | --- |
-| `Engine.dispatch` | Once per event on the engine's step queue, which is any event that is not a buffer edit. Under `BundleSession.revalidate` when a revalidation dispatches it, otherwise a root; building a session dispatches its bundle's pin, a root `Engine.dispatch`, one per session built.[^engine-dispatch][^session-spans-test] | `okfit.tier` (`edit` or `full`) and `okfit.changes.count`, set when it opens; `okfit.bundles.count` (bundles validated), `okfit.recomputed.count` (facts recomputed) and `okfit.rejected.count` (config files rejected), set when the event completes, so a defect leaves them off.[^engine-dispatch][^engine-spans-test] |
-| `Engine.bundleStep` | Once per validated bundle, under `Engine.dispatch`. `Validate.run` nests under it.[^engine-spans-test][^lsp-e2e] | `okfit.tier`.[^engine-spans-test] |
+| `Engine.dispatch` | Once per event on the engine's step queue, which is any event that is not a buffer edit: a folder or config change, a pin, a validation. It sits under the span current when the event is dispatched (a command's `Okfit.run`, a tool call), not the span current when the engine was built, and is a root where none is.[^engine-dispatch][^engine-spans-test] | `okfit.tier` (`edit` or `full`) and `okfit.changes.count`, set when it opens; `okfit.bundles.count` (bundles validated), `okfit.recomputed.count` (facts recomputed) and `okfit.rejected.count` (config files rejected), set when the event completes, so a defect leaves them off.[^engine-dispatch][^engine-spans-test] |
+| `Engine.bundleStep` | Once per validated bundle, under `Engine.dispatch`. `Validate.run` nests under it.[^engine-spans-test][^cli-e2e][^mcp-e2e][^lsp-e2e] | `okfit.tier`.[^engine-spans-test] |
 | `Engine.decodeConfig` | When a config file is decoded, not when its text is already on record. It runs while a folder or config change is resolved, so under `Engine.dispatch`.[^engine-decode-test] | `okfit.config.role` (`project`, `local` or `bundle`).[^engine-decode-test] |
-| `BundleSession.revalidate` | Once per revalidate; a root in the language server. Its duration includes the wait in the step queue for the revalidation in front of it.[^session-spans-test] | None. |
 
-A buffer edit (`open`, `change` or `close`: a document-only event that validates nothing) opens no span, so a keystroke adds no root.[^engine-spans-test][^session-spans-test][^lsp-e2e] In the language server one revalidation reads `BundleSession.revalidate` > `Engine.dispatch` > `Engine.bundleStep` > `Validate.run`.[^lsp-e2e] `okfit validate` and the MCP server's `validate_bundle` run on the engine, so the CLI's trace holds `Engine.dispatch` > `Engine.bundleStep` > `Validate.run` under `Okfit.run`, and a `validate_bundle` call holds the same chain under its `tools/call validate_bundle` span.[^cli-e2e][^mcp-e2e] An engine's steps run under the dispatch that asked for them, never under the span the engine was built in.[^engine-spans-test] The other CLI commands, the other MCP tools and the MCP resources do not run on the engine yet (an engine built per call holds nothing between calls), so they emit none of these, and the MCP server's boot emits no engine span.[^mcp-e2e]
+A buffer edit (a document-only event that validates nothing) opens no span, and adds no attribute to the span its caller has open, so a keystroke adds no root.[^engine-spans-test] Each config file the engine reads opens one kit span, `effected.files.AtomicFile.readFileStringOption`, with no attributes, under the `Engine.dispatch` that resolved the folder. The language-server suite pins it, and a trace of the MCP server's `validate_bundle` shows it too; the CLI's run in its test sandbox reads no config file, so its trace has none.[^lsp-e2e]
+
+`okfit validate` and the MCP server's `validate_bundle` run on the engine. In the CLI the chain is `Okfit.run` > `Engine.dispatch` > `Engine.bundleStep` > `Validate.run`, with no `Validate.runSet` span on that path.[^cli-e2e] In `validate_bundle`, `Validate.run`'s ancestors are exactly `Engine.bundleStep`, `Engine.dispatch` and `tools/call validate_bundle`, and the server builds one engine per call.[^mcp-e2e] The other CLI commands, the other MCP tools and the two MCP resources do not run on the engine yet (an engine built per call holds nothing between calls), so they emit none of these. At boot the MCP server's roots are `Bundle.load`, `BundleSet.resolve`, `ProjectConfig.resolve` and core's two `list_changed` notices, and none is an engine span.[^mcp-e2e]
+
+In the language server every root is an `Engine.dispatch`, and no span names the whole session. One `didOpen` and one `didChange` export exactly four, in the order they start: the folder resolution on `didOpen` (it reads the config files); the folder resolution at the start of the `didOpen` full revalidate (the config is already on record); that full revalidate's step; and the `didChange` edit revalidate's step. `Validate.run` sits under `Engine.bundleStep` under `Engine.dispatch`, and `BundleSet.resolve` appears only under an `Engine.dispatch`.[^lsp-e2e] An engine's steps run under the dispatch that asked for them, never under the span the engine was built in.[^engine-spans-test]
 
 Individual span names and attributes are not a contract and may change between releases. The naming rule and the attribute rule are.
 
@@ -166,7 +166,7 @@ Delivery can delay exit. The exporter's finalizer drains for up to its shutdown 
 - A failed span exports the error's tag and no message, but exported logs carry okfit's own lines, paths included: see [What an export carries](#what-an-export-carries).
 - Spans the kit's libraries emit are named `effected.*`. They are not okfit's. The kit's rule is that a span attribute records no filesystem location, so the git spans carry no repository path and can carry a ref (`effected.git.ref`) and a repository-relative file path (`effected.git.path`).
 - Effect core's MCP request spans carry the protocol, transport, method, tool name and request id. They carry no arguments and no results.[^mcp-e2e]
-- The language server has no per-request span, so its roots are the workspace resolves, one `Engine.dispatch` per session built (the pin) and each `BundleSession.revalidate`, with the engine's other spans nested under a revalidate.[^session-spans-test][^lsp-e2e]
+- The language server has no per-request span, so its roots are `Engine.dispatch` alone: the folder resolutions and the revalidations, with every other span nested under one of them.[^lsp-e2e]
 - A defect report's `in:` trail names okfit's spans, for example `in: Okfit.run > Validate.run`. The kit's run span is not in it.
 - The VS Code extension bundles the language server. A VS Code window whose environment sets `OTEL_*` exports.
 - `OTEL_SDK_DISABLED` spelled `1`, `yes` or `on` loads the telemetry module: `telemetryRequested` is true for them.[^engine-telemetry-test] Effect's exporter reads those spellings as disabled and exports nothing, which is the exporter's reading of the variable and no okfit test pins it. Only `true`, in any case and ignoring surrounding whitespace, keeps the module from loading.
@@ -177,7 +177,7 @@ Delivery can delay exit. The exporter's finalizer drains for up to its shutdown 
 - The MCP and language-server `telemetry.ts` files are deliberately alike: each is its package's only importer of `effect/observability`. The language server's also hands its own logger to `ProcessTelemetry.make` as `loggers`. The CLI's `main.ts` passes `CliRuntime.main` an effect that yields its `telemetry.ts` layer or nothing, so the dynamic import runs only where the layer is built.
 - `telemetryRequested` in `@okfit/engine`, and `telemetryOffLine`.[^engine-telemetry][^engine-telemetry-off]
 - `RunOptions.bundleName` in `@okfit/engine`, recorded on the `Validate.run` span.
-- The engine's spans: `dispatch` in `packages/engine/src/engine/Engine.ts`, `bundleStep.ts`, the decode in `configFiles.ts` and `BundleSession.revalidate` in `packages/engine/src/session/BundleSession.ts`.
+- The engine's spans: `dispatch` in `packages/engine/src/engine/Engine.ts`, `bundleStep.ts` and the decode in `configFiles.ts`.
 - What the tests pin, exactly. Delivery, the not-loaded rule, the service name and version, and the malformed-variable line are pinned by all three e2e suites. The clean wire is pinned for the two servers, and the CLI test compares stdout and the exit code. The attribute rule and the privacy of okfit's spans on success paths are pinned for the MCP server and the language server only. What a failed span carries is pinned in the CLI e2e suite, and for the other two bins by one unit test each that builds the exported layer. The language server's logger set is pinned by its own test. The span-name rule is pinned by the plugin's scan.
 
 [^engine-telemetry]: `packages/engine/src/telemetry.ts`
@@ -193,4 +193,3 @@ Delivery can delay exit. The exporter's finalizer drains for up to its shutdown 
 [^engine-dispatch]: `packages/engine/src/engine/Engine.ts`
 [^engine-spans-test]: `packages/engine/__test__/engine/bundleLayer.test.ts`
 [^engine-decode-test]: `packages/engine/__test__/engine/configFiles.test.ts`
-[^session-spans-test]: `packages/engine/__test__/session/adapter.test.ts`

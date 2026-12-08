@@ -51,7 +51,7 @@ export interface RootSession {
 		readonly tier: RevalidateTier;
 	}) => Effect.Effect<RootOutcome>;
 	/**
-	 * Plans the safe migration fixes of the bundle over the open buffers, as `BundleSession.planMigration` does. `None`
+	 * Plans the safe migration fixes of the bundle over the open buffers, as the engine's `planMigration` does. `None`
 	 * for a root the engine holds no inputs for, or a bundle that does not read as older than OKF 0.3. Writes nothing.
 	 */
 	readonly planMigration: (options: {

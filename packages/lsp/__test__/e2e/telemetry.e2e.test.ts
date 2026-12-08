@@ -292,15 +292,16 @@ describe("okfit-lsp telemetry", () => {
 	}
 
 	// What the server exports for one session (`initialize`, one `didOpen`, one `didChange`, `shutdown`), and how it nests.
-	// The server records no request or notification span of its own (`@effected/lsp` opens none), so a session's roots
-	// are okfit's own: the workspace resolves, one `Engine.dispatch` per session built (the pin, a step-queue event) and
-	// each document's revalidate. A span that lives as long as the server
-	// is the failure this guards: it ends only when the layer is released, so its children would name a parent that
-	// had not ended, or it would arrive as a root that began before the server answered `initialize` and ended after the
-	// client asked for `shutdown`. So every parent is an exported span, and no root brackets the session: the session
-	// runs from the answer to `initialize` to the moment `shutdown` is sent, and a root brackets it when it began at or
-	// before the first and ended at or after the second, give or take `SLACK_NANOS` for the two processes' clocks (the
-	// exporter's and this test's agree to within about a millisecond; the slack only widens what is flagged).
+	// The server records no request or notification span of its own (`@effected/lsp` opens none), and the window engine
+	// opens none of its own beyond `Engine.dispatch`: every root is one event on the engine's step queue, so the roots'
+	// names are exactly `["Engine.dispatch"]`. A buffer edit (`open`, `change`, `close`) is not such an event and opens
+	// nothing. A span that lives as long as the server is the failure this guards: it ends only when the layer is released,
+	// so its children would name a parent that had not ended, or it would arrive as a root that began before the server
+	// answered `initialize` and ended after the client asked for `shutdown`. So every parent is an exported span, and no
+	// root brackets the session: the session runs from the answer to `initialize` to the moment `shutdown` is sent, and a
+	// root brackets it when it began at or before the first and ended at or after the second, give or take `SLACK_NANOS`
+	// for the two processes' clocks (the exporter's and this test's agree to within about a millisecond; the slack only
+	// widens what is flagged).
 	it.live("exports the session's spans nested under their own roots, and no root span brackets the session", () =>
 		Effect.gen(function* () {
 			const { started, sandbox, server } = yield* exporting();
@@ -319,10 +320,8 @@ describe("okfit-lsp telemetry", () => {
 			}
 			const roots = spans.filter((span) => span.parentSpanId === undefined);
 			assert.isAbove(roots.length, 0);
-			// The exact set of root names: a new root cannot appear unnoticed. The window engine answers every event with an
-			// `Engine.dispatch` (the workspace resolving, the pin and each document's revalidate), and the resolution spans
-			// (`ProjectConfig.resolve`, `BundleSet.resolve`) hang under it.
-			assert.deepStrictEqual([...new Set(namesOf(roots))].sort(), ["Engine.dispatch"]);
+			// The exact set of root names: a new root cannot appear unnoticed.
+			assert.deepStrictEqual([...new Set(namesOf(roots))].sort(), [SESSION_SPAN]);
 			const SLACK_NANOS = 20_000_000n;
 			for (const root of roots) {
 				const brackets = root.startNanos <= sessionStart + SLACK_NANOS && root.endNanos >= shutdownSent - SLACK_NANOS;
@@ -335,23 +334,51 @@ describe("okfit-lsp telemetry", () => {
 			// shutdown span) would need this check updated.
 			const lastEnding = roots.reduce((latest, root) => (root.endNanos > latest.endNanos ? root : latest));
 			assert.strictEqual(lastEnding.name, SESSION_SPAN, `root ${lastEnding.name} ends after the last revalidate`);
-			// One revalidate per `didOpen` and per `didChange`, and the engine's `Engine.dispatch` and `Engine.bundleStep`
-			// spans hang under it, with the validation under them. A buffer edit opens no span of its own, so no other root
-			// appears for the keystrokes.
-			// The window dispatches twice to resolve the folder (on `didOpen`, then at the start of its full revalidate) and once
-			// per revalidate; only a revalidate runs a bundle step.
-			assert.strictEqual(namesOf(roots).filter((name) => name === SESSION_SPAN).length, 4);
-			const stepped = new Set(
-				spans.filter((span) => span.name === "Engine.bundleStep").map((span) => span.parentSpanId),
+			// Four `Engine.dispatch` roots for one `didOpen` and one `didChange`, in the order they start:
+			//   1. the folder resolution on `didOpen` (`FolderAdded`: reads the config files, `BundleSet.resolve`);
+			//   2. the folder resolution at the start of the `didOpen` full revalidate (the same folder again, the config
+			//      already on record, so no file is read, `BundleSet.resolve`);
+			//   3. that full revalidate's bundle step (`Engine.bundleStep` > `Validate.run`);
+			//   4. the `didChange` edit revalidate's bundle step.
+			// The buffer edits themselves (the `didOpen` text, the `didChange` text) open no span: a fifth root would be one,
+			// so the count is the assertion, and each root below is a resolution or a step, never a bare buffer edit.
+			const byStart = [...roots].sort((first, second) => (first.startNanos < second.startNanos ? -1 : 1));
+			assert.strictEqual(byStart.length, 4);
+			const childrenOf = (root: CollectedSpan) =>
+				new Set(spans.filter((span) => span.parentSpanId === root.spanId).map((span) => span.name));
+			assert.deepStrictEqual(
+				byStart.map((root) => [
+					root.attributes["okfit.tier"],
+					root.attributes["okfit.changes.count"],
+					root.attributes["okfit.bundles.count"],
+					childrenOf(root).has("BundleSet.resolve"),
+					childrenOf(root).has("Engine.bundleStep"),
+				]),
+				[
+					["edit", 1, 0, true, false],
+					["edit", 1, 0, true, false],
+					["full", 0, 1, false, true],
+					["edit", 0, 1, false, true],
+				],
 			);
-			assert.strictEqual(roots.filter((root) => stepped.has(root.spanId)).length, 2);
 			const ancestors = (span: CollectedSpan): ReadonlyArray<string> => {
 				const parent = span.parentSpanId === undefined ? undefined : byId.get(span.parentSpanId);
 				return parent === undefined ? [] : [parent.name, ...ancestors(parent)];
 			};
-			const run = spans.find((span) => span.name === "Validate.run");
-			assert.isDefined(run);
-			assert.deepStrictEqual(run && ancestors(run), ["Engine.bundleStep", SESSION_SPAN]);
+			const runs = spans.filter((span) => span.name === "Validate.run");
+			assert.strictEqual(runs.length, 2);
+			for (const run of runs) assert.deepStrictEqual(ancestors(run), ["Engine.bundleStep", SESSION_SPAN]);
+			// A set resolves only inside an `Engine.dispatch`: the folder resolutions are the two roots above.
+			const resolves = spans.filter((span) => span.name === "BundleSet.resolve");
+			assert.strictEqual(resolves.length, 2);
+			for (const resolve of resolves) assert.deepStrictEqual(ancestors(resolve), [SESSION_SPAN]);
+			// A config file the engine reads is one kit span with no attributes, under the dispatch that resolved the folder.
+			const reads = spans.filter((span) => span.name === "effected.files.AtomicFile.readFileStringOption");
+			assert.isAbove(reads.length, 0);
+			for (const read of reads) {
+				assert.deepStrictEqual(read.attributes, {});
+				assert.deepStrictEqual(ancestors(read), [SESSION_SPAN]);
+			}
 		}).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 	);
 

@@ -257,20 +257,10 @@ export {
 	verifyBatchEnvelope,
 	verifyEnvelope,
 } from "./render/verify.js";
-export type {
-	BundleSessionOptions,
-	BundleSessionServices,
-	BundleSessionShape,
-	RevalidateError,
-	RevalidateOptions,
-	RevalidateResult,
-	RevalidateTier,
-	WatchedFilesOutcome,
-} from "./session/BundleSession.js";
-export { BundleSession } from "./session/BundleSession.js";
 export { conceptFor } from "./session/concept.js";
 export type { DiagnosticsByFile } from "./session/diff.js";
 export { withFallbackRange } from "./session/range.js";
+export type { RevalidateError, RevalidateTier } from "./session/tier.js";
 export type {
 	SettleMode,
 	SettleNext,
