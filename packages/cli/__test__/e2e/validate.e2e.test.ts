@@ -357,6 +357,46 @@ describe("okfit validate --format json", () => {
 		}).pipe(Effect.provide(TestPlatform)),
 	);
 
+	it.effect("an unknown profile warns once under --document", () =>
+		Effect.gen(function* () {
+			const sandbox = yield* Effect.promise(() => makeSandbox());
+			yield* Effect.promise(() => copyFixtureInto(CLEAN_FIXTURE, sandbox.cwd));
+			yield* Effect.promise(() =>
+				writeFileDeep(join(sandbox.cwd, "okfit.toml"), `[bundle]\nprofile = "not-a-real-profile"\n`),
+			);
+			const original = yield* Effect.promise(() => readFile(join(sandbox.cwd, "okf", "glossary", "bundle.md"), "utf8"));
+
+			const result = yield* runOkfit(["validate", "--document", "glossary/bundle.md"], {
+				...sandbox,
+				stdin: `${original}\nSee [nowhere](nowhere.md).\n`,
+			});
+
+			// The control: the document reached the run, so the overlay is not what is being skipped.
+			assert.include(result.stdout, "broken-links");
+			const warning = 'warning: unknown profile "not-a-real-profile"; continuing with defaults\n';
+			assert.strictEqual(result.stderr.split(warning).length - 1, 1, result.stderr);
+		}).pipe(Effect.provide(TestPlatform)),
+	);
+
+	it.effect("an unknown profile warns once when --fix applies a fix", () =>
+		Effect.gen(function* () {
+			const sandbox = yield* Effect.promise(() => makeSandbox());
+			yield* Effect.promise(() =>
+				writeSeedInto(sandbox.cwd, {
+					...V02_PROJECT,
+					".config/okfit.toml": `[bundle]\nprofile = "not-a-real-profile"\n\n[types.Metric]\n\n[types."Attested Computation"]\n`,
+				}),
+			);
+
+			const result = yield* runOkfit(["validate", "--target", "0.3", "--fix"], sandbox);
+
+			// The control: a fix was applied, so the run was repeated.
+			assert.include(result.stdout, "Fixed");
+			const warning = 'warning: unknown profile "not-a-real-profile"; continuing with defaults\n';
+			assert.strictEqual(result.stderr.split(warning).length - 1, 1, result.stderr);
+		}).pipe(Effect.provide(TestPlatform)),
+	);
+
 	it.effect("an unknown profile: stderr is exactly the K-4 warning, stdout parses as one envelope", () =>
 		Effect.gen(function* () {
 			const sandbox = yield* Effect.promise(() => makeSandbox());

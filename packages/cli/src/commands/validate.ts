@@ -14,11 +14,12 @@ import {
 	makeEngine,
 	planMigrationFixes,
 	provideDocuments,
+	resolveDocumentPath,
 	resolveFolderSet,
 	runEntries,
 } from "@okfit/engine";
 import { GitHistory } from "@okfit/profiles";
-import { Console, Effect, Layer, Option, Result, Schema } from "effect";
+import { Console, Effect, Layer, Option, Path, Result, Schema } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
 import { bundleFlag, noLocalFlag, verboseFlag } from "../internal/bundle-flag.js";
 import {
@@ -207,9 +208,9 @@ export const validateCommand = Command.make(
 					resolve: { pathArg: input.root, explicitConfigPath: input.config, cwd, noLocal: input.noLocal },
 					discoveryCwd,
 				};
-				// Built before any document is read: the set is resolved from config on disk, as it always was.
-				const resolvedOn = yield* makeEngine({ untracked: true });
-				const folderSet = yield* resolveFolderSet(resolvedOn, folder, { now, tier });
+				// One engine, one resolution of the folder: the set is read from the config on disk, before any document.
+				const engine = yield* makeEngine({ untracked: true });
+				const folderSet = yield* resolveFolderSet(engine, folder, { now, tier });
 				const project = yield* selectSet(folderSet.resolved, folderSet.set, { bundle: input.bundle });
 				const { set, selected } = project;
 				// `--document` overlays one bundle: `--bundle`'s, or the one that holds the path. With none present nothing
@@ -227,25 +228,33 @@ export const validateCommand = Command.make(
 					? [{ path: input.document.value, text: yield* readDocumentText(input.document.value) }]
 					: [];
 				const target = Option.getOrUndefined(input.target);
-				// An engine runs over the file system it was built with, so a `--document` overlay reaches the run only through
-				// an engine built under it: that one resolves the folder again, and the first is left to its scope.
-				const engine =
-					documents.length === 0
-						? resolvedOn
-						: yield* Effect.gen(function* () {
-								const overlaid = yield* makeEngine({ untracked: true }).pipe(provideDocuments(documentRoot, documents));
-								yield* resolveFolderSet(overlaid, folder, { now, tier });
-								return overlaid;
-							});
+				// The documents are the engine's open buffers, shadowing the files on disk as `provideDocuments` shadows them.
+				// That combinator also checks them (each path, its directory, duplicates), so the checks are its: a bad path
+				// fails before anything runs, as it always did.
+				if (documents.length > 0) {
+					yield* Effect.void.pipe(provideDocuments(documentRoot, documents));
+					const path = yield* Path.Path;
+					yield* engine.dispatch({
+						changes: documents.flatMap((document) => {
+							const opened = resolveDocumentPath(path, documentRoot, document.path);
+							return Result.isSuccess(opened)
+								? [{ _tag: "DocumentOpened" as const, path: opened.success, text: document.text }]
+								: [];
+						}),
+						now,
+						tier: "edit",
+						validate: "none",
+					});
+				}
 				const runOptions = {
 					now,
 					tier,
 					// exactOptionalPropertyTypes: omit the key rather than set it to undefined.
 					...(target === undefined ? {} : { target }),
 				};
+				// The run after `--fix` writes is the same call: a validating event reads each bundle from disk again, and a fix
+				// writes concept files, never config, so the folder is not resolved a second time.
 				const runOnce = runEntries(engine, cwd, selected, runOptions);
-				// The run after `--fix` writes: the folder is resolved again on the same engine, then its bundles run again.
-				const runAgain = resolveFolderSet(engine, folder, { now, tier }).pipe(Effect.andThen(runOnce));
 				let result = yield* runOnce;
 
 				// R38: plan and apply, then reload and report what remains. Positional targets narrow the fixes too.
@@ -291,7 +300,7 @@ export const validateCommand = Command.make(
 						const one = yield* fixOne(only.entry, only.bundle, files);
 						fixes = one;
 						if (!json) yield* printFixes(one);
-						if (!input.dryRun && one.applied.length > 0) result = yield* runAgain;
+						if (!input.dryRun && one.applied.length > 0) result = yield* runOnce;
 					} else {
 						// Several: each bundle in scope is fixed on its own and one's failure does not stop the others. A positional
 						// target narrows the fixes to the bundles that hold one (a bundle that holds none is not fixed and gets no note;
@@ -386,7 +395,7 @@ export const validateCommand = Command.make(
 								(entry) => entry.applied.length > 0 || (entry.failed !== undefined && done.has(entry.bundle)),
 							)
 						) {
-							result = yield* runAgain;
+							result = yield* runOnce;
 						}
 					}
 				}

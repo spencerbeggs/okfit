@@ -1,5 +1,9 @@
 # Log
 
+## 2026-12-08
+
+* Updated CLI
+
 ## 2026-12-07
 
 * Updated The fact graph is okfit's own contract over effect/reactivity, kept inside one folder

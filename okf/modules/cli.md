@@ -9,10 +9,10 @@ tags:
   - architecture
 generated:
   by: okfit/claude-code
-  at: 2026-12-07T23:06:20Z
+  at: 2026-12-08T00:03:19Z
 x-okfit-integrity:
   generated:
-    body: a120dd45031e41c3
+    body: 0a5fa9e9868785b0
   verified:
     by: human:spencer
     at: 2026-12-07T19:19:26Z
@@ -63,7 +63,8 @@ Every command that reads config also takes `--bundle <name>`, `--no-local` and
 bundle set by default. `internal/bundle-flag.ts` declares the three flags;
 `internal/bundle-set.ts` is the one path to the bundles (`resolveSet`: resolve the
 config, resolve the set, select with `--bundle` through `selectSet`, which `validate`
-calls on the set the engine's folder recipe resolved) and holds the four ways a command finds
+calls on the set the engine's folder recipe resolved: `validate` builds one engine, resolves the folder once,
+and hands a `--document` to it as an open buffer rather than building a second engine under the overlay) and holds the four ways a command finds
 its bundles: `actingBundles` (a command with no target: the bundle `--bundle` names, else
 every present one), `holdingBundle` (the one bundle a target lies in),
 `publicationHolder` (the bundle that holds a Publication id) and `documentBundle` (the bundle

@@ -90,7 +90,7 @@ bundle could not be loaded and `"failed"` (the envelope's own literal) when its 
 `validate --fix`'s `by_bundle.failed.message` uses too. Failure text that
 can carry untrusted data goes through `oneLine` in `renderFailure`/`printSkipped`; the engine's `failureExitCode` is the
 one exit-code reader. Every helper here that leads to a write takes a
-required `entry` (the engine's own options leave it optional). `validate` runs on the engine's folder recipe (`makeEngine`, `resolveFolderSet`, `runEntries`: one scoped engine, built under `provideDocuments` and the git layers when `--document` is given), so `config-local-tracked` comes from the engine's set step; the other commands still call `resolveSet` and `runSet`.
+required `entry` (the engine's own options leave it optional). `validate` runs on the engine's folder recipe (`makeEngine`, `resolveFolderSet`, `runEntries`: one scoped engine and one resolution of the folder per run, `--fix`'s re-run included; a `--document` is checked by `provideDocuments` and handed to that engine as an open buffer in one `DocumentOpened` event that validates nothing), so `config-local-tracked` comes from the engine's set step; the other commands still call `resolveSet` and `runSet`.
 
 Exit codes: `0` clean, `1` lint/profile errors, `2` conformance errors, `3`
 infrastructure failure, `64` usage error, `130` interrupt. See `README.md`
