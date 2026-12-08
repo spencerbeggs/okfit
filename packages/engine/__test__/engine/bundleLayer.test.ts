@@ -24,7 +24,13 @@ import { macrotask, snapshotNodes } from "../utils/factGraph.js";
 
 const OTHER = "/repo/other";
 
-/** How many times one load of a bundle looks its root up (`realPath`): the number that moves if the engine's own lookups per load do. */
+/**
+ * How many times one validation of `SEED` looks the bundle's root up (`realPath`): once per concept it holds, because
+ * reading a concept resolves the root through the kit's `confineReal` (`readConfinedBytes`). It is not the
+ * resource-location path (`locateResource` in `validate/repository.ts` resolves the project root and the bundle root,
+ * but only for a concept with a `resource` value, and `SEED` has none): a probe with a third concept counted nine
+ * lookups over three events, not six. The number moves with the bundle's concept count or with the loader's lookups.
+ */
 const ROOT_LOOKUPS_PER_LOAD = 2;
 const make = () => makeEngine({ untracked: false });
 const names = (outcome: {
@@ -198,7 +204,6 @@ describe("the engine's bundle layer", () => {
 		it.effect("events run one at a time in arrival order", () => {
 			// The gate parks the first step's root lookup; a step that did not wait its turn would reach the lookup meanwhile.
 			const gate = MemoryFileSystem.gate({ path: ROOT, times: 1 });
-			const recorder = MemoryFileSystem.recorder();
 			return Effect.gen(function* () {
 				const engine = yield* make();
 				// Each fork runs until it parks at the gate or waits its turn, so the later ones have had their chance.
@@ -225,14 +230,11 @@ describe("the engine's bundle layer", () => {
 				assert.deepStrictEqual(gate.arrivedWhileHolding, []);
 				assert.strictEqual(gate.peak, 1);
 				// Non-vacuity: every later event did reach the lookup. `gate.calls` counts every `realPath` call on any path, so it
-				// cannot show that each event looked the root up; the recorder, filtered to the root, can. Each of the three
-				// events loads the bundle, and a load looks the root up `ROOT_LOOKUPS_PER_LOAD` times, so a step that never
-				// arrived leaves the two checks above holding for nothing and this count short.
-				assert.strictEqual(
-					recorder.paths("realPath").filter((path) => path === ROOT).length,
-					3 * ROOT_LOOKUPS_PER_LOAD,
-				);
-			}).pipe(Effect.provide(enginePlatform(SEED, { faults: { realPath: gate }, spies: recorder.spies })));
+				// cannot show that each event looked the root up; `gate.callsTo(ROOT)` can. Each of the three events validates
+				// the bundle, and a validation looks the root up `ROOT_LOOKUPS_PER_LOAD` times, so a step that never arrived
+				// leaves the two checks above holding for nothing and this count short.
+				assert.strictEqual(gate.callsTo(ROOT), 3 * ROOT_LOOKUPS_PER_LOAD);
+			}).pipe(Effect.provide(enginePlatform(SEED, { faults: { realPath: gate } })));
 		});
 
 		it.effect("the changes of two events never interleave, whichever lane each takes", () => {
