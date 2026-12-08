@@ -60,7 +60,12 @@ describe("setReportFor", () => {
 			const path = yield* Path.Path;
 			const report = setReportFor(
 				"/p",
-				{ _tag: "Failed", message: "nested bundle", configPath: Option.some("/p/.config/okfit.toml") },
+				{
+					_tag: "Failed",
+					message: "nested bundle",
+					configPath: Option.some("/p/.config/okfit.toml"),
+					range: Option.none(),
+				},
 				path,
 			);
 			const [only] = report.get("/p/.config/okfit.toml") ?? [];

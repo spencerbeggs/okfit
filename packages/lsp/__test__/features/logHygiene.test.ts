@@ -1,11 +1,11 @@
 import { assert, describe, it } from "@effect/vitest";
 import { Diagnostic } from "@okfit/core";
-import type { BundleSessionShape } from "@okfit/engine";
-import { Effect, Option, Ref } from "effect";
+import { Effect, Option } from "effect";
 import { makeRevalidatePublisher } from "../../src/features/diagnostics.js";
 import { makeDocumentMemory } from "../../src/session/documents.js";
 import type { SessionHandle, SetResolution } from "../../src/session/registry.js";
 import { makeSessionRegistry } from "../../src/session/registry.js";
+import type { RootSession } from "../../src/session/window.js";
 import { makeRecordingTransport } from "../utils/fakeTransport.js";
 import { HOSTILE, captureLogs, isPlainLine } from "../utils/logs.js";
 import { testPlatform } from "../utils/platform.js";
@@ -23,7 +23,8 @@ describe("log lines that carry a mounted repository's text", () => {
 				maxWait: "10 seconds",
 				onRevalidate: () => Effect.void,
 				onDispose: () => Effect.void,
-				resolveSet: () => Effect.succeed({ _tag: "Failed", message: HOSTILE, configPath: Option.none() }),
+				resolveSet: () =>
+					Effect.succeed({ _tag: "Failed", message: HOSTILE, configPath: Option.none(), range: Option.none() }),
 			});
 			yield* registry.setFolders(["/p"]);
 			yield* registry.sessionFor("/p/x.md", { resolve: true });
@@ -38,7 +39,9 @@ describe("log lines that carry a mounted repository's text", () => {
 		return Effect.gen(function* () {
 			const { transport } = makeRecordingTransport();
 			const publisher = yield* makeRevalidatePublisher(transport, yield* makeDocumentMemory());
-			const session = { revalidate: () => Effect.fail(new Error(HOSTILE)) } as unknown as BundleSessionShape;
+			const session = {
+				revalidate: () => Effect.succeed({ _tag: "Failed", error: new Error(HOSTILE) }),
+			} as unknown as RootSession;
 			const handle = {
 				folder: "/p",
 				bundleRoot: "/p/okf",
@@ -48,7 +51,6 @@ describe("log lines that carry a mounted repository's text", () => {
 				entry: entryAt("/p/okf"),
 				session,
 				scheduler: { schedule: () => Effect.void, settle: Effect.void },
-				references: Ref.makeUnsafe(Option.none()),
 			} as unknown as SessionHandle;
 			yield* publisher.publish(handle, "edit");
 			const resolution: SetResolution = {

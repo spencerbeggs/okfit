@@ -20,13 +20,13 @@ import { DateTime, Effect, Option, Path, Semaphore } from "effect";
 
 /**
  * One bundle root's view of the window engine: the editor buffers that shadow its files and what its last validation
- * left, each answered from the engine. Nothing here validates; {@link WindowEngine.revalidate} does.
+ * left, each answered from the engine, and `revalidate`, which validates it.
  *
  * @remarks
  * `open` and `change` pass the document's version on to the engine when it is given, and `close` forgets the buffer. A
  * buffer is shared by the whole window: the engine keys it by absolute path, so a file under two roots is one buffer.
  *
- * @internal
+ * @public
  */
 export interface RootSession {
 	/** Absolute, resolved bundle root. */
@@ -45,6 +45,11 @@ export interface RootSession {
 	readonly signals: () => Effect.Effect<Option.Option<ReadonlyMap<string, ConceptSignal>>>;
 	/** The config the caller holds for the root (the bundle entry's), handed back as given. */
 	readonly config: () => OkfitConfig;
+	/** Validates this root on `tier` (`now` read once by the caller) and answers what it came to. */
+	readonly revalidate: (options: {
+		readonly now: DateTime.Utc;
+		readonly tier: RevalidateTier;
+	}) => Effect.Effect<RootOutcome>;
 	/**
 	 * Plans the safe migration fixes of the bundle over the open buffers, as `BundleSession.planMigration` does. `None`
 	 * for a root the engine holds no inputs for, or a bundle that does not read as older than OKF 0.3. Writes nothing.
@@ -67,7 +72,7 @@ export interface RootSession {
  * that could not finish; the last result stays as it was. `Unknown` is a root the engine holds no inputs for (no folder
  * reaches it as a present bundle).
  *
- * @internal
+ * @public
  */
 export type RootOutcome =
 	| {
@@ -197,6 +202,23 @@ export const makeWindowEngine = (): Effect.Effect<WindowEngine, never, EngineFol
 				}),
 			);
 
+		const revalidate: WindowEngine["revalidate"] = (root, tier, now) =>
+			Effect.gen(function* () {
+				const key = path.resolve(root);
+				const outcome = yield* engine.dispatch({ changes: [], now, tier, validate: [key] });
+				const one = outcome.bundles.get(key);
+				// The engine validates only the roots that have inputs: a root no folder reaches is not in the outcome.
+				if (one === undefined) return { _tag: "Unknown" } as const;
+				switch (one._tag) {
+					case "Validated":
+						return { _tag: "Validated", changed: one.changed, current: one.current, bundle: one.bundle } as const;
+					case "Refused":
+						return { _tag: "Refused", finding: one.finding } as const;
+					case "Failed":
+						return { _tag: "Failed", error: one.error } as const;
+				}
+			});
+
 		const rejections: WindowEngine["rejections"] = () =>
 			Effect.gen(function* () {
 				const found: Array<RenderedDiagnostic> = [];
@@ -224,22 +246,7 @@ export const makeWindowEngine = (): Effect.Effect<WindowEngine, never, EngineFol
 						return { folders: outcome.folders, accepted: outcome.accepted, rejected: outcome.rejected };
 					}),
 				),
-			revalidate: (root, tier, now) =>
-				Effect.gen(function* () {
-					const key = path.resolve(root);
-					const outcome = yield* engine.dispatch({ changes: [], now, tier, validate: [key] });
-					const one = outcome.bundles.get(key);
-					// The engine validates only the roots that have inputs: a root no folder reaches is not in the outcome.
-					if (one === undefined) return { _tag: "Unknown" } as const;
-					switch (one._tag) {
-						case "Validated":
-							return { _tag: "Validated", changed: one.changed, current: one.current, bundle: one.bundle } as const;
-						case "Refused":
-							return { _tag: "Refused", finding: one.finding } as const;
-						case "Failed":
-							return { _tag: "Failed", error: one.error } as const;
-					}
-				}),
+			revalidate,
 			session: (root, config): RootSession => {
 				const key = path.resolve(root);
 				return {
@@ -253,6 +260,7 @@ export const makeWindowEngine = (): Effect.Effect<WindowEngine, never, EngineFol
 					graph: () => engine.graph(key),
 					signals: () => engine.signals(key),
 					config: () => config,
+					revalidate: ({ now, tier }) => revalidate(key, tier, now),
 					planMigration: (options) => engine.planMigration(key, options),
 				};
 			},

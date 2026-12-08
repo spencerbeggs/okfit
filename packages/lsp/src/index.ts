@@ -100,4 +100,5 @@ export type {
 export { SessionRegistry, makeSessionRegistry } from "./session/registry.js";
 export type { Scheduler, SchedulerOptions } from "./session/scheduler.js";
 export { makeScheduler } from "./session/scheduler.js";
+export type { RootOutcome, RootSession } from "./session/window.js";
 export { LSP_VERSION } from "./version.js";

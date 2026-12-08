@@ -1,5 +1,6 @@
 import { DateTime, Deferred, Effect, FileSystem, Layer } from "effect";
 import type { SessionRegistryServices } from "../../src/session/registry.js";
+import type { RootOutcome } from "../../src/session/window.js";
 import { testPlatformOutsideRepository } from "./platform.js";
 
 /** The clock the window engine tests read: pinned, so no lint depends on the wall clock. */
@@ -43,3 +44,9 @@ export const gatedPlatform = (file: string): Effect.Effect<FileGate> =>
 		);
 		return { platform: Layer.provideMerge(gated, testPlatformOutsideRepository()), arrived, release };
 	});
+
+/** The `Validated` outcome of a revalidate; any other outcome fails the test that asked for it. */
+export const validatedOf = (outcome: RootOutcome): Extract<RootOutcome, { readonly _tag: "Validated" }> => {
+	if (outcome._tag !== "Validated") throw new Error(`expected a Validated outcome, got ${outcome._tag}`);
+	return outcome;
+};

@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { assert, describe, it } from "@effect/vitest";
 import { Effect } from "effect";
 import { armCheckout, git, makeMarkerDir, ranIn, runPlainGit, scratchGitEnv } from "../utils/armedCheckout.js";
+import type { Published } from "../utils/harness.js";
 import { testPlatformWithRealGit } from "../utils/platform.js";
 import { makeSetHarnessWith } from "../utils/setHarness.js";
 
@@ -18,6 +19,10 @@ const OWN = "okf/index.md";
 const ERROR = 1;
 const STAMPED =
 	"---\ntype: Decision\ntitle: Stamped\ndescription: Asks git.\nstatus: stable\ngenerated: { by: human:jsmith@acme, at: 2020-01-01T00:00:00Z }\n---\n\n# Stamped\n\nBody.\n";
+
+const DANGLING_FILE = "mounts/knowledge/infra/decisions/dangling.md";
+const DANGLING =
+	"---\ntype: Decision\ntitle: Dangling\ndescription: Links nowhere.\nstatus: stable\ngenerated: { by: human:jsmith@acme, at: 2020-01-01T00:00:00Z }\n---\n\n# Dangling\n\nSee [Nowhere](nowhere.md).\n";
 
 describe("a refused checkout in the language server", () => {
 	it.live(
@@ -69,6 +74,43 @@ describe("a refused checkout in the language server", () => {
 					"30 seconds",
 				);
 				assert.isFalse(cleared.diagnostics.some((d) => d.code === "bundle-config-invalid"));
+			}).pipe(Effect.scoped),
+		60_000,
+	);
+
+	it.live(
+		"a refused checkout clears the bundle's other files and publishes the refusal on its index",
+		() =>
+			Effect.gen(function* () {
+				yield* scratchGitEnv;
+				const markers = makeMarkerDir();
+				const h = yield* makeSetHarnessWith({
+					platform: testPlatformWithRealGit(),
+					prepare: (root) =>
+						Effect.sync(() => {
+							writeFileSync(join(root, "mounts", "knowledge", "infra", "decisions", "dangling.md"), DANGLING);
+						}),
+				});
+				yield* h.open(DANGLING_FILE);
+				// Unarmed, the bundle validates and reports the dangling link.
+				yield* h.drainUntil(
+					(p) => p.uri === h.uriOf(DANGLING_FILE) && p.diagnostics.some((d) => d.code === "broken-links"),
+					"30 seconds",
+				);
+
+				// The checkout arms its own git config; the next full revalidate refuses it.
+				armCheckout(join(h.root, "mounts", "knowledge"), markers);
+				const seen: Array<Published> = [];
+				yield* h.watch(DANGLING_FILE);
+				yield* h.drainUntil((p) => {
+					seen.push(p);
+					return p.uri === h.uriOf(INFRA_INDEX) && p.diagnostics.some((d) => d.code === "bundle-config-invalid");
+				}, "30 seconds");
+				// The bundle's other file is cleared, and before the refusal is published: no stale finding outlives it.
+				const cleared = seen.findIndex((p) => p.uri === h.uriOf(DANGLING_FILE) && p.diagnostics.length === 0);
+				assert.isAtLeast(cleared, 0, "the dangling file's finding was cleared");
+				assert.isBelow(cleared, seen.length - 1);
+				assert.deepStrictEqual(ranIn(markers), []);
 			}).pipe(Effect.scoped),
 		60_000,
 	);

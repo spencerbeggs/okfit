@@ -48,8 +48,8 @@ const PACKAGE_VERSION = (
 	}
 ).version;
 
-/** The span a document session records each time it revalidates: one per `didOpen` and per `didChange` here. */
-const SESSION_SPAN = "BundleSession.revalidate";
+/** The span a revalidate opens: the window engine opens none of its own, so it is the engine's dispatch of the step. */
+const SESSION_SPAN = "Engine.dispatch";
 
 /**
  * The server's startup line, which it writes on every run, telemetry or not. A test that holds stderr to "nothing
@@ -319,16 +319,10 @@ describe("okfit-lsp telemetry", () => {
 			}
 			const roots = spans.filter((span) => span.parentSpanId === undefined);
 			assert.isAbove(roots.length, 0);
-			// The exact set of root names: a new root cannot appear unnoticed. The workspace resolves (`ProjectConfig.resolve`,
-			// `BundleSet.resolve`), the pin that building the session dispatches (`Engine.dispatch`, one per session built, and
-			// this script builds one) and each document's revalidate.
-			assert.deepStrictEqual([...new Set(namesOf(roots))].sort(), [
-				"BundleSession.revalidate",
-				"BundleSet.resolve",
-				"Engine.dispatch",
-				"ProjectConfig.resolve",
-			]);
-			assert.strictEqual(namesOf(roots).filter((name) => name === "Engine.dispatch").length, 1);
+			// The exact set of root names: a new root cannot appear unnoticed. The window engine answers every event with an
+			// `Engine.dispatch` (the workspace resolving, the pin and each document's revalidate), and the resolution spans
+			// (`ProjectConfig.resolve`, `BundleSet.resolve`) hang under it.
+			assert.deepStrictEqual([...new Set(namesOf(roots))].sort(), ["Engine.dispatch"]);
 			const SLACK_NANOS = 20_000_000n;
 			for (const root of roots) {
 				const brackets = root.startNanos <= sessionStart + SLACK_NANOS && root.endNanos >= shutdownSent - SLACK_NANOS;
@@ -344,14 +338,20 @@ describe("okfit-lsp telemetry", () => {
 			// One revalidate per `didOpen` and per `didChange`, and the engine's `Engine.dispatch` and `Engine.bundleStep`
 			// spans hang under it, with the validation under them. A buffer edit opens no span of its own, so no other root
 			// appears for the keystrokes.
-			assert.strictEqual(namesOf(roots).filter((name) => name === SESSION_SPAN).length, 2);
+			// The window dispatches twice to resolve the folder (on `didOpen`, then at the start of its full revalidate) and once
+			// per revalidate; only a revalidate runs a bundle step.
+			assert.strictEqual(namesOf(roots).filter((name) => name === SESSION_SPAN).length, 4);
+			const stepped = new Set(
+				spans.filter((span) => span.name === "Engine.bundleStep").map((span) => span.parentSpanId),
+			);
+			assert.strictEqual(roots.filter((root) => stepped.has(root.spanId)).length, 2);
 			const ancestors = (span: CollectedSpan): ReadonlyArray<string> => {
 				const parent = span.parentSpanId === undefined ? undefined : byId.get(span.parentSpanId);
 				return parent === undefined ? [] : [parent.name, ...ancestors(parent)];
 			};
 			const run = spans.find((span) => span.name === "Validate.run");
 			assert.isDefined(run);
-			assert.deepStrictEqual(run && ancestors(run), ["Engine.bundleStep", "Engine.dispatch", SESSION_SPAN]);
+			assert.deepStrictEqual(run && ancestors(run), ["Engine.bundleStep", SESSION_SPAN]);
 		}).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 	);
 

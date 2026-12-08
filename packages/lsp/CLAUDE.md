@@ -26,8 +26,12 @@ src/
                      import them from their src/ paths
   internal/
     paths.ts       -- isUnder(root, path): whether path is root itself or
-                      under it; shared by session/documents.ts and
-                      session/registry.ts, @internal, not in the barrel
+                      under it; respellUnder; isConfigFileName(path): whether
+                      a path is named like a config file okfit reads
+                      (`okfit.toml`, `.okfit.toml` and their `.local`
+                      overlays). Shared by session/registry.ts,
+                      session/documents.ts and features/diagnostics.ts,
+                      @internal, not in the barrel
   server.ts      -- serve(transport, options): wires initialize (folders,
                      capabilities, serverInfo), initialized (one log line),
                      workspace folder and watched-file notifications,
@@ -72,9 +76,10 @@ src/
                        registry-wide Ref<Map<absolutePath, {text, version}>>
                        of open documents, keyed by absolute path (ownership
                        shifts with the workspace folder set, so this is not
-                       per-folder); openUnder(root) filters by prefix at
-                       read time -- what the diagnostics feature re-opens
-                       onto a rebuilt session
+                       per-folder). The engine holds the buffers themselves
+                       (the window engine's `RootSession.open/change/close`);
+                       this memory is what the publisher and the features
+                       read an open document's text and BOM state from
     scheduler.ts    -- makeScheduler: the debounced revalidate trigger.
                        Scheduler { schedule, settle }; schedule coalesces a
                        burst behind a fixed delay and never downgrades a
@@ -95,65 +100,103 @@ src/
                        which needs the very permit schedule is holding --
                        it forks the interrupt into the scheduler's scope
                        instead and returns
-    registry.ts     -- makeSessionRegistry: workspace folders -> one
-                       BundleSession per present bundle of each folder's
-                       bundle set, keyed by bundle root, built lazily. State is
-                       one Ref of { folders, roots: bundleRoot -> entry }; a
+    window.ts       -- makeWindowEngine, WindowEngine, RootSession, RootOutcome:
+                       the window's engine, one `Engine` over every workspace
+                       folder (`resolve`, `remove`, `configChanged`, `folder`,
+                       `revalidate(root, tier, now)`, `session(root, config)`,
+                       `rejections()`). Folder operations (`resolve`, `remove`,
+                       `configChanged`) run one at a time under a semaphore
+                       and uninterruptibly: they are the window's writes, so
+                       they run only where a folder is resolved or dropped
+                       (never in a fiber that must cancel promptly). A config
+                       edit that does not load keeps the last good value in
+                       force and is a rejection (`rejections()`); a file that
+                       was never good is not one. `RootSession` is what a
+                       handle holds (buffers, the last bundle/graph/signals,
+                       `config()`, `planMigration`, `revalidate`)
+    registry.ts     -- makeSessionRegistry: bookkeeping over one window engine.
+                       A folder's bundle set is `window.resolve(folder)`; the
+                       registry builds and disposes no session, only a
+                       `SessionHandle` per served bundle root (its entry, the
+                       window's `RootSession` for the root, a scheduler). State
+                       is one Ref of { folders, roots: bundleRoot -> entry }; a
                        root entry holds the handle, its scope and the entry
                        each folder resolving to it saw (the refcount, and the
                        narrowest access any of them resolved). sessionFor
                        resolves the owning folder's set fresh (bundleForPath)
-                       and gets or builds the session; sessionAt answers the
-                       live session whose root (or real root) holds a path and
+                       and gets or installs the handle; sessionAt answers the
+                       live handle whose root (or real root) holds a path and
                        never resolves. A fresh resolution whose entry for a
-                       live root changed (its fingerprint) rebuilds that root,
-                       and a root the folder no longer serves is released;
-                       every rebuilt session (and every session of a folder
-                       that recovers from a failed resolution) goes to
-                       `onRebuilt`, which serve wires to the diagnostics
-                       feature's `adopt` (open overlays carried in, full
-                       revalidate scheduled). onResolve publishes the set
-                       report, onFolderDropped clears it. Every transition is
-                       one synchronous Ref.modify: set resolution,
-                       BundleSession.make, Scope.close and onDispose run
-                       outside it, and a replacement is swapped in before the
-                       old entry is disposed
+                       live root changed (fingerprint, config, profile)
+                       installs a fresh handle object around the same
+                       scheduler and scope, calls `onEntryChanged` and
+                       schedules a `full` revalidate: `onDispose` is not run
+                       and nothing is cleared, the next revalidate's `changed`
+                       map carries the difference. `onDispose` runs only when a
+                       root stops being served (its last folder removed, the
+                       set dropped it, or the folder failed to resolve). A
+                       config event (`configChanged(paths)`, from the
+                       diagnostics feature's watched-files handler) passes every
+                       changed path named like a config file, and every config
+                       path the window has on record, to `window.configChanged`
+                       (a path that no longer exists is `removed`), then brings
+                       each resolved folder in line like a fresh resolution and
+                       reports each live root whose folder holds an accepted
+                       config to `onConfigAccepted`. `refreshRoot(handle)`
+                       re-resolves one folder of a root (a full revalidate
+                       starts with it). After every resolution `onResolve`
+                       gets the folder's set and the window's `rejections()`
+                       (the set report is published from them),
+                       `onFolderDropped` clears it. `referenceContext(handle)`
+                       answers what a handle's named references resolve against
+                       (the set's bundles as each was last loaded). Every
+                       transition is one synchronous Ref.modify: resolution,
+                       `Scope.close` and `onDispose` run outside it, and a
+                       replacement is swapped in before the old entry is
+                       disposed. The registry's finalizer drops its folders
+                       without waiting on the window, so a stuck folder
+                       operation never holds the shutdown
   features/
     documentSync.ts -- DocumentEvent, registerDocumentSync: the four
                        textDocument/did* notifications as events on
                        absolute paths; non-file URIs dropped
-    diagnostics.ts  -- makeRevalidatePublisher(transport): builds a
-                       DiagnosticsPublisher { publish, clear } --
-                       `publish` is the RevalidatePublisher a
-                       SessionRegistry's onRevalidate calls back into
-                       (revalidate, then publishDiagnostics fan-out). Each
-                       file's send-then-remember step runs inside
-                       Effect.uninterruptible: the notification is sent
-                       before the remembered-non-empty set is updated, and
-                       an external interrupt (a rebuild's or dispose's
-                       Scope.close, which awaits this chain fiber) cannot
-                       land between the two -- otherwise a revalidate that
-                       cleared a URI could be interrupted after updating
-                       memory but before sending `[]`, and a later `clear`
-                       would never re-send it. `clear(root)` publishes []
-                       for every URI still remembered for `root` and
-                       forgets it, and is what the registry's onDispose is
-                       built from.
+    diagnostics.ts  -- makeRevalidatePublisher(transport, documents, links?):
+                       builds a DiagnosticsPublisher { publish, clear,
+                       publishSet, clearSet } -- `publish` is the
+                       RevalidatePublisher a SessionRegistry's onRevalidate
+                       calls back into (a full revalidate first re-resolves its
+                       folder through `links.registry().refreshRoot`, on a
+                       detached uninterruptible fiber it joins, so a release
+                       that closes the running chain's own scope never waits on
+                       that chain; then `handle.session.revalidate`, then the
+                       publishDiagnostics fan-out of the outcome, see
+                       Publishing rules). Each file's send-then-remember step
+                       runs inside Effect.uninterruptible: the notification is
+                       sent before the remembered-non-empty set is updated, and
+                       an external interrupt (a dispose's Scope.close, which
+                       awaits this chain fiber) cannot land between the two --
+                       otherwise a revalidate that cleared a URI could be
+                       interrupted after updating memory but before sending
+                       `[]`, and a later `clear` would never re-send it.
+                       `clear(root)` publishes [] for every URI still remembered
+                       for `root` and forgets it, and is what the registry's
+                       onDispose is built from. `publishSet(folder, resolution,
+                       rejections)` publishes the set report, merged across
+                       folders per URI (one finding once however many folders
+                       report it; `[]` once no folder does).
                        makeDiagnosticsFeature(registry): builds
                        DiagnosticsFeature { onDocumentEvent, onWatchedFiles,
                        documents }, owning a session/documents.ts
                        DocumentMemoryShape (exposed read-only as
-                       `documents`)
-                       so a config-change rebuild can carry every open
-                       document's overlay into the fresh session before
-                       scheduling its full revalidate. The publisher is
-                       built before the registry and passed in as
-                       onRevalidate, with `clear` composed into onDispose
-                       -- no mutable box, since the publisher exists in
-                       full before the registry needs either of its
-                       members.
-    setReport.ts    -- setReportFor (@internal): the findings of the bundle set itself, grouped by the
-                       file each is published on (the config file when none is named)
+                       `documents`). The publisher is built before the
+                       registry and passed in as onRevalidate, with `clear`
+                       composed into onDispose; the `links` registry is a
+                       forward reference `server.ts` sets once the registry
+                       exists.
+    setReport.ts    -- setReportFor (@internal): the findings of the bundle set itself, plus the
+                       window's rejections of config files under (or named by) the folder's
+                       set, grouped by the file each is published on (the config file when
+                       none is named)
     refusals.ts     -- writeRefusal, readOnlyReason (@internal): the typed `LspError`
                        (code -32803, data `{ _tag, bundle?, bundles }`) a command answers for a file
                        in no bundle, in an invalid or not-mounted bundle, or in a read-only one
@@ -221,24 +264,26 @@ Tests live in `__test__/`, never in `src/`; see `__test__/CLAUDE.md`.
 
 - Tier per event: `didOpen` and `didSave` schedule the `full` tier;
   `didChange` and `didClose` the `edit` tier. A watched-file change
-  schedules `full` on every live session, except a config discovery file,
-  which rebuilds that session's bundle root instead -- once, however many
-  workspace folders share it: the old session's
-  diagnostics are cleared, every document still open under the new
-  session's bundle root is re-opened onto it from `session/documents.ts`'s
-  registry-wide memory, and a full revalidate is scheduled on it. A config
-  that still fails to load after the rebuild is retried later exactly like
-  any other failed build (the phase 3 server had no config reload;
-  the phase 4 rebuild path above fixed it).
-- **Dropped session.** Whenever a bundle root's session is disposed -- a
-  config-change rebuild, or `removeFolders`/`setFolders` dropping the last
-  workspace folder that resolves to it (dropping one of several folders
-  sharing a root disposes nothing) -- the registry's `onDispose` runs once
-  for that session, and `clear(root)`
-  publishes `[]` for every URI that session had last published non-empty,
-  then forgets it. A URI a normal publish already emptied (and so already
-  dropped from the remembered set) does not get a second `[]` from a later
-  dispose.
+  schedules `full` on every live session, after the config event: every
+  changed path named like a config file (and every config path the window has
+  on record) goes to `registry.configChanged` as one event. A config that
+  fails to load never disposes or clears anything: the last good config keeps
+  serving every document, and the rejection is a diagnostic on the config file
+  (below). A config that loads and changes a bundle's entry installs a fresh
+  handle for that root (`onEntryChanged`) and schedules its full revalidate,
+  once however many workspace folders share it; the diagnostics that differ
+  under the new config reach the client through the next revalidate's diff. A
+  full revalidate resolves its folder first (the same resolution a fresh open
+  does); an edit revalidate only validates.
+- **Dropped session.** Whenever a bundle root stops being served --
+  `removeFolders`/`setFolders` dropping the last workspace folder that resolves
+  to it (dropping one of several folders sharing a root disposes nothing), the
+  folder's set no longer containing it, or its folder failing to resolve -- the
+  registry's `onDispose` runs once for that root, and `clear(root)` publishes
+  `[]` for every URI that root had last published non-empty, then forgets it. A
+  URI a normal publish already emptied (and so already dropped from the
+  remembered set) does not get a second `[]` from a later dispose. A config
+  change is never a drop.
 - A folder whose set failed to resolve is resolved again on `didOpen`,
   `didSave`, a command and any watched-file change under it (`registry.failed`
   lists them); a folder that now resolves serves every present bundle again. The
@@ -248,42 +293,57 @@ Tests live in `__test__/`, never in `src/`; see `__test__/CLAUDE.md`.
   `changed` map, and nothing else: a URI whose set did not change is not
   republished, one whose set became empty publishes `[]`, and a file
   that is not open publishes like one that is (a cross-file break). The
-  list sent is the URI's whole current set, read from the engine's `RevalidateResult.current`.
+  list sent is the URI's whole current set, read from the `Validated`
+  outcome's `current`.
 - A bundle-level diagnostic (engine file `""`, for example
   software-project's `project-missing`) publishes against the bundle
   root's `index.md`, together with that file's own diagnostics in one
   notification: either key changing resends both, and a revalidate that
   changes both sends the URI once. Dropping the session clears that URI once.
-- The OKF 0.3 migration report is part of the diagnostics. Every session is
-  built with `migrationTarget: OKF_SPEC_VERSION` (a rebuilt one after a config
-  reload included), and the engine decides on each revalidate: a bundle that
-  reads as older than 0.3 carries `migrate` diagnostics (at least one version
-  finding: `okf-version-older`, or `okf-version-undeclared` when none is
-  declared), a current one carries none. There is no toggle and no source action. An edit to the open
+- The OKF 0.3 migration report is part of the diagnostics. Every revalidate
+  carries the migration target (`OKF_SPEC_VERSION`), and the engine decides on
+  each one: a bundle that reads as older than 0.3 carries `migrate`
+  diagnostics (at least one version finding: `okf-version-older`, or
+  `okf-version-undeclared` when none is declared), a current one carries none.
+  There is no toggle and no source action. An edit to the open
   `index.md`'s `okf_version` clears or restores the report from every file on
   the next revalidate. A fixable finding's diagnostic carries `data: { source:
   "migrate", fix }` with the fix kind, for a client to act on; a finding with
   nothing to fix (an undeclared bundle with no root index, say) carries no `fix`.
-- **The bundle set.** The registry resolves the set per workspace folder and keeps
-  one session per present bundle, keyed by bundle root. The set is resolved on
-  open, save, watched changes, full revalidates and commands; an **edit
-  revalidate reuses** the reference context the last full one built
-  (`SessionHandle.references`) and never resolves. Each session is validated by
-  its own config with its named-reference lints.
+- **The bundle set.** The registry resolves the set per workspace folder
+  (`window.resolve`) and keeps one handle per present bundle, keyed by bundle
+  root. The set is resolved on open, save, watched changes, full revalidates
+  and commands; an **edit revalidate** never resolves. Each bundle is validated
+  by its own config with its named-reference lints, against the other bundles
+  of the set as the window last loaded them.
 - **The set report.** The findings of the set itself (an unparseable bundle
   config, a tracked local config) publish on the file they name, else on the
-  consumer's config; per folder, resent only when changed, cleared with the
-  folder. An unresolvable set is one `config-invalid` error on the config file.
-- **A refused checkout.** A `RepositoryConfigRefusedError` from a revalidate of a
-  bundle in a declared checkout publishes one `bundle-config-invalid` error
-  (engine `refusedCheckoutFinding`, always an error, one plain line) on that
-  bundle's root `index.md`, keeps the session, and the next successful
-  revalidate resends the file and so clears it. Without a checkout the failure
+  consumer's config; per folder, merged per URI across folders, resent only
+  when changed, cleared with the folder. An unresolvable set is one
+  `config-invalid` error on the config file (on the range the failure points at
+  when it has one). A **rejected config** (a config file that changed to text
+  that does not load, while an earlier text of it is still in force) is the
+  engine's finding, published on its own file when it is under the folder, else on
+  the consumer's config, with the engine's range, as one capped plain line. A
+  folder that cannot use the new text keeps its last good set; the file carries
+  one diagnostic, and fixing it clears it once. A file that was never good has
+  no last good value: its folder is `Failed` and the `config-invalid` is the
+  set report's, with no document diagnostic. A mounted bundle's own config
+  rejected while the consumer's loads is published as `bundle-config-invalid`
+  on that file, and the bundle keeps validating by its last good config.
+- **A refused checkout.** A bundle in a declared checkout whose own git config
+  the engine refuses (`Refused` outcome) first has everything it had published
+  cleared (the engine holds no result for it), then publishes one
+  `bundle-config-invalid` error (engine `refusedCheckoutFinding`, always an
+  error, one plain line) on that bundle's root `index.md` and keeps the
+  session. The next successful revalidate reports every file again, which
+  resends that file and so clears the finding. Without a checkout the failure
   stays a logged warning.
 - Text from a bundle that is not the project's own is `untrustedLine` before it
   is published.
-- A revalidate that fails otherwise logs one warning naming the bundle root and
-  publishes nothing.
+- A revalidate that fails otherwise (`Failed`) logs one warning naming the
+  bundle root and publishes nothing; a root the window holds no inputs for
+  (`Unknown`) publishes nothing.
 - A non-`file:` URI (`untitled:`, ...) is ignored. So is a document outside
   every bundle root (a workspace folder's `README.md`, or any file while no
   folder is open); a folder added later serves the next event for it.
@@ -398,14 +458,15 @@ implementations. `INITIALIZE_RESULT.capabilities.experimental` advertises
   root whose bundle still fails to load after that attempt is never
   re-scheduled by a later request -- a multi-root window with several stale
   workspace `@okfit/lsp` builds no longer schedules one revalidate per
-  request per broken root. Only a rebuild gives a root another attempt:
+  request per broken root. Only a change gives a root another attempt:
   `server.ts` wires `registerConcepts`'s `forgetWarmup` into the registry's
-  `onDispose` callback (through a forward-reference box, since `registry`
-  must exist before `registerConcepts` can be built), which fires on a
-  config-change rebuild and on the last workspace folder resolving to a root
-  going away -- so a fixed config, or a folder re-added after removal, is
-  retried on its next `okfit/concepts` warm-up rather than staying
-  permanently skipped. Nothing warms up on its own -- a server nobody sends
+  `onDispose` (the last workspace folder resolving to a root going away, or the
+  set dropping it), `onEntryChanged` (a fresh resolution changed the root's
+  entry) and `onConfigAccepted` (a config file of the root's folder was
+  accepted) callbacks, through a forward-reference box, since `registry` must
+  exist before `registerConcepts` can be built -- so a fixed config, or a
+  folder re-added after removal, is retried on its next `okfit/concepts`
+  warm-up rather than staying permanently skipped. Nothing warms up on its own -- a server nobody sends
   this request to (Claude Code, still lazy-by-default) builds no session it
   otherwise wouldn't have. It then answers from every live session's
   last-loaded bundle: one `BundleSummary` per session whose `bundle()` is
@@ -428,8 +489,10 @@ implementations. `INITIALIZE_RESULT.capabilities.experimental` advertises
   that re-fetches `okfit/concepts` on this notification always sees the
   diagnostics the matching publish already sent. `reason` is `"revalidated"`
   for a completed revalidate (regardless of whether anything was actually
-  republished) and `"dropped"` for a disposed session (a config-change
-  rebuild, or the last workspace folder resolving to that root going away).
+  republished) and `"dropped"` for a root that stopped being served (the last
+  workspace folder resolving to it going away, the set dropping it, or its
+  folder failing to resolve). A config change shows as `revalidated`, never
+  `dropped`.
 
 ## Code actions
 
@@ -522,7 +585,7 @@ intersects the frontmatter block (opening fence through closing fence) or
 `context.only` names their kind (hierarchically: `okfit` names both); a
 cursor in body prose gets no lightbulb and spawns no git subprocess. The
 actor is resolved at most once per request and cached per `SessionHandle`
-in the feature's own `WeakMap` -- a config-change rebuild installs a fresh
+in the feature's own `WeakMap` -- a changed entry installs a fresh
 handle, so it gets a fresh lookup. A failed resolution is not cached (fixing
 git identity takes effect on the next request) and is logged at `logDebug`
 once per handle, never to stdout. `registerCodeActions` requires `Git` in
@@ -584,7 +647,7 @@ naming it (`-32601`).
   no edit, because a command's `workspace/applyEdit` is versioned and a code
   action's edit is not (so the server still writes nothing: the client applies
   every edit). It records the open buffer's version, schedules an `edit`
-  revalidate and settles it (`BundleSession.planMigration` loads its own bundle
+  revalidate and settles it (`RootSession.planMigration` loads its own bundle
   afresh through the overlay, so it does not depend on that revalidate), then
   plans that one file and kind over the open buffers. The command runs one at a
   time per server, from that revalidate through the client's applyEdit answer. A refusal for the file fails with the engine's own text (a link out

@@ -27,7 +27,7 @@ import type {
 	InitializeResult,
 } from "./protocol/types.js";
 import type { OpenDocuments } from "./session/documents.js";
-import type { SessionHandle, SessionRegistryServices, SessionRegistryShape } from "./session/registry.js";
+import type { SessionRegistryServices, SessionRegistryShape } from "./session/registry.js";
 import { makeSessionRegistry } from "./session/registry.js";
 import { LSP_VERSION } from "./version.js";
 
@@ -113,36 +113,33 @@ export const serve = (
 		// after the registry the publisher is a constructor option of (the same forward reference as `conceptsBox`).
 		// Until it is set nothing is open, so no URI has a BOM.
 		const memoryBox: { documents: OpenDocuments | undefined } = { documents: undefined };
-		// Built after the registry and the diagnostics feature the publisher reads from, like `memoryBox`.
-		const linksBox: {
-			registry: SessionRegistryShape | undefined;
-			resync: ((folder: string) => Effect.Effect<void>) | undefined;
-		} = { registry: undefined, resync: undefined };
-		// A rebuilt session is adopted by the diagnostics feature, built after the registry: until then nothing rebuilds.
-		const adoptBox: { adopt: ((handle: SessionHandle) => Effect.Effect<void>) | undefined } = { adopt: undefined };
+		// A full revalidate resolves its folder through the registry, built after the publisher: until it is set a
+		// revalidate validates what the window holds.
+		const linksBox: { registry: SessionRegistryShape | undefined } = { registry: undefined };
 		const publisher = yield* makeRevalidatePublisher(
 			transport,
 			{ get: (path) => memoryBox.documents?.get(path) ?? Effect.succeed(Option.none()) },
-			{
-				registry: () => linksBox.registry,
-				resync: (folder) => linksBox.resync?.(folder) ?? Effect.void,
-			},
+			{ registry: () => linksBox.registry },
 		);
 		// `registerConcepts` (built below, after `registry`) needs `registry`
-		// to exist first, but `onDispose` here needs `registerConcepts`'s
+		// to exist first, but the registry's callbacks here need `registerConcepts`'s
 		// `forgetWarmup` -- the same box-a-forward-reference pattern
 		// `session/registry.ts`'s `buildSession` uses for its own scheduler
 		// callback. `forgetWarmup` is set once, right after `registerConcepts`
-		// resolves, before any dispose can observe it unset.
+		// resolves, before any callback can observe it unset.
 		const conceptsBox: { forgetWarmup: ((root: string) => Effect.Effect<void>) | undefined } = {
 			forgetWarmup: undefined,
 		};
+		const forgetWarmup = (root: string): Effect.Effect<void> =>
+			Effect.suspend(() => conceptsBox.forgetWarmup?.(root) ?? Effect.void);
 		const registry = yield* makeSessionRegistry({
 			delay,
 			maxWait,
 			onResolve: publisher.publishSet,
 			onFolderDropped: publisher.clearSet,
-			onRebuilt: (handle) => Effect.suspend(() => adoptBox.adopt?.(handle) ?? Effect.void),
+			// A root whose entry changed, or whose config an event accepted, is warmed up afresh by the next `okfit/concepts`.
+			onEntryChanged: (handle) => forgetWarmup(handle.bundleRoot),
+			onConfigAccepted: (handle) => forgetWarmup(handle.bundleRoot),
 			onRevalidate: (handle, tier) =>
 				Effect.andThen(
 					publisher.publish(handle, tier),
@@ -154,14 +151,12 @@ export const serve = (
 						publisher.clear(handle.bundleRoot),
 						notifyBundleChanged(transport, handle.bundleRoot, "dropped"),
 					),
-					Effect.suspend(() => conceptsBox.forgetWarmup?.(handle.bundleRoot) ?? Effect.void),
+					forgetWarmup(handle.bundleRoot),
 				),
 		});
 		const feature = yield* makeDiagnosticsFeature(registry);
 		memoryBox.documents = feature.documents;
 		linksBox.registry = registry;
-		linksBox.resync = feature.resyncFolder;
-		adoptBox.adopt = feature.adopt;
 
 		const work = yield* Queue.unbounded<Effect.Effect<void>>();
 		yield* Effect.forkScoped(

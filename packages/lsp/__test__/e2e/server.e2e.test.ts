@@ -93,6 +93,75 @@ describe("okfit-lsp over real stdio", () => {
 	);
 
 	it.live(
+		"a typo saved into the config file puts one diagnostic on it and clears none; fixing it clears that one",
+		() =>
+			Effect.gen(function* () {
+				const sandbox = yield* makeSandbox();
+				const server = yield* spawnLsp(sandbox.env);
+				yield* server.send({ jsonrpc: "2.0", id: 1, method: "initialize", params: initializeParams(sandbox.cwd) });
+				yield* server.readUntilResponse(1);
+				yield* server.send({ jsonrpc: "2.0", method: "initialized", params: {} });
+
+				const alphaFile = join(sandbox.cwd, "okf", "modules", "alpha.md");
+				const configFile = join(sandbox.cwd, ".okfit.toml");
+				const alphaUri = LspUri.fromPath(alphaFile, URI_OPTIONS);
+				const configUri = LspUri.fromPath(configFile, URI_OPTIONS);
+				const fs = yield* Effect.promise(() => import("node:fs/promises"));
+				const brokenText = (yield* Effect.promise(() => fs.readFile(alphaFile, "utf8"))).replace(
+					"See [Beta](beta.md).",
+					"See [Gamma](gamma.md).",
+				);
+				const goodConfig = yield* Effect.promise(() => fs.readFile(configFile, "utf8"));
+				yield* server.send({
+					jsonrpc: "2.0",
+					method: "textDocument/didOpen",
+					params: { textDocument: { uri: alphaUri, languageId: "markdown", version: 1, text: brokenText } },
+				});
+
+				/** Every publish up to and including the first for `uri`, and a failure when it never arrives. */
+				const publishesUntil = (uri: string) =>
+					Effect.gen(function* () {
+						const seen: Array<PublishDiagnosticsParams> = [];
+						while (true) {
+							const frame = yield* server.nextMessage;
+							if (frame.method !== "textDocument/publishDiagnostics") continue;
+							const params = frame.params as PublishDiagnosticsParams;
+							seen.push(params);
+							if (params.uri === uri) return seen;
+						}
+					}).pipe(Effect.timeoutOrElse({ duration: "10 seconds", orElse: () => Effect.fail("no publish" as const) }));
+				const first = yield* publishesUntil(alphaUri);
+				assert.ok(first.at(-1)?.diagnostics.some((d) => d.code === "broken-links"));
+
+				// The typo: the config no longer parses. The one thing published is a diagnostic on the file, and nothing is cleared.
+				yield* Effect.promise(() => fs.writeFile(configFile, `${goodConfig}\n[lint\n`, "utf8"));
+				yield* server.send({
+					jsonrpc: "2.0",
+					method: "workspace/didChangeWatchedFiles",
+					params: { changes: [{ uri: configUri, type: 2 }] },
+				});
+				const rejected = yield* publishesUntil(configUri);
+				assert.deepStrictEqual(
+					rejected.map((p) => [p.uri, p.diagnostics.map((d) => d.code)]),
+					[[configUri, ["config-invalid"]]],
+				);
+
+				// Fixed: that diagnostic clears, and nothing else is sent.
+				yield* Effect.promise(() => fs.writeFile(configFile, goodConfig, "utf8"));
+				yield* server.send({
+					jsonrpc: "2.0",
+					method: "workspace/didChangeWatchedFiles",
+					params: { changes: [{ uri: configUri, type: 2 }] },
+				});
+				const cleared = yield* publishesUntil(configUri);
+				assert.deepStrictEqual(cleared, [{ uri: configUri, diagnostics: [] }]);
+
+				yield* server.send({ jsonrpc: "2.0", id: 2, method: "shutdown", params: null });
+				yield* server.send({ jsonrpc: "2.0", method: "exit", params: null });
+			}).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+	);
+
+	it.live(
 		"serves a project's mounted bundles: reference lints, no edit into a read-only bundle",
 		() =>
 			Effect.gen(function* () {

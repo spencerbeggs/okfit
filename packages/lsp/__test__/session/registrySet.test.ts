@@ -15,18 +15,27 @@ const makeRegistry = (answers: Map<string, SetResolution>) =>
 	Effect.gen(function* () {
 		const resolves: Array<string> = [];
 		const disposed: Array<string> = [];
+		const entryChanged: Array<string> = [];
 		const registry = yield* makeSessionRegistry({
 			delay: "10 millis",
 			maxWait: "10 seconds",
 			onRevalidate: () => Effect.void,
 			onDispose: (handle) => Effect.sync(() => void disposed.push(handle.name)),
+			onEntryChanged: (handle) => Effect.sync(() => void entryChanged.push(handle.name)),
 			resolveSet: (folder) =>
 				Effect.sync(() => {
 					resolves.push(folder);
-					return answers.get(folder) ?? { _tag: "Failed", message: "no double", configPath: Option.none() };
+					return (
+						answers.get(folder) ?? {
+							_tag: "Failed",
+							message: "no double",
+							configPath: Option.none(),
+							range: Option.none(),
+						}
+					);
 				}),
 		});
-		return { registry, resolves, disposed };
+		return { registry, resolves, disposed, entryChanged };
 	});
 
 const okf = presentEntry("okf", "/p/okf");
@@ -80,7 +89,7 @@ describe("SessionRegistry over a bundle set", () => {
 		});
 		return Effect.gen(function* () {
 			const { registry } = yield* makeRegistry(
-				new Map([["/p", { _tag: "Failed", message: "bad config", configPath: Option.none() }]]),
+				new Map([["/p", { _tag: "Failed", message: "bad config", configPath: Option.none(), range: Option.none() }]]),
 			);
 			yield* registry.setFolders(["/p"]);
 			const first = yield* registry.sessionFor("/p/okf/a.md", { resolve: true });
@@ -91,17 +100,26 @@ describe("SessionRegistry over a bundle set", () => {
 		}).pipe(Effect.scoped, Effect.provide(platform), Effect.provide(Logger.layer([logger])));
 	});
 
-	it.effect("a second resolve that flips an entry's access rebuilds that session once", () =>
+	it.effect("an access flip installs a fresh handle once", () =>
 		Effect.gen(function* () {
 			const answers = new Map([["/p", resolved(setOf([okf, infra], "okf"))]]);
-			const { registry, disposed } = yield* makeRegistry(answers);
+			const { registry, disposed, entryChanged } = yield* makeRegistry(answers);
 			yield* registry.setFolders(["/p"]);
-			yield* registry.sessionFor("/p/mounts/k/infra/x.md", { resolve: true });
+			const before = Option.getOrThrow(
+				(yield* registry.sessionFor("/p/mounts/k/infra/x.md", { resolve: true })).handle,
+			);
 			answers.set("/p", resolved(setOf([okf, presentEntry("infra", "/p/mounts/k/infra", "read-write")], "okf")));
-			const { rebuilt } = yield* registry.refreshFolder("/p");
-			assert.strictEqual(rebuilt.length, 1);
-			assert.strictEqual(rebuilt[0]?.access, "read-write");
-			assert.deepStrictEqual(disposed, ["infra"]);
+			const { changed } = yield* registry.refreshFolder("/p");
+			assert.strictEqual(changed.length, 1);
+			assert.strictEqual(changed[0]?.access, "read-write");
+			assert.notStrictEqual(changed[0], before);
+			assert.strictEqual(changed[0]?.scheduler, before.scheduler);
+			// Nothing is disposed: the handle is announced as changed instead, once.
+			assert.deepStrictEqual(disposed, []);
+			assert.deepStrictEqual(entryChanged, ["infra"]);
+			// An identical resolution afterwards changes nothing.
+			assert.deepStrictEqual((yield* registry.refreshFolder("/p")).changed, []);
+			assert.deepStrictEqual(entryChanged, ["infra"]);
 		}).pipe(Effect.scoped, Effect.provide(platform)),
 	);
 
@@ -115,8 +133,8 @@ describe("SessionRegistry over a bundle set", () => {
 				"/p",
 				resolved(setOf([okf, presentEntry("infra", "/p/mounts/k/infra", "read", "not-mounted")], "okf")),
 			);
-			const { rebuilt } = yield* registry.refreshFolder("/p");
-			assert.deepStrictEqual(rebuilt, []);
+			const { changed } = yield* registry.refreshFolder("/p");
+			assert.deepStrictEqual(changed, []);
 			assert.deepStrictEqual(disposed, ["infra"]);
 			assert.isTrue(Option.isNone(yield* registry.sessionAt("/p/mounts/k/infra/x.md")));
 		}).pipe(Effect.scoped, Effect.provide(platform)),

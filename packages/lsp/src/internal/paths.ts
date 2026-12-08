@@ -1,10 +1,11 @@
 /**
- * Shared path-containment helper for `session/documents.ts`, `session/registry.ts` and `features/diagnostics.ts`.
+ * Shared path helpers for `session/documents.ts`, `session/registry.ts` and `features/diagnostics.ts`: containment and
+ * the config file name rule.
  * Not part of the public surface.
  *
  * @internal
  */
-import { isAbsolute, join, relative, sep } from "node:path";
+import { basename, isAbsolute, join, relative, sep } from "node:path";
 
 /**
  * The path functions containment needs: `node:path`'s posix or win32 object, or Effect's `Path` service.
@@ -47,3 +48,13 @@ export const respellUnder = (root: string, realRoot: string | undefined, path: s
 	isUnder(root, path) || realRoot === undefined || !isUnder(realRoot, path)
 		? path
 		: join(root, relative(realRoot, path));
+
+/** A config file name okfit reads: a project config, a bundle's own, or the git-ignored local overlay of either. */
+const CONFIG_FILE = /^\.?okfit(\.local)?\.toml$/u;
+
+/**
+ * Whether `path` is named like a config file okfit reads (`okfit.toml`, `.okfit.toml` and their `.local` overlays).
+ *
+ * @internal
+ */
+export const isConfigFileName = (path: string): boolean => CONFIG_FILE.test(basename(path));

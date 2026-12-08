@@ -222,27 +222,31 @@ describe("WindowEngine", () => {
 			}).pipe(Effect.scoped, Effect.provide(platform)),
 	);
 
-	it.effect("a remove that arrives while a resolve runs waits for it", () =>
-		Effect.gen(function* () {
-			const { root } = yield* copyMountedSet();
-			const gate = yield* gatedPlatform(join(root, CONFIG));
-			yield* Effect.gen(function* () {
-				const window = yield* makeWindowEngine();
-				const resolving = yield* Effect.forkChild(window.resolve(root), { startImmediately: true });
-				yield* Deferred.await(gate.arrived);
-				const removing = yield* Effect.forkChild(window.remove(root), { startImmediately: true });
-				yield* Effect.yieldNow;
-				// Non-vacuity: both are in flight, the resolve held at its config read.
-				assert.isUndefined(resolving.pollUnsafe());
-				assert.isUndefined(removing.pollUnsafe());
+	// The permit itself cannot be observed from outside: what this pins is the answer. The resolve returns the state its
+	// own event made even though a remove is queued behind it, and the remove then completes and leaves nothing.
+	it.effect(
+		"a resolve answers its own event's state when a remove is queued behind it, and the remove then completes",
+		() =>
+			Effect.gen(function* () {
+				const { root } = yield* copyMountedSet();
+				const gate = yield* gatedPlatform(join(root, CONFIG));
+				yield* Effect.gen(function* () {
+					const window = yield* makeWindowEngine();
+					const resolving = yield* Effect.forkChild(window.resolve(root), { startImmediately: true });
+					yield* Deferred.await(gate.arrived);
+					const removing = yield* Effect.forkChild(window.remove(root), { startImmediately: true });
+					yield* Effect.yieldNow;
+					// Non-vacuity: both are in flight, the resolve held at its config read.
+					assert.isUndefined(resolving.pollUnsafe());
+					assert.isUndefined(removing.pollUnsafe());
 
-				yield* Deferred.succeed(gate.release, undefined);
-				// The resolve answers the state its own event made, whatever follows; it does not die.
-				resolvedOf((yield* Fiber.join(resolving)).state);
-				yield* Fiber.join(removing);
-				assert.isTrue(Option.isNone(yield* window.folder(root)));
-			}).pipe(Effect.provide(gate.platform), Effect.provideService(Scheduler.MaxOpsBeforeYield, 1));
-		}).pipe(Effect.scoped),
+					yield* Deferred.succeed(gate.release, undefined);
+					// The resolve answers the state its own event made, whatever follows; it does not die.
+					resolvedOf((yield* Fiber.join(resolving)).state);
+					yield* Fiber.join(removing);
+					assert.isTrue(Option.isNone(yield* window.folder(root)));
+				}).pipe(Effect.provide(gate.platform), Effect.provideService(Scheduler.MaxOpsBeforeYield, 1));
+			}).pipe(Effect.scoped),
 	);
 
 	it.effect("a resolve interrupted while it runs still leaves the folder resolved", () =>
