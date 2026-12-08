@@ -1,7 +1,7 @@
 import { NodeCrypto } from "@effect/platform-node";
 import { Git } from "@effected/git";
 import { GitFixture } from "@effected/git/testing";
-import type { MemoryFileSystemFaults, MemoryFileSystemSeed } from "@effected/memfs";
+import type { MemoryFileSystemFaults, MemoryFileSystemSeed, MemoryFileSystemSpies } from "@effected/memfs";
 import { MemoryFileSystem } from "@effected/memfs";
 import type { CapturedSpan } from "@effected/plugin/testing";
 import { GitHistory } from "@okfit/profiles";
@@ -122,12 +122,14 @@ export const enginePlatform = (
 	seed: MemoryFileSystemSeed,
 	options: {
 		readonly faults?: MemoryFileSystemFaults;
+		/** Spies on the volume's members, such as `MemoryFileSystem.recorder().spies`. */
+		readonly spies?: MemoryFileSystemSpies;
 		readonly git?: Layer.Layer<Git>;
 		readonly history?: Layer.Layer<GitHistory>;
 	} = {},
 ): Layer.Layer<FileSystem.FileSystem | Path.Path | Digest.Digest | Git | GitHistory> =>
 	Layer.mergeAll(
-		MemoryFileSystem.layerWith(seed, { faults: options.faults }),
+		MemoryFileSystem.layerWith(seed, { faults: options.faults, spies: options.spies }),
 		Path.layer,
 		NodeCrypto.layerDigest,
 		options.git ?? Git.layerTest({}),

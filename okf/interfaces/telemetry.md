@@ -7,7 +7,7 @@ resource: ../../packages/engine/src/telemetry.ts
 status: draft
 generated:
   by: okfit/claude-code
-  at: 2026-12-08T16:42:13Z
+  at: 2026-12-08T16:55:04Z
 tags:
   - observability
 sources:
@@ -52,7 +52,7 @@ sources:
     title: The decodeConfig span test
 x-okfit-integrity:
   generated:
-    body: d7791935678fbce2
+    body: a0a327b1418bd5fb
   verified:
     by: human:spencer
     at: 2026-12-07T19:19:28Z
@@ -145,7 +145,7 @@ The CLI's trace has one root, `effected.cli_kit.CliRuntime.main`, which the kit'
 | `Engine.bundleStep` | Once per validated bundle, under `Engine.dispatch`. `Validate.run` nests under it.[^engine-spans-test][^cli-e2e][^mcp-e2e][^lsp-e2e] | `okfit.tier`.[^engine-spans-test] |
 | `Engine.decodeConfig` | When a config file is decoded, not when its text is already on record. It runs while a folder or config change is resolved, so under `Engine.dispatch`.[^engine-decode-test] | `okfit.config.role` (`project`, `local` or `bundle`).[^engine-decode-test] |
 
-A buffer edit (a document-only event that validates nothing) opens no span, and adds no attribute to the span its caller has open, so a keystroke adds no root.[^engine-spans-test] Each config file the engine reads opens one kit span, `effected.files.AtomicFile.readFileStringOption`, at `Debug` and with no attributes, under the `Engine.dispatch` that resolved the folder. All three entry points record it at the default trace level, and `OKFIT_TRACE_LEVEL=info` or higher leaves it out. The language-server suite pins its parentage, and each of the three suites pins that `info` drops it; a CLI run that finds no config file reads none, so its trace has no such span.[^cli-e2e][^mcp-e2e][^lsp-e2e]
+A buffer edit (a document-only event that validates nothing) opens no span, and adds no attribute to the span its caller has open, so a keystroke adds no root.[^engine-spans-test] Each config file the engine reads opens one kit span, `effected.files.AtomicFile.readFileStringOption`, at `Debug` and with no attributes, under the `Engine.dispatch` that resolved the folder. All three entry points record it at the default trace level, and `OKFIT_TRACE_LEVEL=info` or higher leaves it out. The language-server suite pins its parentage, and each of the three suites pins that `info` drops it; the CLI suite runs `okfit validate` over a project that has a config file.[^cli-e2e][^mcp-e2e][^lsp-e2e]
 
 `okfit validate` and the MCP server's `validate_bundle` run on the engine. In the CLI the chain is `Okfit.run` > `Engine.dispatch` > `Engine.bundleStep` > `Validate.run`, with no `Validate.runSet` span on that path.[^cli-e2e] In `validate_bundle`, `Validate.run`'s ancestors are exactly `Engine.bundleStep`, `Engine.dispatch` and `tools/call validate_bundle`.[^mcp-e2e] The tool is written to build one engine per call; no test asserts that. The other CLI commands, the other MCP tools and the two MCP resources do not run on the engine yet (an engine built per call holds nothing between calls), so they emit none of these. At boot the MCP server's roots are `Bundle.load`, `BundleSet.resolve`, `ProjectConfig.resolve` and core's two `list_changed` notices, and none is an engine span.[^mcp-e2e]
 

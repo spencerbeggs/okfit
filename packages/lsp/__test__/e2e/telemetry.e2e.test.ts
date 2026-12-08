@@ -482,7 +482,8 @@ describe("okfit-lsp telemetry", () => {
 	);
 
 	// Catches: the level not reaching a span the kit opens at `Debug`: `info` samples the session's own spans and leaves
-	// the config read out, where the same run at the default level exports it (the first test).
+	// the config read out, where the same run at the default level exports it. The positive control is the sibling test
+	// "exports a session's spans", which asserts the read span present; this test alone would pass on a stale span name.
 	it.live("OKFIT_TRACE_LEVEL=info leaves out the Debug span of a config read", () =>
 		Effect.gen(function* () {
 			const { started, sandbox, server } = yield* exporting({ OKFIT_TRACE_LEVEL: "info" });

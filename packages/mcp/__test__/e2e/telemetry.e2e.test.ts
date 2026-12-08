@@ -479,7 +479,8 @@ describe("okfit-mcp telemetry", () => {
 	);
 
 	// Catches: the level not reaching a span the kit opens at `Debug`: `info` samples the tool call's own spans and leaves
-	// the config read out, where the same run at the default level exports it (the first test).
+	// the config read out, where the same run at the default level exports it. The positive control is the sibling test
+	// "exports a tool call's spans", which asserts the read span present; this test alone would pass on a stale span name.
 	it.live("OKFIT_TRACE_LEVEL=info leaves out the Debug span of a config read", () =>
 		Effect.gen(function* () {
 			const { started, server } = yield* exporting({ OKFIT_TRACE_LEVEL: "info" });
