@@ -113,6 +113,14 @@ export interface SetSteps {
 		readonly resolved: ReadonlyMap<string, FolderState>;
 		readonly removed: ReadonlyArray<string>;
 	}) => ReadonlyArray<Change>;
+	/**
+	 * Releases the sources of roots and folders the engine has let go: each root's refusal, each folder's findings. Call
+	 * it after the batch that cleared them has landed. A later use of the same root or folder declares a new source.
+	 */
+	readonly release: (request: {
+		readonly roots: ReadonlyArray<string>;
+		readonly folders: ReadonlyArray<string>;
+	}) => void;
 	/** Drops what a step remembers of a root that has no result and no inputs any more. */
 	readonly forget: (root: string) => void;
 	/** Whether a step has been attempted for the root, succeeded or not, since it last had no inputs. */
@@ -342,6 +350,20 @@ export const makeSetSteps = (env: SetStepEnv): SetSteps => {
 		run,
 		publish,
 		clearing,
+		release: ({ roots, folders }) => {
+			for (const root of roots) {
+				const held = refusals.get(root);
+				if (held === undefined) continue;
+				refusals.delete(root);
+				facts.removeSource(held);
+			}
+			for (const folder of folders) {
+				const held = findings.get(folder);
+				if (held === undefined) continue;
+				findings.delete(folder);
+				facts.removeSource(held);
+			}
+		},
 		forget: (root) => {
 			attempts.delete(root);
 			lastContexts.delete(root);

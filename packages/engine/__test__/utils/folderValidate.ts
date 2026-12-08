@@ -149,3 +149,14 @@ export const revisionOfSource = (engine: Engine, name: string) =>
 		const nodes: ReadonlyArray<SnapshotNode> = Array.from(Graph.values(Graph.nodes(graph)));
 		return nodes.find((node) => node.kind === "source" && node.name === name)?.revision;
 	});
+
+/**
+ * The live graph's nodes of an engine as labels (`name`, or `name[key]` for a family member), sorted: what a test asks
+ * of the registry to see what the engine still holds. The registry drops a released node on its next scheduler turn,
+ * so a test that releases something awaits `macrotask` first.
+ */
+export const heldNodes = (engine: Engine) =>
+	Effect.map(engine.snapshot(), (graph): ReadonlyArray<string> => {
+		const nodes: ReadonlyArray<SnapshotNode> = Array.from(Graph.values(Graph.nodes(graph)));
+		return nodes.map((node) => (node.key === undefined ? node.name : `${node.name}[${node.key}]`)).sort();
+	});

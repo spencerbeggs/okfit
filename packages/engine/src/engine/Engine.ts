@@ -436,13 +436,30 @@ const build = (
 					const committed = changes.length === 0 ? { changed: [], recomputed: [] } : facts.commit(changes);
 					folderCommit?.afterCommit();
 					// A bundle pinned again in the same event is still pinned: only the ones left unpinned lose their facts.
+					// A root no folder reaches any more (it was owned by the folders, and no pin holds it) loses its sources too:
+					// its inputs and result, and with them the facts derived from them, and its refusal. Nothing below reads them
+					// again, because the root leaves `bundles` in the same turn. A root a pin ended while no folder reaches it
+					// keeps its sources: a pin comes and goes by the caller's own roots, and its revision goes on counting.
+					const retired = new Set(folderCommit?.retired);
+					const released: Array<string> = [];
 					for (const root of unpinned) {
-						if (!bundles.has(root) || pinSet.has(root)) continue;
-						byFile.remove(root);
-						rendered.remove(root);
+						const held = bundles.get(root);
+						if (held === undefined || pinSet.has(root)) continue;
 						published.delete(root);
 						steps.forget(root);
+						if (!retired.has(root) || Option.isSome(facts.current(held.inputs))) {
+							byFile.remove(root);
+							rendered.remove(root);
+							continue;
+						}
+						facts.removeSource(held.result);
+						facts.removeSource(held.inputs);
+						bundles.delete(root);
+						sources.delete(`inputs:${root}`);
+						sources.delete(`result:${root}`);
+						released.push(root);
 					}
+					steps.release({ roots: released, folders: plan.removed });
 					return {
 						sequence: number,
 						recomputed: committed.recomputed,

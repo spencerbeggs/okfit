@@ -6,6 +6,7 @@
 * Updated Engine
 * Updated MCP
 * Updated Telemetry export at the three entry points
+* Updated The fact graph is okfit's own contract over effect/reactivity, kept inside one folder
 
 ## 2026-12-07
 

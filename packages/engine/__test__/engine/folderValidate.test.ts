@@ -22,11 +22,13 @@ import {
 } from "../fixtures/folderValidate.js";
 import { sessionConfig } from "../utils/bundle.js";
 import { NOW, eventOf, inputsAt, pinned } from "../utils/engine.js";
+import { macrotask } from "../utils/factGraph.js";
 import { added, changed, failedOf, folderAt } from "../utils/folders.js";
 import {
 	addAndValidateAll,
 	committing,
 	gatedOpen,
+	heldNodes,
 	lintCodesOf,
 	platformOver,
 	realGitPlatform,
@@ -299,7 +301,9 @@ describe("the engine validates a folder's bundles", () => {
 				// The checkout leaves the config, then comes back.
 				yield* writeTree(dir, { "okfit.toml": '[bundle]\npath = "okf"\nprofile = "none"\n' });
 				yield* engine.dispatch(eventOf([changed(project)], { tier: "full" }));
-				assert.isAbove((yield* revisionOfSource(engine, refusal)) ?? 0, before ?? 0, "the refusal was cleared");
+				// The root left every set, so the refusal is released, not only cleared.
+				yield* Effect.promise(macrotask);
+				assert.isUndefined(yield* revisionOfSource(engine, refusal), "the refusal was released");
 				yield* writeTree(dir, { "okfit.toml": REFUSED_TREE["okfit.toml"] ?? "" });
 				const back = yield* engine.dispatch(eventOf([changed(project)], { tier: "full" }));
 
@@ -310,6 +314,98 @@ describe("the engine validates a folder's bundles", () => {
 				assert.deepStrictEqual(theirs.entry.issues, []);
 			}),
 		).pipe(Effect.provide(realGitPlatform)),
+	);
+
+	it.effect(
+		"a root that the last folder stops reaching loses its inputs, result, findings and refusal; a root a pin holds keeps them",
+		() =>
+			withDir("okfit-fv-refused-", (dir) =>
+				Effect.gen(function* () {
+					yield* writeTree(dir, REFUSED_TREE);
+					const checkout = join(dir, "mounts", "knowledge");
+					const infra = join(checkout, "infra");
+					const okf = join(dir, "okf");
+					yield* Effect.sync(() => {
+						initRepo(checkout);
+						commit(checkout, "seed", "2020-01-02T00:00:00Z");
+						git(checkout, ["config", "core.fsmonitor", "/bin/false"]);
+					});
+					const engine = yield* build();
+					// The own bundle is pinned; the checkout's `infra` is the folder's alone, and its step is refused.
+					yield* engine.dispatch(
+						eventOf([pinned(inputsAt(okf, { projectRoot: dir, config: sessionConfig() }))], { validate: "none" }),
+					);
+					const { outcome } = yield* addAndValidateAll(engine, dir);
+					assert.strictEqual(outcome.bundles.get(infra)?._tag, "Refused");
+					assert.strictEqual(outcome.bundles.get(okf)?._tag, "Validated");
+					const before = yield* heldNodes(engine);
+					for (const node of [
+						`inputs:${infra}`,
+						`result:${infra}`,
+						`refusal:${infra}`,
+						`setFindings:${dir}`,
+						`folder:${dir}`,
+					]) {
+						assert.include(before, node);
+					}
+					assert.include(before, `byFile[${okf}]`);
+					// Non-vacuity: the folder read config files, so there is something of its own to release.
+					assert.isTrue(before.some((node) => node.startsWith("config:")));
+
+					yield* committing(engine, [{ _tag: "FolderRemoved", folder: dir }]);
+					yield* Effect.promise(macrotask);
+					const after = yield* heldNodes(engine);
+					// Nothing the engine holds names the root the folder reached alone, the folder, or a config file it read.
+					assert.deepStrictEqual(
+						after.filter((node) => node.includes(infra) || /^(folder|setFindings|config|rejection)/.test(node)),
+						[],
+					);
+					// The pinned root keeps its inputs, its result and what derives from it.
+					for (const node of [`inputs:${okf}`, `result:${okf}`, `rendered[${okf}]`, `byFile[${okf}]`]) {
+						assert.include(after, node);
+					}
+					assert.isTrue(Option.isSome(yield* engine.result(okf)));
+					assert.isTrue(Option.isNone(yield* engine.result(infra)));
+					assert.deepStrictEqual(
+						(yield* engine.bundles()).map((bundle) => bundle.root),
+						[okf],
+					);
+				}),
+			).pipe(Effect.provide(realGitPlatform)),
+	);
+
+	it.effect("an open buffer under a root survives the root's release, and is read when a folder reaches it again", () =>
+		withDir("okfit-fv-", (dir) =>
+			Effect.gen(function* () {
+				yield* writeTree(dir, { ...PROJECT_TREE, "bundles/shared/kit/idea.md": note() });
+				const engine = yield* build();
+				const kit = join(dir, "bundles/shared/kit");
+				const idea = join(kit, "idea.md");
+				const codes = () => Effect.map(engine.diagnosticsFor(idea), (list) => list.map((d) => d.code));
+				yield* committing(engine, [added(folderAt(dir))]);
+				// The buffer has a broken link the file on disk does not.
+				yield* engine.dispatch(
+					eventOf([{ _tag: "DocumentOpened", path: idea, text: note("", "See [gone](missing.md)."), version: 1 }], {
+						tier: "full",
+						validate: [kit],
+					}),
+				);
+				assert.deepStrictEqual(yield* codes(), ["broken-links"]);
+				const revision = (yield* engine.sources()).find((source) => source.kind === "documents")?.revision;
+
+				// The last folder leaves: the root is released, and the buffer is not part of it.
+				yield* committing(engine, [{ _tag: "FolderRemoved", folder: dir }]);
+				yield* Effect.promise(macrotask);
+				assert.isFalse((yield* heldNodes(engine)).some((node) => node.includes(kit)));
+				assert.deepStrictEqual(yield* codes(), []);
+				assert.strictEqual((yield* engine.sources()).find((source) => source.kind === "documents")?.revision, revision);
+
+				// A folder reaches the root again: the open buffer is what its step reads, not the file on disk.
+				yield* committing(engine, [added(folderAt(dir))]);
+				yield* validating(engine, [kit], "full");
+				assert.deepStrictEqual(yield* codes(), ["broken-links"]);
+			}),
+		).pipe(Effect.provide(platformOver())),
 	);
 
 	it.effect("diagnosticsFor merges a config file's rejection", () =>
@@ -429,7 +525,8 @@ describe("the engine validates a folder's bundles", () => {
 
 				yield* committing(engine, [{ _tag: "FolderRemoved", folder: dir }]);
 				assert.isTrue(Option.isNone(yield* engine.setRun(dir, [])));
-				assert.isAbove((yield* revisionOfSource(engine, findings)) ?? 0, before ?? 0, "the findings were cleared");
+				yield* Effect.promise(macrotask);
+				assert.isUndefined(yield* revisionOfSource(engine, findings), "the findings were released with the folder");
 				assert.deepStrictEqual(yield* engine.bundles(), []);
 				for (const root of roots) assert.isTrue(Option.isNone(yield* engine.result(root)));
 			}),

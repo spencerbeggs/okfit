@@ -201,18 +201,18 @@ describe("config files", () => {
 			assert.isTrue(Option.isNone(files.lastGood(PATH)));
 			assert.isTrue(Option.isNone(files.rejection(PATH)));
 
-			// The same through `remove`.
+			// The same through a `remove` action.
 			yield* write(GOOD);
 			yield* files.read("bundle", PATH);
 			assert.isTrue(Option.isSome(files.lastGood(PATH)));
 			files.drain();
-			files.remove(PATH);
+			files.apply({ _tag: "remove", path: PATH });
 			assert.deepStrictEqual(files.drain(), { accepted: [], rejected: [], decoded: [], removed: [PATH] });
 			assert.deepStrictEqual(files.states(), []);
 			assert.isTrue(Option.isNone(files.lastGood(PATH)));
 
 			// A file the component never held is not a removal.
-			files.remove("/repo/other.toml");
+			files.apply({ _tag: "remove", path: "/repo/other.toml" });
 			assert.deepStrictEqual(files.drain(), NO_DELTA);
 		}).pipe(Effect.provide(volume(GOOD))),
 	);

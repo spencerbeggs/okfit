@@ -4,7 +4,7 @@ import { assert, describe, it } from "@effect/vitest";
 import { MemoryFileSystem } from "@effected/memfs";
 import { SpanCapture } from "@effected/plugin/testing";
 import { OkfitConfig } from "@okfit/core";
-import { Deferred, Effect, Exit, Fiber, Option } from "effect";
+import { Deferred, Effect, Exit, Fiber, Graph, Option } from "effect";
 import { provideConfig } from "../../src/config/layer.js";
 import { mergeWithProfile, resolveProjectConfig } from "../../src/config/resolve.js";
 import type { BundleSet } from "../../src/config/set.js";
@@ -15,6 +15,7 @@ import {
 	BROKEN,
 	COLLIDING,
 	COLLIDING_TREE,
+	LOCAL,
 	OWN,
 	PROJECT,
 	PROJECT_TREE,
@@ -22,6 +23,7 @@ import {
 	SYNTAX_LINE_3,
 } from "../fixtures/folders.js";
 import { ancestorNames, enginePlatform, eventOf, inputsAt, pinned } from "../utils/engine.js";
+import { macrotask } from "../utils/factGraph.js";
 import {
 	added,
 	build,
@@ -37,6 +39,7 @@ import {
 	sourceAt,
 	unreadableFolders,
 } from "../utils/folders.js";
+import { heldNodes } from "../utils/folderValidate.js";
 import { withDir } from "../utils/git.js";
 import { touching, writeTree } from "../utils/set.js";
 
@@ -1155,6 +1158,109 @@ describe("the engine's folders when a resolution fails or the files disagree", (
 				assert.strictEqual(moved.folders.size, 1);
 				assert.notStrictEqual(failedOf(yield* engine.folder(bad)), failed);
 				assert.strictEqual(moved.bundles.size, 2);
+			}),
+		).pipe(Effect.provide(foldersPlatform)),
+	);
+});
+
+describe("the engine forgets what no folder reaches", () => {
+	it.effect(
+		"adding and removing a folder fifty times leaves the snapshot's node count where it was after the first removal",
+		() =>
+			withDir("okfit-forget-", (dir) =>
+				Effect.gen(function* () {
+					yield* writeTree(dir, PROJECT_TREE);
+					const engine = yield* build();
+					const nodeCount = Effect.map(engine.snapshot(), (graph) => Graph.nodeCount(graph));
+					const empty = yield* nodeCount;
+
+					const cycle = Effect.gen(function* () {
+						yield* send(engine, [added(folderAt(dir))]);
+						const roots = (yield* engine.bundles()).map((bundle) => bundle.root);
+						yield* send(engine, [], { validate: roots, tier: "full" });
+						const whileHeld = yield* nodeCount;
+						yield* send(engine, [{ _tag: "FolderRemoved", folder: dir }]);
+						yield* Effect.promise(macrotask);
+						return { whileHeld, afterRemoval: yield* nodeCount };
+					});
+					const first = yield* cycle;
+					// Non-vacuity: the folder's bundles and config files really are in the graph while it is added.
+					assert.isAbove(first.whileHeld, empty + 10);
+					for (let round = 1; round < 50; round++) {
+						const next = yield* cycle;
+						assert.strictEqual(next.afterRemoval, first.afterRemoval, `round ${round + 1}`);
+					}
+					// Nothing is left behind by the folder at all: the graph is as an engine that never had one.
+					assert.strictEqual(first.afterRemoval, empty);
+				}),
+			).pipe(Effect.provide(foldersPlatform)),
+		30_000,
+	);
+
+	it.effect(
+		"folders that come and go under different paths leave nothing behind, however many there are",
+		() =>
+			withDir("okfit-forget-", (dir) =>
+				Effect.gen(function* () {
+					const engine = yield* build();
+					const nodeCount = Effect.map(engine.snapshot(), (graph) => Graph.nodeCount(graph));
+					const empty = yield* nodeCount;
+					const counts: Array<number> = [];
+					for (let round = 0; round < 20; round++) {
+						const folder = join(dir, `project-${round}`);
+						yield* writeTree(folder, PROJECT_TREE);
+						yield* send(engine, [added(folderAt(folder))]);
+						const roots = (yield* engine.bundles()).map((bundle) => bundle.root);
+						yield* send(engine, [], { validate: roots, tier: "full" });
+						yield* send(engine, [{ _tag: "FolderRemoved", folder }]);
+						yield* Effect.promise(macrotask);
+						counts.push(yield* nodeCount);
+					}
+					assert.deepStrictEqual(
+						counts,
+						Array.from({ length: 20 }, () => empty),
+					);
+				}),
+			).pipe(Effect.provide(foldersPlatform)),
+		30_000,
+	);
+
+	it.effect("a config file that leaves the record loses its config and rejection sources", () =>
+		withDir("okfit-forget-", (dir) =>
+			Effect.gen(function* () {
+				yield* writeTree(dir, PROJECT_TREE);
+				const engine = yield* build();
+				const local = join(dir, "okfit.local.toml");
+				const project = join(dir, "okfit.toml");
+				const held = (file: string) => [`config:${file}`, `rejection:${file}`, `rejectionDiagnostics[${file}]`];
+				yield* send(engine, [added(folderAt(dir))]);
+
+				// The local file is rejected for its own text, and its rejection is read, so a member of the diagnostics family exists.
+				yield* writeTree(dir, { "okfit.local.toml": TYPO });
+				yield* send(engine, [changed(local)]);
+				assert.strictEqual((yield* engine.diagnosticsFor(local)).length, 1);
+				assert.isDefined(yield* sourceAt(engine, local));
+				const before = yield* heldNodes(engine);
+				for (const node of held(local)) assert.include(before, node);
+				for (const node of [`config:${project}`, `rejection:${project}`]) assert.include(before, node);
+
+				// The file goes: it leaves the record, and what the graph held for it goes with it.
+				yield* gone(dir, "okfit.local.toml");
+				yield* send(engine, [removed(local)]);
+				assert.isUndefined(yield* sourceAt(engine, local));
+				yield* Effect.promise(macrotask);
+				const after = yield* heldNodes(engine);
+				for (const node of held(local)) assert.notInclude(after, node);
+				// The project file is still on record, with what it had.
+				for (const node of [`config:${project}`, `rejection:${project}`]) assert.include(after, node);
+				// A query about the file that is gone reads nothing it released.
+				assert.deepStrictEqual(yield* engine.diagnosticsFor(local), []);
+
+				// The file comes back: it is a new source at its first revision.
+				yield* writeTree(dir, { "okfit.local.toml": LOCAL });
+				yield* send(engine, [changed(local)]);
+				assert.strictEqual((yield* sourceAt(engine, local))?.revision, 1);
+				assert.include(yield* heldNodes(engine), `config:${local}`);
 			}),
 		).pipe(Effect.provide(foldersPlatform)),
 	);

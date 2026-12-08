@@ -63,7 +63,11 @@ export interface FolderCommit {
 	readonly retired: ReadonlyArray<string>;
 	readonly folders: ReadonlyMap<string, FolderState>;
 	readonly delta: ConfigDelta;
-	/** Drops the facts of config files that left the record; call it after the batch has landed. */
+	/**
+	 * Releases the sources of the folders this event removed and of the config files that left the record (the
+	 * rejection's diagnostics go with theirs); call it after the batch has landed. A file the event read and pruned in
+	 * the same event never had sources of its own, and a file on record at the end of the event keeps its.
+	 */
 	readonly afterCommit: () => void;
 }
 
@@ -218,6 +222,13 @@ export const makeFolders = (env: FoldersEnv): FoldersShape => {
 		const created = facts.source<Option.Option<A>>(name, Option.none(), { equals: sameOption });
 		held.set(key, created);
 		return created;
+	};
+	/** Drops the source held under `key`, if any: the graph releases it, and the next use of the key declares a new one. */
+	const release = <A>(held: Map<string, Source<Option.Option<A>>>, key: string): void => {
+		const found = held.get(key);
+		if (found === undefined) return;
+		held.delete(key);
+		facts.removeSource(found as Source<unknown>);
 	};
 	const folderSource = (key: string) => sourceIn(folderSources, `folder:${key}`, key);
 	const configSource = (file: string) => sourceIn(configSources, `config:${file}`, file);
@@ -399,7 +410,6 @@ export const makeFolders = (env: FoldersEnv): FoldersShape => {
 			states.delete(key);
 			records.delete(key);
 			lastProjects.delete(key);
-			changes.push(set(folderSource(key), Option.none()));
 		}
 		for (const [key, folder] of plan.added) inputs.set(key, folder);
 		for (const [key, settled] of plan.results) {
@@ -415,9 +425,15 @@ export const makeFolders = (env: FoldersEnv): FoldersShape => {
 			changes.push(set(folderSource(key), Option.some(settled.state)));
 		}
 
-		// Every file the event touched is read back as it is on record now, so the graph holds what the record holds.
+		// Every file the event touched that is on record now is read back as it is, so the graph holds what the record
+		// holds. One that is not on record any more holds nothing: its sources are released once the batch has landed.
 		const touched = [...new Set([...drained.accepted, ...drained.rejected, ...drained.removed])];
+		const leaving: Array<string> = [];
 		for (const file of touched) {
+			if (!live.has(file)) {
+				leaving.push(file);
+				continue;
+			}
 			const good = configFiles.lastGood(file);
 			changes.push(
 				set(configSource(file), good),
@@ -426,7 +442,8 @@ export const makeFolders = (env: FoldersEnv): FoldersShape => {
 		}
 
 		// The roots: a root a pin owns keeps its pin; any other root a folder reaches takes the inputs of its entry, and a
-		// root no folder reaches any more loses its inputs and its result.
+		// root no folder reaches any more loses its inputs and its result (`retired`: the engine releases their sources once
+		// the batch has landed).
 		for (const root of owned) if (env.isPinned(root)) owned.delete(root);
 		const reached = reach();
 		const retired: Array<string> = [];
@@ -457,7 +474,13 @@ export const makeFolders = (env: FoldersEnv): FoldersShape => {
 			folders: resolvedNow,
 			delta,
 			afterCommit: () => {
-				for (const file of drained.removed) diagnostics.remove(file);
+				// The graph keeps no source of a folder that is gone or of a file that left the record. The rejection's
+				// diagnostics member reads that source alone, so it goes with it.
+				for (const key of plan.removed) release(folderSources, key);
+				for (const file of leaving) {
+					release(configSources, file);
+					release(rejectionSources, file);
+				}
 			},
 		};
 	};

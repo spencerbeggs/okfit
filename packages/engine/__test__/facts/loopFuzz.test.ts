@@ -1,7 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
 import { FactCycle } from "../../src/facts/errors.js";
 import * as FactGraph from "../../src/facts/FactGraph.js";
-import { RUN_CAP } from "../utils/factGraph.js";
+import { RUN_CAP, macrotask } from "../utils/factGraph.js";
 
 /** A small seeded generator, so a failure names a seed that replays it. */
 const random = (seed: number) => () => {
@@ -96,7 +96,7 @@ const analyse = (edges: ReadonlyArray<boolean>, modes: ReadonlyArray<Mode>, thro
 };
 
 describe("FactGraph loop detection against a fresh graph and an independent loop check", () => {
-	it("after every random commit, each fact matches a fresh graph, the loop check, and a small recompute budget", () => {
+	it("after every random commit, each fact matches a fresh graph, the loop check, and a small recompute budget", async () => {
 		let failures = 0;
 		const bad = { mismatch: 0, oracle: 0, runaway: 0, tripped: 0 };
 		let maxRuns = 0;
@@ -163,6 +163,9 @@ describe("FactGraph loop detection against a fresh graph and an independent loop
 				fresh.g.dispose();
 			}
 			live.g.dispose();
+			// A source is held by a mount so `removeSource` can release it, and the registry schedules one removal task per
+			// node: a turn per seed lets those run, where a loop that never yields would queue millions of them.
+			await macrotask();
 		}
 		assert.deepStrictEqual(bad, { mismatch: 0, oracle: 0, runaway: 0, tripped: 0 }, first);
 		assert.isAtMost(maxRuns, MAX_RUNS_PER_COMMIT);

@@ -169,8 +169,6 @@ export interface ConfigFilesShape extends ConfigReads {
 	readonly apply: (action: ConfigAction) => void;
 	/** Records the actions of one event, in order, after {@link judgedTogether} has judged them against one record. */
 	readonly applyAll: (actions: ReadonlyArray<ConfigAction>) => void;
-	/** Rule 5. */
-	readonly remove: (file: string) => void;
 	/**
 	 * The reads of the record with the files in `hidden` treated as not on record, whatever the record holds. `hidden` is
 	 * read at every call, so a resolution that finds a file gone adds it and its later reads no longer see the file, while
@@ -492,7 +490,6 @@ export const makeConfigFiles = (): ConfigFilesShape => {
 		applyAll: (actions) => {
 			for (const action of judgedTogether(actions)) apply(action);
 		},
-		remove,
 		drain: () => {
 			const delta: ConfigDelta = {
 				accepted: [...accepted],

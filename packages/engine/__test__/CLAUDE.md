@@ -17,7 +17,9 @@ __test__/
                         # and openDocuments (the call's documents as open buffers: the path errors of provideDocuments, nothing
                         # dispatched on failure or for an empty list, the run reads the buffer)
   external/            # external/ExternalReferences.ts
-  facts/               # facts/{FactGraph,cycleRecovery,failure,family,loopDetection,loopFailure,loopFuzz,snapshot}.test.ts,
+  facts/               # facts/{FactGraph,cycleRecovery,failure,family,loopDetection,loopFailure,loopFuzz,removeSource,snapshot}.test.ts
+                        # (removeSource.test.ts: a source and the members that read only it leave the registry; a read of a
+                        # removed source is a defect; the registry drops a node on its next scheduler turn, so await `macrotask`),
                         # facts/registryPins.test.ts (one pin per
                         # upstream effect/reactivity behaviour the contract relies on), facts/scale.test.ts (counts, never time)
   init/                # init/scaffold.ts
