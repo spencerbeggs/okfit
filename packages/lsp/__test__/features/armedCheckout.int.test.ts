@@ -28,12 +28,14 @@ const DANGLING =
 describe("a refused checkout in the language server", () => {
 	it.live(
 		"is a finding on its bundle, runs no armed program, and leaves the own bundle reporting",
-		() =>
-			Effect.gen(function* () {
+		() => {
+			const logs = captureLogs();
+			return Effect.gen(function* () {
 				yield* scratchGitEnv;
 				const markers = makeMarkerDir();
 				const h = yield* makeSetHarnessWith({
 					platform: testPlatformWithRealGit(),
+					logger: logs.layer,
 					prepare: (root) =>
 						Effect.sync(() => {
 							const checkout = join(root, "mounts", "knowledge");
@@ -75,7 +77,9 @@ describe("a refused checkout in the language server", () => {
 					"30 seconds",
 				);
 				assert.isFalse(cleared.diagnostics.some((d) => d.code === "bundle-config-invalid"));
-			}).pipe(Effect.scoped),
+				assert.deepStrictEqual(chainFailures(logs.lines), []);
+			}).pipe(Effect.scoped);
+		},
 		60_000,
 	);
 

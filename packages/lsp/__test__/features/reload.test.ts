@@ -17,7 +17,7 @@ import type { Published } from "../utils/harness.js";
 import { notify } from "../utils/harness.js";
 import { captureLogs, chainFailures } from "../utils/logs.js";
 import { testPlatform } from "../utils/platform.js";
-import { makeSetHarness } from "../utils/setHarness.js";
+import { makeSetHarnessWith } from "../utils/setHarness.js";
 import { NOW, validatedOf } from "../utils/windowEngine.js";
 
 /**
@@ -814,6 +814,12 @@ describe("following a bundle set's changes", () => {
 	const API_CONFIG = "mounts/notes/api/okfit.toml";
 	const referenceCodes = (p: { readonly diagnostics: ReadonlyArray<{ readonly code?: string | number }> }) =>
 		p.diagnostics.map((d) => String(d.code)).filter((code) => code.startsWith("reference-"));
+	/** A set harness whose server log is captured; `noChainFailure` then says no revalidate chain died. */
+	const harness = Effect.suspend(() => {
+		logs.lines.splice(0);
+		return makeSetHarnessWith({ logger: logs.layer });
+	});
+	const noChainFailure = Effect.sync(() => assert.deepStrictEqual(chainFailures(logs.lines), []));
 	const bundleChangedFor =
 		(reason: string, h: { readonly uriOf: (relative: string) => string }, relative: string) =>
 		(n: { readonly method: string; readonly params: unknown }) =>
@@ -825,7 +831,7 @@ describe("following a bundle set's changes", () => {
 		"deleting a mounted bundle releases its session",
 		() =>
 			Effect.gen(function* () {
-				const h = yield* makeSetHarness;
+				const h = yield* harness;
 				yield* h.open("mounts/knowledge/infra/metrics/uptime.md");
 				yield* h.open(ORDERS);
 				yield* h.drainUntil((p) => referenceCodes(p).length > 0, "20 seconds");
@@ -839,6 +845,7 @@ describe("following a bundle set's changes", () => {
 					"20 seconds",
 				);
 				assert.strictEqual(dropped.method, "okfit/bundleChanged");
+				yield* noChainFailure;
 			}).pipe(Effect.scoped),
 		30_000,
 	);
@@ -847,7 +854,7 @@ describe("following a bundle set's changes", () => {
 		"dropping a reference from a mounted bundle's config changes its lint through the diff and drops no bundle",
 		() =>
 			Effect.gen(function* () {
-				const h = yield* makeSetHarness;
+				const h = yield* harness;
 				yield* h.open(ORDERS);
 				const first = yield* h.drainUntil((p) => referenceCodes(p).includes("reference-not-mounted"), "20 seconds");
 				assert.strictEqual(first.uri, h.uriOf(ORDERS));
@@ -872,6 +879,7 @@ describe("following a bundle set's changes", () => {
 				assert.strictEqual(droppedApi, "no notification");
 				const droppedOkf = yield* Effect.flip(h.nextNotification(bundleChangedFor("dropped", h, "okf"), "500 millis"));
 				assert.strictEqual(droppedOkf, "no notification");
+				yield* noChainFailure;
 			}).pipe(Effect.scoped),
 		30_000,
 	);
@@ -880,9 +888,11 @@ describe("following a bundle set's changes", () => {
 		"a mounted bundle's rejected config publishes bundle-config-invalid and its documents keep their diagnostics",
 		() =>
 			Effect.gen(function* () {
-				const h = yield* makeSetHarness;
+				const h = yield* harness;
 				yield* h.open(ORDERS);
 				yield* h.drainUntil((p) => referenceCodes(p).includes("reference-not-mounted"), "20 seconds");
+				// The first load's notification is consumed, so the one awaited below is the watch's own revalidate.
+				yield* h.loaded("mounts/notes/api");
 				yield* Effect.promise(() => writeFile(join(h.root, API_CONFIG), BROKEN_CONFIG, "utf8"));
 				yield* h.watch(API_CONFIG);
 				const seen: Array<Published> = [];
@@ -897,6 +907,9 @@ describe("following a bundle set's changes", () => {
 				// Give the revalidate the event scheduled time to run, then look at everything that was published meanwhile.
 				yield* Effect.sleep("1 second");
 				seen.push(...(yield* h.drainPublished));
+				// The revalidate the event scheduled ran (the filter below is vacuous without it) and its chain did not die.
+				yield* h.nextNotification(bundleChangedFor("revalidated", h, "mounts/notes/api"), "5 seconds");
+				yield* noChainFailure;
 				// The bundle keeps validating by its last good config: its document is never cleared.
 				assert.deepStrictEqual(
 					seen.filter((p) => p.uri === h.uriOf(ORDERS) && !referenceCodes(p).includes("reference-not-mounted")),
@@ -911,7 +924,7 @@ describe("following a bundle set's changes", () => {
 		() =>
 			Effect.gen(function* () {
 				const INFRA = "mounts/knowledge/infra/decisions/shared.md";
-				const h = yield* makeSetHarness;
+				const h = yield* harness;
 				yield* h.open(INFRA);
 				yield* h.loaded("mounts/knowledge/infra");
 				// An unsaved buffer with a dangling link: only the window's overlay has it, the disk does not.
@@ -923,6 +936,8 @@ describe("following a bundle set's changes", () => {
 				const isBroken = (p: Published) =>
 					p.uri === h.uriOf(INFRA) && p.diagnostics.some((d) => d.code === "broken-links");
 				yield* h.drainUntil(isBroken, "20 seconds");
+				// What is queued so far is not evidence of the revalidate the save below is awaited for.
+				yield* Effect.flip(h.nextNotification(() => false, "1 second"));
 				// The access changes on disk with no watched-file event; the next command resolves the set and sees it.
 				const config = yield* h.read(".config/okfit.toml");
 				yield* Effect.promise(() =>
@@ -941,6 +956,9 @@ describe("following a bundle set's changes", () => {
 				yield* notify(h.client, "textDocument/didSave", { textDocument: { uri: h.uriOf(INFRA) } });
 				yield* Effect.sleep("1 second");
 				const afterwards = yield* h.drainPublished;
+				// A revalidate of the bundle ran after the command (the filter below is vacuous without it) and no chain died.
+				yield* h.nextNotification(bundleChangedFor("revalidated", h, "mounts/knowledge/infra"), "5 seconds");
+				yield* noChainFailure;
 				assert.deepStrictEqual(
 					afterwards.filter((p) => p.uri === h.uriOf(INFRA) && p.diagnostics.length === 0),
 					[],
