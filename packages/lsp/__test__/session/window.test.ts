@@ -1,9 +1,10 @@
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { assert, describe, it } from "@effect/vitest";
 import { OkfitConfig } from "@okfit/core";
 import type { FolderState } from "@okfit/engine";
-import { Deferred, Effect, Fiber, Option } from "effect";
+import { Deferred, Effect, Fiber, Option, Scheduler } from "effect";
+import type { RootOutcome } from "../../src/session/window.js";
 import { makeWindowEngine } from "../../src/session/window.js";
 import { testPlatformOutsideRepository } from "../utils/platform.js";
 import { copyMountedSet } from "../utils/sets.js";
@@ -23,6 +24,17 @@ const resolvedOf = (state: FolderState) => {
 	if (state._tag !== "Resolved") return assert.fail(`expected Resolved, got Failed with ${state.error._tag}`);
 	return state;
 };
+
+/** The reference findings of the fixture's `api` endpoint under its own config's `[references.*]`. */
+const GOOD_REFERENCES = ["reference-missing", "reference-missing", "reference-not-mounted"];
+
+/** The reference finding codes of `endpoints/orders.md` in a validated outcome. */
+const referenceCodes = (outcome: RootOutcome): ReadonlyArray<string> =>
+	outcome._tag === "Validated"
+		? (outcome.current.get("endpoints/orders.md") ?? [])
+				.map((diagnostic) => diagnostic.code)
+				.filter((code) => code.startsWith("reference-"))
+		: [];
 
 describe("WindowEngine", () => {
 	it.effect("a folder whose project config breaks after it resolved stays Resolved, and the file is rejected", () =>
@@ -139,13 +151,19 @@ describe("WindowEngine", () => {
 			const file = join(api, "okfit.toml");
 			const window = yield* makeWindowEngine();
 			yield* window.resolve(root);
-			assert.strictEqual((yield* window.revalidate(api, "full", NOW))._tag, "Validated");
+			const before = yield* window.revalidate(api, "full", NOW);
+			assert.strictEqual(before._tag, "Validated");
 			assert.deepStrictEqual(yield* window.rejections(), []);
+			// What `api`'s own config declares (`[references.*]`) decides these: under defaults they would be undeclared.
+			assert.deepStrictEqual(referenceCodes(before), GOOD_REFERENCES);
 
 			yield* write(file, "[bundle\nname = = 1\n");
 			const changed = yield* window.configChanged([file], []);
 			assert.deepStrictEqual(changed.rejected, [file]);
-			assert.strictEqual((yield* window.revalidate(api, "full", NOW))._tag, "Validated");
+			const after = yield* window.revalidate(api, "full", NOW);
+			assert.strictEqual(after._tag, "Validated");
+			// Still validated by the last good config, not by defaults.
+			assert.deepStrictEqual(referenceCodes(after), GOOD_REFERENCES);
 			const rejections = yield* window.rejections();
 			assert.strictEqual(rejections.length, 1);
 			assert.strictEqual(rejections[0]?.code, "bundle-config-invalid");
@@ -165,6 +183,66 @@ describe("WindowEngine", () => {
 			assert.isTrue(Option.isNone(yield* window.folder(root)));
 			assert.deepStrictEqual(yield* window.revalidate(join(root, "okf"), "full", NOW), { _tag: "Unknown" });
 		}).pipe(Effect.scoped, Effect.provide(platform)),
+	);
+
+	it.effect(
+		"configChanged answers the folders that resolved to a new state, and a vanished file goes down the removed path",
+		() =>
+			Effect.gen(function* () {
+				const { root } = yield* copyMountedSet();
+				const file = join(root, CONFIG);
+				const good = yield* read(file);
+				const window = yield* makeWindowEngine();
+				const first = resolvedOf((yield* window.resolve(root)).state);
+				assert.notStrictEqual(first.resolved.config.lint?.broken_links, "off");
+
+				yield* write(file, `${good}\n[lint]\nbroken_links = "off"\n`);
+				const changed = yield* window.configChanged([file], []);
+				assert.deepStrictEqual([...changed.folders.keys()], [root]);
+				assert.deepStrictEqual(changed.accepted, [file]);
+				assert.deepStrictEqual(changed.rejected, []);
+				const edited = resolvedOf(Option.getOrThrow(Option.fromNullishOr(changed.folders.get(root))));
+				assert.strictEqual(edited.resolved.config.lint?.broken_links, "off");
+				assert.strictEqual(resolvedOf(Option.getOrThrow(yield* window.folder(root))), edited);
+
+				// The same text again moves nothing: no folder resolves to a new state.
+				const same = yield* window.configChanged([file], []);
+				assert.strictEqual(same.folders.size, 0);
+				assert.deepStrictEqual(same.accepted, []);
+
+				// A vanished project config leaves the record: the folder falls back to defaults, with no checkouts.
+				yield* Effect.promise(() => rm(file));
+				const gone = yield* window.configChanged([], [file]);
+				assert.deepStrictEqual([...gone.folders.keys()], [root]);
+				const fallback = resolvedOf(Option.getOrThrow(Option.fromNullishOr(gone.folders.get(root))));
+				assert.isTrue(Option.isNone(fallback.resolved.discovered));
+				assert.notStrictEqual(fallback.resolved.config.lint?.broken_links, "off");
+				assert.deepStrictEqual(fallback.set.checkouts, []);
+				assert.deepStrictEqual(yield* window.rejections(), []);
+			}).pipe(Effect.scoped, Effect.provide(platform)),
+	);
+
+	it.effect("a remove that arrives while a resolve runs waits for it", () =>
+		Effect.gen(function* () {
+			const { root } = yield* copyMountedSet();
+			const gate = yield* gatedPlatform(join(root, CONFIG));
+			yield* Effect.gen(function* () {
+				const window = yield* makeWindowEngine();
+				const resolving = yield* Effect.forkChild(window.resolve(root), { startImmediately: true });
+				yield* Deferred.await(gate.arrived);
+				const removing = yield* Effect.forkChild(window.remove(root), { startImmediately: true });
+				yield* Effect.yieldNow;
+				// Non-vacuity: both are in flight, the resolve held at its config read.
+				assert.isUndefined(resolving.pollUnsafe());
+				assert.isUndefined(removing.pollUnsafe());
+
+				yield* Deferred.succeed(gate.release, undefined);
+				// The resolve answers the state its own event made, whatever follows; it does not die.
+				resolvedOf((yield* Fiber.join(resolving)).state);
+				yield* Fiber.join(removing);
+				assert.isTrue(Option.isNone(yield* window.folder(root)));
+			}).pipe(Effect.provide(gate.platform), Effect.provideService(Scheduler.MaxOpsBeforeYield, 1));
+		}).pipe(Effect.scoped),
 	);
 
 	it.effect("a resolve interrupted while it runs still leaves the folder resolved", () =>

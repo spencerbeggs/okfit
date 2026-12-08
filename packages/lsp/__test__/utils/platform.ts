@@ -104,6 +104,8 @@ const gitOutsideRepositoryTest = Git.layerTest({
  * As {@link testPlatform}, but `repoRoot` fails `NotARepositoryError` instead of dying unstubbed: the shape of a
  * bundle outside any git work tree, so a full-tier validation that reaches the git-derived provenance lint (a concept
  * with `generated` and no recorded digest) finds nothing to derive, as it does in a temp directory.
+ *
+ * @public
  */
 export const testPlatformOutsideRepository = (): Layer.Layer<SessionRegistryServices> =>
 	Layer.mergeAll(testEnv(), gitOutsideRepositoryTest, gitHistoryTest);

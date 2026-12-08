@@ -16,7 +16,7 @@ import type {
 import { makeEngine } from "@okfit/engine";
 import type { ConceptSignal } from "@okfit/profiles";
 import type { PlatformError, Scope } from "effect";
-import { DateTime, Effect, Option, Path } from "effect";
+import { DateTime, Effect, Option, Path, Semaphore } from "effect";
 
 /**
  * One bundle root's view of the window engine: the editor buffers that shadow its files and what its last validation
@@ -84,26 +84,34 @@ export type RootOutcome =
  * The engine of one editor window: every workspace folder, every bundle root they reach and every open buffer, over one
  * {@link Engine}. It adds no span of its own: `Engine.dispatch` covers a validation, and a buffer edit opens none.
  *
+ * @remarks
+ * `resolve`, `remove` and `configChanged` are the window's folder operations. They take one turn at a time, each for its
+ * whole body (the event and the reads that answer it), so another operation of the window never commits between the two,
+ * and none is interrupted part-way, the wait for its turn included. `revalidate`, the session's members, `folder` and
+ * `rejections` take no turn.
+ *
  * @internal
  */
 export interface WindowEngine {
 	/**
 	 * Adds or re-resolves a workspace folder from disk in one event that validates nothing, and answers what the folder
-	 * resolved to with the config files that event accepted and rejected. Never interrupted part-way: an interrupt that
-	 * arrives while it runs waits for it to finish.
+	 * resolved to with the config files that event accepted and rejected. `state` is the one this event resolved the folder
+	 * to, else the one it kept; a `remove` of the window waits its turn, so it cannot drop the folder in between. Never
+	 * interrupted part-way: an interrupt that arrives while it waits or runs waits for it to finish.
 	 */
 	readonly resolve: (folder: string) => Effect.Effect<{
 		readonly state: FolderState;
 		readonly accepted: ReadonlyArray<string>;
 		readonly rejected: ReadonlyArray<string>;
 	}>;
-	/** Drops a workspace folder and, with it, the bundle roots no other folder reaches. Never interrupted part-way. */
+	/** Drops a workspace folder and, with it, the bundle roots no other folder reaches. Takes its turn after a running folder operation; never interrupted part-way. */
 	readonly remove: (folder: string) => Effect.Effect<void>;
 	/** What a workspace folder resolves to now; `None` for a folder the engine does not know. */
 	readonly folder: (folder: string) => Effect.Effect<Option.Option<FolderState>>;
 	/**
 	 * Config files changed or vanished on disk: one event, validating nothing; answers the folders that resolved to a new
-	 * state and the config files it accepted and rejected. Never interrupted part-way.
+	 * state and the config files it accepted and rejected. Takes its turn after a running folder operation; never
+	 * interrupted part-way.
 	 */
 	readonly configChanged: (
 		changed: ReadonlyArray<string>,
@@ -163,12 +171,28 @@ export const makeWindowEngine = (): Effect.Effect<WindowEngine, never, EngineFol
 			...(version === undefined ? {} : { version }),
 		});
 
+		/**
+		 * Held by `resolve`, `remove` and `configChanged` for the whole of their body, so no other folder operation of this
+		 * window commits between a folder event and the reads that answer it. It is taken before the engine's own queue and
+		 * nothing that holds the queue takes it, so the two cannot wait on each other. `revalidate`, the session's members
+		 * and `rejections` never take it.
+		 */
+		const folderTurn = yield* Semaphore.make(1);
+		/** One folder operation: one turn at a time, and never interrupted part-way, the wait for the turn included. */
+		const exclusive = <A>(body: Effect.Effect<A>): Effect.Effect<A> =>
+			Effect.uninterruptible(folderTurn.withPermit(body));
+
 		const resolve: WindowEngine["resolve"] = (folder) =>
-			Effect.uninterruptible(
+			exclusive(
 				Effect.gen(function* () {
+					const key = path.resolve(folder);
 					const outcome = yield* commit([{ _tag: "FolderAdded", folder: inputOf(folder) }]);
-					const state = Option.getOrUndefined(yield* engine.folder(folder));
-					if (state === undefined) return yield* Effect.die(new Error("the engine holds no state for the folder"));
+					// The state this event resolved the folder to, else the one it kept.
+					const state = outcome.folders.get(key) ?? Option.getOrUndefined(yield* engine.folder(folder));
+					// Under the folder turn no remove can commit between the event and this read: the engine holding no state is a bug.
+					if (state === undefined) {
+						return yield* Effect.die(new Error("the engine holds no state for a folder this window just resolved"));
+					}
 					return { state, accepted: outcome.accepted, rejected: outcome.rejected };
 				}),
 			);
@@ -188,10 +212,10 @@ export const makeWindowEngine = (): Effect.Effect<WindowEngine, never, EngineFol
 
 		return {
 			resolve,
-			remove: (folder) => Effect.uninterruptible(Effect.asVoid(commit([{ _tag: "FolderRemoved", folder }]))),
+			remove: (folder) => exclusive(Effect.asVoid(commit([{ _tag: "FolderRemoved", folder }]))),
 			folder: (folder) => engine.folder(folder),
 			configChanged: (changed, removed) =>
-				Effect.uninterruptible(
+				exclusive(
 					Effect.gen(function* () {
 						const outcome = yield* commit([
 							...changed.map((file) => ({ _tag: "ConfigChanged", path: file }) as const),
