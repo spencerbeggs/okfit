@@ -7,7 +7,7 @@ resource: ../../packages/engine/src/telemetry.ts
 status: draft
 generated:
   by: okfit/claude-code
-  at: 2026-12-08T16:55:04Z
+  at: 2026-12-08T19:31:11Z
 tags:
   - observability
 sources:
@@ -52,7 +52,7 @@ sources:
     title: The decodeConfig span test
 x-okfit-integrity:
   generated:
-    body: a0a327b1418bd5fb
+    body: 1bbc5416dcf11cbb
   verified:
     by: human:spencer
     at: 2026-12-07T19:19:28Z
@@ -107,7 +107,7 @@ The redaction rewrites causes, not the text of a log line: an error message that
 
 **Logs.** With `OTEL_LOGS_EXPORTER=otlp`, okfit's own log lines are exported, and some of them name paths. The OTLP logger gets the redacted cause of a logged failure. In the CLI that is the kit's `CliRuntime.main`: it hands the exporter's loggers the plain failure report of the redacted cause, with no span trail, in place of the report its own stderr prints. No okfit test exports the CLI's logs, so neither that report's text nor the claim that the CLI's stderr is unchanged by export is pinned here; the CLI suite pins only that its stderr still names the config file the redaction keeps out of spans.[^cli-e2e] A log line's own message is not rewritten, so a line that puts an error's message in its text still exports it. The language server's warnings name bundle roots and workspace folders. The MCP server's error line the probe produced named a config path. A probe saw each of these arrive at a loopback collector as a log record. The language-server suite pins that the startup line arrives as a log record while stdout stays frames; on stderr that line prints the same with the server's logger beneath the exporter or without it, so the suite does not tell the two apart.[^lsp-e2e]
 
-Effect's default logger set includes a tracer logger, which turns a log line written inside a live span into a span event carrying the message. The CLI and the MCP server run on that default set. The language server hands its own logger to `ProcessTelemetry.make` as `loggers`, which installs it beneath its exporter, so its set is that logger and the OTLP one, with no tracer logger, and a test holds that set. The redaction wraps only the loggers its layer adds, so the server's logger is in the set as it was handed over and its stderr line keeps the full cause; the test holds that too.[^lsp-logger] In the probes no log line was written inside a live span, so none became a span event.
+Effect's default logger set includes a tracer logger, which turns a log line written inside a live span into a span event carrying the message. The CLI and the MCP server run on that default set. The language server hands its own logger to `ProcessTelemetry.make` as `loggers`, which installs it beneath its exporter, so its set is that logger and the OTLP one, with no tracer logger, and a test holds that set. The redaction wraps only the loggers its layer adds, so the server's logger is in the set as it was handed over and its stderr line keeps the full cause; the test holds that too.[^lsp-logger] In the probes no log line was written inside a live span, so none became a span event. The kit's `TelemetryRedaction.layer` covers that event: when a cause is logged inside a span, the tracer logger prints it into the event's `effect.cause` attribute, and the layer's tracer exports that attribute redacted, taking the printed cause's first word as the error's name. A logger of your own that writes a cause under another attribute is not covered. This is the kit's behaviour, and no okfit test pins it.
 
 **Attributes.** The values of okfit's own attributes are counts, ids and the bundle name. `okfit.bundle.name` is the bundle's declared name, or the bundle directory's basename when the project's own bundle declares none, so a directory name can identify a project. On runs that succeed, the MCP suite asserts no document text and no project path appears on okfit's own spans or core's request spans, status and events included, and the language-server suite asserts no document text, document URI, workspace folder name or path appears on okfit's own spans, status and events included.[^mcp-e2e][^lsp-e2e] The tool-argument check is on core's request-span keys, which the MCP suite holds to an allowlist. The CLI has no such test, and apart from the bundle name, config text and environment values are kept off attributes by construction only.
 
