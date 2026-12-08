@@ -8,7 +8,7 @@ tags:
 status: draft
 generated:
   by: okfit/claude-code
-  at: 2026-12-05T05:14:00Z
+  at: 2026-12-08T07:42:29Z
 sources:
   - resource: ../../packages/lsp/src/session/registry.ts
     title: The registry of sessions keyed by bundle root, the set resolution and the access it holds.
@@ -20,7 +20,7 @@ sources:
     title: The publisher, the set report and the refused-checkout finding.
 x-okfit-integrity:
   generated:
-    body: 89708600f9d2e14b
+    body: 345391d7351cbc6d
 ---
 
 # The language server serves every present bundle, one bundle per document, chosen by path
@@ -44,8 +44,9 @@ bundles, so at most one root does). A path in no bundle is answered as outside, 
 guessed. Concept ids stay bundle-relative, so there are no qualified ids.
 
 **The set is resolved at the moments it can have changed.** On open, save, a watched
-file change, a full revalidate and a command the folder's set is resolved again, and
-sessions are rebuilt or released to match. An edit revalidate (every keystroke) does not
+file change, a full revalidate and a command the folder's set is resolved again; a root
+whose entry changed gets a fresh handle and a full revalidate, and a root the set no
+longer serves is released. An edit revalidate (every keystroke) does not
 resolve: it reuses the reference context the last full revalidate built, so typing never
 reloads the set.
 

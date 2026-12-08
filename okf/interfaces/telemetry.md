@@ -7,7 +7,7 @@ resource: ../../packages/engine/src/telemetry.ts
 status: draft
 generated:
   by: okfit/claude-code
-  at: 2026-12-08T07:15:01Z
+  at: 2026-12-08T07:42:29Z
 tags:
   - observability
 sources:
@@ -52,7 +52,7 @@ sources:
     title: The decodeConfig span test
 x-okfit-integrity:
   generated:
-    body: 2b64b645047512d6
+    body: 27af4215644fe03a
   verified:
     by: human:spencer
     at: 2026-12-07T19:19:28Z
@@ -135,7 +135,7 @@ The attribute keys on okfit's own spans match `^okfit(\.[a-z][a-z0-9_]*)+$`, for
 
 The CLI's trace has one root, `effected.cli_kit.CliRuntime.main`, which the kit's `CliRuntime.main` opens around the whole run, and `Okfit.run` is its child. The kit's span name is not an okfit name and the span-name rule does not apply to it.[^cli-e2e]
 
-`error.type` is set on that root span only, by the kit. A run that fails records it, and a run that exits `1` on findings records none and sets no error status, as does a bare `--help`; the CLI suite pins `ConfigMalformedError` for a malformed config, and that `Okfit.run` sets none of its own.[^cli-e2e] Its value is the error's tag, else its constructor's name (`Object` for a plain object), and `_OTHER` only for a value that is not an object, never a message. That order is the kit's own code; the CLI suite pins the tag case alone.
+`error.type` is set on that root span only, by the kit. A run that fails records it, and a run that exits `1` on findings records none and sets no error status, as does a bare `--help`; the CLI suite pins `ConfigMalformedError` for a malformed config, and that `Okfit.run` sets none of its own.[^cli-e2e] Its value is the error's tag, else its constructor's name (`Object` for a plain object), and `_OTHER` when there is no usable name, never a message. That order is the kit's own code; the CLI suite pins the tag case alone.
 
 **The engine's spans.** The engine's step queue and config decoding emit these. Each key matches the attribute rule above, and each value is a count, a tier or a role: the engine records no path, text or name.[^engine-spans-test][^engine-decode-test]
 
@@ -147,9 +147,9 @@ The CLI's trace has one root, `effected.cli_kit.CliRuntime.main`, which the kit'
 
 A buffer edit (a document-only event that validates nothing) opens no span, and adds no attribute to the span its caller has open, so a keystroke adds no root.[^engine-spans-test] Each config file the engine reads opens one kit span, `effected.files.AtomicFile.readFileStringOption`, with no attributes, under the `Engine.dispatch` that resolved the folder. The language-server suite pins it, and a trace of the MCP server's `validate_bundle` shows it too; the CLI's run in its test sandbox reads no config file, so its trace has none.[^lsp-e2e]
 
-`okfit validate` and the MCP server's `validate_bundle` run on the engine. In the CLI the chain is `Okfit.run` > `Engine.dispatch` > `Engine.bundleStep` > `Validate.run`, with no `Validate.runSet` span on that path.[^cli-e2e] In `validate_bundle`, `Validate.run`'s ancestors are exactly `Engine.bundleStep`, `Engine.dispatch` and `tools/call validate_bundle`, and the server builds one engine per call.[^mcp-e2e] The other CLI commands, the other MCP tools and the two MCP resources do not run on the engine yet (an engine built per call holds nothing between calls), so they emit none of these. At boot the MCP server's roots are `Bundle.load`, `BundleSet.resolve`, `ProjectConfig.resolve` and core's two `list_changed` notices, and none is an engine span.[^mcp-e2e]
+`okfit validate` and the MCP server's `validate_bundle` run on the engine. In the CLI the chain is `Okfit.run` > `Engine.dispatch` > `Engine.bundleStep` > `Validate.run`, with no `Validate.runSet` span on that path.[^cli-e2e] In `validate_bundle`, `Validate.run`'s ancestors are exactly `Engine.bundleStep`, `Engine.dispatch` and `tools/call validate_bundle`.[^mcp-e2e] The tool is written to build one engine per call; no test asserts that. The other CLI commands, the other MCP tools and the two MCP resources do not run on the engine yet (an engine built per call holds nothing between calls), so they emit none of these. At boot the MCP server's roots are `Bundle.load`, `BundleSet.resolve`, `ProjectConfig.resolve` and core's two `list_changed` notices, and none is an engine span.[^mcp-e2e]
 
-In the language server every root is an `Engine.dispatch`, and no span names the whole session. One `didOpen` and one `didChange` export exactly four, in the order they start: the folder resolution on `didOpen` (it reads the config files); the folder resolution at the start of the `didOpen` full revalidate (the config is already on record); that full revalidate's step; and the `didChange` edit revalidate's step. `Validate.run` sits under `Engine.bundleStep` under `Engine.dispatch`, and `BundleSet.resolve` appears only under an `Engine.dispatch`.[^lsp-e2e] An engine's steps run under the dispatch that asked for them, never under the span the engine was built in.[^engine-spans-test]
+In the language server every root is an `Engine.dispatch`, and no span names the whole session. One `didOpen` and one `didChange` export exactly four, in the order they start: the folder resolution on `didOpen` (it reads the config files); the folder resolution at the start of the `didOpen` full revalidate; that full revalidate's step; and the `didChange` edit revalidate's step. `Validate.run` sits under `Engine.bundleStep` under `Engine.dispatch`, and `BundleSet.resolve` appears only under an `Engine.dispatch`.[^lsp-e2e] An engine's steps run under the dispatch that asked for them, never under the span the engine was built in.[^engine-spans-test]
 
 Individual span names and attributes are not a contract and may change between releases. The naming rule and the attribute rule are.
 

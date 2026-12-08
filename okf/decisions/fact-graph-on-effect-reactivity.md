@@ -27,11 +27,11 @@ sources:
     title: The later port of the fact graph into the effected kit.
 generated:
   by: okfit/claude-code
-  at: 2026-12-08T06:43:14Z
+  at: 2026-12-08T07:42:29Z
 status: stable
 x-okfit-integrity:
   generated:
-    body: 9e934654ed0eaedc
+    body: eb01fb039ae270aa
   verified:
     by: human:spencer
     at: 2026-12-07T19:19:30Z
@@ -61,8 +61,8 @@ unstable surface spread through the engine.
 named sources, facts computed from them, families of facts keyed by a string,
 commits that set sources, a run log of what was computed, and a snapshot. Effect's
 `Atom` and `AtomRegistry` sit behind that contract and nothing else sees them.
-The module is internal: `src/index.ts` exports nothing from it, and no engine
-code uses it yet. It moves to the kit later (spencerbeggs/okfit#611, upstream
+The module is internal: `src/index.ts` exports nothing from it, and only the
+engine in `src/engine/` uses it. It moves to the kit later (spencerbeggs/okfit#611, upstream
 spencerbeggs/effected#1586). The parent ticket is spencerbeggs/okfit#594, under
 the epic spencerbeggs/okfit#591.
 

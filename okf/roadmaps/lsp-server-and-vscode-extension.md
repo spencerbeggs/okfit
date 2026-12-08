@@ -33,7 +33,7 @@ sources:
     resource: https://github.com/redhat-developer/yaml-language-server
 generated:
   by: okfit/claude-code
-  at: 2026-10-11T20:51:30Z
+  at: 2026-12-08T07:42:29Z
 verified:
   - by: human:spencer
     at: 2026-09-22T20:19:51Z
@@ -45,7 +45,7 @@ verified:
     at: 2026-11-24T22:21:07Z
 x-okfit-integrity:
   generated:
-    body: e3a689690d4a03e9
+    body: 09de63fc1937b3a8
   verified:
     by: human:spencer
     at: 2026-11-24T22:21:07Z
@@ -96,7 +96,9 @@ server owns the debounce), including files not open; an
 `ExternalReferences` reachability service,
 no-op at first; and unsaved-document inputs for `okfit validate` and the
 MCP `validate_bundle` tool, so the CLI and MCP keep parity with the
-editor.
+editor. The `BundleSession` adapter was later removed: the language server runs
+one engine per window on the engine's public surface, and `okfit validate` and
+the MCP `validate_bundle` tool run on the same engine.
 
 Agents are the first consumer. Claude Code pushes a registered server's
 diagnostics into the model's context after each edit and exposes hover,
@@ -114,7 +116,7 @@ item rather than a status-bar error count that would duplicate the
 Problems counter, inlay hints from the server rather than client-side
 decorations, no notifications for routine feedback, theme colours and
 codicons only[^vscode-ux-guidelines]. It supports multi-root workspaces:
-one language client per window, one bundle session per resolved bundle
+one language client per window, one session handle per resolved bundle
 root shared across every workspace folder that resolves to it, config
 discovered per folder, folders added and removed through the LSP
 workspace-folders notifications, and a resource-scoped server-path
@@ -150,7 +152,8 @@ repository's own bundle.
    diagnostic without a range maps to the concept's frontmatter block
    rather than line zero, and the unsaved-document inputs for CLI and
    MCP. Releases engine, cli, mcp. Remaining: nothing (released
-   2026-09-22 in engine 0.7.5, cli 0.6.5, mcp 0.5.2).
+   2026-09-22 in engine 0.7.5, cli 0.6.5, mcp 0.5.2). `BundleSession` was
+   removed when the front ends moved onto the engine.
 3. **Server, diagnostics only.** `packages/lsp` with the transport
    seam, the reference implementation, document sync, push diagnostics,
    a test that nothing under `src/` writes to stdout (Claude Code counts
@@ -198,7 +201,10 @@ repository's own bundle.
    commits `6b4ac1d`, `78bf22e`, `f4f6494`, `bee2f21`, `225c942`,
    `37117e0`, `f227b7e`, `288dc1f`, `fa24671`, `10ac546`, `9d1f4e5`,
    `eff1e78`, `5168176`. Remaining: the Claude Code dogfood check and
-   the release.
+   the release. A later change replaced the rebuild: a config edit that does
+   not load keeps the last good config serving documents, and a root's handle
+   is replaced in place when its entry changes -- see [The language server
+   keeps serving from the last good config](../decisions/lsp-keeps-last-good-config.md).
 5. **Actions.** Code actions for status (draft, stable, deprecated) and
    for marking verified by the configured human actor, computed as text
    edits over the verify splice helpers so a file is never

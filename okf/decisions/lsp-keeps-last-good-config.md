@@ -1,0 +1,112 @@
+---
+type: Decision
+title: The language server keeps serving from the last good config, and the CLI and the MCP server fail on a config that does not load
+description: "A config edit that does not load no longer clears the language server's diagnostics: the last good config keeps serving every document and the rejection is one diagnostic on the config file, cleared when the file is fixed. okfit validate and the MCP validate_bundle tool still fail on the same text with the same typed error, because a run has no earlier config to serve from and an agent cannot see a diagnostic on a file."
+tags:
+  - architecture
+  - dx
+status: draft
+generated:
+  by: okfit/claude-code
+  at: 2026-12-08T07:42:29Z
+sources:
+  - resource: ../../packages/lsp/src/session/window.ts
+    title: The window engine, one Engine over every workspace folder, and its rejections.
+  - resource: ../../packages/lsp/src/session/registry.ts
+    title: The registry, bookkeeping over the window; a handle is replaced in place when its entry changes.
+  - resource: ../../packages/lsp/src/features/setReport.ts
+    title: Where a rejection is published.
+  - resource: ../../packages/engine/src/engine/configFiles.ts
+    title: The commit rule, a config file accepted whole or rejected whole.
+  - resource: ../../packages/cli/src/commands/validate.ts
+    title: validate builds one engine per run.
+  - resource: ../../packages/mcp/src/tools/validateBundle.ts
+    title: validate_bundle builds one engine per call.
+x-okfit-integrity:
+  generated:
+    body: f5c7cbc569c617e2
+---
+
+# The language server keeps serving from the last good config, and the CLI and the MCP server fail on a config that does not load
+
+## Context
+
+When a config file changed to text that did not load, the language server disposed the
+session of every bundle root that folder served and built a fresh one. The fresh build
+failed, so the diagnostics the roots had published were cleared and nothing was served
+until the file was fixed. The author saw an editor with no findings at the moment the
+config was broken.
+
+`okfit validate`, the MCP `validate_bundle` tool and the language server now run on one
+engine ([Engine](../modules/engine.md)). The engine accepts a config file whole or
+rejects it whole, and a rejected edit leaves the last good value on record. The three
+front ends do not all treat a rejected edit the same way.
+
+## Decision
+
+**The language server keeps serving from the last good config.** One engine serves the
+whole window. A config edit that fails to load (a syntax error, a value the schema
+refuses, or text whose bundle set cannot exist) is a rejection on the engine's record.
+The folder keeps its last good set, every document keeps its diagnostics, and the
+rejection is one diagnostic on the config file: `config-invalid` for a project or local
+file, `bundle-config-invalid` for a mounted bundle's own config. It sits on the file's
+own path when that is under the workspace folder, otherwise on the consumer's config at
+the file start, and it clears once when the file is fixed. A root's handle is replaced in
+place when its entry changes; `onDispose` runs only when a root stops being served, so a
+config edit never publishes `[]` for a root. `okfit/bundleChanged` reports `revalidated`
+for a config change and `dropped` only for a root that stops being served.
+
+**A folder that was never good fails.** With no last good config there is nothing to
+serve from. The folder is `Failed`, serves no bundle and shows one `config-invalid` on its
+config file, at the file start when the failure is a set that cannot exist, such as a
+nested bundle or a name clash.
+
+**The CLI and the MCP server fail as before.** `okfit validate` builds one engine per run,
+and `validate_bundle` builds one per call. Neither engine has an earlier good state, so a
+project or local config file that is rejected fails the run with the same typed error and
+the same exit code as before; a mounted bundle's rejected config makes that bundle
+`invalid`. Two reasons:
+
+- An agent cannot see a diagnostic on a config file. It reads a tool result. A report
+  built from the last good config, with the rejection placed on a file the agent is not
+  looking at, reads as a clean run over a config that no longer says what it was run with.
+- `validate_bundle` must equal `okfit validate` for the same tree (the MCP suite pins the
+  two reports together). A call that served a last good config would answer differently
+  from the CLI on the same text.
+
+**One engine per MCP call.** The server builds an engine for each `validate_bundle` call
+rather than one for the server, so it holds no last good value. The two resources and
+every other tool keep resolving the set and loading the bundle themselves, and stay off
+the engine until an engine outlives a call.
+
+## Alternatives rejected
+
+- **Dispose and rebuild** (the earlier behaviour). It cleared a root's diagnostics for as
+  long as the config was broken, and it carried the open buffers across a swap of the
+  session. The swap-then-dispose gap that left is recorded in [Two narrow interrupt
+  windows in the LSP session registry](../limitations/lsp-registry-interrupt-windows.md).
+- **Serving the last good config to agents.** An engine that outlives a call could hold
+  one for the MCP server. It would answer a tool call from a config the file on disk no
+  longer holds, and the agent could not tell.
+
+## Consequences
+
+- A folder that uses the last good config is not the same as a healthy one: the
+  config file carries an error until it is fixed, and a fix that loads clears it.
+- A mounted bundle's own config that is rejected while the consumer's config loads is
+  published as `bundle-config-invalid` on that file, and the bundle keeps validating by its
+  last good config.
+- When two workspace folders share one config file and an edit is usable by one folder and
+  not the other, the folder that can use the new text serves from it while the file is
+  still recorded as rejected.
+- The MCP server holds no last good config. A server-wide engine would give it one, and
+  this Decision does not build it.
+- When the folder's config cannot be read at all (a `PlatformError`, for example permission
+  denied), `validate_bundle` refuses with one line, the config hint and no suggested tool.
+- A malformed TOML config's message now ends with the parser's code and position, in the
+  CLI's stderr and JSON error envelope and in the engine's `ConfigMalformedError`.
+
+See [LSP](../modules/lsp.md) for what the server publishes, [MCP](../modules/mcp.md) and
+[CLI](../modules/cli.md) for how each runs `validate`, and [The language server serves every
+present bundle, one bundle per document, chosen by path](lsp-one-bundle-per-document.md)
+for the set the window resolves.

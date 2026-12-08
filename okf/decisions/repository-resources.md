@@ -13,11 +13,11 @@ sources:
     title: The git-backed lints that judge only a located file.
 generated:
   by: okfit/claude-code
-  at: 2026-11-29T06:13:47Z
+  at: 2026-12-08T07:42:29Z
 status: stable
 x-okfit-integrity:
   generated:
-    body: ac9284b5e0dfeef7
+    body: 281efd4577c9269f
   verified:
     by: human:spencer
     at: 2026-11-30T20:00:57Z
@@ -96,7 +96,7 @@ lint](untracked-resources.md)) judge only a file that was located inside
 the project. The Surface glob check reports the new code for a glob whose
 literal prefix is outside the project. Every front end passes the project root
 it resolved to the engine (`RunOptions.projectRoot`,
-`BundleSessionOptions.projectRoot`); both are required, so a caller cannot
+`BundleInputs.projectRoot`); both are required, so a caller cannot
 forget it.
 
 ## Alternatives rejected
