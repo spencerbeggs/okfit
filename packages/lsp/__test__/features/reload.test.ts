@@ -893,6 +893,9 @@ describe("following a bundle set's changes", () => {
 				yield* h.drainUntil((p) => referenceCodes(p).includes("reference-not-mounted"), "20 seconds");
 				// The first load's notification is consumed, so the one awaited below is the watch's own revalidate.
 				yield* h.loaded("mounts/notes/api");
+				// What is queued so far is not evidence of the revalidate the watch below is awaited for: drain it, so only
+				// the watch's own revalidate can satisfy the `revalidated` assertion further down.
+				yield* Effect.flip(h.nextNotification(() => false, "1 second"));
 				yield* Effect.promise(() => writeFile(join(h.root, API_CONFIG), BROKEN_CONFIG, "utf8"));
 				yield* h.watch(API_CONFIG);
 				const seen: Array<Published> = [];

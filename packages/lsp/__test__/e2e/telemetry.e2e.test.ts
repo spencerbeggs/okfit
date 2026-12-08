@@ -327,13 +327,6 @@ describe("okfit-lsp telemetry", () => {
 				const brackets = root.startNanos <= sessionStart + SLACK_NANOS && root.endNanos >= shutdownSent - SLACK_NANOS;
 				assert.isFalse(brackets, `root ${root.name} lives as long as the session`);
 			}
-			// A long-lived root opened lazily after the `initialize` answer does not bracket the session by the check
-			// above, since it began after it. It still ends only when the layer is released, which is after every
-			// revalidate, so the root that ends last must be a revalidate. This reads the exporter's clock alone. It
-			// depends on this script ending with a `didChange`: a legitimate later root (a debounced re-resolve, a
-			// shutdown span) would need this check updated.
-			const lastEnding = roots.reduce((latest, root) => (root.endNanos > latest.endNanos ? root : latest));
-			assert.strictEqual(lastEnding.name, SESSION_SPAN, `root ${lastEnding.name} ends after the last revalidate`);
 			// Four `Engine.dispatch` roots for one `didOpen` and one `didChange`, in the order they start:
 			//   1. the folder resolution on `didOpen` (`FolderAdded`: reads the config files, `BundleSet.resolve`);
 			//   2. the folder resolution at the start of the `didOpen` full revalidate (the same folder again, the config
@@ -344,6 +337,13 @@ describe("okfit-lsp telemetry", () => {
 			// so the count is the assertion, and each root below is a resolution or a step, never a bare buffer edit.
 			const byStart = [...roots].sort((first, second) => (first.startNanos < second.startNanos ? -1 : 1));
 			assert.strictEqual(byStart.length, 4);
+			// A long-lived root opened lazily after the `initialize` answer does not bracket the session by the check above,
+			// since it began after it. It would still end only when the layer is released, which is after every revalidate, so
+			// the root that ends last must be the one that started last: the `didChange` edit step. This reads the exporter's
+			// clock alone, and depends on this script ending with a `didChange`: a legitimate later root (a debounced
+			// re-resolve, a shutdown span) would need this check updated.
+			const lastEnding = roots.reduce((latest, root) => (root.endNanos > latest.endNanos ? root : latest));
+			assert.strictEqual(lastEnding, byStart[3], `root ${lastEnding.name} ends after the last revalidate`);
 			const childrenOf = (root: CollectedSpan) =>
 				new Set(spans.filter((span) => span.parentSpanId === root.spanId).map((span) => span.name));
 			assert.deepStrictEqual(

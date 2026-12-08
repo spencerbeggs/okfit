@@ -8,7 +8,7 @@ import type { RootOutcome } from "../../src/session/window.js";
 import { makeWindowEngine } from "../../src/session/window.js";
 import { testPlatformOutsideRepository } from "../utils/platform.js";
 import { copyMountedSet } from "../utils/sets.js";
-import { NOW, gatedPlatform } from "../utils/windowEngine.js";
+import { NOW, gatedPlatform, validatedOf } from "../utils/windowEngine.js";
 
 const platform = testPlatformOutsideRepository();
 
@@ -141,6 +141,92 @@ describe("WindowEngine", () => {
 			assert.deepStrictEqual([...closed.changed.keys()], ["metrics/churn.md"]);
 			// The buffer is gone, so the file on disk (with its broken link) is read again.
 			assert.isTrue(closed.changed.get("metrics/churn.md")?.some((diagnostic) => diagnostic.code === "broken-links"));
+		}).pipe(Effect.scoped, Effect.provide(platform)),
+	);
+
+	it.effect("a root that vanished from disk after it was validated answers Failed and keeps its last result", () =>
+		Effect.gen(function* () {
+			const { root } = yield* copyMountedSet();
+			const okf = join(root, "okf");
+			const window = yield* makeWindowEngine();
+			yield* window.resolve(root);
+			const session = window.session(okf, OkfitConfig.DEFAULTS);
+			const validated = validatedOf(yield* window.revalidate(okf, "full", NOW));
+
+			yield* Effect.promise(() => rm(okf, { recursive: true }));
+			const failed = yield* window.revalidate(okf, "full", NOW);
+			assert.strictEqual(failed._tag, "Failed");
+			if (failed._tag !== "Failed") return;
+			assert.strictEqual(failed.error._tag, "BundleRootNotFoundError");
+			// A validation that could not finish leaves the last good one as it was.
+			assert.strictEqual(Option.getOrThrow(yield* session.bundle()), validated.bundle);
+			assert.isTrue(Option.isSome(yield* session.graph()));
+			assert.isTrue(Option.isSome(yield* session.signals()));
+		}).pipe(Effect.scoped, Effect.provide(platform)),
+	);
+
+	it.effect("graph() and signals() are None before a validation, and answer the last one after it", () =>
+		Effect.gen(function* () {
+			const { root } = yield* copyMountedSet();
+			const okf = join(root, "okf");
+			const window = yield* makeWindowEngine();
+			yield* window.resolve(root);
+			const session = window.session(okf, OkfitConfig.DEFAULTS);
+			// Resolving the folder validates nothing: there is no bundle yet, so nothing to read a graph or signals from.
+			assert.isTrue(Option.isNone(yield* session.bundle()));
+			assert.isTrue(Option.isNone(yield* session.graph()));
+			assert.isTrue(Option.isNone(yield* session.signals()));
+
+			validatedOf(yield* window.revalidate(okf, "full", NOW));
+			assert.isTrue(Option.isSome(yield* session.graph()));
+			const signals = Option.getOrThrow(yield* session.signals());
+			// Keyed by concept id, and one per concept the bundle loaded.
+			assert.isDefined(signals.get("metrics/churn"));
+			assert.isDefined(signals.get("metrics/revenue"));
+			assert.isUndefined(signals.get("metrics/does-not-exist"));
+		}).pipe(Effect.scoped, Effect.provide(platform)),
+	);
+
+	it.effect("a held root that is absent on disk answers Unknown, and has no session state or migration plan", () =>
+		Effect.gen(function* () {
+			const { root } = yield* copyMountedSet();
+			// `ghost` is declared by the `knowledge` checkout and not there on disk: the folder resolves, the bundle is absent.
+			const ghost = join(root, "mounts/knowledge/ghost");
+			const window = yield* makeWindowEngine();
+			resolvedOf((yield* window.resolve(root)).state);
+			assert.deepStrictEqual(yield* window.revalidate(ghost, "full", NOW), { _tag: "Unknown" });
+			const session = window.session(ghost, OkfitConfig.DEFAULTS);
+			assert.isTrue(Option.isNone(yield* session.bundle()));
+			assert.isTrue(Option.isNone(yield* session.graph()));
+			assert.isTrue(Option.isNone(yield* session.signals()));
+			assert.isTrue(Option.isNone(yield* session.planMigration({ now: NOW })));
+		}).pipe(Effect.scoped, Effect.provide(platform)),
+	);
+
+	it.effect("planMigration plans over the open buffers, and answers None for a bundle that reads as 0.3", () =>
+		Effect.gen(function* () {
+			const { root } = yield* copyMountedSet();
+			const okf = join(root, "okf");
+			const index = join(okf, "index.md");
+			const window = yield* makeWindowEngine();
+			yield* window.resolve(root);
+			const session = window.session(okf, OkfitConfig.DEFAULTS);
+
+			// The fixture declares no `okf_version`, so it reads as older than 0.3 and has fixes to plan. Nothing is written.
+			const before = yield* read(index);
+			const plan = Option.getOrThrow(yield* session.planMigration({ now: NOW }));
+			assert.isTrue(plan.edits.some((edit) => edit.fixes.includes("okf-version")));
+			assert.strictEqual(yield* read(index), before);
+			// `only` narrows the plan to one kind of fix.
+			const only = Option.getOrThrow(yield* session.planMigration({ now: NOW, only: ["okf-version"] }));
+			assert.isTrue(only.edits.every((edit) => edit.fixes.every((fix) => fix === "okf-version")));
+
+			// The plan reads the open buffer, not the file: a buffer that declares 0.3 makes the bundle current.
+			yield* session.open(index, `---\nokf_version: "0.3"\n---\n\n${before}`, 1);
+			assert.isTrue(Option.isNone(yield* session.planMigration({ now: NOW })));
+			// And closing it reads the file on disk again.
+			yield* session.close(index);
+			assert.isTrue(Option.isSome(yield* session.planMigration({ now: NOW })));
 		}).pipe(Effect.scoped, Effect.provide(platform)),
 	);
 

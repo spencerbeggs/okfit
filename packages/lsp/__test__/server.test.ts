@@ -1,3 +1,5 @@
+import { chmodSync, mkdirSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { assert, describe, it } from "@effect/vitest";
 import { Effect, Fiber } from "effect";
 import { makeServeHarness, notify, request } from "./utils/harness.js";
@@ -500,5 +502,60 @@ describe("serve", () => {
 				const rewarmed = yield* h.nextNotification((n) => n.method === "okfit/bundleChanged", "2 seconds");
 				assert.deepStrictEqual(rewarmed.params, { rootUri: h.uriOf("okf"), reason: "revalidated" });
 			}).pipe(Effect.scoped),
+	);
+
+	it.live(
+		"okfit/concepts re-warms a root whose entry a command found changed, with no config event (production onEntryChanged wiring)",
+		() =>
+			Effect.gen(function* () {
+				// The other re-warm test goes through `onConfigAccepted` (a watched config file). This one sends no watched-file
+				// event, so the only way the root is forgotten is the registry's `onEntryChanged`, which `server.ts` wires to
+				// `registerConcepts`'s `forgetWarmup`. The engine does not read a config file again without an event, so the
+				// entry changes through the bundle root itself: the project's own bundle is served while its directory is
+				// absent (its first revalidate fails and says so), and the entry's state changes when the directory appears.
+				const h = yield* makeServeHarness();
+				const okf = `${h.root}/okf`;
+				yield* Effect.promise(() => rm(okf, { recursive: true }));
+				yield* h.initialize;
+				const bundleChanged = (n: { readonly method: string }) => n.method === "okfit/bundleChanged";
+
+				// The first request warms the root up: one revalidate, which fails, and the root is recorded as warmed.
+				const first = yield* request<{ readonly bundles: ReadonlyArray<unknown> }>(h.client, "okfit/concepts", {});
+				assert.strictEqual(first.bundles.length, 0);
+				yield* h.nextNotification(bundleChanged, "5 seconds");
+				// A second request schedules nothing: the root is warmed, whatever became of its bundle. This is the control
+				// the assertion at the end relies on.
+				yield* request(h.client, "okfit/concepts", {});
+				assert.strictEqual(yield* Effect.flip(h.nextNotification(bundleChanged, "1 second")), "no notification");
+
+				// The directory appears, and cannot be read, so every load of it still fails and the root has no bundle. No
+				// watched-file event is sent: a command resolves the set afresh and finds the entry's state changed.
+				yield* Effect.acquireRelease(
+					Effect.sync(() => {
+						mkdirSync(okf);
+						chmodSync(okf, 0o000);
+					}),
+					() => Effect.sync(() => chmodSync(okf, 0o755)),
+				);
+				yield* Effect.exit(
+					Effect.tryPromise(() =>
+						h.client.sendRequest("workspace/executeCommand", {
+							command: "okfit.lsp.setStatus",
+							arguments: [h.uriOf("okf/modules/alpha.md"), "draft"],
+						}),
+					),
+				);
+				// The registry's own full revalidate of the fresh handle; it is not the evidence this test needs.
+				yield* h.nextNotification(bundleChanged, "5 seconds");
+				assert.strictEqual(yield* Effect.flip(h.nextNotification(bundleChanged, "1 second")), "no notification");
+
+				// With `onEntryChanged` wired the root was forgotten, so this request warms it up again. Without it the
+				// root still reads as warmed from the first request and nothing is scheduled.
+				const again = yield* request<{ readonly bundles: ReadonlyArray<unknown> }>(h.client, "okfit/concepts", {});
+				assert.strictEqual(again.bundles.length, 0);
+				const rewarmed = yield* h.nextNotification(bundleChanged, "5 seconds");
+				assert.deepStrictEqual(rewarmed.params, { rootUri: h.uriOf("okf"), reason: "revalidated" });
+			}).pipe(Effect.scoped),
+		30_000,
 	);
 });
