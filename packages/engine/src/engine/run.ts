@@ -1,7 +1,10 @@
-import type { DateTime } from "effect";
+import type { DateTime, FileSystem, Path } from "effect";
 import { Effect, Option } from "effect";
 import type { ResolvedProjectConfig } from "../config/resolve.js";
 import type { BundleEntry, BundleSet } from "../config/set.js";
+import type { DocumentPathError } from "../errors.js";
+import type { DocumentInput } from "../overlay/documents.js";
+import { checkDocuments } from "../overlay/documents.js";
 import type { RevalidateError, RevalidateTier } from "../session/tier.js";
 import type { SetRunResult } from "../validate/runSet.js";
 import type { Engine } from "./Engine.js";
@@ -41,13 +44,43 @@ export const resolveFolderSet = (
 	});
 
 /**
+ * Hands `documents` to the engine as open buffers, so the runs that follow read them in place of the files on disk.
+ *
+ * @remarks
+ * Makes every check `provideDocuments` makes, each path resolved once: its lexical rules, duplicates, and the
+ * parent directory existing on the ambient `FileSystem`. A bad path fails with the `DocumentPathError` `provideDocuments`
+ * raises for it, before anything is dispatched. Then one event opens every document (the absolute path the check
+ * resolved, and the text): it validates nothing, runs on the `edit` tier and opens no span. An empty list checks nothing
+ * and dispatches nothing. `root` is the bundle root the paths are relative to; `now` stamps the event.
+ *
+ * @public
+ */
+export const openDocuments = (
+	engine: Engine,
+	root: string,
+	documents: ReadonlyArray<DocumentInput>,
+	options: { readonly now: DateTime.Utc },
+): Effect.Effect<void, DocumentPathError, FileSystem.FileSystem | Path.Path> =>
+	Effect.gen(function* () {
+		if (documents.length === 0) return;
+		const checked = yield* checkDocuments(root, documents);
+		yield* engine.dispatch({
+			changes: checked.map(({ path, text }) => ({ _tag: "DocumentOpened" as const, path, text })),
+			now: options.now,
+			tier: "edit",
+			validate: "none",
+		});
+	});
+
+/**
  * Validates the present `entries` of a resolved folder in one event, and reads the folder's run for all of `entries`.
  *
  * @remarks
  * The event changes nothing and validates the roots of the entries whose `state` is `present`, on `tier` and against
  * `target` when given. A bundle that fails fails the run with its error, the first in the order of `entries`, as `runSet`
  * does. A bundle the engine refused is not a failure: its finding is already in the folder's run. The folder must have
- * been resolved on the same engine ({@link resolveFolderSet}); an engine that holds no run for it is a defect.
+ * been resolved on the same engine ({@link resolveFolderSet}), and `folder` must resolve to the same absolute path as the
+ * `FolderInput.folder` given to it; an engine that holds no run for it is a defect.
  *
  * @public
  */

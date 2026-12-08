@@ -8,7 +8,7 @@ import { OkfVersion } from "@okfit/core";
 import { GitHistory } from "@okfit/profiles";
 import { Effect, Graph, Layer, Option, PlatformError } from "effect";
 import type { BundleSet } from "../../src/config/set.js";
-import type { makeForFolders } from "../../src/engine/Engine.js";
+import type { Engine as PublicEngine, makeForFolders } from "../../src/engine/Engine.js";
 import type { EngineChange, EngineEvent } from "../../src/engine/events.js";
 import type { SnapshotNode } from "../../src/facts/snapshot.js";
 import type { RevalidateTier } from "../../src/session/tier.js";
@@ -87,6 +87,13 @@ export const committing = (
 	changes: ReadonlyArray<EngineChange>,
 	overrides: Partial<EngineEvent> = {},
 ) => engine.dispatch(eventOf(changes, { tier: "edit", validate: "none", ...overrides }));
+
+/**
+ * The sequence number the public engine gives an event that changes and validates nothing. Two probes that differ by one
+ * saw no event between them: the way a test asks, through what the engine shows, whether something dispatched.
+ */
+export const probeSequence = (engine: PublicEngine) =>
+	Effect.map(engine.dispatch(eventOf([], { tier: "edit", validate: "none" })), (outcome) => outcome.sequence);
 
 /** Adds the folder at `dir` and validates every bundle of its set on the `full` tier: the roots are returned in order. */
 export const addAndValidateAll = (engine: Engine, dir: string, overrides: Partial<EngineEvent> = {}) =>

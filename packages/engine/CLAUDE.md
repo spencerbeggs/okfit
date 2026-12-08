@@ -115,8 +115,9 @@ src/
                                 queue, one apply turn for both), queries from committed state
     events.ts               -- EngineEvent, EngineChange, BundleInputs, FolderInput, FolderState, FailureSite, FolderError,
                                 BundleOutcome, EngineBundle, EngineOutcome (public); EventOutcome (internal: adds `recomputed`)
-    run.ts                  -- resolveFolderSet, runEntries: the folder run recipe the CLI and the MCP server share (add the
-                                folder, validate the present entries, read the run); adds no span, `Engine.dispatch` covers it
+    run.ts                  -- resolveFolderSet, openDocuments, runEntries: the folder run recipe the CLI and the MCP server
+                                share (add the folder, open the call's documents as buffers, validate the present entries, read
+                                the run); adds no span, `Engine.dispatch` covers it
     bundleStep.ts           -- bundleStep, StepResult: one bundle's validation over the overlay file system
     setStep.ts              -- makeSetSteps: the set step (once per folder per event), reference contexts,
                                 refused checkouts, setRun
@@ -152,8 +153,9 @@ src/
                                layerOverlayFileSystem: editor buffers shadowing the ambient FileSystem; an open
                                document reads as its file on disk would (readFileString and open drop one leading
                                BOM, readFile keeps the raw bytes)
-    documents.ts           -- DocumentInput, resolveDocumentPath, provideDocuments: the one
-                               combinator the CLI --document flag and MCP documents input share
+    documents.ts           -- DocumentInput, resolveDocumentPath, provideDocuments, and (internal) checkDocuments: the one set of
+                               path checks the CLI --document flag and MCP documents input share, through `provideDocuments` and
+                               the engine's `openDocuments`
   session/
     BundleSession.ts        -- BundleSession (Context.Service), running on `engine/Engine.ts`: overlay + whole-bundle revalidate
                                 with per-file diagnostic diffs (`changed`) and every file's current

@@ -3,6 +3,7 @@
 ## 2026-12-08
 
 * Updated CLI
+* Updated Engine
 
 ## 2026-12-07
 

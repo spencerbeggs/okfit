@@ -12,14 +12,14 @@ import {
 	failureExitCode,
 	jsonError,
 	makeEngine,
+	openDocuments,
 	planMigrationFixes,
 	provideDocuments,
-	resolveDocumentPath,
 	resolveFolderSet,
 	runEntries,
 } from "@okfit/engine";
 import { GitHistory } from "@okfit/profiles";
-import { Console, Effect, Layer, Option, Path, Result, Schema } from "effect";
+import { Console, Effect, Layer, Option, Result, Schema } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
 import { bundleFlag, noLocalFlag, verboseFlag } from "../internal/bundle-flag.js";
 import {
@@ -228,24 +228,9 @@ export const validateCommand = Command.make(
 					? [{ path: input.document.value, text: yield* readDocumentText(input.document.value) }]
 					: [];
 				const target = Option.getOrUndefined(input.target);
-				// The documents are the engine's open buffers, shadowing the files on disk as `provideDocuments` shadows them.
-				// That combinator also checks them (each path, its directory, duplicates), so the checks are its: a bad path
-				// fails before anything runs, as it always did.
-				if (documents.length > 0) {
-					yield* Effect.void.pipe(provideDocuments(documentRoot, documents));
-					const path = yield* Path.Path;
-					yield* engine.dispatch({
-						changes: documents.flatMap((document) => {
-							const opened = resolveDocumentPath(path, documentRoot, document.path);
-							return Result.isSuccess(opened)
-								? [{ _tag: "DocumentOpened" as const, path: opened.success, text: document.text }]
-								: [];
-						}),
-						now,
-						tier: "edit",
-						validate: "none",
-					});
-				}
+				// The documents are the engine's open buffers, shadowing the files on disk. A bad path fails before anything
+				// runs, as it always did.
+				yield* openDocuments(engine, documentRoot, documents, { now });
 				const runOptions = {
 					now,
 					tier,

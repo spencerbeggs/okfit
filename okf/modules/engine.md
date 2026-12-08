@@ -9,10 +9,10 @@ tags:
   - architecture
 generated:
   by: okfit/claude-code
-  at: 2026-12-07T22:50:55Z
+  at: 2026-12-08T00:22:46Z
 x-okfit-integrity:
   generated:
-    body: 58f8a964f0865fb1
+    body: 426003e1b5898904
   verified:
     by: human:spencer
     at: 2026-12-07T19:19:27Z
@@ -538,9 +538,13 @@ leading BOM, and `readFile` keeps the raw bytes, so a BOM buffer decodes as a
 concept (#532). It answers
 `lstat` as well as `stat` for them: `@effected/walker` `lstat`s every
 entry it descends into, and drops one whose `lstat` is not found.
-`overlay/documents.ts#provideDocuments` is the one entry point the CLI's
-`validate --document` and the MCP `validate_bundle` `documents` input
-share; `DocumentPathError` (exit `64`) owns the path rules.
+`overlay/documents.ts#provideDocuments` shadows the ambient file system with
+documents for the one program it wraps; `openDocuments` (`engine/run.ts`) hands the
+same documents to an engine as open buffers. Both make the one set of checks
+(`checkDocuments`: each path's lexical rules, duplicates, the parent directory
+existing), so the CLI's `validate --document` and the MCP `validate_bundle`
+`documents` input fail on a bad path with the same `DocumentPathError` (exit `64`,
+which owns the path rules) before anything runs.
 `session/BundleSession.ts` holds one bundle root's overlay, last bundle,
 graph and per-file diagnostics, and its `revalidate({ now, tier })`
 re-runs `validate/run.ts#run` under the overlay and returns only the
@@ -640,7 +644,7 @@ The package barrel exports the engine's public surface and nothing else from
 `EngineChange`, `EngineOutcome`, `BundleOutcome`, `BundleInputs`, `FolderInput`,
 `FolderState`, `FailureSite`, `FolderError`, `EngineBundle`, `SourceState`,
 `Rejection`, with `ConfigRole` and `Location` which `Rejection` names); and the
-run recipe `resolveFolderSet` and `runEntries` (`run.ts`). The public `Engine`
+run recipe `resolveFolderSet`, `openDocuments` and `runEntries` (`run.ts`). The public `Engine`
 has no `snapshot` and its `dispatch` answers an `EngineOutcome` without
 `recomputed`, so no type from `src/facts/` reaches a front end. The internal
 `EngineShape` extends `Engine` with `snapshot` and a `dispatch` that answers
@@ -654,11 +658,18 @@ in an event that validates nothing, on the given tier, and answers its
 `resolved` config, its `set` and the event's `outcome`; a `Failed` folder fails
 with the folder's own error. The tier matters: on the `full` tier that event
 publishes the set's own findings (`config-local-tracked`).
+`openDocuments(engine, root, documents, { now })` checks the documents as
+`provideDocuments` does, then opens them in one event (a `DocumentOpened` change per
+document, `validate: "none"`, tier `edit`, no span); an empty list checks and
+dispatches nothing, and a bad path fails before any event. The documents shadow the
+files on disk for every run that follows on the engine.
 `runEntries(engine, folder, entries, { now, tier, target? })` validates the
 `present` entries in one event with no changes, fails with the first bundle's
 `RevalidateError` as `runSet` does (a `Refused` bundle is not a failure), and
-reads the folder's run for all of `entries`. The CLI and the MCP server both
-call the pair, with `selectBundles` between them.
+reads the folder's run for all of `entries`; its `folder` must resolve to the same
+absolute path as the `FolderInput.folder` given to `resolveFolderSet`. The CLI and
+the MCP server both call the pair, with `selectBundles` between them and
+`openDocuments` between the selection and the run when a call carries documents.
 
 `makeEngine(options)` is the public constructor. It takes pins, and also
 `FolderAdded`, `FolderRemoved`, `ConfigChanged` and `ConfigRemoved`. It needs

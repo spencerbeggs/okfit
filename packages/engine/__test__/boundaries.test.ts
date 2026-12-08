@@ -222,6 +222,16 @@ describe("@okfit/engine public surface", () => {
 		]);
 		assert.deepStrictEqual(text.match(FACT_GRAPH_NAMES) ?? [], []);
 	});
+
+	it("the built entry exports the folder run recipe both front ends call", () => {
+		const text = readFileSync(BUILT_ENTRY, "utf8");
+		const exported = (name: string) => new RegExp(`export declare const ${name}\\b`).test(text);
+		// Control: the search fails for a name the entry does not export.
+		assert.isFalse(exported("noSuchRecipeStep"));
+		for (const name of ["makeEngine", "resolveFolderSet", "runEntries", "openDocuments"]) {
+			assert.isTrue(exported(name), name);
+		}
+	});
 });
 
 describe("@okfit/engine telemetry boundary", () => {

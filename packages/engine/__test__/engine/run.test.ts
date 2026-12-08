@@ -8,15 +8,19 @@
 
 import { join } from "node:path";
 import { assert, describe, it } from "@effect/vitest";
-import { DateTime, Effect, Option } from "effect";
+import type { FileSystem } from "effect";
+import { DateTime, Effect, Option, Path } from "effect";
 import { selectBundles } from "../../src/config/set.js";
+import type { Engine } from "../../src/engine/Engine.js";
 import { makeEngine } from "../../src/engine/Engine.js";
-import { resolveFolderSet, runEntries } from "../../src/engine/run.js";
+import { openDocuments, resolveFolderSet, runEntries } from "../../src/engine/run.js";
+import { provideDocuments } from "../../src/overlay/documents.js";
+import { collectSet } from "../../src/render/set.js";
 import { PARITY_SET_FILES, PARITY_SET_LOCAL_FILE } from "../fixtures/engine/set.js";
-import { SINGLE_TREE } from "../fixtures/engine/single.js";
+import { CLEAN_TREE, SINGLE_TREE } from "../fixtures/engine/single.js";
 import { note } from "../fixtures/folderValidate.js";
 import { folderAt } from "../utils/folders.js";
-import { realGitPlatform, unopenable } from "../utils/folderValidate.js";
+import { probeSequence, realGitPlatform, unopenable } from "../utils/folderValidate.js";
 import { withDir } from "../utils/git.js";
 import { engineReport, failureOf, referenceReport, seedRepo } from "../utils/parity.js";
 import { writeTree } from "../utils/set.js";
@@ -163,6 +167,109 @@ describe("the failures of the recipe", () => {
 				}),
 			).pipe(Effect.provide(unopenable(blocked)));
 		},
+		FIXTURE_TIMEOUT,
+	);
+});
+
+describe("openDocuments", () => {
+	const now = DateTime.makeUnsafe(NOW);
+	/** A concept that leaves out the `owner` its type requires, where the file on disk declares one. */
+	const BUFFER = note("", "No owner.");
+
+	/** The finding codes a run of the project's one bundle reports, after `before` has run on the engine. */
+	const codesAfter = (
+		dir: string,
+		before: (engine: Engine, root: string) => Effect.Effect<void, unknown, FileSystem.FileSystem | Path.Path>,
+	) =>
+		Effect.scoped(
+			Effect.gen(function* () {
+				const engine = yield* makeEngine({ untracked: true });
+				const { set } = yield* resolveFolderSet(engine, folderAt(dir), { now, tier: "full" });
+				yield* before(engine, join(dir, "okf"));
+				const selected = yield* selectBundles(set, Option.none());
+				const run = yield* runEntries(engine, dir, selected, { now, tier: "full" });
+				return collectSet(run, yield* Path.Path).diagnostics.map((one) => one.code);
+			}),
+		);
+
+	it.effect(
+		"fails with the path error provideDocuments raises and dispatches nothing",
+		() =>
+			withDir("okfit-open-fails-", (dir) =>
+				Effect.gen(function* () {
+					yield* seedRepo(dir, CLEAN_TREE);
+					const root = join(dir, "okf");
+					const cases = [
+						{ reason: "escapes-bundle", documents: [{ path: "../outside.md", text: BUFFER }] },
+						{
+							reason: "duplicate",
+							documents: [
+								{ path: "lacking.md", text: BUFFER },
+								{ path: "lacking.md", text: BUFFER },
+							],
+						},
+						{ reason: "no-directory", documents: [{ path: "missing/new.md", text: BUFFER }] },
+					] as const;
+					for (const { reason, documents } of cases) {
+						const expected = yield* Effect.flip(Effect.void.pipe(provideDocuments(root, documents)));
+						assert.strictEqual(expected.reason, reason);
+						yield* Effect.scoped(
+							Effect.gen(function* () {
+								const engine = yield* makeEngine({ untracked: true });
+								const before = yield* probeSequence(engine);
+								const error = yield* Effect.flip(openDocuments(engine, root, documents, { now }));
+								assert.strictEqual(error._tag, "DocumentPathError");
+								assert.deepStrictEqual(
+									{ tag: error._tag, path: error.path, reason: error.reason, message: error.message },
+									{ tag: expected._tag, path: expected.path, reason: expected.reason, message: expected.message },
+								);
+								// The engine saw no event: the next one it numbers follows the probe.
+								assert.strictEqual(yield* probeSequence(engine), before + 1);
+							}),
+						);
+					}
+				}),
+			).pipe(Effect.provide(realGitPlatform)),
+		FIXTURE_TIMEOUT,
+	);
+
+	it.effect(
+		"a run after openDocuments validates the buffer, not the file on disk",
+		() =>
+			withDir("okfit-open-buffer-", (dir) =>
+				Effect.gen(function* () {
+					yield* seedRepo(dir, CLEAN_TREE);
+					// The file on disk is clean: without the buffer the rule has nothing to report.
+					assert.notInclude(yield* codesAfter(dir, () => Effect.void), "required-key-missing");
+					const opened = yield* codesAfter(dir, (engine, root) =>
+						openDocuments(engine, root, [{ path: "lacking.md", text: BUFFER }], { now }),
+					);
+					assert.include(opened, "required-key-missing");
+				}),
+			).pipe(Effect.provide(realGitPlatform)),
+		FIXTURE_TIMEOUT,
+	);
+
+	it.effect(
+		"an empty list dispatches nothing",
+		() =>
+			withDir("okfit-open-empty-", (dir) =>
+				Effect.gen(function* () {
+					yield* seedRepo(dir, CLEAN_TREE);
+					yield* Effect.scoped(
+						Effect.gen(function* () {
+							const engine = yield* makeEngine({ untracked: true });
+							const root = join(dir, "okf");
+							const before = yield* probeSequence(engine);
+							yield* openDocuments(engine, root, [], { now });
+							assert.strictEqual(yield* probeSequence(engine), before + 1);
+							// Control: a document is one event, so the same probe counts it.
+							yield* openDocuments(engine, root, [{ path: "lacking.md", text: BUFFER }], { now });
+							assert.strictEqual(yield* probeSequence(engine), before + 3);
+						}),
+					);
+				}),
+			).pipe(Effect.provide(realGitPlatform)),
 		FIXTURE_TIMEOUT,
 	);
 });

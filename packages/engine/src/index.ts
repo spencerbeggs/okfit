@@ -67,7 +67,7 @@ export type {
 	FolderInput,
 	FolderState,
 } from "./engine/events.js";
-export { resolveFolderSet, runEntries } from "./engine/run.js";
+export { openDocuments, resolveFolderSet, runEntries } from "./engine/run.js";
 export {
 	BundleReadOnlyError,
 	ConfigMalformedError,

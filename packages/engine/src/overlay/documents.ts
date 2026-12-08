@@ -38,6 +38,55 @@ export const resolveDocumentPath = (
 };
 
 /**
+ * A document that passed {@link checkDocuments}: the absolute path the checks resolved, and the text.
+ *
+ * @internal
+ */
+export interface CheckedDocument {
+	readonly path: string;
+	readonly text: string;
+}
+
+/**
+ * Every check {@link provideDocuments} makes, once per document, in the order of `documents`: the path's lexical rules
+ * ({@link resolveDocumentPath}), duplicates, and the parent directory existing on the ambient `FileSystem`. The first
+ * failure is the answer. What it returns is what a front end opens as a buffer, each path resolved exactly once.
+ *
+ * @internal
+ */
+export const checkDocuments = (
+	root: string,
+	documents: ReadonlyArray<DocumentInput>,
+): Effect.Effect<ReadonlyArray<CheckedDocument>, DocumentPathError, FileSystem.FileSystem | Path.Path> =>
+	Effect.gen(function* () {
+		const path = yield* Path.Path;
+		const underlying = yield* FileSystem.FileSystem;
+		const seen = new Set<string>();
+		const checked: Array<CheckedDocument> = [];
+		for (const document of documents) {
+			const resolved = resolveDocumentPath(path, root, document.path);
+			if (Result.isFailure(resolved)) return yield* resolved.failure;
+			if (seen.has(resolved.success)) {
+				return yield* new DocumentPathError({ path: document.path, reason: "duplicate" });
+			}
+			seen.add(resolved.success);
+			const parent = path.dirname(resolved.success);
+			// A parent that is absent, not a directory, or unreadable is one the walk
+			// cannot enter either; every probe failure counts as "no directory", so the
+			// combinator's error channel stays DocumentPathError only.
+			const isDirectory = yield* underlying.exists(parent).pipe(
+				Effect.flatMap((exists) =>
+					exists ? Effect.map(underlying.stat(parent), (info) => info.type === "Directory") : Effect.succeed(false),
+				),
+				Effect.orElseSucceed(() => false),
+			);
+			if (!isDirectory) return yield* new DocumentPathError({ path: document.path, reason: "no-directory" });
+			checked.push({ path: resolved.success, text: document.text });
+		}
+		return checked;
+	});
+
+/**
  * Run `self` with `documents` shadowing the ambient `FileSystem` under `root`
  * (spec 4.5). Every path is validated before `self` starts; the first bad one
  * fails `DocumentPathError` and `self` never runs. Beyond `resolveDocumentPath`'s
@@ -57,32 +106,10 @@ export const provideDocuments =
 		documents.length === 0
 			? self
 			: Effect.gen(function* () {
-					const path = yield* Path.Path;
+					const checked = yield* checkDocuments(root, documents);
 					const underlying = yield* FileSystem.FileSystem;
 					const overlay = OverlayDocuments.make();
-					const seen = new Set<string>();
-					for (const document of documents) {
-						const resolved = resolveDocumentPath(path, root, document.path);
-						if (Result.isFailure(resolved)) return yield* resolved.failure;
-						if (seen.has(resolved.success)) {
-							return yield* new DocumentPathError({ path: document.path, reason: "duplicate" });
-						}
-						seen.add(resolved.success);
-						const parent = path.dirname(resolved.success);
-						// A parent that is absent, not a directory, or unreadable is one the walk
-						// cannot enter either; every probe failure counts as "no directory", so the
-						// combinator's error channel stays DocumentPathError only.
-						const isDirectory = yield* underlying.exists(parent).pipe(
-							Effect.flatMap((exists) =>
-								exists
-									? Effect.map(underlying.stat(parent), (info) => info.type === "Directory")
-									: Effect.succeed(false),
-							),
-							Effect.orElseSucceed(() => false),
-						);
-						if (!isDirectory) return yield* new DocumentPathError({ path: document.path, reason: "no-directory" });
-						yield* overlay.open(resolved.success, document.text);
-					}
+					for (const document of checked) yield* overlay.open(document.path, document.text);
 					return yield* self.pipe(
 						Effect.provideService(FileSystem.FileSystem, makeOverlayFileSystem(underlying, overlay)),
 					);

@@ -13,7 +13,9 @@ __test__/
                         # (folderStaging.test.ts: a resolution stages its config reads and records them only once its outcome
                         # is known);
                         # engine/parity.int.test.ts pins the engine's validate report to runSet's; engine/run.test.ts
-                        # pins the folder run recipe (resolveFolderSet, runEntries) to runSet, in value and in failure
+                        # pins the folder run recipe (resolveFolderSet, runEntries) to runSet, in value and in failure,
+                        # and openDocuments (the call's documents as open buffers: the path errors of provideDocuments, nothing
+                        # dispatched on failure or for an empty list, the run reads the buffer)
   external/            # external/ExternalReferences.ts
   facts/               # facts/{FactGraph,cycleRecovery,failure,family,loopDetection,loopFailure,loopFuzz,snapshot}.test.ts,
                         # facts/registryPins.test.ts (one pin per
