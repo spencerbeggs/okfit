@@ -55,11 +55,13 @@ x-okfit-integrity:
     body: 1bbc5416dcf11cbb
   verified:
     by: human:spencer
-    at: 2026-12-07T19:19:28Z
-    content: 2863860f008ec7e1
+    at: 2026-12-08T19:45:48Z
+    content: 66bd7c5e95e8be92
 verified:
   - by: human:spencer
     at: 2026-12-07T19:19:28Z
+  - by: human:spencer
+    at: 2026-12-08T19:45:48Z
 ---
 
 # Telemetry export at the three entry points

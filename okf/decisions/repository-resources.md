@@ -20,8 +20,8 @@ x-okfit-integrity:
     body: 281efd4577c9269f
   verified:
     by: human:spencer
-    at: 2026-11-30T20:00:57Z
-    content: 98bf49497c586bd5
+    at: 2026-12-08T19:45:46Z
+    content: 7ee31a9eaf1b573a
 verified:
   - by: human:spencer
     at: 2026-11-24T03:27:57Z
@@ -29,6 +29,8 @@ verified:
     at: 2026-11-25T13:30:00Z
   - by: human:spencer
     at: 2026-11-30T20:00:57Z
+  - by: human:spencer
+    at: 2026-12-08T19:45:46Z
 ---
 
 # Repository resources are classified by where they resolve

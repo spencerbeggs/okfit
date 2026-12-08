@@ -23,11 +23,13 @@ x-okfit-integrity:
     body: 60a0670969ae3e7b
   verified:
     by: human:spencer
-    at: 2026-12-05T23:43:52Z
-    content: 66b764042b5068bf
+    at: 2026-12-08T19:45:53Z
+    content: 49467d617aae909d
 verified:
   - by: human:spencer
     at: 2026-12-05T23:43:52Z
+  - by: human:spencer
+    at: 2026-12-08T19:45:53Z
 ---
 
 # Several bundles, mounted bundles and visibility
