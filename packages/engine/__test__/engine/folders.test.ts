@@ -236,6 +236,26 @@ describe("the engine's folders", () => {
 		).pipe(Effect.provide(foldersPlatform)),
 	);
 
+	it.effect("a folder the set cannot take fails with a site on the project file and no range", () =>
+		withDir("okfit-folders-", (dir) =>
+			Effect.gen(function* () {
+				const project = join(dir, "okfit.toml");
+				yield* writeTree(dir, {
+					...COLLIDING_TREE,
+					"okfit.toml": '[bundle]\npath = "okf"\nname = "dup"\n',
+					"okfit.local.toml": '[bundles.dup]\npath = "other"\n',
+				});
+				const engine = yield* build();
+				yield* send(engine, [added(folderAt(dir))]);
+				const failed = failedOf(yield* engine.folder(dir));
+				assert.strictEqual(failed.error._tag, "BundleSetConfigError");
+				const site = Option.getOrThrow(failed.site);
+				assert.strictEqual(site.path, project);
+				assert.isTrue(Option.isNone(site.range));
+			}),
+		).pipe(Effect.provide(foldersPlatform)),
+	);
+
 	it.effect(
 		"a folder first resolved over a project file already on record fails on a local file the set cannot take",
 		() =>

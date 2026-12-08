@@ -185,11 +185,16 @@ export const resolveFolder = (
 		/**
 		 * Where a failure points: the file of a `ConfigMalformedError` or a `ConfigPathNotFoundError`, and for a malformed
 		 * one the parser's own position in the text this resolution read of it (the text of the rejection it just judged,
-		 * else the one on record). No text, or a failure with no position (a schema failure), leaves the range out.
+		 * else the one on record). No text, or a failure with no position (a schema failure), leaves the range out. A
+		 * `BundleSetConfigError` (the set the config describes cannot exist) points at the project file the folder found,
+		 * with no range: the error names no position, and none is invented. Without a project file it points nowhere.
 		 */
 		const siteOf = (error: FolderError): Option.Option<FailureSite> => {
 			if (error._tag === "ConfigPathNotFoundError") {
 				return Option.some({ path: absolute(error.path), range: Option.none() });
+			}
+			if (error._tag === "BundleSetConfigError") {
+				return Option.map(Option.fromNullishOr(projectVerdict?.path), (file) => ({ path: file, range: Option.none() }));
 			}
 			if (error._tag !== "ConfigMalformedError") return Option.none();
 			const file = absolute(error.path);

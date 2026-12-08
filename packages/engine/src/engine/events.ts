@@ -72,7 +72,8 @@ export interface FailureSite {
 
 /**
  * What a folder resolves to now: its resolved config and bundle set, or the error that kept it from resolving and where
- * it points (`Some` for a `ConfigMalformedError` and a `ConfigPathNotFoundError`, `None` for every other error).
+ * it points (`Some` for a `ConfigMalformedError` and a `ConfigPathNotFoundError`, and for a `BundleSetConfigError` when
+ * the folder found a project config file, which it points at with no range; `None` for every other error).
  *
  * @public
  */
