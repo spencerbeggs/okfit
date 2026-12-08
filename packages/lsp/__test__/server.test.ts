@@ -280,9 +280,10 @@ describe("serve", () => {
 
 	it.live(
 		"okfit/bundleChanged notifies after a revalidate publishes, and again with reason dropped once the folder is removed",
-		() =>
-			Effect.gen(function* () {
-				const h = yield* makeServeHarness();
+		() => {
+			const logs = captureLogs();
+			return Effect.gen(function* () {
+				const h = yield* makeServeHarness({ logger: logs.layer });
 				yield* h.initialize;
 				const text = yield* readFixture(h.root, "okf/modules/alpha.md");
 				yield* h.open("okf/modules/alpha.md", BROKEN(text));
@@ -298,7 +299,19 @@ describe("serve", () => {
 				yield* h.nextPublish();
 				const dropped = yield* h.nextNotification((n) => n.method === "okfit/bundleChanged");
 				assert.deepStrictEqual(dropped.params, { rootUri: h.uriOf("okf"), reason: "dropped" });
-			}).pipe(Effect.scoped),
+				// A revalidate chain that died would show here at once, not only as a notification that never comes.
+				assert.deepStrictEqual(chainFailures(logs.lines), []);
+			}).pipe(
+				// A chain that died leaves the wait above to time out; say why instead of only that it did.
+				Effect.tapCause(() =>
+					Effect.sync(() => {
+						const dead = chainFailures(logs.lines);
+						if (dead.length > 0) assert.fail(`a revalidate chain died: ${dead.join(" | ")}`);
+					}),
+				),
+				Effect.scoped,
+			);
+		},
 	);
 
 	it.live("okfit/bundleChanged reports a config change as revalidated, never dropped", () => {

@@ -121,6 +121,44 @@ describe("setReportFor", () => {
 		}).pipe(Effect.provide(Path.layer)),
 	);
 
+	it.effect("cleans the message of a rejection to the same one plain line as an issue's", () =>
+		Effect.gen(function* () {
+			const path = yield* Path.Path;
+			// Built from code points: a typed escape can be turned into the literal character on the way to disk.
+			const hostile = [
+				"line one",
+				String.fromCodePoint(0x0a),
+				"line two ",
+				String.fromCodePoint(0x202e),
+				"reversed ",
+				String.fromCodePoint(0x1b),
+				"[31mred",
+				String.fromCodePoint(0x1b),
+				"[0m ",
+				"x".repeat(5000),
+			].join("");
+			const rejection: RenderedDiagnostic = {
+				source: "core.lint",
+				file: "/p/mounts/broken/okfit.toml",
+				code: "config-invalid",
+				severity: "error",
+				message: hostile,
+			};
+			const viaRejection = setReportFor("/p", resolved([]), path, [rejection]).get(rejection.file)?.[0]?.message ?? "";
+			const viaIssue =
+				setReportFor("/p", resolved([issue(rejection.file, hostile)]), path).get(rejection.file)?.[0]?.message ?? "";
+			assert.isAbove(viaRejection.length, 0);
+			assert.strictEqual(viaRejection, viaIssue);
+			// One plain line: no break, no control, no bidi control, and the cap holds.
+			for (const char of viaRejection) {
+				const code = char.codePointAt(0) ?? 0;
+				assert.isTrue(code > 0x1f && code !== 0x7f && code !== 0x202e, `U+${code.toString(16)} survived the cleaning`);
+			}
+			assert.isAtMost(viaRejection.length, 2000);
+			assert.include(viaRejection, "line one line two reversed");
+		}).pipe(Effect.provide(Path.layer)),
+	);
+
 	it.effect("keeps a finding no file can carry under the empty key", () =>
 		Effect.gen(function* () {
 			const path = yield* Path.Path;

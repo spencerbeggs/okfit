@@ -17,10 +17,10 @@ sources:
     title: The bundle set model slice 1 built.
 generated:
   by: okfit/claude-code
-  at: 2026-12-05T22:03:13Z
+  at: 2026-12-08T17:50:07Z
 x-okfit-integrity:
   generated:
-    body: 121f5b00475c63dc
+    body: 60a0670969ae3e7b
   verified:
     by: human:spencer
     at: 2026-12-05T23:43:52Z
@@ -144,7 +144,9 @@ Slice 4 is four pieces, designed and built one at a time, in this order.
    [okfit-mcp](../interfaces/okfit-mcp.md).
 2. **The language server serves the set (built and released: pull request 588, release 589;
    the language server half of issues 450 and 538).** One session per present
-   bundle, a document answered by the bundle its path is in, the reference lints and the
+   bundle at the time (the per-bundle session adapter was later removed: the server now
+   runs one engine per window with a handle per present bundle), a document answered by
+   the bundle its path is in, the reference lints and the
    set's own findings published, no edit offered into a read-only bundle, and a refused
    checkout reported as a finding. See [The language server serves every present bundle,
    one bundle per document, chosen by path](../decisions/lsp-one-bundle-per-document.md).
