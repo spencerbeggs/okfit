@@ -9,10 +9,10 @@ tags:
   - architecture
 generated:
   by: okfit/claude-code
-  at: 2026-12-08T00:22:46Z
+  at: 2026-12-08T00:50:40Z
 x-okfit-integrity:
   generated:
-    body: 426003e1b5898904
+    body: 6df02a549ee4815c
   verified:
     by: human:spencer
     at: 2026-12-07T19:19:27Z
@@ -674,7 +674,10 @@ the MCP server both call the pair, with `selectBundles` between them and
 `makeEngine(options)` is the public constructor. It takes pins, and also
 `FolderAdded`, `FolderRemoved`, `ConfigChanged` and `ConfigRemoved`. It needs
 `EngineFolderServices` (`FileSystem`, `Path`, `Git`, `GitHistory`, `Digest`,
-`AppDirs` and `Xdg`) and a `Scope`, and captures them once, when it is built. A
+`AppDirs` and `Xdg`) and a `Scope`, and captures them once, when it is built,
+without the `Tracer.ParentSpan` of the fiber that builds it: a step's spans sit under the
+`Engine.dispatch` that asked for the step, not under the tool call or command the
+engine was built in (`make` captures the same way). A
 pin (`BundlePinned`) gives a root its `BundleInputs` (project root, config,
 profile, optional config path, migration target and checkout).
 

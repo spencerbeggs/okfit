@@ -3,8 +3,8 @@ import type { AppDirs, Xdg } from "@effected/xdg";
 import type { BundleLoadError, LinkGraph, LoadedBundle } from "@okfit/core";
 import { Bundle, Graph } from "@okfit/core";
 import type { ConceptSignal, GitHistory } from "@okfit/profiles";
-import type { Context, DateTime, Graph as EffectGraph, PlatformError, Scope } from "effect";
-import { Effect, FileSystem, Option, Path, Result, Semaphore } from "effect";
+import type { DateTime, Graph as EffectGraph, PlatformError, Scope } from "effect";
+import { Context, Effect, FileSystem, Option, Path, Result, Semaphore, Tracer } from "effect";
 import type { Digest } from "effect/crypto";
 import type { BundleEntry } from "../config/set.js";
 import type { Change, Recomputed, Source } from "../facts/FactGraph.js";
@@ -67,6 +67,13 @@ export type EngineServices = FileSystem.FileSystem | Path.Path | Git | GitHistor
  * @public
  */
 export type EngineFolderServices = FileSystem.FileSystem | Path.Path | Git | GitHistory | Digest.Digest | AppDirs | Xdg;
+
+/**
+ * The services an engine captures when it is built, minus the span the building fiber was in. A step later runs under this
+ * context, and a context that held the builder's `ParentSpan` would put every step's spans under that span (a tool call,
+ * a command) in place of the `Engine.dispatch` that asked for the step. Everything else the fiber had is kept.
+ */
+const capturedServices = <R>() => Effect.map(Effect.context<R>(), Context.omit(Tracer.ParentSpan));
 
 /**
  * The engine: events in, committed state out. Build one with {@link makeEngine}.
@@ -243,7 +250,7 @@ const build = (
 	Effect.gen(function* () {
 		const path = yield* Path.Path;
 		const underlying = yield* FileSystem.FileSystem;
-		const context = yield* Effect.context<EngineServices>();
+		const context = yield* capturedServices<EngineServices>();
 		const overlay = OverlayDocuments.make();
 		const fileSystem = makeOverlayFileSystem(underlying, overlay);
 		/** Held by an event for the whole of its step: one validation at a time. */
@@ -679,7 +686,7 @@ export const makeForFolders = (
 	options: EngineOptions,
 ): Effect.Effect<EngineShape, never, EngineFolderServices | Scope.Scope> =>
 	Effect.gen(function* () {
-		const captured = yield* Effect.context<EngineFolderServices>();
+		const captured = yield* capturedServices<EngineFolderServices>();
 		return yield* build(options, Option.some(captured));
 	});
 

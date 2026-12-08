@@ -21,7 +21,7 @@ import {
 	SYNTAX_LINE_1,
 	SYNTAX_LINE_3,
 } from "../fixtures/folders.js";
-import { enginePlatform, eventOf, inputsAt, pinned } from "../utils/engine.js";
+import { ancestorNames, enginePlatform, eventOf, inputsAt, pinned } from "../utils/engine.js";
 import {
 	added,
 	build,
@@ -94,6 +94,34 @@ describe("the engine's folders", () => {
 				]);
 				assert.isTrue(listed.every((bundle) => !bundle.loaded && bundle.folders.length === 1));
 				assert.isTrue(Option.isNone(yield* engine.result(join(dir, "bundles/shared/kit"))));
+			}),
+		).pipe(Effect.provide(foldersPlatform)),
+	);
+
+	// The same rule as the bundle step's: an engine built inside a span does not parent a folder event's decodes to it.
+	it.effect("a config decode sits under the dispatch when the engine was built inside a span", () =>
+		withDir("okfit-folders-", (dir) =>
+			Effect.gen(function* () {
+				yield* writeTree(dir, PROJECT_TREE);
+				const { spans } = yield* SpanCapture.run(
+					Effect.gen(function* () {
+						const engine = yield* build().pipe(Effect.withSpan("Outer.build"));
+						yield* send(engine, [added(folderAt(dir))]).pipe(Effect.withSpan("Outer.call"));
+					}),
+				);
+				const decodes = spans.filter((span) => span.name === "Engine.decodeConfig");
+				// Positive control: the folder's config files were decoded, so there is a parent to read.
+				assert.isAbove(decodes.length, 0);
+				// A decode on the folder's resolution sits below `BundleSet.resolve`, itself under the dispatch.
+				for (const decode of decodes) {
+					assert.include(ancestorNames(spans, decode), "Engine.dispatch");
+				}
+				const dispatches = spans.filter((span) => span.name === "Engine.dispatch");
+				assert.strictEqual(dispatches.length, 1);
+				assert.deepStrictEqual(dispatches[0]?.parent, Option.some("Outer.call"));
+				for (const span of spans.filter((candidate) => candidate.name.startsWith("Engine."))) {
+					assert.notInclude(ancestorNames(spans, span), "Outer.build", span.name);
+				}
 			}),
 		).pipe(Effect.provide(foldersPlatform)),
 	);

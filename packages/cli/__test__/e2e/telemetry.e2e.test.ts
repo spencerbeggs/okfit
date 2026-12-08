@@ -106,6 +106,15 @@ describe("okfit telemetry export", () => {
 				const run = spans.find((span) => span.name === "Okfit.run");
 				assert.isDefined(run?.parentSpanId);
 				assert.strictEqual(run?.parentSpanId, roots[0]?.spanId);
+				// A bundle step runs under the dispatch that asked for it, and `Validate.run` under the step.
+				const parentName = (span: (typeof spans)[number]) =>
+					spans.find((one) => one.spanId === span.parentSpanId)?.name;
+				const steps = spans.filter((span) => span.name === "Engine.bundleStep");
+				const runs = spans.filter((span) => span.name === "Validate.run");
+				assert.isAbove(steps.length, 0);
+				assert.isAbove(runs.length, 0);
+				for (const step of steps) assert.strictEqual(parentName(step), "Engine.dispatch");
+				for (const one of runs) assert.strictEqual(parentName(one), "Engine.bundleStep");
 			}),
 		),
 	);

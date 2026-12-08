@@ -112,7 +112,9 @@ src/
     Engine.ts               -- makeEngine (public; `makeForFolders` under its public name), Engine, EngineOptions,
                                 EngineFolderServices (public); make, makeForFolders, EngineShape (internal: Engine plus `snapshot`
                                 and a `dispatch` that answers `recomputed`): events in, two lanes (the edit lane and the step
-                                queue, one apply turn for both), queries from committed state
+                                queue, one apply turn for both), queries from committed state. Both capture the building fiber's
+                                services without its `Tracer.ParentSpan` (`capturedServices`), so a step's spans sit under the
+                                `Engine.dispatch` that asked for it, whatever span the engine was built in
     events.ts               -- EngineEvent, EngineChange, BundleInputs, FolderInput, FolderState, FailureSite, FolderError,
                                 BundleOutcome, EngineBundle, EngineOutcome (public); EventOutcome (internal: adds `recomputed`)
     run.ts                  -- resolveFolderSet, openDocuments, runEntries: the folder run recipe the CLI and the MCP server

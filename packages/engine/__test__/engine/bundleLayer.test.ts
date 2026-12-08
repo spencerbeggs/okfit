@@ -11,6 +11,7 @@ import {
 	BROKEN_SEED,
 	NOW,
 	TWO_BROKEN_SEED,
+	ancestorNames,
 	countingGit,
 	directDiagnostics,
 	enginePlatform,
@@ -450,6 +451,39 @@ describe("the engine's bundle layer", () => {
 					assert.isFalse(String(value).includes(ROOT), `${span?.name} attribute ${key}`);
 				}
 			}
+		}).pipe(Effect.provide(enginePlatform(SEED))),
+	);
+
+	// An engine built inside a span (a tool call, a command) must not take that span as the parent of its steps: a step
+	// runs under the dispatch that asked for it, whoever built the engine.
+	it.effect("a step's spans sit under the dispatch when the engine was built inside a span", () =>
+		Effect.gen(function* () {
+			const event: EngineEvent = eventOf([pinned(inputsAt())], { validate: [ROOT], tier: "edit" });
+			const { spans } = yield* SpanCapture.run(
+				Effect.gen(function* () {
+					const engine = yield* make().pipe(Effect.withSpan("Outer.build"));
+					yield* engine.dispatch(event).pipe(Effect.withSpan("Outer.call"));
+				}),
+			);
+			const named = (name: string) => {
+				const found = spans.filter((span) => span.name === name);
+				assert.strictEqual(found.length, 1, name);
+				return found[0] as (typeof spans)[number];
+			};
+			assert.deepStrictEqual(named("Engine.dispatch").parent, Option.some("Outer.call"));
+			assert.deepStrictEqual(named("Engine.bundleStep").parent, Option.some("Engine.dispatch"));
+			assert.deepStrictEqual(named("Validate.run").parent, Option.some("Engine.bundleStep"));
+			// Nothing the engine opened descends from the span that built it.
+			for (const span of spans.filter((candidate) => /^(Engine|Validate)\./.test(candidate.name))) {
+				assert.notInclude(ancestorNames(spans, span), "Outer.build", span.name);
+			}
+			// Positive control: the builder's span exists and the chain read really reaches the caller's.
+			named("Outer.build");
+			assert.deepStrictEqual(ancestorNames(spans, named("Validate.run")), [
+				"Engine.bundleStep",
+				"Engine.dispatch",
+				"Outer.call",
+			]);
 		}).pipe(Effect.provide(enginePlatform(SEED))),
 	);
 
