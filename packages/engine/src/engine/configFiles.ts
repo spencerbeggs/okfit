@@ -29,7 +29,7 @@ export interface Rejection {
 	 * The parser's own `offset` and `length` into `text` (UTF-16 code units), when it gave a position (a TOML syntax
 	 * error); absent for a schema failure.
 	 */
-	readonly location: Option.Option<Location>;
+	readonly location: Option.Option<ConfigLocation>;
 }
 
 /**
@@ -37,7 +37,7 @@ export interface Rejection {
  *
  * @public
  */
-export interface Location {
+export interface ConfigLocation {
 	readonly offset: number;
 	readonly length: number;
 }
@@ -195,7 +195,7 @@ interface Held {
  *
  * @internal
  */
-export const locationOf = (cause: unknown): Option.Option<Location> =>
+export const locationOf = (cause: unknown): Option.Option<ConfigLocation> =>
 	cause instanceof ConfigCodecError
 		? Option.map(cause.diagnostic, ({ offset, length }) => ({ offset, length }))
 		: Option.none();

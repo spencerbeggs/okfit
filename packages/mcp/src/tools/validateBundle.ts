@@ -5,7 +5,7 @@ import { ToolRefusal } from "@effected/mcp-kit";
 import type { BundleSet, Distribution, RevalidateError } from "@okfit/engine";
 import { collectSet, forDiagnostics, makeEngine, openDocuments, runEntries, setEnvelope } from "@okfit/engine";
 
-import { DateTime, Effect, Option, Path } from "effect";
+import { Effect, Option, Path } from "effect";
 
 import { Tool } from "effect/ai";
 
@@ -115,12 +115,13 @@ export const handleValidateBundle = (projectRoot: string, params: ValidateBundle
 		// One engine for the call, built in its scope: it holds no last good value, so a rejected config fails the call as
 		// the CLI's run does. The folder is resolved once; the documents are then handed to the engine as open buffers.
 		const engine = yield* makeEngine({ untracked: true });
-		const { set } = yield* resolveServedFolder(engine, projectRoot, { now: yield* DateTime.now, tier: "full" });
+		// The instant is read once: the folder is resolved and the run is made at the same time.
+		const now = yield* resolveNow(params.now);
+		const { set } = yield* resolveServedFolder(engine, projectRoot, { now, tier: "full" });
 		// The entry says which declared checkout (if any) holds the bundle: the git trust the run reads it under.
 		const chosen = all ? undefined : yield* selectEntry(set, params.bundle);
 		if (chosen !== undefined && isBundleRefusal(chosen)) return chosen;
 		const bundles = chosen === undefined ? set.bundles : [chosen];
-		const now = yield* resolveNow(params.now);
 		yield* openDocuments(engine, chosen === undefined ? set.projectRoot : chosen.root, params.documents ?? [], {
 			now,
 		}).pipe(

@@ -72,6 +72,11 @@ export type EngineFolderServices = FileSystem.FileSystem | Path.Path | Git | Git
  * The services an engine captures when it is built, minus the span the building fiber was in. A step later runs under this
  * context, and a context that held the builder's `ParentSpan` would put every step's spans under that span (a tool call,
  * a command) in place of the `Engine.dispatch` that asked for the step. Everything else the fiber had is kept.
+ *
+ * That includes its references: every fiber reference but the parent span (the Clock, the loggers and the minimum log
+ * level among them) is frozen at build for the engine's steps, whatever the fiber that dispatches an event has set by
+ * then. This is intended: a front end builds its engine inside the services it wants every step to run under (the
+ * language server's stderr logger, an MCP call's), and the engine itself reads no clock.
  */
 const capturedServices = <R>() => Effect.map(Effect.context<R>(), Context.omit(Tracer.ParentSpan));
 

@@ -9,10 +9,10 @@ tags:
   - architecture
 generated:
   by: okfit/claude-code
-  at: 2026-12-08T17:43:44Z
+  at: 2026-12-08T17:49:53Z
 x-okfit-integrity:
   generated:
-    body: bf5cc51860e4dcbf
+    body: a760f79a825e19e3
   verified:
     by: human:spencer
     at: 2026-12-07T19:19:27Z
@@ -645,7 +645,7 @@ The package barrel exports the engine's public surface and nothing else from
 `EngineFolderServices`; the event and state types (`EngineEvent`,
 `EngineChange`, `EngineOutcome`, `BundleOutcome`, `BundleInputs`, `FolderInput`,
 `FolderState`, `FailureSite`, `FolderError`, `EngineBundle`, `SourceState`,
-`Rejection`, with `ConfigRole` and `Location` which `Rejection` names); and the
+`Rejection`, with `ConfigRole` and `ConfigLocation` which `Rejection` names); and the
 run recipe `resolveFolderSet`, `openDocuments` and `runEntries` (`run.ts`). The public `Engine`
 has no `snapshot` and its `dispatch` answers an `EngineOutcome` without
 `recomputed`, so no type from `src/facts/` reaches a front end. The internal
