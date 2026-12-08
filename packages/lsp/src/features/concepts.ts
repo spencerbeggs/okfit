@@ -129,10 +129,11 @@ const bundleSummary = (handle: SessionHandle, now: DateTime.Utc): Effect.Effect<
 
 /**
  * The `okfit/concepts` feature: the request handler, plus `forgetWarmup` --
- * the hook `server.ts` wires into the registry's `onDispose`/`rebuild`
- * callbacks so a bundle root that is rebuilt (a config-change rebuild, or
- * its last workspace folder going away and a new one arriving) gets a fresh
- * warm-up attempt instead of being permanently skipped by the guard below.
+ * the hook `server.ts` wires into the registry's `onDispose`, `onEntryChanged`
+ * and `onConfigAccepted` callbacks so a bundle root whose entry changed, whose
+ * config was accepted, or whose last workspace folder went away and a new one
+ * arrived gets a fresh warm-up attempt instead of being permanently skipped by
+ * the guard below.
  *
  * @public
  */
@@ -158,8 +159,8 @@ export interface ConceptsFeature {
  * `okfit/bundleChanged` fires exactly as a real edit would trigger them --
  * and the root is recorded as warmed before the schedule runs, so a root
  * whose bundle still fails to load after this is never re-scheduled by a
- * later request; only a rebuild (via `forgetWarmup`) gives it another
- * attempt. Only then does it answer, exactly as before, from every live
+ * later request; only a change to the root (via `forgetWarmup`) gives it
+ * another attempt. Only then does it answer, exactly as before, from every live
  * session's last-loaded bundle; a session whose bundle still never loaded
  * (no config, or one that failed) contributes no entry. Concepts within a
  * bundle are sorted by type, then title, then id; bundles are sorted by

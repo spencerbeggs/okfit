@@ -26,9 +26,11 @@ import {
 	pinned,
 	validating,
 } from "../utils/engine.js";
+import { armableGate } from "../utils/folders.js";
 
 // What a document session over one pinned bundle (the engine's pin and buffer events, a step per revalidation) pins
-// beyond bundleLayer.test.ts: the cases the retired `BundleSession` adapter tests held, run through `dispatch`.
+// beyond bundleLayer.test.ts, run through `dispatch`: buffers, disk changes, supersession, interruption, `configPath`
+// and the migration report.
 
 const make = () => makePinned({ untracked: false });
 const A = `${ROOT}/a.md`;
@@ -123,19 +125,18 @@ describe("a pinned bundle driven as a document session", () => {
 	});
 
 	it.effect("a step interrupted mid-way publishes nothing: the next one reports the change exactly once", () => {
-		let armed = false;
-		const gate = MemoryFileSystem.gate({ path: B, when: () => armed });
+		const { gate, arm, disarm } = armableGate();
 		const faults: MemoryFileSystemFaults = { realPath: gate };
 		return Effect.gen(function* () {
 			const engine = yield* pinnedEngine();
 			yield* validating(engine);
 			yield* committing(engine, [opened(A, moduleConcept("A", "See [C](c.md)."))]);
-			armed = true;
+			arm(B);
 			// The step is held on b.md's first read, after it has read a.md's broken link.
 			const held = yield* Effect.forkChild(validating(engine));
 			yield* Deferred.await(gate.arrived);
 			yield* Fiber.interrupt(held);
-			armed = false;
+			disarm();
 			const again = yield* validating(engine);
 			assert.deepStrictEqual([...again.changed.keys()], ["a.md"]);
 			assert.deepStrictEqual(codesOf(again.changed, "a.md"), ["broken-links"]);

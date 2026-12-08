@@ -39,7 +39,7 @@
  * The status and verify actions are offered only when the request range
  * intersects the frontmatter block, or `context.only` names their kind; the
  * quick fixes only when `context.only` is absent or names `quickfix`. The
- * resolved actor is cached per session handle (a rebuilt session is a fresh
+ * resolved actor is cached per session handle (a changed entry installs a fresh
  * handle, so it gets a fresh lookup); a failed resolution is not cached, and
  * is logged at `logDebug` once per session handle.
  *
@@ -131,7 +131,7 @@ export const registerCodeActions = (
 ): Effect.Effect<void, never, Git | Digest.Digest> =>
 	Effect.gen(function* () {
 		const context = yield* Effect.context<Git | Digest.Digest>();
-		// Keyed by handle identity: a rebuilt session is a new handle, so its actor is looked up afresh,
+		// Keyed by handle identity: a changed entry installs a new handle, so its actor is looked up afresh,
 		// and a disposed handle's entry is collected with it.
 		const actors = new WeakMap<SessionHandle, string>();
 		const loggedFailures = new WeakSet<SessionHandle>();

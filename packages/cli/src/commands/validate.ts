@@ -229,7 +229,7 @@ export const validateCommand = Command.make(
 					: [];
 				const target = Option.getOrUndefined(input.target);
 				// The documents are the engine's open buffers, shadowing the files on disk. A bad path fails before anything
-				// runs, as it always did.
+				// runs.
 				yield* openDocuments(engine, documentRoot, documents, { now });
 				const runOptions = {
 					now,

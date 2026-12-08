@@ -137,7 +137,7 @@ export const makeRevalidatePublisher = (
 
 		/**
 		 * Sends one file's whole set (already in the editor's coordinates) and remembers it. Uninterruptible as one unit:
-		 * the send must land before `remember` is updated, or a `Scope.close` (a rebuild/dispose) interrupting this fiber
+		 * the send must land before `remember` is updated, or a `Scope.close` (a dispose) interrupting this fiber
 		 * between the two could delete a URI from the remembered set without the client ever having received the `[]` that
 		 * justified the deletion -- `clear` would then never re-send it, leaving the client with a stale diagnostic forever.
 		 */
