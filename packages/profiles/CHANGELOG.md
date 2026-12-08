@@ -1,5 +1,22 @@
 # @okfit/profiles
 
+## 0.16.11
+
+### Dependencies
+
+| Dependency | Type | Action | From | To |
+| --- | --- | --- | --- | --- |
+| @okfit/core | dependency | updated | 0.19.4 | 0.19.5 |
+| @effected/git | peerDependency | updated | ^0.43.0 | ^0.44.0 |
+
+[#638][#638]
+
+### Thanks
+
+Thanks to [@spencerbeggs](https://github.com/spencerbeggs) for their contributions!
+
+[#638]: https://github.com/spencerbeggs/okfit/pull/638
+
 ## 0.16.10
 
 ### Dependencies
