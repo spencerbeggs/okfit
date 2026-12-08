@@ -8,10 +8,9 @@ import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import { CliAudience, CliRuntime } from "@effected/cli-kit";
 import type { Distribution } from "@effected/kit";
 import { Now, OkfitPlatform, telemetryRequested } from "@okfit/engine";
-import { DateTime, Effect, Layer, Option } from "effect";
+import { DateTime, Effect, Option } from "effect";
 import { rootCommand } from "./commands/root.js";
 import { renderFailure } from "./errors.js";
-import { errorTypeOf } from "./internal/error-type.js";
 import { Format } from "./internal/format.js";
 import { isGraphPath, usageEnvelope, wantsJson } from "./internal/usageEnvelope.js";
 import { versionFormatter } from "./internal/versionFormatter.js";
@@ -62,12 +61,8 @@ export const main = (options: MainOptions = {}): void => {
 		const now = yield* nowEffect;
 		return yield* CliAudience.run(rootCommand, { version: CLI_VERSION }).pipe(Effect.provideService(Now, now));
 	}).pipe(
-		// A failure or defect ends the span as an error; `error.type` (the OpenTelemetry semantic-convention key) names
-		// its class, never its message. An interrupt is not a failure and is left unannotated.
-		Effect.tapCause((cause) => {
-			const type = errorTypeOf(cause);
-			return type === undefined ? Effect.void : Effect.annotateCurrentSpan("error.type", type);
-		}),
+		// `CliRuntime.main` opens `effected.cli_kit.CliRuntime.main` around the run and sets its `error.type` (the
+		// failure's tag or class name, never its message), so this span is its child and sets none of its own.
 		Effect.withSpan("Okfit.run"),
 	);
 
@@ -84,17 +79,15 @@ export const main = (options: MainOptions = {}): void => {
 			// program, for every command and the engine, and appends its
 			// ` via <name> <version>` to the end of `--version`.
 			distribution: options.distribution ?? null,
-			// Export spans over OTLP only when the standard `OTEL_*` variables ask for it. The exporter is loaded
-			// by a dynamic import, so a run that asks for nothing never loads it (`boundaries.test.ts` holds that
-			// `./telemetry.js` is imported nowhere else). `CliRuntime.main` builds the layer before the program and
-			// releases it after the failure report: the release is the final flush.
-			...(telemetryRequested(process.env)
-				? {
-						telemetry: Layer.unwrap(
-							Effect.promise(() => import("./telemetry.js")).pipe(Effect.map((telemetry) => telemetry.layer)),
-						),
-					}
-				: {}),
+			// Export spans over OTLP only when the standard `OTEL_*` variables ask for it. `CliRuntime.main` runs this
+			// effect only where it builds the telemetry layer, and its dynamic import is the one place `./telemetry.js`
+			// loads, so a run that asks for nothing never loads the exporter (`boundaries.test.ts` holds that
+			// `./telemetry.js` is imported nowhere else). The layer is built before the program and released after the
+			// failure report: the release is the final flush.
+			telemetry: Effect.gen(function* () {
+				if (!telemetryRequested(process.env)) return undefined;
+				return (yield* Effect.promise(() => import("./telemetry.js"))).layer;
+			}),
 			// K-30. `CliRuntime.main` never renders a `ShowHelp` itself
 			// (`Command.runWith` already rendered the help document). The
 			// `exitCode: 3` fallback is the infrastructure tier for any typed error

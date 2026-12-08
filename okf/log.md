@@ -1,5 +1,21 @@
 # Log
 
+## 2026-12-08
+
+* Updated CLI
+* Updated Engine
+* Updated MCP
+* Updated Telemetry export at the three entry points
+* Updated The fact graph is okfit's own contract over effect/reactivity, kept inside one folder
+* Updated An @okfit/lsp language server and a VS Code extension over the shared engine
+* Updated LSP
+* Updated Repository resources are classified by where they resolve
+* Added The language server keeps serving from the last good config, and the CLI and the MCP server fail on a config that does not load
+* Updated The language server serves every present bundle, one bundle per document, chosen by path
+* Updated Two narrow interrupt windows in the LSP session registry are documented, not closed
+* Updated Several bundles, mounted bundles and visibility
+* Updated The VS Code extension serves one bundle
+
 ## 2026-12-07
 
 * Updated The fact graph is okfit's own contract over effect/reactivity, kept inside one folder

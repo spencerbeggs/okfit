@@ -7,10 +7,10 @@ resource: ../../packages/mcp
 x-okfit-kind: package
 generated:
   by: okfit/claude-code
-  at: 2026-12-07T11:21:13Z
+  at: 2026-12-08T01:32:13Z
 x-okfit-integrity:
   generated:
-    body: 0747a9c97c9942d0
+    body: 041360b81ee0f544
 ---
 
 # MCP
@@ -45,6 +45,17 @@ instructions carry a trust paragraph, while the resource descriptions stay
 unchanged because a snapshot taken at registration would mislead later.
 
 `apply_migration_fixes` is the one tool that writes: the two safe OKF 0.3 fixes, inside the bundle, with refused fixes returned as data, calls serialised by one semaphore, and `generated.at`, `verified` and the config never touched. See [The MCP server writes through one tool, and only the two safe migration fixes](../decisions/mcp-writes-only-safe-fixes.md).
+
+`validate_bundle` runs on the engine's folder recipe, as `okfit validate` does: each call builds one
+`makeEngine({ untracked: true })` in its own scope, resolves the project folder once, selects the bundle, hands any
+`documents` to the engine as open buffers (`openDocuments`) and validates through `runEntries`, so the report equals
+the CLI's for the same tree (`__test__/tools/validateEngine.test.ts`). A named bundle that declares no references no
+longer fails because an unrelated mounted bundle cannot be loaded, the same as `okfit validate --bundle`. A call's
+spans read `tools/call validate_bundle` > `Engine.dispatch` > `Engine.bundleStep` > `Validate.run`. The other tools
+and the resources do not run on the engine yet: an engine built per call holds nothing between calls, so reading
+through it would add a whole validation per read for no gain; they move when an engine outlives a call. A
+`PlatformError` while the folder resolves is refused as one plain line with the config hint and no suggested tool,
+whichever file raised it (the engine's folder error does not say); the other tools keep the project-file text.
 
 This package depends on [Engine](engine.md) directly -- for the platform
 layer (`OkfitPlatform`), the config/bundle loading `validate_bundle`

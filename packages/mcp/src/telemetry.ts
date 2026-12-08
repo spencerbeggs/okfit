@@ -11,7 +11,7 @@
  * @packageDocumentation
  */
 
-import { TraceLevel } from "@effected/kit";
+import { TelemetryRedaction, TraceLevel } from "@effected/kit";
 import { McpTelemetry } from "@effected/mcp-kit";
 import { telemetryOffLine } from "@okfit/engine";
 import { Cause, Console, Layer } from "effect";
@@ -47,8 +47,12 @@ const exporterOrOff = exporter.pipe(
  * One build of the exporter. With no endpoint core installs a flusher and no exporter, so a server launched without
  * the variables makes no network call. The trace level comes from `OKFIT_TRACE_LEVEL`, the variable the other entry
  * points read.
+ *
+ * @remarks
+ * The kit's `TelemetryRedaction.layer` wraps it, so a failed span exports the error's tag where it would export the
+ * message and the stack trace, and the OTLP logger gets the redacted cause. The server's own stderr is unchanged.
  */
-const layer = Layer.mergeAll(exporterOrOff, TraceLevel.layerFromEnv("OKFIT_TRACE_LEVEL"));
+const layer = TelemetryRedaction.layer(Layer.mergeAll(exporterOrOff, TraceLevel.layerFromEnv("OKFIT_TRACE_LEVEL")));
 
 /**
  * The server's `layer` (provided beneath `ServerLayer`) and the `beforeExit` hook (handed to `McpGuard.run`). Bound

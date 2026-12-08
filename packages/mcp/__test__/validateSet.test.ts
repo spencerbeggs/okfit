@@ -126,6 +126,29 @@ describe("validate_bundle over a bundle set", () => {
 		}).pipe(Effect.scoped),
 	);
 
+	// The engine's set step loads the other bundles only when a bundle it validates declares a reference. `runSet` loaded
+	// every present bundle, so a call that named one failed with whichever other bundle could not be loaded.
+	it.effect("a named bundle that declares no references validates though another present bundle cannot be loaded", () =>
+		Effect.gen(function* () {
+			const root = yield* copyMountedSetProject();
+			// Control: before `infra` breaks, the bundle that references it (`api`) validates.
+			assert.notOk((yield* call(root, { bundle: "api", now: NOW })).isError);
+			// Past Bundle.load's depth limit (256 levels): a content-based load failure that works whoever runs the test.
+			mkdirSync(`${root}/mounts/knowledge/infra/${"d/".repeat(260)}`, { recursive: true });
+			const result = yield* call(root, { bundle: "okf", now: NOW });
+			assert.notOk(result.isError);
+			const got = result.structuredContent as Structured;
+			assert.deepStrictEqual(
+				got.bundles?.map((b) => b.name),
+				["okf"],
+			);
+			// Control: `api` declares a reference to `infra`, so it needs the set loaded and fails with the bundle it cannot load.
+			const referencing = yield* call(root, { bundle: "api", now: NOW });
+			assert.isTrue(referencing.isError);
+			assert.include(referencing.content[0]?.text ?? "", 'bundle "infra"');
+		}).pipe(Effect.scoped),
+	);
+
 	it.effect(
 		"with no bundle named, the own bundle declared but absent is an isError refusal carrying the okfit init hint",
 		() =>

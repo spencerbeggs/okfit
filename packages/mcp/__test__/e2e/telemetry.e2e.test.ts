@@ -45,6 +45,20 @@ const PACKAGE_VERSION = (
 /** The span core's `McpServer` opens for one tool call: the request span, wrapped around no handler of ours. */
 const TOOL_CALL_SPAN = "tools/call validate_bundle";
 
+/**
+ * The kit's span for one config file read. It is opened at `Debug`, so it is sampled at core's default level (`All`) and
+ * left out once `OKFIT_TRACE_LEVEL` is `info` or above.
+ */
+const CONFIG_READ_SPAN = "effected.files.AtomicFile.readFileStringOption";
+/** The names of the root spans the server's boot exports, sorted: nothing from the engine. */
+const BOOT_ROOTS: ReadonlyArray<string> = [
+	"Bundle.load",
+	"BundleSet.resolve",
+	"McpServer/Notifications.notifications/resources/list_changed",
+	"McpServer/Notifications.notifications/tools/list_changed",
+	"ProjectConfig.resolve",
+];
+
 const spawnMcp = (env: Readonly<Record<string, string>>, preload: ReadonlyArray<string> = []) =>
 	McpProcess.spawn(
 		ChildProcess.make(process.execPath, [...TSX_IMPORT, ...preload, MCP_BIN], {
@@ -150,6 +164,8 @@ describe("okfit-mcp telemetry", () => {
 			// Core's request span and okfit's own engine span, in the one export.
 			assert.include(names, TOOL_CALL_SPAN);
 			assert.include(names, "Validate.run");
+			// The config read is a `Debug` span, sampled at the default level.
+			assert.include(names, CONFIG_READ_SPAN);
 			assert.isTrue(spans.every((span) => span.serviceName === "okfit-mcp"));
 			assert.isTrue(spans.every((span) => span.serviceVersion === PACKAGE_VERSION));
 		}).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
@@ -353,9 +369,21 @@ describe("okfit-mcp telemetry", () => {
 				const parent = span.parentSpanId === undefined ? undefined : byId.get(span.parentSpanId);
 				return parent === undefined ? [] : [parent.name, ...ancestors(parent)];
 			};
-			const run = spans.find((span) => span.name === "Validate.run");
-			assert.isDefined(run);
-			assert.deepStrictEqual(run && ancestors(run), ["Validate.runSet", TOOL_CALL_SPAN]);
+			// `validate_bundle` runs on the engine: its `Validate.run` sits under a bundle step, under a dispatch, under the
+			// tool call. The boot work (the concept resources load the own bundle) does not run on the engine, so the request's
+			// is the only `Validate.run`, and `Validate.runSet` is gone.
+			const runs = spans.filter((span) => span.name === "Validate.run");
+			assert.strictEqual(runs.length, 1);
+			assert.deepStrictEqual(ancestors(runs[0] as CollectedSpan), [
+				"Engine.bundleStep",
+				"Engine.dispatch",
+				TOOL_CALL_SPAN,
+			]);
+			assert.isFalse(spans.some((span) => span.name === "Validate.runSet"));
+			// What is left outside the request is the boot's own work, roots that ended before `initialize`: core's
+			// list-changed notices and the own bundle's resolves. No engine span is among them.
+			const boot = spans.filter((span) => span.parentSpanId === undefined && !isRequest(span));
+			assert.deepStrictEqual([...new Set(boot.map((span) => span.name))].sort(), BOOT_ROOTS);
 			// The resolves of the request are under it; the one at boot is a root that ended before `initialize`.
 			const resolves = spans.filter(
 				(span) => span.name === "ProjectConfig.resolve" || span.name === "BundleSet.resolve",
@@ -400,7 +428,7 @@ describe("okfit-mcp telemetry", () => {
 				}
 			}
 			// Every span of okfit's own and core's request spans, whole: the status and the events hold no project path
-			// either. This is a session that succeeds: a span that fails records the error's message (see the CLI suite).
+			// either. This is a session that succeeds: a span that fails exports the error's tag and no message (see the CLI suite).
 			const nonKitRaw = JSON.stringify(rawSpans(started.requests).filter((span) => !span.name.startsWith("effected.")));
 			assert.notInclude(nonKitRaw, FIXTURE_PROJECT);
 			const looksLikeAPath = /^(?:\/|[A-Za-z]:[\\/])/;
@@ -447,6 +475,20 @@ describe("okfit-mcp telemetry", () => {
 			assert.strictEqual(yield* runOneToolCall(server), 0);
 			assert.strictEqual((yield* server.stderrFinal).trim(), "");
 			assert.include(namesOf(collectedSpans(started.requests)), TOOL_CALL_SPAN);
+		}).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+	);
+
+	// Catches: the level not reaching a span the kit opens at `Debug`: `info` samples the tool call's own spans and leaves
+	// the config read out, where the same run at the default level exports it. The positive control is the sibling test
+	// "exports a tool call's spans", which asserts the read span present; this test alone would pass on a stale span name.
+	it.live("OKFIT_TRACE_LEVEL=info leaves out the Debug span of a config read", () =>
+		Effect.gen(function* () {
+			const { started, server } = yield* exporting({ OKFIT_TRACE_LEVEL: "info" });
+			assert.strictEqual(yield* runOneToolCall(server), 0);
+			const names = namesOf(collectedSpans(started.requests));
+			assert.include(names, TOOL_CALL_SPAN);
+			assert.include(names, "Validate.run");
+			assert.notInclude(names, CONFIG_READ_SPAN);
 		}).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 	);
 

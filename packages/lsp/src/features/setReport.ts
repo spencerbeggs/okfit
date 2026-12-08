@@ -21,13 +21,16 @@ const SET_MESSAGE_CAP = 2000;
 export const UNPLACED = "";
 
 /**
- * Every set-level finding of `resolution`, grouped by the absolute file it is published on (`""` for a finding no file
- * can carry, which the caller logs).
+ * Every set-level finding of `resolution`, and the rejections of config files in the window's record, grouped by the
+ * absolute file each is published on (`""` for a finding no file can carry, which the caller logs).
  *
  * A resolved set contributes `setLevelFindings` and the issues of every `invalid` entry; a failed one a single
- * `config-invalid` error. A finding goes on the file it names when that file (resolved against the set's project root)
- * is under `folder`, otherwise on the consumer's config file (the project source of the set, or the `configPath` a
- * failure names). Every message is one plain line, capped.
+ * `config-invalid` error, on the range the failure points at when it has one. A finding goes on the file it names when
+ * that file (resolved against the set's project root) is under `folder`, otherwise on the consumer's config file (the
+ * project source of the set, or the `configPath` a failure names). A rejection of `rejections` belongs to the folder
+ * when its file is under `folder` or is a source or an entry's config file of the set; it goes on its own file when that
+ * is under `folder`, keeping the range the engine gave it, and otherwise on the consumer's config, at the file start
+ * unless the rejected file is that config (the range belongs to the rejected file's text). Every message is one plain line, capped.
  *
  * @internal
  */
@@ -35,15 +38,23 @@ export const setReportFor = (
 	folder: string,
 	resolution: SetResolution,
 	path: Path.Path,
+	rejections: ReadonlyArray<RenderedDiagnostic> = [],
 ): ReadonlyMap<string, ReadonlyArray<RenderedDiagnostic>> => {
 	const report = new Map<string, Array<RenderedDiagnostic>>();
+	const seen = new Set<string>();
+	/** Places `finding` on `target` once: the same file, code and message is one finding however many ways it was found. */
 	const place = (target: string, finding: RenderedDiagnostic): void => {
+		const key = `${finding.file}\u0000${finding.code}\u0000${finding.message}`;
+		if (seen.has(key)) return;
+		seen.add(key);
 		const message = UntrustedText.line(finding.message, { limit: SET_MESSAGE_CAP });
 		const list = report.get(target) ?? [];
 		list.push({ ...finding, message });
 		report.set(target, list);
 	};
 
+	const configFiles = new Set<string>();
+	let consumerConfig = UNPLACED;
 	if (resolution._tag === "Failed") {
 		const target = Option.getOrElse(resolution.configPath, () => UNPLACED);
 		place(target, {
@@ -52,23 +63,37 @@ export const setReportFor = (
 			code: "config-invalid",
 			severity: "error",
 			message: resolution.message,
+			...Option.match(resolution.range, { onNone: () => ({}), onSome: (range) => ({ range }) }),
 		});
-		return report;
+	} else {
+		const { set } = resolution;
+		consumerConfig = set.sources.find((source) => source.tier === "project")?.path ?? UNPLACED;
+		for (const source of set.sources) configFiles.add(source.path);
+		for (const entry of set.bundles) if (entry.configPath !== undefined) configFiles.add(entry.configPath);
+		const findings = [
+			...setLevelFindings(set, false),
+			...set.bundles.flatMap((entry) =>
+				entry.state === "invalid" ? collect([], entry.issues, [], [], entry.name) : [],
+			),
+		];
+		for (const finding of findings) {
+			const named = finding.file === "" ? undefined : path.resolve(set.projectRoot, finding.file);
+			place(named !== undefined && isUnder(folder, named) ? named : consumerConfig, finding);
+		}
 	}
 
-	const { set } = resolution;
-	const consumerConfig = set.sources.find((source) => source.tier === "project")?.path ?? UNPLACED;
-	const seen = new Set<string>();
-	const findings = [
-		...setLevelFindings(set, false),
-		...set.bundles.flatMap((entry) => (entry.state === "invalid" ? collect([], entry.issues, [], [], entry.name) : [])),
-	];
-	for (const finding of findings) {
-		const key = `${finding.file}\u0000${finding.code}\u0000${finding.message}`;
-		if (seen.has(key)) continue;
-		seen.add(key);
-		const named = finding.file === "" ? undefined : path.resolve(set.projectRoot, finding.file);
-		place(named !== undefined && isUnder(folder, named) ? named : consumerConfig, finding);
+	for (const rejection of rejections) {
+		const under = isUnder(folder, rejection.file);
+		if (!under && !configFiles.has(rejection.file)) continue;
+		const target = under ? rejection.file : consumerConfig;
+		if (target === rejection.file) {
+			place(target, rejection);
+		} else {
+			// The range is a position in the rejected file's text, not the target's: like any other finding placed on the
+			// consumer's config, it takes the file start.
+			const { range: _elsewhere, ...unranged } = rejection;
+			place(target, unranged);
+		}
 	}
 	return report;
 };

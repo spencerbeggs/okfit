@@ -1,6 +1,9 @@
+import { mkdirSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { assert, describe, it } from "@effect/vitest";
-import { Effect, Fiber } from "effect";
+import { Effect, Exit, Fiber } from "effect";
 import { makeServeHarness, notify, request } from "./utils/harness.js";
+import { captureLogs, chainFailures } from "./utils/logs.js";
 
 const BROKEN = (text: string) => text.replace("See [Beta](beta.md).", "See [Gamma](gamma.md).");
 const readFixture = (root: string, relative: string) =>
@@ -277,9 +280,10 @@ describe("serve", () => {
 
 	it.live(
 		"okfit/bundleChanged notifies after a revalidate publishes, and again with reason dropped once the folder is removed",
-		() =>
-			Effect.gen(function* () {
-				const h = yield* makeServeHarness();
+		() => {
+			const logs = captureLogs();
+			return Effect.gen(function* () {
+				const h = yield* makeServeHarness({ logger: logs.layer });
 				yield* h.initialize;
 				const text = yield* readFixture(h.root, "okf/modules/alpha.md");
 				yield* h.open("okf/modules/alpha.md", BROKEN(text));
@@ -295,8 +299,60 @@ describe("serve", () => {
 				yield* h.nextPublish();
 				const dropped = yield* h.nextNotification((n) => n.method === "okfit/bundleChanged");
 				assert.deepStrictEqual(dropped.params, { rootUri: h.uriOf("okf"), reason: "dropped" });
-			}).pipe(Effect.scoped),
+				// A revalidate chain that died would show here at once, not only as a notification that never comes.
+				assert.deepStrictEqual(chainFailures(logs.lines), []);
+			}).pipe(
+				// A chain that died leaves the wait above to time out; say why instead of only that it did.
+				Effect.tapCause(() =>
+					Effect.sync(() => {
+						const dead = chainFailures(logs.lines);
+						if (dead.length > 0) assert.fail(`a revalidate chain died: ${dead.join(" | ")}`);
+					}),
+				),
+				Effect.scoped,
+			);
+		},
 	);
+
+	it.live("okfit/bundleChanged reports a config change as revalidated, never dropped", () => {
+		const logs = captureLogs();
+		return Effect.gen(function* () {
+			const h = yield* makeServeHarness({ logger: logs.layer });
+			yield* h.initialize;
+			const text = yield* readFixture(h.root, "okf/modules/alpha.md");
+			yield* h.open("okf/modules/alpha.md", BROKEN(text));
+			yield* h.nextPublish();
+			yield* h.nextNotification((n) => n.method === "okfit/bundleChanged");
+
+			// A config change that changes the bundle's entry: the root is revalidated under the fresh handle, not disposed.
+			const config = yield* readFixture(h.root, ".okfit.toml");
+			yield* writeFixture(h.root, ".okfit.toml", config.replace('status_missing = "off"', 'status_missing = "warn"'));
+			yield* notify(h.client, "workspace/didChangeWatchedFiles", {
+				changes: [{ uri: h.uriOf(".okfit.toml"), type: 2 }],
+			});
+			const changed = yield* h.nextNotification((n) => n.method === "okfit/bundleChanged", "5 seconds");
+			assert.deepStrictEqual(changed.params, { rootUri: h.uriOf("okf"), reason: "revalidated" });
+			const dropped = yield* Effect.flip(
+				h.nextNotification(
+					(n) => n.method === "okfit/bundleChanged" && (n.params as { reason: string }).reason === "dropped",
+					"500 millis",
+				),
+			);
+			assert.strictEqual(dropped, "no notification");
+
+			// The control: removing the folder is still a drop.
+			yield* notify(h.client, "workspace/didChangeWorkspaceFolders", {
+				event: { added: [], removed: [{ uri: h.uriOf(""), name: "project" }] },
+			});
+			const removed = yield* h.nextNotification(
+				(n) => n.method === "okfit/bundleChanged" && (n.params as { reason: string }).reason === "dropped",
+				"5 seconds",
+			);
+			assert.deepStrictEqual(removed.params, { rootUri: h.uriOf("okf"), reason: "dropped" });
+			// The revalidates above ran to the end: none of their chains died.
+			assert.deepStrictEqual(chainFailures(logs.lines), []);
+		}).pipe(Effect.scoped);
+	});
 
 	it.live("publishes generated-at-future for a concept stamped far in the future (#471)", () =>
 		Effect.gen(function* () {
@@ -419,11 +475,11 @@ describe("serve", () => {
 	);
 
 	it.live(
-		"okfit/concepts re-warms a bundle root after a config-change rebuild forgets it (production forgetWarmup wiring)",
+		"okfit/concepts re-warms a bundle root after a config change forgets it (production forgetWarmup wiring)",
 		() =>
 			Effect.gen(function* () {
 				// Proves server.ts's own conceptsBox wiring -- registerConcepts's forgetWarmup threaded into
-				// the registry's onDispose -- not just the test fixture's copy of it (concepts.test.ts).
+				// the registry's onEntryChanged and onConfigAccepted -- not just the test fixture's copy of it (concepts.test.ts).
 				const h = yield* makeServeHarness();
 				yield* h.initialize;
 
@@ -436,12 +492,11 @@ describe("serve", () => {
 				assert.isTrue(first.bundles.length > 0);
 				yield* h.nextNotification((n) => n.method === "okfit/bundleChanged");
 
-				// Break the bundle root on disk, then touch the config to force a rebuild (configChanged is
-				// true for any change to a config file, regardless of content). registry.rebuild disposes the
-				// warmed session -- forgetWarmup runs here, if server.ts wired it -- and installs a fresh one;
-				// diagnostics.ts's onWatchedFiles schedules a full revalidate on that fresh session directly
-				// (independent of registerConcepts's own warm-up guard), and it fails, since the bundle root
-				// is now gone. Drain that notification: it is not the evidence this test needs.
+				// Break the bundle root on disk, then touch the config (a config file event is accepted whatever
+				// its content). The registry reports the accepted config to onConfigAccepted -- forgetWarmup runs
+				// here, if server.ts wired it; diagnostics.ts's onWatchedFiles schedules a full revalidate on
+				// the live session directly (independent of registerConcepts's own warm-up guard), and it fails,
+				// since the bundle root is now gone. Drain that notification: it is not the evidence this test needs.
 				yield* Effect.promise(() =>
 					import("node:fs/promises").then((fs) => fs.rm(`${h.root}/okf`, { recursive: true })),
 				);
@@ -452,13 +507,66 @@ describe("serve", () => {
 				});
 				yield* h.nextNotification((n) => n.method === "okfit/bundleChanged", "2 seconds");
 
-				// A second okfit/concepts request. With forgetWarmup wired, the rebuild above forgot this
+				// A second okfit/concepts request. With forgetWarmup wired, the config event above forgot this
 				// root, so this request treats it as unwarmed and schedules its own revalidate attempt -- a
-				// second "revalidated" notification beyond the rebuild's own. Without that wiring the root
+				// second "revalidated" notification beyond the event's own. Without that wiring the root
 				// would still read as warmed from the very first request, and this would time out.
 				yield* request(h.client, "okfit/concepts", {});
 				const rewarmed = yield* h.nextNotification((n) => n.method === "okfit/bundleChanged", "2 seconds");
 				assert.deepStrictEqual(rewarmed.params, { rootUri: h.uriOf("okf"), reason: "revalidated" });
 			}).pipe(Effect.scoped),
+	);
+
+	it.live(
+		"okfit/concepts re-warms a root whose entry a command found changed, with no config event (production onEntryChanged wiring)",
+		() =>
+			Effect.gen(function* () {
+				// The other re-warm test goes through `onConfigAccepted` (a watched config file). This one sends no watched-file
+				// event, so the only way the root is forgotten is the registry's `onEntryChanged`, which `server.ts` wires to
+				// `registerConcepts`'s `forgetWarmup`. The engine does not read a config file again without an event, so the
+				// entry changes through the bundle root itself: the project's own bundle is served while its directory is
+				// absent (its first revalidate fails and says so), and the entry's state changes when the directory appears.
+				const h = yield* makeServeHarness();
+				const okf = `${h.root}/okf`;
+				yield* Effect.promise(() => rm(okf, { recursive: true }));
+				yield* h.initialize;
+				const bundleChanged = (n: { readonly method: string }) => n.method === "okfit/bundleChanged";
+
+				// The first request warms the root up: one revalidate, which fails, and the root is recorded as warmed.
+				const first = yield* request<{ readonly bundles: ReadonlyArray<unknown> }>(h.client, "okfit/concepts", {});
+				assert.strictEqual(first.bundles.length, 0);
+				yield* h.nextNotification(bundleChanged, "5 seconds");
+				// A second request schedules nothing: the root is warmed, whatever became of its bundle. This is the control
+				// the assertion at the end relies on.
+				yield* request(h.client, "okfit/concepts", {});
+				assert.strictEqual(yield* Effect.flip(h.nextNotification(bundleChanged, "1 second")), "no notification");
+
+				// The directory appears nested past Bundle.load's depth limit (256 levels), so every load of it still fails and
+				// the root has no bundle; no file mode changes, so it works whoever runs the test. No watched-file event is
+				// sent: a command resolves the set afresh and finds the entry's state changed.
+				yield* Effect.sync(() => mkdirSync(`${okf}/${"d/".repeat(260)}`, { recursive: true }));
+				// The command reaches the engine (it resolves the set to find the file's bundle) and then refuses, because the
+				// bundle holds no concept at the path: a failure, so nothing is written to the fixture.
+				const command = yield* Effect.exit(
+					Effect.tryPromise(() =>
+						h.client.sendRequest("workspace/executeCommand", {
+							command: "okfit.lsp.setStatus",
+							arguments: [h.uriOf("okf/modules/alpha.md"), "draft"],
+						}),
+					),
+				);
+				assert.isTrue(Exit.isFailure(command));
+				// The registry's own full revalidate of the fresh handle; it is not the evidence this test needs.
+				yield* h.nextNotification(bundleChanged, "5 seconds");
+				assert.strictEqual(yield* Effect.flip(h.nextNotification(bundleChanged, "1 second")), "no notification");
+
+				// With `onEntryChanged` wired the root was forgotten, so this request warms it up again. Without it the
+				// root still reads as warmed from the first request and nothing is scheduled.
+				const again = yield* request<{ readonly bundles: ReadonlyArray<unknown> }>(h.client, "okfit/concepts", {});
+				assert.strictEqual(again.bundles.length, 0);
+				const rewarmed = yield* h.nextNotification(bundleChanged, "5 seconds");
+				assert.deepStrictEqual(rewarmed.params, { rootUri: h.uriOf("okf"), reason: "revalidated" });
+			}).pipe(Effect.scoped),
+		30_000,
 	);
 });

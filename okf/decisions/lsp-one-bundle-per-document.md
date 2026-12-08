@@ -1,14 +1,14 @@
 ---
 type: Decision
 title: The language server serves every present bundle, one bundle per document, chosen by path
-description: "okfit-lsp holds one session per present bundle of the set and answers a document from the bundle whose root contains its path; the set is resolved on open, save, watched changes, full revalidates and commands, edit revalidates reuse the last reference context, access is enforced by withholding actions and re-checking commands, mounted text is cleaned to a plain line, and a refused checkout is an error finding on its bundle."
+description: "okfit-lsp holds one handle per present bundle of the set and answers a document from the bundle whose root contains its path; the set is resolved on open, save, watched changes, full revalidates and commands, edit revalidates reuse the last reference context, access is enforced by withholding actions and re-checking commands, mounted text is cleaned to a plain line, and a refused checkout is an error finding on its bundle."
 tags:
   - architecture
   - security
 status: draft
 generated:
   by: okfit/claude-code
-  at: 2026-12-05T05:14:00Z
+  at: 2026-12-08T07:51:11Z
 sources:
   - resource: ../../packages/lsp/src/session/registry.ts
     title: The registry of sessions keyed by bundle root, the set resolution and the access it holds.
@@ -20,7 +20,7 @@ sources:
     title: The publisher, the set report and the refused-checkout finding.
 x-okfit-integrity:
   generated:
-    body: 89708600f9d2e14b
+    body: 60056d5e1e06a157
 ---
 
 # The language server serves every present bundle, one bundle per document, chosen by path
@@ -38,14 +38,15 @@ of slice 4 of [the multi-bundle roadmap](../roadmaps/multi-bundle-sets.md).
 ## Decision
 
 **One bundle per document, chosen by the document's path.** The server keeps one
-session per present bundle of the set, keyed by bundle root, and a document belongs to
+handle per present bundle of the set, keyed by bundle root, and a document belongs to
 the bundle whose root contains it (the engine's `bundleForPath`; the set refuses nested
 bundles, so at most one root does). A path in no bundle is answered as outside, never
 guessed. Concept ids stay bundle-relative, so there are no qualified ids.
 
 **The set is resolved at the moments it can have changed.** On open, save, a watched
-file change, a full revalidate and a command the folder's set is resolved again, and
-sessions are rebuilt or released to match. An edit revalidate (every keystroke) does not
+file change, a full revalidate and a command the folder's set is resolved again; a root
+whose entry changed gets a fresh handle and a full revalidate, and a root the set no
+longer serves is released. An edit revalidate (every keystroke) does not
 resolve: it reuses the reference context the last full revalidate built, so typing never
 reloads the set.
 

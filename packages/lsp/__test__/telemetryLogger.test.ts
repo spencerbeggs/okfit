@@ -4,13 +4,14 @@
 
 // The language server provides its own logger, and `telemetry.ts` builds the exporter on a runtime of its own
 // (`ProcessTelemetry`) whose logger set starts as Effect's default one: the default logger and the tracer logger. The
-// OTLP logger merges with whatever set it finds, so the server's logger must sit beneath the exporter. This builds the
-// two layers in the order `main.ts` provides them, with logs exported to a loopback collector, and holds what the
-// built set does.
+// OTLP logger merges with whatever set it finds, so the server's loggers are handed to `ProcessTelemetry.make` as
+// `loggers`. This builds the two layers in the order `main.ts` provides them, with logs exported to a loopback
+// collector, and holds what the built set does. It also fails a span inside the built layer and holds what was
+// exported: the layer is wrapped in the kit's `TelemetryRedaction.layer`, and dropping that wrap exports the message.
 
 import { assert, describe, it } from "@effect/vitest";
-import { Effect, Layer, Logger, References } from "effect";
-import { serverLogger } from "../src/internal/serverLogger.js";
+import { Data, Effect, Layer, Logger, References } from "effect";
+import { serverLogger, serverLoggers } from "../src/internal/serverLogger.js";
 import { rawSpans, startCollector } from "./e2e/utils/collector.js";
 
 /** The variables that turn the traces and logs exporters on for a collector at `url`, with a delay that never fires. */
@@ -21,6 +22,19 @@ const exportEnv = (url: string): Record<string, string> => ({
 	OTEL_BSP_SCHEDULE_DELAY: "600000",
 	OTEL_BLRP_SCHEDULE_DELAY: "600000",
 });
+
+/** The path the failing probe span's message holds. */
+const SECRET_PATH = "/secret/dir/okfit.toml";
+
+/** A failure whose message holds a path, as a real error's message can. */
+class ProbeFailure extends Data.TaggedError("ProbeFailure")<{ readonly message: string }> {}
+
+/** The span as the exporter sent it, narrowed to what the checks read. */
+interface ExportedSpan {
+	readonly name: string;
+	readonly events?: ReadonlyArray<unknown>;
+	readonly status?: { readonly message?: string };
+}
 
 /** Sets `env` on `process.env` for the scope and puts the earlier values back when it closes. */
 const scopedEnv = (env: Record<string, string>) =>
@@ -58,6 +72,10 @@ describe("the language server's loggers when logs are exported", () => {
 				Effect.gen(function* () {
 					const set = yield* References.CurrentLoggers;
 					yield* Effect.logInfo("LOG-INSIDE-A-SPAN").pipe(Effect.withSpan("Probe.span"));
+					yield* Effect.fail(new ProbeFailure({ message: `cannot read ${SECRET_PATH}` })).pipe(
+						Effect.withSpan("Probe.failing"),
+						Effect.ignore,
+					);
 					return set;
 				}).pipe(
 					Effect.provide(Layer.empty.pipe(Layer.provideMerge(telemetry.layer), Layer.provideMerge(serverLogger))),
@@ -68,14 +86,24 @@ describe("the language server's loggers when logs are exported", () => {
 			assert.strictEqual(loggers.size, 2, "the set is not the server's logger and the OTLP logger");
 			assert.isFalse(loggers.has(Logger.defaultLogger), "the default logger replaced the server's");
 			assert.isFalse(loggers.has(Logger.tracerLogger), "the tracer logger is installed");
+			// The server's own logger is in the set as it was handed over, not as a redacting copy of it: the redaction
+			// rewrites the loggers its own layer adds, so the server's stderr keeps the full cause.
+			assert.isTrue(
+				serverLoggers.every((logger) => loggers.has(logger)),
+				"the server's logger is not the one in the set",
+			);
 			// The layer was released when the scope closed, which flushed what it held.
-			const span = (
-				rawSpans(collector.requests) as ReadonlyArray<{ name: string; events?: ReadonlyArray<unknown> }>
-			).find((candidate) => candidate.name === "Probe.span");
+			const exported = rawSpans(collector.requests) as ReadonlyArray<ExportedSpan>;
+			const span = exported.find((candidate) => candidate.name === "Probe.span");
 			assert.isDefined(span);
 			assert.deepStrictEqual(span?.events ?? [], []);
 			const logRequests = collector.requests.filter((request) => request.path.endsWith("/v1/logs"));
 			assert.include(JSON.stringify(logRequests), "LOG-INSIDE-A-SPAN");
+			// The redaction is wired: the failed span exports the error's tag where it would export the message, and
+			// nothing the collector received holds the path.
+			const failing = exported.find((candidate) => candidate.name === "Probe.failing");
+			assert.strictEqual(failing?.status?.message, "ProbeFailure");
+			assert.notInclude(JSON.stringify(collector.requests), SECRET_PATH);
 		}).pipe(Effect.scoped),
 	);
 });

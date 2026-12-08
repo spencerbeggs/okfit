@@ -1,11 +1,11 @@
 import { assert, describe, it } from "@effect/vitest";
 import { Diagnostic } from "@okfit/core";
-import type { BundleSessionShape } from "@okfit/engine";
-import { Effect, Option, Ref } from "effect";
+import { Effect, Option } from "effect";
 import { makeRevalidatePublisher } from "../../src/features/diagnostics.js";
 import { makeDocumentMemory } from "../../src/session/documents.js";
 import type { SessionHandle, SetResolution } from "../../src/session/registry.js";
 import { makeSessionRegistry } from "../../src/session/registry.js";
+import type { RootSession } from "../../src/session/window.js";
 import { makeRecordingTransport } from "../utils/fakeTransport.js";
 import { HOSTILE, captureLogs, isPlainLine } from "../utils/logs.js";
 import { testPlatform } from "../utils/platform.js";
@@ -23,7 +23,8 @@ describe("log lines that carry a mounted repository's text", () => {
 				maxWait: "10 seconds",
 				onRevalidate: () => Effect.void,
 				onDispose: () => Effect.void,
-				resolveSet: () => Effect.succeed({ _tag: "Failed", message: HOSTILE, configPath: Option.none() }),
+				resolveSet: () =>
+					Effect.succeed({ _tag: "Failed", message: HOSTILE, configPath: Option.none(), range: Option.none() }),
 			});
 			yield* registry.setFolders(["/p"]);
 			yield* registry.sessionFor("/p/x.md", { resolve: true });
@@ -38,7 +39,9 @@ describe("log lines that carry a mounted repository's text", () => {
 		return Effect.gen(function* () {
 			const { transport } = makeRecordingTransport();
 			const publisher = yield* makeRevalidatePublisher(transport, yield* makeDocumentMemory());
-			const session = { revalidate: () => Effect.fail(new Error(HOSTILE)) } as unknown as BundleSessionShape;
+			const session = {
+				revalidate: () => Effect.succeed({ _tag: "Failed", error: new Error(HOSTILE) }),
+			} as unknown as RootSession;
 			const handle = {
 				folder: "/p",
 				bundleRoot: "/p/okf",
@@ -48,7 +51,6 @@ describe("log lines that carry a mounted repository's text", () => {
 				entry: entryAt("/p/okf"),
 				session,
 				scheduler: { schedule: () => Effect.void, settle: Effect.void },
-				references: Ref.makeUnsafe(Option.none()),
 			} as unknown as SessionHandle;
 			yield* publisher.publish(handle, "edit");
 			const resolution: SetResolution = {
@@ -65,4 +67,41 @@ describe("log lines that carry a mounted repository's text", () => {
 			for (const line of warnings) assert.isTrue(isPlainLine(line.text, CAP + 200), line.text.slice(0, 80));
 		}).pipe(Effect.scoped, Effect.provide(testPlatform()), Effect.provide(logs.layer));
 	});
+
+	it.effect(
+		"an unplaced set finding is warned about once per folder and message, and again when it changes or returns",
+		() => {
+			const logs = captureLogs();
+			return Effect.gen(function* () {
+				const { transport } = makeRecordingTransport();
+				const publisher = yield* makeRevalidatePublisher(transport, yield* makeDocumentMemory());
+				const unplaced = (message: string): SetResolution => ({
+					_tag: "Resolved",
+					set: {
+						...setOf([entryAt("/p/okf")]),
+						issues: [Diagnostic.make({ file: "", code: "bundle-config-invalid", severity: "error", message })],
+						sources: [],
+					},
+				});
+				const clean: SetResolution = { _tag: "Resolved", set: setOf([entryAt("/p/okf")]) };
+				const warned = () => logs.lines.filter((line) => line.level === "Warn").length;
+
+				yield* publisher.publishSet("/p", unplaced("first"));
+				assert.strictEqual(warned(), 1, "control: the first finding is warned about");
+				yield* publisher.publishSet("/p", unplaced("first"));
+				yield* publisher.publishSet("/p", unplaced("first"));
+				assert.strictEqual(warned(), 1, "the same finding again is not");
+				yield* publisher.publishSet("/other", unplaced("first"));
+				assert.strictEqual(warned(), 2, "another folder has its own memory");
+				yield* publisher.publishSet("/p", unplaced("second"));
+				assert.strictEqual(warned(), 3, "a changed message is warned about");
+				yield* publisher.publishSet("/p", clean);
+				yield* publisher.publishSet("/p", unplaced("second"));
+				assert.strictEqual(warned(), 4, "a finding that returns after a clean resolution is warned about again");
+				yield* publisher.clearSet("/p");
+				yield* publisher.publishSet("/p", unplaced("second"));
+				assert.strictEqual(warned(), 5, "a cleared folder forgets what it warned about");
+			}).pipe(Effect.scoped, Effect.provide(testPlatform()), Effect.provide(logs.layer));
+		},
+	);
 });

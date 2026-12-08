@@ -187,6 +187,22 @@ export interface FactGraph {
 	 * removed with `family.remove` can still appear until the registry's next scheduler turn.
 	 */
 	readonly snapshot: () => Graph.DirectedGraph<SnapshotNode, "feeds">;
+	/**
+	 * Releases a source, and every family member that reads only it, directly or through other members released with
+	 * it: their nodes leave the registry on its next scheduler turn (a `snapshot` taken before that can still list
+	 * them), the families forget the members, and the source's name is free to declare again. Refused (`nested-commit`)
+	 * inside a compute and inside a running commit.
+	 *
+	 * Reading a removed source, or a member released with it, is a defect: `current`, `revision`, `commit`, a second
+	 * `removeSource`, `get` of the member, or a read inside a compute (which fails that fact) throws
+	 * `FactGraphUsageError` with reason `removed`, whose message names the source. Nothing is read from, or written to,
+	 * a removed source quietly.
+	 *
+	 * A fact that is not a family member, or reads another node besides, cannot be released with the source: it would
+	 * keep a dependency on a node that is gone. That refuses the call (`source-in-use`) and removes nothing, so the
+	 * caller drops the reader first.
+	 */
+	readonly removeSource: (source: Source<unknown>) => void;
 	/** Releases the registry. Refused inside a compute and inside a running commit (`nested-commit`). */
 	readonly dispose: () => void;
 	/** How much loop detection has walked so far. For tests that pin its cost; nothing else reads it. */
@@ -209,6 +225,10 @@ interface SourceRecord {
 	readonly atom: Atom.Writable<unknown, unknown>;
 	readonly equals: Equals;
 	revision: number;
+	/** Ends the graph's own hold on the source's node: what lets the registry drop it once `removeSource` has run. */
+	readonly release: () => void;
+	/** Set by `removeSource`: every use of the handle is then a defect. */
+	removed: boolean;
 }
 
 interface FactRecord {
@@ -217,6 +237,10 @@ interface FactRecord {
 	readonly key: string | undefined;
 	/** Holds a `Result<A, FactFailure>`: a compute that threw is a failure value, never an exception. */
 	readonly atom: Atom.Atom<Result.Result<unknown, FactFailure>>;
+	/** A family member's way out of its family, for `removeSource`; a plain fact has none and cannot be released. */
+	drop?: () => void;
+	/** Set when `removeSource` released the member with its source: every use of the handle is then a defect. */
+	removed: boolean;
 }
 
 /**
@@ -350,7 +374,7 @@ export const make = (options?: MakeOptions): FactGraph => {
 
 	// Annotated, not inferred: TypeScript narrows after a call only when the callee's type is written out.
 	const usage: (reason: UsageReason, detail: string) => never = (reason, detail) => {
-		const error = new FactGraphUsageError({ reason, detail });
+		const error = new FactGraphUsageError({ reason, detail, message: `${reason}: ${detail}` });
 		const frame = computing[computing.length - 1];
 		if (frame !== undefined) {
 			frame.failure ??= new FactFailure({ fact: frame.record.name, key: frame.record.key, cause: error });
@@ -373,6 +397,14 @@ export const make = (options?: MakeOptions): FactGraph => {
 	const recordOf = (node: object): SourceRecord | FactRecord => {
 		const record = records.get(node);
 		if (record === undefined) usage("foreign-node", "the node was not declared on this graph");
+		if (record.removed) {
+			usage(
+				"removed",
+				record.kind === "source"
+					? `the source "${record.name}" was removed`
+					: `the fact "${labelOf(record)}" was released with the source it read`,
+			);
+		}
 		return record;
 	};
 	const sourceOf = (node: object): SourceRecord => {
@@ -385,17 +417,16 @@ export const make = (options?: MakeOptions): FactGraph => {
 		claim(name);
 		const equals = equalsOf(options);
 		// Not Atom.make: it reads a function value as a read function and an Effect as asynchronous.
-		const atom = Atom.keepAlive(
-			Atom.withEquality(equals)(
-				Atom.writable<unknown, unknown>(
-					() => initial,
-					(ctx, value) => ctx.setSelf(value),
-				),
+		const atom = Atom.withEquality(equals)(
+			Atom.writable<unknown, unknown>(
+				() => initial,
+				(ctx, value) => ctx.setSelf(value),
 			),
 		);
-		registry.get(atom);
+		// Held by a mount, not `keepAlive`: a kept-alive node can never leave the registry, and `removeSource` ends this hold.
+		const release = registry.mount(atom);
 		const handle: Source<A> = { kind: "source", name };
-		const record: SourceRecord = { kind: "source", name, atom, equals, revision: 0 };
+		const record: SourceRecord = { kind: "source", name, atom, equals, revision: 0, release, removed: false };
 		register(handle, record);
 		return handle;
 	};
@@ -537,7 +568,13 @@ export const make = (options?: MakeOptions): FactGraph => {
 				}
 			}),
 		);
-		const record: FactRecord = { kind: "fact", name, key, atom: keepAlive ? Atom.keepAlive(readable) : readable };
+		const record: FactRecord = {
+			kind: "fact",
+			name,
+			key,
+			atom: keepAlive ? Atom.keepAlive(readable) : readable,
+			removed: false,
+		};
 		const handle: Fact<A> = { kind: "fact", name, key };
 		register(handle, record);
 		return { record, handle };
@@ -576,7 +613,7 @@ export const make = (options?: MakeOptions): FactGraph => {
 	const family = <A>(name: string, member: (key: string) => Compute<A>, options?: NodeOptions<A>): Family<A> => {
 		claim(name);
 		// The family's own hold on each member: `mount` keeps the node, and so its value, until `release` runs.
-		const members = new Map<string, { readonly handle: Fact<A>; release: () => void }>();
+		const members = new Map<string, { readonly handle: Fact<A>; readonly drop: () => void; release: () => void }>();
 		return {
 			name,
 			get: (key) => {
@@ -599,7 +636,19 @@ export const make = (options?: MakeOptions): FactGraph => {
 				}
 				const { record, handle } = build(name, key, compute, options, false);
 				// Registered before `mount`: mounting computes the member, and a compute that asks for its own key finds it.
-				const entry = { handle, release: () => {} };
+				const entry = {
+					handle,
+					// The one way out of the family, for `remove` and for `removeSource`. A second call finds nothing to do, and
+					// must not drop a member built afresh for the key since.
+					drop: () => {
+						if (members.get(key) === entry) members.delete(key);
+						looped.delete(record);
+						entry.release();
+						entry.release = () => {};
+					},
+					release: () => {},
+				};
+				record.drop = entry.drop;
 				members.set(key, entry);
 				call(() => {
 					entry.release = registry.mount(record.atom);
@@ -612,9 +661,7 @@ export const make = (options?: MakeOptions): FactGraph => {
 				if (computing.length > 0) usage("nested-commit", "remove was called inside a fact's compute function");
 				const held = members.get(key);
 				if (held === undefined) return false;
-				members.delete(key);
-				looped.delete(recordOf(held.handle) as FactRecord);
-				held.release();
+				held.drop();
 				return true;
 			},
 			keys: () => {
@@ -681,6 +728,50 @@ export const make = (options?: MakeOptions): FactGraph => {
 		});
 	};
 
+	const removeSource = (handle: Source<unknown>): void => {
+		live();
+		if (committing) usage("nested-commit", "removeSource was called while a commit was running");
+		if (computing.length > 0) usage("nested-commit", "removeSource was called inside a fact's compute function");
+		const record = sourceOf(handle);
+		const start = registry.getNodes().get(record.atom);
+		// What goes with the source: the family members that read nothing but it and what is already going. A member that
+		// reads another node too is not among them (it would keep a dependency on a node that is gone), and neither is a
+		// plain fact, which the registry never lets go of.
+		const going = new Set<AtomRegistry.Node<unknown>>(start === undefined ? [] : [start]);
+		const queue = [...going];
+		const members: Array<FactRecord> = [];
+		for (let index = 0; index < queue.length; index++) {
+			for (const child of (queue[index] as AtomRegistry.Node<unknown>).children) {
+				if (going.has(child)) continue;
+				const found = byAtom.get(child.atom);
+				if (found?.kind !== "fact" || found.drop === undefined) continue;
+				if (![...child.parents].every((parent) => going.has(parent))) continue;
+				going.add(child);
+				queue.push(child);
+				members.push(found);
+			}
+		}
+		// Refused before anything is removed: a reader outside the set would be left on a node that goes.
+		for (const node of going) {
+			for (const child of node.children) {
+				if (going.has(child)) continue;
+				const found = byAtom.get(child.atom);
+				usage(
+					"source-in-use",
+					`"${record.name}" cannot be removed: ${found === undefined ? "a node" : `"${labelOf(found)}"`} outside the family members that read only it still reads it`,
+				);
+			}
+		}
+		for (const member of members) {
+			member.removed = true;
+			closers.delete(member);
+			member.drop?.();
+		}
+		record.removed = true;
+		record.release();
+		names.delete(record.name);
+	};
+
 	return {
 		source,
 		fact,
@@ -698,6 +789,7 @@ export const make = (options?: MakeOptions): FactGraph => {
 			return sourceOf(node).revision;
 		},
 		snapshot,
+		removeSource,
 		walkStats: () => ({ walks, visits }),
 		takeLog: () => {
 			live();

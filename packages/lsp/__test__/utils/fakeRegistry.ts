@@ -1,6 +1,7 @@
-import type { BundleEntry, BundleSessionShape, RevalidateTier } from "@okfit/engine";
-import { Effect, Option, Ref } from "effect";
+import type { BundleEntry, RevalidateTier } from "@okfit/engine";
+import { Effect, Option } from "effect";
 import type { SessionHandle, SessionRegistryShape } from "../../src/session/registry.js";
+import type { RootSession } from "../../src/session/window.js";
 
 /** One recorded call on the fake session or scheduler, in call order. */
 export type FakeCall =
@@ -26,14 +27,13 @@ export const makeFakeRegistry = (
 		change: (path: string, text: string, version?: number) =>
 			Effect.sync(() => void calls.push({ op: "change", path, text, ...(version === undefined ? {} : { version }) })),
 		close: (path: string) => Effect.sync(() => void calls.push({ op: "close", path })),
-		watchedFilesChanged: unused("watchedFilesChanged"),
 		revalidate: unused("revalidate"),
 		bundle: unused("bundle"),
 		graph: unused("graph"),
 		config: () => {
 			throw new Error("fake: config is not used by this test");
 		},
-	} as unknown as BundleSessionShape;
+	} as unknown as RootSession;
 	const entry = { name: "fake", root: bundleRoot, projectRoot: bundleRoot } as unknown as BundleEntry;
 	const handle: SessionHandle = {
 		folder: bundleRoot,
@@ -47,7 +47,6 @@ export const makeFakeRegistry = (
 			schedule: (tier) => Effect.sync(() => void calls.push({ op: "schedule", tier })),
 			settle: Effect.void,
 		},
-		references: Ref.makeUnsafe(Option.none()),
 	};
 	const owns = (path: string) => path === bundleRoot || path.startsWith(`${bundleRoot}/`);
 	const sessionFor = ((path: string, options?: { readonly resolve?: boolean }) =>
@@ -56,7 +55,7 @@ export const makeFakeRegistry = (
 					handle: owns(path) ? Option.some(handle) : Option.none<SessionHandle>(),
 					choice: owns(path) ? { _tag: "Chosen" as const, entry, path } : undefined,
 					resolution: undefined,
-					rebuilt: [],
+					changed: [],
 				})
 			: Effect.succeed(
 					owns(path) ? Option.some(handle) : Option.none<SessionHandle>(),
@@ -70,10 +69,11 @@ export const makeFakeRegistry = (
 		sessions: Effect.succeed([handle]),
 		folders: unused("folders")(),
 		refreshFolder: unused("refreshFolder"),
+		refreshRoot: unused("refreshRoot"),
+		configChanged: unused("configChanged"),
 		warm: unused("warm"),
+		referenceContext: unused("referenceContext"),
 		failed: Effect.succeed([]),
-		check: unused("check"),
-		rebuild: unused("rebuild"),
 	};
 	return { registry, calls };
 };

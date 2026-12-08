@@ -11,19 +11,27 @@ import {
 	BROKEN_SEED,
 	NOW,
 	TWO_BROKEN_SEED,
+	ancestorNames,
 	countingGit,
 	directDiagnostics,
 	enginePlatform,
 	eventOf,
-	heldRealPath,
 	inputsAt,
 	pinned,
-	slowRealPath,
 	validatedOf,
 } from "../utils/engine.js";
 import { macrotask, snapshotNodes } from "../utils/factGraph.js";
 
 const OTHER = "/repo/other";
+
+/**
+ * How many times one validation of `SEED` looks the bundle's root up (`realPath`): once per concept it holds, because
+ * reading a concept resolves the root through the kit's `confineReal` (`readConfinedBytes`). It is not the
+ * resource-location path (`locateResource` in `validate/repository.ts` resolves the project root and the bundle root,
+ * but only for a concept with a `resource` value, and `SEED` has none): a probe with a third concept counted nine
+ * lookups over three events, not six. The number moves with the bundle's concept count or with the loader's lookups.
+ */
+const ROOT_LOOKUPS_PER_VALIDATION = 2;
 const make = () => makeEngine({ untracked: false });
 const names = (outcome: {
 	readonly recomputed: ReadonlyArray<{ readonly name: string; readonly key?: string | undefined }>;
@@ -194,22 +202,39 @@ describe("the engine's bundle layer", () => {
 
 	describe("the queue", () => {
 		it.effect("events run one at a time in arrival order", () => {
-			const { faults, probe } = slowRealPath(ROOT);
+			// The gate parks the first step's root lookup; a step that did not wait its turn would reach the lookup meanwhile.
+			const gate = MemoryFileSystem.gate({ path: ROOT, times: 1 });
 			return Effect.gen(function* () {
 				const engine = yield* make();
-				const first = yield* Effect.forkChild(engine.dispatch(eventOf([pinned(inputsAt())], { validate: [ROOT] })));
-				const second = yield* Effect.forkChild(engine.dispatch(eventOf([], { validate: [ROOT] })));
-				const third = yield* Effect.forkChild(engine.dispatch(eventOf([], { validate: [ROOT] })));
+				// Each fork runs until it parks at the gate or waits its turn, so the later ones have had their chance.
+				const first = yield* Effect.forkChild(engine.dispatch(eventOf([pinned(inputsAt())], { validate: [ROOT] })), {
+					startImmediately: true,
+				});
+				const second = yield* Effect.forkChild(engine.dispatch(eventOf([], { validate: [ROOT] })), {
+					startImmediately: true,
+				});
+				const third = yield* Effect.forkChild(engine.dispatch(eventOf([], { validate: [ROOT] })), {
+					startImmediately: true,
+				});
+				// Non-vacuity: the first step is parked at the gate while the other two have been sent, and only its lookup
+				// has reached the member.
+				assert.isTrue(yield* Deferred.isDone(gate.arrived));
+				assert.strictEqual(gate.calls, 1);
+				yield* Deferred.succeed(gate.release, undefined);
 				const outcomes = [yield* Fiber.join(first), yield* Fiber.join(second), yield* Fiber.join(third)];
 				assert.deepStrictEqual(
 					outcomes.map((outcome) => outcome.sequence),
 					[1, 2, 3],
 				);
 				for (const outcome of outcomes) validatedOf(outcome.bundles.get(ROOT));
-				// Non-vacuity: every step went through the probe.
-				assert.isAtLeast(probe.entries, 3);
-				assert.strictEqual(probe.max, 1);
-			}).pipe(Effect.provide(enginePlatform(SEED, { faults })));
+				assert.deepStrictEqual(gate.arrivedWhileHolding, []);
+				assert.strictEqual(gate.peak, 1);
+				// Non-vacuity: every later event did reach the lookup. `gate.calls` counts every `realPath` call on any path, so it
+				// cannot show that each event looked the root up; `gate.callsTo(ROOT)` can. Each of the three events validates
+				// the bundle, and a validation looks the root up `ROOT_LOOKUPS_PER_VALIDATION` times, so a step that never arrived
+				// leaves the two checks above holding for nothing and this count short.
+				assert.strictEqual(gate.callsTo(ROOT), 3 * ROOT_LOOKUPS_PER_VALIDATION);
+			}).pipe(Effect.provide(enginePlatform(SEED, { faults: { realPath: gate } })));
 		});
 
 		it.effect("the changes of two events never interleave, whichever lane each takes", () => {
@@ -245,38 +270,48 @@ describe("the engine's bundle layer", () => {
 		});
 
 		it.effect("a document change does not wait for a step in flight, and a validation does", () => {
-			const { faults, probe, arrived, release } = heldRealPath(ROOT);
+			const gate = MemoryFileSystem.gate({ path: ROOT, times: 1 });
 			return Effect.gen(function* () {
 				const engine = yield* make();
 				const stepping = yield* Effect.forkChild(engine.dispatch(eventOf([pinned(inputsAt())], { validate: [ROOT] })));
 				// The step is in flight once it is held at the gate.
-				yield* Deferred.await(arrived);
-				assert.strictEqual(probe.current, 1);
+				yield* Deferred.await(gate.arrived);
+				assert.isUndefined(stepping.pollUnsafe());
 				const buffered = yield* engine.dispatch(
 					eventOf([{ _tag: "DocumentOpened", path: `${ROOT}/a.md`, text: moduleConcept("A") }], { validate: "none" }),
 				);
-				// Non-vacuity: the step was still held when the edit returned.
-				assert.strictEqual(probe.current, 1);
-				assert.isFalse(yield* Deferred.isDone(release));
+				// Non-vacuity: the step was still held when the edit returned, so it had committed no validation either.
+				assert.isUndefined(stepping.pollUnsafe());
+				assert.isTrue(Option.isNone(yield* engine.result(ROOT)));
 				assert.strictEqual(buffered.bundles.size, 0);
-				const waiting = yield* Effect.forkChild(engine.dispatch(eventOf([], { validate: [ROOT] })));
-				yield* Deferred.succeed(release, undefined);
+				const waiting = yield* Effect.forkChild(engine.dispatch(eventOf([], { validate: [ROOT] })), {
+					startImmediately: true,
+				});
+				yield* Deferred.succeed(gate.release, undefined);
 				const outcomes = [yield* Fiber.join(stepping), yield* Fiber.join(waiting)];
 				assert.deepStrictEqual(
 					outcomes.map((outcome) => outcome.sequence),
 					[1, 3],
 				);
 				// The waiting validation began its own load only after the held one ended.
-				assert.strictEqual(probe.max, 1);
-			}).pipe(Effect.provide(enginePlatform(SEED, { faults })));
+				assert.deepStrictEqual(gate.arrivedWhileHolding, []);
+				assert.strictEqual(gate.peak, 1);
+			}).pipe(Effect.provide(enginePlatform(SEED, { faults: { realPath: gate } })));
 		});
 
 		it.effect("the probe sees two loads that overlap (control)", () => {
-			const { faults, probe } = slowRealPath(ROOT);
+			const gate = MemoryFileSystem.gate({ path: ROOT, times: 1 });
 			return Effect.gen(function* () {
-				yield* Effect.all([Bundle.load({ root: ROOT }), Bundle.load({ root: ROOT })], { concurrency: "unbounded" });
-				assert.strictEqual(probe.max, 2);
-			}).pipe(Effect.provide(enginePlatform(SEED, { faults })));
+				const loads = [
+					yield* Effect.forkChild(Bundle.load({ root: ROOT }), { startImmediately: true }),
+					yield* Effect.forkChild(Bundle.load({ root: ROOT }), { startImmediately: true }),
+				];
+				yield* Deferred.succeed(gate.release, undefined);
+				yield* Fiber.joinAll(loads);
+				// The second load reached the lookup while the first was parked: the gate records what an overlap looks like.
+				assert.isAbove(gate.arrivedWhileHolding.length, 0);
+				assert.strictEqual(gate.peak, 2);
+			}).pipe(Effect.provide(enginePlatform(SEED, { faults: { realPath: gate } })));
 		});
 	});
 
@@ -432,6 +467,39 @@ describe("the engine's bundle layer", () => {
 					assert.isFalse(String(value).includes(ROOT), `${span?.name} attribute ${key}`);
 				}
 			}
+		}).pipe(Effect.provide(enginePlatform(SEED))),
+	);
+
+	// An engine built inside a span (a tool call, a command) must not take that span as the parent of its steps: a step
+	// runs under the dispatch that asked for it, whoever built the engine.
+	it.effect("a step's spans sit under the dispatch when the engine was built inside a span", () =>
+		Effect.gen(function* () {
+			const event: EngineEvent = eventOf([pinned(inputsAt())], { validate: [ROOT], tier: "edit" });
+			const { spans } = yield* SpanCapture.run(
+				Effect.gen(function* () {
+					const engine = yield* make().pipe(Effect.withSpan("Outer.build"));
+					yield* engine.dispatch(event).pipe(Effect.withSpan("Outer.call"));
+				}),
+			);
+			const named = (name: string) => {
+				const found = spans.filter((span) => span.name === name);
+				assert.strictEqual(found.length, 1, name);
+				return found[0] as (typeof spans)[number];
+			};
+			assert.deepStrictEqual(named("Engine.dispatch").parent, Option.some("Outer.call"));
+			assert.deepStrictEqual(named("Engine.bundleStep").parent, Option.some("Engine.dispatch"));
+			assert.deepStrictEqual(named("Validate.run").parent, Option.some("Engine.bundleStep"));
+			// Nothing the engine opened descends from the span that built it.
+			for (const span of spans.filter((candidate) => /^(Engine|Validate)\./.test(candidate.name))) {
+				assert.notInclude(ancestorNames(spans, span), "Outer.build", span.name);
+			}
+			// Positive control: the builder's span exists and the chain read really reaches the caller's.
+			named("Outer.build");
+			assert.deepStrictEqual(ancestorNames(spans, named("Validate.run")), [
+				"Engine.bundleStep",
+				"Engine.dispatch",
+				"Outer.call",
+			]);
 		}).pipe(Effect.provide(enginePlatform(SEED))),
 	);
 

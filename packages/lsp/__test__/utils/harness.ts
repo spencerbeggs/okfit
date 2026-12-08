@@ -201,6 +201,8 @@ export interface ServeHarnessOptions {
 	readonly platform?: Layer.Layer<ServeServices>;
 	/** The client capabilities `initialize` sends; defaults to `{}` (a client that supports nothing optional). */
 	readonly clientCapabilities?: ClientCapabilities;
+	/** The logger `serve` runs under; defaults to none, so nothing reaches the console. A test capturing the server's log passes `captureLogs().layer`. */
+	readonly logger?: Layer.Layer<never>;
 	/** The `okf_version` the copied fixture's `index.md` declares; defaults to `"0.3"` so a harness test sees no migration report unless it asks for the older fixture (#489). */
 	readonly okfVersion?: "0.2" | "0.3";
 }
@@ -213,7 +215,7 @@ export const makeServeHarness = (options: ServeHarnessOptions = {}): Effect.Effe
 		const listening = yield* Effect.forkScoped(
 			serve(harness.transport, { delay: options.delay ?? "10 millis" }).pipe(
 				Effect.provide(options.platform ?? testPlatform()),
-				Effect.provide(silentLogger),
+				Effect.provide(options.logger ?? silentLogger),
 			),
 		);
 		const uriOf = (relative: string): string => LspUri.fromPath(join(root, relative), URI_OPTIONS);

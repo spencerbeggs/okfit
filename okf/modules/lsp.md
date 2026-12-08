@@ -10,10 +10,10 @@ tags:
   - dx
 generated:
   by: okfit/claude-code
-  at: 2026-12-07T11:21:13Z
+  at: 2026-12-08T18:29:54Z
 x-okfit-integrity:
   generated:
-    body: e6415bf65fcefa2d
+    body: 67f4fb0e69835c9e
 ---
 
 # LSP
@@ -60,7 +60,7 @@ initializes, and the server never starts.
 ## The bundle set
 
 The server resolves the project's bundle set (`resolveBundleSet`) per workspace folder
-and keeps one session per present bundle, keyed by bundle root; two folders that resolve
+and keeps one handle per present bundle, over a `RootSession`, keyed by bundle root; two folders that resolve
 to one root share it. A document belongs to the bundle whose root contains its path
 (`bundleForPath`); a path in no bundle gets no answer, and a command on it fails with a
 typed refusal. The set is resolved on open, save, watched changes, full revalidates and
@@ -72,6 +72,34 @@ offered no code action and its commands are refused (`features/refusals.ts`). Te
 bundle that is not the project's own is one plain line, and hover and symbols escape
 Markdown (`convert/markdown.ts`). Hover and definition follow a reference into another
 bundle. See [the decision](../decisions/lsp-one-bundle-per-document.md).
+
+## Config edits
+
+The engine accepts a config file whole or rejects it whole. A config edit that
+does not load (a TOML syntax error, a value the schema refuses, or text whose
+bundle set cannot exist) is a rejection on the record, and the last good config
+keeps serving every document; nothing is cleared. The rejection is one
+diagnostic on the config file, `config-invalid` for the project's and local
+files and `bundle-config-invalid` for a mounted bundle's own, and it clears when
+the file is fixed. It sits on the file's own path when that is under the
+workspace folder and otherwise on the consumer's config, at the file start. A
+project or local file that never had a good value (a new local file that does not
+parse) shows the same diagnostic while its folder is resolved and keeps its set. A
+folder with no earlier good config is `Failed` instead: one `config-invalid` on
+its config file, at the file start when the failure is a set that cannot exist
+(a nested bundle, a name clash), and no bundle served. `okfit/bundleChanged`
+reports `revalidated` for a config change, and `dropped` only when a root stops
+being served. A known limit: when two workspace folders share one config file
+and an edit is usable by one folder and not the other, the folder that can use
+the new text serves from it while the file is still recorded as rejected. Another
+known limit: the rejection of a mounted bundle's own config file, one that was good
+before the edit, is shown at the default severity of `bundle-config-invalid`
+(`error`), not the severity the consumer's `[lint]` table sets, so a project with
+`bundle_config_invalid = "off"` still sees an editor error. A mounted bundle's
+config that never loaded is reported at the configured severity, as `okfit validate`
+reports it. The CLI and the MCP server fail on the same edit instead, because a run has no last
+good config to fall back on. See [The language server keeps serving from the
+last good config](../decisions/lsp-keeps-last-good-config.md).
 
 ## Code actions, commands, and inlay hints
 
@@ -124,7 +152,7 @@ the vocabulary, and the editor has no exception like the CLI's `--stable`); `okf
 live session and answers the root URIs revalidated. `okfit.lsp.applyMigrationFix
 [uri, kind]` is the command behind the migration quick fixes: it revalidates
 and settles, plans one fix kind for that one file over the open buffers
-(`BundleSession.planMigration`, one at a time per server), refuses with the engine's own text rather than
+(`RootSession.planMigration`, one at a time per server), refuses with the engine's own text rather than
 apply (a link out of the bundle, a file changed since load, the version fix
 while a root-only reference remains, a bundle already at 0.3), refuses a buffer
 whose version moved meanwhile, and sends one versioned `workspace/applyEdit`
@@ -208,11 +236,12 @@ been resolved, and runs a first `full` revalidate for any bundle root that
 has never loaded -- **at most once per bundle root per session**: the root
 is recorded as warmed before the revalidate is scheduled, so a root whose
 bundle still fails to load after that attempt is not re-scheduled by a
-later request. Only a rebuild gives a root another attempt -- `server.ts`
+later request. Only a change gives a root another attempt -- `server.ts`
 wires `registerConcepts`'s `forgetWarmup` into the session registry's
-`onDispose` callback, which fires on a config-change rebuild and when a
-root's last workspace folder goes away, so a fixed config or a re-added
-folder is retried on its next warm-up. It then answers from every live
+`onDispose` (a root stops being served), `onEntryChanged` (a resolution
+changed the root's entry) and `onConfigAccepted` (a config file of the root's
+folder was accepted) callbacks, so a fixed config or a re-added folder is
+retried on its next warm-up. It then answers from every live
 session's last-loaded bundle, each concept carrying its `tier`, `integrity`,
 `stale` and `staleness` alongside the derived `status` (`draft`, `stable`,
 `deprecated` or `unknown`) and, for an unknown status only, `rawStatus`, the
@@ -249,28 +278,35 @@ seam](../decisions/lsp-reference-transport.md).
   `maxWait` ceiling (default 1 s, measured from the first `schedule` of
   an idle scheduler), so a steady stream of edits still publishes rather
   than debouncing forever.
-- The registry holds one session per resolved bundle root, shared and
+- The registry holds one handle per resolved bundle root, shared and
   reference-counted across every workspace folder that resolves to it:
-  two folders resolving to the same `okf/` share one session rather than
-  each building its own. The server registers no file watchers. When a
-  client sends `workspace/didChangeWatchedFiles`, a change schedules
-  `full` on every live session. A config discovery file (a project config name or its
-  `.local.toml` sibling, matched by base name, so a change to the local override
-  reloads too) rebuilds that
-  root's session instead, once, however many folders share it: the old
-  session is disposed (its open document overlays carried into the fresh
-  one, re-resolving every attached folder), a full revalidate is
-  scheduled on the rebuilt session, and every URI the dropped session
-  last published non-empty receives `[]` exactly once. A folder removal
-  disposes its root's session only when it was the last folder attached
-  to that root; `workspace/didChangeWorkspaceFolders` removing a folder
-  that shares a root with another live folder clears nothing. `rebuild`
-  is keyed by bundle root, not folder, and a lookup for a folder whose
-  root is mid-build waits on that build, never on a lock.
-- A config that describes a bundle set with no `[bundle]` table is served like any other: one session per present bundle, a document answered by the bundle its path is in ([The language server serves every present bundle](../decisions/lsp-one-bundle-per-document.md)). A folder whose config fails to load logs one warning per distinct
-  error and is retried on `didOpen`, `didSave` and any watched-file
-  change under it, so fixing the config and saving recovers it; its
-  diagnostics have already been cleared by the dispose above.
+  two folders resolving to the same `okf/` share one handle rather than
+  each building its own. It is bookkeeping over the window's engine
+  (`session/window.ts`), one `Engine` over every workspace folder that holds
+  the open buffers, the config files and each bundle's results. The server
+  registers no file watchers. When a client sends
+  `workspace/didChangeWatchedFiles`, a change schedules `full` on every live
+  session. A config discovery file (a project config name or its
+  `.local.toml` sibling, matched by base name, so a change to the local
+  override counts too) goes to the window as one config event, once however
+  many folders share it, and every resolved folder is brought in line with what
+  it resolves to now. A config that loads and changes a bundle's entry installs
+  a fresh handle for that root around the same scheduler and schedules a full
+  revalidate: nothing is disposed, open buffers stay in the engine, and the
+  diagnostics that differ under the new config reach the client through the next
+  revalidate's `changed` map. A config that does not load changes none of that;
+  see [Config edits](#config-edits). A root stops being served when its last
+  folder is removed (`workspace/didChangeWorkspaceFolders` removing a folder
+  that shares a root with another live folder clears nothing), when the folder's
+  set no longer holds it, or when the folder cannot be resolved at all; its
+  `onDispose` then runs once and every URI the root last published non-empty
+  receives `[]` exactly once.
+- A config that describes a bundle set with no `[bundle]` table is served like any other: one handle per present bundle, a document answered by the bundle its path is in ([The language server serves every present bundle](../decisions/lsp-one-bundle-per-document.md)). A folder whose
+  config has never loaded logs one warning per distinct error, shows it as one
+  `config-invalid` on its config file, serves no bundle, and is resolved again
+  on `didOpen`, `didSave`, a command and any watched-file change under it, so
+  fixing the config and saving recovers it. A folder that has resolved before
+  keeps serving from its last good config.
 - `--clientProcessId` is accepted, and the server still exits on `exit`.
   The transport's own liveness signal is the input stream closing; the
   reference library's node entry separately polls that process and
@@ -279,14 +315,13 @@ seam](../decisions/lsp-reference-transport.md).
   engine's `changed` map, and nothing else: an unchanged URI is not republished, an
   emptied one publishes `[]`, and a file that is not open in the editor
   still publishes. The list sent is that URI's whole current set, read from
-  `RevalidateResult.current`.
+  the `Validated` outcome's `current`.
 - A bundle-level diagnostic (engine file `""`) publishes against the
   bundle root's `index.md`, together with that file's own diagnostics in one
   notification: either changing resends both.
-- The OKF 0.3 migration report is part of the diagnostics. Every session is
-  built with `migrationTarget: OKF_SPEC_VERSION` (a rebuilt one after a config
-  reload included), and the engine decides on each revalidate: a bundle that
-  reads as older than 0.3 carries `migrate` diagnostics (at least one version
+- The OKF 0.3 migration report is part of the diagnostics. The window's
+  engine is built with `migrationTarget: OKF_SPEC_VERSION`, and decides on each
+  revalidate: a bundle that reads as older than 0.3 carries `migrate` diagnostics (at least one version
   finding: `okf-version-older`, or `okf-version-undeclared` when none is
   declared), a current one carries none. There is no toggle and no source action. An edit to the open
   `index.md`'s `okf_version` clears or restores the report from every file on
@@ -305,7 +340,9 @@ seam](../decisions/lsp-reference-transport.md).
   arrival order, so a `didChange` can never overtake an earlier
   `didOpen`; `shutdown` drains that queue up to its own arrival, then
   waits for every scheduler to settle, so everything sent before it is
-  published before the response.
+  published before the response. The window's scope waits on no fiber: the
+  queue fiber, and a concept or command request, each finish one in-flight
+  folder resolution before they stop.
 
 ## Crash policy
 
@@ -342,8 +379,8 @@ The concepts wire (`features/concepts.ts`) sends the derived status, so a concep
 
 ## Links
 
-- [Engine](engine.md) — `BundleSession`, the overlay filesystem, and the
-  revalidate this package schedules and calls.
+- [Engine](engine.md) — the engine the window runs on, the overlay file
+  system, and the revalidate this package schedules and calls.
 - [Plugin](plugin.md) — the meta-package whose third bin shim launches
   this server.
 - [AI Plugins](ai-plugins.md) — registers
@@ -357,6 +394,6 @@ The concepts wire (`features/concepts.ts`) sends the derived status, so a concep
 - [Two narrow interrupt windows in the LSP session registry are
   documented, not
   closed](../limitations/lsp-registry-interrupt-windows.md) — the
-  `rebuild` swap-then-dispose gap and a folder build's make-then-install
+  swap-then-dispose gap of a released root and a build's make-then-install
   gap, both accepted rather than fixed.
 - Telemetry: the `okfit-lsp` bin's OTLP export follows [Telemetry export at the three entry points](../interfaces/telemetry.md).

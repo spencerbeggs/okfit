@@ -3,14 +3,15 @@ import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { assert, describe, it } from "@effect/vitest";
-import type { LsFilesEntry } from "@effected/git";
 import { Git } from "@effected/git";
+import { GitFixture } from "@effected/git/testing";
 import { MarkdownDocument, MarkdownParseOptions } from "@effected/markdown";
 import { MemoryFileSystem } from "@effected/memfs";
 import { Concept, ConceptId, LoadedBundle, LoadedConcept, OkfitConfig } from "@okfit/core";
 import { Effect, FileSystem, Layer, Option, Result } from "effect";
 import { lintUntrackedResources } from "../../src/validate/untracked.js";
 import { denyAccess, seedPlatform } from "../utils/bundle.js";
+import { lsFilesPathspecs } from "../utils/git.js";
 import { TestPlatform } from "../utils/platform.js";
 import { ConsumerTrust } from "../utils/trust.js";
 
@@ -226,20 +227,11 @@ describe("lintUntrackedResources containment (R1)", () => {
 		"never reaches git or /elsewhere for a symlink out of the project, and still classifies an in-repo path",
 		() => {
 			const touched: Array<string> = [];
-			const lsFilesCalls: Array<ReadonlyArray<string>> = [];
-			const repoRootCalls: Array<string> = [];
-			const git = Git.layerTest({
-				repoRoot: (cwd) =>
-					Effect.suspend(() => {
-						repoRootCalls.push(cwd);
-						return Effect.succeed("/repo");
-					}),
+			const recorder = GitFixture.recorder();
+			const git = recorder.layerTest({
+				repoRoot: () => Effect.succeed("/repo"),
 				submoduleStatus: () => Effect.succeed([]),
-				lsFiles: (_cwd, options) =>
-					Effect.suspend(() => {
-						lsFilesCalls.push(options?.pathspec ?? []);
-						return Effect.succeed([] as ReadonlyArray<LsFilesEntry>);
-					}),
+				lsFiles: () => Effect.succeed([]),
 				checkIgnore: () => Effect.succeed([]),
 			});
 			const platform = Layer.mergeAll(
@@ -259,12 +251,12 @@ describe("lintUntrackedResources containment (R1)", () => {
 			return Effect.gen(function* () {
 				const fs = yield* FileSystem.FileSystem;
 				assert.deepStrictEqual(yield* run("../link"), []);
-				assert.deepStrictEqual(lsFilesCalls, []);
-				assert.deepStrictEqual(repoRootCalls, []);
+				assert.deepStrictEqual(lsFilesPathspecs(recorder), []);
+				assert.deepStrictEqual(recorder.callsTo("repoRoot"), []);
 				assert.deepStrictEqual(touched, []);
 				// control: an in-repo path the double answers as untracked is reported and reaches git
 				assert.deepStrictEqual(summary(yield* run("../link", "../loose.md")), ["resource-untracked:warning"]);
-				assert.deepStrictEqual(lsFilesCalls, [["loose.md"]]);
+				assert.deepStrictEqual(lsFilesPathspecs(recorder), [["loose.md"]]);
 				// a value that leaves the project lexically is silent here too (lintResources reports it)
 				assert.deepStrictEqual(yield* run("../../elsewhere/real"), []);
 				// the guard is armed

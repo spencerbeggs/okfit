@@ -1,10 +1,11 @@
 import { symlink } from "node:fs/promises";
 import { join } from "node:path";
 import { assert, describe, it } from "@effect/vitest";
+import { GitFixture } from "@effected/git/testing";
 import { Effect } from "effect";
 import type { CodeAction } from "../../src/protocol/types.js";
 import { request } from "../utils/harness.js";
-import { testPlatformCountingIdentity } from "../utils/platform.js";
+import { identityReads, testPlatformCountingIdentity } from "../utils/platform.js";
 import type { SetHarness } from "../utils/setHarness.js";
 import { makeSetHarnessWith } from "../utils/setHarness.js";
 
@@ -49,12 +50,12 @@ describe("a read-only bundle", () => {
 		"gets no code action and no identity lookup",
 		() =>
 			Effect.gen(function* () {
-				const counter = { email: 0 };
-				const h = yield* makeSetHarnessWith({ platform: testPlatformCountingIdentity(counter) });
+				const recorder = GitFixture.recorder();
+				const h = yield* makeSetHarnessWith({ platform: testPlatformCountingIdentity(recorder) });
 				yield* h.open(INFRA);
 				yield* h.loaded(INFRA_ROOT);
 				assert.deepStrictEqual(yield* actionsOf(h, INFRA), []);
-				assert.strictEqual(counter.email, 0);
+				assert.strictEqual(identityReads(recorder), 0);
 			}).pipe(Effect.scoped),
 		30_000,
 	);

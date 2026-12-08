@@ -7,7 +7,7 @@ import { TomlParseError } from "@effected/toml";
 import { DiagnosticRange, OkfitConfig } from "@okfit/core";
 import { Effect, FileSystem, Option, PlatformError } from "effect";
 import { readConfigFile } from "../../src/config/set.js";
-import type { ConfigFilesShape } from "../../src/engine/configFiles.js";
+import type { ConfigAction, ConfigFilesShape } from "../../src/engine/configFiles.js";
 import { stagedActions } from "../../src/engine/configFiles.js";
 import { rejectionDiagnostics } from "../../src/engine/render.js";
 import { ConfigMalformedError } from "../../src/errors.js";
@@ -201,18 +201,18 @@ describe("config files", () => {
 			assert.isTrue(Option.isNone(files.lastGood(PATH)));
 			assert.isTrue(Option.isNone(files.rejection(PATH)));
 
-			// The same through `remove`.
+			// The same through a `remove` action.
 			yield* write(GOOD);
 			yield* files.read("bundle", PATH);
 			assert.isTrue(Option.isSome(files.lastGood(PATH)));
 			files.drain();
-			files.remove(PATH);
+			files.apply({ _tag: "remove", path: PATH });
 			assert.deepStrictEqual(files.drain(), { accepted: [], rejected: [], decoded: [], removed: [PATH] });
 			assert.deepStrictEqual(files.states(), []);
 			assert.isTrue(Option.isNone(files.lastGood(PATH)));
 
 			// A file the component never held is not a removal.
-			files.remove("/repo/other.toml");
+			files.apply({ _tag: "remove", path: "/repo/other.toml" });
 			assert.deepStrictEqual(files.drain(), NO_DELTA);
 		}).pipe(Effect.provide(volume(GOOD))),
 	);
@@ -335,6 +335,67 @@ describe("config files", () => {
 		files.accept("project", PATH, BAD, value);
 		assert.deepStrictEqual(files.drain(), NO_DELTA);
 	});
+
+	it("the actions of one event are judged against the record before the event", () => {
+		const files = makeReadingFiles();
+		const value = { extensions: {} } satisfies OkfitConfig;
+		const next = { extensions: {} } satisfies OkfitConfig;
+		files.accept("bundle", PATH, GOOD, value);
+		files.drain();
+
+		// One folder takes the new text and another rejects it: the rejection wins, whichever came first, and keeps the
+		// value on record before the event as the last good one.
+		const take: ConfigAction = { _tag: "accept", role: "bundle", path: PATH, text: OTHER_GOOD, value: next };
+		const refuse = (message: string): ConfigAction => ({
+			_tag: "reject",
+			role: "bundle",
+			path: PATH,
+			text: OTHER_GOOD,
+			message,
+			cause: new Error(message),
+			setFailure: true,
+		});
+		for (const order of [
+			[take, refuse("first")],
+			[refuse("first"), take],
+		]) {
+			const revision = stateOf(files)?.revision;
+			files.applyAll(order);
+			assert.deepStrictEqual(files.drain(), { accepted: [], rejected: [PATH], decoded: [], removed: [] });
+			assert.strictEqual(Option.getOrThrow(files.lastGood(PATH)), value);
+			assert.strictEqual(Option.getOrThrow(files.rejection(PATH)).message, "first");
+			assert.strictEqual(stateOf(files)?.revision, revision);
+			files.accept("bundle", PATH, GOOD, value);
+			files.drain();
+		}
+
+		// Two rejections of one text keep the first message; another event's message still replaces it.
+		files.applyAll([refuse("first"), refuse("second")]);
+		files.drain();
+		assert.strictEqual(Option.getOrThrow(files.rejection(PATH)).message, "first");
+		files.applyAll([refuse("later")]);
+		assert.strictEqual(Option.getOrThrow(files.rejection(PATH)).message, "later");
+	});
+
+	it.effect("without reads the record as if the hidden files were not on it, and writes nothing", () =>
+		Effect.gen(function* () {
+			const files = makeReadingFiles();
+			yield* files.read("bundle", PATH);
+			files.drain();
+			const hidden = new Set<string>();
+			const reads = files.without(hidden);
+			assert.isTrue(Option.isSome(reads.lastGood(PATH)));
+			assert.isFalse(yield* reads.differs(PATH));
+			hidden.add(PATH);
+			assert.deepStrictEqual(reads.states(), []);
+			assert.isTrue(Option.isNone(reads.lastGood(PATH)));
+			assert.isTrue(yield* reads.differs(PATH));
+			// The record itself is untouched.
+			assert.isTrue(Option.isSome(files.lastGood(PATH)));
+			assert.strictEqual(files.states().length, 1);
+			assert.deepStrictEqual(files.drain(), NO_DELTA);
+		}).pipe(Effect.provide(volume(GOOD))),
+	);
 
 	it.effect("a rejected file with no last good value answers the new failure when its text changes", () =>
 		Effect.gen(function* () {

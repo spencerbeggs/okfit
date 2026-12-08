@@ -5,7 +5,14 @@ import { Data } from "effect";
  *
  * @internal
  */
-export type UsageReason = "duplicate-name" | "nested-commit" | "get-inside-compute" | "foreign-node" | "disposed";
+export type UsageReason =
+	| "duplicate-name"
+	| "nested-commit"
+	| "get-inside-compute"
+	| "foreign-node"
+	| "disposed"
+	| "removed"
+	| "source-in-use";
 
 /**
  * Thrown: the caller broke the contract. A defect of the program that uses the graph, never a failure to recover from.
@@ -15,6 +22,8 @@ export type UsageReason = "duplicate-name" | "nested-commit" | "get-inside-compu
 export class FactGraphUsageError extends Data.TaggedError("FactGraphUsageError")<{
 	readonly reason: UsageReason;
 	readonly detail: string;
+	/** `reason: detail`, so a defect that carries this error says what was misused when it is printed. */
+	readonly message: string;
 }> {}
 
 /**

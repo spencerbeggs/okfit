@@ -90,7 +90,7 @@ bundle could not be loaded and `"failed"` (the envelope's own literal) when its 
 `validate --fix`'s `by_bundle.failed.message` uses too. Failure text that
 can carry untrusted data goes through `oneLine` in `renderFailure`/`printSkipped`; the engine's `failureExitCode` is the
 one exit-code reader. Every helper here that leads to a write takes a
-required `entry` (the engine's own options leave it optional). `config-local-tracked` comes from the engine's `runSet`.
+required `entry` (the engine's own options leave it optional). `validate` runs on the engine's folder recipe (`makeEngine`, `resolveFolderSet`, `runEntries`: one scoped engine and one resolution of the folder per run, `--fix`'s re-run included; a `--document` is checked and handed to that engine as an open buffer by the engine's `openDocuments`, in one `DocumentOpened` event that validates nothing), so `config-local-tracked` comes from the engine's set step; the other commands still call `resolveSet` and `runSet`.
 
 Exit codes: `0` clean, `1` lint/profile errors, `2` conformance errors, `3`
 infrastructure failure, `64` usage error, `130` interrupt. See `README.md`
@@ -202,7 +202,8 @@ src/
     bundle-flag.ts                -- bundleFlag (--bundle), noLocalFlag (--no-local), verboseFlag (--verbose): on every command
                                       that reads config
     bundle-set.ts                 -- the ONE path from flags to bundles: resolveSet (config with --no-local, the engine's
-                                      bundle set, --bundle selection), actingBundles (the bundles a command with no target
+                                      bundle set, then selectSet: --bundle selection, which `validate` calls on the set the
+                                      engine's folder recipe resolved), actingBundles (the bundles a command with no target
                                       acts on), holdingBundle (the one bundle a target lies in; --bundle must agree with a path
                                       argument), publicationHolder (the bundle that holds a Publication id), documentBundle (the
                                       bundle a --document path belongs to), scopeSet / targetScopes (positional targets over

@@ -40,6 +40,12 @@ const PACKAGE_VERSION = (
 /** The exporter's periodic flush, ten minutes: far beyond any test, so the exit-time flush is the one under test. */
 const TEN_MINUTES_MS = "600000";
 
+/** The span `CliRuntime.main` opens around the whole run: the root of every trace the CLI exports. */
+const RUN_SPAN = "effected.cli_kit.CliRuntime.main";
+
+/** The kit's span for one config file read, opened at `Debug`. */
+const CONFIG_READ_SPAN = "effected.files.AtomicFile.readFileStringOption";
+
 /** A fixed clock, so two runs of the same bundle print the same bytes. */
 const FIXED_NOW = "2026-09-05T00:00:00Z";
 
@@ -85,10 +91,37 @@ describe("okfit telemetry export", () => {
 				assert.isAbove(traces.length, 0, `no POST to /v1/traces; saw [${collector.requests.map((r) => r.path)}]`);
 				const spans = collectedSpans(collector.requests);
 				const names = spans.map((span) => span.name);
+				assert.include(names, RUN_SPAN);
 				assert.include(names, "Okfit.run");
 				assert.include(names, "Validate.run");
+				// `validate` runs on the engine: its events and bundle steps are spans, and the set run's span is gone.
+				assert.include(names, "Engine.dispatch");
+				assert.include(names, "Engine.bundleStep");
+				assert.notInclude(names, "Validate.runSet");
 				assert.deepStrictEqual([...new Set(spans.map((span) => span.serviceName))], ["okfit"]);
 				assert.deepStrictEqual([...new Set(spans.map((span) => span.serviceVersion))], [PACKAGE_VERSION]);
+				// The kit's run span is the one root, and the application's own root, `Okfit.run`, is its child.
+				const roots = spans.filter((span) => span.parentSpanId === undefined);
+				assert.deepStrictEqual(
+					roots.map((span) => span.name),
+					[RUN_SPAN],
+				);
+				const run = spans.find((span) => span.name === "Okfit.run");
+				assert.isDefined(run?.parentSpanId);
+				assert.strictEqual(run?.parentSpanId, roots[0]?.spanId);
+				// A bundle step runs under the dispatch that asked for it, and `Validate.run` under the step.
+				const parentName = (span: (typeof spans)[number]) =>
+					spans.find((one) => one.spanId === span.parentSpanId)?.name;
+				const steps = spans.filter((span) => span.name === "Engine.bundleStep");
+				const runs = spans.filter((span) => span.name === "Validate.run");
+				assert.isAbove(steps.length, 0);
+				assert.isAbove(runs.length, 0);
+				// The dispatch sits under the command's own span, as `okf/interfaces/telemetry.md` says, and is no root.
+				const dispatches = spans.filter((span) => span.name === "Engine.dispatch");
+				assert.isAbove(dispatches.length, 0);
+				for (const dispatch of dispatches) assert.strictEqual(parentName(dispatch), "Okfit.run");
+				for (const step of steps) assert.strictEqual(parentName(step), "Engine.dispatch");
+				for (const one of runs) assert.strictEqual(parentName(one), "Engine.bundleStep");
 			}),
 		),
 	);
@@ -186,12 +219,15 @@ describe("okfit telemetry export", () => {
 					findingsSpans.map((span) => span.name),
 					"Validate.run",
 				);
-				// Findings are a result, not a failure: `Okfit.run` ends without an error status or an `error.type`.
-				const findingsRun = findingsSpans.find((span) => span.name === "Okfit.run");
-				assert.deepStrictEqual(findingsRun && [findingsRun.statusCode, "error.type" in findingsRun.attributes], [
-					0,
-					false,
-				]);
+				// Findings are a result, not a failure: the run span and `Okfit.run` end without an error status or an
+				// `error.type`, though the exit code is 1.
+				for (const name of [RUN_SPAN, "Okfit.run"]) {
+					const findingsRun = findingsSpans.find((span) => span.name === name);
+					assert.deepStrictEqual(findingsRun && [findingsRun.statusCode, "error.type" in findingsRun.attributes], [
+						0,
+						false,
+					]);
+				}
 
 				// Exit 3: a config that does not parse.
 				const malformed = yield* Effect.promise(async (): Promise<Sandbox> => {
@@ -207,24 +243,28 @@ describe("okfit telemetry export", () => {
 				assert.strictEqual(broken.exitCode, 3);
 				const delivered = collectedSpans(collector.requests).slice(before);
 				assert.isAbove(delivered.length, 0, "the failing run delivered no span");
-				// The whole run is one `Okfit.run` span: a typed failure ends it as an error and names the error.
-				const brokenRun = delivered.find((span) => span.name === "Okfit.run");
-				assert.deepStrictEqual(brokenRun && [brokenRun.statusCode, brokenRun.attributes["error.type"]], [
+				// A typed failure ends the kit's run span as an error and names the error; `Okfit.run`, its child, ends as an
+				// error too and sets no `error.type` of its own.
+				const brokenMain = delivered.find((span) => span.name === RUN_SPAN);
+				assert.deepStrictEqual(brokenMain && [brokenMain.statusCode, brokenMain.attributes["error.type"]], [
 					2,
 					"ConfigMalformedError",
 				]);
+				const brokenRun = delivered.find((span) => span.name === "Okfit.run");
+				assert.deepStrictEqual(brokenRun && [brokenRun.statusCode, "error.type" in brokenRun.attributes], [2, false]);
+				assert.strictEqual(brokenRun?.parentSpanId, brokenMain?.spanId);
 			}),
 		),
 	);
 
-	// Catches: the contract and the changesets saying a failed span exports no error text. Effect's exporter records a
-	// failure as the span's status message and as an `exception` event with the message and a stack trace, and okfit does
-	// not strip either, so a run that fails on a malformed config exports the config file's absolute path (and install
-	// paths in the stack). The sentinel sits on line 1, where the parser reports `ExpectedTableHeaderClose at 1:9` (the
-	// column of the sentinel's first character), so it is inside the text a quoting message would quote. The parser's
-	// message names a position and not the text, so the sentinel is not in what leaves the machine for this error. That is
-	// a fact about this parser's message, pinned here, not a promise about every error.
-	it.effect("a failed run's spans carry the error message and its path", () =>
+	// Catches: a failed span exporting the error's message or stack trace. Effect's exporter records a failure as the
+	// span's status message and as an `exception` event with the message and a stack trace, and the kit's
+	// `TelemetryRedaction.layer` (wrapped around the exporter in `telemetry.ts`) rewrites each to the error's tag, so a run
+	// that fails on a malformed config exports no config file path and no install path. The CLI's own stderr is not
+	// redacted: it still names the file. The sentinel sits on line 1, where the parser reports
+	// `ExpectedTableHeaderClose at 1:9`; it is in neither the exported text nor the stderr, because that parser's message
+	// names a position and not the text. That is a fact about this parser's message, not a promise about every error.
+	it.effect("a failed run's spans carry the error's tag and no message, path or stack", () =>
 		withCollector((collector) =>
 			Effect.gen(function* () {
 				const malformed = yield* Effect.promise(async (): Promise<Sandbox> => {
@@ -238,22 +278,36 @@ describe("okfit telemetry export", () => {
 					env: { ...malformed.env, ...exportEnv(collector.url) },
 				});
 				assert.strictEqual(broken.exitCode, 3);
+				// Control: the program's own stderr keeps the full message, so the path is there to be redacted.
+				assert.include(broken.stderr, configPath);
 
-				const run = collectedSpans(collector.requests).find((span) => span.name === "Okfit.run");
+				const spans = collectedSpans(collector.requests);
+				// The kit's run span carries `error.type`, the name of the error, and is the parent of `Okfit.run`.
+				const main = spans.find((span) => span.name === RUN_SPAN);
+				assert.strictEqual(main?.attributes["error.type"], "ConfigMalformedError");
+				assert.strictEqual(main?.statusMessage, "ConfigMalformedError");
+				const mainException = main?.events.find((event) => event.name === "exception");
+				assert.strictEqual(mainException?.attributes["exception.message"], "ConfigMalformedError");
+				const run = spans.find((span) => span.name === "Okfit.run");
 				assert.isDefined(run);
-				// `error.type` is the name of the error; the message is in the status beside it.
-				assert.strictEqual(run?.attributes["error.type"], "ConfigMalformedError");
-				assert.include(run?.statusMessage ?? "", configPath);
+				assert.strictEqual(run?.parentSpanId, main?.spanId);
+				// The status message is the tag too, and no path.
+				assert.strictEqual(run?.statusMessage, "ConfigMalformedError");
 				const exception = run?.events.find((event) => event.name === "exception");
 				assert.isDefined(exception);
-				assert.include(String(exception?.attributes["exception.message"]), configPath);
-				const stack = String(exception?.attributes["exception.stacktrace"]);
-				assert.include(stack, "ConfigMalformedError");
-				assert.include(stack, "\n    at ");
-				// The control for the check below: the parse error is exported and reports the sentinel's own line and column.
+				assert.strictEqual(exception?.attributes["exception.type"], "ConfigMalformedError");
+				assert.strictEqual(exception?.attributes["exception.message"], "ConfigMalformedError");
+				assert.strictEqual(exception?.attributes["exception.stacktrace"], "ConfigMalformedError: ConfigMalformedError");
+				// The control for the checks below: the parse span failed and was exported, with its tag in place of the
+				// parser's text.
 				const parse = collectedSpans(collector.requests).find((span) => span.name === "effected.toml.Toml.parse");
-				assert.include(parse?.statusMessage ?? "", "ExpectedTableHeaderClose at 1:9");
-				assert.notInclude(JSON.stringify(collector.requests), "CONFIG_SENTINEL_77");
+				assert.isDefined(parse);
+				assert.notInclude(parse?.statusMessage ?? "", "ExpectedTableHeaderClose");
+				// Nothing that left the machine holds the config path, the sandbox or the sentinel.
+				const exported = JSON.stringify(collector.requests);
+				assert.notInclude(exported, configPath);
+				assert.notInclude(exported, malformed.cwd);
+				assert.notInclude(exported, "CONFIG_SENTINEL_77");
 			}),
 		),
 	);
@@ -330,9 +384,35 @@ describe("okfit telemetry export", () => {
 		);
 	}
 
-	// No span on the validate path is a Debug span after Task 1 (every span is at its default level), so there is none
-	// for `OKFIT_TRACE_LEVEL=info` to drop and the test would pass whatever the variable does. Un-skip it with the first
-	// Debug-level span: assert the delivered names lack it under `info` and hold it without the variable.
-	it.skip("OKFIT_TRACE_LEVEL=info drops debug spans (skipped: no span is Debug-level yet, so nothing can be dropped)", () =>
-		undefined);
+	// Catches: `OKFIT_TRACE_LEVEL` not reaching the program's spans: the kit opens one `Debug` span for each config file
+	// the engine reads (`effected.files.AtomicFile.readFileStringOption`), so a project with a config file exports it at
+	// the default level and not at `info`, while the run's own spans ship at both. The clean fixture carries no config
+	// file of its own, so the sandbox gets a minimal one.
+	it.effect("OKFIT_TRACE_LEVEL=info drops the Debug span of a config read", () =>
+		Effect.gen(function* () {
+			const exportedNames = (extra: Record<string, string>) =>
+				withCollector((collector) =>
+					Effect.gen(function* () {
+						const sandbox = yield* Effect.promise(async (): Promise<Sandbox> => {
+							const one = await makeSandbox();
+							await copyFixtureInto(CLEAN_FIXTURE, one.cwd);
+							await writeFile(join(one.cwd, ".okfit.toml"), '[bundle]\npath = "okf"\n', "utf8");
+							return one;
+						});
+						const result = yield* runOkfit(["validate"], {
+							cwd: sandbox.cwd,
+							env: { ...sandbox.env, ...exportEnv(collector.url), ...extra },
+						});
+						assert.strictEqual(result.exitCode, 0);
+						return collectedSpans(collector.requests).map((span) => span.name);
+					}),
+				);
+			const byDefault = yield* exportedNames({});
+			assert.include(byDefault, "Validate.run");
+			assert.include(byDefault, CONFIG_READ_SPAN);
+			const atInfo = yield* exportedNames({ OKFIT_TRACE_LEVEL: "info" });
+			assert.include(atInfo, "Validate.run");
+			assert.notInclude(atInfo, CONFIG_READ_SPAN);
+		}),
+	);
 });

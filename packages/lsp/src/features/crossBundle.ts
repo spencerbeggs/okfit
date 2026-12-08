@@ -7,7 +7,7 @@
 import type { ConceptId, LoadedBundle, LoadedConcept, OkfitConfig } from "@okfit/core";
 import { resolveReference } from "@okfit/engine";
 import type { FileSystem, Path } from "effect";
-import { Effect, Option, Ref } from "effect";
+import { Effect, Option } from "effect";
 import type { SessionHandle, SessionRegistryShape } from "../session/registry.js";
 import { referenceAt } from "./locate.js";
 
@@ -28,9 +28,9 @@ export type ReferenceTarget =
 	| { readonly _tag: "file"; readonly absolute: string };
 
 /**
- * The reference at `offset` of the concept at `conceptPath` in `handle`'s bundle, resolved against the context its last
- * full revalidate used. `None` when the session holds no context, no reference is at `offset`, or it lands on nothing
- * the editor can open (an unmounted bundle, a missing file, an undeclared name or no reference at all).
+ * The reference at `offset` of the concept at `conceptPath` in `handle`'s bundle, resolved against the bundles of its
+ * set as each was last loaded (`registry.referenceContext`). `None` when no reference is at `offset`, the bundle declares
+ * none, or it lands on nothing the editor can open (an unmounted bundle, a missing file or an undeclared name).
  */
 export const referenceTargetAt = (
 	registry: SessionRegistryShape,
@@ -41,10 +41,10 @@ export const referenceTargetAt = (
 	offset: number,
 ): Effect.Effect<Option.Option<ReferenceTarget>, never, FileSystem.FileSystem | Path.Path> =>
 	Effect.gen(function* () {
-		const context = yield* Ref.get(handle.references);
-		if (Option.isNone(context)) return Option.none();
 		const written = referenceAt(bundle, config, conceptPath, offset);
 		if (Option.isNone(written)) return Option.none();
+		const context = yield* registry.referenceContext(handle);
+		if (Option.isNone(context)) return Option.none();
 		const resolved = yield* Effect.option(resolveReference(context.value, written.value.value));
 		if (Option.isNone(resolved)) return Option.none();
 		const resolution = resolved.value;

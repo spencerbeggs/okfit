@@ -132,6 +132,28 @@ describe("effect/reactivity pins", () => {
 		assert.isFalse(registry.getNodes().has(member));
 	});
 
+	it("pin: a mounted writable holds a written value across a turn, and leaves with the child that read it", async () => {
+		const registry = makeRegistry();
+		const input = writableAtom(1);
+		const child = Atom.readable((get) => get(input) + 1);
+		const releaseInput = registry.mount(input);
+		const releaseChild = registry.mount(child);
+		registry.set(input, 5);
+		await turn();
+		// Held by mounts, not kept alive: the written value and the edge survive a turn.
+		assert.strictEqual(registry.get(input), 5);
+		assert.strictEqual(registry.get(child), 6);
+		// The input's own hold ends first, and the child still reads it: the node stays.
+		releaseInput();
+		await turn();
+		assert.isTrue(registry.getNodes().has(input));
+		// The child's hold ends too: both leave on the same turn, the parent after the child.
+		releaseChild();
+		await turn();
+		assert.isFalse(registry.getNodes().has(child));
+		assert.isFalse(registry.getNodes().has(input));
+	});
+
 	it("pin: mounting an atom computes it at once", () => {
 		const registry = makeRegistry();
 		let runs = 0;

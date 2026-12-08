@@ -357,6 +357,46 @@ describe("okfit validate --format json", () => {
 		}).pipe(Effect.provide(TestPlatform)),
 	);
 
+	it.effect("an unknown profile warns once under --document", () =>
+		Effect.gen(function* () {
+			const sandbox = yield* Effect.promise(() => makeSandbox());
+			yield* Effect.promise(() => copyFixtureInto(CLEAN_FIXTURE, sandbox.cwd));
+			yield* Effect.promise(() =>
+				writeFileDeep(join(sandbox.cwd, "okfit.toml"), `[bundle]\nprofile = "not-a-real-profile"\n`),
+			);
+			const original = yield* Effect.promise(() => readFile(join(sandbox.cwd, "okf", "glossary", "bundle.md"), "utf8"));
+
+			const result = yield* runOkfit(["validate", "--document", "glossary/bundle.md"], {
+				...sandbox,
+				stdin: `${original}\nSee [nowhere](nowhere.md).\n`,
+			});
+
+			// The control: the document reached the run, so the overlay is not what is being skipped.
+			assert.include(result.stdout, "broken-links");
+			const warning = 'warning: unknown profile "not-a-real-profile"; continuing with defaults\n';
+			assert.strictEqual(result.stderr.split(warning).length - 1, 1, result.stderr);
+		}).pipe(Effect.provide(TestPlatform)),
+	);
+
+	it.effect("an unknown profile warns once when --fix applies a fix", () =>
+		Effect.gen(function* () {
+			const sandbox = yield* Effect.promise(() => makeSandbox());
+			yield* Effect.promise(() =>
+				writeSeedInto(sandbox.cwd, {
+					...V02_PROJECT,
+					".config/okfit.toml": `[bundle]\nprofile = "not-a-real-profile"\n\n[types.Metric]\n\n[types."Attested Computation"]\n`,
+				}),
+			);
+
+			const result = yield* runOkfit(["validate", "--target", "0.3", "--fix"], sandbox);
+
+			// The control: a fix was applied, so the run was repeated.
+			assert.include(result.stdout, "Fixed");
+			const warning = 'warning: unknown profile "not-a-real-profile"; continuing with defaults\n';
+			assert.strictEqual(result.stderr.split(warning).length - 1, 1, result.stderr);
+		}).pipe(Effect.provide(TestPlatform)),
+	);
+
 	it.effect("an unknown profile: stderr is exactly the K-4 warning, stdout parses as one envelope", () =>
 		Effect.gen(function* () {
 			const sandbox = yield* Effect.promise(() => makeSandbox());
@@ -571,15 +611,19 @@ describe("okfit validate: config discovery", () => {
 			const result = yield* runOkfit(["validate", "--config", badConfigPath], sandbox);
 
 			assert.strictEqual(result.exitCode, 3);
-			// `@effected/config-file`'s `ConfigCodecError` carries no `path` field
-			// of its own (verified against its installed `.d.ts`/`.js`: `codec`,
-			// `operation`, `cause` only, `message` is `${codec} ${operation}
-			// failed`) — `@okfit/engine`'s `config/layer.ts#provideConfig` now wraps it into
-			// `ConfigMalformedError` with the KNOWN `--config` path (K-46 fix
-			// round 1), so this asserts the exact, pinned message the wrapped
-			// error renders (captured this session by running the CLI directly
-			// against this fixture — see task report).
-			assert.strictEqual(result.stderr, `error: malformed config ${badConfigPath}: toml parse failed\n`);
+			// `@effected/config-file`'s `ConfigCodecError` never names the file in
+			// its `message` (its optional `path` field is read, not rendered), and
+			// for a parse failure that carries a position the message is
+			// `<codec> parse failed: <code> at <line>:<column>` (columns from 1,
+			// read from the installed `.d.ts`). `@okfit/engine`'s
+			// `config/layer.ts#provideConfig` wraps it into `ConfigMalformedError`
+			// with the KNOWN `--config` path (K-46 fix round 1), so this asserts
+			// the exact message the wrapped error renders: the path, then the
+			// codec's own message with its code and position.
+			assert.strictEqual(
+				result.stderr,
+				`error: malformed config ${badConfigPath}: toml parse failed: ExpectedTableHeaderClose at 1:8\n`,
+			);
 		}).pipe(Effect.provide(TestPlatform)),
 	);
 

@@ -10,8 +10,8 @@ import type { RenderedDiagnostic } from "../render/sort.js";
 import type { StepResult } from "./bundleStep.js";
 import type { ConfigAction, ConfigDelta, Rejection, SourceState } from "./configFiles.js";
 import { makeConfigFiles } from "./configFiles.js";
-import type { BundleSources, FolderServices } from "./Engine.js";
-import type { BundleInputs, EngineBundle, EngineChange, FolderInput, FolderState } from "./events.js";
+import type { BundleSources, EngineFolderServices } from "./Engine.js";
+import type { BundleInputs, EngineBundle, EngineChange, FailureSite, FolderInput, FolderState } from "./events.js";
 import { rejectionDiagnostics } from "./render.js";
 import type { FolderRecord, SettledFolder } from "./resolveFolder.js";
 import { pathsOf, resolveFolder } from "./resolveFolder.js";
@@ -25,7 +25,7 @@ import { sameOption } from "./same.js";
 export interface FoldersEnv {
 	readonly facts: FactGraph;
 	/** The services a resolution runs over: the real filesystem, never the overlay. */
-	readonly context: Context.Context<FolderServices>;
+	readonly context: Context.Context<EngineFolderServices>;
 	readonly path: Path.Path;
 	readonly migrationTarget: string | undefined;
 	/** The two sources a bundle root owns, created on first use. */
@@ -63,7 +63,11 @@ export interface FolderCommit {
 	readonly retired: ReadonlyArray<string>;
 	readonly folders: ReadonlyMap<string, FolderState>;
 	readonly delta: ConfigDelta;
-	/** Drops the facts of config files that left the record; call it after the batch has landed. */
+	/**
+	 * Releases the sources of the folders this event removed and of the config files that left the record (the
+	 * rejection's diagnostics go with theirs); call it after the batch has landed. A file the event read and pruned in
+	 * the same event never had sources of its own, and a file on record at the end of the event keeps its.
+	 */
 	readonly afterCommit: () => void;
 }
 
@@ -77,14 +81,19 @@ export interface FolderCommit {
  * accept, reject, removal and `decoded` it came to is an action in the plan, applied by `commit`, so a resolution that
  * is interrupted leaves the record, and the lists of the next event, as they were. A resolution that fails with a read
  * error still returns the rejections of the consumer's own files (project and local) it had already judged, and
- * the plan applies them, but drops every bundle file it staged and lists none of its decodes. (One write remains: a
- * config file that has vanished leaves the record at once, in `resolve`, because the disk has already settled it, on a
- * `ConfigChanged` that finds the file gone and on any `ConfigRemoved`; an interrupted resolution can therefore list that
- * removal in the next event's `removed`, which no outcome reports, while the folder's state and the graph's config
- * source stay as they were until the next event that commits a folder, config or pin change.) `commit` is
- * synchronous and runs in the event's apply turn: it applies the plan's config actions, drains the config files once,
- * answers the changes of the event's one batch, and takes the snapshot of the record that `configStates` serves, so
- * every query answers from one committed moment. The folders' own maps are written in `commit` alone.
+ * the plan applies them, but drops every bundle file it staged and lists none of its decodes. A config file that has
+ * vanished (a `ConfigChanged` that finds the file gone, any `ConfigRemoved`) is a `remove` action like the rest: until
+ * `commit` applies it the resolution only reads the record as if the file were not on it, so an interrupted resolution
+ * leaves the file on record and the folder as it was. `commit` is synchronous and runs in the event's apply turn: it
+ * applies the plan's config actions, drains the config files once, answers the changes of the event's one batch, and
+ * takes the snapshot of the record that `configStates` serves, so every query answers from one committed moment. The
+ * folders' own maps and the config record are written in `commit` alone.
+ *
+ * The folders of one event each stage the config files against the record as it stood before the event, and the plan
+ * holds all their actions, so `commit` judges the plan as a whole (`ConfigFilesShape.applyAll`): a text one folder's set
+ * takes and another folder's set cannot use is rejected, against the value that was on record before the event (never the
+ * one the first folder would have left), and a text rejected by several folders is rejected once, with the first
+ * folder's message. The folder that took the text keeps the set it made; its next resolution judges the file again.
  *
  * The rule a resolution applies to the files it reads (see `resolveFolder`): a file is accepted only if the set it
  * makes can exist. When it cannot, the consumer's own files whose text is new are rejected, the retry runs from last good
@@ -118,7 +127,9 @@ export interface FoldersShape {
 	/** Every config file on record as the last commit left it. */
 	readonly configStates: () => ReadonlyArray<SourceState>;
 	/**
-	 * What the rejection of a config file reads as: its one diagnostic while a last good value is in force, none
+	 * What the rejection of a config file reads as: its one diagnostic while a last good value is in force, or, for the
+	 * consumer's own file with none, while every folder that holds it is `Resolved` (a folder that failed on the file says so
+	 * itself, from its failed state, and a bundle file with none makes its entry `invalid`, which the set reports), none
 	 * otherwise. Quotes the file's own content, so a mounted bundle's is untrusted text.
 	 */
 	readonly rejectionDiagnostics: (file: string) => Result.Result<ReadonlyArray<RenderedDiagnostic>, FactFailure>;
@@ -146,11 +157,30 @@ export const isFolderChange = (change: EngineChange): boolean =>
 	change._tag === "ConfigRemoved";
 
 /**
- * Whether two states are the same failure: both `Failed`, with the same kind of error and the same message (which names
- * the path of a config file). A folder that fails the same way again keeps its state object, so it is not a change.
+ * Whether two sites are the same: both `None`, or the same file and the same range (or both without one). A TOML syntax
+ * error's message ends `<Code> at <line>:<column>`, so a moved error usually differs there already; the range is compared
+ * as well because it holds the offset and length, which a line and column do not.
+ */
+const sameSite = (a: Option.Option<FailureSite>, b: Option.Option<FailureSite>): boolean => {
+	if (Option.isNone(a) || Option.isNone(b)) return Option.isNone(a) && Option.isNone(b);
+	if (a.value.path !== b.value.path) return false;
+	const { range: left } = a.value;
+	const { range: right } = b.value;
+	if (Option.isNone(left) || Option.isNone(right)) return Option.isNone(left) && Option.isNone(right);
+	return left.value.offset === right.value.offset && left.value.length === right.value.length;
+};
+
+/**
+ * Whether two states are the same failure: both `Failed`, with the same kind of error, the same message (which names
+ * the path of a config file) and the same site. A folder that fails the same way again keeps its state object, so it is
+ * not a change.
  */
 const sameFailure = (a: FolderState, b: FolderState): boolean =>
-	a._tag === "Failed" && b._tag === "Failed" && a.error._tag === b.error._tag && a.error.message === b.error.message;
+	a._tag === "Failed" &&
+	b._tag === "Failed" &&
+	a.error._tag === b.error._tag &&
+	a.error.message === b.error.message &&
+	sameSite(a.site, b.site);
 
 // -- the component -----------------------------------------------------------------------------------------------------
 
@@ -167,9 +197,8 @@ interface Reach {
 
 /**
  * Builds the folders component of an engine. Every mutable value here is written only in `commit`, which runs in the
- * event's apply turn, under the step queue; `resolve` reads them under the step queue alone. The one exception is the
- * config record behind `configFiles`: `resolve` writes only the removal of a file that has vanished, under the queue,
- * and `commit` applies the plan's actions and publishes the record.
+ * event's apply turn, under the step queue; `resolve` reads them under the step queue alone and writes nothing,
+ * the config record behind `configFiles` included: `commit` applies the plan's actions and publishes the record.
  *
  * @internal
  */
@@ -196,6 +225,13 @@ export const makeFolders = (env: FoldersEnv): FoldersShape => {
 		const created = facts.source<Option.Option<A>>(name, Option.none(), { equals: sameOption });
 		held.set(key, created);
 		return created;
+	};
+	/** Drops the source held under `key`, if any: the graph releases it, and the next use of the key declares a new one. */
+	const release = <A>(held: Map<string, Source<Option.Option<A>>>, key: string): void => {
+		const found = held.get(key);
+		if (found === undefined) return;
+		held.delete(key);
+		facts.removeSource(found as Source<unknown>);
 	};
 	const folderSource = (key: string) => sourceIn(folderSources, `folder:${key}`, key);
 	const configSource = (file: string) => sourceIn(configSources, `config:${file}`, file);
@@ -288,21 +324,32 @@ export const makeFolders = (env: FoldersEnv): FoldersShape => {
 			// Which folders a config event resolves. A path no folder has on record may be a file that now outranks one: every
 			// folder resolves again, through discovery. A project or local file is the consumer's own, so its text is read to
 			// see whether it moved; a mounted bundle's file is never read here, only by the set resolver once it has placed it.
+			//
+			// A file the disk says is gone leaves the record in the apply turn, as an action of the plan; until then the
+			// resolution reads the record without it, so what it decides is what the record will say.
+			const actions: Array<ConfigAction> = [];
+			const vanished = new Set<string>();
+			const view = configFiles.without(vanished);
+			const forget = (file: string) => {
+				if (vanished.has(file)) return;
+				vanished.add(file);
+				actions.push({ _tag: "remove", path: file });
+			};
 			const settledPaths = new Map<string, boolean>();
 			const worth = (file: string): Effect.Effect<boolean, never, FileSystem.FileSystem> => {
 				const known = settledPaths.get(file);
 				if (known !== undefined) return Effect.succeed(known);
 				return Effect.gen(function* () {
-					const onRecord = configFiles.states().some((state) => state.path === file);
-					const result = !onRecord || (yield* configFiles.differs(file));
-					if (result && !(yield* fs.exists(file))) configFiles.remove(file);
+					const onRecord = view.states().some((state) => state.path === file);
+					const result = !onRecord || (yield* view.differs(file));
+					if (result && !(yield* fs.exists(file))) forget(file);
 					settledPaths.set(file, result);
 					return result;
 					// A file that cannot be read is a file to resolve again: the resolution says why.
 				}).pipe(Effect.catch(() => Effect.succeed(true)));
 			};
 			for (const event of configEvents) {
-				if (event.gone) configFiles.remove(event.path);
+				if (event.gone) forget(event.path);
 				const holders: Array<{ readonly key: string; readonly own: boolean }> = [];
 				for (const key of working.keys()) {
 					const record = records.get(key);
@@ -322,10 +369,9 @@ export const makeFolders = (env: FoldersEnv): FoldersShape => {
 			}
 
 			const results = new Map<string, SettledFolder>();
-			const actions: Array<ConfigAction> = [];
 			for (const [key, folder] of working) {
 				if (!targets.has(key)) continue;
-				const answer = yield* resolveFolder(configFiles, folder, {
+				const answer = yield* resolveFolder(view, folder, {
 					state: Option.fromNullishOr(states.get(key)),
 					lastProject: Option.fromNullishOr(lastProjects.get(key)),
 				});
@@ -339,18 +385,38 @@ export const makeFolders = (env: FoldersEnv): FoldersShape => {
 			for (const key of removed) left.delete(key);
 			for (const [key, settled] of results) left.set(key, settled.record);
 			const inUse = new Set([...left.values()].flatMap((record) => [...pathsOf(record)]));
-			for (const { path: file } of configFiles.states())
-				if (!inUse.has(file)) actions.push({ _tag: "remove", path: file });
+			for (const { path: file } of view.states()) if (!inUse.has(file)) actions.push({ _tag: "remove", path: file });
 
 			return { added, removed: [...removed], results, actions } satisfies FolderPlan;
 		}).pipe(Effect.provideContext(env.context));
+	};
+
+	/**
+	 * The rejection a file's rejection source holds. A file with a last good value serves its rejection: the value in force
+	 * is not the text the user wrote. A consumer's own file (the project file or its local override) with none has no
+	 * value in force, and its rejection is served only where no folder says so itself: when every folder that holds the
+	 * file is `Resolved`, since a `Failed` folder publishes its own error at the file and a second diagnostic would double
+	 * it. A bundle file with none makes its entry `invalid`, which the set reports, so it serves nothing. A file no folder
+	 * holds serves nothing.
+	 */
+	const rejectionServed = (file: string): Option.Option<Rejection> => {
+		const rejection = configFiles.rejection(file);
+		if (Option.isSome(configFiles.lastGood(file)) || Option.isNone(rejection)) return rejection;
+		if (rejection.value.role === "bundle") return Option.none();
+		let held = false;
+		for (const [key, record] of records) {
+			if (!pathsOf(record).has(file)) continue;
+			if (states.get(key)?._tag !== "Resolved") return Option.none();
+			held = true;
+		}
+		return held ? rejection : Option.none();
 	};
 
 	const commit: FoldersShape["commit"] = (plan) => {
 		const changes: Array<Change> = [];
 		const resolvedNow = new Map<string, FolderState>();
 
-		for (const action of plan.actions) configFiles.apply(action);
+		configFiles.applyAll(plan.actions);
 		const drained = configFiles.drain();
 		// What the event reports is its net effect on the record: a file read in the event and pruned in it (an attempt's
 		// read that no folder holds) was never there as far as the event's reader can tell.
@@ -368,7 +434,6 @@ export const makeFolders = (env: FoldersEnv): FoldersShape => {
 			states.delete(key);
 			records.delete(key);
 			lastProjects.delete(key);
-			changes.push(set(folderSource(key), Option.none()));
 		}
 		for (const [key, folder] of plan.added) inputs.set(key, folder);
 		for (const [key, settled] of plan.results) {
@@ -384,18 +449,33 @@ export const makeFolders = (env: FoldersEnv): FoldersShape => {
 			changes.push(set(folderSource(key), Option.some(settled.state)));
 		}
 
-		// Every file the event touched is read back as it is on record now, so the graph holds what the record holds.
+		// Every file the event touched that is on record now is read back as it is, so the graph holds what the record
+		// holds. One that is not on record any more holds nothing: its sources are released once the batch has landed.
 		const touched = [...new Set([...drained.accepted, ...drained.rejected, ...drained.removed])];
+		const leaving: Array<string> = [];
 		for (const file of touched) {
-			const good = configFiles.lastGood(file);
+			if (!live.has(file)) {
+				leaving.push(file);
+				continue;
+			}
 			changes.push(
-				set(configSource(file), good),
-				set(rejectionSource(file), Option.isSome(good) ? configFiles.rejection(file) : Option.none()),
+				set(configSource(file), configFiles.lastGood(file)),
+				set(rejectionSource(file), rejectionServed(file)),
 			);
+		}
+		// A file the event did not touch can change what it shows too: a folder that holds it became `Failed` or resolved,
+		// or went, and `rejectionServed` reads those states.
+		const read = new Set(touched);
+		for (const file of live) {
+			if (read.has(file)) continue;
+			const source = rejectionSource(file);
+			const next = rejectionServed(file);
+			if (!sameOption(facts.current(source), next)) changes.push(set(source, next));
 		}
 
 		// The roots: a root a pin owns keeps its pin; any other root a folder reaches takes the inputs of its entry, and a
-		// root no folder reaches any more loses its inputs and its result.
+		// root no folder reaches any more loses its inputs and its result (`retired`: the engine releases their sources once
+		// the batch has landed).
 		for (const root of owned) if (env.isPinned(root)) owned.delete(root);
 		const reached = reach();
 		const retired: Array<string> = [];
@@ -426,7 +506,13 @@ export const makeFolders = (env: FoldersEnv): FoldersShape => {
 			folders: resolvedNow,
 			delta,
 			afterCommit: () => {
-				for (const file of drained.removed) diagnostics.remove(file);
+				// The graph keeps no source of a folder that is gone or of a file that left the record. The rejection's
+				// diagnostics member reads that source alone, so it goes with it.
+				for (const key of plan.removed) release(folderSources, key);
+				for (const file of leaving) {
+					release(configSources, file);
+					release(rejectionSources, file);
+				}
 			},
 		};
 	};

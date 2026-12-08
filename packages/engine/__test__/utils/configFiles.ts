@@ -1,18 +1,30 @@
 import type { MemoryFileSystemSeed } from "@effected/memfs";
 import { MemoryFileSystem } from "@effected/memfs";
+import type { OkfitConfig } from "@okfit/core";
 import type { FileSystem, PlatformError } from "effect";
 import { Effect, Layer } from "effect";
 import type { ConfigRead } from "../../src/config/set.js";
 import type { ConfigFilesShape, ConfigRole } from "../../src/engine/configFiles.js";
 import { makeConfigFiles, stagedActions } from "../../src/engine/configFiles.js";
 
-/** The component with `read`: what a resolution does for one bundle file when the set it reads it for stands. */
+/**
+ * The component with `read`: what a resolution does for one bundle file when the set it reads it for stands, and
+ * `accept` and `reject`: the two actions a file something else decoded is recorded by, through `apply`.
+ */
 export interface ReadingFiles extends ConfigFilesShape {
 	/** Stages `file`, then applies what it found as the resolution's actions would, and answers what was staged. */
 	readonly read: (
 		role: ConfigRole,
 		file: string,
 	) => Effect.Effect<ConfigRead, PlatformError.PlatformError, FileSystem.FileSystem>;
+	/** Applies an `accept` action: records `value` for `text`. */
+	readonly accept: (role: ConfigRole, file: string, text: string, value: OkfitConfig) => void;
+	/**
+	 * Applies a `reject` action: records the rejection; the last good value stays. It never sets `setFailure`, so it
+	 * cannot make the rejection of a set that cannot exist (the mark that has a later resolution judge the text again):
+	 * a test of that mark applies `{ _tag: "reject", ..., setFailure: true }` through `apply` itself.
+	 */
+	readonly reject: (role: ConfigRole, file: string, text: string, message: string, cause: unknown) => void;
 }
 
 /** {@link makeConfigFiles} with a `read` that stages one file and applies the fate `Stands`. */
@@ -20,6 +32,12 @@ export const makeReadingFiles = (): ReadingFiles => {
 	const files = makeConfigFiles();
 	return {
 		...files,
+		accept: (role, file, text, value) => {
+			files.apply({ _tag: "accept", role, path: file, text, value });
+		},
+		reject: (role, file, text, message, cause) => {
+			files.apply({ _tag: "reject", role, path: file, text, message, cause });
+		},
 		read: (role, file) =>
 			Effect.gen(function* () {
 				const staged = yield* files.stage(role, file);

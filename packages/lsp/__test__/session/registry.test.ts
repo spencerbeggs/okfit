@@ -1,11 +1,12 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { assert, describe, it } from "@effect/vitest";
-import { DateTime, Effect, Logger, Option } from "effect";
+import { DateTime, Deferred, Effect, Fiber, Logger, Option, Scheduler } from "effect";
 import type { SessionHandle } from "../../src/session/registry.js";
 import { makeSessionRegistry } from "../../src/session/registry.js";
 import { addSetTables, copyFixtureProject, linkBundleOutOfCheckout } from "../utils/fixture.js";
 import { testPlatform } from "../utils/platform.js";
+import { gatedPlatform, validatedOf } from "../utils/windowEngine.js";
 
 interface CapturedLog {
 	readonly level: string;
@@ -89,78 +90,106 @@ describe("SessionRegistry", () => {
 			}).pipe(Effect.scoped, Effect.provide(platform)),
 	);
 
-	it.effect(
-		"rebuilding a live root into a config that fails to load releases it; once fixed, the next lookup recovers",
-		() =>
-			Effect.gen(function* () {
-				const { root } = yield* copyFixtureProject();
-				const registry = yield* make();
-				yield* registry.setFolders([root]);
-				const file = join(root, "okf", "modules", "alpha.md");
-				assert.isTrue(Option.isSome(yield* registry.sessionFor(file)));
-				yield* Effect.promise(() => writeFile(join(root, ".okfit.toml"), BROKEN_CONFIG, "utf8"));
-				assert.deepStrictEqual(yield* registry.rebuild(join(root, "okf")), []);
-				assert.isTrue(Option.isNone(yield* registry.sessionFor(file)));
-				assert.strictEqual((yield* registry.sessions).length, 0);
-				yield* Effect.promise(() => writeFile(join(root, ".okfit.toml"), FIXED_CONFIG, "utf8"));
-				assert.isTrue(Option.isSome(yield* registry.sessionFor(file)));
-			}).pipe(Effect.scoped, Effect.provide(platform)),
-	);
-
-	it.effect("rebuild disposes the old handle through onDispose and returns the fresh one", () =>
+	it.effect("a live root whose config stops loading stays served; once fixed, the rejection clears", () =>
 		Effect.gen(function* () {
 			const { root } = yield* copyFixtureProject();
+			const configPath = join(root, ".okfit.toml");
 			const disposed: Array<string> = [];
+			const rejected: Array<ReadonlyArray<string>> = [];
 			const registry = yield* makeSessionRegistry({
 				delay: "10 millis",
 				maxWait: "10 seconds",
 				onRevalidate: () => Effect.void,
 				onDispose: (oldHandle) => Effect.sync(() => void disposed.push(oldHandle.bundleRoot)),
+				onResolve: (_folder, _resolution, rejections) =>
+					Effect.sync(() => void rejected.push(rejections.map((rejection) => rejection.file))),
 			});
 			yield* registry.setFolders([root]);
 			const file = join(root, "okf", "modules", "alpha.md");
 			const before = Option.getOrThrow(yield* registry.sessionFor(file));
-			const rebuilt = yield* registry.rebuild(before.bundleRoot);
-			assert.deepStrictEqual(disposed, [join(root, "okf")]);
-			assert.strictEqual(rebuilt.length, 1);
-			assert.notStrictEqual(rebuilt[0]?.session, before.session);
-			assert.strictEqual(Option.getOrThrow(yield* registry.sessionFor(file)).session, rebuilt[0]?.session);
+			yield* Effect.promise(() => writeFile(configPath, BROKEN_CONFIG, "utf8"));
+			yield* registry.configChanged([configPath]);
+			// The last good config keeps serving: the same root, nothing disposed, and the rejection is on record.
+			assert.strictEqual(Option.getOrThrow(yield* registry.sessionFor(file)).session.root, before.bundleRoot);
+			assert.strictEqual((yield* registry.sessions).length, 1);
+			assert.deepStrictEqual(disposed, []);
+			assert.deepStrictEqual(rejected.at(-1), [configPath]);
+			yield* Effect.promise(() => writeFile(configPath, FIXED_CONFIG, "utf8"));
+			yield* registry.configChanged([configPath]);
+			assert.isTrue(Option.isSome(yield* registry.sessionFor(file)));
+			assert.deepStrictEqual(rejected.at(-1), []);
+			assert.deepStrictEqual(disposed, []);
 		}).pipe(Effect.scoped, Effect.provide(platform)),
 	);
 
-	it.effect("every session, rebuilt ones included, is built with the migration target (#489)", () =>
+	it.effect("an entry change installs a fresh handle and runs onEntryChanged, not onDispose", () =>
 		Effect.gen(function* () {
 			const { root } = yield* copyFixtureProject();
+			const configPath = join(root, ".okfit.toml");
+			const disposed: Array<string> = [];
+			const changed: Array<SessionHandle> = [];
+			const registry = yield* makeSessionRegistry({
+				delay: "10 millis",
+				maxWait: "10 seconds",
+				onRevalidate: () => Effect.void,
+				onDispose: (oldHandle) => Effect.sync(() => void disposed.push(oldHandle.bundleRoot)),
+				onEntryChanged: (handle) => Effect.sync(() => void changed.push(handle)),
+			});
+			yield* registry.setFolders([root]);
+			const file = join(root, "okf", "modules", "alpha.md");
+			const before = Option.getOrThrow(yield* registry.sessionFor(file));
+			yield* Effect.promise(() => writeFile(configPath, FIXED_CONFIG, "utf8"));
+			yield* registry.configChanged([configPath]);
+			const after = Option.getOrThrow(yield* registry.sessionFor(file));
+			assert.deepStrictEqual(disposed, []);
+			assert.strictEqual(changed.length, 1);
+			assert.strictEqual(changed[0], after);
+			assert.notStrictEqual(after, before);
+			assert.strictEqual(after.scheduler, before.scheduler);
+			assert.strictEqual(after.bundleRoot, before.bundleRoot);
+		}).pipe(Effect.scoped, Effect.provide(platform)),
+	);
+
+	it.effect("every session, one whose entry changed included, is validated with the migration target (#489)", () =>
+		Effect.gen(function* () {
+			const { root } = yield* copyFixtureProject();
+			const configPath = join(root, ".okfit.toml");
 			const registry = yield* make();
 			yield* registry.setFolders([root]);
 			const file = join(root, "okf", "modules", "alpha.md");
 			const versionFinding = (handle: SessionHandle) =>
 				Effect.gen(function* () {
 					const now = yield* DateTime.now;
-					const { current } = yield* handle.session.revalidate({ now, tier: "full" });
+					const { current } = validatedOf(yield* handle.session.revalidate({ now, tier: "full" }));
 					return (current.get("index.md") ?? []).some((entry) => entry.code === "okf-version-older");
 				});
 			assert.isTrue(yield* versionFinding(Option.getOrThrow(yield* registry.sessionFor(file))));
-			yield* registry.rebuild(join(root, "okf"));
+			yield* Effect.promise(() => writeFile(configPath, FIXED_CONFIG, "utf8"));
+			yield* registry.configChanged([configPath]);
 			assert.isTrue(yield* versionFinding(Option.getOrThrow(yield* registry.sessionFor(file))));
 		}).pipe(Effect.scoped, Effect.provide(platform)),
 	);
 
 	it.effect(
-		"rebuild of a root with no live session returns [] and runs onDispose zero times (control for the dispose case above)",
+		"a config change with no live session installs nothing and runs onDispose and onEntryChanged zero times (control for the cases above)",
 		() =>
 			Effect.gen(function* () {
 				const { root } = yield* copyFixtureProject();
 				const disposed: Array<string> = [];
+				const changed: Array<string> = [];
 				const registry = yield* makeSessionRegistry({
 					delay: "10 millis",
 					maxWait: "10 seconds",
 					onRevalidate: () => Effect.void,
 					onDispose: (oldHandle) => Effect.sync(() => void disposed.push(oldHandle.bundleRoot)),
+					onEntryChanged: (handle) => Effect.sync(() => void changed.push(handle.bundleRoot)),
 				});
 				yield* registry.setFolders([root]);
-				assert.deepStrictEqual(yield* registry.rebuild(join(root, "okf")), []);
+				const configPath = join(root, ".okfit.toml");
+				yield* Effect.promise(() => writeFile(configPath, FIXED_CONFIG, "utf8"));
+				yield* registry.configChanged([configPath]);
 				assert.deepStrictEqual(disposed, []);
+				assert.deepStrictEqual(changed, []);
 				assert.strictEqual((yield* registry.sessions).length, 0);
 			}).pipe(Effect.scoped, Effect.provide(platform)),
 	);
@@ -282,10 +311,12 @@ describe("SessionRegistry config details (#499, #501)", () => {
 			const registry = yield* make();
 			yield* registry.setFolders([root]);
 			const handle = Option.getOrThrow(yield* registry.sessionFor(join(root, "okf", "modules", "alpha.md")));
-			const result = yield* handle.session.revalidate({
-				now: DateTime.makeUnsafe("2026-09-22T00:00:00Z"),
-				tier: "edit",
-			});
+			const result = validatedOf(
+				yield* handle.session.revalidate({
+					now: DateTime.makeUnsafe("2026-09-22T00:00:00Z"),
+					tier: "edit",
+				}),
+			);
 			const stale = result.current.get("")?.find((d) => d.code === "config-okf-version-stale");
 			assert.isDefined(stale);
 			assert.include(stale?.message, `okf_version in ${configPath} is "0.3"`);
@@ -369,4 +400,47 @@ describe("the checkout boundary", () => {
 			assert.include(logged, 'checkout "shared"');
 		}).pipe(Effect.scoped, Effect.provide(platform), Effect.provide(Logger.layer([capturingLogger])));
 	});
+});
+
+describe("a folder removed while its resolution runs", () => {
+	it.effect("leaves nothing behind: no set publish, no installed session and no folder in the window", () =>
+		Effect.gen(function* () {
+			const { root } = yield* copyFixtureProject();
+			const config = join(root, ".okfit.toml");
+			const gate = yield* gatedPlatform(config);
+			yield* Effect.gen(function* () {
+				const resolves: Array<string> = [];
+				const dropped: Array<string> = [];
+				const registry = yield* makeSessionRegistry({
+					delay: "10 millis",
+					maxWait: "10 seconds",
+					onRevalidate: () => Effect.void,
+					onDispose: () => Effect.void,
+					onResolve: (folder) => Effect.sync(() => void resolves.push(folder)),
+					onFolderDropped: (folder) => Effect.sync(() => void dropped.push(folder)),
+				});
+				yield* registry.setFolders([root]);
+				const resolving = yield* Effect.forkChild(
+					registry.sessionFor(join(root, "okf", "modules", "alpha.md"), { resolve: true }),
+					{ startImmediately: true },
+				);
+				yield* Deferred.await(gate.arrived);
+				// The folder goes while its resolution is held at the config read; the window removes it after that resolution.
+				const removing = yield* Effect.forkChild(registry.removeFolders([root]), { startImmediately: true });
+				yield* Effect.yieldNow;
+				assert.isUndefined(resolving.pollUnsafe(), "control: the resolution is still held");
+
+				yield* Deferred.succeed(gate.release, undefined);
+				yield* Fiber.join(resolving);
+				yield* Fiber.join(removing);
+
+				assert.deepStrictEqual(dropped, [root], "control: the folder was dropped");
+				assert.deepStrictEqual(resolves, [], "a resolution of a folder no longer held publishes nothing");
+				assert.strictEqual((yield* registry.sessions).length, 0);
+				// The window forgot the folder: a config event over the dropped folder's config resolves nothing.
+				yield* registry.configChanged([config]);
+				assert.deepStrictEqual(resolves, [], "the window still held the folder: a config event resolved it again");
+			}).pipe(Effect.provide(gate.platform), Effect.provideService(Scheduler.MaxOpsBeforeYield, 1));
+		}).pipe(Effect.scoped),
+	);
 });

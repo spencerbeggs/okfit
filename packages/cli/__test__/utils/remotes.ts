@@ -27,13 +27,7 @@ export const networkUrl = (local: string): string =>
 	`https://example.invalid${local.startsWith("file://") ? fileURLToPath(local) : local}`;
 
 export const gitEnv: Record<string, string> = {
-	...Object.fromEntries(
-		Object.entries(process.env).filter((entry): entry is [string, string] => {
-			const [key, value] = entry;
-			return value !== undefined && !key.startsWith("GIT_") && !/^(http|https|all)_proxy$/i.test(key);
-		}),
-	),
-	...GitFixture.env,
+	...GitFixture.envOver(process.env, { strict: true }),
 	GIT_CONFIG_GLOBAL: REWRITE_CONFIG,
 };
 

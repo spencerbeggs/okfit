@@ -1,7 +1,7 @@
 ---
 type: Limitation
 title: Two narrow interrupt windows in the LSP session registry are documented, not closed
-description: An interrupt landing in one of two narrow windows inside the session registry's rebuild and folder-build paths either skips a session's dispose or leaks its scope; both windows need a fiber interrupted at a point only shutdown or transport scope close can reach, and phase 4's final review accepted them as documented edges rather than fixed.
+description: An interrupt landing in one of two narrow windows inside the session registry's release and install paths either skips a root's dispose or leaks a built handle's scope; both windows need a fiber interrupted between two effects run back to back, and phase 4's final review accepted them as documented edges rather than fixed.
 x-okfit-bounds: ../modules/lsp.md
 tags:
   - architecture
@@ -10,11 +10,11 @@ sources:
     resource: ../../packages/lsp/src/session/registry.ts
 generated:
   by: okfit/claude-code
-  at: 2026-09-23T08:34:50Z
+  at: 2026-12-08T07:51:11Z
 status: draft
 x-okfit-integrity:
   generated:
-    body: a6428a6dcc4c02f7
+    body: 946f20abcef92fba
 ---
 
 # Two narrow interrupt windows in the LSP session registry are documented, not closed
@@ -25,67 +25,46 @@ x-okfit-integrity:
 interrupt landing between a state transition and the effect that follows
 it produces an outcome the registry does not clean up after[^registry]:
 
-1. **`rebuild`'s swap-then-dispose gap.** `rebuild(bundleRoot)` builds the
-   fresh session(s) for a root, then does one `Ref.modify` that removes
-   the old root entry from state and installs the new one, and only
-   after that `Ref.modify` returns calls `disposeEntry` on the entry the
-   swap replaced. An interrupt between the `Ref.modify` returning and
-   `disposeEntry` running leaves the old session's scope open and its
-   `onDispose` never called.
-2. **A folder build's make-then-install gap.** `runBuild` calls
-   `buildSession` (which calls `BundleSession.make` and opens the built
-   session's own `Scope`) before the `Ref.modify` that installs the
-   result into `state.roots`/`state.folders`. `Effect.ensuring` on
-   `runBuild` always reverts the folder's slot to `Unbuilt` and
-   completes its `Building` deferred, but it never discards the `built`
-   value itself. An interrupt between `buildSession` returning and the
-   install `Ref.modify` running leaves that built session's scope open
-   and unreachable from `state`.
+1. **A release's swap-then-dispose gap.** When a bundle root stops being
+   served (`dropFolders` removing its last folder, or `replaceRoot` when no
+   folder serves it any more), one `Ref.modify` removes the root entry from
+   state, and only after that `Ref.modify` returns does `disposeEntry` close
+   the entry's scope and call `onDispose`. An interrupt between the
+   `Ref.modify` returning and `disposeEntry` running leaves the entry's scope
+   open and its `onDispose` never called. A change of a root's entry is not
+   such a release: it installs a fresh handle around the same scheduler and
+   scope and disposes nothing.
+2. **A build's make-then-install gap.** `ensure` calls `buildSession` (which
+   opens the root's own `Scope` and makes its scheduler in it) before the
+   `Ref.modify` that installs the result into `state.roots`. An interrupt
+   between `buildSession` returning and the install `Ref.modify` running
+   leaves that scope open and unreachable from `state`. A build that loses
+   the install race to another one is closed by `discard`; an interrupted
+   one is not.
 
 ## Symptom
 
-None observed in practice. Both windows need a fiber interrupted at a
-point only two things in this codebase reach:
-
-- Window 1 needs an interrupt between two effects run back to back with
-  nothing awaited in between; today only `Scope.close` at server
-  shutdown interrupts fibers this deep, and shutdown is a process that
-  is exiting anyway.
-- Window 2 needs a request fiber interrupted at transport scope close
-  specifically during its own build. `shutdown` cannot land here: it
-  drains the notification queue first, so a queued `didOpen`'s build
-  runs to completion (through `runBuild`'s own install) before shutdown
-  proceeds to close the transport's scope.
-
-If window 2 does trigger, the leaked value is an unclosed `Scope` with
-no live session behind it and no fiber holding a reference once the
-interrupted `runBuild` call unwinds -- ordinary garbage, not a resource
-a client can observe leaking, since the process is exiting or the
-folder simply reverts to `Unbuilt` and the next `sessionFor` call
-rebuilds it from scratch.
+None observed in practice. Each window is the gap between two effects run
+back to back with nothing awaited in between, so an interrupt has to land
+in exactly that gap. The leaked value is an unclosed `Scope` with no
+handle in `state`, or a released root whose `onDispose` did not run.
 
 ## Why it is acceptable now
 
-Both windows are exercised, if at all, only during the server's own
-shutdown sequence -- a process about to exit, where an undisposed
-session or an unclosed scope has no client-observable effect and is
-reclaimed with the process. Closing either window costs a real
-mechanism for a benefit that only exists in the shutdown path; phase
-4's final review weighed that trade and chose to record the edges here
-rather than add the mechanism against a symptom nothing currently
-produces.
+Phase 4's final review weighed the cost of closing either window against a
+symptom nothing produces and chose to record the edges here rather than add
+the mechanism. Both windows are present in the registry as it is now: window 1
+in `replaceRoot` and `dropFolders`, window 2 in `ensure`.
 
 ## The fix
 
-Window 1: wrap the `Ref.modify` swap and the `disposeEntry` call in one
+Window 1: wrap the `Ref.modify` and the `disposeEntry` call in one
 `Effect.uninterruptibleMask`, so an interrupt requested during the swap
 is honored only after the old entry's dispose has run.
 
-Window 2: track the in-flight `built` value the same way `runBuild`
-already tracks the folder's `Building` deferred, and add it to the
-`Effect.ensuring` finalizer so an interrupted build's scope is closed
-(the same way a build that loses the install race today calls
-`discard` on its `built` value at line 342) rather than left open.
+Window 2: track the in-flight built value the same way, and close its scope
+in a finalizer when the install did not happen, as `discard` already does for
+a build that loses the install race.
 
 ## Links
 

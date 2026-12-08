@@ -1,3 +1,4 @@
+import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { assert, describe, it } from "@effect/vitest";
 import { Deferred, Effect, Fiber, Option } from "effect";
@@ -11,19 +12,23 @@ import {
 	COLLIDING_TREE,
 	PROJECT_TREE,
 	ROOT_ALL,
+	SHARED_PROJECT_BAD,
+	SHARED_PROJECT_GOOD,
+	SHARED_PROJECT_TREE,
+	SHARED_TREE,
 	STAGED_TREE,
 	TWO_BUNDLES_TREE,
 	stagedProject,
 } from "../fixtures/folders.js";
 import {
 	added,
+	armableGate,
 	build,
 	changed,
 	failedOf,
 	folderAt,
 	foldersPlatform,
 	gatedFolders,
-	readGate,
 	removed,
 	resolvedOf,
 	send,
@@ -220,13 +225,85 @@ describe("a resolution stages the config files it reads (Decision: a file is acc
 	);
 });
 
+describe("two folders that read one config file judge it against the record before the event", () => {
+	it.effect(
+		"two folders that share one bundle config file: a text one set takes and the other cannot use is rejected against the value on record before the event",
+		() =>
+			withDir("okfit-shared-", (dir) =>
+				Effect.gen(function* () {
+					const a = join(dir, "a");
+					const b = join(dir, "b");
+					const root = join(dir, "bundles/shared/okfit.toml");
+					yield* writeTree(dir, SHARED_TREE);
+					const engine = yield* build();
+					yield* send(engine, [added(folderAt(a)), added(folderAt(b))]);
+					const beforeA = Option.getOrThrow(yield* engine.folder(a));
+					const before = Option.getOrThrow(yield* engine.folder(b));
+					assert.deepStrictEqual(names(resolvedOf(beforeA).set), ["own", "patterns"]);
+					assert.deepStrictEqual(names(resolvedOf(before).set), ["kit", "patterns"]);
+
+					// `a` can take the new text, `b` would declare `kit` twice: the file is rejected, and `b` keeps its set.
+					yield* writeTree(dir, { "bundles/shared/okfit.toml": ROOT_ALL });
+					const outcome = yield* send(engine, [changed(root)]);
+					assert.deepStrictEqual(outcome.rejected, [root]);
+					assert.strictEqual(Option.getOrThrow(yield* engine.folder(b)), before);
+					// The folder that took the text keeps the set it made, though the file is rejected: it is judged again next time.
+					assert.notStrictEqual(Option.getOrThrow(yield* engine.folder(a)), beforeA);
+					assert.deepStrictEqual(names(resolvedOf(yield* engine.folder(a)).set), ["kit", "own", "patterns"]);
+					const source = yield* sourceAt(engine, root);
+					assert.strictEqual(source?.revision, 1);
+					assert.include(Option.getOrThrow(source?.rejection ?? Option.none()).message, TWICE);
+
+					// The next resolution of `b` falls back to the value on record before the event, not to the rejected text.
+					const next = yield* send(engine, [changed(root)]);
+					assert.isFalse(next.folders.get(b)?._tag === "Failed");
+					assert.deepStrictEqual(names(resolvedOf(yield* engine.folder(b)).set), ["kit", "patterns"]);
+				}),
+			).pipe(Effect.provide(foldersPlatform)),
+	);
+
+	it.effect("two folders that share one project file: both rejections are kept", () =>
+		withDir("okfit-shared-", (dir) =>
+			Effect.gen(function* () {
+				const b = join(dir, "b");
+				const project = join(dir, "okfit.toml");
+				yield* writeTree(dir, SHARED_PROJECT_TREE);
+				const engine = yield* build();
+				// The two folders root the one project file at different places, so each finds the collision at its own paths.
+				yield* send(engine, [added(folderAt(dir)), added(folderAt(b, { pathArg: Option.some(b) }))]);
+				resolvedOf(yield* engine.folder(dir));
+				resolvedOf(yield* engine.folder(b));
+
+				yield* writeTree(dir, { "okfit.toml": SHARED_PROJECT_BAD });
+				const outcome = yield* send(engine, [changed(project)]);
+				assert.deepStrictEqual(outcome.rejected, [project]);
+				const rejection = Option.getOrThrow((yield* sourceAt(engine, project))?.rejection ?? Option.none());
+				// The first folder's message is the one on record; the second folder's names its own directory.
+				assert.include(rejection.message, "bundles share one directory");
+				assert.notInclude(rejection.message, join("b", "okf"));
+				resolvedOf(yield* engine.folder(dir));
+				resolvedOf(yield* engine.folder(b));
+
+				// Positive control: the file put right is accepted once, and clears the rejection for both.
+				yield* writeTree(dir, { "okfit.toml": SHARED_PROJECT_GOOD });
+				const fixed = yield* send(engine, [changed(project)]);
+				assert.deepStrictEqual(fixed.accepted, [project]);
+				assert.deepStrictEqual(fixed.rejected, []);
+				const source = yield* sourceAt(engine, project);
+				assert.isTrue(Option.isNone(source?.rejection ?? Option.none()));
+				assert.strictEqual(source?.revision, 2);
+			}),
+		).pipe(Effect.provide(foldersPlatform)),
+	);
+});
+
 describe("a resolution that does not finish leaves the record and the next event's lists clean", () => {
 	const KIT = "bundles/shared/kit/okfit.toml";
 	const PATTERNS = "bundles/shared/patterns/okfit.toml";
 	const EDITED = '[bundle]\npath = "."\nprofile = "none"\n\n[lint]\nbroken_links = "off"\n';
 
 	it.live("an interrupted resolution records and reports nothing", () => {
-		const gate = readGate("");
+		const { gate, arm, disarm } = armableGate();
 		return withDir("okfit-staging-", (dir) =>
 			Effect.gen(function* () {
 				const kit = join(dir, KIT);
@@ -237,12 +314,11 @@ describe("a resolution that does not finish leaves the record and the next event
 
 				// The resolution reads and decodes the kit file, then waits at the next bundle file's read, and is interrupted there.
 				yield* writeTree(dir, { [KIT]: EDITED });
-				gate.target = join(dir, PATTERNS);
-				gate.armed = true;
+				arm(join(dir, PATTERNS));
 				const fiber = yield* Effect.forkChild(send(engine, [changed(kit)]));
 				yield* Deferred.await(gate.arrived);
 				yield* Fiber.interrupt(fiber);
-				gate.armed = false;
+				disarm();
 
 				assert.strictEqual((yield* sourceAt(engine, kit))?.revision, 1);
 				// The next event touches no config file of the folder: it has nothing of the interrupted one to report.
@@ -257,6 +333,41 @@ describe("a resolution that does not finish leaves the record and the next event
 				assert.deepStrictEqual(again.accepted, [kit]);
 				assert.include(again.decoded, kit);
 				assert.strictEqual((yield* sourceAt(engine, kit))?.revision, 2);
+			}),
+		).pipe(Effect.provide(gatedFolders(gate)));
+	});
+
+	it.live("an interrupted ConfigRemoved leaves the record", () => {
+		const { gate, arm, disarm } = armableGate();
+		return withDir("okfit-staging-", (dir) =>
+			Effect.gen(function* () {
+				const kit = join(dir, KIT);
+				yield* writeTree(dir, PROJECT_TREE);
+				const engine = yield* build();
+				yield* send(engine, [added(folderAt(dir))]);
+				const before = Option.getOrThrow(yield* engine.folder(dir));
+				assert.strictEqual((yield* sourceAt(engine, kit))?.revision, 1);
+
+				// The file is gone from the disk; the resolution waits at the next bundle file's read, and is interrupted there.
+				yield* Effect.promise(() => rm(kit));
+				arm(join(dir, PATTERNS));
+				const fiber = yield* Effect.forkChild(send(engine, [removed(kit)]));
+				yield* Deferred.await(gate.arrived);
+				yield* Fiber.interrupt(fiber);
+				disarm();
+
+				assert.strictEqual((yield* sourceAt(engine, kit))?.revision, 1);
+				assert.strictEqual(Option.getOrThrow(yield* engine.folder(dir)), before);
+				// The next commit that moves nothing publishes the record as it is: the interrupted event removed nothing from it.
+				const idle = yield* send(engine, [changed(join(dir, "okfit.toml"))]);
+				assert.strictEqual(idle.folders.size, 0);
+				assert.strictEqual((yield* sourceAt(engine, kit))?.revision, 1);
+				assert.strictEqual(Option.getOrThrow(yield* engine.folder(dir)), before);
+
+				// Positive control: the event that is not interrupted removes the record.
+				const again = yield* send(engine, [removed(kit)]);
+				assert.isUndefined(yield* sourceAt(engine, kit));
+				assert.strictEqual(again.folders.size, 1);
 			}),
 		).pipe(Effect.provide(gatedFolders(gate)));
 	});

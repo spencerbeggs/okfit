@@ -2,7 +2,7 @@ import { CliExit, CliFormat } from "@effected/cli-kit";
 import { Git } from "@effected/git";
 import { CurrentDistribution } from "@effected/kit";
 import { OKF_SPEC_VERSION } from "@okfit/core";
-import type { BundleEntry, JsonFixes, MigrationFixKind } from "@okfit/engine";
+import type { BundleEntry, FolderInput, JsonFixes, MigrationFixKind } from "@okfit/engine";
 import {
 	JsonEnvelope,
 	MigrationWriteError,
@@ -11,10 +11,12 @@ import {
 	applyMigrationFixes,
 	failureExitCode,
 	jsonError,
+	makeEngine,
+	openDocuments,
 	planMigrationFixes,
-	provideConfig,
 	provideDocuments,
-	runSet,
+	resolveFolderSet,
+	runEntries,
 } from "@okfit/engine";
 import { GitHistory } from "@okfit/profiles";
 import { Console, Effect, Layer, Option, Result, Schema } from "effect";
@@ -27,7 +29,7 @@ import {
 	presentOf,
 	printSkipped,
 	printSources,
-	resolveSet,
+	selectSet,
 	targetScopes,
 	targetsAgree,
 	writablePresent,
@@ -116,6 +118,9 @@ const checkUsage = (input: {
 	return Effect.void;
 };
 
+/** The git services the engine is built over and the run reads provenance through, bound once. */
+const gitLayers = Layer.mergeAll(Git.layer, GitHistory.layer);
+
 /** What `--fix` did in one bundle: the keys of the envelope's `fixes` without `by_bundle`. */
 type BundleFixes = Omit<JsonFixes, "by_bundle">;
 
@@ -161,10 +166,9 @@ const idleFixes = (bundle: string, dryRun: boolean): BundleEntryFixes => ({
  * [--target 0.3 [--fix [--only okf-version|root-relative-path]... [--dry-run]]]`.
  *
  * Handler order fixed by the contract (§2 `src/commands/validate.ts`):
- * stat `--config` (K-1) via `provideConfig`, discover (`OkfitConfigFile.discover`),
- * resolve the profile with the K-4 warning, merge `DEFAULTS < profile < file`
- * (D-28), resolve the project and
- * bundle roots (K-12), run (`@okfit/engine`'s `validate/run.ts#run`), collect and sort the
+ * resolve the project's folder on the engine (`resolveFolderSet`: it stats `--config` (K-1), discovers,
+ * resolves the profile with the K-4 warning, merges `DEFAULTS < profile < file` (D-28) and resolves the
+ * bundle set, K-12), select the bundles `--bundle` names, run them (`runEntries`), collect and sort the
  * diagnostics, render per `--format` (K-18, K-20 to K-22), and set the exit
  * code without failing the Effect (K-7, K-8).
  *
@@ -196,13 +200,18 @@ export const validateCommand = Command.make(
 			const body = Effect.gen(function* () {
 				// Inside the wrapped body so a refusal under --format json also prints the K-22 error envelope.
 				yield* checkUsage(input);
-				const project = yield* resolveSet({
-					root: input.root,
-					config: input.config,
-					bundle: input.bundle,
-					noLocal: input.noLocal,
-					cwd,
-				});
+				// The engine resolves the project's folder and runs its bundles (the recipe the MCP server shares). The
+				// git-backed lints are the `full` tier's; `--skip-provenance` is the `edit` tier.
+				const tier = input.skipProvenance ? ("edit" as const) : ("full" as const);
+				const folder: FolderInput = {
+					folder: cwd,
+					resolve: { pathArg: input.root, explicitConfigPath: input.config, cwd, noLocal: input.noLocal },
+					discoveryCwd,
+				};
+				// One engine, one resolution of the folder: the set is read from the config on disk, before any document.
+				const engine = yield* makeEngine({ untracked: true });
+				const folderSet = yield* resolveFolderSet(engine, folder, { now, tier });
+				const project = yield* selectSet(folderSet.resolved, folderSet.set, { bundle: input.bundle });
 				const { set, selected } = project;
 				// `--document` overlays one bundle: `--bundle`'s, or the one that holds the path. With none present nothing
 				// is overlaid on a bundle (the project root stands in, as it always did); a named bundle that is not mounted is a
@@ -219,14 +228,18 @@ export const validateCommand = Command.make(
 					? [{ path: input.document.value, text: yield* readDocumentText(input.document.value) }]
 					: [];
 				const target = Option.getOrUndefined(input.target);
-				const runOnce = runSet({
-					set,
-					bundles: selected,
+				// The documents are the engine's open buffers, shadowing the files on disk. A bad path fails before anything
+				// runs.
+				yield* openDocuments(engine, documentRoot, documents, { now });
+				const runOptions = {
 					now,
-					skipProvenance: input.skipProvenance,
+					tier,
 					// exactOptionalPropertyTypes: omit the key rather than set it to undefined.
 					...(target === undefined ? {} : { target }),
-				}).pipe(provideDocuments(documentRoot, documents), Effect.provide(Layer.mergeAll(Git.layer, GitHistory.layer)));
+				};
+				// The run after `--fix` writes is the same call: a validating event reads each bundle from disk again, and a fix
+				// writes concept files, never config, so the folder is not resolved a second time.
+				const runOnce = runEntries(engine, cwd, selected, runOptions);
 				let result = yield* runOnce;
 
 				// R38: plan and apply, then reload and report what remains. Positional targets narrow the fixes too.
@@ -427,7 +440,7 @@ export const validateCommand = Command.make(
 				}
 
 				yield* CliExit.set(code);
-			}).pipe(provideConfig({ explicitConfigPath: input.config, discoveryCwd }));
+			}).pipe(Effect.scoped, Effect.provide(gitLayers));
 
 			// K-22: under --format json, an infrastructure failure ALSO gets a stdout
 			// envelope, alongside the usual stderr rendering CliRuntime.reportFailures

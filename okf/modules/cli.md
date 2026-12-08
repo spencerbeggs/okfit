@@ -9,14 +9,14 @@ tags:
   - architecture
 generated:
   by: okfit/claude-code
-  at: 2026-12-07T11:21:13Z
+  at: 2026-12-08T07:51:11Z
 x-okfit-integrity:
   generated:
-    body: fa649b22174c7fe8
+    body: 896818a8effc5054
   verified:
     by: human:spencer
-    at: 2026-12-07T19:19:26Z
-    content: 563111ea28968546
+    at: 2026-12-08T19:45:49Z
+    content: 361f0147d0240abd
 verified:
   - by: human:spencer
     at: 2026-12-05T23:43:49Z
@@ -24,6 +24,8 @@ verified:
     at: 2026-12-07T17:43:21Z
   - by: human:spencer
     at: 2026-12-07T19:19:26Z
+  - by: human:spencer
+    at: 2026-12-08T19:45:49Z
 ---
 
 # CLI
@@ -62,7 +64,9 @@ Every command that reads config also takes `--bundle <name>`, `--no-local` and
 (all but `query`) `--verbose`, and acts on every present bundle of the project's
 bundle set by default. `internal/bundle-flag.ts` declares the three flags;
 `internal/bundle-set.ts` is the one path to the bundles (`resolveSet`: resolve the
-config, resolve the set, select with `--bundle`) and holds the four ways a command finds
+config, resolve the set, select with `--bundle` through `selectSet`, which `validate`
+calls on the set the engine's folder recipe resolved: `validate` builds one engine, resolves the folder once,
+and hands a `--document` to it as an open buffer rather than building a second engine under the overlay; the re-run after `--fix` validates again on that engine; the engine loads the whole set only when a bundle to validate declares a reference, so `validate --bundle <name>` on a bundle with no references does not load the others, while `lint` still loads every present bundle through `runSet`) and holds the four ways a command finds
 its bundles: `actingBundles` (a command with no target: the bundle `--bundle` names, else
 every present one), `holdingBundle` (the one bundle a target lies in),
 `publicationHolder` (the bundle that holds a Publication id) and `documentBundle` (the bundle

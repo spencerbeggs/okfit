@@ -137,7 +137,7 @@ const targetFor = (
 	Effect.gen(function* () {
 		const path = LspUri.toPath(uri, URI_OPTIONS);
 		if (Option.isNone(path)) return yield* Effect.fail(notAConcept);
-		// A session built a moment ago (a rebuild after a config change, a set that just recovered) has no snapshot until
+		// A session built a moment ago (a fresh handle after a config change, a set that just recovered) has no snapshot until
 		// its first full revalidate: run it now and wait, rather than answering that nothing there is a concept.
 		const owner = yield* registry.sessionAt(path.value);
 		if (Option.isSome(owner) && Option.isNone(yield* owner.value.session.bundle())) {

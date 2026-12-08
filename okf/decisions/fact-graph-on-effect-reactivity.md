@@ -10,7 +10,7 @@ sources:
   - resource: ../../packages/engine/src/facts/FactGraph.ts
     title: The graph, its fixed atom settings, the failure rules and the module-level compute stack.
   - resource: ../../packages/engine/src/facts/errors.ts
-    title: FactFailure, FactCycle and FactGraphUsageError with its five reasons.
+    title: FactFailure, FactCycle and FactGraphUsageError with its seven reasons.
   - resource: ../../packages/engine/src/facts/snapshot.ts
     title: The snapshot of the live graph as an Effect Graph.
   - resource: ../../packages/engine/__test__/facts/registryPins.test.ts
@@ -27,20 +27,22 @@ sources:
     title: The later port of the fact graph into the effected kit.
 generated:
   by: okfit/claude-code
-  at: 2026-12-07T17:39:00Z
+  at: 2026-12-08T07:42:29Z
 status: stable
 x-okfit-integrity:
   generated:
-    body: 6d512dcaf9b4189b
+    body: eb01fb039ae270aa
   verified:
     by: human:spencer
-    at: 2026-12-07T19:19:30Z
-    content: 24e712602840da6f
+    at: 2026-12-08T19:45:45Z
+    content: efe87e89eda3559d
 verified:
   - by: human:spencer
     at: 2026-12-06T22:28:00Z
   - by: human:spencer
     at: 2026-12-07T19:19:30Z
+  - by: human:spencer
+    at: 2026-12-08T19:45:45Z
 ---
 
 # The fact graph is okfit's own contract over effect/reactivity, kept inside one folder
@@ -61,17 +63,18 @@ unstable surface spread through the engine.
 named sources, facts computed from them, families of facts keyed by a string,
 commits that set sources, a run log of what was computed, and a snapshot. Effect's
 `Atom` and `AtomRegistry` sit behind that contract and nothing else sees them.
-The module is internal: `src/index.ts` exports nothing from it, and no engine
-code uses it yet. It moves to the kit later (spencerbeggs/okfit#611, upstream
+The module is internal: `src/index.ts` exports nothing from it, and only the
+engine in `src/engine/` uses it. It moves to the kit later (spencerbeggs/okfit#611, upstream
 spencerbeggs/effected#1586). The parent ticket is spencerbeggs/okfit#594, under
 the epic spencerbeggs/okfit#591.
 
-- **Four settings are fixed, not options.** Sources and facts are `keepAlive`.
+- **Four settings are fixed, not options.** Plain facts are `keepAlive`.
   Facts compare with `Equal.equals` unless a node gives its own test; an atom's
-  own default is `Object.is`. Every commit runs inside `Atom.batch`. A family
-  member is not `keepAlive` and is held with `registry.mount` until
-  `family.remove`. Outside these, early cutoff or the memo is lost and nothing
-  reports it, so the contract does not let a caller choose otherwise.
+  own default is `Object.is`. Every commit runs inside `Atom.batch`. A source
+  and a family member are not `keepAlive` and are held with `registry.mount`,
+  a member until `family.remove` and a source until `removeSource`. Outside
+  these, early cutoff or the memo is lost and nothing reports it, so the
+  contract does not let a caller choose otherwise.
 - **No Effect runs inside the graph.** Every compute, commit and read is
   synchronous. An effectful step runs outside the graph and its result is
   committed as a source.
@@ -154,6 +157,16 @@ the epic spencerbeggs/okfit#591.
   and may create a member there. From inside another graph's compute it is
   refused as `get-inside-compute`. `family.remove` inside a compute is refused as `nested-commit`.
   A family's name shares the one namespace of sources and facts.
+- **A source can be released.** `removeSource` drops a source and every family
+  member that reads only it, directly or through other released members; the
+  registry drops their nodes on its next scheduler turn and the source's name is
+  free again. Any later read of the source, or of a member released with it, is
+  a defect (`removed`) that names it. A plain fact, or a member that reads
+  another node too, cannot be released with the source, and the call is refused
+  (`source-in-use`) before anything is removed. The engine uses it for what no
+  workspace folder reaches: a removed folder, a root no folder reaches and no pin
+  holds, and a config file that left the record. A root a pin holds keeps its
+  sources, and open documents are not part of a root, so they are kept.
 - **Only `src/facts/` imports `effect/reactivity`.** A scan over every
   workspace member's `src/` in `@okfit/plugin`'s tests enforces it, with
   `scratchpad` left out as the probe workspace. The folder itself imports only

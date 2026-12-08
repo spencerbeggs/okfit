@@ -3,7 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { Git } from "@effected/git";
+import { Git, NotARepositoryError } from "@effected/git";
+import type { GitRecorder } from "@effected/git/testing";
 import type { AppDirs as AppDirsType, Xdg as XdgType } from "@effected/xdg";
 import { AppDirs, Xdg, XdgPaths } from "@effected/xdg";
 import { GitHistory } from "@okfit/profiles";
@@ -93,6 +94,22 @@ export const testPlatform = (): Layer.Layer<SessionRegistryServices> =>
 export const testPlatformWithIdentity = (): Layer.Layer<SessionRegistryServices> =>
 	Layer.mergeAll(testEnv(), gitIdentityTest, gitHistoryTest);
 
+/** `repoRoot` fails `NotARepositoryError` as `git rev-parse` does outside a work tree: a bundle in a temp directory. */
+const gitOutsideRepositoryTest = Git.layerTest({
+	configGet: () => Effect.succeed(Option.none()),
+	repoRoot: (cwd) => Effect.fail(new NotARepositoryError({ cwd })),
+});
+
+/**
+ * As {@link testPlatform}, but `repoRoot` fails `NotARepositoryError` instead of dying unstubbed: the shape of a
+ * bundle outside any git work tree, so a full-tier validation that reaches the git-derived provenance lint (a concept
+ * with `generated` and no recorded digest) finds nothing to derive, as it does in a temp directory.
+ *
+ * @public
+ */
+export const testPlatformOutsideRepository = (): Layer.Layer<SessionRegistryServices> =>
+	Layer.mergeAll(testEnv(), gitOutsideRepositoryTest, gitHistoryTest);
+
 /**
  * As {@link testPlatform}, but over the real `Git` and `GitHistory` (the production layers): the only way a test can
  * show what a checkout's own git config does. A test using it sets `scratchGitEnv` first.
@@ -112,28 +129,32 @@ export const testPlatformWithGitDefect = (): Layer.Layer<SessionRegistryServices
 	Layer.mergeAll(testEnv(), gitConfigGetDiesTest, gitHistoryTest);
 
 /**
- * As {@link testPlatformWithIdentity}, but every `configGet("user.email")`
- * call increments `counter.email` first -- one per human-actor resolution
- * (`Derivation.generatedBy` reads `user.email` exactly once), so a test can
- * assert how many resolutions a feature made.
+ * As {@link testPlatformWithIdentity}, but every `Git` call is recorded on `recorder`: read the identity lookups back
+ * with {@link identityReads}, so a test can assert how many human-actor resolutions a feature made.
  *
  * @public
  */
-export const testPlatformCountingIdentity = (counter: { email: number }): Layer.Layer<SessionRegistryServices> =>
+export const testPlatformCountingIdentity = (recorder: GitRecorder): Layer.Layer<SessionRegistryServices> =>
 	Layer.mergeAll(
 		testEnv(),
-		Git.layerTest({
+		recorder.layerTest({
 			configGet: (_cwd, key) => {
-				if (key === "user.email") {
-					counter.email++;
-					return Effect.succeed(Option.some(FIXTURE_IDENTITY_EMAIL));
-				}
+				if (key === "user.email") return Effect.succeed(Option.some(FIXTURE_IDENTITY_EMAIL));
 				if (key === "user.name") return Effect.succeed(Option.some(FIXTURE_IDENTITY_NAME));
 				return Effect.succeed(Option.none());
 			},
 		}),
 		gitHistoryTest,
 	);
+
+/**
+ * How many `configGet("user.email")` calls `recorder` saw: one per human-actor resolution (`Derivation.generatedBy`
+ * reads `user.email` exactly once).
+ *
+ * @public
+ */
+export const identityReads = (recorder: GitRecorder): number =>
+	recorder.callsTo("configGet").filter(([, key]) => key === "user.email").length;
 
 /**
  * As {@link testPlatform}, but every `open`, `readFile` and `realPath` of a path runs `before(path, operation)` first (a test

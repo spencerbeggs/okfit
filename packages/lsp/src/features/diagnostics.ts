@@ -8,13 +8,13 @@
 
 import { ErrorText } from "@effected/kit";
 import { LspUri } from "@effected/lsp";
-import type { ReferenceContext, RevalidateTier } from "@okfit/engine";
-import { loadSet, referenceContextFor, refusedCheckoutFinding, untrustedLine } from "@okfit/engine";
-import { DateTime, Effect, FileSystem, Option, Path, Ref, Result } from "effect";
+import type { RenderedDiagnostic, RevalidateTier } from "@okfit/engine";
+import { untrustedLine } from "@okfit/engine";
+import { DateTime, Effect, Fiber, FileSystem, Option, Path } from "effect";
 import { bomAt, toBufferRange } from "../convert/bom.js";
 import { sourceTextOf, toLspDiagnostic } from "../convert/diagnostic.js";
 import { URI_OPTIONS } from "../convert/platform.js";
-import { warn } from "../internal/logLine.js";
+import { logLine, warn } from "../internal/logLine.js";
 import { isUnder, respellUnder } from "../internal/paths.js";
 import type { LspTransportShape } from "../protocol/LspTransport.js";
 import type { LspDiagnostic } from "../protocol/types.js";
@@ -34,25 +34,13 @@ export interface DiagnosticsFeature {
 	/** Updates the owning session's overlay and open-document memory, then schedules a revalidate; a document outside every bundle root is ignored. */
 	readonly onDocumentEvent: (event: DocumentEvent) => Effect.Effect<void>;
 	/**
-	 * Absolute paths; a config file change rebuilds its bundle root's session
-	 * once, however many workspace folders share it (the old one's
-	 * diagnostics are cleared by the registry's `onDispose`), carries every
-	 * open document the new session owns into it, and
-	 * schedules a full revalidate on it -- a config that fails to load again
-	 * is retried later exactly as before. Anything else schedules a full
-	 * revalidate on every live session. A folder whose config failed is
-	 * retried when a path under it changes, and a full revalidate is
-	 * scheduled if it now builds.
+	 * Absolute paths. A config file change goes to the window as one event (`registry.configChanged`): a config that
+	 * fails to load keeps serving its last good value and is published as a diagnostic on the file, one that loads
+	 * installs fresh handles for the roots whose entry changed. Every live session is then scheduled for a full
+	 * revalidate. A folder whose set failed to resolve is resolved again when a path under it changes, as is one
+	 * whose bundle root vanished.
 	 */
 	readonly onWatchedFiles: (paths: ReadonlyArray<string>) => Effect.Effect<void>;
-	/** Re-resolves `folder`'s bundle set, rebuilding or releasing the sessions that changed (each rebuilt one reaches `adopt` through the registry's `onRebuilt`). */
-	readonly resyncFolder: (folder: string) => Effect.Effect<void>;
-	/**
-	 * Carries every open document under a rebuilt session's root into it, then schedules its full revalidate: what a
-	 * registry's `onRebuilt` calls, so a rebuild caused by any call (a command or a warm-up included) keeps the open
-	 * buffers and republishes.
-	 */
-	readonly adopt: (handle: SessionHandle) => Effect.Effect<void>;
 	/** The open-document memory `onDocumentEvent` records into: each open buffer's current text and version, for the features that compute edits against it. */
 	readonly documents: OpenDocuments;
 }
@@ -77,29 +65,29 @@ export interface DiagnosticsPublisher {
 	/** Publishes `[]` for every URI `root`'s session last published non-empty, then forgets `root`. A root with nothing remembered is a no-op. */
 	readonly clear: (root: string) => Effect.Effect<void>;
 	/**
-	 * Publishes the findings of `folder`'s bundle set itself (`setReportFor`) on the files they name, sending only the
-	 * URIs whose set changed and `[]` for a URI that no longer has one. Remembered under `set:<folder>`, apart from the
-	 * bundle roots, so a bundle's `clear` never clears it and it never clears a bundle's.
+	 * Publishes the findings of `folder`'s bundle set itself (`setReportFor`, with the window's `rejections` of config
+	 * files) on the files they name, sending only the URIs whose set changed and `[]` for a URI that no longer has one.
+	 * Remembered per folder, apart from the bundle roots, so a bundle's `clear` never clears it and it never clears a
+	 * bundle's. A URI two folders both report on carries each distinct finding once.
 	 */
-	readonly publishSet: (folder: string, resolution: SetResolution) => Effect.Effect<void>;
+	readonly publishSet: (
+		folder: string,
+		resolution: SetResolution,
+		rejections?: ReadonlyArray<RenderedDiagnostic>,
+	) => Effect.Effect<void>;
 	/** Publishes `[]` for every URI `folder`'s set report last published and forgets the folder. */
 	readonly clearSet: (folder: string) => Effect.Effect<void>;
 }
 
-/** A config file name okfit reads: a project config, a bundle's own, or the git-ignored local overlay of either. */
-const CONFIG_FILE = /^\.?okfit(\.local)?\.toml$/u;
-
 /**
- * What a publisher needs from the registry and the diagnostics feature, both built after it (the registry takes the
- * publisher as a constructor option): read lazily, so a publisher built without them reports no reference lints.
+ * What a publisher needs from the registry, built after it (the registry takes the publisher as a constructor option):
+ * read lazily, so a publisher built without it validates what the window holds without resolving the folder first.
  *
  * @public
  */
 export interface PublisherLinks {
 	/** The session registry, once built. */
 	readonly registry: () => SessionRegistryShape | undefined;
-	/** Re-resolves `folder`'s set and carries every open document into the sessions that changed (`DiagnosticsFeature.resyncFolder`). */
-	readonly resync: (folder: string) => Effect.Effect<void>;
 }
 
 /**
@@ -111,7 +99,8 @@ export interface PublisherLinks {
  * (engine file `""`) publishes against the bundle root's `index.md`, together
  * with that file's own diagnostics in one notification, and is remembered
  * under that URI like any other. A failed revalidate logs a
- * warning and publishes nothing. Built before the registry, since the
+ * warning and publishes nothing; a refused one (a checkout whose own git config is refused) clears what the root had
+ * published and publishes the finding on its root `index.md`. Built before the registry, since the
  * registry needs `publish`/`clear` as constructor options and `clear` must
  * already exist for the registry's `onDispose` to close over.
  *
@@ -126,10 +115,9 @@ export const makeRevalidatePublisher = (
 	transport: LspTransportShape,
 	documents: OpenDocuments,
 	links?: PublisherLinks,
-): Effect.Effect<DiagnosticsPublisher, never, Path.Path | FileSystem.FileSystem> =>
+): Effect.Effect<DiagnosticsPublisher, never, Path.Path> =>
 	Effect.gen(function* () {
 		const path = yield* Path.Path;
-		const platform = yield* Effect.context<Path.Path | FileSystem.FileSystem>();
 		// Mutated only from synchronous, no-yield-point blocks (`remember`, `clear`'s read), so concurrent
 		// publishes for different bundle roots never interleave a read with a write.
 		const remembered = new Map<string, Set<string>>();
@@ -144,50 +132,12 @@ export const makeRevalidatePublisher = (
 			else remembered.set(root, current);
 		};
 
-		/**
-		 * The reference context a revalidate of `handle` runs with. A full revalidate resolves the set fresh: when the
-		 * session no longer matches it, the folder is re-synced out of band and this revalidate stops (the rebuilt
-		 * session schedules its own); a bundle that declares references loads the set and stores the context. An edit
-		 * revalidate never resolves: it reuses the last full revalidate's context. `undefined` stops the revalidate.
-		 */
-		const referencesFor = (
-			handle: SessionHandle,
-			tier: RevalidateTier,
-		): Effect.Effect<Option.Option<ReferenceContext> | undefined> =>
-			Effect.gen(function* () {
-				const registry = links?.registry();
-				if (registry === undefined) return Option.none();
-				if (tier === "edit") return yield* Ref.get(handle.references);
-				const checked = yield* registry.check(handle);
-				if (Option.isNone(checked)) return undefined;
-				const { folder, resolution, entry, current } = checked.value;
-				if (!current) {
-					// Re-syncing replaces or releases this very session, which waits on this revalidate to finish: fork it.
-					if (links !== undefined) yield* Effect.forkDetach(links.resync(folder));
-					return undefined;
-				}
-				if (Option.isNone(entry) || resolution._tag !== "Resolved" || entry.value.references.size === 0) {
-					yield* Ref.set(handle.references, Option.none());
-					return Option.none();
-				}
-				const loaded = yield* Effect.result(loadSet(resolution.set).pipe(Effect.provideContext(platform)));
-				if (Result.isFailure(loaded)) {
-					yield* warn(
-						`okfit-lsp: a bundle of the set for ${folder} failed to load, so its references are not checked: ${ErrorText.describe(loaded.failure)}`,
-					);
-					return yield* Ref.get(handle.references);
-				}
-				const context = Option.some(referenceContextFor(entry.value, loaded.success));
-				yield* Ref.set(handle.references, context);
-				return context;
-			});
-
 		// Bundle roots whose last revalidate was refused: their root `index.md` carries the refusal finding.
 		const refusedRoots = new Set<string>();
 
 		/**
 		 * Sends one file's whole set (already in the editor's coordinates) and remembers it. Uninterruptible as one unit:
-		 * the send must land before `remember` is updated, or a `Scope.close` (a rebuild/dispose) interrupting this fiber
+		 * the send must land before `remember` is updated, or a `Scope.close` (a dispose) interrupting this fiber
 		 * between the two could delete a URI from the remembered set without the client ever having received the `[]` that
 		 * justified the deletion -- `clear` would then never re-send it, leaving the client with a stale diagnostic forever.
 		 */
@@ -207,43 +157,54 @@ export const makeRevalidatePublisher = (
 			);
 		};
 
-		const publish: RevalidatePublisher = (handle, tier) =>
+		/**
+		 * A full revalidate resolves its folder first, and a handle the resolution replaced is the one it publishes for. The
+		 * resolution runs on a fiber of its own, never interrupted: it may release this very root, and releasing closes the
+		 * scope of the chain that is running this revalidate, which must be free to end (the join is interruptible) rather
+		 * than wait on the release that waits on it. `undefined` stops the revalidate: the root is no longer served.
+		 */
+		const resolvedHandle = (handle: SessionHandle): Effect.Effect<SessionHandle | undefined> =>
 			Effect.gen(function* () {
-				const references = yield* referencesFor(handle, tier);
-				if (references === undefined) return;
+				const registry = links?.registry();
+				if (registry === undefined) return handle;
+				const refreshing = yield* Effect.forkDetach(Effect.uninterruptible(registry.refreshRoot(handle)));
+				const refreshed = yield* Fiber.join(refreshing);
+				if (Option.isNone(refreshed)) return undefined;
+				return (yield* registry.sessions).find((live) => live.bundleRoot === handle.bundleRoot);
+			});
+
+		const publish: RevalidatePublisher = (scheduled, tier) =>
+			Effect.gen(function* () {
+				const handle = tier === "full" ? yield* resolvedHandle(scheduled) : scheduled;
+				if (handle === undefined) return;
 				const now = yield* DateTime.now;
-				const result = yield* Effect.result(
-					handle.session.revalidate({
-						now,
-						tier,
-						...(Option.isSome(references) ? { references: references.value } : {}),
-					}),
-				);
-				if (Result.isFailure(result)) {
-					const failure = result.failure;
-					// A checkout whose own git config is refused is that bundle's finding on its root `index.md`, not a failed
-					// revalidate: the next successful one clears it through the normal diff. The session stays.
-					if (failure._tag === "RepositoryConfigRefusedError" && Option.isSome(handle.entry.checkout)) {
-						const target = path.join(handle.bundleRoot, "index.md");
-						const finding = refusedCheckoutFinding({ bundle: handle.name, refused: failure });
-						const lsp = toLspDiagnostic(
-							{ ...finding, source: "core.lint", message: untrustedLine(finding.message) },
-							undefined,
-						);
-						const bom = yield* bomAt(documents, target);
-						yield* sendDiagnostics(
-							handle.bundleRoot,
-							target,
-							[bom ? { ...lsp, range: toBufferRange(lsp.range, bom) } : lsp],
-							bom,
-						);
-						refusedRoots.add(handle.bundleRoot);
-						return;
-					}
-					yield* warn(`okfit-lsp: revalidate failed for ${handle.bundleRoot}: ${ErrorText.describe(result.failure)}`);
+				const outcome = yield* handle.session.revalidate({ now, tier });
+				if (outcome._tag === "Unknown") return;
+				if (outcome._tag === "Failed") {
+					yield* warn(`okfit-lsp: revalidate failed for ${handle.bundleRoot}: ${ErrorText.describe(outcome.error)}`);
 					return;
 				}
-				const { changed, current, bundle } = result.success;
+				if (outcome._tag === "Refused") {
+					// A checkout whose own git config is refused is that bundle's finding on its root `index.md`, not a failed
+					// revalidate. Everything else the root published is taken back first: the engine holds no result for it, and
+					// its next successful revalidate reports every file again, the root `index.md` included, which clears this one.
+					const target = path.join(handle.bundleRoot, "index.md");
+					const lsp = toLspDiagnostic(
+						{ ...outcome.finding, source: "core.lint", message: untrustedLine(outcome.finding.message) },
+						undefined,
+					);
+					const bom = yield* bomAt(documents, target);
+					yield* retire(handle.bundleRoot, LspUri.fromPath(target, URI_OPTIONS));
+					yield* sendDiagnostics(
+						handle.bundleRoot,
+						target,
+						[bom ? { ...lsp, range: toBufferRange(lsp.range, bom) } : lsp],
+						bom,
+					);
+					refusedRoots.add(handle.bundleRoot);
+					return;
+				}
+				const { changed, current, bundle } = outcome;
 				// publishDiagnostics replaces a URI's whole set, so each URI is sent once with the union of
 				// every engine key that lands on it: a bundle-level diagnostic ("") shares the root
 				// index.md's URI with that file's own, and either one changing must resend both.
@@ -288,71 +249,114 @@ export const makeRevalidatePublisher = (
 				);
 			});
 
-		const clear = (root: string): Effect.Effect<void> => {
-			const uris = remembered.get(root);
+		/**
+		 * Publishes `[]` for every URI `root` last published non-empty but `keep`, and forgets every URI of the root,
+		 * `keep` included: the caller sends `keep`'s own set next, and that send remembers it again. The sends are
+		 * uninterruptible like `sendDiagnostics`, since what is forgotten here is already gone when they begin.
+		 */
+		const retire = (root: string, keep?: string): Effect.Effect<void> => {
+			const uris = [...(remembered.get(root) ?? [])].filter((uri) => uri !== keep);
 			remembered.delete(root);
-			refusedRoots.delete(root);
-			for (const uri of uris ?? []) sentWithBom.delete(uri);
+			for (const uri of uris) sentWithBom.delete(uri);
 			// URIs last sent as [] are not in `remembered`; drop every entry under the root so none leak.
 			for (const uri of [...sentWithBom.keys()]) {
-				const path = LspUri.toPath(uri, URI_OPTIONS);
-				if (Option.isSome(path) && isUnder(root, path.value)) sentWithBom.delete(uri);
+				const target = LspUri.toPath(uri, URI_OPTIONS);
+				if (Option.isSome(target) && isUnder(root, target.value)) sentWithBom.delete(uri);
 			}
-			if (uris === undefined || uris.size === 0) return Effect.void;
-			return Effect.forEach(
-				[...uris],
-				(uri) => transport.sendNotification("textDocument/publishDiagnostics", { uri, diagnostics: [] }),
-				{ discard: true },
+			return Effect.uninterruptible(
+				Effect.forEach(
+					uris,
+					(uri) => transport.sendNotification("textDocument/publishDiagnostics", { uri, diagnostics: [] }),
+					{ discard: true },
+				),
 			);
 		};
 
-		// The set report per folder: the JSON last sent for each URI, so only a changed set is resent.
-		const setSent = new Map<string, Map<string, string>>();
+		const clear = (root: string): Effect.Effect<void> => {
+			refusedRoots.delete(root);
+			return retire(root);
+		};
 
-		const publishSet = (folder: string, resolution: SetResolution): Effect.Effect<void> =>
+		// The set report: what each folder reports per URI, and the signature last sent for each URI (a URI two folders report
+		// on is sent once, with each distinct finding once, and cleared only when no folder reports on it).
+		const setFindings = new Map<string, Map<string, ReadonlyArray<LspDiagnostic>>>();
+		const setSent = new Map<string, string>();
+		/** The last unplaced-finding warning logged per folder, so the same one is not logged again. */
+		const unplacedLogged = new Map<string, string>();
+
+		/** Sends the URIs whose merged findings differ from what was last sent, then remembers what was sent. */
+		const syncSetUris = (uris: Iterable<string>): Effect.Effect<void> => {
+			const sends: Array<{ readonly uri: string; readonly diagnostics: ReadonlyArray<LspDiagnostic> }> = [];
+			const signatures = new Map<string, string | undefined>();
+			for (const uri of new Set(uris)) {
+				const merged: Array<LspDiagnostic> = [];
+				const seen = new Set<string>();
+				for (const report of setFindings.values()) {
+					for (const diagnostic of report.get(uri) ?? []) {
+						const signature = JSON.stringify(diagnostic);
+						if (seen.has(signature)) continue;
+						seen.add(signature);
+						merged.push(diagnostic);
+					}
+				}
+				const signature = merged.length === 0 ? undefined : JSON.stringify(merged);
+				if (setSent.get(uri) === signature) continue;
+				sends.push({ uri, diagnostics: merged });
+				signatures.set(uri, signature);
+			}
+			// Remember what was sent in the same uninterruptible step as the send, as the bundle publish does.
+			return Effect.uninterruptible(
+				Effect.gen(function* () {
+					yield* Effect.forEach(sends, (send) => transport.sendNotification("textDocument/publishDiagnostics", send), {
+						discard: true,
+					});
+					for (const [uri, signature] of signatures) {
+						if (signature === undefined) setSent.delete(uri);
+						else setSent.set(uri, signature);
+					}
+				}),
+			);
+		};
+
+		const publishSet = (
+			folder: string,
+			resolution: SetResolution,
+			rejections: ReadonlyArray<RenderedDiagnostic> = [],
+		): Effect.Effect<void> =>
 			Effect.gen(function* () {
-				const report = setReportFor(folder, resolution, path);
+				const report = setReportFor(folder, resolution, path, rejections);
 				const unplaced = report.get(UNPLACED);
-				if (unplaced !== undefined) {
-					yield* warn(
+				if (unplaced === undefined) {
+					unplacedLogged.delete(folder);
+				} else {
+					// Warned about once per folder and message: a resolution repeats on every open, save and watched event.
+					const line = logLine(
 						`okfit-lsp: ${unplaced.length} finding(s) of the bundle set for ${folder} name no file to publish on: ${unplaced.map((finding) => finding.message).join("; ")}`,
 					);
+					if (unplacedLogged.get(folder) !== line) {
+						unplacedLogged.set(folder, line);
+						yield* Effect.logWarning(line);
+					}
 				}
-				const before = setSent.get(folder) ?? new Map<string, string>();
-				const after = new Map<string, string>();
-				const sends: Array<{ readonly uri: string; readonly diagnostics: ReadonlyArray<LspDiagnostic> }> = [];
+				const before = setFindings.get(folder);
+				const after = new Map<string, ReadonlyArray<LspDiagnostic>>();
 				for (const [target, findings] of report) {
 					if (target === UNPLACED) continue;
-					const uri = LspUri.fromPath(target, URI_OPTIONS);
-					const diagnostics = findings.map((finding) => toLspDiagnostic(finding, undefined));
-					const signature = JSON.stringify(diagnostics);
-					after.set(uri, signature);
-					if (before.get(uri) !== signature) sends.push({ uri, diagnostics });
+					after.set(
+						LspUri.fromPath(target, URI_OPTIONS),
+						findings.map((finding) => toLspDiagnostic(finding, undefined)),
+					);
 				}
-				for (const uri of before.keys()) if (!after.has(uri)) sends.push({ uri, diagnostics: [] });
-				// Remember what was sent in the same uninterruptible step as the send, as the bundle publish does.
-				yield* Effect.uninterruptible(
-					Effect.gen(function* () {
-						yield* Effect.forEach(
-							sends,
-							(send) => transport.sendNotification("textDocument/publishDiagnostics", send),
-							{ discard: true },
-						);
-						if (after.size === 0) setSent.delete(folder);
-						else setSent.set(folder, after);
-					}),
-				);
+				if (after.size === 0) setFindings.delete(folder);
+				else setFindings.set(folder, after);
+				yield* syncSetUris([...after.keys(), ...(before?.keys() ?? [])]);
 			});
 
 		const clearSet = (folder: string): Effect.Effect<void> => {
-			const before = setSent.get(folder);
-			setSent.delete(folder);
-			if (before === undefined) return Effect.void;
-			return Effect.forEach(
-				[...before.keys()],
-				(uri) => transport.sendNotification("textDocument/publishDiagnostics", { uri, diagnostics: [] }),
-				{ discard: true },
-			);
+			const before = setFindings.get(folder);
+			setFindings.delete(folder);
+			unplacedLogged.delete(folder);
+			return before === undefined ? Effect.void : syncSetUris(before.keys());
 		};
 
 		return { publish, clear, publishSet, clearSet };
@@ -363,32 +367,18 @@ export const makeRevalidatePublisher = (
  * schedule the `full` tier, change and close the `edit` tier. Open and save
  * also retry a folder whose config failed to load. Open-document memory
  * (`session/documents.ts`) is registry-wide, not per-folder: ownership of a
- * path shifts with the workspace folder set, and `onWatchedFiles` filters it
- * by the rebuilt session's bundle root at the moment it needs it.
+ * path shifts with the workspace folder set.
  *
  * @public
  */
 export const makeDiagnosticsFeature = (
 	registry: SessionRegistryShape,
-): Effect.Effect<DiagnosticsFeature, never, FileSystem.FileSystem | Path.Path> =>
+): Effect.Effect<DiagnosticsFeature, never, FileSystem.FileSystem> =>
 	Effect.gen(function* () {
 		const fs = yield* FileSystem.FileSystem;
-		const path = yield* Path.Path;
 		const documents = yield* makeDocumentMemory();
 		/** Paths under a workspace folder that no served bundle contains, as of the last resolve; cleared by a watched change. */
 		const unserved = new Set<string>();
-
-		/** Carries every open document under a rebuilt session's root into it, then schedules its full revalidate. */
-		const adopt = (handle: SessionHandle): Effect.Effect<void> =>
-			Effect.gen(function* () {
-				const overlays = yield* documents.openUnder(handle.bundleRoot);
-				yield* Effect.forEach(
-					overlays,
-					([documentPath, document]) => handle.session.open(documentPath, document.text, document.version),
-					{ discard: true },
-				);
-				yield* handle.scheduler.schedule("full");
-			});
 
 		const onDocumentEvent = (event: DocumentEvent): Effect.Effect<void> =>
 			Effect.gen(function* () {
@@ -428,50 +418,26 @@ export const makeDiagnosticsFeature = (
 
 		const onWatchedFiles = (paths: ReadonlyArray<string>): Effect.Effect<void> =>
 			Effect.gen(function* () {
-				// One handle per bundle root, however many workspace folders share it, so a config change
-				// rebuilds each root exactly once.
-				const before = yield* registry.sessions;
-				const changedRoots: Array<string> = [];
-				for (const handle of before) {
-					const { configChanged } = yield* handle.session.watchedFilesChanged(paths);
-					if (configChanged) changedRoots.push(handle.bundleRoot);
-				}
-				const rebuiltRoots = new Set<string>();
 				unserved.clear();
+				// A config file that changed or vanished is one window event: a config that fails to load keeps its last good
+				// value and is published on the file, one that loads installs fresh handles for the roots it changed.
+				yield* registry.configChanged(paths);
+				// A set can also change without any config file being touched: a bundle root that is gone, or a folder whose
+				// set failed to resolve (fixing its config, or anything under it, retries it).
 				const failed = yield* registry.failed;
-				// A set can change without any session's own config changing: a config file anywhere under the folder (a
-				// checkout's or the consumer's), or a bundle root that is gone. Those re-resolve the folder too.
-				const configLike = paths.some((changed) => CONFIG_FILE.test(path.basename(changed)));
 				const vanished = new Set<string>();
-				for (const handle of before) {
+				for (const handle of yield* registry.sessions) {
 					if (!paths.some((changed) => isUnder(handle.bundleRoot, changed))) continue;
 					if (!(yield* Effect.orElseSucceed(fs.exists(handle.bundleRoot), () => true))) vanished.add(handle.folder);
 				}
-				if (changedRoots.length > 0 || failed.length > 0 || configLike || vanished.size > 0) {
-					// A config change can change the set itself: re-resolve each folder over a changed path, rebuilding
-					// the roots whose own config changed or whose entry differs and releasing roots no longer served.
-					// A folder whose set failed to resolve is retried, so fixing its config recovers it.
-					const folders = (yield* registry.folders).filter(
-						(folder) =>
-							(changedRoots.length > 0 || configLike || failed.includes(folder) || vanished.has(folder)) &&
-							paths.some((changed) => isUnder(folder, changed)),
-					);
-					for (const folder of folders) {
-						const { rebuilt } = yield* registry.refreshFolder(folder, {
-							force: changedRoots.filter((root) => !rebuiltRoots.has(root)),
-						});
-						for (const handle of rebuilt) rebuiltRoots.add(handle.bundleRoot);
-					}
-				}
-				const live = yield* registry.sessions;
-				yield* Effect.forEach(
-					live.filter((handle) => !rebuiltRoots.has(handle.bundleRoot)),
-					(handle) => handle.scheduler.schedule("full"),
-					{ discard: true },
+				const folders = (yield* registry.folders).filter(
+					(folder) =>
+						(failed.includes(folder) || vanished.has(folder)) && paths.some((changed) => isUnder(folder, changed)),
 				);
+				for (const folder of folders) yield* registry.refreshFolder(folder);
+				const live = yield* registry.sessions;
+				yield* Effect.forEach(live, (handle) => handle.scheduler.schedule("full"), { discard: true });
 			});
 
-		const resyncFolder = (folder: string): Effect.Effect<void> => Effect.asVoid(registry.refreshFolder(folder));
-
-		return { onDocumentEvent, onWatchedFiles, resyncFolder, adopt, documents };
+		return { onWatchedFiles, onDocumentEvent, documents };
 	});

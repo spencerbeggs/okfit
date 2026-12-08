@@ -9,6 +9,7 @@
  * @packageDocumentation
  */
 
+import { TelemetryRedaction } from "@effected/kit";
 import { telemetryOffLine } from "@okfit/engine";
 import { Cause, Console, Layer } from "effect";
 import { FetchHttpClient } from "effect/http";
@@ -36,10 +37,16 @@ const exporter = Otlp.layerFromConfig({
  * is an empty layer. The fallback replaces the whole of `Otlp.layerFromConfig`, so it drops all three signals'
  * exporters: a logs or metrics exporter that had already built goes with the traces one.
  *
+ * The kit's `TelemetryRedaction.layer` wraps the whole of it, so a failed span exports the error's tag where it would
+ * export the message and the stack trace, and the OTLP logger gets the redacted cause. The CLI's own stderr is
+ * unchanged.
+ *
  * @public
  */
-export const layer: Layer.Layer<never> = exporter.pipe(
-	Layer.catchCause((cause) =>
-		Cause.hasInterruptsOnly(cause) ? Layer.empty : Layer.effectDiscard(Console.error(telemetryOffLine(cause))),
+export const layer: Layer.Layer<never> = TelemetryRedaction.layer(
+	exporter.pipe(
+		Layer.catchCause((cause) =>
+			Cause.hasInterruptsOnly(cause) ? Layer.empty : Layer.effectDiscard(Console.error(telemetryOffLine(cause))),
+		),
 	),
 );

@@ -1,7 +1,8 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { assert, describe, it } from "@effect/vitest";
-import { Diagnostic } from "@okfit/core";
+import { Diagnostic, DiagnosticRange } from "@okfit/core";
+import type { RenderedDiagnostic } from "@okfit/engine";
 import { Effect, Option, Path } from "effect";
 import { setReportFor } from "../../src/features/setReport.js";
 import type { SetResolution } from "../../src/session/registry.js";
@@ -60,7 +61,12 @@ describe("setReportFor", () => {
 			const path = yield* Path.Path;
 			const report = setReportFor(
 				"/p",
-				{ _tag: "Failed", message: "nested bundle", configPath: Option.some("/p/.config/okfit.toml") },
+				{
+					_tag: "Failed",
+					message: "nested bundle",
+					configPath: Option.some("/p/.config/okfit.toml"),
+					range: Option.none(),
+				},
 				path,
 			);
 			const [only] = report.get("/p/.config/okfit.toml") ?? [];
@@ -69,12 +75,87 @@ describe("setReportFor", () => {
 		}).pipe(Effect.provide(Path.layer)),
 	);
 
+	it.effect(
+		"puts a rejection of a file outside the folder at the start of the consumer's config, not at its own range",
+		() =>
+			Effect.gen(function* () {
+				const path = yield* Path.Path;
+				const rejection = (file: string): RenderedDiagnostic => ({
+					source: "core.lint",
+					file,
+					code: "config-invalid",
+					severity: "error",
+					message: "not valid TOML",
+					range: DiagnosticRange.fromOffset("[a]\nb = 1\n[c\n", 10, 2),
+				});
+				const outside = "/elsewhere/okfit.toml";
+				const inside = "/p/mounts/broken/okfit.toml";
+				const base = resolved([]);
+				assert.strictEqual(base._tag, "Resolved");
+				// The outside file is a source of the set (a user-tier config), so the folder owns its rejection.
+				const withOutsideSource: SetResolution =
+					base._tag === "Resolved"
+						? {
+								_tag: "Resolved",
+								set: { ...base.set, sources: [...base.set.sources, { path: outside, tier: "user" }] },
+							}
+						: base;
+				const report = setReportFor("/p", withOutsideSource, path, [rejection(outside), rejection(inside)]);
+
+				const [moved] = report.get("/p/.config/okfit.toml") ?? [];
+				assert.strictEqual(moved?.code, "config-invalid");
+				assert.strictEqual(moved?.message, "not valid TOML");
+				assert.isUndefined(moved?.range, "the range is the other file's: the consumer's config gets the file start");
+				// Positive control: a rejection under the folder keeps the engine's range on its own file.
+				const [own] = report.get(inside) ?? [];
+				assert.strictEqual(own?.range?.line, 2);
+			}).pipe(Effect.provide(Path.layer)),
+	);
+
 	it.effect("cleans a message to one plain line without bidi controls", () =>
 		Effect.gen(function* () {
 			const path = yield* Path.Path;
 			const report = setReportFor("/p", resolved([issue("/p/a.toml", "one\ntwo ‮three")]), path);
 			const message = report.get("/p/a.toml")?.[0]?.message ?? "";
 			assert.strictEqual(message, "one two three");
+		}).pipe(Effect.provide(Path.layer)),
+	);
+
+	it.effect("cleans the message of a rejection to the same one plain line as an issue's", () =>
+		Effect.gen(function* () {
+			const path = yield* Path.Path;
+			// Built from code points: a typed escape can be turned into the literal character on the way to disk.
+			const hostile = [
+				"line one",
+				String.fromCodePoint(0x0a),
+				"line two ",
+				String.fromCodePoint(0x202e),
+				"reversed ",
+				String.fromCodePoint(0x1b),
+				"[31mred",
+				String.fromCodePoint(0x1b),
+				"[0m ",
+				"x".repeat(5000),
+			].join("");
+			const rejection: RenderedDiagnostic = {
+				source: "core.lint",
+				file: "/p/mounts/broken/okfit.toml",
+				code: "config-invalid",
+				severity: "error",
+				message: hostile,
+			};
+			const viaRejection = setReportFor("/p", resolved([]), path, [rejection]).get(rejection.file)?.[0]?.message ?? "";
+			const viaIssue =
+				setReportFor("/p", resolved([issue(rejection.file, hostile)]), path).get(rejection.file)?.[0]?.message ?? "";
+			assert.isAbove(viaRejection.length, 0);
+			assert.strictEqual(viaRejection, viaIssue);
+			// One plain line: no break, no control, no bidi control, and the cap holds.
+			for (const char of viaRejection) {
+				const code = char.codePointAt(0) ?? 0;
+				assert.isTrue(code > 0x1f && code !== 0x7f && code !== 0x202e, `U+${code.toString(16)} survived the cleaning`);
+			}
+			assert.isAtMost(viaRejection.length, 2000);
+			assert.include(viaRejection, "line one line two reversed");
 		}).pipe(Effect.provide(Path.layer)),
 	);
 

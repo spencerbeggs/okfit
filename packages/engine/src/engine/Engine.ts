@@ -3,8 +3,8 @@ import type { AppDirs, Xdg } from "@effected/xdg";
 import type { BundleLoadError, LinkGraph, LoadedBundle } from "@okfit/core";
 import { Bundle, Graph } from "@okfit/core";
 import type { ConceptSignal, GitHistory } from "@okfit/profiles";
-import type { Context, DateTime, Graph as EffectGraph, PlatformError, Scope } from "effect";
-import { Effect, FileSystem, Option, Path, Result, Semaphore } from "effect";
+import type { DateTime, Graph as EffectGraph, PlatformError, Scope } from "effect";
+import { Context, Effect, FileSystem, Option, Path, Result, Semaphore, Tracer } from "effect";
 import type { Digest } from "effect/crypto";
 import type { BundleEntry } from "../config/set.js";
 import type { Change, Recomputed, Source } from "../facts/FactGraph.js";
@@ -30,6 +30,7 @@ import type {
 	EngineBundle,
 	EngineChange,
 	EngineEvent,
+	EngineOutcome,
 	EventOutcome,
 	FolderState,
 } from "./events.js";
@@ -43,7 +44,7 @@ import { makeSetSteps } from "./setStep.js";
 /**
  * What the engine is built with.
  *
- * @internal
+ * @public
  */
 export interface EngineOptions {
 	/** Run the git-backed untracked-resource lint and the tracked-local-config check on the `full` tier. */
@@ -63,36 +64,47 @@ export type EngineServices = FileSystem.FileSystem | Path.Path | Git | GitHistor
  * What an engine that resolves project folders captures once, when it is built: the engine's own services and the
  * directories config discovery reads.
  *
- * @internal
+ * @public
  */
-export type FolderServices = EngineServices | AppDirs | Xdg;
+export type EngineFolderServices = FileSystem.FileSystem | Path.Path | Git | GitHistory | Digest.Digest | AppDirs | Xdg;
 
 /**
- * The engine: sources and derived facts in one fact graph, every effectful step run outside it.
+ * The services an engine captures when it is built, minus the span the building fiber was in. A step later runs under this
+ * context, and a context that held the builder's `ParentSpan` would put every step's spans under that span (a tool call,
+ * a command) in place of the `Engine.dispatch` that asked for the step. Everything else the fiber had is kept.
  *
- * @internal
+ * That includes its references: every fiber reference but the parent span (the Clock, the loggers and the minimum log
+ * level among them) is frozen at build for the engine's steps, whatever the fiber that dispatches an event has set by
+ * then. This is intended: a front end builds its engine inside the services it wants every step to run under (the
+ * language server's stderr logger, an MCP call's), and the engine itself reads no clock.
  */
-export interface EngineShape {
+const capturedServices = <R>() => Effect.map(Effect.context<R>(), Context.omit(Tracer.ParentSpan));
+
+/**
+ * The engine: events in, committed state out. Build one with {@link makeEngine}.
+ *
+ * @public
+ */
+export interface Engine {
 	/**
 	 * Handles one event. Steps run one at a time, in arrival order, except that an event whose changes are all document
 	 * changes (or none) and that validates nothing does not wait for a step in flight, so an editor's keystroke never
 	 * waits for a validation. The changes of every event, on either path, are applied one event at a time in the order
-	 * the events reach that point, and `EventOutcome.sequence` numbers them in that order. Never fails: a failure is a
+	 * the events reach that point, and `EngineOutcome.sequence` numbers them in that order. Never fails: a failure is a
 	 * value on the outcome.
 	 *
 	 * An interrupted dispatch may have applied none or all of its changes, and validated any prefix of its roots. The
 	 * changes are applied in one turn that cannot be interrupted, and the sequence number is taken inside it, so the
 	 * numbers stay consecutive; a folder or config change still being resolved when the interruption comes is lost, not
-	 * half applied (the resolution records nothing until the turn, except that it removes the record of a config file
-	 * that has vanished at once, so an interrupted `ConfigRemoved` can leave the record removed while the folder's state
-	 * stays until the next event that commits a folder, config or pin change). A front end therefore sends its changes
-	 * from a fiber it never interrupts (`validate: "none"`, as `BundleSession` does) and interrupts only events that validate.
+	 * half applied (the resolution records nothing until the turn, a config file that has vanished included, so an
+	 * interrupted `ConfigRemoved` leaves the record and the folder's state as they were). A front end therefore sends its changes
+	 * from a fiber it never interrupts (`validate: "none"`) and interrupts only events that validate.
 	 *
-	 * An event on the step queue opens an `Engine.dispatch` span, a session's pin included; a buffer edit (document
+	 * An event on the step queue opens an `Engine.dispatch` span, a pin included; a buffer edit (document
 	 * changes only, validating nothing: the event that does not wait for a step) opens none, so a document session's
 	 * `open`, `change` and `close` add no span of their own.
 	 */
-	readonly dispatch: (event: EngineEvent) => Effect.Effect<EventOutcome>;
+	readonly dispatch: (event: EngineEvent) => Effect.Effect<EngineOutcome>;
 	readonly bundle: (root: string) => Effect.Effect<Option.Option<LoadedBundle>>;
 	readonly graph: (root: string) => Effect.Effect<Option.Option<LinkGraph>>;
 	readonly signals: (root: string) => Effect.Effect<Option.Option<ReadonlyMap<string, ConceptSignal>>>;
@@ -172,6 +184,16 @@ export interface EngineShape {
 	 * places it.
 	 */
 	readonly diagnosticsFor: (file: string) => Effect.Effect<ReadonlyArray<RenderedDiagnostic>>;
+}
+
+/**
+ * The engine as its own tests see it: the public {@link Engine}, whose `dispatch` also answers the facts the event
+ * recomputed, and the live fact graph.
+ *
+ * @internal
+ */
+export interface EngineShape extends Engine {
+	readonly dispatch: (event: EngineEvent) => Effect.Effect<EventOutcome>;
 	/** The live graph, for tests and debugging. */
 	readonly snapshot: () => Effect.Effect<EffectGraph.DirectedGraph<SnapshotNode, "feeds">>;
 }
@@ -228,12 +250,12 @@ const isBufferEdit = (event: EngineEvent): boolean => event.validate === "none" 
  */
 const build = (
 	options: EngineOptions,
-	folderContext: Option.Option<Context.Context<FolderServices>>,
+	folderContext: Option.Option<Context.Context<EngineFolderServices>>,
 ): Effect.Effect<EngineShape, never, EngineServices | Scope.Scope> =>
 	Effect.gen(function* () {
 		const path = yield* Path.Path;
 		const underlying = yield* FileSystem.FileSystem;
-		const context = yield* Effect.context<EngineServices>();
+		const context = yield* capturedServices<EngineServices>();
 		const overlay = OverlayDocuments.make();
 		const fileSystem = makeOverlayFileSystem(underlying, overlay);
 		/** Held by an event for the whole of its step: one validation at a time. */
@@ -419,13 +441,34 @@ const build = (
 					const committed = changes.length === 0 ? { changed: [], recomputed: [] } : facts.commit(changes);
 					folderCommit?.afterCommit();
 					// A bundle pinned again in the same event is still pinned: only the ones left unpinned lose their facts.
+					// A root no folder reaches any more (it was owned by the folders, and no pin holds it) loses its sources too:
+					// its inputs and result, and with them the facts derived from them, and its refusal. Nothing below reads them
+					// again, because the root leaves `bundles` in the same turn. A root a pin ended while no folder reaches it
+					// keeps its sources: a pin comes and goes by the caller's own roots, and its revision goes on counting.
+					const retired = new Set(folderCommit?.retired);
+					const released: Array<string> = [];
 					for (const root of unpinned) {
-						if (!bundles.has(root) || pinSet.has(root)) continue;
-						byFile.remove(root);
-						rendered.remove(root);
+						const held = bundles.get(root);
+						if (held === undefined || pinSet.has(root)) continue;
 						published.delete(root);
 						steps.forget(root);
+						if (!retired.has(root) || Option.isSome(facts.current(held.inputs))) {
+							byFile.remove(root);
+							rendered.remove(root);
+							continue;
+						}
+						// `removeSource` refuses before it removes anything, and only while a node outside the source's own family
+						// members still reads it. `rendered[root]` (and `byFile[root]` through it) read `result` alone and go with
+						// it, and nothing reads `inputs` but this engine, through `current`. So the second call cannot be refused
+						// once the first has gone through: a root is never half released.
+						facts.removeSource(held.result);
+						facts.removeSource(held.inputs);
+						bundles.delete(root);
+						sources.delete(`inputs:${root}`);
+						sources.delete(`result:${root}`);
+						released.push(root);
 					}
+					steps.release({ roots: released, folders: plan.removed });
 					return {
 						sequence: number,
 						recomputed: committed.recomputed,
@@ -504,7 +547,7 @@ const build = (
 			// A folder or config change is a step event, so this runs under `queue`: the resolution reads the disk (never the
 			// overlay) outside `applying`, and answers a plan that holds no effect. The one apply turn below puts it in.
 			if (folders === undefined && event.changes.some(isFolderChange)) {
-				return yield* Effect.die(new Error("a folder or config change needs an engine built by makeForFolders"));
+				return yield* Effect.die(new Error("a folder or config change needs an engine built by makeEngine"));
 			}
 			const plan = folders === undefined ? NO_PLAN : yield* folders.resolve(event.changes);
 			// Applying changes reads shared state, yields, and commits, so no two events apply at once. The number is taken
@@ -651,8 +694,10 @@ const build = (
 	});
 
 /**
- * Builds an engine for bundles with fixed inputs over one fact graph. The scope's finalizer disposes the graph. A folder
- * or config change dispatched to it is a defect: build it with {@link makeForFolders}.
+ * Builds an engine for bundles with fixed inputs (`BundlePinned`) over one fact graph, with no folder component and so no
+ * `AppDirs` or `Xdg` to provide. No front end builds one: the engine's own tests do, to drive a bundle layer with no
+ * config discovery. The scope's finalizer disposes the graph. A folder or config change dispatched to it is a defect:
+ * build it with {@link makeEngine}.
  *
  * @internal
  */
@@ -667,8 +712,19 @@ export const make = (options: EngineOptions): Effect.Effect<EngineShape, never, 
  */
 export const makeForFolders = (
 	options: EngineOptions,
-): Effect.Effect<EngineShape, never, FolderServices | Scope.Scope> =>
+): Effect.Effect<EngineShape, never, EngineFolderServices | Scope.Scope> =>
 	Effect.gen(function* () {
-		const captured = yield* Effect.context<FolderServices>();
+		const captured = yield* capturedServices<EngineFolderServices>();
 		return yield* build(options, Option.some(captured));
 	});
+
+/**
+ * Builds the engine a front end runs on: it takes every change, `FolderAdded`, `FolderRemoved` and project and local
+ * config changes included, resolves each folder's bundle set from the last good values of its config files, and keeps
+ * the roots the sets reach as bundles. It captures the services it needs once, when it is built, and the scope's
+ * finalizer disposes its fact graph.
+ *
+ * @public
+ */
+export const makeEngine = (options: EngineOptions): Effect.Effect<Engine, never, EngineFolderServices | Scope.Scope> =>
+	makeForFolders(options);

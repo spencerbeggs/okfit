@@ -106,12 +106,20 @@ src/
     bodyDigest.ts           -- rerecordBodyDigest (internal): re-record `x-okfit-integrity.generated.body` after a
                                writer changed the body, only when it matched the text before; an integrity block it
                                cannot edit is `unrecordable`, never forged
-  engine/                   -- the engine over the fact graph: internal, not in the barrel; the front ends move onto it in
-                                issue 593 (see `okf/modules/engine.md#the-engine`)
-    Engine.ts               -- make, makeForFolders, EngineShape: events in, two lanes (the edit lane and the step
-                                queue, one apply turn for both), queries from committed state
-    events.ts               -- EngineEvent, EngineChange, BundleInputs, FolderInput, FolderState, BundleOutcome,
-                                EventOutcome
+  engine/                   -- the engine over the fact graph; its public surface (makeEngine, Engine, resolveFolderSet,
+                                runEntries and the event and state types) is in the barrel, the rest is internal (see
+                                `okf/modules/engine.md#the-engine`)
+    Engine.ts               -- makeEngine (public; `makeForFolders` under its public name), Engine, EngineOptions,
+                                EngineFolderServices (public); make (internal, pins only: the engine's own tests build it), makeForFolders, EngineShape (internal: Engine plus `snapshot`
+                                and a `dispatch` that answers `recomputed`): events in, two lanes (the edit lane and the step
+                                queue, one apply turn for both), queries from committed state. Both capture the building fiber's
+                                services without its `Tracer.ParentSpan` (`capturedServices`), so a step's spans sit under the
+                                `Engine.dispatch` that asked for it, whatever span the engine was built in
+    events.ts               -- EngineEvent, EngineChange, BundleInputs, FolderInput, FolderState, FailureSite, FolderError,
+                                BundleOutcome, EngineBundle, EngineOutcome (public); EventOutcome (internal: adds `recomputed`)
+    run.ts                  -- resolveFolderSet, openDocuments, runEntries: the folder run recipe the CLI and the MCP server
+                                share (add the folder, open the call's documents as buffers, validate the present entries, read
+                                the run); adds no span, `Engine.dispatch` covers it
     bundleStep.ts           -- bundleStep, StepResult: one bundle's validation over the overlay file system
     setStep.ts              -- makeSetSteps: the set step (once per folder per event), reference contexts,
                                 refused checkouts, setRun
@@ -147,15 +155,11 @@ src/
                                layerOverlayFileSystem: editor buffers shadowing the ambient FileSystem; an open
                                document reads as its file on disk would (readFileString and open drop one leading
                                BOM, readFile keeps the raw bytes)
-    documents.ts           -- DocumentInput, resolveDocumentPath, provideDocuments: the one
-                               combinator the CLI --document flag and MCP documents input share
+    documents.ts           -- DocumentInput, resolveDocumentPath, provideDocuments, and (internal) checkDocuments: the one set of
+                               path checks the CLI --document flag and MCP documents input share, through `provideDocuments` and
+                               the engine's `openDocuments`
   session/
-    BundleSession.ts        -- BundleSession (Context.Service), running on `engine/Engine.ts`: overlay + whole-bundle revalidate
-                                with per-file diagnostic diffs (`changed`) and every file's current
-                                list (`current`); no debounce (the LSP server schedules). The fixed
-                                `migrationTarget` option adds `migrate` findings on each revalidate only while the
-                                loaded bundle reads as older than it; `planMigration` plans the safe fixes over the
-                                open buffers and writes nothing
+    tier.ts                 -- RevalidateTier, RevalidateError (public types the step and its callers share)
     concept.ts                -- conceptFor: the loaded concept at an absolute path under bundle.root
     diff.ts                  -- groupByFile, diffDiagnostics (pure, engine-internal)
     range.ts                  -- withFallbackRange: range-less finding -> frontmatter block

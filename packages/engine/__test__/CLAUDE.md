@@ -9,12 +9,19 @@ The root `vitest.config.ts` lists this package as a Vitest project. Tests live h
 __test__/
   config/              # config/anchor.ts, config/layer.ts, config/resolve.ts
   context/             # context/run.ts
-  engine/              # engine/{configFiles,bundleLayer,folders,folderStaging,folderValidate,render}.test.ts
+  engine/              # engine/{configFiles,bundleLayer,bundleStep,folders,folderStaging,folderValidate,render,run}.test.ts
+                        # (bundleStep.test.ts: a pinned bundle driven as a document session, through `dispatch`: buffers, disk changes,
+                        # supersession, interruption, `configPath`, and the `migrationTarget` report and `planMigration`)
                         # (folderStaging.test.ts: a resolution stages its config reads and records them only once its outcome
                         # is known);
-                        # engine/parity.int.test.ts pins the engine's validate report to runSet's
+                        # engine/parity.int.test.ts pins the engine's validate report to runSet's; engine/run.test.ts
+                        # pins the folder run recipe (resolveFolderSet, runEntries) to runSet, in value and in failure,
+                        # and openDocuments (the call's documents as open buffers: the path errors of provideDocuments, nothing
+                        # dispatched on failure or for an empty list, the run reads the buffer)
   external/            # external/ExternalReferences.ts
-  facts/               # facts/{FactGraph,cycleRecovery,failure,family,loopDetection,loopFailure,loopFuzz,snapshot}.test.ts,
+  facts/               # facts/{FactGraph,cycleRecovery,failure,family,loopDetection,loopFailure,loopFuzz,removeSource,snapshot}.test.ts
+                        # (removeSource.test.ts: a source and the members that read only it leave the registry; a read of a
+                        # removed source is a defect; the registry drops a node on its next scheduler turn, so await `macrotask`),
                         # facts/registryPins.test.ts (one pin per
                         # upstream effect/reactivity behaviour the contract relies on), facts/scale.test.ts (counts, never time)
   init/                # init/scaffold.ts
@@ -22,7 +29,7 @@ __test__/
                         # migrate/{findings,fix}.test.ts: the report and the two safe fixes
                         # (phase 4; Tasks 3, 5, 6, 8 flip the marked lines)
   overlay/             # overlay/{layer,documents}.ts
-  session/             # session/{BundleSession,adapter,concept,diff,range}.ts
+  session/             # session/{concept,diff,range}.ts
   render/              # render/{context,exit,json,sort,sync}.ts (context.ts and sync.ts
                         # cover only the envelope halves this package owns)
   sync/                # sync/{generated,index,log,write}.ts, sync/run.ts
@@ -39,7 +46,8 @@ __test__/
                         # undeclared and one-defect ERROR_PROJECTS seeds; mount with utils/bundle.ts's mountProject;
                         # folders.ts, folderValidate.ts and engine/ hold the folder and set trees;
                         # json/engine-parity-*.json are the stored reports parity.int.test.ts compares)
-  *.test.ts            # Package-level tests (fixtures.test.ts pins what each seed means; boundaries.test.ts, errors.test.ts,
+  *.test.ts            # Package-level tests (fixtures.test.ts pins what each seed means; boundaries.test.ts (it also reads
+                        # the built `dist/prod/npm/pkg/index.d.ts`, so `pnpm build` first), errors.test.ts,
                         # platform.test.ts, smoke.test.ts)
 ```
 

@@ -1,11 +1,10 @@
 /**
  * Open-document memory: what the diagnostics feature remembers about a
- * document's editor buffer across a session rebuild.
+ * document's editor buffer.
  *
  * @packageDocumentation
  */
 import { Effect, Option, Ref } from "effect";
-import { isUnder } from "../internal/paths.js";
 
 /** An open document's overlay text and version, as last recorded by `record`. @public */
 export interface OpenDocument {
@@ -28,8 +27,7 @@ export interface OpenDocuments {
 /**
  * A registry-wide (not per-folder) memory of every open document's overlay,
  * keyed by absolute path. Ownership of a path shifts with the workspace
- * folder set, so this memory is not scoped to a folder itself; `openUnder`
- * filters by prefix at read time instead.
+ * folder set, so this memory is not scoped to a folder itself.
  *
  * @internal
  */
@@ -38,8 +36,6 @@ export interface DocumentMemoryShape extends OpenDocuments {
 	readonly record: (path: string, text: string, version: number) => Effect.Effect<void>;
 	/** Forgets `path`; a no-op if it was not recorded. */
 	readonly forget: (path: string) => Effect.Effect<void>;
-	/** Every recorded document whose path is `root` itself or under it, as `[path, document]` pairs. */
-	readonly openUnder: (root: string) => Effect.Effect<ReadonlyArray<readonly [string, OpenDocument]>>;
 }
 
 /**
@@ -62,11 +58,8 @@ export const makeDocumentMemory = (): Effect.Effect<DocumentMemoryShape> =>
 				return next;
 			});
 
-		const openUnder = (root: string): Effect.Effect<ReadonlyArray<readonly [string, OpenDocument]>> =>
-			Effect.map(Ref.get(ref), (map) => [...map.entries()].filter(([path]) => isUnder(root, path)));
-
 		const get = (path: string): Effect.Effect<Option.Option<OpenDocument>> =>
 			Effect.map(Ref.get(ref), (map) => Option.fromNullishOr(map.get(path)));
 
-		return { record, forget, openUnder, get };
+		return { record, forget, get };
 	});

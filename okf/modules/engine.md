@@ -9,14 +9,14 @@ tags:
   - architecture
 generated:
   by: okfit/claude-code
-  at: 2026-12-07T18:57:05Z
+  at: 2026-12-08T17:49:53Z
 x-okfit-integrity:
   generated:
-    body: e3a81c0d78f1f31f
+    body: a760f79a825e19e3
   verified:
     by: human:spencer
-    at: 2026-12-07T19:19:27Z
-    content: a0190e80665c1bf7
+    at: 2026-12-08T19:45:50Z
+    content: f86d8dfdef17b685
 verified:
   - by: human:spencer
     at: 2026-12-05T23:43:50Z
@@ -26,6 +26,8 @@ verified:
     at: 2026-12-07T17:43:23Z
   - by: human:spencer
     at: 2026-12-07T19:19:27Z
+  - by: human:spencer
+    at: 2026-12-08T19:45:50Z
 ---
 
 # Engine
@@ -93,9 +95,9 @@ merge keys and flow mappings, and its zero-length inserts join
 `MarkdownEdit.applyAll` treats as a programmer error. Digests that are all
 digits or digits-e-digits are written single-quoted. `validate/run.ts`
 composes `verified-drift` beside `Provenance.lint` and returns the
-per-concept `signals` from `run()`; `BundleSession` caches them on each
-revalidate, computing them even when the lint is `off` because the editor
-and agent surfaces need them. `ConceptSummary` carries `tier`, `integrity`
+per-concept `signals` from `run()`, computed even when the lint is `off`
+because the editor and agent surfaces need them; the engine keeps the last
+ones of each bundle (`signals(root)`). `ConceptSummary` carries `tier`, `integrity`
 `stale` and `staleness` (`fresh`, `stale`, `unknown` or `malformed`), `TrustDrift` holds `reason`, `edited_by` and `edited_at`, and
 `ConceptFilter` takes `verified` (`current` or `unverified`), `drifted` and
 `stale`, with `signalFor` looking up one concept's signal.
@@ -377,7 +379,7 @@ no candidate is outside the project and the filesystem is never asked about
 it. `locateResource` resolves a candidate with `realPath` and requires the
 real path to stay inside the real project or bundle root, so a symlink, or a
 symlinked parent, that leads out is `outside` and is never statted, read or
-sent to git. `RunOptions.projectRoot` and `BundleSessionOptions.projectRoot`
+sent to git. `RunOptions.projectRoot` and `BundleInputs.projectRoot`
 are required: every front end passes the resolved project root, never the
 bundle root. `validate/resources.ts` reports `resource-outside-project`
 (`info`) beside `source-resource-missing`; `validate/surfaces.ts` reports it
@@ -449,7 +451,7 @@ holds `assertWritable`, `writableOf` and the `guardWrite` each writer (`sync`,
 for `context`.
 
 `validate/runSet.ts#runSet` loads every present bundle once (`validate/references.ts#loadSet`,
-so a reference can land in any bundle even when `--bundle` selected one), then calls
+so a reference can land in any bundle even when `--bundle` selected one; `lint` and the submit tree check still use it, while the engine's set step loads the set only when a bundle to validate declares a reference), then calls
 `run` once per selected present bundle with that bundle's own config, profile and
 project root, appends its own findings, and adds the set-level findings.
 `validate/references.ts` holds `resolveReference` (the four outcomes, with the
@@ -538,25 +540,32 @@ leading BOM, and `readFile` keeps the raw bytes, so a BOM buffer decodes as a
 concept (#532). It answers
 `lstat` as well as `stat` for them: `@effected/walker` `lstat`s every
 entry it descends into, and drops one whose `lstat` is not found.
-`overlay/documents.ts#provideDocuments` is the one entry point the CLI's
-`validate --document` and the MCP `validate_bundle` `documents` input
-share; `DocumentPathError` (exit `64`) owns the path rules.
-`session/BundleSession.ts` holds one bundle root's overlay, last bundle,
-graph and per-file diagnostics, and its `revalidate({ now, tier })`
-re-runs `validate/run.ts#run` under the overlay and returns only the
-files whose diagnostics changed, including files not open, and `RevalidateResult.current`, every file's current set, so a publisher can resend a URI's whole set when two keys share it; `tier: "edit"`
-skips the git tier. Debounce is the caller's: the language server
-schedules, the session serializes overlapping calls. The session's
-fixed `migrationTarget` option (`"0.3"` is the version the OKF 0.3 report targets) adds
-the `migrate` findings (`migrationFindings`) to each revalidate only while
-the bundle it just loaded reads as older than the target, recomputed every
-time, so declaring the version in the root `index.md` buffer clears them and
-removing it brings them back; with the option absent, or for a current
-bundle, the non-concept Markdown is not read. `planMigration` plans the safe
+`overlay/documents.ts#provideDocuments` shadows the ambient file system with
+documents for the one program it wraps; `openDocuments` (`engine/run.ts`) hands the
+same documents to an engine as open buffers. Both make the one set of checks
+(`checkDocuments`: each path's lexical rules, duplicates, the parent directory
+existing), so the CLI's `validate --document` and the MCP `validate_bundle`
+`documents` input fail on a bad path with the same `DocumentPathError` (exit `64`,
+which owns the path rules) before anything runs.
+The engine holds each bundle root's overlay, last bundle, graph and per-file
+diagnostics. A front end sends `DocumentOpened`, `DocumentChanged` and
+`DocumentClosed` as events on the edit lane, and a `dispatch` whose `validate`
+names a root re-runs `validate/run.ts#run` under the overlay. The root's
+`Validated` outcome carries only the files whose diagnostics changed (including
+files not open), as `changed`, and every file's current set, as `current`, so a
+publisher can resend a URI's whole set when two keys share it; `tier: "edit"`
+skips the git tier. Debounce is the caller's: the language server schedules, and
+the step queue serializes overlapping events. The engine's `migrationTarget`
+option (`"0.3"` is the version the OKF 0.3 report targets; a pin carries its
+own) adds the `migrate` findings (`migrationFindings`) to each validation only
+while the bundle it just loaded reads as older than the target, recomputed
+every time, so declaring the version in the root `index.md` buffer clears them
+and removing it brings them back; with no target, or for a current bundle, the
+non-concept Markdown is not read. `planMigration` plans the safe
 fixes over the open buffers (`None` without a target or an older reading) and
 writes nothing; it loads its bundle afresh through the overlay under the
 engine's step queue, so the bundle and the sources it reads come from the same
-moment and a link typed since the last revalidate still holds the version fix. A range-less
+moment and a link typed since the last validation still holds the version fix. A range-less
 finding is anchored on the concept's frontmatter block
 (`session/range.ts#withFallbackRange`), which now calls the public
 `session/concept.ts#conceptFor(bundle, absolutePath)` helper to resolve
@@ -573,7 +582,7 @@ literal `resource` stays `source-resource-missing`'s). `validate/untracked.ts#li
 raises `resource-ignored` and `resource-untracked` for literal resources that exist
 but that git ignores or does not track (batched per repository, submodules resolved
 against their own index); `run` skips it under `skipProvenance` or `skipUntracked`,
-and `BundleSession` always skips it. The `lintSurfaces`
+and the engine runs it only on the `full` tier of an engine built with `untracked`. The `lintSurfaces`
 walk is breadth-first and depth-bounded to what the glob can match
 (unbounded only under `**`); it skips `node_modules` and dot-directories
 unless the pattern names them (including through braces, classes and
@@ -621,32 +630,69 @@ fixed settings, the failure rules and the known edges.
 
 The graph's registry is made with no idle time-to-live (`AtomRegistry.make()`
 in `FactGraph.ts`), and nothing under `src/facts/` or `src/engine/` sets a timer
-or a finalization registry. A dropped engine is therefore collectable, and
-`BundleSession` relies on that. An idle time-to-live added to the registry
+or a finalization registry. A dropped engine is therefore collectable. An idle time-to-live added to the registry
 later would add a timer that retains the graph, so a dropped engine would stay
 alive until the timer is cleared.
 
 ## The engine
 
-`src/engine/` (`Engine.ts`, `events.ts`, `bundleStep.ts`, `setStep.ts`,
+`src/engine/` (`Engine.ts`, `events.ts`, `run.ts`, `bundleStep.ts`, `setStep.ts`,
 `configFiles.ts`, `folders.ts`, `resolveFolder.ts`, `render.ts`, `same.ts`) is
 an in-memory service over the fact graph. It takes events, applies their
 changes to the graph, runs validation steps and answers queries from committed
 state. Every step runs outside the graph, and its result goes in as a source.
-Nothing under `src/engine/` is exported: it is internal and off the package
-barrel. The CLI, the MCP server and the language server move onto it in
-issue 593.
 
-Two constructors build it, and each captures its services once, when it is
-built:
+The package barrel exports the engine's public surface and nothing else from
+`src/engine/`: `makeEngine`, the `Engine` interface, `EngineOptions` and
+`EngineFolderServices`; the event and state types (`EngineEvent`,
+`EngineChange`, `EngineOutcome`, `BundleOutcome`, `BundleInputs`, `FolderInput`,
+`FolderState`, `FailureSite`, `FolderError`, `EngineBundle`, `SourceState`,
+`Rejection`, with `ConfigRole` and `ConfigLocation` which `Rejection` names); and the
+run recipe `resolveFolderSet`, `openDocuments` and `runEntries` (`run.ts`). The public `Engine`
+has no `snapshot` and its `dispatch` answers an `EngineOutcome` without
+`recomputed`, so no type from `src/facts/` reaches a front end. The internal
+`EngineShape` extends `Engine` with `snapshot` and a `dispatch` that answers
+the `EventOutcome` with `recomputed`, for the engine's own tests; `make`,
+`makeForFolders`, `EngineShape` and `EventOutcome` stay off the barrel. Three
+front-end paths use the public surface: `okfit validate`, the MCP server's
+`validate_bundle` and the language server, which builds one engine per window
+(`packages/lsp/src/session/window.ts`). The other CLI commands and the other MCP
+tools and resources still resolve a set and call `runSet` or a loader; the
+resources stay off the engine until an engine outlives a call.
 
-| Constructor | Takes | Needs |
-| --- | --- | --- |
-| `make(options)` | Pins: a `BundlePinned` change gives a root its `BundleInputs` (project root, config, profile, optional config path, migration target and checkout). | `EngineServices` (`FileSystem`, `Path`, `Git`, `GitHistory`, `Digest`) and a `Scope`. |
-| `makeForFolders(options)` | Pins, and also `FolderAdded`, `FolderRemoved`, `ConfigChanged` and `ConfigRemoved`. | `FolderServices`: `EngineServices` plus `AppDirs` and `Xdg`, and a `Scope`. |
+`resolveFolderSet(engine, folder, { now, tier })` adds or re-resolves one folder
+in an event that validates nothing, on the given tier, and answers its
+`resolved` config, its `set` and the event's `outcome`; a `Failed` folder fails
+with the folder's own error. The tier matters: on the `full` tier that event
+publishes the set's own findings (`config-local-tracked`).
+`openDocuments(engine, root, documents, { now })` checks the documents as
+`provideDocuments` does, then opens them in one event (a `DocumentOpened` change per
+document, `validate: "none"`, tier `edit`, no span); an empty list checks and
+dispatches nothing, and a bad path fails before any event. The documents shadow the
+files on disk for every run that follows on the engine.
+`runEntries(engine, folder, entries, { now, tier, target? })` validates the
+`present` entries in one event with no changes, fails with the first bundle's
+`RevalidateError` as `runSet` does (a `Refused` bundle is not a failure), and
+reads the folder's run for all of `entries`; its `folder` must resolve to the same
+absolute path as the `FolderInput.folder` given to `resolveFolderSet`. The CLI and
+the MCP server both call the pair, with `selectBundles` between them and
+`openDocuments` between the selection and the run when a call carries documents.
 
-A folder or config change dispatched to an engine built by `make` is a defect.
-The scope that builds an engine disposes its graph when it closes.
+`makeEngine(options)` is the public constructor. It takes pins, and also
+`FolderAdded`, `FolderRemoved`, `ConfigChanged` and `ConfigRemoved`. It needs
+`EngineFolderServices` (`FileSystem`, `Path`, `Git`, `GitHistory`, `Digest`,
+`AppDirs` and `Xdg`) and a `Scope`, and captures them once, when it is built,
+without the `Tracer.ParentSpan` of the fiber that builds it: a step's spans sit under the
+`Engine.dispatch` that asked for the step, not under the tool call or command the
+engine was built in (`make` captures the same way). A
+pin (`BundlePinned`) gives a root its `BundleInputs` (project root, config,
+profile, optional config path, migration target and checkout).
+
+`make(options)` is an internal pin-only constructor, off the barrel, that the
+engine's own tests use; no front end pins a root. It takes pins but no
+folder or config change, and needs the same services without `AppDirs` and
+`Xdg`. A folder or config change dispatched to an engine built by `make` is a
+defect. The scope that builds an engine disposes its graph when it closes.
 `EngineOptions` has two fields: `untracked` runs the git-backed
 untracked-resource lint and the tracked-local-config check on the `full` tier,
 and `migrationTarget` is the target of every folder bundle (a pinned bundle
@@ -688,19 +734,19 @@ cannot be interrupted, and the event's sequence number is taken inside it, so
 the numbers stay consecutive. A folder or config change that is still being
 resolved when the interruption comes is lost, not half applied: the resolution
 records nothing until that turn. A front end therefore sends its changes from a
-fiber it never interrupts (`validate: "none"`, as `BundleSession` does) and
+fiber it never interrupts (`validate: "none"`, as the language server's window
+engine does) and
 interrupts only events that validate.
 
 An event on the step queue opens an `Engine.dispatch` span, with `Engine.bundleStep`
-under it for each bundle it validates, and `BundleSession.revalidate` wraps it
-in the language server. A session's pin is a step-queue event too, so building a
-session opens a root `Engine.dispatch` span. A buffer edit (`open`, `change` or
+under it for each bundle it validates. In the language server each revalidation
+and each folder resolution is such an event, so each is a root span. A buffer edit (`open`, `change` or
 `close`) opens no span. The span names and attribute keys are in [Telemetry export at the three
 entry points](../interfaces/telemetry.md).
 
 ### The outcome of an event
 
-`dispatch` answers an `EventOutcome`:
+`dispatch` answers an `EngineOutcome` (the engine's own tests read an `EventOutcome`, which adds `recomputed`):
 
 | Field | Holds |
 | --- | --- |
@@ -732,7 +778,8 @@ file:
 
 A bundle or checkout file that is rejected with no last good value answers the
 failed read, so the set resolver makes that bundle `invalid`. A project file
-with no last good value fails its folder instead. A file that changes while it
+with no last good value fails its folder instead, and so does a local file in a
+folder that has no set in force. A file that changes while it
 is decoded records nothing. A rejection carries its text, its message and, for
 a TOML syntax error, the parser's offset and length. Rejected project and local files render as
 `config-invalid` errors, a rejected bundle file as `bundle-config-invalid` at
@@ -754,15 +801,32 @@ commit. A resolution that is interrupted therefore leaves the record, and the
 lists of the next event, as they were. One that fails with a read error still
 records the rejections of the consumer's own files (project and local) it had
 already judged, including the set rejections of a first attempt whose retry
-then hit the read error, and drops every bundle file it staged. The one write
-left is a config file that has vanished, which leaves the record at once
-because the disk has settled it. It happens on a `ConfigChanged` that finds the
-file gone and on any `ConfigRemoved`, so an interrupted `ConfigRemoved` can
-leave the record removed while the folder's state and the graph's config source
-stay until the next event that commits a folder, config or pin change. A
-resolution equal to the state in force keeps that state and changes nothing,
-and so does one that fails again with the same kind of error and message. Every query answers from the last commit, never from a resolution
-under way.
+then hit the read error, and drops every bundle file it staged. A config file
+that has vanished, on a `ConfigChanged` that finds the file gone or on any
+`ConfigRemoved`, is a removal action in the plan like the rest. The resolution
+only reads the record as if the file were not on it, so an interrupted
+`ConfigRemoved` leaves the record, the folder's state and the graph's config
+source as they were. A resolution equal to the state in force keeps that state
+and changes nothing, and so does one that fails again with the same kind of
+error, the same message and the same site. Every query answers from the last
+commit, never from a resolution under way.
+
+A `Failed` folder says where its error points, as `site`: the config file of a
+`ConfigMalformedError` or a `ConfigPathNotFoundError` and, for a TOML syntax
+error, the range of the parser's position over the text the resolution read. A
+`BundleSetConfigError` (the set the config describes cannot exist) points at the
+project config file the folder found, with no range; without one it has no site.
+Every other error has no site. The range is part of what makes a failure the same
+one, so a syntax error that moves inside the file is a new failure.
+
+The folders of one event stage their config files against the record as it stood
+before the event, and the commit judges their actions as a whole. A text one
+folder's set takes and another folder's set cannot use is rejected against the
+value on record before the event, whichever folder came first, so the second
+folder keeps its set and its next resolution still falls back to that value. A
+text several folders reject is rejected once, with the first message. The folder
+that took the text keeps the set it made, and its next resolution judges the
+file again.
 
 A file is accepted only if the set it makes can exist, and that covers every
 config file the set reads: the project and local files, a checkout's root
@@ -774,7 +838,13 @@ is dropped and leaves no record. A failure that is not a rejection, such as a
 filesystem or read error or a missing config path, leaves a folder that had
 resolved as it was. A set that cannot exist with no new own text to reject, or
 a project file with no last good value, makes the folder `Failed`, and so does
-a second attempt that still fails with a set error.
+a second attempt that still fails with a set error. A folder with no set in
+force (none yet, or `Failed`) has nothing to fall back to for either own file: a
+local file with no last good value that does not decode fails the folder with its
+own `ConfigMalformedError`, and one whose text makes a set that cannot exist fails
+it with the set's `BundleSetConfigError`, with no retry without the file. A folder
+that is already resolved keeps its set and rejects the file, which then counts as
+absent; the rejection is still the file's diagnostic (`diagnosticsFor`).
 
 Accepted costs. When an own file and a checkout file are both new and only one
 is at fault, both are rejected and the folder runs on the last good values of
@@ -784,24 +854,12 @@ attempt while that checkout's new file is at fault in the retry, the folder is
 first read in the retry are neither recorded nor rejected. A folder seen for
 the first time fails as it did before the rule.
 
-Two limits follow from how the plans are applied and compared. First, two
-folders that share one bundle-role config file each stage it against the
-committed record, and their actions are applied in folder order. If one folder's
-set takes the file's new text and the other's set cannot exist with it, the
-file is accepted and rejected in one event, and the rejection's last good value
-is the value just accepted. The second folder's next resolution then reaches
-the same set error where a lone folder would stay resolved. No front end runs
-folders on the engine yet; this is a follow-up for the front-end piece.
-
-Second, a folder that fails again is kept as the same state when the failure's
-`_tag` and message match. A TOML syntax error's message carries no position
-(`toml parse failed`), so a syntax error that moves keeps the earlier failure
-object, with the earlier cause and its offset, and the event reports no change
-for that folder.
-
 The roots a folder reaches become bundles with inputs taken from the first
 `present` entry that holds them. A pin keeps its inputs over a folder's. A root
-no folder reaches any more loses its inputs and its result.
+no folder reaches any more loses its inputs and its result, and the engine releases
+its sources and the facts derived from them. A removed folder's sources, and those of
+a config file that leaves the record, are released too; a pinned root's sources and
+every open buffer stay.
 
 ### Validation
 
@@ -837,7 +895,7 @@ reference; a pinned bundle is never prepared. Then:
 The event that adds a folder runs the set step too, on its own tier, even when
 it validates nothing: it publishes the folder's own findings, and the
 tracked-local-config check is among them only on the `full` tier. A front end
-adds a folder on the run's tier (the CLI does so in issue 593), so those
+adds a folder on the run's tier (the CLI and `validate_bundle` do), so those
 findings are the ones a `full` run reports.
 
 A set that fails to load fails the bundles to validate with it. On the `full`
@@ -850,7 +908,7 @@ entry's issues. A refusal in the consumer's own repository, or for a pinned
 bundle, is a failure. A refusal clears the bundle's result, so `bundle`,
 `graph`, `signals` and `result` answer `None`, `bundleDiagnostics` and
 `diagnosticsFor` answer nothing for it, and its next validation reports every
-file as changed. `BundleSession` treats a refusal as a defect.
+file as changed. The language server publishes the finding on the bundle's root `index.md`.
 
 ### A step failure is a value
 
@@ -876,8 +934,11 @@ old findings, or some bundles' new results beside the rest's old ones):
   folder the engine does not know or that is not `Resolved`.
 - `diagnosticsFor(file)`: the diagnostics of the nearest enclosing bundle (the
   `file` of each is bundle-relative), plus the rejection of a config file at
-  that path, only while a last good value is in force for it (the `file` of
-  that one is absolute). A run's findings are bundle-relative and seldom name a
+  that path: while a last good value is in force for it, and, for the project
+  file or its local override with none, while every folder that holds the file is
+  `Resolved` (a `Failed` folder's own failure is the finding, and a bundle file with
+  none makes its entry `invalid`, which the set reports). The `file` of that one is
+  absolute. A run's findings are bundle-relative and seldom name a
   config file, so a path ordinarily carries one list or the other. The list is
   empty when the nearest root has no result: it does not fall back to an outer
   root. After a refusal there are no bundle diagnostics, but a config rejection
@@ -902,20 +963,26 @@ message of a set that cannot exist, which names directories and bundles from
 mounted checkouts even when it is recorded against the consumer's own project
 file. The message of a `Failed` folder is the same. The engine serves them raw,
 through `sources()` and `diagnosticsFor`. A front end sanitises every one where
-it places it. The language server does not read either query
-yet. For the messages it publishes today,
-`packages/lsp/src/features/diagnostics.ts` does this for a bundle that is not
-the project's own: it passes the message through `untrustedLine`, which the
-package barrel exports from `render/plainLine.ts`. `untrustedLine` is the
-kit's `UntrustedText.line` cut to `UNTRUSTED_LINE_CAP` characters.
+it places it. The language server reads both, through `window.rejections()`,
+and places every rejection with `features/setReport.ts#setReportFor`, which cuts each
+message to one plain line of at most 2000 characters. For the diagnostics of a
+bundle that is not the project's own, `packages/lsp/src/features/diagnostics.ts` passes the message
+through `untrustedLine`, which the package barrel exports from
+`render/plainLine.ts`. `untrustedLine` is the kit's `UntrustedText.line` cut to
+`UNTRUSTED_LINE_CAP` characters.
 
-### Session and parity
+### The language server and parity
 
-`BundleSession` runs on the engine. `BundleSession.make` builds an engine with
-`make` in a scope it never closes, pins its bundle with one event, and sends
-each `open`, `change` and `close` as an event on the edit lane. `revalidate` is
-one event that validates its root. The result maps onto the session's
-`changed`, `current` and `bundle`.
+The language server builds one engine per window with `makeEngine`
+(`packages/lsp/src/session/window.ts`). It adds each workspace folder
+(`FolderAdded`), sends changed or vanished config files (`ConfigChanged`,
+`ConfigRemoved`) and each buffer `open`, `change` and `close` as events that
+validate nothing, and validates one root per revalidate. Folder and config
+operations take one turn at a time. A config edit that does not load is a
+rejection on the record and the last good value keeps serving the folder; the
+window reads the rejections back and the language server publishes each on its
+config file (see [The language server keeps serving from the last good
+config](../decisions/lsp-keeps-last-good-config.md)).
 
 `__test__/engine/parity.int.test.ts` pins the engine's `okfit validate --format json`
 report to today's: for the same project it builds the envelope from the engine

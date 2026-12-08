@@ -1,5 +1,7 @@
 import type { ConfigReadError } from "@effected/config-file";
+import { AtomicFile } from "@effected/files";
 import type { OkfitConfig } from "@okfit/core";
+import { DiagnosticRange } from "@okfit/core";
 import type { PlatformError } from "effect";
 import { Effect, Equal, FileSystem, Option, Path, Result } from "effect";
 import { provideConfig } from "../config/layer.js";
@@ -15,10 +17,10 @@ import type { ConfigRead, ConfigReader } from "../config/set.js";
 import { BundleSetConfigError, resolveBundleSetWith } from "../config/set.js";
 import type { ConfigPathNotFoundError } from "../errors.js";
 import { ConfigMalformedError } from "../errors.js";
-import type { ConfigAction, ConfigFilesShape, Fate, Staged } from "./configFiles.js";
-import { decodeWhileSettled, stagedActions, textOf } from "./configFiles.js";
-import type { FolderServices } from "./Engine.js";
-import type { FolderError, FolderInput, FolderState } from "./events.js";
+import type { ConfigAction, ConfigReads, Fate, Staged } from "./configFiles.js";
+import { decodeWhileSettled, locationOf, stagedActions } from "./configFiles.js";
+import type { EngineFolderServices } from "./Engine.js";
+import type { FailureSite, FolderError, FolderInput, FolderState } from "./events.js";
 
 /**
  * The files one folder's resolution read: the config files it answers for.
@@ -112,7 +114,7 @@ export interface Prior {
  */
 const settled = <A, R>(file: string, decode: Effect.Effect<A, never, R>) =>
 	Effect.gen(function* () {
-		const before = yield* textOf(file);
+		const before = yield* AtomicFile.readFileStringOption(file);
 		if (Option.isNone(before)) return { answer: yield* decode, text: Option.none<string>() };
 		return yield* decodeWhileSettled(file, before.value, decode);
 	});
@@ -134,20 +136,28 @@ const bad = (error: ConfigMalformedError): Decoded => ({ ok: false, error });
  *   record. A bundle file rejected for the set is marked so the next resolution that reaches it judges its text again.
  * - The retry fails again: the folder is `Failed`, and the bundle files first read in the retry are neither recorded nor
  *   rejected. (A known limit: a third attempt that rejected them could have kept the last good set.)
- * - First sight is unchanged: an own file with no last good value still fails its folder.
+ * - A folder with no resolved state (none yet, or `Failed`) has nothing to fall back to: when either own file (the
+ *   project file or its local override) is rejected with no last good value, the folder fails with that file's own
+ *   error, a `ConfigMalformedError` for a text that does not decode and the set's `BundleSetConfigError` for a text that
+ *   makes a set that cannot exist, with no retry without the file. A resolved folder keeps its set: the file is
+ *   rejected, and a local file that never had a good value counts as absent.
  *
  * A read that fails with anything else (a `PlatformError`) drops every staged bundle file.
+ *
+ * A `Failed` state says where its error points (`site`): the file a `ConfigMalformedError` or `ConfigPathNotFoundError`
+ * names and, for a TOML syntax error, the range of the parser's own position over the text this resolution read.
+ * Resolutions only read the record (`ConfigReads`); a file the event found gone is hidden from it by the caller.
  *
  * @internal
  */
 export const resolveFolder = (
-	configFiles: ConfigFilesShape,
+	configFiles: ConfigReads,
 	input: FolderInput,
 	prior: Prior,
 ): Effect.Effect<
 	{ readonly settled: Option.Option<SettledFolder>; readonly actions: ReadonlyArray<ConfigAction> },
 	never,
-	FolderServices
+	EngineFolderServices
 > =>
 	Effect.gen(function* () {
 		const fs = yield* FileSystem.FileSystem;
@@ -160,7 +170,7 @@ export const resolveFolder = (
 		);
 
 		/** Whether the text of `file` is new or has a rejection on record; `text` is what a record of it would use. */
-		const examine = <A>(file: string, first: Option.Option<A>, run: Effect.Effect<A, never, FolderServices>) =>
+		const examine = <A>(file: string, first: Option.Option<A>, run: Effect.Effect<A, never, EngineFolderServices>) =>
 			Effect.gen(function* () {
 				const rejection = configFiles.rejection(file);
 				if (!(yield* configFiles.differs(file))) {
@@ -171,6 +181,31 @@ export const resolveFolder = (
 				}
 				return yield* settled(file, run);
 			});
+
+		/**
+		 * Where a failure points: the file of a `ConfigMalformedError` or a `ConfigPathNotFoundError`, and for a malformed
+		 * one the parser's own position in the text this resolution read of it (the text of the rejection it just judged,
+		 * else the one on record). No text, or a failure with no position (a schema failure), leaves the range out. A
+		 * `BundleSetConfigError` (the set the config describes cannot exist) points at the project file the folder found,
+		 * with no range: the error names no position, and none is invented. Without a project file it points nowhere.
+		 */
+		const siteOf = (error: FolderError): Option.Option<FailureSite> => {
+			if (error._tag === "ConfigPathNotFoundError") {
+				return Option.some({ path: absolute(error.path), range: Option.none() });
+			}
+			if (error._tag === "BundleSetConfigError") {
+				return Option.map(Option.fromNullishOr(projectVerdict?.path), (file) => ({ path: file, range: Option.none() }));
+			}
+			if (error._tag !== "ConfigMalformedError") return Option.none();
+			const file = absolute(error.path);
+			const judged = actions.findLast((action) => action._tag === "reject" && action.path === file);
+			const text =
+				judged?._tag === "reject" ? Option.some(judged.text) : Option.map(configFiles.rejection(file), (r) => r.text);
+			const range = Option.flatMap(locationOf(error.cause), ({ offset, length }) =>
+				Option.map(text, (read) => DiagnosticRange.fromOffset(read, offset, length)),
+			);
+			return Option.some({ path: file, range });
+		};
 
 		const rejectIfBad = (verdict: Verdict) => {
 			if (!verdict.decoded.ok && Option.isSome(verdict.text)) {
@@ -186,8 +221,12 @@ export const resolveFolder = (
 			}
 		};
 
+		/** Whether the folder has a set in force from before: only then are the last good values a fallback. */
+		const resolvedBefore = Option.isSome(prior.state) && prior.state.value._tag === "Resolved";
 		let projectVerdict: ProjectVerdict | undefined;
 		let localVerdict: Verdict | undefined;
+		/** The error of a local file that does not decode itself (not one the merged decode blames on the project file). */
+		let localFailure: ConfigMalformedError | undefined;
 		/** The record of the files read now: the bundle files are those of the one attempt whose set is in force, if any. */
 		const recordNow = (reads: ReadonlySet<string> = NO_READS): FolderRecord => ({
 			project: Option.fromNullishOr(projectVerdict?.path),
@@ -342,6 +381,7 @@ export const resolveFolder = (
 								text: examined.text,
 								tentative: false,
 							};
+							localFailure = failure;
 							rejectIfBad(localVerdict);
 						} else if (blamed === projectPath) {
 							// The merged decode blames the project file. A project file already rejected keeps its rejection; a
@@ -351,7 +391,7 @@ export const resolveFolder = (
 							if (projectVerdict?.decoded.ok === true) {
 								const text = Option.isSome(projectVerdict.text)
 									? projectVerdict.text
-									: yield* textOf(projectVerdict.path);
+									: yield* AtomicFile.readFileStringOption(projectVerdict.path);
 								projectVerdict = { ...projectVerdict, decoded: bad(failure), text, tentative: false };
 								rejectIfBad(projectVerdict);
 							}
@@ -383,7 +423,7 @@ export const resolveFolder = (
 				};
 			};
 			const failed = (error: FolderError): SettledFolder => ({
-				state: { _tag: "Failed", error },
+				state: { _tag: "Failed", error, site: siteOf(error) },
 				record: recordNow(),
 				lastProject: prior.lastProject,
 			});
@@ -420,7 +460,16 @@ export const resolveFolder = (
 					return { resolved: config, set: yield* resolveBundleSetWith(config, reader), reads } satisfies Made;
 				});
 
-			const missing = projectFailure();
+			// The same for a local override that does not decode, in a folder that has no set to fall back to.
+			const localMissing = (): Option.Option<ConfigMalformedError> =>
+				!resolvedBefore &&
+				localFailure !== undefined &&
+				localVerdict !== undefined &&
+				Option.isNone(configFiles.lastGood(localVerdict.path))
+					? Option.some(localFailure)
+					: Option.none();
+
+			const missing = Option.orElse(projectFailure(), localMissing);
 			if (Option.isSome(missing)) return failed(missing.value);
 
 			// 3. The set the files in force describe.
@@ -469,6 +518,13 @@ export const resolveFolder = (
 			const demotedProject = changedFiles.some((verdict) => verdict.role === "project");
 			const fallback = projectFile(demotedProject);
 			if (demotedProject && Option.isNone(fallback)) return failedUnrecorded(error);
+			// A local override with no last good value, in a folder with no set in force, has nothing to retry without.
+			if (
+				!resolvedBefore &&
+				changedFiles.some((verdict) => verdict.role === "local" && Option.isNone(configFiles.lastGood(verdict.path)))
+			) {
+				return failedUnrecorded(error);
+			}
 			const secondReads = new Set<string>();
 			const second = yield* Effect.result(
 				attempt(fallback, localFile(changedFiles.some((verdict) => verdict.role === "local")), secondReads, candidates),
@@ -486,12 +542,11 @@ export const resolveFolder = (
 		const done = yield* Effect.result(body);
 		if (Result.isSuccess(done)) return { settled: Option.some(done.success), actions };
 		// 5. Not a rejection: a folder that was resolved stays as it was, one that was not fails with the error.
-		const stays = Option.isSome(prior.state) && prior.state.value._tag === "Resolved";
 		return {
-			settled: stays
+			settled: resolvedBefore
 				? Option.none()
 				: Option.some<SettledFolder>({
-						state: { _tag: "Failed", error: done.failure },
+						state: { _tag: "Failed", error: done.failure, site: siteOf(done.failure) },
 						record: recordNow(),
 						lastProject: prior.lastProject,
 					}),

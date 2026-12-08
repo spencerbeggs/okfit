@@ -40,6 +40,8 @@ export interface SetHarnessOptions {
 	readonly fixture?: SetFixture;
 	/** Runs on the copied fixture root before the server starts (arming a checkout, say). */
 	readonly prepare?: (root: string) => Effect.Effect<void>;
+	/** The logger `serve` runs under; defaults to none. A test capturing the server's log passes `captureLogs().layer`. */
+	readonly logger?: Layer.Layer<never>;
 }
 
 /** {@link makeSetHarnessWith} with the defaults. */
@@ -54,7 +56,7 @@ export const makeSetHarnessWith = (options: SetHarnessOptions = {}): Effect.Effe
 		yield* Effect.forkScoped(
 			serve(harness.transport, { delay: "10 millis" }).pipe(
 				Effect.provide(options.platform ?? testPlatform()),
-				Effect.provide(Logger.layer([])),
+				Effect.provide(options.logger ?? Logger.layer([])),
 			),
 		);
 		const folder = LspUri.fromPath(root, URI_OPTIONS);

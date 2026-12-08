@@ -7,13 +7,13 @@ import { Git } from "@effected/git";
 import { OkfitConfig } from "@okfit/core";
 import { GitHistory } from "@okfit/profiles";
 import { DateTime, Effect, Layer, Option } from "effect";
-import { BundleSession } from "../../src/session/BundleSession.js";
+import { make as makePinned } from "../../src/engine/Engine.js";
 import { run } from "../../src/validate/run.js";
 import { TestPlatform } from "../utils/platform.js";
 
 // #279 wiring: `run` raises resource-ignored / resource-untracked in a real
 // repository, `skipProvenance` and `skipUntracked` each suppress it, and the
-// language server's BundleSession never runs it. The lint itself is covered by
+// language server's engine (built with `untracked: false`) never runs it. The lint itself is covered by
 // untracked.test.ts; this suite proves it is actually connected.
 
 const platform = Layer.mergeAll(Git.layer, GitHistory.layerTest({})).pipe(Layer.provideMerge(TestPlatform));
@@ -103,18 +103,27 @@ describe("run — untracked resource lint wiring (issue #279)", () => {
 		).pipe(Effect.provide(platform)),
 	);
 
-	it.effect("BundleSession does not run it, even on a full revalidate", () =>
+	it.effect("an engine built with untracked: false does not run it, even on a full-tier step", () =>
 		withRepo((root) =>
 			Effect.gen(function* () {
-				const session = yield* BundleSession.make({ root, projectRoot: dirname(root), config, profile: Option.none() });
-				const result = yield* session.revalidate({ now, tier: "full" });
-				assert.deepStrictEqual(
-					[...result.changed.values()].flat().map((d) => d.code),
-					[],
-				);
-				// Positive control: the same repo does report through run().
-				const direct = yield* run({ root, projectRoot: dirname(root), config, profile: Option.none(), now });
-				assert.isAbove(direct.report.lint.length, 0);
+				const step = (untracked: boolean) =>
+					Effect.gen(function* () {
+						const engine = yield* makePinned({ untracked });
+						const outcome = yield* engine.dispatch({
+							changes: [
+								{ _tag: "BundlePinned", inputs: { root, projectRoot: dirname(root), config, profile: Option.none() } },
+							],
+							now,
+							tier: "full",
+							validate: [root],
+						});
+						const validated = outcome.bundles.get(root);
+						assert.strictEqual(validated?._tag, "Validated");
+						return validated?._tag === "Validated" ? [...validated.changed.values()].flat().map((d) => d.code) : [];
+					}).pipe(Effect.scoped);
+				assert.deepStrictEqual(yield* step(false), []);
+				// Positive control: the same repo reports through an engine that runs it.
+				assert.deepStrictEqual((yield* step(true)).sort(), ["resource-ignored", "resource-untracked"]);
 			}),
 		).pipe(Effect.provide(platform)),
 	);

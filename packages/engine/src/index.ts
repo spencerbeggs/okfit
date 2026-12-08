@@ -52,6 +52,22 @@ export { classifyLink, escapesBundle, escapesRoot } from "./confinement.js";
 export type { ContextResult, ContextRunOptions } from "./context/run.js";
 export { runContext } from "./context/run.js";
 export { FrontmatterEdits, UnsupportedFrontmatterError } from "./edits/FrontmatterEdits.js";
+export type { ConfigLocation, ConfigRole, Rejection, SourceState } from "./engine/configFiles.js";
+export type { Engine, EngineFolderServices, EngineOptions } from "./engine/Engine.js";
+export { makeEngine } from "./engine/Engine.js";
+export type {
+	BundleInputs,
+	BundleOutcome,
+	EngineBundle,
+	EngineChange,
+	EngineEvent,
+	EngineOutcome,
+	FailureSite,
+	FolderError,
+	FolderInput,
+	FolderState,
+} from "./engine/events.js";
+export { openDocuments, resolveFolderSet, runEntries } from "./engine/run.js";
 export {
 	BundleReadOnlyError,
 	ConfigMalformedError,
@@ -241,20 +257,10 @@ export {
 	verifyBatchEnvelope,
 	verifyEnvelope,
 } from "./render/verify.js";
-export type {
-	BundleSessionOptions,
-	BundleSessionServices,
-	BundleSessionShape,
-	RevalidateError,
-	RevalidateOptions,
-	RevalidateResult,
-	RevalidateTier,
-	WatchedFilesOutcome,
-} from "./session/BundleSession.js";
-export { BundleSession } from "./session/BundleSession.js";
 export { conceptFor } from "./session/concept.js";
 export type { DiagnosticsByFile } from "./session/diff.js";
 export { withFallbackRange } from "./session/range.js";
+export type { RevalidateError, RevalidateTier } from "./session/tier.js";
 export type {
 	SettleMode,
 	SettleNext,

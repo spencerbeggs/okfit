@@ -3,15 +3,15 @@ import { provideConfig } from "../../src/config/layer.js";
 import { resolveProjectConfig } from "../../src/config/resolve.js";
 import type { BundleSet } from "../../src/config/set.js";
 import { resolveBundleSet, selectBundles } from "../../src/config/set.js";
-import type { FolderServices } from "../../src/engine/Engine.js";
-import { makeForFolders } from "../../src/engine/Engine.js";
+import type { EngineFolderServices } from "../../src/engine/Engine.js";
+import { makeEngine } from "../../src/engine/Engine.js";
+import { resolveFolderSet, runEntries } from "../../src/engine/run.js";
 import { forDiagnostics } from "../../src/render/exit.js";
 import { JsonEnvelope } from "../../src/render/json.js";
 import { collectSet, setEnvelope } from "../../src/render/set.js";
 import type { SetRunResult } from "../../src/validate/runSet.js";
 import { runSet } from "../../src/validate/runSet.js";
-import { eventOf } from "./engine.js";
-import { added, folderAt } from "./folders.js";
+import { folderAt } from "./folders.js";
 import { commit, git, initRepo } from "./git.js";
 import { writeTree } from "./set.js";
 
@@ -67,7 +67,7 @@ const envelopeOf = (set: BundleSet, result: SetRunResult, options: ReportOptions
 export const referenceReport = (
 	projectRoot: string,
 	options: ReportOptions,
-): Effect.Effect<unknown, unknown, FolderServices> =>
+): Effect.Effect<unknown, unknown, EngineFolderServices> =>
 	Effect.gen(function* () {
 		const resolved = yield* resolveProjectConfig({
 			pathArg: Option.none(),
@@ -87,43 +87,29 @@ export const referenceReport = (
 	});
 
 /**
- * The same envelope built from the engine: `FolderAdded` for the project in one event, then `validate` of the roots of
- * the selected entries in a second, then `setRun` for those entries. `skipProvenance` is the `edit` tier; the engine runs
- * the git-backed lints (`untracked: true`) on the `full` tier, so `referenceReport` passes `runSet` no skip.
- *
- * @remarks
- * The roots are not known before the folder resolves, so the folder is added in its own event (nothing validated), the
- * selection is made over the resolved set, and the second event validates the selected roots. Both events run on the
- * run's tier: the set's own findings (`config-local-tracked`) are published by the event that resolves the folder, which
- * on the `full` tier asks git. A front end that adds a folder and validates in one dispatch gets the same by naming
- * the run's tier on it.
+ * The same envelope built from the engine through the recipe a front end calls: `resolveFolderSet` adds the project's
+ * folder, `selectBundles` picks the entries of the resolved set, and `runEntries` validates the present ones and reads the
+ * run. `skipProvenance` is the `edit` tier; the engine runs the git-backed lints (`untracked: true`) on the `full` tier,
+ * so `referenceReport` passes `runSet` no skip.
  */
 export const engineReport = (
 	projectRoot: string,
 	options: ReportOptions,
-): Effect.Effect<unknown, unknown, FolderServices> =>
+): Effect.Effect<unknown, unknown, EngineFolderServices> =>
 	Effect.scoped(
 		Effect.gen(function* () {
-			const engine = yield* makeForFolders({ untracked: true });
+			const engine = yield* makeEngine({ untracked: true });
 			const now = DateTime.makeUnsafe(options.now);
 			const tier = options.skipProvenance === true ? "edit" : "full";
-			yield* engine.dispatch({ ...eventOf([added(folderAt(projectRoot))], { tier, validate: "none" }), now });
-			const state = Option.getOrUndefined(yield* engine.folder(projectRoot));
-			if (state === undefined) return yield* Effect.die(new Error("the engine holds no state for the folder"));
-			if (state._tag === "Failed") return yield* Effect.fail(state.error);
-			const selected = yield* selectBundles(state.set, Option.fromNullishOr(options.bundle));
-			const outcome = yield* engine.dispatch({
-				...eventOf([], {
-					tier,
-					validate: selected.flatMap((entry) => (entry.state === "present" ? [entry.root] : [])),
-					...(options.target === undefined ? {} : { target: options.target }),
-				}),
+			const { set } = yield* resolveFolderSet(engine, folderAt(projectRoot), { now, tier });
+			const selected = yield* selectBundles(set, Option.fromNullishOr(options.bundle));
+			const result = yield* runEntries(engine, projectRoot, selected, {
 				now,
+				tier,
+				// exactOptionalPropertyTypes: omit the key rather than set it to undefined.
+				...(options.target === undefined ? {} : { target: options.target }),
 			});
-			for (const one of outcome.bundles.values()) if (one._tag === "Failed") return yield* Effect.fail(one.error);
-			const result = Option.getOrUndefined(yield* engine.setRun(projectRoot, selected));
-			if (result === undefined) return yield* Effect.die(new Error("the engine gave no run for the folder"));
-			return yield* envelopeOf(state.set, result, options);
+			return yield* envelopeOf(set, result, options);
 		}),
 	);
 
