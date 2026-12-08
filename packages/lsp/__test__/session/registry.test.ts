@@ -1,12 +1,12 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { assert, describe, it } from "@effect/vitest";
-import { DateTime, Effect, Logger, Option } from "effect";
+import { DateTime, Deferred, Effect, Fiber, Logger, Option, Scheduler } from "effect";
 import type { SessionHandle } from "../../src/session/registry.js";
 import { makeSessionRegistry } from "../../src/session/registry.js";
 import { addSetTables, copyFixtureProject, linkBundleOutOfCheckout } from "../utils/fixture.js";
 import { testPlatform } from "../utils/platform.js";
-import { validatedOf } from "../utils/windowEngine.js";
+import { gatedPlatform, validatedOf } from "../utils/windowEngine.js";
 
 interface CapturedLog {
 	readonly level: string;
@@ -400,4 +400,47 @@ describe("the checkout boundary", () => {
 			assert.include(logged, 'checkout "shared"');
 		}).pipe(Effect.scoped, Effect.provide(platform), Effect.provide(Logger.layer([capturingLogger])));
 	});
+});
+
+describe("a folder removed while its resolution runs", () => {
+	it.effect("leaves nothing behind: no set publish, no installed session and no folder in the window", () =>
+		Effect.gen(function* () {
+			const { root } = yield* copyFixtureProject();
+			const config = join(root, ".okfit.toml");
+			const gate = yield* gatedPlatform(config);
+			yield* Effect.gen(function* () {
+				const resolves: Array<string> = [];
+				const dropped: Array<string> = [];
+				const registry = yield* makeSessionRegistry({
+					delay: "10 millis",
+					maxWait: "10 seconds",
+					onRevalidate: () => Effect.void,
+					onDispose: () => Effect.void,
+					onResolve: (folder) => Effect.sync(() => void resolves.push(folder)),
+					onFolderDropped: (folder) => Effect.sync(() => void dropped.push(folder)),
+				});
+				yield* registry.setFolders([root]);
+				const resolving = yield* Effect.forkChild(
+					registry.sessionFor(join(root, "okf", "modules", "alpha.md"), { resolve: true }),
+					{ startImmediately: true },
+				);
+				yield* Deferred.await(gate.arrived);
+				// The folder goes while its resolution is held at the config read; the window removes it after that resolution.
+				const removing = yield* Effect.forkChild(registry.removeFolders([root]), { startImmediately: true });
+				yield* Effect.yieldNow;
+				assert.isUndefined(resolving.pollUnsafe(), "control: the resolution is still held");
+
+				yield* Deferred.succeed(gate.release, undefined);
+				yield* Fiber.join(resolving);
+				yield* Fiber.join(removing);
+
+				assert.deepStrictEqual(dropped, [root], "control: the folder was dropped");
+				assert.deepStrictEqual(resolves, [], "a resolution of a folder no longer held publishes nothing");
+				assert.strictEqual((yield* registry.sessions).length, 0);
+				// The window forgot the folder: a config event over the dropped folder's config resolves nothing.
+				yield* registry.configChanged([config]);
+				assert.deepStrictEqual(resolves, [], "the window still held the folder: a config event resolved it again");
+			}).pipe(Effect.provide(gate.platform), Effect.provideService(Scheduler.MaxOpsBeforeYield, 1));
+		}).pipe(Effect.scoped),
+	);
 });

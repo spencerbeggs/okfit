@@ -209,4 +209,35 @@ describe("SessionRegistry over a bundle set", () => {
 				}).pipe(Effect.scoped, Effect.provide(platform)),
 		);
 	}
+
+	it.effect(
+		"the reference context is read from any folder of the root that resolved, not only the one that installed it",
+		() =>
+			Effect.gen(function* () {
+				const phantom = { name: "phantom", repo: "acme/phantom", path: "", local: Option.none(), missing: false };
+				const own = entryAt("/p/okf", { references: new Map([["phantom", phantom]]) });
+				const set = resolved(setOf([own], "okf"));
+				const answers = new Map<string, SetResolution>([
+					["/p", set],
+					["/p/okf", set],
+				]);
+				const { registry } = yield* makeRegistry(answers);
+				yield* registry.setFolders(["/p", "/p/okf"]);
+				// The inner folder installs the handle; the outer one then joins the same root.
+				yield* registry.warm("/p/okf");
+				yield* registry.warm("/p");
+				const handle = Option.getOrThrow(yield* registry.sessionFor("/p/okf/a.md"));
+				assert.strictEqual(handle.folder, "/p/okf");
+				const before = yield* registry.referenceContext(handle);
+				assert.isTrue(Option.isSome(before), "control: the folder that installed the handle gives the context");
+
+				// The installing folder stops resolving; the outer one still serves the root.
+				answers.set("/p/okf", { _tag: "Failed", message: "gone", configPath: Option.none(), range: Option.none() });
+				yield* registry.warm("/p/okf");
+				assert.strictEqual((yield* registry.sessions).length, 1, "control: the root is still served");
+				const after = yield* registry.referenceContext(handle);
+				assert.isTrue(Option.isSome(after));
+				assert.isTrue(Option.getOrThrow(after).references.has("phantom"));
+			}).pipe(Effect.scoped, Effect.provide(platform)),
+	);
 });

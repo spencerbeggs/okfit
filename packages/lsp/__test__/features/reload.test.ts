@@ -1,4 +1,4 @@
-import { readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { assert, describe, it } from "@effect/vitest";
@@ -15,6 +15,7 @@ import { makeBlockingTransport, makeRecordingTransport } from "../utils/fakeTran
 import { copyFixtureProject } from "../utils/fixture.js";
 import type { Published } from "../utils/harness.js";
 import { notify } from "../utils/harness.js";
+import { captureLogs, chainFailures } from "../utils/logs.js";
 import { testPlatform } from "../utils/platform.js";
 import { makeSetHarness } from "../utils/setHarness.js";
 import { NOW, validatedOf } from "../utils/windowEngine.js";
@@ -33,6 +34,20 @@ import { NOW, validatedOf } from "../utils/windowEngine.js";
  */
 
 const platform = testPlatform();
+
+const logs = captureLogs();
+
+/**
+ * Runs a test with the log captured and fails it when the revalidate chain logged a failure: a publisher that dies
+ * inside a scheduled revalidate is swallowed by the chain's fiber, so a test that only reads the notifications would
+ * pass over it.
+ */
+const guarded = <A, E>(test: Effect.Effect<A, E>): Effect.Effect<A, E> =>
+	Effect.sync(() => logs.lines.splice(0)).pipe(
+		Effect.andThen(test),
+		Effect.provide(logs.layer),
+		Effect.tap(() => Effect.sync(() => assert.deepStrictEqual(chainFailures(logs.lines), []))),
+	);
 
 /** The "old" config for test (a) and (b): status_missing "warn" instead of the base fixture's "off". */
 const OLD_CONFIG_VARIANT_PATH = fileURLToPath(new URL("../fixtures/config-variant.okfit.toml", import.meta.url));
@@ -175,7 +190,7 @@ describe("config reload and dropped-session cleanup", () => {
 			assert.strictEqual(new Set(afterSwap.map((p) => p.uri)).size, afterSwap.length);
 			assert.strictEqual(notifications.length, afterSwap.length);
 			assert.isFalse(afterSwap.some((p) => p.uri === gammaUri));
-		}).pipe(Effect.scoped, Effect.provide(platform)),
+		}).pipe(Effect.scoped, Effect.provide(platform), guarded),
 	);
 
 	it.effect(
@@ -217,7 +232,7 @@ describe("config reload and dropped-session cleanup", () => {
 				);
 				const validated = validatedOf(yield* handle.session.revalidate({ now: NOW, tier: "edit" }));
 				assert.isTrue((validated.current.get("modules/alpha.md") ?? []).some((d) => d.code === "broken-links"));
-			}).pipe(Effect.scoped, Effect.provide(platform)),
+			}).pipe(Effect.scoped, Effect.provide(platform), guarded),
 	);
 
 	it.effect(
@@ -255,7 +270,7 @@ describe("config reload and dropped-session cleanup", () => {
 				yield* registry.removeFolders([root]);
 				// Only alpha, still remembered non-empty, is cleared by the removal.
 				assert.deepStrictEqual(published(notifications), [{ uri: alphaUri, diagnostics: [] }]);
-			}).pipe(Effect.scoped, Effect.provide(platform)),
+			}).pipe(Effect.scoped, Effect.provide(platform), guarded),
 	);
 
 	// (d)
@@ -300,7 +315,7 @@ describe("config reload and dropped-session cleanup", () => {
 				// Fixing the file clears the diagnostic on it once, and no document diagnostic is touched.
 				assert.deepStrictEqual(published(notifications), [{ uri: configUri, diagnostics: [] }]);
 				assert.strictEqual(notifications.length, 1);
-			}).pipe(Effect.scoped, Effect.provide(platform)),
+			}).pipe(Effect.scoped, Effect.provide(platform), guarded),
 	);
 
 	it.effect(
@@ -350,7 +365,7 @@ describe("config reload and dropped-session cleanup", () => {
 				yield* TestClock.adjust("20 millis");
 				yield* handle.scheduler.settle;
 				assert.deepStrictEqual(published(notifications), [{ uri: configUri, diagnostics: [] }]);
-			}).pipe(Effect.scoped, Effect.provide(platform)),
+			}).pipe(Effect.scoped, Effect.provide(platform), guarded),
 	);
 
 	it.effect("a syntax error that moves moves the diagnostic", () =>
@@ -386,7 +401,7 @@ describe("config reload and dropped-session cleanup", () => {
 			assert.strictEqual(second.length, 1);
 			assert.strictEqual(second[0]?.diagnostics.length, 1);
 			assert.isAbove(second[0]?.diagnostics[0]?.range?.start.line ?? 0, firstLine ?? 0);
-		}).pipe(Effect.scoped, Effect.provide(platform)),
+		}).pipe(Effect.scoped, Effect.provide(platform), guarded),
 	);
 
 	it.effect("never good, fixed, broken again", () =>
@@ -433,7 +448,45 @@ describe("config reload and dropped-session cleanup", () => {
 				published(notifications).map((p) => [p.uri, p.diagnostics.map((d) => d.code)]),
 				[[configUri, ["config-invalid"]]],
 			);
-		}).pipe(Effect.scoped, Effect.provide(platform)),
+		}).pipe(Effect.scoped, Effect.provide(platform), guarded),
+	);
+
+	it.effect("a never-good folder whose set cannot exist publishes one config-invalid on its config file", () =>
+		Effect.gen(function* () {
+			const { registry, feature, notifications, alphaPath, configPath } = yield* setup(undefined, (root) =>
+				Effect.promise(async () => {
+					await mkdir(join(root, "other"));
+					await writeFile(join(root, "other", "okfit.toml"), '[bundle]\npath = "."\nprofile = "none"\n', "utf8");
+					await writeFile(join(root, "other", "index.md"), "# Other\n", "utf8");
+					await writeFile(
+						join(root, ".okfit.toml"),
+						'[bundle]\npath = "okf"\nname = "dup"\n\n[bundles.dup]\npath = "other"\n',
+						"utf8",
+					);
+				}),
+			);
+			const configUri = LspUri.fromPath(configPath, URI_OPTIONS);
+			yield* feature.onDocumentEvent({
+				kind: "open",
+				path: alphaPath,
+				text: yield* Effect.promise(() => readFile(alphaPath, "utf8")),
+				version: 1,
+			});
+			yield* TestClock.adjust("20 millis");
+			assert.isTrue(Option.isNone(yield* registry.sessionFor(alphaPath)));
+			assert.deepStrictEqual(
+				published(notifications).map((p) => [p.uri, p.diagnostics.map((d) => d.code)]),
+				[[configUri, ["config-invalid"]]],
+			);
+			// Opened again, nothing new is said: the finding stays and is not republished.
+			yield* feature.onDocumentEvent({
+				kind: "open",
+				path: alphaPath,
+				text: yield* Effect.promise(() => readFile(alphaPath, "utf8")),
+				version: 2,
+			});
+			assert.strictEqual(published(notifications).length, 1);
+		}).pipe(Effect.scoped, Effect.provide(platform), guarded),
 	);
 
 	it.effect("(e) a watched non-config file change still schedules full and publishes (positive control)", () =>
@@ -456,7 +509,7 @@ describe("config reload and dropped-session cleanup", () => {
 					(p) => p.uri === alphaUri && p.diagnostics.some((d) => d.code === "broken-links"),
 				),
 			);
-		}).pipe(Effect.scoped, Effect.provide(platform)),
+		}).pipe(Effect.scoped, Effect.provide(platform), guarded),
 	);
 
 	it.effect(
@@ -523,7 +576,7 @@ describe("config reload and dropped-session cleanup", () => {
 				// point -- aborting the send after `remember` had already deleted alphaUri from the remembered
 				// set: this assertion would then see zero publishes for alphaUri, not one.
 				assert.deepStrictEqual(published(notifications), [{ uri: alphaUri, diagnostics: [] }]);
-			}).pipe(Effect.scoped, Effect.provide(platform)),
+			}).pipe(Effect.scoped, Effect.provide(platform), guarded),
 	);
 
 	it.effect(
@@ -560,8 +613,62 @@ describe("config reload and dropped-session cleanup", () => {
 				yield* publisher.publish(handle, "full");
 
 				assert.deepStrictEqual(published(notifications), [{ uri: alphaUri, diagnostics: [] }]);
-			}).pipe(Effect.scoped, Effect.provide(platform)),
+			}).pipe(Effect.scoped, Effect.provide(platform), guarded),
 	);
+	it.effect(
+		"(f2) an interrupt landing while a root is cleared still sends every remembered URI its [] (discriminating: sends that can be interrupted drop the URIs after the one in flight)",
+		() =>
+			Effect.gen(function* () {
+				const { root } = yield* copyFixtureProject({ okfVersion: "0.3" });
+				const configPath = join(root, ".okfit.toml");
+				yield* Effect.promise(async () =>
+					writeFile(configPath, await readFile(OLD_CONFIG_VARIANT_PATH, "utf8"), "utf8"),
+				);
+				const alphaPath = join(root, "okf", "modules", "alpha.md");
+				const betaPath = join(root, "okf", "modules", "beta.md");
+				const alphaUri = LspUri.fromPath(alphaPath, URI_OPTIONS);
+				const betaUri = LspUri.fromPath(betaPath, URI_OPTIONS);
+				const armed = yield* Ref.make(false);
+				const started = yield* Deferred.make<void>();
+				const gate = yield* Deferred.make<void>();
+				const { transport, notifications } = makeBlockingTransport(alphaUri, armed, started, gate);
+				const publisher = yield* makeRevalidatePublisher(transport, yield* makeDocumentMemory());
+				const registry = yield* makeSessionRegistry({
+					delay: "10 millis",
+					maxWait: "10 seconds",
+					onRevalidate: publisher.publish,
+					onDispose: () => Effect.void,
+				});
+				yield* registry.setFolders([root]);
+				const handle = Option.getOrThrow(yield* registry.sessionFor(alphaPath));
+				yield* publisher.publish(handle, "full");
+				// Control: more than one file carries a finding, so more than one URI is remembered non-empty.
+				const withFindings = [
+					...new Set(
+						published(notifications)
+							.filter((p) => p.diagnostics.length > 0)
+							.map((p) => p.uri),
+					),
+				].sort();
+				assert.isAbove(withFindings.length, 1);
+				assert.includeMembers(withFindings, [alphaUri, betaUri]);
+
+				notifications.length = 0;
+				yield* Ref.set(armed, true);
+				const clearing = yield* Effect.forkChild(publisher.clear(handle.bundleRoot));
+				yield* Deferred.await(started);
+				const interrupting = yield* Effect.forkChild(Fiber.interrupt(clearing), { startImmediately: true });
+				yield* Deferred.succeed(gate, undefined);
+				yield* Fiber.join(interrupting);
+
+				const cleared = published(notifications)
+					.filter((p) => p.diagnostics.length === 0)
+					.map((p) => p.uri)
+					.sort();
+				assert.deepStrictEqual(cleared, withFindings);
+			}).pipe(Effect.scoped, Effect.provide(platform), guarded),
+	);
+
 	it.effect(
 		"(h) two folders sharing one bundle root: removing the outer folder clears nothing and a later edit still publishes; removing the last folder clears it (control)",
 		() =>
@@ -602,7 +709,7 @@ describe("config reload and dropped-session cleanup", () => {
 				notifications.length = 0;
 				yield* registry.removeFolders([join(root, "okf")]);
 				assert.deepStrictEqual(published(notifications), [{ uri: alphaUri, diagnostics: [] }]);
-			}).pipe(Effect.scoped, Effect.provide(platform)),
+			}).pipe(Effect.scoped, Effect.provide(platform), guarded),
 	);
 
 	it.effect(
@@ -661,7 +768,7 @@ describe("config reload and dropped-session cleanup", () => {
 					afterSwap.filter((p) => p.uri === betaUri),
 					[{ uri: betaUri, diagnostics: [] }],
 				);
-			}).pipe(Effect.scoped, Effect.provide(platform)),
+			}).pipe(Effect.scoped, Effect.provide(platform), guarded),
 	);
 
 	it.effect(
@@ -698,7 +805,7 @@ describe("config reload and dropped-session cleanup", () => {
 					),
 				);
 				assert.isFalse(published(notifications).some((p) => p.diagnostics.length === 0));
-			}).pipe(Effect.scoped, Effect.provide(platform)),
+			}).pipe(Effect.scoped, Effect.provide(platform), guarded),
 	);
 });
 

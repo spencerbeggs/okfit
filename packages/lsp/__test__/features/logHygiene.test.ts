@@ -67,4 +67,41 @@ describe("log lines that carry a mounted repository's text", () => {
 			for (const line of warnings) assert.isTrue(isPlainLine(line.text, CAP + 200), line.text.slice(0, 80));
 		}).pipe(Effect.scoped, Effect.provide(testPlatform()), Effect.provide(logs.layer));
 	});
+
+	it.effect(
+		"an unplaced set finding is warned about once per folder and message, and again when it changes or returns",
+		() => {
+			const logs = captureLogs();
+			return Effect.gen(function* () {
+				const { transport } = makeRecordingTransport();
+				const publisher = yield* makeRevalidatePublisher(transport, yield* makeDocumentMemory());
+				const unplaced = (message: string): SetResolution => ({
+					_tag: "Resolved",
+					set: {
+						...setOf([entryAt("/p/okf")]),
+						issues: [Diagnostic.make({ file: "", code: "bundle-config-invalid", severity: "error", message })],
+						sources: [],
+					},
+				});
+				const clean: SetResolution = { _tag: "Resolved", set: setOf([entryAt("/p/okf")]) };
+				const warned = () => logs.lines.filter((line) => line.level === "Warn").length;
+
+				yield* publisher.publishSet("/p", unplaced("first"));
+				assert.strictEqual(warned(), 1, "control: the first finding is warned about");
+				yield* publisher.publishSet("/p", unplaced("first"));
+				yield* publisher.publishSet("/p", unplaced("first"));
+				assert.strictEqual(warned(), 1, "the same finding again is not");
+				yield* publisher.publishSet("/other", unplaced("first"));
+				assert.strictEqual(warned(), 2, "another folder has its own memory");
+				yield* publisher.publishSet("/p", unplaced("second"));
+				assert.strictEqual(warned(), 3, "a changed message is warned about");
+				yield* publisher.publishSet("/p", clean);
+				yield* publisher.publishSet("/p", unplaced("second"));
+				assert.strictEqual(warned(), 4, "a finding that returns after a clean resolution is warned about again");
+				yield* publisher.clearSet("/p");
+				yield* publisher.publishSet("/p", unplaced("second"));
+				assert.strictEqual(warned(), 5, "a cleared folder forgets what it warned about");
+			}).pipe(Effect.scoped, Effect.provide(testPlatform()), Effect.provide(logs.layer));
+		},
+	);
 });

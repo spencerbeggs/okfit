@@ -29,8 +29,8 @@ export const UNPLACED = "";
  * that file (resolved against the set's project root) is under `folder`, otherwise on the consumer's config file (the
  * project source of the set, or the `configPath` a failure names). A rejection of `rejections` belongs to the folder
  * when its file is under `folder` or is a source or an entry's config file of the set; it goes on its own file when that
- * is under `folder` and on the consumer's config otherwise, keeping the range the engine gave it. Every message is one
- * plain line, capped.
+ * is under `folder`, keeping the range the engine gave it, and otherwise on the consumer's config, at the file start
+ * unless the rejected file is that config (the range belongs to the rejected file's text). Every message is one plain line, capped.
  *
  * @internal
  */
@@ -85,7 +85,15 @@ export const setReportFor = (
 	for (const rejection of rejections) {
 		const under = isUnder(folder, rejection.file);
 		if (!under && !configFiles.has(rejection.file)) continue;
-		place(under ? rejection.file : consumerConfig, rejection);
+		const target = under ? rejection.file : consumerConfig;
+		if (target === rejection.file) {
+			place(target, rejection);
+		} else {
+			// The range is a position in the rejected file's text, not the target's: like any other finding placed on the
+			// consumer's config, it takes the file start.
+			const { range: _elsewhere, ...unranged } = rejection;
+			place(target, unranged);
+		}
 	}
 	return report;
 };

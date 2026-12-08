@@ -5,6 +5,7 @@ import { assert, describe, it } from "@effect/vitest";
 import { Effect } from "effect";
 import { armCheckout, git, makeMarkerDir, ranIn, runPlainGit, scratchGitEnv } from "../utils/armedCheckout.js";
 import type { Published } from "../utils/harness.js";
+import { captureLogs, chainFailures } from "../utils/logs.js";
 import { testPlatformWithRealGit } from "../utils/platform.js";
 import { makeSetHarnessWith } from "../utils/setHarness.js";
 
@@ -80,12 +81,14 @@ describe("a refused checkout in the language server", () => {
 
 	it.live(
 		"a refused checkout clears the bundle's other files and publishes the refusal on its index",
-		() =>
-			Effect.gen(function* () {
+		() => {
+			const logs = captureLogs();
+			return Effect.gen(function* () {
 				yield* scratchGitEnv;
 				const markers = makeMarkerDir();
 				const h = yield* makeSetHarnessWith({
 					platform: testPlatformWithRealGit(),
+					logger: logs.layer,
 					prepare: (root) =>
 						Effect.sync(() => {
 							writeFileSync(join(root, "mounts", "knowledge", "infra", "decisions", "dangling.md"), DANGLING);
@@ -111,7 +114,10 @@ describe("a refused checkout in the language server", () => {
 				assert.isAtLeast(cleared, 0, "the dangling file's finding was cleared");
 				assert.isBelow(cleared, seen.length - 1);
 				assert.deepStrictEqual(ranIn(markers), []);
-			}).pipe(Effect.scoped),
+				// The revalidates above ran to the end: none of their chains died.
+				assert.deepStrictEqual(chainFailures(logs.lines), []);
+			}).pipe(Effect.scoped);
+		},
 		60_000,
 	);
 });

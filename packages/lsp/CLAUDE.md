@@ -153,9 +153,12 @@ src/
                        transition is one synchronous Ref.modify: resolution,
                        `Scope.close` and `onDispose` run outside it, and a
                        replacement is swapped in before the old entry is
-                       disposed. The registry's finalizer drops its folders
-                       without waiting on the window, so a stuck folder
-                       operation never holds the shutdown
+                       disposed. A resolution that ends for a folder the
+                       registry no longer holds records nothing, installs
+                       nothing and takes the folder out of the window again.
+                       The window's scope waits on no fiber; the server's queue
+                       fiber and a concept or command request each finish one
+                       in-flight folder resolution before they stop
   features/
     documentSync.ts -- DocumentEvent, registerDocumentSync: the four
                        textDocument/did* notifications as events on

@@ -1,7 +1,8 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { assert, describe, it } from "@effect/vitest";
-import { Diagnostic } from "@okfit/core";
+import { Diagnostic, DiagnosticRange } from "@okfit/core";
+import type { RenderedDiagnostic } from "@okfit/engine";
 import { Effect, Option, Path } from "effect";
 import { setReportFor } from "../../src/features/setReport.js";
 import type { SetResolution } from "../../src/session/registry.js";
@@ -72,6 +73,43 @@ describe("setReportFor", () => {
 			assert.strictEqual(only?.code, "config-invalid");
 			assert.strictEqual(only?.severity, "error");
 		}).pipe(Effect.provide(Path.layer)),
+	);
+
+	it.effect(
+		"puts a rejection of a file outside the folder at the start of the consumer's config, not at its own range",
+		() =>
+			Effect.gen(function* () {
+				const path = yield* Path.Path;
+				const rejection = (file: string): RenderedDiagnostic => ({
+					source: "core.lint",
+					file,
+					code: "config-invalid",
+					severity: "error",
+					message: "not valid TOML",
+					range: DiagnosticRange.fromOffset("[a]\nb = 1\n[c\n", 10, 2),
+				});
+				const outside = "/elsewhere/okfit.toml";
+				const inside = "/p/mounts/broken/okfit.toml";
+				const base = resolved([]);
+				assert.strictEqual(base._tag, "Resolved");
+				// The outside file is a source of the set (a user-tier config), so the folder owns its rejection.
+				const withOutsideSource: SetResolution =
+					base._tag === "Resolved"
+						? {
+								_tag: "Resolved",
+								set: { ...base.set, sources: [...base.set.sources, { path: outside, tier: "user" }] },
+							}
+						: base;
+				const report = setReportFor("/p", withOutsideSource, path, [rejection(outside), rejection(inside)]);
+
+				const [moved] = report.get("/p/.config/okfit.toml") ?? [];
+				assert.strictEqual(moved?.code, "config-invalid");
+				assert.strictEqual(moved?.message, "not valid TOML");
+				assert.isUndefined(moved?.range, "the range is the other file's: the consumer's config gets the file start");
+				// Positive control: a rejection under the folder keeps the engine's range on its own file.
+				const [own] = report.get(inside) ?? [];
+				assert.strictEqual(own?.range?.line, 2);
+			}).pipe(Effect.provide(Path.layer)),
 	);
 
 	it.effect("cleans a message to one plain line without bidi controls", () =>

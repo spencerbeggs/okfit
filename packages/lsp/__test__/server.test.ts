@@ -1,6 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
 import { Effect, Fiber } from "effect";
 import { makeServeHarness, notify, request } from "./utils/harness.js";
+import { captureLogs, chainFailures } from "./utils/logs.js";
 
 const BROKEN = (text: string) => text.replace("See [Beta](beta.md).", "See [Gamma](gamma.md).");
 const readFixture = (root: string, relative: string) =>
@@ -298,9 +299,10 @@ describe("serve", () => {
 			}).pipe(Effect.scoped),
 	);
 
-	it.live("okfit/bundleChanged reports a config change as revalidated, never dropped", () =>
-		Effect.gen(function* () {
-			const h = yield* makeServeHarness();
+	it.live("okfit/bundleChanged reports a config change as revalidated, never dropped", () => {
+		const logs = captureLogs();
+		return Effect.gen(function* () {
+			const h = yield* makeServeHarness({ logger: logs.layer });
 			yield* h.initialize;
 			const text = yield* readFixture(h.root, "okf/modules/alpha.md");
 			yield* h.open("okf/modules/alpha.md", BROKEN(text));
@@ -332,8 +334,10 @@ describe("serve", () => {
 				"5 seconds",
 			);
 			assert.deepStrictEqual(removed.params, { rootUri: h.uriOf("okf"), reason: "dropped" });
-		}).pipe(Effect.scoped),
-	);
+			// The revalidates above ran to the end: none of their chains died.
+			assert.deepStrictEqual(chainFailures(logs.lines), []);
+		}).pipe(Effect.scoped);
+	});
 
 	it.live("publishes generated-at-future for a concept stamped far in the future (#471)", () =>
 		Effect.gen(function* () {

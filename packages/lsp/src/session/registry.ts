@@ -436,9 +436,21 @@ export const makeSessionRegistry = (
 				? options.resolveSet(folder)
 				: Effect.map(window.resolve(folder), ({ state: resolved }) => resolutionOf(resolved));
 
-		/** What a resolution leaves behind: the log line of a failure, the failed mark, the set and the set report. */
+		/** Whether the registry still holds `folder`: one removed while its resolution ran leaves and installs nothing. */
+		const stillHeld = (folder: string): Effect.Effect<boolean> =>
+			Effect.map(Ref.get(state), (current) => current.folders.has(folder));
+
+		/**
+		 * What a resolution leaves behind: the log line of a failure, the failed mark, the set and the set report. A folder the
+		 * registry no longer holds (removed while its resolution ran) leaves nothing behind, and is taken out of the window
+		 * again, since that resolution may have put it back after the removal.
+		 */
 		const record = (folder: string, resolution: SetResolution): Effect.Effect<void> =>
 			Effect.gen(function* () {
+				if (!(yield* stillHeld(folder))) {
+					yield* window.remove(folder);
+					return;
+				}
 				if (resolution._tag === "Resolved") {
 					yield* forgetLogged(folder);
 				} else {
@@ -607,6 +619,7 @@ export const makeSessionRegistry = (
 				if (primary === undefined)
 					return { handle: Option.none(), choice: undefined, resolution: undefined, changed: [] };
 				const resolution = yield* resolveFolder(primary);
+				if (!(yield* stillHeld(primary))) return { handle: Option.none(), choice: undefined, resolution, changed: [] };
 				const changed = [...(yield* reconcile(primary, resolution))];
 				if (resolution._tag === "Failed") return { handle: Option.none(), choice: undefined, resolution, changed };
 				const choice = bundleForPath(resolution.set, path, pathService);
@@ -617,6 +630,7 @@ export const makeSessionRegistry = (
 				// session keeps the narrowest access any of them sees.
 				for (const other of others) {
 					const otherResolution = yield* resolveFolder(other);
+					if (!(yield* stillHeld(other))) continue;
 					changed.push(...(yield* reconcile(other, otherResolution)));
 					if (otherResolution._tag !== "Resolved") continue;
 					const otherChoice = bundleForPath(otherResolution.set, path, pathService);
@@ -681,6 +695,7 @@ export const makeSessionRegistry = (
 			Effect.gen(function* () {
 				const wasFailed = (yield* Ref.get(failedFolders)).has(folder);
 				const resolution = yield* resolveFolder(folder);
+				if (!(yield* stillHeld(folder))) return { resolution, changed: [] };
 				const changed = [...(yield* reconcile(folder, resolution))];
 				changed.push(...(yield* recover(folder, resolution, wasFailed)));
 				return { resolution, changed };
@@ -753,17 +768,23 @@ export const makeSessionRegistry = (
 		const warm = (folder: string): Effect.Effect<ReadonlyArray<SessionHandle>> =>
 			Effect.gen(function* () {
 				const resolution = yield* resolveFolder(folder);
+				if (!(yield* stillHeld(folder))) return [];
 				yield* reconcile(folder, resolution);
 				return resolution._tag === "Failed" ? [] : yield* warmSet(folder, resolution.set);
 			});
 
 		const referenceContext: SessionRegistryShape["referenceContext"] = (handle) =>
 			Effect.gen(function* () {
-				const resolution = (yield* Ref.get(resolutions)).get(handle.folder);
+				const live = (yield* Ref.get(state)).roots;
+				const held = yield* Ref.get(resolutions);
+				// The folder that installed the handle may have stopped resolving while another folder still serves the root:
+				// its own set first, then that of any other folder of the root.
+				const resolution = [handle.folder, ...(live.get(handle.bundleRoot)?.folders.keys() ?? [])]
+					.map((folder) => held.get(folder))
+					.find((candidate) => candidate?._tag === "Resolved");
 				if (resolution === undefined || resolution._tag !== "Resolved") return Option.none();
 				const entry = resolution.set.bundles.find((candidate) => candidate.root === handle.bundleRoot);
 				if (entry === undefined || entry.references.size === 0) return Option.none();
-				const live = (yield* Ref.get(state)).roots;
 				const loaded = new Map<string, { readonly name: string; readonly bundle: LoadedBundle }>();
 				for (const member of resolution.set.bundles) {
 					if (member.state !== "present") continue;

@@ -14,7 +14,7 @@ import { DateTime, Effect, Fiber, FileSystem, Option, Path } from "effect";
 import { bomAt, toBufferRange } from "../convert/bom.js";
 import { sourceTextOf, toLspDiagnostic } from "../convert/diagnostic.js";
 import { URI_OPTIONS } from "../convert/platform.js";
-import { warn } from "../internal/logLine.js";
+import { logLine, warn } from "../internal/logLine.js";
 import { isUnder, respellUnder } from "../internal/paths.js";
 import type { LspTransportShape } from "../protocol/LspTransport.js";
 import type { LspDiagnostic } from "../protocol/types.js";
@@ -250,8 +250,9 @@ export const makeRevalidatePublisher = (
 			});
 
 		/**
-		 * Publishes `[]` for every URI `root` last published non-empty but `keep`, and forgets them; `keep` stays remembered
-		 * as it is, for the caller to send over.
+		 * Publishes `[]` for every URI `root` last published non-empty but `keep`, and forgets every URI of the root,
+		 * `keep` included: the caller sends `keep`'s own set next, and that send remembers it again. The sends are
+		 * uninterruptible like `sendDiagnostics`, since what is forgotten here is already gone when they begin.
 		 */
 		const retire = (root: string, keep?: string): Effect.Effect<void> => {
 			const uris = [...(remembered.get(root) ?? [])].filter((uri) => uri !== keep);
@@ -262,10 +263,12 @@ export const makeRevalidatePublisher = (
 				const target = LspUri.toPath(uri, URI_OPTIONS);
 				if (Option.isSome(target) && isUnder(root, target.value)) sentWithBom.delete(uri);
 			}
-			return Effect.forEach(
-				uris,
-				(uri) => transport.sendNotification("textDocument/publishDiagnostics", { uri, diagnostics: [] }),
-				{ discard: true },
+			return Effect.uninterruptible(
+				Effect.forEach(
+					uris,
+					(uri) => transport.sendNotification("textDocument/publishDiagnostics", { uri, diagnostics: [] }),
+					{ discard: true },
+				),
 			);
 		};
 
@@ -278,6 +281,8 @@ export const makeRevalidatePublisher = (
 		// on is sent once, with each distinct finding once, and cleared only when no folder reports on it).
 		const setFindings = new Map<string, Map<string, ReadonlyArray<LspDiagnostic>>>();
 		const setSent = new Map<string, string>();
+		/** The last unplaced-finding warning logged per folder, so the same one is not logged again. */
+		const unplacedLogged = new Map<string, string>();
 
 		/** Sends the URIs whose merged findings differ from what was last sent, then remembers what was sent. */
 		const syncSetUris = (uris: Iterable<string>): Effect.Effect<void> => {
@@ -321,10 +326,17 @@ export const makeRevalidatePublisher = (
 			Effect.gen(function* () {
 				const report = setReportFor(folder, resolution, path, rejections);
 				const unplaced = report.get(UNPLACED);
-				if (unplaced !== undefined) {
-					yield* warn(
+				if (unplaced === undefined) {
+					unplacedLogged.delete(folder);
+				} else {
+					// Warned about once per folder and message: a resolution repeats on every open, save and watched event.
+					const line = logLine(
 						`okfit-lsp: ${unplaced.length} finding(s) of the bundle set for ${folder} name no file to publish on: ${unplaced.map((finding) => finding.message).join("; ")}`,
 					);
+					if (unplacedLogged.get(folder) !== line) {
+						unplacedLogged.set(folder, line);
+						yield* Effect.logWarning(line);
+					}
 				}
 				const before = setFindings.get(folder);
 				const after = new Map<string, ReadonlyArray<LspDiagnostic>>();
@@ -343,6 +355,7 @@ export const makeRevalidatePublisher = (
 		const clearSet = (folder: string): Effect.Effect<void> => {
 			const before = setFindings.get(folder);
 			setFindings.delete(folder);
+			unplacedLogged.delete(folder);
 			return before === undefined ? Effect.void : syncSetUris(before.keys());
 		};
 
