@@ -1,5 +1,11 @@
 # Log
 
+## 2026-12-09
+
+* Updated Engine
+* Updated LSP
+* Updated Telemetry export at the three entry points
+
 ## 2026-12-08
 
 * Updated CLI

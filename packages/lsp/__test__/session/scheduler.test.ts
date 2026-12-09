@@ -1,4 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
+import { SpanCapture } from "@effected/plugin/testing";
 import type { RevalidateTier } from "@okfit/engine";
 import type { Duration } from "effect";
 import { Deferred, Effect, Exit, Fiber, Ref } from "effect";
@@ -275,5 +276,29 @@ describe("makeScheduler", () => {
 			yield* scheduler.settle;
 			assert.deepStrictEqual(yield* Ref.get(runs), ["edit", "full"]);
 		}).pipe(Effect.scoped),
+	);
+
+	// A fiber forked with `forkIn` starts with the forking fiber's span as its parent: scheduled from inside a message's
+	// span, the chain would be that span's child. A debounce coalesces several messages, so it is a root. The `Caller`
+	// span is the control: `Run`'s only parent would be it.
+	it.effect("the chain's spans are roots, whichever span scheduled it", () =>
+		Effect.gen(function* () {
+			const { spans } = yield* SpanCapture.run(
+				Effect.gen(function* () {
+					const scheduler = yield* makeScheduler({
+						delay: "150 millis",
+						maxWait: "10 seconds",
+						run: (tier) => Effect.void.pipe(Effect.withSpan(`Run.${tier}`)),
+					});
+					yield* scheduler.schedule("edit").pipe(Effect.withSpan("Caller"));
+					yield* TestClock.adjust("150 millis");
+					yield* scheduler.settle;
+				}).pipe(Effect.scoped),
+			);
+			const run = spans.find((span) => span.name === "Run.edit");
+			if (run === undefined) return assert.fail("the chain never ran");
+			assert.deepStrictEqual(SpanCapture.ancestorNames(spans, run), []);
+			assert.isTrue(spans.some((span) => span.name === "Caller"));
+		}),
 	);
 });

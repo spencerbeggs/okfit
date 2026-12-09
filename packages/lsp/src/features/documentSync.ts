@@ -27,6 +27,19 @@ export type DocumentEvent =
 	| { readonly kind: "save"; readonly path: string }
 	| { readonly kind: "close"; readonly path: string };
 
+/**
+ * The notification method each {@link DocumentEvent} kind comes from. The one spelling of the four methods: the
+ * handlers below are registered under them and `serve` names its notification span by them.
+ *
+ * @internal
+ */
+export const DOCUMENT_EVENT_METHOD = {
+	open: "textDocument/didOpen",
+	change: "textDocument/didChange",
+	save: "textDocument/didSave",
+	close: "textDocument/didClose",
+} as const;
+
 /** `onEvent(make(path))` for a `file:` URI; nothing for any other scheme or a malformed URI. */
 const forPath = (
 	uri: string,
@@ -47,7 +60,7 @@ export const registerDocumentSync = (
 	onEvent: (event: DocumentEvent) => Effect.Effect<void>,
 ): Effect.Effect<void> =>
 	Effect.gen(function* () {
-		yield* transport.onNotification<DidOpenTextDocumentParams>("textDocument/didOpen", ({ textDocument }) =>
+		yield* transport.onNotification<DidOpenTextDocumentParams>(DOCUMENT_EVENT_METHOD.open, ({ textDocument }) =>
 			forPath(textDocument.uri, onEvent, (path) => ({
 				kind: "open",
 				path,
@@ -56,7 +69,7 @@ export const registerDocumentSync = (
 			})),
 		);
 		yield* transport.onNotification<DidChangeTextDocumentParams>(
-			"textDocument/didChange",
+			DOCUMENT_EVENT_METHOD.change,
 			({ textDocument, contentChanges }) => {
 				const last = contentChanges.at(-1);
 				if (last === undefined) return Effect.void;
@@ -68,10 +81,10 @@ export const registerDocumentSync = (
 				}));
 			},
 		);
-		yield* transport.onNotification<DidSaveTextDocumentParams>("textDocument/didSave", ({ textDocument }) =>
+		yield* transport.onNotification<DidSaveTextDocumentParams>(DOCUMENT_EVENT_METHOD.save, ({ textDocument }) =>
 			forPath(textDocument.uri, onEvent, (path) => ({ kind: "save", path })),
 		);
-		yield* transport.onNotification<DidCloseTextDocumentParams>("textDocument/didClose", ({ textDocument }) =>
+		yield* transport.onNotification<DidCloseTextDocumentParams>(DOCUMENT_EVENT_METHOD.close, ({ textDocument }) =>
 			forPath(textDocument.uri, onEvent, (path) => ({ kind: "close", path })),
 		);
 	});

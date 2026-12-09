@@ -10,10 +10,10 @@ tags:
   - dx
 generated:
   by: okfit/claude-code
-  at: 2026-12-08T18:29:54Z
+  at: 2026-12-09T19:44:30Z
 x-okfit-integrity:
   generated:
-    body: 67f4fb0e69835c9e
+    body: 08d244d73f66ab6f
 ---
 
 # LSP
@@ -396,4 +396,4 @@ The concepts wire (`features/concepts.ts`) sends the derived status, so a concep
   closed](../limitations/lsp-registry-interrupt-windows.md) — the
   swap-then-dispose gap of a released root and a build's make-then-install
   gap, both accepted rather than fixed.
-- Telemetry: the `okfit-lsp` bin's OTLP export follows [Telemetry export at the three entry points](../interfaces/telemetry.md).
+- Telemetry: the `okfit-lsp` bin's OTLP export follows [Telemetry export at the three entry points](../interfaces/telemetry.md). Every request, and every notification but `textDocument/didChange`, runs under one kit span naming its method (`protocol/messageSpans.ts` for requests, `serve` for the queued notification units); a debounced revalidate is a root, never a child of a message.

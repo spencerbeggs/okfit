@@ -9,14 +9,14 @@ tags:
   - architecture
 generated:
   by: okfit/claude-code
-  at: 2026-12-08T17:49:53Z
+  at: 2026-12-09T19:44:30Z
 x-okfit-integrity:
   generated:
-    body: a760f79a825e19e3
+    body: d6d9364a363c6f00
   verified:
     by: human:spencer
-    at: 2026-12-08T19:45:50Z
-    content: f86d8dfdef17b685
+    at: 2026-12-09T21:25:36Z
+    content: e8f90417665b2894
 verified:
   - by: human:spencer
     at: 2026-12-05T23:43:50Z
@@ -28,6 +28,8 @@ verified:
     at: 2026-12-07T19:19:27Z
   - by: human:spencer
     at: 2026-12-08T19:45:50Z
+  - by: human:spencer
+    at: 2026-12-09T21:25:36Z
 ---
 
 # Engine
@@ -740,7 +742,9 @@ interrupts only events that validate.
 
 An event on the step queue opens an `Engine.dispatch` span, with `Engine.bundleStep`
 under it for each bundle it validates. In the language server each revalidation
-and each folder resolution is such an event, so each is a root span. A buffer edit (`open`, `change` or
+and each folder resolution is such an event. A revalidation is a root span; a folder
+resolution that a message causes (a `didOpen`, an `okfit/concepts` request) sits under
+that message's span. A buffer edit (`open`, `change` or
 `close`) opens no span. The span names and attribute keys are in [Telemetry export at the three
 entry points](../interfaces/telemetry.md).
 

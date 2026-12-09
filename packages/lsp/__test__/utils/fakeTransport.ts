@@ -133,3 +133,59 @@ export const makeCapturingRecordingTransport = (): {
 	};
 	return { transport, call, notifications };
 };
+
+/**
+ * A transport that records every handler `serve` registers, by kind and method, and lets a test run them in its own
+ * fiber, the way a transport would: `request` runs a request handler, `notify` a notification handler (which only
+ * enqueues, as in production). Nothing here opens a span, so a span in a test's capture came from `serve` or below.
+ * `listen` signals `ready` and never ends, so a test waits on `ready` before it sends anything.
+ */
+export const makeServingTransport = (): {
+	readonly transport: LspTransportShape;
+	/** Resolves once `serve` has registered every handler and called `listen`. */
+	readonly ready: Effect.Effect<void>;
+	/** Every method a request handler was registered for, `initialize` and `shutdown` included. */
+	readonly requestMethods: Effect.Effect<ReadonlyArray<string>>;
+	/** Runs the request handler registered for `method` (`initialize` and `shutdown` too). */
+	readonly request: <R>(method: string, params?: unknown) => Effect.Effect<R, unknown>;
+	/** Runs the notification handler registered for `method` (`initialized` too). */
+	readonly notify: (method: string, params?: unknown) => Effect.Effect<void>;
+	readonly notifications: Array<RecordedNotification>;
+} => {
+	const requests = new Map<string, (params: unknown) => Effect.Effect<unknown, unknown>>();
+	const notifies = new Map<string, (params: unknown) => Effect.Effect<void>>();
+	const notifications: Array<RecordedNotification> = [];
+	const listening = Deferred.makeUnsafe<void>();
+	const transport = {
+		onInitialize: (handler: (params: unknown) => Effect.Effect<unknown, unknown>) =>
+			Effect.sync(() => void requests.set("initialize", handler)),
+		onInitialized: (handler: () => Effect.Effect<void>) => Effect.sync(() => void notifies.set("initialized", handler)),
+		onShutdown: (handler: () => Effect.Effect<void>) => Effect.sync(() => void requests.set("shutdown", handler)),
+		onRequest: (method: string, handler: (params: unknown) => Effect.Effect<unknown, unknown>) =>
+			Effect.sync(() => void requests.set(method, handler)),
+		onNotification: (method: string, handler: (params: unknown) => Effect.Effect<void>) =>
+			Effect.sync(() => void notifies.set(method, handler)),
+		sendNotification: (method: string, params: unknown) =>
+			Effect.sync(() => void notifications.push({ method, params })),
+		sendRequest: die("sendRequest"),
+		listen: Effect.andThen(Deferred.succeed(listening, undefined), Effect.never),
+	} as unknown as LspTransportShape;
+	const request = <R>(method: string, params?: unknown): Effect.Effect<R, unknown> => {
+		const handler = requests.get(method);
+		return handler === undefined
+			? Effect.die(`no request handler registered for ${method}`)
+			: (handler(params) as Effect.Effect<R, unknown>);
+	};
+	const notify = (method: string, params?: unknown): Effect.Effect<void> => {
+		const handler = notifies.get(method);
+		return handler === undefined ? Effect.die(`no notification handler registered for ${method}`) : handler(params);
+	};
+	return {
+		transport,
+		ready: Deferred.await(listening),
+		requestMethods: Effect.sync(() => [...requests.keys()]),
+		request,
+		notify,
+		notifications,
+	};
+};
