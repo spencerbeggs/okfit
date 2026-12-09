@@ -51,6 +51,11 @@ const PACKAGE_VERSION = (
 /** The span a revalidate opens: the window engine opens none of its own, so it is the engine's dispatch of the step. */
 const SESSION_SPAN = "Engine.dispatch";
 
+/** The kit's spans for one message: `LspTrace.request` and `LspTrace.notification`, each carrying the method alone. */
+const REQUEST_SPAN = "effected.lsp.LspTrace.request";
+const NOTIFICATION_SPAN = "effected.lsp.LspTrace.notification";
+const METHOD_KEY = "effected.lsp.method";
+
 /**
  * The kit's span for one config file read. It is opened at `Debug`, so it is sampled at core's default level (`All`) and
  * left out once `OKFIT_TRACE_LEVEL` is `info` or above.
@@ -299,17 +304,29 @@ describe("okfit-lsp telemetry", () => {
 		);
 	}
 
-	// What the server exports for one session (`initialize`, one `didOpen`, one `didChange`, `shutdown`), and how it nests.
-	// The server records no request or notification span of its own (`@effected/lsp` opens none), and the window engine
-	// opens none of its own beyond `Engine.dispatch`: every root is one event on the engine's step queue, so the roots'
-	// names are exactly `["Engine.dispatch"]`. A buffer edit (`open`, `change`, `close`) is not such an event and opens
-	// nothing. A span that lives as long as the server is the failure this guards: it ends only when the layer is released,
-	// so its children would name a parent that had not ended, or it would arrive as a root that began before the server
-	// answered `initialize` and ended after the client asked for `shutdown`. So every parent is an exported span, and no
-	// root brackets the session: the session runs from the answer to `initialize` to the moment `shutdown` is sent, and a
-	// root brackets it when it began at or before the first and ended at or after the second, give or take `SLACK_NANOS`
-	// for the two processes' clocks (the exporter's and this test's agree to within about a millisecond; the slack only
-	// widens what is flagged).
+	// What the server exports for one session (`initialize`, `initialized`, one `didOpen`, one `didChange`, `shutdown`,
+	// `exit`), and how it nests. Each message the server answers or acts on is one kit span (`@effected/lsp`'s
+	// `LspTrace`): a request is `effected.lsp.LspTrace.request`, a notification `effected.lsp.LspTrace.notification`,
+	// and the method is its only attribute. A notification's span covers the work it causes, not its receipt, so the
+	// `Engine.dispatch` that resolves the folder on `didOpen` is its child. Three messages open none: `didChange` (a
+	// keystroke adds no root), `exit` and the transport's own input-ended sentinel. A debounced revalidate coalesces
+	// several messages and has no single cause, so its `Engine.dispatch` is a root whichever message scheduled it. The
+	// roots are therefore exactly:
+	//   1. `initialize` (request);
+	//   2. `initialized` (notification), and 3. `textDocument/didOpen` (notification), in either order: the two are sent
+	//      back to back and run on fibers of their own;
+	//   4. the `Engine.dispatch` that resolves the folder at the start of the `didOpen` full revalidate (a root);
+	//   5. that full revalidate's bundle step (a root);
+	//   6. the `didChange` edit revalidate's bundle step (a root);
+	//   7. `shutdown` (request).
+	// The one other `Engine.dispatch`, the folder resolution `didOpen` itself makes (`FolderAdded`: it reads the config
+	// files), is a child of the `didOpen` span. A span that lives as long as the server is the failure this guards: it
+	// ends only when the layer is released, so its children would name a parent that had not ended, or it would arrive
+	// as a root that began before the server answered `initialize` and ended after the client asked for `shutdown`. So
+	// every parent is an exported span, and no root brackets the session: the session runs from the answer to
+	// `initialize` to the moment `shutdown` is sent, and a root brackets it when it began at or before the first and
+	// ended at or after the second, give or take `SLACK_NANOS` for the two processes' clocks (the exporter's and this
+	// test's agree to within about a millisecond; the slack only widens what is flagged).
 	it.live("exports the session's spans nested under their own roots, and no root span brackets the session", () =>
 		Effect.gen(function* () {
 			const { started, sandbox, server } = yield* exporting();
@@ -329,33 +346,47 @@ describe("okfit-lsp telemetry", () => {
 			const roots = spans.filter((span) => span.parentSpanId === undefined);
 			assert.isAbove(roots.length, 0);
 			// The exact set of root names: a new root cannot appear unnoticed.
-			assert.deepStrictEqual([...new Set(namesOf(roots))].sort(), [SESSION_SPAN]);
+			assert.deepStrictEqual(
+				[...new Set(namesOf(roots))].sort(),
+				[SESSION_SPAN, NOTIFICATION_SPAN, REQUEST_SPAN].sort(),
+			);
 			const SLACK_NANOS = 20_000_000n;
 			for (const root of roots) {
 				const brackets = root.startNanos <= sessionStart + SLACK_NANOS && root.endNanos >= shutdownSent - SLACK_NANOS;
 				assert.isFalse(brackets, `root ${root.name} lives as long as the session`);
 			}
-			// Four `Engine.dispatch` roots for one `didOpen` and one `didChange`, in the order they start:
-			//   1. the folder resolution on `didOpen` (`FolderAdded`: reads the config files, `BundleSet.resolve`);
-			//   2. the folder resolution at the start of the `didOpen` full revalidate (the same folder again, the config
-			//      already on record, so no file is read, `BundleSet.resolve`);
-			//   3. that full revalidate's bundle step (`Engine.bundleStep` > `Validate.run`);
-			//   4. the `didChange` edit revalidate's bundle step.
-			// The buffer edits themselves (the `didOpen` text, the `didChange` text) open no span: a fifth root would be one,
-			// so the count is the assertion, and each root below is a resolution or a step, never a bare buffer edit.
 			const byStart = [...roots].sort((first, second) => (first.startNanos < second.startNanos ? -1 : 1));
-			assert.strictEqual(byStart.length, 4);
-			// A long-lived root opened lazily after the `initialize` answer does not bracket the session by the check above,
-			// since it began after it. It would still end only when the layer is released, which is after every revalidate, so
-			// the root that ends last must be the one that started last: the `didChange` edit step. This reads the exporter's
-			// clock alone, and depends on this script ending with a `didChange`: a legitimate later root (a debounced
-			// re-resolve, a shutdown span) would need this check updated.
-			const lastEnding = roots.reduce((latest, root) => (root.endNanos > latest.endNanos ? root : latest));
-			assert.strictEqual(lastEnding, byStart[3], `root ${lastEnding.name} ends after the last revalidate`);
+			const label = (span: CollectedSpan): string =>
+				span.name === SESSION_SPAN
+					? SESSION_SPAN
+					: `${span.name === REQUEST_SPAN ? "request" : "notification"} ${String(span.attributes[METHOD_KEY])}`;
+			const labels = byStart.map(label);
+			// Seven roots, and no `didChange` or `exit` span among them.
+			assert.strictEqual(labels.length, 7, labels.join(", "));
+			assert.strictEqual(labels[0], "request initialize");
+			assert.deepStrictEqual(
+				new Set(labels.slice(1, 3)),
+				new Set(["notification initialized", "notification textDocument/didOpen"]),
+			);
+			assert.deepStrictEqual(labels.slice(3), [SESSION_SPAN, SESSION_SPAN, SESSION_SPAN, "request shutdown"]);
+			assert.isFalse(spans.some((span) => span.attributes[METHOD_KEY] === "textDocument/didChange"));
+			assert.isFalse(spans.some((span) => span.attributes[METHOD_KEY] === "exit"));
+			// A message span holds its method and nothing else: no params, no request id, no error.
+			const messages = spans.filter((span) => span.name === REQUEST_SPAN || span.name === NOTIFICATION_SPAN);
+			assert.strictEqual(messages.length, 4);
+			for (const message of messages) assert.deepStrictEqual(Object.keys(message.attributes), [METHOD_KEY]);
+			// A message span is the kit's `server` kind (the exporter's code 2) and does not end failed (status code 2).
+			for (const message of messages) {
+				assert.strictEqual(message.kind, 2, label(message));
+				assert.notStrictEqual(message.statusCode, 2, label(message));
+			}
+			// The three dispatches that are roots are the debounced revalidates, in the order they start; each is a root
+			// because no message causes it alone. The `Engine.dispatch` under `didOpen` is the fourth, and a child.
+			const dispatchRoots = byStart.filter((root) => root.name === SESSION_SPAN);
 			const childrenOf = (root: CollectedSpan) =>
 				new Set(spans.filter((span) => span.parentSpanId === root.spanId).map((span) => span.name));
 			assert.deepStrictEqual(
-				byStart.map((root) => [
+				dispatchRoots.map((root) => [
 					root.attributes["okfit.tier"],
 					root.attributes["okfit.changes.count"],
 					root.attributes["okfit.bundles.count"],
@@ -364,29 +395,57 @@ describe("okfit-lsp telemetry", () => {
 				]),
 				[
 					["edit", 1, 0, true, false],
-					["edit", 1, 0, true, false],
 					["full", 0, 1, false, true],
 					["edit", 0, 1, false, true],
 				],
 			);
-			const ancestors = (span: CollectedSpan): ReadonlyArray<string> => {
+			const didOpen = byStart.find((root) => label(root) === "notification textDocument/didOpen");
+			if (didOpen === undefined) return assert.fail("no didOpen span");
+			const underDidOpen = spans.filter((span) => span.parentSpanId === didOpen.spanId);
+			assert.deepStrictEqual(namesOf(underDidOpen), [SESSION_SPAN]);
+			assert.deepStrictEqual(
+				[
+					underDidOpen[0]?.attributes["okfit.tier"],
+					underDidOpen[0]?.attributes["okfit.changes.count"],
+					underDidOpen[0]?.attributes["okfit.bundles.count"],
+				],
+				["edit", 1, 0],
+			);
+			// Nothing but the three messages that cause work has a child: `initialize`, `initialized` and `shutdown`
+			// answer without opening a span, and the `didChange` has no span to hold one.
+			const withChildren = byStart.filter((root) => root.name !== SESSION_SPAN && childrenOf(root).size > 0).map(label);
+			assert.deepStrictEqual(withChildren, ["notification textDocument/didOpen"]);
+			// The root that ends last is the `shutdown` request: a long-lived root opened lazily after the `initialize`
+			// answer does not bracket the session by the check above, since it began after it, but it would end only when
+			// the layer is released, which is after the `shutdown` span. This reads the exporter's clock alone, and depends
+			// on this script ending with `shutdown`.
+			const lastEnding = roots.reduce((latest, root) => (root.endNanos > latest.endNanos ? root : latest));
+			assert.strictEqual(label(lastEnding), "request shutdown", `root ${lastEnding.name} ends after the shutdown`);
+			/** Each ancestor of `span`, nearest first, named as `label` names a message span and by its own name otherwise. */
+			const ancestorChain = (span: CollectedSpan): ReadonlyArray<string> => {
 				const parent = span.parentSpanId === undefined ? undefined : byId.get(span.parentSpanId);
-				return parent === undefined ? [] : [parent.name, ...ancestors(parent)];
+				if (parent === undefined) return [];
+				const named = parent.name === REQUEST_SPAN || parent.name === NOTIFICATION_SPAN ? label(parent) : parent.name;
+				return [named, ...ancestorChain(parent)];
 			};
+			const byStartTime = (found: ReadonlyArray<CollectedSpan>) =>
+				[...found].sort((first, second) => (first.startNanos < second.startNanos ? -1 : 1));
+			const DID_OPEN = "notification textDocument/didOpen";
 			const runs = spans.filter((span) => span.name === "Validate.run");
 			assert.strictEqual(runs.length, 2);
-			for (const run of runs) assert.deepStrictEqual(ancestors(run), ["Engine.bundleStep", SESSION_SPAN]);
-			// A set resolves only inside an `Engine.dispatch`: the folder resolutions are the two roots above.
-			const resolves = spans.filter((span) => span.name === "BundleSet.resolve");
-			assert.strictEqual(resolves.length, 2);
-			for (const resolve of resolves) assert.deepStrictEqual(ancestors(resolve), [SESSION_SPAN]);
+			for (const run of runs) assert.deepStrictEqual(ancestorChain(run), ["Engine.bundleStep", SESSION_SPAN]);
+			// A set resolves only inside an `Engine.dispatch`: the folder resolution under `didOpen` (a child of that
+			// message's span), then the one at the start of the full revalidate (a root).
+			const resolves = byStartTime(spans.filter((span) => span.name === "BundleSet.resolve"));
+			assert.deepStrictEqual(resolves.map(ancestorChain), [[SESSION_SPAN, DID_OPEN], [SESSION_SPAN]]);
 			// A config file the engine reads is one kit span with no attributes (opened at `Debug`, so sampled here at the
-			// default level), under the dispatch that resolved the folder.
+			// default level), under the dispatch that resolved the folder: the one under `didOpen`, which sits under that
+			// message's span (the resolution at the start of the revalidate has the config on record and reads nothing).
 			const reads = spans.filter((span) => span.name === CONFIG_READ_SPAN);
 			assert.isAbove(reads.length, 0);
 			for (const read of reads) {
 				assert.deepStrictEqual(read.attributes, {});
-				assert.deepStrictEqual(ancestors(read), [SESSION_SPAN]);
+				assert.deepStrictEqual(ancestorChain(read), [SESSION_SPAN, DID_OPEN]);
 			}
 		}).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 	);
@@ -472,12 +531,16 @@ describe("okfit-lsp telemetry", () => {
 	);
 
 	// Catches: a valid spelling being rejected, or `info` dropping the spans an Info run must keep.
-	it.live("OKFIT_TRACE_LEVEL=info is accepted and the session's span still ships", () =>
+	it.live("OKFIT_TRACE_LEVEL=info is accepted and the session's spans still ship", () =>
 		Effect.gen(function* () {
 			const { started, sandbox, server } = yield* exporting({ OKFIT_TRACE_LEVEL: "info" });
 			assert.strictEqual(yield* runOneSession(server, sandbox), 0);
 			assert.deepStrictEqual(otherStderrLines(yield* server.stderrFinal), []);
-			assert.include(namesOf(collectedSpans(started.requests)), SESSION_SPAN);
+			// The message spans are `Info` spans: `info` keeps them as it keeps the engine's.
+			const names = namesOf(collectedSpans(started.requests));
+			assert.include(names, SESSION_SPAN);
+			assert.include(names, REQUEST_SPAN);
+			assert.include(names, NOTIFICATION_SPAN);
 		}).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 	);
 

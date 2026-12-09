@@ -1,6 +1,6 @@
 import type { RevalidateTier } from "@okfit/engine";
 import type { Duration, Scope } from "effect";
-import { Cause, Deferred, Effect, Fiber, Option, SynchronizedRef } from "effect";
+import { Cause, Context, Deferred, Effect, Fiber, Option, SynchronizedRef, Tracer } from "effect";
 
 /**
  * The debounced revalidate trigger a feature schedules and a workspace
@@ -43,6 +43,17 @@ export interface SchedulerOptions {
 	readonly maxWait: Duration.Input;
 	readonly run: (tier: RevalidateTier) => Effect.Effect<void>;
 }
+
+/**
+ * Runs `effect` with no parent span. A fiber forked with `Effect.forkIn` starts with the forking fiber's context, which
+ * holds the span the forking fiber is in (`Tracer.ParentSpan`), so a chain scheduled from inside a message's span
+ * would become that span's child. A debounce coalesces several messages and has no single cause, so its spans are
+ * roots: this drops the parent from the context the chain starts with (the same context edit the engine makes of the
+ * services it captures, `capturedServices` in `Engine.ts`). Everything the chain forks or opens afterwards starts
+ * from that context.
+ */
+const withoutParentSpan = <A, E>(effect: Effect.Effect<A, E>): Effect.Effect<A, E> =>
+	Effect.updateContext(effect, Context.omit(Tracer.ParentSpan));
 
 /** Full never downgrades to edit: the merge is a two-value max, "full" wins. */
 const maxTier = (a: RevalidateTier, b: RevalidateTier): RevalidateTier =>
@@ -216,7 +227,10 @@ export const makeScheduler = (options: SchedulerOptions): Effect.Effect<Schedule
 
 						const mergedTier = mergeTier(Option.isSome(entry) ? Option.some(entry.value.tier) : Option.none(), tier);
 						const fiberBox: { fiber: Fiber.Fiber<void> | undefined } = { fiber: undefined };
-						const fiber = yield* Effect.forkIn(chain(fiberBox, mergedTier, cycle.forceNow, cycle.ceiling), scope);
+						const fiber = yield* Effect.forkIn(
+							withoutParentSpan(chain(fiberBox, mergedTier, cycle.forceNow, cycle.ceiling)),
+							scope,
+						);
 						fiberBox.fiber = fiber;
 
 						return [

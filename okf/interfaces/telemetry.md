@@ -7,7 +7,7 @@ resource: ../../packages/engine/src/telemetry.ts
 status: draft
 generated:
   by: okfit/claude-code
-  at: 2026-12-08T19:31:11Z
+  at: 2026-12-09T19:44:30Z
 tags:
   - observability
 sources:
@@ -41,6 +41,15 @@ sources:
   - id: lsp-e2e
     resource: ../../packages/lsp/__test__/e2e/telemetry.e2e.test.ts
     title: The language server telemetry e2e suite
+  - id: lsp-message-spans
+    resource: ../../packages/lsp/__test__/protocol/messageSpans.test.ts
+    title: The message-span wrap tests
+  - id: lsp-served-spans
+    resource: ../../packages/lsp/__test__/serverSpans.test.ts
+    title: The served-server message-span tests
+  - id: lsp-server
+    resource: ../../packages/lsp/src/server.ts
+    title: serve, enqueueNotification and UNSPANNED_NOTIFICATION
   - id: engine-dispatch
     resource: ../../packages/engine/src/engine/Engine.ts
     title: dispatch and dispatchTraced
@@ -52,7 +61,7 @@ sources:
     title: The decodeConfig span test
 x-okfit-integrity:
   generated:
-    body: 1bbc5416dcf11cbb
+    body: e7cdf12fbed9f5a6
   verified:
     by: human:spencer
     at: 2026-12-08T19:45:48Z
@@ -87,7 +96,7 @@ An endpoint with no exporter named for traces exports no traces and reports noth
 
 All three entry points read `OKFIT_TRACE_LEVEL` to set the trace level; unset, the level is core's default, `All`, and every span is sampled. For the MCP server and the language server, their e2e suites pin that `error` exports no spans and that an unrecognised value warns once on stderr and does not stop the server.[^mcp-e2e][^lsp-e2e] All three suites pin that `info` leaves out the kit's one `Debug` span, a config file read (see the Spans section), while the run's own spans still ship.[^cli-e2e][^mcp-e2e][^lsp-e2e]
 
-Current state, not part of the contract: no span okfit itself emits is below Info, so `info` and `debug` export the same okfit spans. The one span below Info is the kit's `effected.files.AtomicFile.readFileStringOption`, at `Debug`. The CLI sets the level for its program through `CliRuntime.main`'s `trace.envVar`, and the MCP server and the language server through the kit's `TraceLevel.layerFromEnv`; none of the three sets a level of its own, so the span is recorded by default in each and is left out only once `OKFIT_TRACE_LEVEL` is `info` or higher.
+Current state, not part of the contract: no span okfit itself emits is below Info, so `info` and `debug` export the same okfit spans. The language server's message spans, which are the kit's, are at Info too, and its e2e suite pins that `info` keeps them.[^lsp-e2e] The one span below Info is the kit's `effected.files.AtomicFile.readFileStringOption`, at `Debug`. The CLI sets the level for its program through `CliRuntime.main`'s `trace.envVar`, and the MCP server and the language server through the kit's `TraceLevel.layerFromEnv`; none of the three sets a level of its own, so the span is recorded by default in each and is left out only once `OKFIT_TRACE_LEVEL` is `info` or higher.
 
 The service names are `okfit`, `okfit-mcp` and `okfit-lsp`, and the service version is the version of the package that ships the bin. Each e2e suite asserts both.[^cli-e2e][^mcp-e2e][^lsp-e2e] Each bin passes its name in code, so `OTEL_SERVICE_NAME` does not rename it, by Effect's resource rules.
 
@@ -133,7 +142,7 @@ The fallback drops all three signals, not only the one whose variable was malfor
 
 okfit's spans are named `Module.operation`, for example `Validate.run`. The plugin's scan reads the string-literal names passed to `.fn(` and `withSpan(` under `packages/*/src`.[^span-names] The MCP and language-server e2e suites check the same shape on the okfit spans they receive.[^mcp-e2e][^lsp-e2e]
 
-The attribute keys on okfit's own spans match `^okfit(\.[a-z][a-z0-9_]*)+$`, for example `okfit.bundle.name` and `okfit.documents.count`. The MCP and language-server e2e suites assert this for every okfit span they receive, and allow no semantic-convention key on them.[^mcp-e2e][^lsp-e2e] The CLI has no such test.
+The attribute keys on okfit's own spans match `^okfit(\.[a-z][a-z0-9_]*)+$`, for example `okfit.bundle.name` and `okfit.documents.count`. The MCP and language-server e2e suites assert this for every okfit span they receive, and allow no semantic-convention key on them.[^mcp-e2e][^lsp-e2e] The CLI has no such test. The language server's message spans are the kit's (`effected.*`), not okfit's, so the rule does not reach them; their one attribute is the kit's `effected.lsp.method`, described under Spans.
 
 The CLI's trace has one root, `effected.cli_kit.CliRuntime.main`, which the kit's `CliRuntime.main` opens around the whole run, and `Okfit.run` is its child. The kit's span name is not an okfit name and the span-name rule does not apply to it.[^cli-e2e]
 
@@ -151,15 +160,31 @@ A buffer edit (a document-only event that validates nothing) opens no span, and 
 
 `okfit validate` and the MCP server's `validate_bundle` run on the engine. In the CLI the chain is `Okfit.run` > `Engine.dispatch` > `Engine.bundleStep` > `Validate.run`, with no `Validate.runSet` span on that path.[^cli-e2e] In `validate_bundle`, `Validate.run`'s ancestors are exactly `Engine.bundleStep`, `Engine.dispatch` and `tools/call validate_bundle`.[^mcp-e2e] The tool is written to build one engine per call; no test asserts that. The other CLI commands, the other MCP tools and the two MCP resources do not run on the engine yet (an engine built per call holds nothing between calls), so they emit none of these. At boot the MCP server's roots are `Bundle.load`, `BundleSet.resolve`, `ProjectConfig.resolve` and core's two `list_changed` notices, and none is an engine span.[^mcp-e2e]
 
-In the language server every root is an `Engine.dispatch`, and no span names the whole session. One `didOpen` and one `didChange` export exactly four, in the order they start: the folder resolution on `didOpen` (it reads the config files); the folder resolution at the start of the `didOpen` full revalidate; that full revalidate's step; and the `didChange` edit revalidate's step. `Validate.run` sits under `Engine.bundleStep` under `Engine.dispatch`, and `BundleSet.resolve` appears only under an `Engine.dispatch`.[^lsp-e2e] An engine's steps run under the dispatch that asked for them, never under the span the engine was built in.[^engine-spans-test]
+In the language server each LSP message is one kit span, opened by `LspTrace` from `@effected/lsp`: a request is `effected.lsp.LspTrace.request` and a notification is `effected.lsp.LspTrace.notification`. The requests are `initialize`, `shutdown` and every method the server registers a handler for (hover, definition, references, document links, code actions, inlay hints, workspace symbols, `workspace/executeCommand` and `okfit/concepts`); one wrap in `serve` runs each handler under its span, whatever the transport.[^lsp-message-spans][^lsp-served-spans] A message span is `server` kind, at Info, and carries one attribute, `effected.lsp.method`, the method name. It carries nothing from the params and no request id, and a handler that fails ends it failed with `error.type`. The method is one of the server's own literals, so the attribute's values are a bounded set.[^lsp-e2e][^lsp-message-spans][^lsp-served-spans][^lsp-server]
 
-Individual span names and attributes are not a contract and may change between releases. The naming rule and the attribute rule are.
+A notification's span covers the work the notification causes, not its receipt. For `textDocument/didOpen`, `didSave`, `didClose`, `workspace/didChangeWorkspaceFolders` and `workspace/didChangeWatchedFiles` the span wraps the unit the server queues, so it opens when the queue's worker runs the unit and the unit's own spans are its children; `initialized` is spanned around its handler.[^lsp-served-spans][^lsp-server] `textDocument/didChange` opens no span, by one named exclusion (`UNSPANNED_NOTIFICATION` in `serve`): a keystroke adds no root, here as at the engine. `exit`, the transport's own input-ended sentinel and the `$/` messages are not spanned either. A `didOpen`, `didSave` or `didClose` whose URI is not `file:`, and a `didChange` with no content changes, queue nothing and so open no span.[^lsp-e2e][^lsp-served-spans][^lsp-server]
+
+A debounced revalidate is never a child of a message span. A debounce coalesces several messages and has no single cause, so the scheduler starts its chain without the scheduling fiber's parent span, and the chain's `Engine.dispatch` spans are roots whichever message scheduled it. A revalidate a request waits on (the warm-up in `okfit/concepts`, the `okfit.lsp.revalidate` command) is a root too. The folder resolution a `didOpen` or an `okfit/concepts` request makes itself is a different case: it runs inside the message's unit, so its `Engine.dispatch` is a child of the message span. A `didChange` for a document no session owns resolves its folder in a root `Engine.dispatch`, since it has no span to sit under; the `okfit.lsp.revalidate` command's revalidate is a root by the same scheduler rule. No test pins either of those two.[^lsp-served-spans][^lsp-server]
+
+One `initialize`, `initialized`, `didOpen`, `didChange`, `shutdown` and `exit` export seven roots, in the order they start:[^lsp-e2e]
+
+1. The `initialize` request, with no children.
+2. The `initialized` notification, with no children.
+3. The `textDocument/didOpen` notification, with exactly one child: the `Engine.dispatch` that resolves the folder on `didOpen`, which holds the config-read spans and `BundleSet.resolve`. The suite sends 2 and 3 back to back and they run on separate fibers, so it accepts either order.
+4. An `Engine.dispatch`, a root: the folder resolution at the start of the `didOpen` full revalidate.
+5. An `Engine.dispatch`, a root: that full revalidate's step.
+6. An `Engine.dispatch`, a root: the `didChange` edit revalidate's step.
+7. The `shutdown` request, with no children. It ends last.
+
+`didChange`, `exit` and the sentinel have no span. No span lives as long as the server, and no root brackets the session; the suite asserts both.[^lsp-e2e] `Validate.run` sits under `Engine.bundleStep` under `Engine.dispatch`, and `BundleSet.resolve` appears only under an `Engine.dispatch`.[^lsp-e2e] An engine's steps run under the dispatch that asked for them, never under the span the engine was built in.[^engine-spans-test]
+
+Individual span names and attributes are not a contract and may change between releases. That includes the language server's message spans: their names and `effected.lsp.method` are the kit's, and the seven-root picture above is what the e2e suite pins today, not a promise. The naming rule and the attribute rule are.
 
 ## When spans are delivered
 
 - The CLI flushes at exit, for failing runs too. A run that exits `1` on findings and a run that exits `3` on a malformed config both deliver their spans.[^cli-e2e]
 - The MCP server flushes when the client closes stdin and on `SIGTERM`.[^mcp-e2e] It exits `0` on `SIGTERM`.[^mcp-e2e] On a guard exit it flushes only what ended before the server connected. A crash once the server is serving is logged, not flushed.[^mcp-e2e]
-- The language server flushes on `shutdown` then `exit`, on `exit` without `shutdown` (which exits `1`) and on stdin closing.[^lsp-e2e] No flush on a crash is promised for it. A crash the guard only logs does not stop the server.[^lsp-e2e]
+- The language server flushes on `shutdown` then `exit`, on `exit` without `shutdown` (which exits `1`) and on stdin closing.[^lsp-e2e] The `shutdown` request's span runs the handler that drains the notification queue and waits for every scheduler to settle, so it is the last root to end, after the revalidates it waited for; the e2e suite pins that it ends last, not what it covers.[^lsp-e2e][^lsp-server] No flush on a crash is promised for it. A crash the guard only logs does not stop the server.[^lsp-e2e]
 
 Delivery can delay exit. The exporter's finalizer drains for up to its shutdown timeout for each enabled signal, 3 seconds by default; for traces `OTEL_EXPORTER_OTLP_TRACES_TIMEOUT`, `OTEL_EXPORTER_OTLP_TIMEOUT` or `OTEL_BSP_EXPORT_TIMEOUT` sets it (in that order), and logs and metrics have their own (`OTEL_EXPORTER_OTLP_LOGS_TIMEOUT`, `OTEL_BLRP_EXPORT_TIMEOUT`, `OTEL_EXPORTER_OTLP_METRICS_TIMEOUT`, `OTEL_METRIC_EXPORT_TIMEOUT`). The timeout variables are in milliseconds, and `OTEL_EXPORTER_OTLP_TIMEOUT` also applies to logs and metrics. A flush on a guard exit is bounded by the kit at 2 seconds. This is read from the installed `effect` and `@effected/kit` source and no test pins it; no total is stated, because the source read does not show whether the per-signal finalizers run in series.
 
@@ -168,7 +193,7 @@ Delivery can delay exit. The exporter's finalizer drains for up to its shutdown 
 - A failed span exports the error's tag and no message, but exported logs carry okfit's own lines, paths included: see [What an export carries](#what-an-export-carries).
 - Spans the kit's libraries emit are named `effected.*`. They are not okfit's. The kit's rule is that a span attribute records no filesystem location, so the git spans carry no repository path and can carry a ref (`effected.git.ref`) and a repository-relative file path (`effected.git.path`).
 - Effect core's MCP request spans carry the protocol, transport, method, tool name and request id. They carry no arguments and no results.[^mcp-e2e]
-- The language server has no per-request span, so its roots are `Engine.dispatch` alone: the folder resolutions and the revalidations, with every other span nested under one of them.[^lsp-e2e]
+- The language server's trace is not one tree per edit. `didChange` has no span, and a debounced revalidate is a root rather than a child of the message that scheduled it, so the diagnostics a keystroke causes cannot be followed from the message to its revalidate through span parentage. Its roots are the message spans and the revalidates' `Engine.dispatch` spans.[^lsp-e2e][^lsp-served-spans]
 - A defect report's `in:` trail names okfit's spans, for example `in: Okfit.run > Validate.run`. The kit's run span is not in it.
 - The VS Code extension bundles the language server. A VS Code window whose environment sets `OTEL_*` exports.
 - `OTEL_SDK_DISABLED` spelled `1`, `yes` or `on` loads the telemetry module: `telemetryRequested` is true for them.[^engine-telemetry-test] Effect's exporter reads those spellings as disabled and exports nothing, which is the exporter's reading of the variable and no okfit test pins it. Only `true`, in any case and ignoring surrounding whitespace, keeps the module from loading.
@@ -179,8 +204,9 @@ Delivery can delay exit. The exporter's finalizer drains for up to its shutdown 
 - The MCP and language-server `telemetry.ts` files are deliberately alike: each is its package's only importer of `effect/observability`. The language server's also hands its own logger to `ProcessTelemetry.make` as `loggers`. The CLI's `main.ts` passes `CliRuntime.main` an effect that yields its `telemetry.ts` layer or nothing, so the dynamic import runs only where the layer is built.
 - `telemetryRequested` in `@okfit/engine`, and `telemetryOffLine`.[^engine-telemetry][^engine-telemetry-off]
 - `RunOptions.bundleName` in `@okfit/engine`, recorded on the `Validate.run` span.
+- The language server's message spans: `withMessageSpans` in `packages/lsp/src/protocol/messageSpans.ts` wraps the request handlers once, and `serve` in `packages/lsp/src/server.ts` opens each queued notification's span where the unit runs. `packages/lsp/src/session/scheduler.ts` starts its revalidate chain without the scheduling fiber's parent span.
 - The engine's spans: `dispatch` in `packages/engine/src/engine/Engine.ts`, `bundleStep.ts` and the decode in `configFiles.ts`.
-- What the tests pin, exactly. Delivery, the not-loaded rule, the service name and version, and the malformed-variable line are pinned by all three e2e suites. The clean wire is pinned for the two servers, and the CLI test compares stdout and the exit code. The attribute rule and the privacy of okfit's spans on success paths are pinned for the MCP server and the language server only. What a failed span carries is pinned in the CLI e2e suite, and for the other two bins by one unit test each that builds the exported layer. The language server's logger set is pinned by its own test. The span-name rule is pinned by the plugin's scan.
+- What the tests pin, exactly. Delivery, the not-loaded rule, the service name and version, and the malformed-variable line are pinned by all three e2e suites. The clean wire is pinned for the two servers, and the CLI test compares stdout and the exit code. The attribute rule and the privacy of okfit's spans on success paths are pinned for the MCP server and the language server only. What a failed span carries is pinned in the CLI e2e suite, and for the other two bins by one unit test each that builds the exported layer. The language server's logger set is pinned by its own test. Its message spans are pinned by the e2e suite for one session and by two in-process suites, one for the request wrap and one for `serve` over a fake transport.[^lsp-message-spans][^lsp-served-spans] The span-name rule is pinned by the plugin's scan.
 
 [^engine-telemetry]: `packages/engine/src/telemetry.ts`
 [^engine-telemetry-off]: `packages/engine/src/telemetryOff.ts`
@@ -192,6 +218,9 @@ Delivery can delay exit. The exporter's finalizer drains for up to its shutdown 
 [^cli-e2e]: `packages/cli/__test__/e2e/telemetry.e2e.test.ts`
 [^mcp-e2e]: `packages/mcp/__test__/e2e/telemetry.e2e.test.ts`
 [^lsp-e2e]: `packages/lsp/__test__/e2e/telemetry.e2e.test.ts`
+[^lsp-message-spans]: `packages/lsp/__test__/protocol/messageSpans.test.ts`
+[^lsp-served-spans]: `packages/lsp/__test__/serverSpans.test.ts`
+[^lsp-server]: `packages/lsp/src/server.ts`
 [^engine-dispatch]: `packages/engine/src/engine/Engine.ts`
 [^engine-spans-test]: `packages/engine/__test__/engine/bundleLayer.test.ts`
 [^engine-decode-test]: `packages/engine/__test__/engine/configFiles.test.ts`

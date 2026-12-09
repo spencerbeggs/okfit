@@ -4,7 +4,7 @@
  * @packageDocumentation
  */
 
-import { LspUri } from "@effected/lsp";
+import { LspTrace, LspUri } from "@effected/lsp";
 import type { Distribution } from "@okfit/engine";
 import type { Duration, Scope } from "effect";
 import { Cause, Deferred, Effect, Exit, Option, Queue } from "effect";
@@ -13,13 +13,14 @@ import { registerCodeActions } from "./features/actions.js";
 import { registerCommands } from "./features/commands.js";
 import { notifyBundleChanged, registerConcepts } from "./features/concepts.js";
 import { makeDiagnosticsFeature, makeRevalidatePublisher } from "./features/diagnostics.js";
-import { registerDocumentSync } from "./features/documentSync.js";
+import { DOCUMENT_EVENT_METHOD, registerDocumentSync } from "./features/documentSync.js";
 import { registerHover } from "./features/hover.js";
 import { registerInlayHints } from "./features/inlayHints.js";
 import { OKFIT_CODE_ACTION_KINDS, OKFIT_COMMANDS } from "./features/names.js";
 import { registerNavigation } from "./features/navigation.js";
 import { registerWorkspaceSymbols } from "./features/symbols.js";
 import type { ListenOutcome, LspTransportShape } from "./protocol/LspTransport.js";
+import { withMessageSpans } from "./protocol/messageSpans.js";
 import type {
 	DidChangeWatchedFilesParams,
 	DidChangeWorkspaceFoldersParams,
@@ -68,6 +69,23 @@ const initialFolders = (params: InitializeParams): ReadonlyArray<string> => {
 	return params.rootUri === null ? [] : pathsOf([params.rootUri]);
 };
 
+const DID_CHANGE_WORKSPACE_FOLDERS = "workspace/didChangeWorkspaceFolders";
+const DID_CHANGE_WATCHED_FILES = "workspace/didChangeWatchedFiles";
+
+/** The methods whose work `serve` queues: the four document events and the two workspace notifications. The compiler holds the span attribute to this bounded set. */
+type QueuedMethod =
+	| (typeof DOCUMENT_EVENT_METHOD)[keyof typeof DOCUMENT_EVENT_METHOD]
+	| typeof DID_CHANGE_WORKSPACE_FOLDERS
+	| typeof DID_CHANGE_WATCHED_FILES;
+
+/**
+ * The one queued notification that opens no span: a keystroke must add no root. A `didChange` arrives per edit, so a
+ * span for each would put a root in the trace for every keystroke, and the work a `didChange` causes (a buffer edit,
+ * then a debounced revalidate) is already traced where it matters: the revalidate's own `Engine.dispatch`, which no
+ * message span parents (a debounce coalesces several messages, so it has no single cause).
+ */
+const UNSPANNED_NOTIFICATION = DOCUMENT_EVENT_METHOD.change;
+
 const INITIALIZE_RESULT: InitializeResult = {
 	capabilities: {
 		// TextDocumentSyncKind.Full is 1; the enum lives in the library, which features never import.
@@ -98,6 +116,16 @@ const INITIALIZE_RESULT: InitializeResult = {
  * work the client sent before `shutdown` is revalidated and published
  * before the response.
  *
+ * Every request and notification runs under one `LspTrace` span naming its
+ * method and nothing from its params: a request's handler (`withMessageSpans`),
+ * a notification's queued unit, so the span covers the work and not the
+ * enqueue. A debounced revalidate is a root, never a child of the message
+ * that scheduled it. These messages get no span: `textDocument/didChange` (a
+ * keystroke adds no root), `exit`, the `$/` protocol messages the JSON-RPC
+ * library handles itself, the transport's own input-ended sentinel, and a
+ * `didOpen`, `didSave` or `didClose` whose URI is not `file:` (it enqueues
+ * nothing).
+ *
  * @public
  */
 export const serve = (
@@ -105,6 +133,8 @@ export const serve = (
 	options?: ServeOptions,
 ): Effect.Effect<ListenOutcome, never, ServeServices | Scope.Scope> =>
 	Effect.gen(function* () {
+		// Every request handler (and `initialized`) is registered on this wrapped transport, so the one wrap runs each in its span.
+		const traced = withMessageSpans(transport);
 		const delay = options?.delay ?? "150 millis";
 		const maxWait = options?.maxWait ?? "1 second";
 		const distribution = options?.distribution;
@@ -117,7 +147,7 @@ export const serve = (
 		// revalidate validates what the window holds.
 		const linksBox: { registry: SessionRegistryShape | undefined } = { registry: undefined };
 		const publisher = yield* makeRevalidatePublisher(
-			transport,
+			traced,
 			{ get: (path) => memoryBox.documents?.get(path) ?? Effect.succeed(Option.none()) },
 			{ registry: () => linksBox.registry },
 		);
@@ -141,16 +171,10 @@ export const serve = (
 			onEntryChanged: (handle) => forgetWarmup(handle.bundleRoot),
 			onConfigAccepted: (handle) => forgetWarmup(handle.bundleRoot),
 			onRevalidate: (handle, tier) =>
-				Effect.andThen(
-					publisher.publish(handle, tier),
-					notifyBundleChanged(transport, handle.bundleRoot, "revalidated"),
-				),
+				Effect.andThen(publisher.publish(handle, tier), notifyBundleChanged(traced, handle.bundleRoot, "revalidated")),
 			onDispose: (handle) =>
 				Effect.andThen(
-					Effect.andThen(
-						publisher.clear(handle.bundleRoot),
-						notifyBundleChanged(transport, handle.bundleRoot, "dropped"),
-					),
+					Effect.andThen(publisher.clear(handle.bundleRoot), notifyBundleChanged(traced, handle.bundleRoot, "dropped")),
 					forgetWarmup(handle.bundleRoot),
 				),
 		});
@@ -171,47 +195,56 @@ export const serve = (
 			),
 		);
 		const enqueue = (effect: Effect.Effect<void>): Effect.Effect<void> => Effect.asVoid(Queue.offer(work, effect));
+		// The one place a notification's work is queued: the span wraps the unit, so it opens when the worker runs the
+		// work (the unit's own spans are its children) and not when the handler enqueues it. `method` is always one of
+		// the server's own literals, so the attribute's values stay a bounded set.
+		const enqueueNotification = (method: QueuedMethod, unit: Effect.Effect<void>): Effect.Effect<void> =>
+			enqueue(method === UNSPANNED_NOTIFICATION ? unit : LspTrace.notification(unit, method));
 
 		// Whether the client declared `textDocument.codeAction.disabledSupport`; set in `onInitialize`, read per request.
 		const capabilityBox = { disabledSupport: false };
-		yield* transport.onInitialize((params) =>
+		yield* traced.onInitialize((params) =>
 			Effect.suspend(() => {
 				capabilityBox.disabledSupport = params.capabilities.textDocument?.codeAction?.disabledSupport === true;
 				return Effect.as(registry.setFolders(initialFolders(params)), INITIALIZE_RESULT);
 			}),
 		);
-		yield* transport.onInitialized(() =>
+		yield* traced.onInitialized(() =>
 			Effect.logInfo(
 				distribution === undefined
 					? `okfit-lsp ${LSP_VERSION}`
 					: `okfit-lsp ${LSP_VERSION} via ${distribution.name} ${distribution.version}`,
 			),
 		);
-		yield* transport.onNotification<DidChangeWorkspaceFoldersParams>(
-			"workspace/didChangeWorkspaceFolders",
-			({ event }) =>
-				enqueue(
-					Effect.gen(function* () {
-						yield* registry.removeFolders(pathsOf(event.removed.map((folder) => folder.uri)));
-						yield* registry.addFolders(pathsOf(event.added.map((folder) => folder.uri)));
-					}),
-				),
+		yield* traced.onNotification<DidChangeWorkspaceFoldersParams>(DID_CHANGE_WORKSPACE_FOLDERS, ({ event }) =>
+			enqueueNotification(
+				DID_CHANGE_WORKSPACE_FOLDERS,
+				Effect.gen(function* () {
+					yield* registry.removeFolders(pathsOf(event.removed.map((folder) => folder.uri)));
+					yield* registry.addFolders(pathsOf(event.added.map((folder) => folder.uri)));
+				}),
+			),
 		);
-		yield* transport.onNotification<DidChangeWatchedFilesParams>("workspace/didChangeWatchedFiles", ({ changes }) =>
-			enqueue(feature.onWatchedFiles(pathsOf(changes.map((change) => change.uri)))),
+		yield* traced.onNotification<DidChangeWatchedFilesParams>(DID_CHANGE_WATCHED_FILES, ({ changes }) =>
+			enqueueNotification(
+				DID_CHANGE_WATCHED_FILES,
+				feature.onWatchedFiles(pathsOf(changes.map((change) => change.uri))),
+			),
 		);
-		yield* registerDocumentSync(transport, (event) => enqueue(feature.onDocumentEvent(event)));
-		yield* registerNavigation(transport, registry, feature.documents);
-		yield* registerHover(transport, registry, feature.documents);
-		yield* registerWorkspaceSymbols(transport, registry, feature.documents);
-		const conceptsFeature = yield* registerConcepts(transport, registry);
+		yield* registerDocumentSync(traced, (event) =>
+			enqueueNotification(DOCUMENT_EVENT_METHOD[event.kind], feature.onDocumentEvent(event)),
+		);
+		yield* registerNavigation(traced, registry, feature.documents);
+		yield* registerHover(traced, registry, feature.documents);
+		yield* registerWorkspaceSymbols(traced, registry, feature.documents);
+		const conceptsFeature = yield* registerConcepts(traced, registry);
 		conceptsBox.forgetWarmup = conceptsFeature.forgetWarmup;
-		yield* registerCodeActions(transport, registry, feature.documents, {
+		yield* registerCodeActions(traced, registry, feature.documents, {
 			disabledSupport: () => capabilityBox.disabledSupport,
 		});
-		yield* registerCommands(transport, registry, feature.documents);
-		yield* registerInlayHints(transport, registry, feature.documents);
-		yield* transport.onShutdown(() =>
+		yield* registerCommands(traced, registry, feature.documents);
+		yield* registerInlayHints(traced, registry, feature.documents);
+		yield* traced.onShutdown(() =>
 			Effect.gen(function* () {
 				// A marker unit: once it runs, every unit queued before shutdown has run and scheduled its revalidate.
 				const drained = yield* Deferred.make<void>();
@@ -222,5 +255,5 @@ export const serve = (
 			}),
 		);
 
-		return yield* transport.listen;
+		return yield* traced.listen;
 	});

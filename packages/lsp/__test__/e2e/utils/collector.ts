@@ -30,6 +30,8 @@ export interface CollectedSpan {
 	readonly attributes: Readonly<Record<string, unknown>>;
 	/** The OTLP status code: `1` ok, `2` error, `0` or absent unset. */
 	readonly statusCode: number;
+	/** The OTLP span kind: `1` internal, `2` server, `3` client; `0` or absent unspecified. */
+	readonly kind: number;
 	readonly spanId: string;
 	/** The parent's span id, or `undefined` for a root span. */
 	readonly parentSpanId: string | undefined;
@@ -110,6 +112,7 @@ interface OtlpTraces {
 				readonly name: string;
 				readonly spanId: string;
 				readonly parentSpanId?: string;
+				readonly kind?: number;
 				readonly startTimeUnixNano: string;
 				readonly endTimeUnixNano: string;
 				readonly attributes?: ReadonlyArray<OtlpAttribute>;
@@ -147,6 +150,7 @@ export const collectedSpans = (requests: ReadonlyArray<CollectedRequest>): Reado
 					serviceVersion,
 					attributes: Object.fromEntries((span.attributes ?? []).map((a) => [a.key, attributeValue(a.value)])),
 					statusCode: span.status?.code ?? 0,
+					kind: span.kind ?? 0,
 					spanId: span.spanId,
 					parentSpanId: span.parentSpanId === undefined || span.parentSpanId === "" ? undefined : span.parentSpanId,
 					startNanos: BigInt(span.startTimeUnixNano),

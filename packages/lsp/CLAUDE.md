@@ -37,7 +37,10 @@ src/
                      workspace folder and watched-file notifications,
                      document sync and diagnostics onto the transport, then
                      listens; ServeOptions { delay, maxWait, distribution },
-                     ServeServices
+                     ServeServices. Wraps the transport once with
+                     withMessageSpans, and opens each queued notification's
+                     span around its unit (enqueueNotification);
+                     UNSPANNED_NOTIFICATION (didChange) is the one exclusion
   convert/
     platform.ts    -- URI_OPTIONS: the `LspUri` path syntax (win32 or posix)
                       from `node:os`, passed to every `LspUri.toPath` /
@@ -62,6 +65,11 @@ src/
                        LspTransport service tag
     reference.ts    -- makeReferenceTransport: the seam over
                        vscode-languageserver
+    messageSpans.ts -- withMessageSpans(transport) (@internal, not in the
+                       barrel): wraps initialize, shutdown, initialized and
+                       every onRequest handler in the kit's `LspTrace` span
+                       naming its method; onNotification is passed through
+                       (serve spans the queued unit instead)
     types.ts        -- type-only re-exports of the protocol types
                        (InitializeParams, LspDiagnostic, Did*Params,
                        DocumentLink*, DefinitionParams, ReferenceParams,
@@ -88,7 +96,11 @@ src/
                        that never goes quiet for delay still runs at most
                        maxWait after the first schedule of an idle
                        scheduler (SchedulerOptions.maxWait). State lives in
-                       one SynchronizedRef with a single writer at a time:
+                       one SynchronizedRef with a single writer at a time
+                       (the chain is forked with the scheduling fiber's
+                       `Tracer.ParentSpan` omitted, so a revalidate is a
+                       root span, never a child of the message that
+                       scheduled it):
                        schedule's idle-or-pending transition and every
                        chain-side write (phase to running, the post-run
                        rerun-and-reset, the finalizer's reset-to-idle) all
@@ -163,7 +175,9 @@ src/
   features/
     documentSync.ts -- DocumentEvent, registerDocumentSync: the four
                        textDocument/did* notifications as events on
-                       absolute paths; non-file URIs dropped
+                       absolute paths; non-file URIs dropped;
+                       DOCUMENT_EVENT_METHOD (@internal): the one spelling
+                       of the four method names
     diagnostics.ts  -- makeRevalidatePublisher(transport, documents, links?):
                        builds a DiagnosticsPublisher { publish, clear,
                        publishSet, clearSet } -- `publish` is the
@@ -918,3 +932,12 @@ Classified by filename suffix, as the root `vitest.config.ts` already does:
   of the barrel is `@internal`. Tab indentation.
 - Commits are conventional, DCO signed, and never on `main`.
 - Telemetry: `okf/interfaces/telemetry.md` is the contract for OTLP export at the three entry points.
+- One kit span per LSP message, at two wrap points only: `withMessageSpans`
+  for requests and `initialized`, and `enqueueNotification` in `serve` around
+  a queued notification's unit. `textDocument/didChange` is excluded by
+  `UNSPANNED_NOTIFICATION`: a keystroke adds no root. Never add a second span
+  around the enqueue (it would end before the work began), never a span that
+  lives as long as the server or brackets the session, and never put params or
+  a request id on a message span: the method name is its one attribute. A
+  debounced revalidate stays a root: the scheduler forks its chain with the
+  scheduling fiber's parent span omitted, and that stays.
