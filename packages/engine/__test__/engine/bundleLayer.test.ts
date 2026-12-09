@@ -11,7 +11,6 @@ import {
 	BROKEN_SEED,
 	NOW,
 	TWO_BROKEN_SEED,
-	ancestorNames,
 	countingGit,
 	directDiagnostics,
 	enginePlatform,
@@ -491,11 +490,11 @@ describe("the engine's bundle layer", () => {
 			assert.deepStrictEqual(named("Validate.run").parent, Option.some("Engine.bundleStep"));
 			// Nothing the engine opened descends from the span that built it.
 			for (const span of spans.filter((candidate) => /^(Engine|Validate)\./.test(candidate.name))) {
-				assert.notInclude(ancestorNames(spans, span), "Outer.build", span.name);
+				assert.notInclude(SpanCapture.ancestorNames(spans, span), "Outer.build", span.name);
 			}
 			// Positive control: the builder's span exists and the chain read really reaches the caller's.
 			named("Outer.build");
-			assert.deepStrictEqual(ancestorNames(spans, named("Validate.run")), [
+			assert.deepStrictEqual(SpanCapture.ancestorNames(spans, named("Validate.run")), [
 				"Engine.bundleStep",
 				"Engine.dispatch",
 				"Outer.call",

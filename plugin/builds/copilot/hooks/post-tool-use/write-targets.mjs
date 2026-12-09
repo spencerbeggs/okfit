@@ -2,7 +2,7 @@ import { isAbsolute, posix, resolve as resolve$1 } from "node:path";
 import { stdin, stdout } from "node:process";
 // src/guard/roots.ts
 const isRecord = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
-// ../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Pipeable.js
+// ../node_modules/.pnpm/effect@4.2.1/node_modules/effect/dist/Pipeable.js
 const pipeArguments = (self, args) => {
 	let ret = self;
 	for (let i = 0; i < args.length; i++) ret = args[i](ret);
@@ -16,7 +16,7 @@ const Class$2 = /*#__PURE__*/ function() {
 	PipeableBase.prototype = Prototype$1;
 	return PipeableBase;
 }();
-// ../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Function.js
+// ../node_modules/.pnpm/effect@4.2.1/node_modules/effect/dist/Function.js
 const dual = function(arity, body) {
 	switch (arity) {
 		case 0:
@@ -67,7 +67,7 @@ function memoizeIdempotent(f) {
 		return result;
 	};
 }
-// ../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/equal.js
+// ../node_modules/.pnpm/effect@4.2.1/node_modules/effect/dist/internal/equal.js
 const errorSiteKeys = [
 	"line",
 	"column",
@@ -98,6 +98,10 @@ const getAllObjectKeys = (obj) => {
 	return keys;
 };
 const byReferenceInstances = /*#__PURE__*/ new WeakSet();
+const isDomReference = (u) => {
+	for (let p = Object.getPrototypeOf(u); p !== null; p = Object.getPrototypeOf(p)) if (Object.hasOwn(p, "DOCUMENT_NODE") && Object.hasOwn(p, "nodeType") || Object.getOwnPropertyDescriptor(p, Symbol.toStringTag)?.value === "AbstractRange" || Object.hasOwn(p, "compareBoundaryPoints") && Object.hasOwn(p, "startOffset")) return true;
+	return false;
+};
 const objectKind = (u) => Array.isArray(u) ? 5 : ArrayBuffer.isView(u) ? u instanceof DataView ? 7 : 6 : Object.getPrototypeOf(u) === Object.prototype ? 0 : u instanceof Date ? 1 : u instanceof RegExp ? 2 : u instanceof Map ? 3 : u instanceof Set ? 4 : u instanceof ArrayBuffer ? 8 : typeof SharedArrayBuffer !== "undefined" && u instanceof SharedArrayBuffer ? 9 : 0;
 const toBytes = (u, kind) => {
 	try {
@@ -119,9 +123,9 @@ const mix = (h) => {
 	return h ^ h >>> 16;
 };
 const combine$1 = (self, b) => mix(Math.imul(self, 0x9e3779b1) + Math.imul(b, 0x85ebca6b));
-// ../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/predicate.js
+// ../node_modules/.pnpm/effect@4.2.1/node_modules/effect/dist/internal/predicate.js
 const hasProperty$1 = (self, property) => (typeof self === "object" && self !== null || typeof self === "function") && property in self;
-// ../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Hash.js
+// ../node_modules/.pnpm/effect@4.2.1/node_modules/effect/dist/Hash.js
 const symbol$1 = "~effect/Hash";
 const hash = (self) => {
 	switch (typeof self) {
@@ -156,7 +160,7 @@ const hash = (self) => {
 					} else if (kind >= 5) h = hashIndexed(self);
 					else if (kind === 3) h = hashUnordered(mapSeed, self, hashMapEntry);
 					else if (kind === 4) h = hashUnordered(setSeed, self, hashSetElement);
-					else h = structure(self);
+					else h = isDomReference(self) ? random$1(self) : structure(self);
 				} finally {
 					visitedObjects.delete(self);
 				}
@@ -210,7 +214,7 @@ const hashMapEntry = ([k, v]) => combine$1(hash(k), hash(v));
 const hashSetElement = (element) => combine$1(setSeed, hash(element));
 const randomHashCache = /*#__PURE__*/ new WeakMap();
 const visitedObjects = /*#__PURE__*/ new WeakSet();
-// ../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Equal.js
+// ../node_modules/.pnpm/effect@4.2.1/node_modules/effect/dist/Equal.js
 const symbol = "~effect/Equal";
 function equals$1() {
 	if (arguments.length === 1) return (self) => compareBoth(self, arguments[0]);
@@ -296,7 +300,7 @@ function compareStructure(self, that) {
 	else if (kind === 6) return self.byteLength === that.byteLength && compareTypedArrays(self, that);
 	else if (kind === 3) return self.size === that.size && compareHashed(self, that, entryHash, equalEntries);
 	else if (kind === 4) return self.size === that.size && compareHashed(self, that, hash, compareBoth);
-	return compareRecords(self, that);
+	return !isDomReference(self) && !isDomReference(that) && compareRecords(self, that);
 }
 function compareArrays(self, that) {
 	if (self.length !== that.length) return false;
@@ -343,7 +347,7 @@ function compareHashed(self, that, hashOf, equivalent) {
 const entryHash = (entry) => hash(entry[0]);
 const equalEntries = (self, that) => compareBoth(self[0], that[0]) && compareBoth(self[1], that[1]);
 const isEqual = (u) => hasProperty$1(u, "~effect/Equal") && typeof u["~effect/Equal"] === "function";
-// ../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/record.js
+// ../node_modules/.pnpm/effect@4.2.1/node_modules/effect/dist/internal/record.js
 function ownEnumerableKeys(self) {
 	const keys = Object.keys(self);
 	for (const key of Object.getOwnPropertySymbols(self)) if (Object.prototype.propertyIsEnumerable.call(self, key)) keys.push(key);
@@ -365,7 +369,7 @@ function assignProperties(self, source) {
 	}
 	for (const key of ownEnumerableKeys(source)) assignProperty(self, key, source[key]);
 }
-// ../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Predicate.js
+// ../node_modules/.pnpm/effect@4.2.1/node_modules/effect/dist/Predicate.js
 function isString$1(input) {
 	return typeof input === "string";
 }
@@ -388,7 +392,7 @@ function isObjectKeyword(input) {
 	return typeof input === "object" && input !== null || isFunction(input);
 }
 const hasProperty = /*#__PURE__*/ dual(2, hasProperty$1);
-// ../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Redactable.js
+// ../node_modules/.pnpm/effect@4.2.1/node_modules/effect/dist/Redactable.js
 const symbolRedactable = /*#__PURE__*/ Symbol.for("~effect/Redactable");
 const isRedactable = (u) => hasProperty(u, symbolRedactable);
 function redact$2(u) {
@@ -409,7 +413,7 @@ const emptyContext$1 = {
 		return pipeArguments(this, arguments);
 	}
 };
-// ../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Formatter.js
+// ../node_modules/.pnpm/effect@4.2.1/node_modules/effect/dist/Formatter.js
 function format$1(input, options) {
 	const space = options?.space ?? 0;
 	const ancestors = /* @__PURE__ */ new WeakSet();
@@ -492,7 +496,7 @@ function safeGet(input, key) {
 		return "[property access threw]";
 	}
 }
-// ../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Inspectable.js
+// ../node_modules/.pnpm/effect@4.2.1/node_modules/effect/dist/Inspectable.js
 const NodeInspectSymbol = /*#__PURE__*/ Symbol.for("nodejs.util.inspect.custom");
 const toJson = (input) => {
 	try {
@@ -515,7 +519,7 @@ const BaseProto = {
 		return format$1(this.toJSON());
 	}
 };
-// ../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/stackTraceLimit.js
+// ../node_modules/.pnpm/effect@4.2.1/node_modules/effect/dist/internal/stackTraceLimit.js
 const isStackTraceLimitWritable = () => {
 	const desc = Object.getOwnPropertyDescriptor(Error, "stackTraceLimit");
 	if (desc === void 0) return Object.isExtensible(Error);
@@ -526,7 +530,7 @@ const getStackTraceLimit = () => Error.stackTraceLimit;
 const setStackTraceLimit = (value) => {
 	if (canWriteStackTraceLimit) Error.stackTraceLimit = value;
 };
-// ../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Utils.js
+// ../node_modules/.pnpm/effect@4.2.1/node_modules/effect/dist/Utils.js
 var SingleShotGen = class {
 	constructor(self) {
 		this.value = self;
@@ -562,7 +566,7 @@ const pickInternalCall = () => {
 	return error.stack?.includes(InternalTypeId) === true ? standard[InternalTypeId] : forced[InternalTypeId];
 };
 const internalCall = /*#__PURE__*/ pickInternalCall();
-// ../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/core.js
+// ../node_modules/.pnpm/effect@4.2.1/node_modules/effect/dist/internal/core.js
 const EffectTypeId = `~effect/Effect`;
 const ExitTypeId = `~effect/Exit`;
 const effectVariance = {
@@ -897,12 +901,12 @@ const TaggedError$1 = (tag) => {
 };
 const DoneTypeId = "~effect/Cause/Done";
 const isDone = (u) => hasProperty$1(u, DoneTypeId);
-// ../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Effectable.js
+// ../node_modules/.pnpm/effect@4.2.1/node_modules/effect/dist/Effectable.js
 const Prototype = (options) => makePrimitiveProto({
 	op: options.label,
 	[evaluate]: options.evaluate
 });
-// ../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/fiberCachedKeys.js
+// ../node_modules/.pnpm/effect@4.2.1/node_modules/effect/dist/internal/fiberCachedKeys.js
 const SchedulerKey = "effect/Scheduler";
 const MaxOpsBeforeYieldKey = "effect/Scheduler/MaxOpsBeforeYield";
 const PreventSchedulerYieldKey = "effect/Scheduler/PreventSchedulerYield";
@@ -927,7 +931,7 @@ const fiberCachedKeys = /*#__PURE__*/ new Set([
 	MaxOpsBeforeYieldKey,
 	PreventSchedulerYieldKey
 ]);
-// ../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/option.js
+// ../node_modules/.pnpm/effect@4.2.1/node_modules/effect/dist/internal/option.js
 const TypeId$16 = "~effect/Option";
 const CommonProto$1 = {
 	[TypeId$16]: { _A: (_) => _ },
@@ -988,7 +992,7 @@ const SomeImpl = function(value) {
 };
 SomeImpl.prototype = SomeProto;
 const some$1 = (value) => new SomeImpl(value);
-// ../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/result.js
+// ../node_modules/.pnpm/effect@4.2.1/node_modules/effect/dist/internal/result.js
 const TypeId$15 = "~effect/Result";
 const CommonProto = {
 	[TypeId$15]: {
@@ -1052,7 +1056,7 @@ const SuccessImpl = function(success) {
 	this.success = success;
 };
 SuccessImpl.prototype = SuccessProto;
-// ../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Order.js
+// ../node_modules/.pnpm/effect@4.2.1/node_modules/effect/dist/Order.js
 function make$12(compare) {
 	return (self, that) => self === that ? 0 : compare(self, that);
 }
@@ -1065,14 +1069,14 @@ const Number$4 = /*#__PURE__*/ make$12((self, that) => {
 });
 const mapInput = /*#__PURE__*/ dual(2, (self, f) => make$12((b1, b2) => self(f(b1), f(b2))));
 const isGreaterThan$1 = (O) => dual(2, (self, that) => O(self, that) === 1);
-// ../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Option.js
+// ../node_modules/.pnpm/effect@4.2.1/node_modules/effect/dist/Option.js
 const none$1 = () => none$2;
 const some = some$1;
 const isOption = isOption$1;
 const isNone = isNone$1;
 const isSome = isSome$1;
 const getOrUndefined = /*#__PURE__*/ (/* @__PURE__ */ dual(2, (self, onNone) => isNone(self) ? onNone() : self.value))(constUndefined);
-// ../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Context.js
+// ../node_modules/.pnpm/effect@4.2.1/node_modules/effect/dist/Context.js
 const ServiceTypeId = "~effect/Context/Service";
 const Service = function() {
 	function KeyClass() {}
@@ -1290,14 +1294,14 @@ const serviceNotFoundError = (service) => {
 	return error;
 };
 const Reference = Service;
-// ../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/array.js
+// ../node_modules/.pnpm/effect@4.2.1/node_modules/effect/dist/internal/array.js
 const isArrayNonEmpty$1 = (self) => self.length > 0;
 globalThis.Array.isArray;
 const isArrayNonEmpty = isArrayNonEmpty$1;
 const isReadonlyArrayNonEmpty = isArrayNonEmpty$1;
 const empty$1 = () => [];
 const map$2 = /*#__PURE__*/ dual(2, (self, f) => self.map(f));
-// ../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Duration.js
+// ../node_modules/.pnpm/effect@4.2.1/node_modules/effect/dist/Duration.js
 const TypeId$13 = "~effect/Duration";
 const bigint0$2 = /*#__PURE__*/ BigInt(0);
 const bigint1$1 = /*#__PURE__*/ BigInt(1);
@@ -1531,7 +1535,7 @@ const Equivalence$3 = (self, that) => matchPair(self, that, {
 	onInfinity: (self, that) => self.value._tag === that.value._tag
 });
 const equals = /*#__PURE__*/ dual(2, (self, that) => Equivalence$3(self, that));
-// ../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Scheduler.js
+// ../node_modules/.pnpm/effect@4.2.1/node_modules/effect/dist/Scheduler.js
 let defaultScheduler;
 const getDefaultScheduler = () => defaultScheduler ??= new MixedScheduler();
 const setMicrotask = (f) => {
@@ -1559,12 +1563,23 @@ const postTask = (scheduler, f) => {
 		cancelled = true;
 	};
 };
+let channel;
+const makeChannel = () => {
+	const tasks = [];
+	const { port1, port2 } = new MessageChannel();
+	port1.onmessage = () => tasks.shift()();
+	return { postTask(task) {
+		port2.postMessage(0);
+		tasks.push(task);
+	} };
+};
 const setTimer = typeof globalThis.setImmediate === "function" ? (f) => {
 	const timer = globalThis.setImmediate(f);
 	return () => globalThis.clearImmediate(timer);
 } : (f) => {
 	const scheduler = globalThis.scheduler;
 	if (typeof scheduler?.postTask === "function") return postTask(scheduler, f);
+	if ("onmessage" in globalThis && typeof MessageChannel === "function") return postTask(channel ??= makeChannel(), f);
 	const timer = setTimeout(f, 0);
 	return () => clearTimeout(timer);
 };
@@ -1625,7 +1640,7 @@ var MixedSchedulerDispatcher = class {
 		}
 	}
 };
-// ../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Data.js
+// ../node_modules/.pnpm/effect@4.2.1/node_modules/effect/dist/Data.js
 const Class$1 = class extends Class$2 {
 	constructor(props) {
 		super();
@@ -1661,7 +1676,7 @@ const random32 = () => {
 	const d = randomWord();
 	return String.fromCharCode(hexCharCodes[a >>> 28], hexCharCodes[a >>> 24 & 15], hexCharCodes[a >>> 20 & 15], hexCharCodes[a >>> 16 & 15], hexCharCodes[a >>> 12 & 15], hexCharCodes[a >>> 8 & 15], hexCharCodes[a >>> 4 & 15], hexCharCodes[a & 15], hexCharCodes[b >>> 28], hexCharCodes[b >>> 24 & 15], hexCharCodes[b >>> 20 & 15], hexCharCodes[b >>> 16 & 15], hexCharCodes[b >>> 12 & 15], hexCharCodes[b >>> 8 & 15], hexCharCodes[b >>> 4 & 15], hexCharCodes[b & 15], hexCharCodes[c >>> 28], hexCharCodes[c >>> 24 & 15], hexCharCodes[c >>> 20 & 15], hexCharCodes[c >>> 16 & 15], hexCharCodes[c >>> 12 & 15], hexCharCodes[c >>> 8 & 15], hexCharCodes[c >>> 4 & 15], hexCharCodes[c & 15], hexCharCodes[d >>> 28], hexCharCodes[d >>> 24 & 15], hexCharCodes[d >>> 20 & 15], hexCharCodes[d >>> 16 & 15], hexCharCodes[d >>> 12 & 15], hexCharCodes[d >>> 8 & 15], hexCharCodes[d >>> 4 & 15], hexCharCodes[d & 15]);
 };
-// ../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Tracer.js
+// ../node_modules/.pnpm/effect@4.2.1/node_modules/effect/dist/Tracer.js
 const ParentSpanKey = "effect/Tracer/ParentSpan";
 var ParentSpan = class extends (/*#__PURE__*/ Service()(ParentSpanKey)) {};
 const make$9 = (options) => options;
@@ -1734,12 +1749,12 @@ var NativeSpan = class {
 		this.links.push(...links);
 	}
 };
-// ../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/references.js
+// ../node_modules/.pnpm/effect@4.2.1/node_modules/effect/dist/internal/references.js
 const CurrentStackFrame = /*#__PURE__*/ Reference(CurrentStackFrameKey, { defaultValue: constUndefined });
 const TracerTimingEnabled = /*#__PURE__*/ Reference("effect/References/TracerTimingEnabled", { defaultValue: constTrue });
 const TracerSpanAnnotations = /*#__PURE__*/ Reference("effect/References/TracerSpanAnnotations", { defaultValue: () => ({}) });
 const TracerSpanLinks = /*#__PURE__*/ Reference("effect/References/TracerSpanLinks", { defaultValue: () => [] });
-// ../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/tracer.js
+// ../node_modules/.pnpm/effect@4.2.1/node_modules/effect/dist/internal/tracer.js
 const makeStackCleaner = (line) => (stack) => {
 	let cache;
 	return () => {
@@ -1753,7 +1768,7 @@ const makeStackCleaner = (line) => (stack) => {
 		}
 	};
 };
-// ../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/effect.js
+// ../node_modules/.pnpm/effect@4.2.1/node_modules/effect/dist/internal/effect.js
 var Interrupt = class extends ReasonBase {
 	constructor(fiberId, annotations = constEmptyAnnotations) {
 		super("Interrupt", annotations, "Interrupted");
@@ -2808,17 +2823,17 @@ const colors = {
 	bgBrightRed: "101"
 };
 colors.gray, colors.blue, colors.green, colors.yellow, colors.red, colors.bgBrightRed, colors.black;
-// ../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Cause.js
+// ../node_modules/.pnpm/effect@4.2.1/node_modules/effect/dist/Cause.js
 const isFailReason = isFailReason$1;
 const die$1 = causeDie;
 const map = causeMap;
-// ../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Exit.js
+// ../node_modules/.pnpm/effect@4.2.1/node_modules/effect/dist/Exit.js
 const succeed$2 = exitSucceed;
 const failCause = exitFailCause;
 const fail$2 = exitFail;
 const void_ = exitVoid;
 const isSuccess = exitIsSuccess;
-// ../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/dateTime.js
+// ../node_modules/.pnpm/effect@4.2.1/node_modules/effect/dist/internal/dateTime.js
 const TypeId$12 = "~effect/DateTime";
 const TimeZoneTypeId = "~effect/DateTime/TimeZone";
 const Proto$4 = {
@@ -2960,7 +2975,7 @@ const mapEager = mapEager$1;
 const mapBothEager = mapBothEager$1;
 const flatMapEager = flatMapEager$1;
 const fnUntracedEager = fnUntracedEager$1;
-// ../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/BigDecimal.js
+// ../node_modules/.pnpm/effect@4.2.1/node_modules/effect/dist/BigDecimal.js
 const TypeId$11 = "~effect/BigDecimal";
 const BigDecimalProto = {
 	[TypeId$11]: TypeId$11,
@@ -2996,25 +3011,25 @@ const make$7 = (value, scale) => {
 	o.scale = scale;
 	return o;
 };
+const setNormalized = (self, normalized) => Object.defineProperty(self, "normalized", {
+	value: normalized,
+	writable: true,
+	configurable: true
+}).normalized;
 const makeNormalized = (value, scale) => {
 	const o = make$7(value, scale);
-	o.normalized = o;
-	return o;
+	return setNormalized(o, o);
 };
 const bigint0 = /*#__PURE__*/ BigInt(0);
 const bigint1 = /*#__PURE__*/ BigInt(1);
 const bigint10 = /*#__PURE__*/ BigInt(10);
 const zero = /*#__PURE__*/ makeNormalized(bigint0, 0);
 const normalize = (self) => {
-	if (self.normalized === void 0) {
-		if (self.value === bigint0) self.normalized = zero;
-		else {
-			const digits = `${self.value}`;
-			const zeros = trailingZeros(digits);
-			self.normalized = makeNormalized(BigInt(digits.slice(0, digits.length - zeros)), self.scale - zeros);
-		}
-	}
-	return self.normalized;
+	if (self.normalized !== void 0) return self.normalized;
+	if (self.value === bigint0) return setNormalized(self, zero);
+	const digits = `${self.value}`;
+	const zeros = trailingZeros(digits);
+	return setNormalized(self, makeNormalized(BigInt(digits.slice(0, digits.length - zeros)), self.scale - zeros));
 };
 const trailingZeros = (digits) => {
 	let end = digits.length;
@@ -3081,7 +3096,7 @@ BaseProto.toString, BaseProto[NodeInspectSymbol];
 ({ ...PipeInspectableProto });
 const SENTINELS_ANNOTATION_KEY = "~sentinels";
 const CONSTRUCTOR_ANNOTATION_KEY = "~constructor";
-// ../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/schema/parser.js
+// ../node_modules/.pnpm/effect@4.2.1/node_modules/effect/dist/internal/schema/parser.js
 const missing = /*#__PURE__*/ Symbol.for("effect/schema/parser/missing");
 const succeed = succeed$2;
 const missingExit = /*#__PURE__*/ succeed(missing);
@@ -3089,7 +3104,7 @@ const sameExit = /*#__PURE__*/ Object.assign(/*#__PURE__*/ succeed(missing), { [
 const isSameExit = (result) => result[missing] === true;
 const toOption = (value) => value === missing ? none$1() : some(value);
 const fromOptionExit = (option) => option._tag === "None" ? missingExit : succeed(option.value);
-// ../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/SchemaIssue.js
+// ../node_modules/.pnpm/effect@4.2.1/node_modules/effect/dist/SchemaIssue.js
 const TypeId$6 = "~effect/SchemaIssue/Issue";
 function isIssue(u) {
 	return hasProperty(u, TypeId$6) && u[TypeId$6] === TypeId$6;
@@ -3213,7 +3228,7 @@ function normalizeFilterOutput(ast, out, input, options) {
 	}
 	return makeSingle(out, input, options);
 }
-// ../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/schema/cause.js
+// ../node_modules/.pnpm/effect@4.2.1/node_modules/effect/dist/internal/schema/cause.js
 function getSchemaIssue(cause) {
 	let issue;
 	for (const reason of cause.reasons) {
@@ -3227,7 +3242,7 @@ function getSchemaIssueOrThrow(cause, message) {
 	if (issue === void 0) throw new Error(message, { cause });
 	return issue;
 }
-// ../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/SchemaGetter.js
+// ../node_modules/.pnpm/effect@4.2.1/node_modules/effect/dist/SchemaGetter.js
 const makeGetter = (fields) => Object.assign(Object.create(Prototype$1), fields);
 const passthrough_$1 = /*#__PURE__*/ makeGetter({ _tag: "Passthrough" });
 function passthrough$1() {
@@ -3242,7 +3257,7 @@ function transform$1(f) {
 function Number$3() {
 	return transform$1(globalThis.Number);
 }
-// ../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/SchemaTransformation.js
+// ../node_modules/.pnpm/effect@4.2.1/node_modules/effect/dist/SchemaTransformation.js
 const Middleware = class extends Class$2 {
 	_tag = "Middleware";
 	decode;
@@ -3286,7 +3301,7 @@ function passthrough() {
 	return passthrough_;
 }
 const numberFromString = /*#__PURE__*/ new Transformation(/*#__PURE__*/ Number$3(), /*#__PURE__*/ transform$1((n) => Object.is(n, -0) ? "-0" : globalThis.String(n)));
-// ../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/SchemaAST.js
+// ../node_modules/.pnpm/effect@4.2.1/node_modules/effect/dist/SchemaAST.js
 function makeGuard(tag) {
 	return (ast) => ast._tag === tag;
 }
@@ -3400,14 +3415,14 @@ const Unknown = class extends ASTNodeImpl {
 const unknown = /*#__PURE__*/ new Unknown();
 const Literal$1 = class extends ASTNodeImpl {
 	_tag = "Literal";
-	literal;
 	constructor(literal, annotations, checks, encoding, context) {
 		super(annotations, checks, encoding, context);
 		if (typeof literal === "number" && !globalThis.Number.isFinite(literal)) throw new Error(`A numeric literal must be finite, got ${format$1(literal)}`);
 		this.literal = literal;
 	}
 	getParser() {
-		return fromConst(this, this.literal);
+		const literal = this.literal;
+		return fromRefinement(this, (input) => input === literal);
 	}
 	matchPart(s, _options) {
 		return s === globalThis.String(this.literal) ? this.literal : void 0;
@@ -3450,6 +3465,10 @@ const Number$2 = class extends ASTNodeImpl {
 	}
 	matchPart(s, options) {
 		return this._match(isStringFiniteRegExp, s, options);
+	}
+	getPrefixEnd(input, pos) {
+		templateNumberPrefix.lastIndex = pos;
+		return templateNumberPrefix.test(input) ? templateNumberPrefix.lastIndex : pos - 1;
 	}
 	_match(regexp, s, options) {
 		if (!regexp.test(s)) return void 0;
@@ -4583,14 +4602,6 @@ function reverseBody(body, edge) {
 	reprojected.add(out);
 	return out;
 }
-function fromConst(ast, value) {
-	const succeed$6 = value === 0 ? sameExit : succeed(value);
-	return (input, options) => {
-		if (input === missing) return missingExit;
-		if (input === value) return succeed$6;
-		return fail$1(new InvalidType(ast, input, options));
-	};
-}
 const refinements = /*#__PURE__*/ new WeakMap();
 function fromRefinement(ast, refinement) {
 	const parser = (input, options) => {
@@ -4601,6 +4612,7 @@ function fromRefinement(ast, refinement) {
 	refinements.set(parser, refinement);
 	return parser;
 }
+const templateNumberPrefix = /*#__PURE__*/ new globalThis.RegExp(FINITE_PATTERN, "y");
 const parameterFromPropertyKey = /*#__PURE__*/ applyToSelfOrLastLinkEncodingIdempotent((ast) => {
 	switch (ast._tag) {
 		default: return ast;
@@ -4647,7 +4659,7 @@ function getConstructorDescriptor(ast) {
 	const getDescriptor = ast.annotations?.[CONSTRUCTOR_ANNOTATION_KEY];
 	return isFunction(getDescriptor) ? getDescriptor(ast.typeParameters) : void 0;
 }
-// ../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/schema/interpreter.js
+// ../node_modules/.pnpm/effect@4.2.1/node_modules/effect/dist/internal/schema/interpreter.js
 const flatMapTransformation = (result, current, f) => isSameExit(result) ? f(current) : flatMapEager(result, f);
 function compileTransformation(transformation) {
 	const apply = compileTransformationUnsafe(transformation);
@@ -4818,7 +4830,7 @@ function resolve(ast) {
 	cache.set(ast, entry);
 	return entry;
 }
-// ../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/SchemaParser.js
+// ../node_modules/.pnpm/effect@4.2.1/node_modules/effect/dist/SchemaParser.js
 function makeEffect(schema) {
 	const ast = schema.ast;
 	let entry;
@@ -4902,7 +4914,7 @@ function makeClassSync(ast, input, options, construct) {
 	}
 }
 const normalCompiler = (ast) => resolve(ast).parser;
-// ../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/schema/make.js
+// ../node_modules/.pnpm/effect@4.2.1/node_modules/effect/dist/internal/schema/make.js
 const TypeId$3 = "~effect/Schema/Schema";
 const RebuildOptions = /*#__PURE__*/ Symbol();
 const SchemaProto = {
@@ -4956,7 +4968,7 @@ function make$1(ast, options) {
 	self.ast = ast;
 	return self;
 }
-// ../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Struct.js
+// ../node_modules/.pnpm/effect@4.2.1/node_modules/effect/dist/Struct.js
 const lambda = (f) => f;
 ({ ...BaseProto });
 ({ ...BaseProto });
@@ -4966,7 +4978,7 @@ const lambda = (f) => f;
 ({ ...BaseProto });
 ({ ...BaseProto });
 ({ ...BaseProto });
-// ../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Schema.js
+// ../node_modules/.pnpm/effect@4.2.1/node_modules/effect/dist/Schema.js
 const TypeId = TypeId$3;
 function declareConstructor() {
 	return (typeParameters, run, annotations) => {
@@ -5200,7 +5212,7 @@ const Class = (identifier) => (schema, annotations) => {
 		return `${identifier}(${format$1({ ...this })})`;
 	} }));
 };
-// ../node_modules/.pnpm/@effected+shell@0.5.0_effect@4.2.0/node_modules/@effected/shell/internal/raw.js
+// ../node_modules/.pnpm/@effected+shell@0.5.0_effect@4.2.1/node_modules/@effected/shell/internal/raw.js
 const SHELL_OPERATORS = [
 	"&&",
 	"||",
@@ -5324,7 +5336,7 @@ const removeDoubleQuoteEscapes = (text) => {
 	}
 	return out + text.slice(run);
 };
-// ../node_modules/.pnpm/@effected+shell@0.5.0_effect@4.2.0/node_modules/@effected/shell/ShellWordPart.js
+// ../node_modules/.pnpm/@effected+shell@0.5.0_effect@4.2.1/node_modules/@effected/shell/ShellWordPart.js
 var ShellBarePart = class extends Class("ShellBarePart")({
 	kind: tag("bare"),
 	start: Number$1,
@@ -5459,7 +5471,7 @@ const ShellWordPart = Union([
 	ShellTildePart,
 	ShellOpaquePart
 ]);
-// ../node_modules/.pnpm/@effected+shell@0.5.0_effect@4.2.0/node_modules/@effected/shell/ShellWord.js
+// ../node_modules/.pnpm/@effected+shell@0.5.0_effect@4.2.1/node_modules/@effected/shell/ShellWord.js
 const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const REWRITTEN_UNQUOTED = /[ \t\n*?[]|[+@!]\(/;
 const plainValue = (part, vars) => {
@@ -5551,7 +5563,7 @@ var ShellWord = class extends Class("ShellWord")({
 		return substituted && !quoted && !assignment && value === "" ? none$1() : some(value);
 	}
 };
-// ../node_modules/.pnpm/@effected+shell@0.5.0_effect@4.2.0/node_modules/@effected/shell/ShellAssignment.js
+// ../node_modules/.pnpm/@effected+shell@0.5.0_effect@4.2.1/node_modules/@effected/shell/ShellAssignment.js
 var ShellAssignment = class extends Class("ShellAssignment")({
 	name: String$1,
 	append: Boolean$1,
@@ -5568,7 +5580,7 @@ var ShellAssignment = class extends Class("ShellAssignment")({
 		return ShellWord.literalWith(assignment.value, vars, { context: "assignment" });
 	}
 };
-// ../node_modules/.pnpm/@effected+shell@0.5.0_effect@4.2.0/node_modules/@effected/shell/ShellAssignmentBuiltin.js
+// ../node_modules/.pnpm/@effected+shell@0.5.0_effect@4.2.1/node_modules/@effected/shell/ShellAssignmentBuiltin.js
 const BUILTINS = /* @__PURE__ */ new Map([
 	["declare", true],
 	["typeset", true],
@@ -5628,7 +5640,7 @@ const readAssignmentBuiltin = (name, word, args, wrapped) => {
 		associativeFrom
 	}));
 };
-// ../node_modules/.pnpm/@effected+shell@0.5.0_effect@4.2.0/node_modules/@effected/shell/ShellHeredoc.js
+// ../node_modules/.pnpm/@effected+shell@0.5.0_effect@4.2.1/node_modules/@effected/shell/ShellHeredoc.js
 const stripLeadingTabs$1 = (text) => text.split("\n").map((line) => line.replace(/^\t+/, "")).join("\n");
 var ShellHeredoc = class extends Class("ShellHeredoc")({
 	kind: tag("heredoc"),
@@ -5650,7 +5662,7 @@ var ShellHeredoc = class extends Class("ShellHeredoc")({
 		return this.stripTabs ? stripLeadingTabs$1(joined) : joined;
 	}
 };
-// ../node_modules/.pnpm/@effected+shell@0.5.0_effect@4.2.0/node_modules/@effected/shell/ShellRedirection.js
+// ../node_modules/.pnpm/@effected+shell@0.5.0_effect@4.2.1/node_modules/@effected/shell/ShellRedirection.js
 const ShellRedirectionOperator = Literals(SHELL_REDIRECTION_OPERATORS);
 Literals(SHELL_REDIRECTION_MODES);
 const DESCRIPTOR = /^(?:[0-9]+-?|-)$/;
@@ -5684,7 +5696,7 @@ var ShellRedirection = class extends Class("ShellRedirection")({
 		return mode === "output" || mode === "append" || mode === "readWrite";
 	}
 };
-// ../node_modules/.pnpm/@effected+shell@0.5.0_effect@4.2.0/node_modules/@effected/shell/ShellSegment.js
+// ../node_modules/.pnpm/@effected+shell@0.5.0_effect@4.2.1/node_modules/@effected/shell/ShellSegment.js
 const ShellOperator = Literals(SHELL_OPERATORS);
 const ShellSegmentRole = Literals(SHELL_SEGMENT_ROLES);
 var ShellSegment = class extends Class("ShellSegment")({
@@ -5707,7 +5719,7 @@ var ShellSegment = class extends Class("ShellSegment")({
 		return heredocs;
 	}
 };
-// ../node_modules/.pnpm/@effected+shell@0.5.0_effect@4.2.0/node_modules/@effected/shell/ShellCommand.js
+// ../node_modules/.pnpm/@effected+shell@0.5.0_effect@4.2.1/node_modules/@effected/shell/ShellCommand.js
 const none = /* @__PURE__ */ new Set();
 const WRAPPERS = /* @__PURE__ */ new Map([
 	["sudo", {
@@ -6183,13 +6195,13 @@ var ShellCommand = class ShellCommand extends Class("ShellCommand")({
 		}
 	}
 };
-// ../node_modules/.pnpm/@effected+shell@0.5.0_effect@4.2.0/node_modules/@effected/shell/ShellComment.js
+// ../node_modules/.pnpm/@effected+shell@0.5.0_effect@4.2.1/node_modules/@effected/shell/ShellComment.js
 var ShellComment = class extends Class("ShellComment")({
 	text: String$1,
 	start: Number$1,
 	end: Number$1
 }) {};
-// ../node_modules/.pnpm/@effected+shell@0.5.0_effect@4.2.0/node_modules/@effected/shell/ShellDiagnostic.js
+// ../node_modules/.pnpm/@effected+shell@0.5.0_effect@4.2.1/node_modules/@effected/shell/ShellDiagnostic.js
 const ShellDiagnosticCode = Literals(SHELL_DIAGNOSTIC_CODES);
 const MESSAGES = {
 	UnterminatedSingleQuote: "single-quoted string is not closed",
@@ -6221,7 +6233,7 @@ var ShellDiagnostic = class extends Class("ShellDiagnostic")({
 		return MESSAGES[this.code];
 	}
 };
-// ../node_modules/.pnpm/@effected+shell@0.5.0_effect@4.2.0/node_modules/@effected/shell/ShellFunction.js
+// ../node_modules/.pnpm/@effected+shell@0.5.0_effect@4.2.1/node_modules/@effected/shell/ShellFunction.js
 var ShellFunction = class extends Class("ShellFunction")({
 	name: String$1,
 	start: Number$1,
@@ -6229,14 +6241,14 @@ var ShellFunction = class extends Class("ShellFunction")({
 	parent: Option(Number$1),
 	closed: Boolean$1
 }) {};
-// ../node_modules/.pnpm/@effected+shell@0.5.0_effect@4.2.0/node_modules/@effected/shell/ShellGroup.js
+// ../node_modules/.pnpm/@effected+shell@0.5.0_effect@4.2.1/node_modules/@effected/shell/ShellGroup.js
 var ShellGroup = class extends Class("ShellGroup")({
 	start: Number$1,
 	end: Number$1,
 	parent: Option(Number$1),
 	closed: Boolean$1
 }) {};
-// ../node_modules/.pnpm/@effected+shell@0.5.0_effect@4.2.0/node_modules/@effected/shell/internal/ansiC.js
+// ../node_modules/.pnpm/@effected+shell@0.5.0_effect@4.2.1/node_modules/@effected/shell/internal/ansiC.js
 const SIMPLE_ESCAPES = {
 	a: "\x07",
 	b: "\b",
@@ -6350,7 +6362,7 @@ const decodeAnsiC = (source, from, to) => {
 		invalid
 	};
 };
-// ../node_modules/.pnpm/@effected+shell@0.5.0_effect@4.2.0/node_modules/@effected/shell/internal/heredoc.js
+// ../node_modules/.pnpm/@effected+shell@0.5.0_effect@4.2.1/node_modules/@effected/shell/internal/heredoc.js
 const endsWord = (source, i) => {
 	switch (source[i]) {
 		case " ":
@@ -6521,7 +6533,7 @@ const consumeHeredocBodies = (source, p, limit, pending) => {
 		bodies
 	};
 };
-// ../node_modules/.pnpm/@effected+shell@0.5.0_effect@4.2.0/node_modules/@effected/shell/internal/nested.js
+// ../node_modules/.pnpm/@effected+shell@0.5.0_effect@4.2.1/node_modules/@effected/shell/internal/nested.js
 const GROUP = 1;
 const DQUOTE = 3;
 const SQUOTE = 4;
@@ -7135,7 +7147,7 @@ const scanNested = (source, start, limit, root, inDoubleQuotes = false) => {
 		};
 	}
 };
-// ../node_modules/.pnpm/@effected+shell@0.5.0_effect@4.2.0/node_modules/@effected/shell/internal/lexer.js
+// ../node_modules/.pnpm/@effected+shell@0.5.0_effect@4.2.1/node_modules/@effected/shell/internal/lexer.js
 const NORMAL = 0;
 const ASSIGNMENT_VALUE = 1;
 const TILDE_NONE = -1;
@@ -8670,7 +8682,7 @@ var Lexer = class {
 		return next;
 	}
 };
-// ../node_modules/.pnpm/@effected+shell@0.5.0_effect@4.2.0/node_modules/@effected/shell/materialize.js
+// ../node_modules/.pnpm/@effected+shell@0.5.0_effect@4.2.1/node_modules/@effected/shell/materialize.js
 const commandSubstitution = (source, raw) => ShellCommandSubstitutionPart.make({
 	start: raw.start,
 	end: raw.end,
@@ -8828,7 +8840,7 @@ const materialize = (input) => {
 		diagnostics: raw.diagnostics.map((inner) => ShellDiagnostic.make(inner))
 	};
 };
-// ../node_modules/.pnpm/@effected+shell@0.5.0_effect@4.2.0/node_modules/@effected/shell/ShellScript.js
+// ../node_modules/.pnpm/@effected+shell@0.5.0_effect@4.2.1/node_modules/@effected/shell/ShellScript.js
 var ShellScript = class ShellScript extends Class("ShellScript")({
 	source: String$1,
 	segments: ArraySchema(ShellSegment),
@@ -9024,7 +9036,7 @@ var ShellCommandWalk = class extends Class("ShellCommandWalk")({
 		return this.scripts.flatMap((entry) => entry.script.commands());
 	}
 };
-// ../node_modules/.pnpm/@effected+shell@0.5.0_effect@4.2.0/node_modules/@effected/shell/ShellSyntax.js
+// ../node_modules/.pnpm/@effected+shell@0.5.0_effect@4.2.1/node_modules/@effected/shell/ShellSyntax.js
 var ShellSyntax = class ShellSyntax {
 	constructor() {}
 	static parse(input) {

@@ -1,6 +1,6 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, describe, it } from "@effect/vitest";
-import { Git, NotARepositoryError } from "@effected/git";
+import { Git } from "@effected/git";
 import { MarkdownDocument, MarkdownParseOptions } from "@effected/markdown";
 import {
 	Actor,
@@ -385,7 +385,7 @@ describe("Provenance.lint", () => {
 		}).pipe(
 			Effect.provide(
 				Layer.mergeAll(
-					Git.layerTest({ repoRoot: (cwd) => Effect.fail(new NotARepositoryError({ cwd })) }),
+					Git.layerNotARepository(),
 					GitHistory.layerTest({}),
 					FileSystem.layerNoop({}),
 					Path.layer,

@@ -3,7 +3,6 @@ import { Git } from "@effected/git";
 import { GitFixture } from "@effected/git/testing";
 import type { MemoryFileSystemFaults, MemoryFileSystemSeed } from "@effected/memfs";
 import { MemoryFileSystem } from "@effected/memfs";
-import type { CapturedSpan } from "@effected/plugin/testing";
 import { GitHistory } from "@okfit/profiles";
 import type { FileSystem } from "effect";
 import { DateTime, Effect, Layer, Option, Path } from "effect";
@@ -29,16 +28,6 @@ export const inputsAt = (root = ROOT, overrides: Partial<BundleInputs> = {}): Bu
 	profile: Option.none(),
 	...overrides,
 });
-
-/**
- * The names of a captured span's ancestors, nearest first. Names are unique in the test that reads them, since a parent
- * is recorded by name.
- */
-export const ancestorNames = (spans: ReadonlyArray<CapturedSpan>, span: CapturedSpan): ReadonlyArray<string> => {
-	const parent = Option.getOrUndefined(span.parent);
-	const found = parent === undefined ? undefined : spans.find((candidate) => candidate.name === parent);
-	return found === undefined ? [] : [found.name, ...ancestorNames(spans, found)];
-};
 
 /** A `BundlePinned` change. */
 export const pinned = (inputs: BundleInputs): EngineChange => ({ _tag: "BundlePinned", inputs });

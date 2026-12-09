@@ -280,12 +280,7 @@ describe("Derivation.generatedAt (P-2, P-9, P-39)", () => {
 			assert.strictEqual(error.cwd, "/elsewhere");
 		}).pipe(
 			Effect.provide(
-				Layer.mergeAll(
-					Git.layerTest({ repoRoot: (cwd) => Effect.fail(new NotARepositoryError({ cwd })) }),
-					GitHistory.layerTest({}),
-					FileSystem.layerNoop({}),
-					Path.layer,
-				),
+				Layer.mergeAll(Git.layerNotARepository(), GitHistory.layerTest({}), FileSystem.layerNoop({}), Path.layer),
 			),
 		),
 	);
