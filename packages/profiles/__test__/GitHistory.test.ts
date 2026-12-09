@@ -195,7 +195,7 @@ describe("make (the Git.log adapter)", () => {
 	);
 	it.effect("passes NotARepositoryError through unchanged", () =>
 		Effect.gen(function* () {
-			const history = make(Git.makeTest({ log: () => Effect.fail(new NotARepositoryError({ cwd: "/plain" })) }));
+			const history = make(Git.makeNotARepository());
 			const error = yield* Effect.flip(history.pathLog("/plain", "x.md"));
 			assert.instanceOf(error, NotARepositoryError);
 			assert.strictEqual(error.cwd, "/plain");

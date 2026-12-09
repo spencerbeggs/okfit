@@ -2,7 +2,7 @@ import { rm, symlink } from "node:fs/promises";
 import { join } from "node:path";
 import { assert, describe, it } from "@effect/vitest";
 import type { Git } from "@effected/git";
-import { SpanCapture } from "@effected/plugin/testing";
+import { SpanCapture, assertNotSame, assertSame } from "@effected/plugin/testing";
 import type { AppDirs, Xdg } from "@effected/xdg";
 import { OkfitConfig } from "@okfit/core";
 import type { GitHistory } from "@okfit/profiles";
@@ -29,7 +29,7 @@ import {
 	SYNTAX_LINE_1,
 	SYNTAX_LINE_3,
 } from "../fixtures/folders.js";
-import { ancestorNames, enginePlatform, eventOf, inputsAt, pinned } from "../utils/engine.js";
+import { enginePlatform, eventOf, inputsAt, pinned } from "../utils/engine.js";
 import { macrotask } from "../utils/factGraph.js";
 import {
 	added,
@@ -50,8 +50,6 @@ import {
 import { heldNodes } from "../utils/folderValidate.js";
 import { withDir } from "../utils/git.js";
 import { touching, writeTree } from "../utils/set.js";
-import type { Same } from "../utils/types.js";
-import { assertFalse, assertTrue } from "../utils/types.js";
 
 const names = (set: BundleSet) => set.bundles.map((entry) => entry.name).sort();
 
@@ -127,13 +125,13 @@ describe("the engine's folders", () => {
 				assert.isAbove(decodes.length, 0);
 				// A decode on the folder's resolution sits below `BundleSet.resolve`, itself under the dispatch.
 				for (const decode of decodes) {
-					assert.include(ancestorNames(spans, decode), "Engine.dispatch");
+					assert.include(SpanCapture.ancestorNames(spans, decode), "Engine.dispatch");
 				}
 				const dispatches = spans.filter((span) => span.name === "Engine.dispatch");
 				assert.strictEqual(dispatches.length, 1);
 				assert.deepStrictEqual(dispatches[0]?.parent, Option.some("Outer.call"));
 				for (const span of spans.filter((candidate) => candidate.name.startsWith("Engine."))) {
-					assert.notInclude(ancestorNames(spans, span), "Outer.build", span.name);
+					assert.notInclude(SpanCapture.ancestorNames(spans, span), "Outer.build", span.name);
 				}
 				// The set resolver's span is not `Engine.*` either, and takes its parent from the same capture. (The folder's
 				// resolution reads its config files through the staged reads, so `ProjectConfig.resolve` is not part of it.)
@@ -141,8 +139,8 @@ describe("the engine's folders", () => {
 				// Positive control: the set was resolved under the dispatch, so there is a parent chain to read.
 				assert.isAbove(resolves.length, 0);
 				for (const span of resolves) {
-					assert.include(ancestorNames(spans, span), "Engine.dispatch", span.name);
-					assert.notInclude(ancestorNames(spans, span), "Outer.build", span.name);
+					assert.include(SpanCapture.ancestorNames(spans, span), "Engine.dispatch", span.name);
+					assert.notInclude(SpanCapture.ancestorNames(spans, span), "Outer.build", span.name);
 				}
 			}),
 		).pipe(Effect.provide(foldersPlatform)),
@@ -952,10 +950,10 @@ describe("the engine's folder services", () => {
 		type Services = FileSystem.FileSystem | Path.Path | Git | GitHistory | Digest.Digest;
 		// Compile-time only: this body asserts nothing at run time, so a green vitest run proves nothing here. `pnpm typecheck`
 		// runs it (it covers `__test__`): the union written by hand in `Engine.ts` drifting from this one fails there.
-		assertTrue<Same<EngineFolderServices, Services | AppDirs | Xdg>>();
+		assertSame<EngineFolderServices, Services | AppDirs | Xdg>();
 		// Control: the same check says no for a union that leaves a directory out.
-		assertFalse<Same<EngineFolderServices, Services | AppDirs>>();
-		assertFalse<Same<EngineFolderServices, Services>>();
+		assertNotSame<EngineFolderServices, Services | AppDirs>();
+		assertNotSame<EngineFolderServices, Services>();
 	});
 });
 

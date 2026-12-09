@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { Git, NotARepositoryError } from "@effected/git";
+import { Git } from "@effected/git";
 import type { GitRecorder } from "@effected/git/testing";
 import type { AppDirs as AppDirsType, Xdg as XdgType } from "@effected/xdg";
 import { AppDirs, Xdg, XdgPaths } from "@effected/xdg";
@@ -94,16 +94,19 @@ export const testPlatform = (): Layer.Layer<SessionRegistryServices> =>
 export const testPlatformWithIdentity = (): Layer.Layer<SessionRegistryServices> =>
 	Layer.mergeAll(testEnv(), gitIdentityTest, gitHistoryTest);
 
-/** `repoRoot` fails `NotARepositoryError` as `git rev-parse` does outside a work tree: a bundle in a temp directory. */
-const gitOutsideRepositoryTest = Git.layerTest({
+/**
+ * `Git` as live git answers in a bundle in a temp directory: every member that needs a repository (`repoRoot` among
+ * them) fails `NotARepositoryError`. The merged `configGet` answers no value, as it does for an unset key.
+ */
+const gitOutsideRepositoryTest = Git.layerNotARepository({
 	configGet: () => Effect.succeed(Option.none()),
-	repoRoot: (cwd) => Effect.fail(new NotARepositoryError({ cwd })),
 });
 
 /**
- * As {@link testPlatform}, but `repoRoot` fails `NotARepositoryError` instead of dying unstubbed: the shape of a
- * bundle outside any git work tree, so a full-tier validation that reaches the git-derived provenance lint (a concept
- * with `generated` and no recorded digest) finds nothing to derive, as it does in a temp directory.
+ * As {@link testPlatform}, but `Git` fails `NotARepositoryError` from every member that needs a repository, `repoRoot`
+ * included, instead of dying unstubbed: the shape of a bundle outside any git work tree, so a full-tier validation
+ * that reaches the git-derived provenance lint (a concept with `generated` and no recorded digest) finds nothing to
+ * derive, as it does in a temp directory.
  *
  * @public
  */
