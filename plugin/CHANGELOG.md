@@ -1,5 +1,17 @@
 # @okfit/ai-plugins
 
+## 0.19.4
+
+### Maintenance
+
+- Rebuilt the Claude Code and GitHub Copilot hook bundles (`pre-tool-use/guard.mjs`, `post-tool-use/write-targets.mjs`, `stop/remind.mjs`) and the Claude Code `settle` monitor on Effect 4.2.1. Hook behavior is unchanged. [#645][#645]
+
+### Thanks
+
+Thanks to [@spencerbeggs](https://github.com/spencerbeggs) for their contributions!
+
+[#645]: https://github.com/spencerbeggs/okfit/pull/645
+
 ## 0.19.3
 
 ### Bug Fixes

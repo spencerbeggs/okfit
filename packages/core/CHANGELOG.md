@@ -1,5 +1,24 @@
 # @okfit/core
 
+## 0.19.6
+
+### Dependencies
+
+| Dependency | Type | Action | From | To |
+| --- | --- | --- | --- | --- |
+| @effected/config-file | peerDependency | updated | ^0.40.0 | ^0.41.0 |
+| @effected/git | peerDependency | updated | ^0.44.0 | ^0.45.0 |
+| @effected/glob | peerDependency | updated | ^0.25.0 | ^0.26.0 |
+| @effected/walker | peerDependency | updated | ^0.36.0 | ^0.37.0 |
+
+[#645][#645]
+
+### Thanks
+
+Thanks to [@spencerbeggs](https://github.com/spencerbeggs) for their contributions!
+
+[#645]: https://github.com/spencerbeggs/okfit/pull/645
+
 ## 0.19.5
 
 ### Bug Fixes
