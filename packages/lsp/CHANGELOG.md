@@ -1,5 +1,50 @@
 # @okfit/lsp
 
+## 0.12.0
+
+### Features
+
+#### A span per request and notification
+
+- When OTLP export is on, `okfit-lsp` now opens one span for each LSP message it handles, so a trace shows which method caused the work and how long it took.
+
+- Every request (`initialize`, `shutdown`, hover, definition, references, document links, code actions, inlay hints, `workspace/symbol`, `workspace/executeCommand`, `okfit/concepts`) runs under an `effected.lsp.LspTrace.request` span.
+
+- Every notification except `textDocument/didChange` runs under an `effected.lsp.LspTrace.notification` span that covers the work it causes. The folder resolution on `textDocument/didOpen` is now a child of that span.
+
+- Each span is a server span carrying one attribute, `effected.lsp.method`. Nothing from a message's parameters is recorded.
+
+- A failed handler ends its span failed, with `error.type` set.
+
+- `textDocument/didChange` opens no span, so a keystroke still adds no root. A debounced revalidate stays a root `Engine.dispatch` whichever message scheduled it. With no `OTEL_*` endpoint set, nothing changes.
+
+- If a dashboard or alert assumed every root span from `okfit-lsp` is an `Engine.dispatch`, update it: the message spans are roots too. `OKFIT_TRACE_LEVEL=error` still exports no spans. [#646][#646]
+
+### Dependencies
+
+| Dependency | Type | Action | From | To |
+| --- | --- | --- | --- | --- |
+| @effected/config-file | dependency | updated | 0.40.0 | 0.41.0 |
+| @effected/git | dependency | updated | 0.44.0 | 0.45.0 |
+| @effected/glob | dependency | updated | 0.25.0 | 0.26.0 |
+| @effected/lsp | dependency | updated | 0.12.0 | 0.13.0 |
+| @effected/schemastore | dependency | updated | 0.37.3 | 0.37.4 |
+| @effected/walker | dependency | updated | 0.36.0 | 0.37.0 |
+| @effected/xdg | dependency | updated | 0.33.0 | 0.34.0 |
+| @okfit/core | dependency | updated | 0.19.5 | 0.19.6 |
+| @okfit/engine | dependency | updated | 0.30.0 | 0.30.1 |
+| @okfit/profiles | dependency | updated | 0.16.11 | 0.16.12 |
+
+[#645][#645]
+
+### Thanks
+
+Thanks to [@spencerbeggs](https://github.com/spencerbeggs) for their contributions!
+
+[#645]: https://github.com/spencerbeggs/okfit/pull/645
+
+[#646]: https://github.com/spencerbeggs/okfit/pull/646
+
 ## 0.11.0
 
 ### Breaking Changes
