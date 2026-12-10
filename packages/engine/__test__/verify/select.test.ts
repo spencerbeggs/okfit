@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { assert, describe, it } from "@effect/vitest";
 import { Git, GitCommandError } from "@effected/git";
+import { GitFixture } from "@effected/git/testing";
 import type { ActorPattern } from "@okfit/core";
 import { Bundle, Derive, OkfitConfig } from "@okfit/core";
 import { Trust } from "@okfit/profiles";
@@ -327,7 +328,7 @@ describe("selectPickerCandidates (picker)", () => {
 });
 
 describe("loadPreviews (verify picker diff preview)", () => {
-	const layer = Git.layer.pipe(Layer.provideMerge(TestPlatform));
+	const layer = Layer.mergeAll(Git.layer, GitFixture.layer).pipe(Layer.provideMerge(TestPlatform));
 	const candidate = (id: string, path: string, integrity: PickerCandidate["integrity"], boundAt: string | null) =>
 		({
 			id,

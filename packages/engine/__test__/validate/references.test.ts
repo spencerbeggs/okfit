@@ -1,4 +1,3 @@
-import { execFileSync } from "node:child_process";
 import { chmod, symlink } from "node:fs/promises";
 import { join } from "node:path";
 import { assert, describe, it } from "@effect/vitest";
@@ -18,12 +17,12 @@ import { lintResources } from "../../src/validate/resources.js";
 import { run } from "../../src/validate/run.js";
 import { runSet } from "../../src/validate/runSet.js";
 import { lintUntrackedResources } from "../../src/validate/untracked.js";
-import { withDir } from "../utils/git.js";
+import { git, withDir } from "../utils/git.js";
 import { TestPlatform } from "../utils/platform.js";
 import { contextOf, recordingPlatform, rootOf } from "../utils/references.js";
 import { gitAnswering, resolvedAt, setAt, writeTree } from "../utils/set.js";
 
-const platform = Layer.mergeAll(Git.layer, GitHistory.layer).pipe(Layer.provideMerge(TestPlatform));
+const platform = Layer.mergeAll(Git.layer, GitFixture.layer, GitHistory.layer).pipe(Layer.provideMerge(TestPlatform));
 const now = DateTime.makeUnsafe("2026-09-05T00:00:00Z");
 const config = OkfitConfig.merge(OkfitConfig.DEFAULTS, { extensions: {} });
 
@@ -573,22 +572,6 @@ describe("lintReferences", () => {
 });
 
 describe("lintUntrackedResources with references", () => {
-	const sh = (cwd: string, ...args: Array<string>): void => {
-		execFileSync("git", args, {
-			cwd,
-			stdio: "ignore",
-			env: {
-				...process.env,
-				GIT_CONFIG_GLOBAL: "/dev/null",
-				GIT_CONFIG_SYSTEM: "/dev/null",
-				GIT_AUTHOR_NAME: "t",
-				GIT_AUTHOR_EMAIL: "t@example.com",
-				GIT_COMMITTER_NAME: "t",
-				GIT_COMMITTER_EMAIL: "t@example.com",
-			},
-		});
-	};
-
 	it.effect("an untracked or ignored file behind a reference is judged in its own repository", () =>
 		withDir("okfit-ref-", (dir) =>
 			Effect.gen(function* () {
@@ -602,9 +585,9 @@ describe("lintUntrackedResources with references", () => {
 						"sources:\n  - resource: company:tracked.ts\n  - resource: company:new.ts\n  - resource: company:secret.ts\n  - resource: company:absent.ts\n  - resource: 'company:'\n",
 					),
 				});
-				sh(join(dir, "co"), "init", "-q");
-				sh(join(dir, "co"), "add", "tracked.ts", ".gitignore");
-				sh(join(dir, "co"), "commit", "-qm", "init");
+				git(join(dir, "co"), ["init", "-q"]);
+				git(join(dir, "co"), ["add", "tracked.ts", ".gitignore"]);
+				git(join(dir, "co"), ["commit", "-qm", "init"]);
 				const bb = yield* Bundle.load({ root: join(dir, "bb") });
 				const context = contextOf([rootOf("company", join(dir, "co"))]);
 				const found = yield* lintUntrackedResources(bb, config, join(dir, "bb"), context);

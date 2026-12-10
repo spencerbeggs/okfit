@@ -4,6 +4,7 @@ import { dirname, join, resolve } from "node:path";
 import { NodeCrypto, NodeFileSystem, NodePath } from "@effect/platform-node";
 import { assert, describe, it } from "@effect/vitest";
 import { Git } from "@effected/git";
+import { GitFixture } from "@effected/git/testing";
 import { ActorPattern, BundleRootNotFoundError, OkfitConfig } from "@okfit/core";
 import { GitHistory, PathHistoryEntry, Profiles } from "@okfit/profiles";
 import { DateTime, Effect, FileSystem, Layer, Option, Schema } from "effect";
@@ -33,7 +34,9 @@ const PROFILES_FIXTURES = resolve(import.meta.dirname, "..", "..", "..", "profil
  * okfit git repository and the drift lint genuinely walks it.
  */
 // These runs read the consumer's own repository (the profiles fixture inside this one): granted its trust.
-const platform = Layer.mergeAll(Git.layer, GitHistory.layer, ConsumerTrust).pipe(Layer.provideMerge(TestPlatform));
+const platform = Layer.mergeAll(Git.layer, GitFixture.layer, GitHistory.layer, ConsumerTrust).pipe(
+	Layer.provideMerge(TestPlatform),
+);
 const now = DateTime.makeUnsafe("2026-09-05T00:00:00Z");
 const profile = Profiles.softwareProject;
 const merged = OkfitConfig.merge(OkfitConfig.DEFAULTS, profile.config);
