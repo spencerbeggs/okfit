@@ -13,10 +13,9 @@
 import { join, resolve } from "node:path";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import { ENGINE_VERSION } from "@okfit/engine";
 import { Effect } from "effect";
 import { copyFixtureInto, makeSandbox } from "./utils/fixtures.js";
-import { runOkfit } from "./utils/okfit.js";
+import { CHILD_ENGINE_VERSION, runOkfit } from "./utils/okfit.js";
 
 const PROFILES_FIXTURES = resolve(import.meta.dirname, "..", "..", "..", "profiles", "__test__", "fixtures");
 const CLEAN_FIXTURE = join(PROFILES_FIXTURES, "software-project");
@@ -135,7 +134,7 @@ describe("okfit graph: usage errors and --format (#485)", () => {
 				`${JSON.stringify({
 					schema: 1,
 					okfit_version: envelope.okfit_version,
-					engine_version: ENGINE_VERSION,
+					engine_version: CHILD_ENGINE_VERSION,
 					distribution: null,
 					exit_code: 64,
 					error: { tag: "UnrecognizedOption", message: envelope.error.message },

@@ -15,7 +15,7 @@ import { assert, beforeEach, describe, it } from "@effect/vitest";
 import { withoutTelemetryEnv } from "./utils/env.js";
 import type { Sandbox } from "./utils/fixtures.js";
 import { copyFixtureInto, makeSandbox, removeSandbox, writeSeedInto } from "./utils/fixtures.js";
-import { BIN, TSX_IMPORT } from "./utils/okfit.js";
+import { BIN, SIBLINGS_IMPORT } from "./utils/okfit.js";
 import { KEYS, limitPtyWaits, ptyAvailable, runPty } from "./utils/pty.js";
 import { commit, initRepo } from "./utils/repo.js";
 import { OWN_CONFIG, note, setProject } from "./utils/set.js";
@@ -81,7 +81,7 @@ describe("no ink or react on the non-interactive path (#231)", () => {
 			const dir = await mkdtemp(join(tmpdir(), "okfit-trace-"));
 			const trace = join(dir, "trace.txt");
 			try {
-				await execFileAsync(process.execPath, [...TSX_IMPORT, "--import", TRACER, BIN, "--help"], {
+				await execFileAsync(process.execPath, [...SIBLINGS_IMPORT, "--import", TRACER, BIN, "--help"], {
 					env: { ...withoutTelemetryEnv(process.env), OKFIT_TRACE_FILE: trace },
 				});
 				const specifiers = (await readFile(trace, "utf8")).split("\n").filter((line) => line !== "");
@@ -370,7 +370,7 @@ describe.skipIf(!ptyAvailable)("interactive screens under a pty (#231)", () => {
 
 				const json = await execFileAsync(
 					process.execPath,
-					[...TSX_IMPORT, BIN, "verify", "decisions/a", "--format", "json", "--dry-run"],
+					[...SIBLINGS_IMPORT, BIN, "verify", "decisions/a", "--format", "json", "--dry-run"],
 					{
 						cwd: sandbox.cwd,
 						env,

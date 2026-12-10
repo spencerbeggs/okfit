@@ -1,0 +1,9 @@
+{
+	"$schema": "https://turborepo.com/schema.v2.json",
+	"extends": ["//"],
+	"tasks": {
+		"types:check": {
+			"inputs": ["$TURBO_EXTENDS$", "$TURBO_ROOT$/lib/test/**"]
+		}
+	}
+}

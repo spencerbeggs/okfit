@@ -9,7 +9,7 @@ import { assert, describe, it } from "@effect/vitest";
 import { McpProcess } from "@effected/mcp-kit/testing";
 import { Effect } from "effect";
 import { ChildProcess } from "effect/process";
-import { CLI_BIN, MCP_BIN, REPO_ROOT, TSX_IMPORT } from "./utils/bins.js";
+import { CLI_BIN, MCP_BIN, REPO_ROOT, SIBLINGS_IMPORT } from "./utils/bins.js";
 import { readUntilErrorCode } from "./utils/wire.js";
 
 const MISSING_BUNDLE_FIXTURE = resolve(import.meta.dirname, "..", "fixtures", "missing-bundle");
@@ -21,7 +21,7 @@ const MISSING_BUNDLE_FIXTURE = resolve(import.meta.dirname, "..", "fixtures", "m
  * interleaved notifications).
  */
 const spawnMcp = (env: Readonly<Record<string, string>>) =>
-	McpProcess.spawn(ChildProcess.make(process.execPath, [...TSX_IMPORT, MCP_BIN], { env }));
+	McpProcess.spawn(ChildProcess.make(process.execPath, [...SIBLINGS_IMPORT, MCP_BIN], { env }));
 
 const ENV = {
 	PATH: process.env.PATH ?? "",
@@ -207,7 +207,7 @@ describe("server lifecycle", () => {
 
 			const cliOutput = execFileSync(
 				process.execPath,
-				[...TSX_IMPORT, CLI_BIN, "validate", "--root", ".", "--format", "json"],
+				[...SIBLINGS_IMPORT, CLI_BIN, "validate", "--root", ".", "--format", "json"],
 				{
 					cwd: REPO_ROOT,
 					env: { PATH: ENV.PATH, HOME: ENV.HOME, NO_COLOR: "1" },

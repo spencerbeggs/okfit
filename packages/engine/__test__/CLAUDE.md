@@ -20,6 +20,9 @@ __test__/
                         # dispatched on failure or for an empty list, the run reads the buffer)
   external/            # external/ExternalReferences.ts
   facts/               # facts/{FactGraph,cycleRecovery,failure,family,loopDetection,loopFailure,loopFuzz,removeSource,snapshot}.test.ts
+                        # (loopFuzz.test.ts is depth-aware: 250 seeds under `OKFIT_TEST_DEPTH=sample`, 2000 under `full`, which is
+                        # a local run and the `release` tier; the sample is the first 250 seeds of the full run, so a failing seed
+                        # replays at either depth; it reads the depth through utils/testDepth.ts and is named in `DEPTH_AWARE_TESTS`)
                         # (removeSource.test.ts: a source and the members that read only it leave the registry; a read of a
                         # removed source is a defect; the registry drops a node on its next scheduler turn, so await `macrotask`),
                         # facts/registryPins.test.ts (one pin per
@@ -37,7 +40,10 @@ __test__/
                         # `SpanCapture` (`@effected/plugin/testing`); never hand-write a capturing tracer
   verify/              # verify/{locate,splice}.ts; verify/currency.test.ts pins today's verify-then-sync
                         # sequence (generated.at lands after the verification; Tasks 2, 5, 7 flip marked lines)
-  utils/               # Shared mocks, helpers, and type utilities (platform.ts: TestPlatform =
+  utils/               # Shared mocks, helpers, and type utilities (testDepth.ts: testDepth(), `sample` or `full` from
+                        # `OKFIT_TEST_DEPTH`, which the root vitest config sets from the tier; git.ts: `git(cwd, args)`, raw git
+                        # for a test's set-up under the kit's strict `GitFixture.envOver`, initRepo, commit, withDir;
+                        # platform.ts: TestPlatform =
                         # NodeServices.layer + NodeCrypto.layerDigest, since NodeServices carries no crypto;
                         # engine.ts, folders.ts, folderValidate.ts and parity.ts build engines and reports;
                         # configFiles.ts: makeReadingFiles, a config-files component whose read stages one file and applies
@@ -62,6 +68,24 @@ End-to-end coverage of the assembled program lives in `@okfit/cli`'s and
   `*.int.test.ts` file starts with a `@module-tag e2e` or `@module-tag int`
   comment. Without it the tests fall back to the five-second timeout and, for
   e2e, lose the CI retries. Keep the suffix and the comment in step.
+- **Real git runs in the kit's isolated environment.** A test sets git up through
+  `utils/git.ts`'s `git` helper (`GitFixture.envOver(process.env, { strict: true })`), never
+  by building `GIT_CONFIG_GLOBAL` and its neighbours by hand, so no test reads the
+  developer's own git config. A suite that runs the code under test against real git
+  puts `GitFixture.layer` (from `@effected/git/testing`) beside `Git.layer`. The two
+  `sync/run.test.ts` tests that export `GIT_DIR` keep the host's environment on
+  purpose (`liveHostEnv`, `Git.layer` alone), because honouring an exported `GIT_DIR`
+  is their subject. A test whose subject is one git config scope layers only that
+  variable over the kit's environment.
+- **A depth-aware test is named in `lib/scripts/test-tiers.ts`.** It reads its
+  depth through `utils/testDepth.ts`, runs at sample depth on every pull request and at
+  full depth in the `release` tier and locally. Add the file to `DEPTH_AWARE_TESTS`
+  (see `okf/decisions/test-tiers.md`).
+- **`boundaries.test.ts` reads built output, so it is named in
+  `lib/scripts/test-builds.ts`.** The `fast` tier builds `@okfit/engine` for it. A
+  new non-e2e test that builds a path to `dist/prod` from `import.meta` (itself or through
+  a module it imports) is added to `FAST_BUILD_READS` there, or a test in `@okfit/plugin`
+  fails.
 - **`utils/` and `fixtures/` are excluded from the project's `include`.** Put shared
   mocks, test helpers, builder functions, and type utilities in `utils/`. Put
   static data (fixture bundles, sample config files) in `fixtures/`.

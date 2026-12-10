@@ -9,7 +9,7 @@ x-okfit-renders:
   - path: ../conventions/commit-rules.md
     body: 20e6953f2dd97ce0
   - path: ../conventions/test-location.md
-    body: d952f7913f97cf8b
+    body: 1ddd8d818bb77f24
   - path: ../conventions/relative-imports-js-extension.md
     body: c58164991f73965f
 generated:

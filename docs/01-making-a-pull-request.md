@@ -24,6 +24,14 @@ Bare package specifiers such as `effect` are not affected. These rules apply to 
 
 Every package keeps its tests under `__test__/`. Nothing under `src/` is a test file. This includes the okfit agent plugin, whose BATS suite lives in `plugin/__test__/`. Reviewers enforce this rule; no tool checks it yet.
 
+### Adding a test file
+
+Where a test file sits and what it is called decide which test tier runs it. The [test tiers Decision](../okf/decisions/test-tiers.md) explains the tiers; these are the steps you take:
+
+- Name an end-to-end test `*.e2e.test.ts` (or `.tsx`) and give it the `e2e` module tag. The `e2e` tier runs it; the `fast` tier does not.
+- If a test that is not an e2e file builds a path to `dist/prod` from `import.meta`, itself or through a module it imports, add it to `FAST_BUILD_READS` in `lib/scripts/test-builds.ts`, so the `fast` tier builds the package it reads. A guard test in `@okfit/plugin` fails when the entry is missing.
+- If only a release should run a file, or its depth changes what it checks, add it to `RELEASE_ONLY_TESTS` or `DEPTH_AWARE_TESTS` in `lib/scripts/test-tiers.ts`.
+
 ## Write the commit
 
 - Start the subject in conventional-commit form: `type(scope): summary`. The type and scope decide which changelog section the commit lands in.

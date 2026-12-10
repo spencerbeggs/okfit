@@ -9,7 +9,11 @@ The root `vitest.config.ts` lists this package as a Vitest project. Tests live h
 __test__/
   utils/              # Shared mocks, helpers, and type utilities for unit tests
   fixtures/           # Static test data and fixture files for unit tests
-  *.test.ts           # Unit tests
+  *.test.ts           # Unit tests (testTiers.test.ts and testBuilds.test.ts pin the root
+                      # lib/scripts/test-tiers.ts and test-builds.ts; builtSiblings.test.ts
+                      # pins lib/test/built-siblings.mjs against a fake repository;
+                      # builtSiblings.e2e.test.ts, also at this level, runs the same hook
+                      # against the real @okfit/core and @okfit/profiles builds)
 
   e2e/
     utils/            # Shared mocks, helpers, and type utilities for e2e tests
@@ -55,14 +59,26 @@ __test__/
   per-manager `binProvenance` table. `allowSharedBins: true` because the front
   ends share the bin names (see the shared-bins Decision).
 - **The packed suite needs the PROD build.** `PackedInstall` packs
-  `dist/prod/npm/pkg`, which `vitest.setup.ts` builds; the suite
+  `dist/prod/npm/pkg`, which `vitest.setup.ts` builds (the whole workspace under
+  the `release` tier and with no tier); the suite
   skips when `PackedInstall.preflight` + `PackedInstall.gate` find the prod
   build absent locally but FAILS under `CI` (a `describe.runIf` guard asserts
   with the gate's message), so a missing build is loud. `workspaceOverrides:
   true` hands the scratch consumers any `file:` sibling build linked in
   `pnpm-workspace.yaml` (a no-op when none is).
-  Root `ci:test` runs `turbo run build` before vitest. The env sets an
+  The packed-install files are release-only: `RELEASE_ONLY_TESTS` in
+  `lib/scripts/test-tiers.ts` names them, so `ci:test` (the `fast` tier) skips
+  them and `ci:test:release` runs them after a whole-workspace build (see
+  `okf/decisions/test-tiers.md`). The env sets an
   empty `NODE_OPTIONS`: a pnpm script inherits the workspace's
   `--import=tsx`, which a scratch consumer cannot resolve.
   Its timeout comes from `PackedInstall.closure` + `timeoutBudget`, planned
   with a top-level `await` at module evaluation; the env pins `FORCE_COLOR=0`.
+- **This package also holds the workspace-level tests of the test tooling.**
+  `testTiers.test.ts` pins the tier rules and `testBuilds.test.ts` pins what each
+  tier builds, including that the e2e list covers the bin packages' dependency
+  closure, that a non-e2e test file that builds a path to `dist/prod` from `import.meta`
+  (itself or through a module it imports) is named, and that an e2e module that does has
+  its package in the e2e list. A new e2e file, a
+  release-only or depth-aware file, or a bin package changes one of the lists
+  those tests read; the rules are in `okf/decisions/test-tiers.md`.

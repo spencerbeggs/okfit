@@ -10,7 +10,7 @@ import { spawn } from "node:child_process";
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import { afterEach, assert, beforeEach, describe, it } from "@effect/vitest";
-import { TSX_IMPORT } from "./utils/okfit.js";
+import { TSX_IMPORT } from "../../../../lib/test/e2e-siblings.mjs";
 import type { PtyOptions, PtyResult } from "./utils/pty.js";
 import { limitPtyWaits, ptyAvailable, runPty } from "./utils/pty.js";
 

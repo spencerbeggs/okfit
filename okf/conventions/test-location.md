@@ -5,13 +5,13 @@ description: Every package's tests sit under __test__/; nothing under src/ is a 
 status: stable
 generated:
   by: human:spencer
-  at: 2026-11-08T19:48:20Z
+  at: 2026-12-10T03:10:04Z
 tags:
   - testing
 stale_after: "2026-12-05T00:00:00Z"
 x-okfit-integrity:
   generated:
-    body: d952f7913f97cf8b
+    body: 1ddd8d818bb77f24
 ---
 
 # Tests live in __test__/, never in src/
@@ -21,6 +21,21 @@ x-okfit-integrity:
 Every package's tests sit under `__test__/`, never under `src/` (root
 `CLAUDE.md:39`). This applies uniformly across the workspace, including the
 okfit agent plugin's own BATS suite (`plugin/__test__/*.bats`).
+
+## Adding a test file
+
+Where a file sits and what it is called decides which tier runs it (see [Tests
+run in tiers](../decisions/test-tiers.md)):
+
+- An e2e file is named `*.e2e.test.ts` (or `.tsx`) and carries the `e2e` module
+  tag. The `e2e` tier runs it; the `fast` tier does not.
+- A test that is not an e2e file and builds a path to `dist/prod` from
+  `import.meta`, itself or through a module it imports, is named in
+  `FAST_BUILD_READS` in `lib/scripts/test-builds.ts`, so the `fast` tier builds
+  the package it reads. A guard test in `@okfit/plugin` fails when it is missing.
+- A file that only a release should run, or whose depth changes what it checks,
+  is added to `RELEASE_ONLY_TESTS` or `DEPTH_AWARE_TESTS` in
+  `lib/scripts/test-tiers.ts`.
 
 ## Why
 

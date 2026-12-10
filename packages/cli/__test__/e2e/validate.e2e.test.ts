@@ -19,7 +19,6 @@ import { chmod, mkdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { assert, describe, it } from "@effect/vitest";
 import { Bundle, ConceptId } from "@okfit/core";
-import { ENGINE_VERSION } from "@okfit/engine";
 import { Derivation } from "@okfit/profiles";
 import { Effect, Option } from "effect";
 import {
@@ -30,7 +29,7 @@ import {
 } from "../../../engine/__test__/fixtures/bundles.js";
 import type { Sandbox } from "./utils/fixtures.js";
 import { copyFixtureInto, makeSandbox, writeSeedInto } from "./utils/fixtures.js";
-import { runOkfit } from "./utils/okfit.js";
+import { CHILD_ENGINE_VERSION, runOkfit } from "./utils/okfit.js";
 import { TestPlatform } from "./utils/platform.js";
 import { amendDate, commit, initRepo } from "./utils/repo.js";
 import { withoutSetKeys } from "./utils/set.js";
@@ -1696,7 +1695,7 @@ describe("okfit validate: a parse-time usage error under --format json (#485)", 
 				`${JSON.stringify({
 					schema: 1,
 					okfit_version: envelope.okfit_version,
-					engine_version: ENGINE_VERSION,
+					engine_version: CHILD_ENGINE_VERSION,
 					distribution: null,
 					exit_code: 64,
 					error: { tag: "UnrecognizedOption", message: envelope.error.message },

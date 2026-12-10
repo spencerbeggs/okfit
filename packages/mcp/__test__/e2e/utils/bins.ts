@@ -1,6 +1,4 @@
-import { createRequire } from "node:module";
 import { resolve } from "node:path";
-import { pathToFileURL } from "node:url";
 
 /** The repository root, resolved from this file's own location. */
 export const REPO_ROOT: string = resolve(import.meta.dirname, "..", "..", "..", "..", "..");
@@ -23,11 +21,8 @@ export const MCP_BIN: string = resolve(
 export const CLI_BIN: string = resolve(REPO_ROOT, "packages", "cli", "dist", "prod", "npm", "pkg", "bin", "okfit.js");
 
 /**
- * Node arguments that load tsx in the spawned child. The built bin imports its workspace siblings,
- * and those links resolve to their `src/`, so the child needs tsx; a hermetic env inherits no
- * `nodeOptions` and the child's cwd is a sandbox, so the loader is named by absolute URL.
+ * Node arguments that make a spawned child load the `@okfit/*` siblings the built bins import: the built packages by
+ * default, their TypeScript through tsx under `OKFIT_E2E_SIBLINGS=source` (`lib/test/e2e-siblings.mjs`). Place them
+ * before any other `--import` and the bin.
  */
-export const TSX_IMPORT: ReadonlyArray<string> = [
-	"--import",
-	pathToFileURL(createRequire(import.meta.url).resolve("tsx")).href,
-];
+export { SIBLINGS_IMPORT } from "../../../../../lib/test/e2e-siblings.mjs";

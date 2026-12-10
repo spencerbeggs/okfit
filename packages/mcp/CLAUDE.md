@@ -259,7 +259,9 @@ Classified by filename suffix, as the root `vitest.config.ts` already does:
   server had queued, not work it starts later by itself).
 - `.e2e.test.ts` — spawns the real built bin,
   `dist/prod/npm/pkg/bin/okfit-mcp.js` (under `e2e/utils/bins.ts`'s
-  `TSX_IMPORT`, since its siblings load from source), through `@effected/mcp-kit/testing`'s
+  `SIBLINGS_IMPORT`, which loads its `@okfit/*` siblings from their builds through
+  `lib/test/built-siblings.mjs`; `OKFIT_E2E_SIBLINGS=source` loads their source
+  through tsx instead), through `@effected/mcp-kit/testing`'s
   `McpProcess` (`McpProcess.spawn`/`.readUntilResponse`), which replaced
   this package's own hand-rolled queue/stream reader
   (`__test__/e2e/utils/mcpProcess.ts`, deleted).

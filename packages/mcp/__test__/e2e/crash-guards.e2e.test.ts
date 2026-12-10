@@ -7,11 +7,11 @@ import { assert, describe, it } from "@effect/vitest";
 import { McpProcess } from "@effected/mcp-kit/testing";
 import { Effect } from "effect";
 import { ChildProcess } from "effect/process";
-import { MCP_BIN, REPO_ROOT, TSX_IMPORT } from "./utils/bins.js";
+import { MCP_BIN, REPO_ROOT, SIBLINGS_IMPORT } from "./utils/bins.js";
 
 const spawnWithCrash = (injection: string) =>
 	McpProcess.spawn(
-		ChildProcess.make(process.execPath, [...TSX_IMPORT, MCP_BIN], {
+		ChildProcess.make(process.execPath, [...SIBLINGS_IMPORT, MCP_BIN], {
 			env: {
 				PATH: process.env.PATH ?? "",
 				HOME: process.env.HOME ?? "",
