@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import type { CommandFailedError, CommandOutputError } from "@effected/commands"; // CMD/Run.d.ts:365, :412
+import type { RunCollectError } from "@effected/commands";
 import { Run } from "@effected/commands"; // CMD/Run.d.ts:452
 import { ENGINE_VERSION } from "@okfit/engine";
 import type { Effect } from "effect";
@@ -62,10 +62,10 @@ export interface OkfitRun {
  * A non-zero exit is DATA, never a failure: `1`, `2`, `3` and `64` are
  * frequently the thing under test — `Run.collect` never turns a non-zero
  * exit into a typed failure (its `CommandOutput.exitCode` carries it). The
- * error channel widens to `Run.collect`'s own taxonomy
- * (`CommandFailedError` for a spawn that never started or a timeout,
- * `CommandOutputError` for output over `Run.collect`'s 16 MiB per-stream
- * ceiling — never exercised here, the CLI runs over small fixtures) rather
+ * error channel is `Run.collect`'s own `RunCollectError`
+ * (`CommandFailedError` for a spawn that never started, a timeout or a child a
+ * signal ended, `CommandOutputError` for output over `Run.collect`'s 16 MiB
+ * per-stream ceiling — never exercised here, the CLI runs over small fixtures) rather
  * than the narrower `PlatformError` this helper carried before delegating
  * (K-9..K-11): acceptable for a TEST helper, per G-3.
  *
@@ -80,7 +80,7 @@ export const runOkfit = (
 		/** Extra `node` arguments after the sibling import and before the bin, such as a test-owned `--import` preload. */
 		readonly nodeArgs?: ReadonlyArray<string>;
 	},
-): Effect.Effect<OkfitRun, CommandFailedError | CommandOutputError, ChildProcessSpawner.ChildProcessSpawner> =>
+): Effect.Effect<OkfitRun, RunCollectError, ChildProcessSpawner.ChildProcessSpawner> =>
 	Run.collect(
 		ChildProcess.setCwd(
 			ChildProcess.make(process.execPath, [...SIBLINGS_IMPORT, ...(options.nodeArgs ?? []), BIN, ...args], {

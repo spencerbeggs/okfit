@@ -672,7 +672,7 @@ writeFileSync(
 const signingPlatform = Layer.mergeAll(
 	Git.layer,
 	GitHistory.layer,
-	Git.layerRunOptions(GitFixture.runOptionsWith({ globalConfig: signingConfig })),
+	GitFixture.layerIsolatedWith({ globalConfig: signingConfig }),
 	InFlightRecord.layer,
 ).pipe(Layer.provideMerge(testEnv), Layer.provideMerge(TestPlatform));
 

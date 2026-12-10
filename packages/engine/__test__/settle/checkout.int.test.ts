@@ -1083,8 +1083,7 @@ const keepOursConfig = (world: SettleWorld): string => {
 	return file;
 };
 
-const withGlobal = (file: string) =>
-	Effect.provide(Git.layerRunOptions(GitFixture.runOptionsWith({ globalConfig: file })));
+const withGlobal = (file: string) => Effect.provide(GitFixture.layerIsolatedWith({ globalConfig: file }));
 
 layer(submitPlatform)("rebuildCheckout, bytes over git's word", (it) => {
 	it.effect(
