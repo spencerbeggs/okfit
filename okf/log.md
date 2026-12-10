@@ -1,5 +1,13 @@
 # Log
 
+## 2026-12-10
+
+* Updated Contributor guide -- making a pull request
+* Updated Tests live in __test__/, never in src/
+* Added Tests run in tiers chosen by file name and two named lists, and e2e children run built siblings
+* Updated Workspace
+* Updated scratchpad
+
 ## 2026-12-09
 
 * Updated Engine

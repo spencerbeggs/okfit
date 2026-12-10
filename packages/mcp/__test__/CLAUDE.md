@@ -40,7 +40,8 @@ __test__/
   to the appropriate `utils/` directory so other tests can reuse them.
 - **One packed smoke, everything else on the workspace build.** The lifecycle and
   crash-guard suites spawn the built bin from `e2e/utils/bins.ts` under its
-  `TSX_IMPORT` (fast, many cases, test-only injection knobs). `e2e/packed-install.e2e.test.ts` installs the packed `@okfit/mcp`
+  `SIBLINGS_IMPORT` (the built `@okfit/*` siblings, through `lib/test/built-siblings.mjs`;
+  `OKFIT_E2E_SIBLINGS=source` selects tsx; fast, many cases, test-only injection knobs). `e2e/packed-install.e2e.test.ts` installs the packed `@okfit/mcp`
   tarballs under every available package manager (npm, pnpm and bun, all required in
   `CI`) and runs `McpProbe.initialize`
   against `consumer.command` (`PackedInstall`; needs the prod build; the

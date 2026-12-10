@@ -205,6 +205,10 @@ layer(SyncLayer)("untrusted mode on the engine's read-only git calls", (it) => {
 			yield* fs.chmod(script, 0o755);
 			yield* GitFixture.git(made.repo, ["config", "filter.a=b.clean", script]);
 			yield* fs.writeFileString(path.join(made.repo, ".gitattributes"), "okf/a.md filter=a=b\n");
+			// The staged file is rewritten at the same size, so git must hash it (and so run the clean filter) to know it
+			// changed. Without this the outcome follows the clock: git re-hashes an unchanged staged file only while its
+			// index entry is racily clean, written in the same second as the file.
+			yield* fs.writeFileString(path.join(made.repo, "okf", "a.md"), CONCEPT.replace("# A", "# A3"));
 			return { ...made, equalsMarker: marker };
 		});
 

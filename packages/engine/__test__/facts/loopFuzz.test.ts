@@ -2,6 +2,7 @@ import { assert, describe, it } from "@effect/vitest";
 import { FactCycle } from "../../src/facts/errors.js";
 import * as FactGraph from "../../src/facts/FactGraph.js";
 import { RUN_CAP, macrotask } from "../utils/factGraph.js";
+import { testDepth } from "../utils/testDepth.js";
 
 /** A small seeded generator, so a failure names a seed that replays it. */
 const random = (seed: number) => () => {
@@ -10,6 +11,22 @@ const random = (seed: number) => () => {
 };
 
 const FACTS = 12;
+
+/**
+ * How many seeds each depth walks. Seeds count up from 1 at either depth, so a sample is the first seeds of the full
+ * run and a seed in a failure message means the same graph and the same steps at both. The `fast` tier runs the sample;
+ * a local run and the `release` tier run all of them (`DEPTH_AWARE_TESTS` in `lib/scripts/test-tiers.ts`).
+ */
+const SEEDS = { sample: 250, full: 2000 } as const;
+
+/**
+ * A test timeout for each depth. The work is the same on every run; only the speed of the machine differs. The full
+ * depth takes about 12 s alone and shares a CI runner's cores with the rest of the job, so it gets three times the
+ * sample's allowance.
+ */
+const TIMEOUTS = { sample: 60_000, full: 180_000 } as const;
+
+const DEPTH = testDepth();
 
 /** Edge densities of the random graphs: sparse ones make a loop with a few edges, dense ones make several at once. */
 const DENSITIES = [0.08, 0.12, 0.2, 0.3] as const;
@@ -96,80 +113,85 @@ const analyse = (edges: ReadonlyArray<boolean>, modes: ReadonlyArray<Mode>, thro
 };
 
 describe("FactGraph loop detection against a fresh graph and an independent loop check", () => {
-	it("after every random commit, each fact matches a fresh graph, the loop check, and a small recompute budget", async () => {
-		let failures = 0;
-		const bad = { mismatch: 0, oracle: 0, runaway: 0, tripped: 0 };
-		let maxRuns = 0;
-		let first = "";
-		for (let seed = 1; seed <= 2000; seed++) {
-			const next = random(seed);
-			const density = DENSITIES[seed % DENSITIES.length] as number;
-			const edges = Array.from({ length: FACTS * FACTS }, () => next() < density);
-			const modes = Array.from({ length: FACTS }, (): Mode => {
-				if (next() >= 0.1) return "none";
-				return next() < 0.5 ? "early" : "late";
-			});
-			const throwing = modes.map(() => false);
-			const throwers = modes.flatMap((mode, i) => (mode === "none" ? [] : [i]));
-			const runs: Array<number> = [];
-			const live = build(edges, modes, throwing, runs);
-			for (const fact of live.facts) live.g.get(fact);
-			for (let step = 0; step < 25; step++) {
-				const changes: Array<FactGraph.Change> = [];
-				for (let flips = 1 + Math.floor(next() * 3); flips > 0; flips--) {
-					if (throwers.length > 0 && next() < 0.25) {
-						const i = throwers[Math.floor(next() * throwers.length)] as number;
-						throwing[i] = !throwing[i];
-						changes.push(FactGraph.set(live.throwSources[i] as FactGraph.Source<boolean>, throwing[i] as boolean));
-					} else {
-						const index = Math.floor(next() * edges.length);
-						edges[index] = !edges[index];
-						changes.push(FactGraph.set(live.sources[index] as FactGraph.Source<boolean>, edges[index] as boolean));
+	it(
+		"after every random commit, each fact matches a fresh graph, the loop check, and a small recompute budget",
+		async () => {
+			let failures = 0;
+			const bad = { mismatch: 0, oracle: 0, runaway: 0, tripped: 0 };
+			let maxRuns = 0;
+			let first = "";
+			for (let seed = 1; seed <= SEEDS[DEPTH]; seed++) {
+				const next = random(seed);
+				const density = DENSITIES[seed % DENSITIES.length] as number;
+				const edges = Array.from({ length: FACTS * FACTS }, () => next() < density);
+				const modes = Array.from({ length: FACTS }, (): Mode => {
+					if (next() >= 0.1) return "none";
+					return next() < 0.5 ? "early" : "late";
+				});
+				const throwing = modes.map(() => false);
+				const throwers = modes.flatMap((mode, i) => (mode === "none" ? [] : [i]));
+				const runs: Array<number> = [];
+				const live = build(edges, modes, throwing, runs);
+				for (const fact of live.facts) live.g.get(fact);
+				for (let step = 0; step < 25; step++) {
+					const changes: Array<FactGraph.Change> = [];
+					for (let flips = 1 + Math.floor(next() * 3); flips > 0; flips--) {
+						if (throwers.length > 0 && next() < 0.25) {
+							const i = throwers[Math.floor(next() * throwers.length)] as number;
+							throwing[i] = !throwing[i];
+							changes.push(FactGraph.set(live.throwSources[i] as FactGraph.Source<boolean>, throwing[i] as boolean));
+						} else {
+							const index = Math.floor(next() * edges.length);
+							edges[index] = !edges[index];
+							changes.push(FactGraph.set(live.sources[index] as FactGraph.Source<boolean>, edges[index] as boolean));
+						}
 					}
+					runs.length = 0;
+					live.g.commit(changes);
+					const results = live.facts.map((fact) => live.g.get(fact));
+					const most = runs.reduce((top, count) => Math.max(top, count), 0);
+					maxRuns = Math.max(maxRuns, most);
+					const fresh = build(edges, modes, throwing, []);
+					const { onLoop, downstream, hasThrower } = analyse(edges, modes, throwing);
+					const note = (kind: keyof typeof bad, label: string) => {
+						bad[kind]++;
+						if (first === "") first = `${kind}: seed ${seed} step ${step} ${label}`;
+					};
+					if (most > MAX_RUNS_PER_COMMIT) note("runaway", "runs");
+					for (let i = 0; i < FACTS; i++) {
+						const left = results[i] as (typeof results)[number];
+						const right = fresh.g.get(fresh.facts[i] as FactGraph.Fact<number>);
+						const label = `fact ${i}`;
+						if (left._tag !== right._tag) note("mismatch", label);
+						if (left._tag === "Success" && right._tag === "Success" && left.success !== right.success) {
+							note("mismatch", `${label} value`);
+						}
+						if (left._tag === "Failure") failures++;
+						const cycle = left._tag === "Failure" && left.failure.cause instanceof FactCycle;
+						// The bound is a safety net: it must never be what ends a loop here.
+						if (
+							left._tag === "Failure" &&
+							left.failure.cause instanceof FactCycle &&
+							left.failure.cause.path.length === 1
+						) {
+							note("tripped", label);
+						}
+						if (!downstream[i] && cycle) note("oracle", `${label} has a cycle cause outside every loop`);
+						if (onLoop[i] && !hasThrower[i] && !cycle)
+							note("oracle", `${label} is on a loop and is not a cycle failure`);
+					}
+					fresh.g.dispose();
 				}
-				runs.length = 0;
-				live.g.commit(changes);
-				const results = live.facts.map((fact) => live.g.get(fact));
-				const most = runs.reduce((top, count) => Math.max(top, count), 0);
-				maxRuns = Math.max(maxRuns, most);
-				const fresh = build(edges, modes, throwing, []);
-				const { onLoop, downstream, hasThrower } = analyse(edges, modes, throwing);
-				const note = (kind: keyof typeof bad, label: string) => {
-					bad[kind]++;
-					if (first === "") first = `${kind}: seed ${seed} step ${step} ${label}`;
-				};
-				if (most > MAX_RUNS_PER_COMMIT) note("runaway", "runs");
-				for (let i = 0; i < FACTS; i++) {
-					const left = results[i] as (typeof results)[number];
-					const right = fresh.g.get(fresh.facts[i] as FactGraph.Fact<number>);
-					const label = `fact ${i}`;
-					if (left._tag !== right._tag) note("mismatch", label);
-					if (left._tag === "Success" && right._tag === "Success" && left.success !== right.success) {
-						note("mismatch", `${label} value`);
-					}
-					if (left._tag === "Failure") failures++;
-					const cycle = left._tag === "Failure" && left.failure.cause instanceof FactCycle;
-					// The bound is a safety net: it must never be what ends a loop here.
-					if (
-						left._tag === "Failure" &&
-						left.failure.cause instanceof FactCycle &&
-						left.failure.cause.path.length === 1
-					) {
-						note("tripped", label);
-					}
-					if (!downstream[i] && cycle) note("oracle", `${label} has a cycle cause outside every loop`);
-					if (onLoop[i] && !hasThrower[i] && !cycle) note("oracle", `${label} is on a loop and is not a cycle failure`);
-				}
-				fresh.g.dispose();
+				live.g.dispose();
+				// A source is held by a mount so `removeSource` can release it, and the registry schedules one removal task per
+				// node: a turn per seed lets those run, where a loop that never yields would queue millions of them.
+				await macrotask();
 			}
-			live.g.dispose();
-			// A source is held by a mount so `removeSource` can release it, and the registry schedules one removal task per
-			// node: a turn per seed lets those run, where a loop that never yields would queue millions of them.
-			await macrotask();
-		}
-		assert.deepStrictEqual(bad, { mismatch: 0, oracle: 0, runaway: 0, tripped: 0 }, first);
-		assert.isAtMost(maxRuns, MAX_RUNS_PER_COMMIT);
-		// Non-vacuity: the random graphs do contain loops.
-		assert.isAbove(failures, 1_000);
-	}, 60_000);
+			assert.deepStrictEqual(bad, { mismatch: 0, oracle: 0, runaway: 0, tripped: 0 }, first);
+			assert.isAtMost(maxRuns, MAX_RUNS_PER_COMMIT);
+			// Non-vacuity: the random graphs do contain loops.
+			assert.isAbove(failures, SEEDS[DEPTH] / 2);
+		},
+		TIMEOUTS[DEPTH],
+	);
 });

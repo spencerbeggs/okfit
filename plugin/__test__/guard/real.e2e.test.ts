@@ -1,17 +1,20 @@
+/**
+ * @module-tag e2e
+ */
+
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
-import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import { beforeAll, describe, expect, it } from "vitest";
+import { SIBLINGS_IMPORT } from "../../../lib/test/e2e-siblings.mjs";
 import { ensureHookBundles } from "./build-bundle.js";
 
-// The built guard bundle against the REAL okfit CLI (the built bin of packages/cli,
-// loaded through tsx as the CLI's own e2e tests do), no stubs, no git, no network.
+// The built guard bundle against the REAL okfit CLI (the built bin of packages/cli, its @okfit/* siblings
+// loaded from their builds by the shared e2e switch, as the CLI's own e2e tests do), no stubs, no git, no network.
 const bundle = fileURLToPath(new URL("../../hooks/pre-tool-use/guard.mjs", import.meta.url));
 const bin = fileURLToPath(new URL("../../../packages/cli/dist/prod/npm/pkg/bin/okfit.js", import.meta.url));
-const tsx = pathToFileURL(createRequire(import.meta.url).resolve("tsx")).href;
 
 describe("the guard bundle with the real okfit CLI", () => {
 	beforeAll(() => {
@@ -41,7 +44,7 @@ describe("the guard bundle with the real okfit CLI", () => {
 			encoding: "utf8",
 			env: {
 				PATH: process.env.PATH ?? "",
-				OKFIT_CLI_CMD: `${process.execPath} --import ${tsx} ${bin}`,
+				OKFIT_CLI_CMD: `${process.execPath} ${SIBLINGS_IMPORT.join(" ")} ${bin}`,
 				HOME: join(work, "home"),
 				XDG_CONFIG_HOME: join(work, "config"),
 				XDG_STATE_HOME: join(work, "state"),

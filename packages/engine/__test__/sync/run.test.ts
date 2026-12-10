@@ -178,7 +178,9 @@ describe("runSync --staged (issue #140)", () => {
 	const gitEnv = GitFixture.envOver(process.env, { strict: true });
 	const git = (cwd: string, args: ReadonlyArray<string>): string =>
 		execFileSync("git", [...args], { cwd, env: gitEnv, encoding: "utf8" });
-	const live = Layer.mergeAll(Git.layer, GitHistory.layer).pipe(Layer.provideMerge(TestPlatform));
+	const live = Layer.mergeAll(Git.layer, GitFixture.layer, GitHistory.layer).pipe(Layer.provideMerge(TestPlatform));
+	/** The two hook-environment tests (`GIT_DIR` exported) are about the host's own repository variables, which the fixture's run options unset for every spawn: they run on the bare `Git.layer`. */
+	const liveHostEnv = Layer.mergeAll(Git.layer, GitHistory.layer).pipe(Layer.provideMerge(TestPlatform));
 
 	const repo = async (): Promise<string> => {
 		const root = await mkdtemp(join(tmpdir(), "okfit-staged-"));
@@ -747,7 +749,7 @@ describe("runSync --staged (issue #140)", () => {
 					modes: new Set(["generated", "index"]),
 					dryRun: false,
 					staged: { at: STAMP },
-				}).pipe(Effect.provide(live));
+				}).pipe(Effect.provide(liveHostEnv));
 				if (saved === undefined) delete process.env.GIT_DIR;
 				else process.env.GIT_DIR = saved;
 				assert.deepStrictEqual(result.generated.written, ["decisions/choice"]);
@@ -795,7 +797,7 @@ describe("runSync --staged (issue #140)", () => {
 					dryRun: true,
 					staged: { at: STAMP },
 				}).pipe(
-					Effect.provide(live),
+					Effect.provide(liveHostEnv),
 					// Effect's default provider snapshots the environment at its first lookup, in an earlier test: the kit's
 					// layer reads the two variables through `Config`, so it gets the environment as this process would start.
 					Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnvRecord({ ...process.env }))),

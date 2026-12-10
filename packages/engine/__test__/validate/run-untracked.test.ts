@@ -1,14 +1,15 @@
-import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { assert, describe, it } from "@effect/vitest";
 import { Git } from "@effected/git";
+import { GitFixture } from "@effected/git/testing";
 import { OkfitConfig } from "@okfit/core";
 import { GitHistory } from "@okfit/profiles";
 import { DateTime, Effect, Layer, Option } from "effect";
 import { make as makePinned } from "../../src/engine/Engine.js";
 import { run } from "../../src/validate/run.js";
+import { git } from "../utils/git.js";
 import { TestPlatform } from "../utils/platform.js";
 
 // #279 wiring: `run` raises resource-ignored / resource-untracked in a real
@@ -16,32 +17,18 @@ import { TestPlatform } from "../utils/platform.js";
 // language server's engine (built with `untracked: false`) never runs it. The lint itself is covered by
 // untracked.test.ts; this suite proves it is actually connected.
 
-const platform = Layer.mergeAll(Git.layer, GitHistory.layerTest({})).pipe(Layer.provideMerge(TestPlatform));
+const platform = Layer.mergeAll(Git.layer, GitFixture.layer, GitHistory.layerTest({})).pipe(
+	Layer.provideMerge(TestPlatform),
+);
 const now = DateTime.makeUnsafe("2026-09-05T00:00:00Z");
 // Drift lint off: this suite scripts no git history.
 const config = OkfitConfig.merge(OkfitConfig.DEFAULTS, { extensions: {}, lint: { generated_at_drift: "off" } });
-
-const sh = (cwd: string, ...args: Array<string>): void => {
-	execFileSync("git", args, {
-		cwd,
-		stdio: "ignore",
-		env: {
-			...process.env,
-			GIT_CONFIG_GLOBAL: "/dev/null",
-			GIT_CONFIG_SYSTEM: "/dev/null",
-			GIT_AUTHOR_NAME: "t",
-			GIT_AUTHOR_EMAIL: "t@example.com",
-			GIT_COMMITTER_NAME: "t",
-			GIT_COMMITTER_EMAIL: "t@example.com",
-		},
-	});
-};
 
 const withRepo = <A, E, R>(body: (bundleRoot: string) => Effect.Effect<A, E, R>) =>
 	Effect.acquireUseRelease(
 		Effect.promise(async () => {
 			const repo = await realpath(await mkdtemp(join(tmpdir(), "okfit-run-untracked-")));
-			sh(repo, "init", "-q");
+			git(repo, ["init", "-q"]);
 			await mkdir(join(repo, "okf"), { recursive: true });
 			await writeFile(join(repo, ".gitignore"), "secret.md\n");
 			await writeFile(join(repo, "secret.md"), "x\n");
@@ -51,8 +38,8 @@ const withRepo = <A, E, R>(body: (bundleRoot: string) => Effect.Effect<A, E, R>)
 				"---\ntype: Module\nsources:\n  - resource: ../secret.md\n  - resource: ../new.md\n---\n\n# Thing\n\nBody text.\n",
 			);
 			await writeFile(join(repo, "okf", "index.md"), "# Index\n\n- [Thing](thing.md)\n");
-			sh(repo, "add", ".gitignore", "okf");
-			sh(repo, "commit", "-qm", "init");
+			git(repo, ["add", ".gitignore", "okf"]);
+			git(repo, ["commit", "-qm", "init"]);
 			return repo;
 		}),
 		(repo) => body(join(repo, "okf")),

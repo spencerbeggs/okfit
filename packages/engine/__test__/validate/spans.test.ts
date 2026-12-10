@@ -1,5 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
 import { Git } from "@effected/git";
+import { GitFixture } from "@effected/git/testing";
 import type { CapturedSpan } from "@effected/plugin/testing";
 import { SpanCapture } from "@effected/plugin/testing";
 import { GitHistory } from "@okfit/profiles";
@@ -16,7 +17,7 @@ const now = DateTime.makeUnsafe("2026-09-05T00:00:00Z");
 const SKIP = { skipProvenance: true, skipUntracked: true } as const;
 const MARKER = "ZZ-LEAK-MARKER";
 
-const platform = Layer.mergeAll(Git.layer, GitHistory.layer).pipe(Layer.provideMerge(TestPlatform));
+const platform = Layer.mergeAll(Git.layer, GitFixture.layer, GitHistory.layer).pipe(Layer.provideMerge(TestPlatform));
 
 const CONCEPT = "---\ntype: Note\ntitle: Idea\ndescription: An idea.\nstatus: stable\n---\n\n# Idea\n\nAn idea.\n";
 /** A concept whose body (not its frontmatter) carries the marker. */

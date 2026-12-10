@@ -2,6 +2,7 @@ import { chmod, rm, symlink } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { assert, describe, it } from "@effect/vitest";
 import { Git } from "@effected/git";
+import { GitFixture } from "@effected/git/testing";
 import { Effect, Layer, Option } from "effect";
 import { describeConfigCause } from "../../src/config/issues.js";
 import type { BundleSetConfigError } from "../../src/config/set.js";
@@ -721,7 +722,7 @@ describe("resolveBundleSet: references and repo", () => {
 		withDir("okfit-set-", (dir) =>
 			Effect.gen(function* () {
 				yield* writeTree(dir, { "okfit.toml": `[bundle]\npath = "okf"\n${REFERRING}` });
-				const live = Layer.provide(Git.layer, TestPlatform);
+				const live = Layer.provide(Layer.mergeAll(Git.layer, GitFixture.layer), TestPlatform);
 				assert.isTrue(Option.isNone((yield* setAt(dir, live)).repo));
 				initRepo(dir);
 				git(dir, ["remote", "add", "origin", "https://github.com/o/real.git"]);

@@ -1,9 +1,9 @@
-import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { assert, describe, it } from "@effect/vitest";
 import { Git } from "@effected/git";
+import { GitFixture } from "@effected/git/testing";
 import type { ActorPattern } from "@okfit/core";
 import { Bundle, OkfitConfig } from "@okfit/core";
 import { GitHistory } from "@okfit/profiles";
@@ -17,6 +17,7 @@ import { runRevoke, runRevokeIds, runVerify, runVerifyBatch, runVerifyIds } from
 import { V02_PROJECT } from "../fixtures/bundles.js";
 import { ROOT, mountProject, sessionPlatform } from "../utils/bundle.js";
 import { entryOf } from "../utils/entry.js";
+import { git } from "../utils/git.js";
 import { identityConfigGet } from "../utils/gitIdentity.js";
 import { TestPlatform } from "../utils/platform.js";
 import { snapshotTree } from "../utils/snapshot.js";
@@ -145,10 +146,6 @@ describe("applySyncPlan: the guard is the plan's own entry", () => {
 });
 
 describe("applySyncPlan: --staged", () => {
-	const gitEnv = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
-	const git = (cwd: string, args: ReadonlyArray<string>): string =>
-		execFileSync("git", [...args], { cwd, env: gitEnv, encoding: "utf8" });
-
 	/** The real `Git` with every `add` recorded in `calls`. */
 	const recordingGit = (calls: Array<ReadonlyArray<unknown>>) =>
 		Layer.effect(
@@ -163,7 +160,7 @@ describe("applySyncPlan: --staged", () => {
 					},
 				};
 			}),
-		).pipe(Layer.provide(Git.layer));
+		).pipe(Layer.provide(Layer.mergeAll(Git.layer, GitFixture.layer)));
 	const live = (calls: Array<ReadonlyArray<unknown>>) =>
 		Layer.mergeAll(recordingGit(calls), GitHistory.layer).pipe(Layer.provideMerge(TestPlatform));
 

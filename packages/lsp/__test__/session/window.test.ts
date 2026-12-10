@@ -1,6 +1,7 @@
 import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { assert, describe, it } from "@effect/vitest";
+import { MemoryFileSystem } from "@effected/memfs";
 import { OkfitConfig } from "@okfit/core";
 import type { FolderState } from "@okfit/engine";
 import { Deferred, Effect, Fiber, Option, Scheduler } from "effect";
@@ -8,7 +9,7 @@ import type { RootOutcome } from "../../src/session/window.js";
 import { makeWindowEngine } from "../../src/session/window.js";
 import { testPlatformOutsideRepository } from "../utils/platform.js";
 import { copyMountedSet } from "../utils/sets.js";
-import { NOW, gatedPlatform, validatedOf } from "../utils/windowEngine.js";
+import { NOW, platformWithHeldRead, validatedOf } from "../utils/windowEngine.js";
 
 const platform = testPlatformOutsideRepository();
 
@@ -315,7 +316,7 @@ describe("WindowEngine", () => {
 		() =>
 			Effect.gen(function* () {
 				const { root } = yield* copyMountedSet();
-				const gate = yield* gatedPlatform(join(root, CONFIG));
+				const gate = MemoryFileSystem.gate({ path: join(root, CONFIG), times: 1 });
 				yield* Effect.gen(function* () {
 					const window = yield* makeWindowEngine();
 					const resolving = yield* Effect.forkChild(window.resolve(root), { startImmediately: true });
@@ -331,14 +332,14 @@ describe("WindowEngine", () => {
 					resolvedOf((yield* Fiber.join(resolving)).state);
 					yield* Fiber.join(removing);
 					assert.isTrue(Option.isNone(yield* window.folder(root)));
-				}).pipe(Effect.provide(gate.platform), Effect.provideService(Scheduler.MaxOpsBeforeYield, 1));
+				}).pipe(Effect.provide(platformWithHeldRead(gate)), Effect.provideService(Scheduler.MaxOpsBeforeYield, 1));
 			}).pipe(Effect.scoped),
 	);
 
 	it.effect("a resolve interrupted while it runs still leaves the folder resolved", () =>
 		Effect.gen(function* () {
 			const { root } = yield* copyMountedSet();
-			const gate = yield* gatedPlatform(join(root, CONFIG));
+			const gate = MemoryFileSystem.gate({ path: join(root, CONFIG), times: 1 });
 			yield* Effect.gen(function* () {
 				const window = yield* makeWindowEngine();
 				const resolving = yield* Effect.forkChild(window.resolve(root), { startImmediately: true });
@@ -354,7 +355,7 @@ describe("WindowEngine", () => {
 				yield* Deferred.succeed(gate.release, undefined);
 				yield* Fiber.join(interrupting);
 				resolvedOf(Option.getOrThrow(yield* window.folder(root)));
-			}).pipe(Effect.provide(gate.platform));
+			}).pipe(Effect.provide(platformWithHeldRead(gate)));
 		}).pipe(Effect.scoped),
 	);
 });

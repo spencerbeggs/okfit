@@ -62,13 +62,23 @@ __test__/
   command tree. Set it in an e2e test's `env` (through `e2e/utils/okfit.ts`'s
   `runOkfit`) whenever a test asserts on a `stale`-diagnostic or a `log.md`
   date; never document it outside this file.
-- **E2E always spawns the built bin.** `dist/prod/npm/pkg/bin/okfit.js`, built by
-  the root `vitest.setup.ts`'s `globalSetup` before any test file runs
-  (`pnpm turbo run build --filter=!docs`). `e2e/utils/okfit.ts`'s `BIN` resolves that
+- **E2E always spawns the built bin, over built siblings.**
+  `dist/prod/npm/pkg/bin/okfit.js`, built by the root `vitest.setup.ts`'s
+  `globalSetup` before any test file runs: the whole workspace with no tier, the
+  e2e tier's packages (`E2E_BUILDS` in `lib/scripts/test-builds.ts`) under
+  `OKFIT_TEST_TIER=e2e`. `e2e/utils/okfit.ts`'s `BIN` resolves that
   path from `import.meta.dirname`; no e2e test hand-builds the path itself.
-  The built bin imports its workspace siblings from their `src/`, so every
-  spawn passes `TSX_IMPORT` (`--import` with tsx's absolute file URL) ahead of
-  the bin; the hermetic env inherits no `nodeOptions`.
+  The built bin imports its workspace siblings by bare `@okfit/*` specifier, and
+  every spawn passes `SIBLINGS_IMPORT` (from `lib/test/e2e-siblings.mjs`) ahead of
+  the bin. By default that is `lib/test/built-siblings.mjs`, a resolve hook that
+  maps `@okfit/<name>` to `packages/<name>/dist/prod/npm/pkg`, so the child runs
+  the built siblings with no loader; a missing build throws a build-first
+  message, with no source fallback. `OKFIT_E2E_SIBLINGS=source` selects tsx
+  instead, for quick iteration with no rebuild of a sibling. The hermetic env
+  inherits no `nodeOptions`. `e2e/pty-cleanup.e2e.test.ts` keeps tsx, because it
+  spawns a TypeScript driver. `okfit.ts`'s `CHILD_ENGINE_VERSION` is the engine
+  version a built child reports (the engine's source `package.json` version, which the build
+  stamps, not this process's `0.0.0` source placeholder); assert on it, not on `ENGINE_VERSION`.
 - **The pty suite drives the interactive screens (#231).**
   `e2e/pty.e2e.test.ts` runs the built bin under a real pseudo-terminal through
   the system `script` (no dependency): `e2e/utils/pty.ts`'s

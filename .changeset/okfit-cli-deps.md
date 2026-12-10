@@ -6,7 +6,7 @@
 
 | Dependency | Type | Action | From | To |
 | --- | --- | --- | --- | --- |
-| @effected/cli-kit | dependency | updated | 0.40.0 | 0.41.0 |
+| @effected/cli-kit | dependency | updated | 0.40.0 | 0.41.1 |
 | @effected/config-file | dependency | updated | 0.40.0 | 0.41.0 |
 | @effected/git | dependency | updated | 0.44.0 | 0.45.0 |
 | @effected/glob | dependency | updated | 0.25.0 | 0.26.0 |

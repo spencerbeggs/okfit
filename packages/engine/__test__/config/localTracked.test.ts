@@ -1,5 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
 import { Git } from "@effected/git";
+import { GitFixture } from "@effected/git/testing";
 import { GitHistory } from "@okfit/profiles";
 import { DateTime, Effect, Layer, Option } from "effect";
 import { localTrackedFindings } from "../../src/config/localTracked.js";
@@ -9,7 +10,7 @@ import { commit, git, initRepo, withDir } from "../utils/git.js";
 import { TestPlatform } from "../utils/platform.js";
 import { setAt, writeTree } from "../utils/set.js";
 
-const platform = Layer.mergeAll(Git.layer, GitHistory.layer).pipe(Layer.provideMerge(TestPlatform));
+const platform = Layer.mergeAll(Git.layer, GitFixture.layer, GitHistory.layer).pipe(Layer.provideMerge(TestPlatform));
 const now = DateTime.makeUnsafe("2026-09-05T00:00:00Z");
 const DATE = "2026-09-01T00:00:00+00:00";
 

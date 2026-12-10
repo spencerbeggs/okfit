@@ -1,12 +1,13 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { assert, describe, it } from "@effect/vitest";
+import { MemoryFileSystem } from "@effected/memfs";
 import { DateTime, Deferred, Effect, Fiber, Logger, Option, Scheduler } from "effect";
 import type { SessionHandle } from "../../src/session/registry.js";
 import { makeSessionRegistry } from "../../src/session/registry.js";
 import { addSetTables, copyFixtureProject, linkBundleOutOfCheckout } from "../utils/fixture.js";
 import { testPlatform } from "../utils/platform.js";
-import { gatedPlatform, validatedOf } from "../utils/windowEngine.js";
+import { platformWithHeldRead, validatedOf } from "../utils/windowEngine.js";
 
 interface CapturedLog {
 	readonly level: string;
@@ -407,7 +408,7 @@ describe("a folder removed while its resolution runs", () => {
 		Effect.gen(function* () {
 			const { root } = yield* copyFixtureProject();
 			const config = join(root, ".okfit.toml");
-			const gate = yield* gatedPlatform(config);
+			const gate = MemoryFileSystem.gate({ path: config, times: 1 });
 			yield* Effect.gen(function* () {
 				const resolves: Array<string> = [];
 				const dropped: Array<string> = [];
@@ -440,7 +441,7 @@ describe("a folder removed while its resolution runs", () => {
 				// The window forgot the folder: a config event over the dropped folder's config resolves nothing.
 				yield* registry.configChanged([config]);
 				assert.deepStrictEqual(resolves, [], "the window still held the folder: a config event resolved it again");
-			}).pipe(Effect.provide(gate.platform), Effect.provideService(Scheduler.MaxOpsBeforeYield, 1));
+			}).pipe(Effect.provide(platformWithHeldRead(gate)), Effect.provideService(Scheduler.MaxOpsBeforeYield, 1));
 		}).pipe(Effect.scoped),
 	);
 });

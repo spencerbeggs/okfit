@@ -1,4 +1,3 @@
-import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -11,29 +10,13 @@ import { Concept, ConceptId, LoadedBundle, LoadedConcept, OkfitConfig } from "@o
 import { Effect, FileSystem, Layer, Option, Result } from "effect";
 import { lintUntrackedResources } from "../../src/validate/untracked.js";
 import { denyAccess, seedPlatform } from "../utils/bundle.js";
-import { lsFilesPathspecs } from "../utils/git.js";
+import { git, lsFilesPathspecs } from "../utils/git.js";
 import { TestPlatform } from "../utils/platform.js";
 import { ConsumerTrust } from "../utils/trust.js";
 
 // The lint reads the consumer's own repository: granted its trust (a submodule url there is local).
-const platform = Layer.mergeAll(Git.layer, ConsumerTrust).pipe(Layer.provideMerge(TestPlatform));
+const platform = Layer.mergeAll(Git.layer, GitFixture.layer, ConsumerTrust).pipe(Layer.provideMerge(TestPlatform));
 const FRONTMATTER_OPTIONS = MarkdownParseOptions.make({ frontmatter: true });
-
-const sh = (cwd: string, ...args: Array<string>): void => {
-	execFileSync("git", args, {
-		cwd,
-		stdio: "ignore",
-		env: {
-			...process.env,
-			GIT_CONFIG_GLOBAL: "/dev/null",
-			GIT_CONFIG_SYSTEM: "/dev/null",
-			GIT_AUTHOR_NAME: "t",
-			GIT_AUTHOR_EMAIL: "t@example.com",
-			GIT_COMMITTER_NAME: "t",
-			GIT_COMMITTER_EMAIL: "t@example.com",
-		},
-	});
-};
 
 const put = async (root: string, rel: string, text = "x\n"): Promise<void> => {
 	await mkdir(dirname(join(root, rel)), { recursive: true });
@@ -74,7 +57,7 @@ const withRepo = <A, E, R>(
 	Effect.acquireUseRelease(
 		Effect.promise(async () => {
 			const repo = await realpath(await mkdtemp(join(tmpdir(), "okfit-untracked-")));
-			if (init) sh(repo, "init", "-q");
+			if (init) git(repo, ["init", "-q"]);
 			await setup(repo);
 			return repo;
 		}),
@@ -101,8 +84,8 @@ describe("lintUntrackedResources (issue #279)", () => {
 					await put(repo, "new.md");
 					await put(repo, "kept.md");
 					await put(repo, "okf/thing.md");
-					sh(repo, "add", ".gitignore", "kept.md");
-					sh(repo, "commit", "-qm", "init");
+					git(repo, ["add", ".gitignore", "kept.md"]);
+					git(repo, ["commit", "-qm", "init"]);
 				},
 				(repo) =>
 					Effect.gen(function* () {
@@ -119,7 +102,7 @@ describe("lintUntrackedResources (issue #279)", () => {
 			async (repo) => {
 				await put(repo, "new.md");
 				await put(repo, "okf/thing.md");
-				sh(repo, "add", "new.md");
+				git(repo, ["add", "new.md"]);
 			},
 			(repo) =>
 				Effect.gen(function* () {
@@ -136,7 +119,7 @@ describe("lintUntrackedResources (issue #279)", () => {
 				await put(repo, "src/a.ts");
 				await put(repo, "build/out.js");
 				await put(repo, "okf/thing.md");
-				sh(repo, "add", ".gitignore", "src");
+				git(repo, ["add", ".gitignore", "src"]);
 			},
 			(repo) =>
 				Effect.gen(function* () {
@@ -180,17 +163,17 @@ describe("lintUntrackedResources (issue #279)", () => {
 				const sub = await realpath(await mkdtemp(join(tmpdir(), "okfit-untracked-sub-")));
 				await put(sub, "tracked.md");
 				await put(sub, ".gitignore", "ignored.md\n");
-				sh(sub, "init", "-q");
-				sh(sub, "add", ".");
-				sh(sub, "commit", "-qm", "sub");
+				git(sub, ["init", "-q"]);
+				git(sub, ["add", "."]);
+				git(sub, ["commit", "-qm", "sub"]);
 				await put(sub, "ignored.md");
 				await put(sub, "loose.md");
 				// `-c protocol.file.allow=always`: a local-path submodule is refused otherwise.
-				sh(repo, "-c", "protocol.file.allow=always", "submodule", "add", "-q", sub, "vendor/lib");
+				git(repo, ["-c", "protocol.file.allow=always", "submodule", "add", "-q", sub, "vendor/lib"]);
 				await put(repo, "vendor/lib/ignored.md");
 				await put(repo, "vendor/lib/loose.md");
 				await put(repo, "okf/thing.md");
-				sh(repo, "commit", "-qm", "add sub");
+				git(repo, ["commit", "-qm", "add sub"]);
 			},
 			(repo) =>
 				Effect.gen(function* () {

@@ -9,17 +9,19 @@ tags:
   - architecture
 generated:
   by: okfit/claude-code
-  at: 2026-12-03T06:35:27Z
+  at: 2026-12-10T03:07:43Z
 x-okfit-integrity:
   generated:
-    body: 4f7f5b4754e72c5b
+    body: 26a1c57982d9726b
   verified:
     by: human:spencer
-    at: 2026-12-03T07:39:15Z
-    content: e31f90858a06aeab
+    at: 2026-12-10T03:07:43Z
+    content: dc610d85d36cf343
 verified:
   - by: human:spencer
     at: 2026-12-03T07:39:15Z
+  - by: human:spencer
+    at: 2026-12-10T03:07:43Z
 ---
 
 # Workspace
@@ -51,6 +53,10 @@ okfit's monorepo root holds the seven `packages/*` workspace packages (`core`,
 - `scratchpad/` -- a ghost workspace member: a private typed-probe venue,
   never published, excluded from changesets, CI and coverage; see
   [scratchpad](scratchpad.md).
+- `lib/scripts/` and `lib/test/` -- the test tiers' rules and builds
+  (`test-tiers.ts`, `test-builds.ts`) and the e2e children's resolve hook
+  (`built-siblings.mjs`, `e2e-siblings.mjs`); see [Tests run in
+  tiers](../decisions/test-tiers.md).
 - `layers.json` -- the intended package-dependency layering (`plugin` →
   `cli`/`mcp`/`lsp` → `engine` → `profiles` → `core`), checked against the
   real package manifest graph by `packages/plugin/__test__/e2e/workspaceLayering.e2e.test.ts`
@@ -78,13 +84,38 @@ okfit's monorepo root holds the seven `packages/*` workspace packages (`core`,
   Effect error fails it, a warning does not.
 - `pnpm lint` -- Biome.
 - `pnpm lint:md` -- markdownlint.
-- `pnpm test` -- Vitest across the monorepo; builds `dist/prod` first. The
-  packed-install e2e suites (`packages/{plugin,cli,mcp}/__test__/e2e/packed-install.e2e.test.ts`)
-  need that build: they skip without it locally and fail
-  under `CI`, and `ci:test` runs `turbo run build` before vitest. In `CI`
-  they require npm, pnpm and bun (`devEngines.runtime` names bun so
-  `silk-runtime-action` installs it); locally they run whichever of npm, pnpm
-  and bun are installed.
+- `pnpm test` -- Vitest across the monorepo: every test file, at full depth,
+  after a whole-workspace `turbo run build --filter=!docs`, which
+  `vitest.setup.ts` runs as the global setup. `OKFIT_TEST_TIER` selects a
+  narrower run and a narrower build (see [Tests run in
+  tiers](../decisions/test-tiers.md)): `pnpm test:fast`, `pnpm test:e2e` and
+  `pnpm test:release` set it for a local run, and the CI scripts `ci:test`,
+  `ci:test:e2e` and `ci:test:release` run the tier's build
+  (`lib/scripts/test-builds.ts`) and then the tier, under `CI`.
+  - `fast` (`ci:test`, the Silk workflow's Tests check, every pull request):
+    every file but the e2e files and the release-only files, at sample depth.
+  - `e2e` (`ci:test:e2e`): every `*.e2e.test.{ts,tsx}` file but the
+    release-only ones. It runs in `.github/workflows/tier-tests.yml` as three
+    shards (`E2E Tests (1)` to `(3)`) on every pull request, beside the Silk
+    workflow.
+  - `release` (`ci:test:release`): the three
+    `packed-install.e2e.test.ts` files (`packages/{plugin,cli,mcp}/__test__/e2e/`)
+    and the depth-aware files at full depth. The `Release Tests` job in the
+    same workflow runs only on the release pull request
+    (`changeset-release/main`) and on dispatch, and reports as skipped
+    otherwise. The packed-install suites need the whole-workspace build: they
+    skip without it locally and fail under `CI`. In `CI` they require npm,
+    pnpm and bun (`devEngines.runtime` names bun so `silk-runtime-action`
+    installs it); locally they run whichever of npm, pnpm and bun are
+    installed.
+  - `Build` is not a tier: the `Build` job in the same workflow runs `ci:build`
+    on every pull request, which type-checks and builds every package but the
+    docs site. The tiers build only what their tests read, so this job is what
+    covers the rest.
+  - The rules are in `lib/scripts/test-tiers.ts` and are pinned by
+    `packages/plugin/__test__/testTiers.test.ts`; the builds are in
+    `lib/scripts/test-builds.ts`, pinned by `testBuilds.test.ts` beside it.
+    An unknown `OKFIT_TEST_TIER`, the empty string too, throws.
 - `pnpm test:bats` -- BATS for the plugin's shell scripts.
 - `pnpm okf:check` -- the bundle gate (`lib/okf-check.mjs`, run in CI by
   `.github/workflows/okf.yml`): `okfit validate` over `okf/` (errors fail;
@@ -105,7 +136,9 @@ by `effected.toml`) writes `dist/prod` and flips `private` in the built
 manifest. There is no dev build and no link directory: a workspace link
 resolves through `exports` to a sibling's `src/`, so `pnpm-workspace.yaml`
 sets `nodeOptions: --import=tsx` and every source bin registers tsx itself
-for a run outside pnpm (a git hook, an MCP loader). The website's scripts
+for a run outside pnpm (a git hook, an MCP loader). The e2e tests' spawned
+bins are the exception: they load their `@okfit/*` siblings from the siblings'
+builds through `lib/test/built-siblings.mjs`, with no tsx. The website's scripts
 clear `NODE_OPTIONS`, since RSPress loads its own bundles; a source `package.json` never sets
 `"private": false"` directly. Changesets, with `@savvy-web/changelog`,
 version everything. `plugin/` (`@okfit/ai-plugins`) is tagged but never published to

@@ -13,10 +13,10 @@ sources:
     resource: ../../scratchpad/CLAUDE.md
 generated:
   by: "okfit/claude-code"
-  at: 2026-12-04T23:23:14Z
+  at: 2026-12-10T03:10:04Z
 x-okfit-integrity:
   generated:
-    body: be9903278927f827
+    body: cecbba6dd4c09e14
 ---
 
 # scratchpad
@@ -90,8 +90,10 @@ build they read.
 - **Workspace mode** (the default for API-semantics probes): a bare
   `@okfit/<pkg>` import resolves through pnpm's workspace linking and that package's
   `exports` to its `src/`. Probes type against the source and always see
-  the current code; test-shaped probes get a fresh build automatically
-  via the root globalSetup.
+  the current code; test-shaped probes get a fresh whole-workspace build
+  automatically via the root globalSetup when no `OKFIT_TEST_TIER` is set (a
+  tier builds only what its tests read; see
+  [Tests run in tiers](../decisions/test-tiers.md)).
 - **Artifact mode**: deep-import
   `packages/core/dist/prod/npm/pkg/index.js` to interrogate the built prod
   artifact, typed via `as unknown as typeof import("@okfit/core")` -- the

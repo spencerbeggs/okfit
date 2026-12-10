@@ -1,23 +1,21 @@
 // `okfit sync` runs from this repository's own pre-commit hook. Its reads of the project's work tree must not descend
 // into a nested repository (a mounted checkout inside the project) and run that repository's own programs.
 
-import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { assert, describe, it } from "@effect/vitest";
 import { Git } from "@effected/git";
+import { GitFixture } from "@effected/git/testing";
 import { OkfitConfig } from "@okfit/core";
 import { GitHistory } from "@okfit/profiles";
 import { DateTime, Effect, Layer } from "effect";
 import { runSync } from "../../src/sync/run.js";
 import { unstagedPaths } from "../../src/sync/unstaged.js";
+import { git } from "../utils/git.js";
 import { TestPlatform } from "../utils/platform.js";
 
-const gitEnv = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
-const git = (cwd: string, args: ReadonlyArray<string>): string =>
-	execFileSync("git", [...args], { cwd, env: gitEnv, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
-const live = Layer.mergeAll(Git.layer, GitHistory.layer).pipe(Layer.provideMerge(TestPlatform));
+const live = Layer.mergeAll(Git.layer, GitFixture.layer, GitHistory.layer).pipe(Layer.provideMerge(TestPlatform));
 
 /** A project with a staged concept and a log, and a nested repository at `vendor/n` armed with a hook and an fsmonitor. */
 const project = () => {

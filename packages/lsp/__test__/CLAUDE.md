@@ -39,6 +39,10 @@ __test__/
 - **Never define shared mocks or helper functions in test files.** Extract them
   to the appropriate `utils/` directory so other tests can reuse them.
 
+## Holding a read
+
+- `utils/windowEngine.ts`'s `platformWithHeldRead(gate)` is the test platform with one read held at the kit's `MemoryFileSystem.gate` (`@effected/memfs`, a devDependency of this package). Build the gate with `MemoryFileSystem.gate({ path, times: 1 })`, wait on `gate.arrived` for the read to reach it and complete `gate.release` to let it go. A test that holds a config read in flight while the engine resolves a folder uses it; there is no hand-built gate here.
+
 ## Set tests
 
 - `fixtures/mounted-set/` (an own bundle `okf`, read checkout `knowledge` with `infra`, read-write checkout `notes` with `api` and an unparseable `broken`) and `fixtures/hostile-mount/` are copied per test by `utils/sets.ts`; `utils/setHarness.ts` serves one (`makeSetHarnessWith`, with `platform`, `fixture`, `prepare`) and `loaded` waits for a bundle's first revalidate.
