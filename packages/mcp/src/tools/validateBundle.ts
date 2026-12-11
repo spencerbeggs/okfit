@@ -137,6 +137,7 @@ export const handleValidateBundle = (projectRoot: string, params: ValidateBundle
 			tier: "full",
 			// exactOptionalPropertyTypes: omit the key rather than set it to undefined.
 			...(params.target === undefined ? {} : { target: params.target }),
+			...(params.refresh === true ? { refresh: true } : {}),
 		}).pipe(Effect.mapError(runRefusal(set)));
 		// The own bundle's run already loaded it: tell the server, so a concept added since boot is listed. Stand-in
 		// documents are not on disk, so a run that was given any never reports a bundle that includes them.

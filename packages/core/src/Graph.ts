@@ -72,6 +72,59 @@ export interface GraphLink {
 	readonly data: GraphEdge;
 }
 
+/**
+ * One document's edge: a {@link GraphLink} plus the kind of its target node, so a consumer can tell a dangling
+ * link (`kind: "missing"`) without the whole graph.
+ *
+ * @public
+ */
+export interface DocumentLink extends GraphLink {
+	/** The kind of the node `to` names. */
+	readonly kind: GraphNodeKind;
+}
+
+/**
+ * What a document's links resolve against: the bundle's files and concept ids, the version-gated root fallback,
+ * and each concept's heading slugs (by concept id). Two values are {@link (LinkTargets:variable).equals} when no link in
+ * any document could resolve or anchor differently, whatever else in the bundle changed.
+ *
+ * @public
+ */
+export interface LinkTargets {
+	/** Every walked file, posix and bundle-relative with its extension. */
+	readonly files: ReadonlySet<string>;
+	/** Every loaded concept id. */
+	readonly concepts: ReadonlySet<string>;
+	/** Whether a bare value may fall back to the bundle root (OKF 0.2 or undeclared). */
+	readonly rootFallback: boolean;
+	/** Heading slugs of each concept's document, keyed by concept id. */
+	readonly slugs: ReadonlyMap<string, ReadonlyArray<string>>;
+}
+
+const sameSet = (a: ReadonlySet<string>, b: ReadonlySet<string>): boolean => {
+	if (a.size !== b.size) return false;
+	for (const value of a) if (!b.has(value)) return false;
+	return true;
+};
+
+const sameSlugs = (a: ReadonlyArray<string>, b: ReadonlyArray<string> | undefined): boolean =>
+	b !== undefined && a.length === b.length && a.every((slug, at) => slug === b[at]);
+
+/** @public */
+export const LinkTargets = {
+	/**
+	 * Pure. Whether `a` and `b` resolve and anchor every link the same way: equal `files` and `concepts`, equal
+	 * `rootFallback`, and the same heading slugs, in order, for every concept id. Nothing else about a document's
+	 * text takes part, so a prose edit leaves two values equal.
+	 */
+	equals: (a: LinkTargets, b: LinkTargets): boolean =>
+		a.rootFallback === b.rootFallback &&
+		sameSet(a.files, b.files) &&
+		sameSet(a.concepts, b.concepts) &&
+		a.slugs.size === b.slugs.size &&
+		[...a.slugs].every(([id, slugs]) => sameSlugs(slugs, b.slugs.get(id))),
+};
+
 interface PendingEdge {
 	readonly to: string;
 	readonly kind: GraphNodeKind;
@@ -264,6 +317,30 @@ export class Graph {
 		}
 		return Option.none();
 	};
+
+	/**
+	 * Pure. The lookup values every document of `bundle` resolves its links against, with each concept's heading
+	 * slugs; compare two with {@link (LinkTargets:variable).equals}.
+	 */
+	static readonly linkTargets = (bundle: LoadedBundle): LinkTargets => ({
+		...indexOf(bundle),
+		slugs: new Map([...bundle.concepts].map(([id, concept]) => [id, concept.document.headingSlugs])),
+	});
+
+	/**
+	 * Pure. The edges {@link Graph.fromBundle} holds whose `from` is `concept`, in the same order and with the same
+	 * data, each with the kind of its target node. A link that resolves to no node (a URL, a self link, an external
+	 * path, a descriptor) makes no edge. The kind is the one the graph's node carries: `fromBundle` creates every
+	 * concept node first and keeps the first kind it saw, so a target the resolver reports `missing` whose id is a
+	 * concept id (a dotted bare link such as `v1.2` beside `v1.2.md`) is a `concept` here too.
+	 */
+	static readonly documentEdges = (concept: LoadedConcept, targets: LinkTargets): ReadonlyArray<DocumentLink> =>
+		edgesOf(concept, targets).map((edge) => ({
+			from: concept.id,
+			to: edge.to,
+			kind: targets.concepts.has(edge.to) ? "concept" : edge.kind,
+			data: edge.data,
+		}));
 
 	/**
 	 * Pure. Body links come from `document.links`, path fields from the frontmatter (D-23, D-24).

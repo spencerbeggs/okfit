@@ -139,42 +139,46 @@ describe("the engine validates a folder's bundles", () => {
 		).pipe(Effect.provide(platformOver())),
 	);
 
-	it.effect("no bundle loads twice in one event", () => {
-		const calls: Array<string> = [];
-		const reads = (root: string) => calls.filter((call) => call === `open ${join(root, "index.md")}`).length;
-		return withDir("okfit-fv-", (dir) =>
-			Effect.gen(function* () {
-				yield* writeTree(dir, SET_TREE);
-				const engine = yield* build();
-				yield* committing(engine, [added(folderAt(dir))]);
-				const roots = (yield* engine.bundles()).map((bundle) => bundle.root);
-				assert.strictEqual(roots.length, 3);
+	it.effect(
+		"a bundle is read once for the set's references and once into the documents, never more, in one event",
+		() => {
+			const calls: Array<string> = [];
+			const reads = (root: string) => calls.filter((call) => call === `open ${join(root, "index.md")}`).length;
+			return withDir("okfit-fv-", (dir) =>
+				Effect.gen(function* () {
+					yield* writeTree(dir, SET_TREE);
+					const engine = yield* build();
+					yield* committing(engine, [added(folderAt(dir))]);
+					const roots = (yield* engine.bundles()).map((bundle) => bundle.root);
+					assert.strictEqual(roots.length, 3);
 
-				// The full tier loads the set once for the references and hands each loaded bundle to its step.
-				calls.length = 0;
-				const full = yield* validating(engine, roots, "full");
-				assert.strictEqual(full.bundles.size, 3);
-				for (const root of roots) assert.strictEqual(reads(root), 1, `full ${root}`);
+					// The full tier loads the set once for the references, and each step validates the bundle its documents
+					// assemble, which reads the bundle again: a bundle that is both loaded and validated is read twice.
+					calls.length = 0;
+					const full = yield* validating(engine, roots, "full");
+					assert.strictEqual(full.bundles.size, 3);
+					for (const root of roots) assert.strictEqual(reads(root), 2, `full ${root}`);
 
-				// Only `aa` is validated, yet the whole set is loaded once for what it references.
-				const aa = join(dir, "cc/aa");
-				calls.length = 0;
-				assert.strictEqual((yield* validating(engine, [aa], "full")).bundles.size, 1);
-				for (const root of roots) assert.strictEqual(reads(root), 1, `one bundle ${root}`);
+					// Only `aa` is validated, yet the whole set is loaded once for what it references.
+					const aa = join(dir, "cc/aa");
+					calls.length = 0;
+					assert.strictEqual((yield* validating(engine, [aa], "full")).bundles.size, 1);
+					for (const root of roots) assert.strictEqual(reads(root), root === aa ? 2 : 1, `one bundle ${root}`);
 
-				// The edit tier loads only the bundles it validates, each in its own step.
-				calls.length = 0;
-				assert.strictEqual((yield* validating(engine, roots, "edit")).bundles.size, 3);
-				for (const root of roots) assert.strictEqual(reads(root), 1, `edit ${root}`);
+					// The edit tier reads only the bundles it validates, each in its own step (the contexts are kept).
+					calls.length = 0;
+					assert.strictEqual((yield* validating(engine, roots, "edit")).bundles.size, 3);
+					for (const root of roots) assert.strictEqual(reads(root), 1, `edit ${root}`);
 
-				// Control: the counter sees a second load of the same bundle.
-				calls.length = 0;
-				yield* Bundle.load({ root: roots[0] ?? "" });
-				yield* Bundle.load({ root: roots[0] ?? "" });
-				assert.strictEqual(reads(roots[0] ?? ""), 2);
-			}),
-		).pipe(Effect.provide(recordingPlatform(calls)));
-	});
+					// Control: the counter sees a second load of the same bundle.
+					calls.length = 0;
+					yield* Bundle.load({ root: roots[0] ?? "" });
+					yield* Bundle.load({ root: roots[0] ?? "" });
+					assert.strictEqual(reads(roots[0] ?? ""), 2);
+				}),
+			).pipe(Effect.provide(recordingPlatform(calls)));
+		},
+	);
 
 	it.effect("a refused checkout is a finding, not a failure", () =>
 		withDir("okfit-fv-refused-", (dir) =>
@@ -873,7 +877,7 @@ describe("the engine validates a folder's bundles", () => {
 	);
 
 	it.effect(
-		"the first edit-tier event loads each bundle of the set once and the next loads none for references",
+		"the first edit-tier event loads each bundle of the set once for references and the next loads none",
 		() => {
 			const calls: Array<string> = [];
 			const reads = (root: string) => calls.filter((call) => call === `open ${join(root, "index.md")}`).length;
@@ -884,10 +888,11 @@ describe("the engine validates a folder's bundles", () => {
 					const [okf, aa, bb] = [join(dir, "okf"), join(dir, "cc/aa"), join(dir, "cc/bb")];
 					yield* committing(engine, [added(folderAt(dir))]);
 
-					// Only `aa` is validated, yet the set is loaded once for what it references and `aa`'s step reuses its load.
+					// Only `aa` is validated, yet the set is loaded once for what it references; `aa`'s step reads its own
+					// documents, so `aa` is read a second time.
 					calls.length = 0;
 					yield* validating(engine, [aa], "edit");
-					assert.deepStrictEqual([reads(okf), reads(aa), reads(bb)], [1, 1, 1]);
+					assert.deepStrictEqual([reads(okf), reads(aa), reads(bb)], [1, 2, 1]);
 
 					// The context is kept: the next edit-tier event loads only the bundle it validates.
 					calls.length = 0;

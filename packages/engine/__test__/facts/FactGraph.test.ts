@@ -12,7 +12,8 @@ describe("FactGraph", () => {
 		const result = g.commit([FactGraph.set(s, 5)]);
 		assert.deepStrictEqual(result, { changed: ["s"], recomputed: [{ name: "f", key: undefined }] });
 		assert.strictEqual(ok(g.get(f)), 10);
-		assert.strictEqual(g.revision(s), 1);
+		// `f` took revision 1 when it first computed, so the write to `s` is the graph's second move.
+		assert.strictEqual(g.revision(s), 2);
 		assert.deepStrictEqual(g.takeLog(), []);
 	});
 
@@ -89,7 +90,8 @@ describe("FactGraph", () => {
 		g.takeLog();
 		const result = g.commit([FactGraph.set(s, 5)]);
 		assert.deepStrictEqual(result, { changed: ["s"], recomputed: [{ name: "f", key: undefined }] });
-		assert.strictEqual(g.revision(s), 1);
+		// `f` took revision 1 when it first computed.
+		assert.strictEqual(g.revision(s), 2);
 		assert.strictEqual(g.current(s), 5);
 		assert.strictEqual(ok(g.get(f)), 10);
 	});

@@ -2,12 +2,18 @@ import { chmodSync, mkdirSync, realpathSync, renameSync, symlinkSync, unlinkSync
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { assert, describe, it } from "@effect/vitest";
+import { SpanCapture } from "@effected/plugin/testing";
 import { Effect, Fiber } from "effect";
 import type { ApplyWorkspaceEditParams, ApplyWorkspaceEditResult } from "../../src/protocol/types.js";
 import { loadedContentDigest, withBinding } from "../utils/digest.js";
 import type { ServeHarness } from "../utils/harness.js";
 import { makeServeHarness, request } from "../utils/harness.js";
-import { testPlatform, testPlatformWithIdentity, testPlatformWithReadHook } from "../utils/platform.js";
+import {
+	testPlatform,
+	testPlatformOutsideRepository,
+	testPlatformWithIdentity,
+	testPlatformWithReadHook,
+} from "../utils/platform.js";
 import { applyDocumentEdits, applyTextEdit, documentVersion, singleDocumentEdit } from "../utils/textEdits.js";
 
 /**
@@ -451,6 +457,76 @@ describe("registerCommands", () => {
 
 			assert.deepStrictEqual(result.roots, []);
 		}).pipe(Effect.scoped),
+	);
+});
+
+describe("okfit.lsp.refresh", () => {
+	/** The `Check.run` spans of the opaque git-tier check (`generated-at-drift-git`), as whether each was a refresh. */
+	const gitRuns = (
+		spans: ReadonlyArray<{ readonly name: string; readonly attributes: ReadonlyMap<string, unknown> }>,
+	) =>
+		spans
+			.filter((span) => span.name === "Check.run" && span.attributes.get("okfit.check.id") === "generated-at-drift-git")
+			.map((span) => span.attributes.get("okfit.check.refresh"));
+
+	it.live("the refresh command dispatches a refresh event, and revalidate does not", () =>
+		Effect.gen(function* () {
+			// The fixture keeps the provenance lint off so no test runs git; here it is on, over a platform that is no repository.
+			const h = yield* makeServeHarness({ platform: testPlatformOutsideRepository() });
+			yield* Effect.promise(() =>
+				writeFile(
+					join(h.root, ".okfit.toml"),
+					'[lint]\ngenerated_at_drift = "warn"\ngenerated_at_future = "off"\nstatus_missing = "off"\n',
+					"utf8",
+				),
+			);
+			const capture = yield* SpanCapture;
+			yield* Effect.promise(() => writeFile(join(h.root, "okf", "modules", "stable.md"), STABLE_SOURCE, "utf8"));
+			yield* h.initialize;
+			yield* h.open("okf/modules/stable.md");
+			yield* h.nextPublish();
+			yield* h.nextNotification((notification) => notification.method === "okfit/bundleChanged");
+			// The open's own full revalidate ran the opaque check once, with nothing asking for it: the control that the
+			// check runs and that its span is read.
+			assert.deepStrictEqual(gitRuns(yield* capture.spans), [false]);
+
+			// A plain revalidate runs it again (it has no policy) and is no refresh.
+			yield* executeCommand(h.client, "okfit.lsp.revalidate", []);
+			yield* h.nextNotification((notification) => notification.method === "okfit/bundleChanged");
+			assert.deepStrictEqual(gitRuns(yield* capture.spans), [false, false]);
+
+			const result = yield* executeCommand<{ readonly roots: ReadonlyArray<string> }>(
+				h.client,
+				"okfit.lsp.refresh",
+				[],
+			);
+			assert.deepStrictEqual(result.roots, [h.uriOf("okf")]);
+			yield* h.nextNotification((notification) => notification.method === "okfit/bundleChanged");
+			assert.deepStrictEqual(gitRuns(yield* capture.spans), [false, false, true]);
+
+			// The request is for one revalidate: the next one is no refresh again.
+			yield* executeCommand(h.client, "okfit.lsp.revalidate", []);
+			yield* h.nextNotification((notification) => notification.method === "okfit/bundleChanged");
+			assert.deepStrictEqual(gitRuns(yield* capture.spans), [false, false, true, false]);
+		}).pipe(Effect.scoped, Effect.provide(SpanCapture.layer)),
+	);
+
+	it.live(
+		"okfit.lsp.refresh [otherRootUri] for an unknown root answers `{ roots: [] }`, and a bad argument fails",
+		() =>
+			Effect.gen(function* () {
+				const h = yield* makeServeHarness({ platform: noIdentityPlatform });
+				yield* Effect.promise(() => writeFile(join(h.root, "okf", "modules", "stable.md"), STABLE_SOURCE, "utf8"));
+				yield* h.initialize;
+				yield* h.open("okf/modules/stable.md");
+				yield* h.nextPublish();
+				const result = yield* executeCommand<{ readonly roots: ReadonlyArray<string> }>(h.client, "okfit.lsp.refresh", [
+					"file:///not/a/known/root",
+				]);
+				assert.deepStrictEqual(result.roots, []);
+				const failure = yield* executeCommandFailure(h.client, "okfit.lsp.refresh", [1]);
+				assert.strictEqual(failure.message, "okfit.lsp.refresh expects [rootUri?]");
+			}).pipe(Effect.scoped),
 	);
 });
 

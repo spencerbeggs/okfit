@@ -132,8 +132,9 @@ describe("a pinned bundle driven as a document session", () => {
 			yield* validating(engine);
 			yield* committing(engine, [opened(A, moduleConcept("A", "See [C](c.md)."))]);
 			arm(B);
-			// The step is held on b.md's first read, after it has read a.md's broken link.
-			const held = yield* Effect.forkChild(validating(engine));
+			// The step is held on b.md's first read, after it has read a.md's broken link. It is a full-tier step: an
+			// edit-tier step re-reads only the open buffer a.md and never reaches b.md.
+			const held = yield* Effect.forkChild(validating(engine, [], "full"));
 			yield* Deferred.await(gate.arrived);
 			yield* Fiber.interrupt(held);
 			disarm();

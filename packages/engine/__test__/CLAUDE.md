@@ -7,6 +7,12 @@ The root `vitest.config.ts` lists this package as a Vitest project. Tests live h
 
 ```text
 __test__/
+  checks/              # checks/refresh.test.ts: an opaque check's `refresh` policy (`maxAge`, a `check` function), the refresh request
+                        # (`EngineEvent.refresh`) and the `Check.run` span, with the clock moved through `event.now`;
+                        # checks/{runner,brokenLinks,provenance,registry}.test.ts: which checks an event reran (`EventOutcome.checkRuns`, over fixture
+                        # checks from utils/checks.ts), a code set to `off`, a failed run, a planned check, and `broken-links` as a check
+                        # at parity with `runSet` and with the coarse rule; provenance.test.ts: the two `generated-at-drift` checks (a keystroke
+                        # skips the git one and keeps its result for the files it did not edit and withholds it for the edited one; outside git tier 1 still reports), over utils/provenance.ts's committed-tree doubles
   config/              # config/anchor.ts, config/layer.ts, config/resolve.ts
   context/             # context/run.ts
   engine/              # engine/{configFiles,bundleLayer,bundleStep,folders,folderStaging,folderValidate,render,run}.test.ts
@@ -14,12 +20,17 @@ __test__/
                         # supersession, interruption, `configPath`, and the `migrationTarget` report and `planMigration`)
                         # (folderStaging.test.ts: a resolution stages its config reads and records them only once its outcome
                         # is known);
+                        # engine/documents.test.ts pins the documents in the graph (a full event commits every file, an edit-tier
+                        # event reparses only the edited one, the root index's okf_version flips computationBody, a refused read
+                        # keeps its place and comes back, a deleted file is released);
                         # engine/parity.int.test.ts pins the engine's validate report to runSet's; engine/run.test.ts
                         # pins the folder run recipe (resolveFolderSet, runEntries) to runSet, in value and in failure,
                         # and openDocuments (the call's documents as open buffers: the path errors of provideDocuments, nothing
                         # dispatched on failure or for an empty list, the run reads the buffer)
   external/            # external/ExternalReferences.ts
-  facts/               # facts/{FactGraph,cycleRecovery,failure,family,loopDetection,loopFailure,loopFuzz,removeSource,snapshot}.test.ts
+  facts/               # facts/{FactGraph,cycleRecovery,failure,family,loopDetection,loopFailure,loopFuzz,removeSource,revision,snapshot,sourceFamily}.test.ts
+                        # (revision.test.ts: a fact's revision moves only when a compute's result differs under the fact's equality;
+                        # sourceFamily.test.ts: sources per key, named `name[key]`, created outside a compute and released with removeSource)
                         # (loopFuzz.test.ts is depth-aware: 250 seeds under `OKFIT_TEST_DEPTH=sample`, 2000 under `full`, which is
                         # a local run and the `release` tier; the sample is the first 250 seeds of the full run, so a failing seed
                         # replays at either depth; it reads the depth through utils/testDepth.ts and is named in `DEPTH_AWARE_TESTS`)

@@ -1,10 +1,10 @@
-import type { BundleLoadError, Diagnostic, LoadedBundle } from "@okfit/core";
+import type { BundleLoadError, Diagnostic } from "@okfit/core";
 import { RepositoryConfigRefusedError } from "@okfit/profiles";
 import type { Context, Path } from "effect";
 import { Effect, FileSystem, Option, Result } from "effect";
 import { localTrackedFindings } from "../config/localTracked.js";
 import type { BundleEntry, BundleSet } from "../config/set.js";
-import type { Change, FactGraph, Source } from "../facts/FactGraph.js";
+import type { Change, FactGraph, Recomputed, Source } from "../facts/FactGraph.js";
 import { set } from "../facts/FactGraph.js";
 import type { RevalidateError } from "../session/tier.js";
 import type { ReferenceContext } from "../validate/references.js";
@@ -13,6 +13,7 @@ import { refusedCheckoutFinding } from "../validate/refusedCheckout.js";
 import type { BundleRun, SetRunResult } from "../validate/runSet.js";
 import type { StepResult } from "./bundleStep.js";
 import { bundleStep } from "./bundleStep.js";
+import type { DocumentReads } from "./documents.js";
 import type { BundleSources, EngineOptions, EngineServices } from "./Engine.js";
 import type { BundleInputs, EngineEvent, FolderState } from "./events.js";
 import type { FolderOwner } from "./folders.js";
@@ -38,8 +39,6 @@ export interface RootPrep {
 	readonly owner: FolderOwner;
 	/** What the bundle's references resolve against; absent when it has none to resolve. */
 	readonly references: ReferenceContext | undefined;
-	/** The bundle as the set load read it, so the step does not load it again. */
-	readonly bundle: LoadedBundle | undefined;
 	/**
 	 * Why the set could not be loaded: on the `full` tier it fails every bundle that was to be validated; on the `edit`
 	 * tier only the bundles that needed the load (the others go on with the context they have).
@@ -54,11 +53,15 @@ export interface RootPrep {
  */
 export interface SetStepEnv {
 	readonly facts: FactGraph;
+	/** The documents of every bundle: a step validates the bundle they assemble, never one the set load read. */
+	readonly reads: DocumentReads;
 	readonly path: Path.Path;
 	/** The overlay file system: a step reads the open buffers, never the bare disk. */
 	readonly fileSystem: FileSystem.FileSystem;
 	readonly context: Context.Context<EngineServices>;
 	readonly options: EngineOptions;
+	/** The codes the engine runs as registered checks: a step's coarse run leaves them out. */
+	readonly moved: ReadonlySet<string>;
 	readonly isPinned: (root: string) => boolean;
 	readonly owners: () => ReadonlyMap<string, FolderOwner>;
 	readonly stateOf: (folder: string) => Option.Option<FolderState>;
@@ -80,7 +83,8 @@ export interface SetSteps {
 	/**
 	 * The set step: once per folder that an event resolved or that holds a bundle the event validates, publishes the
 	 * folder's own findings and, when a bundle to validate declares a reference and needs a context, loads the set once
-	 * and builds the contexts. The `full` tier builds a context for every bundle to validate. On the `edit` tier a context
+	 * and builds the contexts (the set load serves the contexts only: the bundle a step validates always comes from the
+	 * documents). The `full` tier builds a context for every bundle to validate. On the `edit` tier a context
 	 * a bundle already has is reused under the entry's current declarations and never rebuilt; a bundle that declares a
 	 * reference and has none (its first event) makes the set load once, and the contexts missing are built from that
 	 * load and kept, while a bundle that had one keeps it. Only a bundle that declares a reference keeps a context: one
@@ -104,7 +108,14 @@ export interface SetSteps {
 		/** The reference context of a pinned bundle. */
 		readonly references: ReferenceContext | undefined;
 		readonly prepared: ReadonlyMap<string, RootPrep>;
+		/** Every fact the step's document read computed is appended here. */
+		readonly recomputed: Array<Recomputed>;
 	}) => Effect.Effect<StepOutcome>;
+	/**
+	 * What a failure of a bundle's step (or of a check it ran) comes to: a refused declared checkout is that bundle's
+	 * finding, anything else fails the bundle. `prep` is the bundle's preparation, when it has one.
+	 */
+	readonly failed: (prep: RootPrep | undefined, failure: RevalidateError) => StepOutcome;
 	/** The changes that publish an outcome: one batch, with no yield between them. */
 	readonly publish: (root: string, held: BundleSources, outcome: StepOutcome) => ReadonlyArray<Change>;
 	/** The changes that clear what a folder commit retired: the roots that left every set and the folders that are gone. */
@@ -175,7 +186,6 @@ export const makeSetSteps = (env: SetStepEnv): SetSteps => {
 	const rootPrep = (owner: FolderOwner, parts: Partial<Omit<RootPrep, "owner">>): RootPrep => ({
 		owner,
 		references: parts.references,
-		bundle: parts.bundle,
 		failure: parts.failure,
 	});
 
@@ -240,32 +250,47 @@ export const makeSetSteps = (env: SetStepEnv): SetSteps => {
 						}
 						continue;
 					}
-					// Every bundle to validate takes its loaded bundle from this one load, so none loads twice. "No last context"
+					// Every bundle to validate that needs a context takes it from this one load. "No last context"
 					// is per root: on the `edit` tier a member that has one KEEPS it and only the members without one take the
 					// fresh one, so an edit-tier event never changes what a bundle with a context sees of the other bundles.
 					// Mixing the two in one event cannot make a wrong finding: a context is read by its own bundle's step only
 					// (it holds that bundle's declarations and a snapshot of the set), so one member's context never feeds
 					// another's finding, and a kept one is exactly as stale as it was before this event.
-					const bundle = loaded.success.loaded.get(member.entry.root)?.bundle;
 					const kept = event.tier === "edit" ? reused(member) : undefined;
 					if (kept !== undefined) {
-						prepared.set(member.root, rootPrep(member, { references: kept, bundle }));
+						prepared.set(member.root, rootPrep(member, { references: kept }));
 						continue;
 					}
 					const context = referenceContextFor(member.entry, loaded.success);
 					// Only a bundle that declares a reference keeps one: a bundle that declares none would reuse, once it gains a
 					// reference, a snapshot from before; with none kept it loads fresh on its first event that needs one.
 					if (member.entry.references.size > 0) lastContexts.set(member.root, context);
-					prepared.set(member.root, rootPrep(member, { references: context, bundle }));
+					prepared.set(member.root, rootPrep(member, { references: context }));
 				}
 			}
 			return prepared;
 		});
 
-	const run: SetSteps["run"] = ({ root, inputs, event, references, prepared }) =>
+	const failed: SetSteps["failed"] = (prep, failure) => {
+		// A checkout whose own git config names a refused key is that bundle's finding, never its failure: the other
+		// bundles still report. A refusal in the consumer's own repository fails the bundle.
+		if (
+			prep !== undefined &&
+			failure instanceof RepositoryConfigRefusedError &&
+			Option.isSome(prep.owner.entry.checkout)
+		) {
+			return {
+				_tag: "Refused",
+				finding: refusedCheckoutFinding({ bundle: prep.owner.entry.name, refused: failure }),
+			} as const;
+		}
+		return { _tag: "Failed", error: failure } as const;
+	};
+
+	const run: SetSteps["run"] = ({ root, inputs, event, references, prepared, recomputed }) =>
 		Effect.gen(function* () {
 			attempts.add(root);
-			// A pinned root is never prepared (see `prepare`): it runs on the pin's own references and loads its own bundle.
+			// A pinned root is never prepared (see `prepare`): it runs on the pin's own references.
 			const prep = prepared.get(root);
 			if (prep?.failure !== undefined) return { _tag: "Failed", error: prep.failure } as const;
 			const step = yield* Effect.result(
@@ -274,25 +299,14 @@ export const makeSetSteps = (env: SetStepEnv): SetSteps => {
 					now: event.now,
 					tier: event.tier,
 					untracked: env.options.untracked,
+					moved: env.moved,
 					references: prep === undefined ? references : prep.references,
-					bundle: prep?.bundle,
+					readBundle: env.reads.refresh({ root, tier: event.tier, recomputed }),
 					target: event.target,
 				}).pipe(Effect.provideService(FileSystem.FileSystem, env.fileSystem), Effect.provideContext(env.context)),
 			);
 			if (Result.isSuccess(step)) return { _tag: "Stepped", step: step.success } as const;
-			// A checkout whose own git config names a refused key is that bundle's finding, never its failure: the other
-			// bundles still report. A refusal in the consumer's own repository fails the bundle.
-			if (
-				prep !== undefined &&
-				step.failure instanceof RepositoryConfigRefusedError &&
-				Option.isSome(prep.owner.entry.checkout)
-			) {
-				return {
-					_tag: "Refused",
-					finding: refusedCheckoutFinding({ bundle: prep.owner.entry.name, refused: step.failure }),
-				} as const;
-			}
-			return { _tag: "Failed", error: step.failure } as const;
+			return failed(prep, step.failure);
 		});
 
 	const publish: SetSteps["publish"] = (root, held, outcome) => {
@@ -348,6 +362,7 @@ export const makeSetSteps = (env: SetStepEnv): SetSteps => {
 	return {
 		prepare,
 		run,
+		failed,
 		publish,
 		clearing,
 		release: ({ roots, folders }) => {

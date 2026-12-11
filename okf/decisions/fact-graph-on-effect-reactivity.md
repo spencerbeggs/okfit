@@ -27,15 +27,15 @@ sources:
     title: The later port of the fact graph into the effected kit.
 generated:
   by: okfit/claude-code
-  at: 2026-12-08T07:42:29Z
+  at: 2026-12-11T05:11:58Z
 status: stable
 x-okfit-integrity:
   generated:
-    body: eb01fb039ae270aa
+    body: 1909696eb95d7e21
   verified:
     by: human:spencer
-    at: 2026-12-08T19:45:45Z
-    content: efe87e89eda3559d
+    at: 2026-12-11T05:46:10Z
+    content: fcb2e3a8af7b75a3
 verified:
   - by: human:spencer
     at: 2026-12-06T22:28:00Z
@@ -43,6 +43,8 @@ verified:
     at: 2026-12-07T19:19:30Z
   - by: human:spencer
     at: 2026-12-08T19:45:45Z
+  - by: human:spencer
+    at: 2026-12-11T05:46:10Z
 ---
 
 # The fact graph is okfit's own contract over effect/reactivity, kept inside one folder
@@ -61,7 +63,8 @@ unstable surface spread through the engine.
 
 `packages/engine/src/facts/` holds the fact graph. Its contract is okfit's own:
 named sources, facts computed from them, families of facts keyed by a string,
-commits that set sources, a run log of what was computed, and a snapshot. Effect's
+families of sources keyed by a string, a revision for every node, commits that set
+sources, a run log of what was computed, and a snapshot. Effect's
 `Atom` and `AtomRegistry` sit behind that contract and nothing else sees them.
 The module is internal: `src/index.ts` exports nothing from it, and only the
 engine in `src/engine/` uses it. It moves to the kit later (spencerbeggs/okfit#611, upstream
@@ -153,6 +156,27 @@ the epic spencerbeggs/okfit#591.
   process.** They are module-level because `Atom.batch` state is shared by every
   registry. A commit, or a `get`, on one graph from inside another graph's
   compute is refused.
+- **A source family holds sources keyed by a string.** `sourceFamily(name,
+  initial)` has `get(key)`, `remove(key)` and `keys()`. A member is a source
+  named `name[key]`, made on first use with `initial(key)`, so a keyed set of
+  inputs (one text per document, one stored result per check and document) is a
+  family and not a registered name per key. A member is set by `commit`, read by
+  `read` and released by `removeSource`; `remove(key)` is `removeSource` on the
+  member, with its refusals. Reading an existing member is allowed inside a
+  compute, which records the dependency; making one there is refused
+  (`get-inside-compute`), because a fact would depend on a source that did not
+  exist when its inputs were declared. `keys()` is refused inside a compute like
+  `family.keys`. Releasing a member also releases the family members of facts
+  that read only it, as `removeSource` does for a plain source.
+- **A fact has a revision.** `revision(node)` answers a source's, which moves
+  with each write that changes its value, and a fact's: `0` until it first
+  computes, then one more each time a compute's result is not equal to the one
+  before it under the fact's equality, which is the same test that decides
+  whether dependents are told. A recompute that gives an equal value, or fails
+  again with the very same failure, leaves it. That is what lets a reader record
+  the revisions of what it read and rerun only when one moved, as the check
+  runner does ([A check is declared in core as data with an Effect run, and the
+  engine reruns it by what it read](engine-check-contract.md)).
 - **Families.** `family.get(key)` is allowed inside a compute of its own graph
   and may create a member there. From inside another graph's compute it is
   refused as `get-inside-compute`. `family.remove` inside a compute is refused as `nested-commit`.

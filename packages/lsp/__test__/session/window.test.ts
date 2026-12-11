@@ -2,6 +2,7 @@ import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { assert, describe, it } from "@effect/vitest";
 import { MemoryFileSystem } from "@effected/memfs";
+import { SpanCapture } from "@effected/plugin/testing";
 import { OkfitConfig } from "@okfit/core";
 import type { FolderState } from "@okfit/engine";
 import { Deferred, Effect, Fiber, Option, Scheduler } from "effect";
@@ -101,6 +102,51 @@ describe("WindowEngine", () => {
 			assert.strictEqual(Option.getOrThrow(yield* window.folder(root)), answer.state);
 		}).pipe(Effect.scoped, Effect.provide(platform)),
 	);
+
+	describe("a refresh request", () => {
+		/** Whether each run of the opaque git-tier check in `spans` was a refresh. */
+		const gitRuns = (
+			spans: ReadonlyArray<{ readonly name: string; readonly attributes: ReadonlyMap<string, unknown> }>,
+		) =>
+			spans
+				.filter(
+					(span) => span.name === "Check.run" && span.attributes.get("okfit.check.id") === "generated-at-drift-git",
+				)
+				.map((span) => span.attributes.get("okfit.check.refresh"));
+
+		it.effect("is taken by the root's next full revalidate, and not by an edit one", () =>
+			Effect.gen(function* () {
+				const { root } = yield* copyMountedSet();
+				const okf = join(root, "okf");
+				const window = yield* makeWindowEngine();
+				yield* window.resolve(root);
+				yield* window.revalidate(okf, "full", NOW);
+				yield* window.session(okf, OkfitConfig.DEFAULTS).requestRefresh();
+				const edit = yield* SpanCapture.run(window.revalidate(okf, "edit", NOW));
+				assert.deepStrictEqual(gitRuns(edit.spans), []);
+				const full = yield* SpanCapture.run(window.revalidate(okf, "full", NOW));
+				// Control: the opaque check runs on this event, and the request marks it.
+				assert.deepStrictEqual(gitRuns(full.spans), [true]);
+				const next = yield* SpanCapture.run(window.revalidate(okf, "full", NOW));
+				assert.deepStrictEqual(gitRuns(next.spans), [false]);
+			}).pipe(Effect.scoped, Effect.provide(platform)),
+		);
+
+		it.effect("is forgotten when its root leaves the window, so a root that comes back is not refreshed", () =>
+			Effect.gen(function* () {
+				const { root } = yield* copyMountedSet();
+				const okf = join(root, "okf");
+				const window = yield* makeWindowEngine();
+				yield* window.resolve(root);
+				yield* window.revalidate(okf, "full", NOW);
+				yield* window.session(okf, OkfitConfig.DEFAULTS).requestRefresh();
+				yield* window.remove(root);
+				yield* window.resolve(root);
+				const back = yield* SpanCapture.run(window.revalidate(okf, "full", NOW));
+				assert.deepStrictEqual(gitRuns(back.spans), [false]);
+			}).pipe(Effect.scoped, Effect.provide(platform)),
+		);
+	});
 
 	it.effect("revalidate on the edit tier after change() reports only the changed file", () =>
 		Effect.gen(function* () {

@@ -1,5 +1,4 @@
 import { GlobPattern } from "@effected/glob";
-import { EditDistance } from "@effected/source";
 import { DateTime, Option, Result, Schema } from "effect";
 import { Actor } from "../Actor.js";
 import type { LoadedBundle, LoadedConcept } from "../Bundle.js";
@@ -15,6 +14,13 @@ import { INTEGRITY_KEY } from "../Integrity.js";
 import type { OkfitConfig } from "../OkfitConfig.js";
 import { OkfVersion } from "../OkfVersion.js";
 import { Timestamp } from "../Timestamp.js";
+import {
+	anchorLabel,
+	anchorMessage,
+	danglingMessage,
+	isAnchorChecked,
+	selfAnchorFindings,
+} from "./checks/brokenLinks.js";
 import { frontmatterPathRange } from "./frontmatter.js";
 import { tierOf } from "./tier.js";
 import { isReplaceableNull } from "./yamlPathSpan.js";
@@ -30,8 +36,11 @@ export interface LintContext {
 	readonly severity: (code: LintCode) => DiagnosticSeverity | "off";
 }
 
-/** One function per lint code (D-34). */
-export type LintRule = (context: LintContext) => ReadonlyArray<Diagnostic>;
+/** One function per lint code (D-34); `code` is the one it reports, so a caller can leave it out. */
+export interface LintRule {
+	(context: LintContext): ReadonlyArray<Diagnostic>;
+	readonly code: LintCode;
+}
 
 /** OKF 0.3 §11.2 rule 1: a key holding null, the empty string or the empty list is absent. */
 const present = (raw: Record<string, unknown>, key: string): boolean =>
@@ -46,12 +55,17 @@ const diagnostic = (
 ): Diagnostic => Diagnostic.make({ file, code, severity, message, ...(range === undefined ? {} : { range }) });
 
 /** Resolves the rule's severity once; `[]` when the code is off. */
-const rule =
-	(code: LintCode, body: (context: LintContext, severity: DiagnosticSeverity) => ReadonlyArray<Diagnostic>): LintRule =>
-	(context) => {
-		const severity = context.severity(code);
-		return severity === "off" ? [] : body(context, severity);
-	};
+const rule = (
+	code: LintCode,
+	body: (context: LintContext, severity: DiagnosticSeverity) => ReadonlyArray<Diagnostic>,
+): LintRule =>
+	Object.assign(
+		(context: LintContext) => {
+			const severity = context.severity(code);
+			return severity === "off" ? [] : body(context, severity);
+		},
+		{ code },
+	);
 
 /** One offending value's message, optionally paired with the frontmatter path that names it; a bare string anchors at the frontmatter block (decision 2: absent-key rules have nothing more precise to point at). */
 interface RangedMessage {
@@ -530,42 +544,17 @@ export const footnoteUndefined: LintRule = rule("footnote-undefined", (context, 
 	return out;
 });
 
-/** The closest slug within max(2, ⌊|fragment| / 3⌋) edits, ties to the earliest heading; else undefined. */
-const nearestSlug = (fragment: string, slugs: ReadonlyArray<string>): string | undefined =>
-	EditDistance.suggest(fragment, slugs, { maxDistance: Math.max(2, Math.floor(fragment.length / 3)) })[0];
-
-const candidateHint = (fragment: string, slugs: ReadonlyArray<string>): string => {
-	if (slugs.length === 0) return "it has no headings";
-	const near = nearestSlug(fragment, slugs);
-	if (near !== undefined) return `did you mean "#${near}"?`;
-	const shown = slugs
-		.slice(0, 5)
-		.map((slug) => `#${slug}`)
-		.join(", ");
-	return slugs.length > 5 ? `its headings: ${shown} (+${slugs.length - 5} more)` : `its headings: ${shown}`;
-};
-
-const fragmentOf = (raw: string): string | undefined => {
-	const hash = raw.indexOf("#");
-	if (hash < 0) return undefined;
-	const fragment = raw.slice(hash + 1).split("?")[0] ?? "";
-	try {
-		return decodeURIComponent(fragment);
-	} catch {
-		return fragment;
-	}
-};
-
 export const brokenLinks: LintRule = rule("broken-links", (context, severity) => {
 	const byId = new Map([...context.bundle.concepts.values()].map((concept) => [concept.id as string, concept]));
 	const fileOf = (from: string): string => byId.get(from)?.path ?? from;
-	const dangling = context.graph.dangling().map((link) => {
-		const message = `Link target "${link.data.raw}" does not exist in the bundle`;
-		return diagnostic(fileOf(link.from), "broken-links", severity, message, link.data.position);
-	});
-	// Issue #69: a target file that exists but no longer carries the linked heading.
+	const dangling = context.graph
+		.dangling()
+		.map((link) =>
+			diagnostic(fileOf(link.from), "broken-links", severity, danglingMessage(link.data.raw), link.data.position),
+		);
+	// Issue #69: a target file that exists but no longer carries the linked heading. `headingSlugs` is computed on
+	// each read, so each target's is read once.
 	const slugCache = new Map<string, ReadonlyArray<string>>();
-	const anchors: Array<Diagnostic> = [];
 	const slugsOf = (id: string, target: LoadedConcept): ReadonlyArray<string> => {
 		const cached = slugCache.get(id);
 		if (cached !== undefined) return cached;
@@ -573,40 +562,18 @@ export const brokenLinks: LintRule = rule("broken-links", (context, severity) =>
 		slugCache.set(id, slugs);
 		return slugs;
 	};
-	const check = (
-		file: string,
-		raw: string,
-		targetId: string,
-		target: LoadedConcept,
-		position: DiagnosticRange | undefined,
-		label = "Link target",
-	): void => {
-		const fragment = fragmentOf(raw);
-		if (fragment === undefined || fragment === "") return;
-		const slugs = slugsOf(targetId, target);
-		if (slugs.includes(fragment)) return;
-		const message = `${label} "${raw}" exists but has no heading "#${fragment}"; ${candidateHint(fragment, slugs)}`;
-		anchors.push(diagnostic(file, "broken-links", severity, message, position));
-	};
+	const anchors: Array<Diagnostic> = [];
 	for (const link of context.graph.edges) {
-		const { field } = link.data;
-		// OKF 0.3 6: links and path fields refer to files with the same rules, so a path field's `#fragment` is
-		// checked like a body link's, and only when its target is a concept (6.1).
-		if (link.data.source !== "body" && field === undefined) continue;
-		// A replacement that is the concept itself is `superseded-by-unresolved`'s report; it is not also an anchor miss.
-		if (field === "superseded_by" && link.to === link.from) continue;
 		const target = byId.get(link.to);
-		if (target === undefined) continue;
-		const label = field === undefined ? undefined : field === "sources.resource" ? "sources[].resource" : field;
-		check(fileOf(link.from), link.data.raw, link.to, target, link.data.position, label);
+		if (!isAnchorChecked(link) || target === undefined) continue;
+		const message = anchorMessage(link.data.raw, slugsOf(link.to, target), anchorLabel(link.data.field));
+		if (message !== undefined) {
+			anchors.push(diagnostic(fileOf(link.from), "broken-links", severity, message, link.data.position));
+		}
 	}
-	// A self-anchor (`[x](#heading)`) resolves to `self` and never becomes an edge (D-25), so read it off the document.
 	for (const concept of context.bundle.concepts.values()) {
-		for (const link of concept.document.links) {
-			if (link.url === undefined || !link.url.startsWith("#") || link.node.type === "linkReference") continue;
-			const { start, end } = link.node.position;
-			const position = DiagnosticRange.fromOffset(concept.document.source, start.offset, end.offset - start.offset);
-			check(concept.path, link.url, concept.id as string, concept, position);
+		for (const { message, position } of selfAnchorFindings(concept)) {
+			anchors.push(diagnostic(concept.path, "broken-links", severity, message, position));
 		}
 	}
 	return [...dangling, ...anchors];

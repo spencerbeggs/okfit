@@ -9,14 +9,14 @@ tags:
   - architecture
 generated:
   by: okfit/claude-code
-  at: 2026-12-09T19:44:30Z
+  at: 2026-12-11T06:23:34Z
 x-okfit-integrity:
   generated:
-    body: d6d9364a363c6f00
+    body: 706d338797d8cf0a
   verified:
     by: human:spencer
-    at: 2026-12-09T21:25:36Z
-    content: e8f90417665b2894
+    at: 2026-12-11T05:46:11Z
+    content: 89d9127207690ad0
 verified:
   - by: human:spencer
     at: 2026-12-05T23:43:50Z
@@ -30,6 +30,8 @@ verified:
     at: 2026-12-08T19:45:50Z
   - by: human:spencer
     at: 2026-12-09T21:25:36Z
+  - by: human:spencer
+    at: 2026-12-11T05:46:11Z
 ---
 
 # Engine
@@ -621,7 +623,14 @@ supersedes the CLI-private splice decision.
 
 `src/facts/` (`FactGraph.ts`, `snapshot.ts`, `errors.ts`) is a dependency
 graph of sources and memoized facts with early cutoff, families keyed by a
-string, a run log and a snapshot of the live graph as an Effect `Graph`. It is
+string, source families (keyed sources, each made on first use and released with
+`remove`), a revision for every node, a run log and a snapshot of the live graph
+as an Effect `Graph`. A source's revision moves with each write that changes it;
+a fact's moves only when a compute's result is not equal to the one before it
+under the fact's equality, so a recompute that gives an equal value leaves it,
+which is what lets a check record the revisions it read. Every move takes the next
+number of one counter for the whole graph, so a number is never repeated, not even
+by a member that was released and built afresh. It is
 okfit's own contract over Effect's unstable `effect/reactivity`, internal to
 the package: `src/index.ts` exports nothing from it, and [the engine](#the-engine)
 below is its one user. Computes are synchronous, failures come back as `Result`
@@ -639,10 +648,11 @@ alive until the timer is cleared.
 ## The engine
 
 `src/engine/` (`Engine.ts`, `events.ts`, `run.ts`, `bundleStep.ts`, `setStep.ts`,
-`configFiles.ts`, `folders.ts`, `resolveFolder.ts`, `render.ts`, `same.ts`) is
-an in-memory service over the fact graph. It takes events, applies their
-changes to the graph, runs validation steps and answers queries from committed
-state. Every step runs outside the graph, and its result goes in as a source.
+`documents.ts`, `configFiles.ts`, `folders.ts`, `resolveFolder.ts`, `render.ts`,
+`same.ts`) is an in-memory service over the fact graph. It takes events, applies
+their changes to the graph, runs validation steps and the checks they owe, and
+answers queries from committed state. Every step runs outside the graph, and its
+result goes in as a source.
 
 The package barrel exports the engine's public surface and nothing else from
 `src/engine/`: `makeEngine`, the `Engine` interface, `EngineOptions` and
@@ -655,7 +665,9 @@ has no `snapshot` and its `dispatch` answers an `EngineOutcome` without
 `recomputed`, so no type from `src/facts/` reaches a front end. The internal
 `EngineShape` extends `Engine` with `snapshot` and a `dispatch` that answers
 the `EventOutcome` with `recomputed`, for the engine's own tests; `make`,
-`makeForFolders`, `EngineShape` and `EventOutcome` stay off the barrel. Three
+`makeForFolders`, `EngineShape` and `EventOutcome` stay off the barrel. The engine's
+own tests may also pass `make` and `makeForFolders` a last argument that replaces the
+built-in checks. Three
 front-end paths use the public surface: `okfit validate`, the MCP server's
 `validate_bundle` and the language server, which builds one engine per window
 (`packages/lsp/src/session/window.ts`). The other CLI commands and the other MCP
@@ -703,7 +715,8 @@ carries its own).
 An `EngineEvent` holds the changes, a `now` the caller read once (the engine
 never reads a clock), the tier, and optionally which bundles to validate
 (`touched` by default, `none`, or a list of roots), reference contexts for
-pinned bundles and a migration `target`. The document changes are
+pinned bundles, a migration `target` and `refresh` (a refresh request, see
+[Checks and documents](#checks-and-documents)). The document changes are
 `DocumentOpened`, `DocumentChanged` and `DocumentClosed`; a pin is `BundlePinned`
 or `BundleUnpinned`. The tier is `full` or `edit` and says how much a
 validation runs. It is not the edit lane below, which is the queue an event
@@ -741,7 +754,8 @@ engine does) and
 interrupts only events that validate.
 
 An event on the step queue opens an `Engine.dispatch` span, with `Engine.bundleStep`
-under it for each bundle it validates. In the language server each revalidation
+under it for each bundle it validates and a `Check.run` beside that for each check run
+the event owes. In the language server each revalidation
 and each folder resolution is such an event. A revalidation is a root span; a folder
 resolution that a message causes (a `didOpen`, an `okfit/concepts` request) sits under
 that message's span. A buffer edit (`open`, `change` or
@@ -750,7 +764,7 @@ entry points](../interfaces/telemetry.md).
 
 ### The outcome of an event
 
-`dispatch` answers an `EngineOutcome` (the engine's own tests read an `EventOutcome`, which adds `recomputed`):
+`dispatch` answers an `EngineOutcome` (the engine's own tests read an `EventOutcome`, which adds `recomputed` and `checkRuns`, the check runs the event made: the check's id, the root, the file of a document-scope run, and whether and why a refresh owed it):
 
 | Field | Holds |
 | --- | --- |
@@ -867,10 +881,16 @@ every open buffer stay.
 
 ### Validation
 
-`bundleStep.ts` runs `validate/run.ts#run` over the overlay file system. The
-`edit` tier skips the git tier of the provenance lint and the
-untracked-resource lint; the comparison of the recorded body digest still runs,
-so `generated-at-drift` is still reported. The `full` tier runs both, the
+`bundleStep.ts` runs `validate/run.ts#run` over the overlay file system, on the
+bundle the engine's documents give it (`readBundle`, see [Checks and
+documents](#checks-and-documents)) rather than a `Bundle.load` of its own. The codes the
+engine runs as registered checks (`broken-links` and `generated-at-drift`) are
+left out of that coarse run (`RunOptions.moved`) and added from the checks' results. The
+`edit` tier skips the git tier of the provenance lint, which is the opaque
+`generated-at-drift-git` check that an `edit` event never runs, and the
+untracked-resource lint; the comparison of the recorded body digest is the memoized
+`generated-at-drift-body` check and still runs, so `generated-at-drift` is still
+reported. The `full` tier runs both, the
 untracked-resource lint only when the engine was built with `untracked`. The
 step adds the session-style migration findings when the bundle's
 `migrationTarget` is set and the bundle reads as older.
@@ -913,6 +933,81 @@ bundle, is a failure. A refusal clears the bundle's result, so `bundle`,
 `graph`, `signals` and `result` answer `None`, `bundleDiagnostics` and
 `diagnosticsFor` answer nothing for it, and its next validation reports every
 file as changed. The language server publishes the finding on the bundle's root `index.md`.
+
+### Checks and documents
+
+`documents.ts` holds each bundle's documents in the graph. The walk (every
+walked file, Markdown or not, and the walk's own findings: `walk-unreadable`,
+`symlink-escape`) is the source `walk[root]`. Each Markdown file's text, or the
+finding of a refused read (`read-changed`, `symlink-escape`), is a member of the
+`text` source family, keyed by the root and the file. A parse is one fact per
+file (`parsed`, `Bundle.parseFile`) that also reads `rootFallback[root]`, the
+root index's declared reading, so an `okf_version` edited in a buffer re-reads
+every concept's computation as a fresh `Bundle.load` would. The bundle a step
+validates is the `bundle[root]` fact, `Bundle.assemble` over the walk and the
+parses, and `linkTargets[root]` is `Graph.linkTargets` over it, equal under
+`LinkTargets.equals` when no link could resolve or anchor differently. A `full`
+step reads the whole bundle through the overlay (`Bundle.read`, whose span sits
+under `Engine.bundleStep`) and commits it; an `edit` step re-reads only the files
+touched since the root was last read (`Bundle.readFile`, no span), and reads the
+whole bundle when it has nothing to go on. A file whose read refuses drops out of
+the bundle with its finding where `Bundle.load` puts it, and the next good read
+brings it back. A deleted document releases its text, its parse and its stored
+check results.
+
+The contract a check is written against is in
+[Core](core.md#the-check-contract-and-the-split-loader); the choices behind it
+are in [A check is declared in core as data with an Effect run, and the engine
+reruns it by what it read](../decisions/engine-check-contract.md). `src/checks/`
+runs it:
+
+- `registry.ts` lists the built-in checks: core's `broken-links` (memoized, per
+  document, over the document and the link targets) and profiles'
+  `generated-at-drift-body` (memoized, per document) and `generated-at-drift-git`
+  (opaque, per bundle). It also holds the producer order, the codes in the order
+  the coarse step reported them, which keeps the merged report, and so the
+  stored parity reports, as they were.
+- `runner.ts` decides what is due after a step's bundle is read. A check is owed
+  a run for a scope key (each document, or the root) that has no result, whose
+  read facts' revisions moved, or whose codes' severities moved; a check whose
+  every code is `off` is not run and its results are dropped, and the results of
+  a document that is gone or holds no parse are pruned. An opaque check is never
+  owed on an `edit` event and keeps its last result through it. On a `full` event
+  it is owed when `EngineEvent.refresh` asks, when its reads moved or it has no
+  result, and then by its refresh policy: `maxAge` against the result's age at the
+  event's `now`; a `check` function asked on every `full` event with the facts it
+  lists and the age; no policy at all means every `full` event. The answer's
+  reason is stored with the result. A result stamped after the event's `now`
+  (the clock moved back) is owed without asking the policy, and a policy that
+  throws reruns the check and adds one diagnostic naming the failure; the result
+  that carries it is owed again on the next `full` event, whatever the policy then
+  answers.
+- A run is an Effect under a `Check.run` span (id, scope and refresh only, never
+  a path), served from the engine's services and the overlay file system, and
+  under the trust of the repository the bundle sits in. A run that fails, by a
+  typed failure or a defect, stores one diagnostic naming the check, so the other
+  checks still report; it sits under the first of the check's codes that is not
+  `off`, at that code's configured severity. The cause is logged as a warning and
+  ends the `Check.run` span as a failure or a defect, so a bug in a check shows in
+  a trace. A typed git failure in the git check is such a diagnostic. A diagnostic
+  of a code the check did not declare is dropped and replaced by one such
+  diagnostic. A refusal of the repository's git config is no finding: it fails the
+  bundle or refuses the declared checkout.
+- Each result is stored in one commit as a member of the `result` source family
+  (key: the check id, the root and the file), and the step's report is built
+  from them in the same synchronous run; the step is published after that, which
+  is an interruption point, so an interrupted event can leave results one step
+  ahead of what was published, and the next event publishes them. On an `edit`
+  event an opaque check's kept result withholds the diagnostics of any file whose
+  parse moved since the result was made (their ranges were read from older text),
+  and the next `full` run of the check brings them back. Results live in memory
+  for the engine's lifetime: the language server's window keeps them, while the
+  MCP server builds an engine per call and the CLI starts empty each run, so
+  neither holds a result, and there is no CLI `--refresh` flag until results
+  persist. The language server asks for a refresh with `okfit.lsp.refresh` and the
+  MCP `validate_bundle` with `refresh: true`; either runs every opaque check again
+  for that one event, so the MCP flag only marks the run. A newer language-server
+  event does not interrupt a check that is already running.
 
 ### A step failure is a value
 

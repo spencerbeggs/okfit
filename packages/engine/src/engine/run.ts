@@ -90,7 +90,13 @@ export const runEntries = (
 	engine: Engine,
 	folder: string,
 	entries: ReadonlyArray<BundleEntry>,
-	options: { readonly now: DateTime.Utc; readonly tier: RevalidateTier; readonly target?: string },
+	options: {
+		readonly now: DateTime.Utc;
+		readonly tier: RevalidateTier;
+		readonly target?: string;
+		/** A refresh request for the event: every opaque check runs. @internal */
+		readonly refresh?: boolean;
+	},
 ): Effect.Effect<SetRunResult, RevalidateError> =>
 	Effect.gen(function* () {
 		const outcome = yield* engine.dispatch({
@@ -100,6 +106,7 @@ export const runEntries = (
 			validate: entries.flatMap((entry) => (entry.state === "present" ? [entry.root] : [])),
 			// exactOptionalPropertyTypes: omit the key rather than set it to undefined.
 			...(options.target === undefined ? {} : { target: options.target }),
+			...(options.refresh === true ? { refresh: true } : {}),
 		});
 		for (const one of outcome.bundles.values()) if (one._tag === "Failed") return yield* Effect.fail(one.error);
 		const run = Option.getOrUndefined(yield* engine.setRun(folder, entries));

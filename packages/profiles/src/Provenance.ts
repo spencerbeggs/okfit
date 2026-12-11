@@ -1,6 +1,6 @@
 import type { Git, GitCommandError, UnknownRefError } from "@effected/git";
-import type { LoadedBundle } from "@okfit/core";
-import { Diagnostic, DiagnosticRange, INTEGRITY_KEY, OkfitConfig, Timestamp } from "@okfit/core";
+import type { DiagnosticSeverity, LoadedBundle, LoadedConcept } from "@okfit/core";
+import { Check, Diagnostic, DiagnosticRange, Facts, INTEGRITY_KEY, OkfitConfig, Timestamp } from "@okfit/core";
 import type { FileSystem, PlatformError } from "effect";
 import { DateTime, Effect, Path, Schema } from "effect";
 import type { Digest } from "effect/crypto";
@@ -10,6 +10,86 @@ import type { GitHistory, GitHistoryError } from "./GitHistory.js";
 import type { RepositoryConfigRefusedError } from "./RepositoryGit.js";
 
 const encodeAt = Schema.encodeSync(Timestamp);
+
+/** The severity a check's finding carries before the runner re-severities it by code. */
+const DEFAULT_SEVERITY: DiagnosticSeverity = "warning";
+
+const drift = (
+	file: string,
+	message: string,
+	range: DiagnosticRange | undefined,
+	severity: DiagnosticSeverity,
+): Diagnostic =>
+	Diagnostic.make({
+		file,
+		code: "generated-at-drift",
+		severity,
+		message,
+		...(range === undefined ? {} : { range }),
+	});
+
+/**
+ * Tier 1 for one concept: a recorded body digest against the current body, never git. `undefined` when the concept
+ * records none, or when the digest still matches.
+ */
+const bodyFinding = (
+	concept: LoadedConcept,
+	severity: DiagnosticSeverity,
+): Effect.Effect<Diagnostic | undefined, never, Digest.Digest> =>
+	Effect.gen(function* () {
+		const generated = concept.frontmatter.generated;
+		if (generated === undefined) return undefined;
+		const recordedDigest = Derivation.recordedBody(concept);
+		if (recordedDigest === undefined) return undefined;
+		const currentDigest = yield* Derivation.bodyDigest(concept.document.source);
+		if (currentDigest === recordedDigest) return undefined;
+		// Name the field the recorded value came from: a legacy concept reads its own spelling.
+		const legacy = generated.body_sha256;
+		const recordedAs =
+			concept.frontmatter.integrity?.generated?.body === undefined && legacy !== undefined
+				? `generated.body_sha256 is ${legacy}`
+				: `${INTEGRITY_KEY}.generated.body is ${recordedDigest}`;
+		return drift(
+			concept.path,
+			`the body has changed since generated.at was last stamped: ${recordedAs}, the current body hashes to ${currentDigest}`,
+			DiagnosticRange.forFrontmatterPath(concept.document, ["generated", "at"]),
+			severity,
+		);
+	});
+
+/**
+ * Tier 2 for a bundle: for every concept with `generated` and no recorded digest, the git-derived date comparison. The
+ * first `NotARepositoryError` ends the walk with `[]`: a bundle outside git has nothing to derive for any concept
+ * still on this tier (S-8). Tier 1 is not touched by it.
+ */
+const gitFindings = (bundle: LoadedBundle, severity: DiagnosticSeverity) =>
+	Effect.gen(function* () {
+		const path = yield* Path.Path;
+		const diagnostics: Array<Diagnostic> = [];
+		for (const [, concept] of bundle.concepts) {
+			if (concept.frontmatter.generated === undefined) continue;
+			if (Derivation.recordedBody(concept) !== undefined) continue;
+			const file = path.join(bundle.root, concept.path);
+			const derived = yield* Derivation.generatedAt({ file }).pipe(
+				Effect.catchTag("NotARepositoryError", () => Effect.succeed(undefined)),
+			);
+			if (derived === undefined) return [];
+			if (derived._tag === "uncommitted") continue;
+			const recorded = concept.frontmatter.generated.at;
+			if (recorded !== undefined && DateTime.Equivalence(recorded, derived.at)) continue;
+			diagnostics.push(
+				drift(
+					concept.path,
+					`generated.at is ${
+						recorded === undefined ? "missing" : encodeAt(recorded)
+					}; the last body change was ${encodeAt(derived.at)} (${derived.sha.slice(0, 7)})`,
+					DiagnosticRange.forFrontmatterPath(concept.document, ["generated", "at"]),
+					severity,
+				),
+			);
+		}
+		return diagnostics as ReadonlyArray<Diagnostic>;
+	});
 
 /**
  * A profiles-owned lint over committed provenance (S-8). NOT a `Profile`
@@ -34,10 +114,13 @@ const encodeAt = Schema.encodeSync(Timestamp);
  * since the digest was introduced. The drift message names the field the
  * recorded value came from, so a legacy concept reads `generated.body_sha256`.
  *
- * The tier-2 fallback returns `[]` the moment a `NotARepositoryError`
+ * The tier-2 walk returns no tier-2 findings the moment a `NotARepositoryError`
  * surfaces: a bundle outside git has nothing to derive for any concept still
  * on tier 2, so the first occurrence short-circuits the whole walk, not just
- * the concept that triggered it (S-8). Ranges at the `generated.at` value
+ * the concept that triggered it (S-8). Tier-1 findings are never lost to it:
+ * `lint` is `bodyCheck`'s findings for every concept followed by `gitCheck`'s,
+ * so in a bundle outside git the tier-1 findings are still reported (before this
+ * split, the short circuit returned `[]` and threw them away). Ranges at the `generated.at` value
  * (phase 4 decision 2) via `DiagnosticRange.forFrontmatterPath`; omitted
  * (`Diagnostic.range` is `Schema.optionalKey`) when the concept's document has
  * no frontmatter block at all.
@@ -60,10 +143,55 @@ const encodeAt = Schema.encodeSync(Timestamp);
  * Defaults to `false`, so every existing caller keeps its current
  * behavior unchanged.
  *
+ * The two tiers are also registered as checks of the engine, `Provenance.bodyCheck` (memoized, one
+ * document) and `Provenance.gitCheck` (opaque, the whole bundle); `lint` runs the same two for the callers that
+ * do not go through the engine.
+ *
  * @public
  */
 export class Provenance {
 	private constructor() {}
+
+	/**
+	 * Tier 1 as a check: one document with a recorded body digest, against its current body. Memoized, so a keystroke
+	 * reruns it for the edited document only; it needs `Digest` and touches no git.
+	 *
+	 * @internal
+	 */
+	static readonly bodyCheck = Check.make({
+		id: "generated-at-drift-body",
+		codes: ["generated-at-drift"],
+		source: "profile",
+		scope: "document",
+		status: "implemented",
+		kind: "memoized",
+		reads: { document: Facts.Document },
+		run: ({ values: { document } }) =>
+			Effect.gen(function* () {
+				const concept = document.concept;
+				if (concept === undefined) return [];
+				const found = yield* bodyFinding(concept, DEFAULT_SEVERITY);
+				return found === undefined ? [] : [found];
+			}),
+	});
+
+	/**
+	 * Tier 2 as a check: every concept with `generated` and no recorded digest, against its git history. Opaque (it
+	 * reads git), with no refresh policy, so it runs on every full event and keeps its last result through a keystroke. The
+	 * first `NotARepositoryError` ends it with `[]`.
+	 *
+	 * @internal
+	 */
+	static readonly gitCheck = Check.make({
+		id: "generated-at-drift-git",
+		codes: ["generated-at-drift"],
+		source: "profile",
+		scope: "bundle",
+		status: "implemented",
+		kind: "opaque",
+		reads: { bundle: Facts.Bundle },
+		run: ({ values: { bundle } }) => gitFindings(bundle, DEFAULT_SEVERITY),
+	});
 
 	static readonly lint: (
 		bundle: LoadedBundle,
@@ -87,66 +215,12 @@ export class Provenance {
 		// `severity` below is never "off" and needs no cast.
 		const severity = OkfitConfig.severityFor(config, "generated-at-drift");
 		if (severity === "off") return [];
-		const skipGitTier = options?.skipGitTier === true;
-		const path = yield* Path.Path;
-		const diagnostics: Array<Diagnostic> = [];
-		/** Pushes a `generated-at-drift` diagnostic, ranged at `generated.at`'s own value when found. */
-		const pushDrift = (file: string, message: string, range: DiagnosticRange | undefined): void => {
-			diagnostics.push(
-				Diagnostic.make({
-					file,
-					code: "generated-at-drift",
-					severity,
-					message,
-					...(range === undefined ? {} : { range }),
-				}),
-			);
-		};
+		const tierOne: Array<Diagnostic> = [];
 		for (const [, concept] of bundle.concepts) {
-			if (concept.frontmatter.generated === undefined) continue;
-			const recordedDigest = Derivation.recordedBody(concept);
-
-			// Tier 1: a digest was stamped -- compare it to the CURRENT body, never git. No
-			// `derived.at`/date reasoning enters this branch at all.
-			if (recordedDigest !== undefined) {
-				const currentDigest = yield* Derivation.bodyDigest(concept.document.source);
-				if (currentDigest === recordedDigest) continue;
-				// Name the field the recorded value came from: a legacy concept reads its own spelling.
-				const legacy = concept.frontmatter.generated.body_sha256;
-				const recordedAs =
-					concept.frontmatter.integrity?.generated?.body === undefined && legacy !== undefined
-						? `generated.body_sha256 is ${legacy}`
-						: `${INTEGRITY_KEY}.generated.body is ${recordedDigest}`;
-				pushDrift(
-					concept.path,
-					`the body has changed since generated.at was last stamped: ${recordedAs}, the current body hashes to ${currentDigest}`,
-					DiagnosticRange.forFrontmatterPath(concept.document, ["generated", "at"]),
-				);
-				continue;
-			}
-
-			// Tier 2: no digest recorded (an un-migrated concept) -- the original git-derived
-			// date comparison, skipped entirely (no git call) when `skipGitTier` is set.
-			if (skipGitTier) continue;
-			const file = path.join(bundle.root, concept.path);
-			const derived = yield* Derivation.generatedAt({ file }).pipe(
-				Effect.catchTag("NotARepositoryError", () => Effect.succeed(undefined)),
-			);
-			// S-8: a bundle outside git has nothing to derive for any tier-2 concept -- the
-			// first NotARepositoryError short-circuits the whole function.
-			if (derived === undefined) return [];
-			if (derived._tag === "uncommitted") continue;
-			const recorded = concept.frontmatter.generated.at;
-			const matches = recorded !== undefined && DateTime.Equivalence(recorded, derived.at);
-			if (matches) continue;
-			pushDrift(
-				concept.path,
-				`generated.at is ${
-					recorded === undefined ? "missing" : encodeAt(recorded)
-				}; the last body change was ${encodeAt(derived.at)} (${derived.sha.slice(0, 7)})`,
-				DiagnosticRange.forFrontmatterPath(concept.document, ["generated", "at"]),
-			);
+			const found = yield* bodyFinding(concept, severity);
+			if (found !== undefined) tierOne.push(found);
 		}
-		return diagnostics;
+		if (options?.skipGitTier === true) return tierOne;
+		return [...tierOne, ...(yield* gitFindings(bundle, severity))];
 	});
 }

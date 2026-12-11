@@ -141,6 +141,51 @@ describe("FactGraph.removeSource", () => {
 		g.dispose();
 	});
 
+	it("a member that left its family is no reader to wait for: its source can be removed at once", async () => {
+		const { g, text, title } = setup();
+		const both = g.family("both", (key) => {
+			const inner = title.get(key);
+			return (read) => `${read(inner)}/${read(text("b"))}`;
+		});
+		ok(g.get(both.get("a")));
+		// Control: while the member is in its family the source is refused (the test above), and it still is.
+		assert.strictEqual(
+			usageReason(() => g.removeSource(text("a"))),
+			"source-in-use",
+		);
+		assert.strictEqual(both.remove("a"), true);
+		// No scheduler turn in between: the registry still holds the member's node, reading both sources.
+		g.removeSource(text("a"));
+		await macrotask();
+		assert.deepStrictEqual(labels(g), ["text:b"]);
+		assert.deepStrictEqual(both.keys(), []);
+		assert.deepStrictEqual(title.keys(), []);
+		g.dispose();
+	});
+
+	it("a live fact that reads a member that left its family still keeps the source in use", async () => {
+		const { g, text, title } = setup();
+		const both = g.family("both", (key) => {
+			const inner = title.get(key);
+			return (read) => `${read(inner)}/${read(text("b"))}`;
+		});
+		const dropped = both.get("a");
+		// A plain fact keeps reading the member after it left its family: nothing could invalidate it once the source went.
+		const live = g.fact("live", (read) => read(dropped));
+		assert.strictEqual(ok(g.get(live)), "TITLE A/title b");
+		assert.strictEqual(both.remove("a"), true);
+		assert.strictEqual(
+			usageReason(() => g.removeSource(text("a"))),
+			"source-in-use",
+		);
+		await macrotask();
+		// Nothing was removed: the source still reads and commits, and the live fact follows it.
+		assert.strictEqual(g.current(text("a")), "title a");
+		g.commit([FactGraph.set(text("a"), "again")]);
+		assert.strictEqual(ok(g.get(live)), "AGAIN/title b");
+		g.dispose();
+	});
+
 	it("a plain fact that reads the source is refused: only a family member can be released", async () => {
 		const { g, text } = setup();
 		const plain = g.fact("plain", (read) => read(text("a")));

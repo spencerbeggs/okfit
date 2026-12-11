@@ -110,7 +110,8 @@ src/
                                 runEntries and the event and state types) is in the barrel, the rest is internal (see
                                 `okf/modules/engine.md#the-engine`)
     Engine.ts               -- makeEngine (public; `makeForFolders` under its public name), Engine, EngineOptions,
-                                EngineFolderServices (public); make (internal, pins only: the engine's own tests build it), makeForFolders, EngineShape (internal: Engine plus `snapshot`
+                                EngineFolderServices (public); make (internal, pins only: the engine's own tests build it), makeForFolders
+                                (both take a last `EngineExtra { checks? }` that replaces `BUILTIN_CHECKS`; only tests pass it), EngineShape (internal: Engine plus `snapshot`
                                 and a `dispatch` that answers `recomputed`): events in, two lanes (the edit lane and the step
                                 queue, one apply turn for both), queries from committed state. Both capture the building fiber's
                                 services without its `Tracer.ParentSpan` (`capturedServices`), so a step's spans sit under the
@@ -123,6 +124,13 @@ src/
     bundleStep.ts           -- bundleStep, StepResult: one bundle's validation over the overlay file system
     setStep.ts              -- makeSetSteps: the set step (once per folder per event), reference contexts,
                                 refused checkouts, setRun
+    documents.ts            -- makeDocuments, makeDocumentReads (internal): each bundle's walk and each Markdown file's text are
+                                sources (`walk[root]`, `text[root\0file]`), each parse is a fact (`parsed`, which also reads
+                                `rootFallback[root]`, the root index's declared version), the bundle a step validates is the
+                                `bundle[root]` fact assembled from them, and `linkTargets[root]` projects it. A `full` step
+                                reads the whole bundle (`Bundle.read`); an `edit` step re-reads only the files touched since the
+                                root was last read (`Bundle.readFile`) and reads the whole bundle when it has nothing to go on.
+                                Reads go through the overlay file system
     configFiles.ts          -- makeConfigFiles, stagedActions: the commit rule over config files (accepted or rejected whole).
                                 `stage` reads a file and records nothing; the ConfigActions its Fate yields are applied in the
                                 apply turn. Staged, Fate, ConfigAction, Rejection, SourceState, ConfigDelta
@@ -131,8 +139,36 @@ src/
                                 that records nothing until the resolution's outcome is known
     render.ts               -- renderDiagnostics, rejectionDiagnostics (a rejection's text is untrusted)
     same.ts                 -- sameOption, identical: the equality a source uses
+  checks/                   -- the check runner over the fact graph (internal):
+                                registry.ts (BUILTIN_CHECKS: core's `broken-links` and profiles' two `generated-at-drift`
+                                checks, `Provenance.bodyCheck` and `Provenance.gitCheck`; PRODUCER_ORDER: the codes in the
+                                coarse step's report order; placeByProducer: puts a check's findings in the coarse lint where
+                                the step had them),
+                                runner.ts (makeRunner: `due` the runs a check owes a root, `run` them, `diagnosticsOf`,
+                                `prune` and `release`):
+                                - owed: a check whose read facts' revisions, or whose codes' `severity[<root>\0<code>]`
+                                  facts, moved, or with no stored result; a check whose codes are all `off` is not run
+                                - an opaque check never runs on an `edit` event; on a `full` one it runs when
+                                  `EngineEvent.refresh` asks, its reads moved, it has no result, or its `refresh` policy
+                                  answers refresh (`maxAge`: age at the event's `now` >= it; `check`: asked on every `full`
+                                  event over the facts it lists; no policy: every `full` event)
+                                - a result stamped after the event's `now` is owed without asking the policy; a `check`
+                                  that throws reruns the check and adds one diagnostic naming the failure, and the result
+                                  that carries it is owed again on the next `full` event
+                                - the answer's reason is stored on the result; each run opens a `Check.run` span, ids and
+                                  roles only
+                                - results go in the `result[<id>\0<root>\0<file>]` source family; a failed run (a typed
+                                  failure or a defect) is one diagnostic naming the check, under the first code that is not
+                                  `off` at its configured severity, its cause logged and its span ended as a failure or a
+                                  defect; a diagnostic of an undeclared code is dropped for one such diagnostic; on an `edit`
+                                  event an opaque result withholds the diagnostics of a file whose parse moved since it ran
+                                The engine runs it after each step and merges the diagnostics into the published
+                                `RunResult.report.lint`; `RunOptions.moved` leaves the codes it runs out of the coarse step
   facts/                    -- the fact graph (FactGraph.ts, snapshot.ts, errors.ts): internal, not in the barrel; the only
-                                code that may import `effect/reactivity`; see `okf/decisions/fact-graph-on-effect-reactivity.md`
+                                code that may import `effect/reactivity`; sources, facts, families and source families
+                                (keyed sources, `remove` releases a member), a revision for every node (a fact's moves only
+                                when its value changes; every revision is drawn from one counter for the graph, so a number is
+                                never repeated across a member's lifetimes); see `okf/decisions/fact-graph-on-effect-reactivity.md`
   external/
     ExternalReferences.ts    -- ReferenceState, ReferenceCheck, ExternalReferences.layerNoop
                                  (phase 7 adds layerHttp)

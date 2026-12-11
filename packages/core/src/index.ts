@@ -12,7 +12,7 @@ export {
 	ComputationExecutor,
 	ComputationParameter,
 } from "./AttestedComputation.js";
-export type { BundleLoadError, BundleLoadOptions } from "./Bundle.js";
+export type { BundleLoadError, BundleLoadOptions, BundleRead, BundleReadEntry, ParsedFile } from "./Bundle.js";
 export {
 	Bundle,
 	BundleDepthExceededError,
@@ -21,10 +21,23 @@ export {
 	LoadedBundle,
 	LoadedConcept,
 } from "./Bundle.js";
+export type {
+	AnyCheck,
+	CheckDeclaration,
+	CheckInput,
+	CheckReads,
+	CheckScope,
+	CheckStatus,
+	ReadValues,
+	RefreshAnswer,
+	RefreshPolicy,
+} from "./Check.js";
+export { Check } from "./Check.js";
 export type { EntryFamily } from "./Concept.js";
 export { ATTESTED_COMPUTATION_TYPE, Concept, EntryPaths } from "./Concept.js";
 export { ConceptId } from "./ConceptId.js";
 export { ConfinementError, changedWhileRead, readConfinedBytes, readConfinedString } from "./ConfinedRead.js";
+export { CoreChecks } from "./CoreChecks.js";
 export type { LogEntry, MalformedStaleAfter, RenderIndexOptions, StaleConcept } from "./Derive.js";
 export { Derive, Staleness, TrustTier } from "./Derive.js";
 export {
@@ -35,6 +48,8 @@ export {
 	DiagnosticSeverity,
 	LintCode,
 } from "./Diagnostic.js";
+export type { FactKey } from "./Facts.js";
+export { Facts } from "./Facts.js";
 export { Generated } from "./Generated.js";
 export {
 	GENERATED_AT_TOLERANCE,
@@ -42,8 +57,16 @@ export {
 	generatedAtIsFuture,
 	verificationBlockingRestamp,
 } from "./GeneratedAtFuture.js";
-export type { FallbackRule, GraphEdge, GraphLink, GraphNode, LinkResolution, PathField } from "./Graph.js";
-export { Graph, GraphNodeKind, LinkGraph } from "./Graph.js";
+export type {
+	DocumentLink,
+	FallbackRule,
+	GraphEdge,
+	GraphLink,
+	GraphNode,
+	LinkResolution,
+	PathField,
+} from "./Graph.js";
+export { Graph, GraphNodeKind, LinkGraph, LinkTargets } from "./Graph.js";
 export { IndexDocument, IndexEntry, IndexSection } from "./IndexDocument.js";
 export {
 	Digest,

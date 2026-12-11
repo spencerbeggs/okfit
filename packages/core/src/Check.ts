@@ -1,0 +1,178 @@
+import type { DateTime, Duration, Effect } from "effect";
+import { Schema } from "effect";
+import type { Digest } from "effect/crypto";
+import type { Diagnostic } from "./Diagnostic.js";
+import { DiagnosticCode } from "./Diagnostic.js";
+import type { FactKey } from "./Facts.js";
+
+/**
+ * How much a check looks at in one run: one document, one bundle, or a whole bundle set.
+ *
+ * @public
+ */
+export type CheckScope = "document" | "bundle" | "set";
+
+/**
+ * Whether a check runs today: `planned` answers "not implemented" and never runs; `unavailable` is one a
+ * front end switched off.
+ *
+ * @public
+ */
+export type CheckStatus = "implemented" | "planned" | "unavailable";
+
+/**
+ * The facts a check reads, by the name its `run` receives them under.
+ *
+ * @public
+ */
+export type CheckReads = Readonly<Record<string, FactKey<unknown>>>;
+
+/**
+ * The values of `T`'s facts, by the same names.
+ *
+ * @public
+ */
+export type ReadValues<T extends CheckReads> = {
+	readonly [K in keyof T]: T[K] extends FactKey<infer A> ? A : never;
+};
+
+/**
+ * What a check's `run` receives. `file` is the bundle-relative path of the document a document-scope check
+ * runs for, and `undefined` for any other scope.
+ *
+ * @public
+ */
+export interface CheckInput<T extends CheckReads> {
+	readonly root: string;
+	readonly file: string | undefined;
+	readonly values: ReadValues<T>;
+	readonly now: DateTime.Utc;
+}
+
+/**
+ * A refresh policy's answer with its reason, for `okfit context` to show.
+ *
+ * @public
+ */
+export type RefreshAnswer =
+	| { readonly _tag: "Refresh"; readonly reason: string }
+	| { readonly _tag: "Reuse"; readonly reason: string };
+
+/**
+ * When an opaque check's stored result needs to run again: after `maxAge`, or when `check` (synchronous and
+ * pure, over the facts it lists, the result's `age` and `now`) says so. A result made after `now` (the clock moved
+ * back) has no age: it is due whatever the policy says, and `check` is not asked. A `check` that throws is treated as
+ * answering refresh: the check runs, and its result carries an error diagnostic naming the failure.
+ *
+ * @public
+ */
+export type RefreshPolicy =
+	| { readonly maxAge: Duration.Duration }
+	| {
+			readonly reads: CheckReads;
+			readonly check: (input: {
+				readonly age: Duration.Duration;
+				readonly now: DateTime.Utc;
+				readonly values: ReadValues<CheckReads>;
+			}) => boolean | RefreshAnswer;
+	  };
+
+/**
+ * What a check declares before it says how it runs: the shape `Check.make` takes (plus `kind` and
+ * `refresh`) and `Check` extends. Scope rule on `reads`: a document-scope check may read a fact of any
+ * scope; a bundle- or set-scope check may read bundle- and set-scope facts but never a document-scope one.
+ *
+ * @public
+ */
+export interface CheckDeclaration<T extends CheckReads, R> {
+	readonly id: string;
+	/** The codes it may emit; severity is per code. */
+	readonly codes: ReadonlyArray<string>;
+	readonly source: "core.lint" | "core.conformance" | "profile";
+	readonly scope: CheckScope;
+	readonly status: CheckStatus;
+	readonly reads: T;
+	// A method, not a property: its parameter is then bivariant, so a `Check<{ ... }, R>` is an `AnyCheck`.
+	run(input: CheckInput<T>): Effect.Effect<ReadonlyArray<Diagnostic>, unknown, R>;
+}
+
+/**
+ * One check: the diagnostics it may emit, the facts it reads and how it runs. `memoized` runs again only when a
+ * fact it read changed; `opaque` reads what the engine cannot see (`FileSystem`, `Git`) and follows `refresh`. The
+ * kind is declared: `Check.make` types a memoized check's requirements down to the services the facts stand for (today
+ * `Digest`), so a memoized check cannot require `FileSystem` or `Git`. A memoized check must not read `CheckInput.now`:
+ * the engine hands it the clock of the event, which is no recorded read, so its result would be reused with a stale
+ * clock until the clock is a fact.
+ *
+ * @public
+ */
+export interface Check<T extends CheckReads, R> extends CheckDeclaration<T, R> {
+	readonly kind: "memoized" | "opaque";
+	/** Opaque checks only. */
+	readonly refresh?: RefreshPolicy;
+}
+
+/**
+ * A check of any reads and requirements, for registries.
+ *
+ * @public
+ */
+// biome-ignore lint/suspicious/noExplicitAny: a registry holds checks of every requirement type
+export type AnyCheck = Check<CheckReads, any>;
+
+const isCode = Schema.is(DiagnosticCode);
+
+const assertValid = (
+	spec: CheckDeclaration<CheckReads, unknown> & { readonly kind: string; readonly refresh?: unknown },
+) => {
+	if (spec.codes.length === 0) throw new Error(`Check "${spec.id}" must declare at least one code`);
+	for (const code of spec.codes) {
+		// `Diagnostic.code` is a closed union: a namespaced code could be declared and never emitted (#598).
+		if (!isCode(code)) {
+			throw new Error(
+				`Check "${spec.id}" declares code "${code}", which is not a core code (namespaced codes cannot be emitted until Diagnostic.code admits them, #598)`,
+			);
+		}
+	}
+	if (spec.kind === "memoized" && spec.refresh !== undefined) {
+		throw new Error(`Check "${spec.id}" is memoized and cannot declare refresh`);
+	}
+	for (const [name, key] of Object.entries(spec.reads)) {
+		if (key.scope === "document" && spec.scope !== "document") {
+			throw new Error(
+				`Check "${spec.id}" has scope "${spec.scope}" and cannot read "${name}" (${key.name}), a ${key.scope}-scope fact`,
+			);
+		}
+	}
+};
+
+/** @public */
+export const Check = {
+	/**
+	 * Declares a check. Throws (a programming error) when `codes` is empty, a code is not a core `LintCode` or
+	 * `ConformanceCode` (a namespaced code cannot be emitted until `Diagnostic.code` admits one, #598), a memoized
+	 * check declares `refresh`, or a bundle- or set-scope check reads a document-scope fact (a document-scope check
+	 * may read a fact of any scope, and a set-scope check may read bundle- and set-scope facts). A memoized check's
+	 * requirements are limited to the engine services core can name (today `Digest.Digest`) at the type level.
+	 */
+	make: ((
+		spec: CheckDeclaration<CheckReads, unknown> & {
+			readonly kind: "memoized" | "opaque";
+			readonly refresh?: RefreshPolicy;
+		},
+	) => {
+		assertValid(spec);
+		return spec;
+	}) as {
+		<T extends CheckReads, R extends Digest.Digest>(
+			spec: CheckDeclaration<T, R> & { readonly kind: "memoized"; readonly refresh?: never },
+		): Check<T, R>;
+		<T extends CheckReads, R>(
+			spec: CheckDeclaration<T, R> & { readonly kind: "opaque"; readonly refresh?: RefreshPolicy },
+		): Check<T, R>;
+	},
+	/** A refresh policy's answer: run the check again. */
+	refresh: (reason: string): RefreshAnswer => ({ _tag: "Refresh", reason }),
+	/** A refresh policy's answer: keep the stored result. */
+	reuse: (reason: string): RefreshAnswer => ({ _tag: "Reuse", reason }),
+};

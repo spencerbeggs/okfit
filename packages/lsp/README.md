@@ -117,6 +117,10 @@ client from starting.
   when the argument is omitted, and answers `{ roots: [rootUri, ...] }` with
   the root URIs it revalidated -- `{ roots: [] }` for a root no live session
   resolves to.
+- **`okfit.lsp.refresh`** -- the same arguments and answer as
+  `okfit.lsp.revalidate`, and the same full revalidate, with a refresh request:
+  every check that reads outside the bundle (git history, for one) runs again,
+  whatever its refresh policy says, for that revalidate only.
 
 Both edit commands, and the code actions, compute their edit against the
 document's current editor text (or the file on disk when it is not open).

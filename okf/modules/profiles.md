@@ -9,10 +9,10 @@ tags:
   - architecture
 generated:
   by: okfit/claude-code
-  at: 2026-12-02T02:36:27Z
+  at: 2026-12-11T06:23:34Z
 x-okfit-integrity:
   generated:
-    body: f46211968f89f6ed
+    body: 3ce3faed6253fdbf
 ---
 
 # Profiles
@@ -83,6 +83,23 @@ its current source, no git call at all; a concept without one falls back to
 comparing its stamped `generated.at` against what the same git walk
 `Derivation.generatedAt` would compute today. See [Every okfit digest lives
 in one integrity family](../decisions/integrity-family.md).
+
+The two tiers are also two checks the engine registers, so it reruns each by what it
+reads ([A check is declared in core as data with an Effect run, and the engine reruns
+it by what it read](../decisions/engine-check-contract.md)). `Provenance.bodyCheck`
+(`generated-at-drift-body`, `@internal`) is tier 1: memoized, per document, reading
+`Facts.Document` and needing only `Digest`, so a keystroke reruns it for the edited
+document alone. `Provenance.gitCheck` (`generated-at-drift-git`, `@internal`) is
+tier 2: opaque, per bundle, reading `Facts.Bundle` and requiring `Git | GitHistory |
+FileSystem | Path`, with no refresh policy, so it runs on every full event and keeps
+its last result through a keystroke. The two ids differ because they share one code,
+`generated-at-drift`, which `[lint]` still keys. `Provenance.lint` is the two in
+sequence for callers that do not go through the engine (`okfit lint`, `okfit init`'s
+self-validate): tier 1 for every concept, then tier 2. Outside git the first
+`NotARepositoryError` ends tier 2 with nothing, and tier 1's findings are reported.
+A git failure of another kind fails `Provenance.lint` (so `okfit lint`), where the
+engine's validation, the language server and the MCP server report it as a finding
+of `generated-at-drift` naming the check.
 
 `Derivation.bodyDigest(text)` computes the 16-hex digest of the
 P-6-normalized body through effect's own `Digest` service

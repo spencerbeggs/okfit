@@ -45,6 +45,12 @@ export interface RootSession {
 	readonly signals: () => Effect.Effect<Option.Option<ReadonlyMap<string, ConceptSignal>>>;
 	/** The config the caller holds for the root (the bundle entry's), handed back as given. */
 	readonly config: () => OkfitConfig;
+	/**
+	 * Asks for a refresh: the root's next `full` revalidate is dispatched with `refresh: true`, so every opaque check runs
+	 * again whatever its policy says, once. An `edit` revalidate leaves the request for the `full` one. The request is the
+	 * window's, keyed by root, so it outlives a change of the root's entry, and it is forgotten when the root leaves the window (its last folder removed, or the set dropping it).
+	 */
+	readonly requestRefresh: () => Effect.Effect<void>;
 	/** Validates this root on `tier` (`now` read once by the caller) and answers what it came to. */
 	readonly revalidate: (options: {
 		readonly now: DateTime.Utc;
@@ -187,6 +193,14 @@ export const makeWindowEngine = (): Effect.Effect<WindowEngine, never, EngineFol
 		const exclusive = <A>(body: Effect.Effect<A>): Effect.Effect<A> =>
 			Effect.uninterruptible(folderTurn.withPermit(body));
 
+		/** The roots that asked for a refresh, until the `full` revalidate that carries it. */
+		const refreshing = new Set<string>();
+		/** Forgets the request of a root the engine no longer knows (its last folder left, or the set dropped it). */
+		const forgetLeft = Effect.gen(function* () {
+			const known = new Set((yield* engine.bundles()).map(({ root }) => root));
+			for (const root of refreshing) if (!known.has(root)) refreshing.delete(root);
+		});
+
 		const resolve: WindowEngine["resolve"] = (folder) =>
 			exclusive(
 				Effect.gen(function* () {
@@ -198,6 +212,7 @@ export const makeWindowEngine = (): Effect.Effect<WindowEngine, never, EngineFol
 					if (state === undefined) {
 						return yield* Effect.die(new Error("the engine holds no state for a folder this window just resolved"));
 					}
+					yield* forgetLeft;
 					return { state, accepted: outcome.accepted, rejected: outcome.rejected };
 				}),
 			);
@@ -205,7 +220,16 @@ export const makeWindowEngine = (): Effect.Effect<WindowEngine, never, EngineFol
 		const revalidate: WindowEngine["revalidate"] = (root, tier, now) =>
 			Effect.gen(function* () {
 				const key = path.resolve(root);
-				const outcome = yield* engine.dispatch({ changes: [], now, tier, validate: [key] });
+				// Short-circuit: only a `full` revalidate takes the request, an `edit` one leaves it.
+				const refresh = tier === "full" && refreshing.delete(key);
+				const outcome = yield* engine.dispatch({
+					changes: [],
+					now,
+					tier,
+					validate: [key],
+					// exactOptionalPropertyTypes: omit the key rather than set it to undefined.
+					...(refresh ? { refresh } : {}),
+				});
 				const one = outcome.bundles.get(key);
 				// The engine validates only the roots that have inputs: a root no folder reaches is not in the outcome.
 				if (one === undefined) return { _tag: "Unknown" } as const;
@@ -234,7 +258,8 @@ export const makeWindowEngine = (): Effect.Effect<WindowEngine, never, EngineFol
 
 		return {
 			resolve,
-			remove: (folder) => exclusive(Effect.asVoid(commit([{ _tag: "FolderRemoved", folder }]))),
+			remove: (folder) =>
+				exclusive(Effect.asVoid(Effect.andThen(commit([{ _tag: "FolderRemoved", folder }]), forgetLeft))),
 			folder: (folder) => engine.folder(folder),
 			configChanged: (changed, removed) =>
 				exclusive(
@@ -243,6 +268,7 @@ export const makeWindowEngine = (): Effect.Effect<WindowEngine, never, EngineFol
 							...changed.map((file) => ({ _tag: "ConfigChanged", path: file }) as const),
 							...removed.map((file) => ({ _tag: "ConfigRemoved", path: file }) as const),
 						]);
+						yield* forgetLeft;
 						return { folders: outcome.folders, accepted: outcome.accepted, rejected: outcome.rejected };
 					}),
 				),
@@ -260,6 +286,7 @@ export const makeWindowEngine = (): Effect.Effect<WindowEngine, never, EngineFol
 					graph: () => engine.graph(key),
 					signals: () => engine.signals(key),
 					config: () => config,
+					requestRefresh: () => Effect.sync(() => void refreshing.add(key)),
 					revalidate: ({ now, tier }) => revalidate(key, tier, now),
 					planMigration: (options) => engine.planMigration(key, options),
 				};

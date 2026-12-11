@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
+import { SpanCapture } from "@effected/plugin/testing";
 import { ENGINE_VERSION } from "@okfit/engine";
 import { Effect, FileSystem, Path } from "effect";
 import type { ServerOptions } from "../src/server.js";
@@ -55,6 +56,46 @@ const validate = (
 	});
 
 describe("validate_bundle", () => {
+	// The server keeps no result between calls, so an opaque check runs on every call; what `refresh` changes is the
+	// engine's event, which marks the run of each opaque check as a refresh on its `Check.run` span.
+	it.effect("validate_bundle with refresh reruns opaque checks: the engine event carries the request", () =>
+		Effect.gen(function* () {
+			const now = "2026-10-01T00:00:00Z";
+			const capture = yield* SpanCapture;
+			const refreshesOf = (args: Record<string, unknown>) =>
+				Effect.gen(function* () {
+					const before = (yield* capture.spans).length;
+					const result = yield* validate(args);
+					assert.notOk(result.isError);
+					return (yield* capture.spans)
+						.slice(before)
+						.filter(
+							(span) => span.name === "Check.run" && span.attributes.get("okfit.check.id") === "generated-at-drift-git",
+						)
+						.map((span) => span.attributes.get("okfit.check.refresh"));
+				});
+			// Control: the opaque check runs on a plain call, and no request marks it.
+			assert.deepStrictEqual(yield* refreshesOf({ now }), [false]);
+			assert.deepStrictEqual(yield* refreshesOf({ now, refresh: false }), [false]);
+			assert.deepStrictEqual(yield* refreshesOf({ now, refresh: true }), [true]);
+			// The memoized checks are not touched by the request.
+			const result = yield* validate({ now, refresh: true });
+			const plain = yield* validate({ now });
+			assert.deepStrictEqual(
+				(result.structuredContent as Envelope).diagnostics,
+				(plain.structuredContent as Envelope).diagnostics,
+			);
+		}).pipe(Effect.scoped, Effect.provide(SpanCapture.layer)),
+	);
+
+	it.effect("refresh must be a boolean", () =>
+		Effect.gen(function* () {
+			const result = yield* validate({ refresh: "yes" });
+			assert.ok(result.isError);
+			assert.include(result.content[0]?.text ?? "", "refresh");
+		}).pipe(Effect.scoped),
+	);
+
 	it.effect("target 0.3 adds migrate diagnostics and the target, and leaves exit_code alone (#489)", () =>
 		Effect.gen(function* () {
 			const now = "2026-10-01T00:00:00Z";

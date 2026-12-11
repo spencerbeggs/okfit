@@ -62,3 +62,18 @@ export const repeatSeed: MemoryFileSystemSeed = {
 
 /** memfs + posix Path layer for the repeated-path bundle. */
 export const RepeatPlatform = Layer.mergeAll(MemoryFileSystem.layerWith(repeatSeed), Path.layer);
+
+/** Root of the bundle below, where a dotted bare link names a concept whose file is `v1.2.md`. */
+export const DOTTED_ROOT = "/repo/dotted";
+
+/**
+ * `a` links `v1.2` without its extension. The resolver does not try `.md` for a name containing a dot, so it
+ * answers `missing`, yet `v1.2` is also the concept id of `v1.2.md`, and the graph keeps the concept node.
+ */
+export const dottedSeed: MemoryFileSystemSeed = {
+	[`${DOTTED_ROOT}/a.md`]: "---\ntype: Note\n---\n\n# A\n\n[v](v1.2)\n",
+	[`${DOTTED_ROOT}/v1.2.md`]: "---\ntype: Note\n---\n\n# V\n",
+};
+
+/** memfs + posix Path layer for the dotted-name bundle. */
+export const DottedPlatform = Layer.mergeAll(MemoryFileSystem.layerWith(dottedSeed), Path.layer);
