@@ -330,10 +330,17 @@ export class Graph {
 	/**
 	 * Pure. The edges {@link Graph.fromBundle} holds whose `from` is `concept`, in the same order and with the same
 	 * data, each with the kind of its target node. A link that resolves to no node (a URL, a self link, an external
-	 * path, a descriptor) makes no edge.
+	 * path, a descriptor) makes no edge. The kind is the one the graph's node carries: `fromBundle` creates every
+	 * concept node first and keeps the first kind it saw, so a target the resolver reports `missing` whose id is a
+	 * concept id (a dotted bare link such as `v1.2` beside `v1.2.md`) is a `concept` here too.
 	 */
 	static readonly documentEdges = (concept: LoadedConcept, targets: LinkTargets): ReadonlyArray<DocumentLink> =>
-		edgesOf(concept, targets).map((edge) => ({ from: concept.id, to: edge.to, kind: edge.kind, data: edge.data }));
+		edgesOf(concept, targets).map((edge) => ({
+			from: concept.id,
+			to: edge.to,
+			kind: targets.concepts.has(edge.to) ? "concept" : edge.kind,
+			data: edge.data,
+		}));
 
 	/**
 	 * Pure. Body links come from `document.links`, path fields from the frontmatter (D-23, D-24).

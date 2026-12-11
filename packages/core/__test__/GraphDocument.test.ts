@@ -4,7 +4,14 @@ import type { LoadedBundle } from "../src/Bundle.js";
 import { Bundle } from "../src/Bundle.js";
 import { Graph, LinkTargets } from "../src/Graph.js";
 import { MOUNT, OKF_BUNDLES, okfBundleAtRootPlatform, platform } from "./utils/fixtures.js";
-import { BROKEN_ROOT, BrokenPlatform, REPEAT_ROOT, RepeatPlatform } from "./utils/graphSeeds.js";
+import {
+	BROKEN_ROOT,
+	BrokenPlatform,
+	DOTTED_ROOT,
+	DottedPlatform,
+	REPEAT_ROOT,
+	RepeatPlatform,
+} from "./utils/graphSeeds.js";
 
 /** Every edge `fromBundle` holds, as the plain values a document's edges are compared by. */
 const graphEdges = (bundle: LoadedBundle) => {
@@ -55,6 +62,24 @@ describe("Graph.documentEdges", () => {
 			assert.isAbove(graphEdges(bundle).length, 0);
 			assert.deepStrictEqual(documentEdges(bundle), graphEdges(bundle));
 		}).pipe(Effect.provide(RepeatPlatform)),
+	);
+
+	it.effect("over every concept equals fromBundle's edges (dotted name that is also a concept id)", () =>
+		Effect.gen(function* () {
+			const bundle = yield* Bundle.load({ root: DOTTED_ROOT });
+			const edges = graphEdges(bundle);
+			assert.deepStrictEqual(
+				edges.map((edge) => [edge.from, edge.to, edge.kind]),
+				[["a", "v1.2", "concept"]],
+			);
+			assert.deepStrictEqual(documentEdges(bundle), edges);
+			const targets = Graph.linkTargets(bundle);
+			const mine = [...bundle.concepts.values()].flatMap((concept) => Graph.documentEdges(concept, targets));
+			assert.deepStrictEqual(
+				mine.filter((link) => link.kind === "missing"),
+				Graph.fromBundle(bundle).dangling(),
+			);
+		}).pipe(Effect.provide(DottedPlatform)),
 	);
 
 	it.effect("dangling edges are the ones whose target is missing", () =>
