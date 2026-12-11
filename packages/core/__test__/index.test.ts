@@ -53,6 +53,7 @@ const VALUES = [
 	"Graph",
 	"GraphNodeKind",
 	"LinkGraph",
+	"LinkTargets",
 	"Derive",
 	"DerivedStatus",
 	"OkfVersion",

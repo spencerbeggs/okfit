@@ -42,8 +42,16 @@ export {
 	generatedAtIsFuture,
 	verificationBlockingRestamp,
 } from "./GeneratedAtFuture.js";
-export type { FallbackRule, GraphEdge, GraphLink, GraphNode, LinkResolution, PathField } from "./Graph.js";
-export { Graph, GraphNodeKind, LinkGraph } from "./Graph.js";
+export type {
+	DocumentLink,
+	FallbackRule,
+	GraphEdge,
+	GraphLink,
+	GraphNode,
+	LinkResolution,
+	PathField,
+} from "./Graph.js";
+export { Graph, GraphNodeKind, LinkGraph, LinkTargets } from "./Graph.js";
 export { IndexDocument, IndexEntry, IndexSection } from "./IndexDocument.js";
 export {
 	Digest,
