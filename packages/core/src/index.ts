@@ -12,7 +12,7 @@ export {
 	ComputationExecutor,
 	ComputationParameter,
 } from "./AttestedComputation.js";
-export type { BundleLoadError, BundleLoadOptions } from "./Bundle.js";
+export type { BundleLoadError, BundleLoadOptions, BundleRead, BundleReadEntry, ParsedFile } from "./Bundle.js";
 export {
 	Bundle,
 	BundleDepthExceededError,

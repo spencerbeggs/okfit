@@ -1,7 +1,12 @@
 import type { Frontmatter, MarkdownParseError } from "@effected/markdown";
-import { FrontmatterDecodeError, MarkdownDocument, MarkdownVisitor, YamlFrontmatter } from "@effected/markdown";
+import {
+	FrontmatterDecodeError,
+	FrontmatterFormatMismatchError,
+	MarkdownDocument,
+	MarkdownVisitor,
+} from "@effected/markdown";
 import { DescendError, PosixPath, confineReal } from "@effected/walker";
-import { YamlParseError } from "@effected/yaml";
+import { Yaml } from "@effected/yaml";
 import type { PlatformError } from "effect";
 import { Effect, FileSystem, Option, Path, Result, Schema } from "effect";
 import { Concept } from "./Concept.js";
@@ -186,105 +191,264 @@ interface Decoded {
 	readonly diagnostics: ReadonlyArray<Diagnostic>;
 }
 
-/** Decode a captured YAML block; a failure is one `frontmatter-unparseable` with a file-mapped range (D-14). */
-const readFrontmatter = (file: string, text: string, node: Frontmatter): Effect.Effect<Decoded> =>
-	Effect.map(Effect.result(YamlFrontmatter.decode(node)), (result) => {
-		if (Result.isSuccess(result)) return { raw: Option.some(result.success), diagnostics: [] };
-		const error = result.failure;
-		const yaml =
-			error instanceof FrontmatterDecodeError && error.cause instanceof YamlParseError
-				? error.cause.diagnostics[0]
-				: undefined;
-		const range =
-			yaml === undefined
-				? blockRange(text, node)
-				: DiagnosticRange.fromOffset(text, toFileOffset(text, yaml.offset), yaml.length);
-		return {
-			raw: Option.none(),
-			diagnostics: [
-				diagnostic(file, "frontmatter-unparseable", "error", yaml === undefined ? error.message : yaml.message, range),
-			],
-		};
+/**
+ * Decode a captured YAML block; a failure is one `frontmatter-unparseable` with a file-mapped range (D-14).
+ *
+ * @remarks
+ * Synchronous: `Yaml.parseResult` is the same parse `YamlFrontmatter.decode` wraps in an Effect, and the two
+ * failure messages (a capture in another format, a YAML error with no diagnostic) are read off the kit's own error
+ * classes, so the text stays the kit's.
+ */
+const readFrontmatter = (file: string, text: string, node: Frontmatter): Decoded => {
+	const fail = (message: string, range: DiagnosticRange): Decoded => ({
+		raw: Option.none(),
+		diagnostics: [diagnostic(file, "frontmatter-unparseable", "error", message, range)],
 	});
+	if (node.format !== "yaml") {
+		return fail(
+			new FrontmatterFormatMismatchError({ expected: "yaml", actual: node.format }).message,
+			blockRange(text, node),
+		);
+	}
+	const result = Yaml.parseResult(node.value);
+	if (Result.isSuccess(result)) return { raw: Option.some(result.success), diagnostics: [] };
+	const yaml = result.failure.diagnostics[0];
+	return yaml === undefined
+		? fail(new FrontmatterDecodeError({ format: "yaml", cause: result.failure }).message, blockRange(text, node))
+		: fail(yaml.message, DiagnosticRange.fromOffset(text, toFileOffset(text, yaml.offset), yaml.length));
+};
 
-interface FileOutcome {
+/**
+ * One bundle file after parsing: the findings its text produced and, when it is a concept, an index or a log,
+ * that document. Produced by {@link Bundle.parseFile}; {@link Bundle.assemble} gathers them into a bundle.
+ *
+ * @remarks
+ * `concept.computationBody` is the legacy reading (the body of the depth-1 `Computation` section);
+ * {@link Bundle.assemble} swaps in the current reading when the root index declares OKF 0.3.
+ *
+ * @public
+ */
+export interface ParsedFile {
+	/** Posix bundle-relative path of the file. */
+	readonly file: string;
 	readonly diagnostics: ReadonlyArray<Diagnostic>;
 	readonly concept?: LoadedConcept;
 	readonly index?: IndexDocument;
 	readonly log?: LogDocument;
 }
 
-const loadMarkdown = (file: string, text: string): Effect.Effect<FileOutcome> =>
-	Effect.gen(function* () {
-		const reserved = ConceptId.isReservedFile(file);
-		const fence = detectFence(text);
-		if (fence === "unclosed") {
-			return {
-				diagnostics: [
-					diagnostic(
-						file,
-						"frontmatter-unclosed",
-						"error",
-						"frontmatter opens with --- but never closes",
-						DiagnosticRange.fromOffset(text, 0, 3),
-					),
-				],
-			};
-		}
-		if (fence === "absent" && !reserved) {
-			return {
-				diagnostics: [
-					diagnostic(
-						file,
-						"frontmatter-missing",
-						"warning",
-						"no frontmatter, so this file is not a concept and is skipped",
-					),
-				],
-			};
-		}
-		const parsed = Bundle.parseDocument(text);
-		if (Result.isFailure(parsed)) {
-			const d = parsed.failure.diagnostic;
-			return {
-				diagnostics: [
-					diagnostic(
-						file,
-						"frontmatter-unparseable",
-						"error",
-						d.message,
-						DiagnosticRange.fromOffset(text, d.offset, d.length),
-					),
-				],
-			};
-		}
-		const document = parsed.success;
-		const dir = directoryKey(file);
-		if (reserved && PosixPath.basename(file) === "log.md") {
-			const result = parseLog({ file, dir, document });
-			return { diagnostics: result.diagnostics, log: result.document };
-		}
-		const node = Option.getOrUndefined(document.frontmatter);
-		const decoded: Decoded =
-			node === undefined ? { raw: Option.none(), diagnostics: [] } : yield* readFrontmatter(file, text, node);
-		if (reserved) {
-			const result = parseIndex({ file, dir, document, frontmatter: decoded.raw });
-			return { diagnostics: [...decoded.diagnostics, ...result.diagnostics], index: result.document };
-		}
-		if (node === undefined || Option.isNone(decoded.raw)) return { diagnostics: decoded.diagnostics };
-		const result = decodeConcept(decoded.raw.value, { file, text, node });
-		const diagnostics = [...decoded.diagnostics, ...result.diagnostics];
-		const id = ConceptId.fromPath(file);
-		if (Option.isNone(result.concept) || Option.isNone(id)) return { diagnostics };
-		const concept = LoadedConcept.make({
-			id: id.value,
-			path: file,
-			frontmatter: result.concept.value,
-			document,
-			computationBody: Bundle.inlineComputation(document, "legacy"),
-		});
-		return { diagnostics, concept };
+/**
+ * One Markdown file of a {@link BundleRead}: its text, or the finding of a read that was refused.
+ *
+ * @public
+ */
+export type BundleReadEntry =
+	| { readonly file: string; readonly text: string }
+	| { readonly file: string; readonly refused: Diagnostic };
+
+/**
+ * The effectful half of loading: what the walk found and the text of every Markdown file, nothing parsed.
+ *
+ * @public
+ */
+export interface BundleRead {
+	/** Absolute bundle root. */
+	readonly root: string;
+	/** Every walked file that survived the link checks, Markdown or not, sorted. */
+	readonly files: ReadonlyArray<string>;
+	/** The `walk-unreadable` and `symlink-escape` findings of the walk and the link scan, in load order. */
+	readonly walk: ReadonlyArray<Diagnostic>;
+	/** One per `.md` file in `files`, in `files` order: its text, or the finding of a refused read. */
+	readonly entries: ReadonlyArray<BundleReadEntry>;
+}
+
+const parseMarkdown = (file: string, text: string): ParsedFile => {
+	const reserved = ConceptId.isReservedFile(file);
+	const fence = detectFence(text);
+	if (fence === "unclosed") {
+		return {
+			file,
+			diagnostics: [
+				diagnostic(
+					file,
+					"frontmatter-unclosed",
+					"error",
+					"frontmatter opens with --- but never closes",
+					DiagnosticRange.fromOffset(text, 0, 3),
+				),
+			],
+		};
+	}
+	if (fence === "absent" && !reserved) {
+		return {
+			file,
+			diagnostics: [
+				diagnostic(
+					file,
+					"frontmatter-missing",
+					"warning",
+					"no frontmatter, so this file is not a concept and is skipped",
+				),
+			],
+		};
+	}
+	const parsed = Bundle.parseDocument(text);
+	if (Result.isFailure(parsed)) {
+		const d = parsed.failure.diagnostic;
+		return {
+			file,
+			diagnostics: [
+				diagnostic(
+					file,
+					"frontmatter-unparseable",
+					"error",
+					d.message,
+					DiagnosticRange.fromOffset(text, d.offset, d.length),
+				),
+			],
+		};
+	}
+	const document = parsed.success;
+	const dir = directoryKey(file);
+	if (reserved && PosixPath.basename(file) === "log.md") {
+		const result = parseLog({ file, dir, document });
+		return { file, diagnostics: result.diagnostics, log: result.document };
+	}
+	const node = Option.getOrUndefined(document.frontmatter);
+	const decoded: Decoded =
+		node === undefined ? { raw: Option.none(), diagnostics: [] } : readFrontmatter(file, text, node);
+	if (reserved) {
+		const result = parseIndex({ file, dir, document, frontmatter: decoded.raw });
+		return { file, diagnostics: [...decoded.diagnostics, ...result.diagnostics], index: result.document };
+	}
+	if (node === undefined || Option.isNone(decoded.raw)) return { file, diagnostics: decoded.diagnostics };
+	const result = decodeConcept(decoded.raw.value, { file, text, node });
+	const diagnostics = [...decoded.diagnostics, ...result.diagnostics];
+	const id = ConceptId.fromPath(file);
+	if (Option.isNone(result.concept) || Option.isNone(id)) return { file, diagnostics };
+	const concept = LoadedConcept.make({
+		id: id.value,
+		path: file,
+		frontmatter: result.concept.value,
+		document,
+		computationBody: Bundle.inlineComputation(document, "legacy"),
 	});
+	return { file, diagnostics, concept };
+};
+
+/**
+ * One confined read of a Markdown file as `Bundle.read` does it for each entry: its text, or the finding of a read
+ * that was refused. Content never fails; only a platform failure does.
+ */
+const readEntry = Effect.fnUntraced(function* (root: string, file: string) {
+	const path = yield* Path.Path;
+	// Read confined: the file is opened, its path resolved and the two compared, so a file that became a
+	// link out between the link check and this read is refused, not read.
+	return yield* readConfinedString(root, path.join(root, file)).pipe(
+		Effect.map((text): BundleReadEntry => ({ file, text })),
+		Effect.catchTag("ConfinementError", (error) =>
+			Effect.succeed<BundleReadEntry>({
+				file,
+				// `changed` is a transient read failure, never an escape verdict: reading again may succeed.
+				refused:
+					error.reason === "changed"
+						? diagnostic(
+								file,
+								"read-changed",
+								"warning",
+								`file "${file}" changed while it was read; try again. It is not part of this load`,
+							)
+						: diagnostic(
+								file,
+								"symlink-escape",
+								"warning",
+								`symbolic link ${
+									error.reason === "outside" ? RESOLVES_OUTSIDE : COULD_NOT_RESOLVE
+								}; it is not read and not part of the bundle`,
+							),
+			}),
+		),
+		Effect.mapError((cause) => new BundleReadError({ root, path: file, cause })),
+	);
+});
+
+/** The walk, the link checks and one confined read per Markdown file; no span, so `Bundle.load` keeps its own. */
+const readBundle = Effect.fnUntraced(function* (options: BundleLoadOptions) {
+	const fs = yield* FileSystem.FileSystem;
+	const path = yield* Path.Path;
+	const root = options.root;
+	const info = yield* fs
+		.stat(root)
+		.pipe(
+			Effect.mapError((cause) =>
+				cause.reason._tag === "NotFound"
+					? new BundleRootNotFoundError({ root })
+					: new BundleReadError({ root, path: "", cause }),
+			),
+		);
+	if (info.type !== "Directory") return yield* new BundleRootNotFoundError({ root });
+	const maxDepth = options.maxDepth ?? DEFAULT_MAX_DEPTH;
+	const toLoadError = (error: DescendError | PlatformError.PlatformError): BundleLoadError => {
+		if (!(error instanceof DescendError)) return new BundleReadError({ root, path: "", cause: error });
+		if (error.reason === "depthExceeded") {
+			return new BundleDepthExceededError({ root, path: error.path, limit: error.limit ?? maxDepth });
+		}
+		return new BundleReadError({ root, path: error.path, cause: error });
+	};
+	const prune = new Set(options.prune ?? DEFAULT_PRUNE);
+	const walked = yield* walk({
+		root,
+		includeHidden: options.includeHidden ?? false,
+		maxDepth,
+		prune,
+	}).pipe(Effect.mapError(toLoadError));
+	const walkDiagnostics: Array<Diagnostic> = walked.unreadable.map(({ path: dir, reason }) =>
+		diagnostic(
+			dir,
+			"walk-unreadable",
+			"warning",
+			`directory "${dir}" could not be read (${reason}); its files are not part of the bundle`,
+		),
+	);
+	const files: Array<string> = [];
+	for (const file of walked.files) {
+		const link = yield* fs
+			.lstat(path.join(root, file))
+			.pipe(Effect.mapError((cause) => new BundleReadError({ root, path: file, cause })));
+		if (link.type === "SymbolicLink") {
+			// A pruned name is fully silent (Q8), for a file link too: it is neither read nor reported.
+			if (prune.has(file.slice(file.lastIndexOf("/") + 1))) continue;
+			const refused = yield* confineReal(root, path.join(root, file)).pipe(
+				Effect.match({ onFailure: (error) => error, onSuccess: () => undefined }),
+			);
+			if (refused !== undefined) {
+				const why = refused.reason === "outside" ? RESOLVES_OUTSIDE : COULD_NOT_RESOLVE;
+				walkDiagnostics.push(
+					diagnostic(
+						file,
+						"symlink-escape",
+						"warning",
+						`symbolic link ${why}; it is not read and not part of the bundle`,
+					),
+				);
+				continue;
+			}
+		}
+		files.push(file);
+	}
+	// The walker enters no directory link and drops an unresolvable one, so neither reaches the file loop; its
+	// `links` report names them, and `scanLinks` decides each on the real path.
+	const links = yield* scanLinks(root, walked.links, {
+		includeHidden: options.includeHidden ?? false,
+		prune,
+	});
+	for (const link of links) walkDiagnostics.push(diagnostic(link.file, "symlink-escape", "warning", link.message));
+	const entries: Array<BundleReadEntry> = [];
+	for (const file of files) {
+		if (file.endsWith(".md")) entries.push(yield* readEntry(root, file));
+	}
+	return { root, files, walk: walkDiagnostics, entries } satisfies BundleRead;
+});
 
 /**
  * Static facade for loading a bundle (D-6). Only `FileSystem` and `Path` are required
@@ -337,142 +501,100 @@ export class Bundle {
 		options: BundleLoadOptions,
 	) => Effect.Effect<LoadedBundle, BundleLoadError, FileSystem.FileSystem | Path.Path> = Effect.fn("Bundle.load")(
 		function* (options: BundleLoadOptions) {
-			const fs = yield* FileSystem.FileSystem;
-			const path = yield* Path.Path;
-			const root = options.root;
-			const info = yield* fs
-				.stat(root)
-				.pipe(
-					Effect.mapError((cause) =>
-						cause.reason._tag === "NotFound"
-							? new BundleRootNotFoundError({ root })
-							: new BundleReadError({ root, path: "", cause }),
-					),
-				);
-			if (info.type !== "Directory") return yield* new BundleRootNotFoundError({ root });
-			const maxDepth = options.maxDepth ?? DEFAULT_MAX_DEPTH;
-			const toLoadError = (error: DescendError | PlatformError.PlatformError): BundleLoadError => {
-				if (!(error instanceof DescendError)) return new BundleReadError({ root, path: "", cause: error });
-				if (error.reason === "depthExceeded") {
-					return new BundleDepthExceededError({ root, path: error.path, limit: error.limit ?? maxDepth });
-				}
-				return new BundleReadError({ root, path: error.path, cause: error });
-			};
-			const prune = new Set(options.prune ?? DEFAULT_PRUNE);
-			const walked = yield* walk({
-				root,
-				includeHidden: options.includeHidden ?? false,
-				maxDepth,
-				prune,
-			}).pipe(Effect.mapError(toLoadError));
-			const diagnostics: Array<Diagnostic> = walked.unreadable.map(({ path: dir, reason }) =>
-				diagnostic(
-					dir,
-					"walk-unreadable",
-					"warning",
-					`directory "${dir}" could not be read (${reason}); its files are not part of the bundle`,
-				),
-			);
-			const files: Array<string> = [];
-			for (const file of walked.files) {
-				const link = yield* fs
-					.lstat(path.join(root, file))
-					.pipe(Effect.mapError((cause) => new BundleReadError({ root, path: file, cause })));
-				if (link.type === "SymbolicLink") {
-					// A pruned name is fully silent (Q8), for a file link too: it is neither read nor reported.
-					if (prune.has(file.slice(file.lastIndexOf("/") + 1))) continue;
-					const refused = yield* confineReal(root, path.join(root, file)).pipe(
-						Effect.match({ onFailure: (error) => error, onSuccess: () => undefined }),
-					);
-					if (refused !== undefined) {
-						const why = refused.reason === "outside" ? RESOLVES_OUTSIDE : COULD_NOT_RESOLVE;
-						diagnostics.push(
-							diagnostic(
-								file,
-								"symlink-escape",
-								"warning",
-								`symbolic link ${why}; it is not read and not part of the bundle`,
-							),
-						);
-						continue;
-					}
-				}
-				files.push(file);
+			const read = yield* readBundle(options);
+			const parsed = new Map<string, ParsedFile>();
+			for (const entry of read.entries) {
+				if ("text" in entry) parsed.set(entry.file, Bundle.parseFile(entry.file, entry.text));
 			}
-			// The walker enters no directory link and drops an unresolvable one, so neither reaches the file loop; its
-			// `links` report names them, and `scanLinks` decides each on the real path.
-			const links = yield* scanLinks(root, walked.links, {
-				includeHidden: options.includeHidden ?? false,
-				prune,
-			});
-			for (const link of links) diagnostics.push(diagnostic(link.file, "symlink-escape", "warning", link.message));
-			const concepts = new Map<ConceptId, LoadedConcept>();
-			const indexes = new Map<string, IndexDocument>();
-			const logs = new Map<string, LogDocument>();
-			const directories = new Set<string>();
-			const refusedAtRead = new Set<string>();
-			for (const file of files) {
-				if (!file.endsWith(".md")) continue;
-				// Read confined: the file is opened, its path resolved and the two compared, so a file that became a
-				// link out between the checks above and this read is refused, not read.
-				const read = yield* readConfinedString(root, path.join(root, file)).pipe(
-					Effect.map((text) => ({ text })),
-					Effect.catchTag("ConfinementError", (error) => Effect.succeed({ refused: error.reason })),
-					Effect.mapError((cause) => new BundleReadError({ root, path: file, cause })),
-				);
-				if ("refused" in read) {
-					refusedAtRead.add(file);
-					// `changed` is a transient read failure, never an escape verdict: reading again may succeed.
-					diagnostics.push(
-						read.refused === "changed"
-							? diagnostic(
-									file,
-									"read-changed",
-									"warning",
-									`file "${file}" changed while it was read; try again. It is not part of this load`,
-								)
-							: diagnostic(
-									file,
-									"symlink-escape",
-									"warning",
-									`symbolic link ${
-										read.refused === "outside" ? RESOLVES_OUTSIDE : COULD_NOT_RESOLVE
-									}; it is not read and not part of the bundle`,
-								),
-					);
-					continue;
-				}
-				const outcome = yield* loadMarkdown(file, read.text);
-				diagnostics.push(...outcome.diagnostics);
-				if (outcome.concept !== undefined) {
-					concepts.set(outcome.concept.id, outcome.concept);
-					directories.add(directoryKey(file));
-				}
-				if (outcome.index !== undefined) indexes.set(outcome.index.dir, outcome.index);
-				if (outcome.log !== undefined) logs.set(outcome.log.dir, outcome.log);
-			}
-			const bundle = LoadedBundle.make({
-				root,
-				files: refusedAtRead.size === 0 ? files : files.filter((file) => !refusedAtRead.has(file)),
-				directories: [...directories].sort(),
-				concepts,
-				indexes,
-				logs,
-				diagnostics,
-			});
-			if (OkfVersion.legacyFallbacks(bundle)) return bundle;
-			// The root index is read after most concepts, so a 0.3 bundle's locator runs once it is known.
-			const located = new Map<ConceptId, LoadedConcept>();
-			for (const [conceptId, concept] of concepts) {
-				located.set(
-					conceptId,
-					LoadedConcept.make({
-						...concept,
-						computationBody: Bundle.inlineComputation(concept.document, "current"),
-					}),
-				);
-			}
-			return LoadedBundle.make({ ...bundle, concepts: located });
+			return Bundle.assemble(read, parsed);
 		},
 	);
+
+	/**
+	 * The effectful half of {@link Bundle.load}: the walk, the link checks and one confined read per Markdown file,
+	 * with nothing parsed. Fails exactly as `Bundle.load` does; a refused read is an entry, never a failure.
+	 *
+	 * @public
+	 */
+	static readonly read: (
+		options: BundleLoadOptions,
+	) => Effect.Effect<BundleRead, BundleLoadError, FileSystem.FileSystem | Path.Path> = Effect.fn("Bundle.read")(
+		(options: BundleLoadOptions) => readBundle(options),
+	);
+
+	/**
+	 * One confined read of the Markdown file `file` (bundle-relative, posix) under `root`, as {@link Bundle.read} does
+	 * it for each entry: its text, or the `read-changed` or `symlink-escape` finding of a refused read. Not spanned,
+	 * because a front end calls it once per file.
+	 *
+	 * @public
+	 */
+	static readonly readFile: (
+		root: string,
+		file: string,
+	) => Effect.Effect<BundleReadEntry, BundleLoadError, FileSystem.FileSystem | Path.Path> = readEntry;
+
+	/**
+	 * Parse one file's text, synchronously and without touching the platform: the findings its frontmatter and
+	 * body produce and, for a concept, an index or a log, the document. Bad content is a finding, never a failure.
+	 * `concept.computationBody` is the legacy reading; {@link Bundle.assemble} applies the declared one.
+	 *
+	 * @public
+	 */
+	static readonly parseFile = (file: string, text: string): ParsedFile => parseMarkdown(file, text);
+
+	/**
+	 * Pure. Gather a {@link BundleRead} and the parse of each of its text entries (`parsed`, keyed by file) into a
+	 * {@link LoadedBundle}. Diagnostics are the walk's findings, then, per entry in order, its refused finding or its
+	 * parsed findings; a refused file drops out of `files`. An entry with no parse is left out. A bundle whose root
+	 * index declares OKF 0.3 gets the current computation reading for every concept (the root index is known only
+	 * once every file is parsed).
+	 *
+	 * @public
+	 */
+	static readonly assemble = (read: BundleRead, parsed: ReadonlyMap<string, ParsedFile>): LoadedBundle => {
+		const diagnostics: Array<Diagnostic> = [...read.walk];
+		const concepts = new Map<ConceptId, LoadedConcept>();
+		const indexes = new Map<string, IndexDocument>();
+		const logs = new Map<string, LogDocument>();
+		const directories = new Set<string>();
+		const refusedAtRead = new Set<string>();
+		for (const entry of read.entries) {
+			if ("refused" in entry) {
+				refusedAtRead.add(entry.file);
+				diagnostics.push(entry.refused);
+				continue;
+			}
+			const outcome = parsed.get(entry.file);
+			if (outcome === undefined) continue;
+			diagnostics.push(...outcome.diagnostics);
+			if (outcome.concept !== undefined) {
+				concepts.set(outcome.concept.id, outcome.concept);
+				directories.add(directoryKey(entry.file));
+			}
+			if (outcome.index !== undefined) indexes.set(outcome.index.dir, outcome.index);
+			if (outcome.log !== undefined) logs.set(outcome.log.dir, outcome.log);
+		}
+		const bundle = LoadedBundle.make({
+			root: read.root,
+			files: refusedAtRead.size === 0 ? read.files : read.files.filter((file) => !refusedAtRead.has(file)),
+			directories: [...directories].sort(),
+			concepts,
+			indexes,
+			logs,
+			diagnostics,
+		});
+		if (OkfVersion.legacyFallbacks(bundle)) return bundle;
+		const located = new Map<ConceptId, LoadedConcept>();
+		for (const [conceptId, concept] of concepts) {
+			located.set(
+				conceptId,
+				LoadedConcept.make({
+					...concept,
+					computationBody: Bundle.inlineComputation(concept.document, "current"),
+				}),
+			);
+		}
+		return LoadedBundle.make({ ...bundle, concepts: located });
+	};
 }
