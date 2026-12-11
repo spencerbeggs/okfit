@@ -11,8 +11,8 @@ export interface SnapshotNode {
 	readonly name: string;
 	/** The family key of a fact that belongs to a family; `undefined` for a source and a plain fact. */
 	readonly key: string | undefined;
-	/** A source's revision; `undefined` for a fact. */
-	readonly revision: number | undefined;
+	/** A source's revision, or a fact's: `0` before the fact first computes (it is in the snapshot once it has). */
+	readonly revision: number;
 }
 
 /**

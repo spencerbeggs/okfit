@@ -19,7 +19,9 @@ __test__/
                         # and openDocuments (the call's documents as open buffers: the path errors of provideDocuments, nothing
                         # dispatched on failure or for an empty list, the run reads the buffer)
   external/            # external/ExternalReferences.ts
-  facts/               # facts/{FactGraph,cycleRecovery,failure,family,loopDetection,loopFailure,loopFuzz,removeSource,snapshot}.test.ts
+  facts/               # facts/{FactGraph,cycleRecovery,failure,family,loopDetection,loopFailure,loopFuzz,removeSource,revision,snapshot,sourceFamily}.test.ts
+                        # (revision.test.ts: a fact's revision moves only when a compute's result differs under the fact's equality;
+                        # sourceFamily.test.ts: sources per key, named `name[key]`, created outside a compute and released with removeSource)
                         # (loopFuzz.test.ts is depth-aware: 250 seeds under `OKFIT_TEST_DEPTH=sample`, 2000 under `full`, which is
                         # a local run and the `release` tier; the sample is the first 250 seeds of the full run, so a failing seed
                         # replays at either depth; it reads the depth through utils/testDepth.ts and is named in `DEPTH_AWARE_TESTS`)

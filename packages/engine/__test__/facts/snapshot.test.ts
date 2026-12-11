@@ -28,8 +28,8 @@ describe("FactGraph snapshot", () => {
 		assert.strictEqual(Graph.edgeCount(snapshot), 3);
 		assert.strictEqual(Graph.isAcyclic(snapshot), true);
 		assert.deepStrictEqual(snapshotNodes(snapshot), [
-			{ kind: "fact", name: "f1", key: undefined, revision: undefined },
-			{ kind: "fact", name: "f2", key: undefined, revision: undefined },
+			{ kind: "fact", name: "f1", key: undefined, revision: 1 },
+			{ kind: "fact", name: "f2", key: undefined, revision: 1 },
 			{ kind: "source", name: "s1", key: undefined, revision: 0 },
 			{ kind: "source", name: "s2", key: undefined, revision: 0 },
 		]);
@@ -42,8 +42,8 @@ describe("FactGraph snapshot", () => {
 		g.commit([FactGraph.set(s1, 5)]);
 		const revisions = snapshotNodes(g.snapshot()).map((node) => [node.name, node.revision]);
 		assert.deepStrictEqual(revisions, [
-			["f1", undefined],
-			["f2", undefined],
+			["f1", 2],
+			["f2", 2],
 			["s1", 1],
 			["s2", 0],
 		]);
@@ -67,7 +67,7 @@ describe("FactGraph snapshot", () => {
 		assert.deepStrictEqual(labels(g.snapshot()), ["parse[a]", "parse[b]", "text"]);
 		assert.deepStrictEqual(snapshotEdges(g.snapshot()), ["text -> parse[a]", "text -> parse[b]"]);
 		const member = snapshotNodes(g.snapshot())[0];
-		assert.deepStrictEqual(member, { kind: "fact", name: "parse", key: "a", revision: undefined });
+		assert.deepStrictEqual(member, { kind: "fact", name: "parse", key: "a", revision: 1 });
 		assert.strictEqual(docs.remove("b"), true);
 		await macrotask();
 		assert.deepStrictEqual(labels(g.snapshot()), ["parse[a]", "text"]);
@@ -160,7 +160,7 @@ describe("FactGraph snapshot", () => {
 		registry.get(knownBelow);
 		const data = new Map<object, SnapshotNode>([
 			[known, { kind: "source", name: "known", key: undefined, revision: 0 }],
-			[knownBelow, { kind: "fact", name: "below", key: undefined, revision: undefined }],
+			[knownBelow, { kind: "fact", name: "below", key: undefined, revision: 1 }],
 		]);
 		const snapshot = buildSnapshot(registry.getNodes().values(), (atom) => data.get(atom));
 		assert.deepStrictEqual(labels(snapshot), ["below", "known"]);
