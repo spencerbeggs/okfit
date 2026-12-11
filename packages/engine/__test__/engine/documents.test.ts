@@ -350,4 +350,39 @@ describe("makeDocuments over a fact graph of its own", () => {
 		assert.isUndefined(documents.files("/r"));
 		facts.dispose();
 	});
+
+	// A parse reads the root index through `rootFallback`, so removing the index's text while another file's parse is still
+	// held is refused: every parse goes before any text. The index sorts first (`m` and `n` come after `i`), as it does in a
+	// walk, so its members are the first a release reaches.
+	it("releasing a root that holds its index and other files drops every parse before any text", async () => {
+		const { facts, documents } = setup();
+		const files = { "index.md": rootIndex("0.3"), "m.md": text("A", "x"), "n.md": text("B", "x") };
+		facts.commit(documents.commitRead("/r", read(files)));
+		for (const file of Object.keys(files)) ok(facts.get(documents.parsed("/r", file)));
+		ok(facts.get(documents.bundle("/r")));
+		ok(facts.get(documents.linkTargets("/r")));
+		assert.doesNotThrow(() => documents.release("/r"));
+		await macrotask();
+		assert.deepStrictEqual(snapshotNodes(facts.snapshot()).map(snapshotLabel), []);
+		assert.isUndefined(documents.files("/r"));
+		facts.dispose();
+	});
+
+	it("releasing the files a read no longer holds, the index among them, keeps the rest", async () => {
+		const { facts, documents } = setup();
+		facts.commit(
+			documents.commitRead(
+				"/r",
+				read({ "index.md": rootIndex("0.3"), "m.md": text("A", "x"), "n.md": text("B", "x") }),
+			),
+		);
+		ok(facts.get(documents.bundle("/r")));
+		facts.commit(documents.commitRead("/r", read({ "m.md": text("A", "x"), "n.md": text("B", "x") })));
+		assert.doesNotThrow(() => documents.release("/r", new Set(["m.md", "n.md"])));
+		await macrotask();
+		const labels = snapshotNodes(facts.snapshot()).map(snapshotLabel);
+		assert.isFalse(labels.some((label) => label.includes("index.md")));
+		assert.isTrue(labels.some((label) => label.startsWith("parsed[") && label.includes("m.md")));
+		facts.dispose();
+	});
 });

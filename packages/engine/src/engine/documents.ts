@@ -169,11 +169,11 @@ export const makeDocuments = (facts: FactGraph): Documents => {
 				rootFallbackFamily.remove(root);
 			}
 			const prefix = `${root}\0`;
-			for (const key of texts.keys()) {
-				if (!key.startsWith(prefix) || keep?.has(fileOf(key)) === true) continue;
-				parsedFamily.remove(key);
-				texts.remove(key);
-			}
+			// Every parse before any text: a parse still held reads the root index through `rootFallback`, so the index's text
+			// stays in use until the last parse is gone, whatever order the members were created in.
+			const gone = texts.keys().filter((key) => key.startsWith(prefix) && keep?.has(fileOf(key)) !== true);
+			for (const key of gone) parsedFamily.remove(key);
+			for (const key of gone) texts.remove(key);
 			if (keep === undefined) walks.remove(root);
 		},
 		files: (root) => (walks.keys().includes(root) ? facts.current(walks.get(root)).fileSet : undefined),
