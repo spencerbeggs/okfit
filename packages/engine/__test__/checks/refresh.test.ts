@@ -7,8 +7,8 @@ import type { EngineExtra, EngineShape } from "../../src/engine/Engine.js";
 import { make as makePinned } from "../../src/engine/Engine.js";
 import type { EventOutcome } from "../../src/engine/events.js";
 import { ROOT, moduleConcept, sessionConfig } from "../utils/bundle.js";
-import { probe } from "../utils/checks.js";
-import { NOW, committing, enginePlatform, eventOf, inputsAt, pinned } from "../utils/engine.js";
+import { finding, probe } from "../utils/checks.js";
+import { NOW, committing, enginePlatform, eventOf, inputsAt, pinned, validatedOf } from "../utils/engine.js";
 
 // The refresh policies of an opaque check and the refresh request, driven through `dispatch`: which opaque checks an event
 // reran (`checkRuns`) with the clock moved through the event's `now`, and the `Check.run` span of each run.
@@ -147,7 +147,7 @@ describe("an opaque check's refresh policy", () => {
 			}).pipe(Effect.provide(enginePlatform(SEED))),
 	);
 
-	it.effect("a policy that throws reruns the check with the failure as its reason", () =>
+	it.effect("a policy that throws reruns the check, and its result carries a diagnostic naming the failure", () =>
 		Effect.gen(function* () {
 			const opaque = probe({
 				id: "throwing",
@@ -155,6 +155,7 @@ describe("an opaque check's refresh policy", () => {
 				scope: "bundle",
 				reads: {},
 				kind: "opaque",
+				give: () => [finding("", "footnote-undefined", "own finding")],
 				refresh: {
 					reads: {},
 					check: () => {
@@ -163,9 +164,72 @@ describe("an opaque check's refresh policy", () => {
 				},
 			});
 			const engine = yield* started({ checks: [opaque.check] });
+			// Control: nothing was asked on the first event, so only the run's own finding is there.
+			const first = yield* validateRoot(engine, "edit", 0);
+			assert.deepStrictEqual(
+				(validatedOf(first.bundles.get(ROOT)).current.get("") ?? []).map(({ message }) => message),
+				["own finding"],
+			);
 			const outcome = yield* validateRoot(engine, "full", 1);
 			assert.deepStrictEqual(ran(outcome), ["throwing:"]);
 			assert.include(outcome.checkRuns[0]?.reason ?? "", "policy broke");
+			// The run went on, so the check's own finding stays, and the failure follows it: one error under the check's first code.
+			const published = validatedOf(outcome.bundles.get(ROOT)).current.get("") ?? [];
+			assert.deepStrictEqual(
+				published.map(({ code, severity, message }) => `${code}:${severity}:${message}`),
+				[
+					"footnote-undefined:warning:own finding",
+					'footnote-undefined:error:check "throwing" refresh policy failed: policy broke',
+				],
+			);
+			// The failure is a stored result like any other: a keystroke keeps it.
+			const typed = yield* validateRoot(engine, "edit", 2, [
+				{ _tag: "DocumentOpened", path: A, text: moduleConcept("A", "Typed.") },
+			]);
+			assert.strictEqual((validatedOf(typed.bundles.get(ROOT)).current.get("") ?? []).length, 2);
+		}).pipe(Effect.provide(enginePlatform(SEED))),
+	);
+
+	it.effect("a result stamped after the event's clock is due, whatever the policy says", () =>
+		Effect.gen(function* () {
+			const asked: Array<number> = [];
+			const aged = probe({
+				id: "aged",
+				code: "footnote-undefined",
+				scope: "bundle",
+				reads: {},
+				kind: "opaque",
+				refresh: { maxAge: Duration.hours(6) },
+			});
+			const policy = probe({
+				id: "policy",
+				code: "footnote-source-unknown",
+				scope: "bundle",
+				reads: {},
+				kind: "opaque",
+				refresh: {
+					reads: {},
+					check: ({ age }) => {
+						asked.push(Duration.toMillis(age));
+						return Check.reuse("fresh");
+					},
+				},
+			});
+			const engine = yield* started({ checks: [aged.check, policy.check] });
+			// Control: at the stamp's own instant and a minute on, both keep their results.
+			assert.deepStrictEqual(ran(yield* validateRoot(engine, "full", 1)), []);
+			// The clock moved back: the results were made in the future, so their age is no age at all.
+			const behind = yield* validateRoot(engine, "full", -5);
+			assert.deepStrictEqual(ran(behind), ["aged:", "policy:"]);
+			assert.deepStrictEqual(
+				behind.checkRuns.map(({ refresh, reason }) => [refresh, reason]),
+				[
+					[true, "the clock is behind the last run"],
+					[true, "the clock is behind the last run"],
+				],
+			);
+			// The policy function is not asked an age that is not one.
+			assert.deepStrictEqual(asked, [60_000]);
 		}).pipe(Effect.provide(enginePlatform(SEED))),
 	);
 

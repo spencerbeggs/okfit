@@ -145,7 +145,7 @@ src/
                                 `severity[<root>\0<code>]` facts moved, or with no stored result; a code `off` is not run; an opaque check never runs on an
                                 `edit` event, and on a `full` one runs when `EngineEvent.refresh` asks, its reads moved, it has no result, or its
                                 `refresh` policy answers refresh (`maxAge`: age at the event's `now` >= it; `check`: asked on every `full` event over
-                                the facts it lists; one with no policy runs on every `full` event); the answer's reason is stored on the result and
+                                the facts it lists; one with no policy runs on every `full` event; a result stamped after the event's `now` is owed without asking, and a `check` that throws reruns the check and adds one error diagnostic naming the failure to its result); the answer's reason is stored on the result and
                                 each run opens a `Check.run` span, ids and roles only), `run` them and answer the changes that store each result in the
                                 `result[<id>\0<root>\0<file>]` source family (a failed run is one diagnostic naming the check), `diagnosticsOf`,
                                 `prune` and `release`). The engine runs it after each step and merges the diagnostics into the published

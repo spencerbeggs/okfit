@@ -59,7 +59,9 @@ export type RefreshAnswer =
 
 /**
  * When an opaque check's stored result needs to run again: after `maxAge`, or when `check` (synchronous and
- * pure, over the facts it lists, the result's `age` and `now`) says so.
+ * pure, over the facts it lists, the result's `age` and `now`) says so. A result made after `now` (the clock moved
+ * back) has no age: it is due whatever the policy says, and `check` is not asked. A `check` that throws is treated as
+ * answering refresh: the check runs, and its result carries an error diagnostic naming the failure.
  *
  * @public
  */

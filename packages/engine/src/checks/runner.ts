@@ -26,6 +26,8 @@ export interface DueRun {
 	readonly file: string | undefined;
 	readonly refresh: boolean;
 	readonly reason: string | undefined;
+	/** What the check's refresh policy threw, when it did: the run goes on and its result carries a diagnostic naming it. */
+	readonly failure: string | undefined;
 }
 
 /**
@@ -55,7 +57,8 @@ export interface Runner {
 	 * `edit` tier, where it keeps its last result. On a `full` event it is owed when `event.refresh` asks for it, when its
 	 * reads moved or it has no result, and then by its refresh policy: `maxAge` is owed once the result is that old, a
 	 * `check` policy when it answers refresh (it is asked on every `full` event, with the facts it reads and the result's
-	 * age at `event.now`), and a check with no policy on every `full` event.
+	 * age at `event.now`), and a check with no policy on every `full` event. A result made after `event.now` (the clock
+	 * moved back) has no age: it is owed whatever the policy says, and a `check` policy is not asked.
 	 */
 	readonly due: (
 		root: string,
@@ -100,6 +103,7 @@ interface StoredResult {
 interface Verdict {
 	readonly refresh: boolean;
 	readonly reason: string | undefined;
+	readonly failure?: string;
 }
 
 const OWED: Verdict = { refresh: false, reason: undefined };
@@ -251,8 +255,9 @@ export const makeRunner = (env: RunnerEnv): Runner => {
 	};
 
 	/**
-	 * Asks a refresh policy whether the stored result needs to run again: `undefined` to keep it. A policy that throws is
-	 * not trusted to have kept it: the check runs again, with the failure as the reason.
+	 * Asks a refresh policy whether the stored result needs to run again: `undefined` to keep it. A result made after
+	 * `now` has no age and is owed. A policy that throws is not trusted to have kept it: the check runs again, with the
+	 * failure as the reason and as a diagnostic of the new result.
 	 */
 	const ask = (
 		policy: RefreshPolicy,
@@ -261,6 +266,7 @@ export const makeRunner = (env: RunnerEnv): Runner => {
 		stored: StoredResult,
 		now: DateTime.Utc,
 	): Verdict | undefined => {
+		if (DateTime.isLessThan(now, stored.ranAt)) return { refresh: true, reason: "the clock is behind the last run" };
 		const age = DateTime.distance(stored.ranAt, now);
 		if ("maxAge" in policy) {
 			return Duration.isGreaterThanOrEqualTo(age, policy.maxAge)
@@ -276,7 +282,8 @@ export const makeRunner = (env: RunnerEnv): Runner => {
 				}),
 			);
 		} catch (cause) {
-			return { refresh: true, reason: `refresh policy failed: ${describeThrown(cause)}` };
+			const failure = describeThrown(cause);
+			return { refresh: true, reason: `refresh policy failed: ${failure}`, failure };
 		}
 	};
 
@@ -302,7 +309,7 @@ export const makeRunner = (env: RunnerEnv): Runner => {
 			if (disabled(root, check)) continue;
 			for (const file of scopeFiles(check, root, files)) {
 				const found = verdict(check, root, file, event);
-				if (found !== undefined) owed.push({ check, root, file, ...found });
+				if (found !== undefined) owed.push({ check, root, file, failure: undefined, ...found });
 			}
 		}
 		return owed;
@@ -319,7 +326,7 @@ export const makeRunner = (env: RunnerEnv): Runner => {
 
 	const execute = (owed: DueRun, now: DateTime.Utc): Effect.Effect<Change, RepositoryConfigRefusedError> =>
 		Effect.gen(function* () {
-			const { check, root, file, reason } = owed;
+			const { check, root, file, reason, failure } = owed;
 			const { values, revisions } = inputsOfRun(check, root, file);
 			// A check's requirements are `any` in a registry; the engine's context serves what a check may require.
 			const running = check.run({ root, file, values, now }).pipe(Effect.provideContext(env.context)) as Effect.Effect<
@@ -344,6 +351,18 @@ export const makeRunner = (env: RunnerEnv): Runner => {
 						code: check.codes[0] as Diagnostic["code"],
 						severity: "error",
 						message: `check "${check.id}" failed: ${describeCause(exit.cause)}`,
+					}),
+				];
+			}
+			if (failure !== undefined) {
+				// The check ran all the same; its result says its policy could not be asked, after the run's own findings.
+				diagnostics = [
+					...diagnostics,
+					Diagnostic.make({
+						file: file ?? "",
+						code: check.codes[0] as Diagnostic["code"],
+						severity: "error",
+						message: `check "${check.id}" refresh policy failed: ${failure}`,
 					}),
 				];
 			}
