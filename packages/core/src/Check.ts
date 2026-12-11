@@ -74,8 +74,14 @@ export type RefreshPolicy =
 			}) => boolean | RefreshAnswer;
 	  };
 
-/** What a check declares before it says how it runs. */
-interface CheckDeclaration<T extends CheckReads, R> {
+/**
+ * What a check declares before it says how it runs: the shape `Check.make` takes (plus `kind` and
+ * `refresh`) and `Check` extends. Scope rule on `reads`: a document-scope check may read a fact of any
+ * scope; a bundle- or set-scope check may read bundle- and set-scope facts but never a document-scope one.
+ *
+ * @public
+ */
+export interface CheckDeclaration<T extends CheckReads, R> {
 	readonly id: string;
 	/** The codes it may emit; severity is per code. */
 	readonly codes: ReadonlyArray<string>;
@@ -107,8 +113,6 @@ export interface Check<T extends CheckReads, R> extends CheckDeclaration<T, R> {
 // biome-ignore lint/suspicious/noExplicitAny: a registry holds checks of every requirement type
 export type AnyCheck = Check<CheckReads, any>;
 
-const RANK: Readonly<Record<CheckScope, number>> = { document: 0, bundle: 1, set: 2 };
-
 const isCode = Schema.is(DiagnosticCode);
 
 const assertValid = (
@@ -126,7 +130,7 @@ const assertValid = (
 		throw new Error(`Check "${spec.id}" is memoized and cannot declare refresh`);
 	}
 	for (const [name, key] of Object.entries(spec.reads)) {
-		if (RANK[key.scope] < RANK[spec.scope]) {
+		if (key.scope === "document" && spec.scope !== "document") {
 			throw new Error(
 				`Check "${spec.id}" has scope "${spec.scope}" and cannot read "${name}" (${key.name}), a ${key.scope}-scope fact`,
 			);
@@ -139,7 +143,8 @@ export const Check = {
 	/**
 	 * Declares a check. Throws (a programming error) when `codes` is empty, a code is neither a core
 	 * `LintCode` or `ConformanceCode` nor namespaced with a `/`, a memoized check declares `refresh`, or a
-	 * check reads a fact of a narrower scope than its own.
+	 * a bundle- or set-scope check reads a document-scope fact (a document-scope
+	 * check may read a fact of any scope, and a set-scope check may read bundle- and set-scope facts).
 	 */
 	make: ((
 		spec: CheckDeclaration<CheckReads, unknown> & {

@@ -65,7 +65,7 @@ describe("Check.make", () => {
 		assert.isDefined(byPolicy.refresh);
 	});
 
-	it("a document-scope check may read a bundle-scope fact; a bundle-scope check may not read a document-scope fact", () => {
+	it("a document-scope check may read a bundle-scope fact; a set-scope check may read a bundle-scope fact; a bundle- or set-scope check may not read a document-scope fact", () => {
 		const document = Check.make({
 			...base,
 			codes: ["broken-links"],
@@ -84,6 +84,14 @@ describe("Check.make", () => {
 				}),
 			/document/,
 		);
+		const set = Check.make({
+			...base,
+			scope: "set",
+			codes: ["broken-links"],
+			kind: "memoized",
+			reads: { bundle: Facts.Bundle },
+		});
+		assert.strictEqual(set.scope, "set");
 		assert.throws(
 			() =>
 				Check.make({
@@ -91,9 +99,9 @@ describe("Check.make", () => {
 					scope: "set",
 					codes: ["broken-links"],
 					kind: "memoized",
-					reads: { bundle: Facts.Bundle },
+					reads: { document: Facts.Document },
 				}),
-			/bundle/,
+			/document/,
 		);
 	});
 

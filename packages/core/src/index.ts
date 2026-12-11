@@ -23,6 +23,7 @@ export {
 } from "./Bundle.js";
 export type {
 	AnyCheck,
+	CheckDeclaration,
 	CheckInput,
 	CheckReads,
 	CheckScope,
