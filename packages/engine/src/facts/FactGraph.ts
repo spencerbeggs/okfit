@@ -849,7 +849,15 @@ export const make = (options?: MakeOptions): FactGraph => {
 			for (const child of (queue[index] as AtomRegistry.Node<unknown>).children) {
 				if (going.has(child)) continue;
 				const found = byAtom.get(child.atom);
-				if (found?.kind !== "fact" || found.drop === undefined) continue;
+				if (found?.kind !== "fact") continue;
+				// A member that already left its family goes whatever else it reads (its drop has run, so it is not one of
+				// `members`), and its own readers are checked below like any other's.
+				if (found.dropped) {
+					going.add(child);
+					queue.push(child);
+					continue;
+				}
+				if (found.drop === undefined) continue;
 				if (![...child.parents].every((parent) => going.has(parent))) continue;
 				going.add(child);
 				queue.push(child);
@@ -861,8 +869,6 @@ export const make = (options?: MakeOptions): FactGraph => {
 			for (const child of node.children) {
 				if (going.has(child)) continue;
 				const found = byAtom.get(child.atom);
-				// A member that has left its family is on its way out of the registry: it is no reader to wait for.
-				if (found?.kind === "fact" && found.dropped) continue;
 				usage(
 					"source-in-use",
 					`"${record.name}" cannot be removed: ${found === undefined ? "a node" : `"${labelOf(found)}"`} outside the family members that read only it still reads it`,
