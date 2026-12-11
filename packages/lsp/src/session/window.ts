@@ -48,7 +48,7 @@ export interface RootSession {
 	/**
 	 * Asks for a refresh: the root's next `full` revalidate is dispatched with `refresh: true`, so every opaque check runs
 	 * again whatever its policy says, once. An `edit` revalidate leaves the request for the `full` one. The request is the
-	 * window's, keyed by root, so it outlives a change of the root's entry.
+	 * window's, keyed by root, so it outlives a change of the root's entry, and it is forgotten when the root leaves the window (its last folder removed, or the set dropping it).
 	 */
 	readonly requestRefresh: () => Effect.Effect<void>;
 	/** Validates this root on `tier` (`now` read once by the caller) and answers what it came to. */
@@ -193,6 +193,14 @@ export const makeWindowEngine = (): Effect.Effect<WindowEngine, never, EngineFol
 		const exclusive = <A>(body: Effect.Effect<A>): Effect.Effect<A> =>
 			Effect.uninterruptible(folderTurn.withPermit(body));
 
+		/** The roots that asked for a refresh, until the `full` revalidate that carries it. */
+		const refreshing = new Set<string>();
+		/** Forgets the request of a root the engine no longer knows (its last folder left, or the set dropped it). */
+		const forgetLeft = Effect.gen(function* () {
+			const known = new Set((yield* engine.bundles()).map(({ root }) => root));
+			for (const root of refreshing) if (!known.has(root)) refreshing.delete(root);
+		});
+
 		const resolve: WindowEngine["resolve"] = (folder) =>
 			exclusive(
 				Effect.gen(function* () {
@@ -204,12 +212,10 @@ export const makeWindowEngine = (): Effect.Effect<WindowEngine, never, EngineFol
 					if (state === undefined) {
 						return yield* Effect.die(new Error("the engine holds no state for a folder this window just resolved"));
 					}
+					yield* forgetLeft;
 					return { state, accepted: outcome.accepted, rejected: outcome.rejected };
 				}),
 			);
-
-		/** The roots that asked for a refresh, until the `full` revalidate that carries it. */
-		const refreshing = new Set<string>();
 
 		const revalidate: WindowEngine["revalidate"] = (root, tier, now) =>
 			Effect.gen(function* () {
@@ -252,7 +258,8 @@ export const makeWindowEngine = (): Effect.Effect<WindowEngine, never, EngineFol
 
 		return {
 			resolve,
-			remove: (folder) => exclusive(Effect.asVoid(commit([{ _tag: "FolderRemoved", folder }]))),
+			remove: (folder) =>
+				exclusive(Effect.asVoid(Effect.andThen(commit([{ _tag: "FolderRemoved", folder }]), forgetLeft))),
 			folder: (folder) => engine.folder(folder),
 			configChanged: (changed, removed) =>
 				exclusive(
@@ -261,6 +268,7 @@ export const makeWindowEngine = (): Effect.Effect<WindowEngine, never, EngineFol
 							...changed.map((file) => ({ _tag: "ConfigChanged", path: file }) as const),
 							...removed.map((file) => ({ _tag: "ConfigRemoved", path: file }) as const),
 						]);
+						yield* forgetLeft;
 						return { folders: outcome.folders, accepted: outcome.accepted, rejected: outcome.rejected };
 					}),
 				),
