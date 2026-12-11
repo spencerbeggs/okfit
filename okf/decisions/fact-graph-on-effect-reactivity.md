@@ -34,8 +34,8 @@ x-okfit-integrity:
     body: 1909696eb95d7e21
   verified:
     by: human:spencer
-    at: 2026-12-08T19:45:45Z
-    content: efe87e89eda3559d
+    at: 2026-12-11T05:46:10Z
+    content: fcb2e3a8af7b75a3
 verified:
   - by: human:spencer
     at: 2026-12-06T22:28:00Z
@@ -43,6 +43,8 @@ verified:
     at: 2026-12-07T19:19:30Z
   - by: human:spencer
     at: 2026-12-08T19:45:45Z
+  - by: human:spencer
+    at: 2026-12-11T05:46:10Z
 ---
 
 # The fact graph is okfit's own contract over effect/reactivity, kept inside one folder
