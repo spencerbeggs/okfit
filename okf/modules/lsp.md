@@ -10,10 +10,10 @@ tags:
   - dx
 generated:
   by: okfit/claude-code
-  at: 2026-12-09T19:44:30Z
+  at: 2026-12-11T04:53:32Z
 x-okfit-integrity:
   generated:
-    body: 08d244d73f66ab6f
+    body: 6810667501e4287d
 ---
 
 # LSP
@@ -48,7 +48,7 @@ actions](../decisions/frontmatter-edits.md).
 `inlayHintProvider: true`, alongside the diagnostics push the server has
 offered since phase 3. `features/names.ts`'s `OKFIT_COMMANDS`
 (`okfit.lsp.setStatus`, `okfit.lsp.markVerified`,
-`okfit.lsp.verifyAndMarkStable`, `okfit.lsp.revalidate`)
+`okfit.lsp.verifyAndMarkStable`, `okfit.lsp.revalidate`, `okfit.lsp.refresh`, `okfit.lsp.applyMigrationFix`)
 and `OKFIT_CODE_ACTION_KINDS` (`quickfix`, `okfit.status`, `okfit.verify`)
 are the exact strings both `server.ts` and the VS Code extension agree on,
 without either importing the other. The command ids sit under `okfit.lsp.`
@@ -139,7 +139,7 @@ the disabled action; what a client then shows for it is the client's choice
 BOM decodes as a concept (the engine's overlay reads it as its file on disk
 would); the server maps every range it sends, and every position it receives,
 by one character on line 0 (`convert/bom.ts`), and no edit covers the BOM (#532); a location into a closed on-disk BOM file is in BOM-less coordinates, as VS Code strips the BOM. `registerCommands` (`src/features/commands.ts`) answers
-`workspace/executeCommand` for the five `OKFIT_COMMANDS`:
+`workspace/executeCommand` for the six `OKFIT_COMMANDS`:
 `okfit.lsp.setStatus [uri, status]`, `okfit.lsp.markVerified [uri]` and
 `okfit.lsp.verifyAndMarkStable [uri]` compute a `TextEdit` and send it to
 the client with `workspace/applyEdit`, answering the client's own result
@@ -149,7 +149,7 @@ status is not `draft`, plus `AlreadyVerified`, `ActorUnresolved` and
 both fail `UnknownStatusCannotBeVerified` on a concept whose status is outside
 the vocabulary, and the editor has no exception like the CLI's `--stable`); `okfit.lsp.revalidate
 [rootUri?]` schedules a `full` revalidate on one named bundle root or every
-live session and answers the root URIs revalidated. `okfit.lsp.applyMigrationFix
+live session and answers the root URIs revalidated; `okfit.lsp.refresh [rootUri?]` is the same with a refresh request: the root's `full` revalidate is dispatched with `refresh: true`, so every opaque check (one that reads git or the disk behind the engine's back) runs again whatever its refresh policy says, for that revalidate only. `okfit.lsp.applyMigrationFix
 [uri, kind]` is the command behind the migration quick fixes: it revalidates
 and settles, plans one fix kind for that one file over the open buffers
 (`RootSession.planMigration`, one at a time per server), refuses with the engine's own text rather than

@@ -1,8 +1,8 @@
 /**
- * `registerCommands`: `workspace/executeCommand` for the five okfit commands
+ * `registerCommands`: `workspace/executeCommand` for the six okfit commands
  * `features/names.ts`'s `OKFIT_COMMANDS` advertises -- `okfit.lsp.setStatus`,
  * `okfit.lsp.markVerified`, `okfit.lsp.verifyAndMarkStable`,
- * `okfit.lsp.revalidate`, `okfit.lsp.applyMigrationFix`.
+ * `okfit.lsp.revalidate`, `okfit.lsp.refresh`, `okfit.lsp.applyMigrationFix`.
  *
  * `okfit.lsp.setStatus`, `okfit.lsp.markVerified` and `okfit.lsp.verifyAndMarkStable`
  * (a draft's verify-and-promote, one edit) compute a `TextEdit` with
@@ -16,7 +16,8 @@
  * `okfit.lsp.revalidate` schedules a `full` revalidate (`handle.scheduler.schedule("full")`
  * then `.settle`, the same warm-up path `features/concepts.ts` uses) on one
  * named bundle root or, with no argument, every live session, and answers
- * with the root URIs it revalidated.
+ * with the root URIs it revalidated. `okfit.lsp.refresh` is the same with a refresh request (`RootSession.requestRefresh`
+ * first), so that revalidate runs every opaque check again.
  *
  * `okfit.lsp.applyMigrationFix` runs one at a time per server, from its revalidate through the client's
  * `workspace/applyEdit` answer, so two fixes on an unopened file (which carries no version for the client to check)
@@ -75,7 +76,7 @@ const MarkVerifiedArgs = Schema.Tuple([Schema.String]);
 const VerifyAndMarkStableArgs = Schema.Tuple([Schema.String]);
 /** `[uri, kind]` for `okfit.lsp.applyMigrationFix`. */
 const ApplyMigrationFixArgs = Schema.Tuple([Schema.String, Schema.Literals(["okf-version", "root-relative-path"])]);
-/** `[rootUri?]` for `okfit.lsp.revalidate`: the array may be empty. */
+/** `[rootUri?]` for `okfit.lsp.revalidate` and `okfit.lsp.refresh`: the array may be empty. */
 const RevalidateArgs = Schema.Tuple([Schema.optionalKey(Schema.String)]);
 
 /** `params.arguments` (`undefined` when the client sent none) decoded through `schema`, or `LspError` naming `expected`. */
@@ -209,25 +210,34 @@ const handleVerifyAndMarkStable = (
 		return yield* applyConceptEdit(transport, uri, target, "Mark verified and stable", edits);
 	});
 
-/** Result of `okfit.lsp.revalidate`. @public */
+/** Result of `okfit.lsp.revalidate` and `okfit.lsp.refresh`. @public */
 export interface RevalidateResult {
-	/** The root URIs of every session `okfit.lsp.revalidate` scheduled a `full` revalidate for. */
+	/** The root URIs of every session the command scheduled a `full` revalidate for. */
 	readonly roots: ReadonlyArray<string>;
 }
 
+/**
+ * `okfit.lsp.revalidate` and `okfit.lsp.refresh`: one `full` revalidate on the named root or every live session; the
+ * refresh one first asks each session for a refresh, so that revalidate runs every opaque check again.
+ */
 const handleRevalidate = (
 	registry: SessionRegistryShape,
 	args: ReadonlyArray<unknown> | undefined,
+	command: "okfit.lsp.revalidate" | "okfit.lsp.refresh",
 ): Effect.Effect<RevalidateResult, LspError> =>
 	Effect.gen(function* () {
-		const [rootUri] = yield* decodeArgs(RevalidateArgs, args, "okfit.lsp.revalidate expects [rootUri?]");
+		const [rootUri] = yield* decodeArgs(RevalidateArgs, args, `${command} expects [rootUri?]`);
 		const handles = yield* registry.sessions;
 		const rootPath = rootUri === undefined ? Option.none<string>() : LspUri.toPath(rootUri, URI_OPTIONS);
 		const targets =
 			rootUri === undefined ? handles : handles.filter((handle) => Option.contains(rootPath, handle.bundleRoot));
 		yield* Effect.forEach(
 			targets,
-			(handle) => Effect.andThen(handle.scheduler.schedule("full"), handle.scheduler.settle),
+			(handle) =>
+				Effect.andThen(
+					command === "okfit.lsp.refresh" ? handle.session.requestRefresh() : Effect.void,
+					Effect.andThen(handle.scheduler.schedule("full"), handle.scheduler.settle),
+				),
 			{ discard: true, concurrency: "unbounded" },
 		);
 		return { roots: targets.map((handle) => LspUri.fromPath(handle.bundleRoot, URI_OPTIONS)) };
@@ -345,7 +355,8 @@ const dispatch = (
 		case "okfit.lsp.verifyAndMarkStable":
 			return handleVerifyAndMarkStable(registry, documents, transport, params.arguments);
 		case "okfit.lsp.revalidate":
-			return handleRevalidate(registry, params.arguments);
+		case "okfit.lsp.refresh":
+			return handleRevalidate(registry, params.arguments, params.command);
 		case "okfit.lsp.applyMigrationFix":
 			// One at a time, from the revalidate through the client's applyEdit answer: a second fix on an unopened file
 			// (no version to check) would otherwise be planned from the same text and insert its `/` again.

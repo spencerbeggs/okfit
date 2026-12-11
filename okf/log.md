@@ -4,6 +4,7 @@
 
 * Updated Telemetry export at the three entry points
 * Updated okfit-mcp — MCP tool and resource contract
+* Updated LSP
 
 ## 2026-12-10
 

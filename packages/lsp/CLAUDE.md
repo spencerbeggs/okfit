@@ -622,7 +622,7 @@ re-checks through `writeRefusal` before it computes an edit.
 ## Commands
 
 `registerCommands` (`src/features/commands.ts`) wires `workspace/
-executeCommand` onto the transport for the five ids `features/names.ts`'s
+executeCommand` onto the transport for the six ids `features/names.ts`'s
 `OKFIT_COMMANDS` advertises. The ids live under `okfit.lsp.` on purpose:
 `vscode-languageclient` registers every advertised id as a VS Code command,
 so an id a client extension also contributes (the okfit extension's own
@@ -703,6 +703,15 @@ naming it (`-32601`).
   every other revalidate) even though no `textDocument/publishDiagnostics`
   follows it, since `onRevalidate`'s publish step only republishes a file
   whose set actually changed.
+- **`okfit.lsp.refresh`** -- the same args, answer and revalidate as
+  `okfit.lsp.revalidate`, after `handle.session.requestRefresh()`: the window
+  (`session/window.ts`) keeps the roots that asked in a set, and the next `full`
+  `revalidate` of the root takes the request (an `edit` one leaves it) and
+  dispatches the event with `refresh: true`, so every opaque check runs again
+  once. The request is the window's, not the handle's, so a change of the
+  root's entry between the command and the revalidate does not lose it. The
+  scheduler is not involved: a refresh and a plain `full` that coalesce run one
+  revalidate, which refreshes.
 
 `registerCommands` is registered on `transport` after `registerCodeActions`
 in `server.ts`.

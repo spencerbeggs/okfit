@@ -45,6 +45,12 @@ export interface RootSession {
 	readonly signals: () => Effect.Effect<Option.Option<ReadonlyMap<string, ConceptSignal>>>;
 	/** The config the caller holds for the root (the bundle entry's), handed back as given. */
 	readonly config: () => OkfitConfig;
+	/**
+	 * Asks for a refresh: the root's next `full` revalidate is dispatched with `refresh: true`, so every opaque check runs
+	 * again whatever its policy says, once. An `edit` revalidate leaves the request for the `full` one. The request is the
+	 * window's, keyed by root, so it outlives a change of the root's entry.
+	 */
+	readonly requestRefresh: () => Effect.Effect<void>;
 	/** Validates this root on `tier` (`now` read once by the caller) and answers what it came to. */
 	readonly revalidate: (options: {
 		readonly now: DateTime.Utc;
@@ -202,10 +208,22 @@ export const makeWindowEngine = (): Effect.Effect<WindowEngine, never, EngineFol
 				}),
 			);
 
+		/** The roots that asked for a refresh, until the `full` revalidate that carries it. */
+		const refreshing = new Set<string>();
+
 		const revalidate: WindowEngine["revalidate"] = (root, tier, now) =>
 			Effect.gen(function* () {
 				const key = path.resolve(root);
-				const outcome = yield* engine.dispatch({ changes: [], now, tier, validate: [key] });
+				// Short-circuit: only a `full` revalidate takes the request, an `edit` one leaves it.
+				const refresh = tier === "full" && refreshing.delete(key);
+				const outcome = yield* engine.dispatch({
+					changes: [],
+					now,
+					tier,
+					validate: [key],
+					// exactOptionalPropertyTypes: omit the key rather than set it to undefined.
+					...(refresh ? { refresh } : {}),
+				});
 				const one = outcome.bundles.get(key);
 				// The engine validates only the roots that have inputs: a root no folder reaches is not in the outcome.
 				if (one === undefined) return { _tag: "Unknown" } as const;
@@ -260,6 +278,7 @@ export const makeWindowEngine = (): Effect.Effect<WindowEngine, never, EngineFol
 					graph: () => engine.graph(key),
 					signals: () => engine.signals(key),
 					config: () => config,
+					requestRefresh: () => Effect.sync(() => void refreshing.add(key)),
 					revalidate: ({ now, tier }) => revalidate(key, tier, now),
 					planMigration: (options) => engine.planMigration(key, options),
 				};
