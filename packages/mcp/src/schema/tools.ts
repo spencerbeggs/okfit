@@ -306,6 +306,12 @@ export const ValidateBundleParams = Schema.Struct({
 		}),
 	),
 	documents: Schema.optionalKey(Schema.Array(ValidateBundleDocument)),
+	refresh: Schema.optionalKey(
+		Schema.Boolean.annotate({
+			description:
+				"Run every check that reads outside the bundle's own files (git history, for one) again instead of reusing a stored result. The server keeps no result between calls, so every such check already runs on a call; the flag says it was asked for. Default false",
+		}),
+	),
 });
 /** @public */
 export type ValidateBundleParams = typeof ValidateBundleParams.Type;

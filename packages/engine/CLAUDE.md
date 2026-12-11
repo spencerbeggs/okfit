@@ -142,8 +142,11 @@ src/
   checks/                   -- the check runner over the fact graph (internal): registry.ts (BUILTIN_CHECKS: core's `broken-links` and profiles' two `generated-at-drift` checks (`Provenance.bodyCheck`, `Provenance.gitCheck`), PRODUCER_ORDER: the codes in the
                                 coarse step's report order, placeByProducer: puts a check's findings in the coarse lint where the step had them),
                                 runner.ts (makeRunner: `due` the runs a check owes a root (a check whose read facts' revisions or whose codes'
-                                `severity[<root>\0<code>]` facts moved, or with no stored result; a code `off` is not run; an opaque check runs on
-                                every `full` event and never on an `edit` one), `run` them and answer the changes that store each result in the
+                                `severity[<root>\0<code>]` facts moved, or with no stored result; a code `off` is not run; an opaque check never runs on an
+                                `edit` event, and on a `full` one runs when `EngineEvent.refresh` asks, its reads moved, it has no result, or its
+                                `refresh` policy answers refresh (`maxAge`: age at the event's `now` >= it; `check`: asked on every `full` event over
+                                the facts it lists; one with no policy runs on every `full` event); the answer's reason is stored on the result and
+                                each run opens a `Check.run` span, ids and roles only), `run` them and answer the changes that store each result in the
                                 `result[<id>\0<root>\0<file>]` source family (a failed run is one diagnostic naming the check), `diagnosticsOf`,
                                 `prune` and `release`). The engine runs it after each step and merges the diagnostics into the published
                                 `RunResult.report.lint`; `RunOptions.moved` leaves the codes it runs out of the coarse step

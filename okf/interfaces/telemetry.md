@@ -7,7 +7,7 @@ resource: ../../packages/engine/src/telemetry.ts
 status: draft
 generated:
   by: okfit/claude-code
-  at: 2026-12-09T19:44:30Z
+  at: 2026-12-11T04:47:11Z
 tags:
   - observability
 sources:
@@ -59,9 +59,12 @@ sources:
   - id: engine-decode-test
     resource: ../../packages/engine/__test__/engine/configFiles.test.ts
     title: The decodeConfig span test
+  - id: engine-refresh-test
+    resource: ../../packages/engine/__test__/checks/refresh.test.ts
+    title: The refresh policy and Check.run span tests
 x-okfit-integrity:
   generated:
-    body: e7cdf12fbed9f5a6
+    body: 859601f040e07581
   verified:
     by: human:spencer
     at: 2026-12-09T21:25:34Z
@@ -156,6 +159,7 @@ The CLI's trace has one root, `effected.cli_kit.CliRuntime.main`, which the kit'
 | --- | --- | --- |
 | `Engine.dispatch` | Once per event on the engine's step queue, which is any event that is not a buffer edit: a folder or config change, a pin, a validation. It sits under the span current when the event is dispatched (a command's `Okfit.run`, a tool call), not the span current when the engine was built, and is a root where none is.[^engine-dispatch][^engine-spans-test] | `okfit.tier` (`edit` or `full`) and `okfit.changes.count`, set when it opens; `okfit.bundles.count` (bundles validated), `okfit.recomputed.count` (facts recomputed) and `okfit.rejected.count` (config files rejected), set when the event completes, so a defect leaves them off.[^engine-dispatch][^engine-spans-test] |
 | `Engine.bundleStep` | Once per validated bundle, under `Engine.dispatch`. `Validate.run` nests under it.[^engine-spans-test][^cli-e2e][^mcp-e2e][^lsp-e2e] | `okfit.tier`.[^engine-spans-test] |
+| `Check.run` | Once per check run, under the `Engine.dispatch` whose event owed it (a check runs after its bundle's step, so it is a sibling of `Engine.bundleStep`, not a child). A run is a memoized check whose reads moved, an opaque check on a `full` event, or a refresh request. An event that owes nothing opens none. | `okfit.check.id` (the check's id), `okfit.check.scope` (`document` or `bundle`) and `okfit.check.refresh` (`true` when a refresh request or the check's refresh policy asked for the run). No root or file: those are paths.[^engine-refresh-test] |
 | `Engine.decodeConfig` | When a config file is decoded, not when its text is already on record. It runs while a folder or config change is resolved, so under `Engine.dispatch`.[^engine-decode-test] | `okfit.config.role` (`project`, `local` or `bundle`).[^engine-decode-test] |
 
 A buffer edit (a document-only event that validates nothing) opens no span, and adds no attribute to the span its caller has open, so a keystroke adds no root.[^engine-spans-test] Each config file the engine reads opens one kit span, `effected.files.AtomicFile.readFileStringOption`, at `Debug` and with no attributes, under the `Engine.dispatch` that resolved the folder. All three entry points record it at the default trace level, and `OKFIT_TRACE_LEVEL=info` or higher leaves it out. The language-server suite pins its parentage, and each of the three suites pins that `info` drops it; the CLI suite runs `okfit validate` over a project that has a config file.[^cli-e2e][^mcp-e2e][^lsp-e2e]
@@ -226,3 +230,4 @@ Delivery can delay exit. The exporter's finalizer drains for up to its shutdown 
 [^engine-dispatch]: `packages/engine/src/engine/Engine.ts`
 [^engine-spans-test]: `packages/engine/__test__/engine/bundleLayer.test.ts`
 [^engine-decode-test]: `packages/engine/__test__/engine/configFiles.test.ts`
+[^engine-refresh-test]: `packages/engine/__test__/checks/refresh.test.ts`

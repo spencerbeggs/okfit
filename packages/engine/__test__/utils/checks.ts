@@ -1,4 +1,4 @@
-import type { AnyCheck, CheckReads, CheckScope, CheckStatus } from "@okfit/core";
+import type { AnyCheck, CheckReads, CheckScope, CheckStatus, RefreshPolicy } from "@okfit/core";
 import { Check, Diagnostic } from "@okfit/core";
 import { Effect } from "effect";
 
@@ -17,6 +17,8 @@ export interface ProbeOptions {
 	readonly reads: CheckReads;
 	readonly status?: CheckStatus;
 	readonly kind?: "memoized" | "opaque";
+	/** The refresh policy of an opaque check. */
+	readonly refresh?: RefreshPolicy;
 	/** The diagnostics a run gives; the default is none. */
 	readonly give?: (input: { readonly file: string | undefined }) => ReadonlyArray<Diagnostic>;
 	/** Replaces the whole run: a failure, a defect. */
@@ -41,7 +43,11 @@ export const probe = (options: ProbeOptions): Probe => {
 	} as const;
 	const check =
 		options.kind === "opaque"
-			? Check.make({ ...declaration, kind: "opaque" })
+			? Check.make({
+					...declaration,
+					kind: "opaque",
+					...(options.refresh === undefined ? {} : { refresh: options.refresh }),
+				})
 			: Check.make({ ...declaration, kind: "memoized" });
 	return { check, runs };
 };

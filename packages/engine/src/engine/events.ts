@@ -137,6 +137,13 @@ export interface EngineEvent {
 	readonly references?: ReadonlyMap<string, ReferenceContext>;
 	/** `validate --target`: adds `RunResult.migration`, for pinned and folder bundles alike. */
 	readonly target?: string;
+	/**
+	 * A refresh request: on the `full` tier every opaque check runs again, whatever its refresh policy and stored result
+	 * say, for this event only. A memoized check is not affected, and an `edit`-tier event runs no opaque check.
+	 *
+	 * @internal
+	 */
+	readonly refresh?: boolean;
 }
 
 /**
@@ -198,7 +205,10 @@ export interface EventOutcome extends EngineOutcome {
 
 /**
  * One run of a check: its id, the bundle root and the bundle-relative file of a document-scope run (`undefined` for any
- * other scope).
+ * other scope), and why it was owed beyond its reads moving or having no result: `refresh` is true when a refresh request
+ * or the check's refresh policy asked for it, and `reason` is the text the request or the policy's answer gave
+ * (`undefined` for a policy answering a bare `true`, and for a run owed for another cause). The run stores `reason` with
+ * its result.
  *
  * @internal
  */
@@ -206,4 +216,6 @@ export interface CheckRun {
 	readonly id: string;
 	readonly root: string;
 	readonly file: string | undefined;
+	readonly refresh: boolean;
+	readonly reason: string | undefined;
 }

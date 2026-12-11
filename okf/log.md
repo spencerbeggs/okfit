@@ -1,5 +1,10 @@
 # Log
 
+## 2026-12-11
+
+* Updated Telemetry export at the three entry points
+* Updated okfit-mcp — MCP tool and resource contract
+
 ## 2026-12-10
 
 * Updated Contributor guide -- making a pull request

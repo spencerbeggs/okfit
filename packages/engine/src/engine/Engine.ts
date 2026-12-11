@@ -552,7 +552,7 @@ const build = (
 				const known = documentFacts.files(root);
 				const files = known === undefined ? [] : [...known].filter((file) => file.endsWith(".md"));
 				runner.prune(root, files);
-				const owed = runner.due(root, event.tier, files);
+				const owed = runner.due(root, event.tier, files, { now: event.now, refresh: event.refresh === true });
 				// The checks read git as the step did: under the trust of the repository the bundle sits in.
 				const ran = yield* runner
 					.run(owed, event.now)
@@ -563,7 +563,8 @@ const build = (
 				// A refused repository config fails the bundle, or refuses its declared checkout, as it did the step.
 				if (Result.isFailure(ran)) return steps.failed(prepared.get(root), ran.failure);
 				const stored = ran.success;
-				for (const { check, file } of owed) checkRuns.push({ id: check.id, root, file });
+				for (const { check, file, refresh, reason } of owed)
+					checkRuns.push({ id: check.id, root, file, refresh, reason });
 				recomputed.push(...facts.takeLog());
 				if (stored.length > 0) recomputed.push(...facts.commit(stored).recomputed);
 				const diagnostics = runner.diagnosticsOf(root);
