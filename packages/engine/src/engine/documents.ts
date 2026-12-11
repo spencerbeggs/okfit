@@ -1,7 +1,7 @@
 import type { BundleLoadError, BundleRead, BundleReadEntry, Diagnostic, LoadedBundle, ParsedFile } from "@okfit/core";
 import { Bundle, Graph, LinkTargets, LoadedConcept, OkfVersion } from "@okfit/core";
-import type { Context, Path } from "effect";
-import { Effect, Equal, FileSystem, Option, Result } from "effect";
+import type { Context, FileSystem, Path } from "effect";
+import { Effect, Equal, Option, Result } from "effect";
 import type { Change, Fact, FactGraph, Recomputed } from "../facts/FactGraph.js";
 import { set } from "../facts/FactGraph.js";
 import type { RevalidateTier } from "../session/tier.js";
@@ -181,8 +181,8 @@ export const makeDocuments = (facts: FactGraph): Documents => {
 };
 
 /**
- * What reading a bundle's documents needs besides the graph: the overlay file system a read must go through, and the
- * services the loader runs under.
+ * What reading a bundle's documents needs besides the graph: the services the loader runs under, with the overlay as
+ * their file system, so a read sees the open buffers and never the bare disk.
  *
  * @internal
  */
@@ -190,8 +190,6 @@ export interface DocumentReadsEnv {
 	readonly facts: FactGraph;
 	readonly documents: Documents;
 	readonly path: Path.Path;
-	/** The overlay file system: a read sees the open buffers, never the bare disk. */
-	readonly fileSystem: FileSystem.FileSystem;
 	readonly context: Context.Context<EngineServices>;
 }
 
@@ -231,7 +229,7 @@ export const makeDocumentReads = (env: DocumentReadsEnv): DocumentReads => {
 	const pending = new Map<string, Map<string, number>>();
 
 	const provided = <A, E>(effect: Effect.Effect<A, E, FileSystem.FileSystem | Path.Path>): Effect.Effect<A, E> =>
-		effect.pipe(Effect.provideService(FileSystem.FileSystem, env.fileSystem), Effect.provideContext(env.context));
+		Effect.provideContext(effect, env.context);
 
 	/** Commits `changes`, releases what `keep` leaves out, and answers the root's bundle. One synchronous turn. */
 	const land = (

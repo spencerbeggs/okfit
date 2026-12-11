@@ -328,6 +328,14 @@ export const makeRunner = (env: RunnerEnv): Runner => {
 		Effect.gen(function* () {
 			const { check, root, file, reason, failure } = owed;
 			const { values, revisions } = inputsOfRun(check, root, file);
+			/** An error finding about the check itself, filed under its first code. */
+			const aboutCheck = (what: string): Diagnostic =>
+				Diagnostic.make({
+					file: file ?? "",
+					code: check.codes[0] as Diagnostic["code"],
+					severity: "error",
+					message: `check "${check.id}" ${what}`,
+				});
 			// A check's requirements are `any` in a registry; the engine's context serves what a check may require.
 			const running = check.run({ root, file, values, now }).pipe(Effect.provideContext(env.context)) as Effect.Effect<
 				ReadonlyArray<Diagnostic>,
@@ -345,27 +353,10 @@ export const makeRunner = (env: RunnerEnv): Runner => {
 				if (Option.isSome(refusal) && refusal.value instanceof RepositoryConfigRefusedError) {
 					return yield* Effect.fail(refusal.value);
 				}
-				diagnostics = [
-					Diagnostic.make({
-						file: file ?? "",
-						code: check.codes[0] as Diagnostic["code"],
-						severity: "error",
-						message: `check "${check.id}" failed: ${describeCause(exit.cause)}`,
-					}),
-				];
+				diagnostics = [aboutCheck(`failed: ${describeCause(exit.cause)}`)];
 			}
-			if (failure !== undefined) {
-				// The check ran all the same; its result says its policy could not be asked, after the run's own findings.
-				diagnostics = [
-					...diagnostics,
-					Diagnostic.make({
-						file: file ?? "",
-						code: check.codes[0] as Diagnostic["code"],
-						severity: "error",
-						message: `check "${check.id}" refresh policy failed: ${failure}`,
-					}),
-				];
-			}
+			// The check ran all the same; its result says its policy could not be asked, after the run's own findings.
+			if (failure !== undefined) diagnostics = [...diagnostics, aboutCheck(`refresh policy failed: ${failure}`)];
 			return set(results.get(resultKey(check.id, root, file)), { diagnostics, revisions, ranAt: now, reason });
 		}).pipe(
 			// Ids and roles only: the root and the file are paths, which no span of the engine carries.
@@ -378,11 +369,13 @@ export const makeRunner = (env: RunnerEnv): Runner => {
 			}),
 		);
 
+	/** A check's place in the registry: the last tie-break of the diagnostics of one code and one scope key. */
+	const order = new Map(env.checks.map((check, at) => [check.id, at] as const));
+
 	return {
 		due,
 		run: (runs, now) => Effect.forEach(runs, (owed) => execute(owed, now), { concurrency: CONCURRENCY }),
 		diagnosticsOf: (root) => {
-			const order = new Map(env.checks.map((check, at) => [check.id, at] as const));
 			const entries: Array<{ readonly diagnostic: Diagnostic; readonly file: string; readonly check: number }> = [];
 			for (const key of results.keys()) {
 				const parts = partsOfKey(key);

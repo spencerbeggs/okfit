@@ -1,6 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
 import { SpanCapture } from "@effected/plugin/testing";
-import type { RefreshAnswer } from "@okfit/core";
+import type { RefreshAnswer, RefreshPolicy } from "@okfit/core";
 import { Check, Facts } from "@okfit/core";
 import { DateTime, Duration, Effect, Option } from "effect";
 import type { EngineExtra, EngineShape } from "../../src/engine/Engine.js";
@@ -47,19 +47,16 @@ const started = (extra: EngineExtra) =>
 		return engine;
 	});
 
+/** A bundle-scope opaque check that reads nothing and runs under `refresh`. */
+const opaqueAt = (id: string, code: string, refresh: RefreshPolicy) =>
+	probe({ id, code, scope: "bundle", reads: {}, kind: "opaque", refresh });
+
 const ran = (outcome: EventOutcome) => outcome.checkRuns.map(({ id, file }) => `${id}:${file ?? ""}`);
 
 describe("an opaque check's refresh policy", () => {
 	it.effect("maxAge reuses a result younger than it and reruns an older one", () =>
 		Effect.gen(function* () {
-			const opaque = probe({
-				id: "aged",
-				code: "footnote-undefined",
-				scope: "bundle",
-				reads: {},
-				kind: "opaque",
-				refresh: { maxAge: Duration.minutes(10) },
-			});
+			const opaque = opaqueAt("aged", "footnote-undefined", { maxAge: Duration.minutes(10) });
 			const engine = yield* started({ checks: [opaque.check] });
 			assert.deepStrictEqual(opaque.runs, [""]);
 			// Control: the check does rerun, so the reuse below is the policy's.
@@ -80,14 +77,7 @@ describe("an opaque check's refresh policy", () => {
 
 	it.effect("maxAge never reruns a check on an edit-tier event, whatever its age", () =>
 		Effect.gen(function* () {
-			const opaque = probe({
-				id: "aged",
-				code: "footnote-undefined",
-				scope: "bundle",
-				reads: {},
-				kind: "opaque",
-				refresh: { maxAge: Duration.minutes(10) },
-			});
+			const opaque = opaqueAt("aged", "footnote-undefined", { maxAge: Duration.minutes(10) });
 			const engine = yield* started({ checks: [opaque.check] });
 			const typed = yield* validateRoot(engine, "edit", 60);
 			assert.deepStrictEqual(ran(typed), []);
@@ -102,18 +92,11 @@ describe("an opaque check's refresh policy", () => {
 			Effect.gen(function* () {
 				const asked: Array<{ readonly targets: unknown; readonly age: number }> = [];
 				let answer: boolean | RefreshAnswer = Check.reuse("offline");
-				const opaque = probe({
-					id: "policy",
-					code: "footnote-undefined",
-					scope: "bundle",
-					reads: {},
-					kind: "opaque",
-					refresh: {
-						reads: { targets: Facts.LinkTargets },
-						check: ({ values, age }) => {
-							asked.push({ targets: values.targets, age: Duration.toMillis(age) });
-							return answer;
-						},
+				const opaque = opaqueAt("policy", "footnote-undefined", {
+					reads: { targets: Facts.LinkTargets },
+					check: ({ values, age }) => {
+						asked.push({ targets: values.targets, age: Duration.toMillis(age) });
+						return answer;
 					},
 				});
 				const engine = yield* started({ checks: [opaque.check] });
@@ -193,26 +176,12 @@ describe("an opaque check's refresh policy", () => {
 	it.effect("a result stamped after the event's clock is due, whatever the policy says", () =>
 		Effect.gen(function* () {
 			const asked: Array<number> = [];
-			const aged = probe({
-				id: "aged",
-				code: "footnote-undefined",
-				scope: "bundle",
+			const aged = opaqueAt("aged", "footnote-undefined", { maxAge: Duration.hours(6) });
+			const policy = opaqueAt("policy", "footnote-source-unknown", {
 				reads: {},
-				kind: "opaque",
-				refresh: { maxAge: Duration.hours(6) },
-			});
-			const policy = probe({
-				id: "policy",
-				code: "footnote-source-unknown",
-				scope: "bundle",
-				reads: {},
-				kind: "opaque",
-				refresh: {
-					reads: {},
-					check: ({ age }) => {
-						asked.push(Duration.toMillis(age));
-						return Check.reuse("fresh");
-					},
+				check: ({ age }) => {
+					asked.push(Duration.toMillis(age));
+					return Check.reuse("fresh");
 				},
 			});
 			const engine = yield* started({ checks: [aged.check, policy.check] });
@@ -260,22 +229,8 @@ describe("an opaque check's refresh policy", () => {
 
 	it.effect("refresh: true reruns every opaque check, and no memoized one", () =>
 		Effect.gen(function* () {
-			const aged = probe({
-				id: "aged",
-				code: "footnote-undefined",
-				scope: "bundle",
-				reads: {},
-				kind: "opaque",
-				refresh: { maxAge: Duration.hours(6) },
-			});
-			const policy = probe({
-				id: "policy",
-				code: "footnote-source-unknown",
-				scope: "bundle",
-				reads: {},
-				kind: "opaque",
-				refresh: { reads: {}, check: () => Check.reuse("offline") },
-			});
+			const aged = opaqueAt("aged", "footnote-undefined", { maxAge: Duration.hours(6) });
+			const policy = opaqueAt("policy", "footnote-source-unknown", { reads: {}, check: () => Check.reuse("offline") });
 			const memoized = probe({
 				id: "memoized",
 				code: "actor-email",
@@ -324,14 +279,7 @@ describe("the Check.run span", () => {
 				scope: "document",
 				reads: { document: Facts.Document },
 			});
-			const opaque = probe({
-				id: "opaque",
-				code: "footnote-source-unknown",
-				scope: "bundle",
-				reads: {},
-				kind: "opaque",
-				refresh: { maxAge: Duration.hours(6) },
-			});
+			const opaque = opaqueAt("opaque", "footnote-source-unknown", { maxAge: Duration.hours(6) });
 			const engine = yield* makePinned({ untracked: false }, { checks: [perDocument.check, opaque.check] });
 			yield* committing(engine, [pinned(inputsAt(ROOT, { config: sessionConfig() }))]);
 			const first = yield* SpanCapture.run(engine.dispatch(eventOf([], { validate: [ROOT], tier: "full" })));

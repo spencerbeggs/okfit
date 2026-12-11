@@ -273,6 +273,8 @@ const build = (
 		const context = yield* capturedServices<EngineServices>();
 		const overlay = OverlayDocuments.make();
 		const fileSystem = makeOverlayFileSystem(underlying, overlay);
+		/** The engine's services with the overlay as the file system: what a document read and a check's `run` are served from. */
+		const overlayContext = Context.add(context, FileSystem.FileSystem, fileSystem);
 		/** Held by an event for the whole of its step: one validation at a time. */
 		const queue = yield* Semaphore.make(1);
 		/**
@@ -286,7 +288,7 @@ const build = (
 
 		/** The documents of every bundle, and the reads that keep them current through the overlay. */
 		const documentFacts = makeDocuments(facts);
-		const documentReads = makeDocumentReads({ facts, documents: documentFacts, path, fileSystem, context });
+		const documentReads = makeDocumentReads({ facts, documents: documentFacts, path, context: overlayContext });
 
 		/** Every source, by name: a family's `build(key)` finds the source of its key here. */
 		const sources = new Map<string, Source<unknown>>();
@@ -367,7 +369,7 @@ const build = (
 			facts,
 			documents: documentFacts,
 			checks,
-			context: Context.add(context, FileSystem.FileSystem, fileSystem),
+			context: overlayContext,
 			inputsOf: (root) => sourcesOf(root).inputs,
 		});
 		const steps = makeSetSteps({
