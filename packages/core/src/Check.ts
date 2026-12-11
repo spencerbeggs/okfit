@@ -1,5 +1,6 @@
 import type { DateTime, Duration, Effect } from "effect";
 import { Schema } from "effect";
+import type { Digest } from "effect/crypto";
 import type { Diagnostic } from "./Diagnostic.js";
 import { DiagnosticCode } from "./Diagnostic.js";
 import type { FactKey } from "./Facts.js";
@@ -97,7 +98,11 @@ export interface CheckDeclaration<T extends CheckReads, R> {
 
 /**
  * One check: the diagnostics it may emit, the facts it reads and how it runs. `memoized` runs again only when a
- * fact it read changed; `opaque` reads what the engine cannot see (`FileSystem`, `Git`) and follows `refresh`.
+ * fact it read changed; `opaque` reads what the engine cannot see (`FileSystem`, `Git`) and follows `refresh`. The
+ * kind is declared: `Check.make` types a memoized check's requirements down to the services the facts stand for (today
+ * `Digest`), so a memoized check cannot require `FileSystem` or `Git`. A memoized check must not read `CheckInput.now`:
+ * the engine hands it the clock of the event, which is no recorded read, so its result would be reused with a stale
+ * clock until the clock is a fact.
  *
  * @public
  */
@@ -122,9 +127,10 @@ const assertValid = (
 ) => {
 	if (spec.codes.length === 0) throw new Error(`Check "${spec.id}" must declare at least one code`);
 	for (const code of spec.codes) {
-		if (!isCode(code) && !code.includes("/")) {
+		// `Diagnostic.code` is a closed union: a namespaced code could be declared and never emitted (#598).
+		if (!isCode(code)) {
 			throw new Error(
-				`Check "${spec.id}" declares code "${code}", which is neither a core code nor namespaced (<namespace>/<name>)`,
+				`Check "${spec.id}" declares code "${code}", which is not a core code (namespaced codes cannot be emitted until Diagnostic.code admits them, #598)`,
 			);
 		}
 	}
@@ -143,10 +149,11 @@ const assertValid = (
 /** @public */
 export const Check = {
 	/**
-	 * Declares a check. Throws (a programming error) when `codes` is empty, a code is neither a core
-	 * `LintCode` or `ConformanceCode` nor namespaced with a `/`, a memoized check declares `refresh`, or a
-	 * a bundle- or set-scope check reads a document-scope fact (a document-scope
-	 * check may read a fact of any scope, and a set-scope check may read bundle- and set-scope facts).
+	 * Declares a check. Throws (a programming error) when `codes` is empty, a code is not a core `LintCode` or
+	 * `ConformanceCode` (a namespaced code cannot be emitted until `Diagnostic.code` admits one, #598), a memoized
+	 * check declares `refresh`, or a bundle- or set-scope check reads a document-scope fact (a document-scope check
+	 * may read a fact of any scope, and a set-scope check may read bundle- and set-scope facts). A memoized check's
+	 * requirements are limited to the engine services core can name (today `Digest.Digest`) at the type level.
 	 */
 	make: ((
 		spec: CheckDeclaration<CheckReads, unknown> & {
@@ -157,7 +164,7 @@ export const Check = {
 		assertValid(spec);
 		return spec;
 	}) as {
-		<T extends CheckReads, R>(
+		<T extends CheckReads, R extends Digest.Digest>(
 			spec: CheckDeclaration<T, R> & { readonly kind: "memoized"; readonly refresh?: never },
 		): Check<T, R>;
 		<T extends CheckReads, R>(

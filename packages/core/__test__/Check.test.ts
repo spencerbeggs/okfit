@@ -1,5 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
-import { DateTime, Duration, Effect } from "effect";
+import { DateTime, Duration, Effect, FileSystem } from "effect";
+import { Digest } from "effect/crypto";
 import type { AnyCheck, CheckInput, CheckReads, Check as CheckType } from "../src/Check.js";
 import { Check } from "../src/Check.js";
 import { Facts } from "../src/Facts.js";
@@ -22,23 +23,65 @@ describe("Check.make", () => {
 		assert.throws(() => Check.make({ ...base, codes: ["not-a-code"], kind: "memoized" }), /not-a-code/);
 	});
 
-	it("accepts a lint code, a conformance code and a namespaced code", () => {
+	it("accepts a lint code and a conformance code", () => {
 		const made = Check.make({
 			...base,
-			codes: ["broken-links", "frontmatter-unclosed", "software-project/example"],
+			codes: ["broken-links", "frontmatter-unclosed"],
 			kind: "memoized",
 		});
-		assert.deepStrictEqual(made.codes, ["broken-links", "frontmatter-unclosed", "software-project/example"]);
+		assert.deepStrictEqual(made.codes, ["broken-links", "frontmatter-unclosed"]);
 	});
 
-	it("accepts a namespaced code", () => {
-		const made = Check.make({
+	it("refuses a namespaced code until a check can emit one", () => {
+		// `Diagnostic.code` is a closed union, so a namespaced code could be declared but never emitted.
+		assert.throws(
+			() =>
+				Check.make({ ...base, id: "software-project/example", codes: ["software-project/example"], kind: "memoized" }),
+			/software-project\/example/,
+		);
+		assert.throws(
+			() => Check.make({ ...base, codes: ["broken-links", "software-project/example"], kind: "opaque" }),
+			/software-project\/example/,
+		);
+	});
+
+	it("a memoized check may require the engine's Digest and no other service", () => {
+		const digesting = Check.make({
 			...base,
-			id: "software-project/example",
-			codes: ["software-project/example"],
+			codes: ["broken-links"],
 			kind: "memoized",
+			run: () =>
+				Effect.gen(function* () {
+					yield* Digest.Digest;
+					return [];
+				}),
 		});
-		assert.strictEqual(made.id, "software-project/example");
+		assert.strictEqual(digesting.kind, "memoized");
+		// An opaque check reads what the engine cannot see, so it may require any service.
+		const reading = Check.make({
+			...base,
+			codes: ["broken-links"],
+			kind: "opaque",
+			run: () =>
+				Effect.gen(function* () {
+					yield* FileSystem.FileSystem;
+					return [];
+				}),
+		});
+		assert.strictEqual(reading.kind, "opaque");
+		const declare = () =>
+			Check.make({
+				...base,
+				codes: ["broken-links"],
+				// @ts-expect-error a memoized check cannot require the file system: its result would be reused after the disk moved
+				kind: "memoized",
+				run: () =>
+					Effect.gen(function* () {
+						yield* FileSystem.FileSystem;
+						return [];
+					}),
+			});
+		assert.isFunction(declare);
 	});
 
 	it("a memoized check cannot declare refresh", () => {

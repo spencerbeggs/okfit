@@ -1,6 +1,5 @@
 import { DateTime, Effect } from "effect";
 import type { LoadedBundle } from "../../src/Bundle.js";
-import type { Check } from "../../src/Check.js";
 import { CoreChecks } from "../../src/CoreChecks.js";
 import type { Diagnostic } from "../../src/Diagnostic.js";
 import { Graph } from "../../src/Graph.js";
@@ -20,16 +19,3 @@ export const brokenLinksOverConcepts = (bundle: LoadedBundle): Effect.Effect<Rea
 		}),
 	).pipe(Effect.map((lists) => lists.flat()));
 };
-
-/** A check that reads nothing and reports nothing, for tests of `Check.make`'s own rules. */
-export const emptyCheck = (overrides: Partial<Check<Record<string, never>, never>> = {}) => ({
-	id: "x",
-	codes: ["broken-links"],
-	source: "core.lint" as const,
-	scope: "document" as const,
-	status: "implemented" as const,
-	kind: "memoized" as const,
-	reads: {},
-	run: () => Effect.succeed([]),
-	...overrides,
-});

@@ -527,6 +527,9 @@ export class Bundle {
 	 * it for each entry: its text, or the `read-changed` or `symlink-escape` finding of a refused read. Not spanned,
 	 * because a front end calls it once per file.
 	 *
+	 * Precondition: `file` is a bundle-relative `.md` path the walk listed. It is not validated: a path that leaves the
+	 * bundle (`../x.md`) is refused, but the refusal is reported as `symlink-escape`, which misdescribes it.
+	 *
 	 * @public
 	 */
 	static readonly readFile: (
