@@ -123,7 +123,7 @@ export interface Engine {
 	 * bundle's current pin: a pin whose bundle has not been validated since leaves the earlier result in place.
 	 */
 	readonly result: (root: string) => Effect.Effect<Option.Option<RunResult>>;
-	/** How many times the bundle's inputs have changed. */
+	/** A number that moves forward each time the bundle's inputs change, `0` for a root never pinned; only ever compared. */
 	readonly configRevision: (root: string) => Effect.Effect<number>;
 	/**
 	 * Plans the safe migration fixes of one bundle toward its `migrationTarget`, reading the open buffers rather than disk
@@ -537,8 +537,10 @@ const build = (
 
 		/**
 		 * Runs the checks a step's event owes for the root, stores their results and answers the step with their
-		 * diagnostics placed in its lint, where the coarse step had them. The results are committed and the answer built with
-		 * no yield between them, so the step published after them is never one result behind.
+		 * diagnostics placed in its lint, where the coarse step had them. The results are committed here, and the answer is
+		 * built from them in the same synchronous run. The step is published after `withChecks` returns, which is an
+		 * interruption point: an event interrupted between the two leaves results one step ahead of what was published, and
+		 * the next event reuses them and publishes.
 		 */
 		const withChecks = (
 			root: string,
@@ -569,7 +571,8 @@ const build = (
 					checkRuns.push({ id: check.id, root, file, refresh, reason });
 				recomputed.push(...facts.takeLog());
 				if (stored.length > 0) recomputed.push(...facts.commit(stored).recomputed);
-				const diagnostics = runner.diagnosticsOf(root);
+				const diagnostics = runner.diagnosticsOf(root, event.tier);
+				recomputed.push(...facts.takeLog());
 				if (diagnostics.length === 0) return step;
 				const { run } = step.step;
 				const lint = placeByProducer(run.report.lint, diagnostics, loadTimeCount(run.bundle, config));

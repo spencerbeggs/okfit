@@ -8,7 +8,7 @@ import { make as makePinned } from "../../src/engine/Engine.js";
 import type { EventOutcome } from "../../src/engine/events.js";
 import { make as makeFactGraph } from "../../src/facts/FactGraph.js";
 import { ROOT, linkOutOnNthOpen, moduleConcept, recordCalls, sourceOf } from "../utils/bundle.js";
-import { committing, enginePlatform, eventOf, inputsAt, pinned, validatedOf } from "../utils/engine.js";
+import { committing, enginePlatform, eventOf, inputsAt, opened, pinned, validatedOf } from "../utils/engine.js";
 import { macrotask, ok, snapshotLabel, snapshotNodes } from "../utils/factGraph.js";
 
 // The engine's documents as sources and facts: each file's text a keyed source, each parse a fact, the bundle a step
@@ -249,6 +249,9 @@ describe("documents in the engine's graph", () => {
 				`result[broken-links\0${keyOf("b.md")}]`,
 				`text[${keyOf("b.md")}]`,
 			]);
+			// An editor holds a buffer on another file, one that is not on disk as it reads there, while b.md is deleted.
+			const buffered = moduleConcept("A", "See [B](b.md). Only in the buffer.");
+			yield* committing(engine, [opened(A, buffered)]);
 			const fs = yield* FileSystem.FileSystem;
 			yield* fs.remove(B);
 			const after = yield* validateRoot(engine, "full");
@@ -256,6 +259,9 @@ describe("documents in the engine's graph", () => {
 			assert.deepStrictEqual(mine(yield* labelsOf(engine)), []);
 			const bundle = validatedOf(after.bundles.get(ROOT)).bundle;
 			assert.deepStrictEqual([...bundle.concepts.keys()].map(String), ["a"]);
+			// The open buffer's file is untouched by the release: its members stay, and the bundle reads the buffer.
+			assert.strictEqual(sourceOf(bundle, "a.md"), buffered);
+			assert.isTrue((yield* labelsOf(engine)).includes(`text[${keyOf("a.md")}]`));
 			assert.isFalse((yield* engine.bundleDiagnostics(ROOT)).has("b.md"));
 			// a.md linked to the deleted file: its finding moved with the bundle, so the file is not forgotten by the report.
 			assert.deepStrictEqual(

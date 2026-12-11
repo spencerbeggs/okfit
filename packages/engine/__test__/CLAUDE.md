@@ -12,7 +12,7 @@ __test__/
                         # checks/{runner,brokenLinks,provenance,registry}.test.ts: which checks an event reran (`EventOutcome.checkRuns`, over fixture
                         # checks from utils/checks.ts), a code set to `off`, a failed run, a planned check, and `broken-links` as a check
                         # at parity with `runSet` and with the coarse rule; provenance.test.ts: the two `generated-at-drift` checks (a keystroke
-                        # skips the git one and keeps its result; outside git tier 1 still reports), over utils/provenance.ts's committed-tree doubles
+                        # skips the git one and keeps its result for the files it did not edit and withholds it for the edited one; outside git tier 1 still reports), over utils/provenance.ts's committed-tree doubles
   config/              # config/anchor.ts, config/layer.ts, config/resolve.ts
   context/             # context/run.ts
   engine/              # engine/{configFiles,bundleLayer,bundleStep,folders,folderStaging,folderValidate,render,run}.test.ts

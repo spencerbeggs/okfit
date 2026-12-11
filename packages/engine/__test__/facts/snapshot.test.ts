@@ -28,8 +28,9 @@ describe("FactGraph snapshot", () => {
 		assert.strictEqual(Graph.edgeCount(snapshot), 3);
 		assert.strictEqual(Graph.isAcyclic(snapshot), true);
 		assert.deepStrictEqual(snapshotNodes(snapshot), [
+			// One clock numbers every move: `f1` finishes computing before the `f2` that reads it.
 			{ kind: "fact", name: "f1", key: undefined, revision: 1 },
-			{ kind: "fact", name: "f2", key: undefined, revision: 1 },
+			{ kind: "fact", name: "f2", key: undefined, revision: 2 },
 			{ kind: "source", name: "s1", key: undefined, revision: 0 },
 			{ kind: "source", name: "s2", key: undefined, revision: 0 },
 		]);
@@ -42,9 +43,9 @@ describe("FactGraph snapshot", () => {
 		g.commit([FactGraph.set(s1, 5)]);
 		const revisions = snapshotNodes(g.snapshot()).map((node) => [node.name, node.revision]);
 		assert.deepStrictEqual(revisions, [
-			["f1", 2],
-			["f2", 2],
-			["s1", 1],
+			["f1", 4],
+			["f2", 5],
+			["s1", 3],
 			["s2", 0],
 		]);
 	});
@@ -125,7 +126,8 @@ describe("FactGraph snapshot", () => {
 		const before = g.snapshot();
 		g.commit([FactGraph.set(s1, 5)]);
 		assert.strictEqual(snapshotNodes(before).find((node) => node.name === "s1")?.revision, 0);
-		assert.strictEqual(snapshotNodes(g.snapshot()).find((node) => node.name === "s1")?.revision, 1);
+		// `f1` and `f2` took revisions 1 and 2 when they first computed.
+		assert.strictEqual(snapshotNodes(g.snapshot()).find((node) => node.name === "s1")?.revision, 3);
 	});
 
 	it("may be taken inside a compute and during a commit", () => {

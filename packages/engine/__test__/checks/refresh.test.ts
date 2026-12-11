@@ -156,13 +156,14 @@ describe("an opaque check's refresh policy", () => {
 			const outcome = yield* validateRoot(engine, "full", 1);
 			assert.deepStrictEqual(ran(outcome), ["throwing:"]);
 			assert.include(outcome.checkRuns[0]?.reason ?? "", "policy broke");
-			// The run went on, so the check's own finding stays, and the failure follows it: one error under the check's first code.
+			// The run went on, so the check's own finding stays, and the failure follows it: one finding under the check's first
+			// code, at that code's configured severity.
 			const published = validatedOf(outcome.bundles.get(ROOT)).current.get("") ?? [];
 			assert.deepStrictEqual(
 				published.map(({ code, severity, message }) => `${code}:${severity}:${message}`),
 				[
 					"footnote-undefined:warning:own finding",
-					'footnote-undefined:error:check "throwing" refresh policy failed: policy broke',
+					'footnote-undefined:warning:check "throwing" refresh policy failed: policy broke',
 				],
 			);
 			// The failure is a stored result like any other: a keystroke keeps it.
@@ -170,6 +171,40 @@ describe("an opaque check's refresh policy", () => {
 				{ _tag: "DocumentOpened", path: A, text: moduleConcept("A", "Typed.") },
 			]);
 			assert.strictEqual((validatedOf(typed.bundles.get(ROOT)).current.get("") ?? []).length, 2);
+		}).pipe(Effect.provide(enginePlatform(SEED))),
+	);
+
+	it.effect("a stored policy failure is due on the next full event, whatever the policy then answers", () =>
+		Effect.gen(function* () {
+			let throwing = true;
+			const opaque = probe({
+				id: "recovering",
+				code: "footnote-undefined",
+				scope: "bundle",
+				reads: {},
+				kind: "opaque",
+				give: () => [finding("", "footnote-undefined", "own finding")],
+				refresh: {
+					reads: {},
+					check: () => {
+						if (throwing) throw new Error("policy broke");
+						return Check.reuse("fine now");
+					},
+				},
+			});
+			const engine = yield* started({ checks: [opaque.check] });
+			const messages = (outcome: EventOutcome) =>
+				(validatedOf(outcome.bundles.get(ROOT)).current.get("") ?? []).map(({ message }) => message);
+			const broke = yield* validateRoot(engine, "full", 1);
+			assert.deepStrictEqual(ran(broke), ["recovering:"]);
+			assert.strictEqual(messages(broke).length, 2);
+			// The policy answers keep again: the stored failure is not a result worth keeping, so the check runs once more.
+			throwing = false;
+			const fixed = yield* validateRoot(engine, "full", 2);
+			assert.deepStrictEqual(ran(fixed), ["recovering:"]);
+			assert.deepStrictEqual(messages(fixed), ["own finding"]);
+			// Control: with no failure stored, the policy's keep is honoured.
+			assert.deepStrictEqual(ran(yield* validateRoot(engine, "full", 3)), []);
 		}).pipe(Effect.provide(enginePlatform(SEED))),
 	);
 

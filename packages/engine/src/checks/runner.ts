@@ -68,19 +68,24 @@ export interface Runner {
 	) => ReadonlyArray<DueRun>;
 	/**
 	 * Runs each of `runs` and answers the changes that store their results, in order: the diagnostics re-severitied by
-	 * code (an `off` one dropped), the revisions the run read, and `now`. A run that fails stores one diagnostic naming
-	 * the check; the other runs go on. A run that is refused for the git config of the repository it reads
-	 * (`RepositoryConfigRefusedError`) is no diagnostic: it is a trust refusal, and fails the whole call as it failed the
-	 * step before checks existed. The changes are not committed here.
+	 * code (an `off` one dropped), the revisions the run read, and `now`. A run that fails, or that gives a diagnostic of
+	 * a code the check did not declare (which is dropped), stores one diagnostic naming the check, under the first of its
+	 * codes that is not `off` and at that code's severity; the cause of a failure is logged and ends the `Check.run`
+	 * span, as a failure or a defect. The other runs go on. A run that is refused for the git config of the repository it
+	 * reads (`RepositoryConfigRefusedError`) is no diagnostic: it is a trust refusal, and fails the whole call as it failed
+	 * the step before checks existed. The changes are not committed here.
 	 */
 	readonly run: (
 		runs: ReadonlyArray<DueRun>,
 		now: DateTime.Utc,
 	) => Effect.Effect<ReadonlyArray<Change>, RepositoryConfigRefusedError>;
 	/**
-	 * Every result stored for the root, as diagnostics in {@link PRODUCER_ORDER} by code and then by scope key.
+	 * Every result stored for the root, as diagnostics in {@link PRODUCER_ORDER} by code and then by scope key. On the
+	 * `edit` tier an opaque check's kept result withholds the diagnostics of any file whose parse moved since the result
+	 * was made: they were read from the text of an earlier keystroke, and their ranges no longer hold. They come back
+	 * with the next `full` run of the check.
 	 */
-	readonly diagnosticsOf: (root: string) => ReadonlyArray<Diagnostic>;
+	readonly diagnosticsOf: (root: string, tier: RevalidateTier) => ReadonlyArray<Diagnostic>;
 	/**
 	 * Drops the stored results of the root that no run could replace: a document that is not in `files` or holds no
 	 * parse, and a check whose codes are all `off`.
@@ -97,6 +102,13 @@ interface StoredResult {
 	readonly ranAt: DateTime.Utc;
 	/** The reason of the refresh request or the policy's answer that owed the run; no report shows it yet. */
 	readonly reason: string | undefined;
+	/** Whether the run's refresh policy threw: the result then carries a diagnostic naming it, and the next full event reruns. */
+	readonly policyFailed: boolean;
+	/**
+	 * Opaque results only: the revision of each file's parse, for each file a diagnostic names, when the check ran. A file
+	 * whose parse has moved since is one the check's diagnostics may no longer be right about.
+	 */
+	readonly fileRevisions: ReadonlyMap<string, number>;
 }
 
 /** Whether a run is owed for a reason beyond its reads, and the reason's text. */
@@ -132,6 +144,12 @@ const sameRevisions = (a: ReadonlyMap<string, number>, b: ReadonlyMap<string, nu
 const describeThrown = (found: unknown): string => (found instanceof Error ? found.message : String(found));
 
 const describeCause = (cause: Cause.Cause<unknown>): string => describeThrown(Cause.squash(cause));
+
+/** The refusal of the repository's git config a cause carries, if it does: a trust refusal, never a finding about a check. */
+const refusalOf = (cause: Cause.Cause<unknown>): RepositoryConfigRefusedError | undefined => {
+	const found = Cause.findErrorOption(cause);
+	return Option.isSome(found) && found.value instanceof RepositoryConfigRefusedError ? found.value : undefined;
+};
 
 /**
  * Builds the runner over one fact graph. A check's `reads` keys resolve by identity to the documents' facts
@@ -299,7 +317,9 @@ export const makeRunner = (env: RunnerEnv): Runner => {
 		if (stored === undefined || !sameRevisions(stored.revisions, inputsOfRun(check, root, file).revisions)) return OWED;
 		if (check.kind === "memoized") return undefined;
 		// An opaque check with no policy runs on every `full` event.
-		return check.refresh === undefined ? OWED : ask(check.refresh, root, file, stored, event.now);
+		const answer = check.refresh === undefined ? OWED : ask(check.refresh, root, file, stored, event.now);
+		// A result that carries a policy failure is not one worth keeping, whatever the policy answers now.
+		return answer === undefined && stored.policyFailed ? OWED : answer;
 	};
 
 	const due: Runner["due"] = (root, tier, files, event) => {
@@ -324,50 +344,123 @@ export const makeRunner = (env: RunnerEnv): Runner => {
 			return [resolved === entry.severity ? entry : Diagnostic.make({ ...entry, severity: resolved })];
 		});
 
+	/**
+	 * An error finding about the check itself, under the first of its codes that is not `off`, at that code's configured
+	 * severity (`error` for a code that has no lint entry).
+	 */
+	const aboutCheck = (check: AnyCheck, root: string, file: string | undefined, what: string): Diagnostic => {
+		const code = check.codes.find((candidate) => severityOf(root, candidate) !== "off") ?? (check.codes[0] as string);
+		const resolved = severityOf(root, code);
+		return Diagnostic.make({
+			file: file ?? "",
+			code: code as Diagnostic["code"],
+			severity: resolved === undefined || resolved === "off" ? "error" : resolved,
+			message: `check "${check.id}" ${what}`,
+		});
+	};
+
+	/**
+	 * What a successful run gave: the diagnostics of the codes the check declared, each at its configured severity, and one
+	 * failure naming the check when it gave one of a code it did not declare.
+	 */
+	const admit = (
+		check: AnyCheck,
+		root: string,
+		file: string | undefined,
+		given: ReadonlyArray<Diagnostic>,
+	): ReadonlyArray<Diagnostic> => {
+		const declared = new Set<string>(check.codes);
+		const stray = [...new Set(given.filter((entry) => !declared.has(entry.code)).map((entry) => entry.code))];
+		const kept = atConfiguredSeverity(
+			root,
+			given.filter((entry) => declared.has(entry.code)),
+		);
+		return stray.length === 0
+			? kept
+			: [
+					...kept,
+					aboutCheck(check, root, file, `gave a diagnostic with a code it did not declare: ${stray.join(", ")}`),
+				];
+	};
+
+	/** The revision of a file's parse, computed first so it is the revision of the text as it is now. */
+	const parseRevision = (root: string, file: string): number => {
+		const parse = documents.parsed(root, file);
+		valueIn(parse);
+		return facts.revision(parse);
+	};
+
+	/** The revision of the parse of each file a diagnostic names, for the files the bundle holds. */
+	const parsesOf = (root: string, given: ReadonlyArray<Diagnostic>): ReadonlyMap<string, number> => {
+		const known = documents.files(root);
+		const revisions = new Map<string, number>();
+		for (const { file } of given) {
+			if (revisions.has(file) || !file.endsWith(".md") || known?.has(file) !== true) continue;
+			revisions.set(file, parseRevision(root, file));
+		}
+		return revisions;
+	};
+
 	const execute = (owed: DueRun, now: DateTime.Utc): Effect.Effect<Change, RepositoryConfigRefusedError> =>
 		Effect.gen(function* () {
 			const { check, root, file, reason, failure } = owed;
 			const { values, revisions } = inputsOfRun(check, root, file);
-			/** An error finding about the check itself, filed under its first code. */
-			const aboutCheck = (what: string): Diagnostic =>
-				Diagnostic.make({
-					file: file ?? "",
-					code: check.codes[0] as Diagnostic["code"],
-					severity: "error",
-					message: `check "${check.id}" ${what}`,
-				});
 			// A check's requirements are `any` in a registry; the engine's context serves what a check may require.
 			const running = check.run({ root, file, values, now }).pipe(Effect.provideContext(env.context)) as Effect.Effect<
 				ReadonlyArray<Diagnostic>,
 				unknown
 			>;
-			const exit = yield* Effect.exit(running);
+			// The span ends with the run's own exit, so a typed failure and a defect read as such to a trace, and the cause is
+			// logged: the result below keeps only a message. A trust refusal or an interruption is neither a bug in a check.
+			const attempt = running.pipe(
+				Effect.tapCause((cause) =>
+					Cause.hasInterruptsOnly(cause) || refusalOf(cause) !== undefined
+						? Effect.void
+						: Effect.logWarning(`check "${check.id}" failed`, cause),
+				),
+				// Ids and roles only: the root and the file are paths, which no span of the engine carries.
+				Effect.withSpan("Check.run", {
+					attributes: {
+						"okfit.check.id": check.id,
+						"okfit.check.scope": check.scope,
+						"okfit.check.refresh": owed.refresh,
+					},
+				}),
+			);
+			const exit = yield* Effect.exit(attempt);
 			let diagnostics: ReadonlyArray<Diagnostic>;
 			if (exit._tag === "Success") {
-				diagnostics = atConfiguredSeverity(root, exit.value);
+				diagnostics = admit(check, root, file, exit.value);
 			} else if (Cause.hasInterruptsOnly(exit.cause)) {
 				return yield* Effect.interrupt;
 			} else {
 				// A refusal of the repository's git config guards what runs there: it is never a finding about the check.
-				const refusal = Cause.findErrorOption(exit.cause);
-				if (Option.isSome(refusal) && refusal.value instanceof RepositoryConfigRefusedError) {
-					return yield* Effect.fail(refusal.value);
-				}
-				diagnostics = [aboutCheck(`failed: ${describeCause(exit.cause)}`)];
+				const refusal = refusalOf(exit.cause);
+				if (refusal !== undefined) return yield* Effect.fail(refusal);
+				diagnostics = [aboutCheck(check, root, file, `failed: ${describeCause(exit.cause)}`)];
 			}
 			// The check ran all the same; its result says its policy could not be asked, after the run's own findings.
-			if (failure !== undefined) diagnostics = [...diagnostics, aboutCheck(`refresh policy failed: ${failure}`)];
-			return set(results.get(resultKey(check.id, root, file)), { diagnostics, revisions, ranAt: now, reason });
-		}).pipe(
-			// Ids and roles only: the root and the file are paths, which no span of the engine carries.
-			Effect.withSpan("Check.run", {
-				attributes: {
-					"okfit.check.id": owed.check.id,
-					"okfit.check.scope": owed.check.scope,
-					"okfit.check.refresh": owed.refresh,
-				},
-			}),
-		);
+			if (failure !== undefined)
+				diagnostics = [...diagnostics, aboutCheck(check, root, file, `refresh policy failed: ${failure}`)];
+			return set(results.get(resultKey(check.id, root, file)), {
+				diagnostics,
+				revisions,
+				ranAt: now,
+				reason,
+				policyFailed: failure !== undefined,
+				fileRevisions: check.kind === "opaque" ? parsesOf(root, diagnostics) : new Map(),
+			});
+		});
+
+	/**
+	 * Whether the parse of `file` moved since an opaque result was made, or the file left the bundle: what the result says
+	 * about it was read from other text.
+	 */
+	const movedSince = (root: string, stored: StoredResult, file: string): boolean => {
+		const at = stored.fileRevisions.get(file);
+		if (at === undefined) return false;
+		return documents.files(root)?.has(file) !== true || parseRevision(root, file) !== at;
+	};
 
 	/** A check's place in the registry: the last tie-break of the diagnostics of one code and one scope key. */
 	const order = new Map(env.checks.map((check, at) => [check.id, at] as const));
@@ -375,7 +468,7 @@ export const makeRunner = (env: RunnerEnv): Runner => {
 	return {
 		due,
 		run: (runs, now) => Effect.forEach(runs, (owed) => execute(owed, now), { concurrency: CONCURRENCY }),
-		diagnosticsOf: (root) => {
+		diagnosticsOf: (root, tier) => {
 			const entries: Array<{ readonly diagnostic: Diagnostic; readonly file: string; readonly check: number }> = [];
 			for (const key of results.keys()) {
 				const parts = partsOfKey(key);
@@ -384,7 +477,10 @@ export const makeRunner = (env: RunnerEnv): Runner => {
 				if (stored === undefined) continue;
 				const { file } = parts;
 				const check = order.get(parts.id) ?? 0;
-				for (const diagnostic of stored.diagnostics) entries.push({ diagnostic, file, check });
+				for (const diagnostic of stored.diagnostics) {
+					if (tier === "edit" && movedSince(root, stored, diagnostic.file)) continue;
+					entries.push({ diagnostic, file, check });
+				}
 			}
 			return entries
 				.toSorted(

@@ -333,12 +333,20 @@ describe("the engine's bundle layer", () => {
 			const counting = countingGit();
 			return Effect.gen(function* () {
 				const engine = yield* make();
-				yield* engine.dispatch(eventOf([pinned(driftOn)], { validate: [ROOT], tier: "full" }));
+				const { spans } = yield* SpanCapture.run(
+					engine.dispatch(eventOf([pinned(driftOn)], { validate: [ROOT], tier: "full" })),
+				);
 				assert.isAbove(counting.calls(), 0);
 				// The double dies at its first call. The git tier is a check now, so that is a finding naming it, not the
-				// dispatch's failure.
+				// dispatch's failure ...
 				const found = (yield* engine.bundleDiagnostics(ROOT)).get("") ?? [];
 				assert.isTrue(found.some(({ message }) => message.includes('check "generated-at-drift-git" failed')));
+				// ... and the defect is not lost: the check's span ends as a defect, where a body check that ran well ends well.
+				const outcomes = spans
+					.filter((span) => span.name === "Check.run")
+					.map((span) => `${String(span.attributes.get("okfit.check.id"))}:${span.outcome}`);
+				assert.include(outcomes, "generated-at-drift-git:defect");
+				assert.include(outcomes, "generated-at-drift-body:success");
 			}).pipe(Effect.provide(enginePlatform(seed, counting)));
 		});
 	});
@@ -348,7 +356,8 @@ describe("the engine's bundle layer", () => {
 			const engine = yield* make();
 			yield* engine.dispatch(eventOf([pinned(inputsAt())], { validate: [ROOT] }));
 			assert.isAbove((yield* engine.bundleDiagnostics(ROOT)).size, 0);
-			assert.strictEqual(yield* engine.configRevision(ROOT), 1);
+			const firstRevision = yield* engine.configRevision(ROOT);
+			assert.isAbove(firstRevision, 0);
 			const outcome = yield* engine.dispatch(eventOf([{ _tag: "BundleUnpinned", root: ROOT }], { validate: [ROOT] }));
 			assert.strictEqual(outcome.bundles.size, 0);
 			assert.isTrue(Option.isNone(yield* engine.result(ROOT)));
@@ -363,7 +372,8 @@ describe("the engine's bundle layer", () => {
 				(yield* engine.dispatch(eventOf([pinned(inputsAt())], { validate: [ROOT] }))).bundles.get(ROOT),
 			);
 			assert.deepStrictEqual([...again.changed.keys()], ["a.md"]);
-			assert.strictEqual(yield* engine.configRevision(ROOT), 3);
+			// A revision is never repeated, so the bundle that came back does not read as the one that left.
+			assert.isAbove(yield* engine.configRevision(ROOT), firstRevision);
 		}).pipe(Effect.provide(enginePlatform(BROKEN_SEED()))),
 	);
 
@@ -373,9 +383,12 @@ describe("the engine's bundle layer", () => {
 			const inputs = inputsAt();
 			yield* engine.dispatch(eventOf([pinned(inputs)], { validate: "none" }));
 			yield* engine.dispatch(eventOf([pinned(inputs)], { validate: "none" }));
-			assert.strictEqual(yield* engine.configRevision(ROOT), 1);
+			const pinnedOnce = yield* engine.configRevision(ROOT);
+			assert.isAbove(pinnedOnce, 0);
+			yield* engine.dispatch(eventOf([pinned(inputs)], { validate: "none" }));
+			assert.strictEqual(yield* engine.configRevision(ROOT), pinnedOnce);
 			yield* engine.dispatch(eventOf([pinned({ ...inputs })], { validate: "none" }));
-			assert.strictEqual(yield* engine.configRevision(ROOT), 2);
+			assert.isAbove(yield* engine.configRevision(ROOT), pinnedOnce);
 			assert.strictEqual(yield* engine.configRevision("/repo/never-pinned"), 0);
 		}).pipe(Effect.provide(enginePlatform(SEED))),
 	);

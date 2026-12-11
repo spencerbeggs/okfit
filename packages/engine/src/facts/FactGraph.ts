@@ -209,9 +209,11 @@ export interface FactGraph {
 	readonly current: <A>(source: Source<A>) => A;
 	/**
 	 * A node's revision. A source's moves with each write that changes its value. A fact's is `0` until it first
-	 * computes, then moves by one whenever a compute's result is not equal to the one before it under the fact's
+	 * computes, then moves whenever a compute's result is not equal to the one before it under the fact's
 	 * equality (the cutoff test of the graph itself): a recompute that gives an equal value, or fails again with the
-	 * very same failure, leaves it. Refused inside a compute (`get-inside-compute`), for the same reason as `current`.
+	 * very same failure, leaves it. A move takes the next number of one counter for the whole graph, so no two moves,
+	 * of one node or of two, give the same number: only an order (a later move is larger), never a count of changes.
+	 * Refused inside a compute (`get-inside-compute`), for the same reason as `current`.
 	 */
 	readonly revision: (node: Source<unknown> | Fact<unknown>) => number;
 	/**
@@ -278,7 +280,7 @@ interface FactRecord {
 	readonly key: string | undefined;
 	/** Holds a `Result<A, FactFailure>`: a compute that threw is a failure value, never an exception. */
 	readonly atom: Atom.Atom<Result.Result<unknown, FactFailure>>;
-	/** How many computes have given a result unequal to the one before: `0` until the first. */
+	/** The graph's revision clock at the last compute that gave a result unequal to the one before: `0` until the first. */
 	revision: number;
 	/** The result of the last compute, which the next one is compared with; `undefined` before the first. */
 	last: Result.Result<unknown, FactFailure> | undefined;
@@ -401,6 +403,12 @@ export const make = (options?: MakeOptions): FactGraph => {
 		byAtom.set(record.atom, record);
 	};
 	let buffer: Array<Recomputed> = [];
+	/**
+	 * The one counter every revision is drawn from. A node's revision is the value of this clock at its last change, so
+	 * a number is never repeated across the graph: a member released and built afresh cannot reproduce a revision its
+	 * earlier lifetime held.
+	 */
+	let revisionClock = 0;
 	let disposed = false;
 
 	/** The facts that closed a cycle since the last settle: they hold no dependency on the fact they tried to read. */
@@ -591,7 +599,7 @@ export const make = (options?: MakeOptions): FactGraph => {
 					if (result._tag === "Failure" && result.failure.cause instanceof FactCycle) looped.add(record);
 					else looped.delete(record);
 					// The registry's own cutoff test, so the revision moves exactly when dependents are told.
-					if (record.last === undefined || !same(record.last, result)) record.revision++;
+					if (record.last === undefined || !same(record.last, result)) record.revision = ++revisionClock;
 					record.last = result;
 					return result;
 				};
@@ -796,7 +804,7 @@ export const make = (options?: MakeOptions): FactGraph => {
 					for (const [record, value] of pending) {
 						if (record.equals(registry.get(record.atom), value)) continue;
 						registry.set(record.atom, value);
-						record.revision++;
+						record.revision = ++revisionClock;
 						changed.push(record.name);
 					}
 				});

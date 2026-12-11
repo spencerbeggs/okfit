@@ -13,6 +13,8 @@ export interface Probe {
 export interface ProbeOptions {
 	readonly id: string;
 	readonly code: string;
+	/** More codes the check may emit, after `code`. */
+	readonly alsoCodes?: ReadonlyArray<string>;
 	readonly scope: CheckScope;
 	readonly reads: CheckReads;
 	readonly status?: CheckStatus;
@@ -30,7 +32,7 @@ export const probe = (options: ProbeOptions): Probe => {
 	const runs: Array<string> = [];
 	const declaration = {
 		id: options.id,
-		codes: [options.code],
+		codes: [options.code, ...(options.alsoCodes ?? [])],
 		source: "core.lint",
 		scope: options.scope,
 		status: options.status ?? "implemented",

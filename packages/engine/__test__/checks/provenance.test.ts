@@ -67,20 +67,20 @@ describe("provenance as checks", () => {
 			}).pipe(Effect.provide(platform)),
 		);
 
-		it.effect("gitCheck's last result stays through a keystroke", () =>
+		it.effect("gitCheck's last result stays through a keystroke in another file", () =>
 			Effect.gen(function* () {
 				const { engine } = yield* started;
 				const before = yield* drifts(engine, "a.md");
 				assert.lengthOf(before, 1);
 				assert.include(before[0] ?? "", "the last body change was 2026-06-01T08:00:00Z");
-				// A keystroke elsewhere in a.md: tier 2 does not run, and what it said stays.
+				// A keystroke in b.md: tier 2 does not run, and what it said about a.md stays.
 				const keystroke = yield* engine.dispatch(
-					eventOf([{ _tag: "DocumentChanged", path: A, text: `${unmigratedConcept("A")}\nMore prose.\n` }], {
+					eventOf([{ _tag: "DocumentChanged", path: B, text: `${digestDriftedConcept("B")}\nMore prose.\n` }], {
 						validate: [ROOT],
 						tier: "edit",
 					}),
 				);
-				assert.deepStrictEqual(ran(keystroke), [`${BODY}:a.md`]);
+				assert.deepStrictEqual(ran(keystroke), [`${BODY}:b.md`]);
 				assert.deepStrictEqual(yield* drifts(engine, "a.md"), before);
 				// Tier 1 reports on the keystroke, with no git involved.
 				const digested = yield* drifts(engine, "b.md");
@@ -88,6 +88,43 @@ describe("provenance as checks", () => {
 				assert.include(digested[0] ?? "", "the body has changed since generated.at was last stamped");
 			}).pipe(Effect.provide(platform)),
 		);
+
+		describe("a kept git finding and the file a keystroke edits", () => {
+			const BOTH = { [A]: unmigratedConcept("A"), [B]: unmigratedConcept("B") };
+			const both = enginePlatform(BOTH, committedTree(BOTH, { count: 0 }));
+			/** The git finding of a file with the line its range starts at. */
+			const gitFinding = (engine: EngineShape, file: string) =>
+				Effect.map(engine.bundleDiagnostics(ROOT), (byFile) =>
+					(byFile.get(file) ?? []).filter(({ code }) => code === "generated-at-drift").map(({ range }) => range?.line),
+				);
+
+			it.effect(
+				"a keystroke in a file withholds its kept finding and keeps the other files' until the next full event",
+				() =>
+					Effect.gen(function* () {
+						const { engine } = yield* started;
+						const [a0] = yield* gitFinding(engine, "a.md");
+						const [b0] = yield* gitFinding(engine, "b.md");
+						assert.isNumber(a0);
+						assert.isNumber(b0);
+						// Lines above `generated:` move the finding's range: a.md as the editor holds it now is not the text git was read for.
+						const moved = unmigratedConcept("A").replace("title: A\n", "title: A\ndescription: one\ndraft: no\n");
+						const keystroke = yield* engine.dispatch(
+							eventOf([{ _tag: "DocumentChanged", path: A, text: moved }], { validate: [ROOT], tier: "edit" }),
+						);
+						assert.deepStrictEqual(ran(keystroke), [`${BODY}:a.md`]);
+						assert.deepStrictEqual(yield* gitFinding(engine, "a.md"), []);
+						assert.deepStrictEqual(yield* gitFinding(engine, "b.md"), [b0]);
+						// Save: the git check runs again over the text in the buffer, and a.md's finding is back at its new range.
+						const save = yield* engine.dispatch(eventOf([], { validate: [ROOT], tier: "full" }));
+						assert.deepStrictEqual(ran(save), [`${GIT}:`]);
+						const [a1] = yield* gitFinding(engine, "a.md");
+						assert.isNumber(a1);
+						assert.isAbove(a1 ?? 0, a0 ?? 0);
+						assert.deepStrictEqual(yield* gitFinding(engine, "b.md"), [b0]);
+					}).pipe(Effect.provide(both)),
+			);
+		});
 
 		it.effect("the engine's report equals what Provenance.lint gives through run, per file", () =>
 			Effect.gen(function* () {

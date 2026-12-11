@@ -1,8 +1,9 @@
 import { assert, describe, it } from "@effect/vitest";
+import { SpanCapture } from "@effected/plugin/testing";
 import type { FactKey } from "@okfit/core";
 import { Facts } from "@okfit/core";
 import { RepositoryConfigRefusedError } from "@okfit/profiles";
-import { Context, Effect, Option } from "effect";
+import { Context, DateTime, Effect, Logger, Option } from "effect";
 import { makeRunner } from "../../src/checks/runner.js";
 import { makeDocuments } from "../../src/engine/documents.js";
 import type { EngineExtra, EngineShape } from "../../src/engine/Engine.js";
@@ -11,7 +12,16 @@ import type { EventOutcome } from "../../src/engine/events.js";
 import { make as makeFactGraph } from "../../src/facts/FactGraph.js";
 import { ROOT, moduleConcept, sessionConfig } from "../utils/bundle.js";
 import { finding, probe } from "../utils/checks.js";
-import { BROKEN_SEED, committing, enginePlatform, eventOf, inputsAt, pinned, validatedOf } from "../utils/engine.js";
+import {
+	BROKEN_SEED,
+	NOW,
+	committing,
+	enginePlatform,
+	eventOf,
+	inputsAt,
+	pinned,
+	validatedOf,
+} from "../utils/engine.js";
 import { macrotask, snapshotLabel, snapshotNodes } from "../utils/factGraph.js";
 
 // The check runner, driven through `dispatch` over memfs trees: which checks an event reran (`checkRuns`), what a code set
@@ -180,8 +190,8 @@ describe("the check runner", () => {
 			const files = yield* engine.bundleDiagnostics(ROOT);
 			const messages = (files.get("") ?? []).map(({ code, severity, message }) => `${code}:${severity}:${message}`);
 			assert.deepStrictEqual(messages, [
-				'footnote-source-unknown:error:check "dying" failed: kaboom',
-				'footnote-undefined:error:check "failing" failed: boom',
+				'footnote-source-unknown:warning:check "dying" failed: kaboom',
+				'footnote-undefined:warning:check "failing" failed: boom',
 			]);
 			assert.deepStrictEqual(
 				(files.get("a.md") ?? []).map(({ message }) => message),
@@ -192,6 +202,96 @@ describe("the check runner", () => {
 				{ _tag: "DocumentOpened", path: A, text: moduleConcept("A", "Typed.") },
 			]);
 			assert.deepStrictEqual(ran(again), []);
+		}).pipe(Effect.provide(enginePlatform(SEED))),
+	);
+
+	it.effect("a failed run ends its span in failure, a defect in defect, and each is logged with its cause", () => {
+		const logged: Array<{ readonly level: string; readonly message: string; readonly defect: boolean }> = [];
+		const capture = Logger.make<unknown, void>(({ logLevel, message, cause }) => {
+			logged.push({
+				level: logLevel,
+				message: String(Array.isArray(message) ? message[0] : message),
+				defect: cause.reasons.some((reason) => reason._tag === "Die"),
+			});
+		});
+		return Effect.gen(function* () {
+			const failing = probe({
+				id: "failing",
+				code: "footnote-undefined",
+				scope: "bundle",
+				reads: {},
+				effect: Effect.fail("boom"),
+			});
+			const dying = probe({
+				id: "dying",
+				code: "footnote-source-unknown",
+				scope: "bundle",
+				reads: {},
+				effect: Effect.die(new Error("kaboom")),
+			});
+			const reporting = probe({ id: "reporting", code: "actor-email", scope: "bundle", reads: {} });
+			const { spans } = yield* SpanCapture.run(started({ checks: [failing.check, dying.check, reporting.check] }));
+			const outcomes = spans
+				.filter((span) => span.name === "Check.run")
+				.map((span) => `${String(span.attributes.get("okfit.check.id"))}:${span.outcome}`)
+				.toSorted();
+			// Control: the check that ran well ends its span well, so the other two outcomes are the failures' own.
+			assert.deepStrictEqual(outcomes, ["dying:defect", "failing:failure", "reporting:success"]);
+			const warnings = logged.filter(({ message }) => message.startsWith("check"));
+			assert.deepStrictEqual(warnings.map(({ level, message, defect }) => `${level}:${message}:${defect}`).toSorted(), [
+				'Warn:check "dying" failed:true',
+				'Warn:check "failing" failed:false',
+			]);
+		}).pipe(Effect.provide(Logger.layer([capture])), Effect.provide(enginePlatform(SEED)));
+	});
+
+	it.effect("a diagnostic with a code the check did not declare is dropped for one failure naming the check", () =>
+		Effect.gen(function* () {
+			const straying = probe({
+				id: "straying",
+				code: "footnote-undefined",
+				scope: "bundle",
+				reads: {},
+				give: () => [
+					finding("a.md", "footnote-undefined", "declared"),
+					finding("a.md", "actor-email", "undeclared"),
+					finding("b.md", "stale", "undeclared too"),
+				],
+			});
+			const engine = yield* started({ checks: [straying.check] });
+			const files = yield* engine.bundleDiagnostics(ROOT);
+			assert.deepStrictEqual(
+				(files.get("a.md") ?? []).map(({ code, message }) => `${code}:${message}`),
+				["footnote-undefined:declared"],
+			);
+			assert.isUndefined(files.get("b.md"));
+			assert.deepStrictEqual(
+				(files.get("") ?? []).map(({ code, message }) => `${code}:${message}`),
+				['footnote-undefined:check "straying" gave a diagnostic with a code it did not declare: actor-email, stale'],
+			);
+		}).pipe(Effect.provide(enginePlatform(SEED))),
+	);
+
+	it.effect("the failure diagnostic takes the first code that is not off, at that code's configured severity", () =>
+		Effect.gen(function* () {
+			// A second code, so the check still runs with its first one off.
+			const failing = probe({
+				id: "failing",
+				code: "footnote-undefined",
+				alsoCodes: ["footnote-source-unknown"],
+				scope: "bundle",
+				reads: {},
+				effect: Effect.fail("boom"),
+			});
+			const engine = yield* started(
+				{ checks: [failing.check] },
+				sessionConfig({ footnote_undefined: "off", footnote_source_unknown: "info" }),
+			);
+			const files = yield* engine.bundleDiagnostics(ROOT);
+			assert.deepStrictEqual(
+				(files.get("") ?? []).map(({ code, severity, message }) => `${code}:${severity}:${message}`),
+				['footnote-source-unknown:info:check "failing" failed: boom'],
+			);
 		}).pipe(Effect.provide(enginePlatform(SEED))),
 	);
 
@@ -284,6 +384,52 @@ describe("the check runner", () => {
 			assert.isFalse(labels.some((label) => label === `result[per-document\0${ROOT}\0c.md]`));
 			assert.isTrue(labels.some((label) => label === `result[per-document\0${ROOT}\0a.md]`));
 		}).pipe(Effect.provide(enginePlatform(SEED))),
+	);
+
+	it.effect("a document that comes back with different content is owed a run, not served its old result", () =>
+		Effect.gen(function* () {
+			const facts = makeFactGraph();
+			const documents = makeDocuments(facts);
+			const perDocument = probe({
+				id: "per-document",
+				code: "footnote-undefined",
+				scope: "document",
+				reads: { document: Facts.Document },
+			});
+			const inputs = facts.source("inputs", Option.some(inputsAt(ROOT)));
+			const runner = makeRunner({
+				facts,
+				documents,
+				checks: [perDocument.check],
+				context: Context.empty() as never,
+				inputsOf: () => inputs,
+			});
+			const event = { now: NOW, refresh: false };
+			const read = (body: string) => ({
+				root: ROOT,
+				files: ["a.md"],
+				walk: [],
+				entries: [{ file: "a.md", text: moduleConcept("A", body) }],
+			});
+			facts.commit(documents.commitRead(ROOT, read("One.")));
+			const first = runner.due(ROOT, "full", ["a.md"], event);
+			assert.deepStrictEqual(
+				first.map(({ file }) => file),
+				["a.md"],
+			);
+			facts.commit(yield* runner.run(first, DateTime.nowUnsafe()));
+			// Control: stored and unmoved, nothing is owed.
+			assert.deepStrictEqual(runner.due(ROOT, "full", ["a.md"], event), []);
+			// The member leaves the graph (a step that released it failed before the runner could prune its result) ...
+			documents.release(ROOT, new Set());
+			yield* Effect.promise(macrotask);
+			// ... and returns with different text: a revision the earlier lifetime never held, so the result is owed.
+			facts.commit(documents.commitRead(ROOT, read("Two.")));
+			assert.deepStrictEqual(
+				runner.due(ROOT, "full", ["a.md"], event).map(({ file }) => file),
+				["a.md"],
+			);
+		}),
 	);
 
 	describe("a registry the engine cannot run is refused when the runner is made", () => {
